@@ -3,5 +3,5 @@ Description=fm-freeze check: stop regular-stack jobs while the dev freeze flag i
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 %h/Github/tools/omp-discord-bot/scripts/fm-freeze check
+ExecStart=/usr/bin/python3 %h/.local/share/omp-discord-bot-live/current/scripts/fm-freeze check
 TimeoutStartSec=120

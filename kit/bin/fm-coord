@@ -17,8 +17,8 @@ Then, once per incident (ledger ~/.cache/fm-coord/ledger.json; a resolved incide
   (b) one prompt to each affected job pane, only through the safe path: a pane fm-spawn started (spawned.jsonl), an
       OMP agent, not focused, not blocked on input, not the owner's FIRSTMATE pane (herdr agent prompt);
   (c) a split/merge proposal on the card (`fm field <card> coord "🤝 ..."`), removed when the incident ends.
-It never starts, stops or changes jobs, never touches finance, and does nothing while pause-all or the maintenance
-pause is on; cards paused/stopped by the owner or yielded to a finance request are never prompted or annotated.
+It never starts, stops or changes jobs, never touches trading, and does nothing while pause-all or the maintenance
+pause is on; cards paused/stopped by the owner or yielded to an IBKR request are never prompted or annotated.
 Usage: fm-coord [--dry-run] [--json] [--stack S]
 """
 import json, os, re, subprocess, sys, time, urllib.request
@@ -26,6 +26,7 @@ import json, os, re, subprocess, sys, time, urllib.request
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
 import fm_coord as fc  # noqa: E402
+import fm_status_msg  # noqa: E402
 
 HOME = os.path.expanduser("~")
 FM_DIR = os.environ.get("FM_DIR") or os.path.join(os.environ.get("REPORTS_WEB_DIR") or os.path.join(HOME, "Documents/reports/web"), "firstmate")
@@ -40,7 +41,7 @@ LOG = os.path.join(STATE, "fm-coord.log")
 BOT_STATE = os.path.join(HOME, ".local/share/omp-discord-bot")
 ROUTER = os.environ.get("FM_COORD_ROUTER") or os.path.join(BOT_STATE, "router/state.json")
 PAUSE_ALL = os.environ.get("FM_COORD_PAUSE") or os.path.join(BOT_STATE, "pause-all.json")
-YIELD = os.environ.get("FM_COORD_YIELD") or os.path.join(BOT_STATE, "finance-yield.json")
+YIELD = os.environ.get("FM_COORD_YIELD") or os.path.join(BOT_STATE, "ibkr-yield.json")
 MAINT = os.environ.get("FM_COORD_MAINT") or os.path.join(HOME, ".local/state/omp-maintenance/paused.json")
 SPAWNED = os.path.join(os.environ.get("FM_SPAWN_STATE") or os.path.join(HOME, ".local/state/fm-spawn"), "spawned.jsonl")
 POST_URL = os.environ.get("FM_COORD_POST_URL") or f"http://127.0.0.1:{os.environ.get('OMP_BOT_HTTP_PORT') or 47821}/post"
@@ -131,8 +132,9 @@ def detect(stack, cards, d, live, dead, jobs, now):
                                   "agree with the other job who edits what, or move to your own worktree." for c in cids}})
     mine = [c for c in live if c["card"] in run_cards]
     seen = set()
-    for i, a in enumerate(mine):
-        for b in mine[i + 1:]:
+    manual = [c for c in mine if not c.get("auto")]
+    for i, a in enumerate(manual):
+        for b in manual[i + 1:]:
             if a["card"] != b["card"] and fc.overlaps(a["resource"], b["resource"]):
                 pair = tuple(sorted((a["card"], b["card"])))
                 k = f"overlap-claim:{pair[0]},{pair[1]}:{min(a['resource'], b['resource'])}"
@@ -144,6 +146,32 @@ def detect(stack, cards, d, live, dead, jobs, now):
                             "proposal": None, "proposals": {c: f"{PROPOSAL}claim overlap with {pair[1] if c == pair[0] else pair[0]}: split the area" for c in pair},
                             "prompt": {c: f"your claim overlaps the claim of card {pair[1] if c == pair[0] else pair[0]} "
                                           f"({a['resource']} / {b['resource']}). Agree a split and fm release what you do not need." for c in pair}})
+    # files two running jobs both wrote, or one wrote inside the other's claim (auto claims from the bot's /hook
+    # files_written, card agenttrail-file-claims): one incident per card pair, so the warning is posted once. Across
+    # stacks too (a firstmate and an infra job can edit one repo): the pair needs one card in this stack; the shared key
+    # makes the first stack's run post it and prompt both jobs, the other stack's run sees it as already posted.
+    all_run = {c["id"] for c in cards.values() if c.get("s") == "running"}
+    job_of = {}  # card -> its job panes in running.json: two cards on one pane are one job, never a collision
+    for j in jobs:
+        for cid in j.get("items") or []:
+            job_of.setdefault(cid, set()).add(j.get("id"))
+    pairs = {}
+    for a, b in fc.collisions([c for c in live if c["card"] in all_run], job_of):
+        if a["card"] not in run_cards and b["card"] not in run_cards:
+            continue
+        pair = tuple(sorted((a["card"], b["card"])))
+        w = (a if a.get("auto") else b)["resource"]
+        if w not in pairs.setdefault(pair, []):
+            pairs[pair].append(w)
+    for pair, paths in sorted(pairs.items()):
+        shown = ", ".join(p.split(":", 1)[1] for p in sorted(paths)[:5]) + (f" +{len(paths) - 5}" if len(paths) > 5 else "")
+        other = lambda c: pair[1] if c == pair[0] else pair[0]
+        inc.append({"key": f"collision:{pair[0]},{pair[1]}", "kind": "collision", "cards": list(pair),
+                    "text": f"`{pair[0]}` and `{pair[1]}` both edit {shown}",
+                    "proposal": None, "proposals": {c: f"{PROPOSAL}file collision with {other(c)}: {shown}" for c in pair},
+                    "prompt": {c: f"card {other(c)} also edits {shown} (files written by its job or inside its claim; "
+                                  f"`fm board --stack {stack}`). Agree with it who changes what, or rebase on its branch "
+                                  "after it merges, before you push." for c in pair}})
     for c, why in dead:
         if fc.stack_of(cards.get(c["card"]) or {}) != stack:
             continue
@@ -153,7 +181,7 @@ def detect(stack, cards, d, live, dead, jobs, now):
         waiter = w.get("card")
         if waiter not in run_cards:
             continue
-        holder = next((c for c in live if c["card"] != waiter and fc.overlaps(w["resource"], c["resource"])), None)
+        holder = next((c for c in live if not c.get("auto") and c["card"] != waiter and fc.overlaps(w["resource"], c["resource"])), None)
         if holder:
             inc.append({"key": f"wait:{waiter}:{w['resource']}:{holder['card']}", "kind": "wait",
                         "cards": [waiter, holder["card"]],
@@ -170,7 +198,7 @@ def detect(stack, cards, d, live, dead, jobs, now):
 
 
 def safe(text, stack):
-    return "details on the card (finance stack)" if stack == "finance" and FIN_RE.search(text) else text
+    return "details on the card (trading stack)" if stack == "trading" and FIN_RE.search(text) else text
 
 
 def post(channel, text):
@@ -317,6 +345,7 @@ def main(argv):
         with fc.locked(COORD) as d:  # stale claims leave the file here
             live, dead = fc.split_live(d, cards, receipt, live_p, now, active)
             d["claims"] = live
+    live = live + fc.live_auto(ITEMS, d, cards, receipt, live_p, now, active)  # files each job wrote (never saved here)
     spawned = set()
     for line in open(SPAWNED) if os.path.exists(SPAWNED) else []:
         try:
@@ -325,7 +354,7 @@ def main(argv):
             pass
     threads = (jload(ROUTER, {}) or {}).get("threads") or {}
     ledger = jload(LEDGER, {"incidents": {}})
-    seen_now, drop_waits = set(), []
+    seen_now, drop_waits, proposed = set(), [], set()
     stacks = sorted({fc.stack_of(c) for c in cards.values() if c.get("s") == "running"} |
                     {fc.stack_of(cards.get(c["card"]) or {}) for c, _ in dead})
     for stack in stacks:
@@ -361,27 +390,43 @@ def main(argv):
                         log(f"prompt {pane} card {cid} ({i['kind']}): {'ok' if ok else 'FAILED'}")
                     res["prompts"].append(entry)
             for cid, text in ((i.get("proposals") or {}) | ({i["cards"][0]: i["proposal"]} if i.get("proposal") else {})).items():
-                if cid not in cards or cid in yielded or STOPNOTE.search(str(cards[cid].get("n") or "")):
+                # one proposal per card per run, across stacks (a cross-stack collision proposes for the other
+                # stack's card too): the first (most serious) incident wins, so the coord field is not rewritten twice
+                if cid not in cards or cid in yielded or cid in proposed or STOPNOTE.search(str(cards[cid].get("n") or "")):
                     continue
                 text = safe(text, stack)[:300]
                 res["proposals"][cid] = text
+                proposed.add(cid)
                 if cards[cid].get("coord") != text and fm_field(cid, text, dry):
                     cards[cid]["coord"] = text
         if new:
-            line = f"🤝 Coordinator · {stack}: " + " · ".join(safe(i["text"], stack) for i in new[:6])
+            inc_cards = sorted({c for i in new for c in i["cards"] if c})
+            inc_chs = []
+            for c in inc_cards:
+                pane_str = str((cards.get(c) or {}).get("job") or "")
+                ch_id = fm_status_msg.job_channel_id(pane_str)
+                if ch_id and ch_id not in inc_chs:
+                    inc_chs.append(ch_id)
+            bullets = [f"- {safe(i['text'], stack)}" for i in new[:6]]
             if len(new) > 6:
-                line += f" · +{len(new) - 6} more"
-            line += " ⚓ item:" + ",".join(sorted({c for i in new for c in i["cards"]}))
+                bullets.append(f"- +{len(new) - 6} more incident(s)")
+            line = fm_status_msg.format_status_message(
+                f"🤝 **Coordinator · {stack}**",
+                card_ids=inc_cards,
+                channel_ids=inc_chs,
+                extra_bullets=bullets,
+            )
+            log_line = " | ".join(line.splitlines())
             ch = str(threads.get(stack) or "")
             res["posts"].append({"channel": ch, "text": line})
             if dry or not ch:
                 res["posted"] = False
                 if not ch and not dry:
-                    log(f"{stack}: no stack thread; not posted: {line}")
+                    log(f"{stack}: no stack thread; not posted: {log_line}")
             else:
                 ok, detail = post(ch, line)
                 res["posted"] = ok
-                log(f"{stack}: post {'ok ' + detail if ok else 'FAILED ' + detail}: {line}")
+                log(f"{stack}: post {'ok ' + detail if ok else 'FAILED ' + detail}: {log_line}")
                 if ok:
                     for i in new:
                         ledger["incidents"][i["key"]]["posted"] = now

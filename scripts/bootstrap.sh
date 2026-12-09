@@ -116,13 +116,15 @@ fi
 
 step "4. Bot services (systemd --user units from $REPO/systemd)"
 run mkdir -p "$UNIT_DIR"
-for u in "$REPO"/systemd/*.service "$REPO"/systemd/*.timer "$REPO"/scripts/omp-lofi-radio.service; do
+for u in "$REPO"/systemd/*.service "$REPO"/systemd/*.timer; do
   [ -e "$u" ] || continue
   name="$(basename "$u")"
   case "$name" in omp-tts.service|omp-whisper.service) [ "$VOICE" = 1 ] || { say "  skip $name (use --voice)"; continue; } ;; esac
   dest="$UNIT_DIR/$name"
   # Units in the repo assume the checkout at ~/Github/tools/omp-discord-bot; point them at this checkout.
-  rendered="$(sed -e "s|%h/Github/tools/omp-discord-bot|$REPO|g" -e "s|%h/Github/tools/kokoro-tts|$KOKORO_DIR|g" "$u")"
+  esc_repo="$(printf '%s' "$REPO" | sed -e 's/[\\/&|]/\\&/g')"
+  esc_kokoro="$(printf '%s' "$KOKORO_DIR" | sed -e 's/[\\/&|]/\\&/g')"
+  rendered="$(sed -e "s|%h/\.local/share/omp-discord-bot-live/current|$esc_repo|g" -e "s|%h/Github/tools/omp-discord-bot|$esc_repo|g" -e "s|%h/Github/tools/kokoro-tts|$esc_kokoro|g" "$u")"
   if [ -e "$dest" ] && [ "$(cat "$dest")" = "$rendered" ]; then say "  same $name"; continue; fi
   if [ -e "$dest" ]; then say "  keep $name (differs from the repo copy; compare by hand)"; continue; fi
   if [ "$DRY" = 1 ]; then say "  [dry-run] install $dest"; else printf '%s\n' "$rendered" > "$dest"; say "  installed $name"; fi
@@ -152,7 +154,7 @@ fi
 if [ "$TESTS" = 1 ]; then
   step "7. Self-tests"
   run bash -c "cd '$REPO' && bun test"
-  run bash -c "cd '$REPO' && bunx tsc --noEmit -p ."
+  run bash -c "cd '$REPO' && bun run typecheck"
   if [ -x "$REPO/kit/test.sh" ]; then run bash "$REPO/kit/test.sh"; fi
 else
   step "7. Self-tests: skipped"
@@ -165,7 +167,7 @@ if [ "$ENABLE" = 1 ]; then
   [ "$VOICE" = 1 ] && units+=(omp-whisper.service omp-tts.service)
   run systemctl --user enable --now "${units[@]}"
   [ "$DRY" = 1 ] || bash "$REPO/kit/install.sh" --enable
-  say "  Live checks: curl -s http://127.0.0.1:47821/health ; bun scripts/voice-selftest.ts (needs voice + a Discord connection)"
+  say "  Live checks: curl -s http://127.0.0.1:47821/health ; bun scripts/voice/voice-selftest.ts (needs voice + a Discord connection)"
 else
   say "  Not started. When config.json is complete: scripts/bootstrap.sh --enable (or systemctl --user enable --now omp-discord-bot)"
 fi

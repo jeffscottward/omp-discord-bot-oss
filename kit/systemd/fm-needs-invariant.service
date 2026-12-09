@@ -1,0 +1,8 @@
+[Unit]
+Description=FIRSTMATE needs-you invariant: every surface names the same owner steps (card needs-you-state-e2e)
+[Service]
+Type=oneshot
+Nice=10
+TimeoutStartSec=120
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/env python3 @KIT@/bin/fm-needs-invariant

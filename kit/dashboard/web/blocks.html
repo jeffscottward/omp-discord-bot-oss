@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark"><title>Blocked cards</title>
+<style>
+body{background:#0d1117;color:#e6edf3;font:16px/1.45 system-ui,sans-serif;margin:0;padding:16px}
+h1{font-size:18px;margin:0 0 4px}p{color:#8b949e;margin:0 0 12px}
+ul{list-style:none;padding:0;margin:0}li{padding:10px 0;border-bottom:1px solid #21262d}
+a{color:#58a6ff;text-decoration:none}.s{color:#8b949e;font-size:13px;margin-left:6px}
+</style></head><body>
+<!-- Card mq-blockers-compact (owner 2026-11-26): the 🚧 Blockers "blocks N" link opens this list of the cards one blocker holds. -->
+<h1 id="h">Blocked cards</h1><p id="sub"></p><ul id="l"></ul>
+<script>
+const p = new URLSearchParams(location.search);
+const ids = (p.get("ids") || "").split(",").map(s => s.trim()).filter(s => /^[A-Za-z0-9:_.-]{1,120}$/.test(s)).slice(0, 200);
+const by = p.get("by") || "";
+const ST = {running: "⚙️ running", waiting: "✍️ waiting", open: "⚠️ open", blocked: "⛔ blocked", partial: "🔧 partial", planned: "📋 planned", backlog: "🗂️ backlog", done: "✅ done"};
+document.getElementById("h").textContent = "Blocked by " + (by || "this blocker") + " (" + ids.length + ")";
+fetch("items.json", {cache: "no-cache"}).then(r => r.json()).then(d => {
+  const byId = new Map((d.items || []).map(i => [i.id, i]));
+  document.getElementById("sub").textContent = "Cards this blocker holds";
+  const ul = document.getElementById("l");
+  for (const id of ids) {
+    const i = byId.get(id), li = document.createElement("li"), a = document.createElement("a");
+    a.href = "./?item=" + encodeURIComponent(id); a.textContent = (i && i.t) || id; li.append(a);
+    const s = document.createElement("span"); s.className = "s"; s.textContent = i ? (ST[i.s] || i.s || "") : "not found"; li.append(s);
+    ul.append(li);
+  }
+}).catch(e => { document.getElementById("sub").textContent = "Could not load cards: " + e.message; });
+</script></body></html>

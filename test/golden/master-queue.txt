@@ -1,0 +1,312 @@
+# 📋 Master queue golden text (test/masterqueue.snapshot.test.ts). Generated; never edit by hand.
+# Change it only with an owner OK: docs/master-queue-spec.md, section "Changing the text".
+
+===== full board, message 1 of 7 =====
+━━━━━━━━━━━━━━━━━━━━
+📋 **Master queue** · updated <t:1794582000:t>
+🗂️ [Dashboard](<https://dash.example/firstmate/>)
+━━━━━━━━━━━━━━━━━━━━
+⏸️ **Paused**: Rig maintenance (since 10m). Running jobs were interrupted; background and saved jobs wait; your messages still run. Tap ▶️ Resume or use /resume-work.
+🔕 **Owner alerts paused** until <t:1794585600:t> (1h left) · Meeting · `/alerts resume` ends it
+[zwsp]
+⏳ **Queued** (4)
+———————————
+discord 2 · meta-dev 1 · other 1 → [list](<https://dash.example/firstmate/?tab=running>)
+
+===== full board, message 2 of 7 =====
+[cont]⏸️ **Paused** (1)
+———————————
+discord 1 → [list](<https://dash.example/firstmate/?tab=running>)
+
+===== full board, message 3 of 7 =====
+[cont]✅ 🔧 🔍 **Needs Check**
+———————————
+discord 1 · meta-dev 1 → [list](<https://dash.example/firstmate/?tab=running>)
+
+===== full board, message 4 of 7 =====
+[cont]<a:spin_gear:1> **Running** (8)
+———————————
+discord 6 · infra 1 · meta-dev 1 · 🖥️ 2 rig → [list](<https://dash.example/firstmate/?tab=running>)
+
+===== full board, message 5 of 7 =====
+[cont]━━━━━━━━━━━━━━━━━━━━
+[zwsp]
+⛔ **Blocked** (10)
+———————————
+meta-dev 7 · discord 3 → [list](<https://dash.example/firstmate/?tab=blocked>)
+
+===== full board, message 6 of 7 =====
+[cont]🚧 **Blockers** (2)
+———————————
+2 active blockers → [list](<https://dash.example/firstmate/?tab=blocked>)
+
+===== full board, message 7 of 7 =====
+[cont][zwsp]
+📊 **Stats**
+———————————
+🤖 **Bots:** 14 running · ⚠️ 6 down (🩹✍️⛔🔧 [1 healing · 1 needs you · 1 blocked · 2 needs a check](<https://dash.example/firstmate/?tag=unit-down>) · 1 without a card) → [list](<https://dash.example/firstmate/?tab=services&kind=bot>)
+⏰ **Scheduled jobs:** 9 → [list](<https://dash.example/firstmate/?tab=services&kind=timer>)
+🏁 **Finished, last 12 h:** 5 (⚠️ 2 failed or stopped) → [list](<https://dash.example/firstmate/?tab=running>)
+🤖 **Autogrind:** 2 today → [list](<https://dash.example/firstmate/?tab=all&by=autogrind>)
+[zwsp]
+✍️ **Needs you** (5)
+———————————
+✍️ [Pick the board order](<https://discord.com/channels/1000000000000000000/1300000000000000001/2200000000000000001>) · 18m
+✍️ [Open question card](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000006>) · 30m · [Card](<https://dash.example/firstmate/?item=need-open>)
+[em][em]↳ 👉 1. Answer the question in the menu
+✍️ [need-trade](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000007>) · 40m · [Card](<https://dash.example/firstmate/?item=need-trade>)
+[em][em]↳ 👉 1. Open the card and do the step it names.
+✍️ [Approve the restart](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000004>) · 50m · [Card](<https://dash.example/firstmate/?item=need-wait>)
+[em][em]↳ 👉 1. Tap Approve on the restart message…
+✍️ [Pick the data route](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000005>) · 1h 10m · [Card](<https://dash.example/firstmate/?item=need-root>)
+[em][em]↳ 👉 1. Pick one route in the menu
+[em][em]↳ 🔓 unblocks 1 card
+[zwsp]
+━━━━━━━━━━━━━━━━━━━━
+📋 **Master queue** · updated <t:1794582000:t>
+🗂️ [Dashboard](<https://dash.example/firstmate/>)
+━━━━━━━━━━━━━━━━━━━━
+
+===== full board (running expanded), message 1 of 7 =====
+━━━━━━━━━━━━━━━━━━━━
+📋 **Master queue** · updated <t:1794582000:t>
+🗂️ [Dashboard](<https://dash.example/firstmate/>)
+━━━━━━━━━━━━━━━━━━━━
+⏸️ **Paused**: Rig maintenance (since 10m). Running jobs were interrupted; background and saved jobs wait; your messages still run. Tap ▶️ Resume or use /resume-work.
+🔕 **Owner alerts paused** until <t:1794585600:t> (1h left) · Meeting · `/alerts resume` ends it
+[zwsp]
+⏳ **Queued** (4)
+———————————
+discord 2 · meta-dev 1 · other 1 → [list](<https://dash.example/firstmate/?tab=running>)
+
+===== full board (running expanded), message 2 of 7 =====
+[cont]⏸️ **Paused** (1)
+———————————
+discord 1 → [list](<https://dash.example/firstmate/?tab=running>)
+
+===== full board (running expanded), message 3 of 7 =====
+[cont]✅ 🔧 🔍 **Needs Check**
+———————————
+discord 1 · meta-dev 1 → [list](<https://dash.example/firstmate/?tab=running>)
+
+===== full board (running expanded), message 4 of 7 =====
+[cont]<a:spin_gear:1> **Running** (8)
+———————————
+<a:spin_gear:1>🤖 [Fix bold @everyone t…](<https://dash.example/firstmate/?item=run-herdr>) · 3m · [Card](<https://dash.example/firstmate/?item=run-herdr>)
+[em][em]↳ 🧭 infra stack
+[em][em]↳ 📝 terminal tab
+<a:spin_gear:1>🖥️🤖 [Card job in its ow…](<https://discord.com/channels/1000000000000000000/1300000000000000001/2100000000000000002>) · 6m · [Card](<https://dash.example/firstmate/?item=run-chan>)
+[em][em]↳ 🧭 <#1200000000000000001>
+[em][em]↳ 💬 <#1300000000000000001>
+<a:spin_gear:1>🖥️🤖 [Explain the router choice](<https://discord.com/channels/1000000000000000000/1200000000000000001/2100000000000000001>) · 12m
+[em][em]↳ 💬 <#1200000000000000001>
+<a:spin_gear:1>🤖 [run-trade](<https://dash.example/firstmate/?item=run-trade>) · 15m · [Card](<https://dash.example/firstmate/?item=run-trade>)
+[em][em]↳ 🧭 meta-dev stack
+[em][em]↳ 📝 discord-ux
+<a:spin_gear:1>🤖 [Long tab](<https://dash.example/firstmate/?item=run-long>) · 27m · [Card](<https://dash.example/firstmate/?item=run-long>)
+[em][em]↳ 🧭 <#1200000000000000001>
+[em][em]↳ 📝 a-very-long-terminal-tab-name-that-runs-past-sixty-characte…
+<a:spin_gear:1>🤖 [Two places, first s…](<https://dash.example/firstmate/?item=run-array>) · 33m · [Card](<https://dash.example/firstmate/?item=run-array>)
+[em][em]↳ 🧭 <#1200000000000000001>
+[em][em]↳ 📝 terminal tab (Herdr not reachable)
+<a:spin_gear:1>🤖 [Master queue spec](<https://dash.example/firstmate/?item=run-tab>) · 42m · [Card](<https://dash.example/firstmate/?item=run-tab>)
+[em][em]↳ 🧭 <#1200000000000000001>
+[em][em]↳ 📝 discord-ux
+<a:spin_gear:1>🤖 [Thread links sta…](<https://dash.example/firstmate/?item=run-chan>) · 2h 10m · [Card](<https://dash.example/firstmate/?item=run-chan>)
+[em][em]↳ 🧭 <#1200000000000000001>
+[em][em]↳ 💬 <#1300000000000000001>
+
+===== full board (running expanded), message 5 of 7 =====
+[cont]━━━━━━━━━━━━━━━━━━━━
+[zwsp]
+⛔ **Blocked** (10)
+———————————
+meta-dev 7 · discord 3 → [list](<https://dash.example/firstmate/?tab=blocked>)
+
+===== full board (running expanded), message 6 of 7 =====
+[cont]🚧 **Blockers** (2)
+———————————
+2 active blockers → [list](<https://dash.example/firstmate/?tab=blocked>)
+
+===== full board (running expanded), message 7 of 7 =====
+[cont][zwsp]
+📊 **Stats**
+———————————
+🤖 **Bots:** 14 running · ⚠️ 6 down (🩹✍️⛔🔧 [1 healing · 1 needs you · 1 blocked · 2 needs a check](<https://dash.example/firstmate/?tag=unit-down>) · 1 without a card) → [list](<https://dash.example/firstmate/?tab=services&kind=bot>)
+⏰ **Scheduled jobs:** 9 → [list](<https://dash.example/firstmate/?tab=services&kind=timer>)
+🏁 **Finished, last 12 h:** 5 (⚠️ 2 failed or stopped) → [list](<https://dash.example/firstmate/?tab=running>)
+🤖 **Autogrind:** 2 today → [list](<https://dash.example/firstmate/?tab=all&by=autogrind>)
+[zwsp]
+✍️ **Needs you** (5)
+———————————
+✍️ [Pick the board order](<https://discord.com/channels/1000000000000000000/1300000000000000001/2200000000000000001>) · 18m
+✍️ [Open question card](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000006>) · 30m · [Card](<https://dash.example/firstmate/?item=need-open>)
+[em][em]↳ 👉 1. Answer the question in the menu
+✍️ [need-trade](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000007>) · 40m · [Card](<https://dash.example/firstmate/?item=need-trade>)
+[em][em]↳ 👉 1. Open the card and do the step it names.
+✍️ [Approve the restart](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000004>) · 50m · [Card](<https://dash.example/firstmate/?item=need-wait>)
+[em][em]↳ 👉 1. Tap Approve on the restart message…
+✍️ [Pick the data route](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000005>) · 1h 10m · [Card](<https://dash.example/firstmate/?item=need-root>)
+[em][em]↳ 👉 1. Pick one route in the menu
+[em][em]↳ 🔓 unblocks 1 card
+[zwsp]
+━━━━━━━━━━━━━━━━━━━━
+📋 **Master queue** · updated <t:1794582000:t>
+🗂️ [Dashboard](<https://dash.example/firstmate/>)
+━━━━━━━━━━━━━━━━━━━━
+
+===== full board (queued expanded), message 1 of 7 =====
+━━━━━━━━━━━━━━━━━━━━
+📋 **Master queue** · updated <t:1794582000:t>
+🗂️ [Dashboard](<https://dash.example/firstmate/>)
+━━━━━━━━━━━━━━━━━━━━
+⏸️ **Paused**: Rig maintenance (since 10m). Running jobs were interrupted; background and saved jobs wait; your messages still run. Tap ▶️ Resume or use /resume-work.
+🔕 **Owner alerts paused** until <t:1794585600:t> (1h left) · Meeting · `/alerts resume` ends it
+[zwsp]
+⏳ **Queued** (4)
+———————————
+` 4.` ⏳ Job with no channel · ⏳ 1m
+[em][em]↳ 💬 no channel recorded
+` 3.` ⏳ [Next message waits](<https://discord.com/channels/1000000000000000000/1200000000000000001/2100000000000000003>) · ⏳ 2m
+[em][em]↳ 💬 <#1200000000000000001>
+` 2.` ⏳ [Button janitor…](<https://dash.example/firstmate/?item=queued-2>) · ⏳ 8m · [Card](<https://dash.example/firstmate/?item=queued-2>)
+[em][em]↳ 🧭 meta-dev stack
+[em][em]↳ 📝 closed tab
+` 1.` ⏳ [Weekly UX audit](<https://dash.example/firstmate/?item=queued-1>) · ⏳ 20m · [Card](<https://dash.example/firstmate/?item=queued-1>)
+[em][em]↳ 🧭 <#1200000000000000001>
+[em][em]↳ 📝 queued-tab
+
+===== full board (queued expanded), message 2 of 7 =====
+[cont]⏸️ **Paused** (1)
+———————————
+discord 1 → [list](<https://dash.example/firstmate/?tab=running>)
+
+===== full board (queued expanded), message 3 of 7 =====
+[cont]✅ 🔧 🔍 **Needs Check**
+———————————
+discord 1 · meta-dev 1 → [list](<https://dash.example/firstmate/?tab=running>)
+
+===== full board (queued expanded), message 4 of 7 =====
+[cont]<a:spin_gear:1> **Running** (8)
+———————————
+discord 6 · infra 1 · meta-dev 1 · 🖥️ 2 rig → [list](<https://dash.example/firstmate/?tab=running>)
+
+===== full board (queued expanded), message 5 of 7 =====
+[cont]━━━━━━━━━━━━━━━━━━━━
+[zwsp]
+⛔ **Blocked** (10)
+———————————
+meta-dev 7 · discord 3 → [list](<https://dash.example/firstmate/?tab=blocked>)
+
+===== full board (queued expanded), message 6 of 7 =====
+[cont]🚧 **Blockers** (2)
+———————————
+2 active blockers → [list](<https://dash.example/firstmate/?tab=blocked>)
+
+===== full board (queued expanded), message 7 of 7 =====
+[cont][zwsp]
+📊 **Stats**
+———————————
+🤖 **Bots:** 14 running · ⚠️ 6 down (🩹✍️⛔🔧 [1 healing · 1 needs you · 1 blocked · 2 needs a check](<https://dash.example/firstmate/?tag=unit-down>) · 1 without a card) → [list](<https://dash.example/firstmate/?tab=services&kind=bot>)
+⏰ **Scheduled jobs:** 9 → [list](<https://dash.example/firstmate/?tab=services&kind=timer>)
+🏁 **Finished, last 12 h:** 5 (⚠️ 2 failed or stopped) → [list](<https://dash.example/firstmate/?tab=running>)
+🤖 **Autogrind:** 2 today → [list](<https://dash.example/firstmate/?tab=all&by=autogrind>)
+[zwsp]
+✍️ **Needs you** (5)
+———————————
+✍️ [Pick the board order](<https://discord.com/channels/1000000000000000000/1300000000000000001/2200000000000000001>) · 18m
+✍️ [Open question card](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000006>) · 30m · [Card](<https://dash.example/firstmate/?item=need-open>)
+[em][em]↳ 👉 1. Answer the question in the menu
+✍️ [need-trade](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000007>) · 40m · [Card](<https://dash.example/firstmate/?item=need-trade>)
+[em][em]↳ 👉 1. Open the card and do the step it names.
+✍️ [Approve the restart](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000004>) · 50m · [Card](<https://dash.example/firstmate/?item=need-wait>)
+[em][em]↳ 👉 1. Tap Approve on the restart message…
+✍️ [Pick the data route](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000005>) · 1h 10m · [Card](<https://dash.example/firstmate/?item=need-root>)
+[em][em]↳ 👉 1. Pick one route in the menu
+[em][em]↳ 🔓 unblocks 1 card
+[zwsp]
+━━━━━━━━━━━━━━━━━━━━
+📋 **Master queue** · updated <t:1794582000:t>
+🗂️ [Dashboard](<https://dash.example/firstmate/>)
+━━━━━━━━━━━━━━━━━━━━
+
+===== empty board, message 1 of 1 =====
+━━━━━━━━━━━━━━━━━━━━
+📋 **Master queue** · updated <t:1794582000:t>
+🗂️ [Dashboard](<https://dash.example/firstmate/>)
+━━━━━━━━━━━━━━━━━━━━
+———————————
+✅ No jobs queued, running or finished in the last 12 h.
+━━━━━━━━━━━━━━━━━━━━
+📋 **Master queue** · updated <t:1794582000:t>
+🗂️ [Dashboard](<https://dash.example/firstmate/>)
+━━━━━━━━━━━━━━━━━━━━
+
+===== empty board with notice, blockers and autogrind, message 1 of 1 =====
+━━━━━━━━━━━━━━━━━━━━
+📋 **Master queue** · updated <t:1794582000:t>
+🗂️ [Dashboard](<https://dash.example/firstmate/>)
+━━━━━━━━━━━━━━━━━━━━
+⏸️ **Paused**: Rig maintenance (since 10m). Running jobs were interrupted; background and saved jobs wait; your messages still run. Tap ▶️ Resume or use /resume-work.
+🔕 **Owner alerts paused** until <t:1794585600:t> (1h left) · Meeting · `/alerts resume` ends it
+[zwsp]
+🚧 **Blockers** (2)
+———————————
+2 active blockers → [list](<https://dash.example/firstmate/?tab=blocked>)
+———————————
+✅ No jobs queued, running or finished in the last 12 h.
+━━━━━━━━━━━━━━━━━━━━
+📋 **Master queue** · updated <t:1794582000:t>
+🗂️ [Dashboard](<https://dash.example/firstmate/>)
+━━━━━━━━━━━━━━━━━━━━
+
+===== edge board (no dashboard, deleted channels, no bots counts), message 1 of 4 =====
+━━━━━━━━━━━━━━━━━━━━
+📋 **Master queue** · updated <t:1794582000:t>
+[zwsp]
+<a:spin_gear:1> **Running** (2)
+———————————
+discord 1 · other 1 · 🖥️ 1 rig
+
+===== edge board (no dashboard, deleted channels, no bots counts), message 2 of 4 =====
+[cont]━━━━━━━━━━━━━━━━━━━━
+[zwsp]
+⛔ **Blocked** (1)
+———————————
+meta-dev 1
+
+===== edge board (no dashboard, deleted channels, no bots counts), message 3 of 4 =====
+[cont]🚧 **Blockers** (1)
+———————————
+1 active blocker
+
+===== edge board (no dashboard, deleted channels, no bots counts), message 4 of 4 =====
+[cont][zwsp]
+📊 **Stats**
+———————————
+🤖 **Bots:** 2 linked to cards
+🏁 **Finished, last 12 h:** 1
+[zwsp]
+━━━━━━━━━━━━━━━━━━━━
+📋 **Master queue** · updated <t:1794582000:t>
+━━━━━━━━━━━━━━━━━━━━
+
+===== single lines =====
+autogrind off, none today: 🤖 **Autogrind:** 0 today · ⏸️ off → [list](<https://dash.example/firstmate/?tab=all&by=autogrind>)
+autogrind 8 today: 🤖 **Autogrind:** 8 today → [list](<https://dash.example/firstmate/?tab=all&by=autogrind>)
+autogrind, no dashboard: 🤖 **Autogrind:** 1 today
+bots, no counts file: 3 linked to cards
+bots, nothing down: 5 running · 2 scheduled
+bots, no unit list: 5 running · 2 scheduled · ⚠️ 3 down
+bots, units without a card only: 1 running · 0 scheduled · ⚠️ 2 down (2 without a card)
+bots, no dashboard, needs-you not on the board: 4 running · 1 scheduled · ⚠️ 3 down (⛔ 1 blocked · 🔧 2 needs a check)
+
+===== buttons (message ending Running) =====
+▶️ Show all running (15)  (mqrun:show)
+◀️ Hide running  (mqrun:hide)
+▶️ Show all queued (12)  (mqqueued:show)
+◀️ Hide queued  (mqqueued:hide)
+⏸️ Pause all  (maint:pause)
+▶️ Resume all  (maint:resume)
+⏸️ Pause autogrind  (autogrind:off)
+▶️ Start autogrind  (autogrind:on)

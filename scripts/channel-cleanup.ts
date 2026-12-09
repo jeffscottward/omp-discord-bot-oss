@@ -1,16 +1,17 @@
-import { channelMention, setMentionCheck } from "../src/mention.ts";
+import { channelMention, setMentionCheck } from "../src/format/mention.ts";
 // Idle channel/tab cleanup (owner 2026-10-18). Default is a dry run; --apply acts.
 //   bun scripts/channel-cleanup.ts [--apply] [--threshold-h N] [--no-ask]
 // Finished channels (final report, no open question, agent idle, nothing running): close the Herdr
-// tab, then move the channel to 📦 Archive (never delete). Unsure channels: ONE batched ask block in
-// #main-github-firstmate via the bot's loopback /post, at most once per channel per week.
+// tab; the channel is not moved (owner 2026-10-23). scripts/purge-archive.py deletes it after 7 idle days with no
+// open work, once the learners processed its log (owner 2026-11-05). Unsure channels: ONE batched ask block in
+// #rig-github-firstmate via the bot's loopback /post, at most once per channel per week.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { CONFIG, FIRSTMATE_CHANNEL_ID, FM_DIR, GUILD_ID, HTTP_PORT, OWNER_ID, STATE_DIR } from "../src/config.ts";
-import { ARCHIVE_IDS, DETACHED_CHANNEL_IDS, HOSTS, paneCategoryIds, pickArchive, sh, type MirrorEntry } from "../src/mirror.ts";
-import { classify, discord, dueForAsk, fetchMessages, loadToken, paneBusy, sessionEnded, trackerOpen, type Verdict } from "../src/cleanup.ts";
-import { askedAgainOpen, askSetId, CLOSED_LINE, discordLink, menuQuestion, staleCards, staleMenus, type Card, type ChannelState, type MenuMsg } from "../src/cardsweep.ts";
-import { ASK_TTL_MS } from "../src/ask.ts";
+import { ARCHIVE_IDS, DETACHED_CHANNEL_IDS, HOSTS, paneCategoryIds, pickArchive, sh, type MirrorEntry } from "../src/mirror/mirror.ts";
+import { classify, discord, dueForAsk, fetchMessages, loadToken, paneBusy, sessionEnded, trackerOpen, type Verdict } from "../src/channels/cleanup.ts";
+import { askedAgainOpen, askSetId, CLOSED_LINE, discordLink, menuQuestion, staleCards, staleMenus, type Card, type ChannelState, type MenuMsg } from "../src/board/cardsweep.ts";
+import { ASK_TTL_MS } from "../src/ask/ask.ts";
 import { spawnSync } from "node:child_process";
 
 const args = process.argv.slice(2);
@@ -80,7 +81,7 @@ for (const e of entries) {
   if (e.archived || seen.has(e.channelId) || DETACHED_CHANNEL_IDS.has(e.channelId) || CONFIG.keepChannelIds.includes(e.channelId)) continue; // keep: standing channels (owner 2026-10-22)
   seen.add(e.channelId);
   const ch = chanById.get(e.channelId);
-  // Owner 2026-10-30: pane channels live in 🖥️ Main, 💻 Second, their overflow and the stack categories.
+  // Owner 2026-10-30: pane channels live in 🖥️ Rig, 💻 Mac, their overflow and the stack categories.
   if (!ch || !paneCats.has(ch.parent_id ?? "")) continue; // pinned/archived/other: leave
   const panes = panesByHost.get(e.machine);
   if (!panes) { log(`skip ${ch.name}: ${e.machine} unreadable`); continue; }
@@ -111,7 +112,7 @@ for (const r of results.sort((a, b) => b.idleH - a.idleH))
   log(`${r.v.kind.padEnd(9)} ${r.idleH.toFixed(1).padStart(6)} h  ${r.e.machine}  #${r.e.name}  (${r.v.reason})`);
 
 const archived: string[] = [];
-// Owner 2026-11-05 (msg 100000000000000053): finished tabs close in any category; the 2026-11-01 40-channel gate is
+// Owner 2026-11-05 (msg 100000000000000128): finished tabs close in any category; the 2026-11-01 40-channel gate is
 // superseded (card channel-purge-stuck). scripts/purge-archive.py deletes the channel once it is 7 days idle.
 const finished = results.filter((x) => x.v.kind === "finished");
 for (const r of finished) {
@@ -193,11 +194,12 @@ for (const c of chans.filter((c) => c.type === 0 && !ARCHIVE_IDS.includes(c.pare
 }
 // 1b. Card delete-answered-pointers (owner 2026-11-05): stale "❓ Open question" / "⏳ Still waiting" pointer lines of
 // answered or closed menus are deleted (the bot does it; only it knows every set's state). Dry run lists only.
+// Card fm-ask-close-and-stale-host: the bot runs the sweep in the background and logs its counts ("pointer sweep: …").
 try {
   const port = Number(process.env.OMP_BOT_HTTP_PORT ?? 47821);
-  const r = await globalThis.fetch(`http://127.0.0.1:${port}/asks/pointers/sweep`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ apply }), signal: AbortSignal.timeout(120_000) });
-  const j = (await r.json()) as { scanned?: number; stale?: unknown[]; deleted?: number };
-  log(`POINTERS scanned=${j.scanned ?? 0} stale=${j.stale?.length ?? 0} deleted=${j.deleted ?? 0}${apply ? "" : " (dry run)"}`);
+  const r = await globalThis.fetch(`http://127.0.0.1:${port}/asks/pointers/sweep`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ apply }), signal: AbortSignal.timeout(20_000) });
+  const j = (await r.json()) as { started?: boolean; apply?: boolean; error?: string };
+  log(j.error ? `pointer sweep failed: ${j.error}` : `POINTERS sweep ${j.started ? "started" : `not started (a ${j.apply ? "" : "dry-run "}sweep is running)`} in the bot${apply ? "" : " (dry run)"}; counts in the bot log, the list in GET /asks/pointers/sweep`);
 } catch (e) {
   log(`pointer sweep failed: ${(e as Error).message}`);
 }

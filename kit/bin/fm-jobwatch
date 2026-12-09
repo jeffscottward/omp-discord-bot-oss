@@ -1,0 +1,771 @@
+#!/usr/bin/env python3
+"""fm-jobwatch: 30-second deterministic self-healing watcher for spawned jobs, Boat workers, and missing Discord channels.
+
+Owner 2026-11-22:
+- Heal spawned jobs that lack a dedicated Discord channel (never leave them stuck in a stack thread):
+  call POST /mirror/ensure (bounded, respects rate limits), then post the task into the dedicated
+  channel and link it from the stack thread once healed.
+- Heal Boat wrapper panes stuck at a bare bash prompt (no fm-boat-worker running, no receipt) by
+  relaunching fm-boat-worker cleanly with a shell-readiness handshake (max 2 attempts per pane).
+- Re-queue stranded `partial [job ended; no receipt; needs check]` cards (no owner gate, no blocker)
+  back to `planned` so fm-autogrind puts them straight back on Boat (max 2 attempts per 6 h).
+- Never sends `herdr agent prompt` or keys to existing local OMP panes or focused panes (AGENTS.md).
+
+Usage: fm-jobwatch [--dry-run] [--json]
+"""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import json
+import os
+import re
+import shlex
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from typing import Any
+
+HOME = os.path.expanduser("~")
+SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
+BOT_ROOT = os.path.realpath(os.path.join(SCRIPT_DIR, "..", ".."))
+SCRIPTS_DIR = os.path.join(BOT_ROOT, "scripts")
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+if SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, SCRIPTS_DIR)
+
+import fm_boat  # noqa: E402
+import fm_retarget  # noqa: E402
+import fm_status_msg  # noqa: E402
+STATE_DIR = os.environ.get("FM_SPAWN_STATE") or os.path.join(HOME, ".local/state/fm-spawn")
+SPAWNED_PATH = os.environ.get("FM_JOBWATCH_SPAWNED") or os.path.join(STATE_DIR, "spawned.jsonl")
+SPAWN_LOG_PATH = os.environ.get("FM_JOBWATCH_SPAWN_LOG") or os.path.join(STATE_DIR, "fm-spawn.log")
+JW_STATE_PATH = os.environ.get("FM_JOBWATCH_STATE") or os.path.join(STATE_DIR, "jobwatch-state.json")
+JW_LOCK_PATH = os.environ.get("FM_JOBWATCH_LOCK") or os.path.join(STATE_DIR, "jobwatch.lock")
+PAUSED_PATH = os.environ.get("OMP_MAINT_PAUSED") or os.path.join(HOME, ".local/state/omp-maintenance/paused.json")
+AGENTS_PATH = os.environ.get("FM_SPAWN_AGENTS") or os.path.join(HOME, ".local/share/omp-discord-bot/agents.json")
+FM_DIR = os.environ.get("FM_DIR") or os.path.join(HOME, "Documents/reports/web/firstmate")
+ITEMS_PATH = os.environ.get("FM_SPAWN_ITEMS") or os.path.join(FM_DIR, "items.json")
+RECEIPTS_DIR = os.environ.get("FM_RECEIPTS_DIR") or os.path.join(FM_DIR, "receipts")
+BOT_URL = (os.environ.get("FM_BOT_URL") or "http://127.0.0.1:47821").rstrip("/")
+HERDR_BIN = os.environ.get("HERDR_BIN") or shutil.which("herdr") or os.path.join(HOME, ".local/bin/herdr")
+FM_BIN = os.environ.get("FM_SPAWN_FM") or shutil.which("fm") or os.path.join(HOME, ".local/bin/fm")
+BOAT_BIN = os.environ.get("FM_BOAT_BIN") or shutil.which("boat") or os.path.join(HOME, ".local/bin/boat")
+
+MAX_SPAWN_AGE_S = 24 * 3600
+BOAT_MIN_AGE_S = 45
+CHANNEL_MIN_AGE_S = 35
+CHANNEL_POST_MIN_AGE_S = 130
+ENSURE_COOLDOWN_S = 60
+RELAUNCH_COOLDOWN_S = 90
+RELAUNCH_MAX = 2
+POST_ERROR_COOLDOWN_S = 300
+STOP_NOTE_MARKERS = ("Paused", "Stopped by owner", "Stopped:", "⏹️", "⏸️")
+R8_STOPPED_MARKER = "job stopped; no receipt; needs check"
+REQUEUE_WINDOW_S = 6 * 3600
+REQUEUE_MAX = 2
+STATE_TTL_S = 48 * 3600
+
+OWNER_GATE_RISKS = frozenset(
+    {"orders", "arming", "risk-settings", "money", "secrets", "destructive", "paid-cost"}
+)
+BOAT_WORKER_PANE_RE = re.compile(r"(?:^|[\s/])fm-boat-worker(?:\s|$).*?--pane[=\s]+(\S+)")
+PLAIN_SHELLS = frozenset({"bash", "zsh"})
+
+
+def _slug(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", (s or "").lower()).strip("-")[:48] or "work"
+
+
+def _resolve_worker_bin() -> str:
+    installed = os.path.join(HOME, ".local/share/harness-tick/current/bot/scripts/fm-boat-worker")
+    if os.path.isfile(installed) and os.access(installed, os.X_OK):
+        return installed
+    local = os.path.join(SCRIPTS_DIR, "fm-boat-worker")
+    if os.path.isfile(local) and os.access(local, os.X_OK):
+        return local
+    return installed
+
+
+def _load_json(path: str, default: Any) -> Any:
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return default
+
+
+def _save_json_atomic(path: str, data: Any) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.tmp.{os.getpid()}"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
+def _read_spawned_latest(path: str, now_ms: int) -> list[dict[str, Any]]:
+    """Return latest spawned.jsonl row per pane within MAX_SPAWN_AGE_S."""
+    by_pane: dict[str, dict[str, Any]] = {}
+    cutoff = now_ms - MAX_SPAWN_AGE_S * 1000
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(row, dict):
+                    continue
+                pane = row.get("pane")
+                ts_ms = row.get("tsMs")
+                if not isinstance(pane, str) or not pane or not isinstance(ts_ms, (int, float)):
+                    continue
+                if ts_ms < cutoff:
+                    continue
+                prev = by_pane.get(pane)
+                if prev is None or ts_ms >= prev.get("tsMs", 0):
+                    by_pane[pane] = row
+    except FileNotFoundError:
+        return []
+    return list(by_pane.values())
+
+
+def _read_items_map(path: str) -> tuple[dict[str, dict[str, Any]], set[str]]:
+    raw = _load_json(path, [])
+    lst = raw if isinstance(raw, list) else (raw.get("items", []) if isinstance(raw, dict) else [])
+    by_id: dict[str, dict[str, Any]] = {}
+    done_ids: set[str] = set()
+    for c in lst:
+        if isinstance(c, dict) and isinstance(c.get("id"), str):
+            by_id[c["id"]] = c
+            if c.get("s") == "done":
+                done_ids.add(c["id"])
+    return by_id, done_ids
+
+
+def _receipt_after_spawn(receipts_dir: str, card: str | None, spawn_ts_ms: float) -> bool:
+    if not card:
+        return False
+    p = os.path.join(receipts_dir, f"{card}.json")
+    if not os.path.isfile(p):
+        return False
+    try:
+        data = _load_json(p, {})
+        ts = data.get("tsMs") if isinstance(data, dict) else None
+        if isinstance(ts, (int, float)):
+            return ts >= spawn_ts_ms
+        return os.path.getmtime(p) * 1000 >= spawn_ts_ms
+    except OSError:
+        return False
+
+
+def _boat_worker_panes(ps_raw: str) -> set[str]:
+    out: set[str] = set()
+    for line in ps_raw.splitlines():
+        m = BOAT_WORKER_PANE_RE.search(line)
+        if m:
+            out.add(m.group(1))
+    return out
+
+
+def _parse_spawn_log(path: str) -> tuple[set[str], set[tuple[str, str]]]:
+    """Return (panes_that_fell_back, set of (pane, channelId) already posted by fm-spawn)."""
+    fell_back: set[str] = set()
+    posted: set[tuple[str, str]] = set()
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            lines = f.readlines()[-2000:]
+    except OSError:
+        return fell_back, posted
+    re_fb = re.compile(r"channel: no mirrored channel for (\S+)")
+    re_post = re.compile(r"channel: (\S+) \(.*?\) -> (\d{17,20}): posted\b")
+    for line in lines:
+        m1 = re_fb.search(line)
+        if m1:
+            fell_back.add(m1.group(1))
+        m2 = re_post.search(line)
+        if m2:
+            posted.add((m2.group(1), m2.group(2)))
+    return fell_back, posted
+
+
+def _dedicated_channel_for_pane(entries: list[dict[str, Any]], pane: str, tab: str | None) -> tuple[str | None, bool]:
+    """Return (channelId, threadOnly) for a non-archived rig mirror entry matching pane/tab."""
+    targets = {pane}
+    if tab:
+        targets.add(tab)
+    for e in entries:
+        if not isinstance(e, dict) or e.get("archived"):
+            continue
+        if e.get("machine", "rig") != "rig":
+            continue
+        if e.get("paneId") in targets or e.get("tabId") in targets:
+            ch = e.get("channelId")
+            if isinstance(ch, str) and ch:
+                return ch, bool(e.get("threadOnly"))
+    return None, False
+
+
+def _build_healed_task_text(row: dict[str, Any]) -> str:
+    label = row.get("label") or row.get("card") or row.get("pane") or "job"
+    card = row.get("card") or "-"
+    stack = row.get("stack") or "-"
+    task = row.get("task") or ""
+    head = f"📝 **Task** (healed channel): {label}\nCard: `{card}` · stack: {stack}\n"
+    body = ""
+    if task and os.path.isfile(task):
+        try:
+            body = open(task, encoding="utf-8", errors="replace").read().strip()
+        except OSError:
+            body = ""
+    body = body.replace("```ask", "```text")
+    if len(body) > 1300:
+        body = body[:1300].rstrip() + "\n…"
+    tail = f"Task file: `{task}`" if task else f"Mirrors Herdr pane `{row.get('pane')}`."
+    return head + (f"\n{body}\n\n" if body else "") + tail
+
+
+def _default_http_json(method: str, url: str, body: dict[str, Any] | None = None, timeout: float = 15.0) -> tuple[int, dict[str, Any]]:
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    headers = {"content-type": "application/json"} if data is not None else {}
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            return resp.status, json.loads(raw) if raw.strip() else {}
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode("utf-8", errors="replace")
+        try:
+            parsed = json.loads(raw) if raw.strip() else {}
+        except json.JSONDecodeError:
+            parsed = {"error": raw[:200]}
+        return e.code, parsed
+    except (TimeoutError, socket.timeout) as e:
+        return 0, {"error": str(e)}
+    except urllib.error.URLError as e:
+        if isinstance(e.reason, (TimeoutError, socket.timeout)):
+            return 0, {"error": str(e)}
+        return -1, {"error": str(e)}
+    except Exception as e:
+        return -1, {"error": str(e)}
+
+
+def _default_run(cmd: list[str], timeout: float = 20.0) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except (subprocess.TimeoutExpired, OSError) as e:
+        return subprocess.CompletedProcess(cmd, 124, "", str(e))
+
+
+def _prune_state(state: dict[str, Any], now_ms: int) -> None:
+    cutoff_ms = now_ms - STATE_TTL_S * 1000
+    for key in ("boatRelaunch", "ensureAttempt", "channelPosted", "channelPostAttempt"):
+        d = state.get(key)
+        if not isinstance(d, dict):
+            state[key] = {}
+            continue
+        for k in list(d.keys()):
+            v = d[k]
+            ts = v.get("at", 0) if isinstance(v, dict) else (v if isinstance(v, (int, float)) else 0)
+            if ts < cutoff_ms:
+                del d[k]
+    req = state.get("requeued")
+    if not isinstance(req, dict):
+        state["requeued"] = {}
+    else:
+        win_ms = now_ms - REQUEUE_WINDOW_S * 1000
+        for cid in list(req.keys()):
+            arr = [t for t in (req[cid] if isinstance(req[cid], list) else []) if isinstance(t, (int, float)) and t >= win_ms]
+            if arr:
+                req[cid] = arr
+            else:
+                del req[cid]
+
+
+def _cmd_arg_value(cmd: list[str], flag: str) -> str | None:
+    return fm_boat.worker_arg(cmd, flag)
+
+
+def _write_launcher(launch_dir: str, pane: str, cmd: list[str]) -> str:
+    """Write worker argv to a short launcher script so `herdr pane run` sends only `bash <file>`."""
+    return fm_boat.write_worker_launcher(launch_dir, pane, cmd)
+
+
+def _live_boat_sandboxes(run_fn, boat_bin: str) -> dict[str, str] | None:
+    """Return {sandbox_name: sandbox_id} from `boat list`, or None on error (fail closed)."""
+    r = run_fn([boat_bin, "list", "--filter", "rp", "--json", "--no-update"])
+    if r.returncode != 0 or not r.stdout.strip():
+        return None
+    try:
+        data = json.loads(r.stdout)
+    except json.JSONDecodeError:
+        return None
+    out: dict[str, str] = {}
+    for sb in data.get("sandboxes", []) if isinstance(data, dict) else []:
+        if isinstance(sb, dict) and isinstance(sb.get("name"), str) and isinstance(sb.get("id"), str):
+            out[sb["name"]] = sb["id"]
+    return out
+
+
+def _extract_boat_worker_map(text: str, out: dict[str, list[str]]) -> None:
+    for line in text.splitlines():
+        if "boat_worker" not in line:
+            continue
+        idx = line.find("{")
+        if idx == -1:
+            continue
+        try:
+            obj = json.loads(line[idx:])
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        pane = obj.get("pane")
+        bw = obj.get("boat_worker")
+        if isinstance(pane, str) and pane and isinstance(bw, list) and bw and all(isinstance(x, str) for x in bw):
+            out[pane] = bw
+
+
+def _recover_boat_worker_argvs(spawn_log_path: str, run_fn) -> dict[str, list[str]]:
+    """Recover exact fm-spawn `boat_worker` argvs (including suffixed branch names) from log/journal."""
+    out: dict[str, list[str]] = {}
+    try:
+        with open(spawn_log_path, encoding="utf-8", errors="replace") as f:
+            _extract_boat_worker_map("".join(f.readlines()[-2000:]), out)
+    except OSError:
+        pass
+    r = run_fn(["journalctl", "--user", "-o", "cat", "--since", "-24h", "--grep=boat_worker", "--no-pager"])
+    if r.returncode == 0 and r.stdout:
+        _extract_boat_worker_map(r.stdout, out)
+    return out
+
+
+def _shell_ready_handshake(run_fn, herdr_bin: str, pane: str) -> bool:
+    token = f"{os.getpid()}-{int(time.time() * 1000)}"
+    marker = f"FMJW-READY-{token}"
+    for _ in range(2):
+        run_fn([herdr_bin, "pane", "run", pane, f"printf 'FMJW-%s\\n' READY-{token}"])
+        r = run_fn([herdr_bin, "pane", "wait-output", pane, "--match", marker, "--timeout", "2500"])
+        if r.returncode == 0:
+            try:
+                parsed = json.loads(r.stdout) if r.stdout.strip() else {}
+            except json.JSONDecodeError:
+                parsed = {}
+            if not (isinstance(parsed, dict) and parsed.get("error")):
+                return True
+    return False
+
+
+def run_once(
+    *,
+    dry_run: bool = False,
+    now_ms: int | None = None,
+    spawned_path: str = SPAWNED_PATH,
+    spawn_log_path: str = SPAWN_LOG_PATH,
+    state_path: str = JW_STATE_PATH,
+    paused_path: str = PAUSED_PATH,
+    agents_path: str = AGENTS_PATH,
+    items_path: str = ITEMS_PATH,
+    receipts_dir: str = RECEIPTS_DIR,
+    bot_url: str = BOT_URL,
+    herdr_bin: str = HERDR_BIN,
+    fm_bin: str = FM_BIN,
+    boat_bin: str = BOAT_BIN,
+    launch_dir: str | None = None,
+    worker_bin: str | None = None,
+    run_fn=_default_run,
+    http_fn=_default_http_json,
+) -> dict[str, Any]:
+    now_ms = int(now_ms if now_ms is not None else time.time() * 1000)
+    actions: list[dict[str, Any]] = []
+
+    if paused_path and os.path.exists(paused_path):
+        return {"paused": True, "actions": actions}
+
+    state = _load_json(state_path, {})
+    if not isinstance(state, dict):
+        state = {}
+    _prune_state(state, now_ms)
+
+    # Read live Herdr panes
+    r_panes = run_fn([herdr_bin, "pane", "list"])
+    live_panes: dict[str, dict[str, Any]] = {}
+    if r_panes.returncode == 0 and r_panes.stdout.strip():
+        try:
+            for p in json.loads(r_panes.stdout).get("result", {}).get("panes", []):
+                if isinstance(p, dict) and isinstance(p.get("pane_id"), str):
+                    live_panes[p["pane_id"]] = p
+        except json.JSONDecodeError:
+            pass
+
+    # Read running fm-boat-worker processes
+    r_ps = run_fn(["ps", "-eo", "args"])
+    active_boat_panes = _boat_worker_panes(r_ps.stdout) if r_ps.returncode == 0 else set()
+
+    spawned = _read_spawned_latest(spawned_path, now_ms)
+    items_by_id, done_ids = _read_items_map(items_path)
+    items_list = list(items_by_id.values())
+
+    def _jw_receipt(cid: str) -> dict[str, Any] | None:
+        if not cid or "/" in cid or "\\" in cid:
+            return None
+        d = _load_json(os.path.join(receipts_dir, f"{cid}.json"), None)
+        return d if isinstance(d, dict) else None
+
+    jw_omap = fm_retarget.active_orphan_map(items_list, receipt_fn=_jw_receipt)
+    jw_pending = fm_retarget.boat_mr_pending_blockers(
+        items_list,
+        receipt_fn=_jw_receipt,
+        now_ms=now_ms,
+        orphan_map=jw_omap,
+        running_jobs=[{"id": p, "status": "working"} for p in active_boat_panes],
+    )
+    done_ids = done_ids - set(jw_omap) - set(jw_pending)
+    fell_back_panes, spawn_posted = _parse_spawn_log(spawn_log_path)
+    agents_raw = _load_json(agents_path, [])
+    agents_entries = agents_raw if isinstance(agents_raw, list) else []
+
+    # Stack thread map from bot /health (only fetched on demand if needed)
+    stack_threads: dict[str, str] | None = None
+
+    def get_stack_thread(stack: str | None) -> str | None:
+        nonlocal stack_threads
+        if not stack:
+            return None
+        if stack_threads is None:
+            stack_threads = {}
+            code, data = http_fn("GET", f"{bot_url}/health", None)
+            if code == 200 and isinstance(data, dict):
+                for st in data.get("stacks", []):
+                    if isinstance(st, dict) and isinstance(st.get("stack"), str) and isinstance(st.get("threadId"), str):
+                        stack_threads[st["stack"]] = st["threadId"]
+        return stack_threads.get(stack)
+
+    wbin = worker_bin or _resolve_worker_bin()
+    boat_relaunched_now: set[str] = set()
+    w1_touched_cards: set[str] = set()
+    ldir = launch_dir or os.path.join(os.path.dirname(state_path), "boat-launch")
+    boat_sandboxes: dict[str, str] | None | bool = False  # False = not yet fetched; None = fetch failed
+    recovered_argvs: dict[str, list[str]] | None = None
+
+    # ---------- W1: Stuck Boat wrapper panes (plain bash, no fm-boat-worker, no receipt) ----------
+    boat_off_path = os.path.join(os.path.dirname(spawned_path), "boat.off")
+    boat_paused = os.path.exists(boat_off_path)
+    for row in spawned:
+        if row.get("mode") != "boat":
+            continue
+        if boat_paused:
+            continue
+        pane = row["pane"]
+        if pane not in live_panes or pane in active_boat_panes:
+            continue
+        pinfo = live_panes[pane]
+        if pinfo.get("focused"):
+            continue
+        age_s = (now_ms - row["tsMs"]) / 1000.0
+        if age_s < BOAT_MIN_AGE_S:
+            continue
+        card = row.get("card")
+        c = items_by_id.get(card) if card else None
+        state_w1 = c.get("s") if c else None
+        if c:
+            note_w1 = str(c.get("n") or "")
+            job_val = c.get("job")
+            job_tags = [str(x) for x in job_val] if isinstance(job_val, list) else ([str(job_val)] if job_val else [])
+            # Close R8 dead zone: inspect R8-demoted `partial` cards whose `job` pane is still listed here.
+            r8_demoted = (
+                state_w1 == "partial"
+                and pane in job_tags
+                and R8_STOPPED_MARKER in note_w1
+                and not c.get("q")
+                and not str(c.get("action") or "").strip()
+            )
+            if state_w1 not in ("planned", "running") and not r8_demoted:
+                continue
+            if (c.get("risk") or "") in OWNER_GATE_RISKS:
+                continue
+            if any(tok in note_w1 for tok in STOP_NOTE_MARKERS) or "usage_depleted" in note_w1 or note_w1.startswith("⏳"):
+                continue
+            if state_w1 == "running" and job_tags and pane not in job_tags:
+                continue
+            if r8_demoted:
+                raw_blockers = c.get("blockedBy")
+                blockers_w1 = raw_blockers if isinstance(raw_blockers, list) else (re.split(r"[,\s]+", str(raw_blockers)) if raw_blockers else [])
+                if any(b and b not in done_ids for b in blockers_w1):
+                    continue
+        if _receipt_after_spawn(receipts_dir, card, row["tsMs"]):
+            continue
+
+        # Verify pane foreground is a plain shell (never disturb running processes or OMP)
+        pi = run_fn([herdr_bin, "pane", "process-info", "--pane", pane])
+        fg_names: list[str] = []
+        if pi.returncode == 0 and pi.stdout.strip():
+            try:
+                fg = json.loads(pi.stdout).get("result", {}).get("process_info", {}).get("foreground_processes", [])
+                fg_names = [str(x.get("name") or "") for x in fg if isinstance(x, dict)]
+            except json.JSONDecodeError:
+                continue
+        if not fg_names or not all(n in PLAIN_SHELLS for n in fg_names):
+            continue
+
+        rec = state["boatRelaunch"].get(pane) or {"count": 0, "at": 0, "failed": False}
+        if rec.get("failed"):
+            continue
+        if rec["count"] >= RELAUNCH_MAX:
+            if not dry_run and card:
+                run_fn(
+                    [
+                        fm_bin,
+                        "receipt",
+                        card,
+                        "failed",
+                        f"fm-jobwatch: Boat worker did not stay running after {RELAUNCH_MAX} auto-relaunches in {pane}",
+                    ]
+                )
+            rec["failed"] = True
+            rec["at"] = now_ms
+            state["boatRelaunch"][pane] = rec
+            actions.append({"rule": "W1-cap", "pane": pane, "card": card, "dryRun": dry_run})
+            continue
+        if now_ms - rec["at"] < RELAUNCH_COOLDOWN_S * 1000:
+            continue
+
+        saved_argv = row.get("boat_worker")
+        if not (isinstance(saved_argv, list) and saved_argv and all(isinstance(x, str) for x in saved_argv)):
+            if recovered_argvs is None:
+                recovered_argvs = _recover_boat_worker_argvs(spawn_log_path, run_fn)
+            saved_argv = recovered_argvs.get(pane)
+        if not (isinstance(saved_argv, list) and saved_argv and all(isinstance(x, str) for x in saved_argv)):
+            actions.append({"rule": "W1-skip-no-argv", "pane": pane, "card": card})
+            continue
+        cmd = [wbin, *saved_argv[1:]]
+        if "--pane" not in cmd:
+            cmd += ["--pane", pane]
+
+        # Guard against duplicating an already-live paid Boat sandbox (fail closed if `boat list` fails).
+        if boat_sandboxes is False:
+            boat_sandboxes = _live_boat_sandboxes(run_fn, boat_bin)
+        if boat_sandboxes is None:
+            actions.append({"rule": "W1-skip-boat-list-err", "pane": pane, "card": card})
+            continue
+        sb_name = _cmd_arg_value(cmd, "--name") or fm_boat.sanitize_sandbox_name(row.get("label") or card or pane, card)
+        if sb_name in boat_sandboxes:
+            actions.append({"rule": "W1-skip-existing-sandbox", "pane": pane, "card": card, "sandbox": boat_sandboxes[sb_name]})
+            continue
+
+        attempt = rec["count"] + 1
+        if not dry_run:
+            launcher = _write_launcher(ldir, pane, cmd)
+            if not _shell_ready_handshake(run_fn, herdr_bin, pane):
+                rec["count"] = attempt
+                rec["at"] = now_ms
+                state["boatRelaunch"][pane] = rec
+                actions.append({"rule": "W1-shell-not-ready", "pane": pane, "card": card, "attempt": attempt})
+                continue
+            rr = run_fn([herdr_bin, "pane", "run", pane, f"bash {shlex.quote(launcher)}"])
+            rec["count"] = attempt
+            rec["at"] = now_ms
+            state["boatRelaunch"][pane] = rec
+            if rr.returncode != 0:
+                actions.append({"rule": "W1-err", "pane": pane, "card": card, "attempt": attempt, "rc": rr.returncode})
+                continue
+            if card:
+                run_fn([fm_bin, "field", card, "job", pane, "--force"])
+                from_states = state_w1 if state_w1 in ("planned", "running", "partial") else "planned,running,partial"
+                run_fn(
+                    [
+                        fm_bin,
+                        "set",
+                        card,
+                        "running",
+                        f"🔄 fm-jobwatch: auto-relaunched Boat worker (attempt {attempt}/{RELAUNCH_MAX})",
+                        "--from",
+                        from_states,
+                    ]
+                )
+                w1_touched_cards.add(card)
+            boat_relaunched_now.add(pane)
+        actions.append({"rule": "W1-relaunch", "pane": pane, "card": card, "attempt": attempt, "dryRun": dry_run})
+
+    # ---------- W2: Missing dedicated Discord channel auto-heal & stack-thread promotion ----------
+    ensure_paused_until = int(state.get("ensurePausedUntil") or 0)
+    for row in spawned:
+        pane = row["pane"]
+        if pane not in live_panes:
+            continue
+        age_s = (now_ms - row["tsMs"]) / 1000.0
+        if age_s < CHANNEL_MIN_AGE_S:
+            continue
+        card = row.get("card")
+        c = items_by_id.get(card) if card else None
+        if c and c.get("s") in ("done", "failed"):
+            continue
+        if _receipt_after_spawn(receipts_dir, card, row["tsMs"]):
+            continue
+        # Only try to ensure channel for a Boat pane if fm-boat-worker is actually alive (or just relaunched)
+        if row.get("mode") == "boat" and pane not in active_boat_panes and pane not in boat_relaunched_now:
+            continue
+
+        ch_id, thread_only = _dedicated_channel_for_pane(agents_entries, pane, row.get("tab"))
+        just_healed = False
+
+        # W2a: Missing or threadOnly -> request one coalesced mirror sync via POST /mirror/ensure
+        if (not ch_id or thread_only) and now_ms >= ensure_paused_until:
+            last_try = int((state["ensureAttempt"].get(pane) or {}).get("at", 0))
+            if now_ms - last_try >= ENSURE_COOLDOWN_S * 1000:
+                if dry_run:
+                    actions.append({"rule": "W2a-ensure", "pane": pane, "card": card, "dryRun": True})
+                else:
+                    code, data = http_fn("POST", f"{bot_url}/mirror/ensure", {"pane": pane})
+                    state["ensureAttempt"][pane] = {"at": now_ms, "code": code}
+                    if code == 200 and isinstance(data, dict):
+                        pu = int(data.get("pausedUntil") or 0)
+                        if pu > now_ms:
+                            ensure_paused_until = pu
+                            state["ensurePausedUntil"] = pu
+                        if data.get("ok") and isinstance(data.get("channelId"), str) and not data.get("threadOnly"):
+                            ch_id = data["channelId"]
+                            thread_only = False
+                            just_healed = True
+                    actions.append(
+                        {"rule": "W2a-ensure", "pane": pane, "card": card, "code": code, "healedChannel": ch_id if just_healed else None}
+                    )
+
+        # W2b: Dedicated channel exists now -> ensure task was posted and promote out of stack thread
+        if ch_id and not thread_only:
+            already = state["channelPosted"].get(pane)
+            if already and already.get("channelId") == ch_id:
+                continue
+            if (pane, ch_id) in spawn_posted:
+                state["channelPosted"][pane] = {"channelId": ch_id, "at": now_ms, "by": "fm-spawn"}
+                continue
+            fell_back = pane in fell_back_panes
+            if not (fell_back or just_healed or age_s >= CHANNEL_POST_MIN_AGE_S):
+                continue
+            last_post_err = int((state["channelPostAttempt"].get(pane) or {}).get("at", 0))
+            if now_ms - last_post_err < POST_ERROR_COOLDOWN_S * 1000:
+                continue
+            if dry_run:
+                actions.append({"rule": "W2b-post", "pane": pane, "card": card, "channelId": ch_id, "fellBack": fell_back, "dryRun": True})
+                continue
+            post_body: dict[str, Any] = {"channel": ch_id, "text": _build_healed_task_text(row), "pane": pane, "taskEcho": True}  # task text for the job: no false-interaction check (card decided-line-reverse-button)
+            if card:
+                post_body["card"] = card
+            code, _ = http_fn("POST", f"{bot_url}/post", post_body)
+            if code == 200:
+                state["channelPosted"][pane] = {"channelId": ch_id, "at": now_ms, "by": "fm-jobwatch"}
+                state["channelPostAttempt"].pop(pane, None)
+                stack_notified = False
+                if fell_back:
+                    th_id = get_stack_thread(row.get("stack"))
+                    if th_id:
+                        lbl = row.get("label") or card or pane
+                        healed_text = fm_status_msg.format_status_message(
+                            "✅ **Channel healed**",
+                            card_id=card or None,
+                            channel_id=ch_id,
+                            pane_id=pane,
+                            reason=f"dedicated channel ready for {lbl}",
+                        )
+                        hc, _ = http_fn(
+                            "POST",
+                            f"{bot_url}/post",
+                            {
+                                "channel": th_id,
+                                "text": healed_text,
+                            },
+                        )
+                        stack_notified = hc == 200
+                actions.append(
+                    {"rule": "W2b-post", "pane": pane, "card": card, "channelId": ch_id, "stackNotified": stack_notified}
+                )
+            elif code == 0:
+                # Transport timeout: the bot may have already posted the message; do not duplicate it.
+                state["channelPosted"][pane] = {"channelId": ch_id, "at": now_ms, "by": "fm-jobwatch-timeout"}
+                actions.append({"rule": "W2b-timeout", "pane": pane, "card": card, "channelId": ch_id})
+            else:
+                state["channelPostAttempt"][pane] = {"at": now_ms, "code": code}
+                actions.append({"rule": "W2b-err", "pane": pane, "card": card, "channelId": ch_id, "code": code})
+
+    # ---------- W3: Stranded partial [job ended; no receipt; needs check] auto-requeue ----------
+    for cid, c in items_by_id.items():
+        if cid in w1_touched_cards or c.get("s") != "partial":
+            continue
+        if c.get("job") or c.get("q") or c.get("action"):
+            continue
+        if (c.get("risk") or "") in OWNER_GATE_RISKS:
+            continue
+        raw_blockers = c.get("blockedBy")
+        blockers = raw_blockers if isinstance(raw_blockers, list) else (re.split(r"[,\s]+", str(raw_blockers)) if raw_blockers else [])
+        if any(b and b not in done_ids for b in blockers):
+            continue
+        note = str(c.get("n") or "")
+        if "job ended; no receipt; needs check" not in note:
+            continue
+        if any(tok in note for tok in STOP_NOTE_MARKERS):
+            continue
+        hist = state["requeued"].get(cid) or []
+        if len(hist) >= REQUEUE_MAX:
+            continue
+        attempt = len(hist) + 1
+        if not dry_run:
+            rr = run_fn(
+                [
+                    fm_bin,
+                    "set",
+                    cid,
+                    "planned",
+                    f"🔄 auto-healed by fm-jobwatch: previous job ended without receipt; re-queued for Boat/autogrind (attempt {attempt}/{REQUEUE_MAX})",
+                ]
+            )
+            if rr.returncode != 0:
+                actions.append({"rule": "W3-err", "card": cid, "rc": rr.returncode})
+                continue
+            hist.append(now_ms)
+            state["requeued"][cid] = hist
+        actions.append({"rule": "W3-requeue", "card": cid, "attempt": attempt, "dryRun": dry_run})
+
+    if not dry_run:
+        _save_json_atomic(state_path, state)
+
+    return {"paused": False, "actions": actions}
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="30-second self-healing watcher for Boat panes, missing channels, and stranded cards.")
+    ap.add_argument("--dry-run", action="store_true", help="Report actions without mutating panes, Discord, or cards.")
+    ap.add_argument("--json", action="store_true", help="Emit JSON summary.")
+    args = ap.parse_args(argv)
+
+    os.makedirs(os.path.dirname(JW_LOCK_PATH), exist_ok=True)
+    with open(JW_LOCK_PATH, "w", encoding="utf-8") as lk:
+        try:
+            fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if args.json:
+                print(json.dumps({"locked": True, "actions": []}))
+            return 0
+        res = run_once(dry_run=args.dry_run)
+
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False))
+    elif res.get("paused"):
+        print("fm-jobwatch: paused")
+    elif res["actions"]:
+        for a in res["actions"]:
+            print("fm-jobwatch:", json.dumps(a, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

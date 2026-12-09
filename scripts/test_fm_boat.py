@@ -1,0 +1,6786 @@
+#!/usr/bin/env python3
+"""Unit tests for Boat.dev routing (fm_boat.py, fm-boat-worker, fm-spawn, fm-autogrind)."""
+
+from __future__ import annotations
+
+import importlib.machinery
+import importlib.util
+import argparse
+import contextlib
+import io
+import json
+import os
+os.environ.setdefault("FM_BOAT_AUTO_OFF", "1")  # unit tests cover the old auto-flag writer; live runs keep it off
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+import unittest.mock
+from unittest import mock
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, HERE)
+# Never touch the live fm-spawn state (boat.off, fast-fail counter) or post to the real bot from tests.
+_STATE_TD = tempfile.mkdtemp(prefix="test-fm-boat-state-")
+os.environ["FM_SPAWN_STATE"] = _STATE_TD
+os.environ["FM_SPAWN_POST_URL"] = "http://127.0.0.1:1/noop"
+os.environ["FM_GITLAB_GATED_API"] = "off"
+os.environ["FM_GITLAB_GATED_FILE"] = "off"
+os.environ["FM_MAC_OVERFLOW"] = "0"  # isolated by default; TestRigOverflowToMac enables explicitly
+os.environ["FM_BOAT_BILLING_CHECK"] = "0"  # isolated by default; billing tests inject mock fetchers
+os.environ["FM_PRWATCH_PRSTATE"] = os.path.join(_STATE_TD, "prstate.json")
+os.environ.pop("FM_GITLAB_GATED_REPOS", None)
+os.environ.pop("FM_ORPHAN_GITLAB_PROJECTS", None)
+# In an isolated (bwrap) job pane the git wrapper sends every push to the push broker, which refuses the temp
+# fixture repos (exit 126). Fixture pushes go to local bare repos, so run the suite without the broker
+# (card test-fm-boat-sandbox-push-shim).
+for _k in [k for k in os.environ if k.startswith("FM_PUSH_BROKER_")]:
+    os.environ.pop(_k, None)
+import fm_boat  # noqa: E402
+
+
+def _load_script(name: str):
+    path = os.path.join(HERE, name)
+    loader = importlib.machinery.SourceFileLoader(name.replace("-", "_"), path)
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+class TestFmBoatRouting(unittest.TestCase):
+    def test_resolve_auto_known_repos(self):
+        self.assertEqual(
+            fm_boat.resolve_boat_env("auto", "/home/u/Github/trading/vertex-research-public", repo_remote="", off_flag=""),
+            "omp-public",
+        )
+        self.assertEqual(
+            fm_boat.resolve_boat_env("auto", "/home/u/Github/glen-ross/os", repo_remote="", off_flag=""),
+            "omp-exampleorg",
+        )
+        self.assertEqual(
+            fm_boat.resolve_boat_env(
+                "auto", "/home/u/Github/glen-ross/os-wt-signed-contract-pdf-link", repo_remote="", off_flag=""
+            ),
+            "omp-exampleorg",
+        )
+        self.assertEqual(
+            fm_boat.resolve_boat_env("auto", "/tmp/any", repo_remote="owner/vertex-research-public", off_flag=""),
+            "omp-public",
+        )
+
+    def test_resolve_auto_unmapped_falls_back_local(self):
+        self.assertIsNone(
+            fm_boat.resolve_boat_env("auto", "/home/u/Github/tools/omp-discord-bot", repo_remote="", off_flag="")
+        )
+
+    def test_gitlab_rig_remote_parsing(self):
+        p = fm_boat.gitlab_rig_path_from_remote
+        self.assertEqual(p("gitlab-rig:owner/omp-discord-bot.git"), "owner/omp-discord-bot")
+        self.assertEqual(p("ssh://git@127.0.0.1:2222/grp/sub/repo.git"), "grp/sub/repo")
+        self.assertEqual(p("http://127.0.0.1:8080/owner/x"), "owner/x")
+        self.assertIsNone(p("https://github.com/owner/x.git"))
+        self.assertIsNone(p("https://gitlab.com/owner/x.git"))
+        self.assertIsNone(p("gitlab-rig:a/../b.git"))
+        self.assertIsNone(p(None))
+
+    def test_gitlab_origin_routes_to_boat_only_with_tunnel_flag(self):
+        remote = "gitlab-rig:owner/tunnel-e2e-probe.git"
+        with tempfile.TemporaryDirectory() as td:
+            flag = os.path.join(td, "boat-gitlab.on")
+            env, why = fm_boat.explain_boat_route(
+                "auto", "/tmp/x", repo_remote=remote, off_flag="", cloud_dir=td, generic_env="base", gitlab_flag=flag)
+            self.assertIsNone(env)
+            self.assertIn("rig GitLab tunnel off (boat-gitlab.on missing)", why)
+            open(flag, "w").close()
+            # Flag on but project not allowlisted: still local.
+            env, _ = fm_boat.explain_boat_route(
+                "auto", "/tmp/x", repo_remote=remote, off_flag="", cloud_dir=td, generic_env="base", gitlab_flag=flag)
+            self.assertIsNone(env)
+            with open(os.path.join(td, "boat-gitlab.allow"), "w") as f:
+                f.write("# e2e only\n*e2e*\n")
+            env, why = fm_boat.explain_boat_route(
+                "auto", "/tmp/x", repo_remote=remote, off_flag="", cloud_dir=td, generic_env="base", gitlab_flag=flag)
+            self.assertEqual(env, "base")
+            self.assertIn("via rig GitLab tunnel", why)
+            # `!pattern` exclusions override `*` in both gitlab_tunnel_enabled and explain_boat_route.
+            with open(os.path.join(td, "boat-gitlab.allow"), "w") as f:
+                f.write("*\n!owner/ci-config\n!root/fm-boat-e2e-ci\n")
+            self.assertTrue(fm_boat.gitlab_tunnel_enabled(flag, project="owner/omp-discord-bot"))
+            self.assertFalse(fm_boat.gitlab_tunnel_enabled(flag, project="owner/ci-config"))
+            self.assertFalse(fm_boat.gitlab_tunnel_enabled(flag, project="root/fm-boat-e2e-ci"))
+            env, why = fm_boat.explain_boat_route(
+                "auto", "/tmp/x", repo_remote="gitlab-rig:owner/ci-config.git",
+                off_flag="", cloud_dir=td, generic_env="base", gitlab_flag=flag)
+            self.assertIsNone(env)
+            self.assertIn("not in boat-gitlab.allow", why)
+    def test_exampleorg_gitlab_repo_gets_own_env_never_base(self):
+        with tempfile.TemporaryDirectory() as td:
+            flag = os.path.join(td, "boat-gitlab.on")
+            open(flag, "w").close()
+            with open(os.path.join(td, "boat-gitlab.allow"), "w") as f:
+                f.write("*\n")
+            for remote, cwd in (("gitlab-rig:owner/glen-ross-title.git", "/tmp/a/glen-ross-title"),
+                                ("gitlab-rig:owner/oil.git", "/home/u/Github/glen-ross/oil")):
+                env, why = fm_boat.explain_boat_route(
+                    "auto", cwd, repo_remote=remote, off_flag="", cloud_dir=td, generic_env="base", gitlab_flag=flag)
+                self.assertEqual(env, fm_boat.exampleorg_GITLAB_ENV)
+                self.assertNotEqual(env, "base")
+                self.assertIn("via rig GitLab tunnel", why)
+            env, _ = fm_boat.explain_boat_route(
+                "auto", "/tmp/a/other", repo_remote="gitlab-rig:owner/other.git", off_flag="",
+                cloud_dir=td, generic_env="base", gitlab_flag=flag)
+            self.assertEqual(env, "base")
+            # Name-map collision (glen-ross/os -> omp-exampleorg) and explicit --boat base must not win.
+            env, _ = fm_boat.explain_boat_route(
+                "auto", "/home/u/Github/glen-ross/os", repo_remote="gitlab-rig:glen-ross/os.git", off_flag="",
+                cloud_dir=td, generic_env="base", gitlab_flag=flag)
+            self.assertEqual(env, fm_boat.exampleorg_GITLAB_ENV)
+            env, why = fm_boat.explain_boat_route(
+                "base", "/home/u/Github/glen-ross/oil", repo_remote="gitlab-rig:owner/oil.git", off_flag="",
+                cloud_dir=td, generic_env="base", gitlab_flag=flag)
+            self.assertIsNone(env)
+            self.assertIn("cannot use Boat env base", why)
+            os.remove(flag)
+            env, _ = fm_boat.explain_boat_route(
+                "auto", "/tmp/a/glen-ross-title", repo_remote="gitlab-rig:owner/glen-ross-title.git",
+                off_flag="", cloud_dir=td, generic_env="base", gitlab_flag=flag)
+            self.assertIsNone(env)
+            # Rig-bound tasks still stay local with the flag on.
+            env, _ = fm_boat.explain_boat_route(
+                "auto", "/tmp/x", repo_remote=remote, off_flag="", cloud_dir=td, generic_env="base",
+                gitlab_flag=flag, task_text="# T\nHost: rig (Herdr panes)\n")
+            self.assertIsNone(env)
+
+    def test_auto_unmapped_github_repo_goes_to_generic_env(self):
+        with tempfile.TemporaryDirectory() as td:
+            open(os.path.join(td, "gh-hosts-base.yml"), "w").close()
+            env, why = fm_boat.explain_boat_route(
+                "auto", "/home/u/Github/tools/omp-discord-bot",
+                repo_remote="https://github.com/owner/omp-discord-bot.git", off_flag="", cloud_dir=td,
+                generic_env="base")
+            self.assertEqual(env, "base")
+            self.assertIn("default Boat env base", why)
+            # Mapped repo keeps its own env.
+            env, _ = fm_boat.explain_boat_route(
+                "auto", "/tmp/x", repo_remote="git@github.com:owner/vertex-research-public.git",
+                off_flag="", cloud_dir=td, generic_env="base")
+            self.assertEqual(env, "omp-public")
+            # Unmapped private-org repo never goes to the generic env.
+            env, why = fm_boat.explain_boat_route(
+                "auto", "/tmp/x", repo_remote="git@github.com:ExampleOrg/other.git", off_flag="", cloud_dir=td,
+                generic_env="base")
+            self.assertIsNone(env)
+            self.assertIn("private org", why)
+            # Rig-bound task stays local with a reason.
+            env, why = fm_boat.explain_boat_route(
+                "auto", "/tmp/x", repo_remote="https://github.com/owner/omp-discord-bot",
+                off_flag="", cloud_dir=td, generic_env="base", task_text="# T\nHost: rig (GPU)\n")
+            self.assertIsNone(env)
+            self.assertEqual(why, "task Host: rig (rig need: GPU)")
+            env, why = fm_boat.explain_boat_route(
+                "auto", "/tmp/x", repo_remote="https://github.com/owner/omp-discord-bot",
+                off_flag="", cloud_dir=td, generic_env="base", task_text="Run systemctl --user restart x")
+            self.assertIsNone(env)
+            self.assertIn("systemd", why)
+            # Card boat=off with a named rig need stays local (card boat-override-guard).
+            env, why = fm_boat.explain_boat_route(
+                "auto", "/tmp/x", repo_remote="https://github.com/owner/omp-discord-bot",
+                off_flag="", cloud_dir=td, generic_env="base", card={"boat": "off", "rigNeed": "Herdr panes"})
+            self.assertEqual((env, why), (None, "card boat=off (rig need: Herdr)"))
+            # Kill switch stays local.
+            flag = os.path.join(td, "boat.off")
+            open(flag, "w").close()
+            env, why = fm_boat.explain_boat_route(
+                "auto", "/tmp/x", repo_remote="https://github.com/owner/omp-discord-bot",
+                off_flag=flag, cloud_dir=td, generic_env="base")
+            self.assertIsNone(env)
+            self.assertIn("kill switch", why)
+        # Generic env needs no rig GitHub hosts file (Boat passes its own GitHub login).
+        with tempfile.TemporaryDirectory() as td:
+            env, _ = fm_boat.explain_boat_route(
+                "auto", "/tmp/x", repo_remote="https://github.com/owner/omp-discord-bot",
+                off_flag="", cloud_dir=td, generic_env="base")
+            self.assertEqual(env, "base")
+
+    def test_template_boilerplate_is_not_rig_bound(self):
+        text = ("Flow: full\n(Required; keep one value. Process: ~/Documents/reports/web/firstmate/flow.md.)\n"
+                "- Need a token: `bun ~/Github/tools/omp-discord-bot/scripts/secret-drop.ts --dest ~/.config/app/key`\n"
+                "Contract: `~/Documents/reports/web/firstmate/receipts/<card-id>.json`\n")
+        self.assertIsNone(fm_boat.rig_bound_reason(text))
+        tpl = os.path.expanduser("~/Documents/reports/web/firstmate/task-template.md")
+        if os.path.isfile(tpl):
+            self.assertIsNone(fm_boat.rig_bound_reason(open(tpl, encoding="utf-8").read()))
+
+    def test_auto_no_remote_stays_local(self):
+        env, why = fm_boat.explain_boat_route("auto", "/tmp/x", repo_remote="", off_flag="")
+        self.assertEqual((env, why), (None, "no GitHub origin remote"))
+        env, why = fm_boat.explain_boat_route(
+            "auto", "/tmp/x", repo_remote="gitlab-rig:owner/omp-discord-bot.git", off_flag="")
+        self.assertEqual((env, why), (None, "GitLab repo owner/omp-discord-bot: rig GitLab tunnel off (boat-gitlab.on missing)"))
+
+    def test_resolve_off_and_kill_switch(self):
+        self.assertIsNone(
+            fm_boat.resolve_boat_env("off", "/home/u/Github/glen-ross/os", repo_remote="", off_flag="")
+        )
+        with tempfile.TemporaryDirectory() as td:
+            flag = os.path.join(td, "boat.off")
+            open(flag, "w").close()
+            self.assertIsNone(
+                fm_boat.resolve_boat_env("auto", "/home/u/Github/glen-ross/os", repo_remote="", off_flag=flag)
+            )
+            self.assertIsNone(
+                fm_boat.resolve_boat_env("omp-public", "/home/u/Github/glen-ross/os", repo_remote="", off_flag=flag)
+            )
+
+    def test_resolve_explicit_env_and_validation(self):
+        self.assertEqual(
+            fm_boat.resolve_boat_env("base", "/home/u/Github/tools/omp-discord-bot", repo_remote="", off_flag=""),
+            "base",
+        )
+        with self.assertRaises(ValueError):
+            fm_boat.resolve_boat_env("bad env;rm", "/tmp", repo_remote="", off_flag="")
+
+    def test_custom_env_map_override(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg = os.path.join(td, "boat-envs.json")
+            with open(cfg, "w") as f:
+                json.dump({"omp-discord-bot": "omp-tools"}, f)
+            m = fm_boat.load_env_map(cfg)
+            self.assertEqual(
+                fm_boat.resolve_boat_env("auto", "/home/u/Github/tools/omp-discord-bot", repo_remote="", env_map=m, off_flag=""),
+                "omp-tools",
+            )
+
+    def test_build_commands_include_snapshot_type_ttl_and_task(self):
+        cmd = fm_boat.build_boat_new_cmd(
+            "omp-public", "card-1-test", snapshot="omp-base-v1", machine_type="large", ttl=14400, task_file="/tmp/t.md"
+        )
+        self.assertIn("--from", cmd)
+        self.assertIn("omp-base-v1", cmd)
+        self.assertIn("--type", cmd)
+        self.assertIn("large", cmd)
+        self.assertIn("--ttl", cmd)
+        self.assertIn("14400", cmd)
+        self.assertIn("--file", cmd)
+        self.assertIn("/tmp/fm-task.md=/tmp/t.md", cmd)
+
+        wcmd = fm_boat.build_worker_cmd("omp-exampleorg", label="Fix PDF", task_file="/tmp/t.md", card="c1", stack="exampleorg")
+        self.assertTrue(wcmd[0].endswith("fm-boat-worker"))
+        self.assertIn("--env", wcmd)
+        self.assertIn("omp-exampleorg", wcmd)
+        self.assertIn("--card", wcmd)
+        self.assertIn("c1", wcmd)
+
+    def test_worker_lifecycle_with_mock_boat(self):
+        with tempfile.TemporaryDirectory() as td:
+            calls_log = os.path.join(td, "boat-calls.jsonl")
+            ledger = os.path.join(td, "ledger.jsonl")
+            task = os.path.join(td, "task.md")
+            auth_tar = os.path.join(td, "auth.tar.gz")
+            gh_hosts = os.path.join(td, "gh-hosts.yml")
+            open(task, "w", encoding="utf-8").write("# Task\n")
+            open(auth_tar, "wb").write(b"fake-tar-bytes")
+            open(gh_hosts, "w", encoding="utf-8").write("github.com:\n  oauth_token: fake\n")
+            fake_boat = os.path.join(td, "fake-boat")
+            with open(fake_boat, "w", encoding="utf-8") as f:
+                f.write(
+                    f"""#!/usr/bin/env python3
+import json, sys
+args = sys.argv[1:]
+with open({calls_log!r}, "a", encoding="utf-8") as lf:
+    lf.write(json.dumps(args) + "\\n")
+if args and args[0] == "new":
+    print(json.dumps({{"id": "bx_test123", "state": "running"}}))
+sys.exit(0)
+"""
+                )
+            os.chmod(fake_boat, 0o755)
+            r = subprocess.run(
+                [
+                    sys.executable,
+                    fm_boat.WORKER_BIN,
+                    "--env", "omp-public",
+                    "--name", "smoke-test",
+                    "--task", task,
+                    "--auth-tar", auth_tar,
+                    "--gh-hosts", gh_hosts,
+                    "--boat-bin", fake_boat,
+                    "--ledger", ledger,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(r.returncode, 0, msg=r.stderr + r.stdout)
+            with open(calls_log, encoding="utf-8") as cf:
+                calls = [json.loads(line) for line in cf]
+            self.assertEqual(calls[0][0], "new")
+            self.assertTrue(any(c[0] == "ssh" and "-t" in c and "bx_test123" in c for c in calls))
+            self.assertEqual(calls[-1][:2], ["stop", "bx_test123"])
+            with open(ledger, encoding="utf-8") as lf:
+                events = [json.loads(line)["event"] for line in lf]
+            self.assertEqual(events, ["started", "stopped"])
+
+    def test_autogrind_launch_passes_boat_flag(self):
+        ag = _load_script("fm-autogrind")
+        ok, out = ag.launch(
+            {"id": "card-1", "t": "Test card"},
+            "vertex",
+            "/home/u/Github/trading/vertex-research-public",
+            "/tmp/brief.md",
+            True,
+            ws="wB",
+            boat="auto",
+        )
+        self.assertTrue(ok)
+        self.assertIn("--boat auto", out)
+
+
+
+
+    def test_repo_specs_and_gh_hosts(self):
+        self.assertEqual(
+            fm_boat.repo_spec_for_env("omp-public"),
+            ("owner/vertex-research-public", "vertex/rebuild-darkfactory-20260921"),
+        )
+        self.assertEqual(
+            fm_boat.repo_spec_for_env("omp-exampleorg"),
+            ("ExampleOrg/glen-ross-os", "main"),
+        )
+        self.assertIsNone(fm_boat.repo_spec_for_env("unknown-env"))
+        self.assertTrue(fm_boat.gh_hosts_path("omp-public", "/tmp/bc").endswith("/tmp/bc/gh-hosts-omp-public.yml"))
+        self.assertEqual(
+            fm_boat.github_slug_from_remote("https://github.com/owner/vertex-research-public.git"),
+            "owner/vertex-research-public",
+        )
+        self.assertEqual(
+            fm_boat.github_slug_from_remote("git@github.com:ExampleOrg/glen-ross-os.git"),
+            "ExampleOrg/glen-ross-os",
+        )
+        self.assertIsNone(fm_boat.github_slug_from_remote("gitlab-rig:owner/omp-discord-bot.git"))
+
+    def test_parse_boat_receipt(self):
+        self.assertEqual(
+            fm_boat.parse_boat_receipt('{"status":"done","summary":"PR opened","verified":"tests","pr":"https://github.com/a/b/pull/1"}'),
+            {"status": "done", "summary": "PR opened", "verified": "tests", "pr": "https://github.com/a/b/pull/1"},
+        )
+        self.assertIsNone(fm_boat.parse_boat_receipt(""))
+        self.assertIsNone(fm_boat.parse_boat_receipt('{"status":"invalid","summary":"x"}'))
+        self.assertIsNone(fm_boat.parse_boat_receipt('{"status":"done","summary":""}'))
+
+
+
+    def test_worker_syncs_receipt_and_pr_to_fm(self):
+        with tempfile.TemporaryDirectory() as td:
+            fm_log = os.path.join(td, "fm-calls.jsonl")
+            ledger = os.path.join(td, "ledger.jsonl")
+            task = os.path.join(td, "task.md")
+            auth_tar = os.path.join(td, "auth.tar.gz")
+            gh_hosts = os.path.join(td, "gh-hosts.yml")
+            open(task, "w", encoding="utf-8").write("# Task\n")
+            open(auth_tar, "wb").write(b"fake-tar-bytes")
+            open(gh_hosts, "w", encoding="utf-8").write("github.com:\n  oauth_token: fake\n")
+            fake_boat = os.path.join(td, "fake-boat")
+            with open(fake_boat, "w", encoding="utf-8") as f:
+                f.write(
+                    """#!/usr/bin/env python3
+import json, sys
+args = sys.argv[1:]
+if args and args[0] == "new":
+    print(json.dumps({"id": "bx_rcpt1", "state": "running"}))
+elif "fm-boat-receipt.json" in " ".join(args):
+    print(json.dumps({"status": "done", "summary": "Shipped fix", "verified": "tests", "pr": "https://github.com/a/b/pull/9"}))
+sys.exit(0)
+"""
+                )
+            os.chmod(fake_boat, 0o755)
+            fake_fm = os.path.join(td, "fake-fm")
+            with open(fake_fm, "w", encoding="utf-8") as f:
+                f.write(
+                    f"""#!/usr/bin/env python3
+import json, sys
+with open({fm_log!r}, "a", encoding="utf-8") as lf:
+    lf.write(json.dumps(sys.argv[1:]) + "\\n")
+"""
+                )
+            os.chmod(fake_fm, 0o755)
+            env = dict(os.environ, FM_SPAWN_FM=fake_fm, FM_SPAWN_POST_URL="http://127.0.0.1:1/noop", FM_BOAT_HEARTBEAT_S="0")
+            r = subprocess.run(
+                [
+                    sys.executable,
+                    fm_boat.WORKER_BIN,
+                    "--env", "omp-public",
+                    "--name", "rcpt-test",
+                    "--task", task,
+                    "--card", "card-rcpt-1",
+                    "--stack", "vertex",
+                    "--auth-tar", auth_tar,
+                    "--gh-hosts", gh_hosts,
+                    "--boat-bin", fake_boat,
+                    "--ledger", ledger,
+                ],
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=30,
+            )
+            self.assertEqual(r.returncode, 0, msg=r.stderr + r.stdout)
+            with open(fm_log, encoding="utf-8") as lf:
+                fm_calls = [json.loads(line) for line in lf]
+            self.assertTrue(any(c[:2] == ["beat", "card-rcpt-1"] for c in fm_calls))
+            self.assertTrue(any(c == ["field", "card-rcpt-1", "l", "https://github.com/a/b/pull/9"] for c in fm_calls))
+            self.assertTrue(any(c[:3] == ["receipt", "card-rcpt-1", "done"] for c in fm_calls))
+
+    def test_classify_and_reset_from_real_banner(self):
+        out = ("Working...\r\n\x1b[33m\u26a0 Individual quota reached. Please upgrade your subscription to increase "
+               "your limits. Resets in 30m13s.\x1b[0m\r\n\r\nConnection to 1.2.3.4 closed.\r\n")
+        kind, cause = fm_boat.classify_no_receipt(30, out)
+        self.assertEqual(kind, "quota")
+        self.assertIn("Individual quota reached", cause)
+        self.assertEqual(fm_boat.quota_reset_ms(out, 0), (32 * 60 + 13) * 1000)
+        self.assertEqual(fm_boat.quota_reset_ms("resets in ~52 min", 0), 54 * 60_000)
+        self.assertEqual(fm_boat.quota_reset_ms("nothing", 0, 60), 60 * 60_000)
+        for words in ("resets in 3 steps", "presets in 5 min", "resets in 5 mo"):  # job output, not a reset time
+            self.assertEqual(fm_boat.quota_reset_ms(words, 0, 60), 60 * 60_000, words)
+        self.assertEqual(fm_boat.quota_reset_ms("Resets in 1h30m", 0), 92 * 60_000)
+        self.assertEqual(fm_boat.quota_reset_ms("resets in 45 seconds", 0), 2 * 60_000 + 45_000)
+        self.assertEqual(fm_boat.classify_no_receipt(40, "bye")[0], "fast")
+        self.assertEqual(fm_boat.classify_no_receipt(900, "bye")[0], "slow")
+
+    def test_redact_and_tail(self):
+        t = fm_boat.tail_lines("a\ntoken: ghp_" + "x" * 30 + "\nBearer abc.def\nhttps://u:p@h/x\n" + "\n".join(map(str, range(30))), 20)
+        self.assertNotIn("ghp_", t)
+        self.assertNotIn("abc.def", t)
+        self.assertNotIn("u:p@", t)
+        self.assertEqual(len(t.splitlines()), 20)
+
+    def test_fast_fail_counter_and_boat_off(self):
+        with tempfile.TemporaryDirectory() as td:
+            st, off = os.path.join(td, "ff.json"), os.path.join(td, "boat.off")
+            self.assertEqual([fm_boat.record_fast_fail(True, st) for _ in range(3)], [1, 2, 3])
+            self.assertEqual(fm_boat.record_fast_fail(False, st), 0)
+            fm_boat.record_fast_fail(True, st, now_ms=1)
+            self.assertEqual(fm_boat.record_fast_fail(True, st, now_ms=1 + fm_boat.FAST_FAIL_STALE_MS + 1), 1)  # stale gap
+            self.assertEqual(fm_boat.record_fast_fail(True, st, reset=True), 0)
+            self.assertEqual(fm_boat.classify_no_receipt(900, "Individual quota reached")[0], "slow")  # slow run: never quota
+            self.assertEqual(fm_boat.classify_no_receipt(30, "grep: 'Individual quota reached'")[0], "fast")  # not a banner line
+            self.assertEqual(fm_boat.redact("branch fm-boat-task-implement-feature-x basic configuration input_tokens: 1234"),
+                             "branch fm-boat-task-implement-feature-x basic configuration input_tokens: 1234")
+            self.assertNotIn("hunter2", fm_boat.redact("--password hunter2 --token abcdef"))
+            self.assertNotIn("abcdef", fm_boat.redact("--password hunter2 --token abcdef"))
+            self.assertEqual(fm_boat.classify_no_receipt(10, "spin\r\x1b[KIndividual quota reached. Resets in 5m")[0], "quota")
+            for leak in ("SECRET_KEY=s3cr3tvalue", "API_TOKEN_V2=abc123", "auth=abcd", "password1=hunter2"):
+                self.assertNotIn(leak.split("=")[1], fm_boat.redact(leak))
+            for prose in ("the token expired, please re-login", "Authorization required for this request"):
+                self.assertEqual(fm_boat.redact(prose), prose)
+            self.assertEqual(fm_boat.classify_no_receipt(10, "Refreshing auth token\n\u26a0 Individual quota reached. Resets in 30m13s.")[0], "quota")
+            self.assertEqual(fm_boat.redact('GITHUB_TOKEN=abc "password": "x" Authorization: Basic dXNlcjpw'),
+                             'GITHUB_TOKEN=[REDACTED] "password": [REDACTED] Authorization: [REDACTED]')
+            self.assertTrue(fm_boat.write_auto_boat_off("auto-boat-fastfail", 123, "why\nnot", off))
+            self.assertEqual(open(off).read(), "auto-boat-fastfail 123 why not\n")
+            self.assertFalse(fm_boat.write_auto_boat_off("auto-neon-quota", 9, "x", off))  # an earlier end never shortens it
+
+    def test_auto_boat_off_extend_rules(self):
+        """Card boat-autoflag-extend: a later auto pause extends an earlier auto flag; the caller alerts once."""
+        m = 60_000
+        with tempfile.TemporaryDirectory() as td:
+            off = os.path.join(td, "boat.off")
+
+            def w(token, until, why, path=off, now=0):  # now=0: every flag below is still running
+                return fm_boat.write_auto_boat_off(token, until, why, path, now_ms=now)
+
+            def flag():
+                return open(off).read()
+
+            self.assertTrue(w("auto-boat-fastfail", 60 * m, "ff"))  # new flag: alert
+            self.assertFalse(w("auto-neon-quota", 30 * m, "q"))  # kind changes but ends earlier: kept
+            self.assertFalse(w("auto-neon-quota", 60 * m, "q"))  # same until time: kept
+            self.assertEqual(flag(), f"auto-boat-fastfail {60 * m} ff\n")
+            self.assertTrue(w("auto-neon-quota", 61 * m, "q"))  # quota replaces a shorter fast-fail pause: alert
+            self.assertEqual(flag(), f"auto-neon-quota {61 * m} q\n")
+            # concurrent quota workers with a slightly later reset: the flag takes the latest until time, no alert
+            for extra in (1, 30_000, 4 * m + 59_999):
+                self.assertFalse(w("auto-neon-quota", 61 * m + extra, "q2"))
+                self.assertEqual(flag(), f"auto-neon-quota {61 * m + extra} q2\n")
+            q3 = 61 * m + 4 * m + 59_999 + fm_boat.AUTO_EXTEND_MIN_MS
+            self.assertTrue(w("auto-neon-quota", q3, "q3"))  # same kind, exactly 5 min later: alert
+            self.assertFalse(w("auto-boat-fastfail", 200 * m, "ff2", now=q3 - 1))  # a running quota flag beats fast-fail
+            self.assertEqual(flag(), f"auto-neon-quota {q3} q3\n")
+            self.assertTrue(w("auto-boat-fastfail", 200 * m, "ff2", now=q3))  # the quota flag ends now: replaced
+            self.assertTrue(w("auto-boat-fastfail", 200 * m + 1, "ff3", now=201 * m))  # ended flag, same kind: alert
+            self.assertTrue(w("auto-neon-quota", 200 * m + 2, "q4"))  # quota replaces a fast-fail pause, 1 ms later
+            self.assertEqual(flag(), f"auto-neon-quota {200 * m + 2} q4\n")
+            self.assertTrue(fm_boat.write_auto_boat_off("auto-neon-quota", 10 ** 14, "wall", off))  # now = wall clock
+            for manual in ("firstmate-sweep 1 manual\n", "", "auto-neon-quota soon\n", "auto-neon-quota \u00b2\n"):
+                open(off, "w", encoding="utf-8").write(manual)
+                self.assertFalse(w("auto-neon-quota", 10 ** 13, "q"))  # manual or unreadable flag: never replaced
+                self.assertIsNone(fm_boat.clear_auto_boat_off(10 ** 13, off))  # ... and never cleared
+                self.assertEqual(open(off, encoding="utf-8").read(), manual)
+            open(off, "wb").write(b"\xff\xfe auto-neon-quota 1\n")  # non-UTF-8 bytes: no crash, kept as manual
+            self.assertFalse(w("auto-neon-quota", 10 ** 13, "q"))
+            self.assertIsNone(fm_boat.clear_auto_boat_off(10 ** 13, off))
+            os.remove(off)
+            real_link = os.link
+
+            def link_after_manual(src, dst):  # a manual flag appears between the read and the create
+                open(dst, "w").write("firstmate-sweep 1 manual\n")
+                return real_link(src, dst)
+
+            fm_boat.os.link = link_after_manual
+            try:
+                self.assertFalse(w("auto-neon-quota", 10 ** 13, "q"))
+            finally:
+                fm_boat.os.link = real_link
+            self.assertEqual(open(off).read(), "firstmate-sweep 1 manual\n")
+            os.remove(off)
+            self.assertEqual(sorted(os.listdir(td)), ["boat.off.lock"])  # no tmp file left behind
+            self.assertTrue(w("auto-neon-quota", 5, "q"))
+            self.assertIsNone(fm_boat.clear_auto_boat_off(4, off))
+            self.assertEqual(fm_boat.clear_auto_boat_off(5, off), "auto-neon-quota")
+            self.assertFalse(os.path.exists(off))
+            self.assertIsNone(fm_boat.clear_auto_boat_off(10, off))  # no flag
+
+    def test_autogrind_clears_fastfail_flag_after_until(self):
+        ag = _load_script("fm-autogrind")
+        logs = []
+        ag.log = logs.append
+        with tempfile.TemporaryDirectory() as td:
+            ag.BOAT_OFF = os.path.join(td, "boat.off")
+            open(ag.BOAT_OFF, "w").write("auto-boat-fastfail 100 x\n")
+            self.assertFalse(ag.clear_auto_boat_off(50))
+            self.assertTrue(ag.clear_auto_boat_off(100))
+            self.assertEqual(logs[-1], "boat.off cleared (auto-boat-fastfail): fast-fail pause time passed")
+            open(ag.BOAT_OFF, "w").write("auto-neon-quota 100 x\n")
+            self.assertTrue(ag.clear_auto_boat_off(100))
+            self.assertEqual(logs[-1], "boat.off cleared (auto-neon-quota): Antigravity quota reset time passed")
+            open(ag.BOAT_OFF, "w").write("firstmate-sweep 1 manual\n")
+            self.assertFalse(ag.clear_auto_boat_off(10 ** 13))
+
+    def test_autogrind_quota_pause_extends_fastfail_flag(self):
+        """pause_neon never writes boat.off (owner 2026-11-25: Boat is never blocked); flags already there stay."""
+        ag = _load_script("fm-autogrind")
+        ag.log = lambda *_: None
+        alerts = []
+        ag.SP.wall_alert = lambda text, *a, **k: alerts.append(text)
+        m = 60_000
+        with tempfile.TemporaryDirectory() as td:
+            ag.BOAT_OFF = os.path.join(td, "boat.off")
+            ag.NEON_PAUSE = os.path.join(td, "neon-pause.json")
+            open(ag.BOAT_OFF, "w").write(f"auto-boat-fastfail {60 * m} ff\n")
+            ag.pause_neon({}, "quota", 90 * m, 0)
+            self.assertEqual(open(ag.BOAT_OFF).read(), f"auto-boat-fastfail {60 * m} ff\n")
+            self.assertEqual(len(alerts), 1)
+            open(ag.BOAT_OFF, "w").write("firstmate-sweep 1 manual\n")
+            ag.pause_neon({}, "quota", 200 * m, 0)
+            self.assertEqual(open(ag.BOAT_OFF).read(), "firstmate-sweep 1 manual\n")
+
+    def test_worker_concurrent_quota_exits_alert_once(self):
+        """fm-boat-worker _guard_fast_fail: workers that end together on the same quota alert once, and fast failures
+        that end under the pause never start a fast-fail pause after it."""
+        bw = _load_script("fm-boat-worker")
+        alerts = []
+        bw._alert = alerts.append
+        out = "boot\n\u26a0 Individual quota reached. Resets in 30m13s.\n"
+        with tempfile.TemporaryDirectory() as td:
+            off, ff = os.path.join(td, "boat.off"), os.path.join(td, "ff.json")
+            old = (fm_boat.BOAT_OFF_FLAG, fm_boat.FAST_FAIL_STATE)
+            fm_boat.BOAT_OFF_FLAG, fm_boat.FAST_FAIL_STATE = off, ff
+            try:
+                for i in range(4):
+                    bw._guard_fast_fail(20, out, f"sb{i}", "test")
+                self.assertEqual(len(alerts), 1, alerts)
+                self.assertNotIn("fast failure", alerts[0])  # a quota pause names no fast-failure streak
+                self.assertTrue(open(off).read().startswith("auto-neon-quota "))
+                for i in range(3):  # fast exits without the banner while the quota flag runs
+                    bw._guard_fast_fail(20, "no receipt", f"fx{i}", "test")
+                self.assertTrue(open(off).read().startswith("auto-neon-quota "))
+                self.assertEqual(json.load(open(ff))["count"], 0)
+                os.remove(off)  # the quota pause ends
+                bw._guard_fast_fail(20, "no receipt", "fy", "test")
+                self.assertFalse(os.path.exists(off))  # one new fast failure: no pause
+                self.assertEqual(len(alerts), 1, alerts)
+            finally:
+                fm_boat.BOAT_OFF_FLAG, fm_boat.FAST_FAIL_STATE = old
+
+    def test_worker_quota_exit_fails_fast_and_pauses_boat(self):
+        with tempfile.TemporaryDirectory() as td:
+            fm_log = os.path.join(td, "fm-calls.jsonl")
+            calls_log = os.path.join(td, "boat-calls.jsonl")
+            task = os.path.join(td, "task.md")
+            auth_tar = os.path.join(td, "auth.tar.gz")
+            gh_hosts = os.path.join(td, "gh-hosts.yml")
+            state = os.path.join(td, "state")
+            open(task, "w", encoding="utf-8").write("# Task\n")
+            open(auth_tar, "wb").write(b"fake")
+            open(gh_hosts, "w", encoding="utf-8").write("x\n")
+            fake_boat = os.path.join(td, "fake-boat")
+            with open(fake_boat, "w", encoding="utf-8") as f:
+                f.write(f"""#!/usr/bin/env python3
+import json, sys
+args = sys.argv[1:]
+open({calls_log!r}, "a").write(json.dumps(args) + "\\n")
+if args[0] == "new":
+    print(json.dumps({{"id": "bx_q1"}}))
+elif "-t" in args:
+    print("Working...")
+    print("\\u26a0 Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 30m13s.")
+sys.exit(0)
+""")
+            os.chmod(fake_boat, 0o755)
+            fake_fm = os.path.join(td, "fake-fm")
+            with open(fake_fm, "w", encoding="utf-8") as f:
+                f.write(f"#!/usr/bin/env python3\nimport json, sys\nopen({fm_log!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n")
+            os.chmod(fake_fm, 0o755)
+            env = dict(os.environ, FM_SPAWN_FM=fake_fm, FM_SPAWN_STATE=state, FM_BOAT_HEARTBEAT_S="0")
+            r = subprocess.run(
+                [sys.executable, fm_boat.WORKER_BIN, "--env", "omp-public", "--name", "q", "--task", task,
+                 "--card", "card-q", "--auth-tar", auth_tar, "--gh-hosts", gh_hosts, "--boat-bin", fake_boat,
+                 "--ledger", os.path.join(td, "l.jsonl"), "--model", "antigravity-cli/gemini-4-neon"],
+                capture_output=True, text=True, env=env, timeout=30,
+            )
+            self.assertEqual(r.returncode, 0, msg=r.stderr + r.stdout)
+            self.assertIn("Individual quota reached", r.stdout)  # still streamed to the pane
+            calls = [json.loads(x) for x in open(calls_log)]
+            run = next(c for c in calls if "-t" in c)
+            self.assertIn("exec omp --model antigravity-cli/gemini-4-neon -p", run[-1])
+            rc = [json.loads(x) for x in open(fm_log) if json.loads(x)[0] == "receipt"]
+            self.assertEqual(rc[0][:3], ["receipt", "card-q", "failed"])
+            self.assertIn("Antigravity quota reached", rc[0][3])
+            self.assertIn("Resets in 30m13s", rc[0][3])
+            self.assertTrue(open(os.path.join(state, "boat.off")).read().startswith("auto-neon-quota "))
+
+    def test_worker_cmd_passes_model(self):
+        w = fm_boat.build_worker_cmd("omp-public", label="x", task_file="/t", card="c", model="antigravity-cli/gemini-4-neon")
+        self.assertEqual(w[-2:], ["--model", "antigravity-cli/gemini-4-neon"])
+        self.assertNotIn("--model", fm_boat.build_worker_cmd("omp-public", label="x", task_file="/t"))
+
+
+    def test_wait_boat_shell_ready_retries_until_wait_output_matches(self):
+        sp = _load_script("fm-spawn")
+        orig_herdr, orig_run = sp.herdr, sp.run
+        seen_runs: list[tuple] = []
+        wait_calls = 0
+
+        def fake_herdr(*args, check=True):
+            seen_runs.append(args)
+            if args[:2] == ("pane", "process-info"):
+                return {"result": {"process_info": {"foreground_processes": [{"name": "bash"}]}}}
+            return {}
+
+        def fake_run(cmd, cwd=None, check=True):
+            nonlocal wait_calls
+            wait_calls += 1
+            if wait_calls == 1:
+                return subprocess.CompletedProcess(cmd, 1, "", "timed out")
+            return subprocess.CompletedProcess(cmd, 0, '{"id":"cli:pane:wait_output","result":{"matched":true}}', "")
+
+        sp.herdr = fake_herdr
+        sp.run = fake_run
+        try:
+            self.assertTrue(sp.wait_boat_shell_ready("wB:p99", timeout_s=2.0, poll_ms=250))
+        finally:
+            sp.herdr, sp.run = orig_herdr, orig_run
+        self.assertEqual(wait_calls, 2)
+        run_cmds = [a[3] for a in seen_runs if a[:2] == ("pane", "run")]
+        self.assertEqual(len(run_cmds), 2)
+        self.assertTrue(all(c.startswith("printf 'FMBOAT-%s\\n' READY-") for c in run_cmds))
+
+    def test_wait_boat_shell_ready_returns_false_on_timeout(self):
+        sp = _load_script("fm-spawn")
+        orig_herdr, orig_run = sp.herdr, sp.run
+
+        def fake_herdr(*args, check=True):
+            if args[:2] == ("pane", "process-info"):
+                return {"result": {"process_info": {"foreground_processes": [{"name": "bash"}]}}}
+            return {}
+
+        def fake_run(cmd, cwd=None, check=True):
+            return subprocess.CompletedProcess(cmd, 0, '{"error":"timeout"}', "")
+
+        sp.herdr = fake_herdr
+        sp.run = fake_run
+        try:
+            self.assertFalse(sp.wait_boat_shell_ready("wB:p99", timeout_s=0.05, poll_ms=250))
+        finally:
+            sp.herdr, sp.run = orig_herdr, orig_run
+
+
+    def test_repo_setup_script_fetches_remote_branch_refspec(self):
+        bw = _load_script("fm-boat-worker")
+        script = bw._build_repo_setup_script(
+            work_dir="/home/user/work/vertex-research-public",
+            repo_slug="owner/vertex-research-public",
+            base_branch="vertex/rebuild-darkfactory-20260921",
+            branch="ws/put-call-oi-tile-shows-a",
+            context_md="# ctx\n",
+        )
+        self.assertIn(
+            "git fetch origin +refs/heads/ws/put-call-oi-tile-shows-a:refs/remotes/origin/ws/put-call-oi-tile-shows-a",
+            script,
+        )
+        self.assertIn("git checkout -B ws/put-call-oi-tile-shows-a --track origin/ws/put-call-oi-tile-shows-a", script)
+
+    def test_gitlab_repo_setup_uses_tunnel_url_and_worker_flag(self):
+        bw = _load_script("fm-boat-worker")
+        script = bw._build_repo_setup_script(
+            work_dir="/home/user/work/box-e2e", repo_slug="grp/box-e2e", base_branch="", branch="fm-boat/c/work",
+            context_md="# ctx\n", repo_url="http://127.0.0.1:18080/grp/box-e2e.git")
+        self.assertIn("REPO_URL=http://127.0.0.1:18080/grp/box-e2e.git", script)
+        self.assertNotIn("github.com", script)
+        cmd = fm_boat.build_worker_cmd("base", label="l", task_file="/t.md", card="c", gitlab_project="grp/box-e2e")
+        self.assertEqual(fm_boat.worker_arg(cmd, "--gitlab-project"), "grp/box-e2e")
+        self.assertNotIn("--gitlab-project", fm_boat.build_worker_cmd("base", label="l", task_file="/t.md"))
+
+    def _run_setup(self, *, req: str, fallback: str, remote_head: str, heads: tuple[str, ...]):
+        """Run the real setup script with a stub `git` (audit 2026-11-23): returns (BOAT_BASE, clone args, context)."""
+        import subprocess, tempfile
+        bw = _load_script("fm-boat-worker")
+        with tempfile.TemporaryDirectory() as td:
+            work, ctx, log = f"{td}/work/repo", f"{td}/ctx.md", f"{td}/git.log"
+            os.makedirs(f"{td}/bin")
+            stub = f"{td}/bin/git"
+            with open(stub, "w") as f:
+                f.write(
+                    "#!/bin/bash\n"
+                    f'echo "$*" >> {log}\n'
+                    'case "$1" in\n'
+                    f'  ls-remote) if [ "$2" = --symref ]; then [ -n "{remote_head}" ] && printf "ref: refs/heads/{remote_head}\\tHEAD\\n"; exit 0; fi\n'
+                    f'    for h in {" ".join(heads)}; do [ "$h" = "${{@: -1}}" ] && exit 0; done; exit 2;;\n'
+                    '  clone) mkdir -p "${@: -1}/.git"; exit 0;;\n'
+                    '  symbolic-ref) exit 1;;\n'
+                    '  branch) echo x;;\n'
+                    'esac\nexit 0\n')
+            os.chmod(stub, 0o755)
+            script = bw._build_repo_setup_script(
+                work_dir=work, repo_slug="o/r", base_branch=req, fallback_base=fallback, branch="",
+                context_md="# ctx\n",
+            ).replace("/home/user/work", f"{td}/work").replace("/tmp/fm-boat-context.md", ctx)
+            env = {"PATH": f"{td}/bin:/usr/bin:/bin", "HOME": td}
+            p = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=30)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            base = p.stdout.strip().rsplit("BOAT_BASE=", 1)[1]
+            clone = [l for l in open(log).read().splitlines() if l.startswith("clone")][0]
+            return base, clone, open(ctx).read()
+
+    def test_repo_setup_live_default_beats_pinned_spec_and_stale_main(self):
+        base, clone, ctx = self._run_setup(req="", fallback="main", remote_head="vertex/rebuild",
+                                           heads=("main", "vertex/rebuild"))
+        self.assertEqual(base, "vertex/rebuild")
+        self.assertIn("--branch vertex/rebuild", clone)
+        self.assertIn("Resolved base branch: vertex/rebuild", ctx)
+
+    def test_repo_setup_explicit_base_wins_and_missing_one_falls_back_live(self):
+        self.assertEqual(self._run_setup(req="release", fallback="", remote_head="dev",
+                                         heads=("dev", "release"))[0], "release")
+        self.assertEqual(self._run_setup(req="main", fallback="", remote_head="dev", heads=("dev",))[0], "dev")
+
+    def test_repo_setup_spec_only_when_remote_head_unreadable(self):
+        self.assertEqual(self._run_setup(req="", fallback="trunk", remote_head="", heads=("trunk",))[0], "trunk")
+
+    def test_worker_main_does_not_hardcode_main(self):
+        src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fm-boat-worker")).read()
+        self.assertNotIn('else "main")', src)
+
+
+class TestBoatClaudeTwoAccounts(unittest.TestCase):
+    """Card boat-claude-two-accounts: one login of N per sandbox, spread, skip used-up, refresh per login."""
+
+    NOW = 1_800_000_000_000
+    LONG = NOW + 9 * 3600_000
+    SHORT = NOW + 60_000
+
+    def _export(self, *expires, emails=None):
+        emails = emails or [f"user{i}@example.test" for i in range(len(expires))]
+        creds = [{"provider": "anthropic", "credential": {
+            "type": "oauth", "access": f"A{i}", "refresh": f"R{i}", "expires": e, "email": emails[i],
+            "accountId": f"id-{i}"}} for i, e in enumerate(expires)]
+        creds.append({"provider": "antigravity-cli", "credential": {"type": "oauth", "access": "G", "refresh": "GR"}})
+        return json.dumps({"version": 1, "credentials": creds})
+
+    @staticmethod
+    def _usage(*states):
+        """states: per account i, None = usable, int = exhausted until that ms."""
+        reps = []
+        for i, s in enumerate(states):
+            lim = {"label": "Claude 7 Day", "status": "ok" if s is None else "exhausted",
+                   "window": {"resetsAt": s or 0}}
+            reps.append({"provider": "anthropic", "limits": [lim], "metadata": {"accountId": f"id-{i}"}})
+        return json.dumps({"reports": reps})
+
+    def _runner(self, exports, usage=None, lst=None, fail_refresh=()):
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            if "export" in cmd:
+                out = exports.pop(0) if len(exports) > 1 else exports[0]
+                return subprocess.CompletedProcess(cmd, 0, out, "")
+            if "usage" in cmd:
+                return subprocess.CompletedProcess(cmd, 0 if usage else 1, usage or "", "")
+            if "--list" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, lst or "", "")
+            n = cmd[cmd.index("--account") + 1] if "--account" in cmd else "1"
+            return subprocess.CompletedProcess(cmd, 1 if n in fail_refresh else 0, "TOKEN", "")
+        return run, calls
+
+    def _bundle_access(self, b):
+        creds = json.loads(b)["credentials"]
+        self.assertEqual(len(creds), 1)
+        self.assertEqual(creds[0]["credential"]["refresh"], "")
+        return creds[0]["credential"]["access"]
+
+    def test_one_account_unchanged(self):
+        run, calls = self._runner([self._export(self.LONG)])
+        b = fm_boat.build_claude_bundle(14400, profile="p", now_ms=self.NOW, run=run, ledger="/nonexistent/l")
+        self.assertEqual(self._bundle_access(b), "A0")
+        self.assertFalse(any("usage" in c for c in calls))  # one login: no usage read
+
+    def test_two_accounts_spread_across_sandboxes(self):
+        with tempfile.TemporaryDirectory() as td:
+            led = os.path.join(td, "l.jsonl")
+            run, calls = self._runner([self._export(self.LONG, self.LONG)], usage=self._usage(None, None))
+            got = [self._bundle_access(fm_boat.build_claude_bundle(
+                14400, profile="p", now_ms=self.NOW, run=run, ledger=led, record_sandbox=f"bx{i}")) for i in range(3)]
+            self.assertEqual(got, ["A0", "A1", "A0"])
+            evs = [json.loads(x) for x in open(led, encoding="utf-8")]
+            self.assertEqual(len({e["account"] for e in evs}), 2)
+            self.assertTrue(all(e["account"].startswith("acct-") and "@" not in e["account"] for e in evs))
+            self.assertEqual(fm_boat.claude_sandbox_account("bx1", led), evs[1]["account"])
+            self.assertFalse(any("--force-refresh" in c for c in calls))
+
+    def test_near_expiry_account_in_use_is_skipped_without_refresh(self):
+        accts, _ = fm_boat.claude_accounts_from_export(self._export(self.SHORT, self.LONG))
+        with tempfile.TemporaryDirectory() as td:
+            led = os.path.join(td, "l.jsonl")
+            with open(led, "w", encoding="utf-8") as f:
+                f.write(json.dumps({"event": "claude-token", "sandbox": "bxA", "tsMs": self.NOW - 1000, "ttl": 14400,
+                                    "account": accts[0]["key"]}) + "\n")
+            run, calls = self._runner([self._export(self.SHORT, self.LONG)], usage=self._usage(None, None))
+            b = fm_boat.build_claude_bundle(14400, profile="p", now_ms=self.NOW, run=run, ledger=led)
+            self.assertEqual(self._bundle_access(b), "A1")
+            self.assertFalse(any("--force-refresh" in c for c in calls))
+            # #1 is short AND used by bxA: a usage read could refresh (revoke) it, so it is skipped.
+            self.assertFalse(any("usage" in c for c in calls))
+
+    def test_unused_near_expiry_account_does_not_block_usage_read(self):
+        accts, _ = fm_boat.claude_accounts_from_export(self._export(self.SHORT, self.LONG))
+        live_b = {accts[1]["key"]: 3}
+        self.assertFalse(fm_boat.claude_usage_read_unsafe(accts, self.NOW, live_b))
+        self.assertTrue(fm_boat.claude_usage_read_unsafe(accts, self.NOW, {accts[0]["key"]: 1}))
+        self.assertTrue(fm_boat.claude_usage_read_unsafe(accts, self.NOW, {None: 1}))  # legacy row: unknown login
+
+    def test_used_up_account_is_skipped(self):
+        run, calls = self._runner([self._export(self.LONG, self.LONG)], usage=self._usage(self.NOW + 86_400_000, None))
+        b = fm_boat.build_claude_bundle(14400, profile="p", now_ms=self.NOW, run=run, ledger="/nonexistent/l")
+        self.assertEqual(self._bundle_access(b), "A1")
+        usage_calls = [c for c in calls if "usage" in c]
+        self.assertEqual(len(usage_calls), 1)
+        self.assertNotIn("--redact", usage_calls[0])  # exact accountId match, parsed in memory only
+
+    def test_all_accounts_used_up_raises_limited_with_earliest_reset(self):
+        r1, r2 = self.NOW + 7_200_000, self.NOW + 3_600_000
+        run, _ = self._runner([self._export(self.LONG, self.LONG)], usage=self._usage(r1, r2))
+        with self.assertRaises(fm_boat.ClaudeAccountsLimitedError) as cm:
+            fm_boat.build_claude_bundle(14400, profile="p", now_ms=self.NOW, run=run, ledger="/nonexistent/l")
+        self.assertEqual(cm.exception.until_ms, r2)
+        self.assertNotIsInstance(cm.exception, fm_boat.ClaudeRefreshBusyError)
+
+    def test_zero_accounts(self):
+        exp = json.dumps({"version": 1, "credentials": [{"provider": "antigravity-cli", "credential": {}}]})
+        b, why = fm_boat.claude_bundle_from_export(exp, self.NOW, 1)
+        self.assertIsNone(b)
+        self.assertIn("0 anthropic", why)
+        run, calls = self._runner([exp])
+        with self.assertRaises(RuntimeError):
+            fm_boat.build_claude_bundle(14400, profile="p", now_ms=self.NOW, run=run, ledger="/nonexistent/l")
+        self.assertFalse(any("--force-refresh" in c for c in calls))
+
+    def test_refresh_targets_one_account_by_verified_index(self):
+        lst = "1. user0@example.test (Org A)\n2. user1@example.test\n"
+        run, calls = self._runner([self._export(self.SHORT, self.SHORT), self._export(self.LONG, self.SHORT)],
+                                  usage=self._usage(None, None), lst=lst)
+        b = fm_boat.build_claude_bundle(14400, profile="p", now_ms=self.NOW, run=run, ledger="/nonexistent/l")
+        self.assertEqual(self._bundle_access(b), "A0")
+        refresh = [c for c in calls if "--force-refresh" in c]
+        self.assertEqual(refresh, [["omp", "--profile", "p", "token", "anthropic", "--account", "1", "--force-refresh"]])
+
+    def test_refresh_failure_on_one_account_falls_through_to_the_other(self):
+        lst = "1. user0@example.test\n2. user1@example.test\n"
+        run, calls = self._runner([self._export(self.SHORT, self.SHORT), self._export(self.SHORT, self.SHORT),
+                                   self._export(self.SHORT, self.LONG)], usage=self._usage(None, None), lst=lst,
+                                  fail_refresh=("1",))
+        b = fm_boat.build_claude_bundle(14400, profile="p", now_ms=self.NOW, run=run, ledger="/nonexistent/l")
+        self.assertEqual(self._bundle_access(b), "A1")
+        self.assertEqual([c[c.index("--account") + 1] for c in calls if "--force-refresh" in c], ["1", "2"])
+
+    def test_list_mismatch_fails_closed_without_refresh(self):
+        lst = "1. someone-else@example.test\n2. user0@example.test\n"  # position differs from export order
+        run, calls = self._runner([self._export(self.SHORT, self.SHORT)], usage=self._usage(None, None), lst=lst)
+        with self.assertRaises(RuntimeError) as cm:
+            fm_boat.build_claude_bundle(14400, profile="p", now_ms=self.NOW, run=run, ledger="/nonexistent/l")
+        self.assertFalse(any("--force-refresh" in c for c in calls))
+        self.assertNotIn("@", str(cm.exception))  # no email in a reason
+
+    def test_legacy_live_row_blocks_every_refresh(self):
+        with tempfile.TemporaryDirectory() as td:
+            led = os.path.join(td, "l.jsonl")
+            with open(led, "w", encoding="utf-8") as f:  # pre-change claude-token row: no account
+                f.write(json.dumps({"event": "claude-token", "sandbox": "bxOld", "tsMs": self.NOW - 1000,
+                                    "ttl": 14400}) + "\n")
+            run, calls = self._runner([self._export(self.SHORT, self.SHORT)])
+            with self.assertRaises(fm_boat.ClaudeRefreshBusyError):
+                fm_boat.build_claude_bundle(14400, profile="p", now_ms=self.NOW, run=run, ledger=led)
+            self.assertFalse(any("--force-refresh" in c or "usage" in c for c in calls))
+            self.assertTrue(fm_boat.claude_refresh_blocked(14400, profile="p", now_ms=self.NOW, run=run, ledger=led))
+
+    def test_used_up_plus_failed_refresh_is_a_login_error_not_limited(self):
+        """Review fix: #1 used up, #2 short and its refresh fails -> RuntimeError (honest `login:` pause), never
+        ClaudeAccountsLimitedError with #1's multi-day reset."""
+        lst = "1. user0@example.test\n2. user1@example.test\n"
+        run, _ = self._runner([self._export(self.LONG, self.SHORT)], usage=self._usage(self.NOW + 86_400_000, None),
+                              lst=lst, fail_refresh=("2",))
+        with self.assertRaises(RuntimeError) as cm:
+            fm_boat.build_claude_bundle(14400, profile="p", now_ms=self.NOW, run=run, ledger="/nonexistent/l")
+        self.assertNotIsInstance(cm.exception, fm_boat.ClaudeAccountsLimitedError)
+        self.assertIn("#2", str(cm.exception))
+
+    def test_still_short_after_refresh_and_timeout_fall_through(self):
+        lst = "1. user0@example.test\n2. user1@example.test\n"
+        # #1 refresh "succeeds" but stays short; #2 refresh works -> #2 serves the start.
+        run, calls = self._runner([self._export(self.SHORT, self.SHORT), self._export(self.SHORT, self.SHORT),
+                                   self._export(self.SHORT, self.SHORT), self._export(self.SHORT, self.LONG)],
+                                  usage=self._usage(None, None), lst=lst)
+        b = fm_boat.build_claude_bundle(14400, profile="p", now_ms=self.NOW, run=run, ledger="/nonexistent/l")
+        self.assertEqual(self._bundle_access(b), "A1")
+        # A refresh that hangs (TimeoutExpired) on #1 also falls through to #2.
+        base, _ = self._runner([self._export(self.SHORT, self.SHORT), self._export(self.SHORT, self.LONG)],
+                               usage=self._usage(None, None), lst=lst)
+
+        def hang(cmd, **kw):
+            if "--force-refresh" in cmd and cmd[cmd.index("--account") + 1] == "1":
+                raise subprocess.TimeoutExpired(cmd, 60)
+            return base(cmd, **kw)
+        b = fm_boat.build_claude_bundle(14400, profile="p", now_ms=self.NOW, run=hang, ledger="/nonexistent/l")
+        self.assertEqual(self._bundle_access(b), "A1")
+
+    def test_same_account_two_orgs_are_two_logins(self):
+        exp = json.loads(self._export(self.LONG, self.LONG))
+        for i, c in enumerate(exp["credentials"][:2]):
+            c["credential"]["accountId"], c["credential"]["orgId"] = "same", f"org-{i}"
+        accts, _ = fm_boat.claude_accounts_from_export(json.dumps(exp))
+        self.assertNotEqual(accts[0]["key"], accts[1]["key"])
+        usage = json.dumps({"reports": [
+            {"provider": "anthropic", "metadata": {"accountId": "same", "orgId": "org-0"},
+             "limits": [{"label": "Claude 7 Day", "status": "exhausted", "window": {"resetsAt": self.NOW + 5}}]},
+            {"provider": "anthropic", "metadata": {"accountId": "same", "orgId": "org-1"},
+             "limits": [{"label": "Claude 7 Day", "status": "ok", "window": {}}]}]})
+        self.assertEqual(fm_boat._claude_used_up_from_report(usage, accts, ""), {accts[0]["key"]: self.NOW + 5})
+        no_org = usage.replace('"orgId": "org-0"', '"x": 1')  # ambiguous accountId without orgId: no match
+        self.assertEqual(fm_boat._claude_used_up_from_report(no_org, accts, ""), {})
+
+    def test_boat_claude_usage_skips_when_tagged_live_login_is_short(self):
+        accts, _ = fm_boat.claude_accounts_from_export(self._export(self.SHORT, self.LONG))
+        with tempfile.TemporaryDirectory() as td:
+            led = os.path.join(td, "l.jsonl")
+            with open(led, "w", encoding="utf-8") as f:
+                f.write(json.dumps({"event": "claude-token", "sandbox": "bxA", "tsMs": self.NOW - 1000, "ttl": 14400,
+                                    "account": accts[0]["key"]}) + "\n")
+            run, calls = self._runner([self._export(self.SHORT, self.LONG)], usage=self._usage(None, None))
+            got, why = fm_boat.boat_claude_usage("", now_ms=self.NOW, run=run, ledger=led)
+            self.assertIsNone(got)
+            self.assertIn("near expiry", why)
+            self.assertFalse(any("usage" in c for c in calls))
+            # The same short login unused (live sandbox on #2): the read runs.
+            with open(led, "w", encoding="utf-8") as f:
+                f.write(json.dumps({"event": "claude-token", "sandbox": "bxB", "tsMs": self.NOW - 1000, "ttl": 14400,
+                                    "account": accts[1]["key"]}) + "\n")
+            got, why = fm_boat.boat_claude_usage("", now_ms=self.NOW, run=run, ledger=led)
+            self.assertEqual(got, (2, 2, None))
+
+    def test_report_state_matches_pool_state(self):
+        doc = json.loads(self._usage(self.NOW + 5, None))
+        self.assertEqual(fm_boat.claude_pool_state(doc, ""), (1, 2, self.NOW + 5))
+
+    def test_worker_limit_on_one_login_keeps_lane_open(self):
+        """Hermetic: fake omp with 2 logins; the run hits a Claude limit; a fresh usage read shows only the
+        sandbox's own login used up, so the lane is NOT paused. Then both used up: the worker pauses the lane."""
+        with tempfile.TemporaryDirectory() as td:
+            state, led, cnt = os.path.join(td, "state"), os.path.join(td, "l.jsonl"), os.path.join(td, "n")
+            task, auth_tar, gh_hosts = (os.path.join(td, n) for n in ("task.md", "a.tgz", "gh.yml"))
+            for pth in (task, auth_tar, gh_hosts):
+                with open(pth, "w", encoding="utf-8") as f:
+                    f.write("x\n")
+            far = 9_999_999_999_999
+            exp = self._export(far, far)
+            mode = os.path.join(td, "mode")
+            fake_omp, fake_boat, fake_fm = (os.path.join(td, n) for n in ("omp", "boat", "fm"))
+            with open(fake_omp, "w", encoding="utf-8") as f:
+                f.write(f"""#!/usr/bin/env python3
+import json, os, sys
+if 'export' in sys.argv:
+    print({exp!r}); sys.exit(0)
+if 'usage' in sys.argv:
+    n = int(open({cnt!r}).read()) if os.path.exists({cnt!r}) else 0
+    open({cnt!r}, 'w').write(str(n + 1))
+    both = open({mode!r}).read().strip() == 'both'
+    first = n == 0 and not both  # the start sees both usable; the limit check sees #1 used up
+    def rep(i, bad):
+        return {{"provider": "anthropic", "metadata": {{"accountId": "id-%d" % i}}, "limits": [{{"label": "Claude 7 Day",
+                "status": "exhausted" if bad else "ok", "window": {{"resetsAt": {far}}}}}]}}
+    print(json.dumps({{"reports": [rep(0, not first), rep(1, both)]}})); sys.exit(0)
+print('T')
+""")
+            with open(fake_boat, "w", encoding="utf-8") as f:
+                f.write("""#!/usr/bin/env python3
+import json, sys
+args = sys.argv[1:]
+if args[0] == "new":
+    print(json.dumps({"id": "bx_c1"}))
+elif "-t" in args:
+    print("Error: 429 rate_limit_error: usage limit reached")
+sys.exit(0)
+""")
+            with open(fake_fm, "w", encoding="utf-8") as f:
+                f.write("#!/usr/bin/env python3\n")
+            for x in (fake_omp, fake_boat, fake_fm):
+                os.chmod(x, 0o755)
+            env = dict(os.environ, FM_SPAWN_FM=fake_fm, FM_SPAWN_STATE=state, FM_BOAT_HEARTBEAT_S="0",
+                       FM_BOAT_CLAUDE_OMP=fake_omp, FM_BOAT_BRIDGE_OFF="1", FM_BOAT_POST_URL="http://127.0.0.1:1/x")
+            cmd = [sys.executable, fm_boat.WORKER_BIN, "--env", "omp-public", "--name", "c", "--task", task,
+                   "--card", "card-c", "--auth-tar", auth_tar, "--gh-hosts", gh_hosts, "--boat-bin", fake_boat,
+                   "--ledger", led, "--model", "anthropic/claude-opus-5-5"]
+            lane = os.path.join(state, "boat-claude-lane.json")
+            with open(mode, "w") as f:
+                f.write("one")
+            r = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=60)
+            self.assertEqual(r.returncode, 0, msg=r.stderr + r.stdout)
+            self.assertIn("lane stays open", r.stderr)
+            self.assertFalse(os.path.exists(lane) and json.load(open(lane)).get("pausedUntilMs"))
+            # Both used up at start: no sandbox run, card back to planned, lane paused without `login:`.
+            with open(mode, "w") as f:
+                f.write("both")
+            r = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=60)
+            self.assertEqual(r.returncode, 75, msg=r.stderr + r.stdout)
+            st = json.load(open(lane))
+            self.assertGreater(st["pausedUntilMs"], 0)
+            self.assertTrue(st["why"].startswith("every Anthropic account used up"), st)
+
+
+class TestBoatClaudeLane(unittest.TestCase):
+    """Card boat-claude-login-bundle: access-token-only bundle, one refresher, own lane and pause."""
+
+    NOW = 1_800_000_000_000
+
+    def _export(self, expires_ms, n=1, extra=True):
+        creds = [{"provider": "anthropic", "credential": {"type": "oauth", "access": f"A{i}", "refresh": f"R{i}",
+                                                          "expires": expires_ms, "email": "x"}} for i in range(n)]
+        if extra:
+            creds.append({"provider": "openai-codex", "credential": {"type": "oauth", "access": "O", "refresh": "OR"}})
+        return json.dumps({"version": 1, "credentials": creds})
+
+    def test_bundle_strips_refresh_and_other_providers(self):
+        b, why = fm_boat.claude_bundle_from_export(self._export(self.NOW + 6 * 3600_000), self.NOW, 3600_000)
+        d = json.loads(b)
+        self.assertEqual([c["provider"] for c in d["credentials"]], ["anthropic"])
+        self.assertEqual(d["credentials"][0]["credential"]["refresh"], "")
+        self.assertEqual(d["credentials"][0]["credential"]["access"], "A0")
+        self.assertTrue(why.startswith("ok"))
+
+    def test_bundle_needs_refresh_and_picks_one_of_two(self):
+        b, why = fm_boat.claude_bundle_from_export(self._export(self.NOW + 60_000), self.NOW, 3600_000)
+        self.assertIsNone(b)
+        self.assertTrue(why.startswith("refresh needed"))
+        # Card boat-claude-two-accounts: 2 logins -> a bundle with exactly ONE of them (no "want 1" refusal).
+        b, why = fm_boat.claude_bundle_from_export(self._export(self.NOW + 9 * 3600_000, n=2), self.NOW, 1)
+        creds = json.loads(b)["credentials"]
+        self.assertEqual(len(creds), 1)
+        self.assertEqual(creds[0]["credential"]["access"], "A0")
+        self.assertIn("#1", why)
+
+    def test_build_refreshes_once_via_profile_only(self):
+        calls = []
+        exports = [self._export(self.NOW + 60_000), self._export(self.NOW + 8 * 3600_000)]
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            out = exports.pop(0) if "export" in cmd else "TOKEN"
+            return subprocess.CompletedProcess(cmd, 0, out, "")
+
+        b = fm_boat.build_claude_bundle(14400, omp_bin="omp", profile="boat-anthropic", now_ms=self.NOW, run=run)
+        self.assertNotIn(b"TOKEN", b)
+        self.assertEqual([c[3:] for c in calls],
+                         [["auth", "export"], ["token", "anthropic", "--force-refresh"], ["auth", "export"]])
+        self.assertTrue(all(c[1:3] == ["--profile", "boat-anthropic"] for c in calls))
+
+    def test_build_raises_when_still_short(self):
+        run = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, self._export(self.NOW + 60_000) if "export" in cmd else "", "")  # noqa: E731
+        with self.assertRaises(RuntimeError):
+            fm_boat.build_claude_bundle(14400, profile="p", now_ms=self.NOW, run=run)
+
+    def test_claude_quota_and_lane_pause(self):
+        self.assertIsNone(fm_boat.classify_claude_quota(30, "all good\n"))
+        line = fm_boat.classify_claude_quota(30, "Working...\nError: 429 rate_limit_error: usage limit reached\n")
+        self.assertIn("rate_limit_error", line)
+        self.assertIsNone(fm_boat.classify_claude_quota(9999, "429 rate_limit_error\n"))
+        with tempfile.TemporaryDirectory() as td:
+            p = os.path.join(td, "lane.json")
+            self.assertEqual(fm_boat.boat_claude_open(self.NOW, p), (True, "open"))
+            self.assertTrue(fm_boat.pause_boat_claude(self.NOW + 3600_000, "x", self.NOW, p))
+            self.assertFalse(fm_boat.pause_boat_claude(self.NOW + 3000_000, "x", self.NOW, p))  # no second alert
+            self.assertFalse(fm_boat.boat_claude_open(self.NOW, p)[0])
+            self.assertTrue(fm_boat.boat_claude_open(self.NOW + 3600_001, p)[0])
+
+    def test_spawn_lanes(self):
+        sp = _load_script("fm-spawn")
+        conf = dict(sp.NEON_DEFAULTS)
+        self.assertEqual(sp.lane_of("anthropic/claude-opus-5-5", conf), "neon")
+        self.assertEqual(sp.lane_of(conf["neonModel"], conf), "neon")
+        self.assertEqual(sp.lane_of(None, conf), "claude")
+        self.assertEqual(sp.boat_claude_cap("vertex", conf), 0)
+        self.assertEqual(sp.boat_claude_cap("other", conf), 0)
+        rows = [{"model": "anthropic/claude-opus-5-5"}, {"model": None}, {"model": conf["neonModel"]}]
+        self.assertEqual(len(sp.lane_rows(rows, "anthropic/claude-opus-5-5", conf)), 2)
+        self.assertEqual(len(sp.lane_rows(rows, None, conf)), 1)
+
+    def test_boat_job_never_fills_rig_claude_lane(self):
+        sp = _load_script("fm-spawn")
+        conf = dict(sp.NEON_DEFAULTS)
+        mod = {"a": "default", "b": "default", "c": "anthropic/claude-opus-5-5"}
+        btabs = {"t2", "t3"}
+        self.assertEqual(sp.held_lane("a", "t1", mod, conf, btabs), "claude")
+        self.assertEqual(sp.held_lane("b", "t2", mod, conf, btabs), "neon")
+        self.assertEqual(sp.held_lane("c", "t3", mod, conf, btabs), "neon")
+        held = {"a": "t1", "b": "t2", "c": "t3"}
+        cards = [{"id": k, "model": v} for k, v in mod.items()]
+        self.assertEqual(sp.lane_split(held, cards, None, conf, btabs), {"a": "t1"})
+
+    def test_queued_entry_spills_to_neon_for_code_cards_only(self):
+        sp = _load_script("fm-spawn")
+        conf = dict(sp.NEON_DEFAULTS, boatClaudeModel="")
+        with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as f:
+            f.write("# Task\n")
+        r = {"card": "x", "task": f.name, "cwd": "/nonexistent"}
+        self.assertEqual(sp.spill_models(r, {"x": {"id": "x", "t": "Draw a chart"}}, conf), [conf["neonModel"]])
+        self.assertEqual(sp.spill_models(r, {"x": {"id": "x", "t": "Review the plan"}}, conf), [conf["neonModel"]])
+        self.assertEqual(sp.spill_models({**r, "model": "m"}, {"x": {"id": "x", "t": "chart"}}, conf), [])
+        os.unlink(f.name)
+
+    def test_worker_claude_limit_pauses_only_claude_lane(self):
+        """Hermetic: fake omp (canned export) and fake boat; never touches the real boat-anthropic profile."""
+        with tempfile.TemporaryDirectory() as td:
+            calls_log, fm_log = os.path.join(td, "boat.jsonl"), os.path.join(td, "fm.jsonl")
+            state = os.path.join(td, "state")
+            task, auth_tar, gh_hosts = (os.path.join(td, n) for n in ("task.md", "a.tgz", "gh.yml"))
+            for pth in (task, auth_tar, gh_hosts):
+                with open(pth, "w", encoding="utf-8") as f:
+                    f.write("x\n")
+            exp = json.dumps({"version": 1, "credentials": [{"provider": "anthropic", "credential": {
+                "type": "oauth", "access": "ACC", "refresh": "REFRESH-SECRET", "expires": 9_999_999_999_999}}]})
+            fake_omp, fake_boat, fake_fm = (os.path.join(td, n) for n in ("omp", "boat", "fm"))
+            with open(fake_omp, "w", encoding="utf-8") as f:
+                f.write(f"#!/usr/bin/env python3\nimport sys\nprint({exp!r}) if 'export' in sys.argv else print('T')\n")
+            with open(fake_boat, "w", encoding="utf-8") as f:
+                f.write(f"""#!/usr/bin/env python3
+import json, sys
+args = sys.argv[1:]
+data = sys.stdin.buffer.read().decode("utf-8", "ignore") if "import" in " ".join(args) else ""
+open({calls_log!r}, "a").write(json.dumps([args, data]) + "\\n")
+if args[0] == "new":
+    print(json.dumps({{"id": "bx_c1"}}))
+elif "-t" in args:
+    print("Error: 429 rate_limit_error: usage limit reached")
+sys.exit(0)
+""")
+            with open(fake_fm, "w", encoding="utf-8") as f:
+                f.write(f"#!/usr/bin/env python3\nimport json, sys\nopen({fm_log!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n")
+            for x in (fake_omp, fake_boat, fake_fm):
+                os.chmod(x, 0o755)
+            env = dict(os.environ, FM_SPAWN_FM=fake_fm, FM_SPAWN_STATE=state, FM_BOAT_HEARTBEAT_S="0",
+                       FM_BOAT_CLAUDE_OMP=fake_omp)
+            r = subprocess.run(
+                [sys.executable, fm_boat.WORKER_BIN, "--env", "omp-public", "--name", "c", "--task", task,
+                 "--card", "card-c", "--auth-tar", auth_tar, "--gh-hosts", gh_hosts, "--boat-bin", fake_boat,
+                 "--ledger", os.path.join(td, "l.jsonl"), "--model", "anthropic/claude-opus-5-5"],
+                capture_output=True, text=True, env=env, timeout=30)
+            self.assertEqual(r.returncode, 0, msg=r.stderr + r.stdout)
+            calls = [json.loads(x) for x in open(calls_log, encoding="utf-8")]
+            imp = [d for a, d in calls if "omp auth import -" in " ".join(a)]
+            self.assertEqual(len(imp), 1)
+            self.assertIn("ACC", imp[0])
+            self.assertNotIn("REFRESH-SECRET", imp[0])  # the sandbox never gets the refresh token
+            self.assertFalse(os.path.exists(os.path.join(state, "boat.off")))  # Neon Boat jobs go on
+            with open(os.path.join(state, "boat-claude-lane.json"), encoding="utf-8") as f:
+                self.assertGreater(json.load(f)["pausedUntilMs"], 0)
+
+    def test_row_lane_model_uses_saved_lane(self):
+        sp = _load_script("fm-spawn")
+        conf = dict(sp.NEON_DEFAULTS)
+        self.assertEqual(sp.row_lane_model({"laneModel": conf["neonModel"], "model": None}, conf), conf["neonModel"])
+        self.assertIsNone(sp.row_lane_model({"laneModel": None, "model": "x"}, conf))
+        self.assertEqual(sp.row_lane_model({"model": "m"}, conf), "m")  # no cwd: its own model
+
+    def test_no_refresh_while_claude_sandbox_live(self):
+        """A refresh revokes the old access token (verified live), so never refresh while a sandbox uses it."""
+        with tempfile.TemporaryDirectory() as td:
+            led = os.path.join(td, "l.jsonl")
+            with open(led, "w", encoding="utf-8") as f:
+                f.write(json.dumps({"event": "started", "sandbox": "bx1", "tsMs": self.NOW - 60_000, "model": "anthropic/x"}) + "\n")
+                f.write(json.dumps({"event": "started", "sandbox": "bx2", "tsMs": self.NOW - 60_000, "model": None}) + "\n")
+            calls = []
+
+            def run(cmd, **kw):
+                calls.append(cmd)
+                return subprocess.CompletedProcess(cmd, 0, self._export(self.NOW + 60_000), "")
+
+            with self.assertRaises(RuntimeError):
+                fm_boat.build_claude_bundle(14400, profile="p", now_ms=self.NOW, run=run, ledger=led)
+            self.assertFalse(any("--force-refresh" in c for c in calls))
+            self.assertEqual(fm_boat.live_claude_sandboxes(self.NOW, led, exclude="bx1"), [])
+            with open(led, "a", encoding="utf-8") as f:
+                f.write(json.dumps({"event": "stopped", "sandbox": "bx1"}) + "\n")
+            self.assertEqual(fm_boat.live_claude_sandboxes(self.NOW, led), [])
+
+    def test_concurrent_starts_do_not_deadlock_and_respect_custom_ttl(self):
+        """Review fix (card boat-claude-login-bundle): two concurrent starts with claudeTokenPending do not
+        block each other's refresh; once claude-token is recorded, custom TTL > DEFAULT_TTL blocks refresh."""
+        with tempfile.TemporaryDirectory() as td:
+            led = os.path.join(td, "l.jsonl")
+            with open(led, "w", encoding="utf-8") as f:
+                f.write(json.dumps({"event": "started", "sandbox": "bxA", "tsMs": self.NOW - 1000,
+                                    "model": "anthropic/x", "ttl": 14400, "claudeTokenPending": True}) + "\n")
+                f.write(json.dumps({"event": "started", "sandbox": "bxB", "tsMs": self.NOW - 1000,
+                                    "model": "anthropic/x", "ttl": 14400, "claudeTokenPending": True}) + "\n")
+                f.write(json.dumps({"event": "started", "sandbox": None, "tsMs": self.NOW - 1000,
+                                    "model": "anthropic/x"}) + "\n")  # malformed sid ignored safely
+            # Neither sandbox holds a token yet -> Worker A refreshes once and records claude-token.
+            exp = [self._export(self.NOW + 60_000), self._export(self.NOW + 8 * 3600_000)]
+            calls = []
+
+            def run(cmd, **kw):
+                calls.append(cmd)
+                out = exp.pop(0) if "export" in cmd else "OK"
+                return subprocess.CompletedProcess(cmd, 0, out, "")
+
+            bA = fm_boat.build_claude_bundle(14400, profile="p", now_ms=self.NOW, run=run,
+                                             exclude_sandbox="bxA", ledger=led, record_sandbox="bxA")
+            self.assertIn(b"A0", bA)
+            self.assertTrue(any("--force-refresh" in c for c in calls))
+            # Worker B sees the fresh token, needs no refresh, and records its own claude-token with custom TTL.
+            exp.append(self._export(self.NOW + 8 * 3600_000))
+            bB = fm_boat.build_claude_bundle(21600, profile="p", now_ms=self.NOW, run=run,
+                                             exclude_sandbox="bxB", ledger=led, record_sandbox="bxB")
+            self.assertIn(b"A0", bB)
+            # 5h later: bxA (ttl 4h + 30m margin) aged out, but bxB (ttl 6h + 30m margin) still blocks refresh.
+            later = self.NOW + 5 * 3600_000
+            self.assertEqual(fm_boat.live_claude_sandboxes(later, led), ["bxB"])
+            exp.append(self._export(later + 60_000))
+            with self.assertRaises(fm_boat.ClaudeRefreshBusyError):
+                fm_boat.build_claude_bundle(14400, profile="p", now_ms=later, run=run,
+                                            exclude_sandbox="bxC", ledger=led, record_sandbox="bxC")
+
+    def test_invalid_expires_and_unreadable_ledger_fail_closed(self):
+        bad_exp = json.dumps({"version": 1, "credentials": [{"provider": "anthropic",
+                              "credential": {"type": "oauth", "access": "A", "refresh": "R", "expires": "nope"}}]})
+        b, why = fm_boat.claude_bundle_from_export(bad_exp, self.NOW, 1000)
+        self.assertIsNone(b)
+        self.assertIn("invalid expires", why)
+        with tempfile.TemporaryDirectory() as td:
+            # Passing a directory as the ledger path triggers IsADirectoryError (OSError != FileNotFoundError)
+            with self.assertRaises(RuntimeError):
+                fm_boat.live_claude_sandboxes(self.NOW, ledger=td)
+
+    def test_worker_refresh_busy_sets_refresh_wait_not_login_pause(self):
+        """Review fix: when a live Claude sandbox blocks token refresh, fm-boat-worker pre-checks before
+        `boat new` (no VM boot, no failed receipt) AND on a post-boot race stops the VM without filing a
+        failed receipt, setting refresh-wait: (not sticky login:) and resetting the card to planned."""
+        import time
+        with tempfile.TemporaryDirectory() as td:
+            fake_boat = os.path.join(td, "boat")
+            fake_omp = os.path.join(td, "omp")
+            fake_fm = os.path.join(td, "fm")
+            fm_log = os.path.join(td, "fm.log")
+            boat_log = os.path.join(td, "boat.log")
+            state = os.path.join(td, "state")
+            led = os.path.join(td, "custom-ledger.jsonl")
+            os.makedirs(state, exist_ok=True)
+            now_ms = int(time.time() * 1000)
+            with open(led, "w", encoding="utf-8") as f:
+                f.write(json.dumps({"event": "claude-token", "sandbox": "bx_other", "tsMs": now_ms - 60_000, "ttl": 14400}) + "\n")
+            with open(fake_boat, "w", encoding="utf-8") as f:
+                f.write("#!/usr/bin/env python3\nimport json, sys\n"
+                        f"open({boat_log!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+                        "if sys.argv[1] == 'new': print(json.dumps({'id': 'bx_new'}))\n"
+                        "sys.exit(0)\n")
+            with open(fake_fm, "w", encoding="utf-8") as f:
+                f.write("#!/usr/bin/env python3\nimport sys\n"
+                        f"open({fm_log!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+                        "sys.exit(0)\n")
+            with open(fake_omp, "w", encoding="utf-8") as f:
+                f.write("#!/usr/bin/env python3\nimport json, sys, time\n"
+                        "if 'export' in sys.argv:\n"
+                        "  print(json.dumps({'version':1,'credentials':[{'provider':'anthropic','credential':{'type':'oauth','access':'ACC','refresh':'REF','expires':int(time.time()*1000)+60000}}]}))\n"
+                        "sys.exit(0)\n")
+            for p in (fake_boat, fake_omp, fake_fm):
+                os.chmod(p, 0o755)
+            task, auth_tar, gh_hosts = [os.path.join(td, x) for x in ("t.md", "a.tar.gz", "gh.yml")]
+            for p in (task, auth_tar, gh_hosts):
+                open(p, "w").write("x\n")
+            env = dict(os.environ, FM_SPAWN_STATE=state, FM_BOAT_BRIDGE_OFF="1", FM_BOAT_POST_URL="http://127.0.0.1:1/x",
+                       FM_BOAT_CLAUDE_OMP=fake_omp, FM_SPAWN_FM=fake_fm)
+            # Case 1: pre-check catches busy state before `boat new` (zero VM boot, no failed receipt)
+            r = subprocess.run(
+                [sys.executable, fm_boat.WORKER_BIN, "--env", "omp-public", "--name", "c", "--task", task,
+                 "--card", "card-busy", "--auth-tar", auth_tar, "--gh-hosts", gh_hosts, "--boat-bin", fake_boat,
+                 "--ledger", led, "--model", "anthropic/claude-opus-5-5"],
+                capture_output=True, text=True, env=env, timeout=30)
+            self.assertEqual(r.returncode, 75, msg=r.stderr + r.stdout)
+            self.assertFalse(os.path.exists(boat_log))  # boat new was never called
+            fm_calls = open(fm_log, encoding="utf-8").read()
+            self.assertNotIn("receipt card-busy failed", fm_calls)
+            self.assertIn("set card-busy planned", fm_calls)
+            self.assertIn("field card-busy job -", fm_calls)
+            with open(os.path.join(state, "boat-claude-lane.json"), encoding="utf-8") as f:
+                st = json.load(f)
+            self.assertTrue(st["why"].startswith("refresh-wait:"), st)
+            self.assertFalse(st["why"].startswith("login:"), st)
+            # Case 2: race after `boat new` (another sandbox records claude-token during `boat new`)
+            os.unlink(os.path.join(state, "boat-claude-lane.json"))
+            open(led, "w", encoding="utf-8").write("")
+            open(fm_log, "w", encoding="utf-8").write("")
+            with open(fake_boat, "w", encoding="utf-8") as f:
+                f.write("#!/usr/bin/env python3\nimport json, sys, time\n"
+                        f"open({boat_log!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+                        "if sys.argv[1] == 'new':\n"
+                        f"  open({led!r}, 'a').write(json.dumps({{'event':'claude-token','sandbox':'bx_race','tsMs':int(time.time()*1000),'ttl':14400}}) + '\\n')\n"
+                        "  print(json.dumps({'id': 'bx_new'}))\n"
+                        "sys.exit(0)\n")
+            os.chmod(fake_boat, 0o755)
+            r2 = subprocess.run(
+                [sys.executable, fm_boat.WORKER_BIN, "--env", "omp-public", "--name", "c", "--task", task,
+                 "--card", "card-race", "--auth-tar", auth_tar, "--gh-hosts", gh_hosts, "--boat-bin", fake_boat,
+                 "--ledger", led, "--model", "anthropic/claude-opus-5-5"],
+                capture_output=True, text=True, env=env, timeout=30)
+            self.assertEqual(r2.returncode, 75, msg=r2.stderr + r2.stdout)
+            fm_calls2 = open(fm_log, encoding="utf-8").read()
+            self.assertNotIn("receipt card-race failed", fm_calls2)
+            self.assertIn("set card-race planned", fm_calls2)
+            evs = [json.loads(x) for x in open(led, encoding="utf-8") if x.strip()]
+            self.assertTrue(any(e.get("event") == "stopped" and e.get("sandbox") == "bx_new" for e in evs), evs)
+
+    def test_fm_field_boat_validation(self):
+        """Review fix: kit/bin/fm validates the `boat` card field."""
+        fm_bin = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "kit", "bin", "fm")
+        with tempfile.TemporaryDirectory() as td:
+            items = os.path.join(td, "items.json")
+            with open(items, "w", encoding="utf-8") as f:
+                json.dump({"items": [{"id": "c1", "t": "t", "s": "planned"}]}, f)
+            env = dict(os.environ, FM_ITEMS=items)
+            bad = subprocess.run([sys.executable, fm_bin, "field", "c1", "boat", "off (reason)"],
+                                 capture_output=True, text=True, env=env)
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("valid Boat env name", bad.stderr)
+            for val, expected in [("OFF", "off"), ("omp-public", "omp-public"), ("AUTO", "auto")]:
+                ok = subprocess.run([sys.executable, fm_bin, "field", "c1", "boat", val],
+                                    capture_output=True, text=True, env=env)
+                self.assertEqual(ok.returncode, 0, ok.stderr)
+                d = json.load(open(items, encoding="utf-8"))
+                self.assertEqual(d["items"][0].get("boat"), expected)
+            clr = subprocess.run([sys.executable, fm_bin, "field", "c1", "boat", "-"],
+                                 capture_output=True, text=True, env=env)
+            self.assertEqual(clr.returncode, 0, clr.stderr)
+            self.assertNotIn("boat", json.load(open(items, encoding="utf-8"))["items"][0])
+
+
+class TestBoatLauncherResumeLocalOnly(unittest.TestCase):
+    """Card fm-spawn-boat-launcher-and-resume: spawned.jsonl boat_worker, short launcher, remote branch resume,
+    and local-only routing for service-deploy / RemoteVPS cards."""
+
+    def test_worker_arg_and_saved_boat_branches(self):
+        argv = ["/bin/fm-boat-worker", "--env", "omp-public", "--branch=ws/from-eq", "--pane", "wB:p1"]
+        self.assertEqual(fm_boat.worker_arg(argv, "--env"), "omp-public")
+        self.assertEqual(fm_boat.worker_arg(argv, "--branch"), "ws/from-eq")
+        self.assertEqual(fm_boat.worker_arg(argv, "--pane"), "wB:p1")
+        self.assertIsNone(fm_boat.worker_arg(argv, "--missing"))
+        self.assertIsNone(fm_boat.worker_arg(None, "--branch"))
+        self.assertIsNone(fm_boat.worker_arg("not-a-list", "--branch"))  # type: ignore[arg-type]
+
+        rows = [
+            {"card": "c1", "boat_worker": ["w", "--branch", "ws/older"]},
+            {"card": "c2", "boat_worker": ["w", "--branch", "ws/other-card"]},
+            {"card": "c1", "branch": "ws/fallback-key"},
+            {"card": "c1", "boat_worker": ["w", "--branch", "ws/newest"]},
+            {"card": "c1", "boat_worker": ["w", "--branch", "ws/older"]},
+            {"card": "c1", "boat_worker": ["w", "--branch", "--bad-ref"]},
+        ]
+        # Newest-first, deduped, invalid refs skipped
+        self.assertEqual(fm_boat.saved_boat_branches(rows, "c1"), ["ws/older", "ws/newest", "ws/fallback-key"])
+        self.assertEqual(fm_boat.saved_boat_branches(rows, ""), [])
+        self.assertEqual(fm_boat.saved_boat_branches(rows, None), [])
+
+    def test_write_worker_launcher_atomic_mode_and_sanitization(self):
+        with tempfile.TemporaryDirectory() as td:
+            ldir = os.path.join(td, "boat-launch")
+            cmd = ["/path/to/fm-boat-worker", "--env", "omp-public", "--name", "a b", "--pane", "wB:p50"]
+            path = fm_boat.write_worker_launcher(ldir, "wB:p50", cmd)
+            self.assertEqual(path, os.path.join(ldir, "wB_p50.sh"))
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o700)
+            with open(path, encoding="utf-8") as f:
+                body = f.read()
+            self.assertTrue(body.startswith("#!/usr/bin/env bash\nexec "))
+            self.assertIn("'a b'", body)
+            self.assertIn("--pane wB:p50", body)
+
+            # Empty or dot-only pane names never create hidden files
+            p_empty = fm_boat.write_worker_launcher(ldir, "..", cmd)
+            self.assertEqual(os.path.basename(p_empty), "pane.sh")
+            with self.assertRaises(ValueError):
+                fm_boat.write_worker_launcher(ldir, "wB:p1", [])
+
+    def _init_bare_and_clone(self, td: str, repo_name: str = "vertex-research-public", default_branch: str = "main"):
+        bare = os.path.join(td, "remote.git")
+        work = os.path.join(td, repo_name)
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+        subprocess.run(["git", "init", "--bare", "-b", default_branch, bare], check=True, capture_output=True)
+        subprocess.run(["git", "clone", bare, work], check=True, capture_output=True)
+        subprocess.run(["git", "-C", work, "checkout", "-b", default_branch], check=True, capture_output=True)
+        with open(os.path.join(work, "README.md"), "w", encoding="utf-8") as f:
+            f.write("base\n")
+        subprocess.run(["git", "-C", work, "add", "README.md"], check=True, capture_output=True)
+        subprocess.run(["git", "-C", work, "commit", "-m", "base"], check=True, capture_output=True, env=env)
+        subprocess.run(["git", "-C", work, "push", "-u", "origin", default_branch], check=True, capture_output=True)
+        return bare, work, env
+
+    def test_remote_heads_and_resolve_boat_branch_resume_vs_collision(self):
+        with tempfile.TemporaryDirectory() as td:
+            bare, work, env = self._init_bare_and_clone(td)
+            # Push two remote branches: one from card A's prior spawned.jsonl, one from card B's card-id branch
+            for br in ("ws/card-a-custom", "ws/card-b", "ws/shared-label-prefix"):
+                subprocess.run(["git", "-C", work, "checkout", "-B", br, "main"], check=True, capture_output=True)
+                with open(os.path.join(work, f"{br.replace('/', '_')}.txt"), "w", encoding="utf-8") as f:
+                    f.write(br + "\n")
+                subprocess.run(["git", "-C", work, "add", "."], check=True, capture_output=True)
+                subprocess.run(["git", "-C", work, "commit", "-m", br], check=True, capture_output=True, env=env)
+                subprocess.run(["git", "-C", work, "push", "-u", "origin", br], check=True, capture_output=True)
+            subprocess.run(["git", "-C", work, "checkout", "main"], check=True, capture_output=True)
+
+            # Empty/invalid branches make no remote match
+            self.assertEqual(fm_boat.remote_heads_exist(work, ["", "--bad", "a..b"]), set())
+            self.assertEqual(fm_boat.remote_heads_exist(work, ["ws/card-b", "ws/nope"]), {"ws/card-b"})
+
+            # Priority 1: spawned.jsonl prior branch for card-a wins over planned_branch
+            spawned = [{"card": "card-a", "boat_worker": ["w", "--branch", "ws/card-a-custom"]}]
+            br, reused = fm_boat.resolve_boat_branch(
+                work, card="card-a", planned_branch="ws/shared-label-prefix", spawned_rows=spawned
+            )
+            self.assertEqual((br, reused), ("ws/card-a-custom", True))
+
+            # Priority 2: card-b reuses ws/card-b on origin even without spawned.jsonl
+            br2, reused2 = fm_boat.resolve_boat_branch(
+                work, card="card-b", planned_branch="ws/shared-label-prefix", spawned_rows=[]
+            )
+            self.assertEqual((br2, reused2), ("ws/card-b", True))
+
+            # Cross-card 29-char label collision: card-c shares planned_branch with existing remote branch,
+            # MUST NOT hijack ws/shared-label-prefix; gets fresh card-scoped ws/card-c
+            br3, reused3 = fm_boat.resolve_boat_branch(
+                work, card="card-c", planned_branch="ws/shared-label-prefix", spawned_rows=[]
+            )
+            self.assertEqual((br3, reused3), ("ws/card-c", False))
+
+            # Cardless spawn with colliding planned_branch suffixes away (-2) instead of hijacking
+            br4, reused4 = fm_boat.resolve_boat_branch(
+                work, card=None, planned_branch="ws/shared-label-prefix", spawned_rows=[]
+            )
+            self.assertEqual((br4, reused4), ("ws/shared-label-prefix-2", False))
+
+            # allow_network=False skips https:// remotes (zero network calls in --dry-run)
+            net_repo = os.path.join(td, "net-repo")
+            subprocess.run(["git", "init", net_repo], check=True, capture_output=True)
+            subprocess.run(["git", "-C", net_repo, "remote", "add", "origin", "https://github.com/o/r.git"], check=True)
+            called = []
+            self.assertEqual(
+                fm_boat.remote_heads_exist(net_repo, ["ws/x"], run_fn=lambda *a, **k: called.append(a), allow_network=False),
+                set(),
+            )
+            self.assertEqual(called, [])
+
+    def test_boat_worker_setup_reuses_unmerged_and_rejects_merged_branches(self):
+        bw = _load_script("fm-boat-worker")
+        with tempfile.TemporaryDirectory() as td:
+            bare, seed, env = self._init_bare_and_clone(td, repo_name="seed")
+            # 1) Unmerged branch ws/unmerged with 1 commit ahead of main
+            subprocess.run(["git", "-C", seed, "checkout", "-b", "ws/unmerged", "main"], check=True, capture_output=True)
+            with open(os.path.join(seed, "wip.txt"), "w", encoding="utf-8") as f:
+                f.write("in progress\n")
+            subprocess.run(["git", "-C", seed, "add", "wip.txt"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", seed, "commit", "-m", "wip"], check=True, capture_output=True, env=env)
+            subprocess.run(["git", "-C", seed, "push", "origin", "ws/unmerged"], check=True, capture_output=True)
+
+            # 2) Merged branch ws/already-merged merged into main, then main advances
+            subprocess.run(["git", "-C", seed, "checkout", "-b", "ws/already-merged", "main"], check=True, capture_output=True)
+            with open(os.path.join(seed, "merged.txt"), "w", encoding="utf-8") as f:
+                f.write("old\n")
+            subprocess.run(["git", "-C", seed, "add", "merged.txt"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", seed, "commit", "-m", "old"], check=True, capture_output=True, env=env)
+            subprocess.run(["git", "-C", seed, "push", "origin", "ws/already-merged"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", seed, "checkout", "main"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", seed, "merge", "--no-ff", "ws/already-merged", "-m", "merge old"], check=True, capture_output=True, env=env)
+            with open(os.path.join(seed, "newer.txt"), "w", encoding="utf-8") as f:
+                f.write("newer on main\n")
+            subprocess.run(["git", "-C", seed, "add", "newer.txt"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", seed, "commit", "-m", "newer"], check=True, capture_output=True, env=env)
+            subprocess.run(["git", "-C", seed, "push", "origin", "main"], check=True, capture_output=True)
+
+            def run_real(name: str, *, branch: str, card: str = ""):
+                wdir = os.path.join(td, f"work-{name}", "repo")
+                ctx = os.path.join(td, f"ctx-{name}.md")
+                script = bw._build_repo_setup_script(
+                    work_dir=wdir, repo_slug="o/r", base_branch="main", branch=branch, card=card, context_md="# ctx\n"
+                )
+                script = (
+                    script.replace("https://github.com/o/r.git", bare)
+                    .replace("/home/user/work", os.path.join(td, f"work-{name}"))
+                    .replace("/tmp/fm-boat-context.md", ctx)
+                )
+                p = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=30)
+                self.assertEqual(p.returncode, 0, msg=p.stderr + p.stdout)
+                ready = [l for l in p.stdout.splitlines() if l.startswith("BOAT_REPO_READY=")][-1]
+                return ready, wdir, open(ctx, encoding="utf-8").read()
+
+            # Step 1: unmerged branch is reused
+            ready1, w1, ctx1 = run_real("s1-unmerged", branch="ws/unmerged", card="unmerged")
+            self.assertIn("BRANCH=ws/unmerged", ready1)
+            self.assertIn("BOAT_REUSED=1", ready1)
+            self.assertEqual(ready1.rsplit("BOAT_BASE=", 1)[1], "main")
+            self.assertTrue(os.path.isfile(os.path.join(w1, "wip.txt")))
+            self.assertIn("Active work branch: ws/unmerged (resumed existing remote branch", ctx1)
+
+            # Step 1: already-merged branch starts fresh from HEAD (newer.txt present, REUSED=0)
+            ready2, w2, ctx2 = run_real("s1-merged", branch="ws/already-merged", card="already-merged")
+            self.assertIn("BRANCH=ws/already-merged", ready2)
+            self.assertIn("BOAT_REUSED=0", ready2)
+            self.assertTrue(os.path.isfile(os.path.join(w2, "newer.txt")))
+            self.assertNotIn("resumed existing remote branch", ctx2)
+
+            # Step 2: missing branch falls back to unmerged ws/<card>
+            ready3, w3, ctx3 = run_real("s2-fallback", branch="ws/other-label", card="unmerged")
+            self.assertIn("BRANCH=ws/unmerged", ready3)
+            self.assertIn("BOAT_REUSED=1", ready3)
+            self.assertTrue(os.path.isfile(os.path.join(w3, "wip.txt")))
+            self.assertIn("Active work branch: ws/unmerged", ctx3)
+
+            # Step 2: already-merged ws/<card> is NOT reused; uses requested branch from HEAD
+            ready4, w4, _ = run_real("s2-merged", branch="ws/fresh-branch", card="already-merged")
+            self.assertIn("BRANCH=ws/fresh-branch", ready4)
+            self.assertIn("BOAT_REUSED=0", ready4)
+            self.assertTrue(os.path.isfile(os.path.join(w4, "newer.txt")))
+
+            # Empty branch succeeds under set -u
+            ready5, _, _ = run_real("empty", branch="", card="")
+            self.assertIn("BOAT_REUSED=0 BOAT_BASE=main", ready5)
+
+    def test_other_repo_followup_card_routes_to_its_repo_and_host(self):
+        # Card parked-card-trace-autostart: fm add --why-not-fixed other-repo writes repo + host; autogrind picks that
+        # repo as the worktree source and keeps the job local on the named host (never Boat).
+        ag = _load_script("fm-autogrind")
+        with tempfile.TemporaryDirectory() as td:
+            repo = os.path.join(td, "Github", "trading", "otherrepo")
+            os.makedirs(repo)
+            subprocess.run(["git", "init", "-q", repo], check=True)
+            c = {"id": "f1", "t": "scoring 503 unlogged in omp-discord-bot", "s": "backlog", "stack": "vertex",
+                 "repo": repo, "host": "rig", "rigNeed": "rig files"}
+            top, how = ag.repo_choice(c, "", "vertex", idx={}, nested={}, cmds={})
+            self.assertEqual((os.path.realpath(top), how), (os.path.realpath(repo), "card"))
+            self.assertEqual(fm_boat.local_only_reason(card=c), "card host=rig (rig need: rig files)")
+            env, why = fm_boat.explain_boat_route("auto", repo, card=c, off_flag="", env_map={}, repo_remote="git@github.com:a/b.git")
+            self.assertIsNone(env)
+            self.assertEqual(why, "card host=rig (rig need: rig files)")
+            # Card boat-override-guard: a bare host=rig routes to Boat with a warning.
+            self.assertIsNone(fm_boat.local_only_reason(card={"id": "f3", "host": "rig"}))
+            self.assertIsNone(fm_boat.local_only_reason(card={"id": "f2", "host": "boat"}))
+            bad = dict(c, repo=os.path.join(td, "nope"))
+            self.assertIsNone(ag.repo_choice(bad, "", "vertex", idx={}, nested={}, cmds={})[0])
+
+    def test_local_only_reason_and_resolve_boat_env_rules(self):
+        vrepo = "/home/u/Github/trading/vertex-research-public"
+        # Positive local-only cases
+        self.assertIsNotNone(fm_boat.local_only_reason(card={"id": "c1", "risk": "service-deploy"}))
+        self.assertIsNotNone(fm_boat.local_only_reason(card={"id": "c1", "risk": "secrets"}))
+        self.assertIsNotNone(fm_boat.local_only_reason(card={"id": "c1", "boat": " off ", "rigNeed": "Herdr"}))
+        self.assertIsNotNone(fm_boat.local_only_reason(card={"id": "c1", "window": "remote-vps-deploy"}))
+        self.assertIsNotNone(fm_boat.local_only_reason(card={"id": "remote-vps-backup-prune"}))
+        self.assertIsNotNone(fm_boat.local_only_reason(card={"id": "c1", "t": "Apply 0081 on RemoteVPS database"}))
+        self.assertIsNotNone(fm_boat.local_only_reason(card={"id": "c1", "tags": ["vertex", "remote-vps"]}))
+        self.assertIsNotNone(fm_boat.local_only_reason(card={"id": "c1", "tags": "vertex, quant-vps"}))
+        self.assertIsNotNone(fm_boat.local_only_reason(label="RemoteVPS health check"))
+        self.assertIsNotNone(fm_boat.local_only_reason(task_text="- **Risk:** service-deploy\n"))
+        self.assertIsNotNone(fm_boat.local_only_reason(task_text="Deploy: remote-vps:vertex-web\n"))
+        self.assertIsNotNone(fm_boat.local_only_reason(task_text="Host: remote-vps\n"))
+        self.assertIsNotNone(fm_boat.local_only_reason(task_text="Tags: vertex, remote-vps\n"))
+        self.assertIsNotNone(fm_boat.local_only_reason(task_text="# Fix RemoteVPS timer\n"))
+        self.assertIsNotNone(fm_boat.local_only_reason(task_text="Run `ssh remote-vps systemctl status vertex-web`\n"))
+
+        # Autogrind write_brief() wrapper pushes original headers past line 25 (after --- divider)
+        wrapped = "\n".join([f"line {i}" for i in range(30)] + ["---", "Flow: full", "Risk: service-deploy", "## Goal"])
+        self.assertEqual(fm_boat.local_only_reason(task_text=wrapped), "task Risk: service-deploy")
+        wrapped_deploy = "\n".join([f"line {i}" for i in range(30)] + ["---", "Deploy: remote-vps:vertex-history"])
+        self.assertIsNotNone(fm_boat.local_only_reason(task_text=wrapped_deploy))
+
+        # Negative cases: pure code cards mentioning paths/out-of-scope/Deploy: none stay Boat-eligible
+        self.assertIsNone(
+            fm_boat.local_only_reason(
+                card={"id": "vertex-ui-tile", "risk": "code", "t": "Polish OI chart tile"},
+                task_text=(
+                    "Flow: full\n"
+                    "Deploy: none (no RemoteVPS deploy)\n"
+                    "- Read infra/remote-vps/README.md for context.\n"
+                    "- Out of scope: live orders, ssh remote-vps deploys, RemoteVPS restarts.\n"
+                    "Owner 2026-11-16: no RemoteVPS restart or deploy during market hours.\n"
+                ),
+            )
+        )
+
+        # resolve_boat_env blocks BOTH auto AND explicit --boat <env> for local-only cards
+        self.assertEqual(
+            fm_boat.resolve_boat_env("auto", vrepo, repo_remote="", off_flag="", card={"id": "c-ok", "risk": "code"}),
+            "omp-public",
+        )
+        self.assertIsNone(
+            fm_boat.resolve_boat_env("auto", vrepo, repo_remote="", off_flag="", card={"id": "c-sd", "risk": "service-deploy"})
+        )
+        self.assertIsNone(
+            fm_boat.resolve_boat_env("omp-public", vrepo, repo_remote="", off_flag="", card={"id": "c-sd", "risk": "service-deploy"})
+        )
+        self.assertIsNone(
+            fm_boat.resolve_boat_env("omp-public", vrepo, repo_remote="", off_flag="", card={"id": "remote-vps-check"})
+        )
+
+    def test_fm_spawn_boat_launcher_spawned_jsonl_resume_and_local_only(self):
+        """End-to-end fm-spawn subprocess test covering all 4 requirements."""
+        with tempfile.TemporaryDirectory() as td:
+            bare, work, git_env = self._init_bare_and_clone(td, repo_name="vertex-research-public")
+            state = os.path.join(td, "state")
+            os.makedirs(state, exist_ok=True)
+            herdr_log = os.path.join(td, "herdr.jsonl")
+            fake_herdr = os.path.join(td, "herdr")
+            with open(fake_herdr, "w", encoding="utf-8") as f:
+                f.write(
+                    f"""#!/usr/bin/env python3
+import json, re, sys
+args = sys.argv[1:]
+open({herdr_log!r}, "a").write(json.dumps(args) + "\\n")
+if args[:2] == ["workspace", "list"]:
+    print(json.dumps({{"result": {{"workspaces": [{{"workspace_id": "wT", "label": "Test"}}]}}}}) )
+elif args[:2] == ["pane", "list"]:
+    print(json.dumps({{"result": {{"panes": [{{"pane_id": "wT:p0", "tab_id": "wT:t0", "workspace_id": "wT", "cwd": "/tmp"}}]}}}}) )
+elif args[:2] == ["tab", "list"]:
+    print(json.dumps({{"result": {{"tabs": [{{"tab_id": "wT:t0"}}]}}}}) )
+elif args[:2] == ["tab", "create"]:
+    print(json.dumps({{"result": {{"tab": {{"tab_id": "wT:t9"}}, "root_pane": {{"pane_id": "wT:p9"}}, "workspace": {{"workspace_id": "wT"}}}}}}) )
+elif args[:2] == ["pane", "process-info"]:
+    print(json.dumps({{"result": {{"process_info": {{"foreground_processes": [{{"name": "bash"}}]}}}}}}) )
+elif args[:2] == ["pane", "wait-output"]:
+    print(json.dumps({{"result": {{"matched": True}}}}))
+else:
+    print(json.dumps({{"ok": True}}))
+"""
+                )
+            fake_fm = os.path.join(td, "fm")
+            with open(fake_fm, "w", encoding="utf-8") as f:
+                f.write("#!/usr/bin/env python3\nprint('{}')\n")
+            os.chmod(fake_herdr, 0o755)
+            os.chmod(fake_fm, 0o755)
+
+            items_path = os.path.join(td, "items.json")
+            with open(items_path, "w", encoding="utf-8") as f:
+                json.dump(
+                    {
+                        "items": [
+                            {"id": "c-boat-resume", "t": "Boat code task", "s": "planned", "stack": "vertex", "risk": "code"},
+                            {"id": "c-svc-dep", "t": "Deploy vertex-web fix", "s": "planned", "stack": "vertex", "risk": "service-deploy"},
+                            {"id": "remote-vps-disk-check", "t": "RemoteVPS disk check", "s": "planned", "stack": "vertex"},
+                        ]
+                    },
+                    f,
+                )
+            task_path = os.path.join(td, "task.md")
+            with open(task_path, "w", encoding="utf-8") as f:
+                f.write("Flow: full\n\n## Goal\nDo work.\n\n## Acceptance check\n- Tests pass.\n")
+            stacks_path = os.path.join(td, "stacks.json")
+            with open(stacks_path, "w", encoding="utf-8") as f:
+                json.dump({"stacks": [{"name": "vertex", "areas": ["vertex"]}]}, f)
+            ag_cfg = os.path.join(td, "autogrind.json")
+            with open(ag_cfg, "w", encoding="utf-8") as f:
+                json.dump({"neonModel": "", "boatClaudeModel": ""}, f)
+
+            env = {
+                **os.environ,
+                "FM_SPAWN_HERDR": fake_herdr,
+                "FM_SPAWN_FM": fake_fm,
+                "FM_SPAWN_STATE": state,
+                "FM_SPAWN_ITEMS": items_path,
+                "FM_SPAWN_STACKS": stacks_path,
+                "FM_AUTOGRIND_CONFIG": ag_cfg,
+                "FM_SPAWN_NO_WAITER": "1",
+                "FM_SPAWN_POST_URL": "http://127.0.0.1:1/post",
+                "FM_BOAT_MODE": "auto",
+            }
+            spawn_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fm-spawn")
+
+            # 1) First Boat spawn: saves boat_worker & boat_launcher in spawned.jsonl, launches via short bash <launcher>
+            r1 = subprocess.run(
+                [sys.executable, spawn_script, "--label", "Boat task", "--cwd", work, "--task", task_path,
+                 "--card", "c-boat-resume", "--stack", "vertex", "--workspace", "wT", "--base", "origin/main"],
+                capture_output=True, text=True, env=env, timeout=30,
+            )
+            self.assertEqual(r1.returncode, 0, msg=r1.stderr + r1.stdout)
+            out1 = json.loads(r1.stdout.strip().splitlines()[-1])
+            self.assertEqual(out1["mode"], "boat")
+            self.assertEqual(out1["boat_branch"], "ws/c-boat-resume")
+            self.assertFalse(out1["boat_branch_reused"])
+            self.assertIn("--pane", out1["boat_worker"])
+            launcher = out1["boat_launcher"]
+            self.assertTrue(os.path.isfile(launcher))
+            self.assertEqual(os.stat(launcher).st_mode & 0o777, 0o700)
+            with open(launcher, encoding="utf-8") as f:
+                lbody = f.read()
+            self.assertIn("exec ", lbody)
+            self.assertIn("--branch ws/c-boat-resume", lbody)
+            self.assertIn("--pane wT:p9", lbody)
+
+            # Verify spawned.jsonl has boat_worker + boat_launcher
+            srows = [json.loads(ln) for ln in open(os.path.join(state, "spawned.jsonl"), encoding="utf-8")]
+            self.assertEqual(srows[-1]["boat_worker"], out1["boat_worker"])
+            self.assertEqual(srows[-1]["boat_launcher"], launcher)
+
+            # Verify herdr pane run received short `bash <launcher>` (NOT inline fm-boat-worker argv)
+            hcalls = [json.loads(ln) for ln in open(herdr_log, encoding="utf-8")]
+            run_cmds = [c[3] for c in hcalls if c[:3] == ["pane", "run", "wT:p9"]]
+            worker_launches = [c for c in run_cmds if "FMBOAT-" not in c]
+            self.assertEqual(len(worker_launches), 1)
+            self.assertTrue(worker_launches[0].startswith("bash "))
+            self.assertIn(launcher, worker_launches[0])
+            self.assertNotIn("fm-boat-worker", worker_launches[0])
+
+            # 2) Push commits onto ws/c-boat-resume and test --no-worktree resume (verifies slug fix + --base + reuse!)
+            subprocess.run(["git", "-C", work, "checkout", "-b", "ws/c-boat-resume", "main"], check=True, capture_output=True)
+            with open(os.path.join(work, "part1.txt"), "w", encoding="utf-8") as f:
+                f.write("done\n")
+            subprocess.run(["git", "-C", work, "add", "part1.txt"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", work, "commit", "-m", "part1"], check=True, capture_output=True, env=git_env)
+            subprocess.run(["git", "-C", work, "push", "origin", "ws/c-boat-resume"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", work, "checkout", "main"], check=True, capture_output=True)
+
+            r2 = subprocess.run(
+                [sys.executable, spawn_script, "--label", "🔁 Renamed Boat task", "--cwd", work, "--task", task_path,
+                 "--card", "c-boat-resume", "--stack", "vertex", "--workspace", "wT", "--no-worktree", "--base", "origin/main", "--dry-run"],
+                capture_output=True, text=True, env=env, timeout=30,
+            )
+            self.assertEqual(r2.returncode, 0, msg=r2.stderr + r2.stdout)
+            out2 = json.loads(r2.stdout.strip().splitlines()[-1])
+            self.assertEqual(out2["mode"], "boat")
+            self.assertEqual(out2["boat_branch"], "ws/c-boat-resume")
+            self.assertTrue(out2["boat_branch_reused"])
+            self.assertEqual(fm_boat.worker_arg(out2["boat_worker"], "--base-branch"), "main")
+
+            # 3) service-deploy and RemoteVPS cards stay local in vertex-research-public
+            for cid in ("c-svc-dep", "remote-vps-disk-check"):
+                r_loc = subprocess.run(
+                    [sys.executable, spawn_script, "--label", f"Run {cid}", "--cwd", work, "--task", task_path,
+                     "--card", cid, "--stack", "vertex", "--workspace", "wT", "--dry-run"],
+                    capture_output=True, text=True, env=env, timeout=30,
+                )
+                self.assertEqual(r_loc.returncode, 0, msg=r_loc.stderr + r_loc.stdout)
+                ol = json.loads(r_loc.stdout.strip().splitlines()[-1])
+                self.assertNotEqual(ol.get("mode"), "boat")
+                self.assertTrue(ol.get("boat_local_reason"))
+
+            # Non-Boat repo omits boat_local_reason even for service-deploy card
+            other_repo = os.path.join(td, "other-local-repo")
+            os.makedirs(other_repo, exist_ok=True)
+            r_other = subprocess.run(
+                [sys.executable, spawn_script, "--label", "Other", "--cwd", other_repo, "--task", task_path,
+                 "--card", "c-svc-dep", "--stack", "vertex", "--workspace", "wT", "--dry-run"],
+                capture_output=True, text=True, env=env, timeout=30,
+            )
+            self.assertEqual(r_other.returncode, 0, msg=r_other.stderr + r_other.stdout)
+            oo = json.loads(r_other.stdout.strip().splitlines()[-1])
+            self.assertNotIn("boat_local_reason", oo)
+
+    def test_fm_spawn_ci_requeue_boat_preserves_metadata_and_no_worktree_false(self):
+        sp = _load_script("fm-spawn")
+        with tempfile.TemporaryDirectory() as td:
+            repo = os.path.join(td, "vertex-research-public")
+            os.makedirs(repo)
+            orig_task = os.path.join(td, "orig.md")
+            with open(orig_task, "w", encoding="utf-8") as f:
+                f.write("Flow: full\n\n## Goal\nOriginal Boat goal.\n\n## Acceptance check\n- Pass.\n")
+            sp.STATE = td
+            sp.SPAWNED = os.path.join(td, "spawned.jsonl")
+            sp.QUEUE = os.path.join(td, "queue.jsonl")
+            sp.RESUME_DIR = os.path.join(td, "resume")
+            sp.WORKTREES = os.path.join(td, "worktrees.json")
+            sp.SLOTS_LOCK = os.path.join(td, "slots.lock")
+            sp.LOG_FILE = os.path.join(td, "fm-spawn.log")
+            with open(sp.SPAWNED, "w", encoding="utf-8") as f:
+                f.write(json.dumps({
+                    "tsMs": 1000, "card": "c-ci-boat", "pane": "wB:p7", "tab": "wB:t7", "cwd": repo,
+                    "stack": "vertex", "label": "🤖 Fix widget", "workspace": "wB", "task": orig_task,
+                    "mode": "boat", "boat_env": "omp-public",
+                    "boat_worker": [
+                        "/bin/fm-boat-worker", "--env", "omp-public", "--branch", "ws/c-ci-boat",
+                        "--base-branch", "vertex/rebuild-darkfactory-20260921", "--model", "anthropic/claude-opus-5-5",
+                        "--pane", "wB:p7",
+                    ],
+                }) + "\n")
+            r = {"pane": "wB:p7", "tsMs": 2000, "summary": "waiting on CI: PR #99"}
+            ctx = sp._job_ctx("c-ci-boat", r, [])
+            self.assertEqual(ctx["boat_env"], "omp-public")
+            self.assertEqual(ctx["boat_branch"], "ws/c-ci-boat")
+            self.assertEqual(ctx["boat_base"], "vertex/rebuild-darkfactory-20260921")
+            self.assertEqual(ctx["boat_model"], "anthropic/claude-opus-5-5")
+
+            brief = sp.resume_task("c-ci-boat", r, "green", "all checks passed", 99, "o/r", ctx)
+            self.assertIn("ws/c-ci-boat", brief)
+            self.assertIn("/tmp/fm-boat-context.md", brief)
+            self.assertIn("Original Boat goal.", brief)
+            self.assertNotIn("fm get c-ci-boat", brief)
+
+            L = {"pr": 99, "repo": "o/r"}
+            sim = sp.ci_requeue({"id": "c-ci-boat", "stack": "vertex"}, r, L, ctx, "green", "ok", dry_run=True, sim=[])
+            self.assertEqual(len(sim), 1)
+            head = sim[0]
+            self.assertEqual(head["boat"], "omp-public")
+            self.assertEqual(head["base"], "origin/vertex/rebuild-darkfactory-20260921")
+            self.assertEqual(head["model"], "anthropic/claude-opus-5-5")
+            self.assertFalse(head["no_worktree"])  # safe if boat.off turns on before drain
+
+    def test_fm_spawn_env_cache_isolation_and_row_lane_model_local_only(self):
+        sp = _load_script("fm-spawn")
+        conf = dict(sp.NEON_DEFAULTS)
+        sp._ENV_CACHE.clear()
+        vrepo = "/home/u/Github/trading/vertex-research-public"
+
+        # Mixed local-only and Boat-routable cards in the same repo must not poison _ENV_CACHE
+        old_off = fm_boat.BOAT_OFF_FLAG
+        fm_boat.BOAT_OFF_FLAG = "/nonexistent/boat.off"
+        try:
+            self.assertEqual(
+                sp.lane_model(None, "auto", vrepo, conf, card={"id": "c-sd", "risk": "service-deploy"}),
+                (None, conf["neonModel"]),
+            )
+            self.assertEqual(
+                sp.lane_model(None, "auto", vrepo, conf, card={"id": "c-ok", "risk": "code"}),
+                (conf["neonModel"], conf["neonModel"]),  # card lane-auto-group-switch: starts on the lane model
+            )
+            self.assertEqual(
+                sp.lane_model(conf["boatClaudeModel"], "auto", vrepo, conf, card={"id": "remote-vps-x"}),
+                (None, conf["neonModel"]),
+            )
+            # Queued local-only Vertex card classifies into rig Claude lane, not Neon
+            by_id = {
+                "c-sd": {"id": "c-sd", "risk": "service-deploy"},
+                "c-ok": {"id": "c-ok", "risk": "code"},
+            }
+            q_sd = {"card": "c-sd", "cwd": vrepo, "boat": "auto", "model": None}
+            q_ok = {"card": "c-ok", "cwd": vrepo, "boat": "auto", "model": None}
+            self.assertIsNone(sp.row_lane_model(q_sd, conf, by_id))
+            self.assertEqual(sp.row_lane_model(q_ok, conf, by_id), conf["neonModel"])
+            self.assertEqual(sp.lane_rows([q_sd, q_ok], None, conf, by_id), [q_sd])
+            self.assertEqual(sp.lane_rows([q_sd, q_ok], conf["neonModel"], conf, by_id), [q_ok])
+        finally:
+            fm_boat.BOAT_OFF_FLAG = old_off
+
+    def test_fm_autogrind_keeps_service_deploy_and_remote-vps_local(self):
+        ag = _load_script("fm-autogrind")
+        old_repo_choice = ag.repo_choice
+        old_off = fm_boat.BOAT_OFF_FLAG
+        fm_boat.BOAT_OFF_FLAG = "/nonexistent/boat.off"
+        ag.repo_choice = lambda c, text, stack: ("/home/u/Github/trading/vertex-research-public", "named")
+        try:
+            self.assertTrue(ag._boat_routable({"id": "c-code", "t": "Fix chart", "risk": "code"}, "vertex", "Flow: full\n", "auto"))
+            self.assertFalse(ag._boat_routable({"id": "c-sd", "t": "Deploy web", "risk": "service-deploy"}, "vertex", "Flow: full\n", "auto"))
+            self.assertFalse(ag._boat_routable({"id": "remote-vps-prune", "t": "Prune backups"}, "vertex", "Flow: full\n", "auto"))
+            self.assertFalse(ag._boat_routable({"id": "c-ssh", "t": "Check logs"}, "vertex", "Run `ssh remote-vps journalctl`\n", "auto"))
+        finally:
+            ag.repo_choice = old_repo_choice
+            fm_boat.BOAT_OFF_FLAG = old_off
+    def test_extra_edge_cases_and_priority_rules(self):
+        """Cover remaining enumerated edge cases from the plan: boat_branch fallback, remote_heads_exist
+        no-origin/empty/timeout/non-zero, spawned.jsonl > ws/<card> priority, all DANGEROUS risks + area/stack +
+        negated No line, _setup_repo_and_context 3-tuple parsing, _read_task_with_orig, corrupt ITEMS fail-closed,
+        spill_models, and fm-autogrind --dry-run + free_slots."""
+        # 1) saved_boat_branches boat_branch fallback
+        self.assertEqual(
+            fm_boat.saved_boat_branches([{"card": "c1", "boat_branch": "ws/from-key"}], "c1"),
+            ["ws/from-key"],
+        )
+
+        # 2) remote_heads_exist: no origin, empty branches, non-zero exit, timeout
+        with tempfile.TemporaryDirectory() as td:
+            no_orig = os.path.join(td, "no-orig")
+            subprocess.run(["git", "init", no_orig], check=True, capture_output=True)
+            called = []
+            self.assertEqual(fm_boat.remote_heads_exist(no_orig, ["ws/x"], run_fn=lambda *a, **k: called.append(a)), set())
+            self.assertEqual(called, [])
+
+            bare, work, env = self._init_bare_and_clone(td, repo_name="prio-repo")
+            self.assertEqual(fm_boat.remote_heads_exist(work, [], run_fn=lambda *a, **k: called.append(a)), set())
+            self.assertEqual(called, [])
+
+            self.assertEqual(
+                fm_boat.remote_heads_exist(work, ["ws/x"], run_fn=lambda *a, **k: subprocess.CompletedProcess([], 128, "", "err")),
+                set(),
+            )
+            def _raise_timeout(*a, **k):
+                raise subprocess.TimeoutExpired(["git"], 15)
+            self.assertEqual(fm_boat.remote_heads_exist(work, ["ws/x"], run_fn=_raise_timeout), set())
+
+            # Push BOTH ws/card-prio AND ws/card-prio-prior -> spawned.jsonl prior wins over ws/<card>
+            for br in ("ws/card-prio", "ws/card-prio-prior"):
+                subprocess.run(["git", "-C", work, "checkout", "-B", br, "main"], check=True, capture_output=True)
+                with open(os.path.join(work, f"{br.replace('/', '_')}.txt"), "w", encoding="utf-8") as f:
+                    f.write(br + "\n")
+                subprocess.run(["git", "-C", work, "add", "."], check=True, capture_output=True)
+                subprocess.run(["git", "-C", work, "commit", "-m", br], check=True, capture_output=True, env=env)
+                subprocess.run(["git", "-C", work, "push", "origin", br], check=True, capture_output=True)
+            subprocess.run(["git", "-C", work, "checkout", "main"], check=True, capture_output=True)
+            br, reused = fm_boat.resolve_boat_branch(
+                work,
+                card="card-prio",
+                planned_branch="ws/label",
+                spawned_rows=[{"card": "card-prio", "boat_worker": ["w", "--branch", "ws/card-prio-prior"]}],
+            )
+            self.assertEqual((br, reused), ("ws/card-prio-prior", True))
+
+        # 3) All DANGEROUS risks + area/stack + negated "No ssh remote-vps..." guard + public regex exports
+        for risk in ("service-deploy", "orders", "arming", "engine-deploy", "secrets", "destructive", "crown", "risk-settings", "money", "paid-cost"):
+            self.assertEqual(fm_boat.local_only_reason(card={"id": "c", "risk": risk}), f"risk={risk}")
+        self.assertIsNotNone(fm_boat.local_only_reason(card={"id": "c", "area": "remote-vps"}))
+        self.assertIsNotNone(fm_boat.local_only_reason(card={"id": "c", "stack": "quant-vps"}))
+        self.assertIsNone(fm_boat.local_only_reason(task_text="No ssh remote-vps during market hours\n"))
+        self.assertTrue(hasattr(fm_boat, "HEADER_PREFIX"))
+        self.assertTrue(hasattr(fm_boat, "NO_DEPLOY_RE"))
+        self.assertTrue(hasattr(fm_boat, "SSH_REMOTE_VPS_RE"))
+
+        # 4) fm-boat-worker _setup_repo_and_context parses BRANCH= and BOAT_REUSED=1 from BOAT_REPO_READY=
+        bw = _load_script("fm-boat-worker")
+        with tempfile.TemporaryDirectory() as td:
+            fake_boat = os.path.join(td, "boat")
+            with open(fake_boat, "w", encoding="utf-8") as f:
+                f.write("#!/usr/bin/env bash\necho 'BOAT_REPO_READY=/home/user/work/r BRANCH=ws/card-fallback BOAT_REUSED=1 BOAT_BASE=main'\n")
+            os.chmod(fake_boat, 0o755)
+            wdir, active_br, reused = bw._setup_repo_and_context(
+                fake_boat, "sb-1", env_name="omp-public", repo_slug="o/r",
+                base_branch="main", branch="ws/initial", card="card-fallback", stack="vertex",
+            )
+            self.assertEqual((wdir, active_br, reused), ("/home/user/work/r", "ws/card-fallback", True))
+
+        # 5) fm-spawn _read_task_with_orig, corrupt ITEMS fail-closed (by_id=None and by_id={}), and spill_models
+        sp = _load_script("fm-spawn")
+        with tempfile.TemporaryDirectory() as td:
+            res_dir = os.path.join(td, "resume")
+            os.makedirs(res_dir)
+            orig = os.path.join(td, "orig.md")
+            with open(orig, "w", encoding="utf-8") as f:
+                f.write("Flow: full\nRisk: service-deploy\n\n## Acceptance check\n- ok\n")
+            res_file = os.path.join(res_dir, "c1-100.md")
+            with open(res_file, "w", encoding="utf-8") as f:
+                f.write(f"# Resume c1\nFlow: full\nOriginal task file: `{orig}`\n")
+            sp.RESUME_DIR = res_dir
+            combined = sp._read_task_with_orig(res_file)
+            self.assertEqual(fm_boat.local_only_reason(task_text=combined), "task Risk: service-deploy")
+
+            corrupt_items = os.path.join(td, "items.json")
+            with open(corrupt_items, "w", encoding="utf-8") as f:
+                f.write("{corrupt json")
+            sp.ITEMS = corrupt_items
+            self.assertEqual(sp._card_for_boat("c1", None), {"id": "c1", "boat": "off", "rigNeed": "Boat fallback: items.json unreadable (fail closed)"})
+            self.assertEqual(sp._card_for_boat("c1", {})["boat"], "off")
+
+            # spill_models never spills a local-only Vertex card to Boat Claude
+            prof_dir = os.path.join(td, ".omp", "profiles", fm_boat.BOAT_CLAUDE_PROFILE, "agent")
+            os.makedirs(prof_dir)
+            with open(os.path.join(prof_dir, "agent.db"), "w", encoding="utf-8") as f:
+                f.write("")
+            old_home, old_off = sp.HOME, fm_boat.BOAT_OFF_FLAG
+            sp.HOME, fm_boat.BOAT_OFF_FLAG = td, "/nonexistent/boat.off"
+            try:
+                conf = {**sp.NEON_DEFAULTS, "neonModel": "", "boatClaudeModel": "anthropic/claude-opus-5-5"}
+                vrepo = "/home/u/Github/trading/vertex-research-public"
+                self.assertEqual(
+                    sp.spill_models({"card": "c-sd", "cwd": vrepo, "boat": "auto"}, {"c-sd": {"id": "c-sd", "risk": "service-deploy"}}, conf),
+                    [],
+                )
+                self.assertEqual(
+                    sp.spill_models({"card": "c-ok", "cwd": vrepo, "boat": "auto"}, {"c-ok": {"id": "c-ok", "risk": "code"}}, conf),
+                    ["anthropic/claude-opus-5-5"],
+                )
+            finally:
+                sp.HOME, fm_boat.BOAT_OFF_FLAG = old_home, old_off
+
+        # 6) fm-autogrind free_slots uses by_id for queued local-only Vertex cards + --dry-run omits [boat:...]
+        ag = _load_script("fm-autogrind")
+        old_off = fm_boat.BOAT_OFF_FLAG
+        fm_boat.BOAT_OFF_FLAG = "/nonexistent/boat.off"
+        try:
+            vrepo = "/home/u/Github/trading/vertex-research-public"
+            # Verify --dry-run's exact resolve_boat_env call matches local-only routing
+            c_sd = {"id": "c-sd", "t": "Deploy web", "risk": "service-deploy"}
+            c_ok = {"id": "c-ok", "t": "UI polish", "risk": "code"}
+            self.assertIsNone(fm_boat.resolve_boat_env("auto", vrepo, card=c_sd, card_id=c_sd["id"], task_text="", label=ag.label_for(c_sd)))
+            self.assertEqual(fm_boat.resolve_boat_env("auto", vrepo, card=c_ok, card_id=c_ok["id"], task_text="", label=ag.label_for(c_ok)), "omp-public")
+
+            # Verify free_slots counts a queued service-deploy Vertex card against rig Claude, NOT Neon
+            old_live, old_res, old_q, old_btabs, old_caps = (
+                ag.SP.live_slots, ag.SP.reservations, ag.SP.read_jsonl, ag.SP.boat_tabs, ag.SP.stack_caps,
+            )
+            ag.SP.live_slots = lambda st, panes, cards: {}
+            ag.SP.reservations = lambda: []
+            ag.SP.read_jsonl = lambda p: [{"stack": "vertex", "card": "c-sd", "cwd": vrepo, "boat": "auto", "model": None}]
+            ag.SP.boat_tabs = lambda: set()
+            ag.SP.stack_caps = lambda: {"vertex": 2}
+            try:
+                conf = {**ag.DEFAULTS, "defaultCap": 2, "neonModel": "antigravity-cli/gemini-4-neon", "neonCaps": {"vertex": 2}, "boatClaudeCaps": {"vertex": 0}}
+                cards = [{"id": "c-sd", "s": "planned", "stack": "vertex", "risk": "service-deploy"}]
+                lanes = {}
+                ag.free_slots(cards, conf, [], lanes=lanes, neon_open=True, boat_claude_open=False)
+                self.assertEqual(lanes["vertex"]["claude"], 1)  # 2 - 1 queued service-deploy card
+                self.assertEqual(lanes["vertex"]["neon"], 18)   # 0 Boat slots used (95% / reserve 2 of 20)
+            finally:
+                ag.SP.live_slots, ag.SP.reservations, ag.SP.read_jsonl, ag.SP.boat_tabs, ag.SP.stack_caps = (
+                    old_live, old_res, old_q, old_btabs, old_caps,
+                )
+        finally:
+            fm_boat.BOAT_OFF_FLAG = old_off
+    def test_diff_review_hardening_redos_headers_resume_prepend_and_merged_fallthrough(self):
+        """Regression tests for fresh-context diff-review findings."""
+        import time
+
+        # 1) SSH_REMOTE_VPS_RE must not backtrack exponentially on many -flag arguments and must match /usr/bin/ssh
+        many_flags = "ssh " + " ".join(f"-o{i}" for i in range(60)) + " some-other-host\n"
+        t0 = time.monotonic()
+        self.assertIsNone(fm_boat.local_only_reason(task_text=many_flags))
+        self.assertLess(time.monotonic() - t0, 0.25)
+        self.assertEqual(
+            fm_boat.local_only_reason(task_text="Run `/usr/bin/ssh -i /key remote-vps systemctl status`\n"),
+            "task runs ssh to RemoteVPS",
+        )
+
+        # 2) Backtick-quoted Risk and **Key**: markdown headers
+        self.assertEqual(fm_boat.local_only_reason(task_text="Risk: `service-deploy`\n"), "task Risk: service-deploy")
+        self.assertEqual(fm_boat.local_only_reason(task_text="- **Risk**: `service-deploy`\n"), "task Risk: service-deploy")
+        self.assertEqual(fm_boat.local_only_reason(task_text="- **Deploy**: RemoteVPS vertex-web\n"), "task Deploy targets RemoteVPS")
+        self.assertEqual(fm_boat.local_only_reason(task_text="- **Host**: remote-vps\n"), "task Host targets RemoteVPS")
+
+        # 3) _read_task_with_orig prepends orig_txt so >35-line Boat resume briefs and write_brief() wrappers keep headers
+        sp = _load_script("fm-spawn")
+        with tempfile.TemporaryDirectory() as td:
+            res_dir = os.path.join(td, "resume")
+            os.makedirs(res_dir)
+            # Autogrind write_brief() file with 25 preamble lines, ---, then Risk: service-deploy
+            orig_brief = os.path.join(td, "orig-autogrind.md")
+            with open(orig_brief, "w", encoding="utf-8") as f:
+                f.write("\n".join([f"preamble {i}" for i in range(25)] + ["---", "Flow: full", "Risk: service-deploy"] + [f"body {i}" for i in range(40)]))
+            res_file = os.path.join(res_dir, "c-long-100.md")
+            with open(res_file, "w", encoding="utf-8") as f:
+                f.write("\n".join([f"# Resume c-long", "Flow: full", f"Original task file: `{orig_brief}`"] + [f"inlined {i}" for i in range(45)]))
+            sp.RESUME_DIR = res_dir
+            combined = sp._read_task_with_orig(res_file)
+            self.assertEqual(fm_boat.local_only_reason(task_text=combined), "task Risk: service-deploy")
+
+        # 4) fm-boat-worker falls through from already-merged valid_branch to unmerged ws/<card>
+        bw = _load_script("fm-boat-worker")
+        with tempfile.TemporaryDirectory() as td:
+            bare, seed, env = self._init_bare_and_clone(td, repo_name="seed")
+            # Merged prior branch ws/old-merged
+            subprocess.run(["git", "-C", seed, "checkout", "-b", "ws/old-merged", "main"], check=True, capture_output=True)
+            with open(os.path.join(seed, "old.txt"), "w", encoding="utf-8") as f:
+                f.write("old\n")
+            subprocess.run(["git", "-C", seed, "add", "old.txt"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", seed, "commit", "-m", "old"], check=True, capture_output=True, env=env)
+            subprocess.run(["git", "-C", seed, "push", "origin", "ws/old-merged"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", seed, "checkout", "main"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", seed, "merge", "--no-ff", "ws/old-merged", "-m", "merge old"], check=True, capture_output=True, env=env)
+            subprocess.run(["git", "-C", seed, "push", "origin", "main"], check=True, capture_output=True)
+            # Unmerged card branch ws/my-card
+            subprocess.run(["git", "-C", seed, "checkout", "-b", "ws/my-card", "main"], check=True, capture_output=True)
+            with open(os.path.join(seed, "wip2.txt"), "w", encoding="utf-8") as f:
+                f.write("wip2\n")
+            subprocess.run(["git", "-C", seed, "add", "wip2.txt"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", seed, "commit", "-m", "wip2"], check=True, capture_output=True, env=env)
+            subprocess.run(["git", "-C", seed, "push", "origin", "ws/my-card"], check=True, capture_output=True)
+
+            wdir = os.path.join(td, "work-ft", "repo")
+            ctx = os.path.join(td, "ctx-ft.md")
+            script = bw._build_repo_setup_script(
+                work_dir=wdir, repo_slug="o/r", base_branch="main", branch="ws/old-merged", card="my-card", context_md="# ctx\n"
+            ).replace("https://github.com/o/r.git", bare).replace("/home/user/work", os.path.join(td, "work-ft")).replace("/tmp/fm-boat-context.md", ctx)
+            p = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env, timeout=30)
+            self.assertEqual(p.returncode, 0, msg=p.stderr + p.stdout)
+            ready = [l for l in p.stdout.splitlines() if l.startswith("BOAT_REPO_READY=")][-1]
+            self.assertIn("BRANCH=ws/my-card", ready)
+            self.assertIn("BOAT_REUSED=1", ready)
+            self.assertTrue(os.path.isfile(os.path.join(wdir, "wip2.txt")))
+
+    def test_boat_worker_start_notice_shows_boat_machine_line(self):
+        bw = _load_script("fm-boat-worker")
+        notice = bw._format_start_notice("sbx-123", "omp-public", "large", "my-card", "o/r", "ws/my-card")
+        lines = notice.splitlines()
+        self.assertTrue(lines[0].startswith("⛵ **Boat worker started** (`sbx-123`"))
+        self.assertEqual(lines[1], "⛵ Machine: boat")
+        self.assertIn("Card: `my-card`", lines[2])
+
+    def test_boat_fallback_local_reason_and_spawn_wiring(self):
+        """Card autogrind-auto-resume-blocked: Boat sandbox/local-network fallback and fm-spawn call sites."""
+        # 1) Live wording from orphan-pr-vertex-research-public-422.json
+        rec_422 = {
+            "card": "orphan-pr-vertex-research-public-422",
+            "result": "blocked",
+            "summary": "PR #422 CI green. Blocked only on final serialized merge inside Boat sandbox because AGENTS.md forbids plain gh pr merge.",
+        }
+        self.assertEqual(
+            fm_boat.boat_fallback_local_reason(receipt=rec_422),
+            fm_boat.BOAT_FALLBACK_REASON,
+        )
+        # 1b) Live wording from openbb-iv-history-caveat (Boat.dev cloud sandbox + unreachable) and PR #421 (rig-only merge)
+        rec_411 = {
+            "card": "openbb-iv-history-caveat",
+            "result": "blocked",
+            "summary": "Blocked in Boat.dev cloud sandbox (bx_4qzpnay3): kb-chat (127.0.0.1:8787), tailscale, SSH to omarchy-rig are unreachable here.",
+        }
+        self.assertEqual(fm_boat.boat_fallback_local_reason(receipt=rec_411), fm_boat.BOAT_FALLBACK_REASON)
+        rec_421 = {
+            "card": "orphan-pr-vertex-research-public-421",
+            "result": "blocked",
+            "summary": "PR #421 25/25 CI checks green. Blocked only on rig-only merge and deploy.",
+        }
+        self.assertEqual(fm_boat.boat_fallback_local_reason(receipt=rec_421), fm_boat.BOAT_FALLBACK_REASON)
+        # 2) Agent-written "sandbox" + local-network phrase
+        rec_net = {
+            "result": "blocked",
+            "summary": "Blocked in sandbox: cannot reach RemoteVPS and no Tailscale available",
+        }
+        self.assertEqual(
+            fm_boat.boat_fallback_local_reason(receipt=rec_net),
+            fm_boat.BOAT_FALLBACK_REASON,
+        )
+        # 3) Empty {} from fm-spawn._receipt() falls back to card.n; non-empty result=done short-circuits None
+        card_note = {"id": "c-fb", "n": "🧾 Receipt blocked: Blocked in Boat cloud sandbox (no Tailscale) [blocked; not an owner step]"}
+        self.assertEqual(
+            fm_boat.boat_fallback_local_reason(card=card_note, receipt={}),
+            fm_boat.BOAT_FALLBACK_REASON,
+        )
+        self.assertIsNone(
+            fm_boat.boat_fallback_local_reason(card=card_note, receipt={"result": "done", "summary": "merged"})
+        )
+        # 3b) Fresh planned card prose (non-R11 note) must NOT trigger fallback when receipt is absent/{}
+        card_prose = {"id": "c-prose", "s": "planned", "n": "Fix bug where worker was blocked in Boat sandbox with no ssh access"}
+        self.assertIsNone(fm_boat.boat_fallback_local_reason(card=card_prose, receipt={}))
+        self.assertIsNone(fm_boat.boat_fallback_local_reason(card=card_prose, receipt=None))
+        # 3c) Mismatched receipt.card is ignored
+        self.assertIsNone(fm_boat.boat_fallback_local_reason(card={"id": "c-other"}, receipt=rec_422))
+        # 3d) Dotted IPv4 unreachable & "cannot reach the local rig" & "http://127.0.0.1:8787"
+        self.assertEqual(
+            fm_boat.boat_fallback_local_reason(receipt={"result": "blocked", "summary": "Boat bx_4qzpnay3: RemoteVPS (100.64.1.2) is unreachable."}),
+            fm_boat.BOAT_FALLBACK_REASON,
+        )
+        self.assertEqual(
+            fm_boat.boat_fallback_local_reason(receipt={"result": "blocked", "summary": "Blocked in sandbox: cannot reach the local rig or http://127.0.0.1:8787"}),
+            fm_boat.BOAT_FALLBACK_REASON,
+        )
+        # 3e) Bare "no ssh" without qualifier and HTTP 429 quota do NOT trigger fallback
+        self.assertIsNone(fm_boat.boat_fallback_local_reason(receipt={"result": "blocked", "summary": "Boat bx_123456: test failed expecting no ssh banner"}))
+        self.assertIsNone(fm_boat.boat_fallback_local_reason(receipt={"result": "blocked", "summary": "Blocked in Boat sandbox: HTTP 429 Too Many Requests"}))
+        # 3f) Card boat-fallback-rigfile-receipt: rig home files and ssh-to-Mac wording (marker still required)
+        for summary in (
+            "Boat bx_abc1234: cannot write ~/.omp/agent/AGENTS.md (rig file)",
+            "Boat bx_abc1234: can't edit ~/.config/hypr/bindings.conf here",
+            "sandbox bx_abc1234: unable to update /home/owner/Documents/reports/web/x.html",
+            "Boat bx_abc1234: cannot ssh to the Mac to apply the change",
+            "Boat bx_abc1234: couldn't ssh into omarchy-mac",
+            "sandbox bx_abc1234: no ssh route to the MacBook",
+            "Boat bx_abc1234: cannot edit AGENTS.md at ~/.omp/agent/AGENTS.md",
+            "Boat bx_abc1234: could not write ~/.config/x.json",
+            "Boat bx_abc1234: failed to ssh from the sandbox to the Mac",
+        ):
+            self.assertEqual(fm_boat.boat_fallback_local_reason(receipt={"result": "blocked", "summary": summary}), fm_boat.BOAT_FALLBACK_REASON, summary)
+        for summary in (
+            "cannot write ~/.omp/agent/AGENTS.md: disk full",  # no Boat/sandbox marker
+            "Boat bx_abc1234: cannot write ~/project/.omp-status.md",  # repo-local file, not a rig home file
+            "Boat bx_abc1234: Mac test cannot run on Linux",
+            "Boat bx_abc1234: cannot ssh to github.com (key missing)",
+        ):
+            self.assertIsNone(fm_boat.boat_fallback_local_reason(receipt={"result": "blocked", "summary": summary}), summary)
+        # 4) Quota error short-circuits even when sandbox/RemoteVPS text appears
+        rec_quota = {
+            "result": "blocked",
+            "summary": "Boat bx_abc12345: Individual quota reached while checking cannot reach RemoteVPS",
+        }
+        self.assertIsNone(fm_boat.boat_fallback_local_reason(receipt=rec_quota))
+        # 5) Ordinary no-receipt Boat exit stays on Boat (no forced local fallback)
+        rec_norec = {
+            "result": "blocked",
+            "summary": "Boat bx_94vvxc42: omp exited after 6668 s without /tmp/fm-boat-receipt.json (rc=0).",
+        }
+        self.assertIsNone(fm_boat.boat_fallback_local_reason(receipt=rec_norec))
+        # 6) local_only_reason and resolve_boat_env block both auto and explicit env when receipt triggers fallback
+        rec_fb = {**rec_422, "card": "c-fb"}
+        self.assertEqual(
+            fm_boat.local_only_reason(card={"id": "c-fb"}, receipt=rec_fb),
+            fm_boat.BOAT_FALLBACK_REASON,
+        )
+        self.assertIsNone(
+            fm_boat.resolve_boat_env(
+                "auto", "/tmp/vertex-research-public",
+                repo_remote="https://github.com/owner/vertex-research-public.git",
+                off_flag="", card={"id": "c-fb"}, receipt=rec_fb,
+            )
+        )
+        self.assertIsNone(
+            fm_boat.resolve_boat_env(
+                "omp-public", "/tmp/vertex-research-public",
+                repo_remote="https://github.com/owner/vertex-research-public.git",
+                off_flag="", card={"id": "c-fb"}, receipt=rec_fb,
+            )
+        )
+        # 7) fm-spawn lane_model, row_lane_model, and spill_models respect receipt fallback
+        sp = _load_script("fm-spawn")
+        with tempfile.TemporaryDirectory() as td:
+            rdir = os.path.join(td, "receipts")
+            os.makedirs(rdir)
+            with open(os.path.join(rdir, "c-fb.json"), "w", encoding="utf-8") as f:
+                json.dump(rec_fb, f)
+            repo_dir = os.path.join(td, "vertex-research-public")
+            os.makedirs(repo_dir)
+            old_env = os.environ.get("FM_SPAWN_RECEIPTS")
+            os.environ["FM_SPAWN_RECEIPTS"] = rdir
+            sp._ENV_CACHE.clear()
+            try:
+                conf = {"neonModel": "antigravity-cli/gemini-4-neon", "boatClaudeModel": "anthropic/claude-opus-5-5"}
+                # Without fallback receipt: Boat-mapped repo maps claude -> neon lane
+                l_boat, _ = sp.lane_model(None, "auto", repo_dir, conf, card={"id": "c-other"}, card_id="c-other", receipt={})
+                self.assertEqual(l_boat, conf["neonModel"])
+                # With fallback receipt: stays local rig Claude (None), and boatClaudeModel spills to None (rig Claude)
+                l_local, s_local = sp.lane_model(None, "auto", repo_dir, conf, card={"id": "c-fb"}, card_id="c-fb", receipt=rec_fb)
+                self.assertIsNone(l_local)
+                self.assertEqual(s_local, conf["neonModel"])
+                l_bc, s_bc = sp.lane_model("anthropic/claude-opus-5-5", "auto", repo_dir, conf, card={"id": "c-fb"}, card_id="c-fb", receipt=rec_fb)
+                self.assertIsNone(l_bc)
+                self.assertEqual(s_bc, "anthropic/claude-opus-5-5")
+                # row_lane_model loads _receipt(cid) automatically
+                row = {"card": "c-fb", "cwd": repo_dir, "boat": "auto", "model": None}
+                self.assertIsNone(sp.row_lane_model(row, conf, by_id={"c-fb": {"id": "c-fb"}}))
+                # spill_models excludes boatClaudeModel when receipt triggers local fallback
+                orig_isfile = os.path.isfile
+                try:
+                    os.path.isfile = lambda p: True if "agent.db" in str(p) else orig_isfile(p)
+                    spills = sp.spill_models(
+                        row, {"c-fb": {"id": "c-fb", "risk": "code"}}, conf, now_ms=10**13
+                    )
+                    self.assertNotIn(conf["boatClaudeModel"], spills)
+                finally:
+                    os.path.isfile = orig_isfile
+                # cap_check passes receipt to lane_model: boatClaudeModel spills to None (rig Claude) instead of queuing on boatclaude
+                orig_cap_deps = (sp.stack_caps, sp.panes, sp.card_list, sp.reservations, sp.read_jsonl, sp.live_slots, sp.lane_paused, sp.slots_lock)
+                import contextlib as _cl
+                sp.stack_caps = lambda: {"vertex": 2}
+                sp.panes = lambda: []
+                sp.card_list = lambda: [{"id": "c-fb", "s": "partial", "stack": "vertex", "risk": "code"}]
+                sp.reservations = lambda stack=None, skip_qid=None: []
+                sp.read_jsonl = lambda p: []
+                sp.live_slots = lambda stack, ps, cs, why=None: {}
+                sp.lane_paused = lambda lane: lane == "boatclaude"
+                sp.slots_lock = lambda: _cl.nullcontext()
+                try:
+                    cargs = argparse.Namespace(
+                        card="c-fb", model=conf["boatClaudeModel"], boat="auto", cwd=repo_dir,
+                        label="c-fb", task=None, queue_id=None, dry_run=True,
+                    )
+                    queued_res = sp.cap_check(cargs, "vertex", "wB", repo_cwd=repo_dir, task_text="Flow: full\n")
+                    self.assertIsNone(queued_res)
+                    self.assertEqual(cargs.model, "anthropic/claude-opus-5-5")
+                    # drain_queue routes a queued Boat-fallback card with boatClaudeModel onto the rig Claude lane (not paused boatclaude)
+                    qfile = os.path.join(td, "queued.jsonl")
+                    tfile = os.path.join(td, "c-fb-task.md")
+                    with open(tfile, "w", encoding="utf-8") as tf:
+                        tf.write("Flow: full\n\n## Acceptance check\n- ok\n")
+                    qrow = {"id": "q1", "card": "c-fb", "stack": "vertex", "cwd": repo_dir, "task": tfile, "boat": "auto", "model": conf["boatClaudeModel"], "label": "c-fb", "workspace": "wB"}
+                    with open(qfile, "w", encoding="utf-8") as qf:
+                        qf.write(json.dumps(qrow) + "\n")
+                    orig_dq = (sp.QUEUE, sp.read_jsonl, sp.tab_cap, sp.queued_claims_held, sp.maint_pause, sp.boat_tabs, sp.neon_conf)
+                    sp.QUEUE = qfile
+                    sp.read_jsonl = lambda p: [qrow] if p == qfile else []
+                    sp.tab_cap = lambda ws, ps=None: None
+                    sp.queued_claims_held = lambda r, c, p: None
+                    sp.maint_pause = lambda: None
+                    sp.boat_tabs = lambda: set()
+                    sp.neon_conf = lambda: conf
+                    try:
+                        buf_q = io.StringIO()
+                        with contextlib.redirect_stdout(buf_q):
+                            sp.drain_queue(dry_run=True)
+                        self.assertIn("DRY would start queued c-fb", buf_q.getvalue())
+                    finally:
+                        sp.QUEUE, sp.read_jsonl, sp.tab_cap, sp.queued_claims_held, sp.maint_pause, sp.boat_tabs, sp.neon_conf = orig_dq
+                finally:
+                    sp.stack_caps, sp.panes, sp.card_list, sp.reservations, sp.read_jsonl, sp.live_slots, sp.lane_paused, sp.slots_lock = orig_cap_deps
+            finally:
+                sp._ENV_CACHE.clear()
+                if old_env is None:
+                    os.environ.pop("FM_SPAWN_RECEIPTS", None)
+                else:
+                    os.environ["FM_SPAWN_RECEIPTS"] = old_env
+
+
+class TestFmBridge(unittest.TestCase):
+    """Card boat-auto-readiness: scoped reverse fm bridge allowlist, HTTP server, shim CLI, and worker lifecycle."""
+
+    def test_validate_bridge_argv_allow_and_deny(self):
+        card = "card-a"
+        # Read-only allowed
+        for argv in [
+            ["board", "--stack", "infra"],
+            ["claims"],
+            ["find", "boat"],
+            ["get", card],
+            ["needs"],
+            ["tags"],
+            ["why", card],
+            ["--help"],
+        ]:
+            ok, why = fm_boat.validate_bridge_argv(argv, card)
+            self.assertTrue(ok, f"expected allow for {argv}, got deny: {why}")
+
+        # SSRF live blocked
+        ok, _ = fm_boat.validate_bridge_argv(["live"], card)
+        self.assertFalse(ok)
+        ok, _ = fm_boat.validate_bridge_argv(["live", "_", "http://127.0.0.1:47821/health"], card)
+        self.assertFalse(ok)
+
+        # Card-scoped writes allowed
+        for argv in [
+            ["beat", card, "still working"],
+            ["status", card, "running tests"],
+            ["claim", card, "file:repo:src/a.ts", "branch:repo:ws/x"],
+            ["release", card, "file:repo:src/a.ts"],
+            ["receipt", card, "done", "all green", "--verified", "tests", "--evidence", "sha1", "--decisions-none"],
+            ["field", card, "l", "https://github.com/o/r/pull/1"],
+            ["field", card, "coord", "waiting on review"],
+        ]:
+            ok, why = fm_boat.validate_bridge_argv(argv, card)
+            self.assertTrue(ok, f"expected allow for {argv}, got deny: {why}")
+
+        # Wrong card / empty card denied
+        self.assertFalse(fm_boat.validate_bridge_argv(["beat", "other-card", "x"], card)[0])
+        self.assertFalse(fm_boat.validate_bridge_argv(["beat", card, "x"], "")[0])
+        self.assertFalse(fm_boat.validate_bridge_argv(["receipt", "other", "done", "x"], card)[0])
+
+        # Disallowed governance/risk fields
+        for fld in ["risk", "riskBy", "riskSrc", "boat", "autostart", "owner", "gate", "until", "window", "priority", "stack"]:
+            self.assertFalse(fm_boat.validate_bridge_argv(["field", card, fld, "val"], card)[0], f"field {fld} must fail")
+
+        # Case/whitespace claim prefix blocks
+        for res in ["deploy:prod", "DEPLOY:remote-vps", "  Service:omp-discord-bot.service", "service:foo"]:
+            self.assertFalse(fm_boat.validate_bridge_argv(["claim", card, res], card)[0], f"claim {res} must fail")
+            self.assertFalse(fm_boat.validate_bridge_argv(["release", card, res], card)[0], f"release {res} must fail")
+
+        # Global blocked flags: --force and --pane
+        self.assertFalse(fm_boat.validate_bridge_argv(["field", card, "l", "https://x", "--force"], card)[0])
+        self.assertFalse(fm_boat.validate_bridge_argv(["claim", card, "file:a:b", "--pane", "wB:p1"], card)[0])
+        self.assertFalse(fm_boat.validate_bridge_argv(["status", card, "hi", "--pane=wB:p1"], card)[0])
+
+        # fm add: allowed only for backlog + exact two-token --why-not-fixed + no blocked flags
+        ok, why = fm_boat.validate_bridge_argv(
+            ["add", "new-1", "backlog", "infra", "follow-up item", "--why-not-fixed", "too-large: needs separate migration and tests"],
+            card,
+        )
+        self.assertTrue(ok, why)
+        for bad_add in [
+            ["add", "new-1", "planned", "infra", "esc", "--why-not-fixed", "too-large: needs separate migration"],
+            ["add", "new-1", "waiting", "infra", "esc", "--q", "https://discord.com/channels/1/2/3", "--action", "click", "--why-not-fixed", "owner-gate: needs owner choice"],
+            ["add", "new-1", "backlog", "infra", "esc", "--risk", "code", "--why-not-fixed", "too-large: needs separate migration"],
+            ["add", "new-1", "backlog", "infra", "esc", "--src", "https://discord.com/channels/1/2/3", "--why-not-fixed", "too-large: needs separate migration"],
+            ["add", "new-1", "backlog", "infra", "esc", "--why-not-fixed=too-large: equals form not parsed"],
+            ["add", "new-1", "backlog", "infra", "esc", "--why-not-fixed", "badkind: not a valid found kind"],
+            ["add", "new-1", "backlog", "infra", "esc", "--why-not-fixed", "too-large: short"],
+            ["add", "new-1", "backlog", "infra", "esc"],
+        ]:
+            self.assertFalse(fm_boat.validate_bridge_argv(bad_add, card)[0], f"expected deny for {bad_add}")
+
+        # Disallowed commands & malformed inputs
+        for bad in [
+            ["set", card, "done"],
+            ["stop", card],
+            ["title", card, "hacked"],
+            ["tag", card, "+x"],
+            ["relink", card, "https://x"],
+            ["rehost"],
+            ["repair-cts"],
+            ["beat", card, "bad\x00nul"],
+            [],
+        ]:
+            self.assertFalse(fm_boat.validate_bridge_argv(bad, card)[0], f"expected deny for {bad}")
+
+    def test_bridge_disabled_and_forward_cmd(self):
+        with tempfile.TemporaryDirectory() as td:
+            flag = os.path.join(td, "boat-bridge.off")
+            self.assertEqual(fm_boat.bridge_disabled({}, flag_path=flag)[0], False)
+            for val in ("0", "false", "no", "off", "OFF"):
+                self.assertTrue(fm_boat.bridge_disabled({"FM_BOAT_FM_BRIDGE": val}, flag_path=flag)[0])
+            self.assertFalse(fm_boat.bridge_disabled({"FM_BOAT_FM_BRIDGE": "1"}, flag_path=flag)[0])
+            with open(flag, "w", encoding="utf-8") as f:
+                f.write("paused\n")
+            self.assertTrue(fm_boat.bridge_disabled({"FM_BOAT_FM_BRIDGE": "1"}, flag_path=flag)[0])
+
+        cmd = fm_boat.build_boat_forward_cmd("bx_abc", 41234, boat_bin="/bin/boat")
+        self.assertEqual(
+            cmd,
+            ["/bin/boat", "forward", "--no-update", "--reverse", "--local", "41234", "--remote", "41234", "--bind", "127.0.0.1", "bx_abc"],
+        )
+
+    def test_fm_bridge_server_and_shim_end_to_end(self):
+        import urllib.error
+        import urllib.request
+
+        with tempfile.TemporaryDirectory() as td:
+            receipts_dir = os.path.join(td, "receipts")
+            os.makedirs(receipts_dir, exist_ok=True)
+            fm_log = os.path.join(td, "fm.log")
+            fake_fm = os.path.join(td, "fm")
+            with open(fake_fm, "w", encoding="utf-8") as f:
+                f.write(
+                    "#!/usr/bin/env python3\n"
+                    "import json, os, sys\n"
+                    f"with open({fm_log!r}, 'a', encoding='utf-8') as lf:\n"
+                    "    lf.write(json.dumps({'argv': sys.argv[1:], 'pane': os.environ.get('HERDR_PANE_ID', ''), 'no_herdr': os.environ.get('FM_NO_HERDR', '')}) + '\\n')\n"
+                    "if sys.argv[1:] and sys.argv[1] == 'receipt':\n"
+                    f"    with open(os.path.join({receipts_dir!r}, sys.argv[2] + '.json'), 'w', encoding='utf-8') as rf:\n"
+                    "        json.dump({'result': sys.argv[3], 'summary': sys.argv[4], 'verified': 'tests', 'evidence': ['https://github.com/o/r/pull/42']}, rf)\n"
+                    "    print('receipt ok')\n"
+                    "elif sys.argv[1:] and sys.argv[1] == 'board':\n"
+                    "    print('infra | card-1 | running')\n"
+                    "else:\n"
+                    "    print('ok:' + ' '.join(sys.argv[1:]))\n"
+                )
+            os.chmod(fake_fm, 0o755)
+
+            srv = fm_boat.FmBridgeServer(
+                fm_bin=fake_fm,
+                card_id="card-1",
+                pane_id="wB:p99",
+                receipts_dir=receipts_dir,
+                max_adds=2,
+            )
+            port = srv.start()
+            try:
+                url = f"http://127.0.0.1:{port}"
+                # 1. Unauthorized -> 401
+                with self.assertRaises(urllib.error.HTTPError) as cm:
+                    urllib.request.urlopen(urllib.request.Request(f"{url}/health", method="GET"), timeout=5)
+                self.assertEqual(cm.exception.code, 401)
+
+                # 2. Oversize payload -> 413
+                big = b"x" * (fm_boat.FM_BRIDGE_MAX_BODY_BYTES + 10)
+                req_big = urllib.request.Request(
+                    f"{url}/v1/fm",
+                    data=big,
+                    headers={"Authorization": f"Bearer {srv.token}", "Content-Type": "application/json"},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as cm:
+                    urllib.request.urlopen(req_big, timeout=5)
+                self.assertEqual(cm.exception.code, 413)
+
+                # 3. Write shim + config and execute shim CLI
+                shim = os.path.join(td, "fm-shim")
+                cfg = os.path.join(td, "cfg.json")
+                with open(shim, "w", encoding="utf-8") as f:
+                    f.write(fm_boat.render_fm_bridge_shim())
+                os.chmod(shim, 0o755)
+                with open(cfg, "w", encoding="utf-8") as f:
+                    json.dump({"url": url, "token": srv.token, "card": "card-1"}, f)
+                shim_env = {**os.environ, "FM_BRIDGE_CONFIG": cfg}
+
+                p_h = subprocess.run([shim, "--bridge-health"], capture_output=True, text=True, env=shim_env, timeout=10)
+                self.assertEqual(p_h.returncode, 0, p_h.stderr)
+
+                p_b = subprocess.run([shim, "board", "--stack", "infra"], capture_output=True, text=True, env=shim_env, timeout=10)
+                self.assertEqual(p_b.returncode, 0, p_b.stderr)
+                self.assertIn("infra | card-1 | running", p_b.stdout)
+
+                # Denied command via shim
+                p_deny = subprocess.run([shim, "live", "_", "http://127.0.0.1:47821/health"], capture_output=True, text=True, env=shim_env, timeout=10)
+                self.assertNotEqual(p_deny.returncode, 0)
+                self.assertIn("not allowed", p_deny.stderr)
+
+                # Allowed field + receipt
+                p_f = subprocess.run([shim, "field", "card-1", "l", "https://github.com/o/r/pull/42"], capture_output=True, text=True, env=shim_env, timeout=10)
+                self.assertEqual(p_f.returncode, 0, p_f.stderr)
+                self.assertEqual(srv.pr_url, "https://github.com/o/r/pull/42")
+
+                p_r = subprocess.run(
+                    [shim, "receipt", "card-1", "done", "verified via bridge", "--verified", "tests", "--decisions-none"],
+                    capture_output=True, text=True, env=shim_env, timeout=10,
+                )
+                self.assertEqual(p_r.returncode, 0, p_r.stderr)
+                self.assertIsNotNone(srv.receipt_filed)
+                self.assertEqual(srv.receipt_filed["status"], "done")
+                self.assertEqual(srv.receipt_filed["pr"], "https://github.com/o/r/pull/42")
+
+                # Quota on fm add (max_adds=2 -> 3rd fails with 429 -> shim rc 1)
+                for i in range(2):
+                    pa = subprocess.run(
+                        [shim, "add", f"fu-{i}", "backlog", "infra", f"follow {i}", "--why-not-fixed", "too-large: separate follow up task"],
+                        capture_output=True, text=True, env=shim_env, timeout=10,
+                    )
+                    self.assertEqual(pa.returncode, 0, pa.stderr)
+                pa3 = subprocess.run(
+                    [shim, "add", "fu-3", "backlog", "infra", "follow 3", "--why-not-fixed", "too-large: separate follow up task"],
+                    capture_output=True, text=True, env=shim_env, timeout=10,
+                )
+                self.assertNotEqual(pa3.returncode, 0)
+                self.assertIn("max 2 fm add", pa3.stderr)
+
+                # Verify HERDR_PANE_ID and FM_NO_HERDR=1 passed to host fm
+                rows = [json.loads(line) for line in open(fm_log, encoding="utf-8")]
+                self.assertTrue(all(r["pane"] == "wB:p99" and r["no_herdr"] == "1" for r in rows))
+                self.assertIn("<REDACTED_FM_BRIDGE_TOKEN>", srv.scrub(f"leak {srv.token} here"))
+            finally:
+                srv.stop()
+
+            # After stop, shim prints fallback guidance
+            p_down = subprocess.run([shim, "board"], capture_output=True, text=True, env=shim_env, timeout=10)
+            self.assertNotEqual(p_down.returncode, 0)
+            self.assertIn("/tmp/fm-boat-receipt.json", p_down.stderr)
+
+    def test_worker_bridge_dedup_and_require_flag(self):
+        with tempfile.TemporaryDirectory() as td:
+            vm_home = os.path.join(td, "vm-home")
+            os.makedirs(vm_home, exist_ok=True)
+            fm_log = os.path.join(td, "fm.log")
+            boat_log = os.path.join(td, "boat.log")
+            fake_fm = os.path.join(td, "fm")
+            with open(fake_fm, "w", encoding="utf-8") as f:
+                f.write(
+                    "#!/usr/bin/env python3\n"
+                    f"import json, sys\nwith open({fm_log!r}, 'a', encoding='utf-8') as lf: lf.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+                    "print('ok')\n"
+                )
+            os.chmod(fake_fm, 0o755)
+
+            fake_boat = os.path.join(td, "boat")
+            with open(fake_boat, "w", encoding="utf-8") as f:
+                f.write(
+                    "#!/usr/bin/env python3\n"
+                    "import os, subprocess, sys, time\n"
+                    f"vm_home = {vm_home!r}\n"
+                    f"with open({boat_log!r}, 'a', encoding='utf-8') as bf: bf.write(' '.join(sys.argv[1:]) + '\\n')\n"
+                    "cmd = sys.argv[1] if len(sys.argv) > 1 else ''\n"
+                    "if cmd == 'new':\n"
+                    "    print('{\"id\":\"bx_bridge1\"}')\n"
+                    "elif cmd == 'forward':\n"
+                    "    time.sleep(30)\n"
+                    "elif cmd == 'stop':\n"
+                    "    print('stopped')\n"
+                    "elif cmd == 'ssh':\n"
+                    "    script = sys.argv[-1]\n"
+                    "    env = {**os.environ, 'HOME': vm_home}\n"
+                    "    if 'fm-bridge/config.json' in script or '.local/bin/fm' in script or '--bridge-health' in script:\n"
+                    "        r = subprocess.run(['bash', '-lc', script], input=sys.stdin.buffer.read(), env=env)\n"
+                    "        sys.exit(r.returncode)\n"
+                    "    if 'exec omp' in script:\n"
+                    "        shim = os.path.join(vm_home, '.local', 'bin', 'fm')\n"
+                    "        assert subprocess.run([shim, 'field', 'card-br', 'l', 'https://github.com/o/r/pull/7'], env=env).returncode == 0\n"
+                    "        assert subprocess.run([shim, 'receipt', 'card-br', 'done', 'bridge receipt ok', '--verified', 'tests', '--decisions-none'], env=env).returncode == 0\n"
+                    "        print('omp done')\n"
+                    "    else:\n"
+                    "        print('BOAT_REPO_READY=/tmp BRANCH=ws/card-br BOAT_REUSED=0 BOAT_BASE=main')\n"
+                )
+            os.chmod(fake_boat, 0o755)
+
+            task = os.path.join(td, "task.md")
+            auth_tar = os.path.join(td, "auth.tar.gz")
+            gh_hosts = os.path.join(td, "gh.yml")
+            ledger = os.path.join(td, "ledger.jsonl")
+            with open(task, "w", encoding="utf-8") as f:
+                f.write("# Task\n")
+            with open(auth_tar, "wb") as f:
+                f.write(b"fake")
+            with open(gh_hosts, "w", encoding="utf-8") as f:
+                f.write("github.com:\n  oauth_token: x\n")
+
+            env = {
+                **os.environ,
+                "FM_SPAWN_FM": fake_fm,
+                "FM_SPAWN_POST_URL": "http://127.0.0.1:1/nope",
+                "FM_BOAT_HEARTBEAT_S": "0",
+                "FM_SPAWN_STATE": td,
+            }
+            # Mutually exclusive flags -> exit 2
+            r_bad = subprocess.run(
+                [fm_boat.WORKER_BIN, "--env", "omp-public", "--name", "n", "--task", task, "--no-fm-bridge", "--require-fm-bridge"],
+                capture_output=True, text=True, env=env, timeout=15,
+            )
+            self.assertEqual(r_bad.returncode, 2)
+
+            # Full worker run with active bridge: receipt filed once via bridge, NOT duplicated on exit
+            r = subprocess.run(
+                [
+                    fm_boat.WORKER_BIN,
+                    "--env", "omp-public", "--name", "n", "--task", task,
+                    "--card", "card-br", "--pane", "wB:pBR", "--repo-slug", "",
+                    "--auth-tar", auth_tar, "--gh-hosts", gh_hosts,
+                    "--boat-bin", fake_boat, "--ledger", ledger, "--require-fm-bridge",
+                ],
+                capture_output=True, text=True, env=env, timeout=30,
+            )
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            fm_calls = [json.loads(line) for line in open(fm_log, encoding="utf-8")]
+            receipt_calls = [c for c in fm_calls if c and c[0] == "receipt"]
+            self.assertEqual(len(receipt_calls), 1, f"expected single receipt via bridge, got: {receipt_calls}")
+            self.assertEqual(receipt_calls[0][:4], ["receipt", "card-br", "done", "bridge receipt ok"])
+            self.assertIn("reverse fm bridge ready on loopback port", r.stdout)
+            # Verify config.json mode 0600 inside VM
+            cfg_mode = os.stat(os.path.join(vm_home, ".config", "fm-bridge", "config.json")).st_mode & 0o777
+            self.assertEqual(cfg_mode, 0o600)
+
+            # Kill-switch file with --require-fm-bridge fails immediately
+            with open(os.path.join(td, "boat-bridge.off"), "w", encoding="utf-8") as f:
+                f.write("off\n")
+            r_req = subprocess.run(
+                [
+                    fm_boat.WORKER_BIN,
+                    "--env", "omp-public", "--name", "n2", "--task", task,
+                    "--card", "card-br2", "--auth-tar", auth_tar, "--gh-hosts", gh_hosts,
+                    "--boat-bin", fake_boat, "--ledger", ledger, "--require-fm-bridge",
+                ],
+                capture_output=True, text=True, env=env, timeout=30,
+            )
+            self.assertNotEqual(r_req.returncode, 0)
+            self.assertIn("required but disabled", r_req.stderr)
+
+    def test_fm_bridge_http_400_411_504(self):
+        import socket
+        import urllib.error
+        import urllib.request
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as td:
+            slow_fm = os.path.join(td, "fm")
+            with open(slow_fm, "w", encoding="utf-8") as f:
+                f.write("#!/usr/bin/env python3\nimport sys, time\nif sys.argv[1:] == ['why', 'sleep']: time.sleep(5)\nprint('ok')\n")
+            os.chmod(slow_fm, 0o755)
+            srv = fm_boat.FmBridgeServer(fm_bin=slow_fm, card_id="c-err", pane_id="wB:pE")
+            port = srv.start()
+            try:
+                auth_hdr = {"Authorization": f"Bearer {srv.token}", "Content-Type": "application/json"}
+                # 400: malformed JSON body
+                req400 = urllib.request.Request(f"http://127.0.0.1:{port}/v1/fm", data=b"{not-json", headers=auth_hdr, method="POST")
+                with self.assertRaises(urllib.error.HTTPError) as ctx400:
+                    urllib.request.urlopen(req400, timeout=5)
+                self.assertEqual(ctx400.exception.code, 400)
+
+                # 400: non-list argv
+                req400b = urllib.request.Request(f"http://127.0.0.1:{port}/v1/fm", data=b'{"argv":"board"}', headers=auth_hdr, method="POST")
+                with self.assertRaises(urllib.error.HTTPError) as ctx400b:
+                    urllib.request.urlopen(req400b, timeout=5)
+                self.assertEqual(ctx400b.exception.code, 400)
+
+                # 411: missing Content-Length / Transfer-Encoding: chunked via raw socket
+                with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+                    raw = (
+                        f"POST /v1/fm HTTP/1.1\r\n"
+                        f"Host: 127.0.0.1:{port}\r\n"
+                        f"Authorization: Bearer {srv.token}\r\n"
+                        f"Transfer-Encoding: chunked\r\n"
+                        f"Connection: close\r\n\r\n"
+                        "12\r\n{\"argv\":[\"board\"]}\r\n0\r\n\r\n"
+                    ).encode("ascii")
+                    sock.sendall(raw)
+                    resp = sock.recv(4096).decode("utf-8", errors="replace")
+                self.assertTrue(resp.startswith("HTTP/1.1 411"), f"expected 411, got: {resp[:120]}")
+
+                # 504: host fm command timeout + shim exits 124
+                cfg = os.path.join(td, "cfg.json")
+                shim = os.path.join(td, "fm-shim")
+                with open(cfg, "w", encoding="utf-8") as f:
+                    json.dump({"url": f"http://127.0.0.1:{port}", "token": srv.token, "card": "c-err"}, f)
+                with open(shim, "w", encoding="utf-8") as f:
+                    f.write(fm_boat.render_fm_bridge_shim())
+                os.chmod(shim, 0o755)
+                with mock.patch.object(fm_boat, "FM_BRIDGE_TIMEOUT_S", 0.25):
+                    r504 = subprocess.run(
+                        [shim, "why", "sleep"],
+                        capture_output=True, text=True, timeout=10,
+                        env={**os.environ, "FM_BRIDGE_CONFIG": cfg},
+                    )
+                self.assertEqual(r504.returncode, 124, r504.stderr)
+                self.assertIn("timed out", r504.stderr.lower())
+            finally:
+                srv.stop()
+
+    def test_worker_bridge_fallback_signal_teardown_and_no_clobber(self):
+        import signal
+        import time
+
+        with tempfile.TemporaryDirectory() as td:
+            fm_log = os.path.join(td, "fm.jsonl")
+            fake_fm = os.path.join(td, "fm")
+            with open(fake_fm, "w", encoding="utf-8") as f:
+                f.write(
+                    "#!/usr/bin/env python3\n"
+                    "import json, sys\n"
+                    f"with open({fm_log!r}, 'a', encoding='utf-8') as out: out.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+                    "print('ok')\n"
+                )
+            os.chmod(fake_fm, 0o755)
+
+            task = os.path.join(td, "task.md")
+            auth_tar = os.path.join(td, "auth.tar.gz")
+            gh_hosts = os.path.join(td, "gh.yml")
+            ledger = os.path.join(td, "ledger.jsonl")
+            with open(task, "w", encoding="utf-8") as f:
+                f.write("# Task\n")
+            with open(auth_tar, "wb") as f:
+                f.write(b"fake")
+            with open(gh_hosts, "w", encoding="utf-8") as f:
+                f.write("github.com:\n  oauth_token: x\n")
+
+            base_env = {
+                **os.environ,
+                "FM_SPAWN_FM": fake_fm,
+                "FM_SPAWN_POST_URL": "http://127.0.0.1:1/nope",
+                "FM_BOAT_HEARTBEAT_S": "0",
+                "FM_SPAWN_STATE": td,
+            }
+
+            # Case 1: without --require-fm-bridge, forward failure degrades to /tmp/fm-boat-receipt.json fallback
+            fb_boat = os.path.join(td, "boat-fb")
+            with open(fb_boat, "w", encoding="utf-8") as f:
+                f.write(
+                    "#!/usr/bin/env python3\n"
+                    "import sys\n"
+                    "cmd = sys.argv[1] if len(sys.argv) > 1 else ''\n"
+                    "if cmd == 'new': print('{\"id\":\"bx_fb1\"}')\n"
+                    "elif cmd == 'forward': sys.exit(1)\n"
+                    "elif cmd == 'stop': print('stopped')\n"
+                    "elif cmd == 'ssh':\n"
+                    "    script = sys.argv[-1]\n"
+                    "    if 'fm-boat-receipt.json' in script and 'cat ' in script:\n"
+                    "        print('{\"status\":\"done\",\"summary\":\"fallback receipt ok\",\"verified\":\"tests\"}')\n"
+                    "    elif 'exec omp' in script: print('omp done')\n"
+                    "    elif '--bridge-health' in script: sys.exit(1)\n"
+                    "    elif 'fm-bridge' in script: sys.exit(0)\n"
+                    "    else: print('BOAT_REPO_READY=/tmp BRANCH=ws/fb BOAT_REUSED=0 BOAT_BASE=main')\n"
+                )
+            os.chmod(fb_boat, 0o755)
+            r_fb = subprocess.run(
+                [
+                    fm_boat.WORKER_BIN, "--env", "omp-public", "--name", "n-fb", "--task", task,
+                    "--card", "card-fb", "--repo-slug", "", "--auth-tar", auth_tar,
+                    "--gh-hosts", gh_hosts, "--boat-bin", fb_boat, "--ledger", ledger,
+                ],
+                capture_output=True, text=True, env=base_env, timeout=30,
+            )
+            self.assertEqual(r_fb.returncode, 0, r_fb.stderr + r_fb.stdout)
+            self.assertIn("falling back to /tmp/fm-boat-receipt.json", r_fb.stdout + r_fb.stderr)
+            with open(fm_log, encoding="utf-8") as f: calls_fb = [json.loads(line) for line in f]
+            rec_fb = [c for c in calls_fb if c and c[0] == "receipt" and c[1] == "card-fb"]
+            self.assertEqual(len(rec_fb), 1)
+            self.assertEqual(rec_fb[0][:4], ["receipt", "card-fb", "done", "fallback receipt ok"])
+
+            # Case 2: SIGTERM stops sandbox cleanly (teardown order: bridge stopped, sandbox stopped)
+            sig_log = os.path.join(td, "sig-boat.log")
+            ready_flag = os.path.join(td, "sig-omp.ready")
+            vm_home_sig = os.path.join(td, "vm-sig")
+            os.makedirs(vm_home_sig, exist_ok=True)
+            sig_boat = os.path.join(td, "boat-sig")
+            with open(sig_boat, "w", encoding="utf-8") as f:
+                f.write(
+                    "#!/usr/bin/env python3\n"
+                    "import os, subprocess, sys, time\n"
+                    f"vm_home = {vm_home_sig!r}\n"
+                    f"with open({sig_log!r}, 'a', encoding='utf-8') as bf: bf.write(sys.argv[1] + '\\n')\n"
+                    "cmd = sys.argv[1] if len(sys.argv) > 1 else ''\n"
+                    "if cmd == 'new': print('{\"id\":\"bx_sig1\"}')\n"
+                    "elif cmd == 'forward': time.sleep(30)\n"
+                    "elif cmd == 'stop': print('stopped')\n"
+                    "elif cmd == 'ssh':\n"
+                    "    script = sys.argv[-1]\n"
+                    "    env = {**os.environ, 'HOME': vm_home}\n"
+                    "    if 'fm-bridge/config.json' in script or '.local/bin/fm' in script or '--bridge-health' in script:\n"
+                    "        sys.exit(subprocess.run(['bash', '-lc', script], input=sys.stdin.buffer.read(), env=env).returncode)\n"
+                    "    elif 'exec omp' in script:\n"
+                    f"        open({ready_flag!r}, 'w').write('1')\n"
+                    "        time.sleep(30)\n"
+                    "    else: print('BOAT_REPO_READY=/tmp BRANCH=ws/sig BOAT_REUSED=0 BOAT_BASE=main')\n"
+                )
+            os.chmod(sig_boat, 0o755)
+            proc = subprocess.Popen(
+                [
+                    fm_boat.WORKER_BIN, "--env", "omp-public", "--name", "n-sig", "--task", task,
+                    "--card", "card-sig", "--repo-slug", "", "--auth-tar", auth_tar,
+                    "--gh-hosts", gh_hosts, "--boat-bin", sig_boat, "--ledger", ledger,
+                ],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=base_env,
+            )
+            deadline = time.monotonic() + 15.0
+            while not os.path.exists(ready_flag) and time.monotonic() < deadline:
+                time.sleep(0.1)
+            self.assertTrue(os.path.exists(ready_flag), "worker did not reach omp step")
+            proc.send_signal(signal.SIGTERM)
+            out_sig, err_sig = proc.communicate(timeout=15)
+            self.assertEqual(proc.returncode, 128 + signal.SIGTERM, err_sig + out_sig)
+            with open(sig_log, encoding="utf-8") as f: sig_events = [line.strip() for line in f]
+            self.assertIn("stop", sig_events, f"expected stop on SIGTERM, got: {sig_events}")
+            self.assertIn("signal-15", out_sig)
+
+            # Case 3: Exception after bridge already filed receipt must NOT clobber card with a failed receipt
+            vm_home_nc = os.path.join(td, "vm-nc")
+            os.makedirs(vm_home_nc, exist_ok=True)
+            nc_boat = os.path.join(td, "boat-nc")
+            with open(nc_boat, "w", encoding="utf-8") as f:
+                f.write(
+                    "#!/usr/bin/env python3\n"
+                    "import os, subprocess, sys, time\n"
+                    f"vm_home = {vm_home_nc!r}\n"
+                    "cmd = sys.argv[1] if len(sys.argv) > 1 else ''\n"
+                    "if cmd == 'new': print('{\"id\":\"bx_nc1\"}')\n"
+                    "elif cmd == 'forward': time.sleep(30)\n"
+                    "elif cmd == 'stop': print('stopped')\n"
+                    "elif cmd == 'ssh':\n"
+                    "    script = sys.argv[-1]\n"
+                    "    env = {**os.environ, 'HOME': vm_home}\n"
+                    "    if 'fm-bridge/config.json' in script or '.local/bin/fm' in script or '--bridge-health' in script:\n"
+                    "        sys.exit(subprocess.run(['bash', '-lc', script], input=sys.stdin.buffer.read(), env=env).returncode)\n"
+                    "    elif 'exec omp' in script:\n"
+                    "        shim = os.path.join(vm_home, '.local', 'bin', 'fm')\n"
+                    "        assert subprocess.run([shim, 'receipt', 'card-nc', 'done', 'already done via bridge', '--verified', 'tests', '--decisions-none'], env=env).returncode == 0\n"
+                    "        # Simulate post-receipt crash in ssh / fetch\n"
+                    "        sys.exit(1)\n"
+                    "    elif 'cat /tmp/fm-boat-receipt.json' in script:\n"
+                    "        # Force timeout/error if _fetch_receipt were ever called\n"
+                    "        sys.exit(1)\n"
+                    "    else: print('BOAT_REPO_READY=/tmp BRANCH=ws/nc BOAT_REUSED=0 BOAT_BASE=main')\n"
+                )
+            os.chmod(nc_boat, 0o755)
+            r_nc = subprocess.run(
+                [
+                    fm_boat.WORKER_BIN, "--env", "omp-public", "--name", "n-nc", "--task", task,
+                    "--card", "card-nc", "--repo-slug", "", "--auth-tar", auth_tar,
+                    "--gh-hosts", gh_hosts, "--boat-bin", nc_boat, "--ledger", ledger,
+                ],
+                capture_output=True, text=True, env=base_env, timeout=30,
+            )
+            with open(fm_log, encoding="utf-8") as f: calls_nc = [json.loads(line) for line in f]
+            rec_nc = [c for c in calls_nc if c and c[0] == "receipt" and c[1] == "card-nc"]
+            self.assertEqual(len(rec_nc), 1, f"bridge receipt must not be clobbered: {rec_nc}")
+            self.assertEqual(rec_nc[0][:4], ["receipt", "card-nc", "done", "already done via bridge"])
+
+    def test_fm_bridge_review_hardening(self):
+        import concurrent.futures
+        import socket
+        import urllib.error
+        import urllib.request
+
+        # 1. Blocking #1: receipt --evidence denies host local paths; allows URLs and plain text
+        for bad_ev in [
+            ["receipt", "c1", "done", "ok", "--evidence", "/etc/passwd"],
+            ["receipt", "c1", "done", "ok", "--evidence", "~/Documents/secret.md"],
+            ["receipt", "c1", "done", "ok", "--evidence", "file:///etc/hosts"],
+            ["receipt", "c1", "done", "ok", "--evidence", "../secret.md"],
+            ["receipt", "c1", "done", "ok", "--evidence", "see /home/user/notes.md"],
+            ["receipt", "c1", "done", "ok", "--evidence=/etc/passwd"],
+            ["receipt", "c1", "done", "ok", "--evidence"],
+        ]:
+            ok, why = fm_boat.validate_bridge_argv(bad_ev, "c1")
+            self.assertFalse(ok, f"expected deny for {bad_ev}, got ok")
+        for good_ev in [
+            ["receipt", "c1", "done", "ok", "--evidence", "https://github.com/org/repo/pull/42"],
+            ["receipt", "c1", "done", "ok", "--evidence", "commit abc1234, 21/21 tests passed"],
+        ]:
+            ok, why = fm_boat.validate_bridge_argv(good_ev, "c1")
+            self.assertTrue(ok, f"expected allow for {good_ev}, got: {why}")
+
+        # 2. Blocking #4: fm add positional bypass, unsafe card id, duplicate flag, empty title
+        for bad_add in [
+            ["add", "--why-not-fixed", "backlog", "too-large: sneaky bypass", "title"],
+            ["add", "../escape", "backlog", "infra", "title", "--why-not-fixed", "too-large: valid explanation"],
+            ["add", "c-new", "backlog", "--bad-area", "title", "--why-not-fixed", "too-large: valid explanation"],
+            ["add", "c-new", "backlog", "infra", "--why-not-fixed", "too-large: valid explanation"],
+            ["add", "c-new", "backlog", "infra", "title", "--why-not-fixed", "too-large: first one here", "--why-not-fixed", "too-large: second one here"],
+        ]:
+            ok, why = fm_boat.validate_bridge_argv(bad_add, "c1")
+            self.assertFalse(ok, f"expected deny for {bad_add}, got ok")
+
+        # 3. Blocking #2, #5, #6 + Host header: concurrent fm add race, fallback receipt parser, non-ASCII auth -> 401, Host -> 403
+        with tempfile.TemporaryDirectory() as td:
+            slow_add_fm = os.path.join(td, "fm")
+            with open(slow_add_fm, "w", encoding="utf-8") as f:
+                f.write(
+                    "#!/usr/bin/env python3\n"
+                    "import sys, time\n"
+                    "if sys.argv[1] == 'add': time.sleep(0.15)\n"
+                    "print('ok')\n"
+                )
+            os.chmod(slow_add_fm, 0o755)
+            srv = fm_boat.FmBridgeServer(fm_bin=slow_add_fm, card_id="c1", pane_id="wB:pR", max_adds=2, max_concurrency=4)
+            port = srv.start()
+            try:
+                # Concurrent 4 `fm add` requests with max_adds=2 -> strictly 2 succeed (200), 2 rejected (429)
+                def do_add(n: int) -> int:
+                    body = json.dumps({"argv": ["add", f"sub-{n}", "backlog", "infra", f"Title {n}", "--why-not-fixed", "too-large: concurrent quota test"]}).encode()
+                    req = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/v1/fm",
+                        data=body,
+                        headers={"Authorization": f"Bearer {srv.token}", "Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    try:
+                        with urllib.request.urlopen(req, timeout=5) as r:
+                            return r.status
+                    except urllib.error.HTTPError as e:
+                        return e.code
+
+                with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                    codes = list(pool.map(do_add, range(4)))
+                self.assertEqual(codes.count(200), 2, f"expected exactly 2 adds allowed, got: {codes}")
+                self.assertEqual(codes.count(429), 2, f"expected exactly 2 adds throttled, got: {codes}")
+
+                # Blocking #6: non-ASCII Authorization header -> clean 401 (no server TypeError crash)
+                with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+                    raw = (
+                        f"GET /health HTTP/1.1\r\n"
+                        f"Host: 127.0.0.1:{port}\r\n"
+                        f"Authorization: Bearer "
+                    ).encode("ascii") + b"\xff\xfeabc\r\nConnection: close\r\n\r\n"
+                    sock.sendall(raw)
+                    resp = sock.recv(4096).decode("utf-8", errors="replace")
+                self.assertTrue(resp.startswith("HTTP/1.1 401"), f"expected 401 on non-ASCII auth, got: {resp[:120]}")
+
+                # Defense-in-depth Host header check -> 403
+                with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+                    raw = (
+                        f"GET /health HTTP/1.1\r\n"
+                        f"Host: evil.example.com\r\n"
+                        f"Authorization: Bearer {srv.token}\r\n"
+                        f"Connection: close\r\n\r\n"
+                    ).encode("ascii")
+                    sock.sendall(raw)
+                    resp = sock.recv(4096).decode("utf-8", errors="replace")
+                self.assertTrue(resp.startswith("HTTP/1.1 403"), f"expected 403 on bad Host, got: {resp[:120]}")
+
+                # Blocking #5: fallback summary parser handles flags before summary and clearing field l -
+                body_rec = json.dumps({"argv": ["receipt", "c1", "done", "--verified", "tests", "--evidence", "https://github.com/o/r/pull/99", "shipped", "cleanly"]}).encode()
+                req_rec = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/v1/fm",
+                    data=body_rec,
+                    headers={"Authorization": f"Bearer {srv.token}", "Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req_rec, timeout=5) as r:
+                    self.assertEqual(r.status, 200)
+                rf = srv.receipt_filed
+                self.assertIsNotNone(rf)
+                self.assertEqual(rf["summary"], "shipped cleanly")
+                self.assertEqual(rf["verified"], "tests")
+                self.assertEqual(srv.pr_url, "https://github.com/o/r/pull/99")
+
+                # Clearing l with '-' clears srv.pr_url
+                body_clr = json.dumps({"argv": ["field", "c1", "l", "-"]}).encode()
+                req_clr = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/v1/fm",
+                    data=body_clr,
+                    headers={"Authorization": f"Bearer {srv.token}", "Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req_clr, timeout=5) as r:
+                    self.assertEqual(r.status, 200)
+                self.assertEqual(srv.pr_url, "")
+            finally:
+                srv.stop()
+
+
+class TestLaneAutoGroupSwitch(unittest.TestCase):
+    """Card lane-auto-group-switch (owner 2026-11-26, msg 100000000000000140): subscription lanes pause only when
+    every account is drained. The Antigravity lane switches quota group by itself; the Boat Claude lane re-reads
+    usage and lifts a pause that no exhausted account supports."""
+
+    CL, GEM = "antigravity-cli/claude-opus-5-5", "antigravity-cli/gemini-4-neon"
+    NOW = 1_800_000_000_000
+
+    def _ag(self, td):
+        ag = _load_script("fm-autogrind")
+        ag.log = lambda *_: None
+        self.alerts = []
+        ag.SP.wall_alert = lambda text, *a, **k: self.alerts.append(text)
+        ag.NEON_PAUSE = os.path.join(td, "neon-lane.json")
+        ag.BOAT_OFF = os.path.join(td, "boat.off")
+        return ag
+
+    @staticmethod
+    def _pool(threep, reset=0):
+        """fm_agquota.fetch_pool() shape: the usage endpoint reports only the Claude and GPT group (2026-11)."""
+        return [{"key": "3p", "name": "Claude and GPT models", "buckets": [
+            {"id": "3p-weekly", "bucketId": "weekly", "window": "pool", "remaining": threep, "resetMs": reset,
+             "disabled": False}]}]
+
+    def test_group_exhausted_switches_both_exhausted_pauses_reset_returns(self):
+        with tempfile.TemporaryDirectory() as td:
+            ag = self._ag(td)
+            conf = dict(ag.DEFAULTS, neonModel=self.GEM, neonModels=[self.CL, self.GEM])
+            probes = []
+
+            def probe_ok(m):
+                probes.append(m)
+                return True, "ok"
+
+            reset = self.NOW + 3 * 86_400_000
+            # 1) The 3p group is used up on every pool account: the lane moves to Gemini, stays open, no alert.
+            ok, why, _ = ag.neon_lane_pick(conf, False, probe=probe_ok, now_ms=self.NOW,
+                                           quota=lambda: self._pool(0.0, reset))
+            self.assertTrue(ok, why)
+            self.assertEqual(conf["neonModel"], self.GEM)
+            self.assertEqual(probes, [self.GEM])
+            self.assertEqual(self.alerts, [])
+            # A cached (dry) pick in a later run keeps Gemini without any call; fm-spawn reads the same state.
+            c2 = dict(conf, neonModel=self.CL)
+            ok, _, flags = ag.neon_lane_pick(c2, True, probe=lambda m: 1 / 0, now_ms=self.NOW + 60_000,
+                                             quota=lambda: 1 / 0)
+            self.assertEqual((ok, c2["neonModel"], flags), (True, self.GEM, set()))
+            self.assertEqual(ag.fm_agquota.active_model(conf["neonModels"], ag.SP._json(ag.NEON_PAUSE, {}),
+                                                        self.NOW + 60_000), self.GEM)
+            # 2) Gemini runs out too: the lane closes until the first group comes back, with ONE alert.
+            t2 = self.NOW + 20 * 60_000
+            ok, why, _ = ag.neon_lane_pick(conf, False, probe=lambda m: (False, "429 RESOURCE_EXHAUSTED quota"),
+                                           now_ms=t2, quota=lambda: self._pool(0.0, reset))
+            self.assertFalse(ok, why)
+            self.assertEqual(len(self.alerts), 1, self.alerts)
+            self.assertIn("every quota group of the lane is used up or unavailable", self.alerts[0])
+            # 3) A dry pick while Gemini is back marks the paused Claude group for a recheck (run() then rechecks).
+            t3 = t2 + 61 * 60_000
+            ok, _, flags = ag.neon_lane_pick(conf, True, now_ms=t3)
+            self.assertTrue(ok)
+            self.assertEqual(conf["neonModel"], self.GEM)
+            self.assertIn(f"recheck:{self.CL}", flags)
+            # run()'s recheck: only the due model is checked for real. Still used up -> Gemini is not probed (lazy).
+            probes.clear()
+            ok, _, flags = ag.neon_lane_pick(conf, True, probe=probe_ok, now_ms=t3,
+                                             quota=lambda: self._pool(0.0, reset), real={self.CL})
+            self.assertEqual((ok, conf["neonModel"], probes, "stale" in flags), (True, self.GEM, [], True))
+            # 4) A later recheck sees quota on a pool account again (reset or refill): the lane goes back to Claude.
+            t4 = t3 + 16 * 60_000
+            ok, why, _ = ag.neon_lane_pick(conf, True, probe=probe_ok, now_ms=t4,
+                                           quota=lambda: self._pool(0.9, reset), real={self.CL})
+            self.assertTrue(ok, why)
+            self.assertEqual(conf["neonModel"], self.CL)
+            self.assertEqual(probes, [self.CL])
+            self.assertEqual(len(self.alerts), 1)  # a group switch never alerts
+
+    def test_single_model_lane_unchanged(self):
+        """Without neonModels the lane runs one model, and its group pause still closes the lane (one alert)."""
+        with tempfile.TemporaryDirectory() as td:
+            ag = self._ag(td)
+            conf = dict(ag.DEFAULTS, neonModel=self.CL, neonModels=None)
+            ok, why, _ = ag.neon_lane_pick(conf, False, probe=lambda m: 1 / 0, now_ms=self.NOW,
+                                           quota=lambda: self._pool(0.0, self.NOW + 3600_000))
+            self.assertFalse(ok)
+            self.assertTrue(why.startswith("paused: "), why)
+            self.assertEqual(len(self.alerts), 1)
+
+    def test_fm_spawn_follows_active_group(self):
+        sp = _load_script("fm-spawn")
+        with tempfile.TemporaryDirectory() as td:
+            sp.AUTOGRIND_CONFIG = os.path.join(td, "autogrind.json")
+            sp.NEON_LANE = os.path.join(td, "neon-lane.json")
+            with open(sp.AUTOGRIND_CONFIG, "w") as f:
+                json.dump({"neonModel": self.GEM, "neonModels": [self.CL, self.GEM]}, f)
+            self.assertEqual(sp.neon_conf()["neonModel"], self.CL)  # both groups open: Claude
+            import fm_agquota
+            with open(sp.NEON_LANE, "w") as f:
+                json.dump(fm_agquota.with_pause({}, "3p", sp._now_ms() + 3600_000, "3p-weekly used up", 0), f)
+            conf = sp.neon_conf()
+            self.assertEqual(conf["neonModel"], self.GEM)  # 3p used up: Gemini, no config edit
+            self.assertEqual(sp.lane_of(self.CL, conf), "neon")  # a job on the other lane model keeps a lane slot
+            self.assertEqual(sp.lane_of("antigravity-cli/gpt-oss-120b-medium", conf), "neon")
+            # A queued row saved while Claude had quota starts on Gemini; an explicit Gemini start stays.
+            self.assertEqual(sp.lane_model(self.CL, "off", td, conf), (None, self.GEM))
+            self.assertEqual(sp.lane_model(self.GEM, "off", td, conf), (None, self.GEM))
+            self.assertEqual(sp.lane_model(None, "off", td, conf), (None, self.GEM))  # rig slot, unified priority model
+            # Direct starts and queue drains: the lane is open while one group has quota, closed when both are paused.
+            self.assertFalse(sp.lane_paused("neon"))
+            st = json.load(open(sp.NEON_LANE))
+            with open(sp.NEON_LANE, "w") as f:
+                json.dump(fm_agquota.with_pause(st, "gemini", sp._now_ms() + 600_000, "gemini used up", 0), f)
+            self.assertTrue(sp.lane_paused("neon"))
+            self.assertFalse(sp.lane_paused("neon", now_ms=sp._now_ms() + 700_000))  # Gemini reset passed
+            self.assertFalse(sp.lane_paused("claude"))
+
+    def test_boat_claude_lane_pauses_only_while_every_account_is_used_up(self):
+        with tempfile.TemporaryDirectory() as td:
+            ag = self._ag(td)
+            old = fm_boat.BOAT_CLAUDE_LANE
+            fm_boat.BOAT_CLAUDE_LANE = lane = os.path.join(td, "boat-claude-lane.json")
+            ag.HOME = td
+            prof = os.path.join(td, ".omp", "profiles", fm_boat.BOAT_CLAUDE_PROFILE, "agent")
+            os.makedirs(prof)
+            open(os.path.join(prof, "agent.db"), "w").close()
+            calls = []
+
+            def usage(result):
+                def f(model):
+                    calls.append(model)
+                    return result, "ok"
+                return f
+
+            try:
+                conf = dict(ag.DEFAULTS, boatClaudeModel="anthropic/claude-opus-5-5")
+                fm_boat.pause_boat_claude(self.NOW + 3600_000, "429 rate_limit_error", self.NOW)
+                # A dry run never reads usage; the pause stands.
+                self.assertFalse(ag.boat_claude_lane_open(conf, self.NOW + 1, usage=usage((1, 1, None)))[0])
+                self.assertEqual(calls, [])
+                # A real run sees a usable account: the short rate-limit pause is lifted.
+                ok, why = ag.boat_claude_lane_open(conf, self.NOW + 2, dry_run=False, usage=usage((1, 1, None)))
+                self.assertTrue(ok, why)
+                self.assertTrue(fm_boat.boat_claude_open(self.NOW + 3)[0])
+                # Every account used up: the pause stays and moves to the real reset; the recheck is throttled.
+                fm_boat.pause_boat_claude(self.NOW + 3600_000, "usage limit reached", self.NOW + 10)
+                calls.clear()
+                t = self.NOW + 20 * 60_000
+                reset = self.NOW + 5 * 3600_000
+                self.assertFalse(ag.boat_claude_lane_open(conf, t, dry_run=False, usage=usage((0, 1, reset)))[0])
+                self.assertEqual(json.load(open(lane))["pausedUntilMs"], reset + 2 * 60_000)
+                self.assertFalse(ag.boat_claude_lane_open(conf, t + 60_000, dry_run=False,
+                                                          usage=usage((1, 1, None)))[0])
+                self.assertEqual(len(calls), 1)
+            finally:
+                fm_boat.BOAT_CLAUDE_LANE = old
+
+    def test_pause_expiry_returns_to_claude(self):
+        """The 3p pause simply runs out: the next real pick probes Claude (its own probe is stale) and uses it."""
+        with tempfile.TemporaryDirectory() as td:
+            ag = self._ag(td)
+            import fm_agquota
+            ag._write_json(ag.NEON_PAUSE, fm_agquota.with_ok(
+                fm_agquota.with_pause({}, "3p", self.NOW, "3p-weekly used up", 0), self.NOW - 60_000, "gemini"))
+            conf = dict(ag.DEFAULTS, neonModel=self.GEM, neonModels=[self.CL, self.GEM])
+            ok, _, flags = ag.neon_lane_pick(conf, True, now_ms=self.NOW - 1)
+            self.assertEqual((ok, conf["neonModel"]), (True, self.GEM))  # before the reset: Gemini (cached ok)
+            ok, _, flags = ag.neon_lane_pick(conf, True, now_ms=self.NOW + 1)
+            self.assertEqual((ok, conf["neonModel"], "stale" in flags), (True, self.CL, True))
+            probes = []
+            ok, why, _ = ag.neon_lane_pick(conf, False, probe=lambda m: (probes.append(m) or (True, "ok")),
+                                           now_ms=self.NOW + 1, quota=lambda: self._pool(0.7))
+            self.assertEqual((ok, conf["neonModel"], probes), (True, self.CL, [self.CL]), why)
+
+    def test_boat_claude_recheck_guards(self):
+        """Login pauses are never lifted by usage; a lift keeps the recheck throttle; a pause written during the
+        usage read stays; some accounts usable (1 of 2) is enough to lift."""
+        with tempfile.TemporaryDirectory() as td:
+            ag = self._ag(td)
+            old = fm_boat.BOAT_CLAUDE_LANE
+            fm_boat.BOAT_CLAUDE_LANE = lane = os.path.join(td, "boat-claude-lane.json")
+            ag.HOME = td
+            prof = os.path.join(td, ".omp", "profiles", fm_boat.BOAT_CLAUDE_PROFILE, "agent")
+            os.makedirs(prof)
+            open(os.path.join(prof, "agent.db"), "w").close()
+            calls = []
+
+            def usage(model):
+                calls.append(model)
+                return (1, 2, None), "ok"
+
+            conf = dict(ag.DEFAULTS, boatClaudeModel="anthropic/claude-opus-5-5")
+            try:
+                fm_boat.pause_boat_claude(self.NOW + 3600_000, "login: refresh needed", self.NOW)
+                self.assertFalse(ag.boat_claude_lane_open(conf, self.NOW + 1, dry_run=False, usage=usage)[0])
+                self.assertEqual(calls, [])
+                os.remove(lane)
+                fm_boat.pause_boat_claude(self.NOW + 3600_000, "429 rate_limit_error", self.NOW)
+                self.assertTrue(ag.boat_claude_lane_open(conf, self.NOW + 2, dry_run=False, usage=usage)[0])
+                self.assertEqual(len(calls), 1)  # 1 of 2 accounts usable: lifted
+                self.assertFalse(fm_boat.pause_boat_claude(self.NOW + 3600_000, "429 again", self.NOW + 3))  # quiet
+                self.assertFalse(ag.boat_claude_lane_open(conf, self.NOW + 4, dry_run=False, usage=usage)[0])
+                self.assertEqual(len(calls), 1)  # throttled: the lift kept recheckMs
+                seen = json.load(open(lane))
+                fm_boat.pause_boat_claude(self.NOW + 7200_000, "usage limit reached", self.NOW + 5)  # during the read
+                self.assertFalse(fm_boat.boat_claude_unpause(self.NOW + 6, "x", seen=seen))
+                self.assertFalse(fm_boat.boat_claude_open(self.NOW + 7)[0])
+            finally:
+                fm_boat.BOAT_CLAUDE_LANE = old
+
+    def test_auto_boat_off_clears_when_any_lane_group_has_quota(self):
+        with tempfile.TemporaryDirectory() as td:
+            ag = self._ag(td)
+            open(ag.BOAT_OFF, "w").write(f"{fm_boat.AUTO_QUOTA_TOKEN} {self.NOW + 3600_000} quota\n")
+            conf = dict(ag.DEFAULTS, neonModel=self.CL, neonModels=[self.CL, self.GEM])
+            probes = []
+            self.assertTrue(ag.clear_auto_boat_off(self.NOW, conf, quota=lambda: self._pool(0.0, self.NOW + 86_400_000),
+                                                   probe=lambda m: (probes.append(m) or (True, "ok"))))
+            self.assertFalse(os.path.exists(ag.BOAT_OFF))
+            self.assertEqual(probes, [self.GEM])  # 3p used up per the pool: Gemini decided
+            st = ag.SP._json(ag.NEON_PAUSE, {})
+            self.assertEqual(ag.fm_agquota.active_model(conf["neonModels"], st, self.NOW), self.GEM)
+
+    def test_claude_pool_state_and_refresh_guard(self):
+        lim = lambda label, status, reset=0: {"label": label, "status": status,  # noqa: E731
+                                              "window": {"resetsAt": reset}}
+        doc = {"reports": [{"provider": "anthropic", "limits": [lim("Claude 7 Day", "ok"),
+                                                                 lim("Claude 7 Day (Fable)", "exhausted", 9)]}]}
+        self.assertEqual(fm_boat.claude_pool_state(doc, "anthropic/claude-opus-5-5"), (1, 1, None))
+        self.assertEqual(fm_boat.claude_pool_state(doc, "anthropic/claude-fable-5-2"), (0, 1, 9))
+        self.assertIsNone(fm_boat.claude_pool_state({"reports": []}, ""))
+        # `omp usage` refreshes an expired token, and a refresh revokes the token a live sandbox holds: skip it.
+        with tempfile.TemporaryDirectory() as td:
+            ledger = os.path.join(td, "boat-sandboxes.jsonl")
+            with open(ledger, "w") as f:
+                f.write(json.dumps({"event": "started", "sandbox": "sb1", "model": "anthropic/claude-opus-5-5",
+                                    "tsMs": self.NOW}) + "\n")
+            ran = []
+
+            def run(argv, **kw):
+                ran.append(argv[3])
+                out = json.dumps({"credentials": [{"provider": "anthropic", "credential": {"expires": self.NOW}}]}) \
+                    if argv[3] == "auth" else json.dumps(doc)
+                return subprocess.CompletedProcess(argv, 0, out, "")
+
+            old = fm_boat.STATE
+            fm_boat.STATE = td
+            try:
+                got, why = fm_boat.boat_claude_usage("anthropic/claude-opus-5-5", now_ms=self.NOW, run=run,
+                                                     ledger=ledger)
+                self.assertIsNone(got)
+                self.assertIn("near expiry", why)
+                self.assertEqual(ran, ["auth"])
+                got, why = fm_boat.boat_claude_usage("anthropic/claude-opus-5-5", now_ms=self.NOW, run=run,
+                                                     ledger=os.path.join(td, "none.jsonl"))
+                self.assertEqual((got, why), ((1, 1, None), "ok"))
+            finally:
+                fm_boat.STATE = old
+
+
+class TestBootGateAndThirdPartyUpstreamRouting(unittest.TestCase):
+    """Card boat-skip-bootgate-upstream: keep bootGate/rig-hardware cards and third-party upstream GitHub repos local."""
+
+    def test_bootgate_card_stays_local_auto_and_explicit(self):
+        vrepo = "/home/u/Github/trading/vertex-research-public"
+        card = {"id": "gpu-unlock-2", "bootGate": "a8a7c891-934c-416e-886b-bc9681d664e4"}
+        self.assertEqual(fm_boat.local_only_reason(card=card), "card bootGate")
+        self.assertEqual(fm_boat.local_only_reason(card={"id": "c-true", "bootGate": True}), "card bootGate")
+        for mode in ("auto", "base", "omp-public"):
+            env, why = fm_boat.explain_boat_route(
+                mode, vrepo, repo_remote="https://github.com/owner/vertex-research-public.git",
+                off_flag="", card=card, generic_env="base",
+            )
+            self.assertEqual((env, why), (None, "card bootGate"))
+        for val in (None, "", "   ", False):
+            self.assertIsNone(fm_boat.local_only_reason(card={"id": "c-ok", "bootGate": val}))
+
+    def test_rig_hardware_and_boot_patterns(self):
+        self.assertIn("boot/autostart", fm_boat.rig_bound_reason("Check ~/.config/autostart/gpu-unlock-check.desktop") or "")
+        self.assertIn("boot/autostart", fm_boat.rig_bound_reason("gpu-unlock 2.0.0; verify at next boot") or "")
+        self.assertIn("boot/autostart", fm_boat.rig_bound_reason("Waits for the next rig boot") or "")
+        for cmd in ("nvidia-settings", "lspci -nn", "lsusb", "dkms status", "modprobe nvidia"):
+            self.assertIn("GPU", fm_boat.rig_bound_reason(f"Run `{cmd}` on the host") or "")
+        self.assertIsNone(fm_boat.rig_bound_reason("Out of scope: verify at next boot\nNever run lspci\n"))
+        self.assertIsNone(fm_boat.rig_bound_reason("Fix fm_boat.py so bootGate cards stay local\n"))
+
+    def test_third_party_upstream_github_repos_stay_local(self):
+        for remote in (
+            "https://github.com/Zagitta/gpu-unlock.git",
+            "git@github.com:virattt/ai-hedge-fund.git",
+            "https://github.com/SpatiaOS/Procedura",
+        ):
+            for mode in ("auto", "base", "omp-public"):
+                env, why = fm_boat.explain_boat_route(
+                    mode, "/home/u/Github/tools/gpu-unlock", repo_remote=remote, off_flag="", generic_env="base",
+                )
+                self.assertIsNone(env, msg=f"{mode} {remote} -> {env} ({why})")
+                self.assertIn("third-party upstream GitHub repo", why)
+
+    def test_bare_basename_and_local_path_collisions_do_not_bypass_owner_guard(self):
+        env, why = fm_boat.explain_boat_route(
+            "auto", "/home/u/Github/tools/vertex-research-public",
+            repo_remote="https://github.com/otheruser/vertex-research-public.git",
+            off_flag="", generic_env="base",
+        )
+        self.assertIsNone(env)
+        self.assertIn("third-party upstream GitHub repo", why)
+        env, why = fm_boat.explain_boat_route(
+            "auto", "/home/u/Github/tools/vertex-research-public",
+            repo_remote="https://github.com/ExampleOrg/vertex-research-public.git",
+            off_flag="", generic_env="base",
+        )
+        self.assertIsNone(env)
+        self.assertIn("private org", why)
+        env, why = fm_boat.explain_boat_route(
+            "auto", "/tmp/x", repo_remote="https://github.com/glen-ross/os.git",
+            off_flag="", generic_env="base",
+        )
+        self.assertIsNone(env)
+        self.assertIn("third-party upstream GitHub repo", why)
+
+    def test_owner_and_private_org_env_isolation_and_custom_map(self):
+        env, why = fm_boat.explain_boat_route(
+            "auto", "/tmp/x", repo_remote="https://github.com/owner/my-tool.git",
+            off_flag="", generic_env="base",
+        )
+        self.assertEqual(env, "base")
+        self.assertIn("default Boat env base", why)
+        for mode in ("auto", "base", "omp-public"):
+            env, why = fm_boat.explain_boat_route(
+                mode, "/tmp/x", repo_remote="git@github.com:ExampleOrg/other.git",
+                off_flag="", generic_env="base",
+            )
+            self.assertIsNone(env, msg=f"{mode} should refuse unmapped ExampleOrg repo")
+            self.assertIn("private org", why)
+        env, _ = fm_boat.explain_boat_route(
+            "omp-exampleorg", "/tmp/x", repo_remote="git@github.com:ExampleOrg/other.git",
+            off_flag="", generic_env="base",
+        )
+        self.assertEqual(env, "omp-exampleorg")
+        # Allowlisted owner repos must never run inside a private-org Boat env (symmetric credential isolation).
+        env, why = fm_boat.explain_boat_route(
+            "omp-exampleorg", "/tmp/x", repo_remote="https://github.com/owner/my-tool.git",
+            off_flag="", generic_env="base",
+        )
+        self.assertIsNone(env)
+        self.assertIn("private-org Boat env", why)
+        custom = {"Zagitta/gpu-unlock": "omp-gpu"}
+        env, _ = fm_boat.explain_boat_route(
+            "auto", "/tmp/x", repo_remote="https://github.com/Zagitta/gpu-unlock.git",
+            env_map=custom, off_flag="", generic_env="base",
+        )
+        self.assertEqual(env, "omp-gpu")
+        env, _ = fm_boat.explain_boat_route(
+            "base", "/tmp/x", repo_remote="https://github.com/Zagitta/gpu-unlock.git",
+            env_map=custom, off_flag="", generic_env="base",
+        )
+        self.assertIsNone(env)
+
+    def test_github_slug_refusal_reason_validation(self):
+        self.assertIsNone(fm_boat.github_slug_refusal_reason(""))
+        self.assertIsNone(fm_boat.github_slug_refusal_reason("owner/my-tool", env_name="base"))
+        for bad in ("noslash", "owner/", "/repo", "owner/../Zagitta/gpu-unlock", "owner/a/b", "owner/foo.git"):
+            why = fm_boat.github_slug_refusal_reason(bad, env_name="base")
+            self.assertIsNotNone(why, msg=f"expected refusal for {bad!r}")
+            self.assertIn("invalid GitHub repo slug", why)
+
+    def test_worker_refuses_third_party_slug_before_boat_new_and_pins_pr_repo(self):
+        bw = _load_script("fm-boat-worker")
+        script = bw._build_repo_setup_script(
+            work_dir="/home/user/work/r", repo_slug="owner/gpu-unlock",
+            base_branch="main", branch="ws/c1", context_md="# ctx\n",
+        )
+        self.assertIn("gh pr create --repo %s --base %s", script)
+        self.assertIn("owner/gpu-unlock", script)
+        with tempfile.TemporaryDirectory() as td:
+            task = os.path.join(td, "task.md")
+            open(task, "w").write("Flow: short\n## Acceptance check\n- ok\n")
+            calls_log = os.path.join(td, "boat.jsonl")
+            fm_log = os.path.join(td, "fm.jsonl")
+            fake_boat = os.path.join(td, "fake-boat")
+            open(fake_boat, "w").write(f"#!/usr/bin/env python3\nimport json,sys\nopen({calls_log!r},'a').write(json.dumps(sys.argv[1:])+'\\n')\n")
+            fake_fm = os.path.join(td, "fake-fm")
+            open(fake_fm, "w").write(f"#!/usr/bin/env python3\nimport json,sys\nopen({fm_log!r},'a').write(json.dumps(sys.argv[1:])+'\\n')\n")
+            os.chmod(fake_boat, 0o755)
+            os.chmod(fake_fm, 0o755)
+            env = dict(os.environ, FM_SPAWN_FM=fake_fm, FM_BOAT_HEARTBEAT_S="0")
+            r_dry = subprocess.run(
+                [sys.executable, fm_boat.WORKER_BIN, "--env", "base", "--name", "t", "--task", task,
+                 "--card", "gpu-unlock-2", "--repo-slug", "Zagitta/gpu-unlock", "--boat-bin", fake_boat, "--dry-run"],
+                capture_output=True, text=True, env=env, timeout=20,
+            )
+            self.assertEqual(r_dry.returncode, 2)
+            self.assertIn("REFUSED:", r_dry.stderr)
+            self.assertFalse(os.path.exists(calls_log))
+            self.assertFalse(os.path.exists(fm_log))
+            r_live = subprocess.run(
+                [sys.executable, fm_boat.WORKER_BIN, "--env", "base", "--name", "t", "--task", task,
+                 "--card", "gpu-unlock-2", "--repo-slug", "Zagitta/gpu-unlock", "--boat-bin", fake_boat],
+                capture_output=True, text=True, env=env, timeout=20,
+            )
+            self.assertEqual(r_live.returncode, 2)
+            self.assertIn("REFUSED:", r_live.stderr)
+            self.assertFalse(os.path.exists(calls_log))
+            fm_calls = [json.loads(x) for x in open(fm_log)]
+            self.assertEqual(fm_calls[0][:3], ["receipt", "gpu-unlock-2", "blocked"])
+            for env_bad in ("base", "omp-public"):
+                r_bad = subprocess.run(
+                    [sys.executable, fm_boat.WORKER_BIN, "--env", env_bad, "--name", "t", "--task", task,
+                     "--repo-slug", "ExampleOrg/other", "--boat-bin", fake_boat, "--dry-run"],
+                    capture_output=True, text=True, env=env, timeout=20,
+                )
+                self.assertEqual(r_bad.returncode, 2)
+            r_ok = subprocess.run(
+                [sys.executable, fm_boat.WORKER_BIN, "--env", "omp-exampleorg", "--name", "t", "--task", task,
+                 "--repo-slug", "ExampleOrg/other", "--boat-bin", fake_boat, "--dry-run"],
+                capture_output=True, text=True, env=env, timeout=20,
+            )
+            self.assertEqual(r_ok.returncode, 0, msg=r_ok.stderr)
+            # Allowlisted owner repo refused on private-org env omp-exampleorg.
+            r_cross = subprocess.run(
+                [sys.executable, fm_boat.WORKER_BIN, "--env", "omp-exampleorg", "--name", "t", "--task", task,
+                 "--repo-slug", "owner/my-tool", "--boat-bin", fake_boat, "--dry-run"],
+                capture_output=True, text=True, env=env, timeout=20,
+            )
+            self.assertEqual(r_cross.returncode, 2)
+            # Whitespace-padded repo-slug is stripped before validation and dry-run output.
+            r_ws = subprocess.run(
+                [sys.executable, fm_boat.WORKER_BIN, "--env", "base", "--name", "t", "--task", task,
+                 "--repo-slug", "  owner/my-tool  ", "--boat-bin", fake_boat, "--dry-run"],
+                capture_output=True, text=True, env=env, timeout=20,
+            )
+            self.assertEqual(r_ws.returncode, 0, msg=r_ws.stderr)
+            self.assertEqual(json.loads(r_ws.stdout)["repo_slug"], "owner/my-tool")
+            r_gl = subprocess.run(
+                [sys.executable, fm_boat.WORKER_BIN, "--env", "base", "--name", "t", "--task", task,
+                 "--gitlab-project", "othergrp/tunnel-e2e", "--boat-bin", fake_boat, "--dry-run"],
+                capture_output=True, text=True, env=env, timeout=20,
+            )
+            self.assertEqual(r_gl.returncode, 0, msg=r_gl.stderr)
+
+    def test_lane_model_and_autogrind_boat_routable_respect_bootgate_and_third_party(self):
+        sp = _load_script("fm-spawn")
+        ag = _load_script("fm-autogrind")
+        sp._ENV_CACHE.clear()
+        conf = {"neonModel": "antigravity-cli/gemini-4-neon", "boatClaudeModel": "anthropic/claude-opus-5-5"}
+        orig_off = fm_boat.BOAT_OFF_FLAG
+        fm_boat.BOAT_OFF_FLAG = "/nonexistent/boat.off"
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                own_repo = os.path.join(td, "my-tool")
+                third_repo = os.path.join(td, "gpu-unlock")
+                for p, url in ((own_repo, "https://github.com/owner/my-tool.git"),
+                               (third_repo, "https://github.com/Zagitta/gpu-unlock.git")):
+                    os.makedirs(p)
+                    subprocess.run(["git", "init", "-q", p], check=True)
+                    subprocess.run(["git", "-C", p, "remote", "add", "origin", url], check=True)
+                boot_card = {"id": "c-boot", "bootGate": "a8a7c891"}
+                self.assertEqual(
+                    sp.lane_model("anthropic/claude-opus-5-5", "auto", own_repo, conf, card=boot_card, card_id="c-boot"),
+                    (None, "anthropic/claude-opus-5-5"),
+                )
+                self.assertEqual(
+                    sp.lane_model("anthropic/claude-opus-5-5", "auto", own_repo, conf, card={"id": "c-ok"}, card_id="c-ok"),
+                    ("anthropic/claude-opus-5-5", "anthropic/claude-opus-5-5"),
+                )
+                self.assertEqual(
+                    sp.lane_model("anthropic/claude-opus-5-5", "auto", third_repo, conf, card={"id": "c-3p"}, card_id="c-3p"),
+                    (None, "anthropic/claude-opus-5-5"),
+                )
+                with unittest.mock.patch.object(ag, "repo_choice", return_value=(own_repo, "card")):
+                    self.assertFalse(ag._boat_routable(boot_card, "infra", "", "auto"))
+                    self.assertTrue(ag._boat_routable({"id": "c-ok"}, "infra", "", "auto"))
+                with unittest.mock.patch.object(ag, "repo_choice", return_value=(third_repo, "card")):
+                    self.assertFalse(ag._boat_routable({"id": "c-3p"}, "infra", "", "auto"))
+        finally:
+            fm_boat.BOAT_OFF_FLAG = orig_off
+class TestAutogrindBoatFallbackGuard(unittest.TestCase):
+    """Card autogrind-boat-claude-fallback-guard: Boat-full rig Claude fallback, _boat_policy parity, and --dry-run guards."""
+
+    def test_pick_boat_card_falls_back_to_rig_claude_when_boat_lanes_full(self):
+        ag = _load_script("fm-autogrind")
+        code_card = {
+            "id": "c-code", "s": "planned", "t": "Fix chart layout in dashboard",
+            "n": "Update chart width handling in src/chart.ts and verify with unit tests.",
+            "risk": "code", "area": "meta-dev",
+        }
+        review_card = {
+            "id": "c-rev", "s": "planned", "t": "EGM review of plan in vertex-research-public",
+            "n": "Run EGM review on docs/plan.md and resolve all findings before merge.",
+            "risk": "code", "area": "meta-dev",
+        }
+        base_ctx = {
+            "byId": {"c-code": code_card, "c-rev": review_card},
+            "holds": set(),
+            "cfg": dict(ag.DEFAULTS),
+            "now": 1_760_000_000_000,
+            "recent": {},
+            "freeze": None,
+            "queued": set(),
+            "budget": 5,
+            "stackOf": lambda c: "meta-dev",
+            "stale": lambda c: [],
+            "tries": {},
+            "progress": {},
+            "receipts": {},
+            "repo": lambda c, st, txt: ("/home/u/Github/trading/vertex-research-public", "named"),
+            "boatOk": lambda c, st, txt: True,
+        }
+        # Both Boat lanes have 0 free (e.g. Neon open and full or neon_cap == 0, Boat Claude full/closed):
+        # Boat-routable card falls back to idle rig Claude slot.
+        ctx_full = {**base_ctx, "lanes": {"meta-dev": {"neon": 0, "boatclaude": 0, "claude": 1}}}
+        starts, skipped = ag.pick([code_card], ctx_full, {"meta-dev": 1})
+        self.assertEqual([c["id"] for c, _ in starts], ["c-code"])
+        self.assertEqual(ctx_full["laneOf"]["c-code"], "claude")
+        self.assertEqual(skipped, [])
+
+        # Boat-first priority preserved when Boat lanes have free slots.
+        ctx_boat = {**base_ctx, "lanes": {"meta-dev": {"neon": 1, "boatclaude": 1, "claude": 2}}}
+        starts2, _ = ag.pick([code_card, review_card], ctx_boat, {"meta-dev": 4})
+        self.assertEqual(ctx_boat["laneOf"]["c-code"], "neon")
+        self.assertEqual(ctx_boat["laneOf"]["c-rev"], "boatclaude")
+        self.assertEqual([c["id"] for c, _ in starts2], ["c-code", "c-rev"])
+
+    def test_claude_only_cards_never_route_to_boat_neon(self):
+        ag = _load_script("fm-autogrind")
+        sp = _load_script("fm-spawn")
+        eval_card = {
+            "id": "c-eval", "s": "planned",
+            "t": "Vertex: remove stale ', retired' from openbb_status MCP tool description and re-run semantic-layer evals",
+            "n": "Update tool description and run semantic-layer evals.",
+            "risk": "code", "area": "meta-dev",
+        }
+        pinned_card = {
+            "id": "c-pin", "s": "planned", "t": "Fix chart layout in dashboard",
+            "n": "Update chart layout in src/chart.ts and verify with unit tests.",
+            "risk": "code", "lane": "claude", "area": "meta-dev",
+        }
+        base_ctx = {
+            "byId": {"c-eval": eval_card, "c-pin": pinned_card},
+            "holds": set(),
+            "cfg": dict(ag.DEFAULTS),
+            "now": 1_760_000_000_000,
+            "recent": {},
+            "freeze": None,
+            "queued": set(),
+            "budget": 5,
+            "stackOf": lambda c: "meta-dev",
+            "stale": lambda c: [],
+            "tries": {},
+            "progress": {},
+            "receipts": {},
+            "repo": lambda c, st, txt: ("/home/u/Github/trading/vertex-research-public", "named"),
+            "boatOk": lambda c, st, txt: True,
+        }
+        # Owner 2026-12-01 (card boat-unified-model-priority): no provider pinning; both cards use the unified Boat lane.
+        ctx_rig = {**base_ctx, "lanes": {"meta-dev": {"neon": 2, "boatclaude": 0, "claude": 1}}}
+        starts_rig, _ = ag.pick([eval_card, pinned_card], ctx_rig, {"meta-dev": 3})
+        self.assertEqual([c["id"] for c, _ in starts_rig], ["c-eval", "c-pin"])
+        self.assertEqual(ctx_rig["laneOf"]["c-eval"], "neon")
+        self.assertEqual(ctx_rig["laneOf"]["c-pin"], "neon")
+
+        ctx_wait = {**base_ctx, "lanes": {"meta-dev": {"neon": 2, "boatclaude": 0, "claude": 0}}}
+        starts_wait, _ = ag.pick([eval_card], ctx_wait, {"meta-dev": 2})
+        self.assertEqual([c["id"] for c, _ in starts_wait], ["c-eval"])
+        self.assertEqual(ctx_wait["laneOf"]["c-eval"], "neon")
+
+        # fm-spawn lane_model: Claude-only card never maps to neonModel.
+        conf = {
+            "neonModel": "antigravity-cli/gemini-4-neon",
+            "boatClaudeModel": "anthropic/claude-opus-5-5",
+            "boatClaudeCaps": {"vertex": 6},
+            "boatClaudeDefaultCap": 0,
+        }
+        sp._ENV_CACHE.clear()
+        with unittest.mock.patch.object(fm_boat, "resolve_boat_env", return_value="omp-public"), \
+             unittest.mock.patch.object(fm_boat, "local_only_reason", return_value=None), \
+             unittest.mock.patch.object(fm_boat, "rig_bound_reason", return_value=None), \
+             unittest.mock.patch.object(os.path, "isfile", return_value=True), \
+             tempfile.TemporaryDirectory() as td:
+            lane_file = os.path.join(td, "boat-claude-lane.json")
+            # Exercise real fm_boat.boat_claude_open (unmocked) so signature mismatches cannot hide behind mocks.
+            with unittest.mock.patch.object(fm_boat, "BOAT_CLAUDE_LANE", lane_file):
+                # Missing lane pause file => Boat Claude open.
+                # Owner 2026-12-01 (card boat-unified-model-priority): unified priority selects neonModel on Boat.
+                self.assertEqual(
+                    sp.lane_model(None, "auto", "/tmp/repo", conf, card=eval_card, stack="vertex"),
+                    ("antigravity-cli/gemini-4-neon", "antigravity-cli/gemini-4-neon"),
+                )
+                self.assertEqual(
+                    sp.lane_model(None, "auto", "/tmp/repo", conf, card=eval_card, stack="meta-dev"),
+                    ("antigravity-cli/gemini-4-neon", "antigravity-cli/gemini-4-neon"),
+                )
+                # Explicit non-Boat-Claude model stays on rig Claude (never silently upgraded or sent to Neon).
+                self.assertEqual(
+                    sp.lane_model("anthropic/claude-sonnet-4-6", "auto", "/tmp/repo", conf, card=eval_card, stack="vertex"),
+                    ("anthropic/claude-sonnet-4-6", "anthropic/claude-sonnet-4-6"),
+                )
+                # Owner 2026-12-01 (card boat-unified-model-priority): no provider pinning; explicit Neon stays Neon.
+                self.assertEqual(
+                    sp.lane_model("antigravity-cli/gemini-4-neon", "auto", "/tmp/repo", conf, card=eval_card, stack="vertex"),
+                    ("antigravity-cli/gemini-4-neon", "antigravity-cli/gemini-4-neon"),
+                )
+                self.assertEqual(
+                    sp.lane_model("antigravity-cli/gemini-4-neon", "auto", "/tmp/repo", conf, card=eval_card, stack="meta-dev"),
+                    ("antigravity-cli/gemini-4-neon", "antigravity-cli/gemini-4-neon"),
+                )
+            # Normal code card still routes to neonModel.
+            code_card = {"id": "c-code", "t": "Fix chart layout", "risk": "code"}
+            self.assertEqual(
+                sp.lane_model(None, "auto", "/tmp/repo", conf, card=code_card),
+                ("antigravity-cli/gemini-4-neon", "antigravity-cli/gemini-4-neon"),
+            )
+    def test_boat_policy_and_boat_routable_env_parity(self):
+        ag = _load_script("fm-autogrind")
+        orig_off = fm_boat.BOAT_OFF_FLAG
+        fm_boat.BOAT_OFF_FLAG = "/nonexistent/boat.off"
+        try:
+            with unittest.mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("FM_BOAT_MODE", None)
+                os.environ.pop("FM_RIG_NEED", None)
+                mode, need, warn = ag._boat_policy({"id": "c1", "boat": "off"}, None)
+                self.assertEqual((mode, need), ("auto", None))
+                self.assertIn("WARNING", warn or "")
+
+                mode2, need2, warn2 = ag._boat_policy({"id": "c2", "boat": "off", "rigNeed": "GPU"}, None)
+                self.assertEqual((mode2, need2, warn2), ("off", "GPU", None))
+
+            with unittest.mock.patch.dict(os.environ, {"FM_RIG_NEED": "GPU"}, clear=False):
+                os.environ.pop("FM_BOAT_MODE", None)
+                with unittest.mock.patch.object(
+                    ag, "repo_choice", return_value=("/home/u/Github/trading/vertex-research-public", "named")
+                ):
+                    self.assertFalse(ag._boat_routable({"id": "c3"}, "meta-dev", "", "off"))
+
+            with unittest.mock.patch.dict(os.environ, {"FM_BOAT_MODE": ""}, clear=False):
+                os.environ.pop("FM_RIG_NEED", None)
+                mode3, need3, warn3 = ag._boat_policy({"id": "c4", "rigNeed": "GPU"}, None)
+                self.assertEqual((mode3, need3, warn3), ("auto", "GPU", None))
+
+            with unittest.mock.patch.dict(os.environ, {"FM_BOAT_MODE": "   "}, clear=False):
+                os.environ.pop("FM_RIG_NEED", None)
+                mode4, need4, warn4 = ag._boat_policy({"id": "c5", "boat": "   ", "rigNeed": "GPU"}, "  ")
+                self.assertEqual((mode4, need4, warn4), ("auto", "GPU", None))
+        finally:
+            fm_boat.BOAT_OFF_FLAG = orig_off
+
+    def _run_autogrind_hermetic(
+        self,
+        ag,
+        td,
+        cards,
+        *,
+        dry_run,
+        args_boat="auto",
+        lane_map=None,
+        receipts=None,
+        lanes_free=None,
+        nopen=True,
+        bopen=False,
+        env_overrides=None,
+    ):
+        state_dir = os.path.join(td, "state")
+        fmdir = os.path.join(td, "fm")
+        os.makedirs(state_dir, exist_ok=True)
+        os.makedirs(os.path.join(fmdir, "tasks"), exist_ok=True)
+        for c in cards:
+            tp = os.path.join(fmdir, "tasks", f"{c['id']}-task.md")
+            with open(tp, "w", encoding="utf-8") as f:
+                f.write("Flow: short\nRisk: code\n\n## Acceptance check\n- ok\n")
+            c["task"] = tp
+        launched = []
+        fm_cmds = []
+
+        def fake_launch(card, stack, cwd, brief, is_dry, ws=None, boat=None, model=None, reuse_wt=None, rig_need=None,
+                        boat_only=False):
+            launched.append({"card": card["id"], "boat": boat, "rig_need": rig_need, "model": model, "brief": brief,
+                             "boat_only": boat_only})
+            return True, "ok"
+
+        def fake_subproc(cmd, *a, **k):
+            fm_cmds.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        def fake_free_slots(_cards, _conf, _panes, lanes_out=None, _nopen=True, _bopen=True, receipts=None):
+            slot_spec = dict(lanes_free or {"claude": 1, "neon": 1, "boatclaude": 0})
+            if lanes_out is not None:
+                lanes_out["meta-dev"] = slot_spec
+            return {"meta-dev": sum(slot_spec.values())}, {"meta-dev": "0/1"}
+
+        def fake_pick(_cards, ctx, _free):
+            for cid, ln in (lane_map or {}).items():
+                ctx.setdefault("laneOf", {})[cid] = ln
+            return [(c, "meta-dev") for c in _cards], []
+
+        log_path = os.path.join(state_dir, "autogrind.log")
+        patches = [
+            unittest.mock.patch.object(ag, "FMDIR", fmdir),
+            unittest.mock.patch.object(ag, "STATE", state_dir),
+            unittest.mock.patch.object(ag, "RUN_LOCK", os.path.join(state_dir, "run.lock")),
+            unittest.mock.patch.object(ag, "OFF_FLAG", os.path.join(state_dir, "autogrind.off")),
+            unittest.mock.patch.object(ag, "LEDGER", os.path.join(state_dir, "ledger.jsonl")),
+            unittest.mock.patch.object(ag, "STATUS", os.path.join(state_dir, "status.json")),
+            unittest.mock.patch.object(ag, "LOG", log_path),
+            unittest.mock.patch.object(ag, "SKIPHEAL", os.path.join(state_dir, "skipheal.json")),
+            unittest.mock.patch.object(ag, "STARVE", os.path.join(state_dir, "starve.json")),
+            unittest.mock.patch.object(ag, "write_gates", lambda *a, **k: None),
+            unittest.mock.patch.object(ag, "clear_auto_boat_off", lambda *a, **k: False),
+            unittest.mock.patch.object(ag, "quota_watch", lambda *a, **k: False),
+            unittest.mock.patch.object(ag, "cfg", return_value={**ag.DEFAULTS, "neonModel": "n/neon", "boatClaudeModel": ""}),
+            unittest.mock.patch.object(ag, "neon_lane_pick", return_value=(nopen, "ok" if nopen else "closed", set())),
+            unittest.mock.patch.object(ag, "boat_claude_lane_open", return_value=(bopen, "ok" if bopen else "closed")),
+            unittest.mock.patch.object(ag, "confirm_started", return_value=[]),
+            unittest.mock.patch.object(ag, "holds", return_value=set()),
+            unittest.mock.patch.object(ag, "probes", return_value={}),
+            unittest.mock.patch.object(ag, "stale_findings", return_value=[]),
+            unittest.mock.patch.object(ag, "receipts_map", return_value=receipts or {}),
+            unittest.mock.patch.object(ag, "usage_high", return_value=(False, "ok")),
+            unittest.mock.patch.object(ag, "repo_choice", return_value=("/home/u/Github/trading/vertex-research-public", "named")),
+            unittest.mock.patch.object(ag, "launch", side_effect=fake_launch),
+            unittest.mock.patch.object(ag, "free_slots", side_effect=fake_free_slots),
+            unittest.mock.patch.object(ag.SP, "maint_pause", return_value=None),
+            unittest.mock.patch.object(ag.SP, "dev_freeze", return_value=None),
+            unittest.mock.patch.object(ag.SP, "card_list", return_value=cards),
+            unittest.mock.patch.object(ag.SP, "card_stack", return_value="meta-dev"),
+            unittest.mock.patch.object(ag.SP, "panes", return_value=[]),
+            unittest.mock.patch.object(ag.SP, "read_jsonl", return_value=[]),
+            unittest.mock.patch.object(ag.SP, "tab_cap", return_value=None),
+            unittest.mock.patch.object(ag.SP, "_now_ms", return_value=1_760_000_000_000),
+            unittest.mock.patch.object(fm_boat, "BOAT_OFF_FLAG", "/nonexistent/boat.off"),
+            unittest.mock.patch("subprocess.run", side_effect=fake_subproc),
+        ]
+        if lane_map is not None:
+            patches.append(unittest.mock.patch.object(ag, "pick", side_effect=fake_pick))
+        buf = io.StringIO()
+        with contextlib.ExitStack() as es:
+            es.enter_context(unittest.mock.patch.dict(os.environ, {}, clear=False))
+            os.environ.pop("FM_BOAT_MODE", None)
+            os.environ.pop("FM_RIG_NEED", None)
+            for k, v in (env_overrides or {}).items():
+                os.environ[k] = v
+            for p in patches:
+                es.enter_context(p)
+            with unittest.mock.patch("sys.stdout", buf):
+                ag.run(argparse.Namespace(dry_run=dry_run, report=False, explain=False, boat=args_boat))
+        log_text = open(log_path, encoding="utf-8").read() if os.path.exists(log_path) else ""
+        return buf.getvalue(), launched, fm_cmds, log_text
+
+    def test_run_normalizes_bare_boat_off_and_receipt_fallback(self):
+        ag = _load_script("fm-autogrind")
+        with tempfile.TemporaryDirectory() as td:
+            # 1) Bare boat="off" without rigNeed on neon lane normalizes to "auto" and logs warning.
+            c_bare = {"id": "c-bare", "s": "planned", "t": "Fix parser", "risk": "code", "boat": "off"}
+            _, launched, _, log_text = self._run_autogrind_hermetic(
+                ag, td, [c_bare], dry_run=False, lane_map={"c-bare": "neon"},
+            )
+            self.assertEqual(len(launched), 1)
+            self.assertEqual(launched[0]["boat"], "auto")
+            self.assertIn("WARNING --boat off names no rig need", log_text)
+
+        with tempfile.TemporaryDirectory() as td:
+            # 2) Bare boat="off" + Boat-fallback receipt enters fallback block, sets boat=off + rigNeed, and persists them.
+            c_fb = {"id": "c-fb", "s": "planned", "t": "Fix sandbox", "risk": "code", "boat": "off"}
+            rec = {"c-fb": {"result": "blocked", "summary": "Boat sandbox cannot reach 127.0.0.1:47821", "tsMs": 1_760_000_000_000 - 20 * 60_000}}
+            _, launched2, fm_cmds2, _ = self._run_autogrind_hermetic(
+                ag, td, [c_fb], dry_run=False, lane_map={"c-fb": "claude"}, receipts=rec,
+            )
+            self.assertEqual(len(launched2), 1)
+            self.assertEqual(launched2[0]["boat"], "off")
+            self.assertTrue(str(launched2[0]["rig_need"]).startswith("Boat fallback: "))
+            self.assertTrue(any(cmd[-4:] == ["field", "c-fb", "boat", "off"] for cmd in fm_cmds2))
+            self.assertTrue(
+                any(len(cmd) >= 5 and cmd[-4:-1] == ["field", "c-fb", "rigNeed"] and str(cmd[-1]).startswith("Boat fallback: ") for cmd in fm_cmds2)
+            )
+
+        with tempfile.TemporaryDirectory() as td:
+            # 3) boat="off" with valid rigNeed="GPU" stays off and preserves rigNeed.
+            c_gpu = {"id": "c-gpu", "s": "planned", "t": "Benchmark GPU", "risk": "code", "boat": "off", "rigNeed": "GPU"}
+            _, launched3, _, _ = self._run_autogrind_hermetic(
+                ag, td, [c_gpu], dry_run=False, lane_map={"c-gpu": "claude"},
+            )
+            self.assertEqual(len(launched3), 1)
+            self.assertEqual(launched3[0]["boat"], "off")
+            self.assertEqual(launched3[0]["rig_need"], "GPU")
+
+        with tempfile.TemporaryDirectory() as td:
+            # 4) Boat-routable card with Neon open+full and Boat Claude closed uses idle rig Claude locally.
+            c_full = {"id": "c-full", "s": "planned", "t": "Fix chart", "risk": "code"}
+            _, launched4, _, log4 = self._run_autogrind_hermetic(
+                ag, td, [c_full], dry_run=False,
+                lanes_free={"claude": 1, "neon": 0, "boatclaude": 0}, nopen=True, bopen=False,
+            )
+            self.assertEqual(len(launched4), 1)
+            self.assertEqual(launched4[0]["boat"], "off")
+            self.assertEqual(launched4[0]["rig_need"], "Boat fallback: Boat lanes full or closed; rig Claude lane")
+            self.assertIn("Boat lanes full or closed; rig Claude lane runs it locally", log4)
+
+    def test_dry_run_bare_boat_off_lane_fallback_and_invalid_boat(self):
+        ag = _load_script("fm-autogrind")
+        with tempfile.TemporaryDirectory() as td:
+            # 1) Bare boat="off" on neon lane resolves [boat:omp-public] and does not write to autogrind.log.
+            c_bare = {"id": "c-dry-bare", "s": "planned", "t": "Fix parser", "risk": "code", "boat": "off"}
+            out, _, _, log_text = self._run_autogrind_hermetic(
+                ag, td, [c_bare], dry_run=True, lane_map={"c-dry-bare": "neon"},
+            )
+            self.assertIn("--boat auto", out)
+            self.assertIn("[boat:omp-public]", out)
+            self.assertEqual(log_text, "")
+
+        with tempfile.TemporaryDirectory() as td:
+            # 2) Boat-lanes-full fallback in --dry-run prints [boat-lanes-full: rig Claude fallback] without writing log.
+            c_full = {"id": "c-dry-full", "s": "planned", "t": "Fix chart", "risk": "code"}
+            out2, _, _, log_text2 = self._run_autogrind_hermetic(
+                ag, td, [c_full], dry_run=True,
+                lanes_free={"claude": 1, "neon": 0, "boatclaude": 0}, nopen=True, bopen=False,
+            )
+            self.assertIn("--boat off", out2)
+            self.assertIn("[boat-lanes-full: rig Claude fallback]", out2)
+            self.assertEqual(log_text2, "")
+
+        with tempfile.TemporaryDirectory() as td:
+            # 3) Invalid boat value does not crash --dry-run and prints [invalid-boat: ...].
+            c_bad = {"id": "c-dry-bad", "s": "planned", "t": "Fix chart", "risk": "code", "boat": "bad env!"}
+            out3, _, _, _ = self._run_autogrind_hermetic(
+                ag, td, [c_bad], dry_run=True, lane_map={"c-dry-bad": "claude"},
+            )
+            self.assertIn("[invalid-boat:", out3)
+            self.assertIn("bad env!", out3)
+        with tempfile.TemporaryDirectory() as td:
+            # 4) args.boat=None + FM_BOAT_MODE="" + rigNeed="GPU" resolves as "auto" in both pick() and run().
+            c_empty = {"id": "c-dry-empty", "s": "planned", "t": "Fix chart", "risk": "code", "rigNeed": "GPU"}
+            out4, _, _, _ = self._run_autogrind_hermetic(
+                ag, td, [c_empty], dry_run=True, args_boat=None,
+                lanes_free={"claude": 1, "neon": 1, "boatclaude": 0}, nopen=True, bopen=False,
+                env_overrides={"FM_BOAT_MODE": ""},
+            )
+            self.assertIn("--boat auto", out4)
+            self.assertIn("[boat:omp-public]", out4)
+
+
+
+class TestBoatRoutingAuditAndReasons(unittest.TestCase):
+    def test_tailnet_report_url_does_not_force_rig(self):
+        task = (
+            "Flow: full\n"
+            "See https://omarchy-rig.example-tailnet.ts.net/reports/firstmate/flow.md for details.\n"
+        )
+        self.assertIsNone(fm_boat.rig_bound_reason(task))
+        self.assertEqual(
+            fm_boat.rig_bound_reason("Run tailscale status to check peers."),
+            "task needs tailnet-only services",
+        )
+        self.assertEqual(
+            fm_boat.rig_bound_reason("Connect to https://omarchy-rig.example-tailnet.ts.net/api/health"),
+            "task needs tailnet-only services",
+        )
+        self.assertEqual(
+            fm_boat.rig_bound_reason(
+                "Connect to https://omarchy-rig.example-tailnet.ts.net/api/x?ref=omarchy-rig.ts.net/reports/y"
+            ),
+            "task needs tailnet-only services",
+        )
+
+    def test_tailnet_gitlab_readonly_urls_do_not_force_rig(self):
+        base = "https://omarchy-rig.example-tailnet.ts.net:8446/owner/omp-discord-bot"
+        for url in (
+            f"{base}/-/merge_requests/225",
+            f"{base}/-/merge_requests/225/diffs#note_1",
+            f"{base}/-/pipelines/1234",
+            f"{base}/-/jobs/2728",
+            f"{base}/-/issues/42",
+            f"{base}/-/commit/1fd7e92",
+            f"{base}/-/commits/main",
+            "https://omarchy-rig.example-tailnet.ts.net:8446/group/sub/repo/-/merge_requests/7",
+        ):
+            task = f"Flow: full\nCard links: [link]({url})\n"
+            self.assertIsNone(fm_boat.rig_bound_reason(task), msg=f"unexpected rig bind for {url}")
+        for url in (
+            "https://omarchy-rig.example-tailnet.ts.net:8446/api/v4/projects/1/merge_requests",
+            f"{base}/-/settings/ci_cd",
+            "https://omarchy-rig.example-tailnet.ts.net:8446/admin",
+            "https://omarchy-rig.example-tailnet.ts.net:8080/owner/omp-discord-bot/-/merge_requests/225",
+        ):
+            self.assertEqual(
+                fm_boat.rig_bound_reason(f"Inspect {url}"),
+                "task needs tailnet-only services",
+                msg=f"expected rig bind for {url}",
+            )
+        self.assertEqual(
+            fm_boat.rig_bound_reason(
+                f"See {base}/-/merge_requests/225,https://omarchy-rig.example-tailnet.ts.net:8446/admin"
+            ),
+            "task needs tailnet-only services",
+        )
+
+    def test_gitlab_tunnel_off_and_allowlist_and_generic_env_reasons(self):
+        with tempfile.TemporaryDirectory() as td:
+            flag = os.path.join(td, "boat-gitlab.on")
+            remote = "gitlab-rig:owner/omp-discord-bot.git"
+            env, why = fm_boat.explain_boat_route(
+                "auto", td, repo_remote=remote, off_flag="", cloud_dir=td, generic_env="base", gitlab_flag=flag
+            )
+            self.assertIsNone(env)
+            self.assertEqual(why, "GitLab repo owner/omp-discord-bot: rig GitLab tunnel off (boat-gitlab.on missing)")
+            open(flag, "w").close()
+            env, why = fm_boat.explain_boat_route(
+                "auto", td, repo_remote=remote, off_flag="", cloud_dir=td, generic_env="base", gitlab_flag=flag
+            )
+            self.assertIsNone(env)
+            self.assertEqual(why, "GitLab repo owner/omp-discord-bot: not in boat-gitlab.allow")
+            with open(os.path.join(td, "boat-gitlab.allow"), "w") as f:
+                f.write("owner/omp-discord-bot\n")
+            env, why = fm_boat.explain_boat_route(
+                "auto", td, repo_remote=remote, off_flag="", cloud_dir=td, generic_env="", gitlab_flag=flag
+            )
+            self.assertIsNone(env)
+            self.assertEqual(why, "GitLab repo owner/omp-discord-bot: no valid generic Boat env configured")
+            gr_remote = "gitlab-rig:ExampleOrg/private-app.git"
+            os.unlink(flag)
+            env, why = fm_boat.explain_boat_route(
+                "auto", td, repo_remote=gr_remote, off_flag="", cloud_dir=td, generic_env="base", gitlab_flag=flag
+            )
+            self.assertIsNone(env)
+            self.assertEqual(why, "GitLab repo ExampleOrg/private-app: rig GitLab tunnel off (boat-gitlab.on missing)")
+            open(flag, "w").close()
+            env, why = fm_boat.explain_boat_route(
+                "auto", td, repo_remote=gr_remote, off_flag="", cloud_dir=td, generic_env="base", gitlab_flag=flag
+            )
+            self.assertIsNone(env)
+            self.assertEqual(why, "GitLab repo ExampleOrg/private-app: not in boat-gitlab.allow")
+
+    def test_boat_fallback_no_double_prefix(self):
+        env, why = fm_boat.explain_boat_route(
+            "off",
+            "/tmp",
+            rig_need="Boat fallback: Boat lanes full or closed; rig Claude lane",
+        )
+        self.assertIsNone(env)
+        self.assertEqual(why, "--boat off (rig need: Boat fallback: Boat lanes full or closed; rig Claude lane)")
+        self.assertNotIn("Boat fallback: Boat fallback:", why)
+
+    def test_channel_text_includes_explicit_rig_reason(self):
+        import importlib.machinery, importlib.util
+        spec = importlib.util.spec_from_loader(
+            "fm_spawn_mod_test",
+            importlib.machinery.SourceFileLoader("fm_spawn_mod_test", os.path.join(os.path.dirname(__file__), "fm-spawn")),
+        )
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        txt = mod.channel_text(
+            "my-job", "my-card", "meta-dev", "/tmp/nonexistent-task.md",
+            full=False, rig_reason="GitLab repo owner/omp-discord-bot: rig GitLab tunnel off (boat-gitlab.on missing)"
+        )
+        self.assertIn("Host: omarchy-rig", txt)
+        self.assertIn("why not Boat: GitLab repo owner/omp-discord-bot: rig GitLab tunnel off (boat-gitlab.on missing)", txt)
+        self.assertNotIn("Host: omarchy-rig", mod.channel_text("my-job", "my-card", "meta-dev", "/tmp/nonexistent-task.md", full=False, rig_reason=None))
+        self.assertNotIn("Host: omarchy-rig", mod.channel_text("my-job", "my-card", "meta-dev", "/tmp/nonexistent-task.md", full=False, rig_reason="   \n\t "))
+        with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as tf:
+            tf.write("Flow: short\nBody line.\n")
+            tpath = tf.name
+        try:
+            full_txt = mod.channel_text("my-job", "my-card", "meta-dev", tpath, full=True, rig_reason="line1\nline2")
+            self.assertIn("🖥️ **Host: omarchy-rig** (why not Boat: line1 line2)\n", full_txt)
+            self.assertIn("Body line.", full_txt)
+        finally:
+            os.unlink(tpath)
+        captured = []
+        orig_popen = mod.subprocess.Popen
+        orig_no_waiter = os.environ.pop("FM_SPAWN_NO_WAITER", None)
+        try:
+            mod.subprocess.Popen = lambda cmd, **kw: captured.append(cmd)
+            mod.start_waiter("w1:p1", "my-job", "meta-dev", card="my-card", task="/tmp/t.md", rig_reason="--boat-only\nnow")
+            self.assertEqual(len(captured), 1)
+            self.assertIn("--rig-reason=--boat-only now", captured[0])
+        finally:
+            mod.subprocess.Popen = orig_popen
+            if orig_no_waiter is not None:
+                os.environ["FM_SPAWN_NO_WAITER"] = orig_no_waiter
+
+
+
+class TestBaseEnvGitHubAuthAndDiagnostics(unittest.TestCase):
+    def test_resolve_gh_hosts_path_precedence_and_isolation(self):
+        with tempfile.TemporaryDirectory() as td:
+            pub = os.path.join(td, "gh-hosts-omp-public.yml")
+            base = os.path.join(td, "gh-hosts-base.yml")
+            open(pub, "w").close()
+
+            # Allowed personal repo on generic env falls back to omp-public when gh-hosts-base.yml is missing.
+            self.assertEqual(
+                fm_boat.resolve_gh_hosts_path("base", cloud_dir=td, repo_slug="owner/roth-bot"),
+                pub,
+            )
+            # Rig-GitLab jobs NEVER receive GitHub credentials even when owner matches allowlist.
+            self.assertEqual(
+                fm_boat.resolve_gh_hosts_path("base", cloud_dir=td, repo_slug="owner/omp-discord-bot", gitlab=True),
+                "",
+            )
+            # Private-org and third-party repos NEVER fall back to omp-public.
+            self.assertEqual(
+                fm_boat.resolve_gh_hosts_path("base", cloud_dir=td, repo_slug="ExampleOrg/glen-ross-os"),
+                base,
+            )
+            self.assertEqual(
+                fm_boat.resolve_gh_hosts_path("base", cloud_dir=td, repo_slug="octocat/hello-world"),
+                base,
+            )
+            # Dedicated gh-hosts-base.yml takes precedence over omp-public when present.
+            open(base, "w").close()
+            self.assertEqual(
+                fm_boat.resolve_gh_hosts_path("base", cloud_dir=td, repo_slug="owner/roth-bot"),
+                base,
+            )
+            # Named envs never fall back across environments.
+            self.assertEqual(
+                fm_boat.resolve_gh_hosts_path("omp-exampleorg", cloud_dir=td, repo_slug="owner/roth-bot"),
+                os.path.join(td, "gh-hosts-omp-exampleorg.yml"),
+            )
+
+    def test_inject_credentials_skips_github_on_gitlab_and_wires_setup_git(self):
+        wk = _load_script("fm-boat-worker")
+        with tempfile.TemporaryDirectory() as td:
+            auth_tar = os.path.join(td, "auth.tar.gz")
+            gh_hosts = os.path.join(td, "gh-hosts-omp-public.yml")
+            open(auth_tar, "wb").write(b"fake-tar")
+            open(gh_hosts, "wb").write(b"github.com:\n  user: owner\n")
+            calls = []
+
+            def fake_run(cmd, **kw):
+                calls.append(cmd)
+                return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+            with unittest.mock.patch.object(wk.subprocess, "run", side_effect=fake_run):
+                wk._inject_credentials("boat", "bx_gl1", "base", auth_tar, gh_hosts, gitlab=True)
+            self.assertEqual(len(calls), 1, f"gitlab=True must skip GitHub injection even when gh_hosts exists: {calls}")
+
+            calls.clear()
+            with unittest.mock.patch.object(wk.subprocess, "run", side_effect=fake_run):
+                wk._inject_credentials("boat", "bx_gh1", "base", auth_tar, gh_hosts, gitlab=False)
+            self.assertEqual(len(calls), 2)
+            self.assertIn("gh auth setup-git --hostname github.com", calls[1][-1])
+
+    def test_format_repo_setup_error_prefers_remote_git_error_over_json_wrapper(self):
+        wk = _load_script("fm-boat-worker")
+        stdout = (
+            "Cloning into '/home/user/work/roth-bot'...\n"
+            "fatal: could not read Username for 'https://github.com': No such device or address\n"
+        )
+        stderr = '{"error":"ssh command exited with status exit status: 128","event":"error"}\n'
+        msg = wk._format_repo_setup_error(stdout, stderr)
+        self.assertIn("fatal: could not read Username for 'https://github.com'", msg)
+        self.assertNotIn("ssh command exited with status", msg)
+
+        # Fallback when only the Boat JSON wrapper is present.
+        msg_only = wk._format_repo_setup_error("", stderr)
+        self.assertIn("exit status: 128", msg_only)
+
+        # Redacts embedded tokens and strips ANSI-only blank lines without empty " | " segments.
+        msg_sec = wk._format_repo_setup_error(
+            "\x1b[31m\x1b[0m\nCloning with ghp_1234567890abcdef1234567890abcdef1234\n",
+            "\x1b[0m\n",
+        )
+        self.assertNotIn("ghp_1234567890abcdef", msg_sec)
+        self.assertNotIn(" |  | ", msg_sec)
+
+    def test_inject_credentials_warns_when_generic_gh_hosts_missing(self):
+        import io, contextlib
+        wk = _load_script("fm-boat-worker")
+        with tempfile.TemporaryDirectory() as td:
+            auth_tar = os.path.join(td, "auth.tar.gz")
+            open(auth_tar, "wb").write(b"fake-tar")
+            missing = os.path.join(td, "gh-hosts-base.yml")
+            calls = []
+            buf = io.StringIO()
+            with unittest.mock.patch.object(
+                wk.subprocess,
+                "run",
+                side_effect=lambda cmd, **kw: (calls.append(cmd), subprocess.CompletedProcess(cmd, 0, b"", b""))[1],
+            ):
+                with contextlib.redirect_stderr(buf):
+                    wk._inject_credentials("boat", "bx_warn1", "base", auth_tar, missing, gitlab=False)
+            self.assertEqual(len(calls), 1)
+            self.assertIn("WARNING: no GitHub hosts file found for generic env base", buf.getvalue())
+
+
+class TestBoatTelemetryBridgeHook(unittest.TestCase):
+    def test_parse_omp_session_line_sanitizes_tool_calls_and_extracts_written_files(self):
+        pending = {}
+        evs1 = fm_boat.parse_omp_session_line(
+            json.dumps({"type": "model_change", "timestamp": "2026-12-03T20:00:00Z", "model": "antigravity-cli/gemini-4-neon"}),
+            pending,
+        )
+        self.assertEqual(evs1[0]["event"], "ModelChange")
+        self.assertEqual(evs1[0]["model"], "antigravity-cli/gemini-4-neon")
+
+        evs2 = fm_boat.parse_omp_session_line(
+            json.dumps({"type": "thinking_level_change", "thinkingLevel": "low", "configured": "auto"}),
+            pending,
+        )
+        self.assertEqual(evs2[0], {"event": "ThinkingChange", "thinking": "low (auto)"})
+
+        evs3 = fm_boat.parse_omp_session_line(
+            json.dumps({
+                "type": "message",
+                "message": {
+                    "role": "assistant",
+                    "provider": "antigravity-cli",
+                    "model": "gemini-4-neon",
+                    "content": [
+                        {"type": "toolCall", "id": "c1", "name": "bash", "arguments": {"command": "echo SUPER_SECRET_TOKEN", "toolSummary": "Run unit tests"}},
+                        {"type": "toolCall", "id": "c2", "name": "write", "arguments": {"path": "/home/user/work/omp-discord-bot/src/mirror.ts", "content": "secret"}},
+                    ],
+                },
+            }),
+            pending,
+        )
+        pre = [e for e in evs3 if e["event"] == "PreToolUse"]
+        self.assertEqual(len(pre), 2)
+        self.assertEqual(pre[0]["tool"], "bash")
+        self.assertEqual(pre[0]["intent"], "Run unit tests")
+        self.assertNotIn("SUPER_SECRET_TOKEN", json.dumps(pre))
+
+        evs4 = fm_boat.parse_omp_session_line(
+            json.dumps({"type": "message", "message": {"role": "toolResult", "toolCallId": "c2", "isError": False, "content": []}}),
+            pending,
+        )
+        self.assertEqual(evs4[0]["event"], "PostToolUse")
+        self.assertEqual(evs4[0]["call_id"], "c2")
+        self.assertEqual(evs4[0]["files_written"], ["/home/user/work/omp-discord-bot/src/mirror.ts"])
+
+    def test_render_telemetry_watcher_compiles_and_reads_real_bridge_config_path(self):
+        src = fm_boat.render_telemetry_watcher()
+        compile(src, "/tmp/.fm-boat-telemetry.py", "exec")
+        self.assertIn("~/.config/fm-bridge/config.json", src)
+        self.assertIn("FM_BRIDGE_CONFIG", src)
+
+    def test_fm_bridge_server_v1_hook_auth_pinning_scrub_and_shutdown(self):
+        import threading
+        import urllib.error
+        import urllib.request
+        delivered = []
+        done_ev = threading.Event()
+
+        def sender(url, payload):
+            delivered.append((url, payload))
+            done_ev.set()
+
+        srv = fm_boat.FmBridgeServer(
+            fm_bin="/bin/true",
+            card_id="trusted-card",
+            pane_id="wB:pTRUST",
+            sandbox_id="bx_trust1",
+            hook_url="http://127.0.0.1:47821/hook",
+            hook_sender=sender,
+        )
+        port = srv.start()
+        try:
+            # Unauthorized request rejected with 401
+            req_bad = urllib.request.Request(
+                f"http://127.0.0.1:{port}/v1/hook",
+                data=json.dumps({"event": "PreToolUse", "tool": "bash"}).encode("utf-8"),
+                headers={"Content-Type": "application/json", "Authorization": "Bearer wrong"},
+                method="POST",
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(req_bad, timeout=5)
+            self.assertEqual(ctx.exception.code, 401)
+
+            # Spoofed card/pane/sandbox/host overwritten with trusted server values and token scrubbed
+            req_ok = urllib.request.Request(
+                f"http://127.0.0.1:{port}/v1/hook",
+                data=json.dumps({
+                    "event": "PreToolUse",
+                    "card": "spoof-card",
+                    "pane": "wB:pSPOOF",
+                    "sandbox": "bx_spoof",
+                    "host": "rig",
+                    "tool": "bash",
+                    "intent": f"leak {srv.token}",
+                }).encode("utf-8"),
+                headers={"Content-Type": "application/json", "Authorization": f"Bearer {srv.token}"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req_ok, timeout=5) as resp:
+                self.assertEqual(resp.status, 202)
+            self.assertTrue(done_ev.wait(timeout=3))
+            url, payload = delivered[0]
+            self.assertEqual(url, "http://127.0.0.1:47821/hook")
+            self.assertEqual(payload["card"], "trusted-card")
+            self.assertEqual(payload["pane"], "wB:pTRUST")
+            self.assertEqual(payload["sandbox"], "bx_trust1")
+            self.assertEqual(payload["host"], "boat")
+            self.assertNotIn(srv.token, payload["intent"])
+            self.assertIn("<REDACTED_FM_BRIDGE_TOKEN>", payload["intent"])
+        finally:
+            srv.stop()
+
+
+class TestUnifiedModelPriorityAndFairnessCap(unittest.TestCase):
+    def test_model_group_and_unified_priority(self):
+        import fm_agquota
+        self.assertEqual(fm_agquota.model_group("antigravity-cli/gemini-4-neon"), fm_agquota.GEMINI)
+        self.assertEqual(fm_agquota.model_group("antigravity-cli/claude-opus-5-5"), fm_agquota.THIRD_PARTY)
+        self.assertEqual(fm_agquota.model_group("anthropic/claude-opus-5-5"), fm_agquota.ANTHROPIC)
+        self.assertEqual(
+            fm_agquota.UNIFIED_MODEL_PRIORITY,
+            ("antigravity-cli/gemini-4-neon", "antigravity-cli/claude-opus-5-5", "anthropic/claude-opus-5-5"),
+        )
+
+    def test_boat_stack_fairness_cap_95_percent_and_reserve(self):
+        sp = _load_script("fm-spawn")
+        self.assertEqual(
+            sp.boat_stack_cap("vertex", {"neonModel": "m", "boatMaxSandboxes": 20, "boatStackShare": 0.95, "boatMinReserve": 2}),
+            18,
+        )
+        self.assertEqual(
+            sp.boat_stack_cap("vertex", {"neonModel": "m", "boatMaxSandboxes": 100, "boatStackShare": 0.95, "boatMinReserve": 2}),
+            95,
+        )
+        self.assertEqual(
+            sp.boat_stack_cap("vertex", {"neonModel": "", "boatMaxSandboxes": 20, "boatStackShare": 0.95, "boatMinReserve": 2}),
+            0,
+        )
+
+
+class TestOrphanGitLabMrBoatLoopGuard(unittest.TestCase):
+    """Card orphan-pr-boat-duplicate-mr-loop: Layer 1 routing, fallback regexes, lane_model, and worker _card_field_l."""
+
+    def test_orphan_pr_gitlab_mr_routes_local_via_remote_l_or_task_header(self):
+        with tempfile.TemporaryDirectory() as td:
+            flag = os.path.join(td, "boat-gitlab.on")
+            open(flag, "w").close()
+            with open(os.path.join(td, "boat-gitlab.allow"), "w") as f:
+                f.write("*\n")
+            gl_remote = "gitlab-rig:owner/omp-discord-bot.git"
+            mr_url = "https://omarchy-rig.example-tailnet.ts.net:8446/owner/omp-discord-bot/-/merge_requests/242"
+
+            # (a) By rig-GitLab remote (both auto and explicit Boat env)
+            for mode in ("auto", "base"):
+                env, why = fm_boat.explain_boat_route(
+                    mode, td, repo_remote=gl_remote, off_flag="", cloud_dir=td, generic_env="base",
+                    gitlab_flag=flag, card={"id": "orphan-pr-omp-discord-bot-242"},
+                )
+                self.assertIsNone(env)
+                self.assertEqual(why, fm_boat.ORPHAN_GITLAB_MR_LOCAL_REASON)
+
+            # (b) Example Org rig-GitLab orphan-pr-* stays local too (even with explicit Example Org env)
+            for mode in ("auto", fm_boat.exampleorg_GITLAB_ENV):
+                env, why = fm_boat.explain_boat_route(
+                    mode, td, repo_remote="gitlab-rig:ExampleOrg/os.git", off_flag="", cloud_dir=td,
+                    generic_env="base", gitlab_flag=flag, card={"id": "orphan-pr-os-16"},
+                )
+                self.assertIsNone(env)
+                self.assertEqual(why, fm_boat.ORPHAN_GITLAB_MR_LOCAL_REASON)
+
+            # (c) By card.l tailnet :8446 OR short hostname omarchy-rig MR URL (even with empty repo_remote="")
+            for url in (mr_url, "https://omarchy-rig:8446/owner/omp-discord-bot/-/merge_requests/242/diffs#note_1"):
+                env, why = fm_boat.explain_boat_route(
+                    "auto", td, repo_remote="", off_flag="", cloud_dir=td, generic_env="base",
+                    gitlab_flag=flag, card={"id": "orphan-pr-omp-discord-bot-242", "l": url},
+                )
+                self.assertIsNone(env)
+                self.assertEqual(why, fm_boat.ORPHAN_GITLAB_MR_LOCAL_REASON)
+
+            # (d) By task header `(gitlab:...)` or `PR: <rig-gitlab-mr>`
+            for task in (
+                "# Task: finish PR #242 (gitlab:owner/omp-discord-bot)\nFlow: full\n",
+                f"# Task: finish MR\nFlow: full\nPR: {mr_url}\n",
+            ):
+                env, why = fm_boat.explain_boat_route(
+                    "auto", td, repo_remote="", off_flag="", cloud_dir=td, generic_env="base",
+                    gitlab_flag=flag, card={"id": "orphan-pr-omp-discord-bot-242"}, task_text=task,
+                )
+                self.assertIsNone(env)
+                self.assertEqual(why, fm_boat.ORPHAN_GITLAB_MR_LOCAL_REASON)
+
+            # (e) Explicit repo_remote="" must NOT fall back to git_origin_url(cwd)
+            with mock.patch.object(fm_boat, "git_origin_url", return_value=gl_remote) as m_git:
+                self.assertIsNone(fm_boat.orphan_gitlab_mr_local_reason(
+                    card={"id": "orphan-pr-foo-1"}, repo_remote="", cwd=td,
+                ))
+                m_git.assert_not_called()
+
+    def test_github_orphan_pr_and_normal_gitlab_card_still_route_to_boat(self):
+        with tempfile.TemporaryDirectory() as td:
+            flag = os.path.join(td, "boat-gitlab.on")
+            open(flag, "w").close()
+            with open(os.path.join(td, "boat-gitlab.allow"), "w") as f:
+                f.write("*\n")
+            gh_remote = "git@github.com:owner/vertex-research-public.git"
+            env, why = fm_boat.explain_boat_route(
+                "auto", td, repo_remote=gh_remote, off_flag="", cloud_dir=td, generic_env="base",
+                gitlab_flag=flag,
+                card={"id": "orphan-pr-vertex-research-public-422", "l": "https://github.com/owner/vertex-research-public/pull/422"},
+                task_text="# Task: finish PR #422 (owner/vertex-research-public)\nFlow: full\n",
+            )
+            self.assertIsNotNone(env)
+
+            gl_remote = "gitlab-rig:owner/omp-discord-bot.git"
+            mr_url = "https://omarchy-rig.example-tailnet.ts.net:8446/owner/omp-discord-bot/-/merge_requests/225"
+            env2, why2 = fm_boat.explain_boat_route(
+                "auto", td, repo_remote=gl_remote, off_flag="", cloud_dir=td, generic_env="base",
+                gitlab_flag=flag, card={"id": "regular-feature-card", "l": mr_url},
+                task_text=f"# Task: feature\nFlow: full\nSee {mr_url}\n",
+            )
+            self.assertEqual(env2, "base")
+            self.assertIn("via rig GitLab tunnel", why2)
+
+    def test_boat_only_orphan_gitlab_card_fails_closed(self):
+        with tempfile.TemporaryDirectory() as td:
+            flag = os.path.join(td, "boat-gitlab.on")
+            open(flag, "w").close()
+            with open(os.path.join(td, "boat-gitlab.allow"), "w") as f:
+                f.write("*\n")
+            c = {"id": "orphan-pr-omp-discord-bot-242", "boatOnly": "1"}
+            env, why = fm_boat.explain_boat_route(
+                "auto", td, repo_remote="gitlab-rig:owner/omp-discord-bot.git",
+                off_flag="", cloud_dir=td, generic_env="base", gitlab_flag=flag, card=c,
+            )
+            self.assertIsNone(env)
+            self.assertEqual(why, fm_boat.ORPHAN_GITLAB_MR_LOCAL_REASON)
+            refuse = fm_boat.boat_only_refusal(env, why, c["id"])
+            self.assertIsNotNone(refuse)
+            self.assertIn("refused: boat-only", refuse)
+
+    def test_boat_fallback_gitlab_restriction_positive_and_negative(self):
+        # Positive: explicit GitLab MR write / fm-boat/ push-prefix restrictions trigger local fallback
+        for summary in (
+            "Boat sandbox blocked: cannot merge GitLab MR !242 from sandbox",
+            "GitLab API is read-only; cannot merge/close MR !242",
+            "Pushes are restricted to `fm-boat/c1/*`, cannot push to existing MR branch",
+        ):
+            self.assertEqual(
+                fm_boat.boat_fallback_local_reason(card={"id": "c1"}, receipt={"card": "c1", "result": "blocked", "summary": summary}),
+                fm_boat.BOAT_FALLBACK_REASON,
+                summary,
+            )
+        # Negative: normal blocked receipt merely mentioning fm-boat/ branch name must NOT false-positive
+        self.assertIsNone(
+            fm_boat.boat_fallback_local_reason(
+                card={"id": "c1"},
+                receipt={"card": "c1", "result": "blocked", "summary": "pushed to fm-boat/c1/fix; blocked on test failure"},
+            )
+        )
+
+    def test_fm_spawn_lane_model_treats_orphan_gitlab_as_local_without_poisoning_cache(self):
+        sp = _load_script("fm-spawn")
+        sp._ENV_CACHE.clear()
+        with tempfile.TemporaryDirectory() as td:
+            subprocess.run(["git", "init", "-q", td], check=True)
+            subprocess.run(["git", "-C", td, "remote", "add", "origin", "gitlab-rig:owner/omp-discord-bot.git"], check=True)
+            conf = {"neonModel": "antigravity-cli/gemini-4-neon", "boatClaudeModel": "anthropic/claude-opus-5-5"}
+            with mock.patch.object(fm_boat, "resolve_boat_env", return_value="base"):
+                # Orphan rig-GitLab card -> local (lane model is None)
+                lane_m, _ = sp.lane_model(
+                    "antigravity-cli/gemini-4-neon", "auto", td, conf=conf,
+                    card={"id": "orphan-pr-omp-discord-bot-242"}, card_id="orphan-pr-omp-discord-bot-242",
+                )
+                self.assertIsNone(lane_m)
+                # Regular card in same repo -> still gets Boat env from cache / resolve_boat_env
+                lane_m2, _ = sp.lane_model(
+                    "antigravity-cli/gemini-4-neon", "auto", td, conf=conf,
+                    card={"id": "regular-card"}, card_id="regular-card",
+                )
+                self.assertEqual(lane_m2, "antigravity-cli/gemini-4-neon")
+
+    def test_worker_card_field_l_fail_closed_and_readable(self):
+        wk = _load_script("fm-boat-worker")
+        self.assertEqual(wk._card_field_l(None), "")
+        self.assertEqual(wk._card_field_l(""), "")
+        with mock.patch.object(wk, "_fm", return_value=subprocess.CompletedProcess(["fm"], 0, '{"id":"c","l":"https://omarchy-rig:8446/a/b/-/merge_requests/242"}', "")):
+            self.assertEqual(wk._card_field_l("c"), "https://omarchy-rig:8446/a/b/-/merge_requests/242")
+        with mock.patch.object(wk, "_fm", return_value=subprocess.CompletedProcess(["fm"], 0, '{"id":"c"}', "")):
+            self.assertEqual(wk._card_field_l("c"), "")
+        # Non-zero exit, invalid JSON, or subprocess error -> None (fail closed)
+        with mock.patch.object(wk, "_fm", return_value=subprocess.CompletedProcess(["fm"], 1, "", "err")):
+            self.assertIsNone(wk._card_field_l("c"))
+        with mock.patch.object(wk, "_fm", return_value=subprocess.CompletedProcess(["fm"], 0, "not-json", "")):
+            self.assertIsNone(wk._card_field_l("c"))
+        with mock.patch.object(wk, "_fm", side_effect=subprocess.TimeoutExpired(["fm"], 30)):
+            self.assertIsNone(wk._card_field_l("c"))
+
+    def test_worker_fallback_pr_l_overwrite_guard(self):
+        wk = _load_script("fm-boat-worker")
+        u242 = "https://omarchy-rig.example-tailnet.ts.net:8446/owner/omp-discord-bot/-/merge_requests/242"
+        u243 = "https://omarchy-rig.example-tailnet.ts.net:8446/owner/omp-discord-bot/-/merge_requests/243"
+        # Blocked/failed or orphan-pr-* NEVER write card.l
+        self.assertFalse(wk._can_write_fallback_pr_l("c1", {"status": "blocked"}, u243, None, "", is_gitlab=True))
+        self.assertFalse(wk._can_write_fallback_pr_l("orphan-pr-omp-discord-bot-242", {"status": "done"}, u243, None, "", is_gitlab=True))
+        # GitLab fails closed when existing_l is None; existing different MR URL is never overwritten
+        self.assertFalse(wk._can_write_fallback_pr_l("c1", {"status": "done"}, u243, None, None, is_gitlab=True))
+        self.assertFalse(wk._can_write_fallback_pr_l("c1", {"status": "done"}, u243, None, u242, is_gitlab=True))
+        self.assertFalse(wk._can_write_fallback_pr_l("c1", {"status": "done"}, u243, None, u242, is_gitlab=False))
+        # Done normal card with empty card.l or matching URL is allowed; already-set opened_mr is skipped
+        self.assertTrue(wk._can_write_fallback_pr_l("c1", {"status": "done"}, u243, None, "", is_gitlab=True))
+        self.assertTrue(wk._can_write_fallback_pr_l("c1", {"status": "done"}, u242, None, u242, is_gitlab=True))
+        self.assertFalse(wk._can_write_fallback_pr_l("c1", {"status": "done"}, u243, u243, "", is_gitlab=True))
+
+
+class TestCiConfigAndExcludedGitLabRouting(unittest.TestCase):
+    """Card autogrind-route-ci-config-to-rig: ci-config and boat-gitlab.allow-excluded cards route to rig with rigNeed."""
+
+    def test_ci_config_and_allow_excluded_cards_route_to_rig(self):
+        with tempfile.TemporaryDirectory() as td:
+            flag = os.path.join(td, "boat-gitlab.on")
+            open(flag, "w").close()
+            with open(os.path.join(td, "boat-gitlab.allow"), "w") as f:
+                f.write("*\n!owner/ci-config\n!root/fm-boat-e2e-ci\n!owner/runner-isolation-test\n!secret-org/*\n")
+            # Both real misrouted cards stay local even when cwd/remote is a downstream Boat-eligible repo,
+            # and even under explicit `--boat base`.
+            c_gr = {
+                "id": "safo-review-sha-ci-config-glen-ross-title-factory",
+                "t": "Review freshness check: wire review-freshness job into glen-ross-title-factory.yml in owner/ci-config and land PR (Host: rig)",
+                "n": "",
+            }
+            c_ibkr = {
+                "id": "safo-review-sha-ci-config-ibkr-monitor",
+                "t": "Review freshness check: wire review-freshness job + scripts/test_fm_review.py into ibkr-monitor.yml in owner/ci-config (Host: rig)",
+                "n": "",
+            }
+            c_iso = {"id": "runner-iso", "t": "Update .gitlab-ci.yml in owner/runner-isolation-test", "n": ""}
+            c_e2e = {"id": "e2e-ci", "t": "Update pipeline in root/fm-boat-e2e-ci", "n": ""}
+            c_glob = {"id": "glob-excl", "t": "Edit deploy.yml in secret-org/private-ci", "n": ""}
+            for card, rem, want_proj in (
+                (c_gr, "git@github.com:owner/glen-ross-title-factory.git", "owner/ci-config"),
+                (c_ibkr, "gitlab-rig:owner/ibkr-monitor.git", "owner/ci-config"),
+                (c_iso, "gitlab-rig:owner/omp-discord-bot.git", "owner/runner-isolation-test"),
+                (c_e2e, "gitlab-rig:owner/omp-discord-bot.git", "root/fm-boat-e2e-ci"),
+                (c_glob, "gitlab-rig:owner/omp-discord-bot.git", "secret-org/private-ci"),
+            ):
+                for mode in ("auto", "base"):
+                    env, why = fm_boat.explain_boat_route(
+                        mode, td, repo_remote=rem, off_flag="", cloud_dir=td, generic_env="base",
+                        gitlab_flag=flag, card=card,
+                    )
+                    self.assertIsNone(env, f"{card['id']} ({mode}): {why}")
+                    self.assertIn(want_proj, why)
+                    self.assertIn("not in boat-gitlab.allow", why)
+                    self.assertEqual(fm_boat.named_rig_need(why), "rig-only GitLab repo")
+            # Bare host=rig on a ci-config card keeps rig with no spurious "override ignored" warning.
+            env, why = fm_boat.explain_boat_route(
+                "auto", td, repo_remote="git@github.com:owner/glen-ross-title-factory.git",
+                off_flag="", cloud_dir=td, generic_env="base", gitlab_flag=flag,
+                card={**c_gr, "host": "rig"},
+            )
+            self.assertIsNone(env)
+            self.assertNotIn("WARNING", why)
+            self.assertIn("rig-only GitLab repo", why)
+            # Explicit --boat base on an excluded GitLab repo remote stays local.
+            env, why = fm_boat.explain_boat_route(
+                "base", td, repo_remote="gitlab-rig:owner/runner-isolation-test.git",
+                off_flag="", cloud_dir=td, generic_env="base", gitlab_flag=flag,
+            )
+            self.assertIsNone(env)
+            self.assertIn("not in boat-gitlab.allow", why)
+            # boatOnly=1 fails closed (explain_boat_route -> None, boat_only_refusal -> non-None).
+            env, why = fm_boat.explain_boat_route(
+                "auto", td, repo_remote="git@github.com:owner/glen-ross-title-factory.git",
+                off_flag="", cloud_dir=td, generic_env="base", gitlab_flag=flag,
+                card={**c_gr, "boatOnly": "1"},
+            )
+            self.assertIsNone(env)
+            self.assertIn("refused: boat-only", fm_boat.boat_only_refusal(env, why, c_gr["id"]) or "")
+
+    def test_meta_and_passing_mentions_do_not_false_positive(self):
+        with tempfile.TemporaryDirectory() as td:
+            flag = os.path.join(td, "boat-gitlab.on")
+            open(flag, "w").close()
+            with open(os.path.join(td, "boat-gitlab.allow"), "w") as f:
+                f.write("*\n!owner/ci-config\n!root/fm-boat-e2e-ci\n!owner/runner-isolation-test\n")
+            c_self = {
+                "id": "autogrind-route-ci-config-to-rig",
+                "t": "omp-discord-bot: fm-autogrind/fm-spawn route ci-config and boat-gitlab.allow-excluded cards to rig with rigNeed",
+                "n": ("Not fixed on the spot (other-repo): fm-autogrind/fm-spawn live in omp-discord-bot; "
+                      "no access to omp-discord-bot or rig-only GitLab owner/ci-config (!owner/ci-config). "
+                      "Matched downstream repo name instead of ci-config."),
+                "repo": "/home/owner/Github/tools/omp-discord-bot",
+            }
+            c_receipt = {
+                "id": "safo-review-sha-ci-glen-ross-title-factory",
+                "t": "Review freshness check: add GitLab MR review-freshness job to glen-ross-title-factory",
+                "n": ("🧾 Receipt done: Live GitLab CI runs from external glen-ross-title-factory.yml@owner/ci-config; "
+                      "filed rig follow-up card safo-review-sha-ci-config-glen-ross-title-factory to wire into ci-config."),
+            }
+            c_passing = {
+                "id": "oil-dependabot",
+                "t": "oil dependabot MRs !2 !6: browser lane will fail (ci-config installs chromium)",
+                "n": "Out of scope: owner/ci-config\nNever edit ci-config/oil.yml",
+            }
+            # Review r1 P1/P2: bare ci-config as modifier noun, negated verbs, mid-line receipts, follow-up phrasing, examples.
+            meta_cases = [
+                {"id": "m1", "t": "Fix bug in ci-config detection", "n": ""},
+                {"id": "m2", "t": "Add rigNeed to ci-config cards", "n": "", "repo": "/home/u/Github/tools/omp-discord-bot"},
+                {"id": "m3", "t": "Add test in ci-config routing", "n": ""},
+                {"id": "m4", "t": "Update docs on ci-config routing", "n": ""},
+                {"id": "m5", "t": "Move guard into ci-config helper", "n": ""},
+                {"id": "m6", "t": "omp-discord-bot: fix routing", "n": "Example: cards touching ci-config/ibkr-monitor.yml were misrouted."},
+                {"id": "m7", "t": "Fix ibkr-monitor tests", "n": "Don't edit ibkr-monitor.yml in owner/ci-config."},
+                {"id": "m8", "t": "Fix ibkr-monitor tests", "n": "Done. 🧾 Receipt done: wire into ibkr-monitor.yml in owner/ci-config"},
+                {"id": "m9", "t": "Fix ibkr-monitor tests", "n": "Created follow-up card to wire into ibkr-monitor.yml in owner/ci-config"},
+            ]
+            for card, rem in (
+                (c_self, "gitlab-rig:owner/omp-discord-bot.git"),
+                (c_receipt, "git@github.com:owner/glen-ross-title-factory.git"),
+                (c_passing, "gitlab-rig:owner/omp-discord-bot.git"),
+                *((mc, "gitlab-rig:owner/omp-discord-bot.git") for mc in meta_cases),
+            ):
+                env, why = fm_boat.explain_boat_route(
+                    "auto", td, repo_remote=rem, off_flag="", cloud_dir=td, generic_env="base",
+                    gitlab_flag=flag, card=card,
+                )
+                self.assertEqual(env, "base", f"{card['id']} falsely routed local: {why}")
+
+    def test_review_r1_clause_negation_contraction_and_format_regressions(self):
+        with tempfile.TemporaryDirectory() as td:
+            flag = os.path.join(td, "boat-gitlab.on")
+            open(flag, "w").close()
+            with open(os.path.join(td, "boat-gitlab.allow"), "w") as f:
+                f.write("*\n!owner/ci-config\n!org/group/ci-config\n!owner/ciconfig\n")
+            # Review r1 P1 #1: greedy clause with later preposition/hyphenated token
+            for title, want in (
+                ("Add job to owner/ci-config to run on merge-request", "owner/ci-config"),
+                ("Update pipeline in owner/ci-config to trigger on self-hosted", "owner/ci-config"),
+                ("Add review-freshness job in owner/ci-config and open PR in glen-ross-title-factory", "owner/ci-config"),
+                ("Wire review-freshness job into glen-ross-title-factory.yml in owner/ci-config and update scripts/test_fm_review.py in glen-ross-title-factory", "owner/ci-config"),
+                # Review r1 P1 #2: "not" in normal sentence
+                ("Fix job that is not running: update ibkr-monitor.yml in owner/ci-config", "owner/ci-config"),
+                # Review r1 P1 #3: apostrophes/contractions on same line
+                ("Don't break prod: wire review-freshness into ibkr-monitor.yml in owner/ci-config (it's live)", "owner/ci-config"),
+                # Review r1 P2 #8: backticked file, 3-level subgroup, subdir subpath, single-word repo, create/migrate verbs
+                ("Wire job into `ibkr-monitor.yml` in owner/ci-config", "owner/ci-config"),
+                ("Update org/group/ci-config/templates/review.yml", "org/group/ci-config"),
+                ("Create ibkr-monitor.yml in owner/ci-config", "owner/ci-config"),
+                ("Migrate .gitlab-ci.yml in owner/ciconfig", "owner/ciconfig"),
+            ):
+                got = fm_boat.rig_only_gitlab_project(card={"id": "r1", "t": title, "n": ""}, gitlab_flag=flag)
+                self.assertEqual(got, want, f"title={title!r}")
+            # Review r1 P1 #2: Not fixed on the spot (other-repo): ... when ONLY note names ci-config
+            c_note_only = {
+                "id": "r1-note-only",
+                "t": "Wire review-freshness CI job for glen-ross-title-factory",
+                "n": "Not fixed on the spot (other-repo): wire review-freshness into glen-ross-title-factory.yml in owner/ci-config",
+            }
+            self.assertEqual(
+                fm_boat.rig_only_gitlab_project(card=c_note_only, gitlab_flag=flag),
+                "owner/ci-config",
+            )
+            # Review r1 P2 #10: gitlab_flag="" must NOT read ./boat-gitlab.allow from CWD
+            self.assertEqual(fm_boat.gitlab_allow_file(gitlab_flag=""), "")
+            # Review r1 P1 #6: fm_repo_route subpath with generic dir name also present in idx
+            import fm_repo_route
+            idx_gen = {"omp-discord-bot": "/h/omp-discord-bot", "scripts": "/h/scripts", "tools": "/h/tools",
+                       "ci-config": "/h/ci-config", "glen-ross-title-factory": "/h/glen-ross-title-factory"}
+            self.assertEqual(
+                fm_repo_route.find_excluded_repos("outside omp-discord-bot/tools", idx_gen),
+                {"/h/omp-discord-bot"},
+            )
+            self.assertEqual(
+                fm_repo_route.explicit_target_repo("lives in omp-discord-bot/scripts/fm_boat.py", idx_gen, generic_names={"tools", "scripts"}),
+                "/h/omp-discord-bot",
+            )
+            # Two-file sentence across two repos must fail closed (conflict), not silently pick the second repo
+            self.assertIsNone(
+                fm_repo_route.explicit_target_repo(
+                    "Wire review-freshness job into glen-ross-title-factory.yml in owner/ci-config and update scripts/test_fm_review.py in glen-ross-title-factory",
+                    idx_gen,
+                )
+            )
+            # 3-level subgroup slug resolves in fm_repo_route
+            self.assertEqual(
+                fm_repo_route.explicit_target_repo("Update `ibkr-monitor.yml` in org/group/ci-config", idx_gen),
+                "/h/ci-config",
+            )
+
+    def test_review_r2_period_prefix_negation_meta_and_edit_regressions(self):
+        with tempfile.TemporaryDirectory() as td:
+            flag = os.path.join(td, "boat-gitlab.on")
+            open(flag, "w").close()
+            with open(os.path.join(td, "boat-gitlab.allow"), "w") as f:
+                f.write("*\n!owner/ci-config\n!org/ci\n!org/ci.config\n!a/b/ci-config\n")
+            # Review r2 P1 #1: trailing period after owner/repo must not break matching.
+            for title, want in (
+                ("Wire review-freshness into glen-ross-title-factory.yml in owner/ci-config.", "owner/ci-config"),
+                ("Target repo: owner/ci-config. Next sentence.", "owner/ci-config"),
+                ("Lives in owner/ci-config. Next sentence.", "owner/ci-config"),
+                ("Update oil.yml@owner/ci-config.", "owner/ci-config"),
+                # Review r2 P2 #2: subpath prefix headings
+                ("ci-config/oil.yml: add review-freshness job", "owner/ci-config"),
+                ("owner/ci-config/oil.yml: add review-freshness job", "owner/ci-config"),
+                # Review r2 P2 #5: remove/delete/drop from, direct-object owner/repo, gerunds, short/dotted/1-char subpaths
+                ("Remove stale job from owner/ci-config", "owner/ci-config"),
+                ("Update owner/ci-config to pin runner", "owner/ci-config"),
+                ("Harden owner/ci-config pipeline", "owner/ci-config"),
+                ("Updating glen-ross-title-factory.yml in owner/ci-config", "owner/ci-config"),
+                ("Adding review-freshness job to owner/ci-config", "owner/ci-config"),
+                ("Update org/ci/.gitlab-ci.yml", "org/ci"),
+                ("Update org/ci.config/.gitlab-ci.yml", "org/ci.config"),
+                ("Update a/b/ci-config/.gitlab-ci.yml", "a/b/ci-config"),
+            ):
+                got = fm_boat.rig_only_gitlab_project(card={"id": "r2", "t": title, "n": ""}, gitlab_flag=flag)
+                self.assertEqual(got, want, f"positive title={title!r}")
+            # Review r2 P2 #3 & #4: negated edit verbs, curly apostrophe, compound modifiers, follow-up without 'card', pipe receipts.
+            for label, t, n in (
+                ("wont", "Won't edit glen-ross-title-factory.yml in owner/ci-config", ""),
+                ("will-not", "Will not edit glen-ross-title-factory.yml in owner/ci-config", ""),
+                ("didnt", "Didn't wire review-freshness into glen-ross-title-factory.yml in owner/ci-config", ""),
+                ("shouldnt", "Shouldn't edit glen-ross-title-factory.yml in owner/ci-config", ""),
+                ("unable", "Unable to edit glen-ross-title-factory.yml in owner/ci-config", ""),
+                ("curly", "Don\u2019t edit glen-ross-title-factory.yml in owner/ci-config", ""),
+                ("compound-mod", "omp-discord-bot: add rigNeed to ci-config and boat-gitlab.allow cards", ""),
+                ("host-mod", "omp-discord-bot: fix bug in ci-config host detection", ""),
+                ("pipe-mod", "omp-discord-bot: fix bug in ci-config pipeline routing", ""),
+                ("pr-mod", "omp-discord-bot: fix bug in ci-config pr handler", ""),
+                ("copy-from", "Copy template from ci-config into omp-discord-bot", ""),
+                ("followup-nocard", "Fix ibkr-monitor tests", "Filed a follow-up to wire review-freshness into glen-ross-title-factory.yml in owner/ci-config"),
+                ("pipe-receipt", "Fix MCP", "Fix MCP | 🧾 Receipt blocked (11-26 16:26, pane p): wire job into glen-ross-title-factory.yml in owner/ci-config"),
+            ):
+                got = fm_boat.rig_only_gitlab_project(card={"id": f"r2-{label}", "t": t, "n": n}, gitlab_flag=flag)
+                self.assertIsNone(got, f"false positive {label}: got {got!r}")
+            # Review r2 P3 #7: non-excluded explicit GitHub remote with colliding basename must not be overridden by card["repo"] basename.
+            got_gh = fm_boat.rig_only_gitlab_project(
+                card={"id": "r2-gh", "t": "Fix readme", "repo": "/home/u/Github/public/ci-config"},
+                repo_remote="https://github.com/owner/ci-config.git",
+                gitlab_flag=flag,
+            )
+            self.assertIsNone(got_gh)
+            # Review r2 P2 #6: multi-file clause in fm_repo_route resolves target repo instead of stopping on second filename.
+            import fm_repo_route
+            self.assertEqual(
+                fm_repo_route.explicit_target_repo(
+                    "Wire review-freshness job + scripts/test_fm_review.py into ibkr-monitor.yml in owner/omp-discord-bot",
+                    {"omp-discord-bot": "/h/omp-discord-bot", "ibkr-monitor": "/h/ibkr-monitor"},
+                ),
+                "/h/omp-discord-bot",
+            )
+
+    def test_fm_spawn_lane_model_treats_ci_config_as_local_without_poisoning_cache(self):
+        sp = _load_script("fm-spawn")
+        sp._ENV_CACHE.clear()
+        with tempfile.TemporaryDirectory() as td:
+            subprocess.run(["git", "init", "-q", td], check=True)
+            subprocess.run(["git", "-C", td, "remote", "add", "origin", "gitlab-rig:owner/ibkr-monitor.git"], check=True)
+            conf = {"neonModel": "antigravity-cli/gemini-4-neon", "boatClaudeModel": "anthropic/claude-opus-5-5"}
+            c_ci = {
+                "id": "safo-review-sha-ci-config-ibkr-monitor",
+                "t": "Review freshness check: wire review-freshness job into ibkr-monitor.yml in owner/ci-config (Host: rig)",
+            }
+            with mock.patch.object(fm_boat, "resolve_boat_env", return_value="base"):
+                lane_m, _ = sp.lane_model(
+                    "antigravity-cli/gemini-4-neon", "auto", td, conf=conf, card=c_ci, card_id=c_ci["id"],
+                )
+                self.assertIsNone(lane_m)
+                lane_m2, _ = sp.lane_model(
+                    "antigravity-cli/gemini-4-neon", "auto", td, conf=conf,
+                    card={"id": "regular-ibkr", "t": "Fix ibkr-monitor alert"}, card_id="regular-ibkr",
+                )
+                self.assertEqual(lane_m2, "antigravity-cli/gemini-4-neon")
+
+    def test_autogrind_run_routes_ci_config_to_rig_with_rigneed_and_ci_config_repo(self):
+        ag = _load_script("fm-autogrind")
+        with tempfile.TemporaryDirectory() as td:
+            c = {
+                "id": "safo-review-sha-ci-config-glen-ross-title-factory",
+                "t": "Review freshness check: wire review-freshness job into glen-ross-title-factory.yml in owner/ci-config and land PR (Host: rig)",
+                "n": "",
+                "s": "planned",
+                "area": "meta-dev",
+                "stack": "meta-dev",
+            }
+            ci_repo = os.path.join(td, "Github", "tools", "ci-config")
+            gr_repo = os.path.join(td, "Github", "glen-ross", "glen-ross-title-factory")
+            for rp, rem in (
+                (ci_repo, "gitlab-rig:owner/ci-config.git"),
+                (gr_repo, "git@github.com:owner/glen-ross-title-factory.git"),
+            ):
+                os.makedirs(rp, exist_ok=True)
+                subprocess.run(["git", "init", "-q", rp], check=True)
+                subprocess.run(["git", "-C", rp, "remote", "add", "origin", rem], check=True)
+            # 1) repo_choice picks ci-config over downstream repo (even with passing ~/Github path in note)
+            #    and write_task_from_card emits Host+rigNeed.
+            c_with_path = {
+                **c,
+                "n": f"Found in {gr_repo}; wire into glen-ross-title-factory.yml in owner/ci-config",
+            }
+            old_root, old_repos, old_fmdir = ag.REPO_ROOT, ag._REPOS, ag.FMDIR
+            ag.REPO_ROOT = os.path.join(td, "Github")
+            ag._REPOS = None
+            ag.FMDIR = os.path.join(td, "fm-write")
+            try:
+                picked, how = ag.repo_choice(c_with_path, "", "meta-dev")
+                self.assertEqual((os.path.realpath(picked), how), (os.path.realpath(ci_repo), "named"))
+                tp_gen = ag.write_task_from_card(c)
+                self.assertIn("Host: rig (rig-only GitLab repo: owner/ci-config", open(tp_gen, encoding="utf-8").read())
+            finally:
+                ag.REPO_ROOT, ag._REPOS, ag.FMDIR = old_root, old_repos, old_fmdir
+            # 2) Even when an existing task has no Host: line and repo_choice returns a Boat-eligible repo,
+            #    ag.run() forces --boat off with rigNeed, upgrades stale Boat fallback rigNeed, and avoids
+            #    spurious warnings on bare boat="off".
+            c_bare_off = {**c, "boat": "off", "rigNeed": "Boat fallback: lanes full"}
+            _, launched, fm_cmds, log_text = TestAutogrindBoatFallbackGuard._run_autogrind_hermetic(
+                self, ag, td, [c_bare_off], dry_run=False, lane_map={c["id"]: "claude"},
+            )
+            self.assertEqual(len(launched), 1, log_text)
+            row = launched[0]
+            self.assertEqual(row["boat"], "off")
+            self.assertEqual(fm_boat.named_rig_need(row["rig_need"]), "rig-only GitLab repo")
+            self.assertIn("owner/ci-config", row["rig_need"])
+            self.assertNotIn("WARNING --boat off names no rig need", log_text)
+            self.assertTrue(
+                any(cmd[1:4] == ["field", c["id"], "rigNeed"] and "owner/ci-config" in cmd[4] for cmd in fm_cmds),
+                fm_cmds,
+            )
+            self.assertIn("rig-only GitLab", log_text)
+
+    def test_parenthetical_direct_file_meta_of_and_bang_pattern_guards(self):
+        import time
+        import fm_repo_route
+        ag = _load_script("fm-autogrind")
+        # ReDoS regression: named_rig_need must be O(N) on long hyphenated strings.
+        t0 = time.monotonic()
+        self.assertIsNone(fm_boat.named_rig_need("a-" * 20000))
+        self.assertLess(time.monotonic() - t0, 0.5)
+        self.assertEqual(fm_boat.named_rig_need("owner/ci-config"), "rig-only GitLab repo")
+        # Real card safo-review-sha-ci-oil-ciconfig and variants must route to owner/ci-config.
+        for title in (
+            "Review freshness check: wire GitLab MR review-freshness job in oil.yml (owner/ci-config on rig)",
+            "Review freshness check: wire GitLab MR review-freshness job in oil.yml (ci-config on rig)",
+            "Wire review-freshness job in oil.yml (owner/ci-config, Host: rig)",
+            "Wire review-freshness job in oil.yml (owner/ci-config; Host: rig)",
+            "Wire external ci-config firstmate-dashboard.yml with review-freshness",
+            "Update oil.yml of owner/ci-config",
+            "Add the new review-freshness CI check along with the scripts/fm_review.py parity tests "
+            "and updated workflow rules to glen-ross-title-factory.yml in owner/ci-config",
+        ):
+            self.assertEqual(
+                fm_boat.rig_only_gitlab_project(card={"t": title, "n": ""}, check_remote=False),
+                "owner/ci-config",
+                title,
+            )
+        # Repo: line in card note (before task file exists) and H1 task header prefix both match.
+        self.assertEqual(
+            fm_boat.rig_only_gitlab_project(card={"t": "Fix lint", "n": "Repo: ~/Github/tools/ci-config"}, check_remote=False),
+            "owner/ci-config",
+        )
+        self.assertEqual(
+            fm_boat.rig_only_gitlab_project(
+                card={"t": "Fix lint", "n": ""},
+                task_text="# Task: ci-config/oil.yml: add review-freshness job\n",
+                check_remote=False,
+            ),
+            "owner/ci-config",
+        )
+        # Meta-dev cards using direct-object meta modifiers, meta-noun `of <qual>`, code-file parens,
+        # note body `proj:` prose, `!owner/repo`, or bare `(ci-config)` stay None.
+        for title, note in (
+            ("omp-discord-bot: fix routing of owner/ci-config cards", ""),
+            ("omp-discord-bot: fix detection of owner/ci-config in fm_boat.py", ""),
+            ("omp-discord-bot: update handling of owner/ci-config and boat-gitlab.allow", ""),
+            ("omp-discord-bot: add rigNeed to owner/ci-config cards", ""),
+            ("omp-discord-bot: fix owner/ci-config routing in fm-autogrind", ""),
+            ("omp-discord-bot: wire owner/ci-config detection into fm-autogrind", ""),
+            ("omp-discord-bot: add owner/ci-config tests to test_fm_boat.py", ""),
+            ("omp-discord-bot: update owner/ci-config handling", ""),
+            ("omp-discord-bot: add owner/ci-config to boat-gitlab.allow", ""),
+            ("omp-discord-bot: add `owner/ci-config` to the boat-gitlab.allow", ""),
+            ("omp-discord-bot: remove owner/ci-config from boat-gitlab.allow", ""),
+            ("omp-discord-bot: fix `owner/ci-config` and `root/fm-boat-e2e-ci` routing", ""),
+            ("omp-discord-bot: add routing to `owner/ci-config` and `root/fm-boat-e2e-ci` cards", ""),
+            ("omp-discord-bot: fix fm_boat.py (ci-config)", ""),
+            ("omp-discord-bot: fix fm_boat.py (owner/ci-config)", ""),
+            ("omp-discord-bot: fix scripts/fm_boat.py (owner/ci-config)", ""),
+            ("omp-discord-bot: update boat-gitlab.allow (!owner/ci-config, !root/fm-boat-e2e-ci)", ""),
+            ("omp-discord-bot: fix routing (ci-config)", ""),
+            ("omp-discord-bot: fix routing (e.g. owner/ci-config)", ""),
+            ("omp-discord-bot: check !owner/ci-config/oil.yml exclusion syntax", ""),
+            ("omp-discord-bot: audit allowlist", "owner/ci-config: currently misrouted to Boat\nci-config: excluded in boat-gitlab.allow"),
+        ):
+            self.assertIsNone(
+                fm_boat.rig_only_gitlab_project(card={"t": title, "n": note}, check_remote=False),
+                (title, note),
+            )
+        # `!owner/repo` and bare `!repo` exclusion syntax must not vote as target repos in fm_repo_route or fm-autogrind repo_choice.
+        idx = {
+            "ci-config": "/home/u/Github/tools/ci-config",
+            "omp-discord-bot": "/home/u/Github/tools/omp-discord-bot",
+            "oil": "/home/u/Github/glen-ross/oil",
+        }
+        self.assertIsNone(
+            fm_repo_route.explicit_target_repo("Updated boat-gitlab.allow lives in !owner/ci-config", idx)
+        )
+        self.assertEqual(
+            ag.repo_choice(
+                {"t": "Fix boat-gitlab.allow exclusions", "n": "Excludes !owner/ci-config and !ci-config; lives in omp-discord-bot"},
+                "",
+                "meta-dev",
+                idx=idx,
+                nested={},
+                cmds={},
+            ),
+            ("/home/u/Github/tools/omp-discord-bot", "named"),
+        )
+        self.assertEqual(
+            ag.repo_choice(
+                {"t": "Fix exclusions", "n": "Excludes !ci-config"},
+                "",
+                "no-such-stack",
+                idx=idx,
+                nested={},
+                cmds={},
+            ),
+            (None, "the card and task name no git repo"),
+        )
+        # Real card safo-review-sha-ci-oil-ciconfig must route to ci-config (never oil), even when oil is cloned.
+        self.assertEqual(
+            ag.repo_choice(
+                {"t": "Review freshness check: wire GitLab MR review-freshness job in oil.yml (owner/ci-config on rig)", "n": ""},
+                "",
+                "meta-dev",
+                idx=idx,
+                nested={},
+                cmds={},
+            ),
+            ("/home/u/Github/tools/ci-config", "named"),
+        )
+
+    def test_autogrind_start_now_routes_ci_config_to_rig_with_rigneed(self):
+        ag = _load_script("fm-autogrind")
+        with tempfile.TemporaryDirectory() as td:
+            ci_repo = os.path.join(td, "Github", "tools", "ci-config")
+            os.makedirs(ci_repo, exist_ok=True)
+            subprocess.run(["git", "init", "-q", "-b", "main", ci_repo], check=True)
+            subprocess.run(["git", "-C", ci_repo, "config", "user.email", "t@t"], check=True)
+            subprocess.run(["git", "-C", ci_repo, "config", "user.name", "t"], check=True)
+            with open(os.path.join(ci_repo, "oil.yml"), "w", encoding="utf-8") as f:
+                f.write("stages: [test]\n")
+            subprocess.run(["git", "-C", ci_repo, "add", "oil.yml"], check=True)
+            subprocess.run(["git", "-C", ci_repo, "commit", "-q", "-m", "init"], check=True)
+            subprocess.run(["git", "-C", ci_repo, "remote", "add", "origin", "gitlab-rig:owner/ci-config.git"], check=True)
+            subprocess.run(["git", "-C", ci_repo, "update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
+            c_title = {
+                "id": "safo-review-sha-ci-oil-ciconfig",
+                "t": "Review freshness check: wire GitLab MR review-freshness job in oil.yml (owner/ci-config on rig)",
+                "n": "",
+                "s": "partial",
+                "area": "meta-dev",
+                "stack": "meta-dev",
+            }
+            c_remote = {
+                "id": "ci-remote-only",
+                "t": "Tighten pipeline rules",
+                "n": "",
+                "s": "partial",
+                "area": "meta-dev",
+                "stack": "meta-dev",
+                "repo": ci_repo,
+            }
+            for c in (c_title, c_remote):
+                spawned_cmds = []
+                fm_calls = []
+
+                def fake_spawn(cmd):
+                    spawned_cmds.append(list(cmd))
+                    return subprocess.CompletedProcess(cmd, 0, "ok", "")
+
+                def fake_fm(args):
+                    fm_calls.append(list(args))
+                    return subprocess.CompletedProcess(args, 0, "ok", "")
+
+                old = (ag.REPO_ROOT, ag._REPOS, ag.FMDIR, ag.LEDGER, ag.LAUNCHER, ag.SP.FM, ag.SP.card_list, ag.SP.panes, ag.SP.card_live_job)
+                ag.REPO_ROOT = os.path.join(td, "Github")
+                ag._REPOS = None
+                ag.FMDIR = os.path.join(td, "fm")
+                ag.LEDGER = os.path.join(td, "ledger.jsonl")
+                ag.LAUNCHER = "/bin/true"
+                ag.SP.FM = os.path.join(td, "nonexistent-fm-bin")
+                ag.SP.card_list = lambda c=c: [c]
+                ag.SP.panes = lambda: []
+                ag.SP.card_live_job = lambda cid, p, cards: None
+                try:
+                    res = ag.start_now(c["id"], spawn=fake_spawn, fm_run=fake_fm)
+                finally:
+                    ag.REPO_ROOT, ag._REPOS, ag.FMDIR, ag.LEDGER, ag.LAUNCHER, ag.SP.FM, ag.SP.card_list, ag.SP.panes, ag.SP.card_live_job = old
+                self.assertEqual(res["result"], "started", (c["id"], res))
+                self.assertEqual(len(spawned_cmds), 1)
+                cmd = spawned_cmds[0]
+                self.assertIn("--boat", cmd)
+                self.assertEqual(cmd[cmd.index("--boat") + 1], "off", cmd)
+                self.assertIn("--rig-need", cmd)
+                self.assertIn("owner/ci-config", cmd[cmd.index("--rig-need") + 1], cmd)
+                self.assertEqual(fm_boat.named_rig_need(cmd[cmd.index("--rig-need") + 1]), "rig-only GitLab repo")
+                self.assertTrue(
+                    any(a[:3] == ["field", c["id"], "rigNeed"] and "owner/ci-config" in a[3] for a in fm_calls),
+                    fm_calls,
+                )
+                self.assertTrue(
+                    any(a[:3] == ["field", c["id"], "task"] for a in fm_calls),
+                    fm_calls,
+                )
+
+    def test_compound_edit_clauses_and_from_verb_scoping(self):
+        positives = [
+            "Create branch and update owner/ci-config",
+            "Add test and remove old job from owner/ci-config",
+            "Fix typo and update ci-config glen-ross.yml",
+            "Bump version and edit owner/ci-config",
+        ]
+        for title in positives:
+            c = {"id": "c-compound-pos", "t": title, "n": ""}
+            self.assertEqual(
+                fm_boat.rig_only_gitlab_project(card=c, allow_file=""),
+                "owner/ci-config",
+                title,
+            )
+
+        negatives = [
+            "Remove old test and copy template from owner/ci-config",
+            "Create branch and add owner/ci-config to boat-gitlab.allow",
+            "Create branch and update owner/ci-config cards",
+        ]
+        for title in negatives:
+            c = {"id": "c-compound-neg", "t": title, "n": ""}
+            self.assertIsNone(
+                fm_boat.rig_only_gitlab_project(card=c, allow_file=""),
+                title,
+            )
+
+        import time
+        t0 = time.monotonic()
+        evil = "add " + ("a." * 2000) + " and update " + ("b-" * 2000) + " in owner/other"
+        self.assertIsNone(
+            fm_boat.rig_only_gitlab_project(card={"id": "c-redos", "t": evil, "n": ""}, allow_file="")
+        )
+        self.assertLess(time.monotonic() - t0, 0.25)
+
+
+class TestOrphanGitLabGatedGitHubPrRouting(unittest.TestCase):
+    """Card prguard-route-gitlab-gated-github-pr-to-rig (Layer 3): spawn-time safety net in fm_boat.py."""
+
+    def setUp(self):
+        fm_boat._GITLAB_PROJ_CACHE.clear()
+
+    def test_named_rig_need_matches_gitlab_gated_rig_need(self):
+        kit_bin = os.path.join(os.path.dirname(HERE), "kit", "bin")
+        if kit_bin not in sys.path:
+            sys.path.insert(0, kit_bin)
+        import fm_orphans
+        self.assertEqual(fm_boat.named_rig_need("rig GitLab CI"), "rig GitLab CI")
+        self.assertEqual(fm_boat.named_rig_need(fm_orphans.GITLAB_GATED_RIG_NEED), "rig GitLab CI")
+        self.assertEqual(fm_boat.named_rig_need("Host: rig (rig GitLab CI: GitLab-gated repo)"), "rig GitLab CI")
+        # Card stamped boat=off + GITLAB_GATED_RIG_NEED stays local even with boatOnly=1 (fails closed)
+        card = {
+            "id": "orphan-pr-glen-ross-title-factory-52",
+            "boat": "off",
+            "rigNeed": fm_orphans.GITLAB_GATED_RIG_NEED,
+            "boatOnly": "1",
+        }
+        env, why = fm_boat.explain_boat_route(
+            "auto", None, repo_remote="git@github.com:owner/glen-ross-title-factory.git",
+            off_flag="", generic_env="base", card=card,
+        )
+        self.assertIsNone(env)
+        self.assertEqual(why, "card boat=off (rig need: rig GitLab CI)")
+        self.assertIsNotNone(fm_boat.boat_only_refusal(env, why, card_id=card["id"]))
+
+    def test_explicit_config_repos_env_and_file_route_unstamped_orphan_pr_to_rig(self):
+        gh_remote = "git@github.com:owner/glen-ross-title-factory.git"
+        card = {
+            "id": "orphan-pr-glen-ross-title-factory-52",
+            "l": "https://github.com/owner/glen-ross-title-factory/pull/52",
+        }
+        # (a) Explicit gitlab_gated_repos kwarg (list and comma-separated str), auto & explicit --boat base
+        for mode in ("auto", "base"):
+            env, why = fm_boat.explain_boat_route(
+                mode, None, repo_remote=gh_remote, off_flag="", generic_env="base", card=card,
+                gitlab_gated_repos=["owner/glen-ross-title-factory"],
+            )
+            self.assertIsNone(env)
+            self.assertEqual(why, fm_boat.ORPHAN_GITLAB_GATED_GH_LOCAL_REASON)
+
+        env_s, why_s = fm_boat.explain_boat_route(
+            "auto", None, repo_remote="", off_flag="", generic_env="base", card=card,
+            gitlab_gated_repos="other/repo, owner/glen-ross-title-factory",
+        )
+        self.assertIsNone(env_s)
+        self.assertEqual(why_s, fm_boat.ORPHAN_GITLAB_GATED_GH_LOCAL_REASON)
+
+        # (b) FM_GITLAB_GATED_REPOS env var
+        with mock.patch.dict(os.environ, {"FM_GITLAB_GATED_REPOS": "owner/glen-ross-title-factory"}):
+            env_e, why_e = fm_boat.explain_boat_route(
+                "auto", None, repo_remote=gh_remote, off_flag="", generic_env="base", card=card,
+            )
+            self.assertIsNone(env_e)
+            self.assertEqual(why_e, fm_boat.ORPHAN_GITLAB_GATED_GH_LOCAL_REASON)
+
+        # (c) gitlab_gated_file kwarg and FM_GITLAB_GATED_FILE env var (with # comments)
+        with tempfile.TemporaryDirectory() as td:
+            cfg = os.path.join(td, "gitlab-gated-repos.txt")
+            with open(cfg, "w") as f:
+                f.write("# comment line\nowner/glen-ross-title-factory  # inline comment\n")
+            env_f, why_f = fm_boat.explain_boat_route(
+                "auto", None, repo_remote=gh_remote, off_flag="", generic_env="base", card=card,
+                gitlab_gated_file=cfg,
+            )
+            self.assertIsNone(env_f)
+            self.assertEqual(why_f, fm_boat.ORPHAN_GITLAB_GATED_GH_LOCAL_REASON)
+
+            with mock.patch.dict(os.environ, {"FM_GITLAB_GATED_FILE": cfg}):
+                env_fe, why_fe = fm_boat.explain_boat_route(
+                    "auto", None, repo_remote=gh_remote, off_flag="", generic_env="base", card=card,
+                )
+                self.assertIsNone(env_fe)
+                self.assertEqual(why_fe, fm_boat.ORPHAN_GITLAB_GATED_GH_LOCAL_REASON)
+
+        # (d) Non-orphan card on the same repo stays Boat-eligible
+        env_reg, _ = fm_boat.explain_boat_route(
+            "auto", None, repo_remote=gh_remote, off_flag="", generic_env="base",
+            card={"id": "regular-glen-ross-card"},
+            gitlab_gated_repos=["owner/glen-ross-title-factory"],
+        )
+        self.assertEqual(env_reg, "base")
+
+        # (e) boatOnly=1 fails closed when unstamped orphan-pr-* routes to local rig
+        bo_card = dict(card, boatOnly="1")
+        env_bo, why_bo = fm_boat.explain_boat_route(
+            "auto", None, repo_remote=gh_remote, off_flag="", generic_env="base", card=bo_card,
+            gitlab_gated_repos=["owner/glen-ross-title-factory"],
+        )
+        self.assertIsNone(env_bo)
+        self.assertEqual(why_bo, fm_boat.ORPHAN_GITLAB_GATED_GH_LOCAL_REASON)
+        refusal = fm_boat.boat_only_refusal(env_bo, why_bo, card_id=bo_card["id"])
+        self.assertIsNotNone(refusal)
+        self.assertIn(fm_boat.ORPHAN_GITLAB_GATED_GH_LOCAL_REASON, refusal)
+
+    def test_cwd_non_origin_gitlab_remote_prstate_and_api_parity(self):
+        with tempfile.TemporaryDirectory() as td:
+            subprocess.run(["git", "init", "-q", td], check=True)
+            subprocess.run(["git", "-C", td, "remote", "add", "origin", "git@github.com:owner/glen-ross-title-factory.git"], check=True)
+            subprocess.run(["git", "-C", td, "remote", "add", "gitlab", "gitlab-rig:owner/glen-ross-title-factory.git"], check=True)
+            card = {
+                "id": "orphan-pr-glen-ross-title-factory-52",
+                "l": "https://github.com/owner/glen-ross-title-factory/pull/52",
+            }
+            prstate_no_ci = os.path.join(td, "prstate-noci.json")
+            with open(prstate_no_ci, "w") as f:
+                json.dump({"cards": {card["id"]: {"pr": card["l"], "state": "no-ci"}}}, f)
+
+            # (a) repo_remote=None (live fm-spawn path) + API unreachable + prstate=no-ci -> local rig
+            with mock.patch.dict(os.environ, {"FM_GITLAB_GATED_API": "off", "FM_ORPHAN_GITLAB_PROJECTS": "off"}):
+                env, why = fm_boat.explain_boat_route(
+                    "auto", td, off_flag="", generic_env="base", card=card, prstate_path=prstate_no_ci,
+                )
+                self.assertIsNone(env)
+                self.assertEqual(why, fm_boat.ORPHAN_GITLAB_GATED_GH_LOCAL_REASON)
+
+                # (b) Same checkout, but prstate has NO entry (unknown GH CI) and API unreachable -> stays Boat-eligible
+                env_u, _ = fm_boat.explain_boat_route(
+                    "auto", td, off_flag="", generic_env="base", card=card, prstate_path="off",
+                )
+                self.assertEqual(env_u, "base")
+
+                # (c) prstate has stale URL under cid, falls back to matching normalized PR URL across cards.values()
+                prstate_fallback = os.path.join(td, "prstate-fb.json")
+                with open(prstate_fallback, "w") as f:
+                    json.dump({"cards": {
+                        card["id"]: {"pr": "https://github.com/owner/glen-ross-title-factory/pull/999", "state": "ready"},
+                        "source-card": {"pr": "https://github.com/owner/glen-ross-title-factory/pull/52/files#diff", "state": "no-ci"},
+                    }}, f)
+                env_fb, why_fb = fm_boat.explain_boat_route(
+                    "auto", td, off_flag="", generic_env="base", card=card, prstate_path=prstate_fallback,
+                )
+                self.assertIsNone(env_fb)
+                self.assertEqual(why_fb, fm_boat.ORPHAN_GITLAB_GATED_GH_LOCAL_REASON)
+
+            # (d) Active GitHub CI in prstate (ready / ci-pending / ci-failing) keeps card Boat-eligible even with active GitLab CI
+            gl_active = os.path.join(td, "gl-active.json")
+            with open(gl_active, "w") as f:
+                json.dump({
+                    "owner/glen-ross-title-factory": {
+                        "archived": False,
+                        "ci_config_path": "glen-ross-title-factory.yml@owner/ci-config",
+                    }
+                }, f)
+            for st in ("ready", "ci-pending", "ci-failing"):
+                ps = os.path.join(td, f"prstate-{st}.json")
+                with open(ps, "w") as f:
+                    json.dump({"cards": {card["id"]: {"pr": card["l"], "state": st}}}, f)
+                with mock.patch.dict(os.environ, {"FM_ORPHAN_GITLAB_PROJECTS": gl_active}):
+                    env_act, _ = fm_boat.explain_boat_route(
+                        "auto", td, off_flag="", generic_env="base", card=card, prstate_path=ps,
+                    )
+                    self.assertEqual(env_act, "base", st)
+
+            # (e) Definitive archived or no-ci.yml GitLab project overrides non-origin gitlab remote even with prstate=no-ci
+            for proj_val in (
+                {"archived": True, "ci_config_path": "glen-ross-title-factory.yml@owner/ci-config"},
+                {"archived": False, "ci_config_path": "no-ci.yml@owner/ci-config"},
+                {"archived": False, "ci_config_path": "no-ci.yml"},
+            ):
+                gl_inact = os.path.join(td, "gl-inact.json")
+                with open(gl_inact, "w") as f:
+                    json.dump({"owner/glen-ross-title-factory": proj_val}, f)
+                with mock.patch.dict(os.environ, {"FM_ORPHAN_GITLAB_PROJECTS": gl_inact}):
+                    env_in, _ = fm_boat.explain_boat_route(
+                        "auto", td, off_flag="", generic_env="base", card=card, prstate_path=prstate_no_ci,
+                    )
+                    self.assertEqual(env_in, "base", proj_val)
+
+            # (f) Active GitLab CI fires even when prstate is conflicts or absent
+            ps_conf = os.path.join(td, "prstate-conf.json")
+            with open(ps_conf, "w") as f:
+                json.dump({"cards": {card["id"]: {"pr": card["l"], "state": "conflicts"}}}, f)
+            with mock.patch.dict(os.environ, {"FM_ORPHAN_GITLAB_PROJECTS": gl_active}):
+                for ps_arg in (ps_conf, "off"):
+                    env_c, why_c = fm_boat.explain_boat_route(
+                        "auto", td, off_flag="", generic_env="base", card=card, prstate_path=ps_arg,
+                    )
+                    self.assertIsNone(env_c)
+                    self.assertEqual(why_c, fm_boat.ORPHAN_GITLAB_GATED_GH_LOCAL_REASON)
+
+            # (g) Explicit repo_remote="" or repo_remote="git@github.com:..." NEVER shells out to git_remote_urls(cwd)
+            with mock.patch.object(fm_boat, "git_remote_urls", side_effect=AssertionError("must not call git_remote_urls")):
+                with mock.patch.dict(os.environ, {"FM_ORPHAN_GITLAB_PROJECTS": "off"}):
+                    self.assertIsNone(fm_boat.orphan_gitlab_gated_github_pr_local_reason(
+                        card=card, repo_remote="", cwd=td, prstate_path=prstate_no_ci,
+                    ))
+                    env_r, _ = fm_boat.explain_boat_route(
+                        "auto", td, repo_remote="git@github.com:owner/glen-ross-title-factory.git",
+                        off_flag="", generic_env="base", card=card, prstate_path=prstate_no_ci,
+                    )
+                    self.assertEqual(env_r, "base")
+
+    def test_cross_namespace_third_party_guard_and_local_gitlab_ci_yml(self):
+        with tempfile.TemporaryDirectory() as td:
+            gl_fx = os.path.join(td, "gl.json")
+            with open(gl_fx, "w") as f:
+                json.dump({
+                    "owner/glen-ross-title-factory": {
+                        "archived": False,
+                        "ci_config_path": "glen-ross-title-factory.yml@owner/ci-config",
+                    },
+                    "owner/omp-discord-bot": {
+                        "archived": False,
+                        "ci_config_path": "omp-discord-bot.yml@owner/ci-config",
+                    },
+                    "owner/inline-ci-repo": {
+                        "archived": False,
+                        "ci_config_path": "",
+                    },
+                }, f)
+            with mock.patch.dict(os.environ, {"FM_ORPHAN_GITLAB_PROJECTS": gl_fx, "FM_GITLAB_OWNER": "owner"}):
+                # (a) Cross-namespace mirror: ExampleOrg/glen-ross-title-factory -> matches owner/glen-ross-title-factory
+                env_cn, why_cn = fm_boat.explain_boat_route(
+                    "auto", None, repo_remote="git@github.com:ExampleOrg/glen-ross-title-factory.git",
+                    off_flag="", generic_env="base",
+                    card={"id": "orphan-pr-glen-ross-title-factory-52", "l": "https://github.com/ExampleOrg/glen-ross-title-factory/pull/52"},
+                )
+                self.assertIsNone(env_cn)
+                self.assertEqual(why_cn, fm_boat.ORPHAN_GITLAB_GATED_GH_LOCAL_REASON)
+
+                # (b) Third-party colliding basename (upstream-org/omp-discord-bot) must NOT match owner/omp-discord-bot
+                self.assertIsNone(fm_boat.orphan_gitlab_gated_github_pr_local_reason(
+                    card={"id": "orphan-pr-omp-discord-bot-9", "l": "https://github.com/upstream-org/omp-discord-bot/pull/9"},
+                    repo_remote="git@github.com:upstream-org/omp-discord-bot.git",
+                ))
+
+                # (c) Pure GitHub repo (vertex-research-public) not in GitLab -> stays Boat-eligible
+                env_pub, _ = fm_boat.explain_boat_route(
+                    "auto", None, repo_remote="git@github.com:owner/vertex-research-public.git",
+                    off_flag="", generic_env="base",
+                    card={"id": "orphan-pr-vertex-research-public-422", "l": "https://github.com/owner/vertex-research-public/pull/422"},
+                )
+                self.assertEqual(env_pub, "omp-public")
+
+                # (d) Empty ci_config_path + .gitlab-ci.yml present in cwd (when repo_remote=None)
+                subprocess.run(["git", "init", "-q", td], check=True)
+                subprocess.run(["git", "-C", td, "remote", "add", "origin", "git@github.com:owner/inline-ci-repo.git"], check=True)
+                card_in = {"id": "orphan-pr-inline-ci-repo-7", "l": "https://github.com/owner/inline-ci-repo/pull/7"}
+                env_no_yml, _ = fm_boat.explain_boat_route("auto", td, off_flag="", generic_env="base", card=card_in)
+                self.assertEqual(env_no_yml, "base")
+                open(os.path.join(td, ".gitlab-ci.yml"), "w").close()
+                env_yml, why_yml = fm_boat.explain_boat_route("auto", td, off_flag="", generic_env="base", card=card_in)
+                self.assertIsNone(env_yml)
+                self.assertEqual(why_yml, fm_boat.ORPHAN_GITLAB_GATED_GH_LOCAL_REASON)
+
+                # (e) Task header `# Task: finish PR #52 (owner/glen-ross-title-factory)` when card.l is absent
+                env_th, why_th = fm_boat.explain_boat_route(
+                    "auto", None, repo_remote="", off_flag="", generic_env="base",
+                    card={"id": "orphan-pr-glen-ross-title-factory-52"},
+                    task_text="# Task: finish PR #52 (owner/glen-ross-title-factory)\nFlow: full\n",
+                )
+                self.assertIsNone(env_th)
+                self.assertEqual(why_th, fm_boat.ORPHAN_GITLAB_GATED_GH_LOCAL_REASON)
+
+    def test_live_gitlab_api_gating_and_cache(self):
+        with tempfile.TemporaryDirectory() as td:
+            tok = os.path.join(td, "token")
+            with open(tok, "w") as f:
+                f.write("glpat-test-token\n")
+            subprocess.run(["git", "init", "-q", td], check=True)
+            subprocess.run(["git", "-C", td, "remote", "add", "origin", "git@github.com:owner/glen-ross-title-factory.git"], check=True)
+            card = {"id": "orphan-pr-glen-ross-title-factory-52", "l": "https://github.com/owner/glen-ross-title-factory/pull/52"}
+
+            class _Resp:
+                def __init__(self, body):
+                    self._b = io.BytesIO(json.dumps(body).encode())
+                def __enter__(self):
+                    return self._b
+                def __exit__(self, *a):
+                    return False
+
+            calls = []
+            def _fake_urlopen(req, timeout=None):
+                calls.append((req.full_url, timeout))
+                return _Resp({"archived": False, "ci_config_path": "glen-ross-title-factory.yml@owner/ci-config"})
+
+            env_patch = {
+                "FM_GITLAB_GATED_API": "",
+                "OMP_GITLAB_TOKEN_FILE": tok,
+                "FM_GITLAB_API": "http://127.0.0.1:8080/api/v4",
+            }
+            with mock.patch.dict(os.environ, env_patch, clear=False), mock.patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+                os.environ.pop("FM_ORPHAN_GITLAB_PROJECTS", None)
+                # (a) Explicit repo_remote prevents live API calls even when FM_GITLAB_GATED_API is enabled
+                env_expl, _ = fm_boat.explain_boat_route(
+                    "auto", td, repo_remote="git@github.com:owner/glen-ross-title-factory.git",
+                    off_flag="", generic_env="base", card=card,
+                )
+                self.assertEqual(env_expl, "base")
+                self.assertEqual(len(calls), 0)
+
+                # (b) repo_remote=None queries live API once and caches for 60s
+                env1, why1 = fm_boat.explain_boat_route("auto", td, off_flag="", generic_env="base", card=card)
+                env2, why2 = fm_boat.explain_boat_route("auto", td, off_flag="", generic_env="base", card=card)
+                self.assertIsNone(env1)
+                self.assertEqual(why1, fm_boat.ORPHAN_GITLAB_GATED_GH_LOCAL_REASON)
+                self.assertIsNone(env2)
+                self.assertEqual(why2, fm_boat.ORPHAN_GITLAB_GATED_GH_LOCAL_REASON)
+                self.assertEqual(len(calls), 1)
+                self.assertIn("/projects/owner%2Fglen-ross-title-factory", calls[0][0])
+
+            # (c) FM_GITLAB_GATED_API="off" blocks live API even when repo_remote=None
+            fm_boat._GITLAB_PROJ_CACHE.clear()
+            with mock.patch.dict(os.environ, {"FM_GITLAB_GATED_API": "off", "OMP_GITLAB_TOKEN_FILE": tok}), \
+                    mock.patch("urllib.request.urlopen", side_effect=AssertionError("must not call live API")):
+                os.environ.pop("FM_ORPHAN_GITLAB_PROJECTS", None)
+                env_off, _ = fm_boat.explain_boat_route("auto", td, off_flag="", generic_env="base", card=card)
+                self.assertEqual(env_off, "base")
+
+            # (d) HTTP 404 is negatively cached (1 HTTP call across 2 lookups); transient 500/URLError is NOT cached
+            import urllib.error
+            fm_boat._GITLAB_PROJ_CACHE.clear()
+            calls_404 = []
+            def _fake_404(req, timeout=None):
+                calls_404.append(req.full_url)
+                raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, None)
+            with mock.patch.dict(os.environ, env_patch, clear=False), mock.patch("urllib.request.urlopen", side_effect=_fake_404):
+                os.environ.pop("FM_ORPHAN_GITLAB_PROJECTS", None)
+                self.assertIsNone(fm_boat._gitlab_project_info_boat("owner/missing-repo", allow_live_api=True))
+                self.assertIsNone(fm_boat._gitlab_project_info_boat("owner/missing-repo", allow_live_api=True))
+                self.assertEqual(len(calls_404), 1)
+
+            fm_boat._GITLAB_PROJ_CACHE.clear()
+            calls_500 = []
+            def _fake_500(req, timeout=None):
+                calls_500.append(req.full_url)
+                raise urllib.error.HTTPError(req.full_url, 500, "Server Error", {}, None)
+            with mock.patch.dict(os.environ, env_patch, clear=False), mock.patch("urllib.request.urlopen", side_effect=_fake_500):
+                os.environ.pop("FM_ORPHAN_GITLAB_PROJECTS", None)
+                self.assertIsNone(fm_boat._gitlab_project_info_boat("owner/flaky-repo", allow_live_api=True))
+                self.assertIsNone(fm_boat._gitlab_project_info_boat("owner/flaky-repo", allow_live_api=True))
+                self.assertEqual(len(calls_500), 2)
+
+            fm_boat._GITLAB_PROJ_CACHE.clear()
+            calls_net = []
+            def _fake_net(req, timeout=None):
+                calls_net.append(req.full_url)
+                raise urllib.error.URLError("connection refused")
+            with mock.patch.dict(os.environ, env_patch, clear=False), mock.patch("urllib.request.urlopen", side_effect=_fake_net):
+                os.environ.pop("FM_ORPHAN_GITLAB_PROJECTS", None)
+                self.assertIsNone(fm_boat._gitlab_project_info_boat("owner/down-repo", allow_live_api=True))
+                self.assertIsNone(fm_boat._gitlab_project_info_boat("owner/down-repo", allow_live_api=True))
+                self.assertEqual(len(calls_net), 2)
+
+            # (e) _rig_gitlab_path_any strips .GIT case-insensitively and rejects . / .. segments
+            self.assertEqual(fm_boat._rig_gitlab_path_any("gitlab-rig:owner/repo.GIT"), "owner/repo")
+            self.assertIsNone(fm_boat._rig_gitlab_path_any("gitlab-rig:owner/./repo.git"))
+            self.assertIsNone(fm_boat._rig_gitlab_path_any("gitlab-rig:owner/../repo.git"))
+
+            # (f) gitlab.com MR URL in task_text header returns None (does not fall through to GitHub origin)
+            self.assertIsNone(fm_boat.orphan_gitlab_gated_github_pr_local_reason(
+                card={"id": "orphan-pr-glcom-12"},
+                task_text="# Task: finish MR\nPR: https://gitlab.com/owner/glen-ross-title-factory/-/merge_requests/12\n",
+                repo_remote="git@github.com:owner/glen-ross-title-factory.git",
+                gitlab_gated_repos=["owner/glen-ross-title-factory"],
+            ))
+
+            # (g) Multi-URL origin remote (primary GitHub + secondary rig-GitLab) routes unconditionally to local rig
+            subprocess.run(
+                ["git", "-C", td, "remote", "set-url", "--add", "origin", "gitlab-rig:owner/glen-ross-title-factory.git"],
+                check=True,
+            )
+            env_multi, why_multi = fm_boat.explain_boat_route("auto", td, off_flag="", generic_env="base", card=card)
+            self.assertIsNone(env_multi)
+            self.assertEqual(why_multi, fm_boat.ORPHAN_GITLAB_GATED_GH_LOCAL_REASON)
+
+    def test_boat_fallback_gitlab_gated_regex_and_lane_model_cache_safety(self):
+        # Positive sandbox-block receipts for GitLab-gated GitHub checkouts
+        for summary in (
+            "Boat bx_abc1234: cannot verify rig GitLab CI for PR #52",
+            "Boat sandbox: cannot reach gitlab-rig to push or check pipeline",
+            "In Boat cloud sandbox: no rig GitLab access for glen-ross-title-factory",
+            "Boat sandbox: GitLab-gated repo requires local rig for CI",
+        ):
+            self.assertEqual(
+                fm_boat.boat_fallback_local_reason(card={"id": "c1"}, receipt={"card": "c1", "result": "blocked", "summary": summary}),
+                fm_boat.BOAT_FALLBACK_REASON,
+                summary,
+            )
+        # Negative: normal test/CI failure mentioning GitLab must NOT trigger Boat fallback
+        for summary in (
+            "Boat bx_abc1234: GitLab CI failed on lint step in PR #52",
+            "Boat bx_abc1234: blocked on merge conflict in gitlab-gated helper",
+            "Boat bx_abc1234: unit test failed in test_gitlab_rig_path",
+        ):
+            self.assertIsNone(
+                fm_boat.boat_fallback_local_reason(card={"id": "c1"}, receipt={"card": "c1", "result": "blocked", "summary": summary}),
+                summary,
+            )
+
+        # fm-spawn lane_model treats unstamped GitLab-gated orphan-pr-* as local WITHOUT poisoning _ENV_CACHE
+        sp = _load_script("fm-spawn")
+        sp._ENV_CACHE.clear()
+        with tempfile.TemporaryDirectory() as td:
+            subprocess.run(["git", "init", "-q", td], check=True)
+            subprocess.run(["git", "-C", td, "remote", "add", "origin", "git@github.com:owner/glen-ross-title-factory.git"], check=True)
+            conf = {"neonModel": "antigravity-cli/gemini-4-neon", "boatClaudeModel": "anthropic/claude-opus-5-5"}
+            with mock.patch.dict(os.environ, {"FM_GITLAB_GATED_REPOS": "owner/glen-ross-title-factory"}), \
+                    mock.patch.object(fm_boat, "resolve_boat_env", return_value="base"):
+                lane_m, _ = sp.lane_model(
+                    "antigravity-cli/gemini-4-neon", "auto", td, conf=conf,
+                    card={"id": "orphan-pr-glen-ross-title-factory-52", "l": "https://github.com/owner/glen-ross-title-factory/pull/52"},
+                    card_id="orphan-pr-glen-ross-title-factory-52",
+                )
+                self.assertIsNone(lane_m)
+                lane_m2, _ = sp.lane_model(
+                    "antigravity-cli/gemini-4-neon", "auto", td, conf=conf,
+                    card={"id": "regular-card"}, card_id="regular-card",
+                )
+                self.assertEqual(lane_m2, "antigravity-cli/gemini-4-neon")
+
+
+class TestRigFirstmateSyncRouting(unittest.TestCase):
+    """Card autogrind-route-legacy-sync-to-rig: scripts/legacy-sync.mjs and ~/Documents/reports/web/firstmate sync/deploy cards route to rig with rigNeed."""
+
+    def test_detects_legacy_sync_and_legacy_app_sync_positives(self):
+        positives = [
+            # Real triggering card firstmate-dashboard-sync-force-start
+            "Run scripts/legacy-sync.mjs in ~/Github/tools/firstmate-dashboard to pull omp-discord-bot commit 5cb1a631cd (kit/dashboard/web/app.js FORCEN / Force start strip), rebuild dist/client, deploy, and verify https://omarchy-rig.example-tailnet.ts.net/reports/firstmate/ shows Force start",
+            "Execute `scripts/legacy-sync.mjs` and rebuild dist/client",
+            "Run ./scripts/legacy-sync.mjs to refresh public/legacy-app.js",
+            "Run ~/Github/tools/firstmate-dashboard/scripts/legacy-sync.mjs and deploy",
+            "Run legacy-sync.mjs and verify firstmate-tests",
+            "Fix route badge in firstmate-dashboard and run scripts/legacy-sync.mjs",
+            # Real prior sync cards (legacy-app.js sync)
+            "Sync firstmate-dashboard v4 legacy-app.js (91886e9), rebuild dist/client, and verify 8791 traces",
+            "Sync firstmate-dashboard v4 legacy-app.js (d98fc1e), rebuild dist/client, and verify firstmate-tests",
+            "Update public/legacy-app.js from omp-discord-bot",
+            # Review r1: sentence-ending periods, negated-clause pivots, compound-break verbs
+            "Need to run scripts/legacy-sync.mjs.",
+            "1. Run scripts/legacy-sync.mjs. Then rebuild dist/client.",
+            "Sync public/legacy-app.js.",
+            "Do not edit public/legacy-app.js directly, run scripts/legacy-sync.mjs and rebuild dist/client",
+            "Never hand-edit public/legacy-app.js — run scripts/legacy-sync.mjs instead",
+            "Boat sandbox could not run scripts/legacy-sync.mjs, rerun on omarchy-rig and deploy",
+            "Run scripts/legacy-sync.mjs and sync cards view",
+            "Run scripts/legacy-sync.mjs and confirm cards render",
+            # Review r2: Boat copula/worker limitations and colon pivots
+            "Boat sandbox is unable to run scripts/legacy-sync.mjs",
+            "Boat worker cannot run scripts/legacy-sync.mjs",
+            "Do not hand-edit public/legacy-app.js: run scripts/legacy-sync.mjs",
+        ]
+        for title in positives:
+            self.assertEqual(fm_boat.rig_firstmate_sync_kind(card={"t": title}), "legacy-sync", title)
+        # Note-only and task-only detection
+        self.assertEqual(
+            fm_boat.rig_firstmate_sync_kind(
+                card={"t": "Sync v4 dashboard", "n": "Run scripts/legacy-sync.mjs after merging"}
+            ),
+            "legacy-sync",
+        )
+        self.assertEqual(
+            fm_boat.rig_firstmate_sync_kind(
+                card={"t": "Sync v4 dashboard"},
+                task_text="1. Run `npm run build` (`scripts/legacy-sync.mjs` copying ~/Documents/reports/web/firstmate/app.js into public/legacy-app.js)\n",
+            ),
+            "legacy-sync",
+        )
+
+    def test_detects_firstmate_web_sync_deploy_positives(self):
+        positives = [
+            "Deploy kit/dashboard/web/app.js to ~/Documents/reports/web/firstmate/ and verify live",
+            "Sync ~/Documents/reports/web/firstmate/index.html and app.js from kit/dashboard/web",
+            "Rebuild and deploy ~/Documents/reports/web/firstmate",
+            "Update /home/owner/Documents/reports/web/firstmate/app.js and verify live",
+            "Copy kit/dashboard/web/* into $HOME/Documents/reports/web/firstmate/",
+            "Publish unblock/start.html to ${HOME}/Documents/reports/web/firstmate/unblock/start.html",
+            "~/Documents/reports/web/firstmate: sync app.js from kit/dashboard/web",
+            "~/Documents/reports/web/firstmate deploy (kit/dashboard/web/app.js)",
+            "Deploy kit/dashboard/web/ to ~/Documents/reports/web/firstmate/ and verify the cards render properly",
+            "Sync ~/Documents/reports/web/firstmate/app.js and index.html so cards render",
+            "Detect stale app.js and sync ~/Documents/reports/web/firstmate/app.js",
+            "Add route in firstmate-dashboard and deploy kit/dashboard/web to ~/Documents/reports/web/firstmate/",
+            "Boat sandbox cannot write ~/Documents/reports/web/firstmate, deploy kit/dashboard/web/app.js to ~/Documents/reports/web/firstmate/ on rig",
+            "Boat is unable to sync ~/Documents/reports/web/firstmate",
+            "Deploy the route fix to ~/Documents/reports/web/firstmate",
+        ]
+        for title in positives:
+            self.assertEqual(fm_boat.rig_firstmate_sync_kind(card={"t": title}), "firstmate-web-sync", title)
+
+    def test_false_positive_guards(self):
+        negatives = [
+            # Meta-dev cards about routing/detecting/testing these cards (including this card's own title)
+            "omp-discord-bot: fm-autogrind/fm-spawn route scripts/legacy-sync.mjs and ~/Documents/reports/web/firstmate sync/deploy cards to rig with rigNeed (Repo: ~/Github/tools/omp-discord-bot)",
+            "omp-discord-bot: route scripts/legacy-sync.mjs and ~/Documents/reports/web/firstmate/app.js sync/deploy cards to rig",
+            "fm-autogrind: detect scripts/legacy-sync.mjs cards and stamp rigNeed",
+            "fm_boat: add tests for ~/Documents/reports/web/firstmate sync/deploy routing",
+            "fix false positive on scripts/legacy-sync.mjs in fm_boat.py",
+            "fm-autogrind: route scripts/legacy-sync.mjs to rig with rigNeed",
+            "fm-autogrind: detect ~/Documents/reports/web/firstmate deploy and stamp rigNeed",
+            "docs: document scripts/legacy-sync.mjs rigNeed rule",
+            # Standard tracker/template metadata paths under ~/Documents/reports/web/firstmate
+            "Deploy vertex-web (see ~/Documents/reports/web/firstmate/flow.md)",
+            "Sync items.json schema docs in ~/Documents/reports/web/firstmate/task-template.md",
+            "Update ~/Documents/reports/web/firstmate/items.json receipt pruning",
+            "Deploy service\nTask file: `/home/owner/Documents/reports/web/firstmate/tasks/deploy-foo-task.md`",
+            "Sync receipts in ~/Documents/reports/web/firstmate/receipts/c1.json",
+            # Read-only / informational references
+            "Update kit/dashboard/web/app.js (served from ~/Documents/reports/web/firstmate/)",
+            "Deploy foo; see ~/Documents/reports/web/firstmate/unblock/start.html",
+            "Read ~/Documents/reports/web/firstmate/app.js to inspect header",
+            # Normal code cards
+            "Dashboard unblock/start.html: split ungated Ready to Start from gated Force Start",
+            "firstmate-dashboard: enable pinch-and-zoom on all flowcharts",
+            "firstmate-dashboard: add test verifying public/legacy-app.js loads",
+            # Negated / follow-up / quoted / fenced
+            "kit/dashboard/web/app.js: fix strip order (do not run scripts/legacy-sync.mjs here; follow-up card will sync ~/Documents/reports/web/firstmate)",
+            "Fix unit test in firstmate-dashboard (without running scripts/legacy-sync.mjs)",
+            "Fix dashboard badge; see follow-up card to deploy ~/Documents/reports/web/firstmate",
+            'Document "Run scripts/legacy-sync.mjs" in README',
+            "Fix docs\n```\nnode scripts/legacy-sync.mjs\n```\n",
+            # Review r1: hyphenated tokens, URLs, extra metadata subpaths, read-only parentheticals, wrapper code edits
+            "omp-discord-bot: route scripts/legacy-sync.mjs and ~/Documents/reports/web/firstmate to rig",
+            "omp-discord-bot: detect scripts/legacy-sync.mjs or ~/Documents/reports/web/firstmate/app.js in fm_boat.py",
+            "omp-discord-bot: guard scripts/legacy-sync.mjs and legacy-app.js in fm_boat.py",
+            "omp-discord-bot: route legacy-sync.mjs, scripts/legacy-sync.mjs in fm_boat.py",
+            "Follow up on autogrind-route-legacy-sync-to-rig for ~/Documents/reports/web/firstmate/app.js",
+            "Fix pull-request badge for public/legacy-app.js",
+            "Fix auto-refresh timer in public/legacy-app.js",
+            "Check https://gitlab.rig/owner/firstmate-dashboard/-/blob/main/scripts/legacy-sync.mjs",
+            "Sync ~/Documents/reports/web/firstmate/handoffs/card-x.md",
+            "Sync ~/Documents/reports/web/firstmate/picturegate.log",
+            "Sync ~/Documents/reports/web/firstmate/foo-task.md",
+            "Update ~/Documents/reports/web/firstmate/my-card/report.md",
+            "Update kit/dashboard/web/app.js (live copy at ~/Documents/reports/web/firstmate/app.js)",
+            "Rebuild dist/client (compare against ~/Documents/reports/web/firstmate/app.js)",
+            "firstmate-dashboard: update TypeScript wrapper around public/legacy-app.js",
+            # Review r2: meta phrases containing gerunds / relative exec verbs / sync/deploy modifiers
+            "Route sync/deploy cards for ~/Documents/reports/web/firstmate to the rig",
+            "Test coverage for running scripts/legacy-sync.mjs",
+            "Detect cards that run scripts/legacy-sync.mjs",
+            "Fix false-positives on syncing ~/Documents/reports/web/firstmate",
+            "omp-discord-bot: route scripts/legacy-sync.mjs and sync/deploy cards to rig",
+            # Review follow-up: read-ref pre-guard gates after_ok too, and e.g./i.e. does not split clause
+            "Fix kit/dashboard/web/app.js (served at ~/Documents/reports/web/firstmate/app.js) and push PR",
+            "Compare against ~/Documents/reports/web/firstmate/app.js and update kit/dashboard/web/app.js",
+            "See e.g. ~/Documents/reports/web/firstmate deploy docs",
+            # Review r4 (orphan-pr-omp-discord-bot-263): sibling firstmate-* paths, read-ref legacy-sync.mjs, 3rd-person meta verbs
+            "Sync ~/Documents/reports/web/firstmate-backup/items.json",
+            "Deploy ~/Documents/reports/web/firstmate-staging/app.js",
+            "Deploy ~/Documents/reports/web/firstmate.bak",
+            "See scripts/legacy-sync.mjs for how legacy-app.js is generated",
+            "Compare transform against scripts/legacy-sync.mjs",
+            "See e.g. scripts/legacy-sync.mjs",
+            "omp-discord-bot: fm-autogrind routes scripts/legacy-sync.mjs to rig",
+            "omp-discord-bot: fm_boat detects scripts/legacy-sync.mjs",
+            "omp-discord-bot: fm-autogrind routes ~/Documents/reports/web/firstmate deploy to rig",
+            "omp-discord-bot: fm_boat classifies ~/Documents/reports/web/firstmate/app.js",
+        ]
+        for text in negatives:
+            self.assertIsNone(fm_boat.rig_firstmate_sync_kind(card={"t": text}), text)
+            self.assertIsNone(fm_boat.rig_firstmate_sync_kind(card={"t": "Code fix"}, task_text=text), text)
+        # R11 receipt note on a non-sync card does not trigger rig_firstmate_sync_kind
+        self.assertIsNone(fm_boat.rig_firstmate_sync_kind(
+            card={"t": "Regular dashboard test", "n": "🧾 Receipt done: synced ~/Documents/reports/web/firstmate/app.js via scripts/legacy-sync.mjs"}
+        ))
+        # strip_rejected_firstmate_sync_tokens preserves sibling firstmate-* paths intact and strips 3rd-person meta mentions
+        self.assertIn(
+            "~/Documents/reports/web/firstmate-staging/app.js",
+            fm_boat.strip_rejected_firstmate_sync_tokens(
+                "omp-discord-bot: fm-autogrind routes ~/Documents/reports/web/firstmate-staging/app.js"
+            ),
+        )
+        self.assertNotIn(
+            "~/Documents/reports/web/firstmate",
+            fm_boat.strip_rejected_firstmate_sync_tokens(
+                "omp-discord-bot: fm-autogrind routes ~/Documents/reports/web/firstmate/app.js to rig"
+            ),
+        )
+
+    def test_local_only_explain_route_and_boat_only_fail_closed(self):
+        kw = dict(
+            repo_remote="gitlab-rig:owner/firstmate-dashboard.git",
+            off_flag="",
+            generic_env="base",
+        )
+        c_sync = {
+            "id": "firstmate-dashboard-sync-force-start",
+            "t": "Run scripts/legacy-sync.mjs in ~/Github/tools/firstmate-dashboard to pull omp-discord-bot commit 5cb1a631cd",
+            "n": "",
+        }
+        # Blocks both auto and explicit Boat env with rig files reason
+        for mode in ("auto", "base"):
+            env, why = fm_boat.explain_boat_route(mode, None, card=c_sync, **kw)
+            self.assertIsNone(env, (mode, why))
+            self.assertEqual(fm_boat.named_rig_need(why), "rig files", why)
+            self.assertNotIn("WARNING", why)
+        # Bare host=rig or boat=off gets zero override warnings when card is a legacy-sync card
+        for extra in ({"host": "rig"}, {"boat": "off"}):
+            warns = []
+            why = fm_boat.local_only_reason(card={**c_sync, **extra}, warnings=warns)
+            self.assertIn("rig need: rig files", why or "")
+            self.assertEqual(warns, [])
+        # boatOnly=1 still has no Boat route (fails closed; never routed to Boat)
+        env_bo, why_bo = fm_boat.explain_boat_route("auto", None, card={**c_sync, "boatOnly": "1"}, **kw)
+        self.assertIsNone(env_bo)
+        self.assertIn("scripts/legacy-sync.mjs", why_bo)
+
+    def test_fm_spawn_lane_model_treats_legacy_sync_as_local_without_poisoning_cache(self):
+        sp = _load_script("fm-spawn")
+        sp._ENV_CACHE.clear()
+        with tempfile.TemporaryDirectory() as td:
+            subprocess.run(["git", "init", "-q", td], check=True)
+            subprocess.run(["git", "-C", td, "remote", "add", "origin", "gitlab-rig:owner/firstmate-dashboard.git"], check=True)
+            conf = {"neonModel": "antigravity-cli/gemini-4-neon", "boatClaudeModel": "anthropic/claude-opus-5-5"}
+            with mock.patch.object(fm_boat, "resolve_boat_env", return_value="base"):
+                lane_m, _ = sp.lane_model(
+                    "antigravity-cli/gemini-4-neon", "auto", td, conf=conf,
+                    card={"id": "fmdb-sync", "t": "Run scripts/legacy-sync.mjs in ~/Github/tools/firstmate-dashboard"},
+                    card_id="fmdb-sync",
+                )
+                self.assertIsNone(lane_m)
+                lane_m2, _ = sp.lane_model(
+                    "antigravity-cli/gemini-4-neon", "auto", td, conf=conf,
+                    card={"id": "fmdb-ui", "t": "firstmate-dashboard: enable pinch-and-zoom on flowcharts"},
+                    card_id="fmdb-ui",
+                )
+                self.assertEqual(lane_m2, "antigravity-cli/gemini-4-neon")
+
+    def test_boat_fallback_detects_missing_rig_documents_and_legacy_sync_receipts(self):
+        for summary in (
+            "Cannot run scripts/legacy-sync.mjs, deploy dist/client, or verify omarchy-rig live from Boat sandbox bx_ydmqpgak: ~/Documents/reports/web/firstmate is absent",
+            "Boat sandbox bx_123: ~/Documents/reports/web/firstmate is missing",
+            "In Boat cloud sandbox: failed to run scripts/legacy-sync.mjs",
+            "Boat sandbox bx_123: `~/Documents/reports/web/firstmate` is absent",
+            "Boat sandbox bx_123: `~/Documents/reports/web/firstmate/` is missing",
+            "Boat sandbox bx_123: ~/Documents/reports/web/firstmate does not exist",
+            "Boat sandbox bx_123: ~/Documents/reports/web/firstmate not found",
+        ):
+            self.assertEqual(
+                fm_boat.boat_fallback_local_reason(card={"id": "c1"}, receipt={"card": "c1", "result": "blocked", "summary": summary}),
+                fm_boat.BOAT_FALLBACK_REASON,
+                summary,
+            )
+        self.assertIsNone(fm_boat.boat_fallback_local_reason(
+            card={"id": "c1"},
+            receipt={"card": "c1", "result": "blocked", "summary": "Boat bx_123: unit test failed in legacy-sync parser"},
+        ))
+
+    def test_autogrind_run_and_start_now_route_legacy_sync_and_firstmate_web_to_rig_with_rigneed(self):
+        ag = _load_script("fm-autogrind")
+        with tempfile.TemporaryDirectory() as td:
+            fmdb = os.path.join(td, "Github", "tools", "firstmate-dashboard")
+            os.makedirs(fmdb, exist_ok=True)
+            subprocess.run(["git", "init", "-q", "-b", "main", fmdb], check=True)
+            subprocess.run(["git", "-C", fmdb, "config", "user.email", "t@t"], check=True)
+            subprocess.run(["git", "-C", fmdb, "config", "user.name", "t"], check=True)
+            with open(os.path.join(fmdb, "README.md"), "w", encoding="utf-8") as f:
+                f.write("fmdb\n")
+            subprocess.run(["git", "-C", fmdb, "add", "README.md"], check=True)
+            subprocess.run(["git", "-C", fmdb, "commit", "-q", "-m", "init"], check=True)
+            subprocess.run(["git", "-C", fmdb, "remote", "add", "origin", "gitlab-rig:owner/firstmate-dashboard.git"], check=True)
+            subprocess.run(["git", "-C", fmdb, "update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
+
+            c_ls = {
+                "id": "firstmate-dashboard-sync-force-start",
+                "t": "Run scripts/legacy-sync.mjs in ~/Github/tools/firstmate-dashboard to pull omp-discord-bot commit 5cb1a631cd and deploy",
+                "n": "",
+                "s": "planned",
+                "area": "dashboard",
+                "stack": "devops",
+                "repo": fmdb,
+                "boat": "off",
+                "rigNeed": "Boat fallback: lanes full",
+            }
+            c_web = {
+                "id": "firstmate-web-deploy-card",
+                "t": "Deploy kit/dashboard/web/app.js to ~/Documents/reports/web/firstmate/ and verify live",
+                "n": "",
+                "s": "planned",
+                "area": "dashboard",
+                "stack": "devops",
+                "repo": fmdb,
+            }
+            # 1) ag.run() routes both to rig with --boat off --rig-need, upgrades stale Boat fallback rigNeed,
+            #    persists rigNeed via fm field, and emits zero override warnings.
+            for c, expected_substr in (
+                (c_ls, "scripts/legacy-sync.mjs"),
+                (c_web, "~/Documents/reports/web/firstmate sync/deploy"),
+            ):
+                _, launched, fm_cmds, log_text = TestAutogrindBoatFallbackGuard._run_autogrind_hermetic(
+                    self, ag, td, [c], dry_run=False, lane_map={c["id"]: "claude"},
+                )
+                self.assertEqual(len(launched), 1, (c["id"], log_text))
+                row = launched[0]
+                self.assertEqual(row["boat"], "off", c["id"])
+                self.assertEqual(fm_boat.named_rig_need(row["rig_need"]), "rig files", row)
+                self.assertIn(expected_substr, row["rig_need"], row)
+                self.assertNotIn("WARNING --boat off names no rig need", log_text)
+                self.assertTrue(
+                    any(cmd[1:4] == ["field", c["id"], "rigNeed"] and expected_substr in cmd[4] for cmd in fm_cmds),
+                    (c["id"], fm_cmds),
+                )
+                self.assertIn("firstmate-sync", log_text)
+
+            # 2) boatOnly=1 card is never started on the rig or mutated with rigNeed
+            c_bo = {**c_web, "id": "firstmate-web-boat-only", "boatOnly": "1"}
+            _, launched_bo, fm_cmds_bo, log_bo = TestAutogrindBoatFallbackGuard._run_autogrind_hermetic(
+                self, ag, td, [c_bo], dry_run=False, lane_map={c_bo["id"]: "claude"},
+            )
+            self.assertEqual(launched_bo, [], log_bo)
+            self.assertFalse(any(cmd[1:4] == ["field", c_bo["id"], "rigNeed"] for cmd in fm_cmds_bo), fm_cmds_bo)
+
+            # 3) ag.start_now() routes both to rig with --boat off --rig-need and persists rigNeed
+            os.makedirs(os.path.join(td, "fm-sn", "tasks"), exist_ok=True)
+            for c_base, expected_substr in (
+                (c_ls, "scripts/legacy-sync.mjs"),
+                (c_web, "~/Documents/reports/web/firstmate sync/deploy"),
+            ):
+                c = {k: v for k, v in c_base.items() if k != "task"}
+                c["s"] = "partial"
+                spawned_cmds = []
+                fm_calls = []
+
+                def fake_spawn(cmd):
+                    spawned_cmds.append(list(cmd))
+                    return subprocess.CompletedProcess(cmd, 0, "ok", "")
+
+                def fake_fm(args):
+                    fm_calls.append(list(args))
+                    return subprocess.CompletedProcess(args, 0, "ok", "")
+
+                old = (ag.REPO_ROOT, ag._REPOS, ag.FMDIR, ag.LEDGER, ag.LAUNCHER, ag.SP.FM, ag.SP.card_list, ag.SP.panes, ag.SP.card_live_job)
+                ag.REPO_ROOT = os.path.join(td, "Github")
+                ag._REPOS = None
+                ag.FMDIR = os.path.join(td, "fm-sn")
+                ag.LEDGER = os.path.join(td, "ledger-sn.jsonl")
+                ag.LAUNCHER = "/bin/true"
+                ag.SP.FM = os.path.join(td, "nonexistent-fm-bin")
+                ag.SP.card_list = lambda c=c: [c]
+                ag.SP.panes = lambda: []
+                ag.SP.card_live_job = lambda cid, p, cards: None
+                try:
+                    res = ag.start_now(c["id"], spawn=fake_spawn, fm_run=fake_fm)
+                finally:
+                    ag.REPO_ROOT, ag._REPOS, ag.FMDIR, ag.LEDGER, ag.LAUNCHER, ag.SP.FM, ag.SP.card_list, ag.SP.panes, ag.SP.card_live_job = old
+                self.assertEqual(res["result"], "started", (c["id"], res))
+                self.assertEqual(len(spawned_cmds), 1)
+                cmd = spawned_cmds[0]
+                self.assertEqual(cmd[cmd.index("--boat") + 1], "off", cmd)
+                self.assertIn("--rig-need", cmd)
+                self.assertIn(expected_substr, cmd[cmd.index("--rig-need") + 1], cmd)
+                self.assertEqual(fm_boat.named_rig_need(cmd[cmd.index("--rig-need") + 1]), "rig files")
+                self.assertTrue(
+                    any(a[:3] == ["field", c["id"], "rigNeed"] and expected_substr in a[3] for a in fm_calls),
+                    fm_calls,
+                )
+
+    def test_firstmate_sync_detector_redos_linear_time(self):
+        import time
+        t0 = time.monotonic()
+        for bad in (
+            "a-" * 20000,
+            "scripts/legacy-sync.mjs and " + "foo " * 5000,
+            "sync " + "a " * 10000 + "~/Documents/reports/web/firstmate",
+            "do not run " + "a " * 10000,
+            # Review r1: multi-match O(N^2) ReDoS regressions
+            "route " + "~/Documents/reports/web/firstmate/app.js " * 2000,
+            "check " + "~/Documents/reports/web/firstmate/app.js " * 2000,
+            "route " + "legacy-app.js " * 2000,
+        ):
+            fm_boat.rig_firstmate_sync_kind(card={"t": bad})
+            fm_boat.named_rig_need(bad)
+        self.assertLess(time.monotonic() - t0, 0.5)
+
+
+    def test_prepare_antigravity_auth_v8_v9_and_json(self):
+        import io, sqlite3, tarfile
+
+        def _make_tar(path, schema_ver, with_salt=False, data_val='{"type":"oauth"}'):
+            with tempfile.TemporaryDirectory() as d:
+                db = os.path.join(d, "agent.db")
+                con = sqlite3.connect(db)
+                con.execute("CREATE TABLE auth_schema_version (id INTEGER PRIMARY KEY, version INTEGER)")
+                con.execute("INSERT INTO auth_schema_version VALUES (1, ?)", (schema_ver,))
+                if with_salt:
+                    con.execute("CREATE TABLE auth_credentials (id INTEGER PRIMARY KEY, provider TEXT, data TEXT, salt TEXT)")
+                    con.execute("INSERT INTO auth_credentials VALUES (1, 'antigravity-cli', ?, 's1')", (data_val,))
+                else:
+                    con.execute("CREATE TABLE auth_credentials (id INTEGER PRIMARY KEY, provider TEXT, data TEXT)")
+                    con.execute("INSERT INTO auth_credentials VALUES (1, 'antigravity-cli', ?)", (data_val,))
+                con.commit()
+                con.close()
+                with tarfile.open(path, "w:gz") as tf:
+                    tf.add(db, arcname=".omp/agent/agent.db")
+
+        with tempfile.TemporaryDirectory() as td:
+            # 1. Clean schema v8 tar passes through untouched
+            v8_tar = os.path.join(td, "v8.tar.gz")
+            _make_tar(v8_tar, 8, with_salt=False, data_val='{"type":"oauth"}')
+            mode, payload = fm_boat.prepare_antigravity_auth(v8_tar)
+            self.assertEqual(mode, "tar")
+            self.assertEqual(payload, open(v8_tar, "rb").read())
+
+            # 2. Schema v9 encrypted tar auto-exports via PI_CODING_AGENT_DIR and strips non-antigravity rows
+            v9_tar = os.path.join(td, "v9.tar.gz")
+            _make_tar(v9_tar, 9, with_salt=True, data_val="enc:v1:ciphertext")
+            seen = {}
+            def fake_run(cmd, **kw):
+                seen["cmd"] = cmd
+                seen["agent_dir"] = (kw.get("env") or {}).get("PI_CODING_AGENT_DIR")
+                seen["db_exists"] = bool(seen["agent_dir"] and os.path.isfile(os.path.join(seen["agent_dir"], "agent.db")))
+                out = json.dumps({
+                    "version": 1,
+                    "credentials": [
+                        {"provider": "anthropic", "credential": {"type": "oauth", "access": "secret-claude"}},
+                        {"provider": "antigravity-cli", "credential": {"type": "oauth", "email": "a@example.com"}},
+                    ],
+                })
+                return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+            mode9, payload9 = fm_boat.prepare_antigravity_auth(v9_tar, omp_bin="fake-omp", run=fake_run)
+            self.assertEqual(mode9, "json")
+            self.assertEqual(seen["cmd"], ["fake-omp", "auth", "export"])
+            self.assertTrue(seen["db_exists"])
+            parsed = json.loads(payload9.decode("utf-8"))
+            self.assertEqual([c["provider"] for c in parsed["credentials"]], ["antigravity-cli"])
+
+            # 3. Direct JSON input filters to antigravity-cli only and fails closed on 0 matches
+            j_ok = os.path.join(td, "ag.json")
+            open(j_ok, "w").write(json.dumps({"version": 1, "credentials": [{"provider": "antigravity-cli", "credential": {}}]}))
+            mj, pj = fm_boat.prepare_antigravity_auth(j_ok)
+            self.assertEqual(mj, "json")
+            self.assertEqual(len(json.loads(pj)["credentials"]), 1)
+            j_bad = os.path.join(td, "empty.json")
+            open(j_bad, "w").write(json.dumps({"version": 1, "credentials": [{"provider": "anthropic", "credential": {}}]}))
+            with self.assertRaises(RuntimeError):
+                fm_boat.prepare_antigravity_auth(j_bad)
+
+            # 4. Fail-closed on v9 export non-zero rc and FileNotFoundError (never silently fall back to raw v9 tar)
+            with self.assertRaises(RuntimeError):
+                fm_boat.prepare_antigravity_auth(
+                    v9_tar, omp_bin="fake-omp",
+                    run=lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, stdout="", stderr="secret-token-xyz"),
+                )
+            def raise_fnf(cmd, **kw):
+                raise FileNotFoundError("fake-omp not found")
+            with self.assertRaises(RuntimeError) as ctx_fnf:
+                fm_boat.prepare_antigravity_auth(v9_tar, omp_bin="fake-omp", run=raise_fnf)
+            self.assertIn("FileNotFoundError", str(ctx_fnf.exception))
+
+            # 5. Invalid JSON and non-UTF8 JSON fail closed without leaking secrets
+            j_inv = os.path.join(td, "bad.json")
+            open(j_inv, "w").write("{SUPER_SECRET_TOKEN_12345")
+            with self.assertRaises(RuntimeError) as ctx_inv:
+                fm_boat.prepare_antigravity_auth(j_inv)
+            self.assertNotIn("SUPER_SECRET_TOKEN_12345", str(ctx_inv.exception))
+            j_bin = os.path.join(td, "badbin.json")
+            open(j_bin, "wb").write(b"{\xff\xfe")
+            with self.assertRaises(RuntimeError):
+                fm_boat.prepare_antigravity_auth(j_bin)
+
+            # 6. Symlink .omp/agent/agent.db tar member is ignored (never dereferenced)
+            sym_tar = os.path.join(td, "sym.tar.gz")
+            with tarfile.open(sym_tar, "w:gz") as tf:
+                ti = tarfile.TarInfo(".omp/agent/agent.db")
+                ti.type = tarfile.SYMTYPE
+                ti.linkname = "/etc/passwd"
+                tf.addfile(ti)
+            ms, _ps = fm_boat.prepare_antigravity_auth(sym_tar)
+            self.assertEqual(ms, "tar")
+
+            # 7. Companion WAL file is extracted alongside agent.db during v9 export
+            wal_tar = os.path.join(td, "wal.tar.gz")
+            with tempfile.TemporaryDirectory() as wd:
+                db = os.path.join(wd, "agent.db")
+                con = sqlite3.connect(db)
+                con.execute("CREATE TABLE auth_schema_version (id INTEGER PRIMARY KEY, version INTEGER)")
+                con.execute("INSERT INTO auth_schema_version VALUES (1, 9)")
+                con.commit()
+                con.close()
+                wal = os.path.join(wd, "agent.db-wal")
+                open(wal, "wb").write(b"wal-bytes")
+                with tarfile.open(wal_tar, "w:gz") as tf:
+                    tf.add(db, arcname=".omp/agent/agent.db")
+                    tf.add(wal, arcname=".omp/agent/agent.db-wal")
+            wal_seen = {}
+            def fake_run_wal(cmd, **kw):
+                ad = (kw.get("env") or {}).get("PI_CODING_AGENT_DIR")
+                wal_seen["wal_exists"] = bool(ad and os.path.isfile(os.path.join(ad, "agent.db-wal")))
+                return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps({"version": True, "credentials": [{"provider": "antigravity-cli", "credential": {}}]}), stderr="")
+            mw, pw = fm_boat.prepare_antigravity_auth(wal_tar, omp_bin="fake-omp", run=fake_run_wal)
+            self.assertEqual(mw, "json")
+            self.assertTrue(wal_seen["wal_exists"])
+            self.assertEqual(json.loads(pw.decode("utf-8"))["version"], 1)
+
+    def test_inject_credentials_uses_omp_auth_import_for_json_bundle(self):
+        import importlib.machinery, importlib.util
+        loader = importlib.machinery.SourceFileLoader("fm_boat_worker_ag", fm_boat.WORKER_BIN)
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        wk = importlib.util.module_from_spec(spec)
+        loader.exec_module(wk)
+        with tempfile.TemporaryDirectory() as td:
+            ag_json = os.path.join(td, "ag.json")
+            gh_hosts = os.path.join(td, "gh.yml")
+            open(ag_json, "w").write(json.dumps({"version": 1, "credentials": [{"provider": "antigravity-cli", "credential": {"type": "oauth"}}]}))
+            open(gh_hosts, "w").write("github.com:\n  oauth_token: gho_fake\n")
+            calls = []
+            orig_run = wk.subprocess.run
+            try:
+                def fake_run(cmd, **kw):
+                    calls.append((cmd, kw.get("input")))
+                    return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+                wk.subprocess.run = fake_run
+                wk._inject_credentials("boat", "bx_ag1", "base", ag_json, gh_hosts, gitlab=True)
+            finally:
+                wk.subprocess.run = orig_run
+            self.assertEqual(len(calls), 1)
+            cmd, inp = calls[0]
+            self.assertIn("omp auth import -", cmd[-1])
+            self.assertIn("rm -f \"$HOME/.omp/agent/agent.db\"", cmd[-1])
+            self.assertEqual([c["provider"] for c in json.loads(inp.decode("utf-8"))["credentials"]], ["antigravity-cli"])
+
+
+class TestRigKnowledgeBaseRouting(unittest.TestCase):
+    """Card fm-boat-kb-rig-only (owner standing rule 2026-12-07): all knowledge-base jobs route to omarchy-rig."""
+
+    GH_BOT = "https://github.com/owner/omp-discord-bot.git"
+    GH_KB = "https://github.com/owner/knowledge-bases.git"
+    GH_KB_CHAT = "git@github.com:owner/kb-chat.git"
+    ENV_MAP = {"owner/vertex-research-public": "omp-public"}
+
+    def _route(self, mode="auto", cwd="/home/u/Github/tools/omp-discord-bot", **kw):
+        kw.setdefault("repo_remote", self.GH_BOT)
+        kw.setdefault("off_flag", "")
+        kw.setdefault("env_map", self.ENV_MAP)
+        kw.setdefault("generic_env", "base")
+        return fm_boat.explain_boat_route(mode, cwd, **kw)
+
+    def test_kb_stack_and_area_route_to_rig(self):
+        for st in ("kb", "KB", "knowledge-bases", "knowledge-base", "kb-trading", "kb/options"):
+            env, why = self._route(stack=st)
+            self.assertIsNone(env, st)
+            self.assertIn("knowledge-base work runs on rig", why)
+            env, why = self._route(card={"id": "c1", "stack": st})
+            self.assertIsNone(env, st)
+            self.assertIn("knowledge-base work runs on rig", why)
+            env, why = self._route(card={"id": "c1", "area": st})
+            self.assertIsNone(env, st)
+            self.assertIn("knowledge-base work runs on rig", why)
+        for hdr in ("Flow: short\nStack: kb\n", "Flow: short\n- **Stack:** knowledge-bases\n"):
+            env, why = self._route(task_text=hdr)
+            self.assertIsNone(env, hdr)
+            self.assertIn("knowledge-base work runs on rig", why)
+        # Explicit Boat env is also blocked for KB stack
+        env, why = self._route(mode="base", stack="kb")
+        self.assertIsNone(env)
+        self.assertIn("knowledge-base work runs on rig", why)
+
+    def test_kb_repo_cwd_and_remote_route_to_rig(self):
+        for cwd in (
+            "/home/u/Github/knowledge-bases",
+            "/home/u/Github/knowledge-bases/trading/kwaant",
+            "/home/u/Github/knowledge-bases-wt-kb-marktalksinvesting-2",
+            "/home/u/Github/tools/kb-chat",
+            "/home/u/Github/tools/kb-ingest",
+            "/home/u/Github/tools/kb-chat-wt-fix-1",
+        ):
+            env, why = self._route(cwd=cwd)
+            self.assertIsNone(env, cwd)
+            self.assertIn("knowledge-base work runs on rig", why)
+        for remote in (
+            self.GH_KB,
+            self.GH_KB_CHAT,
+            "https://github.com/owner/kb-ingest.git",
+            "gitlab-rig:owner/knowledge-bases.git",
+        ):
+            env, why = self._route(cwd="/tmp/neutral", repo_remote=remote)
+            self.assertIsNone(env, remote)
+            self.assertIn("knowledge-base work runs on rig", why)
+        env, why = self._route(card={"id": "c1", "repo": "~/Github/knowledge-bases"})
+        self.assertIsNone(env)
+        self.assertIn("knowledge-base work runs on rig", why)
+        env, why = self._route(task_text="Flow: short\nRepo: `~/Github/knowledge-bases` (main)\n")
+        self.assertIsNone(env)
+        self.assertIn("knowledge-base work runs on rig", why)
+        for task_repo in (
+            "Flow: short\nRepo: **~/Github/tools/kb-custom**\n",
+            "Flow: short\nRepo: https://github.com/owner/kb-custom#readme\n",
+        ):
+            env, why = self._route(task_text=task_repo)
+            self.assertIsNone(env, task_repo)
+            self.assertIn("knowledge-base work runs on rig", why)
+        # Live git repo with neutral directory name but GitHub knowledge-bases origin
+        with tempfile.TemporaryDirectory() as td:
+            repo = os.path.join(td, "neutral-dir")
+            os.makedirs(repo)
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            subprocess.run(["git", "remote", "add", "origin", self.GH_KB], cwd=repo, check=True)
+            env, why = fm_boat.explain_boat_route("auto", repo, off_flag="", generic_env="base")
+            self.assertIsNone(env)
+            self.assertIn("knowledge-base work runs on rig", why)
+            why_direct = fm_boat.local_only_reason(cwd=repo)
+            self.assertIsNotNone(why_direct)
+            self.assertIn("knowledge-base work runs on rig", why_direct)
+
+    def test_kb_task_and_card_text_route_to_rig(self):
+        self.assertIn("kb-build", fm_boat.LOCAL_ONLY_RISKS)
+        for kw in (
+            dict(card={"id": "c1", "risk": "kb-build"}),
+            dict(task_text="Flow: short\nRisk: kb-build\n## Goal\nSync creator\n"),
+            dict(card={"id": "kb-marktalksinvesting"}),
+            dict(card={"id": "kbchat-spreadstrader-403"}),
+            dict(card={"id": "orphan-pr-knowledge-bases-27"}),
+            dict(label="kb-ingest @creator"),
+            dict(card={"id": "c1", "tags": ["kb", "youtube"]}),
+            dict(task_text="Flow: short\nTags: trading, kb\n"),
+            dict(card={"id": "c1", "t": "Build Instagram KB for @marktalksinvesting"}),
+            dict(card={"id": "c1", "t": "Delete source media for all existing knowledge bases"}),
+            dict(card={"id": "c1", "n": "Run kb-ingest and update kb-chat allowlist"}),
+            dict(task_text="# Update knowledge-base catalog\nFlow: short\n"),
+            dict(task_text="Flow: short\n## Goal\nIngest YouTube videos into the knowledge base.\n"),
+            dict(task_text="Flow: short\n## Goal\nRun kb-build for @codybjugan.\n"),
+            dict(task_text="Flow: short\n## Goal\nConsult kb-chat on 127.0.0.1:8787.\n"),
+            dict(task_text="Flow: short\n## Goal\nRun kb-ingest and KB scraping for @foo.\n"),
+            dict(task_text="Flow: short\n## Goal\nPush summaries to knowledge-bases/trading/kwaant.\n"),
+            dict(task_text="Flow: short\n## Goal\nKB @kwaant: 7-day delta check.\n"),
+            dict(task_text="Flow: short\nTags: [kb, youtube]\n"),
+            dict(task_text="Flow: short\n## Goal\nRebuild all KBs and update kb-builder.\n"),
+            dict(task_text="Flow: short\n## Goal\nRun KB chat health check and KB jobs.\n"),
+            dict(task_text="Flow: short\n## Goal\nBuilding a new youtube kb for @foo.\n"),
+            dict(task_text="Flow: short\n## Goal\nSync knowledgebase index.\n"),
+        ):
+            env, why = self._route(**kw)
+            self.assertIsNone(env, kw)
+            self.assertIn("knowledge-base work runs on rig", why, kw)
+
+    def test_kb_overrides_boat_only_and_explicit_env(self):
+        # card boat=off / host=rig with KB stack needs no spurious override warning
+        for extra in ({"boat": "off"}, {"host": "rig"}):
+            env, why = self._route(card={"id": "c1", "stack": "kb", **extra})
+            self.assertIsNone(env)
+            self.assertIn("rig need: knowledge-base", why)
+            self.assertNotIn("WARNING", why)
+        # boatOnly=1 fails closed (no Boat route -> refusal)
+        env, why = self._route(card={"id": "kb-foo", "stack": "kb", "boatOnly": "1"})
+        self.assertIsNone(env)
+        self.assertIn("knowledge-base work runs on rig", why)
+        self.assertIsNotNone(fm_boat.boat_only_refusal(env, why, "kb-foo"))
+        # Explicit --boat omp-public still refuses KB repo/task
+        env, why = self._route(mode="omp-public", cwd="/home/u/Github/knowledge-bases", repo_remote=self.GH_KB)
+        self.assertIsNone(env)
+        self.assertIn("knowledge-base work runs on rig", why)
+        # boatOnly=1 suppresses "Boat fallback" in task Host: rig header too
+        env, why = self._route(
+            card={"id": "c-bo", "host": "rig", "boatOnly": "1"},
+            task_text="Flow: short\nHost: rig (Boat fallback: lanes full)\n",
+        )
+        self.assertEqual(env, "base", why)
+
+    def test_non_kb_jobs_still_route_to_boat(self):
+        for kw in (
+            dict(card={"id": "bot-retry-fix", "stack": "meta-dev", "t": "Fix retry backoff in omp-discord-bot"}),
+            dict(cwd="/home/u/Github/tools/omp-discord-bot-wt-kb-fix"),
+            dict(task_text="Flow: short\n## Goal\nIncrease buffer size from 64 KB to 128 KB (500kb cap).\n"),
+            dict(task_text="Flow: short\n## Goal\nFix keyboard shortcut handling.\n"),
+            dict(task_text="Flow: short\nNon-goal: do not touch kb-chat or knowledge-bases\n## Goal\nFix timeout.\n"),
+            dict(task_text="Flow: short\nOut of scope: knowledge-base ingestion\n## Goal\nFix button label.\n"),
+            dict(cwd="/home/u/Github/tools/my-app/src/kb"),
+            dict(task_text="Flow: short\n## Goal\nRaise 64 KB stack limit and 16 KB index buffer.\n"),
+            dict(task_text="Flow: short\n## Goal\nSend 128 KB update payload and 32 KB delta frame (4 KB work area).\n"),
+            dict(task_text="Flow: short\n## Goal\nHandle non-KB jobs, non-KB stack, and 64-KB stack / 16-KB index limits.\n"),
+            dict(task_text="Flow: short\n## Context\nFix IV | Receipt blocked: kb-chat unreachable\n## Steps\n1. Run tests.\n"),
+        ):
+            env, why = self._route(**kw)
+            self.assertEqual(env, "base", (kw, why))
+        # Hostnames and GitHub orgs starting with kb- must NOT be flagged as KB repos
+        for remote in (
+            "https://github.com/kb-labs/unrelated-app.git",
+            "https://kb-gitlab.example.com/owner/unrelated-app.git",
+        ):
+            self.assertIsNone(fm_boat.rig_kb_local_reason(cwd="/tmp/neutral", repo_remote=remote), remote)
+            self.assertIsNone(fm_boat.local_only_reason(cwd="/tmp/neutral", repo_remote=remote), remote)
+        env, why = self._route(
+            cwd="/tmp/neutral",
+            repo_remote="https://github.com/kb-labs/unrelated-app.git",
+            env_map={"kb-labs/unrelated-app": "base"},
+        )
+        self.assertEqual(env, "base", why)
+        # Applied R11 receipt mentioning kb-chat in a non-KB card does NOT trigger rig_kb_local_reason
+        c_rec = {
+            "id": "openbb-iv",
+            "stack": "vertex",
+            "boatOnly": "1",
+            "n": "🧾 Receipt blocked: Blocked in Boat.dev cloud sandbox (bx_4qzpnay3): kb-chat (127.0.0.1:8787) unreachable.",
+        }
+        self.assertIsNone(fm_boat.rig_kb_local_reason(card=c_rec))
+        env, why = self._route(card=c_rec)
+        self.assertEqual(env, "base", why)
+        # Embedded R11 receipt line inside task_text (e.g. write_task_from_card Context) must NOT trigger KB routing,
+        # while a real KB instruction in a later section still routes to rig.
+        task_with_rec = (
+            "# Task: Fix openbb IV caveat\nFlow: short\n\n## Context (card note)\n"
+            "🧾 Receipt blocked: Blocked in Boat.dev cloud sandbox (bx_4qzpnay3): kb-chat (127.0.0.1:8787) unreachable.\n\n"
+            "## Steps\n1. Run unit tests.\n"
+        )
+        self.assertIsNone(fm_boat.rig_kb_local_reason(card=c_rec, task_text=task_with_rec))
+        env, why = self._route(card=c_rec, task_text=task_with_rec)
+        self.assertEqual(env, "base", why)
+        task_with_rec_and_kb_step = task_with_rec + "2. Run kb-ingest for @foo.\n"
+        env, why = self._route(card=c_rec, task_text=task_with_rec_and_kb_step)
+        self.assertIsNone(env)
+        self.assertIn("knowledge-base work runs on rig", why)
+
+    def test_fm_spawn_lane_model_respects_kb_stack(self):
+        sp = _load_script("fm-spawn")
+        conf = {"neonModel": "antigravity-cli/gemini-4-neon", "boatClaudeModel": "anthropic/claude-opus-5-5"}
+        with unittest.mock.patch.object(fm_boat, "resolve_boat_env", return_value="base"):
+            sp._ENV_CACHE.clear()
+            lane, start = sp.lane_model(
+                "anthropic/claude-opus-5-5",
+                "auto",
+                "/home/u/Github/tools/omp-discord-bot",
+                conf=conf,
+                stack="kb",
+            )
+            self.assertIsNone(lane)
+            self.assertEqual(start, "anthropic/claude-opus-5-5")
+
+    def test_fm_autogrind_boat_routable_respects_kb_stack(self):
+        ag = _load_script("fm-autogrind")
+        with unittest.mock.patch.object(ag, "repo_choice", return_value=("/home/u/Github/tools/omp-discord-bot", "stack")), \
+                unittest.mock.patch.object(fm_boat, "git_origin_url", return_value=self.GH_BOT), \
+                unittest.mock.patch.object(fm_boat, "BOAT_OFF_FLAG", ""), \
+                unittest.mock.patch.dict(os.environ, {"FM_BOAT_MODE": "auto"}):
+            self.assertTrue(
+                ag._boat_routable(
+                    {"id": "c-meta", "t": "Fix retry"},
+                    "meta-dev",
+                    "Flow: short\n## Goal\nFix retry\n",
+                    "auto",
+                )
+            )
+            self.assertFalse(
+                ag._boat_routable(
+                    {"id": "c-kb", "t": "Sync creator"},
+                    "kb",
+                    "Flow: short\n## Goal\nSync\n",
+                    "auto",
+                )
+            )
+
+    def test_kb_space_area_and_stack_header_and_remote_web_urls(self):
+        # Canonical space-separated "Knowledge Bases" area and Stack: header
+        for kw in (
+            dict(card={"id": "c1", "area": "Knowledge Bases"}),
+            dict(card={"id": "c1", "stack": "knowledge base"}),
+            dict(stack="Knowledge Bases"),
+            dict(task_text="Flow: short\nStack: knowledge bases\n## Goal\nSync creator\n"),
+            dict(task_text="Flow: short\n**Stack:** `Knowledge Bases`\n## Goal\nSync creator\n"),
+        ):
+            env, why = self._route(**kw)
+            self.assertIsNone(env, kw)
+            self.assertIn("knowledge-base work runs on rig", why, kw)
+        # Remote URLs with web-UI subpaths: KB repo matched, non-KB repo with kb-* filename ignored
+        for kb_url in (
+            "https://github.com/owner/kb-custom/tree/main",
+            "https://github.com/owner/kb-custom/pull/12",
+            "https://omarchy-rig.example-tailnet.ts.net:8446/owner/kb-custom/-/merge_requests/12",
+            "https://github.com/owner/knowledge-bases/blob/main/README.md",
+        ):
+            self.assertIsNotNone(fm_boat.rig_kb_local_reason(cwd="/tmp/neutral", repo_remote=kb_url), kb_url)
+        for non_kb_url in (
+            "https://github.com/owner/omp-discord-bot/blob/main/scripts/kb-helper.py",
+            "https://github.com/owner/omp-discord-bot/tree/main/kb-docs",
+            "https://github.com/kb-labs/actions",
+            "https://github.com/kb-labs/wiki",
+        ):
+            self.assertIsNone(fm_boat.rig_kb_local_reason(cwd="/tmp/neutral", repo_remote=non_kb_url), non_kb_url)
+        # Fenced code blocks and period-separated Receipt blocked: in task_text do NOT false-positive
+        for safe_task in (
+            "Flow: short\n## Context (card note)\nFix IV. Receipt blocked: kb-chat unreachable\n## Steps\n1. Run tests.\n",
+            "Flow: short\n## Debug log\n```\nERROR: kb-chat unreachable\nknowledge-base sync failed\n```\n## Steps\n1. Fix timeout.\n",
+        ):
+            env, why = self._route(task_text=safe_task)
+            self.assertEqual(env, "base", (safe_task, why))
+        # rig_kb_need produces a named rig need accepted by named_rig_need
+        need = fm_boat.rig_kb_need(fm_boat.rig_kb_local_reason(stack="kb"))
+        self.assertTrue(fm_boat.named_rig_need(need), need)
+        self.assertTrue(fm_boat.named_rig_need(fm_boat.rig_kb_need()), "default rig_kb_need")
+
+    def test_fm_spawn_early_gates_resolve_kb_stack_without_stack_flag(self):
+        import argparse
+        sp = _load_script("fm-spawn")
+        # Card with neutral area/title/cwd where resolve_stack resolves to "kb" (e.g. via STACK_KEYWORDS):
+        # 1) early boatOnly gate must forward resolved stack and refuse with EXIT_BOAT_ONLY before panes().
+        # 2) early --fresh-attempt --keep-tests gate must forward resolved stack so KB job is NOT refused with exit 5.
+        with tempfile.TemporaryDirectory() as td:
+            task_p = os.path.join(td, "task.md")
+            with open(task_p, "w") as f:
+                f.write("# Task: Sync notes\nFlow: short\n## Acceptance check\n- ok\n")
+            base_ns = dict(
+                label="sync-notes", cwd=td, task=task_p, card="c-kb-kw",
+                stack=None, boat="auto", rig_need=None, boat_only=False,
+                fresh_attempt=False, keep_tests=False, dry_run=True,
+                queue=None, queue_id=None, workspace=None, base=None,
+                no_worktree=True, isolate="auto",
+            )
+            card_bo = {"id": "c-kb-kw", "t": "Sync notes", "area": "general", "boatOnly": "1"}
+            args_bo = argparse.Namespace(**base_ns)
+            with unittest.mock.patch.object(sp, "_card_is_done", return_value=False), \
+                    unittest.mock.patch.object(sp, "resolve_cwd", return_value=None), \
+                    unittest.mock.patch.object(sp, "_card_for_boat", return_value=card_bo), \
+                    unittest.mock.patch.object(sp, "_receipt", return_value=None), \
+                    unittest.mock.patch.object(sp, "panes", side_effect=AssertionError("panes() must not run before early boatOnly refusal")), \
+                    unittest.mock.patch.object(sp, "resolve_stack", return_value="kb") as m_rs, \
+                    unittest.mock.patch.object(fm_boat, "git_origin_url", return_value=self.GH_BOT), \
+                    unittest.mock.patch.object(fm_boat, "BOAT_OFF_FLAG", ""):
+                rc = sp.spawn(args_bo)
+            self.assertEqual(rc, sp.EXIT_BOAT_ONLY)
+            m_rs.assert_called_with(None, "general", "Sync notes sync-notes", create=False)
+
+            # Now test --fresh-attempt --keep-tests: with resolve_stack -> "kb", early gate sees local route and does NOT return 5.
+            card_kt = {"id": "c-kb-kt", "t": "Sync notes", "area": "general"}
+            args_kt = argparse.Namespace(**{**base_ns, "card": "c-kb-kt", "fresh_attempt": True, "keep_tests": True})
+            sentinel = RuntimeError("passed-early-keep-tests-gate")
+            with unittest.mock.patch.object(sp, "_card_is_done", return_value=False), \
+                    unittest.mock.patch.object(sp, "resolve_cwd", return_value=None), \
+                    unittest.mock.patch.object(sp, "prepare_fresh_attempt", return_value={"keep_tests": True}), \
+                    unittest.mock.patch.object(sp, "_card_for_boat", return_value=card_kt), \
+                    unittest.mock.patch.object(sp, "_receipt", return_value=None), \
+                    unittest.mock.patch.object(sp, "panes", side_effect=sentinel), \
+                    unittest.mock.patch.object(sp, "resolve_stack", return_value="kb") as m_rs2, \
+                    unittest.mock.patch.object(fm_boat, "git_origin_url", return_value=self.GH_BOT), \
+                    unittest.mock.patch.object(fm_boat, "BOAT_OFF_FLAG", ""):
+                with self.assertRaises(RuntimeError) as ctx_err:
+                    sp.spawn(args_kt)
+            self.assertIs(ctx_err.exception, sentinel)
+            m_rs2.assert_called_with(None, "general", "Sync notes sync-notes", create=False)
+
+class TestBoatBillingDepletionAndAutoClear(unittest.TestCase):
+    """Card fm-spawn-rig-default-mac-overflow (owner 2026-12-08): Boat usage_depleted -> Rig default + auto-clear on reset."""
+
+    DEPLETED_BILLING_JSON = json.dumps({
+        "event": "billing.status",
+        "limits": {
+            "billingStatus": "depleted",
+            "blockedReason": "usage_depleted",
+            "startBlockedReason": "usage_depleted",
+            "canStart": False,
+            "subscriptionCurrentPeriodEnd": "2026-12-22T00:22:09.000Z",
+            "planIncluded": {"periodEnd": "2026-12-22T00:22:09.000Z", "vmHoursRemaining": 0},
+        },
+    })
+    ACTIVE_BILLING_JSON = json.dumps({
+        "event": "billing.status",
+        "limits": {
+            "billingStatus": "active",
+            "blockedReason": None,
+            "startBlockedReason": None,
+            "canStart": True,
+            "subscriptionCurrentPeriodEnd": "2027-01-22T00:22:09.000Z",
+            "planIncluded": {"periodEnd": "2027-01-22T00:22:09.000Z", "vmHoursRemaining": 555.56},
+        },
+    })
+
+    def test_parse_boat_billing_and_iso_ms(self):
+        period_ms = fm_boat.parse_iso_ms("2026-12-22T00:22:09.000Z")
+        self.assertEqual(period_ms, 1797898929000)
+        self.assertEqual(fm_boat.parse_iso_ms("2026-12-22T00:22:09Z"), 1797898929000)
+        self.assertIsNone(fm_boat.parse_iso_ms("not-a-timestamp"))
+
+        dep = fm_boat.parse_boat_billing("notice: checking\n" + self.DEPLETED_BILLING_JSON)
+        self.assertIsNotNone(dep)
+        self.assertFalse(dep["canStart"])
+        self.assertTrue(dep["depleted"])
+        self.assertEqual(dep["blockedReason"], "usage_depleted")
+        self.assertEqual(dep["periodEnd"], "2026-12-22T00:22:09.000Z")
+        self.assertEqual(dep["periodEndMs"], 1797898929000)
+
+        act = fm_boat.parse_boat_billing(self.ACTIVE_BILLING_JSON)
+        self.assertTrue(act["canStart"])
+        self.assertFalse(act["depleted"])
+        self.assertIsNone(fm_boat.parse_boat_billing(""))
+        self.assertIsNone(fm_boat.parse_boat_billing("not json"))
+
+        self.assertTrue(fm_boat.is_usage_depleted_error("Error: start blocked (usage_depleted)"))
+        self.assertTrue(fm_boat.is_usage_depleted_error('{"billingStatus": "depleted"}'))
+        self.assertFalse(fm_boat.is_usage_depleted_error("network timeout"))
+
+    def test_auto_boat_depleted_writes_without_env_and_protects_manual_flag(self):
+        with tempfile.TemporaryDirectory() as td:
+            off = os.path.join(td, "boat.off")
+            now_ms = 1796760000000
+            until_ms = 1797898929000
+            # Even with FM_BOAT_AUTO_OFF unset/0, AUTO_BILLING_TOKEN writes boat.off while quota/fastfail do not.
+            with mock.patch.dict(os.environ, {"FM_BOAT_AUTO_OFF": "0"}):
+                self.assertFalse(fm_boat.write_auto_boat_off(fm_boat.AUTO_QUOTA_TOKEN, until_ms, "q", off, now_ms=now_ms))
+                self.assertFalse(os.path.exists(off))
+                self.assertTrue(fm_boat.write_auto_boat_off(fm_boat.AUTO_BILLING_TOKEN, until_ms, "usage_depleted", off, now_ms=now_ms))
+                self.assertTrue(os.path.exists(off))
+                self.assertEqual(open(off).read().split()[:2], [fm_boat.AUTO_BILLING_TOKEN, str(until_ms)])
+
+            # Running auto-boat-depleted is never downgraded by quota or fast-fail even when FM_BOAT_AUTO_OFF=1.
+            with mock.patch.dict(os.environ, {"FM_BOAT_AUTO_OFF": "1"}):
+                self.assertFalse(fm_boat.write_auto_boat_off(fm_boat.AUTO_FASTFAIL_TOKEN, until_ms + 999999, "ff", off, now_ms=now_ms))
+                self.assertFalse(fm_boat.write_auto_boat_off(fm_boat.AUTO_QUOTA_TOKEN, until_ms + 999999, "q", off, now_ms=now_ms))
+                self.assertEqual(open(off).read().split()[0], fm_boat.AUTO_BILLING_TOKEN)
+
+            # Manual flag is never overwritten or cleared by AUTO_BILLING_TOKEN.
+            open(off, "w").write("owner-manual-hold\n")
+            self.assertFalse(fm_boat.write_auto_boat_off(fm_boat.AUTO_BILLING_TOKEN, until_ms + 999999, "dep", off, now_ms=now_ms))
+            self.assertIsNone(fm_boat.clear_auto_boat_off(until_ms + 999999, off, billing_ok=True))
+            self.assertEqual(open(off).read(), "owner-manual-hold\n")
+
+    def test_clear_auto_boat_off_billing_token_early_on_can_start_and_after_until(self):
+        with tempfile.TemporaryDirectory() as td:
+            off = os.path.join(td, "boat.off")
+            until_ms = 1797898929000
+            fm_boat.write_auto_boat_off(fm_boat.AUTO_BILLING_TOKEN, until_ms, "usage_depleted", off, now_ms=until_ms - 10000)
+            # Before until_ms with billing_ok=None or False: stays paused.
+            self.assertIsNone(fm_boat.clear_auto_boat_off(until_ms - 1, off, billing_ok=None))
+            self.assertIsNone(fm_boat.clear_auto_boat_off(until_ms - 1, off, billing_ok=False))
+            # Even at/after until_ms with billing_ok=False (still depleted): stays paused.
+            self.assertIsNone(fm_boat.clear_auto_boat_off(until_ms + 5000, off, billing_ok=False))
+            self.assertTrue(os.path.exists(off))
+            # Early clear when billing reports canStart: true (billing_ok=True).
+            self.assertEqual(fm_boat.clear_auto_boat_off(until_ms - 5000, off, billing_ok=True), fm_boat.AUTO_BILLING_TOKEN)
+            self.assertFalse(os.path.exists(off))
+            # Time-based clear when billing_ok=None and now_ms >= until_ms.
+            fm_boat.write_auto_boat_off(fm_boat.AUTO_BILLING_TOKEN, until_ms, "usage_depleted", off, now_ms=until_ms - 10000)
+            self.assertEqual(fm_boat.clear_auto_boat_off(until_ms, off, billing_ok=None), fm_boat.AUTO_BILLING_TOKEN)
+            self.assertFalse(os.path.exists(off))
+
+    def test_sync_boat_billing_lifecycle_pause_cache_clear_and_manual_preservation(self):
+        with tempfile.TemporaryDirectory() as td:
+            off = os.path.join(td, "boat.off")
+            cache = os.path.join(td, "boat-billing.json")
+            dep = fm_boat.parse_boat_billing(self.DEPLETED_BILLING_JSON)
+            act = fm_boat.parse_boat_billing(self.ACTIVE_BILLING_JSON)
+            t0 = 1796760000000
+            period_ms = dep["periodEndMs"]
+            calls = []
+
+            def fetch_dep():
+                calls.append("dep")
+                return dep
+
+            def fetch_act():
+                calls.append("act")
+                return act
+
+            # 1) First check sees usage_depleted -> writes boat.off until periodEndMs.
+            r1 = fm_boat.sync_boat_billing(t0, off_flag=off, state_path=cache, fetcher=fetch_dep, check_interval_ms=30 * 60_000)
+            self.assertEqual(r1["action"], "paused")
+            self.assertTrue(r1["alert"])
+            self.assertEqual(r1["untilMs"], period_ms)
+            self.assertTrue(os.path.exists(off))
+            self.assertEqual(len(calls), 1)
+
+            # 2) Within throttle window before periodEndMs -> cached, no CLI call.
+            r2 = fm_boat.sync_boat_billing(t0 + 60_000, off_flag=off, state_path=cache, fetcher=fetch_act, check_interval_ms=30 * 60_000)
+            self.assertEqual(r2["action"], "cached")
+            self.assertEqual(len(calls), 1)
+
+            # 3) At periodEndMs -> immediately re-checks even inside interval; canStart: true clears boat.off!
+            r3 = fm_boat.sync_boat_billing(period_ms, off_flag=off, state_path=cache, fetcher=fetch_act, check_interval_ms=999 * 3600_000)
+            self.assertEqual(r3["action"], "cleared")
+            self.assertEqual(r3["cleared"], fm_boat.AUTO_BILLING_TOKEN)
+            self.assertFalse(os.path.exists(off))
+            self.assertEqual(len(calls), 2)
+
+            # 4) Manual flag is never touched or cleared.
+            open(off, "w").write("2026-12-08 manual owner override\n")
+            r4 = fm_boat.sync_boat_billing(period_ms + 999 * 3600_000, off_flag=off, state_path=cache, fetcher=fetch_act, check_interval_ms=1000)
+            self.assertEqual(r4["action"], "manual_flag")
+            self.assertTrue(os.path.exists(off))
+
+    def test_explain_boat_route_reports_usage_depleted_rig_default(self):
+        with tempfile.TemporaryDirectory() as td:
+            off = os.path.join(td, "boat.off")
+            fm_boat.write_auto_boat_off(fm_boat.AUTO_BILLING_TOKEN, 1797898929000, "usage_depleted", off, now_ms=1796760000000)
+            env, why = fm_boat.explain_boat_route(
+                "auto", "/home/u/Github/trading/vertex-research-public",
+                repo_remote="https://github.com/owner/vertex-research-public.git",
+                off_flag=off,
+            )
+            self.assertIsNone(env)
+            self.assertIn("kill switch", why)
+            self.assertIn("usage_depleted -> rig default", why)
+
+    def test_boat_worker_usage_depleted_sets_boat_off_and_requeues_planned(self):
+        bw = _load_script("fm-boat-worker")
+        with tempfile.TemporaryDirectory() as td:
+            off = os.path.join(td, "boat.off")
+            task_p = os.path.join(td, "task.md")
+            ledger = os.path.join(td, "ledger.jsonl")
+            open(task_p, "w").write("# Task\nFlow: short\n## Acceptance check\n- ok\n")
+            fm_calls = []
+            alerts = []
+            dep = fm_boat.parse_boat_billing(self.DEPLETED_BILLING_JSON)
+
+            def fake_run(cmd, *a, **kw):
+                return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="Error: cannot start sandbox: usage_depleted")
+
+            def fake_fm(*args):
+                fm_calls.append(args)
+                return subprocess.CompletedProcess(["fm", *args], 0, stdout="", stderr="")
+
+            with mock.patch.object(fm_boat, "BOAT_OFF_FLAG", off), \
+                    mock.patch.object(fm_boat, "fetch_boat_billing", return_value=dep), \
+                    mock.patch.object(bw.subprocess, "run", side_effect=fake_run), \
+                    mock.patch.object(bw, "_fm", side_effect=fake_fm), \
+                    mock.patch.object(bw, "_alert", side_effect=alerts.append), \
+                    mock.patch.object(bw, "_card_boat_only", return_value=False):
+                rc = bw.main(["--env", "omp-public", "--name", "test-dep", "--task", task_p, "--card", "c-dep", "--ledger", ledger])
+            self.assertEqual(rc, bw.fm_boat_gitlab.FALLBACK_EXIT)
+            self.assertTrue(os.path.exists(off))
+            self.assertEqual(open(off).read().split()[:2], [fm_boat.AUTO_BILLING_TOKEN, str(dep["periodEndMs"])])
+            self.assertEqual(len(alerts), 1)
+            self.assertIn("usage_depleted", alerts[0])
+            self.assertTrue(any(c[:3] == ("set", "c-dep", "planned") for c in fm_calls))
+            self.assertTrue(any(c == ("field", "c-dep", "job", "-") for c in fm_calls))
+            self.assertFalse(any(c[0] == "receipt" and c[2] == "failed" for c in fm_calls))
+
+    def test_autogrind_boat_depleted_defaults_to_rig_and_clears_on_billing_reset(self):
+        ag = _load_script("fm-autogrind")
+        logs = []
+        ag.log = logs.append
+        with tempfile.TemporaryDirectory() as td:
+            off = os.path.join(td, "boat.off")
+            dep = fm_boat.parse_boat_billing(self.DEPLETED_BILLING_JSON)
+            act = fm_boat.parse_boat_billing(self.ACTIVE_BILLING_JSON)
+            t0 = 1796760000000
+            ag.BOAT_OFF = off
+
+            # Proactive sync detects usage_depleted -> writes boat.off.
+            with mock.patch.object(ag.SP, "wall_alert"):
+                res = ag.sync_boat_billing_state(t0, ag.DEFAULTS, dry_run=False, billing=lambda: dep)
+            self.assertEqual(res["action"], "paused")
+            self.assertTrue(os.path.exists(off))
+
+            # While boat.off exists, free_slots sets Boat neon=0 so pick() defaults to rig claude lane!
+            cards = [
+                {"id": "c-rig-def", "s": "planned", "stack": "vertex", "t": "Normal task"},
+                {"id": "c-bo", "s": "planned", "stack": "vertex", "t": "Boat only task", "boatOnly": "1"},
+            ]
+            conf = {**ag.DEFAULTS, "defaultCap": 2, "neonModel": "antigravity-cli/gemini-4-neon"}
+            with mock.patch.object(ag.SP, "live_slots", return_value={}), \
+                    mock.patch.object(ag.SP, "reservations", return_value=[]), \
+                    mock.patch.object(ag.SP, "read_jsonl", return_value=[]), \
+                    mock.patch.object(ag.SP, "boat_tabs", return_value=set()), \
+                    mock.patch.object(ag.SP, "mac_tabs", return_value=set()), \
+                    mock.patch.object(ag.SP, "stack_caps", return_value={"vertex": 2}):
+                lanes = {}
+                free, _detail = ag.free_slots(cards, conf, [], lanes=lanes, neon_open=True, boat_claude_open=False)
+            self.assertEqual(lanes["vertex"]["neon"], 0)
+            self.assertEqual(lanes["vertex"]["claude"], 2)
+            self.assertEqual(free["vertex"], 2)
+
+            ctx = {
+                "byId": {c["id"]: c for c in cards}, "holds": {}, "cfg": conf, "now": t0,
+                "recent": {}, "freeze": None, "queued": set(), "budget": 4,
+                "stackOf": lambda c: "vertex", "tries": {}, "progress": {}, "receipts": {},
+                "lanes": lanes, "boatOk": lambda *_: False,
+            }
+            with mock.patch.object(ag, "task_path", return_value=None), \
+                    mock.patch.object(ag, "skip_reason", return_value=None):
+                starts, _skipped = ag.pick(cards, ctx, free)
+            self.assertEqual([c["id"] for c, _ in starts], ["c-rig-def"])
+            self.assertEqual(ctx["laneOf"]["c-rig-def"], "claude")
+            self.assertIn("c-bo", ctx["waits"])
+
+            # When billing reports canStart: true at reset, clear_auto_boat_off removes boat.off!
+            cleared = ag.clear_auto_boat_off(dep["periodEndMs"], conf, billing=lambda: act)
+            self.assertTrue(cleared)
+            self.assertFalse(os.path.exists(off))
+            self.assertTrue(any("Boat billing credits reset" in ln for ln in logs))
+
+
+class TestRigOverflowToMac(unittest.TestCase):
+    """Card fm-spawn-rig-default-mac-overflow (owner 2026-12-08): Rig overflow -> omarchy-mac over SSH."""
+
+    def test_mac_overflow_enabled_cap_and_threshold(self):
+        import fm_mac
+        with tempfile.TemporaryDirectory() as td:
+            off = os.path.join(td, "mac-overflow.off")
+            self.assertEqual(fm_mac.mac_overflow_enabled("auto", off_flag=off, env={})[0], True)
+            self.assertEqual(fm_mac.mac_overflow_enabled("off", off_flag=off, env={})[0], False)
+            self.assertEqual(fm_mac.mac_overflow_enabled("auto", off_flag=off, env={"FM_MAC_OVERFLOW": "0"})[0], False)
+            open(off, "w").close()
+            self.assertEqual(fm_mac.mac_overflow_enabled("auto", off_flag=off, env={})[0], False)
+
+        self.assertEqual(fm_mac.mac_overflow_cap({}, {}), fm_mac.DEFAULT_MAC_MAX_JOBS)
+        self.assertEqual(fm_mac.mac_overflow_cap({"macOverflowMax": 5}, {}), 5)
+        self.assertEqual(fm_mac.mac_overflow_cap({"macOverflowMax": 5}, {"FM_MAC_MAX_JOBS": "2"}), 2)
+        self.assertEqual(fm_mac.rig_overflow_threshold({}, {}), 0)
+        self.assertEqual(fm_mac.rig_overflow_threshold({"rigOverflowThreshold": 8}, {}), 8)
+        self.assertEqual(fm_mac.rig_overflow_threshold({"rigOverflowThreshold": 8}, {"FM_RIG_OVERFLOW_CAP": "4"}), 4)
+
+    def test_mac_ineligible_reason_blocks_rig_bound_boat_only_risks_and_gpu_browser(self):
+        import fm_mac
+        with tempfile.TemporaryDirectory() as td:
+            subprocess.run(["git", "init", "-q", td], check=True)
+            # Normal non-rig-bound git task is eligible.
+            self.assertIsNone(
+                fm_mac.mac_ineligible_reason(
+                    cwd=td, card={"id": "c-ok", "risk": "code"}, stack="vertex",
+                    task_text="# Fix parser\nFlow: short\n## Acceptance check\n- tests pass\n",
+                    repo_remote="https://github.com/owner/vertex-research-public.git",
+                    check_git=True,
+                )
+            )
+            # Boat-only cards never overflow to Mac.
+            self.assertIsNotNone(fm_mac.mac_ineligible_reason(cwd=td, card={"id": "c-bo", "boatOnly": "1"}))
+            self.assertIsNotNone(fm_mac.mac_ineligible_reason(cwd=td, boat_only=True))
+            # Rig-bound tasks (systemd, Herdr, GPU, rig files, RemoteVPS, KB) stay on rig.
+            for bad_task in (
+                "Run systemctl --user restart foo.service\n",
+                "Open a herdr tab for this\n",
+                "Edit ~/.config/omp-discord/config.json\n",
+                "Run nvidia-smi and check GPU load\n",
+                "Host: rig (rig files)\n",
+                "Run puppeteer headless chrome e2e tests\n",
+                "Run ssh root@remote-vps status\n",
+            ):
+                self.assertIsNotNone(fm_mac.mac_ineligible_reason(cwd=td, task_text=bad_task), bad_task)
+            # Local-only risks (service-deploy, kb-build, secrets, orders) stay on rig.
+            for rk in ("service-deploy", "kb-build", "secrets", "orders"):
+                self.assertIsNotNone(fm_mac.mac_ineligible_reason(cwd=td, risk=rk), rk)
+            # Elevated isolation and --keep-tests stay on rig.
+            self.assertIsNotNone(fm_mac.mac_ineligible_reason(cwd=td, iso_profile="service-deploy"))
+            self.assertIsNotNone(fm_mac.mac_ineligible_reason(cwd=td, keep_tests=True))
+            # Non-git folder is ineligible when check_git=True.
+            with tempfile.TemporaryDirectory() as non_git:
+                self.assertIsNotNone(fm_mac.mac_ineligible_reason(cwd=non_git, check_git=True))
+    def test_check_mac_reachable_caches_and_enforces_batch_and_host_keys(self):
+        import fm_mac
+        seen_cmds = []
+
+        def fake_run(cmd, *a, **kw):
+            seen_cmds.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, stdout="Linux\nmac-ready\n", stderr="")
+
+        with tempfile.TemporaryDirectory() as td:
+            health = os.path.join(td, "mac-health.json")
+            off = os.path.join(td, "mac-overflow.off")
+            t0 = 1_700_000_000_000
+            with mock.patch.object(fm_mac.subprocess, "run", side_effect=fake_run):
+                ok, why = fm_mac.check_mac_reachable("omarchy-mac", state_path=health, off_flag=off, now_ms=t0, env={})
+                self.assertTrue(ok, why)
+                self.assertEqual(len(seen_cmds), 1)
+                self.assertIn("BatchMode=yes", seen_cmds[0])
+                self.assertIn("StrictHostKeyChecking=yes", seen_cmds[0])
+                # Cached within HEALTH_OK_TTL_MS -> no second SSH call.
+                ok2, _ = fm_mac.check_mac_reachable("omarchy-mac", state_path=health, off_flag=off, now_ms=t0 + 10_000, env={})
+                self.assertTrue(ok2)
+                self.assertEqual(len(seen_cmds), 1)
+
+            # Unreachable Mac fails closed.
+            ok_down, why_down = fm_mac.check_mac_reachable(
+                "omarchy-mac", state_path=health, off_flag=off, now_ms=t0 + 999_999,
+                probe=lambda h, to: (False, "ssh omarchy-mac timed out after 5s"), env={},
+            )
+            self.assertFalse(ok_down)
+            self.assertIn("timed out", why_down)
+
+    def test_mac_worker_remote_script_non_disruptive_and_safe(self):
+        mw = _load_script("fm-mac-worker")
+        script = mw.build_remote_script(
+            work_dir="/tmp/fm-mac-worker/c1-123",
+            rig_host="omarchy-rig",
+            rig_repo="/home/owner/Github/trading/vertex-research-public",
+            branch="ws/c1-fix",
+            base_branch="main",
+            card="c1",
+            stack="vertex",
+            model="antigravity-cli/gemini-4-neon",
+            nice_level=10,
+            pane="wB:p99",
+        )
+        self.assertIn("trap cleanup EXIT", script)
+        self.assertIn("nice -n 10 omp -p", script)
+        self.assertIn("StrictHostKeyChecking=yes", script)
+        self.assertIn("BatchMode=yes", script)
+        self.assertIn("git push origin HEAD:refs/heads/ws/c1-fix", script)
+        self.assertNotIn("--force", script)
+        self.assertNotIn("hyprctl", script)
+        with self.assertRaises(ValueError):
+            mw.build_remote_script(
+                work_dir="/tmp/x", rig_host="omarchy-rig", rig_repo="/tmp/r",
+                branch="--bad-branch", base_branch="main", card="c1", stack="vertex",
+                model="", nice_level=10, pane="wB:p1",
+            )
+
+    def test_fm_spawn_rig_default_and_mac_overflow_on_cap_and_threshold(self):
+        import fm_mac
+        sp = _load_script("fm-spawn")
+        with tempfile.TemporaryDirectory() as td:
+            repo = os.path.join(td, "repo")
+            os.makedirs(repo)
+            subprocess.run(["git", "init", "-q", "-b", "main", repo], check=True)
+            subprocess.run(["git", "-C", repo, "config", "user.email", "t@t"], check=True)
+            subprocess.run(["git", "-C", repo, "config", "user.name", "t"], check=True)
+            open(os.path.join(repo, "f.txt"), "w").write("hi\n")
+            subprocess.run(["git", "-C", repo, "add", "f.txt"], check=True)
+            subprocess.run(["git", "-C", repo, "commit", "-q", "-m", "init"], check=True)
+            subprocess.run(["git", "-C", repo, "remote", "add", "origin", "https://github.com/owner/vertex-research-public.git"], check=True)
+            task_p = os.path.join(td, "task.md")
+            open(task_p, "w").write("# Normal feature\nFlow: short\n## Acceptance check\n- tests pass\n")
+            off = os.path.join(td, "boat.off")
+            fm_boat.write_auto_boat_off(fm_boat.AUTO_BILLING_TOKEN, 1797898929000, "usage_depleted", off, now_ms=1796760000000)
+
+            def make_args(**kw):
+                base = dict(
+                    label="overflow-job", cwd=repo, task=task_p, card="c-ovf", stack="vertex",
+                    slug=None, base="main", model=None, workspace="wT", no_worktree=False,
+                    boat="auto", rig_need=None, boat_only=False, isolate="off", dry_run=True,
+                    queue=None, queue_id=None, queue_attempts=0, queue_ts=0, queue_alerted=0,
+                    queue_spilled_from=None, queue_handoff=None, mac_overflow="auto",
+                    fresh_attempt=None, keep_tests=[], prior_branch=None, failure_note=None,
+                )
+                base.update(kw)
+                return argparse.Namespace(**base)
+
+            # 1) Boat depleted + rig has free slot (0/1) -> runs on rig default (NOT Mac, NOT Boat).
+            args_rig = make_args()
+            with mock.patch.dict(os.environ, {"FM_MAC_OVERFLOW": "auto", "FM_MAC_MAX_JOBS": "3", "FM_RIG_OVERFLOW_CAP": "0"}), \
+                    mock.patch.object(fm_boat, "BOAT_OFF_FLAG", off), \
+                    mock.patch.object(fm_mac, "MAC_OFF_FLAG", os.path.join(td, "no-mac.off")), \
+                    mock.patch.object(sp, "STATE", td), \
+                    mock.patch.object(sp, "QUEUE", os.path.join(td, "queued.jsonl")), \
+                    mock.patch.object(sp, "SPAWNED", os.path.join(td, "spawned.jsonl")), \
+                    mock.patch.object(sp, "RESERVED", os.path.join(td, "reserved.json")), \
+                    mock.patch.object(sp, "SLOTS_LOCK", os.path.join(td, "slots.lock")), \
+                    mock.patch.object(sp, "card_list", return_value=[{"id": "c-ovf", "s": "planned", "stack": "vertex"}]), \
+                    mock.patch.object(sp, "stack_caps", return_value={"vertex": 1}), \
+                    mock.patch.object(sp, "live_slots", return_value={}), \
+                    mock.patch.object(sp, "panes", return_value=[]):
+                q_res = sp.cap_check(args_rig, "vertex", "wT", task_text=open(task_p).read(), repo_cwd=repo)
+            self.assertIsNone(q_res)
+            self.assertFalse(getattr(args_rig, "_mac_overflow", False))
+
+            # 2) Boat depleted + rig cap full (1/1) + Mac reachable -> overflows to omarchy-mac!
+            args_mac = make_args()
+            with mock.patch.dict(os.environ, {"FM_MAC_OVERFLOW": "auto", "FM_MAC_MAX_JOBS": "3", "FM_RIG_OVERFLOW_CAP": "0"}), \
+                    mock.patch.object(fm_boat, "BOAT_OFF_FLAG", off), \
+                    mock.patch.object(fm_mac, "MAC_OFF_FLAG", os.path.join(td, "no-mac.off")), \
+                    mock.patch.object(fm_mac, "check_mac_reachable", return_value=(True, "reachable")), \
+                    mock.patch.object(sp, "STATE", td), \
+                    mock.patch.object(sp, "QUEUE", os.path.join(td, "queued.jsonl")), \
+                    mock.patch.object(sp, "SPAWNED", os.path.join(td, "spawned.jsonl")), \
+                    mock.patch.object(sp, "RESERVED", os.path.join(td, "reserved.json")), \
+                    mock.patch.object(sp, "SLOTS_LOCK", os.path.join(td, "slots.lock")), \
+                    mock.patch.object(sp, "card_list", return_value=[{"id": "c-ovf", "s": "planned", "stack": "vertex"}]), \
+                    mock.patch.object(sp, "stack_caps", return_value={"vertex": 1}), \
+                    mock.patch.object(sp, "live_slots", return_value={"c-busy": "wT:t1"}), \
+                    mock.patch.object(sp, "panes", return_value=[{"pane_id": "wT:p1", "tab_id": "wT:t1"}]):
+                q_res2 = sp.cap_check(args_mac, "vertex", "wT", task_text=open(task_p).read(), repo_cwd=repo)
+            self.assertIsNone(q_res2)
+            self.assertTrue(getattr(args_mac, "_mac_overflow", False))
+            self.assertEqual(args_mac._mac_host, "omarchy-mac")
+
+            # 3) Rig cap full + Mac UNREACHABLE -> queues normally instead of failing or dropping!
+            args_down = make_args(dry_run=False)
+            with mock.patch.dict(os.environ, {"FM_MAC_OVERFLOW": "auto", "FM_MAC_MAX_JOBS": "3", "FM_RIG_OVERFLOW_CAP": "0"}), \
+                    mock.patch.object(fm_boat, "BOAT_OFF_FLAG", off), \
+                    mock.patch.object(fm_mac, "MAC_OFF_FLAG", os.path.join(td, "no-mac.off")), \
+                    mock.patch.object(fm_mac, "check_mac_reachable", return_value=(False, "ssh timed out")), \
+                    mock.patch.object(sp, "STATE", td), \
+                    mock.patch.object(sp, "QUEUE", os.path.join(td, "queued.jsonl")), \
+                    mock.patch.object(sp, "SPAWNED", os.path.join(td, "spawned.jsonl")), \
+                    mock.patch.object(sp, "RESERVED", os.path.join(td, "reserved.json")), \
+                    mock.patch.object(sp, "SLOTS_LOCK", os.path.join(td, "slots.lock")), \
+                    mock.patch.object(sp, "card_list", return_value=[{"id": "c-ovf", "s": "planned", "stack": "vertex"}]), \
+                    mock.patch.object(sp, "stack_caps", return_value={"vertex": 1}), \
+                    mock.patch.object(sp, "live_slots", return_value={"c-busy": "wT:t1"}), \
+                    mock.patch.object(sp, "panes", return_value=[{"pane_id": "wT:p1", "tab_id": "wT:t1"}]):
+                q_res3 = sp.cap_check(args_down, "vertex", "wT", task_text=open(task_p).read(), repo_cwd=repo)
+            self.assertIsNotNone(q_res3)
+            self.assertTrue(q_res3.get("queued"))
+            self.assertFalse(getattr(args_down, "_mac_overflow", False))
+
+            # 4) Rig cap full + RIG-BOUND task -> queues on rig, NEVER overflows to Mac!
+            args_rigbound = make_args(dry_run=True)
+            with mock.patch.dict(os.environ, {"FM_MAC_OVERFLOW": "auto", "FM_MAC_MAX_JOBS": "3", "FM_RIG_OVERFLOW_CAP": "0"}), \
+                    mock.patch.object(fm_boat, "BOAT_OFF_FLAG", off), \
+                    mock.patch.object(fm_mac, "MAC_OFF_FLAG", os.path.join(td, "no-mac.off")), \
+                    mock.patch.object(fm_mac, "check_mac_reachable", return_value=(True, "reachable")), \
+                    mock.patch.object(sp, "STATE", td), \
+                    mock.patch.object(sp, "QUEUE", os.path.join(td, "queued2.jsonl")), \
+                    mock.patch.object(sp, "SPAWNED", os.path.join(td, "spawned.jsonl")), \
+                    mock.patch.object(sp, "RESERVED", os.path.join(td, "reserved.json")), \
+                    mock.patch.object(sp, "SLOTS_LOCK", os.path.join(td, "slots.lock")), \
+                    mock.patch.object(sp, "card_list", return_value=[{"id": "c-ovf", "s": "planned", "stack": "vertex"}]), \
+                    mock.patch.object(sp, "stack_caps", return_value={"vertex": 1}), \
+                    mock.patch.object(sp, "live_slots", return_value={"c-busy": "wT:t1"}), \
+                    mock.patch.object(sp, "panes", return_value=[{"pane_id": "wT:p1", "tab_id": "wT:t1"}]):
+                q_res4 = sp.cap_check(args_rigbound, "vertex", "wT", task_text="Flow: short\nRestart systemctl --user foo.service\n", repo_cwd=repo)
+            self.assertIsNotNone(q_res4)
+            self.assertTrue(q_res4.get("queued"))
+            self.assertFalse(getattr(args_rigbound, "_mac_overflow", False))
+
+    def test_fm_autogrind_rig_overflow_picks_mac_lane_and_respects_global_cap(self):
+        ag = _load_script("fm-autogrind")
+        with tempfile.TemporaryDirectory() as td:
+            off = os.path.join(td, "boat.off")
+            fm_boat.write_auto_boat_off(fm_boat.AUTO_BILLING_TOKEN, 1797898929000, "usage_depleted", off, now_ms=1796760000000)
+            ag.BOAT_OFF = off
+            cards = [
+                {"id": "c-m1", "s": "planned", "stack": "vertex", "t": "Overflow 1"},
+                {"id": "c-m2", "s": "planned", "stack": "glen-ross", "t": "Overflow 2"},
+                {"id": "c-m3", "s": "planned", "stack": "vertex", "t": "Overflow 3 (over global cap)"},
+                {"id": "c-rig", "s": "planned", "stack": "vertex", "t": "Rig only", "risk": "service-deploy"},
+                {"id": "c-bo", "s": "planned", "stack": "vertex", "t": "Boat only", "boatOnly": "1"},
+            ]
+            conf = {**ag.DEFAULTS, "defaultCap": 1, "macOverflowMax": 2, "_macOpen": True}
+            # Both stacks at rig local cap (1/1), Boat paused, 0 Mac jobs active -> 2 global Mac overflow slots.
+            with mock.patch.dict(os.environ, {"FM_MAC_OVERFLOW": "auto", "FM_MAC_MAX_JOBS": ""}), \
+                    mock.patch.object(ag.SP, "live_slots", side_effect=lambda st, p, c: {f"busy-{st}": f"wT:t-{st}"}), \
+                    mock.patch.object(ag.SP, "reservations", return_value=[]), \
+                    mock.patch.object(ag.SP, "read_jsonl", return_value=[]), \
+                    mock.patch.object(ag.SP, "boat_tabs", return_value=set()), \
+                    mock.patch.object(ag.SP, "mac_tabs", return_value=set()), \
+                    mock.patch.object(ag.SP, "stack_caps", return_value={"vertex": 1, "glen-ross": 1}):
+                lanes = {}
+                free, detail = ag.free_slots(cards, conf, [], lanes=lanes, neon_open=True, boat_claude_open=False)
+            self.assertEqual(lanes["vertex"], {"claude": 0, "neon": 0, "boatclaude": 0, "mac": 2})
+            self.assertEqual(lanes["glen-ross"], {"claude": 0, "neon": 0, "boatclaude": 0, "mac": 2})
+            self.assertIn("mac 0/2", detail["vertex"])
+
+            ctx = {
+                "byId": {c["id"]: c for c in cards}, "holds": {}, "cfg": conf, "now": 1796760000000,
+                "recent": {}, "freeze": None, "queued": set(), "budget": 6,
+                "stackOf": lambda c: c["stack"], "tries": {}, "progress": {}, "receipts": {},
+                "lanes": lanes, "boatOk": lambda *_: False,
+                "macOk": lambda c, st, txt: c.get("risk") != "service-deploy",
+            }
+            with mock.patch.object(ag, "task_path", return_value=None), \
+                    mock.patch.object(ag, "skip_reason", return_value=None):
+                starts, _skipped = ag.pick(cards, ctx, free)
+            # Exactly 2 non-rig-bound cards start on Mac lane (global cap 2 across both stacks); c-m3, c-rig, c-bo wait.
+            self.assertEqual([c["id"] for c, _ in starts], ["c-m1", "c-m2"])
+            self.assertEqual(ctx["laneOf"]["c-m1"], "mac")
+            self.assertEqual(ctx["laneOf"]["c-m2"], "mac")
+            self.assertIn("c-m3", ctx["waits"])
+            self.assertIn("c-rig", ctx["waits"])
+            self.assertIn("c-bo", ctx["waits"])
+
+            # Verify launch() passes --mac-overflow on when lane == "mac".
+            ok_l, dry_cmd = ag.launch(
+                cards[0], "vertex", "/tmp/repo", "/tmp/brief.md", True,
+                ws="wT", boat="auto", model="antigravity-cli/gemini-4-neon", mac_overflow="on",
+            )
+            self.assertTrue(ok_l)
+            self.assertIn("--mac-overflow on", dry_cmd)
+
+    def test_review_r1_regressions(self):
+        """Regression coverage for fresh-context diff review R1 findings."""
+        import fm_mac
+
+        # 1) fm-mac-worker quotes fm args via printf %q, forwards HERDR_PANE_ID, sets GIT_SSH_COMMAND, preserves workdir on push fail
+        mw = _load_script("fm-mac-worker")
+        script = mw.build_remote_script(
+            work_dir="/tmp/fm-mac-worker/r1-1", rig_host="omarchy-rig", rig_repo="/tmp/repo",
+            branch="ws/r1", base_branch="main", card="c-r1", stack="meta-dev",
+            model="", nice_level=10, pane="wB:p42",
+        )
+        self.assertIn("printf '%q'", script)
+        self.assertIn("HERDR_PANE_ID=$(printf '%q'", script)
+        self.assertIn("GIT_SSH_COMMAND=", script)
+        self.assertIn("GIT_TERMINAL_PROMPT=0", script)
+        self.assertIn("KEEP_WORKDIR=1", script)
+
+        # 2) --fresh-attempt is ineligible for Mac overflow
+        self.assertIsNotNone(fm_mac.mac_ineligible_reason(fresh_attempt=True))
+
+        # 3) check_mac_reachable(dry_run=True) does not invoke SSH or write cache
+        with tempfile.TemporaryDirectory() as td:
+            health = os.path.join(td, "mac-health.json")
+            off = os.path.join(td, "no-mac.off")
+            with mock.patch.object(fm_mac.subprocess, "run", side_effect=AssertionError("dry_run must not run ssh")):
+                ok_dry, why_dry = fm_mac.check_mac_reachable("omarchy-mac", state_path=health, off_flag=off, dry_run=True, env={})
+            self.assertFalse(ok_dry)
+            self.assertIn("dry-run", why_dry)
+            self.assertFalse(os.path.exists(health))
+
+        # 4) sync_boat_billing throttles blocked_other after periodEnd instead of hammering every tick
+        with tempfile.TemporaryDirectory() as td:
+            off = os.path.join(td, "boat.off")
+            cache = os.path.join(td, "boat-billing.json")
+            until_ms = 1797898929000
+            fm_boat.write_auto_boat_off(fm_boat.AUTO_BILLING_TOKEN, until_ms, "usage_depleted", off, now_ms=until_ms - 10_000)
+            calls = []
+            other = {"canStart": False, "billingStatus": "active", "blockedReason": "rate_limited", "depleted": False, "periodEnd": None, "periodEndMs": None}
+            r1 = fm_boat.sync_boat_billing(until_ms + 1000, off_flag=off, state_path=cache, fetcher=lambda: (calls.append(1) or other), check_interval_ms=30 * 60_000)
+            self.assertEqual(r1["action"], "blocked_other")
+            r2 = fm_boat.sync_boat_billing(until_ms + 60_000, off_flag=off, state_path=cache, fetcher=lambda: (calls.append(2) or other), check_interval_ms=30 * 60_000)
+            self.assertEqual(r2["action"], "cached")
+            self.assertEqual(len(calls), 1)
+
+        # 5) fm-spawn NEON_DEFAULTS and fm-autogrind DEFAULTS preserve macOverflowMax / rigOverflowThreshold;
+        #    resolve_launch_model clears paused Antigravity model for lane == "mac"; intra-tick rigThreshRem spills to mac.
+        sp = _load_script("fm-spawn")
+        ag = _load_script("fm-autogrind")
+        self.assertIn("macOverflowMax", sp.NEON_DEFAULTS)
+        self.assertIn("rigOverflowThreshold", sp.NEON_DEFAULTS)
+        self.assertIn("macOverflowMax", ag.DEFAULTS)
+        self.assertIn("rigOverflowThreshold", ag.DEFAULTS)
+        self.assertIsNone(ag.resolve_launch_model({"id": "c1"}, {"neonModel": "antigravity-cli/gemini-4-neon"}, "mac", False))
+        cards = [
+            {"id": "c-t1", "s": "planned", "stack": "vertex", "t": "T1"},
+            {"id": "c-t2", "s": "planned", "stack": "vertex", "t": "T2"},
+        ]
+        lanes_t = {"vertex": {"claude": 2, "neon": 0, "boatclaude": 0, "mac": 2}}
+        ctx_t = {
+            "byId": {c["id"]: c for c in cards}, "holds": {}, "cfg": ag.DEFAULTS, "now": 1796760000000,
+            "recent": {}, "freeze": None, "queued": set(), "budget": 4,
+            "stackOf": lambda c: "vertex", "tries": {}, "progress": {}, "receipts": {},
+            "lanes": lanes_t, "boatOk": lambda *_: False, "macOk": lambda *_: True,
+            "rigThreshRem": 1,
+        }
+        with mock.patch.object(ag, "task_path", return_value=None), mock.patch.object(ag, "skip_reason", return_value=None):
+            st_t, _ = ag.pick(cards, ctx_t, {"vertex": 4})
+        self.assertEqual([c["id"] for c, _ in st_t], ["c-t1", "c-t2"])
+        self.assertEqual(ctx_t["laneOf"], {"c-t1": "claude", "c-t2": "mac"})
+
+        # 6) fm_switches reports OFF properly for FM_MAC_OVERFLOW=0 and mac-overflow.off
+        sys.path.insert(0, os.path.join(os.path.dirname(HERE), "kit", "bin"))
+        import fm_switches as fms
+        sw_env = next(s for s in fms.SWITCHES if s["name"] == "mac-overflow (env)")
+        self.assertEqual(fms.switch_state(sw_env, {"FM_MAC_OVERFLOW": "0"}, {})[0], "OFF")
+        self.assertEqual(fms.switch_state(sw_env, {}, {})[0], "ON")
+
+        # 7) R2 regressions: _ssh_probe_mac sets mise/local PATH, and rigThreshRem=0 falls back to free rig slot for rig-bound cards
+        seen_probe = []
+        with mock.patch.object(fm_mac.subprocess, "run", side_effect=lambda cmd, *a, **k: (seen_probe.append(cmd) or subprocess.CompletedProcess(cmd, 0, stdout="Linux\nmac-ready\n", stderr=""))):
+            self.assertTrue(fm_mac._ssh_probe_mac("omarchy-mac")[0])
+        self.assertIn("$HOME/.local/share/mise/shims", seen_probe[0][-1])
+        lanes_rb = {"vertex": {"claude": 1, "neon": 0, "boatclaude": 0, "mac": 2}}
+        ctx_rb = {
+            "byId": {"c-rb": {"id": "c-rb", "s": "planned", "stack": "vertex", "t": "Rig bound"}},
+            "holds": {}, "cfg": ag.DEFAULTS, "now": 1796760000000,
+            "recent": {}, "freeze": None, "queued": set(), "budget": 4,
+            "stackOf": lambda c: "vertex", "tries": {}, "progress": {}, "receipts": {},
+            "lanes": lanes_rb, "boatOk": lambda *_: False, "macOk": lambda *_: False,
+            "rigThreshRem": 0,
+        }
+        with mock.patch.object(ag, "task_path", return_value=None), mock.patch.object(ag, "skip_reason", return_value=None):
+            st_rb, _ = ag.pick([{"id": "c-rb", "s": "planned", "stack": "vertex", "t": "Rig bound"}], ctx_rb, {"vertex": 3})
+        self.assertEqual([c["id"] for c, _ in st_rb], ["c-rb"])
+        self.assertEqual(ctx_rb["laneOf"]["c-rb"], "claude")
+if __name__ == "__main__":
+    unittest.main()

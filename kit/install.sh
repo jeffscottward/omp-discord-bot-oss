@@ -3,27 +3,32 @@
 # Idempotent: run it again at any time. It never overwrites tracker data, and it keeps an existing file that differs
 # from the kit copy unless you give --force (then it saves the old file as <name>.bak-kit-<time> first).
 #
-# Usage: kit/install.sh [--dry-run] [--prefix DIR] [--enable] [--force] [--fixtures]
+# Usage: kit/install.sh [--dry-run] [--prefix DIR] [--enable] [--force] [--fixtures] [--check]
 #   --dry-run   print what it would do; write nothing (except under /tmp).
 #   --prefix    folder for the command links (default: $HOME/.local/bin).
 #   --enable    also run `systemctl --user daemon-reload` and enable + start the kit timers, path units and
 #               services (skips the units named in KIT_SKIP_UNITS). Not done without --enable.
 #   --force     replace files that differ from the kit copy (old file saved as .bak-kit-<time>).
 #   --fixtures  when FM_DIR has no tracker data yet, start with the example cards (kit/dashboard/fixtures).
+#   --check     write nothing; exit 1 when an installed command differs from kit/bin, a dashboard web asset
+#               in FM_DIR differs from kit/dashboard/web, or FM_DIR/build-running.py / build-index.py is not
+#               a live symlink to kit/dashboard (cards ux-live-proof-reply, dash-web-release-sync,
+#               build-running-fm-gates-fallback).
 # Settings: $OMP_KIT_ENV, else ~/.config/omp-discord/kit.env (created from kit/kit.env.example when missing).
 # Works with a scratch HOME (HOME=/tmp/x kit/install.sh): then it never calls systemctl.
 set -euo pipefail
 
-DRY=0; ENABLE=0; FORCE=0; FIXTURES=0; PREFIX=""
+DRY=0; ENABLE=0; FORCE=0; FIXTURES=0; CHECK=0; PREFIX=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
     --enable) ENABLE=1 ;;
     --force) FORCE=1 ;;
     --fixtures) FIXTURES=1 ;;
+    --check) CHECK=1 ;;
     --prefix) [ $# -ge 2 ] || { echo "--prefix needs a folder" >&2; exit 2; }; PREFIX=$2; shift ;;
     --prefix=*) PREFIX=${1#--prefix=} ;;
-    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
     *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
   shift
@@ -48,7 +53,7 @@ run() { # run a command that changes files (skipped in dry-run mode)
 
 # ---------- settings ----------
 ENV_FILE="${OMP_KIT_ENV:-$HOME/.config/omp-discord/kit.env}"
-if [ ! -e "$ENV_FILE" ]; then
+if [ ! -e "$ENV_FILE" ] && [ $CHECK = 0 ]; then
   act "create $ENV_FILE from kit/kit.env.example (edit it to set your values)"
   run mkdir -p "$(dirname "$ENV_FILE")"
   run install -m 600 "$KIT/kit.env.example" "$ENV_FILE"
@@ -78,7 +83,56 @@ elif [ -x "$HOME/.local/share/mise/shims/bun" ]; then BUN_BIN="$HOME/.local/shar
 else BUN_BIN="$(command -v bun || echo "$HOME/.bun/bin/bun")"; fi
 KIT_SKIP_UNITS="${KIT_SKIP_UNITS:-}"
 
-say "kit      $KIT"
+# Card host-code-ci-gate & unit-firstmate-tests-fix: locate the CI-gated installed release when present so
+# installs never revert ~/.local/bin or FM_DIR dashboard assets to a mutable checkout, and --check from an
+# immutable release serializes on .install.lock against concurrent bot-install runs.
+if [ -n "${BOT_INSTALL_DIR:-}" ]; then
+  LIVE_ROOT="$BOT_INSTALL_DIR"
+elif [ -f "$REPO_DEFAULT/INSTALLED_FROM" ] && [ "$(basename "$(dirname "$REPO_DEFAULT")")" = "releases" ]; then
+  LIVE_ROOT="$(dirname "$(dirname "$REPO_DEFAULT")")"
+else
+  LIVE_ROOT="$HOME/.local/share/omp-discord-bot-live"
+fi
+LIVE_RELEASE="$LIVE_ROOT/current"
+if [ -f "$LIVE_RELEASE/INSTALLED_FROM" ] && [ -d "$LIVE_RELEASE/kit/bin" ]; then
+  CMD_ROOT="$LIVE_RELEASE"
+elif [ -f "$REPO_DEFAULT/INSTALLED_FROM" ]; then
+  CMD_ROOT="$REPO_DEFAULT"
+else
+  CMD_ROOT=""
+fi
+CMD_KIT="${CMD_ROOT:+$CMD_ROOT/kit}"
+CMD_KIT="${CMD_KIT:-$KIT}"
+CMD_SCRIPTS="${CMD_ROOT:-$OMP_BOT_REPO}"
+
+CHECK_KIT="$KIT"
+if [ $CHECK = 1 ] && [ -f "$REPO_DEFAULT/INSTALLED_FROM" ] && { [ -e "$LIVE_RELEASE" ] || [ -L "$LIVE_RELEASE" ]; }; then
+  LOCK_FILE="${BOT_INSTALL_LOCK:-$LIVE_ROOT/.install.lock}"
+  LOCK_WAIT="${BOT_INSTALL_LOCK_WAIT:-60}"
+  case "$LOCK_WAIT" in
+    ''|*[!0-9]*) LOCK_WAIT=60 ;;
+  esac
+  if command -v flock >/dev/null 2>&1; then
+    if [ -r "$LOCK_FILE" ]; then
+      exec 8<"$LOCK_FILE"
+      if ! flock -s -w "$LOCK_WAIT" 8; then
+        echo "kit/install.sh --check: install lock $LOCK_FILE busy for more than ${LOCK_WAIT}s" >&2
+        exit 1
+      fi
+    elif [ -w "$(dirname "$LOCK_FILE")" ]; then
+      exec 8>>"$LOCK_FILE"
+      if ! flock -s -w "$LOCK_WAIT" 8; then
+        echo "kit/install.sh --check: install lock $LOCK_FILE busy for more than ${LOCK_WAIT}s" >&2
+        exit 1
+      fi
+    fi
+  fi
+  if [ -f "$LIVE_RELEASE/INSTALLED_FROM" ] && [ -d "$LIVE_RELEASE/kit" ]; then
+    CHECK_KIT=$(cd "$(readlink -f "$LIVE_RELEASE/kit")" && pwd)
+  fi
+fi
+
+if [ $CHECK = 1 ]; then say "kit      $CHECK_KIT"; else say "kit      $KIT"; fi
 say "settings $ENV_FILE"
 say "bin      $BIN_DIR"
 say "FM_DIR   $FM_DIR"
@@ -100,11 +154,21 @@ place() {
   fi
 }
 
-# Symlink DST -> SRC. Same link: nothing. Other file/link: keep (or replace with --force, after a backup).
+# Symlink DST -> SRC. Same link: nothing. Identical plain file (CMD_KIT copy): replace with the link.
+# Any other file/link: keep (or replace with --force, after a backup). Card pm-240-review.
 link() {
-  local src=$1 dst=$2
-  if [ -L "$dst" ] && [ "$(readlink -f "$dst")" = "$(readlink -f "$src")" ]; then
+  local src=$1 dst=$2 dst_raw
+  dst_raw=$(readlink "$dst" 2>/dev/null || true)
+  if [ -L "$dst" ] && [ "$(readlink -f "$dst" 2>/dev/null || true)" = "$(readlink -f "$src" 2>/dev/null || true)" ] && { [ -z "${LIVE_RELEASE:-}" ] || [[ "$src" != "$LIVE_RELEASE/"* ]] || [ "$dst_raw" = "$src" ]; }; then
     say "ok   $dst"
+  elif [ "$CMD_KIT" != "$KIT" ] && [ -f "$dst" ] && [ ! -L "$dst" ] && cmp -s "$src" "$dst"; then
+    # Identical plain file in FM_DIR or BIN_DIR next to an installed release: plain install replaces it, so --check
+    # and install agree (PR #240 review). Only for CMD_KIT copies: installing from the kit source itself never
+    # replaces its own files, so a plain file that names the kit only as a fallback stays a no-op.
+    say "replace $dst (identical plain file) with a link to the kit"
+    run mv "$dst" "$dst.bak-kit-$STAMP"
+    act "link $dst -> $src"
+    if writable "$dst"; then run mkdir -p "$(dirname "$dst")"; run ln -s "$src" "$dst"; fi
   elif { [ -e "$dst" ] || [ -L "$dst" ]; } && [ $FORCE = 0 ]; then
     say "keep $dst (not a link to the kit; --force replaces it)"
   else
@@ -114,27 +178,96 @@ link() {
   fi
 }
 
+# ---------- 0. drift check (--check) ----------
+if [ $CHECK = 1 ]; then
+  drift=0
+  for f in "$CHECK_KIT"/bin/*; do
+    [ -f "$f" ] && [ -x "$f" ] || continue
+    dst="$BIN_DIR/$(basename "$f")"
+    [ -e "$dst" ] || continue  # not installed on this host: nothing runs it
+    if cmp -s "$f" "$dst"; then
+      [ -L "$dst" ] || say "copy $dst (same content; the next kit/install.sh run replaces it with a link)"
+    else
+      echo "DRIFT $dst differs from $f (commit host-only changes into kit/bin, then kit/install.sh --force)" >&2; drift=1
+    fi
+  done
+  for f in "$CHECK_KIT"/dashboard/web/*; do
+    [ -f "$f" ] || continue
+    dst="$FM_DIR/$(basename "$f")"
+    [ -e "$dst" ] || continue  # dashboard not installed on this host
+    if ! cmp -s "$f" "$dst"; then
+      echo "DRIFT $dst differs from $f (reconcile into kit/dashboard/web, then bot-install or kit/install.sh --force)" >&2; drift=1
+    fi
+  done
+  for script in build-running.py build-index.py; do
+    f="$CHECK_KIT/dashboard/$script"
+    [ -f "$f" ] || continue
+    dst="$FM_DIR/$script"
+    [ -e "$dst" ] || [ -L "$dst" ] || continue  # dashboard runner not installed in FM_DIR
+    if [ ! -L "$dst" ]; then
+      echo "DRIFT $dst is a plain file instead of a symlink to $f (run bot-install or kit/install.sh --force)" >&2; drift=1
+    elif [ ! -f "$dst" ]; then
+      echo "DRIFT $dst is a dangling or non-file symlink (expected $f; run bot-install or kit/install.sh --force)" >&2; drift=1
+    else
+      dst_real=$(readlink -f "$dst" 2>/dev/null || true)
+      src_real=$(readlink -f "$f" 2>/dev/null || true)
+      dst_raw=$(readlink "$dst" 2>/dev/null || true)
+      live_real=""
+      if [ -f "$LIVE_RELEASE/INSTALLED_FROM" ] && [ -f "$LIVE_RELEASE/kit/dashboard/$script" ]; then
+        live_real=$(readlink -f "$LIVE_RELEASE/kit/dashboard/$script" 2>/dev/null || true)
+      fi
+      if [ -z "$dst_real" ] || [ -z "$src_real" ]; then
+        echo "DRIFT $dst could not resolve symlink target (expected $f; run bot-install or kit/install.sh --force)" >&2; drift=1
+      elif [ -n "$live_real" ]; then
+        if [ "$dst_real" != "$live_real" ]; then
+          echo "DRIFT $dst points to $dst_real instead of live release $live_real (run bot-install or kit/install.sh --force)" >&2; drift=1
+        elif [ "$dst_raw" != "$LIVE_RELEASE/kit/dashboard/$script" ]; then
+          echo "DRIFT $dst is pinned to $dst_raw instead of $LIVE_RELEASE/kit/dashboard/$script (run bot-install or kit/install.sh --force)" >&2; drift=1
+        elif [ "$dst_real" != "$src_real" ] && ! cmp -s "$f" "$dst"; then
+          echo "DRIFT $dst (live release $dst_real) differs from $f (commit and deploy via bot-install)" >&2; drift=1
+        fi
+      elif [ "$dst_real" != "$src_real" ]; then
+        echo "DRIFT $dst points to $dst_real instead of $src_real (run bot-install or kit/install.sh --force)" >&2; drift=1
+      fi
+    fi
+  done
+  [ $drift = 0 ] && say "kit/bin, kit/dashboard/web, dashboard scripts, $BIN_DIR and $FM_DIR match"
+  exit $drift
+fi
+
 # ---------- 1. commands ----------
 say "== commands"
-for f in "$KIT"/bin/*; do
+for f in "$CMD_KIT"/bin/*; do
   [ -f "$f" ] && [ -x "$f" ] || continue
+  case "$(basename "$f")" in test_*.py) continue ;; esac
   link "$f" "$BIN_DIR/$(basename "$f")"
 done
-[ -x "$OMP_BOT_REPO/scripts/fm-spawn" ] && link "$OMP_BOT_REPO/scripts/fm-spawn" "$BIN_DIR/fm-spawn"
-[ -x "$OMP_BOT_REPO/scripts/fm-audit" ] && link "$OMP_BOT_REPO/scripts/fm-audit" "$BIN_DIR/fm-audit"
+[ -x "$CMD_SCRIPTS/scripts/fm-spawn" ] && link "$CMD_SCRIPTS/scripts/fm-spawn" "$BIN_DIR/fm-spawn"
+[ -x "$CMD_SCRIPTS/scripts/fm-audit" ] && link "$CMD_SCRIPTS/scripts/fm-audit" "$BIN_DIR/fm-audit"
+[ -x "$CMD_SCRIPTS/scripts/fm-autogrind" ] && link "$CMD_SCRIPTS/scripts/fm-autogrind" "$BIN_DIR/fm-autogrind"
 
 # ---------- 2. dashboard files ----------
 say "== dashboard"
 if [ ! -d "$FM_DIR" ]; then act "mkdir $FM_DIR"; if writable "$FM_DIR"; then run mkdir -p "$FM_DIR"; fi; fi
-for f in "$KIT"/dashboard/web/* "$KIT"/dashboard/docs/*; do
+for f in "$CMD_KIT"/dashboard/web/* "$CMD_KIT"/dashboard/docs/*; do
+  [ -f "$f" ] || continue
   place "$f" "$FM_DIR/$(basename "$f")"
+done
+for script in build-running.py build-index.py; do
+  [ -f "$CMD_KIT/dashboard/$script" ] || continue
+  link "$CMD_KIT/dashboard/$script" "$FM_DIR/$script"
 done
 # Tracker data: create only when missing; never overwrite.
 for d in items.json running.json reports.json changes.json; do
   if [ -e "$FM_DIR/$d" ]; then say "ok   $FM_DIR/$d (data; never changed by install)"; continue; fi
   if [ $FIXTURES = 1 ]; then
+    fx=""
+    if [ -f "$CMD_KIT/dashboard/fixtures/$d" ]; then fx="$CMD_KIT/dashboard/fixtures/$d"
+    elif [ -f "$KIT/dashboard/fixtures/$d" ]; then fx="$KIT/dashboard/fixtures/$d"
+    fi
+    [ -n "$fx" ] || continue
     act "create $FM_DIR/$d from the example fixtures"
-    if writable "$FM_DIR/$d"; then run install -m 644 "$KIT/dashboard/fixtures/$d" "$FM_DIR/$d"; fi
+    if writable "$FM_DIR/$d"; then run install -m 644 "$fx" "$FM_DIR/$d"; fi
   elif [ "$d" = items.json ]; then
     act "create an empty tracker $FM_DIR/items.json"
     if writable "$FM_DIR/$d"; then run sh -c 'printf "%s\n" "{\"updated\": \"\", \"items\": []}" > "$1"' _ "$FM_DIR/$d"; fi
@@ -152,6 +285,13 @@ if [ "$(readlink -m "$FM_DIR")" != "$(readlink -m "$REPORTS_WEB_DIR/firstmate")"
     if writable "$REPORTS_WEB_DIR"; then run mkdir -p "$REPORTS_WEB_DIR"; run ln -s "$FM_DIR" "$REPORTS_WEB_DIR/firstmate"; fi
   fi
 fi
+# Shared report stylesheet (card unslop-fix-report-pages): /reports/assets/report.css.
+if [ -e "$REPORTS_WEB_DIR/assets/report.css" ] || [ -L "$REPORTS_WEB_DIR/assets/report.css" ]; then
+  say "ok   $REPORTS_WEB_DIR/assets/report.css"
+elif [ -f "$CMD_KIT/reports/report.css" ]; then
+  act "link $REPORTS_WEB_DIR/assets/report.css -> $CMD_KIT/reports/report.css"
+  if writable "$REPORTS_WEB_DIR"; then run mkdir -p "$REPORTS_WEB_DIR/assets"; run ln -s "$CMD_KIT/reports/report.css" "$REPORTS_WEB_DIR/assets/report.css"; fi
+fi
 
 # ---------- 3. systemd user units ----------
 say "== systemd user units"
@@ -162,7 +302,7 @@ UNITS=()
 while IFS= read -r src; do
   rel=${src#"$KIT/systemd/"}
   mkdir -p "$TMPD/$(dirname "$rel")"
-  sed -e "s|@KIT@|$(esc "$KIT")|g" -e "s|@FM_DIR@|$(esc "$FM_DIR")|g" -e "s|@BUN@|$(esc "$BUN_BIN")|g" "$src" > "$TMPD/$rel"
+  sed -e "s|@KIT@|$(esc "$CMD_KIT")|g" -e "s|@FM_DIR@|$(esc "$FM_DIR")|g" -e "s|@BUN@|$(esc "$BUN_BIN")|g" "$src" > "$TMPD/$rel"
   place "$TMPD/$rel" "$UNIT_DIR/$rel"
   case "$rel" in */*) ;; *) UNITS+=("$rel") ;; esac
 done < <(find "$KIT/systemd" -type f | sort)

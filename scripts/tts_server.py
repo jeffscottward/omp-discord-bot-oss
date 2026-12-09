@@ -1,6 +1,6 @@
 """Local Kokoro text-to-speech for Discord replies (owner request 2026-10-13: every reply gets audio).
 Runs with ~/Github/tools/kokoro-tts/.venv (onnxruntime-gpu + CUDA 13 wheels), fp32 model on the GPU,
-voice af_heart (same as the second machine voice-notify tool). Unix socket $XDG_RUNTIME_DIR/omp-tts.sock.
+voice af_heart (same as the Mac voice-notify tool). Unix socket $XDG_RUNTIME_DIR/omp-tts.sock.
 Request: one JSON line {"text": ..., "out": "/path/file.ogg", "voice": "af_heart"} (voice optional; unknown -> af_heart). Reply: {"ok": true, "seconds": n} or {"error": ...}.
 """
 import ctypes, glob, json, os, site, socket, subprocess

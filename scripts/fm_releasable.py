@@ -1,0 +1,922 @@
+#!/usr/bin/env python3
+"""Releasable-card auto-check & automatic owner-menu fallback (card autogrind-releasable-auto-check).
+
+Implements the owner's hard rule (2026-12-04,
+https://discord.com/channels/100000000000000103/100000000000000156/100000000000000157):
+1. Any `planned` (or eligible parked) card that is unblocked and NOT genuinely calendar-blocked
+   (future `until` / future date / closed deploy window) or gated by a required owner gate
+   (trading orders/arming, risk settings, money movement, security/credentials/access,
+   destructive/irreversible work, paid cost, true physical `owner-manual`, explicit owner holds,
+   Crown disabled, KB builds) must either auto-start immediately or, if held by a non-required
+   guard, automatically surface a card-bound owner ask menu with a dark PNG infographic.
+2. Pure false-positive guard helpers shared with `scripts/fm-autogrind`:
+   - `until_expired`: expired valid ISO `until` timestamp clears stale elapsed-time `TIME_GATE`
+     and purely time-only `COND_GATE` matches.
+   - `scrub_non_crown_repo_lists`: strictly O(n) fail-closed scrubber for the repo slug `newsletter-cli`
+     ONLY inside verified exclusion/left-out repo lists on non-Crown cards.
+"""
+from __future__ import annotations
+
+import hashlib
+import html
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from typing import Any
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+import fm_decisions  # noqa: E402
+import fm_gates  # noqa: E402
+
+HOME = os.path.expanduser("~")
+ASK_BACKOFF_H = 6
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+DISCORD_MSG_URL_RE = re.compile(r"^https://discord\.com/channels/\d+/\d+/\d+$")
+_LEDGER_STATE_KEYS = (
+    "askedMs",
+    "url",
+    "alreadyAnsweredMs",
+    "answeredRule",
+    "answeredUrl",
+    "decidedMs",
+    "decidedRule",
+    "postFailedMs",
+)
+
+
+def is_entry_latched(entry: dict[str, Any] | None, *, rule: str | None = None, now_ms: int | None = None, include_failed: bool = False) -> bool:
+    """True when a releasable/skipheal ledger entry already owns or latched a card (askedMs, alreadyAnsweredMs,
+    decidedMs, or optionally an active postFailedMs backoff). When `rule` is given, `alreadyAnsweredMs`/`decidedMs`
+    match only while the latched rule equals `rule` (so a genuinely new guard can still surface)."""
+    if not isinstance(entry, dict):
+        return False
+    if entry.get("askedMs"):
+        return True
+    if entry.get("alreadyAnsweredMs"):
+        latched_rule = entry.get("answeredRule") or entry.get("rule")
+        if rule is None or not latched_rule or latched_rule == rule:
+            return True
+    if entry.get("decidedMs"):
+        latched_rule = entry.get("decidedRule") or entry.get("rule")
+        if rule is None or not latched_rule or latched_rule == rule:
+            return True
+    if include_failed and entry.get("postFailedMs") and now_ms is not None:
+        if now_ms - int(entry["postFailedMs"]) < ASK_BACKOFF_H * 3600_000:
+            return True
+    return False
+
+
+def _set_ledger_state(led: dict[str, Any], cid: str, **fields: Any) -> dict[str, Any]:
+    """Write a clean mutually-exclusive ledger transition, popping stale keys from prior states."""
+    e = led.setdefault(cid, {})
+    for k in _LEDGER_STATE_KEYS:
+        e.pop(k, None)
+    e.update(fields)
+    return e
+
+
+def _valid_msg_url(u: Any) -> str:
+    s = str(u or "").strip()
+    return s if DISCORD_MSG_URL_RE.match(s) else ""
+
+
+def _extract_menu_url(res: Any, qid: str) -> tuple[str, str]:
+    """Extract `(menu_url, kind)` from a `/post` response with unified precedence:
+    `asks` -> `stillOpen` -> `alreadyAnswered` -> `decided` -> `none`.
+    Never falls back to bare `res['url']` (prose header), preventing `Not on Needs you` spam."""
+    if not isinstance(res, dict):
+        return "", "none"
+    asks = res.get("asks") or []
+    qid40 = str(qid or "")[:40]
+    first_valid = ""
+    q_count = 0
+    for a in asks:
+        if not isinstance(a, dict):
+            continue
+        for q in (a.get("questions") or []):
+            if not isinstance(q, dict):
+                continue
+            q_count += 1
+            u = _valid_msg_url(q.get("url"))
+            if not u:
+                continue
+            if not first_valid:
+                first_valid = u
+            if q.get("id") in (qid, qid40):
+                return u, "asked"
+    if q_count == 1 and first_valid:
+        return first_valid, "asked"
+    for so in (res.get("stillOpen") or []):
+        if isinstance(so, dict):
+            u = _valid_msg_url(so.get("url"))
+            if u:
+                return u, "stillOpen"
+    if res.get("alreadyAnswered"):
+        return "", "alreadyAnswered"
+    if res.get("decided"):
+        return "", "decided"
+    return "", "none"
+# ------------------------------------------------------------------ guard helpers (pure, fail-closed)
+
+WAIT_OVER_MARK = re.compile(r"\[reconcile:\s*wait\s+over\s*->\s*planned\]", re.I)
+
+# Anchored clause matcher: after `hold until|for` or `parked until`, the ENTIRE clause up to sentence/clause
+# boundary (`.`, `;`, `\n`, `)`, `,`, or end-of-string) must be purely a date/elapsed-time phrase.
+# Bare `m` is intentionally excluded (avoids matching `10m users`). Compound non-time conditions like
+# "hold until 2026-12-03 and Node 26 lands" or "hold until 24h after PR #99 merges" do NOT match and stay held.
+_COND_TIME_CLAUSE = re.compile(
+    r"^\s*(?:the\s+|about\s+|around\s+|~\s*)?(?:"
+    r"\d{4}-\d{2}-\d{2}(?:[T ]\d{1,2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?"
+    r"|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|"
+    r"sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+\d{1,2}(?:,?\s+\d{4})?"
+    r"|(?:after\s+)?(?:\d+|a\s+few|some)\s*(?:min(?:ute)?s?|h|hr?s?|hours?|d|days?|w|weeks?)"
+    r"|tomorrow|tonight|next\s+(?:week|month|monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
+    r"|(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
+    r"|market\s+(?:close|open)|end\s+of\s+(?:day|week)|eod"
+    r")(?:\s+(?:after\s+)?(?:\d+\s*(?:h|hr?s?|hours?|d|days?)\s+)?(?:dry[- ]run|soak)(?:\s+(?:period|time|window))?)?"
+    r"(?:\s+(?:completes?|passes?|ends?|finishes?|is\s+over|elapses?))?"
+    r"(?:\s+for\s+(?:dry[- ]run|soak)(?:\s+(?:verification|review|check|log|data))?)?"
+    r"\s*(?:$|[.;,\n)])",
+    re.I,
+)
+
+_CROWN_WORD_RE = re.compile(r"\bcrown\b", re.I)
+# Operational Crown terms: if any appear anywhere in text, fail closed (never scrub).
+_CROWN_OPS_RE = re.compile(
+    r"\b(?:crowncopy|crown[- ]?copier|"
+    r"crown\s+(?:macro|login|desk|session|sync|sizing|checklist|book|trade|trading|option|options|heal|renew|alert|alerts|copy|copier|bot|key|keys)|"
+    r"newsletter-cli\s+(?:login|session|renew|auth|sync|token|trade|copier|macro|fix|bug|broken))\b",
+    re.I,
+)
+# Strictly exclusion/left-out repo-list headers ONLY (never inclusion headers like `GitHub repos:`).
+_REPO_LIST_HDR = re.compile(
+    r"\b(?:(?:github|gitlab|repos?|projects?)\s+(?:left\s+out|excluded|skipped|omitted|not\s+included)|"
+    r"left\s+out)\s*:\s*",
+    re.I,
+)
+_SEG_END = re.compile(r"[.;\n]")
+# Strict single repo-slug item with optional short parenthetical note, e.g. `newsletter-cli`, `vertex-quant (no current PR runs)`.
+_REPO_LIST_ITEM = re.compile(r"^\s*[a-z0-9][a-z0-9._/-]*(?:\s*\([^()\n]{1,60}\))?\s*$")
+_CROWN_CLI_TOKEN = re.compile(r"\bnewsletter-cli\b")
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
+_XML_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def until_expired(card: dict[str, Any] | None, now_s: float) -> bool:
+    """True when card carries a valid ISO `until` timestamp that is now in the past (<= now_s)."""
+    u = str((card or {}).get("until") or "").strip()
+    if not u:
+        return False
+    ts = fm_gates.until_ts_s(u)
+    return ts is not None and ts <= now_s
+
+
+def split_reconciled_wait_note(note: str) -> tuple[str, str]:
+    """Split `note` at the last `[reconcile: wait over -> planned]` marker into (pre_marker, post_marker).
+    Returns ("", note) when no marker is present."""
+    s = note or ""
+    last = None
+    for m in WAIT_OVER_MARK.finditer(s):
+        last = m
+    return (s[:last.start()], s[last.end():]) if last else ("", s)
+
+
+def strip_reconciled_wait_prefix(note: str) -> str:
+    """When `note` carries fm-audit F8's `[reconcile: wait over -> planned]` marker, return only the
+    suffix AFTER the last marker so pre-marker stale time-gate phrases are cleared while any NEW
+    time-gate prose appended after the reconcile still holds."""
+    return split_reconciled_wait_note(note)[1]
+
+
+def has_wait_over_mark(note: str) -> bool:
+    return bool(WAIT_OVER_MARK.search(note or ""))
+
+
+def cond_gate_match(text: str, cond_re: re.Pattern[str], time_wait_cleared: bool) -> re.Match[str] | None:
+    """First active COND_GATE match in `text`. When `time_wait_cleared` is True (structured `until` expired or
+    reconciled), matches whose entire clause is purely a date/elapsed-time expression are ignored;
+    real non-time or compound condition waits ('hold until runtime is Node 26', 'hold until 2026-12-03 and Node 26 lands')
+    still match."""
+    s = text or ""
+    if not time_wait_cleared:
+        return cond_re.search(s)
+    for m in cond_re.finditer(s):
+        tail = s[m.end():m.end() + 160]
+        if not _COND_TIME_CLAUSE.match(tail):
+            return m
+    return None
+
+
+def scrub_non_crown_repo_lists(text: str, card: dict[str, Any] | None = None) -> str:
+    """Strictly O(n) fail-closed scrubber for the repo slug `newsletter-cli` inside verified exclusion/left-out
+    repo lists on non-Crown cards (e.g. CI workflow rollouts like `safo-review-sha-ci-rollout-more`).
+    Never strips on inclusion headers, Crown id/title/area/stack/tags, or operational Crown terms."""
+    if not text or "newsletter-cli" not in text:
+        return text
+    c = card or {}
+    card_meta = " ".join(str(c.get(k) or "") for k in ("id", "t", "area", "stack"))
+    raw_tags = c.get("tags") or []
+    tag_list = [t.strip().lower() for t in (raw_tags.split(",") if isinstance(raw_tags, str) else raw_tags) if str(t).strip()]
+    if _CROWN_WORD_RE.search(card_meta) or any(_CROWN_WORD_RE.search(t) for t in tag_list):
+        return text
+    if _CROWN_OPS_RE.search(text):
+        return text
+
+    # Strictly O(n): partition into disjoint [.;\n] clauses and evaluate at most ONE header per clause
+    # containing `newsletter-cli`. Even 10,000 repeated `left out:` headers in one clause execute in O(n).
+    out: list[str] = []
+    pos = 0
+    n = len(text)
+    changed = False
+    while pos < n:
+        end_m = _SEG_END.search(text, pos)
+        end = end_m.end() if end_m else n
+        clause_end = end_m.start() if end_m else n
+        if text.find("newsletter-cli", pos, clause_end) != -1:
+            hm = _REPO_LIST_HDR.search(text, pos, clause_end)
+            if hm:
+                start = hm.end()
+                if text.find("newsletter-cli", start, clause_end) != -1:
+                    seg = text[start:clause_end]
+                    items = seg.split(",")
+                    if items and all(_REPO_LIST_ITEM.match(it) for it in items):
+                        if not any(_CROWN_WORD_RE.search(p) for p in re.findall(r"\([^()\n]*\)", seg)):
+                            out.append(text[pos:start])
+                            out.append(_CROWN_CLI_TOKEN.sub(" ¦ ", seg))
+                            out.append(text[clause_end:end])
+                            changed = True
+                            pos = end
+                            continue
+        out.append(text[pos:end])
+        pos = end
+    return "".join(out) if changed else text
+
+
+# ------------------------------------------------------------------ releasable-card classification
+
+# Auto-clearing, active-work, or already-open holds (wait normally; do NOT nag owner).
+TEMP_OR_ACTIVE_RULES = frozenset({
+    "until",
+    "date-text",
+    "window",
+    "svc-window",
+    "blocked-by",
+    "job",
+    "spawn-queue",
+    "slot",
+    "budget",
+    "lane",
+    "freeze",
+    "cooldown",
+    "refused",
+    "recent",
+    "boot",
+    "external",
+    "owner-action",
+    "owner-question",
+    "tries",
+})
+
+CALENDAR_RULES = frozenset({"until", "date-text", "window", "svc-window"})
+
+# Required owner gates & fail-closed guards per AGENTS.md & owner hard rule 2026-12-04 (never auto-bypassed):
+REQUIRED_OWNER_RULES = frozenset({
+    "arming",
+    "engine-deploy",
+    "trading-stack",
+    "risk-declared",
+    "secrets",
+    "destructive",
+    "park-gate",
+    "park-unreadable",
+    "owner-field",
+    "owner-manual",
+    "owner-input",
+    "skip-stack",
+    "hold",
+    "paused",
+    "pause-gate",
+    "gate-card",
+    "crown",
+    "kb",
+    "unknown",
+})
+
+# Explicit allowlist of non-required guards that may surface a releasable-card owner menu.
+# Anything outside this allowlist fails closed as `required-gate`.
+NON_REQUIRED_HOLD_RULES = frozenset({
+    "svc-release",
+    "ingest-release",
+    "risk-conflict",
+    "park-time",
+    "text-time",
+    "cond-wait",
+    "qvps-in-code",
+    "repo",
+    "host-ro-path",
+    "isolate-off",
+    "task-lint",
+    "unclear",
+    "id",
+    "other-host",
+})
+
+RISK_MENU_RULES = frozenset({"svc-release", "ingest-release", "risk-conflict", "qvps-in-code"})
+_ON = ("1", "true", "yes", "on")
+
+
+def _has_live_job(card: dict[str, Any]) -> bool:
+    v = card.get("job")
+    if isinstance(v, list):
+        return any(str(x).strip() for x in v)
+    return bool(str(v or "").strip())
+
+
+def _is_releasable_state(card: dict[str, Any], now_s: float) -> bool:
+    """Planned cards always participate; backlog cards participate when explicitly released (`autostart`)
+    or carrying an expired structured `until`."""
+    st = card.get("s")
+    if st == "planned":
+        return True
+    if st == "backlog":
+        auto_ok = str(card.get("autostart") or "").strip().lower() in _ON
+        return auto_ok or until_expired(card, now_s)
+    return False
+
+
+def classify_card(
+    card: dict[str, Any],
+    *,
+    gates: list[dict[str, Any]] | None = None,
+    skipped_why: str = "",
+    started: bool = False,
+    now_s: float | None = None,
+    service_ok: bool | None = None,
+) -> dict[str, Any]:
+    """Classify one card for the releasable-card check (fail-closed on cut, unknown, unsafe, or unlisted rules)."""
+    now_s = time.time() if now_s is None else float(now_s)
+    cid = str(card.get("id") or "")
+    if not cid or card.get("s") in ("done", "running") or _has_live_job(card):
+        return {"id": cid, "verdict": "not-candidate", "rule": None, "reason": "not an idle candidate", "gates": []}
+    if started:
+        return {"id": cid, "verdict": "auto-start", "rule": None, "reason": "ready to auto-start", "gates": []}
+    if card.get("q") or card.get("action"):
+        return {"id": cid, "verdict": "already-open", "rule": "owner-question" if card.get("q") else "owner-action",
+                "reason": "owner menu or action already open", "gates": list(gates or [])}
+    if not _is_releasable_state(card, now_s):
+        return {"id": cid, "verdict": "not-candidate", "rule": None,
+                "reason": f"state {card.get('s')!r} is not releasable without autostart or expired until", "gates": []}
+
+    gs = [dict(g) for g in (gates or [])]
+    seen_rules = {g.get("rule") for g in gs}
+    why_str = str(skipped_why or "")
+    if why_str.startswith("no repo") and "repo" not in seen_rules:
+        gs.append({"rule": "repo", "kind": "fix", "clears": "agent", "reason": why_str, "matched": "", "eta": None})
+        seen_rules.add("repo")
+    elif why_str.startswith("host ") and "another machine" in why_str and "other-host" not in seen_rules:
+        gs.append({"rule": "other-host", "kind": "fix", "clears": "owner", "reason": why_str, "matched": "", "eta": None})
+        seen_rules.add("other-host")
+
+    if not gs:
+        return {"id": cid, "verdict": "auto-start", "rule": None, "reason": "all guards clear", "gates": []}
+
+    # 1. Open owner question/action takes precedence.
+    for g in gs:
+        if g.get("rule") in ("owner-question", "owner-action"):
+            return {"id": cid, "verdict": "already-open", "rule": g["rule"], "reason": g.get("reason") or g["rule"], "gates": gs}
+
+    # 2. Fail-closed on required owner gates, cut hold lists, unknown rules, and kind="unsafe".
+    for g in gs:
+        r = g.get("rule")
+        if g.get("cut") or r in REQUIRED_OWNER_RULES or g.get("kind") == "unsafe":
+            return {"id": cid, "verdict": "required-gate", "rule": r or "unknown", "reason": g.get("reason") or str(r or "unknown"), "gates": gs}
+
+    # 3. Genuine blockers, calendar waits, closed deploy windows, or temporary capacity/cooldown waits.
+    for g in gs:
+        r = g.get("rule")
+        if r == "blocked-by":
+            return {"id": cid, "verdict": "blocked", "rule": r, "reason": g.get("reason") or r, "gates": gs}
+        if r in CALENDAR_RULES:
+            return {"id": cid, "verdict": "calendar-wait", "rule": r, "reason": g.get("reason") or r, "gates": gs}
+        if r in TEMP_OR_ACTIVE_RULES:
+            return {"id": cid, "verdict": "calendar-wait", "rule": r, "reason": g.get("reason") or r, "gates": gs}
+
+    # 4. Special off-hours window check for unreleased `service-deploy` cards:
+    if "svc-release" in seen_rules:
+        off_hours = fm_gates.service_start_ok(now_s) if service_ok is None else bool(service_ok)
+        if not off_hours:
+            return {
+                "id": cid,
+                "verdict": "calendar-wait",
+                "rule": "svc-window",
+                "reason": "service deploy waits for off-hours window (after 16:00 ET / weekend) before surfacing release menu",
+                "gates": gs,
+            }
+
+    # 5. Strict allowlist: EVERY remaining gate must be in NON_REQUIRED_HOLD_RULES; otherwise fail closed.
+    for g in gs:
+        r = g.get("rule")
+        if r not in NON_REQUIRED_HOLD_RULES:
+            return {"id": cid, "verdict": "required-gate", "rule": r or "unknown", "reason": g.get("reason") or str(r or "unknown"), "gates": gs}
+
+    primary = gs[0]
+    return {
+        "id": cid,
+        "verdict": "surface-menu",
+        "rule": str(primary.get("rule") or "non-required"),
+        "reason": str(primary.get("reason") or why_str or primary.get("rule") or "held by non-required guard"),
+        "matched": str(primary.get("matched") or ""),
+        "gates": gs,
+    }
+
+
+def releasable_menu_due(
+    cards: list[dict[str, Any]],
+    starts: list[tuple[dict[str, Any], str]],
+    skipped: list[tuple[str, str]],
+    gates_out: dict[str, dict[str, Any]],
+    explained: dict[str, str] | None,
+    led: dict[str, Any],
+    now_ms: int,
+    *,
+    now_s: float | None = None,
+    skipheal_ids: set[str] | tuple[str, ...] = (),
+    skipheal_led: dict[str, Any] | None = None,
+    service_ok: bool | None = None,
+) -> list[tuple[dict[str, Any], str, str, str]]:
+    """Update releasable ledger `led` and return [(card, rule, reason, matched)] that need an automatic
+    owner ask menu RIGHT NOW (0h wait once available). Skips cards absent from `gates_out` (fail-closed)."""
+    now_s = (now_ms / 1000.0) if now_s is None else float(now_s)
+    by = {c.get("id"): c for c in cards if c.get("id")}
+    started_ids = {c.get("id") for c, _ in (starts or [])}
+    skipped_map = dict(skipped or [])
+    skipheal_set = set(skipheal_ids or ())
+    sh_led = skipheal_led or {}
+    g_map = gates_out or {}
+
+    due_map: dict[str, tuple[dict[str, Any], str, str, str]] = {}
+    for c in cards:
+        cid = str(c.get("id") or "")
+        if not cid or not _is_releasable_state(c, now_s):
+            continue
+        if cid not in g_map:
+            continue  # fail-closed: never assume empty gates when absent from gates_out
+        if cid in skipheal_set or is_entry_latched(sh_led.get(cid)):
+            continue
+        g_entry = g_map[cid] or {}
+        res = classify_card(
+            c,
+            gates=g_entry.get("gates"),
+            skipped_why=skipped_map.get(cid, ""),
+            started=cid in started_ids,
+            now_s=now_s,
+            service_ok=service_ok,
+        )
+        if res["verdict"] == "surface-menu":
+            hit = res.get("matched") or (explained or {}).get(cid) or ""
+            due_map[cid] = (c, res["rule"], res["reason"], hit)
+
+    # Prune cards no longer needing a releasable menu (keep active latches while card is not done/running/started).
+    for cid in [k for k in led if k not in due_map]:
+        c = by.get(cid) or {}
+        if not is_entry_latched(led.get(cid)) or c.get("s") in (None, "done", "running") or cid in started_ids:
+            led.pop(cid, None)
+
+    out: list[tuple[dict[str, Any], str, str, str]] = []
+    for cid, (c, rule, reason, hit) in due_map.items():
+        e0 = led.get(cid) or {}
+        has_terminal_latch = bool(e0.get("alreadyAnsweredMs") or e0.get("decidedMs"))
+        if has_terminal_latch:
+            latched_rule = e0.get("answeredRule") or e0.get("decidedRule") or e0.get("rule")
+            if not latched_rule or latched_rule == rule:
+                continue
+            led.pop(cid, None)
+            e0 = {}
+        # If the card returned to planned/backlog with no open q/action AFTER a real posted ask, allow re-surfacing.
+        asked_ms = int(e0.get("askedMs") or 0)
+        card_cts = int(c.get("cts") or 0)
+        if asked_ms and c.get("s") in ("planned", "backlog") and not c.get("q") and not c.get("action") and card_cts > asked_ms:
+            led.pop(cid, None)
+        e = led.setdefault(cid, {"sinceMs": now_ms, "rule": rule, "reason": reason})
+        if e.get("rule") != rule and not is_entry_latched(e):
+            e.update({"sinceMs": now_ms, "rule": rule, "reason": reason})
+        if is_entry_latched(e, rule=rule):
+            continue
+        if e.get("postFailedMs") and now_ms - int(e["postFailedMs"]) < ASK_BACKOFF_H * 3600_000:
+            continue
+        out.append((c, rule, reason, hit))
+    return out
+
+
+# ------------------------------------------------------------------ dark infographic renderer
+
+def _clip(s: str, n: int) -> str:
+    s = _ANSI_RE.sub("", str(s or ""))
+    s = _XML_CTRL_RE.sub("", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s if len(s) <= n else s[: max(1, n - 1)].rstrip() + "…"
+
+
+def _visual_dir(out_dir: str | None = None, *, dry_run: bool = False) -> str:
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
+        return out_dir
+    if dry_run:
+        tmp_dir = "/tmp/fm-releasable-visuals"
+        os.makedirs(tmp_dir, exist_ok=True)
+        return tmp_dir
+    env_dir = os.environ.get("FM_RELEASABLE_VISUAL_DIR")
+    if env_dir:
+        os.makedirs(env_dir, exist_ok=True)
+        return env_dir
+    docs_dir = os.path.join(HOME, "Documents", "reports", "autogrind")
+    try:
+        if os.path.isdir(os.path.join(HOME, "Documents", "reports")):
+            os.makedirs(docs_dir, exist_ok=True)
+            return docs_dir
+    except OSError:
+        pass
+    tmp_dir = "/tmp/fm-releasable-visuals"
+    os.makedirs(tmp_dir, exist_ok=True)
+    return tmp_dir
+
+
+def build_releasable_svg(card: dict[str, Any], rule: str, reason: str, matched: str = "") -> str:
+    """Dark-theme visual decision-flow SVG showing why a releasable planned card surfaced an owner menu."""
+    cid = html.escape(_clip(str(card.get("id") or "card"), 46))
+    title = html.escape(_clip(str(card.get("t") or ""), 74))
+    stack = html.escape(_clip(str(card.get("stack") or card.get("area") or "general"), 24))
+    rule_s = html.escape(_clip(rule, 22))
+    reason_s = html.escape(_clip(reason, 86))
+    hit_s = html.escape(_clip(matched, 86)) if matched else ""
+    action_label = "Release &amp; Start" if rule in ("svc-release", "ingest-release") else "Pick Repo / Action" if rule == "repo" else "Approve / Park"
+
+    hit_row = (
+        f'<text x="44" y="328" fill="#8b949e" font-family="DejaVu Sans, sans-serif" font-size="12">'
+        f'Signal: <tspan fill="#c9d1d9">{hit_s}</tspan></text>'
+        if hit_s else ""
+    )
+
+    return f'''<svg xmlns="http://www.w3.org/2000/svg" width="840" height="360" viewBox="0 0 840 360">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0d1117"/>
+      <stop offset="100%" stop-color="#131922"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#58a6ff"/>
+    </marker>
+    <marker id="arrowWarn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d29922"/>
+    </marker>
+  </defs>
+
+  <rect width="840" height="360" rx="14" fill="url(#bg)" stroke="#30363d" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <rect x="24" y="20" width="792" height="62" rx="10" fill="#161b22" stroke="#30363d"/>
+  <circle cx="48" cy="51" r="14" fill="#1f6feb" opacity="0.22"/>
+  <path d="M43 51 L47 55 L54 46" fill="none" stroke="#58a6ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="72" y="45" fill="#f0f6fc" font-family="DejaVu Sans, sans-serif" font-size="16" font-weight="bold">{cid}</text>
+  <text x="72" y="67" fill="#8b949e" font-family="DejaVu Sans, sans-serif" font-size="12.5">{title}</text>
+  <rect x="692" y="34" width="108" height="26" rx="13" fill="#21262d" stroke="#388bfd"/>
+  <text x="746" y="51" text-anchor="middle" fill="#79c0ff" font-family="DejaVu Sans, sans-serif" font-size="11.5" font-weight="bold">{stack}</text>
+
+  <!-- Flow pipeline -->
+  <rect x="28" y="110" width="166" height="118" rx="12" fill="#161b22" stroke="#238636" stroke-width="1.8"/>
+  <circle cx="111" cy="144" r="18" fill="#238636" opacity="0.22"/>
+  <path d="M103 144 L109 150 L120 137" fill="none" stroke="#3fb950" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="111" y="182" text-anchor="middle" fill="#f0f6fc" font-family="DejaVu Sans, sans-serif" font-size="13" font-weight="bold">Calendar &amp; Deps</text>
+  <rect x="62" y="194" width="98" height="22" rx="11" fill="#1b4721"/>
+  <text x="111" y="209" text-anchor="middle" fill="#3fb950" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="bold">CLEAR</text>
+
+  <line x1="194" y1="169" x2="226" y2="169" stroke="#58a6ff" stroke-width="2.5" marker-end="url(#arrow)"/>
+
+  <rect x="234" y="110" width="166" height="118" rx="12" fill="#161b22" stroke="#238636" stroke-width="1.8"/>
+  <circle cx="317" cy="144" r="18" fill="#238636" opacity="0.22"/>
+  <path d="M317 132 L327 137 L327 146 C327 152 322 156 317 158 C312 156 307 152 307 146 L307 137 Z" fill="none" stroke="#3fb950" stroke-width="2.3" stroke-linejoin="round"/>
+  <text x="317" y="182" text-anchor="middle" fill="#f0f6fc" font-family="DejaVu Sans, sans-serif" font-size="13" font-weight="bold">Required Gates</text>
+  <rect x="268" y="194" width="98" height="22" rx="11" fill="#1b4721"/>
+  <text x="317" y="209" text-anchor="middle" fill="#3fb950" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="bold">CLEAR</text>
+
+  <line x1="400" y1="169" x2="432" y2="169" stroke="#d29922" stroke-width="2.5" marker-end="url(#arrowWarn)"/>
+
+  <rect x="440" y="110" width="176" height="118" rx="12" fill="#161b22" stroke="#d29922" stroke-width="2"/>
+  <circle cx="528" cy="144" r="18" fill="#d29922" opacity="0.22"/>
+  <path d="M528 134 L528 147 M528 152 L528 154" fill="none" stroke="#e3b341" stroke-width="3" stroke-linecap="round"/>
+  <text x="528" y="182" text-anchor="middle" fill="#f0f6fc" font-family="DejaVu Sans, sans-serif" font-size="13" font-weight="bold">Non-Required Hold</text>
+  <rect x="462" y="194" width="132" height="22" rx="11" fill="#3b2e10"/>
+  <text x="528" y="209" text-anchor="middle" fill="#e3b341" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="bold">{rule_s}</text>
+
+  <line x1="616" y1="169" x2="648" y2="169" stroke="#58a6ff" stroke-width="2.5" marker-end="url(#arrow)"/>
+
+  <rect x="656" y="110" width="158" height="118" rx="12" fill="#161b22" stroke="#58a6ff" stroke-width="2"/>
+  <circle cx="735" cy="144" r="18" fill="#1f6feb" opacity="0.25"/>
+  <polygon points="730,136 744,144 730,152" fill="#58a6ff"/>
+  <text x="735" y="182" text-anchor="middle" fill="#f0f6fc" font-family="DejaVu Sans, sans-serif" font-size="13" font-weight="bold">Owner Menu</text>
+  <rect x="672" y="194" width="126" height="22" rx="11" fill="#132d4f"/>
+  <text x="735" y="209" text-anchor="middle" fill="#79c0ff" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="bold">{action_label}</text>
+
+  <!-- Footer reason bar -->
+  <rect x="24" y="252" width="792" height="90" rx="10" fill="#161b22" stroke="#30363d"/>
+  <text x="44" y="278" fill="#e3b341" font-family="DejaVu Sans, sans-serif" font-size="12.5" font-weight="bold">AUTOGRIND RELEASABLE-CARD CHECK — NOT STRANDED IN PLANNED</text>
+  <text x="44" y="303" fill="#f0f6fc" font-family="DejaVu Sans, sans-serif" font-size="12.5">Hold: {reason_s}</text>
+  {hit_row}
+</svg>
+'''
+
+
+def render_releasable_infographic(
+    card: dict[str, Any],
+    rule: str,
+    reason: str,
+    matched: str = "",
+    *,
+    out_dir: str | None = None,
+    dry_run: bool = False,
+) -> str | None:
+    """Atomically render a dark PNG infographic for a releasable-card owner ask menu.
+    Uses a hash-only filename (`autogrind-rel-<sha1>.png`) so card IDs containing words like
+    `token`/`secret`/`key` never trigger `src/attach.ts` `isSecretName` rejection."""
+    vdir = _visual_dir(out_dir, dry_run=dry_run)
+    digest = hashlib.sha1(f"{card.get('id') or ''}:{rule}:{reason}:{matched}".encode("utf-8")).hexdigest()[:16]
+    png_path = os.path.join(vdir, f"autogrind-rel-{digest}.png")
+    svg = build_releasable_svg(card, rule, reason, matched)
+    svg_tmp = None
+    html_tmp = None
+    png_tmp = None
+    try:
+        fd, svg_tmp = tempfile.mkstemp(prefix="autogrind-rel-", suffix=".svg", dir=vdir)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(svg)
+        fd2, png_tmp = tempfile.mkstemp(prefix="autogrind-rel-", suffix=".png", dir=vdir)
+        os.close(fd2)
+        rsvg = shutil.which("rsvg-convert")
+        conv = shutil.which("convert") or shutil.which("magick")
+        chrome = shutil.which("chromium") or shutil.which("chromium-browser") or shutil.which("google-chrome")
+        if rsvg:
+            r = subprocess.run([rsvg, "-w", "840", "-h", "360", "-o", png_tmp, svg_tmp],
+                               capture_output=True, text=True, timeout=20)
+        elif conv:
+            r = subprocess.run([conv, "-background", "#0d1117", svg_tmp, png_tmp],
+                               capture_output=True, text=True, timeout=20)
+        elif chrome:
+            fd3, html_tmp = tempfile.mkstemp(prefix="autogrind-rel-", suffix=".html", dir=vdir)
+            with os.fdopen(fd3, "w", encoding="utf-8") as hf:
+                hf.write('<!doctype html><html><body style="margin:0;background:#0d1117;overflow:hidden">'
+                         + svg + "</body></html>")
+            r = subprocess.run(
+                [chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--hide-scrollbars",
+                 f"--screenshot={png_tmp}", "--window-size=840,360", pathlib.Path(html_tmp).resolve().as_uri()],
+                capture_output=True, text=True, timeout=25,
+            )
+        else:
+            return None
+        if r.returncode != 0 or not os.path.isfile(png_tmp):
+            return None
+        with open(png_tmp, "rb") as pf:
+            head = pf.read(8)
+        if head != PNG_MAGIC:
+            return None
+        os.replace(png_tmp, png_path)
+        png_tmp = None
+        return os.path.abspath(png_path)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    finally:
+        for p in (svg_tmp, html_tmp, png_tmp):
+            if p and os.path.exists(p):
+                try:
+                    os.unlink(p)
+                except OSError:
+                    pass
+
+
+# ------------------------------------------------------------------ owner ask menu builder & poster
+
+def _ask_qid(cid: str, rule: str) -> str:
+    """Stable question ID strictly <= 40 chars so `src/ask/ask-parse.ts` (.slice(0, 40)) never truncates the hash."""
+    h = hashlib.sha1(f"rel:{cid}:{rule}".encode("utf-8")).hexdigest()[:8]
+    # "rel-" (4) + safe (<=27) + "-" (1) + h (8) <= 40
+    max_safe = 40 - 4 - 1 - len(h)
+    safe = re.sub(r"[^a-z0-9-]", "-", str(cid or "card").lower())[:max_safe].strip("-") or "card"
+    return f"rel-{safe}-{h}"
+
+def _extract_ambiguous_repos(reason: str) -> list[str]:
+    m = re.search(r"ambiguous:\s*([^;)]+)", str(reason or ""))
+    if not m:
+        return []
+    out = []
+    for part in m.group(1).split(","):
+        p = part.strip()
+        if p:
+            out.append(p)
+    return out[:3]
+
+
+def releasable_ask_payload(
+    card: dict[str, Any],
+    rule: str,
+    reason: str,
+    matched: str = "",
+) -> tuple[str, dict[str, Any]]:
+    """Build (text, ask_dict) for ONE card-bound owner ask menu."""
+    cid = str(card.get("id") or "")
+    title = str(card.get("t") or "")
+    qid = _ask_qid(cid, rule)
+    hit_part = f"\nMatched: {fm_decisions.whole_note(matched, cid, 240)}" if matched else ""
+
+    if rule in ("svc-release", "ingest-release"):
+        kind_lbl = "RemoteVPS service deploy (off-hours window is open)" if rule == "svc-release" else "rig ingest install"
+        extra = ""
+        if "no host release record" in str(reason or ""):
+            extra = " (card has `autostart` set without a host release record)"
+        elif not str(card.get("risk") or "").strip():
+            extra = " (note: set card field `risk` on the host too)"
+        q_text = (
+            f"🔓 `{cid}`: {title}\n"
+            f"Card is unblocked and eligible now ({kind_lbl}), waiting only on host release (`autostart 1`){extra}.{hit_part}\n"
+            "Pick one: release and start it now, keep parked, or drop it?"
+        )
+        options: list[Any] = [
+            {"label": "Release: start it",
+             "description": "Grant host release (`autostart 1`) so autogrind launches this card automatically on the next tick."},
+            {"label": "Keep it parked",
+             "description": "Leave the card parked until you decide to release it later."},
+            {"label": "Drop the card",
+             "description": "Close the card if this work is no longer needed."},
+            "✏️ Other (type or dictate a reply)",
+        ]
+        gate = "risk"
+    elif rule == "repo":
+        cands = _extract_ambiguous_repos(reason)
+        q_text = (
+            f"🧭 `{cid}`: {title}\n"
+            f"Card cleared all blockers and owner gates, but autogrind could not pick a single repo ({reason}).{hit_part}\n"
+            "Pick how to start it:"
+        )
+        options = []
+        if cands:
+            for repo in cands[:2]:
+                name = os.path.basename(repo.rstrip("/")) or repo
+                options.append({
+                    "label": f"Start in {name}",
+                    "description": f"Set target repo to `{repo}` and start the card immediately.",
+                })
+        options.append({
+            "label": "Start repoless (/tmp)",
+            "description": "Run without a single repo worktree (`Repo: none`) so the job can touch multiple repos.",
+        })
+        options.append({
+            "label": "Keep it parked",
+            "description": "Leave the card parked in backlog for now.",
+        })
+        options.append("✏️ Other (type or dictate a reply)")
+        gate = "owner-fact"
+    else:
+        q_text = (
+            f"🤖 `{cid}`: {title}\n"
+            f"Card is unblocked and has no future calendar wait or required owner gate, but non-required guard `{rule}` held it: {reason}.{hit_part}\n"
+            "Pick one: release and start it now, keep parked, or drop it?"
+        )
+        options = [
+            {"label": "Release: start it",
+             "description": "Clear the non-required hold and start the card automatically."},
+            {"label": "Keep it parked",
+             "description": "Leave the card parked in backlog until you want it."},
+            {"label": "Drop the card",
+             "description": "Close the card if this work is no longer needed."},
+            "✏️ Other (type or dictate a reply)",
+        ]
+        gate = "risk" if rule in RISK_MENU_RULES else "owner-fact"
+
+    ask = {
+        "questions": [{
+            "id": qid,
+            "question": q_text,
+            "options": options,
+            "recommended": 0,
+            "multi": False,
+            "gate": gate,
+        }]
+    }
+    head = f"🔓 Releasable card ready (`{cid}`): held only by non-required guard `{rule}`."
+    text = f"{head}\n```ask\n{json.dumps(ask, ensure_ascii=False)}\n```"
+    return text, ask
+
+
+def _safe_fm(fm_bin: str, argv: list[str], log_fn: Any) -> subprocess.CompletedProcess[str] | None:
+    try:
+        return subprocess.run([fm_bin, *argv], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as e:
+        log_fn(f"releasable fm {' '.join(argv[:3])} failed: {str(e)[:200]}")
+        return None
+
+
+def ask_releasable(
+    due: list[tuple[dict[str, Any], str, str, str]],
+    led: dict[str, Any],
+    *,
+    dry_run: bool = False,
+    post_url: str = "http://127.0.0.1:47821/post",
+    channel_id: str = "100000000000000104",
+    fm_bin: str = "fm",
+    now_ms_fn: Any = None,
+    log_fn: Any = None,
+    visual_dir: str | None = None,
+    limit: int = 5,
+    opener: Any = None,
+) -> list[dict[str, Any]]:
+    """Surface card-bound owner ask menus (each with a dark PNG infographic) for up to `limit`
+    releasable cards held by non-required guards."""
+    now_ms_fn = now_ms_fn or (lambda: int(time.time() * 1000))
+    log_fn = log_fn or (lambda _m: None)
+    opener = opener or urllib.request.urlopen
+    results: list[dict[str, Any]] = []
+
+    for card, rule, reason, matched in due[:limit]:
+        cid = str(card.get("id") or "")
+        text, ask = releasable_ask_payload(card, rule, reason, matched)
+        if dry_run:
+            print(f"releasable-card ask (dry run) for {cid} [{rule}]:\n{text}")
+            results.append({"id": cid, "rule": rule, "reason": reason, "png": None, "dryRun": True, "ask": ask})
+            continue
+        png = render_releasable_infographic(card, rule, reason, matched, out_dir=visual_dir, dry_run=False)
+        body: dict[str, Any] = {"channel": channel_id, "card": cid, "text": text}
+        if png:
+            body["files"] = [png]
+        try:
+            req = urllib.request.Request(
+                post_url,
+                data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+                headers={"content-type": "application/json"},
+            )
+            with opener(req, timeout=60) as resp:
+                res = json.loads(resp.read())
+        except Exception as e:  # noqa: BLE001
+            log_fn(f"releasable ask post FAILED for {cid}: {str(e)[:200]}")
+            _set_ledger_state(led, cid, postFailedMs=int(now_ms_fn()), rule=rule, reason=reason)
+            continue
+
+        qid = ask["questions"][0]["id"]
+        url, kind = _extract_menu_url(res, qid)
+        if kind == "alreadyAnswered":
+            aa = res.get("alreadyAnswered") or []
+            aa0 = aa[0] if aa and isinstance(aa[0], dict) else {}
+            _set_ledger_state(
+                led,
+                cid,
+                alreadyAnsweredMs=int(now_ms_fn()),
+                answeredRule=rule,
+                answeredUrl=_valid_msg_url(aa0.get("url")),
+                rule=rule,
+                reason=reason,
+            )
+            log_fn(f"releasable ask {cid} [{rule}]: already answered; latched without setting waiting")
+            continue
+        if kind == "decided":
+            _set_ledger_state(
+                led,
+                cid,
+                decidedMs=int(now_ms_fn()),
+                decidedRule=rule,
+                rule=rule,
+                reason=reason,
+            )
+            log_fn(f"releasable ask {cid} [{rule}]: auto-decided by bot; latched without setting waiting")
+            continue
+        if not url:
+            _set_ledger_state(led, cid, postFailedMs=int(now_ms_fn()), rule=rule, reason=reason)
+            log_fn(f"releasable ask {cid} [{rule}]: /post returned no valid menu URL; card NOT set waiting")
+            continue
+
+        rq = _safe_fm(fm_bin, ["q", cid, url], log_fn)
+        mark = f"[autogrind: releasable-card menu open ({rule})]"
+        old_note = str(card.get("n") or "").strip()
+        note = (old_note if mark in old_note else (old_note + " " + mark).strip())[-560:]
+        action = "Answer the autogrind releasable-card menu: release/start, park or drop"
+        rs = (
+            _safe_fm(fm_bin, ["set", cid, "waiting", note, "--action", action, "--from", "planned,backlog"], log_fn)
+            if rq is not None and rq.returncode == 0
+            else None
+        )
+        if rs is None or rs.returncode != 0:
+            if rq is not None and rq.returncode == 0:
+                _safe_fm(fm_bin, ["q", cid, "-"], log_fn)
+            _set_ledger_state(led, cid, postFailedMs=int(now_ms_fn()), rule=rule, reason=reason)
+            log_fn(f"releasable ask {cid}: card NOT set waiting")
+            continue
+        _set_ledger_state(led, cid, askedMs=int(now_ms_fn()), url=url, rule=rule, reason=reason, png=png)
+        log_fn(f"releasable ask {cid} [{rule}]: {reason} -> {url} ({kind})")
+        results.append({"id": cid, "rule": rule, "reason": reason, "url": url, "png": png, "dryRun": False, "kind": kind})
+    return results

@@ -1,20 +1,27 @@
-import { mirrorSpokenSource, speakInPlace } from "./speakedit.ts";
-import { ownerNtfy } from "./ownerntfy.ts";
-import { RESUME_PREFIX, resumeDecision, pauseNotice } from "./resumebtn.ts";
+import { boardDelete, guardRest, ownerDelete } from "./channels/fmguard.ts";
+import { tapFailed } from "./ask/tapfailed.ts";
+import { speakInPlace } from "./voice/speakedit.ts";
+import { onHook } from "./board/fileclaims.ts";
+import { ownerNtfy } from "./ops/ownerntfy.ts";
+import { RESUME_PREFIX, resumeDecision, pauseNotice, clearStoppedButtonsOnQuoteSteer } from "./jobs/resumebtn.ts";
 import { spawnSync } from "node:child_process";
-import { channelMention, mentionable, setMentionCheck } from "./mention.ts";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, watchFile } from "node:fs";
+import { channelMention, mentionable, setMentionCheck } from "./format/mention.ts";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, watchFile, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { connect as netConnect } from "node:net";
 import { homedir } from "node:os";
 import { randomBytes } from "node:crypto";
 import {
   StringSelectMenuBuilder,
+  type MessageActionRowComponentBuilder,
   DiscordAPIError,
+  type APIActionRowComponent,
+  type APIComponentInMessageActionRow,
   ActionRowBuilder,
   AttachmentBuilder,
   ButtonBuilder,
   type ButtonInteraction,
+  type ThreadChannel,
   type Interaction,
   ApplicationCommandOptionType,
   type ApplicationCommandDataResolvable,
@@ -43,97 +50,197 @@ import {
   type MessageReaction,
   type PartialMessageReaction,
   type StringSelectMenuInteraction,
+  type TextChannel,
 } from "discord.js";
-import { blockFromContent } from "./blocks.ts";
-import { BUSY_TEXT, buttonAllowed, FIRSTMATE_PANE, FirstmateSender, SEND_BUTTON_ID } from "./firstmate.ts";
-import { isCyberRefusal, newestJsonl, resetFirstmate, resetNotice } from "./cyberreset.ts";
-import { checkApiFallback } from "./apifallback.ts";
-import type { LinkButton } from "./heeler.ts";
-import { Approvals, APPROVE_PREFIX } from "./approvals.ts";
+import { blockFromContent } from "./format/blocks.ts";
+import { ChannelGuideBoard, isChannelGuide, type ChannelGuideTarget } from "./board/channelguide.ts";
+import { BUSY_TEXT, buttonAllowed, FIRSTMATE_PANE, FirstmateSender, SEND_BUTTON_ID } from "./channels/firstmate.ts";
+import { isProviderRefusal, newestJsonl, resetFirstmate, resetNotice } from "./providers/cyberreset.ts";
+import { checkApiFallback } from "./providers/apifallback.ts";
+import type { LinkButton } from "./mirror/heeler.ts";
+import { approvalButtons, Approvals, APPROVE_PREFIX, DENIED_LINE, DENY_PREFIX } from "./ask/approvals.ts";
 import { activeButtonRuns } from "../gate/run.ts";
-import { extractAttachments } from "./attach.ts";
-import { isVoice, transcribe, transcribeFile } from "./voice.ts";
-import { postVoiceHeader, voiceHeaderParts } from "./voicehead.ts";
-import { speakable, synthesize } from "./speech.ts";
-import * as voicepick from "./voicepick.ts";
-import { answerLabel, findAnswered, leavesOpen } from "./reask.ts";
-import { jevMenuJudge, matchMenuAnswer, menuCandidates, type MenuCandidate } from "./textanswer.ts";
-import { ASK_PREFIX, AskStore, answersText, dropRepeatedQuestions, extractAsk, isOtherOption, lateHeader, menuTotal, recoverLine, TapBatcher, type AskPointer, type AskQuestion, type AnswerVia, type LateKind } from "./ask.ts";
-import { LocalModelChat, routeMessage } from "./localmodel.ts";
-import { instanceFor, LocalOmpChat, routeMessage as routeLocalOmp } from "./localomp.ts";
-import { LABEL as VENICE_LABEL, veniceProfile } from "./venice.ts";
-import { DEFAULT_TOOLS as UNCENSORED_TOOLS, LABEL as UNCENSORED_LABEL, uncensoredProfile } from "./firstmate-uncensored.ts";
-import { DoneFollowUps, followUpText, isDoneEmoji, isOwnerDone, markOwnerDone } from "./reactdone.ts";
-import { ThreadFollow, activeStacks } from "./threadfollow.ts";
-import { ALERT_CHANNELS, BOT_ENV_FILE, CONFIG, CONFIG_FILE, commandEnabled, DASHBOARD_BASE_URL, DEV_CHANNEL_ID, FIRSTMATE_CHANNEL_ID, FIRSTMATE_SESSION, FM_DIR, LOCAL_MODEL_CHANNEL_ID, NEEDS_YOU_CHANNEL_ID, SESSIONS_DIR, STATE_DIR, CHANNELS, GUILD_ID, IDLE_TIMEOUT_MS, MAX_CONCURRENT, OMP_BIN, OWNER_ID, reloadChannels, RUN_TIMEOUT_MS, trusted, VOICE_CHANNEL_ID, VOICE_FALLBACK_CHANNEL_ID, VOICE_TRANSCRIPT_CHANNEL_ID, WORKING_EMOJI } from "./config.ts";
-import { askLinkLine, jobAskChannel, needsAskLink, pointerIsStale, pointerTargets } from "./asklink.ts";
-import { answeredMenuIds, isAlert, NeedsYouBoard, type BoardChannel, type MenuSource } from "./needsyou.ts";
-import { herdrPlace, isMasterBoard, MasterQueueBoard, TITLE_MAX, parseHerdrPanes, parseHerdrTabs, queueBoxAllowed, type HerdrPane, type HerdrTab, type JobPlace, type LiveJob } from "./masterqueue.ts";
-import { cancelQueuedJob } from "./cancel.ts";
-import { clearPause, HELD_FILE, holdAlert, parseDuration, pauseLine, pauseTransition, readPause, restoreHeld, resumeDigest, setPause, takeHeld } from "./alertpause.ts";
-import * as pauseall from "./pauseall.ts";
-import { MAINT_BIN, MAINT_PREFIX, maintButton, maintLine, readMaintPause, showMaintButton } from "./maintpause.ts";
-import { ensureStackMemory, forcedStack, GENERAL, jevJudge, routerConfig, stackPreamble, type RouteDecision, type StackDef } from "./router.ts";
-import { jevJobJudge, JOBROUTE_PREFIX, jobRouteClickAllowed, matchJob, openJobs, type JobMatch, type OpenJob } from "./jobmatch.ts";
-import { readCards } from "./masterqueue.ts";
-import { type CardChannel, type CardMsg, moveCard, StatusKeeper } from "./statuskeeper.ts";
+import { listPosted } from "../gate/queue.ts";
+import { editReopening, goneOrRetry, JANITOR_LINES, messageRef, runButtonJanitor, strippedRows, TEST_CLOSE_REASON, THREAD_ARCHIVED, withLine } from "./ask/buttonjanitor.ts";
+import { clearStaleButtonTap, clearStaleModalTap, filledRepeatMessageIds } from "./ask/stalebutton.ts";
+import { feedFetchGone, PersonalFeed, PFEED_BUTTON_PREFIX, PFEED_MODAL_PREFIX, type FeedChannel } from "./ops/personalfeed.ts";
+import { FeedStore } from "./pfeed/store.ts";
+import { gwsRead } from "./pfeed/gwsread.ts";
+import { parseMessage, type GmailMessage } from "./pfeed/gmailparse.ts";
+import { extractAttachments } from "./format/attach.ts";
+import { gateOff as pictureGateOff, pictureCheck, pictureStats, primePictureRules } from "./format/picturegate.ts";
+import { isVoice, transcribe, transcribeFile } from "./voice/voice.ts";
+import { postVoiceHeader, voiceHeaderParts } from "./voice/voicehead.ts";
+import { speakable, synthesize } from "./voice/speech.ts";
+import { BRIDGE_ACK, CallSpeaker, CallTurn, callNeedsStart, callPlan, EarlySpeech, type CallVoice } from "./voice/callspeech.ts";
+import * as voicepick from "./voice/voicepick.ts";
+import { answerLabel, leavesOpen, loopBreakLine, planReask, ReaskBreaker, reaskKey } from "./ask/reask.ts";
+import { closedMenuContext, jevMenuJudge, matchMenuAnswer, menuCandidates, type MenuCandidate } from "./ask/textanswer.ts";
+import { createShadowJudge, formatShadowCardNote, recordShadowCard, resolveAdvisorReaskTarget, runAnswerShadow, ShadowNudgeCap } from "./ask/answershadow.ts";
+import { ASK_PREFIX, AskStore, answersText, shortLabel, dropRepeatedQuestions, extractAsk, isOtherOption, lateHeader, menuTotal, recoverLine, TapBatcher, type AskPointer, type AskQuestion, type AskRelay, type AnswerVia, type LateKind } from "./ask/ask.ts";
+import { closeMoves, findMoves, menuUrl, movedLine, ONE_MENU_WINDOW_MS, stillMovable, type MenuMove } from "./ask/onemenu.ts";
+import { LocalModelChat, routeMessage } from "./providers/localmodel.ts";
+import { instanceFor, LocalOmpChat, MODEL as LOCAL_OMP_MODEL, routeMessage as routeLocalOmp } from "./jobs/localomp.ts";
+import { LABEL as VENICE_LABEL, MODEL_ID as VENICE_MODEL_ID, PROVIDER as VENICE_PROVIDER, veniceProfile } from "./providers/venice.ts";
+import { DEFAULT_TOOLS as UNCENSORED_TOOLS, LABEL as UNCENSORED_LABEL, MODEL_ID as UNCENSORED_MODEL_ID, PROVIDER as UNCENSORED_PROVIDER, uncensoredProfile } from "./channels/firstmate-uncensored.ts";
+import { DoneFollowUps, followUpText, isDoneEmoji, isOwnerDone, markOwnerDone } from "./channels/reactdone.ts";
+import { IDLE_ARCHIVE_MIN, ThreadFollow, activeStacks, planThreadKeep } from "./channels/threadfollow.ts";
+import { ALERT_CHANNELS, AUTH_DROPS_CHANNEL_ID, BOT_ENV_FILE, channelRunOverrides, CONFIG, CONFIG_FILE, commandEnabled, DASHBOARD_BASE_URL, DEV_CHANNEL_ID, FIRSTMATE_CHANNEL_ID, FIRSTMATE_SESSION, FM_DIR, HOST_LABEL, LOCAL_MODEL_CHANNEL_ID, NEEDS_YOU_CHANNEL_ID, SESSIONS_DIR, STATE_DIR, CHANNELS, GUILD_ID, IDLE_TIMEOUT_MS, MAX_CONCURRENT, OMP_BIN, OWNER_ID, reloadChannels, RUN_TIMEOUT_MS, trusted, VOICE_CHANNEL_ID, VOICE_FALLBACK_CHANNEL_ID, VOICE_TRANSCRIPT_CHANNEL_ID, WORKING_EMOJI } from "./config.ts";
+import { formatMachineLine } from "./mirror/hostlabel.ts";
+import { answerNoteLine, askLinkLine, formatResolvedPointer, jobAskChannel, menuFallback, needsAskLink, pointerIsStale, pointerTargets, resolveAnswerAnchor, type PointerResolution } from "./ask/asklink.ts";
+import { answeredMenuIds, isAlert, NeedsYouBoard, openMenuMsgIds, readItems, setOwnerStepSource, type BoardChannel, type MenuSource } from "./board/needsyou.ts";
+import { boardMark, loadProviderEmojis, makerOf, sessionFast, sessionModel, sessionThinking, thinkMark } from "./providers/provider.ts";
+import { herdrPlace, isMasterBoard, jobHost, MASTER_QUEUE_CHANNEL_NAME, masterFinishHooks, MasterQueueBoard, MasterQueueChannelResolver, saveMasterQueueChannelId, TITLE_MAX, parseHerdrPanes, parseHerdrTabs, queueBoxAllowed, type HerdrPane, type HerdrTab, type JobPlace, type LiveJob } from "./board/masterqueue.ts";
+import type { FmCard } from "./board/masterqueue-types.ts";
+import { forwardMasterQueueMessage, shouldForwardMasterQueueMessage } from "./board/master-queue-forward.ts";
+import { cancelQueuedJob } from "./jobs/cancel.ts";
+import { clearPause, HELD_FILE, holdAlert, parseDuration, pauseLine, pauseTransition, readPause, restoreHeld, resumeDigest, setPause, takeHeld } from "./ops/alertpause.ts";
+import * as pauseall from "./ops/pauseall.ts";
+import { bypassesPause, MAINT_BIN, MAINT_PREFIX, maintButton, maintLine, readMaintPause, showMaintButton } from "./ops/maintpause.ts";
+import { AUTOGRIND_PREFIX, autogrindButton, autogrindLine, readAutogrind, setAutogrind } from "./board/autogrind.ts";
+import { decisionsFetch, ompAnthropicKey, ompToken } from "./router/claudejudge.ts";
+import { summarizeRouted } from "./router/routedsummary.ts";
+import { botAsked, cachedKey, CALL_SYSTEM, decideRoute, DEFAULT_ACK, extractThinkingFlag, SentenceChunker, type LightResult, fastSettingsFrom, isLightMessageText, KeyGate, lightArgs, lightCommand, lightFiles, lightFinal, LightLog, lightModelLabel, lightPrompt, lightRender, promptEffort, REF_RE, resolveEffortArgs, routerSkipReason, runLight, Settle, speakEarlyBlock, StreamEditor, warmLightArgs, type ContextLine, type FastRouterSettings, type LightPaths } from "./router/fastroute.ts";
+import { WarmLight } from "./router/warmlight.ts";
+import { canRouteFirstmateMessage, collectAskRouteRefs, ensureStackMemory, firstmateNoWorkPreamble, forcedStack, GENERAL, jevJudge, privateText, routerConfig, shouldKeepReplyInFirstmate, stackMemoryFile, stackPreamble, stripSyntheticAskHeader, type AskRouteMeta, type RouteDecision, type StackDef } from "./router/router.ts";
+import { autoRotateThreshold, isContinuationText, planSessionRotation, recordSessionRotation } from "./jobs/sessionrotate.ts";
+import { jevJobJudge, JOBROUTE_PREFIX, jobRouteClickAllowed, jobRouteId, matchExactCardJob, matchJob, openJobs, parseJobRouteId, type JobMatch, type OpenJob } from "./jobs/jobmatch.ts";
+import { pageButtons, readCards } from "./board/masterqueue.ts";
+import { renderStackSubQueue, STACK_SUBQUEUE_INSPECT_SELECT_PREFIX, STACK_SUBQUEUE_STOP_SELECT_PREFIX, type StackJobLive, type StackSubQueueControls } from "./board/stackqueue.ts";
+import { formatJobInspect, JOB_INSPECT_PREFIX, jobInspectId, parseJobInspectId } from "./jobs/jobinspect.ts";
+import { loadFeed } from "./jobs/runfeed.ts";
+import { COLLAPSED_META, isMasterToggleId, parseMasterToggle, type MasterButtonDef, type MasterToggleMeta, type ToggleSection } from "./board/runningcollapse.ts";
+import { parseStatusAction, renderStatusReply, STATUS_RUN_PREFIX } from "./mirror/statusreply.ts";
+import { type CardChannel, type CardMsg, moveCard, StatusKeeper, isWorkingCard } from "./mirror/statuskeeper.ts";
 let statusKeeper: StatusKeeper | undefined;
-import { STACKS_FILE } from "./stackcatalog.ts";
-import { PANE_STOP_PREFIX, paneStopId, parsePaneStopId, stopPane } from "./panestop.ts";
-import { StackRouter, stackRouterFiles, stackSessionKey } from "./stackroute.ts";
-import { parseSpokenNumbers, spokenIntent } from "./spoken.ts";
-import { VoiceChat } from "./voicechat.ts";
-import { resolveChannel, startHttp, type PostResult } from "./http.ts";
-import { claimsMissingMenu, earlierExtras, runAnswers } from "./earlier.ts";
-import { StatusReactions } from "./reactions.ts";
-import { dropCardCommands } from "./dropcards.ts";
-import { type Drop, SECRET_DROP_PATH, SecretDrops, startSecretDropServer } from "./secretdrop.ts";
-import { Triage, triagePrompt, type Incident } from "./triage.ts";
-import { hasSession, isolatedTag, modelArgs, sessionDir, onApprovalRequest, qwenSessionKey, refreshDiscovery, resetSession, runHeartbeat, runOmp, stopRun, type RunResult } from "./omp.ts";
-import { HEARTBEAT_MS, lastActivity } from "./heartbeat.ts";
-import { refreshSecretValues } from "./secrets.ts";
-import { emptyAnswerFallback, emptyAnswerPlan, type OutMsg, prepareCopy, prepareOutbound } from "./outbound.ts";
-import { ACCOUNT_RE, findTables, MAX_TABLES, renderTables, splitImages, TABLES_DEADLINE_MS, tableLineCount } from "./tablerender.ts";
-import { replayAllowed, takeReplays } from "./replay.ts";
-import { chartLineCount, MAX_CHARTS, orderImages, renderCharts } from "./chartrender.ts";
-import { ctxOfFile, ctxSuffix, newestSession, windowOf } from "./ctxmeter.ts";
-import { BaselineWatch, baselineLine } from "./compactbase.ts";
-import { attachTail, buildTail, isFinanceChannel, lastThinking, modelWithThinking } from "./replytail.ts";
-import { messageProvenance, route, threadName, timeLimitContinue, unrestrictedRoute, watchdogContinue } from "./policy.ts";
-import { ASK_BLOCK_RULE, buildPrompt, setOwnerInVoiceProbe, type PromptInput } from "./preamble.ts";
-import { PaneJobQueue, QUEUED_NOTE } from "./jobqueue.ts";
-import { ARCHIVE_IDS, DETACHED_CHANNEL_IDS, HOSTS, Mirror, oneLine, rejectLongChannelCreate, runServerSweep, sh, sideSessionKey, type MirrorEntry, type WaitHandler } from "./mirror.ts";
-import { choicesFor, closedCard, PaneInjector, QR_MODAL_PREFIX, QR_PREFIX, redactTerminal, SB_PREFIX, SCROLLBACK_LINES, scrollbackMessages, shellQuote, waitCard, MAX_TEXT, type Choice, type InjectTarget, type PaneWait } from "./quickreply.ts";
-import { redactKnownSecrets } from "./secrets.ts";
-import { MAX_CONTINUES, STALL_MS, type WatchAction } from "./stall.ts";
-import { JobQueue, jobPreview } from "./queue.ts";
-import { loadQueueState, restorePlan, saveQueueState, SavedQueue, type SavedJob } from "./queuestate.ts";
-import { jobReaction } from "./jobstate.ts";
-import { redact } from "./redact.ts";
-import { noteIsLate, showWorking } from "./working.ts";
-import { rigReport, type StatKind } from "./rigstats.ts";
-import { usageReport } from "./usage.ts";
-import { setRgb } from "./rgb.ts";
-import { fitLines, markRestarted, pendingLine, pendingRestart, recordPendingBoard, takePendingBoards } from "./pending.ts";
-import { maskedLabelText } from "./links.ts";
-import { dashboardLine, stripTokens } from "./dashlink.ts";
-import { parseTagAsk, tagReplyFromDisk } from "./tagquery.ts";
-import { ASK_CANCEL_PREFIX, ASK_DELETE_PREFIX, askRows, withNote } from "./askrows.ts";
-import { stopCardsForPane } from "./stopsync.ts";
-import { answeredBlockedRefs, blockedReceipts, FM_BIN, ITEMS_FILE, markQueued, messageIdOf, parseCards, QUEUED_BY, responseRefs, setAnswerSource, setRefExpander } from "./queued.ts";
+import { STACKS_FILE } from "./router/stackcatalog.ts";
+import { boatWorkerPidForPane, cardIdFromLedger, PANE_STOP_PREFIX, paneStopId, parsePaneStopId, sandboxIdFromLedger, stopPane, type BoatStopper } from "./mirror/panestop.ts";
+import { findRouteNote, StackRouter, stackRouterFiles, stackSessionKey } from "./router/stackroute.ts";
+import { parseSpokenNumbers, spokenIntent } from "./voice/spoken.ts";
+import { VoiceChat } from "./voice/voicechat.ts";
+import { resolveChannel, SANDBOX_HTTP_PORT, startHttp, type PostResult } from "./http.ts";
+import { claimsMissingMenu, earlierExtras, newestSessionFile, ownerFirstAnswer, runAnswers } from "./format/earlier.ts";
+import { isPooledProvider } from "./core/model-resolver.ts";
+import { StatusReactions } from "./channels/reactions.ts";
+import { dropCardCommands } from "./board/dropcards.ts";
+import { defaultSecretDropListen, type Drop, SECRET_DROP_PATH, SecretDrops, SecretPickups, startSecretDropServer } from "./security/secretdrop.ts";
+import { addSecretForm, deleteLeftoverSecretForms, readSecretForms, removeSecretForm } from "./security/secretforms.ts";
+import { AuthDropPosters, authDropNoteLine, authDropTarget, authDropTurnText, maskCodes } from "./security/authdrops.ts";
+import { Triage, triagePrompt, type Incident } from "./ops/triage.ts";
+import { defaultModel, hasSession, isolatedTag, modelArgs, sessionDir, onApprovalRequest, qwenSessionKey, refreshDiscovery, resetSession, runHeartbeat, runModel, runOmp, storedModel, stopRun, waitSessionFreeOrCancel, type RunResult, type RunTarget } from "./jobs/omp.ts";
+import { HEARTBEAT_MS, lastActivity } from "./jobs/heartbeat.ts";
+import { knownSecretValues, refreshSecretValues } from "./security/secrets.ts";
+import { emptyAnswerFallback, emptyAnswerPlan, type OutMsg, prepareCopy, prepareOutbound } from "./format/outbound.ts";
+import { ACCOUNT_RE, findTables, MAX_TABLES, renderTables, splitImages, TABLES_DEADLINE_MS, tableLineCount } from "./format/tablerender.ts";
+import { replayAllowed, takeReplays } from "./jobs/replay.ts";
+import { chartLineCount, MAX_CHARTS, orderImages, renderCharts } from "./format/chartrender.ts";
+import { ctxOfFile, ctxSuffix, newestSession, windowOf } from "./jobs/ctxmeter.ts";
+import { BaselineWatch, baselineLine } from "./jobs/compactbase.ts";
+import { attachTail, buildTail, isTradingChannel, lastThinking, modelWithThinking } from "./format/replytail.ts";
+import { linkTickers } from "./format/tickerlinks.ts";
+import { alertListenRoute, alertReplyContext, messageText, quoteReplyBlock, messageProvenance, route, speakerId, threadName, turnSource, timeLimitContinue, unrestrictedRoute, watchdogContinue } from "./security/policy.ts";
+import { ASK_BLOCK_RULE, buildPrompt, setOwnerInVoiceProbe, type PromptInput } from "./providers/preamble.ts";
+import { isAfter, PaneJobQueue, QUEUED_NOTE, STEERING_NOTE } from "./jobs/jobqueue.ts";
+import { BOUNCE_COOLDOWN_MS, BOUNCE_DELIVERED, BOUNCE_NOTE, bounceNotice, bounceRoute, fallbackMenu, gateOwnerQuestion, isRepeatQuestion, recordAsked, dropPending, PICTURE_DELIVERED, pictureBounceRoute, pictureNote, pictureNotice, type AskedQuestion } from "./ask/askgate.ts";
+import { ARCHIVE_IDS, DETACHED_CHANNEL_IDS, HOSTS, Mirror, boatWorkerModels, boatWorkerPanes, oneLine, rejectLongChannelCreate, runServerSweep, sh, sideSessionKey, type MirrorEntry, type WaitHandler } from "./mirror/mirror.ts";
+import { choicesFor, closedCard, PaneInjector, QR_MODAL_PREFIX, QR_PREFIX, redactTerminal, SB_PREFIX, SCROLLBACK_LINES, scrollbackMessages, shellQuote, waitCard, MAX_TEXT, type Choice, type InjectTarget, type PaneWait } from "./jobs/quickreply.ts";
+import { redactKnownSecrets } from "./security/secrets.ts";
+import { MAX_CONTINUES, STALL_MS, type WatchAction } from "./jobs/stall.ts";
+import { JobQueue, jobPreview } from "./jobs/queue.ts";
+import { loadQueueState, restorePlan, saveQueueState, SavedQueue, type SavedJob } from "./board/queuestate.ts";
+import { jobReaction } from "./jobs/jobstate.ts";
+import { redact } from "./security/redact.ts";
+import { AUTO_BURST, type BurndownCard, burndownLine, classifyDecision, classifySet, decidedLine, DELEGATE_NOTE, digestDue, digestText, questionKey, setApprovalIdCheck } from "./ask/decider.ts";
+import { DecisionLog, type DecisionEntry } from "./ask/decisionlog.ts";
+import { noteIsLate, showWorking } from "./jobs/working.ts";
+import { rigReport, type StatKind } from "./ops/rigstats.ts";
+import { usageReportMessage } from "./providers/usage.ts";
+import { saveUsageChannelId, USAGE_CHANNEL_NAME, USAGE_TICK_MS, UsageChannel } from "./providers/usagechannel.ts";
+import { pickDeletions, routeFirstmate as routeFirstmateSide, type SweepMsg } from "./channels/declutter.ts";
+import { setRgb } from "./ops/rgb.ts";
+import { fitLines, markRestarted, pendingLine, pendingRestart, recordPendingBoard, takePendingBoards } from "./jobs/pending.ts";
+import { maskedLabelText } from "./format/links.ts";
+import { allItemIds, dashboardLine, hasChannelLink, resolvedCardId, stripTokens } from "./board/dashlink.ts";
+import { cardJobTokens, discordErrorCode, JobStartTracker, resolveCardJobChannel, shouldTrackStartMessage, type JobStartMessageLike } from "./board/jobstart.ts";
+import { parseTagAsk, tagReplyFromDisk } from "./board/tagquery.ts";
+import { ASK_AGAIN_PREFIX, ASK_CANCEL_PREFIX, ASK_DELETE_PREFIX, askRows, AUTODEC_PREFIX, hasLiveButtons, isDenyPick, pickedLine, pickedUpdate, withNote } from "./ask/askrows.ts";
+import { handleDenyPress } from "./ask/denybutton.ts";
+import { stopCardById, stopCardsForPane } from "./mirror/stopsync.ts";
+import {
+  createBoatStopper,
+  handleJobInspect as handleJobInspectImpl,
+  handlePaneStop as handlePaneStopImpl,
+  handleScrollback as handleScrollbackImpl,
+  readPaneLines as readPaneLinesImpl,
+} from "./main/pane-inspect.ts";
+import {
+  CARD_DESTROY_NO_PREFIX,
+  CARD_DESTROY_OK_PREFIX,
+  CARD_DESTROY_PREFIX,
+  cardDestroyRow,
+  handleCardDestroyButton as handleCardDestroyButtonImpl,
+  handleRetryButton as handleRetryButtonImpl,
+  handleStopButton as handleStopButtonImpl,
+  runFmDestroy as runFmDestroyImpl,
+} from "./main/card-actions.ts";
+import {
+  createPickupEditQueue,
+  finishDropMessage as finishDropMessageImpl,
+  finishPickupMessage as finishPickupMessageImpl,
+  formatPostResult,
+  updatePickupCopiedMessage as updatePickupCopiedMessageImpl,
+  type CopiedPickupRef,
+  type PickupMessageRef,
+} from "./main/pickup-messages.ts";
+import {
+  buildStackLiveMap as buildStackLiveMapImpl,
+  buildSubQueueRows,
+  toActionRows,
+} from "./main/board-helpers.ts";
+import { answeredBlockedRefs, answeredCardRefs, blockedReceipts, clearCancelledCards as clearCancelledTrackerCards, FM_BIN, ITEMS_FILE, markQueued, messageIdOf, parseCards, QUEUED_BY, responseRefs, setAnswerSource, setAppliedSink, setCardSource, setOpenMenuSource, setRefExpander } from "./board/queued.ts";
+import type { Actor } from "xstate";
+import type { mirrorPaneMachine } from "./machines/mirror-pane.machine.ts";
+import { isTestRuntime, turboHub, turboLog, turboWarn, type TurboLogLevel } from "./core/turbo-log.ts";
+import { refreshSecretValues as refreshCoreSecrets } from "./core/redact.ts";
+import { botMachines, getBotRegistry } from "./runtime/bot-machines.ts";
+import { hasFirstmateActiveJobs, selectHardPauseTargets, selectYieldableJobs } from "./runtime/pause-yield.ts";
+import { finalizeStatusChrome, finalizeStatusChromeBatch, type ChromeOutcome } from "./runtime/working-chrome.ts";
+import { countPriorAutoDecisions, evaluateAutoRepeat } from "./runtime/auto-decider-runtime.ts";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-const execFileAsync = promisify(execFile);
-import { autoRetryDelay, classifyFailure, failureText, RetryLedger } from "./failcause.ts";
-import { backLink, excerpt, logExcerpt, HANDOFF_MENU_NAME, HANDOFF_PREFIX, handoffCard, handoffPrompt, sourceLogs } from "./handoff.ts";
-import { autoCheckQuietMs, CHECK_PREFIX, childProcs, formatCheck, waitReason } from "./diagnose.ts";
-import { shortcutConfigured, startShortcutServer } from "./shortcut.ts";
-import * as main from "./rigcmds.ts";
-import { isPlanAnswer, PHASE1, PHASE2, PHASE3, PREFIX as SESSION_PREFIX, SessionCommands, type SessionCtx } from "./sessioncmds.ts";
-import * as automations from "./automations.ts";
-import * as models from "./models.ts";
-import { LimitWatch, TICK_MS as LIMIT_TICK_MS } from "./limitwatch.ts";
+import { resolveBuildCommit } from "./ops/buildrev.ts";
 const REPO_DIR = resolve(import.meta.dir, "..");
+/**
+ * Card ux-live-proof-reply / host-code-ci-gate: the running build for "live at <commit> since <time>" (GET /health → live).
+ * Reads OMP_BOT_COMMIT, then INSTALLED_FROM (archived release), then git rev-parse HEAD. Read once at start.
+ */
+const LIVE_BUILD = (() => {
+  const commit = resolveBuildCommit(REPO_DIR, process.env.OMP_BOT_COMMIT ?? "");
+  return { commit, since: new Date().toISOString() };
+})();
+const execFileAsync = promisify(execFile);
+import { autoRetryDelay, classifyFailure, failureText, RetryLedger } from "./jobs/failcause.ts";
+import { backLink, excerpt, logExcerpt, HANDOFF_MENU_NAME, HANDOFF_PREFIX, handoffCard, handoffPrompt, sourceLogs } from "./jobs/handoff.ts";
+import { autoCheckQuietMs, CHECK_PREFIX, childProcs, formatCheck, waitReason } from "./jobs/diagnose.ts";
+import { CARD_ID_RE, defaultShortcutListen, SHORTCUT_PATH, shortcutConfigured, startShortcutServer, type CardDestroyResult } from "./security/shortcut.ts";
+import {
+  reportServeBindState,
+  runTailscaleServeStartupCheck,
+  serveEndpointLabel,
+  toServeHealthSummary,
+  type ExpectedServeMount,
+  type ServeHealthSummary,
+} from "./ops/tailscale-serve.ts";
+import * as rig from "./ops/rigcmds.ts";
+import { isPlanAnswer, PHASE1, PHASE2, PHASE3, PREFIX as SESSION_PREFIX, SessionCommands, type SessionCtx } from "./jobs/sessioncmds.ts";
+import * as automations from "./ops/automations.ts";
+import * as models from "./providers/models.ts";
+import { LimitWatch, TICK_MS as LIMIT_TICK_MS } from "./providers/limitwatch.ts";
+import { shortAge } from "./providers/shortage.ts";
+import { postCopy, type CopyCheck, type Extras, type SourceFile } from "./format/copypost.ts";
+import { deleteOldStackCopy, FmCleaner, Ledger, linksMessage, localPromptTitle, reconcileStaleRouteNotes, routedFinished, routedNeedingTitle, routedRowShown, routedTitle, writeDeletedPage, type CardRef, type Entry as FmEntry } from "./channels/fmclean.ts";
+import { buttonIds, inertButtons, systemNoteKind } from "./channels/fmsystem.ts";
+import { rateLimitLine, rateLimitUntil, RateLimited } from "./providers/ratelimit.ts";
 
 function loadToken(): string {
   const env = readFileSync(BOT_ENV_FILE, "utf8");
@@ -142,7 +249,190 @@ function loadToken(): string {
   return m[1]!;
 }
 
-const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
+// Configure Turbo Console Logger disk sink (0600 rotating NDJSON) and core secret redactor before any bot logs emit.
+if (process.env.OMP_BOT_LOG_DISK !== "0" && !isTestRuntime()) {
+  turboHub.configure({
+    diskPath: process.env.OMP_BOT_LOG_FILE ?? join(STATE_DIR, "bot-turbo.ndjson"),
+  });
+}
+
+let loadedBotToken: string | null = null;
+function syncCoreSecrets(extra: string[] = []): void {
+  try {
+    const seeded = [...knownSecretValues(), ...(loadedBotToken ? [loadedBotToken] : []), ...extra].filter(Boolean);
+    refreshCoreSecrets(seeded);
+  } catch {
+    // Never let secret refresh block startup or runtime loops.
+  }
+}
+try {
+  loadedBotToken = loadToken();
+} catch {
+  // Token load error is surfaced later at client.login().
+}
+syncCoreSecrets();
+
+export function inferLogLevel(msg: string): TurboLogLevel {
+  // Expected upstream 429 / quota warm-up deferrals are warnings, not bot errors.
+  if (/\b(429|rate[_ -]?limit(?:_error)?)\b/i.test(msg) && !/\b(fatal|crash|unhandled)\b/i.test(msg)) return "WARN";
+  // Strip zero-count failure/error summaries (e.g. "failed 0", "errors: []") before matching ERROR tokens.
+  const scrubbed = msg
+    .replace(/\b(?:failed|errors?)\s*[:=]?\s*(?:0\b|\[\])/gi, "")
+    .replace(/\b0\s+(?:failed|errors?)\b/gi, "");
+  if (/\b(error|failed|fatal|crash|exception)\b/i.test(scrubbed)) return "ERROR";
+  if (/\b(warn|timeout|timed out|stale|rate[- ]?limit|escalat|refus|blocked)\b/i.test(scrubbed)) return "WARN";
+  return "INFO";
+}
+
+const log = (...a: unknown[]) => {
+  const text = a.map((x) => (typeof x === "string" ? x : x instanceof Error ? x.message : String(x))).join(" ");
+  console.log(new Date().toISOString(), ...a);
+  turboHub.emit({
+    file: "src/main.ts",
+    fn: "log",
+    level: inferLogLevel(text),
+    label: "bot-log",
+    varName: "msg",
+    value: text,
+    suppressConsole: true,
+  });
+};
+
+/** Live XState v5 singleton orchestrator actor tracking global serviceMode (pause / drain / IBKR yield). */
+const queueOrchestratorActor = botMachines.ensureQueueOrchestrator({
+  allowlistedChannels: FIRSTMATE_CHANNEL_ID ? [FIRSTMATE_CHANNEL_ID] : [],
+  ...(FIRSTMATE_CHANNEL_ID ? { firstmateChannelId: FIRSTMATE_CHANNEL_ID } : {}),
+});
+
+/** Live XState v5 RunTurn wrapper around runOmp(): always stops cleanly in finally. */
+async function runOmpTracked(
+  key: string,
+  cwd: string,
+  prompt: string,
+  target: RunTarget,
+  meta: { jobId?: string | number; modelSource?: string; requestedThinking?: string | null } = {},
+): Promise<RunResult> {
+  const actorId = `runTurn:${target.runId ?? target.channelId}:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 6)}`;
+  const requestedModel = target.model ?? defaultModel() ?? null;
+  const isoTag = isolatedTag(target.model);
+  const actor = botMachines.spawnRunTurn(actorId, {
+    input: {
+      runId: target.runId ?? actorId,
+      jobId: meta.jobId !== undefined ? String(meta.jobId) : "",
+      channelId: target.channelId,
+      sessionKey: key,
+      requestedModel,
+      requestedThinking: meta.requestedThinking ?? null,
+      modelSource: meta.modelSource ?? (target.model ? "override" : "default"),
+      isolationTag: isoTag,
+    },
+  });
+  try {
+    actor.send({ type: "START_TURN", runId: target.runId ?? actorId, channelId: target.channelId, sessionKey: key, isolationTag: isoTag });
+    actor.send({ type: "MODEL_RESOLVED", requestedModel, requestedThinking: meta.requestedThinking ?? null, modelSource: meta.modelSource ?? (target.model ? "override" : "default") });
+    actor.send({ type: "LOCK_ACQUIRED", sessionFile: target.resumeFile ?? null, startOffset: 0 });
+    actor.send({ type: "SPAWNED", sessionFile: target.resumeFile ?? null, startOffset: 0 });
+    const res = await runOmp(key, cwd, prompt, target);
+    if (res.observedModel) actor.send({ type: "OBSERVE_MODEL", model: res.observedModel });
+    if (res.observedThinking) actor.send({ type: "OBSERVE_THINKING", thinking: res.observedThinking });
+    if (res.fallbackEvents?.length) {
+      for (const fb of res.fallbackEvents) {
+        actor.send({ type: "FALLBACK_DETECTED", fromModel: fb.from, toModel: fb.to, reason: fb.reason });
+      }
+    }
+    if (res.toolCalls && res.toolCalls > 0) actor.send({ type: "TOOL_CALL", toolName: `x${res.toolCalls}` });
+    if (res.cancelled) {
+      actor.send({ type: "CANCEL" });
+    } else if (res.idle) {
+      actor.send({ type: "IDLE_TIMEOUT" });
+    } else if (res.timedOut) {
+      actor.send({ type: "HARD_TIMEOUT" });
+    } else {
+      actor.send({ type: "PROCESS_EXIT", exitCode: res.code ?? (res.ok ? 0 : 1), observedModel: res.observedModel ?? res.model ?? null, observedThinking: res.observedThinking ?? res.thinking ?? null });
+      actor.send({ type: "FINAL_OBSERVED", observedModel: res.observedModel ?? res.model ?? null, observedThinking: res.observedThinking ?? res.thinking ?? null });
+      if (res.ok) {
+        actor.send({ type: "DELIVERED" });
+      } else {
+        actor.send({ type: "DELIVERY_FAILED", error: res.stderrTail.slice(-200) || `exit ${String(res.code ?? "null")}` });
+      }
+    }
+    return res;
+  } catch (err) {
+    actor.send({ type: "PROCESS_ERROR", error: err instanceof Error ? err.message : String(err) });
+    throw err;
+  } finally {
+    actor.stop();
+  }
+}
+
+/** Live XState v5 CardLifecycle tracker for card answer/cancel transitions (bounded via MachineRegistry eviction). */
+function trackCardLifecycle(cardIds: readonly string[], action: "answer" | "cancel"): void {
+  for (const cardId of cardIds) {
+    if (!cardId) continue;
+    const actor = botMachines.spawnCardLifecycle(`card:${cardId}:${Date.now().toString(36)}`, {
+      input: { cardId, hasOpenMenu: true, hasAction: false, jobPaneLive: false },
+    });
+    try {
+      actor.send({ type: "PLAN" });
+      actor.send({ type: "WAIT_ON_OWNER", hasOpenMenu: true, hasAction: false });
+      if (action === "answer") actor.send({ type: "ANSWER_MENU", jobPaneLive: false });
+      else actor.send({ type: "CANCEL_MENU" });
+    } finally {
+      actor.stop();
+    }
+  }
+}
+
+/** Live XState v5 MirrorPane actor helper for mirrored pane activity. */
+function trackMirrorPane(paneId: string, channelId: string, phase: "busy" | "queued" | "idle" | "promote" | "archive"): void {
+  const actorId = `mirrorPane:${paneId}`;
+  let actor = botMachines.getActor(actorId) as Actor<typeof mirrorPaneMachine> | undefined;
+  if (phase === "archive") {
+    if (actor) {
+      actor.send({ type: "ARCHIVE" });
+      botMachines.stopActor(actorId);
+    }
+    return;
+  }
+  if (phase === "idle") {
+    if (actor) {
+      if (actor.getSnapshot().matches({ active: { deliveryLifecycle: "busy" } })) {
+        actor.send({ type: "PANE_IDLE" });
+      }
+      botMachines.stopActor(actorId);
+    }
+    return;
+  }
+  let justSpawned = false;
+  if (!actor) {
+    actor = botMachines.spawnMirrorPane(actorId, {
+      input: { paneId, promotedChannelId: channelId },
+    });
+    actor.send({ type: "BIND_THREAD", paneId, threadId: channelId });
+    actor.send({ type: "PROMOTE", channelId });
+    justSpawned = true;
+  }
+  const snap = actor.getSnapshot();
+  if (!justSpawned && snap.matches({ active: { channelBinding: "promotedChannel" } })) {
+    if (snap.context.promotedChannelId !== channelId) {
+      actor.send({ type: "RECREATE_CHANNEL", channelId });
+    }
+  } else if (phase === "promote" && !justSpawned) {
+    actor.send({ type: "PROMOTE", channelId });
+  }
+  if (phase === "busy") {
+    if (actor.getSnapshot().matches({ active: { deliveryLifecycle: "idle" } })) {
+      actor.send({ type: "PANE_BUSY" });
+    }
+  } else if (phase === "queued") {
+    if (actor.getSnapshot().matches({ active: { deliveryLifecycle: "idle" } })) {
+      actor.send({ type: "PANE_BUSY" });
+    }
+    if (actor.getSnapshot().matches({ active: { deliveryLifecycle: "busy" } })) {
+      actor.send({ type: "QUEUE_PROMPT", promptId: `${paneId}:${Date.now()}` });
+    }
+  }
+}
 
 /**
  * Plan P1 + card sma-bot-lost-turns: every owner job in the queue (waiting or running) is saved to disk; after a
@@ -159,6 +449,106 @@ function saveQueue(): void {
   saveQueueState(STATE_DIR, savedJobs.state(queue.peekNextId(), [...st.running, ...st.queued]));
 }
 /**
+ * Card router-judge-402 (owner 2026-11-10): the three JEV decisions judges (stack router, job match, menu answer
+ * match) answer with Claude Haiku on OMP's subscription credential; OpenRouter stays the backup (src/claudejudge.ts).
+ * One shared instance, so a Claude or OpenRouter outage backs off once for all three.
+ */
+const judgeFetch = decisionsFetch({ claudeKeyFn: ompAnthropicKey(OMP_BIN), log: (s) => log(s) });
+/** OpenRouter (backup only): a missing key never blocks the Claude judge. */
+const openRouterKey = ompToken(OMP_BIN, "openrouter");
+
+/**
+ * Card jev-fast-router (owner plan 2026-11-10): casual owner messages get a streamed light reply (src/fastroute.ts);
+ * the router uses the same judge route as above (judgeFetch). Everything else runs today's path in handle().
+ */
+const fastSettings: FastRouterSettings = fastSettingsFrom(CONFIG.fastRouter);
+/** Card discord-prompt-effort-keyword: sessions whose last turn ran at a prompt-asked level (the next turn resets it). */
+const askedEffortSessions = new Set<string>();
+const settle = new Settle<Message>();
+const lightLog = new LightLog();
+let lightPaths: LightPaths | undefined;
+let lightRunning = 0;
+/** Light runs that could not start in a row (bwrap/omp missing); 3 = fast path off until restart. */
+let lightSpawnFailures = 0;
+const fastGates = new KeyGate();
+/**
+ * Places whose next message is the rest of an unfinished prompt that already went to today's path; true = that first
+ * part was a call turn (its "One moment." covers the rest, review: never twice for one split sentence).
+ */
+const restOfPrompt = new Map<string, boolean>();
+/** Places whose held (unfinished) prompt is a call turn: only those absorb a call utterance silently (review). */
+const callHolds = new Set<string>();
+/** Voice fronts started with the transcript (before stack routing), by call turn. */
+const earlyFronts = new WeakMap<CallTurn, { front: LightRun; abort: AbortController }>();
+/** OpenRouter key for the JEV backup, asked once per 10 min (the Claude-first judge needs none). */
+const routerKey = cachedKey(ompToken(OMP_BIN, "openrouter", true)); // strict: a failed `omp token` is not cached as ""
+/** JEV answer-shadow judge (caches non-empty OpenRouter keys 10 min, clears on 401/403; judgeFetch tries Claude Haiku first). */
+const shadowJudge = createShadowJudge({ fetchFn: judgeFetch, keyFn: openRouterKey, log });
+/** Per-run nudge cap (at most one continuation nudge per owner request; card answer-shadow-jev). */
+const shadowNudgeCap = new ShadowNudgeCap();
+/** Queued owner asks awaiting actual delivery into a live pane (keyed by owner messageId). */
+const pendingPaneOwnerAsks = new Map<string, { channelId: string; askText: string; msgId: string; isVoice: boolean; isMenuPick: boolean; at: number }>();
+/** Most recently DELIVERED owner ask per mirrored pane channel (consumed only after a reply strictly newer than afterId). */
+const deliveredPaneOwnerAsk = new Map<string, { askText: string; msgId: string; afterId: string; isVoice: boolean; isMenuPick: boolean; at: number }>();
+const PANE_ASK_TTL_MS = 2 * 3_600_000;
+/** Light reply message ids (newest 500): their own small talk ("What's up?") is not a question for the agent. */
+const lightIds = new Set<string>();
+const noteLight = (m: Message | undefined) => {
+  if (!m) return;
+  lightIds.add(m.id);
+  if (lightIds.size > 500) lightIds.delete(lightIds.values().next().value!);
+};
+/** Light runs at once (each is one short omp process); more go to today's queue. */
+const LIGHT_MAX = 3;
+
+/**
+ * Card jev-voice-warm-front (owner 2026-11-11: voice calls faster, local and free): one resident light omp per system
+ * prompt (the call's voice front, the typed light reply), started with the bot. First text 0.43-0.50 s instead of
+ * 1.26-1.32 s for a new omp. A busy, starting or dead one is skipped: that run starts its own omp as before.
+ */
+function newWarm(name: string, system?: string): WarmLight {
+  const paths = (lightPaths ??= lightFiles(join(STATE_DIR, "light")));
+  return new WarmLight({
+    name,
+    ...(system ? { system } : {}),
+    cmd: () => lightCommand({ ompBin: OMP_BIN, args: warmLightArgs({ model: fastSettings.lightModel, overlay: paths.overlay, ...(system ? { system } : {}) }), emptyMcp: paths.emptyMcp }),
+    cwd: paths.work,
+    log: (line) => log(line),
+    warmup: "hi",
+  });
+}
+const warmCall = newWarm("call", CALL_SYSTEM);
+const warmText = newWarm("text");
+
+/**
+ * One light reply: in the warm process when it is free, else in its own omp (today's cold run). A warm run that
+ * failed before any text (a stale login in the long-lived process, the process died) runs cold once and the warm
+ * process is replaced (review: the cold run reads the login fresh each time).
+ */
+function startLight(warm: WarmLight, o: { prompt: string; onText: (text: string) => void; signal?: AbortSignal; keepAfterMarker?: boolean }): Promise<LightResult> {
+  const run = { prompt: o.prompt, onText: o.onText, timeoutMs: fastSettings.lightTimeoutMs, ...(o.signal ? { signal: o.signal } : {}), ...(o.keepAfterMarker ? { keepAfterMarker: true } : {}) };
+  const cold = () => {
+    const paths = (lightPaths ??= lightFiles(join(STATE_DIR, "light")));
+    // The lane's system prompt (review: a warm and a cold run of one lane never differ).
+    const system = warm.system;
+    const cmd = lightCommand({ ompBin: OMP_BIN, args: lightArgs({ model: fastSettings.lightModel, prompt: o.prompt, overlay: paths.overlay, ...(system ? { system } : {}) }), emptyMcp: paths.emptyMcp });
+    return runLight({ cmd, cwd: paths.work, ...run });
+  };
+  const hot = fastSettings.warm ? warm.run(run) : null;
+  if (!hot) return cold();
+  return hot.then((r) => {
+    const failedEarly = !r.ok && !r.escalate && r.firstTextMs === undefined && r.error !== "aborted" && r.error !== "light run timed out";
+    if (!failedEarly || o.signal?.aborted || warm.state === "closed") return r;
+    log(`fast: warm light failed before any text (${r.error ?? "?"}); this turn runs cold`);
+    // An empty answer is about this prompt, not the process (review: no restart and warm-up call for it).
+    if (r.error !== "no answer") warm.recycle(`a turn failed: ${r.error ?? "?"}`.slice(0, 200));
+    return cold();
+  });
+}
+
+/** Stacks with a running, queued or blocked card job on the last 📋 Master queue refresh (card ux-stable-threads-links). */
+let boardBusyStacks = new Set<string>();
+/**
  * FIRSTMATE fan-out router (owner 2026-10-23, card fm-router; src/router.ts, src/stackroute.ts): owner messages
  * in the FIRSTMATE channel go to a domain stack thread (one serial queue + one OMP session per stack); stacks run
  * in parallel, at most `router.maxParallelStacks` at once (queue group "stack").
@@ -167,10 +557,11 @@ const stackRouter = new StackRouter(routerConfig(CONFIG.router), {
   ...stackRouterFiles(STATE_DIR),
   itemsFile: process.env.OMP_FM_ITEMS ?? join(FM_DIR, "items.json"),
   guildId: GUILD_ID,
-  judge: jevJudge({ ompBin: OMP_BIN }),
+  judge: jevJudge({ ompBin: OMP_BIN, fetchFn: judgeFetch, keyFn: openRouterKey }),
   log: (s) => log(s),
   catalogFile: STACKS_FILE,
   legacyStacks: CONFIG.router?.stacks ?? [],
+  busy: (s) => boardBusyStacks.has(s),
 });
 // Owner 2026-10-28: stacks added to the catalog (stack-add.ts, fm-spawn auto-create) route without a restart.
 setInterval(() => stackRouter.refresh(), 10_000);
@@ -215,6 +606,7 @@ const client = new Client({
   // Owner 2026-10-24: a channel create rate-limited for hours fails at once instead of stalling the mirror sync.
   rest: { rejectOnRateLimit: rejectLongChannelCreate },
 });
+guardRest(client.rest as never, FIRSTMATE_CHANNEL_ID, (s) => log(s));
 
 /**
  * Owner 2026-10-26 (no-unknown-channel): `<#id>` only for channels/threads the bot can see. A cache miss shows the
@@ -240,11 +632,17 @@ const NO_PINGS = { allowedMentions: { parse: [] as never[], repliedUser: false }
 const QUIET = { ...NO_PINGS, flags: MessageFlags.SuppressNotifications as const };
 const mirror = new Mirror(client);
 // Card discord-queue-for-job: owner messages for a busy job pane wait here until the pane is idle.
+/** Card link-audit-followups: per channel, the last mirrored terminal reply message (the job queue's "reply" link). */
+const terminalReplies = new Map<string, { id: string; url: string }>();
+// Pause state files (pause-all, IBKR yield, test pause); declared here so the pane job queue can read them.
+const PAUSE_STATE = join(STATE_DIR, "pause-all.json");
+const YIELD_STATE = join(STATE_DIR, "ibkr-yield.json");
+const PAUSE_TEST_STATE = join(STATE_DIR, "pause-test.json");
 const jobQueue = new PaneJobQueue({
   file: join(STATE_DIR, "job-queue.json"),
   herdr: async (args) => {
     const r = await sh(null, args.map((a) => `'${a.replace(/'/g, "'\\''")}'`).join(" ").replace(/^/, "herdr "), 20_000);
-    return { code: r.code, out: r.out.toString("utf8") };
+    return { code: r.code, out: r.out.toString("utf8"), err: r.err.toString("utf8") };
   },
   readTail: (f) => {
     try {
@@ -262,24 +660,69 @@ const jobQueue = new PaneJobQueue({
     }
   },
   jobLive: async (channelId) => (await mirror.decide(channelId, null, FIRSTMATE_CHANNEL_ID))?.mode === "busy",
+  paneHealth: (channelId) => mirror.paneHealth(channelId),
+  scheduleTick: (delayMs) => { setTimeout(() => void jobQueue.tick(), delayMs); },
   editNote: async (channelId, noteId, content) => {
     const ch = await mirror.channel(channelId);
     const m = await ch?.messages?.fetch(noteId).catch(() => null);
     await m?.edit({ content });
   },
+  // Card link-audit-followups: link the job's own mirrored terminal reply (recorded in post below), never a guess at
+  // the newest bot message (a notice or status card posted after it took the link before).
   latestAfter: async (channelId, afterId) => {
-    const ch = await mirror.channel(channelId);
-    const list = await ch?.messages?.fetch({ after: afterId, limit: 20 }).catch(() => null);
-    const bot = list ? [...list.values()].filter((m) => m.author.id === client.user?.id).sort((a, b) => a.createdTimestamp - b.createdTimestamp) : [];
-    return bot.at(-1)?.url ?? null;
+    const r = terminalReplies.get(channelId);
+    return r && isAfter(r.id, afterId) ? r.url : null;
   },
   runNormally: async (it) => {
+    pendingPaneOwnerAsks.delete(it.messageId);
+    const cur = deliveredPaneOwnerAsk.get(it.channelId);
+    if (cur?.msgId === it.messageId) deliveredPaneOwnerAsk.delete(it.channelId);
+    const pane = mirror.byChannel(it.channelId);
+    if (pane) trackMirrorPane(pane.paneId, it.channelId, pane.archived ? "archive" : "idle");
     const ch = await mirror.channel(it.channelId);
     const m = await ch?.messages?.fetch(it.messageId).catch(() => null);
-    if (m) await handle(m, { authorId: OWNER_ID, text: it.text, restored: true });
+    // The owner sent this for a job that has ended: it is a live owner message (runs during a pause).
+    if (m) await handle(m, { authorId: OWNER_ID, text: it.text, restored: true, live: true });
+  },
+  // Card ux-ask-or-bounce: the job ended before its bounce reached it; the owner still gets buttons.
+  // Card answer-shadow-jev: an undelivered shadow nudge moves the card to partial "needs check".
+  botUndelivered: async (it) => {
+    const pane = mirror.byChannel(it.channelId);
+    if (pane) trackMirrorPane(pane.paneId, it.channelId, pane.archived ? "archive" : "idle");
+    if (it.kind === "shadow") {
+      if (it.shadowLine) {
+        await recordShadowCard({ paneId: pane?.paneId, tab: pane?.tab, note: it.shadowLine, markNeedsCheck: true, log });
+      }
+      return;
+    }
+    const ch = it.question ? await mirror.channel(it.channelId) : null;
+    if (ch && it.question) await sendText(ch, fallbackMenu(it.question));
+  },
+  onOwnerDelivered: ({ channelId, messageIds, afterId }) => {
+    const matched = messageIds.map((mid) => pendingPaneOwnerAsks.get(mid)).filter((x): x is NonNullable<typeof x> => Boolean(x));
+    for (const mid of messageIds) pendingPaneOwnerAsks.delete(mid);
+    if (!matched.length) return;
+    const lastAsk = matched.at(-1)!;
+    if (deliveredPaneOwnerAsk.size >= 200) {
+      const oldest = deliveredPaneOwnerAsk.keys().next().value;
+      if (oldest !== undefined) deliveredPaneOwnerAsk.delete(oldest);
+    }
+    deliveredPaneOwnerAsk.set(channelId, {
+      askText: matched.map((x) => x.askText).join("\n"),
+      msgId: lastAsk.msgId,
+      afterId,
+      isVoice: matched.every((x) => x.isVoice),
+      isMenuPick: matched.every((x) => x.isMenuPick),
+      at: Date.now(),
+    });
   },
   log,
+  alert: async (text) => sendOpsAlert(text),
+  // Card pane-queue-respects-pause: the maintenance pause, or a pause-all / IBKR-yield / test pause that lists this
+  // pane (Esc'd `panes`, or idle `quiet` panes of a paused card).
+  paused: (paneId) => pauseall.pausedFor(paneId, [PAUSE_STATE, YIELD_STATE, PAUSE_TEST_STATE], readMaintPause() !== null),
 });
+mirror.attachJobQueue(jobQueue);
 /**
  * Owner alert pause (src/alertpause.ts): a new #omp-alerts message is held (alerts-held.jsonl) while paused.
  * Returns the pause end when held, else null. Every #omp-alerts sender goes through this.
@@ -294,10 +737,27 @@ function alertHeld(channelId: string, text: string): { until: number } | null {
 }
 // Card server-full-auto-drop (owner 2026-11-07): only the running bot sweeps for real (Mirror defaults to no sweeper).
 mirror.serverSweep = (hold) => runServerSweep(hold);
-mirror.alert = (text) => {
-  if (alertHeld(DEV_CHANNEL_ID, text)) return;
-  void privateChannel(DEV_CHANNEL_ID).then(async (ch) => { await ch?.send({ content: text, allowedMentions: { parse: [] } }); }).catch(() => undefined);
-};
+/** One #omp-alerts line, held while alerts are paused; resolves true if sent or held, false on channel/send failure. */
+async function sendOpsAlertConfirmed(text: string, quiet = false): Promise<boolean> {
+  if (alertHeld(DEV_CHANNEL_ID, text)) return true;
+  try {
+    const ch = await privateChannel(DEV_CHANNEL_ID);
+    if (!ch) {
+      log(`#omp-alerts not available; alert not sent: ${text.slice(0, 80).replace(/\n/g, " ")}`);
+      return false;
+    }
+    await ch.send({ content: text, allowedMentions: { parse: [] }, ...(quiet ? { flags: MessageFlags.SuppressNotifications as const } : {}) });
+    return true;
+  } catch (e) {
+    log(`#omp-alerts send failed: ${(e as Error).message}`);
+    return false;
+  }
+}
+/** One #omp-alerts line, held while alerts are paused (mirror alerts, personal-feed drops). `quiet`: no notification. */
+function sendOpsAlert(text: string, quiet = false): void {
+  void sendOpsAlertConfirmed(text, quiet);
+}
+mirror.alert = (text) => sendOpsAlert(text);
 /** Owner 2026-10-30 (card mirror-create-loop): a refused channel create is reported once in FIRSTMATE. */
 mirror.alertFirstmate = FIRSTMATE_CHANNEL_ID
   ? (text) => { void privateChannel(FIRSTMATE_CHANNEL_ID).then(async (ch) => { await ch?.send({ content: text, allowedMentions: { parse: [] } }); }).catch(() => undefined); }
@@ -346,14 +806,37 @@ async function privateChannel(id: string): Promise<SendableChannels | null> {
   return null;
 }
 
+const BTN_STYLE = { success: ButtonStyle.Success, secondary: ButtonStyle.Secondary, danger: ButtonStyle.Danger } as const;
+function approvalRow(id: string, recommendDeny: boolean, disabled = false): ActionRowBuilder<ButtonBuilder> {
+  return new ActionRowBuilder<ButtonBuilder>().addComponents(
+    ...approvalButtons(id, recommendDeny).map((b) => new ButtonBuilder().setCustomId(b.id).setStyle(BTN_STYLE[b.style]).setLabel(b.label).setDisabled(disabled)),
+  );
+}
+/** Owner 2026-11-08: when the advice is "do not approve", the Deny button turns green and says so. */
+async function recommendDeny(id: string, reason: string): Promise<"ok" | "unknown" | "closed" | "failed"> {
+  const url = approvals.postedUrl(id);
+  const m = url?.match(/channels\/\d+\/(\d+)\/(\d+)/);
+  if (!m) return "unknown";
+  if (!approvals.isPending(id)) return "closed"; // approved, denied, cancelled or expired: never bring the buttons back
+  const ch = await client.channels.fetch(m[1]!).catch(() => null);
+  if (!ch?.isTextBased()) return "failed";
+  const msg = await ch.messages.fetch(m[2]!).catch(() => null);
+  if (!msg) return "failed";
+  if (!hasLiveButtons(msg) || !approvals.isPending(id)) return "closed"; // closed while we fetched (e.g. a Deny press)
+  const note = `\n⛔ **Recommended: Deny** — ${reason}`.slice(0, 300);
+  const ok = await msg.edit({ content: msg.content.includes("Recommended: Deny") ? msg.content : (msg.content + note).slice(0, 2000), components: [approvalRow(id, true)] }).then(() => true, () => false);
+  log(`approval ${id}: recommend deny (${ok ? "ok" : "edit failed"})`);
+  return ok ? "ok" : "failed";
+}
 const approvals = new Approvals({
   privateChannel,
-  send: async (ch, text, links) => void (await sendText(ch, text, links)),
+  send: async (ch, text, links) => {
+    const m = await sendText(ch, text, links);
+    return m ? { id: m.id } : undefined;
+  },
   sendApproval: async (ch, text, id) => {
     const out = prepareOutbound(text);
-    const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-      new ButtonBuilder().setCustomId(`${APPROVE_PREFIX}${id}`).setStyle(ButtonStyle.Success).setLabel(`Approve ${id}`),
-    );
+    const row = approvalRow(id, false);
     let url: string | undefined;
     for (const [i, m] of out.messages.entries()) {
       const last = i === out.messages.length - 1;
@@ -363,8 +846,24 @@ const approvals = new Approvals({
     ownerNtfy(`approval:${id}`, "approval", `Approve ${id}: ${text.split("\n").find((l) => l.trim()) ?? ""}`, url, { log });
     return url;
   },
+  onClosed: async (p, r) => {
+    if (r.status === "denied") return; // Deny button keeps DENIED_LINE + disabled rows; avoid racing its i.update()
+    const ref = messageRef(p.url);
+    if (!ref || !client.isReady()) return;
+    const ch = await privateChannel(ref.channelId).catch(() => null);
+    if (!ch || !("messages" in ch)) return;
+    const msg = await ch.messages.fetch({ message: ref.messageId, force: true }).catch(() => null);
+    if (!msg || !hasLiveButtons(msg) || msg.content.includes(DENIED_LINE)) return;
+    await editReopening(
+      ch.isThread() ? ch : {},
+      () => msg.edit({ content: withLine(msg.content, JANITOR_LINES.approval), components: [] }),
+      (m) => log(`approval ${p.id} close-edit: ${m}`),
+    );
+  },
   log,
 });
+// Card fm-12h-triage (review): "Approve <real approval id>?" is an owner security gate even when the id has no digit.
+setApprovalIdCheck((id) => /^[a-z2-9]{8}$/.test(id) && ["pending", "claimed", "closed"].some((d) => existsSync(join(approvals.dir, d, `${id}.json`))));
 onApprovalRequest((e) => approvals.onRequest(e));
 const firstmate = new FirstmateSender({ log });
 
@@ -376,6 +875,7 @@ const firstmate = new FirstmateSender({ log });
 const SPEAK_PREFIX = "speak:";
 const speakTexts = new Map<string, { text: string; name: string }>();
 async function addSpeakButton(m: Message, text: string, name: string): Promise<void> {
+  if (speakTexts.has(m.id)) return; // one 🔊 per message (sendText and its callers both offer it)
   speakTexts.set(m.id, { text, name });
   if (speakTexts.size > 500) speakTexts.delete(speakTexts.keys().next().value!);
   const rows = m.components.map((r) => ActionRowBuilder.from(r as never) as ActionRowBuilder<ButtonBuilder>);
@@ -386,7 +886,7 @@ async function addSpeakButton(m: Message, text: string, name: string): Promise<v
   if (last && buttonsOnly && last.components.length < 5) last.addComponents(btn);
   else if (rows.length < 5) rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(btn));
   else return;
-  await m.edit({ components: rows }).catch((e) => log(`speak button: ${(e as Error).message}`));
+  await m.edit({ components: rows }).catch((e) => (speakTexts.delete(m.id), log(`speak button: ${(e as Error).message}`)));
 }
 async function handleSpeakButton(i: ButtonInteraction): Promise<void> {
   const id = i.customId.slice(SPEAK_PREFIX.length);
@@ -416,22 +916,122 @@ interface SendSink {
   asks: { setId: string; questions: AskQuestion[]; menus: Message[] }[];
   /** Owner 2026-10-31 (card no-reask-answered): questions not posted because the owner already answered them. */
   already?: { question: string; answer: string[]; url: string }[];
+  /** Card ux-one-menu-per-card: questions not posted because their menu (same card, maybe another channel) is still open. */
+  stillOpen?: { question: string; url: string }[];
+  /** Card reask-false-match-card: the /post body `card`, so the no-reask filter never answers it from another card's menu. */
+  card?: string;
+  /** Card autogrind-auto-decider: questions the bot answered itself (no menu), for the /post result. */
+  decided?: { setId: string; id: string; question: string; choice: string; kind: "pick" | "delegate" | "owner"; url: string }[];
+  /** Card answer-shadow-jev: the last answer-text message posted (distinct from menus, pointers, or overflow images). */
+  lastText?: Message;
+}
+
+// Owner 2026-12-08 (card job-start-channel-link-done-emoji): track job start messages so missing job channels are
+// backfilled once mirror.sync creates them and a 💯 reaction is added when the card completes.
+const jobStarts = new JobStartTracker(join(STATE_DIR, "job-starts.json"));
+
+async function runReopening<T>(
+  ch: { setArchived?: (archived: boolean, reason?: string) => Promise<unknown> },
+  fn: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (discordErrorCode(err) !== THREAD_ARCHIVED || !ch.setArchived) throw err;
+    await ch.setArchived(false, "job start update");
+    try {
+      return await fn();
+    } finally {
+      await ch.setArchived(true, "job start update").catch(() => {});
+    }
+  }
+}
+
+async function fetchJobStartMessage(channelId: string, messageId: string): Promise<JobStartMessageLike | null> {
+  const ch = await client.channels.fetch(channelId).catch((err) => {
+    if (goneOrRetry(err) === "gone") return null;
+    throw err;
+  });
+  if (!ch || !ch.isTextBased() || !("messages" in ch)) return null;
+  const m = await ch.messages.fetch(messageId).catch((err) => {
+    if (goneOrRetry(err) === "gone") return null;
+    throw err;
+  });
+  if (!m) return null;
+  const reopen = ch.isThread() ? ch : {};
+  return {
+    id: m.id,
+    channelId: m.channelId,
+    content: m.content ?? "",
+    edit: (content: string) => runReopening(reopen, () => m.edit({ content, ...NO_PINGS })),
+    react: (emoji: string) => runReopening(reopen, () => m.react(emoji)),
+  };
+}
+
+async function syncJobStarts(): Promise<void> {
+  if (!client.isReady() || !jobStarts.hasPending()) return;
+  const r = await jobStarts.sync({
+    cards: () => readCards(ITEMS_FILE),
+    byJob: (t) => mirror.byJob(t)?.channelId,
+    guildId: GUILD_ID,
+    fetchMessage: fetchJobStartMessage,
+    log,
+  });
+  if (r.linked || r.reacted || r.gone) log(`jobstart sync: linked=${r.linked} reacted=${r.reacted} gone=${r.gone}`);
 }
 
 async function sendText(target: SendableChannels, text: string, links?: LinkButton[], replyTo?: Message, voiceTurn = false, audio?: string, audioFile = "omp-reply.ogg", extraFiles: { path: string; name: string }[] = [], runStartMs?: number, runId?: string, attachFrom?: string[], model?: string, noDash = false, sink?: SendSink): Promise<Message | undefined> {
+  const inFirstmate = target.id === FIRSTMATE_CHANNEL_ID;
+  const outDeliveryId = `out:${target.id}:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 6)}`;
+  const outActor = botMachines.spawnOutboundDelivery(outDeliveryId, {
+    input: { deliveryId: outDeliveryId, channelId: target.id, inFirstmate },
+  });
+  try {
+  outActor.send({ type: "BEGIN_DELIVERY", deliveryId: outDeliveryId, channelId: target.id, inFirstmate });
   const ask = extractAsk(text);
   // Owner 2026-10-23: a broken ask block is never posted silently as raw JSON: the answer says why no menu came.
   if (ask.error) log(`ask block ignored: ${ask.error}`);
   text = ask.error ? `${ask.text}\n\n⚠️ The menu above could not be shown (${ask.error}). Reply in text.` : ask.text;
   // Owner 2026-10-18: the dashboard link opens the card the reply names, else the cards changed in this run.
   // Owner 2026-10-22: alert channels (/post) carry no dashboard link.
-  const dashLine = noDash ? "" : dashboardLine(text, runStartMs, runId);
+  // Owner 2026-12-08 (card job-start-channel-link-done-emoji): include clickable job channel link when the card has a live job channel.
+  const rawText = text;
+  const targetParentId = "isThread" in target && typeof target.isThread === "function" && target.isThread() ? target.parentId : null;
+  const isMirroredJobCh = Boolean(mirror.resolve(target.id, targetParentId).entry);
+  const stackThreadIds = new Set(Object.values(stackRouter.tracker.threads).filter(Boolean));
+  const isFirstmateOrStack = inFirstmate || stackThreadIds.has(target.id);
+  const explicitCardIds = allItemIds(rawText);
+  const primaryCardId = resolvedCardId(rawText, runStartMs, runId, ITEMS_FILE);
+  const cardsForStart = !noDash && (primaryCardId || explicitCardIds.length || sink?.card) ? (readCards(ITEMS_FILE) ?? []) : [];
+  let jobChannelId: string | undefined;
+  if (!noDash && primaryCardId && !isMirroredJobCh) {
+    jobChannelId = resolveCardJobChannel(primaryCardId, cardsForStart, (t) => mirror.byJob(t)?.channelId, target.id);
+    if (!jobChannelId && Date.now() >= mirror.createPausedUntil) {
+      const primaryCard = cardsForStart.find((c) => c.id === primaryCardId);
+      if (primaryCard && primaryCard.s === "running" && cardJobTokens(primaryCard.job).length > 0) {
+        const { promise: syncTimeout, resolve: endSyncWait } = Promise.withResolvers<void>();
+        const waitTimer = setTimeout(endSyncWait, 2_500);
+        try {
+          await Promise.race([mirror.sync().catch(() => {}), syncTimeout]);
+        } finally {
+          clearTimeout(waitTimer);
+        }
+        jobChannelId = resolveCardJobChannel(primaryCardId, cardsForStart, (t) => mirror.byJob(t)?.channelId, target.id);
+      }
+    }
+  }
+  const dashLine = noDash
+    ? ""
+    : dashboardLine(rawText, runStartMs, runId, ITEMS_FILE, {
+        ...(jobChannelId ? { jobChannelId } : {}),
+        guildId: GUILD_ID,
+      });
   text = stripTokens(text);
   // Sandboxed pinned models attach only from their own work dir (owner 2026-10-19), even in trusted mode.
   const att = trusted() || attachFrom ? extractAttachments(text, undefined, undefined, attachFrom) : { text, files: [] as { path: string; name: string }[], notes: [] as string[] };
   att.files.push(...extraFiles.slice(0, Math.max(0, 10 - att.files.length)));
   // Owner 2026-10-21: tables become a PNG plus a web page (src/tablerender.ts); failures keep the text.
-  // Owner 2026-10-21 (menu pick): finance channels get the same PNG + page as other channels; only text with account numbers stays image-only.
+  // Owner 2026-10-21 (menu pick): trading channels get the same PNG + page as other channels; only text with account numbers stays image-only.
   // Owner 2026-11-03 (card discord-charts): ```chart / ```mermaid / ```flow blocks become PNGs; failures keep the text.
   const joined = [att.text, ...att.notes].filter(Boolean).join("\n\n");
   const t0 = Date.now();
@@ -448,11 +1048,17 @@ async function sendText(target: SendableChannels, text: string, links?: LinkButt
   const plan = emptyAnswerPlan({ prose: tbl.text, files: att.files.length + tbl.files.length, audio: !!audio, links: (links ?? []).length });
   let posted = 0;
   const out = plan.blank && !plan.carrier ? { messages: [] as OutMsg[], hits: {} } : prepareOutbound(tbl.text);
+  outActor.send({ type: "REDACTED" });
+  const mediaCount = tbl.files.length + att.files.length + (audio ? 1 : 0);
+  outActor.send(mediaCount > 0 ? { type: "MEDIA_READY", mediaAttachments: mediaCount } : { type: "SKIP_MEDIA" });
+  outActor.send({ type: "CHUNKS_READY", totalChunks: Math.max(1, out.messages.length) });
   if (plan.carrier) for (const m of out.messages) if (m.content === "(empty answer)") m.content = "";
   if (Object.keys(out.hits).length) log(`redacted outbound: ${JSON.stringify(out.hits)}`);
   const tail = links ?? [];
-  let first: Message | undefined;
+  let lastText: Message | undefined; // last answer-text message: menus close and rebuild their rows, this one never
   let last: Message | undefined;
+  let dashSent: Message | undefined;
+  let tailSent: Message | undefined;
   const answerIds: string[] = []; // card needs-you-route-answered: menus remember the answer text they follow
   const tablePngs = [...tbl.files];
   for (const [i, m] of out.messages.entries()) {
@@ -481,11 +1087,16 @@ async function sendText(target: SendableChannels, text: string, links?: LinkButt
     if (dashHere) ({ content, followup } = attachTail(content, tailBlock, spacer));
     const loud = audio ? withAudio : i === 0;
     const sent = own(await target.send({ content, files, components, ...reply, ...(loud ? NO_PINGS : QUIET) }));
+    outActor.send({ type: "CHUNK_SENT" });
     sink?.messages.push(sent);
     posted++;
     answerIds.push(sent.id);
-    first ??= sent;
     last = sent;
+    lastText = sent;
+    if (dashHere) {
+      dashSent = sent;
+      tailSent = sent;
+    }
     for (let j = 0; j < overflowImgs.length; j += 10) {
       last = own(await target.send({ content: "", files: overflowImgs.slice(j, j + 10).map((f) => new AttachmentBuilder(f.path, { name: f.name })), ...QUIET }));
       sink?.messages.push(last);
@@ -495,23 +1106,92 @@ async function sendText(target: SendableChannels, text: string, links?: LinkButt
       last = own(await target.send({ content: followup, ...QUIET }));
       sink?.messages.push(last);
       answerIds.push(last.id);
+      if (dashHere) tailSent = last;
     }
     followup = undefined;
   }
+  // Owner 2026-12-08 (card job-start-channel-link-done-emoji): record start messages so missing job channels are
+  // backfilled once created and 💯 is added when the card transitions to done.
+  const startMsg = dashSent ?? lastText;
+  const startTailMsg = tailSent ?? startMsg;
+  const trackedCardIds = explicitCardIds.length ? explicitCardIds : primaryCardId ? [primaryCardId] : sink?.card ? [sink.card] : [];
+  if (!noDash && startMsg && trackedCardIds.length) {
+    for (const cid of trackedCardIds) {
+      const card = cardsForStart.find((c) => c.id === cid);
+      const chId =
+        cid === primaryCardId
+          ? jobChannelId
+          : resolveCardJobChannel(cid, cardsForStart, (t) => mirror.byJob(t)?.channelId, target.id);
+      if (
+        shouldTrackStartMessage({
+          cardId: cid,
+          cardStatus: card?.s,
+          cardHasJob: cardJobTokens(card?.job).length > 0,
+          explicitRef: explicitCardIds.includes(cid),
+          targetChannelId: target.id,
+          jobChannelId: chId,
+          isMirroredJobChannel: isMirroredJobCh,
+          isFirstmateOrStack,
+        })
+      ) {
+        const tailContent = startTailMsg?.content ?? startMsg.content ?? "";
+        const linked = Boolean(
+          chId && (hasChannelLink(rawText, chId) || hasChannelLink(tailContent, chId) || hasChannelLink(startMsg.content ?? "", chId)),
+        );
+        jobStarts.record({
+          cardId: cid,
+          channelId: target.id,
+          messageId: startMsg.id,
+          ...(startTailMsg && startTailMsg.id !== startMsg.id ? { tailMessageId: startTailMsg.id } : {}),
+          channelLinked: linked,
+          ...(chId ? { jobChannelId: chId } : {}),
+        });
+      }
+    }
+  }
+  fmAnswerPosted(target.id, replyTo, answerIds); // card fm-clean-channel: quick-answer parts of a tracked turn
   for (const d of tbl.tmpDirs ?? []) rmSync(d, { recursive: true, force: true });
   // In voice mode the owner is offered the choice first (see offerQuestionsInVoice).
   // Owner 2026-10-27: a question whose menu is still open is not asked again; link the open menu instead.
   if (ask.questions) ask.questions = (await stopAnsweredQuestions(target, ask.questions, text, sink, () => posted++)) ?? null;
+  let movedMenus: MenuMove[] = [];
+  // Card fm-asks-never-in-firstmate (review F9): where the menu goes, resolved once (questions channel for FIRSTMATE).
+  const home = ask.questions ? await menuHome(target, replyTo?.id) : { target };
   if (ask.questions) {
-    const d = dropRepeatedQuestions(ask.questions, asks.openSets(target.id), asks.recentlyAnswered(target.id));
+    // Owner 2026-11-10 (card ask-answer-once): any channel, any age; an answered question is never posted again.
+    // Card ux-reask-loop-break: a question the breaker let through above is not held back here.
+    const all = ask.questions;
+    const forced = new Set(all.filter((q) => repostedAsks.has(q)));
+    const d = dropRepeatedQuestions(all.filter((q) => !forced.has(q)), asks.openSets(), asks.answeredSets(), sink?.card);
+    // Card ux-one-menu-per-card: a question the job closed in another channel (same card, near-duplicate, 24 h) and asks
+    // again here posts; its old menu message becomes a link to the new menu (moveOldMenus).
+    movedMenus = sink?.card ? findMoves({ questions: d.keep, card: sink.card, channelId: home.target.id, closed: asks.closedForCard(sink.card, Date.now() - ONE_MENU_WINDOW_MS), now: Date.now() }) : [];
+    // Card ux-reask-loop-break: an answered repeat held back REASK_DROP_LIMIT times in this channel posts once too.
+    const broken = new Set<string>();
+    for (const r of d.repeated) {
+      if (!r.answered) continue;
+      const q = all.find((x) => x.question === r.question);
+      const key = reaskKey(target.id, { channelId: r.channelId ?? target.id, messageId: r.messageId, question: r.question });
+      const b = q && reaskBreaker.drop(key);
+      if (!q || !b || !b.post) continue;
+      const url = r.messageId ? `https://discord.com/channels/${GUILD_ID}/${r.channelId ?? target.id}/${r.messageId}` : "";
+      forced.add(q);
+      // sendQuestions marks the set, so the 60 s repeat sweep does not close it again; the 🔁 line goes out with the menu.
+      repostedAsks.set(q, { key, label: answerLabel({ answer: r.answer ?? [] }), drops: b.drops, url });
+      broken.add(r.question);
+    }
     if (d.repeated.length) {
-      log(`ask: dropped ${d.repeated.length} repeated question(s) in ${target.id}`);
-      const link = (r: { question: string; messageId?: string }) => (r.messageId ? `[${r.question.slice(0, 80)}](<https://discord.com/channels/${GUILD_ID}/${target.id}/${r.messageId}>)` : r.question.slice(0, 80));
-      const waiting = d.repeated.filter((r) => !r.answered).map(link);
+      if (d.repeated.length > broken.size) log(`ask: dropped ${d.repeated.length - broken.size} repeated question(s) in ${target.id}`);
+      const link = (r: { question: string; messageId?: string; channelId?: string }) => (r.messageId && r.channelId ? `[${r.question.slice(0, 80)}](<https://discord.com/channels/${GUILD_ID}/${r.channelId}/${r.messageId}>)` : r.question.slice(0, 80)); // no guessed channel (link audit 2026-11-15)
+      // One link per menu (two new questions can match one open menu).
+      const waiting = [...new Map(d.repeated.filter((r) => !r.answered).map((r) => [r.messageId ?? r.question, link(r)])).values()];
       if (waiting.length) {
         const w = await target.send({ content: `⏳ Still waiting: ${waiting.join(" · ")}`.slice(0, 1900), flags: 4 | 4096, allowedMentions: { parse: [] } }).catch(() => undefined);
         if (w) {
           posted++;
+          // Card ux-one-menu-per-card review: an ask-only /post whose questions are all linked returns this line
+          // (and stillOpen), not "nothing was posted".
+          sink?.messages.push(w);
           // Card delete-answered-pointers: this line goes away when the menus it links are answered.
           for (const r of d.repeated) {
             const owner = !r.answered && r.messageId ? asks.setForMessage(r.messageId) : null;
@@ -521,17 +1201,45 @@ async function sendText(target: SendableChannels, text: string, links?: LinkButt
         last = w ?? last;
       }
     }
-    ask.questions = d.keep.length ? d.keep : null;
+    // Card ask-answer-once: the posting job gets the recorded answer (/post alreadyAnswered); an empty answer = the owner responded without a stored pick (late tap, reaction, reply): read the link.
+    for (const r of d.repeated) if (r.answered && sink && !broken.has(r.question)) (sink.already ??= []).push({ question: r.question, answer: r.answer ?? [], url: r.messageId ? `https://discord.com/channels/${GUILD_ID}/${r.channelId ?? target.id}/${r.messageId}` : "" });
+    // Card ux-one-menu-per-card: the job learns its question is already open there (do not close and post it again).
+    for (const r of d.repeated) if (!r.answered && sink) (sink.stillOpen ??= []).push({ question: r.question, url: r.messageId ? `https://discord.com/channels/${GUILD_ID}/${r.channelId ?? target.id}/${r.messageId}` : "" });
+    const keep = all.filter((q) => forced.has(q) || d.keep.includes(q));
+    ask.questions = keep.length ? keep : null;
+  }
+  // Card autogrind-auto-decider (owner 2026-11-19): a set with no hard gate gets no menu (and no voice offer); the bot
+  // answers it, posts one 🤖 line with ↩️ Reverse and hands the answer turn to the session.
+  if (ask.questions) {
+    const line = await autoDecide(home, ask.questions, text, sink, answerIds);
+    if (line) {
+      posted++;
+      last = line.channelId === target.id ? line : (last ?? line);
+      ask.questions = null;
+    }
   }
   if (ask.questions) {
     if (voicechat.active && voiceTurn) {
       await offerQuestionsInVoice(target, ask.questions);
       posted++;
+      if (movedMenus.length) log(`one menu per card: voice offer, old menus not moved: ${movedMenus.map((m) => `${m.setId}/${m.messageId}`).join(", ")}`);
     }
     else {
-      const q = await sendQuestions(target, ask.questions, sink, replyTo?.id, answerIds);
+      // Card ux-reask-loop-break: the 🔁 line goes out only with a text menu (not on a voice turn), next to the menu
+      // (card fm-asks-never-in-firstmate: a FIRSTMATE menu goes to the questions channel).
+      const loopLine = await postLoopBreaks(home.target, ask.questions);
+      const q = await sendQuestions(home.target, ask.questions, sink, home.replyToId, answerIds, home.relay);
       if (q) posted++;
-      last = q ?? last;
+      if (loopLine && q) {
+        posted++;
+        sink?.messages.push(loopLine);
+      } else if (loopLine) await loopLine.delete().catch(() => undefined); // no menu: no orphaned 🔁 line
+      // The repost counts as used only once its menu is out; a failed send leaves it for the next ask.
+      if (q) for (const x of ask.questions) { const r = repostedAsks.get(x); if (r) reaskBreaker.markPosted(r.key); }
+      if (q && movedMenus.length) await moveOldMenus(movedMenus, q, sink?.asks.at(-1)?.menus ?? [], ask.questions).catch((e: Error) => log(`one menu per card: move failed: ${e.message}`));
+      // A moved menu is in another channel: callers reply to a message in `target`; a menu-only answer returns the menu
+      // (review F8: callers test it as "posted", and 🔊 goes on it as before).
+      last = q && q.channelId === target.id ? q : (last ?? q);
     }
   }
   const fallback = emptyAnswerFallback(plan.blank, posted);
@@ -541,36 +1249,191 @@ async function sendText(target: SendableChannels, text: string, links?: LinkButt
     sink?.messages.push(f);
     last = f;
   }
-  void first;
+  // Owner 2026-11-14: 🔊 on every response (FIRSTMATE, stacks, job channels). It goes on the last answer-text
+  // message, not on a menu (menu closes drop their rows); a menu-only answer gets it on the menu.
+  const spoken = prepareOutbound(text).messages.filter((m) => !m.paste).map((m) => m.content).join("\n");
+  const speakOn = lastText ?? last;
+  if (speakOn && speakable(spoken)) void addSpeakButton(speakOn, spoken, audioFile);
+  if (sink) sink.lastText = lastText;
+  outActor.send({ type: "SEND_OK" });
+  outActor.send(inFirstmate ? { type: "APPLY_FIRSTMATE_CHROME" } : { type: "APPLY_STANDARD_CHROME" });
+  outActor.send({ type: "CHROME_DONE" });
+  outActor.send({ type: "CLEANUP_DONE" });
   return last;
+  } catch (err) {
+    outActor.send({ type: "DELIVERY_ERROR", error: err instanceof Error ? err.message : String(err) });
+    outActor.send({ type: "CLEANUP_DONE" });
+    throw err;
+  } finally {
+    outActor.stop();
+  }
 }
 
 const asks = new AskStore(STATE_DIR);
 setRefExpander((ids) => asks.answerIdsFor(ids)); // card needs-you-route-answered
+setCardSource((ids) => asks.answeredCards(ids)); // card ux-answer-moves-card: an answered set moves its own card
+setAppliedSink((setId, at) => asks.markApplied(setId, at)); // once per answer
+
+/**
+ * Card fm-asks-never-in-firstmate & fm-route-ask-answers-to-stack: the message an answer turn runs on,
+ * plus relay metadata so FIRSTMATE can route relayed #❓-firstmate-questions turns to their card/domain stack.
+ */
+type ResolvedAnswerAnchor = { anchor: Message; relayed: boolean; askSetId?: string; askCardId?: string; askMeta?: AskRouteMeta };
+function snapshotAskMeta(set: AskRouteMeta | null | undefined): AskRouteMeta | undefined {
+  if (!set) return undefined;
+  return {
+    ...(set.card ? { card: set.card } : {}),
+    ...(set.messageIds ? { messageIds: { ...set.messageIds } } : {}),
+    ...(set.partIds ? { partIds: [...set.partIds] } : {}),
+    ...(set.answerIds ? { answerIds: [...set.answerIds] } : {}),
+    ...(set.sourceId ? { sourceId: set.sourceId } : {}),
+    ...(set.relay ? { relay: { ...set.relay } } : {}),
+    ...(set.questions ? { questions: set.questions.map((q) => ({ id: q.id, question: q.question })) } : {}),
+  };
+}
+function relayedTurnMeta(r: ResolvedAnswerAnchor, extraCardId?: string, extraCardIds?: string[]): Partial<HandleTurnInput> {
+  if (!r.relayed) return {};
+  const askCardId = r.askCardId ?? extraCardId;
+  const mergedIds = [...new Set([...(askCardId ? [askCardId] : []), ...(extraCardIds ?? [])])];
+  return {
+    fromQuestions: true,
+    ...(r.askSetId ? { askSetId: r.askSetId } : {}),
+    ...(askCardId ? { askCardId } : mergedIds.length === 1 ? { askCardId: mergedIds[0] } : {}),
+    ...(mergedIds.length > 1 ? { askCardIds: mergedIds } : {}),
+    ...(r.askMeta ? { askMeta: r.askMeta } : {}),
+  };
+}
+async function answerAnchor(setId: string | undefined, menu: Message, question: string): Promise<ResolvedAnswerAnchor> {
+  const set = setId ? asks.setById(setId) : null;
+  const askCardId = set?.card;
+  const askMeta = snapshotAskMeta(set);
+  const inFirstmate = Boolean(FIRSTMATE_CHANNEL_ID && menu.channelId === FIRSTMATE_CHANNEL_ID);
+  const relay = set?.relay;
+  if (!relay) {
+    return { anchor: menu, relayed: inFirstmate, ...(setId ? { askSetId: setId } : {}), ...(askCardId ? { askCardId } : {}), ...(askMeta ? { askMeta } : {}) };
+  }
+  const sendable = async (id: string) => {
+    const ch = await client.channels.fetch(id).catch(() => null);
+    return ch?.isSendable() && "messages" in ch ? ch : null;
+  };
+  const r = await resolveAnswerAnchor(relay, menu, {
+    fetchMessage: async (cid, mid) => (await sendable(cid))?.messages.fetch(mid).catch(() => null) ?? null,
+    sendNote: async (cid) => {
+      const title = redactKnownSecrets(redact(question).text).text;
+      const ch = await sendable(cid);
+      return (await ch?.send({ content: answerNoteLine(menu.channelId, title, menu.url), flags: 4 | 4096, allowedMentions: { parse: [] } }).catch((e: Error) => void log(`answer note: ${e.message}`))) ?? null;
+    },
+  });
+  log(`ask ${setId}: answer relayed to ${relay.channelId} via ${r.via}`); // card fm-asks-never-in-firstmate (live check)
+  return { anchor: r.anchor, relayed: r.via !== "menu" || inFirstmate, ...(setId ? { askSetId: setId } : {}), ...(askCardId ? { askCardId } : {}), ...(askMeta ? { askMeta } : {}) };
+}
+/** Card fm-12h-triage (owner 2026-11-29): who posted each #🔐-auth-drops message (src/authdrops.ts). */
+const authPosters = new AuthDropPosters(join(STATE_DIR, "auth-drop-posters.json"));
+/**
+ * Card fm-12h-triage (owner 2026-11-29): an owner message in #🔐-auth-drops (text, screenshot, voice) goes to the job
+ * that posted the login there (reply target first, else the newest recent poster), else to FIRSTMATE. It runs as an
+ * owner turn in that channel (a busy job pane gets it queued), on one silent 🔐 line there. Never dropped silently.
+ */
+async function authDropsTurn(msg: Message, text: string, authorId: string, replyRef: string | undefined): Promise<void> {
+  const voice = [...msg.attachments.values()].filter((a) => isVoice(a));
+  let said = text;
+  let voiceFailed = false;
+  for (const v of voice) {
+    try {
+      const t = (await transcribe(v.url)).trim();
+      if (t) said = said ? `${said}\n${t}` : t;
+    } catch (e) {
+      voiceFailed = true;
+      log(`auth-drops: voice ${msg.id}: ${(e as Error).message}`);
+    }
+  }
+  const attachments = [...msg.attachments.values()].filter((a) => !isVoice(a)).map((a) => ({ name: a.name, url: a.url }));
+  if (!said.trim() && !attachments.length) {
+    if (voice.length)
+      await msg.reply({ content: voiceFailed ? "⚠️ I couldn't transcribe that voice message. Please type it instead." : "🎙️ I could not hear speech in that voice message. Please type it.", ...NO_PINGS }).catch(() => undefined);
+    return;
+  }
+  const pick = authPosters.pick(replyRef);
+  const resolve = (who: { pane?: string; card?: string; machine?: "rig" | "mac" }) =>
+    jobAskChannel(who, { byJob: (t) => mirror.byJob(t)?.channelId, cards: mirror.cards(), threads: stackRouter.tracker.threads, firstmateId: FIRSTMATE_CHANNEL_ID });
+  let to = authDropTarget(pick?.poster ?? null, resolve, FIRSTMATE_CHANNEL_ID);
+  // Codes and tokens never reach a model or the note line (AGENTS.md): known secrets, redact() rules, then code-like words.
+  const safe = maskCodes(redactKnownSecrets(redact(said).text).text);
+  const sendNote = async (channelId: string) =>
+    (await privateChannel(channelId))
+      ?.send({ content: authDropNoteLine(msg.channelId, safe.text, attachments.length, msg.url), flags: 4 | 4096, allowedMentions: { parse: [] } })
+      .catch((e: Error) => void log(`auth-drops: forward note ${channelId}: ${e.message}`));
+  let note = await sendNote(to.channelId);
+  // A job channel that is gone (not archived yet): FIRSTMATE gets it instead (review F6).
+  if (!note && to.kind === "job") {
+    to = { channelId: FIRSTMATE_CHANNEL_ID, kind: "firstmate" };
+    note = await sendNote(to.channelId);
+  }
+  if (!note) {
+    log(`auth-drops: message ${msg.id} lost (target ${to.channelId} unreachable)`);
+    await msg.reply({ content: "⚠️ I could not pass this on. Please write it in FIRSTMATE.", ...NO_PINGS }).catch(() => undefined);
+    return;
+  }
+  log(`auth-drops: owner message ${msg.id} (${attachments.length} attachment(s), voice ${voice.length}) → ${to.kind} ${to.channelId} via ${pick?.why ?? "no poster"}${pick?.poster.pane ? ` pane ${pick.poster.pane}` : ""}${pick?.poster.card ? ` card ${pick.poster.card}` : ""} (note ${note.id})`);
+  void msg.react("📨").catch(() => undefined);
+  const ack = await msg.reply({ content: `📨 Sent to ${to.kind === "job" ? "the job that posted this sign-in" : "FIRSTMATE"}: ${channelMention(to.channelId)}`, ...QUIET }).catch(() => undefined);
+  // The conversation stays with this poster: a reply to the owner's message or to the 📨 line goes the same way (review F4).
+  authPosters.record([msg.id, ack?.id], to.kind === "job" ? (pick?.poster ?? {}) : {});
+  const quoted = replyRef ? await fetchQuoted(msg.channelId, replyRef) : null;
+  const turn = authDropTurnText({ said: safe.text, masked: safe.masked, attachmentCount: attachments.length, url: msg.url, poster: pick?.poster ?? null, why: pick?.why ?? "none" });
+  // asOwner without fromVoice: routeFirstmate() keeps a FIRSTMATE forward with FIRSTMATE's own session (no stack thread),
+  // which is the session that posted a login without a pane.
+  await handle(note, { authorId, text: turn, attachments, quote: quoteReplyBlock(quoted ? { ...quoted, content: maskCodes(quoted.content).text } : null) });
+}
+/** Card ux-reask-loop-break: no-reask drops per channel; the 4th ask of a held-back question posts its menu once. */
+const reaskBreaker = new ReaskBreaker(join(STATE_DIR, "reask-drops.json"));
+/**
+ * Questions the breaker let through, with their breaker key and the 🔁 line facts: the exact-repeat filter
+ * (dropRepeatedQuestions) must not hold them back again, and the key is marked posted once the menu is sent.
+ */
+const repostedAsks = new WeakMap<AskQuestion, { key: string; label: string; drops: number; url: string }>();
+
+/** Posts the loop-break line above held-back questions' menu and logs each (card ux-reask-loop-break). */
+async function postLoopBreaks(target: SendableChannels, questions: AskQuestion[]): Promise<Message | undefined> {
+  const lines: string[] = [];
+  for (const q of questions) {
+    const r = repostedAsks.get(q);
+    if (!r) continue;
+    log(`ask: re-ask loop broken in ${target.id} after ${r.drops} drops; posting the menu once: ${q.question.slice(0, 80)}`);
+    lines.push(loopBreakLine(r.label, r.drops, r.url));
+  }
+  if (!lines.length) return undefined;
+  return target.send({ content: lines.join("\n").slice(0, 1900), flags: 4 | 4096, allowedMentions: { parse: [] } }).catch(() => undefined);
+}
 
 /**
  * Owner 2026-10-31 (card no-reask-answered): a question the owner answered in the last 7 days (any channel, same
  * topic and options) is not posted again. The asking channel gets the earlier answer back (the session reads it
  * there, and /post returns it as `alreadyAnswered`), and FIRSTMATE gets one short line. Returns the questions to post.
  */
+/** Card ids on the FIRSTMATE board (reask card-id match); empty when items.json cannot be read. */
+function boardCardIds(): Set<string> {
+  return new Set((readItems(process.env.OMP_FM_ITEMS ?? join(FM_DIR, "items.json")) ?? []).map((x) => x.id));
+}
+
 async function stopAnsweredQuestions(target: SendableChannels, questions: AskQuestion[], context: string, sink?: SendSink, onSent?: () => void): Promise<AskQuestion[] | undefined> {
   const answered = asks.answeredQuestions();
   if (!answered.length) return questions;
-  const keep: AskQuestion[] = [];
   const lines: string[] = [];
   let sentReask: Message | undefined;
   let repeat = false;
-  for (const q of questions) {
-    const m = findAnswered(q, answered, Date.now(), context);
-    if (!m) {
-      keep.push(q);
-      continue;
-    }
+  const plan = planReask(questions, answered, target.id, reaskBreaker, { card: sink?.card, context, knownCards: boardCardIds() });
+  const keep = plan.keep;
+  const earlierUrl = (e: { channelId: string; messageId?: string }) => (e.messageId ? `https://discord.com/channels/${GUILD_ID}/${e.channelId}/${e.messageId}` : "");
+  // Card ux-reask-loop-break: held back REASK_DROP_LIMIT times in this channel → the menu posts once, under the earlier
+  // reply (sendText posts the 🔁 line right before the menu).
+  for (const r of plan.reposted) repostedAsks.set(r.q, { key: r.key, label: answerLabel(r.match.earlier), drops: r.drops, url: earlierUrl(r.match.earlier) });
+  for (const { q, match: m } of plan.dropped) {
     const e = m.earlier;
-    const url = e.messageId ? `https://discord.com/channels/${GUILD_ID}/${e.channelId}/${e.messageId}` : "";
+    const url = earlierUrl(e);
     log(`ask: not re-asked in ${target.id} (score ${m.score.toFixed(2)}): ${q.question.slice(0, 80)}`);
     (sink ? (sink.already ??= []) : []).push({ question: q.question, answer: e.answer, url });
-    const key = `${target.id}|${e.channelId}|${e.messageId ?? e.question}`;
+    const key = reaskKey(target.id, e);
     if (reaskFed.has(key)) repeat = true;
     reaskFed.set(key, Date.now());
     lines.push(`↩️ Already answered: **${answerLabel(e).slice(0, 300)}**${url ? ` (${url})` : ""} for "${q.question.slice(0, 120)}"`);
@@ -591,7 +1454,7 @@ async function stopAnsweredQuestions(target: SendableChannels, questions: AskQue
   // go back to the session as the owner's next turn, once per earlier answer (a session that asks again is not fed again).
   if (lines.length && !keep.length && !sink && sentReask && !repeat) {
     const text = `Answers (the owner already answered these earlier; do not ask again if it is the same decision; a question about another leg, item or action needs a new menu that starts with "New question (not …):"):\n${lines.join("\n")}`;
-    void handle(sentReask, { authorId: OWNER_ID, text }).catch((e) => log(`reask feed-back failed: ${(e as Error).message}`));
+    void handle(sentReask, { authorId: OWNER_ID, text, auto: true }).catch((e) => log(`reask feed-back failed: ${(e as Error).message}`));
   }
   return keep.length ? keep : undefined;
 }
@@ -686,6 +1549,7 @@ async function handleVoiceAsk(text: string): Promise<boolean> {
     return false;
   }
   const r = asks.answer(AskStore.customId(a.setId, a.qi), picks.map((n) => String(n - 1)));
+  if (typeof r === "object" && r) closeRepeatsOf(r.setId); else closeRepeatsOfQid(AskStore.customId(a.setId, a.qi));
   if (r === "unknown") {
     voiceAsk = null;
     return false;
@@ -703,10 +1567,10 @@ async function handleVoiceAsk(text: string): Promise<boolean> {
 }
 
 /** A transcribed utterance from the voice channel, handled as the owner's typed message. */
-/** Pre-encoded hold clips (.ogg files you place in $STATE/hold/). */
+/** Pre-encoded hold-music clips (scripts/hold-music.sh). */
 function holdTracks(): string[] {
   try {
-    const dir = join(STATE_DIR, "hold");
+    const dir = join(STATE_DIR, "hold-music", "ready");
     return readdirSync(dir).filter((f) => f.endsWith(".ogg") && !f.includes(".tmp") && !f.includes(".part")).map((f) => join(dir, f));
   } catch {
     return [];
@@ -739,9 +1603,29 @@ async function onVoiceTranscript(text: string): Promise<void> {
   void transcriptLog(`🎙️ **${member?.displayName ?? "Owner"}:** ${text}`);
   // Owner pick 2026-10-13: short acknowledgement so the thinking time is not dead air.
   // Then quiet hold music until the answer is spoken (stops automatically when speech starts).
-  void voicechat.speak("One moment.").then(() => voicechat.startHold(holdTracks())).catch(() => {});
+  const turn = new CallTurn(() => void voicechat.speak("One moment.").then(() => voicechat.startHold(holdTracks())).catch(() => {}));
+  relayAuthors.set(note.id, OWNER_ID); // the owner's words (recentContext labels them "Jeff", not "OMP")
   voicechat.mark("turn-to-agent", { chars: text.length, channel: target.id });
-  await handle(note, { authorId: OWNER_ID, text, fromVoice: true });
+  // Card jev-fast-router (owner 2026-11-10 20:50): with the fast path the voice front speaks at once instead;
+  // handle() calls the fallback only for turns it does not speak (router skipped or failed, a joined prompt).
+  const targetParentId = target.isThread() ? target.parentId : null;
+  const targetFastDisabled = channelRunOverrides(target.id, targetParentId, CONFIG).fastChatDisabled;
+  if (!CONFIG.features.fastRouter || targetFastDisabled) turn.fallback();
+  else if (lightRunning < LIGHT_MAX) {
+    // Owner live test 2026-11-11: the stack router took 3 s before the fast step even started. The voice front starts
+    // now, with the transcript; fastTurn uses it (here or in a stack thread copy); the turn's end stops an unused one.
+    const abort = new AbortController();
+    earlyFronts.set(turn, { front: startVoiceFront(text, recentContext(note, target), abort.signal, { t0: turn.t0, target, msg: note }), abort });
+    turn.onEnd(() => abort.abort());
+  }
+  try {
+    await handle(note, { authorId: OWNER_ID, text, fromVoice: true, ...(CONFIG.features.fastRouter ? { callState: turn } : {}) });
+  } finally {
+    // Backstop: handle() returned or threw (answered, enqueued, or an earlier route took the turn: a menu answer, a
+    // busy job pane) and nothing was said for this turn: today's start, never a silent call. A turn handed to a stack
+    // thread or job copy is ended by that copy's run (handOverCall).
+    if (!turn.forwarded) turn.end();
+  }
 }
 
 /**
@@ -752,8 +1636,6 @@ async function onVoiceTranscript(text: string): Promise<void> {
 const NUM = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"];
 
 const CANCELLED_LINE = "🚫 Cancelled by the owner.";
-const CANCEL_NOTE = "🚫 question cancelled by owner";
-const CANCEL_STATES = new Set(["waiting", "open", "blocked"]);
 
 /** 🚫 Cancel (owner 2026-10-25, card ask-cancel-button): close the set, edit every menu, clear linked cards, tell the run. */
 async function handleAskCancel(i: ButtonInteraction): Promise<void> {
@@ -765,7 +1647,7 @@ async function handleAskCancel(i: ButtonInteraction): Promise<void> {
   const before = asks.openSets().find((x) => x.setId === setId);
   const c = asks.cancel(setId);
   if (!c) {
-    await i.reply({ content: "This question is no longer open.", flags: MessageFlags.Ephemeral });
+    await clearStaleButtonTap(i, { notice: "This question is no longer open.", line: JANITOR_LINES.ask, keepKept: true });
     return;
   }
   const del = new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId(`${ASK_DELETE_PREFIX}${setId}`).setLabel("Delete message").setEmoji("🗑️").setStyle(ButtonStyle.Secondary));
@@ -779,36 +1661,33 @@ async function handleAskCancel(i: ButtonInteraction): Promise<void> {
     if (m) await m.edit({ content: mark(m.content), components: [del] }).catch((e: Error) => log(`cancel edit ${mid}: ${e.message}`));
   }
   log(`ask ${setId}: cancelled by the owner`);
+  const cancelActor = botMachines.spawnAskApproval(`ask:${setId}:cancel`, {
+    input: { setId, channelId: i.channelId, cardId: c.card ?? null, fmGuardProtected: i.channelId === FIRSTMATE_CHANNEL_ID },
+  });
+  try {
+    cancelActor.send({ type: "OPEN", setId, channelId: i.channelId, cardId: c.card ?? null, fmGuardProtected: i.channelId === FIRSTMATE_CHANNEL_ID });
+    cancelActor.send({ type: "ROUTE_AWAITING_OWNER" });
+    cancelActor.send({ type: "CANCEL" });
+    cancelActor.send({ type: "CHROME_FINALIZED" });
+  } finally {
+    cancelActor.stop();
+  }
   needsYou?.schedule(1_000);
-  void clearCancelledCards([...Object.values(c.messageIds ?? {}), ...(c.partIds ?? [])]);
+  const cancelMenuIds = [...Object.values(c.messageIds ?? {}), ...(c.partIds ?? [])];
+  // Snapshot matched card ids before clearCancelledCards() wipes card.q asynchronously.
+  const cancelCardIds = stackRouter.cardRoutes(c.card ? [c.card] : [], cancelMenuIds).cardIds;
+  void clearCancelledCards(cancelMenuIds);
   const qs = c.questions.filter((_, qi) => !answered.has(String(qi))).map((q) => `"${q.question.slice(0, 200)}"`).join("; ");
   const given = c.questions.filter((_, qi) => answered.has(String(qi))).map((q) => `- ${q.question.slice(0, 200)} → ${before!.answers[q.id]!.join(", ")}`);
   const text = [`🚫 Owner cancelled question ${qs}. It no longer applies. This is not an answer; do not ask it again unless it becomes relevant.`, ...(given.length ? ["Answers already given in the same menu set:", ...given] : [])].join("\n");
-  await handle(i.message, { authorId: i.user.id, text }).catch((e) => log(`ask ${setId}: cancel note to the run failed: ${(e as Error).message}`));
+  const at = await answerAnchor(setId, i.message, c.questions[0]?.question ?? ""); // card fm-asks-never-in-firstmate
+  await handle(at.anchor, { authorId: i.user.id, text, noMarkQueued: true, ...relayedTurnMeta(at, c.card, cancelCardIds) }).catch((e) => log(`ask ${setId}: cancel note to the run failed: ${(e as Error).message}`));
 }
 
-/** Cards whose q points at a cancelled menu: q removed, state partial "🚫 question cancelled by owner". */
+/** Cards whose q points at a cancelled menu: delegates to canonical clearCancelledCards() in src/queued.ts. */
 async function clearCancelledCards(menuIds: string[]): Promise<void> {
-  try {
-    const ids = new Set(menuIds);
-    const { FM_AUTO: _auto, ...base } = process.env;
-    const env = { ...base, FM_BY: QUEUED_BY };
-    for (const card of parseCards(readFileSync(ITEMS_FILE, "utf8"))) {
-      const q = messageIdOf(card.q);
-      // Only cards that still wait on the owner; running/done/partial cards keep their state.
-      if (!card.id || !q || !ids.has(q) || !CANCEL_STATES.has(card.s ?? "")) continue;
-      try {
-        // partial first (fm refuses waiting/open without q), then drop q.
-        await execFileAsync(FM_BIN, ["set", card.id, "partial", CANCEL_NOTE], { env, timeout: 10_000 });
-        await execFileAsync(FM_BIN, ["q", card.id, "-"], { env, timeout: 10_000 });
-        log(`ask cancel: card ${card.id} → partial (q removed)`);
-      } catch (e) {
-        log(`ask cancel: card ${card.id} update failed: ${(e as Error).message.slice(0, 200)}`);
-      }
-    }
-  } catch (e) {
-    log(`ask cancel: card update failed: ${(e as Error).message}`);
-  }
+  const cleared = await clearCancelledTrackerCards(menuIds, { log, hub: turboHub });
+  if (cleared.length) trackCardLifecycle(cleared, "cancel");
 }
 
 /** 🗑️ Delete message after 🚫 Cancel: remove every menu message of the set; the asks.json record stays. */
@@ -819,8 +1698,16 @@ async function handleAskDelete(i: ButtonInteraction): Promise<void> {
   }
   const setId = i.customId.slice(ASK_DELETE_PREFIX.length);
   const c = asks.closedSet(setId);
-  if (!c?.cancelled) {
+  if (!c) {
+    await clearStaleButtonTap(i, { notice: "This cancelled question record is gone; delete the message manually if needed." });
+    return;
+  }
+  if (!c.cancelled) {
     await i.reply({ content: "Only a cancelled question can be deleted here.", flags: MessageFlags.Ephemeral });
+    return;
+  }
+  if (i.channelId === FIRSTMATE_CHANNEL_ID) {
+    await i.reply({ content: "FIRSTMATE keeps every message (owner 2026-11-22); nothing was deleted.", flags: MessageFlags.Ephemeral });
     return;
   }
   await i.deferUpdate();
@@ -833,10 +1720,24 @@ async function handleAskDelete(i: ButtonInteraction): Promise<void> {
   log(`ask ${setId}: cancelled menu deleted (${mids.size} message(s))`);
 }
 
+/** Card drop-firstmate-questions-channel (owner 2026-12-09): menus aimed at FIRSTMATE post directly in FIRSTMATE. */
+async function menuHome(asked: SendableChannels, replyToId?: string, _stay = false): Promise<{ target: SendableChannels; replyToId?: string; relay?: AskRelay }> {
+  return { target: asked, replyToId };
+}
+
 /** `replyToId` (owner 2026-10-23): each menu is a reply to the owner's request, so it shows what it belongs to. */
-async function sendQuestions(target: SendableChannels, questions: AskQuestion[], sink?: SendSink, replyToId?: string, answerIds: string[] = []): Promise<Message | undefined> {
-  const set = asks.create(target.id, questions, Date.now(), replyToId);
+async function sendQuestions(asked: SendableChannels, questions: AskQuestion[], sink?: SendSink, replyToId?: string, answerIds: string[] = [], relay?: AskRelay, stay = false): Promise<Message | undefined> {
+  // Owner 2026-12-09 (card drop-firstmate-questions-channel): menus aimed at FIRSTMATE post directly in FIRSTMATE.
+  const home = await menuHome(asked, replyToId, stay);
+  const target = home.target;
+  replyToId = home.replyToId;
+  relay = home.relay ?? relay;
+  const set = asks.create(target.id, questions, Date.now(), replyToId, relay);
+  // Card ux-one-menu-per-card review: the card goes on the set at once (the /post path set it only after all sends), so
+  // a post for the same card meanwhile sees this menu.
+  if (sink?.card) asks.setCard(set.setId, sink.card);
   asks.recordAnswers(set.setId, answerIds);
+  asks.markReposted(set.setId, questions.filter((q) => repostedAsks.has(q)).map((q) => q.id));
   const reply = replyToId ? { reply: { messageReference: replyToId, failIfNotExists: false } } : {};
   const rec = sink ? { setId: set.setId, questions, menus: [] as Message[] } : null;
   if (rec) sink!.asks.push(rec);
@@ -858,7 +1759,23 @@ async function sendQuestions(target: SendableChannels, questions: AskQuestion[],
     if (!parts.length) parts.push(text.slice(0, 1900));
     for (const [pi, content] of parts.entries()) {
       const last = pi === parts.length - 1;
-      lastQ = own(await target.send({ content, ...(pi === 0 ? reply : {}), ...(last ? { components: askRows(set.setId, qi, q) } : {}), ...QUIET }));
+      const rows = last ? askRows(set.setId, qi, q) : [];
+      const destroyCardId = last && answerIds?.length === 1 && CARD_ID_RE.test(answerIds[0]!) && answerIds[0]!.length <= 86 ? answerIds[0]! : null;
+      const components = last ? (destroyCardId && rows.length < 5 ? [...rows, cardDestroyRow(destroyCardId)] : rows) : undefined;
+      const sent = await target.send({ content, ...(pi === 0 ? reply : {}), ...(components ? { components } : {}), ...QUIET }).catch((e: Error) => e);
+      if (sent instanceof Error) {
+        // Review F10: the questions channel refused the first part: drop the empty set and post in the channel that
+        // asked (the relay), so no question is lost. Works for a target moved here or by the caller (sendText, Ask
+        // again). Other failures keep the old behaviour (throw).
+        const back = menuFallback({ stay, sentAny: !!lastQ, relay, targetId: target.id });
+        const ch = back ? await privateChannel(back).catch(() => null) : null;
+        if (!ch) throw sent;
+        log(`ask ${set.setId}: questions channel send failed (${sent.message}); the menu goes to ${back}`);
+        asks.close([set.setId]);
+        if (rec) sink!.asks.splice(sink!.asks.indexOf(rec), 1);
+        return sendQuestions(ch, questions, sink, relay?.messageId, answerIds, undefined, true);
+      }
+      lastQ = own(sent);
       sink?.messages.push(lastQ);
       asks.recordPart(set.setId, lastQ.id);
     }
@@ -889,6 +1806,357 @@ async function sendQuestions(target: SendableChannels, questions: AskQuestion[],
   return lastQ;
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Card autogrind-auto-decider (owner 2026-11-19): ask sets with no hard gate get no menu; the bot answers them.
+
+const AUTODEC_SWITCH_PREFIX = "autodec-switch:";
+const decisions = new DecisionLog(STATE_DIR);
+/** This many reversals (decisions) within 24 h turn the auto-decider off (fail-closed safety valve). */
+const AUTO_TRIP = 3;
+/** A question auto-decided before and asked again within this time goes to the owner (the asker is stuck). */
+const AUTO_REPEAT_MS = 24 * 3600_000;
+
+const redactLine = (s: string) => redactKnownSecrets(redact(s).text).text;
+
+function reverseRow(id: string, disabled = false): ActionRowBuilder<ButtonBuilder> {
+  return new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setCustomId(`${AUTODEC_PREFIX}${id}`).setLabel("Reverse").setEmoji("↩️").setStyle(ButtonStyle.Secondary).setDisabled(disabled),
+  );
+}
+
+/** The card's `risk` field, "" when it has none; null when items.json cannot be read (fail-closed). */
+function cardRisk(card: string): string | null {
+  const items = readItems(process.env.OMP_FM_ITEMS ?? join(FM_DIR, "items.json"));
+  if (!items) return null;
+  const it = items.find((x) => x.id === card) as (Record<string, unknown> | undefined);
+  return typeof it?.risk === "string" ? it.risk : "";
+}
+
+/**
+ * Classify the set; when it has no hard gate, post one 🤖 line (with ↩️ Reverse) where its menu would go, record the
+ * answers (answerVia "auto"), log them and hand the answer turn to the session. Returns the 🤖 line, or null when the
+ * set goes to the owner as a menu (or the line could not be posted: the menu path then runs as before).
+ */
+async function autoDecide(home: { target: SendableChannels; replyToId?: string; relay?: AskRelay }, questions: AskQuestion[], prose: string, sink: SendSink | undefined, answerIds: string[]): Promise<Message | null> {
+  const card = sink?.card;
+  const risk = card ? cardRisk(card) : "";
+  const now = Date.now();
+  const allDecisions = decisions.all();
+  const recent = allDecisions.filter((e) => e.kind !== "owner" && !e.reversedAt && now - e.at < AUTO_REPEAT_MS);
+  const same = (e: DecisionEntry, q: AskQuestion) => e.key === questionKey(q.question) && (card ? e.card === card : e.channelId === home.target.id);
+  const v = classifySet(questions, {
+    // Only a real `true` turns it on (a string "false" in config.json must not count as on).
+    off: CONFIG.features.autoDecide !== true || decisions.off(),
+    cardRisk: risk ?? undefined,
+    cardUnknown: risk === null,
+    prose,
+    burst: recent.filter((e) => e.channelId === home.target.id && now - e.at < 3600_000).length >= AUTO_BURST,
+    delegatedBefore: (q) => recent.some((e) => e.kind === "delegate" && same(e, q)),
+  });
+  // Canonical 24h repeat-loop & hourly burst guard (src/runtime/auto-decider-runtime.ts).
+  const repeatChecks = v.owner
+    ? []
+    : questions.map((q, qi) => {
+        const d = v.verdicts[qi]!;
+        const plannedChoice = d.kind === "pick" ? q.options[d.index!]! : undefined;
+        const qKey = questionKey(q.question);
+        const counts = countPriorAutoDecisions(allDecisions, {
+          now,
+          channelId: home.target.id,
+          cardId: card,
+          questionKey: qKey,
+          choice: plannedChoice,
+        });
+        const evalRes = evaluateAutoRepeat({
+          priorAutoCount: counts.priorAutoCount,
+          sameChoiceWithin24h: counts.sameChoiceWithin24h,
+          burstCount: counts.burstCount,
+          burstLimit: AUTO_BURST,
+          channelId: home.target.id,
+          cardId: card,
+          questionKey: qKey,
+          choice: plannedChoice,
+          hub: turboHub,
+        });
+        const priorEntry = counts.latestMatch ? allDecisions.find((e) => e === counts.latestMatch) : undefined;
+        return { q, qi, qKey, plannedChoice, counts, evalRes, priorEntry };
+      });
+  const escalated = repeatChecks.find((c) => c.evalRes.action === "escalate_owner");
+  const warnOnceAll = repeatChecks.length > 0 && repeatChecks.every((c) => c.evalRes.action === "warn_once_and_record" && c.priorEntry);
+  const autoRepeatCount = warnOnceAll
+    ? 1
+    : repeatChecks.reduce((max, c) => Math.max(max, c.counts.priorAutoCount), 0);
+  const askActorId = `ask:auto:${home.target.id}:${now.toString(36)}:${Math.random().toString(36).slice(2, 5)}`;
+  const askActor = botMachines.spawnAskApproval(askActorId, {
+    input: {
+      setId: askActorId,
+      channelId: home.target.id,
+      cardId: card ?? null,
+      isHardGate: v.owner,
+      autoRepeatCount,
+      fmGuardProtected: home.target.id === FIRSTMATE_CHANNEL_ID,
+    },
+  });
+  try {
+  askActor.send({
+    type: "OPEN",
+    setId: askActorId,
+    channelId: home.target.id,
+    cardId: card ?? null,
+    isHardGate: v.owner,
+    autoRepeatCount,
+    fmGuardProtected: home.target.id === FIRSTMATE_CHANNEL_ID,
+  });
+  if (v.owner) {
+    askActor.send({ type: "ROUTE_AWAITING_OWNER" });
+    log(`auto-decide: owner menu (${v.why})${card ? ` card ${card}` : ""}`);
+    decisions.append({ id: `o-${now}`, at: now, channelId: home.target.id, ...(card ? { card } : {}), kind: "owner", question: questions.map((q) => q.question).join(" / ").slice(0, 500), choice: "", why: v.why, ...(v.gate ? { gate: v.gate } : {}), ...(v.hit ? { hit: v.hit } : {}) });
+    return null;
+  }
+  if (escalated) {
+    askActor.send({ type: "ROUTE_AWAITING_OWNER" });
+    turboWarn(
+      { file: "src/main.ts", fn: "autoDecide", channelId: home.target.id, cardId: card, label: "auto-decide-repeat-escalate" },
+      "autoRepeatEscalation",
+      {
+        reason: escalated.evalRes.reason,
+        priorAutoCount: escalated.counts.priorAutoCount,
+        burstCount: escalated.counts.burstCount,
+        question: escalated.q.question.slice(0, 160),
+      },
+      "escalating repeated auto-decision to interactive owner menu",
+    );
+    log(`auto-decide: escalating repeat loop to owner menu (${escalated.evalRes.reason})${card ? ` card ${card}` : ""}`);
+    decisions.append({
+      id: `o-${now}`,
+      at: now,
+      channelId: home.target.id,
+      ...(card ? { card } : {}),
+      kind: "owner",
+      question: questions.map((q) => q.question).join(" / ").slice(0, 500),
+      choice: "",
+      why: `repeat-escalated: ${escalated.evalRes.reason}`,
+    });
+    return null;
+  }
+  askActor.send({ type: "ROUTE_AUTO_DECIDE" });
+  if (warnOnceAll) {
+    const urlOf = (e: DecisionEntry) => (e.messageId ? `https://discord.com/channels/${GUILD_ID}/${e.channelId}/${e.messageId}` : "");
+    const text = repeatChecks.map((c) => `🤖 already auto-decided: **${c.priorEntry!.choice.slice(0, 200)}**${urlOf(c.priorEntry!) ? ` (${urlOf(c.priorEntry!)})` : ""}`).join("\n");
+    const again = await home.target.send({ content: redactLine(text).slice(0, 1990), ...QUIET }).catch((e: Error) => e);
+    if (again instanceof Error) {
+      askActor.send({ type: "AUTO_DECIDE_ESCALATE" });
+      return null;
+    }
+    own(again);
+    const warnSetId = `rw-${now}`;
+    for (const c of repeatChecks) {
+      decisions.append({
+        id: warnSetId,
+        at: now,
+        channelId: home.target.id,
+        ...(card ? { card } : {}),
+        kind: "repeat-warn",
+        question: c.q.question,
+        questionId: c.q.id,
+        options: c.q.options,
+        choice: c.priorEntry!.choice,
+        why: c.evalRes.reason,
+        key: c.qKey,
+        messageId: again.id,
+      });
+    }
+    askActor.send({ type: "AUTO_DECIDE_COMPLETE", choice: repeatChecks[0]?.priorEntry?.choice });
+    askActor.send({ type: "WARNED_ACCEPT_AUTO", choice: repeatChecks[0]?.priorEntry?.choice });
+    askActor.send({ type: "CHROME_FINALIZED" });
+    log(`auto-decide: one-time repeat warn recorded in ${home.target.id}; next repeat escalates to owner`);
+    if (sink) {
+      sink.messages.push(again);
+      (sink.already ??= []).push(...repeatChecks.map((c) => ({ question: c.q.question, answer: [`🤖 auto-decided (not an owner answer): ${c.priorEntry!.choice}`], url: urlOf(c.priorEntry!) })));
+      (sink.decided ??= []).push(...repeatChecks.map((c) => ({ setId: warnSetId, id: c.q.id, question: c.q.question, choice: c.priorEntry!.choice, kind: "pick" as const, url: again.url })));
+    }
+    return again;
+  }
+  const set = asks.create(home.target.id, questions, now, home.replyToId, home.relay);
+  if (card) asks.setCard(set.setId, card);
+  asks.recordAnswers(set.setId, answerIds);
+  const answers: Record<string, string[]> = {};
+  const items = questions.map((q, qi) => {
+    const d = v.verdicts[qi]!;
+    const pick = d.kind === "pick" ? q.options[d.index!]! : null;
+    answers[q.id] = pick ? [pick] : [`Other: ${DELEGATE_NOTE}`];
+    const why = pick ? (q.descriptions?.[d.index!] ? `${d.why} (${q.descriptions[d.index!]})` : d.why) : d.why;
+    return { question: q.question, choice: pick ?? "🧭 back to the asker to decide", why };
+  });
+  const reply = home.replyToId ? { reply: { messageReference: home.replyToId, failIfNotExists: false } } : {};
+  const line = await home.target.send({ content: redactLine(decidedLine(items)), components: [reverseRow(set.setId)], ...reply, ...QUIET }).catch((e: Error) => e);
+  if (line instanceof Error) {
+    log(`auto-decide: 🤖 line failed in ${home.target.id} (${line.message}); posting the menu instead`);
+    asks.cancel(set.setId);
+    askActor.send({ type: "AUTO_DECIDE_ESCALATE" });
+    return null;
+  }
+  own(line);
+  asks.recordPart(set.setId, line.id);
+  questions.forEach((_q, qi) => asks.recordMessage(set.setId, qi, line.id));
+  const closed = asks.answerAuto(set.setId, answers);
+  questions.forEach((q, qi) => decisions.append({ id: set.setId, at: now, channelId: home.target.id, ...(card ? { card } : {}), kind: v.verdicts[qi]!.kind === "pick" ? "pick" : "delegate", question: q.question, questionId: q.id, options: q.options, choice: items[qi]!.choice, why: items[qi]!.why, key: questionKey(q.question), messageId: line.id }));
+  askActor.send({ type: "AUTO_DECIDE_COMPLETE", choice: items[0]?.choice });
+  if (askActor.getSnapshot().matches("repeatWarned")) {
+    askActor.send({ type: "WARNED_ACCEPT_AUTO", choice: items[0]?.choice });
+  }
+  askActor.send({ type: "CHROME_FINALIZED" });
+  log(`auto-decide ${set.setId}: ${items.map((it) => it.choice).join(" | ")}${card ? ` (card ${card})` : ""}`);
+  if (sink) {
+    sink.messages.push(line);
+    sink.asks.push({ setId: set.setId, questions, menus: questions.map(() => line) });
+    (sink.decided ??= []).push(...questions.map((q, qi) => ({ setId: set.setId, id: q.id, question: q.question, choice: items[qi]!.choice, kind: v.verdicts[qi]!.kind, url: line.url })));
+  }
+  if (closed) void deliverAutoTurn(set.setId, line);
+  return line;
+  } finally {
+    askActor.stop();
+  }
+}
+
+/** Hand an auto-decided set's answer turn to the session that asked (same path as a button tap). */
+async function deliverAutoTurn(setId: string, line: Message): Promise<void> {
+  const c = asks.closedSet(setId);
+  if (!c?.answers || c.autoTurn !== "pending") return;
+  try {
+    const resolved = await answerAnchor(setId, line, c.questions[0]?.question ?? "");
+    // The turn's message (a relay note or the FIRSTMATE source) is logged too: fm --owner-answer refuses it.
+    if (resolved.anchor.id !== line.id) decisions.addMessage(setId, resolved.anchor.id);
+    asks.markAutoTurnSent(setId);
+    log(`auto-decide ${setId}: answer turn sent`);
+    await handle(resolved.anchor, { authorId: OWNER_ID, text: `${answersText({ questions: c.questions, answers: c.answers }, true)}\n(auto set ${setId})`, menuIds: [line.id], auto: true, ...relayedTurnMeta(resolved, c.card) });
+  } catch (e) {
+    asks.markAutoTurnSent(setId, false); // resent at the next start
+    log(`auto-decide ${setId}: answer turn failed: ${(e as Error).message}`);
+  }
+}
+
+/** At start: hand over auto answer turns a restart interrupted (closed within the last hour, turn still pending). */
+async function resendAutoTurns(): Promise<void> {
+  for (const c of asks.pendingAutoTurns()) {
+    const mid = c.messageIds?.["0"];
+    const ch = mid ? await client.channels.fetch(c.channelId).catch(() => null) : null;
+    const msg = ch && "messages" in ch ? await ch.messages.fetch(mid!).catch(() => null) : null;
+    if (msg) await deliverAutoTurn(c.setId, msg);
+    else log(`auto-decide ${c.setId}: pending turn, but its 🤖 line is gone`);
+  }
+}
+
+/** /post `decided` (a session decided a question itself): post the 🤖 line with ↩️ Reverse and log it. */
+async function postSessionDecision(channelId: string, d: { question: string; choice: string; why: string; sources: string[]; options: string[] }, card?: string): Promise<{ id: string; url: string } | { error: string; why: string }> {
+  // Same set context as autoDecide (review): kill switch and the card's risk keep the decision with the owner.
+  const risk = card ? cardRisk(card) : "";
+  const v = classifyDecision(d, {
+    off: CONFIG.features.autoDecide !== true || decisions.off(),
+    cardRisk: risk ?? undefined,
+    cardUnknown: risk === null,
+    channelId,
+    cardId: card,
+  });
+  if (v.owner) return { error: "owner-decision", why: `${v.why}: post an ask block for the owner instead` };
+  const ch = await client.channels.fetch(channelId).catch(() => null);
+  if (!ch?.isSendable()) throw new Error("channel not sendable");
+  const id = `d-${Date.now()}`;
+  const msg = own(await ch.send({ content: redactLine(decidedLine([d])), components: [reverseRow(id)], ...QUIET }));
+  decisions.append({ id, at: Date.now(), channelId: ch.id, ...(card ? { card } : {}), kind: "agent", question: d.question, options: d.options, choice: d.choice, why: d.why, sources: d.sources, key: questionKey(d.question), messageId: msg.id });
+  log(`auto-decide ${id}: session decision logged in ${ch.id}${card ? ` (card ${card})` : ""}`);
+  return { id: msg.id, url: msg.url };
+}
+
+/**
+ * ↩️ Reverse (owner only): the original questions come back as a normal owner menu (same channel, card and relay;
+ * the decider does not run on it), the auto answer is forgotten (it no longer counts as "already answered"), the
+ * log marks the reversal and the session gets one notice turn.
+ */
+async function handleAutoReverse(i: ButtonInteraction): Promise<void> {
+  if (i.user.id !== OWNER_ID || i.message.author.id !== client.user?.id) return void (await i.reply({ content: "Only the owner can do this.", flags: MessageFlags.Ephemeral }));
+  const id = i.customId.slice(AUTODEC_PREFIX.length);
+  const entries = decisions.forSet(id).filter((e) => e.kind !== "owner" && !e.reversedAt);
+  if (!entries.length) return void (await clearStaleButtonTap(i, { notice: "Already reversed (or unknown)." }));
+  if (!i.channel?.isSendable()) return void (await i.reply({ content: "Cannot post a fresh menu in this channel.", flags: MessageFlags.Ephemeral }));
+  // Review: mark first (a second quick tap finds nothing to reverse), then acknowledge before any slow call.
+  decisions.markReversed(id);
+  await i.deferUpdate();
+  const c = asks.closedSet(id);
+  const card = c?.card ?? entries[0]!.card;
+  const questions: AskQuestion[] = c?.questions ?? entries.map((e, n) => ({ id: `rev${n + 1}`, question: e.question, options: [...(e.options?.length ? e.options : [`Keep: ${e.choice}`]).filter((o) => !isOtherOption(o)), "✏️ Other (type or dictate a reply)"], multi: false }));
+  // The notice turn goes where the answer turn went (relay first), so resolve the anchor before the set is forgotten.
+  const resolved = await answerAnchor(c ? id : undefined, i.message, questions[0]?.question ?? "");
+  if (c) {
+    asks.forgetClosed(id);
+    for (const p of c.pointers ?? []) void deletePointer(p, id);
+  }
+  // Safety valve (review): AUTO_TRIP reversals within 24 h turn the auto-decider off until the owner turns it on again.
+  const day = Date.now() - 24 * 3600_000;
+  const tripped = new Set(decisions.all().filter((e) => e.reversedAt && e.reversedAt > day).map((e) => e.id)).size >= AUTO_TRIP && !decisions.off();
+  if (tripped) {
+    decisions.setOff(true);
+    log(`auto-decide: OFF after ${AUTO_TRIP} reversals in 24 h`);
+  }
+  const offLine = tripped ? `\n⏸️ ${AUTO_TRIP} reversals in 24 h: the auto-decider is now OFF (every question comes to you). Turn it on again with the button.` : "";
+  await i.editReply({ content: `${i.message.content}\n\n↩️ Reversed by the owner: the menu is below.${offLine}`.slice(0, 2000), components: tripped ? [switchRow(true)] : [] });
+  log(`auto-decide ${id}: reversed by the owner`);
+  const sink: SendSink = { messages: [], asks: [], ...(card ? { card } : {}) };
+  await sendQuestions(i.channel, questions, sink, c?.sourceId, [], c?.relay);
+  // Card decided-line-reverse-button (owner 2026-11-25): the card goes back to waiting on the new menu (q first: fm
+  // refuses an owner action without a live menu link).
+  const menuUrl = sink.asks[0]?.menus[0]?.url ?? sink.messages[0]?.url;
+  if (card && menuUrl) {
+    for (const argv of [["q", card, menuUrl], ["set", card, "waiting", "↩️ owner reversed the auto-decision", "--action", "Pick in the reversed menu"]])
+      await execFileAsync(FM_BIN, argv, { timeout: 10_000 }).catch((e: Error) => log(`auto-decide ${id}: fm ${argv[0]} failed: ${e.message.slice(0, 200)}`));
+    needsYou?.schedule(1_000);
+  }
+  const list = entries.map((e) => `- ${e.question} → ${e.choice}`).join("\n");
+  await handle(resolved.anchor, { authorId: OWNER_ID, text: `[The owner reversed the auto-decision below (↩️ Reverse). If you already acted on it, undo that where you can, then wait for the owner's pick in the new menu.]\n${list}`, auto: true, noMarkQueued: true, ...relayedTurnMeta(resolved, card) });
+}
+
+/** Daily digest (first tick at or after 09:00 local): decisions since the last digest, silent, in FIRSTMATE. */
+async function autoDecideDigest(): Promise<void> {
+  if (!client.isReady() || !FIRSTMATE_CHANNEL_ID) return;
+  const now = Date.now();
+  const last = decisions.digestAt();
+  if (!digestDue(now, last)) return;
+  const since = last ?? now - 24 * 3600_000;
+  const text = digestText(decisions.all(), since, GUILD_ID);
+  decisions.setDigestAt(now);
+  const fm = await privateChannel(FIRSTMATE_CHANNEL_ID).catch(() => null);
+  // Card backlog-burndown-autodecide (owner 2026-11-20): one burn-down line per day, posted with the digest (also on
+  // days without decisions). Unreadable items.json: no line, the size baseline stays.
+  const items = readItems(process.env.OMP_FM_ITEMS ?? join(FM_DIR, "items.json"));
+  if (items) {
+    const bd = burndownLine(items as BurndownCard[], decisions.burndownSize(), since, now);
+    await fm?.send({ content: redactLine(bd.text), ...QUIET }).then(
+      () => decisions.setBurndownSize(bd.size),
+      (e: Error) => log(`burn-down line: ${e.message}`),
+    );
+  }
+  if (!text) return;
+  const off = decisions.off() || CONFIG.features.autoDecide !== true;
+  await fm?.send({ content: redactLine(`${text}\n-# Auto-decider is ${off ? "OFF" : "ON"}.`), components: [switchRow(off)], ...QUIET }).catch((e: Error) => log(`auto-decide digest: ${e.message}`));
+  log("auto-decide: daily digest posted");
+}
+
+function switchRow(off: boolean): ActionRowBuilder<ButtonBuilder> {
+  return new ActionRowBuilder<ButtonBuilder>().addComponents(
+    off
+      ? new ButtonBuilder().setCustomId(`${AUTODEC_SWITCH_PREFIX}on`).setLabel("Turn auto-decider on").setEmoji("▶️").setStyle(ButtonStyle.Secondary)
+      : new ButtonBuilder().setCustomId(`${AUTODEC_SWITCH_PREFIX}off`).setLabel("Turn auto-decider off").setEmoji("⏸️").setStyle(ButtonStyle.Secondary),
+  );
+}
+
+async function handleAutoSwitch(i: ButtonInteraction): Promise<void> {
+  if (i.user.id !== OWNER_ID) return void (await i.reply({ content: "Only the owner can do this.", flags: MessageFlags.Ephemeral }));
+  const off = i.customId.endsWith(":off");
+  decisions.setOff(off);
+  log(`auto-decide: turned ${off ? "OFF" : "ON"} by the owner`);
+  await i.update({ content: `${i.message.content.replace(/\n-# Auto-decider is (?:ON|OFF)\.$/, "")}\n-# Auto-decider is ${off ? "OFF: every question goes to you" : "ON"}.`.slice(0, 2000), components: [switchRow(off)] });
+}
+
 /** Reply for a button/modal of an unknown (expired) set; quotes the question if the message still has it. */
 function expiredReply(content: string | undefined): string {
   const lines = (content ?? "").split("\n").map((l) => l.replace(/^❓/, "").replace(/\*\*Question \d+ of \d+\*\*/, "").trim());
@@ -907,19 +2175,25 @@ function expiredReply(content: string | undefined): string {
 const lostTaps = new TapBatcher<{ msg: Message; authorId: string; kind: LateKind; ageMs?: number }>((key, lines, items) => {
   const first = items[0]!;
   log(`ask: ${lines.length} tap(s) on ${first.kind} menu set ${key}; sending them as one owner turn`);
-  void handle(first.msg, { authorId: first.authorId, text: [lateHeader(first.kind, first.ageMs), ...lines].join("\n"), menuIds: [...new Set(items.map((x) => x.msg.id))] }).catch((e) =>
-    log(`lost-tap handle: ${(e as Error).message}`),
-  );
+  // Card fm-asks-never-in-firstmate: a moved FIRSTMATE menu's late taps go back to FIRSTMATE too (menuIds stay the menus).
+  const question = asks.closedSet(key)?.questions[0]?.question ?? "";
+  void answerAnchor(key, first.msg, question)
+    .then((resolved) => handle(resolved.anchor, { authorId: first.authorId, text: [lateHeader(first.kind, first.ageMs), ...lines].join("\n"), menuIds: [...new Set(items.map((x) => x.msg.id))], ...relayedTurnMeta(resolved) }))
+    .catch((e) => log(`lost-tap handle: ${(e as Error).message}`));
 });
 
 async function useLostTap(i: ButtonInteraction | ModalSubmitInteraction, pick: number | null, typed?: string): Promise<void> {
   const line = i.message ? recoverLine(i.message.content, pick, typed) : null;
   if (!line || !i.message) {
-    await i.reply({ content: expiredReply(i.message?.content), flags: MessageFlags.Ephemeral });
+    const opts = { notice: expiredReply(i.message?.content), line: JANITOR_LINES.ask, keepKept: true };
+    if (i.isButton()) await clearStaleButtonTap(i, opts);
+    else await clearStaleModalTap(i, opts);
     return;
   }
+  // Card deny-button: a lost menu's ⛔ Deny tap still reads as a denial.
+  const deniedTap = i.isButton() && "label" in i.component && /⛔ Deny/.test(i.component.label ?? "");
   const shown = typed ? `✏️ *${typed.replace(/[*_`]/g, "").slice(0, 300)}*` : `**${(pick ?? 0) + 1}**`;
-  if (i.isButton()) await i.update({ content: `${i.message.content}\n\n✅ ${shown}`.slice(0, 2000), components: [] });
+  if (i.isButton()) await i.update({ content: `${i.message.content}\n\n${deniedTap ? `⛔ **Denied** (${(pick ?? 0) + 1})` : `✅ ${shown}`}`.slice(0, 2000), components: [] });
   else {
     await i.deferUpdate();
     await i.message.edit({ content: `${i.message.content}\n\n✅ ${shown}`.slice(0, 2000), components: [] });
@@ -933,24 +2207,185 @@ async function useLostTap(i: ButtonInteraction | ModalSubmitInteraction, pick: n
   lostTaps.add(setId, menuTotal(i.message.content), m?.[2] ?? i.message.id, line, { msg: i.message, authorId: i.user.id, kind: late.kind, ageMs: late.ageMs });
 }
 
-/** 🔁 Ask again on an expired menu (owner 2026-10-23, Discord UX item 3). */
-const ASK_AGAIN_PREFIX = "askagain:";
+/**
+ * Card open-question-needsyou (owner 2026-11-10): the Needs-you audit closes stale menus (done card, or no card after
+ * STALE_MENU_MS) instead of posting 🧹 warnings. Buttons go, one closing line is added; the pointer sweep then drops
+ * their FIRSTMATE pointers (a closed set's pointers are stale).
+ */
+async function closeStaleMenus(setIds: string[], reason?: "answered"): Promise<string[]> {
+  // The owner may have answered (or started to: multi-select picks, an "Other" note) since the audit loaded asks.json:
+  // close only sets still open with no answer and no input in progress.
+  const any = (r?: object) => Object.keys(r ?? {}).length > 0;
+  const open = new Set(asks.openSets().filter((x) => !x.answered && !any(x.responded) && !any(x.clarify) && !any(x.pending) && !any(x.notes) && !Object.values(x.answers ?? {}).some((v) => v.length)).map((x) => x.setId));
+  const done = asks.close(setIds.filter((id) => open.has(id)), "closed");
+  // Card fm-ask-close-and-stale-host: reason "answered" = the owner answered the same decision in another menu of the
+  // card (needsyou.ts supersededSets).
+  await stripClosedMenus(done, reason === "answered" ? "-# ⌛ Closed: you answered this in another menu of the same card." : "-# ⌛ Closed: its job is done or gone (no live card).");
+  if (done.length) log(`needs-you audit closed ${reason === "answered" ? "superseded (answered elsewhere)" : "stale"} menus: ${done.join(", ")}`);
+  // Card delete-answered-pointers: their pointer lines go (delayed like the other callers: a pass already running would
+  // not see these sets).
+  if (done.length) setTimeout(() => void deleteStalePointers(), 1_500);
+  return done;
+}
+
+/**
+ * The menus of sets just closed (AskStore.close) lose their buttons and get one closing line. Used by the needs-you
+ * audit and by POST /asks/close (card ux-button-janitor: that path closed sets without editing their menus).
+ */
+async function stripClosedMenus(setIds: string[], line: string): Promise<void> {
+  for (const id of setIds) {
+    const c = asks.closedSet(id);
+    const ch = c && client.isReady() ? await privateChannel(c.channelId) : null;
+    if (!c || !ch || !("messages" in ch)) continue;
+    for (const mid of Object.values(c.messageIds ?? {})) {
+      const msg = await ch.messages.fetch(mid).catch(() => null);
+      if (!msg || !hasLiveButtons(msg)) continue;
+      // Card ux-one-menu-per-card: a menu moved meanwhile already shows its link line (edits to one message run in order).
+      if (asks.closedSet(id)?.moved?.[mid]) continue;
+      await editReopening(ch.isThread() ? ch : {}, () => msg.edit({ content: withLine(msg.content, line), components: [] }), (m) => log(`close menu ${mid}: ${m}`));
+    }
+  }
+}
+
+/** Card discord-closed-menu-reply: remove every message of a closed menu (a job's own test menu) and record it. */
+async function deleteClosedMenu(setId: string): Promise<void> {
+  const c = asks.closedSet(setId);
+  const ch = c && client.isReady() ? await privateChannel(c.channelId) : null;
+  if (!c || !ch || !("messages" in ch)) return;
+  for (const mid of new Set([...(c.partIds ?? []), ...Object.values(c.messageIds ?? {})])) {
+    const m = await ch.messages.fetch(mid).catch(() => null);
+    if (m) await m.delete().catch((e: Error) => log(`test menu delete ${mid}: ${e.message}`));
+  }
+  asks.markDeleted(setId);
+  log(`ask ${setId}: test menu deleted after close by request`);
+}
+
+/** What /post tells a job whose question was not posted because its menu is still open (card ux-one-menu-per-card). */
+const STILL_OPEN_HINT =
+  "Not posted: the same question is still open at the stillOpen link (this post links it). A different decision: post again starting with 'New question (not the earlier menu):'.";
+
+/**
+ * Card ux-one-menu-per-card: one old menu message becomes one link line to the newer menu, without buttons; a
+ * single-question set's leading parts go (a multi-question set's parts are not kept per question and stay). The caller
+ * marks the move first (asks.markMoved): a stripClosedMenus edit still running then skips this message.
+ */
+async function editMovedMenu(m: MenuMove, url: string): Promise<void> {
+  const c = asks.closedSet(m.setId);
+  const ch = c && client.isReady() ? await privateChannel(c.channelId) : null;
+  if (!c || !ch || !("messages" in ch)) return;
+  const msg = await ch.messages.fetch(m.messageId).catch(() => null);
+  if (msg) await msg.edit({ content: movedLine(url), components: [] }).catch((e: Error) => log(`move menu ${m.messageId}: ${e.message}`));
+  const parts = c.questions.length === 1 ? (c.partIds ?? []).filter((p) => p !== m.messageId) : [];
+  for (const p of parts) await ch.messages.delete(p).catch((e: Error) => log(`move menu part ${p}: ${e.message}`));
+  log(`ask: one menu per card: ${m.setId} menu ${m.messageId} in ${c.channelId} moved to ${url} (score ${m.score.toFixed(2)})`);
+}
+
+/**
+ * Card ux-one-menu-per-card: the job closed its menu and posts the question again here: the old menus link the new one.
+ * `menus`: this post's menu messages by question index (sendQuestions' sink record). An old menu answered, cancelled,
+ * deleted or moved while the new menu was being sent stays as it is (stillMovable).
+ */
+async function moveOldMenus(moves: MenuMove[], newMenu: Message, menus: Message[], questions: AskQuestion[]): Promise<void> {
+  const live = moves.filter((m) => stillMovable(asks.closedSet(m.setId), m.messageId));
+  const urls = live.map((m) => menuUrl(GUILD_ID, newMenu.channelId, (menus[questions.indexOf(m.question)] ?? newMenu).id));
+  for (const [i, m] of live.entries()) asks.markMoved(m.setId, m.messageId, urls[i]!);
+  for (const [i, m] of live.entries()) await editMovedMenu(m, urls[i]!);
+}
+
+/**
+ * Card ux-button-janitor (owner 2026-11-12, UX audit group F): at startup and every hour, buttons go from closed
+ * menus, approvals no longer pending and secret forms no longer open. Message ids come from the bot's own records
+ * (asks.json, approvals/posted, secret-forms.json); src/buttonjanitor.ts decides, this only reaches Discord.
+ */
+const BUTTON_JANITOR_FILE = join(STATE_DIR, "button-janitor.json");
+let buttonJanitorBusy = false;
+async function buttonJanitor(): Promise<void> {
+  if (!client.isReady() || buttonJanitorBusy) return;
+  buttonJanitorBusy = true;
+  const openIds = () => new Set(asks.openSets().flatMap((s) => [...Object.values(s.messageIds ?? {}), ...(s.partIds ?? [])]));
+  try {
+    await runButtonJanitor(
+      BUTTON_JANITOR_FILE,
+      (done) => ({
+        closedSets: asks.closedSets(),
+        openMessageIds: openIds(),
+        posted: listPosted(approvals.dir),
+        isPending: (id) => approvals.isPending(id),
+        secretForms: readSecretForms(SECRET_FORMS_FILE),
+        liveForms: new Set([...secretDrops.waitingMessageIds(), ...secretPickups.waitingMessageIds()]),
+        done,
+      }),
+      {
+        fetch: async (t) => {
+          const raw = await client.channels.fetch(t.channelId).catch(goneOrRetry);
+          if (raw === "gone") return "gone";
+          const ch = raw ? await privateChannel(t.channelId) : null;
+          if (!ch || !("messages" in ch)) return null;
+          // A snapshot, not the cached Message: discord.js patches the cached object in place on the next fetch, so
+          // the janitor's second read before the edit could not see a change otherwise.
+          return ch.messages.fetch({ message: t.messageId, force: true }).then((m) => ({ content: m.content, components: m.components.map((c) => c.toJSON()) }), goneOrRetry);
+        },
+        edit: async (t, content, components) => {
+          const ch = await privateChannel(t.channelId);
+          if (!ch || !("messages" in ch)) return false;
+          // The kept rows are Discord's own component JSON read back from this message (see strippedRows).
+          const rows = components as APIActionRowComponent<APIComponentInMessageActionRow>[];
+          // An archived thread refuses the edit (50083): editReopening opens it, edits, and archives it again.
+          return editReopening(ch.isThread() ? ch : {}, () => ch.messages.edit(t.messageId, { content, components: rows }), (m) => log(`button janitor ${t.kind} ${t.messageId}: ${m}`));
+        },
+        stillStale: (t) =>
+          t.kind === "ask"
+            ? !openIds().has(t.messageId)
+            : t.kind === "approval"
+              ? !approvals.isPending(t.ref)
+              : !secretDrops.waitingMessageIds().includes(t.messageId) && !secretPickups.waitingMessageIds().includes(t.messageId),
+      },
+      log,
+    );
+  } catch (e) {
+    log(`button janitor: ${(e as Error).message}`);
+  } finally {
+    buttonJanitorBusy = false;
+  }
+}
 
 /** Edit the menus of expired sets to "⌛ Expired · 🔁 Ask again" (buttons replaced). Runs every 10 min. */
 async function editExpiredMenus(): Promise<void> {
   if (!client.isReady()) return;
   for (const c of asks.unedited()) {
     const ch = await privateChannel(c.channelId);
-    if (!ch || !("messages" in ch)) continue; // channel not reachable now: retry on the next pass
-    for (const mid of Object.values(c.messageIds ?? {})) {
-      const msg = await ch.messages.fetch(mid).catch(() => null);
-      if (!msg || !msg.components.length) continue; // deleted, or answered already
-      const days = Math.max(1, Math.round((Date.now() - c.createdAt) / 86_400_000));
-      const row = new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId(`${ASK_AGAIN_PREFIX}${c.setId}`).setLabel("Ask again").setEmoji("🔁").setStyle(ButtonStyle.Secondary));
-      await msg.edit({ content: `${msg.content}\n\n⌛ Expired (asked ${days} day${days === 1 ? "" : "s"} ago, not answered) · tap 🔁 Ask again for a fresh menu.`.slice(0, 2000), components: [row] }).catch((e: Error) => log(`expired menu ${mid}: ${e.message}`));
+    if (!ch || !("messages" in ch)) {
+      // Channel deleted (10003) or unreachable: retry for 1 h, then hand off to buttonJanitor (bounded tries).
+      if (Date.now() - c.closedAt >= 60 * 60_000) {
+        asks.markEdited(c.setId);
+        log(`ask ${c.setId}: expired; channel unreachable for 1 h, handed off to button janitor`);
+      }
+      continue;
     }
-    asks.markEdited(c.setId);
-    log(`ask ${c.setId}: expired; menus edited to Ask again`);
+    let allOk = true;
+    for (const mid of Object.values(c.messageIds ?? {})) {
+      const msg = await ch.messages.fetch(mid).catch(goneOrRetry);
+      if (msg === "gone") continue; // message deleted for good
+      if (!msg) {
+        allOk = false; // transient fetch failure: retry next pass
+        continue;
+      }
+      // strippedRows returns null when already answered, disabled, or already converted to 🔁 Ask again (avoids duplicate lines on retry).
+      if (!strippedRows(msg.components)) continue;
+      const row = new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId(`${ASK_AGAIN_PREFIX}${c.setId}`).setLabel("Ask again").setEmoji("🔁").setStyle(ButtonStyle.Secondary));
+      const expiredLine = `⌛ Expired (asked ${shortAge(Date.now() - c.createdAt)}, not answered) · tap 🔁 Ask again for a fresh menu.`;
+      const ok = await editReopening(
+        ch.isThread() ? ch : {},
+        () => msg.edit({ content: withLine(msg.content, expiredLine), components: [row] }),
+        (m) => log(`expired menu ${mid}: ${m}`),
+      );
+      if (!ok) allOk = false;
+    }
+    // Retry transient failures on the next 10-min pass; after 1 h hand off to buttonJanitor (bounded JANITOR_MAX_TRIES).
+    if (allOk || Date.now() - c.closedAt >= 60 * 60_000) {
+      asks.markEdited(c.setId);
+      log(`ask ${c.setId}: expired; ${allOk ? "menus edited to Ask again" : "handed off to button janitor after 1 h"}`);
+    }
   }
 }
 
@@ -958,7 +2393,7 @@ async function handleAskAgain(i: ButtonInteraction): Promise<void> {
   if (i.user.id !== OWNER_ID || i.message.author.id !== client.user?.id) return void (await i.reply({ content: "Only the owner can do this.", flags: MessageFlags.Ephemeral }));
   const setId = i.customId.slice(ASK_AGAIN_PREFIX.length);
   const c = asks.closedSet(setId);
-  const done = i.message.content.replace(/\n\n⌛ Expired[^\n]*$/, "");
+  const done = i.message.content.replace(/\n+⌛ Expired[^\n]*$/, "");
   if (!c || !i.channel?.isSendable()) {
     await i.update({ content: `${done}\n\n⌛ Expired. This menu can no longer be asked again; reply in text.`.slice(0, 2000), components: [] });
     return;
@@ -972,10 +2407,10 @@ async function handleAskAgain(i: ButtonInteraction): Promise<void> {
   for (const mid of Object.values(c.messageIds ?? {})) {
     if (mid === i.message.id) continue;
     const m = await i.channel.messages.fetch(mid).catch(() => null);
-    if (m?.components.length) await m.edit({ content: `${m.content.replace(/\n\n⌛ Expired[^\n]*$/, "")}\n\n🔁 Asked again below.`.slice(0, 2000), components: [] }).catch(() => {});
+    if (m && hasLiveButtons(m)) await m.edit({ content: `${m.content.replace(/\n+⌛ Expired[^\n]*$/, "")}\n\n🔁 Asked again below.`.slice(0, 2000), components: [] }).catch(() => {});
   }
   log(`ask ${setId}: asked again by the owner`);
-  await sendQuestions(i.channel, c.questions, undefined, c.sourceId);
+  await sendQuestions(i.channel, c.questions, undefined, c.sourceId, [], c.relay); // a moved menu keeps its relay
 }
 
 async function handleAskButton(i: ButtonInteraction): Promise<void> {
@@ -997,7 +2432,7 @@ async function handleAskButton(i: ButtonInteraction): Promise<void> {
     // Multi-select (card bot-ask-multi-other): the box edits the kept note; empty clears it.
     const prev = q0.multi ? asks.note(m[1]!) : "";
     if (prev) input.setValue(prev);
-    await i.showModal(new ModalBuilder().setCustomId(`askmodal:${m[1]}`).setTitle(q0.question.slice(0, 45)).addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(input)));
+    await i.showModal(new ModalBuilder().setCustomId(`askmodal:${m[1]}`).setTitle(shortLabel(q0.question, 45)).addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(input)));
     return;
   }
   const qid = m[1]!;
@@ -1005,7 +2440,7 @@ async function handleAskButton(i: ButtonInteraction): Promise<void> {
   const [, setId = "", qiStr = "0"] = qid.split(":");
   const q = asks.question(qid);
   if (!q) {
-    if (pick === "done") await i.reply({ content: expiredReply(i.message?.content), flags: MessageFlags.Ephemeral });
+    if (pick === "done") await clearStaleButtonTap(i, { notice: expiredReply(i.message?.content), line: JANITOR_LINES.ask, keepKept: true });
     else await useLostTap(i, Number(pick));
     return;
   }
@@ -1027,19 +2462,25 @@ async function handleAskButton(i: ButtonInteraction): Promise<void> {
     }
     values = [...sel];
   } else values = [Number(pick)];
-  const r = asks.answer(qid, values.map(String)); // the store adds the pending note
+  const r = asks.answer(qid, values.map(String));
+  if (typeof r === "object" && r) closeRepeatsOf(r.setId); else closeRepeatsOfQid(qid); // the store adds the pending note
   if (r === "unknown") {
     await useLostTap(i, values.length === 1 ? values[0]! : null);
     return;
   }
-  const doneLine = [values.length ? `**${values.map((v) => v + 1).join(", ")}**` : "", note ? `✏️ *${note.replace(/[*_`]/g, "").slice(0, 300)}*` : ""].filter(Boolean).join(" + ");
-  await i.update({ content: `${withNote(i.message.content, "")}\n\n✅ ${doneLine}`.slice(0, 2000), components: [] });
+  // Card deny-button: a Deny press shows "⛔ Denied" and keeps the buttons, disabled; other picks drop them.
+  const denied = isDenyPick(q, values);
+  const upd = pickedUpdate(i.message.content, pickedLine(q, values, note));
+  await i.update({ content: upd.content, components: denied ? askRows(setId, Number(qiStr), q, new Set(), "", { disabled: true }) : [] });
+  if (upd.extra) await i.message.reply({ content: upd.extra, ...QUIET }).catch(() => undefined);
+  if (denied) log(`ask ${qid}: denied by the owner (Deny button)`);
   if (r === "partial") {
     void markQueued(responseRefs([i.message.id], []), { log }); // 📨 this question's card; the run waits for the rest
     return;
   }
   log(`ask ${r.setId}: all answered; sending as the owner's next turn`);
-  await handle(i.message, { authorId: i.user.id, text: answersText(r), menuIds: Object.values(r.messageIds ?? {}) });
+  const resolved = await answerAnchor(r.setId, i.message, r.questions[0]?.question ?? "");
+  await handle(resolved.anchor, { authorId: i.user.id, text: answersText(r), menuIds: Object.values(r.messageIds ?? {}), ...relayedTurnMeta(resolved, r.card) });
 }
 
 async function handleAskModal(i: ModalSubmitInteraction): Promise<void> {
@@ -1050,7 +2491,7 @@ async function handleAskModal(i: ModalSubmitInteraction): Promise<void> {
   // Owner 2026-11-03 (card bot-ask-multi-other): multi-select keeps the note with the picks; nothing is sent until ✅ Done.
   if (q?.multi && i.message) {
     if (asks.isAnswered(qid)) {
-      await i.reply({ content: "This question is already answered.", flags: MessageFlags.Ephemeral });
+      await clearStaleModalTap(i, { notice: "This question is already answered.", keepKept: true });
       return;
     }
     asks.setNote(qid, text);
@@ -1062,18 +2503,22 @@ async function handleAskModal(i: ModalSubmitInteraction): Promise<void> {
   }
   const ticked: string[] = [];
   const r = asks.answer(qid, ticked, Date.now(), text);
+  if (typeof r === "object" && r) closeRepeatsOf(r.setId); else closeRepeatsOfQid(qid);
   if (r === "unknown" || !i.message) {
     await useLostTap(i, null, text);
     return;
   }
   await i.deferUpdate();
-  await i.message.edit({ content: `${i.message.content}\n\n✅ ✏️ *${text.replace(/[*_`]/g, "").slice(0, 300)}*`, components: [] });
+  const modalUpd = pickedUpdate(i.message.content, `✅ ✏️ *${text.replace(/[*_`]/g, "").slice(0, 300)}*`);
+  await i.message.edit({ content: modalUpd.content, components: [] });
+  if (modalUpd.extra) await i.message.reply({ content: modalUpd.extra, ...QUIET }).catch(() => undefined);
   if (r === "partial") {
     void markQueued(responseRefs([i.message.id], []), { log });
     return;
   }
   log(`ask ${r.setId}: all answered (with Other); sending as the owner's next turn`);
-  await handle(i.message, { authorId: i.user.id, text: answersText(r), menuIds: Object.values(r.messageIds ?? {}) });
+  const resolved = await answerAnchor(r.setId, i.message, r.questions[0]?.question ?? "");
+  await handle(resolved.anchor, { authorId: i.user.id, text: answersText(r), menuIds: Object.values(r.messageIds ?? {}), ...relayedTurnMeta(resolved, r.card) });
 }
 
 /** Reply to an open menu → answer that question as "✏️ Other" (same effects as the modal). True when consumed. */
@@ -1087,13 +2532,18 @@ async function answerByReply(msg: Message, target: SendableChannels, replyRef: s
   const q = asks.question(qid);
   const ticked = q?.multi ? [...asks.picks(qid)].map(String) : [];
   const r = asks.answer(qid, ticked, Date.now(), text);
+  if (typeof r === "object" && r) closeRepeatsOf(r.setId); else closeRepeatsOfQid(qid);
   if (r === "unknown") return false;
   const [, setId = "", qi = "0"] = qid.split(":");
   const set = r === "partial" ? asks.openSets().find((s) => s.setId === setId) : r;
   const menuId = set?.messageIds?.[qi] ?? replyRef;
   const ch = msg.channel.isTextBased() ? msg.channel : target;
   const menu = "messages" in ch ? await ch.messages.fetch(menuId).catch(() => null) : null;
-  if (menu) await menu.edit({ content: `${menu.content}\n\n✅ ✏️ *${text.replace(/[*_`]/g, "").slice(0, 300)}*`.slice(0, 2000), components: [] }).catch((e: Error) => log(`ask reply edit: ${e.message}`));
+  if (menu) {
+    const replyUpd = pickedUpdate(menu.content, `✅ ✏️ *${text.replace(/[*_`]/g, "").slice(0, 300)}*`);
+    await menu.edit({ content: replyUpd.content, components: [] }).catch((e: Error) => log(`ask reply edit: ${e.message}`));
+    if (replyUpd.extra) await menu.reply({ content: replyUpd.extra, ...QUIET }).catch(() => undefined);
+  }
   void statusReact.set(msg, "✅");
   if (menuId !== replyRef) noteMenuAnswer([menuId], "reply"); // reply hit a non-last part of a long question
   if (r === "partial") {
@@ -1102,17 +2552,14 @@ async function answerByReply(msg: Message, target: SendableChannels, replyRef: s
     return true;
   }
   log(`ask ${r.setId}: all answered (last by a reply); sending as the owner's next turn`);
-  await handle(menu ?? msg, { authorId, text: answersText(r), menuIds: Object.values(r.messageIds ?? {}) });
+  const resolved = await answerAnchor(r.setId, menu ?? msg, r.questions[0]?.question ?? "");
+  await handle(resolved.anchor, { authorId, text: answersText(r), menuIds: Object.values(r.messageIds ?? {}), ...relayedTurnMeta(resolved, r.card) });
   return true;
 }
 
 const menuJudge = jevMenuJudge({
-  keyFn: async () => {
-    const p = Bun.spawn([OMP_BIN, "token", "openrouter"], { stdout: "pipe", stderr: "ignore" });
-    const out = (await new Response(p.stdout).text()).trim();
-    if ((await p.exited) !== 0 || !out) throw new Error("no openrouter credential");
-    return out;
-  },
+  fetchFn: judgeFetch,
+  keyFn: openRouterKey,
 });
 /**
  * Card voice-answer-closes-menu (owner 2026-10-31): text that is not a reply (a voice turn or typed message) and that
@@ -1122,7 +2569,8 @@ const menuJudge = jevMenuJudge({
  * True when consumed.
  */
 async function answerByMatch(msg: Message, target: SendableChannels, text: string, authorId: string, byVoice: boolean, parentId: string | null, inCall = false): Promise<boolean> {
-  const chans = [msg.channelId, parentId, ...(msg.channelId === FIRSTMATE_CHANNEL_ID || parentId === FIRSTMATE_CHANNEL_ID ? Object.values(stackRouter.tracker.threads) : [])];
+  const fmText = msg.channelId === FIRSTMATE_CHANNEL_ID || parentId === FIRSTMATE_CHANNEL_ID;
+  const chans = [msg.channelId, parentId, ...(fmText ? Object.values(stackRouter.tracker.threads) : [])];
   const open = asks.openSets();
   const cands = menuCandidates(open, chans);
   if (!cands.length) return false;
@@ -1141,6 +2589,7 @@ async function answerByMatch(msg: Message, target: SendableChannels, text: strin
   const { cand, option } = m;
   const set = open.find((s) => s.setId === cand.setId);
   const r = asks.answer(AskStore.customId(cand.setId, cand.qi), [String(option)]);
+  if (typeof r === "object" && r) closeRepeatsOf(r.setId); else closeRepeatsOfQid(AskStore.customId(cand.setId, cand.qi));
   if (r === "unknown") return false;
   log(`ask ${cand.setId}: question ${cand.qi} answered by ${how} -> option ${option + 1} (${m.confidence.toFixed(2)})`);
   // Card voice-answer-closes-menu: a call turn used as a menu answer starts no run, so no hold music; one short confirmation.
@@ -1148,7 +2597,11 @@ async function answerByMatch(msg: Message, target: SendableChannels, text: strin
   const ch = set ? await client.channels.fetch(set.channelId).catch(() => null) : null;
   const menu = cand.messageId && ch && "messages" in ch ? await ch.messages.fetch(cand.messageId).catch(() => null) : null;
   const said = text.replace(/[*_`]/g, "").slice(0, 200);
-  if (menu) await menu.edit({ content: `${menu.content}\n\n✅ **${option + 1}** · ${byVoice ? "🎙️ answered by voice" : "⌨️ answered by text"}: *${said}*`.slice(0, 2000), components: [] }).catch((e: Error) => log(`ask match edit: ${e.message}`));
+  if (menu) {
+    const matchUpd = pickedUpdate(menu.content, `✅ **${option + 1}** · ${byVoice ? "🎙️ answered by voice" : "⌨️ answered by text"}: *${said}*`);
+    await menu.edit({ content: matchUpd.content, components: [] }).catch((e: Error) => log(`ask match edit: ${e.message}`));
+    if (matchUpd.extra) await menu.reply({ content: matchUpd.extra, ...QUIET }).catch(() => undefined);
+  }
   void statusReact.set(msg, "✅");
   if (cand.messageId) noteMenuAnswer([cand.messageId], byVoice ? "voice" : "text", text);
   if (r === "partial") {
@@ -1157,7 +2610,8 @@ async function answerByMatch(msg: Message, target: SendableChannels, text: strin
     return true;
   }
   const note = `${answersText(r)}\n(Owner's ${byVoice ? "spoken" : "typed"} words: "${text.trim().slice(0, 500)}")`;
-  await handle(menu ?? msg, { authorId, text: note, menuIds: Object.values(r.messageIds ?? {}) });
+  const resolved = await answerAnchor(r.setId, menu ?? msg, r.questions[0]?.question ?? "");
+  await handle(resolved.anchor, { authorId, text: note, menuIds: Object.values(r.messageIds ?? {}), ...relayedTurnMeta(resolved, r.card) });
   return true;
 }
 
@@ -1204,12 +2658,12 @@ async function handleSendButton(i: ButtonInteraction): Promise<void> {
   await i.editReply(r.ok ? `✅ Sent to FIRSTMATE (\`${r.id}\`).` : `${BUSY_TEXT}\n-# ${r.reason}`);
 }
 
-/** Run herdr on a pane's host (main: local; second machine: over SSH). Arguments are shell-quoted. */
-async function herdrOn(t: InjectTarget, args: string[], timeoutMs = 15_000): Promise<{ code: number; out: string }> {
+/** Run herdr on a pane's host (rig: local; Mac: over SSH). Arguments are shell-quoted. */
+async function herdrOn(t: InjectTarget, args: string[], timeoutMs = 15_000): Promise<{ code: number; out: string; err?: string }> {
   const host = HOSTS.find((h) => h.machine === t.machine);
-  if (!host) return { code: 1, out: "" };
+  if (!host) return { code: 1, out: "", err: `unknown host ${t.machine}` };
   const r = await sh(host.ssh, `${host.herdr} ${args.map(shellQuote).join(" ")}`, timeoutMs);
-  return { code: r.code, out: r.out.toString("utf8") };
+  return { code: r.code, out: r.out.toString("utf8"), err: r.err.toString("utf8") };
 }
 
 /** Orca #2 (owner 2026-10-19): guarded quick replies into a waiting mirrored pane (src/quickreply.ts). */
@@ -1244,7 +2698,7 @@ const onWait: WaitHandler = async (e, w, action) => {
   return undefined;
 };
 
-function quickReplyAllowed(i: ButtonInteraction | ModalSubmitInteraction): boolean {
+function quickReplyAllowed(i: ButtonInteraction | ModalSubmitInteraction | StringSelectMenuInteraction): boolean {
   return buttonAllowed({
     userId: i.user.id,
     ownerId: OWNER_ID,
@@ -1275,13 +2729,16 @@ async function handleQuickReply(i: ButtonInteraction): Promise<void> {
   const choice = open ? choicesFor(open.w).find((c) => c.id === cid) : undefined;
   if (!open || !choice) {
     log(`quick-reply: refused ${i.customId} in ${i.channelId} (card is not the pane's open wait)`);
-    await i.reply({ content: "This question is no longer open.", flags: MessageFlags.Ephemeral });
+    await clearStaleButtonTap(i, {
+      notice: "This question is no longer open.",
+      content: (cur) => closedCard(cur, "⌛ This question is no longer open."),
+    });
     return;
   }
   if (choice.id === "r") {
     const label = open.w.kind === "ask" ? "Your answer (one line)" : "Your reply";
     const input = new TextInputBuilder().setCustomId("text").setLabel(label).setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(MAX_TEXT);
-    const title = (open.w.ask?.question ?? `Reply to ${open.e.tab}`).slice(0, 45);
+    const title = shortLabel(open.w.ask?.question ?? `Reply to ${open.e.tab}`, 45);
     await i.showModal(new ModalBuilder().setCustomId(`${QR_MODAL_PREFIX}${nonce}`).setTitle(title).addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(input)));
     return;
   }
@@ -1299,7 +2756,10 @@ async function handleQuickReplyModal(i: ModalSubmitInteraction): Promise<void> {
   const choice = open ? choicesFor(open.w).find((c) => c.id === "r") : undefined;
   if (!open || !choice) {
     log(`quick-reply: refused ${i.customId} in ${i.channelId} (card is not the pane's open wait)`);
-    await i.reply({ content: "This question is no longer open. Nothing was sent.", flags: MessageFlags.Ephemeral });
+    await clearStaleModalTap(i, {
+      notice: "This question is no longer open. Nothing was sent.",
+      content: (cur) => closedCard(cur, "⌛ This question is no longer open."),
+    });
     return;
   }
   await i.deferUpdate();
@@ -1323,55 +2783,57 @@ async function sendQuickReply(i: ButtonInteraction | ModalSubmitInteraction, e: 
   await i.message?.edit({ content: closedCard(i.message.content, note), components: [], ...NO_PINGS });
 }
 
+const BOAT_BIN = process.env.FM_BOAT_BIN ?? "boat";
+const BOAT_LEDGER_FILE = process.env.FM_BOAT_LEDGER ?? join(process.env.FM_SPAWN_STATE ?? join(homedir(), ".local", "state", "fm-spawn"), "boat-sandboxes.jsonl");
+
+function readBoatLedgerText(): string {
+  try {
+    return existsSync(BOAT_LEDGER_FILE) ? readFileSync(BOAT_LEDGER_FILE, "utf8") : "";
+  } catch {
+    return "";
+  }
+}
+
+/** Read recent pane output; Boat wrapper panes have no Herdr agent so use `herdr pane read` (Finding #10). */
+async function readPaneLines(e: InjectTarget & { boat?: boolean }, lines: number): Promise<{ code: number; out: string }> {
+  return readPaneLinesImpl(e, lines, herdrOn);
+}
+
+/** Boat stop seam for src/panestop.ts: resolves worker PID + sandbox id from mirror, ps, runfeed, and ledger. */
+const boatStopper: BoatStopper = createBoatStopper({
+  mirror,
+  fmDir: FM_DIR,
+  boatBin: BOAT_BIN,
+  readBoatLedgerText,
+  execFileAsync,
+});
+
+const paneInspectDeps = () => ({
+  mirror,
+  fmDir: FM_DIR,
+  itemsFile: ITEMS_FILE,
+  noPings: NO_PINGS,
+  quickReplyAllowed,
+  herdrOn,
+  boatStopper,
+  log,
+  readCards,
+});
+
 /** Orca #4: the pane's last 40 lines, private to the owner, redacted and code-fenced. */
 async function handleScrollback(i: ButtonInteraction): Promise<void> {
-  if (!quickReplyAllowed(i)) {
-    await i.reply({ content: "Only the owner can use this button.", flags: MessageFlags.Ephemeral });
-    return;
-  }
-  const e = mirror.byChannel(i.channelId);
-  if (!e || i.customId !== `${SB_PREFIX}${e.channelId}`) {
-    await i.reply({ content: "This channel no longer mirrors a pane.", flags: MessageFlags.Ephemeral });
-    return;
-  }
-  if (e.archived) {
-    await i.reply({ content: `The pane for **${e.tab}** is closed.`, flags: MessageFlags.Ephemeral });
-    return;
-  }
-  await i.deferReply({ flags: MessageFlags.Ephemeral });
-  const r = await herdrOn(e, ["agent", "read", e.paneId, "--source", "recent", "--lines", String(SCROLLBACK_LINES)]);
-  if (r.code !== 0) {
-    await i.editReply(`Could not read the pane for **${e.tab}** (${e.machine} may be offline).`);
-    return;
-  }
-  const msgs = scrollbackMessages(`📜 **${e.tab}** · last ${SCROLLBACK_LINES} lines`, r.out, (s) => redactKnownSecrets(redactTerminal(redact(s).text)).text);
-  log(`scrollback: ${e.machine}:${e.paneId} for the owner (${msgs.length} message(s))`);
-  await i.editReply({ content: msgs[0]!, ...NO_PINGS });
-  for (const m of msgs.slice(1)) await i.followUp({ content: m, flags: MessageFlags.Ephemeral, ...NO_PINGS });
+  return handleScrollbackImpl(i, paneInspectDeps());
 }
 
-/** ❌ Stop on a terminal job (owner 2026-10-28): Esc into that exact OMP pane (src/panestop.ts). */
-async function handlePaneStop(i: ButtonInteraction): Promise<void> {
-  if (!quickReplyAllowed(i)) {
-    await i.reply({ content: "Only the owner can use this button.", flags: MessageFlags.Ephemeral });
-    return;
-  }
-  const ref = parsePaneStopId(i.customId);
-  if (!ref) {
-    await i.reply({ content: "Unknown pane.", flags: MessageFlags.Ephemeral });
-    return;
-  }
-  await i.deferReply({ flags: MessageFlags.Ephemeral });
-  const r = await stopPane(ref, herdrOn, log);
-  // Stop-sync (card dev-freeze-gate): the stop also ends the job's cards (master queue, dashboard, spawn queue) and
-  // says so in the job's channel or stack thread. A closed pane counts too: its job is over.
-  const stopped = ref.machine === "main" && (r.ok || /is closed/.test(r.text)) ? await stopCardsForPane(ref.paneId, "owner pressed Stop in Discord", log) : [];
-  if (stopped.length && i.channel && "send" in i.channel) {
-    await i.channel.send({ content: `⏹️ Stopped by owner: card${stopped.length > 1 ? "s" : ""} ${stopped.map((c) => `\`${c}\``).join(", ")} → partial, job unlinked.`, ...NO_PINGS }).catch((e: Error) => log(`stop-sync post: ${e.message}`));
-  }
-  await i.editReply(r.text + (stopped.length ? `\nCards stopped: ${stopped.join(", ")}.` : ""));
+/** 🔍 Inspect ephemeral detail view for a job channel or Stack Sub-Queue item (owner-only). */
+async function handleJobInspect(i: ButtonInteraction | StringSelectMenuInteraction, customId: string): Promise<void> {
+  return handleJobInspectImpl(i, customId, paneInspectDeps());
 }
 
+/** ❌ Stop on a terminal or Boat job (owner 2026-10-28 + Boat parity): stop Boat sandbox/worker or send Esc to OMP pane. */
+async function handlePaneStop(i: ButtonInteraction | StringSelectMenuInteraction, customId = i.customId): Promise<void> {
+  return handlePaneStopImpl(i, paneInspectDeps(), customId);
+}
 async function setReaction(msg: Message, emoji: string, on: boolean): Promise<void> {
   try {
     if (on) await msg.react(emoji);
@@ -1383,21 +2845,37 @@ async function setReaction(msg: Message, emoji: string, on: boolean): Promise<vo
       await client.rest.delete(`/channels/${msg.channelId}/messages/${msg.id}/reactions/${key}/@me`);
     }
   } catch (e) {
+    // A removal from a deleted message (fm-clean moved it) has nothing left to remove: not worth a log line.
+    if (!on && e instanceof DiscordAPIError && e.code === 10008) return;
     log(`reaction ${emoji} failed: ${(e as Error).message}`);
   }
 }
 
 function fmtAge(since: number): string {
-  const s = Math.round((Date.now() - since) / 1000);
-  return s < 120 ? `${s}s` : `${Math.round(s / 60)}m`;
+  return shortAge(Date.now() - since);
 }
 
-function statusText(): string {
+
+
+/** `!status` reply (card discord-queue-collapse): running jobs fold to one summary line; buttons show/page/hide them. */
+function statusReply(expanded = false, page = 0): { content: string; components: ActionRowBuilder<ButtonBuilder>[] } {
   const st = queue.status();
-  const lines = [`**omp bridge** — running ${st.running.length}/${st.max}, queued ${st.queued.length}${queue.draining() ? " (restart pending: new jobs wait)" : ""}`];
-  for (const j of st.running) lines.push(`▶️ #${j.id} ${j.label} — ${fmtAge(j.since)} (${j.key.startsWith("dm-") ? "DM" : channelMention(j.key, "a closed channel")})`);
-  for (const j of st.queued) lines.push(`⏸️ #${j.id} ${j.label} — waiting ${fmtAge(j.since)}`);
-  return lines.join("\n");
+  const running = st.running.map((j) => {
+    const place = j.key.startsWith("dm-") ? "DM" : channelMention(j.key, "a closed channel");
+    return { id: j.id, label: j.label, since: j.since, place, group: masterJobView(j.id, j.label, j.preview).stack ?? place };
+  });
+  const r = renderStatusReply({
+    running,
+    queued: st.queued.map((j) => ({ id: j.id, label: j.label, since: j.since })),
+    max: st.max,
+    draining: queue.draining(),
+    dash: DASHBOARD_BASE_URL,
+    expanded,
+    page,
+    formatAge: fmtAge,
+    stackEmoji: (name) => stackRouter.stack(name)?.emoji,
+  });
+  return { content: r.content, components: toActionRows(r.buttons) };
 }
 
 /**
@@ -1405,6 +2883,18 @@ function statusText(): string {
  * session, the turn continues that session file in the sandbox (`omp -p --resume`). Otherwise it
  * runs in the linked side session, with a read-only excerpt of the pane's transcript as context.
  */
+/**
+ * Card discord-prompt-effort-keyword: CLI args with the prompt-asked effort. omp keeps a new session's --thinking for
+ * later --continue turns, so the next turn without an asked level passes "auto" back (one turn only).
+ */
+function effortArgsFor(key: string, base: string[], asked: string | null, isolated: boolean, pinned: string | null = null, askedReason?: string): string[] {
+  const r = resolveEffortArgs({ base, asked, askedReason, pinned, isolated, hadTurnOverride: askedEffortSessions.has(key) });
+  if (r.reason) log(`effort: key=${key} --thinking ${r.args[r.args.lastIndexOf("--thinking") + 1] ?? "default"} (${r.reason})`);
+  if (r.nextTurnOverride) askedEffortSessions.add(key);
+  else askedEffortSessions.delete(key);
+  return r.args;
+}
+
 async function runMirrored(
   channelId: string,
   threadId: string | null,
@@ -1413,38 +2903,86 @@ async function runMirrored(
   paneOnly = false,
   runId?: string,
   model?: string,
+  effort: string | null = null,
+  skipAutoRotate = false,
+  pinnedThinking: string | null = null,
+  extraArgs: string[] = [],
+  modelSourceOverride?: string,
+  askedReason?: string,
 ): Promise<RunResult> {
   const d = await mirror.decide(channelId, threadId, FIRSTMATE_CHANNEL_ID);
   if (!d) throw new Error("this channel is no longer mirrored");
   if (d.mode === "busy") throw new NotContinued(d.reason);
   // P5 automatic continue: only the pane's own session, never a side session; never while a live omp holds it.
   if (paneOnly && d.mode !== "pane") throw new NotContinued(d.reason);
+  const cancelledEarly = (startedAt: number): RunResult => ({
+    ok: false, timedOut: false, idle: false, cancelled: true, code: null, stdout: "", stderrTail: "", durationMs: Date.now() - startedAt, startedAt,
+  });
   // Owner 2026-10-19: Qwen never writes into the pane's own (Claude) session; it gets its own side session.
   if (isolatedTag(model)) {
     const key = qwenSessionKey(sideSessionKey(d.entry, threadId), model);
     log(`mirror: ${isolatedTag(model)} side session ${key} for ${d.entry.machine}:${d.entry.paneId}`);
-    const prompt = buildPrompt({ ...p, where: `${p.where} (Qwen side session)`, followUp: hasSession(key), approvals: approvals.takeResults(key) });
-    return runOmp(key, d.cwd, prompt, { channelId: target.id, runId, model });
+    const waitStarted = Date.now();
+    if (!(await waitSessionFreeOrCancel(key, target.id))) return cancelledEarly(waitStarted);
+    const rotation = planSessionRotation({ key, sessionDir: sessionDir(key), maxTokens: autoRotateThreshold(), explicitFresh: false, skipAutoRotate });
+    if (rotation.rotate) log(`session-rotate: ${key} reached ${rotation.prevUsed} tokens (limit ${rotation.maxTokens}); starting fresh`);
+    const content = rotation.rotate ? `${rotation.notice}${p.content}` : p.content;
+    const prompt = buildPrompt({ ...p, content, where: `${p.where} (Qwen side session)`, followUp: !rotation.rotate && hasSession(key), approvals: approvals.takeResults(key) });
+    const res = await runOmpTracked(key, d.cwd, prompt, { channelId: target.id, runId, model, fresh: rotation.rotate }, { modelSource: "isolated-mirror", requestedThinking: effort });
+    if (rotation.rotate && !res.cancelled && res.sessionFile && res.sessionFile !== rotation.prevFile) {
+      recordSessionRotation(STATE_DIR, { key, prevUsed: rotation.prevUsed, maxTokens: rotation.maxTokens, prevModel: rotation.prevModel });
+    }
+    return res;
   }
   if (d.mode === "pane") {
     log(`mirror: continuing pane session ${d.entry.machine}:${d.entry.paneId} (no live omp)`);
     mirror.busy.add(d.entry.channelId);
+    trackMirrorPane(d.entry.paneId, d.entry.channelId, "busy");
     try {
-      return await runOmp(
+      let paneModel = model;
+      let paneEffort = effort;
+      let paneBaseExtra = extraArgs;
+      let paneModelSource = modelSourceOverride ?? (model ? "override" : "mirror-pane");
+      let paneAskedReason = askedReason;
+      if (modelSourceOverride === "answer-shadow-advisor") {
+        const paneStored = storedModel(d.sessionFile);
+        if (paneStored && !isPooledProvider(paneStored)) {
+          log(`answer-shadow: refused advisor override on isolated stored pane session (${paneStored})`);
+          paneModel = undefined;
+          paneEffort = null;
+          paneBaseExtra = extraArgs.filter((a) => a !== "--advisor");
+          paneModelSource = "mirror-pane";
+          paneAskedReason = undefined;
+        }
+      }
+      const paneExtra = effortArgsFor(d.key, paneBaseExtra, paneEffort, false, pinnedThinking, paneAskedReason);
+      return await runOmpTracked(
         d.key,
         d.cwd,
         buildPrompt({ ...p, where: `${p.where} (continuing the pane's own session)`, followUp: true, approvals: approvals.takeResults(d.key) }),
-        { channelId: target.id, resumeFile: d.sessionFile, runId, model },
+        { channelId: target.id, resumeFile: d.sessionFile, runId, model: paneModel, extraArgs: paneExtra },
+        { modelSource: paneModelSource, requestedThinking: extractThinkingFlag(paneExtra) ?? null },
       );
     } finally {
       await mirror.markConsumed(d.entry);
       mirror.busy.delete(d.entry.channelId);
+      trackMirrorPane(d.entry.paneId, d.entry.channelId, "idle");
     }
   }
   log(`mirror: side session ${d.key} for ${d.entry.machine}:${d.entry.paneId} (${d.reason})`);
+  const waitStarted = Date.now();
+  if (!(await waitSessionFreeOrCancel(d.key, target.id))) return cancelledEarly(waitStarted);
+  const rotation = planSessionRotation({ key: d.key, sessionDir: sessionDir(d.key), maxTokens: autoRotateThreshold(), explicitFresh: false, skipAutoRotate });
+  if (rotation.rotate) log(`session-rotate: ${d.key} reached ${rotation.prevUsed} tokens (limit ${rotation.maxTokens}); starting fresh`);
   const context = d.context ? { title: `pane "${d.entry.tab}" session (${d.entry.machine})`, text: d.context } : undefined;
-  const prompt = buildPrompt({ ...p, where: `${p.where} (side session)`, followUp: hasSession(d.key), context, approvals: approvals.takeResults(d.key) });
-  return runOmp(d.key, d.cwd, prompt, { channelId: target.id, runId, model });
+  const content = rotation.rotate ? `${rotation.notice}${p.content}` : p.content;
+  const prompt = buildPrompt({ ...p, content, where: `${p.where} (side session)`, followUp: !rotation.rotate && hasSession(d.key), context, approvals: approvals.takeResults(d.key) });
+  const sideExtra = effortArgsFor(d.key, extraArgs, effort, false, pinnedThinking, askedReason);
+  const res = await runOmpTracked(d.key, d.cwd, prompt, { channelId: target.id, runId, model, extraArgs: sideExtra, fresh: rotation.rotate }, { modelSource: modelSourceOverride ?? (model ? "override" : "mirror-side"), requestedThinking: extractThinkingFlag(sideExtra) ?? null });
+  if (rotation.rotate && !res.cancelled && res.sessionFile && res.sessionFile !== rotation.prevFile) {
+    recordSessionRotation(STATE_DIR, { key: d.key, prevUsed: rotation.prevUsed, maxTokens: rotation.maxTokens, prevModel: rotation.prevModel });
+  }
+  return res;
 }
 
 /**
@@ -1475,7 +3013,7 @@ function noteApiFallback(res: RunResult | undefined, label: string): void {
   });
 }
 
-const undoJobs = new Map<string, { msg: Message; startedAt: number; text: string }>();
+const undoJobs = new Map<string, { msg: Message; startedAt: number; text: string; stopMsg?: Message }>();
 
 async function handleUndoButton(i: ButtonInteraction): Promise<void> {
   if (i.user.id !== OWNER_ID || i.message.author.id !== client.user?.id) {
@@ -1552,14 +3090,37 @@ async function handleDumpButton(i: ButtonInteraction): Promise<void> {
   await i.deferUpdate().catch(() => {});
   undoJobs.delete(id);
   const refId = i.message.reference?.messageId;
-  if (refId && i.channel) await i.channel.messages.delete(refId).catch((e: Error) => log(`dump: request delete failed: ${e.message}`));
-  await i.message.delete().catch((e: Error) => log(`dump: stopped-reply delete failed: ${e.message}`));
+  const failures: string[] = [];
+  // Owner-verified press above: allow exactly these two ids through fm-guard (card fm-remove-button-guard).
+  await ownerDelete([refId, i.message.id].filter((x): x is string => Boolean(x)), async () => {
+    if (refId && i.channel) await i.channel.messages.delete(refId).catch((e: Error) => { log(`dump: request delete failed: ${e.message}`); failures.push(`request: ${e.message}`); });
+    await i.message.delete().catch((e: Error) => { log(`dump: stopped-reply delete failed: ${e.message}`); failures.push(`reply: ${e.message}`); });
+  });
+  if (failures.length) {
+    await i.editReply({ components: [stoppedRow(id)] }).catch(() => {});
+    await i.followUp({ content: `⚠️ Remove failed: ${failures.join("; ").slice(0, 1800)}`, flags: MessageFlags.Ephemeral }).catch(() => {});
+  }
 }
 
+/** 🗑️ Destroy card (owner 2026-12-05, card fm-card-destroy): two-step confirm button on Discord card surfaces. */
+async function runFmDestroy(card: string, reason: string): Promise<CardDestroyResult> {
+  return runFmDestroyImpl(card, reason, {
+    fmBin: join(import.meta.dir, "..", "kit", "bin", "fm"),
+    onDestroyed: () => masterQueue?.schedule(0, true),
+  });
+}
+
+async function handleCardDestroyButton(i: ButtonInteraction): Promise<void> {
+  return handleCardDestroyButtonImpl(i, {
+    ownerId: OWNER_ID,
+    botUserId: client.user?.id,
+    destroyCard: runFmDestroy,
+  });
+}
 /** ❌ Stop / cancel (owner request 2026-10-13). */
 const STOP_PREFIX = "stop:";
 const workingMsgs = new Map<number, Message>();
-const finishedJobs = new Set<number>();
+const finishedJobs = new Map<number, ChromeOutcome>();
 /** Owner 2026-10-15: every 10 s the Working message shows a real liveness check (src/heartbeat.ts). */
 const heartbeatTimers = new Map<number, NodeJS.Timeout>();
 const jobKeys = new Map<number, string>();
@@ -1616,38 +3177,24 @@ const cancelRow = (id: number) =>
   );
 
 async function handleRetryButton(i: ButtonInteraction): Promise<void> {
-  if (i.user.id !== OWNER_ID) return void (await i.reply({ content: "Only the owner can retry.", flags: MessageFlags.Ephemeral }));
-  const id = i.customId.slice(`${SESSION_PREFIX}retry:`.length);
-  const job = retryJobs.get(id);
-  // UX item 7: the button sits on the failure message; keep its cause line and output, drop only the button.
-  if (!job) {
-    await i.update({ components: [] }).catch(() => {});
-    return void (await i.followUp({ content: "This retry is no longer available (it already ran, or the bot restarted). Send the message again if needed.", flags: MessageFlags.Ephemeral }).catch(() => {}));
-  }
-  retryJobs.delete(id);
-  await i.update({ content: `${i.message.content}\n-# 🔁 Retrying…`.slice(0, 2000), components: [] });
-  await handle(job.msg, { authorId: OWNER_ID, text: job.text, attachments: job.attachments, restored: true });
+  return handleRetryButtonImpl(i, {
+    ownerId: OWNER_ID,
+    sessionPrefix: SESSION_PREFIX,
+    retryJobs,
+    onRetry: (job) => handle(job.msg, { authorId: OWNER_ID, text: job.text, attachments: job.attachments, restored: true }),
+  });
 }
 
 async function handleStopButton(i: ButtonInteraction): Promise<void> {
-  if (i.user.id !== OWNER_ID || i.message.author.id !== client.user?.id) {
-    await i.reply({ content: "Only the owner can stop a job.", flags: MessageFlags.Ephemeral });
-    return;
-  }
-  const id = Number(i.customId.slice(STOP_PREFIX.length));
-  if (cancelQueued(id)) {
-    await i.update({ content: "🛑 Cancelled before it started.", components: [] });
-    return;
-  }
-  const key = jobKeys.get(id);
-  if (key && stopRun(key)) {
-    await i.update({ content: "🛑 Stopping…", components: [] });
-    return;
-  }
-  await i.update({ components: [] }).catch(() => {});
-  await i.followUp({ content: "That job already finished.", flags: MessageFlags.Ephemeral }).catch(() => {});
+  return handleStopButtonImpl(i, {
+    ownerId: OWNER_ID,
+    botUserId: client.user?.id,
+    stopPrefix: STOP_PREFIX,
+    cancelQueued,
+    jobKeys,
+    stopRun,
+  });
 }
-
 /**
  * Queue board (owner 2026-10-15): its own SILENT message (no notification), always the last message in the
  * channel while a queue exists. Reprinted below every new message (debounced), updated by edits.
@@ -1681,7 +3228,11 @@ function renderBoard(channelId: string, recent: string[]): string {
     const stackLines = stackRouter.tracker.boardLines((j) => (j.link ? `[${maskedLabelText(j.preview)}](${j.link})` : maskedLabelText(j.preview)));
     if (stackLines.length) lines.push("\u200b", ...stackLines);
   }
-  if (!running.length && !waiting.length) lines.push("*No messages waiting. (Herdr sessions may still be working.)*");
+  const stackName = Object.entries(stackRouter.tracker.threads).find(([, id]) => id === channelId)?.[0];
+  const stackSub = stackName ? buildStackSubQueue(stackName) : null;
+  const stackRunning = stackSub?.lines ?? [];
+  if (stackRunning.length) lines.push(...(running.length || waiting.length ? ["\u200b", "⚙️ **Running jobs**", "———————————"] : []), ...stackRunning);
+  if (!running.length && !waiting.length && !stackRunning.length) lines.push("*No messages waiting. (Herdr sessions may still be working.)*");
   // Other channels' jobs also hold the restart; name them (labels start with "#channel").
   const elsewhere = [...st.running, ...st.queued].filter((r) => !mine(r.id)).map((r) => r.label.match(/^#[\w-]+/)?.[0] ?? "another channel");
   const pending = pendingLine(pendingRestart(), elsewhere, queue.draining(), holdingJobs(channelId));
@@ -1692,11 +3243,45 @@ function renderBoard(channelId: string, recent: string[]): string {
   return fitLines(lines);
 }
 
+/** Build live per-card telemetry map (mirror + runfeed) for a stack's Stack Sub-Queue. */
+function buildStackLiveMap(cards: FmCard[] | null): Record<string, StackJobLive> {
+  return buildStackLiveMapImpl(cards, { fmDir: FM_DIR, entries: mirror.entries, herdrSnapshot });
+}
+function buildStackSubQueue(stackName: string) {
+  const cards = readCards(ITEMS_FILE) ?? [];
+  return renderStackSubQueue({
+    stack: stackName,
+    cards,
+    res: {
+      job: (job) => masterJobPlace(job),
+      areaStack: (area) => {
+        const a = area.toLowerCase().trim();
+        const pre = a.split(":")[0]!.trim();
+        return stackRouter.cfg.stacks.find((s) => [a, pre].some((x) => x && (x === s.name || s.areas.some((y) => y.toLowerCase() === x))))?.name;
+      },
+    },
+    dash: DASHBOARD_BASE_URL,
+    live: buildStackLiveMap(cards),
+  });
+}
+
+/** Build the full component array for a queue board (Check row + Stack Sub-Queue controls, always <= 5 rows). */
+function boardComponents(channelId: string): { rows: ActionRowBuilder<MessageActionRowComponentBuilder>[]; controlSig: string } {
+  const base: ActionRowBuilder<MessageActionRowComponentBuilder>[] = [checkRow(channelId)];
+  const stackName = Object.entries(stackRouter.tracker.threads).find(([, id]) => id === channelId)?.[0];
+  if (!stackName || channelId === FIRSTMATE_CHANNEL_ID) return { rows: base, controlSig: "" };
+  const sub = buildStackSubQueue(stackName);
+  return {
+    rows: [...base, ...buildSubQueueRows(sub.controls)].slice(0, 5),
+    controlSig: JSON.stringify(sub.controls),
+  };
+}
+
 /** UX item 6: while draining, the running jobs that hold the restart (linked to their Working… message). */
 function holdingJobs(channelId: string): string[] {
   if (!queue.draining()) return [];
   // Only this channel's own jobs show their preview and link; other channels show just their #name.
-  return queue.status().running.map((r) => `${jobKeys.get(r.id) === channelId ? boardItem(r.id, r.preview ?? r.label) : (r.label.match(/^#[\w-]+/)?.[0] ?? "another channel")} (running ${fmtAge(r.since)})`);
+  return queue.status().running.map((r) => `${jobKeys.get(r.id) === channelId ? boardItem(r.id, r.preview ?? r.label) : channelMention(r.channelId ?? jobKeys.get(r.id), r.label.match(/^#[\w-]+/)?.[0] ?? "another channel")} (running ${fmtAge(r.since)})`);
 }
 
 /** 🩺 Check (UX item 5): button on Working… and on the queue board; also posted by itself (quiet run, no start). */
@@ -1734,7 +3319,7 @@ function buildCheck(channelId: string, reason: "button" | "quiet" | "no-start"):
       queuedAll: st.queued.length,
       max: st.max,
       waitReason: waiting.length
-        ? (waitReason({ draining: queue.draining(), sameChannelRunning: Boolean(run), running: st.running.length, max: st.max, holding, runningLabels: st.running.map((r) => r.label.match(/^#[\w-]+/)?.[0] ?? "another channel") }) ?? undefined)
+        ? (waitReason({ draining: queue.draining(), paused: waiting[0]?.bypassPause ? null : (readMaintPause()?.reason ?? null), sameChannelRunning: Boolean(run), running: st.running.length, max: st.max, holding, runningLabels: st.running.map((r) => channelMention(r.channelId ?? jobKeys.get(r.id), r.label.match(/^#[\w-]+/)?.[0] ?? "another channel")) }) ?? undefined)
         : undefined,
     },
   });
@@ -1799,7 +3384,7 @@ async function doHandoff(srcId: string, destId: string, note: string | null, upT
     sessionsDir: SESSIONS_DIR,
     channelId: srcId,
     sideKey: entry ? sideSessionKey(entry, srcThread) : null,
-    paneSession: entry?.machine === "main" ? entry.sessionFile : null,
+    paneSession: entry?.machine === "rig" ? entry.sessionFile : null,
   });
   const fetched = await src.messages.fetch({ limit: 20, ...(upToMessageId ? { before: upToMessageId } : {}) }).catch(() => null);
   const list = [...(fetched?.values() ?? [])].reverse();
@@ -1852,12 +3437,12 @@ async function editBoard(channelId: string, line: string): Promise<void> {
   if (text === b.text) return;
   // Owner 2026-10-30 (card discord-queue-own-message): no edits; post a new silent board, delete the old one.
   if (!b.msg.channel.isSendable()) return;
-  const fresh = await b.msg.channel.send({ content: text, components: [checkRow(channelId)], ...QUIET }).catch((e) => (log(`board post: ${(e as Error).message}`), null));
+  const fresh = await b.msg.channel.send({ content: text, components: boardComponents(channelId).rows, ...QUIET }).catch((e) => (log(`board post: ${(e as Error).message}`), null));
   if (!fresh) return; // b.text unchanged: the next call retries
   b.text = text;
   const old = b.msg;
   b.msg = fresh;
-  await old.delete().catch(() => {});
+  await boardDelete(() => old.delete()).catch(() => {});
   if (b.text.includes("Restart pending")) recordPendingBoard(STATE_DIR, channelId, b.msg.id);
 }
 
@@ -1899,13 +3484,19 @@ async function reprintBoard(channelId: string, close: boolean, asked = Date.now(
   const tFetch = Date.now();
   let action = "keep";
   // Owner 2026-10-30: the board is its own silent message; it is never edited, only replaced by a new post.
-  if (recent?.first()?.id === b.msg.id && b.msg.content === b.text) {
-    // already the newest message with the same text
+  const bc = boardComponents(channelId);
+  const sig = `${b.text}\n---\n${bc.controlSig}`;
+  if (recent?.first()?.id === b.msg.id && b.msg.content === b.text && (!bc.controlSig || stackBoardLastSig.get(channelId) === sig)) {
+    // already the newest message with the same text and controls
   } else {
     action = "post";
-    const fresh = await ch.send({ content: b.text, components: [checkRow(channelId)], ...QUIET }).catch((e) => (log(`board post: ${(e as Error).message}`), null));
+    const fresh = await ch.send({ content: b.text, components: bc.rows, ...QUIET }).catch((e) => (log(`board post: ${(e as Error).message}`), null));
+    if (fresh && Object.values(stackRouter.tracker.threads).includes(channelId)) {
+      stackBoardLastSig.set(channelId, sig);
+      stackBoardMsg.set(channelId, fresh);
+    }
     if (fresh) {
-      await b.msg.delete().catch(() => {});
+      { const prev = b.msg; await boardDelete(() => prev.delete()).catch(() => {}); }
       b.msg = fresh;
     } else action = "post-failed";
   }
@@ -1914,7 +3505,7 @@ async function reprintBoard(channelId: string, close: boolean, asked = Date.now(
   for (const m of recent?.values() ?? []) {
     if (m.id !== b.msg.id && m.author.id === client.user?.id && isBoardText(m.content)) {
       stale++;
-      await m.delete().catch(() => {});
+      await boardDelete(() => m.delete()).catch(() => {});
     }
   }
   const busy = [...queue.status().running, ...queue.status().queued].some((x) => jobKeys.get(x.id) === channelId);
@@ -1936,7 +3527,7 @@ async function clearStaleBoards(msg: Message): Promise<void> {
   for (const m of older?.values() ?? []) {
     if (m.author.id !== client.user?.id || queueBoards.get(msg.channelId)?.msg.id === m.id) continue;
     if (isBoardText(m.content)) {
-      await m.delete().catch((e) => log(`stale board delete: ${(e as Error).message}`));
+      await boardDelete(() => m.delete()).catch((e) => log(`stale board delete: ${(e as Error).message}`));
       continue;
     }
     const at = m.content.indexOf(`\n\n${BOARD_RULE}\n⏳ **Queue`);
@@ -1958,9 +3549,400 @@ function own<T extends Message | null | undefined>(m: T): T {
  * `asOwner.restored`: a job saved before a restart (src/queuestate.ts), queued again with its saved text
  * and attachments. The record comes from the bridge's own 0600 state file.
  */
-async function handle(
+/** Card bot-author-verify: bot message id → original speaker id for messages the bridge re-posted as itself. */
+const relayAuthors = new Map<string, string>();
+/** Recent owner and bot messages where the reply goes, for the light prompt (oldest first); [] when Discord is slow. */
+async function recentContext(msg: Message, target: SendableChannels): Promise<ContextLine[]> {
+  // Review m8: the place the answer goes (a new thread has no history yet = no context); only the owner's and the
+  // bot's own messages, so text from other people never reaches a prompt.
+  const same = target.id === msg.channelId;
+  const fetched = target.messages.fetch(same ? { limit: 12, before: msg.id } : { limit: 12 }).catch(() => null);
+  const late = Promise.withResolvers<null>();
+  const t = setTimeout(() => late.resolve(null), 1_500);
+  const list = await Promise.race([fetched, late.promise]);
+  clearTimeout(t);
+  if (!list) return [];
+  return [...list.values()]
+    .filter((m) => m.id !== msg.id && m.content && !m.content.startsWith(`${WORKING} Working`) && (m.author.id === OWNER_ID || m.author.id === client.user?.id))
+    .sort((x, y) => x.createdTimestamp - y.createdTimestamp)
+    .map((m) => {
+      // Voice transcripts are bot posts of the owner's words ("🎙️ from **Jeff**: *…*"): they are Jeff's lines.
+      const spoken = relayAuthors.get(m.id) === OWNER_ID || /^🎙️ from \*\*/u.test(m.content);
+      if (spoken) return { who: "Jeff", text: m.content.replace(/^🎙️ from \*\*[^*]*\*\*:\s*\*?/u, "").replace(/\*\s*$/u, "") };
+      const isLight = m.author.id === client.user?.id && (lightIds.has(m.id) || isLightMessageText(m.content));
+      return { who: m.author.id === OWNER_ID ? "Jeff" : "OMP", text: m.content, ...(isLight ? { light: true } : {}) };
+    });
+}
+
+/** The live call for CallSpeaker (src/callspeech.ts): the speech server and VoiceChat's queue. */
+const callVoice: CallVoice = {
+  synthesize: (text) => synthesize(text),
+  prepare: (file) => voicechat.prepareFile(file),
+  queue: (ready, opts) => voicechat.queueReady(ready, opts),
+  remove: (file) => rmSync(dirname(file), { recursive: true, force: true }),
+  bargeIns: () => voicechat.bargeIns,
+  log,
+};
+
+/**
+ * After a call answer was played: transcript line and, when the call could not play it, the same 🔇 notes as today's
+ * path under `replyTo` (`notes: false` for a partial answer that went to the agent).
+ */
+async function finishCall(speaker: CallSpeaker, target: SendableChannels, replyTo: Message, notes = true): Promise<void> {
+  const r = await speaker.done().catch((e) => (log(`voice say: ${(e as Error).message}`), { said: [] as string[], notice: "failed" as const }));
+  const ref = { reply: { messageReference: replyTo.id, failIfNotExists: false } };
+  if (notes && r.notice === "failed") await target.send({ content: "🔇 I could not say this answer in the voice call (the call dropped or you left). The answer is above as text.", ...ref, ...QUIET }).catch(() => {});
+  if (notes && r.notice === "missed") await target.send({ content: "🔇 You left the call before this answer was ready. The answer is above as text; I will say it when you rejoin the call within 15 minutes.", ...ref, ...QUIET }).catch(() => {});
+  if (r.said.length) void transcriptLog(`🤖 **OMP:** ${r.said.join(" ")}`);
+}
+
+/** A started light run that the caller attaches its text handler to later (the voice front starts before routing). */
+type LightRun = ((onText: (text: string) => void) => Promise<LightResult>) & { early?: EarlySpeech };
+
+/**
+ * Card jev-fast-router: one light reply streamed into Discord. true = answered; false = nothing kept (the light model
+ * handed it back or failed): the caller runs today's path. A call turn sets `voice.spoke` when part of it was already
+ * spoken before it went back (the caller then bridges instead of starting over).
+ */
+async function lightReply(msg: Message, target: SendableChannels, key: string, text: string, context: ContextLine[], voice?: { run: LightRun; t0: number; spoke?: boolean }): Promise<boolean> {
+  const call = Boolean(voice);
+  // Card jev-voice-warm-front: the voice front's early first sentence went out with this speaker and chunker.
+  const early = voice?.run.early;
+  const speaker = call ? (early?.speaker ?? new CallSpeaker(callVoice, { t0: voice!.t0 })) : null;
+  const chunker = early?.chunker ?? new SentenceChunker();
+  let streamedText = ""; // the untrimmed text the chunker saw (review: flushing the trimmed final text cut the last sentence)
+  // Review: the voice front counts itself (startVoiceFront); only a run started here counts again.
+  if (!voice) lightRunning++;
+  const t0 = Date.now();
+  let answered = false;
+  const reply = { reply: { messageReference: msg.id, failIfNotExists: false } };
+  const editor = new StreamEditor<Message>({
+    post: async (content) => own(await target.send({ content, ...reply, ...NO_PINGS })),
+    edit: (m, content) => m.edit({ content, ...NO_PINGS }),
+    render: lightRender,
+    everyMs: fastSettings.editEveryMs,
+  });
+  try {
+    const run: LightRun = voice?.run ?? ((onText) => startLight(warmText, { prompt: lightPrompt(text, context, undefined, undefined, new Date()), onText }));
+    // The router said light: the sentences the voice front wrote after its early first one are said now, in order.
+    if (speaker && early) for (const s of early.take()) speaker.say(s);
+    void statusReact.set(msg, jobReaction("running", WORKING));
+    const r = await run((t) => {
+      editor.update(t);
+      streamedText = t;
+      if (speaker) for (const s of chunker.push(t)) speaker.say(s);
+    });
+    // Owner live test 2026-11-11: the last (often the only) sentence is spoken now, not after the Discord edits
+    // (rate limits held it back seconds).
+    if (speaker && r.ok && !r.escalate) {
+      const rest = chunker.flush(streamedText.length ? streamedText : r.text);
+      if (rest) speaker.say(rest);
+    }
+    editor.stop();
+    const streamed = await editor.finish();
+    log(`fast: light ok=${r.ok} escalate=${r.escalate} firstText=${r.firstTextMs ?? "-"}ms run=${r.durationMs}ms edits=${editor.calls} model=${r.model ?? "?"} ${r.warm ? "warm" : "cold"}${r.error ? ` error=${r.error}` : ""}${r.detail ? ` (${r.detail})` : ""}`);
+    // Review m11: bwrap or omp cannot start here (user namespaces off, missing binary): stop trying after 3 in a row.
+    if (r.error && !r.firstTextMs && /^(?:spawn failed|output stream)|^omp exited \S+: bwrap:/.test(r.error)) {
+      if (++lightSpawnFailures === 3) log("fast: light runs cannot start (3 failures in a row); fast replies are off until the bot restarts");
+    } else lightSpawnFailures = 0;
+    if (!r.ok || r.escalate) {
+      // Today's path answers in full; a cut-off light text would only confuse.
+      if (streamed) await streamed.delete().catch(() => {});
+      if (speaker) {
+        // Review: speech cannot be taken back. Say nothing more; the caller bridges to the agent's answer.
+        speaker.stop();
+        voice!.spoke = speaker.started;
+        await speaker.queued();
+        // A vetoed early front already wrote its transcript line (review round 3).
+        if (!early?.vetoed) void finishCall(speaker, target, msg, false);
+      }
+      return false;
+    }
+    const model = r.model ?? fastSettings.lightModel;
+    const final = lightFinal(r.text, model);
+    let answer: Message | undefined = streamed;
+    const edited = streamed && final !== null ? await streamed.edit({ content: final, ...NO_PINGS }).then(() => true, (e) => (log(`fast: final edit: ${(e as Error).message}`), false)) : false;
+    if (edited) {
+      answered = true; // the owner has the answer: never run today's path as well
+      if (streamed) fmAnswerPosted(target.id, msg, [streamed.id]); // card fm-clean-channel: streamed quick answer
+    }
+    else {
+      // Menus, tables, files, long answers, or a failed final edit: the full sender posts the answer. The streamed
+      // text goes only after that worked; if the send throws, today's path answers instead (nothing is lost).
+      const sink: SendSink = { messages: [], asks: [] };
+      answer = await sendText(target, r.text, undefined, msg, call, undefined, audioName(text), [], t0, undefined, undefined, lightModelLabel(model), true, sink);
+      answered = true;
+      for (const m of sink.messages) noteLight(m);
+      if (streamed) {
+        const deleted = await streamed.delete().then(() => true, () => false);
+        // In FIRSTMATE, fm-guard blocks deletes; annotate the draft in place so it never looks like a main-session reply.
+        if (!deleted) {
+          await streamed.edit({ content: `_(superseded by full quick-chat reply below)_\n\n- 🧠 ${lightModelLabel(model)}`, ...NO_PINGS }).catch(() => {});
+          noteLight(streamed);
+        }
+      }
+    }
+    void statusReact.set(msg, jobReaction("done", WORKING));
+    noteLight(answer);
+    lightLog.add(key, text, r.text, model);
+    if (speaker) {
+      // Review: the gate stays closed until every sentence is queued in the call, so the next turn's speech comes after.
+      await speaker.queued();
+      void finishCall(speaker, target, answer ?? msg);
+    }
+    const spoken = prepareOutbound(extractAsk(r.text).text).messages.filter((m) => !m.paste).map((m) => m.content).join("\n");
+    if (edited && answer && speakable(spoken)) void addSpeakButton(answer, spoken, audioName(text)); // streamed edit; sendText adds its own
+    return true;
+  } catch (e) {
+    log(`fast: light failed${answered ? " after the answer was posted" : ""}: ${(e as Error).message}`);
+    if (answered) {
+      void statusReact.set(msg, jobReaction("done", WORKING));
+      if (speaker) {
+        await speaker.queued().catch(() => {}); // review: the gate opens only after every sentence is queued
+        void finishCall(speaker, target, msg);
+      }
+      return true;
+    }
+    if (speaker) {
+      speaker.stop();
+      voice!.spoke = speaker.started;
+      if (!early?.vetoed) void finishCall(speaker, target, msg, false);
+    }
+    editor.stop();
+    const m = await editor.finish().catch(() => undefined);
+    if (m) await m.delete().catch(() => {});
+    return false;
+  } finally {
+    if (!voice) lightRunning--;
+  }
+}
+
+/** A live voice-call turn's state (owner 2026-11-10: instant spoken answer instead of "One moment" + hold music). */
+type CallState = CallTurn;
+
+type FastInput = {
+  msg: Message;
+  target: SendableChannels;
+  key: string;
+  text: string;
+  attachments: number;
+  /** A live voice-call turn: answered by the voice front and spoken in the call. */
+  call?: CallState;
+  automatic: boolean;
+  /** The owner chose this channel's model (/models, pinned model, stack model). */
+  chosenModel: boolean;
+  pinned: boolean;
+  replied: boolean;
+  /** Each message opens its own thread here: parts can never join (review m5). */
+  newThread: boolean;
+  /** Card trading-alerts-high-thinking: fast-chat disabled for this channel. */
+  fastChatDisabled?: boolean;
+};
+
+/**
+ * Start the voice front at once (before the router answers); its text goes to the handler attached later.
+ * Card jev-voice-warm-front: in a call (`call`) its text also goes to an EarlySpeech; fastTurn allows it to say the
+ * first complete sentence before the router answers; the router can still veto the rest.
+ */
+function startVoiceFront(text: string, context: Promise<ContextLine[]>, signal: AbortSignal, call?: { t0: number; target: SendableChannels; msg: Message }): LightRun {
+  let handler: ((t: string) => void) | null = null;
+  let latest = "";
+  const early =
+    call && fastSettings.speakEarly
+      ? new EarlySpeech(callVoice, call.t0, { log: (line) => log(line), onVeto: (speaker) => void finishCall(speaker, call.target, call.msg, false) })
+      : undefined;
+  // Every other way out of the turn (skipped, unfinished, router failed, the turn ended) aborts: nothing more is said.
+  // No-op once the light reply took the speech over (take()).
+  if (early) signal.addEventListener("abort", () => early.veto(), { once: true });
+  lightRunning++;
+  const result: Promise<LightResult> = context
+    .then((ctx) => {
+      // Aborted while the context loaded (unfinished prompt, router failed): no process at all.
+      if (signal.aborted) return { ok: false, text: "", escalate: false, error: "aborted", durationMs: 0 };
+      const onText = (t: string) => (handler ? handler(t) : ((latest = t), early?.push(t)));
+      return startLight(warmCall, { prompt: lightPrompt(text, ctx, undefined, undefined, new Date()), onText, signal, keepAfterMarker: true });
+    })
+    .then((r) => {
+      // Before the router answered: the last sentence of a finished answer may still be spoken (once allowed); a front
+      // that handed back or failed says nothing more of its own (the text before its marker included).
+      if (!handler) {
+        if (r.ok && !r.escalate) early?.push(latest || r.text, true);
+        else early?.veto();
+      }
+      return r;
+    })
+    // Review: nobody may read this result (unfinished prompt, router failed): it never rejects (no unhandled rejection).
+    .catch((e: unknown) => ({ ok: false, text: "", escalate: false, error: `voice front: ${(e as Error).message}`.slice(0, 300), durationMs: 0 }))
+    .finally(() => lightRunning--);
+  const run: LightRun = (onText) => {
+    handler = onText;
+    if (latest) onText(latest);
+    return result;
+  };
+  if (early) run.early = early;
+  return run;
+}
+
+/**
+ * Say what the agent now does (the voice front's own sentence, else DEFAULT_ACK) while today's path works. `bridge`:
+ * part of a light answer was already spoken, so the fallback sentence hands over instead of starting over.
+ */
+async function sayAck(o: FastInput, front: LightRun | null, abort: AbortController, bridge = false): Promise<void> {
+  const call = o.call!;
+  call.handled = true;
+  const late = Promise.withResolvers<null>();
+  const t = setTimeout(() => late.resolve(null), fastSettings.ackWaitMs);
+  const r = front ? await Promise.race([front(() => {}).catch(() => null), late.promise]) : null;
+  clearTimeout(t);
+  abort.abort();
+  const ack = r?.escalate && r.ack ? r.ack : bridge ? BRIDGE_ACK : DEFAULT_ACK;
+  log(`fast: call ack (${r?.ack ? "voice front" : bridge ? "bridge" : "default"}) ${Date.now() - call.t0}ms after the transcript key=${o.key}`);
+  // Never kept for a rejoin and no 🔇 notes: "I'm on it" is stale by then (review).
+  const speaker = new CallSpeaker(callVoice, { t0: call.t0, ack: true });
+  speaker.say(ack);
+  await speaker.queued();
+  void finishCall(speaker, o.target, o.msg, false);
+}
+
+/**
+ * Card jev-fast-router: before today's path. "done" = answered (light reply) or joined to a held prompt;
+ * "heavy" = run today's path with the same text; an object = today's path with the joined parts.
+ * Live voice-call turns (owner 2026-11-10): the voice front starts with the router; a light answer is spoken
+ * sentence by sentence, otherwise one sentence says what the agent now does and today's path runs in the background.
+ */
+async function fastTurn(o: FastInput): Promise<"done" | "heavy" | { text: string; joined: Message[] }> {
+  const { msg, key, text } = o;
+  const early = o.call ? earlyFronts.get(o.call) : undefined;
+  if (restOfPrompt.has(key)) {
+    early?.abort.abort(); // review: a skipped turn frees its voice front's light slot at once
+    // The rest of a split call sentence says nothing: the first part's "One moment." already covers it.
+    if (o.call && restOfPrompt.get(key)) o.call.handled = true;
+    restOfPrompt.delete(key);
+    return "heavy";
+  }
+  const skip =
+    queue.draining() ? "bot is draining for a restart"
+    : lightSpawnFailures >= 3 ? "light runs cannot start"
+    : routerSkipReason({ text, attachments: o.attachments, chosenModel: o.chosenModel, pinned: o.pinned, refs: o.replied || REF_RE.test(text), automatic: o.automatic, fastChatDisabled: o.fastChatDisabled }, fastSettings.maxChars);
+  if (skip) {
+    early?.abort.abort();
+    log(`fast: today's path (${skip}) key=${key}`);
+    return "heavy";
+  }
+  const contextP = recentContext(msg, o.target);
+  const abort = early?.abort ?? new AbortController();
+  const front = early?.front ?? (o.call && lightRunning < LIGHT_MAX ? startVoiceFront(text, contextP, abort.signal, { t0: o.call.t0, target: o.target, msg }) : null);
+  // Card jev-voice-warm-front (review): only here (the place's gate held, every skip check passed, not a split
+  // sentence's rest or a joined hold) may the voice front speak before the router answers.
+  const speech = front?.early;
+  if (speech && fastSettings.speakEarly)
+    void contextP.then((ctx) => {
+      // Review: a next part already waiting at the gate is the rest of this prompt (restOfPrompt): never speak early.
+      const block = fastGates.count(key) > 1 ? "the next part is already queued" : speakEarlyBlock(text, ctx);
+      if (block) log(`fast: call front waits for the router (${block}) key=${key}`);
+      else speech.allow();
+    }, () => {});
+  const [d, context] = await Promise.all([decideRoute(text, { fetchFn: judgeFetch, keyFn: routerKey, timeoutMs: fastSettings.timeoutMs, minConfidence: fastSettings.minConfidence }), contextP]).catch((e: unknown) => {
+    abort.abort(); // review: no voice front left running when routing fails
+    throw e;
+  });
+  const asked = botAsked(context);
+  log(`fast: tier=${d.tier} by=${d.by} conf=${d.confidence} ms=${d.ms} wait=${d.wait_for_complete_input}${asked ? " botAsked" : ""}${o.call ? " call" : ""}${d.detail ? ` (${d.detail})` : ""} key=${key}`);
+  // A later message of this place is already waiting at the gate: the owner sent more while the router decided.
+  // Holding now would only delay both (that message cannot join a hold it is queued behind); they run in order.
+  if (d.wait_for_complete_input && fastSettings.settle && !o.newThread && fastGates.count(key) <= 1) {
+    // Half a sentence gets no spoken answer. An early first sentence gets no bridge here either: the owner is still
+    // talking (review round 3); today's start comes when the hold ends.
+    abort.abort();
+    // No reaction while held (review M2): a crash then leaves the message unmarked, so the restart replay finds it.
+    if (o.call) callHolds.add(key);
+    const held = await settle.hold(key, text, o.call ? fastSettings.settleCallQuietMs : fastSettings.settleQuietMs, fastSettings.settleMaxMs).finally(() => callHolds.delete(key));
+    return held.refs.length ? { text: held.text, joined: held.refs } : "heavy";
+  }
+  // Unfinished but not held (the next part is already queued, or holds are off): never a light answer to half a prompt,
+  // and the part already waiting behind it is the rest of this prompt: it goes to today's path too (review 3).
+  if (d.wait_for_complete_input) {
+    if (fastGates.count(key) > 1) restOfPrompt.set(key, Boolean(o.call));
+    // Review (card jev-voice-warm-front): the front already said a first sentence: the bridge sentence, not "One moment."
+    speech?.veto();
+    if (o.call && speech?.speaker.started) {
+      await sayAck(o, front, abort, true);
+      return "heavy";
+    }
+    abort.abort();
+    return "heavy";
+  }
+  // The bot's last message asked something: this is probably the answer, and only the agent that asked can use it.
+  const light = d.tier === "light" && !asked;
+  if (o.call) {
+    switch (callPlan({ routerFailed: d.by === "fallback", front: Boolean(front), light })) {
+      case "start":
+        // A router that failed or was slow is not a decision: today's start ("One moment." + hold), today's path.
+        // Review (card jev-voice-warm-front): after a first sentence the front already said, the bridge sentence.
+        speech?.veto();
+        if (speech?.speaker.started) {
+          await sayAck(o, front, abort, true);
+          return "heavy";
+        }
+        abort.abort();
+        return "heavy";
+      case "light": {
+        o.call.handled = true;
+        const voice = { run: front!, t0: o.call.t0, spoke: false };
+        if (await lightReply(msg, o.target, key, text, context, voice)) return "done";
+        await sayAck(o, front, abort, voice.spoke);
+        return "heavy";
+      }
+      case "ack": {
+        // Router veto (card jev-voice-warm-front): nothing more of the front's own answer; a first sentence it already
+        // said gets the bridge sentence instead of a fresh "I'm on it".
+        speech?.veto();
+        await sayAck(o, front, abort, speech?.speaker.started ?? false);
+        return "heavy";
+      }
+    }
+  }
+  if (!light || lightRunning >= LIGHT_MAX) return "heavy";
+  return (await lightReply(msg, o.target, key, text, context)) ? "done" : "heavy";
+}
+/** An owner turn as handle() receives it (menus, voice, Undo, restored jobs, router copies). */
+type HandleTurnInput = { authorId: string; text: string; fromVoice?: boolean; fromQuestions?: boolean; fromMasterQueue?: boolean; askSetId?: string; askCardId?: string; askCardIds?: string[]; askMeta?: AskRouteMeta; noMarkQueued?: boolean; attachments?: { name: string; url: string }[]; restored?: boolean; live?: boolean; auto?: boolean; shadowNudge?: boolean; advisorReask?: boolean; dispatch?: { outcome: "enqueued" | "busy-pane" | "ignored" }; menuIds?: string[]; restarts?: number; replaces?: SavedJob ; callState?: CallState; quote?: string };
+/** Card discord-quote-reply-context: the replied-to message as quote input, fetched by id (works after a voice swap). */
+async function fetchQuoted(channelId: string, messageId: string): Promise<{ content: string; author: string; self: boolean; url: string } | null> {
+  const ch = await client.channels.fetch(channelId).catch(() => null);
+  const ref = ch?.isTextBased() ? await ch.messages.fetch(messageId).catch(() => null) : null;
+  if (!ref) return null;
+  const self = ref.author.id === client.user?.id || ref.author.id === OWNER_ID;
+  const isLight = ref.author.id === client.user?.id && (lightIds.has(ref.id) || isLightMessageText(ref.content));
+  const author = self
+    ? (ref.author.id === OWNER_ID ? "the owner" : isLight ? "the quick-chat responder (no tools, separate from main session)" : "the bot")
+    : `${ref.webhookId ? "webhook" : ref.author.bot ? "bot" : "user"} ${ref.author.username}`;
+  return { content: messageText({ content: ref.content, embeds: ref.embeds, attachmentNames: [...ref.attachments.values()].map((x) => x.name) }), author, self, url: ref.url };
+}
+
+/** Quote blocks of FIRSTMATE messages routed to a stack or job, by source message id (read once by the forward). */
+const routedQuotes = new Map<string, string>();
+
+/**
+ * Card jev-fast-router (review round 2): the fast step's per-place gate is released when the turn was enqueued or
+ * answered, and here on every other way out (an early return or an exception), so a place never stalls.
+ */
+async function handle(msg: Message, asOwner?: HandleTurnInput): Promise<void> {
+  const gate: { release?: () => void } = {};
+  try {
+    await handleTurn(msg, asOwner, gate);
+  } finally {
+    gate.release?.();
+  }
+}
+
+async function handleTurn(
   msg: Message,
-  asOwner?: { authorId: string; text: string; fromVoice?: boolean; attachments?: { name: string; url: string }[]; restored?: boolean; menuIds?: string[]; restarts?: number; replaces?: SavedJob },
+  // `live`: a router copy of an owner message that arrived just now (restored: true only skips its markQueued);
+  // it runs during the maintenance pause like the owner message itself. `auto`: a turn the bot starts by itself;
+  // it waits for ▶️ Resume (card pause-resume-emergency, maintpause.bypassesPause).
+  asOwner?: HandleTurnInput,
+  gate: { release?: () => void } = {},
 ): Promise<void> {
   // Owner 2026-10-19: owner turns (menus, voice, Undo, restored jobs) in a pinned-model channel go to that model.
   if (asOwner && routePinned(msg.channel, asOwner.text)) return;
@@ -1980,11 +3962,28 @@ async function handle(
   void noteOwnerAnswer(msg, asOwner);
   const isDM = msg.channel.type === ChannelType.DM;
   const isThread = msg.channel.isThread();
+  const origChannelId = msg.channelId;
   const parentId = msg.channel.isThread() ? msg.channel.parentId : null;
-  const authorId = asOwner?.authorId ?? msg.author.id;
+  const authorId = asOwner?.authorId ?? speakerId(msg.id, msg.author.id, relayAuthors);
+  // Card bot-author-verify: an owner-gated run needs the owner's own id (never the bot/app id of a re-post).
+  const source = turnSource(authorId);
+  if (source.kind !== "owner") {
+    log(`refused run on ${msg.id}: ${source.reason} (not the owner; no owner preamble)`);
+    return;
+  }
   let text = asOwner ? asOwner.text : msg.content.trim();
   // 📨 Queued (src/queued.ts): the message the owner replied to; read here, before a voice swap replaces `msg`.
   const replyRef = asOwner ? undefined : msg.reference?.messageId;
+  const replyChannelId = asOwner ? undefined : msg.reference?.channelId; // card discord-quote-reply-context: fetch by id after a voice swap
+  if (replyRef) {
+    void clearStoppedButtonsOnQuoteSteer({
+      msg,
+      ownerId: OWNER_ID,
+      stoppedJobs: undoJobs,
+      fetchMessage: (id) => ("messages" in msg.channel ? msg.channel.messages.fetch(id).catch(() => null) : Promise.resolve(null)),
+      log,
+    });
+  }
   // Mirrored Herdr tab channels: never typed into the pane (see src/mirror.ts).
   // Owner 2026-10-30: a pane thread in 🧵 jobs (thread-only entry) is the pane's own channel, not a thread under it.
   const paneRoute = msg.guildId === GUILD_ID ? mirror.resolve(msg.channelId, parentId) : { entry: undefined, threadId: isThread ? msg.channelId : null };
@@ -2003,11 +4002,19 @@ async function handle(
   };
   // 🔓-unrestricted-qwen channels (owner 2026-10-19, "remove the sandbox there too"): trusted turns pinned to Qwen.
   const pinnedQwen = mirrored || triageThread ? null : unrestrictedRoute(msgInfo, CONFIG.unrestrictedChannelIds);
+  // Card trading-alerts-listen: the owner's messages in a listening alert channel (#trading-alerts) run on its stack.
+  const alertListen = mirrored || triageThread || pinnedQwen ? null : alertListenRoute(msgInfo, ALERT_CHANNELS);
   const r = mirrored
     ? null
     : triageThread
     ? { kind: "thread" as const, cwd: TRIAGE_CWD, channelName: "omp-alerts" }
-    : pinnedQwen ?? route(msgInfo);
+    : pinnedQwen ?? alertListen ?? route(msgInfo);
+  // Card fm-12h-triage (owner 2026-11-29): #🔐-auth-drops is no session channel. The owner's message there (text,
+  // screenshot, voice) goes to the job that posted the sign-in, else FIRSTMATE (src/authdrops.ts).
+  if (!asOwner && !mirrored && (msg.channelId === AUTH_DROPS_CHANNEL_ID || parentId === AUTH_DROPS_CHANNEL_ID)) {
+    await authDropsTurn(msg, text, authorId, replyRef);
+    return;
+  }
   if (r?.kind === "ignore") {
     if (r.reason === "not-owner" || r.reason === "bot") log(`ignored message from ${msg.author.id} (${r.reason})`);
     return;
@@ -2016,7 +4023,7 @@ async function handle(
   if (asOwner && !asOwner.restored && text.startsWith("!")) return;
   if (text === "/queue" || text === "!queue") {
     const ch = msg.channelId;
-    const sent = await msg.reply({ content: renderBoard(ch, []), components: [checkRow(ch)], ...QUIET }).catch(() => null);
+    const sent = await msg.reply({ content: renderBoard(ch, []), components: boardComponents(ch).rows, ...QUIET }).catch(() => null);
     if (sent) queueBoards.set(ch, { msg: sent, text: sent.content, recent: [] });
     return;
   }
@@ -2025,7 +4032,7 @@ async function handle(
     return;
   }
   if (text === "!status") {
-    await msg.reply({ content: statusText(), ...QUIET });
+    await msg.reply({ ...statusReply(), ...QUIET });
     return;
   }
   const deny = text.match(/^!deny\s+([a-z2-9]{8})$/i);
@@ -2117,7 +4124,9 @@ async function handle(
   }
   // Spoken messages are answered wherever the owner last wrote (src/voicechat.ts).
   // A routed copy in a stack thread (restored turn) does not move spoken turns away from FIRSTMATE.
-  if (!(asOwner?.restored && threadId && stackRouter.stackByThread(threadId))) lastOwnerChannelId = target.id;
+  // Card autogrind-auto-decider (review): a bot-made turn (`auto`: auto-decided answers, reask feed-back) is no sign of
+  // where the owner is, so it never moves his spoken turns.
+  if (!asOwner?.auto && !(asOwner?.restored && threadId && stackRouter.stackByThread(threadId))) lastOwnerChannelId = target.id;
 
   if (!text && msg.attachments.size === 0) return;
   // Voice messages: transcribe locally, show the transcript, use it as the typed message.
@@ -2154,35 +4163,84 @@ async function handle(
       log,
     });
     if (swap && posted) {
-      await msg.delete().catch((e) => log(`voice source delete: ${(e as Error).message}`));
+      // Owner 2026-11-22 (card fm-no-deletes-all): FIRSTMATE never deletes messages; skip delete to avoid fm-guard warns.
+      if (msg.channelId !== FIRSTMATE_CHANNEL_ID) {
+        await msg.delete().catch((e) => log(`voice source delete: ${(e as Error).message}`));
+      }
+      relayAuthors.set(posted.id, authorId);
+      if (relayAuthors.size > 500) relayAuthors.delete(relayAuthors.keys().next().value!);
       msg = posted;
     }
   }
+  // Card mq-routed-list-gaps: the owner's own words (typed + transcript) for the Master queue Routed row, before context is added.
+  let ownerWords = text;
+  const hadVoiceAttachment = voice.length > 0;
+  let closedMenuPick = false;
   const attachments = asOwner ? (asOwner.attachments ?? []) : [...msg.attachments.values()].filter((a) => !isVoice(a)).map((a) => ({ name: a.name, url: a.url }));
   // Owner 2026-10-31 (card reply-answers-menu): a reply (typed or voice) to an open question menu = "✏️ Other" with that text.
   if (!asOwner && replyRef && text && (await answerByReply(msg, target, replyRef, text, authorId))) return;
   // Owner 2026-10-31 (card voice-answer-closes-menu): a voice turn or typed text without a reply may still answer an open menu.
-  if (text && ((!asOwner && !replyRef) || asOwner?.fromVoice) && (await answerByMatch(msg, target, text, authorId, Boolean(asOwner?.fromVoice || voice.length), parentId, asOwner?.fromVoice === true))) return;
+  if (text && ((!asOwner && !replyRef) || asOwner?.fromVoice || asOwner?.fromMasterQueue) && (await answerByMatch(msg, target, text, authorId, Boolean(asOwner?.fromVoice || voice.length), parentId, asOwner?.fromVoice === true))) return;
+  // Card discord-closed-menu-reply: "1" typed under a menu that lost its buttons goes to the run with that menu's question.
+  if (text && !replyRef && !asOwner && !menuCandidates(asks.openSets(), [msg.channelId, parentId]).length) {
+    const ctx = closedMenuContext(text, asks.closedSets(), [msg.channelId, parentId], GUILD_ID);
+    if (ctx) {
+      log(`ask: typed pick "${text.trim().slice(0, 20)}" mapped to a closed menu (context added)`);
+      text = ctx;
+      closedMenuPick = true;
+    }
+  }
   // FIRSTMATE router (src/router.ts): a new owner message in the FIRSTMATE channel may go to a domain stack thread.
   if (mirrored && !threadId && mirrored.channelId === FIRSTMATE_CHANNEL_ID && (await routeFirstmate(msg, text, attachments, asOwner, replyRef, parentId))) return;
   // A stack thread under FIRSTMATE: the stack's own OMP session and work folder (never the pane's session).
-  const stack = mirrored && threadId ? stackRouter.stackByThread(threadId) : undefined;
+  const stack = mirrored && threadId ? stackRouter.stackByThread(threadId) : alertListen?.stack ? stackRouter.stack(alertListen.stack) : undefined;
+  // /models override: the thread's own, else its parent channel's. Qwen (unrestricted) runs here like any other
+  // model: trusted tools, ~/.omp/agent (owner 2026-10-19). 🔓-unrestricted-qwen channels are always Qwen.
+  const override = pinnedQwen ? models.UNRESTRICTED_MODEL : models.resolveOverride(modelOverrides, msg.channelId, parentId);
   const routed = stack ? stackRouter.routedFor(msg.id) : undefined;
   if (stack) {
     cwd = stack.cwd;
-    where = `#${mirrored!.name} › ${stack.emoji} ${stack.name} stack`;
+    where = `#${mirrored?.name ?? alertListen?.channelName ?? "?"} › ${stack.emoji} ${stack.name} stack`;
   }
-  const source = { kind: "owner" as const, authorId };
+  // Card trading-alerts-listen: a reply to an alert carries the alert's text, so "Portfolio? Huh?" makes sense.
+  if (alertListen?.stack && !asOwner && replyRef) {
+    const ref = await msg.fetchReference().catch(() => null);
+    text = alertReplyContext(text, ref ? { content: ref.content || ref.embeds.map((e) => [e.title, e.description].filter(Boolean).join("\n")).join("\n"), isBot: ref.author.bot || Boolean(ref.webhookId) } : null, alertListen.channelName ?? "trading-alerts");
+  }
   const label = `${where} ${threadName(text || "attachment").slice(0, 60)}`;
+  // Card discord-quote-reply-context: a quote-reply in any other run carries the quoted message as a prompt block.
+  // `text` stays the owner's own words (Queued refs, effort keyword, previews); only the agent prompt gets the quote.
+  let quote = asOwner?.quote ?? "";
+  if (!alertListen?.stack && replyRef && replyChannelId) quote = quoteReplyBlock(await fetchQuoted(replyChannelId, replyRef));
   // One id per owner run: OMP_GATE_RUN for the agent, `by: run:<id>` on cards it changes (fm), `&by=` in the dashboard link.
   const fmRun = randomBytes(6).toString("hex");
-  // /models override: the thread's own, else its parent channel's. Qwen (unrestricted) runs here like any other
-  // model: trusted tools, ~/.omp/agent (owner 2026-10-19). 🔓-unrestricted-qwen channels are always Qwen.
-  const model = pinnedQwen ? models.UNRESTRICTED_MODEL : models.resolveOverride(modelOverrides, msg.channelId, parentId);
+  // Card model-fable-vertex-only + card discord-stack-reply-no-90s-fable-block:
+  // No override in a vertex/vertex-ui stack thread = Fable 5.2 (default model when its week is used up or the cached
+  // live Fable probe failed). Resolve synchronously (stale-while-revalidate) and refresh any stale/missing probe in
+  // the background so a slow/hanging omp probe NEVER blocks turn acknowledgment (⚙️ Working… / ⏳ Queued).
+  const { model: baseModel } = models.resolveTurnStackModel(stack?.name, override, OMP_BIN);
+  const baseSessKey = qwenSessionKey(stack ? stackSessionKey(stack.name) : key, baseModel);
+  // Card answer-shadow-advisor-reask: escalate eligible answer-shadow misses to the configured pooled advisor model + --advisor.
+  // Check the session's stored model too so an isolated /resume or stored session never leaks to a pooled advisor provider.
+  const storedForAdvisor = asOwner?.advisorReask && (!mirrored || stack)
+    ? (() => {
+        const latest = newestSessionFile(sessionDir(baseSessKey));
+        return latest ? storedModel(latest) : undefined;
+      })()
+    : undefined;
+  const advisorTurn = asOwner?.advisorReask ? resolveAdvisorReaskTarget({ channelModel: baseModel, storedModel: storedForAdvisor }) : null;
+  const useAdvisorTurn = Boolean(advisorTurn?.eligible);
+  if (asOwner?.advisorReask && !useAdvisorTurn) {
+    if (asOwner.dispatch) asOwner.dispatch.outcome = "busy-pane";
+    return;
+  }
+  const advisorEffort = useAdvisorTurn && advisorTurn?.eligible ? (advisorTurn.thinking ?? null) : null;
+  const model = useAdvisorTurn && advisorTurn?.eligible && advisorTurn.model ? advisorTurn.model : baseModel;
   // Qwen turns use their own session, so a later Claude turn never loads Qwen's transcript (protects the Claude login).
   const sessKey = qwenSessionKey(stack ? stackSessionKey(stack.name) : key, model);
   const followUp = hasSession(sessKey);
   let planRun = false; // /mode plan was on for this run: its answer gets Approve/Reject buttons
+  let askedEffort: string | null = null; // card discord-prompt-effort-keyword: effort the prompt asked for (this turn only)
   if (stack) {
     try {
       ensureStackMemory(stack); // card agent-coordination-protocol: the stack memory file exists before the run reads it
@@ -2190,28 +4248,146 @@ async function handle(
       log(`stack memory ${stack.name}: ${(e as Error).message}`);
     }
   }
-  const stackHeader = stack ? stackPreamble(stack, routed?.decision ?? { stack: stack.name, by: "inherit", confidence: 1, detail: "typed in the stack thread" }, routed?.sourceUrl ?? threadUrl) : "";
+  const stackHeader = stack
+    ? stackPreamble(stack, routed?.decision ?? { stack: stack.name, by: "inherit", confidence: 1, detail: "typed in the stack thread" }, routed?.sourceUrl ?? threadUrl)
+    : mirrored?.channelId === FIRSTMATE_CHANNEL_ID && text.trim().split(/\s+/).length > 3
+      ? firstmateNoWorkPreamble()
+      : "";
   // Card discord-side-run-duplicates-job-pane: never start a second omp in a live job pane's folder; refuse with a reply.
   if (mirrored && !stack) {
     const d = await mirror.decide(mirrored.channelId, threadId, FIRSTMATE_CHANNEL_ID).catch(() => null);
     if (d?.mode === "busy") {
+      // Card answer-shadow-advisor-reask (TOCTOU): if the pane became busy before dispatch, signal fallback cleanly
+      // without posting QUEUED_NOTE chrome so runAnswerShadow falls through to the plain shadow nudge (with shadowLine).
+      if (asOwner?.advisorReask) {
+        if (asOwner.dispatch) asOwner.dispatch.outcome = "busy-pane";
+        return;
+      }
       // Card discord-queue-for-job (owner 2026-11-03): queue for the job pane instead of refusing.
       log(`mirror: queued for live job pane ${d.entry.machine}:${d.entry.paneId} (${d.cwd})`);
-      const note = await msg.reply({ content: QUEUED_NOTE, ...QUIET }).catch(() => null);
+      const note = await msg.reply({ content: asOwner?.auto || d.entry.boat ? QUEUED_NOTE : STEERING_NOTE, ...QUIET }).catch(() => null);
       const extra = attachments.length ? `\n\nAttachments:\n${attachments.map((a) => `- ${a.name}: ${a.url}`).join("\n")}` : "";
-      jobQueue.add(d.entry.paneId, { messageId: msg.id, channelId: mirrored.channelId, noteId: note?.id ?? null, url: msg.url, text: `${text}${extra}` });
+      // Auto-decided bot turns must carry bot: true so they never bypass unfocused-pane or pause guards.
+      const queued = jobQueue.add(d.entry.paneId, { messageId: msg.id, channelId: mirrored.channelId, noteId: note?.id ?? null, url: msg.url, text: `${quote}${text}${extra}`, ...(asOwner?.auto ? { bot: true } : {}), ...(asOwner?.shadowNudge ? { kind: "shadow" as const } : {}) });
+      if (queued && !asOwner?.auto && !asOwner?.shadowNudge) {
+        if (pendingPaneOwnerAsks.size >= 200) {
+          const oldest = pendingPaneOwnerAsks.keys().next().value;
+          if (oldest !== undefined) pendingPaneOwnerAsks.delete(oldest);
+        }
+        pendingPaneOwnerAsks.set(msg.id, {
+          channelId: mirrored.channelId,
+          askText: ownerWords,
+          msgId: msg.id,
+          isVoice: asOwner?.fromVoice === true || hadVoiceAttachment,
+          isMenuPick: closedMenuPick || Boolean(asOwner?.menuIds?.length),
+          at: Date.now(),
+        });
+      }
+      if (queued && asOwner?.dispatch) asOwner.dispatch.outcome = "enqueued";
+      trackMirrorPane(d.entry.paneId, mirrored.channelId, "queued");
+      void jobQueue.tick();
       void statusReact.set(msg, "📨");
       return;
     }
   }
+  // Card jev-fast-router (owner plan 2026-11-10): a casual message gets a streamed light reply; an unfinished one
+  // waits for its other parts. Anything else (and any router or light failure) continues below unchanged.
+  // Card trading-alerts-high-thinking: per-channel pinned thinking (no auto) and fast-chat disable.
+  // Use origChannelId (before any voice-message swap into a newly created thread) so parent channel overrides apply.
+  const channelPolicy = channelRunOverrides(origChannelId, parentId, CONFIG);
+  const pinnedThinking = isolatedTag(model) ? null : (channelPolicy.thinking ?? null);
+  let fastGate: { ready: Promise<void>; release: () => void } | undefined;
+  let lightNote = "";
+  const call = asOwner?.fromVoice ? asOwner.callState : undefined;
+  if (CONFIG.features.fastRouter && !channelPolicy.fastChatDisabled) {
+    // A voice MESSAGE is just its transcript (text answer + on-demand 🔊), like typed text. Owner 2026-11-10 (live
+    // test, then the 20:50 steer): live voice-call turns are real-time too: the voice front answers at once in the
+    // call, or says what the agent now does while today's path works in the background (no "One moment" + hold).
+    // Restored call turns stay on today's path (review: restored = automatic).
+    const automatic = Boolean(asOwner && (asOwner.fromVoice ? asOwner.restored && asOwner.live !== true : !asOwner.live || asOwner.restored));
+    const plain = !automatic && !attachments.length && !replyRef && Boolean(text.trim());
+    // A held (unfinished) prompt here: a plain message is its next part; anything else ends the hold first, so the
+    // held text is enqueued before it (review m5/m6). A joined call utterance says nothing (the held one answers);
+    // a call utterance never joins a held TYPED prompt (that turn speaks nothing in the call: review).
+    if (plain && (!call || callHolds.has(key)) && settle.absorb(key, text, msg)) {
+      if (call) call.handled = true; // the held utterance answers; this part says nothing
+      return void log(`fast: joined a held prompt key=${key}`);
+    }
+    settle.flush(key);
+    fastGate = fastGates.enter(key, fastSettings.lightTimeoutMs + fastSettings.settleMaxMs + 30_000);
+    gate.release = fastGate.release;
+    try {
+      await fastGate.ready;
+      const st = sessionCmds.runSettings(sessKey, Boolean(isolatedTag(model)));
+      const fast = await fastTurn({
+        msg, target, key, text, attachments: attachments.length, ...(call ? { call } : {}), automatic, chosenModel: model !== undefined,
+        pinned: st.extraArgs.length > 0 || st.plan || Boolean(st.resumeFile) || Boolean(st.preamble), replied: Boolean(replyRef), newThread: r?.kind === "new-thread" && msg.channel.type !== ChannelType.GuildVoice,
+        fastChatDisabled: channelPolicy.fastChatDisabled,
+      });
+      if (fast === "done") return void fastGate.release();
+      if (fast !== "heavy") {
+        text = fast.text;
+        ownerWords = fast.text;
+        for (const m of fast.joined) void statusReact.set(m, "➕");
+      }
+      // Today's path runs and nothing was said for this call turn (router skipped or failed, a joined prompt):
+      // today's start, "One moment." + hold music until the answer is spoken.
+      if (call && callNeedsStart(fast, call.handled)) call.fallback();
+    } catch (e) {
+      log(`fast: ${(e as Error).message}`); // today's path still runs
+      if (call && !call.handled) call.fallback();
+    }
+    // Review m7: the light chat before this message, taken now (not when the queued run starts).
+    lightNote = lightLog.take(key);
+  } else if (call) {
+    earlyFronts.get(call)?.abort.abort();
+    if (!call.handled) call.fallback();
+  }
+  const skipAutoRotate = Boolean(asOwner?.restored) || isContinuationText(text);
   const run = mirrored && !stack
-    ? () => runMirrored(mirrored.channelId, threadId, target, { source, content: text, threadUrl, messageUrl: routed?.sourceUrl ?? msg.url, where, attachments }, false, fmRun, model)
-    : () => {
+    ? () => runMirrored(mirrored.channelId, threadId, target, { source, content: `${lightNote}${quote}${text}`, threadUrl, messageUrl: routed?.sourceUrl ?? msg.url, where, attachments }, false, fmRun, model, (askedEffort = isolatedTag(model) ? null : (useAdvisorTurn ? advisorEffort : promptEffort(text))), skipAutoRotate, pinnedThinking, useAdvisorTurn ? ["--advisor"] : [], useAdvisorTurn ? "answer-shadow-advisor" : undefined, useAdvisorTurn ? "advisor re-ask" : undefined)
+    : async () => {
+        const waitStarted = Date.now();
+        if (!(await waitSessionFreeOrCancel(sessKey, target.id))) {
+          return { ok: false, timedOut: false, idle: false, cancelled: true, code: null, stdout: "", stderrTail: "", durationMs: Date.now() - waitStarted, startedAt: waitStarted };
+        }
         // /resume pin, /new and /mode settings of this session (src/sessioncmds.ts).
-        const st = sessionCmds.runSettings(sessKey, Boolean(isolatedTag(model)));
+        // Shadow re-ask/nudge turns never steal or consume a pending /new or /resume pin.
+        const st = sessionCmds.runSettings(sessKey, Boolean(isolatedTag(model)), { forceAdvisor: useAdvisorTurn, ignorePin: Boolean(asOwner?.shadowNudge) });
         planRun = st.plan;
-        const prompt = buildPrompt({ source, content: `${st.preamble}${stackHeader}${text}`, threadUrl, messageUrl: routed?.sourceUrl ?? msg.url, where, followUp: followUp && !st.fresh, attachments, approvals: approvals.takeResults(sessKey) });
-        return runOmp(sessKey, cwd, prompt, { channelId: target.id, runId: fmRun, model, extraArgs: st.extraArgs, resumeFile: st.resumeFile, fresh: st.fresh }).finally(() => sessionCmds.afterRun(sessKey));
+        try {
+          const rotation = planSessionRotation({
+            key: sessKey,
+            sessionDir: sessionDir(sessKey),
+            maxTokens: autoRotateThreshold(),
+            explicitFresh: st.fresh,
+            resumeFile: st.resumeFile,
+            skipAutoRotate,
+            stackName: stack?.name,
+            stackMemoryPath: stack ? stackMemoryFile(stack.name) : undefined,
+          });
+          if (rotation.rotate) log(`session-rotate: ${sessKey} reached ${rotation.prevUsed} tokens (limit ${rotation.maxTokens}); starting fresh`);
+          const effectiveFresh = st.fresh || rotation.rotate;
+          const followUpNow = !effectiveFresh && hasSession(sessKey);
+          const prompt = buildPrompt({ source, content: `${rotation.rotate ? rotation.notice : ""}${st.preamble}${stackHeader}${lightNote}${quote}${text}`, threadUrl, messageUrl: routed?.sourceUrl ?? msg.url, where, followUp: followUpNow, attachments, approvals: approvals.takeResults(sessKey) });
+          // Card discord-prompt-effort-keyword: "use max level thinking" in the prompt runs this turn at that effort
+          // (replaces a /mode effort for this turn only; isolated Venice/Qwen turns keep their own flags).
+          askedEffort = isolatedTag(model) ? null : (useAdvisorTurn ? advisorEffort : promptEffort(text));
+          const effortArgs = effortArgsFor(sessKey, st.extraArgs, askedEffort, Boolean(isolatedTag(model)), pinnedThinking, useAdvisorTurn ? "advisor re-ask" : undefined);
+          const res = await runOmpTracked(
+            sessKey,
+            cwd,
+            prompt,
+            { channelId: target.id, runId: fmRun, model, extraArgs: [...effortArgs, ...models.stackArgs(stack?.name)], resumeFile: st.resumeFile, fresh: effectiveFresh },
+            { modelSource: useAdvisorTurn ? "answer-shadow-advisor" : override ? "override" : stack ? `stack:${stack.name}` : "default", requestedThinking: extractThinkingFlag(effortArgs) ?? null },
+          );
+          if (rotation.rotate && !res.cancelled && res.sessionFile && res.sessionFile !== rotation.prevFile) {
+            recordSessionRotation(STATE_DIR, { key: sessKey, prevUsed: rotation.prevUsed, maxTokens: rotation.maxTokens, prevModel: rotation.prevModel });
+          }
+          return res;
+        } finally {
+          if (!asOwner?.shadowNudge) sessionCmds.afterRun(sessKey);
+        }
       };
 
   // A job restored after a restart may still carry our ⏳ or ⚙️ from the old process: set() then replaces it.
@@ -2227,15 +4403,50 @@ async function handle(
   // bot message is not scanned: its "Still waiting" links and item tokens name cards the owner did not answer.
   // A job restored after a restart was marked when it first arrived. markQueued never throws.
   // Ask answers (menuIds) carry bot-written question text, so only the owner's own words are scanned.
-  if (!asOwner?.restored) await markQueued(responseRefs(asOwner ? [msg.id, ...(asOwner.menuIds ?? [])] : [msg.id, replyRef], asOwner?.menuIds ? [] : [text]), { log, expand: true });
+  if (!asOwner?.restored && !asOwner?.noMarkQueued) {
+    const movedCards = await markQueued(responseRefs(asOwner ? [msg.id, ...(asOwner.menuIds ?? [])] : [msg.id, replyRef], asOwner?.menuIds ? [] : [text]), { log, expand: true });
+    if (movedCards.length) trackCardLifecycle(movedCards, "answer");
+  }
   const preview = jobPreview(text);
   let startedAt: number | undefined;
+  const bypassPause = bypassesPause(asOwner);
+  const tagged = stack ?? (mirrored?.channelId === FIRSTMATE_CHANNEL_ID && !threadId ? stackRouter.stack(GENERAL) : stackRouter.stackByChannel(msg.channelId, parentId));
+  // Card job-channel-auto-steer: in non-FIRSTMATE job channels, an owner follow-up interrupts the active
+  // bot turn on the same channel so it steers and resumes immediately instead of sitting queued behind it.
+  if (!asOwner?.auto && !asOwner?.restored && !stack && mirrored && mirrored.channelId !== FIRSTMATE_CHANNEL_ID && parentId !== FIRSTMATE_CHANNEL_ID && queue.status().running.some((j) => jobKeys.get(j.id) === target.id)) {
+    if (stopRun(target.id)) log(`auto-steer: interrupted active bot run in ${target.id} for owner follow-up`);
+  }
   const { id, position } = queue.enqueue({
     key,
     label,
+    channelId: target.id,
     preview,
     run,
     ...(stack ? { group: "stack" } : {}),
+    // Card pause-resume-emergency: a live owner message runs during the maintenance pause; restored jobs, automatic
+    // continues, retries and automatic turns still wait for ▶️ Resume.
+    ...(bypassPause ? { bypassPause: true } : {}),
+    // Populate jobKeys, savedJobs, and jobStacks synchronously BEFORE queue.onChange fires.
+    onRegistered: (regId, regPos) => {
+      jobKeys.set(regId, target.id);
+      if (asOwner?.replaces) savedJobs.restored(asOwner.replaces);
+      if (!asOwner?.shadowNudge) {
+        savedJobs.add({ id: regId, channelId: msg.channelId, messageId: msg.id, authorId, text, fromVoice: asOwner?.fromVoice, attachments, enqueuedAt: Date.now(), restarts: asOwner?.restarts });
+      }
+      fmCleaner?.setJob(msg.id, regId);
+      // Card mq-routed-list-gaps: a Routed row only for the owner's own new words (no automatic, restored, retried or
+      // continued turn; a voice transcript counts as the owner's). `live` restores are new owner messages (runNormally).
+      if (!threadId) fmTrackLocal(msg, regId, { owner: authorId === OWNER_ID && !asOwner?.auto && !(asOwner?.restored && !asOwner?.live) && speakerId(msg.id, msg.author.id, relayAuthors) === OWNER_ID, reply: Boolean(replyRef ?? msg.reference?.messageId), text: ownerWords, menu: closedMenuPick || Boolean(asOwner?.menuIds?.length) });
+      jobOwnerLinks.set(regId, msg.url);
+      if (transientThread) transientThreads.set(regId, transientThread);
+      if (!tagged) {
+        const fb = stackRouter.stackForJob(msg.channelId, parentId, mirrored?.name ?? (msg.channel as { name?: string }).name ?? "", text);
+        if (fb) jobStacksFallback.set(regId, fb.name);
+      }
+      if (tagged) jobStacks.set(regId, tagged.name);
+      if (stack) stackRouter.track(regId, stack, preview, msg.url, msg.id, regPos === 0);
+      jobLinks.set(regId, msg.url);
+    },
     onStart: () => {
       queuedMsgs.delete(id);
       // Owner 2026-10-15: ⏳ = waiting in the queue, ⚙️ = being worked on now.
@@ -2248,11 +4459,22 @@ async function handle(
       log(`job start key=${key} cwd=${cwd || "(mirror)"} followUp=${followUp}`);
       // One board edit per job start (owner 2026-10-15): the refresh after Working… posts below covers it.
       const stop = new ButtonBuilder().setCustomId(`${STOP_PREFIX}${id}`).setLabel("Stop").setEmoji("❌").setStyle(ButtonStyle.Danger);
-      const working = { content: `${WORKING} Working…`, components: [new ActionRowBuilder<ButtonBuilder>().addComponents(stop, checkButton(target.id))], ...QUIET };
+      const working = { content: `${WORKING} Working…\n${formatMachineLine(HOST_LABEL)}`, components: [new ActionRowBuilder<ButtonBuilder>().addComponents(stop, checkButton(target.id))], ...QUIET };
       const post = () => msg.reply(working);
       void showWorking(note, { content: working.content, components: working.components, ...NO_PINGS }, post)
         .then((m) => {
-          if (finishedJobs.delete(id)) return void m.delete().catch(() => {});
+          const lateOutcome = finishedJobs.get(id);
+          if (lateOutcome !== undefined) {
+            finishedJobs.delete(id);
+            return void finalizeStatusChrome(m, {
+              channelId: target.id,
+              firstmateChannelId: FIRSTMATE_CHANNEL_ID,
+              outcome: lateOutcome,
+              kind: "working",
+              jobId: id,
+              hub: turboHub,
+            });
+          }
           workingMsgs.set(id, own(m));
           // Card sma-bot-lost-turns: a restart deletes this Working… message (its Stop button is for the old job id).
           const rec = savedJobs.get(id);
@@ -2292,24 +4514,51 @@ async function handle(
           heartbeatTimers.set(id, setInterval(tick, HEARTBEAT_MS));
           setTimeout(tick, 2_000);
         })
-        .catch(() => void editBoard(target.id, "")); // Working… failed: still refresh the board
+        .catch(() => { finishedJobs.delete(id); void editBoard(target.id, ""); }); // Working… failed: still refresh the board
     },
     onDone: async (res, err, state) => {
       if (shuttingDown) return void log(`job ${id} ended during shutdown (${state}); it runs again after the start`);
       let answer: Message | undefined;
       noteApiFallback(res, where);
       try {
-      // Owner 2026-10-15: delete the ⚙️ Working… message when the job ends (it cluttered the chat).
+      // Owner 2026-10-15: finalize Working… / Check chrome safely (in-place edit in FIRSTMATE, delete elsewhere).
       clearInterval(heartbeatTimers.get(id));
       heartbeatTimers.delete(id);
+      const chromeOutcome: ChromeOutcome =
+        state === "stopped"
+          ? "stopped"
+          : res?.idle
+            ? "idle_timed_out"
+            : res?.timedOut
+              ? "timed_out"
+              : res?.ok
+                ? "done"
+                : "failed";
       // 🩺 Check reports only matter while the job runs: a good finish removes them; a failure keeps them as evidence.
       const checks = checkMsgs.get(id) ?? [];
       checkMsgs.delete(id);
       autoChecked.delete(id);
-      if (res?.ok) for (const c of checks) void c.delete().catch(() => {});
+      if (res?.ok && checks.length) {
+        void finalizeStatusChromeBatch(checks, {
+          channelId: target.id,
+          firstmateChannelId: FIRSTMATE_CHANNEL_ID,
+          outcome: "done",
+          kind: "check",
+          jobId: id,
+          hub: turboHub,
+        });
+      }
       const wm = workingMsgs.get(id);
-      if (wm) void wm.delete().catch(() => {});
-      else finishedJobs.add(id); // reply not posted yet: delete it when it lands
+      if (wm) {
+        void finalizeStatusChrome(wm, {
+          channelId: target.id,
+          firstmateChannelId: FIRSTMATE_CHANNEL_ID,
+          outcome: chromeOutcome,
+          kind: "working",
+          jobId: id,
+          hub: turboHub,
+        });
+      } else finishedJobs.set(id, chromeOutcome); // reply not posted yet: finalize it when it lands
       workingMsgs.delete(id);
       jobKeys.delete(id);
       jobLinks.delete(id);
@@ -2317,9 +4566,14 @@ async function handle(
         autoContinues.delete(target.id);
         if (asOwner?.fromVoice) void voicechat.stopHold();
         void statusReact.set(msg, jobReaction(state, WORKING));
-        undoJobs.set(String(id), { msg, startedAt: startedAt ?? Date.now(), text });
+        const undoEntry: { msg: Message; startedAt: number; text: string; stopMsg?: Message } = { msg, startedAt: startedAt ?? Date.now(), text };
+        undoJobs.set(String(id), undoEntry);
         const row = stoppedRow(id);
         answer = (await msg.reply({ content: "🛑 Stopped. To steer, just type or dictate a correction. To go on, tap ▶️ Resume. To go back to before this message, tap 🔙 Undo. To clear this out, tap 🗑️ Remove.", components: [row], ...QUIET }).catch(() => null)) ?? undefined;
+        if (answer) {
+          if (undoJobs.get(String(id)) === undoEntry) undoEntry.stopMsg = answer;
+          else void answer.edit({ components: [] }).catch(() => {});
+        }
         void editBoard(target.id, `\n🛑 **Stopped:** ${maskedLabelText(preview)}`);
         return;
       }
@@ -2328,15 +4582,128 @@ async function handle(
       log(`job ${id} done key=${key} ok=${res?.ok ?? false} code=${res?.code ?? "n/a"} timedOut=${res?.timedOut ?? false} ms=${res?.durationMs ?? 0}`);
       void statusReact.set(msg, jobReaction(state, WORKING));
       if (res?.ok) {
+        // Card bridge-answer-latest-only: post the answer to the owner's message, not a later advisory-only follow-up.
+        let spokenText = res.stdout;
+        if (res.sessionFile && res.startedAt) {
+          const fixed = await ownerFirstAnswer(res.sessionFile, res.startedAt, res.stdout).catch(() => null);
+          if (fixed) {
+            log(`job ${id}: final answer was an advisory follow-up; posting the owner answer first`);
+            res.stdout = fixed.text;
+            spokenText = fixed.spoken;
+          }
+        }
         // Owner 2026-10-31: speech is made on demand (🔊 button) to keep the GPU free; voice-call answers are still spoken at once.
-        const spokenSource = prepareOutbound(extractAsk(res.stdout).text).messages.filter((m) => !m.paste).map((m) => m.content).join("\n");
+        const spokenSource = prepareOutbound(extractAsk(spokenText).text).messages.filter((m) => !m.paste).map((m) => m.content).join("\n");
         const voice = asOwner?.fromVoice === true;
         const audio = voice ? synthesize(spokenSource).catch(() => null) : Promise.resolve(null);
         const ready = voice ? await Promise.race([audio, new Promise<"late">((r) => setTimeout(() => r("late"), 45_000))]) : null;
-        answer = await sendText(target, res.stdout, undefined, msg, voice, typeof ready === "string" && ready !== "late" ? ready : undefined, audioName(text), [], startedAt, fmRun, undefined, modelWithThinking(withCtx(res.model ?? models.defaultModel(), res.sessionFile), lastThinking(res.sessionFile)));
+        const turnThinking = askedEffort ? (useAdvisorTurn ? `${askedEffort} (advisor re-ask)` : `${askedEffort} (asked in prompt)`) : (res.thinking ?? lastThinking(res.sessionFile));
+        const shadowSink: SendSink = { messages: [], asks: [] };
+        answer = await sendText(target, res.stdout, undefined, msg, voice, typeof ready === "string" && ready !== "late" ? ready : undefined, audioName(text), [], startedAt, fmRun, undefined, modelWithThinking(withCtx(res.model ?? models.defaultModel(), res.sessionFile), turnThinking), false, shadowSink);
+        // Card answer-shadow-jev: non-blocking JEV relevance check on the final answer (never hooks sendText directly).
+        const shadowTarget = shadowSink.lastText;
+        if (shadowTarget) {
+          const channelName = mirrored?.name ?? (target && "name" in target && typeof target.name === "string" ? target.name : undefined);
+          const cleanAnswer = extractAsk(res.stdout).text;
+          void runAnswerShadow({
+            config: CONFIG.answerShadow,
+            runKey: `${key}:${msg.id}`,
+            channelId: target.id,
+            askText: ownerWords,
+            answerText: cleanAnswer,
+            answerContent: shadowTarget.content,
+            skip: {
+              isVoice: voice || hadVoiceAttachment,
+              isMenuPick: closedMenuPick || Boolean(asOwner?.menuIds?.length),
+              isAutoTurn: Boolean(asOwner?.auto),
+              isNudgeTurn: Boolean(asOwner?.shadowNudge),
+              channelId: origChannelId,
+              parentId,
+              channelName,
+              authDropsChannelId: AUTH_DROPS_CHANNEL_ID,
+              voiceChannelIds: [VOICE_CHANNEL_ID, VOICE_TRANSCRIPT_CHANNEL_ID],
+              alertChannels: ALERT_CHANNELS,
+            },
+            judge: shadowJudge,
+            nudgeCap: shadowNudgeCap,
+            editAnswer: async (next) => {
+              await shadowTarget.edit({ content: next, allowedMentions: { parse: [] } });
+            },
+            advisorReask: async (prompt) => {
+              let paneStored: string | undefined;
+              if (mirrored && !stack) {
+                const d = await mirror.decide(mirrored.channelId, threadId, FIRSTMATE_CHANNEL_ID).catch(() => null);
+                if (!d || d.entry.archived) return "ended";
+                // Live job pane owns this folder/session; fall back to queuing the shadow prompt into jobQueue.
+                if (d.mode === "busy") return "fallback";
+                if (d.mode === "pane") paneStored = storedModel(d.sessionFile);
+              }
+              const observedStored = paneStored ?? res.observedModel ?? res.model ?? (res.sessionFile ? storedModel(res.sessionFile) : undefined);
+              const advTarget = resolveAdvisorReaskTarget({ channelModel: baseModel, storedModel: observedStored });
+              if (!advTarget.eligible) {
+                log(`answer-shadow ${target.id}: advisor re-ask fell back to nudge (${advTarget.reason})`);
+                return "fallback";
+              }
+              try {
+                log(`answer-shadow ${target.id}: triggering advisor re-ask turn (model=${advTarget.model ?? "session-default"}${advTarget.thinking ? `:${advTarget.thinking}` : ""})`);
+                const dispatch: { outcome: "enqueued" | "busy-pane" | "ignored" } = { outcome: "ignored" };
+                await handle(shadowTarget, { authorId, text: prompt, attachments: [], restored: true, auto: true, shadowNudge: true, advisorReask: true, dispatch });
+                if (dispatch.outcome === "enqueued") return "sent";
+                if (dispatch.outcome === "busy-pane") return "fallback";
+                return "skipped";
+              } catch (e) {
+                log(`answer-shadow advisor re-ask ${target.id}: ${(e as Error).message}`);
+                return "skipped";
+              }
+            },
+            nudge: async (prompt, shadowRes) => {
+              if (mirrored && !stack) {
+                const d = await mirror.decide(mirrored.channelId, threadId, FIRSTMATE_CHANNEL_ID).catch(() => null);
+                if (!d || d.entry.archived) return "ended";
+                if (d.mode === "busy") {
+                  const qOk = jobQueue.add(d.entry.paneId, {
+                    messageId: shadowTarget.id,
+                    channelId: mirrored.channelId,
+                    noteId: null,
+                    url: shadowTarget.url,
+                    text: prompt,
+                    bot: true,
+                    kind: "shadow",
+                    shadowLine: formatShadowCardNote(shadowRes, "needs check"),
+                  });
+                  if (qOk) {
+                    void jobQueue.tick();
+                    return "sent";
+                  }
+                  return "skipped";
+                }
+              }
+              try {
+                // Use shadowTarget (already inside `target`) so `new-thread` channels never re-call msg.startThread().
+                const dispatch: { outcome: "enqueued" | "busy-pane" | "ignored" } = { outcome: "ignored" };
+                await handle(shadowTarget, { authorId, text: prompt, attachments: [], restored: true, auto: true, shadowNudge: true, dispatch });
+                return dispatch.outcome === "enqueued" ? "sent" : "skipped";
+              } catch (e) {
+                log(`answer-shadow nudge ${target.id}: ${(e as Error).message}`);
+                return "skipped";
+              }
+            },
+            recordCard: mirrored && !stack
+              ? async (r, outcome, markNeedsCheck) => {
+                  await recordShadowCard({
+                    paneId: mirrored.paneId,
+                    tab: mirrored.tab,
+                    note: formatShadowCardNote(r, outcome),
+                    markNeedsCheck,
+                    log,
+                  });
+                }
+              : undefined,
+            log,
+          });
+        }
         // Card sma-bot-lost-turns: the answer has posted; a restart while the voice audio still plays must not run it again.
         if (savedJobs.settle(id)) saveQueue();
-        if (!voice && answer && speakable(spokenSource)) void addSpeakButton(answer, spokenSource, audioName(text));
         if (planRun && isPlanAnswer(res.stdout)) await target.send({ content: "📝 Plan ready.", components: [sessionCmds.planRow()], ...QUIET }).catch(() => {});
         answer = (await postEarlierExtras(target, res, msg).catch((e) => void log(`earlier extras: ${(e as Error).message}`))) ?? answer;
         const file = await audio;
@@ -2359,7 +4726,7 @@ async function handle(
       }
       if (asOwner?.fromVoice) void voicechat.stopHold();
       if (res?.timedOut && !res.cancelled && timeLimitContinue(msg.channelId, parentId, CONFIG.timeLimitContinueChannelIds, CONFIG.unrestrictedChannelIds)) {
-        // Owner 2026-10-19 (Qwen + Example Activity – dev): continue the same session after the time limit; ❌ Stop ends the loop.
+        // Owner 2026-10-19 (Qwen + FXplex – dev): continue the same session after the time limit; ❌ Stop ends the loop.
         const n = (autoContinues.get(target.id) ?? 0) + 1;
         autoContinues.set(target.id, n);
         log(`time-limit auto-continue ${target.id} #${n}`);
@@ -2375,11 +4742,11 @@ async function handle(
         );
         return;
       }
-      // Owner 2026-10-21: a cyber refusal in the FIRSTMATE channel resets FIRSTMATE automatically (src/cyberreset.ts).
+      // Owner 2026-10-21: a provider refusal (cyber, reasoning_extraction, …) in the FIRSTMATE channel resets FIRSTMATE automatically (src/cyberreset.ts).
       if (FIRSTMATE_CHANNEL_ID && key === `mirror-${FIRSTMATE_CHANNEL_ID}` && res && !res.cancelled) {
         const sideDir = join(SESSIONS_DIR, FIRSTMATE_SESSION.key);
         const files = [newestJsonl(sideDir), mirror.byChannel(FIRSTMATE_CHANNEL_ID)?.sessionFile];
-        if (isCyberRefusal({ output: `${res.stderrTail}\n${res.stdout}`, sinceMs: startedAt ?? Date.now() - RUN_TIMEOUT_MS, files })) {
+        if (isProviderRefusal({ output: `${res.stderrTail}\n${res.stdout}`, sinceMs: startedAt ?? Date.now() - RUN_TIMEOUT_MS, files })) {
           log("cyber-reset: refusal detected in FIRSTMATE run");
           const r = await resetFirstmate({ sessionsDir: SESSIONS_DIR, sideKey: FIRSTMATE_SESSION.key, pane: FIRSTMATE_PANE, stateFile: join(STATE_DIR, "cyber-reset.json"), log }).catch((e) => ({ ok: false, pane: "failed" as const, reason: (e as Error).message }));
           log(`cyber-reset: ok=${r.ok} pane=${r.pane}${r.reason ? ` (${r.reason})` : ""}`);
@@ -2403,11 +4770,16 @@ async function handle(
       retryJobs.set(String(id), { msg, text: retryText, attachments });
       // sendText keeps the reply's dashboard link; the 🔁 Force retry (+ ⏳ Cooling down) row is added to that message.
       const coolingUntil = autoMs ? new Date(Date.now() + autoMs) : undefined;
-      answer = await sendText(target, failureText(cause, redact(detail).text, autoMs, attempt), undefined, undefined, false, undefined, undefined, [], startedAt, fmRun);
+      // Card firstmate-channel-declutter: a rate-limited FIRSTMATE run reports in 🚦-rate-limits (with a link to the message).
+      const fText = failureText(cause, redact(detail).text, autoMs, attempt);
+      const rlId = target.id === FIRSTMATE_CHANNEL_ID ? routeFirstmateSide(target.id, fText) : target.id;
+      const rlChannel = rlId !== target.id ? await privateChannel(rlId) : null;
+      answer = await sendText(rlChannel ?? target, rlChannel ? `${fText}\n-# Message: ${msg.url}` : fText, undefined, undefined, false, undefined, undefined, [], startedAt, fmRun);
       if (answer) await answer.edit({ components: [SessionCommands.retryRow(id, coolingUntil)] }).catch((e) => log(`retry button ${id}: ${(e as Error).message}`));
       else await target.send({ content: "🔁 Run it again?", components: [SessionCommands.retryRow(id, coolingUntil)], ...QUIET }).catch(() => {});
       if (autoMs) {
         autoRetried.add(msg.id);
+        autoRetryIds.add(id); // owner 2026-11-09: a run that retries by itself is not a failed job on the board
         const failMsg = answer;
         setTimeout(() => {
           const job = retryJobs.get(String(id));
@@ -2425,24 +4797,8 @@ async function handle(
       }
     },
   });
-  jobKeys.set(id, target.id);
-  // Plan P1 + card sma-bot-lost-turns: save every owner job (waiting or already running) so a restart does not lose it.
-  // A restored job replaces its old record in the same step, so the file never holds both or neither.
-  if (asOwner?.replaces) savedJobs.restored(asOwner.replaces);
-  savedJobs.add({ id, channelId: msg.channelId, messageId: msg.id, authorId, text, fromVoice: asOwner?.fromVoice, attachments, enqueuedAt: Date.now(), restarts: asOwner?.restarts });
-  saveQueue();
-  jobOwnerLinks.set(id, msg.url);
-  if (transientThread) transientThreads.set(id, transientThread);
-  // Board tag: the routed stack, FIRSTMATE general, or the stack of a mapped topic channel.
-  const tagged = stack ?? (mirrored?.channelId === FIRSTMATE_CHANNEL_ID && !threadId ? stackRouter.stack(GENERAL) : stackRouter.stackByChannel(msg.channelId, parentId));
-  // Card stack-coverage: a job with no routed or mapped stack gets a fallback stack for the Master queue only
-  // (channel boards keep showing only real stacks; review finding 5).
-  if (!tagged) { const fb = stackRouter.stackForJob(msg.channelId, parentId, mirrored?.name ?? (msg.channel as { name?: string }).name ?? "", text); if (fb) jobStacksFallback.set(id, fb.name); }
-  if (tagged) jobStacks.set(id, tagged.name);
-  // Stack status (FIRSTMATE board 🧭 section, stacks.json, /health): stack-thread jobs only, never topic-channel text.
-  if (stack) stackRouter.track(id, stack, preview, msg.url, msg.id, queue.status().running.some((r) => r.id === id));
-  jobLinks.set(id, msg.url);
-  // UX item 5: no Working… within 60 s and no normal reason (it is not behind this channel's own job): post a check.
+  if (asOwner?.dispatch) asOwner.dispatch.outcome = "enqueued";
+  fastGate?.release(); // card jev-fast-router: the next message of this place may go now (order kept)
   setTimeout(() => {
     const st = queue.status();
     const started = st.running.some((r) => r.id === id);
@@ -2461,8 +4817,16 @@ async function handle(
     const note = await msg.reply({ content: "⏳ Queued.", components: [cancelRow(id)], ...QUIET }).catch(() => null);
     // Race: the job can start (or be cancelled) while this reply is in flight. Then onStart found no note and
     // posted Working… at the bottom; a late note must not keep a Cancel button for a running job.
-    if (note && noteIsLate(id, queue.status().queued.map((q) => q.id))) void note.delete().catch(() => {});
-    else if (note) {
+    if (note && noteIsLate(id, queue.status().queued.map((q) => q.id))) {
+      void finalizeStatusChrome(note, {
+        channelId: target.id,
+        firstmateChannelId: FIRSTMATE_CHANNEL_ID,
+        outcome: "replaced",
+        kind: "queued",
+        jobId: id,
+        hub: turboHub,
+      });
+    } else if (note) {
       queuedNotes.set(id, note);
       jobLinks.set(id, note.url); // owner 2026-10-15: board links go to the note with Cancel
       const saved = savedJobs.get(id);
@@ -2475,7 +4839,7 @@ async function handle(
     if (queueBoards.has(target.id)) await editBoard(target.id, `\n➕ **Queued:** ${maskedLabelText(preview)} (#${place} in line)`);
     else if (queueBoxAllowed(target.id, FIRSTMATE_CHANNEL_ID)) {
       const text = renderBoard(target.id, []);
-      const sent = await target.send({ content: text, components: [checkRow(target.id)], ...QUIET }).catch(() => null);
+      const sent = await target.send({ content: text, components: boardComponents(target.id).rows, ...QUIET }).catch(() => null);
       if (sent) queueBoards.set(target.id, { msg: sent, text, recent: [] });
     }
     if (queueBoxAllowed(target.id, FIRSTMATE_CHANNEL_ID)) keepBoardLast(target.id);
@@ -2501,10 +4865,19 @@ async function startTriage(i: Incident): Promise<{ started: boolean; reason?: st
     const { id } = queue.enqueue({
       key: thread.id,
       label: `#omp-alerts triage ${i.key}`,
+      channelId: thread.id,
       preview: `triage ${i.key}`,
+      onRegistered: (regId) => {
+        jobKeys.set(regId, thread.id);
+      },
+      onCancel: () => {
+        triage.release(i.key);
+        jobKeys.delete(id);
+        log(`triage ${i.key}: cancelled before start; released triage.active`);
+      },
       // The prompt is built when the queued run starts, so the voice rule reflects the state at that moment.
       run: () =>
-        runOmp(
+        runOmpTracked(
           thread.id,
           TRIAGE_CWD,
           buildPrompt({
@@ -2515,6 +4888,7 @@ async function startTriage(i: Incident): Promise<{ started: boolean; reason?: st
             followUp: false,
           }),
           { channelId: thread.id },
+          { modelSource: "triage" },
         ),
       onDone: async (res, err) => {
         triage.finish(i.key);
@@ -2523,11 +4897,10 @@ async function startTriage(i: Incident): Promise<{ started: boolean; reason?: st
         log(`triage ${i.key} done ok=${res?.ok ?? false} code=${res?.code ?? "n/a"}`);
         if (err) return void (await sendText(thread, `❌ Triage run failed: ${redact((err as Error).message).text.slice(0, 300)}`));
         if (res?.cancelled) return void (await sendText(thread, "🛑 Triage run stopped."));
-        if (res?.ok) return void (await sendText(thread, res.stdout));
+        if (res?.ok) return void (await sendText(thread, res.stdout, undefined, undefined, false, undefined, undefined, [], undefined, undefined, undefined, modelWithThinking(withCtx(res.model ?? models.defaultModel(), res.sessionFile), res.thinking ?? lastThinking(res.sessionFile))));
         await sendText(thread, `❌ Triage run ended with exit ${res?.code ?? "n/a"}${res?.timedOut ? " (time limit)" : ""}.`);
       },
     });
-    jobKeys.set(id, thread.id);
     log(`triage ${i.key}: started in thread ${thread.id} (job ${id})`);
     return { started: true };
   } catch (e) {
@@ -2547,6 +4920,7 @@ class NotContinued extends Error {}
  * (`omp -p --resume` of the pane's session, through the queue), only when no live omp holds the session.
  */
 async function onWatch(e: MirrorEntry, a: WatchAction): Promise<void> {
+  if (e.archived) return;
   const ch = await mirror.channel(e.channelId);
   if (!ch) return;
   const say = async (text: string) => {
@@ -2559,20 +4933,43 @@ async function onWatch(e: MirrorEntry, a: WatchAction): Promise<void> {
   }
   if (a.kind === "resumed") return say(`▶️ **${e.tab}** · resumed: the session is active again`);
   const msg = oneLine(a.message, 160);
+  // Card autocontinue-fable-429: a 429 waits for the provider's retry-after; it never counts and never fails.
+  // Saved in the watch state (src/stall.ts error.until), so the wait survives a bot restart; the tick continues then.
+  const waited = e.watch?.error?.until !== undefined;
+  const waitRateLimit = async (until: number, counted: boolean) => {
+    if (!e.watch || e.archived) return;
+    if (counted && a.kind === "continue") e.watch.continues?.pop();
+    e.watch.error = { message: a.message, ts: Date.now(), until };
+    mirror.save();
+    log(`mirror: auto-continue ${e.machine}:${e.paneId} ${rateLimitLine(until)}`);
+    await say(`⏸️ **${e.tab}** · ${rateLimitLine(until)} (${msg}). The automatic continue runs then.`);
+  };
+  const limitedAt = waited ? null : rateLimitUntil(a.message, Date.now());
+  if (limitedAt !== null) return waitRateLimit(limitedAt, true);
   if (a.kind === "limit")
     return say(`⏸️ **${e.tab}** · the turn stopped on a transient error (${msg}). Not continued: ${MAX_CONTINUES} automatic continues in the last hour already.`);
   log(`mirror: auto-continue ${e.machine}:${e.paneId} attempt ${a.attempt} (${msg})`);
   await say(`🔁 **${e.tab}** · the turn stopped on a transient error (${msg}). Continuing it automatically (attempt ${a.attempt} of ${MAX_CONTINUES} per hour).`);
+  await startContinue();
+  async function startContinue(): Promise<void> {
   const where = `#${e.name}`;
   const { id } = queue.enqueue({
     key: `mirror-${e.channelId}`, // same key as Discord messages in this channel: never two runs at once
     label: `${where} automatic continue`,
+    channelId: ch!.id,
     preview: "automatic continue",
-    run: () =>
-      runMirrored(
+    onRegistered: (regId) => {
+      jobKeys.set(regId, ch!.id);
+    },
+    onCancel: () => {
+      jobKeys.delete(id);
+    },
+    run: async () => {
+      if (e.archived) throw new NotContinued("pane closed");
+      const res = await runMirrored(
         e.channelId,
         null,
-        ch,
+        ch!,
         {
           source: { kind: "bridge", reason: "automatic continue after a transient provider error; owner decision 2026-10-16 lets stopped agents continue on their own" },
           content: `Continue: the previous turn stopped on a transient error (${msg}).`,
@@ -2580,24 +4977,36 @@ async function onWatch(e: MirrorEntry, a: WatchAction): Promise<void> {
           where,
         },
         true,
-      ),
+        undefined,
+        undefined,
+        null,
+        false,
+        channelRunOverrides(e.channelId, null, CONFIG).thinking ?? null,
+      );
+      // Only the provider's error text, and never for a run the owner stopped or that hit the time limit.
+      const until = res.ok || res.cancelled || res.timedOut ? null : rateLimitUntil(res.stderrTail, Date.now());
+      if (until !== null) throw new RateLimited(until);
+      return res;
+    },
     onDone: async (res, err) => {
       jobKeys.delete(id);
+      if (e.archived) return;
       noteApiFallback(res, "a background run");
+      if (err instanceof RateLimited) return waitRateLimit(err.until, false);
       if (err instanceof NotContinued) {
-        e.watch?.continues?.pop(); // nothing ran: it does not count
+        if (!waited) e.watch?.continues?.pop(); // nothing ran: it does not count (a saved rate-limit wait pushed none)
         mirror.save();
         return say(`⏸️ **${e.tab}** · not continued: ${err.message}.`);
       }
       if (err) return say(`❌ **${e.tab}** · automatic continue failed: ${redact((err as Error).message).text.slice(0, 300)}`);
       if (res?.ok) {
-        await sendText(ch, `🔁 **${e.tab}** · automatic continue\n${res.stdout}`);
+        await sendText(ch!, `🔁 **${e.tab}** · automatic continue\n${res.stdout}`, undefined, undefined, false, undefined, undefined, [], undefined, undefined, undefined, modelWithThinking(withCtx(res.model ?? models.defaultModel(), res.sessionFile), res.thinking ?? lastThinking(res.sessionFile)));
         return;
       }
       await say(`❌ **${e.tab}** · automatic continue ended with exit ${res?.code ?? "n/a"}${res?.timedOut ? " (time limit)" : ""}.`);
     },
   });
-  jobKeys.set(id, ch.id);
+  }
 }
 
 /** P1 + card sma-bot-lost-turns: queue the jobs saved before the restart again, in their old order (running ones once). */
@@ -2609,8 +5018,19 @@ async function restoreQueue(): Promise<void> {
     try {
       const ch = await client.channels.fetch(j.channelId).catch(() => null);
       const msg = ch?.isTextBased() ? await ch.messages.fetch(j.messageId).catch(() => null) : null;
-      // The old "⏳ Queued." / "Working…" note has a Cancel or Stop button for the old job id: remove it (a new note follows).
-      if (j.noteId && ch?.isTextBased()) void ch.messages.fetch(j.noteId).then((n) => n.delete()).catch(() => {});
+      // The old "⏳ Queued." / "Working…" note has a Cancel or Stop button for the old job id: finalize safely (edit in place in FIRSTMATE, delete elsewhere).
+      if (j.noteId && ch?.isTextBased()) {
+        void ch.messages.fetch(j.noteId).then((n) =>
+          finalizeStatusChrome(n, {
+            channelId: j.channelId,
+            firstmateChannelId: FIRSTMATE_CHANNEL_ID,
+            outcome: "replaced",
+            kind: "working",
+            jobId: j.id,
+            hub: turboHub,
+          }),
+        ).catch(() => {});
+      }
       if (!msg) {
         savedJobs.restored(j);
         log(`queue: saved job ${j.id} dropped (message ${j.messageId} not found)`);
@@ -2636,22 +5056,125 @@ async function restoreQueue(): Promise<void> {
   saveQueue();
 }
 
-// discord.js waits out 429s silently; log them so stalls (for example board reprints) are visible.
-client.rest.on("rateLimited", (i) => log(`rate limited ${i.method} ${i.route} wait=${i.timeToReset}ms global=${i.global}`));
+// discord.js waits out 429s silently; log them so stalls (for example board reprints) are visible. `major` is the
+// route's channel id, so a check can tell which channel hits the limit (card master-queue-rate-limit-fix).
+client.rest.on("rateLimited", (i) => log(`rate limited ${i.method} ${i.route} major=${i.majorParameter} wait=${i.timeToReset}ms global=${i.global}`));
 
 const ASKS_FILE = join(STATE_DIR, "asks.json");
 setAnswerSource(() => answeredMenuIds(ASKS_FILE));
+setOpenMenuSource(() => openMenuMsgIds(ASKS_FILE)); // card ux-answer-moves-card: a card still waiting on another open menu stays
 client.once(Events.ClientReady, () => setTimeout(renameStackThreads, 15_000));
+// Card firstmate-channel-declutter (owner 2026-11-20): every hour remove FIRSTMATE clutter the bot posted
+// (/usage, terminal replies, reminders, rate-limit notices at once; restart, secret-receipt and account-limit notices after 24 h).
+const sweepFirstmate = async (): Promise<void> => {
+  const ch = FIRSTMATE_CHANNEL_ID ? await privateChannel(FIRSTMATE_CHANNEL_ID) : null;
+  const botId = client.user?.id;
+  if (!ch || !botId || !("messages" in ch)) return;
+  // Up to 5 pages back, until past 25 h (a busy channel pushes day-old notices off the first page).
+  const all: Message[] = [];
+  let before: string | undefined;
+  for (let p = 0; p < 5; p++) {
+    const got = await ch.messages.fetch({ limit: 100, ...(before ? { before } : {}) });
+    if (!got.size) break;
+    all.push(...got.values());
+    before = got.last()?.id;
+    if ((got.last()?.createdTimestamp ?? 0) < Date.now() - 25 * 3600_000) break;
+  }
+  const msgs: SweepMsg[] = all.map((m) => ({ id: m.id, authorId: m.author.id, content: m.content, createdMs: m.createdTimestamp, components: m.components.length, interaction: null }));
+  for (const d of pickDeletions(msgs, botId, Date.now())) {
+    await ch.messages.delete(d.id).then(() => log(`firstmate sweep: deleted ${d.id} (${d.kind})`)).catch((e: Error) => log(`firstmate sweep ${d.id}: ${e.message}`));
+  }
+};
+// Card fm-no-deletes-all (owner 2026-11-22): "No more deleting at FIRSTMATE." sweepFirstmate is no longer scheduled.
+void sweepFirstmate;
+// Card usage-channel (owner 2026-11-22): 📊-usage next to FIRSTMATE keeps one /usage message, edited every 60 s.
+let usageChannelId = CONFIG.usageChannelId ?? "";
+const usageChannel = new UsageChannel({
+  render: () => usageReportMessage(OMP_BIN),
+  getChannelId: () => usageChannelId,
+  createChannel: async () => {
+    const fm = FIRSTMATE_CHANNEL_ID ? await client.channels.fetch(FIRSTMATE_CHANNEL_ID).catch(() => null) : null;
+    const guild = await client.guilds.fetch(GUILD_ID);
+    const parent = fm && "parentId" in fm ? fm.parentId : null;
+    const position = fm && "position" in fm && typeof fm.position === "number" ? fm.position + 1 : undefined;
+    const ch = await guild.channels.create({ name: USAGE_CHANNEL_NAME, type: ChannelType.GuildText, parent, ...(position !== undefined ? { position } : {}), topic: "Live /usage, updated every minute by the bot." });
+    return ch.id;
+  },
+  saveChannelId: (id) => {
+    const changed = usageChannelId !== id;
+    usageChannelId = id;
+    CONFIG.usageChannelId = id; // mirror #sort reads it at once
+    saveUsageChannelId(CONFIG_FILE, id);
+    if (changed) void channelGuide.syncAll();
+  },
+  botMessages: async (id) => {
+    const ch = await privateChannel(id);
+    if (!ch || !("messages" in ch)) return null;
+    const got = await ch.messages.fetch({ limit: 50 });
+    return [...got.values()]
+      .filter((m) => m.author.id === client.user?.id && !isChannelGuide(m.content))
+      .map((m) => ({
+        id: m.id,
+        content: m.content,
+        embeds: m.embeds.map((e) => ({
+          title: e.title ?? undefined,
+          description: e.description ?? undefined,
+          color: e.color ?? undefined,
+        })),
+      }));
+  },
+  send: async (id, msg) => {
+    const ch = await privateChannel(id);
+    if (!ch) throw new Error(`usage channel ${id} not reachable`);
+    return (await ch.send({ content: msg.content, embeds: msg.embeds, ...QUIET })).id;
+  },
+  edit: async (id, mid, msg) => {
+    const ch = await privateChannel(id);
+    if (!ch || !("messages" in ch)) throw new Error(`usage channel ${id} not reachable`);
+    await ch.messages.edit(mid, { content: msg.content, embeds: msg.embeds, allowedMentions: { parse: [] } });
+  },
+  log,
+});
+client.once(Events.ClientReady, () => {
+  setTimeout(() => void usageChannel.tick(), 20_000);
+  setInterval(() => void usageChannel.tick(), USAGE_TICK_MS);
+});
+// Card jev-voice-warm-front: the resident light processes start with the bot (fast router on, `fastRouter.warm`).
+client.once(Events.ClientReady, () => {
+  if (!CONFIG.features.fastRouter || !fastSettings.warm) return;
+  warmCall.start();
+  warmText.start();
+});
 // Card answered-menu-clears-block (owner 2026-11-05): one repair at start. A card still blocked on a menu the owner
 // already answered gets the answer, loses q and leaves the ⛔ Blocked list.
-client.once(Events.ClientReady, () => {
+// Card ux-answer-moves-card (owner 2026-11-12): also, at start and every 10 min, a card that an answered ask set
+// names (card=) and that still waits with no tracker write since the answer, so an answer the live path missed
+// moves it too. Each pass writes only the cards it computed (`only`).
+function repairAnswered(startup: boolean): void {
   try {
     const answers = answeredMenuIds(ASKS_FILE);
-    const mids = answeredBlockedRefs(parseCards(readFileSync(ITEMS_FILE, "utf8")), answers, blockedReceipts(join(FM_DIR, "receipts")));
-    if (mids.length) void markQueued({ messageIds: mids, itemIds: [] }, { log, answers }).then((ids) => ids.length && log(`answered-blocked repair: ${ids.join(", ")}`));
+    const items = parseCards(readFileSync(ITEMS_FILE, "utf8"));
+    const blockedAt = blockedReceipts(join(FM_DIR, "receipts"));
+    const old = startup ? answeredBlockedRefs(items, answers, blockedAt) : [];
+    const oldCards = items.filter((c) => c.id && old.includes(messageIdOf(c.q) ?? "")).map((c) => c.id!);
+    const bySet = answeredCardRefs(items, asks.answeredCards(), blockedAt, { openMenus: openMenuMsgIds(ASKS_FILE) });
+    const mids = [...new Set([...old, ...bySet.messageIds])];
+    if (!mids.length) return;
+    void markQueued({ messageIds: mids, itemIds: [] }, { log, answers, only: new Set([...oldCards, ...bySet.cards]) }).then((ids) => {
+      if (!ids.length) return;
+      log(`answered-blocked repair: ${ids.join(", ")}`);
+      needsYou?.schedule(1_000);
+    });
   } catch (e) {
     log(`answered-blocked repair: ${(e as Error).message}`);
   }
+}
+client.once(Events.ClientReady, () => {
+  repairAnswered(true);
+  setInterval(() => repairAnswered(false), 10 * 60_000);
+  // Card autogrind-auto-decider: interrupted auto answer turns, then the daily digest check every 10 min.
+  void resendAutoTurns().catch((e) => log(`auto-decide resend: ${(e as Error).message}`));
+  setInterval(() => void autoDecideDigest().catch((e) => log(`auto-decide digest: ${(e as Error).message}`)), 10 * 60_000);
 });
 client.once(Events.ClientReady, () => {
   // Owner 2026-10-26 (no-unknown-channel): drop dead stack thread ids at startup and every 5 min; the next routed
@@ -2660,6 +5183,22 @@ client.once(Events.ClientReady, () => {
   validate();
   setInterval(validate, 5 * 60_000);
   setInterval(() => void deleteStalePointers(), 60_000); // card delete-answered-pointers
+  // Card ask-answer-once (owner 2026-11-10): close open copies of a question that is answered or asked twice.
+  const sweep = () => {
+    const r = asks.sweepRepeats();
+    for (const c of r.closed) { answerLogged.add(c.setId); void editCopyMenus(c); }
+    for (const c of r.duplicates) void editCopyMenus(c, "↪️ Duplicate of an earlier open copy of this question; answer that one.");
+    for (const f of r.filled) {
+      const mids = filledRepeatMessageIds(f);
+      if (mids.length) void editCopyMenuIds(f.channelId, mids);
+    }
+    if (r.closed.length || r.duplicates.length) {
+      log(`ask sweep: closed ${r.closed.length} answered repeat(s), ${r.duplicates.length} duplicate(s): ${[...r.closed, ...r.duplicates].map((c) => c.setId).join(",")}`);
+      setTimeout(() => void deleteStalePointers(), 1_500);
+    }
+  };
+  sweep();
+  setInterval(sweep, 60_000);
 });
 client.once(Events.ClientReady, () => {
   // Card discord-charts: run owner messages the bot missed (state/replay.json, see src/replay.ts), once.
@@ -2683,17 +5222,177 @@ client.once(Events.ClientReady, () => {
 client.once(Events.ClientReady, (c) => {
   // Keep the ~1.5 s home-directory walk off the main thread: prime now, refresh every 50 s.
   void refreshDiscovery();
-  void refreshSecretValues();
-  setInterval(() => { void refreshDiscovery(); void refreshSecretValues(); }, 50_000);
+  void refreshSecretValues().finally(() => syncCoreSecrets());
+  setInterval(() => { void refreshDiscovery(); void refreshSecretValues().finally(() => syncCoreSecrets()); }, 50_000);
   log(`READY as ${c.user.tag} (${c.user.id}); guilds=${c.guilds.cache.size}`);
   log(`mirror: ${mirror.entries.filter((e) => !e.archived).length} channels; messages never type into panes (quick-reply buttons do, guarded)`);
+  // Card ux-ask-or-bounce: a terminal reply that asks the owner without an ask block gets a menu (listed choices,
+  // yes/no) or goes back to the job with a "use an ask block" notice (once per channel per BOUNCE_COOLDOWN_MS).
+  const bouncedAt = new Map<string, number>();
+  const bouncing = new Set<string>();
+  const replySeq = new Map<string, number>();
+  // Questions already bounced or menu-posted per channel: a job that repeats the same free-text question in later
+  // replies must not give the owner a second menu (owner 2026-11-14, "double question").
+  const askedQuestions = new Map<string, AskedQuestion[]>();
+  // Card egm-visuals-gate: a reply that names an EGM document without a picture gets a channel note and a picture
+  // bounce to the job (own cooldown; the job queue drops it when an ask bounce for the same reply is queued).
+  const pictureBouncedAt = new Map<string, number>();
   const post = async (channelId: string, text: string) => {
     const ch = await mirror.channel(channelId);
     if (!ch) return;
-    const last = await sendText(ch, text);
+    const gate = gateOwnerQuestion(text);
+    // A newer terminal reply makes a bounce still waiting (or still being decided) for this pane stale.
+    const seq = (replySeq.get(channelId) ?? 0) + 1;
+    replySeq.set(channelId, seq);
+    const paneNow = mirror.byChannel(channelId)?.paneId;
+    // A dropped picture or shadow bounce is no question: only dropped ask bounces clear the pending question records.
+    const askWaiting = !!paneNow && !!jobQueue.queues.get(paneNow)?.items.some((x) => x.bot && x.kind !== "picture" && x.kind !== "shadow");
+    if (paneNow && jobQueue.dropBot(paneNow) > 0 && askWaiting) askedQuestions.set(channelId, dropPending(askedQuestions.get(channelId) ?? []));
+    if (gate.kind !== "none") log(`ask gate ${channelId}: ${gate.kind} (${gate.question.slice(0, 80)})`);
+    const sent = gate.kind === "menu" ? gate.text : text;
+    // Same upload prediction as sendText: trusted mode uploads 📎 attach files; diagram blocks become PNGs.
+    const pic = pictureCheck({ route: "mirror", text: sent, files: trusted() ? extractAttachments(sent).files.map((f) => f.path) : [], pane: paneNow }, log);
+    const paneSink: SendSink = { messages: [], asks: [] };
+    const last = await sendText(ch, sent, undefined, undefined, false, undefined, undefined, [], undefined, undefined, undefined, undefined, false, paneSink);
+    if (last) terminalReplies.set(channelId, { id: last.id, url: last.url });
+    // Card answer-shadow-jev: shadow terminal replies strictly after a delivered owner ask (never an earlier turn).
+    const paneText = paneSink.lastText;
+    const deliveredAsk = paneText ? deliveredPaneOwnerAsk.get(channelId) : undefined;
+    const readyForShadow =
+      Boolean(paneText && deliveredAsk) &&
+      !jobQueue.hasOwnerItem(paneNow ?? "") &&
+      isAfter(paneText!.id, deliveredAsk!.afterId);
+    if (readyForShadow && paneText && deliveredAsk) {
+      deliveredPaneOwnerAsk.delete(channelId);
+      if (Date.now() - deliveredAsk.at <= PANE_ASK_TTL_MS) {
+        const paneEntry = mirror.byChannel(channelId);
+        const cleanReply = extractAsk(text.replace(/^🖥️ \*\*[^*]+\*\* · terminal reply\n/, "")).text;
+        const paneParentId = ch.isThread() ? ch.parentId : null;
+        const paneChName = paneEntry?.name ?? ("name" in ch && typeof ch.name === "string" ? ch.name : undefined);
+        void runAnswerShadow({
+          config: CONFIG.answerShadow,
+          runKey: `pane:${channelId}:${deliveredAsk.msgId}`,
+          channelId,
+          askText: deliveredAsk.askText,
+          answerText: cleanReply,
+          answerContent: paneText.content,
+          skip: {
+            isVoice: deliveredAsk.isVoice,
+            isMenuPick: deliveredAsk.isMenuPick,
+            channelId,
+            parentId: paneParentId,
+            channelName: paneChName,
+            authDropsChannelId: AUTH_DROPS_CHANNEL_ID,
+            voiceChannelIds: [VOICE_CHANNEL_ID, VOICE_TRANSCRIPT_CHANNEL_ID],
+            alertChannels: ALERT_CHANNELS,
+          },
+          judge: shadowJudge,
+          nudgeCap: shadowNudgeCap,
+          editAnswer: async (next) => {
+            await paneText.edit({ content: next, allowedMentions: { parse: [] } });
+          },
+          nudge: async (prompt, res) => {
+            if (replySeq.get(channelId) !== seq) return "skipped";
+            const d = await mirror.decide(channelId, null, FIRSTMATE_CHANNEL_ID).catch(() => null);
+            if (replySeq.get(channelId) !== seq) return "skipped";
+            if (d?.mode !== "busy") return "ended";
+            const queued = jobQueue.add(d.entry.paneId, {
+              messageId: paneText.id,
+              channelId,
+              noteId: null,
+              url: paneText.url,
+              text: prompt,
+              bot: true,
+              kind: "shadow",
+              shadowLine: formatShadowCardNote(res, "needs check"),
+            });
+            if (!queued) return "skipped";
+            void jobQueue.tick();
+            return "sent";
+          },
+          recordCard: paneEntry
+            ? async (r, outcome, markNeedsCheck) => {
+                await recordShadowCard({
+                  paneId: paneEntry.paneId,
+                  tab: paneEntry.tab,
+                  note: formatShadowCardNote(r, outcome),
+                  markNeedsCheck,
+                  log,
+                });
+              }
+            : undefined,
+          log,
+        });
+      }
+    }
+    const picRoute = pictureBounceRoute({ miss: !!pic && !pic.picture, sent: !!last, pane: !!paneNow, lastAt: pictureBouncedAt.get(channelId), now: Date.now() });
+    if (picRoute === "cooling") log(`egm picture ${channelId}: bounce cooling (${pic!.doc})`);
+    if (picRoute === "bounce" && pic && last && paneNow) {
+      const doc = pic.doc;
+      pictureBouncedAt.set(channelId, Date.now());
+      void (async () => {
+        const note = await ch.send({ content: pictureNote(doc), ...QUIET }).catch(() => null);
+        if (replySeq.get(channelId) !== seq) {
+          pictureBouncedAt.delete(channelId);
+          return void (note && (await note.delete().catch(() => undefined)));
+        }
+        let queued = false;
+        try {
+          queued = jobQueue.add(paneNow, { messageId: last.id, channelId, noteId: note?.id ?? null, url: last.url, text: pictureNotice(doc, { pane: paneNow }), bot: true, kind: "picture", note: PICTURE_DELIVERED });
+        } catch (e) {
+          log(`egm picture ${channelId}: bounce not queued (${(e as Error).message})`);
+        }
+        if (!queued) {
+          pictureBouncedAt.delete(channelId);
+          await note?.delete().catch(() => undefined);
+        }
+        log(`egm picture ${channelId}: bounce ${queued ? "queued" : "skipped"} (${doc})`);
+      })().catch((e: Error) => log(`egm picture bounce ${channelId}: ${e.message}`));
+    }
+    if (gate.kind === "bounce" && last) {
+      const question = gate.question;
+      const repeat = isRepeatQuestion(question, askedQuestions.get(channelId) ?? [], Date.now());
+      const remember = (pending: boolean) => askedQuestions.set(channelId, recordAsked(askedQuestions.get(channelId) ?? [], question, Date.now(), pending));
+      const cooling = bouncing.has(channelId) || Date.now() - (bouncedAt.get(channelId) ?? 0) < BOUNCE_COOLDOWN_MS;
+      if (!cooling && !repeat) bouncing.add(channelId);
+      // Off the tail loop: decide() may ssh to the Mac. A bounce that cannot reach the job posts a fallback menu.
+      void (async () => {
+        const d = cooling || repeat ? null : await mirror.decide(channelId, null, FIRSTMATE_CHANNEL_ID).catch(() => null);
+        const paneId = d?.mode === "busy" ? d.entry.paneId : null;
+        const r = bounceRoute({ stale: replySeq.get(channelId) !== seq, cooling, live: !!paneId, ownerWaiting: !!paneId && jobQueue.hasOwnerItem(paneId), repeat });
+        log(`ask gate ${channelId}: bounce -> ${r.route} (${r.why})`);
+        if (r.route === "skip") return;
+        if (r.route === "menu" || !paneId) {
+          if (await sendText(ch, fallbackMenu(question))) remember(false);
+          return;
+        }
+        const note = await ch.send({ content: BOUNCE_NOTE, ...QUIET }).catch(() => null);
+        if (replySeq.get(channelId) !== seq) return void (note && (await note.delete().catch(() => undefined)));
+        let queued = false;
+        // Card egm-visuals-gate: the ask bounce replaces a waiting picture bounce for this reply; that picture request
+        // never reaches the job, so its cooldown ends too.
+        const replacesPicture = !!jobQueue.queues.get(paneId)?.items.some((x) => x.kind === "picture" && x.messageId === last.id);
+        try {
+          queued = jobQueue.add(paneId, { messageId: last.id, channelId, noteId: note?.id ?? null, url: last.url, text: bounceNotice(question, { pane: paneId }), bot: true, note: BOUNCE_DELIVERED, question });
+        } catch (e) {
+          log(`ask gate ${channelId}: bounce not queued (${(e as Error).message})`);
+        }
+        if (queued) {
+          bouncedAt.set(channelId, Date.now());
+          if (replacesPicture) pictureBouncedAt.delete(channelId);
+          remember(true);
+        } else {
+          await note?.delete().catch(() => undefined);
+          if (await sendText(ch, fallbackMenu(question))) remember(false);
+        }
+      })()
+        .catch((e: Error) => log(`ask gate bounce ${channelId}: ${e.message}`))
+        .finally(() => {
+          if (!cooling && !repeat) bouncing.delete(channelId);
+        });
+    }
     // Card tts-on-demand: terminal replies get the 🔊 button too (owner: "under every response"); the header line is not spoken.
-    const spoken = mirrorSpokenSource(text);
-    if (last && speakable(spoken)) void addSpeakButton(last, spoken, audioName(spoken));
+    // 🔊: sendText adds it to the last answer-text message (owner 2026-11-14).
   };
   // Owner 2026-10-15: one silent status message per pane turn, edited in place (privacy filter applied).
   // Orca #4 (owner 2026-10-19): it carries a "📜 Last 40 lines" button (edits add it to older messages too).
@@ -2705,9 +5404,11 @@ client.once(Events.ClientReady, (c) => {
     if (!ch) return msgId;
     const content = prepareOutbound(text).messages[0]?.content.slice(0, 2000) ?? "";
     const scroll = new ButtonBuilder().setCustomId(`${SB_PREFIX}${channelId}`).setLabel(`Last ${SCROLLBACK_LINES} lines`).setEmoji("📜").setStyle(ButtonStyle.Secondary);
+    const inspect = new ButtonBuilder().setCustomId(jobInspectId({ kind: "channel", id: channelId })).setLabel("Inspect").setEmoji("🔍").setStyle(ButtonStyle.Secondary);
     const pane = mirror.byChannel(channelId);
-    const row = new ActionRowBuilder<ButtonBuilder>().addComponents(scroll);
-    if (pane && !pane.archived) row.addComponents(new ButtonBuilder().setCustomId(paneStopId(pane)).setLabel("Stop").setEmoji("❌").setStyle(ButtonStyle.Danger));
+    const row = new ActionRowBuilder<ButtonBuilder>().addComponents(scroll, inspect);
+    // Card status-stop-only-working: Stop only while the turn works (a finished card with Stop looked still running).
+    if (pane && !pane.archived && isWorkingCard(text)) row.addComponents(new ButtonBuilder().setCustomId(paneStopId(pane)).setLabel("Stop").setEmoji("❌").setStyle(ButtonStyle.Danger));
     const components = [row];
     if (msgId && "messages" in ch) {
       const old = await ch.messages.fetch(msgId).catch(() => null);
@@ -2719,12 +5420,15 @@ client.once(Events.ClientReady, (c) => {
     return own(await ch.send({ content, components, ...QUIET })).id;
   };
   // Card job-status-last: keep the status card the last message (debounced move, stray cards deleted).
+  // Card status-board-loop: the 📋 Master queue (FIRSTMATE) and ⏳ Queue boxes stay below the card; they never move it.
+  const staysBelow = (content: string): boolean => isMasterBoard(content) || isBoardText(content);
   statusKeeper = new StatusKeeper({
     log,
+    staysBelow,
     move: async (channelId) => {
       const ch = await mirror.channel(channelId);
       if (!ch || !("messages" in ch)) return;
-      const id = await moveCard(ch as unknown as CardChannel, client.user?.id, mirror.statusMsg(channelId), (c) => own(c as Message) as unknown as CardMsg, QUIET);
+      const id = await moveCard(ch as unknown as CardChannel, client.user?.id, mirror.statusMsg(channelId), (c) => own(c as Message) as unknown as CardMsg, QUIET, staysBelow);
       if (id) mirror.setStatusMsg(channelId, id);
     },
   });
@@ -2737,8 +5441,36 @@ client.once(Events.ClientReady, (c) => {
       await keeper?.lock(e.channelId, () => keeper.moveNow(e.channelId)).catch(() => undefined);
     }
   });
-  setInterval(() => void mirror.sync().then(() => jobQueue.tick()), 15_000); // new/closed tabs (was 60 s)
+  setInterval(
+    () =>
+      void mirror.sync().then(async () => {
+        await jobQueue.tick();
+        for (const e of mirror.entries) {
+          if (e.archived) {
+            trackMirrorPane(e.paneId, e.channelId, "archive");
+          } else if (!mirror.busy.has(e.channelId) && !jobQueue.queues.get(e.paneId)?.items.length) {
+            trackMirrorPane(e.paneId, e.channelId, "idle");
+          }
+        }
+        void syncJobStarts().catch((e) => log(`jobstart sync: ${(e as Error).message}`));
+      }),
+    15_000,
+  ); // new/closed tabs (was 60 s)
+  setTimeout(() => void syncJobStarts().catch((e) => log(`jobstart sync: ${(e as Error).message}`)), 5_000);
+  setInterval(() => void syncJobStarts().catch((e) => log(`jobstart sync: ${(e as Error).message}`)), 12_000);
   setInterval(() => void mirror.tail(post, status, onWatch, Date.now, onWait).catch((e) => log(`tail error: ${(e as Error).message}`)), 1_000); // owner 2026-10-13: near-instant (was 5 s); tail() skips overlapping runs
+  // Card job-channel-live-status-and-stack-subqueue: refresh Stack Sub-Queue boards in place every 12 s while a stack has running jobs (no-op when unchanged; never touches FIRSTMATE).
+  const STACK_SUBQUEUE_REFRESH_MS = 12_000;
+  setInterval(() => {
+    if (!client.isReady()) return;
+    const threads = { ...stackRouter.tracker.threads };
+    for (const [stackName, threadId] of Object.entries(threads)) {
+      if (!threadId || threadId === FIRSTMATE_CHANNEL_ID) continue;
+      if (!boardBusyStacks.has(stackName)) continue;
+      refreshStackSubQueueInPlace(stackName, threadId);
+    }
+  }, STACK_SUBQUEUE_REFRESH_MS);
+  personalFeed?.start();
   setTimeout(() => void limitWatch.tick().catch((e) => log(`limitwatch: ${(e as Error).message}`)), 20_000);
   setInterval(() => void limitWatch.tick().catch((e) => log(`limitwatch: ${(e as Error).message}`)), LIMIT_TICK_MS);
   setInterval(() => void approvals.tick().catch((e) => log(`approvals error: ${(e as Error).message}`)), 2_000);
@@ -2749,6 +5481,7 @@ client.once(Events.ClientReady, (c) => {
     const paused = readMaintPause() !== null;
     if (paused !== lastMaintPaused) {
       lastMaintPaused = paused;
+      queueOrchestratorActor.send(paused ? { type: "PAUSE_ON", reason: readMaintPause()?.reason } : { type: "PAUSE_OFF" });
       log(`maintenance pause ${paused ? "on: queued jobs wait" : "off: queue runs"}`);
       masterQueue?.schedule(0, true);
       for (const ch of queueBoards.keys()) keepBoardLast(ch, 0);
@@ -2757,6 +5490,10 @@ client.once(Events.ClientReady, (c) => {
   // Owner 2026-10-23 (Discord UX item 3): expired menus become "⌛ Expired · 🔁 Ask again".
   setTimeout(() => void editExpiredMenus().catch((e) => log(`expired menus: ${(e as Error).message}`)), 60_000);
   setInterval(() => void editExpiredMenus().catch((e) => log(`expired menus: ${(e as Error).message}`)), 10 * 60_000);
+  // Card ux-button-janitor: buttons of closed menus, approvals no longer pending and dead secret forms (startup + hourly).
+  // Startup waits for the expired-menu pass (1 min) and the secret-form leftover delete.
+  setTimeout(() => void buttonJanitor(), 3 * 60_000);
+  setInterval(() => void buttonJanitor(), 60 * 60_000);
   void restoreQueue().catch((e) => log(`queue restore: ${(e as Error).message}`));
   // The bot sits in 🎧 OMP Voice all the time; voice mode is on while the owner is there too.
   void (async () => {
@@ -2782,7 +5519,7 @@ const localModel = new LocalModelChat({
  * answer goes through sendText (ask menus, dashboard link, attachments, copy blocks). The sandbox is unchanged.
  */
 const LOSTOP_PREFIX = "lostop:";
-function harnessDeps(channelId: string, workDir: string) {
+function harnessDeps(channelId: string, workDir: string, modelLabel?: string) {
   const fetchCh = async () => {
     const ch = await client.channels.fetch(channelId);
     if (!ch?.isSendable()) throw new Error(`channel ${channelId} is not sendable`);
@@ -2791,12 +5528,13 @@ function harnessDeps(channelId: string, workDir: string) {
   const stopRow = () => [new ActionRowBuilder<ButtonBuilder>().addComponents(
     new ButtonBuilder().setCustomId(`${LOSTOP_PREFIX}${channelId}`).setLabel("Stop").setEmoji("❌").setStyle(ButtonStyle.Danger))];
   return {
+    host: HOST_LABEL,
     send: async (text: string, o?: { progress?: boolean }) => {
       const ch = await fetchCh();
       const m = await ch.send({ content: text, components: o?.progress ? stopRow() : [], ...(o?.progress ? QUIET : NO_PINGS) });
       return { edit: async (t: string, final?: boolean) => void (await m.edit({ content: t, components: o?.progress && !final ? stopRow() : [], allowedMentions: { parse: [] } })) };
     },
-    deliver: async (answer: string, runStartMs: number) => void (await sendText(await fetchCh(), answer, undefined, undefined, false, undefined, undefined, [], runStartMs, undefined, [workDir])),
+    deliver: async (answer: string, runStartMs: number) => void (await sendText(await fetchCh(), answer, undefined, undefined, false, undefined, undefined, [], runStartMs, undefined, [workDir], modelLabel)),
     extraSystem: [
       "Discord bridge rules (you answer in the owner's private Discord channel):",
       ASK_BLOCK_RULE,
@@ -2814,7 +5552,7 @@ const localOmps = new Map(
       ...instanceFor(i),
       tools: CONFIG.localOmpTools,
       log,
-      ...harnessDeps(id, instanceFor(i).workDir),
+      ...harnessDeps(id, instanceFor(i).workDir, LOCAL_OMP_MODEL),
     }),
   ]),
 );
@@ -2831,7 +5569,7 @@ CONFIG.veniceChannelIds.forEach((id, i) => {
       label: `${VENICE_LABEL}${suffix}`,
       profile: veniceProfile(),
       log,
-      ...harnessDeps(id, join(homedir(), "discord-scratch", `venice${suffix}`)),
+      ...harnessDeps(id, join(homedir(), "discord-scratch", `venice${suffix}`), `${VENICE_PROVIDER}/${VENICE_MODEL_ID}`),
     }),
   );
 });
@@ -2851,7 +5589,7 @@ CONFIG.uncensoredChannelIds.forEach((id, i) => {
       profile: uncensoredProfile(),
       tools: UNCENSORED_TOOLS,
       log,
-      ...harnessDeps(id, workDir),
+      ...harnessDeps(id, workDir, `${UNCENSORED_PROVIDER}/${UNCENSORED_MODEL_ID}`),
     }),
   );
 });
@@ -2876,14 +5614,18 @@ function routePinned(channel: Message["channel"], text: string): boolean {
 const needsMenuSource: MenuSource = {
   asksFile: join(STATE_DIR, "asks.json"),
   guildId: GUILD_ID,
+  // Card open-question-needsyou: a cardless set finds the card of the job that runs in its channel.
+  jobChannel: (t) => mirror.byJob(t)?.channelId,
+  log,
   chanInfo: async (id) => {
-    const ch = await client.channels.fetch(id).catch(() => null);
+    const ch = await client.channels.fetch(id).catch((e: Error) => (log(`open menus: fetch channel ${id}: ${e.message}`), null));
     if (!ch || ch.isDMBased()) return null;
     const name = "name" in ch && ch.name ? ch.name : "";
     const parent = ch.isThread() ? ch.parent : null;
     const pid = parent ? parent.parentId : "parentId" in ch ? ch.parentId : null;
     const archived = ARCHIVE_IDS.includes(pid ?? "") || (!!parent && ARCHIVE_IDS.includes(parent.id));
-    return { name, archived, finance: isFinanceChannel(id, [name, parent?.name]) };
+    const pane = mirror.byChannel(id);
+    return { name, archived, trading: isTradingChannel(id, [name, parent?.name]), firstmate: id === FIRSTMATE_CHANNEL_ID, liveJob: !!pane && !pane.archived };
   },
 };
 /** 🔔-needs-you board (owner 2026-10-22, card needs-you-channel): kept as the channel's last message. */
@@ -2898,11 +5640,18 @@ const needsYou = FIRSTMATE_CHANNEL_ID
       botId: () => client.user?.id,
       itemsFile: process.env.OMP_FM_ITEMS ?? join(FM_DIR, "items.json"),
       stateFile: join(STATE_DIR, "needs-you-state.json"),
+      stepsCopy: join(FM_DIR, "needsteps.json"),
       dash: DASHBOARD_BASE_URL,
       log,
       ownerId: OWNER_ID,
       paused: () => !!readPause(),
       alertsOnly: true,
+      // Card needsyou-no-dead-links: the stale-menu audit (🧹 lines to FIRSTMATE) reads the same menu source.
+      asksFile: needsMenuSource.asksFile,
+      chanInfo: needsMenuSource.chanInfo,
+      guildId: needsMenuSource.guildId,
+      closeMenus: closeStaleMenus,
+      jobChannel: needsMenuSource.jobChannel,
     })
   : null;
 /**
@@ -2912,17 +5661,17 @@ const needsYou = FIRSTMATE_CHANNEL_ID
 function masterJobView(id: number, label: string, preview: string | undefined): Omit<LiveJob, "state" | "since"> {
   const channelId = jobKeys.get(id) ?? "";
   const name = CHANNELS[channelId]?.name ?? label.split(" ", 1)[0]?.replace(/^#/, "");
-  // Finance channels: no message text on the FIRSTMATE board (it can carry positions or account data).
-  const title = isFinanceChannel(channelId, [name]) ? `Finance job #${id}` : preview || label;
+  // Trading channels: no message text on the FIRSTMATE board (it can carry positions or account data).
+  const title = isTradingChannel(channelId, [name]) ? `Trading job #${id}` : preview || label;
   const link = jobOwnerLinks.get(id) ?? jobLinks.get(id);
   const stack = jobStacks.get(id) ?? jobStacksFallback.get(id);
   return { id, title, channelId, ...(link ? { link } : {}), ...(stack ? { stack } : {}) };
 }
 /** Card `job` (Herdr pane/tab id or tab label) -> its mirrored Discord channel or tab name (agents.json, cached 30 s). */
-let agentsCache: { at: number; list: Array<{ machine?: string; paneId?: string; tabId?: string; tab?: string; channelId?: string; archived?: boolean }> } = { at: 0, list: [] };
-/** Live main Herdr panes/tabs (cached 30 s); null when Herdr did not answer. */
-let herdrCache: { at: number; snap: { panes: HerdrPane[]; tabs: HerdrTab[] } | null } = { at: 0, snap: null };
-function herdrSnapshot(): { panes: HerdrPane[]; tabs: HerdrTab[] } | null {
+let agentsCache: { at: number; list: Array<{ machine?: string; paneId?: string; tabId?: string; tab?: string; channelId?: string; archived?: boolean; sessionFile?: string; thinking?: string; progress?: { model?: string; thinking?: string; state?: string; subagents?: { done?: boolean }[] } }> } = { at: 0, list: [] };
+/** Live rig Herdr panes/tabs (cached 30 s); null when Herdr did not answer. */
+let herdrCache: { at: number; snap: { panes: HerdrPane[]; tabs: HerdrTab[]; boat: Set<string>; boatModels: Map<string, string> } | null } = { at: 0, snap: null };
+function herdrSnapshot(): { panes: HerdrPane[]; tabs: HerdrTab[]; boat: Set<string>; boatModels: Map<string, string> } | null {
   if (Date.now() - herdrCache.at < 30_000) return herdrCache.snap;
   const run = (what: "pane" | "tab") => {
     const r = spawnSync("herdr", [what, "list"], { encoding: "utf8", timeout: 5_000 });
@@ -2930,7 +5679,11 @@ function herdrSnapshot(): { panes: HerdrPane[]; tabs: HerdrTab[] } | null {
   };
   const panes = parseHerdrPanes(run("pane"));
   const tabs = panes ? parseHerdrTabs(run("tab")) : null;
-  herdrCache = { at: Date.now(), snap: panes && tabs ? { panes, tabs } : null };
+  // Card mq-running-where: rig panes that wrap a Boat sandbox run a live fm-boat-worker process.
+  const ps = panes && tabs ? spawnSync("ps", ["-eo", "args"], { encoding: "utf8", timeout: 5_000 }) : null;
+  const boat = ps?.status === 0 ? boatWorkerPanes(ps.stdout) : new Set<string>();
+  const boatModels = ps?.status === 0 ? boatWorkerModels(ps.stdout) : new Map<string, string>();
+  herdrCache = { at: Date.now(), snap: panes && tabs ? { panes, tabs, boat, boatModels } : null };
   return herdrCache.snap;
 }
 function masterJobPlace(job: string): JobPlace | undefined {
@@ -2941,19 +5694,35 @@ function masterJobPlace(job: string): JobPlace | undefined {
       agentsCache = { at: Date.now(), list: [] };
     }
   }
-  // Herdr ids are per host: a second machine pane can share a short id with a main pane; card jobs are main panes.
-  const a = agentsCache.list.find((x) => (x.machine ?? "main") === "main" && (x.paneId === job || x.tabId === job || x.tab === job));
+  // Herdr ids are per host: a Mac pane can share a short id with a rig pane; card jobs are rig panes.
+  const a = agentsCache.list.find((x) => (x.machine ?? "rig") === "rig" && (x.paneId === job || x.tabId === job || x.tab === job));
   // Owner 2026-10-24: a live pane without a mirror entry still names its tab; "closed tab" only when Herdr confirms it.
   const snap = herdrSnapshot();
   const live = snap ? herdrPlace(job, snap.panes, snap.tabs) : undefined;
-  if (!a) return live;
+  const host = jobHost(job, live, snap?.boat ?? new Set());
+  // Card provider-logo-emoji: the model maker's logo for the job's own session (mirror entry), when known.
+  // A Boat (⛵) job has no local session file: its worker's --model is the only source (card provider-logo-emoji).
+  const boatModel = host === "boat" ? (snap?.boatModels.get(live?.session ?? "") ?? snap?.boatModels.get(job)) : undefined;
+  const model = (a ? (a.progress?.model ?? sessionModel(a.sessionFile)) : undefined) ?? boatModel;
+  // Owner pick 2026-11-22: 🐝×N = live subagents of the job's working turn.
+  const bees = a?.progress?.state === "working" ? (a.progress.subagents ?? []).filter((x) => !x.done).length : 0;
+  const think = a ? thinkMark(a.progress?.thinking ?? a.thinking ?? sessionThinking(a.sessionFile)) : "";
+  const fast = a ? sessionFast(a.sessionFile, model) : false;
+  const mark = model && makerOf(model) ? { mark: boardMark(model, loadProviderEmojis(STATE_DIR)) } : {};
+  if (!a) return live ? { ...live, ...(host ? { host } : {}), ...mark } : host ? { host, ...mark } : undefined;
   return {
     ...(a.channelId && !a.archived ? { channelId: a.channelId } : {}),
     ...(a.tab ? { tab: a.tab } : live?.tab ? { tab: live.tab } : {}),
     ...(live?.session ? { session: live.session } : {}),
+    ...(live?.agent ? { agent: live.agent } : {}),
+    ...(host ? { host } : {}),
+    ...mark,
+    ...(bees ? { bees } : {}),
+    ...(think ? { think } : {}),
+    ...(fast ? { fast } : {}),
   };
 }
-/** Card stack-coverage: reopen or create a stack's thread for a board row; at most once per stack per 10 min. */
+/** Card stack-coverage: reopen or create a busy stack's thread (planThreadKeep); at most once per stack per 10 min. */
 const stackThreadTried = new Map<string, number>();
 function ensureStackThread(name: string): void {
   const now = Date.now();
@@ -2969,7 +5738,163 @@ function ensureStackThread(name: string): void {
     masterQueue?.schedule(5_000, true);
   })().catch((e) => { stackThreadTried.set(name, Date.now() + 1_200_000); /* failure: next try in 30 min, never a retry loop */ log(`master queue: stack thread ${name}: ${(e as Error).message}`); });
 }
-// Card stack-thread-follow: the owner joins stack threads with work and leaves them after 30 idle min (sidebar).
+/**
+ * Card ux-stable-threads-links: an idle stack's open thread goes back to the 1-hour auto-archive; once per stack per
+ * 10 min. planThreadKeep plans again on every board refresh, so a change held back by this limit settles later.
+ */
+const stackThreadRelaxed = new Map<string, number>();
+function relaxStackThread(name: string, id: string): void {
+  const now = Date.now();
+  if (now - (stackThreadRelaxed.get(name) ?? 0) < 600_000) return;
+  stackThreadRelaxed.set(name, now);
+  const t = client.channels.cache.get(id);
+  if (!t?.isThread()) return;
+  t.setAutoArchiveDuration(IDLE_ARCHIVE_MIN, "stack has no running or blocked job").then(
+    () => log(`master queue: ${name} stack thread back to the 1-hour auto-archive`),
+    (e: Error) => log(`master queue: ${name} stack thread auto-archive: ${e.message}`),
+  );
+}
+/**
+ * Card ux-stable-threads-links (owner 2026-11-12): one predicate for the whole stack-thread lifecycle. A stack with a
+ * running, queued or blocked card job keeps its thread open (1-week auto-archive) and the owner in it; the router does
+ * not archive it (opts.busy). When its last card job ends, the stack is transient again: the router archives the
+ * thread after its 90 s grace (unless a chat job runs there) and the thread is back on the 1-hour auto-archive.
+ */
+const stackBoardLastSig = new Map<string, string>();
+const stackBoardMsg = new Map<string, Message>();
+function refreshStackSubQueueInPlace(stackName: string, threadId: string): void {
+  if (threadId === FIRSTMATE_CHANNEL_ID) return;
+  const existing = queueBoards.get(threadId);
+  const text = renderBoard(threadId, existing?.recent ?? []);
+  const { rows, controlSig } = boardComponents(threadId);
+  const sig = `${text}\n---\n${controlSig}`;
+  if (stackBoardLastSig.get(threadId) === sig) return;
+  const ch = client.channels.cache.get(threadId);
+  if (!ch?.isThread() || ch.archived || !ch.isSendable()) return;
+  stackBoardLastSig.set(threadId, sig);
+  const run = (boardChains.get(threadId) ?? Promise.resolve())
+    .then(async () => {
+      const target = queueBoards.get(threadId)?.msg ?? stackBoardMsg.get(threadId);
+      if (target) {
+        const edited = await target.edit({ content: text, components: rows, ...NO_PINGS }).catch(() => null);
+        if (edited) {
+          const qb = queueBoards.get(threadId);
+          if (qb && qb.msg.id === target.id) {
+            qb.msg = edited;
+            qb.text = text;
+          }
+          stackBoardMsg.set(threadId, edited);
+          return;
+        }
+        stackBoardMsg.delete(threadId);
+      }
+      const recent = await ch.messages.fetch({ limit: 15 }).catch(() => null);
+      const boards = [...(recent?.values() ?? [])].filter((m) => m.author.id === client.user?.id && isBoardText(m.content));
+      if (boards[0]) {
+        const edited = await boards[0].edit({ content: text, components: rows, ...NO_PINGS }).catch(() => null);
+        if (edited) {
+          const qb = queueBoards.get(threadId);
+          if (qb) {
+            qb.msg = edited;
+            qb.text = text;
+          }
+          stackBoardMsg.set(threadId, edited);
+          return;
+        }
+      }
+      const fresh = await ch.send({ content: text, components: rows, ...QUIET }).catch((e) => (log(`stack subqueue post ${stackName}: ${(e as Error).message}`), null));
+      if (!fresh) {
+        stackBoardLastSig.delete(threadId);
+        return;
+      }
+      const qb = queueBoards.get(threadId);
+      if (qb) {
+        qb.msg = fresh;
+        qb.text = text;
+      }
+      stackBoardMsg.set(threadId, fresh);
+      for (const old of boards) await boardDelete(() => old.delete()).catch(() => {});
+    })
+    .catch((e) => {
+      stackBoardLastSig.delete(threadId);
+      log(`stack subqueue refresh ${stackName}: ${(e as Error).message}`);
+    });
+  boardChains.set(threadId, run);
+}
+
+function syncStackThreadBoard(stackName: string, threadId: string, busy: boolean): void {
+  if (threadId === FIRSTMATE_CHANNEL_ID) return;
+  const existing = queueBoards.get(threadId);
+  const { rows, controlSig } = boardComponents(threadId);
+  if (existing) {
+    const next = renderBoard(threadId, existing.recent);
+    const sig = `${next}\n---\n${controlSig}`;
+    if (next === existing.text && stackBoardLastSig.get(threadId) === sig) return;
+    // Let reprintBoard be the sole writer of stackBoardLastSig on successful post so control-only diffs apply and failures retry.
+    const run = (boardChains.get(threadId) ?? Promise.resolve())
+      .then(() => reprintBoard(threadId, false))
+      .catch((e) => log(`stack board sync ${stackName}: ${(e as Error).message}`));
+    boardChains.set(threadId, run);
+    return;
+  }
+  const ch = client.channels.cache.get(threadId);
+  if (!ch?.isThread() || ch.archived || !ch.isSendable()) return;
+  const text = renderBoard(threadId, []);
+  const sig = `${text}\n---\n${controlSig}`;
+  if (stackBoardLastSig.get(threadId) === sig) return;
+  if (!stackBoardLastSig.has(threadId) && !busy) return;
+  stackBoardLastSig.set(threadId, sig);
+  const run = (boardChains.get(threadId) ?? Promise.resolve())
+    .then(async () => {
+      if (queueBoards.has(threadId)) return;
+      const recent = await ch.messages.fetch({ limit: 15 }).catch(() => null);
+      const boards = [...(recent?.values() ?? [])].filter((m) => m.author.id === client.user?.id && isBoardText(m.content));
+      if (boards[0] && recent?.first()?.id === boards[0].id) {
+        const edited = await boards[0].edit({ content: text, components: rows, ...NO_PINGS }).catch(() => null);
+        if (edited) {
+          stackBoardMsg.set(threadId, edited);
+          return;
+        }
+      }
+      if (!boards.length && !busy) return;
+      const fresh = await ch.send({ content: text, components: rows, ...QUIET }).catch((e) => (log(`stack board post ${stackName}: ${(e as Error).message}`), null));
+      if (!fresh) {
+        stackBoardLastSig.delete(threadId);
+        return;
+      }
+      stackBoardMsg.set(threadId, fresh);
+      for (const old of boards) await boardDelete(() => old.delete()).catch(() => {});
+    })
+    .catch((e) => {
+      stackBoardLastSig.delete(threadId);
+      log(`stack board sync ${stackName}: ${(e as Error).message}`);
+    });
+  boardChains.set(threadId, run);
+}
+function keepStackThreads(rows: { key: string; stack?: string; state: string }[], now: number): void {
+  const before = boardBusyStacks;
+  boardBusyStacks = activeStacks(rows);
+  const threads = { ...stackRouter.tracker.threads };
+  const cached = (id: string | undefined) => {
+    const t = id ? client.channels.cache.get(id) : undefined;
+    return t?.isThread() ? t : undefined;
+  };
+  for (const s of before) if (!boardBusyStacks.has(s)) stackRouter.closeIfEmpty(s, cached(threads[s]));
+  // A stack that turns busy again may reopen at once (the 10-min limit is for retries, not for a new busy period).
+  for (const s of boardBusyStacks) if (!before.has(s)) stackThreadTried.delete(s);
+  const plan = planThreadKeep(boardBusyStacks, threads, (id) => {
+    const t = cached(id);
+    return t ? { archived: t.archived, autoArchiveDuration: t.autoArchiveDuration } : undefined;
+  });
+  for (const s of plan.open) ensureStackThread(s);
+  for (const s of plan.relax) relaxStackThread(s, threads[s]!);
+  void threadFollow.tick(boardBusyStacks, threads, now);
+  for (const [stackName, threadId] of Object.entries(threads)) {
+    if (!threadId) continue;
+    syncStackThreadBoard(stackName, threadId, boardBusyStacks.has(stackName));
+  }
+}
+// Card stack-thread-follow: the owner joins stack threads with work (sidebar); removing is off (owner 2026-11-07).
 const threadFollow = new ThreadFollow({
   join: async (id, active) => {
     const ch = await client.channels.fetch(id);
@@ -2987,10 +5912,33 @@ const threadFollow = new ThreadFollow({
     if (ch?.isThread()) await ch.members.remove(OWNER_ID);
   },
 }, log, join(STATE_DIR, "thread-follow.json"));
-const masterQueue = FIRSTMATE_CHANNEL_ID
+// Card dedicated-master-queue-channel (owner 2026-12-06): 📋-master-queue next to FIRSTMATE hosts the live Master Queue board.
+let masterQueueChannelId = CONFIG.masterQueueChannelId ?? "";
+const masterQueueChannel = new MasterQueueChannelResolver({
+  getChannelId: () => masterQueueChannelId,
+  createChannel: async () => {
+    const fm = FIRSTMATE_CHANNEL_ID ? await client.channels.fetch(FIRSTMATE_CHANNEL_ID).catch(() => null) : null;
+    const guild = await client.guilds.fetch(GUILD_ID);
+    const parent = fm && "parentId" in fm ? fm.parentId : null;
+    const position = fm && "position" in fm && typeof fm.position === "number" ? fm.position + 1 : undefined;
+    const ch = await guild.channels.create({ name: MASTER_QUEUE_CHANNEL_NAME, type: ChannelType.GuildText, parent, ...(position !== undefined ? { position } : {}), topic: "Live Master Queue board, updated automatically by the bot." });
+    return ch.id;
+  },
+  saveChannelId: (id) => {
+    const changed = masterQueueChannelId !== id;
+    masterQueueChannelId = id;
+    CONFIG.masterQueueChannelId = id; // mirror #sort reads it at once
+    saveMasterQueueChannelId(CONFIG_FILE, id);
+    if (changed) void channelGuide.syncAll();
+  },
+  log,
+});
+const masterQueue = (FIRSTMATE_CHANNEL_ID || masterQueueChannelId)
   ? new MasterQueueBoard({
       getChannel: async () => {
-        const ch = await client.channels.fetch(FIRSTMATE_CHANNEL_ID).catch(() => null);
+        const id = await masterQueueChannel.resolve();
+        if (!id) return null;
+        const ch = await client.channels.fetch(id).catch(() => null);
         return ch?.isSendable() && "messages" in ch ? (ch as unknown as BoardChannel) : null;
       },
       botId: () => client.user?.id,
@@ -3001,18 +5949,27 @@ const masterQueue = FIRSTMATE_CHANNEL_ID
           ...st.queued.map((j) => ({ ...masterJobView(j.id, j.label, j.preview), state: j.state, since: j.since })),
         ];
       },
-      mayBeBelow: (m) => isBoardText(m.content) || isAlert(m.content), // 🔔 needs-you pings may sit below (owner 2026-10-27)
+      mayBeBelow: (m) => isBoardText(m.content) || isAlert(m.content) || isChannelGuide(m.content), // 🔔 needs-you pings and Channel Guide may sit below
       // Owner 2026-11-03: no context lines on the Master queue (neither FIRSTMATE nor stacks).
-      notice: () => [maintLine(readMaintPause()), pauseLine(readPause())].filter(Boolean).join("\n"),
-      components: () => {
+      notice: () => [maintLine(readMaintPause(), Date.now()), pauseLine(readPause(), Date.now())].filter(Boolean).join("\n"),
+      // Card fm-autogrind (owner 2026-11-07): "🤖 auto-started N" daily line below 🏁 Finished.
+      // Card fm-clean-channel G11: "📨 Routed:" rows below it (never force a repost by themselves).
+      summary: () => [autogrindLine(readAutogrind(), DASHBOARD_BASE_URL), (() => { const cards = readCards(ITEMS_FILE) as { id: string; s?: string; src?: unknown; q?: unknown }[] | null; return fmCleaner?.lastRoutedLine((name) => stackRouter.stack(name)?.emoji, (e) => routedFinished(e, cards, mentionGone), (e) => e.copyUrl ?? fmLink(e.channelId, e.id)) ?? ""; })()].filter(Boolean).join("\n"),
+      components: (meta?: MasterToggleMeta, section?: ToggleSection | null, includeControls = true) => {
         // Owner 2026-11-01: show ⏸️ Pause all only while work runs (bot jobs or running cards); ▶️ Resume all while paused.
         // Test allowlist pause (card pause-all-live-button-check) also shows ▶️.
-        const paused = readMaintPause() !== null || pauseall.readState(PAUSE_TEST_STATE) !== null;
-        if (!paused && !masterWorkActive()) return [];
-        const b = maintButton(paused);
-        return [new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId(b.customId).setLabel(b.label).setEmoji(b.emoji).setStyle(ButtonStyle.Secondary)).toJSON()];
+        // Card master-queue-instant-toggle-cache: global control state is only rendered when includeControls is true;
+        // skip reading pause/items/autogrind files on section-toggle-only pages.
+        const paused = includeControls && (readMaintPause() !== null || pauseall.readState(PAUSE_TEST_STATE) !== null);
+        const active = includeControls ? masterWorkActive() : false;
+        const autogrindOn = includeControls ? readAutogrind().on : false;
+        // Card master-queue-collapsible-sections: each section page gets its own Show all / Hide toggle directly underneath;
+        // global controls (⏸️ Pause / ▶️ Resume, 🤖 Autogrind) attach to the Running page (or last page when Running=0).
+        return toActionRows(pageButtons(section ?? null, includeControls, paused, active, autogrindOn, meta ?? COLLAPSED_META)).map((r) => r.toJSON());
       },
+      stackEmoji: (name: string) => stackRouter.stack(name)?.emoji,
       itemsFile: process.env.OMP_FM_ITEMS ?? join(FM_DIR, "items.json"),
+      guildId: GUILD_ID,
       receiptsDir: join(FM_DIR, "receipts"),
       stateFile: join(STATE_DIR, "master-queue.json"),
       dash: DASHBOARD_BASE_URL,
@@ -3027,15 +5984,14 @@ const masterQueue = FIRSTMATE_CHANNEL_ID
         capsFile: join(homedir(), ".config", "omp-discord", "stack-caps.json"),
         outFile: join(FM_DIR, "mainblocker.json"),
       },
-      onRows: (rows, now) => void threadFollow.tick(activeStacks(rows), { ...stackRouter.tracker.threads }, now),
+      onRows: (rows, now) => keepStackThreads(rows, now),
       resolvers: {
-        stackChannel: (s, live) => {
-          const id = stackRouter.tracker.threads[s];
-          // Owner 2026-11-03 (card stack-coverage): every row shows its stack thread as a link. An archived or
-          // missing thread is reopened or created in the background; the next board post links it.
-          if (live && (!id || channelMention(id, "") === "")) ensureStackThread(s);
-          return id;
-        },
+        guild: GUILD_ID,
+        // Owner 2026-11-03 (card stack-coverage): a row links its stack thread when it is open. Busy stacks get an
+        // open thread from keepStackThreads (onRows); the next board post links it.
+        stackChannel: (s) => stackRouter.tracker.threads[s],
+        // Card firstmate-stack-no-jobs: an archived stack thread still links (by URL) until keepStackThreads reopens it.
+        stackUrl: (s) => (stackRouter.tracker.threads[s] && GUILD_ID ? `https://discord.com/channels/${GUILD_ID}/${stackRouter.tracker.threads[s]}` : undefined),
         job: (job) => masterJobPlace(job),
         areaStack: (area) => {
           const a = area.toLowerCase().trim();
@@ -3045,6 +6001,17 @@ const masterQueue = FIRSTMATE_CHANNEL_ID
       },
     })
   : null;
+// Card drop-firstmate-questions-channel (owner 2026-12-09): sticky Channel Guide footer at the bottom of the 4 core channels.
+const channelGuide = new ChannelGuideBoard({
+  getChannelIds: () => [masterQueueChannelId, FIRSTMATE_CHANNEL_ID, usageChannelId, AUTH_DROPS_CHANNEL_ID].filter(Boolean),
+  getChannel: async (id) => {
+    const ch = await client.channels.fetch(id).catch(() => null);
+    return ch?.isSendable() && "messages" in ch ? (ch as unknown as ChannelGuideTarget) : null;
+  },
+  botId: () => client.user?.id,
+  quietFlags: MessageFlags.SuppressNotifications,
+  log,
+});
 /** Job id -> its reply thread in an alert channel; archived 90 s after its last job ends (owner 2026-10-23). */
 const transientThreads = new Map<number, { id: string; archived: boolean | null; setArchived: (v: boolean, reason?: string) => Promise<unknown> }>();
 /**
@@ -3082,83 +6049,637 @@ function closeTransientThread(jobId: number): void {
     th.setArchived(true, "alert-channel reply finished").then(() => log(`archived finished alert thread ${th.id}`), (e) => log(`archive alert thread ${th.id}: ${(e as Error).message}`));
   }, 90_000);
 }
+// Card mq-retry-count: the Finished row's view is snapshotted at settle and written after onDone (src/masterqueue.ts).
+const finishHooks = masterFinishHooks({
+  view: masterJobView,
+  finished: (id, state, view) => masterQueue?.finished(id, state, view),
+  takeAutoRetry: (id) => autoRetryIds.delete(id),
+  isShuttingDown: () => shuttingDown,
+});
 queue.onSettled = (j) => {
+  finishHooks.settled(j); // before the deletes below: it reads jobOwnerLinks/jobStacks
   // Card sma-bot-lost-turns: a run that ends during the shutdown runs again after the start; it did not finish.
   if (shuttingDown) return;
   closeTransientThread(j.id);
-  masterQueue?.finished(j.id, j.state, masterJobView(j.id, j.label, j.preview));
   jobOwnerLinks.delete(j.id);
   stackRouter.ended(j.id, j.state);
+  fmJobSettled(j.id, j.state);
   jobStacks.delete(j.id);
 };
+queue.onFinished = finishHooks.done;
+
+// ─── FIRSTMATE clean channel (owner 2026-11-14, card fm-clean-channel; docs/designs/fm-clean-channel.md) ───
+const FM_CLEAN_DIR = join(STATE_DIR, "fm-clean");
+const FM_DELETED_PAGE = join(FM_DIR, "deleted", "index.html");
+const FM_DELETED_URL = DASHBOARD_BASE_URL ? `${DASHBOARD_BASE_URL.replace(/\/firstmate\/?$/, "").replace(/\/$/, "")}/firstmate/deleted/` : "";
+const FM_COPY_HEADER = `📨 **From FIRSTMATE**${FM_DELETED_URL ? ` · 🗂️ [Deleted messages](<${FM_DELETED_URL}>)` : ""}`;
+const FM_REROUTE = "fmclean:reroute:";
+const FM_REROUTE_PICK = "fmclean:rr:";
+/** Owner messages whose routing failed (judge outage): never tracked, never deleted. */
+const fmNoTrack = new Set<string>();
+let fmJudgeAlert: { msg: Message; count: number; at: number } | undefined;
+
+function fmLink(channelId: string, id: string): string {
+  return `https://discord.com/channels/${GUILD_ID}/${channelId}/${id}`;
+}
+/** Content of a message that a text + file copy cannot carry (forwarded snapshot, sticker, poll). */
+function fmExtras(m: Message): Extras {
+  return { snapshots: (m.messageSnapshots?.size ?? 0) > 0, stickers: m.stickers.size > 0, poll: Boolean(m.poll) };
+}
+function fmFiles(m: Message): SourceFile[] {
+  return [...m.attachments.values()].map((a) => ({ url: a.url, name: a.name ?? "file", size: a.size }));
+}
+function fmRerouteRow(ownerMsgId: string): ActionRowBuilder<ButtonBuilder>[] {
+  return [new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId(`${FM_REROUTE}${ownerMsgId}`).setStyle(ButtonStyle.Secondary).setLabel("↩️ wrong stack"))];
+}
+function fmAlert(text: string): void {
+  void (async () => {
+    const ch = FIRSTMATE_CHANNEL_ID ? await client.channels.fetch(FIRSTMATE_CHANNEL_ID).catch(() => null) : null;
+    if (ch?.isSendable()) await ch.send({ content: text.startsWith("🔔 ") ? text : `🔔 ${text}`, ...QUIET }).catch((e: Error) => log(`fm-clean: alert failed: ${e.message}`));
+  })();
+}
+/** Shown on an owner message while the router judge decides (card router-judge-timeout). */
+const ROUTING_EMOJI = "🔄";
+/** One 🔔 notice per judge outage (edited with a count within 30 min). The message stays and FIRSTMATE answers it. */
+async function fmJudgeFailed(msg: Message, why: string): Promise<void> {
+  fmNoTrack.add(msg.id);
+  // Persisted: a restored job after a restart must not track (and later delete) this message either.
+  fmCleaner?.track({ id: msg.id, kind: "owner-local", state: "held", held: "judge-failed", channelId: msg.channelId, pairId: msg.id });
+  const now = Date.now();
+  // Card router-judge-timeout: worded as the action taken, not as a failure.
+  const text = (n: number) => `🔔 Kept ${n === 1 ? "in FIRSTMATE" : `${n} messages in FIRSTMATE`}; answering here (router ${why.slice(0, 120)}). Nothing is deleted.`;
+  if (fmJudgeAlert && now - fmJudgeAlert.at < 30 * 60_000) {
+    fmJudgeAlert.count++;
+    fmJudgeAlert.at = now;
+    await fmJudgeAlert.msg.edit({ content: text(fmJudgeAlert.count) }).catch(() => {});
+    return;
+  }
+  if (msg.channel.isSendable()) {
+    const m = await msg.channel.send({ content: text(1), ...QUIET }).catch(() => null);
+    if (m) fmJudgeAlert = { msg: m, count: 1, at: now };
+  }
+}
+/** Cards whose src (fm field) or q (fm q) links this message id. */
+function fmCardsLinking(messageId: string): CardRef[] | null {
+  const cards = readCards(ITEMS_FILE);
+  if (!cards) return null; // unreadable (e.g. mid-write): unknown = keep
+  return cards.flatMap((c) => (["src", "q"] as const).filter((f) => linksMessage((c as unknown as Record<string, unknown>)[f], messageId)).map((field) => ({ id: c.id, field })));
+}
+async function fmSetCard(card: CardRef, url: string): Promise<boolean> {
+  const { FM_AUTO: _auto, ...base } = process.env;
+  const args = card.field === "q" ? ["q", card.id, url] : ["field", card.id, "src", url];
+  return execFileAsync(FM_BIN, args, { env: { ...base, FM_BY: "bot:fm-clean" }, timeout: 15_000 }).then(
+    () => true,
+    (e: Error) => (log(`fm-clean: fm ${args.join(" ")}: ${e.message.slice(0, 200)}`), false),
+  );
+}
+/** The 📁 FIRSTMATE archive thread (find or create; id kept in fm-clean/archive-thread.txt). */
+async function fmArchiveThread(): Promise<ThreadChannel | null> {
+  const ch = FIRSTMATE_CHANNEL_ID ? await client.channels.fetch(FIRSTMATE_CHANNEL_ID).catch(() => null) : null;
+  if (!ch || ch.type !== ChannelType.GuildText) return null;
+  const file = join(FM_CLEAN_DIR, "archive-thread.txt");
+  const id = existsSync(file) ? readFileSync(file, "utf8").trim() : "";
+  if (id) {
+    const t = await client.channels.fetch(id).catch(() => null);
+    if (t?.isThread()) {
+      if (t.archived) await t.setArchived(false).catch(() => {});
+      return t;
+    }
+  }
+  const t = await ch.threads.create({ name: "📁 FIRSTMATE archive", autoArchiveDuration: 10080, reason: "FIRSTMATE clean channel (card fm-clean-channel)" }).catch((e: Error) => (log(`fm-clean: archive thread: ${e.message}`), null));
+  if (t) {
+    mkdirSync(FM_CLEAN_DIR, { recursive: true, mode: 0o700 });
+    writeFileSync(file, t.id);
+  }
+  return t;
+}
+/** Copy an owner-local pair (owner message + answers) to the archive thread; the canonical copy is the first part. */
+async function fmArchive(group: FmEntry[]): Promise<{ copyUrl: string; copyId: string } | null> {
+  const ch = FIRSTMATE_CHANNEL_ID ? await client.channels.fetch(FIRSTMATE_CHANNEL_ID).catch(() => null) : null;
+  if (!ch || !("messages" in ch)) return null;
+  const t = await fmArchiveThread();
+  if (!t) return null;
+  let first: Message | undefined;
+  for (const e of group) {
+    const m = await ch.messages.fetch(e.id).catch(() => null);
+    if (!m) {
+      log(`fm-clean: archive: message ${e.id} not readable; pair kept`);
+      return null;
+    }
+    const ex = fmExtras(m);
+    if (ex.snapshots || ex.stickers || ex.poll) {
+      log(`fm-clean: archive: message ${e.id} has content a copy cannot carry; pair kept`);
+      return null;
+    }
+    const who = m.author.id === client.user?.id ? "FIRSTMATE" : "Owner";
+    const header = `${who === "Owner" ? "🗣️" : "💡"} **${who}** · <t:${Math.floor(m.createdTimestamp / 1000)}:f>`;
+    const r = await postCopy(t, { header, body: m.content, files: fmFiles(m), extras: fmExtras(m), storeDir: join(FM_CLEAN_DIR, "files", m.id) }).catch((err: Error) => (log(`fm-clean: archive copy ${m.id}: ${err.message}`), null));
+    if (!r || !r.check.ok) {
+      log(`fm-clean: archive copy ${m.id} incomplete (${r?.check.reason ?? "send failed"}); pair kept`);
+      return null;
+    }
+    first ??= r.canonical;
+  }
+  return first ? { copyUrl: fmLink(t.id, first.id), copyId: first.id } : null;
+}
+const fmCleaner: FmCleaner | undefined = FIRSTMATE_CHANNEL_ID
+  ? new FmCleaner({
+      ledger: new Ledger(join(FM_CLEAN_DIR, "ledger.jsonl")),
+      enabled: () => false, // card fm-no-deletes-all (owner 2026-11-22): FIRSTMATE keeps every message; fm-clean stays off
+      world: () => ({
+        voice: voicechat.ownerInCall || voicechat.active,
+        menuOpen: (ids) => {
+          const want = new Set(ids);
+          // Card fm-asks-never-in-firstmate (review F2): a FIRSTMATE menu moved to the questions channel holds its pair too.
+          return asks
+            .openSets()
+            .filter((st) => st.channelId === FIRSTMATE_CHANNEL_ID || st.relay?.channelId === FIRSTMATE_CHANNEL_ID)
+            .some((st) => [st.sourceId, st.relay?.messageId].some((x) => x && want.has(x)) || (st.answerIds ?? []).some((x) => want.has(x)) || Object.values(st.messageIds ?? {}).some((x) => want.has(x)) || (st.partIds ?? []).some((x) => want.has(x)));
+        },
+        jobActive: (e) => {
+          // Saved for restore (also before restoreQueue re-queued it) counts as active.
+          if (savedJobs.toRestore().some((j) => j.messageId === e.id || j.id === e.jobId)) return true;
+          if (e.jobId === undefined) return false;
+          const st = queue.status();
+          return [...st.running, ...st.queued].some((j) => j.id === e.jobId);
+        },
+      }),
+      cardsLinking: fmCardsLinking,
+      setCard: fmSetCard,
+      deleteMessage: async (channelId, id) => {
+        const ch = await client.channels.fetch(channelId).catch(() => null);
+        if (!ch || !("messages" in ch)) return "error";
+        return ch.messages.delete(id).then(
+          () => "ok" as const,
+          (e: { code?: number; message?: string }) => (e?.code === 10008 ? ("gone" as const) : (log(`fm-clean: delete ${id}: ${e.message}`), "error" as const)),
+        );
+      },
+      archive: fmArchive,
+      alert: fmAlert,
+      log,
+      changed: () => {
+        try {
+          writeDeletedPage(FM_DELETED_PAGE, fmCleaner!.d.ledger.all());
+        } catch (e) {
+          log(`fm-clean: page: ${(e as Error).message}`);
+        }
+        masterQueue?.schedule(2000);
+      },
+    })
+  : undefined;
+stackRouter.resolveDeleted = (id) => fmCleaner?.resolve(id);
+/** Switch-on time: messages posted before it are never deleted (non-goal), also when a restored job replays them. */
+const FM_SINCE = (() => {
+  const f = join(FM_CLEAN_DIR, "since.txt");
+  try {
+    if (existsSync(f)) return Number(readFileSync(f, "utf8").trim()) || Date.now();
+    mkdirSync(FM_CLEAN_DIR, { recursive: true, mode: 0o700 });
+    writeFileSync(f, String(Date.now()));
+  } catch {}
+  return Date.now();
+})();
+/** Card fm-clean-channel: a FIRSTMATE root turn (FIRSTMATE answers it) is recorded when it is queued.
+ *  Card mq-routed-list-gaps: an owner prompt (not a menu answer or short reply) also gets a title, so the Master
+ *  queue shows it as a 📋 Routed row. */
+function fmTrackLocal(msg: Message, jobId: number, o: { owner: boolean; reply: boolean; text: string; menu: boolean } = { owner: false, reply: false, text: "", menu: false }): void {
+  if (!fmCleaner || msg.channelId !== FIRSTMATE_CHANNEL_ID || msg.createdTimestamp < FM_SINCE) return;
+  if (msg.components.length || isAlert(msg.content) || isBoardText(msg.content) || isMasterBoard(msg.content)) return; // menus, alerts, boards stay
+  const row = o.owner ? localPromptTitle(o.text, { reply: o.reply, menu: o.menu, at: msg.createdTimestamp, private: privateText(o.text, stackRouter.cfg.stacks) }) : { title: "", private: false };
+  // A private (financial) row carries its neutral label as the summary: no owner words stored, no summarizer call.
+  const rowFields = row.title ? { title: row.title, ...(row.private ? { summary: row.title } : {}) } : {};
+  const summarize = () => { if (row.title && !row.private) void summarizeRoutedRow(msg.id, o.text, false); };
+  const known = fmCleaner.d.ledger.get(msg.id);
+  if (fmNoTrack.has(msg.id) || fmCleaner.resolve(msg.id)) {
+    // Judge-failed (held) or restored: keep the entry and its state; only add a missing title.
+    if (!fmNoTrack.has(msg.id)) fmCleaner.setJob(msg.id, jobId);
+    if (row.title && known?.kind === "owner-local" && !known.title && fmCleaner.update(msg.id, rowFields)) summarize();
+    return;
+  }
+  fmCleaner.track({ id: msg.id, kind: "owner-local", channelId: msg.channelId, pairId: msg.id, replyTo: msg.reference?.messageId, jobId, jobState: "queued", ...rowFields });
+  summarize();
+}
+/** FIRSTMATE answer parts of a tracked turn: same pair, due 30 min after the last part. */
+function fmAnswerPosted(targetId: string, replyTo: Message | undefined, ids: string[]): void {
+  if (!fmCleaner || targetId !== FIRSTMATE_CHANNEL_ID || !replyTo || !ids.length) return;
+  // A fast light reply (src/fastroute.ts) answers without a queued job: record its owner message here.
+  if (!fmCleaner.d.ledger.get(replyTo.id) && replyTo.channelId === targetId && !fmNoTrack.has(replyTo.id) && replyTo.createdTimestamp >= FM_SINCE && !replyTo.components.length && !isAlert(replyTo.content))
+    fmCleaner.track({ id: replyTo.id, kind: "owner-local", channelId: targetId, pairId: replyTo.id, replyTo: replyTo.reference?.messageId });
+  const owner = fmCleaner.d.ledger.get(replyTo.id);
+  if (!owner || owner.kind !== "owner-local" || owner.state !== "tracked") return;
+  const dueAt = Date.now() + CONFIG.fmClean.quickAnswerMs;
+  for (const id of ids) fmCleaner.track({ id, kind: "quick-answer", channelId: targetId, pairId: owner.pairId ?? owner.id, dueAt });
+  fmCleaner.update(owner.id, { dueAt });
+}
+/** Card fm-history-sweep-2: a bot system note in FIRSTMATE (src/fmsystem.ts) is copied and deleted when due. */
+function fmTrackSystem(msg: Message, buttonsGone = false): void {
+  if (!fmCleaner || msg.channelId !== FIRSTMATE_CHANNEL_ID || msg.author.id !== client.user?.id || fmNoTrack.has(msg.id) || msg.createdTimestamp < FM_SINCE) return;
+  if ((!buttonsGone && msg.components.length && !inertButtons(buttonIds(msg.components.map((r) => r.toJSON())), false, (id) => id.startsWith("jobroute:") && !pendingJobRoutes.has(id.split(":")[1] ?? ""))) || msg.pinned || isAlert(msg.content) || !systemNoteKind(msg.content)) return;
+  if (fmCleaner.d.ledger.get(msg.id)) return;
+  fmCleaner.track({ id: msg.id, kind: "system-note", channelId: msg.channelId, pairId: msg.id, dueAt: Date.now() + CONFIG.fmClean.quickAnswerMs });
+}
+/** Job settled: route notes become due; a turn with no FIRSTMATE answer becomes due 30 min later. */
+function fmJobSettled(jobId: number, state: "done" | "failed" | "stopped"): void {
+  if (!fmCleaner) return;
+  fmCleaner.jobSettled(jobId, state);
+  for (const e of fmCleaner.d.ledger.all()) if (e.jobId === jobId && e.kind === "owner-local" && e.state === "tracked" && e.dueAt === undefined) fmCleaner.update(e.id, { dueAt: Date.now() + CONFIG.fmClean.quickAnswerMs });
+  void fmCleaner.sweep();
+}
+/** Card routed-rows-short: cache a 3-6 word Haiku summary for one routed row; the row refreshes with the next board post. */
+const routedKey = ompAnthropicKey(OMP_BIN);
+async function summarizeRoutedRow(id: string, text: string, force = true): Promise<boolean> {
+  const summary = await summarizeRouted(text, { keyFn: routedKey });
+  if (!summary || !fmCleaner) return false;
+  const ok = fmCleaner.update(id, { summary });
+  // Routed rows never force a repost on their own; a new summary reaches the board with the next refresh.
+  // Card mq-routed-list-gaps: a FIRSTMATE-kept prompt (force=false) already shows by its title with the job's own
+  // board refresh; its summary waits for the next refresh, so a late summary never adds a write.
+  if (ok) masterQueue?.schedule(5_000, force);
+  return ok;
+}
+
+/** A routed copy: record the owner message (+ its route note). Incomplete copy = held for good + one alert. */
+function fmTrackRouted(msg: Message, s: StackDef, copy: Message, copyUrl: string, check: CopyCheck | undefined, noteId?: string, received = false, copyPartIds?: string[]): void {
+  if (!fmCleaner || msg.channelId !== FIRSTMATE_CHANNEL_ID || !check || msg.createdTimestamp < FM_SINCE) return;
+  fmCleaner.track({ id: msg.id, kind: "owner-routed", channelId: msg.channelId, stack: s.name, title: routedTitle(msg.content, 300), copyUrl, copyId: copy.id, copyOk: check.ok, ...(noteId ? { noteId } : {}), ...(copyPartIds?.length ? { copyPartIds } : {}), replyTo: msg.reference?.messageId, ...(received ? { jobState: "running" as const } : {}), ...(check.ok ? {} : { state: "held" as const, held: check.reason }) });
+  void summarizeRoutedRow(msg.id, msg.content);
+  if (noteId) fmCleaner.track({ id: noteId, kind: "route-note", channelId: msg.channelId, stack: s.name, copyId: copy.id, copyUrl, ...(received ? { jobState: "done" as const } : {}) });
+  if (!check.ok) fmAlert(`Your message stays in FIRSTMATE: its copy is incomplete (${check.reason}). Copy: ${copyUrl}`);
+}
+/**
+ * "↩️ wrong stack" (owner rule 8, G12): owner picks another stack; a waiting job is cancelled, a running new job must
+ * be stopped first (❌ Stop), a follow-up to an existing job is never stopped. A new complete copy runs in the chosen
+ * stack; ledger, router memory and cards move to it; the old copy is deleted (best-effort; never in FIRSTMATE).
+ */
+async function fmReroute(i: ButtonInteraction | StringSelectMenuInteraction): Promise<void> {
+  if (i.user.id !== OWNER_ID) {
+    await i.reply({ content: "Only the owner can move this message.", flags: MessageFlags.Ephemeral }).catch(() => {});
+    return;
+  }
+  const id = i.customId.slice(i.isButton() ? FM_REROUTE.length : FM_REROUTE_PICK.length);
+  const e = fmCleaner?.d.ledger.get(id);
+  if (!fmCleaner || !e?.copyId) {
+    if (i.isButton()) await clearStaleButtonTap(i, { notice: "I have no record of this copy." });
+    else await i.update({ content: "I have no record of this copy.", components: [] }).catch(() => {});
+    return;
+  }
+  if (i.isButton()) {
+    const options = stackRouter.cfg.stacks.filter((x) => x.name !== e.stack).slice(0, 25).map((x) => ({ label: x.name.slice(0, 100), value: x.name, emoji: x.emoji || undefined }));
+    const menu = new StringSelectMenuBuilder().setCustomId(`${FM_REROUTE_PICK}${id}`).setPlaceholder("Move to which stack?").addOptions(options);
+    await i.reply({ content: `↩️ This message is in **${e.stack}**. Pick the right stack:`, components: [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu)], flags: MessageFlags.Ephemeral });
+    return;
+  }
+  const target = stackRouter.stack(i.values[0] ?? "");
+  const fm = FIRSTMATE_CHANNEL_ID ? await client.channels.fetch(FIRSTMATE_CHANNEL_ID).catch(() => null) : null;
+  if (!target || !fm || fm.type !== ChannelType.GuildText) {
+    await i.update({ content: "That stack is not available.", components: [] }).catch(() => {});
+    return;
+  }
+  // A follow-up to an existing job has no own jobId: that job is never stopped.
+  if (e.jobId !== undefined && queue.status().running.some((j) => j.id === e.jobId)) {
+    await i.update({ content: "The job for this message is running. Press ❌ Stop on it first, then ↩️ again.", components: [] }).catch(() => {});
+    return;
+  }
+  await i.update({ content: `↩️ Moving to **${target.name}** …`, components: [] }).catch(() => {});
+  const before = e.state;
+  if (before === "reroute-pending") {
+    await i.followUp({ content: "A move is already running.", flags: MessageFlags.Ephemeral }).catch(() => {});
+    return;
+  }
+  if (!fmCleaner.update(id, { state: "reroute-pending" })) return;
+  const dir = join(FM_CLEAN_DIR, "files", id);
+  const body = existsSync(join(dir, "body.txt")) ? readFileSync(join(dir, "body.txt"), "utf8") : "";
+  const files: SourceFile[] = existsSync(dir) ? readdirSync(dir).filter((f) => f !== "body.txt").sort((a, b) => parseInt(a, 10) - parseInt(b, 10)).map((f) => ({ url: `file://${join(dir, f)}`, name: f.replace(/^\d+-/, ""), size: statSync(join(dir, f)).size })) : [];
+  let made: Awaited<ReturnType<typeof postCopy>> | undefined;
+  let t: ThreadChannel | undefined;
+  try {
+    t = await stackRouter.thread(fm, target);
+    made = await postCopy(t, { header: `${FM_COPY_HEADER} · ↩️ moved from ${e.stack}`, body, files, storeDir: join(FM_CLEAN_DIR, "files", `${id}-r`), components: fmRerouteRow(id) });
+  } catch (err) {
+    log(`fm-clean: reroute copy failed: ${(err as Error).message}`);
+  }
+  if (!made || !t || !made.check.ok) {
+    fmCleaner.update(id, { state: before });
+    await i.followUp({ content: `Move failed (${made?.check.reason ?? "copy not posted"}); nothing changed.`, flags: MessageFlags.Ephemeral }).catch(() => {});
+    return;
+  }
+  const oldCopyId = e.copyId;
+  const oldCopyUrl = e.copyUrl;
+  const oldStack = e.stack;
+  const oldCopyPartIds = e.copyPartIds ?? [];
+  const oldRouted = stackRouter.routedFor(oldCopyId);
+  const routeNoteEntry = fmCleaner.routeNoteFor(id, oldCopyId);
+  // Only after the new copy is verified; a job that started meanwhile is never run twice.
+  // Guard the whole post-copy commit with a single try/finally so unsuppressNote always runs
+  // and reroute-pending never leaks if any step throws before rerouteEntry commits.
+  const unsuppressNote = stackRouter.suppressNote(oldCopyId);
+  let rerouteCommitted = false;
+  let copyUrl = "";
+  let noteIdForLog: string | undefined;
+  let noteEdited = false;
+  try {
+    if (e.jobId !== undefined && !cancelQueued(e.jobId) && queue.status().running.some((j) => j.id === e.jobId)) {
+      unsuppressNote();
+      fmCleaner.update(id, { state: before });
+      await made.canonical.edit({ content: "↪️ Not moved: the job started. Press ❌ Stop, then ↩️ again.", components: [] }).catch(() => {});
+      await i.followUp({ content: "The job started meanwhile; nothing moved.", flags: MessageFlags.Ephemeral }).catch(() => {});
+      return;
+    }
+    if (e.jobId !== undefined) {
+      undoJobs.delete(String(e.jobId));
+      if (savedJobs.settle(e.jobId)) saveQueue(); // a restart must not run the old job in the wrong stack
+    }
+    copyUrl = fmLink(t.id, made.canonical.id);
+    const foundNote = await findRouteNote({
+      inMemory: oldRouted?.note,
+      noteId: routeNoteEntry?.id ?? e.noteId,
+      ownerId: id,
+      botUserId: client.user?.id,
+      fetchMessage: (msgId) => fm.messages.fetch(msgId).catch(() => null),
+      fetchAfter: async (ownerId) => {
+        const col = await fm.messages.fetch({ after: ownerId, limit: 20 }).catch(() => null);
+        if (!col) return [];
+        return [...col.values()].map((m) => ({
+          id: m.id,
+          content: m.content,
+          authorId: m.author.id,
+          replyTo: m.reference?.messageId,
+          edit: (opts) => m.edit(opts),
+        }));
+      },
+    });
+    noteIdForLog = foundNote.noteId;
+    const newPartIds = made.parts.map((m) => m.id);
+    noteEdited = await stackRouter.reroute({
+      ownerId: id,
+      oldCopyId,
+      newCopyId: made.canonical.id,
+      target,
+      fromStack: oldStack,
+      sourceUrl: fmLink(e.channelId, id),
+      copyUrl,
+      note: foundNote.note,
+      noteId: foundNote.noteId,
+      extraIds: [...newPartIds, ...oldCopyPartIds],
+    });
+    fmCleaner.rerouteEntry(id, {
+      state: before,
+      stack: target.name,
+      copyUrl,
+      copyId: made.canonical.id,
+      copyOk: made.check.ok,
+      noteId: foundNote.noteId,
+      oldCopyId,
+      copyPartIds: newPartIds,
+    });
+    rerouteCommitted = true;
+  } finally {
+    unsuppressNote();
+    if (!rerouteCommitted && fmCleaner.d.ledger.get(id)?.state === "reroute-pending") {
+      fmCleaner.update(id, { state: before });
+    }
+  }
+  masterQueue?.schedule(5_000, false);
+  for (const c of fmCardsLinking(oldCopyId) ?? []) await fmSetCard(c, copyUrl);
+  await deleteOldStackCopy(oldCopyUrl, FIRSTMATE_CHANNEL_ID, {
+    fetchChannel: async (chId) => {
+      const c = await client.channels.fetch(chId).catch(() => null);
+      if (!c || !("messages" in c)) return null;
+      return {
+        fetchMessage: (msgId) => c.messages.fetch(msgId).catch(() => null),
+        fetchAfter: async (msgId) => {
+          const col = await c.messages.fetch({ after: msgId, limit: 50 }).catch(() => null);
+          if (!col) return [];
+          return [...col.values()].map((m) => ({
+            bot: m.author.bot && (!client.user || m.author.id === client.user.id),
+            replyTo: m.reference?.messageId,
+            delete: () => m.delete(),
+          }));
+        },
+      };
+    },
+  });
+  const attachments = made.parts.flatMap((m) => [...m.attachments.values()].map((a) => ({ name: a.name ?? "file", url: a.url })));
+  void handle(own(made.canonical), { authorId: OWNER_ID, text: body, attachments, restored: true, live: true }).catch((err) => log(`fm-clean: reroute handle: ${(err as Error).message}`));
+  log(`fm-clean: rerouted ${id} ${oldStack} -> ${target.name} copy=${copyUrl} note=${noteIdForLog ?? "-"} edited=${noteEdited}`);
+}
 
 /**
  * Route one new owner message in the FIRSTMATE channel. True: it went to a stack thread (the copy there runs
  * as the owner's turn). False: it stays with FIRSTMATE (general stack, router off, command, reply/menu answer
- * to a FIRSTMATE message, pinned /models channel).
+ * to a non-board FIRSTMATE message). /models overrides do NOT disable routing: stack threads inherit via parentId.
  */
 async function routeFirstmate(
   msg: Message,
   text: string,
   attachments: { name: string; url: string }[],
-  asOwner: { authorId: string; fromVoice?: boolean; restored?: boolean; menuIds?: string[]; restarts?: number } | undefined,
+  asOwner: OwnerTurn,
   replyRef: string | undefined,
   parentId: string | null,
 ): Promise<boolean> {
-  if (!stackRouter.cfg.enabled || msg.channel.type !== ChannelType.GuildText) return false;
-  // Bot-written owner turns (Undo, handoff, menu answers, restored jobs) stay with FIRSTMATE; spoken call turns route.
-  if (asOwner && !(asOwner.fromVoice && !asOwner.restored && asOwner.menuIds === undefined)) return false;
-  if (!text.trim() || text.startsWith("!") || text.startsWith("/")) return false;
-  if (models.resolveOverride(modelOverrides, msg.channelId, parentId)) return false; // a pinned model keeps FIRSTMATE's own session
+  if (!canRouteFirstmateMessage({ enabled: stackRouter.cfg.enabled, isGuildText: msg.channel.type === ChannelType.GuildText, asOwner, text })) return false;
+  const fromQuestions = Boolean(asOwner?.fromQuestions);
+  const routeText = fromQuestions ? stripSyntheticAskHeader(text) : text;
+  const askSets: AskRouteMeta[] = [];
+  if (fromQuestions) {
+    const seenSets = new Set<string>();
+    const addSet = (setId: string | undefined) => {
+      if (!setId || seenSets.has(setId)) return;
+      seenSets.add(setId);
+      const s = asks.setById(setId);
+      if (s) askSets.push(s);
+    };
+    addSet(asOwner?.askSetId);
+    for (const mid of asOwner?.menuIds ?? []) addSet(asks.setForMessage(mid)?.setId);
+    if (replyRef) addSet(asks.setForMessage(replyRef)?.setId);
+    // Preserve pre-captured metadata when the set was forgotten before handle() ran (e.g. handleAutoReverse).
+    if (asOwner?.askMeta && (!asOwner.askSetId || !asks.setById(asOwner.askSetId))) askSets.push(asOwner.askMeta);
+  }
+  const askRefs = fromQuestions
+    ? collectAskRouteRefs(askSets, [asOwner?.askCardId, ...(asOwner?.askCardIds ?? [])], asOwner?.menuIds ?? [])
+    : { itemIds: [], messageIds: [], inheritIds: [], questionTexts: [] };
   // A reply or a menu answer follows the message it answers: its stack if routed, else FIRSTMATE.
-  const ids = [msg.id, replyRef, msg.reference?.messageId];
+  // Replies to the Master Queue board (text or voice), replies naming the Master Queue, and relayed
+  // #❓-firstmate-questions turns still route out of FIRSTMATE.
+  const ids = [msg.id, replyRef, msg.reference?.messageId, ...askRefs.inheritIds];
+  let replyToMasterBoard = false;
   if (replyRef) {
-    const ref = await msg.fetchReference().catch(() => null);
+    const ref = (await msg.fetchReference().catch(() => null)) ?? (await msg.channel.messages.fetch(replyRef).catch(() => null));
     if (ref?.reference?.messageId) ids.push(ref.reference.messageId);
+    else if (!ref) ids.push(fmCleaner?.resolve(replyRef)?.replyTo); // card fm-clean-channel: the reply target was deleted
+    if (ref && isMasterBoard(ref.content)) replyToMasterBoard = true;
   }
   const inherited = stackRouter.inherited(ids);
   const answering = Boolean(replyRef || asOwner?.menuIds?.length);
-  if (answering && !inherited && !forcedStack(text, stackRouter.cfg.stacks)) return false;
-  const refs = responseRefs([replyRef], [text]);
-  const d = await stackRouter.decide(text, { channelId: msg.channelId, parentId, inherited, cardAreas: stackRouter.cardAreas(refs.itemIds, refs.messageIds) });
-  const s = stackRouter.stack(d.stack);
-  if (!s || s.name === GENERAL) {
-    stackRouter.remember([msg.id], GENERAL);
-    return false;
+  const answeringFirstmate = answering && !replyToMasterBoard && !fromQuestions;
+  if (shouldKeepReplyInFirstmate({ answering, replyToMasterBoard, inherited, forced: Boolean(forcedStack(routeText, stackRouter.cfg.stacks)), text: routeText, fromQuestions })) return false;
+  const refs = responseRefs([replyRef, ...askRefs.messageIds], [text, ...askRefs.questionTexts]);
+  const allItemIds = [...new Set([...askRefs.itemIds, ...refs.itemIds])];
+  const allMsgIds = [...new Set([...askRefs.messageIds, ...refs.messageIds])];
+  const cardRoutes = stackRouter.cardRoutes(allItemIds, allMsgIds, fromQuestions ? `${routeText}\n${askRefs.questionTexts.join("\n")}` : undefined);
+  const routerActor = botMachines.spawnRouter(`router:${msg.id}`, {
+    input: {
+      messageId: msg.id,
+      channelId: msg.channelId,
+      text: routeText.slice(0, 120),
+      isOwner: true,
+      isMirrorChannel: true,
+      answeringFirstmate,
+      hasInheritedStack: Boolean(inherited),
+    },
+  });
+  try {
+    routerActor.send({
+      type: "MESSAGE_RECEIVED",
+      messageId: msg.id,
+      channelId: msg.channelId,
+      text: routeText.slice(0, 120),
+      isOwner: true,
+      isMirrorChannel: true,
+      answeringFirstmate,
+      hasInheritedStack: Boolean(inherited),
+    });
+    routerActor.send({ type: "PROCEED_TO_OPEN_ANSWER" });
+    routerActor.send({ type: "CONTINUE_FAST_CHECK" });
+    routerActor.send({ type: "FAST_SKIPPED", reason: "firstmate-stack-router" });
+    // Card router-judge-timeout: 🔄 (routing…) is the message's one status reaction while the judge decides; the
+    // 1.5 s settle of statusReact keeps it off fast routes, and the queue's ⏳/⚙️ later replace it in order.
+    void statusReact.set(msg, ROUTING_EMOJI);
+    const d = await stackRouter
+      .decide(routeText, { channelId: msg.channelId, parentId, inherited, cardStacks: cardRoutes.stacks, cardAreas: cardRoutes.areas, replyToMasterBoard, fromQuestions })
+      .finally(() => void statusReact.set(msg, null));
+    const s = stackRouter.stack(d.stack);
+    if (d.judgeFailed) await fmJudgeFailed(msg, d.judgeFailed);
+    const decidedByJudge = /judge|claude|jev/i.test(d.by);
+    if (!s || s.name === GENERAL) {
+      routerActor.send({ type: "RULE_NO_MATCH" });
+      routerActor.send({ type: "FINANCIAL_PASS" });
+      routerActor.send({ type: "OPEN_JOB_NO_MATCH" });
+      routerActor.send({ type: "CLAUDE_JUDGE_UNCERTAIN", confidence: d.confidence, reason: d.detail });
+      routerActor.send({ type: "JEV_JUDGE_UNCERTAIN", confidence: d.confidence, reason: d.detail });
+      routerActor.send({ type: "FALLBACK_TO_FIRSTMATE" });
+      routerActor.send({ type: "DISPATCH_OK" });
+      stackRouter.remember([msg.id], GENERAL);
+      return false;
+    }
+    const body = forcedStack(text, stackRouter.cfg.stacks)?.rest || text;
+    if (replyRef) {
+      // A reply is in the same channel; after a voice swap `msg` (the posted transcript) has no reference.
+      const q = quoteReplyBlock(await fetchQuoted(msg.reference?.channelId ?? msg.channelId, replyRef));
+      if (q) routedQuotes.set(msg.id, q);
+      if (routedQuotes.size > 200) routedQuotes.delete(routedQuotes.keys().next().value!);
+    }
+    // Owner 2026-10-30 (card discord-stack-route-existing): a follow-up to an open job of this stack goes to that job's channel.
+    const jm = await matchOpenJob(s.name, routeText, fromQuestions ? cardRoutes.cardIds : undefined);
+    if (jm.kind !== "none") log(`router: ${s.name} job match ${jm.kind} ${jm.job.id} (${jm.by})`);
+    if (jm.kind === "match") {
+      routerActor.send({ type: "RULE_NO_MATCH" });
+      routerActor.send({ type: "FINANCIAL_PASS" });
+      routerActor.send({ type: "OPEN_JOB_MATCHED", jobChannelId: jm.job.channelId, stack: s.name });
+      const ok = await forwardToJob(msg, s, jm.job, jm.by, body, attachments, asOwner, replyRef);
+      if (ok) {
+        routerActor.send({ type: "DISPATCH_OK" });
+        return true;
+      }
+    } else if (jm.kind === "unsure" && !fromQuestions) {
+      routerActor.send({ type: "RULE_NO_MATCH" });
+      routerActor.send({ type: "FINANCIAL_PASS" });
+      routerActor.send({ type: "OPEN_JOB_MATCHED", jobChannelId: jm.job.channelId, stack: s.name });
+      const ok = await askJobRoute(msg, s, d, jm.job, body, attachments, asOwner, replyRef);
+      if (ok) {
+        routerActor.send({ type: "DISPATCH_OK" });
+        return true;
+      }
+    } else if (decidedByJudge) {
+      routerActor.send({ type: "RULE_NO_MATCH" });
+      routerActor.send({ type: "FINANCIAL_PASS" });
+      routerActor.send({ type: "OPEN_JOB_NO_MATCH" });
+      if (/jev/i.test(d.by)) {
+        routerActor.send({ type: "CLAUDE_JUDGE_UNCERTAIN", confidence: d.confidence });
+        routerActor.send({ type: "JEV_JUDGE_CONFIDENT", stack: s.name, confidence: d.confidence });
+      } else {
+        routerActor.send({ type: "CLAUDE_JUDGE_CONFIDENT", stack: s.name, confidence: d.confidence });
+      }
+    } else {
+      routerActor.send({ type: "RULE_MATCHED", stack: s.name });
+    }
+    const forwarded = await forwardToStack(msg, s, d, body, attachments, asOwner, replyRef);
+    routerActor.send(forwarded ? { type: "DISPATCH_OK" } : { type: "DISPATCH_ERROR", error: "forwardToStack returned false" });
+    return forwarded;
+  } catch (err) {
+    routerActor.send({ type: "DISPATCH_ERROR", error: err instanceof Error ? err.message : String(err) });
+    throw err;
+  } finally {
+    routerActor.stop();
   }
-  const body = forcedStack(text, stackRouter.cfg.stacks)?.rest || text;
-  // Owner 2026-10-30 (card discord-stack-route-existing): a follow-up to an open job of this stack goes to that job's channel.
-  const jm = await matchOpenJob(s.name, body);
-  if (jm.kind !== "none") log(`router: ${s.name} job match ${jm.kind} ${jm.job.id} (${jm.by})`);
-  if (jm.kind === "match" && (await forwardToJob(msg, s, jm.job, jm.by, body, attachments, asOwner, replyRef))) return true;
-  if (jm.kind === "unsure" && (await askJobRoute(msg, s, d, jm.job, body, attachments, asOwner, replyRef))) return true;
-  return forwardToStack(msg, s, d, body, attachments, asOwner, replyRef);
 }
 
-type OwnerTurn = { authorId: string; fromVoice?: boolean; restored?: boolean; menuIds?: string[]; restarts?: number } | undefined;
+type OwnerTurn = { authorId: string; fromVoice?: boolean; fromQuestions?: boolean; fromMasterQueue?: boolean; askSetId?: string; askCardId?: string; askCardIds?: string[]; askMeta?: AskRouteMeta; noMarkQueued?: boolean; restored?: boolean; auto?: boolean; menuIds?: string[]; restarts?: number; callState?: CallState } | undefined;
+
+/**
+ * A live call turn moves to a copy (stack thread, job): the copy's run speaks for it and ends the turn (owner live
+ * test 2026-11-11: the copy lost the call state, so its light answer was only posted as text and the "One moment"
+ * hold music of the original played on for minutes).
+ */
+function handOverCall(asOwner: OwnerTurn): { callState?: CallState } {
+  const call = asOwner?.fromVoice && !asOwner.restored ? asOwner.callState : undefined;
+  // Review: a forward after a job menu click comes minutes later; that turn already ended ("One moment." + hold).
+  if (!call || call.ended) return {};
+  call.forwarded = true;
+  return { callState: call };
+}
 
 /** The old path: the message copy goes to the stack thread and runs there as a new side job. */
 async function forwardToStack(msg: Message, s: StackDef, d: RouteDecision, body: string, attachments: { name: string; url: string }[], asOwner: OwnerTurn, replyRef: string | undefined): Promise<boolean> {
   if (msg.channel.type !== ChannelType.GuildText) return false;
   let copy: Message;
+  // Card fm-clean-channel: a complete copy (all text, files re-uploaded) so the FIRSTMATE original can be deleted.
+  let made: Awaited<ReturnType<typeof postCopy>> | undefined;
+  const complete = fmCleaner && msg.channelId === FIRSTMATE_CHANNEL_ID
+    ? async (t: ThreadChannel) => {
+        made = await postCopy(t, { header: FM_COPY_HEADER, body, files: fmFiles(msg), extras: fmExtras(msg), storeDir: join(FM_CLEAN_DIR, "files", msg.id), components: fmRerouteRow(msg.id) });
+        stackRouter.remember(made.parts.map((m) => m.id), s.name);
+        return made.canonical;
+      }
+    : undefined;
   try {
-    copy = own(await stackRouter.forward(msg, msg.channel, s, d, body));
+    copy = own(await stackRouter.forward(msg, msg.channel, s, d, body, complete));
   } catch (e) {
     log(`router: forward to ${s.name} failed, FIRSTMATE keeps it: ${(e as Error).message}`);
     return false;
   }
+  if (made) {
+    fmTrackRouted(msg, s, copy, fmLink(copy.channelId, copy.id), made.check, stackRouter.routedFor(copy.id)?.note?.id, false, made.parts.map((m) => m.id));
+    // The job reads the copy's files (the original's go with it).
+    const copied = made.parts.flatMap((m) => [...m.attachments.values()].map((a) => ({ name: a.name ?? "file", url: a.url })));
+    if (copied.length) attachments = copied;
+  }
   void msg.react("🧭").catch(() => {});
-  await markQueued(responseRefs(asOwner ? [msg.id, ...(asOwner.menuIds ?? [])] : [msg.id, replyRef], asOwner?.menuIds ? [] : [body]), { log, expand: true });
-  void handle(copy, { authorId: asOwner?.authorId ?? msg.author.id, text: body, fromVoice: asOwner?.fromVoice, attachments, restored: true, restarts: asOwner?.restarts }).catch((e) => log(`router: stack ${s.name} handle: ${(e as Error).message}`));
-  lastOwnerChannelId = msg.channelId; // spoken turns keep going to FIRSTMATE (the router), not the stack thread
+  if (!asOwner?.noMarkQueued) await markQueued(responseRefs(asOwner ? [msg.id, ...(asOwner.menuIds ?? [])] : [msg.id, replyRef], asOwner?.menuIds ? [] : [body]), { log, expand: true });
+  const call = handOverCall(asOwner);
+  void handle(copy, { authorId: asOwner?.authorId ?? speakerId(msg.id, msg.author.id, relayAuthors), text: body, quote: routedQuotes.get(msg.id), fromVoice: asOwner?.fromVoice, attachments, restored: true, live: !asOwner?.restored, ...(asOwner?.auto ? { auto: true } : {}), restarts: asOwner?.restarts, ...call })
+    .catch((e) => log(`router: stack ${s.name} handle: ${(e as Error).message}`))
+    .finally(() => call.callState?.end());
+  if (!asOwner?.auto) lastOwnerChannelId = msg.channelId; // spoken turns keep going to FIRSTMATE (the router), not the stack thread
   return true;
 }
 
 /** Open jobs of a stack: cards with a mapped pane channel (src/jobmatch.ts). Never throws. */
-async function matchOpenJob(stack: string, text: string): Promise<JobMatch> {
+async function matchOpenJob(stack: string, text: string, exactCardIds?: string[]): Promise<JobMatch> {
   try {
-    const jobs = openJobs(readCards(ITEMS_FILE) ?? [], stack, (t) => mirror.byJob(t)?.channelId);
+    const cards = readCards(ITEMS_FILE) ?? [];
+    const chFor = (t: string) => {
+      const id = mirror.byJob(t)?.channelId;
+      return id && id !== FIRSTMATE_CHANNEL_ID ? id : undefined;
+    };
     const st = stackRouter.stack(stack);
+    if (exactCardIds?.length) {
+      const otherStackAreas = stackRouter.cfg.stacks
+        .filter((x) => x.name.toLowerCase() !== stack.toLowerCase())
+        .flatMap((x) => x.areas);
+      const exact = matchExactCardJob(cards, exactCardIds, chFor, { stack, areas: st?.areas, otherStackAreas });
+      return exact ? { kind: "match", job: exact, by: "card id" } : { kind: "none", by: "card has no open job" };
+    }
+    const jobs = openJobs(cards, stack, chFor);
     return await matchJob(text, jobs, jobJudge, 0.8, 4000, [stack, ...(st?.keywords ?? [])]);
   } catch (e) {
     log(`router: job match failed: ${(e as Error).message}`);
@@ -3166,12 +6687,8 @@ async function matchOpenJob(stack: string, text: string): Promise<JobMatch> {
   }
 }
 const jobJudge = jevJobJudge({
-  keyFn: async () => {
-    const p = Bun.spawn([OMP_BIN, "token", "openrouter"], { stdout: "pipe", stderr: "ignore" });
-    const out = (await new Response(p.stdout).text()).trim();
-    if ((await p.exited) !== 0 || !out) throw new Error("no openrouter credential");
-    return out;
-  },
+  fetchFn: judgeFetch,
+  keyFn: openRouterKey,
 });
 
 /** Post the message in the job's channel and run it there (same path as typing in that channel). */
@@ -3179,36 +6696,66 @@ async function forwardToJob(msg: Message, s: StackDef, job: OpenJob, by: string,
   const ch = await client.channels.fetch(job.channelId).catch(() => null);
   if (!ch?.isSendable()) return false;
   let copy: Message;
+  // Card fm-clean-channel: complete copies; the stack-thread copy is canonical (job channels are purged after 7 idle days).
+  const clean = Boolean(fmCleaner && msg.channelId === FIRSTMATE_CHANNEL_ID);
+  let made: Awaited<ReturnType<typeof postCopy>> | undefined;
   try {
-    copy = own(await ch.send({ content: `📨 **From FIRSTMATE** · [source](<${msg.url}>)\n${(body.length > 1800 ? `${body.slice(0, 1800)}…` : body) || "(attachment)"}`, ...QUIET }));
+    if (clean) {
+      made = await postCopy(ch, { header: FM_COPY_HEADER, body, files: fmFiles(msg), extras: fmExtras(msg), storeDir: join(FM_CLEAN_DIR, "files", msg.id) });
+      copy = own(made.canonical);
+    } else copy = own(await ch.send({ content: `📨 **From FIRSTMATE** · [source](<${msg.url}>)\n${(body.length > 1800 ? `${body.slice(0, 1800)}…` : body) || "(attachment)"}`, ...QUIET }));
   } catch (e) {
     log(`router: forward to job ${job.id} failed: ${(e as Error).message}`);
     return false;
   }
   const note = await msg.reply({ content: `→ ${s.emoji} ${s.name} · existing job \`${job.id}\` (${by}): ${channelMention(job.channelId)}`, ...QUIET }).catch(() => null);
+  let canonical: { copy: Message; check: CopyCheck; parts: Message[] } | undefined;
   if (msg.channel.type === ChannelType.GuildText) {
     const t = await stackRouter.thread(msg.channel, s).catch(() => null);
-    await t?.send({ content: `📨 [Follow-up](<${msg.url}>) → existing job \`${job.id}\`: ${channelMention(job.channelId)}`, ...QUIET }).catch(() => {});
+    if (clean && t) {
+      const header = `${FM_COPY_HEADER} · follow-up → existing job \`${job.id}\`: ${channelMention(job.channelId)}`;
+      const r = await postCopy(t, { header, body, files: fmFiles(msg), extras: fmExtras(msg), storeDir: join(FM_CLEAN_DIR, "files", msg.id), components: fmRerouteRow(msg.id) }).catch((e: Error) => (log(`fm-clean: stack copy: ${e.message}`), undefined));
+      if (r) canonical = { copy: r.canonical, check: r.check, parts: r.parts };
+    } else await t?.send({ content: `📨 [Follow-up](<${msg.url}>) → existing job \`${job.id}\`: ${channelMention(job.channelId)}`, ...QUIET }).catch(() => {});
   }
-  stackRouter.remember([msg.id, note?.id, copy.id], s.name);
+  stackRouter.remember([msg.id, note?.id, copy.id, ...(canonical?.parts.map((m) => m.id) ?? [])], s.name);
+  if (made && canonical) {
+    const check: CopyCheck = !made.check.ok ? made.check : canonical.check;
+    fmTrackRouted(msg, s, canonical.copy, fmLink(canonical.copy.channelId, canonical.copy.id), check, note?.id, true, canonical.parts.map((m) => m.id));
+    const copied = made.parts.flatMap((m) => [...m.attachments.values()].map((a) => ({ name: a.name ?? "file", url: a.url })));
+    if (copied.length) attachments = copied;
+  }
   void msg.react("🧭").catch(() => {});
-  await markQueued(responseRefs(asOwner ? [msg.id, ...(asOwner.menuIds ?? [])] : [msg.id, replyRef], asOwner?.menuIds ? [] : [body]), { log, expand: true });
-  void handle(copy, { authorId: asOwner?.authorId ?? msg.author.id, text: body, fromVoice: asOwner?.fromVoice, attachments, restored: true, restarts: asOwner?.restarts }).catch((e) => log(`router: job ${job.id} handle: ${(e as Error).message}`));
-  lastOwnerChannelId = msg.channelId;
+  if (!asOwner?.noMarkQueued) await markQueued(responseRefs(asOwner ? [msg.id, ...(asOwner.menuIds ?? [])] : [msg.id, replyRef], asOwner?.menuIds ? [] : [body]), { log, expand: true });
+  const call = handOverCall(asOwner);
+  void handle(copy, { authorId: asOwner?.authorId ?? speakerId(msg.id, msg.author.id, relayAuthors), text: body, quote: routedQuotes.get(msg.id), fromVoice: asOwner?.fromVoice, attachments, restored: true, live: !asOwner?.restored, ...(asOwner?.auto ? { auto: true } : {}), restarts: asOwner?.restarts, ...call })
+    .catch((e) => log(`router: job ${job.id} handle: ${(e as Error).message}`))
+    .finally(() => call.callState?.end());
+  if (!asOwner?.auto) lastOwnerChannelId = msg.channelId;
   return true;
 }
 
 type PendingJobRoute = { msg: Message; s: StackDef; d: RouteDecision; job: OpenJob; body: string; attachments: { name: string; url: string }[]; asOwner: OwnerTurn; replyRef: string | undefined; at: number };
 const pendingJobRoutes = new Map<string, PendingJobRoute>();
 
-/** Unsure: one menu under the owner's message (existing job / new job). */
+/**
+ * Unsure: one menu under the owner's message (existing job / new job). A weak stack route (d.alternatives, card
+ * router-misfile-unsure-match) shows why it picked this stack and adds one button per other evidenced stack.
+ */
 async function askJobRoute(msg: Message, s: StackDef, d: RouteDecision, job: OpenJob, body: string, attachments: { name: string; url: string }[], asOwner: OwnerTurn, replyRef: string | undefined): Promise<boolean> {
   for (const [k, v] of pendingJobRoutes) if (Date.now() - v.at > 24 * 3600_000) pendingJobRoutes.delete(k);
+  // Discord customIds are at most 100 characters; the stack emoji goes into the label (a free-form catalog string
+  // that setEmoji could reject, which would drop the whole menu).
+  const alts = (d.alternatives ?? [])
+    .map((n) => stackRouter.stack(n))
+    .filter((x): x is StackDef => Boolean(x) && x!.name !== s.name && jobRouteId(msg.id, `stack:${x!.name}`).length <= 100);
   const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId(`${JOBROUTE_PREFIX}${msg.id}:job`).setLabel(`Existing job: ${job.title}`.slice(0, 80)).setEmoji("📨").setStyle(ButtonStyle.Primary),
-    new ButtonBuilder().setCustomId(`${JOBROUTE_PREFIX}${msg.id}:new`).setLabel("New job").setEmoji("🆕").setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setCustomId(jobRouteId(msg.id, "job")).setLabel(`Existing job: ${job.title}`.slice(0, 80)).setEmoji("📨").setStyle(alts.length ? ButtonStyle.Secondary : ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId(jobRouteId(msg.id, "new")).setLabel(`New ${s.name} job`.slice(0, 80)).setEmoji("🆕").setStyle(ButtonStyle.Secondary),
+    ...alts.map((a) => new ButtonBuilder().setCustomId(jobRouteId(msg.id, `stack:${a.name}`)).setLabel(`${a.emoji} ${a.name} stack instead`.slice(0, 80)).setStyle(ButtonStyle.Secondary)),
   );
-  const sent = await msg.reply({ content: `${s.emoji} ${s.name}: is this a follow-up to \`${job.id}\` (${channelMention(job.channelId)}) or a new job?`, components: [row], ...NO_PINGS }).catch(() => null);
+  const why = alts.length ? ` (routed by ${d.detail}; also ${alts.map((a) => `${a.emoji} ${a.name}`).join(", ")})` : "";
+  const sent = await msg.reply({ content: `${s.emoji} ${s.name}${why}: is this a follow-up to \`${job.id}\` (${channelMention(job.channelId)}) or a new job?`, components: [row], ...NO_PINGS }).catch(() => null);
   if (!sent) return false;
   pendingJobRoutes.set(msg.id, { msg, s, d, job, body, attachments, asOwner, replyRef, at: Date.now() });
   return true;
@@ -3219,24 +6766,100 @@ async function handleJobRouteButton(i: ButtonInteraction): Promise<void> {
     await i.reply({ content: "Only the owner can pick where this message goes.", flags: MessageFlags.Ephemeral });
     return;
   }
-  const [id, pick] = i.customId.slice(JOBROUTE_PREFIX.length).split(":");
-  const p = pendingJobRoutes.get(id ?? "");
-  if (!p) return void (await i.reply({ content: "This menu expired (bot restart). Send the message again.", flags: MessageFlags.Ephemeral }));
-  pendingJobRoutes.delete(id!);
-  const toJob = pick === "job";
-  await i.update({ content: `${i.message.content}\n\n✅ ${toJob ? `existing job \`${p.job.id}\`` : "new job"}`.slice(0, 2000), components: [] });
-  const ok = toJob && (await forwardToJob(p.msg, p.s, p.job, "owner pick", p.body, p.attachments, p.asOwner, p.replyRef));
+  const pick = parseJobRouteId(i.customId);
+  const p = pick && pendingJobRoutes.get(pick.msgId);
+  if (!pick || !p) {
+    await clearStaleButtonTap(i, {
+      notice: "This menu expired (bot restart). Send the message again.",
+      line: "-# ⌛ Expired (bot restart).",
+    });
+    fmTrackSystem(i.message, true);
+    return;
+  }
+  pendingJobRoutes.delete(pick.msgId);
+  const alt = pick.pick === "stack" ? stackRouter.stack(pick.stack) : undefined;
+  const gone = pick.pick === "stack" && !alt ? ` (stack ${pick.stack} is gone: new ${p.s.name} job)` : "";
+  const chosen = pick.pick === "job" ? `existing job \`${p.job.id}\`` : alt ? `${alt.emoji} ${alt.name} stack` : `new job${gone}`;
+  await i.update({ content: `${i.message.content}\n\n✅ ${chosen}`.slice(0, 2000), components: [] });
+  fmTrackSystem(i.message, true); // the follow-up menu is answered: its buttons are gone
+  if (alt) {
+    // The owner's stack pick: a clear follow-up to an open job there still goes to that job; otherwise a new job.
+    const jm = await matchOpenJob(alt.name, p.body);
+    if (jm.kind === "match" && (await forwardToJob(p.msg, alt, jm.job, `owner pick ${alt.name}, ${jm.by}`, p.body, p.attachments, p.asOwner, p.replyRef))) return;
+    await forwardToStack(p.msg, alt, { stack: alt.name, by: "forced", confidence: 1, detail: "owner pick in the job menu" }, p.body, p.attachments, p.asOwner, p.replyRef);
+    return;
+  }
+  const ok = pick.pick === "job" && (await forwardToJob(p.msg, p.s, p.job, "owner pick", p.body, p.attachments, p.asOwner, p.replyRef));
   if (!ok) await forwardToStack(p.msg, p.s, p.d, p.body, p.attachments, p.asOwner, p.replyRef);
 }
 client.once(Events.ClientReady, () => {
+  if (fmCleaner) {
+    // Card fm-clean-channel: finish pending deletes from before the restart, then sweep every sweepMs.
+    log(`fm-clean: ${CONFIG.fmClean.enabled ? "on" : "off (deletes stopped)"}; ledger ${fmCleaner.d.ledger.all().length} entries`);
+    const tick = () => void fmCleaner.sweep().catch((e) => log(`fm-clean: sweep: ${(e as Error).message}`));
+    // The first sweep waits until restoreQueue has re-queued saved jobs (their messages must not go first).
+    const start = setInterval(() => {
+      if (savedJobs.toRestore().length) return;
+      clearInterval(start);
+      tick();
+      setInterval(tick, CONFIG.fmClean.sweepMs);
+    }, 15_000);
+    // Owner 2026-11-14 (msg 100000000000000210): routed rows show the owner's text; routes recorded before the
+    // title field get it once from their copy (header line dropped).
+    void (async () => {
+      let filled = 0;
+      for (const e of routedNeedingTitle(fmCleaner.d.ledger.all())) {
+        const [, ch, id] = /\/channels\/\d+\/(\d+)\/(\d+)/.exec(e.copyUrl!) ?? [];
+        if (!ch || !id) continue;
+        const c = await client.channels.fetch(ch).catch(() => null);
+        const m = c?.isTextBased() ? await c.messages.fetch(id).catch(() => null) : null;
+        const title = m ? routedTitle(m.content.split("\n").slice(1).join("\n")) : "";
+        if (title && fmCleaner.update(e.id, { title })) filled++;
+      }
+      // Card routed-rows-short: rows shown on the board without a cached summary get one (from the stored title).
+      const shown = fmCleaner!.d.ledger.all().filter((e) => routedRowShown(e) && e.title && !e.summary).sort((a, b) => b.at - a.at).slice(0, 5);
+      for (const e of shown) if (await summarizeRoutedRow(e.id, e.title!)) filled++;
+      log(`fm-clean: routed titles filled ${filled}`);
+      // Routed rows never force a repost on their own; new titles must reach the board once.
+      if (filled) masterQueue?.schedule(5_000, true);
+    })().catch((err) => log(`fm-clean: routed titles: ${(err as Error).message}`));
+    // Card orphan-pr-omp-discord-bot-267: repair historical stale FIRSTMATE route-notes whose owner moved stacks.
+    void reconcileStaleRouteNotes({
+      cleaner: fmCleaner,
+      stackRouter,
+      botUserId: client.user?.id,
+      fetchMessage: async (channelId, messageId) => {
+        const ch = await client.channels.fetch(channelId).catch(() => null);
+        if (!ch?.isTextBased()) return null;
+        const m = await ch.messages.fetch(messageId).catch(() => null);
+        if (!m) return null;
+        return {
+          id: m.id,
+          authorId: m.author.id,
+          replyTo: m.reference?.messageId,
+          edit: (opts) => m.edit(opts),
+        };
+      },
+      log,
+    })
+      .then((res) => {
+        if (res.checked) log(`fm-clean: reconciled stale route-notes checked=${res.checked} repaired=${res.repaired} skipped=${res.skipped} failed=${res.failed}`);
+      })
+      .catch((err) => log(`fm-clean: reconcile stale route-notes: ${(err as Error).message}`));
+  }
   if (masterQueue) {
-    log(`master queue board: channel ${FIRSTMATE_CHANNEL_ID}`);
+    log(`master queue board: channel ${masterQueueChannelId || "(creating on first sync)"}`);
     masterQueue.start();
   }
   if (needsYou) {
     log(`needs-you board: channel ${NEEDS_YOU_CHANNEL_ID}`);
     needsYou.start();
   }
+  setTimeout(() => {
+    void channelGuide.syncAll().then((res) => {
+      log(`channel-guide initial sync: ${JSON.stringify(res)}`);
+    });
+  }, 12_000).unref();
   // Owner alert pause: the boards show the 🔕 line; the pause end posts one digest of the held alerts.
   // Held alerts but no pause (it ended while the bot was down): start as "paused", so the first check posts the digest.
   pauseUntil = readPause()?.until ?? (existsSync(HELD_FILE) ? 1 : 0);
@@ -3297,17 +6920,49 @@ function alertsCommand(action: string, reason: string): string {
  * "📨 answered HH:MM; working" (markQueued), even when the work is not done.
  */
 const answerLogged = new Set<string>();
-async function editCopyMenus(c: { channelId: string; messageIds?: Record<string, string> }): Promise<void> {
-  const ch = await client.channels.fetch(c.channelId).catch(() => null);
-  if (!ch || !("messages" in ch)) return;
-  for (const id of Object.values(c.messageIds ?? {})) {
-    const m = await ch.messages.fetch(id).catch(() => null);
-    if (m) await m.edit({ content: `${m.content}\n\n✅ Answered in the other copy of this question.`.slice(0, 2000), components: [] }).catch((e: Error) => log(`ask copy edit: ${e.message}`));
+/** customId "ask:<set>:<qi>" -> set id, for a partly answered set. */
+function closeRepeatsOfQid(customId: string): void {
+  const m = customId.slice(ASK_PREFIX.length).match(/^([a-z0-9]+):/);
+  if (m) closeRepeatsOf(m[1]!);
+}
+/** Owner 2026-11-10: an answer to one menu also answers every open repeat of the same question. */
+function closeRepeatsOf(setId: string): void {
+  const r = asks.answerRepeats(setId);
+  for (const c of r.closed) {
+    answerLogged.add(c.setId);
+    log(`ask ${c.setId}: closed as a repeat of ${setId}`);
+    void editCopyMenus(c);
   }
+  for (const f of r.filled) {
+    log(`ask ${f.setId}: repeat question(s) answered from ${setId}`);
+    const mids = filledRepeatMessageIds(f);
+    if (mids.length) void editCopyMenuIds(f.channelId, mids);
+  }
+  if (r.closed.length) setTimeout(() => void deleteStalePointers(), 1_500);
+}
+async function editCopyMenuIds(channelId: string, messageIds: string[], note = "✅ Answered in the other copy of this question."): Promise<void> {
+  const ch = await client.channels.fetch(channelId).catch(() => null);
+  if (!ch || !("messages" in ch)) return;
+  for (const id of messageIds) {
+    const m = await ch.messages.fetch(id).catch(() => null);
+    if (!m || !hasLiveButtons(m)) continue;
+    const upd = pickedUpdate(m.content, note);
+    await editReopening(
+      ch.isThread() ? ch : {},
+      async () => {
+        await m.edit({ content: upd.content, components: [] });
+        if (upd.extra) await m.reply({ content: upd.extra, ...QUIET }).catch(() => undefined);
+      },
+      (msg) => log(`ask copy edit: ${msg}`),
+    );
+  }
+}
+async function editCopyMenus(c: { channelId: string; messageIds?: Record<string, string> }, note = "✅ Answered in the other copy of this question."): Promise<void> {
+  await editCopyMenuIds(c.channelId, Object.values(c.messageIds ?? {}), note);
 }
 /**
  * Card delete-answered-pointers (owner 2026-11-05,
- * https://discord.com/channels/100000000000000054/100000000000000051/100000000000000056): delete the recorded
+ * https://discord.com/channels/100000000000000103/100000000000000104/100000000000000188): delete the recorded
  * pointer messages ("❓ Open question in", "⏳ Still waiting") of every set that is answered or closed. Bot's own
  * messages only. Runs after each answer and every minute (covers button picks, typed replies, copies, cancel, sweep).
  */
@@ -3323,7 +6978,14 @@ function pointerOf(m: Message): string[] | null {
  * Delete one recorded pointer when every menu it links is stale. "done" = forget it for this set (deleted, gone,
  * not a pointer, or another set still waits on it and will delete it later); "retry" = try again next pass.
  */
+function pointerResolutionForTargets(targets: string[]): PointerResolution {
+  return targets.some((mid) => {
+    const o = asks.setForMessage(mid);
+    return (o ? asks.pointerResolution(o.setId) : "closed") === "answered";
+  }) ? "answered" : "closed";
+}
 async function deletePointer(p: AskPointer, setId: string): Promise<"done" | "retry"> {
+  if (p.channelId === FIRSTMATE_CHANNEL_ID && (voicechat.ownerInCall || voicechat.active)) return "retry"; // card fm-clean-channel G8
   const ch = await privateChannel(p.channelId).catch(() => null);
   if (!ch || !("messages" in ch)) return "retry"; // not reachable now
   const GONE = new Set([10003, 10008, 50001, 50013]); // unknown channel/message, missing access/permissions
@@ -3331,7 +6993,16 @@ async function deletePointer(p: AskPointer, setId: string): Promise<"done" | "re
   if (msg === "gone") return "done";
   if (!msg) return "retry";
   const t = pointerOf(msg);
-  if (!t || !pointerIsStale(t, menuStale)) return "done"; // never delete another author's or a still-needed message
+  if (!t || !pointerIsStale(t, menuStale)) return "done"; // never touch another author's or a still-needed message
+  if (p.channelId === FIRSTMATE_CHANNEL_ID) {
+    const res = pointerResolutionForTargets(t);
+    const resolved = formatResolvedPointer(msg.content, res);
+    if (!resolved || resolved === msg.content) return "done";
+    return msg.edit({ content: resolved, flags: MessageFlags.SuppressEmbeds, allowedMentions: { parse: [] } }).then(
+      () => (log(`ask ${setId}: marked FIRSTMATE pointer ${p.messageId} as ${res}`), "done" as const),
+      (e: { code?: number; message?: string }) => (GONE.has(e?.code ?? 0) ? "done" : (log(`pointer ${p.messageId}: edit failed: ${e.message}`), "retry")),
+    );
+  }
   return msg.delete().then(
     () => (log(`ask ${setId}: deleted pointer ${p.channelId}/${p.messageId}`), "done" as const),
     (e: { code?: number; message?: string }) => (GONE.has(e?.code ?? 0) ? "done" : (log(`pointer ${p.messageId}: delete failed: ${e.message}`), "retry")),
@@ -3353,8 +7024,8 @@ function deleteStalePointers(): Promise<void> {
  * Card delete-answered-pointers: scan bot messages for pointer lines whose menus are all answered/closed/unknown
  * (pointers posted before ids were recorded). Channels: FIRSTMATE and every channel with an ask set. Dry run lists.
  */
-async function sweepPointerMessages(apply: boolean, perChannel = 500): Promise<{ scanned: number; stale: { channelId: string; messageId: string; content: string }[]; deleted: number }> {
-  const out = { scanned: 0, stale: [] as { channelId: string; messageId: string; content: string }[], deleted: 0 };
+async function sweepPointerMessages(apply: boolean, perChannel = 500): Promise<{ scanned: number; stale: { channelId: string; messageId: string; content: string }[]; deleted: number; edited: number; alertsEdited: number }> {
+  const out = { scanned: 0, stale: [] as { channelId: string; messageId: string; content: string }[], deleted: 0, edited: 0, alertsEdited: 0 };
   if (!client.isReady()) return out;
   const ids = new Set([FIRSTMATE_CHANNEL_ID, ...asks.channelIds()].filter(Boolean));
   for (const id of ids) {
@@ -3370,31 +7041,50 @@ async function sweepPointerMessages(apply: boolean, perChannel = 500): Promise<{
         const t = pointerOf(m);
         if (!t || !pointerIsStale(t, menuStale)) continue;
         out.stale.push({ channelId: id, messageId: m.id, content: m.content.slice(0, 160) });
-        if (apply && (await m.delete().then(() => true, () => false))) out.deleted++;
+        if (!apply) continue;
+        if (id === FIRSTMATE_CHANNEL_ID) {
+          const resolved = formatResolvedPointer(m.content, pointerResolutionForTargets(t));
+          if (resolved && resolved !== m.content && (await m.edit({ content: resolved, flags: MessageFlags.SuppressEmbeds, allowedMentions: { parse: [] } }).then(() => true, () => false))) out.edited++;
+        } else if (await m.delete().then(() => true, () => false)) {
+          out.deleted++;
+        }
       }
       before = page.last()?.id;
       if (page.size < 100) break;
     }
   }
-  if (apply) log(`pointer sweep: ${out.deleted}/${out.stale.length} stale pointer(s) deleted, ${out.scanned} scanned`);
+  if (needsYou) {
+    const a = await needsYou.sweepResolvedAlerts(apply, Math.min(perChannel, 100)).catch(() => ({ scanned: 0, stale: 0, edited: 0 }));
+    out.alertsEdited = a.edited;
+  }
+  // Card fm-ask-close-and-stale-host: the sweep runs in the background (POST /asks/pointers/sweep answers at once), so
+  // the bot logs every result, dry runs included.
+  log(apply
+    ? `pointer sweep: ${out.edited} edited (FIRSTMATE), ${out.deleted} deleted, ${out.alertsEdited} alert(s) edited of ${out.stale.length} stale pointer(s), ${out.scanned} scanned`
+    : `pointer sweep (dry run): ${out.stale.length} stale pointer(s), ${out.scanned} scanned`);
   return out;
 }
 
 function noteMenuAnswer(messageIds: (string | undefined)[], via: AnswerVia, text?: string): void {
-  const marked = asks.markAnswered(messageIds, via, Date.now(), text);
+  const reanswered: string[] = [];
+  const marked = asks.markAnswered(messageIds, via, Date.now(), text, reanswered);
   // One answer per set (card voice-answer-closes-menu): the bot's own turn for the same answer is not logged again.
   const ids = marked.filter((id) => !answerLogged.has(id));
-  if (!ids.length) return;
+  // Card ux-answer-moves-card: a set logged on an ask-back that now got its real answer still moves its cards.
+  const again = reanswered.filter((id) => answerLogged.has(id));
+  if (!ids.length && !again.length) return;
   for (const id of ids) answerLogged.add(id);
-  log(`ask: owner answered (${via}) ${ids.join(", ")}`);
+  if (again.length) log(`ask: owner answered after asking back (${via}) ${again.join(", ")}`);
+  if (ids.length) log(`ask: owner answered (${via}) ${ids.join(", ")}`);
   // Copies of the same ask in other channels close with it.
   const copies = ids.flatMap((id) => asks.closeCopies(id));
+  for (const id of ids) closeRepeatsOf(id);
   for (const c of copies) {
     answerLogged.add(c.setId);
     log(`ask ${c.setId}: closed as a copy of ${ids.join(", ")}`);
     void editCopyMenus(c);
   }
-  const menuIds = [...ids, ...copies.map((c) => c.setId)].flatMap((id) => Object.values(asks.openSets().find((s) => s.setId === id)?.messageIds ?? asks.closedSet(id)?.messageIds ?? {}));
+  const menuIds = [...ids, ...again, ...copies.map((c) => c.setId)].flatMap((id) => Object.values(asks.openSets().find((s) => s.setId === id)?.messageIds ?? asks.closedSet(id)?.messageIds ?? {}));
   // Card answered-menu-clears-block: a card blocked on this menu (q) gets the short answer and loses q.
   const answers = answeredMenuIds(ASKS_FILE);
   const askedBack = text !== undefined && leavesOpen(text);
@@ -3438,10 +7128,15 @@ async function startDoneFollowUp(messageId: string): Promise<void> {
     const ch = await client.channels.fetch(channelId);
     if (!ch || !ch.isTextBased() || !("send" in ch)) return;
     const guildPart = "guildId" in ch && ch.guildId ? ch.guildId : "@me";
-    const link = `https://discord.com/channels/${guildPart}/${channelId}/${messageId}`;
+    // Card fm-clean-channel (owner answer A): a tracked quick answer is archived first and the follow-up links the
+    // archive copy; the pair is deleted after this follow-up has started.
+    const pairId = fmCleaner?.d.ledger.get(messageId)?.pairId;
+    const archived = pairId ? await fmCleaner!.archivePair(pairId) : undefined;
+    const link = archived ?? `https://discord.com/channels/${guildPart}/${channelId}/${messageId}`;
     const text = followUpText(link);
     const note = await ch.send({ content: text, reply: { messageReference: messageId, failIfNotExists: false }, ...QUIET });
     log(`react-done: follow-up turn for ${messageId}`);
+    if (pairId && archived) fmCleaner!.dueNow(pairId);
     await handle(note, { authorId: OWNER_ID, text });
   } catch (e) {
     log(`react-done: follow-up failed: ${(e as Error).message}`);
@@ -3472,9 +7167,62 @@ client.on(Events.MessageReactionRemove, (r, user) => {
 });
 client.on(Events.MessageCreate, (msg) => {
   if (needsYou && msg.channelId === FIRSTMATE_CHANNEL_ID) needsYou.onMessage(msg);
-  if (masterQueue && msg.channelId === FIRSTMATE_CHANNEL_ID) masterQueue.onMessage(msg);
+  // Card master-queue-auto-forward-firstmate: accidental owner messages in 📋-master-queue move to FIRSTMATE and route normally.
+  if (shouldForwardMasterQueueMessage(msg, { masterQueueChannelId, firstmateChannelId: FIRSTMATE_CHANNEL_ID, ownerId: OWNER_ID })) {
+    void forwardMasterQueueMessage(
+      {
+        id: msg.id,
+        channelId: msg.channelId,
+        content: msg.content,
+        author: { id: msg.author.id, bot: msg.author.bot },
+        webhookId: msg.webhookId,
+        attachments: [...msg.attachments.values()].map((a) => ({ name: a.name, url: a.url, contentType: a.contentType })),
+        delete: () => msg.delete(),
+        reply: (payload) => msg.reply(payload),
+      },
+      { masterQueueChannelId, firstmateChannelId: FIRSTMATE_CHANNEL_ID, ownerId: OWNER_ID },
+      {
+        getFirstmateChannel: async () => {
+          const fm = await privateChannel(FIRSTMATE_CHANNEL_ID).catch(() => null);
+          if (!fm) return null;
+          return {
+            send: async (payload) => {
+              const sent = await fm.send(payload);
+              return {
+                id: sent.id,
+                channelId: sent.channelId,
+                url: sent.url,
+                attachments: [...sent.attachments.values()].map((a) => ({ name: a.name, url: a.url, contentType: a.contentType })),
+                reply: (p) => sent.reply(p),
+                raw: sent,
+              };
+            },
+          };
+        },
+        isVoice: (a) => isVoice({ name: a.name, contentType: a.contentType ?? null }),
+        transcribe,
+        isIbkrInstruction: (t) => pauseall.isIbkrInstruction(t),
+        onIbkrYield: (t) => ibkrYield(t),
+        resolveTagReply: (t) => {
+          const ta = parseTagAsk(t);
+          return ta ? tagReplyFromDisk(ta) : undefined;
+        },
+        routeToFirstmate: async (movedMsg, input) => {
+          await handle(movedMsg.raw as Message, input);
+        },
+        log,
+      },
+    ).catch((e) => {
+      log(`master-queue-forward error: ${(e as Error).message}`);
+      void msg.reply({ content: `⚠️ I hit an error moving this message to FIRSTMATE: ${(e as Error).message.slice(0, 300)}. Please send it in FIRSTMATE.`, ...NO_PINGS }).catch(() => {});
+    });
+    return;
+  }
+  if (masterQueue && masterQueueChannelId && msg.channelId === masterQueueChannelId) masterQueue.onMessage(msg);
+  if (msg.channelId === FIRSTMATE_CHANNEL_ID && !(msg.author.id === client.user?.id && isChannelGuide(msg.content))) fmTrackSystem(msg);
+  channelGuide.onMessage(msg);
   if (statusKeeper && mirror.statusMsg(msg.channelId)) statusKeeper.onMessage(msg.channelId, msg.content, msg.author.id === client.user?.id);
-  if (msg.channelId === FIRSTMATE_CHANNEL_ID && msg.author.id === OWNER_ID && pauseall.isFinanceInstruction(msg.content)) void financeYield(msg.content);
+  if (msg.channelId === FIRSTMATE_CHANNEL_ID && msg.author.id === OWNER_ID && pauseall.isIbkrInstruction(msg.content)) void ibkrYield(msg.content);
   // 🧠-local-omp channels: never reach Claude. Owner → one local-model OMP turn; everyone else is ignored.
   // Threads under a local-omp channel never reach the mirror or Claude: they are ignored.
   const loParent = msg.channel.isThread() ? msg.channel.parentId : null;
@@ -3491,7 +7239,7 @@ client.on(Events.MessageCreate, (msg) => {
     if (route === "local" && msg.content.trim()) localModel.handle(msg.content).catch((e) => log(`local-model: ${(e as Error).message}`));
     return;
   }
-  if (!(msg.author.id === client.user?.id && (isBoardText(msg.content) || isMasterBoard(msg.content)))) keepBoardLast(msg.channelId);
+  if (!(msg.author.id === client.user?.id && (isBoardText(msg.content) || isMasterBoard(msg.content) || isChannelGuide(msg.content)))) keepBoardLast(msg.channelId);
   if (msg.author.id === OWNER_ID && !queueBoards.has(msg.channelId)) void clearStaleBoards(msg);
   // "show tag X" (card fm-card-tags): answered from items.json at once, never a Claude turn.
   const tagAsk = msg.author.id === OWNER_ID ? parseTagAsk(msg.content) : undefined;
@@ -3513,6 +7261,7 @@ client.on(Events.VoiceStateUpdate, (oldState, newState) => {
   if (newState.channelId === oldState.channelId) return;
   if (newState.channelId === VOICE_CHANNEL_ID && newState.channel) {
     voicechat.ownerJoined();
+    warmCall.warmUp(); // card jev-voice-warm-front: the call's first turn finds the connection open
     void voicechat.stay(newState.channel).catch((e) => log(`voice join: ${(e as Error).message}`)); // no-op when already connected
     return;
   }
@@ -3544,10 +7293,48 @@ async function handleApproveButton(i: ButtonInteraction): Promise<void> {
     unknown: `\`${id}\` is not a pending approval I posted.`,
     off: "Trusted mode is off, so the button is disabled. Use the HEELER approval tab.",
   }[r];
-  await i.update({ components: [] }).catch(() => {});
+  // Card deny-button: an Approve tap on a denied message keeps its "⛔ Denied" line and disabled buttons.
+  if (!(r === "gone" && i.message.content.includes(DENIED_LINE))) await i.update({ components: [] }).catch(() => {});
+  else await i.deferUpdate().catch(() => {});
   await i.followUp({ content: text, ...QUIET });
 }
 
+// Personal email + calendar feeds (card personal-email-feed, docs/designs/personal-email-feed.md): off without config.personalFeed.
+const PFEED_CFG = CONFIG.personalFeed;
+const personalFeed = PFEED_CFG
+  ? new PersonalFeed({
+      store: new FeedStore(join(STATE_DIR, "personal-feed.sqlite")),
+      cfg: PFEED_CFG,
+      channel: async (id): Promise<FeedChannel | null> => {
+        // Card personal-feed-unreachable-alert: null only when Discord says the channel is unknown (10003), the bot has
+        // no access (50001) or the id is not valid (50035); any other failure is passing and throws.
+        const ch = await client.channels.fetch(id).catch((e: unknown) => {
+          if (feedFetchGone(e)) return null;
+          throw e;
+        });
+        if (!ch?.isSendable() || !("messages" in ch)) return null;
+        return {
+          // Raw API payloads (render.ts); discord.js passes embed/component JSON through.
+          send: async (p) => {
+            const m = await ch.send(p as unknown as Parameters<typeof ch.send>[0]);
+            return { id: m.id, url: m.url };
+          },
+          edit: async (mid, p) => {
+            await ch.messages.edit(mid, p as unknown as Parameters<typeof ch.messages.edit>[1]);
+          },
+        };
+      },
+      isOwner: (id) => id === OWNER_ID,
+      guildId: GUILD_ID,
+      log,
+      rawSubject: async (gid) => {
+        const m = (await gwsRead("messages.get", { userId: "me", id: gid, format: "metadata", metadataHeaders: ["Subject"] })) as GmailMessage;
+        return parseMessage(m).subject;
+      },
+      // Card personal-feed-postfail-alert: drop + recovery lines go to #omp-alerts (held while alerts are paused).
+      alert: (text, quiet) => sendOpsAlert(text, quiet),
+    })
+  : null;
 // OMP session commands (card omp-discord-commands-build, owner pick 2026-10-21). Phases are switched on one by
 // one after their live test (SESSION_PHASES); src/sessioncmds.ts holds the commands, docs/omp-commands.md the routes.
 const SESSION_PHASES = 3;
@@ -3560,13 +7347,14 @@ function sessionCtxFor(channel: Interaction["channel"], channelId: string): Sess
   const parentId = isThread ? channel.parentId : null;
   const paneRoute = mirror.resolve(channelId, parentId);
   const threadId = paneRoute.entry ? paneRoute.threadId : isThread ? channelId : null;
-  const model = models.resolveOverride(modelOverrides, channelId, parentId);
-  const ctx = (key: string, cwd: string): SessionCtx => {
+  const override = models.resolveOverride(modelOverrides, channelId, parentId);
+  const ctx = (key: string, cwd: string, stack?: string): SessionCtx => {
+    const model = override ?? models.stackModel(stack);
     const k = qwenSessionKey(key, model);
-    return { key: k, dir: sessionDir(k), cwd, channelId, model, isolatedArgs: isolatedTag(model) ? modelArgs(model) : [] };
+    return { key: k, dir: sessionDir(k), cwd, channelId, model, isolatedArgs: isolatedTag(model) ? modelArgs(model) : [], modelArgs: (file) => [...modelArgs(runModel(model, defaultModel(), file ? storedModel(file) : undefined)), ...models.stackArgs(stack)] };
   };
   const sk = stackRouter.stackByThread(threadId);
-  if (sk) return ctx(stackSessionKey(sk.name), sk.cwd);
+  if (sk) return ctx(stackSessionKey(sk.name), sk.cwd, sk.name);
   const m = paneRoute.entry;
   if (m) {
     // Mirrored Herdr channels: turns may continue the pane's own session file, and FIRSTMATE must never be
@@ -3575,7 +7363,13 @@ function sessionCtxFor(channel: Interaction["channel"], channelId: string): Sess
     return { ...c, protectedReason: `#${m.name} mirrors a Herdr pane${c.key === FIRSTMATE_SESSION.key ? " (FIRSTMATE)" : ""}. Only read-only views work here; change that session in the pane itself.` };
   }
   const isDM = channel.type === ChannelType.DM;
-  const r = route({ authorId: OWNER_ID, authorIsBot: false, guildId: isDM ? null : GUILD_ID, channelId, isDM, isThread, parentId });
+  const info = { authorId: OWNER_ID, authorIsBot: false, guildId: isDM ? null : GUILD_ID, channelId, isDM, isThread, parentId };
+  const al = alertListenRoute(info, ALERT_CHANNELS);
+  if (al?.kind === "thread") {
+    const alertStack = stackRouter.stack(al.stack);
+    if (alertStack) return ctx(stackSessionKey(alertStack.name), alertStack.cwd, alertStack.name);
+  }
+  const r = route(info);
   if (r.kind === "ignore") return "This channel has no OMP session.";
   if (r.kind === "dm") return ctx(`dm-${channelId}`, r.cwd);
   if (r.kind === "thread") return ctx(channelId, r.cwd);
@@ -3615,18 +7409,20 @@ const sessionCmds = new SessionCommands({
 const retryJobs = new Map<string, { msg: Message; text: string; attachments: { name: string; url: string }[] }>();
 /** UX item 7: owner messages that already had their one automatic retry. */
 const autoRetried = new RetryLedger();
+/** Bot job ids whose failure scheduled an automatic retry (not counted as failed on the Master queue). */
+const autoRetryIds = new Set<number>();
 
-// Owner 2026-10-15: /cpu, /gpu, /memory and /stats report the main host's usage; /usage shows AI provider limits
-// like `omp usage`; /rgb toggles the main host lights (state:on|off sets them). Guild commands (they appear at once).
+// Owner 2026-10-15: /cpu, /gpu, /memory and /stats report the rig's usage; /usage shows AI provider limits
+// like `omp usage`; /rgb toggles the rig lights (state:on|off sets them). Guild commands (they appear at once).
 const STAT_COMMANDS: (ApplicationCommandDataResolvable & { name: string })[] = [
-  { name: "cpu", description: "Main CPU usage, load, temperature and top programs" },
-  { name: "gpu", description: "Main GPU load, VRAM, temperature, power and top programs" },
-  { name: "memory", description: "Main memory and swap usage and top programs" },
-  { name: "stats", description: "Main CPU, GPU and memory in one report" },
+  { name: "cpu", description: "Rig CPU usage, load, temperature and top programs" },
+  { name: "gpu", description: "Rig GPU load, VRAM, temperature, power and top programs" },
+  { name: "memory", description: "Rig memory and swap usage and top programs" },
+  { name: "stats", description: "Rig CPU, GPU and memory in one report" },
   { name: "usage", description: "AI provider usage limits for every account (like omp usage)" },
   {
     name: "rgb",
-    description: "Toggle all main lights, or set them on or off",
+    description: "Toggle all rig lights, or set them on or off",
     options: [
       {
         type: ApplicationCommandOptionType.String,
@@ -3649,16 +7445,17 @@ const STAT_COMMANDS: (ApplicationCommandDataResolvable & { name: string })[] = [
       choices: list.map((s) => ({ name: s, value: s })),
     });
     return [
-      { name: "services", description: "Status of the bot, radio, account monitor, stream server and other services" },
-      { name: "logs", description: "Last 20 log lines of one service", options: [svc(Object.keys(main.SERVICES), "Which service")] },
+      { name: "services", description: "Status of the bot, radio, IG bot, IBKR monitor, Sunshine and other services" },
+      { name: "logs", description: "Last 20 log lines of one service", options: [svc(Object.keys(rig.SERVICES), "Which service")] },
       { name: "disk", description: "Free space per drive and the largest folders in ~" },
-      { name: "restart", description: "Restart one service (asks first)", options: [svc(main.RESTARTABLE, "Which service")] },
-      { name: "panes", description: "Herdr tabs on the main host" },
+      { name: "positions", description: "Open IBKR positions and P&L (read-only)" },
+      { name: "restart", description: "Restart one service (asks first)", options: [svc(rig.RESTARTABLE, "Which service")] },
+      { name: "panes", description: "Herdr tabs on the rig" },
       { name: "net", description: "Tailscale exit node, egress location, ping to the peer machine" },
-      { name: "stream", description: "stream server status, monitor power and VRAM leak check" },
+      { name: "stream", description: "Sunshine status, monitor power and VRAM leak check" },
       {
         name: "remind",
-        description: "Set an Omarchy reminder on the main host, in plain words",
+        description: "Set an Omarchy reminder on the rig, in plain words",
         options: [
           { type: ApplicationCommandOptionType.String as const, name: "what", description: "When and what, e.g. in 2 hours call mom · tomorrow 9am pay rent", required: true, max_length: 300 },
         ],
@@ -3671,8 +7468,8 @@ const STAT_COMMANDS: (ApplicationCommandDataResolvable & { name: string })[] = [
       },
       { name: "radio", description: "Lofi Radio status and recent log" },
       { name: "updates", description: "Pending repo and AUR updates (list only)" },
-      { name: "second", description: "Is the peer machine reachable, uptime and battery" },
-      { name: "automations", description: "All timers (main + remote host): next/last run, result; Run now / Pause / Resume" },
+      { name: "mac", description: "Is the Mac reachable, uptime and battery" },
+      { name: "automations", description: "All timers (rig + RemoteVPS): next/last run, result; Run now / Pause / Resume" },
       { name: "pause", description: "Pause all agent work: the queue starts nothing new; fm-spawn and sweeps wait", options: [{ type: ApplicationCommandOptionType.String as const, name: "reason", description: "Why (shown on the boards)", required: false, max_length: 200 }] },
       { name: "resume-work", description: "Resume agent work after /pause and continue the saved sessions" },
     ];
@@ -3743,7 +7540,7 @@ client.once(Events.ClientReady, () => {
 });
 client.once(Events.ClientReady, (c) => {
   // Owner 2026-10-15: swap the old board's "Restart pending" line for "Restarted".
-  const rev = spawnSync("git", ["rev-parse", "--short", "HEAD"], { cwd: REPO_DIR, encoding: "utf8" }).stdout.trim();
+  const rev = LIVE_BUILD.commit ? LIVE_BUILD.commit.slice(0, 7) : spawnSync("git", ["rev-parse", "--short", "HEAD"], { cwd: REPO_DIR, encoding: "utf8" }).stdout.trim();
   for (const [chId, msgId] of Object.entries(takePendingBoards(STATE_DIR))) {
     void (async () => {
       const ch = await c.channels.fetch(chId).catch(() => null);
@@ -3770,31 +7567,29 @@ let lastMaintPaused = readMaintPause() !== null;
 /** Live work for the ⏸️ Pause all button: bot jobs running/queued, or a FIRSTMATE card in state running. */
 function masterWorkActive(): boolean {
   const st = queue.status();
-  let tracker: unknown;
-  try {
-    tracker = JSON.parse(readFileSync(process.env.OMP_FM_ITEMS ?? join(FM_DIR, "items.json"), "utf8"));
-  } catch {
-    return true; // unreadable tracker: keep the button rather than hide a needed control
-  }
-  return showMaintButton(false, st.running.length + st.queued.length, tracker);
+  if (st.running.length + st.queued.length > 0) return true;
+  const cards = readCards(process.env.OMP_FM_ITEMS ?? join(FM_DIR, "items.json"));
+  if (!cards) return true; // unreadable tracker: keep the button rather than hide a needed control
+  return showMaintButton(false, 0, cards);
 }
 
-/** Card pause-all-unreliable: real pause (Esc to working panes, running cards paused) and the bank yield. */
-const PAUSE_STATE = join(STATE_DIR, "pause-all.json");
-const YIELD_STATE = join(STATE_DIR, "finance-yield.json");
-const mainHerdr: pauseall.Herdr = (args) => herdrOn({ machine: "main" } as InjectTarget, args, 20_000);
+/** Card pause-all-unreliable: real pause (Esc to working panes, running cards paused) and the IBKR yield. */
+const rigHerdr: pauseall.Herdr = (args) => herdrOn({ machine: "rig" } as InjectTarget, args, 20_000);
 const fmRun: pauseall.Fm = async (args) => {
   try {
     const r = await execFileAsync(FM_BIN, args, { env: { ...process.env, FM_BY: "bot:pause-all" }, timeout: 15_000 });
     return { code: 0, out: String(r.stdout) };
   } catch (e) {
     log(`pause-all: fm ${args.slice(0, 3).join(" ")} failed: ${(e as Error).message.slice(0, 200)}`);
-    return { code: 1, out: "" };
+    // Keep fm's exit code: 3 = "card moved" (compare-and-set miss), which resume treats as moved, not as an error.
+    const code = e && typeof e === "object" && "code" in e ? e.code : undefined;
+    return { code: typeof code === "number" && code > 0 ? code : 1, out: "" };
   }
 };
 function trackerCards(): pauseall.Card[] {
   try {
-    return parseCards(readFileSync(ITEMS_FILE, "utf8")) as pauseall.Card[];
+    // Card pause-resume-emergency: parseCards drops `job`, so pause-all paused 0 cards (11-07 21:37).
+    return pauseall.parseTrackerCards(readFileSync(ITEMS_FILE, "utf8"));
   } catch {
     return [];
   }
@@ -3806,10 +7601,17 @@ async function postFirstmate(text: string): Promise<void> {
 }
 /** After the flag is written: stop bot runs outside FIRSTMATE, Esc every working pane, pause running cards, report. */
 async function hardPause(why: string): Promise<void> {
+  queueOrchestratorActor.send({ type: "HARD_PAUSE", reason: why });
+  const selection = selectHardPauseTargets(queue.status().running, {
+    firstmateChannelId: FIRSTMATE_CHANNEL_ID,
+    jobKeys,
+    reason: why,
+    hub: turboHub,
+  });
   let botStopped = 0;
-  for (const j of queue.status().running) if (!FIRSTMATE_CHANNEL_ID || !j.key.startsWith(FIRSTMATE_CHANNEL_ID)) botStopped += Number(stopRun(j.key));
+  for (const t of selection.targets) botStopped += Number(stopRun(t.stopChannelId));
   try {
-    const r = await pauseall.pause({ reason: why, kind: "all", herdr: mainHerdr, fm: fmRun, tracker: trackerCards, stateFile: PAUSE_STATE });
+    const r = await pauseall.pause({ reason: why, kind: "all", herdr: rigHerdr, fm: fmRun, tracker: trackerCards, stateFile: PAUSE_STATE });
     log(`pause-all: ${JSON.stringify(r)}`);
     const left = trackerCards().filter((c) => c.s === "running").length;
     await postFirstmate(`⏸️ ${pauseall.pauseSummary(r, "Pause all")} Bot jobs stopped: ${botStopped}. Cards still running: ${left}${left ? " (FIRSTMATE's own)" : ""}. ▶️ Resume all restarts them.`);
@@ -3821,56 +7623,90 @@ async function hardPause(why: string): Promise<void> {
 }
 
 /**
- * bank priority (card pause-all-unreliable): an owner bank position/portfolio instruction in FIRSTMATE makes running
- * non-finance cards yield at once (Esc to their panes, card paused). A message with "dry run" only reports the plan.
+ * IBKR priority (card pause-all-unreliable): an owner IBKR position/portfolio instruction in FIRSTMATE makes running
+ * non-trading cards yield at once (Esc to their panes, card paused). A message with "dry run" only reports the plan.
  * They continue (continue prompt, card running) when no FIRSTMATE bot turn has run for YIELD_QUIET_MS.
  */
 const YIELD_QUIET_MS = 3 * 60_000;
 let lastFirstmateBusy = 0;
 let yieldBusy = 0; // yields in flight; the resume timer waits for them
 let yieldResuming = false;
-async function financeYield(text: string): Promise<void> {
+async function ibkrYield(text: string): Promise<void> {
   lastFirstmateBusy = Date.now();
   yieldBusy++;
   const dryRun = /\bdry[- ]?run\b/i.test(text);
+  if (!dryRun) queueOrchestratorActor.send({ type: "IBKR_YIELD_START", key: FIRSTMATE_CHANNEL_ID, isFirstmateMirror: true });
   try {
-    const r = await pauseall.pause({ reason: "yield to owner bank request", kind: "yield", herdr: mainHerdr, fm: fmRun, tracker: trackerCards, stateFile: YIELD_STATE, cards: (c) => !pauseall.isFinanceCard(c), dryRun, verifyMs: dryRun ? 0 : 60_000 });
-    log(`finance-yield${dryRun ? " (dry run)" : ""}: ${JSON.stringify(r)}`);
-    if (dryRun) await postFirstmate(`🧪 bank priority (dry run): would pause ${r.cards.length} non-finance card(s) (${r.cards.join(", ") || "none"}) and Esc ${r.panes.length} pane(s). Nothing was changed; no order is placed.`);
-    else if (r.cards.length || r.panes.length) await postFirstmate(`🚦 bank priority: ${pauseall.pauseSummary(r, "non-finance jobs yielded")} They continue a few minutes after FIRSTMATE is idle.`);
+    const yieldSel = selectYieldableJobs(queue.status().running, {
+      firstmateChannelId: FIRSTMATE_CHANNEL_ID,
+      jobKeys,
+      isTradingJob: (job, stopChId) => {
+        const ch = client.channels.cache.get(stopChId);
+        const chName = ch && "name" in ch && typeof ch.name === "string" ? ch.name : undefined;
+        const parent = ch && ch.isThread() ? ch.parent : null;
+        const parentId = parent?.id ?? (ch && "parentId" in ch && typeof ch.parentId === "string" ? ch.parentId : undefined);
+        const parentCached = parentId ? client.channels.cache.get(parentId) : undefined;
+        const parentName = parent?.name ?? (parentCached && "name" in parentCached && typeof parentCached.name === "string" ? parentCached.name : undefined);
+        const stackName = jobStacks.get(job.id) ?? jobStacksFallback.get(job.id);
+        const mirrorName = mirror.byChannel(stopChId)?.name;
+        return (
+          isTradingChannel(stopChId, [
+            CHANNELS[stopChId]?.name,
+            ALERT_CHANNELS[stopChId]?.name,
+            parentId ? CHANNELS[parentId]?.name : undefined,
+            parentId ? ALERT_CHANNELS[parentId]?.name : undefined,
+            chName,
+            parentName,
+            stackName,
+            mirrorName,
+            job.label,
+          ]) || (parentId ? isTradingChannel(parentId, []) : false)
+        );
+      },
+      dryRun,
+      hub: turboHub,
+    });
+    let botYielded = 0;
+    if (!dryRun) {
+      for (const y of yieldSel.yieldable) botYielded += Number(stopRun(y.stopChannelId));
+    }
+    const r = await pauseall.pause({ reason: "yield to owner IBKR request", kind: "yield", herdr: rigHerdr, fm: fmRun, tracker: trackerCards, stateFile: YIELD_STATE, cards: (c) => !pauseall.isTradingCard(c), dryRun, verifyMs: dryRun ? 0 : 60_000 });
+    log(`ibkr-yield${dryRun ? " (dry run)" : ""}: ${JSON.stringify({ ...r, botYielded, yieldableBotJobs: yieldSel.yieldable.length })}`);
+    if (dryRun) await postFirstmate(`🧪 IBKR priority (dry run): would pause ${r.cards.length} non-trading card(s) (${r.cards.join(", ") || "none"}), Esc ${r.panes.length} pane(s), and yield ${yieldSel.yieldable.length} bot job(s). Nothing was changed; no order is placed.`);
+    else if (r.cards.length || r.panes.length || botYielded) await postFirstmate(`🚦 IBKR priority: ${pauseall.pauseSummary(r, "non-trading jobs yielded")}${botYielded ? ` Bot jobs yielded: ${botYielded}.` : ""} They continue a few minutes after FIRSTMATE is idle.`);
   } catch (e) {
-    log(`finance-yield failed: ${(e as Error).message}`);
+    log(`ibkr-yield failed: ${(e as Error).message}`);
   } finally {
     yieldBusy--;
     lastFirstmateBusy = Date.now();
   }
 }
 setInterval(() => {
-  if (yieldBusy || yieldResuming || !pauseall.readState(YIELD_STATE) || readMaintPause()) return;
-  if (FIRSTMATE_CHANNEL_ID && [...queue.status().running, ...queue.status().queued].some((j) => j.key.startsWith(FIRSTMATE_CHANNEL_ID))) lastFirstmateBusy = Date.now();
+  if (yieldBusy || yieldResuming || !existsSync(YIELD_STATE) || readMaintPause()) return;
+  if (FIRSTMATE_CHANNEL_ID && hasFirstmateActiveJobs([...queue.status().running, ...queue.status().queued], FIRSTMATE_CHANNEL_ID, jobKeys, turboHub)) lastFirstmateBusy = Date.now();
   if (Date.now() - lastFirstmateBusy < YIELD_QUIET_MS) return;
   yieldResuming = true;
-  void pauseall.resume({ herdr: mainHerdr, fm: fmRun, stateFile: YIELD_STATE, prompt: true }).then((r) => {
-    log(`finance-yield resume: ${JSON.stringify(r)}`);
-    if (r.cards.length) void postFirstmate(`▶️ bank request done: ${r.cards.length} yielded job(s) continue (${r.cards.join(", ")}).`);
-  }).catch((e: Error) => log(`finance-yield resume failed: ${e.message}`)).finally(() => { yieldResuming = false; lastFirstmateBusy = Date.now(); });
+  void pauseall.resume({ herdr: rigHerdr, fm: fmRun, stateFile: YIELD_STATE, prompt: true }).then((r) => {
+    queueOrchestratorActor.send({ type: "IBKR_YIELD_END" });
+    log(`ibkr-yield resume: ${JSON.stringify(r)}`);
+    if (r.cards.length) void postFirstmate(`▶️ IBKR request done: ${r.cards.length} yielded job(s) continue (${r.cards.join(", ")}).`);
+  }).catch((e: Error) => log(`ibkr-yield resume failed: ${e.message}`)).finally(() => { yieldResuming = false; lastFirstmateBusy = Date.now(); });
 }, 30_000).unref?.();
 
 /** Card pause-all-live-button-check: test allowlist mode for the real ⏸️/▶️ buttons (see pauseall.readTestAllowlist). */
 const PAUSE_TEST_ALLOWLIST = join(STATE_DIR, "pause-test-allowlist.json");
-const PAUSE_TEST_STATE = join(STATE_DIR, "pause-test.json");
 async function testMaintAction(i: ChatInputCommandInteraction | ButtonInteraction, action: "pause" | "resume", allow: pauseall.TestAllowlist | null): Promise<void> {
   const tag = allow ? `🧪 Test mode (cards ${allow.cards.join(", ")}; panes ${allow.panes.join(", ")}; until ${allow.until.slice(11, 16)}Z)` : "🧪 Test mode";
   if (action === "pause" && allow) {
     const t0 = Date.now();
-    const r = await pauseall.pause({ reason: "live button test (allowlist)", kind: "all", herdr: mainHerdr, fm: fmRun, tracker: trackerCards, stateFile: PAUSE_TEST_STATE, cards: pauseall.allowlistFilter(allow), onlyPanes: allow.panes, verifyMs: 30_000 });
+    const r = await pauseall.pause({ reason: "live button test (allowlist)", kind: "all", herdr: rigHerdr, fm: fmRun, tracker: trackerCards, stateFile: PAUSE_TEST_STATE, cards: pauseall.allowlistFilter(allow), onlyPanes: allow.panes, verifyMs: 30_000 });
     log(`pause-all test: ${JSON.stringify(r)}`);
     const msg = `⏸️ ${tag}: ${pauseall.pauseSummary(r, "Pause")} in ${Math.round((Date.now() - t0) / 1000)} s. No other pane, card or bot job was touched.`;
     await i.editReply(msg).catch(() => {});
     await postFirstmate(msg);
   } else {
     if (!pauseall.readState(PAUSE_TEST_STATE)) return void (await i.editReply(`▶️ ${tag}: nothing is paused.`).catch(() => {}));
-    const r = await pauseall.resume({ herdr: mainHerdr, fm: fmRun, stateFile: PAUSE_TEST_STATE, prompt: true });
+    const r = await pauseall.resume({ herdr: rigHerdr, fm: fmRun, stateFile: PAUSE_TEST_STATE, prompt: true });
     log(`pause-all test resume: ${JSON.stringify(r)}`);
     const msg = `▶️ ${tag}: ${r.cards.length} card(s) back to running (${r.cards.join(", ") || "none"}); continue prompt to ${r.prompted.length} pane(s).${r.errors.length ? ` Errors: ${r.errors.join("; ")}` : ""}`;
     await i.editReply(msg).catch(() => {});
@@ -3887,7 +7723,8 @@ async function maintAction(i: ChatInputCommandInteraction | ButtonInteraction, a
   if (mode === "refuse") return void (await i.editReply(`🧪 Test allowlist ${PAUSE_TEST_ALLOWLIST} is broken or expired, or a test pause is still saved. Nothing was paused. Fix or remove the file (resume the test first).`).catch(() => {}));
   const was = readMaintPause();
   if (action === "pause" && was) return void (await i.editReply(`⏸️ Already paused: ${was.reason}.`).catch(() => {}));
-  if (action === "resume" && !was) return void (await i.editReply("▶️ Work is not paused.").catch(() => {}));
+  // Saved paused cards still count as paused (card pause-resume-emergency): resume restores them even without the flag.
+  if (action === "resume" && !was && !pauseall.readState(PAUSE_STATE)) return void (await i.editReply("▶️ Work is not paused.").catch(() => {}));
   if (action === "pause") {
     const why = reason.trim() || `paused from Discord by ${i.user.username}`;
     const { promise, resolve } = Promise.withResolvers<string>();
@@ -3900,6 +7737,15 @@ async function maintAction(i: ChatInputCommandInteraction | ButtonInteraction, a
       await i.editReply({ content: n.content, components: [new ActionRowBuilder<ButtonBuilder>().addComponents(b)] }).catch(() => {});
       void hardPause(why);
     } else await i.editReply(`❌ Pause failed: ${err.slice(0, 500)}`).catch(() => {});
+  } else if (!was) {
+    // Card pause-resume-emergency (review): the flag is gone but cards are still saved as paused. Restore only the
+    // cards; omp-maintenance resume would send the continue prompt again to sessions an earlier resume continued.
+    const r = await pauseall.resume({ herdr: rigHerdr, fm: fmRun, stateFile: PAUSE_STATE });
+    queueOrchestratorActor.send({ type: "PAUSE_OFF" });
+    log(`pause-all resume (no flag): ${JSON.stringify(r)}`);
+    const msg = `▶️ Restored ${r.cards.length} saved paused card(s) to running (${r.cards.join(", ") || "none"}).${r.moved.length ? ` Kept ${r.moved.length} card(s) that moved on since the pause (${r.moved.join(", ")}).` : ""}${r.errors.length ? ` Errors: ${r.errors.join("; ")}` : ""}`;
+    await i.editReply(msg).catch(() => {});
+    await postFirstmate(msg);
   } else {
     // A fixed transient unit: a second tap cannot start a second resume (duplicate continue prompts), and a bot
     // restart does not kill it (review 2026-10-30).
@@ -3911,13 +7757,14 @@ async function maintAction(i: ChatInputCommandInteraction | ButtonInteraction, a
       return void (await i.editReply(/already (loaded|exists)|already active/i.test(err) ? "▶️ Resume is already running." : `❌ Resume failed: ${err.slice(0, 500)}`).catch(() => {}));
     }
     log("maintenance resume from Discord");
-    // omp-maintenance resume prompts the saved sessions; here only the cards go back to running.
-    void pauseall.resume({ herdr: mainHerdr, fm: fmRun, stateFile: PAUSE_STATE }).then((r) => {
+    queueOrchestratorActor.send({ type: "PAUSE_OFF" });
+    // omp-maintenance resume clears the flag at once, then prompts the saved sessions; here the cards go back to running.
+    void pauseall.resume({ herdr: rigHerdr, fm: fmRun, stateFile: PAUSE_STATE }).then((r) => {
       log(`pause-all resume: ${JSON.stringify(r)}`);
-      void postFirstmate(`▶️ Resume all: ${r.cards.length} card(s) back to running; saved sessions get a continue prompt.${r.errors.length ? ` Errors: ${r.errors.join("; ")}` : ""}`);
+      void postFirstmate(`▶️ Resume all: ${r.cards.length} card(s) back to running (${r.cards.join(", ") || "none"}); paused sessions get a continue prompt now.${r.moved.length ? ` Kept ${r.moved.length} card(s) that moved on since the pause (${r.moved.join(", ")}).` : ""}${r.errors.length ? ` Errors: ${r.errors.join("; ")}` : ""}`);
       masterQueue?.schedule(0, true);
     });
-    await i.editReply("▶️ Resuming: saved sessions get a continue prompt, then the queue starts again (the board updates when the pause ends).").catch(() => {});
+    await i.editReply("▶️ Resumed: the pause is off and the queue runs again; paused sessions get a continue prompt now.").catch(() => {});
   }
   masterQueue?.schedule(0, true);
 }
@@ -3939,8 +7786,22 @@ async function handleStatCommand(i: ChatInputCommandInteraction): Promise<void> 
   if (i.commandName === "blinds") {
     await i.deferReply();
     const target = (i.options.getString("blind") ?? "all").trim() || "all";
-    const text = await main.blinds().catch((e) => `❌ ${(e as Error).message.split("\n")[0]}`);
+    const text = await rig.blinds().catch((e) => `❌ ${(e as Error).message.split("\n")[0]}`);
     return void (await i.editReply({ content: `${text}\n🎯 Buttons act on: **${target}**`, components: blindsRows(target), allowedMentions: { parse: [] } }));
+  }
+  // Card firstmate-channel-declutter (owner 2026-11-20): /usage is a private reply the owner can dismiss, like /models.
+  // Card usage-report-shortened-codex (2026-11-26): render per-provider embeds so every account fits in one reply.
+  if (i.commandName === "usage") {
+    await i.deferReply({ flags: MessageFlags.Ephemeral });
+    try {
+      const msg = await usageReportMessage(OMP_BIN);
+      await i.editReply({ content: msg.content, embeds: msg.embeds, allowedMentions: { parse: [] } });
+    } catch (e) {
+      const errText = `⚠️ **/usage failed:** ${(e as Error).message.split("\n")[0]?.slice(0, 300)}`;
+      log(`/usage error: ${(e as Error).message}`);
+      await i.editReply({ content: errText, embeds: [], allowedMentions: { parse: [] } });
+    }
+    return;
   }
   await i.deferReply();
   let text: string;
@@ -3949,19 +7810,19 @@ async function handleStatCommand(i: ChatInputCommandInteraction): Promise<void> 
     text =
       name === "help" ? helpText()
       : name === "alerts" ? alertsCommand(i.options.getString("action", true), i.options.getString("reason") ?? "")
-      : name === "usage" ? await usageReport(OMP_BIN)
       : name === "rgb" ? await setRgb((i.options.getString("state") as "on" | "off" | null) ?? "toggle")
-      : name === "services" ? await main.services()
-      : name === "logs" ? await main.logs(i.options.getString("service", true), (s) => redact(s).text)
-      : name === "disk" ? await main.disk()
-      : name === "panes" ? await main.panes()
-      : name === "net" ? await main.net()
-      : name === "stream" ? await main.stream()
-      : name === "remind" ? await main.remind(i.options.getString("what", true))
-      : name === "nest" ? await main.nest()
-      : name === "radio" ? await main.radio((s) => redact(s).text)
-      : name === "updates" ? await main.updates()
-      : name === "second" ? await main.second()
+      : name === "services" ? await rig.services()
+      : name === "logs" ? await rig.logs(i.options.getString("service", true), (s) => redact(s).text)
+      : name === "disk" ? await rig.disk()
+      : name === "positions" ? await rig.positions()
+      : name === "panes" ? await rig.panes()
+      : name === "net" ? await rig.net()
+      : name === "stream" ? await rig.stream()
+      : name === "remind" ? await rig.remind(i.options.getString("what", true))
+      : name === "nest" ? await rig.nest()
+      : name === "radio" ? await rig.radio((s) => redact(s).text)
+      : name === "updates" ? await rig.updates()
+      : name === "mac" ? await rig.mac()
       : await rigReport(name as StatKind);
   } catch (e) {
     // Never leave "is thinking…" hanging: answer with the error's first line.
@@ -4041,7 +7902,7 @@ const limitWatch = new LimitWatch({
 /** /blinds buttons: row 1 open/stop/close, row 2 positions (percent open). customId = blind:<action>:<target>. */
 function blindsRows(target: string): ActionRowBuilder<ButtonBuilder>[] {
   const b = (action: string, label: string, emoji?: string, style = ButtonStyle.Secondary) => {
-    const x = new ButtonBuilder().setCustomId(`${main.BLINDS_PREFIX}${action}:${target}`.slice(0, 100)).setLabel(label).setStyle(style);
+    const x = new ButtonBuilder().setCustomId(`${rig.BLINDS_PREFIX}${action}:${target}`.slice(0, 100)).setLabel(label).setStyle(style);
     return emoji ? x.setEmoji(emoji) : x;
   };
   return [
@@ -4051,30 +7912,46 @@ function blindsRows(target: string): ActionRowBuilder<ButtonBuilder>[] {
 }
 /** Provider picked in the first /models dropdown, per channel (memory only; defaults to the current model's provider). */
 const modelsProvider = new Map<string, string>();
+const modelsPage = new Map<string, number>();
 /** /models reply (owner 2026-10-25): two dropdowns. 1) provider, 2) a model of that provider (+ "default"). */
-function modelsMenu(channelId: string): { content: string; components: ActionRowBuilder<StringSelectMenuBuilder>[] } {
+function modelsMenu(channelId: string): { content: string; components: ActionRowBuilder<StringSelectMenuBuilder | ButtonBuilder>[] } {
   const def = models.defaultModel();
   if (localOmps.has(channelId)) return { content: "📌 This channel is pinned to its own sandboxed model; /models cannot change it.", components: [] };
   if (CONFIG.unrestrictedChannelIds.includes(channelId)) return { content: `📌 This channel is pinned to **${models.UNRESTRICTED_MODEL}** (full tools, no sandbox); /models cannot change it.`, components: [] };
   const cur = modelOverrides.get(channelId);
   const grouped = models.listGrouped();
-  const provs = models.PROVIDERS.filter((p) => grouped[p.id]?.length);
+  // Discord limit: 25 options per select menu. More providers than that: keep the first 25 (catalog order).
+  const provs = Object.keys(grouped).filter((id) => grouped[id]?.length).slice(0, 25).map((id) => models.providerMeta(id));
   const pick = modelsProvider.get(channelId) ?? models.providerOf(cur ?? def);
   const prov = provs.some((p) => p.id === pick) ? pick : (provs[0]?.id ?? "anthropic");
+  const list = grouped[prov] ?? [];
+  const { items, page, totalPages } = models.modelPageSlice(list, modelsPage.get(channelId) ?? 0);
+  modelsPage.set(channelId, page);
   const provMenu = new StringSelectMenuBuilder()
     .setCustomId(`${models.PROVIDER_PREFIX}${channelId}`)
     .setPlaceholder("1. Pick a provider")
     .addOptions(provs.map((p) => ({ label: `${p.label} (${grouped[p.id]!.length})`.slice(0, 100), value: p.id, emoji: p.emoji, default: p.id === prov })));
   const modelMenu = new StringSelectMenuBuilder()
     .setCustomId(`${models.PREFIX}${channelId}`)
-    .setPlaceholder("2. Pick a model")
+    .setPlaceholder(totalPages > 1 ? `2. Pick a model (page ${page + 1}/${totalPages})` : "2. Pick a model")
     .addOptions(
       { label: `default (${def})`.slice(0, 100), value: models.DEFAULT_VALUE, default: !cur },
-      ...(grouped[prov] ?? []).map((m) => ({ label: m.slice(0, 100), value: m, default: m === cur, ...(models.modelDescription(m) ? { description: models.modelDescription(m)!.slice(0, 100) } : {}) })),
+      ...items.map((m) => ({ label: m.slice(0, 100), value: m, default: m === cur, ...(models.modelDescription(m) ? { description: models.modelDescription(m)!.slice(0, 100) } : {}) })),
     );
+  const rows: ActionRowBuilder<StringSelectMenuBuilder | ButtonBuilder>[] = [
+    new ActionRowBuilder<StringSelectMenuBuilder | ButtonBuilder>().addComponents(provMenu),
+    new ActionRowBuilder<StringSelectMenuBuilder | ButtonBuilder>().addComponents(modelMenu),
+  ];
+  if (totalPages > 1) {
+    rows.push(new ActionRowBuilder<StringSelectMenuBuilder | ButtonBuilder>().addComponents(
+      new ButtonBuilder().setCustomId(`${models.PAGE_PREFIX}${channelId}:prev`).setLabel("◀ Prev").setStyle(ButtonStyle.Secondary).setDisabled(page <= 0),
+      new ButtonBuilder().setCustomId(`${models.PAGE_PREFIX}${channelId}:info`).setLabel(`Page ${page + 1}/${totalPages} (${list.length} models)`).setStyle(ButtonStyle.Secondary).setDisabled(true),
+      new ButtonBuilder().setCustomId(`${models.PAGE_PREFIX}${channelId}:next`).setLabel("Next ▶").setStyle(ButtonStyle.Secondary).setDisabled(page >= totalPages - 1),
+    ));
+  }
   return {
     content: cur ? `🧠 Model in this channel: **${cur}**` : `🧠 Model in this channel: **${def}** (default)`,
-    components: [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(provMenu), new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(modelMenu)],
+    components: rows,
   };
 }
 client.on(Events.InteractionCreate, (i) => {
@@ -4090,8 +7967,12 @@ client.on(Events.InteractionCreate, (i) => {
     void handleHandoffPick(i).catch((e) => log(`handoff pick error: ${(e as Error).message}`));
     return;
   }
+  if ((i.isButton() && i.customId.startsWith(FM_REROUTE)) || (i.isStringSelectMenu() && i.customId.startsWith(FM_REROUTE_PICK))) {
+    void fmReroute(i).catch((e) => log(`fm-clean: reroute: ${(e as Error).message}`));
+    return;
+  }
   if (i.isButton() && i.customId.startsWith(`${SESSION_PREFIX}retry:`)) {
-    void handleRetryButton(i).catch((e) => log(`retry error: ${(e as Error).message}`));
+    void handleRetryButton(i).catch((e) => void tapFailed(i, "retry", e, log));
     return;
   }
   if (sessionCmds.owns(i) && (!i.isChatInputCommand() || SESSION_NAMES.has(i.commandName))) {
@@ -4099,14 +7980,26 @@ client.on(Events.InteractionCreate, (i) => {
     return;
   }
   if (i.isStringSelectMenu() && (i.customId.startsWith(voicepick.SET_PREFIX) || i.customId.startsWith(voicepick.HEAR_PREFIX))) {
-    handleVoicePick(i).catch((e) => log(`voice pick error: ${(e as Error).message}`));
+    handleVoicePick(i).catch((e) => void tapFailed(i, "voice pick", e, log));
     return;
   }
   if (i.isStringSelectMenu() && i.customId.startsWith(models.PROVIDER_PREFIX)) {
     if (i.user.id !== OWNER_ID) return;
     const ch = i.customId.slice(models.PROVIDER_PREFIX.length);
     modelsProvider.set(ch, i.values[0] ?? "anthropic");
+    modelsPage.set(ch, 0);
     void i.update(modelsMenu(ch)).catch((e) => log(`models-provider error: ${(e as Error).message}`));
+    return;
+  }
+  if (i.isButton() && i.customId.startsWith(models.PAGE_PREFIX)) {
+    if (i.user.id !== OWNER_ID) return;
+    const rest = i.customId.slice(models.PAGE_PREFIX.length);
+    const sep = rest.lastIndexOf(":");
+    const ch = sep >= 0 ? rest.slice(0, sep) : rest;
+    const dir = sep >= 0 ? rest.slice(sep + 1) : "";
+    const curPage = modelsPage.get(ch) ?? 0;
+    modelsPage.set(ch, dir === "next" ? curPage + 1 : Math.max(0, curPage - 1));
+    void i.update(modelsMenu(ch)).catch((e) => log(`models-page error: ${(e as Error).message}`));
     return;
   }
   if (i.isStringSelectMenu() && i.customId.startsWith(models.PREFIX)) {
@@ -4117,7 +8010,40 @@ client.on(Events.InteractionCreate, (i) => {
       if (localOmps.has(ch)) return void (await i.update(modelsMenu(ch)));
       modelOverrides.set(ch, v === models.DEFAULT_VALUE ? null : v);
       log(`/models ${ch}: ${v}`);
-      await i.update(modelsMenu(ch));
+      const menu = modelsMenu(ch);
+      // RC-7: when clearing a parent/FIRSTMATE channel back to __default__, surface any routed stack threads
+      // or child threads that still hold their own explicit model override so the owner is never surprised.
+      if (v === models.DEFAULT_VALUE) {
+        const stackThreadNames = new Map<string, string>();
+        if (ch === FIRSTMATE_CHANNEL_ID) {
+          for (const [stackName, threadId] of Object.entries(stackRouter.tracker.threads)) {
+            if (threadId) stackThreadNames.set(threadId, `${stackName} stack`);
+          }
+        }
+        const lingering: { id: string; label: string; model: string }[] = [];
+        for (const [overrideId, overrideModel] of modelOverrides.entries()) {
+          if (overrideId === ch) continue;
+          const stackLabel = stackThreadNames.get(overrideId);
+          const cached = client.channels.cache.get(overrideId);
+          const isChildThread = cached && "parentId" in cached && cached.parentId === ch;
+          if (stackLabel || isChildThread) {
+            const label = stackLabel ?? (cached && "name" in cached && typeof cached.name === "string" ? `#${cached.name}` : overrideId);
+            lingering.push({ id: overrideId, label, model: overrideModel });
+          }
+        }
+        if (lingering.length) {
+          turboLog(
+            { file: "src/main.ts", fn: "modelsSelectHandler", channelId: ch, label: "models-default-lingering-thread-overrides" },
+            "lingeringOverrides",
+            lingering,
+            `${lingering.length} thread override(s) still active after setting ${ch} to default`,
+          );
+          const lines = lingering.slice(0, 8).map((o) => `• ${channelMention(o.id, o.label)}: **${o.model}**`);
+          const more = lingering.length > 8 ? `\n• …and ${lingering.length - 8} more` : "";
+          menu.content = `${menu.content}\n⚠️ Active thread override${lingering.length === 1 ? "" : "s"} still pinned:\n${lines.join("\n")}${more}`.slice(0, 2000);
+        }
+      }
+      await i.update(menu);
     })().catch((e) => log(`models-select error: ${(e as Error).message}`));
     return;
   }
@@ -4127,6 +8053,44 @@ client.on(Events.InteractionCreate, (i) => {
   }
   if ((i.isButton() || i.isStringSelectMenu()) && i.customId.startsWith(automations.PREFIX)) {
     automations.handleInteraction(i, AUTOMATIONS).catch((e) => log(`automations error: ${(e as Error).message}`));
+    return;
+  }
+  // Card master-queue-collapsible-sections: ▶️ Show all / ◀️ Hide on Master queue (every section) and !status paging.
+  if (i.isButton() && isMasterToggleId(i.customId)) {
+    if (i.user.id !== OWNER_ID) return void i.reply({ content: "Only the owner can open or fold queue lists.", flags: MessageFlags.Ephemeral }).catch(() => {});
+    if (i.customId.startsWith(STATUS_RUN_PREFIX)) {
+      const view = parseStatusAction(i.customId);
+      if (!view) return void i.deferUpdate().catch(() => {});
+      return void i.update({ ...statusReply(view.expanded, view.page), allowedMentions: { parse: [] } }).catch((e) => log(`!status running button: ${(e as Error).message}`));
+    }
+    if (!masterQueue)
+      return void clearStaleButtonTap(i, { notice: "This board moved below: use the buttons on the latest Master queue." });
+    const boardIds = masterQueue.boardIds();
+    if (!boardIds.size)
+      return void i.reply({ content: "Master queue is still loading — try again in a moment.", flags: MessageFlags.Ephemeral }).catch(() => {});
+    if (!boardIds.has(i.message.id))
+      return void clearStaleButtonTap(i, { notice: "This board moved below: use the buttons on the latest Master queue." });
+    const toggle = parseMasterToggle(i.customId);
+    if (!toggle) return void i.deferUpdate().catch(() => {});
+    void (async () => {
+      await i.deferUpdate().catch(() => {});
+      await masterQueue.toggleSection(toggle.section, toggle.action);
+    })().catch((e) => log(`master queue toggle button: ${(e as Error).message}`));
+    return;
+  }
+  if (i.isButton() && i.customId.startsWith(AUTOGRIND_PREFIX)) {
+    if (i.user.id !== OWNER_ID) return void i.reply({ content: "Only the owner can switch autogrind.", flags: MessageFlags.Ephemeral }).catch(() => {});
+    let on: boolean;
+    try {
+      on = setAutogrind(i.customId.slice(AUTOGRIND_PREFIX.length) === "on", i.user.username);
+    } catch (e) {
+      // Review finding 9: a flag write error must not crash the interaction listener.
+      log(`autogrind button: ${(e as Error).message}`);
+      return void i.reply({ content: `❌ Autogrind switch failed: ${(e as Error).message.slice(0, 300)}`, flags: MessageFlags.Ephemeral }).catch(() => {});
+    }
+    log(`autogrind ${on ? "on" : "off"} from the Master queue button (${i.user.username})`);
+    void i.reply({ content: on ? "🤖 Autogrind is **on**: free stack slots start the next planned, then backlog card." : "🤖 Autogrind is **off**: nothing starts automatically until you tap 🤖 Autogrind on.", flags: MessageFlags.Ephemeral }).catch(() => {});
+    masterQueue?.schedule(0, true);
     return;
   }
   if (i.isButton() && i.customId.startsWith(MAINT_PREFIX)) {
@@ -4139,43 +8103,51 @@ client.on(Events.InteractionCreate, (i) => {
     const svc = i.customId.slice(RSVC_PREFIX.length);
     void (async () => {
       await i.update({ content: `🔄 Restarting **${svc}**…`, components: [] });
-      const text = await main.restartService(svc, REPO_DIR).catch((e) => `❌ ${(e as Error).message.split("\n")[0]}`);
+      const text = await rig.restartService(svc, REPO_DIR).catch((e) => `❌ ${(e as Error).message.split("\n")[0]}`);
       await i.editReply({ content: text });
       log(`/restart ${svc}: ${text}`);
     })().catch((e) => log(`restart-button error: ${(e as Error).message}`));
     return;
   }
-  if (i.isButton() && i.customId.startsWith(main.BLINDS_PREFIX)) {
+  if (i.isButton() && i.customId.startsWith(rig.BLINDS_PREFIX)) {
     if (i.user.id !== OWNER_ID) return;
-    const [action = "", ...rest] = i.customId.slice(main.BLINDS_PREFIX.length).split(":");
+    const [action = "", ...rest] = i.customId.slice(rig.BLINDS_PREFIX.length).split(":");
     const target = rest.join(":");
     void (async () => {
       await i.deferUpdate();
-      const head = `${await main.blinds()}\n🎯 Buttons act on: **${target}**`;
+      const head = `${await rig.blinds()}\n🎯 Buttons act on: **${target}**`;
       // Owner 2026-10-15: signals don't always get through the walls, so open/close are sent 3x and checked.
       const reps = action === "open" || action === "close" ? " 3×" : "";
-      await i.editReply({ content: `${head}\n⏳ Sending **${action}**${reps} and waiting for the box (~${main.blindsEta(action)} s)…`, components: [], allowedMentions: { parse: [] } });
-      const result = await main.blindsAct(action, target);
+      await i.editReply({ content: `${head}\n⏳ Sending **${action}**${reps} and waiting for the box (~${rig.blindsEta(action)} s)…`, components: [], allowedMentions: { parse: [] } });
+      const result = await rig.blindsAct(action, target);
       log(`/blinds ${action} ${target}: ${result}`);
       const note = "\n📻 One-way radio: the box can't see whether a blind moved. If one didn't, press again.";
       await i.editReply({ content: `${head}\n${result}${note}`, components: blindsRows(target), allowedMentions: { parse: [] } });
     })().catch((e) => log(`blinds-button error: ${(e as Error).message}`));
     return;
   }
+  if (personalFeed && ((i.isButton() && i.customId.startsWith(PFEED_BUTTON_PREFIX)) || (i.isModalSubmit() && i.customId.startsWith(PFEED_MODAL_PREFIX)))) {
+    (i.isButton() ? personalFeed.onButton(i) : personalFeed.onModal(i as ModalSubmitInteraction)).catch((e) => log(`personal-feed error: ${(e as Error).message}`));
+    return;
+  }
   if (i.isButton() && i.customId.startsWith(RESUME_PREFIX)) {
-    handleResumeButton(i).catch((e) => log(`resume-button error: ${(e as Error).message}`));
+    handleResumeButton(i).catch((e) => void tapFailed(i, "resume-button", e, log));
     return;
   }
   if (i.isButton() && i.customId.startsWith(UNDO_PREFIX)) {
-    handleUndoButton(i).catch((e) => log(`undo-button error: ${(e as Error).message}`));
+    handleUndoButton(i).catch((e) => void tapFailed(i, "undo-button", e, log));
     return;
   }
   if (i.isButton() && i.customId.startsWith(JOBROUTE_PREFIX)) {
-    handleJobRouteButton(i).catch((e) => log(`jobroute-button error: ${(e as Error).message}`));
+    handleJobRouteButton(i).catch((e) => void tapFailed(i, "jobroute-button", e, log));
     return;
   }
   if (i.isButton() && [DUMP_PREFIX, DUMP_OK_PREFIX, DUMP_NO_PREFIX].some((p) => i.customId.startsWith(p))) {
-    handleDumpButton(i).catch((e) => log(`dump-button error: ${(e as Error).message}`));
+    handleDumpButton(i).catch((e) => void tapFailed(i, "dump-button", e, log));
+    return;
+  }
+  if (i.isButton() && [CARD_DESTROY_PREFIX, CARD_DESTROY_OK_PREFIX, CARD_DESTROY_NO_PREFIX].some((p) => i.customId.startsWith(p))) {
+    handleCardDestroyButton(i).catch((e) => void tapFailed(i, "card-destroy-button", e, log));
     return;
   }
   if (i.isButton() && i.customId.startsWith(LOSTOP_PREFIX)) {
@@ -4183,19 +8155,19 @@ client.on(Events.InteractionCreate, (i) => {
     const lo = localOmps.get(cid);
     if (i.user.id !== OWNER_ID) void i.reply({ content: "Only the owner can stop a run.", flags: MessageFlags.Ephemeral }).catch(() => {});
     else if (lo?.stop()) void i.reply({ content: "🛑 Stopping. Queued messages run next.", flags: MessageFlags.Ephemeral }).catch(() => {});
-    else void i.reply({ content: "Nothing is running.", flags: MessageFlags.Ephemeral }).catch(() => {});
+    else void clearStaleButtonTap(i, { notice: "Nothing is running." });
     return;
   }
   if (i.isButton() && i.customId.startsWith(CHECK_PREFIX)) {
-    handleCheckButton(i).catch((e) => log(`check-button error: ${(e as Error).message}`));
+    handleCheckButton(i).catch((e) => void tapFailed(i, "check-button", e, log));
     return;
   }
   if (i.isButton() && i.customId.startsWith(STOP_PREFIX)) {
-    handleStopButton(i).catch((e) => log(`stop-button error: ${(e as Error).message}`));
+    handleStopButton(i).catch((e) => void tapFailed(i, "stop-button", e, log));
     return;
   }
   if (i.isButton() && i.customId.startsWith(QR_PREFIX)) {
-    handleQuickReply(i).catch((e) => log(`quick-reply error: ${(e as Error).message}`));
+    handleQuickReply(i).catch((e) => void tapFailed(i, "quick-reply", e, log));
     return;
   }
   if (i.isModalSubmit() && i.customId.startsWith(QR_MODAL_PREFIX)) {
@@ -4203,11 +8175,25 @@ client.on(Events.InteractionCreate, (i) => {
     return;
   }
   if (i.isButton() && i.customId.startsWith(SB_PREFIX)) {
-    handleScrollback(i).catch((e) => log(`scrollback error: ${(e as Error).message}`));
+    handleScrollback(i).catch((e) => void tapFailed(i, "scrollback", e, log));
+    return;
+  }
+  if (i.isButton() && i.customId.startsWith(JOB_INSPECT_PREFIX)) {
+    handleJobInspect(i, i.customId).catch((e) => void tapFailed(i, "job-inspect", e, log));
     return;
   }
   if (i.isButton() && i.customId.startsWith(PANE_STOP_PREFIX)) {
-    handlePaneStop(i).catch((e) => log(`pane-stop error: ${(e as Error).message}`));
+    handlePaneStop(i).catch((e) => void tapFailed(i, "pane-stop", e, log));
+    return;
+  }
+  if (i.isStringSelectMenu() && i.customId.startsWith(STACK_SUBQUEUE_INSPECT_SELECT_PREFIX)) {
+    const pick = i.values[0] ?? "";
+    handleJobInspect(i, pick).catch((e) => void tapFailed(i, "subqueue-inspect", e, log));
+    return;
+  }
+  if (i.isStringSelectMenu() && i.customId.startsWith(STACK_SUBQUEUE_STOP_SELECT_PREFIX)) {
+    const pick = i.values[0] ?? "";
+    handlePaneStop(i, pick).catch((e) => void tapFailed(i, "subqueue-stop", e, log));
     return;
   }
   if (i.isModalSubmit() && i.customId.startsWith("askmodal:")) {
@@ -4215,27 +8201,40 @@ client.on(Events.InteractionCreate, (i) => {
     return;
   }
   if (i.isButton() && i.customId.startsWith(ASK_CANCEL_PREFIX)) {
-    handleAskCancel(i).catch((e) => log(`ask-cancel error: ${(e as Error).message}`));
+    handleAskCancel(i).catch((e) => void tapFailed(i, "ask-cancel", e, log));
     return;
   }
   if (i.isButton() && i.customId.startsWith(ASK_DELETE_PREFIX)) {
-    handleAskDelete(i).catch((e) => log(`ask-delete error: ${(e as Error).message}`));
+    handleAskDelete(i).catch((e) => void tapFailed(i, "ask-delete", e, log));
     return;
   }
   if (i.isButton() && i.customId.startsWith(ASK_AGAIN_PREFIX)) {
-    handleAskAgain(i).catch((e) => log(`ask-again error: ${(e as Error).message}`));
+    handleAskAgain(i).catch((e) => void tapFailed(i, "ask-again", e, log));
+    return;
+  }
+  if (i.isButton() && i.customId.startsWith(AUTODEC_SWITCH_PREFIX)) {
+    handleAutoSwitch(i).catch((e) => void tapFailed(i, "auto-decide switch", e, log));
+    return;
+  }
+  if (i.isButton() && i.customId.startsWith(AUTODEC_PREFIX)) {
+    handleAutoReverse(i).catch((e) => void tapFailed(i, "auto-decide reverse", e, log));
     return;
   }
   if (i.isButton() && i.customId.startsWith(ASK_PREFIX)) {
-    handleAskButton(i).catch((e) => log(`ask-button error: ${(e as Error).message}`));
+    handleAskButton(i).catch((e) => void tapFailed(i, "ask-button", e, log));
+    return;
+  }
+  if (i.isButton() && i.customId.startsWith(DENY_PREFIX)) {
+    const allowed = buttonAllowed({ userId: i.user.id, ownerId: OWNER_ID, guildId: i.guildId, ownGuildId: GUILD_ID, isDM: !i.inGuild(), messageAuthorId: i.message.author.id, botId: client.user?.id });
+    handleDenyPress(i, { allowed, deny: (id, by) => approvals.deny(id, by, "denied"), row: approvalRow, log }).catch((e) => void tapFailed(i, "deny-button", e, log));
     return;
   }
   if (i.isButton() && i.customId.startsWith(APPROVE_PREFIX)) {
-    handleApproveButton(i).catch((e) => log(`approve-button error: ${(e as Error).message}`));
+    handleApproveButton(i).catch((e) => void tapFailed(i, "approve-button", e, log));
     return;
   }
   if (i.isButton() && i.customId.startsWith(SPEAK_PREFIX)) {
-    handleSpeakButton(i).catch((e) => log(`speak-button error: ${(e as Error).message}`));
+    handleSpeakButton(i).catch((e) => void tapFailed(i, "speak-button", e, log));
     return;
   }
   if (!i.isButton() || i.customId !== SEND_BUTTON_ID) return;
@@ -4267,6 +8266,10 @@ client.on(Events.ShardResume, (id) => log(`shard ${id} resumed`));
 client.on(Events.Error, (e) => log(`client error: ${e.message}`));
 
 const secretDrops = new SecretDrops();
+const secretPickups = new SecretPickups();
+// Card needsyou-no-dead-links (owner 2026-11-07): a Needs-you card row needs q = an open ask menu, a pending Approve
+// button or a waiting secret drop; any other message (alert, progress, instructions) is no owner step.
+setOwnerStepSource(() => new Set([...openMenuMsgIds(needsMenuSource.asksFile), ...approvals.pendingMessageIds(), ...secretDrops.waitingMessageIds(), ...secretPickups.waitingMessageIds()]));
 // Owner 2026-11-01 (card drop-clears-card): a received or expired drop clears the cards that wait on it.
 async function clearDropCards(d: Drop, outcome: "received" | "expired"): Promise<void> {
   if (!d.messageId) return;
@@ -4283,8 +8286,58 @@ async function clearDropCards(d: Drop, outcome: "received" | "expired"): Promise
     log(`secret-drop card update failed: ${(e as Error).message}`);
   }
 }
-secretDrops.onExpired = (d) => void clearDropCards(d, "expired");
-setInterval(() => secretDrops.sweep(), 60_000).unref?.();
+/**
+ * Owner 2026-11-09: a used or expired secret form leaves no dead button behind. Used: the form message becomes the
+ * one-line receipt (no button, no second message). Expired or replaced by a newer form: the form message is deleted.
+ */
+/**
+ * Owner 2026-11-09: drops live only in memory, so a bot restart kills every open form link. The form messages are
+ * listed in a small state file; on the next start the bot deletes the ones left over (their links no longer work).
+ */
+const SECRET_FORMS_FILE = join(STATE_DIR, "secret-forms.json");
+client.once(Events.ClientReady, () => {
+  void deleteLeftoverSecretForms(SECRET_FORMS_FILE, async (f) => {
+    const ch = await privateChannel(f.channelId);
+    if (!ch) return false;
+    // A message already gone counts as deleted; archived threads are reopened; any other failure stays for buttonJanitor.
+    return editReopening(
+      ch.isThread() ? ch : {},
+      () =>
+        ch.messages.delete(f.messageId).catch((e: unknown) => {
+          if (goneOrRetry(e) === "gone") return;
+          throw e;
+        }),
+      (m) => log(`secret-drop leftover delete ${f.messageId}: ${m}`),
+    );
+  }, log);
+});
+const pickupEditQueue = createPickupEditQueue();
+function enqueuePickupEdit(id: string, fn: () => Promise<void>): void {
+  void pickupEditQueue.enqueue(id, fn);
+}
+const pickupMessageDeps = () => ({
+  secretFormsFile: SECRET_FORMS_FILE,
+  secretDropOrigin: SECRET_DROP_ORIGIN,
+  privateChannel,
+  log,
+});
+async function finishDropMessage(d: Drop, outcome: "received" | "expired"): Promise<boolean> {
+  return finishDropMessageImpl(d, outcome, pickupMessageDeps());
+}
+async function updatePickupCopiedMessage(p: CopiedPickupRef): Promise<void> {
+  return updatePickupCopiedMessageImpl(p, pickupMessageDeps());
+}
+async function finishPickupMessage(p: PickupMessageRef, outcome: "cleared" | "expired"): Promise<void> {
+  return finishPickupMessageImpl(p, outcome, pickupMessageDeps());
+}
+secretDrops.onExpired = (d) => {
+  void clearDropCards(d, "expired");
+  void finishDropMessage(d, "expired");
+};
+secretPickups.onExpired = (p) => {
+  enqueuePickupEdit(p.id, () => finishPickupMessage(p, "expired"));
+};
+setInterval(() => { secretDrops.sweep(); secretPickups.sweep(); }, 60_000).unref?.();
 /** Tailnet origin of the secret form (same host as the dashboard: tailnet-only HTTPS, not the Funnel port). */
 const SECRET_DROP_ORIGIN = (() => {
   try {
@@ -4297,13 +8350,40 @@ const mirrorChannel = (ref: string) => {
   const e = mirror.entries.find((x) => !x.archived && (x.channelId === ref || x.name === ref));
   return e ? { id: e.channelId, name: e.name } : null;
 };
-const server = startHttp({
-  health: () => ({ ready: client.isReady(), voice: voicechat.active, boards: boardTimers.size + boardInflight, approvals: activeButtonRuns(), drain: queue.drainInfo(), restoring: savedJobs.toRestore().length, stacks: stackRouter.tracker.status(), ...queue.status() }),
+// Card egm-visuals-gate: load the picture rule file at start (/health egmPicture.rulesLoaded).
+primePictureRules(log);
+let sdServer: Bun.Server<undefined> | null = null;
+let scServer: Bun.Server<undefined> | null = null;
+const expectedServeMounts: ExpectedServeMount[] = [];
+const serveBindFailures: string[] = [];
+let tailscaleServeCheck: ServeHealthSummary = { status: "pending", checkedAt: null, mounts: [], driftedMounts: [] };
+let serveCheckAbort: AbortController | null = null;
+const httpDeps: Parameters<typeof startHttp>[0] = {
+  observability: { hub: turboHub, registry: getBotRegistry() },
+  feedFlush: personalFeed ? () => void personalFeed.wake() : undefined,
+  // Card autogrind-auto-decider: /post `decided` (a session decided a non-gate question itself).
+  postDecision: (channelId, d, card) => postSessionDecision(channelId, d, card),
+  isPrivateChannel: async (id) => {
+    if (!PFEED_CFG) return false;
+    const priv = [PFEED_CFG.emailChannelId, PFEED_CFG.calendarChannelId];
+    if (priv.includes(id)) return true;
+    const ch = await client.channels.fetch(id).catch(() => null);
+    return !!ch && "parentId" in ch && !!ch.parentId && priv.includes(ch.parentId);
+  },
+  health: () => ({ live: LIVE_BUILD, ready: client.isReady(), voice: voicechat.active, boards: boardTimers.size + boardInflight, approvals: activeButtonRuns(), drain: queue.drainInfo(), restoring: savedJobs.toRestore().length, stacks: stackRouter.tracker.status(), ...queue.status(), finishing: queue.status().finishing + fastGates.size, egmPicture: { ...pictureStats, off: pictureGateOff() }, tailscaleServers: { secretDrop: !!sdServer, shortcut: !!scServer }, tailscaleServeCheck }),
+  // Card egm-visuals-gate: /post uploads = the checked `files` plus, in trusted mode, the 📎 attach files (sendText).
+  pictureCheck: (o) => pictureCheck({ route: "post", ...o, files: [...o.files, ...(trusted() ? extractAttachments(o.text).files.map((f) => f.path) : [])] }, log),
   incident: startTriage,
   drain: (on, ttlMs) => {
     const was = queue.draining();
-    const r = queue.drain(on ? (ttlMs ?? DRAIN_TTL_DEFAULT_MS) : 0);
+    const effectiveTtl = ttlMs ?? DRAIN_TTL_DEFAULT_MS;
+    const r = queue.drain(on ? effectiveTtl : 0);
     if (r.draining !== was) {
+      queueOrchestratorActor.send(
+        r.draining
+          ? { type: "DRAIN_START", reason: "http-drain", ttlMs: effectiveTtl, expiresAt: Date.now() + effectiveTtl }
+          : { type: "DRAIN_CLEAR" },
+      );
       log(`drain ${r.draining ? "on: new jobs wait for the restart" : "off"}`);
       for (const ch of queueBoards.keys()) void editBoard(ch, "");
     }
@@ -4333,11 +8413,13 @@ const server = startHttp({
       const m = own(await ch.send({ content: out.content, flags: MessageFlags.SuppressEmbeds, ...NO_PINGS }));
       return postResult({ messages: [m], asks: [] });
     }
-    // Owner 2026-10-22: alert channels get no dashboard tail.
+    // Owner 2026-10-22: alert channels get no dashboard tail; trading channels link tickers to Vertex.
     const alert = !!ALERT_CHANNELS[channelId];
     const chName = (ch as { name?: string }).name;
-    const sink: SendSink = { messages: [], asks: [] };
+    if (isTradingChannel(channelId, [ALERT_CHANNELS[channelId]?.name, CHANNELS[channelId]?.name, chName])) text = linkTickers(text, CONFIG.vertexAppUrl);
+    const sink: SendSink = { messages: [], asks: [], ...(opts?.card ? { card: opts.card } : {}) };
     await sendText(ch, text, undefined, replyTo, false, undefined, undefined, files, undefined, undefined, undefined, undefined, alert, sink);
+    if (opts?.card) for (const a of sink.asks) asks.setCard(a.setId, opts.card);
     return postResult(sink);
   },
   messages: async (channelId, limit, before) => {
@@ -4354,7 +8436,7 @@ const server = startHttp({
       bot: m.author.bot,
       content: clean(m.content),
       attachments: [...m.attachments.values()].map((a) => a.name),
-      buttons: m.components.length > 0,
+      buttons: hasLiveButtons(m), // card deny-button: a denied menu keeps its buttons, all disabled
       ...(m.reference?.messageId ? { replyTo: m.reference.messageId } : {}),
     }));
   },
@@ -4370,22 +8452,66 @@ const server = startHttp({
   secretDrop: async (o) => {
     if (!client.isReady()) throw new Error("gateway not ready");
     if (!SECRET_DROP_ORIGIN || !sdServer) return { error: "secret drop is not available (no dashboardUrl or the form server did not start)" };
-    const channelId = o.channelId ?? FIRSTMATE_CHANNEL_ID;
+    const channelId = o.channelId ?? AUTH_DROPS_CHANNEL_ID;
     const ch = await privateChannel(channelId);
     if (!ch) return { error: "channel not sendable" };
-    const d = secretDrops.create({ ...o, channelId });
+    const { pane, card, machine, ...req } = o;
+    const d = secretDrops.create({ ...req, channelId });
     if ("error" in d) return d;
     const url = `${SECRET_DROP_ORIGIN}${SECRET_DROP_PATH}/${d.id}`;
     const mins = Math.round((d.expiresAt - Date.now()) / 60_000);
     const row = new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel(`Open the secret form (${mins} min)`).setEmoji("🔐").setURL(url));
     // Owner 2026-10-23: the value never goes through Discord; this message holds only the one-time link.
-    const m = own(await ch.send({ content: `🔐 **Secret needed: ${d.name}.** Tap the button and paste it there (tailnet only, works once). It is saved on the main host as a 0600 file; do not paste it in Discord.`, components: [row], ...NO_PINGS }));
+    const m = own(await ch.send({ content: `🔐 **Secret needed: ${d.name}.** Tap the button and paste it there (tailnet only, works once). It is saved on the rig as a 0600 file; do not paste it in Discord.`, components: [row], ...NO_PINGS }));
     secretDrops.setMessage(d.id, m.id);
+    if (channelId === AUTH_DROPS_CHANNEL_ID && authPosters.record([m.id], { pane, card, machine })) log(`auth-drops: poster of form ${m.id}: ${pane ?? "-"} ${card ?? "-"}`);
+    addSecretForm(SECRET_FORMS_FILE, { channelId, messageId: m.id }, log);
+    for (const old of secretDrops.supersede(d.name, channelId, d.id)) {
+      void clearDropCards(old, "expired");
+      void finishDropMessage(old, "expired");
+    }
     ownerNtfy(`secret:${d.id}`, "authentication", `Secret needed: ${d.name}`, m.url, { log });
     log(`secret-drop: link for "${d.name}" → ${d.dest} (expires in ${mins} min)`);
     return { id: d.id, url, expiresAt: d.expiresAt, message: m.url };
   },
   secretDropStatus: (id) => secretDrops.status(id),
+  secretPickup: async (o) => {
+    if (!client.isReady()) throw new Error("gateway not ready");
+    if (!SECRET_DROP_ORIGIN || !sdServer) return { error: "secret pickup is not available (no dashboardUrl or the server did not start)" };
+    const channelId = o.channelId ?? AUTH_DROPS_CHANNEL_ID;
+    const ch = await privateChannel(channelId);
+    if (!ch) return { error: "channel not sendable" };
+    const { pane, card, machine, ...req } = o;
+    const p = secretPickups.create({ ...req, channelId });
+    if ("error" in p) return p;
+    const url = `${SECRET_DROP_ORIGIN}${SECRET_DROP_PATH}/pickup/${p.id}`;
+    const mins = Math.max(1, Math.round((p.expiresAt - Date.now()) / 60_000));
+    const row = new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel(`Open copy page (${mins} min)`).setEmoji("🔐").setURL(url));
+    const emailPart = p.email ? ` (Account: **${p.email}**)` : "";
+    const notePart = p.note ? `\n⚠️ ${p.note}` : "";
+    let m;
+    try {
+      const expTs = Math.floor(p.expiresAt / 1000);
+      m = own(await ch.send({ content: `🔐 **Secret ready to copy: ${p.name}**${emailPart}\nTailnet pickup (reusable until <t:${expTs}:t>, or tap Clear now): ${url}${notePart}`, components: [row], ...NO_PINGS }));
+    } catch (e) {
+      secretPickups.discard(p.id);
+      throw e;
+    }
+    secretPickups.setMessage(p.id, m.id);
+    if (channelId === AUTH_DROPS_CHANNEL_ID && authPosters.record([m.id], { pane, card, machine })) log(`auth-drops: poster of pickup ${m.id}: ${pane ?? "-"} ${card ?? "-"}`);
+    addSecretForm(SECRET_FORMS_FILE, { channelId, messageId: m.id }, log);
+    ownerNtfy(`pickup:${p.id}`, "authentication", `Secret ready to copy: ${p.name}`, m.url, { log });
+    log(`secret-pickup: link for "${p.name}" (${p.chars} chars, expires in ${mins} min)`);
+    return { id: p.id, url, expiresAt: p.expiresAt, message: m.url };
+  },
+  secretPickupStatus: (id) => secretPickups.status(id),
+  // Live run feed (card agenttrail-run-feed): worker tool events from POST /hook. Card agenttrail-file-claims: every
+  // written path is also pinned to the card in filewrites.json (fm_coord auto claims, fm-coord collision warning).
+  hook: (e) => {
+    const entry = onHook(FM_DIR, process.env.OMP_FM_ITEMS ?? join(FM_DIR, "items.json"), e);
+    mirror.ingestHook(e);
+    return entry;
+  },
   // Owner 2026-10-28 (card stack-catalog): never a terminal job without a Stop control. fm-spawn calls this when the
   // pane got no mirrored channel in time (category full, rate limit): post in the stack thread + alert FIRSTMATE.
   stackJob: async (o) => {
@@ -4408,13 +8534,67 @@ const server = startHttp({
     log(`stack-job: ${o.stack} pane ${o.pane ?? "-"} -> thread ${t.id} (${m.id}); FIRSTMATE alert ${a?.id ?? "FAILED"}`);
     return { url: m.url, thread: t.id, ...(a ? { alert: a.url } : {}) };
   },
+  mirrorEnsure: async (pane) => {
+    const existing = mirror.byJob(pane);
+    if (existing && !existing.archived && !existing.threadOnly) {
+      return { ok: true, channelId: existing.channelId, threadOnly: false, synced: false, pausedUntil: mirror.createPausedUntil };
+    }
+    let synced = false;
+    if (Date.now() >= mirror.createPausedUntil) {
+      await mirror.sync();
+      synced = true;
+    }
+    const after = mirror.byJob(pane);
+    const live = after && !after.archived ? after : undefined;
+    if (live) void syncJobStarts().catch((e) => log(`jobstart sync: ${(e as Error).message}`));
+    return {
+      ok: Boolean(live && !live.threadOnly),
+      channelId: live?.channelId ?? null,
+      threadOnly: Boolean(live?.threadOnly),
+      synced,
+      pausedUntil: mirror.createPausedUntil,
+    };
+  },
   sweepPointers: (apply) => sweepPointerMessages(apply),
+  recommendDeny: (id, reason) => recommendDeny(id, reason),
+  notePoster: (channelId, messageIds, who) => {
+    if (channelId !== AUTH_DROPS_CHANNEL_ID) return;
+    const n = authPosters.record(messageIds, who);
+    if (n) log(`auth-drops: poster of ${n} message(s): ${who.pane ?? "-"} ${who.card ?? "-"}`);
+  },
   closeAsks: (setIds, reason) => {
     const done = asks.close(setIds, reason === "asked-again" ? "asked-again" : "closed");
     if (done.length) log(`asks closed by request (${reason}): ${done.join(", ")}`);
+    // Card ux-one-menu-per-card: the job already posted this question again in another channel: the old menus link it.
+    // Marked before any edit starts, so stripClosedMenus below leaves those messages to the move.
+    const open = asks.openSets();
+    const moves = done.flatMap((id) => {
+      const c = asks.closedSet(id);
+      return c ? closeMoves(c, open).filter((m) => stillMovable(c, m.messageId)) : [];
+    });
+    for (const m of moves) asks.markMoved(m.setId, m.messageId, menuUrl(GUILD_ID, m.to.channelId, m.to.messageId));
+    // Card ux-button-janitor: the closed sets' menus lose their buttons now (they were left live before).
+    void (async () => {
+      for (const m of moves) await editMovedMenu(m, menuUrl(GUILD_ID, m.to.channelId, m.to.messageId));
+      // Card discord-closed-menu-reply (owner 2026-11-19): a job closed its own e2e/test menu seconds after posting it in
+      // the owner's thread; he saw options with no buttons and typed "1". A never-answered test menu is deleted instead.
+      // Only a menu closed within 30 min of posting and never answered (a real long-open question is never deleted).
+      const tests = TEST_CLOSE_REASON.test(reason ?? "") ? done.filter((id) => { const c = asks.closedSet(id); return c && !c.answered && c.closedAt - c.createdAt <= 30 * 60_000; }) : [];
+      for (const id of tests) await deleteClosedMenu(id);
+      await stripClosedMenus(done.filter((id) => !tests.includes(id)), reason === "asked-again" ? "-# ⌛ Closed: asked again later." : JANITOR_LINES.ask);
+    })().catch((e: Error) => log(`asks/close menu edit: ${e.message}`));
     return done;
   },
-});
+};
+const server = startHttp(httpDeps);
+// Card bwrap-loopback-filter: sandboxed jobs reach the bot only through this restricted listener (pasta maps their
+// 127.0.0.1:47821 here); a failed bind must not stop the bot.
+let sandboxServer: Bun.Server<undefined> | null = null;
+try {
+  sandboxServer = startHttp(httpDeps, SANDBOX_HTTP_PORT, { sandbox: true });
+} catch (e) {
+  log(`sandbox http listener failed: ${(e as Error).message}`);
+}
 
 /**
  * Owner 2026-10-23 (Discord UX item 4): post ask blocks and 📎 attach lines from earlier answers of the run that
@@ -4429,7 +8609,9 @@ async function postEarlierExtras(target: SendableChannels, res: RunResult, reply
     log(`earlier answer extras: ask=${extra.ask} files=${extra.files} (posted after the final answer)`);
     last = await sendText(target, extra.text, undefined, replyTo, false, undefined, undefined, [], undefined, undefined, undefined, undefined, true);
   }
-  if (!extra?.ask && !extractAsk(res.stdout).questions && claimsMissingMenu(res.stdout, asks.openSets(target.id).length > 0)) {
+  // Card fm-asks-never-in-firstmate (review F7): a FIRSTMATE menu open in the questions channel counts as open here.
+  const menuOpenHere = asks.openSets().some((s) => s.channelId === target.id || s.relay?.channelId === target.id);
+  if (!extra?.ask && !extractAsk(res.stdout).questions && claimsMissingMenu(res.stdout, menuOpenHere)) {
     log("final answer points at a menu, but none is open in this channel");
     last = own(await target.send({ content: "⚠️ This answer refers to a menu, but no question menu is open in this channel. Reply in text, or ask the agent to post the menu again.", ...QUIET }));
   }
@@ -4438,65 +8620,136 @@ async function postEarlierExtras(target: SendableChannels, res: RunResult, reply
 
 /** /post reply body (owner 2026-10-23, Discord UX item 1). */
 function postResult(sink: SendSink): PostResult {
-  const first = sink.messages[0];
-  if (!first) throw new Error("nothing was posted");
-  return {
-    id: first.id,
-    url: first.url,
-    messages: sink.messages.map((m) => ({ id: m.id, url: m.url })),
-    attachments: sink.messages.flatMap((m) => [...m.attachments.values()].map((a) => ({ name: a.name, url: a.url }))),
-    ...(sink.already?.length ? { alreadyAnswered: sink.already } : {}),
-    ...(sink.asks.length ? { asks: sink.asks.map((a) => ({ setId: a.setId, questions: a.questions.map((q, qi) => ({ id: q.id, question: q.question, url: a.menus[qi]?.url ?? "" })) })) } : {}),
-  };
+  return formatPostResult(sink, STILL_OPEN_HINT);
 }
 log(`http listening on http://${server.hostname}:${server.port}`);
 // Owner 2026-10-23 (Discord UX item 2): one-time secret form, tailnet-only via `tailscale serve` path /secret-drop.
-let sdServer: ReturnType<typeof startSecretDropServer> | null = null;
 try {
+  const sdListen = defaultSecretDropListen();
   sdServer = startSecretDropServer({
     drops: secretDrops,
+    pickups: secretPickups,
+    onCopied: (p) => {
+      enqueuePickupEdit(p.id, () => updatePickupCopiedMessage(p));
+    },
+    onCleared: (p) => {
+      enqueuePickupEdit(p.id, () => finishPickupMessage(p, "cleared"));
+    },
     log,
     onReceived: (d) => {
       void clearDropCards(d, "received");
       if (!d.channelId) return;
-      void privateChannel(d.channelId)
-        .then(async (ch) => void (await ch?.send({ content: `🔐 Received **${d.name}** (${d.chars} characters). Saved on the main host (0600).`, ...QUIET })))
-        .catch((e) => log(`secret-drop notice: ${(e as Error).message}`));
+      // The form message turns into the receipt; only if that edit fails is a separate receipt posted.
+      void finishDropMessage(d, "received").then(async (ok) => {
+        if (ok) return;
+        const ch = await privateChannel(d.channelId!).catch(() => null);
+        await ch?.send({ content: `🔐 Received **${d.name}** (${d.chars} characters). Saved on the rig (0600).`, ...QUIET }).catch((e) => log(`secret-drop notice: ${(e as Error).message}`));
+      });
     },
-  });
-  log(`secret-drop listening on http://${sdServer.hostname}:${sdServer.port}${SECRET_DROP_PATH}`);
+  }, sdListen);
+  expectedServeMounts.push({ mount: SECRET_DROP_PATH, socketPath: sdListen.unix });
+  log(`secret-drop listening on ${serveEndpointLabel(sdListen, sdServer)}`);
 } catch (e) {
+  serveBindFailures.push(SECRET_DROP_PATH);
   log(`secret-drop server not started: ${(e as Error).message}`); // the bot keeps running without it
 }
 // Owner 2026-10-15: iOS Shortcut → FIRSTMATE (tailnet-only via `tailscale serve`; see src/shortcut.ts).
 if (shortcutConfigured()) {
-  const sc = startShortcutServer({
-    log,
-    transcribe: transcribeFile,
-    submit: async (text, _via, voice) => {
-      if (!client.isReady()) throw new Error("gateway not ready");
-      const target = await privateChannel(VOICE_FALLBACK_CHANNEL_ID); // #main-github-firstmate
-      if (!target) throw new Error("FIRSTMATE channel not sendable");
-      const note = await target.send({ content: `${voice ? "📱🎙️" : "📱"} from **Shortcut**: ${text.replace(/[*_`]/g, "").slice(0, 1800)}`, ...QUIET });
-      void handle(note, { authorId: OWNER_ID, text }).catch((e) => log(`shortcut handle: ${(e as Error).message}`));
-      await new Promise((r) => setTimeout(r, 300)); // let it enqueue
-      const busy = queue.status().running.some((r) => jobKeys.get(r.id) === target.id);
-      return { position: busy ? waitingFor(target.id).length + 1 : 1 };
-    },
-  });
-  log(`shortcut listening on http://${sc.hostname}:${sc.port}`);
+  try {
+    const scListen = defaultShortcutListen();
+    scServer = startShortcutServer({
+      log,
+      transcribe: transcribeFile,
+      // Card trace-page-start-button: the trace page ▶️ Start button (fm-autogrind --start-now prints one JSON line).
+      cardStart: async (card, approve, options) => {
+        const argv = [
+          join(import.meta.dir, "..", "scripts", "fm-autogrind"),
+          "--start-now",
+          card,
+          ...(approve?.length ? ["--approve", approve.join(",")] : []),
+          ...(options?.arm ? ["--arm"] : []),
+          ...(options?.disarm ? ["--disarm"] : []),
+        ];
+        const p = Bun.spawn(argv, { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+        const kill = setTimeout(() => p.kill(), 280_000);
+        const [out] = await Promise.all([new Response(p.stdout).text(), p.exited]).finally(() => clearTimeout(kill));
+        const line = out.trim().split("\n").pop() ?? "";
+        try {
+          return JSON.parse(line);
+        } catch {
+          return { result: "failed", card, why: `fm-autogrind exit ${p.exitCode}: ${line.slice(0, 200)}` };
+        }
+      },
+      // Card fm-card-destroy: the dashboard & unblock page 🗑️ Destroy button.
+      cardDestroy: (card, reason) => runFmDestroy(card, reason || "Destroyed from dashboard"),
+      submit: async (text, _via, voice) => {
+        if (!client.isReady()) throw new Error("gateway not ready");
+        const target = await privateChannel(VOICE_FALLBACK_CHANNEL_ID); // #rig-github-firstmate
+        if (!target) throw new Error("FIRSTMATE channel not sendable");
+        const note = await target.send({ content: `${voice ? "📱🎙️" : "📱"} from **Shortcut**: ${text.replace(/[*_`]/g, "").slice(0, 1800)}`, ...QUIET });
+        // The note carries the owner's own words: "Jeff" in recent context, and a 📋 Routed row (card mq-routed-list-gaps).
+        relayAuthors.set(note.id, OWNER_ID);
+        if (relayAuthors.size > 500) relayAuthors.delete(relayAuthors.keys().next().value!);
+        void handle(note, { authorId: OWNER_ID, text }).catch((e) => log(`shortcut handle: ${(e as Error).message}`));
+        await new Promise((r) => setTimeout(r, 300)); // let it enqueue
+        const busy = queue.status().running.some((r) => jobKeys.get(r.id) === target.id);
+        return { position: busy ? waitingFor(target.id).length + 1 : 1 };
+      },
+    }, scListen);
+    expectedServeMounts.push({ mount: SHORTCUT_PATH, socketPath: scListen.unix });
+    log(`shortcut listening on ${serveEndpointLabel(scListen, scServer)}`);
+  } catch (e) {
+    serveBindFailures.push(SHORTCUT_PATH);
+    log(`shortcut server not started: ${(e as Error).message}`); // the bot keeps running without it
+  }
 }
+
+// Card tailscale-serve-socket-drift-check: verify tailscale serve :443 maps active Unix sockets on startup.
+const SERVE_ALERT_STATE_FILE = join(STATE_DIR, "tailscale-serve-alert.json");
+client.once(Events.ClientReady, () => {
+  if (shuttingDown) return;
+  const ac = new AbortController();
+  serveCheckAbort = ac;
+  void (async () => {
+    await reportServeBindState({
+      failedMounts: serveBindFailures,
+      activeMounts: expectedServeMounts.map((m) => m.mount),
+      stateFile: SERVE_ALERT_STATE_FILE,
+      alert: (text) => sendOpsAlertConfirmed(text),
+      log,
+    });
+    if (shuttingDown || ac.signal.aborted) return;
+    const res = await runTailscaleServeStartupCheck({
+      expected: expectedServeMounts,
+      stateFile: SERVE_ALERT_STATE_FILE,
+      alert: (text) => sendOpsAlertConfirmed(text),
+      log,
+      signal: ac.signal,
+    });
+    if (res) tailscaleServeCheck = toServeHealthSummary(res);
+  })()
+    .catch((e) => log(`tailscale-serve startup check error: ${(e as Error).message}`))
+    .finally(() => {
+      if (serveCheckAbort === ac) serveCheckAbort = null;
+    });
+});
 
 const shutdown = (sig: string) => {
   log(`${sig}: shutting down`);
   // Card sma-bot-lost-turns: save the running and waiting jobs as they are now; systemd also stops the omp children,
   // and their ends must neither erase the records nor post a false ❌ answer.
   shuttingDown = true;
+  serveCheckAbort?.abort();
   const st = queue.status();
   saveQueueState(STATE_DIR, savedJobs.freeze(queue.peekNextId(), [...st.running, ...st.queued]));
+  botMachines.stopAll();
   server.stop(true);
+  sandboxServer?.stop(true);
   sdServer?.stop(true);
+  scServer?.stop(true);
   voicechat.leave();
+  warmCall.close();
+  warmText.close();
   void client.destroy().finally(() => process.exit(0));
 };
 process.on("SIGTERM", () => shutdown("SIGTERM"));

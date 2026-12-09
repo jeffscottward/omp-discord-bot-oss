@@ -19,7 +19,8 @@ kit_env() {
 }
 kit_env
 
-REPO="${OMP_BOT_REPO:-$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)}"
+SELF_ROOT="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
+if [ -f "$SELF_ROOT/gate/longjob.ts" ]; then REPO="$SELF_ROOT"; else REPO="${OMP_BOT_REPO:-$SELF_ROOT}"; fi
 BUN="$(command -v bun || echo "$HOME/.bun/bin/bun")"
 [ -x "$BUN" ] || BUN="$HOME/.local/share/mise/shims/bun"
 exec "$BUN" "$REPO/gate/longjob.ts" "$@"

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "note": "Card fm-stuck-states-forensic (d): CI failures that come from the runner, not from the code. A failed run whose log matches one of these gets ONE shared card per repo and signature; the PR cards wait on it (blockedBy) and fm-audit resumes them when it is done. Keep this list short; every entry needs a test line in kit/bin/fm_ciinfra.py.",
+  "signatures": [
+    {"id": "python-missing", "title": "CI runner image lost a required Python version",
+     "re": "CPython 3\\.\\d+ is required|python3\\.\\d+: (command )?not found|No such file or directory:? '?[^ ]*python3\\.\\d+|Version 3\\.\\d+ was not found in the local cache"},
+    {"id": "runner-lost", "title": "CI runner was lost during the job", "transient": true,
+     "re": "The runner has received a shutdown signal|lost communication with the server|The hosted runner encountered an error"},
+    {"id": "disk-full", "title": "CI runner disk is full",
+     "re": "No space left on device|ENOSPC: no space left"}
+  ]
+}

@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Start a GUI app from a bot run in its own transient systemd --user SERVICE, outside omp-discord-bot.service,
+# so a bot restart does not kill it (issue #6; `setsid`/`nohup`/`&` keep the app in the bot cgroup).
+# A service (not a scope) gets the user manager's environment (current WAYLAND_DISPLAY/DISPLAY, no bot run
+# variables) and lets systemd report a failed start.
+# Usage: scripts/launch-gui <cmd> [args...]     (<cmd> may also be a .desktop entry ID when uwsm is present)
+# Output: "started <unit>" and exit 0 when the unit is still active (or exited 0 by handing off to a running instance) after LAUNCH_GUI_SETTLE seconds (default 2);
+# otherwise "launch-gui: ... failed" plus the unit's last journal lines on stderr and exit 1. Exit 2 = usage.
+# Env: LAUNCH_GUI_DRY=1 prints the command (shell-quoted) instead of running it; LAUNCH_GUI_NO_UWSM=1 forces the
+# systemd-run fallback; LAUNCH_GUI_SETTLE=<s> how long to wait before checking the unit (tests: 0).
+set -euo pipefail
+[ $# -ge 1 ] && [ -n "$1" ] || { echo "usage: launch-gui <cmd> [args...]" >&2; exit 2; }
+use_uwsm=
+command -v uwsm >/dev/null 2>&1 && [ -z "${LAUNCH_GUI_NO_UWSM:-}" ] && use_uwsm=1
+if ! command -v -- "$1" >/dev/null 2>&1 && ! { [ -n "$use_uwsm" ] && [[ "$1" == *.desktop* ]]; }; then
+  echo "launch-gui: command not found: $1" >&2; exit 1
+fi
+name=$(printf '%s' "$(basename -- "$1")" | tr -c 'A-Za-z0-9_.-' '_' | cut -c1-40)
+unit="app-omp-${name}-$(date +%s%N)-$$.service"
+if [ -n "$use_uwsm" ]; then
+  cmd=(uwsm app -t service -u "$unit" -- "$@")
+else
+  slice=()
+  systemctl --user cat app-graphical.slice >/dev/null 2>&1 && slice=(--slice=app-graphical.slice)
+  cmd=(systemd-run --user --collect --quiet -p Type=exec -p ExitType=cgroup "${slice[@]}" --unit "$unit" -- "$@")
+fi
+if [ -n "${LAUNCH_GUI_DRY:-}" ]; then printf '%q ' "${cmd[@]}"; echo; exit 0; fi
+if ! "${cmd[@]}" </dev/null; then
+  echo "launch-gui: could not start $unit" >&2; exit 1
+fi
+sleep "${LAUNCH_GUI_SETTLE:-2}"
+if ! systemctl --user is-active --quiet "$unit"; then
+  log=$(journalctl --user -u "$unit" -n 20 --no-pager -o cat 2>/dev/null || true)
+  if grep -q "Deactivated successfully" <<<"$log"; then
+    # Single-instance apps (Firefox, Nautilus) hand the request to the open window and exit 0.
+    echo "started $unit (exited 0: handed off to a running instance)"; exit 0
+  fi
+  echo "launch-gui: $unit failed or exited at once; last log lines:" >&2
+  printf '%s\n' "$log" >&2
+  exit 1
+fi
+echo "started $unit"

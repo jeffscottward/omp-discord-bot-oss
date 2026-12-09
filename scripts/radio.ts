@@ -1,7 +1,7 @@
 // 📻 Lofi Radio: a second Discord bot that loops lofi clips in its own voice channel.
 // Discord allows one voice connection per bot per server, and the main bot stays in 🎧 OMP Voice,
 // so the radio needs its own bot token: ~/.config/omp-discord/radio.env (RADIO_BOT_TOKEN=...).
-// Music: every .ogg in ~/.local/share/omp-discord-bot/radio/ plus the hold clips, shuffled.
+// Music: every .ogg in ~/.local/share/omp-discord-bot/radio/ plus the hold-music clips, shuffled.
 // Owner 2026-10-15: the bot stays in the channel all the time; music plays while someone is listening
 // and stops 5 minutes after the last person leaves.
 import { createAudioPlayer, createAudioResource, entersState, joinVoiceChannel, AudioPlayerStatus, StreamType, VoiceConnectionStatus, type VoiceConnection } from "@discordjs/voice";
@@ -11,11 +11,12 @@ import { spawn } from "node:child_process";
 import { Transform } from "node:stream";
 import { join } from "node:path";
 import { CONFIG, GUILD_ID } from "../src/config.ts";
+import { guardVoice, loginWithRetry, stuckWatch } from "./voice/radio-guard.ts";
 
 const HOME = process.env.HOME ?? "";
 const GUILD = GUILD_ID;
 const CHANNEL = process.env.RADIO_CHANNEL_ID ?? CONFIG.radioChannelId;
-const DIRS = [join(HOME, ".local/share/omp-discord-bot/radio"), join(HOME, ".local/share/omp-discord-bot/hold")];
+const DIRS = [join(HOME, ".local/share/omp-discord-bot/radio"), join(HOME, ".local/share/omp-discord-bot/hold-music/ready")];
 const env = readFileSync(join(HOME, ".config/omp-discord/radio.env"), "utf8");
 const token = env.match(/RADIO_BOT_TOKEN=(.+)/)?.[1]?.trim().replace(/^["']|["']$/g, "");
 if (!token) throw new Error("RADIO_BOT_TOKEN missing in radio.env");
@@ -52,7 +53,10 @@ let station = (() => {
 })();
 /** After the live stream fails (e.g. YouTube bot check), play local clips for a while instead of retrying. */
 let liveBackoffUntil = 0;
-/** When YouTube blocks the host's own IP, the radio can retry the live stream through a SOCKS5 proxy. */
+/**
+ * Owner 2026-10-15: when YouTube blocks the rig's own exit (New York), retry the live stream through another
+ * Mullvad city for the radio only (SOCKS5 proxy). The rig and the IG bot stay on New York.
+ */
 /** Optional SOCKS proxy for a second live-stream try (RADIO_PROXY in the environment or radio.env). Empty: no proxy retry. */
 const PROXY = process.env.RADIO_PROXY ?? env.match(/RADIO_PROXY=(.+)/)?.[1]?.trim().replace(/^["']|["']$/g, "") ?? "";
 let useProxy = false;
@@ -115,7 +119,7 @@ async function next(): Promise<void> {
     // A live stream that ends within a minute failed; use local clips for 10 minutes (no rapid retries).
     if (live && active && launchStation === station.id && performance.now() - launchedAt < 60_000) {
       if (!useProxy && PROXY) {
-        // Blocked on the main host's own exit: try the proxy city right away (no extra request on the blocked address).
+        // Blocked on the rig's own exit: try the proxy city right away (no extra request on the blocked address).
         useProxy = true;
         log(`live stream failed (${probe.produced().toFixed(0)} s audio); retrying via ${PROXY.split("//")[1]}`);
       } else {
@@ -159,8 +163,21 @@ async function ensureConnected(): Promise<VoiceBasedChannel | null> {
   }
   if (conn || joining) return ch;
   joining = true;
-  const c = joinVoiceChannel({ channelId: ch.id, guildId: GUILD, adapterCreator: ch.guild.voiceAdapterCreator, selfDeaf: true, debug: true });
-  // Debug 2026-10-30 (owner: "clicking and bubble sounds"): the main host side tested clean (source, transcode,
+  let c: VoiceConnection;
+  try {
+    c = joinVoiceChannel({ channelId: ch.id, guildId: GUILD, adapterCreator: ch.guild.voiceAdapterCreator, selfDeaf: true, debug: true });
+  } catch (e) {
+    joining = false; // else the radio never tries to join again
+    fail(`join: ${(e as Error).message}`);
+    return ch;
+  }
+  // Card radio-voice-crashes: a voice WebSocket failure is an `error` event; unhandled, it killed the process.
+  guardVoice(c, log, () => {
+    if (conn !== c) return;
+    conn = null;
+    playing = false;
+  });
+  // Debug 2026-10-30 (owner: "clicking and bubble sounds"): the rig side tested clean (source, transcode,
   // 20 ms send timing). Log DAVE end-to-end-encryption events (session init, transitions, MLS errors), so the
   // next report can be matched to a key change. Other debug lines (every WS message) are dropped.
   c.on("debug", (m) => {
@@ -182,7 +199,8 @@ async function ensureConnected(): Promise<VoiceBasedChannel | null> {
     void Promise.race([entersState(c, VoiceConnectionStatus.Signalling, 5_000), entersState(c, VoiceConnectionStatus.Connecting, 5_000)]).catch(() => {
       log("disconnected; reconnecting");
       try { c.destroy(); } catch {}
-      if (conn === c) conn = null;
+      if (conn !== c) return; // a newer connection may already play; guardVoice's onGone usually ran already
+      conn = null;
       playing = false;
     });
   });
@@ -243,7 +261,13 @@ process.on("SIGUSR1", () => {
   })(), 90_000);
 });
 
+const watchStuck = stuckWatch(log);
+/** sync() for event and timer callers: a rejection is logged (an unhandled one would end the process). */
+function runSync(): void {
+  sync().catch((e) => log(`sync: ${(e as Error).message}`));
+}
 async function sync(): Promise<void> {
+  watchStuck(conn); // destroys a connection stuck not Ready; ensureConnected then joins again
   const ch = await ensureConnected();
   if (!ch || !conn) return;
   if (humans(ch) > 0) {
@@ -271,8 +295,8 @@ async function sync(): Promise<void> {
 client.once(Events.ClientReady, () => {
   log(`ready; ${tracks().length} tracks; station ${station.id}`);
   void client.guilds.cache.get(GUILD)?.commands.create({ name: "station", description: "📻 Pick the Lofi Radio station" }).catch((e) => log(`slash: ${(e as Error).message}`));
-  void sync();
-  setInterval(() => void sync(), 60_000); // reconnect after drops; re-check listeners
+  runSync();
+  setInterval(runSync, 60_000); // reconnect after drops; re-check listeners
 });
 client.on(Events.InteractionCreate, async (i) => {
   try {
@@ -297,6 +321,8 @@ client.on(Events.InteractionCreate, async (i) => {
   }
 });
 client.on(Events.VoiceStateUpdate, (o, n) => {
-  if (o.channelId === CHANNEL || n.channelId === CHANNEL) void sync();
+  if (o.channelId === CHANNEL || n.channelId === CHANNEL) runSync();
 });
-await client.login(token);
+client.on(Events.Error, (e) => log(`client error: ${e.message.slice(0, 200)}`));
+// Card radio-voice-crashes: a DNS blip (getaddrinfo ETIMEOUT) at start no longer kills the process.
+await loginWithRetry(() => client.login(token), log);

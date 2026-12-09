@@ -1,0 +1,35 @@
+/* Shared report stylesheet (card unslop-fix-report-pages, 2026-11-16).
+   Served at /reports/assets/report.css (file ~/Documents/reports/web/assets/report.css, a link to this file).
+   Dark by default (card dash-report-dark-bg). Four colours: background, text, muted text, accent.
+   Writing rule: docs/report-writing.md. */
+:root{color-scheme:dark;--bg:#1e1f22;--fg:#dbdee1;--mut:#949ba4;--acc:#00a8fc;--line:#3f4147;--head:#2b2d31;--alt:#26272b;--code:#383a40;
+  --font:"Noto Sans","DejaVu Sans",system-ui,sans-serif,"Noto Color Emoji";--mono:"DejaVu Sans Mono",ui-monospace,monospace}
+*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+html{background:var(--bg)}
+body{margin:0 auto;max-width:860px;padding:16px;background:var(--bg);color:var(--fg);font:16px/1.5 var(--font);overflow-wrap:break-word}
+h1{font-size:1.5em;margin:.2em 0 .6em}
+h2{font-size:1.2em;margin:1.4em 0 .5em}
+h3{font-size:1.05em;margin:1.2em 0 .4em}
+h1,h2,h3{line-height:1.25;text-transform:none;letter-spacing:normal}
+p,ul,ol{margin:.5em 0}
+ul,ol{padding-left:1.3em}
+li{margin:.2em 0}
+a{color:var(--acc)}
+small,.muted,footer{color:var(--mut)}
+footer{font-size:.8em;margin-top:2em}
+code{font-family:var(--mono);font-size:.88em;background:var(--code);padding:0 4px;border-radius:3px}
+pre{overflow-x:auto;background:var(--code);padding:10px;border-radius:6px}
+pre code{background:none;padding:0}
+img,svg,video{max-width:100%;height:auto}
+blockquote{margin:.6em 0;padding-left:12px;border-left:3px solid var(--line);color:var(--mut)}
+details{margin:1em 0}
+summary{cursor:pointer;color:var(--mut)}
+/* Tables: normal borders; a wide table scrolls inside itself, never the page. */
+
+table{display:block;overflow-x:auto;max-width:100%;border-collapse:collapse;margin:.6em 0;font-size:.92em}
+th,td{border:1px solid var(--line);padding:6px 9px;text-align:left;vertical-align:top}
+th{background:var(--head);font-weight:700}
+tbody tr:nth-child(even) td{background:var(--alt)}
+/* Print (md2pdf): no page margin, so the dark background fills the page; tables wrap instead of clipping. */
+@page{size:A4;margin:0}
+@media print{body{max-width:none;padding:14mm 12mm;font-size:10.5pt}table{display:table;width:100%;table-layout:auto}th,td{overflow-wrap:anywhere}h2,h3{break-after:avoid}tr{break-inside:avoid}}

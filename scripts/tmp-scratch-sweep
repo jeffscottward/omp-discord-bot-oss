@@ -1,0 +1,909 @@
+#!/usr/bin/env python3
+"""tmp-scratch-sweep: remove stale top-level entries from /tmp on the rig.
+
+/tmp on the rig is a RAM-backed tmpfs with 1,048,576 inodes. Agents and tests leave scratch folders there
+(clones, venvs, build trees, test temp dirs). When the inodes run out, every mkdtemp fails with ENOSPC.
+
+Card tmp-inodes-full (2026-11-04): first version, only known test prefixes older than 24h.
+Card rig-tmp-inode-exhaustion (2026-11-07): /tmp was back at 78% three days later, now from ad-hoc agent scratch
+folders with other names. This version also removes any other entry that has been idle for 48h.
+Card rig-tmp-stale-checkouts-age-rule (2026-11-14): /tmp stayed at 90% because pnpm checkouts never looked idle
+(hard-link rule below) and the two shared caches are never idle as a whole (cache rule below).
+
+Rules for one top-level entry (file, folder or symlink) of ROOT:
+- Only entries owned by the user who runs the sweep. Names in KEEP (X11/ICE sockets, systemd-private-*, tmux-*,
+  ssh-*, ...) are never touched.
+- Kept when in use: a process has its cwd, root, exe, an open file or a memory map below it, a bound Unix socket
+  path is below it, or a mount point is below it. Checked again right before the delete.
+  Not seen: processes of other users and processes in other mount namespaces (containers, bwrap) that only read
+  files; the 48h idle rule is the only guard there.
+- Idle time = now - the newest mtime/ctime of anything in the tree (symlinks are not followed, other file systems are
+  not entered). Read-only use does not count. Known test prefixes (TEST_PREFIXES) go after 24h idle, all other
+  entries after 48h idle.
+- Hard links: below the entry, for a file with more than one link only the mtime counts. A pnpm checkout in /tmp
+  hard-links its node_modules files from /tmp/.pnpm-store, and every new link to a file changes the ctime of all its
+  links; with the ctime, each pnpm install anywhere in /tmp made every checkout that shares a package look fresh.
+  A new link still shows as the new mtime of the folder that holds it. The entry itself always counts with its ctime
+  (a top-level file has no folder of its own). tmpfs counts every link as one inode, so these checkouts cost one
+  inode per linked file.
+- Shared caches (CACHES) are used all the time, so as a whole they are never idle. Their parts are judged one by one
+  with the same rules instead (48h idle): each cache file of node-compile-cache/<node version>/ (Node.js compile
+  cache; a missing file is compiled again) and each store version folder of .pnpm-store/ (pnpm package store; checkouts
+  keep their own links, pnpm downloads a missing package again). The cache folder and the node version folders stay.
+  When a process uses anything in the cache folder, nothing in it is touched in that run. A part whose path has a
+  symlinked folder in it (checked after the listing and again right before the delete) is kept (path-changed); the
+  delete itself opens every folder from / with O_NOFOLLOW, so a later swap is not followed either.
+  In the pnpm store (LINK_SOURCE_CACHES) the hard-link rule does not apply: a new link from any install changes the
+  ctime of the store file, so a store version that installs still link from stays fresh.
+  A git repository at the cache folder or a node version folder makes the whole cache one entry again (git safety).
+- Kept when the tree has a socket, FIFO, device node, another file system, or a folder the sweep cannot read.
+- Git safety (AGENTS.md: before deleting a git checkout, check status and unpushed commits, then bundle and tar the
+  changes): every repository in the tree is checked with GIT_OPTIONAL_LOCKS=0 (no index writes, so the check does
+  not reset the idle time) and with GIT_CEILING_DIRECTORIES at its own folder, so a .git that git rejects fails the
+  check and git never answers for a repository above it (a path with ":" cannot be a ceiling; there the check also
+  compares `git rev-parse --show-toplevel`). A repository is safe when it has no uncommitted or untracked changes and
+  - a clone or bare repository: no commit is outside the remote-tracking refs (git rev-list --all --not --remotes);
+    a remote that is itself in ROOT counts too; that remote is checked as its own repository;
+  - a worktree: HEAD is a branch (the branch stays in the main repository) or a commit that some ref contains.
+  A safe repository has nothing that exists only here, so it is removed without a backup. Ignored files (.env,
+  build output) are not checked and not backed up: in /tmp they are scratch.
+  A `.git` without git data is no repository for the git check and needs no backup (rec broken_git): a `.git` folder
+  without an `objects` entry (an empty .git), or a `.git` file without a `gitdir:` line or whose gitdir path does not
+  exist, when git itself does not open the folder either. Such an entry still keeps the 7-day limit below (reason
+  git-broken): the gitdir can exist in a mount namespace the sweep does not see (bwrap), and an orphan worktree can
+  hold uncommitted files. Card rig-tmp-sweep-backup-retry-leak: each such entry failed its backup every hour.
+  An entry with an unsafe repository is kept until it is idle for 7 days (test prefixes: 24h). Then each unsafe
+  repository is backed up to STATE_DIR/<entry>-<time>/: `git bundle create --all` (worktree: HEAD only, the main
+  repository keeps its branches), a tar.gz of the changed and untracked files, and info.txt (status and unpushed
+  commits). The entry is removed only when every bundle passes `git bundle verify` and every tarball reads back.
+  Otherwise it is kept, the folder of the failed backup is removed again, and the marker STATE_DIR/.failed/<entry>
+  (mtime = the run's now; text = first and last failure, git's output) holds the next backup try for 24h (reason
+  backup-retry-wait). A failed removal after a good backup writes the marker too. A marker whose entry was not
+  judged in a run (the entry is gone) is removed at the end of that run. A git call that times out keeps the entry
+  (reason git-timeout).
+  A removed worktree's own record in its main repository is removed too (no global `git worktree prune`).
+- Removal never enters another file system; a failed removal keeps what is left (reason remove-failed).
+
+Usage: tmp-scratch-sweep [--root DIR] [--state-dir DIR] [--dry-run] [--json] [--now EPOCH]
+--now pretends the current time is EPOCH (tests: ctime cannot be set back, so tests move "now" forward instead).
+STATE_DIR defaults to ~/.local/state/tmp-scratch-sweep and must not be inside ROOT.
+"""
+import argparse
+import errno
+import fcntl
+import fnmatch
+import json
+import os
+import resource
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import time
+
+HOUR = 3600
+TEST_IDLE_H = 24
+IDLE_H = 48
+GIT_CAP_H = 168
+BACKUP_RETRY_H = 24  # after a failed backup, the next try waits this long (STATE_DIR/.failed/<entry>)
+GIT_TIMEOUT_S = 120
+BUSY_MAX_AGE_S = 30  # the in-use set is computed again when older than this
+RECHECK_MAX_AGE_S = 2  # ... and right before a delete when older than this
+
+# Known test/build scratch prefixes (card tmp-inodes-full). They go after 24h.
+TEST_PREFIXES = [
+    "stack-*", "stack-split-cfg*", "stack-catalog-*", "mirror-*", "mirror-cfg*", "qr-*", "market-*", "tbl-*",
+    "rwi-*", "fm-*", "cyber-*", "map-*", "mwb-*", "oc-test*", "models-*", "lm-*", "mq-*", "nya-*", "venice-*",
+    "unr-chat*", "lomp*", "reply-ans*", "vertex-deploy-*", "vr-build-*", "sec-pw-fork*", "rinbox-*",
+    "com.google.Chrome.chrome_chrome_url_fetcher_*", "org.chromium.Chromium.chromium_chrome_url_fetcher_*",
+]
+
+# System and session entries: never touched, whatever their age.
+KEEP = [
+    ".X11-unix", ".ICE-unix", ".XIM-unix", ".font-unix", ".Test-unix", ".X*-lock", "systemd-private-*", "tmux-*",
+    "ssh-*", "pulse-*", "sddm-*", "xauth_*", "hsperfdata_*", "snap-private-tmp", ".s.PGSQL.*",
+]
+
+# Shared caches: top-level name -> folder depth of the parts that are judged one by one (see the module doc).
+CACHES = {
+    "node-compile-cache": 2,  # node-compile-cache/<node version>/<cache file>
+    ".pnpm-store": 1,  # .pnpm-store/<store version, e.g. v10>
+}
+
+# Caches whose files are the source of hard links (the pnpm store): their parts count every file with its ctime,
+# because a new link from an install changes only the ctime of the store file. That is the store's use signal.
+LINK_SOURCE_CACHES = {".pnpm-store"}
+
+GIT_ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+GIT_ENV.update(GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", LC_ALL="C")
+
+
+class GitTimeout(Exception):
+    pass
+
+
+def matches(name, patterns):
+    return any(fnmatch.fnmatchcase(name, p) for p in patterns)
+
+
+def top_name(path, root):
+    """Top-level entry name of ROOT that PATH is in, or None."""
+    if path.endswith(" (deleted)"):
+        path = path[: -len(" (deleted)")]
+    if not path.startswith(root + "/"):
+        return None
+    return path[len(root) + 1:].split("/", 1)[0] or None
+
+
+def in_use_names(root):
+    """Top-level names below ROOT that a process uses (cwd, root, exe, fd, map) or that hold a bound Unix socket."""
+    names = set()
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        base = f"/proc/{pid}"
+        links = ["cwd", "root", "exe"]
+        try:
+            links += ["fd/" + f for f in os.listdir(base + "/fd")]
+        except OSError:
+            pass
+        for link in links:
+            try:
+                n = top_name(os.readlink(f"{base}/{link}"), root)
+            except OSError:
+                continue
+            if n:
+                names.add(n)
+        try:
+            with open(base + "/maps", errors="surrogateescape") as fh:
+                for line in fh:
+                    parts = line.split(None, 5)
+                    if len(parts) == 6:
+                        n = top_name(parts[5].rstrip("\n"), root)
+                        if n:
+                            names.add(n)
+        except OSError:
+            pass
+    try:
+        with open("/proc/net/unix", errors="surrogateescape") as fh:
+            next(fh, None)
+            for line in fh:
+                parts = line.rstrip("\n").split(None, 7)
+                if len(parts) == 8:
+                    n = top_name(parts[7], root)
+                    if n:
+                        names.add(n)
+    except OSError:
+        pass
+    return names
+
+
+def unescape_mount(s):
+    """Decode the octal escapes (\\040 space, \\011 tab, \\012 newline, \\134 backslash) of /proc/*/mountinfo."""
+    out, i = [], 0
+    while i < len(s):
+        if s[i] == "\\" and i + 3 < len(s) and s[i + 1:i + 4].isdigit():
+            out.append(chr(int(s[i + 1:i + 4], 8)))
+            i += 4
+        else:
+            out.append(s[i])
+            i += 1
+    return "".join(out)
+
+
+def mount_names(root):
+    names = set()
+    try:
+        with open("/proc/self/mountinfo", errors="surrogateescape") as fh:
+            for line in fh:
+                parts = line.split()
+                if len(parts) > 4:
+                    n = top_name(unescape_mount(parts[4]), root)
+                    if n:
+                        names.add(n)
+    except OSError:
+        pass
+    return names
+
+
+def entry_time(st, link_ctime=False):
+    """Last change of one file or folder: mtime and ctime, but only the mtime for a file with more than one link
+    (unless LINK_CTIME: inside a link-source cache such as the pnpm store)."""
+    if not link_ctime and not stat.S_ISDIR(st.st_mode) and st.st_nlink > 1:
+        return st.st_mtime
+    return max(st.st_mtime, st.st_ctime)
+
+
+def scan(path, fresh_after=None, link_ctime=False):
+    """Walk one entry: inode count, newest mtime/ctime (entry_time below the entry), blockers, git repositories
+    (path, kind).
+
+    blocked: a socket, FIFO, device, another file system or an unreadable folder is in the tree (keep the entry).
+    With FRESH_AFTER, the walk stops at the first time stamp newer than it (fresh=True; inodes is then partial).
+    The entry itself always counts with its ctime: a file that is itself the entry has no folder of its own that
+    shows a new link (`ln /tmp/old /tmp/new`, `tar x` of hard links with old mtimes).
+    """
+    st = os.lstat(path)
+    info = {"inodes": 1, "last": max(st.st_mtime, st.st_ctime), "blocked": None, "repos": [], "fresh": False,
+            "dev": st.st_dev}
+    if not stat.S_ISDIR(st.st_mode):
+        if not (stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode)):
+            info["blocked"] = "socket-or-mount"
+        info["fresh"] = fresh_after is not None and info["last"] > fresh_after
+        return info
+    stack = [path]
+    while stack:
+        if fresh_after is not None and info["last"] > fresh_after:
+            info["fresh"] = True
+            return info
+        d = stack.pop()
+        try:
+            it = os.scandir(d)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            info["blocked"] = "unreadable"
+            continue
+        with it:
+            names = []
+            for e in it:
+                names.append(e.name)
+                try:
+                    s = e.stat(follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    info["blocked"] = "unreadable"
+                    continue
+                info["inodes"] += 1
+                info["last"] = max(info["last"], entry_time(s, link_ctime))
+                if stat.S_ISDIR(s.st_mode):
+                    if s.st_dev != info["dev"]:
+                        info["blocked"] = "socket-or-mount"
+                        continue
+                    stack.append(e.path)
+                elif not (stat.S_ISREG(s.st_mode) or stat.S_ISLNK(s.st_mode)):
+                    info["blocked"] = "socket-or-mount"
+                if e.name == ".git" and not stat.S_ISLNK(s.st_mode):
+                    info["repos"].append((d, "worktree" if stat.S_ISREG(s.st_mode) else "clone"))
+        if os.path.basename(d) != ".git" and {"HEAD", "objects", "refs"} <= set(names) and ".git" not in names:
+            info["repos"].append((d, "bare"))
+    info["fresh"] = fresh_after is not None and info["last"] > fresh_after
+    return info
+
+
+def git(args, repo, kind):
+    """Run git in REPO. Returns the CompletedProcess, None when git cannot start; raises GitTimeout.
+
+    GIT_CEILING_DIRECTORIES stops git at REPO: a .git that git rejects must fail every check, never fall back to a
+    repository above it (a clean parent would call the nested repository safe)."""
+    where, env = (["--git-dir", repo], GIT_ENV) if kind == "bare" else (
+        ["-C", repo], dict(GIT_ENV, GIT_CEILING_DIRECTORIES=os.path.dirname(repo)))
+    try:
+        return subprocess.run(["git", *where, *args], env=env, capture_output=True, text=True,
+                              errors="surrogateescape", timeout=GIT_TIMEOUT_S)
+    except subprocess.TimeoutExpired as exc:
+        raise GitTimeout(repo) from exc
+    except OSError:
+        return None
+
+
+def opens_itself(repo, kind):
+    """True when git opens REPO itself. GIT_CEILING_DIRECTORIES (git()) is a ":" list, so it cannot stop git above a
+    folder whose path has a ":"; there git could answer for a repository above REPO, so the top level must be REPO."""
+    if kind == "bare" or ":" not in os.path.dirname(repo):
+        return True
+    p = git(["rev-parse", "--show-toplevel"], repo, kind)
+    return p is not None and p.returncode == 0 and os.path.realpath(p.stdout.strip()) == os.path.realpath(repo)
+
+
+def git_safe(repo, kind):
+    """True when removing this repository loses no work (see the module doc)."""
+    if not opens_itself(repo, kind):
+        return False
+    if kind != "bare":
+        p = git(["status", "--porcelain", "--untracked-files=normal"], repo, kind)
+        if p is None or p.returncode != 0 or p.stdout.strip():
+            return False
+    if kind == "worktree":
+        p = git(["symbolic-ref", "-q", "HEAD"], repo, kind)
+        if p is not None and p.returncode == 0:
+            return True
+        # Only shared refs: refs/worktree/* and refs/bisect/* live in the worktree record that is removed with it.
+        p = git(["for-each-ref", "--contains", "HEAD", "--count=1", "--format=%(refname)", "refs/heads", "refs/tags",
+                 "refs/remotes"], repo, kind)
+        return p is not None and p.returncode == 0 and bool(p.stdout.strip())
+    p = git(["rev-list", "-n1", "--all", "--not", "--remotes"], repo, kind)
+    return p is not None and p.returncode == 0 and not p.stdout.strip()
+
+
+def gitfile_target(repo):
+    """The path that REPO's .git file names on its `gitdir:` line (a relative path counts from REPO); "" when the file
+    has no such line; None when the file cannot be read."""
+    try:
+        with open(os.path.join(repo, ".git"), errors="surrogateescape") as fh:
+            line = fh.readline().strip()
+    except OSError:
+        return None
+    if not line.startswith("gitdir:"):
+        return ""
+    return os.path.normpath(os.path.join(repo, line[len("gitdir:"):].strip()))
+
+
+def path_missing(path):
+    """True only when PATH does not exist (ENOENT, ENOTDIR). A path the sweep cannot check (EACCES, a stale mount)
+    is not missing."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError:
+        return False
+    return False
+
+
+def git_data_missing(repo, kind):
+    """True when REPO's .git holds no git data, so REPO is plain files for the sweep (see the module doc): a .git
+    folder without an `objects` entry, or a .git file without a `gitdir:` line or whose gitdir path does not exist;
+    and git does not open REPO either (git rev-parse fails; git() keeps git from using a repository above REPO).
+    A git that cannot start counts as "opens it" (the repository then stays unsafe)."""
+    if kind == "bare":
+        return False
+    if kind == "clone":
+        if not path_missing(os.path.join(repo, ".git", "objects")):
+            return False
+    else:
+        target = gitfile_target(repo)
+        if target is None or (target and not path_missing(target)):
+            return False
+    p = git(["rev-parse", "--git-dir"], repo, kind)
+    return p is not None and p.returncode != 0
+
+
+def worktree_admin_dir(repo):
+    """The worktree's own record in its main repository (<common>/worktrees/<id>), or None."""
+    admin = gitfile_target(repo)
+    return admin if admin and os.path.basename(os.path.dirname(admin)) == "worktrees" else None
+
+
+def drop_worktree_record(admin, repo):
+    """Remove ADMIN when its gitdir file still points at REPO (now deleted)."""
+    try:
+        with open(os.path.join(admin, "gitdir"), errors="surrogateescape") as fh:
+            target = fh.readline().strip()
+    except OSError:
+        return
+    target = os.path.normpath(os.path.join(admin, target))  # worktree.useRelativePaths stores it relative to ADMIN
+    if target == os.path.normpath(os.path.join(repo, ".git")) and not os.path.lexists(repo):
+        shutil.rmtree(admin, ignore_errors=True)
+
+
+def changed_files(repo, kind):
+    """Paths (relative to REPO) of modified, added and untracked files that exist; [] for bare repositories."""
+    if kind == "bare":
+        return []
+    p = git(["status", "--porcelain", "-z", "--untracked-files=all"], repo, kind)
+    if p is None or p.returncode != 0:
+        return None
+    items, paths = p.stdout.split("\0"), []
+    i = 0
+    while i < len(items):
+        entry = items[i]
+        i += 1
+        if len(entry) < 4:
+            continue
+        if entry[0] in "RC":
+            i += 1  # rename/copy: the next item is the old path
+        path = entry[3:]
+        full = os.path.join(repo, path)
+        if os.path.islink(full) or os.path.isfile(full):
+            paths.append(path)
+    return paths
+
+
+def backup(repo, kind, dest):
+    """Write a bundle, a tarball of changed files and info.txt to DEST. True only when all of them read back."""
+    if not opens_itself(repo, kind):
+        return False  # git would bundle a repository above REPO
+    os.makedirs(dest, exist_ok=True)
+    notes = []
+    for args in (["status", "--short", "--branch"], ["log", "--oneline", "-n", "200", "--all", "--not", "--remotes"]):
+        p = git(args, repo, kind)
+        notes.append(f"$ git {' '.join(args)}\n" + (p.stdout + p.stderr if p else "(git failed)\n"))
+    with open(os.path.join(dest, "info.txt"), "w", errors="surrogateescape") as fh:
+        fh.write(f"repository: {repo} ({kind})\n\n" + "\n".join(notes))
+    p = git(["rev-list", "-n1", "--all"], repo, kind)
+    if p is None or p.returncode != 0:
+        return False
+    if p.stdout.strip():  # a repository without commits has nothing to bundle
+        bundle = os.path.join(dest, "repo.bundle")
+        p = git(["bundle", "create", bundle, *(["HEAD"] if kind == "worktree" else ["--all"])], repo, kind)
+        if p is None or p.returncode != 0:
+            return False
+        p = git(["bundle", "verify", bundle], repo, kind)
+        if p is None or p.returncode != 0:
+            return False
+    paths = changed_files(repo, kind)
+    if paths is None:
+        return False
+    if paths:
+        tar = os.path.join(dest, "changed-files.tar.gz")
+        want = {}  # name -> size of a regular file, None for links (a hard link is stored without data)
+        try:
+            with tarfile.open(tar, "w:gz") as tf:
+                for path in paths:
+                    full = os.path.join(repo, path)
+                    tf.add(full, arcname=path, recursive=False)
+                    want[path] = None if os.path.islink(full) else os.lstat(full).st_size
+            with tarfile.open(tar, "r:gz") as tf:
+                members = tf.getmembers()
+        except (OSError, tarfile.TarError):
+            return False
+        if {m.name for m in members} != set(want):
+            return False
+        if any(m.isreg() and want[m.name] is not None and m.size != want[m.name] for m in members):
+            return False
+    return True
+
+
+def state_key(name):
+    """The name of an entry (or cache part "<cache>/<part>") as one file name in STATE_DIR."""
+    return name.replace("/", "__")
+
+
+def marker_path(state_dir, name):
+    return os.path.join(state_dir, ".failed", state_key(name))
+
+
+def backup_retry_wait(state_dir, name, now):
+    """True when NAME has a marker younger than BACKUP_RETRY_H. The marker's mtime is the `now` of the run that wrote
+    it; a marker dated after NOW (a run with --now against this STATE_DIR) counts as expired."""
+    try:
+        age = now - os.stat(marker_path(state_dir, name)).st_mtime
+    except OSError:
+        return False
+    return 0 <= age < BACKUP_RETRY_H * HOUR
+
+
+def write_marker(state_dir, name, now, why):
+    """Write STATE_DIR/.failed/<name> with mtime NOW. Its text is for people: the first and the last failure and WHY.
+    Errors are ignored: without a writable STATE_DIR no backup folder can be made either, so nothing piles up."""
+    marker = marker_path(state_dir, name)
+    try:
+        with open(marker, errors="surrogateescape") as fh:
+            first = fh.readline()
+    except OSError:
+        first = ""
+    if not first.startswith("first failure "):
+        first = time.strftime("first failure %Y-%m-%dT%H:%M:%S\n", time.localtime(now))
+    try:
+        os.makedirs(os.path.dirname(marker), exist_ok=True)
+        with open(marker, "w", errors="surrogateescape") as fh:
+            fh.write(first + time.strftime("last failure %Y-%m-%dT%H:%M:%S\n", time.localtime(now)) + why[:8000])
+        os.utime(marker, (now, now))
+    except OSError:
+        pass
+
+
+def backup_notes(dest):
+    """The info.txt texts in a failed backup folder: git's own output there shows why the backup failed."""
+    notes = []
+    for folder, _, files in os.walk(dest):
+        if "info.txt" in files:
+            try:
+                with open(os.path.join(folder, "info.txt"), errors="surrogateescape") as fh:
+                    notes.append(fh.read(4000))
+            except OSError:
+                pass
+    return "\n".join(notes)
+
+
+def drop_stale_markers(state_dir, names):
+    """Remove the markers in STATE_DIR/.failed whose entry was not judged in this run (the entry is gone)."""
+    folder = os.path.join(state_dir, ".failed")
+    keep = {state_key(n) for n in names}
+    try:
+        stale = [k for k in os.listdir(folder) if k not in keep]
+    except OSError:
+        return
+    for k in stale:
+        try:
+            os.unlink(os.path.join(folder, k))
+        except OSError:
+            pass
+
+
+def open_parent(path):
+    """Open the parent folder of PATH from / one component at a time with O_NOFOLLOW. Returns (fd, name).
+
+    A folder anywhere above PATH that was swapped for a symlink makes the open fail (OSError), so the delete
+    never works through a symlink, also not in a cache or version folder above a cache part.
+    """
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    path = os.path.abspath(path)
+    parent, name = os.path.split(path)
+    fd = os.open("/", flags)
+    try:
+        for comp in [c for c in parent.split("/") if c]:
+            nxt = os.open(comp, flags, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd, name
+
+
+def remove_tree(path, dev):
+    """Delete PATH bottom-up without entering another file system or following a symlink. True when it is gone.
+
+    Iterative (deep trees do not hit the recursion limit). The parent of PATH is opened from / with O_NOFOLLOW
+    (open_parent), and every folder below is opened with O_NOFOLLOW relative to its parent's descriptor, so a
+    folder swapped for a symlink during the delete, above or below PATH, is not followed.
+    """
+    try:
+        pfd, pname = open_parent(path)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    try:
+        return _remove_tree_at(pfd, pname, path, dev)
+    finally:
+        os.close(pfd)
+
+
+def _remove_tree_at(pfd, pname, path, dev):
+    try:
+        st = os.lstat(pname, dir_fd=pfd)
+    except FileNotFoundError:
+        return True
+    if not stat.S_ISDIR(st.st_mode):
+        try:
+            os.unlink(pname, dir_fd=pfd)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            return False
+        return True
+    if st.st_dev != dev or os.path.ismount(path):
+        return False
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    try:
+        top = os.open(pname, flags, dir_fd=pfd)
+    except OSError:
+        return False
+    ok = True
+    stack = [[top, None, None]]  # [folder fd, child entries left to handle, name in the parent]
+    try:
+        while stack:
+            frame = stack[-1]
+            fd = frame[0]
+            if frame[1] is None:
+                try:
+                    with os.scandir(fd) as it:
+                        frame[1] = list(it)
+                except OSError:
+                    frame[1] = []
+                    ok = False
+            descended = False
+            while frame[1]:
+                e = frame[1].pop()
+                try:
+                    s = e.stat(follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    ok = False
+                    continue
+                if not stat.S_ISDIR(s.st_mode):
+                    try:
+                        os.unlink(e.name, dir_fd=fd)
+                    except FileNotFoundError:
+                        pass
+                    except OSError:
+                        ok = False
+                    continue
+                if s.st_dev != dev:
+                    ok = False
+                    continue
+                try:
+                    child = os.open(e.name, flags, dir_fd=fd)
+                except OSError:
+                    ok = False
+                    continue
+                try:
+                    same_dev = os.fstat(child).st_dev == dev
+                except OSError:
+                    same_dev = False
+                if not same_dev:
+                    os.close(child)
+                    ok = False
+                    continue
+                stack.append([child, None, e.name])
+                descended = True
+                break
+            if descended:
+                continue
+            os.close(fd)
+            stack.pop()
+            if stack:
+                try:
+                    os.rmdir(frame[2], dir_fd=stack[-1][0])
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    ok = False
+    finally:
+        for frame in stack:  # only left after an unexpected error
+            os.close(frame[0])
+    if ok:
+        try:
+            os.rmdir(pname, dir_fd=pfd)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            return False
+    try:
+        os.lstat(pname, dir_fd=pfd)
+    except FileNotFoundError:
+        return ok
+    return False
+
+
+def is_within(path, root):
+    path, root = os.path.realpath(path), os.path.realpath(root)
+    return path == root or path.startswith(root.rstrip("/") + "/")
+
+
+class Busy:
+    """The in-use set (/proc scan, about 0.2 s), computed again when older than the allowed age."""
+
+    def __init__(self, root):
+        self.root, self.at, self.names = root, None, set()
+
+    def has(self, name, max_age=BUSY_MAX_AGE_S):
+        if self.at is None or time.monotonic() - self.at > max_age:
+            self.names = in_use_names(self.root) | mount_names(self.root)
+            self.at = time.monotonic()
+        return name in self.names
+
+
+def judge(name, root, now, dry_run, limits, state_dir, uid, busy):
+    """Decide (and, unless DRY_RUN, carry out) what happens to one top-level entry or one part of a cache folder
+    (NAME is then "<cache>/<part>"). Returns the record."""
+    idle_h, test_idle_h, git_cap_h = limits
+    path = os.path.join(root, name)
+    top = name.split("/", 1)[0]
+    rec = {"name": name, "action": "keep"}
+    if matches(top, KEEP):
+        rec["reason"] = "system"
+        return rec
+    try:
+        st = os.lstat(path)
+    except OSError:
+        rec["reason"] = "gone"
+        return rec
+    if st.st_uid != uid:
+        rec["reason"] = "other-owner"
+        return rec
+    if not real_parent(path, name):
+        rec["reason"] = "path-changed"
+        return rec
+    if busy.has(top):
+        rec["reason"] = "in-use"
+        return rec
+    test = top == name and matches(name, TEST_PREFIXES)
+    limit = (test_idle_h if test else idle_h) * HOUR
+    link_ctime = top != name and top in LINK_SOURCE_CACHES
+    try:
+        info = scan(path, fresh_after=now - limit, link_ctime=link_ctime)
+    except FileNotFoundError:
+        rec["reason"] = "gone"
+        return rec
+    rec.update(idle_h=round((now - info["last"]) / HOUR, 1), inodes=info["inodes"])
+    if info["fresh"]:
+        rec["reason"] = "fresh"
+        return rec
+    if info["blocked"]:
+        rec["reason"] = info["blocked"]
+        return rec
+    idle = now - info["last"]
+    try:
+        broken = [r for r, k in info["repos"] if git_data_missing(r, k)]
+        unsafe = [(r, k) for r, k in info["repos"] if r not in broken and not git_safe(r, k)]
+    except GitTimeout as exc:
+        rec.update(reason="git-timeout", repos=[os.path.relpath(str(exc), root)])
+        return rec
+    if broken:
+        rec["broken_git"] = [os.path.relpath(r, root) for r in broken]
+    if unsafe or broken:
+        if unsafe:
+            rec["repos"] = [os.path.relpath(r, root) for r, _ in unsafe]
+        # A .git without git data needs no backup, but it keeps the git age limit: its gitdir can exist in a mount
+        # namespace the sweep does not see (bwrap), and an orphan worktree can hold uncommitted files.
+        if idle < (limit if test else git_cap_h * HOUR):
+            rec["reason"] = "git-unsafe" if unsafe else "git-broken"
+            return rec
+        if unsafe and backup_retry_wait(state_dir, name, now):
+            rec["reason"] = "backup-retry-wait"
+            return rec
+    rec.update(action="remove", reason=("test-prefix" if test else "idle") + ("+backup" if unsafe else ""))
+    if dry_run:
+        return rec
+    if unsafe:
+        dest = os.path.join(state_dir, f"{state_key(name)}-{time.strftime('%Y%m%dT%H%M%S')}")
+        made = False
+        try:
+            os.makedirs(dest)  # no exist_ok: the cleanup below must only remove a folder this run made
+            made = True
+            ok = all(backup(r, k, os.path.join(dest, os.path.relpath(r, root).replace("/", "__"))) for r, k in unsafe)
+        except Exception:  # GitTimeout, OSError, tarfile errors: all end in the same cleanup
+            ok = False
+        if not ok:
+            # The entry keeps its data; a failed backup folder would only pile up (one per run before this fix).
+            why = "backup failed: " + ", ".join(rec["repos"]) + "\n\n" + (backup_notes(dest) if made else "")
+            if made:
+                shutil.rmtree(dest, ignore_errors=True)
+            write_marker(state_dir, name, now, why)
+            rec.update(action="keep", reason="backup-failed")
+            return rec
+        rec["backup"] = dest
+    # Git checks and backups can take minutes: look again right before the delete.
+    if info["repos"] or unsafe:
+        again = scan(path, fresh_after=info["last"], link_ctime=link_ctime)
+        if again["fresh"] or again["blocked"]:
+            rec.update(action="keep", reason="changed-during-check")
+            return rec
+    if busy.has(top, max_age=RECHECK_MAX_AGE_S):
+        rec.update(action="keep", reason="in-use")
+        return rec
+    if not real_parent(path, name):
+        rec.update(action="keep", reason="path-changed")
+        return rec
+    admins = [(a, r) for a, r in ((worktree_admin_dir(r), r) for r, k in info["repos"] if k == "worktree") if a]
+    if not remove_tree(path, info["dev"]):
+        if unsafe:  # the backup stays (part of the entry may be gone); the next backup waits BACKUP_RETRY_H
+            write_marker(state_dir, name, now, f"removal failed after the backup {dest}\n")
+        rec.update(action="keep", reason="remove-failed")
+        return rec
+    for admin, repo in admins:
+        drop_worktree_record(admin, repo)
+    return rec
+
+
+def real_parent(path, name):
+    """True when no folder between ROOT and a cache part (NAME "<cache>/<part>") is a symlink, so PATH is inside the
+    cache. Top-level entries are always True (ROOT itself is a real path)."""
+    if "/" not in name:
+        return True
+    parent = os.path.dirname(path)
+    return os.path.realpath(parent) == parent
+
+
+def cache_parts(root, name, depth):
+    """Names ("<cache>/<part>") of the parts of one cache folder: the entries DEPTH folders down. A file or symlink
+    higher up is a part too, and so is a folder the sweep cannot list (judge() then keeps it as unreadable).
+    A git repository in a folder that would be split ([name] is returned) keeps the whole cache under the normal
+    rules, so the repository check sees it."""
+    parts, level = [], [name]
+    for _ in range(depth):
+        below = []
+        for rel in level:
+            path = os.path.join(root, rel)
+            try:
+                if not stat.S_ISDIR(os.lstat(path).st_mode):
+                    parts.append(rel)
+                    continue
+                names = sorted(os.listdir(path))
+            except OSError:
+                parts.append(rel)
+                continue
+            if ".git" in names or {"HEAD", "objects", "refs"} <= set(names):
+                return [name]
+            below += [rel + "/" + n for n in names]
+        level = below
+    return parts + level
+
+
+def judge_safe(name, *args):
+    try:
+        return judge(name, *args)
+    except Exception as exc:  # one odd entry must not stop the hourly sweep for good
+        return {"name": name, "action": "keep", "reason": f"error:{type(exc).__name__}"}
+
+
+def sweep(root, now, dry_run, limits, state_dir):
+    root = os.path.realpath(root)
+    uid = os.getuid()
+    busy = Busy(root)
+    args = (root, now, dry_run, limits, state_dir, uid, busy)
+    out = []
+    for name in sorted(os.listdir(root)):
+        if name in CACHES:
+            try:
+                st = os.lstat(os.path.join(root, name))
+                whole = not stat.S_ISDIR(st.st_mode) or st.st_uid != uid or busy.has(name)
+                parts = [name] if whole else cache_parts(root, name, CACHES[name])
+            except Exception:
+                parts = [name]
+            # A cache that is a file, a symlink, another user's or in use gets the normal rules as one entry.
+            out += [judge_safe(p, *args) for p in parts]
+            continue
+        out.append(judge_safe(name, *args))
+    if not dry_run:
+        drop_stale_markers(state_dir, [r["name"] for r in out])
+    return out
+
+
+def summary(recs, dry_run):
+    gone = [r for r in recs if r["action"] == "remove"]
+    kept = {}
+    for r in recs:
+        if r["action"] == "keep":
+            kept[r["reason"]] = kept.get(r["reason"], 0) + 1
+    verb = "would remove" if dry_run else "removed"
+    line = f"{verb} {len(gone)} entries ({sum(r.get('inodes', 0) for r in gone)} inodes); kept: " + ", ".join(
+        f"{k} {v}" for k, v in sorted(kept.items()))
+    unsafe = [r for r in recs if r.get("reason") == "git-unsafe"]
+    if unsafe:
+        line += "; git-unsafe (kept until 7d idle): " + ", ".join(
+            f"{r['name']} {r['idle_h']}h" for r in sorted(unsafe, key=lambda r: -r["idle_h"])[:10])
+    backed = [r for r in recs if r.get("backup")]
+    if backed:
+        line += "; git backups: " + ", ".join(f"{r['backup']} ({r['reason']})" for r in backed[:10])
+    broken = [r for r in recs if r.get("broken_git")]
+    if broken:
+        line += "; broken .git (no backup needed): " + ", ".join(f"{r['name']} ({r['reason']})" for r in broken[:10])
+    failed = [r for r in recs if r.get("reason") in ("backup-failed", "backup-retry-wait")]
+    if failed:
+        line += "; waiting for the next git backup try (24h, see STATE_DIR/.failed): " + ", ".join(
+            r["name"] for r in failed[:10])
+    return line
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Remove stale top-level /tmp entries (see the module doc).")
+    ap.add_argument("--root", default="/tmp")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--json", action="store_true", help="print every decision as JSON")
+    ap.add_argument("--now", type=float, default=None, help="pretend the time is this epoch (tests)")
+    ap.add_argument("--idle-hours", type=float, default=IDLE_H)
+    ap.add_argument("--test-idle-hours", type=float, default=TEST_IDLE_H)
+    ap.add_argument("--git-cap-hours", type=float, default=GIT_CAP_H)
+    ap.add_argument("--state-dir", default=os.path.expanduser("~/.local/state/tmp-scratch-sweep"),
+                    help="where backups of unsafe git repositories go (not inside --root)")
+    a = ap.parse_args()
+    sys.stdout.reconfigure(errors="backslashreplace")  # entry names need not be valid UTF-8
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    want = max(soft, 65536) if hard == resource.RLIM_INFINITY else hard
+    if soft != resource.RLIM_INFINITY and want > soft:
+        try:  # remove_tree keeps one descriptor open per folder level
+            resource.setrlimit(resource.RLIMIT_NOFILE, (want, hard))
+        except (ValueError, OSError):
+            pass
+    if os.path.realpath(a.root) == "/":
+        ap.error("--root / is not allowed")
+    if is_within(a.state_dir, a.root):
+        ap.error("--state-dir must not be inside --root")
+    lock_dir = os.environ.get("XDG_RUNTIME_DIR") or os.path.expanduser("~/.cache")
+    os.makedirs(lock_dir, exist_ok=True)
+    lock = open(os.path.join(lock_dir, "tmp-scratch-sweep.lock"), "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        if exc.errno not in (errno.EAGAIN, errno.EACCES):
+            raise
+        print("another sweep is running")
+        return 0
+    recs = sweep(a.root, a.now if a.now is not None else time.time(), a.dry_run,
+                 (a.idle_hours, a.test_idle_hours, a.git_cap_hours), a.state_dir)
+    if a.json:
+        json.dump(recs, sys.stdout)
+        print()
+    else:
+        print(summary(recs, a.dry_run))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

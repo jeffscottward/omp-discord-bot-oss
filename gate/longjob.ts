@@ -1,9 +1,10 @@
 // Long-running job status (owner decision 2026-10-16): approved jobs may run up to 4 h, and a job
 // that is still running posts a "still running" line in #long-running-jobs every 5 minutes,
 // plus one final line when it ends (only if it posted at least one status line).
-// Posting goes directly to the Discord REST API with the bot token from bot.env, so it also works
-// from the approval tab and while the bridge restarts. Failures are ignored: a status post must
-// never stop or fail the job itself.
+// Posting goes first to the bot's loopback /post bridge (no token needed, so it works inside bwrap sandboxes, where
+// bot.env is masked: card bwrap-mask-notify-bot-secrets). When the bridge fails (for example during a bot restart),
+// it falls back to the Discord REST API with the bot token from bot.env (host only). Failures are ignored: a status
+// post must never stop or fail the job itself.
 //
 // CLI for any long job an agent starts (symlinked as ~/.local/bin/longjob):
 //   longjob [--name TEXT] [--limit-min N] -- <command> [args…]
@@ -24,9 +25,19 @@ export const HEARTBEAT_MS = Number(process.env.OMP_LONGJOB_INTERVAL_MS ?? 5 * 60
 
 export type PostFn = (text: string) => Promise<void>;
 
-/** Direct REST post to #long-running-jobs. The token is read per call and never logged. */
+/** Post to #long-running-jobs: bridge first, then direct REST. The token is read per call and never logged. */
 export const postLongJobs: PostFn = async (text) => {
   if (process.env.OMP_LONGJOB_DISABLE === "1" || !LONG_JOBS_CHANNEL_ID) return;
+  const content = text.slice(0, 1900);
+  try {
+    const r = await fetch(process.env.OMP_BOT_POST_URL || "http://127.0.0.1:47821/post", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ channel: LONG_JOBS_CHANNEL_ID, text: content, copy: true }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (r.ok) return;
+  } catch {}
   try {
     const env = readFileSync(join(homedir(), ".config", "omp-discord", "bot.env"), "utf8");
     const tok = env.match(/DISCORD_BOT_TOKEN=(.+)/)?.[1]?.trim().replace(/^["']|["']$/g, "");
@@ -34,7 +45,7 @@ export const postLongJobs: PostFn = async (text) => {
     await fetch(`https://discord.com/api/v10/channels/${LONG_JOBS_CHANNEL_ID}/messages`, {
       method: "POST",
       headers: { Authorization: `Bot ${tok}`, "content-type": "application/json" },
-      body: JSON.stringify({ content: text.slice(0, 1900), allowed_mentions: { parse: [] } }),
+      body: JSON.stringify({ content, allowed_mentions: { parse: [] } }),
       signal: AbortSignal.timeout(15_000),
     });
   } catch {}

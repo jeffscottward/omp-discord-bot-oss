@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+"""fm-mac-worker: headless, non-disruptive SSH overflow runner on omarchy-mac.
+
+Runs inside a lightweight Herdr tab on omarchy-rig (preserving Discord channel mirroring,
+live slot accounting, and fm-tabwatch lifecycle) while executing the OMP coding session
+headlessly on omarchy-mac over `ssh -o BatchMode=yes -o StrictHostKeyChecking=yes`.
+
+Non-disruption guarantees on omarchy-mac:
+- Never opens GUI apps, Herdr tabs/windows, or touches Hyprland focus/workspaces.
+- Works exclusively inside a temporary directory under `/tmp/fm-mac-worker/<slug>-<pid>`
+  and removes it on exit.
+- Runs OMP at low CPU priority (`nice -n 10`).
+- Clones from `ssh://omarchy-rig<rig_repo>` and pushes finished work back to a feature
+  branch on `omarchy-rig` (never force-pushes, never pushes directly to `main`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, HERE)
+import fm_boat  # noqa: E402
+import fm_mac  # noqa: E402
+
+
+def _record(ledger: str, row: dict) -> None:
+    try:
+        os.makedirs(os.path.dirname(ledger), exist_ok=True)
+        with open(ledger, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
+def _slug(text: str) -> str:
+    s = re.sub(r"[^a-zA-Z0-9._-]+", "-", str(text or "job")).strip("-").lower()
+    return (s or "job")[:48]
+
+
+def _ssh_base(host: str, timeout: int = 10) -> list[str]:
+    return [
+        "ssh",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        f"ConnectTimeout={max(1, int(timeout))}",
+        "-o",
+        "StrictHostKeyChecking=yes",
+        "-o",
+        "ServerAliveInterval=30",
+        "-o",
+        "ServerAliveCountMax=3",
+        host,
+    ]
+
+
+def build_remote_script(
+    *,
+    work_dir: str,
+    rig_host: str,
+    rig_repo: str,
+    branch: str,
+    base_branch: str,
+    card: str,
+    stack: str,
+    model: str,
+    nice_level: int,
+    pane: str,
+) -> str:
+    """Build the headless bash script executed on omarchy-mac via SSH."""
+    if not re.fullmatch(r"[A-Za-z0-9._/-]{1,128}", branch) or branch.startswith("-") or ".." in branch:
+        raise ValueError(f"invalid branch name: {branch!r}")
+    q_dir = shlex.quote(work_dir)
+    q_remote = shlex.quote(f"ssh://{rig_host}{rig_repo}")
+    q_branch = shlex.quote(branch)
+    q_push_ref = shlex.quote(f"HEAD:refs/heads/{branch}")
+    q_base = shlex.quote(base_branch)
+    q_rig_host = shlex.quote(rig_host)
+    q_card = shlex.quote(card)
+    q_stack = shlex.quote(stack)
+    q_pane = shlex.quote(pane)
+    model_flag = f"--model {shlex.quote(model)} " if model else ""
+    nice_n = max(0, min(19, int(nice_level)))
+
+    prompt = (
+        f"Read {work_dir}/task.md and complete the task in this git checkout ({work_dir}/repo) on branch {branch}. "
+        f"You are running as a headless overflow worker on omarchy-mac; do not open GUI windows or touch desktop apps. "
+        f"Commit your changes on branch {branch} (never push directly to main and never force-push). "
+        f"Use the `fm` command in PATH (it proxies to omarchy-rig) for fm status, fm beat, and fm receipt."
+    )
+    if card:
+        prompt += (
+            f" Card: {card}. Stack: {stack}. "
+            f"Write your final receipt with `fm receipt {card} done|failed|blocked ...` before finishing."
+        )
+    q_prompt = shlex.quote(prompt)
+
+    return f"""set -euo pipefail
+WORK_DIR={q_dir}
+REPO_DIR="$WORK_DIR/repo"
+BIN_DIR="$WORK_DIR/bin"
+TASK_FILE="$WORK_DIR/task.md"
+KEEP_WORKDIR=0
+cleanup() {{
+  if [ "$KEEP_WORKDIR" -eq 0 ]; then
+    rm -rf "$WORK_DIR" || true
+  else
+    echo "[fm-mac-worker] WARN: preserving $WORK_DIR on $(hostname) because branch push failed" >&2
+  fi
+}}
+trap cleanup EXIT
+
+mkdir -p "$BIN_DIR"
+cat > "$BIN_DIR/fm" <<'FM_SHIM'
+#!/usr/bin/env bash
+set -euo pipefail
+cmd="~/.local/bin/fm"
+if [ -n "${{HERDR_PANE_ID:-}}" ]; then
+  cmd="HERDR_PANE_ID=$(printf '%q' "$HERDR_PANE_ID") $cmd"
+fi
+for arg in "$@"; do
+  cmd+=" $(printf '%q' "$arg")"
+done
+exec ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 {q_rig_host} "$cmd"
+FM_SHIM
+chmod 700 "$BIN_DIR/fm"
+export PATH="$BIN_DIR:$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
+export HERDR_PANE_ID={q_pane}
+export FM_MAC_OVERFLOW_WORKER=1
+export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=30 -o ServerAliveCountMax=3"
+export GIT_TERMINAL_PROMPT=0
+
+cat > "$TASK_FILE"
+
+echo "[fm-mac-worker] cloning from {q_remote} into $REPO_DIR..."
+if ! git clone --no-hardlinks --depth 50 --branch {q_base} {q_remote} "$REPO_DIR" 2>/dev/null; then
+  rm -rf "$REPO_DIR"
+  git clone --no-hardlinks {q_remote} "$REPO_DIR"
+fi
+cd "$REPO_DIR"
+git checkout -B {q_branch}
+BASE_SHA="$(git rev-parse HEAD)"
+
+echo "[fm-mac-worker] starting headless omp (nice -n {nice_n}) on $(hostname)..."
+set +e
+nice -n {nice_n} omp -p {model_flag}{q_prompt}
+OMP_RC=$?
+set -e
+
+COMMITS="$(git rev-list --count "$BASE_SHA..HEAD" 2>/dev/null || echo 0)"
+if [ "${{COMMITS:-0}}" -gt 0 ]; then
+  echo "[fm-mac-worker] pushing $COMMITS commit(s) on {q_branch} back to {q_remote}..."
+  if ! git push origin {q_push_ref}; then
+    BACKUP_REF="HEAD:refs/heads/{branch}-backup-$(date +%s)"
+    echo "[fm-mac-worker] WARN: push to {q_branch} failed; trying fallback ref $BACKUP_REF..." >&2
+    if ! git push origin "$BACKUP_REF"; then
+      echo "[fm-mac-worker] ERROR: branch push and fallback push both failed; preserving $WORK_DIR" >&2
+      KEEP_WORKDIR=1
+      OMP_RC=1
+    fi
+  fi
+fi
+
+echo "[fm-mac-worker] finished card={q_card} stack={q_stack} omp_rc=$OMP_RC"
+exit "$OMP_RC"
+"""
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="fm-mac-worker", description=__doc__)
+    ap.add_argument("--host", default=fm_mac.MAC_HOST)
+    ap.add_argument("--rig-host", default=fm_mac.RIG_HOST)
+    ap.add_argument("--rig-repo", required=True)
+    ap.add_argument("--task", required=True)
+    ap.add_argument("--label", required=True)
+    ap.add_argument("--branch", required=True)
+    ap.add_argument("--base", default="main")
+    ap.add_argument("--card", default="")
+    ap.add_argument("--stack", default="")
+    ap.add_argument("--model", default="")
+    ap.add_argument("--pane", default="")
+    ap.add_argument("--nice", type=int, default=10)
+    ap.add_argument("--ledger", default=fm_mac.MAC_LEDGER)
+    args = ap.parse_args(argv)
+
+    if not os.path.isfile(args.task):
+        print(f"[fm-mac-worker] ERROR: task file missing: {args.task}", file=sys.stderr, flush=True)
+        return 2
+
+    task_bytes = open(args.task, encoding="utf-8", errors="replace").read()
+    work_dir = f"/tmp/fm-mac-worker/{_slug(args.card or args.label)}-{os.getpid()}-{int(time.time())}"
+    remote_script = build_remote_script(
+        work_dir=work_dir,
+        rig_host=args.rig_host,
+        rig_repo=args.rig_repo,
+        branch=args.branch,
+        base_branch=(args.base or "main").removeprefix("origin/"),
+        card=args.card,
+        stack=args.stack,
+        model=args.model,
+        nice_level=args.nice,
+        pane=args.pane,
+    )
+
+    t0 = int(time.time() * 1000)
+    _record(
+        args.ledger,
+        {
+            "tsMs": t0,
+            "event": "started",
+            "host": args.host,
+            "card": args.card or None,
+            "stack": args.stack or None,
+            "label": args.label,
+            "pane": args.pane or None,
+            "pid": os.getpid(),
+            "branch": args.branch,
+            "model": args.model or None,
+            "workDir": work_dir,
+        },
+    )
+    print(
+        f"[fm-mac-worker] overflow job {args.card or args.label} -> {args.host} "
+        f"(branch {args.branch}, nice {args.nice})",
+        flush=True,
+    )
+
+    script_b64 = base64.b64encode(remote_script.encode("utf-8")).decode("ascii")
+    remote_bootstrap = (
+        "tmp=$(mktemp /tmp/fm-mac-boot.XXXXXX); trap 'rm -f \"$tmp\"' EXIT; "
+        f"printf %s {shlex.quote(script_b64)} | base64 -d > \"$tmp\"; bash \"$tmp\""
+    )
+    cmd = [*_ssh_base(args.host), remote_bootstrap]
+
+    rc = 1
+    try:
+        proc = subprocess.run(cmd, input=task_bytes, text=True)
+        rc = proc.returncode
+    except KeyboardInterrupt:
+        rc = 130
+    except Exception as e:
+        print(f"[fm-mac-worker] ERROR: {fm_boat.redact(repr(e))}", file=sys.stderr, flush=True)
+        rc = 1
+    finally:
+        _record(
+            args.ledger,
+            {
+                "tsMs": int(time.time() * 1000),
+                "event": "stopped",
+                "host": args.host,
+                "card": args.card or None,
+                "pane": args.pane or None,
+                "pid": os.getpid(),
+                "rc": rc,
+            },
+        )
+    return rc
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

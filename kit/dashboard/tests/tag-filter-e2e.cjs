@@ -10,8 +10,8 @@ const results = [];
 const ok = (name, cond, info) => results.push({ name, pass: !!cond, info });
 const L = (m) => `https://discord.com/channels/1/2/${m}`;
 const fixture = { updated: "fixture", items: [
-  { id: "second-a", t: "Second password step", area: "Tools", s: "partial", n: "", src: L("1"), tags: ["macos-manual", "security"] },
-  { id: "second-b", t: "Photo export on macOS", area: "Tools", s: "planned", n: "", src: L("2"), tags: ["macos-manual"] },
+  { id: "mac-a", t: "Mac password step", area: "Tools", s: "partial", n: "", src: L("1"), tags: ["macos-manual", "security"] },
+  { id: "mac-b", t: "DNA export on macOS", area: "Tools", s: "planned", n: "", src: L("2"), tags: ["macos-manual"] },
   { id: "ig", t: "Instagram bot", area: "Social", s: "partial", n: "", src: L("3"), tags: ["instagram"] },
   { id: "plain", t: "No tags", area: "Tools", s: "partial", n: "", src: L("4") },
 ] };
@@ -28,7 +28,10 @@ const fixture = { updated: "fixture", items: [
       const p = await b.newPage(); await p.setViewport({ width: w, height: h, isMobile: mob, hasTouch: mob });
       await p.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
       const errs = []; p.on("pageerror", (e) => errs.push(String(e)));
-      const go = async (qs) => { await p.goto(base + qs, { waitUntil: "networkidle0" }); await new Promise((r) => setTimeout(r, 700)); };
+      // Unslop audit 2026-11-16: an unfiltered All view folds most groups, so it is expanded for the chip taps; saved folds are
+      // cleared before each load, so a ?tag= view is checked with its own defaults (every group open).
+      const go = async (qs) => { await p.evaluate(() => { try { localStorage.removeItem("fm.folds2"); } catch (e) { /* about:blank */ } }).catch(() => {});
+        await p.goto(base + qs, { waitUntil: "networkidle0" }); await new Promise((r) => setTimeout(r, 700)); if (!/[?&]tag=/.test(qs)) await lib.expandAll(p); };
       const st = () => p.evaluate(() => ({
         cards: [...document.querySelectorAll("#l .c[data-item]")].filter((c) => !c.closest("details:not([open])")).map((c) => c.dataset.item),
         chips: [...document.querySelectorAll("#l .chip.tag")].map((x) => x.textContent), bar: !!document.getElementById("tagbar"),
@@ -55,24 +58,24 @@ const fixture = { updated: "fixture", items: [
       }
       await go(""); let s = await st();
       ok(`${w}px: chips on cards, no tag bar by default`, s.chips.includes("#macos-manual") && !s.bar && !s.oldRow, s); await shot("1-hidden");
-      await p.click('#l .c[data-item="second-a"] .chip.tag[data-tag="macos-manual"]'); await wait(); s = await st();
-      ok(`${w}px: chip tap opens the bar in the top section, ✕ first`, s.bar && s.inHeader && s.first === "1" && s.barTags.join() === "macos-manual" && JSON.stringify(s.cards.sort()) === '["second-a","second-b"]' && /tag=macos-manual/.test(s.url), s); await shot("2-one");
-      await p.click('#l .c[data-item="second-a"] .chip.tag[data-tag="security"]'); await wait(); s = await st();
-      ok(`${w}px: second tag narrows (all tags) and syncs URL`, s.barTags.join() === "macos-manual,security" && JSON.stringify(s.cards) === '["second-a"]' && s.url.includes("tag=macos-manual,security"), s);
+      await p.click('#l .c[data-item="mac-a"] .chip.tag[data-tag="macos-manual"]'); await wait(); s = await st();
+      ok(`${w}px: chip tap opens the bar in the top section, ✕ first`, s.bar && s.inHeader && s.first === "1" && s.barTags.join() === "macos-manual" && JSON.stringify(s.cards.sort()) === '["mac-a","mac-b"]' && /tag=macos-manual/.test(s.url), s); await shot("2-one");
+      await p.click('#l .c[data-item="mac-a"] .chip.tag[data-tag="security"]'); await wait(); s = await st();
+      ok(`${w}px: second tag narrows (all tags) and syncs URL`, s.barTags.join() === "macos-manual,security" && JSON.stringify(s.cards) === '["mac-a"]' && s.url.includes("tag=macos-manual,security"), s);
       ok(`${w}px: no horizontal overflow`, !s.overflow, s); await shot("3-two");
       await p.click('#tagbar [data-tagrm="macos-manual"]'); await wait(); s = await st();
       ok(`${w}px: focus stays on a tag after removing one`, await p.evaluate(() => document.activeElement && document.activeElement.dataset.tagrm === "security"), "");
-      ok(`${w}px: remove one tag alone`, s.barTags.join() === "security" && JSON.stringify(s.cards) === '["second-a"]' && /tag=security/.test(s.url) && !/macos/.test(s.url), s); await shot("4-removed");
+      ok(`${w}px: remove one tag alone`, s.barTags.join() === "security" && JSON.stringify(s.cards) === '["mac-a"]' && /tag=security/.test(s.url) && !/macos/.test(s.url), s); await shot("4-removed");
       await p.click("#tagbar [data-tagclear]"); await wait(); s = await st();
       ok(`${w}px: ✕ clears all and hides the bar`, !s.bar && s.cards.length === 4 && !/tag=/.test(s.url), s);
       await go("?tag=macos-manual,security"); s = await st();
-      ok(`${w}px: ?tag=a,b deep link opens the bar`, s.bar && s.barTags.join() === "macos-manual,security" && JSON.stringify(s.cards) === '["second-a"]', s);
+      ok(`${w}px: ?tag=a,b deep link opens the bar`, s.bar && s.barTags.join() === "macos-manual,security" && JSON.stringify(s.cards) === '["mac-a"]', s);
       await go("?tag=b%40d,,%23Security,security"); s = await st();
       ok(`${w}px: ?tag= cleanup (invalid, # prefix, duplicates)`, s.barTags.join() === "security", s);
-      await go("?tag=security"); await p.click('#l .c[data-item="second-a"] .chip.tag[data-tag="security"]'); await wait(); s = await st();
+      await go("?tag=security"); await p.click('#l .c[data-item="mac-a"] .chip.tag[data-tag="security"]'); await wait(); s = await st();
       ok(`${w}px: tapping an active chip removes its tag`, !s.bar && !/tag=/.test(s.url), s);
       await go("?tab=planned&tag=macos-manual"); s = await st();
-      ok(`${w}px: tag works with the state filter`, JSON.stringify(s.cards) === '["second-b"]', s);
+      ok(`${w}px: tag works with the state filter`, JSON.stringify(s.cards) === '["mac-b"]', s);
       await p.focus("#tagbar [data-tagclear]"); await p.keyboard.press("Enter"); await wait(); s = await st();
       ok(`${w}px: keyboard Enter on ✕ clears`, !s.bar, s);
       ok(`${w}px: no JS errors`, !errs.length, errs);

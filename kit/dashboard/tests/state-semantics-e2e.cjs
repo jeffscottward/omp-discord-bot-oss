@@ -8,15 +8,28 @@ const results = [];
 const ok = (name, cond, info) => { results.push({name, pass: !!cond, info}); };
 (async () => {
   const tg = await lib.target(); const BASE = tg.base; fs.mkdirSync(SHOTS, {recursive: true});
-  const b = await puppeteer.launch({executablePath: lib.chrome(), headless: "new", userDataDir: SHOTS + "/chrome-prof", args: ["--no-first-run", "--no-default-browser-check"]});
+  // Own Chrome profile per run (card firstmate-tests-flaky-1114): the shared SHOTS/chrome-prof made a second run at the same
+  // time (timer + manual run, or an orphan Chrome) crash with "The browser is already running".
+  const b = await puppeteer.launch({executablePath: lib.chrome(), headless: "new", userDataDir: lib.runTmp("fm-ss-") + "/prof", args: ["--no-first-run", "--no-default-browser-check"]});
   const p = await b.newPage(); await p.setViewport({width: 390, height: 844, isMobile: true, hasTouch: true});
   const errs = []; p.on("pageerror", e => errs.push(String(e))); p.on("console", m => { if (m.type() === "error") errs.push(m.text()); });
+  // Card firstmate-tests-recorders-to-lib: record the short-lived .hl and #toast marks (see lib.recordMarks).
+  await lib.recordMarks(p);
   const go = async (qs) => { await p.goto(BASE + qs, {waitUntil: "networkidle0"}); await new Promise(r => setTimeout(r, 700)); };
-  const st = () => p.evaluate(() => ({url: location.search + location.hash, toast: document.getElementById("toast").classList.contains("on") ? document.getElementById("toast").textContent : "",
+  // An open fold shows ROWS_MAX (30) cards plus a "⬇️ Show N more" button (app.js fillFold). The tab checks below compare
+  // whole card lists, so they press every such button first; live data had 42 done cards in 12 h (card firstmate-tests-flaky-1114).
+  // Returns the number of clicks (at most 50); a button left after 50 clicks is reported as its own failed check.
+  const showAll = async tab => {
+    const n = await p.evaluate(() => { for (let n = 0; ; n++) { const m = document.querySelector("#l button.more"); if (!m) return n; if (n === 50) return -1; m.click(); } });
+    if (n < 0) ok(tab + ": every '⬇️ Show N more' opened (50-click limit)", false, n);
+    return n;
+  };
+  const st = () => p.evaluate(() => ({url: location.search + location.hash,
+    toast: window.__fmMarks.toast(),
     tabOn: [...document.querySelectorAll(".tab.on")].map(x => x.id), stOn: [...document.querySelectorAll(".st.on")].map(x => x.textContent),
     cards: [...document.querySelectorAll("#l .c[data-item]")].filter(c => !c.closest("details:not([open])")).map(c => c.dataset.item),
-    first: (document.querySelector("#l > *") || {}).className, firstText: ((document.querySelector("#l > *") || {}).textContent || "").slice(0, 60),
-    hl: [...document.querySelectorAll(".hl")].map(c => c.id), viewer: document.getElementById("v").classList.contains("on"), vt: document.getElementById("vt").textContent,
+    top: [...document.querySelectorAll("#l > *")].slice(0, 3).map(x => ({id: x.id, cls: x.className, text: (x.textContent || "").slice(0, 60), href: (x.querySelector("a") && x.querySelector("a").getAttribute("href")) || ""})),
+    hl: window.__fmMarks.hl(), viewer: document.getElementById("v").classList.contains("on"), vt: document.getElementById("vt").textContent,
     q: document.getElementById("q").value, strips: [...document.querySelectorAll(".strip > b")].map(x => x.textContent),
     headerZ: getComputedStyle(document.querySelector("header")).zIndex, sw: document.documentElement.scrollWidth}));
   // Fixture (firstmate-tests, 2026-10-19): live items.json plus one card per owner state, served to the page only (live file untouched).
@@ -31,35 +44,78 @@ const ok = (name, cond, info) => { results.push({name, pass: !!cond, info}); };
   // Owner 2026-10-24: the Done list shows only cards finished in the last 12 h. The fixture cards are old, so in fixture
   // mode two of them get a recent write (the other two stay hidden from the list; ?item= still finds them).
   if (!tg.live) items.items.filter(i => i.s === "done").slice(0, 2).forEach((i, n) => { i.cts = now - (n + 1) * 3600e3; });
+  // Card firstmate-tests-flaky-1114: 31 more recent done cards, so the fixture Done list (2 + 31 = 33) is longer than the
+  // 30-row fold limit and the "⬇️ Show N more" path runs in CI too, not only when live data has more than 30.
+  const FIX_DONE = 31;
+  if (!tg.live) for (let n = 0; n < FIX_DONE; n++) items.items.push({id: "e2e-fixture-done-" + n, t: "e2e fixture done " + n, area: "test", s: "done", n: "", changed: "2026-10-19 00:00", cts: now - (n + 3) * 60e3, by: "manual"});
   const FIX = JSON.stringify(items);
+  // changes.json (card firstmate-tests-flaky-1114): the page gets the same copy the test reads below, so the test and the
+  // page judge card ages from one file (the page polls it every 10 s; build-index.py rewrites it). A failed read serves an
+  // empty copy, so the page never falls back to the live file.
+  const CHJ = (await fetch((process.env.DATA || BASE) + "changes.json", {cache: "no-store"}).then(r => r.ok ? r.json() : null).catch(() => null)) || {items: {}};
   await p.setRequestInterception(true);
-  p.on("request", r => { if (/\/items\.json(\?|$)/.test(r.url())) r.respond({status: 200, contentType: "application/json", body: FIX}); else r.continue(); });
+  // 🚧 Main blocker (card firstmate-tests-flaky-1114): the bot rewrites mainblocker.json every 5 min and lists a blocker only
+  // while one qualifies; the page draws the strip whenever the file lists one, so the live file made the order check pass or
+  // fail by the hour. The test serves its own copy: one fresh blocker (MBF), or none when MBF is empty. `generated`/`since`
+  // are set per request, so it never goes stale; MB_AGE > 0 makes `generated` that old (the page hides a file older than 15 min).
+  const MB_ONE = [{name: "e2e fixture blocker", held: 3, ageMin: 90}];
+  let MBF = MB_ONE, MB_AGE = 0;
+  const mbBody = () => JSON.stringify({generated: Date.now() - MB_AGE, blockers: MBF.map(b => ({name: b.name, held: b.held, since: Date.now() - b.ageMin * 60e3}))});
+  // ▶️ Ready for you to start (card unit-firstmate-tests-fix): serve a deterministic unblock/index.json so both STARTN > 0 and STARTN === 0 are verified in fixture CI and live runs.
+  const START_TWO = ["e2e-start-1", "e2e-start-2"];
+  let STARTABLE = START_TWO;
+  const startBody = () => JSON.stringify({v: 1, updatedMs: 0, cards: {}, startable: STARTABLE});
+  const isStartQ = x => !!x && /\bneeds\b/.test(x.cls) && /Ready for you to start \(2\)/.test(x.text) && x.href === "unblock/start.html";
+  p.on("request", r => { if (/needsteps\.json/.test(r.url())) r.respond({status: 200, contentType: "application/json", body: '{"at":0,"ids":[]}'}); else if (/\/unblock\/index\.json(\?|$)/.test(r.url())) r.respond({status: 200, contentType: "application/json", body: startBody()}); else if (/\/mainblocker\.json(\?|$)/.test(r.url())) r.respond({status: 200, contentType: "application/json", body: mbBody()}); else if (/\/changes\.json(\?|$)/.test(r.url())) r.respond({status: 200, contentType: "application/json", body: JSON.stringify(CHJ)}); else if (/\/items\.json(\?|$)/.test(r.url())) r.respond({status: 200, contentType: "application/json", body: FIX}); else r.continue(); });
   const by = s => items.items.filter(i => i.s === s).map(i => i.id);
   // Needs you lists waiting + owner-blocked cards, Open lists open cards; both only with needsOwner (an answered card is In progress only).
   const inF = k => items.items.filter(i => (i.s === k || (k === "waiting" && i.s === "blocked")) && needsOwner(i)).map(i => i.id);
   // Same lookup as app.js changedMs: cts, else a non-approximate changes.json entry, else the `changed` text.
-  const CH = ((await fetch((process.env.DATA || BASE) + "changes.json", {cache: "no-store"}).then(r => r.ok ? r.json() : {}).catch(() => ({}))).items) || {};
+  const CH = CHJ.items || {};
   const changedMs = i => { if (i.cts) return +i.cts; const c = CH[i.id]; if (c && c.at && !c.approx && Date.parse(c.at)) return Date.parse(c.at); return Date.parse(String(i.changed || "").replace(" ", "T")) || 0; };
-  const recentDone = items.items.filter(i => i.s === "done" && now - changedMs(i) <= 12 * 3600e3).map(i => i.id);
+  const doneWithin12h = t => items.items.filter(i => i.s === "done" && t - changedMs(i) <= 12 * 3600e3).map(i => i.id);
 
   await go("");
   let s = await st();
   ok("default: no JS errors, header z-index kept, no horizontal overflow", !errs.length && s.headerZ === "10" && s.sw <= 390, {errs, z: s.headerZ, sw: s.sw});
-  ok("default: Needs you section first (hoisted)", /Needs you/.test(s.firstText), s.firstText);
+  // Owner 2026-11-04 (msg 100000000000000125, card mq-main-blocker): 🚧 Main blocker sits directly ABOVE ✍️ Needs you;
+  // card start-queue-page + unit-firstmate-tests-fix: ▶️ Ready for you to start (N) sits directly BELOW ✍️ Needs you.
+  ok("default: 🚧 Main blocker first, ✍️ Needs you group second, start-queue third (hoisted)", s.top.length === 3 && s.top[0].id === "mb" && /Main blocker/.test(s.top[0].text) && /\bfold\b/.test(s.top[1].cls) && /Needs you/.test(s.top[1].text) && isStartQ(s.top[2]), s.top);
   ok("default: first cards are the waiting ones", JSON.stringify(s.cards.slice(0, by("waiting").length).sort()) === JSON.stringify(by("waiting").sort()), s.cards.slice(0, 4)); // All groups by state: ✍️ waiting first
+  MBF = []; await go(""); s = await st();
+  ok("default without a main blocker: Needs you section first, start-queue second (hoisted)", s.top.length >= 2 && s.top[0].id !== "mb" && /\bfold\b/.test(s.top[0].cls) && /Needs you/.test(s.top[0].text) && isStartQ(s.top[1]), s.top);
+  MBF = MB_ONE; MB_AGE = 16 * 60e3; await go(""); s = await st();
+  ok("default with a stale (16 min) mainblocker.json: no 🚧 strip, Needs you first, start-queue second", s.top.length >= 2 && s.top[0].id !== "mb" && /\bfold\b/.test(s.top[0].cls) && /Needs you/.test(s.top[0].text) && isStartQ(s.top[1]), s.top);
+  MB_AGE = 0;
+  STARTABLE = []; await go(""); s = await st();
+  ok("default with empty startable list: no start-queue strip rendered", s.top.length >= 2 && s.top[0].id === "mb" && /\bfold\b/.test(s.top[1].cls) && /Needs you/.test(s.top[1].text) && !s.top.some(x => /Ready for you to start/.test(x.text)), s.top);
+  STARTABLE = START_TWO;
 
-  await go("?tab=open"); s = await st();
+  await go("?tab=open"); await showAll("tab=open"); s = await st();
   ok("tab=open shows only open (unanswered) cards + needs strip on top", JSON.stringify(s.cards.sort()) === JSON.stringify(inF("open").sort()) && /Needs you/.test(s.strips[0] || "") && s.url === "?tab=open", s);
-  await go("?tab=needs"); s = await st();
+  // In the All view the ✍️ Needs you strip is not drawn (the waiting group comes second), so the strip order is checked here:
+  // 🚧 Main blocker strip, ✍️ Needs you strip, then ▶️ Ready for you to start.
+  ok("tab=open: 🚧 Main blocker strip first, ✍️ Needs you strip second, start-queue third", s.top.length === 3 && s.top[0].id === "mb" && /\bneeds\b/.test(s.top[1].cls) && /Needs you/.test(s.top[1].text) && isStartQ(s.top[2]), s.top);
+  await go("?tab=needs"); await showAll("tab=needs"); s = await st();
   ok("tab=needs shows waiting cards", JSON.stringify(s.cards.sort()) === JSON.stringify(inF("waiting").sort()), s.cards);
-  await go("?tab=progress"); s = await st();
-  ok("tab=progress shows partial cards only", JSON.stringify(s.cards.sort()) === JSON.stringify(by("partial").sort()), s.cards.length + " vs " + by("partial").length);
-  await go("?tab=done"); s = await st();
-  ok("tab=done shows the done cards of the last 12 h (owner 2026-10-24)", JSON.stringify(s.cards.sort()) === JSON.stringify(recentDone.sort()) && (tg.live || recentDone.length === 2) && s.url === "?tab=done", {cards: s.cards, want: recentDone});
-  await go("?tab=running"); s = await st();
+  ok("tab=needs: 🚧 Main blocker first, ✍️ Needs you fold second, start-queue third", s.top.length === 3 && s.top[0].id === "mb" && /\bfold\b/.test(s.top[1].cls) && /Needs you/.test(s.top[1].text) && isStartQ(s.top[2]), s.top);
+  await go("?tab=progress"); await showAll("tab=progress"); s = await st();
+  // Card unit-firstmate-tests (2026-11-13): partial cards with a scheduled unit live in the Scheduled tab (app.js isScheduled), not In progress.
+  const progWant = await p.evaluate(ids => ids.filter(id => { const i = D.items.find(x => x.id === id); return !(i && isScheduled(i)); }), by("partial"));
+  ok("tab=progress shows partial cards only (scheduled ones excluded)", JSON.stringify(s.cards.sort()) === JSON.stringify(progWant.sort()), s.cards.length + " vs " + progWant.length);
+  const tDone = Date.now(); await go("?tab=done"); const doneClicks = await showAll("tab=done"); s = await st();
+  // The page judges the 12 h limit when it draws, the test at tDone (about 2 s earlier): a card within 2 min of 12 h is left
+  // out of both lists.
+  const recentDone = doneWithin12h(tDone);
+  const edge = id => { const i = items.items.find(x => x.id === id); return !!i && Math.abs(Date.now() - changedMs(i) - 12 * 3600e3) < 120e3; };
+  const doneGot = s.cards.filter(x => !edge(x)), doneWant = recentDone.filter(x => !edge(x));
+  ok("tab=done shows the done cards of the last 12 h (owner 2026-10-24), past the 30-row fold limit", JSON.stringify(doneGot.sort()) === JSON.stringify(doneWant.sort()) && (tg.live || (recentDone.length === 2 + FIX_DONE && doneClicks >= 1)) && s.url === "?tab=done",
+    {url: s.url, want: doneWant.length, got: doneGot.length, clicks: doneClicks, missing: doneWant.filter(x => !doneGot.includes(x)), extra: doneGot.filter(x => !doneWant.includes(x))});
+  await go("?tab=running"); await showAll("tab=running"); s = await st();
   ok("tab=running opens Running tab with running cards first, needs strip on top", s.tabOn[0] === "t-running" && by("running").every(id => s.cards.includes(id)) && /Needs you/.test(s.strips[0] || ""), s);
   await go("?tab=reports"); s = await st();
   ok("tab=reports opens Reports with needs strip", s.tabOn[0] === "t-reports" && /Needs you/.test(s.strips[0] || ""), s.tabOn);
+  ok("tab=reports: 🚧 Main blocker strip first, ✍️ Needs you strip second, start-queue third", s.top.length === 3 && s.top[0].id === "mb" && /\bneeds\b/.test(s.top[1].cls) && /Needs you/.test(s.top[1].text) && isStartQ(s.top[2]), s.top);
   await go("?tab=bogus"); s = await st();
   ok("tab=bogus falls back to All with a toast", /Unknown tab/.test(s.toast) && s.stOn[0].startsWith("All"), s);
 
@@ -99,34 +155,38 @@ const ok = (name, cond, info) => { results.push({name, pass: !!cond, info}); };
   // URL sync on clicks
   await go(""); await p.evaluate(() => [...document.querySelectorAll(".st")].find(x => x.textContent.startsWith("⚠️ Open")).click()); s = await st();
   ok("clicking the Open filter syncs tab=open", s.url === "?tab=open", s.url);
+  // Chip checks (card firstmate-tests-flaky-1114): in live data a running card may have no job (or its job ended), a unit
+  // card's unit may be missing from running.json, and a blocked card's chip may point at an owner card that is not
+  // waiting (the "⛔ Blocked by you" root chip). Each check uses the first candidate (at most 6 tried) with a matching
+  // chip that `accept` takes. Live and v4 mode skip a check when no candidate has one; fixture mode requires it.
+  const firstWith = async (ids, sel, accept = async () => true) => {
+    for (const id of ids.slice(0, 6)) {
+      await go("?item=" + id); await new Promise(r => setTimeout(r, 800));
+      for (const el of await p.$$(sel(id))) if (await accept(el)) return {id, el};
+    }
+    return null;
+  };
   // working chip -> Running entry -> back link to the card
-  const runId = by("running").find(id => true);
-  await go("?item=" + runId); await new Promise(r => setTimeout(r, 800));
-  const hasJob = await p.$("#card-" + runId + " [data-job], #card-" + runId + " [data-svc]");
-  if (hasJob) {
-    await hasJob.click(); await new Promise(r => setTimeout(r, 500)); s = await st();
+  const run = await firstWith(by("running"), id => "#card-" + id + " [data-job], #card-" + id + " [data-svc]");
+  if (run) {
+    const runId = run.id;
+    await run.el.click(); await new Promise(r => setTimeout(r, 500)); s = await st();
     const target = s.hl.find(x => /^(job|svc)-/.test(x));
     ok("working chip jumps to its ⚙️ Running entry", s.tabOn[0] === "t-running" && target && s.url.includes("tab=running"), s);
     const backChip = await p.$("#" + target + " [data-jump='" + runId + "']");
     ok("the Running entry links back to the card", !!backChip, target);
     if (backChip) { await backChip.click(); await new Promise(r => setTimeout(r, 900)); s = await st(); ok("back-link jumps to the card", s.hl.includes("card-" + runId) && s.url.includes("item=" + runId), s); }
-  } else ok("running card has a job chip", false, runId);
+  } else if (!tg.live) ok("running card has a job chip", false, by("running"));
   // unit chip (timer/service job)
-  const unitCard = items.items.find(i => i.s !== "done" && /\.(service|timer)$/.test(String(i.job || "")) && !/finance/i.test(i.area));
-  if (unitCard) {
-    await go("?item=" + unitCard.id); await new Promise(r => setTimeout(r, 800));
-    const sv = await p.$("#card-" + unitCard.id + " [data-svc]");
-    if (sv) { await sv.click(); await new Promise(r => setTimeout(r, 500)); s = await st(); const t = s.hl.find(x => x.startsWith("svc-")); ok("unit chip jumps to the service row, which links back", !!t && !!(await p.$("#" + t + " [data-jump='" + unitCard.id + "']")), {t, card: unitCard.id}); }
-    else ok("unit card has a unit chip", false, unitCard.id);
-  }
+  const unitIds = items.items.filter(i => i.s !== "done" && /\.(service|timer)$/.test(String(i.job || "")) && !/trading/i.test(i.area)).map(i => i.id);
+  const unit = await firstWith(unitIds, id => "#card-" + id + " [data-svc]");
+  if (unit) { await unit.el.click(); await new Promise(r => setTimeout(r, 500)); s = await st(); const t = s.hl.find(x => x.startsWith("svc-")); ok("unit chip jumps to the service row, which links back", !!t && !!(await p.$("#" + t + " [data-jump='" + unit.id + "']")), {t, card: unit.id}); }
+  else if (unitIds.length && !tg.live) ok("unit card has a unit chip", false, unitIds);
   // blocked-by chip to an owner step
-  const dep = items.items.find(i => i.s === "blocked" && i.blockedBy);
-  if (dep) {
-    await go("?item=" + dep.id); await new Promise(r => setTimeout(r, 800));
-    const c = await p.$("#card-" + dep.id + " .chip.needc[data-jump]"); const tgt = c && await c.evaluate(x => x.dataset.jump);
-    if (c) { await c.click(); await new Promise(r => setTimeout(r, 900)); s = await st(); ok("'Blocked by your step' chip jumps to the owner card", s.hl.includes("card-" + tgt) && items.items.find(i => i.id === tgt).s === "waiting", {tgt}); }
-    else ok("blocked card shows a 'Blocked by your step' chip", false, dep.id);
-  }
+  const depIds = items.items.filter(i => i.s === "blocked" && i.blockedBy).map(i => i.id);
+  const dep = await firstWith(depIds, id => "#card-" + id + " .chip.needc[data-jump]", async el => { const t = await el.evaluate(x => x.dataset.jump); return (items.items.find(i => i.id === t) || {}).s === "waiting"; });
+  if (dep) { const tgt = await dep.el.evaluate(x => x.dataset.jump); await dep.el.click(); await new Promise(r => setTimeout(r, 900)); s = await st(); ok("'Blocked by your step' chip jumps to the owner card", s.hl.includes("card-" + tgt) && items.items.find(i => i.id === tgt).s === "waiting", {tgt}); }
+  else if (depIds.length && !tg.live) ok("blocked card shows a 'Blocked by your step' chip", false, depIds);
   await p.screenshot({path: SHOTS + "/dash-default.png"});
   await go("?tab=running"); await p.screenshot({path: SHOTS + "/dash-running.png"});
   await b.close(); tg.stop();

@@ -2,7 +2,7 @@
 """fm-prwatch (owner 2026-10-19): every minute, check GitHub for PRs linked from open FIRSTMATE cards.
 A card whose PR is MERGED becomes done ("✅ PR merged <sha> at <time>"); a PR CLOSED without merge
 becomes partial "PR closed without merge; needs check". PR link sources: the card's `l` field first,
-then `src`, `q`, the note `n`. All areas are treated the same (owner 2026-10-31: finance cards flow like all others; FM_SKIP_AREAS is an opt-in log-only list, default empty). Writes go through `fm` (lock, `by`).
+then `src`, `q`, the note `n`. All areas are treated the same (owner 2026-10-31: trading cards flow like all others; FM_SKIP_AREAS is an opt-in log-only list, default empty). Writes go through `fm` (lock, `by`).
 Usage: fm-prwatch [--dry-run]
 Env (tests): FM_ITEMS, FM_PRWATCH_RUNNING, FM_PRWATCH_LOG, FM_PRWATCH_STATE, FM_PRWATCH_GH_TIMEOUT.
 Audit 2026-10-25 (card pstack-integration): a gh timeout no longer crashes the run; merged PRs are cached (no gh call
@@ -13,9 +13,17 @@ state = conflicts | ci-failing | changes-requested | review-required | draft | c
 it as a badge. It never changes a card's state or note.
 Receipt guard (2026-11-01, card fm-prwatch-blocked-receipt): a merged PR does not close a card whose receipt (receipts/<id>.json
 next to items.json) says blocked/failed with tsMs after mergedAt; steps are left after the merge. Missing/unreadable receipt: unchanged.
-Card state `blocked` (owner step left) is kept on merge like waiting/open (2026-11-01)."""
-import json, os, re, subprocess, sys, time
-
+Card state `blocked` (owner step left) is kept on merge like waiting/open (2026-11-01).
+Reopen guard (2026-11-27, card fm-prwatch-reopen-guard): a card with an unread owner reply (`queued`) or a valid
+`reopenedAt` in a strictly later UTC second than `mergedAt`/`closedAt` (or with an unknown PR timestamp) is kept;
+`fm set` also enforces `--not-reopened-after` and `--expect-pr` atomically under `items.json.lock`."""
+import json, math, os, re, subprocess, sys, time
+_T0 = time.monotonic()  # the fm-tick prwatch step is killed at 120 s: the PR guard uses only what is left
+_HERE = os.path.dirname(os.path.realpath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+import fm_links  # noqa: E402
+import fm_retarget  # noqa: E402
 # Kit settings (card sma-fm-set-cas, 2026-11-03): one source in git (kit/bin); ~/.local/bin links here.
 def _kit_env():
     """Read the kit settings file (KEY=VALUE lines; the shell kit scripts read the same file).
@@ -47,7 +55,6 @@ _kit_env()
 _FM_DIR = os.environ.get("FM_DIR") or os.path.join(os.environ.get("REPORTS_WEB_DIR") or os.path.expanduser("~/Documents/reports/web"), "firstmate")
 _FM_BIN = os.environ.get("FM_BIN") or os.path.join(os.path.dirname(os.path.realpath(__file__)), "fm")
 SKIP_AREAS = {a.strip().lower() for a in (os.environ.get("FM_SKIP_AREAS") or "").split(",") if a.strip()}  # owner 2026-10-31: none by default
-OWNER_PREFIX = (os.environ.get("FM_OWNER_REPO_PREFIX") or "owner/").lower()  # PRs in your own repos (owner/...)
 try:
     HELD = set((json.load(open(os.path.join(os.path.dirname(os.environ.get("FM_ITEMS") or os.path.join(_FM_DIR, "items.json")), "hold.json"))).get("cards") or {}))
 except Exception:
@@ -59,7 +66,7 @@ LOG = os.environ.get("FM_PRWATCH_LOG") or os.path.join(_FM_DIR, "prwatch.log")
 PRSTATE = os.environ.get("FM_PRWATCH_PRSTATE") or os.path.join(os.path.dirname(ITEMS), "prstate.json")
 STATE = os.environ.get("FM_PRWATCH_STATE") or os.path.expanduser("~/.cache/fm-prwatch/state.json")
 # 2026-11-03 (card fm-prwatch-foreign-pr): only PRs in repos the owner controls change cards.
-OWNERS = {o.strip().lower() for o in (os.environ.get("FM_PR_OWNERS") or "owner,example-org").split(",") if o.strip()}
+OWNERS = {o.strip().lower() for o in (os.environ.get("FM_PR_OWNERS") or "owner,ExampleOrg").split(",") if o.strip()}
 # Opt-in: ~/Github also holds clones of upstream repos (tools/*), so a checkout alone does not prove ownership.
 CHECKOUT_ROOT = os.environ.get("FM_PR_CHECKOUT_ROOT") or ""
 _LOCAL = None
@@ -95,40 +102,12 @@ def own_repo(repo):
 GH_TIMEOUT = float(os.environ.get("FM_PRWATCH_GH_TIMEOUT") or 30)
 PR = re.compile(r"https://github\.com/([^/\s]+/[^/\s]+)/pull/(\d+)")
 DRY = "--dry-run" in sys.argv
-GH_FIELDS = "state,mergedAt,mergeCommit,isDraft,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup"
-CHECK_FAIL = {"FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"}
+GUARD = "--guard" in sys.argv  # card pr-lifecycle-guard: run the PR lifecycle guard now (with --dry-run: list only)
+GH_FIELDS = "state,mergedAt,closedAt,mergeCommit,isDraft,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup"
 
 
-def pr_tier(d):
-    """(state, detail) of an OPEN PR, in watch-pr's blocker order: conflicts, failing checks, review gates, draft,
-    running checks, then ready. Review threads are not read (they need GraphQL)."""
-    checks = [c for c in (d.get("statusCheckRollup") or []) if isinstance(c, dict)]
-    fail = pend = 0
-    for c in checks:
-        if c.get("__typename") == "StatusContext" or ("state" in c and "conclusion" not in c):
-            st = str(c.get("state") or "").upper()
-            fail += st in CHECK_FAIL
-            pend += st in ("PENDING", "EXPECTED")
-        elif str(c.get("status") or "").upper() != "COMPLETED":
-            pend += 1
-        else:
-            fail += str(c.get("conclusion") or "").upper() in CHECK_FAIL
-    n = len(checks)
-    if d.get("mergeable") == "CONFLICTING" or d.get("mergeStateStatus") == "DIRTY":
-        return "conflicts", ""
-    if fail:
-        return "ci-failing", f"{fail} of {n} checks"
-    if d.get("reviewDecision") == "CHANGES_REQUESTED":
-        return "changes-requested", ""
-    if d.get("isDraft"):
-        return "draft", ""
-    if pend:
-        return "ci-pending", f"{pend} of {n} checks"
-    if d.get("reviewDecision") == "REVIEW_REQUIRED":
-        return "review-required", ""
-    if not n:  # repos migrated to a self-hosted GitLab have GitHub Actions off: no checks is not "ready"
-        return "no-ci", ""
-    return "ready", f"{n} check{'s' if n != 1 else ''} green"
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from fm_prguard import pr_tier  # noqa: E402  card pr-lifecycle-guard: one copy, shared with the PR lifecycle guard
 
 
 def save_prstate(cards):
@@ -198,24 +177,74 @@ def log(msg):
             f.write(line + "\n")
 
 
+_PR_ANY_RE = re.compile(
+    r"https?://([^/\s]+)/([^/\s]+/[^/\s#?]+/pull|[^/\s]+(?:/[^/\s#?]+)+?(?:/-)?/merge_requests)/(\d+)",
+    re.I,
+)
+
+
 def pr_of(item):
     for k in ("l", "src", "q", "n"):
-        m = PR.search(str(item.get(k) or ""))
+        val = str(item.get(k) or "")
+        m = PR.search(val)
+        if k in ("l", "src", "q"):
+            any_m = _PR_ANY_RE.search(val)
+            if any_m and (not m or any_m.start() < m.start()):
+                return None  # leftmost PR/MR is non-GitHub or non-https; align with fm._item_pr_key so CAS never loops
         if m:
             return m.group(1), m.group(2), k
+    return None
+
+def _iso_ms(ts):
+    """Parse a timezone-aware ISO-8601 timestamp string to epoch ms, or None when missing/invalid/naive."""
+    if not isinstance(ts, str):
+        return None
+    s = ts.strip()
+    if not s:
+        return None
+    if s[-1] in ("Z", "z"):
+        s = s[:-1] + "+00:00"
+    try:
+        from datetime import datetime
+        dt = datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return None
+    ms = dt.timestamp() * 1000
+    return ms if ms >= 0 else None
+
+
+def _valid_reopened_ms(val):
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return None
+    return val if math.isfinite(val) and val > 0 else None
+
+
+def reopened_after_event(item, event_ts, verb="merge"):
+    """Reason string when the card's reopenedAt post-dates the PR merge/close (or timestamp is unknown), else None."""
+    reopened_ms = _valid_reopened_ms(item.get("reopenedAt"))
+    if reopened_ms is None:
+        return None
+    event_ms = _iso_ms(event_ts)
+    if event_ms is None:
+        return f"reopened ({verb} time unknown)"
+    if int(reopened_ms) // 1000 > int(event_ms) // 1000:
+        return f"reopened after {verb}"
     return None
 
 
 def receipt_after_merge(iid, merged_at):
     """(result) when receipts/<iid>.json says blocked/failed and is newer than the PR merge, else None."""
     try:
-        from datetime import datetime
+        merged_ms = _iso_ms(merged_at)
+        if merged_ms is None:
+            return None
         with open(os.path.join(os.path.dirname(ITEMS), "receipts", f"{iid}.json")) as f:
             rc = json.load(f)
         res = str(rc.get("result") or "").lower()
         if res not in ("blocked", "failed"):
             return None
-        merged_ms = datetime.fromisoformat(str(merged_at).replace("Z", "+00:00")).timestamp() * 1000
         return res if float(rc.get("tsMs")) > merged_ms else None
     except Exception:
         return None
@@ -231,10 +260,43 @@ def main():
         old = {}
     cards = {}
     try:
-        _main(items, st_all, cards, old)
+        if not (GUARD and DRY):
+            _main(items, st_all, cards, old)
     finally:
-        save_state(st_all)
-        save_prstate(cards)
+        if not (GUARD and DRY):
+            save_state(st_all)
+            save_prstate(cards)
+    guard(items)
+
+
+def guard(items):
+    """PR lifecycle guard (card pr-lifecycle-guard, owner hard rule 2026-11-25): every FM_PRGUARD_EVERY_S (10 min) one
+    tick of kit/bin/fm_prguard.py: every open card-linked PR gets an owner. --guard forces a tick; --dry-run without
+    --guard skips it (the kit tests' fake gh answers only gh pr view). FM_PRGUARD=off turns it off. Errors never stop
+    the PR watch."""
+    import fm_prguard
+    if (os.environ.get("FM_PRGUARD") or "").lower() == "off" or (DRY and not GUARD):
+        return
+    try:
+        if not GUARD and not fm_prguard.due(fm_prguard.load_state(), time.time()):
+            return
+        left = 100 - (time.monotonic() - _T0)  # 20 s margin below the step's 120 s kill
+        if left < 40:
+            log(f"PR guard tick skipped: only {left:.0f} s left in this run (next run tries again)")
+            return
+        items = json.load(open(ITEMS)).get("items", [])  # re-read: the loop above may have closed cards
+        glog = os.environ.get("FM_PRGUARD_LOG") or os.path.join(os.path.dirname(ITEMS), "prguard.log")
+
+        def gl(msg):
+            line = time.strftime("%Y-%m-%d %H:%M:%S ") + msg
+            print(line)
+            if not DRY:
+                with open(glog, "a") as f:
+                    f.write(line + "\n")
+        fm_prguard.tick(items, os.path.dirname(ITEMS), _FM_BIN, RUNNING, held=HELD, dry=DRY, log=gl,
+                        budget_s=min(fm_prguard.BUDGET_S, left - 30))
+    except Exception as e:  # noqa: BLE001  the PR watch must go on
+        log(f"PR guard tick failed: {type(e).__name__}: {str(e)[:200]}")
 
 
 def _main(items, sta, cards=None, old=None):
@@ -252,7 +314,7 @@ def _main(items, sta, cards=None, old=None):
         if not own_repo(repo):
             log_once(sta, it["id"], f"foreign PR {repo}#{num} (not an owner repo), not changed (fm-prwatch)")
             continue
-        finance = str(it.get("area", "")).lower() in SKIP_AREAS  # opt-in log-only areas (default none)
+        trading = str(it.get("area", "")).lower() in SKIP_AREAS  # opt-in log-only areas (default none)
         d = gh_pr(repo, num, sta)
         if d.get("error"):
             log_once(sta, it["id"], d["error"])
@@ -261,12 +323,14 @@ def _main(items, sta, cards=None, old=None):
             continue
         st = d.get("state")
         if st == "OPEN":
-            if field != "n" and not finance:  # only the card's own PR; finance cards stay log-only
+            if field != "n" and not trading:  # only the card's own PR; trading cards stay log-only
                 tier, detail = pr_tier(d)
                 prev = old.get(it["id"]) or {}
                 same = prev.get("state") == tier and prev.get("detail") == detail
                 cards[it["id"]] = {"pr": f"https://github.com/{repo}/pull/{num}", "state": tier, "detail": detail,
                                    "at": prev.get("at") if same else int(time.time() * 1000)}
+                if tier == "ci-failing" and not DRY:
+                    ci_infra(it, repo, num, d, sta)
             continue
         if st == "MERGED":
             sha = ((d.get("mergeCommit") or {}).get("oid") or "")[:7]
@@ -275,9 +339,9 @@ def _main(items, sta, cards=None, old=None):
         else:
             note = f"PR {repo}#{num} closed without merge; needs check (fm-prwatch)"
             target = "partial"
-        # Owner 2026-10-23: finance cards close on a merged PR in his own repos; upstream PRs stay log-only.
-        if finance and not (st == "MERGED" and repo.lower().startswith(OWNER_PREFIX)):
-            log_once(sta, it["id"], f"finance card, not changed: {note}")
+        # Owner 2026-10-23: trading cards close on a merged PR in his own repos; upstream PRs stay log-only.
+        if trading and not (st == "MERGED" and repo.lower().startswith("owner/")):
+            log_once(sta, it["id"], f"trading card, not changed: {note}")
             continue
         # A PR found only in the note may not be the card's own deliverable: log only.
         if field == "n":
@@ -292,19 +356,31 @@ def _main(items, sta, cards=None, old=None):
         if (it.get("s") == "running" or it.get("job")) and job_live(it):
             log_once(sta, it["id"], f"live job, not changed: {note}")
             continue
+        # Card fm-prwatch-reopen-guard: an unread owner reply (`queued`) waits for an agent; do not close/overwrite it.
+        if it.get("queued"):
+            log_once(sta, it["id"], f"queued owner reply, not changed: {note}")
+            continue
         # 2026-11-01: a blocked/failed receipt newer than the merge means steps are left; keep the card.
         if st == "MERGED":
             res = receipt_after_merge(it["id"], d.get("mergedAt"))
             if res:
                 log_once(sta, it["id"], f"receipt {res} after merge (steps left), not changed: {note}")
                 continue
+        event_ts = d.get("mergedAt") if st == "MERGED" else d.get("closedAt")
+        reopen_why = reopened_after_event(it, event_ts, "merge" if st == "MERGED" else "close")
+        if reopen_why:
+            log_once(sta, it["id"], f"{reopen_why}, not changed: {note}")
+            continue
         # Do not rewrite the same result every minute.
         if str(it.get("n") or "").startswith(note.split(" (fm-prwatch)")[0]) or (target == "partial" and "closed without merge" in str(it.get("n") or "")):
             continue
         sta.setdefault("quiet", {}).pop(it["id"], None)
         log(f"{it['id']}: {it.get('s')} -> {target}: {note}")
         if not DRY:
-            r = fm_set(it["id"], target, note, it.get("s"))
+            event_ms = _iso_ms(event_ts)
+            not_after = str(int(event_ms)) if event_ms is not None else "any"
+            r = fm_set(it["id"], target, note, it.get("s"),
+                       not_reopened_after=not_after, expect_pr=f"github.com/{repo.lower()}#{num}")
             if r.returncode == MOVED:
                 log(f"{it['id']}: card moved since the read ({(r.stderr or '').strip()[:160]}); skipped")
                 continue
@@ -313,16 +389,49 @@ def _main(items, sta, cards=None, old=None):
                 continue
             if target == "done":
                 it["s"] = "done"  # a second blocker merged in this run sees the first as done
+                if it.get("boatMrPending"):
+                    subprocess.run(
+                        [_FM_BIN, "field", it["id"], "boatMrPending", "-"],
+                        env={**os.environ, "FM_AUTO": "fm-prwatch merged", "FM_BY": "fm-prwatch"},
+                        capture_output=True, text=True, timeout=30,
+                    )
+                    it.pop("boatMrPending", None)
                 unblock(items, it["id"])
 
 
 MOVED = 3  # fm set --from: the card left the expected state; nothing was written (card sma-fm-set-cas)
 
 
-def fm_set(iid, target, note, frm=None):
-    """fm set with compare-and-set: frm = the state this run read; fm writes only if the card is still in it."""
+def ci_infra(it, repo, num, d, sta):
+    """Card fm-stuck-states-forensic (d): a failing PR whose CI log shows a runner problem waits on one shared card
+    (kit/bin/fm_ciinfra.py). Errors never stop the PR watch."""
     try:
-        return subprocess.run([_FM_BIN, "set", iid, target, note, *(["--from", frm] if frm else [])], env={**os.environ, "FM_AUTO": "fm-prwatch", "FM_BY": "fm-prwatch"},
+        sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+        import fm_ciinfra
+
+        def fm(argv):
+            r = subprocess.run([_FM_BIN, *argv], env={**os.environ, "FM_AUTO": "fm-prwatch ci-infra", "FM_BY": "fm-prwatch"},
+                               capture_output=True, text=True, timeout=30)
+            return r.returncode == 0, (r.stdout + r.stderr).strip()
+        line = fm_ciinfra.check(it, repo, str(num), d, sta, fm, os.path.join(os.path.dirname(ITEMS), "tasks"),
+                                fm_ciinfra.local_path(repo))
+        if line:
+            log(line + " (fm-prwatch)")
+    except Exception as e:  # noqa: BLE001  the PR watch must go on
+        log_once(sta, it["id"], f"ci-infra check failed: {type(e).__name__}: {str(e)[:120]}")
+
+
+def fm_set(iid, target, note, frm=None, not_reopened_after=None, expect_pr=None):
+    """fm set with compare-and-set: frm = the state this run read; optional reopen/PR guards checked under lock."""
+    cmd = [_FM_BIN, "set", iid, target, note]
+    if frm:
+        cmd += ["--from", frm]
+    if not_reopened_after is not None:
+        cmd += ["--not-reopened-after", str(not_reopened_after)]
+    if expect_pr:
+        cmd += ["--expect-pr", expect_pr]
+    try:
+        return subprocess.run(cmd, env={**os.environ, "FM_AUTO": "fm-prwatch", "FM_BY": "fm-prwatch"},
                               capture_output=True, text=True, timeout=30)
     except (subprocess.TimeoutExpired, OSError) as e:
         return subprocess.CompletedProcess([], 1, "", f"{type(e).__name__}")
@@ -334,7 +443,7 @@ def job_live(item):
     jobs = [str(x).strip() for x in (raw if isinstance(raw, list) else re.split(r"[,\n]", str(raw or ""))) if str(x).strip()]
     if not jobs:
         return item.get("s") == "running"
-    if any(re.search(r"\.(timer|service)$|^remote:", x) for x in jobs):
+    if any(re.search(r"\.(timer|service)$|^remote-vps:", x) for x in jobs):
         return True  # unit jobs are not tracked here
     try:
         rj = json.load(open(RUNNING))
@@ -354,14 +463,29 @@ def job_live(item):
     return False
 
 
+def _read_receipt(cid):
+    if not cid or "/" in str(cid) or "\\" in str(cid):
+        return None
+    try:
+        with open(os.path.join(os.path.dirname(ITEMS), "receipts", str(cid) + ".json"), encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
 def unblock(items, done_id):
     """Owner 2026-10-23: when a blocker closes, dependents whose blockers are all done move to partial (never done)."""
     state = {i.get("id"): i.get("s") for i in items}
     state[done_id] = "done"
+    res, by_id = fm_links.resolver(items)
+    omap = fm_retarget.active_orphan_map(items, receipt_fn=_read_receipt)
+    pending_boat = fm_retarget.boat_mr_pending_blockers(items, receipt_fn=_read_receipt, orphan_map=omap)
     for d in items:
-        raw = d.get("blockedBy") or []
-        bb = [str(b).strip() for b in (raw if isinstance(raw, list) else re.split(r"[,\s]+", str(raw))) if str(b).strip()]
-        if done_id not in bb or d.get("s") != "partial" or str(d.get("area", "")).lower() in SKIP_AREAS or any(state.get(b) not in (None, "done") for b in bb):
+        raw_bb = fm_retarget.parse_blocked_by(d.get("blockedBy"), res, by_id)
+        bb = [res(b) for b in raw_bb]
+        if (done_id not in bb or d.get("s") != "partial" or str(d.get("area", "")).lower() in SKIP_AREAS
+                or any(state.get(b) not in (None, "done") or (b != done_id and (omap.get(b) or b in pending_boat)) for b in bb)):
             continue
         log(f"{d['id']}: unblocked by {done_id} -> partial")
         if not DRY:

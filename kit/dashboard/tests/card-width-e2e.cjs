@@ -15,7 +15,7 @@ const ok = (name, cond, info) => results.push({name, pass: !!cond, info});
   let extra;
   if (!process.env.BASE) {
     const run = JSON.parse(fs.readFileSync(path.join(lib.FIX, "running.json"), "utf8"));
-    run.jobs[0].cwd = "~/Github/finance/webapp-research-public-wt-capacity-wait-with-a-very-long-unbroken-folder-name";
+    run.jobs[0].cwd = "~/Github/trading/vertex-research-public-wt-capacity-wait-with-a-very-long-unbroken-folder-name";
     run.jobs[0].status = "working";
     extra = {"running.json": run};
   }

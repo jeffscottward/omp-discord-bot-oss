@@ -1,0 +1,123 @@
+{
+  "about": "Card flow-unblock-engine (owner 2026-11-26): one table of hold kinds. scripts/fm-autogrind (gates_of, rule ids at each skip_reason return site), scripts/fm-unblock (trace verdicts) and src/machines/card-start.machine.ts (model-based tests) read it. clears: auto = clears without a person (clock, CI, another card, a free slot); owner = only the owner; agent = a card or task-file edit by an agent; heal = nothing clears it yet (a heal card is filed). An unknown rule id counts as kind stuck.",
+  "kinds": {
+    "market-closed": {
+      "clears": "auto",
+      "by": "clock",
+      "label": "market window (NYSE calendar)"
+    },
+    "trading-days": {
+      "clears": "auto",
+      "by": "data",
+      "label": "trading days of data"
+    },
+    "date": {
+      "clears": "auto",
+      "by": "clock",
+      "label": "time or date"
+    },
+    "ci": {
+      "clears": "auto",
+      "by": "ci",
+      "label": "CI run"
+    },
+    "card": {
+      "clears": "auto",
+      "by": "card",
+      "label": "another card"
+    },
+    "cap": {
+      "clears": "auto",
+      "by": "slot",
+      "label": "slot, lane, budget or queue"
+    },
+    "running": {
+      "clears": "auto",
+      "by": "card",
+      "label": "its job runs"
+    },
+    "external": {
+      "clears": "auto",
+      "by": "clock",
+      "label": "outside event (reboot, freeze, external wait)"
+    },
+    "owner": {
+      "clears": "owner",
+      "by": "owner",
+      "label": "the owner (question, hold, park, owner task)"
+    },
+    "unsafe": {
+      "clears": "owner",
+      "by": "owner",
+      "label": "owner gate: trading, Crown, secrets, deletion"
+    },
+    "fix": {
+      "clears": "agent",
+      "by": "agent",
+      "label": "a card or task-file fix"
+    },
+    "stuck": {
+      "clears": "heal",
+      "by": "heal",
+      "label": "nothing clears it: heal card"
+    }
+  },
+  "rules": {
+    "id": "stuck",
+    "owner-field": "owner",
+    "owner-action": "owner",
+    "owner-question": "owner",
+    "until": "date",
+    "window": "market-closed",
+    "boot": "external",
+    "hold": "owner",
+    "job": "running",
+    "external": "external",
+    "spawn-queue": "cap",
+    "blocked-by": "card",
+    "pause-gate": "owner",
+    "paused": "owner",
+    "owner-manual": "owner",
+    "isolate-off": "fix",
+    "host-ro-path": "fix",
+    "owner-input": "owner",
+    "park-time": "fix",
+    "park-unreadable": "stuck",
+    "park-gate": "owner",
+    "cond-wait": "fix",
+    "text-time": "fix",
+    "skip-stack": "owner",
+    "crown": "unsafe",
+    "kb": "owner",
+    "trading-stack": "unsafe",
+    "risk-declared": "unsafe",
+    "svc-release": "owner",
+    "ingest-release": "owner",
+    "risk-conflict": "owner",
+    "svc-window": "market-closed",
+    "arming": "unsafe",
+    "engine-deploy": "unsafe",
+    "qvps-in-code": "fix",
+    "secrets": "unsafe",
+    "gate-card": "owner",
+    "destructive": "unsafe",
+    "date-text": "date",
+    "freeze": "external",
+    "tries": "fix",
+    "cooldown": "date",
+    "refused": "date",
+    "recent": "date",
+    "task-lint": "fix",
+    "unclear": "fix",
+    "repo": "fix",
+    "slot": "cap",
+    "budget": "cap",
+    "lane": "cap",
+    "receipt-ci": "ci",
+    "unit-trading-days": "trading-days",
+    "unit-market-closed": "market-closed",
+    "unit-date": "date",
+    "missing-blocker": "stuck",
+    "unit-unknown": "stuck"
+  }
+}

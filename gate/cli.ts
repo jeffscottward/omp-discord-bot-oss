@@ -135,7 +135,7 @@ async function approve(p: { wait: boolean; reason: string; command: string }): P
   console.log(
     process.env.OMP_DISCORD_SANDBOX === "off"
       ? `Queued for the owner's approval as ${id}. The bridge posts the exact command in this Discord thread with an Approve button; it runs on ${hostname()} only after the owner taps it. Nothing has run yet.`
-      : `Queued for the owner's approval as ${id}. The bridge posts the exact command in this Discord thread and opens an "Approve ${id}" tab on ${hostname()}; it runs only after the owner's login password. Nothing has run yet.`,
+      : `Queued for the owner's approval as ${id}. The bridge posts the exact command in this Discord thread and opens an "Approve ${id}" tab on ${hostname()}; it runs only after the owner's Omarchy password. Nothing has run yet.`,
   );
   if (!wait) {
     console.log(`Check later with: omp-approve --status ${id}   (or wait: omp-approve --wait-id ${id})`);

@@ -1,0 +1,1809 @@
+#!/usr/bin/env python3
+"""Deterministic harness evals from items.json, spawned.jsonl, fm-spawn.log, and autogrind state.
+
+Read-only against tracker and log files. Computes weekly and rolling metrics:
+1. Job completion rate vs stall/timeout rate.
+2. First-pass CI rate and average review/fix rounds (where recorded in receipts).
+3. Top skip/block reasons in autogrind.
+4. Dark report-page HTML summary with inline SVG trend charts.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import html
+import json
+import os
+import pathlib
+import re
+import statistics
+import subprocess
+import sys
+import tempfile
+from collections import Counter
+from typing import Any
+
+DEFAULT_ITEMS = pathlib.Path.home() / "Documents/reports/web/firstmate/items.json"
+DEFAULT_SPAWNED = pathlib.Path.home() / ".local/state/fm-spawn/spawned.jsonl"
+DEFAULT_SPAWN_LOG = pathlib.Path.home() / ".local/state/fm-spawn/fm-spawn.log"
+DEFAULT_AUTOGRIND_JSON = pathlib.Path.home() / ".local/state/fm-spawn/autogrind.json"
+DEFAULT_AUTOGRIND_LOG = pathlib.Path.home() / ".local/state/fm-spawn/autogrind.log"
+DEFAULT_WEB_ROOT = pathlib.Path.home() / "Documents/reports/web"
+DEFAULT_TOPIC = "harness-evals"
+DEFAULT_SESSIONS_DIR = pathlib.Path.home() / ".local/share/omp-discord-bot/sessions"
+DEFAULT_ROTATIONS_LOG = pathlib.Path.home() / ".local/share/omp-discord-bot/session-rotations.jsonl"
+DEFAULT_ROTATE_THRESHOLD = 180_000
+DEFAULT_PANE_SESSIONS_DIR = pathlib.Path.home() / ".omp/agent/sessions"
+DEFAULT_CURVE_DAYS = 30
+ACTIVE_SESSION_DIR_RE = re.compile(r"^[a-z0-9-]+$", re.I)
+ROUTER_KEY_RE = re.compile(r"^(?:firstmate(?:-[a-z0-9-]+)?|stack-[a-z0-9-]+)$", re.I)
+CONTINUOUS_TICK_TIMERS = frozenset({"firstmate-refresh.timer", "fm-tick.timer", "harness-tick.timer"})
+
+STALL_RE = re.compile(
+    r"(?:job ended;\s*no receipt|\bno receipt\b|\bneeds check\b|4\s*h(?:our)?s?\s*(?:cap|limit|without)|\btimed\s*out\s+after\b|\bstalled\s+(?:for|at|with)\b)",
+    re.I,
+)
+# Receipt-text patterns: one source, scripts/fm_outcomes.py (card safo-outcome-log-routing; the outcome log and this
+# report read receipts the same way).
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from fm_outcomes import CI_MENTION_RE, CI_RETRY_RE, REVIEW_CLEAN_RE, ROUND_NUM_RE  # noqa: E402
+
+LOG_TS_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})\s+(.*)$")
+
+
+def parse_now(now_str: str | None) -> dt.date:
+    if now_str:
+        return dt.date.fromisoformat(now_str)
+    return dt.datetime.now(dt.timezone.utc).date()
+
+
+def ms_to_date(ts_ms: Any) -> dt.date | None:
+    if ts_ms is None:
+        return None
+    try:
+        val = float(ts_ms)
+        if val <= 0:
+            return None
+        # Handle seconds vs milliseconds
+        if val > 1e11:
+            val /= 1000.0
+        return dt.datetime.fromtimestamp(val, tz=dt.timezone.utc).date()
+    except (ValueError, TypeError, OSError, OverflowError):
+        return None
+
+
+def week_start(d: dt.date) -> dt.date:
+    return d - dt.timedelta(days=d.weekday())
+
+
+def build_week_buckets(now_date: dt.date, weeks: int) -> list[dt.date]:
+    weeks = max(1, int(weeks))
+    current_wk = week_start(now_date)
+    return [current_wk - dt.timedelta(weeks=i) for i in range(weeks - 1, -1, -1)]
+
+
+def normalize_skip_reason(reason: str) -> str:
+    r = reason.strip()
+    low = r.lower()
+    if low.startswith("no repo"):
+        return "no repo configured"
+    if low.startswith("blocked by "):
+        return "blocked by another card"
+    if low.startswith("waits until "):
+        return "time gate (future date)"
+    if "service deploy starts only" in low:
+        return "market-hours deploy gate"
+    if "auto-started" in low and "already" in low:
+        return "retry cap reached"
+    return r
+
+
+def item_date(it: dict[str, Any]) -> dt.date | None:
+    for key in ("doneAt", "changed", "cts"):
+        d = ms_to_date(it.get(key))
+        if d is not None:
+            return d
+    return None
+
+
+def parse_receipt_metrics(it: dict[str, Any]) -> dict[str, Any]:
+    note = str(it.get("n") or "")
+    beat = str(it.get("beatNote") or "")
+    combined = f"{note}\n{beat}"
+    has_receipt = bool(it.get("receipt")) or ("🧾 Receipt" in note)
+    state = str(it.get("s") or "")
+    stalled = (state in ("blocked", "partial")) and bool(STALL_RE.search(combined))
+
+    ci_recorded = False
+    ci_first_pass = None
+    if has_receipt and CI_MENTION_RE.search(note):
+        ci_recorded = True
+        ci_first_pass = not bool(CI_RETRY_RE.search(note))
+
+    review_rounds: int | None = None
+    if has_receipt:
+        m = ROUND_NUM_RE.search(note)
+        if m:
+            for g in m.groups():
+                if g is not None:
+                    val = int(g)
+                    if 0 <= val <= 20:
+                        review_rounds = val
+                    break
+        elif REVIEW_CLEAN_RE.search(note):
+            review_rounds = 1
+
+    return {
+        "has_receipt": has_receipt,
+        "stalled": stalled,
+        "ci_recorded": ci_recorded,
+        "ci_first_pass": ci_first_pass,
+        "review_rounds": review_rounds,
+    }
+
+
+def load_items(path: pathlib.Path) -> list[dict[str, Any]]:
+    if not path.exists():
+        return []
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(raw, dict):
+        return list(raw.get("items") or [])
+    if isinstance(raw, list):
+        return raw
+    return []
+
+
+def load_spawned(path: pathlib.Path) -> list[dict[str, Any]]:
+    if not path.exists():
+        return []
+    out: list[dict[str, Any]] = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+            if isinstance(obj, dict):
+                out.append(obj)
+        except json.JSONDecodeError:
+            continue
+    return out
+
+
+def parse_spawn_log(path: pathlib.Path) -> list[tuple[dt.date, str]]:
+    if not path.exists():
+        return []
+    events: list[tuple[dt.date, str]] = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        m = LOG_TS_RE.match(line)
+        if not m:
+            continue
+        try:
+            d = dt.date.fromisoformat(m.group(1))
+        except ValueError:
+            continue
+        rest = m.group(3)
+        kind = rest.split(None, 1)[0] if rest else ""
+        if kind in ("spawned", "REFUSED", "FAILED", "QUEUED"):
+            events.append((d, kind))
+    return events
+
+
+def load_autogrind_skipped(path: pathlib.Path) -> tuple[Counter[str], Counter[str], int]:
+    norm_counts: Counter[str] = Counter()
+    raw_counts: Counter[str] = Counter()
+    total = 0
+    if not path.exists():
+        return norm_counts, raw_counts, total
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return norm_counts, raw_counts, total
+    for entry in data.get("skipped") or []:
+        if not isinstance(entry, dict):
+            continue
+        reason = str(entry.get("reason") or "unknown").strip()
+        raw_counts[reason] += 1
+        norm_counts[normalize_skip_reason(reason)] += 1
+        total += 1
+    return norm_counts, raw_counts, total
+
+
+def parse_autogrind_log(path: pathlib.Path) -> list[tuple[dt.date, str]]:
+    if not path.exists():
+        return []
+    events: list[tuple[dt.date, str]] = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        m = LOG_TS_RE.match(line)
+        if not m:
+            continue
+        try:
+            d = dt.date.fromisoformat(m.group(1))
+        except ValueError:
+            continue
+        rest = m.group(3)
+        if rest.startswith("launched "):
+            events.append((d, "launched"))
+        elif rest.startswith("nothing to start"):
+            events.append((d, "idle"))
+        elif "skip" in rest.lower() or "blocked" in rest.lower():
+            events.append((d, "skip_or_block"))
+    return events
+
+
+def safe_pct(num: int, den: int) -> float | None:
+    if den <= 0:
+        return None
+    return round(100.0 * num / den, 1)
+
+def _finite_pos(val: Any) -> int:
+    try:
+        f = float(val)
+        if f != f or f in (float("inf"), float("-inf")) or f <= 0:
+            return 0
+        return int(f)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _finite_nonneg_float(val: Any) -> float:
+    try:
+        f = float(val)
+        if f != f or f in (float("inf"), float("-inf")) or f < 0:
+            return 0.0
+        return f
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def parse_usage_row(u: dict[str, Any]) -> dict[str, Any] | None:
+    """One assistant `usage` object -> token, context and cost numbers. None when it has no tokens and no context.
+
+    Shared by the token audit and the lead-session curve so both count the same turns."""
+    inp = _finite_pos(u.get("input", u.get("input_tokens")))
+    cr = _finite_pos(u.get("cacheRead", u.get("cache_read_input_tokens")))
+    cw = _finite_pos(u.get("cacheWrite", u.get("cache_creation_input_tokens")))
+    out = _finite_pos(u.get("output", u.get("output_tokens")))
+    ctx_tok = _finite_pos(u.get("contextTokens"))
+    ctx = ctx_tok if ctx_tok > 0 else (inp + cr + cw)
+    total = inp + cr + cw + out
+    if total <= 0 and ctx <= 0:
+        return None
+    cost_obj = u.get("cost")
+    cost_obj = cost_obj if isinstance(cost_obj, dict) else {}
+    return {
+        "input": inp,
+        "cache_read": cr,
+        "cache_write": cw,
+        "output": out,
+        "total": total,
+        "context": ctx,
+        "cost": _finite_nonneg_float(cost_obj.get("total")),
+        "output_cost": _finite_nonneg_float(cost_obj.get("output")),
+    }
+
+
+def audit_sessions(
+    sessions_dir: pathlib.Path | None,
+    rotations_log: pathlib.Path | None = None,
+    threshold: int = DEFAULT_ROTATE_THRESHOLD,
+) -> dict[str, Any]:
+    empty: dict[str, Any] = {
+        "available": False,
+        "threshold_tokens": int(threshold),
+        "sessions_scanned": 0,
+        "turns": 0,
+        "total_tokens": 0,
+        "cache_read_tokens": 0,
+        "output_tokens": 0,
+        "cache_read_pct": None,
+        "output_pct": None,
+        "api_equiv_cost_usd": 0.0,
+        "rotation_count": 0,
+        "bloated_routers": [],
+        "top_sessions": [],
+        "by_model": [],
+    }
+    if sessions_dir is None or not sessions_dir.is_dir():
+        return empty
+
+    rot_count = 0
+    if rotations_log is not None and rotations_log.is_file():
+        try:
+            for line in rotations_log.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if line.strip():
+                    try:
+                        json.loads(line)
+                        rot_count += 1
+                    except json.JSONDecodeError:
+                        continue
+        except OSError:
+            pass
+
+    by_model: dict[str, dict[str, Any]] = {}
+    session_rows: list[dict[str, Any]] = []
+    bloated_routers: list[dict[str, Any]] = []
+    tot_turns = tot_all = tot_cr = tot_out = 0
+    tot_cost = 0.0
+    scanned = 0
+
+    for entry in sorted(sessions_dir.iterdir(), key=lambda p: p.name):
+        if not entry.is_dir() or not ACTIVE_SESSION_DIR_RE.match(entry.name):
+            continue
+        dated_jsonls: list[tuple[float, str, pathlib.Path]] = []
+        try:
+            candidates = list(entry.glob("*.jsonl"))
+        except OSError:
+            continue
+        for p in candidates:
+            try:
+                st = p.stat()
+                if p.is_file():
+                    dated_jsonls.append((st.st_mtime, p.name, p))
+            except OSError:
+                continue
+        if not dated_jsonls:
+            continue
+        dated_jsonls.sort(key=lambda t: (t[0], t[1]), reverse=True)
+        newest = dated_jsonls[0][2]
+        scanned += 1
+        s_turns = s_in = s_cr = s_cw = s_out = last_ctx = 0
+        s_cost = 0.0
+        try:
+            with newest.open("r", encoding="utf-8", errors="ignore") as fh:
+                for line in fh:
+                    if '"usage"' not in line:
+                        continue
+                    try:
+                        obj = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    msg = obj.get("message")
+                    if not isinstance(msg, dict) or msg.get("role") != "assistant":
+                        continue
+                    u = msg.get("usage")
+                    if not isinstance(u, dict):
+                        continue
+                    row = parse_usage_row(u)
+                    if row is None:
+                        continue
+                    inp, cr, cw, out = row["input"], row["cache_read"], row["cache_write"], row["output"]
+                    ctx, row_tot, row_cost = row["context"], row["total"], row["cost"]
+                    model = str(msg.get("model") or "unknown").strip() or "unknown"
+                    s_turns += 1
+                    s_in += inp
+                    s_cr += cr
+                    s_cw += cw
+                    s_out += out
+                    s_cost += row_cost
+                    if ctx > 0:
+                        last_ctx = ctx
+                    mb = by_model.setdefault(
+                        model,
+                        {"model": model, "turns": 0, "total_tokens": 0, "cache_read_tokens": 0, "output_tokens": 0, "api_equiv_cost_usd": 0.0},
+                    )
+                    mb["turns"] += 1
+                    mb["total_tokens"] += row_tot
+                    mb["cache_read_tokens"] += cr
+                    mb["output_tokens"] += out
+                    mb["api_equiv_cost_usd"] += row_cost
+        except OSError:
+            continue
+
+        s_tot = s_in + s_cr + s_cw + s_out
+        if s_turns == 0:
+            continue
+        tot_turns += s_turns
+        tot_all += s_tot
+        tot_cr += s_cr
+        tot_out += s_out
+        tot_cost += s_cost
+        session_rows.append(
+            {
+                "key": entry.name,
+                "turns": s_turns,
+                "total_tokens": s_tot,
+                "avg_tokens_per_turn": int(round(s_tot / s_turns)),
+                "current_context": last_ctx,
+                "cache_read_pct": safe_pct(s_cr, s_tot),
+                "api_equiv_cost_usd": round(s_cost, 2),
+            }
+        )
+        if threshold > 0 and ROUTER_KEY_RE.match(entry.name) and last_ctx >= threshold:
+            bloated_routers.append(
+                {
+                    "key": entry.name,
+                    "current_context": last_ctx,
+                    "total_tokens": s_tot,
+                    "turns": s_turns,
+                }
+            )
+
+    session_rows.sort(key=lambda r: (-r["total_tokens"], r["key"]))
+    bloated_routers.sort(key=lambda r: (-r["current_context"], r["key"]))
+    model_rows = []
+    for mb in sorted(by_model.values(), key=lambda r: (-r["api_equiv_cost_usd"], -r["total_tokens"], r["model"])):
+        model_rows.append(
+            {
+                "model": mb["model"],
+                "turns": mb["turns"],
+                "total_tokens": mb["total_tokens"],
+                "cache_read_pct": safe_pct(mb["cache_read_tokens"], mb["total_tokens"]),
+                "output_pct": safe_pct(mb["output_tokens"], mb["total_tokens"]),
+                "api_equiv_cost_usd": round(mb["api_equiv_cost_usd"], 2),
+            }
+        )
+
+    return {
+        "available": True,
+        "threshold_tokens": int(threshold),
+        "sessions_scanned": scanned,
+        "turns": tot_turns,
+        "total_tokens": tot_all,
+        "cache_read_tokens": tot_cr,
+        "output_tokens": tot_out,
+        "cache_read_pct": safe_pct(tot_cr, tot_all),
+        "output_pct": safe_pct(tot_out, tot_all),
+        "api_equiv_cost_usd": round(tot_cost, 2),
+        "rotation_count": rot_count,
+        "bloated_routers": bloated_routers,
+        "top_sessions": session_rows[:10],
+        "by_model": model_rows,
+    }
+
+
+def audit_timers(
+    timers_json: pathlib.Path | None = None,
+    skip_host: bool = True,
+) -> dict[str, Any]:
+    empty: dict[str, Any] = {
+        "available": False,
+        "total_timers": 0,
+        "expired_oneshots_count": 0,
+        "expired_units": [],
+    }
+    raw_rows: Any = None
+    if timers_json is not None:
+        if not timers_json.is_file():
+            return empty
+        try:
+            raw_rows = json.loads(timers_json.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return empty
+    elif not skip_host:
+        # Card harness-evals-host-render: an isolated (bwrap) job has no user systemd bus. Mark the gap so the page
+        # says so instead of silently dropping the section.
+        unreachable = {**empty, "unreachable": True}
+        try:
+            proc = subprocess.run(
+                ["systemctl", "--user", "list-units", "--type=timer", "--all", "--output=json", "--no-pager"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            if proc.returncode != 0 or not proc.stdout.strip():
+                return unreachable
+            raw_rows = json.loads(proc.stdout)
+        except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+            return unreachable
+    else:
+        return empty
+
+    if not isinstance(raw_rows, list):
+        return empty
+
+    expired_units: list[str] = []
+    total = 0
+    for row in raw_rows:
+        if not isinstance(row, dict):
+            continue
+        unit = str(row.get("unit") or "").strip()
+        if not unit:
+            continue
+        if str(row.get("load") or "").strip().lower() == "not-found":
+            continue
+        total += 1
+        if "sub" in row:
+            # Systemd list-units --type=timer distinguishes truly elapsed one-shots
+            # (sub == "elapsed") from OnUnitActiveSec timers whose service is actively
+            # running (sub == "running") or scheduled (sub == "waiting").
+            if str(row.get("sub") or "").strip().lower() == "elapsed":
+                expired_units.append(unit)
+        else:
+            nxt = row.get("next")
+            last = row.get("last")
+            has_next = nxt is not None and nxt != 0 and nxt != ""
+            has_last = last is not None and last != 0 and last != ""
+            if not has_next and has_last and unit not in CONTINUOUS_TICK_TIMERS:
+                expired_units.append(unit)
+
+    expired_units.sort()
+    return {
+        "available": True,
+        "total_timers": total,
+        "expired_oneshots_count": len(expired_units),
+        "expired_units": expired_units,
+    }
+
+
+# Lead-session cost curve (card safo-lead-curve). Port of SAFO `lead-curve` to OMP transcripts. Counts only:
+# no message text, title, path, folder name or session key leaves this block.
+CURVE_BAND = 25
+MIN_CURVE_SESSIONS = 3
+MIN_BEST_SESSIONS = 5
+BEST_MIN_TURN = 20
+CURVE_MARKS = (200, 400)
+CURVE_BUCKETS = ((1, 100), (101, 200), (201, 300), (301, 400), (401, 0))  # 0 = no upper end
+THRESH_EARLY = 20
+THRESH_WINDOW = 10
+THRESH_FACTOR = 1.5
+HANDOFF_TURNS = 3
+NOTE_TURNS = 5
+ROTATION_MARKER = "[Session auto-rotated:"
+HANDOFF_WORDS = ("handoff", "hand-off", "handover")
+MAX_CURVE_FILE_BYTES = 512 * 1024 * 1024
+CONTEXT_BAND = 20_000
+FAILED_STOP_REASONS = frozenset({"error", "aborted"})
+NEAR_BEST_FACTOR = 1.10  # "near best": cost per turn within 10 % of the N* value
+
+
+class CurveSession:
+    """Per-turn numbers of one session file. `folder` and `name` stay in memory for handoff pairing; never printed.
+
+    A plain class, not a dataclass: the tests load this script with SourceFileLoader, outside sys.modules."""
+
+    __slots__ = ("folder", "name", "start", "end", "costs", "output_costs", "contexts", "marker")
+
+    def __init__(
+        self,
+        folder: str,
+        name: str,
+        start: float,
+        end: float,
+        costs: list[float | None],
+        output_costs: list[float],
+        contexts: list[int],
+        marker: bool,
+    ) -> None:
+        self.folder = folder
+        self.name = name
+        self.start = start  # epoch seconds of the first turn with a timestamp, else file mtime
+        self.end = end  # epoch seconds of the last turn with a timestamp, else file mtime
+        self.costs = costs
+        self.output_costs = output_costs
+        self.contexts = contexts
+        self.marker = marker
+
+
+def _ts_epoch(stamp: Any) -> float | None:
+    if not isinstance(stamp, str) or not stamp:
+        return None
+    try:
+        val = dt.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if val.tzinfo is None:
+        val = val.replace(tzinfo=dt.timezone.utc)
+    return val.timestamp()
+
+
+def _user_text(msg: dict[str, Any]) -> str:
+    content = msg.get("content")
+    if isinstance(content, str):
+        return content
+    parts: list[str] = []
+    if isinstance(content, list):
+        for block in content:
+            if isinstance(block, dict) and isinstance(block.get("text"), str):
+                parts.append(block["text"])
+    return "\n".join(parts)
+
+
+def _has_marker(text: str, kind: str) -> bool:
+    if kind == "routers":
+        return ROTATION_MARKER in text
+    low = text.lower()
+    return any(word in low for word in HANDOFF_WORDS)
+
+
+def read_curve_session(path: pathlib.Path, kind: str, mtime: float) -> CurveSession | None:
+    costs: list[float | None] = []
+    outs: list[float] = []
+    ctxs: list[int] = []
+    stamps: list[float] = []
+    marker = False
+    seen_user = False
+    with path.open("r", encoding="utf-8", errors="ignore") as fh:
+        for line in fh:
+            is_usage = '"usage"' in line
+            if not is_usage and (seen_user or '"user"' not in line):
+                continue
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(obj, dict):
+                continue
+            msg = obj.get("message")
+            if not isinstance(msg, dict):
+                continue
+            role = msg.get("role")
+            if role == "user" and not seen_user:
+                seen_user = True
+                marker = _has_marker(_user_text(msg), kind)
+                continue
+            if role != "assistant" or msg.get("stopReason") in FAILED_STOP_REASONS:
+                continue  # a failed or aborted request did no work: it takes no turn position
+            u = msg.get("usage")
+            if not isinstance(u, dict):
+                continue
+            when = _ts_epoch(obj.get("timestamp"))
+            if when is not None:
+                stamps.append(when)
+            row = parse_usage_row(u)
+            if row is None:
+                # A usage row with no tokens (some providers report none) is still a turn: it keeps its position,
+                # with no price and the last known context.
+                costs.append(None)
+                outs.append(0.0)
+                ctxs.append(ctxs[-1] if ctxs else 0)
+                continue
+            # cost 0 = unpriced (free promo model or no cost field): it keeps its turn position but is left out
+            # of every cost mean and sum, so free-model turns cannot pull the curve down.
+            costs.append(row["cost"] if row["cost"] > 0 else None)
+            outs.append(row["output_cost"])
+            ctxs.append(row["context"])
+    if not costs:
+        return None
+    return CurveSession(
+        folder=path.parent.name,
+        name=path.name,
+        start=min(stamps, default=mtime),
+        end=max(stamps, default=mtime),
+        costs=costs,
+        output_costs=outs,
+        contexts=ctxs,
+        marker=marker,
+    )
+
+
+def scan_curve_group(
+    root: pathlib.Path, kind: str, cutoff: float, until: float
+) -> tuple[list[CurveSession], list[CurveSession], int, int]:
+    """Read direct `*.jsonl` children of each folder in `root` last modified in [cutoff, until) (epoch seconds).
+
+    Returns (priced sessions for the measures, every readable session for handoff pairing, files skipped, files with
+    no priced turn). A file with no usage row counts as a file with no priced turn."""
+    priced: list[CurveSession] = []
+    every: list[CurveSession] = []
+    skipped = 0
+    unpriced = 0
+    try:
+        folders = sorted((p for p in root.iterdir() if p.is_dir()), key=lambda p: p.name)
+    except OSError:
+        return priced, every, skipped, unpriced
+    for folder in folders:
+        if kind == "routers" and not ROUTER_KEY_RE.match(folder.name):
+            continue
+        try:
+            files = sorted(folder.glob("*.jsonl"), key=lambda p: p.name)
+        except OSError:
+            continue
+        for p in files:
+            try:
+                st = p.stat()
+                if not p.is_file() or not (cutoff <= st.st_mtime < until):
+                    continue
+                if st.st_size > MAX_CURVE_FILE_BYTES:
+                    skipped += 1
+                    continue
+                sess = read_curve_session(p, kind, st.st_mtime)
+            except OSError:
+                skipped += 1
+                continue
+            if sess is None:
+                unpriced += 1
+                continue
+            every.append(sess)
+            if any(c is not None for c in sess.costs):
+                priced.append(sess)
+            else:
+                unpriced += 1
+    return priced, every, skipped, unpriced
+
+
+def _median(vals: list[float]) -> float | None:
+    return statistics.median(vals) if vals else None
+
+
+def _priced(costs: list[float | None]) -> list[float]:
+    return [c for c in costs if c is not None]
+
+
+def _position_means(sessions: list[CurveSession]) -> tuple[list[float], list[int]]:
+    """Per 1-based position k (index k-1): mean priced cost over sessions with a priced turn at k, and that session
+    count. A position no session prices takes the previous mean (0 at the start)."""
+    longest = max((len(s.costs) for s in sessions), default=0)
+    sums = [0.0] * longest
+    counts = [0] * longest
+    for s in sessions:
+        for i, c in enumerate(s.costs):
+            if c is not None:
+                sums[i] += c
+                counts[i] += 1
+    means: list[float] = []
+    for i in range(longest):
+        means.append(sums[i] / counts[i] if counts[i] else (means[-1] if means else 0.0))
+    return means, counts
+
+
+def curve_bands(sessions: list[CurveSession]) -> list[dict[str, Any]]:
+    longest = max((len(s.costs) for s in sessions), default=0)
+    bands: list[dict[str, Any]] = []
+    for lo in range(1, longest + 1, CURVE_BAND):
+        hi = lo + CURVE_BAND - 1
+        reach = [s for s in sessions if _priced(s.costs[lo - 1 : hi])]
+        if len(reach) < MIN_CURVE_SESSIONS:
+            break
+        costs = [c for s in reach for c in _priced(s.costs[lo - 1 : hi])]
+        ctxs = [c for s in reach for c in s.contexts[lo - 1 : hi]]
+        bands.append(
+            {
+                "from_turn": lo,
+                "to_turn": hi,
+                "sessions": len(reach),
+                "priced_turns": len(costs),
+                "mean_cost_usd": round(statistics.fmean(costs), 4),
+                "mean_context": int(round(statistics.fmean(ctxs))),
+            }
+        )
+    return bands
+
+
+def curve_buckets(sessions: list[CurveSession]) -> list[dict[str, Any]]:
+    rows = []
+    for lo, hi in CURVE_BUCKETS:
+        costs: list[float] = []
+        ctxs: list[int] = []
+        turns = 0
+        for s in sessions:
+            end = len(s.costs) if hi == 0 else min(hi, len(s.costs))
+            turns += max(0, end - lo + 1)
+            costs.extend(_priced(s.costs[lo - 1 : end]))
+            ctxs.extend(s.contexts[lo - 1 : end])
+        rows.append(
+            {
+                "label": f"{lo}-{hi}" if hi else f"{lo}+",
+                "turns": turns,
+                "priced_turns": len(costs),
+                "cost_usd": round(sum(costs), 2),
+                "mean_cost_usd": round(statistics.fmean(costs), 4) if costs else None,
+                "mean_context": int(round(statistics.fmean(ctxs))) if ctxs else None,
+            }
+        )
+    return rows
+
+
+def past_marks(sessions: list[CurveSession]) -> list[dict[str, Any]]:
+    turns = sum(len(s.costs) for s in sessions)
+    spend = sum(sum(_priced(s.costs)) for s in sessions)
+    rows = []
+    for mark in CURVE_MARKS:
+        n = sum(max(0, len(s.costs) - mark) for s in sessions)
+        c = sum(sum(_priced(s.costs[mark:])) for s in sessions)
+        rows.append(
+            {
+                "turn": mark,
+                "turns_pct": safe_pct(n, turns),
+                "cost_pct": round(100.0 * c / spend, 1) if spend > 0 else None,
+            }
+        )
+    return rows
+
+
+def growth_threshold(sessions: list[CurveSession], pooled_baseline: bool = False) -> dict[str, Any]:
+    """Cost-growth threshold. Baseline = median of the per-position mean costs of positions 1..THRESH_EARLY. Result =
+    the first position n > THRESH_EARLY where the trailing mean of the per-position means over positions
+    n-THRESH_WINDOW+1..n is more than THRESH_FACTOR x baseline. Only positions that MIN_CURVE_SESSIONS sessions price
+    are used. SAFO compares the same rolling mean with the median of pooled turn costs; per-turn cost is skewed, so
+    that median sits below every mean and the line trips at once. Here both sides are means."""
+    means, counts = _position_means(sessions)
+    if pooled_baseline:  # SAFO's own baseline, kept side by side for comparison with SAFO numbers
+        early = [c for s in sessions for c in _priced(s.costs[:THRESH_EARLY])]
+    else:
+        early = [means[i] for i in range(min(THRESH_EARLY, len(means))) if counts[i] >= MIN_CURVE_SESSIONS]
+    if not early:
+        return {"baseline_usd": None, "limit_usd": None, "turn": None}
+    baseline = statistics.median(early)
+    first = None
+    for n in range(THRESH_EARLY + 1, len(means) + 1):
+        if counts[n - 1] < MIN_CURVE_SESSIONS:
+            break
+        if statistics.fmean(means[n - THRESH_WINDOW : n]) > THRESH_FACTOR * baseline:
+            first = n
+            break
+    return {"baseline_usd": round(baseline, 4), "limit_usd": round(THRESH_FACTOR * baseline, 4), "turn": first}
+
+
+def cumulative_turns(sessions: list[CurveSession]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for share in (0.5, 0.8):
+        found: list[int] = []
+        for s in sessions:
+            total = sum(_priced(s.costs))
+            if total <= 0:
+                continue
+            running = 0.0
+            for i, c in enumerate(s.costs, 1):
+                running += c or 0.0
+                if running >= share * total:
+                    found.append(i)
+                    break
+        med = _median([float(x) for x in found])
+        out[f"turn_at_{int(share * 100)}pct"] = round(med, 1) if med is not None else None
+    return out
+
+
+def pair_handoffs(sessions: list[CurveSession], kind: str) -> list[tuple[CurveSession, CurveSession]]:
+    """(predecessor, successor) pairs. Routers: the previous segment file in the same folder. Panes: the latest
+    earlier session in the same folder that ended before the successor started."""
+    by_folder: dict[str, list[CurveSession]] = {}
+    for s in sessions:
+        by_folder.setdefault(s.folder, []).append(s)
+    pairs: list[tuple[CurveSession, CurveSession]] = []
+    for group in by_folder.values():
+        if kind == "routers":
+            group.sort(key=lambda s: s.name)
+            for prev, cur in zip(group, group[1:]):
+                if cur.marker:
+                    pairs.append((prev, cur))
+        else:
+            group.sort(key=lambda s: (s.start, s.name))
+            for i, cur in enumerate(group):
+                if not cur.marker:
+                    continue
+                earlier = [s for s in group[:i] if s.end <= cur.start]
+                if earlier:
+                    pairs.append((max(earlier, key=lambda s: (s.end, s.name)), cur))
+    return pairs
+
+
+def handoff_summary(pool: list[CurveSession], kind: str) -> dict[str, Any]:
+    """Pairs come from every readable file (also unpriced ones), so a successor gets its true predecessor. The
+    successor cost median uses successors with a priced turn in their first HANDOFF_TURNS turns."""
+    pairs = pair_handoffs(pool, kind)
+    first = [sum(_priced(cur.costs[:HANDOFF_TURNS])) for _, cur in pairs if _priced(cur.costs[:HANDOFF_TURNS])]
+    pred_turns = [float(len(prev.costs)) for prev, _ in pairs]
+    pred_ctx = [float(prev.contexts[-1]) for prev, _ in pairs]
+    if kind == "routers":
+        note: float | None = 0.0  # fixed 2-line header from rotationNotice(); no model call
+    else:
+        notes = [max(prev.output_costs[-NOTE_TURNS:], default=0.0) for prev, _ in pairs]
+        note = _median(notes)
+    med_first = _median(first)
+    med_turns = _median(pred_turns)
+    med_ctx = _median(pred_ctx)
+    return {
+        "count": len(pairs),
+        "successor_first_turns": HANDOFF_TURNS,
+        "successor_first_turns_cost_usd": round(med_first, 4) if med_first is not None else None,
+        "note_cost_usd": round(note, 4) if note is not None else None,
+        "note_cost_is_estimate": kind != "routers",
+        "predecessor_turns": round(med_turns, 1) if med_turns is not None else None,
+        "predecessor_last_context": int(med_ctx) if med_ctx is not None else None,
+    }
+
+
+def _handoff_profile(sessions: list[CurveSession], overhead: float, max_n: int) -> list[float]:
+    """Index N-1 -> (C(N) + H) / N for N = 1..max_n, where C(N) sums the per-position mean costs 1..N."""
+    means, _ = _position_means(sessions)
+    out: list[float] = []
+    running = 0.0
+    for n in range(1, max_n + 1):
+        running += means[n - 1]
+        out.append((running + overhead) / n)
+    return out
+
+
+def _argmin_from(profile: list[float], lo: int) -> int:
+    """1-based N >= lo with the lowest profile value; ties go to the smaller N."""
+    best_n = lo
+    for n in range(lo, len(profile) + 1):
+        if profile[n - 1] < profile[best_n - 1] - 1e-12:
+            best_n = n
+    return best_n
+
+
+def best_handoff(sessions: list[CurveSession], overhead: float) -> dict[str, Any] | None:
+    """Cheapest handoff point N*: the N from BEST_MIN_TURN to the last position that MIN_BEST_SESSIONS sessions reach
+    with the lowest (C(N) + H) / N. None when fewer than MIN_BEST_SESSIONS sessions reach BEST_MIN_TURN."""
+    _, counts = _position_means(sessions)
+    max_n = 0
+    for i, c in enumerate(counts, 1):
+        if c >= MIN_BEST_SESSIONS:
+            max_n = i
+    if max_n < BEST_MIN_TURN:
+        return None
+    profile = _handoff_profile(sessions, overhead, max_n)
+    best_n = _argmin_from(profile, BEST_MIN_TURN)
+    best_val = profile[best_n - 1]
+    near_n = best_n
+    for n in range(best_n, max_n + 1):
+        if profile[n - 1] <= NEAR_BEST_FACTOR * best_val:
+            near_n = n
+    # Survivor-bias check: the same rule on the fixed cohort of sessions that reach max_n.
+    cohort = [s for s in sessions if len(s.costs) >= max_n]
+    cohort_n = _argmin_from(_handoff_profile(cohort, overhead, max_n), BEST_MIN_TURN)
+    ctx_at = [float(s.contexts[best_n - 1]) for s in sessions if len(s.contexts) >= best_n]
+    ctx_near = [float(s.contexts[near_n - 1]) for s in sessions if len(s.contexts) >= near_n]
+    med_ctx = _median(ctx_at)
+    med_near = _median(ctx_near)
+    return {
+        "turn": best_n,
+        "cost_per_turn_usd": round(best_val, 4),
+        "median_context": int(med_ctx) if med_ctx is not None else None,
+        "at_edge": best_n == max_n,
+        "near_best_turn": near_n,
+        "near_best_median_context": int(med_near) if med_near is not None else None,
+        "cohort_turn": cohort_n,
+        "cohort_sessions": len(cohort),
+        "max_turn_considered": max_n,
+        "cost_per_turn_at_max_usd": round(profile[max_n - 1], 4),
+        "overhead_usd": round(overhead, 4),
+    }
+
+
+def context_curve(sessions: list[CurveSession]) -> list[dict[str, Any]]:
+    """Mean cost per turn by context band (CONTEXT_BAND tokens), listed while MIN_CURVE_SESSIONS sessions have a
+    turn in the band. Rotation is set in tokens, so this view maps to OMP_AUTO_ROTATE_MAX_TOKENS directly."""
+    costs: dict[int, list[float]] = {}
+    members: dict[int, set[int]] = {}
+    for idx, s in enumerate(sessions):
+        for c, ctx in zip(s.costs, s.contexts):
+            if c is None:
+                continue
+            band = ctx // CONTEXT_BAND
+            costs.setdefault(band, []).append(c)
+            members.setdefault(band, set()).add(idx)
+    rows = []
+    for band in sorted(costs):
+        if len(members[band]) < MIN_CURVE_SESSIONS:
+            continue
+        rows.append(
+            {
+                "from_context": band * CONTEXT_BAND,
+                "to_context": (band + 1) * CONTEXT_BAND,
+                "sessions": len(members[band]),
+                "priced_turns": len(costs[band]),
+                "mean_cost_usd": round(statistics.fmean(costs[band]), 4),
+            }
+        )
+    return rows
+
+
+def summarize_curve_group(
+    sessions: list[CurveSession],
+    kind: str,
+    skipped: int,
+    unpriced_sessions: int = 0,
+    pool: list[CurveSession] | None = None,
+) -> dict[str, Any]:
+    handoffs = handoff_summary(sessions if pool is None else pool, kind)
+    overhead = handoffs["note_cost_usd"] or 0.0  # no pane handoff found -> H = 0, flagged below
+    return {
+        "available": True,
+        "sessions": len(sessions),
+        "turns": sum(len(s.costs) for s in sessions),
+        "priced_turns": sum(len(_priced(s.costs)) for s in sessions),
+        "cost_usd": round(sum(sum(_priced(s.costs)) for s in sessions), 2),
+        "unpriced_sessions": unpriced_sessions,
+        "sessions_200_plus": sum(1 for s in sessions if len(s.costs) > 200),
+        "sessions_400_plus": sum(1 for s in sessions if len(s.costs) > 400),
+        "files_skipped": skipped,
+        "past_marks": past_marks(sessions),
+        "buckets": curve_buckets(sessions),
+        "curve": curve_bands(sessions),
+        "context_curve": context_curve(sessions),
+        "threshold": growth_threshold(sessions),
+        "threshold_safo": growth_threshold(sessions, pooled_baseline=True),
+        "cumulative": cumulative_turns(sessions),
+        "handoffs": handoffs,
+        "best_handoff": best_handoff(sessions, overhead),
+        "overhead_measured": handoffs["note_cost_usd"] is not None,
+    }
+
+
+def first_rotation_epoch(rotations_log: pathlib.Path | None) -> float | None:
+    """Earliest `at` in session-rotations.jsonl: router segments that began before it were not cut by auto-rotation."""
+    if rotations_log is None or not rotations_log.is_file():
+        return None
+    first: float | None = None
+    try:
+        for line in rotations_log.read_text(encoding="utf-8", errors="ignore").splitlines():
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            at = _ts_epoch(obj.get("at")) if isinstance(obj, dict) else None
+            if at is not None and (first is None or at < first):
+                first = at
+    except OSError:
+        return None
+    return first
+
+
+def audit_lead_curve(
+    router_dir: pathlib.Path | None,
+    pane_dir: pathlib.Path | None,
+    now_date: dt.date,
+    days: int = DEFAULT_CURVE_DAYS,
+    rotations_log: pathlib.Path | None = None,
+    rotate_threshold: int = DEFAULT_ROTATE_THRESHOLD,
+) -> dict[str, Any]:
+    days = max(1, int(days))
+    start = dt.datetime.combine(now_date - dt.timedelta(days=days - 1), dt.time.min, tzinfo=dt.timezone.utc)
+    cutoff = start.timestamp()
+    until = (dt.datetime.combine(now_date, dt.time.min, tzinfo=dt.timezone.utc) + dt.timedelta(days=1)).timestamp()
+    out: dict[str, Any] = {"available": False, "window_days": days, "rotate_threshold_tokens": int(rotate_threshold)}
+    for kind, root in (("routers", router_dir), ("panes", pane_dir)):
+        if root is None or not root.is_dir():
+            out[kind] = {"available": False}
+            continue
+        sessions, pool, skipped, unpriced = scan_curve_group(root, kind, cutoff, until)
+        out[kind] = summarize_curve_group(sessions, kind, skipped, unpriced, pool)
+        if kind == "routers":
+            first_rot = first_rotation_epoch(rotations_log)
+            out[kind]["segments_before_first_rotation"] = (
+                sum(1 for s in pool if s.start < first_rot) if first_rot is not None else None
+            )
+        out["available"] = True
+    return out
+
+
+
+def compute_evals(
+    items_path: pathlib.Path,
+    spawned_path: pathlib.Path,
+    spawn_log_path: pathlib.Path,
+    autogrind_json_path: pathlib.Path,
+    autogrind_log_path: pathlib.Path,
+    now_date: dt.date,
+    weeks: int = 6,
+    sessions_dir: pathlib.Path | None = None,
+    rotations_log: pathlib.Path | None = None,
+    rotate_threshold: int = DEFAULT_ROTATE_THRESHOLD,
+    timers_json: pathlib.Path | None = None,
+    skip_host_timers: bool = True,
+    pane_sessions_dir: pathlib.Path | None = None,
+    curve_days: int = DEFAULT_CURVE_DAYS,
+) -> dict[str, Any]:
+    items = load_items(items_path)
+    spawned = load_spawned(spawned_path)
+    spawn_events = parse_spawn_log(spawn_log_path)
+    ag_norm_skips, ag_raw_skips, ag_skipped_total = load_autogrind_skipped(autogrind_json_path)
+    ag_log_events = parse_autogrind_log(autogrind_log_path)
+
+    week_keys = build_week_buckets(now_date, weeks)
+    week_set = set(week_keys)
+
+    def empty_bucket() -> dict[str, Any]:
+        return {
+            "done": 0,
+            "stalled": 0,
+            "blocked": 0,
+            "partial": 0,
+            "receipts": 0,
+            "ci_recorded": 0,
+            "ci_first_pass": 0,
+            "review_rounds_sum": 0,
+            "review_rounds_count": 0,
+            "spawns": 0,
+            "spawn_refused": 0,
+            "spawn_failed": 0,
+            "ag_launched": 0,
+        }
+
+    weekly: dict[dt.date, dict[str, Any]] = {wk: empty_bucket() for wk in week_keys}
+    rolling_7d = empty_bucket()
+    rolling_30d = empty_bucket()
+    all_time = empty_bucket()
+
+    cutoff_7d = now_date - dt.timedelta(days=6)
+    cutoff_30d = now_date - dt.timedelta(days=29)
+
+    def target_buckets(d: dt.date | None) -> list[dict[str, Any]]:
+        if d is not None and d > now_date:
+            return []
+        out = [all_time]
+        if d is None:
+            return out
+        if d >= cutoff_7d:
+            out.append(rolling_7d)
+        if d >= cutoff_30d:
+            out.append(rolling_30d)
+        wk = week_start(d)
+        if wk in week_set:
+            out.append(weekly[wk])
+        return out
+
+    for it in items:
+        d = item_date(it)
+        state = str(it.get("s") or "")
+        pm = parse_receipt_metrics(it)
+        for b in target_buckets(d):
+            if state == "done":
+                b["done"] += 1
+            elif state == "blocked":
+                b["blocked"] += 1
+            elif state == "partial":
+                b["partial"] += 1
+            if pm["stalled"]:
+                b["stalled"] += 1
+            if pm["has_receipt"]:
+                b["receipts"] += 1
+            if pm["ci_recorded"]:
+                b["ci_recorded"] += 1
+                if pm["ci_first_pass"]:
+                    b["ci_first_pass"] += 1
+            if pm["review_rounds"] is not None:
+                b["review_rounds_sum"] += pm["review_rounds"]
+                b["review_rounds_count"] += 1
+
+    for sp in spawned:
+        d = ms_to_date(sp.get("tsMs"))
+        for b in target_buckets(d):
+            b["spawns"] += 1
+
+    for d, kind in spawn_events:
+        for b in target_buckets(d):
+            if kind == "REFUSED":
+                b["spawn_refused"] += 1
+            elif kind == "FAILED":
+                b["spawn_failed"] += 1
+
+    for d, kind in ag_log_events:
+        if kind == "launched":
+            for b in target_buckets(d):
+                b["ag_launched"] += 1
+
+    def finalize_bucket(b: dict[str, Any]) -> dict[str, Any]:
+        # Outcomes denominator: done + blocked + partial
+        denom = b["done"] + b["blocked"] + b["partial"]
+        completion_rate = safe_pct(b["done"], denom)
+        # Consistent denominator with completion_rate: tracked outcomes (done + blocked + partial)
+        stall_rate = safe_pct(b["stalled"], denom)
+        first_pass_ci = safe_pct(b["ci_first_pass"], b["ci_recorded"])
+        avg_rounds = (
+            round(b["review_rounds_sum"] / b["review_rounds_count"], 2)
+            if b["review_rounds_count"] > 0
+            else None
+        )
+        return {
+            **b,
+            "completion_rate_pct": completion_rate,
+            "stall_rate_pct": stall_rate,
+            "first_pass_ci_pct": first_pass_ci,
+            "avg_review_rounds": avg_rounds,
+        }
+
+    weekly_rows = []
+    for wk in week_keys:
+        row = finalize_bucket(weekly[wk])
+        row["week"] = wk.isoformat()
+        weekly_rows.append(row)
+
+    return {
+        "generated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+        "as_of": now_date.isoformat(),
+        "weeks": weeks,
+        "rolling_7d": finalize_bucket(rolling_7d),
+        "rolling_30d": finalize_bucket(rolling_30d),
+        "all_time": finalize_bucket(all_time),
+        "weekly": weekly_rows,
+        "autogrind_skipped_total": ag_skipped_total,
+        "autogrind_top_skips": [
+            {"reason": r, "count": c} for r, c in ag_norm_skips.most_common(12)
+        ],
+        "autogrind_top_skips_raw": [
+            {"reason": r, "count": c} for r, c in ag_raw_skips.most_common(12)
+        ],
+        "token_audit": audit_sessions(
+            sessions_dir=sessions_dir,
+            rotations_log=rotations_log,
+            threshold=rotate_threshold,
+        ),
+        "routine_audit": audit_timers(
+            timers_json=timers_json,
+            skip_host=skip_host_timers,
+        ),
+        "lead_curve": audit_lead_curve(
+            router_dir=sessions_dir,
+            pane_dir=pane_sessions_dir,
+            now_date=now_date,
+            days=curve_days,
+            rotations_log=rotations_log,
+            rotate_threshold=rotate_threshold,
+        ),
+    }
+
+
+def render_trend_svg(
+    title: str,
+    weeks: list[str],
+    series: list[tuple[str, str, list[float | None]]],
+    y_max: float = 100.0,
+    y_suffix: str = "%",
+) -> str:
+    w, h = 680, 240
+    ml, mr, mt, mb = 48, 20, 38, 42
+    pw, ph = w - ml - mr, h - mt - mb
+    n = max(len(weeks), 1)
+
+    parts = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" role="img" aria-label="{html.escape(title)}" style="width:100%;max-width:{w}px;height:auto;background:#0f1117;border-radius:8px;border:1px solid #262c36;display:block;margin:12px 0;">',
+        f'<text x="{ml}" y="22" fill="#e6edf3" font-family="system-ui,sans-serif" font-size="13" font-weight="600">{html.escape(title)}</text>',
+    ]
+
+    # Grid lines
+    for frac in (0.0, 0.25, 0.5, 0.75, 1.0):
+        y = mt + ph * (1.0 - frac)
+        val = int(round(y_max * frac))
+        parts.append(f'<line x1="{ml}" y1="{y:.1f}" x2="{w - mr}" y2="{y:.1f}" stroke="#21262d" stroke-width="1"/>')
+        parts.append(
+            f'<text x="{ml - 8}" y="{y + 4:.1f}" fill="#8b949e" font-family="system-ui,sans-serif" font-size="10" text-anchor="end">{val}{html.escape(y_suffix)}</text>'
+        )
+
+    # X labels
+    for i, wk in enumerate(weeks):
+        x = ml + (pw * i / max(n - 1, 1)) if n > 1 else ml + pw / 2
+        label = wk[5:]  # MM-DD
+        parts.append(
+            f'<text x="{x:.1f}" y="{h - 14}" fill="#8b949e" font-family="system-ui,sans-serif" font-size="10" text-anchor="middle">{html.escape(label)}</text>'
+        )
+
+    # Series lines + dots
+    legend_x = w - mr
+    for name, color, vals in reversed(series):
+        legend_x -= len(name) * 6.5 + 22
+        parts.append(f'<rect x="{legend_x:.1f}" y="12" width="10" height="10" rx="2" fill="{color}"/>')
+        parts.append(
+            f'<text x="{legend_x + 14:.1f}" y="21" fill="#c9d1d9" font-family="system-ui,sans-serif" font-size="10">{html.escape(name)}</text>'
+        )
+
+    for name, color, vals in series:
+        pts = []
+        for i, v in enumerate(vals):
+            if v is None:
+                continue
+            x = ml + (pw * i / max(n - 1, 1)) if n > 1 else ml + pw / 2
+            clamped = max(0.0, min(y_max, float(v)))
+            y = mt + ph * (1.0 - clamped / y_max)
+            pts.append((x, y, v))
+        if len(pts) >= 2:
+            d_str = " ".join(f"{'M' if idx == 0 else 'L'}{x:.1f},{y:.1f}" for idx, (x, y, _) in enumerate(pts))
+            parts.append(f'<path d="{d_str}" fill="none" stroke="{color}" stroke-width="2.2"/>')
+        for x, y, v in pts:
+            parts.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3.5" fill="{color}"/>')
+            parts.append(
+                f'<text x="{x:.1f}" y="{y - 7:.1f}" fill="{color}" font-family="system-ui,sans-serif" font-size="9.5" text-anchor="middle">{v}</text>'
+            )
+
+    parts.append("</svg>")
+    return "\n".join(parts)
+
+
+def render_bar_svg(title: str, items: list[dict[str, Any]]) -> str:
+    top = items[:8]
+    if not top:
+        return ""
+    w = 680
+    row_h = 26
+    mt, mb, ml, mr = 36, 16, 230, 48
+    h = mt + mb + len(top) * row_h
+    pw = w - ml - mr
+    max_c = max(it["count"] for it in top) or 1
+
+    parts = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" role="img" aria-label="{html.escape(title)}" style="width:100%;max-width:{w}px;height:auto;background:#0f1117;border-radius:8px;border:1px solid #262c36;display:block;margin:12px 0;">',
+        f'<text x="16" y="22" fill="#e6edf3" font-family="system-ui,sans-serif" font-size="13" font-weight="600">{html.escape(title)}</text>',
+    ]
+    for idx, it in enumerate(top):
+        y = mt + idx * row_h
+        label = str(it["reason"])
+        if len(label) > 34:
+            label = label[:33] + "…"
+        bar_w = max(4.0, pw * it["count"] / max_c)
+        parts.append(
+            f'<text x="{ml - 8}" y="{y + 16}" fill="#c9d1d9" font-family="system-ui,sans-serif" font-size="11" text-anchor="end">{html.escape(label)}</text>'
+        )
+        parts.append(f'<rect x="{ml}" y="{y + 5}" width="{bar_w:.1f}" height="14" rx="3" fill="#d29922"/>')
+        parts.append(
+            f'<text x="{ml + bar_w + 6:.1f}" y="{y + 16}" fill="#e6edf3" font-family="system-ui,sans-serif" font-size="11">{it["count"]}</text>'
+        )
+    parts.append("</svg>")
+    return "\n".join(parts)
+
+
+CURVE_COLORS = {"routers": "#58a6ff", "panes": "#3fb950"}
+CURVE_LABELS = {"routers": "FIRSTMATE + stack routers", "panes": "Pane sessions"}
+
+
+def render_curve_svg(lc: dict[str, Any], view: str = "turn", rotate_threshold: int = DEFAULT_ROTATE_THRESHOLD) -> str:
+    """Mean cost per turn (USD, y), one line per group. view "turn": x = start of each turn band, dashed marks at
+    each N*. view "context": x = start of each context band (K tokens), dashed mark at the rotation threshold."""
+    series_key = "curve" if view == "turn" else "context_curve"
+    x_of = (lambda b: float(b["from_turn"])) if view == "turn" else (lambda b: b["from_context"] / 1000.0)
+    groups = [(k, lc.get(k) or {}) for k in ("routers", "panes")]
+    groups = [(k, g) for k, g in groups if g.get("available") and g.get(series_key)]
+    if not groups:
+        return ""
+    w, h = 680, 272
+    ml, mr, mt, mb = 56, 20, 52, 42
+    pw, ph = w - ml - mr, h - mt - mb
+    xs = [x_of(b) for _, g in groups for b in g[series_key]]
+    x_min, x_max = min(xs), max(xs)
+    y_top = max(b["mean_cost_usd"] for _, g in groups for b in g[series_key]) or 1.0
+    y_top *= 1.1
+
+    def px(x: float) -> float:
+        return ml + pw * (x - x_min) / max(x_max - x_min, 1)
+
+    def py(val: float) -> float:
+        return mt + ph * (1.0 - max(0.0, min(y_top, val)) / y_top)
+
+    title = (
+        "Mean cost per turn by turn position (API-equivalent USD)"
+        if view == "turn"
+        else "Mean cost per turn by context size (API-equivalent USD)"
+    )
+    parts = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" role="img" aria-label="{html.escape(title)}" style="width:100%;max-width:{w}px;height:auto;background:#0f1117;border-radius:8px;border:1px solid #262c36;display:block;margin:12px 0;">',
+        f'<text x="{ml}" y="22" fill="#e6edf3" font-family="system-ui,sans-serif" font-size="13" font-weight="600">{html.escape(title)}</text>',
+    ]
+    for frac in (0.0, 0.25, 0.5, 0.75, 1.0):
+        y = mt + ph * (1.0 - frac)
+        parts.append(f'<line x1="{ml}" y1="{y:.1f}" x2="{w - mr}" y2="{y:.1f}" stroke="#21262d" stroke-width="1"/>')
+        parts.append(
+            f'<text x="{ml - 6}" y="{y + 4:.1f}" fill="#8b949e" font-family="system-ui,sans-serif" font-size="10" text-anchor="end">${y_top * frac:.2f}</text>'
+        )
+    ticks = sorted({x_min, x_max} | {float(t) for t in range(100, int(x_max) + 1, 100) if t > x_min})
+    gap = 0.08 * max(x_max - x_min, 1)
+    ticks = [t for t in ticks if t in (x_min, x_max) or (t - x_min > gap and x_max - t > gap)]
+    suffix = "" if view == "turn" else "K"
+    for t in ticks:
+        parts.append(
+            f'<text x="{px(t):.1f}" y="{h - 22}" fill="#8b949e" font-family="system-ui,sans-serif" font-size="10" text-anchor="middle">{t:g}{suffix}</text>'
+        )
+    x_label = (
+        f"turn position (start of each {CURVE_BAND}-turn band)"
+        if view == "turn"
+        else f"context tokens (start of each {CONTEXT_BAND // 1000}K band)"
+    )
+    parts.append(
+        f'<text x="{ml + pw / 2:.1f}" y="{h - 6}" fill="#8b949e" font-family="system-ui,sans-serif" font-size="10" text-anchor="middle">{x_label}</text>'
+    )
+    legend_x = float(w - mr)
+    for key, _ in reversed(groups):
+        label = CURVE_LABELS[key]
+        legend_x -= len(label) * 6.0 + 24
+        parts.append(f'<rect x="{legend_x:.1f}" y="30" width="10" height="10" rx="2" fill="{CURVE_COLORS[key]}"/>')
+        parts.append(
+            f'<text x="{legend_x + 14:.1f}" y="39" fill="#c9d1d9" font-family="system-ui,sans-serif" font-size="10">{html.escape(label)}</text>'
+        )
+    if view == "context" and rotate_threshold > 0 and x_min <= rotate_threshold / 1000.0 <= x_max:
+        rx = px(rotate_threshold / 1000.0)
+        parts.append(
+            f'<line x1="{rx:.1f}" y1="{mt}" x2="{rx:.1f}" y2="{mt + ph}" stroke="#d29922" stroke-width="1.2" stroke-dasharray="5 4"/>'
+        )
+        parts.append(
+            f'<text x="{rx + 4:.1f}" y="{mt + 12}" fill="#d29922" font-family="system-ui,sans-serif" font-size="9.5">router rotation {rotate_threshold // 1000}K</text>'
+        )
+    for gi, (key, g) in enumerate(groups):
+        color = CURVE_COLORS[key]
+        pts = [(px(x_of(b)), py(b["mean_cost_usd"])) for b in g[series_key]]
+        if len(pts) >= 2:
+            d_str = " ".join(f"{'M' if i == 0 else 'L'}{x:.1f},{y:.1f}" for i, (x, y) in enumerate(pts))
+            parts.append(f'<path d="{d_str}" fill="none" stroke="{color}" stroke-width="2.2"/>')
+        for x, y in pts:
+            parts.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3" fill="{color}"/>')
+        best = g.get("best_handoff")
+        if view == "turn" and best and best.get("turn"):
+            bx = px(min(float(best["turn"]), x_max))
+            parts.append(
+                f'<line x1="{bx:.1f}" y1="{mt}" x2="{bx:.1f}" y2="{mt + ph}" stroke="{color}" stroke-width="1.2" stroke-dasharray="5 4"/>'
+            )
+            parts.append(
+                f'<text x="{bx + 4:.1f}" y="{mt + 12 + 12 * gi}" fill="{color}" font-family="system-ui,sans-serif" font-size="9.5">N*={best["turn"]}</text>'
+            )
+    parts.append("</svg>")
+    return "\n".join(parts)
+
+
+def fmt_pct(val: float | None) -> str:
+    return f"{val:.1f}%" if val is not None else "n/a"
+
+
+def fmt_num(val: float | None) -> str:
+    return f"{val:.2f}" if val is not None else "n/a"
+
+
+def md_escape(text: str, table: bool = False) -> str:
+    cleaned = " ".join(str(text).splitlines()).strip()
+    escaped = html.escape(cleaned, quote=True)
+    if table:
+        escaped = escaped.replace("|", "\\|")
+    return escaped
+
+
+def _fmt_usd(val: float | None, digits: int = 2) -> str:
+    return f"${val:.{digits}f}" if val is not None else "n/a"
+
+
+def _fmt_k(val: int | None) -> str:
+    return f"{val / 1e3:.0f}K" if val is not None else "n/a"
+
+
+def _fmt_turn(val: float | int | None) -> str:
+    if val is None:
+        return "not reached"
+    return f"{val:g}"
+
+
+def render_lead_curve_lines(lc: dict[str, Any]) -> list[str]:
+    lines = [
+        "",
+        "## Lead-session cost curve",
+        "",
+        f"Window: files changed in the last {lc['window_days']} UTC days. Cost = API-equivalent USD from `usage.cost.total`. Only numbers are shown.",
+        "",
+    ]
+    rotate_raw = lc.get("rotate_threshold_tokens")
+    rotate_tokens = DEFAULT_ROTATE_THRESHOLD if rotate_raw is None else int(rotate_raw)
+    rotate_txt = f"{rotate_tokens // 1000}K" if rotate_tokens > 0 else "off"
+    decision = []
+    for key in ("routers", "panes"):
+        best = (lc.get(key) or {}).get("best_handoff")
+        if best and best.get("near_best_median_context") is not None:
+            decision.append(f"{CURVE_LABELS[key]} {_fmt_k(best['near_best_median_context'])} (turn {best['near_best_turn']})")
+    if decision:
+        lines.extend(
+            [
+                "**Input for the rotation threshold:** the latest handoff that keeps cost per turn within 10 % of the cheapest point, as median context: "
+                + "; ".join(decision)
+                + f". Router rotation used for this report (`OMP_AUTO_ROTATE_MAX_TOKENS`, default {DEFAULT_ROTATE_THRESHOLD // 1000}K): {rotate_txt}. The other numbers below are diagnostics.",
+                "",
+            ]
+        )
+    chart = render_curve_svg(lc)
+    chart_ctx = render_curve_svg(
+        lc, view="context", rotate_threshold=rotate_tokens
+    )
+    for key in ("routers", "panes"):
+        g = lc.get(key) or {}
+        label = CURVE_LABELS[key]
+        if not g.get("available"):
+            lines.extend([f"### {label}", "", "- No data: folder not found.", ""])
+            continue
+        if not g["sessions"]:
+            lines.extend([f"### {label}", "", f"- No priced session in the window ({g['unpriced_sessions']} without a priced turn).", ""])
+            continue
+        marks = {m["turn"]: m for m in g["past_marks"]}
+        thr = g["threshold"]
+        cum = g["cumulative"]
+        ho = g["handoffs"]
+        best = g.get("best_handoff")
+        note_label = "estimate" if ho["note_cost_is_estimate"] else "fixed header, no model call"
+        if best:
+            edge = " (at the last turn with data; the true minimum may be later)" if best["at_edge"] else ""
+            h_txt = "" if g["overhead_measured"] else "; no handoff note measured, H = 0"
+            best_txt = (
+                f"turn **{best['turn']}**{edge} ({_fmt_usd(best['cost_per_turn_usd'], 3)}/turn, median context {_fmt_k(best['median_context'])}); "
+                f"within 10 % until turn **{best['near_best_turn']}** (median context {_fmt_k(best['near_best_median_context'])}); "
+                f"fixed cohort of {best['cohort_sessions']} long sessions: turn {best['cohort_turn']}; "
+                f"at turn {best['max_turn_considered']}: {_fmt_usd(best['cost_per_turn_at_max_usd'], 3)}/turn{h_txt}"
+            )
+        else:
+            best_txt = f"n/a (fewer than {MIN_BEST_SESSIONS} sessions reach turn {BEST_MIN_TURN})"
+        if ho["count"]:
+            handoff_line = (
+                f"- Handoffs: **{ho['count']}** · successor first {ho['successor_first_turns']} turns: "
+                f"{_fmt_usd(ho['successor_first_turns_cost_usd'], 3)} (measured) · handoff note: "
+                f"{_fmt_usd(ho['note_cost_usd'], 3)} ({note_label}) · predecessor: "
+                f"{_fmt_turn(ho['predecessor_turns'])} turns, {_fmt_k(ho['predecessor_last_context'])} context"
+            )
+        else:
+            handoff_line = "- Handoffs: **0** found"
+        before_rot = g.get("segments_before_first_rotation")
+        regime = f"; files begun before the first auto-rotation (not cut): {before_rot}" if before_rot is not None else ""
+        lines.extend(
+            [
+                f"### {label}",
+                "",
+                f"- Sessions: **{g['sessions']}** ({g['sessions_200_plus']} past turn 200, {g['sessions_400_plus']} past turn 400) · turns: **{g['turns']}** · cost: **{_fmt_usd(g['cost_usd'])}**",
+                f"- Past turn 200: {fmt_pct(marks[200]['turns_pct'])} of turns, {fmt_pct(marks[200]['cost_pct'])} of cost",
+                f"- Past turn 400: {fmt_pct(marks[400]['turns_pct'])} of turns, {fmt_pct(marks[400]['cost_pct'])} of cost",
+                f"- Cost-growth threshold ({THRESH_FACTOR}x the early mean): turn **{_fmt_turn(thr['turn'])}** (baseline {_fmt_usd(thr['baseline_usd'], 3)}/turn, limit {_fmt_usd(thr['limit_usd'], 3)}); SAFO baseline (median of pooled turn costs): turn {_fmt_turn(g['threshold_safo']['turn'])}",
+                f"- Half of a session's cost is reached by turn {_fmt_turn(cum['turn_at_50pct'])}; 80 % by turn {_fmt_turn(cum['turn_at_80pct'])} (medians)",
+                f"- Cheapest handoff point N*: {best_txt}",
+                handoff_line,
+                f"- Sessions without a priced turn (free models): {g['unpriced_sessions']} (left out)" + regime,
+                "",
+                "| Turns | Turn count | Cost | Mean cost / turn | Mean context |",
+                "| --- | ---: | ---: | ---: | ---: |",
+            ]
+        )
+        for b in g["buckets"]:
+            lines.append(
+                f"| {b['label']} | {b['turns']} | {_fmt_usd(b['cost_usd'])} | {_fmt_usd(b['mean_cost_usd'], 3)} | {_fmt_k(b['mean_context'])} |"
+            )
+        lines.append("")
+    for svg in (chart, chart_ctx):
+        if svg:
+            lines.extend([svg, ""])
+    lines.extend(
+        [
+            "<details><summary>Lead-curve method</summary>",
+            "",
+            "- A turn is one assistant message with a `usage` object; its position is its index in the session file. Router segments are the files in `firstmate*` and `stack-*` bot session folders (one file per auto-rotation); pane sessions are the direct `*.jsonl` files of `~/.omp/agent/sessions` folders (subagent files are not read).",
+            "- Only priced turns (cost above 0) enter cost sums and means. Free promo models and rows without a cost keep their turn position; a file with no priced turn is left out and counted.",
+            f"- Curves: mean cost per priced turn per {CURVE_BAND}-turn band and per {CONTEXT_BAND // 1000}K-token context band, shown while at least {MIN_CURVE_SESSIONS} sessions price the band. Late bands come only from long sessions (survivor bias). Model prices differ; the priced turns are mostly Claude.",
+            f"- Threshold: m(k) is the mean priced cost at position k. Baseline = median of m(1..{THRESH_EARLY}); the result is the first turn n > {THRESH_EARLY} where the mean of m(n-{THRESH_WINDOW - 1}..n) is more than {THRESH_FACTOR}x the baseline. SAFO uses the median of pooled turn costs; per-turn cost is skewed, so that median sits below the means and the line trips at once.",
+            f"- N* = the N (from {BEST_MIN_TURN} to the last turn that {MIN_BEST_SESSIONS} sessions price) with the lowest (C(N) + H) / N, where C(N) = m(1) + ... + m(N) and H is the handoff note cost (0 for router rotations, whose start-up turns are inside m(1..3); for panes the median largest output cost in the predecessor's last {NOTE_TURNS} turns, an estimate). It treats every turn as the same unit of work, so it is a cost-per-turn figure, not a threshold recommendation. 'Within 10 %' is the last N whose value is at most {round((NEAR_BEST_FACTOR - 1) * 100)} % above the minimum. The fixed cohort repeats the rule on the sessions that reach the last turn considered.",
+            "- Handoffs: a router segment whose first user message has the auto-rotation header, paired with the previous segment; a pane session whose first user message says handoff, hand-off or handover, paired with the latest earlier session of the same folder. Message text is read only for this test and never stored or printed.",
+            "- Router segments end at the auto-rotation threshold (`OMP_AUTO_ROTATE_MAX_TOKENS`, default 180K); files begun before the first recorded auto-rotation are not cut.",
+            "",
+            "</details>",
+        ]
+    )
+    return lines
+
+
+def render_markdown(data: dict[str, Any]) -> str:
+    r7 = data["rolling_7d"]
+    r30 = data["rolling_30d"]
+    weekly = data["weekly"]
+    weeks = [row["week"] for row in weekly]
+    top_skips = data["autogrind_top_skips"]
+    top_skip_label = (
+        f"{md_escape(top_skips[0]['reason'])} ({top_skips[0]['count']})" if top_skips else "none"
+    )
+
+    chart_comp = render_trend_svg(
+        "Weekly completion rate vs stall/timeout rate (%)",
+        weeks,
+        [
+            ("Completion %", "#3fb950", [r["completion_rate_pct"] for r in weekly]),
+            ("Stall/timeout %", "#f85149", [r["stall_rate_pct"] for r in weekly]),
+        ],
+        y_max=100.0,
+        y_suffix="%",
+    )
+    chart_ci = render_trend_svg(
+        "Weekly first-pass CI rate (%)",
+        weeks,
+        [
+            ("First-pass CI %", "#58a6ff", [r["first_pass_ci_pct"] for r in weekly]),
+        ],
+        y_max=100.0,
+        y_suffix="%",
+    )
+    chart_skips = render_bar_svg("Top autogrind skip/block reasons (current snapshot)", top_skips)
+
+    lines = [
+        "# Harness session evals",
+        "",
+        f"As of **{data['as_of']}** (rolling 7d / 30d summary; generated {data['generated_at']}).",
+        "",
+        f"- **Completion rate (7d / 30d):** {fmt_pct(r7['completion_rate_pct'])} ({r7['done']} done) / {fmt_pct(r30['completion_rate_pct'])} ({r30['done']} done)",
+        f"- **Stall/timeout rate (7d / 30d):** {fmt_pct(r7['stall_rate_pct'])} ({r7['stalled']} stalled; {r7['spawns']} spawns) / {fmt_pct(r30['stall_rate_pct'])} ({r30['stalled']} stalled; {r30['spawns']} spawns)",
+        f"- **Receipt-reported first-pass CI rate (7d / 30d):** {fmt_pct(r7['first_pass_ci_pct'])} ({r7['ci_first_pass']}/{r7['ci_recorded']} receipts) / {fmt_pct(r30['first_pass_ci_pct'])} ({r30['ci_first_pass']}/{r30['ci_recorded']} receipts)",
+        f"- **Avg review/fix rounds (7d / 30d):** {fmt_num(r7['avg_review_rounds'])} (n={r7['review_rounds_count']}) / {fmt_num(r30['avg_review_rounds'])} (n={r30['review_rounds_count']})",
+        f"- **Top autogrind skip/block reason:** {top_skip_label} ({data['autogrind_skipped_total']} skipped cards in current snapshot)",
+        "",
+        "## Completion vs stall/timeout trend",
+        "",
+        chart_comp,
+        "",
+        "## First-pass CI trend",
+        "",
+        chart_ci,
+        "",
+        "## Weekly metrics",
+        "",
+        "| Week | Spawns | Done | Stalled | Completion % | Stall % | First-pass CI % | Avg review rounds |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for r in weekly:
+        ci_cell = f"{fmt_pct(r['first_pass_ci_pct'])} ({r['ci_first_pass']}/{r['ci_recorded']})" if r["ci_recorded"] else "n/a"
+        rev_cell = f"{fmt_num(r['avg_review_rounds'])} (n={r['review_rounds_count']})" if r["review_rounds_count"] else "n/a"
+        lines.append(
+            f"| {r['week']} | {r['spawns']} | {r['done']} | {r['stalled']} | {fmt_pct(r['completion_rate_pct'])} | {fmt_pct(r['stall_rate_pct'])} | {ci_cell} | {rev_cell} |"
+        )
+
+    lines.extend(
+        [
+            "",
+            "## Top autogrind skip and block reasons",
+            "",
+        ]
+    )
+    if chart_skips:
+        lines.append(chart_skips)
+        lines.append("")
+    lines.extend(
+        [
+            "| Reason | Cards |",
+            "| --- | ---: |",
+        ]
+    )
+    for it in top_skips:
+        lines.append(f"| {md_escape(it['reason'], table=True)} | {it['count']} |")
+    if not top_skips:
+        lines.append("| (none) | 0 |")
+
+    tok = data.get("token_audit") or {}
+    if tok.get("available"):
+        lines.extend(
+            [
+                "",
+                "## Token Re-Read and Session Bloat Audit",
+                "",
+                f"- Active sessions scanned: **{tok['sessions_scanned']}** ({tok['turns']} assistant turns)",
+                f"- Total tokens: **{tok['total_tokens'] / 1e6:.1f}M** · Cache-read (re-reads): **{fmt_pct(tok.get('cache_read_pct'))}** · Output: **{fmt_pct(tok.get('output_pct'))}**",
+                f"- API-equivalent cost: **${tok['api_equiv_cost_usd']:.2f}** · Recorded auto-rotations: **{tok['rotation_count']}** (threshold {tok['threshold_tokens'] // 1000}K)",
+                f"- Bloated router sessions (>= {tok['threshold_tokens'] // 1000}K ctx): **{len(tok.get('bloated_routers') or [])}**",
+                "",
+            ]
+        )
+        top_sess = tok.get("top_sessions") or []
+        if top_sess:
+            chart_tok = render_bar_svg(
+                "Top Active Discord Sessions (Millions of Tokens)",
+                [{"reason": s["key"], "count": round(s["total_tokens"] / 1e6, 1)} for s in top_sess[:8]],
+            )
+            if chart_tok:
+                lines.append(chart_tok)
+                lines.append("")
+            lines.extend(
+                [
+                    "| Session | Turns | Total Tokens | Avg / Turn | Current Ctx | Cache Read | API-Equiv Cost |",
+                    "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+                ]
+            )
+            for s in top_sess:
+                lines.append(
+                    f"| `{md_escape(s['key'], table=True)}` | {s['turns']} | {s['total_tokens'] / 1e6:.1f}M | "
+                    f"{s['avg_tokens_per_turn'] / 1e3:.1f}K | {s['current_context'] / 1e3:.1f}K | "
+                    f"{fmt_pct(s.get('cache_read_pct'))} | ${s['api_equiv_cost_usd']:.2f} |"
+                )
+
+    lc = data.get("lead_curve") or {}
+    if lc.get("available"):
+        lines.extend(render_lead_curve_lines(lc))
+
+    rt = data.get("routine_audit") or {}
+    if rt.get("available"):
+        lines.extend(
+            [
+                "",
+                "## Routine and Timer Hygiene",
+                "",
+                f"- Total user timers: **{rt['total_timers']}** · Expired one-shot timers: **{rt['expired_oneshots_count']}**",
+                "",
+            ]
+        )
+        expired_units = rt.get("expired_units") or []
+        if expired_units:
+            lines.extend(["| Expired One-Shot Timer | Status |", "| --- | --- |"])
+            for u in expired_units:
+                lines.append(f"| `{md_escape(u, table=True)}` | expired (no next run) |")
+    elif rt.get("unreachable"):
+        lines.extend(
+            [
+                "",
+                "## Routine and Timer Hygiene",
+                "",
+                "- Not available in this render: it ran without the user systemd bus (for example an isolated job). "
+                "Render on the host (`scripts/fm-harness-evals --render`) to fill this section.",
+                "",
+            ]
+        )
+
+    lines.extend(
+        [
+            "",
+            "<details><summary>Method</summary>",
+            "",
+            "- Read-only scan of `items.json`, `spawned.jsonl`, `fm-spawn.log`, `autogrind.json`, and `autogrind.log`. No tracker or log file is modified.",
+            "- Completion rate = `done / (done + blocked + partial)` per bucket.",
+            "- Stall/timeout rate = `blocked` or `partial` cards matching harness stall/no-receipt/needs-check/4h-cap markers divided by tracked outcomes (`done + blocked + partial`), ensuring the numerator is strictly a subset of the denominator.",
+            "- Receipt-reported first-pass CI rate counts receipts mentioning CI/pipeline status without retry/rerun/failure markers (self-reported in receipt notes; unrecorded retries are not captured).",
+            "- Review/fix rounds parse explicit round counts from receipt notes (and count `fresh-context review clean` as 1 round).",
+            "- Generated by `scripts/fm-harness-evals` for card [harness-session-evals](https://omarchy-rig.example-tailnet.ts.net/reports/firstmate/?item=harness-session-evals).",
+            "",
+            "</details>",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Compute deterministic harness session evals.")
+    parser.add_argument("--items", type=pathlib.Path, default=DEFAULT_ITEMS)
+    parser.add_argument("--spawned", type=pathlib.Path, default=DEFAULT_SPAWNED)
+    parser.add_argument("--spawn-log", type=pathlib.Path, default=DEFAULT_SPAWN_LOG)
+    parser.add_argument("--autogrind-json", type=pathlib.Path, default=DEFAULT_AUTOGRIND_JSON)
+    parser.add_argument("--autogrind-log", type=pathlib.Path, default=DEFAULT_AUTOGRIND_LOG)
+    parser.add_argument("--sessions-dir", type=pathlib.Path, default=None)
+    parser.add_argument("--rotations-log", type=pathlib.Path, default=None)
+    parser.add_argument("--rotate-threshold", type=int, default=DEFAULT_ROTATE_THRESHOLD)
+    parser.add_argument("--timers-json", type=pathlib.Path, default=None)
+    parser.add_argument("--pane-sessions-dir", type=pathlib.Path, default=None, help="OMP pane sessions folder for the lead-session curve")
+    parser.add_argument("--curve-days", type=int, default=DEFAULT_CURVE_DAYS, help="Lead-session curve window in UTC days")
+    parser.add_argument("--skip-host-timers", action="store_true")
+    parser.add_argument("--weeks", type=int, default=6)
+    parser.add_argument("--now", type=str, default=None, help="Override UTC date (YYYY-MM-DD)")
+    parser.add_argument("--json", action="store_true", help="Print JSON metrics to stdout")
+    parser.add_argument("--markdown-out", type=pathlib.Path, default=None)
+    parser.add_argument("--render", action="store_true", help="Render dark report-page HTML")
+    parser.add_argument("--topic", type=str, default=DEFAULT_TOPIC)
+    parser.add_argument("--web-root", type=pathlib.Path, default=DEFAULT_WEB_ROOT)
+    parser.add_argument("--report-page-bin", type=str, default="report-page")
+    args = parser.parse_args(argv)
+
+    now_date = parse_now(args.now)
+    is_host_default = args.items == DEFAULT_ITEMS
+    sessions_dir = args.sessions_dir if args.sessions_dir is not None else (DEFAULT_SESSIONS_DIR if is_host_default else None)
+    rotations_log = args.rotations_log if args.rotations_log is not None else (DEFAULT_ROTATIONS_LOG if is_host_default else None)
+    pane_sessions_dir = (
+        args.pane_sessions_dir
+        if args.pane_sessions_dir is not None
+        else (DEFAULT_PANE_SESSIONS_DIR if is_host_default else None)
+    )
+    skip_host_timers = args.skip_host_timers or (not is_host_default and args.timers_json is None)
+    data = compute_evals(
+        items_path=args.items,
+        spawned_path=args.spawned,
+        spawn_log_path=args.spawn_log,
+        autogrind_json_path=args.autogrind_json,
+        autogrind_log_path=args.autogrind_log,
+        now_date=now_date,
+        weeks=args.weeks,
+        sessions_dir=sessions_dir,
+        rotations_log=rotations_log,
+        rotate_threshold=args.rotate_threshold,
+        timers_json=args.timers_json,
+        skip_host_timers=skip_host_timers,
+        pane_sessions_dir=pane_sessions_dir,
+        curve_days=args.curve_days,
+    )
+
+    md = render_markdown(data)
+    if args.markdown_out:
+        args.markdown_out.parent.mkdir(parents=True, exist_ok=True)
+        args.markdown_out.write_text(md, encoding="utf-8")
+
+    if args.render:
+        with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as tf:
+            tf.write(md)
+            tmp_md = pathlib.Path(tf.name)
+        try:
+            subprocess.run(
+                [args.report_page_bin, str(tmp_md), args.topic, str(args.web_root)],
+                check=True,
+            )
+        finally:
+            tmp_md.unlink(missing_ok=True)
+
+    if args.json:
+        print(json.dumps(data, indent=2))
+    elif not args.render and not args.markdown_out:
+        print(md)
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

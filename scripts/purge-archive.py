@@ -4,12 +4,13 @@ have scanned its OMP sessions. The OMP chat logs stay on disk as the record (lik
 
 Candidates: channels of closed mirrored panes (agents.json entry archived=true) and every channel still in a
 legacy 📦 Archive category (config mirror.categories.archive / mirror.archives, if any are left).
-Rule (owner 2026-11-05, msg 100000000000000053, supersedes the 2026-11-01 40-channel gate, which is gone):
+Rule (owner 2026-11-05, msg 100000000000000128, supersedes the 2026-11-01 40-channel gate, which is gone):
 a channel with no message for 7 days whose job is done and that holds no open work is deleted, in any category.
 A candidate is deleted only when ALL of these hold:
-  (a) idle: no Discord message and no OMP log write for IDLE_DAYS days (7 unless --idle-days N says otherwise);
+  (a) idle: no Discord message and no OMP log write for IDLE_DAYS days (7 unless --idle-days N says otherwise; config
+      mirror.stackIdleDays {stack: days} gives the channels in one stack's categories a shorter time);
   (b) the learners are done with it. Learners that read per-session OMP logs:
-        daily-skill-bot (nightly 04:00 aar-loop over ~/.omp/agent/sessions + the bot's sessions folder, main+Second).
+        daily-skill-bot (nightly 04:00 aar-loop over ~/.omp/agent/sessions + the bot's sessions folder, rig+Mac).
       It collects metrics over EVERY session of its window but sends only the 40 most informative of ~180 per day
       to the model (DSB_MAX_SESSIONS cost cap), so most sessions never get a per-session marker
       (runs/<day>/batch-NN.json + batch-NN.aar.json). Waiting for a marker held ~300 channels forever (card
@@ -28,19 +29,23 @@ A candidate is deleted only when ALL of these hold:
 --drop-categories: afterwards, delete empty legacy archive categories and every stack category (mirror.stackCategories)
   that has had 0 channels for an hour (EMPTY_CAT_GRACE_MS, seen empty on two runs; state in empty-stack-cats.json); its id
   leaves config.json and the mirror makes the stack's category again on demand (owner 2026-11-07, card channel-purge-stuck).
-Usage: purge-archive.py [--dry-run] [--json] [--drop-categories] [--ignore-learned] [--empty-dupes] [--idle-days N] [--drop-oldest N]
+Usage: purge-archive.py [--dry-run] [--json] [--drop-categories] [--ignore-learned] [--empty-dupes] [--idle-days N] [--drop-oldest N] [--relink-saved]
 --idle-days N: idle days before a delete (default 7, the owner rule; the daily run passes 7 explicitly).
 --drop-oldest N (owner 2026-11-07, server at the 500-channel limit): delete only the N (1..10) unprotected candidates with the
   oldest last activity, in any category, without waiting for the learners; each gets a JSON + HTML copy first. The bot runs it
   with --hold id,id,... (channels it uses right now; always held).
 --ignore-learned: owner override (2026-10-24): delete idle channels without waiting for the learners; protected holds (open card, ask menu, queued job, keep list) still apply; OMP logs stay on disk.
 --empty-dupes (owner 2026-10-25, hourly timer): also delete a closed pane channel (agents.json entry archived, no live
-  pane uses it) in a pane mirror category (mirror.categories.local/peer, mirror.overflow/overflowSecond, mirror.stackCategories) that has NO OMP session log
+  pane uses it) in a pane mirror category (mirror.categories.local/peer, mirror.overflow/overflowMac, mirror.stackCategories) that has NO OMP session log
   and NO message or thread (nothing to learn, nothing to copy). Without it such a channel is held forever: after the
   2026-10-24 reboots the P6 resume opened duplicate tabs, the mirror made 20 empty duplicate channels for them, and the
-  full 🖥️ Main category (50/50) then blocked every new pane channel. The delete step re-reads the messages and threads
-  and holds the channel if any exist. The JSON record is written to deleted-archive/ like every other delete."""
-import glob, json, os, re, subprocess, sys, time, urllib.request, urllib.error
+  full 🖥️ Rig category (50/50) then blocked every new pane channel. The delete step re-reads the messages and threads
+  and holds the channel if any exist. The JSON record is written to deleted-archive/ like every other delete.
+Saved-copy links (card ux-stable-threads-links, owner 2026-11-12): after the deletes, every card whose l/src/q links a
+  deleted channel or one of its threads (a JSON copy in deleted-archive/ and no longer in the guild) points at its saved
+  copy: an HTML page under reports/web/discord-archive/ (rendered when missing), written via `fm relink`. Each run also
+  repairs earlier deletes. --relink-saved: only this step (one channel-list read, no delete); --dry-run writes nothing."""
+import glob, json, os, re, subprocess, sys, time, urllib.parse, urllib.request, urllib.error
 
 HOME = os.path.expanduser("~")
 args = sys.argv[1:]
@@ -49,7 +54,7 @@ AS_JSON = "--json" in args
 DROP_CATS = "--drop-categories" in args
 IGNORE_LEARNED = "--ignore-learned" in args
 EMPTY_DUPES = "--empty-dupes" in args
-# Owner 2026-11-05 (msg 100000000000000053, cards channel-cleanup-week, channel-purge-stuck): every eligible channel idle
+# Owner 2026-11-05 (msg 100000000000000128, cards channel-cleanup-week, channel-purge-stuck): every eligible channel idle
 # >= IDLE_DAYS (no message, no log write) is deleted, in any category; the 40-channel gate of 2026-11-01 is superseded.
 IDLE_DAYS = 7.0
 if "--idle-days" in args:
@@ -75,7 +80,8 @@ if "--hold" in args:
     v = args[i + 1] if i + 1 < len(args) else ""
     if re.fullmatch(r"\d+(,\d+)*", v): HOLD = set(v.split(",")); args = args[:i] + args[i + 2:]
     else: HOLD = None; args = args[:i] + args[i + 1:]
-UNKNOWN = [a for a in args if a not in ("--dry-run", "--json", "--drop-categories", "--ignore-learned", "--empty-dupes")]
+RELINK_ONLY = "--relink-saved" in args
+UNKNOWN = [a for a in args if a not in ("--dry-run", "--json", "--drop-categories", "--ignore-learned", "--empty-dupes", "--relink-saved")]
 if IDLE_DAYS is not None and IDLE_DAYS <= 0: UNKNOWN.append("--idle-days needs a positive number")
 if DROP_OLDEST is not None and not 1 <= DROP_OLDEST <= DROP_MAX: UNKNOWN.append(f"--drop-oldest needs a number from 1 to {DROP_MAX}")
 if HOLD is None: UNKNOWN.append("--hold needs comma-separated channel ids")
@@ -83,8 +89,13 @@ if UNKNOWN:
     sys.exit("unknown option(s): " + " ".join(UNKNOWN) + " (a typo must never run a real purge)")
 BOT = f"{HOME}/.local/share/omp-discord-bot"
 DSB_RUNS = f"{HOME}/.local/state/daily-skill-bot/runs"
-OUT = f"{HOME}/.local/state/omp-discord/deleted-archive/{time.strftime('%Y%m%dT%H%M%S')}"
+SAVED_ROOT = f"{HOME}/.local/state/omp-discord/deleted-archive"
+OUT = f"{SAVED_ROOT}/{time.strftime('%Y%m%dT%H%M%S')}"
+HTML_DIR = f"{HOME}/Documents/reports/web/discord-archive"
+ITEMS = f"{HOME}/Documents/reports/web/firstmate/items.json"
+DEFAULT_AUTH_DROPS_CHANNEL_ID = "100000000000000159"
 DISCORD_EPOCH = 1420070400000
+CAT_IDLE_DAYS = {}  # category id -> idle days of its stack (filled in main from config mirror.stackIdleDays)
 PANE_CATS = set()  # pane mirror categories (filled in main from config); empty = no channel is an empty duplicate
 
 
@@ -92,7 +103,6 @@ def snowflake_ms(i):
     return (int(i) >> 22) + DISCORD_EPOCH if i else 0
 
 
-IDLE_MS = IDLE_DAYS * 86400000
 EMPTY_CAT_GRACE_MS = 3600_000
 EMPTY_CATS_STATE = f"{HOME}/.local/state/omp-discord/empty-stack-cats.json"
 LEARNER_WINDOWS = []  # [(start, end)] epoch ms of completed daily daily-skill-bot runs; filled in main
@@ -134,21 +144,82 @@ def empty_stack_cats(chans, stack_ids, seen, now_ms):
     return drop, new_seen
 
 
+def plan_overflow_consolidation(chans, mcfg, limit=50, now_ms=None):
+    """Plan packing channels from numbered overflow categories into earlier categories in the same group when
+    capacity (< limit) permits. Covers mirror.stackCategories[stack][1:] -> earlier and mirror.overflow/overflowMac
+    -> local/peer (and earlier overflow). Returns (moves, empty_overflow_ids) where moves is
+    [(channel_id, channel_name, from_cat_id, to_cat_id)]. An already-empty overflow category is only included in
+    empty_overflow_ids when it is at least EMPTY_CAT_GRACE_MS old (avoiding races with Mirror.addStackCategory)."""
+    cats = {c["id"] for c in chans if c.get("type") == 4}
+    by_parent = {}
+    for c in chans:
+        if c.get("type") != 4:
+            by_parent.setdefault(c.get("parent_id"), []).append(c)
+    groups = []
+    sc = (mcfg or {}).get("stackCategories") or {}
+    if isinstance(sc, dict):
+        for ids in sc.values():
+            if isinstance(ids, list):
+                existing = [x for x in ids if isinstance(x, str) and x in cats]
+                if len(existing) >= 2:
+                    groups.append(existing)
+    base_cats = (mcfg or {}).get("categories") or {}
+    for base_key, ov_key in (("local", "overflow"), ("peer", "overflowMac")):
+        primary = base_cats.get(base_key)
+        ov_list = (mcfg or {}).get(ov_key) or []
+        if isinstance(primary, str) and primary in cats and isinstance(ov_list, list):
+            existing_ov = [x for x in ov_list if isinstance(x, str) and x in cats and x != primary]
+            if existing_ov:
+                groups.append([primary] + existing_ov)
+    moves, empty_ov = [], []
+    for group in groups:
+        counts = {cid: len(by_parent.get(cid, [])) for cid in group}
+        # Pack from the last overflow category toward earlier categories so tail overflows empty first.
+        for idx in range(len(group) - 1, 0, -1):
+            ov = group[idx]
+            kids = list(by_parent.get(ov, []))
+            moved_from_ov = 0
+            for ch in kids:
+                dst = next((c for c in group[:idx] if counts[c] < limit), None)
+                if dst is None:
+                    break
+                moves.append((ch["id"], ch.get("name", ""), ov, dst))
+                counts[dst] += 1
+                counts[ov] -= 1
+                moved_from_ov += 1
+            if counts[ov] == 0:
+                if moved_from_ov > 0 or now_ms is None or (now_ms - snowflake_ms(ov) >= EMPTY_CAT_GRACE_MS):
+                    empty_ov.append(ov)
+    return moves, empty_ov
+
+
 def drop_stack_ids(cfg_file, ids):
-    """Remove category ids from config.json mirror.stackCategories (a stack with no id left is removed): backup copy,
-    then an atomic rename (0600) of a temp file of our own (the bot's saveMirrorValue uses config.json.tmp). When the
-    file changed while we worked (the bot saved), nothing is written; the bot then drops deleted ids itself on its next
-    main sync. Returns True when the file changed."""
+    """Remove category ids from config.json mirror.stackCategories, mirror.overflow, and mirror.overflowMac
+    (a stack with no id left is removed): backup copy, then an atomic rename (0600) of a temp file of our own
+    (the bot's saveMirrorValue uses config.json.tmp). When the file changed while we worked (the bot saved), nothing
+    is written; the bot then drops deleted ids itself on its next rig sync. Returns True when the file changed."""
     raw = open(cfg_file).read()
     cfg = json.loads(raw)
-    sc = (cfg.get("mirror") or {}).get("stackCategories")
-    if not isinstance(sc, dict): return False
-    out = {}
-    for s, lst in sc.items():
-        keep = [x for x in lst if x not in ids] if isinstance(lst, list) else lst
-        if keep != []: out[s] = keep
-    if out == sc: return False
-    cfg["mirror"]["stackCategories"] = out
+    mirror = cfg.get("mirror") or {}
+    changed = False
+    sc = mirror.get("stackCategories")
+    if isinstance(sc, dict):
+        out = {}
+        for s, lst in sc.items():
+            keep = [x for x in lst if x not in ids] if isinstance(lst, list) else lst
+            if keep != []: out[s] = keep
+        if out != sc:
+            mirror["stackCategories"] = out
+            changed = True
+    for ov_key in ("overflow", "overflowMac"):
+        ov_list = mirror.get(ov_key)
+        if isinstance(ov_list, list):
+            keep = [x for x in ov_list if x not in ids]
+            if keep != ov_list:
+                mirror[ov_key] = keep
+                changed = True
+    if not changed: return False
+    cfg["mirror"] = mirror
     tmp = f"{cfg_file}.purge-archive-{os.getpid()}.tmp"
     write_private(f"{cfg_file}.before-stackcat-drop-{int(time.time() * 1000)}", raw)
     write_private(tmp, json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
@@ -190,7 +261,7 @@ def learner_markers():
 
 
 class MacUnreachable(Exception):
-    """The Second did not answer, so whether its OMP session log exists is unknown (the channel is held)."""
+    """The Mac did not answer, so whether its OMP session log exists is unknown (the channel is held)."""
 
 
 def session_logs(cid, entry):
@@ -200,20 +271,20 @@ def session_logs(cid, entry):
         # The learners never read __*.jsonl (__advisor.jsonl repeats the main session; daily-skill-bot collect.py), so a
         # marker for it can never exist; requiring one held such channels forever (card channel-cleanup-week, 2026-11-05).
         if os.path.basename(p).startswith("__"): continue
-        out.append((p, "main", os.stat(p).st_mtime * 1000))
+        out.append((p, "rig", os.stat(p).st_mtime * 1000))
     sf = (entry or {}).get("sessionFile")
     if sf:
-        if (entry or {}).get("machine") == "second":
-            r = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "peer-host", "stat", "-c", "%Y", sf],
+        if (entry or {}).get("machine") == "mac":
+            r = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "omarchy-mac", "stat", "-c", "%Y", sf],
                                capture_output=True, text=True)
             if r.returncode == 0 and r.stdout.strip().isdigit():
-                out.append((sf, "second", int(r.stdout.strip()) * 1000))
+                out.append((sf, "mac", int(r.stdout.strip()) * 1000))
             elif not (r.returncode == 1 and re.search(r"^stat: cannot stat(x)? .*: No such file or directory$", r.stderr.strip(), re.M)):
-                # ssh itself failed (255: Second asleep/offline) or stat broke: never read that as "no log on disk" (that
+                # ssh itself failed (255: Mac asleep/offline) or stat broke: never read that as "no log on disk" (that
                 # would allow a delete). Only stat's own "No such file" with exit 1 counts as absent (review 2026-11-07).
                 raise MacUnreachable(sf)
         elif os.path.exists(sf):
-            out.append((sf, "main", os.stat(sf).st_mtime * 1000))
+            out.append((sf, "rig", os.stat(sf).st_mtime * 1000))
     return out
 
 
@@ -242,11 +313,35 @@ def pick_oldest(rows, n):
     return [r["id"] for r in ok[: max(0, min(n, DROP_MAX))]]
 
 
-def idle_reason(last_ms, now_ms):
-    """Hold reason when the channel was active within IDLE_DAYS, else None."""
-    if now_ms - last_ms >= IDLE_MS: return None
+def stack_idle_days(mcfg):
+    """Owner 2026-11-15 (card vertex-discord-consolidate, msg 100000000000000160): finished channels of one stack may
+    go after fewer idle days, so the stack fits in one category. config mirror.stackIdleDays {stack: days} ->
+    {category id: days} over mirror.stackCategories. Invalid values (not a number, <= 0) are ignored."""
+    out = {}
+    days = mcfg.get("stackIdleDays") if isinstance(mcfg, dict) else None
+    cats = mcfg.get("stackCategories") if isinstance(mcfg, dict) else None
+    if not isinstance(days, dict) or not isinstance(cats, dict): return out
+    for stack, d in days.items():
+        if isinstance(d, bool) or not isinstance(d, (int, float)) or d <= 0: continue
+        try: d = float(d)
+        except OverflowError: continue
+        ids = cats.get(stack)
+        for cid in ids if isinstance(ids, list) else []:
+            if isinstance(cid, str) and cid: out[cid] = min(out.get(cid, d), d)  # a shared category: the shorter rule
+    return out
+
+
+def idle_days_for(cat):
+    """Idle days for a channel in category `cat`: the shorter of IDLE_DAYS and its stack's own rule."""
+    return min(IDLE_DAYS, CAT_IDLE_DAYS.get(cat or "", IDLE_DAYS))
+
+
+def idle_reason(last_ms, now_ms, cat=None):
+    """Hold reason when the channel was active within its idle days (idle_days_for), else None."""
+    days = idle_days_for(cat)
+    if now_ms - last_ms >= days * 86400000: return None
     return (f"active {(now_ms - last_ms) / 86400000:.1f} days ago (" + time.strftime("%m-%d %H:%M", time.localtime(last_ms / 1000))
-            + f"); deleted after {IDLE_DAYS:g} idle days")
+            + f"); deleted after {days:g} idle days")
 
 
 def decide(c, entry, marks, protected_reason, windows=None, now_ms=None):
@@ -267,17 +362,17 @@ def decide(c, entry, marks, protected_reason, windows=None, now_ms=None):
     closed = not entry or bool(entry.get("archived"))  # no entry = a legacy 📦 Archive channel of a long-closed job
     msg_ms = snowflake_ms(c.get("last_message_id") or c["id"])
     try: logs = session_logs(c["id"], entry)
-    except MacUnreachable: return False, "Second unreachable: cannot check its OMP session log"
+    except MacUnreachable: return False, "Mac unreachable: cannot check its OMP session log"
     if not logs:
         if EMPTY_DUPES and entry and entry.get("archived") and c.get("parent_id") in PANE_CATS and not c.get("last_message_id"):
             return True, EMPTY_REASON
         if not closed: return False, "no OMP session log on disk (pane is live)"
-        why = idle_reason(msg_ms, now_ms)
+        why = idle_reason(msg_ms, now_ms, c.get("parent_id"))
         if why: return False, "no OMP session log on disk; " + why
         # Card channel-purge-stuck: nothing on disk for the learners to process, so only the idle rule and the holds apply.
         return True, f"idle {(now_ms - msg_ms) / 86400000:.1f} days, no OMP session log on disk (nothing for the learners)"
     last = max([msg_ms] + [m for _, _, m in logs])
-    why = idle_reason(last, now_ms)
+    why = idle_reason(last, now_ms, c.get("parent_id"))
     if why: return False, why
     if IGNORE_LEARNED:
         return True, f"owner override: deleted before the learners ({len(logs)} log(s) kept on disk)"
@@ -292,6 +387,15 @@ def decide(c, entry, marks, protected_reason, windows=None, now_ms=None):
                        + "); the learner never read it")
     return True, (f"idle {(now_ms - last) / 86400000:.1f} days; daily-skill-bot read its log(s) in its daily run but its cost cap "
                   + f"left {len(unsampled)} of {len(logs)} unsampled for the model; logs kept on disk for the learners")
+
+
+def drop_category(api, cat):
+    """delete_gone_ok for a category; None when Discord refuses (HTTP 403: the bot may not delete this category).
+    Card vertex-discord-consolidate (2026-11-15): one refused 📦 category stopped the run before the stack categories."""
+    try: return delete_gone_ok(api, f"/channels/{cat}")
+    except urllib.error.HTTPError as e:
+        if e.code != 403: raise
+        print(f"skip category {cat}: Discord refused the delete (403); it stays", file=sys.stderr); return None
 
 
 def delete_gone_ok(api, path):
@@ -362,11 +466,65 @@ def newest_ms(copy):
 def html_copy(path, cid):
     """Render the JSON safety copy at path as ~/Documents/reports/web/discord-archive/<cid>.html (archive-to-html.py).
     Returns the page path, or None when rendering failed (the caller then holds the channel)."""
-    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "archive-to-html.py")
-    out = f"{HOME}/Documents/reports/web/discord-archive/{cid}.html"
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ops", "archive-to-html.py")
+    out = f"{HTML_DIR}/{cid}.html"
     try: r = subprocess.run([sys.executable, script, path], capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.SubprocessError): return None
     return out if r.returncode == 0 and os.path.exists(out) and os.path.getsize(out) > 0 else None
+
+
+def saved_url(dash, cid):
+    """The link a card gets for a deleted channel: its HTML copy on the reports site (the origin of config dashboardUrl,
+    else a /reports/ path that the dashboard maps to its host). Never the JSON copy: that is a private local file."""
+    u = urllib.parse.urlsplit(dash or "")
+    return (f"{u.scheme}://{u.netloc}" if u.scheme in ("http", "https") and u.netloc else "") + f"/reports/discord-archive/{cid}.html"
+
+
+def deleted_copies(live):
+    """(channel id -> newest JSON safety copy, thread id -> channel id) for deleted channels. Deleted = a copy in
+    deleted-archive/<run>/<id>-<name>.json (run dirs sort by time) AND the id is not in `live` (the guild's channel ids
+    now): the copy is written before the delete, and a channel can still be held after it. Threads go with their channel."""
+    copies = {}
+    for p in sorted(glob.glob(f"{SAVED_ROOT}/*/*.json")):
+        m = re.match(r"(\d{15,21})-", os.path.basename(p))
+        if m and m.group(1) not in live: copies[m.group(1)] = p
+    threads = {}
+    for c, p in copies.items():
+        try: ts = json.load(open(p)).get("threads") or []
+        except (OSError, ValueError, AttributeError): continue  # an unreadable copy: its channel id still counts
+        threads.update({str(t["id"]): c for t in ts if isinstance(t, dict) and t.get("id")})
+    return copies, threads
+
+
+def relink_pass(items, dash, live, dry=False):
+    """Card ux-stable-threads-links: point every card that links a deleted channel (or a thread of it, or an older
+    saved-copy link of it) at its saved copy. The links found here are a superset; `fm relink` (FM_BIN overrides the
+    repo's kit/bin/fm) decides what changes, in ONE call for all channels (one read, at most one write), so the rule
+    lives in one place and settled cards change nothing. A channel whose HTML copy does not render is skipped and
+    tried again on the next run. Returns fm's change lines and one "... failed: ..." line per problem."""
+    if not live:  # a wrong guild or a permission error: every copy would look deleted, held channels too
+        return ["saved-copy relink failed: the guild channel list is empty"]
+    copies, threads = deleted_copies(live)
+    owner = {**threads, **{c: c for c in copies}}
+    ids = {}
+    for it in items:
+        found = [ch for f in ("l", "src", "q") if isinstance(it.get(f), str) for ch in re.findall(r"discord\.com/channels/(?:\d+|@me)/(\d+)", it[f])]
+        found += re.findall(r"/reports/discord-archive/(\d+)\.html", str(it.get("l") or ""))
+        for ch in found:
+            if ch in owner: ids.setdefault(owner[ch], {owner[ch]}).add(ch)
+    out, pairs = [], []
+    for cid in sorted(ids):
+        # A dry run renders nothing: it shows the link the page would get.
+        if not (os.path.exists(f"{HTML_DIR}/{cid}.html") or dry or html_copy(copies[cid], cid)):
+            out.append(f"relink {cid} failed: HTML copy did not render (the next run tries again)"); continue
+        pairs += [",".join(sorted(ids[cid])), saved_url(dash, cid)]
+    if not pairs: return out
+    fm = os.environ.get("FM_BIN") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "kit", "bin", "fm")
+    try: r = subprocess.run([sys.executable, fm, "relink", *pairs] + (["--dry-run"] if dry else []), capture_output=True, text=True,
+                            timeout=300, env={**os.environ, "FM_ITEMS": ITEMS, "FM_BY": "purge-archive"})
+    except (OSError, subprocess.SubprocessError) as e: return out + [f"fm relink failed: {e}"]
+    if r.returncode != 0: return out + [f"fm relink failed: {(r.stderr or r.stdout).strip()[-300:]}"]
+    return out + [x for x in r.stdout.strip().splitlines() if x != "nothing to relink"]
 
 
 def main():
@@ -376,12 +534,13 @@ def main():
     guild = cfg["guildId"]
     arch = [x for x in [cfg.get("mirror", {}).get("categories", {}).get("archive")] + cfg.get("mirror", {}).get("archives", []) if x]
     mcfg = cfg.get("mirror", {})
-    PANE_CATS.update(x for x in [(mcfg.get("categories") or {}).get("local"), (mcfg.get("categories") or {}).get("peer")] + (mcfg.get("overflow") or []) + (mcfg.get("overflowSecond") or []) if x)
-    # Owner 2026-10-30 (card bot-upgrades-1030): main pane channels also live in one category per stack.
+    PANE_CATS.update(x for x in [(mcfg.get("categories") or {}).get("local"), (mcfg.get("categories") or {}).get("peer")] + (mcfg.get("overflow") or []) + (mcfg.get("overflowMac") or []) if x)
+    # Owner 2026-10-30 (card bot-upgrades-1030): rig pane channels also live in one category per stack.
     PANE_CATS.update(x for ids in (mcfg.get("stackCategories") or {}).values() if isinstance(ids, list) for x in ids if isinstance(x, str) and x)
+    CAT_IDLE_DAYS.update(stack_idle_days(mcfg))
     # Standing channels: keepChannelIds plus every configured channel id (FIRSTMATE, needs-you, alerts, voice, ...).
     # Names are not used: closed pane channels named like "...-firstmate-sweep" are ordinary side channels.
-    keep = set(cfg.get("keepChannelIds", []))
+    keep = set(cfg.get("keepChannelIds", [])) | {DEFAULT_AUTH_DROPS_CHANNEL_ID}
     for k, v in cfg.items():
         if k.endswith("ChannelId") and isinstance(v, str): keep.add(v)
         if k.endswith("ChannelIds") and isinstance(v, list): keep.update(x for x in v if isinstance(x, str))
@@ -402,12 +561,19 @@ def main():
         raise RuntimeError("rate limited: " + path)
 
     try:
-        items = json.load(open(f"{HOME}/Documents/reports/web/firstmate/items.json"))
+        items = json.load(open(ITEMS))
         items = items.get("items", []) if isinstance(items, dict) else items
         linked = {m for it in items if it.get("s") != "done" for f in ("q", "src", "l") if isinstance(it.get(f), str)
                   for m in re.findall(r"discord\.com/channels/\d+/(\d+)", it[f])}
     except Exception:
         print("tracker unreadable; deleting nothing"); return 0
+    if RELINK_ONLY:
+        # Card ux-stable-threads-links: the saved-copy links only (one channel list read, no delete).
+        try: lines = relink_pass(items, cfg.get("dashboardUrl"), {c["id"] for c in api(f"/guilds/{guild}/channels")}, dry=DRY)
+        except Exception as e: lines = [f"saved-copy relink failed: {e}"]
+        if AS_JSON: print(json.dumps({"relinked": lines}, indent=1))
+        else: print("\n".join(lines) or "every card that links a deleted channel names its saved copy")
+        return 1 if any(" failed: " in x for x in lines) else 0
     try: asks = {s.get("channelId") for s in json.load(open(f"{BOT}/asks.json")).get("sets", [])}
     except Exception: asks = None
     try: queued = json.dumps(json.load(open(f"{BOT}/queue.json")).get("jobs", []))
@@ -437,7 +603,7 @@ def main():
         results.append({"id": c["id"], "name": c["name"], "delete": ok, "reason": why, "category": c.get("parent_id") or "",
                         "idleDays": round((time.time() * 1000 - snowflake_ms(c.get("last_message_id") or c["id"])) / 86400000, 1)})
 
-    # Owner 2026-11-05 (msg 100000000000000053): the 2026-11-01 40-channel gate is superseded; every eligible candidate
+    # Owner 2026-11-05 (msg 100000000000000128): the 2026-11-01 40-channel gate is superseded; every eligible candidate
     # goes, oldest first (decide() already applied the idle rule and the holds).
     by_id = {c["id"]: c for c in cands}
     eligible = sorted((r for r in results if r["delete"]), key=lambda r: int(by_id[r["id"]].get("last_message_id") or r["id"]))
@@ -476,7 +642,7 @@ def main():
             if any(t in keep or t in linked or t in asks or t in HOLD or t in queued for t in tids):
                 r["delete"], r["reason"] = False, "a thread of it has open work (card, ask menu, queued job, keep list or --hold)"; continue
             if not DROP_OLDEST and r["reason"] != EMPTY_REASON:
-                why = idle_reason(newest_ms(copy), time.time() * 1000)
+                why = idle_reason(newest_ms(copy), time.time() * 1000, cat)
                 if why:  # a thread (or a message since the scan) is newer than the channel's last message (card channel-purge-stuck)
                     r["delete"], r["reason"] = False, "channel or thread " + why; continue
             if live_again(r["id"]):
@@ -508,9 +674,33 @@ def main():
         exists = {c["id"] for c in all_ch}
         left = {c.get("parent_id") for c in all_ch if c.get("type") != 4}
         for cat in arch:
-            if cat in exists and cat not in left and delete_gone_ok(api, f"/channels/{cat}"):
+            if cat in exists and cat not in left and drop_category(api, cat):
                 dropped.append(cat)
     if DROP_CATS:
+        # Owner 2026-11-23 (card discord-category-consolidate): consolidate numbered overflow categories back into their
+        # primary category when capacity (< 50) permits, then delete the emptied overflow categories immediately.
+        all_ch = chans if DRY else api(f"/guilds/{guild}/channels")
+        ov_moves, ov_empty = plan_overflow_consolidation(all_ch, mcfg, now_ms=time.time() * 1000)
+        if DRY:
+            would_drop.extend(c for c in ov_empty if c not in would_drop)
+        elif ov_moves or ov_empty:
+            for cid, _cname, _src, dst in ov_moves:
+                try: api(f"/channels/{cid}", method="PATCH", body={"parent_id": dst})
+                except Exception as e: print(f"consolidating channel {cid} -> {dst} failed: {e}")
+            gone_ov = []
+            if ov_empty:
+                fresh_ch = api(f"/guilds/{guild}/channels")
+                fresh_used = {c.get("parent_id") for c in fresh_ch if c.get("type") != 4}
+                fresh_cats = {c["id"] for c in fresh_ch if c.get("type") == 4}
+                for cat in ov_empty:
+                    if cat not in fresh_cats or cat in fresh_used: continue
+                    gone = drop_category(api, cat)
+                    if gone is None: continue
+                    if gone: dropped.append(cat)
+                    gone_ov.append(cat)
+            if gone_ov:
+                try: drop_stack_ids(f"{HOME}/.config/omp-discord/config.json", set(gone_ov))
+                except Exception as e: print(f"dropping overflow {gone_ov} from config.json failed: {e}")
         # Owner 2026-11-07 (card channel-purge-stuck): a stack category with 0 channels for an hour is deleted and leaves
         # mirror.stackCategories; the mirror makes it again when the stack has a channel (addStackCategory). The base pane
         # categories (local, peer, overflow) and legacy archives are never in this list.
@@ -524,13 +714,15 @@ def main():
         all_ch = chans if DRY else api(f"/guilds/{guild}/channels")
         drop, new_seen = empty_stack_cats(all_ch, stack_ids, seen if isinstance(seen, dict) else {}, now_ms)
         if DRY:
-            would_drop = drop
+            would_drop.extend(c for c in drop if c not in would_drop)
         else:
             gone_cats = []
             for cat in drop:
                 # Re-read right before the delete: the mirror may have moved a channel in since the list above.
                 if cat not in empty_stack_cats(api(f"/guilds/{guild}/channels"), [cat], {cat: 0}, now_ms)[0]: continue
-                if delete_gone_ok(api, f"/channels/{cat}"): dropped.append(cat)
+                gone = drop_category(api, cat)
+                if gone is None: continue  # refused (403): the category exists, so its id stays in the config
+                if gone: dropped.append(cat)
                 gone_cats.append(cat)  # deleted now or already gone (404): either way its id leaves the config
             if gone_cats:
                 try: drop_stack_ids(f"{HOME}/.config/omp-discord/config.json", set(gone_cats))
@@ -540,11 +732,18 @@ def main():
                 write_private(EMPTY_CATS_STATE + ".tmp", json.dumps({k: v for k, v in new_seen.items() if k not in gone_cats}))
                 os.replace(EMPTY_CATS_STATE + ".tmp", EMPTY_CATS_STATE)
             except Exception as e: print(f"saving {EMPTY_CATS_STATE} failed: {e}")
+    # Card ux-stable-threads-links: cards that link a deleted channel point at its saved copy (a dry run previews the
+    # relinks of earlier deletes; the channels it would delete still exist).
+    # Not in the bot's server-full sweep (it waits for this run); the next hourly or daily run relinks those channels.
+    relinked = []
+    if not DROP_OLDEST:
+        try: relinked = relink_pass(items, cfg.get("dashboardUrl"), {c["id"] for c in chans} - set(deleted_ids), dry=DRY)
+        except Exception as e: relinked = [f"saved-copy relink failed: {e}"]
     summary = {"candidates": len(results), "deleted": len(deleted) if not DRY else sum(r["delete"] for r in results),
                "held": [r for r in results if not r["delete"]], "dryRun": DRY, "droppedCategories": dropped, "wouldDropCategories": would_drop,
                "copies": OUT if deleted else None,
                "deletedIds": deleted_ids if not DRY else [r["id"] for r in results if r["delete"]],
-               "deletedNames": deleted if not DRY else [r["name"] for r in results if r["delete"]], "pages": pages}
+               "deletedNames": deleted if not DRY else [r["name"] for r in results if r["delete"]], "pages": pages, "relinked": relinked}
     if AS_JSON:
         print(json.dumps({**summary, "results": results}, indent=1))
     else:
@@ -552,6 +751,7 @@ def main():
         print(f"candidates={summary['candidates']} {'would delete' if DRY else 'deleted'}={summary['deleted']} held={len(summary['held'])}"
               + (f"; copies in {OUT}" if deleted else "") + (f"; dropped categories {dropped}" if dropped else "")
               + (f"; would drop empty stack categories {would_drop}" if would_drop else ""))
+        for x in relinked: print("relink " + x)
     return 0
 
 

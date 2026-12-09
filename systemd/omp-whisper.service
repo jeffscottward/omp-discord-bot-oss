@@ -4,7 +4,7 @@ After=default.target
 
 [Service]
 Type=simple
-WorkingDirectory=%h/Github/tools/omp-discord-bot
+WorkingDirectory=%h/.local/share/omp-discord-bot-live/current
 Environment=PATH=%h/.local/bin:%h/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
 ExecStart=%h/.local/share/mise/shims/uv run --quiet scripts/whisper_server.py
 Restart=on-failure

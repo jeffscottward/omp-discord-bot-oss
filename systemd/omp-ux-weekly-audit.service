@@ -1,0 +1,8 @@
+[Unit]
+Description=Weekly Discord UX audit: complaints, dropped re-asks, stale buttons, stuck cards, kit drift to the discord stack thread (card ux-weekly-audit)
+
+[Service]
+Type=oneshot
+TimeoutStartSec=1800
+WorkingDirectory=%h/.local/share/omp-discord-bot-live/current
+ExecStart=%h/.local/share/mise/shims/bun scripts/ux-weekly-audit.ts

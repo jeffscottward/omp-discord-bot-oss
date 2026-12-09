@@ -40,9 +40,21 @@ with tempfile.TemporaryDirectory() as tmp:
     r = run("field", "c1", "l", GH); check("fm field l accepts GitHub", r.returncode == 0 and card("c1").get("l") == GH, r.stderr)
     r = run("add", "c2", "waiting", "a", "title", "--src", GH); check("fm add --src rejects GitHub", r.returncode != 0 and card("c2") is None, r.stderr)
     r = run("add", "c2", "waiting", "a", "title", "--q", "http://discord.com/channels/1/2/3"); check("fm add --q rejects http", r.returncode != 0 and card("c2") is None)
-    r = run("add", "c2", "blocked", "a", "title", "--src", D, "--action", "answer"); check("fm add --src accepts Discord", r.returncode == 0 and card("c2").get("src") == D, r.stderr)
+    r = run("add", "c2", "blocked", "a", "title", "--src", D, "--action", "answer"); check("fm add --src --action refused: an owner action needs a menu q (card fm-needsyou-dead-link-audit)", r.returncode != 0 and card("c2") is None and "menu link" in r.stderr, r.stderr)
+    r = run("add", "c2", "blocked", "a", "title", "--src", D); check("fm add --src accepts Discord", r.returncode == 0 and card("c2").get("src") == D, r.stderr)
     r = run("receipt", "c1", "blocked", "x", "--src", GH); check("fm receipt --src rejects GitHub", r.returncode != 0 and not os.path.exists(os.path.join(tmp, "receipts", "c1.json")), r.stderr)
     r = run("receipt", "c1", "blocked", "x", "--q", GH); check("fm receipt --q rejects GitHub", r.returncode != 0)
+    # Card fm-receipt-prose-time-gate-guard: prose time gate needs --until/--window.
+    r = run("receipt", "c1", "blocked", "run only after 13:15 ET on 2026-11-27"); check("fm receipt refuses prose time gate", r.returncode != 0 and "--until" in r.stderr, r.stderr)
+    r = run("receipt", "c1", "blocked", "waits until tomorrow"); check("fm receipt refuses prose date gate", r.returncode != 0, r.stderr)
+    r = run("receipt", "c1", "blocked", "run after 13:15 ET", "--until", "2026-11-27T13:15-05:00"); check("fm receipt accepts time gate with --until", r.returncode == 0, r.stderr)
+    r = run("receipt", "c1", "blocked", "deploy after market close", "--window", "market-closed"); check("fm receipt accepts time gate with --window", r.returncode == 0, r.stderr)
+    r = run("receipt", "c1", "blocked", "waiting on CI: PR #3, 4 jobs queued ahead since 13:05Z"); check("fm receipt allows CI wait with a past time", r.returncode == 0, r.stderr)
+    r = run("receipt", "c1", "blocked", "log at 13:15 shows crash", "--no-time-gate"); check("fm receipt --no-time-gate overrides", r.returncode == 0, r.stderr)
+    for fp in ("needs owner decision on open PR", "crashed at 13:15 in prod", "test failed on 2026-11-27 run"):
+        r = run("receipt", "c1", "blocked", fp); check(f"fm receipt: no time gate in {fp!r}", r.returncode == 0, r.stderr)
+    r = run("receipt", "c1", "blocked", "resume after 2026-11-27T13:15"); check("fm receipt refuses ISO date-time gate", r.returncode != 0, r.stderr)
+    r = run("receipt", "c1", "blocked", "blocked on monitoring setup"); check("fm receipt: 'on monitoring' is no time gate", r.returncode == 0, r.stderr)
     r = run("receipt", "c1", "done", "ok", "--verified", "tests", "--evidence", GH); check("fm receipt evidence may be GitHub", r.returncode == 0 and os.path.exists(os.path.join(tmp, "receipts", "c1.json")), r.stderr)
     r = run("set", "c1", "open"); check("fm set open needs q", r.returncode != 0)
 

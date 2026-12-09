@@ -3,7 +3,7 @@
 # ///
 """Long-running local Whisper for Discord voice messages (owner request 2026-10-13: keep it loaded).
 Unix socket at $XDG_RUNTIME_DIR/omp-whisper.sock. Request: one line with an audio file path.
-Reply: one JSON line {"text": ..., "device": ...} or {"error": ...}. Nothing leaves the main host.
+Reply: one JSON line {"text": ..., "device": ...} or {"error": ...}. Nothing leaves the rig.
 """
 import ctypes
 import glob

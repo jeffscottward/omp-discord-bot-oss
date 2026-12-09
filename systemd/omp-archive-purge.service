@@ -4,4 +4,4 @@ Description=Delete Discord channels that sat in 📦 Archive for 24 h (owner 202
 [Service]
 Type=oneshot
 TimeoutStartSec=900
-ExecStart=/usr/bin/python3 %h/Github/tools/omp-discord-bot/scripts/purge-archive.py --min-age-hours 24
+ExecStart=/usr/bin/python3 %h/.local/share/omp-discord-bot-live/current/scripts/purge-archive.py --min-age-hours 24

@@ -2,52 +2,52 @@
   "ownerId": "100000000000000001",
   "guildId": "100000000000000002",
   "channels": {
-    "100000000000000003": {
+    "100000000000000011": {
       "name": "general",
       "cwd": "~/Github"
     },
-    "100000000000000004": {
-      "name": "clientco",
-      "cwd": "~/Github/realestate"
+    "100000000000000012": {
+      "name": "exampleorg",
+      "cwd": "~/Github/glen-ross"
     },
-    "100000000000000005": {
-      "name": "finance",
-      "cwd": "~/Github/finance"
+    "100000000000000013": {
+      "name": "trading",
+      "cwd": "~/Github/trading"
     },
-    "100000000000000006": {
+    "100000000000000014": {
       "name": "dev",
       "cwd": "~/Github"
     }
   },
   "alertChannels": {
-    "100000000000000007": {
+    "100000000000000021": {
       "name": "omp-alerts"
     },
-    "100000000000000008": {
+    "100000000000000022": {
       "name": "voice-transcript"
     },
-    "100000000000000009": {
+    "100000000000000023": {
       "name": "long-running-jobs"
     },
-    "100000000000000010": {
-      "name": "general-x"
+    "100000000000000024": {
+      "name": "debates"
     }
   },
-  "alertsChannelId": "100000000000000007",
-  "firstmateChannelId": "100000000000000011",
-  "voiceChannelId": "100000000000000012",
-  "voiceTranscriptChannelId": "100000000000000008",
-  "longJobsChannelId": "100000000000000009",
-  "radioChannelId": "100000000000000013",
+  "alertsChannelId": "100000000000000021",
+  "firstmateChannelId": "100000000000000031",
+  "voiceChannelId": "100000000000000032",
+  "voiceTranscriptChannelId": "100000000000000022",
+  "longJobsChannelId": "100000000000000023",
+  "radioChannelId": "100000000000000033",
   "mirror": {
     "categories": {
-      "local": "100000000000000014",
-      "peer": "100000000000000015",
-      "archive": "100000000000000016"
+      "local": "100000000000000041",
+      "peer": "100000000000000042",
+      "archive": "100000000000000043"
     },
     "peers": [
       {
-        "machine": "second",
+        "machine": "mac",
         "ssh": "peer-host",
         "herdr": "~/.local/bin/herdr"
       }

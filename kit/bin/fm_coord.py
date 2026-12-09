@@ -179,6 +179,21 @@ def job_activity(running_path, now=None, max_age_ms=10 * 60 * 1000):
     return out
 
 
+def job_groups(running_path):
+    """card -> set of its job pane ids in running.json (several cards on one pane are one job). Empty when the file
+    is missing or jobsOk is false."""
+    try:
+        with open(running_path) as f:
+            r = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    for j in (r.get("jobs") or []) if isinstance(r, dict) and r.get("jobsOk") else []:
+        for cid in (j.get("items") or []) if isinstance(j, dict) else []:
+            out.setdefault(cid, set()).add(j.get("id"))
+    return out
+
+
 def last_seen(claim, card, status, active=None):
     st = (status or {}).get(claim.get("card")) or {}
     return max(int(claim.get("renewed") or 0), int(claim.get("ts") or 0), int((card or {}).get("beat") or 0),
@@ -221,6 +236,89 @@ def conflicts(live, card, resources):
         for c in live:
             if c.get("card") != card and overlaps(r, c["resource"]):
                 out.append((r, c))
+    return out
+
+
+# ---- auto claims (card agenttrail-file-claims) ----
+# The bot pins every path a job writes (OMP extension fm-runfeed -> POST /hook PostToolUse files_written) to its card in
+# filewrites.json next to items.json: {"cards": {"<card>": {"pane", "ts", "files": {"file:<repo>:<path>": {"path",
+# "first", "ts", "n"}}}}}. Worktrees of one repo share <repo> (the main checkout's folder name); paths outside git are
+# file:home:<path under ~> or file:root:<path>. Only the bot writes it. Here each entry is a read-only claim with
+# "auto": True and ts = renewed = the last write, under the same liveness rules as a manual claim (so a receipt ends
+# it until the card writes the path again). Auto claims never enter coord.json and never refuse `fm claim`/spawns:
+# the write already happened, so an overlap is a warning (fm board, fm-coord), not a lock.
+def writes_path(items_file):
+    return os.environ.get("FM_COORD_WRITES") or os.path.join(os.path.dirname(items_file), "filewrites.json")
+
+
+def auto_claims(path):
+    try:
+        with open(path) as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return []
+    out = []
+    for card, cw in ((d.get("cards") or {}) if isinstance(d, dict) else {}).items():
+        if not isinstance(cw, dict) or not isinstance(cw.get("files"), dict):
+            continue
+        for res, w in cw["files"].items():
+            if not str(res).startswith("file:") or not isinstance(w, dict):
+                continue
+            try:
+                ts, n = int(w.get("ts") or 0), int(w.get("n") or 0)
+            except (TypeError, ValueError):
+                continue
+            out.append({"resource": res, "card": card, "pane": str(cw.get("pane") or ""), "ts": ts, "renewed": ts,
+                        "auto": True, "path": str(w.get("path") or ""), "n": n})
+    return out
+
+
+def live_auto(items_file, d, cards, receipt, live_panes, now, active=None):
+    """Live auto claims (dead ones are just skipped: the bot owns the file)."""
+    live, _ = split_live({"claims": auto_claims(writes_path(items_file)), "status": d.get("status") or {}},
+                         cards, receipt, live_panes, now, active)
+    return live
+
+
+def claims_overlap(a, b):
+    """Like overlaps() on two claims, but an auto claim's path is a literal file, never a glob."""
+    if not (a.get("auto") or b.get("auto")):
+        return overlaps(a["resource"], b["resource"])
+    ka, _, ba = a["resource"].partition(":")
+    kb, _, bb = b["resource"].partition(":")
+    ra, _, pa = ba.partition(":")
+    rb, _, pb = bb.partition(":")
+    if ka != "file" or kb != "file" or ra.lower() != rb.lower():
+        return False
+    if a.get("auto") and b.get("auto"):
+        return pa == pb
+    lit, glob = (pa, pb) if a.get("auto") else (pb, pa)
+    return lit == glob or fnmatch.fnmatchcase(lit, glob)
+
+
+def _other_job(a, b, groups=None):
+    """Different cards AND not one job: several cards on one pane (same claim pane, or one running.json job in
+    `groups`, see job_groups) are one job, and its writes are filed under one of them, so they never collide."""
+    pa, pb = str(a.get("pane") or "").lower(), str(b.get("pane") or "").lower()
+    if a["card"] == b["card"] or (pa and pa == pb):
+        return False
+    return not (groups and groups.get(a["card"], set()) & groups.get(b["card"], set()))
+
+
+def collisions(live, groups=None):
+    """[(a, b)]: live claims of two different jobs that overlap where at least one is an auto claim (a card wrote
+    a path another card wrote or claimed). Manual-vs-manual overlaps stay with conflicts()/fm-coord. Auto claims are
+    grouped by resource (there can be thousands); only the few manual file claims are matched one by one."""
+    out, by_res = [], {}
+    auto = [c for c in live if c.get("auto")]
+    for c in auto:
+        by_res.setdefault(c["resource"], []).append(c)
+    for group in by_res.values():
+        for i, a in enumerate(group):
+            out += [(a, b) for b in group[i + 1:] if _other_job(a, b, groups)]
+    for m in live:
+        if not m.get("auto") and m["resource"].startswith("file:"):
+            out += [(m, a) for a in auto if _other_job(m, a, groups) and claims_overlap(m, a)]
     return out
 
 
@@ -267,7 +365,7 @@ def channel_link(pane, card=None):
             entries = json.load(open(AGENTS))
             guild = json.load(open(BOT_CONFIG)).get("guildId")
             ch = next((e["channelId"] for e in entries if str(pane) in (e.get("paneId"), e.get("tabId"))
-                       and e.get("channelId") and not e.get("archived") and e.get("machine", "main") == "main"), None)
+                       and e.get("channelId") and not e.get("archived") and e.get("machine", "rig") == "rig"), None)
             if ch and guild:
                 return f"https://discord.com/channels/{guild}/{ch}"
         except (OSError, ValueError, AttributeError):
@@ -292,13 +390,19 @@ def age_min(ts, now):
     return None if not ts else max(0, (now - int(ts)) // 60000)
 
 
-def board(items, d, now, stack=None, live=None):
+def board(items, d, now, stack=None, live=None, groups=None):
     """Rows for every running card (and any card that holds a live claim): stack, card, title, job, status line
-    and age, claims with age. `live`: the live claims (default: every claim in d)."""
+    and age, claims with age. `live`: the live claims (default: every claim in d). Auto claims (files the job wrote,
+    newest first) go to "wrote"; "collisions" names the other card for each path it also wrote or claimed (cards of
+    one job, see job_groups, never collide)."""
     live = d.get("claims") if live is None else live
-    claims_of = {}
+    claims_of, hits = {}, {}
     for c in live:
         claims_of.setdefault(c["card"], []).append(c)
+    for a, b in collisions(live, groups):
+        for x, y in ((a, b), (b, a)):  # resource: always the written path; auto: whether the other card wrote it too
+            hits.setdefault(x["card"], []).append({"resource": (x if x.get("auto") else y)["resource"], "card": y["card"],
+                                                   "auto": bool(y.get("auto"))})
     rows = []
     for it in items:
         cid = it.get("id")
@@ -307,11 +411,15 @@ def board(items, d, now, stack=None, live=None):
         if stack and stack_of(it) != stack:
             continue
         st = (d.get("status") or {}).get(cid) or {}
+        mine = claims_of.get(cid, [])
         rows.append({
             "stack": stack_of(it), "card": cid, "title": str(it.get("t") or "")[:100], "state": it.get("s"),
             "job": it.get("job") or "", "status": st.get("line") or it.get("beatNote") or "",
             "statusAge": age_min(st.get("ts") or it.get("beat"), now),
-            "claims": [{"resource": c["resource"], "age": age_min(c.get("ts"), now)} for c in claims_of.get(cid, [])],
+            "claims": [{"resource": c["resource"], "age": age_min(c.get("ts"), now)} for c in mine if not c.get("auto")],
+            "wrote": [{"resource": c["resource"], "age": age_min(c.get("ts"), now)}
+                      for c in sorted((c for c in mine if c.get("auto")), key=lambda c: -int(c.get("ts") or 0))],
+            "collisions": hits.get(cid, []),
         })
     rows.sort(key=lambda r: (r["stack"], r["card"]))
     return rows
@@ -324,5 +432,14 @@ def board_text(rows):
     for r in rows:
         age = "-" if r["statusAge"] is None else f"{r['statusAge']}m"
         cl = ", ".join(f"{c['resource']} ({c['age']}m)" for c in r["claims"]) or "no claims"
-        out.append(f"{r['stack']} | {r['card']} | {age} | {r['status'][:90] or '(no status)'} | {cl}")
+        line = f"{r['stack']} | {r['card']} | {age} | {r['status'][:90] or '(no status)'} | {cl}"
+        w = r.get("wrote") or []
+        if w:
+            line += f" | wrote {len(w)}: " + ", ".join(c["resource"][5:] for c in w[:3]) + (f" +{len(w) - 3}" if len(w) > 3 else "")
+        hs = r.get("collisions") or []
+        for h in hs[:3]:
+            line += f" | ⚠️ {h['resource']} also {'written' if h['auto'] else 'claimed'} by {h['card']}"
+        if len(hs) > 3:
+            line += f" | ⚠️ +{len(hs) - 3} more collisions (fm board --json)"
+        out.append(line)
     return "\n".join(out)

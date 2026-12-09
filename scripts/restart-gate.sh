@@ -44,13 +44,19 @@ fail() { printf '%s\n' "$2" | tail -n 15; echo "GATE FAIL at $rev$dirty: $1. Ful
 
 # One line per failed test, no repeats: "<file>: <describe > test> [<ms>ms]", plus " (timed out)".
 # A file that fails to load gives "<file>: unhandled error: <message>" (bun prints "error: x" or "TypeError: x").
+# A long run ends with bun's summary ("N tests skipped:", "N tests failed:") that repeats each "(fail)" line after the
+# last file's header; those repeats are not the last file's failures (card restart-fix-529ae76: one tmproot.test.ts
+# failure was also listed under queued.test.ts). A summary line with no earlier per-file line is kept as "?: <test>".
 # Sorted by file (bun's file order varies), test order kept: the same failures are listed in the same order.
 failed_tests() {
-  sed -e 's/\x1b\[[0-9;]*m//g' -e 's/^::group:://' -e '/^::endgroup::/d' | awk '
+  sed 's/\x1b\[[0-9;]*m//g' | awk '
     function out(s) { if (!(s in seen)) { seen[s] = 1; print s } }
     pend != "" { if ($0 ~ /this test timed out/) pend = pend " (timed out)"; out(pend); pend = "" }
+    /^[0-9]+ tests? (failed|skipped|todo):$/ { summary = 1; next }
+    summary && /^\(fail\) / { n = substr($0, 8); if (!(n in named)) { named[n] = 1; out("?: " n) } next }
+    summary { next }
     /^[^ ].*\.(test|spec)\.[cm]?[jt]sx?:$/ { file = substr($0, 1, length($0) - 1); unhandled = 0; next }
-    /^\(fail\) / { pend = file ": " substr($0, 8); next }
+    /^\(fail\) / { named[substr($0, 8)] = 1; pend = file ": " substr($0, 8); next }
     /^# Unhandled error/ { unhandled = 1; next }
     unhandled && /^([A-Z][A-Za-z]*Error|error): / { m = $0; sub(/^error: /, "", m); out(file ": unhandled error: " m); unhandled = 0; next }
     END { if (pend != "") out(pend) }' | sort -s -t: -k1,1
@@ -61,21 +67,24 @@ name_list() {
     END { if (n > 3) s = s "; +" (n - 3) " more"; print n ? n " failed: " s : "" }'
 }
 
-for f in scripts/*.sh; do
+while IFS= read -r -d '' f; do
   out="$(bash -n "$f" 2>&1)"; rc=$?
   [ "$rc" = 0 ] || { section "bash -n $f" "$rc" "$out"; fail "bash -n $f: $(head -n 1 <<<"$out")" "$out"; }
-done
-section "bash -n scripts/*.sh" 0 "all scripts parse"
-out="$(timeout 300 node_modules/.bin/tsc --noEmit -p . 2>&1)"; rc=$?
-section "typecheck (tsc --noEmit -p .)" "$rc" "$out"
-[ "$rc" = 0 ] || fail "typecheck (tsc --noEmit -p .): $(grep -m1 'error' <<<"$out" | cut -c1-300 || echo "exit $rc")" "$out"
-# CI=1: no watch, no interactive output. No FORCE_COLOR: colour output marks failures with a symbol, not "(fail)". No GITHUB_ACTIONS: bun then wraps files in ::group:: lines.
+done < <(find scripts -type f -name '*.sh' -print0 | sort -z)
+section "bash -n scripts/**/*.sh" 0 "all scripts parse"
+tc_bin="node_modules/.bin/tsrs"
+[ -x "$tc_bin" ] || tc_bin="node_modules/.bin/tsc"
+tc_name="$(basename "$tc_bin")"
+out="$(timeout 300 "$tc_bin" --noEmit -p . 2>&1)"; rc=$?
+section "typecheck ($tc_name --noEmit -p .)" "$rc" "$out"
+[ "$rc" = 0 ] || fail "typecheck ($tc_name --noEmit -p .): $(grep -m1 'error' <<<"$out" | cut -c1-300 || echo "exit $rc")" "$out"
+# CI=1: no watch, no interactive output. No FORCE_COLOR: colour output marks failures with a symbol, not "(fail)".
 # --timeout: per-test budget (card bot-gate-flake, 2026-11-03). bun's 5 s default is a unit-test budget; this host
 # shares 32 cores with other sessions' builds (load 60-130), and process-heavy integration tests (fm-spawn, the
 # restart waiter) then took up to 11.2 s. The gate checks correctness, not host speed. A hung test still fails at
 # 20 s; the whole run stops at 600 s. A timeout set on a test, or with setDefaultTimeout in its file, overrides it.
 budget="${OMP_GATE_TEST_TIMEOUT_MS:-20000}"; [[ "$budget" =~ ^[0-9]+$ ]] || budget=20000
-out="$(env -u FORCE_COLOR -u GITHUB_ACTIONS CI=1 timeout 600 bun test --timeout "$budget" 2>&1)"; rc=$?
+out="$(env -u FORCE_COLOR CI=1 timeout 600 bun test --timeout "$budget" 2>&1)"; rc=$?
 section "tests (bun test)" "$rc" "$out"
 if [ "$rc" != 0 ]; then
   all="$(failed_tests <<<"$out")"

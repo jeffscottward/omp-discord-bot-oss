@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""fm-needs-ntfy: one ntfy push for each FIRSTMATE card that newly needs the owner (owner 2026-10-30, card needs-you-ntfy).
+
+A card needs the owner when it passes the Needs-you gate (fm_steps.py, same as `fm needs` and the board): its q is a live
+owner step (open ask menu, pending Approve, waiting secret drop) or a blocked receipt's question. Card
+needs-ntfy-live-step (2026-11-07): a plain follow-up/alert q never pushes a dead link to the phone.
+Key = card id + its q/src/action, so a card that needs the owner again for a new question pushes again.
+Sent keys: ~/.local/state/omp-notify/needs-you-cards.json (the first run only seeds, no pushes).
+Closed/answered cards never push. Run by fm-autoclear every minute. Usage: fm-needs-ntfy [--dry-run] [--test]
+"""
+import hashlib, json, os, re, subprocess, sys, time
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import fm_steps
+
+HOME = os.path.expanduser("~")
+ITEMS = os.path.join(HOME, "Documents/reports/web/firstmate/items.json")
+BOT_SENT = os.environ.get("FM_NEEDS_NTFY_BOT_SENT", os.path.join(HOME, ".local/state/omp-notify/needs-you-sent.json"))
+STATE = os.environ.get("FM_NEEDS_NTFY_STATE", os.path.join(HOME, ".local/state/omp-notify/needs-you-cards.json"))
+KEEP = 30 * 86400
+
+
+def needs_owner(i, ids):
+    return bool(fm_steps.needs_group(i, ids))
+
+
+def key(i):
+    h = hashlib.sha1(f"{i.get('q') or i.get('src') or ''}|{i.get('action')}".encode()).hexdigest()[:10]
+    return f"card:{i.get('id')}:{h}"
+
+
+def clean(s, n=200):
+    s = re.sub(r"\d{6,}", "…", re.sub(r"\s+", " ", re.sub(r"[*_`~>|]", "", str(s)))).strip()
+    return s if len(s) <= n else s[: n - 1] + "…"
+
+
+def plan(items, state, now, bot_sent=None, ids=None):
+    """Returns (pushes, new_state). First run (no state) seeds without pushes. ids: live owner-step message ids."""
+    ids = fm_steps.live_step_ids() if ids is None else ids
+    seed = "seeded" not in state
+    sent = {k: t for k, t in state.get("sent", {}).items() if now - t < KEEP}
+    pushes = []
+    for i in items:
+        if not needs_owner(i, ids):
+            continue
+        k = key(i)
+        if k in sent:
+            continue
+        sent[k] = now
+        if not seed and f"url:{i.get('q') or ''}" not in (bot_sent or {}):
+            kind = "input" if i.get("s") == "open" or i.get("q") else "approval"
+            pushes.append((kind, clean(f"{i.get('t', '')}: {i.get('action')}"), fm_steps.step_link(i, ids)))
+    return pushes, {"seeded": state.get("seeded", now), "sent": sent}
+
+
+def main(dry):
+    try:
+        with open(STATE) as f:
+            state = json.load(f)
+    except Exception:
+        state = {}
+    with open(ITEMS) as f:
+        items = json.load(f)["items"]
+    now = int(time.time())
+    try:
+        with open(BOT_SENT) as f:
+            bot_sent = json.load(f)
+    except Exception:
+        bot_sent = {}
+    pushes, new = plan(items, state, now, bot_sent)
+    # Save before pushing: a slow or killed notifier never causes a repeat.
+    if not dry:
+        os.makedirs(os.path.dirname(STATE), exist_ok=True)
+        tmp = STATE + ".tmp"
+        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+            json.dump(new, f)
+        os.replace(tmp, STATE)
+    for kind, summary, link in pushes:
+        argv = [os.path.join(HOME, ".local/bin/omp-notify"), "--kind", kind, "--summary", summary] + ["--action", (link or "Open FIRSTMATE in Discord")[:240]]
+        if dry:
+            print("would push:", kind, summary, link)
+            continue
+        try:
+            r = subprocess.run(argv, env={**os.environ, "OMP_NOTIFY_TRANSPORT": "ntfy"}, capture_output=True, text=True, timeout=60)
+            print(f"needs-you ntfy {summary[:60]!r}: exit {r.returncode} {r.stdout.strip()[:100]}")
+        except Exception as e:
+            print(f"needs-you ntfy {summary[:60]!r}: {e}")
+
+
+def test():
+    U = "https://discord.com/channels/1/2/"
+    ids = {"3", "4", "5", "6", "9"}  # live owner steps (open menus / Approve / secret drops)
+    a = {"id": "a", "s": "waiting", "action": "tap", "q": U + "3", "t": "Card A"}
+    b = {"id": "b", "s": "open", "action": "x", "queued": True, "q": U + "4", "t": "B"}
+    c = {"id": "c", "s": "done", "action": "x", "t": "C"}
+    p, st = plan([a], {}, 100, ids=ids)
+    assert p == [] and "seeded" in st, p  # first run seeds
+    d = {"id": "d", "s": "open", "action": "answer 12345678", "q": U + "4", "t": "D"}
+    p, st = plan([a, b, c, d], st, 200, ids=ids)
+    assert p == [("input", "D: answer …", U + "4")], p
+    p, st = plan([a, b, c, d], st, 300, ids=ids)
+    assert p == [], p  # no repeat
+    d2 = dict(d, q=U + "5")
+    p, st = plan([d2], st, 400, ids=ids)
+    assert len(p) == 1, p  # new question on the same card
+    e = {"id": "e", "s": "waiting", "action": "tap", "q": U + "6", "t": "E"}
+    p, st = plan([e], st, 500, {"url:" + U + "6": 1}, ids=ids)
+    assert p == [], p  # bot already pushed this menu
+    # Card needs-ntfy-live-step: the vertex-close case. An answered menu's plain "Got it" follow-up as q is no owner
+    # step, so no push (dead link); an alert src on a waiting card never pushes either.
+    v = {"id": "vertex-close-live-recheck", "s": "waiting", "action": "Answer the open question menu (link)", "q": U + "100000000000000106", "t": "V"}
+    w = {"id": "w", "s": "waiting", "action": "x", "src": U + "3", "t": "W"}
+    p, st = plan([v, w], st, 600, ids=ids)
+    assert p == [], p
+    bl = {"id": "bl", "s": "blocked", "action": "Read and reply", "src": U + "9", "n": "🧾 Receipt blocked (11-07): pick", "t": "BL"}
+    bl_dead = {"id": "bl-dead", "s": "blocked", "action": "Read and reply", "src": U + "99", "n": "🧾 Receipt blocked (11-07): pick", "t": "BLD"}
+    p, st = plan([bl, dict(bl, id="bl2", n="working on MR"), bl_dead], st, 700, ids=ids)
+    assert p == [("approval", "BL: Read and reply", U + "9")], p  # live blocked receipt pushes; progress or closed/dead src does not
+    print("all tests passed")
+
+
+if __name__ == "__main__":
+    if "--test" in sys.argv:
+        test()
+    else:
+        main("--dry-run" in sys.argv)

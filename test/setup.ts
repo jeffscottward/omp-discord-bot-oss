@@ -16,9 +16,20 @@ process.env.OMP_BOT_STACKS = join(tmpdir(), `omp-bot-test-stacks-${process.pid}-
 // Voice debug capture (src/voicedebug.ts): never the live ~/.config/omp-discord/voice-debug flag, so test calls never
 // write into ~/.local/state/omp-discord-bot/voice-debug or prune the owner's real captures (card bot-gate-flake).
 process.env.OMP_VOICE_DEBUG_FLAG = join(tmpdir(), `omp-bot-test-voice-debug-${process.pid}-absent`);
+// Bot state dir (src/config.ts STATE_DIR, incl. veniceOverlay in src/omp.ts and sessions; src/models.ts LIMITWATCH_STATE):
+// keep test state inside TMP_ROOT instead of live ~/.local/share/omp-discord-bot (card bwrap-venice-overlay-test-erofs).
+process.env.OMP_BOT_STATE_DIR = mkdtempSync(join(tmpdir(), "omp-bot-test-state-"));
 delete process.env.FM_DIR;
 delete process.env.OMP_FM_ITEMS;
-import { seedSecretValuesForTests } from "../src/secrets.ts";
+
+// Crown master switch (card crown-all-off): tests run with Crown ON whatever the rig switch says.
+process.env.CROWN_SWITCH_FILE ??= `${process.env.TMPDIR ?? "/tmp"}/crown-switch-absent-means-on`;
+
+// Card restart-flow-queue-line: board tests never read the live restart-pending state file.
+process.env.OMP_RESTART_STATE ??= "/nonexistent/omp-restart-pending.json";
+
+// Dynamic import after process.env setup prevents ESM hoisting from loading any src/ module before isolation runs.
+const { seedSecretValuesForTests } = await import("../src/security/secrets.ts");
 
 // Suite-wide: outbound tests must not depend on secret files in the real home directory.
 seedSecretValuesForTests([]);

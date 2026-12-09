@@ -96,15 +96,26 @@ def tabs():
     return out
 
 
+NOTIFY_ACTION = f"See {LOG} on this host; check the idle cards"
+
+
 def notify(summary):
+    # notify.mjs rejects --kind error without --action (INVALID_ARGUMENTS), so the action is required here.
     try:
-        subprocess.run([*_notify_cmd(), "--kind", "error", "--summary", summary[:240]],
-                       capture_output=True, timeout=60)
+        r = subprocess.run([*_notify_cmd(), "--kind", "error", "--summary", summary[:240], "--action", NOTIFY_ACTION],
+                           capture_output=True, text=True, timeout=60)
+        if r.returncode != 0:
+            log(f"notify failed (exit {r.returncode}): {(r.stderr or r.stdout).strip()[:200]}")
     except Exception as e:
         log(f"notify failed: {e}")
 
 
 def main(dry):
+    # Card omp-pause-button: start nothing while omp-maintenance has paused agent work.
+    pf = os.environ.get("OMP_MAINT_PAUSED") or os.path.join(HOME, ".local/state/omp-maintenance/paused.json")
+    if os.path.exists(pf):
+        log("skip: agent work is paused (omp-maintenance)")
+        return 0
     try:
         idle = json.load(open(IDLE))
         age = time.time() - os.path.getmtime(IDLE)

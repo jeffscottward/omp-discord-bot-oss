@@ -4,10 +4,10 @@
 Runs as a step of fm-tick.timer (after fm-autoclear). Finds cards in a bad state and fixes them, so the owner does
 not have to watch the dashboard. Usage: fm-audit [--dry-run] [--report] [--test]
 
-All cards flow the same way, finance cards included (owner 2026-10-31). Never touched: time gates
+All cards flow the same way, trading/Vertex included (owner 2026-10-31, msg 100000000000000101). Never touched: time gates
 (`until`), cards without id, and cards on the owner hold list (firstmate/hold.json: cards the owner reviews himself).
-Hard limit for everything this starts: automatic flow never changes finance code, payments, gates or
-live configs (sweep-task.md). Backlog cards may stay idle.
+Hard limit for everything this starts: automatic flow never arms trading, places or changes live orders, or changes risk
+settings (sweep-task.md). Backlog cards may stay idle.
 Findings:
  F1 unblocked     partial/planned card with blockedBy links that are all done, and no job -> flow (sweep starts it).
  F2 no-job        running card with no job at all (no job field, no Herdr pane, no unit) for 15 min
@@ -43,6 +43,16 @@ Files: firstmate/audit.json (dashboard + sweep), firstmate/audit.log, ~/.local/s
 import json, os, re, subprocess, sys, time, urllib.error, urllib.request
 from datetime import datetime
 
+_SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
+_KIT_BIN = os.path.join(os.path.dirname(_SCRIPT_DIR), "kit", "bin")
+sys.path.insert(0, _SCRIPT_DIR)
+if os.path.isdir(_KIT_BIN) and _KIT_BIN not in sys.path:
+    sys.path.append(_KIT_BIN)
+import fm_decisions  # noqa: E402  fit: note caps never cut mid-word (card ask-question-truncation)
+import fm_gates  # noqa: E402  one meaning for until/window (card fm-stuck-states-forensic)
+import fm_retarget  # noqa: E402  hold blockedBy unblock for active orphan-pr-* / pending Boat MR (card autoclear-boat-mr-retarget-race)
+import fm_steps  # noqa: E402  canonical /post menu-URL extraction (card ux-audit-c)
+
 HOME = os.path.expanduser("~")
 HERE = os.environ.get("FM_AUDIT_DIR") or os.environ.get("FM_DIR") or os.path.join(HOME, "Documents/reports/web/firstmate")
 ITEMS = os.path.join(HERE, "items.json")
@@ -61,6 +71,10 @@ GRACE_S = 10 * 60          # a card changed this recently is left alone (someone
 NOJOB_S = 15 * 60          # F2
 DAEMON_S = 6 * 3600        # F3
 ANSWER_S = 30 * 60         # F6
+AUTOGRIND_ASK = re.compile(r"\[autogrind: (retry cap|skip rule held it|releasable-card menu open)")  # fm-autogrind skip-heal / releasable ask notes (R2-m1)
+AUTOGRIND_ACTION = re.compile(r"Answer the autogrind (retry|skip|releasable-card) (question|menu)")  # the ask's --action (fm-autogrind ask_skipheal / ask_releasable)
+AUTOGRIND_ANSWER = re.compile(r"📨 answered[^:]*(?::\d\d)?:\s*(Try once more|Park it in backlog|Drop the card|Mistake: start it|"
+                              r"Real: keep it parked|Release: start it|Keep it parked|Start in |Start repoless)")  # skip-heal / releasable menu labels
 RECENT_S = 10 * 60         # pane activity / beat this recent = a job works on it
 SWEEP_GAP_S = 20 * 60      # minimum time between two sweeps started by fm-audit
 RESWEEP_S = 6 * 3600       # a card is sent to a sweep again only after this
@@ -70,14 +84,191 @@ ALERT_S = 24 * 3600        # one alert per card per day at most
 MAX_ASK = 5
 STALE_RUN_S = 300
 NEEDS_CHECK = re.compile(r"needs check", re.I)
+TRANS_CHECK_RE = re.compile(r"🔧\s*Needs a check:|\[(?:needs check|blocker done|job ended|job stopped)", re.I)
+CI_WAIT_RE = re.compile(r"waiting on CI", re.I)
+
+
+def is_transient_blocked_card(it, ctx):
+    """True when a partial/blocked card reflects an active transient blocked receipt handled by fm-autogrind."""
+    if not isinstance(it, dict) or it.get("s") not in ("partial", "blocked"):
+        return False
+    note_s = str(it.get("n") or "")
+    if not (note_s.lstrip().startswith("🧾 Receipt blocked") and "[blocked; not an owner step]" in note_s):
+        return False
+    if TRANS_CHECK_RE.search(note_s):
+        return False
+    receipts = ctx.get("receipts") if isinstance(ctx, dict) else None
+    if receipts is not None:
+        iid = str(it.get("id") or "")
+        rec = receipts.get(iid) if isinstance(receipts, dict) else None
+        if not isinstance(rec, dict) or rec.get("result") != "blocked":
+            return False
+        if rec.get("card") not in (None, "", iid):
+            return False
+        summ_t = str(rec.get("summary") or "")
+        if CI_WAIT_RE.search(summ_t) or fm_gates.NO_AUTO_RESUME.search(summ_t) or fm_gates.RECEIPT_CI_OR_EXT_RE.search(summ_t):
+            return False  # NO_AUTO_RESUME / CI / external wait
+        if (str(rec.get("until") or "").strip() or str(rec.get("window") or "").strip()
+                or fm_gates.receipt_time_gate(rec)[0] or fm_gates.receipt_needs_isolate_off(rec)
+                or as_list(rec.get("blockedBy")) or str(rec.get("q") or "").strip() or str(rec.get("src") or "").strip()):
+            return False
+        raw_cr = str(it.get("receipt") or "").strip()
+        if raw_cr and raw_cr.isdigit():
+            rec_ms = rec.get("tsMs")
+            if isinstance(rec_ms, (int, float)) and not isinstance(rec_ms, bool) and int(rec_ms) > 0:
+                if int(raw_cr) != int(rec_ms):
+                    return False
+    return True
+
+
+def _active_blocked_receipt(it, ctx):
+    """Active blocked receipt for card `it` from ctx['receipts'], else None."""
+    receipts = ctx.get("receipts") if isinstance(ctx, dict) else None
+    if not isinstance(it, dict) or not isinstance(receipts, dict):
+        return None
+    iid = str(it.get("id") or "")
+    return fm_gates.active_blocked_receipt(it, receipts.get(iid)) if iid else None
+
+
+def _receipt_no_auto(it, rec):
+    """True when card or receipt carries NO_AUTO_RESUME, CI wait, or external/paused wait that fm-autogrind refuses."""
+    note = str((it or {}).get("n") or "")
+    ext_val = (it or {}).get("ext")
+    if (ext_val is not False and bool(str(ext_val or "").strip())) or re.search(r"⛔\s*External\b", note, re.I) or re.match(r"\s*⏹️ Paused:", note):
+        return True
+    if not isinstance(rec, dict):
+        return False
+    summ = str(rec.get("summary") or "")
+    return bool(
+        fm_gates.NO_AUTO_RESUME.search(summ)
+        or fm_gates.RECEIPT_CI_OR_EXT_RE.search(summ)
+        or CI_WAIT_RE.search(summ)
+    )
 MAX_FAIL_TRIES = 2
+# Card fm-stuck-states-forensic (f): at most this many cards move to planned in one run; more = a bad input (stale
+# job list, a mass change), so none moves, the run logs them and alerts once (circuit breaker).
+MAX_PLANS = int(os.environ.get("FM_AUDIT_MAX_PLANS") or 5)
+# Review M1: up to BREAKER plans in one run are moved MAX_PLANS at a time (priority order, the rest next run), so one
+# done CI-infra card can release all its PR cards; more than BREAKER = a bad input: none moves, one alert.
+BREAKER = int(os.environ.get("FM_AUDIT_BREAKER") or 20)
+
+
+FLEET_AUTH_MIN_CARDS = int(os.environ.get("FM_AUDIT_FLEET_AUTH_MIN_CARDS") or 2)
+FLEET_AUTH_WINDOW_S = int(os.environ.get("FM_AUDIT_FLEET_AUTH_WINDOW_S") or 3600)
+FLEET_AUTH_FAST_EXIT_S = float(os.environ.get("FM_AUDIT_FLEET_AUTH_FAST_EXIT_S") or 60)
+FLEET_AUTH_ERROR_RE = re.compile(
+    r"no api key found for\s+[a-z0-9._-]+"
+    r"|failed injecting (?:antigravity|claude|github) auth"
+    r"|missing boat (?:antigravity|claude) auth"
+    r"|antigravity auth (?:bundle|export)[^.\n]{0,80}"
+    r"|auth_schema_version"
+    r"|oauth access token has been revoked"
+    r"|invalid_grant"
+    r"|no (?:antigravity|anthropic|claude) credentials? (?:exist|found)",
+    re.I,
+)
+FAST_EXIT_RE = re.compile(r"\bexited after\s+(\d+(?:\.\d+)?)\s*s\b", re.I)
+BOAT_HOST_RE = re.compile(r"\bboat\s+bx_[a-z0-9]+:", re.I)
 
 
 def fail_cause(r):
     """F7: the cause key of a failed receipt (summary, lower case, digits/ids dropped), or None when not failed."""
     if not isinstance(r, dict) or r.get("result") != "failed":
         return None
-    return re.sub(r"\s+", " ", re.sub(r"[0-9a-f]{7,}|\d+", "#", str(r.get("summary") or "").lower())).strip()[:120]
+    s = re.sub(r"\bbx_[a-z0-9]+\b", "bx_#", str(r.get("summary") or "").lower())
+    return re.sub(r"\s+", " ", re.sub(r"[0-9a-f]{7,}|\d+", "#", s)).strip()[:120]
+
+
+def _fleet_auth_signature(text):
+    """Extract normalized fleet-wide auth/provider error signature from receipt summary or card note, else None."""
+    m = FLEET_AUTH_ERROR_RE.search(str(text or ""))
+    if not m:
+        return None
+    return re.sub(r"\s+", " ", m.group(0).strip().lower())
+
+
+def _fast_exit_seconds(text):
+    m = FAST_EXIT_RE.search(str(text or ""))
+    return float(m.group(1)) if m else None
+
+
+def detect_fleet_auth_crash(items, ctx, min_cards=None, window_s=None, fast_exit_s=None):
+    """Detect a fleet-wide auth/provider crash pattern across multiple recent failed cards.
+    Returns {"cards": {cid: {scope, sig, count, cards}}, "groups": [{key, scope, sig, count, cards}]}.
+    Auto-resets when affected cards move to running/done, receive a newer heartbeat past startup, or age out."""
+    now = float(ctx.get("now") or time.time())
+    receipts = ctx.get("receipts") or {}
+    min_n = FLEET_AUTH_MIN_CARDS if min_cards is None else int(min_cards)
+    win_s = FLEET_AUTH_WINDOW_S if window_s is None else float(window_s)
+    fast_s = FLEET_AUTH_FAST_EXIT_S if fast_exit_s is None else float(fast_exit_s)
+
+    grouped = {}
+    fast_boat_candidates = []
+    for it in items:
+        iid = it.get("id")
+        if not iid or it.get("s") not in ("partial", "planned", "blocked"):
+            continue
+        rec = receipts.get(iid)
+        note = str(it.get("n") or "")
+        has_failed_rec = isinstance(rec, dict) and rec.get("result") == "failed"
+        if rec and not has_failed_rec:
+            continue
+        if not has_failed_rec and not NEEDS_CHECK.search(note):
+            continue
+        rec_ms = int(rec.get("tsMs") or 0) if has_failed_rec else 0
+        if rec_ms > 0:
+            if now - (rec_ms / 1000.0) > win_s:
+                continue
+            beat_ms = int(it.get("beat") or 0)
+            if beat_ms > rec_ms + int(fast_s * 1000):
+                continue  # newer run stayed alive past the startup crash window
+        else:
+            cts_ms = int(it.get("cts") or 0)
+            if cts_ms > 0 and now - (cts_ms / 1000.0) > win_s:
+                continue
+        rec_summary = str(rec.get("summary") or "").strip() if has_failed_rec else ""
+        primary_text = rec_summary if rec_summary else note
+        host_text = (rec_summary + " " + note) if rec_summary else note
+        is_boat = bool(
+            (has_failed_rec and str(rec.get("host") or "").lower() == "boat")
+            or BOAT_HOST_RE.search(host_text)
+            or "missing boat " in primary_text.lower()
+            or "antigravity auth " in primary_text.lower()
+            or "boat " in str(it.get("beatNote") or "").lower()
+        )
+        scope = "boat" if is_boat else "rig"
+        elapsed = _fast_exit_seconds(primary_text)
+        if elapsed is not None and elapsed > fast_s:
+            continue
+        sig = _fleet_auth_signature(primary_text)
+        if sig:
+            grouped.setdefault((scope, sig), []).append(iid)
+        elif is_boat and elapsed is not None and elapsed <= fast_s:
+            fast_boat_candidates.append(iid)
+
+    cards_out = {}
+    groups_out = []
+    boat_primary = None
+    for (scope, sig), cids in sorted(grouped.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+        uniq = sorted(set(cids))
+        if len(uniq) < min_n:
+            continue
+        grp = {"key": f"{scope}:{sig}", "scope": scope, "sig": sig, "count": len(uniq), "cards": uniq}
+        groups_out.append(grp)
+        if scope == "boat" and boat_primary is None:
+            boat_primary = grp
+        for cid in uniq:
+            cards_out[cid] = grp
+    # When a Boat fleet-auth breaker is open, also hold collateral fast-failing Boat cards
+    # whose summary truncated the auth error line (e.g., MCP timeout warnings before the error).
+    if boat_primary and fast_boat_candidates:
+        for cid in sorted(set(fast_boat_candidates)):
+            if cid not in cards_out:
+                boat_primary["cards"].append(cid)
+                cards_out[cid] = boat_primary
+        boat_primary["cards"] = sorted(set(boat_primary["cards"]))
+        boat_primary["count"] = len(boat_primary["cards"])
+    return {"cards": cards_out, "groups": groups_out}
 SKIP_AREAS = {x.strip().lower() for x in (os.environ.get("FM_SKIP_AREAS") or "").split(",") if x.strip()}  # opt-in; default none
 HOLD = os.path.join(HERE, "hold.json")
 BOOT_ID_FILE = "/proc/sys/kernel/random/boot_id"
@@ -202,13 +393,20 @@ def sweep_candidates(flow_ids, idle_ids, holds_, gated):
     return list(flow_ids) + [i for i in idle_ids if i not in fl and i not in holds_ and i not in gated]
 
 
-def protected(it, held=()):
-    """Never changed by the auditor: time gates, cards without id, FM_SKIP_AREAS (default none), held cards."""
+def protected(it, held=(), now=None):
+    """Never changed by the auditor: active time gates (until in the future, a closed window), cards without id,
+    FM_SKIP_AREAS (default none), held cards. A PAST until no longer protects the card (card fm-stuck-states-forensic:
+    it held such cards forever, while fm why and the dashboard already showed the gate as cleared)."""
     if it.get("id") in held:
         return True
-    if not it.get("id") or it.get("until") or str(it.get("id", "")).startswith("gate-"):
+    if not it.get("id") or fm_gates.time_gate(it, now) or fm_gates.is_undated_gate(it):
         return True
     return str(it.get("area", "")).lower() in SKIP_AREAS
+
+
+def has_task_file(it):
+    """True when the card has a task file fm-autogrind can start it from (fm_gates.task_file: the same lookup)."""
+    return fm_gates.task_file(it, HERE) is not None
 
 
 def last_touch(it):
@@ -227,7 +425,7 @@ def last_touch(it):
 
 def unit_key(name):
     n, host = str(name).strip().lower(), None
-    if ":" in n and n.split(":", 1)[0] in ("main", "remote"):
+    if ":" in n and n.split(":", 1)[0] in ("rig", "remote-vps"):
         host, n = n.split(":", 1)
     return host, re.sub(r"\.(service|timer)$", "", n)
 
@@ -274,17 +472,42 @@ def graph(items):
     return by, edges
 
 
-def cleared(it, now):
+def _pending_done_ids(items, ctx, candidates=None):
+    """Card autoclear-boat-mr-retarget-race: done blocker IDs held by active orphan-pr-* or pending Boat MR."""
+    if not items:
+        return set()
+    if candidates is not None and not candidates:
+        return set()
+    recs = ctx.get("receipts") if isinstance(ctx, dict) else None
+    rec_fn = recs.get if isinstance(recs, dict) else None
+    now_s = ctx.get("now") if isinstance(ctx, dict) and ctx.get("now") is not None else time.time()
+    now_ms = int(now_s * 1000)
+    running_jobs = ctx.get("jobs") if isinstance(ctx, dict) else None
+    omap = fm_retarget.active_orphan_map(items, receipt_fn=rec_fn, candidates=candidates)
+    pending = fm_retarget.boat_mr_pending_blockers(
+        items,
+        receipt_fn=rec_fn,
+        now_ms=now_ms,
+        candidates=candidates,
+        orphan_map=omap,
+        running_jobs=running_jobs,
+    )
+    return set(omap) | set(pending)
+
+
+def cleared(it, now, pending_done=None):
+    if pending_done and it.get("id") in pending_done:
+        return False
     g = iso_ts(it.get("until")) if it.get("until") else None
     return it.get("s") == "done" or (g is not None and 0 < g <= now)
 
 
-def roots(iid, by, edges, cls, now):
+def roots(iid, by, edges, cls, now, pending_done=None):
     """Root leaves of a card's open blocker chain: [(class, leaf id, chain)]. Stops at owner/external leaves."""
     out, seen = [], set()
 
     def open_refs(x):
-        return [r for r in edges.get(x, []) if r not in by or not cleared(by[r], now)]
+        return [r for r in edges.get(x, []) if r not in by or not cleared(by[r], now, pending_done)]
 
     def walk(cur, chain, path):
         for r in open_refs(cur):
@@ -316,25 +539,46 @@ def audit(items, ctx):
     now = ctx["now"]
     held = ctx.get("holds") or {}
     by, edges = graph(items)
+    done_cands = set()
+    for iid, it in by.items():
+        if it.get("s") == "done":
+            continue
+        for r in edges.get(iid, []):
+            if (by.get(r) or {}).get("s") == "done":
+                done_cands.add(r)
+        if it.get("s") in ("partial", "blocked"):
+            rec_cand = _active_blocked_receipt(it, ctx)
+            if rec_cand:
+                for b in as_list(rec_cand.get("blockedBy")):
+                    if (by.get(b) or {}).get("s") == "done":
+                        done_cands.add(b)
+    pending_done = _pending_done_ids(items, ctx, candidates=done_cands)
     J = {iid: jobs_of(it, ctx) for iid, it in by.items() if it.get("s") != "done"}
     working = lambda iid: J[iid]["live"] or J[iid]["recent"] or J[iid]["timer"]
     found, flow = [], set()
     qflow = set()  # F1/F4/F6 cards that wait in the fm-spawn queue: not in `flow`, but still moving for F5 (as before)
 
+    plannable = ctx.get("plannable") or has_task_file
+    fleet_auth = detect_fleet_auth_crash(items, ctx)
+    fleet_auth_cards = fleet_auth["cards"]
+    fleet_held_ids = set()
+
     def add(it, kind, why, fix, **kw):
         if fix == "flow" and spawn_queued(it, ctx):
             qflow.add(it["id"])  # fm-tick starts it when a stack slot frees; a sweep must not (stack cap)
             return
+        if fix == "plan":
+            qflow.add(it["id"])  # moves to planned now: still moving for F5
         found.append({"id": it["id"], "t": str(it.get("t", ""))[:120], "s": it.get("s"), "kind": kind, "why": why, "fix": fix, **kw})
         if fix in ("flow", "partial+flow", "unjob+flow"):
             flow.add(it["id"])
 
     for iid, it in by.items():
         s = it.get("s")
-        if s == "done" or protected(it, held) or boot_held(it, ctx):
+        if s == "done" or protected(it, held, now) or boot_held(it, ctx):
             continue  # a boot-gated card waits for the next boot (class external); nothing to fix
         j, refs = J[iid], edges.get(iid, [])
-        open_bb = [r for r in refs if r not in by or not cleared(by[r], now)]
+        open_bb = [r for r in refs if r not in by or not cleared(by[r], now, pending_done)]
         quiet = now - last_touch(it) > GRACE_S  # fm-autoclear/fm-audit writes do not count
         if s == "running":
             if not j["panes"] and not j["units"] and not j["tags"] and now - max(last_touch(it), j["beat"]) > NOJOB_S:
@@ -343,8 +587,55 @@ def audit(items, ctx):
                 u = j["units"][0].get("unit")
                 add(it, "daemon-job", f"running only because its job is the always-on {u}; no beat or real change for 6 h", "unjob+flow", unit=u)
             continue
-        if s in ("partial", "planned") and refs and not open_bb and not working(iid) and quiet:
-            add(it, "unblocked", "all blockers are done (" + ", ".join(refs[:4]) + "); nothing works on it", "flow")
+        # Card pr-lifecycle-guard (incident PR #411, 2026-11-25): `blocked` + src counted as an owner step even when the
+        # card's blockedBy cards were all done, so F1 never resumed it. A blocked card whose blockers are all done waits
+        # on nobody; an owner step needs q or action (R16 writes an action for owner-blocked cards).
+        rec = _active_blocked_receipt(it, ctx) if s in ("partial", "blocked") else None
+        rec_until = fm_gates.receipt_time_gate(rec)[0] if rec else None
+        rec_iso = (bool(rec and fm_gates.receipt_needs_isolate_off(rec))
+                   or (not rec and s in ("partial", "blocked") and fm_gates.note_needs_isolate_off(it.get("n"))))
+        # Card boat-gitlab-ci-boundary-setup (2026-12-02): a card whose active blocked receipt (or note) requires
+        # --isolate off cannot be started by sandboxed fm-autogrind; route it to sweep ("flow") instead of "plan".
+        iso_flow = rec_iso and fm_gates.card_needs_isolate_off(it, rec=rec)
+        # Card fm-stuck-states-forensic (c, f): a card fm-autogrind can start (it has a task file) moves to planned
+        # ("plan"), so the one starter with all admission checks starts it; the LLM sweep keeps only the others.
+        fix = "plan" if (plannable(it) and not iso_flow) else "flow"
+        rec_no_auto = _receipt_no_auto(it, rec) if s in ("partial", "blocked") else False
+        rec_q = str(rec.get("q") or "").strip() if rec else ""
+        rec_open_bb = [b for b in as_list(rec.get("blockedBy")) if (by.get(b) or {}).get("s") != "done" or b in pending_done] if rec else []
+        all_open_bb = open_bb or rec_open_bb
+        has_time_gate = bool(it.get("until") or it.get("window") or rec_until)
+        # Honor a newer future receipt until even when the card carries an older expired until field.
+        rec_until_active = bool(rec_until and fm_gates.until_active({"until": rec_until}, now))
+        # Card pr-lifecycle-guard + blocked-receipt-structured-autoresume: a blocked card with src whose blockers are
+        # all done OR whose time gate expired (with no q/rec.q/action, no sandbox-escape hold, and no
+        # NO_AUTO_RESUME/external hold) is no owner step, so F1/F8 can resume it.
+        owner_step = it.get("q") or rec_q or str(it.get("action") or "").strip() or (
+            s == "blocked" and it.get("src") and not (refs and not all_open_bb)
+            and not (has_time_gate and not rec_until_active and not rec_iso and not rec_no_auto)
+        )
+        fa = fleet_auth_cards.get(iid)
+        if fa and s in ("partial", "blocked") and not all_open_bb and not rec_until_active and not working(iid) and quiet and not owner_step:
+            fleet_held_ids.add(iid)
+            add(it, "fleet-auth-breaker",
+                f"fleet-auth circuit breaker open ({fa['scope']}: {fa['count']} cards failed with {fa['sig']}); holding auto-promote",
+                "fleet-auth-hold", cause=fa["sig"], fleet_key=fa["key"], fleet_scope=fa["scope"],
+                fleet_sig=fa["sig"], fleet_count=fa["count"], fleet_cards=list(fa["cards"]))
+            continue
+        if s in ("partial", "planned", "blocked") and refs and not all_open_bb and not rec_until_active and not working(iid) and quiet and not owner_step:
+            if s != "planned" or fix == "flow":  # a planned card with a task file is fm-autogrind's already
+                add(it, "unblocked", "all blockers are done (" + ", ".join(refs[:4]) + "); nothing works on it",
+                    "flow" if s == "planned" else fix)
+            continue
+        jx = J[iid]
+        if (s in ("partial", "blocked") and has_time_gate and not rec_until_active and not rec_iso and not rec_no_auto
+                and not all_open_bb and quiet and not owner_step and not it.get("queued") and not (jx["live"] or jx["recent"])):
+            # F8 gate-passed: protected() let the card through, so its until is past or its window is open. A
+            # recurring timer as its only job does not count as work (it stays active for ever, RC10).
+            wait = f"until {it.get('until') or rec_until}" if (it.get("until") or rec_until) else f"the {it.get('window')} window is open"
+            add(it, "gate-passed", f"its wait is over ({wait}); nothing works on it", fix,
+                clear_until=bool(it.get("until")), clear_window=bool(it.get("window")),
+                unjob=bool(jx["timer"] and it.get("job")), seen={k: it.get(k) for k in ("until", "window", "job")})
             continue
         if s == "partial" and not open_bb and not working(iid):
             if NEEDS_CHECK.search(str(it.get("n") or "")) and quiet:
@@ -353,10 +644,18 @@ def audit(items, ctx):
                 if cause and tries >= MAX_FAIL_TRIES:
                     add(it, "retry-cap", f"failed {tries} times with the same cause: {cause[:80]}", "needs-you", cause=cause)
                 else:
-                    add(it, "needs-check", "flagged needs check (job ended or stopped without a receipt); nothing works on it", "flow",
+                    add(it, "needs-check", "flagged needs check (job ended or stopped without a receipt); nothing works on it", fix,
                         **({"cause": cause} if cause else {}))
             elif it.get("queued") and now - float(it.get("queued") or 0) / 1000 > ANSWER_S and quiet:
-                add(it, "answered", "the owner answered; no job took the answer for 30 min", "flow")
+                # Post-review R2-m1: an answer to an autogrind skip-heal ask (try once more / park / drop; mistake / real)
+                # needs a reader, so it goes to the sweep ("flow"); a blind move to planned would lose it.
+                # The bot replaces the note with "📨 answered HH:MM: <answer>", so the ask's `action` (kept until an
+                # fm set moves the card on) and the menu's answer labels are read too.
+                # The ledger entry (askedMs) is the stable signal: it stays while the card waits or is queued.
+                heal = (ctx.get("skipheal") or {}).get(iid, {}).get("askedMs") \
+                    or AUTOGRIND_ASK.search(str(it.get("n") or "")) or AUTOGRIND_ACTION.match(str(it.get("action") or "")) \
+                    or AUTOGRIND_ANSWER.search(str(it.get("n") or ""))
+                add(it, "answered", "the owner answered; no job took the answer for 30 min", "flow" if heal else fix)
 
     def cls(x):
         """Leaf class: owner | bot | external | parked | unknown. Flow cards and plain partial cards are bot; held cards are owner."""
@@ -376,21 +675,29 @@ def audit(items, ctx):
             return "parked"
         if x.get("s") == "partial":
             return "bot"  # fm-autoclear R10 + the sweep move idle partial cards
+        if x.get("s") == "done" and x.get("id") in pending_done:
+            return "bot"  # Boat MR open / active orphan-pr-* still pending (card autoclear-boat-mr-retarget-race)
         return "unknown"
 
     BAD = ("parked", "unknown", "missing", "loop")
     for iid, it in by.items():
-        if it.get("s") not in ("partial", "blocked") or protected(it, held) or boot_held(it, ctx) or iid in flow or iid in qflow \
-                or it.get("queued"):
+        if it.get("s") not in ("partial", "blocked") or protected(it, held, now) or boot_held(it, ctx) or iid in flow or iid in qflow \
+                or iid in fleet_held_ids or it.get("queued"):
             continue
         if it.get("s") == "blocked" and (it.get("q") or it.get("src")):
             continue  # an owner step with a question/message link (fm-autoclear R11 sets no action): already asked
         if working(iid):
             continue
-        rs = roots(iid, by, edges, cls, now)
+        rs = roots(iid, by, edges, cls, now, pending_done=pending_done)
         bad = [r for r in rs if r[0] in BAD]
         if not bad and not (it.get("s") == "blocked" and not rs):
             continue
+        rec_f5 = _active_blocked_receipt(it, ctx)
+        if not bad and it.get("s") == "blocked" and not rs and (
+                is_transient_blocked_card(it, ctx)
+                or (rec_f5 and (fm_gates.receipt_time_gate(rec_f5)[0] or fm_gates.receipt_needs_isolate_off(rec_f5)))
+                or (not rec_f5 and fm_gates.note_needs_isolate_off(it.get("n")))):
+            continue  # transient / time-gated / sandbox-wait blocked receipt handled by fm-autogrind / FIRSTMATE
         if bad:
             c, leaf, chain = bad[0]
             lt = by.get(leaf, {})
@@ -442,14 +749,18 @@ def question(fs):
         iid = f["id"]
         q = f"[{iid}] “{f['t'][:90]}” is blocked, but no blocker or question is recorded. What should happen?"
         opts = [f"▶️ Start {iid} now", f"🗃️ Park {iid} in backlog"]
+        rec = 0
     elif f.get("rootClass") in ("missing", "loop"):
         what = "not a card" if f["rootClass"] == "missing" else "a blocker loop"
         q = f"{ids} wait on {root}, which is {what}. What should happen? (applies to all {len(fs)})"
         opts = ["✂️ Drop the link; start the waiting cards now", "🗃️ Park the waiting cards in backlog"]
+        rec = 0
     else:
         q = f"{ids} wait on [{root}] “{(rt or root)[:80]}” (parked; nothing works on it). What should happen? (applies to all {len(fs)})"
         opts = [f"▶️ Start {root} now", "✂️ Drop the link; start the waiting cards now", "🗃️ Park the waiting cards in backlog"]
-    return {"id": "b1", "question": q[:1200], "options": opts + [OTHER]}
+        rec = None  # a parked blocker: whether to unpark it is FIRSTMATE's call (the bot sends it back to decide)
+    # Card autogrind-auto-decider (owner 2026-11-19): routine queue upkeep needs no owner; the bot picks `recommended`.
+    return {"id": "b1", "question": q[:1200], "options": opts + [OTHER], **({"recommended": rec} if rec is not None else {})}
 
 
 def ask_text(fs):
@@ -481,6 +792,28 @@ def fm(argv, why):
     if r.returncode == 3:  # fm set --from: the card moved since this run read it; nothing written (card sma-fm-set-cas)
         return False, "skipped: card moved since the read"
     return r.returncode == 0, (r.stderr or r.stdout).strip()[:200]
+
+
+def apply_plan(f, it, marks, fm_run=None, fm_get=None):
+    """Move finding `f` (card `it`) to planned; returns (ok, err). The guarded state move first; then the wait fields
+    are cleared only while they still hold what this run read (drift report 5: a new until from R11 in between is
+    kept; a failed `fm get` keeps them, the safe side)."""
+    fm_run = fm_run or fm
+    fm_get = fm_get or (lambda cid: json.loads(subprocess.run([FM, "get", cid], capture_output=True, text=True,
+                                                              timeout=30).stdout) or {})
+    ok, err = fm_run(["set", f["id"], "planned", note_with(it, marks.get(f["kind"], "[reconcile -> planned]")),
+                      "--from", "partial,blocked"], f"{f['kind']} -> planned")
+    now_it = {}
+    if ok and (f.get("unjob") or f.get("clear_until") or f.get("clear_window")):
+        try:
+            now_it = fm_get(f["id"]) or {}
+        except (ValueError, OSError, subprocess.SubprocessError):
+            now_it = {}
+    seen = f.get("seen") or {}
+    for key, flag in (("job", "unjob"), ("until", "clear_until"), ("window", "clear_window")):
+        if ok and f.get(flag) and now_it.get(key) == seen.get(key):
+            fm_run(["field", f["id"], key, "-"], f"F8 {key} used up")
+    return ok, err
 
 
 def note_with(it, mark):
@@ -545,6 +878,126 @@ def write_json(path, data):
     os.replace(tmp, path)
 
 
+UNCLASSIFIED_S = 30 * 60
+AUTOGRIND_STATUS = os.environ.get("FM_AUDIT_AUTOGRIND") or os.path.join(HOME, ".local/state/fm-spawn/autogrind.json")
+# fm-autogrind's skip-heal ledger {card: {sinceMs, reason, askedMs?, url?}} (post-review R3-m1: F6 routing)
+SKIPHEAL_LEDGER = os.environ.get("FM_AUDIT_SKIPHEAL") or os.path.join(HOME, ".local/state/fm-spawn/autogrind-skipheal.json")
+RELEASABLE_LEDGER = os.environ.get("FM_AUDIT_RELEASABLE") or os.path.join(HOME, ".local/state/fm-spawn/autogrind-releasable.json")
+
+
+def read_skipheal():
+    out = {}
+    for path in (RELEASABLE_LEDGER, SKIPHEAL_LEDGER):
+        try:
+            with open(path, encoding="utf-8") as f:
+                d = json.load(f)
+            if isinstance(d, dict):
+                for k, v in d.items():
+                    if not isinstance(v, dict):
+                        continue
+                    prev = out.get(k)
+                    try:
+                        v_ms = int(v.get("askedMs") or 0)
+                    except (TypeError, ValueError):
+                        v_ms = 0
+                    try:
+                        p_ms = int(prev.get("askedMs") or 0) if isinstance(prev, dict) else 0
+                    except (TypeError, ValueError):
+                        p_ms = 0
+                    if not isinstance(prev, dict) or (v_ms > 0 and v_ms >= p_ms):
+                        out[k] = v
+        except (OSError, ValueError):
+            pass
+    return out
+
+
+def read_skips():
+    """{card: reason} from fm-autogrind's last run (autogrind.json `skipped`)."""
+    try:
+        with open(AUTOGRIND_STATUS, encoding="utf-8") as f:
+            return {s.get("card"): s.get("reason") for s in json.load(f).get("skipped") or [] if s.get("card")}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def buckets(items, found, ctx, skips):
+    """Card fm-stuck-states-forensic (owner acceptance rule): every open card in one bucket with its reason.
+    running = a live job; moving = this run moves it (plan/flow) or it is planned with no skip; gated = one named gate
+    with a trigger (time, window, boot, blockers, Crown, an fm-autogrind skip reason); asked = an owner question or
+    step; unclassified = none of these (fm-audit alerts after 30 min). Scope: planned, partial, blocked, running,
+    waiting, open, and backlog p0/p1."""
+    now = ctx["now"]
+    moving = {f["id"] for f in found if f["fix"] in ("plan", "flow", "partial+flow", "unjob+flow")}
+    fleet_held = {f["id"]: f for f in found if f["fix"] == "fleet-auth-hold"}
+    by_id = {x.get("id"): x for x in items if x.get("id")}
+    cls_done_cands = set()
+    for x in items:
+        if x.get("s") == "done":
+            continue
+        for b in as_list(x.get("blockedBy")):
+            if (by_id.get(b) or {}).get("s") == "done":
+                cls_done_cands.add(b)
+        if x.get("s") in ("partial", "blocked"):
+            rb = _active_blocked_receipt(x, ctx)
+            if rb:
+                for b in as_list(rb.get("blockedBy")):
+                    if (by_id.get(b) or {}).get("s") == "done":
+                        cls_done_cands.add(b)
+    pending_done = _pending_done_ids(items, ctx, candidates=cls_done_cands)
+    out = {"running": [], "moving": [], "gated": [], "asked": [], "unclassified": []}
+    for it in items:
+        s, iid = it.get("s"), it.get("id")
+        if not iid or s == "done" or (s == "backlog" and str(it.get("priority") or "").lower() not in ("p0", "p1")):
+            continue
+        if s != "backlog" and s not in ("planned", "partial", "blocked", "running", "waiting", "open"):
+            continue
+        rec_b = _active_blocked_receipt(it, ctx) if s in ("partial", "blocked") else None
+        rec_u = fm_gates.receipt_time_gate(rec_b)[0] if rec_b else None
+        eff_it = fm_gates.effective_time_card(it, rec_b) if rec_b else it
+        rec_iso = (bool(rec_b and fm_gates.receipt_needs_isolate_off(rec_b))
+                   or (not rec_b and s in ("partial", "blocked") and fm_gates.note_needs_isolate_off(it.get("n"))))
+        rec_no_auto = _receipt_no_auto(it, rec_b) if s in ("partial", "blocked") else False
+        rec_q = str(rec_b.get("q") or "").strip() if rec_b else ""
+        has_tg = bool(rec_b and not rec_iso and not rec_no_auto and not rec_q and (it.get("until") or it.get("window") or rec_u))
+        bb_refs = list(dict.fromkeys(as_list(it.get("blockedBy")) + (as_list(rec_b.get("blockedBy")) if rec_b else [])))
+        open_bb = [b for b in bb_refs if (by_id.get(b) or {}).get("s") != "done" or b in pending_done]
+        gate = (fm_gates.time_gate(eff_it, now) or ("waits for next boot" if boot_held(it, ctx) else None)
+                or ("owner hold (hold.json)" if iid in (ctx.get("holds") or {}) else None))
+        if s == "running":
+            b, why = "running", "job " + ",".join(as_list(it.get("job")))[:60]
+        elif s in ("waiting", "open") or it.get("q") or rec_q or str(it.get("action") or "").strip() or (
+                s == "blocked" and it.get("src") and not has_tg and not rec_iso):
+            b, why = "asked", str(it.get("q") or rec_q or it.get("action") or s)[:120]
+        elif gate:
+            b, why = "gated", gate
+        elif iid in moving:
+            b, why = "moving", "fm-audit moves it this run"
+        elif iid in fleet_held:
+            b, why = "gated", f"fleet-auth circuit breaker: {fleet_held[iid].get('fleet_sig') or fleet_held[iid].get('why')}"[:120]
+        elif s in ("planned", "backlog", "partial", "blocked") and iid in skips:
+            b, why = "gated", "fm-autogrind: " + str(skips[iid])[:120]
+        elif s == "planned":
+            b, why = "moving", "planned; fm-autogrind starts it when a slot is free"
+        elif s in ("partial", "blocked") and is_transient_blocked_card(it, ctx):
+            b, why = "moving", f"{s} (transient blocked receipt); fm-autogrind resumes it when a slot is free"
+        elif s in ("partial", "blocked") and rec_iso:
+            b, why = "gated", fm_gates.ISOLATE_OFF_TRACE_MSG
+        elif s in ("partial", "blocked") and rec_no_auto:
+            b, why = "gated", "blocked receipt marked no auto-resume / external / CI wait"
+        elif open_bb:
+            b, why = "gated", "blocked by " + ",".join(open_bb)[:80]
+        elif s in ("partial", "blocked") and has_tg:
+            b, why = "moving", f"{s} (time gate passed); fm-autogrind resumes it when a slot is free"
+        elif as_list(it.get("blockedBy")):
+            b, why = "gated", "blocked by " + ",".join(as_list(it.get("blockedBy")))[:80]
+        elif (ctx.get("item_units") or {}).get(iid) or re.search(r"\.(timer|service)\b", ",".join(as_list(it.get("job")))):
+            b, why = "gated", "waits for its unit/timer " + ",".join(as_list(it.get("job")))[:60]
+        else:
+            b, why = "unclassified", f"{s}, no job, no gate, no owner question"
+        out[b].append({"id": iid, "why": why})
+    return out
+
+
 def report(found, items):
     by_kind = {}
     for f in found:
@@ -561,6 +1014,46 @@ def report(found, items):
         print("No bad states found.")
 
 
+def fleet_auth_ask(group, dry, post_fn=None, asked=None):
+    """Post ONE consolidated FIRSTMATE ask menu when the fleet-auth circuit breaker trips. Returns (ok, err)."""
+    post_fn = post_fn or post
+    key = group["key"]
+    asked = {} if asked is None else asked
+    if asked.get(key):
+        return True, ""
+    if dry:
+        return True, ""
+    cards = group["cards"]
+    sample = ", ".join(cards[:8]) + (f" (+{len(cards) - 8} more)" if len(cards) > 8 else "")
+    qid = "fleet-auth-" + re.sub(r"[^a-z0-9]+", "-", key.lower()).strip("-")[:48]
+    q = {
+        "id": qid,
+        "question": (
+            f"Fleet-auth circuit breaker tripped ({group['scope']}): {group['count']} cards failed rapidly "
+            f"with '{group['sig'][:100]}' ({sample}). Auto-promote to planned is paused. What now?"
+        ),
+        "options": [
+            {"label": "🔧 Fix fleet auth / provider credentials first, then relaunch",
+             "description": "Diagnose and repair the shared auth bundle/provider before promoting the held cards."},
+            {"label": "🔁 Keep holding until auth is verified live"},
+            {"label": OTHER},
+        ],
+        "recommended": 0,
+    }
+    text = (
+        f"🛑 Dashboard auditor fleet-auth circuit breaker OPEN ({group['scope']}): "
+        f"{group['count']} cards held from auto-promoting to planned (`{group['sig'][:100]}`).\n"
+        "```ask\n" + json.dumps({"questions": [q]}, ensure_ascii=False) + "\n```"
+    )
+    try:
+        res = post_fn(text, "")
+    except Exception as e:
+        return False, f"fleet-auth menu post: {e}"
+    urls = menu_urls(res)
+    asked[key] = urls[0] if urls else "posted"
+    return True, ""
+
+
 def retry_cap_ask(f, it, dry, post_fn=None, fm_fn=None, asked=None):
     """F7: post ONE menu for a card that failed MAX_FAIL_TRIES times with one cause (routed to its job channel by
     `card`), link it as the card's q, then set the card waiting (fm needs the q first). Returns (ok, err)."""
@@ -573,25 +1066,42 @@ def retry_cap_ask(f, it, dry, post_fn=None, fm_fn=None, asked=None):
     if url:
         return retry_cap_link(cid, cause, it, url, fm_fn)
     q = {"id": f"retry-cap-{cid}", "question": f"Card {cid} failed {MAX_FAIL_TRIES} times with the same cause: {cause[:150]}. What now?",
-         "options": [{"label": "🔁 Retry once more"}, {"label": "🗃️ Park it in backlog"}, {"label": "🗑️ Drop it"},
-                     {"label": "✏️ Other (type or dictate a reply)"}]}
+         # Card autogrind-auto-decider (owner 2026-11-19): the bot picks the recommended root-cause fix (owner rule
+         # 2026-11-01: a failure repeated with the same cause is fixed at its root, never retried again).
+         "options": [{"label": "🔧 Find and fix the root cause first", "description": "A job finds why it keeps failing and fixes that, then the card runs again."},
+                     {"label": "🔁 Retry once more"}, {"label": "🗃️ Park it in backlog"}, {"label": "🗑️ Drop it"},
+                     {"label": "✏️ Other (type or dictate a reply)"}], "recommended": 0}
     text = "❔ Dashboard auditor: a card keeps failing the same way.\n```ask\n" + json.dumps({"questions": [q]}, ensure_ascii=False) + "\n```"
     try:
         res = post_fn(text, cid)
     except Exception as e:
         return False, f"menu post: {e}"
-    urls = [x.get("url") for a in (res.get("asks") or []) for x in (a.get("questions") or []) if x.get("url")]
+    urls, _, outcome = fm_steps.extract_post_menu(res, qid=q["id"])
     if not urls:
+        if outcome in ("decided", "alreadyAnswered"):
+            # Card ux-audit-c: an auto-decided or already-answered F7 ask is handled without parking the card in waiting
+            # and without returning False (which would retry every minute until owner escalation).
+            ref_list = (res.get("decided") if outcome == "decided" else res.get("alreadyAnswered")) if isinstance(res, dict) else []
+            ref_url = next((str(x.get("url")) for x in (ref_list or []) if isinstance(x, dict) and x.get("url")), "")
+            asked.setdefault(cid, {})[cause] = ref_url or outcome
+            log(f"F7 {cid}: {outcome} ({ref_url or 'no url'}); not linking waiting", dry)
+            return True, ""
         return False, "menu not posted"
     asked.setdefault(cid, {})[cause] = urls[0]
     return retry_cap_link(cid, cause, it, urls[0], fm_fn)
+
+
+def menu_urls(res):
+    """Menu links of a /post result: the posted menus (excluding non-owner auto-decided items), else the open menus
+    it linked instead (`stillOpen`). Delegates to fm_steps.extract_post_menu (card ux-audit-c)."""
+    return fm_steps.extract_post_menu(res)[0]
 
 
 def retry_cap_link(cid, cause, it, url, fm_fn):
     """F7: link the posted menu as q, then set the card waiting. Safe to repeat after a failed fm write."""
     ok, err = fm_fn(["q", cid, url], "F7 retry-cap")
     if ok:
-        ok, err = fm_fn(["set", cid, "waiting", note_with(it, f"[failed {MAX_FAIL_TRIES}x: {cause[:80]}]")[:560], "--action",
+        ok, err = fm_fn(["set", cid, "waiting", fm_decisions.fit(note_with(it, f"[failed {MAX_FAIL_TRIES}x: {cause[:80]}]"), 560), "--action",
                          "Same failure twice: answer the linked menu", "--from", it.get("s") or "partial"], "F7 retry-cap")
     return ok, err
 
@@ -623,11 +1133,12 @@ def post_asks(fs, st, asked, by, now, dry, post_fn=None, fm_fn=None):
         asked[key] = {"at": now, "url": ""}
         log(f"F5 ask post FAILED ({err}); not asked again for {ASK_KEEP_S // 86400} d: {ids}", dry)
         return []
-    urls = [q.get("url") for a in (res.get("asks") or []) for q in (a.get("questions") or []) if q.get("url")]
+    urls = menu_urls(res)
     url = urls[0] if urls else ""
     asked[key] = {"at": now, "url": url}
     if not url:
-        log(f"F5 {ids}: no menu (already answered or not posted): {json.dumps(res.get('alreadyAnswered') or [], ensure_ascii=False)[:200]}", dry)
+        why_no = {"decided": res.get("decided") or [], "alreadyAnswered": res.get("alreadyAnswered") or []} if isinstance(res, dict) else {}
+        log(f"F5 {ids}: no menu (decided/already answered or not posted): {json.dumps(why_no, ensure_ascii=False)[:200]}", dry)
         return []
     got = []
     for f in fs:
@@ -636,7 +1147,7 @@ def post_asks(fs, st, asked, by, now, dry, post_fn=None, fm_fn=None):
         try:
             ok, err = fm_fn(["q", f["id"], url], "F5 unclear")
             if ok:
-                ok, err = fm_fn(["set", f["id"], "waiting", note[:560], "--action",
+                ok, err = fm_fn(["set", f["id"], "waiting", fm_decisions.fit(note, 560), "--action",
                                  f"Pick what happens with blocker {f.get('root') or '(none recorded)'} in the linked menu",
                                  *(["--from", it["s"]] if it.get("s") else [])], "F5 unclear")
         except Exception as e:
@@ -647,6 +1158,13 @@ def post_asks(fs, st, asked, by, now, dry, post_fn=None, fm_fn=None):
     return got
 
 
+def cts_ok(it):
+    try:
+        return int(it.get("cts")) > 0
+    except (TypeError, ValueError):
+        return False
+
+
 def main(dry, rep):
     now = time.time()
     try:
@@ -654,6 +1172,19 @@ def main(dry, rep):
     except Exception as e:
         print(f"fm-audit: cannot read {ITEMS} ({e}); nothing checked")
         return 0
+    # Card backlog-burndown-autodecide (2026-11-20): a card without a real cts (missing/0, shown as 12-31) is healed by
+    # `fm repair-cts` (Discord time of src/q, else changed, else the oldest cts), once per pass, before any other check.
+    bad_cts = [i.get("id") for i in items if i.get("id") and not cts_ok(i)]
+    if bad_cts:
+        if dry or rep:
+            print(f"fm-audit: {len(bad_cts)} card(s) without cts would be repaired: {', '.join(map(str, bad_cts[:5]))}")
+        else:
+            ok, out = fm(["repair-cts"], "cts repair")
+            log(f"cts repair of {len(bad_cts)} card(s): {'ok' if ok else 'FAILED'} {out[-120:]}", dry)
+            try:  # audit the repaired list (review r1)
+                items = json.load(open(ITEMS))["items"]
+            except Exception:
+                pass
     try:
         run = json.load(open(RUNNING))
         fresh = now - os.path.getmtime(RUNNING) < STALE_RUN_S and bool(run.get("jobsOk"))
@@ -664,7 +1195,8 @@ def main(dry, rep):
         return 0
     ctx = {"now": now, "jobs": run.get("jobs") or [], "item_jobs": run.get("itemJobs") or {},
            "item_units": run.get("itemUnits") or {}, "services": run.get("services") or [], "holds": holds(),
-           "boot_id": boot_id(), "boot_age": boot_age(), "spawnq": spawn_queue(), "receipts": read_receipts()}
+           "boot_id": boot_id(), "boot_age": boot_age(), "spawnq": spawn_queue(), "receipts": read_receipts(),
+           "skipheal": read_skipheal()}
     st0 = load_state() or {}
     ctx["fail_tries"] = st0.get("failTries") or {}
     found = audit(items, ctx)
@@ -674,7 +1206,7 @@ def main(dry, rep):
     st = load_state()
     first = st is None
     st = st or {}
-    for k, v in (("failTries", {}), ("capAsked", {}), ("incidents", {}), ("asked", {}), ("swept", {}), ("alerted", {}), ("lastSweep", 0), ("lastAsk", 0)):
+    for k, v in (("failTries", {}), ("capAsked", {}), ("fleetAuthAsked", {}), ("incidents", {}), ("asked", {}), ("swept", {}), ("alerted", {}), ("lastSweep", 0), ("lastAsk", 0)):
         st.setdefault(k, v)
     by = {i.get("id"): i for i in items if i.get("id")}
     new, keys = [], set()
@@ -722,6 +1254,59 @@ def main(dry, rep):
         if not ok:
             failed.add(f["id"])
 
+    # Fleet-auth circuit breaker: hold auto-promote and surface ONE alert + ask per outage signature.
+    fleet_groups = {}
+    for f in found:
+        if f["fix"] == "fleet-auth-hold":
+            gk = f.get("fleet_key") or f.get("fleet_sig") or "fleet-auth"
+            g = fleet_groups.setdefault(gk, {"key": gk, "scope": f.get("fleet_scope") or "boat",
+                                             "sig": f.get("fleet_sig") or f.get("cause") or "auth error",
+                                             "cards": list(f.get("fleet_cards") or [])})
+            if f["id"] not in g["cards"]:
+                g["cards"].append(f["id"])
+    for g in fleet_groups.values():
+        g["cards"] = sorted(set(g["cards"]))
+        g["count"] = len(g["cards"])
+        log(f"FLEET-AUTH CIRCUIT BREAKER OPEN ({g['key']}): holding {g['count']} card(s) from auto-promote: {', '.join(g['cards'])[:400]}", dry)
+        akey = "fleetAuth:" + g["key"]
+        if not st["alerted"].get(akey):
+            st["alerted"][akey] = now
+            notify(
+                f"fm-audit fleet-auth circuit breaker OPEN ({g['scope']}): {g['count']} cards failed ({g['sig'][:80]})",
+                "Holding auto-promote to planned; fix auth first. Cards: " + ", ".join(g["cards"])[:160],
+                dry,
+            )
+        ok_fa, err_fa = fleet_auth_ask(g, dry, asked=st["fleetAuthAsked"])
+        if not ok_fa:
+            log(f"FLEET-AUTH ask failed ({g['key']}): {err_fa}", dry)
+    for old_k in [k for k in list(st["fleetAuthAsked"]) if k not in fleet_groups]:
+        st["fleetAuthAsked"].pop(old_k, None)
+        st["alerted"].pop("fleetAuth:" + old_k, None)
+
+    # Card fm-stuck-states-forensic (c, f): F1/F4/F6/F8 cards with a task file move to planned; fm-autogrind (the one
+    # starter, with every admission check) starts them. MAX_PLANS per run in priority order; over BREAKER = 1 per run.
+    plans = [f for f in found if f["fix"] == "plan"]
+    prio = lambda f: (str((by.get(f["id"]) or {}).get("priority") or "p2"), f["id"])  # noqa: E731
+    if len(plans) > BREAKER:
+        # EGM review (catalyst 3): a burst may be real (one CI-infra card releases many PR cards), so the breaker slows
+        # to 1 card per run and alerts once, instead of stopping everything.
+        ids = sorted(f["id"] for f in plans)
+        log(f"circuit breaker: {len(ids)} cards would move to planned (over {BREAKER}); 1 per run: {', '.join(ids)[:400]}", dry)
+        if not st["alerted"].get("planBreaker"):
+            st["alerted"]["planBreaker"] = now
+            notify(f"fm-audit circuit breaker: {len(ids)} cards would move to planned in one run (over {BREAKER}); moving 1 per run",
+                   "Check running.json and the cards: " + ", ".join(ids)[:200], dry)
+        plans = sorted(plans, key=prio)[:1]
+    else:
+        st["alerted"].pop("planBreaker", None)
+        plans = sorted(plans, key=prio)[:MAX_PLANS]
+    marks = {"unblocked": "[reconcile: blockers done -> planned]", "gate-passed": "[reconcile: wait over -> planned]",
+             "needs-check": "[reconcile: resume -> planned]", "answered": "[reconcile: owner answer -> planned]"}
+    for f in plans:
+        it = by[f["id"]]
+        ok, err = (True, "") if dry else apply_plan(f, it, marks)
+        log(f"PLAN {f['id']}: {f['s']} -> planned ({f['kind']}: {f['why'][:120]})" + ("" if ok else f" FAILED: {err}"), dry)
+
     # F5: one ask menu for new unclear cards
     asked = {k: v for k, v in st["asked"].items()  # a posted menu (url) is never re-asked; a failed post retries after 3 d
              if v.get("url") or now - v.get("at", 0) < ASK_KEEP_S}
@@ -743,9 +1328,22 @@ def main(dry, rep):
     cand = sweep_candidates([x["id"] for x in flow], idle_ids, ctx["holds"], {x["id"] for x in external})
     due = [i for i in cand if now - st["swept"].get(i, 0) > RESWEEP_S]
     st["swept"] = {k: v for k, v in st["swept"].items() if now - v < 2 * RESWEEP_S}
+    bk = buckets(items, found, ctx, read_skips())
+    unc = {b["id"] for b in bk["unclassified"]}
+    st.setdefault("unclassified", {})
+    st["unclassified"] = {i: st["unclassified"].get(i, now) for i in unc}
+    old_unc = sorted(i for i, t0 in st["unclassified"].items() if now - t0 >= UNCLASSIFIED_S)
+    if old_unc and not st["alerted"].get("unclassified"):
+        st["alerted"]["unclassified"] = now
+        notify(f"fm-audit: {len(old_unc)} open card(s) have no named gate, no job and no owner question for 30+ min",
+               "Check: " + ", ".join(old_unc)[:220], dry)
+    elif not old_unc:
+        st["alerted"].pop("unclassified", None)
     out = {"generated": datetime.now().astimezone().isoformat(timespec="seconds"), "flow": flow,
+           "buckets": {k: len(v) for k, v in bk.items()}, "bucketCards": bk,
            "owner": [{"id": f["id"], "why": f["why"], "root": f.get("root")} for f in found if f["fix"] == "ask"],
            "findings": [{k: f[k] for k in ("id", "kind", "why", "fix")} for f in found], "external": external,
+           "fleetAuthBreaker": list(fleet_groups.values()),
            "lastSweep": st.get("lastSweep") or None, "sweepStarted": None}
     if not dry:
         write_json(OUT, out)  # before the sweep starts: firstmate-sweep reads the flow list at once
@@ -771,7 +1369,7 @@ def main(dry, rep):
     # Alerts: once per card per ALERT_S (a card that drops out of a finding for a while and comes back, or that moves
     # from no-job/daemon-job to needs-check, does not alert again).
     st["alerted"] = {k: v for k, v in st["alerted"].items() if now - v < ALERT_S}
-    fresh_new = [f for f in new if f["id"] not in st["alerted"]]
+    fresh_new = [f for f in new if f["id"] not in st["alerted"] and f["fix"] != "fleet-auth-hold"]
     if not dry:
         if sweep:
             write_json(OUT, out)
@@ -779,7 +1377,7 @@ def main(dry, rep):
             fixes = {"flow": "sent to sweep", "partial+flow": "back to In progress + sweep", "unjob+flow": "job unlinked + sweep"}
             txt = lambda f: fixes.get(f["fix"]) or ("asked you in FIRSTMATE" if f["id"] in got else "question queued")
             summ = "Dashboard auditor: " + "; ".join(f"{f['id']} {f['kind']} -> {txt(f)}" for f in fresh_new[:6])
-            notify(summ, "Nothing to do unless a question is in FIRSTMATE; details: firstmate/audit.log on main-host", dry)
+            notify(summ, "Nothing to do unless a question is in FIRSTMATE; details: firstmate/audit.log on omarchy-rig", dry)
         for f in new:
             st["alerted"][f["id"]] = now
         save_state(st)
@@ -819,7 +1417,7 @@ def jev_pass(items, ctx, found, now, dry):
             with open(os.path.join(HERE, "jev.log"), "a") as f:
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
-        jev.run(items, J, found, now, protected_fn=lambda it: protected(it, held) or boot_held(it, ctx),
+        jev.run(items, J, found, now, protected_fn=lambda it: protected(it, held, now) or boot_held(it, ctx),
                 receipt_fn=receipt, apply_fn=apply, log_fn=jlog, alert_fn=lambda m: notify(m, "", dry), dry=dry)
     except Exception as e:
         print(f"fm-audit: JEV judge skipped ({type(e).__name__}: {str(e)[:120]})")
@@ -845,6 +1443,8 @@ def test():
     items = [
         mk("a-done", "done"),
         mk("unb", "partial", blockedBy=["a-done"]),                         # F1
+        mk("unb-blocked-src", "blocked", blockedBy=["a-done"], src="https://discord.com/channels/1/2/3"),  # F1, incident PR #411
+        mk("unb-blocked-act", "blocked", blockedBy=["a-done"], src="https://discord.com/channels/1/2/3", action="Answer"),
         mk("unb-planned", "planned", blockedBy="a-done"),                   # F1 (planned)
         mk("unb-fresh", "partial", blockedBy=["a-done"], cts=int(now * 1000), h=int(now * 1000)),  # grace: changed just now
         mk("unb-job", "partial", blockedBy=["a-done"], job="wB:p1"),        # working pane
@@ -859,8 +1459,8 @@ def test():
         mk("waits-bot", "partial", blockedBy="nojob"),                      # nojob is in flow -> bot
         mk("waits-unb", "partial", blockedBy="unb"),                        # unb in flow -> bot
         mk("loop1", "partial", blockedBy="loop2"), mk("loop2", "partial", blockedBy="loop1"),
-        mk("trade", "partial", area="finance", blockedBy="a-done"),        # owner 2026-10-31: finance flows too
-        mk("held", "partial", area="finance", blockedBy="a-done"),         # on the owner hold list: never touched
+        mk("trade", "partial", area="trading", blockedBy="a-done"),        # owner 2026-10-31: trading flows too
+        mk("held", "partial", area="trading", blockedBy="a-done"),         # on the owner hold list: never touched
         mk("waits-held", "partial", blockedBy="held"),                      # waits on the owner's review: not unclear
         mk("bl", "blocked"),                                                 # F5 no blocker
         mk("bl-owner", "blocked", q="https://discord.com/channels/1/2/3", action="do it"),
@@ -890,20 +1490,22 @@ def test():
         mk("waits-sq-park", "partial", blockedBy="sq-park"),                # F5 unchanged: a plain queued planned card is parked
     ]
     ctx = {"now": now, "holds": {"held": "owner review"}, "jobs": [{"id": "wB:p1", "status": "working", "active": datetime.fromtimestamp(now - 60).isoformat()}],
-           "item_jobs": {}, "item_units": {"daemon": ["main:omp-discord-bot.service"]},
-           "services": [{"host": "main", "unit": "omp-discord-bot.service", "state": "running", "oneShot": False, "timer": None},
-                        {"host": "main", "unit": "x-check.service", "state": "waiting", "oneShot": True, "timer": "x-check.timer"}],
+           "item_jobs": {}, "item_units": {"daemon": ["rig:omp-discord-bot.service"]},
+           "services": [{"host": "rig", "unit": "omp-discord-bot.service", "state": "running", "oneShot": False, "timer": None},
+                        {"host": "rig", "unit": "x-check.service", "state": "waiting", "oneShot": True, "timer": "x-check.timer"}],
            "boot_id": "BOOT-1", "boot_age": 7200.0}
     qf = os.path.join(tmp, "queued.jsonl")
     with open(qf, "w", encoding="utf-8") as f:
         f.write("\n".join([json.dumps({"id": "q0", "stack": "kb", "card": "other-stack"}), "{not json", "[1, 2]",
-                           *(json.dumps({"id": f"q{c}", "stack": "webapp", "card": c, "label": c})
+                           *(json.dumps({"id": f"q{c}", "stack": "vertex", "card": c, "label": c})
                              for c in ("sq-unb", "sq-chk", "sq-ans", "sq-park", "sq-run", "sq-done", "sq-back", "sq-bl")),
-                           json.dumps({"id": "qx", "stack": "webapp"}), ""]))
+                           json.dumps({"id": "qx", "stack": "vertex"}), ""]))
     ctx["spawnq"] = spawn_queue(qf)
     found = audit(items, ctx)
     k = {f["id"]: f for f in found}
     ok(k.get("unb", {}).get("kind") == "unblocked", k.get("unb"))
+    ok(k.get("unb-blocked-src", {}).get("kind") == "unblocked", f"blocked + src with all blockers done flows: {k.get('unb-blocked-src')}")
+    ok(k.get("unb-blocked-act", {}).get("kind") != "unblocked", "blocked with an owner action stays")
     ok(k.get("unb-planned", {}).get("kind") == "unblocked", "planned card with done blockers flows")
     ok("unb-fresh" not in k, "grace period")
     ok(k.get("unb-auto", {}).get("kind") == "unblocked", "autoclear writes do not restart the grace period")
@@ -917,7 +1519,7 @@ def test():
     ok(k.get("waits-missing", {}).get("rootClass") == "missing", k.get("waits-missing"))
     ok("waits-bot" not in k and "waits-unb" not in k, "a flow card is bot work, not unclear")
     ok(k.get("loop1", {}).get("rootClass") == "loop" and k.get("loop2", {}).get("rootClass") == "loop", "loop")
-    ok(k.get("trade", {}).get("kind") == "unblocked", "a finance card flows like any card")
+    ok(k.get("trade", {}).get("kind") == "unblocked", "a trading card flows like any card")
     ok("held" not in k and "waits-held" not in k, "held cards are never changed; a card behind one waits on the owner")
     ok(k.get("bl", {}).get("rootClass") == "none", k.get("bl"))
     ok("bl-r11" not in k and "waits-r11" not in k, "a blocked card with a q/src link is an owner step, not unclear")
@@ -980,6 +1582,13 @@ def test():
     ok(f2["chk"]["kind"] == "retry-cap" and f2["chk"]["fix"] == "needs-you", f"after 2 tries -> needs you: {f2.get('chk')}")
     f3 = {f["id"]: f for f in audit(items, {**ctx, "receipts": rc, "fail_tries": {"chk": {"other cause": 5}}})}
     ok(f3["chk"]["kind"] == "needs-check", "a new cause gets its own 2 tries")
+    ok(menu_urls({"stillOpen": [{"question": "q", "url": "U-open"}]}) == ["U-open"], "a linked open menu is the card's menu (ux-one-menu-per-card)")
+    ok(menu_urls({"asks": [{"questions": [{"url": "U-new"}]}], "stillOpen": [{"url": "U-open"}]}) == ["U-new"] and menu_urls({}) == [], "a posted menu wins; none: no url")
+    # Card ux-audit-c: non-owner decided takes precedence over asks (by id, url, or unkeyed) and suppresses stillOpen; owner kind keeps asks.
+    ok(menu_urls({"asks": [{"questions": [{"id": "q1", "url": "U-dec"}]}], "decided": [{"id": "q1", "kind": "pick", "url": "U-dec"}], "stillOpen": [{"url": "U-open"}]}) == [], "menu_urls: decided id wins over asks + stillOpen")
+    ok(menu_urls({"asks": [{"questions": [{"url": "U-dec"}]}], "decided": [{"kind": "delegate", "url": "U-dec"}]}) == [], "menu_urls: decided url wins on id-less asks")
+    ok(menu_urls({"asks": [{"questions": [{"id": "q1", "url": "U-1"}, {"id": "q2", "url": "U-2"}]}], "decided": [{"id": "q1", "kind": "pick", "url": "U-1"}]}) == ["U-2"], "menu_urls: mixed asks keeps undecided question")
+    ok(menu_urls({"asks": [{"questions": [{"id": "q1", "url": "U-own"}]}], "decided": [{"id": "q1", "kind": "owner", "url": "U-own"}]}) == ["U-own"], "menu_urls: kind=owner keeps asks")
     fmdir = os.path.join(tmp, "fm")
     os.makedirs(fmdir)
     json.dump({"items": [{"id": "cap1", "t": "x", "s": "partial", "n": "x [job ended; needs check]", "cts": 1}]}, open(os.path.join(fmdir, "items.json"), "w"))
@@ -1001,16 +1610,47 @@ def test():
         for _ in range(3):
             retry_cap_ask({"id": "cap2", "cause": cause}, {"id": "cap2", "s": "partial"}, False, post_fn=count_post, fm_fn=bad_fm, asked=asked7)
         ok(posts == ["cap2"] and asked7["cap2"][cause], f"a failed fm write never posts the menu again: {posts}")
+        # Card ux-audit-c: auto-decided and alreadyAnswered F7 responses return True without linking q/waiting or retrying.
+        dec_calls, dec_asked = [], {}
+        dec_post = lambda text, card: {
+            "asks": [{"questions": [{"id": f"retry-cap-{card}", "url": "https://discord.com/channels/1/2/777"}]}],
+            "decided": [{"id": f"retry-cap-{card}", "kind": "pick", "choice": "Fix root cause", "url": "https://discord.com/channels/1/2/777"}],
+        }
+        okd, errd = retry_cap_ask({"id": "cap-dec", "cause": cause}, {"id": "cap-dec", "s": "partial"}, False,
+                                  post_fn=dec_post, fm_fn=lambda a, w: (dec_calls.append(a), (True, ""))[1], asked=dec_asked)
+        ok(okd and not errd and not dec_calls and dec_asked["cap-dec"][cause] == "https://discord.com/channels/1/2/777",
+           f"F7 auto-decided returns ok without fm waiting/q or retry: {okd} {errd} {dec_calls} {dec_asked}")
+        aa_calls, aa_asked = [], {}
+        aa_post = lambda text, card: {"url": "https://discord.com/channels/1/2/prose", "alreadyAnswered": [{"answer": ["Fix"], "url": "https://discord.com/channels/1/2/888"}]}
+        oka, erra = retry_cap_ask({"id": "cap-aa", "cause": cause}, {"id": "cap-aa", "s": "partial"}, False,
+                                  post_fn=aa_post, fm_fn=lambda a, w: (aa_calls.append(a), (True, ""))[1], asked=aa_asked)
+        ok(oka and not erra and not aa_calls and aa_asked["cap-aa"][cause] == "https://discord.com/channels/1/2/888",
+           f"F7 alreadyAnswered returns ok without fm waiting/q: {oka} {erra} {aa_calls} {aa_asked}")
+        # Card backlog-burndown-autodecide: a card with cts 0 is repaired by real `fm repair-cts` in main().
+        global ITEMS, RUNNING
+        it0, run0, log0 = ITEMS, RUNNING, LOG
+        ITEMS, RUNNING, LOG = os.path.join(fmdir, "items.json"), os.path.join(fmdir, "no-running.json"), os.path.join(fmdir, "audit.log")
+        d0 = json.load(open(ITEMS))
+        d0["items"].append({"id": "cts0", "t": "restored", "s": "done", "cts": 0, "by": "pre-sweep (restored)",
+                            "src": "https://discord.com/channels/1/2/100000000000000129"})
+        json.dump(d0, open(ITEMS, "w"))
+        try:
+            main(False, False)
+        finally:
+            ITEMS, RUNNING, LOG = it0, run0, log0
+        c0 = next(i for i in json.load(open(os.path.join(fmdir, "items.json")))["items"] if i["id"] == "cts0")
+        ok(c0.get("cts") == 1795184298562 and c0.get("ctsSrc") == "src" and c0.get("doneAt") == c0["cts"]
+           and c0.get("by") == "pre-sweep (restored)", f"cts 0 -> Discord time of src, by kept: {c0}")
     finally:
         os.environ.clear(); os.environ.update(env0)
         FM = fm0
     ok(boot_held({"bootGate": "BOOT-0"}, {**ctx, "boot_id": ""}) and not boot_held({}, ctx), "unknown boot keeps the gate; no gate, no hold")
     # no area is protected by default; time gates and held cards are
-    ok(not protected({"id": "x", "area": "Finance"}) and protected({"id": "x", "until": "2030-01-01"}) and protected({"id": "h"}, {"h": "r"}))
+    ok(not protected({"id": "x", "area": "Trading"}) and protected({"id": "x", "until": "2030-01-01"}) and protected({"id": "h"}, {"h": "r"}))
     # fm-spawn queue (card fm-spawnq-not-idle): F1/F4/F6 only
     sq = ctx["spawnq"]
     ok(sq.get("sq-unb", {}).get("position") == 1 and sq["sq-back"]["position"] == 7 and sq["other-stack"]["position"] == 1
-       and sq["sq-unb"]["stack"] == "webapp", sq)
+       and sq["sq-unb"]["stack"] == "vertex", sq)
     ok(not {"sq-unb", "sq-chk", "sq-ans"} & set(k), f"queued F1/F4/F6 cards have no finding: {sorted(k)}")
     ok(k.get("sq-run", {}).get("kind") == "no-job", "an entry for a running card hides nothing (F2 unchanged)")
     ok({"unb", "unb-planned", "chk", "ans"} <= set(k), "the same states with no queue entry still flow")
@@ -1019,7 +1659,7 @@ def test():
        "F5 does not read the queue otherwise (unchanged)")
     sw = spawnq_waits(items, ctx)
     ok({x["id"] for x in sw} == {"sq-unb", "sq-chk", "sq-ans", "sq-park", "sq-bl"}, f"done/running/backlog entries are not listed: {sw}")
-    ok(next(x for x in sw if x["id"] == "sq-park")["why"] == "waits in fm-spawn queue (stack webapp, position 4)", sw)
+    ok(next(x for x in sw if x["id"] == "sq-park")["why"] == "waits in fm-spawn queue (stack vertex, position 4)", sw)
     with open(os.path.join(tmp, "bad.jsonl"), "wb") as f:
         f.write(b"\xff\xfe\x00garbage\n" + b"[" * 200000 + b"\n" + json.dumps({"id": "g", "card": "good"}).encode() + b"\n")
     ok(spawn_queue(os.path.join(tmp, "missing.jsonl")) == {} and spawn_queue(tmp) == {}, "missing file or a directory = empty queue")
@@ -1030,6 +1670,189 @@ def test():
        and "waits-sq-unb" not in k0, f"no queue entry: the same cards flow: {k0}")
     ok(sweep_candidates(["f1"], ["f1", "i1", "sq-unb", "held", "boot"], {"held": "r"}, {"sq-unb", "boot"}) == ["f1", "i1"],
        "a queued or boot-gated card in idle.json is not sent to a sweep")
+    # Card fm-stuck-states-forensic (c, f): deterministic resume. A card with a task file moves to planned ("plan");
+    # without one it still goes to the sweep ("flow"). F8: a past until / an open window ends the wait, also when the
+    # only job is a recurring timer. A future until, a closed window, an owner question or a blocker still holds.
+    past = "2020-01-01T00:00:00+00:00"
+    items2 = [
+        mk("d1", "done"),
+        mk("p-unb", "partial", blockedBy=["d1"], task="/t/p-unb.md"),
+        mk("b-unb", "blocked", blockedBy=["d1"], task="/t/b-unb.md"),                 # blocked, no owner link: moves
+        mk("b-unb-q", "blocked", blockedBy=["d1"], task="/t/x.md", q="https://discord.com/channels/1/2/3"),  # owner step
+        mk("p-unb-notask", "partial", blockedBy=["d1"]),                              # no task file: sweep as before
+        mk("pl-unb", "planned", blockedBy=["d1"], task="/t/pl.md"),                    # fm-autogrind's already
+        mk("wait-past", "partial", until=past, task="/t/g.md"),                       # F8
+        mk("wait-timer", "partial", until=past, job="x-check.timer", task="/t/gt.md"),  # F8 + unjob (RC10)
+        mk("wait-future", "blocked", until="2099-01-01T00:00:00+00:00", task="/t/gf.md"),
+        mk("wait-bad", "partial", until="next week", task="/t/gb.md"),                # unreadable: holds
+        mk("wait-q", "partial", until=past, q="https://discord.com/channels/1/2/4", task="/t/gq.md"),
+        mk("chk2", "partial", n="x [job ended; no receipt; needs check]", task="/t/c.md"),
+        mk("ans2", "partial", queued=int((now - 3600) * 1000), task="/t/a.md"),                      # F6 -> plan
+        mk("ans-heal", "partial", queued=int((now - 3600) * 1000), task="/t/h.md",
+           n="[autogrind: retry cap 1+ h: auto-started 2 times already (needs a person)]"),         # F6 -> flow (R2-m1)
+        mk("ans-heal2", "partial", queued=int((now - 3600) * 1000), task="/t/h2.md", n="📨 answered 20:10: Try once more",
+           action="Answer the autogrind retry question: try once more, park or drop"),               # the bot's real note
+        mk("ans-heal4", "partial", queued=int((now - 3600) * 1000), task="/t/h4.md", n="📨 answered 20:10: yes"),  # ledger only
+        mk("ans-heal3", "partial", queued=int((now - 3600) * 1000), task="/t/h3.md", n="📨 answered 20:10: Park it in backlog"),
+        mk("ans-iso", "partial", queued=int((now - 3600) * 1000), task="/t/iso.md",
+           n="📨 answered 00:09: Release (outside sandbox)", receipt=str(int((now - 5000) * 1000))),
+        mk("unb-iso", "partial", blockedBy=["d1"], task="/t/iso2.md",
+           n="waits for host step", receipt=str(int((now - 5000) * 1000))),
+        mk("win", "blocked", window="remote-vps-deploy", task="/t/w.md"),
+    ]
+    iso_rec_ts = int((now - 5000) * 1000)
+    ctx2 = {**ctx, "spawnq": [], "plannable": lambda it: bool(it.get("task")), "skipheal": {"ans-heal4": {"askedMs": 1}},
+            "receipts": {
+                "ans-iso": {"card": "ans-iso", "result": "blocked", "tsMs": iso_rec_ts,
+                            "summary": "Needs FIRSTMATE: start outside the job sandbox (fm-spawn --isolate off)"},
+                "unb-iso": {"card": "unb-iso", "result": "blocked", "tsMs": iso_rec_ts,
+                            "summary": "Needs FIRSTMATE: start outside the job sandbox (fm-spawn --isolate off)"},
+            }}
+    k2 = {f["id"]: f for f in audit(items2, ctx2)}
+    ok(k2.get("p-unb", {}).get("fix") == "plan", f"partial unblocked with task -> plan: {k2.get('p-unb')}")
+    ok(k2.get("b-unb", {}).get("fix") == "plan", f"blocked unblocked -> plan: {k2.get('b-unb')}")
+    ok("b-unb-q" not in k2 or k2["b-unb-q"]["fix"] != "plan", "blocked card with an owner question is not planned")
+    ok(k2.get("p-unb-notask", {}).get("fix") == "flow", "no task file -> flow (sweep)")
+    ok("pl-unb" not in k2, "a planned card with a task file is left to fm-autogrind")
+    ok(k2.get("wait-past", {}).get("kind") == "gate-passed" and k2["wait-past"].get("clear_until"), k2.get("wait-past"))
+    ok(k2.get("wait-timer", {}).get("unjob") is True, f"timer-only job is unlinked: {k2.get('wait-timer')}")
+    ok("wait-future" not in k2, "future until holds")
+    ok("wait-bad" not in k2, "unreadable until holds")
+    ok("wait-q" not in k2, "owner question holds")
+    ok(k2.get("chk2", {}).get("fix") == "plan", "needs-check with task -> plan")
+    ok(k2.get("ans2", {}).get("fix") == "plan", f"answered with task -> plan: {k2.get('ans2')}")
+    ok(k2.get("ans-heal2", {}).get("fix") == "flow" and k2.get("ans-heal3", {}).get("fix") == "flow",
+       f"answered autogrind ask with the bot's note -> flow: {k2.get('ans-heal2')} {k2.get('ans-heal3')}")
+    ok(k2.get("ans-heal4", {}).get("fix") == "flow", f"answered card with a skip-heal ledger ask -> flow: {k2.get('ans-heal4')}")
+    ok(k2.get("ans-heal", {}).get("fix") == "flow", f"answered autogrind ask -> flow, an agent reads it (R2-m1): {k2.get('ans-heal')}")
+    ok(k2.get("ans-iso", {}).get("fix") == "flow", f"answered card with isolate-off blocked receipt -> flow, never plan: {k2.get('ans-iso')}")
+    ok(k2.get("unb-iso", {}).get("fix") == "flow", f"unblocked card with isolate-off blocked receipt -> flow, never plan: {k2.get('unb-iso')}")
+    bk = buckets(items2 + [mk("r1", "running", job="wB:p1"), mk("lost", "partial"), mk("bk2", "backlog", priority="p2"),
+                           mk("bk1", "backlog", priority="p1"), mk("w1", "waiting", q="https://discord.com/channels/1/2/9")],
+                 list(k2.values()), ctx2, {"bk1": "trading stack (never auto-started)"})
+    where = {c["id"]: b for b, cs in bk.items() for c in cs}
+    ok(where.get("r1") == "running" and where.get("w1") == "asked" and where.get("bk1") == "gated", where)
+    ok(where.get("wait-future") == "gated" and where.get("p-unb") == "moving", where)
+    ok(where.get("lost") == "unclassified" and "bk2" not in where, f"unclassified/backlog scope: {where}")
+    open_now = fm_gates.service_start_ok(now)
+    ok(("win" in k2) == open_now, f"window card moves only while the window is open ({open_now})")
+    # 91c5725 F8 (post-review m4): move first, then clear only the wait fields that still hold what this run read
+    calls = []
+    fake_run = lambda argv, why: calls.append(argv) or (True, "")  # noqa: E731
+    f8 = {"id": "w8", "kind": "gate-passed", "clear_until": True, "unjob": True, "seen": {"until": "2026-01-01", "job": "x.timer"}}
+    ok(apply_plan(f8, {"id": "w8"}, {}, fake_run, lambda cid: {"until": "2026-01-01", "job": "x.timer"}) == (True, ""), calls)
+    ok(calls[0][:3] == ["set", "w8", "planned"] and ["field", "w8", "job", "-"] in calls and ["field", "w8", "until", "-"] in calls,
+       f"F8 move then clear: {calls}")
+    calls.clear()
+    apply_plan(f8, {"id": "w8"}, {}, fake_run, lambda cid: {"until": "2027-01-01", "job": "x.timer"})
+    ok(["field", "w8", "until", "-"] not in calls and ["field", "w8", "job", "-"] in calls, f"F8 keeps a new until: {calls}")
+    calls.clear()
+    def bad_get(cid):
+        raise ValueError("no json")
+    apply_plan(f8, {"id": "w8"}, {}, fake_run, bad_get)
+    ok(len(calls) == 1 and calls[0][0] == "set", f"F8 failed fm get keeps the fields: {calls}")
+    calls.clear()
+    apply_plan(f8, {"id": "w8"}, {}, lambda argv, why: calls.append(argv) or (False, "skipped: card moved"),
+               lambda cid: {"until": "2026-01-01", "job": "x.timer"})
+    ok(len(calls) == 1, f"F8 failed move clears nothing: {calls}")
+
+    # Card boat-auth-audit-circuit-breaker: fail_cause normalizes Boat sandbox IDs
+    fc_a = fail_cause({"result": "failed", "summary": "Boat bx_c4c2eme4: omp exited after 4 s: No API key found for antigravity-cli."})
+    fc_b = fail_cause({"result": "failed", "summary": "Boat bx_k22bbhry: omp exited after 5 s: No API key found for antigravity-cli."})
+    ok(fc_a == fc_b and "bx_#" in fc_a, f"boat sandbox id normalized in fail_cause: {fc_a!r} vs {fc_b!r}")
+
+    # Card boat-auth-audit-circuit-breaker: fleet-auth circuit breaker tests
+    fa_now = 1_800_000_000.0
+    fa_old_cts = int((fa_now - 20 * 60) * 1000)
+    fa_rec_ms = int((fa_now - 12 * 60) * 1000)
+    fa_base_ctx = {"now": fa_now, "jobs": [], "item_jobs": {}, "item_units": {}, "services": [], "holds": {},
+                   "plannable": lambda it: True, "receipts": {}}
+    # Single Boat auth failure does NOT trip breaker (threshold is 2)
+    fa_one_items = [{"id": "b1", "s": "partial", "t": "T1", "n": "error: No API key found for antigravity-cli. [needs check]",
+                     "cts": fa_old_cts, "hist": [{"by": "manual", "cts": fa_old_cts}]}]
+    fa_one_ctx = dict(fa_base_ctx, receipts={"b1": {"card": "b1", "result": "failed", "host": "boat", "tsMs": fa_rec_ms,
+                      "summary": "Boat bx_aaa11111: omp exited after 4 s (< 120 s). error: No API key found for antigravity-cli."}})
+    f_one = {f["id"]: f for f in audit(fa_one_items, fa_one_ctx)}
+    ok(f_one["b1"]["kind"] == "needs-check" and f_one["b1"]["fix"] == "plan", f"single boat auth failure flows normally: {f_one}")
+
+    # Multiple (2+) rapid Boat auth failures + collateral truncated Boat fast exit + unrelated rig card
+    fa_multi_items = [
+        {"id": "b1", "s": "partial", "t": "T1", "n": "exited after 4 s [needs check]", "cts": fa_old_cts, "hist": [{"by": "manual", "cts": fa_old_cts}]},
+        {"id": "b2", "s": "partial", "t": "T2", "n": "exited after 5 s [needs check]", "cts": fa_old_cts, "hist": [{"by": "manual", "cts": fa_old_cts}]},
+        {"id": "b3-trunc", "s": "partial", "t": "T3", "n": "Warning: MCP timeout [needs check]", "cts": fa_old_cts, "hist": [{"by": "manual", "cts": fa_old_cts}]},
+        {"id": "rig1", "s": "partial", "t": "Rig", "n": "failed [needs check]", "cts": fa_old_cts, "hist": [{"by": "manual", "cts": fa_old_cts}]},
+    ]
+    fa_multi_ctx = dict(fa_base_ctx, receipts={
+        "b1": {"card": "b1", "result": "failed", "host": "boat", "tsMs": fa_rec_ms,
+               "summary": "Boat bx_aaa11111: omp exited after 4 s (< 120 s) without /tmp/fm-boat-receipt.json (rc=1). error: No API key found for antigravity-cli."},
+        "b2": {"card": "b2", "result": "failed", "host": "boat", "tsMs": fa_rec_ms + 1000,
+               "summary": "Boat bx_bbb22222: omp exited after 3 s (< 120 s) without /tmp/fm-boat-receipt.json (rc=1). error: No API key found for antigravity-cli."},
+        "b3-trunc": {"card": "b3-trunc", "result": "failed", "host": "boat", "tsMs": fa_rec_ms + 2000,
+                     "summary": "Boat bx_ccc33333: omp exited after 33 s (< 120 s) without /tmp/fm-boat-receipt.json (rc=1). Last output: Warning: MCP server planetscale not ready"},
+        "rig1": {"card": "rig1", "result": "failed", "host": "rig", "tsMs": fa_rec_ms,
+                 "summary": "unit test assertion failed"},
+    })
+    fa_found = audit(fa_multi_items, fa_multi_ctx)
+    fa_by_id = {f["id"]: f for f in fa_found}
+    ok(fa_by_id["b1"]["fix"] == "fleet-auth-hold" and fa_by_id["b2"]["fix"] == "fleet-auth-hold", f"boat auth cards held: {fa_by_id}")
+    ok(fa_by_id["b3-trunc"]["fix"] == "fleet-auth-hold", f"collateral truncated boat fast-exit held: {fa_by_id}")
+    ok(fa_by_id["rig1"]["fix"] == "plan", f"unrelated rig card not held by boat breaker: {fa_by_id}")
+    fa_bk = buckets(fa_multi_items, fa_found, fa_multi_ctx, {})
+    fa_where = {x["id"]: b for b, xs in fa_bk.items() for x in xs}
+    ok(fa_where.get("b1") == "gated" and fa_where.get("b3-trunc") == "gated" and fa_where.get("rig1") == "moving",
+       f"fleet-auth-hold bucketed as gated: {fa_where}")
+
+    # Auto-reset when cards move to running or have a newer heartbeat past startup window
+    fa_rec_items = [dict(x) for x in fa_multi_items]
+    fa_rec_items[0]["beat"] = fa_rec_ms + 120_000
+    fa_rec_items[1]["s"] = "running"
+    det_reset = detect_fleet_auth_crash(fa_rec_items, fa_multi_ctx)
+    ok(not det_reset["groups"] and not det_reset["cards"], f"breaker auto-resets after recovery: {det_reset}")
+
+    # Auto-reset when receipts age past FLEET_AUTH_WINDOW_S
+    fa_stale_ctx = dict(fa_multi_ctx, now=fa_now + FLEET_AUTH_WINDOW_S + 100)
+    ok(not detect_fleet_auth_crash(fa_multi_items, fa_stale_ctx)["groups"], "breaker auto-resets after window")
+
+    # fleet_auth_ask posts ONE deduplicated ask menu with OTHER option and respects dry=True
+    fa_posts = []
+    fa_grp = detect_fleet_auth_crash(fa_multi_items, fa_multi_ctx)["groups"][0]
+    fa_asked = {}
+    ok(fleet_auth_ask(fa_grp, True, post_fn=lambda t, c: fa_posts.append((t, c)) or {}, asked=fa_asked) == (True, ""), "dry fleet_auth_ask")
+    ok(len(fa_posts) == 0 and not fa_asked, f"dry posts nothing: {fa_posts}")
+    ok(fleet_auth_ask(fa_grp, False, post_fn=lambda t, c: fa_posts.append((t, c)) or {"asks": [{"questions": [{"url": "https://d/m/1"}]}]}, asked=fa_asked) == (True, ""), "live fleet_auth_ask")
+    ok(len(fa_posts) == 1 and "```ask" in fa_posts[0][0] and OTHER in fa_posts[0][0] and fa_asked.get(fa_grp["key"]) == "https://d/m/1", f"fleet_auth_ask payload: {fa_posts}")
+    ok(fleet_auth_ask(fa_grp, False, post_fn=lambda t, c: fa_posts.append((t, c)) or {}, asked=fa_asked) == (True, ""), "deduped fleet_auth_ask")
+    ok(len(fa_posts) == 1, f"fleet_auth_ask deduplicated: {len(fa_posts)}")
+
+    # Review MAJOR #1: Boat auth-failing card with done blockedBy refs (unblocked path) is held, not promoted to planned, and does not emit F5 unclear
+    fa_bb_items = [
+        {"id": "dep-done", "s": "done", "t": "Done dep"},
+        {"id": "bb1", "s": "partial", "t": "BB1", "blockedBy": ["dep-done"], "n": "failed [needs check]", "cts": fa_old_cts, "hist": [{"by": "manual", "cts": fa_old_cts}]},
+        {"id": "bb2", "s": "blocked", "t": "BB2", "blockedBy": ["dep-done"], "n": "failed [needs check]", "cts": fa_old_cts, "hist": [{"by": "manual", "cts": fa_old_cts}]},
+    ]
+    fa_bb_ctx = dict(fa_base_ctx, receipts={
+        "bb1": {"card": "bb1", "result": "failed", "host": "boat", "tsMs": fa_rec_ms,
+                "summary": "Antigravity auth bundle uses schema > 8 and `omp auth export` failed (rc=1)"},
+        "bb2": {"card": "bb2", "result": "failed", "host": "boat", "tsMs": fa_rec_ms + 500,
+                "summary": "Antigravity auth bundle uses schema > 8 and `omp auth export` failed (rc=1)"},
+    })
+    fa_bb_found = audit(fa_bb_items, fa_bb_ctx)
+    fa_bb_kinds = [(f["id"], f["kind"], f["fix"]) for f in fa_bb_found]
+    ok(("bb1", "fleet-auth-breaker", "fleet-auth-hold") in fa_bb_kinds and ("bb2", "fleet-auth-breaker", "fleet-auth-hold") in fa_bb_kinds,
+       f"done-blocker boat auth cards held: {fa_bb_kinds}")
+    ok(not any(f["kind"] in ("unblocked", "unclear") for f in fa_bb_found), f"no unblocked/unclear emitted while held: {fa_bb_kinds}")
+
+    # Review MINOR #2: stale auth error in card note must NOT poison a newer non-auth failed receipt
+    fa_stale_note_items = [
+        {"id": "sn1", "s": "partial", "t": "SN1", "n": "old error: No API key found for antigravity-cli. [needs check]", "cts": fa_old_cts, "hist": [{"by": "manual", "cts": fa_old_cts}]},
+        {"id": "sn2", "s": "partial", "t": "SN2", "n": "old error: No API key found for antigravity-cli. [needs check]", "cts": fa_old_cts, "hist": [{"by": "manual", "cts": fa_old_cts}]},
+    ]
+    fa_stale_note_ctx = dict(fa_base_ctx, receipts={
+        "sn1": {"card": "sn1", "result": "failed", "host": "boat", "tsMs": fa_rec_ms, "summary": "Boat bx_aaa11111: pytest failed with assertion error"},
+        "sn2": {"card": "sn2", "result": "failed", "host": "boat", "tsMs": fa_rec_ms, "summary": "Boat bx_bbb22222: pytest failed with assertion error"},
+    })
+    ok(not detect_fleet_auth_crash(fa_stale_note_items, fa_stale_note_ctx)["groups"], "stale note must not poison fresh non-auth receipt")
+
     print(f"fm-audit self-test: {n[0]} checks passed")
 
 

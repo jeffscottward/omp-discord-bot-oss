@@ -5,7 +5,7 @@
   "workflowName": "CI",
   "status": "COMPLETED",
   "conclusion": "SUCCESS",
-  "detailsUrl": "https://github.com/example-org/webapp-research/actions/runs/41569369339/job/125698442472"
+  "detailsUrl": "https://github.com/owner/vertex-research/actions/runs/41569369339/job/125698442472"
  },
  {
   "__typename": "CheckRun",
@@ -13,7 +13,7 @@
   "workflowName": "CI",
   "status": "COMPLETED",
   "conclusion": "SUCCESS",
-  "detailsUrl": "https://github.com/example-org/webapp-research/actions/runs/41569392453/job/125698592475"
+  "detailsUrl": "https://github.com/owner/vertex-research/actions/runs/41569392453/job/125698592475"
  },
  {
   "__typename": "CheckRun",
@@ -21,7 +21,7 @@
   "workflowName": "CI",
   "status": "COMPLETED",
   "conclusion": "SKIPPED",
-  "detailsUrl": "https://github.com/example-org/webapp-research/actions/runs/41569369339/job/125698491564"
+  "detailsUrl": "https://github.com/owner/vertex-research/actions/runs/41569369339/job/125698491564"
  },
  {
   "__typename": "CheckRun",
@@ -29,7 +29,7 @@
   "workflowName": "CI",
   "status": "COMPLETED",
   "conclusion": "SUCCESS",
-  "detailsUrl": "https://github.com/example-org/webapp-research/actions/runs/41569392453/job/125698641391"
+  "detailsUrl": "https://github.com/owner/vertex-research/actions/runs/41569392453/job/125698641391"
  },
  {
   "__typename": "CheckRun",
@@ -37,7 +37,7 @@
   "workflowName": "CI",
   "status": "COMPLETED",
   "conclusion": "SUCCESS",
-  "detailsUrl": "https://github.com/example-org/webapp-research/actions/runs/41569392453/job/125698641515"
+  "detailsUrl": "https://github.com/owner/vertex-research/actions/runs/41569392453/job/125698641515"
  },
  {
   "__typename": "CheckRun",
@@ -45,7 +45,7 @@
   "workflowName": "CI",
   "status": "COMPLETED",
   "conclusion": "SUCCESS",
-  "detailsUrl": "https://github.com/example-org/webapp-research/actions/runs/41569392453/job/125698641499"
+  "detailsUrl": "https://github.com/owner/vertex-research/actions/runs/41569392453/job/125698641499"
  },
  {
   "__typename": "CheckRun",
@@ -53,7 +53,7 @@
   "workflowName": "CI",
   "status": "COMPLETED",
   "conclusion": "SUCCESS",
-  "detailsUrl": "https://github.com/example-org/webapp-research/actions/runs/41569392453/job/125698641442"
+  "detailsUrl": "https://github.com/owner/vertex-research/actions/runs/41569392453/job/125698641442"
  },
  {
   "__typename": "CheckRun",
@@ -61,7 +61,7 @@
   "workflowName": "CI",
   "status": "COMPLETED",
   "conclusion": "SUCCESS",
-  "detailsUrl": "https://github.com/example-org/webapp-research/actions/runs/41569392453/job/125698641500"
+  "detailsUrl": "https://github.com/owner/vertex-research/actions/runs/41569392453/job/125698641500"
  },
  {
   "__typename": "CheckRun",
@@ -69,7 +69,7 @@
   "workflowName": "CI",
   "status": "COMPLETED",
   "conclusion": "SUCCESS",
-  "detailsUrl": "https://github.com/example-org/webapp-research/actions/runs/41569392453/job/125698641463"
+  "detailsUrl": "https://github.com/owner/vertex-research/actions/runs/41569392453/job/125698641463"
  },
  {
   "__typename": "CheckRun",
@@ -77,7 +77,7 @@
   "workflowName": "CI",
   "status": "COMPLETED",
   "conclusion": "SUCCESS",
-  "detailsUrl": "https://github.com/example-org/webapp-research/actions/runs/41569392453/job/125698641549"
+  "detailsUrl": "https://github.com/owner/vertex-research/actions/runs/41569392453/job/125698641549"
  },
  {
   "__typename": "CheckRun",
@@ -85,7 +85,7 @@
   "workflowName": "CI",
   "status": "COMPLETED",
   "conclusion": "SUCCESS",
-  "detailsUrl": "https://github.com/example-org/webapp-research/actions/runs/41569392453/job/125698641525"
+  "detailsUrl": "https://github.com/owner/vertex-research/actions/runs/41569392453/job/125698641525"
  },
  {
   "__typename": "CheckRun",
@@ -93,7 +93,7 @@
   "workflowName": "CI",
   "status": "COMPLETED",
   "conclusion": "SUCCESS",
-  "detailsUrl": "https://github.com/example-org/webapp-research/actions/runs/41569392453/job/125698641422"
+  "detailsUrl": "https://github.com/owner/vertex-research/actions/runs/41569392453/job/125698641422"
  },
  {
   "__typename": "CheckRun",
@@ -101,7 +101,7 @@
   "workflowName": "CI",
   "status": "COMPLETED",
   "conclusion": "SUCCESS",
-  "detailsUrl": "https://github.com/example-org/webapp-research/actions/runs/41569392453/job/125698641487"
+  "detailsUrl": "https://github.com/owner/vertex-research/actions/runs/41569392453/job/125698641487"
  },
  {
   "__typename": "CheckRun",
@@ -109,7 +109,7 @@
   "workflowName": "CI",
   "status": "COMPLETED",
   "conclusion": "SUCCESS",
-  "detailsUrl": "https://github.com/example-org/webapp-research/actions/runs/41569392453/job/125698641522"
+  "detailsUrl": "https://github.com/owner/vertex-research/actions/runs/41569392453/job/125698641522"
  },
  {
   "__typename": "CheckRun",
@@ -117,7 +117,7 @@
   "workflowName": "CI",
   "status": "COMPLETED",
   "conclusion": "SUCCESS",
-  "detailsUrl": "https://github.com/example-org/webapp-research/actions/runs/41569392453/job/125698641545"
+  "detailsUrl": "https://github.com/owner/vertex-research/actions/runs/41569392453/job/125698641545"
  },
  {
   "__typename": "CheckRun",
@@ -125,7 +125,7 @@
   "workflowName": "CI",
   "status": "COMPLETED",
   "conclusion": "SUCCESS",
-  "detailsUrl": "https://github.com/example-org/webapp-research/actions/runs/41569392453/job/125698641618"
+  "detailsUrl": "https://github.com/owner/vertex-research/actions/runs/41569392453/job/125698641618"
  },
  {
   "__typename": "CheckRun",
@@ -133,7 +133,7 @@
   "workflowName": "CI",
   "status": "COMPLETED",
   "conclusion": "CANCELLED",
-  "detailsUrl": "https://github.com/example-org/webapp-research/actions/runs/41569369339/job/125698489961"
+  "detailsUrl": "https://github.com/owner/vertex-research/actions/runs/41569369339/job/125698489961"
  },
  {
   "__typename": "CheckRun",
@@ -141,7 +141,7 @@
   "workflowName": "CI",
   "status": "COMPLETED",
   "conclusion": "SUCCESS",
-  "detailsUrl": "https://github.com/example-org/webapp-research/actions/runs/41569392453/job/125698641277"
+  "detailsUrl": "https://github.com/owner/vertex-research/actions/runs/41569392453/job/125698641277"
  },
  {
   "__typename": "CheckRun",
@@ -149,7 +149,7 @@
   "workflowName": "CI",
   "status": "COMPLETED",
   "conclusion": "SUCCESS",
-  "detailsUrl": "https://github.com/example-org/webapp-research/actions/runs/41569392453/job/125698641246"
+  "detailsUrl": "https://github.com/owner/vertex-research/actions/runs/41569392453/job/125698641246"
  },
  {
   "__typename": "CheckRun",
@@ -157,7 +157,7 @@
   "workflowName": "CI",
   "status": "COMPLETED",
   "conclusion": "SKIPPED",
-  "detailsUrl": "https://github.com/example-org/webapp-research/actions/runs/41569369339/job/125698491863"
+  "detailsUrl": "https://github.com/owner/vertex-research/actions/runs/41569369339/job/125698491863"
  },
  {
   "__typename": "CheckRun",
@@ -165,7 +165,7 @@
   "workflowName": "CI",
   "status": "COMPLETED",
   "conclusion": "SUCCESS",
-  "detailsUrl": "https://github.com/example-org/webapp-research/actions/runs/41569392453/job/125718258859"
+  "detailsUrl": "https://github.com/owner/vertex-research/actions/runs/41569392453/job/125718258859"
  },
  {
   "__typename": "CheckRun",
@@ -173,7 +173,7 @@
   "workflowName": "CI",
   "status": "COMPLETED",
   "conclusion": "FAILURE",
-  "detailsUrl": "https://github.com/example-org/webapp-research/actions/runs/41569369339/job/125698515243"
+  "detailsUrl": "https://github.com/owner/vertex-research/actions/runs/41569369339/job/125698515243"
  },
  {
   "__typename": "CheckRun",
@@ -181,6 +181,6 @@
   "workflowName": "CI",
   "status": "COMPLETED",
   "conclusion": "SUCCESS",
-  "detailsUrl": "https://github.com/example-org/webapp-research/actions/runs/41569392453/job/125719866251"
+  "detailsUrl": "https://github.com/owner/vertex-research/actions/runs/41569392453/job/125719866251"
  }
 ]

@@ -8,7 +8,7 @@
  * The stack's Discord thread is created when the first message or job is routed to it.
  * Prints one JSON line: {name, added, entry}.
  */
-import { STACKS_FILE, upsertStack, type CatalogStack } from "../src/stackcatalog.ts";
+import { STACKS_FILE, upsertStack, type CatalogStack } from "../src/router/stackcatalog.ts";
 
 const a = process.argv.slice(2);
 const get = (k: string) => {

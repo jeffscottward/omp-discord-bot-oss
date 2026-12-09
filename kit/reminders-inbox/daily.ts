@@ -8,7 +8,8 @@ import { loadKitEnv } from "./kitenv.ts";
 loadKitEnv();
 const HOME = process.env.HOME!;
 const DIR = process.env.REMINDERS_DIR || `${HOME}/.local/share/reminders-inbox`;
-const REPO = process.env.OMP_BOT_REPO || resolve(dirname(new URL(import.meta.url).pathname), "../..");
+const LIVE_RELEASE = `${process.env.BOT_INSTALL_DIR || `${HOME}/.local/share/omp-discord-bot-live`}/current`;
+const REPO = existsSync(`${LIVE_RELEASE}/scripts/notify-owner.ts`) ? LIVE_RELEASE : (process.env.OMP_BOT_REPO || resolve(dirname(new URL(import.meta.url).pathname), "../.."));
 const latest = `${DIR}/latest.txt`;
 const todo = `${DIR}/todo.md`; // running list kept by the agent
 const now = Date.now();

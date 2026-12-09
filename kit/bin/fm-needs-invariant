@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""fm-needs-invariant: every surface that says the owner is needed names the same cards (owner 2026-11-08, card
+needs-you-state-e2e: "each time when you are displaying something that requires my attention ... verified end to end").
+
+The truth is the Needs-you gate (fm_steps.py: a card's q is a live owner step = open ask menu, unexpired Approve
+request or secret drop, or a worker's blocked-receipt question). Checked every 5 min (fm-needs-invariant.timer):
+  fm      `fm needs` and fm-needs-ntfy use fm_steps directly (the reference set).
+  board   the bot's ✍️ Needs you list and 🔔 lines use the same live-step ids (needs-you-steps.json, fresh).
+  bots    down.json rows "needs you" (bots line) must be cards in the set.
+  dash    the dashboard's copy needsteps.json must hold the same ids as the bot's needs-you-steps.json.
+  status  a waiting/open card outside the set claims "needs you" with a dead link (fm-autoclear R19 moves it after
+          10 min; here it is a mismatch after 15 min).
+  link    each card in the set: its q message has live components (Discord API) or is an open ask set.
+A mismatch is logged (~/.local/state/fm-needs-invariant/log.jsonl, one line per run) and fixed: a waiting/open card
+that is not in the set goes to partial "🔧 Needs a check: …". Usage: fm-needs-invariant [--dry-run] [--test]
+"""
+import json, os, re, subprocess, sys, time, urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import fm_steps
+
+HOME = os.path.expanduser("~")
+FM_DIR = os.environ.get("FM_DIR") or os.path.join(HOME, "Documents/reports/web/firstmate")
+ITEMS = os.environ.get("FM_ITEMS") or os.path.join(FM_DIR, "items.json")
+DOWN = os.environ.get("FM_DOWN") or os.path.join(HOME, "Documents/reports/web/bots/down.json")
+LOGDIR = os.environ.get("FM_INVARIANT_DIR") or os.path.join(HOME, ".local/state/fm-needs-invariant")
+FM = os.environ.get("FM_BIN") or os.path.join(os.path.dirname(os.path.realpath(__file__)), "fm")
+GRACE_S = 900
+FLAG = "🔧 Needs a check:"
+
+
+def load(p):
+    try:
+        with open(p) as f:
+            return json.load(f)
+    except Exception:
+        return None
+
+
+def until_active(it, now=None):
+    """Same rule as fm-autoclear until_active (card fm-until-gate-expiry): only a future until holds."""
+    u = str(it.get("until") or "").strip()
+    if not u:
+        return False
+    from datetime import datetime as _dt, timezone as _tz
+    try:
+        t = _dt.fromisoformat(u.replace("Z", "+00:00"))
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", u):
+            t = t.replace(tzinfo=_tz.utc)
+    except ValueError:
+        return True
+    return t.timestamp() > (time.time() if now is None else now)
+
+
+def fixable(i):
+    """A card the invariant may move: not a trading/skipped area, no time gate, not owned by unitheal."""
+    return not (re.search(r"(?i)trad|ibkr|quant", str(i.get("area") or "")) or until_active(i) or i.get("ext")
+                or "unit-down" in (i.get("tags") or []))
+
+
+def check(items, ids, steps, dash, down, link_ok, first_seen, now, known=True):
+    """Pure. Returns (needs set, mismatches [{kind, card, detail}], fixes [card ids], first_seen').
+    known=False (no fresh bot steps file): mismatches are logged, nothing is fixed."""
+    needs = {i["id"] for i in items if i.get("id") and fm_steps.needs_group(i, ids)}
+    by_id = {i.get("id"): i for i in items}
+    mm = []
+    if isinstance(steps, dict) and isinstance(dash, dict) and abs((steps.get("at") or 0) - (dash.get("at") or 0)) < 180_000:
+        if sorted(map(str, steps.get("ids") or [])) != sorted(map(str, dash.get("ids") or [])):
+            mm.append({"kind": "dash", "card": "-", "detail": "needsteps.json ids differ from needs-you-steps.json"})
+    elif isinstance(steps, dict) and not isinstance(dash, dict):
+        mm.append({"kind": "dash", "card": "-", "detail": "needsteps.json missing: the dashboard uses its older rule"})
+    for u in (down or {}).get("units") or []:
+        if u.get("state") == "needs you" and u.get("card") not in needs:
+            mm.append({"kind": "bots", "card": u.get("card"), "detail": "down.json says needs you, no live owner step"})
+    seen, fixes = {}, []
+    for i in items:
+        iid = i.get("id")
+        if not iid or i.get("s") not in ("waiting", "open") or i.get("queued") or iid in needs:
+            continue
+        k = f"{iid}|{i.get('q') or ''}"
+        seen[k] = first_seen.get(k, now)
+        if now - seen[k] >= GRACE_S:
+            mm.append({"kind": "status", "card": iid, "detail": f"{i.get('s')} with no live owner step (q {i.get('q') or 'none'})"})
+            if known and fixable(i):
+                fixes.append(iid)
+    for iid in sorted(needs):
+        q = by_id[iid].get("q") or by_id[iid].get("src") or ""
+        ok = link_ok(q)
+        if ok is False:
+            mm.append({"kind": "link", "card": iid, "detail": f"{q} has no live buttons/menu"})
+        elif ok is None:  # could not read it: never counted as a pass
+            mm.append({"kind": "link-unknown", "card": iid, "detail": f"{q}: buttons could not be read"})
+    return needs, mm, fixes, seen
+
+
+def token():
+    try:
+        env = open(os.environ.get("OMP_BOT_ENV") or os.path.join(HOME, ".config/omp-discord/bot.env")).read()
+        return re.search(r"DISCORD_BOT_TOKEN=(.+)", env).group(1).strip().strip("\"'")
+    except Exception:
+        return None
+
+
+def real_link_ok(url):
+    """True: the message has components or is an open ask set; False: no components; None: cannot tell."""
+    m = re.search(r"/channels/\d+/(\d+)/(\d+)$", url or "")
+    if not m:
+        return None
+    asks = load(os.path.join(fm_steps.BOT_DIR, "asks.json")) or {}
+    sets = asks.get("sets") or []
+    for s in sets.values() if isinstance(sets, dict) else sets:
+        if isinstance(s, dict) and not s.get("answered") and m.group(2) in map(str, (s.get("messageIds") or {}).values()):
+            return True
+    tok = token()
+    if not tok:
+        return None
+    try:
+        r = urllib.request.Request(f"https://discord.com/api/v10/channels/{m.group(1)}/messages/{m.group(2)}",
+                                   headers={"Authorization": "Bot " + tok, "User-Agent": "fm-needs-invariant"})
+        return bool(json.load(urllib.request.urlopen(r, timeout=10)).get("components"))
+    except Exception:
+        return None
+
+
+def main(dry):
+    os.makedirs(LOGDIR, exist_ok=True)
+    state_p = os.path.join(LOGDIR, "state.json")
+    st = load(state_p) or {}
+    items = (load(ITEMS) or {}).get("items") or []
+    steps = load(os.path.join(fm_steps.BOT_DIR, "needs-you-steps.json"))
+    now = time.time()
+    known = isinstance(steps, dict) and now - (steps.get("at") or 0) / 1000 < fm_steps.FRESH_S
+    needs, mm, fixes, seen = check(items, fm_steps.live_step_ids(), steps, load(os.path.join(FM_DIR, "needsteps.json")),
+                                   load(DOWN), real_link_ok, st.get("seen") or {}, now, known)
+    fixed = []
+    for iid in fixes:
+        it = next(i for i in items if i.get("id") == iid)
+        if dry:
+            continue
+        note = re.sub(r"\s*🔧 Needs a check:.*$", "", it.get("n") or "").strip()
+        why = f"{FLAG} it said {it.get('s')}, but no surface had a live owner step for it (fm-needs-invariant)."
+        r = subprocess.run([FM, "set", iid, "partial", f"{note} {why}".strip()[:900], "--from", it.get("s")],
+                           env={**os.environ, "FM_AUTO": "fm-needs-invariant"}, capture_output=True, text=True)
+        if r.returncode == 0:
+            subprocess.run([FM, "q", iid, "-"], env={**os.environ, "FM_AUTO": "fm-needs-invariant"}, capture_output=True)
+            subprocess.run([FM, "action", iid, "-"], env={**os.environ, "FM_AUTO": "fm-needs-invariant"}, capture_output=True)
+            fixed.append(iid)
+    line = {"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "needs": sorted(needs), "mismatches": mm, "fixed": fixed}
+    print(json.dumps(line, ensure_ascii=False))
+    if not dry:
+        with open(os.path.join(LOGDIR, "log.jsonl"), "a") as f:
+            f.write(json.dumps(line, ensure_ascii=False) + "\n")
+        with open(state_p + ".tmp", "w") as f:
+            json.dump({"seen": seen}, f)
+        os.replace(state_p + ".tmp", state_p)
+    return 0
+
+
+def test():
+    fails = 0
+    def ok(c, m):
+        nonlocal fails
+        if not c:
+            fails += 1
+            print("FAIL", m)
+    U = "https://discord.com/channels/1/2/"
+    items = [{"id": "live", "s": "waiting", "q": U + "10", "action": "tap"},
+             {"id": "dead", "s": "waiting", "q": U + "11", "action": "tap"},
+             {"id": "run", "s": "running"}]
+    steps = {"at": 1000, "ids": ["10"]}
+    n, mm, fx, seen = check(items, {"10"}, steps, {"at": 1000, "ids": ["10"]}, {"units": [{"card": "dead", "state": "needs you"}]},
+                            lambda q: True, {}, 100.0)
+    ok(n == {"live"}, n)
+    ok([m["kind"] for m in mm] == ["bots"], mm)
+    ok(fx == [] and "dead|" + U + "11" in seen, (fx, seen))
+    n, mm, fx, _ = check(items, {"10"}, steps, {"at": 1000, "ids": []}, None, lambda q: q.endswith("/10") and False, seen, 100.0 + GRACE_S)
+    ok(sorted(m["kind"] for m in mm) == ["dash", "link", "status"] and fx == ["dead"], mm)
+    n, mm, fx, _ = check(items, {"10", "11"}, steps, None, None, lambda q: None, {}, 0)
+    ok(n == {"live", "dead"} and sorted(m["kind"] for m in mm) == ["dash", "link-unknown", "link-unknown"], mm)
+    _, mm, fx, _ = check(items, {"10"}, steps, None, None, lambda q: None, seen, 100.0 + GRACE_S, known=False)
+    ok(fx == [] and any(m["kind"] == "status" for m in mm), "unknown steps: log only")
+    _, _, fx, _ = check([{**items[1], "tags": ["unit-down"]}], {"10"}, steps, None, None, lambda q: None, seen, 100.0 + GRACE_S)
+    ok(fx == [], "unit-down cards belong to unitheal")
+    # Card ux-audit-c: blocked receipt src counts in fm_steps only when src is a live owner step.
+    bl_live = {"id": "bl-live", "s": "blocked", "src": U + "10", "n": "🧾 Receipt blocked (12-07): pick"}
+    bl_dead = {"id": "bl-dead", "s": "blocked", "src": U + "99", "n": "🧾 Receipt blocked (12-07): pick"}
+    n_bl, _, _, _ = check([bl_live, bl_dead], {"10"}, steps, {"at": 1000, "ids": ["10"]}, None, lambda q: True, {}, 100.0)
+    ok(n_bl == {"bl-live"}, f"blocked receipt src parity: {n_bl}")
+    print("all tests passed" if not fails else f"{fails} failed")
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(test() if "--test" in sys.argv else main("--dry-run" in sys.argv))

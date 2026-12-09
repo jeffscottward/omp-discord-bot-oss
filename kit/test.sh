@@ -35,6 +35,8 @@ export OMP_KIT_ENV="$SCRATCH/kit.env"
 cat > "$OMP_KIT_ENV" <<EOF
 REPORTS_WEB_DIR="$SCRATCH/web"
 FM_DIR="$SCRATCH/web/firstmate"
+FM_STATE_DIR="$SCRATCH/state"
+FM_JOB_SESSIONS="$SCRATCH/sessions"
 REPORTS_PORT=0
 OMP_BOT_ENV="$SCRATCH/no-bot.env"
 OMP_BOT_POST_URL="http://127.0.0.1:9/post"
@@ -47,7 +49,7 @@ unset BASE FM_DIR REPORTS_WEB_DIR FM_ITEMS OMP_NOTIFY HERDR_BIN
 export PYTHONPYCACHEPREFIX="$SCRATCH/pycache" PYTHONDONTWRITEBYTECODE=1
 FM="$SCRATCH/web/firstmate"
 mkdir -p "$FM/receipts"
-cp "$KIT"/dashboard/web/* "$KIT"/dashboard/docs/* "$KIT"/dashboard/fixtures/* "$FM/"
+cp -r "$KIT"/dashboard/web/* "$KIT"/dashboard/docs/* "$KIT"/dashboard/fixtures/* "$FM/"
 
 pass=0; fail=(); skip=()
 t() { # t NAME COMMAND...: run, keep the output in the scratch log, show a short line
@@ -62,12 +64,12 @@ echo "== syntax"
 SH=("$KIT/install.sh" "$KIT/test.sh" "$KIT/bin/firstmate-tests" "$KIT/bin/longjob" "$KIT/bin/md2pdf")
 for f in "${SH[@]}"; do t "bash -n $(basename "$f")" bash -n "$f"; done
 if shellcheck --version >/dev/null 2>&1; then t "shellcheck" shellcheck -S warning "${SH[@]}"; else s shellcheck "not installed"; fi
-PY=("$KIT/bin/fm" "$KIT/bin/fm-autoclear" "$KIT/bin/fm-tabwatch" "$KIT/bin/firstmate-sweep" "$KIT/bin/auth-pane"
-    "$KIT/bin/fm-notify" "$KIT/bin/fm-prwatch" "$KIT/dashboard/build-index.py" "$KIT/dashboard/build-running.py" "$KIT/dashboard/tests/fm-unit-test.py"
-    "$KIT/web/serve.py")
+PY=("$KIT/bin/fm" "$KIT/bin/fm-autoclear" "$KIT/bin/fm-boatguard" "$KIT/bin/fm-stallheal" "$KIT/bin/fm-jobwatch" "$KIT/bin/fm-tabwatch" "$KIT/bin/firstmate-sweep" "$KIT/bin/auth-pane"
+    "$KIT/bin/fm-notify" "$KIT/bin/fm-prwatch" "$KIT/bin/fm_status_msg.py" "$KIT/dashboard/build-index.py" "$KIT/dashboard/build-running.py" "$KIT/dashboard/tests/fm-unit-test.py"
+    "$KIT/dashboard/tests/build-running-boat-test.py" "$KIT/dashboard/tests/build-running-fm-gates-test.py" "$KIT/dashboard/tests/sweep-notify-test.py" "$KIT/web/serve.py")
 for f in "${PY[@]}"; do t "py_compile $(basename "$f")" python3 -m py_compile "$f"; done
 if has node; then
-  for f in "$KIT"/dashboard/web/app.js "$KIT"/dashboard/tests/*.cjs; do t "node --check $(basename "$f")" node --check "$f"; done
+  for f in "$KIT"/dashboard/web/*.js "$KIT"/dashboard/tests/*.cjs; do t "node --check $(basename "$f")" node --check "$f"; done
 else s "node --check" "node not installed"; fi
 if has bun; then
   for f in server.ts daily.ts; do t "bun build reminders-inbox/$f" bun build --target=bun "$KIT/reminders-inbox/$f" --outdir "$SCRATCH/bunout-$f"; done
@@ -76,17 +78,34 @@ else s "bun build" "bun not installed"; fi
 
 echo "== unit tests"
 t "fm unit tests" env FM_BIN="$KIT/bin/fm" python3 "$KIT/dashboard/tests/fm-unit-test.py"
+t "build-running boat panes" python3 "$KIT/dashboard/tests/build-running-boat-test.py"
+t "build-running fm_gates fallback" python3 "$KIT/dashboard/tests/build-running-fm-gates-test.py"
+t "sweep-notify test" env SWEEP_BIN="$KIT/bin/firstmate-sweep" python3 "$KIT/dashboard/tests/sweep-notify-test.py"
 t "fm-autoclear --test" python3 "$KIT/bin/fm-autoclear" --test
+t "fm-needs-invariant --test" python3 "$KIT/bin/fm-needs-invariant" --test
 t "fm-tabwatch --test" python3 "$KIT/bin/fm-tabwatch" --test
 t "auth-pane --test" python3 "$KIT/bin/auth-pane" --test
+t "fm-stallheal --test" python3 "$KIT/bin/fm-stallheal" --test
+t "test_fm_jobwatch.py" python3 "$KIT/bin/test_fm_jobwatch.py"
+t "test_fm_boatguard.py" python3 -W ignore "$KIT/bin/test_fm_boatguard.py"
+t "test_fm_status_msg.py" python3 "$KIT/bin/test_fm_status_msg.py"
+t "test_fm_retarget.py" python3 "$KIT/bin/test_fm_retarget.py"
+t "test_fm_gate_prefix_collision.py" python3 "$KIT/../scripts/test_fm_gate_prefix_collision.py"
+if has node; then t "lib.serveFixture unit test" node "$KIT/dashboard/tests/lib-serve-fixture-test.cjs"
+else s "lib.serveFixture unit test" "node not installed"; fi
 
 echo "== smoke (scratch dashboard $FM)"
 t "fm find" sh -c "python3 '$KIT/bin/fm' find setup | grep -q finish-setup"
 t "fm get" sh -c "python3 '$KIT/bin/fm' get demo-job | grep -q '\"s\": \"running\"'"
-t "fm needs" sh -c "python3 '$KIT/bin/fm' needs | grep -q needs-your-step"
+# Card needs-ntfy-live-step: fm needs applies the Needs-you gate (fm_steps.py). The fixture's blocked card links only a
+# plain src (no receipt mark), so it is left out; with q = an open asks.json menu it is listed. Uses a copy of the items.
+mkdir -p "$SCRATCH/bot"; cp "$FM/items.json" "$SCRATCH/needs-items.json"
+printf '{"sets":[{"setId":"s","channelId":"2","questions":[{"id":"x","question":"Q"}],"createdAt":0,"messageIds":{"0":"105"}}]}' > "$SCRATCH/bot/asks.json"
+t "fm needs leaves out a card without a live owner step" sh -c "! FM_ITEMS='$SCRATCH/needs-items.json' FM_BOT_STATE_DIR='$SCRATCH/bot' python3 '$KIT/bin/fm' needs | grep -q needs-your-step"
+t "fm needs" sh -c "FM_ITEMS='$SCRATCH/needs-items.json' python3 '$KIT/bin/fm' q needs-your-step https://discord.com/channels/1/2/105 >/dev/null && FM_ITEMS='$SCRATCH/needs-items.json' FM_BOT_STATE_DIR='$SCRATCH/bot' python3 '$KIT/bin/fm' needs | grep -q needs-your-step"
 t "fm set" sh -c "FM_BY=kit-test python3 '$KIT/bin/fm' set plain-progress done 'smoke test' && python3 '$KIT/bin/fm' get plain-progress | grep -q '\"by\": \"kit-test\"'"
 mkdir -p "$SCRATCH/fakegh"; printf '#!/bin/sh\necho "{\\"state\\":\\"MERGED\\",\\"mergedAt\\":\\"t\\",\\"mergeCommit\\":{\\"oid\\":\\"abcdef1\\"}}"\n' > "$SCRATCH/fakegh/gh"; chmod +x "$SCRATCH/fakegh/gh"
-export FM_PR_OWNERS="owner,example-org,o" FM_PR_CHECKOUT_ROOT="$SCRATCH/no-checkouts"
+export FM_PR_OWNERS="owner,ExampleOrg,o" FM_PR_CHECKOUT_ROOT="$SCRATCH/no-checkouts"
 t "fm-prwatch --dry-run" sh -c "python3 '$KIT/bin/fm' field pick-theme l https://github.com/o/r/pull/1 >/dev/null && PATH='$SCRATCH/fakegh':\$PATH python3 '$KIT/bin/fm-prwatch' --dry-run | grep -q 'merged abcdef1'"
 mkdir -p "$SCRATCH/fakegh2"; printf '#!/bin/sh\necho "{\\"state\\":\\"MERGED\\",\\"mergedAt\\":\\"2026-01-01T00:00:00Z\\",\\"mergeCommit\\":{\\"oid\\":\\"abcdef1\\"}}"\n' > "$SCRATCH/fakegh2/gh"; chmod +x "$SCRATCH/fakegh2/gh"
 t "fm-prwatch keeps a card with a blocked receipt after merge" sh -c "FM_BY=kit-test python3 '$KIT/bin/fm' set plain-progress partial 'receipt test' >/dev/null && python3 '$KIT/bin/fm' field plain-progress l https://github.com/o/r/pull/2 >/dev/null && echo '{\"card\":\"plain-progress\",\"result\":\"blocked\",\"tsMs\":1893456000000}' > '$FM/receipts/plain-progress.json' && PATH='$SCRATCH/fakegh2':\$PATH python3 '$KIT/bin/fm-prwatch' --dry-run > '$SCRATCH/prw.out'; rm -f '$FM/receipts/plain-progress.json'; grep -q 'plain-progress: receipt blocked after merge' '$SCRATCH/prw.out'"
@@ -94,12 +113,30 @@ t "fm-prwatch closes when the blocked receipt is older than the merge" sh -c "ec
 t "fm-prwatch keeps a blocked card (owner step left)" sh -c "python3 '$KIT/bin/fm' field needs-your-step l https://github.com/o/r/pull/3 >/dev/null && PATH='$SCRATCH/fakegh2':\$PATH python3 '$KIT/bin/fm-prwatch' --dry-run | grep -q 'needs-your-step: blocked card (owner step left)'"
 t "fm-prwatch ignores a foreign (upstream) PR" sh -c "FM_BY=kit-test python3 '$KIT/bin/fm' set plain-progress partial 'foreign test' >/dev/null && python3 '$KIT/bin/fm' field plain-progress l https://github.com/biomejs/biome/pull/11978 >/dev/null && PATH='$SCRATCH/fakegh2':\$PATH python3 '$KIT/bin/fm-prwatch' --dry-run > '$SCRATCH/prw.out'; grep -q 'plain-progress: foreign PR biomejs/biome#11978' '$SCRATCH/prw.out' && ! grep -q 'plain-progress: partial -> done' '$SCRATCH/prw.out'"
 t "fm-prwatch closes an own-repo PR" sh -c "python3 '$KIT/bin/fm' field plain-progress l https://github.com/owner/r/pull/4 >/dev/null && PATH='$SCRATCH/fakegh2':\$PATH python3 '$KIT/bin/fm-prwatch' --dry-run | grep -q 'plain-progress: partial -> done'"
+t "fm-prwatch keeps a reopened card after merge" sh -c "PATH='$SCRATCH/fakegh2':\$PATH FM_BY=kit-test python3 '$KIT/bin/fm' set plain-progress done 'closed on merge' >/dev/null && FM_BY=kit-test python3 '$KIT/bin/fm' set plain-progress planned 'live check failed' >/dev/null && PATH='$SCRATCH/fakegh2':\$PATH python3 '$KIT/bin/fm-prwatch' --dry-run > '$SCRATCH/prw.out'; grep -q 'plain-progress: reopened after merge, not changed' '$SCRATCH/prw.out' && ! grep -q 'plain-progress: planned -> done' '$SCRATCH/prw.out'"
+t "fm-prwatch closes a reopened card once a new PR is linked" sh -c "python3 '$KIT/bin/fm' field plain-progress l https://github.com/owner/r/pull/5 >/dev/null && PATH='$SCRATCH/fakegh2':\$PATH python3 '$KIT/bin/fm-prwatch' --dry-run | grep -q 'plain-progress: planned -> done'"
 t "fm receipt" sh -c "python3 '$KIT/bin/fm' receipt nightly-build done 'smoke' --verified tests --evidence test && test -s '$FM/receipts/nightly-build.json'"
+# Card egm-visuals-gate: done naming an EGM document needs a picture (evidence image or one the doc embeds).
+export FM_EGM_PICTURE_LOG="$SCRATCH/egm-picture.log" OMP_EGM_PICTURE_OFF_FILE="$SCRATCH/egm-picture-gate.off"
+mkdir -p "$SCRATCH/egm/docs/designs/img"
+printf '# Plan\ntext only\n' > "$SCRATCH/egm/docs/designs/plain.md"
+printf '# Plan\n![flow](img/flow.png)\n' > "$SCRATCH/egm/docs/designs/emb.md"
+printf '\211PNG\r\n\032\n0000' > "$SCRATCH/egm/docs/designs/img/flow.png"
+cp "$SCRATCH/egm/docs/designs/img/flow.png" "$SCRATCH/egm/shot.png"
+EGM_R="cd '$SCRATCH/egm' && python3 '$KIT/bin/fm' receipt nightly-build"
+t "fm receipt done refuses an EGM doc without a picture" sh -c "rm -f '$FM/receipts/nightly-build.json'; $EGM_R done 'plan' --flow short --verified tests --evidence docs/designs/plain.md 2>'$SCRATCH/egm.err'; rc=\$?; [ \$rc = 2 ] && grep -q egm-picture-missing '$SCRATCH/egm.err' && ! test -e '$FM/receipts/nightly-build.json'"
+t "fm receipt done accepts a PNG in the evidence" sh -c "$EGM_R done 'plan' --flow short --verified tests --evidence docs/designs/plain.md --evidence '$SCRATCH/egm/shot.png' >/dev/null && test -s '$FM/receipts/nightly-build.json'"
+t "fm receipt done accepts a document that embeds a picture" sh -c "$EGM_R done 'plan' --flow short --verified tests --evidence docs/designs/emb.md >/dev/null"
+t "fm receipt failed records pictureMissing" sh -c "$EGM_R failed 'plan' --evidence docs/designs/plain.md >/dev/null && grep -q '\"pictureMissing\": true' '$FM/receipts/nightly-build.json'"
+t "fm receipt done passes with the kill switch" sh -c "touch '$SCRATCH/egm-picture-gate.off' && $EGM_R done 'plan' --flow short --verified tests --evidence docs/designs/plain.md >/dev/null; rc=\$?; rm -f '$SCRATCH/egm-picture-gate.off'; [ \$rc = 0 ]"
+t "fm receipt picture checks are logged" sh -c "grep -q '\"result\": \"refuse\"' '$SCRATCH/egm-picture.log' && grep -q '\"result\": \"pass\"' '$SCRATCH/egm-picture.log'"
 t "fm refuses a non-Discord q" sh -c "! python3 '$KIT/bin/fm' q pick-theme https://example.com/x 2>/dev/null"
 t "build-index.py" sh -c "python3 '$KIT/dashboard/build-index.py' && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert isinstance(d[\"reports\"], list)' '$FM/reports.json'"
 t "fm-autoclear --dry-run" python3 "$KIT/bin/fm-autoclear" --dry-run
 t "firstmate-sweep --dry-run" python3 "$KIT/bin/firstmate-sweep" --dry-run
 t "fm-notify --dry-run" sh -c "python3 '$KIT/bin/fm-notify' --dry-run --kind test --summary 'kit self-test' | grep -q '\"channel\"'"
+t "install.sh --check passes when installed commands match kit/bin" sh -c "d='$SCRATCH/chk'; mkdir -p \$d && cp -p '$KIT/bin/fm' \$d/fm && OMP_KIT_ENV=/dev/null FM_DIR='$FM' '$KIT/install.sh' --check --prefix \$d >/dev/null"
+t "install.sh --check fails on a drifted copy" sh -c "d='$SCRATCH/chk2'; mkdir -p \$d && echo '# host edit' > \$d/fm && ! OMP_KIT_ENV=/dev/null FM_DIR='$FM' '$KIT/install.sh' --check --prefix \$d 2>/dev/null"
 if has systemctl || has herdr; then
   # build-running.py only reads (herdr pane list, systemctl --user show); it writes running.json in the scratch folder.
   t "build-running.py" sh -c "timeout 120 python3 '$KIT/dashboard/build-running.py' && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert \"services\" in d and d[\"hostLabel\"]' '$FM/running.json'"

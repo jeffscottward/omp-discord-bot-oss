@@ -4,7 +4,7 @@
 # Never changes the live items.json: fm tests use FM_ITEMS fixtures; browser tests serve a temp copy of the app
 # with kit/dashboard/fixtures, or (live mode) read the live page and replace its data in the browser only.
 # Usage: firstmate-tests [--alert] [--live]
-#   --alert  post once per incident to the alerts channel ($OMP_NOTIFY, default fm-notify) + a recovery notice.
+#   --alert  after 3 consecutive failed runs, post once per incident to the alerts channel ($OMP_NOTIFY, default fm-notify) + a recovery notice.
 #   --live   browser tests read the live dashboard ($FM_DASHBOARD_URL). Default: FM_TESTS_LIVE=1 in kit.env.
 # Settings: ~/.config/omp-discord/kit.env (FM_DIR, FM_DASHBOARD_URL, FM_TESTS_LIVE, OMP_NOTIFY, PUPPETEER_CORE, CHROME_BIN).
 set -u
@@ -24,12 +24,59 @@ kit_env() {
 }
 kit_env
 
-BIN=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+SELF=$(readlink -m "$0" 2>/dev/null || readlink -f "$0" 2>/dev/null || printf '%s' "$0")
+BIN_DIR_RAW=$(dirname "$SELF")
+BIN=$(cd "$BIN_DIR_RAW" 2>/dev/null && pwd) || BIN="$BIN_DIR_RAW"
+[ -n "$BIN" ] || BIN="$BIN_DIR_RAW"
 KIT=$(dirname "$BIN")
 TESTS="$KIT/dashboard/tests"
+RELEASE_ROOT=$(dirname "$KIT")
 WEB_DIR="${REPORTS_WEB_DIR:-$HOME/.local/share/omp-discord/reports-web}"
 HERE="${FM_DIR:-$WEB_DIR/firstmate}"
 STATE="$HOME/.local/state/firstmate-tests"; mkdir -p "$STATE"
+# Single-flight (rig 11-07): a second run while one is active exits 0 without testing.
+exec 9>"$STATE/run.lock"; flock -n 9 || { echo "firstmate-tests already running; skipped"; exit 0; }
+# Card unit-firstmate-tests-fix: pin an immutable release directory with a shared flock lease on fd 8
+# while briefly holding shared .install.lock so concurrent bot-install deploys cannot prune this release
+# mid-run. If this release was already pruned before we acquired .install.lock, re-exec current once.
+IS_RELEASE=0
+LIVE_ROOT=""
+if [ "$(basename "$(dirname "$RELEASE_ROOT")")" = "releases" ]; then
+  LIVE_ROOT="${BOT_INSTALL_DIR:-$(dirname "$(dirname "$RELEASE_ROOT")")}"
+  if [ -f "$RELEASE_ROOT/INSTALLED_FROM" ] || [ ! -d "$RELEASE_ROOT" ] || [ -L "$LIVE_ROOT/current" ] || [ -e "$LIVE_ROOT/.install.lock" ]; then
+    IS_RELEASE=1
+  fi
+fi
+if [ "$IS_RELEASE" = 1 ]; then
+  INSTALL_LOCK="${BOT_INSTALL_LOCK:-$LIVE_ROOT/.install.lock}"
+  LOCK_WAIT="${BOT_INSTALL_LOCK_WAIT:-60}"
+  case "$LOCK_WAIT" in ''|*[!0-9]*) LOCK_WAIT=60 ;; esac
+  HAVE_INSTALL_LOCK=0
+  if command -v flock >/dev/null 2>&1; then
+    if [ -r "$INSTALL_LOCK" ]; then
+      if exec 7<"$INSTALL_LOCK"; then
+        flock -s -w "$LOCK_WAIT" 7 || true
+        HAVE_INSTALL_LOCK=1
+      fi
+    elif [ -w "$(dirname "$INSTALL_LOCK")" ]; then
+      if exec 7>>"$INSTALL_LOCK"; then
+        flock -s -w "$LOCK_WAIT" 7 || true
+        HAVE_INSTALL_LOCK=1
+      fi
+    fi
+  fi
+  if { [ ! -d "$TESTS" ] || [ ! -f "$RELEASE_ROOT/INSTALLED_FROM" ]; } && [ -z "${FM_TESTS_REEXEC:-}" ] && [ -x "$LIVE_ROOT/current/kit/bin/firstmate-tests" ]; then
+    [ "$HAVE_INSTALL_LOCK" = 1 ] && exec 7>&-
+    exec 9>&-
+    exec env FM_TESTS_REEXEC=1 "$LIVE_ROOT/current/kit/bin/firstmate-tests" "$@"
+  fi
+  if command -v flock >/dev/null 2>&1 && [ -d "$RELEASE_ROOT" ]; then
+    if exec 8<"$RELEASE_ROOT"; then
+      flock -s -w 5 8 || exec 8>&-
+    fi
+  fi
+  [ "$HAVE_INSTALL_LOCK" = 1 ] && exec 7>&-
+fi
 LOG="$STATE/last.log"; : > "$LOG"
 # Card test-tmp-leak (2026-11-01): each run left Chrome profiles and Chrome temp files in /tmp (tmpfs inodes).
 # All tests of a run now write temp files into one folder (TMPDIR) that is removed when the run ends.
@@ -53,11 +100,26 @@ done
 if [ -z "${FM_WEB_DIR:-}" ] && [ -f "$HERE/app.js" ]; then export FM_WEB_DIR="$HERE"; fi
 fail=(); pass=0
 t() { local name=$1; shift
-  if timeout 240 "$@" >>"$LOG" 2>&1; then pass=$((pass+1)); echo "ok   $name"; else fail+=("$name"); echo "FAIL $name"; fi
+  # 8>&- 9>&-: a child that outlives the run (Chrome) must not keep the release lease or run lock.
+  # One retry: e2e page loads time out under rig load (~20% of runs, random test).
+  if timeout 240 "$@" >>"$LOG" 2>&1 8>&- 9>&-; then pass=$((pass+1)); echo "ok   $name"
+  elif echo "---- retry $name" >>"$LOG" && timeout 240 "$@" >>"$LOG" 2>&1 8>&- 9>&-; then
+    pass=$((pass+1)); echo "ok   $name (flaky: passed on retry)"
+  else fail+=("$name"); echo "FAIL $name"; fi
   echo "---- end $name" >>"$LOG"; }
 cd "$TESTS" || exit 2
 t fm-unit env FM_BIN="$BIN/fm" python3 "$TESTS/fm-unit-test.py"
 t fm-autoclear "$BIN/fm-autoclear" --test
+# Card ux-live-proof-reply: timers run the installed commands; fail when one drifted from kit/bin.
+t kit-drift "$KIT/install.sh" --check
+# Card sweep-notify-test-in-kit: versioned with the kit so it cannot drift from kit/bin/firstmate-sweep.
+t sweep-notify env SWEEP_BIN="$BIN/firstmate-sweep" python3 "$TESTS/sweep-notify-test.py"
+# Card unit-firstmate-tests-fix: deterministic unit check for in-process port-0 fixture serving.
+t lib-serve-fixture node "$TESTS/lib-serve-fixture-test.cjs"
+# Host-only suites (rig): run when their files are installed in FM_DIR / FMDB_REPO.
+[ -f "$HERE/prwatch-test.py" ] && t fm-prwatch python3 "$HERE/prwatch-test.py"
+FMDB_REPO="${FMDB_REPO:-$HOME/Github/tools/firstmate-dashboard}"
+[ -f "$FMDB_REPO/scripts/fmdb-sync-test.py" ] && t fmdb-sync-unit python3 "$FMDB_REPO/scripts/fmdb-sync-test.py"
 for f in "$TESTS"/*-e2e.cjs; do
   name=$(basename "$f")
   # queued-state always uses its own fixture; the others read the live page in live mode.
@@ -67,14 +129,34 @@ for f in "$TESTS"/*-e2e.cjs; do
     t "$name" env -u BASE node "$f"
   fi
 done
+# Host-only browser suites (rig: installed in FM_DIR, not in kit/dashboard/tests yet): run against the live page,
+# as the host copy of this script did before card ux-live-proof-reply moved the timer to the kit copy.
+if [ "$HERE" != "$TESTS" ]; then
+  for f in "$HERE"/*-e2e.cjs; do
+    [ -f "$f" ] && [ ! -e "$TESTS/$(basename "$f")" ] || continue
+    t "host:$(basename "$f")" env BASE="${FM_DASHBOARD_URL:-http://127.0.0.1:${REPORTS_PORT:-8790}/firstmate/}" node "$f"
+  done
+fi
+# v4 parity (Vike + TrailBase, FMDB_REPO): same browser suites against the loopback front; skipped while not running.
+V4="${FM_V4_URL:-http://127.0.0.1:8791/reports/firstmate/}"
+if [ -f "$FMDB_REPO/scripts/fmdb-sync.py" ] && systemctl --user -q is-active firstmate-trailbase.service firstmate-front.service 2>/dev/null 8>&- 9>&-; then
+  t v4-dbsync python3 "$FMDB_REPO/scripts/fmdb-sync.py"
+  for f in "$TESTS"/*-e2e.cjs; do
+    b=$(basename "$f")
+    if [ "$b" = link-contract-e2e.cjs ]; then t "v4:$b" node "$f" "${V4}?tab=all"
+    else t "v4:$b" env BASE="$V4" DATA="http://127.0.0.1:${REPORTS_PORT:-8790}/firstmate/" node "$f"; fi
+  done
+fi
 n=${#fail[@]}
+fails=$(cat "$STATE/fails" 2>/dev/null); [[ "$fails" =~ ^[0-9]+$ ]] || fails=0
+if [ "$n" -gt 0 ]; then fails=$((fails + 1)); else fails=0; fi; echo "$fails" > "$STATE/fails"
 echo "$(date -Is) pass=$pass fail=$n ${fail[*]:-}" >>"$STATE/history.log"
 if [ $ALERT = 1 ]; then
   if [ -n "${OMP_NOTIFY:-}" ]; then read -r -a N <<<"$OMP_NOTIFY"; else N=("$BIN/fm-notify"); fi
-  if [ "$n" -gt 0 ] && [ ! -e "$STATE/alerted" ]; then
-    "${N[@]}" --kind error --summary "FIRSTMATE dashboard tests failing: ${fail[*]}" --action "See $LOG on $(hostname -s); run firstmate-tests" && touch "$STATE/alerted"
+  if [ "$n" -gt 0 ] && [ "$fails" -ge 3 ] && [ ! -e "$STATE/alerted" ]; then
+    "${N[@]}" --kind error --summary "FIRSTMATE dashboard tests failed 3 runs in a row: ${fail[*]}" --action "See $LOG on $(hostname -s); run firstmate-tests" 8>&- 9>&- && touch "$STATE/alerted"
   elif [ "$n" -eq 0 ] && [ -e "$STATE/alerted" ]; then
-    "${N[@]}" --kind completion --summary "FIRSTMATE dashboard tests pass again ($pass suites)" && rm -f "$STATE/alerted"
+    "${N[@]}" --kind completion --summary "FIRSTMATE dashboard tests pass again ($pass suites)" 8>&- 9>&- && rm -f "$STATE/alerted"
   fi
 fi
 echo "$([ "$n" = 0 ] && echo PASS || echo FAIL): $pass passed, $n failed${fail[*]:+ (${fail[*]})}; log $LOG"

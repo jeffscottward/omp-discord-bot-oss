@@ -1,0 +1,2277 @@
+#!/usr/bin/env python3
+"""fm-unblock: why each card waits, what clears it, and heal jobs for bad states (card flow-unblock-engine, 2026-11-26).
+
+Owner 2026-11-26 (https://discord.com/channels/100000000000000103/100000000000000104/100000000000000132, addendum
+https://discord.com/channels/100000000000000103/100000000000000145/100000000000000146): every blocked or blocking item
+links to an explanation of what unblocks it (dependency tree: time, cards, CI, quota, owner step), the links sit in the
+Master queue per job, an LLM judge rates each trace, bad states become heal jobs.
+
+Modes (each its own fm-tick step, so a failure in one never stops the others):
+  fm-unblock            render: read files only (no network, no card writes); write firstmate/unblock/<id>.html,
+                        unblock/index.json and unblock/index.html. Every minute.
+  fm-unblock --heal     file one heal card per new bad state (fm add) and start market-closed gate units early
+                        (systemctl --user start). Every 5 min.
+  fm-unblock --judge    JEV judge (OpenRouter decisions API, scripts/fm_audit_jev.py key/redact) for traces whose hash
+                        changed; at most RUN_CAP per run and DAY_CAP per day. Every 5 min.
+  --dry-run             print what would be written/filed/started; write nothing.   --test  self-test.   --card ID  one.
+Kill switch: the file ~/.local/state/fm-unblock/off stops heal cards, unit starts and the judge (pages still render);
+FM_UNBLOCK_OFF=1 makes fm-autogrind skip fm-unblock entirely.
+Inputs: firstmate/items.json, firstmate/receipts/*.json, ~/.local/state/fm-spawn/gates.json (fm-autogrind: the full
+hold list of every autogrind candidate), ~/.config/systemd/user/fm-gate-*.{service,timer}, config/gate-kinds.json.
+State: ~/.local/state/fm-unblock/{heal.json,ff.json,judge.json}.
+Trace verdicts (bottom line): starts (every hold clears by itself), owner (needs the owner), agent (needs a card fix),
+stuck (nothing clears it: heal card), running (its job runs). A card that waits for other cards inherits the worst
+verdict of the cards it waits for (stuck > owner > agent > starts > running), cycle-safe.
+"""
+import argparse
+import datetime
+import fcntl
+import hashlib
+import html
+import json
+import math
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+KIT_BIN = os.path.join(os.path.dirname(HERE), "kit", "bin")
+sys.path.insert(0, HERE)
+if os.path.isdir(KIT_BIN) and KIT_BIN not in sys.path:
+    sys.path.append(KIT_BIN)
+import fm_gates  # noqa: E402
+import fm_start_policy  # noqa: E402  holds a Start press never waives (card start-now-unreleased-ingest-profile)
+import fm_missing_repo  # noqa: E402  auto-search repos + keep asking on missing target repo (card autogrind-missing-repo-ask)
+import fm_retarget  # noqa: E402  hold blockedBy unblock on active orphan-pr-* and pending Boat MR (card autoclear-boat-mr-retarget-race)
+HOME = os.path.expanduser("~")
+FMDIR = os.environ.get("FM_DIR") or os.path.join(HOME, "Documents/reports/web/firstmate")
+GATES_FILE = os.environ.get("FM_GATES") or os.path.join(HOME, ".local/state/fm-spawn/gates.json")
+AUTOGRIND_OFF = os.environ.get("FM_AUTOGRIND_OFF") or os.path.join(HOME, ".local/state/fm-spawn/autogrind.off")
+STATE = os.environ.get("FM_UNBLOCK_STATE") or os.path.join(HOME, ".local/state/fm-unblock")
+ASKS_FILE = os.environ.get("FM_ASKS_FILE") or os.path.join(
+    os.environ.get("OMP_BOT_STATE_DIR") or os.path.join(HOME, ".local/share/omp-discord-bot"), "asks.json"
+)
+POST_URL = (
+    os.environ.get("FM_AUTOGRIND_POST_URL")
+    or os.environ.get("FM_SPAWN_POST_URL")
+    or f"http://127.0.0.1:{os.environ.get('OMP_BOT_HTTP_PORT') or 47821}/post"
+)
+STACKS_FILE = os.environ.get("OMP_BOT_STACKS") or os.path.join(HOME, ".config/omp-discord/stacks.json")
+UNITDIR = os.environ.get("FM_UNIT_DIR") or os.path.join(HOME, ".config/systemd/user")
+ALT_UNITDIR = os.path.join(HOME, ".local/share/systemd/user")
+BIN_DIR = os.environ.get("FM_GATE_BIN_DIR") or os.path.join(HOME, ".local/bin")
+BACKUP_DIR = os.environ.get("FM_GATE_BACKUP_DIR") or os.path.join(HOME, ".local/state/fm-gate-backups")
+BOT_CONFIG = os.environ.get("OMP_BOT_CONFIG") or os.path.join(HOME, ".config/omp-discord/config.json")
+FM = os.environ.get("FM_BIN") or os.path.join(HOME, ".local/bin/fm")
+SYSTEMCTL = os.environ.get("FM_SYSTEMCTL") or "systemctl"
+SRC_URL = "https://discord.com/channels/100000000000000103/100000000000000104/100000000000000132"
+GATE_UNIT_RE = re.compile(r"^fm-gate-[a-z0-9][a-z0-9-]{0,119}$")
+CLEANUP_RUN_CAP = int(os.environ.get("FM_UNBLOCK_CLEANUP_RUN") or 3)
+CLEANUP_RETRY_MS = 60 * 60_000  # 1 h cooldown between retries on transient host cleanup errors
+CLEANUP_ESCALATE_AFTER = 2  # consecutive transient failures before escalating to a blocked #owner-manual card
+OUT_SUB = "unblock"
+OUT_DIR = os.environ.get("FM_UNBLOCK_OUT") or os.path.join(FMDIR, OUT_SUB)
+STALE_GATES_MS = 15 * 60_000  # gates.json older than this: pages say so (autogrind runs every 2 min)
+ORDER = {"stuck": 4, "owner": 3, "agent": 2, "starts": 1, "running": 0}
+VERDICT_ICON = {"starts": "⏳", "owner": "✍️", "agent": "🔧", "stuck": "🩹", "running": "⚙️"}
+KIND_ICON = {"market-closed": "🏛️", "trading-days": "📈", "date": "⏰", "ci": "🧪", "card": "🔗", "cap": "🧮",
+             "running": "⚙️", "external": "🌐", "owner": "✍️", "unsafe": "🛑", "fix": "🔧", "stuck": "🩹"}
+JUDGE_ICON = {"ok": "✅", "false-positive": "⚠️", "stuck": "⚠️", "unclear": "❔"}
+CLEARED_BY = {"auto": "clears by itself", "owner": "only the owner", "agent": "a card or task fix", "heal": "nobody: heal card"}
+
+
+# ---------------------------------------------------------------- inputs
+
+def _json(path, default):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def _write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def now_ms():
+    return int(time.time() * 1000)
+
+
+def links(v):
+    if isinstance(v, list):
+        return [str(x).strip() for x in v if str(x).strip()]
+    return [x.strip() for x in re.split(r"[,\s]+", str(v or "")) if x.strip()]
+
+
+def dash_url():
+    u = str((_json(BOT_CONFIG, {}) or {}).get("dashboardUrl") or "")
+    return u if not u or u.endswith("/") else u + "/"
+
+
+def load_inputs(fmdir=None, gates_file=None, unit_dir=None):
+    fmdir = fmdir or FMDIR
+    raw = _json(os.path.join(fmdir, "items.json"), {})
+    items = raw.get("items", raw) if isinstance(raw, dict) else raw
+    cards = [c for c in (items or []) if isinstance(c, dict) and c.get("id")]
+    receipts = {}
+    rdir = os.path.join(fmdir, "receipts")
+    if os.path.isdir(rdir):
+        for n in os.listdir(rdir):
+            if n.endswith(".json"):
+                r = _json(os.path.join(rdir, n), None)
+                if isinstance(r, dict):
+                    receipts[str(r.get("card") or n[:-5])] = r
+    gates = _json(gates_file or GATES_FILE, {}) or {}
+    cards_ms = int(gates.get("cardsUpdatedMs") or gates.get("updatedMs") or 0)
+    age = now_ms() - cards_ms
+    udir = unit_dir or UNITDIR
+    hold_doc = _json(os.path.join(fmdir, "hold.json"), {}) or {}
+    holds = set(((hold_doc if isinstance(hold_doc, dict) else {}).get("cards") or {}).keys())
+    stop_why = str((gates.get("run") or {}).get("stop") or "")
+    autogrind_off = os.path.exists(AUTOGRIND_OFF) or stop_why.startswith("off:")
+    return {"gatesStale": age > STALE_GATES_MS or age < -60_000 or bool(stop_why),
+            "autogrindOff": autogrind_off,
+            "cards": cards, "byId": {c["id"]: c for c in cards}, "receipts": receipts, "gates": gates,
+            "holds": holds,
+            "units": gate_units(udir), "unitDir": udir, "kinds": fm_gates.load_gate_kinds(), "now": now_ms(),
+            "itemsMtime": _mtime(os.path.join(fmdir, "items.json"))}
+
+
+def _mtime(p):
+    try:
+        return int(os.path.getmtime(p) * 1000)
+    except OSError:
+        return 0
+
+
+# ---------------------------------------------------------------- gate units (fm-gate-*.timer + .service)
+
+ONESHOT = re.compile(r"^\s*OnCalendar\s*=\s*(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(?::\d{2})?\s*(\S+)?\s*$", re.M)
+
+
+def _unit_keys(text):
+    return {m.group(1): m.group(2).strip() for m in re.finditer(r"^\s*X-FmGate-([A-Za-z]+)\s*=\s*(.*)$", text, re.M)}
+
+
+def gate_units(unit_dir):
+    """[{name, card, kind, after, since, tradingDays, oneshot, enabled}] for every fm-gate-*.timer. Keys
+    X-FmGate-Kind/Card/After/Since/TradingDays in the [Unit] section of the .service or .timer (systemd ignores X-
+    keys). Without a Card key the card is the unit name after "fm-gate-"; without a Kind a one-shot OnCalendar date is
+    kind date, anything else kind unknown."""
+    out = []
+    try:
+        names = sorted(n for n in os.listdir(unit_dir) if n.startswith("fm-gate-") and n.endswith(".timer"))
+    except OSError:
+        return out
+    wants = os.path.join(unit_dir, "timers.target.wants")
+    for n in names:
+        base = n[:-len(".timer")]
+        timer = open(os.path.join(unit_dir, n), encoding="utf-8", errors="replace").read()
+        svc_p = os.path.join(unit_dir, base + ".service")
+        svc = open(svc_p, encoding="utf-8", errors="replace").read() if os.path.exists(svc_p) else ""
+        keys = {**_unit_keys(timer), **_unit_keys(svc)}
+        m = ONESHOT.search(timer)
+        oneshot = None
+        if m:
+            try:
+                from zoneinfo import ZoneInfo
+                tz = ZoneInfo(m.group(3)) if m.group(3) and "/" in m.group(3) else None
+                oneshot = datetime.datetime.fromisoformat(f"{m.group(1)}T{m.group(2)}").replace(tzinfo=tz).timestamp() * 1000
+            except (ValueError, KeyError, ImportError):
+                oneshot = None
+        kind = (keys.get("Kind") or ("date" if oneshot else "unknown")).strip().lower()
+        explicit_card = (keys.get("Card") or "").strip()
+        if explicit_card:
+            card, all_cards, card_bound = explicit_card, [explicit_card], True
+        else:
+            card, all_cards, card_bound = _card_from_text(svc, base)
+        try:
+            mtime_ms = int(os.path.getmtime(os.path.join(unit_dir, n)) * 1000)
+        except OSError:
+            mtime_ms = None
+        out.append({"name": base, "card": card, "cards": all_cards, "cardBound": card_bound, "kind": kind,
+                    "after": links(keys.get("After")), "since": keys.get("Since") or "",
+                    "tradingDays": int(keys.get("TradingDays") or 0) if str(keys.get("TradingDays") or "0").isdigit() else 0,
+                    "oneshot": oneshot, "enabled": os.path.exists(os.path.join(wants, n)), "mtimeMs": mtime_ms})
+    return out
+
+
+def _execstart_exe(line_val):
+    """Return the first executable token of an ExecStart= value with systemd prefixes (-@+!:) stripped."""
+    val = (line_val or "").strip()
+    if not val:
+        return ""
+    try:
+        toks = shlex.split(val)
+    except ValueError:
+        toks = val.split()
+    if not toks:
+        return ""
+    exe = toks[0].lstrip("-@+!:")
+    return exe.replace("%h", HOME)
+
+
+def _card_from_text(svc, base):
+    """Return (primary_card, all_cards, card_bound) for a gate unit without X-FmGate-Card.
+    Inspects the .service text and any script named by ExecStart= for `CARD=<id>` (quoted or unquoted) and
+    `fm set|field <id>`. `card_bound` is True only when exactly one unique card id is parsed (never on slug fallback
+    or multi-card scripts)."""
+    texts = [svc]
+    for m in re.finditer(r"^\s*ExecStart\s*=\s*(.+)$", svc, re.M):
+        p = _execstart_exe(m.group(1))
+        if p and "/" in p:
+            try:
+                texts.append(open(p, encoding="utf-8", errors="replace").read(20_000))
+            except OSError:
+                pass
+    found = []
+    for t in texts:
+        for m in re.finditer(r'''^\s*CARD\s*=\s*["']?([a-z0-9][a-z0-9-]*)["']?(?:\s|#|$)''', t, re.M):
+            if m.group(1) not in found:
+                found.append(m.group(1))
+        for m in re.finditer(r"\bfm\s+(?:set|field)\s+([a-z0-9][a-z0-9-]*)\b", t):
+            if m.group(1) not in found:
+                found.append(m.group(1))
+    if found:
+        return found[0], found, len(found) == 1
+    return base[len("fm-gate-"):], [], False
+
+
+def unit_gate(u, now):
+    """The hold a gate unit puts on its card: {rule, kind, clears, reason, eta}."""
+    kinds = fm_gates.load_gate_kinds()
+    if u["kind"] == "trading-days" and u["since"] and u["tradingDays"]:
+        try:
+            eta = fm_gates.add_trading_days(datetime.date.fromisoformat(u["since"]), u["tradingDays"] - 1).isoformat()
+        except ValueError:
+            eta = None
+        rid = "unit-trading-days"
+        reason = f"gate unit {u['name']}: {u['tradingDays']} NYSE trading days of data from {u['since']} (earliest {eta})"
+    elif u["kind"] == "market-closed":
+        rid, eta = "unit-market-closed", fm_gates.next_window_open("market-closed", now / 1000)
+        reason = f"gate unit {u['name']}: runs when the market is closed" + (f" and {', '.join(u['after'])} are done" if u["after"] else "")
+    elif u["kind"] == "date" and u["oneshot"]:
+        rid = "unit-date"
+        eta = datetime.datetime.fromtimestamp(u["oneshot"] / 1000).astimezone().isoformat(timespec="minutes")
+        reason = f"gate unit {u['name']}: one-shot timer at {eta}"
+    else:
+        rid, eta = "unit-unknown", None
+        reason = f"gate unit {u['name']}: kind not declared (add X-FmGate-Kind)"
+    kind, clears = fm_gates.gate_kind(rid, kinds)
+    return {"rule": rid, "kind": kind, "clears": clears, "reason": reason, "matched": "", "eta": eta}
+
+
+RELEASED_CARD_STATES = ("planned", "running")
+
+
+def _receipt_ms(card):
+    raw = str((card or {}).get("receipt") or "").strip()
+    if not (raw and raw.isascii() and raw.isdigit()):
+        return None
+    val = int(raw)
+    return val if val > 0 else None
+
+
+def _positive_finite_ms(v):
+    return not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v) and v > 0
+
+
+def _unit_released(u, card):
+    """True when a verified single-card gate unit has already disabled itself after releasing its card.
+    Fail-closed: requires explicit enabled is False, cardBound is True, exact single-card match, and either a released
+    card state (planned/running) or a positive card receipt recorded at/after max(mtimeMs, oneshot)."""
+    if u.get("enabled") is not False or u.get("cardBound") is not True:
+        return False
+    cid = u.get("card") or ""
+    if not cid:
+        return False
+    if "cards" in u and u["cards"] is not None:
+        if not isinstance(u["cards"], (list, tuple)) or list(u["cards"]) != [cid]:
+            return False
+    if card is None or card.get("id") != cid:
+        return False
+    if card.get("s") in RELEASED_CARD_STATES:
+        return True
+    rec_ms = _receipt_ms(card)
+    mtime_ms = u.get("mtimeMs")
+    if rec_ms is None or not _positive_finite_ms(mtime_ms):
+        return False
+    floor_ms = mtime_ms
+    oneshot = u.get("oneshot")
+    if oneshot is not None:
+        if not _positive_finite_ms(oneshot):
+            return False
+        floor_ms = max(floor_ms, oneshot)
+    return rec_ms >= floor_ms
+
+
+# ---------------------------------------------------------------- traces
+
+def _parked(c):
+    """Kept for cross-surface parity tests (scripts/test_fm_gate_prefix_collision.py)."""
+    return c.get("s") == "backlog" and not fm_gates.is_gate(c)
+
+def _card_blockers(c, inp):
+    """Blocker refs from the card's blockedBy field plus any active blocked receipt (same as fm-autogrind)."""
+    refs = list(links(c.get("blockedBy")))
+    if c.get("s") in ("partial", "blocked"):
+        rec = fm_gates.active_blocked_receipt(c, (inp.get("receipts") or {}).get(c["id"]))
+        if rec:
+            refs.extend(links(rec.get("blockedBy")))
+    return list(dict.fromkeys(refs))
+
+
+def edges(inp):
+    """(waits_for, blocks): {id: [ref ids]} with refs resolved by id or title (as src/blockers.ts edges()), plus the
+    reverse `blocks` edges. Unresolved refs stay as written."""
+    by_title = {str(c.get("t") or "").lower(): c["id"] for c in inp["cards"] if c.get("t")}
+    res = lambda r: r if r in inp["byId"] else by_title.get(r.lower(), r)  # noqa: E731
+    wf = {c["id"]: list(dict.fromkeys(x for x in (res(r) for r in _card_blockers(c, inp)) if x != c["id"])) for c in inp["cards"]}
+    for c in inp["cards"]:
+        for d in (res(r) for r in links(c.get("blocks"))):
+            if d in wf and d != c["id"] and c["id"] not in wf[d]:
+                wf[d].append(c["id"])
+    blocks = {}
+    for cid, refs in wf.items():
+        for r in refs:
+            blocks.setdefault(r, []).append(cid)
+    return wf, blocks
+
+
+def _is_non_card_ref(ref):
+    return bool(re.match(r"(ext|time|ci|job|unit|agent|pane):", ref, re.I) or re.search(r"\.(timer|service)$", ref))
+
+
+def _pending_done_map(inp):
+    if "_pending_done" not in inp:
+        cards = inp.get("cards") or []
+        recs = inp.get("receipts") or {}
+        rc_fn = lambda bid: recs.get(bid)  # noqa: E731
+        omap = fm_retarget.active_orphan_map(cards, receipt_fn=rc_fn, candidates="all")
+        pending = fm_retarget.boat_mr_pending_blockers(
+            cards, receipt_fn=rc_fn, now_ms=inp.get("now"), candidates="all", orphan_map=omap
+        )
+        inp["_pending_done"] = {**{k: True for k in omap}, **{k: True for k in pending}}
+    return inp["_pending_done"]
+
+
+def _open_ref(r, inp):
+    """True when ref r still holds a card in fm-autogrind: any card not done (including backlog), any done card
+    still awaiting Boat MR / active orphan-pr-*, or any non-card/missing ref."""
+    c = inp["byId"].get(r)
+    if c is None:
+        return True
+    if c.get("s") != "done":
+        return True
+    return r in _pending_done_map(inp)
+CI_RX = re.compile(r"waiting on CI\b.*?(https?://\S+)?", re.I | re.S)
+
+
+def own_gates(c, inp, wf):
+    """The holds of card c itself (not of the cards it waits for)."""
+    kinds = inp["kinds"]
+    g = (inp["gates"].get("cards") or {}).get(c["id"])
+    out = [dict(x) for x in (g or {}).get("gates") or []]
+    have = {x["rule"] for x in out}
+
+    def add(rid, reason, eta=None, matched=""):
+        if rid in {x["rule"] for x in out}:
+            return
+        kind, clears = fm_gates.gate_kind(rid, kinds)
+        out.append({"rule": rid, "kind": kind, "clears": clears, "reason": reason, "matched": matched, "eta": eta})
+
+    s = c.get("s")
+    if g is None or g.get("candidate") is False:  # not an autogrind candidate: derive the holds from the card and its receipt
+        if s not in ("done", "running") and c.get("action"):
+            add("owner-action", f"owner step: {str(c.get('action'))[:160]}")
+        elif s not in ("done", "running") and c.get("q"):
+            add("owner-question", "open owner question")
+        tg = fm_gates.time_gate(c, inp["now"] / 1000)
+        if tg:
+            add("window" if tg.startswith("waits for the ") else "until", tg,
+                fm_gates.next_window_open(c["window"], inp["now"] / 1000) if c.get("window") else c.get("until"))
+        raw_rec = inp["receipts"].get(c["id"])
+        rec = fm_gates.active_blocked_receipt(c, raw_rec) if s in ("partial", "blocked") else None
+        if s in ("partial", "blocked") and rec:
+            if not tg:
+                rec_u = fm_gates.receipt_time_gate(rec)[0]
+                if rec_u and fm_gates.until_active({"until": rec_u}, inp["now"] / 1000):
+                    add("until", f"waits until {rec_u}", rec_u)
+            summ = str(rec.get("summary") or "")
+            m = CI_RX.search(summ)
+            if m:
+                add("receipt-ci", "waits on CI: " + summ[:160], matched=(m.group(1) or ""))
+            elif fm_gates.receipt_needs_isolate_off(rec):
+                add("isolate-off", fm_gates.ISOLATE_OFF_TRACE_MSG)
+            elif c.get("q") and "owner-question" not in {x["rule"] for x in out}:
+                add("owner-question", "blocked on an owner question: " + summ[:140])
+        if (s in ("partial", "blocked") and "isolate-off" not in {x["rule"] for x in out}
+                and not (isinstance(raw_rec, dict) and raw_rec.get("result") in ("done", "failed")
+                         and (not str(c.get("receipt") or "").isdigit()
+                              or (fm_gates.receipt_ts_s(raw_rec) or 0) * 1000 >= int(c["receipt"])))
+                and fm_gates.note_needs_isolate_off(c.get("n"))):
+            add("isolate-off", fm_gates.ISOLATE_OFF_TRACE_MSG)
+        openb = [r for r in wf.get(c["id"], []) if _open_ref(r, inp)]
+        if openb and s not in ("done",):
+            add("blocked-by", f"waits for {', '.join(openb[:3])}" + (f" +{len(openb) - 3}" if len(openb) > 3 else ""))
+        # Card start-now-unreleased-ingest-profile: the holds a Start press never waives, from the card's own fields
+        # (no release for an elevated risk, the service deploy window), as fm-autogrind skip_reason finds them.
+        if s not in ("done", "running"):
+            for h in fm_start_policy.field_press_holds(c, inp["now"] / 1000):
+                if h["rule"] not in {x["rule"] for x in out}:
+                    add(h["rule"], h["reason"], h.get("eta"))
+            _hard_risk_reasons = {
+                "secrets": "needs secrets/sign-in not on the rig",
+                "destructive": "destructive/irreversible work (archive, delete, reset, force-push, wipe, prod migration)",
+                "paid-cost": "owner gate: new paid costs",
+            }
+            _hard_risks = sorted(fm_start_policy.declared_risks(c, _task_head(c)) & (
+                fm_start_policy.NEVER_APPROVE_RISKS | {"secrets", "destructive", "paid-cost"}
+            ))
+            if _hard_risks and "risk-declared" not in {x["rule"] for x in out}:
+                _r0 = _hard_risks[0]
+                add("risk-declared", _hard_risk_reasons.get(_r0, f"declared risk: {_r0}"))
+    # Bad state (owner 2026-11-26: heal it): a blocker ref that names no card holds the card forever in fm-autogrind
+    # (it counts every ref that is not a done card id as open) while the dashboard shows nothing to wait for.
+    missing = [r for r in _card_blockers(c, inp) if r not in inp["byId"] and not _is_non_card_ref(r)
+               and r.lower() not in {str(x.get("t") or "").lower() for x in inp["cards"]}]
+    if missing and "missing-blocker" not in have:
+        out.append({"rule": "missing-blocker", "kind": "stuck", "clears": "heal", "matched": "",
+                    "reason": f"blockedBy names no card: {', '.join(missing[:3])} (fm-autogrind waits for it forever)",
+                    "eta": None})
+    ff = _json(os.path.join(STATE, "ff.json"), {}) or {}
+    for u in inp["units"]:
+        if u["card"] == c["id"] and s != "done" and not _unit_released(u, c):
+            ug = unit_gate(u, inp["now"])
+            if ff.get(u["name"]):
+                ug["reason"] += f" (fast-forwarded {ff[u['name']]})"
+            out.append(ug)
+    # A time hold whose ETA passed 30+ min ago still holds the card: bad state. Not judged from an old hold list (a
+    # stopped scheduler keeps its last list; review r1 #1).
+    for x in ([] if inp.get("gatesStale") else out):
+        if x["kind"] in ("date", "market-closed") and x.get("eta") and x["clears"] == "auto":
+            t = _eta_ms(x["eta"])
+            if t and t < inp["now"] - 30 * 60_000 and x["rule"] not in ("unit-date",):
+                x["passed"] = True
+    return out
+
+
+def _eta_ms(eta):
+    try:
+        v = str(eta)
+        t = datetime.datetime.fromisoformat(v.replace("Z", "+00:00"))
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", v):
+            t = t.replace(tzinfo=datetime.timezone.utc)
+        if t.tzinfo is None:
+            t = t.astimezone()
+        return int(t.timestamp() * 1000)
+    except (ValueError, OverflowError):
+        return None
+
+
+def verdict_of(c, gates):
+    """Bottom line of the card's own holds."""
+    if c.get("s") == "running" or any(x["rule"] == "job" for x in gates[:1]):
+        return "running"
+    if any(x["clears"] == "heal" or x.get("passed") for x in gates):
+        return "stuck"
+    if any(x["clears"] == "owner" for x in gates):
+        return "owner"
+    if any(x["clears"] == "agent" for x in gates):
+        return "agent"
+    if c.get("s") in ("partial", "waiting", "open", "blocked"):
+        return "owner"
+    return "starts"
+
+
+# Same priority/age order as fm-autogrind priority()/created_ms() (review: "P0", "high", digits; bad stamps -> 0).
+_PRIO = {"p0": 0, "urgent": 0, "p1": 1, "high": 1, "p2": 2, "p3": 3, "low": 3}
+
+
+def _prio(c):
+    v = str(c.get("priority") or "").strip().lower()
+    return _PRIO[v] if v in _PRIO else min(int(v), 3) if re.fullmatch(r"\d", v) else 2
+
+
+def _created(c):
+    for k in ("created", "cts"):
+        try:
+            return int(str(c.get(k)))
+        except (TypeError, ValueError):
+            pass
+    return 0
+
+
+def build_traces(inp):
+    """{id: trace} for every card that is held, blocked, waiting on the owner, or that other cards wait for."""
+    wf, blocks = edges(inp)
+    own = {}
+    for c in inp["cards"]:
+        if c.get("s") == "done":
+            continue
+        own[c["id"]] = own_gates(c, inp, wf)
+    memo = {}
+
+    def total(cid, seen):
+        """(verdict, eta, chain) of cid including the cards it waits for."""
+        if cid in memo:
+            return memo[cid]
+        c = inp["byId"].get(cid)
+        if c is None:  # a ref that names no card: ext:/time: wait outside, ci:/job:/unit:/agent:/pane: = a bot (as
+            # src/blockers.ts refClass); anything else is a missing blocker (stuck, heal card missing-blocker)
+            if _is_non_card_ref(cid):
+                return ("starts", None, [cid])
+            return ("stuck", None, [cid])
+        if c.get("s") == "done":
+            return ("running", None, [])  # a done blocker holds nothing
+        gates = own.get(cid, [])
+        v, eta, chain = verdict_of(c, gates), _latest(gates), [cid]
+        for r in [r for r in wf.get(cid, []) if _open_ref(r, inp)]:
+            if r in seen:
+                v = _worst(v, "stuck")
+                continue
+            rv, reta, rchain = total(r, seen | {r})
+            v = _worst(v, "starts" if rv == "running" else rv)
+            eta = _later(eta, reta)
+            chain = chain + rchain
+        memo[cid] = (v, eta, chain)
+        return memo[cid]
+
+    out = {}
+    for c in inp["cards"]:
+        cid = c["id"]
+        if c.get("s") == "done":
+            continue
+        gates = own[cid]
+        waiting = [r for r in wf.get(cid, []) if _open_ref(r, inp)]
+        blocked = [b for b in blocks.get(cid, []) if (inp["byId"].get(b) or {}).get("s") not in (None, "done")]
+        # Owner 2026-11-26 (https://discord.com/channels/100000000000000103/100000000000000104/100000000000000147):
+        # every partial/planned card is a Master queue row, so it always gets a trace, even with no hold found.
+        if (not gates and not waiting and not blocked and c.get("s") not in ("partial", "planned")
+                and not (inp.get("autogrindOff") and c.get("s") == "backlog")):
+            continue
+        v, eta, chain = total(cid, {cid})
+        out[cid] = {"id": cid, "title": str(c.get("t") or cid), "s": c.get("s"), "stack": c.get("stack") or "",
+                    "verdict": v, "eta": eta, "gates": gates, "wall": (gates[0]["rule"] if gates else None),
+                    "waitsFor": waiting, "blocks": blocked, "chain": chain[1:12],
+                    "start": bool(((inp["gates"].get("cards") or {}).get(cid) or {}).get("start")),
+                    "startRefused": start_refusal(c, gates, inp["now"] / 1000),
+                    "approve": fm_start_policy.approvable(gates, c, _task_head(c)),  # card trace-start-owner-gate
+                    "armed": fm_start_policy.is_armed(c),
+                    "armedInfo": fm_start_policy.armed_info(c),
+                    "armable": fm_start_policy.armable(gates, c, _task_head(c), inp["now"] / 1000),
+                    "autogrindOff": bool(inp.get("autogrindOff")),
+                    "q": c.get("q") or "", "src": c.get("src") or "",
+                    "pri": str(c.get("priority") or "p2"), "prio": _prio(c), "created": _created(c)}
+        out[cid]["hash"] = hashlib.sha256(json.dumps(
+            [out[cid]["verdict"], [(g["rule"], g["reason"]) for g in gates], waiting], sort_keys=True).encode()).hexdigest()[:16]
+    return out
+
+
+def _task_head(c):
+    """The first 20 lines of the card's task file ("" when none): its `Risk:` line counts for Start anyway."""
+    try:
+        with open(fm_gates.task_file(c, FMDIR) or "", encoding="utf-8", errors="replace") as f:  # same file as the server
+            return "".join(f.readline() for _ in range(20))
+    except (OSError, ValueError):
+        return ""
+
+
+def _worst(a, b):
+    return a if ORDER.get(a, 0) >= ORDER.get(b, 0) else b
+
+
+def _latest(gates):
+    eta = None
+    for x in gates:
+        if x.get("eta") and x["clears"] == "auto":
+            eta = _later(eta, x["eta"])
+    return eta
+
+
+def _later(a, b):
+    if not a:
+        return b
+    if not b:
+        return a
+    return a if (_eta_ms(a) or 0) >= (_eta_ms(b) or 0) else b
+
+
+# ---------------------------------------------------------------- rendering
+
+def redact(s, n=240, known_ids=None):
+    try:
+        import fm_audit_jev
+        return fm_audit_jev.redact(s, n, known_ids=known_ids)
+    except Exception:
+        return re.sub(r"https?://\S+", "[url]", str(s or ""))[:n]
+
+
+def et_label(eta):
+    t = _eta_ms(eta) if eta else None
+    if not t:
+        return ""
+    d = datetime.datetime.fromtimestamp(t / 1000, fm_gates._et(0).tzinfo if fm_gates._et(0) else None)
+    return d.strftime("%a %b %-d %H:%M ET")
+
+
+def bottom_line(t, traces, heal_ids):
+    traces = traces or {}
+    v, eta = t["verdict"], t["eta"]
+    known_ids = set(traces)
+    if v == "running":
+        return "⚙️ Running now" + (f"; {len(t['blocks'])} card(s) wait for it" if t["blocks"] else "")
+    if v == "starts":
+        when = f", earliest {et_label(eta)}" if eta and et_label(eta) else ""
+        after = f", after {', '.join(t['waitsFor'][:2])} {'is' if len(t['waitsFor']) == 1 else 'are'} done" if t["waitsFor"] else ""
+        return f"⏳ Starts by itself: yes{when}{after}"
+    if v == "owner":
+        own = next((g for g in t["gates"] if g["clears"] == "owner"), None)
+        if own:
+            why = own["reason"]
+        else:  # either an upstream card needs the owner, or this card's own state needs you
+            r = next((r for r in t["chain"] if (traces.get(r) or {}).get("verdict") == "owner"), None)
+            if r:
+                rg = next((g for g in (traces.get(r) or {}).get("gates", []) if g["clears"] == "owner"), None)
+                rt = (traces.get(r) or {}).get("title") or r
+                why = f"it waits for {rt[:60]} ({rg['reason'] if rg else 'needs you'})"
+            elif t["waitsFor"]:
+                w = t["waitsFor"][0]
+                wt = (traces.get(w) or {}).get("title") or w
+                why = f"it waits for {wt[:60]}" + (f" (+{len(t['waitsFor']) - 1} more)" if len(t["waitsFor"]) > 1 else "")
+            elif t["gates"]:
+                why = t["gates"][0]["reason"]
+            else:
+                why = f"card is {t['s']} and needs review or a Start press"
+        return f"✍️ Starts by itself: no. Needs you: {redact(why, 160, known_ids=known_ids)}"
+    if v == "agent":
+        fix = next((g for g in t["gates"] if g["clears"] == "agent"), None)
+        return f"🔧 Starts by itself: no. Needs a card fix: {redact(fix['reason'] if fix else 'a card it waits for needs a fix', 140, known_ids=known_ids)}"
+    hid = next((heal_id(f"heal-{g['rule']}-{t['id']}") for g in t["gates"] if heal_id(f"heal-{g['rule']}-{t['id']}") in heal_ids), None)
+    return "🩹 Starts by itself: no. Nothing clears it" + (f": heal card {hid}" if hid else ": a heal card is filed on the next heal run")
+CSS = """body{background:#0d1117;color:#e6edf3;font:15px/1.5 system-ui,sans-serif;margin:0;padding:16px 16px calc(4rem + env(safe-area-inset-bottom));max-width:860px}
+a{color:#58a6ff}h1{font-size:20px;margin:0 0 4px}.sub{color:#8b949e;font-size:13px}.bl{font-size:18px;font-weight:600;
+margin:14px 0;padding:12px;border-radius:8px;background:#161b22;border:1px solid #30363d}table{border-collapse:collapse;
+width:100%}td,th{border-bottom:1px solid #30363d;padding:6px 4px;text-align:left;vertical-align:top}th{color:#8b949e;
+font-weight:500}.ev{color:#8b949e;font-size:12px;margin-top:4px;overflow-wrap:anywhere}.wall td{background:#1c2128}.pill{border:1px solid #30363d;
+border-radius:10px;padding:0 6px;font-size:12px}pre.mermaid{background:#161b22;border-radius:8px;padding:8px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.88em;background:#1c2128;border:1px solid #30363d;border-radius:4px;padding:1px 5px}
+mark{background:rgba(210,153,34,.25);color:#f0c674;border-radius:3px;padding:0 3px}
+.meta{display:grid;gap:4px;margin:8px 0 14px;color:#8b949e;font-size:13px}.meta-row{display:flex;gap:8px;align-items:baseline}
+.meta-k{min-width:60px;color:#8b949e;font-weight:500}.meta-v{color:#e6edf3;overflow-wrap:anywhere}
+.rel-block{margin:12px 0}.rel-block h2{font-size:15px;margin:0 0 6px;color:#e6edf3}.rel-list{margin:0;padding-left:20px}.rel-list li{margin:4px 0}
+html,body{overflow-x:hidden}.tw{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%;margin:6px 0}.tw table{min-width:560px}
+.go{margin:14px 0;padding:12px;border-radius:8px;background:#161b22;border:1px solid #30363d}.go button{margin-bottom:6px;background:#238636;
+color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:16px;font-weight:600}.go button[disabled]{opacity:.5}
+.res{margin-top:10px;white-space:pre-wrap;overflow-wrap:anywhere}.res:empty{display:none}.links a{margin-right:12px}
+.go>p{margin:0 0 8px}.go>:first-child{margin-top:0}.go>:last-child{margin-bottom:0}
+@media (max-width:600px){.holds-wrap{overflow-x:visible}.holds-table{min-width:0!important;display:block}
+.holds-table thead{display:none}.holds-table tbody,.holds-table tr,.holds-table td{display:block;width:auto}
+.holds-table tr{border:1px solid #30363d;border-radius:8px;padding:10px 12px;margin-bottom:10px;background:#161b22}
+.holds-table tr.wall{background:#1c2128;border-color:#58a6ff55}
+.holds-table td{border:0;padding:3px 0;background:transparent!important}
+.holds-table td[data-label]::before{content:attr(data-label) ": ";color:#8b949e;font-weight:600;font-size:12px}
+.holds-table td.hold-num{font-size:12px;color:#8b949e;font-weight:600;margin-bottom:2px}
+.holds-table td.hold-num::before{content:"Hold #"}.holds-table td.hold-main::before{content:none}}"""
+
+_CODE_TOOLS_RE = re.compile(r"\b(fm-autogrind|fm-spawn|fm-unblock|fm-tick|gates\.json|items\.json)\b")
+
+
+def _code_tools_html(escaped_text):
+    return _CODE_TOOLS_RE.sub(r"<code>\1</code>", escaped_text)
+
+
+def _format_bottom_line_html(text):
+    esc = _code_tools_html(html.escape(text))
+    for sep in (" Needs you: ", " Needs a card fix: ", " Nothing clears it"):
+        if sep in esc:
+            esc = esc.replace(sep, "<br>" + sep.lstrip(), 1)
+            break
+    return esc
+
+
+def _format_ev_html(ev_text):
+    esc = html.escape(ev_text)
+    esc = re.sub(r"«([^»]+)»", r"<mark>\1</mark>", esc)
+    esc = re.sub(r"\s*[⏎↩]\s*", "<br>", esc)
+    return _code_tools_html(esc)
+
+# Card trace-page-start-button: the owner's ▶️ Start button (POST to the bot's tailnet-only /firstmate server).
+START_STATES = ("planned", "backlog", "waiting", "partial", "open", "blocked")
+START_JS = r"""<script>
+const R={started:"✅ Started",queued:"⏳ Queued",running:"⚙️ Already running",refused:"⛔ Not started",failed:"❌ Failed"};
+async function startCard(b){const ap=b.dataset.approve?b.dataset.approve.split(","):[];
+if(ap.length&&!confirm("Start anyway? You approve this owner gate: "+(b.dataset.gate||ap.join(", "))+". The approval is recorded on the card."))return false;
+b.disabled=true;const o=document.getElementById("res");o.textContent="Starting… (up to 4 min)";
+try{const r=await fetch("/firstmate/card-start",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-FM-Action":"card-start"},body:JSON.stringify(ap.length?{card:b.dataset.card,approve:ap}:{card:b.dataset.card})});
+let j={};try{j=(await r.json())||{}}catch(e){j={result:"failed",why:"HTTP "+r.status}}
+o.textContent="";const h=document.createElement("b");h.textContent=(R[j.result]||("HTTP "+r.status))+": ";o.append(h,document.createTextNode(j.why||j.message||""));
+if(j.job){o.append(document.createElement("br"),document.createTextNode("Job pane: "+j.job))}
+if(j.channel&&/^https:\/\/discord\.com\//.test(j.channel)){const a=document.createElement("a");a.href=j.channel;a.textContent="💬 Job channel";o.append(document.createElement("br"),a)}
+const ok=j.result==="started"||j.result==="queued";
+if(ok){b.dataset.started="1"}else{b.disabled=false}
+if(b.dataset.bucket!=="force"&&typeof syncStartAllBtn==="function")syncStartAllBtn();
+return ok}catch(e){o.textContent="❌ No answer from the bot: "+e;b.disabled=false;if(b.dataset.bucket!=="force"&&typeof syncStartAllBtn==="function")syncStartAllBtn();return false}}
+async function armCard(b,arm){const ap=b.dataset.approve?b.dataset.approve.split(","):[];
+if(arm){if(!confirm("Arm job? You pre-approve this job for its window/clock"+(ap.length?" (approving: "+(b.dataset.gate||ap.join(", "))+")":"")+". Autogrind will start it automatically when the time gate passes."))return;}
+else{if(!confirm("Disarm job? This cancels the pre-approval and returns the card to waiting/held."))return;}
+b.disabled=true;const o=document.getElementById("res");o.textContent=arm?"Arming…":"Disarming…";
+try{const body=arm?{card:b.dataset.card,arm:true,approve:ap}:{card:b.dataset.card,disarm:true};
+const r=await fetch("/firstmate/card-start",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-FM-Action":"card-start"},body:JSON.stringify(body)});
+let j={};try{j=await r.json()}catch(e){j={result:"failed",why:"HTTP "+r.status}}
+o.textContent="";const h=document.createElement("b");h.textContent=(arm?(j.result==="queued"?"🛡️ Armed: ":(R[j.result]||("HTTP "+r.status))+": "):((R[j.result]||("HTTP "+r.status))+": "));o.append(h,document.createTextNode(j.why||j.message||""));
+if(j.result!=="started"&&j.result!=="queued")b.disabled=false}catch(e){o.textContent="❌ No answer from the bot: "+e;b.disabled=false}}
+async function destroyCard(b){
+if(b.dataset.armed!=="1"){b.dataset.armed="1";b.textContent="Confirm destroy?";b.style.background="#dc2626";b.style.color="#fff";return;}
+b.disabled=true;b.textContent="Destroying…";const o=document.getElementById(b.dataset.res||"res");if(o)o.textContent="Destroying…";
+try{const r=await fetch("/firstmate/card-destroy",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-FM-Action":"card-destroy"},body:JSON.stringify({card:b.dataset.destroyCard,reason:"Destroyed from unblock page"})});
+let j={};try{j=(await r.json())||{}}catch(e){j={ok:false,message:"HTTP "+r.status}}
+if(o){o.textContent=j.ok?("🗑️ Destroyed: "+(j.title||j.card||b.dataset.destroyCard)):("❌ Destroy failed: "+(j.message||("HTTP "+r.status)));}
+if(j.ok){b.textContent="🗑️ Destroyed"}else{b.disabled=false;b.dataset.armed="";b.textContent="🗑️ Destroy";b.style.background="";b.style.color=""}}
+catch(e){if(o)o.textContent="❌ No answer from the bot: "+e;b.disabled=false;b.dataset.armed="";b.textContent="🗑️ Destroy";b.style.background="";b.style.color=""}}
+</script>"""
+
+
+def discord_link(v):
+    v = str(v or "")
+    return v if v.startswith("https://discord.com/channels/") else ""
+
+
+def start_refusal(c, gates, now=None):
+    """Card start-now-unreleased-ingest-profile: the trace page text that replaces the ▶️ Start button, or None. Same
+    rules as the Start endpoint (scripts/fm_start_policy.py, used by fm-autogrind start_now)."""
+    return fm_start_policy.page_text(fm_start_policy.press_refusal(c, gates, now))
+
+
+def start_block(t, card_url="", known_ids=None):
+    """The Start button (or why there is none), plus links to the card's Discord question/source."""
+    links_html = "".join(f'<a href="{html.escape(u)}">{lbl}</a>' for lbl, u in
+                         (("🗂️ Card on dashboard", card_url), ("❓ Question", discord_link(t.get("q"))), ("💬 Source", discord_link(t.get("src")))) if u)
+    hard = fm_start_policy.hard_gates(t["gates"])
+    need = (t["approve"] if "approve" in t else fm_start_policy.approvable(t["gates"])) if hard else None
+    arm_need = t.get("armable")
+    is_armed = t.get("armed")
+
+    if t["s"] == "running":
+        btn = "<p>⚙️ A job runs for this card now.</p>"
+    elif is_armed:
+        clock_text = (t.get("armedInfo") or {}).get("clock") or t.get("eta") or "the clock/window"
+        btn = (f"<p>🛡️ Armed: Pre-approved by owner. Waiting for clock: {html.escape(str(clock_text))}</p>"
+               f'<button data-card="{html.escape(t["id"])}" onclick="armCard(this, false)">🛑 Disarm / Cancel pre-approval</button>'
+               '<div class=ev>Revokes pre-approval. Card will require manual start or release.</div>')
+    elif t["s"] not in START_STATES:
+        btn = f"<p>This card is {html.escape(str(t['s']))}: no start here.</p>"
+    elif arm_need is not None and not (not hard and not t.get("startRefused")):
+        # Card has time hold and approvable/no hard holds -> Arm job button
+        why = redact("; ".join(g["reason"] for g in hard), 220, known_ids=known_ids) if hard else ""
+        gate_attr = f' data-gate="{html.escape(why)}"' if why else ""
+        app_attr = f' data-approve="{html.escape(",".join(arm_need))}"' if arm_need else ""
+        extra_note = f" (approving: {', '.join(arm_need)})" if arm_need else ""
+        btn = (f'<button data-card="{html.escape(t["id"])}"{app_attr}{gate_attr} onclick="armCard(this, true)">🛡️ Arm job (Pre-approve for window/clock)</button>'
+               f'<div class=ev>Pre-approves this card for its window/clock{html.escape(extra_note)}. Autogrind will automatically start it when the time gate passes.</div>')
+        if t.get("startRefused"):
+            btn = "<p>" + html.escape(redact(t["startRefused"], 260, known_ids=known_ids)) + "</p>" + btn
+    elif hard and need and not t.get("startRefused"):  # card trace-start-owner-gate: the owner may approve these
+        why = redact("; ".join(g["reason"] for g in hard), 220, known_ids=known_ids)
+        btn = ("<p>⛔ Owner gate: " + html.escape(why) + ". Autogrind does not start it. You may approve it yourself.</p>"
+               f'<button data-card="{html.escape(t["id"])}" data-approve="{html.escape(",".join(need))}" '
+               f'data-gate="{html.escape(why)}" onclick="startCard(this)">▶️ Start anyway (I approve)</button>'
+               '<div class=ev>Asks you to confirm, records your approval on the card (who, when, which gate), then starts it.</div>')
+    elif hard:
+        btn = ("<p>⛔ Hard owner gate: " + _code_tools_html(html.escape(redact("; ".join(g["reason"] for g in hard), 220, known_ids=known_ids)))
+               + ".<br>It starts only through its approval flow.</p>")
+    elif t.get("startRefused"):  # card start-now-unreleased-ingest-profile: no release / deploy window
+        btn = "<p>" + _code_tools_html(html.escape(redact(t["startRefused"], 260, known_ids=known_ids))) + "</p>"
+    else:
+        btn = (f'<button data-card="{html.escape(t["id"])}" onclick="startCard(this)">▶️ Start it</button>'
+               '<div class=ev>Starts the card now through <code>fm-spawn</code> (one live job per card still applies).</div>')
+    destroy_btn = f' <button class=destroy-btn data-destroy-card="{html.escape(t["id"])}" onclick="destroyCard(this)" style="margin-left:8px;border:1px solid #ef444488;background:#ef44441a;color:#f87171">🗑️ Destroy</button>'
+    return f'<div class=go>{btn}{destroy_btn}<div id=res class=res></div>{"<div class=links>" + links_html + "</div>" if links_html else ""}</div>'
+
+
+_AUTOCAP_RULES = frozenset({"slot", "budget", "lane"})
+
+
+def _manual_start_eligible(t):
+    """True when the card can be started via the plain ▶️ Start it button (same rule as start_block: in START_STATES,
+    no hard/unsafe gate, not startRefused, not already armed, not running)."""
+    return (t.get("s") in START_STATES and not fm_start_policy.hard_gates(t.get("gates"))
+            and not t.get("startRefused") and not t.get("armed")
+            and t.get("verdict") != "running")
+
+
+def gating_holds(t):
+    """Holds on card t that gate starting it (all gates except autogrind runtime capacity throttles)."""
+    return [g for g in (t.get("gates") or ()) if g.get("rule") not in _AUTOCAP_RULES]
+
+
+def is_gated(t):
+    """True when card t has any active gating hold or open waitsFor dependency."""
+    return bool(gating_holds(t) or (t.get("waitsFor") or ()))
+
+
+def startable(t):
+    """Card fm-start-split-force-start: ONLY ungated cards that can start right now (no future date/until/calendar
+    gate, no open blockedBy/waitsFor, no owner/risk/pause/fix/stuck hold) and that autogrind will not start by itself
+    (or when autogrind is off)."""
+    return (_manual_start_eligible(t)
+            and (t.get("verdict") != "starts" or bool(t.get("autogrindOff")))
+            and not is_gated(t))
+
+
+def force_startable(t):
+    """Card fm-start-split-force-start: manually startable cards that ARE gated (calendar/date, dependency,
+    owner/pause/question/action/risk-conflict, CI, external, timer/job, fix/stuck), where starting early overrides a hold."""
+    return _manual_start_eligible(t) and is_gated(t)
+
+
+def _start_sort_key(t):
+    return (t.get("prio", 2), t.get("created") or 0, t["id"])
+
+
+def start_list(traces):
+    return sorted((t for t in traces.values() if startable(t)), key=_start_sort_key)
+
+
+def force_start_list(traces):
+    return sorted((t for t in traces.values() if force_startable(t)), key=_start_sort_key)
+
+
+def _force_reason(t):
+    reasons = []
+    for g in gating_holds(t):
+        r = str(g.get("reason") or g.get("rule") or "").strip()
+        if not r:
+            continue
+        if any(r == prev or r.startswith(prev) for prev in reasons):
+            continue
+        reasons.append(r)
+    if not reasons and t.get("waitsFor"):
+        wf = t["waitsFor"]
+        reasons.append(f"waits for {', '.join(wf[:3])}" + (f" +{len(wf) - 3}" if len(wf) > 3 else ""))
+    return "; ".join(reasons) or "gated"
+
+
+def _ready_status(t):
+    caps = [str(g.get("reason") or g.get("rule") or "").strip()
+            for g in (t.get("gates") or ()) if g.get("rule") in _AUTOCAP_RULES]
+    if caps:
+        return caps[0]
+    if t.get("autogrindOff"):
+        return f"ungated ({t.get('s') or 'planned'}, autogrind off)"
+    return f"ungated ({t.get('s') or 'ready'})"
+
+
+START_ALL_JS = r"""
+let _startAllRunning=false,_startAllTimer=null;
+function remainingStartButtons(){return Array.from(document.querySelectorAll('#ready-start-table td.go button[data-card][data-bucket="ready"]')).filter(b=>!b.disabled&&b.dataset.started!=="1")}
+function _disarmStartAll(b,clearHint){if(_startAllTimer){clearTimeout(_startAllTimer);_startAllTimer=null}delete b.dataset.armed;b.classList.remove("armed");const s=document.getElementById("start-all-status");if(clearHint&&s&&s.dataset.hint==="1"){s.textContent="";delete s.dataset.hint}}
+function syncStartAllBtn(){const b=document.getElementById("start-all");if(!b||_startAllRunning)return;const n=remainingStartButtons().length;if(n===0){_disarmStartAll(b,true);b.disabled=true;b.textContent="▶️ START ALL (0)";return}b.disabled=false;b.textContent=b.dataset.armed==="1"?("⚠️ Tap again to start all "+n):("▶️ START ALL ("+n+")")}
+async function startAll(b){if(_startAllRunning)return;const s=document.getElementById("start-all-status");const rem=remainingStartButtons();
+if(!rem.length){_disarmStartAll(b,true);b.disabled=true;b.textContent="▶️ START ALL (0)";if(s){s.textContent="ℹ️ All cards already started";delete s.dataset.hint}return}
+if(b.dataset.armed!=="1"){b.dataset.armed="1";b.classList.add("armed");b.textContent="⚠️ Tap again to start all "+rem.length;if(s){s.textContent="Tap again within 5s to confirm";s.dataset.hint="1"}if(_startAllTimer)clearTimeout(_startAllTimer);_startAllTimer=setTimeout(()=>{_startAllTimer=null;if(b.dataset.armed==="1"&&!_startAllRunning){_disarmStartAll(b,true);syncStartAllBtn()}},5000);return}
+_disarmStartAll(b,true);const targets=remainingStartButtons();if(!targets.length){syncStartAllBtn();return}
+_startAllRunning=true;b.disabled=true;b.textContent="⏳ Starting all…";
+let started=0,failed=0;const total=targets.length;
+try{for(let i=0;i<total;i++){const rb=targets[i];if(rb.disabled||rb.dataset.started==="1"){failed++;continue}
+if(s){delete s.dataset.hint;s.textContent="Starting "+(i+1)+"/"+total+"…"}
+const ok=await startCard(rb);if(ok){started++}else{failed++}}}
+finally{_startAllRunning=false;if(s){delete s.dataset.hint;s.textContent=failed?("✅ Started "+started+", ⚠️ "+failed+" skipped/failed"):("✅ Started "+started)}syncStartAllBtn()}}"""
+
+# One button per row: the result goes into that row's own result cell (data-res names it), plus top-left START ALL.
+START_LIST_JS = (
+    START_JS
+    .replace('const o=document.getElementById("res");', 'const o=document.getElementById(b.dataset.res||"res");')
+    .replace("</script>", START_ALL_JS + "\n</script>")
+)
+
+
+def _render_start_row(t, idx, dash, known_ids, force=False):
+    card_url = f"{dash}?item={t['id']}" if dash else f"../?item={t['id']}"
+    links = "".join(f'<a href="{html.escape(u)}">{lbl}</a> ' for lbl, u in
+                    (("❓", discord_link(t.get("q"))), ("💬", discord_link(t.get("src"))), ("🗂️", card_url)) if u)
+    if force:
+        res_id = f"fres{idx}"
+        btn = f'<button class=force-btn data-card="{html.escape(t["id"])}" data-bucket="force" data-res="{res_id}" onclick="startCard(this)">⚠️ Force start</button>'
+        note = _force_reason(t)
+    else:
+        res_id = f"res{idx}"
+        btn = f'<button data-card="{html.escape(t["id"])}" data-bucket="ready" data-res="{res_id}" onclick="startCard(this)">▶️ Start it</button>'
+        note = _ready_status(t)
+    return (f'<tr><td class=go>{btn}<div id={res_id} class=res></div></td>'
+            f'<td><a href="{html.escape(t["id"])}.html">{html.escape(t["title"][:90])}</a>'
+            f'<div class=ev>{html.escape(t["id"])} · {html.escape(t.get("pri") or "p2")}</div></td>'
+            f'<td class=ev>{html.escape(t["stack"])}</td><td class=ev>{html.escape(redact(note, 140, known_ids=known_ids))}</td>'
+            f'<td class=links>{links}</td></tr>')
+
+
+def render_start(traces, dash):
+    known_ids = set(traces or ())
+    ready_rows = [_render_start_row(t, i, dash, known_ids, force=False) for i, t in enumerate(start_list(traces))]
+    force_rows = [_render_start_row(t, i, dash, known_ids, force=True) for i, t in enumerate(force_start_list(traces))]
+    start_all_bar = (
+        f'<div class=start-all-bar>'
+        f'<button id=start-all class=start-all-btn type=button onclick="startAll(this)">▶️ START ALL ({len(ready_rows)})</button>'
+        f'<span id=start-all-status class=start-all-status aria-live=polite></span>'
+        f'</div>\n'
+        if ready_rows else ""
+    )
+    return f"""<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>Ready to start</title><style>{CSS}.go button{{font-size:14px;padding:8px 12px;white-space:nowrap}}td.go{{border-radius:0;margin:0}}
+.go button.force-btn{{background:#9e6a03;color:#fff}}.go button.force-btn:hover:not([disabled]){{background:#bb8009}}
+#force-start{{margin-top:26px}}
+.start-all-bar{{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:0 0 10px}}
+.start-all-btn{{background:#238636;color:#fff;border:0;border-radius:8px;padding:10px 16px;font-size:15px;font-weight:700;white-space:nowrap;cursor:pointer}}
+.start-all-btn:hover:not([disabled]){{background:#2ea043}}.start-all-btn.armed{{background:#9e6a03}}.start-all-btn.armed:hover:not([disabled]){{background:#bb8009}}
+.start-all-btn[disabled]{{opacity:.5;cursor:default}}.start-all-status{{font-size:14px;font-weight:500;color:#e6edf3}}</style></head><body>
+{start_all_bar}<h1>▶️ Ready to start ({len(ready_rows)})</h1>
+<div class=sub>Ungated cards that can start right now (as if autogrind were off) · sorted by priority, then oldest · updated {datetime.datetime.now().strftime('%Y-%m-%d %H:%M')} · <a href="index.html">All traces</a></div>
+<div class=tw><table id=ready-start-table><tr><th>Start</th><th>Card</th><th>Stack</th><th>Status</th><th>Links</th></tr>{''.join(ready_rows) or '<tr><td colspan=5>No ungated cards are waiting to start.</td></tr>'}</table></div>
+<h2 id=force-start>⚠️ Force start ({len(force_rows)})</h2>
+<div class=sub>Gated cards (future date, open dependency, or hold). Starting one early overrides its gate — START ALL never touches this table.</div>
+<div class=tw><table id=force-start-table><tr><th>Force start</th><th>Card</th><th>Stack</th><th>Gate reason</th><th>Links</th></tr>{''.join(force_rows) or '<tr><td colspan=5>No gated cards available to force start.</td></tr>'}</table></div>
+<p class=ev>A started card leaves this list on the next render (every few minutes). Text is redacted like the trace pages.</p>
+{START_LIST_JS}</body></html>"""
+
+
+def _node(s):
+    return re.sub(r"[^A-Za-z0-9_]", "_", s)[:60] or "n"
+
+
+def _lbl(s, known_ids=None, limit=70):
+    """Graph label: redacted like the page text (drift report #1) BEFORE truncation so known IDs match intact and
+    secrets cannot be sliced below 32 chars; diagram syntax characters removed; HTML-escaped once in render_html."""
+    return re.sub(r"[\"\[\]{}<>|&#;]", " ", redact(s, max(120, limit), known_ids=known_ids))[:limit]
+
+
+def mermaid(t, traces, known_ids=None):
+    traces = traces or {}
+    ids = set(traces) | set(known_ids or ())
+    lines = ["flowchart LR", f'  {_node(t["id"])}["{_lbl(t["title"], ids, limit=40)}"]:::card']
+    colors = {"auto": "auto", "owner": "own", "agent": "fix", "heal": "heal"}
+    for i, g in enumerate(t["gates"][:10]):
+        n = f"g{i}"
+        lines.append(f'  {n}(["{KIND_ICON.get(g["kind"], "•")} {_lbl(g["reason"], ids, limit=46)}"]):::{colors.get(g["clears"], "auto")}')
+        lines.append(f"  {_node(t['id'])} -->|{'wall' if i == 0 else i + 1}| {n}")
+    for r in t["waitsFor"][:6]:
+        rt = traces.get(r) or {}
+        lines.append(f'  {_node(r)}["{_lbl(rt.get("title") or r, ids, limit=40)}"]:::{"own" if rt.get("verdict") == "owner" else "heal" if rt.get("verdict") == "stuck" else "card"}')
+        lines.append(f"  {_node(t['id'])} -->|waits for| {_node(r)}")
+        if rt.get("gates"):
+            lines.append(f'  {_node(r)}w(["{KIND_ICON.get(rt["gates"][0]["kind"], "•")} {_lbl(rt["gates"][0]["reason"], ids, limit=40)}"])')
+            lines.append(f"  {_node(r)} --> {_node(r)}w")
+    for b in t["blocks"][:6]:
+        lines.append(f'  {_node(b)}["{_lbl((traces.get(b) or {}).get("title") or b, ids, limit=40)}"]:::card')
+        lines.append(f"  {_node(b)} -.->|waits for| {_node(t['id'])}")
+    lines += ["  classDef card fill:#1f6feb,stroke:#1f6feb,color:#fff", "  classDef auto fill:#238636,stroke:#238636,color:#fff",
+              "  classDef own fill:#9e6a03,stroke:#9e6a03,color:#fff", "  classDef fix fill:#8957e5,stroke:#8957e5,color:#fff",
+              "  classDef heal fill:#da3633,stroke:#da3633,color:#fff"]
+    return "\n".join(lines)
+def render_html(t, traces, inp, judge, heal_ids, dash):
+    j = judge.get(t["id"]) if judge.get(t["id"], {}).get("hash") == t["hash"] else None
+    gms = int((inp["gates"] or {}).get("cardsUpdatedMs") or (inp["gates"] or {}).get("updatedMs") or 0)
+    gage = (inp["now"] - gms) // 60_000 if gms else None
+    by_id = inp.get("byId") or {}
+    known_ids = set(by_id) | set(traces or ())
+    rows = []
+    for i, g in enumerate(t["gates"]):
+        ev = redact(g.get("matched") or "", 240, known_ids=known_ids)
+        rows.append(f'<tr class="{"wall" if i == 0 else ""}">'
+                    f'<td class=hold-num>{i + 1}</td>'
+                    f'<td class=hold-main>{KIND_ICON.get(g["kind"], "•")} '
+                    f'{_code_tools_html(html.escape(redact(g["reason"], 220, known_ids=known_ids)))}'
+                    f'{"<div class=ev>" + _format_ev_html(ev) + "</div>" if ev else ""}</td>'
+                    f'<td data-label="Who clears it">{html.escape(CLEARED_BY.get(g["clears"], g["clears"]))}</td>'
+                    f'<td data-label="Clears when">{html.escape(et_label(g.get("eta")) or ("passed 30+ min ago" if g.get("passed") else "-"))}</td>'
+                    f'<td class=ev data-label="Rule"><code>{html.escape(g["rule"])}</code></td></tr>')
+
+    def _rel_list(ids):
+        if not ids:
+            return '<div class=ev>none</div>'
+        items = []
+        for x in ids:
+            if x in traces:
+                title = ((traces.get(x) or {}).get("title") or x)[:60]
+                suffix = f" <code>{html.escape(x)}</code>" if title != x else ""
+                items.append(f'<li><a href="{html.escape(x)}.html">{html.escape(title)}</a>{suffix}</li>')
+            elif x in by_id:
+                title = str(by_id[x].get("t") or "").strip()[:60]
+                suffix = f" — {html.escape(title)}" if title and title != x else ""
+                items.append(f'<li><code>{html.escape(x)}</code>{suffix}</li>')
+            elif _is_non_card_ref(x):
+                items.append(f'<li><code>{html.escape(x)}</code></li>')
+            else:
+                items.append(f'<li><code>{html.escape(x)}</code> (not found)</li>')
+        return f'<ul class=rel-list>{"".join(items)}</ul>'
+
+    stop = ((inp["gates"] or {}).get("run") or {}).get("stop")
+    jtxt = (f'{JUDGE_ICON.get(j["verdict"], "❔")} {html.escape(j["verdict"])} ({int(100 * float(j.get("confidence") or 0))}%): '
+            f'{html.escape(j.get("reason") or "")}') if j else "not judged yet"
+    card_url = f"{dash}?item={t['id']}" if dash else f"../?item={t['id']}"
+    return f"""<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>Why: {html.escape(t['title'][:80])}</title><style>{CSS}</style></head><body>
+<h1>{html.escape(t['title'][:120])}</h1>
+<div class=meta>
+<div class=meta-row><span class=meta-k>card</span><span class=meta-v><a href="{html.escape(card_url)}">{html.escape(t['id'])}</a></span></div>
+<div class=meta-row><span class=meta-k>state</span><span class=meta-v>{html.escape(str(t['s']))}</span></div>
+<div class=meta-row><span class=meta-k>stack</span><span class=meta-v>{html.escape(t['stack'])}</span></div>
+<div class=meta-row><span class=meta-k>updated</span><span class=meta-v>{datetime.datetime.now().strftime('%H:%M')}</span></div>
+</div>
+<div class=bl>{_format_bottom_line_html(bottom_line(t, traces, heal_ids))}</div>
+{start_block(t, card_url, known_ids=known_ids)}{START_JS}
+{f'<p>⏸️ The scheduler is stopped: {html.escape(stop)}. Nothing starts until it runs again.</p>' if stop else ''}
+<p><b>Holds</b> (in the order <code>fm-autogrind</code> checks them; 1 = the wall it hits first):</p>
+<div class="tw holds-wrap"><table class=holds-table><thead><tr><th>#</th><th>Hold</th><th>Who clears it</th><th>Clears when</th><th>Rule</th></tr></thead><tbody>{''.join(rows) or '<tr><td colspan=5>no own hold</td></tr>'}</tbody></table></div>
+<div class=rel-block><h2>Waits for:</h2>{_rel_list(t['waitsFor'])}</div>
+<div class=rel-block><h2>Blocking other cards:</h2>{_rel_list(t['blocks'])}</div>
+<p><b>Judge</b> (JEV): {jtxt}</p>
+<pre class=mermaid>{html.escape(mermaid(t, traces, known_ids=known_ids))}</pre>
+<p class=ev>Sources: <code>fm-autogrind</code> <code>gates.json</code> ({'age ' + str(gage) + ' min' if gage is not None else 'missing'}{', STALE' if gage is not None and gage * 60_000 > STALE_GATES_MS else ''}), <code>items.json</code>, receipts, gate units. Text is redacted (amounts, account and position words, links). <a href="index.html">All traces</a></p>
+<script type=module>import m from "https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.esm.min.mjs";m.initialize({{startOnLoad:true,theme:"dark"}});</script>
+</body></html>"""
+
+
+def render_index(traces, inp, judge):
+    known_ids = set((inp or {}).get("byId") or ()) | set(traces or ())
+    groups = {}
+    for t in traces.values():
+        groups.setdefault(t["verdict"], []).append(t)
+    out = []
+    for v in ("stuck", "owner", "agent", "starts", "running"):
+        ts = sorted(groups.get(v) or [], key=lambda x: (-len(x["blocks"]), x["id"]))
+        if not ts:
+            continue
+        out.append(f"<h2>{VERDICT_ICON[v]} {v} ({len(ts)})</h2><div class=tw><table>")
+        for t in ts:
+            j = judge.get(t["id"]) if judge.get(t["id"], {}).get("hash") == t["hash"] else None
+            w = t["gates"][0]["reason"] if t["gates"] else (f"waits for {t['waitsFor'][0]}" if t["waitsFor"] else "")
+            out.append(f'<tr><td><a href="{html.escape(t["id"])}.html">{html.escape(t["title"][:70])}</a></td>'
+                       f'<td class=ev>{html.escape(redact(w, 90, known_ids=known_ids))}</td><td>{JUDGE_ICON.get((j or {}).get("verdict"), "")}</td>'
+                       f'<td class=ev>{"blocks " + str(len(t["blocks"])) if t["blocks"] else ""}</td></tr>')
+        out.append("</table></div>")
+    counts = {}
+    for t in traces.values():
+        for g in t["gates"]:
+            counts[g["kind"]] = counts.get(g["kind"], 0) + 1
+    ctable = "".join(f"<tr><td>{KIND_ICON.get(k, '•')} {html.escape(k)}</td><td>{n}</td></tr>"
+                     for k, n in sorted(counts.items(), key=lambda kv: -kv[1]))
+    return f"""<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>Unblock traces</title><style>{CSS}</style></head><body><h1>Why cards wait</h1>
+<p class=bl><a href="start.html">▶️ Ready to start ({len(start_list(traces))})</a>{f' · <a href="start.html#force-start">⚠️ Force start ({len(force_start_list(traces))})</a>' if force_start_list(traces) else ""}</p>
+<div class=sub>{len(traces)} traces · updated {datetime.datetime.now().strftime('%Y-%m-%d %H:%M')} · card flow-unblock-engine</div>
+<p><b>Holds by kind</b> (all holds of all traced cards):</p><div class=tw><table>{ctable}</table></div>{''.join(out)}</body></html>"""
+
+
+def write_pages(traces, inp, dash, dry=False):
+    outdir = OUT_DIR
+    judge = (_json(os.path.join(STATE, "judge.json"), {}) or {}).get("cards") or {}
+    heal_ids = list(((_json(os.path.join(STATE, "heal.json"), {}) or {}).get("filed") or {}).keys())
+    index = {"v": 1, "updatedMs": inp["now"], "gatesUpdatedMs": (inp["gates"] or {}).get("updatedMs"), "cards": {},
+             "startable": [t["id"] for t in start_list(traces)],
+             "forceStartable": [t["id"] for t in force_start_list(traces)]}
+    for cid, t in traces.items():
+        j = judge.get(cid) if judge.get(cid, {}).get("hash") == t["hash"] else None
+        index["cards"][cid] = {"url": f"{dash}{OUT_SUB}/{cid}.html" if dash else f"{OUT_SUB}/{cid}.html",
+                               "verdict": t["verdict"], "eta": t["eta"], "wall": t["wall"], "holds": len(t["gates"]),
+                               "waitsFor": t["waitsFor"][:10], "blocks": t["blocks"][:20],
+                               "judge": (j or {}).get("verdict"), "hash": t["hash"]}
+    if dry:
+        print(f"would write {len(traces)} pages to {outdir}")
+        return index
+    os.makedirs(outdir, exist_ok=True)
+    for cid, t in traces.items():
+        _write(os.path.join(outdir, f"{cid}.html"), render_html(t, traces, inp, judge, heal_ids, dash))
+    for n in os.listdir(outdir):  # pages of cards that no longer wait or block (only this folder, only .html)
+        if n.endswith(".html") and n not in ("index.html", "start.html") and n[:-5] not in traces:
+            os.remove(os.path.join(outdir, n))
+    _write(os.path.join(outdir, "index.html"), render_index(traces, inp, judge))
+    _write(os.path.join(outdir, "start.html"), render_start(traces, dash))
+    _write(os.path.join(outdir, "index.json"), json.dumps(index, ensure_ascii=False, indent=1))
+    return index
+
+
+# ---------------------------------------------------------------- heal (bad states -> one card each)
+
+# ---------------------------------------------------------------- host-side cleanup of leftover fm-gate-* units
+
+_ACTIVE_UNIT_EXTS = (".service", ".timer", ".target", ".path", ".socket", ".slice", ".scope", ".mount")
+
+
+def _sha256_bytes(path):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def _is_safe_regular_child(parent_dir, filename):
+    """True when parent_dir/filename exists, is a regular non-symlink file, and resolves directly inside parent_dir."""
+    if not filename or "/" in filename or "\\" in filename or filename in (".", ".."):
+        return False
+    p = os.path.join(parent_dir, filename)
+    if not os.path.lexists(p) or os.path.islink(p) or not os.path.isfile(p):
+        return False
+    try:
+        return os.path.dirname(os.path.realpath(p)) == os.path.realpath(parent_dir)
+    except OSError:
+        return False
+
+
+def _strip_systemd_comments(text):
+    return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith(("#", ";")))
+
+
+def _section_values(text, section, key):
+    """Return all values for `key=` inside `[section]` of a systemd unit file (comments stripped)."""
+    in_sec = False
+    vals = []
+    rx = re.compile(rf"^\s*{re.escape(key)}\s*=\s*(.*)$")
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith(("#", ";")):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            in_sec = (line == f"[{section}]")
+            continue
+        if in_sec:
+            m = rx.match(raw)
+            if m:
+                vals.append(m.group(1).strip())
+    return vals
+
+
+def _has_foreign_deps(text, allowed_names):
+    """Return the first dependency token in PartOf=/BindsTo=/Requires= outside allowed_names, or ''"""
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith(("#", ";")):
+            continue
+        m = re.match(r"^(?:PartOf|BindsTo|Requires)\s*=\s*(.*)$", line)
+        if not m:
+            continue
+        for tok in m.group(1).split():
+            if tok not in allowed_names:
+                return tok
+    return ""
+
+
+def _validate_gate_unit_files(unit_dir, bin_dir, name):
+    """Validate that `name` is a safe leftover fm-gate-* unit and return (targets, error_reason).
+    `targets` is ordered for backup; teardown unlinks them in reverse order (script -> .service -> .timer last)."""
+    if not GATE_UNIT_RE.fullmatch(name):
+        return [], f"invalid gate unit name {name!r}"
+    timer_name = name + ".timer"
+    svc_name = name + ".service"
+    allowed = {timer_name, svc_name}
+    if not _is_safe_regular_child(unit_dir, timer_name):
+        return [], f"{timer_name} is not a regular non-symlink file inside {unit_dir}"
+    timer_path = os.path.join(unit_dir, timer_name)
+    try:
+        timer_txt = open(timer_path, encoding="utf-8", errors="replace").read()
+    except OSError as e:
+        return [], f"cannot read {timer_name}: {e}"
+    unit_vals = [v for v in _section_values(timer_txt, "Timer", "Unit") if v]
+    if unit_vals and unit_vals[-1] != svc_name:
+        return [], f"{timer_name} targets foreign unit {unit_vals[-1]!r}"
+    foreign = _has_foreign_deps(timer_txt, allowed)
+    if foreign:
+        return [], f"{timer_name} depends on foreign unit {foreign!r}"
+
+    targets = [timer_path]
+    svc_path = os.path.join(unit_dir, svc_name)
+    if os.path.lexists(svc_path):
+        if not _is_safe_regular_child(unit_dir, svc_name):
+            return [], f"{svc_name} is not a regular non-symlink file inside {unit_dir}"
+        try:
+            svc_txt = open(svc_path, encoding="utf-8", errors="replace").read()
+        except OSError as e:
+            return [], f"cannot read {svc_name}: {e}"
+        # systemd defaults omitted or empty Type= to simple (long-running daemon): require explicit Type=oneshot.
+        type_vals = [v.lower() for v in _section_values(svc_txt, "Service", "Type")]
+        if not type_vals or type_vals[-1] != "oneshot":
+            got = type_vals[-1] if (type_vals and type_vals[-1]) else "implicit simple"
+            return [], f"{svc_name} must declare Type=oneshot (got {got})"
+        restart_vals = [v.lower() for v in _section_values(svc_txt, "Service", "Restart") if v]
+        if restart_vals and restart_vals[-1] != "no":
+            return [], f"{svc_name} sets Restart={restart_vals[-1]}"
+        foreign = _has_foreign_deps(svc_txt, allowed)
+        if foreign:
+            return [], f"{svc_name} depends on foreign unit {foreign!r}"
+        targets.append(svc_path)
+
+        expected_script = os.path.normpath(os.path.join(bin_dir, name))
+        for ex in _section_values(svc_txt, "Service", "ExecStart"):
+            exe = _execstart_exe(ex)
+            if exe and os.path.normpath(exe) == expected_script and os.path.lexists(expected_script):
+                if not _is_safe_regular_child(bin_dir, name):
+                    return [], f"helper script {expected_script} is not a regular non-symlink file inside {bin_dir}"
+                if expected_script not in targets:
+                    targets.append(expected_script)
+    return targets, ""
+
+
+def _find_unit_references(unit_dir, name):
+    """Return sorted relative paths of active units, drop-ins, or wants/requires entries referencing `name`."""
+    refs = []
+    ref_rx = re.compile(rf"(?<![A-Za-z0-9_.-]){re.escape(name)}(?:\.(?:timer|service))?(?![A-Za-z0-9_.-])")
+    self_units = {name + ".timer", name + ".service"}
+    scan_dirs = [(unit_dir, "")]
+    try:
+        if (os.path.realpath(unit_dir) == os.path.realpath(UNITDIR)
+                and os.path.isdir(ALT_UNITDIR)
+                and os.path.realpath(ALT_UNITDIR) != os.path.realpath(unit_dir)):
+            scan_dirs.append((ALT_UNITDIR, "share:"))
+    except OSError:
+        pass
+
+    for sdir, prefix in scan_dirs:
+        for dname in (name + ".timer.d", name + ".service.d"):
+            if os.path.lexists(os.path.join(sdir, dname)):
+                refs.append(prefix + dname)
+        try:
+            entries = sorted(os.listdir(sdir))
+        except OSError:
+            continue
+        for entry in entries:
+            full = os.path.join(sdir, entry)
+            if ".bak-" in entry:
+                continue
+            if os.path.isdir(full) and not os.path.islink(full):
+                if entry.endswith(".d"):
+                    if entry in (name + ".timer.d", name + ".service.d"):
+                        continue
+                    try:
+                        confs = sorted(c for c in os.listdir(full) if c.endswith(".conf") and ".bak-" not in c)
+                    except OSError:
+                        continue
+                    for cf in confs:
+                        try:
+                            txt = _strip_systemd_comments(open(os.path.join(full, cf), encoding="utf-8", errors="replace").read())
+                        except OSError:
+                            continue
+                        if ref_rx.search(txt):
+                            refs.append(f"{prefix}{entry}/{cf}")
+                elif entry.endswith((".wants", ".requires")):
+                    try:
+                        w_entries = sorted(os.listdir(full))
+                    except OSError:
+                        continue
+                    for we in w_entries:
+                        if sdir == unit_dir and entry == "timers.target.wants" and we == name + ".timer":
+                            continue
+                        wpath = os.path.join(full, we)
+                        target_base = ""
+                        if os.path.islink(wpath):
+                            try:
+                                target_base = os.path.basename(os.readlink(wpath))
+                            except OSError:
+                                target_base = ""
+                        if we in self_units or target_base in self_units:
+                            refs.append(f"{prefix}{entry}/{we}")
+                continue
+            if not entry.endswith(_ACTIVE_UNIT_EXTS):
+                continue
+            if entry in self_units:
+                if sdir != unit_dir:
+                    refs.append(prefix + entry)
+                continue
+            try:
+                txt = _strip_systemd_comments(open(full, encoding="utf-8", errors="replace").read())
+            except OSError:
+                continue
+            if ref_rx.search(txt):
+                refs.append(prefix + entry)
+    return sorted(set(refs))
+
+
+def _backup_unit_files(backup_root, name, card_id, card_state, targets, now_ms_val):
+    """Copy targets into <backup_root>/<YYYY-MM-DD>-<slug> (reusing if all SHA-256 digests match, else suffixing),
+    verify SHA-256 of every copy, and write manifest.json. Returns (backup_dir, manifest_files)."""
+    t = fm_gates._et(now_ms_val / 1000) or datetime.datetime.fromtimestamp(now_ms_val / 1000, tz=datetime.timezone.utc)
+    date_str = t.strftime("%Y-%m-%d")
+    slug = name[len("fm-gate-"):]
+    src_hashes = {p: _sha256_bytes(p) for p in targets}
+    base_dir = os.path.join(backup_root, f"{date_str}-{slug}")
+
+    bdir = base_dir
+    if os.path.lexists(base_dir):
+        same = os.path.isdir(base_dir) and not os.path.islink(base_dir)
+        if same:
+            for p, h in src_hashes.items():
+                cand = os.path.join(base_dir, os.path.basename(p))
+                if not os.path.isfile(cand) or os.path.islink(cand):
+                    same = False
+                    break
+                try:
+                    if _sha256_bytes(cand) != h:
+                        same = False
+                        break
+                except OSError:
+                    same = False
+                    break
+        if not same:
+            hhmmss = t.strftime("%H%M%S")
+            bdir = f"{base_dir}-{hhmmss}"
+            n = 2
+            while os.path.lexists(bdir):
+                bdir = f"{base_dir}-{hhmmss}-{n}"
+                n += 1
+
+    os.makedirs(bdir, exist_ok=True)
+    manifest_files = []
+    for p in targets:
+        dst = os.path.join(bdir, os.path.basename(p))
+        if not (os.path.isfile(dst) and not os.path.islink(dst) and _sha256_bytes(dst) == src_hashes[p]):
+            shutil.copy2(p, dst)
+        dst_hash = _sha256_bytes(dst)
+        if dst_hash != src_hashes[p]:
+            raise OSError(f"backup SHA-256 mismatch for {os.path.basename(p)}")
+        manifest_files.append({"src": p, "backup": dst, "sha256": dst_hash})
+    manifest = {"unit": name, "card": card_id, "cardState": card_state, "backedUpAtMs": now_ms_val, "files": manifest_files}
+    _write(os.path.join(bdir, "manifest.json"), json.dumps(manifest, indent=1))
+    return bdir, manifest_files
+
+
+def _check_service_active(name):
+    """Return ('active'|'inactive'|'error', detail) from `systemctl --user is-active <name>.service`."""
+    try:
+        r = subprocess.run([SYSTEMCTL, "--user", "is-active", name + ".service"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return "error", f"is-active failed: {e}"
+    st = (r.stdout or "").strip().lower()
+    if st in ("active", "activating", "reloading", "deactivating"):
+        return "active", st
+    if st in ("inactive", "dead", "failed", "unknown", "not-found") or (r.returncode == 0 and not st):
+        return "inactive", st or "inactive"
+    return "error", (r.stderr or r.stdout or f"is-active exit {r.returncode}").strip()[:200]
+
+
+def _set_card_state(cid, state, note, from_states):
+    """Transition an existing card via `fm set`; returns True on exit 0."""
+    try:
+        r = subprocess.run([FM, "set", cid, state, note, "--from", from_states], capture_output=True, text=True, timeout=30)
+        if r.returncode != 0:
+            print(f"cleanup card update {cid} -> {state} skipped: {(r.stderr or r.stdout).strip()[:200]}")
+        return r.returncode == 0
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"cleanup card update {cid} -> {state} error: {e}")
+        return False
+
+
+def _cleanup_fallback_tuple(name, card_id, card_state, reason):
+    slug = name[len("fm-gate-"):]
+    short = reason[:70].rstrip(".")
+    title = f"Gate unit {name} needs host cleanup: {short}"
+    note = (f"#owner-manual fm-unblock could not auto-clean leftover gate unit {name} (card {card_id} is {card_state}): "
+            f"{reason}. Inspect references on the rig host, back up files, then disable/remove manually and run "
+            f"systemctl --user daemon-reload.")
+    return (heal_id(f"heal-gate-cleanup-{slug}"), title, note, "blocked")
+
+
+def _escalate_cleanup_issue(inp, name, card_id, card_state, reason, dry, fallbacks):
+    """Unified fallback lifecycle: transition an open legacy heal-gate-unit-<slug> card in-place to blocked
+    (#owner-manual) so it cannot loop in bwrap; otherwise queue one heal-gate-cleanup-<slug> blocked card."""
+    slug = name[len("fm-gate-"):]
+    legacy_id = heal_id(f"heal-gate-unit-{slug}")
+    fb = _cleanup_fallback_tuple(name, card_id, card_state, reason)
+    legacy = inp["byId"].get(legacy_id)
+    if legacy and legacy.get("s") in ("planned", "partial", "backlog"):
+        if dry:
+            print(f"would transition legacy card {legacy_id} -> blocked (#owner-manual): {reason}")
+        else:
+            if _set_card_state(legacy_id, "blocked", fb[2], "planned,partial,backlog"):
+                legacy["s"] = "blocked"
+                legacy["n"] = fb[2]
+        return
+    if legacy and legacy.get("s") in ("running", "waiting"):
+        return
+    if legacy and legacy.get("s") == "blocked":
+        if "#owner-manual" not in str(legacy.get("n") or ""):
+            if dry:
+                print(f"would refresh legacy blocked card {legacy_id} (#owner-manual): {reason}")
+            else:
+                if _set_card_state(legacy_id, "blocked", fb[2], "blocked"):
+                    legacy["n"] = fb[2]
+        return
+    fallbacks.append(fb)
+
+
+def _close_gate_heal_cards(inp, name, bdir, card_id=""):
+    """Close open heal-gate-unit-<slug>, heal-gate-cleanup-<slug>, and (when bound with no other unit referencing it)
+    heal-unit-unknown-<card_id> cards after host cleanup."""
+    slug = name[len("fm-gate-"):]
+    note = f"fm-unblock cleaned leftover gate unit {name} on host (backup: {bdir})"
+    cids = [heal_id(f"heal-gate-unit-{slug}"), heal_id(f"heal-gate-cleanup-{slug}")]
+    if card_id:
+        still_referenced = any(
+            other.get("card") == card_id
+            or (isinstance(other.get("cards"), (list, tuple)) and card_id in other["cards"])
+            for other in inp.get("units", [])
+        )
+        if not still_referenced:
+            cids.append(heal_id(f"heal-unit-unknown-{card_id}"))
+    for cid in cids:
+        cur = inp["byId"].get(cid)
+        if cur and cur.get("s") in ("planned", "partial", "blocked", "backlog"):
+            if _set_card_state(cid, "done", note, "planned,partial,blocked,backlog"):
+                cur["s"] = "done"
+
+
+def cleanup_gate_units(inp, dry=False, unit_dir=None, bin_dir=None, backup_dir=None, limit=None):
+    """Clean up verified leftover fm-gate-* units directly on the rig host (card fm-unblock-gate-unit-cleanup-sandbox).
+    Returns (cleaned_names, fallback_findings). Zero mutations in dry=True mode."""
+    udir = unit_dir or inp.get("unitDir") or UNITDIR
+    bin_root = bin_dir or BIN_DIR
+    backup_root = backup_dir or BACKUP_DIR
+    cap = CLEANUP_RUN_CAP if limit is None else limit
+    now = inp["now"]
+    cleaned = []
+    fallbacks = []
+    lock_fd = None
+
+    if not dry:
+        os.makedirs(STATE, exist_ok=True)
+        lock_p = os.path.join(STATE, "cleanup.lock")
+        try:
+            lock_fd = open(lock_p, "w", encoding="utf-8")
+            fcntl.flock(lock_fd.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if lock_fd is not None:
+                lock_fd.close()
+            print("cleanup: lock busy, skipping")
+            return cleaned, fallbacks
+        except OSError as e:
+            if lock_fd is not None:
+                lock_fd.close()
+            print(f"cleanup: lock error: {e}")
+            return cleaned, fallbacks
+
+    try:
+        led_p = os.path.join(STATE, "cleanup.json")
+        led = _json(led_p, {}) or {}
+        errors = led.setdefault("errors", {})
+        led_dirty = False
+        need_reload = False
+
+        def record_transient(uname, cid, cstate, reason):
+            nonlocal led_dirty
+            prev = errors.get(uname) if isinstance(errors.get(uname), dict) else {}
+            cnt = int(prev.get("count") or 0) + 1
+            errors[uname] = {"count": cnt, "lastMs": now, "reason": reason}
+            led_dirty = True
+            print(f"cleanup {uname} transient error ({cnt}/{CLEANUP_ESCALATE_AFTER}): {reason}")
+            if cnt >= CLEANUP_ESCALATE_AFTER:
+                _escalate_cleanup_issue(inp, uname, cid, cstate, reason, dry, fallbacks)
+
+        for u in list(inp["units"]):
+            if len(cleaned) >= cap:
+                break
+            name = u.get("name") or ""
+            if not GATE_UNIT_RE.fullmatch(name):
+                print(f"cleanup: rejected non-gate unit name {name!r}")
+                continue
+            card_id = u.get("card") or ""
+            all_cards = list(u.get("cards") or ([card_id] if card_id else []))
+            card_bound = bool(u.get("cardBound", False))
+
+            # Active-card preservation: if any referenced card exists and is not done, leave untouched.
+            if any((inp["byId"].get(cid) is not None and inp["byId"][cid].get("s") != "done") for cid in all_cards):
+                continue
+            c = inp["byId"].get(card_id)
+            missing_any = (c is None) or any(inp["byId"].get(cid) is None for cid in all_cards)
+            if missing_any:
+                if not inp.get("cards"):
+                    continue  # non-empty items.json guard
+                card_state = "missing"
+                if not card_bound:
+                    _escalate_cleanup_issue(
+                        inp, name, card_id, card_state,
+                        "card ownership is unverified (slug fallback or multi-card script) and card is absent from items.json",
+                        dry, fallbacks,
+                    )
+                    continue
+            else:
+                card_state = "done"
+
+            timer_path = os.path.join(udir, name + ".timer")
+            if not os.path.lexists(timer_path):
+                continue
+
+            targets, verr = _validate_gate_unit_files(udir, bin_root, name)
+            if verr:
+                _escalate_cleanup_issue(inp, name, card_id, card_state, verr, dry, fallbacks)
+                continue
+
+            refs = _find_unit_references(udir, name)
+            if refs:
+                _escalate_cleanup_issue(inp, name, card_id, card_state, f"referenced by {', '.join(refs[:5])}", dry, fallbacks)
+                continue
+
+            prev_err = errors.get(name) if isinstance(errors.get(name), dict) else None
+            if not dry and prev_err and now - int(prev_err.get("lastMs") or 0) < CLEANUP_RETRY_MS:
+                if int(prev_err.get("count") or 0) >= CLEANUP_ESCALATE_AFTER:
+                    _escalate_cleanup_issue(inp, name, card_id, card_state, str(prev_err.get("reason") or "host cleanup failed"), dry, fallbacks)
+                continue
+
+            if dry:
+                print(f"would clean gate unit {name} (card {card_id} is {card_state}): "
+                      f"backup {len(targets)} file(s), disable --now, remove, daemon-reload")
+                cleaned.append(name)
+                continue
+
+            if os.path.lexists(os.path.join(udir, name + ".service")):
+                act_state, act_detail = _check_service_active(name)
+                if act_state == "active":
+                    print(f"cleanup: deferring {name} ({name}.service is {act_detail})")
+                    continue
+                if act_state == "error":
+                    record_transient(name, card_id, card_state, act_detail)
+                    continue
+
+            try:
+                bdir, _mfiles = _backup_unit_files(backup_root, name, card_id, card_state, targets, now)
+            except OSError as e:
+                record_transient(name, card_id, card_state, f"backup failed: {e}")
+                continue
+
+            try:
+                r = subprocess.run([SYSTEMCTL, "--user", "disable", "--now", name + ".timer"], capture_output=True, text=True, timeout=10)
+            except (OSError, subprocess.TimeoutExpired) as e:
+                record_transient(name, card_id, card_state, f"systemctl disable --now failed: {e}")
+                continue
+            if r.returncode != 0:
+                err_txt = (r.stderr or r.stdout or f"exit {r.returncode}").strip()[:200]
+                record_transient(name, card_id, card_state, f"systemctl disable --now failed: {err_txt}")
+                continue
+
+            need_reload = True
+            # Reverse order: wants symlink -> helper script -> .service -> .timer last so partial failures remain discoverable.
+            unlink_err = ""
+            wants_link = os.path.join(udir, "timers.target.wants", name + ".timer")
+            if os.path.islink(wants_link):
+                try:
+                    os.unlink(wants_link)
+                except OSError as e:
+                    unlink_err = f"unlink timers.target.wants/{name}.timer failed: {e}"
+            if not unlink_err:
+                for p in reversed(targets):
+                    try:
+                        if os.path.lexists(p):
+                            os.unlink(p)
+                    except OSError as e:
+                        unlink_err = f"unlink {os.path.basename(p)} failed: {e}"
+                        break
+            if unlink_err:
+                record_transient(name, card_id, card_state, unlink_err)
+                continue
+
+            if name in errors:
+                errors.pop(name, None)
+                led_dirty = True
+            cleaned.append(name)
+            if u in inp["units"]:
+                inp["units"].remove(u)
+            print(f"cleanup: removed leftover gate unit {name} (card {card_id} is {card_state}; backup {bdir})")
+            _close_gate_heal_cards(inp, name, bdir, card_id=card_id if card_bound else "")
+
+        if not dry and need_reload:
+            try:
+                dr = subprocess.run([SYSTEMCTL, "--user", "daemon-reload"], capture_output=True, text=True, timeout=10)
+                if dr.returncode != 0:
+                    print(f"cleanup: daemon-reload failed: {(dr.stderr or dr.stdout).strip()[:200]}")
+            except (OSError, subprocess.TimeoutExpired) as e:
+                print(f"cleanup: daemon-reload error: {e}")
+        if not dry and led_dirty:
+            _write(led_p, json.dumps({"errors": errors}, indent=1))
+    finally:
+        if lock_fd is not None:
+            try:
+                fcntl.flock(lock_fd.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+            lock_fd.close()
+    return cleaned, fallbacks
+
+
+def findings(traces, inp):
+    """[(heal id, title, note, status)] for bad states no other loop covers."""
+    out = []
+    for u in inp["units"]:
+        c = inp["byId"].get(u["card"])
+        if (c is not None and c.get("s") not in ("done", "running") and not _unit_released(u, c)
+                and u.get("oneshot") and u["oneshot"] < inp["now"] - 3600_000 and u.get("enabled") is False):
+            out.append((heal_id(f"heal-gate-unit-{u['name'][len('fm-gate-'):]}"),
+                        f"Gate unit {u['name']} fired but card {u['card']} still waits",
+                        f"The one-shot timer {u['name']}.timer passed and is disabled, but card {u['card']} is "
+                        f"{c.get('s')}. Read the unit's script and the card; run the step it should have done or set "
+                        f"the card's next state with a note.",
+                        "planned"))
+    # NYSE table coverage (moved out of CI: a date-bound test would turn every pipeline red): heal card when the table
+    # does not cover the next calendar year.
+    years = fm_gates.calendar()["years"]
+    t0 = fm_gates._et(inp["now"] / 1000)
+    if t0 and years and max(years) < t0.year + 1:
+        out.append((heal_id(f"heal-nyse-calendar-{t0.year + 1}"), f"Add NYSE {t0.year + 1} holidays to config/nyse-calendar.json",
+                    f"config/nyse-calendar.json ends with {max(years)}. Copy the {t0.year + 1} holidays and early closes from "
+                    "https://www.nyse.com/trade/hours-calendars (both scripts/fm_gates.py and src/marketcal.ts read it).",
+                    "planned"))
+    known_ids = set((inp or {}).get("byId") or ()) | set(traces or ())
+    for t in traces.values():
+        if t["id"].startswith("heal-"):
+            continue  # never a heal card about a heal card
+        for g in t["gates"]:
+            if g["clears"] == "heal" or g.get("passed"):
+                out.append((heal_id(f"heal-{g['rule']}-{t['id']}"),
+                            f"Card {t['id']} has a hold nothing clears: {g['rule']}",
+                            f"fm-unblock trace: {redact(g['reason'], 300, known_ids=known_ids)}. Fix the cause so the card can move (the "
+                            f"trace page shows all holds), then close this card.",
+                            "planned"))
+                break
+    return out
+
+
+DAY_HEAL_CAP = int(os.environ.get("FM_UNBLOCK_HEAL_DAY") or 10)
+
+
+def heal_id(raw):
+    """A card id of at most 80 chars; a longer one keeps 71 chars + a hash, so two long ids never collide."""
+    return raw if len(raw) <= 80 else f"{raw[:71]}-{hashlib.sha256(raw.encode()).hexdigest()[:8]}"
+
+
+def heal(traces, inp, dry=False, limit=3, extra=None):
+    """File at most `limit` new heal cards per run; never one whose id was filed before (ledger) or exists. An unreadable
+    kind table is one global fault: one heal card for the table, no per-card heal cards (review DS8 C4)."""
+    led_p = os.path.join(STATE, "heal.json")
+    led = _json(led_p, {}) or {}
+    filed = led.setdefault("filed", {})
+    day = datetime.date.today().isoformat()
+    if led.get("day") != day:
+        led["day"], led["today"] = day, 0
+    limit = min(limit, max(0, DAY_HEAL_CAP - int(led.get("today") or 0)))
+    n = 0
+    found = findings(traces, inp) + list(extra or [])
+    if not inp["kinds"].get("kinds"):
+        found = [("heal-gate-kinds-table", "config/gate-kinds.json cannot be read: every hold counts as stuck",
+                  "fm-unblock could not read config/gate-kinds.json (scripts/fm_gates.load_gate_kinds returned an empty "
+                  "table). Fix the file so traces show real kinds; no per-card heal cards are filed meanwhile.",
+                  "planned")]
+    for hid, title, note, status in found:
+        if hid in filed or hid in inp["byId"] or n >= limit:
+            continue
+        if status == "blocked":
+            cmd = [FM, "add", hid, "blocked", "firstmate", title, "--src", SRC_URL, "--", note]
+        else:
+            cmd = [FM, "add", hid, status, "firstmate", title, "--risk", "code", "--src", SRC_URL, "--", note]
+        if dry:
+            print("would run: " + " ".join(cmd[1:6]))
+            n += 1
+            continue
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=30, env={**os.environ, "FM_FOUND_BY_GUARD": "0"})
+        if r.returncode == 0:
+            filed[hid] = inp["now"]
+            led["today"] = int(led.get("today") or 0) + 1
+            n += 1
+            print(f"heal card filed: {hid}")
+        else:
+            print(f"heal card {hid} not filed: {(r.stderr or r.stdout).strip()[:200]}")
+    if not dry:
+        _write(led_p, json.dumps(led, indent=1))
+    return n
+
+
+def fast_forward(inp, dry=False):
+    """Start a market-closed gate unit at once when the market is closed (fm_gates market-closed window), its After
+    cards are done and its card still waits; once per unit per ET day. Data (trading-days) and date units never fire
+    early."""
+    led_p = os.path.join(STATE, "ff.json")
+    led = _json(led_p, {}) or {}
+    t = fm_gates._et(inp["now"] / 1000)
+    day = t.date().isoformat() if t else ""
+    started = []
+    for u in inp["units"]:
+        if u["kind"] != "market-closed" or not u["enabled"] or not fm_gates.window_open("market-closed", inp["now"] / 1000):
+            continue
+        c = inp["byId"].get(u["card"])
+        if c is None or c.get("s") in ("done", "running") or led.get(u["name"]) == day:
+            continue
+        if any(_open_ref(a, inp) for a in u["after"]):
+            continue
+        if dry:
+            print(f"would start {u['name']}.service (market closed; after {u['after'] or 'nothing'})")
+            started.append(u["name"])
+            continue
+        r = subprocess.run([SYSTEMCTL, "--user", "start", "--no-block", u["name"] + ".service"], capture_output=True, text=True, timeout=30)
+        if r.returncode == 0:
+            led[u["name"]] = day
+            started.append(u["name"])
+            print(f"fast-forward: started {u['name']}.service")
+        else:
+            print(f"fast-forward {u['name']} failed: {(r.stderr or '').strip()[:200]}")
+    if not dry:
+        _write(led_p, json.dumps(led, indent=1))
+    return started
+
+
+# ---------------------------------------------------------------- judge (JEV decisions API, capped)
+
+JUDGE_CHOICES = {
+    "ok": "The trace explains the hold and names who or what clears it.",
+    "false-positive": "A text rule probably matched words that do not ask for that action (a guard sentence, a name, a negation).",
+    "stuck": "Nothing in the trace will clear the hold; it needs a heal job.",
+    "unclear": "The trace does not explain the hold well enough to judge.",
+}
+RUN_CAP = int(os.environ.get("FM_UNBLOCK_JUDGE_RUN") or 4)
+DAY_CAP = int(os.environ.get("FM_UNBLOCK_JUDGE_DAY") or 60)
+
+
+def judge_payload(t, known_ids=None):
+    return {"title": redact(t["title"], 120, known_ids=known_ids), "state": t["s"], "verdict": t["verdict"],
+            "holds": [{"rule": g["rule"], "kind": g["kind"], "clears": g["clears"], "reason": redact(g["reason"].split(" (", 1)[0] if g["rule"] == "until" else g["reason"], 160, known_ids=known_ids),  # no note text to JEV
+                       "matched": redact(g.get("matched") or "", 160, known_ids=known_ids)} for g in t["gates"][:8]],
+            "waitsFor": len(t["waitsFor"]), "blocks": len(t["blocks"])}
+
+
+def call_judge(p, key_fn, opener=urllib.request.urlopen):
+    import fm_audit_jev as J
+    body = {"model": J.MODEL, "state": {"task": "Judge one trace that explains why a work card waits.", "trace": p},
+            "questions": {"verdict": {"type": "choice", "criteria": JUDGE_CHOICES, "instructions": {
+                "goal": "Pick the verdict for this trace.",
+                "rules": ["Pick false-positive only when a hold's matched text is a guard, a negation or a name.",
+                          "Pick stuck when no hold has a clearing path.", "Pick ok when each hold names who clears it."]}}}}
+    req = urllib.request.Request(J.ENDPOINT, data=json.dumps(body).encode(), method="POST",
+                                 headers={"Content-Type": "application/json", "Authorization": f"Bearer {key_fn()}"})
+    with opener(req, timeout=J.TIMEOUT_S) as r:
+        d = json.loads(r.read().decode())
+    a = (d.get("answers") or {}).get("verdict") or {}
+    ch = a.get("choice") if a.get("choice") in JUDGE_CHOICES else None
+    conf = a.get("confidence")
+    if not isinstance(conf, (int, float)):
+        conf = (a.get("probabilities") or {}).get(ch) or 0
+    return {"verdict": ch or "unclear", "confidence": float(conf), "reason": JUDGE_CHOICES.get(ch or "unclear", "")}
+
+
+def judge(traces, now, dry=False, key_fn=None, opener=urllib.request.urlopen):
+    """Judge changed traces (hash differs from the cached verdict). Order: cards that block others first, then held
+    cards. Mode file STATE/judge-mode: on (default) or off. 30-min back-off after an error."""
+    st_p = os.path.join(STATE, "judge.json")
+    st = _json(st_p, {}) or {}
+    cards = st.setdefault("cards", {})
+    mode = (open(os.path.join(STATE, "judge-mode")).read().strip() if os.path.exists(os.path.join(STATE, "judge-mode")) else "on")
+    day = datetime.date.today().isoformat()
+    if st.get("day") != day:
+        st["day"], st["calls"] = day, 0
+    todo = sorted((t for t in traces.values() if (cards.get(t["id"]) or {}).get("hash") != t["hash"] and t["verdict"] != "running"
+                   and (t["gates"] or t["waitsFor"])),  # hold-free traces need no judge
+                  key=lambda t: (-len(t["blocks"]), t["id"]))
+    done = 0
+    if mode == "off" or now < int(st.get("backoffUntil") or 0):
+        print(f"judge: {mode if mode == 'off' else 'backing off'}; {len(todo)} trace(s) wait")
+        return 0
+    for t in todo:
+        if done >= RUN_CAP or st["calls"] >= DAY_CAP:
+            break
+        if dry:
+            print(f"would judge {t['id']} ({t['verdict']})")
+            done += 1
+            continue
+        try:
+            import fm_audit_jev as J
+            v = call_judge(judge_payload(t, known_ids=set(traces or ())), key_fn or J.key, opener)
+        except Exception as e:
+            st["backoffUntil"] = now + 30 * 60_000
+            print(f"judge error: {type(e).__name__}: {str(e)[:120]}; backing off 30 min")
+            break
+        cards[t["id"]] = {**v, "hash": t["hash"], "atMs": now}
+        st["calls"] += 1
+        done += 1
+    for cid in [c for c in cards if c not in traces]:
+        del cards[cid]
+    if not dry:
+        _write(st_p, json.dumps(st, indent=1))
+    return done
+
+
+# ---------------------------------------------------------------- self-test
+
+def selftest():
+    global STATE, SYSTEMCTL
+    import tempfile
+    import fm_release_store
+    fails = []
+    # Card bwrap-elevated-profile-release-store: every card here has its host-only release record; the fields decide.
+    fm_release_store.is_released = lambda card, profile, home=None: True
+
+    def check(name, got, want):
+        if got != want:
+            fails.append(f"{name}: got {got!r}, want {want!r}")
+
+    kinds = fm_gates.load_gate_kinds()
+    g = lambda rid, reason="r", eta=None: {"rule": rid, "kind": fm_gates.gate_kind(rid, kinds)[0],  # noqa: E731
+                                          "clears": fm_gates.gate_kind(rid, kinds)[1], "reason": reason, "matched": "", "eta": eta}
+    now = int(datetime.datetime(2026, 11, 26, 12, 0, tzinfo=datetime.timezone.utc).timestamp() * 1000)
+    cards = [{"id": "a", "s": "planned", "t": "A card", "blockedBy": "b"},
+             {"id": "b", "s": "planned", "t": "B card"},
+             {"id": "c", "s": "planned", "t": "C card", "blockedBy": "ghost-card"},
+             {"id": "d", "s": "planned", "t": "D card", "blockedBy": "e"},
+             {"id": "e", "s": "planned", "t": "E card", "blockedBy": "d"},
+             {"id": "f", "s": "running", "t": "F card", "job": "wB:p1"},
+             {"id": "h", "s": "planned", "t": "H card", "blockedBy": "f"},
+             {"id": "w", "s": "waiting", "t": "W card", "action": "pick one", "q": "https://discord.com/x"},
+             {"id": "z", "s": "done", "t": "Z card"}]
+    gates = {"updatedMs": now, "cards": {
+        "a": {"gates": [g("blocked-by", "blocked by b")]},
+        "b": {"gates": [g("svc-window", "service deploy ...", "2026-11-26T16:00:00-05:00"), g("arming", "trading orders/arming")]},
+        "c": {"gates": [g("blocked-by", "blocked by ghost-card")]},
+        "d": {"gates": [g("blocked-by", "blocked by e")]}, "e": {"gates": [g("blocked-by", "blocked by d")]},
+        "h": {"gates": [g("blocked-by", "blocked by f")]}}}
+    inp = {"cards": cards, "byId": {c["id"]: c for c in cards}, "receipts": {}, "gates": gates, "units": [], "kinds": kinds,
+           "now": now, "itemsMtime": now}
+    tr = build_traces(inp)
+    check("owner hold behind a window = owner", tr["b"]["verdict"], "owner")
+    check("waits for an owner-held card = owner", tr["a"]["verdict"], "owner")
+    check("missing blocker = stuck", tr["c"]["verdict"], "stuck")
+    check("cycle = stuck", tr["d"]["verdict"], "stuck")
+    check("waits for a running card = starts", tr["h"]["verdict"], "starts")
+    check("running card that blocks = running", tr["f"]["verdict"], "running")
+    check("running card lists who waits", tr["f"]["blocks"], ["h"])
+    check("owner card", tr["w"]["verdict"], "owner")
+    check("done card has no trace", "z" in tr, False)
+    check("wall", tr["b"]["wall"], "svc-window")
+    # review r1: a passed exact time hold is a bad state, but never judged from an old (stopped) hold list
+    pg = {**gates, "cards": {**gates["cards"], "p": {"gates": [g("until", "waits until 2026-11-25T10:00", "2026-11-25T10:00:00+00:00")]}}}
+    pc = cards + [{"id": "p", "s": "planned", "t": "P card"}]
+    pinp = {**inp, "cards": pc, "byId": {c["id"]: c for c in pc}, "gates": pg}
+    check("passed time hold = stuck", build_traces(pinp)["p"]["verdict"], "stuck")
+    check("old hold list: not stuck", build_traces({**pinp, "gatesStale": True})["p"]["verdict"], "starts")
+    check("actors pause when autogrind stopped", bool(actors_paused({"gates": {"run": {"stop": "quiet hours"}}})), True)
+    check("actors pause on an old list", bool(actors_paused({"gates": {"run": {}}, "gatesStale": True})), True)
+    check("actors run on a fresh list", actors_paused({"gates": {"run": {}}, "gatesStale": False}) if not os.path.exists(os.path.join(STATE, "off")) else "", "")
+    check("heal id short", heal_id("heal-x-y"), "heal-x-y")
+    check("heal ids of long cards differ", heal_id("heal-a-" + "x" * 90) != heal_id("heal-a-" + "x" * 89 + "y"), True)
+    check("heal id max 80", len(heal_id("heal-a-" + "x" * 200)), 80)
+    hc = cards + [{"id": "heal-x-y", "s": "planned", "t": "heal", "blockedBy": "ghost-2"}]
+    hinp = {**inp, "cards": hc, "byId": {c["id"]: c for c in hc}}
+    check("no heal card about a heal card", any("heal-x-y" in h[0] for h in findings(build_traces(hinp), hinp)), False)
+    fs = findings(tr, inp)
+    check("heal for missing blocker", any(h[0] == "heal-missing-blocker-c" for h in fs), True)
+    page = render_html(tr["b"], tr, inp, {}, [], "https://x/")
+    check("page bottom line", "Needs you" in page, True)
+    check("page escapes", "<script>alert" in render_html({**tr["b"], "title": "<script>alert(1)</script>"}, tr, inp, {}, [], ""), False)
+    check("redact amounts", "$" in redact("buy 2 contracts for $4,000 at https://x.y/z"), False)
+    # gate units
+    with tempfile.TemporaryDirectory() as d:
+        os.makedirs(os.path.join(d, "timers.target.wants"))
+        open(os.path.join(d, "fm-gate-b.timer"), "w").write("[Timer]\nOnCalendar=Mon..Fri *-*-* 16:30:00 America/New_York\n")
+        open(os.path.join(d, "fm-gate-b.service"), "w").write("[Unit]\nX-FmGate-Kind=market-closed\nX-FmGate-After=z\n")
+        os.symlink(os.path.join(d, "fm-gate-b.timer"), os.path.join(d, "timers.target.wants", "fm-gate-b.timer"))
+        open(os.path.join(d, "fm-gate-old.timer"), "w").write("[Unit]\nX-FmGate-Card=z\n[Timer]\nOnCalendar=2026-11-06 16:30:00 America/New_York\n")
+        us = gate_units(d)
+        check("unit kinds", [(u["name"], u["kind"], u["enabled"]) for u in us],
+              [("fm-gate-b", "market-closed", True), ("fm-gate-old", "date", False)])
+        inp2 = {**inp, "units": list(us), "unitDir": d}
+        check("leftover unit does not emit bwrap heal card", any(h[0] == "heal-gate-unit-old" for h in findings(build_traces(inp2), inp2)), False)
+        old_state, old_sc = STATE, SYSTEMCTL
+        STATE = os.path.join(d, "state")
+        SYSTEMCTL = "true"
+        try:
+            cleaned, fb = cleanup_gate_units(inp2, unit_dir=d, bin_dir=os.path.join(d, "bin"), backup_dir=os.path.join(d, "bak"))
+            check("host cleanup removes done leftover unit", (cleaned, fb, os.path.exists(os.path.join(d, "fm-gate-old.timer"))), (["fm-gate-old"], [], False))
+            check("fast-forward on a holiday", fast_forward(inp2), ["fm-gate-b"])
+            check("fast-forward once per day", fast_forward(inp2), [])
+            mon = int(datetime.datetime(2026, 11, 30, 15, 0, tzinfo=datetime.timezone.utc).timestamp() * 1000)
+            STATE = os.path.join(d, "state2")
+            check("no fast-forward in market hours", fast_forward({**inp2, "now": mon}), [])
+            data_u = [{**us[0], "kind": "trading-days"}]
+            check("data unit never fires early", fast_forward({**inp2, "units": data_u}), [])
+
+            class R:
+                def __init__(self, b):
+                    self.b = b
+
+                def read(self):
+                    return self.b
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *a):
+                    return False
+            calls = []
+
+            def opener(req, timeout=0):
+                calls.append(json.loads(req.data))
+                return R(json.dumps({"answers": {"verdict": {"choice": "false-positive", "confidence": 0.8}}}).encode())
+            n = judge(tr, now, key_fn=lambda: "k", opener=opener)
+            check("judge run cap", n, RUN_CAP)
+            check("judge payload redacted, no urls", "https://" in json.dumps(calls), False)
+            n2 = judge(tr, now, key_fn=lambda: "k", opener=opener)
+            check("judge skips unchanged traces", n2, min(RUN_CAP, len([t for t in tr.values() if t["verdict"] != "running"]) - RUN_CAP))
+        finally:
+            STATE, SYSTEMCTL = old_state, old_sc
+    # Card trace-page-start-button: Start button only when the owner can start it; hard gates and live jobs refuse.
+    tb = {"id": "x", "s": "waiting", "gates": [g("owner-question")], "q": "https://discord.com/channels/1/2/3", "src": "http://evil"}
+    check("start button on owner-held card", 'data-card="x"' in start_block(tb), True)
+    check("question link shown, non-discord src hidden", ("discord.com/channels/1/2/3" in start_block(tb), "evil" in start_block(tb)), (True, False))
+    check("hard gate: no button", "data-card" in start_block({**tb, "gates": [g("arming", "trading orders/arming")]}), False)
+    check("running: no button", "data-card" in start_block({**tb, "s": "running"}), False)
+    check("done: no button", "data-card" in start_block({**tb, "s": "done"}), False)
+    # Card trace-start-owner-gate: stopped card -> Start; owner-approvable gate -> Start anyway; trading -> nothing.
+    stopped = {**tb, "s": "partial", "gates": [g("paused", "paused/stopped by owner")]}
+    check("stopped card: Start", ('data-card="x"' in start_block(stopped), "data-approve" in start_block(stopped)), (True, False))
+    sec = {**tb, "gates": [g("secrets", "needs secrets/sign-in not on the rig")]}
+    check("secrets gate: Start anyway with confirm", ('data-approve="secrets"' in start_block(sec), "Start anyway (I approve)" in start_block(sec),
+                                                      "confirm(" in START_JS), (True, True, True))
+    both = {**tb, "gates": [g("secrets", "needs secrets/sign-in not on the rig"), g("arming", "trading orders/arming")]}
+    check("secrets + arming: no button", "data-card" in start_block(both), False)
+    for rid, why in (("arming", "trading orders/arming"), ("engine-deploy", "trading engine deploy"),
+                     ("risk-declared", "owner gate: money movement")):
+        check(f"{rid}: no Start anyway", "data-card" in start_block({**tb, "gates": [g(rid, why)]}), False)
+    paid = {**tb, "gates": [g("risk-declared", "owner gate: new paid costs")]}
+    check("paid cost: Start anyway", 'data-approve="paid-cost"' in start_block(paid), True)
+    check("tables scroll in a box", ".tw{overflow-x:auto" in CSS and "html,body{overflow-x:hidden}" in CSS, True)
+    # Card fm-start-split-force-start: ungated Ready to start vs gated Force start (disjoint).
+    ready_base = {"id": "r", "s": "partial", "title": "R", "stack": "", "gates": [], "verdict": "owner",
+                  "waitsFor": [], "q": "", "src": "", "pri": "p2", "created": 2}
+    gated_base = {"id": "s", "s": "planned", "title": "S", "stack": "", "gates": [g("owner-question", "open owner question")],
+                  "verdict": "owner", "waitsFor": [], "q": "", "src": "", "pri": "p2", "created": 2}
+    check("ungated partial card in Ready to start", (startable(ready_base), force_startable(ready_base)), (True, False))
+    check("owner-held card moves to Force start", (startable(gated_base), force_startable(gated_base)), (False, True))
+    check("hard gate excluded from both", (startable({**gated_base, "gates": [g("arming", "trading orders/arming")]}),
+                                           force_startable({**gated_base, "gates": [g("arming", "trading orders/arming")]})), (False, False))
+    check("running excluded from both", (startable({**ready_base, "s": "running", "verdict": "running"}),
+                                         force_startable({**gated_base, "s": "running", "verdict": "running"})), (False, False))
+    check("verdict starts ungated excluded when autogrind on", startable({**ready_base, "s": "planned", "verdict": "starts"}), False)
+    check("verdict starts ungated included when autogrind off", startable({**ready_base, "s": "planned", "verdict": "starts", "autogrindOff": True}), True)
+    check("ready and force lists disjoint", all(not (startable(t) and force_startable(t)) for t in tr.values()), True)
+    check("force list = gated Start button cards", all(('data-card' in start_block(t)) and is_gated(t)
+                                                       for t in force_start_list(tr)) and bool(force_start_list(tr)), True)
+    sl = {"a": {**ready_base, "id": "a", "prio": 2, "created": 1}, "b": {**ready_base, "id": "b", "prio": 1, "created": 9},
+          "c": {**ready_base, "id": "c", "prio": 2, "created": 0},
+          "g1": {**gated_base, "id": "g1", "prio": 1, "created": 5, "gates": [g("until", "waits until 2099-12-09")]}}
+    check("priority like autogrind", [_prio({"priority": x}) for x in ("P0", "high", "1", "low", "zz", None)], [0, 1, 1, 3, 2, 2])
+    check("bad created stamp -> 0, no crash", (_created({"created": "2026-11-01"}), _created({"cts": "17"})), (0, 17))
+    check("sort priority then oldest", [t["id"] for t in start_list(sl)], ["b", "c", "a"])
+    check("force list contains gated card only", [t["id"] for t in force_start_list(sl)], ["g1"])
+    sp = render_start(sl, "")
+    check("per-row result cell", ('data-res="res0"' in sp and "id=res2" in sp and 'data-res="fres0"' in sp and 'b.dataset.res' in sp), True)
+    # Card start-queue-btn-left + fm-start-split-force-start: two separate tables, Start-first headers.
+    check("start-queue header order (ready + force)",
+          "<table id=ready-start-table><tr><th>Start</th><th>Card</th><th>Stack</th><th>Status</th><th>Links</th></tr>" in sp
+          and "<table id=force-start-table><tr><th>Force start</th><th>Card</th><th>Stack</th><th>Gate reason</th><th>Links</th></tr>" in sp,
+          True)
+    ready_section = sp.split("<table id=ready-start-table>")[1].split("</table>")[0]
+    force_section = sp.split("<table id=force-start-table>")[1].split("</table>")[0]
+    ready_tds = re.findall(r"<tr>(<td.*?</tr>)", ready_section)
+    force_tds = re.findall(r"<tr>(<td.*?</tr>)", force_section)
+    check("start-queue ready & force row counts", (len(ready_tds), len(force_tds)), (3, 1))
+    check("ready rows have bucket=ready Start button",
+          all(re.match(
+              r'^<td class=go><button data-card="[^"]+" data-bucket="ready" data-res="res\d+" onclick="startCard\(this\)">▶️ Start it</button>'
+              r'<div id=res\d+ class=res></div></td>'
+              r'<td><a href="[^"]+\.html">.*?</a><div class=ev>.*?</div></td>'
+              r'<td class=ev>.*?</td>'
+              r'<td class=ev>.*?</td>'
+              r'<td class=links>.*?</td></tr>$',
+              r,
+          ) for r in ready_tds),
+          True)
+    check("force rows have bucket=force Force start button and gate reason",
+          all(re.match(
+              r'^<td class=go><button class=force-btn data-card="[^"]+" data-bucket="force" data-res="fres\d+" onclick="startCard\(this\)">⚠️ Force start</button>'
+              r'<div id=fres\d+ class=res></div></td>'
+              r'<td><a href="[^"]+\.html">.*?</a><div class=ev>.*?</div></td>'
+              r'<td class=ev>.*?</td>'
+              r'<td class=ev>.*?waits until 2099-12-09.*?</td>'
+              r'<td class=links>.*?</td></tr>$',
+              r,
+          ) for r in force_tds),
+          True)
+    sp_empty = render_start({}, "")
+    check("start-queue empty state keeps both table headers",
+          "<table id=ready-start-table><tr><th>Start</th><th>Card</th><th>Stack</th><th>Status</th><th>Links</th></tr>"
+          "<tr><td colspan=5>No ungated cards are waiting to start.</td></tr>" in sp_empty
+          and "<table id=force-start-table><tr><th>Force start</th><th>Card</th><th>Stack</th><th>Gate reason</th><th>Links</th></tr>"
+          "<tr><td colspan=5>No gated cards available to force start.</td></tr>" in sp_empty,
+          True)
+    # Card start-queue-start-all-btn: top-left START ALL button counts ONLY ready rows, omitted when ready is empty.
+    check("start-all button rendered with ready count only and handler",
+          '<button id=start-all class=start-all-btn type=button onclick="startAll(this)">▶️ START ALL (3)</button>' in sp
+          and '<span id=start-all-status class=start-all-status aria-live=polite></span>' in sp,
+          True)
+    check("start-all button appears in top-left before heading and ready table",
+          sp.index('id=start-all') < sp.index('<h1>▶️ Ready to start (3)</h1>') < sp.index('<table id=ready-start-table>') < sp.index('<h2 id=force-start>⚠️ Force start (1)</h2>'),
+          True)
+    check("start-all scoped to ready table only and uses inline confirm",
+          '#ready-start-table td.go button[data-card][data-bucket="ready"]' in START_ALL_JS
+          and "confirm(" not in START_ALL_JS and "await startCard(" in START_ALL_JS and "function startAll(" in sp,
+          True)
+    sp_force_only = render_start({"g1": sl["g1"]}, "")
+    check("start-all button omitted when ready is empty (even with force rows)",
+          'id=start-all' not in sp_empty and 'class=start-all-bar' not in sp_empty
+          and 'id=start-all' not in sp_force_only and 'class=start-all-bar' not in sp_force_only,
+          True)
+    # Card start-now-unreleased-ingest-profile: no Start button (and no start list row) for an unreleased elevated card.
+    ing_c = {"id": "i", "s": "planned", "risk": "ingest-install"}
+    ing_t = {**gated_base, "id": "i", "startRefused": start_refusal(ing_c, [g("ingest-release", "ingest install waits for a release (autostart)")])}
+    check("unreleased ingest: release first, no button", (ing_t["startRefused"].startswith("🔐 Release first"),
+                                                           "data-card" in start_block(ing_t), "Release first" in start_block(ing_t)), (True, False, True))
+    check("unreleased ingest: not in ready or force list", (startable(ing_t), force_startable(ing_t)), (False, False))
+    sat_s = datetime.datetime(2026, 11, 28, 17, 0, tzinfo=datetime.timezone.utc).timestamp()  # Sat 12:00 ET
+    tue_s = datetime.datetime(2026, 11, 24, 16, 0, tzinfo=datetime.timezone.utc).timestamp()  # Tue 11:00 ET
+    check("released ingest: button", start_refusal({**ing_c, "autostart": "1"}, [], sat_s), None)
+    rules = lambda c, t=sat_s: [h["rule"] for h in fm_start_policy.field_press_holds(c, t)]  # noqa: E731
+    check("service deploy field without release", rules({"risk": "service-deploy"}), ["svc-release"])
+    check("service deploy autostart tag is no release", rules({"risk": "service-deploy", "tags": ["autostart"]}), ["svc-release"])
+    check("service deploy padded string tag is no release", rules({"risk": "service-deploy", "tags": " Autostart ,kb"}), ["svc-release"])
+    check("autostart:no tag is no release", rules({"risk": "service-deploy", "tags": "autostart:no"}), ["svc-release"])
+    check("ingest autostart tag does not release", rules({"risk": "ingest-install", "tags": ["autostart"]}), ["ingest-release"])
+    check("released service deploy in market hours: window", rules({"risk": "service-deploy", "autostart": "1"}, tue_s), ["svc-window"])
+    check("svc-window: no button, opening time shown",
+          "(2026-11-24T16:00:00-05:00)" in (start_refusal({"id": "s"}, [g("svc-window", "service deploy starts only after the close",
+                                                                          "2026-11-24T16:00:00-05:00")]) or ""), True)
+    oinp = {"kinds": fm_gates.load_gate_kinds(), "gates": {"cards": {}}, "now": sat_s * 1000, "receipts": {}, "byId": {}, "cards": [], "units": []}
+    check("non-candidate unreleased ingest gets the release hold",
+          [x["rule"] for x in own_gates({"id": "i", "s": "partial", "risk": "ingest-install"}, oinp, {})], ["ingest-release"])
+    check("running card: no release hold", [x["rule"] for x in own_gates({"id": "i", "s": "running", "risk": "ingest-install"}, oinp, {})], [])
+    check("non-candidate released service deploy in market hours gets the window hold",
+          [x["rule"] for x in own_gates({"id": "i", "s": "waiting", "risk": "service-deploy", "autostart": "1"}, {**oinp, "now": tue_s * 1000}, {})],
+          ["svc-window"])
+    check("closed remote-vps-deploy window: one window hold, not two",
+          [x["rule"] for x in own_gates({"id": "i", "s": "partial", "window": "remote-vps-deploy"}, {**oinp, "now": tue_s * 1000}, {})], ["window"])
+    # Card fm-unblock-token-redaction-fix: long hyphenated card IDs not redacted to [token], no duplicate summary wording,
+    # and Waits for: never contradicts Hold #1 (including backlog blockers and missing blockedBy cards).
+    long_id = "vertex-option-chain-extended-rig-install"
+    snap_id = "vertex-option-chain-extended-snapshots"
+    fix_cards = [
+        {"id": snap_id, "s": "partial", "t": "Vertex option chain: collect extended snapshots", "stack": "vertex",
+         "blockedBy": long_id},
+        {"id": long_id, "s": "backlog", "t": "Vertex option chain: bump rig ticks-runner & install timers", "stack": "vertex"},
+        {"id": "missing-blocker-card", "s": "partial", "t": "Card with absent blocker", "stack": "vertex",
+         "blockedBy": "vertex-missing-blocker-card-not-in-items-json"},
+        {"id": "plain-partial-card", "s": "partial", "t": "Plain partial card with no blockers", "stack": "vertex"},
+    ]
+    fix_gates = {
+        "updatedMs": now,
+        "cards": {
+            snap_id: {"gates": [g("blocked-by", f"blocked by {long_id}")]},
+            long_id: {"gates": [g("isolate-off", "requires host write access on omarchy-rig")]},
+            "missing-blocker-card": {"gates": [g("blocked-by", "blocked by vertex-missing-blocker-card-not-in-items-json")]},
+        },
+    }
+    fix_inp = {"cards": fix_cards, "byId": {c["id"]: c for c in fix_cards}, "receipts": {}, "gates": fix_gates,
+               "units": [], "kinds": kinds, "now": now, "itemsMtime": now}
+    fix_tr = build_traces(fix_inp)
+    snap_html = render_html(fix_tr[snap_id], fix_tr, fix_inp, {}, set(), "https://x/")
+    check("long hyphenated card ID not redacted in Hold #1",
+          f"blocked by {long_id}" in snap_html and "blocked by [token]" not in snap_html, True)
+    check("real secret still redacted",
+          redact("key sk-abcdefghijklmnop1234 and a8a7c891-934c-416e-886b-bc9681d664e4"),
+          "key [token] and [token]")
+    snap_bl = bottom_line(fix_tr[snap_id], fix_tr, set())
+    check("no duplicate 'it waits for a card it waits for' wording",
+          "it waits for a card it waits for" not in snap_bl and "it waits for Vertex option chain:" in snap_bl, True)
+    plain_bl = bottom_line(fix_tr["plain-partial-card"], fix_tr, set())
+    check("plain partial card has no duplicate wait wording",
+          "it waits for a card it waits for" not in plain_bl and "Needs you:" in plain_bl, True)
+    check("backlog blockedBy appears in waitsFor and Waits for section",
+          fix_tr[snap_id]["waitsFor"] == [long_id]
+          and f'<h2>Waits for:</h2><ul class=rel-list><li><a href="{long_id}.html">' in snap_html
+          and f"<code>{long_id}</code>" in snap_html
+          and "<h2>Waits for:</h2><div class=ev>none</div>" not in snap_html, True)
+    miss_html = render_html(fix_tr["missing-blocker-card"], fix_tr, fix_inp, {}, set(), "https://x/")
+    check("missing blockedBy shown with (not found) and not redacted",
+          "blocked by vertex-missing-blocker-card-not-in-items-json" in miss_html
+          and "<code>vertex-missing-blocker-card-not-in-items-json</code> (not found)" in miss_html
+          and "<h2>Waits for:</h2><div class=ev>none</div>" not in miss_html, True)
+    # Additional regression tests from review: active vs stale receipt blockedBy, non-card refs (.timer/ext:),
+    # by_id-not-in-traces, multi-waitsFor/chain-owner/gates bottom_line, and mermaid post-redaction truncation.
+    rec_cards = [
+        {"id": "rec-active", "s": "partial", "t": "Active receipt blocked", "stack": "vertex", "receipt": str(now)},
+        {"id": "rec-stale", "s": "partial", "t": "Stale receipt blocked", "stack": "vertex", "receipt": str(now + 1000)},
+        {"id": "timer-wait", "s": "planned", "t": "Waits on timer unit", "stack": "vertex", "blockedBy": "foo.timer"},
+        {"id": "ext-wait", "s": "planned", "t": "Waits on ext ref", "stack": "vertex", "blockedBy": "ext:dns-propagation"},
+        {"id": "multi-wait", "s": "partial", "t": "Waits on two cards", "stack": "vertex", "blockedBy": [long_id, "done-card-holder"]},
+        {"id": "done-card-holder", "s": "backlog", "t": "Second backlog blocker", "stack": "vertex"},
+        {"id": long_id, "s": "backlog", "t": "Vertex option chain: bump rig ticks-runner & install timers", "stack": "vertex"},
+        {"id": "CUSTOM_UPPER_CARD_ID_123456789012345", "s": "backlog", "t": "Upper ID blocker", "stack": "vertex"},
+        {"id": "upper-parent", "s": "partial", "t": "Waits on upper ID", "stack": "vertex",
+         "blockedBy": "CUSTOM_UPPER_CARD_ID_123456789012345"},
+    ]
+    rec_receipts = {
+        "rec-active": {"card": "rec-active", "result": "blocked", "tsMs": now, "blockedBy": long_id, "summary": "waiting"},
+        "rec-stale": {"card": "rec-stale", "result": "blocked", "tsMs": now - 5000, "blockedBy": long_id, "summary": "old"},
+    }
+    rec_gates = {
+        "updatedMs": now,
+        "cards": {
+            "upper-parent": {"gates": [g("blocked-by", "blocked by CUSTOM_UPPER_CARD_ID_123456789012345")]},
+        },
+    }
+    rec_inp = {"cards": rec_cards, "byId": {c["id"]: c for c in rec_cards}, "receipts": rec_receipts, "gates": rec_gates,
+               "units": [], "kinds": kinds, "now": now, "itemsMtime": now}
+    rec_tr = build_traces(rec_inp)
+    check("active blocked receipt blockedBy included in waitsFor", rec_tr["rec-active"]["waitsFor"], [long_id])
+    check("stale blocked receipt blockedBy excluded from waitsFor", rec_tr["rec-stale"]["waitsFor"], [])
+    check("timer unit ref is not a missing-blocker stuck hold",
+          rec_tr["timer-wait"]["verdict"] == "starts"
+          and not any(x["rule"] == "missing-blocker" for x in rec_tr["timer-wait"]["gates"]), True)
+    timer_html = render_html(rec_tr["timer-wait"], rec_tr, rec_inp, {}, set(), "https://x/")
+    ext_html = render_html(rec_tr["ext-wait"], rec_tr, rec_inp, {}, set(), "https://x/")
+    check("non-card refs shown without (not found)",
+          "<code>foo.timer</code></li>" in timer_html and "(not found)" not in timer_html
+          and "<code>ext:dns-propagation</code></li>" in ext_html and "(not found)" not in ext_html, True)
+    # by_id card that is absent from traces renders card ID + title (not "(not found)")
+    no_dep_traces = {k: v for k, v in rec_tr.items() if k != long_id}
+    no_dep_html = render_html(rec_tr["rec-active"], no_dep_traces, rec_inp, {}, set(), "https://x/")
+    check("byId card not in traces shows id and title without (not found)",
+          f"<code>{long_id}</code> — Vertex option chain:" in no_dep_html and "(not found)" not in no_dep_html, True)
+    # bottom_line variants: multi-waitsFor (+1 more), upstream owner in chain, and gates fallback
+    multi_bl = bottom_line(rec_tr["multi-wait"], rec_tr, set())
+    check("multi waitsFor shows (+1 more) without duplicate text",
+          "(+1 more)" in multi_bl and "it waits for a card it waits for" not in multi_bl, True)
+    check("upstream owner in chain mentions blocker reason",
+          "it waits for B card (trading orders/arming)" in bottom_line(tr["a"], tr, set()), True)
+    gate_only_t = {"id": "go", "s": "partial", "verdict": "owner", "eta": None,
+                   "gates": [g("until", "waits until tomorrow")], "waitsFor": [], "blocks": [], "chain": []}
+    check("owner verdict with non-owner gate falls back to gate reason",
+          bottom_line(gate_only_t, {}, set()), "✍️ Starts by itself: no. Needs you: waits until tomorrow")
+    # mermaid post-redaction truncation preserves known non-slug card IDs (no false [token])
+    m_upper = mermaid(rec_tr["upper-parent"], rec_tr)
+    check("mermaid redacts before truncating known non-slug ID",
+          "blocked by CUSTOM_UPPER_CARD_ID_1234567890" in m_upper and "token" not in m_upper, True)
+    for f in fails:
+        print("FAIL " + f)
+    print(f"fm-unblock self-test: {'all checks passed' if not fails else str(len(fails)) + ' failed'}")
+    return 1 if fails else 0
+
+
+# ---------------------------------------------------------------- one call per autogrind run
+
+DUE_MS = 5 * 60_000
+
+
+def actors_paused(inp):
+    """Why heal cards, unit cleanup, unit starts and the judge must not run now, or "": FM_UNBLOCK_OFF=1, the kill
+    switch file, a stopped fm-autogrind (its run.stop), or a hold list older than STALE_GATES_MS (review r2)."""
+    if os.environ.get("FM_UNBLOCK_OFF") == "1":
+        return "env FM_UNBLOCK_OFF=1"
+    if os.path.exists(os.path.join(STATE, "off")):
+        return "kill switch ~/.local/state/fm-unblock/off"
+    stop = ((inp["gates"] or {}).get("run") or {}).get("stop")
+    if stop:
+        return f"fm-autogrind stopped: {stop}"
+    return "hold list is old" if inp.get("gatesStale") else ""
+
+
+def _run_cleanup(inp, dry, fallbacks):
+    cleaned, fb = cleanup_gate_units(inp, dry=dry)
+    fallbacks.extend(fb)
+    return len(cleaned)
+def heal_missing_repos(traces, inp, dry=False, limit=5, spawn_state=None, **kw):
+    """Card autogrind-missing-repo-ask: never leave a repo-gated trace floating; apply answers and post asks."""
+    sdir = spawn_state or os.environ.get("FM_SPAWN_STATE") or os.path.dirname(GATES_FILE)
+    with fm_missing_repo.ledger_lock(sdir):
+        led = fm_missing_repo.load_ledger(sdir)
+        snap = json.dumps(led, sort_keys=True)
+        applied, asked = fm_missing_repo.heal_missing_repos(
+            traces, inp, led,
+            dry=dry,
+            limit=limit,
+            asks_path=kw.pop("asks_path", ASKS_FILE),
+            post_url=kw.pop("post_url", POST_URL),
+            fm_bin=kw.pop("fm_bin", FM),
+            state_dir=sdir,
+            stacks_file=kw.pop("stacks_file", STACKS_FILE),
+            task_path_fn=kw.pop("task_path_fn", lambda c: fm_gates.task_file(c, FMDIR)),
+            **kw,
+        )
+        if not dry and json.dumps(led, sort_keys=True) != snap:
+            fm_missing_repo.save_ledger(sdir, led)
+    return applied, asked
+
+
+def run_all(traces, inp, dry=False, judge_ok=True):
+    """Render every time; cleanup + heal + fast-forward + judge at most every DUE_MS. Each phase is isolated: an error
+    in one is printed and the next still runs."""
+    out = []
+    due_p = os.path.join(STATE, "due.json")
+    due = _json(due_p, {}) or {}
+    phases = [("render", lambda: write_pages(traces, inp, dash_url(), dry=dry) and len(traces))]
+    why = actors_paused(inp)
+    if why:
+        out.append(f"actors=paused ({why})")
+    elif inp["now"] - int(due.get("lastMs") or 0) >= DUE_MS:
+        fallbacks = []
+        phases += [("cleanup", lambda: _run_cleanup(inp, dry, fallbacks) if judge_ok else "skipped"),
+                   ("missing_repo", lambda: (lambda r: f"{r[0]}a/{r[1]}q")(heal_missing_repos(traces, inp, dry=dry))),
+                   ("heal", lambda: heal(traces, inp, dry=dry, extra=fallbacks)),
+                   ("fastforward", lambda: len(fast_forward(inp, dry=dry))),
+                   ("judge", lambda: judge(traces, inp["now"], dry=dry) if judge_ok else "skipped"),
+                   ("render2", lambda: write_pages(traces, inp, dash_url(), dry=dry) and len(traces))]
+        if not dry:
+            _write(due_p, json.dumps({"lastMs": inp["now"]}))
+    for name, fn in phases:
+        try:
+            out.append(f"{name}={fn()}")
+        except Exception as e:  # noqa: BLE001 - one phase must not stop the others
+            out.append(f"{name}=ERROR {type(e).__name__}: {str(e)[:120]}")
+    print("fm-unblock: " + " ".join(out))
+    return 0
+
+
+# ---------------------------------------------------------------- main
+
+def main():
+    ap = argparse.ArgumentParser(description="fm-unblock: hold traces, heal cards, gate fast-forward, judge (card flow-unblock-engine)")
+    ap.add_argument("--heal", action="store_true")
+    ap.add_argument("--judge", action="store_true")
+    ap.add_argument("--all", action="store_true", help="render; every 5 min also cleanup, heal, fast-forward and judge (fm-autogrind calls this)")
+    ap.add_argument("--no-judge", action="store_true", help="with --all: skip the judge (little time left)")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--test", action="store_true")
+    ap.add_argument("--card")
+    a = ap.parse_args()
+    if a.test:
+        return selftest()
+    inp = load_inputs()
+    traces = build_traces(inp)
+    if a.card:
+        print(json.dumps(traces.get(a.card) or {"id": a.card, "trace": "none (not held, blocked or blocking)"}, indent=1, ensure_ascii=False))
+        return 0
+    paused = actors_paused(inp) if (a.heal or a.judge) else ""
+    if paused:
+        print(f"fm-unblock: actors paused ({paused})")
+        return 0
+    if a.heal:
+        cleaned, fallbacks = cleanup_gate_units(inp, dry=a.dry_run)
+        mr_applied, mr_asked = heal_missing_repos(traces, inp, dry=a.dry_run)
+        n = heal(traces, inp, dry=a.dry_run, extra=fallbacks)
+        ff = fast_forward(inp, dry=a.dry_run)
+        print(f"fm-unblock heal: {len(cleaned)} gate unit(s) cleaned, {mr_applied} missing-repo resolved, "
+              f"{mr_asked} missing-repo ask(s), {n} heal card(s), {len(ff)} gate unit(s) started")
+        return 0
+    if a.judge:
+        n = judge(traces, inp["now"], dry=a.dry_run)
+        print(f"fm-unblock judge: {n} trace(s) judged")
+        return 0
+    if a.all:
+        return run_all(traces, inp, dry=a.dry_run, judge_ok=not a.no_judge)
+    idx = write_pages(traces, inp, dash_url(), dry=a.dry_run)
+    vs = {}
+    for t in traces.values():
+        vs[t["verdict"]] = vs.get(t["verdict"], 0) + 1
+    print(f"fm-unblock: {len(traces)} traces {json.dumps(vs, sort_keys=True)}; index {len(idx['cards'])} cards")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,6 @@
+{
+ "_comment": "Card egm-visuals-gate (design docs/designs/egm-visuals-gate.md): R1 EGM document names/paths and R2 picture magic bytes. Read by src/picturegate.ts and scripts/fm_flow.py.",
+ "docNameRe": ["^concepts_brief\\.md$", "^design_draft\\.md$", "^goldfish_review_report\\.md$"],
+ "docPathRe": ["(^|/)docs/designs/[^/]+\\.md$", "(^|/)docs/egm-[^/]+/(.+/)?[^/]+_report\\.md$"],
+ "magic": {"png": "89504e47", "jpeg": "ffd8ff", "gif": "47494638", "webp": "52494646"}
+}

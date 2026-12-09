@@ -4,4 +4,4 @@ Description=Delete 🛑 Stopped replies + their requests older than 24 h in Disc
 [Service]
 Type=oneshot
 TimeoutStartSec=1200
-ExecStart=/usr/bin/python3 $HOME/Github/tools/omp-discord-bot/scripts/stopped-cleanup.py --min-age-hours 24
+ExecStart=/usr/bin/python3 %h/.local/share/omp-discord-bot-live/current/scripts/stopped-cleanup.py --min-age-hours 24

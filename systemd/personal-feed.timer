@@ -1,0 +1,9 @@
+[Unit]
+Description=Personal email + calendar feeds (every 5 min; the mail step runs every 20 min)
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,11 @@
+[Unit]
+Description=Personal email + calendar feeds to Discord (card personal-email-feed; mail every 20 min, calendar every 5 min)
+Documentation=file://%h/.local/share/omp-discord-bot-live/current/docs/designs/personal-email-feed.md
+
+[Service]
+Type=oneshot
+TimeoutStartSec=600
+Nice=10
+WorkingDirectory=%h/.local/share/omp-discord-bot-live/current
+Environment=PATH=%h/.local/bin:%h/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/share/harness-tick/current/harness/bin/tick-runner personal-feed %h/.local/share/omp-discord-bot-live/current/systemd/personal-feed.steps

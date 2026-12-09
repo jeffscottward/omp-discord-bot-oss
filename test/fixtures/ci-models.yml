@@ -1,4 +1,4 @@
-# CI only: the Venice model ids tests expect (copied from the main host's ~/.omp/agent/models.yml, no keys).
+# CI only: the Venice model ids tests expect (copied from the rig's ~/.omp/agent/models.yml, no keys).
 providers:
   venice:
     baseUrl: https://api.venice.ai/api/v1

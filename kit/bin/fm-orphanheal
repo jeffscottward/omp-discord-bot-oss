@@ -1,0 +1,465 @@
+#!/usr/bin/env python3
+"""fm-orphanheal: find follow-up work that lost its owner and give it one card (card orphan-followup-pr-heal).
+
+Owner 2026-11-16 (https://discord.com/channels/100000000000000103/100000000000000107/100000000000000108): card
+vertex-no-unknown-status ended "done" with "follow-up PR #220 open"; its pane closed and the PR sat 3 days. Runs as the
+fm-tick step `orphanheal` (every 10 min). Deterministic, no LLM. Finds:
+  (a) cards that are done or partial with no live job whose own PR link (`l`) is still OPEN;
+  (b) done receipts (last FM_ORPHAN_DAYS days) whose text says a PR is still open/pending, while that PR is OPEN.
+A finding gets exactly one planned card `orphan-pr-<repo>-<n>` with a "finish PR #N" task file (dedupe by repo#PR;
+skipped when another non-done card already names the PR), so fm-autogrind restarts it. No owner ask.
+A receipt promise without a PR ("Not deployed yet", "will deploy") gets one planned "check the step" card per receipt.
+  (c) every 6 h (FM_ORPHAN_SWEEP_HOURS): every open PR/MR the owner opened (GitHub search + rig GitLab) that no non-done card
+      names (PR link, note, or a "Card: <id>" line in the PR body) is listed in pr-sweep.md on ONE backlog card
+      pr-sweep-unowned (card safo-pr-card-sweep); a "Card:" line of a live card with no PR link sets that link.
+Env (tests): FM_ITEMS, FM_BIN, FM_ORPHAN_LOG, FM_ORPHAN_STATE, FM_ORPHAN_DAYS, FM_ORPHAN_GH (fixture JSON
+{"repo#n": "OPEN|MERGED|CLOSED"} instead of gh), FM_PRWATCH_RUNNING. --dry-run writes nothing.
+"""
+import json, os, re, subprocess, sys, time
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import fm_gates  # noqa: E402
+import fm_links  # noqa: E402
+import fm_orphans as O  # noqa: E402
+import fm_retarget  # noqa: E402
+_FM_DIR = os.environ.get("FM_DIR") or os.path.join(os.environ.get("REPORTS_WEB_DIR") or os.path.expanduser("~/Documents/reports/web"), "firstmate")
+ITEMS = os.environ.get("FM_ITEMS") or os.path.join(_FM_DIR, "items.json")
+FMDIR = os.path.dirname(ITEMS)
+FM_BIN = os.environ.get("FM_BIN") or os.path.join(os.path.dirname(os.path.realpath(__file__)), "fm")
+RUNNING = os.environ.get("FM_PRWATCH_RUNNING") or os.path.join(FMDIR, "running.json")
+LOG = os.environ.get("FM_ORPHAN_LOG") or os.path.join(FMDIR, "orphanheal.log")
+STATE = os.environ.get("FM_ORPHAN_STATE") or os.path.expanduser("~/.cache/fm-orphanheal/state.json")
+DAYS = float(os.environ.get("FM_ORPHAN_DAYS") or 21)
+# Promise phrases without a PR are only read for this many days: later deploys usually ship the step, and an old
+# receipt cannot show that (11-19: "Not deployed yet" of 11-06 was long live). The 10 min tick still catches new ones.
+PROMISE_DAYS = float(os.environ.get("FM_ORPHAN_PROMISE_DAYS") or 3)
+# Card orphan-pr-boat-duplicate-mr-loop: grace window before spawning a new orphan-pr-* card for a partial card with a
+# fresh transient blocked receipt, so fm-autogrind (blockedRetryMin=15m + 5m tick, default maxTries=2) can auto-resume
+# and trigger local-rig fallback first. Set FM_ORPHAN_BLOCKED_GRACE_MIN=0 to disable.
+BLOCKED_GRACE_MIN = float(os.environ.get("FM_ORPHAN_BLOCKED_GRACE_MIN") or 30)
+_STOPPED_OR_PAUSED_RE = re.compile(r"⏹️\s*(?:Stopped|Paused):")
+HOLD = os.path.join(FMDIR, "hold.json")
+SKIP_AREAS = {a.strip().lower() for a in os.environ.get("FM_SKIP_AREAS", "").split(",") if a.strip()}
+MOVED = 3  # fm --from compare-and-set mismatch
+DRY = "--dry-run" in sys.argv
+
+def log(msg):
+    line = time.strftime("%Y-%m-%d %H:%M:%S ") + msg
+    print(line)
+    if not DRY:
+        with open(LOG, "a") as f:
+            f.write(line + "\n")
+
+
+_RJ = []
+
+
+def _running():
+    """running.json once per run; None when missing or stale (over 5 min): job state unknown."""
+    if not _RJ:
+        try:
+            rj = json.load(open(RUNNING))
+            from datetime import datetime, timezone
+            if (datetime.now(timezone.utc) - datetime.fromisoformat(rj["generated"])).total_seconds() > 300:
+                rj = None
+        except Exception:
+            rj = None
+        _RJ.append(rj)
+    return _RJ[0]
+
+
+def job_live(item):
+    """True when the card's job matches a working Herdr job in running.json (unknown/stale -> True: do not act)."""
+    jobs = [x.strip() for x in re.split(r"[,\n]", str(item.get("job") or "")) if x.strip()]
+    if not jobs:
+        return False
+    if any(re.search(r"\.(timer|service)$|^remote-vps:", x) for x in jobs):
+        return True
+    rj = _running()
+    if rj is None:
+        return True
+    for j in rj.get("jobs", []):
+        if j.get("status") not in ("working", "busy", "running"):
+            continue
+        keys = [str(j.get(k) or "") for k in ("id", "tab", "tabLabel", "code", "title")]
+        if any(x == k or (len(x) > 3 and x in k) for x in jobs for k in keys if k):
+            return True
+    return False
+
+
+def ended(item):
+    """The card's job is over: done, or partial with no live job (a done card's old `job` value is ignored)."""
+    return item.get("s") == "done" or (item.get("s") == "partial" and not job_live(item))
+
+
+def followup_open(card, by_id):
+    """True when the card's receipt names a follow-up card (fm receipt --followup) that is not done: it owns the work."""
+    try:
+        with open(os.path.join(FMDIR, "receipts", card + ".json")) as f:
+            fu = json.load(f).get("followup") or []
+    except (OSError, ValueError, AttributeError):
+        return False
+    return any((by_id.get(x) or {}).get("s") not in (None, "done") for x in (fu if isinstance(fu, list) else [fu]))
+
+
+def blocked_open(it, by_id):
+    """True when the card's blockedBy names a card that is not done: that chain owns the PR, an orphan job cannot merge it."""
+    bb = it.get("blockedBy") or []
+    bb = bb if isinstance(bb, list) else [x.strip() for x in str(bb).split(",")]
+    return any(x and (by_id.get(x) or {}).get("s") not in (None, "done") for x in bb)
+
+
+def _receipt_ts_ms(rc):
+    """Epoch ms from receipt `tsMs` (preferred) or ISO `ts` fallback, else 0."""
+    if not isinstance(rc, dict):
+        return 0, False
+    raw = rc.get("tsMs")
+    try:
+        v = float(raw)
+        if v > 0:
+            return int(v), True
+    except (TypeError, ValueError):
+        pass
+    iso = str(rc.get("ts") or "").strip()
+    if iso:
+        try:
+            from datetime import datetime, timezone
+            if iso.endswith("Z"):
+                iso = iso[:-1] + "+00:00"
+            dt = datetime.fromisoformat(iso)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return int(dt.timestamp() * 1000), False
+        except ValueError:
+            pass
+    return 0, False
+
+
+def awaiting_blocked_resume(it, now_ms):
+    """Card orphan-pr-boat-duplicate-mr-loop: True when a partial card has a fresh transient blocked receipt awaiting
+    fm-autogrind auto-resume / local-rig fallback (within BLOCKED_GRACE_MIN)."""
+    if BLOCKED_GRACE_MIN <= 0 or it.get("s") != "partial":
+        return False
+    cid = str(it.get("id") or "").strip()
+    if not cid:
+        return False
+    note = str(it.get("n") or "")
+    if _STOPPED_OR_PAUSED_RE.search(note):
+        return False
+    if (str(it.get("q") or "").strip() or str(it.get("action") or "").strip()
+            or str(it.get("src") or "").strip() or it.get("owner") not in (None, False, "", 0, "0")):
+        return False
+    try:
+        with open(os.path.join(FMDIR, "receipts", cid + ".json")) as f:
+            rc = json.load(f)
+    except (OSError, ValueError):
+        return False
+    if not isinstance(rc, dict) or rc.get("result") != "blocked":
+        return False
+    if rc.get("card") not in (None, "", cid):
+        return False
+    if any(str(rc.get(k) or "").strip() for k in ("q", "src", "until", "window")):
+        return False
+    bb = rc.get("blockedBy")
+    if (isinstance(bb, list) and any(str(x or "").strip() for x in bb)) or (isinstance(bb, str) and bb.strip()):
+        return False
+    ts_ms, has_ms = _receipt_ts_ms(rc)
+    if ts_ms <= 0:
+        return False
+    raw_cr = str(it.get("receipt") or "").strip()
+    if raw_cr:
+        if not raw_cr.isdigit():
+            return False
+        if has_ms and int(raw_cr) != ts_ms:
+            return False
+        if not has_ms and abs(int(raw_cr) - ts_ms) > 1000:
+            return False
+    age_ms = now_ms - ts_ms
+    return -60_000 <= age_ms < BLOCKED_GRACE_MIN * 60_000
+
+
+def candidates(items, now_ms):
+    """[(repo, num, source_card, why)] in a stable order, first reason per repo#PR wins.
+
+    Done cards and done receipts come before partial cards so newly created orphan-pr-* cards retarget
+    dependent partial cards' blockedBy before those partial cards' own open PRs are evaluated.
+    """
+    out, seen = [], set()
+    by_id = {i.get("id"): i for i in items}
+
+    def _add_card_prs(it):
+        if (not it.get("id") or not ended(it) or followup_open(it["id"], by_id)
+                or blocked_open(it, by_id) or awaiting_blocked_resume(it, now_ms)):
+            return
+        for m in O.PR_URL.finditer(str(it.get("l") or "")):
+            key = (O._repo_key(m.group(1), m.group(2)), m.group(4))
+            if key not in seen:
+                seen.add(key); out.append((*key, it["id"], f"card {it['id']} is {it['s']} with no live job, its PR is still open.",
+                                           f"{it.get('t', '')} {it.get('n', '')}"))
+
+    for it in items:  # (a1) done cards' own PR links first
+        if it.get("s") == "done":
+            _add_card_prs(it)
+    rdir = os.path.join(FMDIR, "receipts")
+    try:
+        names = sorted(os.listdir(rdir))
+    except OSError:
+        names = []
+    for fn in names:  # (b) done receipts that promise PR work
+        if not fn.endswith(".json"):
+            continue
+        try:
+            rc = json.load(open(os.path.join(rdir, fn)))
+        except (OSError, ValueError):
+            continue
+        if rc.get("result") != "done" or now_ms - float(rc.get("tsMs") or 0) > DAYS * 86400e3:
+            continue
+        card = rc.get("card") or fn[:-5]
+        src = by_id.get(card) or {}
+        if followup_open(card, by_id):
+            continue  # the worker named the card that finishes it (fm receipt --followup), and it is still open
+        if src and (not ended(src) or blocked_open(src, by_id)):
+            continue  # the card is live again, or blocked on an open card: that chain owns the PR
+        for key in O.promised_prs(rc.get("summary"), rc.get("evidence")):
+            if key not in seen:
+                seen.add(key); out.append((*key, card, f"done receipt of {card} ({rc.get('ts', '')[:10]}) said this PR was still pending.",
+                                           str(rc.get("summary") or "")))
+        later = O.later_promises(rc.get("summary"))
+        if later and now_ms - float(rc.get("tsMs") or 0) <= PROMISE_DAYS * 86400e3 and not card.startswith("orphan-") and not O.promised_prs(rc.get("summary"), rc.get("evidence")):
+            out.append((None, None, card, later, str(rc.get("summary") or "")))
+    for it in items:  # (a2) partial cards' own PR links after done cards/receipts
+        if it.get("s") != "done":
+            _add_card_prs(it)
+    return out
+
+
+SWEEP_HOURS = float(os.environ.get("FM_ORPHAN_SWEEP_HOURS") or 6)
+DIGEST = os.environ.get("FM_ORPHAN_DIGEST") or os.path.join(FMDIR, "pr-sweep.md")
+
+
+def sweep(st, items):
+    """(c) every SWEEP_HOURS: list open owner PRs/MRs that no live card owns (card safo-pr-card-sweep); write the
+    digest file and keep ONE backlog card `pr-sweep-unowned` on it (made, renoted when the list changes, reopened from
+    done when new PRs appear). FM_ORPHAN_SWEEP_HOURS=0 runs it every time; --no-sweep skips it."""
+    if "--no-sweep" in sys.argv:
+        return
+    now = time.time()
+    if SWEEP_HOURS > 0 and now - float(st.get("sweepTs") or 0) < SWEEP_HOURS * 3600:
+        return
+    if SWEEP_HOURS > 0 and now - float(st.get("sweepFailTs") or 0) < 3600:
+        return  # a source failed in the last hour: no gh/GitLab call every tick
+    try:
+        prs = O.open_prs()
+    except Exception as e:  # noqa: BLE001  a partial list must not look complete: keep the last digest
+        st["sweepFailTs"] = now
+        log(f"sweep: open PR list failed, digest unchanged: {str(e)[:200]}")
+        return
+    rows = O.unowned_prs(items, prs)
+    if not DRY:  # a 'Card: <id>' line names a live card with no PR link: set it, so fm-prwatch watches the PR
+        by_id = {i.get("id"): i for i in items}
+        for p in prs:
+            cid = O.card_from_body(p.get("body"))
+            it = by_id.get(cid) or {}
+            if it and it.get("s") != "done" and not str(it.get("l") or "").strip() and not O.owning_cards(items, p["repo"], p["num"], exclude=(cid,)):
+                r = subprocess.run([FM_BIN, "field", cid, "l", p["url"], "--from", it.get("s")], env={**os.environ, "FM_BY": "fm-orphanheal"},
+                                   capture_output=True, text=True, timeout=30)
+                if r.returncode == 0:
+                    it["l"] = p["url"]
+                    log(f"sweep: {cid} PR link set from its 'Card:' line: {p['url']}")
+    keys = sorted(f"{r['repo']}#{r['num']}" for r in rows)
+    st["sweepTs"] = now
+    own = sum(1 for r in rows if O.own_repo(r["repo"]))
+    print(f"fm-orphanheal: sweep {len(prs)} open PR(s), {len(rows)} with no live card ({own} in owner repos)")
+    if DRY:
+        for r in rows:
+            print(f"[dry] unowned {r['url']} {r.get('title', '')[:70]}")
+        return
+    tmp = DIGEST + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(O.digest_text(rows, time.strftime("%Y-%m-%d %H:%M")))
+    os.replace(tmp, DIGEST)
+    old = st.get("sweepKeys") or []
+    card = next((i for i in items if i.get("id") == O.SWEEP_CARD), None)
+    env = {**os.environ, "FM_BY": "fm-orphanheal"}
+    note = (f"🧩 PR sweep: {len(rows)} open PR/MR(s) with no live card ({own} in owner repos). List: {DIGEST}. "
+            "For each: link it to the card that owns it (fm field <card> l <url>), make a finish card, or post one owner ask (merge / close / keep open). "
+            "Upstream PRs only need a card that watches them.")
+    if keys == old and card is not None:
+        return
+    st["sweepKeys"] = keys
+    if card is None:
+        if not rows:
+            return
+        r = subprocess.run([FM_BIN, "add", O.SWEEP_CARD, "backlog", "fm", "Reconcile open PRs/MRs that no card owns", "--", note[:600]],
+                           env=env, capture_output=True, text=True, timeout=30)
+        if r.returncode != 0:
+            log(f"sweep: fm add {O.SWEEP_CARD} FAILED: {(r.stderr or r.stdout).strip()[:200]}")
+            st["sweepKeys"] = old
+            return
+        tdir = os.path.join(FMDIR, "tasks"); os.makedirs(tdir, exist_ok=True)
+        tpath = os.path.join(tdir, O.SWEEP_CARD + "-task.md")
+        with open(tpath, "w") as f:
+            f.write("# Task: reconcile open PRs/MRs that no card owns (card pr-sweep-unowned)\nFlow: short\n"
+                    "Written by fm-orphanheal (card safo-pr-card-sweep).\n\n"
+                    f"The list is in {DIGEST} (rewritten every {SWEEP_HOURS:g} h).\n\n## Change\n"
+                    "- For each PR: find the card that made it (fm find <repo or title>) and set its PR link "
+                    "(fm field <card> l <url>), or add a `Card: <id>` line to the PR body.\n"
+                    "- A PR whose change is still wanted and has no card: let fm-orphanheal make a finish card "
+                    "(set an ended card's PR link to it) or add one with fm add.\n"
+                    "- Never close or merge a PR in this job (adding the `Card:` line and keeping the rest of the body is allowed). A PR that may be unwanted, or that proposes a change "
+                    "(ADR/RFC/proposal): one owner ask (merge / close / keep open) in this job's channel.\n\n"
+                    "## Acceptance check\n- Every listed PR in owner repos has a card that names it, or an owner ask posted for it.\n")
+        for k, v in (("task", tpath), ("stack", "meta-dev"), ("l", DIGEST)):
+            subprocess.run([FM_BIN, "field", O.SWEEP_CARD, k, v], env=env, capture_output=True, text=True, timeout=30)
+        log(f"sweep: {O.SWEEP_CARD} made ({len(rows)} PRs)")
+        return
+    if not rows:
+        if card.get("s") != "done" and not _fm_set(env, "done", "🧩 PR sweep: every open PR/MR has a live card.", card.get("s")):
+            st["sweepKeys"] = old  # retry on the next sweep (a failed write must not look written)
+        return
+    new = sorted(set(keys) - set(old))
+    state = "backlog" if card.get("s") == "done" and new else card.get("s")
+    if not _fm_set(env, state, note[:600], card.get("s")):
+        st["sweepKeys"] = old
+    log(f"sweep: {O.SWEEP_CARD} {state}: {len(rows)} PRs ({len(new)} new)")
+
+
+def _fm_set(env, state, note, frm):
+    try:
+        r = subprocess.run([FM_BIN, "set", O.SWEEP_CARD, state, note, "--from", frm], env=env, capture_output=True, text=True, timeout=30)
+    except (subprocess.TimeoutExpired, OSError) as e:
+        log(f"sweep: fm set {O.SWEEP_CARD} {state} FAILED: {e}")
+        return False
+    if r.returncode != 0:
+        log(f"sweep: fm set {O.SWEEP_CARD} {state} FAILED rc {r.returncode}: {(r.stderr or r.stdout).strip()[:200]}")
+        return False
+    if state == "done":
+        log(f"sweep: {O.SWEEP_CARD} done (no unowned PR)")
+    return True
+
+
+def _holds():
+    try:
+        return dict(json.load(open(HOLD)).get("cards") or {})
+    except Exception:
+        return {}
+
+
+def _read_receipt(cid):
+    if not cid or "/" in str(cid) or "\\" in str(cid):
+        return None
+    try:
+        with open(os.path.join(FMDIR, "receipts", str(cid) + ".json")) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else None
+    except (OSError, ValueError):
+        return None
+
+def retarget_dependents(items, extra_links=(), dry=False):
+    """Card autoclear-retarget-blockedby-to-orphan-pr: retarget blockedBy on non-done cards from done blockers to
+    active orphan-pr-* cards until the unmerged PR/MR lands."""
+    return fm_retarget.retarget_dependents(
+        FM_BIN,
+        items,
+        extra_links=extra_links,
+        receipt_fn=_read_receipt,
+        holds=_holds(),
+        skip_areas=SKIP_AREAS,
+        fm_by="fm-orphanheal",
+        dry=dry,
+        log=log,
+        moved_rc=MOVED,
+    )
+
+
+def main():
+    try:
+        st = json.load(open(STATE))
+    except (OSError, ValueError):
+        st = {}
+    st.setdefault("final", {}); st.setdefault("reported", {})
+    items = json.load(open(ITEMS)).get("items", [])
+    by_id = {i.get("id"): i for i in items}
+    try:
+        import fm_prguard
+        escalated = fm_prguard.escalated_keys(FMDIR)
+    except Exception:  # noqa: BLE001  the heal goes on without the guard's list
+        escalated = set()
+    made = 0
+    all_cands = candidates(items, time.time() * 1000)
+    done_cands = [c for c in all_cands if not by_id.get(c[2]) or (by_id.get(c[2]) or {}).get("s") == "done"]
+    other_cands = [c for c in all_cands if by_id.get(c[2]) and (by_id.get(c[2]) or {}).get("s") != "done"]
+
+    def _process_cands(cands):
+        nonlocal made
+        links = []
+        for repo, num, source, why, ctx in cands:
+            src = by_id.get(source) or {}
+            if src and blocked_open(src, by_id):
+                continue  # a retarget in this run now keeps this card's chain blocked on an active orphan-pr-*
+            if repo is None:  # (b) a promise without a PR: one "check the step" card per receipt
+                cid, new = O.ensure_promise_card(FM_BIN, items, source, why, ctx, src.get("area"), os.path.join(FMDIR, "tasks"),
+                                                 stack=src.get("stack"), src=src.get("src") or src.get("q"), dry=DRY, log=log)
+                if new:
+                    made += 1
+                    log(f"{cid}: card {'would be ' if DRY else ''}made for the receipt promise of {source}: {', '.join(why)}")
+                    new_p = {"id": cid, "s": "planned", "n": source}
+                    items.append(new_p)
+                    by_id[cid] = new_p
+                continue
+            if not O.own_repo(repo):
+                continue
+            if O.followup_card(items, repo, num) or O.owning_cards(items, repo, num, exclude=(source,)):
+                continue
+            if f"{repo}#{num}" in escalated:  # card pr-lifecycle-guard: the PR guard hit its run cap; no new heal loop
+                print(f"{O.card_id(repo, num)}: the PR guard owns {repo}#{num} (listed or escalated); no card made")
+                continue
+            s = O.pr_state(repo, num, st["final"])
+            if s != "OPEN":
+                continue
+            is_owner = O.needs_owner(repo, num, ctx)
+            cid, new = O.ensure_card(FM_BIN, items, repo, num, source, src.get("area"), why, os.path.join(FMDIR, "tasks"),
+                                     stack=src.get("stack"), dry=DRY, log=log, owner=is_owner,
+                                     src=src.get("src") or src.get("q"))
+            if new:
+                made += 1
+                log(f"{cid}: card {'would be ' if DRY else ''}made for {O.pr_url(repo, num)} ({why})")
+                new_card = {"id": cid, "s": "backlog" if is_owner else "planned", "l": O.pr_url(repo, num),
+                            "t": f"Finish PR #{num} ({repo.split('/')[-1]}): left open after card {source} ended"}
+                items.append(new_card)
+                by_id[cid] = new_card
+                links.append((source, cid))
+        return links
+
+    # Phase 1: create orphan-pr-* cards for done sources first, then retarget all dependents once so multi-PR done
+    # blockers atomically retarget to every active orphan-pr-* before Phase 2 evaluates partial-card PRs.
+    p1_links = _process_cands(done_cands)
+    retargeted = retarget_dependents(items, extra_links=p1_links, dry=DRY)
+    p2_links = _process_cands(other_cands)
+    if p2_links:
+        retargeted += retarget_dependents(items, extra_links=p2_links, dry=DRY)
+    sweep(st, items)
+    st.setdefault("asked", {}).update(O.ASKED)  # asks posted this run (first post) count as asked
+    for it in items:  # an owner-decision card whose ask post failed: ask again once it works (never a silent row)
+        if (str(it.get("id", "")).startswith("orphan-pr-") and it.get("s") == "backlog" and it.get("owner") and not it.get("q")
+                and it["id"] not in st["asked"] and not DRY):
+            m = O.PR_URL.search(str(it.get("l") or ""))
+            if m:
+                rk = O._repo_key(m.group(1), m.group(2))
+                O.pr_state(rk, m.group(4))
+                u = O.owner_ask(FM_BIN, it["id"], rk, m.group(4), "Its card ended without an owner.", {**os.environ, "FM_BY": "fm-orphanheal"}, log)
+                val = u or O.ASKED.get(it["id"])
+                if val:
+                    st["asked"][it["id"]] = val
+    st.setdefault("asked", {}).update(O.ASKED)
+    if not DRY:
+        os.makedirs(os.path.dirname(STATE), exist_ok=True)
+        tmp = STATE + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(st, f)
+        os.replace(tmp, STATE)
+    print(f"fm-orphanheal: {made} new card(s)" + (f", {retargeted} blockedBy retargeted" if retargeted else ""))
+
+
+if __name__ == "__main__":
+    main()

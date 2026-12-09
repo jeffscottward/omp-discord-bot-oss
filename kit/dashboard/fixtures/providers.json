@@ -1,0 +1,1 @@
+{"generatedAt":1795663421581,"providers":[{"id":"anthropic","name":"Anthropic (Claude)","dot":"🟠","accounts":2,"state":"ok","worstPct":40,"nextReset":1795730400166,"note":"fixture","rows":[{"account":"a*1@*","name":"Claude","window":"7 Day","pct":40,"status":"ok","resetsAt":1795730400166}]}]}

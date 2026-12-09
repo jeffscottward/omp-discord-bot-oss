@@ -70,6 +70,8 @@ function writeAtomic(file: string, data: unknown): void {
   renameSync(tmp, file);
 }
 
+export const TMP_RE = /\b(?:python3?|bash|sh|zsh|bun|node|deno|perl|ruby|patch|source|apply|am|exec)\b[^;&|\n]*?(?:^|[\s'"=<(])\/tmp\//;
+
 export function createEntry(
   dir: string,
   req: Pick<Entry, "command" | "cwd" | "reason" | "channelId" | "sessionKey" | "runId">,
@@ -78,6 +80,8 @@ export function createEntry(
   ensureQueue(dir);
   if (!req.command.trim()) throw new Error("empty command");
   if (req.command.length > 8000) throw new Error("command too long");
+  // /tmp files are often gone before the owner taps Approve (ww2rupw4, uwzuwa9e failed so; 2026-11-14).
+  if (TMP_RE.test(req.command)) throw new Error("command runs a file from /tmp: put the script or patch in ~/.local/state/<tool>/proposals/ and use that path");
   let id = newId();
   while (DIRS.some((d) => existsSync(join(dir, d, `${id}.json`)))) id = newId();
   const e: Entry = { v: 1, id, createdAt: now, expiresAt: now + APPROVAL_TTL_MS, ...req };
@@ -141,6 +145,8 @@ export interface Posted {
   resultPosted?: boolean;
   /** URL of the Discord message that holds the Approve button (trusted mode). */
   url?: string;
+  /** Card needsyou-no-dead-links: id of the request message posted without trusted mode (Needs-you live step). */
+  msgId?: string;
 }
 
 export function writePosted(dir: string, p: Posted): void {

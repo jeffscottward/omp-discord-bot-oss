@@ -1,0 +1,1382 @@
+// Card host-code-ci-gate: scripts/bot-install CI gate, immutable archive releases, rollback,
+// ~/.local/bin symlinks, systemd unit installation, lock serialization, and static host-path audit.
+import { afterAll, describe, expect, test } from "bun:test";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+  watch,
+  writeFileSync,
+  type FSWatcher,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const REPO = resolve(import.meta.dir, "..", "..");
+const SCRIPT = join(REPO, "scripts/bot-install");
+const work = mkdtempSync(join(tmpdir(), "bot-install-"));
+afterAll(() => rmSync(work, { recursive: true, force: true }));
+
+const gitEnv = {
+  ...process.env,
+  GIT_AUTHOR_NAME: "t",
+  GIT_AUTHOR_EMAIL: "t@t",
+  GIT_COMMITTER_NAME: "t",
+  GIT_COMMITTER_EMAIL: "t@t",
+};
+
+function git(cwd: string, ...args: string[]): string {
+  const r = Bun.spawnSync(["git", "-C", cwd, ...args], { env: gitEnv });
+  if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed: ${r.stderr.toString()}`);
+  return r.stdout.toString().trim();
+}
+
+function makeFakeRepo(name: string) {
+  const repo = mkdtempSync(join(work, `${name}-`));
+  mkdirSync(join(repo, "kit/bin"), { recursive: true });
+  mkdirSync(join(repo, "kit/systemd"), { recursive: true });
+  mkdirSync(join(repo, "scripts"), { recursive: true });
+  mkdirSync(join(repo, "systemd"), { recursive: true });
+  mkdirSync(join(repo, "node_modules/pkg"), { recursive: true });
+
+  writeFileSync(join(repo, "bun.lock"), "lock-v1\n");
+  writeFileSync(join(repo, "node_modules/pkg/index.js"), "export const v = 1;\n");
+  writeFileSync(join(repo, "kit/bin/fm"), "#!/bin/sh\necho fm-v1\n", { mode: 0o755 });
+  writeFileSync(join(repo, "kit/bin/fm-jobwatch"), "#!/bin/sh\necho jw-v1\n", { mode: 0o755 });
+  writeFileSync(join(repo, "kit/bin/test_fm_jobwatch.py"), "#!/usr/bin/env python3\n", { mode: 0o755 });
+  writeFileSync(join(repo, "kit/bin/fm_links.py"), "X = 1\n");
+  writeFileSync(join(repo, "scripts/fm-spawn"), "#!/bin/sh\necho spawn-v1\n", { mode: 0o755 });
+  writeFileSync(join(repo, "scripts/fm-autogrind"), "#!/bin/sh\necho ag-v1\n", { mode: 0o755 });
+  writeFileSync(join(repo, "scripts/fm-audit"), "#!/bin/sh\necho audit-v1\n", { mode: 0o755 });
+  writeFileSync(join(repo, "scripts/fm-freeze"), "#!/bin/sh\necho freeze-v1\n", { mode: 0o755 });
+  writeFileSync(join(repo, "scripts/fm_decisions.py"), "D = 1\n");
+  writeFileSync(join(repo, "scripts/restart-when-idle.sh"), "#!/bin/sh\necho restart-v1\n", { mode: 0o755 });
+  writeFileSync(join(repo, "scripts/bot-install"), readFileSync(SCRIPT), { mode: 0o755 });
+  writeFileSync(join(repo, "systemd/omp-lofi-radio.service"), "[Service]\nWorkingDirectory=%h/.local/share/omp-discord-bot-live/current\n");
+  writeFileSync(
+    join(repo, "systemd/omp-discord-bot.service"),
+    "[Service]\nWorkingDirectory=%h/.local/share/omp-discord-bot-live/current\nExecStart=/usr/bin/bun src/main.ts\n",
+  );
+  writeFileSync(
+    join(repo, "systemd/daily-cleanup.steps"),
+    "idle 60 0 1 /usr/bin/python3 ~/.local/share/omp-discord-bot-live/current/scripts/purge-archive.py\n",
+  );
+  writeFileSync(join(repo, "kit/systemd/fm-coord.service"), "[Service]\nExecStart=/usr/bin/env python3 @KIT@/bin/fm-coord\n");
+  writeFileSync(join(repo, "kit/systemd/fm-needs-invariant.service"), "[Service]\nExecStart=/usr/bin/env python3 @KIT@/bin/fm-needs-invariant\n");
+  writeFileSync(join(repo, ".gitignore"), "node_modules/\n");
+
+  git(repo, "init", "-q", "-b", "main");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "v1");
+  return repo;
+}
+
+function makeCiStub(name: string, exitCode: number, msg: string) {
+  const p = join(work, name);
+  writeFileSync(p, `#!/bin/sh\necho "${msg} $1 $2"\nexit ${exitCode}\n`, { mode: 0o755 });
+  return p;
+}
+
+function runInstall(repo: string, root: string, bin: string, units: string, args: string[], env: Record<string, string> = {}) {
+  return Bun.spawnSync(["bash", SCRIPT, ...args], {
+    env: {
+      ...process.env,
+      BOT_INSTALL_REPO: repo,
+      BOT_INSTALL_DIR: root,
+      BOT_INSTALL_BIN_DIR: bin,
+      BOT_INSTALL_UNIT_DIR: units,
+      BOT_INSTALL_NO_SYSTEMCTL: "1",
+      BOT_INSTALL_NO_BUN_INSTALL: "1",
+      ...env,
+    },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+}
+
+describe("scripts/bot-install", () => {
+  test("refuses non-green CI SHA (exit 2) without creating release, bin symlinks, or units", () => {
+    const repo = makeFakeRepo("red");
+    const root = join(work, "red-root");
+    const bin = join(work, "red-bin");
+    const units = join(work, "red-units");
+    const redCi = makeCiStub("ci-red.sh", 1, "CI FAILED");
+
+    const r = runInstall(repo, root, bin, units, ["--ref", "HEAD"], { BOT_INSTALL_CI_GREEN: redCi });
+    expect(r.exitCode).toBe(2);
+    expect(r.stderr.toString()).toContain("is not CI green; nothing installed");
+    expect(existsSync(join(root, "current"))).toBe(false);
+    expect(existsSync(bin)).toBe(false);
+    expect(existsSync(units)).toBe(false);
+  });
+
+  test("installs green release from committed tree (ignoring dirty edits), links bin & atomic units, prunes old releases, and rolls back", () => {
+    const repo = makeFakeRepo("green");
+    const root = join(work, "green-root");
+    const bin = join(work, "green-bin");
+    const units = join(work, "green-units");
+    const greenCi = makeCiStub("ci-green.sh", 0, "CI GREEN");
+    mkdirSync(bin, { recursive: true });
+    mkdirSync(units, { recursive: true });
+
+    // Pre-existing legacy checkout symlinks + unit symlink to verify replacement.
+    symlinkSync("/home/owner/Github/tools/omp-discord-bot/scripts/fm_decisions.py", join(bin, "fm_decisions.py"));
+    symlinkSync("/some/unrelated/tool/fm_flow.py", join(bin, "fm_flow.py"));
+    symlinkSync("/home/owner/Github/tools/omp-discord-bot/systemd/omp-discord-bot.service", join(units, "omp-discord-bot.service"));
+
+    // Dirty edit in checkout must NEVER enter archived release.
+    writeFileSync(join(repo, "kit/bin/fm"), "#!/bin/sh\necho DIRTY-UNCOMMITTED\n", { mode: 0o755 });
+
+    const sha1 = git(repo, "rev-parse", "HEAD");
+    const r1 = runInstall(repo, root, bin, units, ["--ref", "HEAD"], { BOT_INSTALL_CI_GREEN: greenCi });
+    expect(r1.exitCode).toBe(0);
+    expect(r1.stdout.toString().trim().split("\n").at(-1)).toBe(`bot-install: installed ${sha1.slice(0, 12)} into ${root}/current`);
+
+    expect(readlinkSync(join(root, "current"))).toBe(`releases/${sha1.slice(0, 12)}`);
+    expect(readFileSync(join(root, "current/INSTALLED_FROM"), "utf8").trim()).toBe(sha1);
+    expect(readFileSync(join(root, "current/INSTALLED_REPO"), "utf8").trim()).toBe(repo);
+    // Archive ran committed v1, ignoring dirty checkout edit.
+    expect(Bun.spawnSync([join(bin, "fm")]).stdout.toString().trim()).toBe("fm-v1");
+    // Mutable checkout node_modules must NEVER be copied into a fresh release.
+    expect(existsSync(join(root, "current/node_modules"))).toBe(false);
+    // Seed verified node_modules in installed current; v2 with matching bun.lock reflinks from current (not checkout).
+    mkdirSync(join(root, "current/node_modules/verified-pkg"), { recursive: true });
+    writeFileSync(join(root, "current/node_modules/verified-pkg/index.js"), "export const ok = true;\n");
+
+    // Bin symlinks point into $root/current/... and skip test_*.py.
+    expect(readlinkSync(join(bin, "fm"))).toBe(join(root, "current/kit/bin/fm"));
+    expect(readlinkSync(join(bin, "fm-jobwatch"))).toBe(join(root, "current/kit/bin/fm-jobwatch"));
+    expect(existsSync(join(bin, "test_fm_jobwatch.py"))).toBe(false);
+    expect(readlinkSync(join(bin, "fm-spawn"))).toBe(join(root, "current/scripts/fm-spawn"));
+    expect(readlinkSync(join(bin, "bot-install"))).toBe(join(root, "current/scripts/bot-install"));
+    expect(readlinkSync(join(bin, "bot-restart"))).toBe(join(root, "current/scripts/restart-when-idle.sh"));
+    // Legacy checkout link updated; unrelated link left untouched.
+    expect(readlinkSync(join(bin, "fm_decisions.py"))).toBe(join(root, "current/scripts/fm_decisions.py"));
+    expect(readlinkSync(join(bin, "fm_flow.py"))).toBe("/some/unrelated/tool/fm_flow.py");
+
+    // Unit symlink replaced with regular copy, custom BOT_INSTALL_DIR substituted in service & .steps.
+    expect(lstatSync(join(units, "omp-discord-bot.service")).isSymbolicLink()).toBe(false);
+    expect(readFileSync(join(units, "omp-discord-bot.service"), "utf8")).toContain(`WorkingDirectory=${root}/current`);
+    expect(readFileSync(join(units, "fm-coord.service"), "utf8")).toContain(`${root}/current/kit/bin/fm-coord`);
+    expect(readFileSync(join(units, "fm-needs-invariant.service"), "utf8")).toContain(`${root}/current/kit/bin/fm-needs-invariant`);
+    expect(readFileSync(join(root, "current/systemd/daily-cleanup.steps"), "utf8")).toContain(`${root}/current/scripts/purge-archive.py`);
+
+    // Rollback with no previous release fails exit 1.
+    const rbFail = runInstall(repo, root, bin, units, ["--rollback"]);
+    expect(rbFail.exitCode).toBe(1);
+
+    // Commit v2 (also removing fm-jobwatch to verify dangling symlink pruning) and install.
+    writeFileSync(join(repo, "kit/bin/fm"), "#!/bin/sh\necho fm-v2\n", { mode: 0o755 });
+    rmSync(join(repo, "kit/bin/fm-jobwatch"));
+    git(repo, "add", "-A");
+    git(repo, "commit", "-qm", "v2");
+    const sha2 = git(repo, "rev-parse", "HEAD");
+    const r2 = runInstall(repo, root, bin, units, ["--ref", "HEAD"], { BOT_INSTALL_CI_GREEN: greenCi });
+    expect(r2.exitCode).toBe(0);
+    expect(Bun.spawnSync([join(bin, "fm")]).stdout.toString().trim()).toBe("fm-v2");
+    expect(readlinkSync(join(root, "previous"))).toBe(`releases/${sha1.slice(0, 12)}`);
+    // Dangling symlink pointing into $root/current/ was pruned.
+    expect(existsSync(join(bin, "fm-jobwatch"))).toBe(false);
+    // Verified node_modules was reflinked from prior installed release (not mutable checkout).
+    expect(existsSync(join(root, "current/node_modules/verified-pkg/index.js"))).toBe(true);
+    expect(existsSync(join(root, "current/node_modules/pkg"))).toBe(false);
+
+    // Commit v3 and install -> sha1 release must be pruned (only current=sha3 + previous=sha2 remain).
+    writeFileSync(join(repo, "kit/bin/fm"), "#!/bin/sh\necho fm-v3\n", { mode: 0o755 });
+    git(repo, "add", "-A");
+    git(repo, "commit", "-qm", "v3");
+    const sha3 = git(repo, "rev-parse", "HEAD");
+    const r3 = runInstall(repo, root, bin, units, ["--ref", "HEAD"], { BOT_INSTALL_CI_GREEN: greenCi });
+    expect(r3.exitCode).toBe(0);
+    const rels = readdirSync(join(root, "releases")).sort();
+    expect(rels).toEqual([sha2.slice(0, 12), sha3.slice(0, 12)].sort());
+
+    // Rollback restores v2 atomically.
+    const rb = runInstall(repo, root, bin, units, ["--rollback"]);
+    expect(rb.exitCode).toBe(0);
+    expect(rb.stdout.toString().trim().split("\n").at(-1)).toBe(`bot-install: rolled back to ${sha2.slice(0, 12)}`);
+    expect(Bun.spawnSync([join(bin, "fm")]).stdout.toString().trim()).toBe("fm-v2");
+    expect(readlinkSync(join(root, "previous"))).toBe(`releases/${sha3.slice(0, 12)}`);
+
+    // Rollback when current symlink is missing still restores previous cleanly.
+    rmSync(join(root, "current"));
+    const rbMissingCur = runInstall(repo, root, bin, units, ["--rollback"]);
+    expect(rbMissingCur.exitCode).toBe(0);
+    expect(readlinkSync(join(root, "current"))).toBe(`releases/${sha3.slice(0, 12)}`);
+    expect(existsSync(join(root, "previous"))).toBe(false);
+  });
+
+  test("replaces truncated/mismatched release dir without ENOTEMPTY and repairs drifted bin links idempotently", () => {
+    const repo = makeFakeRepo("trunc");
+    const root = join(work, "trunc-root");
+    const bin = join(work, "trunc-bin");
+    const units = join(work, "trunc-units");
+    const sha = git(repo, "rev-parse", "HEAD");
+
+    // Pre-create a non-empty truncated dir at releases/<sha12> with wrong INSTALLED_FROM.
+    const badRel = join(root, "releases", sha.slice(0, 12));
+    mkdirSync(join(badRel, "junk"), { recursive: true });
+    writeFileSync(join(badRel, "INSTALLED_FROM"), "0000000000000000000000000000000000000000\n");
+
+    const r = runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"]);
+    expect(r.exitCode).toBe(0);
+    expect(readFileSync(join(root, "current/INSTALLED_FROM"), "utf8").trim()).toBe(sha);
+    expect(existsSync(join(root, "current/junk"))).toBe(false);
+
+    // Drift bin symlink and re-install same SHA -> repairs link idempotently.
+    rmSync(join(bin, "fm"));
+    symlinkSync("/wrong/target", join(bin, "fm"));
+    const r2 = runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"]);
+    expect(r2.exitCode).toBe(0);
+    expect(readlinkSync(join(bin, "fm"))).toBe(join(root, "current/kit/bin/fm"));
+  });
+
+  test("fails closed (exit 2) when sibling ci-green.sh is missing instead of running checkout ci-green.sh", () => {
+    const repo = makeFakeRepo("noci");
+    const root = join(work, "noci-root");
+    const bin = join(work, "noci-bin");
+    const units = join(work, "noci-units");
+    // Put a permissive ci-green.sh in the mutable checkout; isolated copy of bot-install has no sibling ci-green.sh.
+    writeFileSync(join(repo, "scripts/ci-green.sh"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const isolated = mkdtempSync(join(work, "iso-"));
+    mkdirSync(join(isolated, "scripts"));
+    writeFileSync(join(isolated, "scripts/bot-install"), readFileSync(SCRIPT), { mode: 0o755 });
+
+    const r = Bun.spawnSync(["bash", join(isolated, "scripts/bot-install"), "--ref", "HEAD"], {
+      env: {
+        ...process.env,
+        BOT_INSTALL_REPO: repo,
+        BOT_INSTALL_DIR: root,
+        BOT_INSTALL_BIN_DIR: bin,
+        BOT_INSTALL_UNIT_DIR: units,
+        BOT_INSTALL_NO_SYSTEMCTL: "1",
+        BOT_INSTALL_NO_BUN_INSTALL: "1",
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(r.exitCode).toBe(2);
+    expect(r.stderr.toString()).toContain("CI gate script is missing or not executable");
+    expect(existsSync(join(root, "current"))).toBe(false);
+  });
+
+  test("dangling current symlink preserves valid previous release instead of overwriting it", () => {
+    const repo = makeFakeRepo("dangle");
+    const root = join(work, "dangle-root");
+    const bin = join(work, "dangle-bin");
+    const units = join(work, "dangle-units");
+
+    const sha1 = git(repo, "rev-parse", "HEAD");
+    expect(runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"]).exitCode).toBe(0);
+    // Point previous to valid sha1 and break current to a dangling path.
+    symlinkSync(`releases/${sha1.slice(0, 12)}`, join(root, "previous"));
+    rmSync(join(root, "current"));
+    symlinkSync("releases/nonexistent", join(root, "current"));
+
+    writeFileSync(join(repo, "kit/bin/fm"), "#!/bin/sh\necho fm-v2\n", { mode: 0o755 });
+    git(repo, "add", "-A");
+    git(repo, "commit", "-qm", "v2");
+    expect(runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"]).exitCode).toBe(0);
+    // Valid previous was preserved, not overwritten with releases/nonexistent.
+    expect(readlinkSync(join(root, "previous"))).toBe(`releases/${sha1.slice(0, 12)}`);
+    expect(existsSync(join(root, "releases", sha1.slice(0, 12)))).toBe(true);
+  });
+
+  test("enforces .install.lock serialization (exits 1 on lock timeout)", async () => {
+    const repo = makeFakeRepo("lock");
+    const root = join(work, "lock-root");
+    const bin = join(work, "lock-bin");
+    const units = join(work, "lock-units");
+    mkdirSync(root, { recursive: true });
+    const lockPath = join(root, ".install.lock");
+
+    // Hold lock in background process and wait deterministically for stdout signal once locked.
+    const holder = Bun.spawn(["flock", lockPath, "sh", "-c", "echo locked; exec sleep 10"], { stdout: "pipe", stderr: "ignore" });
+    const reader = holder.stdout.getReader();
+    await reader.read();
+    reader.releaseLock();
+    try {
+      const r = runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"], {
+        BOT_INSTALL_LOCK: lockPath,
+        BOT_INSTALL_LOCK_WAIT: "1",
+      });
+      expect(r.exitCode).toBe(1);
+      expect(r.stderr.toString()).toContain("install lock");
+    } finally {
+      holder.kill();
+      await holder.exited;
+    }
+  });
+
+  test("kit/install.sh --force never reverts ~/.local/bin symlinks back to checkout when a CI-gated release is installed", () => {
+    const repo = makeFakeRepo("kitguard");
+    const root = join(work, "kitguard-root");
+    const bin = join(work, "kitguard-bin");
+    const units = join(work, "kitguard-units");
+    expect(runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"]).exitCode).toBe(0);
+
+    const scratchHome = mkdtempSync(join(work, "kithome-"));
+    const kitEnv = join(scratchHome, "kit.env");
+    writeFileSync(kitEnv, `OMP_BOT_REPO="${repo}"\n`);
+    const r = Bun.spawnSync(["bash", join(REPO, "kit/install.sh"), "--force", "--prefix", bin], {
+      env: { ...process.env, HOME: scratchHome, OMP_KIT_ENV: kitEnv, BOT_INSTALL_DIR: root },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(r.exitCode).toBe(0);
+    // Links MUST remain pointed at $root/current/... and NEVER revert to mutable $repo.
+    expect(readlinkSync(join(bin, "fm"))).toBe(join(root, "current/kit/bin/fm"));
+    expect(readlinkSync(join(bin, "fm-spawn"))).toBe(join(root, "current/scripts/fm-spawn"));
+    expect(readlinkSync(join(bin, "fm-audit"))).toBe(join(root, "current/scripts/fm-audit"));
+    expect(readlinkSync(join(bin, "fm-autogrind"))).toBe(join(root, "current/scripts/fm-autogrind"));
+    const renderedUnit = readFileSync(join(scratchHome, ".config/systemd/user/fm-coord.service"), "utf8");
+    expect(renderedUnit).toContain(join(root, "current/kit/bin/fm-coord"));
+    expect(renderedUnit).not.toContain(repo);
+  });
+
+
+  test("card dash-web-release-sync: syncs kit/dashboard/web/* on install and rollback, preserves tracker data, respects --no-web", () => {
+    const repo = makeFakeRepo("websync");
+    mkdirSync(join(repo, "kit/dashboard/web"), { recursive: true });
+    writeFileSync(join(repo, "kit/dashboard/web/index.html"), "<html>v1</html>\n");
+    writeFileSync(join(repo, "kit/dashboard/web/app.js"), "console.log('v1');\n");
+    git(repo, "add", "kit/dashboard/web");
+    git(repo, "commit", "-m", "web v1");
+
+    const root = join(work, "websync-root");
+    const bin = join(work, "websync-bin");
+    const units = join(work, "websync-units");
+    const web = join(work, "websync-web");
+    mkdirSync(web, { recursive: true });
+    writeFileSync(join(web, "items.json"), '{"updated":"keep","items":[]}\n');
+
+    const r1 = runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"], {
+      BOT_INSTALL_WEB_DIR: web,
+    });
+    expect(r1.exitCode).toBe(0);
+    expect(readFileSync(join(web, "index.html"), "utf8")).toBe("<html>v1</html>\n");
+    expect(readFileSync(join(web, "app.js"), "utf8")).toBe("console.log('v1');\n");
+    expect(readFileSync(join(web, "items.json"), "utf8")).toBe('{"updated":"keep","items":[]}\n');
+
+    // Commit v2 web assets and install.
+    writeFileSync(join(repo, "kit/dashboard/web/index.html"), "<html>v2</html>\n");
+    writeFileSync(join(repo, "kit/dashboard/web/app.js"), "console.log('v2');\n");
+    git(repo, "add", "kit/dashboard/web");
+    git(repo, "commit", "-m", "web v2");
+
+    // --no-web skips updating web assets.
+    const rNoWeb = runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check", "--no-web"], {
+      BOT_INSTALL_WEB_DIR: web,
+    });
+    expect(rNoWeb.exitCode).toBe(0);
+    expect(readFileSync(join(web, "app.js"), "utf8")).toBe("console.log('v1');\n");
+
+    // Install v2 with web sync enabled (new commit v3 so current advances).
+    writeFileSync(join(repo, "kit/dashboard/web/app.js"), "console.log('v3');\n");
+    git(repo, "add", "kit/dashboard/web");
+    git(repo, "commit", "-m", "web v3");
+    const r3 = runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"], {
+      BOT_INSTALL_WEB_DIR: web,
+    });
+    expect(r3.exitCode).toBe(0);
+    expect(readFileSync(join(web, "index.html"), "utf8")).toBe("<html>v2</html>\n");
+    expect(readFileSync(join(web, "app.js"), "utf8")).toBe("console.log('v3');\n");
+    expect(readFileSync(join(web, "items.json"), "utf8")).toBe('{"updated":"keep","items":[]}\n');
+
+    // Simulate hand-edited live drift (differs from previous release v3) -> backed up before overwrite.
+    // r3 may already have backed up the --no-web leftover (v1 differs from release v2); its stamp has one-second
+    // resolution, so count only the backups r4 adds (CI pipeline 1902 saw 2 when r3 and r4 ran in different seconds).
+    const isBak = (f: string) => f.startsWith("app.js.bak-bot-install-");
+    const before = new Map(readdirSync(web).filter(isBak).map((f) => [f, readFileSync(join(web, f), "utf8")]));
+    writeFileSync(join(web, "app.js"), "console.log('hand-edit');\n");
+    writeFileSync(join(repo, "kit/dashboard/web/app.js"), "console.log('v4');\n");
+    git(repo, "add", "kit/dashboard/web");
+    git(repo, "commit", "-m", "web v4");
+    const r4 = runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"], {
+      BOT_INSTALL_WEB_DIR: web,
+    });
+    expect(r4.exitCode).toBe(0);
+    expect(readFileSync(join(web, "app.js"), "utf8")).toBe("console.log('v4');\n");
+    const backups = readdirSync(web).filter(isBak).filter((f) => before.get(f) !== readFileSync(join(web, f), "utf8"));
+    expect(backups.length).toBe(1);
+    expect(readFileSync(join(web, backups[0]!), "utf8")).toBe("console.log('hand-edit');\n");
+
+    // Rollback restores previous release's web assets (v3).
+    const rb = runInstall(repo, root, bin, units, ["--rollback"], {
+      BOT_INSTALL_WEB_DIR: web,
+    });
+    expect(rb.exitCode).toBe(0);
+    expect(readFileSync(join(web, "app.js"), "utf8")).toBe("console.log('v3');\n");
+    expect(readFileSync(join(web, "items.json"), "utf8")).toBe('{"updated":"keep","items":[]}\n');
+  });
+
+  test("card dash-web-release-sync: kit/install.sh --check flags kit/dashboard/web/* drift in FM_DIR", () => {
+    const scratchHome = mkdtempSync(join(work, "webcheck-"));
+    const fmDir = join(scratchHome, "fm");
+    const binDir = join(scratchHome, "bin");
+    mkdirSync(fmDir, { recursive: true });
+    mkdirSync(binDir, { recursive: true });
+
+    // Copy kit/dashboard/web/index.html verbatim -> --check passes.
+    writeFileSync(join(fmDir, "index.html"), readFileSync(join(REPO, "kit/dashboard/web/index.html")));
+    const ok = Bun.spawnSync(["bash", join(REPO, "kit/install.sh"), "--check", "--prefix", binDir], {
+      env: { ...process.env, HOME: scratchHome, FM_DIR: fmDir },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(ok.exitCode).toBe(0);
+
+    // Mutate FM_DIR/index.html -> --check fails with DRIFT on stderr.
+    writeFileSync(join(fmDir, "index.html"), "<html>drifted</html>\n");
+    const bad = Bun.spawnSync(["bash", join(REPO, "kit/install.sh"), "--check", "--prefix", binDir], {
+      env: { ...process.env, HOME: scratchHome, FM_DIR: fmDir },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(bad.exitCode).toBe(1);
+    expect(bad.stderr.toString()).toContain("DRIFT");
+    expect(bad.stderr.toString()).toContain("index.html");
+  });
+
+  test("card unit-firstmate-tests-fix: kit/install.sh --force never overwrites FM_DIR dashboard assets from a mutable checkout when a CI-gated release is installed", () => {
+    const repo = makeFakeRepo("kitwebguard");
+    mkdirSync(join(repo, "kit/dashboard/web"), { recursive: true });
+    mkdirSync(join(repo, "kit/dashboard/docs"), { recursive: true });
+    mkdirSync(join(repo, "kit/reports"), { recursive: true });
+    writeFileSync(join(repo, "kit/install.sh"), readFileSync(join(REPO, "kit/install.sh")), { mode: 0o755 });
+    writeFileSync(join(repo, "kit/dashboard/web/index.html"), "<html>v1</html>\n");
+    writeFileSync(join(repo, "kit/dashboard/web/app.js"), "console.log('v1');\n");
+    writeFileSync(join(repo, "kit/dashboard/docs/flow.md"), "# v1\n");
+    writeFileSync(join(repo, "kit/reports/report.css"), "body { color: #fff; }\n");
+    git(repo, "add", "kit");
+    git(repo, "commit", "-qm", "kit web v1");
+
+    const root = join(work, "kitwebguard-root");
+    const bin = join(work, "kitwebguard-bin");
+    const units = join(work, "kitwebguard-units");
+    const scratchHome = mkdtempSync(join(work, "kitwebhome-"));
+    const reportsWeb = join(scratchHome, "reports-web");
+    const web = join(reportsWeb, "firstmate");
+    mkdirSync(web, { recursive: true });
+
+    expect(
+      runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"], {
+        BOT_INSTALL_WEB_DIR: web,
+      }).exitCode,
+    ).toBe(0);
+
+    // Mutate the checkout/worktree with unreleased v2 web/docs/css files.
+    writeFileSync(join(repo, "kit/dashboard/web/index.html"), "<html>v2-checkout</html>\n");
+    writeFileSync(join(repo, "kit/dashboard/web/app.js"), "console.log('v2-checkout');\n");
+    writeFileSync(join(repo, "kit/dashboard/docs/flow.md"), "# v2-checkout\n");
+    writeFileSync(join(repo, "kit/reports/report.css"), "body { color: red; }\n");
+
+    const kitEnv = join(scratchHome, "kit.env");
+    writeFileSync(kitEnv, `OMP_BOT_REPO="${repo}"\nREPORTS_WEB_DIR="${reportsWeb}"\nFM_DIR="${web}"\n`);
+    const r = Bun.spawnSync(["bash", join(repo, "kit/install.sh"), "--force", "--prefix", bin], {
+      env: { ...process.env, HOME: scratchHome, OMP_KIT_ENV: kitEnv, BOT_INSTALL_DIR: root },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(r.exitCode).toBe(0);
+    expect(readFileSync(join(web, "index.html"), "utf8")).toBe("<html>v1</html>\n");
+    expect(readFileSync(join(web, "app.js"), "utf8")).toBe("console.log('v1');\n");
+    expect(readFileSync(join(web, "flow.md"), "utf8")).toBe("# v1\n");
+    expect(readlinkSync(join(reportsWeb, "assets/report.css"))).toBe(join(root, "current/kit/reports/report.css"));
+
+    // Live release --check stays clean (zero drift).
+    const chk = Bun.spawnSync(["bash", join(root, "current/kit/install.sh"), "--check", "--prefix", bin], {
+      env: { ...process.env, HOME: scratchHome, OMP_KIT_ENV: kitEnv, BOT_INSTALL_DIR: root },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(chk.exitCode).toBe(0);
+
+    // Hand-drifted FM_DIR/app.js is repaired back to the CI-gated live release (v1), never checkout v2.
+    writeFileSync(join(web, "app.js"), "console.log('hand-edit');\n");
+    const repair = Bun.spawnSync(["bash", join(repo, "kit/install.sh"), "--force", "--prefix", bin], {
+      env: { ...process.env, HOME: scratchHome, OMP_KIT_ENV: kitEnv, BOT_INSTALL_DIR: root },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(repair.exitCode).toBe(0);
+    expect(readFileSync(join(web, "app.js"), "utf8")).toBe("console.log('v1');\n");
+  });
+
+  test("card unit-firstmate-tests-fix: kit/install.sh --check from an immutable release serializes on .install.lock and re-resolves current after concurrent bot-install", async () => {
+    const repo = makeFakeRepo("kitdriftlock");
+    mkdirSync(join(repo, "kit/dashboard/web"), { recursive: true });
+    writeFileSync(join(repo, "kit/install.sh"), readFileSync(join(REPO, "kit/install.sh")), { mode: 0o755 });
+    writeFileSync(join(repo, "kit/dashboard/web/index.html"), "<html>v1</html>\n");
+    writeFileSync(join(repo, "kit/dashboard/web/app.js"), "console.log('v1');\n");
+    git(repo, "add", "kit");
+    git(repo, "commit", "-qm", "drift v1");
+    const sha1 = git(repo, "rev-parse", "HEAD");
+
+    const root = join(work, "kitdriftlock-root");
+    const bin = join(work, "kitdriftlock-bin");
+    const units = join(work, "kitdriftlock-units");
+    const scratchHome = mkdtempSync(join(work, "kitdrifthome-"));
+    const web = join(scratchHome, "fm");
+    mkdirSync(web, { recursive: true });
+
+    expect(
+      runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"], {
+        BOT_INSTALL_WEB_DIR: web,
+      }).exitCode,
+    ).toBe(0);
+    const oldCheck = join(root, "releases", sha1.slice(0, 12), "kit/install.sh");
+
+    // Upgrade to v2 while a test process still holds the path to v1's kit/install.sh.
+    writeFileSync(join(repo, "kit/bin/fm"), "#!/bin/sh\necho fm-v2\n", { mode: 0o755 });
+    writeFileSync(join(repo, "kit/dashboard/web/index.html"), "<html>v2</html>\n");
+    writeFileSync(join(repo, "kit/dashboard/web/app.js"), "console.log('v2');\n");
+    git(repo, "add", "kit");
+    git(repo, "commit", "-qm", "drift v2");
+    const sha2 = git(repo, "rev-parse", "HEAD");
+
+    expect(
+      runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"], {
+        BOT_INSTALL_WEB_DIR: web,
+      }).exitCode,
+    ).toBe(0);
+
+    // Invoking the superseded v1 release's --check (without BOT_INSTALL_DIR set) re-resolves current (v2) and passes.
+    const cleanEnv: Record<string, string | undefined> = { ...process.env, HOME: scratchHome, FM_DIR: web };
+    delete cleanEnv.BOT_INSTALL_DIR;
+    delete cleanEnv.BOT_INSTALL_LOCK;
+    const upgraded = Bun.spawnSync(["bash", oldCheck, "--check", "--prefix", bin], {
+      env: cleanEnv,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(upgraded.exitCode).toBe(0);
+    expect(upgraded.stdout.toString()).toContain(`releases/${sha2.slice(0, 12)}/kit`);
+
+    // Genuine drift in FM_DIR is still flagged.
+    writeFileSync(join(web, "app.js"), "console.log('real-drift');\n");
+    const drifted = Bun.spawnSync(["bash", oldCheck, "--check", "--prefix", bin], {
+      env: cleanEnv,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(drifted.exitCode).toBe(1);
+    expect(drifted.stderr.toString()).toContain("DRIFT");
+    expect(drifted.stderr.toString()).toContain("app.js");
+
+    // Mid-install serialization: while exclusive .install.lock is held and FM_DIR is transiently inconsistent,
+    // --check blocks on shared flock until the lock holder finishes syncing and releases the lock.
+    const lockPath = join(root, ".install.lock");
+    const holder = Bun.spawn(["flock", lockPath, "sh", "-c", "echo locked; read _"], {
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "ignore",
+    });
+    const reader = holder.stdout.getReader();
+    await reader.read();
+    reader.releaseLock();
+    let checker: ReturnType<typeof Bun.spawn> | undefined;
+    try {
+      writeFileSync(join(web, "app.js"), "console.log('mid-deploy');\n");
+      checker = Bun.spawn(["bash", oldCheck, "--check", "--prefix", bin], {
+        env: { ...cleanEnv, BOT_INSTALL_LOCK_WAIT: "5" },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      await Bun.sleep(150);
+      expect(checker.exitCode).toBeNull();
+      writeFileSync(join(web, "app.js"), "console.log('v2');\n");
+      holder.stdin.end();
+      await holder.exited;
+      const rc = await checker.exited;
+      expect(rc).toBe(0);
+    } finally {
+      try { holder.stdin.end(); } catch {}
+      holder.kill();
+      await holder.exited;
+      if (checker && checker.exitCode === null) {
+        checker.kill();
+        await checker.exited;
+      }
+    }
+
+    // Lock timeout fails closed (exit 1).
+    const blocker = Bun.spawn(["flock", lockPath, "sh", "-c", "echo locked; read _"], {
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "ignore",
+    });
+    const breader = blocker.stdout.getReader();
+    await breader.read();
+    breader.releaseLock();
+    try {
+      const timedOut = Bun.spawnSync(["bash", oldCheck, "--check", "--prefix", bin], {
+        env: { ...cleanEnv, BOT_INSTALL_LOCK_WAIT: "1" },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(timedOut.exitCode).toBe(1);
+      expect(timedOut.stderr.toString()).toContain("install lock");
+    } finally {
+      try { blocker.stdin.end(); } catch {}
+      blocker.kill();
+      await blocker.exited;
+    }
+  });
+
+  test("card build-running-fm-gates-fallback: bot-install maintains FM_DIR build-running.py and build-index.py symlinks on install, repair, rollback, and respects --no-web", () => {
+    const repo = makeFakeRepo("dashscripts");
+    mkdirSync(join(repo, "kit/dashboard/web"), { recursive: true });
+    writeFileSync(join(repo, "kit/dashboard/web/index.html"), "<html>v1</html>\n");
+    writeFileSync(join(repo, "kit/dashboard/build-running.py"), "#!/usr/bin/python3\n# v1\n", { mode: 0o755 });
+    writeFileSync(join(repo, "kit/dashboard/build-index.py"), "#!/usr/bin/python3\n# v1\n", { mode: 0o755 });
+    git(repo, "add", "kit/dashboard");
+    git(repo, "commit", "-qm", "dash scripts v1");
+
+    const root = join(work, "dashscripts-root");
+    const bin = join(work, "dashscripts-bin");
+    const units = join(work, "dashscripts-units");
+    const web = join(work, "dashscripts-web");
+    mkdirSync(web, { recursive: true });
+
+    // Seed pre-existing plain copies (one hand-edited, one identical to v1).
+    writeFileSync(join(web, "build-running.py"), "#!/usr/bin/python3\n# hand-edited-plain-copy\n");
+    writeFileSync(join(web, "build-index.py"), "#!/usr/bin/python3\n# v1\n");
+
+    const r1 = runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"], {
+      BOT_INSTALL_WEB_DIR: web,
+    });
+    expect(r1.exitCode).toBe(0);
+
+    // Both runner scripts become atomic symlinks to $root/current/kit/dashboard/*.
+    expect(lstatSync(join(web, "build-running.py")).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(join(web, "build-running.py"))).toBe(join(root, "current/kit/dashboard/build-running.py"));
+    expect(lstatSync(join(web, "build-index.py")).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(join(web, "build-index.py"))).toBe(join(root, "current/kit/dashboard/build-index.py"));
+    expect(readFileSync(join(web, "build-running.py"), "utf8")).toContain("# v1");
+
+    // Hand-edited plain copy was backed up; byte-identical copy created no backup clutter.
+    const brBaks = readdirSync(web).filter((f) => f.startsWith("build-running.py.bak-bot-install-"));
+    const biBaks = readdirSync(web).filter((f) => f.startsWith("build-index.py.bak-bot-install-"));
+    expect(brBaks.length).toBe(1);
+    expect(readFileSync(join(web, brBaks[0]!), "utf8")).toContain("# hand-edited-plain-copy");
+    expect(biBaks.length).toBe(0);
+
+    // Commit v2 and verify --no-web leaves drifted symlink untouched, then full install repairs it.
+    writeFileSync(join(repo, "kit/dashboard/build-running.py"), "#!/usr/bin/python3\n# v2\n", { mode: 0o755 });
+    writeFileSync(join(repo, "kit/dashboard/build-index.py"), "#!/usr/bin/python3\n# v2\n", { mode: 0o755 });
+    git(repo, "add", "kit/dashboard");
+    git(repo, "commit", "-qm", "dash scripts v2");
+
+    // Replace build-running.py with a stale checkout symlink and verify --no-web skips it.
+    rmSync(join(web, "build-running.py"));
+    symlinkSync(join(repo, "kit/dashboard/build-running.py"), join(web, "build-running.py"));
+    const rNoWeb = runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check", "--no-web"], {
+      BOT_INSTALL_WEB_DIR: web,
+    });
+    expect(rNoWeb.exitCode).toBe(0);
+    expect(readlinkSync(join(web, "build-running.py"))).toBe(join(repo, "kit/dashboard/build-running.py"));
+
+    // Full install repairs stale checkout symlink back to $root/current/kit/dashboard/build-running.py.
+    const r2 = runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"], {
+      BOT_INSTALL_WEB_DIR: web,
+    });
+    expect(r2.exitCode).toBe(0);
+    expect(readlinkSync(join(web, "build-running.py"))).toBe(join(root, "current/kit/dashboard/build-running.py"));
+    expect(readFileSync(join(web, "build-running.py"), "utf8")).toContain("# v2");
+
+    // Break symlink with a plain file matching v2, then --rollback restores symlink to v1 without extra backup.
+    rmSync(join(web, "build-index.py"));
+    writeFileSync(join(web, "build-index.py"), "#!/usr/bin/python3\n# v2\n");
+    const rb = runInstall(repo, root, bin, units, ["--rollback"], {
+      BOT_INSTALL_WEB_DIR: web,
+    });
+    expect(rb.exitCode).toBe(0);
+    expect(lstatSync(join(web, "build-index.py")).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(join(web, "build-index.py"))).toBe(join(root, "current/kit/dashboard/build-index.py"));
+    expect(readFileSync(join(web, "build-index.py"), "utf8")).toContain("# v1");
+    expect(readdirSync(web).filter((f) => f.startsWith("build-index.py.bak-bot-install-")).length).toBe(0);
+  });
+
+  test("card build-running-fm-gates-fallback: kit/install.sh installs and --check drift-checks FM_DIR dashboard runner symlinks", () => {
+    const repo = makeFakeRepo("dashcheck");
+    mkdirSync(join(repo, "kit/dashboard/web"), { recursive: true });
+    writeFileSync(join(repo, "kit/install.sh"), readFileSync(join(REPO, "kit/install.sh")), { mode: 0o755 });
+    writeFileSync(join(repo, "kit/dashboard/web/index.html"), "<html>v1</html>\n");
+    writeFileSync(join(repo, "kit/dashboard/build-running.py"), "#!/usr/bin/python3\n# v1\n", { mode: 0o755 });
+    writeFileSync(join(repo, "kit/dashboard/build-index.py"), "#!/usr/bin/python3\n# v1\n", { mode: 0o755 });
+    git(repo, "add", "kit");
+    git(repo, "commit", "-qm", "dash check v1");
+
+    const root = join(work, "dashcheck-root");
+    const bin = join(work, "dashcheck-bin");
+    const units = join(work, "dashcheck-units");
+    const scratchHome = mkdtempSync(join(work, "dashcheck-home-"));
+    const web = join(scratchHome, "fm");
+    mkdirSync(web, { recursive: true });
+
+    expect(
+      runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"], {
+        BOT_INSTALL_WEB_DIR: web,
+      }).exitCode,
+    ).toBe(0);
+
+    const kitEnv = join(scratchHome, "kit.env");
+    writeFileSync(kitEnv, `OMP_BOT_REPO="${repo}"\nFM_DIR="${web}"\n`);
+    const baseEnv = { ...process.env, HOME: scratchHome, OMP_KIT_ENV: kitEnv, BOT_INSTALL_DIR: root };
+
+    // 1. Live release --check passes when symlinks point into current release.
+    const liveCheck = join(root, "current/kit/install.sh");
+    const okLive = Bun.spawnSync(["bash", liveCheck, "--check", "--prefix", bin], {
+      env: baseEnv,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(okLive.exitCode).toBe(0);
+
+    // 2. Checkout --check also passes when checkout matches the installed live release.
+    const okCheckout = Bun.spawnSync(["bash", join(repo, "kit/install.sh"), "--check", "--prefix", bin], {
+      env: baseEnv,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(okCheckout.exitCode).toBe(0);
+
+    // 3. Replacing build-running.py with a byte-identical PLAIN FILE must still fail --check with DRIFT.
+    rmSync(join(web, "build-running.py"));
+    writeFileSync(join(web, "build-running.py"), "#!/usr/bin/python3\n# v1\n", { mode: 0o755 });
+    const plainDrift = Bun.spawnSync(["bash", liveCheck, "--check", "--prefix", bin], {
+      env: baseEnv,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(plainDrift.exitCode).toBe(1);
+    expect(plainDrift.stderr.toString()).toContain("DRIFT");
+    expect(plainDrift.stderr.toString()).toContain("build-running.py");
+    expect(plainDrift.stderr.toString()).toContain("plain file");
+
+    // 4. Dangling symlink on build-index.py fails --check with DRIFT.
+    rmSync(join(web, "build-index.py"));
+    symlinkSync(join(work, "does-not-exist-build-index.py"), join(web, "build-index.py"));
+    const danglingDrift = Bun.spawnSync(["bash", liveCheck, "--check", "--prefix", bin], {
+      env: baseEnv,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(danglingDrift.exitCode).toBe(1);
+    expect(danglingDrift.stderr.toString()).toContain("dangling");
+    expect(danglingDrift.stderr.toString()).toContain("build-index.py");
+
+    // 5. Symlink pointing to mutable checkout (even with identical bytes) fails BOTH live-release and checkout --check.
+    rmSync(join(web, "build-running.py"));
+    symlinkSync(join(repo, "kit/dashboard/build-running.py"), join(web, "build-running.py"));
+    rmSync(join(web, "build-index.py"));
+    symlinkSync(join(root, "current/kit/dashboard/build-index.py"), join(web, "build-index.py"));
+    const checkoutLinkDrift = Bun.spawnSync(["bash", liveCheck, "--check", "--prefix", bin], {
+      env: baseEnv,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(checkoutLinkDrift.exitCode).toBe(1);
+    expect(checkoutLinkDrift.stderr.toString()).toContain("DRIFT");
+    expect(checkoutLinkDrift.stderr.toString()).toContain("build-running.py");
+
+    const checkoutCheckCatchesCheckoutLink = Bun.spawnSync(["bash", join(repo, "kit/install.sh"), "--check", "--prefix", bin], {
+      env: baseEnv,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(checkoutCheckCatchesCheckoutLink.exitCode).toBe(1);
+    expect(checkoutCheckCatchesCheckoutLink.stderr.toString()).toContain("live release");
+
+    // 6. Pinning directly to releases/<sha>/... (bypassing current) is flagged as DRIFT and repaired by live kit/install.sh --force.
+    const sha1 = git(repo, "rev-parse", "HEAD").slice(0, 12);
+    rmSync(join(web, "build-running.py"));
+    symlinkSync(join(root, "releases", sha1, "kit/dashboard/build-running.py"), join(web, "build-running.py"));
+    const pinnedDrift = Bun.spawnSync(["bash", liveCheck, "--check", "--prefix", bin], {
+      env: baseEnv,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(pinnedDrift.exitCode).toBe(1);
+    expect(pinnedDrift.stderr.toString()).toContain("pinned to");
+
+    // Running live release's own kit/install.sh --force routes through current (never pins releases/<sha>).
+    const liveForce = Bun.spawnSync(["bash", liveCheck, "--force", "--prefix", bin], {
+      env: baseEnv,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(liveForce.exitCode).toBe(0);
+    expect(readlinkSync(join(web, "build-running.py"))).toBe(join(root, "current/kit/dashboard/build-running.py"));
+
+    // 7. kit/install.sh --force from checkout repairs FM_DIR symlinks to the CI-gated live release (never checkout),
+    //    and checkout --check reports a clear deploy hint when checkout has unreleased edits.
+    rmSync(join(web, "build-running.py"));
+    writeFileSync(join(web, "build-running.py"), "#!/usr/bin/python3\n# drifted-plain\n");
+    writeFileSync(join(repo, "kit/dashboard/build-running.py"), "#!/usr/bin/python3\n# v2-checkout\n", { mode: 0o755 });
+    const repair = Bun.spawnSync(["bash", join(repo, "kit/install.sh"), "--force", "--prefix", bin], {
+      env: baseEnv,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(repair.exitCode).toBe(0);
+    expect(lstatSync(join(web, "build-running.py")).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(join(web, "build-running.py"))).toBe(join(root, "current/kit/dashboard/build-running.py"));
+    expect(readFileSync(join(web, "build-running.py"), "utf8")).toContain("# v1");
+
+    const okAfterRepair = Bun.spawnSync(["bash", liveCheck, "--check", "--prefix", bin], {
+      env: baseEnv,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(okAfterRepair.exitCode).toBe(0);
+
+    const checkoutContentDrift = Bun.spawnSync(["bash", join(repo, "kit/install.sh"), "--check", "--prefix", bin], {
+      env: baseEnv,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(checkoutContentDrift.exitCode).toBe(1);
+    expect(checkoutContentDrift.stderr.toString()).toContain("commit and deploy via bot-install");
+
+    // 8. --help prints the full header including --check and scratch HOME note.
+    const help = Bun.spawnSync(["bash", join(repo, "kit/install.sh"), "--help"], { stdout: "pipe", stderr: "pipe" });
+    expect(help.exitCode).toBe(0);
+    expect(help.stdout.toString()).toContain("[--check]");
+    expect(help.stdout.toString()).toContain("scratch HOME");
+  });
+
+  test("card build-running-fm-gates-fallback: bot-install rollback prunes dangling runner symlinks when target release lacks them", () => {
+    const repo = makeFakeRepo("dashprune");
+    const root = join(work, "dashprune-root");
+    const bin = join(work, "dashprune-bin");
+    const units = join(work, "dashprune-units");
+    const web = join(work, "dashprune-web");
+    mkdirSync(web, { recursive: true });
+
+    // v1 has no kit/dashboard runner scripts.
+    expect(
+      runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"], {
+        BOT_INSTALL_WEB_DIR: web,
+      }).exitCode,
+    ).toBe(0);
+
+    // v2 adds kit/dashboard/build-running.py and build-index.py.
+    mkdirSync(join(repo, "kit/dashboard"), { recursive: true });
+    writeFileSync(join(repo, "kit/dashboard/build-running.py"), "#!/usr/bin/python3\n# v2\n", { mode: 0o755 });
+    writeFileSync(join(repo, "kit/dashboard/build-index.py"), "#!/usr/bin/python3\n# v2\n", { mode: 0o755 });
+    git(repo, "add", "kit/dashboard");
+    git(repo, "commit", "-qm", "add dash scripts");
+    expect(
+      runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"], {
+        BOT_INSTALL_WEB_DIR: web,
+      }).exitCode,
+    ).toBe(0);
+    expect(lstatSync(join(web, "build-running.py")).isSymbolicLink()).toBe(true);
+    expect(lstatSync(join(web, "build-index.py")).isSymbolicLink()).toBe(true);
+
+    // Rollback to v1 prunes the now-dangling $root/current/kit/dashboard/* symlinks from FM_DIR.
+    expect(
+      runInstall(repo, root, bin, units, ["--rollback"], {
+        BOT_INSTALL_WEB_DIR: web,
+      }).exitCode,
+    ).toBe(0);
+    expect(existsSync(join(web, "build-running.py"))).toBe(false);
+    expect(readdirSync(web)).not.toContain("build-running.py");
+    expect(readdirSync(web)).not.toContain("build-index.py");
+  });
+  test("card autogrind-claude-lane-still-routes-omp-public-1128: syncs harness-tick bot bundle on install, same-SHA repair, rollback, pruning, and respects --no-tick", () => {
+    const repo = makeFakeRepo("tick-sync");
+    const greenCi = makeCiStub("ci-green-tick.sh", 0, "CI GREEN");
+    const root = join(work, "tick-sync-root");
+    const bin = join(work, "tick-sync-bin");
+    const units = join(work, "tick-sync-units");
+    const tickDir = join(work, "tick-sync-harness");
+
+    // Seed an existing harness-tick release with harness SHA hSha and stale bot SHA oldBotSha.
+    const hSha = "f39219b68f6d3dcf28b87ef971f2acecf9070216";
+    const oldBotSha = "4a30273d4f37d02941e3dee14543c03bff0ec5da";
+    const oldTickName = `${hSha.slice(0, 12)}-${oldBotSha.slice(0, 12)}`;
+    const oldTickRel = join(tickDir, "releases", oldTickName);
+    mkdirSync(join(oldTickRel, "harness/bin"), { recursive: true });
+    mkdirSync(join(oldTickRel, "bot/scripts"), { recursive: true });
+    writeFileSync(join(oldTickRel, "harness/INSTALLED_FROM"), `${hSha}\n`);
+    writeFileSync(join(oldTickRel, "harness/bin/tick-runner"), "#!/bin/sh\necho harness-v1\n");
+    writeFileSync(join(oldTickRel, "bot/INSTALLED_FROM"), `${oldBotSha}\n`);
+    writeFileSync(join(oldTickRel, "bot/scripts/fm-spawn"), "#!/bin/sh\necho stale-bot\n");
+    symlinkSync(`releases/${oldTickName}`, join(tickDir, "current"));
+
+    // 1. Install v1: harness-tick current moves to <h12>-<sha1_12>, keeping harness/ intact and previous -> old.
+    const sha1 = git(repo, "rev-parse", "HEAD");
+    const r1 = runInstall(repo, root, bin, units, ["--ref", "HEAD"], {
+      BOT_INSTALL_CI_GREEN: greenCi,
+      BOT_INSTALL_TICK_DIR: tickDir,
+    });
+    expect(r1.exitCode).toBe(0);
+    const out1 = r1.stdout.toString().trim().split("\n");
+    expect(out1.at(-1)).toBe(`bot-install: installed ${sha1.slice(0, 12)} into ${root}/current`);
+    expect(out1.join("\n")).toContain(`bot-install: synced harness-tick to ${hSha.slice(0, 12)}-${sha1.slice(0, 12)}`);
+    expect(readlinkSync(join(tickDir, "current"))).toBe(`releases/${hSha.slice(0, 12)}-${sha1.slice(0, 12)}`);
+    expect(readlinkSync(join(tickDir, "previous"))).toBe(`releases/${oldTickName}`);
+    expect(readFileSync(join(tickDir, "current/harness/INSTALLED_FROM"), "utf8").trim()).toBe(hSha);
+    expect(readFileSync(join(tickDir, "current/harness/bin/tick-runner"), "utf8")).toContain("harness-v1");
+    expect(readFileSync(join(tickDir, "current/bot/INSTALLED_FROM"), "utf8").trim()).toBe(sha1);
+    expect(lstatSync(join(tickDir, "current/bot")).isDirectory()).toBe(true);
+    expect(readFileSync(join(tickDir, "current/bot/scripts/fm-spawn"), "utf8")).toContain("v1");
+
+    // 2. Commit v2 with --no-tick: bot updates to sha2, harness-tick stays at sha1.
+    writeFileSync(join(repo, "scripts/fm-spawn"), "#!/bin/sh\necho v2\n");
+    git(repo, "add", "scripts/fm-spawn");
+    git(repo, "commit", "-qm", "v2");
+    const sha2 = git(repo, "rev-parse", "HEAD");
+    const r2NoTick = runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-tick"], {
+      BOT_INSTALL_CI_GREEN: greenCi,
+      BOT_INSTALL_TICK_DIR: tickDir,
+    });
+    expect(r2NoTick.exitCode).toBe(0);
+    expect(readFileSync(join(tickDir, "current/bot/INSTALLED_FROM"), "utf8").trim()).toBe(sha1);
+
+    // 3. Same-SHA re-install of sha2 (without --no-tick): repairs stale harness-tick to sha2 and prunes oldTickName.
+    const r2Repair = runInstall(repo, root, bin, units, ["--ref", "HEAD"], {
+      BOT_INSTALL_CI_GREEN: greenCi,
+      BOT_INSTALL_TICK_DIR: tickDir,
+    });
+    expect(r2Repair.exitCode).toBe(0);
+    expect(readlinkSync(join(tickDir, "current"))).toBe(`releases/${hSha.slice(0, 12)}-${sha2.slice(0, 12)}`);
+    expect(readlinkSync(join(tickDir, "previous"))).toBe(`releases/${hSha.slice(0, 12)}-${sha1.slice(0, 12)}`);
+    expect(readFileSync(join(tickDir, "current/bot/scripts/fm-spawn"), "utf8")).toContain("v2");
+    expect(existsSync(oldTickRel)).toBe(false);
+
+    // 4. Rollback to sha1: harness-tick rolls back to sha1 too (reusing existing release dir).
+    const rb = runInstall(repo, root, bin, units, ["--rollback"], {
+      BOT_INSTALL_TICK_DIR: tickDir,
+    });
+    expect(rb.exitCode).toBe(0);
+    expect(rb.stdout.toString().trim().split("\n").at(-1)).toBe(`bot-install: rolled back to ${sha1.slice(0, 12)}`);
+    expect(readlinkSync(join(tickDir, "current"))).toBe(`releases/${hSha.slice(0, 12)}-${sha1.slice(0, 12)}`);
+    expect(readFileSync(join(tickDir, "current/bot/scripts/fm-spawn"), "utf8")).toContain("spawn-v1");
+
+    // 5. Failure in sync_tick aborts cleanly and rolls back bot-live without flipping harness-tick.
+    writeFileSync(join(repo, "scripts/fm-spawn"), "#!/bin/sh\necho v3\n");
+    git(repo, "add", "scripts/fm-spawn");
+    git(repo, "commit", "-qm", "v3");
+    const sha3 = git(repo, "rev-parse", "HEAD");
+    // Deterministic even under uid 0: pre-point the target release name at the active release (collision guard).
+    const collidePath = join(tickDir, "releases", `${hSha.slice(0, 12)}-${sha3.slice(0, 12)}`);
+    symlinkSync(join(tickDir, "releases", `${hSha.slice(0, 12)}-${sha1.slice(0, 12)}`), collidePath);
+    try {
+      const rCollide = runInstall(repo, root, bin, units, ["--ref", "HEAD"], {
+        BOT_INSTALL_CI_GREEN: greenCi,
+        BOT_INSTALL_TICK_DIR: tickDir,
+      });
+      expect(rCollide.exitCode).toBe(1);
+      expect(rCollide.stderr.toString()).toContain("restored previous release");
+      expect(readlinkSync(join(root, "current"))).toBe(`releases/${sha1.slice(0, 12)}`);
+      expect(readlinkSync(join(tickDir, "current"))).toBe(`releases/${hSha.slice(0, 12)}-${sha1.slice(0, 12)}`);
+    } finally {
+      rmSync(collidePath, { force: true });
+    }
+    if (typeof process.getuid === "function" && process.getuid() !== 0) {
+      chmodSync(join(tickDir, "releases"), 0o555);
+      try {
+        const rRo = runInstall(repo, root, bin, units, ["--ref", "HEAD"], {
+          BOT_INSTALL_CI_GREEN: greenCi,
+          BOT_INSTALL_TICK_DIR: tickDir,
+        });
+        expect(rRo.exitCode).toBe(1);
+        expect(rRo.stderr.toString()).toContain("restored previous release");
+        expect(readlinkSync(join(root, "current"))).toBe(`releases/${sha1.slice(0, 12)}`);
+        expect(readlinkSync(join(tickDir, "current"))).toBe(`releases/${hSha.slice(0, 12)}-${sha1.slice(0, 12)}`);
+      } finally {
+        chmodSync(join(tickDir, "releases"), 0o755);
+      }
+    }
+  });
+
+  test("card unit-firstmate-tests-fix: bot-install defers pruning a release held by a shared flock lease and prunes it once released", async () => {
+    const repo = makeFakeRepo("lease-prune");
+    const root = join(work, "lease-root");
+    const bin = join(work, "lease-bin");
+    const units = join(work, "lease-units");
+    const greenCi = makeCiStub("ci-green-lease", 0, "green");
+
+    const sha1 = git(repo, "rev-parse", "HEAD");
+    expect(runInstall(repo, root, bin, units, ["--ref", "HEAD"], { BOT_INSTALL_CI_GREEN: greenCi }).exitCode).toBe(0);
+
+    writeFileSync(join(repo, "kit/bin/fm"), "#!/bin/sh\necho fm-v2\n", { mode: 0o755 });
+    git(repo, "add", "-A");
+    git(repo, "commit", "-qm", "v2");
+    const sha2 = git(repo, "rev-parse", "HEAD");
+    expect(runInstall(repo, root, bin, units, ["--ref", "HEAD"], { BOT_INSTALL_CI_GREEN: greenCi }).exitCode).toBe(0);
+
+    const rel1 = join(root, "releases", sha1.slice(0, 12));
+    const holder = Bun.spawn(["bash", "-c", 'exec 8<"$1"; flock -s 8; echo leased; exec sleep 15', "_", rel1], {
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "ignore",
+    });
+    const reader = holder.stdout.getReader();
+    try {
+      const { value } = await reader.read();
+      expect(new TextDecoder().decode(value)).toContain("leased");
+
+      writeFileSync(join(repo, "kit/bin/fm"), "#!/bin/sh\necho fm-v3\n", { mode: 0o755 });
+      git(repo, "add", "-A");
+      git(repo, "commit", "-qm", "v3");
+      const sha3 = git(repo, "rev-parse", "HEAD");
+      const r3 = runInstall(repo, root, bin, units, ["--ref", "HEAD"], { BOT_INSTALL_CI_GREEN: greenCi });
+      expect(r3.exitCode).toBe(0);
+      expect(r3.stderr.toString()).toContain(`deferring prune of release ${sha1.slice(0, 12)}`);
+      expect(existsSync(rel1)).toBe(true);
+      expect(readdirSync(join(root, "releases")).sort()).toEqual(
+        [sha1.slice(0, 12), sha2.slice(0, 12), sha3.slice(0, 12)].sort(),
+      );
+
+      holder.kill();
+      await holder.exited;
+
+      writeFileSync(join(repo, "kit/bin/fm"), "#!/bin/sh\necho fm-v4\n", { mode: 0o755 });
+      git(repo, "add", "-A");
+      git(repo, "commit", "-qm", "v4");
+      const sha4 = git(repo, "rev-parse", "HEAD");
+      const r4 = runInstall(repo, root, bin, units, ["--ref", "HEAD"], { BOT_INSTALL_CI_GREEN: greenCi });
+      expect(r4.exitCode).toBe(0);
+      expect(existsSync(rel1)).toBe(false);
+      expect(readdirSync(join(root, "releases")).sort()).toEqual([sha3.slice(0, 12), sha4.slice(0, 12)].sort());
+    } finally {
+      reader.releaseLock();
+      holder.kill();
+      await holder.exited;
+    }
+  });
+
+  test("card unit-firstmate-tests-fix: bot-install defers pruning unleased releases with active process cwd and in-use harness-tick releases", async () => {
+    const repo = makeFakeRepo("proc-prune");
+    const root = join(work, "proc-root");
+    const bin = join(work, "proc-bin");
+    const units = join(work, "proc-units");
+    const tickDir = join(work, "proc-tick");
+    const greenCi = makeCiStub("ci-green-proc", 0, "green");
+
+    const hSha = "abcdef1234567890abcdef1234567890abcdef12";
+    const seedName = `${hSha.slice(0, 12)}-000000000000`;
+    mkdirSync(join(tickDir, "releases", seedName, "harness"), { recursive: true });
+    mkdirSync(join(tickDir, "releases", seedName, "bot"), { recursive: true });
+    writeFileSync(join(tickDir, "releases", seedName, "harness/INSTALLED_FROM"), `${hSha}\n`);
+    writeFileSync(join(tickDir, "releases", seedName, "bot/INSTALLED_FROM"), "0000000000000000000000000000000000000000\n");
+    symlinkSync(`releases/${seedName}`, join(tickDir, "current"));
+
+    const sha1 = git(repo, "rev-parse", "HEAD");
+    expect(
+      runInstall(repo, root, bin, units, ["--ref", "HEAD"], {
+        BOT_INSTALL_CI_GREEN: greenCi,
+        BOT_INSTALL_TICK_DIR: tickDir,
+      }).exitCode,
+    ).toBe(0);
+
+    writeFileSync(join(repo, "kit/bin/fm"), "#!/bin/sh\necho fm-v2\n", { mode: 0o755 });
+    git(repo, "add", "-A");
+    git(repo, "commit", "-qm", "v2");
+    const sha2 = git(repo, "rev-parse", "HEAD");
+    expect(
+      runInstall(repo, root, bin, units, ["--ref", "HEAD"], {
+        BOT_INSTALL_CI_GREEN: greenCi,
+        BOT_INSTALL_TICK_DIR: tickDir,
+      }).exitCode,
+    ).toBe(0);
+
+    const rel1 = join(root, "releases", sha1.slice(0, 12));
+    const tickRel1Name = `${hSha.slice(0, 12)}-${sha1.slice(0, 12)}`;
+    const tickRel1 = join(tickDir, "releases", tickRel1Name);
+
+    const cwdHolder = Bun.spawn(["bash", "-c", "echo cwd-ready; exec sleep 15"], {
+      cwd: rel1,
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "ignore",
+    });
+    const tickHolder = Bun.spawn(["bash", "-c", 'exec 8<"$1"; flock -s 8; echo tick-leased; exec sleep 15', "_", tickRel1], {
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "ignore",
+    });
+    const cwdReader = cwdHolder.stdout.getReader();
+    const tickReader = tickHolder.stdout.getReader();
+    try {
+      expect(new TextDecoder().decode((await cwdReader.read()).value)).toContain("cwd-ready");
+      expect(new TextDecoder().decode((await tickReader.read()).value)).toContain("tick-leased");
+
+      writeFileSync(join(repo, "kit/bin/fm"), "#!/bin/sh\necho fm-v3\n", { mode: 0o755 });
+      git(repo, "add", "-A");
+      git(repo, "commit", "-qm", "v3");
+      const sha3 = git(repo, "rev-parse", "HEAD");
+      const r3 = runInstall(repo, root, bin, units, ["--ref", "HEAD"], {
+        BOT_INSTALL_CI_GREEN: greenCi,
+        BOT_INSTALL_TICK_DIR: tickDir,
+      });
+      expect(r3.exitCode).toBe(0);
+      expect(r3.stderr.toString()).toContain(`deferring prune of release ${sha1.slice(0, 12)}`);
+      expect(r3.stderr.toString()).toContain(`deferring prune of harness-tick release ${tickRel1Name}`);
+      expect(existsSync(rel1)).toBe(true);
+      expect(existsSync(tickRel1)).toBe(true);
+
+      cwdHolder.kill();
+      tickHolder.kill();
+      await Promise.all([cwdHolder.exited, tickHolder.exited]);
+
+      writeFileSync(join(repo, "kit/bin/fm"), "#!/bin/sh\necho fm-v4\n", { mode: 0o755 });
+      git(repo, "add", "-A");
+      git(repo, "commit", "-qm", "v4");
+      const sha4 = git(repo, "rev-parse", "HEAD");
+      const r4 = runInstall(repo, root, bin, units, ["--ref", "HEAD"], {
+        BOT_INSTALL_CI_GREEN: greenCi,
+        BOT_INSTALL_TICK_DIR: tickDir,
+      });
+      expect(r4.exitCode).toBe(0);
+      expect(existsSync(rel1)).toBe(false);
+      expect(existsSync(tickRel1)).toBe(false);
+      expect(readdirSync(join(root, "releases")).sort()).toEqual([sha3.slice(0, 12), sha4.slice(0, 12)].sort());
+    } finally {
+      cwdReader.releaseLock();
+      tickReader.releaseLock();
+      cwdHolder.kill();
+      tickHolder.kill();
+      await Promise.all([cwdHolder.exited, tickHolder.exited]);
+    }
+  });
+
+  test("card unit-firstmate-tests-fix: firstmate-tests pins its immutable release across concurrent deploys without leaking lease fd to stray children", async () => {
+    const repo = makeFakeRepo("fmtests-lease");
+    const root = join(work, "fmtests-root");
+    const bin = join(work, "fmtests-bin");
+    const units = join(work, "fmtests-units");
+    const fakeHome = join(work, "fmtests-home");
+    const syncDir = join(work, "fmtests-sync");
+    const greenCi = makeCiStub("ci-green-fmtests", 0, "green");
+    mkdirSync(join(repo, "kit/dashboard/tests"), { recursive: true });
+    mkdirSync(fakeHome, { recursive: true });
+    mkdirSync(syncDir, { recursive: true });
+
+    writeFileSync(join(repo, "kit/bin/firstmate-tests"), readFileSync(join(REPO, "kit/bin/firstmate-tests")), { mode: 0o755 });
+    writeFileSync(join(repo, "kit/bin/fm-autoclear"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    writeFileSync(join(repo, "kit/bin/firstmate-sweep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    writeFileSync(join(repo, "kit/install.sh"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    writeFileSync(join(repo, "kit/dashboard/tests/fm-unit-test.py"), "print('ok')\n");
+    writeFileSync(join(repo, "kit/dashboard/tests/sweep-notify-test.py"), "print('ok')\n");
+    writeFileSync(join(repo, "kit/dashboard/tests/lib-serve-fixture-test.cjs"), "console.log('ok');\n");
+    writeFileSync(
+      join(repo, "kit/dashboard/tests/01-sync-e2e.cjs"),
+      [
+        'const fs = require("node:fs");',
+        'const { spawn } = require("node:child_process");',
+        'const os = require("node:os");',
+        "const syncDir = process.env.FM_TEST_SYNC_DIR;",
+        '// Spawn a detached stray child (like Chrome) outside the release cwd to verify fd 8/9 are not leaked.',
+        'const stray = spawn("sleep", ["20"], { cwd: os.tmpdir(), detached: true, stdio: "ignore" });',
+        'fs.writeFileSync(syncDir + "/stray.pid", String(stray.pid));',
+        "stray.unref();",
+        'const goPath = syncDir + "/go";',
+        "const w = fs.watch(syncDir, () => {",
+        "  if (fs.existsSync(goPath)) { w.close(); process.exit(0); }",
+        "});",
+        'fs.writeFileSync(syncDir + "/started", "1");',
+        "if (fs.existsSync(goPath)) { w.close(); process.exit(0); }",
+      ].join("\n") + "\n",
+    );
+    writeFileSync(
+      join(repo, "kit/dashboard/tests/02-after-deploy-e2e.cjs"),
+      'const fs = require("node:fs"); if (!fs.existsSync(process.cwd())) process.exit(1); console.log("after-deploy-ok");\n',
+    );
+    git(repo, "add", "-A");
+    git(repo, "commit", "-qm", "add-firstmate-tests");
+    const sha1 = git(repo, "rev-parse", "HEAD");
+    expect(runInstall(repo, root, bin, units, ["--ref", "HEAD"], { BOT_INSTALL_CI_GREEN: greenCi }).exitCode).toBe(0);
+
+    const rel1 = join(root, "releases", sha1.slice(0, 12));
+    const runner = Bun.spawn([join(bin, "firstmate-tests")], {
+      env: {
+        ...process.env,
+        HOME: fakeHome,
+        BOT_INSTALL_DIR: root,
+        FM_TEST_SYNC_DIR: syncDir,
+        FM_TESTS_LIVE: "0",
+        FMDB_REPO: join(work, "no-fmdb-repo"),
+      },
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    let strayPid = 0;
+    let watcher: FSWatcher | undefined;
+    try {
+      const startedFile = join(syncDir, "started");
+      const startedGate = Promise.withResolvers<void>();
+      if (existsSync(startedFile)) {
+        startedGate.resolve();
+      } else {
+        watcher = watch(syncDir, () => {
+          if (existsSync(startedFile)) startedGate.resolve();
+        });
+        if (existsSync(startedFile)) startedGate.resolve();
+        void runner.exited.then((code) => startedGate.reject(new Error(`firstmate-tests exited early with ${code}`)));
+      }
+      await startedGate.promise;
+      watcher?.close();
+      watcher = undefined;
+      strayPid = Number(readFileSync(join(syncDir, "stray.pid"), "utf8").trim());
+      expect(strayPid).toBeGreaterThan(0);
+
+      // Deploy v2 and v3 while firstmate-tests is mid-run out of rel1.
+      writeFileSync(join(repo, "kit/bin/fm"), "#!/bin/sh\necho fm-v2\n", { mode: 0o755 });
+      git(repo, "add", "-A");
+      git(repo, "commit", "-qm", "v2");
+      expect(runInstall(repo, root, bin, units, ["--ref", "HEAD"], { BOT_INSTALL_CI_GREEN: greenCi }).exitCode).toBe(0);
+
+      writeFileSync(join(repo, "kit/bin/fm"), "#!/bin/sh\necho fm-v3\n", { mode: 0o755 });
+      git(repo, "add", "-A");
+      git(repo, "commit", "-qm", "v3");
+      const sha3 = git(repo, "rev-parse", "HEAD");
+      const r3 = runInstall(repo, root, bin, units, ["--ref", "HEAD"], { BOT_INSTALL_CI_GREEN: greenCi });
+      expect(r3.exitCode).toBe(0);
+      expect(r3.stderr.toString()).toContain(`deferring prune of release ${sha1.slice(0, 12)}`);
+      expect(existsSync(rel1)).toBe(true);
+
+      // Unblock firstmate-tests so 02-after-deploy-e2e.cjs runs from rel1 and completes cleanly.
+      writeFileSync(join(syncDir, "go"), "1");
+      const exitCode = await runner.exited;
+      const out = await new Response(runner.stdout).text();
+      const err = await new Response(runner.stderr).text();
+      expect(exitCode, `stdout=${out}\nstderr=${err}`).toBe(0);
+      expect(out).toContain("ok   02-after-deploy-e2e.cjs");
+      expect(out).toContain("PASS:");
+
+      // Stray detached child is still alive, yet rel1 must now prune because fd 8 was closed on children.
+      expect(() => process.kill(strayPid, 0)).not.toThrow();
+      writeFileSync(join(repo, "kit/bin/fm"), "#!/bin/sh\necho fm-v4\n", { mode: 0o755 });
+      git(repo, "add", "-A");
+      git(repo, "commit", "-qm", "v4");
+      const sha4 = git(repo, "rev-parse", "HEAD");
+      const r4 = runInstall(repo, root, bin, units, ["--ref", "HEAD"], { BOT_INSTALL_CI_GREEN: greenCi });
+      expect(r4.exitCode).toBe(0);
+      expect(existsSync(rel1)).toBe(false);
+      expect(readdirSync(join(root, "releases")).sort()).toEqual([sha3.slice(0, 12), sha4.slice(0, 12)].sort());
+    } finally {
+      watcher?.close();
+      writeFileSync(join(syncDir, "go"), "1");
+      runner.kill();
+      await runner.exited;
+      if (strayPid > 0) {
+        try {
+          process.kill(strayPid, "SIGTERM");
+        } catch {}
+      }
+    }
+  });
+
+  test("card unit-firstmate-tests-fix: firstmate-tests re-execs current once if its release tests dir vanished before lease acquisition", () => {
+    const root = join(work, "reexec-root");
+    const fakeHome = join(work, "reexec-home");
+    const oldRel = join(root, "releases", "111111111111");
+    const curRel = join(root, "releases", "222222222222");
+    mkdirSync(join(oldRel, "kit/bin"), { recursive: true });
+    mkdirSync(join(curRel, "kit/bin"), { recursive: true });
+    mkdirSync(fakeHome, { recursive: true });
+    writeFileSync(join(oldRel, "INSTALLED_FROM"), "1111111111111111111111111111111111111111\n");
+    writeFileSync(join(curRel, "INSTALLED_FROM"), "2222222222222222222222222222222222222222\n");
+    writeFileSync(join(oldRel, "kit/bin/firstmate-tests"), readFileSync(join(REPO, "kit/bin/firstmate-tests")), { mode: 0o755 });
+    writeFileSync(join(curRel, "kit/bin/firstmate-tests"), '#!/bin/sh\necho "reexec-current:${FM_TESTS_REEXEC:-0}:$*"\n', {
+      mode: 0o755,
+    });
+    symlinkSync("releases/222222222222", join(root, "current"));
+
+    const r = Bun.spawnSync([join(oldRel, "kit/bin/firstmate-tests"), "--live"], {
+      env: { ...process.env, HOME: fakeHome, BOT_INSTALL_DIR: root },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout.toString().trim()).toBe("reexec-current:1:--live");
+
+    // Guard against infinite re-exec loop when FM_TESTS_REEXEC=1 is already set.
+    const rLoop = Bun.spawnSync([join(oldRel, "kit/bin/firstmate-tests")], {
+      env: { ...process.env, HOME: fakeHome, BOT_INSTALL_DIR: root, FM_TESTS_REEXEC: "1" },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(rLoop.exitCode).toBe(2);
+
+    // Mid-prune half-deleted release: oldRel and kit/dashboard/tests still exist, but INSTALLED_FROM was unlinked.
+    rmSync(join(oldRel, "INSTALLED_FROM"));
+    mkdirSync(join(oldRel, "kit/dashboard/tests"), { recursive: true });
+    const rHalf = Bun.spawnSync([join(oldRel, "kit/bin/firstmate-tests"), "--alert"], {
+      env: { ...process.env, HOME: fakeHome, BOT_INSTALL_DIR: root },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(rHalf.exitCode).toBe(0);
+    expect(rHalf.stdout.toString().trim()).toBe("reexec-current:1:--alert");
+  });
+
+  test("static audit: zero host-run units, steps, or call sites execute Github/tools/omp-discord-bot/scripts or checkout bin", () => {
+    const systemdFiles = readdirSync(join(REPO, "systemd"))
+      .filter((f) => f.endsWith(".service") || f.endsWith(".steps"))
+      .map((f) => join("systemd", f));
+    const hostPaths = [
+      ...systemdFiles,
+      "scripts/ops/approvals-no-expiry.sh",
+      "src/providers/preamble.ts",
+      "src/ops/rigcmds.ts",
+      "src/ops/maintpause.ts",
+      "scripts/fm-spawn",
+      "kit/bin/longjob",
+      "kit/install.sh",
+      "kit/reminders-inbox/daily.ts",
+      "kit/reminders-inbox/server.ts",
+      "kit/dashboard/docs/task-template.md",
+    ];
+    const forbidden = [
+      /Github\/tools\/omp-discord-bot\/scripts\//,
+      /Github\/tools\/omp-discord-bot\/kit\/bin\//,
+      /WorkingDirectory=.*Github\/tools\/omp-discord-bot\b/,
+      /Github\/tools\/self-healing-harness\/bin\//,
+    ];
+    const violations: string[] = [];
+    for (const rel of hostPaths) {
+      const lines = readFileSync(join(REPO, rel), "utf8").split("\n");
+      lines.forEach((line, idx) => {
+        if (line.trimStart().startsWith("#")) return;
+        for (const re of forbidden) {
+          if (re.test(line)) violations.push(`${rel}:${idx + 1}: ${line.trim()}`);
+        }
+      });
+    }
+    expect(violations).toEqual([]);
+  });
+
+  test("sync_units legacy rollback fallback installs scripts/omp-lofi-radio.service when systemd/ copy is absent", () => {
+    const repo = makeFakeRepo("radio-rollback");
+    const root = join(work, "radio-rollback-live");
+    const bin = join(work, "radio-rollback-bin");
+    const units = join(work, "radio-rollback-units");
+    rmSync(join(repo, "systemd/omp-lofi-radio.service"));
+    writeFileSync(
+      join(repo, "scripts/omp-lofi-radio.service"),
+      "[Service]\nDescription=Legacy Radio\nWorkingDirectory=%h/.local/share/omp-discord-bot-live/current\n",
+    );
+    git(repo, "add", "-A");
+    git(repo, "commit", "-qm", "legacy radio location");
+    const r = runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"]);
+    expect(r.exitCode).toBe(0);
+    const installed = readFileSync(join(units, "omp-lofi-radio.service"), "utf8");
+    expect(installed).toContain("Description=Legacy Radio");
+    expect(installed).toContain(`WorkingDirectory=${root}/current`);
+  });
+});

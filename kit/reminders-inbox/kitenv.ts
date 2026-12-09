@@ -1,12 +1,12 @@
 // Read the kit settings file (KEY=VALUE lines; the shell kit scripts read the same file).
 // File: $OMP_KIT_ENV, else ~/.config/omp-discord/kit.env. A variable that is already set in the environment wins.
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 
 export function loadKitEnv(): void {
   const home = process.env.HOME || homedir();
   const path = process.env.OMP_KIT_ENV || `${home}/.config/omp-discord/kit.env`;
-  if (!existsSync(path)) return;
+  if (!statSync(path, { throwIfNoEntry: false })?.isFile()) return; // missing, or a directory (CI "/nonexistent")
   for (let line of readFileSync(path, "utf8").split("\n")) {
     line = line.trim();
     if (line.startsWith("export ")) line = line.slice(7).trim();

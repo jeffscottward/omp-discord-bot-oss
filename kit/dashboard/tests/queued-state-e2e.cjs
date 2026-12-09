@@ -34,9 +34,9 @@ const fixture = { updated: "fixture", items: [
   const b = await puppeteer.launch({ executablePath: lib.chrome(), headless: "new", userDataDir: path.join(RUN, "prof"), env: { ...process.env, TMPDIR: RUN }, args: ["--no-first-run", "--no-default-browser-check"] });
   try {
     const p = await b.newPage(); await p.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
-    if (process.env.BASE) { await p.setRequestInterception(true); p.on("request", (r) => /\/items\.json(\?|$)/.test(r.url()) ? r.respond({ status: 200, contentType: "application/json", body: JSON.stringify(fixture) }) : r.continue()); }
+    if (process.env.BASE) { await p.setRequestInterception(true); p.on("request", (r) => /needsteps\.json/.test(r.url()) ? r.respond({ status: 200, contentType: "application/json", body: '{"at":0,"ids":[]}' }) /* card needs-you-state-e2e: fixture cards use the older Needs-you rule */ : /\/items\.json(\?|$)/.test(r.url()) ? r.respond({ status: 200, contentType: "application/json", body: JSON.stringify(fixture) }) : r.continue()); }
     const errs = []; p.on("pageerror", (e) => errs.push(String(e))); p.on("console", (m) => { if (m.type() === "error") errs.push(m.text() + " " + ((m.location() || {}).url || "")); });
-    const go = async (qs) => { await p.goto(base + qs, { waitUntil: "networkidle0" }); await new Promise((r) => setTimeout(r, 600)); };
+    const go = async (qs) => { await p.goto(base + qs, { waitUntil: "networkidle0" }); await p.waitForSelector("#need", { timeout: 15000 }); await new Promise((r) => setTimeout(r, 600)); await lib.expandAll(p); };
     const st = () => p.evaluate(() => ({
       cards: [...document.querySelectorAll("#l .c[data-item]")].filter((c) => !c.closest("details:not([open])")).map((c) => ({ id: c.dataset.item, queued: c.classList.contains("queued"), tag: (c.querySelector(".qtag") || {}).textContent || "", act: (c.querySelector(".act") || {}).textContent || "" })),
       strips: [...document.querySelectorAll(".strip")].map((x) => x.textContent), stats: [...document.querySelectorAll(".st")].map((x) => x.textContent), need: document.getElementById("need").textContent,

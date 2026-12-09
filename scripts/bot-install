@@ -1,0 +1,712 @@
+#!/usr/bin/env bash
+# bot-install (card host-code-ci-gate): install or roll back a CI-gated immutable release of omp-discord-bot.
+# Same pattern as self-healing-harness/bin/tick-install: host CLI symlinks, omp-discord-bot.service, host systemd
+# units, and restart orchestration run from ~/.local/share/omp-discord-bot-live/current, never from a mutable checkout.
+#
+# Layout (default root ~/.local/share/omp-discord-bot-live):
+#   .install.lock         flock serialization for concurrent installs and rollbacks
+#   releases/<sha12>/     git archive of omp-discord-bot at exact commit SHA + verified node_modules + INSTALLED_FROM/REPO
+#   current  -> releases/<sha12>   active release (swapped atomically with ln -sfn + mv -T)
+#   previous -> releases/<prev12>  prior release; `bot-install --rollback` swaps back atomically
+# Older releases beyond current and previous are pruned only after bin/unit sync succeeds, skipping any release still in use (shared flock lease or active process).
+#
+# Update rule: a release is installed only when the GitLab pipeline for the exact SHA is green
+# (scripts/ci-green.sh from this immutable release; fails closed if missing). --no-ci-check skips that (tests only).
+#
+# Usage: scripts/bot-install [--ref REF] [--ci-wait SECONDS] [--no-ci-check] [--no-bin] [--no-units] [--no-web] [--no-tick]
+#        scripts/bot-install --rollback [--no-bin] [--no-units] [--no-web] [--no-tick]
+# Exit codes: 0 = ok, 1 = operational error, 2 = CI not green (nothing changed), 64 = bad argument.
+set -euo pipefail
+
+ref="origin/main"
+ci_wait=0
+ci=1
+rollback=0
+do_bin=1
+do_units=1
+do_web=1
+do_tick=1
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --ref) [ $# -ge 2 ] || { echo "bot-install: --ref needs a value" >&2; exit 64; }; ref=$2; shift 2 ;;
+    --ci-wait) [ $# -ge 2 ] || { echo "bot-install: --ci-wait needs a value" >&2; exit 64; }; ci_wait=$2; shift 2 ;;
+    --no-ci-check) ci=0; shift ;;
+    --rollback) rollback=1; shift ;;
+    --no-bin) do_bin=0; shift ;;
+    --no-units) do_units=0; shift ;;
+    --no-web) do_web=0; shift ;;
+    --no-tick) do_tick=0; shift ;;
+    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+    *) echo "bot-install: unknown argument $1" >&2; exit 64 ;;
+  esac
+done
+
+case "$ci_wait" in
+  ''|*[!0-9]*) echo "bot-install: --ci-wait must be a non-negative integer" >&2; exit 64 ;;
+esac
+
+self_path=$(readlink -f "${BASH_SOURCE[0]}")
+script_dir=$(dirname "$self_path")
+script_root=$(cd "$script_dir/.." && pwd)
+
+default_root="$HOME/.local/share/omp-discord-bot-live"
+root="${BOT_INSTALL_DIR:-$default_root}"
+bin_dir="${BOT_INSTALL_BIN_DIR:-$HOME/.local/bin}"
+unit_dir="${BOT_INSTALL_UNIT_DIR:-$HOME/.config/systemd/user}"
+web_dir=""
+if [ -n "${BOT_INSTALL_WEB_DIR+x}" ]; then
+  web_dir="$BOT_INSTALL_WEB_DIR"
+elif [ "$root" = "$default_root" ]; then
+  if [ -n "${FM_DIR:-}" ]; then
+    web_dir="$FM_DIR"
+  else
+    kit_env_file="${OMP_KIT_ENV:-$HOME/.config/omp-discord/kit.env}"
+    if [ -r "$kit_env_file" ]; then
+      web_dir=$(bash -c '
+        set -euo pipefail
+        f=$1
+        while IFS= read -r line || [ -n "$line" ]; do
+          line="${line#"${line%%[![:space:]]*}"}"; line="${line#export }"
+          case "$line" in
+            REPORTS_WEB_DIR=*|FM_DIR=*)
+              k="${line%%=*}"
+              [ -n "${!k+x}" ] && continue
+              eval "export $line"
+              ;;
+          esac
+        done < "$f"
+        printf "%s" "${FM_DIR:-${REPORTS_WEB_DIR:+$REPORTS_WEB_DIR/firstmate}}"
+      ' _ "$kit_env_file" 2>/dev/null || true)
+    fi
+    [ -n "$web_dir" ] || web_dir="${REPORTS_WEB_DIR:-$HOME/.local/share/omp-discord/reports-web}/firstmate"
+  fi
+fi
+tick_dir=""
+if [ -n "${BOT_INSTALL_TICK_DIR+x}" ]; then
+  tick_dir="$BOT_INSTALL_TICK_DIR"
+elif [ "$root" = "$default_root" ]; then
+  tick_dir="$HOME/.local/share/harness-tick"
+fi
+lock_file="${BOT_INSTALL_LOCK:-$root/.install.lock}"
+lock_wait="${BOT_INSTALL_LOCK_WAIT:-120}"
+
+mkdir -p "$root" "$(dirname "$lock_file")"
+exec 9>"$lock_file"
+if ! flock -w "$lock_wait" 9; then
+  echo "bot-install: install lock $lock_file busy for more than ${lock_wait}s" >&2
+  exit 1
+fi
+
+tmp=""
+cleanup_all() {
+  [ -n "$tmp" ] && rm -rf "$tmp"
+  rm -f "$root"/.*.tmp.$$ "$bin_dir"/.*.tmp.$$ "$unit_dir"/.*.tmp.$$ 2>/dev/null || true
+  [ -n "$web_dir" ] && rm -f "$web_dir"/.*.tmp.$$ 2>/dev/null || true
+  [ -n "$tick_dir" ] && rm -f "$tick_dir"/.*.tmp.$$ 2>/dev/null || true
+}
+trap cleanup_all EXIT INT TERM
+
+swap_link() { # swap_link <parent-dir> <link-name> <target>
+  local dir=$1 name=$2 target=$3
+  local ltmp="$dir/.${name}.tmp.$$"
+  ln -sfn "$target" "$ltmp"
+  mv -T "$ltmp" "$dir/$name"
+}
+
+resolve_rel_target() { # resolve_rel_target <link-value> -> absolute path
+  case "$1" in
+    /*) printf '%s\n' "$1" ;;
+    *) printf '%s\n' "$root/$1" ;;
+  esac
+}
+
+esc_sed() {
+  printf '%s' "$1" | sed -e 's/[\/&|]/\\&/g'
+}
+
+sync_bin() {
+  [ "$do_bin" = 1 ] || return 0
+  local cur="$root/current"
+  mkdir -p "$bin_dir"
+
+  if [ -d "$cur/kit/bin" ]; then
+    local f base
+    for f in "$cur"/kit/bin/*; do
+      [ -e "$f" ] || continue
+      [ -f "$f" ] && [ -x "$f" ] || continue
+      base=$(basename "$f")
+      case "$base" in test_*.py) continue ;; esac
+      swap_link "$bin_dir" "$base" "$cur/kit/bin/$base"
+    done
+  fi
+
+  local s
+  for s in bot-install fm-audit fm-autogrind fm-freeze fm-spawn; do
+    if [ -x "$cur/scripts/$s" ]; then
+      swap_link "$bin_dir" "$s" "$cur/scripts/$s"
+    fi
+  done
+  if [ -x "$cur/scripts/restart-when-idle.sh" ]; then
+    swap_link "$bin_dir" "bot-restart" "$cur/scripts/restart-when-idle.sh"
+  fi
+
+  # Update legacy helper symlinks only when they already exist pointing into omp-discord-bot or $root.
+  local pair name rel existing
+  for pair in \
+    "fm_decisions.py:scripts/fm_decisions.py" \
+    "fm_flow.py:scripts/fm_flow.py" \
+    "fm_links.py:kit/bin/fm_links.py" \
+    "fm_orphans.py:kit/bin/fm_orphans.py"; do
+    name="${pair%%:*}"
+    rel="${pair#*:}"
+    if [ -L "$bin_dir/$name" ] && [ -e "$cur/$rel" ]; then
+      existing=$(readlink "$bin_dir/$name" 2>/dev/null || true)
+      case "$existing" in
+        *"/omp-discord-bot/"*|"$root/"*)
+          swap_link "$bin_dir" "$name" "$cur/$rel"
+          ;;
+      esac
+    fi
+  done
+
+  # Prune dangling symlinks in $bin_dir that point into $root/current/.
+  local p ltarget
+  for p in "$bin_dir"/*; do
+    [ -L "$p" ] || continue
+    [ -e "$p" ] && continue
+    ltarget=$(readlink "$p" 2>/dev/null || true)
+    case "$ltarget" in
+      "$cur/"*) rm -f "$p" ;;
+    esac
+  done
+}
+
+install_unit_file() { # install_unit_file <src> <dst-name>
+  local src=$1 name=$2
+  local utmp="$unit_dir/.${name}.tmp.$$"
+  if [ "$root" != "$default_root" ]; then
+    sed -e "s|%h/\.local/share/omp-discord-bot-live|$(esc_sed "$root")|g" "$src" >"$utmp"
+  else
+    cp "$src" "$utmp"
+  fi
+  chmod 0644 "$utmp"
+  mv -T "$utmp" "$unit_dir/$name"
+}
+
+sync_units() {
+  [ "$do_units" = 1 ] || return 0
+  local cur="$root/current"
+  mkdir -p "$unit_dir"
+
+  if [ -d "$cur/systemd" ]; then
+    local u
+    for u in "$cur"/systemd/*.service; do
+      [ -f "$u" ] || continue
+      install_unit_file "$u" "$(basename "$u")"
+    done
+  fi
+
+  # Legacy rollback fallback: pre-sweep releases stored omp-lofi-radio.service under scripts/.
+  if [ ! -f "$cur/systemd/omp-lofi-radio.service" ] && [ -f "$cur/scripts/omp-lofi-radio.service" ]; then
+    install_unit_file "$cur/scripts/omp-lofi-radio.service" "omp-lofi-radio.service"
+  fi
+
+  # Render kit units that previously pointed directly into the checkout.
+  local kit_unit_root="%h/.local/share/omp-discord-bot-live/current/kit"
+  [ "$root" != "$default_root" ] && kit_unit_root="$root/current/kit"
+  local ku src utmp
+  for ku in fm-coord.service fm-needs-invariant.service; do
+    src="$cur/kit/systemd/$ku"
+    if [ -f "$src" ]; then
+      utmp="$unit_dir/.${ku}.tmp.$$"
+      sed -e "s|@KIT@|$(esc_sed "$kit_unit_root")|g" "$src" >"$utmp"
+      chmod 0644 "$utmp"
+      mv -T "$utmp" "$unit_dir/$ku"
+    fi
+  done
+
+  if [ -z "${BOT_INSTALL_NO_SYSTEMCTL:-}" ]; then
+    systemctl --user daemon-reload >/dev/null 9>&-
+  fi
+}
+
+# Sync kit/dashboard/web/* and dashboard runner symlinks (build-running.py, build-index.py) into FM_DIR atomically
+# (never touches tracker data or subdirectories).
+# If an existing live file differs from the previous release's copy, back it up before replacing.
+# Card pm-240 tidy (PR #240 review): these two names are tool-owned here, so a dangling link is removed
+# whatever release it points at; a stale link must never outlive a pruned release.
+prune_dangling_web_links() {
+  [ -n "$web_dir" ] && [ -d "$web_dir" ] || return 0
+  local script p
+  for script in build-running.py build-index.py; do
+    p="$web_dir/$script"
+    [ -L "$p" ] || continue
+    [ -e "$p" ] && continue
+    rm -f "$p"
+  done
+}
+
+sync_web() {
+  [ "$do_web" = 1 ] || return 0
+  [ -n "$web_dir" ] || return 0
+  local cur="$root/current"
+  local prev_dir="$root/previous/kit/dashboard/web"
+  local src_dir="$cur/kit/dashboard/web"
+  local dash_dir="$cur/kit/dashboard"
+  if [ ! -d "$src_dir" ] && [ ! -f "$dash_dir/build-running.py" ] && [ ! -f "$dash_dir/build-index.py" ]; then
+    prune_dangling_web_links
+    return 0
+  fi
+  mkdir -p "$web_dir"
+  local f name wtmp stamp
+  stamp=$(date +%Y%m%d-%H%M%S)
+  if [ -d "$src_dir" ]; then
+    for f in "$src_dir"/*; do
+      [ -f "$f" ] || continue
+      name=$(basename "$f")
+      if [ -f "$web_dir/$name" ] && cmp -s "$f" "$web_dir/$name"; then
+        continue
+      fi
+      if [ -f "$web_dir/$name" ] && [ -f "$prev_dir/$name" ] && ! cmp -s "$prev_dir/$name" "$web_dir/$name"; then
+        cp -p "$web_dir/$name" "$web_dir/$name.bak-bot-install-$stamp"
+      fi
+      wtmp="$web_dir/.${name}.tmp.$$"
+      install -m 644 "$f" "$wtmp"
+      mv -T "$wtmp" "$web_dir/$name"
+    done
+  fi
+  # Card build-running-fm-gates-fallback: maintain FM_DIR/build-running.py and FM_DIR/build-index.py symlinks into $cur/kit/dashboard/.
+  local script target prev_script
+  for script in build-running.py build-index.py; do
+    target="$dash_dir/$script"
+    [ -f "$target" ] || continue
+    if [ -L "$web_dir/$script" ] && [ "$(readlink "$web_dir/$script" 2>/dev/null || true)" = "$target" ]; then
+      continue
+    fi
+    if [ -f "$web_dir/$script" ] && [ ! -L "$web_dir/$script" ]; then
+      prev_script="$root/previous/kit/dashboard/$script"
+      if ! cmp -s "$target" "$web_dir/$script" && { [ ! -f "$prev_script" ] || ! cmp -s "$prev_script" "$web_dir/$script"; }; then
+        cp -p "$web_dir/$script" "$web_dir/$script.bak-bot-install-$stamp"
+      fi
+    fi
+    swap_link "$web_dir" "$script" "$target"
+  done
+  prune_dangling_web_links
+}
+
+resolve_dir_target() { # resolve_dir_target <base-dir> <link-value> -> absolute path
+  case "$2" in
+    /*) printf '%s\n' "$2" ;;
+    *) printf '%s\n' "$1/$2" ;;
+  esac
+}
+# Return 0 if release directory $1 is still in use by a live process (shared flock lease or active /proc reference).
+# Return 1 when safe to prune. Card unit-firstmate-tests-fix.
+release_in_use() {
+  local d=$1 d_real
+  d_real=$(readlink -f "$d" 2>/dev/null || printf '%s' "$d")
+  d_real=${d_real%/}
+  [ -n "$d_real" ] && [ -d "$d_real" ] || return 1
+
+  # 1. Explicit shared flock lease held on the release directory (e.g. kit/bin/firstmate-tests).
+  if command -v flock >/dev/null 2>&1; then
+    if ! (exec 7<"$d_real" && flock -x -n 7) 2>/dev/null; then
+      return 0
+    fi
+  fi
+
+  # 2. Active Linux process whose cwd, exe, or open fd targets inside $d_real (e.g. unleased scripts/daemons).
+  if [ -d /proc ] && command -v python3 >/dev/null 2>&1; then
+    if python3 - "$d_real" <<'PY' 7>&- 8>&- 9>&- 2>/dev/null
+import os, sys
+
+target = sys.argv[1].rstrip("/")
+prefix = target + "/"
+my_pid = str(os.getpid())
+
+def matches(path: str) -> bool:
+    return path == target or path.startswith(prefix)
+
+try:
+    pids = os.listdir("/proc")
+except OSError:
+    sys.exit(1)
+
+for pid in pids:
+    if not pid.isdigit() or pid == my_pid:
+        continue
+    pdir = "/proc/" + pid
+    for link in ("cwd", "exe"):
+        try:
+            dest = os.readlink(pdir + "/" + link)
+        except OSError:
+            continue
+        if matches(dest):
+            sys.exit(0)
+    fddir = pdir + "/fd"
+    try:
+        fds = os.listdir(fddir)
+    except OSError:
+        continue
+    for fd in fds:
+        try:
+            dest = os.readlink(fddir + "/" + fd)
+        except OSError:
+            continue
+        if matches(dest):
+            sys.exit(0)
+
+sys.exit(1)
+PY
+    then
+      return 0
+    fi
+  fi
+
+  return 1
+}
+
+# Sync ~/.local/share/harness-tick/current's bundled bot/ copy to match $root/current while keeping the installed
+# CI-verified harness/ copy unchanged (card autogrind-claude-lane-still-routes-omp-public-1128).
+sync_tick() {
+  [ "$do_tick" = 1 ] || return 0
+  [ -n "$tick_dir" ] || return 0
+  [ -r "$tick_dir/current/harness/INSTALLED_FROM" ] || return 0
+  [ -r "$root/current/INSTALLED_FROM" ] || return 0
+
+  (
+    set -euo pipefail
+    mkdir -p "$tick_dir/releases" || exit 1
+    exec 8>"$tick_dir/.install.lock" || exit 1
+    if ! flock -w "$lock_wait" 8; then
+      echo "bot-install: harness-tick lock $tick_dir/.install.lock busy for more than ${lock_wait}s" >&2
+      exit 1
+    fi
+
+    [ -r "$tick_dir/current/harness/INSTALLED_FROM" ] || exit 0
+    [ -r "$root/current/INSTALLED_FROM" ] || exit 0
+    h_sha=$(tr -d '\r\n' <"$tick_dir/current/harness/INSTALLED_FROM") || exit 1
+    b_sha=$(tr -d '\r\n' <"$root/current/INSTALLED_FROM") || exit 1
+    [ -n "$h_sha" ] && [ -n "$b_sha" ] || exit 0
+
+    cur_tick_bot_sha=""
+    if [ -r "$tick_dir/current/bot/INSTALLED_FROM" ]; then
+      cur_tick_bot_sha=$(tr -d '\r\n' <"$tick_dir/current/bot/INSTALLED_FROM") || exit 1
+    fi
+    if [ "$cur_tick_bot_sha" = "$b_sha" ]; then
+      exit 0
+    fi
+
+    tname="${h_sha:0:12}-${b_sha:0:12}"
+    trel="$tick_dir/releases/$tname"
+    ttmp=""
+    cleanup_tick() {
+      [ -n "$ttmp" ] && rm -rf "$ttmp"
+      rm -f "$tick_dir"/.*.tmp.$$ 2>/dev/null || true
+    }
+    trap cleanup_tick EXIT INT TERM
+
+    need_tick_build=1
+    if [ -d "$trel" ] && [ -r "$trel/harness/INSTALLED_FROM" ] && [ -r "$trel/bot/INSTALLED_FROM" ]; then
+      ex_h=$(tr -d '\r\n' <"$trel/harness/INSTALLED_FROM") || exit 1
+      ex_b=$(tr -d '\r\n' <"$trel/bot/INSTALLED_FROM") || exit 1
+      if [ "$ex_h" = "$h_sha" ] && [ "$ex_b" = "$b_sha" ]; then
+        need_tick_build=0
+      fi
+    fi
+
+    if [ "$need_tick_build" = 1 ]; then
+      if [ -e "$trel" ] && [ -L "$tick_dir/current" ]; then
+        cur_treal=$(readlink -f "$tick_dir/current" 2>/dev/null || true)
+        rel_treal=$(readlink -f "$trel" 2>/dev/null || true)
+        if [ -n "$cur_treal" ] && [ "$cur_treal" = "$rel_treal" ]; then
+          echo "bot-install: refusing to replace active harness-tick release $trel" >&2
+          exit 1
+        fi
+      fi
+
+      cur_har_real=$(readlink -f "$tick_dir/current/harness") || exit 1
+      cur_bot_real=$(readlink -f "$root/current") || exit 1
+      [ -d "$cur_har_real" ] && [ -d "$cur_bot_real" ] || exit 1
+      ttmp=$(mktemp -d "$tick_dir/releases/.new.XXXX") || exit 1
+      cp -a --reflink=auto "$cur_har_real" "$ttmp/harness" || exit 1
+      cp -a --reflink=auto "$cur_bot_real" "$ttmp/bot" || exit 1
+      chmod 0755 "$ttmp/bot" || exit 1
+
+      # Verify staged INSTALLED_FROM markers before committing $trel or swapping current.
+      [ -r "$ttmp/harness/INSTALLED_FROM" ] && [ -r "$ttmp/bot/INSTALLED_FROM" ] || exit 1
+      st_h=$(tr -d '\r\n' <"$ttmp/harness/INSTALLED_FROM") || exit 1
+      st_b=$(tr -d '\r\n' <"$ttmp/bot/INSTALLED_FROM") || exit 1
+      if [ "$st_h" != "$h_sha" ] || [ "$st_b" != "$b_sha" ]; then
+        echo "bot-install: staged harness-tick metadata mismatch" >&2
+        exit 1
+      fi
+
+      if [ -e "$trel" ]; then
+        tstale="$tick_dir/releases/.stale.$$"
+        rm -rf "$tstale" || exit 1
+        mv -T "$trel" "$tstale" || exit 1
+        mv -T "$ttmp" "$trel" || exit 1
+        ttmp=""
+        rm -rf "$tstale" || true
+      else
+        mv -T "$ttmp" "$trel" || exit 1
+        ttmp=""
+      fi
+    fi
+
+    # Re-verify target release metadata before flipping current.
+    [ -d "$trel" ] && [ -r "$trel/harness/INSTALLED_FROM" ] && [ -r "$trel/bot/INSTALLED_FROM" ] || exit 1
+    [ "$(tr -d '\r\n' <"$trel/harness/INSTALLED_FROM")" = "$h_sha" ] || exit 1
+    [ "$(tr -d '\r\n' <"$trel/bot/INSTALLED_FROM")" = "$b_sha" ] || exit 1
+
+    old_tick=$(readlink "$tick_dir/current" 2>/dev/null || true)
+    swap_link "$tick_dir" "current" "releases/$tname" || exit 1
+    if [ -n "$old_tick" ] && [ "$old_tick" != "releases/$tname" ]; then
+      old_tick_abs=$(resolve_dir_target "$tick_dir" "$old_tick")
+      if [ -d "$old_tick_abs" ]; then
+        swap_link "$tick_dir" "previous" "$old_tick" || exit 1
+      fi
+    fi
+
+    keep_tick_prev=$(basename "$(readlink "$tick_dir/previous" 2>/dev/null || echo none)")
+    for d in "$tick_dir"/releases/*/; do
+      [ -d "$d" ] || continue
+      b=$(basename "$d")
+      if [ "$b" != "$tname" ] && [ "$b" != "$keep_tick_prev" ]; then
+        if release_in_use "$d"; then
+          echo "bot-install: deferring prune of harness-tick release $b (in use)" >&2
+        else
+          rm -rf "$d" || true
+        fi
+      fi
+    done
+
+    echo "bot-install: synced harness-tick to $tname"
+  )
+}
+
+# Activate target release with rollback on sync_bin/sync_units/sync_web/sync_tick failure; prune only after full success.
+activate_release() { # activate_release <new-rel-target> <is-rollback:0|1>
+  local new_target=$1 is_rb=$2
+  local old_cur old_prev old_cur_abs
+  old_cur=$(readlink "$root/current" 2>/dev/null || true)
+  old_prev=$(readlink "$root/previous" 2>/dev/null || true)
+
+  swap_link "$root" "current" "$new_target"
+  if [ "$is_rb" = 1 ]; then
+    if [ -n "$old_cur" ] && [ "$old_cur" != "$new_target" ] && [ -d "$(resolve_rel_target "$old_cur")" ]; then
+      swap_link "$root" "previous" "$old_cur"
+    else
+      rm -f "$root/previous"
+    fi
+  else
+    if [ -n "$old_cur" ] && [ "$old_cur" != "$new_target" ]; then
+      old_cur_abs=$(resolve_rel_target "$old_cur")
+      if [ -d "$old_cur_abs" ]; then
+        swap_link "$root" "previous" "$old_cur"
+      fi
+    fi
+  fi
+  local sync_rc=0
+  set +e
+  (set -euo pipefail; sync_bin && sync_units && sync_web && sync_tick)
+  sync_rc=$?
+  set -e
+  if [ "$sync_rc" -ne 0 ]; then
+    # Restore prior symlinks and re-sync bin/units/web/tick so a failed sync never leaves mutated files or flipped pointers.
+    if [ -n "$old_cur" ]; then swap_link "$root" "current" "$old_cur" || true; else rm -f "$root/current"; fi
+    if [ -n "$old_prev" ]; then swap_link "$root" "previous" "$old_prev" || true; else rm -f "$root/previous"; fi
+    if [ -n "$old_cur" ] && [ -d "$(resolve_rel_target "$old_cur")" ]; then
+      sync_bin || true
+      BOT_INSTALL_NO_SYSTEMCTL=1 sync_units || true
+      sync_web || true
+      sync_tick || true
+    else
+      prune_dangling_web_links || true
+      if [ -d "$bin_dir" ]; then
+        local p ltarget
+        for p in "$bin_dir"/*; do
+          [ -L "$p" ] || continue
+          [ -e "$p" ] && continue
+          ltarget=$(readlink "$p" 2>/dev/null || true)
+          case "$ltarget" in
+            "$root/current/"*) rm -f "$p" || true ;;
+          esac
+        done
+      fi
+    fi
+    echo "bot-install: bin/unit/web/tick sync failed; restored previous release" >&2
+    exit 1
+  fi
+}
+
+if [ "$rollback" = 1 ]; then
+  if [ ! -L "$root/previous" ]; then
+    echo "bot-install: no previous release to roll back to" >&2
+    exit 1
+  fi
+  prev=$(readlink "$root/previous")
+  prev_abs=$(resolve_rel_target "$prev")
+  if [ ! -d "$prev_abs" ]; then
+    echo "bot-install: previous release target missing ($prev)" >&2
+    exit 1
+  fi
+  activate_release "$prev" 1
+  echo "bot-install: rolled back to $(basename "$prev")"
+  exit 0
+fi
+
+# Discover primary source git repository (strictly a read-only git object store; never records a temporary worktree).
+resolve_primary_repo() { # resolve_primary_repo <git-dir-candidate>
+  local cand=$1 common
+  common=$(git -C "$cand" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+  if [ -n "$common" ] && [ "$(basename "$common")" = ".git" ]; then
+    dirname "$common"
+  else
+    git -C "$cand" rev-parse --show-toplevel
+  fi
+}
+
+repo=""
+if [ -n "${BOT_INSTALL_REPO:-}" ]; then
+  repo="$BOT_INSTALL_REPO"
+elif git -C "$script_root" rev-parse --git-dir >/dev/null 2>&1; then
+  repo=$(resolve_primary_repo "$script_root")
+elif [ -r "$script_root/INSTALLED_REPO" ]; then
+  cand=$(tr -d '\r\n' <"$script_root/INSTALLED_REPO")
+  if [ -n "$cand" ] && [ -d "$cand" ] && git -C "$cand" rev-parse --git-dir >/dev/null 2>&1; then
+    repo="$cand"
+  fi
+fi
+[ -n "$repo" ] || repo="$HOME/Github/tools/omp-discord-bot"
+
+if [ ! -d "$repo" ] || ! git -C "$repo" rev-parse --git-dir >/dev/null 2>&1; then
+  echo "bot-install: source repo is not a git repository: $repo" >&2
+  exit 1
+fi
+repo=$(resolve_primary_repo "$repo")
+repo=$(cd "$repo" && pwd -P)
+
+# Resolve CI gate script strictly from BOT_INSTALL_CI_GREEN or this immutable release (fail closed; never checkout).
+if [ -n "${BOT_INSTALL_CI_GREEN:-}" ]; then
+  ci_green="$BOT_INSTALL_CI_GREEN"
+else
+  ci_green="$script_dir/ci-green.sh"
+fi
+
+if [ "$ref" = "origin/main" ]; then
+  if ! git -C "$repo" fetch -q origin; then
+    echo "bot-install: git fetch origin failed in $repo" >&2
+    exit 1
+  fi
+fi
+
+if ! sha=$(git -C "$repo" rev-parse --verify "${ref}^{commit}" 2>/dev/null); then
+  echo "bot-install: cannot resolve commit for ref $ref" >&2
+  exit 1
+fi
+short="${sha:0:12}"
+
+if [ "$ci" = 1 ]; then
+  if [ ! -x "$ci_green" ] && ! command -v "$ci_green" >/dev/null 2>&1; then
+    echo "bot-install: CI gate script is missing or not executable: $ci_green" >&2
+    exit 2
+  fi
+  if ! OMP_GITLAB_PROJECT="${OMP_GITLAB_PROJECT:-owner%2Fomp-discord-bot}" "$ci_green" "$sha" "$ci_wait" >&2 9>&-; then
+    echo "bot-install: $short is not CI green; nothing installed" >&2
+    exit 2
+  fi
+fi
+
+rel="$root/releases/$short"
+mkdir -p "$root/releases"
+
+need_build=1
+if [ -d "$rel" ] && [ -r "$rel/INSTALLED_FROM" ]; then
+  existing_sha=$(tr -d '\r\n' <"$rel/INSTALLED_FROM")
+  if [ "$existing_sha" = "$sha" ]; then
+    need_build=0
+  fi
+fi
+
+if [ "$need_build" = 1 ]; then
+  # Guard against overwriting an active current release on a 12-char SHA collision.
+  if [ -e "$rel" ] && [ -L "$root/current" ]; then
+    cur_real=$(readlink -f "$root/current" 2>/dev/null || true)
+    rel_real=$(readlink -f "$rel" 2>/dev/null || true)
+    if [ -n "$cur_real" ] && [ "$cur_real" = "$rel_real" ]; then
+      echo "bot-install: refusing to replace active release $rel for different SHA $sha" >&2
+      exit 1
+    fi
+  fi
+
+  tmp=$(mktemp -d "$root/releases/.new.XXXX")
+  if ! git -C "$repo" archive "$sha" | tar -x -C "$tmp"; then
+    echo "bot-install: git archive failed for $short" >&2
+    exit 1
+  fi
+
+  # Dependencies: NEVER copy from mutable $repo/node_modules. Reflink only from an already-verified installed release
+  # ($root/current/node_modules) when its committed bun.lock matches exactly; otherwise bun install --frozen-lockfile.
+  if [ -f "$tmp/bun.lock" ]; then
+    cur_dir=""
+    if [ -L "$root/current" ]; then
+      cur_cand=$(resolve_rel_target "$(readlink "$root/current")")
+      [ -d "$cur_cand" ] && cur_dir="$cur_cand"
+    fi
+    if [ -n "$cur_dir" ] && [ -d "$cur_dir/node_modules" ] && [ -f "$cur_dir/bun.lock" ] && cmp -s "$tmp/bun.lock" "$cur_dir/bun.lock"; then
+      cp -a --reflink=auto "$cur_dir/node_modules" "$tmp/node_modules"
+    elif [ -z "${BOT_INSTALL_NO_BUN_INSTALL:-}" ]; then
+      if ! (cd "$tmp" && bun install --frozen-lockfile --ignore-scripts >/dev/null 2>&1 9>&-); then
+        echo "bot-install: bun install --frozen-lockfile failed for $short" >&2
+        exit 1
+      fi
+    fi
+  fi
+
+  # Rewrite default release path inside archived .steps files when installing to a custom root (tests).
+  if [ "$root" != "$default_root" ] && [ -d "$tmp/systemd" ]; then
+    esc_root=$(esc_sed "$root")
+    for sf in "$tmp"/systemd/*.steps; do
+      [ -f "$sf" ] || continue
+      sed -i -e "s|~/\.local/share/omp-discord-bot-live|$esc_root|g" \
+             -e "s|\\\$HOME/\.local/share/omp-discord-bot-live|$esc_root|g" "$sf"
+    done
+  fi
+
+  printf '%s\n' "$sha" >"$tmp/INSTALLED_FROM"
+  printf '%s\n' "$repo" >"$tmp/INSTALLED_REPO"
+
+  if [ -e "$rel" ]; then
+    stale="$root/releases/.stale.$$"
+    rm -rf "$stale"
+    mv -T "$rel" "$stale"
+    mv -T "$tmp" "$rel"
+    tmp=""
+    rm -rf "$stale"
+  else
+    mv -T "$tmp" "$rel"
+    tmp=""
+  fi
+fi
+
+activate_release "releases/$short" 0
+
+# Prune releases older than current and previous only AFTER activation & sync succeeded.
+# Defer pruning any release still held by a live process (flock lease or active /proc reference).
+keep_prev=$(basename "$(readlink "$root/previous" 2>/dev/null || echo none)")
+for d in "$root"/releases/*/; do
+  [ -d "$d" ] || continue
+  b=$(basename "$d")
+  if [ "$b" != "$short" ] && [ "$b" != "$keep_prev" ]; then
+    if release_in_use "$d"; then
+      echo "bot-install: deferring prune of release $b (in use)" >&2
+    else
+      rm -rf "$d"
+    fi
+  fi
+done
+
+echo "bot-install: installed $short into $root/current"

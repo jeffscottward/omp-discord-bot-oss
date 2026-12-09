@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+"""fm-boatguard: every-minute watchdog for boat-only jobs (card boat-only-guard-and-watchdog).
+
+Owner 2026-11-28 (https://discord.com/channels/100000000000000103/100000000000000104/100000000000000105): "Boat
+servers ONLY". A boat-only job (card field boatOnly 1; `fm-spawn --boat-only --card X` writes that field) must never
+run on the rig. fm-spawn refuses such a start without a Boat route (exit 10) and fm-autogrind waits for a Boat slot;
+this watchdog is the last line: it catches a boat-only job that still runs in a local rig pane (a job started before
+the deploy, a card that got boatOnly after its start, a gate bug).
+
+Runs every minute inside the fm-tick step `autoclear` (kit/bin/fm-autoclear calls it FIRST, 25 s timeout, so a slow
+pass or a step kill never skips it). Deterministic, no LLM, local files and Herdr only.
+
+For each `running` card with boatOnly 1 (the card field is the one source of truth):
+- the job's newest spawned.jsonl row (same card, pane or tab equals a job tag) has mode `boat`: nothing done;
+- the job's receipt is newer than that row, not yet applied to the card and under 10 min old: nothing done this run
+  (fm-autoclear applies it right after);
+- the row is a local rig start (no mode `boat`) and its pane is live in Herdr:
+  - the pane now runs in another folder than the row's worktree/cwd: alert only (a reused pane id), never closed;
+  - an unfocused pane: `herdr pane close <pane>`, `fm field <id> job -`, `fm set <id> planned <note> --from running`,
+    one #omp-alerts line and one fm-boatguard.log line. The worktree stays (it can hold work; fm-spawn --cleanup
+    removes it only when merged, clean and idle). A failed close changes nothing and alerts once; the next run retries;
+  - a focused pane (the owner may be reading or typing in it): not closed; one alert per incident; next run retries;
+- no spawned.jsonl row (a pane fm-spawn did not make): never closed (hand-made panes are kept); one alert per incident.
+`--dry-run` prints the plan and changes nothing. `--test` runs the self-tests.
+"""
+import json, os, re, subprocess, sys, time, urllib.request
+
+# One meaning of the rule for every tool (EGM zoom-out review): fm_boat.card_boat_only, from the bot's scripts/
+# folder next to kit/ (same layout in the checkout and in the installed copies, like kit/bin/fm-jobwatch).
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "..", "..", "scripts"))
+from fm_boat import card_boat_only  # noqa: E402
+import fm_status_msg  # noqa: E402
+
+HOME = os.path.expanduser("~")
+FMDIR = os.environ.get("FM_DIR") or os.path.join(HOME, "Documents/reports/web/firstmate")
+ITEMS = os.environ.get("FM_ITEMS") or os.path.join(FMDIR, "items.json")
+RECEIPTS = os.environ.get("FM_RECEIPTS") or os.path.join(FMDIR, "receipts")
+SPAWNED = os.environ.get("FM_SPAWNED") or os.path.join(HOME, ".local/state/fm-spawn/spawned.jsonl")
+LOG = os.environ.get("FM_BOATGUARD_LOG") or os.path.join(FMDIR, "boatguard.log")
+STATE = os.environ.get("FM_BOATGUARD_STATE") or os.path.join(HOME, ".cache/fm-boatguard/state.json")
+FM = os.environ.get("FM_BOATGUARD_FM") or os.path.join(HOME, ".local/bin/fm")
+POST_URL = os.environ.get("FM_BOATGUARD_POST_URL") or f"http://127.0.0.1:{os.environ.get('OMP_BOT_HTTP_PORT') or 47821}/post"
+ALERT_TTL_S = 24 * 3600  # one alert per incident key per day
+RECEIPT_WAIT_MS = 10 * 60_000  # an unapplied receipt holds the watchdog back at most this long
+DRY = "--dry-run" in sys.argv
+
+
+def log(msg):
+    line = time.strftime("%Y-%m-%d %H:%M:%S ") + msg
+    print(line)
+    if not DRY:
+        try:
+            with open(LOG, "a") as f:
+                f.write(line + "\n")
+        except OSError:
+            pass
+
+
+def load(path, default):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def read_jsonl(path):
+    out = []
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    o = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(o, dict):
+                    out.append(o)
+    except OSError:
+        pass
+    return out
+
+
+def job_tags(card):
+    return {x.strip().lower() for x in re.split(r"[,\n]", str(card.get("job") or "")) if x.strip()}
+
+
+def job_row(card, rows):
+    """Newest spawned.jsonl row made for this card whose pane, tab or label is one of the card's job tags, else None."""
+    tags = job_tags(card)
+    hit = None
+    for r in rows:
+        if r.get("card") != card.get("id"):
+            continue
+        if {str(r.get(k) or "").strip().lower() for k in ("pane", "tab", "label") if r.get(k)} & tags:
+            if hit is None or float(r.get("tsMs") or 0) >= float(hit.get("tsMs") or 0):
+                hit = r
+    return hit
+
+
+def receipt_ms(card_id):
+    """tsMs of the card's receipt file (receipts/<id>.json), 0 when there is none."""
+    r = load(os.path.join(RECEIPTS, f"{card_id}.json"), {}) or {}
+    try:
+        return int(r.get("tsMs") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def decide(cards, rows, panes, receipt_of=receipt_ms, now_ms=None):
+    """[(action, card, row, why)] for running boat-only jobs that run on the rig. action: close | focused | unknown.
+    `panes` maps live Herdr pane ids to their pane dicts. The card field boatOnly is the one source of truth (EGM
+    review): after the owner lifts it, nothing here acts on the card any more."""
+    now_ms = int(time.time() * 1000) if now_ms is None else now_ms
+    out = []
+    for c in cards:
+        if c.get("s") != "running" or not c.get("job") or not card_boat_only(c):
+            continue
+        row = job_row(c, rows)
+        if row is None:
+            out.append(("unknown", c, None, f"boat-only card {c.get('id')}: job {c.get('job')} was not made by fm-spawn; "
+                                            "cannot tell where it runs, pane not closed"))
+            continue
+        if row.get("mode") == "boat":
+            continue
+        rts = receipt_of(c.get("id"))
+        if rts and rts >= int(row.get("tsMs") or 0) and str(c.get("receipt") or "") != str(rts) \
+                and now_ms - rts < RECEIPT_WAIT_MS:
+            # The job just wrote its receipt and fm-autoclear (which runs after this) has not applied it yet: wait one
+            # pass. An applied receipt (card field `receipt` = its tsMs) or an old one never hides the job (review).
+            continue
+        pane = row.get("pane")
+        if not pane or pane not in panes:
+            continue  # the rig pane is gone: fm-autoclear handles the ended job
+        where = row.get("worktree") or row.get("cwd") or "?"
+        # The live pane must still sit in the job's folder: a pane id the card's stale job field still names could
+        # belong to another job now (EGM design review). A pane in another folder, or one whose folder cannot be
+        # confirmed (no pane cwd or no row folder), is only alerted, never closed.
+        pcwd = str((panes.get(pane) or {}).get("cwd") or "").rstrip("/")
+        base = str(row.get("worktree") or row.get("cwd") or "").rstrip("/")
+        if not (pcwd and base and (pcwd == base or pcwd.startswith(base + "/"))):
+            out.append(("unknown", c, row, f"boat-only card {c.get('id')}: pane {pane} runs in {pcwd or 'an unknown folder'}, "
+                                           f"not confirmed in the job folder {base or '?'}; pane not closed"))
+            continue
+        if (panes.get(pane) or {}).get("focused"):
+            out.append(("focused", c, row, f"boat-only card {c.get('id')} runs on the rig in pane {pane} ({where}); "
+                                           "the pane has focus, so it is not closed now"))
+        else:
+            out.append(("close", c, row, f"boat-only card {c.get('id')} ran on the rig in pane {pane} ({where})"))
+    return out
+
+
+def _cmdlog():
+    return os.environ.get("FM_BOATGUARD_CMD")
+
+
+def run(cmd, timeout=20, env=None):
+    """Run a command; in tests (FM_BOATGUARD_CMD) write it to the command log and take its rc from FM_BOATGUARD_RC
+    ({"<joined cmd prefix>": [rc, ...]})."""
+    log_path = _cmdlog()
+    if log_path:
+        with open(log_path, "a") as f:
+            f.write(json.dumps(cmd) + "\n")
+        rcs = json.loads(os.environ.get("FM_BOATGUARD_RC") or "{}")
+        for k in (" ".join(cmd), " ".join(cmd[:3]), " ".join(cmd[:2])):
+            if rcs.get(k):
+                return int(rcs[k][0]), "fixture"
+        return 0, ""
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
+        return p.returncode, (p.stdout or "") + (p.stderr or "")
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 124, str(e)[:200]
+
+
+def fm(*args):
+    """One `fm` write marked as automatic (FM_AUTO, like fm-autoclear): the card shows "🤖 auto-updated" and a
+    `fm set planned` does not count as an owner answer (no triesFrom reset)."""
+    return run([FM, *args], env={**os.environ, "FM_AUTO": "fm-boatguard: boat-only job ran on the rig"})
+
+
+def herdr_panes():
+    """{pane_id: pane} from one `herdr pane list`, or None on error (then nothing is judged)."""
+    raw = os.environ.get("FM_BOATGUARD_PANES")
+    if raw is not None:
+        return {p["pane_id"]: p for p in json.loads(raw) if p.get("pane_id")}
+    try:
+        res = json.loads(subprocess.run(["herdr", "pane", "list"], capture_output=True, text=True, timeout=10).stdout)
+        return {p["pane_id"]: p for p in (res.get("result") or {}).get("panes") or [] if p.get("pane_id")}
+    except Exception:
+        return None
+
+
+def _post(text):
+    if _cmdlog():
+        return run(["post", "omp-alerts", text])[0] == 0
+    try:
+        req = urllib.request.Request(POST_URL, data=json.dumps({"channel": "omp-alerts", "text": text}).encode(),
+                                     headers={"Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=5).read()
+        return True
+    except Exception as e:
+        log(f"alert post failed: {type(e).__name__}")
+        return False
+
+
+def alert_due(key, st, now):
+    return now - float(st["alerted"].get(key) or 0) >= ALERT_TTL_S
+
+
+def alert(text, key, st, now):
+    """One #omp-alerts line per incident key per ALERT_TTL_S. A failed post is kept in state `pending` and sent again
+    on the next run (a closed pane is not seen again, so its alert must not be lost)."""
+    if not alert_due(key, st, now):
+        return
+    st["alerted"][key] = now
+    if _post(text):
+        st["pending"].pop(key, None)
+    else:
+        st["pending"][key] = text
+
+def _format_alert(header, card, row, pane, reason):
+    cid = card["id"]
+    ch = fm_status_msg.job_channel_id([pane, (row or {}).get("tab"), card.get("job")])
+    clean_why = re.sub(rf"^boat-only card {re.escape(str(cid))}(?::\s*|\s+)", "", str(reason or "").strip())
+    return fm_status_msg.format_status_message(
+        header,
+        card_id=cid,
+        channel_id=ch,
+        pane_id=pane,
+        prs=fm_status_msg.extract_pr_urls(card.get("l")),
+        reason=clean_why or reason,
+    )
+
+def flush_pending(st):
+    for key, text in list(st["pending"].items()):
+        if _post(text):
+            st["pending"].pop(key, None)
+        else:
+            break  # the bot is down: try the rest next run
+
+
+def save_state(st):
+    try:
+        os.makedirs(os.path.dirname(STATE), exist_ok=True)
+        tmp = f"{STATE}.{os.getpid()}.tmp"
+        with open(tmp, "w") as f:
+            json.dump(st, f)
+        os.replace(tmp, STATE)
+    except OSError as e:
+        log(f"state write failed: {e}")
+
+
+def main():
+    now = float(os.environ.get("FM_BOATGUARD_NOW") or time.time())
+    st = load(STATE, {}) or {}
+    st["alerted"] = {k: v for k, v in (st.get("alerted") or {}).items() if now - float(v or 0) < ALERT_TTL_S}
+    st["pending"] = dict(st.get("pending") or {})
+    if st["pending"] and not DRY:
+        flush_pending(st)
+        save_state(st)
+    doc = load(ITEMS, None)
+    if not isinstance(doc, dict):
+        # Nothing can be judged; exit 2 so fm-autoclear's run_boatguard() counts it (3 in a row = one alert).
+        print(f"fm-boatguard: {ITEMS} is missing or unreadable; nothing judged")
+        return 2
+    cards = doc.get("items") or []
+    if not any(c.get("s") == "running" and card_boat_only(c) for c in cards):
+        return 0  # no running boat-only card: no spawned.jsonl read, no Herdr call
+    rows = read_jsonl(SPAWNED)
+    panes = herdr_panes()
+    if panes is None:
+        log("herdr pane list failed; nothing judged")
+        return 2  # counted by run_boatguard(): 3 failed runs in a row alert
+    for act, c, row, why in decide(cards, rows, panes, now_ms=int(now * 1000)):
+        cid = c["id"]
+        pane = (row or {}).get("pane") or c.get("job")
+        if DRY:
+            print(f"DRY {act}: {why}")
+            continue
+        if act != "close":
+            key = f"{act}|{cid}|{pane}"
+            if alert_due(key, st, now):  # one log line and one alert per incident per day, not one per minute
+                log(why)
+                alert(_format_alert("⛔ **Boat-only guard alert**", c, row, pane, why), key, st, now)
+            continue
+        rc, out = run(["herdr", "pane", "close", pane], timeout=15)
+        if rc != 0:
+            key = f"closefail|{cid}|{pane}"
+            if alert_due(key, st, now):
+                log(f"{why}; closing the pane failed (rc={rc}): {out.strip()[:160]}; retry every minute")
+                alert(_format_alert("⛔ **Boat-only guard alert**", c, row, pane,
+                                    f"{why}; closing the pane failed (rc={rc}), it retries every minute"), key, st, now)
+            continue
+        frc, fout = fm("field", cid, "job", "-", "--from", "running")
+        src, sout = 1, fout
+        if frc == 0:
+            note = (f"🛑 fm-boatguard: boat-only job ran on the rig (pane {pane}, "
+                    f"{row.get('worktree') or row.get('cwd') or '?'}); pane closed, card back to planned for a Boat "
+                    "start. The worktree is kept.")
+            src, sout = fm("set", cid, "planned", note, "--from", "running")
+        if src == 0:
+            log(f"{why}: pane closed; card -> planned")
+            msg = _format_alert("🛑 **Closed rig pane for Boat-only job**", c, row, pane,
+                                f"{why}. Pane closed, card back to planned (Boat only)")
+        else:
+            log(f"{why}: pane closed; card NOT moved (rc={frc if frc else src}): {sout.strip()[:160]}")
+            msg = _format_alert("⛔ **Boat-only guard alert**", c, row, pane,
+                                f"{why}. Pane closed, but the card could not be moved to planned "
+                                f"({sout.strip()[:120] or 'fm failed'}); check the card")
+        alert(msg, f"closed|{cid}|{pane}", st, now)
+    if not DRY:
+        save_state(st)
+    return 0
+
+
+if __name__ == "__main__":
+    if "--test" in sys.argv:
+        sys.exit(subprocess.call([sys.executable, os.path.join(os.path.dirname(os.path.realpath(__file__)),
+                                                               "test_fm_boatguard.py")]))
+    sys.exit(main())

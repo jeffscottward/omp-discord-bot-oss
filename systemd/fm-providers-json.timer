@@ -1,0 +1,9 @@
+[Unit]
+Description=Refresh the dashboard providers.json every 5 minutes (card dash-status-provider-quotas)
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

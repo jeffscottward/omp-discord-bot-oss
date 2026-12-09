@@ -1,0 +1,6 @@
+# Personal email + calendar feeds (card personal-email-feed, docs/designs/personal-email-feed.md).
+# One timer (personal-feed.timer, every 5 min) runs both steps; format: see self-healing-harness/bin/tick-runner.
+# tick-runner alerts in #omp-alerts after 3 failed runs in a row of a step, then sends one recovery notice.
+# name  timeout every stage command
+mail    280     1200  1     ~/.local/share/mise/shims/bun ~/.local/share/omp-discord-bot-live/current/scripts/personal-feed.ts mail
+cal     120     0     1     ~/.local/share/mise/shims/bun ~/.local/share/omp-discord-bot-live/current/scripts/personal-feed.ts cal

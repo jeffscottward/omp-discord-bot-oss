@@ -1,0 +1,8 @@
+[Unit]
+Description=Hourly Discord cleanup: purge learned/duplicate pane channels + delete old 🛑 Stopped messages (M4, card infra-bot-consolidation; JSON copies kept)
+Documentation=file://%h/.local/share/omp-discord-bot-live/current/systemd/omp-discord-cleanup.steps
+
+[Service]
+Type=oneshot
+TimeoutStartSec=1260
+ExecStart=%h/.local/share/harness-tick/current/harness/bin/tick-runner omp-discord-cleanup %h/.local/share/omp-discord-bot-live/current/systemd/omp-discord-cleanup.steps

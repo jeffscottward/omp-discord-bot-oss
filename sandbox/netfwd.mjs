@@ -1,5 +1,5 @@
 // Runs inside the Discord sandbox (own network namespace). Forwards 127.0.0.1:<port> to the
-// bridge's Unix sockets: the egress proxy, and the status-monitor GET proxy.
+// bridge's Unix sockets: the egress proxy, the ibkr-monitor GET proxy and the SMTP tunnel.
 // Usage: bun netfwd.mjs <port>=<unix-socket> …
 import { writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";

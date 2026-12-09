@@ -2,14 +2,14 @@
 
 JEV (OpenRouter `~typesafe/jev-latest`, decisions API, same key as the bot: `omp token openrouter`) reads cards that the
 fixed rules cannot settle and proposes a state. JEV proposes; code decides (allowed()). Mode file
-~/.local/state/fm-audit/jev-mode: "off" (default: no call), "dry" (calls JEV, logs only) or "apply" (allowed transitions only).
+~/.local/state/fm-audit/jev-mode: "dry" (default: log only), "apply" (allowed transitions only) or "off".
 Rules:
  - Payload has only id, state, title, area, timestamps, job liveness, receipt result, PR/CI words, blocker ids.
-   redact() strips money, positions, account fields, emails, tokens and URLs (all URLs are dropped).
+   redact() strips money, positions, NLV/account fields, emails, tokens and URLs (all URLs are dropped).
  - Calls only for candidate cards whose cts changed since the last verdict; caps per run and per day.
  - Allowed applies: running -> partial "needs check"; nothing else. Done is never applied here: fm-autoclear R11
    owns receipt -> done and its gates (a done verdict is logged only).
-   waiting/open are owner-only and never set. Finance arm/disarm, orders and risk are never touched (only states).
+   waiting/open are owner-only and never set. Trading arm/disarm, orders and risk are never touched (only states).
  - Failure (no credit, 402/429/5xx, timeout): skip the judge for 30 min, fixed rules stay, one alert per incident.
 State: ~/.local/state/fm-audit/jev.json (cache, day counter, tokens/cost), log: firstmate/jev.log (JSON lines).
 """
@@ -34,18 +34,64 @@ CHOICES = {
 }
 
 _MONEY = re.compile(r"(?:[$€£]\s?\d[\d,.]*\s*[kKmMbB]?|\b\d[\d,.]*\s?(?:usd|eur|dollars?)\b)", re.I)
-_ACCT = re.compile(r"(?:\b\d[\d,.]*\s*[kKmMbB]?\s*)?\b(?:net liquidation|account(?:\s*(?:id|no|number|value|balance))?|acct|balance|equity|buying power|"
+_ACCT = re.compile(r"(?:\b\d[\d,.]*\s*[kKmMbB]?\s*)?\b(?:nlv|net liquidation|account(?:\s*(?:id|no|number|value|balance))?|acct|balance|equity|buying power|"
                    r"margin|position[s]?|qty|quantity|shares?|contracts?|strike|premium|p&l|pnl)\b[^,;.\n]*", re.I)
 _EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b")
 _URL = re.compile(r"\bhttps?://\S+|\bwww\.\S+", re.I)
-_TOKEN = re.compile(r"\b(?:sk|pk|rk|ghp|gho|xox[abp]|glpat|AKIA)[-_A-Za-z0-9]{8,}|\b[A-Za-z0-9_\-]{32,}\b")
+_PREFIXED_TOKEN = re.compile(
+    r"\b(?:ghp|gho|xox[abp]|glpat|AKIA)[-_A-Za-z0-9]{8,}"
+    r"|(?<![A-Za-z0-9_-])(?:sk|pk|rk)[-_A-Za-z0-9]{8,}"
+)
+_LONG_TOKEN = re.compile(r"\b[A-Za-z0-9_\-]{32,}\b")
+_SLUG_RE = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+){2,}")
+_SLUG_MIXED_SEG = re.compile(r"[a-z]{1,4}\d{1,4}[a-z]?|\d{1,4}[a-z]{1,3}")
 _NUMS = re.compile(r"\b\d+(?:\.\d+)?\s*%")
 
 
-def redact(s, n=160):
+def _is_slug(tok):
+    """True for lowercase-hyphenated card IDs/slugs (e.g. vertex-option-chain-extended-rig-install);
+    False for UUIDs, pure/chunked hex strings, mixed-case/underscore tokens, and random alphanumeric secrets."""
+    if not _SLUG_RE.fullmatch(tok):
+        return False
+    if not any("g" <= c <= "z" for c in tok):
+        return False
+    parts = tok.split("-")
+    alpha_words = 0
+    digit_segs = 0
+    mixed_segs = 0
+    total_digits = 0
+    for seg in parts:
+        if len(seg) > 24:
+            return False
+        if seg.isalpha():
+            if len(seg) >= 2:
+                alpha_words += 1
+        elif seg.isdigit():
+            if len(seg) > 8:
+                return False
+            digit_segs += 1
+            total_digits += len(seg)
+        else:
+            if not _SLUG_MIXED_SEG.fullmatch(seg):
+                return False
+            mixed_segs += 1
+            total_digits += sum(ch.isdigit() for ch in seg)
+    return (
+        alpha_words >= max(2, (len(parts) + 1) // 2)
+        and digit_segs <= 3
+        and mixed_segs <= 2
+        and total_digits <= 10
+    )
+
+def redact(s, n=160, known_ids=None):
     """Strip money, account/position fields, emails, URLs and tokens. Order matters: URLs and tokens first."""
     s = str(s or "")
-    for rx, rep in ((_URL, "[url]"), (_EMAIL, "[email]"), (_TOKEN, "[token]"), (_MONEY, "[amount]"), (_ACCT, "[acct]"), (_NUMS, "[pct]")):
+    ids = set(known_ids) if known_ids else ()
+    s = _URL.sub("[url]", s)
+    s = _EMAIL.sub("[email]", s)
+    s = _PREFIXED_TOKEN.sub("[token]", s)
+    s = _LONG_TOKEN.sub(lambda m: m.group(0) if (m.group(0) in ids or _is_slug(m.group(0))) else "[token]", s)
+    for rx, rep in ((_MONEY, "[amount]"), (_ACCT, "[acct]"), (_NUMS, "[pct]")):
         s = rx.sub(rep, s)
     return re.sub(r"\s+", " ", s).strip()[:n]
 
@@ -151,8 +197,8 @@ def mode():
         try:
             m = open(os.path.join(STATE_DIR, "jev-mode")).read().strip()
         except Exception:
-            m = "off"
-    return m if m in ("dry", "apply", "off") else "off"
+            m = "dry"
+    return m if m in ("dry", "apply", "off") else "dry"
 
 
 def key():

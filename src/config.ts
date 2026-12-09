@@ -1,7 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import type { RouterConfigInput } from "./router.ts";
+import type { FastRouterSettings } from "./router/fastroute-types.ts";
+import type { Effort } from "./jobs/ompsession.ts";
+import type { RouterConfigInput } from "./router/router.ts";
 
 const HOME = homedir();
 
@@ -12,22 +14,47 @@ const HOME = homedir();
  */
 export const CONFIG_FILE = process.env.OMP_BOT_CONFIG ?? join(HOME, ".config", "omp-discord", "config.json");
 
+/** Per-channel run overrides (card trading-alerts-high-thinking). */
+export type ChannelRunOverrides = {
+  /** Pin thinking level for turns in this channel (disables auto thinking when non-"auto"). */
+  thinking?: Effort;
+  /** Set false to disable the fast-chat (Haiku) responder for this channel. */
+  fastChat?: boolean;
+};
+
+export type ChannelConfig = { name: string; cwd: string } & ChannelRunOverrides;
+export type AlertChannelConfig = {
+  name: string;
+  /** Card trading-alerts-listen: stack that answers the owner's messages here. */
+  listen?: string;
+} & ChannelRunOverrides;
+
 export type BotConfig = {
   ownerId: string;
   guildId: string;
   /** Text channel id → { name, cwd }. Only these channels start agent runs. `cwd` may start with `~/`. */
-  channels: Record<string, { name: string; cwd: string }>;
+  channels: Record<string, ChannelConfig>;
   /** Post-only channels reachable through the loopback /post endpoint (never start runs). */
-  alertChannels: Record<string, { name: string }>;
+  alertChannels: Record<string, AlertChannelConfig>;
   /** #omp-alerts: self-tests, limit alerts, sandbox approvals. */
   alertsChannelId: string;
+  /** Standing rule 2026-11-24: 🔐-auth-drops receives all API key inputs, secret-drop forms, OAuth login links, and auth prompts. */
+  authDropsChannelId: string;
   /** FIRSTMATE (mirrored channel of the main coordinating session). */
   firstmateChannelId: string;
+  /** Card usage-channel: 📊-usage channel with the live /usage message (src/usagechannel.ts). Set by the bot. */
+  usageChannelId: string;
+  /** Card dedicated-master-queue-channel: 📋-master-queue channel with the live Master Queue board (src/masterqueue.ts). Set by the bot. */
+  masterQueueChannelId: string;
   voiceChannelId: string;
   voiceTranscriptChannelId: string;
   longJobsChannelId: string;
   /** 🔔-needs-you (owner 2026-10-22): post-only channel with the live ✍️ Needs you board at the bottom (src/needsyou.ts). Empty: off. */
   needsYouChannelId: string;
+  /** Card firstmate-channel-declutter: ⏰-reminders gets reminder pings instead of FIRSTMATE. Empty: FIRSTMATE. */
+  remindersChannelId: string;
+  /** Card firstmate-channel-declutter: 🚦-rate-limits gets rate-limit notices and rate-limited run failures. Empty: FIRSTMATE. */
+  rateLimitsChannelId: string;
   radioChannelId: string;
   /** 🧠-local-model (optional): owner messages there go only to a local llama.cpp model (src/localmodel.ts). */
   localModelChannelId: string;
@@ -59,10 +86,10 @@ export type BotConfig = {
     /** Optional (proposed 2026-10-24; the owner has not chosen it yet): more categories for this machine's live pane
      * channels, used in order when the local category holds 50 channels. Empty: a full category gets no new channel. */
     overflow: string[];
-    /** Overflow categories for the second machine's pane channels (owner 2026-10-30). */
-    overflowSecond: string[];
-    /** Owner 2026-10-30 (card bot-upgrades-1030): main pane channels go to one category per stack. Stack name ->
-     * [category id, overflow ids...]. Absent: no split (main panes use categories.local + overflow). The mirror
+    /** Overflow categories for the Mac's pane channels (owner 2026-10-30). */
+    overflowMac: string[];
+    /** Owner 2026-10-30 (card bot-upgrades-1030): rig pane channels go to one category per stack. Stack name ->
+     * [category id, overflow ids...]. Absent: no split (rig panes use categories.local + overflow). The mirror
      * adds ids when it creates a stack category. */
     stackCategories?: Record<string, string[]>;
     /** Owner 2026-10-30: text channel that holds one thread per pane while channel creates are blocked. */
@@ -72,6 +99,8 @@ export type BotConfig = {
   };
   /** FIRSTMATE dashboard base URL (ends with /). Empty: replies carry no dashboard link. */
   dashboardUrl: string;
+  /** Vertex Research web app base URL; trading alerts link tickers to `<url>/charts?symbol=X`. Empty: no ticker links. */
+  vertexAppUrl: string;
   /** Name of this machine in messages ("runs on <hostLabel>"). */
   hostLabel: string;
   /** Working indicator; a custom animated emoji such as `<a:spin_gear:123…>` or a plain emoji. */
@@ -80,15 +109,124 @@ export type BotConfig = {
   fmDir: string;
   /** HEELER (iOS Herdr app) deep links: host name saved in Heeler, and an https redirect page (empty: no buttons). */
   heeler: { host: string; redirect: string };
+  /** FIRSTMATE clean channel (card fm-clean-channel, docs/designs/fm-clean-channel.md). `enabled: false` stops deletes only. */
+  fmClean: { enabled: boolean; quickAnswerMs: number; sweepMs: number; keepFilesDays: number };
+  /** Personal email + calendar feeds (card personal-email-feed, docs/designs/personal-email-feed.md). Off when absent. */
+  personalFeed?: PersonalFeedConfig;
   /** Optional slash commands that need owner-specific hardware or accounts (see docs/FEATURES.md). */
   optionalCommands: string[];
-  /** Owner-only integrations (all off by default). */
-  features: { newsletterLogin: boolean };
-  /** Sandboxed runs: extra public IPs the egress proxy refuses (for example a finance remote host). */
+  /**
+   * Owner-only integrations (all off by default). fastRouter (card jev-fast-router, on by default since its tests):
+   * casual owner messages get a streamed light reply; everything else runs today's path (src/fastroute.ts).
+   * autoDecide (card autogrind-auto-decider, owner 2026-11-19, on by default): ask sets with no hard gate get no menu;
+   * the bot answers them (src/decider.ts). false = every set goes to the owner.
+   */
+  features: { crownLogin: boolean; fastRouter: boolean; autoDecide: boolean };
+  /** Fast-router knobs (src/fastroute.ts FAST_ROUTER_DEFAULTS); omitted = defaults. */
+  fastRouter?: Partial<FastRouterSettings>;
+  /** Sandboxed runs: extra public IPs the egress proxy refuses (for example a trading VPS). */
   sandbox: { denyIps: string[] };
   /** FIRSTMATE fan-out router (src/router.ts): stacks, judge, parallel cap. Omitted: defaults (on). */
   router?: RouterConfigInput;
+  /** JEV answer-shadow relevance check (card answer-shadow-jev, src/answershadow.ts). */
+  answerShadow: AnswerShadowConfig;
 };
+
+export interface AnswerShadowConfig {
+  /** Shadow owner answers with a JEV relevance check (default true). */
+  enabled: boolean;
+  /** Confidence threshold in 0..1 required before acting on partial/unrelated (default 0.6). */
+  minConfidence: number;
+  /** Send at most one same-run continuation nudge/re-ask on a miss (default true). */
+  nudge: boolean;
+  /** Escalate the re-ask turn to an advisor turn (`modelRoles.advisor` + `--advisor`) when eligible (default true). */
+  advisorReask: boolean;
+  /** Timeout in ms for the decisions API call (default 8000). */
+  timeoutMs: number;
+}
+/** Standing rule 2026-11-24: default 🔐-auth-drops channel ID. */
+export const DEFAULT_AUTH_DROPS_CHANNEL_ID = "100000000000000159";
+/** Card trading-alerts-high-thinking (owner 2026-12-03): #trading-alerts pins thinking=high (no auto) and disables fast-chat. */
+export const DEFAULT_TRADING_ALERTS_CHANNEL_ID = "100000000000000214";
+
+const VALID_THINKING_LEVELS: ReadonlySet<string> = new Set<Effort>(["off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"]);
+
+export function normalizeThinkingLevel(v: unknown): Effort | undefined {
+  if (typeof v !== "string") return undefined;
+  const norm = v.trim().toLowerCase();
+  return VALID_THINKING_LEVELS.has(norm) ? (norm as Effort) : undefined;
+}
+
+export function isValidThinkingLevel(v: unknown): v is Effort {
+  return typeof v === "string" && VALID_THINKING_LEVELS.has(v);
+}
+
+export const DEFAULT_CHANNEL_RUN_OVERRIDES: Readonly<Record<string, ChannelRunOverrides>> = {
+  [DEFAULT_TRADING_ALERTS_CHANNEL_ID]: { thinking: "high", fastChat: false },
+};
+
+/**
+ * Effective per-channel thinking pin and fast-chat disable policy for a channel (or thread via its parent).
+ * Precedence: explicit config on `channelId` > explicit config on `parentId` > `fastRouter.disabledChannelIds` > built-in defaults.
+ */
+export function channelRunOverrides(
+  channelId: string | null | undefined,
+  parentId: string | null | undefined,
+  config: Pick<BotConfig, "channels" | "alertChannels" | "fastRouter"> = CONFIG,
+): { thinking?: Effort; fastChatDisabled: boolean } {
+  const ids = [channelId, parentId].filter((id): id is string => typeof id === "string" && id.trim().length > 0).map((id) => id.trim());
+  const disabledIds = new Set(
+    Array.isArray(config.fastRouter?.disabledChannelIds)
+      ? config.fastRouter.disabledChannelIds.map((s) => (typeof s === "string" ? s.trim() : "")).filter(Boolean)
+      : [],
+  );
+
+  let thinking: Effort | undefined;
+  for (const id of ids) {
+    const norm = normalizeThinkingLevel(config.alertChannels[id]?.thinking ?? config.channels[id]?.thinking);
+    if (norm) {
+      thinking = norm;
+      break;
+    }
+  }
+  if (!thinking) {
+    for (const id of ids) {
+      const def = DEFAULT_CHANNEL_RUN_OVERRIDES[id]?.thinking;
+      if (def) {
+        thinking = def;
+        break;
+      }
+    }
+  }
+
+  let fastChatDisabled: boolean | undefined;
+  for (const id of ids) {
+    const raw = config.alertChannels[id]?.fastChat ?? config.channels[id]?.fastChat;
+    if (typeof raw === "boolean") {
+      fastChatDisabled = !raw;
+      break;
+    }
+  }
+  if (fastChatDisabled === undefined) {
+    for (const id of ids) {
+      if (disabledIds.has(id)) {
+        fastChatDisabled = true;
+        break;
+      }
+    }
+  }
+  if (fastChatDisabled === undefined) {
+    for (const id of ids) {
+      const def = DEFAULT_CHANNEL_RUN_OVERRIDES[id]?.fastChat;
+      if (typeof def === "boolean") {
+        fastChatDisabled = !def;
+        break;
+      }
+    }
+  }
+
+  return { ...(thinking ? { thinking } : {}), fastChatDisabled: fastChatDisabled ?? false };
+}
 
 export const DEFAULT_CONFIG: BotConfig = {
   ownerId: "",
@@ -96,11 +234,16 @@ export const DEFAULT_CONFIG: BotConfig = {
   channels: {},
   alertChannels: {},
   alertsChannelId: "",
+  authDropsChannelId: DEFAULT_AUTH_DROPS_CHANNEL_ID,
   firstmateChannelId: "",
+  usageChannelId: "",
+  masterQueueChannelId: "",
   voiceChannelId: "",
   voiceTranscriptChannelId: "",
   longJobsChannelId: "",
   needsYouChannelId: "",
+  remindersChannelId: "",
+  rateLimitsChannelId: "",
   radioChannelId: "",
   localModelChannelId: "",
   localOmpChannelId: "",
@@ -112,19 +255,81 @@ export const DEFAULT_CONFIG: BotConfig = {
   unrestrictedChannelIds: [],
   timeLimitContinueChannelIds: [],
   unrestrictedTools: "",
-  mirror: { categories: { local: "", peer: "", archive: "" }, archives: [], overflow: [], overflowSecond: [], peers: [] },
+  mirror: { categories: { local: "", peer: "", archive: "" }, archives: [], overflow: [], overflowMac: [], peers: [] },
   dashboardUrl: "",
+  vertexAppUrl: "",
   hostLabel: "this machine",
   workingEmoji: "⚙️",
   fmDir: "~/.local/share/omp-discord/reports-web/firstmate",
   heeler: { host: "", redirect: "" },
+  fmClean: { enabled: true, quickAnswerMs: 30 * 60_000, sweepMs: 60_000, keepFilesDays: 90 },
   optionalCommands: [],
-  features: { newsletterLogin: false },
+  features: { crownLogin: false, fastRouter: true, autoDecide: true },
   sandbox: { denyIps: [] },
+  answerShadow: { enabled: true, minConfidence: 0.6, nudge: true, advisorReask: true, timeoutMs: 8_000 },
+};
+export interface PersonalFeedConfig {
+  /** Gmail address used in Open-in-Gmail links (authuser=). */
+  account: string;
+  emailChannelId: string;
+  calendarChannelId: string;
+  /** IANA time zone for 07:00 plan, 09:00 re-alert and "today". */
+  timeZone: string;
+  /** Sender addresses or domains whose mail with a List-Unsubscribe header is noise. */
+  noiseSenders: string[];
+  /** Sender domains whose mail is always dropped as a secret (login codes). */
+  secretSenders: string[];
+  realertHour: number;
+  planHour: number;
+  realertCap: number;
+}
+
+export const PERSONAL_FEED_DEFAULTS: Omit<PersonalFeedConfig, "account" | "emailChannelId" | "calendarChannelId"> = {
+  timeZone: "America/New_York",
+  noiseSenders: [],
+  secretSenders: [],
+  realertHour: 9,
+  planHour: 7,
+  realertCap: 5,
 };
 
+/** Merge a raw personalFeed block with defaults; undefined when absent or when a channel id is not a snowflake. */
+export function personalFeedConfig(raw: unknown): PersonalFeedConfig | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as Partial<PersonalFeedConfig>;
+  const snow = (s: unknown) => typeof s === "string" && /^\d{17,20}$/.test(s);
+  if (!snow(r.emailChannelId) || !snow(r.calendarChannelId) || typeof r.account !== "string" || !r.account.includes("@")) return undefined;
+  const c = { ...PERSONAL_FEED_DEFAULTS, ...r } as PersonalFeedConfig;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: c.timeZone });
+  } catch {
+    c.timeZone = PERSONAL_FEED_DEFAULTS.timeZone;
+  }
+  c.noiseSenders = (c.noiseSenders ?? []).map((s) => String(s).toLowerCase());
+  c.secretSenders = (c.secretSenders ?? []).map((s) => String(s).toLowerCase());
+  return c;
+}
+
+/** Merge a raw answerShadow block with validated defaults (cards answer-shadow-jev & answer-shadow-advisor-reask). */
+export function answerShadowConfig(raw: unknown): AnswerShadowConfig {
+  const d = DEFAULT_CONFIG.answerShadow;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ...d };
+  const r = raw as Record<string, unknown>;
+  const enabled = typeof r.enabled === "boolean" ? r.enabled : d.enabled;
+  const nudge = typeof r.nudge === "boolean" ? r.nudge : d.nudge;
+  const advisorReask = typeof r.advisorReask === "boolean" ? r.advisorReask : d.advisorReask;
+  const minConfidence =
+    typeof r.minConfidence === "number" && Number.isFinite(r.minConfidence) && r.minConfidence >= 0 && r.minConfidence <= 1
+      ? r.minConfidence
+      : d.minConfidence;
+  const timeoutMs =
+    typeof r.timeoutMs === "number" && Number.isFinite(r.timeoutMs) && r.timeoutMs >= 1_000 && r.timeoutMs <= 60_000
+      ? Math.round(r.timeoutMs)
+      : d.timeoutMs;
+  return { enabled, minConfidence, nudge, advisorReask, timeoutMs };
+}
 /** Optional slash commands; every other command is always registered. */
-export const OPTIONAL_COMMANDS = ["rgb", "nest", "blinds", "stream", "second"] as const;
+export const OPTIONAL_COMMANDS = ["rgb", "nest", "blinds", "positions", "crown", "stream", "mac"] as const;
 
 function expandHome(p: string): string {
   if (p === "~") return HOME;
@@ -156,20 +361,51 @@ export function loadConfig(file = CONFIG_FILE): BotConfig {
       peers: raw.mirror?.peers ?? [],
       archives: raw.mirror?.archives ?? [],
       overflow: raw.mirror?.overflow ?? [],
-      overflowSecond: raw.mirror?.overflowSecond ?? [],
+      overflowMac: raw.mirror?.overflowMac ?? [],
       threadHome: raw.mirror?.threadHome ?? "",
       ...(raw.mirror?.stackCategories && typeof raw.mirror.stackCategories === "object" ? { stackCategories: raw.mirror.stackCategories } : {}),
     },
     features: { ...DEFAULT_CONFIG.features, ...raw.features },
     heeler: { ...DEFAULT_CONFIG.heeler, ...raw.heeler },
+    fmClean: { ...DEFAULT_CONFIG.fmClean, ...raw.fmClean },
     sandbox: { denyIps: raw.sandbox?.denyIps ?? [] },
+    personalFeed: personalFeedConfig(raw.personalFeed),
+    answerShadow: answerShadowConfig(raw.answerShadow),
   };
   c.fmDir = expandHome(c.fmDir);
-  c.channels = Object.fromEntries(Object.entries(c.channels).map(([id, v]) => [id, { name: v.name, cwd: expandHome(v.cwd) }]));
+  c.channels = Object.fromEntries(
+    Object.entries(c.channels).map(([id, v]) => {
+      const thinking = normalizeThinkingLevel(v.thinking);
+      return [
+        id,
+        {
+          name: v.name,
+          cwd: expandHome(v.cwd),
+          ...(thinking ? { thinking } : {}),
+          ...(typeof v.fastChat === "boolean" ? { fastChat: v.fastChat } : {}),
+        },
+      ];
+    }),
+  );
+  c.alertChannels = Object.fromEntries(
+    Object.entries(c.alertChannels).map(([id, v]) => {
+      const thinking = normalizeThinkingLevel(v.thinking);
+      return [
+        id,
+        {
+          name: v.name,
+          ...(typeof v.listen === "string" && v.listen ? { listen: v.listen } : {}),
+          ...(thinking ? { thinking } : {}),
+          ...(typeof v.fastChat === "boolean" ? { fastChat: v.fastChat } : {}),
+        },
+      ];
+    }),
+  );
   if (c.dashboardUrl && !c.dashboardUrl.endsWith("/")) c.dashboardUrl += "/";
   c.localOmpChannelIds = [...new Set([c.localOmpChannelId, ...(c.localOmpChannelIds ?? [])].filter(Boolean))];
   c.uncensoredChannelIds = [...new Set((c.uncensoredChannelIds ?? []).filter(Boolean))];
-  c.keepChannelIds = [...new Set((c.keepChannelIds ?? []).filter(Boolean))];
+  c.authDropsChannelId = (c.authDropsChannelId || DEFAULT_AUTH_DROPS_CHANNEL_ID).trim() || DEFAULT_AUTH_DROPS_CHANNEL_ID;
+  c.keepChannelIds = [...new Set([...(c.keepChannelIds ?? []), c.authDropsChannelId, DEFAULT_AUTH_DROPS_CHANNEL_ID].filter(Boolean))];
   return c;
 }
 
@@ -179,13 +415,13 @@ export const OWNER_ID = CONFIG.ownerId;
 export const GUILD_ID = CONFIG.guildId;
 
 /** Text channel id → { name, cwd }. Only these channels start agent runs. */
-export const CHANNELS: Record<string, { name: string; cwd: string }> = CONFIG.channels;
+export const CHANNELS: Record<string, ChannelConfig> = CONFIG.channels;
 
 /**
  * Post-only alert channels (owner decision 2026-10-13: Discord replaces ntfy). Reachable through
  * the loopback /post endpoint; messages there never start agent runs.
  */
-export const ALERT_CHANNELS: Record<string, { name: string }> = CONFIG.alertChannels;
+export const ALERT_CHANNELS: Record<string, AlertChannelConfig> = CONFIG.alertChannels;
 
 /**
  * Card discord-config-hot-reload (2026-11-03): re-read only the `channels` map from `file` and update CHANNELS in place,
@@ -194,7 +430,7 @@ export const ALERT_CHANNELS: Record<string, { name: string }> = CONFIG.alertChan
  */
 export function reloadChannels(
   file = CONFIG_FILE,
-  target: Record<string, { name: string; cwd: string }> = CHANNELS,
+  target: Record<string, ChannelConfig> = CHANNELS,
 ): { ok: true; added: string[]; removed: string[]; changed: string[] } | { ok: false; error: string } {
   let raw: unknown;
   try {
@@ -204,16 +440,29 @@ export function reloadChannels(
   }
   const ch = (raw as { channels?: unknown } | null)?.channels;
   if (!ch || typeof ch !== "object" || Array.isArray(ch)) return { ok: false, error: "channels is missing or not an object" };
-  const next: Record<string, { name: string; cwd: string }> = {};
+  const next: Record<string, ChannelConfig> = {};
   for (const [id, v] of Object.entries(ch as Record<string, unknown>)) {
-    const e = v as { name?: unknown; cwd?: unknown } | null;
+    const e = v as { name?: unknown; cwd?: unknown; thinking?: unknown; fastChat?: unknown } | null;
     if (!e || typeof e.name !== "string" || typeof e.cwd !== "string") return { ok: false, error: `channels.${id} needs string name and cwd` };
-    next[id] = { name: e.name, cwd: expandHome(e.cwd) };
+    const thinking = normalizeThinkingLevel(e.thinking);
+    next[id] = {
+      name: e.name,
+      cwd: expandHome(e.cwd),
+      ...(thinking ? { thinking } : {}),
+      ...(typeof e.fastChat === "boolean" ? { fastChat: e.fastChat } : {}),
+    };
   }
   if (Object.keys(next).length === 0) return { ok: false, error: "channels is empty" };
   const added = Object.keys(next).filter((id) => !(id in target));
   const removed = Object.keys(target).filter((id) => !(id in next));
-  const changed = Object.keys(next).filter((id) => id in target && (target[id]!.name !== next[id]!.name || target[id]!.cwd !== next[id]!.cwd));
+  const changed = Object.keys(next).filter(
+    (id) =>
+      id in target &&
+      (target[id]!.name !== next[id]!.name ||
+        target[id]!.cwd !== next[id]!.cwd ||
+        target[id]!.thinking !== next[id]!.thinking ||
+        target[id]!.fastChat !== next[id]!.fastChat),
+  );
   for (const id of removed) delete target[id];
   Object.assign(target, next);
   return { ok: true, added, removed, changed };
@@ -236,6 +485,12 @@ export const VOICE_FALLBACK_CHANNEL_ID = CONFIG.firstmateChannelId;
 /** Self-tests and sandbox-cli approvals post to #omp-alerts. */
 export const DEV_CHANNEL_ID = CONFIG.alertsChannelId;
 export const FIRSTMATE_CHANNEL_ID = CONFIG.firstmateChannelId;
+
+export function resolveAuthDropsChannelId(env: Record<string, string | undefined> = process.env, cfg: Pick<BotConfig, "authDropsChannelId"> = CONFIG): string {
+  return env.OMP_AUTH_DROPS_CHANNEL_ID?.trim() || cfg.authDropsChannelId?.trim() || DEFAULT_AUTH_DROPS_CHANNEL_ID;
+}
+
+export const AUTH_DROPS_CHANNEL_ID = resolveAuthDropsChannelId();
 /** 🧠-local-model in 🔔 Alerts (owner 2026-10-19): owner messages go ONLY to the local llama.cpp model (src/localmodel.ts). Empty: off. */
 export const LOCAL_MODEL_CHANNEL_ID = CONFIG.localModelChannelId;
 /** 🧠-local-omp (owner 2026-10-19, card local-omp-channel): OMP turns with the local model only. Empty: off. */
@@ -272,10 +527,10 @@ export const QUEUE_DIR = join(STATE_DIR, "approvals");
 export const APPROVAL_WORKSPACE = process.env.OMP_BOT_APPROVAL_WORKSPACE ?? "Github";
 
 /**
- * #main-github-firstmate: its own persistent headless session (cwd ~/Github). It never types
+ * #rig-github-firstmate: its own persistent headless session (cwd ~/Github). It never types
  * into the interactive FIRSTMATE Herdr pane.
  */
-export const FIRSTMATE_SESSION = { key: "firstmate", cwd: join(HOME, "Github"), channelName: "main-github-firstmate" };
+export const FIRSTMATE_SESSION = { key: "firstmate", cwd: join(HOME, "Github"), channelName: "rig-github-firstmate" };
 
 export const OMP_BIN =
   process.env.OMP_BOT_OMP_BIN ?? join(HOME, ".local", "share", "mise", "shims", "omp");

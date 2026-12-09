@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """fm-autoclear: keep the FIRSTMATE tracker current with deterministic rules (no LLM calls).
-Run every minute by fm-autoclear.timer (main host). Usage: fm-autoclear [--dry-run] [--test]
+Run every minute by fm-autoclear.timer (rig). Usage: fm-autoclear [--dry-run] [--test]
 
 States (owner 2026-10-18, final): waiting = owner action (hoisted); open = ONLY an unanswered owner question;
 partial = in progress (answered/accepted, queued, no live job); running = a live job works on it now (field `job`).
 
-Rules (each card is checked; time gates are never touched; nothing is deleted; since owner 2026-10-31 finance cards
-flow like all others; automatic flow never arms finance, places/changes live orders or changes risk settings):
+Rules (each card is checked; time gates are never touched; nothing is deleted; since owner 2026-10-31 trading cards
+flow like all others; automatic flow never arms trading, places/changes live orders or changes risk settings):
  R1 status file: the card's `l` names a *-status.md / *-summary.md / *-result.md report whose
     "Result: ... done/complete" line exists and the file is newer than the card -> done, with evidence.
  R2 owner answer: the card's open question (q) shows "✅ **N**" in Discord (owner picked option N)
@@ -50,9 +50,13 @@ flow like all others; automatic flow never arms finance, places/changes live ord
     receipt), the rules leave the card alone like a time gate (only R7 link flags) and R10 never lists it as idle;
     receipts (R11) still apply. After a reboot the gate is removed (`fm field <id> bootGate -`), so a card whose
     receipt did not arrive flows normally again.
- R15 blocker done (card mq-blocked-reason-full, 2026-11-03): a partial card whose note still says "[blocked by …]"
-    and whose blockedBy cards all exist and are done gets "[blocker done; needs check]" instead (the master queue
-    shows it as 🔧 "blocker done; needs a check"; fm-audit lists it for the sweep). A name that is not a card never counts as done.
+ R15 blocker done (card mq-blocked-reason-full, 2026-11-03) & orphan-PR retarget (card autoclear-retarget-blockedby-to-orphan-pr):
+    before treating a done blocker as cleared, if a done blocker's PR/MR is still owned by an active (non-done) orphan-pr-*
+    card, blockedBy is retargeted from that done blocker to the active orphan-pr-* card(s) (and partial "[blocked by …]" /
+    "[blocker done; needs check]" markers are updated) so dependents wait until the unmerged PR/MR actually lands.
+    Otherwise, a partial card whose note still says "[blocked by …]" and whose blockedBy cards all exist and are done gets
+    "[blocker done; needs check]" instead (the master queue shows it as 🔧 "blocker done; needs a check"; fm-audit lists it
+    for the sweep). A name that is not a card never counts as done.
  R17 main blocker audit (owner 2026-11-05, card mainblocker-backlog): every 🚧 Main blocker card row in mainblocker.json
     (written by the bot; used only when younger than 15 min) must have an owner action link (`action` + q/src message
     link, not queued) or a live job (`job`, or running). A dated or outside wait (until/ext/bootGate) and a gate card with
@@ -65,6 +69,13 @@ Changes are logged to ~/Documents/reports/web/firstmate/autoclear.log.
 """
 import json, os, re, subprocess, sys, time, urllib.request
 from datetime import datetime
+
+_HERE = os.path.dirname(os.path.realpath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+import fm_gates  # canonical gate/time-gate rules (card fm-gate-prefix-id-collision)
+import fm_links
+import fm_retarget  # retarget blockedBy from done blockers to active orphan-pr-* cards
 
 # Kit settings (card sma-fm-set-cas, 2026-11-03): one source in git (kit/bin); ~/.local/bin links here.
 def _kit_env():
@@ -114,7 +125,7 @@ RECEIPT_SLACK_S = 120  # R11: a receipt this close to the last real change still
 VERIFIED_TXT = {"live": "live run", "tests": "tests", "typecheck": "typecheck only", "none": "not verified"}  # receipt --verified
 QCACHE = os.path.join(HOME, ".cache/fm-autoclear/answers.json")
 FM = _FM_BIN
-# Owner 2026-10-31 (card dashboard-autoflow): no area is exempt any more; finance/Webapp cards
+# Owner 2026-10-31 (msg 100000000000000101, card dashboard-autoflow): no area is exempt any more; trading/Vertex cards
 # flow like every other card. FM_SKIP_AREAS (comma list) stays as an opt-in setting; default empty.
 SKIP_AREAS = {x.strip().lower() for x in (os.environ.get("FM_SKIP_AREAS") or "").split(",") if x.strip()}
 HOLD = os.path.join(HERE, "hold.json")  # owner holds: {"cards": {"<id>": "<reason>"}}; held cards are never auto-swept
@@ -137,6 +148,7 @@ BLOCKED_BY = re.compile(r"\s*\[blocked by [^\]]*\]")  # R11 flag "[blocked by a,
 MARKS = re.compile(r"\s*\[(?:" + "|".join(re.escape(x) for x in (ENDED, ENDED_OLD, STOPPED, STOPPED_NR, SILENT)) + r")\]")
 WORKING = r"^working: .*?\.(?:\s+|$)"  # lead written by R2/R3; labels may contain dots (unit.service)
 RECENT_S = 600  # a pane that worked in the last 10 min still counts as its job (no flapping between turns)
+STALL_GRACE_S = 40 * 60  # R8: keep a live non-exited pane `running` past fm-stallheal (30 min) & quota_watch (2x5 min)
 BOOT_ID_FILE = "/proc/sys/kernel/random/boot_id"  # R14
 MAINBLOCKER = os.path.join(HERE, "mainblocker.json")  # R17 (the bot writes it; src/mainblocker.ts writeBlockersFile)
 MB_STALE_S = 15 * 60  # R17: an older file is not used (the dashboard hides it too: bot down)
@@ -159,31 +171,57 @@ def msg_link(u):
     return bool(re.match(r"^https://discord\.com/channels/[^/]+/\d+/\d+", str(u or "")))
 
 
+def live_step(u, live_ids):
+    """Card fm-needsyou-dead-link-audit (owner 2026-11-25): a message link is an owner step only when it is a live menu,
+    Approve button or secret drop (fm_steps). live_ids None = unknown: no link counts (fail closed, no dead Needs-you row)."""
+    m = re.match(r"^https://discord\.com/channels/[^/]+/\d+/(\d+)", str(u or ""))
+    return bool(m and live_ids is not None and m.group(1) in live_ids)
+
+
+def until_active(it, now=None):
+    """A time gate (until field) holds only while its date is in the future (card fm-until-gate-expiry). Same rule as
+    JS Date.parse in src/blockers.ts cleared() and kit/bin/fm why: date-only = midnight UTC, no zone = local time;
+    an unreadable value counts as still holding (never clear by guess). Copies in fm-autoclear, fm-tabwatch,
+    build-running.py and fm-needs-invariant must stay in sync."""
+    u = str(it.get("until") or "").strip()
+    if not u:
+        return False
+    from datetime import datetime as _dt, timezone as _tz
+    try:
+        t = _dt.fromisoformat(u.replace("Z", "+00:00"))
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", u):
+            t = t.replace(tzinfo=_tz.utc)
+    except ValueError:
+        return True
+    return t.timestamp() > (time.time() if now is None else now)
+
+
 def skip_card(it):
-    """Cards the rules never edit: time gates (they clear themselves on their date) and areas in FM_SKIP_AREAS (empty
-    by default since owner 2026-10-31: finance cards flow like all others)."""
-    if it.get("until") or str(it.get("id", "")).startswith("gate-"):
+    """Cards the rules never edit: active time gates, undated manual gate cards (card fm-gate-prefix-id-collision),
+    and areas in FM_SKIP_AREAS (empty by default since owner 2026-10-31: trading cards flow like all others)."""
+    if until_active(it) or fm_gates.is_undated_gate(it):
         return True
     return str(it.get("area", "")).lower() in SKIP_AREAS
 
 
 def is_gate(it):
-    """A gate card (card mainblocker-backlog; same rule as src/blockers.ts isGate and kit/bin/fm is_gate): field gate
-    true, a title "Gate: …", or an id "gate-…". A backlog gate stays an open blocker; any other backlog card is parked."""
-    g = it.get("gate")
-    return g is True or (isinstance(g, str) and g.strip().lower() in ("1", "true", "yes")) \
-        or bool(re.match(r"(?i)\s*gate\s*:", str(it.get("t") or ""))) or str(it.get("id") or "").lower().startswith("gate-")
+    """A gate card (card mainblocker-backlog, card fm-gate-prefix-id-collision; same rule as src/blockers.ts isGate
+    and kit/bin/fm is_gate): explicit field gate true/1/yes or a title "Gate: …". A backlog gate stays an open blocker;
+    any other backlog card is parked."""
+    return fm_gates.is_gate(it)
 
 
 def mb_ok(it):
     """R17: a Main blocker card row that is fine: an owner step with a message link, a live job, a dated or outside
     wait, or a gate card with its owner message."""
     link = bool(it.get("q") or msg_link(it.get("src")))
-    if str(it.get("action") or "").strip() and not it.get("queued") and link:
+    if str(it.get("action") or "").strip() and not it.get("queued") and msg_link(it.get("q")):  # owner step = menu (q)
+        return True
+    if str(it.get("action") or "").strip() and _owner_errand(it):  # an owner errand: the owner's own step, no menu
         return True
     if it.get("job") or it.get("s") == "running":
         return True
-    if it.get("until") or it.get("ext") or it.get("bootGate"):
+    if until_active(it) or it.get("ext") or it.get("bootGate"):
         return True
     return is_gate(it) and link
 
@@ -200,7 +238,23 @@ def mb_writable(it):
     return not (it.get("queued") and s in QUEUED_KEEP_OUT)
 
 
-def r17(items, mb, ledger, now):
+PRGUARD = os.path.join(HERE, "prguard.json")  # R17 (card pr-lifecycle-guard): the PR guard's snapshot (kit/bin/fm_prguard.py)
+PRGUARD_STALE_S = 30 * 60
+
+
+def prguard_cards(now):
+    """R17: {card id: {"pr", "class"}} of cards linked to an open PR in a fresh prguard.json, else None."""
+    try:
+        pg = json.load(open(PRGUARD))
+    except Exception:
+        return None
+    gen = pg.get("generated") if isinstance(pg, dict) else None
+    if not isinstance(gen, (int, float)) or now - gen / 1000 > PRGUARD_STALE_S:
+        return None
+    return pg.get("cards") or {}
+
+
+def r17(items, mb, ledger, now, pg=None, receipt_fn=None, running_jobs=None):
     """R17 main blocker audit. mb = parsed mainblocker.json (None: missing/unreadable). ledger = {card id: {"at": first
     flagged, "seen": last seen as a row}} (epoch s). Returns (actions [(card id, cmd, args, why)], new ledger).
     A stale or missing file changes nothing. An entry stays MB_GRACE_S after its card left the rows (one incident)."""
@@ -210,6 +264,10 @@ def r17(items, mb, ledger, now):
     old = {k: (v if isinstance(v, dict) else {"at": v, "seen": v}) for k, v in (ledger or {}).items()}
     rows = [str(b.get("key", ""))[5:] for b in (mb.get("blockers") or []) if isinstance(b, dict) and b.get("kind") == "card" and str(b.get("key", "")).startswith("card:")]
     by = {i.get("id"): i for i in items if i.get("id")}
+    omap = fm_retarget.active_orphan_map(items, receipt_fn=receipt_fn)
+    pending_boat = fm_retarget.boat_mr_pending_blockers(
+        items, receipt_fn=receipt_fn, now_ms=int(now * 1000), orphan_map=omap, running_jobs=running_jobs
+    )
     acts, keep = [], {}
     mine = lambda iid: keep.__setitem__(iid, {"at": old.get(iid, {}).get("at", now), "seen": now})
     for iid in rows:
@@ -225,10 +283,23 @@ def r17(items, mb, ledger, now):
                 acts.append((iid, "set", [iid, "backlog"], "R17 parked main blocker: parent links removed"))
             mine(iid)
             continue
-        if skip_card(it) or not mb_writable(it):
+        note = str(it.get("n") or "")
+        bb = [b for b in re.split(r"[,\s]+", ",".join(it["blockedBy"]) if isinstance(it.get("blockedBy"), list) else str(it.get("blockedBy") or "")) if b]
+        # Card pr-lifecycle-guard (owner hard rule 2026-11-25; incident PR #411): a blocked/partial card whose blockers
+        # are all done and whose open PR the guard found without an owner (prguard.json class none) is resumed
+        # (planned), not flagged "needs check". Never with an owner step (q or action): the guard and R17 agree.
+        if (pg and (pg.get(iid) or {}).get("class") == "none" and it.get("s") in ("blocked", "partial") and bb
+                and not it.get("q") and not str(it.get("action") or "").strip() and not skip_card(it)
+                and all((by.get(b) or {}).get("s") == "done" for b in bb)
+                and not any(omap.get(b) or b in pending_boat for b in bb) and not it.get("queued")):
+            acts.append((iid, "set", [iid, "planned", re.sub(r"\s{2,}", " ", f"🛡️ Blockers done ({', '.join(bb)}); owns open PR "
+                         f"{pg[iid].get('pr')}: resumed. {note.replace(MB_FLAG, '')}").strip()[:600]],
+                         "R17 blockers done, owns open PR: resume"))
+            mine(iid)
+            continue
+        if until_active(it) or str(it.get("area", "")).lower() in SKIP_AREAS or not mb_writable(it):
             acts.append((iid, "log", [iid], "R17 main blocker without owner action link or live job (log only: time gate or owner state)"))
             continue
-        note = str(it.get("n") or "")
         if iid not in old and MB_FLAG not in note:
             acts.append((iid, "set", [iid, it.get("s") or "partial", f"{note} {MB_FLAG}".strip()], "R17 main blocker without owner action link or live job"))
         mine(iid)
@@ -243,7 +314,7 @@ def r17(items, mb, ledger, now):
     return acts, keep
 
 
-def run_r17(dry):
+def run_r17(dry, running_jobs=None):
     """R17 on the cards as they are after this run's other rules (re-read), so no note is overwritten from an old read."""
     try:
         items = json.load(open(ITEMS))["items"]
@@ -258,7 +329,7 @@ def run_r17(dry):
         ledger = ledger if isinstance(ledger, dict) else {}
     except Exception:
         ledger = {}
-    acts, new = r17(items, mb, ledger, time.time())
+    acts, new = r17(items, mb, ledger, time.time(), prguard_cards(time.time()), receipt_fn=real_receipt, running_jobs=running_jobs)
     state = {i.get("id"): i.get("s") for i in items}
     for iid, cmd, args, why in acts:
         line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {'DRY ' if dry else ''}{why}: fm {cmd} {' '.join(args)}"
@@ -358,11 +429,180 @@ def report_path(l):
 def decide(it, ctx):
     """Other rules first; R7 only when no other rule changes the card's status or note. R9 filters last."""
     acts = _decide(it, ctx)
-    if not any(x[0] == "set" for x in acts):
+    acts = acts + r20(it, acts)
+    if not any(x[0] in ("set", "decisions") for x in acts):
         acts = acts + r7(it)
+    acts = acts + r19(it, ctx, acts)
+    acts = acts + r18(it, acts)
     if it.get("queued"):
         acts = [x for x in acts if not (x[0] == "set" and x[1][1] in QUEUED_KEEP_OUT)]
     return acts
+
+
+OWNER_GATE_NOTE = re.compile(
+    r"(?i)\b(?:owner[- ]gate|needs?\s+(?:the\s+)?owner(?:'s)?\s+(?:approval|decision|action|sign-?off|input|choice)"
+    r"|await(?:s|ing)\s+(?:the\s+)?owner(?:'s)?\s+(?:approval|decision|action|sign-?off|input|choice)"
+    r"|wait(?:s|ing)?\s+(?:on|for)\s+(?:the\s+)?owner(?:'s)?\s+(?:approval|decision|action|sign-?off|input|choice)"
+    r"|owner\s+(?:approval|decision|sign-?off)\s+(?:needed|required))\b"
+)
+OWNER_GATE_CLEARED = re.compile(r"(?i)\bowner\s+(?:approved|answered|decided|chose)\b|↩️ Owner already answered|secret-drop form posted")
+
+
+OWNER_GATE_RISKS = frozenset({"arming", "orders", "risk-settings", "money", "secrets", "destructive", "paid-cost"})
+
+
+def _gate_kind(it, note):
+    """The six-gate kind (src/decider.ts GATE_WORDS key, e.g. "paid-cost") the card's risk field or note names; "" when
+    it names one that has no kind (unreadable word list); None when it names none (auto-decider rule 2026-11-19)."""
+    risk = str(it.get("risk") or "").strip().lower()
+    try:
+        here = os.path.dirname(os.path.realpath(__file__))
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import fm_gates
+        by_risk = {**{v: k for k, v in fm_gates.GATE_RISK.items()}, "orders": "live-orders"}
+        if risk in by_risk:
+            return by_risk[risk]
+        g = fm_gates.gate_in_text(note)
+        return g[0] if g and g[0] != "unknown" else ("" if risk in OWNER_GATE_RISKS else None)
+    except Exception:
+        return "" if risk in OWNER_GATE_RISKS else None
+
+
+def _has_six_gate(it, note):
+    """True when the card's risk field or note names one of the six owner gates (auto-decider rule 2026-11-19)."""
+    return _gate_kind(it, note) is not None
+
+
+def _fit(text, cap=560):
+    """fm_decisions.fit: a note cap that never cuts mid-word (card ask-question-truncation)."""
+    here = os.path.dirname(os.path.realpath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import fm_decisions
+    return fm_decisions.fit(text, cap)
+
+
+def r20(it, acts):
+    """R20 (card needs-you-owner-gate-detector, 2026-11-27): an open card whose note names an owner gate AND matches
+    one of the six owner gates (fm_gates.gate_in_text or risk in OWNER_GATE_RISKS) but has no owner action and no menu
+    link (q) posts ONE ask menu via apply_decisions (deduped by DECISION_LEDGER) and sets q, waiting, and action."""
+    iid, s = it.get("id"), it.get("s")
+    if not iid or s in ("done", "running") or it.get("queued"):
+        return []
+    if str(it.get("action") or "").strip() or msg_link(it.get("q")):
+        return []
+    if any(x[0] in ("set", "q", "action", "decisions") for x in acts):
+        return []
+    note = str(it.get("n") or "").strip()
+    if not note or not OWNER_GATE_NOTE.search(note) or OWNER_GATE_CLEARED.search(note):
+        return []
+    if not _has_six_gate(it, note):
+        return []
+    if skip_card(it):
+        return [("log", [iid], "R20 owner-gate in note without action/menu (skipped area: log only, not edited)")]
+    # Card ask-question-truncation (owner 2026-11-27): the full note plus a complete question; never a sliced note
+    # (a [:280] cut showed the owner "any local process can s").
+    here = os.path.dirname(os.path.realpath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import fm_decisions
+    import fm_gates
+    bullet = fm_decisions.whole_note(note, iid) + " → This card names an owner gate. How should it go on?"
+    title = str(it.get("t") or "")
+    head = f"🔐 Owner gate on card {iid}" + (f" ({title[:80]})" if title else "") + "."
+    # Card fm-menu-real-options (owner 2026-11-29, msg 100000000000000102): options name the card's own choices, else
+    # the gate and what a tap does; the question is marked as an owner gate so the bot never auto-decides it.
+    kind = _gate_kind(it, note) or "owner-fact"
+    menu = {"options": fm_decisions.gate_options(note, fm_gates.GATE_LABEL.get(kind, "")), "gate": kind}
+    return [("decisions", [iid, _fit(note), json.dumps([bullet]), head, json.dumps(menu, ensure_ascii=False)],
+             "R20 owner-gate in note without action/menu")]
+
+
+def _owner_errand(it):
+    """fm_gates.is_owner_errand (card owner-gate-false-positives-1127): an owner errand keeps its action without a menu."""
+    here = os.path.dirname(os.path.realpath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import fm_gates
+    return fm_gates.is_owner_errand(it)
+
+
+def r18(it, acts):
+    """R18 (owner 2026-11-07, card needsyou-no-dead-links): a running/done card, or one whose menu this run found
+    answered (R2), keeps no stale `action`, so Needs you never shows a step without a live menu link."""
+    iid, s = it.get("id"), it.get("s")
+    if not iid or not str(it.get("action") or "").strip():
+        return []
+    new = next((x[1][1] for x in acts if x[0] == "set" and len(x[1]) > 1), s)
+    answered = any(x[0] == "q" and x[1][1:] == ["-"] for x in acts)
+    if new in ("running", "done") or (answered and new not in ("waiting", "open", "blocked")):
+        return [("action", [iid, "-"], "R18 stale owner action (no open menu)")]
+    # Card fm-needsyou-dead-link-audit (owner 2026-11-25): an owner action needs a menu link (q). A blocked/parked card
+    # with an action but no q (src only, or nothing) loses the action; waiting/open keep it for R7/R19 (state change).
+    if not msg_link(it.get("q")) and not answered and new not in ("waiting", "open") and not it.get("queued") \
+            and not _owner_errand(it) \
+            and not any(x[0] == "q" for x in acts) and not any(x[0] == "set" and "--action" in x[1] for x in acts):
+        return [("action", [iid, "-"], "R18 owner action without a menu link")]
+    return []
+
+
+DEADQ_S = 600  # R19 grace: a fresh menu reaches the bot's live-step list on its next board refresh
+DEADQ_UNIT_DOWN_S = 3600  # R19 grace for unit-down cards: gives unitheal 60 min before autoclear backstops a dead q
+DEADQ = os.path.join(HOME, ".cache/fm-autoclear/deadq.json")
+CHECK_FLAG = "🔧 Needs a check:"
+
+
+def r19(it, ctx, acts):
+    """R19 (owner 2026-11-08, card needs-you-state-e2e): a waiting/open/blocked card whose q is no live owner step (open ask
+    menu, unexpired Approve request, secret drop; fm_steps) for more than 10 min (60 min for unit-down cards so unitheal
+    acts first) claims "needs you" with a dead link: it becomes partial "🔧 Needs a check: <reason>" (or for a blocked
+    card that still has another open blocker/ext/receipt src, drops only the dead q) and its q goes.
+    ctx["live_ids"] None = unknown (no check)."""
+    ids, seen = ctx.get("live_ids"), ctx.get("deadq")
+    iid, s, q = it.get("id"), it.get("s"), it.get("q") or ""
+    if ids is None or seen is None or not iid or s not in ("waiting", "open", "blocked") or it.get("queued"):
+        return []
+    if any(x[0] == "set" or (x[0] == "q" and x[1][1:] == ["-"]) for x in acts):
+        return []  # another rule moves it this run (R2 answered, R16 promoted, …)
+    m = re.match(r"^https://discord\.com/channels/\d+/\d+/(\d+)$", q)
+    if not m:
+        return []  # no message q: R7 flags it
+    key = f"{iid}|{m.group(1)}"
+    if m.group(1) in ids:
+        seen.pop(key, None)
+        return []
+    now = ctx.get("now") or time.time()
+    first = seen.setdefault(key, now)
+    grace = DEADQ_UNIT_DOWN_S if "unit-down" in (it.get("tags") or []) else DEADQ_S
+    if now - first < grace:
+        return []
+    why = f"{CHECK_FLAG} its owner link {q} is no live menu, Approve or secret drop (answered, expired or a notice); it was {s}."
+    if skip_card(it):
+        return [("log", [iid], "R19 dead owner link (skipped area: log only, not edited)")]
+    seen.pop(key, None)
+    if s == "blocked":
+        # If the blocked card still has an external/open card blocker or a valid worker receipt src, only drop the dead q
+        # (and stale ACT_Q action if it pointed at the dead menu) so we don't erase a real non-menu blocker.
+        state = {i.get("id"): i.get("s") for i in ctx.get("items") or [] if isinstance(i, dict)}
+        raw_bb = as_list(it.get("blockedBy"))
+        has_open_bb = any(
+            re.match(r"(?i)(ext|time):", str(b)) or state.get(str(b)) != "done"
+            for b in raw_bb if str(b).strip()
+        )
+        has_receipt_src = (
+            msg_link(it.get("src"))
+            and "🧾 Receipt blocked" in (it.get("n") or "")
+            and not it.get("ext")
+            and not any(re.match(r"(?i)(ext|time):", str(b)) for b in raw_bb)
+        )
+        if it.get("ext") or has_open_bb or has_receipt_src:
+            out = [("q", [iid, "-"], "R19 dead owner link")]
+            if str(it.get("action") or "").strip() == ACT_Q:
+                out.append(("action", [iid, "-"], "R19 dead owner link (stale menu action)"))
+            return out
+    note = re.sub(r"\s*🔧 Needs a check:.*$", "", it.get("n") or "").strip()
+    return [("set", [iid, "partial", f"{note} {why}".strip()[:900]], "R19 dead owner link"), ("q", [iid, "-"], "R19 dead owner link")]  # R18 drops the action
 
 
 _menus = None
@@ -376,7 +616,8 @@ def has_menu(url):
     if not m: return False
     try:  # an open ask set (omp-discord-bot asks.json) is a menu even when Discord shows it as text options
         sets = json.load(open(os.path.join(HOME, ".local/share/omp-discord-bot/asks.json")))
-        if any(m.group(2) in (x.get("messageIds") or {}).values() for x in (sets.get("sets") or [])):
+        # an answered set is no live menu any more (card needsyou-no-dead-links)
+        if any(m.group(2) in (x.get("messageIds") or {}).values() and not x.get("answered") for x in (sets.get("sets") or [])):
             return True
     except Exception:
         pass
@@ -384,7 +625,7 @@ def has_menu(url):
         ad = os.path.join(HOME, ".local/share/omp-discord-bot/approvals")
         for f in os.listdir(os.path.join(ad, "posted")):
             rec = json.load(open(os.path.join(ad, "posted", f)))
-            if rec.get("url", "").endswith("/" + m.group(2)) and not any(os.path.exists(os.path.join(ad, d, f)) for d in ("closed", "receipts")):
+            if (rec.get("url", "").endswith("/" + m.group(2)) or rec.get("msgId") == m.group(2)) and not any(os.path.exists(os.path.join(ad, d, f)) for d in ("closed", "receipts")):
                 return True
     except Exception:
         pass
@@ -410,7 +651,7 @@ def r7(it):
         return []
     # R7 (owner 2026-10-18): a card that needs the owner must link the question (q) or the source (src);
     # an open card is an unanswered question, so it must link the question (q).
-    # Only a note flag, so it also runs on finance cards; it is removed once a link exists.
+    # Only a note flag, so it also runs on trading cards; it is removed once a link exists.
     for flag, needs, ok in ((NOLINK, s in ("waiting", "blocked") or bool(it.get("owner")), bool(it.get("q") or msg_link(it.get("src")))),
                             (NOQ, s == "open", bool(it.get("q"))),
                             (NOMENU, s == "waiting" and bool(it.get("q") or it.get("src")), bool(it.get("q")) and has_menu(it["q"]) is not False)):
@@ -429,9 +670,9 @@ def as_list(v):
 
 
 def unit_key(name):
-    """'remote:budget-watch-golive.service' -> ('remote', 'budget-watch-golive'); timers map to their service."""
+    """'remote-vps:market-watch-leaps-golive.service' -> ('remote-vps', 'market-watch-leaps-golive'); timers map to their service."""
     n, host = str(name).strip().lower(), None
-    if ":" in n and n.split(":", 1)[0] in ("main", "remote"):
+    if ":" in n and n.split(":", 1)[0] in ("rig", "remote-vps"):
         host, n = n.split(":", 1)
     return host, re.sub(r"\.(service|timer)$", "", n)
 
@@ -464,11 +705,21 @@ def job_state(it, ctx):
             return 0.0
     beat = beat_s(it)
     recent = any(now - act(j) < RECENT_S for j in panes) or now - beat < RECENT_S
+    # R8 dead-zone guard: a live non-exited pane inside the stallheal (30 min) / quota_watch (2x5 min) recovery window
+    # stays `running` until STALL_GRACE_S (40 min) so those tools do not lose sight of it. Cleanly exited sessions
+    # (`turn == "exited"`) and unit jobs still demote after RECENT_S (10 min).
+    stall_wait = bool(panes) and not live_p and not units and any(
+        j.get("turn") != "exited" and (
+            (act(j) > 0 and now - act(j) < STALL_GRACE_S)
+            or (beat > 0 and now - beat < STALL_GRACE_S)
+        )
+        for j in panes
+    )
     # R12: silence is judged only when every working pane reports its activity time (no data = not silent).
     acts = [act(j) for j in live_p]
     silent = bool(live_p) and not live_u and all(acts) and now - max(acts + [act(j) for j in panes] + [beat]) > SILENT_S
     label = live_p[0]["id"] if live_p else None
-    return {"exists": bool(panes or units), "live": live, "recent": recent, "label": label, "units": bool(units), "silent": silent}
+    return {"exists": bool(panes or units), "live": live, "recent": recent, "label": label, "units": bool(units), "silent": silent, "stall_wait": stall_wait}
 
 
 def beat_s(it):
@@ -498,7 +749,7 @@ def receipt_current(it):
     return bool(rms) and rms / 1000 >= last_touch(it) - RECEIPT_SLACK_S
 
 
-def r11(it, rec, rms, items=None):
+def r11(it, rec, rms, items=None, live_ids=None, receipt_fn=None, orphan_map=None):
     """R11: apply one new worker-done receipt to the card."""
     iid, res = it["id"], rec.get("result")
     summ = re.sub(r"\s+", " ", str(rec.get("summary") or "")).strip().rstrip(". ")
@@ -512,7 +763,36 @@ def r11(it, rec, rms, items=None):
     mark = ("field", [iid, "receipt", str(rms)], "R11 receipt applied")
     if res == "done":
         unv = " [unverified]" if (lvl == "none" or (not ev and not lvl)) else ""
-        return [("set", [iid, "done", f"🧾 Receipt done{src}: {summ}.{tail}"[:588] + unv], "R11 receipt done"), mark]
+        ans_acts = []
+        existing_ans = it.get("answers") if isinstance(it.get("answers"), list) else []
+        if not any(isinstance(x, dict) and x.get("tsMs") == rms for x in existing_ans):
+            ev_list = [str(x).strip() for x in (rec.get("evidence") or []) if str(x).strip()]
+            links, artifacts = [], []
+            seen_l, seen_a = set(), set()
+            for raw in [*ev_list, summ]:
+                for m in re.findall(r"https?://[^\s<>\"'\)\]]+", raw):
+                    u = m.strip().rstrip(".,;:)")
+                    if "tail752186.ts.net" in u:
+                        u = u.replace("tail752186.ts.net", "example-tailnet.ts.net")
+                    if u and u not in seen_l:
+                        seen_l.add(u); links.append(u)
+            for raw in ev_list:
+                if re.search(r"https?://", raw):
+                    continue
+                s = raw.strip().rstrip(".,;:)")
+                if (s.startswith("/") or s.startswith("~/")) and not s.startswith("//") and s not in seen_a:
+                    seen_a.add(s); artifacts.append(s)
+            entry = {"ts": str(rec.get("ts") or ""), "tsMs": rms, "summary": summ}
+            if links:
+                entry["links"] = links[:20]
+            if artifacts:
+                entry["artifacts"] = artifacts[:20]
+            if lvl:
+                entry["verified"] = lvl
+            if rec.get("pane"):
+                entry["pane"] = str(rec["pane"])
+            ans_acts.append(("append-answer", [iid, json.dumps(entry, ensure_ascii=False)], "R11 receipt answer"))
+        return [("set", [iid, "done", f"🧾 Receipt done{src}: {summ}.{tail}"[:588] + unv], "R11 receipt done"), *ans_acts, mark]
     jobs = as_list(it.get("job"))
     jobtxt = f" (job was {', '.join(str(j) for j in jobs)})" if jobs else ""
     pre, state, flag, act = [], "partial", "", []
@@ -524,41 +804,134 @@ def r11(it, rec, rms, items=None):
         q, srcl, bb = rec.get("q"), rec.get("src"), [str(x) for x in as_list(rec.get("blockedBy")) if x]
         dropped, flag_drop = [], ""
         if bb and items is not None:  # card fm-blockedby-sanity: never copy a self/cyclic/unknown blocker
-            sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-            import fm_links
             bb, dropped = fm_links.clean(items, iid, bb)
+            if bb:
+                if orphan_map is None:
+                    omap = fm_retarget.active_orphan_map(items, receipt_fn=receipt_fn, candidates=bb)
+                else:
+                    omap = orphan_map
+                    if receipt_fn is not None:
+                        res_, by_ = fm_links.resolver(items)
+                        extra_cands = [b for b in bb if (by_.get(res_(b)) or {}).get("s") == "done"]
+                        if extra_cands:
+                            omap = {**omap, **fm_retarget.active_orphan_map(items, receipt_fn=receipt_fn, candidates=extra_cands)}
+                new_bb, reps, _nf = fm_retarget.retarget_list(items, iid, bb, omap)
+                if reps:
+                    bb = new_bb
         if dropped:
             flag_drop = f" [dropped receipt blockedBy: {', '.join(dropped)}]"[:300]
-        if (q or srcl) and not it.get("queued"):
-            # Card blocked-question-surfacing (owner 2026-11-05): an owner-blocked receipt must reach Needs you.
-            # q (the menu) -> waiting + action (one source of truth: item.q); src only -> blocked + action.
-            state = "waiting" if q else "blocked"
-            act = ["--action", ACT_Q if q else ACT_SRC]
-            if q:
-                pre.append(("q", [iid, str(q)], "R11 receipt link"))
+        sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+        import fm_gates
+        if not q and srcl and live_step(srcl, live_ids):
+            q = srcl
+        # Card fm-stuck-states-forensic (b) + blocked-receipt-structured-autoresume (2026-11-27): structured time wait
+        # (`--until` or `--window`) becomes the card's `until` field and keeps the card partial (even with context
+        # `--src`), never "worker must post an ask". Outside-sandbox blocked receipts also stay partial with a
+        # non-poisoning flag (never injecting literal `--isolate off` into the flag).
+        raw_u = str(rec.get("until") or "").strip()
+        until = raw_u if (raw_u and fm_gates.until_valid(raw_u)) else None
+        raw_w = str(rec.get("window") or "").strip().lower()
+        if not until and raw_w in fm_gates.WINDOWS:
+            until = fm_gates.next_window_open(raw_w, rms / 1000)
+        iso_off = (not q) and fm_gates.receipt_needs_isolate_off(rec)
+        if q and not it.get("queued"):
+            # Card blocked-question-surfacing (owner 2026-11-05): an owner-blocked receipt with a live menu reaches Needs you.
+            state = "waiting"
+            act = ["--action", ACT_Q]
+            pre.append(("q", [iid, str(q)], "R11 receipt link"))
             if srcl:
                 pre.append(("field", [iid, "src", str(srcl)], "R11 receipt link"))
+        elif iso_off:
+            # Outside-sandbox blocked receipt: stay partial without injecting literal "--isolate off" in flag;
+            # preserve context src if any.
+            if srcl and not it.get("queued"):
+                pre.append(("field", [iid, "src", str(srcl)], "R11 receipt link"))
+            flag = " [waits for host run outside sandbox]" + (f" [blocked by {', '.join(bb)}]" if bb else "")
+        elif until:
+            # Structured time-gated blocked receipt: stay partial with until (preserve context src if any).
+            if srcl and not it.get("queued"):
+                pre.append(("field", [iid, "src", str(srcl)], "R11 receipt link"))
+            flag = (f" [waits until {until}" + (f" ({raw_w} window)" if raw_w and not raw_u else "")
+                    + "]" + (f" [blocked by {', '.join(bb)}]" if bb else ""))
+        elif srcl and not it.get("queued"):
+            # Card fm-needsyou-dead-link-audit (owner 2026-11-25): non-live src with no time gate or sandbox wait stays
+            # blocked with no owner action, so Needs you never shows a dead link.
+            state = "blocked"
+            pre.append(("field", [iid, "src", str(srcl)], "R11 receipt link"))
+            flag = " [blocked; its link is no open menu: the worker must post an ask]"
         else:
             flag = f" [blocked by {', '.join(bb)}]" if bb else " [blocked; not an owner step]"
+        # EGM review (zoom-out 6): a `--window` wait is stored as `until` = the next window opening, so every tool and the
+        # TypeScript dashboard read one time field. Each blocked receipt replaces the wait (no stale until/window).
+        if it.get("window"):
+            pre.append(("field", [iid, "window", "-"], "R11 receipt clears window"))
+        if until:
+            pre.append(("field", [iid, "until", str(until)], "R11 receipt until"))
+        elif it.get("until"):
+            pre.append(("field", [iid, "until", "-"], "R11 receipt clears until"))
         flag += flag_drop  # outside the 560-char cut so the note always shows it
         if bb:
             pre.append(("field", [iid, "blockedBy", ",".join(bb)], "R11 receipt blockedBy"))
-    acts = pre + [("set", [iid, state, f"🧾 Receipt {res}{src}: {summ}.{tail}{jobtxt}"[:560] + flag, *act], f"R11 receipt {res}"), mark]
+    acts = pre + [("set", [iid, state, _fit(f"🧾 Receipt {res}{src}: {summ}.{tail}{jobtxt}") + flag, *act], f"R11 receipt {res}"), mark]
     if jobs:
         acts.append(("field", [iid, "job", "-"], "R11 job ended"))
     return acts
 
+def _retarget_actions(it, ctx):
+    """Card autoclear-retarget-blockedby-to-orphan-pr: retarget blockedBy from done blockers to active orphan-pr-* card(s)."""
+    iid, s = it.get("id"), it.get("s")
+    items = ctx.get("items") or []
+    if not iid or s == "done" or not it.get("blockedBy") or not items:
+        return []
+    res, by_id = fm_links.resolver(items)
+    bb = fm_retarget.parse_blocked_by(it.get("blockedBy"), res, by_id)
+    if not bb:
+        return []
+    omap = ctx.get("orphan_map")
+    if omap is None:
+        omap = fm_retarget.active_orphan_map(items, receipt_fn=ctx.get("receipt"), candidates=bb)
+    new_bb, reps, need_force = fm_retarget.retarget_list(items, iid, bb, omap)
+    if not reps:
+        return []
+    summary = ", ".join(f"{src}->{dst}" for src, dst in reps)[:80]
+    why = f"R15 retarget blockedBy to orphan PR ({summary})"
+    fargs = [iid, "blockedBy", ",".join(new_bb)] + (["--force"] if need_force else [])
+    acts = [("field", fargs, why)]
+    if s == "partial":
+        note = it.get("n", "") or ""
+        new_note = fm_retarget.retarget_note(note, new_bb)
+        if new_note != note:
+            acts.append(("set", [iid, "partial", new_note], why))
+    return acts
 
+
+def _boat_mr_pending(ctx, candidates=None):
+    """Card autoclear-boat-mr-retarget-race: done Boat blockers still awaiting MR open / orphan-pr-* creation."""
+    cached = ctx.get("boat_mr_pending")
+    if cached is not None:
+        return cached
+    items = ctx.get("items") or []
+    if not items:
+        return {}
+    now_s = ctx.get("now", time.time())
+    return fm_retarget.boat_mr_pending_blockers(
+        items,
+        receipt_fn=ctx.get("receipt"),
+        now_ms=int(now_s * 1000),
+        candidates=candidates,
+        orphan_map=ctx.get("orphan_map"),
+        running_jobs=(ctx.get("jobs") if ctx.get("jobs_ok") else None),
+    )
 def _decide(it, ctx):
     """Pure: return a list of (cmd, args, reason). ctx: jobs(list), item_jobs(dict), services(list), jobs_ok,
     file(path)->(mtime,text)|None, answer(qurl)->(n, option)|None, unit(name)->state str."""
     iid, s, note = it.get("id"), it.get("s"), it.get("n", "") or ""
-    if not iid or s == "done" or it.get("until") or str(iid).startswith("gate-"):
-        return []  # time gates clear themselves on their date; never touched, not even by a receipt
+    if not iid or s == "done" or until_active(it) or fm_gates.is_undated_gate(it):
+        return []  # active time gates and undated manual gate cards are never auto-cleared
     if iid in ctx.get("holds", {}):
         return []  # owner hold (hold.json, owner 2026-10-31): the owner reviews this card himself; never edited
     # R11 receipt: a new worker-done receipt closes the card by contract (before every other rule).
-    # Owner 2026-10-22: this also applies to finance cards (tracker only; it never touches orders).
+    # Owner 2026-10-22: this also applies to trading cards (tracker only; it never touches orders).
     rec = ctx.get("receipt", lambda _i: None)(iid)
     if rec and rec.get("card") == iid and rec.get("result") in RESULTS:
         rms = receipt_ms(rec)
@@ -575,7 +948,7 @@ def _decide(it, ctx):
                     note = f"🧾 Receipt done with {len(bl)} open owner decision(s); ask menu posted in FIRSTMATE: {summ}."
                     return [("decisions", [iid, note, json.dumps(bl, ensure_ascii=False)], "R11 receipt decisions"),
                             ("field", [iid, "receipt", str(rms)], "R11 receipt applied")]
-            return r11(it, rec, rms, ctx.get("items"))
+            return r11(it, rec, rms, ctx.get("items"), ctx.get("live_ids"), ctx.get("receipt"), ctx.get("orphan_map"))
     # R14 boot gate: a card that waits for the next reboot is left alone (receipts above still apply); after a reboot
     # the gate is removed and the card flows normally from the next pass.
     gate = boot_gate(it, ctx)
@@ -585,13 +958,24 @@ def _decide(it, ctx):
         return [("field", [iid, "bootGate", "-"], "R14 boot gate passed (rebooted)")]
     if skip_card(it):
         return []
+    # R15 retarget (card autoclear-retarget-blockedby-to-orphan-pr): keep dependents blocked on active orphan-pr-*
+    # cards until the unmerged PR/MR actually lands (runs before R15 blocker done).
+    rt = _retarget_actions(it, ctx)
+    if rt:
+        return rt
     # R15 blocker done (card mq-blocked-reason-full): every blocker card is done, so the "[blocked by …]" flag is stale.
+    # Hold while any done Boat blocker is still awaiting MR open / orphan-pr-* creation (card autoclear-boat-mr-retarget-race).
     if s == "partial" and BLOCKED_BY.search(note):
         raw = it.get("blockedBy")
         bb = [str(b).strip() for b in (raw if isinstance(raw, list) else re.split(r"[,\s]+", str(raw or ""))) if str(b).strip()]
         state = {i.get("id"): i.get("s") for i in ctx.get("items") or []}
         if bb and all(state.get(b) == "done" for b in bb):
-            return [("set", [iid, "partial", (BLOCKED_BY.sub("", note).strip()[:600 - len(BLOCKER_DONE) - 3] + f" [{BLOCKER_DONE}]").strip()], "R15 blocker done")]
+            omap = ctx.get("orphan_map") if ctx.get("orphan_map") is not None else fm_retarget.active_orphan_map(
+                ctx.get("items") or [], receipt_fn=ctx.get("receipt"), candidates=bb
+            )
+            pending_boat = _boat_mr_pending(ctx, candidates=bb)
+            if not any(omap.get(b) or b in pending_boat for b in bb):
+                return [("set", [iid, "partial", (BLOCKED_BY.sub("", note).strip()[:600 - len(BLOCKER_DONE) - 3] + f" [{BLOCKER_DONE}]").strip()], "R15 blocker done")]
     acts = []
     # R1
     rp = report_path(it.get("l"))
@@ -625,8 +1009,13 @@ def _decide(it, ctx):
         # Card unit-down-triage (2026-11-07): a card blocked on an external (blockedBy ext:/time:) is no owner step;
         # its src is only the rule it follows, so it stays in ⛔ Blocked instead of Needs you.
         ext = [str(b) for b in as_list(it.get("blockedBy")) if re.match(r"(?i)(ext|time):", str(b))]
-        if msg_link(it.get("src")) and not ext:
-            return acts + [("set", [iid, "blocked", note, "--action", ACT_SRC], "R16 owner-blocked card to Needs you")]
+        # Card needsyou-no-dead-links: only a worker's blocked receipt src (R11 mark) is an owner question; any other
+        # src may be an alert or progress post, which must never become a Needs-you row.
+        # Card fm-needsyou-dead-link-audit: and only when that src is a live menu/Approve message; it then becomes the q.
+        if live_step(it.get("src"), ctx.get("live_ids")) and not ext and "🧾 Receipt blocked" in note \
+                and not re.search(r"(?i)🧾 Receipt blocked(?: \([^)\n]*\))?:\s*(?:Needs|For) FIRSTMATE\b(?![\s\S]*🧾 Receipt blocked)", note):  # card needsyou-stale-answered: agent step
+            return acts + [("q", [iid, it["src"]], "R16 live src menu"),
+                           ("set", [iid, "waiting", note, "--action", ACT_Q], "R16 owner-blocked card to Needs you")]
     # R3
     # waiting = an owner action: a working job does not complete it, so only partial cards are promoted.
     if s == "partial" and can_run and ctx["jobs_ok"] and not receipt_current(it) and not stopped:
@@ -647,10 +1036,10 @@ def _decide(it, ctx):
         if tags and not js["exists"] and not newer and s in ("open", "partial", "running") and (not ended or s == "running"):
             note = (re.sub(WORKING, "", MARKS.sub("", note).strip()) + f" [{ENDED}]").strip()
             acts.append(("set", [iid, "partial" if s == "running" else s, note], "R5 job gone"))
-            if not any(t.endswith((".service", ".timer")) or t.startswith("remote:") for t in tags):
+            if not any(t.endswith((".service", ".timer")) or t.startswith("remote-vps:") for t in tags):
                 # stop-sync (card dev-freeze-gate): a closed pane/tab ends the job everywhere (master queue row too)
                 acts.append(("field", [iid, "job", "-"], "R5 job unlinked"))
-        elif s == "running" and js["exists"] and not js["live"] and not js["recent"]:
+        elif s == "running" and js["exists"] and not js["live"] and not js["recent"] and not js.get("stall_wait"):
             # R8: a unit waiting for its timer is queued; a pane session that stopped without fm receipt needs a check.
             mk = STOPPED if js.get("units") else STOPPED_NR
             note = (re.sub(WORKING, "", MARKS.sub("", note).strip()) + f" [{mk}]").strip()
@@ -693,6 +1082,20 @@ def idle_scan(items, ctx):
     """R10 (pure): return (idle, skipped) lists for idle.json. Needs ctx['jobs_ok']; see the module doc."""
     now = ctx.get("now", time.time())
     state = {i.get("id"): i.get("s") for i in items if i.get("id")}
+    res, by_id = fm_links.resolver(items)
+    same_items = ctx.get("items") is items
+    omap = ctx["orphan_map"] if (same_items and ctx.get("orphan_map") is not None) else fm_retarget.active_orphan_map(items, receipt_fn=ctx.get("receipt"))
+    pending_boat = (
+        ctx["boat_mr_pending"]
+        if (same_items and ctx.get("boat_mr_pending") is not None)
+        else fm_retarget.boat_mr_pending_blockers(
+            items,
+            receipt_fn=ctx.get("receipt"),
+            now_ms=int(now * 1000),
+            orphan_map=omap,
+            running_jobs=(ctx.get("jobs") if ctx.get("jobs_ok") else None),
+        )
+    )
     idle, skipped = [], []
     for it in items:
         iid = it.get("id")
@@ -711,9 +1114,14 @@ def idle_scan(items, ctx):
         if sq:
             skipped.append({"id": iid, "reason": f"waits in fm-spawn queue (stack {sq.get('stack') or '?'}, position {sq.get('position')})"})
             continue
-        open_bb = [b for b in as_list(it.get("blockedBy")) if state.get(b) not in (None, "done")]
+        bb = fm_retarget.parse_blocked_by(it.get("blockedBy"), res, by_id)
+        open_bb = [b for b in bb if state.get(res(b)) not in (None, "done")]
         if open_bb:
             skipped.append({"id": iid, "reason": "blocked by " + ", ".join(open_bb)})
+            continue
+        held_bb = [b for b in bb if omap.get(res(b)) or res(b) in pending_boat]
+        if held_bb:
+            skipped.append({"id": iid, "reason": "blocked by " + ", ".join(held_bb) + " (awaiting Boat MR / orphan-pr)"})
             continue
         js = job_state(it, ctx)
         timers = [t for t in as_list(it.get("job")) if any(
@@ -864,6 +1272,24 @@ def main(dry):
            "receipt": real_receipt, "decisions": real_decisions, "boot_id": boot_id(), "boot_age": boot_age(), "items": items,
            "spawnq": spawn_queue()}
     ctx["run_ms"] = snapshot_ms(run)
+    ctx["orphan_map"] = fm_retarget.active_orphan_map(items, receipt_fn=real_receipt)
+    ctx["boat_mr_pending"] = fm_retarget.boat_mr_pending_blockers(
+        items,
+        receipt_fn=real_receipt,
+        orphan_map=ctx["orphan_map"],
+        running_jobs=(ctx["jobs"] if ctx["jobs_ok"] else None),
+    )
+    try:  # R19 (card needs-you-state-e2e): the bot's live owner steps, only when the bot publishes them
+        sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+        import fm_steps
+        ctx["live_ids"] = fm_steps.live_step_ids(union=True) if os.path.exists(os.path.join(fm_steps.BOT_DIR, "needs-you-steps.json")) else None
+        try:
+            ctx["deadq"] = json.load(open(DEADQ))
+        except Exception:
+            ctx["deadq"] = {}
+    except Exception as e:
+        print(f"R19 off: {e}")
+        ctx["live_ids"] = None
     n = 0
     for it in items:
         if not it.get("id") and it.get("s") != "done":
@@ -898,7 +1324,7 @@ def main(dry):
                 if not ok_:
                     break  # the receipt marker is not written, so the next run retries (the ledger stops a 2nd menu)
                 continue
-            guard = ["--from", cur] if cmd == "set" and cur else []
+            guard = ["--from", cur] if (cmd in ("set", "action") or (cmd == "field" and why.startswith("R15 retarget"))) and cur else []  # action: card fm-action-from-guard
             r = subprocess.run([FM, cmd, *args, *guard], env={**os.environ, "FM_AUTO": why}, capture_output=True, text=True)
             if r.returncode == MOVED:  # the card changed after this run read it: the rest of its actions are stale
                 with open(LOG, "a") as f:
@@ -908,15 +1334,48 @@ def main(dry):
                 cur = "partial" if args[1] in ("stopped", "paused") else args[1]  # fm maps stop/pause to partial
             with open(LOG, "a") as f:
                 f.write(line + ("" if r.returncode == 0 else f"  FAILED: {r.stderr.strip()[:200]}") + "\n")
-            if r.returncode != 0 and why.startswith("R11"):
-                break  # the receipt marker is written only after its state change worked, so a failure is retried
+            if r.returncode != 0 and (why.startswith("R11") or why.startswith("R15 retarget") or cmd == "set"):
+                break  # do not run destructive follow-ups (q/job/action strip, receipt mark) after a failed state change
+    if not dry and ctx.get("live_ids") is not None:
+        live_keys = {f"{i.get('id')}|{(i.get('q') or '').rsplit('/', 1)[-1]}" for i in items if i.get("s") in ("waiting", "open", "blocked")}
+        os.makedirs(os.path.dirname(DEADQ), exist_ok=True)
+        with open(DEADQ + ".tmp", "w") as f_:
+            json.dump({k_: v for k_, v in ctx["deadq"].items() if k_ in live_keys}, f_)
+        os.replace(DEADQ + ".tmp", DEADQ)
     if not n and dry:
         print("no changes")
+    fresh_items = json.load(open(ITEMS))["items"] if (n and not dry) else items
+    if n and not dry:
+        post_omap = fm_retarget.active_orphan_map(fresh_items, receipt_fn=real_receipt)
+        if post_omap:
+            post_ctx = {**ctx, "items": fresh_items, "orphan_map": post_omap}
+            post_n = 0
+            for it in fresh_items:
+                iid = it.get("id")
+                cur = it.get("s")
+                if (not iid or cur == "done" or until_active(it) or fm_gates.is_undated_gate(it)
+                        or iid in ctx.get("holds", {}) or boot_gate(it, ctx) == "held" or skip_card(it)):
+                    continue
+                for cmd, args, why in _retarget_actions(it, post_ctx):
+                    line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {why}: fm {cmd} {' '.join(args)}"
+                    print(line)
+                    guard = ["--from", cur] if cur else []
+                    r = subprocess.run([FM, cmd, *args, *guard], env={**os.environ, "FM_AUTO": why}, capture_output=True, text=True)
+                    if r.returncode == MOVED:
+                        with open(LOG, "a") as f:
+                            f.write(line[:400] + f"  SKIPPED: card moved ({r.stderr.strip()[:160]})\n")
+                        break
+                    with open(LOG, "a") as f:
+                        f.write(line + ("" if r.returncode == 0 else f"  FAILED: {r.stderr.strip()[:200]}") + "\n")
+                    if r.returncode != 0:
+                        break
+                    post_n += 1
+            if post_n:
+                fresh_items = json.load(open(ITEMS))["items"]
     # R10: re-read after this run's own changes, then rewrite idle.json
-    write_idle(json.load(open(ITEMS))["items"] if (n and not dry) else items, ctx, dry)
+    write_idle(fresh_items, ctx, dry)
     # R17: Main blocker audit, on the cards after this run's own changes.
-    run_r17(dry)
-
+    run_r17(dry, running_jobs=(ctx["jobs"] if ctx["jobs_ok"] else None))
 
 def real_decisions(rec):
     try:
@@ -943,8 +1402,9 @@ MOVED = 3  # fm set --from: the card left the expected state; nothing was writte
 DECISION_STATE = [None]  # the state the last successful apply_decisions wrote, so the caller's --from stays current
 
 
-def apply_decisions(it, iid, note, bullets_json, post=None, run=None, frm=None):
-    """Post ONE ask menu to FIRSTMATE (deduped by a hash of the bullets), then card q = menu, state waiting."""
+def apply_decisions(it, iid, note, bullets_json, head=None, menu_json=None, post=None, run=None, frm=None):
+    """Post ONE ask menu to FIRSTMATE (deduped by a hash of the bullets), then card q = menu, state waiting.
+    `menu_json`: {"options": [...], "gate": kind} for every question (R20 owner-gate menus; card fm-menu-real-options)."""
     DECISION_STATE[0] = None
     try:
         sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -958,11 +1418,13 @@ def apply_decisions(it, iid, note, bullets_json, post=None, run=None, frm=None):
     except Exception:
         led = {}
     url = led.get(h)
-    if not url:
+    if h not in led:  # an empty marker (the post had no menu) counts as posted: never reposted (MR !94 review)
         ch = firstmate_channel()
         if not ch:
             return False, "no firstmateChannelId in config.json"
-        text = fm_decisions.ask_text(iid, bullets, str(it.get("t") or ""))
+        menu = json.loads(menu_json) if menu_json else {}
+        text = fm_decisions.ask_text(iid, bullets, str(it.get("t") or ""), head=head, options=menu.get("options"),
+                                     gate=menu.get("gate"))
         try:
             if post:
                 res = post(ch, text)
@@ -972,30 +1434,55 @@ def apply_decisions(it, iid, note, bullets_json, post=None, run=None, frm=None):
                 res = json.load(urllib.request.urlopen(req, timeout=30))
         except Exception as e:
             return False, f"post failed: {e}"
-        menus = [q.get("url") for a in (res.get("asks") or []) for q in (a.get("questions") or []) if q.get("url")]
+        _msg_url = lambda u: (s if (s := str(u or "").strip()) and re.match(r"^https://discord\.com/channels/\d+/\d+/\d+$", s) else "")
+        menus = [u for a in (res.get("asks") or []) if isinstance(a, dict) for q in (a.get("questions") or []) if isinstance(q, dict) and (u := _msg_url(q.get("url")))]
+        if not menus:
+            menus = [u for s in (res.get("stillOpen") or []) if isinstance(s, dict) and (u := _msg_url(s.get("url")))]
         # Owner 2026-10-31 (card no-reask-answered): the bot posts no menu for a question the owner already answered.
         # The card then follows the earlier answer (partial) instead of waiting in Needs you again.
-        already = res.get("alreadyAnswered") or []
+        already = [a for a in (res.get("alreadyAnswered") or []) if isinstance(a, dict)]
         if already and not menus:
-            ans = "; ".join(f"{', '.join(a.get('answer') or []) or 'answered by reply'} ({a.get('url') or 'menu'})" for a in already)
+            def _fmt_ans(v):
+                if isinstance(v, list):
+                    return ", ".join(str(x).strip() for x in v if str(x).strip()) or "answered by reply"
+                return str(v or "").strip() or "answered by reply"
+            ans = "; ".join(f"{_fmt_ans(a.get('answer'))} ({a.get('url') or 'menu'})" for a in already)
             run = run or (lambda argv: subprocess.run([FM, *argv], env={**os.environ, "FM_AUTO": "R11 receipt decisions"}, capture_output=True, text=True))
-            r = run(["set", iid, "partial", f"↩️ Owner already answered: {ans}. Act on that answer."[:560], *(["--from", frm] if frm else [])])
+            r = run(["set", iid, "partial", _fit(f"↩️ Owner already answered: {ans}. Act on that answer."), *(["--from", frm] if frm else [])])
             if r.returncode == MOVED:
                 return MOVED, r.stderr.strip()
             if r.returncode != 0:
                 return False, f"fm set: {r.stderr.strip()}"
             DECISION_STATE[0] = "partial"
             return True, (already[0].get("url") or res.get("url") or "")
-        url = (menus or [res.get("url")])[0]
-        if not url:
-            return False, "post returned no message URL"
-        led[h] = url
+        # Card autogrind-auto-decider (owner 2026-11-19): bot decided a non-gate question itself (no menu; never set waiting).
+        decided = [d for d in (res.get("decided") or []) if isinstance(d, dict)]
+        if decided and not menus:
+            dec = "; ".join(f"{str(d.get('choice') or 'auto-decided').strip()} ({d.get('url') or 'decision'})" for d in decided)
+            run = run or (lambda argv: subprocess.run([FM, *argv], env={**os.environ, "FM_AUTO": "R11 receipt decisions"}, capture_output=True, text=True))
+            r = run(["set", iid, "partial", _fit(f"🤖 Auto-decided: {dec}. Act on that decision."), *(["--from", frm] if frm else [])])
+            if r.returncode == MOVED:
+                return MOVED, r.stderr.strip()
+            if r.returncode != 0:
+                return False, f"fm set: {r.stderr.strip()}"
+            DECISION_STATE[0] = "partial"
+            return True, (decided[0].get("url") or res.get("url") or "")
+        url = menus[0] if menus else ""  # card needs-you-state-e2e: a plain message (no menu) is never q
+        led[h] = url  # "" marks a post without a menu, so the next run does not post again
         os.makedirs(os.path.dirname(DECISION_LEDGER), exist_ok=True)
         tmp = DECISION_LEDGER + ".tmp"
         json.dump(led, open(tmp, "w"), indent=1)
         os.replace(tmp, DECISION_LEDGER)
     run = run or (lambda argv: subprocess.run([FM, *argv], env={**os.environ, "FM_AUTO": "R11 receipt decisions"}, capture_output=True, text=True))
-    for argv in (["q", iid, url], ["set", iid, "waiting", note[:560], "--action", "Answer the decision menu in FIRSTMATE", *(["--from", frm] if frm else [])]):
+    if not url:  # no menu (or no URL): no q, no waiting; the card says it needs a check instead
+        r = run(["set", iid, "partial", "🔧 needs a check (post had no menu)", *(["--from", frm] if frm else [])])
+        if r.returncode == MOVED:
+            return MOVED, r.stderr.strip()
+        if r.returncode != 0:
+            return False, f"fm set: {r.stderr.strip()}"
+        DECISION_STATE[0] = "partial"
+        return True, ""
+    for argv in (["q", iid, url], ["set", iid, "waiting", _fit(note), "--action", "Answer the decision menu in FIRSTMATE", *(["--from", frm] if frm else [])]):
         r = run(argv)
         if r.returncode == MOVED:
             return MOVED, r.stderr.strip()
@@ -1016,9 +1503,9 @@ def test():
             {"id": "p3", "code": "JUST", "tabLabel": "Just done", "status": "done", "active": iso(now - 60)},
             {"id": "p4", "code": "SIL", "tabLabel": "🤫 Silent", "status": "working", "active": iso(now - 3600)},
             {"id": "p5", "code": "NOACT", "tabLabel": "No data", "status": "working", "active": None}]
-    svcs = [{"host": "main", "unit": "budget-check-slow.service", "state": "running"},
-            {"host": "main", "unit": "ex-daily-retry.service", "state": "waiting"},
-            {"host": "remote", "unit": "budget-watch-golive.service", "state": "waiting"}]
+    svcs = [{"host": "rig", "unit": "crown-shorts-slow.service", "state": "running"},
+            {"host": "rig", "unit": "kb-ig-daily-retry.service", "state": "waiting"},
+            {"host": "remote-vps", "unit": "market-watch-leaps-golive.service", "state": "waiting"}]
     q = "https://discord.com/channels/1/2/3"
     ctx = {"jobs": jobs, "jobs_ok": True, "item_jobs": {"w1": ["p1"], "w2": ["p1"]}, "services": svcs, "file": files.get, "now": now,
            "answer": lambda u: ("2", "Start review") if u == q else None, "unit": lambda u: "failed" if u == "bad.timer" else "active"}
@@ -1030,6 +1517,8 @@ def test():
     recs["rc3l"] = R("rc3l", "blocked", q=q)
     recs["rc3s"] = R("rc3s", "blocked", src="https://discord.com/channels/1/2/7")
     recs["rc3b"] = R("rc3b", "blocked", blockedBy=["card-a", "card-b"])
+    recs["rc3u"] = R("rc3u", "blocked", until="2026-11-20T16:05-05:00")  # card fm-stuck-states-forensic (b)
+    recs["rc3w"] = R("rc3w", "blocked", window="remote-vps-deploy")
     recs["rc3x"] = R("rc3x", "blocked", summary="long " * 150, blockedBy=["rc3x", "cyc-b", "card-a", "ghost-z"])
     recs["rc3ql"] = R("rc3ql", "blocked", q=q)
     recs["rcX"] = R("other-card", "done")  # a receipt must name its own card
@@ -1056,18 +1545,36 @@ def test():
     a = D(id="r2b", s="planned", q=q); ok(len(a) == 1 and a[0][0] == "q", a)
     ok(D(id="r2c", s="waiting", q="https://discord.com/channels/1/2/9") == [])
     ok(D(id="r2d", s="open", q="https://discord.com/channels/1/2/9") == [], "unanswered open question stays open")
+    # R18 (card needsyou-no-dead-links): a stale owner action goes once the menu is answered or a job runs the card
+    a = D(id="r18a", s="waiting", q=q, action="Answer the open question menu")
+    ok(a[-1] == ("action", ["r18a", "-"], "R18 stale owner action (no open menu)") and a[1][1][1] == "partial", f"R18 answered: {a}")
+    a = D(id="r18b", s="running", action="Answer the open question menu"); ok(("action", ["r18b", "-"], "R18 stale owner action (no open menu)") in a, f"R18 running: {a}")
+    ok(not any(x[0] == "action" for x in D(id="r18c", s="waiting", q="https://discord.com/channels/1/2/9", action="Pick")), "R18 keeps an open menu's action")
+    ok(not any(x[0] == "action" for x in D(id="r18d", s="partial", q="https://discord.com/channels/1/2/9", action="Optional: x")), "R18 leaves partial cards with a menu link alone")
+    # Card fm-needsyou-dead-link-audit: an owner action without a menu link (q) goes (src only or nothing)
+    for st in ("partial", "blocked", "planned", "backlog"):
+        a = D(id="r18e", s=st, src="https://discord.com/channels/1/2/9", action=ACT_SRC, n="x")
+        ok(("action", ["r18e", "-"], "R18 owner action without a menu link") in a, f"R18 no menu link ({st}): {a}")
+    # Card owner-gate-false-positives-1127: an owner errand keeps its action without a menu link.
+    a = D(id="r18err", s="backlog", owner=True, action="Download the DNA file")
+    ok(not any(x[0] == "action" for x in a), f"R18 owner errand keeps its action: {a}")
+    a = D(id="r18tag", s="planned", tags=["owner-manual"], action="Start it by hand")
+    ok(not any(x[0] == "action" for x in a), f"R18 owner-manual errand keeps its action: {a}")
+    ok(mb_ok({"id": "e9", "s": "backlog", "owner": True, "action": "Download the DNA file"}), "R17 owner errand with action is fine")
+    ok(not mb_ok({"id": "e8", "s": "backlog", "owner": True}), "R17 owner errand without action still flagged")
+    ok(not any(x[0] == "action" for x in D(id="r18f", s="waiting", action="Pick", n="x")), "R18 leaves waiting cards to R7/R19")
     # R3: live job -> running (job field filled in)
     a = D(id="w1", s="partial"); ok(a[0] == ("field", ["w1", "job", "p1"], "R3 job link") and a[1][1][1] == "running" and "working: 🔧 Work" in a[1][1][2], a)
     ok(D(id="w1", s="partial", n="⏹️ Stopped: owner") == [], "a stopped card with no job is never relinked or promoted (itemJobs)")
     a = D(id="w1", s="waiting", src="https://discord.com/channels/1/2/3"); ok(len(a) == 1 and a[0][1][1] == "waiting" and NOMENU in a[0][1][2], a)  # owner 2026-10-25: waiting needs a menu q
-    a = D(id="r8u", s="running", job="ex-daily-retry.timer", n="working: ex-daily-retry.timer. keep this"); ok(a[0][1][2] == f"keep this [{STOPPED}]", a)
-    a = D(id="r3x", s="partial", job="budget-check-slow.service", n="working: budget-check-slow.service. keep"); ok(a[0][1][2] == "working: budget-check-slow.service. keep", a)
+    a = D(id="r8u", s="running", job="kb-ig-daily-retry.timer", n="working: kb-ig-daily-retry.timer. keep this"); ok(a[0][1][2] == f"keep this [{STOPPED}]", a)
+    a = D(id="r3x", s="partial", job="crown-shorts-slow.service", n="working: crown-shorts-slow.service. keep"); ok(a[0][1][2] == "working: crown-shorts-slow.service. keep", a)
     a = D(id="r3", s="partial", job="W", n="old"); ok(len(a) == 1 and a[0][1][1] == "running" and a[0][1][2] == "working: 🔧 Work. old", a)
     ok(D(id="r3tab", s="running", job="t1", n="working: 🔧 Work. x") == [], "a tab-id job tag resolves to its live pane")
     a = D(id="r3tp", s="partial", job="t1", n="old"); ok(a and a[0][1][1] == "running", a)
-    a = D(id="r3u", s="partial", job="budget-check-slow.service"); ok(a[0][1][1] == "running" and "budget-check-slow.service" in a[0][1][2], a)
-    ok(D(id="r3t", s="partial", job="ex-daily-retry.timer") == [], "a waiting timer is queued, not running")
-    ok(D(id="r3h", s="partial", job="main:budget-watch-golive.service")[0][1][2].endswith(f"[{ENDED}]"), "host prefix must match")
+    a = D(id="r3u", s="partial", job="crown-shorts-slow.service"); ok(a[0][1][1] == "running" and "crown-shorts-slow.service" in a[0][1][2], a)
+    ok(D(id="r3t", s="partial", job="kb-ig-daily-retry.timer") == [], "a waiting timer is queued, not running")
+    ok(D(id="r3h", s="partial", job="rig:market-watch-leaps-golive.service")[0][1][2].endswith(f"[{ENDED}]"), "host prefix must match")
     ok(D(id="r3r", s="running", job="W", n="working: 🔧 Work. x") == [], "running card with live job stays")
     a = D(id="r4", s="waiting", n="Proposal ready: /reports/loan/"); ok(a[0][1][1] == "done" and a[1] == ("field", ["r4", "l", "/reports/loan/"], "R4 link"), a)
     # R5 job gone
@@ -1076,7 +1583,7 @@ def test():
     ok(D(id="r5b", s="partial", job="IDL") == [])
     ok(D(id="r5c", s="partial", job="GONE", n=f"x [{ENDED}]") == [])
     a = D(id="r5u", s="running", job="GONE"); ok(("field", ["r5u", "job", "-"], "R5 job unlinked") in a, a)
-    ok(D(id="r5d", s="partial", job="remote:budget-watch-golive.service") == [])
+    ok(D(id="r5d", s="partial", job="remote-vps:market-watch-leaps-golive.service") == [])
     ctx["run_ms"] = 1000
     ok(D(id="r5n", s="running", job="GONE", cts=2000) == [], "R5 waits when the card changed after the running.json snapshot")
     a = D(id="r5o", s="running", job="GONE", cts=500, n="working: X. y"); ok(a and a[0][1][1] == "partial", a)
@@ -1089,10 +1596,21 @@ def test():
     ctx["run_ms"] = 1000
     ok(D(id="r13n", s="partial", job="IDL", n="⏹️ Stopped x", cts=2000) == [], "R13 waits when the card changed after the snapshot")
     ctx["run_ms"] = 0
-    # R8 job stopped
+    # R8 job stopped (+ stallheal/quota_watch dead-zone regression tests)
     a = D(id="r8", s="running", job="IDL", n="working: 💤 Idle. y"); ok(a[0][1][1] == "partial" and a[0][1][2] == f"y [{STOPPED_NR}]", a)
     ok(D(id="r8b", s="running", job="JUST") == [], "a pane active in the last 10 min still counts")
-    a = D(id="r8t", s="running", job="ex-daily-retry.timer"); ok(a[0][1][1] == "partial" and a[0][1][2] == f"[{STOPPED}]", a)
+    jobs.extend([
+        {"id": "p6", "code": "STALL20", "tabLabel": "Stalled 20m", "status": "idle", "active": iso(now - 20 * 60), "turn": "ended"},
+        {"id": "p7", "code": "EXIT20", "tabLabel": "Exited 20m", "status": "done", "active": iso(now - 20 * 60), "turn": "exited"},
+        {"id": "p8", "code": "STALL45", "tabLabel": "Stalled 45m", "status": "idle", "active": iso(now - 45 * 60), "turn": "ended"},
+    ])
+    ok(D(id="r8_stall", s="running", job="STALL20") == [], "R8 holds off during 10-40 min stallheal/quota_watch window for non-exited pane")
+    ok(D(id="r8_beat", s="running", job="IDL", beat=ms(now - 20 * 60)) == [], "R8 holds off when recent beat is inside stallheal window")
+    a_ex = D(id="r8_exit", s="running", job="EXIT20", n="working: Exited 20m. z")
+    ok(a_ex and a_ex[0][1][1] == "partial" and a_ex[0][1][2] == f"z [{STOPPED_NR}]", f"R8 demotes cleanly exited session after 10 min: {a_ex}")
+    a_45 = D(id="r8_45", s="running", job="STALL45", n="working: Stalled 45m. z")
+    ok(a_45 and a_45[0][1][1] == "partial" and a_45[0][1][2] == f"z [{STOPPED_NR}]", f"R8 backstops pane past 40 min grace: {a_45}")
+    a = D(id="r8t", s="running", job="kb-ig-daily-retry.timer"); ok(a[0][1][1] == "partial" and a[0][1][2] == f"[{STOPPED}]", a)
     ctx["jobs_ok"] = False
     ok(D(id="r8x", s="running", job="GONE") == [], "no job decisions when running.json is stale")
     ctx["jobs_ok"] = True
@@ -1100,14 +1618,49 @@ def test():
     a = D(id="r6", s="partial", t="watch bad.timer"); ok(a[0][1][2] == "⟨unit bad.timer: failed⟩", a)
     ok(D(id="r6b", s="partial", t="watch bad.timer", n="⟨unit bad.timer: failed⟩") == [])
     a = D(id="r6c", s="partial", t="watch ok.timer", n="x ⟨unit ok.timer: failed⟩"); ok(a[0][1][2] == "x", a)
-    # Owner 2026-10-31: finance cards get the same decisions as any other card; time gates and done cards untouched
-    ok(D(id="t1", s="waiting", area="Finance", q=q) == D(id="t1", s="waiting", area="ops", q=q))
-    t3 = D(id="t3", s="partial", area="Finance", job="GONE", src="https://discord.com/channels/1/2/3")
+    # Owner 2026-10-31: trading cards get the same decisions as any other card; time gates and done cards untouched
+    ok(D(id="t1", s="waiting", area="Trading", q=q) == D(id="t1", s="waiting", area="ops", q=q))
+    t3 = D(id="t3", s="partial", area="Trading", job="GONE", src="https://discord.com/channels/1/2/3")
     ok(t3 and t3 == D(id="t3", s="partial", area="ops", job="GONE", src="https://discord.com/channels/1/2/3"), t3)
     ok(D(id="t4", s="partial", until="2099-01-01T00:00:00Z", job="GONE") == [], "a time gate is never touched")
+    ok(D(id="t4p", s="partial", until="2020-01-01T00:00:00Z", job="GONE") != [] and D(id="t4d", s="partial", until="2020-01-01", job="GONE") != [], "a past time gate (ISO or date-only) is handled like any card")
     ok(D(id="d1", s="done", q=q) == [])
+    # R19 dead owner link (card needs-you-state-e2e)
+    ctx19 = {**ctx, "live_ids": {"5"}, "deadq": {}, "now": 1000.0}
+    w19 = {**base, "id": "d1", "s": "waiting", "q": "https://discord.com/channels/1/2/9", "action": "Approve it", "n": "x"}
+    ok(not [x for x in decide(w19, ctx19) if "R19" in x[2]], "R19 grace: nothing in the first 10 min")
+    ctx19["now"] = 1000.0 + DEADQ_S + 1
+    a19 = decide(w19, ctx19)
+    ok(any(x[0] == "set" and x[1][1] == "partial" and CHECK_FLAG in x[1][2] for x in a19) and any(x[0] == "q" and x[1][1] == "-" for x in a19)
+       and any(x[0] == "action" for x in a19), a19)
+    ok(not [x for x in decide({**w19, "id": "d2", "q": "https://discord.com/channels/1/2/5"}, {**ctx19, "deadq": {"d2|5": 0}}) if "R19" in x[2]], "R19: a live q stays")
+    ok(not [x for x in decide(w19, {**ctx19, "live_ids": None}) if "R19" in x[2]], "R19: unknown steps -> no change")
+    # R19 blocked cards with dead q (alone -> partial; with real open blocker -> only dead q/menu action dropped)
+    ctx19b = {**ctx, "live_ids": {"5"}, "deadq": {}, "now": 2000.0, "items": [{"id": "dep-open", "s": "running"}]}
+    b19_only = {**base, "id": "b19a", "s": "blocked", "q": "https://discord.com/channels/1/2/9", "action": "Pick option", "n": "x"}
+    ok(not [x for x in decide(b19_only, ctx19b) if "R19" in x[2]], "R19 blocked grace: nothing in first 10 min")
+    ctx19b["now"] = 2000.0 + DEADQ_S + 1
+    a19b = decide(b19_only, ctx19b)
+    ok(any(x[0] == "set" and x[1][1] == "partial" and CHECK_FLAG in x[1][2] for x in a19b)
+       and any(x[0] == "q" and x[1][1] == "-" for x in a19b)
+       and any(x[0] == "action" and x[1][1] == "-" for x in a19b), f"R19 clears dead-q-only blocked card: {a19b}")
+    b19_ext = {**base, "id": "b19b", "s": "blocked", "q": "https://discord.com/channels/1/2/9", "action": ACT_Q, "blockedBy": ["ext:remote-vps"], "n": "x"}
+    ctx19b["deadq"] = {"b19b|9": 2000.0}
+    a19e = decide(b19_ext, ctx19b)
+    ok(not any(x[0] == "set" for x in a19e) and ("q", ["b19b", "-"], "R19 dead owner link") in a19e
+       and any(x[0] == "action" and x[1][1] == "-" for x in a19e), f"R19 drops only dead q on ext-blocked card: {a19e}")
+    # R19 unit-down cards: respected for 60 min (unitheal window), then backstopped by R19 so they cannot stick forever
+    ctx19u = {**ctx, "live_ids": {"5"}, "deadq": {}, "now": 3000.0}
+    u19 = {**base, "id": "u19a", "s": "waiting", "tags": ["unit-down"], "q": "https://discord.com/channels/1/2/9", "action": "Restart unit", "n": "unit down"}
+    ok(not [x for x in decide(u19, ctx19u) if "R19" in x[2]], "R19 unit-down: records first seen")
+    ctx19u["now"] = 3000.0 + DEADQ_S + 60  # 11 min: inside unitheal's 60-min window
+    ok(not [x for x in decide(u19, ctx19u) if "R19" in x[2]], "R19 unit-down: yields to unitheal inside 60 min")
+    ctx19u["now"] = 3000.0 + DEADQ_UNIT_DOWN_S + 1  # > 60 min: backstop fires
+    a19u = decide(u19, ctx19u)
+    ok(any(x[0] == "set" and x[1][1] == "partial" and CHECK_FLAG in x[1][2] for x in a19u)
+       and any(x[0] == "q" and x[1][1] == "-" for x in a19u), f"R19 unit-down backstop after 60 min: {a19u}")
     # R7 links
-    a = D(id="n1", s="waiting", area="Finance"); ok(a[0][0] == "set" and NOLINK in a[0][1][2], a)
+    a = D(id="n1", s="waiting", area="Trading"); ok(a[0][0] == "set" and NOLINK in a[0][1][2], a)
     a = D(id="n5", s="waiting", n="keep me"); ok(a[0][1][2] == "keep me " + NOLINK, a)
     ok(D(id="n6", s="waiting", n="keep me " + NOLINK) == [])
     ok(NOMENU in D(id="n2", s="waiting", src="https://discord.com/channels/1/2/4")[0][1][2])
@@ -1116,12 +1669,12 @@ def test():
     a = D(id="o1", s="open", src="https://discord.com/channels/1/2/3", n="q?"); ok(a[0][1][2] == "q? " + NOQ, a)
     a = D(id="o2", s="partial", src="https://discord.com/channels/1/2/3", n="q? " + NOQ); ok(a[0][1][2] == "q?", a)
     ok(D(id="o3", s="open", q="https://discord.com/channels/1/2/9") == [])
-    a = D(id="o4", s="open", area="Finance", src="https://discord.com/channels/1/2/3"); ok(a[0][0] == "set" and NOQ in a[0][1][2], a)
+    a = D(id="o4", s="open", area="Trading", src="https://discord.com/channels/1/2/3"); ok(a[0][0] == "set" and NOQ in a[0][1][2], a)
     ok(parse_answer("❓ Q\n1️⃣ Keep **⭐ (Recommended)**\n2️⃣ Start review\n\n✅ **2**") == ("2", "Start review"))
     ok(parse_answer("❓ Q\n1️⃣ Yes\n2️⃣ Later\n\n✅ ✏️ *already answered*") == ("Other", "already answered"), "typed Other answer counts")
     ok(not msg_link("https://discord.com/channels/1/2") and msg_link("https://discord.com/channels/1/2/3"), "a bare channel URL is not an owner link")
     ok(parse_answer("❓ Q\n1️⃣ a\n2️⃣ b") is None)
-    ok(unit_key("remote:X.timer") == ("remote", "x") and unit_key("kb-a.service") == (None, "kb-a"))
+    ok(unit_key("remote-vps:X.timer") == ("remote-vps", "x") and unit_key("kb-a.service") == (None, "kb-a"))
     # R9 queued: never back to waiting/open/blocked (stale read before the bot's fm set partial)
     ok(D(id="q1", s="waiting", queued="1", n="x") == [], "R7 must not re-set a queued card to waiting")
     ok(D(id="q2", s="open", queued="1", src="https://discord.com/channels/1/2/3") == [], "R7 must not re-set a queued card to open")
@@ -1135,10 +1688,10 @@ def test():
     its = [P(id="i1"), P(id="i2a", by="autoclear", cts=now * 1000), P(id="i2m", by="manual", cts=now * 1000),
            P(id="i3", changed=recent), {"id": "open1", "s": "planned"}, {"id": "done1", "s": "done"},
            P(id="i4o", blockedBy="open1"), P(id="i4d", blockedBy=["done1"]), P(id="i4u", blockedBy="no-such-card"),
-           P(id="i5t", job="ex-daily-retry.timer"), P(id="i5r", job="budget-check-slow.service"),
+           P(id="i5t", job="kb-ig-daily-retry.timer"), P(id="i5r", job="crown-shorts-slow.service"),
            P(id="i5i", job="IDL"), P(id="i5g", job="GONE"), P(id="i5j", job="JUST"), P(id="w1"),
-           P(id="i5h", job="main:budget-watch-golive.service"), P(id="i5q", job="remote:budget-watch-golive.timer"),
-           P(id="i6", area="Finance"), P(id="i6g", area="finance", t="account go-live"), P(id="i7", s="running"), P(id="i8", queued="1"),
+           P(id="i5h", job="rig:market-watch-leaps-golive.service"), P(id="i5q", job="remote-vps:market-watch-leaps-golive.timer"),
+           P(id="i6", area="Trading"), P(id="i6g", area="trading", t="LEAPS go-live"), P(id="i7", s="running"), P(id="i8", queued="1"),
            P(id="i9h"), P(id="i9g", until="2099-01-01T00:00:00Z")]
     ctx["holds"] = {"i9h": "owner review"}
     idl, skp = idle_scan(its, ctx)
@@ -1160,10 +1713,10 @@ def test():
         qf = os.path.join(td, "queued.jsonl")
         with open(qf, "w", encoding="utf-8") as f:
             f.write("\n".join([json.dumps({"id": "a", "stack": "kb", "card": "x"}), "{bad", "[1]",
-                               *(json.dumps({"id": c, "stack": "webapp", "card": c}) for c in ("sq1", "sq2", "sq-run", "sq-done")),
-                               json.dumps({"id": "nocard", "stack": "webapp"}), ""]))
+                               *(json.dumps({"id": c, "stack": "vertex", "card": c}) for c in ("sq1", "sq2", "sq-run", "sq-done")),
+                               json.dumps({"id": "nocard", "stack": "vertex"}), ""]))
         sq = spawn_queue(qf)
-        ok(sq.get("sq1") == {"stack": "webapp", "position": 1} and sq["sq-done"]["position"] == 4 and sq["x"]["position"] == 1, sq)
+        ok(sq.get("sq1") == {"stack": "vertex", "position": 1} and sq["sq-done"]["position"] == 4 and sq["x"]["position"] == 1, sq)
         with open(os.path.join(td, "bad.jsonl"), "wb") as f:
             f.write(b"\xff\xfe\x00junk\n" + b"[" * 200000 + b"\n" + json.dumps({"id": "g", "card": "good"}).encode() + b"\n")
         ok(spawn_queue(os.path.join(td, "missing.jsonl")) == {} and spawn_queue(td) == {}, "missing file or a directory = empty queue")
@@ -1173,13 +1726,13 @@ def test():
             P(id="sq-run", s="running"), {"id": "sq-done", "s": "done"}, {"id": "done1", "s": "done"}]
     idl4, skp4 = idle_scan(its4, {**ctx, "spawnq": sq})
     ok({i["id"] for i in idl4} == {"nq1"}, f"queued partial cards are not idle: {sorted(i['id'] for i in idl4)}")
-    ok({s["id"]: s["reason"] for s in skp4} == {"sq1": "waits in fm-spawn queue (stack webapp, position 1)",
-                                                "sq2": "waits in fm-spawn queue (stack webapp, position 2)"}, skp4)
+    ok({s["id"]: s["reason"] for s in skp4} == {"sq1": "waits in fm-spawn queue (stack vertex, position 1)",
+                                                "sq2": "waits in fm-spawn queue (stack vertex, position 2)"}, skp4)
     ok({i["id"] for i in idle_scan(its4, {**ctx, "spawnq": {}})[0]} == {"sq1", "sq2", "nq1"}, "no queue entry: the same cards are idle")
     # R11 receipts (Orca #3)
     a = D(id="rc1", s="running", job="W", n="working: 🔧 Work. x")
     ok(a[0][0] == "set" and a[0][1][1] == "done" and a[0][1][2].startswith("🧾 Receipt done (") and "pane wB:p1): built it. Evidence: commit abc." in a[0][1][2], a)
-    ok(a[1] == ("field", ["rc1", "receipt", str(ms(now))], "R11 receipt applied") and len(a) == 2, a)
+    ok(a[1][0] == "append-answer" and a[2] == ("field", ["rc1", "receipt", str(ms(now))], "R11 receipt applied") and len(a) == 3, a)
     a = D(id="rc1", s="partial", job="W", receipt=str(ms(now)))
     ok(a == [], f"an applied receipt is not applied twice, and R3 does not reopen the card: {a}")
     a = D(id="rc2", s="running", job="W", n="x")
@@ -1189,17 +1742,33 @@ def test():
     ok(a[0][1][1] == "partial" and a[0][1][2].endswith("[blocked; not an owner step]") and a[2] == ("field", ["rc3", "job", "-"], "R11 job ended"), f"blocked without a link is not an owner step: {a}")
     a = D(id="rc3l", s="running", job="W")
     ok(a[0] == ("q", ["rc3l", q], "R11 receipt link") and a[1][1][1] == "waiting" and "🧾 Receipt blocked" in a[1][1][2] and a[1][1][3:5] == ["--action", ACT_Q], f"blocked-question-surfacing: receipt --q -> waiting + action: {a}")
-    a = D(id="rc3s", s="running"); ok(a[0] == ("field", ["rc3s", "src", "https://discord.com/channels/1/2/7"], "R11 receipt link") and a[1][1][1] == "blocked" and a[1][1][3:5] == ["--action", ACT_SRC] and len(a) == 3, a)
+    a = D(id="rc3s", s="running"); ok(a[0] == ("field", ["rc3s", "src", "https://discord.com/channels/1/2/7"], "R11 receipt link") and a[1][1][1] == "blocked" and len(a[1][1]) == 3 and "no open menu" in a[1][1][2] and len(a) == 3, f"fm-needsyou-dead-link-audit: src-only receipt with no live menu -> blocked, no owner action: {a}")
+    ctx["live_ids"] = {"7"}
+    a = D(id="rc3s", s="running"); ok(("q", ["rc3s", "https://discord.com/channels/1/2/7"], "R11 receipt link") in a and any(x[0] == "set" and x[1][1] == "waiting" and x[1][3:5] == ["--action", ACT_Q] for x in a), f"src that is a live menu becomes the q: {a}")
+    ctx["live_ids"] = None
     # R16 audit (card blocked-question-surfacing): owner-blocked cards without an action reach Needs you.
     a = D(id="bq1", s="blocked", q="https://discord.com/channels/1/2/9", n="waits")
     ok(a == [("set", ["bq1", "waiting", "waits", "--action", ACT_Q], "R16 owner-blocked card to Needs you")], f"R16 q: {a}")
-    a = D(id="bq2", s="blocked", src="https://discord.com/channels/1/2/9", n="w")
-    ok(a[0][1][1] == "blocked" and a[0][1][3:] == ["--action", ACT_SRC], f"R16 src: {a}")
+    a = D(id="bq2", s="blocked", src="https://discord.com/channels/1/2/9", n="🧾 Receipt blocked (x): w")
+    ok(not any("--action" in x[1] for x in a), f"R16 src that is no live menu: no owner action: {a}")
+    ctx["live_ids"] = {"9"}
+    a = D(id="bq2", s="blocked", src="https://discord.com/channels/1/2/9", n="🧾 Receipt blocked (x): w")
+    ok(a[0] == ("q", ["bq2", "https://discord.com/channels/1/2/9"], "R16 live src menu") and a[1][1][1] == "waiting" and a[1][1][3:] == ["--action", ACT_Q], f"R16 live src: {a}")
+    a = D(id="bq3", s="blocked", src="https://discord.com/channels/1/2/9", n="🧾 Receipt blocked (11-26 19:20): Needs FIRSTMATE: start this card outside the job sandbox (owner approved, answer 2)")
+    ok(not any("--action" in x[1] for x in a), f"needsyou-stale-answered: agent-step receipt stays off Needs you: {a}")
+    ctx["live_ids"] = None
+    a = D(id="bq2a", s="blocked", src="https://discord.com/channels/1/2/9", n="progress post")
+    ok(not any(len(x[1]) > 3 and "--action" in x[1] for x in a), f"R16: an alert/progress src never becomes an owner action: {a}")
     a = D(id="r2bl", s="blocked", q=q, src="https://discord.com/channels/1/2/9")
     ok(a[0][0] == "q" and a[1][1][1] == "partial", f"R2: an answered blocked card leaves Needs you: {a}")
     ok(not any(x[0] == "set" for x in D(id="bq3", s="blocked", q="https://discord.com/channels/1/2/9", action="do x")), "R16 keeps an existing action")
     ok(not any(x[1][1:2] == ["waiting"] for x in D(id="bq4", s="blocked", q="https://discord.com/channels/1/2/9", queued="1")), "R16 never moves a queued card")
-    ok(not any(x[0] == "set" for x in D(id="bq5", s="blocked", src="https://discord.com/channels/1/2/9", blockedBy=["ext:remote"], n="w")), "R16 leaves an ext:-blocked card in Blocked")
+    ok(not any(x[0] == "set" for x in D(id="bq5", s="blocked", src="https://discord.com/channels/1/2/9", blockedBy=["ext:remote-vps"], n="w")), "R16 leaves an ext:-blocked card in Blocked")
+    a = D(id="rc3u", s="running")
+    ok(a[0] == ("field", ["rc3u", "until", "2026-11-20T16:05-05:00"], "R11 receipt until") and a[1][1][1] == "partial"
+       and a[1][1][2].endswith("[waits until 2026-11-20T16:05-05:00]"), a)
+    a = D(id="rc3w", s="running")
+    ok(a[0][0] == "field" and a[0][1][:2] == ["rc3w", "until"] and "(remote-vps-deploy window)]" in a[1][1][2], a)
     a = D(id="rc3b", s="running")
     ok(a[0] == ("field", ["rc3b", "blockedBy", "card-a,card-b"], "R11 receipt blockedBy") and a[1][1][1] == "partial" and a[1][1][2].endswith("[blocked by card-a, card-b]"), a)
     ctx["items"] = [{"id": "rc3x"}, {"id": "card-a"}, {"id": "cyc-b", "blockedBy": ["rc3x"]}]
@@ -1207,11 +1776,20 @@ def test():
     ok(a[0] == ("field", ["rc3x", "blockedBy", "card-a"], "R11 receipt blockedBy") and "[dropped receipt blockedBy: rc3x (is the card itself), cyc-b (closes a cycle" in a[1][1][2] and "ghost-z (not a card)" in a[1][1][2], f"fm-blockedby-sanity: self/cyclic/unknown receipt blockers dropped: {a}")
     a = D(id="rc3q", s="waiting", queued="1", src="https://discord.com/channels/1/2/3"); ok(a[0][1][1] == "partial" and len(a) == 2, f"R9: queued blocked -> partial {a}")
     a = D(id="rc3ql", s="waiting", queued="1"); ok(a[0][1][1] == "partial" and len(a) == 2, f"queued + link -> partial, no link copy {a}")
-    a = D(id="rcT", s="running", area="Finance", job="W"); ok(a and a[0][1][1] == "done" and a[0][2] == "R11 receipt done", f"a receipt also closes a finance card (owner 2026-10-22): {a}")
-    ok(not skip_card({"id": "x", "area": "tools", "t": "finance tables image-only"}), "title words never skip a card")
-    a = D(id="rcT", s="running", area="Finance", job="W", cts=str(ms(now) + 3_600_000)); ok(a == [("field", ["rcT", "receipt", str(ms(now))], "R11 stale receipt skipped (card changed after it)")], f"stale receipt: {a}")
-    ok(not skip_card({"id": "x", "area": "Finance", "t": "anything"}), "owner 2026-10-31: area finance is not skipped")
-    ok(skip_card({"id": "gate-x", "area": "ops"}) and skip_card({"id": "x", "until": "2099-01-01"}), "time gates are skipped")
+    a = D(id="rcT", s="running", area="Trading", job="W"); ok(a and a[0][1][1] == "done" and a[0][2] == "R11 receipt done", f"a receipt also closes a trading card (owner 2026-10-22): {a}")
+    ok(not skip_card({"id": "x", "area": "tools", "t": "trading tables image-only"}), "title words never skip a card")
+    a = D(id="rcT", s="running", area="Trading", job="W", cts=str(ms(now) + 3_600_000)); ok(a == [("field", ["rcT", "receipt", str(ms(now))], "R11 stale receipt skipped (card changed after it)")], f"stale receipt: {a}")
+    ok(not skip_card({"id": "x", "area": "Trading", "t": "anything"}), "owner 2026-10-31: area trading is not skipped")
+    ok(not skip_card({"id": "gate-fp-fix", "area": "ops", "t": "Normal card"}), "bare gate- id prefix is not skipped")
+    ok(skip_card({"id": "x", "gate": True, "area": "ops"}) and skip_card({"id": "x", "t": "Gate: pause"}) and skip_card({"id": "x", "until": "2099-01-01"}), "explicit gates and active time gates are skipped")
+    ok(not skip_card({"id": "gate-dated", "t": "Gate: Mon 10-19", "until": "2020-01-01T00:00:00Z"}), "expired dated gate card is not skipped")
+    recs["gate-fp-fix"] = R("gate-fp-fix", "done", verified="tests")
+    a = D(id="gate-fp-fix", s="running", t="Redesign autogrind FP fix", job="W")
+    ok(a and a[0][1][1] == "done" and a[0][2] == "R11 receipt done", f"bare gate- id receives R11 receipt: {a}")
+    recs["gate-real"] = R("gate-real", "done", verified="tests")
+    ok(D(id="gate-real", s="running", gate=True, job="W") == [], "explicit gate=True card is still skipped by _decide")
+    ok(not skip_card({"id": "x", "until": "2020-01-01T00:00:00Z"}) and not skip_card({"id": "x", "until": "2020-01-01"}), "a past time gate expires")
+    ok(until_active({"until": "2026-11-08"}, now=1794095999) and not until_active({"until": "2026-11-08"}, now=1794096000) and until_active({"until": "garbage"}), "date-only = midnight UTC (as Date.parse); unreadable holds")
     # receipt --verified level (pstack ledger verdict, 2026-10-25)
     recs["rcV1"] = R("rcV1", "done", verified="tests")
     recs["rcV2"] = R("rcV2", "done", evidence=[])
@@ -1235,7 +1813,7 @@ def test():
     ok(D(id="s1", s="running", job="SIL", n=f"z [{SILENT}]") == [], "flag once")
     ok(D(id="s2", s="running", job="SIL", beat=ms(now - 60)) == [], "a recent fm beat keeps a working pane from being silent")
     ok(D(id="s3", s="running", job="NOACT") == [], "no activity data -> not silent")
-    ok(D(id="s4", s="running", job=["SIL", "budget-check-slow.service"]) == [], "a running unit is never silent")
+    ok(D(id="s4", s="running", job=["SIL", "crown-shorts-slow.service"]) == [], "a running unit is never silent")
     a = D(id="s5", s="running", job="W", n=f"working: 🔧 Work. z [{SILENT}]")
     ok(a == [("set", ["s5", "running", "working: 🔧 Work. z"], "R12 activity resumed")], a)
     a = D(id="s6", s="partial", job="W", n=f"z [{SILENT}]"); ok(a[-1][1] == ["s6", "running", "working: 🔧 Work. z"], a)
@@ -1270,6 +1848,36 @@ def test():
                               post=lambda ch, text: {"url": "u1", "alreadyAnswered": [{"question": "q", "answer": ["Allow deleting old CI artifacts"], "url": "https://discord.com/channels/1/2/5"}]},
                               run=lambda argv: (calls2.append(argv), subprocess.CompletedProcess(argv, 0, "", ""))[1])
     ok((ok2 and calls2 and calls2[0][:3] == ["set", "dc9", "partial"] and "Allow deleting" in calls2[0][3]), ("already-answered", calls2))
+    # Card ux-audit-q: stillOpen links the open menu; decided sets partial cleanly without writing led[h] = "".
+    calls_so = []
+    ok_so, u_so = apply_decisions({"t": "x"}, "dc-so", "n", json.dumps(["Pick stillOpen?"]),
+                                  post=lambda ch, text: {"url": "https://discord.com/channels/1/2/9", "stillOpen": [{"question": "q", "url": "https://discord.com/channels/1/2/79"}]},
+                                  run=lambda argv: (calls_so.append(argv), subprocess.CompletedProcess(argv, 0, "", ""))[1])
+    ok((ok_so and u_so == "https://discord.com/channels/1/2/79" and calls_so[0] == ["q", "dc-so", "https://discord.com/channels/1/2/79"] and calls_so[1][2] == "waiting"), ("stillOpen", ok_so, u_so, calls_so))
+    calls_dec = []
+    for _ in range(2):
+        ok_dec, u_dec = apply_decisions({"t": "x"}, "dc-dec", "n", json.dumps(["Pick decided?"]),
+                                        post=lambda ch, text: {"url": "u2", "decided": [{"setId": "d1", "id": "q1", "question": "q", "choice": "Use recommended", "kind": "pick", "url": "https://discord.com/channels/1/2/81"}]},
+                                        run=lambda argv: (calls_dec.append(argv), subprocess.CompletedProcess(argv, 0, "", ""))[1])
+        ok((ok_dec and u_dec == "https://discord.com/channels/1/2/81"), ("decided", ok_dec, u_dec))
+    ok((len(calls_dec) == 2 and all(c[:3] == ["set", "dc-dec", "partial"] and "Use recommended" in c[3] for c in calls_dec)), ("decided calls", calls_dec))
+    # Card needs-you-state-e2e (MR !94 review): a post without a menu is never q and never reposted.
+    # 3 consecutive runs = exactly 1 post; each run sets the card partial "needs a check", never q/waiting.
+    for case, res in (("no menu", {"url": "https://discord.com/channels/1/2/88"}), ("no url", {})):
+        nposts, ncalls, outs = [], [], []
+        for _ in range(3):
+            outs.append(apply_decisions({"t": "T"}, "dcn", "n", json.dumps([f"Pick {case}?"]), frm="running",
+                                        post=lambda ch, text: (nposts.append(text), res)[1],
+                                        run=lambda argv: (ncalls.append(argv), subprocess.CompletedProcess(argv, 0, "", ""))[1]))
+        h = __import__("fm_decisions").bullets_hash("dcn", [f"Pick {case}?"])
+        ok(len(nposts) == 1 and outs == [(True, "")] * 3 and DECISION_STATE[0] == "partial"
+           and json.load(open(DECISION_LEDGER)).get(h) == ""
+           and ncalls == [["set", "dcn", "partial", "🔧 needs a check (post had no menu)", "--from", "running"]] * 3,
+           (f"R11 {case}: 3 runs = 1 post, partial, no q", len(nposts), outs, ncalls))
+    gone = []
+    okm, _ = apply_decisions({"t": "T"}, "dcm", "n", '["Moved?"]', post=lambda ch, text: {},
+                             run=lambda argv: (gone.append(argv), subprocess.CompletedProcess(argv, MOVED, "", "moved"))[1])
+    ok(okm == MOVED and len(gone) == 1, ("R11 no menu: a moved card is skipped", okm, gone))
     # R14 boot gate (card fm-boot-gate, 2026-11-02)
     ctx.update(boot_id="BOOT-1", boot_age=7200.0)
     ok(boot_gate({"id": "x"}, ctx) is None and boot_gate({"id": "x", "bootGate": "BOOT-1"}, ctx) == "held", "no gate / same boot")
@@ -1300,15 +1908,129 @@ def test():
     ok(not any(x[2] == "R15 blocker done" for x in a), f"R15 idempotent: {a}")
     a = D(id="bd5", s="partial", blockedBy=["bd-a"], n="y" * 700 + " [blocked by bd-a]")
     ok(a[0][1][2].endswith(" [blocker done; needs check]") and len(a[0][1][2]) <= 600, f"R15 long note keeps the flag: {len(a[0][1][2])}")
-    ctx.pop("items")
-    ctx.pop("boot_id"); ctx.pop("boot_age")
+    # R15 orphan-PR retarget (card autoclear-retarget-blockedby-to-orphan-pr): done blocker whose PR/MR is owned by
+    # an active orphan-pr-* card retargets blockedBy + note instead of firing R15 blocker done.
+    mr257 = "https://omarchy-rig.example-tailnet.ts.net:8446/owner/omp-discord-bot/-/merge_requests/257"
+    ctx["items"] = [
+        {"id": "bd-mr", "s": "done", "l": mr257},
+        {"id": "orphan-pr-omp-discord-bot-257", "s": "planned", "l": mr257,
+         "t": "Finish PR #257 (omp-discord-bot): left open after card bd-mr ended"},
+        {"id": "bd-clean", "s": "done"},
+        {"id": "dep-p", "s": "partial", "blockedBy": "bd-mr", "n": "🧾 Receipt blocked: waits. [blocked by bd-mr]"},
+        {"id": "dep-stale", "s": "partial", "blockedBy": "bd-mr", "n": "🧾 Receipt blocked: waits. [blocker done; needs check]"},
+        {"id": "dep-plan", "s": "planned", "blockedBy": ["bd-mr", "bd-clean"], "n": "planned card"},
+        {"id": "dep-r11", "s": "running", "n": "working"},
+    ]
+    a = D(**ctx["items"][3])
+    ok(len(a) == 2 and a[0][:2] == ("field", ["dep-p", "blockedBy", "orphan-pr-omp-discord-bot-257"])
+       and a[1][:2] == ("set", ["dep-p", "partial", "🧾 Receipt blocked: waits. [blocked by orphan-pr-omp-discord-bot-257]"])
+       and a[0][2].startswith("R15 retarget"), f"R15 retarget partial before blocker done: {a}")
+    a = D(**ctx["items"][4])
+    ok(len(a) == 2 and a[0][:2] == ("field", ["dep-stale", "blockedBy", "orphan-pr-omp-discord-bot-257"])
+       and a[1][:2] == ("set", ["dep-stale", "partial", "🧾 Receipt blocked: waits. [blocked by orphan-pr-omp-discord-bot-257]"]),
+       f"R15 retarget recovers premature blocker-done marker: {a}")
+    a = D(**ctx["items"][5])
+    ok(len(a) == 1 and a[0][:2] == ("field", ["dep-plan", "blockedBy", "orphan-pr-omp-discord-bot-257,bd-clean"]),
+       f"R15 retarget planned updates blockedBy only: {a}")
+    # R11 blocked receipt naming done blocker with active orphan-pr-* immediately writes orphan-pr-*
+    recs["dep-r11"] = R("dep-r11", "blocked", summary="waits on bd-mr", blockedBy=["bd-mr"])
+    a = D(**ctx["items"][6])
+    ok(any(c == "field" and ar == ["dep-r11", "blockedBy", "orphan-pr-omp-discord-bot-257"] for c, ar, _ in a)
+       and any(c == "set" and "[blocked by orphan-pr-omp-discord-bot-257]" in ar[2] and "[dropped receipt blockedBy:" not in ar[2] for c, ar, _ in a),
+       f"R11 blocked receipt retargets to active orphan-pr-*: {a}")
+    # R11 with precomputed ctx["orphan_map"]={} and Signal-4-only (done receipt followup) + --until still retargets
+    ctx["items"].append({"id": "bd-rec-only", "s": "done"})
+    ctx["items"].append({"id": "orphan-pr-omp-discord-bot-501", "s": "planned"})
+    ctx["items"].append({"id": "dep-r11-sig4", "s": "running", "n": "working"})
+    recs["bd-rec-only"] = R("bd-rec-only", "done", summary="done", followup=["orphan-pr-omp-discord-bot-501"])
+    recs["dep-r11-sig4"] = R("dep-r11-sig4", "blocked", summary="waits", blockedBy=["bd-rec-only"], until="2099-01-01T12:00-05:00")
+    ctx["orphan_map"] = {}  # simulates main()'s precomputed map when no prior card blockedBy bd-rec-only
+    a_sig4 = D(**ctx["items"][-1])
+    ok(any(c == "field" and ar == ["dep-r11-sig4", "blockedBy", "orphan-pr-omp-discord-bot-501"] for c, ar, _ in a_sig4)
+       and any(c == "set" and "[blocked by orphan-pr-omp-discord-bot-501]" in ar[2] and "[dropped receipt blockedBy:" not in ar[2] for c, ar, _ in a_sig4),
+       f"R11 precomputed orphan_map + Signal-4 receipt-only + until retargets: {a_sig4}")
+    # R11 with precomputed ctx["orphan_map"] containing a Signal-2/3 orphan still merges Signal-4 followup orphans
+    mr501 = "https://omarchy-rig.example-tailnet.ts.net:8446/owner/omp-discord-bot/-/merge_requests/501"
+    ctx["items"][-2]["l"] = mr501  # orphan-pr-omp-discord-bot-501 matches bd-multi via Signal 2
+    ctx["items"].append({"id": "bd-multi", "s": "done", "l": mr501})
+    ctx["items"].append({"id": "orphan-pr-omp-discord-bot-502", "s": "planned"})
+    ctx["items"].append({"id": "dep-r11-multi", "s": "running", "n": "working"})
+    recs["bd-multi"] = R("bd-multi", "done", summary="done", followup=["orphan-pr-omp-discord-bot-502"])
+    recs["dep-r11-multi"] = R("dep-r11-multi", "blocked", summary="waits", blockedBy=["bd-multi"])
+    ctx["orphan_map"] = {"bd-multi": ["orphan-pr-omp-discord-bot-501"]}  # simulates main() without prior dependent
+    a_multi = D(**ctx["items"][-1])
+    ok(any(c == "field" and ar == ["dep-r11-multi", "blockedBy", "orphan-pr-omp-discord-bot-501,orphan-pr-omp-discord-bot-502"] for c, ar, _ in a_multi),
+       f"R11 precomputed Signal-2 orphan_map still merges Signal-4 followup orphan: {a_multi}")
+    ctx.pop("orphan_map", None)
+    ctx["items"] = ctx["items"][:-6]
+    recs.pop("dep-r11", None); recs.pop("bd-rec-only", None); recs.pop("dep-r11-sig4", None); recs.pop("bd-multi", None); recs.pop("dep-r11-multi", None)
+    # Once orphan-pr-* is done, normal R15 blocker done resumes
+    ctx["items"][1]["s"] = "done"
+    a = D(**ctx["items"][3])
+    ok(a == [("set", ["dep-p", "partial", "🧾 Receipt blocked: waits. [blocker done; needs check]"], "R15 blocker done")],
+       f"R15 fires normally once orphan-pr-* is done: {a}")
+    # R17 must not resume a card whose done blocker still has an active orphan-pr-* card
+    ctx["items"][1]["s"] = "running"
+    r17_items = [
+        {"id": "pg-dep", "s": "done", "l": mr257},
+        {"id": "orphan-pr-omp-discord-bot-257", "s": "running", "l": mr257},
+        {"id": "pg-wait", "s": "blocked", "blockedBy": ["pg-dep"], "n": "waits"},
+    ]
+    r17_mb = {"generated": ms(now), "blockers": [{"key": "card:pg-wait", "kind": "card"}]}
+    r17_pg = {"pg-wait": {"pr": "https://github.com/o/r/pull/99", "class": "none"}}
+    r17_acts, _ = r17(r17_items, r17_mb, {}, now, r17_pg)
+    ok(not any(x[0] == "pg-wait" and x[1] == "set" and x[2][1] == "planned" for x in r17_acts),
+       f"R17 holds resume while done blocker has active orphan-pr-*: {r17_acts}")
+    # Card autoclear-boat-mr-retarget-race: R15, R17, and R10 idle_scan hold unblock while Boat done blocker awaits MR/orphan-pr
+    _prev_hold = os.environ.pop("FM_BOAT_MR_HOLD_S", None)
+    try:
+        boat_items = [
+            {"id": "boat-done", "s": "done", "boatMrPending": str(ms(now - 60)), "doneAt": ms(now - 60), "beatNote": "Boat bx_1 running",
+             "n": "Receipt done (branch fm-boat/boat-done/work)"},
+            {"id": "dep-boat", "s": "partial", "blockedBy": ["boat-done"], "n": "🧾 Receipt blocked: waits. [blocked by boat-done]",
+             "changed": datetime.fromtimestamp(now - 3 * 3600).strftime("%Y-%m-%d %H:%M")},
+        ]
+        ctx["items"] = boat_items
+        ctx["now"] = now
+        ok(D(**boat_items[1]) == [], f"R15 holds blocker-done while Boat blocker has boatMrPending: {D(**boat_items[1])}")
+        idle_b, skip_b = idle_scan(boat_items, ctx)
+        ok(not idle_b and any(s["id"] == "dep-boat" and "awaiting Boat MR" in s["reason"] for s in skip_b),
+           f"R10 idle_scan skips dependent while Boat blocker awaits MR: idle={idle_b} skip={skip_b}")
+        r17_boat_items = [
+            {"id": "pg-boat", "s": "done", "boatMrPending": str(ms(now - 60)), "doneAt": ms(now - 60), "beatNote": "Boat bx_1 running"},
+            {"id": "pg-wait", "s": "blocked", "blockedBy": ["pg-boat"], "n": "waits"},
+        ]
+        r17_boat_acts, _ = r17(r17_boat_items, r17_mb, {}, now, r17_pg)
+        ok(not any(x[0] == "pg-wait" and x[1] == "set" and x[2][1] == "planned" for x in r17_boat_acts),
+           f"R17 holds resume while Boat blocker awaits MR/orphan-pr: {r17_boat_acts}")
+        # Once hold TTL expires (> 15 min), R15 unblocks cleanly (never deadlocks)
+        boat_items[0]["boatMrPending"] = str(ms(now - 1000))
+        boat_items[0]["doneAt"] = ms(now - 1000)
+        ok(D(**boat_items[1]) == [("set", ["dep-boat", "partial", "🧾 Receipt blocked: waits. [blocker done; needs check]"], "R15 blocker done")],
+           f"R15 unblocks once Boat MR hold TTL expires: {D(**boat_items[1])}")
+        # Rig-run done card with its own merged MR (host=rig) never triggers Boat hold
+        rig_items = [
+            {"id": "rig-done", "s": "done", "l": mr257, "doneAt": ms(now - 60)},
+            {"id": "dep-rig", "s": "partial", "blockedBy": ["rig-done"], "n": "🧾 Receipt blocked: waits. [blocked by rig-done]"},
+        ]
+        recs["rig-done"] = R("rig-done", "done", summary="merged on rig", host="rig")
+        ctx["items"] = rig_items
+        ok(D(**rig_items[1]) == [("set", ["dep-rig", "partial", "🧾 Receipt blocked: waits. [blocker done; needs check]"], "R15 blocker done")],
+           f"R15 does not hold rig-run done blocker: {D(**rig_items[1])}")
+    finally:
+        if _prev_hold is not None:
+            os.environ["FM_BOAT_MR_HOLD_S"] = _prev_hold
+        recs.pop("rig-done", None)
+        ctx.pop("now", None)
+        ctx.pop("items", None)
+        ctx.pop("boot_id", None); ctx.pop("boot_age", None)
     # R17 main blocker audit (card mainblocker-backlog)
     src = "https://discord.com/channels/1/2/9"
     mbf = lambda *ids, gen=ms(now): {"generated": gen, "blockers": [{"key": f"card:{i}", "kind": "card"} for i in ids] + [{"key": "ci:x/y", "kind": "ci"}]}
     its = [{"id": "mb-act", "s": "blocked", "action": "Pick", "q": q},
            {"id": "mb-job", "s": "planned", "job": "wB:p1"},
            {"id": "mb-gate", "s": "backlog", "t": "Gate: UI paused", "src": src},
-           {"id": "mb-park", "s": "backlog", "t": "Second part"},
+           {"id": "mb-park", "s": "backlog", "t": "Mac part"},
            {"id": "mb-bare", "s": "planned", "n": "waits"},
            {"id": "mb-old", "s": "partial", "n": f"x {MB_FLAG}"}]
     acts, led = r17(its, mbf("mb-act", "mb-job", "mb-gate", "mb-park", "mb-bare", "ghost"), {}, now)
@@ -1319,6 +2041,21 @@ def test():
     ok(("ghost", "R17 main blocker is not a card") in w, f"R17 missing card logged: {acts}")
     ok(any(a[0] == "mb-old" and a[2] == ["mb-old", "partial", "x"] for a in acts), f"R17 stale flag removed: {acts}")
     ok(set(led) == {"mb-bare", "mb-park"}, f"R17 ledger: {led}")
+    # R17 + PR guard (card pr-lifecycle-guard, incident PR #411): blockers all done and an open PR -> planned, not flagged
+    pits = [{"id": "pg-b", "s": "blocked", "blockedBy": ["pg-dep"], "n": "waits"},
+            {"id": "pg-act", "s": "blocked", "blockedBy": ["pg-dep"], "action": "Answer the menu", "n": "w"},
+            {"id": "pg-dep", "s": "done"}, {"id": "pg-open", "s": "blocked", "blockedBy": ["pg-run"], "n": "w"},
+            {"id": "pg-run", "s": "running", "job": "wB:p9"}, {"id": "pg-nopr", "s": "blocked", "blockedBy": ["pg-dep"], "n": "w"}]
+    pgc = {"pg-b": {"pr": "https://github.com/o/r/pull/1", "class": "none"}, "pg-open": {"pr": "https://github.com/o/r/pull/2", "class": "blocker"},
+           "pg-act": {"pr": "https://github.com/o/r/pull/3", "class": "none"}}
+    pacts, _l = r17(pits, mbf("pg-b", "pg-open", "pg-nopr", "pg-act"), {}, now, pgc)
+    ok([(a[1], a[2][1]) for a in pacts if a[0] == "pg-b"] == [("set", "planned")],
+       f"R17 PR guard: blocked card with done blockers and open PR resumed: {pacts}")
+    ok(not any(a[0] == "pg-act" and a[1] == "set" and a[2][1] == "planned" for a in pacts), f"R17 PR guard: owner action kept: {pacts}")
+    ok(not any(a[0] == "pg-open" and a[1] == "set" and a[2][1] == "planned" for a in pacts), f"R17 PR guard: open blocker keeps the card: {pacts}")
+    ok(not any(a[0] == "pg-nopr" and a[1] == "set" and a[2][1] == "planned" for a in pacts), f"R17 PR guard: no open PR, no resume: {pacts}")
+    pacts, _l = r17(pits, mbf("pg-b"), {}, now, None)
+    ok(not any(a[1] == "set" and a[2][1] == "planned" for a in pacts), f"R17 PR guard: no/stale prguard.json, no resume: {pacts}")
     flagged = [a for a in acts if a[0] == "mb-bare"][0][2]
     ok(flagged == ["mb-bare", "planned", f"waits {MB_FLAG}"], f"R17 flag text: {flagged}")
     acts2, led2 = r17(its, mbf("mb-bare", "mb-park"), led, now)
@@ -1345,7 +2082,8 @@ def test():
     ok(r17(its, mbf("mb-bare", gen=ms(now - 3600)), {}, now) == ([], {}), "R17 stale mainblocker.json: nothing")
     ok(r17(its, None, {"a": 1}, now) == ([], {"a": 1}), "R17 no file: nothing, ledger kept")
     ok(r17([{"id": "mb-ug", "s": "partial", "until": "2099-01-01T00:00:00Z"}], mbf("mb-ug"), {}, now)[0] == [], "R17 time gate passes")
-    ok(is_gate({"id": "x", "gate": True}) and is_gate({"id": "gate-x"}) and is_gate({"id": "x", "t": " gate: y"}) and not is_gate({"id": "x", "t": "JEV gate on re-entry"}), "R17 gate rule")
+    ok(r17([{"id": "mb-up", "s": "partial", "until": "2020-01-01T00:00:00Z"}], mbf("mb-up"), {}, now)[0] != [] and r17([{"id": "mb-ud", "s": "partial", "until": "2020-01-01"}], mbf("mb-ud"), {}, now)[0] != [], "R17 a past time gate is flagged")
+    ok(is_gate({"id": "x", "gate": True}) and is_gate({"id": "x", "gate": 1}) and is_gate({"id": "x", "t": " gate: y"}) and not is_gate({"id": "gate-x"}) and not is_gate({"id": "x", "t": "JEV gate on re-entry"}), "R17 gate rule (no bare gate- id prefix)")
     # run_r17 end to end with a stand-in fm: dry run writes nothing; MOVED drops the ledger entry, other failures keep it.
     import tempfile
     td = tempfile.mkdtemp(prefix="r17-")
@@ -1372,13 +2110,135 @@ def test():
     finally:
         globals().update(saved)
         __import__("shutil").rmtree(td, ignore_errors=True)
+    # R20 (card needs-you-owner-gate-detector): owner-gate in note + six-gate hit without action/q -> posts ask menu + sets action.
+    r20_base = {"jobs": [], "jobs_ok": False, "item_jobs": {}, "services": [], "file": lambda _: False, "holds": set(),
+                "l_count": {}, "answer": lambda _: None, "unit": lambda _: None, "receipt": lambda _: None, "items": []}
+    a20 = decide({"id": "og-1", "s": "backlog", "risk": "secrets", "n": "Not fixed on the spot (owner-gate): needs new API key."}, r20_base)
+    ok(len(a20) == 1 and a20[0][0] == "decisions" and "R20" in a20[0][2], f"R20 backlog owner-gate + six-gate: {a20}")
+    a20_w = decide({"id": "og-2", "s": "waiting", "n": "Needs owner approval before arming live orders."}, r20_base)
+    ok(len(a20_w) == 1 and a20_w[0][0] == "decisions" and "R20" in a20_w[0][2], f"R20 waiting without q/action skips R7: {a20_w}")
+    a20_b = decide({"id": "og-3", "s": "blocked", "risk": "paid-cost", "n": "Waiting on owner decision for paid plan."}, r20_base)
+    ok(len(a20_b) == 1 and a20_b[0][0] == "decisions", f"R20 blocked without q/action: {a20_b}")
+    # Card fm-menu-real-options (owner 2026-11-29, msg 100000000000000102): the posted R20 menu shows the choices the
+    # note names, else options that name the gate and what a tap does; never "Accept as written". Marked as a gate.
+    import tempfile
+    DECISION_LEDGER = os.path.join(tempfile.mkdtemp(), "l20.json")
+    firstmate_channel = lambda: "123"
+
+    class R20r: returncode = 0; stderr = ""
+
+    def r20_menu(card):
+        acts20 = decide(card, r20_base)
+        d20 = next((x[1] for x in acts20 if x[0] == "decisions"), None)
+        sent = []
+        if d20:
+            apply_decisions(card, *d20, post=lambda ch, text: (sent.append(text), {"asks": [{"questions": [{"url": "https://discord.com/channels/1/2/9"}]}]})[1],
+                            run=lambda argv: R20r())
+        text = sent[0] if sent else ""
+        q = json.loads(text.split("```ask\n", 1)[1].rsplit("\n```", 1)[0])["questions"][0] if text else {}
+        return text, q
+    text, q = r20_menu({"id": "og-3c", "s": "blocked", "risk": "paid-cost", "n": "Not fixed on the spot (owner-gate): KB chat "
+                        "returns 403. Owner decision: approve it for the chat service or keep it local."})
+    ok(q.get("options", [])[:2] == ["Approve it for the chat service", "Keep it local"] and q.get("gate") == "paid-cost"
+       and "as written" not in text, f"R20 real choices: {q}")
+    text, q = r20_menu({"id": "og-3d", "s": "backlog", "risk": "secrets", "n": "Not fixed on the spot (owner-gate): needs new API key."})
+    labels = [o["label"] if isinstance(o, dict) else o for o in q.get("options", [])]
+    ok(labels[:2] == ["Approve: go ahead (owner gate: security, credentials and access)", "Keep it parked"]
+       and all(isinstance(o, dict) and o["description"] for o in q["options"][:2]) and q.get("gate") == "security"
+       and "recommended" not in q and "as written" not in text, f"R20 no-choice gate options: {q}")
+    ok(decide({"id": "og-4", "s": "done", "risk": "secrets", "n": "Not fixed on the spot (owner-gate): x"}, r20_base) == [], "R20 ignores done")
+    ok(decide({"id": "og-5", "s": "running", "risk": "secrets", "n": "Not fixed on the spot (owner-gate): x"}, r20_base) == [], "R20 ignores running")
+    ok(not any("R20" in x[2] for x in decide({"id": "og-6", "s": "backlog", "risk": "secrets", "action": "Approve", "n": "Not fixed on the spot (owner-gate): x"}, r20_base)), "R20 ignores card with action")
+    ok(decide({"id": "og-7", "s": "backlog", "risk": "secrets", "q": "https://discord.com/channels/1/2/3", "n": "Not fixed on the spot (owner-gate): x"}, r20_base) == [], "R20 ignores card with q")
+    ok(decide({"id": "og-8", "s": "backlog", "risk": "secrets", "queued": True, "n": "Not fixed on the spot (owner-gate): x"}, r20_base) == [], "R20 ignores queued")
+    ok(decide({"id": "og-9", "s": "backlog", "risk": "secrets", "until": "2099-01-01", "n": "Not fixed on the spot (owner-gate): x"}, r20_base)[0][0] == "log", "R20 logs only on future until")
+    ok(decide({"id": "og-10", "s": "planned", "risk": "secrets", "n": "Owner approved https://discord.com/channels/1/2/3: owner-gate cleared"}, r20_base) == [], "R20 ignores owner approved")
+    ok(decide({"id": "og-11", "s": "partial", "risk": "secrets", "n": "Secret-drop form posted in auth-drops (owner-gate)"}, r20_base) == [], "R20 ignores secret-drop form")
+    ok(decide({"id": "og-12", "s": "backlog", "risk": "secrets", "n": "Found by sweep: credential helper fails on private clone"}, r20_base) == [], "R20 ignores normal security bug note without owner-gate phrase")
+    # Non-six-gate negatives (auto-decider rule 2026-11-19): routing/external/scope notes must not post owner menus.
+    ok(decide({"id": "vertex-status-v2-orders-ibkr-monitor-deploy", "s": "backlog",
+               "n": "Not fixed on the spot (owner-gate): Boat.dev cloud sandbox lacks RemoteVPS SSH access and deploy is restricted to off-hours"}, r20_base) == [],
+       "R20 ignores Boat SSH routing note (no six-gate)")
+    ok(decide({"id": "vertex-charts-legend-overlap-375-deploy", "s": "backlog",
+               "n": "Not fixed on the spot (owner-gate): Boat cloud sandbox has no RemoteVPS SSH access; exact-SHA full CI"}, r20_base) == [],
+       "R20 ignores Boat SSH routing note 2 (no six-gate)")
+    ok(decide({"id": "remote-vps-kernel-watch", "s": "partial",
+               "n": "Waiting on Ubuntu fix release; remote-vps-kernel-watch.timer active. Alerts when released; then apt upgrade + reboot needs owner approval."}, r20_base) == [],
+       "R20 ignores external Ubuntu release wait (no six-gate)")
+    ok(decide({"id": "portfolio-member-orders-403", "s": "backlog",
+               "n": "Not fixed on the spot (owner-gate): PortfolioTabs/DraftsAndOrders touches order-screen gating; left out of UI feature-flags PR to preserve strict non-order scope"}, r20_base) == [],
+       "R20 ignores scope note (no six-gate)")
     print(f"all tests passed ({n})")
+
+
+BOATGUARD_FAIL = os.path.join(HOME, ".cache/fm-boatguard/autoclear-runs.json")
+
+
+def run_boatguard(dry, tool=None, post=None, state=None, now=None):
+    """Card boat-only-guard-and-watchdog: run kit/bin/fm-boatguard (25 s limit). It runs FIRST in this fm-tick step,
+    so a slow main pass or a step kill at the 60 s timeout never skips it. Three failed runs in a row (non-zero exit,
+    timeout, start error) post one #omp-alerts line per incident and a recovery line, because this watchdog is the
+    last guard of the owner's Boat-only rule (EGM review: a silent failure would hide that). -> why or None."""
+    tool = tool or os.path.join(os.path.dirname(os.path.realpath(__file__)), "fm-boatguard")
+    state = state or BOATGUARD_FAIL
+    now = time.time() if now is None else now
+    try:
+        p = subprocess.run([sys.executable, tool] + (["--dry-run"] if dry else []), timeout=25)
+        why = None if p.returncode == 0 else f"exit {p.returncode}"
+    except subprocess.TimeoutExpired:
+        why = "timeout after 25 s"
+    except Exception as e:  # noqa: BLE001
+        why = f"{type(e).__name__}: {e}"[:160]
+    if why:
+        print(f"fm-boatguard: {why}")
+    if dry:
+        return why
+
+    def send(text):
+        if post:
+            return post(text)
+        try:
+            req = urllib.request.Request(POST_URL, data=json.dumps({"channel": "omp-alerts", "text": text}).encode(),
+                                         headers={"Content-Type": "application/json"})
+            urllib.request.urlopen(req, timeout=5).read()
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
+    try:
+        st = json.load(open(state))
+    except Exception:  # noqa: BLE001
+        st = {}
+    old = dict(st)
+    if why is None:
+        if st.get("alerted") and send("✅ fm-boatguard (boat-only watchdog) runs again."):
+            st = {}
+        elif not st.get("alerted"):
+            st = {}
+    else:
+        st["n"], st["last"] = int(st.get("n") or 0) + 1, why
+        if st["n"] >= 3 and not st.get("alerted") and send(
+                f"⛔ fm-boatguard (boat-only watchdog) failed {st['n']} runs in a row (last: {why}); boat-only jobs "
+                "on the rig are not checked until it runs again. Log: fm-tick journal (autoclear step)."):
+            st["alerted"] = now
+    if st != old:
+        try:
+            os.makedirs(os.path.dirname(state), exist_ok=True)
+            with open(state + ".tmp", "w") as f:
+                json.dump(st, f)
+            os.replace(state + ".tmp", state)
+        except OSError as e:
+            print(f"fm-boatguard state: {e}")
+    return why
 
 
 if __name__ == "__main__":
     if "--test" in sys.argv:
         test()
     else:
+        # Card boat-only-guard-and-watchdog: the 1-minute boat-only watchdog runs FIRST (see run_boatguard). A job
+        # that the pass below moves out of `running` is judged on the next run.
+        run_boatguard("--dry-run" in sys.argv)
         main("--dry-run" in sys.argv)
         # Owner 2026-10-30 (card needs-you-ntfy): one ntfy push per card that newly needs the owner.
         if "--dry-run" not in sys.argv:

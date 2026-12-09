@@ -1,9 +1,12 @@
 # Overlay for trusted Discord turns on unrestricted/* models (src/omp.ts ompArgs, owner 2026-10-19).
 # Every role stays on Qwen and the advisor is off, so no Qwen transcript goes to Claude (protects the
-# main's Claude login from Anthropic safety checks). No auto thinking: the JEV judge does not run.
+# rig's Claude login from Anthropic safety checks). No auto thinking: the JEV judge does not run.
 defaultThinkingLevel: "off"
 advisor:
   enabled: false
+# Integration note (2026-11-29, talk https://youtu.be/O_zcc6Xl12g): do NOT add retry.fallbackChains here.
+# Inferred from the file: an empty chain keeps every role on the local unrestricted model, so no
+# transcript leaves the rig and the global claude-quota-failover revert never rewrites this overlay.
 modelRoles:
   default: unrestricted/qwen3.8-27b-uncensored
   smol: unrestricted/qwen3.8-27b-uncensored

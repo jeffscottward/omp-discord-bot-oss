@@ -6,8 +6,10 @@
 // The bot token is read from bot.env and never printed.
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
-import { holdAlert, readPause } from "../src/alertpause.ts";
+import { assertNotFirstmateDelete } from "../src/channels/fmguard.ts";
+import { holdAlert, readPause } from "../src/ops/alertpause.ts";
 import { DEV_CHANNEL_ID, FIRSTMATE_CHANNEL_ID } from "../src/config.ts";
+import { routeFirstmate } from "../src/channels/declutter.ts";
 const args = process.argv.slice(2);
 const fi = args.indexOf("--file");
 const file = fi >= 0 ? args.splice(fi, 2)[1] : undefined;
@@ -20,10 +22,13 @@ if (!text && !file && !del) process.exit(0);
 const env = readFileSync(`${process.env.HOME}/.config/omp-discord/bot.env`, "utf8");
 const tok = env.match(/DISCORD_BOT_TOKEN=(.+)/)?.[1]?.trim().replace(/^["']|["']$/g, "");
 if (!tok) process.exit(1);
-const channel = process.env.OMP_NOTIFY_CHANNEL || ((alerts && DEV_CHANNEL_ID) || FIRSTMATE_CHANNEL_ID);
+const base = process.env.OMP_NOTIFY_CHANNEL || ((alerts && DEV_CHANNEL_ID) || FIRSTMATE_CHANNEL_ID);
+// Card firstmate-channel-declutter: reminders and rate-limit notices go to their own channels (never a --delete target).
+const channel = del ? base : routeFirstmate(base, text);
 const headers: Record<string, string> = { Authorization: `Bot ${tok}` };
 if (del) {
   if (!/^\d+$/.test(del)) process.exit(2);
+  assertNotFirstmateDelete("DELETE", `/channels/${channel}/messages/${del}`, FIRSTMATE_CHANNEL_ID);
   const r = await fetch(`https://discord.com/api/v10/channels/${channel}/messages/${del}`, { method: "DELETE", headers });
   console.log(r.ok ? "deleted" : `delete failed: ${r.status}`);
   process.exit(r.ok ? 0 : 1);

@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""Tests for the host-only release store (card bwrap-elevated-profile-release-store)."""
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fm_release_store as rs  # noqa: E402
+import fm_start_policy  # noqa: E402
+
+
+class ReleaseStoreTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.dir = os.path.join(self.tmp, "releases")
+        p = mock.patch.object(rs, "releases_dir", lambda home=None: self.dir)
+        p.start()
+        self.addCleanup(p.stop)
+        os.environ.pop("FM_ISOLATE_ACTIVE", None)
+
+    _real_dir = staticmethod(rs.releases_dir)
+
+    def test_risk_change_revokes_old_profile(self):
+        rs.set_host_risk("c1", "service-deploy")
+        rs.sync_card(self.card())
+        rs.sync_card(self.card(risk="ingest-install"), grant_ok=False)
+        self.assertFalse(rs.is_released("c1", "service-deploy"))
+        self.assertFalse(rs.is_released("c1", "ingest-install"))
+        rs.set_host_risk("c1", "ingest-install")
+        rs.sync_card(self.card(risk="ingest-install"))
+        self.assertTrue(rs.is_released("c1", "ingest-install"))
+        rs.sync_card(self.card(risk="code"))
+        self.assertFalse(rs.is_released("c1", "ingest-install"))
+
+    def test_risk_change_never_grants(self):
+        # A job wrote autostart into items.json; a later host `fm field risk` must not create the record.
+        self.assertEqual(rs.sync_card(self.card(), grant_ok=False), "")
+        self.assertFalse(rs.is_released("c1", "service-deploy"))
+
+    def test_hardlinked_record_rejected(self):
+        p = rs.grant("c1", "service-deploy")
+        os.link(p, os.path.join(self.tmp, "hl"))
+        self.assertFalse(rs.is_released("c1", "service-deploy"))
+
+    def card(self, **kw):
+        c = {"id": "c1", "risk": "service-deploy", "autostart": "1"}
+        c.update(kw)
+        return c
+
+    def test_fields_alone_do_not_release(self):
+        self.assertFalse(rs.card_profile_released(self.card(), "service-deploy"))
+        self.assertFalse(fm_start_policy.released(self.card(), "service-deploy"))
+
+    def test_tag_alone_does_not_release(self):
+        c = self.card(autostart=None, tags=["autostart"])
+        rs.grant("c1", "service-deploy")
+        self.assertFalse(fm_start_policy.released(c, "service-deploy"))
+
+    def test_grant_releases_only_that_profile(self):
+        rs.grant("c1", "service-deploy")
+        self.assertTrue(rs.card_profile_released(self.card(), "service-deploy"))
+        self.assertFalse(rs.card_profile_released(self.card(risk="ingest-install"), "ingest-install"))
+        self.assertFalse(rs.card_profile_released(self.card(id="c2"), "service-deploy"))
+
+    def test_record_needs_autostart_field(self):
+        rs.grant("c1", "service-deploy")
+        self.assertFalse(rs.card_profile_released(self.card(autostart=None), "service-deploy"))
+
+    def test_sandbox_cannot_grant_or_revoke(self):
+        with mock.patch.dict(os.environ, {"FM_ISOLATE_ACTIVE": "1"}):
+            with self.assertRaises(PermissionError):
+                rs.grant("c1", "service-deploy")
+            note = rs.sync_card(self.card())
+            self.assertIn("NOT ", note)
+        self.assertFalse(rs.is_released("c1", "service-deploy"))
+
+    def test_readonly_dir_blocks_grant(self):
+        os.makedirs(self.dir, mode=0o700)
+        rs.set_host_risk("c1", "service-deploy")
+        os.chmod(self.dir, 0o500)
+        self.addCleanup(os.chmod, self.dir, 0o700)
+        if os.access(self.dir, os.W_OK):
+            self.skipTest("running as root")
+        self.assertIn("NOT written", rs.sync_card(self.card()))
+        self.assertFalse(rs.is_released("c1", "service-deploy"))
+
+    def test_job_written_risk_is_not_granted(self):
+        # A job wrote risk service-deploy into items.json; a later host autostart 1 must not grant it.
+        self.assertIn("NOT recorded", rs.sync_card(self.card()))
+        self.assertFalse(rs.is_released("c1", "service-deploy"))
+        rs.set_host_risk("c1", "code")
+        self.assertIn("NOT recorded", rs.sync_card(self.card()))
+        rs.set_host_risk("c1", "service-deploy")
+        rs.sync_card(self.card())
+        self.assertTrue(rs.is_released("c1", "service-deploy"))
+
+    def test_sandbox_cannot_set_marker(self):
+        with mock.patch.dict(os.environ, {"FM_ISOLATE_ACTIVE": "1"}):
+            self.assertIn("NOT written", rs.set_host_risk("c1", "service-deploy"))
+        self.assertEqual(rs.host_risk("c1"), "")
+
+    def test_sync_card_grants_and_revokes(self):
+        rs.set_host_risk("c1", "service-deploy")
+        rs.sync_card(self.card())
+        self.assertTrue(rs.is_released("c1", "service-deploy"))
+        rs.sync_card(self.card(autostart=None))
+        self.assertFalse(rs.is_released("c1", "service-deploy"))
+
+    def test_symlink_and_foreign_records_rejected(self):
+        os.makedirs(self.dir, mode=0o700)
+        real = os.path.join(self.tmp, "real.json")
+        with open(real, "w") as f:
+            f.write('{"card":"c1","profile":"service-deploy"}')
+        os.symlink(real, os.path.join(self.dir, "c1.service-deploy.json"))
+        self.assertFalse(rs.is_released("c1", "service-deploy"))
+        os.unlink(os.path.join(self.dir, "c1.service-deploy.json"))
+        with open(os.path.join(self.dir, "c1.service-deploy.json"), "w") as f:
+            f.write('{"card":"c9","profile":"service-deploy"}')
+        self.assertFalse(rs.is_released("c1", "service-deploy"))
+        rs.grant("c1", "service-deploy")
+        os.chmod(os.path.join(self.dir, "c1.service-deploy.json"), 0o666)
+        self.assertFalse(rs.is_released("c1", "service-deploy"))
+
+    def test_profile_for_card_needs_record(self):
+        import fm_isolate
+
+        c = self.card()
+        self.assertEqual(fm_isolate.profile_for_card(c), "autogrind")
+        self.assertEqual(fm_isolate.resume_profile("service-deploy", c), "autogrind")
+        self.assertEqual(fm_isolate.resolve_profile("auto", card=c, label="🤖 x"), "autogrind")
+        rs.grant("c1", "service-deploy")
+        self.assertEqual(fm_isolate.profile_for_card(c), "service-deploy")
+        self.assertEqual(fm_isolate.profile_for_card(self.card(risk="ingest-install")), "autogrind")
+
+    def test_bad_ids_rejected(self):
+        for cid in ("../x", "", "a/b"):
+            self.assertFalse(rs.is_released(cid, "service-deploy"))
+            with self.assertRaises(ValueError):
+                rs.grant(cid, "service-deploy")
+        with self.assertRaises(ValueError):
+            rs.grant("c1", "autogrind")
+
+    def test_store_is_readonly_in_bwrap_profile(self):
+        import fm_isolate
+
+        self.assertIn(".local/state/fm-spawn", fm_isolate.HOME_RW_EXCEPT_RO_RELS)
+        with mock.patch.dict(os.environ, {"FM_RELEASES_DIR": "/tmp/evil"}):
+            self.assertEqual(self._real_dir("/h"), "/h/.local/state/fm-spawn/releases")
+
+
+class FmCliTest(unittest.TestCase):
+    """kit/bin/fm field: only setting autostart on the host grants; a risk change on a card whose autostart a job
+    wrote into items.json does not (diff review)."""
+
+    def test_fm_field_grant_rules(self):
+        import json
+        import subprocess
+
+        home = tempfile.mkdtemp()
+        fmdir = os.path.join(home, "fm")
+        os.makedirs(fmdir)
+        with open(os.path.join(fmdir, "items.json"), "w") as f:
+            json.dump({"items": [{"id": "c1", "s": "planned", "t": "x", "autostart": "1"}]}, f)
+        fm = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "kit", "bin", "fm")
+        env = {k: v for k, v in os.environ.items() if k not in ("FM_ISOLATE_ACTIVE", "FM_ITEMS")}
+        env.update(HOME=home, FM_DIR=fmdir)
+
+        def fm_run(*a):
+            return subprocess.run([sys.executable, fm, *a], env=env, capture_output=True, text=True, timeout=60)
+
+        # A test tracker keeps its records next to items.json, never in the live store under HOME.
+        rel = os.path.join(fmdir, ".local", "state", "fm-spawn", "releases", "c1.service-deploy.json")
+        r = fm_run("field", "c1", "risk", "service-deploy")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(os.path.exists(rel), "a risk change must not grant")
+        r = fm_run("field", "c1", "autostart", "1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(os.path.exists(rel), r.stderr)  # risk was set by this host fm (marker)
+        fm_run("field", "c1", "autostart", "-")
+        # A job writes risk straight into items.json: no marker change, so autostart 1 records nothing new.
+        items = os.path.join(fmdir, "items.json")
+        d = json.load(open(items))
+        d["items"][0]["risk"] = "ingest-install"
+        json.dump(d, open(items, "w"))
+        fm_run("field", "c1", "autostart", "1")
+        self.assertFalse(os.path.exists(rel.replace("service-deploy", "ingest-install")), "job-written risk granted")
+        d["items"][0]["risk"] = "service-deploy"
+        json.dump(d, open(items, "w"))
+        fm_run("field", "c1", "autostart", "1")
+        self.assertTrue(os.path.exists(rel))
+        r = fm_run("field", "c1", "autostart", "-")
+        self.assertFalse(os.path.exists(rel))
+        self.assertFalse(os.path.exists(os.path.join(home, ".local", "state", "fm-spawn", "releases")))
+        # fm-spawn's task-line Risk raise (FM_RISK_NO_MARKER=1) changes the field, never the host marker.
+        d = json.load(open(items))
+        d["items"].append({"id": "c2", "s": "planned", "t": "y", "autostart": "1"})
+        json.dump(d, open(items, "w"))
+        r = subprocess.run([sys.executable, fm, "field", "c2", "risk", "service-deploy"], env={**env, "FM_RISK_NO_MARKER": "1"},
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(os.path.exists(rel.replace("c1.", "c2.")), "task-line risk granted")
+        fm_run("field", "c2", "autostart", "1")
+        self.assertFalse(os.path.exists(rel.replace("c1.", "c2.")), "task-line risk granted on a later autostart")
+        env["FM_ISOLATE_ACTIVE"] = "1"
+        r = fm_run("field", "c1", "autostart", "1")
+        self.assertFalse(os.path.exists(rel), "the sandbox must not grant")
+
+
+if __name__ == "__main__":
+    unittest.main()

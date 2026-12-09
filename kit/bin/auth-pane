@@ -292,24 +292,27 @@ def refuse(code, msg, **extra):
 
 # ---------- open ----------
 
-def notify(op, label, host, caller, n):
+def notify(op, label, host, caller, n, pane=None):
     summary = f"Sign-in needed: {label} on {host} (attempt {n} of {MAX_ATTEMPTS} this hour)"
     action = (f"Finish the sign-in in the 🔐 pane below pane {caller}. No second pane opens while it is open; "
               f"it closes itself when the login ends.")
     try:
         args = [*NOTIFY_CMD, "--kind", "authentication", "--summary", summary[:240], "--action", action[:240]]
+        # Owner 2026-11-18: the alert's Heeler button must open the sign-in pane itself. The sender finds
+        # workspace/tab/pane from HERDR_PANE_ID, which callers outside a pane do not have ("No workspace | No tab").
+        base = {**os.environ, **({"HERDR_PANE_ID": pane} if pane else {})}
         # Optional preferred transport for sign-in notices (AUTH_PANE_NOTIFY_TRANSPORT, e.g. ntfy): the sender gets
         # OMP_NOTIFY_TRANSPORT=<value> first; when that fails or does not publish, the default sender runs once.
         pref = os.environ.get("AUTH_PANE_NOTIFY_TRANSPORT", "").strip()
         if pref:
-            r = subprocess.run(args, capture_output=True, text=True, timeout=40, env={**os.environ, "OMP_NOTIFY_TRANSPORT": pref})
+            r = subprocess.run(args, capture_output=True, text=True, timeout=40, env={**base, "OMP_NOTIFY_TRANSPORT": pref})
             try:
                 st = json.loads(r.stdout.strip().splitlines()[-1]).get("status") if r.stdout.strip() else "published"
             except Exception:
                 st = "published" if r.returncode == 0 else "error"
             if r.returncode == 0 and st == "published":
                 return True
-        r = subprocess.run(args, capture_output=True, text=True, timeout=40)
+        r = subprocess.run(args, capture_output=True, text=True, timeout=40, env=base)
         return r.returncode == 0
     except Exception:
         return False
@@ -396,7 +399,7 @@ def open_pane(a):
             started = True
             break
         time.sleep(0.3)
-    sent = False if a.no_notify or not started else notify(op, label, host, caller, n)
+    sent = False if a.no_notify or not started else notify(op, label, host, caller, n, pane)
     print(json.dumps({"ok": True, "op": op, "pane": pane, "tab": cp.get("tab_id"), "attempt": aid, "n": n,
                       "max": MAX_ATTEMPTS, "started": started, "notified": sent, "result": path(op, "rc"),
                       "next": f"auth-pane --wait {op}"}))
@@ -600,7 +603,7 @@ def selftest():
     try:
         herd, notif = os.path.join(d, "herdr"), os.path.join(d, "notify")
         open(herd, "w").write(FAKE_HERDR)
-        open(notif, "w").write(f"#!/bin/bash\nprintf '%s\\n' \"$*\" >> {d}/notify.log\n")
+        open(notif, "w").write(f"#!/bin/bash\nprintf 'pane=%s %s\\n' \"$HERDR_PANE_ID\" \"$*\" >> {d}/notify.log\n")
         os.chmod(herd, 0o755)
         os.chmod(notif, 0o755)
         json.dump({"panes": [{"pane_id": "wT:p1", "tab_id": "wT:t1", "workspace_id": "wT", "label": "OMP"}]},
@@ -655,6 +658,9 @@ def selftest():
               c == 4 and "non-browser credential" in out, out)
         check("6b notices: one per opened pane, none for refusals",
               len(open(os.path.join(d, "notify.log")).read().splitlines()) == 2, open(os.path.join(d, "notify.log")).read())
+        nl = open(os.path.join(d, "notify.log")).read().splitlines()
+        check("6c notice carries the sign-in pane id (Heeler button opens that pane)",
+              all(l.startswith("pane=") and not l.startswith("pane= ") for l in nl), nl)
         c, j, out = ap("--op", "t-time", "--", *fake(30, 0, "d"), extra={"AUTH_PANE_TIMEOUT_S": "2"})
         c2, j2, out2 = ap("--wait", "t-time", "--wait-s", "30")
         check("7 a login that hangs is stopped at the timeout (rc 124)", c == 0 and c2 == 124 and j2.get("rc") == 124, out + out2)

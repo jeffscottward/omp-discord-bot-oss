@@ -10,7 +10,8 @@ const results = [];
 const ok = (name, cond, info) => { results.push({name, pass: !!cond, info}); };
 (async () => {
   const tg = await lib.target(); const BASE = tg.base;
-  const b = await puppeteer.launch({executablePath: lib.chrome(), headless: "new", userDataDir: OUT + "/chrome-prof", args: ["--no-first-run", "--no-default-browser-check"]});
+  // Own Chrome profile per run (card firstmate-tests-flaky-1114): the fixed OUT/chrome-prof crashed a run that overlapped another.
+  const b = await puppeteer.launch({executablePath: lib.chrome(), headless: "new", userDataDir: lib.runTmp("fm-sa-") + "/prof", args: ["--no-first-run", "--no-default-browser-check"]});
   const p = await b.newPage(); await p.setViewport({width: 390, height: 844, isMobile: true, hasTouch: true});
   const errs = []; p.on("pageerror", e => errs.push(String(e))); p.on("console", m => { if (m.type() === "error") errs.push(m.text()); });
   let mock = null; // when set, running.json is answered with this body

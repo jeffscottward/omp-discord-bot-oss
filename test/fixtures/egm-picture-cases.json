@@ -1,0 +1,22 @@
+[
+ {"name": "bare file name, no picture", "text": "Review done: goldfish_review_report.md is ready.", "files": [], "expect": {"doc": "goldfish_review_report.md", "picture": false, "filePicture": false}},
+ {"name": "backticked path with PNG", "text": "Plan: `docs/designs/egm-visuals-gate.md`.", "files": [{"path": "before.png", "kind": "png"}], "expect": {"doc": "docs/designs/egm-visuals-gate.md", "picture": true, "filePicture": true}},
+ {"name": "Mac absolute path", "text": "Final design at /Users/owner/Github/tools/x/docs/designs/plan.md", "files": [], "expect": {"doc": "/Users/owner/Github/tools/x/docs/designs/plan.md", "picture": false, "filePicture": false}},
+ {"name": "egm report in a sub folder with JPEG", "text": "Critic: docs/egm-x/review/critic_report.md", "files": [{"path": "shot.jpg", "kind": "jpeg"}], "expect": {"doc": "docs/egm-x/review/critic_report.md", "picture": true, "filePicture": true}},
+ {"name": "report outside docs/egm-*", "text": "See docs/notes/notes_report.md and notes_report.md", "files": [], "expect": {"doc": null, "picture": false, "filePicture": false}},
+ {"name": "mermaid that parses", "text": "Draft concepts_brief.md\n\n```mermaid\ngraph TD\n  A --> B\n```\n", "files": [], "expect": {"doc": "concepts_brief.md", "picture": true, "filePicture": false}},
+ {"name": "mermaid that does not parse", "text": "Draft concepts_brief.md\n\n```mermaid\nnot a graph at all\n```\n", "files": [], "expect": {"doc": "concepts_brief.md", "picture": false, "filePicture": false}},
+ {"name": "chart block", "text": "design_draft.md numbers:\n\n```chart\n{\"type\": \"bar\", \"title\": \"Misses\", \"labels\": [\"a\", \"b\"], \"series\": [{\"name\": \"n\", \"values\": [1, 2]}]}\n```\n", "files": [], "expect": {"doc": "design_draft.md", "picture": true, "filePicture": false}},
+ {"name": "table only", "text": "design_draft.md\n\n| a | b |\n|---|---|\n| 1 | 2 |\n", "files": [], "expect": {"doc": "design_draft.md", "picture": false, "filePicture": false}},
+ {"name": "SVG only", "text": "docs/designs/x.md", "files": [{"path": "flow.svg", "kind": "svg"}], "expect": {"doc": "docs/designs/x.md", "picture": false, "filePicture": false}},
+ {"name": "empty PNG", "text": "docs/designs/x.md", "files": [{"path": "empty.png", "kind": "empty"}], "expect": {"doc": "docs/designs/x.md", "picture": false, "filePicture": false}},
+ {"name": "renamed text file", "text": "docs/designs/x.md", "files": [{"path": "fake.png", "kind": "text"}], "expect": {"doc": "docs/designs/x.md", "picture": false, "filePicture": false}},
+ {"name": "missing file", "text": "docs/designs/x.md", "files": [{"path": "gone.png", "kind": "missing"}], "expect": {"doc": "docs/designs/x.md", "picture": false, "filePicture": false}},
+ {"name": "GIF", "text": "docs/designs/x.md", "files": [{"path": "a.gif", "kind": "gif"}], "expect": {"doc": "docs/designs/x.md", "picture": true, "filePicture": true}},
+ {"name": "WebP", "text": "docs/designs/x.md", "files": [{"path": "a.webp", "kind": "webp"}], "expect": {"doc": "docs/designs/x.md", "picture": true, "filePicture": true}},
+ {"name": "RIFF that is not WebP", "text": "docs/designs/x.md", "files": [{"path": "a.wav", "kind": "riff"}], "expect": {"doc": "docs/designs/x.md", "picture": false, "filePicture": false}},
+ {"name": "markdown link with brackets", "text": "(see [plan](docs/designs/x.md)).", "files": [], "expect": {"doc": "docs/designs/x.md", "picture": false, "filePicture": false}},
+ {"name": "line suffix", "text": "edited docs/designs/x.md:40-52, done", "files": [], "expect": {"doc": "docs/designs/x.md", "picture": false, "filePicture": false}},
+ {"name": "similar names do not match", "text": "design_draft.md.bak my_concepts_brief.md docs/designs/sub/x.md docs/designs/x.txt", "files": [], "expect": {"doc": null, "picture": false, "filePicture": false}},
+ {"name": "ordinary status line", "text": "MR !12 merged; pipeline green.", "files": [{"path": "a.png", "kind": "png"}], "expect": {"doc": null, "picture": true, "filePicture": true}}
+]

@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# md2html <input.md> [stylesheet-href|inline] > page.html
+# Markdown (GFM) -> one HTML page styled by the shared report stylesheet (kit/reports/report.css).
+# href: the page links that URL; "inline" (default): the stylesheet is copied into the page (md2pdf uses this).
+set -euo pipefail
+in=${1:?usage: md2html input.md [stylesheet-href|inline]}
+css=${2:-inline}
+kit=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+tmp=$(mktemp -d /tmp/md2html.XXXXXX)
+trap 'rm -rf "$tmp"' EXIT
+title=$(grep -m1 '^# ' "$in" | sed 's/^# //' || true)
+[ -n "$title" ] || title=$(basename "$in")
+title=${title//&/&amp;}; title=${title//</&lt;}
+# Write marked output to a file: piped stdout from `bunx --bun marked` was cut at ~128 KiB (2026-10-24).
+bunx --bun marked@15 --gfm -i "$in" -o "$tmp/body.html"
+printf '<!doctype html><html lang="en"><head><meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1">\n<meta name="robots" content="noindex">\n<title>%s</title>\n' "$title"
+if [ "$css" = inline ]; then printf '<style>\n'; cat "$kit/reports/report.css"; printf '</style>\n'
+else printf '<link rel="stylesheet" href="%s">\n' "$(sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/"/\&quot;/g' <<<"$css")"; fi
+printf '</head><body>\n'
+cat "$tmp/body.html"
+printf '</body></html>\n'

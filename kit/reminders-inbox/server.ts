@@ -22,7 +22,8 @@ const save = (f: string, text: string) => {
   chmodSync(f, 0o600);
 };
 const lines = (f: string) => (existsSync(f) ? readFileSync(f, "utf8").split("\n").map((s) => s.trim()).filter(Boolean) : []);
-const REPO = process.env.OMP_BOT_REPO || resolve(import.meta.dir, "../.."); // for the alert (scripts/notify-owner.ts)
+const LIVE_RELEASE = `${process.env.BOT_INSTALL_DIR || `${process.env.HOME}/.local/share/omp-discord-bot-live`}/current`;
+const REPO = existsSync(`${LIVE_RELEASE}/scripts/notify-owner.ts`) ? LIVE_RELEASE : (process.env.OMP_BOT_REPO || resolve(import.meta.dir, "../..")); // for the alert (scripts/notify-owner.ts)
 const ALERTED = `${DIR}/add-queue.alerted.txt`; // bad lines (no valid date) already alerted, one per line
 // Card reminder-queue-date-guard: a line without a valid date stops the whole iPhone Shortcut run, so it is never served.
 // A bad line stays in add-queue.txt (so its text is kept and someone can give it a date), and it is logged and sent to

@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# report-page <input.md> <topic> [web-root]
+# Card unslop-fix-report-pages (2026-11-16): Markdown -> mobile HTML report page at
+# <web-root>/<topic>/index.html (default web root ~/Documents/reports/web, served at /reports/<topic>/).
+# The page links the shared stylesheet <web-root>/assets/report.css (kit/reports/report.css; dark).
+# Follow docs/report-writing.md: answer first, method in <details>, card links instead of code IDs,
+# no ALL-CAPS labels, no boxes around every list item. New reports only; old pages stay as they are.
+set -euo pipefail
+in=${1:?usage: report-page input.md topic [web-root]}
+topic=${2:?usage: report-page input.md topic [web-root]}
+root=${3:-${REPORTS_WEB_ROOT:-$HOME/Documents/reports/web}}
+topic=$(sed -E 's#(^|/)\./#\1#g; s#/+#/#g; s#/$##' <<<"$topic")
+case "$topic" in /*|*..*|"") echo "report-page: topic must be a relative path without '..'" >&2; exit 2;; esac
+kit=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+mkdir -p "$root/assets" "$root/$topic"
+# Self-heal the shared stylesheet link (also made by kit/install.sh).
+[ -e "$root/assets/report.css" ] || ln -sfn "$kit/reports/report.css" "$root/assets/report.css"
+# Relative href, so the page works on the tailnet host and on any mirror of the folder.
+depth=$(awk -F/ '{print NF}' <<<"${topic%/}")
+up=$(printf '../%.0s' $(seq 1 "$depth"))
+"$kit/bin/md2html" "$in" "${up}assets/report.css" > "$root/$topic/index.html"
+echo "$root/$topic/index.html"

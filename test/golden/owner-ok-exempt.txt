@@ -1,0 +1,8 @@
+# Commits that changed test/golden/master-queue.txt without a usable "Owner-OK:" line (history that cannot be
+# rewritten: a squash that lost the line, a conflict fix). One per line: <sha, 7+ hex chars> <owner Discord message link>.
+# A line without an owner link clears nothing. Every commit that changes THIS file needs its own "Owner-OK:" line.
+# Checked by test/masterqueue.snapshot.test.ts; see docs/master-queue-spec.md "Changing the text".
+c0247e5 https://discord.com/channels/100000000000000103/100000000000000104/100000000000000346
+80f751c https://discord.com/channels/100000000000000103/100000000000000104/100000000000000347
+76a0f6f https://discord.com/channels/100000000000000103/100000000000000348/100000000000000185
+4c85276 https://discord.com/channels/100000000000000103/100000000000000104/100000000000000219

@@ -1,8 +1,8 @@
 // Trusted mode: run an approved queue entry from the Discord Approve button (no password).
 // Same single-use claim and hash check as gate/approve.ts; output goes into the receipt only.
 import { spawn } from "node:child_process";
-import { redact } from "../src/redact.ts";
-import { redactKnownSecrets } from "../src/secrets.ts";
+import { redact } from "../src/security/redact.ts";
+import { redactKnownSecrets } from "../src/security/secrets.ts";
 import { APPROVAL_RUN_TIMEOUT_MS as RUN_TIMEOUT_MS, fmtMin, startHeartbeat } from "./longjob.ts";
 import { hashEntry, movePending, readEntry, writeReceipt } from "./queue.ts";
 import { stopGroup } from "./procgroup.ts";

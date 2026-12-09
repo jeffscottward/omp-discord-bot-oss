@@ -14,7 +14,7 @@ let fails = 0; const ok = (n, c, i) => { console.log((c ? "ok   " : "FAIL ") + n
   const b = await puppeteer.launch({executablePath: lib.chrome(), headless: "new", args: ["--no-first-run"]});
   try {
     const p = await b.newPage(); const errs = []; p.on("pageerror", e => errs.push(String(e)));
-    await p.goto(tg.base + "?tab=all", {waitUntil: "networkidle0"}); await new Promise(r => setTimeout(r, 600));
+    await p.goto(tg.base + "?tab=all", {waitUntil: "networkidle0"}); await new Promise(r => setTimeout(r, 600)); await lib.expandAll(p);
     const text = id => p.$eval("#card-" + id, e => e.textContent).catch(() => "");
     const track = id => p.$eval("#card-" + id + " .track", e => e.textContent).catch(() => "");
     ok("parked blocker: chip says parked", (await text("pp")).includes("🗃️ parked: pk"), await text("pp"));

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""FIRSTMATE tracker CLI (main host). Small output so agents do not load the whole file.
+"""FIRSTMATE tracker CLI (rig). Small output so agents do not load the whole file.
   fm find <keywords...>         id | status | title for matching items (max 10)
   fm find [keywords...] --tag <tag>   only items with this theme tag (card fm-card-tags, owner 2026-11-05)
-  fm tag <id> +x -y [z]         add (+x or bare z) / remove (-y) theme tags: short slugs (a-z 0-9 -) that cut across
+  fm tag <id> +x -y [z] [--from S[,S]]  add (+x or bare z) / remove (-y) theme tags: short slugs (a-z 0-9 -) that cut across
                                 stacks/areas, e.g. api-keys, macos, macos-manual, instagram. Many-to-many; stack/area stay.
   fm tags                       every tag in use with its card count
   fm get <id>                   one item as JSON
@@ -12,40 +12,89 @@
   fm set <id> <status> [note] --from <state>[,<state>]   compare-and-set for automated writers: write only when the
                                 card is in one of these states (checked under the lock); else nothing is written and
                                 fm exits 3 ("card moved"). Without --from there is no check (card sma-fm-set-cas)
+  fm set <id> <status> [note] [--reopen] [--not-reopened-after <ms|any>] [--expect-pr <host/repo#num>]
+                                --reopen marks a non-done card with reopenedAt (+ reopenedPr) so fm-prwatch skips older
+                                merged/closed PRs; --not-reopened-after and --expect-pr are lock-side CAS guards for fm-prwatch.
   fm set <id> backlog [note]    parks the card (owner 2026-11-05, card mainblocker-backlog): it is no open blocker any
                                 more, so fm also removes <id> (or its title) from every other card's blockedBy and
-                                adds "[parked blocker removed: <id>]" to that card's note. A gate card (field gate, a
-                                title "Gate: …" or an id "gate-…") keeps its links: cards wait behind it on purpose.
-  fm add <id> <status> <area> <title> [--q url|--src url] [-- note]  add a new item
+                                adds "[parked blocker removed: <id>]" to that card's note. A gate card (field gate or a
+                                title "Gate: …") keeps its links: cards wait behind it on purpose.
+  fm add <id> <status> <area> <title> [--q url|--src url] [--risk R] [-- note]  add a new item (R: see risk below)
+                                From a job pane without --src: needs --why-not-fixed "<kind>: <why>" (kind owner-gate|
+                                destructive|claimed|too-large|other-repo; AGENTS.md "Fix on the spot"); fm writes foundBy,
+                                prints similar open cards and logs ~/.local/state/fm/found-by.jsonl. FM_FOUND_BY_GUARD=0 = off
+                                --repo <dir> --host <name>: where autogrind runs the card (other-repo follow-ups derive
+                                both from the why text: a ~/Github path or repo name; "on the rig" -> host rig only with a named rig need);
+                                --rig-need <need>: why host rig (GPU, Herdr, rig files, ...); bare host rig routes to Boat
 Area and stack (owner 2026-10-30, card bot-upgrades-1030): every write (add/set/q/action/field/beat) stores the area
 lowercased and trimmed, and gives a card with no `stack` one: the same resolver as fm-spawn (catalog
 ~/.config/omp-discord/stacks.json + code defaults) over the area, else keywords in the title, else firstmate.
 fm never adds a catalog stack: a derived name that is not in the catalog or defaults becomes firstmate.
 An existing stack is never changed; `fm field <id> stack -` derives it again.
   fm set <id> waiting|open [note] --action "<step>[; step]"   owner states need --action (owner 2026-10-25)
-  fm action <id> "<steps>"|-    set/remove the owner action steps ("a; b" = numbered steps)
-  fm needs                      items that really need the owner (waiting/open/blocked + action + not queued)
+  fm action <id> "<steps>"|- [--from S[,S]]  set/remove the owner action steps ("a; b" = numbered steps)
+  fm needs                      items that really need the owner: the Needs-you gate (fm_steps.py: live menu/Approve/secret-drop q)
 Needs-you admission (owner 2026-10-25, card needs-you-action-gate): a card shows under ✍️ Needs you ONLY with an open
 menu/Approve button (q) AND a non-empty `action` (concrete steps only the owner can do), and not queued (📨 answered).
   fm q <id> <discord-url>       set the item's open-question link (q); "-" removes it
-  fm field <id> <key> <value|-> [--force]  set/remove one field. Keys: job, l, auto, src, task, owner, blockedBy, blocks, queued, queuedFrom, receipt, stack, bootGate, gate
+  fm repair-cts [--dry-run]     give every card with cts missing/0 a real time (Discord time of src, then q, then
+                                `changed`, else the oldest cts) and ctsSrc; a done card without doneAt gets it too.
+                                No `by`/hist change. fm-audit runs it each pass (card backlog-burndown-autodecide)
+  fm title <id> <new title...>  retitle a card when an owner answer changes its scope (card job-title-follows-answer):
+                                keeps the old title in tPrev and renames the card's Herdr job tab (emoji kept)
+  fm relink <channel-id>[,<thread-id>...] <saved-copy-url> [<ids> <url>]... [--dry-run]   a deleted Discord channel
+                                (purge-archive.py, owner rule 2026-11-05) -> every card linking it points at its saved
+                                copy (card ux-stable-threads-links): in `l`, links into it and its older copy links on
+                                another host are replaced; a q/src link stays (contract C1) and the card gets the copy in
+                                `l` when `l` is empty, else one "📦 … saved copy" note line. Message links keep their
+                                #m<message id> anchor. No cts/changed bump (Done order stays). Several pairs: one write.
+  fm rehost [<old-tailnet-suffix>] [--dry-run]   links on the old tailnet (default tail752186.ts.net; it no longer
+                                answers) -> the current one (card card-links-old-tailnet-host): in `l` a report link becomes
+                                the host-free /reports/... path (the dashboard maps it), other links (GitLab :8446, other
+                                machines) and note links get the current host. A report whose file is missing under the
+                                reports dir stays as it is and is listed. No cts/changed bump (Done order stays).
+  fm field <id> <key> <value|-> [--force] [--from S[,S]]  set/remove one field (with --from: write only in those states, else exit 3). Keys: job, l, auto, src, task, owner, blockedBy, blocks, queued, queuedFrom, receipt, stack, bootGate, gate, priority, triesFrom, autostart, staleOk, until, window, model, lane, boat, boatOnly, repo, host, rigNeed, ownerApproval
                                 gate (card mainblocker-backlog): 1 = a gate card; it stays an open blocker in backlog
+                                priority (card fm-autogrind, 2026-11-07): p0 urgent, p1 high, p2 normal (= no field), p3 low
+                                (also urgent/high/normal/low); fm-autogrind starts planned, then backlog cards in this order
+                                autostart: 1 = owner release: fm-autogrind ignores parked/deferral/owner-note/"paused" text on this card; stop markers, hold.json, pause gates, owner-manual, condition waits ("hold until ..."), time/date gates and risk rules still apply (remove with `fm field <id> autostart -`)
+                                risk: code|research|service-deploy|ingest-install|kb-build|orders|arming|engine-deploy|secrets|destructive|crown|
+                                risk-settings|money|paid-cost|unknown = what the job may do. fm writes riskBy (who set it). Lowering a dangerous
+                                value (orders..risk-settings, money, paid-cost) to a safe one, or lowering service-deploy (also to ingest-install) or ingest-install, needs
+                                --owner-answer <discord message url>. ingest-install (owner 2026-11-26): a rig OpenBB ingest install, released by
+                                the autostart FIELD (a sandboxed job cannot set risk ingest-install + autostart itself);
+                                its auto-started job runs in the ingest-install sandbox (openbb.env, openbb-key, ssh remote-vps). fm-autogrind
+                                (card fm-stuck-states-forensic): code/research (or a released service-deploy/ingest-install) = no topic regexes;
+                                only affirmative text is checked for order/arm verbs, engine/RemoteVPS deploys and destructive
+                                work; unknown/none = all regexes run
+                                until: ISO date-time (with zone); holds the card until then; a past until holds nothing
+                                window: remote-vps-deploy|market-closed = holds the card while that window is closed (NYSE calendar)
+                                (fm-audit F8 moves a partial/blocked card to planned when its until/window wait ends)
+                                staleOk: 1 = the owner answered "keep as is" to fm-autogrind's stale-setup question
+                                boatOnly: 1 = the job runs only on Boat (card boat-only-guard-and-watchdog): fm-spawn refuses a
+                                rig start (exit 10), fm-autogrind waits for a Boat slot, fm-boatguard (fm-tick, 1 min) closes a
+                                job that runs on the rig and moves the card back to planned
                                 bootGate (card fm-boot-gate, 2026-11-02): `now` = this host's current boot id; the card
                                 waits for the next reboot (fm-autoclear R14: not idle, not swept; receipts still apply;
                                 the gate is removed after a reboot)
                                 job/blockedBy/blocks take a comma list (job: Herdr tab label/code/pane id/tab id, or a unit
-                                name like ex-daily-retry.timer / remote:budget-watch-golive.service)
+                                name like kb-ig-daily-retry.timer / remote-vps:market-watch-leaps-golive.service)
                                 Job check (card fm-job-tag-guard, 2026-11-01): each job tag must match running.json
                                 (jobs[].id/.tab/.tabLabel/.code, case-insensitive; services[].unit, also host:unit), a live
                                 Herdr pane/tab (`herdr pane list`/`tab list`), or be a unit name ending .service/.timer;
                                 else exit 2 with a hint (your own pane: fm field <id> job $HERDR_PANE_ID). --force writes a
                                 tag that will exist later. running.json missing/unreadable or jobsOk false: written with a warning.
+  fm live [health-url]          print "live at <commit> since <time>" of the running bot (UX done receipts need it).
+  fm market                     exit 0 when there are no market hours now (RemoteVPS deploy/restart allowed), else 1 and the end time (NYSE calendar)
   fm receipt <id> <done|failed|blocked> <summary...> [--verified live|tests|typecheck|none] [--evidence TEXT]...
                                 [--q URL|--src URL] [--blocked-by CARD[,CARD]] [--decisions-none] [--flow full|short]
+                                [--until ISO | --window remote-vps-deploy|market-closed]  [--no-time-gate]  (blocked only: the card waits for that time; a blocked summary that names a time gate without them is refused unless --no-time-gate)
                                 Owner 2026-10-31 (card sdlc-standard-flow, flow.md): a done receipt needs --verified
                                 live|tests (none/typecheck refused) and at least one --evidence; a full-flow card (task
-                                file `Flow: full` or --flow full) also needs a CI/review evidence item. failed/blocked
-                                receipts may omit them.
+                                file `Flow: full` or --flow full) also needs a CI/review evidence item and the review
+                                line --evidence "Agent review: <head SHA>" (or "Agent review: none (<reason>)"); the SHA
+                                must be HEAD of the cwd checkout or the same changes after a clean rebase (card
+                                safo-review-sha-gate; FM_REVIEW_GATE=0 = off). failed/blocked receipts may omit them.
                                 Owner 2026-10-28 (card decisions-to-firstmate): a done receipt is refused when its summary
                                 or an --evidence .md/.html file has an open "Decisions for you"/"Needs you"/"Owner decision"/
                                 "Open questions" section, unless --q links the ask menu (posted in the job channel; FIRSTMATE gets a link) or
@@ -58,6 +107,23 @@ menu/Approve button (q) AND a non-empty `action` (concrete steps only the owner 
                                 verdict, 2026-10-25) says how the work was proven: live = run on the real surface,
                                 tests = automated tests, typecheck = compile/type check only, none = not verified.
                                 The card note shows it; a done receipt with no evidence is marked [unverified].
+                                Outcome log (card safo-outcome-log-routing, 2026-11-29): every receipt also appends one line
+                                to ~/.local/state/fm/outcomes.jsonl: result, flow, stack, host, the job's models and tokens
+                                (its OMP transcripts, resumed runs and subagents; Boat: --usage from the bridge shim),
+                                review rounds and CI first pass. [--review-rounds N] [--ci-first-pass yes|no|na]
+                                [--reviewer-model PROVIDER/MODEL] set
+                                those three (else read from summary/evidence; bad rounds/CI are refused). An outcome-step error
+                                never blocks the receipt (it runs after the receipt file and claim release).
+                                FM_OUTCOME_LOG=0 = off. Design: docs/outcome-log/plan.md.
+  fm outcomes [--days N] [--by FIELD[,FIELD]] [--no-backfill] [--json] [--file PATH]
+                                outcome log report: per model, and per flow/stack (or --by flow,stack,host,area,risk,
+                                assignedModel) and model: cards, done rate, open, median output/cache/total tokens,
+                                list $, review rounds, CI first pass, attempts; routing evidence (data only, never changes
+                                a model setting). --backfill [--days N] [--dry-run]: one-time import of past receipts (rig
+                                transcripts) for cards that have no line yet (default 30 days).
+                                --compare <BASE> <CAND> [--metric doneRate|ciFirstPassRate]: two-proportion z-test +
+                                power check (FM_OUTCOME_COMPARE=0 disables). --assign-review <CARD> [--worker-model M]:
+                                deterministic sha256(card_id)%2 cross-model reviewer pilot (FM_CROSS_MODEL_REVIEW=0).
   fm why <id>                   blockedBy chain to its root(s): owner|bot|external|unknown; a parked backlog card
                                 (not a gate) is no blocker and shows as "parked: <id>"
                                 blockedBy/blocks/--blocked-by refuse (exit 2) a self link, a cycle, or an id that is no
@@ -76,13 +142,17 @@ Live coordination (owner 2026-11-04, card agent-coordination-protocol; data in c
                                 refusal names the holder card, its pane and its channel link. A claim ends with the
                                 card's receipt, `fm stop`, its pane closing, or 30 min after the card's last beat/status.
   fm release <id> [resource...]          release the card's claims (all when none named)
-  fm claims [resource|prefix] [--stack S] [--json]   live claims
+  fm claims [resource|prefix] [--stack S] [--auto] [--json]   live claims. Auto claims (every file a job wrote, from
+                                the bot's filewrites.json, card agenttrail-file-claims) are one line per card unless
+                                --auto or a file: query; they never refuse a claim, fm-coord warns on a collision.
   fm status <id> "<one line>"            the job's board status (also set by `fm beat <id> <note>`)
   fm board [--stack S] [--tag T] [--json]        every running job: stack | card | status age | last status | claims (age)
+                                | wrote N files | ⚠️ a file another job also wrote or claimed
                                 Rule: a job runs `fm board --stack <s>` before each new step and posts status every
                                 10-15 min. fm-coord (timer, 5 min) reads the board per stack.
 Queued (owner 2026-10-18): the bot sets `queued` (epoch ms) when the owner responds to a Needs-you/Open card, then
-`fm set <id> partial` records `queuedFrom` (the old state). Any set to another state removes both fields, and
+`fm set <id> partial` records `queuedFrom` (the old state). Any set to another state removes both fields; a set to
+planned keeps the answer time as `triesFrom` (fm-autogrind's retry count restarts there), and
 fm-autoclear (FM_AUTO) may never move a queued card to waiting/open/blocked.
 States (owner 2026-10-18): waiting = owner action (hoisted), open = ONLY an unanswered owner question (needs q),
 partial = in progress (answered/accepted, queued, no live job), running = a live job works on it now (needs job).
@@ -90,7 +160,10 @@ Env FM_AUTO="<reason>" on set/field marks the card "auto-updated" (fm-autoclear)
 Writes re-read the file first and change only one item, so parallel agents do not overwrite each other.
 """
 import re
-import fcntl, json, os, sys, time
+import errno, fcntl, json, math, os, sys, time, urllib.parse
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import fm_gates  # one meaning for until/window/risk words (card fm-stuck-states-forensic)
+import fm_repo_route  # shared multi-repo routing (card fix-overseer-card-repo-routing)
 
 # Kit settings (card sma-fm-set-cas, 2026-11-03): one source in git (kit/bin); ~/.local/bin links here.
 def _kit_env():
@@ -129,33 +202,194 @@ DISCORD = "https://discord.com/channels/"
 # pstack audit 2026-10-25), so it is refused too.
 MESSAGE_LINK = re.compile(r"^https://discord\.com/channels/(?:\d+|@me)/\d+/\d+(?:[/?#].*)?$")
 
+# Card fm-needsyou-dead-link-audit (owner 2026-11-25): an owner action is shown in Needs you, so it must point at a
+# menu the owner can answer. fm refuses an action on a card without a q message link (src alone is a notice, not a menu).
+ACTION_NEEDS_Q = ("an owner action needs its menu link: post one ask block (bot /post) in the job channel, then "
+                  "fm q <id> <menu message url> first (a --src message is no menu; card fm-needsyou-dead-link-audit)")
+
+
+def has_menu_link(u):
+    return bool(re.match(r"^https://discord\.com/channels/[^/]+/\d+/\d+", str(u or "")))
+
+
+def auto_decision(url, include_reversed=False):
+    """Card autogrind-auto-decider (owner 2026-11-19): True when this Discord message link is a bot auto-decision (its
+    🤖 line, or the message its answer turn ran on), read from the bot's decisions.jsonl. An auto answer is no owner
+    answer: it never lowers a risk, and a card that points at one has no owner step."""
+    m = re.search(r"/(\d+)/?(?:[?#].*)?$", str(url or ""))
+    if not m or not MESSAGE_LINK.match(str(url)):
+        return False
+    import fm_steps
+    path = os.path.join(fm_steps.bot_state_dir(), "decisions.jsonl")
+    last = {}  # the newest line per decision question wins (a Reverse appends a reversed copy)
+    try:
+        with open(path) as f:
+            for line in f:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(e, dict):
+                    last[(e.get("id"), e.get("questionId") or e.get("question"))] = e
+    except OSError:
+        return False
+    # A reversed decision is an owner step again for waiting/open, but never an owner answer (--owner-answer).
+    return any(e.get("kind") != "owner" and (include_reversed or not e.get("reversedAt"))
+               and (e.get("messageId") == m.group(1) or m.group(1) in (e.get("otherIds") or [])) for e in last.values())
+
+
 def need_discord(key, url):
     """UI contract (owner 2026-10-19): a card click opens q/src, so both must be Discord message links."""
     if url != "-" and not MESSAGE_LINK.match(url):
         hint = ("This is a channel link (no message id). Use the message link: your run prompt has a "
                 "'Link to this owner message' line, or read message ids from the bot loopback "
-                "GET http://127.0.0.1:47821/messages?channel=<channel id>&limit=5 (main host)."
+                "GET http://127.0.0.1:47821/messages?channel=<channel id>&limit=5 (rig)."
                 if url.startswith(DISCORD) else "Put GitHub/report/other links in the `l` field: fm field <id> l <url>")
         sys.exit(f"{key} must be a Discord message link ({DISCORD}<guild>/<channel>/<message>); got {url[:120]!r}. {hint}")
+
+# Card ux-stable-threads-links (owner 2026-11-12): scripts/purge-archive.py deletes finished job channels (owner rule
+# 2026-11-05) after a JSON + HTML copy. Cards that link such a channel point at that saved copy (fm relink).
+LINK_TO = re.compile(r"https://discord\.com/channels/(?:\d+|@me)/(\d+)(?:/(\d+))?/?")  # text after the link (a dot, a comma) stays
+# A saved-copy page on any host, or the host-free /reports/ path at the start of a token (never the tail of another
+# URL such as a GitHub blob path). Group 1: channel id, group 2: message anchor. An older copy link on another host
+# (the tailnet was renamed: omarchy-rig.tail752186.ts.net no longer answers) is replaced too.
+COPY_AT = re.compile(r"(?:https?://[^\s/<>()]+|(?<![^\s(<]))/reports/discord-archive/(\d+)\.html(?:#m(\d+))?")
+SAVED_NOTE = "📦 Discord channel deleted; saved copy: "
+
+def relink(items, ids, url):
+    """Point every card that links one of `ids` (a deleted channel and its threads) at `url`, its saved copy.
+    In `l`, every Discord link into it is replaced, and (when `url` is a full http(s) URL) every saved-copy link of it
+    on another host. q/src stay (contract C1: Discord message links, the record of the request); the card gets the copy
+    in `l` when `l` is empty, else one note line, which goes again once `l` holds that exact link. A message link keeps
+    its #m<message id> anchor. Idempotent: a second call changes nothing. Mutates items; returns change lines."""
+    out = []
+    saved_at = lambda m: url + (f"#m{m.group(2)}" if m.group(2) and "#" not in url else "")
+    fix = lambda m: saved_at(m) if m.group(1) in ids else m.group(0)
+    absolute = re.match(r"https?://", url) is not None  # a bare /reports/ path never replaces a working full link
+    for it in items:
+        card = it.get("id")
+        l = it.get("l") if isinstance(it.get("l"), str) else ""
+        new_l = LINK_TO.sub(fix, l)
+        if absolute:
+            new_l = COPY_AT.sub(fix, new_l)  # a link `url` already names comes out unchanged
+        src_q = next((saved_at(m) for k in ("src", "q") for m in LINK_TO.finditer(str(it.get(k) or "")) if m.group(1) in ids), None)
+        if new_l == l and src_q is None:
+            continue
+        if new_l != l:
+            it["l"] = new_l
+            out.append(f"{card} l -> {new_l}")
+        n = str(it.get("n") or "")
+        if url in str(it.get("l") or ""):
+            # An earlier run's note line is redundant once `l` holds that exact link (same message anchor).
+            lines = n.split("\n")
+            same = lambda x: re.search(re.escape(x[len(SAVED_NOTE):].strip()) + r"(?![\w#])", it["l"]) is not None
+            keep = [x for x in lines if not (x.startswith(SAVED_NOTE) and same(x))]
+            if len(keep) != len(lines):
+                if "\n".join(keep).strip():
+                    it["n"] = "\n".join(keep)
+                else:
+                    it.pop("n", None)
+                out.append(f"{card} note: saved-copy line removed (the link has it now)")
+            continue
+        if url in n or src_q is None:
+            continue
+        if not it.get("l"):
+            it["l"] = src_q
+            out.append(f"{card} l -> {src_q}")
+        else:
+            it["n"] = (n.rstrip() + "\n" if n.strip() else "") + SAVED_NOTE + src_q
+            out.append(f"{card} note + {SAVED_NOTE}{src_q}")
+    return out
+
+# Card card-links-old-tailnet-host (2026-11-13): the tailnet was renamed (card tailnet-rename-links, 11-07: docs and
+# scripts only). 57 cards still had an `l` link on the old host omarchy-rig.tail752186.ts.net, which no longer answers,
+# so the dashboard's 📄 Report button opened a dead page. `fm rehost` moves those links to the current tailnet.
+OLD_TAILNET = "tail752186.ts.net"
+TAILNET_ENV_FILES = (os.path.join(os.path.expanduser("~"), ".config", "tailnet", "tailnet.env"), "/etc/tailnet/tailnet.env")
+
+def tailnet_suffix():
+    """The current tailnet DNS suffix, read like src/tailnet.ts: TAILNET_SUFFIX, else tailnet-sync's env files; "" if unknown."""
+    v = os.environ.get("TAILNET_SUFFIX", "").strip().lower()
+    for f in TAILNET_ENV_FILES:
+        if v:
+            break
+        try:
+            m = re.search(r"^TAILNET_SUFFIX=(.*)$", open(f).read(), re.M)
+            v = m.group(1).strip().lower() if m else ""
+        except OSError:
+            v = ""
+    return v if re.fullmatch(r"[a-z0-9-]+\.ts\.net", v) else ""
+
+def rehost(items, old, new, web):
+    """Move every link on tailnet `old` in a card's `l` and `n` to tailnet `new`. An `l` that is one rig report link
+    (no port, /reports/...) becomes the host-free /reports/... path, which the dashboard maps to its own host (app.js
+    hrefOf), so a later rename cannot break it again; note links and other links (GitLab :8446, other machines, an `l`
+    with several links) keep host, port and path on the new suffix. A report path missing under `web` stays as it is
+    (a 404 is no better than a dead host) and is listed. Text after a link (a dot, a comma) stays. Idempotent.
+    Mutates items; returns (change lines, missing-report lines). A host-free -status.md link makes fm-autoclear R1
+    apply to the card, as for any other host-free report link."""
+    url_at = re.compile(r"(https?)://([a-z0-9-]+)\." + re.escape(old) + r"(?![\w-]|\.[\w-])(:\d+)?(/[^\s<>()\"'`\[\]{}]*)?", re.I)
+    root = os.path.normpath(web)
+    out, missing = [], []
+    for it in items:
+        card = it.get("id")
+        for k in ("l", "n"):
+            v = it.get(k)
+            if not isinstance(v, str) or not url_at.search(v):
+                continue
+            def fix(m, k=k):
+                path = m.group(4) or ""
+                tail = re.search(r"[.,;:!?]*$", path).group(0)
+                path = path[:len(path) - len(tail)]
+                # Only the rig serves /reports/ from `web`; another machine's /reports/ path just changes suffix.
+                if m.group(2).lower() == "omarchy-rig" and not m.group(3) and path.startswith("/reports/"):
+                    local = os.path.normpath(os.path.join(root, urllib.parse.unquote(re.split(r"[?#]", path)[0])[len("/reports/"):]))
+                    if not (local + "/").startswith(root + "/") or not os.path.exists(local):
+                        missing.append(f"{card} {k}: report missing under {root}, left as is: {m.group(0)}")
+                        return m.group(0)
+                    if k == "l" and m.group(0) == v.strip():
+                        return path + tail
+                return f"{m.group(1)}://{m.group(2)}.{new}{m.group(3) or ''}{path}{tail}"
+            nv = url_at.sub(fix, v)
+            if nv != v:
+                it[k] = nv
+                out.append(f"{card} l -> {nv}" if k == "l" else f"{card} n: {len(url_at.findall(v)) - len(url_at.findall(nv))} link(s) -> {new}")
+    return out, missing
+
 STATUSES = {"open", "waiting", "blocked", "partial", "running", "planned", "backlog", "done"}
 FIELDS = {"job", "l", "auto", "src", "task", "owner", "blockedBy", "blocks", "queued", "queuedFrom", "receipt", "stack", "bootGate",
           "coord",  # coord: the coordinator's split/merge proposal (fm-coord, card agent-coordination-protocol)
-          "gate"}  # gate: a gate card stays an open blocker in backlog (card mainblocker-backlog)
+          "gate",  # gate: a gate card stays an open blocker in backlog (card mainblocker-backlog)
+          "priority",  # priority: p0..p3 start order for fm-autogrind (card fm-autogrind)
+          "triesFrom",  # triesFrom: epoch ms; fm-autogrind counts starts after it (post-review M2, card fm-stuck-states-post-review)
+          "autostart",  # autostart: 1 = release (owner, or an agent decision with a 🤖 line); fm-autogrind ignores "paused" text and trading-stack holds (card autogrind-starve-1116; park notes hold only for owner gates since 2026-11-20)
+          "ownerApproval",  # ownerApproval: "<time> owner via trace page: <gates>" = the owner's ▶️ Start anyway press (card trace-start-owner-gate); a record only, never a waiver
+          "risk",  # risk: code|research|service-deploy|ingest-install|kb-build|orders|arming|engine-deploy|secrets|destructive|crown|risk-settings|money|paid-cost|unknown
+          "riskBy", "riskSrc",  # who set risk (fm writes them with risk; card fm-stuck-states-forensic)
+          "until",  # until: ISO date/date-time; holds the card until then (fm_gates.until_active; card fm-stuck-states-forensic)
+          "window",  # window: named start window, remote-vps-deploy or market-closed (fm_gates.window_closed, NYSE calendar)
+          "model",  # model: the OMP model the job started on (fm-spawn writes it; dashboard chip; card autogrind-dual-model-throughput)
+          "lane",  # lane: claude|neon forces fm-autogrind's lane pick for this card
+          "boat",  # boat: off|auto|<env> per card; off keeps a rig-only job (RemoteVPS ssh, bot loopback) off Boat
+          "repo", "host", "rigNeed",  # rigNeed: the named rig need that makes host=rig/boat=off hold (card boat-override-guard); repo: git repo folder autogrind starts the card in; host: rig|mac|... keeps it off Boat (card parked-card-trace-autostart)
+          "boatOnly",  # boatOnly: 1 = the job runs ONLY on Boat; fm-spawn fails closed, fm-autogrind waits, fm-boatguard closes a rig fallback (card boat-only-guard-and-watchdog)
+          "boatMrPending",  # boatMrPending: epoch ms; Boat worker is still opening MR/creating orphan-pr-* and retargeting blockedBy (card autoclear-boat-mr-retarget-race)
+          "staleOk",  # staleOk: 1 = owner answered "keep as is" to fm-autogrind's stale-setup question
+          "armed"}  # armed: pre-approval record for time-gated cards (card fm-armed-jobs-preapproval)
 RECEIPTS = os.path.join(os.path.dirname(F), "receipts")
 RESULTS = ("done", "failed", "blocked")
 VERIFIED = ("live", "tests", "typecheck", "none")  # receipt --verified levels (pstack ledger verdict)
 OWNER_STATES = ("waiting", "open", "blocked")
 LISTS = {"job", "blockedBy", "blocks"}
 RUNNING = os.environ.get("FM_RUNNING") or os.path.join(os.path.dirname(F), "running.json")
-UNIT_RE = re.compile(r"^(?:(?:main|remote):)?[\w@.\-]+\.(?:service|timer)$", re.I)
+UNIT_RE = re.compile(r"^(?:(?:rig|remote-vps):)?[\w@.\-]+\.(?:service|timer)$", re.I)
 
 
 def is_gate(it):
-    """A gate card (card mainblocker-backlog; same rule as src/blockers.ts isGate): field gate true, a title "Gate: …",
-    or an id "gate-…". A backlog gate stays an open blocker; any other backlog card is parked."""
-    g = it.get("gate")
-    return g is True or (isinstance(g, str) and g.strip().lower() in ("1", "true", "yes")) \
-        or bool(re.match(r"(?i)\s*gate\s*:", str(it.get("t") or ""))) or str(it.get("id") or "").lower().startswith("gate-")
+    """A gate card (card mainblocker-backlog, card fm-gate-prefix-id-collision; same rule as src/blockers.ts isGate
+    and fm_gates.is_gate): explicit field gate true/1/yes or a title "Gate: …". A backlog gate stays an open blocker;
+    any other backlog card is parked."""
+    return fm_gates.is_gate(it)
 
 
 def parked(it):
@@ -216,9 +450,9 @@ def drop_parked_links(items, card):
     return changed
 
 def unit_key(name):
-    """Same as fm-autoclear: 'remote:x.service' -> ('remote', 'x'); timers map to their service."""
+    """Same as fm-autoclear: 'remote-vps:x.service' -> ('remote-vps', 'x'); timers map to their service."""
     n, host = str(name).strip().lower(), None
-    if ":" in n and n.split(":", 1)[0] in ("main", "remote"):
+    if ":" in n and n.split(":", 1)[0] in ("rig", "remote-vps"):
         host, n = n.split(":", 1)
     return host, re.sub(r"\.(service|timer)$", "", n)
 
@@ -278,12 +512,23 @@ def check_job_tags(card, tags):
     if bad:
         msg = (f"job tag(s) {', '.join(repr(t) for t in bad)} match no running job: fm-autoclear would flag the card "
                "'job ended'. Valid: Herdr pane id (wB:p..), tab id (wB:t..), tab label or title code from "
-               "running.json / herdr, or a unit name (x.service, x.timer, remote:x.service). "
+               "running.json / herdr, or a unit name (x.service, x.timer, remote-vps:x.service). "
                "Use --force for a job that will exist later.")
         if os.environ.get("HERDR_PANE_ID"):
             msg += f"\nuse: fm field {card} job {os.environ['HERDR_PANE_ID']}"
         print(msg, file=sys.stderr)
         sys.exit(2)
+
+
+def _outcomes_default_path():
+    """Card safo-outcome-log-routing: a test tracker (FM_ITEMS, FM_DIR or REPORTS_WEB_DIR elsewhere, as in the test
+    harnesses and kit/test.sh) gets its own outcome log next to its items.json, so tests never write into the real
+    ~/.local/state/fm/outcomes.jsonl (same rule as the release store in `fm field`)."""
+    if os.environ.get("FM_OUTCOMES") or os.environ.get("FM_STATE_DIR"):
+        return
+    live = os.path.join(os.path.expanduser("~/Documents/reports/web"), "firstmate", "items.json")
+    if os.path.realpath(F) != os.path.realpath(live):
+        os.environ["FM_OUTCOMES"] = os.path.join(os.path.dirname(os.path.abspath(F)), "outcomes.jsonl")
 
 
 def who():
@@ -300,6 +545,14 @@ def who():
     return "manual"
 
 def touch(it):
+    # Card sweep-card-audit-1115: FM_LINK_REPAIR=1 (fm-history-sweep moving a q/src link to its saved copy) is a
+    # link repair, not a card change: cts/by/hist stay, so the card does not count as new or changed today.
+    if os.environ.get("FM_LINK_REPAIR"):
+        return
+    # Card bot-ask-closes-on-card: a done card from before doneAt existed keeps its done time (its last change) when
+    # any write moves cts, so the bot's "menu posted after done" check does not shift onto the new write.
+    if it.get("s") == "done" and "doneAt" not in it and it.get("cts"):
+        it["doneAt"] = it["cts"]
     it["cts"] = int(time.time() * 1000)  # epoch ms, for dashboard ?since= deep links
     it["by"] = who()
     # Last 5 writers, so a run's change still shows after fm-autoclear touches the card a minute later.
@@ -307,6 +560,8 @@ def touch(it):
     it["hist"] = (h + [{"by": it["by"], "cts": it["cts"]}])[-5:]
 
 def stamp(it):
+    if os.environ.get("FM_LINK_REPAIR"):  # link repair: `changed` (status time) stays too (sweep-card-audit-1115)
+        return
     it["changed"] = time.strftime("%Y-%m-%d %H:%M")
     touch(it)
 
@@ -333,6 +588,99 @@ def pop_opt(args, name):
     if k + 1 >= len(args):
         sys.exit(f"{name} needs a value")
     return args[:k] + args[k + 2:], args[k + 1]
+
+ANSWER_URL_RE = re.compile(r"https?://[^\s<>\"'\)\]]+")
+CURRENT_TAILNET = "example-tailnet.ts.net"
+
+def _norm_answer_url(u):
+    u = str(u or "").strip().rstrip(".,;:)")
+    if OLD_TAILNET in u:
+        u = u.replace(OLD_TAILNET, CURRENT_TAILNET)
+    return u
+
+def _extract_answer_entry(rec):
+    """Build a structured answer entry from a done receipt: {ts, tsMs, summary, links[], artifacts[], verified?, pane?}."""
+    summary = re.sub(r"\s+", " ", str(rec.get("summary") or "")).strip()
+    ev_list = [str(x).strip() for x in (rec.get("evidence") or []) if str(x).strip()]
+    links, artifacts = [], []
+    seen_l, seen_a = set(), set()
+    for raw in [*ev_list, summary]:
+        for m in ANSWER_URL_RE.findall(raw):
+            u = _norm_answer_url(m)
+            if u and u not in seen_l:
+                seen_l.add(u)
+                links.append(u)
+    for raw in ev_list:
+        if ANSWER_URL_RE.search(raw):
+            continue
+        s = raw.strip().rstrip(".,;:)")
+        if (s.startswith("/") or s.startswith("~/")) and not s.startswith("//") and s not in seen_a:
+            seen_a.add(s)
+            artifacts.append(s)
+    entry = {
+        "ts": str(rec.get("ts") or time.strftime("%Y-%m-%dT%H:%M:%S%z")),
+        "tsMs": int(rec.get("tsMs") or int(time.time() * 1000)),
+        "summary": summary,
+    }
+    if links:
+        entry["links"] = links[:20]
+    if artifacts:
+        entry["artifacts"] = artifacts[:20]
+    if rec.get("verified"):
+        entry["verified"] = str(rec["verified"])
+    if rec.get("pane"):
+        entry["pane"] = str(rec["pane"])
+    return entry
+
+def _safe_answer_url(u):
+    if not isinstance(u, str):
+        return ""
+    u = _norm_answer_url(u)
+    return u if (u.startswith("https://") or u.startswith("http://") or u.startswith("/reports/")) else ""
+
+def _append_answer(it, entry):
+    """Append a structured answer entry to it['answers'] without clobbering earlier answers (deduped by tsMs)."""
+    if not isinstance(entry, dict):
+        return False
+    entry = dict(entry)
+    raw_links = entry.get("links")
+    if isinstance(raw_links, list):
+        clean_links = []
+        for u in raw_links:
+            su = _safe_answer_url(u)
+            if su and su not in clean_links:
+                clean_links.append(su)
+        if clean_links:
+            entry["links"] = clean_links[:20]
+        else:
+            entry.pop("links", None)
+    else:
+        entry.pop("links", None)
+    raw_arts = entry.get("artifacts")
+    if isinstance(raw_arts, list):
+        clean_arts = [s.strip() for s in raw_arts if isinstance(s, str) and s.strip()]
+        if clean_arts:
+            entry["artifacts"] = clean_arts[:20]
+        else:
+            entry.pop("artifacts", None)
+    else:
+        entry.pop("artifacts", None)
+    cur = it.get("answers")
+    if not isinstance(cur, list):
+        cur = []
+    ts_ms = entry.get("tsMs")
+    if ts_ms and any(isinstance(x, dict) and x.get("tsMs") == ts_ms for x in cur):
+        return False
+    cur.append(entry)
+    it["answers"] = cur
+    if not it.get("l"):
+        links = entry.get("links") or []
+        non_discord = [u for u in links if not u.startswith(DISCORD)]
+        rep = next((u for u in non_discord if "/reports/" in u), None)
+        pick = rep or (non_discord[0] if non_discord else None)
+        if pick:
+            it["l"] = pick
+    return True
 
 def item_text(i):
     return " ".join(str(i.get(k, "")) for k in ("id", "t", "n", "area")).lower()
@@ -380,6 +728,32 @@ def tidy(it):
         if s:
             it["stack"] = s
 
+# Card fm-prwatch-reopen-guard: normalized PR/MR identity (host/repo#num) and reopenedAt validation shared by set/field.
+# /pull/ requires strictly 2 segments (owner/repo) so deep /blob/.../pull/N paths never false-match; /merge_requests/ allows subgroups.
+_PR_KEY_RE = re.compile(
+    r"https?://([^/\s]+)/([^/\s]+/[^/\s#?]+/pull|[^/\s]+(?:/[^/\s#?]+)+?(?:/-)?/merge_requests)/(\d+)",
+    re.I,
+)
+_EXPECT_PR_RE = re.compile(r"^[^/\s-][^/\s]*/[^/\s]+(?:/[^/\s]+)*#\d+$")
+
+def _pr_key(val):
+    m = _PR_KEY_RE.search(str(val or ""))
+    if not m:
+        return None
+    repo = re.sub(r"(?:/-)?/(?:pull|merge_requests)$", "", m.group(2), flags=re.I)
+    return f"{m.group(1).lower()}/{repo.lower()}#{m.group(3)}"
+def _item_pr_key(it):
+    for k in ("l", "src", "q"):
+        pk = _pr_key(it.get(k))
+        if pk:
+            return pk
+    return None
+
+def _valid_reopened_ms(val):
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return None
+    return val if math.isfinite(val) and val > 0 else None
+
 a = sys.argv[1:]
 if not a:
     sys.exit(__doc__)
@@ -388,13 +762,20 @@ cmd = a[0]
 # `fm set <id> stopped|paused [reason]` -> state partial, note "⏹️ Stopped: ..." (or Paused), job field removed (the
 # master queue and dashboard drop the row), queued fm-spawn entries for the card removed.
 STOP_JOB = False
+# Structured card risk (card autogrind-starve-1116): what the job may do. fm-autogrind skips orders/arming/engine-deploy/
+# secrets/destructive cards, starts code/research cards without the text regexes, and runs the regexes on unknown/none.
+RISKS = fm_gates.RISKS  # code|research|service-deploy|ingest-install|kb-build|orders|arming|engine-deploy|secrets|destructive|crown|risk-settings|money|paid-cost|unknown
 STOP_WORD = None
 # Card sma-fm-set-cas (2026-11-03): compare-and-set. `--from <s>[,<s>]` on set/stop writes only when the card's state,
 # read under the lock, is one of the given states; else nothing is written and fm exits MOVED (3). Automated writers
 # pass the state they decided from, so a write based on an older snapshot never overwrites a newer state.
 MOVED = 3
 FROM = None
-if cmd in ("set", "stop") and "--from" in a:
+# Card fm-action-from-guard (2026-11-07): `fm action` takes --from too, so fm-autoclear R18 never removes an action
+# that a job wrote after the run read the card (the job's state change makes the write MOVED).
+# Card fm-spawn-cas-set (2026-11-24): `fm field` and `fm tag` take --from too, so fm-spawn never attaches `job`,
+# fields, or tags to a concurrently closed `done` card.
+if cmd in ("set", "stop", "action", "field", "tag") and "--from" in a:
     k = a.index("--from")
     if k + 1 >= len(a) or not a[k + 1].strip():
         sys.exit("--from needs the expected state(s), e.g. --from running or --from running,partial")
@@ -402,6 +783,43 @@ if cmd in ("set", "stop") and "--from" in a:
     a = a[:k] + a[k + 2:]
     if not FROM or FROM - set(STATUSES):
         sys.exit(f"--from: unknown state(s) {', '.join(sorted(FROM - set(STATUSES))) or '(none)'}; use {'|'.join(STATUSES)}")
+# Card fm-prwatch-reopen-guard: explicit --reopen marker and lock-side CAS guards (--not-reopened-after, --expect-pr).
+REOPEN = False
+NOT_REOPENED_AFTER = None  # None | "any" | int (epoch ms)
+EXPECT_PR = None
+if cmd in ("set", "stop"):
+    if "--reopen" in a:
+        REOPEN = True
+        a = [x for x in a if x != "--reopen"]
+    if "--not-reopened-after" in a:
+        if a.count("--not-reopened-after") > 1:
+            sys.exit("--not-reopened-after may only be passed once")
+        k = a.index("--not-reopened-after")
+        if k + 1 >= len(a) or not a[k + 1].strip():
+            sys.exit("--not-reopened-after needs epoch ms or 'any'")
+        v = a[k + 1].strip()
+        if v.lower() == "any":
+            NOT_REOPENED_AFTER = "any"
+        else:
+            try:
+                f = float(v)
+                if not math.isfinite(f) or f < 0:
+                    raise ValueError
+                NOT_REOPENED_AFTER = int(f)
+            except (ValueError, OverflowError):
+                sys.exit(f"--not-reopened-after: invalid value {v!r}; use non-negative epoch ms or 'any'")
+        a = a[:k] + a[k + 2:]
+    if "--expect-pr" in a:
+        if a.count("--expect-pr") > 1:
+            sys.exit("--expect-pr may only be passed once")
+        k = a.index("--expect-pr")
+        if k + 1 >= len(a) or not a[k + 1].strip():
+            sys.exit("--expect-pr needs a normalized PR key (host/repo#num)")
+        ev = a[k + 1].strip().lower()
+        if not _EXPECT_PR_RE.match(ev):
+            sys.exit(f"--expect-pr: invalid key {a[k + 1]!r}; expected host/repo#num")
+        EXPECT_PR = ev
+        a = a[:k] + a[k + 2:]
 if (cmd == "set" and len(a) >= 3 and a[2] in ("stopped", "paused")) or (cmd == "stop" and len(a) >= 2):
     word = "Paused" if cmd == "set" and a[2] == "paused" else "Stopped"
     reason = " ".join(a[3:] if cmd == "set" else a[2:]).strip() or "by owner"
@@ -467,8 +885,8 @@ def coord_cmd(cmd, args):
     pane_opt, stack_opt, tag_opt = opt("--pane"), opt("--stack"), opt("--tag")
     if tag_opt is not None:
         tag_opt = norm_tag(tag_opt) or sys.exit(f"--tag: {tag_opt!r} is no tag slug")
-    as_json = "--json" in args
-    args = [x for x in args if x != "--json"]
+    as_json, show_auto = "--json" in args, "--auto" in args
+    args = [x for x in args if x not in ("--json", "--auto")]
     items = load()["items"]
     cards = {i.get("id"): i for i in items if i.get("id")}
     receipt = lambda c: fc.receipt_ms(RECEIPTS, c)
@@ -525,9 +943,20 @@ def coord_cmd(cmd, args):
                   "or agree a split with it. The coordinator sees this wait.", file=sys.stderr)
             sys.exit(4)
         print(f"{card}: claimed {', '.join(res)}" + (f" (pane {pane})" if pane else ""))
+        # files another live job already wrote (auto claims, card agenttrail-file-claims): a warning, never a refusal.
+        # Cards of this same job (one pane) are not "another job".
+        mine, wrote, groups = [{"resource": r, "card": card, "pane": pane} for r in res], {}, fc.job_groups(RUNNING)
+        for a in fc.live_auto(F, cd, cards, receipt, panes, now, fc.job_activity(RUNNING, now)):
+            if any(fc._other_job(m, a, groups) and fc.claims_overlap(m, a) for m in mine):
+                wrote.setdefault(a["card"], []).append(a["resource"][5:])
+        for other, paths in sorted(wrote.items()):
+            print(f"warning: card {other} already wrote {len(paths)} file(s) here: {', '.join(sorted(paths)[:5])}"
+                  + (f" +{len(paths) - 5}" if len(paths) > 5 else "") + "; agree who edits what", file=sys.stderr)
         return
     cd = fc.read(coord_path())
-    live, dead = fc.split_live(cd, cards, receipt, live_panes(), now, fc.job_activity(RUNNING, now))
+    panes, act = live_panes(), fc.job_activity(RUNNING, now)
+    live, dead = fc.split_live(cd, cards, receipt, panes, now, act)
+    live += fc.live_auto(F, cd, cards, receipt, panes, now, act)  # files each job wrote (card agenttrail-file-claims)
     if cmd == "claims":
         want = None
         if args:
@@ -539,24 +968,231 @@ def coord_cmd(cmd, args):
             if want is None or c["resource"].startswith(want):
                 return True
             try:
-                return fc.overlaps(fc.parse_resource(want), c["resource"])
+                return fc.claims_overlap({"resource": fc.parse_resource(want)}, c)
             except ValueError:
                 return False
         sel = [c for c in live if match(c)]
         if stack_opt:
             sel = [c for c in sel if fc.stack_of(cards.get(c["card"]) or {}) == stack_opt]
+        # auto claims (every file each job wrote) are many: in text listed with --auto or a file: query, else one line
+        # per card. --json always has them all (each with "auto": true).
+        hidden = {}
+        if not show_auto and not as_json and not (want or "").startswith("file:"):
+            for c in sel:
+                if c.get("auto"):
+                    hidden[c["card"]] = hidden.get(c["card"], 0) + 1
+            sel = [c for c in sel if not c.get("auto")]
         if as_json:
             print(json.dumps(sel, ensure_ascii=False))
             return
         for c in sel:
-            print(f"{c['resource']} | {c['card']} | pane {c.get('pane') or '-'} | {fc.age_min(c.get('ts'), now)}m")
-        if not sel:
+            print(f"{c['resource']} | {c['card']} | pane {c.get('pane') or '-'} | {fc.age_min(c.get('ts'), now)}m"
+                  + (f" | auto: wrote {c.get('n') or 1}x" if c.get("auto") else ""))
+        for cid, n in sorted(hidden.items()):
+            print(f"{cid}: wrote {n} file(s) (auto claims; list them with fm claims --auto)")
+        if not sel and not hidden:
             print("no live claims")
         return
-    rows = fc.board(items, cd, now, stack_opt, live)
+    rows = fc.board(items, cd, now, stack_opt, live, fc.job_groups(RUNNING))
     if tag_opt:
         rows = [r for r in rows if tag_opt in tags_of(cards.get(r["card"]) or {})]
     print(json.dumps(rows, ensure_ascii=False) if as_json else fc.board_text(rows))
+
+
+FOUND_KINDS = ("owner-gate", "destructive", "claimed", "too-large", "other-repo")
+_STOP = set("this that with from into when then than they them their there have will would should could about after "
+            "before while which where what does done only also each more most some such over under card cards job "
+            "jobs fix fixes found vertex".split())
+
+_RIG_RE = re.compile(r"\b(?:on|from)\s+(?:the\s+)?(?:omarchy-)?rig\b|\brig[- ]only\b|\bHost:\s*(?:omarchy-)?rig\b", re.I)
+_REPO_PATH_RE = re.compile(r"(?:~|/[\w.-]+(?:/[\w.-]+)*?)/Github/[\w.-]+/[\w.-]+")
+
+
+def _caller_repo(found_by_id=None, items=None, cwd=None):
+    """Resolve the caller's main git repo root for `other-repo:` disambiguation, else None."""
+    if found_by_id and not str(found_by_id).startswith("pane:"):
+        card_items = items
+        if card_items is None:
+            try:
+                card_items = load().get("items", [])
+            except Exception:  # noqa: BLE001
+                card_items = []
+        for it in card_items or ():
+            if it.get("id") == found_by_id and it.get("repo"):
+                rp = os.path.realpath(os.path.expanduser(str(it["repo"])))
+                if os.path.exists(os.path.join(rp, ".git")):
+                    return rp
+                break
+    try:
+        import subprocess
+        wd = cwd or os.getcwd()
+        r = subprocess.run(
+            ["git", "-C", wd, "rev-parse", "--is-bare-repository", "--git-common-dir"],
+            capture_output=True, text=True, timeout=5,
+        )
+        if r.returncode == 0:
+            lines = [ln.strip() for ln in r.stdout.splitlines() if ln.strip()]
+            if len(lines) >= 2 and lines[0].lower() != "true":
+                common = os.path.realpath(os.path.join(wd, lines[1]))
+                top = os.path.dirname(common)
+                if os.path.isdir(top) and os.path.exists(os.path.join(top, ".git")):
+                    return top
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def _load_fm_boat():
+    """Load scripts/fm_boat.py when reachable alongside kit/bin/fm, else None."""
+    try:
+        here = os.path.dirname(os.path.realpath(__file__))
+        sd = os.path.realpath(os.path.join(here, "..", "..", "scripts"))
+        if sd not in sys.path:
+            sys.path.append(sd)
+        import fm_boat
+        return fm_boat
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def derive_place(why, note, place, root=None, caller_repo=None, title=""):
+    """Card parked-card-trace-autostart (2026-11-26) & fix-overseer-card-repo-routing (2026-12-03): repo and host
+    from the --why-not-fixed text and the note, so an other-repo follow-up gets fields autogrind can start it with.
+    Uses shared fm_repo_route.resolve_multi_repo for target phrases, exclusion phrases, caller-repo exclusion, and
+    <repo>/<subpath> disambiguation (failing closed on ambiguity or excluded-only mentions). host: "rig" for "on the
+    rig", "rig-only", "Host: rig" (only with a named rig need) or a targeted rig-only GitLab repo (ci-config /
+    boat-gitlab.allow exclusion). Explicit --repo/--host win (caller passes in `place`)."""
+    out, blob = {}, f"{why}\n{note}"
+    root = root or os.path.expanduser("~/Github")
+    fb = _load_fm_boat()
+    excl_proj = (
+        fb.rig_only_gitlab_project(card={"t": title or "", "n": blob}, check_remote=False)
+        if fb is not None else None
+    )
+    fm_sync_kind = (
+        fb.rig_firstmate_sync_kind(card={"t": title or "", "n": blob})
+        if (fb is not None and not excl_proj) else None
+    )
+
+    def _scan_root_names():
+        names = {}
+        try:
+            for cat in os.listdir(root):
+                cd = os.path.join(root, cat)
+                if os.path.isdir(cd) and not cat.startswith("."):
+                    for r in os.listdir(cd):
+                        if "-wt-" not in r and os.path.exists(os.path.join(cd, r, ".git")):
+                            names.setdefault(r.lower(), []).append(os.path.realpath(os.path.join(cd, r)))
+        except OSError:
+            pass
+        return names
+
+    if "repo" not in place:
+        if excl_proj:
+            # Card autogrind-route-ci-config-to-rig: bind to the excluded repo if cloned, never a downstream repo.
+            names = _scan_root_names()
+            excl_name = excl_proj.rsplit("/", 1)[-1].lower()
+            if len(names.get(excl_name, [])) == 1:
+                out["repo"] = names[excl_name][0]
+        else:
+            path_hits = []
+            for p in _REPO_PATH_RE.findall(blob):
+                rp = os.path.realpath(os.path.expanduser(p.rstrip(".")))
+                if "-wt-" in os.path.basename(rp):
+                    continue  # a worktree is never a card repo (repo_choice cannot start it; review finding 1)
+                if os.path.exists(os.path.join(rp, ".git")) and rp not in path_hits:
+                    path_hits.append(rp)
+            path_ambiguous = False
+            if path_hits:
+                picked = fm_repo_route.resolve_multi_repo(blob, path_hits, caller_repo=caller_repo)
+                if picked:
+                    out["repo"] = picked
+                elif len(fm_repo_route.remaining_candidates(blob, path_hits, caller_repo=caller_repo)) > 1:
+                    path_ambiguous = True  # fail closed: do not let bare-name scan drop duplicate-basename full paths
+            if "repo" not in out and not path_ambiguous and why:
+                names = _scan_root_names()
+                hits = {names[w][0] for w in re.findall(r"[a-z0-9][a-z0-9._-]*[a-z0-9]", why.lower())
+                        if len(names.get(w, [])) == 1}
+                if hits:
+                    picked = fm_repo_route.resolve_multi_repo(blob, hits, caller_repo=caller_repo)
+                    if picked:
+                        out["repo"] = picked
+    if excl_proj and fb is not None:
+        if "host" not in place:
+            out["host"] = "rig"
+        if "rigNeed" not in place and (
+            "host" not in place
+            or str(place.get("host") or "").strip().lower().split("(")[0].strip() in ("rig", "omarchy-rig", "local")
+        ):
+            out["rigNeed"] = fb.rig_only_gitlab_need(excl_proj)
+    elif fm_sync_kind and fb is not None:
+        if "host" not in place:
+            out["host"] = "rig"
+        if "rigNeed" not in place and (
+            "host" not in place
+            or str(place.get("host") or "").strip().lower().split("(")[0].strip() in ("rig", "omarchy-rig", "local")
+        ):
+            out["rigNeed"] = fb.rig_firstmate_sync_need(fm_sync_kind)
+    elif "host" not in place and _RIG_RE.search(blob):
+        # Card boat-override-guard (owner 2026-11-27, Boat first): "on the rig" sets host rig only when the text also
+        # names a rig need (GPU, desktop, Herdr, rig systemd units, rig files, tailnet-only, RemoteVPS ssh, ...).
+        need_blob = fb.strip_rejected_firstmate_sync_tokens(blob) if (fb is not None and not fm_sync_kind) else blob
+        need = _rig_need(need_blob)
+        if need and not (need == "rig-only GitLab repo" and not excl_proj):
+            out["host"] = "rig"
+            if "rigNeed" not in place:
+                out["rigNeed"] = need
+    return out
+
+def _rig_need(text):
+    """Named rig need in text (fm_boat.named_rig_need), else None; None when fm_boat cannot load (Boat first)."""
+    fb = _load_fm_boat()
+    return fb.named_rig_need(text) if fb is not None else None
+
+def _words(t):
+    return {w for w in re.findall(r"[a-z0-9]{4,}", str(t or "").lower()) if w not in _STOP}
+
+
+def similar_cards(items, title, now_ms, limit=3, threshold=0.4):
+    """Cards not done, or done in the last 30 days, whose title shares >= threshold of the words (Jaccard) with
+    `title` (card backlog-burndown-autodecide: show possible duplicates; fm never refuses on them)."""
+    w = _words(title)
+    out = []
+    if not w:
+        return out
+    for it in items:
+        if it.get("s") == "done":
+            try:
+                if now_ms - int(it.get("doneAt") or it.get("cts") or 0) > 30 * 86400_000:
+                    continue
+            except (TypeError, ValueError):
+                continue
+        o = _words(it.get("t"))
+        if not o:
+            continue
+        j = len(w & o) / len(w | o)
+        if j >= threshold:
+            out.append((round(j, 2), it.get("id"), it.get("s")))
+    return sorted(out, reverse=True)[:limit]
+
+
+def job_card_of(pane):
+    """The card fm-spawn started in this Herdr pane (last spawned.jsonl record), or ""."""
+    p = os.path.join(os.environ.get("FM_SPAWN_STATE") or os.path.expanduser("~/.local/state/fm-spawn"), "spawned.jsonl")
+    card = ""
+    try:
+        with open(p) as f:
+            for line in f:
+                if pane and f'"{pane}"' in line:
+                    try:
+                        r = json.loads(line)
+                    except ValueError:
+                        continue
+                    if r.get("pane") == pane and r.get("card"):
+                        card = r["card"]
+    except OSError:
+        pass
+    return card
 
 
 def drop_spawn_queue(cid):
@@ -564,16 +1200,41 @@ def drop_spawn_queue(cid):
     q = os.path.join(os.environ.get("FM_SPAWN_STATE") or os.path.expanduser("~/.local/state/fm-spawn"), "queued.jsonl")
     if not os.path.exists(q):
         return 0
-    with open(os.path.join(os.path.dirname(q), "slots.lock"), "w") as lk:  # the fm-spawn queue lock
-        fcntl.flock(lk, fcntl.LOCK_EX)
-        rows = [l for l in open(q) if l.strip()]
-        keep = [l for l in rows if (json.loads(l).get("card") if l.strip().startswith("{") else None) != cid]
-        if len(keep) != len(rows):
-            with open(q + ".tmp", "w") as f:
-                f.writelines(keep)
-            os.replace(q + ".tmp", q)
-        return len(rows) - len(keep)
+    try:
+        with open(os.path.join(os.path.dirname(q), "slots.lock"), "w") as lk:  # the fm-spawn queue lock
+            fcntl.flock(lk, fcntl.LOCK_EX)
+            rows = [l for l in open(q) if l.strip()]
+            keep = [l for l in rows if (json.loads(l).get("card") if l.strip().startswith("{") else None) != cid]
+            if len(keep) != len(rows):
+                with open(q + ".tmp", "w") as f:
+                    f.writelines(keep)
+                os.replace(q + ".tmp", q)
+            return len(rows) - len(keep)
+    except OSError as e:
+        # Hardened bwrap mounts ~/.local/state/fm-spawn read-only; host fm-spawn --drain-queue drops stopped rows.
+        if e.errno in (errno.EROFS, errno.EACCES, errno.EPERM):
+            return 0
+        raise
 
+
+if cmd == "doctor":
+    # Card safo-rule-check-registry (owner 2026-11-29): every off switch + hard rule -> enforcing check. See fm_switches.py.
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    import fm_switches
+    sys.exit(fm_switches.main(a[1:]))
+
+if cmd == "market":
+    # Card flow-unblock-engine (owner 2026-11-26): the one market-hours check a job runs right before a RemoteVPS deploy
+    # or restart (fm_gates.market_hours: 08:30 ET to the close on an NYSE trading day, NYSE calendar table).
+    # Exit 0 = no market hours now; exit 1 = market hours (prints when they end).
+    _now = time.time()
+    _t = fm_gates._et(_now)
+    if not fm_gates.market_hours(_now):
+        _why = "no NYSE session today" if _t is not None and fm_gates.close_min(_t.date()) is None else "outside market hours"
+        print(f"go: {_why} ({_t.strftime('%a %Y-%m-%d %H:%M ET') if _t else 'no ET clock'}); deploy/restart allowed")
+        sys.exit(0)
+    print(f"wait: market hours until {fm_gates.next_window_open('market-closed', _now)} (08:30 ET to the close on an NYSE trading day)")
+    sys.exit(1)
 
 if cmd == "find":
     a, tag = pop_opt(a, "--tag")
@@ -611,6 +1272,9 @@ elif cmd == "tag" and len(a) >= 3:
         it = next((i for i in d["items"] if i.get("id") == a[1]), None)
         if not it:
             sys.exit(f"no item {a[1]}")
+        if FROM is not None and it.get("s") not in FROM:
+            print(f"card moved: {a[1]} is {it.get('s')}, expected {','.join(sorted(FROM))}; nothing written", file=sys.stderr)
+            sys.exit(MOVED)
         cur = [t for t in tags_of(it) if t not in rm]
         for t in add:
             if t not in cur:
@@ -627,19 +1291,141 @@ elif cmd == "tag" and len(a) >= 3:
             json.dump(d, f, indent=0, ensure_ascii=False)
         os.replace(tmp, F)
     print(f"{a[1]} tags -> {', '.join(cur) or '(none)'}")
+elif cmd == "relink" and len([x for x in a if x != "--dry-run"]) >= 3 and len([x for x in a if x != "--dry-run"]) % 2 == 1:
+    # Card ux-stable-threads-links: see relink(). A link repair, not a card change: no touch(), so cts/changed/by stay
+    # (a done card keeps its place in the Done list and does not come back in the 🏁 Finished list). Several
+    # <ids> <url> pairs in one call: purge-archive.py relinks every deleted channel with one read and at most one write.
+    dry = "--dry-run" in a
+    rest = [x for x in a if x != "--dry-run"][1:]
+    pairs = [({x.strip() for x in rest[i].split(",") if x.strip()}, rest[i + 1].strip()) for i in range(0, len(rest), 2)]
+    # The saved copy is a web page (purge-archive.py: the reports site, or a /reports/ path the dashboard maps), never
+    # another Discord link or a local file path.
+    for ids, url in pairs:
+        if not ids or not all(re.fullmatch(r"\d{15,21}", x) for x in ids) or not re.fullmatch(r"(?:https?://|/reports/)\S+", url) or url.startswith(DISCORD):
+            sys.exit("usage: fm relink <channel-id>[,<thread-id>...] <saved-copy-url> [<ids> <url>]... [--dry-run]  (url: http(s):// or /reports/...)")
+    with open(F + ".lock", "w") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        d = load()
+        lines = [x for ids, url in pairs for x in relink(d["items"], ids, url)]
+        if lines and not dry:
+            d["updated"] = time.strftime("%Y-%m-%d %H:%M %Z")
+            tmp = F + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(d, f, indent=0, ensure_ascii=False)
+            os.replace(tmp, F)
+    print("\n".join(("(dry run) " if dry else "") + x for x in lines) if lines else "nothing to relink")
+elif cmd == "rehost" and len([x for x in a if x != "--dry-run"]) <= 2:
+    # Card card-links-old-tailnet-host: see rehost(). A link repair like relink: no touch(), so cts/changed/by stay.
+    dry = "--dry-run" in a
+    rest = [x for x in a if x != "--dry-run"][1:]
+    old = (rest[0] if rest else OLD_TAILNET).strip().lower()
+    new = tailnet_suffix()
+    if not re.fullmatch(r"[a-z0-9-]+\.ts\.net", old):
+        sys.exit("usage: fm rehost [<old-tailnet-suffix, e.g. tail752186.ts.net>] [--dry-run]")
+    if not new or new == old:
+        sys.exit(f"current tailnet suffix unknown or still {old!r}: set TAILNET_SUFFIX or run tailnet-sync ({TAILNET_ENV_FILES[0]})")
+    with open(F + ".lock", "w") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        d = load()
+        lines, missing = rehost(d["items"], old, new, os.environ.get("REPORTS_WEB_DIR") or os.path.expanduser("~/Documents/reports/web"))
+        if lines and not dry:
+            d["updated"] = time.strftime("%Y-%m-%d %H:%M %Z")
+            tmp = F + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(d, f, indent=0, ensure_ascii=False)
+            os.replace(tmp, F)
+    print("\n".join(("(dry run) " if dry else "") + x for x in lines + missing) if lines or missing else "nothing to rehost")
+elif cmd == "title" and len(a) >= 3:
+    # Card job-title-follows-answer (owner 2026-10-29): an owner answer that changes a job's scope retitles the card
+    # and its Herdr job tab, so the board and tab never show the old scope ("Take LEAPS live" after "disarm").
+    import subprocess
+    new = re.sub(r"\s+", " ", " ".join(a[2:])).strip()
+    if not new:
+        sys.exit("usage: fm title <id> <new title>")
+    with open(F + ".lock", "w") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        d = load()
+        it = next((i for i in d["items"] if i.get("id") == a[1]), None)
+        if not it:
+            sys.exit(f"no item {a[1]}")
+        old = str(it.get("t") or "")
+        if old == new:
+            # Same title: no write, no tab rename (each rename may also rename the mirrored Discord channel, 2 per 10 min).
+            print(f"{a[1]} title unchanged")
+            sys.exit(0)
+        if old:
+            it["tPrev"] = old
+        it["t"] = new
+        touch(it)  # bookkeeping only, like fm tag: `changed` stays the status time
+        d["updated"] = time.strftime("%Y-%m-%d %H:%M %Z")
+        tmp = F + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(d, f, indent=0, ensure_ascii=False)
+        os.replace(tmp, F)
+    print(f"{a[1]} title -> {new}")
+    # The job tab: keep its leading emoji, replace the words. Only Herdr pane/tab ids; units have no tab.
+    raw = it.get("job") or ""
+    jobs = [str(j).strip() for j in (raw if isinstance(raw, list) else str(raw).split(","))]
+    jobs = [j for j in jobs if re.match(r"^\w+:[pt]\w+$", j)]
+    # Trading cards: the tab name shows on the board as-is, so money/size words in a title never go there.
+    trading = bool(re.search(r"trad|ibkr|crown|\bmarkets?\b|\boptions?\b|portfolio", f"{it.get('area') or ''} {it.get('stack') or ''}".lower()))
+    if trading and jobs:
+        print("tab not renamed: trading card (the board shows tab names)")
+    if jobs and not trading and os.environ.get("FM_NO_HERDR") != "1":
+        try:
+            panes = json.loads(subprocess.run(["herdr", "pane", "list"], capture_output=True, text=True, timeout=5).stdout)["result"]["panes"]
+            tabs = json.loads(subprocess.run(["herdr", "tab", "list"], capture_output=True, text=True, timeout=5).stdout)["result"]["tabs"]
+        except Exception:
+            panes, tabs = [], []
+        for j in jobs:
+            tid = next((p.get("tab_id") for p in panes if p.get("pane_id") == j), None) or (j if any(t.get("tab_id") == j for t in tabs) else None)
+            tab = next((t for t in tabs if t.get("tab_id") == tid), None)
+            if not tab:
+                continue
+            lead = re.match(r"^(\S+)\s", str(tab.get("label") or ""))
+            emoji = lead.group(1) if lead and not re.search(r"\w", lead.group(1)) else ""
+            short = new if len(new) <= 40 else new[:39].rsplit(" ", 1)[0] + "…"
+            label = f"{emoji} {short}".strip()
+            r = subprocess.run(["herdr", "tab", "rename", tid, label], capture_output=True, text=True, timeout=5)
+            print(f"tab {tid} -> {label}" if r.returncode == 0 else f"tab {tid}: rename failed")
 elif cmd == "get" and len(a) == 2:
     print(json.dumps(next((i for i in load()["items"] if i.get("id") == a[1]), None), ensure_ascii=False))
 elif cmd == "needs":
+    # Card needs-ntfy-live-step: the same gate as the Needs-you board (a live menu/Approve/secret-drop q), fm_steps.py.
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    import fm_steps
+    ids = fm_steps.live_step_ids()
     for i in load()["items"]:
-        if i["s"] in OWNER_STATES and str(i.get("action") or "").strip() and not i.get("queued"):
+        if fm_steps.needs_group(i, ids):
             print(f"{i.get('id', '?')} | {i['s']} | {i['t'][:80]}")
 elif cmd == "set" and len(a) >= 3 and a[2] in STATUSES:
+    if REOPEN and a[2] == "done":
+        sys.exit("--reopen cannot be used when setting a card to done")
     action = None
     if "--action" in a:
         k = a.index("--action")
         if k + 1 >= len(a) or not a[k + 1].strip():
             sys.exit("--action needs the owner's step(s)")
         action = a[k + 1].strip(); a = a[:k] + a[k + 2:]
+    if action and a[2] == "done":
+        sys.exit("--action cannot be used when setting a card to done")
+    # Card pr-lifecycle-guard (owner hard rule 2026-11-25): a card whose own PR (field l) is still OPEN does not close
+    # as done ("superseded") unless a follow-up card that is not done, or a card with a live job, owns the PR. Checked
+    # before the lock (gh call). fm-prwatch (closes on merge) and fm-autoclear R11 (applies a done receipt, which
+    # fm receipt checked) are exempt; a gh error lets the write through (the PR guard tick catches it).
+    _auto = os.environ.get("FM_AUTO") or ""
+    if a[2] == "done" and not _auto.startswith(("fm-prwatch", "R11 receipt")):
+        _cur = next((i for i in load()["items"] if i.get("id") == a[1]), None)
+        if _cur and _cur.get("s") != "done" and re.search(r"/(?:pull|merge_requests)/\d+", str(_cur.get("l") or "")):
+            try:
+                sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+                import fm_prguard
+                _ref = fm_prguard.close_refusal(_cur, load()["items"], os.path.dirname(F),
+                                                os.environ.get("FM_PRWATCH_RUNNING") or os.path.join(os.path.dirname(F), "running.json"))
+            except Exception as e:  # never block a write on a broken checker
+                print(f"warning: PR close check skipped: {e}", file=sys.stderr); _ref = None
+            if _ref:
+                sys.exit(_ref)
     with open(F + ".lock", "w") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
         d = load()
@@ -649,6 +1435,51 @@ elif cmd == "set" and len(a) >= 3 and a[2] in STATUSES:
         if FROM is not None and it.get("s") not in FROM:
             print(f"card moved: {a[1]} is {it.get('s')}, expected {','.join(sorted(FROM))}; nothing written", file=sys.stderr)
             sys.exit(MOVED)
+        if NOT_REOPENED_AFTER is not None:
+            if it.get("queued"):
+                print(f"card queued: {a[1]} has an unread owner reply; nothing written", file=sys.stderr)
+                sys.exit(MOVED)
+            rm = _valid_reopened_ms(it.get("reopenedAt"))
+            if rm is not None and (NOT_REOPENED_AFTER == "any" or int(rm) // 1000 > NOT_REOPENED_AFTER // 1000):
+                print(f"card reopened: {a[1]} reopenedAt={int(rm)}; nothing written", file=sys.stderr)
+                sys.exit(MOVED)
+        if EXPECT_PR is not None:
+            cur_pr = _item_pr_key(it)
+            if cur_pr != EXPECT_PR:
+                print(f"card PR moved: {a[1]} has {cur_pr or '(none)'}, expected {EXPECT_PR}; nothing written", file=sys.stderr)
+                sys.exit(MOVED)
+        if os.environ.get("FM_AUTO") and a[2] in OWNER_STATES and it.get("queued"):
+            sys.exit(f"{a[1]} is queued (the owner responded); fm-autoclear may not move it back to {a[2]}")
+        # Card autogrind-auto-decider (owner 2026-11-19) & ux-audit-c (2026-12-07): a card whose question was
+        # auto-decided by the bot or already answered in asks.json has no owner step, so waiting/open becomes partial
+        # and stale q/action are cleared atomically.
+        if a[2] in ("waiting", "open"):
+            old_q = it.get("q")
+            if auto_decision(old_q):
+                print(f"{a[1]}: its question was auto-decided by the bot ({old_q}); no owner step, so partial "
+                      f"instead of {a[2]}", file=sys.stderr)
+                a[2] = "partial"
+                if not it.get("queued"):
+                    a = a[:3] + [f"🤖 auto-decided (owner rule 2026-11-19, no hard gate): {old_q}"]
+                else:
+                    a = a[:3]
+                it.pop("q", None)
+                it.pop("action", None)
+                action = None
+            else:
+                import fm_steps
+                ans_summary = fm_steps.answered_ask(old_q)
+                if ans_summary:
+                    print(f"{a[1]}: its question was already answered ({ans_summary}, {old_q}); no owner step, so partial "
+                          f"instead of {a[2]}", file=sys.stderr)
+                    a[2] = "partial"
+                    if not it.get("queued"):
+                        a = a[:3] + [f"📨 already answered ({ans_summary}): {old_q}"]
+                    else:
+                        a = a[:3]
+                    it.pop("q", None)
+                    it.pop("action", None)
+                    action = None
         # Guards apply only to a real state change, so note rewrites (fm-autoclear R5-R7) still work.
         if a[2] == "open" and it.get("s") != "open" and not it.get("q"):
             sys.exit("open = an unanswered owner question: set its link first with fm q <id> <discord-url>")
@@ -657,24 +1488,63 @@ elif cmd == "set" and len(a) >= 3 and a[2] in STATUSES:
         if a[2] in ("waiting", "open") and not (action or str(it.get("action") or "").strip()):
             sys.exit(f"{a[2]} = the owner must act: give the concrete step(s) with --action \"<step>; <step>\" (owner 2026-10-25). Not for bug reports, FYIs or agent work")
         if action:
+            if not has_menu_link(it.get("q")):
+                sys.exit(ACTION_NEEDS_Q)
             it["action"] = action
         if a[2] == "running" and it.get("s") != "running" and not it.get("job"):
             sys.exit("running = a live job works on it: set fm field <id> job <tab label|code|unit> first")
-        if os.environ.get("FM_AUTO") and a[2] in OWNER_STATES and it.get("queued"):
-            sys.exit(f"{a[1]} is queued (the owner responded); fm-autoclear may not move it back to {a[2]}")
         if a[2] == "partial":
             if it.get("queued") and it.get("s") in OWNER_STATES:
                 it["queuedFrom"] = it["s"]
         else:
+            # Post-review M2 (card fm-stuck-states-post-review): an answered card that a person or agent moves back to
+            # planned keeps the answer time as triesFrom, so fm-autogrind's retry count restarts there ("Try once more").
+            # Parking it in backlog, any other state and automated writers (FM_AUTO: fm-audit's 30-min "answered"
+            # reconcile reads no answer text, so it could restart a card the owner parked or dropped) do not.
+            # post-review R3-m2: never a future time (`fm field <id> queued <future>` must not turn the retry cap off)
+            q_ms = int(it["queued"]) if str(it.get("queued") or "").isdigit() else 0
+            if a[2] == "planned" and 0 < q_ms <= time.time() * 1000 + 60_000 and not os.environ.get("FM_AUTO"):
+                it["triesFrom"] = q_ms
+            if it.get("queued") and a[2] not in OWNER_STATES and not action:
+                # post-review R2-M1: the owner's answer ended the owner step (e.g. "Answer the autogrind retry
+                # question"); a kept action would hold the card as "owner action open" with no new ask
+                it.pop("action", None)
             it.pop("queued", None)  # done/running/new question: the queued badge ends
             it.pop("queuedFrom", None)
+        old_s = it.get("s")
+        now_ms = int(time.time() * 1000)
+        # Card bot-ask-closes-on-card: the bot keeps a menu posted after this time live (a new question, no leftover).
+        if a[2] == "done" and old_s != "done":
+            it["doneAt"] = now_ms
+        elif a[2] != "done":
+            it.pop("doneAt", None)
+        # Card fm-prwatch-reopen-guard: record reopenedAt (+ reopenedPr when l holds a PR/MR) on non-auto leave-done
+        # or explicit --reopen so fm-prwatch does not close the reopened card on an older merged/closed PR.
+        if a[2] == "done":
+            it.pop("reopenedAt", None)
+            it.pop("reopenedPr", None)
+        elif (old_s == "done" and not os.environ.get("FM_AUTO")) or REOPEN:
+            it["reopenedAt"] = now_ms
+            cur_pr = _item_pr_key(it)
+            if cur_pr:
+                it["reopenedPr"] = cur_pr
+            elif old_s == "done":
+                it.pop("reopenedPr", None)
         it["s"] = a[2]
         if len(a) > 3:
             it["n"] = " ".join(a[3:])
         if STOP_JOB:
             it.pop("job", None)
+        if STOP_JOB or REOPEN or (old_s == "done" and a[2] != "done"):
+            it.pop("boatMrPending", None)
         if a[2] == "done":
             it.pop("q", None)
+            it.pop("action", None)
+        elif not action and a[2] == "running":
+            it.pop("action", None)
+        elif not action and old_s in ("waiting", "open") and a[2] in ("planned", "partial", "backlog"):
+            if not fm_gates.is_owner_errand(it):
+                it.pop("action", None)
         if os.environ.get("FM_AUTO"):
             it["auto"] = time.strftime("%Y-%m-%d %H:%M") + " " + os.environ["FM_AUTO"][:120]
         else:
@@ -689,12 +1559,18 @@ elif cmd == "set" and len(a) >= 3 and a[2] in STATUSES:
             json.dump(d, f, indent=0, ensure_ascii=False)
         os.replace(tmp, F)
     print(f"{a[1]} -> {a[2]}")
+    if a[2] in ("waiting", "open") and it.get("q") and not os.environ.get("FM_AUTO"):
+        sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+        import fm_steps
+        w = fm_steps.q_warning(it.get("q"))
+        if w:
+            print(f"{a[1]}: {w}", file=sys.stderr)
     if unlinked:
         print(f"{a[1]}: parked; blocker link removed on {', '.join(map(str, unlinked))}")
     if STOP_JOB:
         n = drop_spawn_queue(a[1])
         print(f"{a[1]}: job unlinked" + (f"; {n} queued spawn(s) removed" if n else ""))
-        # A stop ends the job: its claims end too. A pause (pause-all, finance yield) keeps them for the resume; they
+        # A stop ends the job: its claims end too. A pause (pause-all, IBKR yield) keeps them for the resume; they
         # still expire 30 min after the last beat (card agent-coordination-protocol).
         n = coord_release(a[1]) if STOP_WORD == "Stopped" else 0
         if n:
@@ -709,6 +1585,8 @@ elif cmd == "q" and len(a) == 3:
             sys.exit(f"no item {a[1]}")
         if a[2] == "-":
             it.pop("q", None)
+            if it.get("s") not in OWNER_STATES and not fm_gates.is_owner_errand(it) and not it.get("queued"):
+                it.pop("action", None)
         else:
             it["q"] = a[2]
         tidy(it)
@@ -719,6 +1597,12 @@ elif cmd == "q" and len(a) == 3:
             json.dump(d, f, indent=0, ensure_ascii=False)
         os.replace(tmp, F)
     print(f"{a[1]} q -> {a[2]}")
+    if a[2] != "-" and it.get("s") in ("waiting", "open", "blocked"):
+        sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+        import fm_steps
+        w = fm_steps.q_warning(a[2])
+        if w:
+            print(f"{a[1]}: {w}", file=sys.stderr)
 elif cmd == "action" and len(a) == 3:
     with open(F + ".lock", "w") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
@@ -726,6 +1610,9 @@ elif cmd == "action" and len(a) == 3:
         it = next((i for i in d["items"] if i.get("id") == a[1]), None)
         if not it:
             sys.exit(f"no item {a[1]}")
+        if FROM is not None and it.get("s") not in FROM:
+            print(f"card moved: {a[1]} is {it.get('s')}, expected {','.join(sorted(FROM))}; nothing written", file=sys.stderr)
+            sys.exit(MOVED)
         if a[2] == "-":
             if it.get("s") in ("waiting", "open"):
                 sys.exit(f"{a[1]} is {it['s']}: move it to another state before removing its action")
@@ -733,6 +1620,10 @@ elif cmd == "action" and len(a) == 3:
         elif not a[2].strip():
             sys.exit("action needs the owner's step(s)")
         else:
+            # Card owner-gate-false-positives-1127: an owner ERRAND (owner field or owner-manual tag on a parked card)
+            # is the owner's own step, not a decision, so it needs no menu; the dashboard shows "👤 your errand".
+            if not has_menu_link(it.get("q")) and not fm_gates.is_owner_errand(it):
+                sys.exit(ACTION_NEEDS_Q)
             it["action"] = a[2].strip()
         tidy(it)
         touch(it)
@@ -744,7 +1635,19 @@ elif cmd == "action" and len(a) == 3:
     print(f"{a[1]} action -> {a[2]}")
 elif cmd == "field" and len(a) == 4 and a[2] == "q":
     sys.exit("set the question link with: fm q <id> <discord-url>")
-elif cmd == "field" and len([x for x in a if x != "--force"]) == 4 and a[2] in FIELDS:
+elif cmd == "field" and len([x for x in a if x != "--force"]) in (4, 6) and len(a) >= 4 and a[2] in FIELDS and (
+        len([x for x in a if x != "--force"]) == 4 or "--owner-answer" in a):
+    owner_src = None
+    if "--owner-answer" in a:
+        k = a.index("--owner-answer")
+        if a[2] != "risk" or k + 1 >= len(a):
+            sys.exit("--owner-answer <discord message url> goes only with: fm field <id> risk <value>")
+        owner_src = a[k + 1]
+        need_discord("--owner-answer", owner_src)
+        if auto_decision(owner_src, include_reversed=True):
+            sys.exit("--owner-answer: that link is a bot auto-decision (🤖 line), not an owner answer. Lowering a risk "
+                     "needs the owner's own answer (owner rule 2026-11-19: risk settings stay an owner gate).")
+        a = a[:k] + a[k + 2:]
     force = "--force" in a
     a = [x for x in a if x != "--force"]
     if a[2] == "src":
@@ -757,6 +1660,53 @@ elif cmd == "field" and len([x for x in a if x != "--force"]) == 4 and a[2] in F
                 sys.exit(f"bootGate now: cannot read the boot id ({e})")
         if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", a[3]):
             sys.exit("bootGate takes `now` or a boot id (/proc/sys/kernel/random/boot_id)")
+    if a[2] == "priority" and a[3] != "-":
+        p = {"urgent": "p0", "high": "p1", "normal": "p2", "medium": "p2", "low": "p3"}.get(a[3].lower(), a[3].lower())
+        if p not in ("p0", "p1", "p2", "p3"):
+            sys.exit("priority takes p0 (urgent), p1 (high), p2 (normal), p3 (low) or -")
+        a[3] = p
+    if a[2] == "risk" and a[3] != "-":
+        a[3] = a[3].lower()
+        if a[3] not in RISKS:
+            sys.exit(f"risk takes {'|'.join(RISKS)} or -")
+    if a[2] == "triesFrom" and a[3] != "-":
+        # post-review R2-m3: epoch ms, not in the future (a future value would turn the retry cap off for good; text
+        # crashed fm-autogrind's skip heal). `now` = this moment.
+        now_ms = int(time.time() * 1000)
+        a[3] = str(now_ms) if a[3] == "now" else a[3]
+        if not a[3].isdigit() or int(a[3]) > now_ms + 60_000:
+            sys.exit("triesFrom takes `now`, epoch ms no later than now, or -")
+    if a[2] in ("riskBy", "riskSrc"):
+        sys.exit(f"{a[2]} is written by fm together with risk (fm field <id> risk <value> [--owner-answer <url>])")
+    if a[2] == "until" and a[3] != "-" and not fm_gates.until_valid(a[3]):
+        sys.exit("until takes an ISO date or date-time, e.g. 2026-11-20T16:05-05:00 (no zone = local time), or -")
+    if a[2] == "window" and a[3] != "-":
+        a[3] = a[3].lower()
+        if a[3] not in fm_gates.WINDOWS:
+            sys.exit(f"window takes {'|'.join(fm_gates.WINDOWS)} or -")
+    if a[2] == "boatOnly" and a[3] != "-":
+        if a[3].strip().lower() not in ("1", "true", "yes", "on"):
+            sys.exit("boatOnly takes 1 (the job runs only on Boat, never on the rig) or - (card boat-only-guard-and-watchdog)")
+        a[3] = "1"
+    if a[2] == "boatOnly" and a[3] == "-" and os.environ.get("FM_ISOLATE_ACTIVE") == "1":
+        # The owner's Boat-only rule: a sandboxed job (the job it holds back) never lifts it (review finding).
+        sys.exit("boatOnly is an owner rule: a sandboxed job cannot remove it; ask the owner (FIRSTMATE) instead")
+    if a[2] == "boatMrPending":
+        if os.environ.get("FM_ISOLATE_ACTIVE") == "1":
+            sys.exit("boatMrPending is managed by fm-boat-worker: a sandboxed job cannot modify it")
+        if a[3] != "-":
+            now_ms = int(time.time() * 1000)
+            a[3] = str(now_ms) if a[3] == "now" else a[3]
+            if not a[3].isdigit() or int(a[3]) < 1_000_000_000_000 or int(a[3]) > now_ms + 60_000:
+                sys.exit("boatMrPending takes `now`, epoch ms no later than now, or -")
+    if a[2] == "boat" and a[3] != "-":
+        v = a[3].strip()
+        if v.lower() in ("auto", "off"):
+            a[3] = v.lower()
+        elif re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", v):
+            a[3] = v
+        else:
+            sys.exit("boat takes `auto`, `off`, a valid Boat env name ([A-Za-z0-9][A-Za-z0-9._-]{0,63}), or -")
     if a[2] == "job" and a[3] != "-" and not force:
         check_job_tags(a[1], [x.strip() for x in a[3].split(",") if x.strip()])
     with open(F + ".lock", "w") as lk:
@@ -765,8 +1715,51 @@ elif cmd == "field" and len([x for x in a if x != "--force"]) == 4 and a[2] in F
         it = next((i for i in d["items"] if i.get("id") == a[1]), None)
         if not it:
             sys.exit(f"no item {a[1]}")
+        if FROM is not None and it.get("s") not in FROM:
+            print(f"card moved: {a[1]} is {it.get('s')}, expected {','.join(sorted(FROM))}; nothing written", file=sys.stderr)
+            sys.exit(MOVED)
         if a[2] in ("blockedBy", "blocks") and a[3] != "-":
             refuse_links(d["items"], a[1], a[2], [x.strip() for x in a[3].split(",") if x.strip()], force)
+        # Card fm-isolate-rig-ingest-profile (security review): risk ingest-install + the autostart field give the next
+        # auto start the OpenBB key and a RemoteVPS shell. A job inside the sandbox may not make that pair itself (raise a
+        # released card to ingest-install, or release an ingest-install card); FIRSTMATE or the owner does it.
+        _yes = ("1", "true", "yes", "on")  # the readers strip too (fm_isolate.card_released, fm-autogrind ingest_ok)
+        if os.environ.get("FM_ISOLATE_ACTIVE") == "1" and a[3].strip() != "-" and (  # also with --owner-answer (review r2)
+                (a[2] == "risk" and a[3].strip().lower() == "ingest-install"
+                 and str(it.get("risk") or "").strip().lower() != "ingest-install"
+                 and str(it.get("autostart") or "").strip().lower() in _yes)
+                or (a[2] == "autostart" and a[3].strip().lower() in _yes
+                    and str(it.get("risk") or "").strip().lower() == "ingest-install")):
+            sys.exit(f"{a[1]}: a sandboxed job cannot release an ingest-install card (risk ingest-install + autostart); "
+                     "ask FIRSTMATE or the owner to set it (card fm-isolate-rig-ingest-profile)")
+        if a[2] == "risk":
+            # Card fm-stuck-states-forensic: fm-autogrind trusts a declared risk, so an agent may not lower a dangerous
+            # value (orders, arming, engine-deploy, ...) to a safe one; only an owner answer (--owner-answer) may.
+            old = str(it.get("risk") or "").lower()
+            new = a[3] if a[3] != "-" else ""
+            # Review B1: service-deploy (needs the owner's release and the window) is lowered to code/research only by
+            # the owner too, so an agent cannot skip the release. Card fm-isolate-rig-ingest-profile: the same for every
+            # elevated value (fm_gates.ELEVATED, each with its own sandbox profile), also service-deploy -> ingest-install
+            # (that drops the market-hours window); ingest-install -> service-deploy raises the gate and is allowed.
+            if (old in fm_gates.DANGEROUS and new not in fm_gates.DANGEROUS
+                    or old in fm_gates.ELEVATED and fm_gates.risk_rank(new) < fm_gates.risk_rank(old)) \
+                    and not owner_src:  # also to -, unknown or kb-build (drift report 2)
+                sys.exit(f"{a[1]} has risk {old}; lowering it needs the owner's answer: fm field {a[1]} risk {a[3]} "
+                         "--owner-answer <discord message url>")
+            if new:
+                it["riskBy"] = "owner" if owner_src else who()
+                if owner_src:
+                    it["riskSrc"] = owner_src
+                else:
+                    it.pop("riskSrc", None)
+            else:
+                it.pop("riskBy", None); it.pop("riskSrc", None)
+        if a[2] == "l" and a[3] != "-":
+            new_pr = _pr_key(a[3])
+            prev_pr = it.get("reopenedPr") or _pr_key(it.get("l"))
+            if new_pr is not None and new_pr != prev_pr:
+                it.pop("reopenedAt", None)
+                it.pop("reopenedPr", None)
         if a[3] == "-":
             it.pop(a[2], None)
         elif a[2] in LISTS and "," in a[3]:
@@ -776,15 +1769,30 @@ elif cmd == "field" and len([x for x in a if x != "--force"]) == 4 and a[2] in F
         else:
             it[a[2]] = a[3]
         tidy(it)
-        if a[2] != "auto":
+        if a[2] not in ("auto", "boatMrPending"):
             touch(it)  # bookkeeping: only the ?since= stamp + by, so `changed` stays the status time (fm-autoclear R1)
-        if os.environ.get("FM_AUTO") and a[2] != "auto":
+        if os.environ.get("FM_AUTO") and a[2] not in ("auto", "boatMrPending"):
             it["auto"] = time.strftime("%Y-%m-%d %H:%M") + " " + os.environ["FM_AUTO"][:120]
         d["updated"] = time.strftime("%Y-%m-%d %H:%M %Z")
         tmp = F + ".tmp"
         with open(tmp, "w") as f:
             json.dump(d, f, indent=0, ensure_ascii=False)
         os.replace(tmp, F)
+        if a[2] in ("risk", "autostart"):
+            # Card bwrap-elevated-profile-release-store: the release proof lives in a host-only store (read-only in
+            # the job sandbox); fm_isolate.profile_for_card and fm-autogrind require it next to the card fields.
+            import fm_release_store
+            # A test tracker (FM_ITEMS/FM_DIR/REPORTS_WEB_DIR elsewhere) keeps its records next to it, never in the
+            # live store (test runs leaked markers into ~/.local/state/fm-spawn/releases, 2026-11-28).
+            _live = os.path.join(os.path.expanduser("~/Documents/reports/web"), "firstmate", "items.json")
+            _rh = None if os.path.realpath(F) == os.path.realpath(_live) else os.path.dirname(os.path.abspath(F))
+            if a[2] == "risk" and os.environ.get("FM_RISK_NO_MARKER") != "1":  # host-only marker: the risk a host fm field wrote (a job's items.json write is not)
+                _mn = fm_release_store.set_host_risk(a[1], "" if a[3] == "-" else a[3].strip().lower(), home=_rh)
+                if _mn and os.environ.get("FM_ISOLATE_ACTIVE") != "1":
+                    print(f"{a[1]}: {_mn}", file=sys.stderr)
+            _note = fm_release_store.sync_card(it, by=f"fm field ({who()})", grant_ok=a[2] == "autostart", home=_rh)
+            if _note:
+                print(f"{a[1]}: {_note}", file=sys.stderr)
     print(f"{a[1]} {a[2]} -> {a[3]}")
 elif cmd == "add" and len(a) >= 5 and a[2] in STATUSES:
     rest = a[4:]; note = ""; links = {}
@@ -799,21 +1807,98 @@ elif cmd == "add" and len(a) >= 5 and a[2] in STATUSES:
             if k + 1 >= len(rest):
                 sys.exit(f"{flag} needs a value")
             links[flag[2:]] = rest[k+1]; rest = rest[:k] + rest[k+2:]
+    if "--risk" in rest:  # card autogrind-starve-1116: structured risk at creation
+        k = rest.index("--risk")
+        if k + 1 >= len(rest) or rest[k + 1].lower() not in RISKS:
+            sys.exit(f"--risk takes {'|'.join(RISKS)}")
+        links["risk"] = rest[k + 1].lower(); links["riskBy"] = who(); rest = rest[:k] + rest[k + 2:]
+    place = {}  # card parked-card-trace-autostart: where autogrind runs the card (repo folder, host)
+    for flag in ("--repo", "--host", "--rig-need"):  # --rig-need: card boat-override-guard (host rig holds only with it)
+        if flag in rest:
+            k = rest.index(flag)
+            if k + 1 >= len(rest) or not rest[k + 1].strip():
+                sys.exit(f"{flag} needs a value")
+            place["rigNeed" if flag == "--rig-need" else flag[2:]] = rest[k + 1].strip(); rest = rest[:k] + rest[k + 2:]
     for k, v in links.items():
-        if k != "action":
+        if k not in ("action", "risk", "riskBy"):
             need_discord(k, v)
     if a[2] in ("waiting", "open") and "action" not in links:
         sys.exit(f"{a[2]} cards need --action \"<step>; <step>\": the concrete step(s) only the owner can do (owner 2026-10-25)")
     if a[2] == "waiting" and "q" not in links:
         sys.exit("waiting cards need --q <menu message url> (an ask menu or Approve button; owner 2026-10-25)")
+    if "action" in links and "q" not in links:
+        sys.exit(ACTION_NEEDS_Q)
     if a[2] == "blocked" and not ({"q", "src"} & links.keys()):
         sys.exit("waiting/blocked cards need --q <question url> or --src <message url>")
+    why_nf = None
+    if "--why-not-fixed" in rest:
+        k = rest.index("--why-not-fixed")
+        if k + 1 >= len(rest):
+            sys.exit("--why-not-fixed needs \"<kind>: <text>\"")
+        why_nf = rest[k + 1]; rest = rest[:k] + rest[k + 2:]
     if "--" in rest: k = rest.index("--"); note = " ".join(rest[k+1:]); rest = rest[:k]
+    # Card ux-audit-c: never create a waiting/open card linked to an auto-decided or already-answered menu.
+    if a[2] in ("waiting", "open") and links.get("q"):
+        add_q = links["q"]
+        if auto_decision(add_q):
+            print(f"{a[1]}: its question was auto-decided by the bot ({add_q}); creating as partial instead of {a[2]}", file=sys.stderr)
+            a[2] = "partial"
+            links.pop("q", None)
+            links.pop("action", None)
+            note = f"🤖 auto-decided (owner rule 2026-11-19, no hard gate): {add_q}"
+        else:
+            import fm_steps
+            ans_summary = fm_steps.answered_ask(add_q)
+            if ans_summary:
+                print(f"{a[1]}: its question was already answered ({ans_summary}, {add_q}); creating as partial instead of {a[2]}", file=sys.stderr)
+                a[2] = "partial"
+                links.pop("q", None)
+                links.pop("action", None)
+                note = f"📨 already answered ({ans_summary}): {add_q}"
+    # Card backlog-burndown-autodecide (owner 2026-11-20; AGENTS.md "Fix on the spot"): a job pane that files a new
+    # card (no --src: not an owner request) says why it did not fix it in the same job. Bots, timers, FIRSTMATE runs
+    # and the owner are no job panes. FM_FOUND_BY_GUARD=0 turns the guard off.
+    job_pane = who().startswith("pane:") and "src" not in links and os.environ.get("FM_FOUND_BY_GUARD", "1") != "0"
+    found_by = ""
+    if job_pane:
+        m = re.fullmatch(r"\s*([a-z-]+)\s*:\s*(.{10,})", why_nf or "", re.S)
+        if not m or m.group(1) not in FOUND_KINDS:
+            sys.stderr.write(
+                "fm add from a job pane files a follow-up card: fix it on the spot inside your job's scope instead "
+                "(AGENTS.md \"Fix on the spot\"). File it only with --why-not-fixed \"<kind>: <why, 10+ chars>\", kind one of "
+                f"{' | '.join(FOUND_KINDS)}.\n  Example: fm add {a[1]} backlog {a[3]} \"<title>\" --why-not-fixed "
+                "\"too-large: needs a schema migration and its own review\" -- Found by card <your card>: <what>\n")
+            sys.exit(2)
+        found_by = job_card_of(os.environ.get("HERDR_PANE_ID", "")) or who()
+    if why_nf:
+        m = re.fullmatch(r"\s*([a-z-]+)\s*:\s*(.+)", why_nf, re.S)
+        note = (note + " " if note else "") + (f"Not fixed on the spot ({m.group(1)}): {m.group(2).strip()}" if m
+                                               else f"Not fixed on the spot: {why_nf.strip()}")
+    if place.get("repo"):
+        rp = os.path.realpath(os.path.expanduser(place["repo"]))
+        if "-wt-" in os.path.basename(rp) or not os.path.exists(os.path.join(rp, ".git")):
+            sys.exit(f"--repo {place['repo']}: not a git repo top folder (worktrees are refused)")
+        place["repo"] = rp
+    is_other_repo = bool(why_nf and re.match(r"\s*other-repo\s*:", why_nf))
     with open(F + ".lock", "w") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
         d = load()
         if any(i.get("id") == a[1] for i in d["items"]): sys.exit(f"id exists: {a[1]}")
+        if is_other_repo:  # review: derive only for other-repo follow-ups (under lock so found_by lookup is consistent)
+            caller_repo = _caller_repo(found_by, d["items"])
+            for k, v in derive_place(why_nf, note, place, caller_repo=caller_repo, title=" ".join(rest)).items():
+                place.setdefault(k, v)
+        if is_other_repo and not place.get("repo"):
+            sys.stderr.write("fm add: other-repo card without a repo: autogrind cannot start it. Add --repo ~/Github/<cat>/<repo> "
+                             "(and --host rig when it must run on the rig).\n")
+        sim = similar_cards(d["items"], " ".join(rest), int(time.time() * 1000)) if job_pane else []
         new = {"id": a[1], "t": " ".join(rest), "area": a[3], "s": a[2], "n": note, "changed": time.strftime("%Y-%m-%d %H:%M"), "cts": int(time.time() * 1000), "by": who(), **links}
+        new["created"] = new["cts"]  # card backlog-burndown-autodecide: creation time; no other verb writes it
+        if found_by:
+            new["foundBy"] = found_by
+        new.update(place)
+        if a[2] == "done":
+            new["doneAt"] = new["cts"]
         tidy(new)
         d["items"].insert(0, new)
         d["updated"] = time.strftime("%Y-%m-%d %H:%M %Z")
@@ -821,12 +1906,90 @@ elif cmd == "add" and len(a) >= 5 and a[2] in STATUSES:
         with open(tmp, "w") as f: json.dump(d, f, indent=0, ensure_ascii=False)
         os.replace(tmp, F)
     print(f"added {a[1]}")
+    if job_pane:
+        for j, sid, st in sim:
+            print(f"  similar card: {sid} ({st}, score {j}): if it is the same work, run fm set {a[1]} done "
+                  f"\"merged into {sid}\" and add your note to {sid}")
+        try:
+            lp = os.path.join(os.environ.get("FM_STATE_DIR") or os.path.expanduser("~/.local/state/fm"), "found-by.jsonl")
+            os.makedirs(os.path.dirname(lp), exist_ok=True)
+            with open(lp, "a") as f:
+                f.write(json.dumps({"tsMs": int(time.time() * 1000), "job": found_by, "pane": os.environ.get("HERDR_PANE_ID", ""),
+                                    "id": a[1], "why": why_nf, "similar": [x[1] for x in sim]}, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
+elif cmd == "repair-cts":
+    # Card backlog-burndown-autodecide (2026-11-20): 55 restored cards had cts 0, shown as 12-31 (epoch 0 in ET).
+    dry = "--dry-run" in a
+
+    def snowflake_ms(url):
+        m = re.search(r"/(\d{17,20})/?$", str(url or ""))
+        return (int(m.group(1)) >> 22) + 1420070400000 if m else 0
+
+    def bad(v):
+        try:
+            return int(v) <= 0
+        except (TypeError, ValueError):
+            return True
+
+    with open(F + ".lock", "w") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        d = load()
+        good = [int(i["cts"]) for i in d["items"] if not bad(i.get("cts"))]
+        oldest = min(good) if good else int(time.time() * 1000)
+        fixed = 0
+        for it in d["items"]:
+            if not bad(it.get("cts")) or not it.get("id"):  # a card without id is left as is (design decision 5)
+                continue
+            ms, src = snowflake_ms(it.get("src")), "src"
+            if not ms:
+                ms, src = snowflake_ms(it.get("q")), "q"
+            if not ms:
+                try:
+                    ms, src = int(time.mktime(time.strptime(str(it.get("changed"))[:16], "%Y-%m-%d %H:%M")) * 1000), "changed"
+                except ValueError:
+                    ms, src = oldest, "oldest"
+            print(f"{it.get('id') or '(no id: ' + str(it.get('t'))[:40] + ')'} cts -> {ms} ({src})")
+            fixed += 1
+            if dry:
+                continue
+            it["cts"], it["ctsSrc"] = ms, src
+            if it.get("s") == "done" and not it.get("doneAt"):
+                it["doneAt"] = ms
+        if fixed and not dry:
+            tmp = F + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(d, f, indent=0, ensure_ascii=False)
+            os.replace(tmp, F)
+    print(f"repair-cts: {fixed} card(s) {'would change' if dry else 'changed'}")
+elif cmd == "outcomes":
+    # Card safo-outcome-log-routing: outcome log report (measurement only; never changes a model setting).
+    import fm_outcomes, fm_flow
+    _outcomes_default_path()
+    _oitems = {i.get("id"): i for i in load()["items"] if i.get("id")}
+
+    def _flow_of(card):
+        tp = fm_gates.task_file(_oitems.get(card) or {"id": card}, os.path.dirname(F))
+        return fm_flow.flow_from_files([tp] if tp else [])
+    sys.exit(fm_outcomes.cli(a[1:], receipts_dir=RECEIPTS, items=_oitems, flow_of=_flow_of))
+elif cmd == "live":
+    # Card ux-live-proof-reply: "live at <commit> since <time>" from the running bot build (GET /health → live).
+    import urllib.request
+    url = a[2] if len(a) > 2 else (os.environ.get("OMP_BOT_HEALTH_URL") or "http://127.0.0.1:47821/health")
+    try:
+        live = json.load(urllib.request.urlopen(url, timeout=5)).get("live") or {}
+    except Exception as e:
+        sys.exit(f"cannot read {url}: {e}")
+    if not live.get("commit"):
+        sys.exit(f"{url} reports no live build (bot older than card ux-live-proof-reply, or not a git checkout)")
+    print(f"live at {live['commit'][:7]} since {live.get('since') or '?'}")
 elif cmd == "receipt" and len(a) >= 4 and a[2] in RESULTS:
     # Worker-done receipt (Orca #3, 2026-10-19). Only the receipt file is written here; fm-autoclear applies it to the card.
     iid = a[1]
     if not iid or "/" in iid or iid.startswith("."):
         sys.exit(f"bad card id: {iid}")
-    if not any(i.get("id") == iid for i in load()["items"]):
+    item = next((i for i in load()["items"] if i.get("id") == iid), None)
+    if item is None:
         sys.exit(f"no item {iid}")
     rest, ev, extra = a[3:], [], {}
     while "--evidence" in rest:
@@ -835,14 +1998,37 @@ elif cmd == "receipt" and len(a) >= 4 and a[2] in RESULTS:
             sys.exit("--evidence needs a value")
         ev.append(rest[k + 1][:300]); rest = rest[:k] + rest[k + 2:]
     for flag, key in (("--q", "q"), ("--src", "src"), ("--blocked-by", "blockedBy"), ("--verified", "verified"),
-                      ("--flow", "flow")):
+                      ("--flow", "flow"), ("--followup", "followup"), ("--until", "until"), ("--window", "window")):
         if flag in rest:
             k = rest.index(flag)
             if k + 1 >= len(rest):
                 sys.exit(f"{flag} needs a value")
             extra[key] = rest[k + 1][:300]; rest = rest[:k] + rest[k + 2:]
+    # Card safo-outcome-log-routing: outcome log flags (the line itself is written after the receipt file).
+    oflags = {}
+    for flag in ("--usage", "--review-rounds", "--ci-first-pass", "--reviewer-model"):
+        if flag in rest:
+            k = rest.index(flag)
+            if k + 1 >= len(rest):
+                sys.exit(f"{flag} needs a value")
+            oflags[flag] = rest[k + 1]; rest = rest[:k] + rest[k + 2:]
+    # The two value rules live here too (copy of fm_outcomes.flag_error), so they hold even when the module is missing.
+    if "--review-rounds" in oflags and not (re.fullmatch(r"\d{1,2}", oflags["--review-rounds"].strip())
+                                            and int(oflags["--review-rounds"]) <= 20):
+        sys.exit("--review-rounds takes a whole number 0-20 (fresh-context review/fix rounds; 0 = no review ran)")
+    if "--ci-first-pass" in oflags and oflags["--ci-first-pass"].strip().lower() not in ("yes", "no", "na"):
+        sys.exit("--ci-first-pass takes yes|no|na (yes = the first pipeline of the shipped change was green; na = no CI)")
     if "verified" in extra and extra["verified"] not in VERIFIED:
         sys.exit(f"--verified must be one of: {', '.join(VERIFIED)}")
+    # Card fm-stuck-states-forensic (b): a blocked receipt's time wait as structured fields (fm-autoclear R11 copies them).
+    if ("until" in extra or "window" in extra) and a[2] != "blocked":
+        sys.exit("--until/--window go only with a blocked receipt")
+    if "until" in extra and not fm_gates.until_valid(extra["until"]):
+        sys.exit("--until takes an ISO date or date-time, e.g. 2026-11-20T16:05-05:00 (no zone = local time)")
+    if "window" in extra:
+        extra["window"] = extra["window"].lower()
+        if extra["window"] not in fm_gates.WINDOWS:
+            sys.exit(f"--window takes {'|'.join(fm_gates.WINDOWS)}")
     if a[2] == "done":
         # Standard flow gate (owner 2026-10-31, card sdlc-standard-flow, flow.md): live|tests + evidence; full flow
         # also needs a CI/review item. Flow: --flow, else the card's task file / tasks/<id>.md `Flow:` line.
@@ -851,12 +2037,25 @@ elif cmd == "receipt" and len(a) >= 4 and a[2] in RESULTS:
         flow = extra.get("flow")
         if flow is not None and flow not in fm_flow.FLOWS:
             sys.exit("--flow must be full or short")
+        tp = fm_gates.task_file(item, os.path.dirname(F))
+        task_paths = [tp] if tp else []
         if flow is None:
-            item = next((i for i in load()["items"] if i.get("id") == iid), {})
-            tdir = os.path.join(os.path.dirname(F), "tasks")
-            flow = fm_flow.flow_from_files([os.path.expanduser(item.get("task") or ""),
-                                            os.path.join(tdir, iid + ".md"), os.path.join(tdir, iid + "-task.md")])
+            flow = fm_flow.flow_from_files(task_paths)
         refusal = fm_flow.done_gate(extra.get("verified"), ev, flow)
+        if not refusal:
+            refusal = fm_flow.live_proof_gate(
+                extra.get("verified"), ev, fm_flow.ux_proof_mode(iid, task_paths, item))
+        # Card safo-review-sha-gate (flow.md step 6): full flow also needs `Agent review: <sha>` (or `none (<reason>)`),
+        # and the SHA must name HEAD of the job checkout (cwd) or the same changes after a clean rebase.
+        if not refusal and flow == "full" and os.environ.get("FM_REVIEW_GATE", "1") != "0":
+            try:
+                import fm_review
+                refusal, _warns = fm_review.receipt_gate(ev, os.getcwd())
+            except Exception as e:  # fail closed (review round 3); FM_REVIEW_GATE=0 is the visible override
+                refusal, _warns = (f"full flow: the review freshness check failed ({type(e).__name__}: {e}). Fix the "
+                                   "cause, or rerun with FM_REVIEW_GATE=0 and say why in the summary."), []
+            for w in _warns:
+                print(f"warning: {w}", file=sys.stderr)
         if refusal:
             sys.exit(refusal)
         if flow:
@@ -870,9 +2069,53 @@ elif cmd == "receipt" and len(a) >= 4 and a[2] in RESULTS:
                      why="kept in the receipt; fm-autoclear will not copy it onto the card")  # missing id: warn only
     dnone = "--decisions-none" in rest
     rest = [x for x in rest if x != "--decisions-none"]
+    no_tg = "--no-time-gate" in rest
+    rest = [x for x in rest if x != "--no-time-gate"]
     summary = " ".join(rest).strip()
     if not summary:
         sys.exit("a receipt needs a summary")
+    # Card fm-receipt-prose-time-gate-guard: a prose time wait without --until/--window never auto-resumes; refuse it.
+    if (a[2] == "blocked" and not no_tg and not ({"until", "window", "q", "src", "blockedBy"} & extra.keys())):
+        tg = fm_gates.prose_time_gate(summary)
+        if tg:
+            sys.exit(f"blocked summary names a time gate ({tg!r}) but has no --until/--window, so the card would not "
+                     "resume on its own. Add --until <ISO, e.g. 2026-11-27T13:15-05:00> or --window "
+                     f"{'|'.join(fm_gates.WINDOWS)} (or --no-time-gate when the time is not a wait condition)")
+    # Card orphan-followup-pr-heal (owner 2026-11-16): a done receipt that says a PR is still open/pending names the
+    # card that finishes it (--followup <card>); without one, fm makes a planned "finish PR #N" card per PR here.
+    prs = []
+    if a[2] == "done":
+        try:
+            sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+            import fm_orphans
+            prs = [p for p in fm_orphans.promised_prs(summary, ev) if fm_orphans.own_repo(p[0])]
+        except Exception as e:  # never block a receipt on a broken checker
+            print(f"warning: follow-up PR check skipped: {e}", file=sys.stderr); prs = []
+        if extra.get("followup"):
+            fu = [x.strip() for x in extra["followup"].split(",") if x.strip()]
+            known = {i.get("id") for i in load()["items"]}
+            if [x for x in fu if x not in known]:
+                sys.exit(f"--followup: no card {', '.join(x for x in fu if x not in known)}")
+            extra["followup"] = fu
+    # Card pr-lifecycle-guard (owner hard rule 2026-11-25): a done receipt does not leave the card's own PR (field l)
+    # OPEN without an owner: merge it, close it with a reason, or name the card that finishes it (--followup).
+    if a[2] == "done" and re.search(r"/(?:pull|merge_requests)/\d+", str(item.get("l") or "")):
+        try:
+            sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+            import fm_prguard
+            _ref = fm_prguard.close_refusal(item, load()["items"], os.path.dirname(F),
+                                            os.environ.get("FM_PRWATCH_RUNNING") or os.path.join(os.path.dirname(F), "running.json"),
+                                            followup=extra.get("followup") or [])
+        except Exception as e:  # never block a receipt on a broken checker
+            print(f"warning: PR close check skipped: {e}", file=sys.stderr); _ref = None
+        if _ref:
+            sys.exit(_ref)
+    # A CI-wait stop names its PR URL so fm-spawn ci_watch and the PR guard can resume the card when CI ends (task
+    # template "PRs and CI waits"). A warning, not a refusal: a refused receipt would itself leave the job ownerless.
+    if a[2] == "blocked" and re.search(r"waiting on CI", summary, re.I) \
+            and not re.search(r"https://\S+/(?:pull|merge_requests)/\d+", " ".join([summary, *ev])):
+        print("warning: a \"waiting on CI\" receipt should name the PR URL (--evidence <PR URL>) so the card is resumed "
+              "when CI ends; another owner: --followup <card>", file=sys.stderr)
     if a[2] == "done" and not dnone and not extra.get("q"):
         sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
         try:
@@ -884,7 +2127,44 @@ elif cmd == "receipt" and len(a) >= 4 and a[2] in RESULTS:
             sys.exit(fm_decisions.REFUSE.format(where=f"{len(open_d)} item(s), first: {open_d[0][:120]}"))
     if dnone:
         extra["decisionsNone"] = True
+    # Card egm-visuals-gate (owner rule 2026-11-14): evidence that names an EGM document needs a picture (an image
+    # file in --evidence, or one the document embeds). done is refused; blocked/failed pass with pictureMissing.
+    # Kill switch ~/.config/omp-discord/egm-picture-gate.off; any checker error lets the receipt through.
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+        import fm_flow
+        pic = fm_flow.egm_picture_check(a[2], ev, card=iid)
+    except Exception as e:
+        print(f"warning: egm picture check skipped: {e}", file=sys.stderr); pic = None
+    if pic and pic["refuse"]:
+        print(fm_flow.picture_refusal(pic["doc"]), file=sys.stderr)
+        sys.exit(2)
+    if pic and pic["picture_missing"]:
+        extra["pictureMissing"] = True
+    if a[2] == "done" and prs and not extra.get("followup"):
+        # After every refusal gate (review P2): only a written receipt makes cards. Only OPEN PRs (gh) get one (review P1).
+        try:
+            src = next((i for i in load()["items"] if i.get("id") == iid), {})
+            made = []
+            for repo, num in prs:
+                if fm_orphans.pr_state(repo, num, timeout=15) != "OPEN":
+                    continue
+                cid, _new = fm_orphans.ensure_card(os.path.realpath(__file__), load()["items"], repo, num, iid, src.get("area"),
+                                                   f"done receipt of {iid} said this PR was still pending.",
+                                                   os.path.join(os.path.dirname(F), "tasks"), stack=src.get("stack"),
+                                                   owner=fm_orphans.needs_owner(repo, num, summary),
+                                                   src=src.get("src") or src.get("q"))
+                if cid:
+                    made.append(cid)
+            if made:
+                extra["followup"] = made
+                print(f"note: this receipt names open PR work; follow-up card(s): {', '.join(made)} "
+                      "(planned, fm-autogrind starts them). Pass --followup <card> to name your own.", file=sys.stderr)
+        except Exception as e:  # never block a receipt on the follow-up step; fm-orphanheal retries within 10 min
+            print(f"warning: follow-up card step skipped: {e}", file=sys.stderr)
     now = time.time()
+    _rhost = (os.environ.get("FM_RECEIPT_HOST") or "").strip().lower()
+    extra.setdefault("host", "boat" if _rhost == "boat" else "rig")
     rec = {"card": iid, "result": a[2], "summary": summary[:600], "evidence": ev[:20],
            "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(now)), "tsMs": int(now * 1000),
            "pane": os.environ.get("HERDR_PANE_ID", ""), "by": who(), **extra}
@@ -896,9 +2176,72 @@ elif cmd == "receipt" and len(a) >= 4 and a[2] in RESULTS:
         f.flush(); os.fsync(f.fileno())
     os.replace(tmp, path)
     print(f"receipt {iid} {a[2]} -> {path}")
+    if a[2] == "done":
+        try:
+            entry = _extract_answer_entry(rec)
+            with open(F + ".lock", "w") as lk:
+                fcntl.flock(lk, fcntl.LOCK_EX)
+                d = load()
+                it = next((i for i in d["items"] if i.get("id") == iid), None)
+                if it is not None and _append_answer(it, entry):
+                    d["updated"] = time.strftime("%Y-%m-%d %H:%M %Z")
+                    ftmp = F + ".tmp"
+                    with open(ftmp, "w") as f:
+                        json.dump(d, f, indent=0, ensure_ascii=False)
+                    os.replace(ftmp, F)
+        except Exception as e:
+            print(f"warning: append answer skipped: {e}", file=sys.stderr)
     n = coord_release(iid)  # the job ended: its claims and waits end too (card agent-coordination-protocol)
     if n:
         print(f"{iid}: {n} claim(s) released")
+    sys.stdout.flush()  # the receipt is complete here; the outcome step below only adds a log line
+    if str(os.environ.get("FM_OUTCOME_LOG", "1")).strip().lower() not in ("0", "off", "false", "no"):
+        try:
+            import fm_outcomes
+            _outcomes_default_path()
+            orec = dict(rec)
+            if not orec.get("flow"):  # failed/blocked receipts: the task file's Flow line
+                import fm_flow
+                tp = fm_gates.task_file(item, os.path.dirname(F))
+                orec["flow"] = fm_flow.flow_from_files([tp] if tp else [])
+            text = " ".join([summary, *ev])
+            rr = fm_outcomes.review_rounds(oflags.get("--review-rounds"), text)
+            ci = fm_outcomes.ci_first_pass(oflags.get("--ci-first-pass"), text)
+            orow, owarn = fm_outcomes.record_receipt(card=iid, result=a[2], item=item, rec=orec,
+                                                     usage_arg=oflags.get("--usage"), rounds=rr[0], rounds_src=rr[1],
+                                                     ci=ci[0], ci_src=ci[1], env=dict(os.environ), now_ms=rec["tsMs"],
+                                                     reviewer_model_arg=oflags.get("--reviewer-model"))
+            for w in owarn:
+                print(f"warning: {w}", file=sys.stderr)
+            t = orow.get("tokens") or {}
+            print(f"outcome logged: model {orow.get('model') or 'unknown'}, {t.get('total', 0):,} tokens, review rounds "
+                  f"{orow.get('reviewRounds') if orow.get('reviewRounds') is not None else '?'}, CI first pass "
+                  f"{ {True: 'yes', False: 'no', 'na': 'na'}.get(orow.get('ciFirstPass'), '?') }", file=sys.stderr)
+        except Exception as e:  # never block a receipt on the outcome log
+            print(f"warning: outcome log skipped: {type(e).__name__}: {e}", file=sys.stderr)
+elif cmd == "append-answer" and len(a) == 3:
+    iid = a[1]
+    try:
+        entry = json.loads(a[2])
+    except Exception as e:
+        sys.exit(f"bad answer json: {e}")
+    if not isinstance(entry, dict):
+        sys.exit("answer json must be an object")
+    with open(F + ".lock", "w") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        d = load()
+        it = next((i for i in d["items"] if i.get("id") == iid), None)
+        if it is None:
+            sys.exit(f"no item {iid}")
+        if _append_answer(it, entry):
+            d["updated"] = time.strftime("%Y-%m-%d %H:%M %Z")
+            ftmp = F + ".tmp"
+            with open(ftmp, "w") as f:
+                json.dump(d, f, indent=0, ensure_ascii=False)
+            os.replace(ftmp, F)
+            print(f"{iid}: answer appended ({len(it['answers'])} total)")
+        else:
+            print(f"{iid}: answer already recorded")
 elif cmd == "why" and len(a) == 2:
     # Dependency track (owner 2026-10-23, card blocker-tracks): blockedBy chain to its root leaves + root class.
     # Same rules as src/blockers.ts: owner | bot | external | unknown.
@@ -930,7 +2273,7 @@ elif cmd == "why" and len(a) == 2:
         if re.match(r"(?i)(ci|job|unit|agent|pane):", ref) or re.search(r"\.(timer|service)$", ref): return "bot"
         return "unknown"
     def leaf_class(it):
-        if str(it.get("action") or "").strip() and not it.get("queued") and (it.get("s") in ("waiting", "open") or (it.get("s") == "blocked" and (it.get("q") or it.get("src")))): return "owner"
+        if str(it.get("action") or "").strip() and not it.get("queued") and (it.get("s") in ("waiting", "open") or (it.get("s") == "blocked" and it.get("q"))): return "owner"
         if it.get("queued") and it.get("s") != "done": return "bot"
         g = gate(it)
         if it.get("ext") or (g is not None and g > now): return "external"
@@ -956,6 +2299,14 @@ elif cmd == "why" and len(a) == 2:
     for r in edges.get(a[1], []):
         if r in by and not cleared(by[r]) and parked(by[r]):
             print(f"parked: {r} (backlog; no blocker)")
+    # Card fm-stuck-states-forensic (f): the card's own gates in one line (time/window, declared risk and who set it).
+    me = by[a[1]]
+    tg = fm_gates.time_gate(me)
+    extra = [tg] if tg else []
+    if me.get("risk"):
+        extra.append(f"risk {me['risk']}" + (f" (set by {me['riskBy']})" if me.get("riskBy") else ""))
+    if extra:
+        print(f"{a[1]} gates: " + "; ".join(extra))
     for lid, (cls, chain) in leaves.items():
         if chain == [a[1]]:
             print(f"{a[1]}: no open blockers ({cls})"); continue
@@ -985,6 +2336,235 @@ elif cmd == "beat" and len(a) >= 2:
         except Exception as e:  # the beat is saved; a board write must never fail it
             print(f"warning: board status not written: {e}", file=sys.stderr)
     print(f"{a[1]} beat")
+elif cmd == "destroy" and len(a) >= 2:
+    import glob as _glob, subprocess as _sp, urllib.request as _ur
+    cid = a[1].strip()
+    args = a[2:]
+    yes = "--yes" in args
+    dry = "--dry-run" in args
+    as_json = "--json" in args
+    reason = ""
+    i = 0
+    while i < len(args):
+        if args[i] == "--reason" and i + 1 < len(args):
+            reason = args[i + 1].strip()
+            i += 2
+        else:
+            i += 1
+    if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$", cid):
+        msg = f"invalid card id: {cid!r}"
+        print(json.dumps({"ok": False, "card": cid, "error": msg}) if as_json else msg, file=(sys.stdout if as_json else sys.stderr))
+        sys.exit(2)
+    if not yes and not dry:
+        msg = f"refusing to destroy {cid} without --yes (use --dry-run to preview)"
+        if as_json:
+            print(json.dumps({"ok": False, "card": cid, "error": msg}))
+        else:
+            print(msg, file=sys.stderr)
+        sys.exit(2)
+
+    fm_dir = os.path.dirname(os.path.abspath(F))
+    destroyed_log = os.path.join(fm_dir, "destroyed.jsonl")
+    other_task_paths = set()
+    cleaned = {
+        "unlinked": [],
+        "claims": 0,
+        "spawnQueue": 0,
+        "jobStopped": None,
+        "asksClosed": [],
+        "artifacts": [],
+        "worktrees": [],
+        "refreshed": False,
+    }
+
+    with open(F + ".lock", "w") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        d = load()
+        idx = next((idx for idx, it in enumerate(d["items"]) if it.get("id") == cid), None)
+        if idx is None:
+            msg = f"no item {cid}"
+            if as_json:
+                print(json.dumps({"ok": False, "card": cid, "error": msg}))
+            else:
+                print(msg, file=sys.stderr)
+            sys.exit(1)
+        target = d["items"][idx]
+        title = str(target.get("t") or "")
+        match_keys = {cid}
+        if title:
+            match_keys.add(title)
+
+        for other in d["items"]:
+            if other.get("id") == cid:
+                continue
+            if other.get("task"):
+                other_task_paths.add(os.path.abspath(str(other.get("task"))))
+            changed_other = False
+            for field in ("blockedBy", "blocks"):
+                vals = other.get(field)
+                if isinstance(vals, list):
+                    kept = [v for v in vals if v not in match_keys]
+                    if len(kept) != len(vals):
+                        changed_other = True
+                        if not dry:
+                            if kept:
+                                other[field] = kept
+                            else:
+                                other.pop(field, None)
+            if changed_other:
+                cleaned["unlinked"].append(other.get("id"))
+                if not dry:
+                    note_txt = str(other.get("n") or "")
+                    if cid in note_txt:
+                        def _rm_blk(m):
+                            parts = [p.strip() for p in m.group(1).split(",") if p.strip() and p.strip() != cid]
+                            return f"[blocked by {', '.join(parts)}]" if parts else ""
+                        other["n"] = re.sub(r"\[blocked by ([^\]]+)\]", _rm_blk, note_txt).strip()
+                    stamp(other)
+
+        if not dry:
+            d["items"].pop(idx)
+            d["updated"] = time.strftime("%Y-%m-%d %H:%M %Z")
+            tmp = F + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(d, f, indent=0, ensure_ascii=False)
+            os.replace(tmp, F)
+            audit_rec = {
+                "id": cid,
+                "t": title,
+                "stack": str(target.get("stack") or ""),
+                "s": str(target.get("s") or ""),
+                "destroyedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "reason": reason,
+                "by": who(),
+            }
+            try:
+                with open(destroyed_log, "a", encoding="utf-8") as df:
+                    df.write(json.dumps(audit_rec, ensure_ascii=False) + "\n")
+            except OSError:
+                pass
+
+    tasks_dir = os.path.abspath(os.path.join(fm_dir, "tasks"))
+    art_candidates = [
+        os.path.join(tasks_dir, f"{cid}.md"),
+        os.path.join(tasks_dir, f"{cid}-task.md"),
+        os.path.join(tasks_dir, f"{cid}-autogrind.md"),
+        os.path.join(fm_dir, "receipts", f"{cid}.json"),
+        os.path.join(fm_dir, "unblock", f"{cid}.html"),
+    ]
+    t_task = str(target.get("task") or "").strip()
+    if t_task:
+        abs_t = os.path.abspath(t_task)
+        if abs_t.startswith(tasks_dir + os.sep) and abs_t not in other_task_paths:
+            art_candidates.append(abs_t)
+    art_paths = []
+    seen_art = set()
+    for p in art_candidates:
+        ap = os.path.abspath(p)
+        if ap not in seen_art and os.path.isfile(ap):
+            seen_art.add(ap)
+            art_paths.append(ap)
+
+    if dry:
+        cleaned["artifacts"] = [os.path.relpath(p, fm_dir) for p in art_paths]
+        if target.get("job"):
+            cleaned["jobStopped"] = f"would-stop:{target.get('job')}"
+        out = {"ok": True, "dryRun": True, "card": cid, "title": title, "reason": reason, "cleaned": cleaned}
+        print(json.dumps(out) if as_json else f"dry-run: would destroy {cid} ({title}); unlink={len(cleaned['unlinked'])}, artifacts={len(cleaned['artifacts'])}")
+        sys.exit(0)
+
+    cleaned["claims"] = coord_release(cid)
+    cleaned["spawnQueue"] = drop_spawn_queue(cid)
+
+    job = str(target.get("job") or "").strip()
+    if job and not os.environ.get("FM_NO_JOB_STOP"):
+        if re.match(r"^w[A-Za-z0-9]+:p[A-Za-z0-9]+$", job):
+            try:
+                if job_card_of(job) == cid:
+                    r = _sp.run(["herdr", "pane", "close", job], capture_output=True, text=True, timeout=5)
+                    if r.returncode == 0:
+                        cleaned["jobStopped"] = f"herdr:{job}"
+            except Exception:
+                pass
+        elif job.startswith("bx_") or job.startswith("boat:"):
+            sbx = job.split(":", 1)[1] if job.startswith("boat:") else job
+            if re.match(r"^[A-Za-z0-9_-]{3,64}$", sbx):
+                try:
+                    r = _sp.run(["boat", "stop", sbx], capture_output=True, text=True, timeout=10)
+                    if r.returncode == 0:
+                        cleaned["jobStopped"] = f"boat:{sbx}"
+                except Exception:
+                    pass
+
+    q_url = str(target.get("q") or "").strip()
+    if q_url and not os.environ.get("FM_NO_BOT"):
+        m_msg = re.search(r"/channels/(?:\d+|@me)/\d+/(\d+)", q_url)
+        msg_id = m_msg.group(1) if m_msg else ""
+        bot_base = (os.environ.get("OMP_BOT_URL") or "http://127.0.0.1:47821").rstrip("/")
+        try:
+            with _ur.urlopen(f"{bot_base}/asks", timeout=2) as resp:
+                asks_data = json.loads(resp.read().decode("utf-8", "replace"))
+            ask_list = asks_data if isinstance(asks_data, list) else asks_data.get("asks", [])
+            to_close = []
+            for x in ask_list:
+                if not isinstance(x, dict):
+                    continue
+                sid = x.get("setId")
+                if not sid:
+                    continue
+                qs = x.get("questions") or []
+                if any(isinstance(q, dict) and msg_id and msg_id in str(q.get("url") or "") for q in qs):
+                    to_close.append(str(sid))
+            if to_close:
+                req = _ur.Request(
+                    f"{bot_base}/asks/close",
+                    data=json.dumps({"setIds": to_close, "reason": f"card {cid} destroyed"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with _ur.urlopen(req, timeout=2) as resp:
+                    resp.read()
+                cleaned["asksClosed"] = to_close
+        except Exception:
+            pass
+
+    for p in art_paths:
+        try:
+            os.remove(p)
+            cleaned["artifacts"].append(os.path.relpath(p, fm_dir))
+        except OSError:
+            pass
+
+    if not os.environ.get("FM_NO_WORKTREE_CLEAN"):
+        wt_candidates = _glob.glob(os.path.expanduser(f"~/Github/*/*-wt-{_glob.escape(cid)}"))
+        for wt in wt_candidates:
+            if os.path.isdir(wt) and os.path.abspath(wt) != os.path.abspath(os.getcwd()):
+                try:
+                    st = _sp.run(["git", "-C", wt, "status", "--porcelain"], capture_output=True, text=True, timeout=5)
+                    if st.returncode == 0 and not st.stdout.strip():
+                        gd = _sp.run(["git", "-C", wt, "rev-parse", "--git-common-dir"], capture_output=True, text=True, timeout=5)
+                        if gd.returncode == 0 and gd.stdout.strip():
+                            main_repo = os.path.dirname(os.path.abspath(os.path.join(wt, gd.stdout.strip())))
+                            rm = _sp.run(["git", "-C", main_repo, "worktree", "remove", wt], capture_output=True, text=True, timeout=10)
+                            if rm.returncode == 0:
+                                cleaned["worktrees"].append(wt)
+                except Exception:
+                    pass
+
+    if not os.environ.get("FM_NO_REFRESH"):
+        build_running = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "dashboard", "build-running.py")
+        if os.path.isfile(build_running):
+            try:
+                _sp.run([sys.executable, build_running], capture_output=True, timeout=10)
+                cleaned["refreshed"] = True
+            except Exception:
+                pass
+
+    out = {"ok": True, "card": cid, "title": title, "reason": reason, "cleaned": cleaned}
+    if as_json:
+        print(json.dumps(out, ensure_ascii=False))
+    else:
+        print(f"destroyed {cid}: {title}")
 elif cmd in ("claim", "release", "claims", "status", "board"):
     coord_cmd(cmd, a[1:])
 else:

@@ -1,0 +1,9 @@
+[Unit]
+Description=Write providers.json (every provider's quota) for the FIRSTMATE dashboard status modal (card dash-status-provider-quotas)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/.local/share/omp-discord-bot-live/current
+ExecStart=%h/.local/share/mise/shims/bun %h/.local/share/omp-discord-bot-live/current/scripts/providers-json.ts
+Environment=OMP_BIN=%h/.local/bin/omp
+TimeoutStartSec=180

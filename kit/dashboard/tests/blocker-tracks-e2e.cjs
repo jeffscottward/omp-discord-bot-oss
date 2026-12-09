@@ -18,7 +18,7 @@ let fails = 0; const ok = (n, c, i) => { console.log((c ? "ok   " : "FAIL ") + n
   const b = await puppeteer.launch({executablePath: lib.chrome(), headless: "new", args: ["--no-first-run"]});
   try {
     const p = await b.newPage(); const errs = []; p.on("pageerror", e => errs.push(String(e))); p.on("console", m => { if (m.type() === "error") errs.push(m.text() + " " + ((m.location() || {}).url || "")); }); // console errors too (a 404 of a data file shows here)
-    await p.goto(tg.base, {waitUntil: "networkidle0"}); await new Promise(r => setTimeout(r, 600));
+    await p.goto(tg.base, {waitUntil: "networkidle0"}); await new Promise(r => setTimeout(r, 600)); await lib.expandAll(p);
     const btn = id => p.$eval("#f-" + id, e => e.textContent).catch(() => "");
     ok("by-you filter count", (await btn("byyou")).endsWith(" 3"), await btn("byyou"));
     ok("by-bot filter count", (await btn("bybot")).endsWith(" 1"), await btn("bybot"));

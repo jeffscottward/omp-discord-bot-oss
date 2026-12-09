@@ -9,8 +9,8 @@
 // closes the tab.
 import { spawn, spawnSync } from "node:child_process";
 import { hostname } from "node:os";
-import { redact } from "../src/redact.ts";
-import { redactKnownSecrets } from "../src/secrets.ts";
+import { redact } from "../src/security/redact.ts";
+import { redactKnownSecrets } from "../src/security/secrets.ts";
 import { APPROVAL_RUN_TIMEOUT_MS as RUN_TIMEOUT_MS, fmtMin, startHeartbeat } from "./longjob.ts";
 import { cancelEntry, hashEntry, movePending, readEntry, readReceipt, writeReceipt, type Entry } from "./queue.ts";
 import { KILL_GRACE_MS, NEW_GROUP, reclaimTerminal, stopGroup } from "./procgroup.ts";
@@ -58,7 +58,7 @@ async function main(): Promise<number> {
   console.log("─".repeat(60));
   console.log(entry.command);
   console.log("─".repeat(60));
-  console.log("Approve by entering your login password. Ctrl-C (or !deny in Discord) cancels.\n");
+  console.log("Approve by entering your Omarchy password. Ctrl-C (or !deny in Discord) cancels.\n");
 
   // A sudo that does not ask for a password cannot verify anything: refuse.
   spawnSync("sudo", ["-k"], { stdio: "ignore" });
@@ -123,7 +123,7 @@ async function verifyPassword(
   dir: string,
   entry: Entry,
 ): Promise<{ ok: true } | { ok: false; status: "denied" | "expired" | "cancelled"; detail: string }> {
-  const child = spawn("sudo", ["-v", "-p", `[approve ${entry.id}] login password for %u: `], { stdio: "inherit" });
+  const child = spawn("sudo", ["-v", "-p", `[approve ${entry.id}] Omarchy password for %u: `], { stdio: "inherit" });
   let stop: { status: "expired" | "cancelled"; detail: string } | null = null;
   const timer = setInterval(() => {
     if (Date.now() > entry.expiresAt) stop = { status: "expired", detail: "Expired before the password was entered" };

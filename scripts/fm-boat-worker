@@ -1,0 +1,1543 @@
+#!/usr/bin/env python3
+"""Herdr-tab worker that runs an OMP session inside a Boat.dev sandbox.
+
+Launched inside a real Herdr pane by `fm-spawn --boat`, so the job remains
+inspectable in Herdr/Heeler, tracked by `live_slots()` / `fm-tabwatch`, and
+reported to Discord + `fm`. Creates a Boat VM from the credential-free golden
+OMP snapshot (`omp-base-v1`), injects Boat-scoped Antigravity + per-env GitHub
+credentials over SSH stdin (never in snapshots/argv), clones the target repo on
+its work branch, runs `omp -p` streaming to the pane, heartbeats `fm beat`,
+syncs `/tmp/fm-boat-receipt.json` back to `fm receipt`, and stops the VM on exit.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import os
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+KIT_BIN = os.path.join(os.path.dirname(HERE), "kit", "bin")
+sys.path.insert(0, HERE)
+if os.path.isdir(KIT_BIN) and KIT_BIN not in sys.path:
+    sys.path.append(KIT_BIN)
+import fm_boat  # noqa: E402
+import fm_boat_gitlab  # noqa: E402
+import fm_orphans  # noqa: E402
+import fm_retarget  # noqa: E402
+FM_BIN = os.environ.get("FM_SPAWN_FM") or shutil.which("fm") or os.path.expanduser("~/.local/bin/fm")
+POST_URL = os.environ.get("FM_SPAWN_POST_URL") or "http://127.0.0.1:47821/post"
+HOOK_URL = fm_boat.default_hook_url(POST_URL)
+STACKS_JSON = os.path.expanduser("~/.config/omp-discord/stacks.json")
+HEARTBEAT_S = int(os.environ.get("FM_BOAT_HEARTBEAT_S") or "720")
+
+
+def _record(ledger: str, row: dict) -> None:
+    os.makedirs(os.path.dirname(ledger), exist_ok=True)
+    with open(ledger, "a", encoding="utf-8") as f:
+        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+def _stack_channel(stack: str) -> str | None:
+    if not stack or not os.path.isfile(STACKS_JSON):
+        return None
+    try:
+        data = json.load(open(STACKS_JSON, encoding="utf-8"))
+        for s in data.get("stacks") or []:
+            if s.get("name") == stack:
+                cids = s.get("channelIds") or []
+                if cids:
+                    return str(cids[0])
+                if s.get("threadId"):
+                    return str(s["threadId"])
+    except Exception:
+        pass
+    return None
+
+
+def _post_discord(text: str, *, stack: str = "", pane: str = "", card: str = "") -> None:
+    body: dict[str, str] = {"text": text[:1900]}
+    if pane:
+        body["pane"] = pane
+    if card:
+        body["card"] = card
+    ch = _stack_channel(stack)
+    if ch:
+        body["channel"] = ch
+    if "channel" not in body and "pane" not in body:
+        return
+    try:
+        req = urllib.request.Request(
+            POST_URL,
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10):
+            pass
+    except Exception:
+        pass
+
+
+def _post_hook(payload: dict) -> None:
+    """Best-effort Boat lifecycle telemetry POST to the bot's /hook (never raises)."""
+    body = {k: v for k, v in payload.items() if v is not None and v != ""}
+    if not body.get("event") or (not body.get("card") and not body.get("pane")):
+        return
+    try:
+        req = urllib.request.Request(
+            HOOK_URL,
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=5):
+            pass
+    except Exception:
+        pass
+
+
+def _format_start_notice(sandbox_id: str, env_name: str, machine_type: str, card_or_name: str, repo_slug: str, br_note: str) -> str:
+    return (
+        f"⛵ **Boat worker started** (`{sandbox_id}`, `{env_name}`, `{machine_type}`)\n"
+        f"⛵ Machine: boat\n"
+        f"- Card: `{card_or_name}` · Repo: `{repo_slug}` · Branch: `{br_note}`"
+    )
+
+def _fm(*args: str) -> subprocess.CompletedProcess:
+    # Card safo-outcome-log-routing: receipts this worker files are Boat outcomes; the worker's own transcript
+    # (when it runs under OMP) is never booked on the card.
+    env = {k: v for k, v in os.environ.items() if k != "PI_SESSION_FILE"}
+    env["FM_RECEIPT_HOST"] = "boat"
+    return subprocess.run([FM_BIN, *args], capture_output=True, text=True, timeout=30, env=env)
+
+
+def _card_boat_only(card: str | None, flag: bool) -> bool:
+    """Card boat-only-guard-and-watchdog: the card field boatOnly decides at failure time (the owner can set or lift it
+    while the job runs); without a readable card, the start flag (--boat-only) decides."""
+    if card:
+        try:
+            r = _fm("get", card)
+            if r.returncode == 0 and (r.stdout or "").strip():
+                return fm_boat.card_boat_only(json.loads(r.stdout))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    return bool(flag)
+
+
+def _card_field_l(card: str | None) -> str | None:
+    """Card orphan-pr-boat-duplicate-mr-loop: return card.l ("" when empty), or None if `fm get` fails (fail closed)."""
+    if not card:
+        return ""
+    try:
+        r = _fm("get", card)
+        if r.returncode != 0 or not (r.stdout or "").strip():
+            return None
+        obj = json.loads(r.stdout)
+        if not isinstance(obj, dict):
+            return None
+        return str(obj.get("l") or "").strip()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def _can_write_fallback_pr_l(
+    card: str | None,
+    receipt: dict | None,
+    pr_fb: str,
+    opened_mr: str | None,
+    existing_l: str | None,
+    *,
+    is_gitlab: bool,
+) -> bool:
+    """Card orphan-pr-boat-duplicate-mr-loop: guard fallback file-receipt card.l updates."""
+    if not pr_fb or pr_fb == opened_mr:
+        return False
+    ok_l, _ = fm_boat_gitlab.should_open_mr(card, receipt)
+    if not ok_l:
+        return False
+    if existing_l is None:
+        return not is_gitlab  # GitLab jobs fail closed when card.l cannot be read
+    cur_urls = {u.rstrip("/") for u in fm_boat_gitlab.extract_pr_mr_urls(existing_l)}
+    return not cur_urls or pr_fb.rstrip("/") in cur_urls
+
+
+def _fm_items_path() -> str:
+    if os.environ.get("FM_ITEMS"):
+        return os.environ["FM_ITEMS"]
+    fm_dir = os.environ.get("FM_DIR") or os.path.join(
+        os.environ.get("REPORTS_WEB_DIR") or os.path.expanduser("~/Documents/reports/web"),
+        "firstmate",
+    )
+    return os.path.join(fm_dir, "items.json")
+
+
+def _read_fm_holds(fm_dir: str) -> dict:
+    try:
+        with open(os.path.join(fm_dir, "hold.json"), encoding="utf-8") as f:
+            return dict(json.load(f).get("cards") or {})
+    except Exception:
+        return {}
+
+
+def _read_fm_receipt(fm_dir: str, cid: str) -> dict | None:
+    if not cid or "/" in str(cid) or "\\" in str(cid):
+        return None
+    try:
+        with open(os.path.join(fm_dir, "receipts", str(cid) + ".json"), encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _extract_receipt_pr_url(bridge_pr_url: str, rec: dict | None) -> str:
+    """Return the first real PR/MR URL across bridge card.l and receipt fields (never a non-PR report URL)."""
+    cands = [
+        bridge_pr_url,
+        rec.get("pr") if isinstance(rec, dict) else "",
+        rec.get("evidence") if isinstance(rec, dict) else "",
+        rec.get("summary") if isinstance(rec, dict) else "",
+    ]
+    for val in cands:
+        text = " ".join(str(x or "") for x in val) if isinstance(val, list) else str(val or "")
+        m = fm_orphans.PR_URL.search(text) or fm_boat._GH_PR_URL_RE.search(text)
+        if m:
+            return m.group(0)
+    return ""
+
+
+def _ensure_orphan_and_retarget(
+    card: str,
+    pr_url: str,
+    *,
+    sandbox_id: str,
+    stack: str = "",
+    summary: str = "",
+    confirmed_open: bool = False,
+) -> tuple[str | None, bool]:
+    """Card autoclear-boat-mr-retarget-race: immediately create orphan-pr-* and retarget blockedBy dependents.
+
+    Returns (orphan_or_owner_cid, handoff_ok). When handoff_ok is False, caller keeps boatMrPending armed so
+    fm-autoclear/fm-autogrind hold unblock until fm-orphanheal catches up (bounded by FM_BOAT_MR_HOLD_S).
+    """
+    if not card or card.startswith("orphan-pr-") or not pr_url:
+        return None, True
+    m = fm_orphans.PR_URL.search(pr_url)
+    if not m:
+        return None, True
+    rk = fm_orphans._repo_key(m.group(1), m.group(2))
+    num = m.group(4)
+    if not fm_orphans.own_repo(rk):
+        return None, True
+    if not confirmed_open:
+        st = fm_orphans.pr_state(rk, num, timeout=15)
+        if st in ("MERGED", "CLOSED"):
+            return None, True
+        if st != "OPEN":
+            return None, False
+    items_path = _fm_items_path()
+    fm_dir = os.path.dirname(os.path.abspath(items_path))
+    try:
+        with open(items_path, encoding="utf-8") as f:
+            items = json.load(f).get("items") or []
+    except (OSError, ValueError):
+        return None, False
+    src = next((i for i in items if i.get("id") == card), {})
+    tasks_dir = os.path.join(fm_dir, "tasks")
+    why = f"Boat job {sandbox_id} opened {pr_url} after card {card} finished."
+    is_owner = fm_orphans.needs_owner(rk, num, summary)
+    cid, _created = fm_orphans.ensure_card(
+        FM_BIN,
+        items,
+        rk,
+        num,
+        card,
+        src.get("area"),
+        why,
+        tasks_dir,
+        stack=src.get("stack") or stack or None,
+        log=lambda msg: print(f"[fm-boat-worker] {msg}", flush=True),
+        owner=is_owner,
+        src=src.get("src") or src.get("q"),
+        fm_by="fm-boat-worker",
+    )
+    if not cid:
+        fc = fm_orphans.followup_card(items, rk, num)
+        if fc is None:
+            return None, False
+        if fc.get("s") == "done":
+            return None, True
+        cid = fc["id"]
+    if cid.startswith("orphan-pr-"):
+        try:
+            with open(items_path, encoding="utf-8") as f:
+                fresh_items = json.load(f).get("items") or items
+        except (OSError, ValueError):
+            fresh_items = items
+        skip_areas = {a.strip().lower() for a in os.environ.get("FM_SKIP_AREAS", "").split(",") if a.strip()}
+        fm_retarget.retarget_dependents(
+            FM_BIN,
+            fresh_items,
+            extra_links=[(card, cid)],
+            include_sources={card},
+            receipt_fn=lambda c: _read_fm_receipt(fm_dir, c),
+            holds=_read_fm_holds(fm_dir),
+            skip_areas=skip_areas,
+            fm_by="fm-boat-worker",
+            log=lambda msg: print(f"[fm-boat-worker] {msg}", flush=True),
+        )
+    return cid, True
+def _inject_credentials(
+    boat_bin: str, sandbox_id: str, env_name: str, auth_tar: str, gh_hosts: str, gitlab: bool = False
+) -> None:
+    if not os.path.isfile(auth_tar):
+        raise RuntimeError(f"missing Boat Antigravity auth bundle: {auth_tar}")
+    # A rig-GitLab job clones through the worker's tunnel, so its env needs no GitHub hosts file.
+    if not gitlab and not os.path.isfile(gh_hosts) and env_name != fm_boat.DEFAULT_GENERIC_ENV:
+        raise RuntimeError(f"missing Boat GitHub hosts file for {env_name}: {gh_hosts}")
+
+    auth_mode, auth_bytes = fm_boat.prepare_antigravity_auth(auth_tar)
+    if auth_mode == "json":
+        ag_cmd = (
+            'set -euo pipefail; export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:/usr/local/bin:$PATH"; '
+            'mkdir -p "$HOME/.omp/agent" "$HOME/.gemini"; '
+            'rm -f "$HOME/.omp/agent/agent.db" "$HOME/.omp/agent/agent.db-wal" "$HOME/.omp/agent/agent.db-shm"; '
+            'omp auth import - >/dev/null; '
+            'chmod 600 "$HOME/.omp/agent/agent.db" 2>/dev/null || true'
+        )
+    else:
+        ag_cmd = (
+            'set -euo pipefail; mkdir -p "$HOME/.omp/agent" "$HOME/.gemini"; '
+            'tar -xzf - -C "$HOME"; '
+            'chmod 600 "$HOME/.omp/agent/agent.db" "$HOME/.gemini/antigravity-cli/antigravity-oauth-token" 2>/dev/null || true'
+        )
+    p1 = subprocess.run(
+        [
+            boat_bin, "ssh", sandbox_id, "--", "bash", "-lc",
+            ag_cmd,
+        ],
+        input=auth_bytes,
+        capture_output=True,
+        timeout=60,
+    )
+    if p1.returncode != 0:
+        raise RuntimeError(f"failed injecting Antigravity auth into {sandbox_id}: "
+                           f"{fm_boat.redact((p1.stderr or b'').decode('utf-8', 'ignore'))[:200]}")
+
+    if gitlab:
+        return  # rig-GitLab jobs never receive GitHub credentials
+    if not os.path.isfile(gh_hosts):
+        print(
+            f"[fm-boat-worker] WARNING: no GitHub hosts file found for generic env {env_name} ({gh_hosts}); relying on Boat passGithub",
+            file=sys.stderr,
+            flush=True,
+        )
+        return
+    with open(gh_hosts, "rb") as f:
+        gh_bytes = f.read()
+    p2 = subprocess.run(
+        [
+            boat_bin, "ssh", sandbox_id, "--", "bash", "-lc",
+            'set -euo pipefail; export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:/usr/local/bin:$PATH"; '
+            'mkdir -p "$HOME/.config/gh"; cat > "$HOME/.config/gh/hosts.yml"; chmod 600 "$HOME/.config/gh/hosts.yml"; '
+            'gh auth setup-git --hostname github.com >/dev/null 2>&1 || true',
+        ],
+        input=gh_bytes,
+        capture_output=True,
+        timeout=60,
+    )
+    if p2.returncode != 0:
+        raise RuntimeError(f"failed injecting GitHub auth into {sandbox_id}: {(p2.stderr or b'').decode('utf-8', 'ignore')[:200]}")
+
+
+def _inject_claude(boat_bin: str, sandbox_id: str, ttl_s: int, ledger: str | None = None, model: str = "") -> None:
+    """Card boat-claude-login-bundle: access-token-only Claude login from the boat-anthropic profile (the rig is the only
+    refresher, see fm_boat.build_claude_bundle). Card boat-claude-two-accounts: ONE login of the profile per sandbox,
+    picked by fm_boat.plan_claude_account. `omp auth import -` merges it next to the Antigravity login."""
+    bundle = fm_boat.build_claude_bundle(ttl_s, exclude_sandbox=sandbox_id, ledger=ledger, record_sandbox=sandbox_id,
+                                         model=model)
+    p = subprocess.run(
+        [boat_bin, "ssh", sandbox_id, "--", "bash", "-lc",
+         'set -euo pipefail; export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:/usr/local/bin:$PATH"; '
+         'omp auth import - >/dev/null'],
+        input=bundle, capture_output=True, timeout=90,
+    )
+    if p.returncode != 0:
+        raise RuntimeError(f"failed injecting Claude auth into {sandbox_id}: "
+                           f"{fm_boat.redact((p.stderr or b'').decode('utf-8', 'ignore'))[:200]}")
+
+
+def _build_repo_setup_script(
+    *,
+    work_dir: str,
+    repo_slug: str,
+    base_branch: str,
+    branch: str,
+    fallback_base: str = "",
+    card: str = "",
+    context_md: str,
+    repo_url: str = "",
+) -> str:
+    """Build the shell script that clones the repo and checks out/tracks `branch` in a Boat VM.
+
+    Card boat-claude-login-bundle / fix 2026-11-23: this repo names its default branch
+    `vertex/rebuild-darkfactory-20260921`, so a clone of a fixed `main` name failed 3 of 3 jobs at
+    "Remote branch main not found in upstream origin" before any work started. Two guards:
+      1. the base is resolved live before the clone: an explicit --base-branch, else the remote's HEAD (its
+         default branch), else the env spec's base (`fallback_base`), else main. A pinned spec name never wins
+         over the live default (audit 2026-11-23: a spec or a stale `main` branch must not pick the base);
+      2. a clone that still fails is retried with an all-branches clone, so it never ends with no checkout.
+    Card fm-spawn-boat-launcher-and-resume: when resuming a card, reuse an existing unmerged remote branch
+    (never check out stale commits already merged into HEAD) and fall back to an unmerged card branch `ws/<card>`
+    if `branch` does not exist on origin.
+    The resolved base is appended to the worker context and printed as BOAT_BASE, so the PR targets it.
+    A `--base-branch` that does not exist on the remote falls back to the live default, with a warning."""
+    q = shlex.quote
+    valid_branch = branch if fm_boat.is_valid_branch_ref(branch) else ""
+    refspec = f"+refs/heads/{valid_branch}:refs/remotes/origin/{valid_branch}" if valid_branch else ""
+    card_cands: list[str] = []
+    if card and not repo_url:  # GitLab tunnel jobs only reuse fm-boat/<card>/* (the proxy refuses other pushes)
+        for cand in (f"ws/{card}", f"ws/{fm_boat._default_slug(card)}"):
+            if fm_boat.is_valid_branch_ref(cand) and cand != valid_branch and cand not in card_cands:
+                card_cands.append(cand)
+    card_fallback_lines: list[str] = []
+    for cb in card_cands:
+        cb_refspec = f"+refs/heads/{cb}:refs/remotes/origin/{cb}"
+        card_fallback_lines.append(
+            f'  if [ -z "$ACTIVE_BRANCH" ] && git ls-remote --exit-code --heads origin {q(f"refs/heads/{cb}")} >/dev/null 2>&1; then\n'
+            f"    git remote set-branches --add origin {q(cb)} 2>/dev/null || true\n"
+            f"    git fetch origin {q(cb_refspec)}\n"
+            f"    if ! git merge-base --is-ancestor origin/{q(cb)} HEAD >/dev/null 2>&1; then\n"
+            f"      git checkout -B {q(cb)} --track origin/{q(cb)}\n"
+            f"      REUSED=1\n"
+            f"      ACTIVE_BRANCH={q(cb)}\n"
+            "    fi\n"
+            "  fi\n"
+        )
+    fallback_block = "".join(
+        ln[2:] if ln.startswith("  ") else ln for ln in "".join(card_fallback_lines).splitlines(keepends=True)
+    )
+    branch_block = ""
+    if valid_branch:
+        branch_block = (
+            f"if git ls-remote --exit-code --heads origin {q(f'refs/heads/{valid_branch}')} >/dev/null 2>&1; then\n"
+            f"  git remote set-branches --add origin {q(valid_branch)} 2>/dev/null || true\n"
+            f"  git fetch origin {q(refspec)}\n"
+            f"  if ! git merge-base --is-ancestor origin/{q(valid_branch)} HEAD >/dev/null 2>&1; then\n"
+            f"    git checkout -B {q(valid_branch)} --track origin/{q(valid_branch)}\n"
+            f"    REUSED=1\n"
+            f"    ACTIVE_BRANCH={q(valid_branch)}\n"
+            "  fi\n"
+            "fi\n"
+            + fallback_block
+            + 'if [ -z "$ACTIVE_BRANCH" ]; then\n'
+            + f"  git checkout -B {q(valid_branch)}\n"
+            + f"  ACTIVE_BRANCH={q(valid_branch)}\n"
+            + "fi\n"
+        )
+    elif fallback_block:
+        branch_block = fallback_block
+    return (
+        "set -euo pipefail\n"
+        'export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:/usr/local/bin:$PATH"\n'
+        "mkdir -p /home/user/work\n"
+        f"cat > /tmp/fm-boat-context.md <<'EOF_BOAT_CTX'\n{context_md}EOF_BOAT_CTX\n"
+        f"REPO_URL={q(repo_url or f'https://github.com/{repo_slug}.git')}\n"
+        f"REQ_BASE={q(base_branch)}\n"
+        f"FALLBACK_BASE={q(fallback_base)}\n"
+        "BASE=\n"
+        "REUSED=0\n"
+        "ACTIVE_BRANCH=\n"
+        f"WORK={q(work_dir)}\n"
+        f"if [ ! -d {q(work_dir)}/.git ]; then\n"
+        '  BASE=$(git ls-remote --symref "$REPO_URL" HEAD 2>/dev/null | sed -n \'s|^ref: refs/heads/\\([^[:space:]]*\\)[[:space:]]*HEAD$|\\1|p\' | head -1)\n'
+        f'  if [ -n "$REQ_BASE" ]; then\n'
+        f'    if git ls-remote --exit-code --heads "$REPO_URL" "$REQ_BASE" >/dev/null 2>&1; then\n'
+        f'      BASE="$REQ_BASE"\n'
+        '    else\n'
+        f'      echo "fm-boat: --base-branch \'$REQ_BASE\' does not exist on $REPO_URL; using $BASE" >&2\n'
+        '    fi\n'
+        '  fi\n'
+        '  [ -n "$BASE" ] || BASE="$FALLBACK_BASE"\n'
+        '  [ -n "$BASE" ] || BASE=main\n'
+        '  if ! git clone --branch "$BASE" --single-branch "$REPO_URL" "$WORK"; then\n'
+        '    rm -rf "$WORK"\n'
+        '    echo "fm-boat: clone of $BASE failed; retrying with an all-branches clone" >&2\n'
+        '    git clone --no-single-branch "$REPO_URL" "$WORK"\n'
+        '  fi\n'
+        "fi\n"
+        f"cd {q(work_dir)}\n"
+        '[ -n "$BASE" ] || BASE=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed "s|^origin/||" || true)\n'
+        '[ -n "$BASE" ] || BASE="${REQ_BASE:-$FALLBACK_BASE}"\n'
+        + (
+            'printf -- "- Resolved base branch: %s\\n" "$BASE" >> /tmp/fm-boat-context.md\n'
+            if repo_url else
+            f'printf -- "- Resolved base branch: %s (open the PR against it: gh pr create --repo %s --base %s)\\n" "$BASE" {q(repo_slug)} "$BASE" >> /tmp/fm-boat-context.md\n'
+        )
+        + 'git config user.name "Jeff Scott Ward"\n'
+        'git config user.email "owner@example.com"\n'
+        + branch_block
+        + 'if [ "$REUSED" = 1 ] && [ -n "$ACTIVE_BRANCH" ]; then\n'
+        '  printf -- "- Active work branch: %s (resumed existing remote branch; push commits and open/update PR from this branch)\\n" "$ACTIVE_BRANCH" >> /tmp/fm-boat-context.md\n'
+        "fi\n"
+        'echo "BOAT_REPO_READY=$(pwd) BRANCH=$(git branch --show-current) BOAT_REUSED=$REUSED BOAT_BASE=$BASE"\n'
+    )
+
+
+def _install_fm_bridge_in_vm(
+    boat_bin: str,
+    sandbox_id: str,
+    port: int,
+    token: str,
+    card: str,
+) -> None:
+    """Install ~/.config/fm-bridge/config.json (0600, via stdin) and ~/.local/bin/fm (0755) in the VM."""
+    cfg_bytes = json.dumps({"url": f"http://127.0.0.1:{port}", "token": token, "card": card}).encode("utf-8")
+    p_cfg = subprocess.run(
+        [
+            boat_bin, "ssh", sandbox_id, "--", "bash", "-lc",
+            'set -euo pipefail; umask 077; mkdir -p "$HOME/.config/fm-bridge"; '
+            'cat > "$HOME/.config/fm-bridge/config.json"; chmod 600 "$HOME/.config/fm-bridge/config.json"',
+        ],
+        input=cfg_bytes,
+        capture_output=True,
+        timeout=30,
+    )
+    if p_cfg.returncode != 0:
+        raise RuntimeError(f"fm bridge config install failed (rc={p_cfg.returncode})")
+
+    shim_bytes = fm_boat.render_fm_bridge_shim().encode("utf-8")
+    p_shim = subprocess.run(
+        [
+            boat_bin, "ssh", sandbox_id, "--", "bash", "-lc",
+            'set -euo pipefail; mkdir -p "$HOME/.local/bin"; '
+            'cat > "$HOME/.local/bin/fm"; chmod 755 "$HOME/.local/bin/fm"; '
+            'ln -sf "$HOME/.local/bin/fm" /usr/local/bin/fm 2>/dev/null || true',
+        ],
+        input=shim_bytes,
+        capture_output=True,
+        timeout=30,
+    )
+    if p_shim.returncode != 0:
+        raise RuntimeError(f"fm bridge shim install failed (rc={p_shim.returncode})")
+
+    watcher_bytes = fm_boat.render_telemetry_watcher().encode("utf-8")
+    p_watch = subprocess.run(
+        [
+            boat_bin, "ssh", sandbox_id, "--", "bash", "-lc",
+            'set -euo pipefail; cat > /tmp/.fm-boat-telemetry.py; chmod 700 /tmp/.fm-boat-telemetry.py',
+        ],
+        input=watcher_bytes,
+        capture_output=True,
+        timeout=30,
+    )
+    if p_watch.returncode != 0:
+        print(f"[fm-boat-worker] WARN: telemetry watcher install failed (rc={p_watch.returncode})", file=sys.stderr, flush=True)
+
+
+def _probe_fm_bridge_health(boat_bin: str, sandbox_id: str) -> bool:
+    """Verify reverse fm bridge connectivity from inside the VM without exposing the token on argv."""
+    try:
+        p = subprocess.run(
+            [boat_bin, "ssh", sandbox_id, "--", "bash", "-lc", '"$HOME/.local/bin/fm" --bridge-health'],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        return p.returncode == 0
+    except Exception:
+        return False
+
+
+def _stop_forward_proc(proc: subprocess.Popen | None) -> None:
+    """Idempotently terminate a `boat forward --reverse` process group."""
+    if proc is None:
+        return
+    if proc.poll() is None:
+        with contextlib.suppress(OSError):
+            os.killpg(proc.pid, signal.SIGTERM)
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(OSError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            with contextlib.suppress(Exception):
+                proc.wait(timeout=2)
+    else:
+        with contextlib.suppress(Exception):
+            proc.wait(timeout=1)
+
+
+def _stop_fm_bridge(server: fm_boat.FmBridgeServer | None, proc: subprocess.Popen | None) -> None:
+    """Idempotently terminate the reverse tunnel process and stop the host FmBridgeServer."""
+    _stop_forward_proc(proc)
+    if server is not None:
+        server.stop()
+
+
+def _start_fm_bridge(
+    boat_bin: str,
+    sandbox_id: str,
+    *,
+    card: str,
+    pane: str,
+    fm_bin: str = FM_BIN,
+    probe_timeout_s: float = 15.0,
+    probe_interval_s: float = 0.5,
+    extra_env: dict[str, str] | None = None,
+    receipts_dir: str | None = None,
+) -> tuple[fm_boat.FmBridgeServer, subprocess.Popen]:
+    """Start host FmBridgeServer + `boat forward --reverse` and verify /health from inside the VM.
+
+    Retries once with a fresh ephemeral port if `boat forward --reverse` exits early (e.g. remote bind conflict).
+    """
+    if not os.path.isfile(fm_bin) or not os.access(fm_bin, os.X_OK):
+        raise RuntimeError(f"host fm binary not executable: {fm_bin}")
+
+    last_err = "health probe timed out"
+    for attempt in range(2):
+        server = fm_boat.FmBridgeServer(
+            fm_bin=fm_bin,
+            card_id=card,
+            pane_id=pane,
+            sandbox_id=sandbox_id,
+            hook_url=HOOK_URL,
+            receipts_dir=receipts_dir,
+            extra_env=extra_env,
+        )
+        fwd: subprocess.Popen | None = None
+        try:
+            port = server.start()
+            _install_fm_bridge_in_vm(boat_bin, sandbox_id, port, server.token, card)
+            fwd_cmd = fm_boat.build_boat_forward_cmd(sandbox_id, port, port, boat_bin=boat_bin)
+            fwd = subprocess.Popen(
+                fwd_cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            deadline = time.monotonic() + probe_timeout_s
+            exited_early = False
+            while True:
+                if fwd.poll() is not None:
+                    exited_early = True
+                    last_err = f"boat forward --reverse exited early (rc={fwd.returncode})"
+                    break
+                if _probe_fm_bridge_health(boat_bin, sandbox_id):
+                    return server, fwd
+                if time.monotonic() >= deadline:
+                    last_err = f"reverse fm bridge health probe timed out after {int(probe_timeout_s)}s"
+                    break
+                time.sleep(probe_interval_s)
+            _stop_fm_bridge(server, fwd)
+            if not exited_early:
+                break
+        except Exception as e:
+            _stop_fm_bridge(server, fwd)
+            last_err = str(e)
+            if attempt == 1:
+                raise RuntimeError(last_err) from e
+        except BaseException:
+            _stop_fm_bridge(server, fwd)
+            raise
+    raise RuntimeError(last_err)
+
+
+_BOAT_SSH_EXIT_WRAPPER_RE = re.compile(
+    r'^\s*\{"error"\s*:\s*"ssh command exited with status .*"\s*,\s*"event"\s*:\s*"error"\s*\}\s*$'
+)
+_REMOTE_ERR_HINT_RE = re.compile(
+    r"fatal:|error:|remote:|permission denied|could not read|not found|repository|authentication failed",
+    re.I,
+)
+
+
+def _format_repo_setup_error(stdout: str, stderr: str) -> str:
+    """Combine redacted stdout and stderr from repo setup, preferring concrete remote lines over Boat's JSON wrapper."""
+    redacted = [ln.strip() for ln in fm_boat.redact(f"{stderr or ''}\n{stdout or ''}").splitlines() if ln.strip()]
+    concrete = [ln for ln in redacted if not _BOAT_SSH_EXIT_WRAPPER_RE.match(ln)]
+    hinted = [ln for ln in concrete if _REMOTE_ERR_HINT_RE.search(ln)]
+    picked = hinted[-4:] if hinted else (concrete[-4:] if concrete else redacted[-4:])
+    return " | ".join(picked)[:400]
+
+
+def _setup_repo_and_context(
+    boat_bin: str,
+    sandbox_id: str,
+    *,
+    env_name: str,
+    repo_slug: str,
+    base_branch: str,
+    fallback_base: str = "",
+    branch: str,
+    card: str,
+    stack: str,
+    bridge_active: bool = False,
+    gitlab_url: str = "",
+) -> tuple[str, str, bool]:
+    repo_name = repo_slug.split("/", 1)[-1]
+    work_dir = f"/home/user/work/{repo_name}"
+    if bridge_active:
+        fm_step = (
+            f"4. The `fm` CLI is available in `PATH` via the reverse `fm` bridge (scoped to card `{card or 'none'}`).\n"
+            f"   - Allowed commands: `fm board`, `fm claims`, `fm find`, `fm get`, `fm needs`, `fm tags`, `fm why`, "
+            f"`fm beat {card}`, `fm status {card} ...`, `fm claim {card} ...`, `fm release {card}`, "
+            f"`fm field {card} l|coord ...`, `fm add <id> backlog <area> <title> --why-not-fixed \"<kind>: <why>\"`, "
+            f"and `fm receipt {card} done|failed|blocked \"<summary>\" --verified tests --evidence \"<PR or SHA>\" --review-rounds <N> --ci-first-pass yes|no|na --decisions-none` (the fm shim adds the job's tokens).\n"
+            f"   - Before exiting, file `fm receipt {card} ...` directly. You may also write `/tmp/fm-boat-receipt.json` as a fallback if the bridge drops.\n"
+        )
+    else:
+        fm_step = (
+            f"4. Before exiting, ALWAYS write `/tmp/fm-boat-receipt.json` with valid JSON:\n"
+            f"```json\n"
+            f'{{"status": "done", "summary": "<concise verified result>", "verified": "tests", "evidence": "<PR URL or commit SHA>", "pr": "<PR URL if opened>"}}\n'
+            f"```\n"
+            f'Use `"status": "blocked"` or `"failed"` if you cannot finish cleanly. '
+            f"The host worker on `omarchy-rig` reads `/tmp/fm-boat-receipt.json` and files the official `fm receipt` for you.\n"
+        )
+    context_md = (
+        f"# Boat.dev Cloud Worker Context\n\n"
+        f"- Sandbox: `{sandbox_id}` (environment `{env_name}`)\n"
+        f"- Repository: `{repo_slug}` checked out at `{work_dir}`\n"
+        f"- Requested work branch: `{branch}` (base: `{base_branch or 'the repo default branch, resolved at clone time'}`)\n"
+        f"- Card: `{card or 'none'}` · Stack: `{stack or 'none'}`\n\n"
+        f"## Required Finish Steps inside Boat\n"
+        f"1. Implement, verify, and run fresh-context review in `{work_dir}`.\n"
+        + (
+            f"2. Commit cleanly (never `--no-verify`) and push your work branch to `origin` (the rig GitLab through the "
+            f"job tunnel). Only branches `fm-boat/{card}/*` are accepted; never push to GitHub, never add other remotes.\n"
+            f"3. Do NOT open the MR yourself: the rig worker opens it from your pushed branch after you exit. "
+            f"Pipeline status: `git ls-remote origin` works; the GitLab API is read-only through the tunnel.\n"
+            if gitlab_url else
+            f"2. Commit cleanly (never `--no-verify`) and push your active checked-out work branch (`git branch --show-current`) to `origin` (`https://github.com/{repo_slug}.git`).\n"
+            f"3. Open or update the PR via `gh pr create --repo {repo_slug} --base <the resolved base branch below>` (respecting repo PR visual & review rules).\n"
+        )
+        + f"{fm_step}"
+    )
+    setup_script = _build_repo_setup_script(
+        work_dir=work_dir,
+        repo_slug=repo_slug,
+        base_branch=base_branch,
+        fallback_base=fallback_base,
+        branch=branch,
+        card=card,
+        context_md=context_md,
+        repo_url=gitlab_url,
+    )
+    p = subprocess.run(
+        [boat_bin, "ssh", sandbox_id, "--", "bash", "-lc", setup_script],
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    if p.returncode != 0:
+        err = _format_repo_setup_error(p.stdout or "", p.stderr or "")
+        raise RuntimeError(f"repo setup failed in {sandbox_id} (rc={p.returncode}): {err}")
+    active_branch = branch
+    reused = False
+    for line in p.stdout.splitlines():
+        if line.startswith("BOAT_REPO_READY="):
+            print(f"[fm-boat-worker] {line}", flush=True)
+            for tok in line.split():
+                if tok.startswith("BRANCH=") and tok[7:]:
+                    active_branch = tok[7:]
+                elif tok == "BOAT_REUSED=1":
+                    reused = True
+    return work_dir, active_branch, reused
+
+
+def _fetch_receipt(boat_bin: str, sandbox_id: str) -> dict[str, str] | None:
+    p = subprocess.run(
+        [boat_bin, "ssh", sandbox_id, "--", "bash", "-lc", "cat /tmp/fm-boat-receipt.json 2>/dev/null || true"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    if p.returncode != 0:
+        return None
+    return fm_boat.parse_boat_receipt(p.stdout)
+
+
+def _run_tee(cmd: list[str], keep: int = 400) -> tuple[int, str]:
+    """Run cmd, stream its output to the pane, and keep the last `keep` lines for the receipt."""
+    import codecs
+    import collections
+
+    buf: collections.deque[str] = collections.deque(maxlen=keep)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    assert proc.stdout is not None
+    fd = proc.stdout.fileno()
+    part = ""
+    dec = codecs.getincrementaldecoder("utf-8")("replace")
+    try:
+        while True:
+            chunk = os.read(fd, 4096)  # chunks, not lines: spinners that redraw with \r show live
+            if not chunk:
+                break
+            try:
+                sys.stdout.buffer.write(chunk)
+                sys.stdout.flush()
+            except Exception:
+                pass
+            part += dec.decode(chunk)
+            *done, part = part.split("\n")
+            buf.extend(ln + "\n" for ln in done)
+            part = part[-4000:]  # a line with no newline never grows without bound
+        part += dec.decode(b"", final=True)
+        if part:
+            buf.append(part)
+        return proc.wait(), "".join(buf)
+    finally:
+        if proc.poll() is None:
+            with contextlib.suppress(OSError):
+                proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                with contextlib.suppress(OSError):
+                    proc.kill()
+                with contextlib.suppress(Exception):
+                    proc.wait(timeout=2)
+
+
+def _alert(text: str) -> None:
+    """One #omp-alerts line (best effort)."""
+    try:
+        req = urllib.request.Request(
+            POST_URL,
+            data=json.dumps({"channel": "omp-alerts", "text": f"⛔ {text[:600]}"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10):
+            pass
+    except Exception:
+        pass
+
+
+def _guard_fast_fail(elapsed: float, output: str, sandbox_id: str, who: str, model: str = "",
+                     ledger: str | None = None) -> None:
+    """Stop routing to Boat: at once on the Antigravity quota banner (until its reset), else after
+    FAST_FAIL_LIMIT fast failures in a row (for FAST_FAIL_PAUSE_MIN). A Claude run on a Claude limit pauses only the
+    Boat Claude lane (card boat-claude-login-bundle), one alert. Card boat-claude-two-accounts: no pause when a fresh
+    usage read shows this sandbox's login used up and another login usable (the next start skips the used-up one)."""
+    now = int(time.time() * 1000)
+    if fm_boat.is_claude_model(model):
+        line = fm_boat.classify_claude_quota(elapsed, output)
+        if line:
+            key = fm_boat.claude_sandbox_account(sandbox_id, ledger)
+            got = fm_boat.claude_profile_used_up(model, ledger=ledger) if key else None
+            if got and key in got[0] and len(got[0]) < got[1]:
+                print(f"[fm-boat-worker] Claude limit in {sandbox_id} on one login; {got[1] - len(got[0])} of {got[1]} "
+                      "Anthropic login(s) still usable: the Boat Claude lane stays open", file=sys.stderr, flush=True)
+                return
+            until = fm_boat.quota_reset_ms(line, now, fm_boat.CLAUDE_PAUSE_MIN)
+            if fm_boat.pause_boat_claude(until, f"{who} {sandbox_id}: {line}", now):
+                _alert(f"fm-boat-worker: Boat Claude lane paused until {time.strftime('%H:%M', time.localtime(until / 1000))} "
+                       f"(Claude limit in {sandbox_id}: {fm_boat.redact(line)[:160]}). Neon Boat jobs and rig jobs go on.")
+        return  # a Claude run never feeds the Boat-wide (Antigravity) fast-fail counter
+    kind, cause = fm_boat.classify_no_receipt(elapsed, output)
+    # A run that ends while Boat is already paused does not count (it resets the count): after a quota pause, in-flight
+    # runs that failed under it must not start a fast-fail pause (card boat-autoflag-extend, review round 3).
+    paused = os.path.exists(fm_boat.BOAT_OFF_FLAG)
+    n = fm_boat.record_fast_fail(kind in ("quota", "fast") and not paused, now_ms=now)
+    if kind == "quota":
+        until = fm_boat.quota_reset_ms(fm_boat.tail_lines(output, 20), now)
+        token = fm_boat.AUTO_QUOTA_TOKEN
+    elif kind == "fast" and n >= fm_boat.FAST_FAIL_LIMIT:
+        until = now + fm_boat.FAST_FAIL_PAUSE_MIN * 60_000
+        token = fm_boat.AUTO_FASTFAIL_TOKEN
+    else:
+        return
+    if fm_boat.write_auto_boat_off(token, until, f"{who} {sandbox_id}: {cause}"):
+        fm_boat.record_fast_fail(False, now_ms=now, reset=True)  # after the pause, count 3 new failures again
+        streak = f"{n} fast failure(s) in a row; " if kind == "fast" else ""
+        _alert(
+            f"fm-boat-worker: Boat paused until {time.strftime('%H:%M', time.localtime(until / 1000))} "
+            f"({streak}last {sandbox_id}: {cause[:200]}). New jobs run locally."
+        )
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="fm-boat-worker", description=__doc__)
+    ap.add_argument("--env", required=True, help="Boat environment name (e.g. omp-public, omp-exampleorg)")
+    ap.add_argument("--name", required=True, help="Boat sandbox name")
+    ap.add_argument("--task", required=True, help="Local task file path to copy into /tmp/fm-task.md")
+    ap.add_argument("--snapshot", default=fm_boat.DEFAULT_SNAPSHOT)
+    ap.add_argument("--type", dest="machine_type", default=fm_boat.DEFAULT_TYPE)
+    ap.add_argument("--ttl", type=int, default=fm_boat.DEFAULT_TTL)
+    ap.add_argument("--card", default="")
+    ap.add_argument("--stack", default="")
+    ap.add_argument("--repo-slug", default="")
+    ap.add_argument("--base-branch", default="")
+    ap.add_argument("--branch", default="")
+    ap.add_argument("--pane", default="")
+    ap.add_argument("--auth-tar", default=fm_boat.DEFAULT_AUTH_TAR)
+    ap.add_argument("--gh-hosts", default="")
+    ap.add_argument("--boat-bin", default=fm_boat.BOAT_BIN)
+    ap.add_argument("--ledger", default=fm_boat.BOAT_LEDGER)
+    ap.add_argument("--model", default="", help="OMP model for `omp -p --model` (the card's model field)")
+    ap.add_argument("--no-fm-bridge", action="store_true", help="Disable the reverse fm bridge and use /tmp/fm-boat-receipt.json only")
+    ap.add_argument("--require-fm-bridge", action="store_true", help="Fail immediately if the reverse fm bridge cannot start")
+    ap.add_argument("--no-stop", action="store_true", help="Leave sandbox running on exit (for debugging)")
+    ap.add_argument("--gitlab-project", default="",
+                    help="Rig GitLab project path (card boat-gitlab-tunnel): clone/push through the rig proxy tunnel")
+    ap.add_argument("--boat-only", action="store_true",
+                    help="boat-only job (card boat-only-guard-and-watchdog): a GitLab tunnel failure files a blocked "
+                         "receipt and never sets card boat=off (no rig fallback)")
+    ap.add_argument("--dry-run", action="store_true")
+    args = ap.parse_args(argv)
+    if args.no_fm_bridge and args.require_fm_bridge:
+        ap.error("--no-fm-bridge and --require-fm-bridge are mutually exclusive")
+
+    spec = fm_boat.repo_spec_for_env(args.env)
+    repo_slug = args.repo_slug.strip() or (spec[0] if spec else "")
+    # Audit 2026-11-23: only an explicit --base-branch (fm-spawn passes the live-resolved base) is requested; the env
+    # spec's pinned base is a fallback used only when the remote's HEAD cannot be read. Never a hardcoded `main`.
+    base_branch = args.base_branch
+    fallback_base = spec[1] if spec else ""
+    base_label = base_branch or "repo default"
+    branch = args.branch or (f"ws/{args.card}" if args.card else "")
+    if args.gitlab_project:
+        repo_slug = args.gitlab_project
+        if not branch.startswith(f"fm-boat/{args.card or args.name}/"):
+            branch = f"fm-boat/{args.card or args.name}/work"
+    elif repo_slug:
+        refuse = fm_boat.github_slug_refusal_reason(repo_slug, env_name=args.env)
+        if refuse:
+            print(f"[fm-boat-worker] REFUSED: {refuse}", file=sys.stderr, flush=True)
+            if args.card and not args.dry_run:
+                _fm("receipt", args.card, "blocked", f"Boat worker refused repo {repo_slug}: {refuse}")
+            return 2
+    gh_hosts = (
+        ""
+        if args.gitlab_project
+        else (args.gh_hosts or fm_boat.resolve_gh_hosts_path(args.env, repo_slug=repo_slug, gitlab=False))
+    )
+
+    new_cmd = fm_boat.build_boat_new_cmd(
+        args.env,
+        args.name,
+        snapshot=args.snapshot,
+        machine_type=args.machine_type,
+        ttl=args.ttl,
+        task_file=args.task,
+        boat_bin=args.boat_bin,
+    )
+    if args.dry_run:
+        print(json.dumps({
+            "dry_run": True,
+            "new_cmd": new_cmd,
+            "env": args.env,
+            "card": args.card,
+            "repo_slug": repo_slug,
+            "base_branch": base_branch,
+            "branch": branch,
+        }))
+        return 0
+
+    def _defer_claude_refresh_wait(reason: str) -> int:
+        now = int(time.time() * 1000)
+        fm_boat.pause_boat_claude(now + fm_boat.CLAUDE_REFRESH_WAIT_MIN * 60_000, f"refresh-wait: {reason}", now)
+        print(f"[fm-boat-worker] Boat Claude refresh waiting on active sandbox(es): {reason}", file=sys.stderr, flush=True)
+        if args.card:
+            r_set = _fm(
+                "set", args.card, "planned",
+                f"⏳ Boat Claude token refresh waiting on active sandbox(es); paused {fm_boat.CLAUDE_REFRESH_WAIT_MIN} min, will retry",
+                "--from", "running",
+            )
+            if r_set.returncode == 0:
+                _fm("field", args.card, "job", "-")
+        return fm_boat_gitlab.FALLBACK_EXIT
+
+    def _defer_claude_used_up(reason: str, until_ms: int) -> int:
+        """Every login of the profile is used up: pause the Boat Claude lane until the earliest reset (not a `login:`
+        pause, so fm-autogrind's usage recheck can lift it) and put the card back to planned; no failed receipt."""
+        now = int(time.time() * 1000)
+        until = until_ms if until_ms > now else now + fm_boat.CLAUDE_PAUSE_MIN * 60_000
+        if fm_boat.pause_boat_claude(until, f"every Anthropic account used up: {reason}", now):
+            _alert(f"fm-boat-worker: Boat Claude lane paused until {time.strftime('%H:%M', time.localtime(until / 1000))}: "
+                   "every Anthropic login of the boat-anthropic profile is used up. Neon Boat jobs and rig jobs go on.")
+        print(f"[fm-boat-worker] every Boat Claude login used up: {reason}", file=sys.stderr, flush=True)
+        if args.card:
+            r_set = _fm("set", args.card, "planned", "⏳ every Boat Claude login is used up; the lane resumes at the reset",
+                        "--from", "running")
+            if r_set.returncode == 0:
+                _fm("field", args.card, "job", "-")
+        return fm_boat_gitlab.FALLBACK_EXIT
+
+    if fm_boat.is_claude_model(args.model):
+        busy = fm_boat.claude_refresh_blocked(args.ttl, ledger=args.ledger)
+        if busy:
+            return _defer_claude_refresh_wait(busy)
+
+    print(f"[fm-boat-worker] creating Boat sandbox ({args.env}, from {args.snapshot}, type {args.machine_type})...", flush=True)
+    p_new = subprocess.run(new_cmd, capture_output=True, text=True, timeout=180)
+    if p_new.returncode != 0:
+        err = (p_new.stderr or p_new.stdout or "").strip()
+        if fm_boat.is_usage_depleted_error(err):
+            billing = fm_boat.fetch_boat_billing(args.boat_bin)
+            alerted, until_ms = fm_boat.handle_boat_depleted(
+                billing=billing,
+                now_ms=int(time.time() * 1000),
+                why=err[:120],
+                fetch=False,
+            )
+            period_str = (billing or {}).get("periodEnd") or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(until_ms / 1000))
+            print(
+                f"[fm-boat-worker] Boat usage_depleted until {period_str}; boat.off set -> omarchy-rig default",
+                file=sys.stderr,
+                flush=True,
+            )
+            if alerted:
+                _alert(
+                    f"fm-boat-worker: Boat credits depleted (`usage_depleted`) until {period_str}. "
+                    "Defaulting jobs to omarchy-rig (overflow to omarchy-mac) until Boat credits reset."
+                )
+            if args.card:
+                note = (
+                    f"⏳ Boat usage_depleted until {period_str}; boat-only card waits for Boat billing reset"
+                    if _card_boat_only(args.card, bool(getattr(args, "boat_only", False)))
+                    else f"⏳ Boat usage_depleted until {period_str}; defaulting to omarchy-rig"
+                )
+                r_set = _fm("set", args.card, "planned", note, "--from", "running")
+                if r_set.returncode == 0:
+                    _fm("field", args.card, "job", "-")
+            return fm_boat_gitlab.FALLBACK_EXIT
+        print(f"[fm-boat-worker] ERROR: boat new failed (exit {p_new.returncode}): {err}", file=sys.stderr, flush=True)
+        if args.card:
+            _fm("receipt", args.card, "failed", f"Boat sandbox creation failed (exit {p_new.returncode}): {err[:180]}")
+        return p_new.returncode or 1
+    sandbox_id = fm_boat.extract_sandbox_id(p_new.stdout)
+    if not sandbox_id:
+        print(f"[fm-boat-worker] ERROR: boat new returned no sandbox id: {p_new.stdout[:300]}", file=sys.stderr, flush=True)
+        if args.card:
+            _fm("receipt", args.card, "failed", "Boat sandbox creation returned no sandbox id")
+        return 1
+
+    print(f"[fm-boat-worker] sandbox ready: {sandbox_id}", flush=True)
+    _record(
+        args.ledger,
+        {
+            "tsMs": int(time.time() * 1000),
+            "event": "started",
+            "sandbox": sandbox_id,
+            "env": args.env,
+            "snapshot": args.snapshot,
+            "type": args.machine_type,
+            "name": args.name,
+            "card": args.card or None,
+            "pane": args.pane or None,
+            "pid": os.getpid(),
+            "stack": args.stack or None,
+            "repo_slug": repo_slug or None,
+            "branch": branch or None,
+            "model": args.model or None,
+            "ttl": int(args.ttl),
+            **({"claudeTokenPending": True} if fm_boat.is_claude_model(args.model) else {}),
+        },
+    )
+
+    stopped = False
+    hb_stop = threading.Event()
+    stop_reason: str | None = None
+    bridge_lock = threading.Lock()
+    bridge_server: fm_boat.FmBridgeServer | None = None
+    forward_proc: subprocess.Popen | None = None
+    bridge_restarts = 0
+    max_bridge_restarts = 3
+    gl_session: fm_boat_gitlab.GitLabSession | None = None
+    gl_fell_back = False
+
+    def _scrub(text: str) -> str:
+        text = bridge_server.scrub(text) if bridge_server is not None else text
+        return gl_session.scrub(text) if gl_session is not None else fm_boat_gitlab.redactor()(text)
+
+    def _stop_bridge() -> None:
+        nonlocal bridge_server, forward_proc
+        with bridge_lock:
+            fwd = forward_proc
+            srv = bridge_server
+            forward_proc = None
+            bridge_server = None
+        _stop_fm_bridge(srv, fwd)
+
+    def stop_sandbox(reason: str) -> None:
+        nonlocal stopped
+        hb_stop.set()
+        if stopped or args.no_stop:
+            return
+        stopped = True
+        print(f"\n[fm-boat-worker] stopping sandbox {sandbox_id} ({reason})...", flush=True)
+        stop_rc = -1
+        try:
+            r = subprocess.run([args.boat_bin, "stop", sandbox_id], capture_output=True, text=True, timeout=60)
+            stop_rc = r.returncode
+        except (subprocess.SubprocessError, OSError) as se:
+            print(f"[fm-boat-worker] WARN: boat stop failed for {sandbox_id}: {se}", file=sys.stderr, flush=True)
+        finally:
+            _record(
+                args.ledger,
+                {
+                    "tsMs": int(time.time() * 1000),
+                    "event": "stopped",
+                    "sandbox": sandbox_id,
+                    "reason": reason,
+                    "rc": stop_rc,
+                },
+            )
+
+    def _on_signal(signum, _frame):
+        nonlocal stop_reason
+        if stop_reason is None:
+            stop_reason = f"signal-{signum}"
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGTERM, _on_signal)
+    signal.signal(signal.SIGINT, _on_signal)
+
+    rc = 1
+    receipt: dict[str, str] | None = None
+    bridge_receipt: dict[str, str] | None = None
+    bridge_active = False
+    boat_mr_pending_set = False
+    keep_boat_mr_pending = False
+    mr_handoff_done = False
+    orphan_cid: str | None = None
+    try:
+        print(f"[fm-boat-worker] injecting Boat credentials ({args.env})...", flush=True)
+        _inject_credentials(args.boat_bin, sandbox_id, args.env, args.auth_tar, gh_hosts, gitlab=bool(args.gitlab_project))
+        if fm_boat.is_claude_model(args.model):
+            print("[fm-boat-worker] injecting Claude login (boat-anthropic profile, access token only)...", flush=True)
+            try:
+                _inject_claude(args.boat_bin, sandbox_id, args.ttl, ledger=args.ledger, model=args.model or "")
+            except fm_boat.ClaudeRefreshBusyError as e:
+                # Active Boat Claude sandboxes still hold the current access token; back off briefly without a
+                # sticky `login:` pause, failed receipt, or false "Claude login failed" alert.
+                stop_reason = "refresh-wait"
+                rc = _defer_claude_refresh_wait(str(e))
+                return rc
+            except fm_boat.ClaudeAccountsLimitedError as e:  # before RuntimeError: no sticky `login:` pause
+                stop_reason = "claude-used-up"
+                rc = _defer_claude_used_up(str(e), e.until_ms)
+                return rc
+            except (RuntimeError, subprocess.SubprocessError, OSError) as e:  # review: a broken login pauses the lane once instead of failing card after card
+                now = int(time.time() * 1000)
+                if fm_boat.pause_boat_claude(now + fm_boat.CLAUDE_PAUSE_MIN * 60_000, f"login: {e}", now):
+                    _alert(f"fm-boat-worker: Boat Claude lane paused {fm_boat.CLAUDE_PAUSE_MIN} min: Claude login "
+                           f"failed ({fm_boat.redact(str(e))[:160]}). Neon Boat jobs and rig jobs go on.")
+                raise
+
+        disabled, dis_why = fm_boat.bridge_disabled()
+        if args.no_fm_bridge:
+            print("[fm-boat-worker] reverse fm bridge disabled (--no-fm-bridge)", flush=True)
+        elif disabled and not args.require_fm_bridge:
+            print(f"[fm-boat-worker] reverse fm bridge disabled ({dis_why}); using /tmp/fm-boat-receipt.json", flush=True)
+        else:
+            if disabled and args.require_fm_bridge:
+                raise RuntimeError(f"reverse fm bridge required but disabled ({dis_why})")
+            try:
+                print(f"[fm-boat-worker] starting reverse fm bridge for {sandbox_id}...", flush=True)
+                srv, fwd = _start_fm_bridge(
+                    args.boat_bin,
+                    sandbox_id,
+                    card=args.card,
+                    pane=args.pane,
+                    fm_bin=FM_BIN,
+                )
+                with bridge_lock:
+                    bridge_server = srv
+                    forward_proc = fwd
+                bridge_active = True
+                print(f"[fm-boat-worker] reverse fm bridge ready on loopback port {srv.port}", flush=True)
+            except Exception as be:
+                if args.require_fm_bridge:
+                    raise RuntimeError(f"reverse fm bridge required but failed: {be}") from be
+                print(
+                    f"[fm-boat-worker] WARN: reverse fm bridge unavailable ({be}); falling back to /tmp/fm-boat-receipt.json",
+                    file=sys.stderr,
+                    flush=True,
+                )
+
+        gitlab_url = ""
+        if args.gitlab_project:
+            print(f"[fm-boat-worker] starting rig GitLab tunnel for {args.gitlab_project}...", flush=True)
+
+            def _vm_ssh(script: str, stdin: bytes) -> tuple[int, str]:
+                p = subprocess.run([args.boat_bin, "ssh", sandbox_id, "--", "bash", "-lc", script],
+                                   input=stdin, capture_output=True, timeout=60,
+                                   env=fm_boat_gitlab.safe_env(dict(os.environ)))
+                return p.returncode, (p.stdout or b"").decode("utf-8", "replace")
+
+            try:
+                gl_session = fm_boat_gitlab.GitLabSession(
+                    api=fm_boat_gitlab.GitLabAPI(fm_boat_gitlab.read_minter_token()),
+                    project_path=args.gitlab_project, card=args.card or args.name, sandbox=sandbox_id,
+                    job=f"{args.card or args.name}-{sandbox_id}", ssh=_vm_ssh,
+                    forward_cmd=lambda lp, rp: fm_boat.build_boat_forward_cmd(sandbox_id, lp, rp, boat_bin=args.boat_bin),
+                )
+                gl_session.start()  # assigned first, so a signal during start still reaches the finally teardown
+            except fm_boat_gitlab.GitlabTunnelUnavailable as ge:
+                gl_session = None
+                gl_fell_back = True
+                reason = fm_boat_gitlab.redactor()(str(ge))
+                boat_only = _card_boat_only(args.card, args.boat_only)
+                print(f"[fm-boat-worker] GitLab tunnel unavailable ({reason}); "
+                      + ("boat-only job: no rig fallback" if boat_only else "rig fallback"), file=sys.stderr, flush=True)
+                if args.card:
+                    fm_boat_gitlab.rig_fallback(args.card, reason, fm=_fm, alert=_alert, boat_only=boat_only)
+                _post_discord(f"⚠️ **Boat GitLab tunnel failed** (`{sandbox_id}`, card `{args.card or args.name}`): "
+                              f"{reason[:200]}. "
+                              + ("Boat-only job: it waits for Boat (no rig fallback)." if boat_only
+                                 else "The job goes back to the rig."),
+                              stack=args.stack, pane=args.pane, card=args.card)
+                rc = fm_boat_gitlab.FALLBACK_EXIT
+                return rc
+            gitlab_url = gl_session.repo_url
+            print(f"[fm-boat-worker] rig GitLab tunnel ready on VM port {gl_session.vm_port}", flush=True)
+
+        work_dir = "/home/user"
+        active_branch = branch
+        reused_branch = False
+        if repo_slug:
+            print(f"[fm-boat-worker] cloning {repo_slug} (base {base_label}, branch {branch or base_label})...", flush=True)
+            work_dir, active_branch, reused_branch = _setup_repo_and_context(
+                args.boat_bin,
+                sandbox_id,
+                env_name=args.env,
+                repo_slug=repo_slug,
+                base_branch=base_branch,
+                fallback_base=fallback_base,
+                branch=branch,
+                card=args.card,
+                stack=args.stack,
+                bridge_active=bridge_active,
+                gitlab_url=gitlab_url,
+            )
+
+        br_note = f"{active_branch or base_label}" + (" (resumed)" if reused_branch else "")
+        if args.card:
+            _fm("beat", args.card, f"Boat {sandbox_id} ({args.env}, {args.machine_type}) started on {br_note}")
+            if not args.card.startswith("orphan-pr-"):
+                _fm("field", args.card, "boatMrPending", str(int(time.time() * 1000)))
+                boat_mr_pending_set = True
+        _post_discord(
+            _format_start_notice(sandbox_id, args.env, args.machine_type, args.card or args.name, repo_slug or "n/a", br_note),
+            stack=args.stack,
+            pane=args.pane,
+            card=args.card,
+        )
+        _post_hook({
+            "event": "SessionStart",
+            "card": args.card or None,
+            "pane": args.pane or None,
+            "host": "boat",
+            "sandbox": sandbox_id,
+            "model": args.model or None,
+            "task": f"{args.card or args.name} ({br_note})",
+        })
+
+        if (args.card and HEARTBEAT_S > 0) or bridge_active or gl_session is not None:
+            def _hb_loop() -> None:
+                nonlocal forward_proc, bridge_restarts
+                tunnel = bridge_active or gl_session is not None
+                poll_s = min(HEARTBEAT_S, 30) if (tunnel and HEARTBEAT_S > 0) else (30 if tunnel else HEARTBEAT_S)
+                gl_restarts = 0
+                last_beat = time.monotonic()
+                while not hb_stop.wait(poll_s):
+                    now_m = time.monotonic()
+                    if args.card and HEARTBEAT_S > 0 and (now_m - last_beat) >= HEARTBEAT_S:
+                        _fm("beat", args.card, f"Boat {sandbox_id} ({args.env}) running")
+                        last_beat = now_m
+                    if bridge_active:
+                        with bridge_lock:
+                            srv = bridge_server
+                            fwd = forward_proc
+                            can_restart = srv is not None and fwd is not None and fwd.poll() is not None and bridge_restarts < max_bridge_restarts
+                            if can_restart:
+                                bridge_restarts += 1
+                                attempt_no = bridge_restarts
+                                fwd_cmd = fm_boat.build_boat_forward_cmd(sandbox_id, srv.port, srv.port, boat_bin=args.boat_bin)
+                                forward_proc = subprocess.Popen(
+                                    fwd_cmd,
+                                    stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL,
+                                    start_new_session=True,
+                                )
+                        if can_restart:
+                            print(
+                                f"[fm-boat-worker] restarted reverse fm tunnel ({attempt_no}/{max_bridge_restarts}) on port {srv.port}",
+                                file=sys.stderr,
+                                flush=True,
+                            )
+                    if gl_session is not None and not gl_session.forward_alive() and gl_restarts < max_bridge_restarts:
+                        gl_restarts += 1
+                        # Design §6 watchdog: restart the GitLab forward (the proxy and token stay on the rig).
+                        gl_session.restart_forward()
+                        print("[fm-boat-worker] restarted rig GitLab tunnel", file=sys.stderr, flush=True)
+
+            threading.Thread(target=_hb_loop, daemon=True).start()
+
+        model_arg = f" --model {shlex.quote(args.model)}" if args.model else ""
+        push_where = ("Push your fm-boat/ branch to origin (rig GitLab; the rig opens the MR)" if gl_session is not None
+                      else "Push your branch and open a PR on GitHub")
+        finish_prompt = (
+            f"{push_where} when verified, and file your official fm receipt via the bridged fm CLI (or write /tmp/fm-boat-receipt.json as a fallback) before exiting."
+            if bridge_active
+            else f"{push_where} when verified, and write /tmp/fm-boat-receipt.json before exiting."
+        )
+        # Card safo-outcome-log-routing: the prompt names the card (`Card: <id>`, `fm receipt <id>`), so the fm shim
+        # in the sandbox finds this job's transcript and sends its tokens with the receipt.
+        card_ok = bool(args.card and fm_boat._SAFE_CARD_ID_RE.match(args.card))
+        card_line = ((f"Card: {args.card} (finish with fm receipt {args.card} done|failed|blocked). " if bridge_active
+                      else f"Card: {args.card}. ") if card_ok else "")
+        watcher_setup = (
+            'if [ -x /tmp/.fm-boat-telemetry.py ]; then '
+            'python3 /tmp/.fm-boat-telemetry.py --parent-pid $$ </dev/null >/dev/null 2>&1 & '
+            'fi; '
+            if bridge_active
+            else ""
+        )
+        remote_script = (
+            'export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:/usr/local/bin:$PATH"; '
+            f'cd {shlex.quote(work_dir)}; '
+            f'{watcher_setup}'
+            f'PROMPT="{card_line}Read /tmp/fm-task.md (and /tmp/fm-boat-context.md if present), then execute the task completely. Time budget: 4 h wall-clock max. {finish_prompt}"; '
+            f'exec omp{model_arg} -p "$PROMPT"'
+        )
+        ssh_cmd = [args.boat_bin, "ssh", "-t", sandbox_id, "--", "bash", "-lc", remote_script]
+        print(f"[fm-boat-worker] running OMP inside {sandbox_id} ({work_dir}){' model ' + args.model if args.model else ''}...", flush=True)
+        t0 = time.time()
+        rc, output = _run_tee(ssh_cmd)
+        elapsed = time.time() - t0
+        output = _scrub(output)
+        bridge_receipt = bridge_server.receipt_filed if bridge_server is not None else None
+        if bridge_receipt is None:
+            receipt = _fetch_receipt(args.boat_bin, sandbox_id)
+        opened_mr = None
+        _existing_l_loaded = False
+        _existing_l_val: str | None = ""
+
+        def _get_existing_l() -> str | None:
+            nonlocal _existing_l_loaded, _existing_l_val
+            if not _existing_l_loaded:
+                _existing_l_val = _card_field_l(args.card) if args.card else ""
+                _existing_l_loaded = True
+            return _existing_l_val
+
+        def _receipt_pr_url(rec: dict[str, str] | None) -> str:
+            b_url = bridge_server.pr_url if bridge_server is not None else ""
+            return _scrub(_extract_receipt_pr_url(b_url, rec))
+
+        if gl_session is not None and gl_session.write_observed:
+            eff_rec = bridge_receipt or receipt
+            allow_mr, skip_why = fm_boat_gitlab.should_open_mr(args.card, eff_rec)
+            existing_l = _get_existing_l() if allow_mr else ""
+            if not allow_mr:
+                print(f"[fm-boat-worker] skipping GitLab MR open ({skip_why})", flush=True)
+                mr_handoff_done = True
+            elif args.card and existing_l is None:
+                print(f"[fm-boat-worker] WARN: skipping GitLab MR open for {args.card}: could not read card.l (fail closed)",
+                      file=sys.stderr, flush=True)
+                keep_boat_mr_pending = True
+            else:
+                try:
+                    # Card safo-review-sha-ci-mr: the receipt's `Agent review: <sha>` line goes into the MR description,
+                    # where the MR pipeline review-freshness job reads it.
+                    mr = gl_session.open_mr(fm_boat_gitlab.GitLabAPI(fm_boat_gitlab.read_minter_token()),
+                                            f"{args.card or args.name}: Boat job {sandbox_id}",
+                                            review=fm_boat_gitlab.review_line(eff_rec),
+                                            existing_mr_url=existing_l or "")
+                except Exception as me:
+                    mr = None
+                    print(f"[fm-boat-worker] WARN: MR open failed: {_scrub(str(me))[:200]}", file=sys.stderr, flush=True)
+                if mr:
+                    opened_mr = mr
+                    print(f"[fm-boat-worker] MR: {mr}", flush=True)
+                    if args.card:
+                        _fm("field", args.card, "l", mr)
+                        try:
+                            orphan_cid, handoff_ok = _ensure_orphan_and_retarget(
+                                args.card,
+                                mr,
+                                sandbox_id=sandbox_id,
+                                stack=args.stack,
+                                summary=str((eff_rec or {}).get("summary") or ""),
+                                confirmed_open=True,
+                            )
+                            if not handoff_ok:
+                                keep_boat_mr_pending = True
+                            else:
+                                mr_handoff_done = True
+                        except Exception as oe:
+                            keep_boat_mr_pending = True
+                            print(f"[fm-boat-worker] WARN: orphan-pr handoff failed: {_scrub(str(oe))[:200]}",
+                                  file=sys.stderr, flush=True)
+                    else:
+                        mr_handoff_done = True
+                    if receipt is not None and not receipt.get("pr"):
+                        receipt["pr"] = mr
+                else:
+                    keep_boat_mr_pending = True
+        elif gl_session is None and args.card and not args.card.startswith("orphan-pr-"):
+            eff_rec = bridge_receipt or receipt
+            eff_status = str((eff_rec or {}).get("status") or "").strip().lower()
+            pr_cand = _receipt_pr_url(eff_rec)
+            pr_ok = bool(pr_cand) and (
+                bridge_receipt is not None
+                or _can_write_fallback_pr_l(args.card, receipt, pr_cand, opened_mr, _get_existing_l(), is_gitlab=False)
+            )
+            if eff_status == "done" and pr_ok:
+                try:
+                    orphan_cid, handoff_ok = _ensure_orphan_and_retarget(
+                        args.card,
+                        pr_cand,
+                        sandbox_id=sandbox_id,
+                        stack=args.stack,
+                        summary=str((eff_rec or {}).get("summary") or ""),
+                        confirmed_open=False,
+                    )
+                    if not handoff_ok:
+                        keep_boat_mr_pending = True
+                    else:
+                        mr_handoff_done = True
+                except Exception as oe:
+                    keep_boat_mr_pending = True
+                    print(f"[fm-boat-worker] WARN: orphan-pr handoff failed: {_scrub(str(oe))[:200]}",
+                          file=sys.stderr, flush=True)
+            else:
+                mr_handoff_done = True
+        else:
+            mr_handoff_done = True
+    except Exception as e:
+        err_msg = _scrub(str(e))
+        print(f"[fm-boat-worker] ERROR: {err_msg}", file=sys.stderr, flush=True)
+        b_rec = bridge_server.receipt_filed if bridge_server is not None else None
+        already_filed = b_rec is not None
+        if already_filed and str(b_rec.get("status") or "").lower() == "done" and not mr_handoff_done:
+            b_url = bridge_server.pr_url if bridge_server is not None else ""
+            if (gl_session is not None and gl_session.write_observed) or (
+                gl_session is None and bool(_extract_receipt_pr_url(b_url, b_rec))
+            ):
+                keep_boat_mr_pending = True
+        if args.card and not already_filed:
+            _fm("receipt", args.card, "failed", f"Boat worker error ({sandbox_id}): {err_msg[:220]}")
+        _post_discord(
+            f"❌ **Boat worker error** (`{sandbox_id}`, card `{args.card or args.name}`): {err_msg[:300]}",
+            stack=args.stack,
+            pane=args.pane,
+            card=args.card,
+        )
+        rc = 1
+    else:
+        effective_receipt = bridge_receipt or receipt
+        if args.card:
+            if bridge_receipt:
+                pr = _scrub((bridge_server.pr_url if bridge_server is not None else "") or bridge_receipt.get("pr") or "")
+                summary_safe = _scrub(bridge_receipt["summary"])
+                icon = "✅" if bridge_receipt["status"] == "done" else ("⚠️" if bridge_receipt["status"] == "blocked" else "❌")
+                _post_discord(
+                    f"{icon} **Boat worker {bridge_receipt['status']}** (`{sandbox_id}`, card `{args.card}`)\n"
+                    f"- {summary_safe}"
+                    + (f"\n- PR: {pr}" if pr else ""),
+                    stack=args.stack,
+                    pane=args.pane,
+                    card=args.card,
+                )
+            elif receipt:
+                pr_fb = _scrub(receipt.get("pr") or "")
+                summary_fb = _scrub(receipt["summary"])
+                if pr_fb and pr_fb != opened_mr:
+                    ok_l, _ = fm_boat_gitlab.should_open_mr(args.card, receipt)
+                    fb_existing_l = _get_existing_l() if ok_l else None
+                    if _can_write_fallback_pr_l(
+                        args.card, receipt, pr_fb, opened_mr, fb_existing_l, is_gitlab=(gl_session is not None)
+                    ):
+                        _fm("field", args.card, "l", pr_fb)
+                rcmd = ["receipt", args.card, receipt["status"], summary_fb]
+                if receipt["status"] == "done":
+                    rcmd += ["--verified", receipt.get("verified") or "tests", "--decisions-none"]
+                    if orphan_cid:
+                        rcmd += ["--followup", orphan_cid]
+                if receipt.get("evidence") or pr_fb:
+                    rcmd += ["--evidence", _scrub(receipt.get("evidence") or pr_fb)]
+                _fm(*rcmd)
+                icon = "✅" if receipt["status"] == "done" else ("⚠️" if receipt["status"] == "blocked" else "❌")
+                _post_discord(
+                    f"{icon} **Boat worker {receipt['status']}** (`{sandbox_id}`, card `{args.card}`)\n"
+                    f"- {summary_fb}"
+                    + (f"\n- PR: {pr_fb}" if pr_fb else ""),
+                    stack=args.stack,
+                    pane=args.pane,
+                    card=args.card,
+                )
+            else:
+                kind, cause = fm_boat.classify_no_receipt(elapsed, output)
+                tail = _scrub(fm_boat.tail_lines(output, 20))
+                st = "failed" if kind in ("quota", "fast") or rc != 0 else "blocked"
+                summary = f"Boat {sandbox_id}: {cause} (rc={rc}). Last output: {' | '.join(tail.splitlines())}"
+                _fm("receipt", args.card, st, summary[:1500])
+                _post_discord(
+                    f"❌ **Boat worker {st}** (`{sandbox_id}`, card `{args.card}`, rc={rc}, {int(elapsed)} s)\n"
+                    f"- Cause: {cause}\n```\n{tail[-1200:]}\n```",
+                    stack=args.stack,
+                    pane=args.pane,
+                    card=args.card,
+                )
+        if effective_receipt is None:
+            _guard_fast_fail(elapsed, output, sandbox_id, args.card or args.name, args.model, ledger=args.ledger)
+        else:
+            fm_boat.record_fast_fail(False, now_ms=int(time.time() * 1000))
+    finally:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        if boat_mr_pending_set and args.card:
+            b_rec_fin = bridge_server.receipt_filed if bridge_server is not None else None
+            if not mr_handoff_done and b_rec_fin is not None and str(b_rec_fin.get("status") or "").lower() == "done":
+                b_url_fin = bridge_server.pr_url if bridge_server is not None else ""
+                if (gl_session is not None and gl_session.write_observed) or (
+                    gl_session is None and bool(_extract_receipt_pr_url(b_url_fin, b_rec_fin))
+                ):
+                    keep_boat_mr_pending = True
+            try:
+                if keep_boat_mr_pending:
+                    _fm("field", args.card, "boatMrPending", str(int(time.time() * 1000)))
+                else:
+                    _fm("field", args.card, "boatMrPending", "-")
+            except Exception:
+                pass
+        hb_stop.set()
+        _stop_bridge()
+        _post_hook({
+            "event": "Stop",
+            "card": args.card or None,
+            "pane": args.pane or None,
+            "host": "boat",
+            "sandbox": sandbox_id,
+            "reason": "done" if (stop_reason is None and rc == 0) else (stop_reason or f"exit-{rc}"),
+        })
+        if gl_session is not None:
+            failed = gl_session.close(stop_sandbox=lambda: stop_sandbox(stop_reason or f"exit-{rc}"), alert=_alert)
+            if failed:
+                print(f"[fm-boat-worker] WARN: GitLab teardown steps failed: {failed}", file=sys.stderr, flush=True)
+        stop_sandbox(stop_reason or f"exit-{rc}")
+    return rc
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

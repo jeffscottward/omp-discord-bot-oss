@@ -1,0 +1,100 @@
+{
+ "snapshot": "items.json 2026-11-16 (card autogrind-starve-1116)",
+ "cards": [
+  {
+   "id": "srl-indicators-vertex",
+   "t": "Evaluate srl-python-indicators (volume profile/TPO) for Vertex research",
+   "n": "task: ~/Documents/reports/web/firstmate/srl-indicators-vertex-task.md; clone ~/Github/tools/srl-python-indicators",
+   "s": "backlog",
+   "stack": "trading",
+   "area": "trading",
+   "autostart": "1",
+   "risk": "research",
+   "taskText": "# Task: Evaluate srl-python-indicators for Vertex research (card srl-indicators-vertex)\nFlow: full\nSource: card reel-repos-dfsy (reel DfsyN2ZTeY6). Clone: ~/Github/tools/srl-python-indicators (commit 25e5dfa, Apache-2.0).\n## Target\nVertex research tooling (read-only analysis).\n<!-- fm:limits v1 -->\nHard limit: never arm trading, never place or change live orders, never change risk settings (sizes, caps, gates, kill switches), never start, stop, restart or reconfigure live trading units or timers, never deploy the trading engine; those stay owner decisions (one ask menu).\n<!-- /fm:limits -->\n## Change\nReview the code (no installs outside a venv in the clone). Test volume profile / TPO / Weis-Wyckoff on stored tick or bar data. Decide whether to vendor the functions into the Vertex research repo with attribution.\n## Acceptance check\n- Code review notes (no network calls, no remote code).\n- One profile chart from our own data in a report.\n- Decision recorded: vendor / keep as hot-swap / drop.\n"
+  },
+  {
+   "id": "vertex-fx-history",
+   "t": "Forex (CASH) bars: reinstall vertex-history, re-add Forex to Charts",
+   "n": "Owner 2026-11-07: indifferent to forex, OK as a test asset. Python CASH support already merged (PR #78, infra/quant-vps/history). Steps: install-history.sh on RemoteVPS (restarts vertex-history, IB client 77, + Caddy reload) at a quiet time, then small PR re-adding CASH to MARKET_SEC_TYPES + charts Forex option/quick picks.",
+   "s": "backlog",
+   "stack": "vertex",
+   "area": "vertex",
+   "autostart": "1",
+   "risk": "service-deploy",
+   "taskText": ""
+  },
+  {
+   "id": "vertex-gex-context-fixes",
+   "t": "Vertex GEX context strip follow-up fixes (0DTE after close, partial flow flag, visible tone, vanna wording, MCP budget note, strike subset)",
+   "n": "task: ~/Documents/reports/web/firstmate/vertex-gex-context-fixes-task.md; parent vertex-gex-context (PR #79, live 7d7c2d69)",
+   "s": "planned",
+   "stack": "vertex",
+   "area": "trading",
+   "tags": [
+    "vertex",
+    "trading"
+   ],
+   "autostart": "1",
+   "risk": "service-deploy",
+   "taskText": "# Task: GEX context strip follow-up fixes (after vertex-gex-context, PR #79, live 7d7c2d69)\nFlow: full\nTags: vertex, trading\nCard: vertex-gex-context-fixes (stack vertex). Parent: vertex-gex-context (receipt + ~/Documents/reports/web/vertex-gex-context/mistakes.md).\n\n## Known gaps (found in review and on the live page)\n1. After 16:00 ET the strip still says \"0DTE today: levels roll off at close\" (seen live Fri 2026-11-06 21:26 ET). In `buildGexContext` (packages/api/src/server/gex-context.ts) drop an expiry when `now >= expiryCloseMs(expiry)` (options-chain-greeks.ts), not only when its date is before the New York date. Test: 21:00 ET on an expiry day gives the next expiry.\n2. Flow factor has no partial flag: when QuantData returns `nextSearchAfter`, totals cover the first provider page only (options-analytics.ts `morePages`). Pass it into the context and show \"first page only, N trades\" in the flow badge (tone caution).\n3. Tone is colour-only for sighted users (WCAG 1.4.1): `gex-context-strip.tsx` keeps \"Caution\"/\"Check\" sr-only. Show a visible cue (outline icon from the repo icon family or the tone word), preferably via the shared `StatusBadge` primitive; assert it in the component test.\n4. Vanna value states one hedge direction (\"hedge buying\") that holds only if IV rises. Make it conditional (\"IV up -> dealers buy, IV down -> dealers sell\") and say \"as time passes\" for charm. Tests for both signs.\n5. `options_gex_context` MCP description: state that it shares the 30/min QuantData budget with the page (3 requests per uncached symbol, cached 5 min; about 10 new symbols per minute).\n6. Levels, DEX, vanna and charm use the display strike subset (`displayStrikes`: at most 80 strikes, 0.5-1.5x spot), same as `totalGex`. Either compute over all in-range OI (and totalGex too, test with >80 strikes) or state the subset in the levels detail.\n7. Optional: real fetch time per section (cache `fetchedAt`) instead of \"cached up to 5 min\".\n\n## Steps\nWorktree from origin/vertex/rebuild-darkfactory-20260921 (contains 7d7c2d69). Fix, tests at 100% for touched new code, pre-push gate, fresh-context review, draft PR -> ready, CI, merge, exact-SHA ci.yml dispatch, deploy per infra/remote-vps/README.md under `flock /tmp/vertex-research-public-integrate.lock` with claims deploy:remote-vps-vertex-web + deploy:vertex and the live-ancestor check (script: ~/Documents/reports/web/vertex-gex-context/live/deploy-web.sh, no --delete). Live check: ~/Documents/reports/web/vertex-gex-context/live/live-check.mjs (run with NODE_PATH, do not symlink node_modules into the reports folder).\n\n## Acceptance check\n- After 16:00 ET on an expiry day the live strip shows the next expiry, not \"0DTE today\".\n- Flow badge shows the partial flag when the provider paged; tone is visible without colour at 375 and 1440 dark.\n- Vanna value names both IV directions; MCP description states the shared budget.\n- PR merged, exact-SHA CI green, deployed, live screenshots 375 + 1440 dark.\n"
+  },
+  {
+   "id": "vertex-close-live-recheck",
+   "t": "Vertex Close: live check on the next real position (owner role)",
+   "n": "Answered 11-07 20:47 ET: the owner does a test trade himself after markets open (Mon 11-09 09:30 ET) and replies 'closed' in the job channel; a job then checks the vertex-web log. Nothing open for the owner on the board (FIRSTMATE emergency fix 11-07).",
+   "s": "backlog",
+   "stack": "vertex",
+   "area": "vertex",
+   "tags": [
+    "vertex"
+   ],
+   "autostart": "1",
+   "risk": "orders",
+   "taskText": "# Task: Vertex Close: live check on the next real position (owner role) (card vertex-close-live-recheck)\nFlow: full\n\nWritten by fm-autogrind from the card on 2026-11-07 (no task file existed; owner rule 2026-11-07: https://discord.com/channels/100000000000000103/100000000000000104/100000000000000130).\n\n## Goal\nVertex Close: live check on the next real position (owner role)\n\n## Context (card note)\nFrom soxx-close-diagnose: owner-role Close passed server-code tests only (session lookup skipped, public checkout). On the next real position, check that Close preview/status return 200 in the RemoteVPS Vertex log and that a real owner Close works.\n\n## Links\n- Owner request (src): https://discord.com/channels/100000000000000103/100000000000000290/100000000000000320\n\n## Steps\n1. Find the repo, the current state and whether the card is still needed (it may be done already: then say so with evidence).\n2. Do the work in a worktree, with tests; follow skill pstack.\n3. Anything that needs an owner decision, a secret that is not on the rig or a sign-in: one ```ask block in this job's channel and a blocked receipt with --q.\n\n## Acceptance check\n- The card's goal is met and verified (tests or a live check), with evidence (commit, file or URL) in the receipt.\nfm receipt vertex-close-live-recheck done|failed|blocked \"<summary>\" --verified live|tests --evidence <commit/file/URL>\n"
+  },
+  {
+   "id": "vertex-merge-p1-6-payoff-lab",
+   "t": "Vertex merge P1-6: payoff lab on the dossier Options tab",
+   "n": "Split from vertex-merge-p1-research-content 2026-11-04; task file tasks/vertex-merge-p1-6-payoff-lab-task.md",
+   "s": "planned",
+   "stack": "vertex",
+   "area": "vertex",
+   "tags": [
+    "trading",
+    "vertex"
+   ],
+   "autostart": "1",
+   "risk": "service-deploy",
+   "taskText": "# Task: Vertex merge P1-6: payoff lab on the dossier Options tab (card vertex-merge-p1-6-payoff-lab)\n\nFlow: full\n\n## Target\n- Port `apps/web/src/lib/payoff.ts` (192 lines, pure expiry P&L model with tests 209 lines) and `components/payoff-lab.tsx` (536 lines) to the `/research/reports/<ID>` Options analysis tab. The new app has no recharts; draw the chart as SVG with `d3-scale` (already a dependency) or use an existing chart component.\n- Finding (2026-11-04): of the stored options-analysis datasets only APP (79 strategies, legacy multiplier 100) and SIVE (6 strategies, leg multiplier 100) carry strategies; the other reports show the empty state. Drop the `userStatedOrder` stock scenario from the port (broker data); APP stock strategies that quote user orders must not render user order text.\n- Old source: `~/Github/trading/vertex-research`, branch `wip/vertex-research-local-20261016` (read with `git show`; never copy private data).\n## Acceptance check\n- `payoff.ts` port at 100% coverage with the old test cases; the Options tab on RemoteVPS shows the payoff chart and outcome table for SIVE and the empty state for a report without strategies, at 375/768/1024/1440 px in headless Chrome; no broker/user-order text on the page.\n\n## Rules\n- Repo owner/vertex-research, base `vertex/rebuild-darkfactory-20260921`. Strict TypeScript, oRPC contracts first, 100% coverage for new files, draft PR, fresh-context review, CI green on the exact commit, merge, exact-SHA CI, deploy per `infra/remote-vps/README.md` (claim `deploy:remote-vps-vertex-web`; restart only via `restart-when-idle.sh`).\n- Dossier datasets are operator-only (they can hold broker fields). Never render or commit portfolio/broker data (`brokerRefresh`, `brokerSnapshot`, `userStatedOrder`, NLV, cash). Never send report pages to JEV; check pages in headless Chrome on the rig.\n- Research only: no orders, no alerts, no trading permission.\n- Parent card: vertex-merge-p1-research-content (P1 parts 1-2 live: `/research/reports` pages and oRPC `researchReports.*`, PR #172 + #174). Status: `~/Documents/reports/web/vertex-merge-p1/status.md`.\n\n## Finish: receipt\n`fm receipt vertex-merge-p1-6-payoff-lab done \"<result>\" --verified live --decisions-none --evidence <PR> --evidence <CI run> --evidence <page check>`; blocked/failed per `~/Documents/reports/web/firstmate/task-template.md`.\n"
+  },
+  {
+   "id": "vertex-smart-money-gaps",
+   "t": "Smart-money coverage gaps vs Unusual Whales MCP: Congress tickers, market-wide flow scan, insider breadth",
+   "n": "Released by owner 11-16 (https://discord.com/channels/100000000000000103/100000000000000156/100000000000000321); order: gle-43, dnc opt-out, test recorders first, then the rest. Earlier hold notes no longer apply. Earlier context (facts, paths): ~/Documents/reports/web/firstmate/held-release-context-1116.md#vertex-smart-money-gaps",
+   "s": "planned",
+   "stack": "vertex",
+   "area": "vertex",
+   "tags": [
+    "vertex",
+    "trading",
+    "data"
+   ],
+   "autostart": "1",
+   "risk": "service-deploy",
+   "priority": "p3",
+   "taskText": "# Task: close every \"smart money\" coverage gap in Vertex with free / already-paid data\nFlow: full\nTags: vertex, trading, data\nCard: vertex-smart-money-gaps (stack vertex). Owner picks 2026-11-11: Congress trades with tickers (House + Senate), wider insider coverage, market-wide flow scan, and \"We are not going to pay for anything new. Just cover all the gaps that you see.\" https://discord.com/channels/100000000000000103/100000000000000120/100000000000000322\nTrigger: reel on the Unusual Whales connector (notes: ~/Documents/reports/web/vertex-market-context/DfmHMHiAt4_/note.md). Unusual Whales API/MCP is PAID: do not buy, sign up for, or integrate it. No new paid provider, plan upgrade or trial that needs a card.\nThis stack owns the Vertex code (owner 11-11): leave touched code cleaner; small behavior-preserving refactors in scope are welcome.\n\n## Coverage checked 2026-11-11 (verify, then build on it)\n- Options flow + off-exchange prints: live (/flow, tables flow_option_prints, flow_events), but only 2 symbols (FLOW_SYMBOLS, QuantData request budget in packages/api/src/server/flow-collect.ts).\n- Insider trades: openbb_sec_insider_trades, 8 symbols. 13F: openbb_sec_13f_holdings. Short volume: openbb_short_volume_daily (FINRA).\n- Congress: packages/api/src/contracts/congress-trades.ts = House Clerk PTR filing index with PDF links only; no tickers/amounts, no Senate, no table.\n- No market-wide \"what is big money buying\" scan.\n\n## Build (all of it; do not ask which first)\n1. Congress trades with tickers: parse House PTR filings (the PDFs linked from the yearly FD index) and Senate eFD periodic transaction reports into a Postgres table (member, chamber, ticker, asset, type, amount range, transaction date, filing date, delay in days, source url). Respect each site's terms and rate limits; public data only. Every row shows the reporting delay (members may file up to 45 days late). Unparseable filings are listed, never guessed.\n2. Insider coverage: SEC Form 4 (EDGAR, declared User-Agent, <= 10 req/s) for Core 7 ETF top holdings, the AI-capex chain (hyperscalers, semis, memory) and every symbol in the strategy library and watch lists, plus a daily market-wide \"cluster buying\" scan from the EDGAR daily index (several insiders buying the same name in a short window).\n3. Market-wide flow scan, free or already-paid only, in this order: (a) check whether QuantData (already paid) has a market-wide unusual-flow / top-premium endpoint inside our plan and request budget; (b) otherwise build a daily scan from free data: Cboe delayed option chains (volume vs open interest, premium, call/put skew) over a liquid universe (S&P 100 + Nasdaq 100 + Core 7 ETF twins), plus FINRA off-exchange/short volume by symbol; (c) widen FLOW_SYMBOLS for the live tape as far as the existing QuantData budget allows, with the budget math in the PR. State plainly what stays delayed or end-of-day.\n4. 13F: widen holdings to the largest filers and add quarter-over-quarter changes (new, added, cut, sold) per ticker.\n5. One \"Smart money\" view per symbol and a market-wide ranking page: flow (live or delayed, labelled), dark-pool/short volume, insiders, 13F changes, Congress, each with source, as-of time and delay. Research only: no order or arm buttons.\n6. Plain-English access: assistant tools + semantic-layer terms (and the existing read-only MCP) for \"what is big money buying\", \"who in Congress traded X\", \"insider cluster buys this week\"; answers cite source and data delay.\n7. Research signals (research only): backtest on Nautilus on the rig whether insider cluster buys, Congress buys (using FILING date, not trade date, to avoid look-ahead) and unusual call flow have any edge on our universe; deflated Sharpe; add passing ones to the Strategy Library as ideas, failing ones recorded as failed.\n8. Repo gate + full CI on exact deploy SHA per PR; deploy (never during an IBKR order; Nautilus stays disarmed); live check each source has fresh rows and the pages/tools work. Data in Postgres, no JSON data files.\n9. If any gap truly cannot be closed without a paid source, report exactly what is missing and why; do not buy anything.\n## Acceptance check\n- Congress table with tickers for House + Senate and delay per row; insider coverage widened + cluster scan; market-wide flow scan live with its data delay stated; 13F changes; smart-money pages + assistant answers verified live; signal backtests reported; zero new paid services.\n\nfm receipt vertex-smart-money-gaps done|partial \"<sources live, gaps left with reason>\" --verified live --evidence <PRs> --evidence <live checks>\n\n## Added 2026-11-15\nCard vertex-flow-control-signals builds net drift, the deep-trades view and the \"who is in control\" panel on /flow. Do not rebuild them here: reuse its tables and series, and run `fm claims` for the flow files before editing.\n"
+  },
+  {
+   "id": "vertex-lens-jobs-ibkr-first",
+   "t": "Vertex research-lens data jobs (PR #159): IBKR first, Yahoo fills gaps",
+   "n": "Released by owner 11-16 (https://discord.com/channels/100000000000000103/100000000000000156/100000000000000321); order: gle-43, dnc opt-out, test recorders first, then the rest. Earlier hold notes no longer apply. Earlier context (facts, paths): ~/Documents/reports/web/firstmate/held-release-context-1116.md#vertex-lens-jobs-ibkr-first",
+   "s": "backlog",
+   "stack": "vertex",
+   "area": "vertex",
+   "autostart": "1",
+   "risk": "unknown",
+   "priority": "p3",
+   "taskText": ""
+  }
+ ]
+}

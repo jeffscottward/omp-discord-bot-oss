@@ -36,19 +36,58 @@ def opener_for(choice, conf=0.9, calls=None):
 
 class Redaction(unittest.TestCase):
     def test_payload_drops_private_values(self):
-        it = card("fin-x", "running", area="finance",
-                  t="Pay 300 units ACME at $1,234.50,  98,000 acct A1234567",
-                  n="see https://x.com/a?token=abc mail owner@example.com key sk-abcdefghijklmnop1234 position 5 contracts 12%; 5000 shares; 250 qty",
+        it = card("trade-x", "running", area="trading",
+                  t="Buy 300 shares NVDA at $1,234.50, NLV 98,000 acct U1234567",
+                  n="see https://x.com/a?token=abc mail jeff@example.com key sk-abcdefghijklmnop1234 position 5 contracts 12%; 5000 shares; 250 qty",
                   beatNote="P&L -2,300 USD; margin 40k", l="https://github.com/o/r/pull/9")
         p = jev.payload(it, {"panes": [1], "live": False}, {"result": "done", "tsMs": OLD, "summary": "$500 profit"}, NOW)
         blob = json.dumps(p)
-        for bad in ("1,234", "$", "98,000", "A1234567", "owner@example.com", "token=abc", "https://", "sk-abc", "2,300",
+        for bad in ("1,234", "$", "98,000", "U1234567", "jeff@example.com", "token=abc", "https://", "sk-abc", "2,300",
                     "40k", "12%", "300 shares", "5000", "250", "profit", "summary"):
             self.assertNotIn(bad, blob, bad)
         self.assertEqual(set(p), {"id", "state", "title", "area", "flaggedNeedsCheck", "ownerAnswered", "changed", "lastBeat",
                                   "minutesSinceChange", "job", "receipt", "receiptApplied", "receiptAt", "prci", "blockedBy", "hasOwnerQuestion"})
         self.assertEqual(p["receipt"], "done")
         self.assertIn("pr linked", p["prci"])
+
+    def test_redact_preserves_long_card_slugs_and_known_ids_while_redacting_secrets(self):
+        cid = "vertex-option-chain-extended-rig-install"
+        self.assertEqual(jev.redact(f"blocked by {cid}"), f"blocked by {cid}")
+        self.assertEqual(
+            jev.redact("blocked by fix-pk-validation-in-database-migration"),
+            "blocked by fix-pk-validation-in-database-migration",
+        )
+        self.assertEqual(
+            jev.redact("blocked by fm-gate-vertex-mon-2026-12-04-close"),
+            "blocked by fm-gate-vertex-mon-2026-12-04-close",
+        )
+        self.assertEqual(
+            jev.redact("blocked by CUSTOM_UPPER_CARD_ID_123456789012345", known_ids={"CUSTOM_UPPER_CARD_ID_123456789012345"}),
+            "blocked by CUSTOM_UPPER_CARD_ID_123456789012345",
+        )
+        for secret in (
+            "sk-abcdefghijklmnop1234",
+            "sk-vertex-option-chain-extended-rig-install",
+            "ghp_1234567890abcdefghijklmnopqrstuvwxyz",
+            "glpat-abcdefghijklmnopqrstuvwxyz1234",
+            "AKIAIOSFODNN7EXAMPLE",
+            "a8a7c891-934c-416e-886b-bc9681d664e4",
+            "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
+            "dGhpcyBpcyBhIHNlY3JldCB0b2tlbiB2YWx1ZQ",
+            "some_long_underscore_secret_token_value_123",
+            "foo-bar-a8k3m9p2q7r4s6t1u5v8w2x9",
+            "api-key-a8a7c891-934c416e-886bbc96-81d664e4",
+            "pat-live-9a8b7c6d-5e4f3a2b-1c0d9e8f",
+            "my-key-9x8y7z6w-5v4u3t2s-1r0q9p8o",
+            "zz-yy-1234567890-1234567890-1234567890",
+        ):
+            self.assertEqual(jev.redact(f"val {secret}"), "val [token]", secret)
+        for prefixed, want in (
+            ("aws-AKIAIOSFODNN7EXAMPLE", "aws-[token]"),
+            ("my-glpat-abcdefghij", "my-[token]"),
+            ("bot-xoxb-1234567890", "bot-[token]"),
+        ):
+            self.assertEqual(jev.redact(prefixed), want, prefixed)
 
 
 class Transitions(unittest.TestCase):

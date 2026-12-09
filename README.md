@@ -8,6 +8,9 @@ This is a public copy of a personal setup. It holds no personal values: Discord 
 from your config. Some features expect the same companion tools (Herdr, the FIRSTMATE tracker `fm`, Tailscale).
 Those features stay off or show nothing when the tools are missing.
 
+- **Full harness overview (start here):** [docs/harness-overview.md](docs/harness-overview.md) — how OMP, this Discord bot, Herdr, the FIRSTMATE (`fm`) tracker, and remote/local workers fit together.
+- **Sanitized `AGENTS.md` template:** [docs/AGENTS.example.md](docs/AGENTS.example.md) — ready-to-adapt agent operating rules.
+- **Companion repositories:** [omp-firstmate-dashboard](https://github.com/jeffscottward/omp-firstmate-dashboard) (read-only tracker web dashboard) · [herdr-mobile-relay](https://github.com/jeffscottward/herdr-mobile-relay) (phone approvals & monitoring for Herdr agents).
 - Setup, step by step: [docs/SETUP.md](docs/SETUP.md) (manual steps are marked). One command: `scripts/bootstrap.sh --dry-run`, then without `--dry-run`.
 - Full feature list: [docs/FEATURES.md](docs/FEATURES.md). Design decisions and their dates: [docs/UX-DECISIONS.md](docs/UX-DECISIONS.md).
 - Internals (sandbox, approval broker, loopback API, voice details): [docs/REFERENCE.md](docs/REFERENCE.md).
@@ -15,7 +18,6 @@ Those features stay off or show nothing when the tools are missing.
 
 ![FIRSTMATE dashboard with the fake sample data (dark)](docs/screenshots/dashboard.png)
 
-The dashboard has its own public repository: [omp-firstmate-dashboard](https://github.com/jeffscottward/omp-firstmate-dashboard).
 The screenshot shows only fake sample data.
 
 ## Architecture

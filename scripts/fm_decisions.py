@@ -15,7 +15,13 @@ ANY_HEAD = re.compile(r"^\s{0,3}(?:#{1,6}\s|\*\*[^*]+\*\*\s*$)", re.M)
 NONE_TXT = re.compile(r"^\s*(?:[-*]\s*)?(?:none|n/?a|no(?:thing| open)?(?: decisions?| questions?)?(?: open| needed| left)?)\s*\.?\s*$", re.I)
 BULLET = re.compile(r"^\s{0,3}(?:[-*+]|\d+[.)])\s+(.*\S)")
 OTHER = "✏️ Other (type or dictate a reply)"
-DEFAULT_OPTS = ["Accept as written", "Decide later", OTHER]
+# Card fm-menu-real-options (owner 2026-11-29, msg 100000000000000102): the old default "Accept as written" did not say
+# what was written or what a tap does. A menu shows the choices the card or receipt names (options_for); only when it
+# names none, the default labels say what happens, with a description line under each.
+GO_AHEAD = {"label": "Yes: go ahead as the question text says",
+            "description": "The job does what the text above proposes, with no change."}
+LATER = {"label": "Decide later", "description": "Nothing is done now; the item waits for a later answer."}
+DEFAULT_OPTS = [GO_AHEAD, LATER, OTHER]
 MAX_Q = 5
 
 
@@ -101,35 +107,158 @@ def receipt_decisions(rec, read=None):
     return found
 
 
-def options_for(bullet):
-    """Options named in the text ('Options: A; B', 'A or B?'), else the defaults. Always ends with ✏️ Other."""
-    m = re.search(r"options?\s*:\s*(.+)$", bullet, re.I)
-    opts = []
+# "Owner decision: approve it for the chat service or keep it local." names the choices after a lead word and a colon.
+# "owner pick: X" / "owner choice: X" record a choice already made, so they are no lead.
+_CHOICE_LEAD = re.compile(r"\b(?:owner\s+decisions?|decisions?\s+(?:for\s+(?:you|the\s+owner)|needed)|decide|choose)\s*:\s*",
+                          re.I)
+# "decide whether to approve it or keep it local", "choose between R2 and Pages".
+_CHOICE_VERB = re.compile(r"\b(?:decide|choose)\s+(whether\s+(?:to\s+)?|between\s+)", re.I)
+_OR = re.compile(r"\s*(?:;|,\s*or\s+|\s+or\s+)\s*", re.I)
+# A part that asks ("which form of … is allowed") is the question, not a choice.
+_ASKS = re.compile(r"^(?:which|what|how|who|when|where|why|should|is|are|do|does|can|will)\b", re.I)
+MAX_CHOICE = 160
+
+
+def _sentence(text, start):
+    """Text from `start` to the end of its sentence (no end punctuation), without a trailing ", so/but/because …"
+    clause ("retry or skip the test, so it stopped" -> "retry or skip the test")."""
+    m = _SENT_END.search(text, start)
+    s = text[start:m.start() if m else len(text)]
+    return re.split(r",\s+(?:so|but|because|which|since)\b", s, 1, flags=re.I)[0]
+
+
+def _choice(s):
+    s = re.sub(r"^\s*(?:to\s+|whether\s+(?:to\s+)?)", "", s.strip(" .,;:!?\"'"), flags=re.I).strip()
+    # Capitalise a plain lower-case word only ("approve" -> "Approve"; "iOS", "npm-ci", "a/b.py" stay as they are).
+    return s[:1].upper() + s[1:] if re.match(r"[a-z]+(?:\s|$)", s) else s
+
+
+def _choices(parts):
+    """Clean choice labels; [] when a part is empty, prose-long, a question or has unbalanced brackets (then the text
+    names no list of choices)."""
+    out = [_choice(p) for p in parts]
+    if any(len(o) < 2 or len(o) > MAX_CHOICE or _ASKS.match(o) or o.count("(") != o.count(")") for o in out):
+        return []
+    return list(dict.fromkeys(out))[:4]
+
+
+def choices_in(text):
+    """The choices a card note or decision bullet names, in order; [] when it names none.
+    1) 'Options: A; B' 2) 'Owner decision: A or B.' 3) 'decide whether to A or B' / 'choose between A and B'
+    4) 'A or B?'. One named action ('Owner decision: approve the deploy.') is one choice."""
+    t = re.sub(r"\s+", " ", str(text or ""))
+    # One sentence only, and "/" splits only with spaces around it (paths like a/b.py stay whole).
+    m = re.search(r"\boptions?\s*:\s*", t, re.I)
     if m:
-        opts = [o.strip(" .") for o in re.split(r"\s*(?:;|\||/|,\s*or\s+|\s+or\s+)\s*", m.group(1)) if o.strip(" .")]
-    else:
-        q = re.search(r"([^.:?]{2,80})\s+or\s+([^.:?]{2,80})\?", bullet)
-        if q:
-            opts = [q.group(1).strip(), q.group(2).strip()]
-    opts = [o[:200] for o in opts if 0 < len(o) <= 200][:4]
-    if len(opts) < 2:
-        opts = DEFAULT_OPTS[:-1]
-    else:
-        opts.append("Decide later")
-    return opts + [OTHER]
+        got = _choices([o for o in re.split(r"\s*(?:;|\||\s/\s|,\s*or\s+|\s+or\s+)\s*", _sentence(t, m.end())) if o.strip(" .")])
+        if len(got) >= 2:
+            return got
+    for m in _CHOICE_LEAD.finditer(t):
+        got = _choices(_OR.split(_sentence(t, m.end())))
+        if got:
+            return got
+    m = _CHOICE_VERB.search(t)
+    if m:
+        s = _sentence(t, m.end())
+        between = m.group(1).lower().startswith("between")
+        got = _choices(re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+", s) if between else _OR.split(s))
+        if len(got) >= 2:
+            return got
+    q = re.search(r"([^.:?]{2,80})\s+or\s+([^.:?]{2,80})\?", t)
+    if q:
+        # "Should we use R2 or Pages?" -> "Use R2" / "Pages": drop the question opener of the first part.
+        g1 = re.sub(r"^\s*(?:(?:should|shall|do|does|can|will|would)\s+(?:we|i|you|it|they)|(?:is|are)\s+(?:it|this|that|they))\s+",
+                    "", q.group(1), flags=re.I)
+        got = _choices([g1, q.group(2)])
+        if len(got) >= 2:
+            return got
+    return []
+
+
+def options_for(bullet):
+    """The real choices the text names (choices_in) plus "Decide later", else DEFAULT_OPTS (labels that say what a tap
+    does). Always ends with ✏️ Other. Options are plain strings or {label, description} objects (the bot shows both)."""
+    opts = choices_in(bullet)
+    if not opts:
+        return list(DEFAULT_OPTS)
+    return opts + [LATER, OTHER]
 
 
 def bullets_hash(card, bullets):
     return hashlib.sha256(json.dumps([card, bullets], ensure_ascii=False).encode()).hexdigest()[:16]
 
 
-def ask_text(card, bullets, title=""):
-    """One FIRSTMATE message with ONE ```ask block (max 5 questions; the rest are listed in the text)."""
-    qs = [{"id": f"d{i + 1}", "question": f"[{card}] {b}"[:1200], "options": options_for(b)} for i, b in enumerate(bullets[:MAX_Q])]
-    head = f"🧾 Owner decisions from the receipt of card {card}" + (f" ({title[:80]})" if title else "") + "."
+CARD_URL = "https://omarchy-rig.example-tailnet.ts.net/reports/firstmate/?item="
+_SENT_END = re.compile(r"(?<!\be\.g)(?<!\bi\.e)(?<!\betc)(?<!\bvs)[.!?…](?:[)\"'»”’]*)(?=\s|$)")
+
+
+def whole_note(text, card="", cap=1500, stored_cut=True):
+    """Card ask-question-truncation (owner 2026-11-27): card-note text for an owner question that never ends
+    mid-sentence. A note longer than `cap`, or one already stored cut (it does not end in sentence punctuation),
+    goes back to its last full sentence and gets "(note shortened; full card: <link>)". Never cuts mid-word."""
+    s = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not s:
+        return s
+    cut = len(s) > cap
+    t = s[:cap] if cut else s
+    # stored_cut=False (receipt bullets: often a complete question without "?"): only the length cap applies.
+    ends = [m.end() for m in _SENT_END.finditer(t)]
+    # A note counts as stored cut only when it ends on a plain word (letters/digits, no path, URL or id chars):
+    # notes that end in "]", ")", a path or a URL are complete (fm and fm-audit append "[...]" markers).
+    last = t.rsplit(" ", 1)[-1]
+    looks_cut = bool(re.fullmatch(r"[^\W_]+", last)) and not (ends and ends[-1] == len(t))
+    if cut or (stored_cut and looks_cut):
+        if ends and ends[-1] >= min(40, len(t) // 2):
+            t = t[:ends[-1]]
+        elif cut:
+            sp = t.rfind(" ")
+            t = (t[:sp] if sp > 0 else t).rstrip(" ,;:-") + "…"
+        else:
+            return s  # no full sentence to fall back to and nothing cut here: keep it whole
+        link = f"{CARD_URL}{card}" if card else "the card"
+        return f"{t} (note shortened; full card: {link})"
+    return s
+
+
+def fit(text, cap=560):
+    """Card ask-question-truncation: a card-note writer cap that never cuts mid-word. Text over `cap` ends at the
+    last full sentence (else the last whole word) plus "…", so a stored note never ends like "…has no"."""
+    s = str(text or "")
+    if len(s) <= cap:
+        return s
+    t = s[:cap - 1]
+    ends = [m.end() for m in _SENT_END.finditer(t)]
+    if ends and ends[-1] >= cap // 2:
+        return t[:ends[-1]] + " …"
+    sp = t.rfind(" ")
+    return (t[:sp] if sp > 0 else t).rstrip(" ,;:-") + "…"
+
+
+def gate_options(text, gate_label=""):
+    """R20 owner-gate menu (card fm-menu-real-options): the choices the card note names, else two options that name the
+    gate and what a tap does (the note itself proposes nothing, so "go ahead as written" would say nothing)."""
+    opts = choices_in(text)
+    if opts:
+        return opts + [LATER, OTHER]
+    gate = f" (owner gate: {gate_label})" if gate_label else ""
+    return [{"label": f"Approve: go ahead{gate}"[:200],
+             "description": "Your approval goes to FIRSTMATE; the card's job then does the step its note names."},
+            {"label": "Keep it parked", "description": "Nothing runs now; FIRSTMATE leaves the card parked."},
+            OTHER]
+
+
+def ask_text(card, bullets, title="", head=None, options=None, gate=None):
+    """One FIRSTMATE message with ONE ```ask block (max 5 questions; the rest are listed in the text).
+    `options`: one option list for every question (else options_for per bullet); `gate`: marks each question as an
+    owner gate (src/ask.ts AskQuestion.gate), so the bot never auto-decides it."""
+    # Card ask-question-truncation: never slice a question; the bot splits long questions across messages.
+    qs = [{"id": f"d{i + 1}", "question": f"[{card}] {whole_note(b, card, 3000, stored_cut=False)}",
+           "options": list(options) if options else options_for(b), **({"gate": gate} if gate else {})}
+          for i, b in enumerate(bullets[:MAX_Q])]
+    head = head or (f"🧾 Owner decisions from the receipt of card {card}" + (f" ({title[:80]})" if title else "") + ".")
     more = ""
     if len(bullets) > MAX_Q:
-        more = "\nMore decisions (answer with ✏️ Other): " + "; ".join(bullets[MAX_Q:])[:800]
+        more = "\nMore decisions (answer with ✏️ Other): " + "; ".join(bullets[MAX_Q:])
     return head + more + "\n```ask\n" + json.dumps({"questions": qs}, ensure_ascii=False) + "\n```"
 
 
