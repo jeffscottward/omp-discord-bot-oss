@@ -73,9 +73,9 @@ export type ItemRow = {
 /** Discord message or channel URL: shown uniformly as the secondary ` · [Chat](…)` link on the top line. */
 export const DISCORD_URL = /^https:\/\/(?:\w+\.)?discord(?:app)?\.com\/channels\//;
 
-/** Fixed-width monospace rank prefix so main-item emojis align vertically across 1–99 in Discord's proportional font. */
+/** Plain regular number prefix for ranked rows (owner 2026-12-10, card queue-plain-numbers). */
 export function rankPrefix(n?: number): string {
-  return n !== undefined ? `\`${String(n).padStart(2, " ")}.\` ` : "";
+  return n !== undefined ? `${n}. ` : "";
 }
 
 /** Title budget for one row: width left after icon, rank, time and optional Chat suffix. */

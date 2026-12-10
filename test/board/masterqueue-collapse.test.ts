@@ -237,8 +237,8 @@ describe("Master queue collapsed Running & Queued summaries (card master-queue-s
     expect(joined).toContain("⏳ **Queued** (30)");
     for (let i = 0; i < 30; i++) expect(joined).toContain(`Queued ${String(i).padStart(2, "0")}`);
     // 30. (newest) at top, 1. (oldest) at bottom.
-    expect(joined.indexOf("`30.` ⏳")).toBeGreaterThan(-1);
-    expect(joined.indexOf("` 1.` ⏳")).toBeGreaterThan(joined.indexOf("`30.` ⏳"));
+    expect(joined.indexOf("30. ⏳")).toBeGreaterThan(-1);
+    expect(joined.indexOf("1. ⏳")).toBeGreaterThan(joined.indexOf("30. ⏳"));
     // Running stays collapsed on the buttons page.
     expect(joined).not.toContain("Run 00");
     expect(v.pages[buttonsPage(v.pages)]).toContain("⚙️ **Running** (6)");
@@ -537,7 +537,7 @@ describe("MasterQueueBoard Show All / Hide lifecycle, clean collapse, and safety
     const qPage = pageSections.indexOf("queued");
     expect(qPage).toBeGreaterThanOrEqual(0);
     expect(qPage).toBeLessThan(pages.length - 1);
-    expect(pages[qPage]!).toContain("` 1.` ⏳");
+    expect(pages[qPage]!).toContain("1. ⏳");
     expect(pageButtons("queued", false, false, false, true, meta).map((b) => b.customId)).toEqual([`${MQ_QUEUED_PREFIX}hide`]);
     expect(controlsPage).toBe(pages.length - 1);
     expect(pageButtons(null, true, false, false, true, meta).map((b) => b.customId)).toEqual(["autogrind:off"]);

@@ -165,14 +165,14 @@ meta-dev 7 · discord 3 → [list](<https://dash.example/firstmate/?tab=blocked>
 [zwsp]
 ⏳ **Queued** (4)
 ———————————
-` 4.` ⏳ Job with no channel · ⏳ 1m
+4. ⏳ Job with no channel · ⏳ 1m
 [em][em]↳ 💬 no channel recorded
-` 3.` ⏳ Next message wa… · ⏳ 2m · [Chat](<https://discord.com/channels/1000000000000000000/1200000000000000001/2100000000000000003>)
+3. ⏳ Next message wai… · ⏳ 2m · [Chat](<https://discord.com/channels/1000000000000000000/1200000000000000001/2100000000000000003>)
 [em][em]↳ 💬 <#1200000000000000001>
-` 2.` ⏳ [Button janitor recheck](<https://dash.example/firstmate/?item=queued-2>) · ⏳ 8m
+2. ⏳ [Button janitor recheck](<https://dash.example/firstmate/?item=queued-2>) · ⏳ 8m
 [em][em]↳ 🧭 meta-dev stack
 [em][em]↳ 📝 closed tab
-` 1.` ⏳ [Weekly UX audit](<https://dash.example/firstmate/?item=queued-1>) · ⏳ 20m
+1. ⏳ [Weekly UX audit](<https://dash.example/firstmate/?item=queued-1>) · ⏳ 20m
 [em][em]↳ 🧭 <#1200000000000000001>
 [em][em]↳ 📝 queued-tab
 

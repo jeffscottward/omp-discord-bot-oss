@@ -148,34 +148,33 @@ describe("mq-unified-rows: channel lines never wrap (owner msg 14500000011156848
   });
 });
 
-describe("master-queue-emoji-align-indent: fixed-width monospace rank & ↳ sub-item indent", () => {
-  test("rankPrefix pads 1..9 to match 10..99 in monospace so emojis align vertically", () => {
+describe("queue-plain-numbers: plain regular numbers & ↳ sub-item indent", () => {
+  test("rankPrefix renders plain regular numbers with no markdown formatting", () => {
     expect(rankPrefix(undefined)).toBe("");
-    expect(rankPrefix(1)).toBe("` 1.` ");
-    expect(rankPrefix(3)).toBe("` 3.` ");
-    expect(rankPrefix(7)).toBe("` 7.` ");
-    expect(rankPrefix(9)).toBe("` 9.` ");
-    expect(rankPrefix(10)).toBe("`10.` ");
-    expect(rankPrefix(99)).toBe("`99.` ");
+    expect(rankPrefix(1)).toBe("1. ");
+    expect(rankPrefix(3)).toBe("3. ");
+    expect(rankPrefix(7)).toBe("7. ");
+    expect(rankPrefix(9)).toBe("9. ");
+    expect(rankPrefix(10)).toBe("10. ");
+    expect(rankPrefix(99)).toBe("99. ");
     for (const n of [1, 3, 7, 9, 10, 42, 99]) {
-      expect(visWidth(rankPrefix(n))).toBe(4);
-      expect(rankPrefix(n).length).toBe(6); // "`XX.` "
+      expect(rankPrefix(n)).not.toContain("`");
+      expect(rankPrefix(n)).not.toContain("*");
     }
   });
 
-  test("topLine and itemRow use monospace rank and ↳-indented sub-items", () => {
+  test("topLine and itemRow use plain regular numbers and ↳-indented sub-items", () => {
     const row1 = itemRow({ n: 1, icon: "⏳", title: "Alpha", when: "⏳ 1m", bullets: ["🧭 meta-dev stack", "💬 job channel"] });
     const row10 = itemRow({ n: 10, icon: "⏳", title: "Beta", when: "⏳ 2m", bullets: ["🧭 meta-dev stack", "💬 job channel"] });
-    expect(row1).toBe("` 1.` ⏳ Alpha · ⏳ 1m\n\u2003\u2003↳ 🧭 meta-dev stack\n\u2003\u2003↳ 💬 job channel");
-    expect(row10).toBe("`10.` ⏳ Beta · ⏳ 2m\n\u2003\u2003↳ 🧭 meta-dev stack\n\u2003\u2003↳ 💬 job channel");
+    expect(row1).toBe("1. ⏳ Alpha · ⏳ 1m\n\u2003\u2003↳ 🧭 meta-dev stack\n\u2003\u2003↳ 💬 job channel");
+    expect(row10).toBe("10. ⏳ Beta · ⏳ 2m\n\u2003\u2003↳ 🧭 meta-dev stack\n\u2003\u2003↳ 💬 job channel");
     expect(INDENT).toBe("\u2003\u2003↳ ");
-    expect(visWidth("` 1.` ⏳")).toBe(visWidth("`10.` ⏳"));
   });
 
-  test("long numbered titles keep identical width budget across 1..99 and stay within ROW_WIDTH", () => {
+  test("long numbered titles stay within ROW_WIDTH across 1..99", () => {
     const b1 = titleBudget({ n: 1, icon: "⏳", when: "⏳ 12m", link: "https://discord.com/channels/1/2", cardUrl: "https://d/?item=x" });
     const b10 = titleBudget({ n: 10, icon: "⏳", when: "⏳ 12m", link: "https://discord.com/channels/1/2", cardUrl: "https://d/?item=x" });
-    expect(b1).toBe(b10);
+    expect(b1).toBe(b10 + 1);
     for (const n of [1, 3, 7, 9, 10, 42, 99]) {
       const line = topLine({ n, icon: "⏳", title: LONG, when: "⏳ 12m", link: "https://discord.com/channels/1/2", cardUrl: "https://d/?item=x" });
       expect(visWidth(line)).toBeLessThanOrEqual(ROW_WIDTH);

@@ -242,7 +242,7 @@ describe("rows", () => {
     expect(text).toContain("⏳ **Queued** (1)");
     expect(text).toContain(`other 1 → [list](<${DASH}?tab=running>)`);
     expect(text).not.toContain("Waiting one");
-    expect(expanded).toContain("` 1.` ⏳ Waiting one · ⏳ 1m\n\u2003\u2003↳ 💬 <#c2>");
+    expect(expanded).toContain("1. ⏳ Waiting one · ⏳ 1m\n\u2003\u2003↳ 💬 <#c2>");
     expect(text).toContain("🏁 **Finished, last 12 h:** 2 (⚠️ 1 failed or stopped)");
     expect(text).not.toContain("Done one");
     // Multi-page overflow with expanded queued rows (both Running and Queued fold to 1 line by default, card master-queue-show-hide-all).
@@ -1551,7 +1551,7 @@ describe("card master-queue-calendar-emoji: 📅 on Blocked, Needs Check, Paused
     expect(pausedLine.startsWith("⏸️📅 ")).toBe(true);
   });
 
-  test("Queued rows with future-date holds show 📅 and preserve MR !227 monospace vertical alignment", () => {
+  test("Queued rows with future-date holds show 📅 with plain regular numbers", () => {
     const cards: FmCard[] = [
       { id: "q-ordinary", t: "Ordinary queued card", s: "planned", job: "wB:p1", cts: BASE - 120_000 },
       { id: "q-future", t: "Long-horizon study after 2027-02-22", s: "planned", job: "wB:p2", cts: BASE - 60_000, n: "Time gate: not before 2027-02-22" },
@@ -1559,11 +1559,10 @@ describe("card master-queue-calendar-emoji: 📅 on Blocked, Needs Check, Paused
     const rows = cardRows(cards, new Map(), BASE, DASH);
     const line1 = rowLine(rows[0]!, BASE, 1);
     const line2 = rowLine(rows[1]!, BASE, 10);
-    expect(line1.startsWith("` 1.` ⏳ ")).toBe(true);
-    expect(line2.startsWith("`10.` 📅 ")).toBe(true);
+    expect(line1.startsWith("1. ⏳ ")).toBe(true);
+    expect(line2.startsWith("10. 📅 ")).toBe(true);
     expect(line2).toContain("↳ 📅 Feb 22, 2027");
     expect(line2).not.toContain("· ⏳ ");
-    expect(visWidth("` 1.` ⏳")).toBe(visWidth("`10.` 📅"));
     expect(visWidth(line2.split("\n")[0]!)).toBeLessThanOrEqual(ROW_WIDTH);
   });
 

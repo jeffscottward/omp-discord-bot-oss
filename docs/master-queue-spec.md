@@ -102,9 +102,7 @@ below name the sections; they do not give the order. The head (title and 🗂️
 
 Source: https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001098907648.
 Every row in every section renders through `itemRow` (`src/board/mqrow.ts`):
-- Top line: ``[` N.` ]<state emoji(s)> [<title>](<card page>) · <time>[ · [Chat](<discord url>)]`` (cardless items render a plain-text `<title>`). Numbered ranks use a
-  fixed-width monospace span (`` ` 1.` ``..`` `99.` ``) so main-item emojis align vertically in Discord's proportional
-  font (owner 2026-12-01, msg 1450000001203765248, card master-queue-emoji-align-indent). The title is cut so the top
+- Top line: `[N. ]<state emoji(s)> [<title>](<card page>) · <time>[ · [Chat](<discord url>)]` (cardless items render a plain-text `<title>`). Numbered ranks use plain regular numbers in regular text (`1. `, `2. `, …; no markdown code spans or bold formatting, owner 2026-12-10, msg 1450000001409286144, card queue-plain-numbers, superseding 2026-12-01 monospace rank spans). The title is cut so the top
   line stays within 38 cells (375 px). An emoji counts 2 cells, so a Running row (gear, host, maker, …) gets a
   shorter title.
 - Sub-bullets: indented with `\u2003\u2003↳ `, each led by an emoji (🧭 stack, 💬 channel, 📝 note, ⛓️ Blocks N,
