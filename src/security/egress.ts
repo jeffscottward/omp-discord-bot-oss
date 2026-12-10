@@ -17,7 +17,7 @@ export const DENY_HOST_SUFFIXES = [
   "interactivebrokers.ie",
   "interactivebrokers.eu",
   "ibllc.com",
-  "remote-vps.com",
+  "remotevps.com",
   "ts.net", // tailnet MagicDNS
   "localhost",
   "local",

@@ -1,0 +1,13 @@
+{
+  "skillName": "caveman-review",
+  "skillPath": "~/.agents/skills/caveman-review/SKILL.md",
+  "defaultSubjectModel": "antigravity-cli/gemini-4-neon",
+  "defaultGraderModel": "anthropic/claude-opus-5-5",
+  "defaultProposerModel": "antigravity-cli/gemini-4-neon",
+  "trials": 3,
+  "mode": "capability",
+  "thinking": "off",
+  "maxSkillLines": 120,
+  "timeoutMs": 120000,
+  "concurrency": 3
+}

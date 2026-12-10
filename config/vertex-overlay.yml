@@ -1,0 +1,9 @@
+# Written for omp-discord-bot (card model-fable-vertex-only, owner 2026-11-09): saved Claude resets are for Vertex only.
+# Global ~/.omp/agent/config.yml has every claudeResets.autoRedeem* key "no"; vertex/vertex-ui runs and jobs load this overlay.
+# OMP >= 18.18 split the key into autoRedeem5h / autoRedeemWeekly / autoRedeemFable (card vertex-overlay-redeem-keys);
+# the old autoRedeem key stays for older OMP. test/vertex-overlay.test.ts checks every key the installed OMP knows is here.
+claudeResets:
+  autoRedeem: "yes"
+  autoRedeem5h: "yes"
+  autoRedeemWeekly: "yes"
+  autoRedeemFable: "yes"

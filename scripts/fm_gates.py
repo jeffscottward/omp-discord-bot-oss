@@ -9,7 +9,7 @@ Card fields:
           local time, an unreadable value = still holding (never clear by guess). Same rule as JS Date.parse in
           src/blockers.ts cleared().
   window  a named start window. Holds the card while the window is closed. An unknown name holds the card (fail closed).
-          `remote-vps-deploy` = a service-deploy job may start (service_start_ok: after the close until midnight, 00:00-04:00
+          `remotevps-deploy` = a service-deploy job may start (service_start_ok: after the close until midnight, 00:00-04:00
           after a trading day, any time on a weekend or NYSE holiday). `market-closed` = outside market_hours (08:30 to
           the close on an NYSE trading day). Both use the NYSE calendar table config/nyse-calendar.json (owner
           2026-11-26, card flow-unblock-engine: holidays, weekends and early closes count).
@@ -21,7 +21,7 @@ import os
 import re
 import time
 
-WINDOWS = ("remote-vps-deploy", "market-closed")
+WINDOWS = ("remotevps-deploy", "market-closed")
 
 # Risk words (kit/bin/fm `fm field <id> risk`, fm add --risk, task `Risk:` lines). DANGEROUS values always skip in
 # fm-autogrind and can be lowered to a safe value only by an owner answer (fm field ... --owner-answer <message url>).
@@ -34,7 +34,7 @@ RISKS = ("code", "research", "service-deploy", "ingest-install", "kb-build", "or
 DANGEROUS = ("orders", "arming", "engine-deploy", "secrets", "destructive", "crown", "risk-settings", "money", "paid-cost")
 SAFE = ("code", "research")
 # Card fm-isolate-rig-ingest-profile (owner 2026-11-26): values that give the job more than the autogrind sandbox
-# (fm_isolate RISK_PROFILES: service-deploy keeps ssh remote-vps; ingest-install also the OpenBB ingest key). They rank
+# (fm_isolate RISK_PROFILES: service-deploy keeps ssh remotevps; ingest-install also the OpenBB ingest key). They rank
 # above code/research, so a task `Risk:` line can raise to them, and only an owner answer lowers them to a safe value.
 # service-deploy ranks above ingest-install (it has the market-hours window): when the card field and the task line
 # name different elevated values, service-deploy wins, and only the owner swaps service-deploy for ingest-install.
@@ -488,7 +488,7 @@ def close_min(d):
 
 
 def market_hours(now=None):
-    """The owner's market hours (owner 2026-11-16, https://discord.com/channels/100000000000000103/100000000000000112/100000000000000113:
+    """The owner's market hours (owner 2026-11-16, https://discord.com/channels/1450000000008388608/1450000000822083584/1450000000830472192:
     no RemoteVPS restart or deploy in market hours, at least 1 h before the 09:30 open): 08:30 to the close ET (16:00,
     13:00 on early-close days) on an NYSE trading day. Weekends and NYSE holidays have none. No ET clock = market hours
     (fail closed). This is the one meaning of "market hours" and "market closed" in the fm tools."""
@@ -518,9 +518,9 @@ def service_start_ok(now=None):
 
 def window_open(name, now=None):
     """True while the named window is open; unknown names are never open (fail closed).
-    remote-vps-deploy = a service-deploy job may start (service_start_ok); market-closed = outside market_hours."""
+    remotevps-deploy = a service-deploy job may start (service_start_ok); market-closed = outside market_hours."""
     name = str(name or "").strip().lower()
-    if name == "remote-vps-deploy":
+    if name == "remotevps-deploy":
         return service_start_ok(now)
     if name == "market-closed":
         return not market_hours(now)
@@ -548,7 +548,7 @@ def task_file(it, fmdir):
     return next((p for p in cands if os.path.isfile(p)), None)
 
 
-def next_window_open(name="remote-vps-deploy", now=None):
+def next_window_open(name="remotevps-deploy", now=None):
     """ISO time (with offset) when the named window is next open: `now` itself when it is open now. A `--window`
     receipt is stored as this `until`, so every tool (and the TypeScript dashboard) reads one time field."""
     t0 = time.time() if now is None else now
@@ -564,7 +564,7 @@ def next_window_open(name="remote-vps-deploy", now=None):
 
 
 def until_why(it):
-    """Why the card's `until` hold exists (owner 2026-11-26, https://discord.com/channels/100000000000000103/100000000000000104/100000000000000114:
+    """Why the card's `until` hold exists (owner 2026-11-26, https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001086324736:
     a "clears tomorrow" row must say why): the `untilWhy` field, else the note segment that names the until time,
     without URLs, cut to 160 characters. Empty when nothing says why."""
     # Trading cards show no note text (notes may carry money or sizes).

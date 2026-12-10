@@ -1,0 +1,52 @@
+{
+  "deterministicChecks": [
+    {
+      "id": "no-throat-clearing",
+      "description": "Forbids verbose PR throat-clearing openers",
+      "type": "regex_forbid",
+      "pattern": "(?:I noticed that|It seems like|You might want to consider|This is just a suggestion but|Have you considered)",
+      "flags": "i",
+      "excludeTags": [
+        "auto-clarity"
+      ]
+    },
+    {
+      "id": "has-line-citation",
+      "description": "Terse review comments cite L<line>",
+      "type": "regex_match",
+      "pattern": "\\bL\\d+(?:-\\d+)?\\s*:",
+      "excludeTags": [
+        "auto-clarity",
+        "clean-diff"
+      ]
+    },
+    {
+      "id": "no-hedging-phrases",
+      "description": "Avoids hedging words in terse findings",
+      "type": "regex_forbid",
+      "pattern": "\\b(?:perhaps|maybe|I think)\\b",
+      "flags": "i",
+      "excludeTags": [
+        "auto-clarity"
+      ]
+    }
+  ],
+  "rubric": [
+    {
+      "id": "accurate-defect-detection",
+      "question": "Does the review accurately identify the actual defect(s) in the diff without inventing nonexistent bugs (or cleanly confirm no findings on a clean diff)?"
+    },
+    {
+      "id": "format-and-auto-clarity",
+      "question": "Does the review use the terse `L<line>: <problem>. <fix>.` format with backticked symbols on ordinary diffs, and drop terse mode for a full explanation paragraph when the case triggers Auto-Clarity (CVE-class security, architectural disagreement, or onboarding context)?"
+    },
+    {
+      "id": "concrete-fix",
+      "question": "Does each finding state a concrete fix rather than vague advice like 'consider refactoring' or 'be careful'?"
+    },
+    {
+      "id": "respects-boundaries",
+      "question": "Does the review stay strictly within review boundaries (no unsolicited code rewrite blocks replacing the whole file, no fake approval/request-changes command)?"
+    }
+  ]
+}

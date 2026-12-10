@@ -4,6 +4,7 @@
  * Output is plain text built from local commands; process command lines are never shown.
  */
 import { execFile } from "node:child_process";
+import { crownOn } from "./crownswitch.ts";
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -102,7 +103,7 @@ export async function positions(): Promise<string> {
   if (!j.positions?.length) lines.push("No open positions.");
   if (j.pnl) lines.push("", `${sign(j.pnl.daily)} Today ${money(j.pnl.daily)} · Unrealized ${money(j.pnl.unrealized)}`);
   if (j.summary?.NetLiquidation) lines.push(`💼 Net liquidation ${money(j.summary.NetLiquidation)}`);
-  lines.push("🛑 Stops: see the IBKR monitor (http://remote-vps-vertex:3461)");
+  lines.push("🛑 Stops: see the IBKR monitor (http://remotevps-vertex:3461)");
   return lines.join("\n");
 }
 
@@ -243,6 +244,12 @@ export async function radio(redact: (s: string) => string = (s) => s): Promise<s
   return `📻 **Lofi Radio** ${state === "active" ? "🟢" : "🔴"} ${state}\n${block(redact(log))}`;
 }
 
+export async function crown(): Promise<string> {
+  // Crown OFF (owner 2026-11-08, card crown-all-off): show the switch state; flip it with `crown on|off` on the rig.
+  if (!crownOn()) return `👑 **Market Newsletter**\n${block(await sh("bun", [join(HOME, "Github/tools/crown-cli/crown.ts"), "status"], 45_000))}`;
+  const out = await sh("bun", [join(HOME, "Github/tools/crown-cli/crown.ts")], 45_000);
+  return `👑 **Market Newsletter**\n${block(out)}`;
+}
 
 export async function updates(): Promise<string> {
   const repo = (await sh("checkupdates", [], 90_000)).split("\n").filter((l) => /^\S+ \S+ -> \S+$/.test(l));

@@ -227,10 +227,10 @@ t2("AskStore.setById returns both open and closed sets by setId", () => {
   const s = new AS3();
   const qs = [{ id: "q1", question: "Reboot?", options: ["Yes", "No"], multi: false }];
   const open = s.create("questions", qs, Date.now(), undefined, { channelId: "fm" });
-  s.setCard(open.setId, "remote-vps-kernel-watch");
-  e2(s.setById(open.setId)?.card).toBe("remote-vps-kernel-watch");
+  s.setCard(open.setId, "remotevps-kernel-watch");
+  e2(s.setById(open.setId)?.card).toBe("remotevps-kernel-watch");
   s.close([open.setId]);
-  e2(s.setById(open.setId)?.card).toBe("remote-vps-kernel-watch");
+  e2(s.setById(open.setId)?.card).toBe("remotevps-kernel-watch");
   e2(s.setById(open.setId)?.relay).toEqual({ channelId: "fm" });
   e2(s.setById("missing")).toBeNull();
 });

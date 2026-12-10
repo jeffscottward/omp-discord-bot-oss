@@ -74,7 +74,7 @@ describe("paneStack", () => {
     expect(paneStack(p, cards, STACKS)).toBe("trading");
     expect(paneStack({ ...p, tab: "🛠️ Bot upgrades" }, [{ job: ["🛠️ bot upgrades"], stack: "infra" }], STACKS)).toBe("infra");
     // The FIRSTMATE tab is the general stack even when a card names it as job; the word vertex beats a card.
-    expect(paneStack({ ...p, tab: "FIRSTMATE" }, [{ job: "firstmate", stack: "glen-ross", s: "running" }], STACKS)).toBe("firstmate");
+    expect(paneStack({ ...p, tab: "FIRSTMATE" }, [{ job: "firstmate", stack: "example-org", s: "running" }], STACKS)).toBe("firstmate");
     expect(paneStack({ ...p, tab: "vertex prs 24" }, [{ job: "vertex prs 24", stack: "trading" }], STACKS)).toBe("vertex");
   });
   test("the word vertex, then a clear keyword winner in the tab", () => {
@@ -84,7 +84,7 @@ describe("paneStack", () => {
   test("the deepest stack folder holds the pane (worktrees count); ~/Github alone is too broad", () => {
     const gh = join(homedir(), "Github");
     expect(paneStack({ ...p, cwd: `${gh}/trading/vertex-research-platform-wt-x` }, [], STACKS)).toBe("vertex");
-    expect(paneStack({ ...p, cwd: `${gh}/glen-ross/web` }, [], STACKS)).toBe("glen-ross");
+    expect(paneStack({ ...p, cwd: `${gh}/example-org/web` }, [], STACKS)).toBe("example-org");
     expect(paneStack({ ...p, cwd: gh }, [], STACKS)).toBe("firstmate");
   });
   test("category names and config parsing", () => {

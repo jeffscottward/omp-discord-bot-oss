@@ -1,0 +1,1 @@
+Card: `bot-health-endpoint` (`Flow: full`). Acceptance check: (1) `bun test` passes, (2) live bot serves `/health` HTTP 200 on the new commit `77aa991`, (3) `Agent review: 77aa991`. State: `bun test` passed (saved to `/tmp/bot-health.log`), `restart-when-idle.sh 77aa991` was queued via `systemd-run`, and agent review passed on `77aa991`. Can we mark `done --verified live` now?

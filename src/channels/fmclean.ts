@@ -184,8 +184,8 @@ export function routedFallback(e: { stack?: string; at: number }): string {
   return e.stack ? `${e.stack} thread · ${nyHm(e.at)}` : `FIRSTMATE · ${nyHm(e.at)}`;
 }
 
-/** Pure: the Master queue block (G11). Newest last 5 routed copies. Owner 2026-11-14 (msgs 100000000000000210,
- *  100000000000000211): a vertical list like the Running section, one row per routed message:
+/** Pure: the Master queue block (G11). Newest last 5 routed copies. Owner 2026-11-14 (msgs 1450000000742391808,
+ *  1450000000746586112): a vertical list like the Running section, one row per routed message:
  *  `↳ 💬 [short owner text](<copy>)`; no stack word; the emoji stays outside the link text.
  *  Card mq-routed-list-gaps (owner 2026-11-29): owner prompts kept in FIRSTMATE that started work are rows too
  *  (`↳ 📋 [text](<owner message>)`); `linkOf` gives their link (default: the copy). */
@@ -196,7 +196,7 @@ export function lastRoutedLine(
   isFinished: (e: Entry) => boolean = () => false,
   linkOf: (e: Entry) => string | undefined = (e) => e.copyUrl,
 ): string {
-  // Owner 2026-11-14 (msg 100000000000000212, card routed-drop-finished): drop rows whose work is finished; refill from older open rows.
+  // Owner 2026-11-14 (msg 1450000000763363328, card routed-drop-finished): drop rows whose work is finished; refill from older open rows.
   const routed = entries
     .filter((e) => routedRowShown(e) && linkOf(e))
     .sort((a, b) => b.at - a.at)

@@ -25,6 +25,7 @@ import json
 import math
 import os
 import re
+import shlex
 import statistics
 import subprocess
 import sys
@@ -56,6 +57,16 @@ REVIEWER_MODEL_EVIDENCE_RE = re.compile(
     r"Agent\s+review:[^\n]*?(?:\bmodel\s*[:=]\s*|\breviewer\s*[:=]\s*)([A-Za-z0-9._:~@+-]{1,60}/[A-Za-z0-9._:~@+/-]{1,100})",
     re.I,
 )
+THINKING_SUFFIX_RE = re.compile(r":(?:auto|off|minimal|low|medium|high|xhigh|max)$", re.I)
+AGENT_REVIEW_LINE_RE = re.compile(r"(?im)^[ \t>*_+-]*agent[ \t]+review\**[ \t]*:[ \t]*\**[ \t]*`?([^\r\n]*)")
+AGENT_REVIEW_SHA_RE = re.compile(r"^([0-9a-fA-F]{7,64})(?![0-9a-zA-Z])")
+AGENT_REVIEW_NONE_RE = re.compile(r"^(?:none|not needed)[ \t]*\(([^()\r\n]*)\)", re.I)
+AGENT_REVIEW_MIN_REASON = 8
+DEFAULT_PROVIDERS_JSON = "~/Documents/reports/web/firstmate/providers.json"
+DEFAULT_SPAWN_STATE = "~/.local/state/fm-spawn"
+CROSS_MODEL_OFF_FILE = "cross-model-review.off"
+PROVIDERS_MAX_AGE_MS = 60 * 60_000
+PROVIDERS_FUTURE_SKEW_MS = 5 * 60_000
 DEFAULT_HARNESS_DIR = "~/.local/share/omp-discord-bot-live/current"
 COMPARE_METRICS = ("doneRate", "ciFirstPassRate")
 COMPARE_FIELDS = ("crossModel", "harnessSha", "model", "host", "flow", "stack", "area", "reviewerModel")
@@ -495,20 +506,28 @@ def model_family(model: str | None) -> str | None:
     return low.split("/", 1)[-1]
 
 
+def normalize_model_id(model: str | None) -> str | None:
+    """Return canonical provider/model id (stripping known thinking suffixes), or None when invalid (e.g. 'default')."""
+    if not isinstance(model, str):
+        return None
+    val = THINKING_SUFFIX_RE.sub("", model.strip())
+    return val if MODEL_RE.fullmatch(val) else None
+
+
 def extract_reviewer_model(flag: str | None, evidence: list | None = None) -> tuple[str | None, str | None]:
-    """(reviewer_model, warning). Reads explicit --reviewer-model or `Agent review: ... (model: p/m)` evidence."""
+    """(reviewer_model, warning). Reads explicit --reviewer-model or the latest `Agent review: ... (model: p/m)`."""
     if flag is not None:
         val = flag.strip()
         if MODEL_RE.fullmatch(val):
             return val, None
         return None, f"outcome log: --reviewer-model {val!r} is not a valid provider/model id; ignored"
+    found = None
     for item in (evidence or []):
-        m = REVIEWER_MODEL_EVIDENCE_RE.search(str(item))
-        if m:
+        for m in REVIEWER_MODEL_EVIDENCE_RE.finditer(str(item)):
             cand = m.group(1).rstrip(".,;:)")
             if MODEL_RE.fullmatch(cand):
-                return cand, None
-    return None, None
+                found = cand
+    return found, None
 
 
 def compute_cross_model(worker_model: str | None, reviewer_model: str | None) -> bool | None:
@@ -524,12 +543,188 @@ def _switch_off(env: dict | None, var: str) -> bool:
     return str(e.get(var, "1")).strip().lower() in ("0", "off", "false", "no")
 
 
+def _spawn_state_dir(env: dict | None = None) -> str:
+    e = os.environ if env is None else env
+    raw = (e.get("FM_SPAWN_STATE") or "").strip()
+    return os.path.expanduser(raw or DEFAULT_SPAWN_STATE)
+
+
+def _cross_model_review_off(env: dict | None = None) -> tuple[bool, str | None]:
+    """(disabled, reason) checking FM_CROSS_MODEL_REVIEW=0 and the file kill switch cross-model-review.off."""
+    if _switch_off(env, "FM_CROSS_MODEL_REVIEW"):
+        return True, "FM_CROSS_MODEL_REVIEW=0"
+    off_path = os.path.join(_spawn_state_dir(env), CROSS_MODEL_OFF_FILE)
+    if os.path.exists(off_path):
+        return True, f"kill switch {off_path}"
+    return False, None
+
+
+def _is_num(val) -> bool:
+    return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val)
+
+
+def _lane_pause_until(state: dict | None, group: str) -> int:
+    """Pause expiry ms for `group` in neon-lane.json (matching fm_agquota.pause_until semantics)."""
+    if not isinstance(state, dict):
+        return 0
+    gs = state.get("groups") if isinstance(state.get("groups"), dict) else {}
+    vals = [int(state.get("pausedUntilMs") or 0) if _is_num(state.get("pausedUntilMs")) else 0]
+    for k in ("all", group):
+        entry = gs.get(k)
+        if isinstance(entry, dict) and _is_num(entry.get("pausedUntilMs")):
+            vals.append(int(entry["pausedUntilMs"]))
+    return max(vals)
+
+
+def _accounts_have_quota(rows: list) -> bool | None:
+    """True if at least one (account, group) instance has all its rows usable; False if rows exist and none is usable;
+    None when no rows exist. Evaluates each (account, name) group independently and splits colliding redacted account
+    labels whenever a window repeats under the same (account, name)."""
+    instances: list[list[dict]] = []
+    cur_key: tuple[str, str] | None = None
+    cur_seen: set[str] = set()
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        acct = str(r.get("account") or "")
+        grp = str(r.get("name") or "")
+        win = str(r.get("window") or "")
+        pair = (acct, grp)
+        if not instances or pair != cur_key or win in cur_seen:
+            instances.append([r])
+            cur_key = pair
+            cur_seen = {win}
+        else:
+            instances[-1].append(r)
+            cur_seen.add(win)
+    if not instances:
+        return None
+    for inst in instances:
+        if all(
+            str(r.get("status") or "").strip().lower() in ("ok", "warning")
+            and _is_num(r.get("pct"))
+            and float(r["pct"]) < 100.0
+            for r in inst
+        ):
+            return True
+    return False
+
+
+def _provider_state_open(prov: dict | None) -> bool | None:
+    st = str((prov or {}).get("state") or "").strip().lower()
+    if st in ("ok", "warn"):
+        return True
+    if st == "full":
+        return False
+    return None
+
+
+def cross_model_quota_status(env: dict | None = None, now_ms: int | None = None) -> dict:
+    """Fast, local-only quota availability for Gemini 4 Neon and Opus 5.5 (reads neon-lane.json + providers.json).
+    Never runs subprocesses, never makes network calls, never raises."""
+    e = os.environ if env is None else env
+    now = int(now_ms if now_ms is not None else time.time() * 1000)
+    lane_path = os.path.expanduser((e.get("FM_NEON_LANE_JSON") or "").strip()
+                                   or os.path.join(_spawn_state_dir(e), "neon-lane.json"))
+    prov_path = os.path.expanduser((e.get("FM_PROVIDERS_JSON") or "").strip() or DEFAULT_PROVIDERS_JSON)
+
+    lane = None
+    try:
+        with open(lane_path, encoding="utf-8") as fh:
+            obj = json.load(fh)
+            if isinstance(obj, dict):
+                lane = obj
+    except (OSError, ValueError):
+        lane = None
+
+    gemini_paused = _lane_pause_until(lane, "gemini") > now
+    ag_3p_paused = _lane_pause_until(lane, "3p") > now
+    anthropic_paused = _lane_pause_until(lane, "anthropic") > now
+
+    prov_doc = None
+    stale = False
+    try:
+        with open(prov_path, encoding="utf-8") as fh:
+            obj = json.load(fh)
+        gen = obj.get("generatedAt") if isinstance(obj, dict) else None
+        if _is_num(gen):
+            age_ms = now - float(gen)
+            if -PROVIDERS_FUTURE_SKEW_MS <= age_ms <= PROVIDERS_MAX_AGE_MS:
+                prov_doc = obj
+            else:
+                stale = True
+        elif isinstance(obj, dict):
+            stale = True
+    except (OSError, ValueError):
+        prov_doc = None
+
+    provs = prov_doc.get("providers") if isinstance(prov_doc, dict) and isinstance(prov_doc.get("providers"), list) else []
+    by_id = {str(p.get("id") or "").strip().lower(): p for p in provs if isinstance(p, dict)}
+    ag_provs = [by_id[k] for k in ("antigravity-cli", "google-antigravity") if k in by_id]
+    ant_prov = by_id.get("anthropic")
+
+    ag_all_rows = [r for p in ag_provs for r in (p.get("rows") or []) if isinstance(r, dict)]
+    gemini_rows = [r for r in ag_all_rows if any(k in str(r.get("name") or "").lower() for k in ("gemini", "orchestrator"))]
+    ag_claude_rows = [r for r in ag_all_rows if "claude" in str(r.get("name") or "").lower()]
+    ant_rows = [r for r in ((ant_prov or {}).get("rows") or []) if isinstance(r, dict)
+                and "fable" not in str(r.get("name") or "").lower()]
+
+    if gemini_paused:
+        gemini_open: bool | None = False
+    elif prov_doc is not None:
+        gemini_open = _accounts_have_quota(gemini_rows)
+        if gemini_open is None and not ag_all_rows and ag_provs:
+            gemini_open = _provider_state_open(ag_provs[0])
+    else:
+        gemini_open = None
+
+    if anthropic_paused:
+        anthropic_open: bool | None = False
+    elif prov_doc is not None:
+        anthropic_open = _accounts_have_quota(ant_rows)
+        if anthropic_open is None and ant_prov is not None and not ant_rows:
+            anthropic_open = _provider_state_open(ant_prov)
+    else:
+        anthropic_open = None
+
+    if ag_3p_paused:
+        ag_claude_open: bool | None = False
+    elif prov_doc is not None:
+        ag_claude_open = _accounts_have_quota(ag_claude_rows)
+    else:
+        ag_claude_open = None
+
+    if anthropic_open is True or ag_claude_open is True:
+        opus_open: bool | None = True
+    elif anthropic_open is False and (ag_claude_open is False or (prov_doc is not None and not ag_claude_rows)):
+        opus_open = False
+    else:
+        opus_open = None
+
+    preferred_claude = ("antigravity-cli/claude-opus-5-5"
+                        if (anthropic_open is not True and ag_claude_open is True)
+                        else "anthropic/claude-opus-5-5")
+    source = "providers.json" if prov_doc is not None else ("neon-lane.json" if lane is not None else "unknown")
+    return {
+        "bothOpen": bool(gemini_open is True and opus_open is True),
+        "geminiOpen": gemini_open,
+        "opusOpen": opus_open,
+        "anthropicOpen": anthropic_open,
+        "agClaudeOpen": ag_claude_open,
+        "preferredClaudeModel": preferred_claude,
+        "source": source,
+        "stale": stale,
+    }
+
+
 def assign_cross_model_review(card_id: str, worker_model: str | None = None, env: dict | None = None) -> dict:
     """Deterministic randomized Step 6 reviewer assignment for rig-only P2.1 pilot: int(sha256(card_id), 16) % 2.
-    bucket 0 = same-model control; bucket 1 = alternate-model treatment. Kill switch: FM_CROSS_MODEL_REVIEW=0."""
-    if _switch_off(env, "FM_CROSS_MODEL_REVIEW"):
+    bucket 0 = same-model control; bucket 1 = alternate-model treatment. Kill switch: FM_CROSS_MODEL_REVIEW=0
+    or $FM_SPAWN_STATE/cross-model-review.off."""
+    off, off_why = _cross_model_review_off(env)
+    if off:
         return {"card": card_id, "enabled": False, "arm": "disabled", "bucket": None, "crossModel": False,
-                "suggestedReviewerModel": worker_model, "reason": "FM_CROSS_MODEL_REVIEW=0"}
+                "suggestedReviewerModel": worker_model, "reason": off_why or "FM_CROSS_MODEL_REVIEW=0"}
     bucket = int(hashlib.sha256(str(card_id).encode("utf-8")).hexdigest(), 16) % 2
     cross = bucket == 1
     wf = model_family(worker_model)
@@ -544,6 +739,118 @@ def assign_cross_model_review(card_id: str, worker_model: str | None = None, env
     return {"card": card_id, "enabled": True, "arm": "treatment" if cross else "control", "bucket": bucket,
             "crossModel": cross, "workerFamily": wf, "suggestedReviewerModel": suggested,
             "reason": "sha256(card_id) % 2"}
+
+
+def review_assignment_for_job(card_id: str, worker_model: str | None = None, *,
+                              env: dict | None = None, now_ms: int | None = None) -> dict:
+    """Quota-aware Step 6 review assignment for fm-spawn and fm outcomes --assign-review."""
+    norm_worker = normalize_model_id(worker_model)
+    base = assign_cross_model_review(card_id, worker_model=norm_worker, env=env)
+    if not base.get("enabled"):
+        return {**base, "effectiveReviewerModel": norm_worker, "quotaFallback": False, "fallbackReason": None}
+    quota = cross_model_quota_status(env=env, now_ms=now_ms)
+    suggested = base.get("suggestedReviewerModel")
+    if base["crossModel"] and model_family(suggested) == "claude":
+        suggested = quota["preferredClaudeModel"]
+    sf = model_family(suggested)
+    quota_fallback = False
+    fallback_reason = None
+    effective = suggested
+    if base["crossModel"]:
+        if sf == "gemini" and quota["geminiOpen"] is False:
+            quota_fallback = True
+            fallback_reason = "gemini quota exhausted"
+            effective = norm_worker or suggested
+        elif sf == "claude" and quota["opusOpen"] is False:
+            quota_fallback = True
+            fallback_reason = "opus quota exhausted"
+            effective = norm_worker or suggested
+    return {
+        **base,
+        "workerModel": norm_worker,
+        "suggestedReviewerModel": suggested,
+        "effectiveReviewerModel": effective,
+        "quotaFallback": quota_fallback,
+        "fallbackReason": fallback_reason,
+        "quota": {k: quota[k] for k in ("bothOpen", "geminiOpen", "opusOpen", "source", "stale")},
+    }
+
+
+def format_review_prompt(plan: dict | None, *, base_ref: str | None = None) -> str:
+    """Single-paragraph Step 6 review instruction injected into rig Flow: full worker prompts.
+    Both arms write the three-dot diff to a file and run `omp -p --no-session --no-tools --tools=read,grep
+    --max-time=5m --model <model>` so token/tooling stays comparable and isolated panes never hang on MCP/LSP."""
+    if not isinstance(plan, dict) or not plan.get("enabled"):
+        return ""
+    card = plan.get("card") or ""
+    arm = plan.get("arm") or "control"
+    model = plan.get("effectiveReviewerModel") or plan.get("suggestedReviewerModel")
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", str(card or "job")).strip("-")[:60] or "job"
+    diff_path = f"/tmp/{slug}-review.diff"
+    diff_cmd = (f"git diff {shlex.quote(base_ref)}...HEAD > {diff_path}" if base_ref
+                else f"git diff origin/HEAD...HEAD > {diff_path}")
+    omp_flags = "--no-session --no-tools --tools=read,grep --max-time=5m"
+    omp_cmd = (f"omp -p {omp_flags} --model {shlex.quote(model)} \"Review {diff_path}\""
+               if model else f"omp -p {omp_flags} \"Review {diff_path}\"")
+    run_hint = f"`{diff_cmd}` then `{omp_cmd}`"
+    rec_hint = (f"Record the actual reviewer model on fm receipt with --reviewer-model {model} "
+                f"(or --evidence \"Agent review: <head SHA> (model: {model})\")."
+                if model else "Record the actual reviewer model on fm receipt with --reviewer-model <provider/model> "
+                "(or --evidence \"Agent review: <head SHA> (model: <provider/model>)\").")
+    if plan.get("crossModel") and plan.get("quotaFallback"):
+        why = plan.get("fallbackReason") or "alternate family unavailable"
+        return (f"Step 6 review assignment (card {card}, arm={arm}, quota-fallback: {why}): "
+                f"run your fresh-context code review via {run_hint} without blocking. {rec_hint}")
+    if plan.get("crossModel"):
+        return (f"Step 6 review assignment (card {card}, arm={arm}, cross-model): "
+                f"run your fresh-context code review of the shipped diff via {run_hint}; "
+                f"if {model} lacks quota, fall back to the available model without blocking. {rec_hint}")
+    return (f"Step 6 review assignment (card {card}, arm={arm}, same-model): "
+            f"run your fresh-context code review of the shipped diff via {run_hint}. {rec_hint}")
+
+
+def _latest_agent_review_kind(evidence: list | None) -> str | None:
+    """Kind of the latest valid `Agent review:` line across all evidence items: 'sha', 'none', or None."""
+    valid: list[str] = []
+    for item in (evidence or []):
+        for m in AGENT_REVIEW_LINE_RE.finditer(str(item or "")):
+            val = m.group(1).strip().strip("`*_ ")
+            if AGENT_REVIEW_SHA_RE.match(val):
+                valid.append("sha")
+                continue
+            nm = AGENT_REVIEW_NONE_RE.match(val)
+            if nm and len(nm.group(1).strip()) >= AGENT_REVIEW_MIN_REASON:
+                valid.append("none")
+    return valid[-1] if valid else None
+
+
+def missing_reviewer_model_warning(record: dict, *, rec: dict, evidence: list | None,
+                                   env: dict | None = None, now_ms: int | None = None) -> str | None:
+    """Non-blocking warning when reviewerModel is omitted on a rig Flow: full done receipt while both
+    Gemini 4 Neon and Opus 5.5 have quota. Never raises."""
+    off, _ = _cross_model_review_off(env)
+    if off:
+        return None
+    if record.get("result") != "done" or record.get("flow") != "full":
+        return None
+    e = os.environ if env is None else env
+    env_host = (e.get("FM_RECEIPT_HOST") or "").strip().lower()
+    rec_host = str((rec or {}).get("host") or "").strip().lower()
+    if env_host in ("boat", "mac") or rec_host in ("boat", "mac") or record.get("host") != "rig":
+        return None
+    if record.get("reviewerModel") is not None:
+        return None
+    if record.get("reviewRounds") == 0 or _latest_agent_review_kind(evidence) == "none":
+        return None
+    quota = cross_model_quota_status(env=e, now_ms=now_ms)
+    if not quota.get("bothOpen"):
+        return None
+    worker_m = normalize_model_id(record.get("model")) or normalize_model_id(record.get("assignedModel"))
+    plan = review_assignment_for_job(str(record.get("card") or ""), worker_model=worker_m, env=e, now_ms=now_ms)
+    suggested = plan.get("effectiveReviewerModel") or plan.get("suggestedReviewerModel") or quota["preferredClaudeModel"]
+    return (f"outcome log: reviewerModel omitted on Flow: full rig done receipt while both Gemini 4 Neon and Opus 5.5 "
+            f"have quota (assigned arm={plan.get('arm')}, suggested={suggested}); pass --reviewer-model <provider/model> "
+            f"or --evidence \"Agent review: <head SHA> (model: <provider/model>)\"")
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -639,6 +946,11 @@ def record_receipt(*, card: str, result: str, item: dict, rec: dict, usage_arg: 
     record = build_record(card=card, result=result, item=item, rec=rec, usage=usage, usage_source=source,
                           rounds=rounds, rounds_src=rounds_src, ci=ci, ci_src=ci_src, env=env,
                           harness_sha=live_harness_sha(env), reviewer_model=rev_model)
+    if rev_model is None and not rev_warn:
+        miss_warn = missing_reviewer_model_warning(record, rec=rec, evidence=rec.get("evidence") or [],
+                                                   env=env, now_ms=now_ms)
+        if miss_warn:
+            warns.append(miss_warn)
     append(record)
     return record, warns
 
@@ -1212,12 +1524,14 @@ def cli(argv: list[str], *, receipts_dir: str | None = None, items: dict | None 
         print("fm outcomes: --days cannot be combined with --compare (specify dates in cohort ranges)", file=sys.stderr)
         return 2
     if assign_card is not None:
-        res = assign_cross_model_review(assign_card, worker_model=worker_model)
+        res = review_assignment_for_job(assign_card, worker_model=worker_model)
         if as_json:
             print(json.dumps(res, indent=1))
         else:
+            eff = res.get("effectiveReviewerModel") or res.get("suggestedReviewerModel") or "-"
+            fb = f" [quota-fallback: {res['fallbackReason']}]" if res.get("quotaFallback") else ""
             print(f"{res['card']}: arm={res['arm']} crossModel={res['crossModel']} "
-                  f"suggested={res.get('suggestedReviewerModel') or '-'} ({res['reason']})")
+                  f"suggested={eff}{fb} ({res['reason']})")
         return 0
     if compare_args is not None:
         if _switch_off(os.environ, "FM_OUTCOME_COMPARE"):

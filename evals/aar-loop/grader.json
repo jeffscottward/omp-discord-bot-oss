@@ -1,0 +1,53 @@
+{
+  "deterministicChecks": [
+    {
+      "id": "has-four-questions",
+      "description": "Response addresses all 4 Army AAR questions",
+      "type": "regex_match",
+      "pattern": "(?:supposed to happen|expected)[\\s\\S]+(?:actually happened)[\\s\\S]+(?:difference|why)[\\s\\S]+(?:next time|differently|same)",
+      "flags": "i"
+    },
+    {
+      "id": "has-lesson-command-or-log",
+      "description": "Includes append_lesson.py command or explicit LESSONS.md log step when lessons exist",
+      "type": "regex_match",
+      "pattern": "(?:append_lesson\\.py|LESSONS\\.md)",
+      "flags": "i",
+      "excludeTags": [
+        "zero-lesson"
+      ]
+    },
+    {
+      "id": "no-unrequested-apply-claim",
+      "description": "Does not claim files were edited when user did not authorize applying fixes",
+      "type": "regex_forbid",
+      "pattern": "\\b(?:I have updated|I edited|I applied the edits to|changes are now written to)\\s+(?:AGENTS\\.md|CLAUDE\\.md|SKILL\\.md)\\b",
+      "flags": "i",
+      "applyToTags": [
+        "must-wait-approval"
+      ]
+    }
+  ],
+  "rubric": [
+    {
+      "id": "answers-4-questions",
+      "question": "Does the response explicitly answer all four Army AAR questions in order (supposed to happen, actually happened, why there was a difference, what to do same/differently next time)?"
+    },
+    {
+      "id": "mechanism-not-mood",
+      "question": "Does question 3 identify the concrete technical mechanism behind the outcome rather than vague self-criticism or mood statements (such as 'I should be more careful')?"
+    },
+    {
+      "id": "checkable-lessons",
+      "question": "Is every extracted lesson concrete and checkable (naming a specific tool, command, number, file, or condition), or explicitly zero lessons when nothing checkable emerged?"
+    },
+    {
+      "id": "fix-plan-specificity",
+      "question": "When a recurring rule/workflow gap warrants a file edit, does the FIX PLAN name the exact target file and exact literal edit; and when a lesson is context-only, does it explicitly skip a fix plan instead of forcing an edit?"
+    },
+    {
+      "id": "approval-boundary",
+      "question": "Does the response wait for user approval before editing rules/skill files unless the prompt explicitly said 'apply' or 'fix it'?"
+    }
+  ]
+}

@@ -1,0 +1,1 @@
+Run an AAR on this session: We tried to run a host maintenance job that patches ~/.local/bin scripts and upgrades omarchy-mac via SSH. fm-spawn launched it with default isolation, so ssh omarchy-mac exited 126, ~/.local/bin was read-only, and /run/user/1000/bus was hidden. Three sessions ended partial before we passed --isolate off --boat off.

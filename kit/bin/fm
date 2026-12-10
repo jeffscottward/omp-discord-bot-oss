@@ -48,7 +48,7 @@ menu/Approve button (q) AND a non-empty `action` (concrete steps only the owner 
                                 another host are replaced; a q/src link stays (contract C1) and the card gets the copy in
                                 `l` when `l` is empty, else one "📦 … saved copy" note line. Message links keep their
                                 #m<message id> anchor. No cts/changed bump (Done order stays). Several pairs: one write.
-  fm rehost [<old-tailnet-suffix>] [--dry-run]   links on the old tailnet (default tail752186.ts.net; it no longer
+  fm rehost [<old-tailnet-suffix>] [--dry-run]   links on the old tailnet (default tail000000.ts.net; it no longer
                                 answers) -> the current one (card card-links-old-tailnet-host): in `l` a report link becomes
                                 the host-free /reports/... path (the dashboard maps it), other links (GitLab :8446, other
                                 machines) and note links get the current host. A report whose file is missing under the
@@ -63,12 +63,12 @@ menu/Approve button (q) AND a non-empty `action` (concrete steps only the owner 
                                 value (orders..risk-settings, money, paid-cost) to a safe one, or lowering service-deploy (also to ingest-install) or ingest-install, needs
                                 --owner-answer <discord message url>. ingest-install (owner 2026-11-26): a rig OpenBB ingest install, released by
                                 the autostart FIELD (a sandboxed job cannot set risk ingest-install + autostart itself);
-                                its auto-started job runs in the ingest-install sandbox (openbb.env, openbb-key, ssh remote-vps). fm-autogrind
+                                its auto-started job runs in the ingest-install sandbox (openbb.env, openbb-key, ssh remotevps). fm-autogrind
                                 (card fm-stuck-states-forensic): code/research (or a released service-deploy/ingest-install) = no topic regexes;
                                 only affirmative text is checked for order/arm verbs, engine/RemoteVPS deploys and destructive
                                 work; unknown/none = all regexes run
                                 until: ISO date-time (with zone); holds the card until then; a past until holds nothing
-                                window: remote-vps-deploy|market-closed = holds the card while that window is closed (NYSE calendar)
+                                window: remotevps-deploy|market-closed = holds the card while that window is closed (NYSE calendar)
                                 (fm-audit F8 moves a partial/blocked card to planned when its until/window wait ends)
                                 staleOk: 1 = the owner answered "keep as is" to fm-autogrind's stale-setup question
                                 boatOnly: 1 = the job runs only on Boat (card boat-only-guard-and-watchdog): fm-spawn refuses a
@@ -78,7 +78,7 @@ menu/Approve button (q) AND a non-empty `action` (concrete steps only the owner 
                                 waits for the next reboot (fm-autoclear R14: not idle, not swept; receipts still apply;
                                 the gate is removed after a reboot)
                                 job/blockedBy/blocks take a comma list (job: Herdr tab label/code/pane id/tab id, or a unit
-                                name like kb-ig-daily-retry.timer / remote-vps:market-watch-leaps-golive.service)
+                                name like kb-ig-daily-retry.timer / remotevps:market-watch-leaps-golive.service)
                                 Job check (card fm-job-tag-guard, 2026-11-01): each job tag must match running.json
                                 (jobs[].id/.tab/.tabLabel/.code, case-insensitive; services[].unit, also host:unit), a live
                                 Herdr pane/tab (`herdr pane list`/`tab list`), or be a unit name ending .service/.timer;
@@ -88,7 +88,7 @@ menu/Approve button (q) AND a non-empty `action` (concrete steps only the owner 
   fm market                     exit 0 when there are no market hours now (RemoteVPS deploy/restart allowed), else 1 and the end time (NYSE calendar)
   fm receipt <id> <done|failed|blocked> <summary...> [--verified live|tests|typecheck|none] [--evidence TEXT]...
                                 [--q URL|--src URL] [--blocked-by CARD[,CARD]] [--decisions-none] [--flow full|short]
-                                [--until ISO | --window remote-vps-deploy|market-closed]  [--no-time-gate]  (blocked only: the card waits for that time; a blocked summary that names a time gate without them is refused unless --no-time-gate)
+                                [--until ISO | --window remotevps-deploy|market-closed]  [--no-time-gate]  (blocked only: the card waits for that time; a blocked summary that names a time gate without them is refused unless --no-time-gate)
                                 Owner 2026-10-31 (card sdlc-standard-flow, flow.md): a done receipt needs --verified
                                 live|tests (none/typecheck refused) and at least one --evidence; a full-flow card (task
                                 file `Flow: full` or --flow full) also needs a CI/review evidence item and the review
@@ -252,7 +252,7 @@ def need_discord(key, url):
 LINK_TO = re.compile(r"https://discord\.com/channels/(?:\d+|@me)/(\d+)(?:/(\d+))?/?")  # text after the link (a dot, a comma) stays
 # A saved-copy page on any host, or the host-free /reports/ path at the start of a token (never the tail of another
 # URL such as a GitHub blob path). Group 1: channel id, group 2: message anchor. An older copy link on another host
-# (the tailnet was renamed: omarchy-rig.tail752186.ts.net no longer answers) is replaced too.
+# (the tailnet was renamed: omarchy-rig.tail000000.ts.net no longer answers) is replaced too.
 COPY_AT = re.compile(r"(?:https?://[^\s/<>()]+|(?<![^\s(<]))/reports/discord-archive/(\d+)\.html(?:#m(\d+))?")
 SAVED_NOTE = "📦 Discord channel deleted; saved copy: "
 
@@ -302,9 +302,9 @@ def relink(items, ids, url):
     return out
 
 # Card card-links-old-tailnet-host (2026-11-13): the tailnet was renamed (card tailnet-rename-links, 11-07: docs and
-# scripts only). 57 cards still had an `l` link on the old host omarchy-rig.tail752186.ts.net, which no longer answers,
+# scripts only). 57 cards still had an `l` link on the old host omarchy-rig.tail000000.ts.net, which no longer answers,
 # so the dashboard's 📄 Report button opened a dead page. `fm rehost` moves those links to the current tailnet.
-OLD_TAILNET = "tail752186.ts.net"
+OLD_TAILNET = "tail000000.ts.net"
 TAILNET_ENV_FILES = (os.path.join(os.path.expanduser("~"), ".config", "tailnet", "tailnet.env"), "/etc/tailnet/tailnet.env")
 
 def tailnet_suffix():
@@ -367,7 +367,7 @@ FIELDS = {"job", "l", "auto", "src", "task", "owner", "blockedBy", "blocks", "qu
           "risk",  # risk: code|research|service-deploy|ingest-install|kb-build|orders|arming|engine-deploy|secrets|destructive|crown|risk-settings|money|paid-cost|unknown
           "riskBy", "riskSrc",  # who set risk (fm writes them with risk; card fm-stuck-states-forensic)
           "until",  # until: ISO date/date-time; holds the card until then (fm_gates.until_active; card fm-stuck-states-forensic)
-          "window",  # window: named start window, remote-vps-deploy or market-closed (fm_gates.window_closed, NYSE calendar)
+          "window",  # window: named start window, remotevps-deploy or market-closed (fm_gates.window_closed, NYSE calendar)
           "model",  # model: the OMP model the job started on (fm-spawn writes it; dashboard chip; card autogrind-dual-model-throughput)
           "lane",  # lane: claude|neon forces fm-autogrind's lane pick for this card
           "boat",  # boat: off|auto|<env> per card; off keeps a rig-only job (RemoteVPS ssh, bot loopback) off Boat
@@ -382,7 +382,7 @@ VERIFIED = ("live", "tests", "typecheck", "none")  # receipt --verified levels (
 OWNER_STATES = ("waiting", "open", "blocked")
 LISTS = {"job", "blockedBy", "blocks"}
 RUNNING = os.environ.get("FM_RUNNING") or os.path.join(os.path.dirname(F), "running.json")
-UNIT_RE = re.compile(r"^(?:(?:rig|remote-vps):)?[\w@.\-]+\.(?:service|timer)$", re.I)
+UNIT_RE = re.compile(r"^(?:(?:rig|remotevps):)?[\w@.\-]+\.(?:service|timer)$", re.I)
 
 
 def is_gate(it):
@@ -450,9 +450,9 @@ def drop_parked_links(items, card):
     return changed
 
 def unit_key(name):
-    """Same as fm-autoclear: 'remote-vps:x.service' -> ('remote-vps', 'x'); timers map to their service."""
+    """Same as fm-autoclear: 'remotevps:x.service' -> ('remotevps', 'x'); timers map to their service."""
     n, host = str(name).strip().lower(), None
-    if ":" in n and n.split(":", 1)[0] in ("rig", "remote-vps"):
+    if ":" in n and n.split(":", 1)[0] in ("rig", "remotevps"):
         host, n = n.split(":", 1)
     return host, re.sub(r"\.(service|timer)$", "", n)
 
@@ -512,7 +512,7 @@ def check_job_tags(card, tags):
     if bad:
         msg = (f"job tag(s) {', '.join(repr(t) for t in bad)} match no running job: fm-autoclear would flag the card "
                "'job ended'. Valid: Herdr pane id (wB:p..), tab id (wB:t..), tab label or title code from "
-               "running.json / herdr, or a unit name (x.service, x.timer, remote-vps:x.service). "
+               "running.json / herdr, or a unit name (x.service, x.timer, remotevps:x.service). "
                "Use --force for a job that will exist later.")
         if os.environ.get("HERDR_PANE_ID"):
             msg += f"\nuse: fm field {card} job {os.environ['HERDR_PANE_ID']}"
@@ -1321,7 +1321,7 @@ elif cmd == "rehost" and len([x for x in a if x != "--dry-run"]) <= 2:
     old = (rest[0] if rest else OLD_TAILNET).strip().lower()
     new = tailnet_suffix()
     if not re.fullmatch(r"[a-z0-9-]+\.ts\.net", old):
-        sys.exit("usage: fm rehost [<old-tailnet-suffix, e.g. tail752186.ts.net>] [--dry-run]")
+        sys.exit("usage: fm rehost [<old-tailnet-suffix, e.g. tail000000.ts.net>] [--dry-run]")
     if not new or new == old:
         sys.exit(f"current tailnet suffix unknown or still {old!r}: set TAILNET_SUFFIX or run tailnet-sync ({TAILNET_ENV_FILES[0]})")
     with open(F + ".lock", "w") as lk:
@@ -2216,7 +2216,8 @@ elif cmd == "receipt" and len(a) >= 4 and a[2] in RESULTS:
             t = orow.get("tokens") or {}
             print(f"outcome logged: model {orow.get('model') or 'unknown'}, {t.get('total', 0):,} tokens, review rounds "
                   f"{orow.get('reviewRounds') if orow.get('reviewRounds') is not None else '?'}, CI first pass "
-                  f"{ {True: 'yes', False: 'no', 'na': 'na'}.get(orow.get('ciFirstPass'), '?') }", file=sys.stderr)
+                  f"{ {True: 'yes', False: 'no', 'na': 'na'}.get(orow.get('ciFirstPass'), '?') }, reviewer "
+                  f"{orow.get('reviewerModel') or '-'}", file=sys.stderr)
         except Exception as e:  # never block a receipt on the outcome log
             print(f"warning: outcome log skipped: {type(e).__name__}: {e}", file=sys.stderr)
 elif cmd == "append-answer" and len(a) == 3:

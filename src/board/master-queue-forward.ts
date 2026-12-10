@@ -34,7 +34,8 @@ export interface ForwardTargetChannel {
 }
 
 export interface MasterQueueForwardConfig {
-  masterQueueChannelId: string;
+  masterQueueChannelId?: string;
+  sourceChannelIds?: readonly string[];
   firstmateChannelId: string;
   ownerId: string;
 }
@@ -70,16 +71,34 @@ export interface MasterQueueForwardResult {
 const DISCORD_MAX_LEN = 1990;
 
 /**
- * Pure guard: returns true ONLY for genuine owner messages in the dedicated
- * Master Queue channel when it is distinct from FIRSTMATE.
+ * Resolves all valid, non-empty source channel IDs distinct from FIRSTMATE.
+ */
+export function resolveForwardSourceChannelIds(cfg: MasterQueueForwardConfig): string[] {
+  if (!cfg.firstmateChannelId) return [];
+  const raw = [
+    ...(cfg.masterQueueChannelId ? [cfg.masterQueueChannelId] : []),
+    ...(cfg.sourceChannelIds ?? []),
+  ];
+  const out: string[] = [];
+  for (const id of raw) {
+    if (!id || id === cfg.firstmateChannelId) continue;
+    if (!out.includes(id)) out.push(id);
+  }
+  return out;
+}
+
+/**
+ * Pure guard: returns true ONLY for genuine owner messages in one of the
+ * configured forward source channels (e.g. 📋-master-queue, ✅-finished-jobs,
+ * 📊-usage) when distinct from FIRSTMATE.
  */
 export function shouldForwardMasterQueueMessage(
   msg: Pick<ForwardSourceMessage, "channelId" | "author" | "webhookId">,
   cfg: MasterQueueForwardConfig,
 ): boolean {
-  if (!cfg.masterQueueChannelId || !cfg.firstmateChannelId) return false;
-  if (cfg.masterQueueChannelId === cfg.firstmateChannelId) return false;
-  if (msg.channelId !== cfg.masterQueueChannelId) return false;
+  if (!cfg.firstmateChannelId || !msg.channelId) return false;
+  if (msg.channelId === cfg.firstmateChannelId) return false;
+  if (!resolveForwardSourceChannelIds(cfg).includes(msg.channelId)) return false;
   if (msg.author.bot || Boolean(msg.webhookId)) return false;
   if (msg.author.id !== cfg.ownerId) return false;
   return true;
@@ -90,11 +109,11 @@ export function shouldForwardMasterQueueMessage(
  * exact text and splitting cleanly if it exceeds Discord's character limit.
  */
 export function formatMovedMessageParts(
-  masterQueueChannelId: string,
+  sourceChannelId: string,
   text: string,
   hasAttachments: boolean,
 ): string[] {
-  const prefix = `↪️ Moved from ${channelMention(masterQueueChannelId)}:`;
+  const prefix = `↪️ Moved from ${channelMention(sourceChannelId)}:`;
   const trimmed = text.trim();
   if (!trimmed) {
     return [hasAttachments ? `${prefix} (attachment)` : prefix];
@@ -162,7 +181,7 @@ export async function forwardMasterQueueMessage(
   }
 
   const files = msg.attachments.map((a) => ({ attachment: a.url, name: a.name }));
-  const parts = formatMovedMessageParts(cfg.masterQueueChannelId, displayBody, files.length > 0);
+  const parts = formatMovedMessageParts(msg.channelId, displayBody, files.length > 0);
 
   let movedMsg: ForwardTargetMessage;
   try {
@@ -195,7 +214,7 @@ export async function forwardMasterQueueMessage(
   }
 
   deps.log(
-    `master-queue-forward: moved ${msg.id} (${msg.attachments.length} attachment(s), voice ${voiceAttachments.length}) → FIRSTMATE ${movedMsg.id}`,
+    `master-queue-forward: moved ${msg.id} from ${msg.channelId} (${msg.attachments.length} attachment(s), voice ${voiceAttachments.length}) → FIRSTMATE ${movedMsg.id}`,
   );
 
   if (combinedText && deps.isIbkrInstruction?.(combinedText)) {

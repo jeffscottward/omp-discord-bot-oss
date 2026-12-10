@@ -302,7 +302,7 @@ describe("MasterQueueBoard Show All / Hide lifecycle, clean collapse, and safety
       let live: LiveJob[] = [
         ...Array.from({ length: 20 }, (_, i) => ({
           id: i + 1,
-          title: `Bot running job ${String(i).padStart(2, "0")} details`,
+          title: `Run job ${String(i).padStart(2, "0")} details`,
           channelId: `c${i}`,
           link: MSG,
           state: "running" as const,
@@ -311,7 +311,7 @@ describe("MasterQueueBoard Show All / Hide lifecycle, clean collapse, and safety
         })),
         ...Array.from({ length: 18 }, (_, i) => ({
           id: 100 + i,
-          title: `Bot queued job ${String(i).padStart(2, "0")} details`,
+          title: `Queued job ${String(i).padStart(2, "0")} details`,
           channelId: `q${i}`,
           link: MSG,
           state: "queued" as const,
@@ -363,8 +363,8 @@ describe("MasterQueueBoard Show All / Hide lifecycle, clean collapse, and safety
       const expandedRunPages = boardMsgs();
       expect(expandedRunPages.length).toBeGreaterThan(2);
       const runText = expandedRunPages.map((m) => m.content).join("\n");
-      for (let i = 1; i < 20; i++) expect(runText).toContain(`Bot running job ${String(i).padStart(2, "0")}`);
-      expect(runText).not.toContain("Bot queued job");
+      for (let i = 1; i < 20; i++) expect(runText).toContain(`Run job ${String(i).padStart(2, "0")}`);
+      expect(runText).not.toContain("Queued job");
       expect(buttonsOnBoard().filter((c) => c.customId.startsWith("mq")).map((c) => c.customId)).toEqual(["mqqueued:show", "mqrun:hide"]);
       expect(b.boardIds()).toEqual(new Set(expandedRunPages.map((m) => m.id)));
 
@@ -381,16 +381,16 @@ describe("MasterQueueBoard Show All / Hide lifecycle, clean collapse, and safety
       const expandedBothPages = boardMsgs();
       expect(expandedBothPages.length).toBeGreaterThan(expandedRunPages.length);
       const bothText = expandedBothPages.map((m) => m.content).join("\n");
-      for (let i = 1; i < 18; i++) expect(bothText).toContain(`Bot queued job ${String(i).padStart(2, "0")}`);
-      for (let i = 1; i < 20; i++) expect(bothText).toContain(`Bot running job ${String(i).padStart(2, "0")}`);
+      for (let i = 1; i < 18; i++) expect(bothText).toContain(`Queued job ${String(i).padStart(2, "0")}`);
+      for (let i = 1; i < 20; i++) expect(bothText).toContain(`Run job ${String(i).padStart(2, "0")}`);
       expect(buttonsOnBoard().filter((c) => c.customId.startsWith("mq")).map((c) => c.customId)).toEqual(["mqqueued:hide", "mqrun:hide"]);
 
       // 6. Hide Running -> only Queued remains expanded; zero orphan messages.
       await b.toggleSection("running", "hide");
       expect(b.toggleMeta()).toMatchObject({ runningCount: 19, runningExpanded: false, queuedCount: 17, queuedExpanded: true });
       const qOnlyText = boardMsgs().map((m) => m.content).join("\n");
-      expect(qOnlyText).not.toContain("Bot running job");
-      expect(qOnlyText).toContain("Bot queued job 01");
+      expect(qOnlyText).not.toContain("Run job");
+      expect(qOnlyText).toContain("Queued job 01");
 
       // 7. Hide Queued -> collapses cleanly back to 2 board messages; zero orphan board messages; non-board messages untouched!
       await b.toggleSection("queued", "hide");
@@ -408,7 +408,7 @@ describe("MasterQueueBoard Show All / Hide lifecycle, clean collapse, and safety
       await b.toggleSection("running", "show");
       expect(f.sends.length).toBe(sendsSmall);
       expect(boardMsgs().map((m) => m.id)).toEqual(smallIds);
-      expect(boardMsgs()[0]!.content).toContain("Bot running job");
+      expect(boardMsgs()[0]!.content).toContain("Run job");
       await b.toggleSection("running", "hide");
       expect(f.sends.length).toBe(sendsSmall);
       expect(boardMsgs().map((m) => m.id)).toEqual(smallIds);

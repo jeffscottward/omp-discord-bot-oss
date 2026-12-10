@@ -34,7 +34,7 @@ export const STACKS_FILE = process.env.OMP_BOT_STACKS ?? join(homedir(), ".confi
 /** Stack slug rule (queue/session name `stack-<name>`, thread name, `stack:<name>` prefix). */
 export const STACK_NAME_RE = /^[a-z0-9][a-z0-9-]{1,29}$/;
 
-/** A topic or area text as a stack slug: "Example Org: web" -> "glen-ross-web". Null when nothing usable is left. */
+/** A topic or area text as a stack slug: "Example Org: web" -> "example-org-web". Null when nothing usable is left. */
 export function stackSlug(text: string): string | null {
   const s = text
     .toLowerCase()

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """fm-boatguard: every-minute watchdog for boat-only jobs (card boat-only-guard-and-watchdog).
 
-Owner 2026-11-28 (https://discord.com/channels/100000000000000103/100000000000000104/100000000000000105): "Boat
+Owner 2026-11-28 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001136656384): "Boat
 servers ONLY". A boat-only job (card field boatOnly 1; `fm-spawn --boat-only --card X` writes that field) must never
 run on the rig. fm-spawn refuses such a start without a Boat route (exit 10) and fm-autogrind waits for a Boat slot;
 this watchdog is the last line: it catches a boat-only job that still runs in a local rig pane (a job started before

@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 3
     steps:
       # No actions/checkout: on a self-hosted runner a sparse checkout stays in the shared workspace and broke the
-      # next CI checkout there (missing files; market-watch-bot PR #79, glen-ross-os PR #69). The checker is read
+      # next CI checkout there (missing files; market-watch-bot PR #79, example-org-os PR #69). The checker is read
       # from the PR merge commit (GITHUB_SHA, the commit the workflow runs from) through the API into RUNNER_TEMP;
       # the workspace is not touched.
       - name: Check the Agent review line

@@ -1,0 +1,1 @@
+Card: `alert-quiet-fix` (`Flow: short`). Acceptance check: (1) `~/.config/alerts.json` sets `quiet: false`, (2) `alerts-check --dry-run` prints `quiet=false` with exit 0. State: Both verified after final edit, saved and re-read in `/tmp/alert-quiet-evidence.txt`. Produce checklist and receipt command.

@@ -3,7 +3,7 @@
  *
  * FIRSTMATE stays the one channel the owner writes in. Before a turn starts, each owner message in the
  * FIRSTMATE channel goes through a route filter to a domain stack ("sub-orchestrator"): trading, vertex,
- * glen-ross, infra, kb, personal, or the FIRSTMATE general stack (fallback).
+ * example-org, infra, kb, personal, or the FIRSTMATE general stack (fallback).
  *
  * - Route filter: deterministic rules first (forced `stack:<name>` prefix, reply to a routed message,
  *   channel, referenced card area, keywords), then the JEV judge (OpenRouter decisions API, the OMP judge
@@ -82,7 +82,7 @@ export const DEFAULT_STACKS: StackDef[] = [
     title: "Trading",
     description: "Trading: options, Crown copy book, brokerage/IBKR orders and positions, market-watch-bot, trade alerts",
     cwd: "~/Github/trading",
-    keywords: ["trade", "trades", "trading", "sell", "shares", "option", "options", "puts", "calls", "leaps", "crown", "ibkr", "broker", "brokerage", "portfolio", "position", "positions", "stop loss", "stops", "market-watch", "market watch", "nlv", "earnings", "ticker", "tickers", "spy", "qqq", "copy book", "desk note", "desk notes", "remote-vps"],
+    keywords: ["trade", "trades", "trading", "sell", "shares", "option", "options", "puts", "calls", "leaps", "crown", "ibkr", "broker", "brokerage", "portfolio", "position", "positions", "stop loss", "stops", "market-watch", "market watch", "nlv", "earnings", "ticker", "tickers", "spy", "qqq", "copy book", "desk note", "desk notes", "remotevps"],
     areas: ["trading"],
     channelIds: [],
   },
@@ -97,13 +97,13 @@ export const DEFAULT_STACKS: StackDef[] = [
     channelIds: [],
   },
   {
-    name: "glen-ross",
+    name: "example-org",
     emoji: "🏛️",
     title: "Example Org",
-    description: "Example Org OS / ExampleOrg client work: its web app, PlanetScale, marketing email, Delaware company docs",
-    cwd: "~/Github/glen-ross",
-    keywords: ["Example Org", "exampleorg", "glen-ross", "exampleorg", "exampleorgai", "planetscale"],
-    areas: ["Example Org"],
+    description: "Example Org OS / ExampleOrgAI client work: its web app, PlanetScale, marketing email, Delaware company docs",
+    cwd: "~/Github/example-org",
+    keywords: ["example org", "exampleorg", "example-org", "exampleorg", "exampleorgai", "planetscale"],
+    areas: ["example org"],
     channelIds: [],
   },
   {
@@ -279,7 +279,7 @@ export function canRouteFirstmateMessage(opts: {
   if (!opts.enabled || !opts.isGuildText) return false;
   // Bot-written owner turns (Undo, handoff, non-relayed menu answers, restored jobs) stay with FIRSTMATE;
   // spoken call turns, relayed #firstmate-questions turns (card fm-route-ask-answers-to-stack),
-  // and auto-moved Master Queue messages (card master-queue-auto-forward-firstmate) enter the stack router.
+  // and auto-moved Master Queue / Finished Jobs / Usage messages enter the stack router.
   if (opts.asOwner) {
     if (opts.asOwner.restored) return false;
     const isSpoken = Boolean(opts.asOwner.fromVoice && opts.asOwner.menuIds === undefined);

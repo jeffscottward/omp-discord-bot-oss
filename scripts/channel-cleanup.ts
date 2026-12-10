@@ -9,7 +9,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { CONFIG, FIRSTMATE_CHANNEL_ID, FM_DIR, GUILD_ID, HTTP_PORT, OWNER_ID, STATE_DIR } from "../src/config.ts";
 import { ARCHIVE_IDS, DETACHED_CHANNEL_IDS, HOSTS, paneCategoryIds, pickArchive, sh, type MirrorEntry } from "../src/mirror/mirror.ts";
-import { classify, discord, dueForAsk, fetchMessages, loadToken, paneBusy, sessionEnded, trackerOpen, type Verdict } from "../src/channels/cleanup.ts";
+import { classify, crossCheckUnsure, discord, dueForAsk, fetchMessages, loadToken, paneBusy, sessionEnded, trackerOpen, type TrackerCard, type Verdict } from "../src/channels/cleanup.ts";
 import { askedAgainOpen, askSetId, CLOSED_LINE, discordLink, menuQuestion, staleCards, staleMenus, type Card, type ChannelState, type MenuMsg } from "../src/board/cardsweep.ts";
 import { ASK_TTL_MS } from "../src/ask/ask.ts";
 import { spawnSync } from "node:child_process";
@@ -41,7 +41,12 @@ process.on("unhandledRejection", async (err) => {
 });
 
 const TRACKER = join(FM_DIR, "items.json");
-const trackerItems: { s?: string }[] = existsSync(TRACKER) ? JSON.parse(readFileSync(TRACKER, "utf8")).items ?? [] : [];
+const trackerItems: TrackerCard[] = existsSync(TRACKER) ? JSON.parse(readFileSync(TRACKER, "utf8")).items ?? [] : [];
+const ASK_TTL = Number(process.env.CARDSWEEP_TTL_H ?? 0) > 0 ? Number(process.env.CARDSWEEP_TTL_H) * 3_600_000 : ASK_TTL_MS;
+const askSets = existsSync(join(STATE_DIR, "asks.json")) ? ((JSON.parse(readFileSync(join(STATE_DIR, "asks.json"), "utf8")) as { sets?: { setId: string; channelId?: string; createdAt: number }[] }).sets ?? []) : [];
+const openAskSets = askSets.filter((s) => now - s.createdAt < ASK_TTL);
+const openSets = new Set<string>(openAskSets.map((s) => s.setId));
+const openAskChannels = new Set<string>(openAskSets.map((s) => s.channelId).filter((x): x is string => !!x));
 const token = loadToken();
 const entries: MirrorEntry[] = JSON.parse(readFileSync(join(STATE_DIR, "agents.json"), "utf8"));
 const chans = (await discord(token, `/guilds/${GUILD_ID}/channels`)) as { id: string; name: string; parent_id: string | null; type: number }[];
@@ -98,12 +103,29 @@ for (const e of entries) {
     ended = sessionEnded(await sessionTail(e));
   }
   const otherWorking = tabPanes.some((p) => p.pane_id !== e.paneId && (p.agent_status === "working" || p.agent_status === "blocked"));
-  const v = classify({
+  const rawVerdict = classify({
     name: e.name, idleMs, thresholdMs,
     lastFromOwner: last?.authorId === OWNER_ID, lastText: [...msgs].reverse().find((m) => m.content.trim())?.content ?? "",
     agentStatus: otherWorking ? "working" : (pane?.agent_status ?? null), busy, ended,
     openTrackerItem: trackerOpen(trackerItems, e.name, e.channelId),
   });
+  const remoteUrl = e.machine === "rig" && e.cwd && existsSync(e.cwd)
+    ? spawnSync("git", ["-C", e.cwd, "remote", "get-url", "origin"], { encoding: "utf8" }).stdout.trim() || undefined
+    : undefined;
+  const v = rawVerdict.kind === "unsure"
+    ? await crossCheckUnsure({
+        verdict: rawVerdict,
+        name: ch.name,
+        channelId: e.channelId,
+        paneId: e.paneId,
+        tabId: e.tabId,
+        agentStatus: otherWorking ? "working" : (pane?.agent_status ?? null),
+        hasOpenAsk: openAskChannels.has(e.channelId),
+        trackerItems,
+        texts: msgs.map((m) => m.content),
+        remoteUrl,
+      })
+    : rawVerdict;
   results.push({ e: { ...e, name: ch.name }, v, idleH: idleMs / 3_600_000, tabPanes });
 }
 
@@ -112,7 +134,7 @@ for (const r of results.sort((a, b) => b.idleH - a.idleH))
   log(`${r.v.kind.padEnd(9)} ${r.idleH.toFixed(1).padStart(6)} h  ${r.e.machine}  #${r.e.name}  (${r.v.reason})`);
 
 const archived: string[] = [];
-// Owner 2026-11-05 (msg 100000000000000128): finished tabs close in any category; the 2026-11-01 40-channel gate is
+// Owner 2026-11-05 (msg 1450000000432013312): finished tabs close in any category; the 2026-11-01 40-channel gate is
 // superseded (card channel-purge-stuck). scripts/purge-archive.py deletes the channel once it is 7 days idle.
 const finished = results.filter((x) => x.v.kind === "finished");
 for (const r of finished) {
@@ -126,7 +148,9 @@ for (const r of finished) {
   let panes: Pane[] = [];
   try { panes = JSON.parse(fresh.out.toString("utf8")).result.panes; } catch { log(`skip #${r.e.name}: pane list unreadable`); continue; }
   const tp = panes.filter((p) => p.tab_id === r.e.tabId);
-  if (!tp.length || tp.some((p) => !!p.agent && p.agent_status !== "idle") || (await tabBusy(r.e, tp))) { log(`skip #${r.e.name}: no longer idle`); continue; }
+  const crossChecked = r.v.reason.startsWith("cross-check:");
+  const agentActive = tp.some((p) => !!p.agent && (crossChecked ? (p.agent_status === "working" || p.agent_status === "blocked") : p.agent_status !== "idle"));
+  if (!tp.length || agentActive || (!crossChecked && (await tabBusy(r.e, tp)))) { log(`skip #${r.e.name}: no longer idle`); continue; }
   const c = await sh(host.ssh, `${host.herdr} tab close ${JSON.stringify(r.e.tabId)}`);
   if (c.code !== 0) { log(`skip #${r.e.name}: tab close failed`); continue; }
   // Owner 2026-10-23: no move. The bot sync marks the closed pane's channel archived; scripts/purge-archive.py
@@ -151,10 +175,6 @@ async function closeAsksInBot(setIds: string[]): Promise<Set<string>> {
 // Card sweep (owner 2026-10-22): every channel sweep also sweeps the cards (src/cardsweep.ts).
 // 1. Stale Discord question menus in every non-archived text channel.
 const me = (await discord(token, "/users/@me")) as { id: string };
-// Read-only parse (never AskStore: its constructor saves the bot's live file). Expired sets do not count as open.
-const ASK_TTL = Number(process.env.CARDSWEEP_TTL_H ?? 0) > 0 ? Number(process.env.CARDSWEEP_TTL_H) * 3_600_000 : ASK_TTL_MS;
-const askSets = existsSync(join(STATE_DIR, "asks.json")) ? ((JSON.parse(readFileSync(join(STATE_DIR, "asks.json"), "utf8")) as { sets?: { setId: string; createdAt: number }[] }).sets ?? []) : [];
-const openSets = new Set<string>(askSets.filter((s) => now - s.createdAt < ASK_TTL).map((s) => s.setId));
 let scanned = 0, menusFound = 0, fetchErrors = 0;
 type RawMsg = { id: string; author: { id: string }; timestamp: string; content: string; components?: { components?: { custom_id?: string }[] }[] };
 const closedMenus = new Set<string>();

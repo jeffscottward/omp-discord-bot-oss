@@ -3,7 +3,7 @@
 exports[`ux-owner-row-action: 🙋 you only with an open menu 1`] = `"⛔ blocked"`;
 
 exports[`ux-owner-row-action: blocked row with owner wording and no open menu renders neutral 1`] = `
-"⛔ [Some card](<https://dash/?item=x>) · 1m · [Card](<https://dash/?item=x>)
+"⛔ [Some card](<https://dash/?item=x>) · 1m
   ↳ 🧭 meta-dev stack
   ↳ 🚀 [deploy](<https://dash/?item=x&why=1&receipt=x.json>)"
 `;

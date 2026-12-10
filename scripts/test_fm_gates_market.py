@@ -116,9 +116,9 @@ class Windows(unittest.TestCase):
         tz = fm_gates._et(0).tzinfo
         at = lambda *a: D(*a, tzinfo=tz).timestamp()
         self.assertTrue(fm_gates.next_window_open("market-closed", at(2026, 11, 26, 12, 5)).startswith("2026-11-26T12:05"))
-        self.assertTrue(fm_gates.next_window_open("remote-vps-deploy", at(2026, 11, 26, 12, 5)).startswith("2026-11-26T12:05"))
+        self.assertTrue(fm_gates.next_window_open("remotevps-deploy", at(2026, 11, 26, 12, 5)).startswith("2026-11-26T12:05"))
         self.assertTrue(fm_gates.next_window_open("market-closed", at(2026, 11, 27, 10, 7)).startswith("2026-11-27T13:00:00"))
-        self.assertTrue(fm_gates.next_window_open("remote-vps-deploy", at(2026, 11, 27, 10, 7)).startswith("2026-11-27T13:00:00"))
+        self.assertTrue(fm_gates.next_window_open("remotevps-deploy", at(2026, 11, 27, 10, 7)).startswith("2026-11-27T13:00:00"))
         self.assertTrue(fm_gates.next_window_open("market-closed", at(2026, 11, 30, 10, 7)).startswith("2026-11-30T16:00:00"))
 
 

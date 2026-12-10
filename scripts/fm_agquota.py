@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Antigravity quota groups (card usage-antigravity-quota-groups).
 
-Owner 2026-11-22 (https://discord.com/channels/100000000000000103/100000000000000104/100000000000000148):
+Owner 2026-11-22 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001006632960):
 Antigravity meters its models in groups. Each group has its own weekly and 5-hour limit:
 "Gemini Models" (Gemini 4 Neon/Carbon/Argon/Hydrogen, Orchestrator, Gemini 3.8 Flash) and
 "Claude and GPT models" (Claude Opus/Sonnet 5.5, GPT-OSS 120B). An empty Gemini group does not stop the
@@ -186,8 +186,8 @@ def live_access(acct: dict, timeout: int = 15) -> str | None:
 AG_QUOTA_URL = os.environ.get("FM_AGQUOTA_URL") or \
     "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary"
 AG_PROJECT = os.environ.get("FM_AGQUOTA_PROJECT") or "default-cli-project"
-AG_CLIENT_ID = os.environ.get("FM_AGQUOTA_CLIENT_ID", "")
-AG_CLIENT_SECRET = os.environ.get("FM_AGQUOTA_CLIENT_SECRET", "")
+AG_CLIENT_ID = "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com"
+AG_CLIENT_SECRET = os.environ.get("AG_CLIENT_SECRET", "")  # the CLI's own installed-app secret, not a user secret
 AG_UA = "antigravity/1.5.14 linux/x64"
 
 
@@ -228,7 +228,7 @@ def pool_groups(dbs: list[str] | None = None, timeout: int = 20) -> tuple[list[d
     History: on 2026-11-23 the rule was "one dry bucket counts as dry", because `auth.accountPolicies` in
     ~/.omp/agent/config.yml pinned every request to one account, so a dry account failed every call. Card
     agy-fleet-fallback (2026-11-25) removed that pin; OMP now routes around a drained account (verified live: 5 of 5
-    antigravity-cli/gemini-4-neon calls passed with rcknroll 3p at 0 and owner at 0.99). So the best account decides.
+    antigravity-cli/gemini-4-neon calls passed with rcknroll 3p at 0 and jsward at 0.99). So the best account decides.
 
     Per group the result carries the chosen account's in-force buckets (`<group>:<bucketId>`). The chosen account is
     the one whose emptiest bucket is fullest; when every account is dry, it is the one whose last reset comes first,
@@ -487,7 +487,7 @@ def with_recheck(state: dict | None, group: str, now_ms: int) -> dict:
 
 
 # --- Lane model list (card lane-auto-group-switch, owner 2026-11-26) -----------------------------------------------
-# Owner 2026-11-26 (https://discord.com/channels/100000000000000103/100000000000000104/100000000000000140): "No Boat
+# Owner 2026-11-26 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001065353216): "No Boat
 # lane should ever be paused unless all accounts have been drained." The Antigravity lane has one model per quota group
 # in preference order (autogrind.json `neonModels`, e.g. [Claude Opus via Antigravity, Gemini 4 Neon]). Each start uses
 # the first model whose group is not paused; the lane closes only when every group is paused.

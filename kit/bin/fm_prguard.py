@@ -2,7 +2,7 @@
 
 Owner: "This should never happen again where it gets stuck in a bad state. Make that a hard rule that you should always
 be watching pull requests through their entire life cycle and verify that that change has been made successfully."
-Source: https://discord.com/channels/100000000000000103/100000000000000104/100000000000000116
+Source: https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001040187392
 
 Incidents: vertex-research-public PR #411 stayed open and CONFLICTING for 2+ days (its card was blocked, the blocker
 went done, nothing resumed it); orphan-pr-...-411 and -407 were set done while their PRs stayed open; PRs #410/#420/...
@@ -56,7 +56,7 @@ MAX_INFRA_RUNS = int(os.environ.get("FM_PRGUARD_MAX_INFRA_RUNS") or 5)
 INFRA_WINDOW_MS = int(os.environ.get("FM_PRGUARD_INFRA_WINDOW_MS") or 600_000)
 HOLD_S = float(os.environ.get("FM_PRGUARD_HOLD_S") or 86400)  # run cap: linked cards are held this long (field until)
 # Authors whose PRs a job may finish: the owner accounts (FM_PR_OWNERS) plus FM_PRGUARD_AUTHORS. Others need the owner.
-AUTHORS = {a.strip().lower() for a in ((os.environ.get("FM_PR_OWNERS") or "owner,ExampleOrg") + "," +
+AUTHORS = {a.strip().lower() for a in ((os.environ.get("FM_PR_OWNERS") or "owner,ExampleOrgAI") + "," +
                                        (os.environ.get("FM_PRGUARD_AUTHORS") or "")).split(",") if a.strip()}
 COOLDOWN_S = float(os.environ.get("FM_PRGUARD_COOLDOWN_S") or 1800)
 CI_MAX_AGE_S = 7 * 86400  # fm-spawn ci_watch ignores older CI-wait receipts (FM_SPAWN_CI_MAX_AGE_S)
@@ -69,7 +69,7 @@ SPAWNLOG = os.environ.get("FM_PRGUARD_SPAWNLOG") or os.path.join(HOME, ".local/s
 CI_LEDGER = os.environ.get("FM_PRGUARD_CI_LEDGER") or os.path.join(HOME, ".local/state/fm-spawn/ci-wait.json")
 OUTCOMES = (os.environ.get("FM_PRGUARD_OUTCOMES") or os.environ.get("FM_OUTCOMES")
             or os.path.join(HOME, ".local/state/fm/outcomes.jsonl"))
-ASK_CHANNEL = os.environ.get("FM_PRGUARD_ASK_CHANNEL") or "100000000000000104"
+ASK_CHANNEL = os.environ.get("FM_PRGUARD_ASK_CHANNEL") or "1450000000025165824"
 PANE_RE = re.compile(r"^w[A-Za-z0-9]+:p[A-Za-z0-9]+$")
 MSG_URL_RE = re.compile(r"^https://discord\.com/channels/\d+/\d+/\d+$")
 ANSWERED_RE = re.compile(r"📨\s*answered(?:\s+\d{1,2}:\d{2})?\s*:\s*([^\n|⏪]+)", re.I)
@@ -292,7 +292,7 @@ def job_live(item, rj):
     jobs = [x.strip() for x in re.split(r"[,\n]", str(item.get("job") or "")) if x.strip()]
     if not jobs:
         return False
-    if any(re.search(r"\.(timer|service)$|^remote-vps:", x) for x in jobs):
+    if any(re.search(r"\.(timer|service)$|^remotevps:", x) for x in jobs):
         return True
     if rj is None:
         return True

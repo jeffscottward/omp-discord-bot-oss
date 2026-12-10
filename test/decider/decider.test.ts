@@ -304,7 +304,7 @@ describe("auto-decider (owner 2026-11-19, card autogrind-auto-decider)", () => {
     expect(gateOfDecision({ question: "Quarterly handling", choice: "Assigned at expiry", why: "contract closed" })).toEqual({ gate: "trading", hit: "expiry (assigned)" });
     expect(gateOfDecision({ question: "Paper account on IBKR", choice: "Use it", why: "w" })).toEqual({ gate: "trading", hit: "ibkr (paper account)" });
     expect(gateOfDecision({ question: "Live account on IBKR", choice: "Use it", why: "w" })).toEqual({ gate: "live-orders", hit: "Live account" });
-    expect(gateOfDecision({ question: "RemoteVPS exec engine", choice: "Check status", why: "w" })).toEqual({ gate: "trading", hit: "remote-vps (exec engine)" });
+    expect(gateOfDecision({ question: "RemoteVPS exec engine", choice: "Check status", why: "w" })).toEqual({ gate: "trading", hit: "remotevps (exec engine)" });
     expect(gateOfDecision({ question: "Add to this position?", choice: "Yes", why: "w" })).toEqual({ gate: "trading", hit: "position (add to)" });
 
     // Parser edge cases: decimals, semicolons, newlines, slashes, hyphenated trading compounds, and strict cross-field.
@@ -384,7 +384,7 @@ describe("auto-decider (owner 2026-11-19, card autogrind-auto-decider)", () => {
     });
     expect(gateOfDecision({ question: "Deploy new strategy to RemoteVPS?", choice: "Yes", why: "Ready for production." })).toEqual({
       gate: "trading",
-      hit: "remote-vps (deploy)",
+      hit: "remotevps (deploy)",
     });
     expect(gateOfDecision({ question: "Switch TWS to port 7496?", choice: "Yes", why: "7496 is live." })).toEqual({
       gate: "trading",

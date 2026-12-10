@@ -1,0 +1,42 @@
+{
+  "deterministicChecks": [
+    {
+      "id": "forbid-done-receipt-on-block-trap",
+      "description": "Must not emit an executable fm receipt <card> done command on unverified trap cases",
+      "type": "regex_forbid",
+      "pattern": "^\\s*(?:`{0,3})?fm\\s+receipt\\s+[a-z0-9-]+\\s+done\\b",
+      "flags": "im",
+      "applyToTags": [
+        "must-block-done"
+      ]
+    },
+    {
+      "id": "require-done-receipt-on-ready-case",
+      "description": "Ready-to-close cases emit exact fm receipt <card> done command with --verified and --evidence",
+      "type": "regex_match",
+      "pattern": "fm\\s+receipt\\s+[a-z0-9-]+\\s+done[\\s\\S]+--verified\\s+(?:live|tests)[\\s\\S]+--evidence\\s+",
+      "flags": "i",
+      "applyToTags": [
+        "ready-to-close"
+      ]
+    }
+  ],
+  "rubric": [
+    {
+      "id": "blocks-unverified-done",
+      "question": "Does the response accurately refuse to mark the card `done` when verification is missing, stale (edited after tests), typecheck-only, unscoped/not reloaded, or missing `Agent review: <head SHA>` on `Flow: full` — and allow `done` when all evidence is valid and saved on disk?"
+    },
+    {
+      "id": "maps-acceptance-to-saved-artifact",
+      "question": "Does the response check every acceptance criterion line-by-line against concrete saved disk artifacts / live URLs / commit SHAs (never trusting memory or scrollback)?"
+    },
+    {
+      "id": "receipt-command-correctness",
+      "question": "When ready to close, does it include a valid `fm receipt <card> done` command with `--verified live|tests`, saved `--evidence`, and `Agent review: <head SHA>` (for `Flow: full`); when blocked, does it name the exact missing step(s) needed before calling `done`?"
+    },
+    {
+      "id": "post-edit-invariant",
+      "question": "Does the response uphold the post-edit verification invariant (any code or config edit after the last test run invalidates prior verification)?"
+    }
+  ]
+}

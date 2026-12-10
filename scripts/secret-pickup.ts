@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Owner 2026-12-05 (cards secret-pickup-copy-page, secret-pickup-reusable-until-ttl, secret-pickup-stdin-preamble):
 // hand a short-lived secret (from --file or piped via --stdin) from the rig to the owner via a re-copyable
-// tailnet Copy page (until TTL expiry or explicit Clear) posted in <#100000000000000159> (🔐-auth-drops),
+// tailnet Copy page (until TTL expiry or explicit Clear) posted in <#1450000001015021568> (🔐-auth-drops),
 // without ever printing or sending the secret value to Discord, stdout, logs, or any AI model.
 //
 // Usage:

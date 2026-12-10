@@ -21,9 +21,9 @@ const HOME = process.env.HOME ?? "";
 const REPO = join(import.meta.dir, "..");
 const STATE = process.env.OMP_BOT_STATE_DIR ?? join(HOME, ".local/share/omp-discord-bot");
 const BOT = process.env.OMP_BOT_URL ?? "http://127.0.0.1:47821";
-const FIRSTMATE_CHANNEL = "100000000000000104";
-export const AUTH_DROPS_CHANNEL = "100000000000000159";
-const GUILD = "100000000000000103";
+const FIRSTMATE_CHANNEL = "1450000000025165824";
+export const AUTH_DROPS_CHANNEL = "1450000001015021568";
+const GUILD = "1450000000008388608";
 const MAX_TASK_SAMPLES = 10;
 const MAX_NOTE_SAMPLES = 3;
 const PRIOR_BOT_WINDOW_MS = 30 * 60_000;
@@ -228,7 +228,7 @@ export function sanitizeExcerpt(raw: string, maxLen = 220): string {
       "[destructive-phrase]",
     )
     .replace(/\b(?:hold|wait|park(?:ed)?|blocked|pause(?:d)?|defer(?:red)?)\s+(?:until|for|pending|on)\b/gi, "[wait-phrase]")
-    .replace(/\b(?:quant-?vps|exec-?node|nautilus|ib[- ]?gateway)\b/gi, "[trading-host]")
+    .replace(/\b(?:remote-?vps|exec-?node|nautilus|ib[- ]?gateway)\b/gi, "[trading-host]")
     .replace(/(?:~|\$HOME|\/home\/[\w.-]+)\/(?:\.omp\/|\.local\/(?:bin|share\/(?:systemd|harness-tick|omp-discord-bot-live|omp-integrations))|\.config\/(?:systemd|git|hypr|uwsm|autostart|environment\.d|omarchy|mise)|\.(?:bashrc|bash_profile|profile|zshrc|gitconfig|ssh))\S*/gi, "[rig-config-path]");
 
   // Keep quotes and backticks inert so task-file double quotes stay cleanly delimited for quoted_cut().

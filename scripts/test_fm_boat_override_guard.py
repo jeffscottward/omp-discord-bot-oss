@@ -15,7 +15,7 @@ class NamedNeed(unittest.TestCase):
         self.assertEqual(fm_boat.named_rig_need("GPU training"), "GPU")
         self.assertEqual(fm_boat.named_rig_need("hyprland keybinds"), "desktop")
         self.assertEqual(fm_boat.named_rig_need("Herdr panes"), "Herdr")
-        self.assertEqual(fm_boat.named_rig_need("ssh remote-vps"), "RemoteVPS ssh")
+        self.assertEqual(fm_boat.named_rig_need("ssh remotevps"), "RemoteVPS ssh")
         self.assertEqual(fm_boat.named_rig_need("Boat fallback: lanes full"), "Boat fallback")
         self.assertEqual(fm_boat.named_rig_need("rig GitLab MR merge/close"), "rig GitLab MR")
         self.assertEqual(fm_boat.named_rig_need("rig GitLab CI: GitHub PR on GitLab-gated repo requires local rig for GitLab CI and merge"), "rig GitLab CI")

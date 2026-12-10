@@ -7,18 +7,18 @@
 import { createAudioPlayer, createAudioResource, entersState, joinVoiceChannel, AudioPlayerStatus, StreamType, VoiceConnectionStatus, type VoiceConnection } from "@discordjs/voice";
 import { ActionRowBuilder, Client, Events, GatewayIntentBits, MessageFlags, StringSelectMenuBuilder, type VoiceBasedChannel } from "discord.js";
 import { createReadStream, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { Transform } from "node:stream";
 import { join } from "node:path";
 import { CONFIG, GUILD_ID } from "../src/config.ts";
-import { guardVoice, loginWithRetry, stuckWatch } from "./voice/radio-guard.ts";
+import { createLiveFallback, envValue, guardVoice, loginWithRetry, stuckWatch, watchStartup } from "./voice/radio-guard.ts";
 
 const HOME = process.env.HOME ?? "";
 const GUILD = GUILD_ID;
 const CHANNEL = process.env.RADIO_CHANNEL_ID ?? CONFIG.radioChannelId;
 const DIRS = [join(HOME, ".local/share/omp-discord-bot/radio"), join(HOME, ".local/share/omp-discord-bot/hold-music/ready")];
 const env = readFileSync(join(HOME, ".config/omp-discord/radio.env"), "utf8");
-const token = env.match(/RADIO_BOT_TOKEN=(.+)/)?.[1]?.trim().replace(/^["']|["']$/g, "");
+const token = envValue(env, "RADIO_BOT_TOKEN");
 if (!token) throw new Error("RADIO_BOT_TOKEN missing in radio.env");
 
 const log = (m: string) => console.log(`${new Date().toISOString()} ${m}`);
@@ -33,6 +33,18 @@ let queue: string[] = [];
 let playing = false;
 let active = false; // music wanted (someone is listening, or within the 5-min grace)
 let stopTimer: ReturnType<typeof setTimeout> | undefined;
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+let streamGen = 0;
+let activeStream: { stop: (intentional: boolean) => void } | null = null;
+function stopActiveStream(intentional: boolean): void {
+  if (intentional && retryTimer) {
+    clearTimeout(retryTimer);
+    retryTimer = undefined;
+  }
+  const cur = activeStream;
+  activeStream = null;
+  cur?.stop(intentional);
+}
 let joining = false;
 const GRACE_MS = 5 * 60_000;
 let failStreak = 0; // owner 2026-10-15: alert after repeated failures
@@ -43,7 +55,7 @@ function humans(ch: VoiceBasedChannel): number {
 
 /** Owner 2026-10-31: stations to swap between with /station (a dropdown). The pick is kept across restarts. */
 const STATIONS = [
-  { id: "steezy", name: "🎧 STEEZYASFUCK lofi", url: process.env.RADIO_STREAM_URL ?? "https://www.youtube.com/channel/UCsIg9WMfxjZZvwROleiVsQg/live" /* follows stream ID changes */ },
+  { id: "steezy", name: "🎧 STEEZYASFUCK lofi", url: process.env.RADIO_STREAM_URL || envValue(env, "RADIO_STREAM_URL") || "https://www.youtube.com/channel/UCsIg9WMfxjZZvwROleiVsQg/live" /* follows stream ID changes */ },
   { id: "lego-island", name: "🧱 LEGO Island Radio", url: "https://www.youtube.com/live/Poaxx9sMxjw" },
 ];
 const STATION_FILE = join(HOME, ".config/omp-discord/radio-station");
@@ -51,15 +63,11 @@ let station = (() => {
   const saved = existsSync(STATION_FILE) ? readFileSync(STATION_FILE, "utf8").trim() : "";
   return STATIONS.find((s) => s.id === saved) ?? STATIONS[0]!;
 })();
-/** After the live stream fails (e.g. YouTube bot check), play local clips for a while instead of retrying. */
-let liveBackoffUntil = 0;
-/**
- * Owner 2026-10-15: when YouTube blocks the rig's own exit (New York), retry the live stream through another
- * Mullvad city for the radio only (SOCKS5 proxy). The rig and the IG bot stay on New York.
- */
-/** Optional SOCKS proxy for a second live-stream try (RADIO_PROXY in the environment or radio.env). Empty: no proxy retry. */
-const PROXY = process.env.RADIO_PROXY ?? env.match(/RADIO_PROXY=(.+)/)?.[1]?.trim().replace(/^["']|["']$/g, "") ?? "";
-let useProxy = false;
+/** Optional SOCKS proxy for a final live-stream try (RADIO_PROXY in the environment or radio.env). Empty: no proxy retry. */
+const PROXY = (process.env.RADIO_PROXY ?? envValue(env, "RADIO_PROXY")).trim();
+/** Live-stream retry ladder (direct -> visionos -> optional proxy) + 10-min local-clip backoff. */
+const liveFallback = createLiveFallback({ proxy: PROXY });
+const STARTUP_TIMEOUT_MS = 25_000;
 
 /**
  * Pass-through that logs startup buffering (debug, owner 2026-10-15): seconds of audio produced vs seconds
@@ -88,8 +96,37 @@ function bufferProbe(label: string, launchedAt: number): { tap: Transform; produ
   return { tap, produced: () => audio };
 }
 
+function groupAlive(pgid: number | undefined): boolean {
+  if (!pgid) return false;
+  try {
+    process.kill(-pgid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function killProc(proc: ChildProcess | null, sig: NodeJS.Signals): void {
+  if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
+  try { proc.kill(sig); } catch {}
+}
+function killGroup(proc: ChildProcess | null, sig: NodeJS.Signals): void {
+  if (!proc) return;
+  if (proc.pid && (groupAlive(proc.pid) || (proc.exitCode === null && proc.signalCode === null))) {
+    try {
+      process.kill(-proc.pid, sig);
+      return;
+    } catch {}
+  }
+  killProc(proc, sig);
+}
+
 async function next(): Promise<void> {
+  if (retryTimer) {
+    clearTimeout(retryTimer);
+    retryTimer = undefined;
+  }
   if (!conn || !active) return void (playing = false);
+  stopActiveStream(true);
   // Owner 2026-10-14: play the STEEZYASFUCK 24/7 YouTube live stream; local clips are the fallback.
   // Debug 2026-10-15: the skips after joining came from loudnorm. Its 3 s look-ahead used up the start-up
   // buffer, and yt-dlp delivers the live stream just in time (one ~2 s segment every ~2.1 s), so the player
@@ -97,7 +134,8 @@ async function next(): Promise<void> {
   // One yt-dlp call per start (the separate -g probe doubled YouTube requests and start-up time).
   // Owner 2026-10-15: `touch ~/.config/omp-discord/radio-local-only` plays local clips only (wobble comparison).
   const localOnly = existsSync(join(HOME, ".config/omp-discord/radio-local-only"));
-  const live = !localOnly && Date.now() >= liveBackoffUntil;
+  const decision = localOnly ? ({ live: false } as const) : liveFallback.mode(Date.now());
+  const live = decision.live;
   let file: string | undefined;
   if (!live) {
     if (!queue.length) queue = shuffle(tracks());
@@ -106,34 +144,79 @@ async function next(): Promise<void> {
   }
   const launchedAt = performance.now();
   const launchStation = station.id; // a /station switch closes the old stream on purpose: not a failure
-  const src = live ? spawn("yt-dlp", ["--no-warnings", "-q", ...(useProxy ? ["--proxy", PROXY] : []), "-f", "bestaudio", "--hls-use-mpegts", "-o", "-", station.url], { stdio: ["ignore", "pipe", "pipe"] }) : null;
+  const gen = ++streamGen;
+  let intentionalStop = false;
+  let reported = false;
+  let killed = false;
+  const src = live
+    ? spawn("yt-dlp", ["--no-warnings", "-q", "--socket-timeout", "15", ...decision.attempt.args, "-f", "bestaudio", "--hls-use-mpegts", "-o", "-", station.url], { stdio: ["ignore", "pipe", "pipe"], detached: true })
+    : null;
   // Live: yt-dlp follows the HLS playlist itself (ffmpeg on a -g URL stopped every ~7 s -> cut-outs).
   // -4 dB approximates the old loudnorm -18 LUFS target for a YouTube master (~-14 LUFS; estimate).
   const filter = live ? "volume=-4dB" : "loudnorm=I=-18";
   const ff = spawn("ffmpeg", ["-loglevel", "error", "-i", live ? "pipe:0" : file!, "-vn", "-af", filter, "-c:a", "libopus", "-ar", "48000", "-ac", "2", "-b:a", "96k", "-f", "ogg", "pipe:1"], { stdio: [live ? "pipe" : "ignore", "pipe", "pipe"] });
   ff.stderr?.on("data", (d) => log(`ffmpeg: ${String(d).trim().slice(0, 200)}`));
-  const label = live ? `live stream ${station.id}` : file!;
+  const routeTag = live && decision.attempt.label !== "direct" ? ` (${decision.attempt.label})` : "";
+  const label = live ? `live stream ${station.id}${routeTag}` : file!;
   const probe = bufferProbe(label, launchedAt);
-  ff.on("close", (c) => {
-    log(`ffmpeg exited ${c}`);
-    // A live stream that ends within a minute failed; use local clips for 10 minutes (no rapid retries).
-    if (live && active && launchStation === station.id && performance.now() - launchedAt < 60_000) {
-      if (!useProxy && PROXY) {
-        // Blocked on the rig's own exit: try the proxy city right away (no extra request on the blocked address).
-        useProxy = true;
-        log(`live stream failed (${probe.produced().toFixed(0)} s audio); retrying via ${PROXY.split("//")[1]}`);
-      } else {
-        useProxy = false;
-        liveBackoffUntil = Date.now() + 10 * 60_000;
-        log(`live stream failed via proxy too (${probe.produced().toFixed(0)} s audio); local clips for 10 min`);
-      }
+  const reportLiveEnd = () => {
+    if (reported || !live || intentionalStop || !active || launchStation !== station.id || gen !== streamGen) return;
+    reported = true;
+    const res = liveFallback.onLiveEnd(probe.produced(), Date.now());
+    if (res.message) log(res.message);
+  };
+  let hardTimer: NodeJS.Timeout | undefined;
+  const clearHard = () => {
+    if (!hardTimer) return;
+    const srcGone = !src || ((src.exitCode !== null || src.signalCode !== null) && !groupAlive(src.pid));
+    const ffGone = ff.exitCode !== null || ff.signalCode !== null;
+    if (srcGone && ffGone) {
+      clearTimeout(hardTimer);
+      hardTimer = undefined;
     }
+  };
+  src?.on("close", clearHard);
+  const killChildren = () => {
+    if (killed) return;
+    killed = true;
+    killGroup(src, "SIGTERM");
+    killProc(ff, "SIGTERM");
+    hardTimer = setTimeout(() => {
+      hardTimer = undefined;
+      killGroup(src, "SIGKILL");
+      killProc(ff, "SIGKILL");
+    }, 3_000);
+    hardTimer.unref?.();
+    clearHard();
+  };
+  const cancelStartup = live
+    ? watchStartup(probe.produced, () => {
+        if (gen !== streamGen || intentionalStop) return;
+        log(`${label}: timed out (no audio after ${STARTUP_TIMEOUT_MS / 1000} s)`);
+        killChildren();
+      }, STARTUP_TIMEOUT_MS)
+    : () => {};
+  const handle = {
+    stop(intentional: boolean) {
+      if (intentional) intentionalStop = true;
+      else reportLiveEnd();
+      cancelStartup();
+      killChildren();
+    },
+  };
+  activeStream = handle;
+  ff.on("close", (c) => {
+    cancelStartup();
+    if (activeStream === handle) activeStream = null;
+    log(`ffmpeg exited ${c}`);
+    reportLiveEnd();
+    killChildren();
+    clearHard();
   });
   if (src && ff.stdin) {
     src.stderr?.on("data", (d) => log(`yt-dlp: ${String(d).trim().split("\n")[0]!.slice(0, 200)}`));
     src.stdout.pipe(ff.stdin);
     ff.stdin.on("error", () => {});
-    ff.on("close", () => src.kill());
   }
   ff.stdout!.pipe(probe.tap);
   player.play(createAudioResource(probe.tap, { inputType: StreamType.OggOpus }));
@@ -142,8 +225,14 @@ async function next(): Promise<void> {
 }
 // Track ended or stream dropped: continue only while music is wanted (avoid reloading after a stop).
 player.on(AudioPlayerStatus.Idle, () => {
+  stopActiveStream(false);
   playing = false;
-  if (active) setTimeout(() => void next(), 1_000);
+  if (active && !retryTimer) {
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined;
+      void next();
+    }, 1_000);
+  }
 });
 player.on("error", (e) => log(`player: ${e.message}`));
 
@@ -174,6 +263,7 @@ async function ensureConnected(): Promise<VoiceBasedChannel | null> {
   // Card radio-voice-crashes: a voice WebSocket failure is an `error` event; unhandled, it killed the process.
   guardVoice(c, log, () => {
     if (conn !== c) return;
+    stopActiveStream(true);
     conn = null;
     playing = false;
   });
@@ -200,6 +290,7 @@ async function ensureConnected(): Promise<VoiceBasedChannel | null> {
       log("disconnected; reconnecting");
       try { c.destroy(); } catch {}
       if (conn !== c) return; // a newer connection may already play; guardVoice's onGone usually ran already
+      stopActiveStream(true);
       conn = null;
       playing = false;
     });
@@ -254,6 +345,7 @@ process.on("SIGUSR1", () => {
     const ch = await client.channels.fetch(CHANNEL).catch(() => null);
     if (ch?.isVoiceBased() && humans(ch) === 0 && !stopTimer) {
       active = false;
+      stopActiveStream(true);
       player.stop(true);
       playing = false;
       log("test play: done");
@@ -285,6 +377,8 @@ async function sync(): Promise<void> {
     stopTimer = setTimeout(() => {
       stopTimer = undefined;
       active = false;
+      stopActiveStream(true);
+      liveFallback.resetRoute();
       player.stop(true);
       playing = false;
       log("music off (channel empty 5 min)");
@@ -309,10 +403,11 @@ client.on(Events.InteractionCreate, async (i) => {
       if (!pick) return;
       station = pick;
       writeFileSync(STATION_FILE, pick.id);
-      liveBackoffUntil = 0;
-      useProxy = false;
+      liveFallback.reset();
       log(`station -> ${pick.id} by ${i.user.id}`);
-      if (playing) player.stop(true); // Idle handler starts the new station
+      stopActiveStream(true);
+      if (player.state.status !== AudioPlayerStatus.Idle) player.stop(true); // Idle handler starts the new station
+      else if (active) void next();
       await i.deferUpdate();
       await i.deleteReply(); // close the menu after the pick (owner 2026-10-31)
     }

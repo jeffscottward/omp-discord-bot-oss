@@ -9,10 +9,16 @@
       "cwd": "~/Github"
     }
   },
-  "//alertChannels": "Post-only channels (the loopback /post endpoint can write there; messages never start runs).",
+  "//alertChannels": "Post-only channels (the loopback /post endpoint can write there; optional listen, thinking, fastChat per channel).",
   "alertChannels": {
     "<OMP_ALERTS_CHANNEL_ID>": {
       "name": "omp-alerts"
+    },
+    "<TRADING_ALERTS_CHANNEL_ID>": {
+      "name": "trading-alerts",
+      "listen": "trading",
+      "thinking": "high",
+      "fastChat": false
     },
     "<VOICE_TRANSCRIPT_CHANNEL_ID>": {
       "name": "voice-transcript"
@@ -51,7 +57,7 @@
     "archives": [],
     "//overflow": "More category ids for this machine's live pane channels, used in order when the local category holds 50 channels.",
     "overflow": [],
-    "//stackCategories": "Owner 2026-10-30: present = main pane channels go to one category per stack (stack name -> [category id, overflow ids...]); the bot creates and saves missing ones. Remove the key to turn the split off.",
+    "//stackCategories": "Owner 2026-10-30: present = rig pane channels go to one category per stack (stack name -> [category id, overflow ids...]); the bot creates and saves missing ones. Remove the key to turn the split off.",
     "stackCategories": {},
     "peers": []
   },
@@ -66,10 +72,17 @@
     "host": "",
     "redirect": ""
   },
-  "//optionalCommands": "Owner-specific slash commands; leave empty unless you have the matching hardware/accounts: rgb, nest, blinds, positions, newsletter, stream, second.",
+  "//fmClean": "FIRSTMATE clean channel: tracked owner messages, quick answers and route notes are copied, then deleted. enabled=false stops deletes only.",
+  "fmClean": {
+    "enabled": true,
+    "quickAnswerMs": 1800000,
+    "sweepMs": 60000,
+    "keepFilesDays": 90
+  },
+  "//optionalCommands": "Owner-specific slash commands; leave empty unless you have the matching hardware/accounts: rgb, nest, blinds, positions, crown, stream, mac.",
   "optionalCommands": [],
   "features": {
-    "newsletterLogin": false
+    "crownLogin": false
   },
   "timeLimitContinueChannelIds": [],
   "//router": "FIRSTMATE fan-out router (src/router.ts): owner messages in the FIRSTMATE channel go to a domain stack thread (rules, then the JEV judge). channelIds: topic channels whose jobs carry that stack's tag. Omit the key for the defaults (on, 4 stacks in parallel).",
@@ -77,19 +90,19 @@
     "enabled": true,
     "maxParallelStacks": 4,
     "judgeMinConfidence": 0.6,
-    "judgeTimeoutMs": 4000,
+    "judgeTimeoutMs": 8000,
     "fallback": "firstmate",
     "stacks": [
       {
-        "name": "finance",
+        "name": "trading",
         "channelIds": [
-          "<FINANCE_CHANNEL_ID>"
+          "<TRADING_CHANNEL_ID>"
         ]
       },
       {
-        "name": "realestate",
+        "name": "example-org",
         "channelIds": [
-          "<CLIENT_CHANNEL_ID>"
+          "<EXAMPLE_ORG_CHANNEL_ID>"
         ]
       },
       {
@@ -99,5 +112,26 @@
         ]
       }
     ]
+  },
+  "//personalFeed": "Personal email + calendar feeds (card personal-email-feed, docs/designs/personal-email-feed.md). Omit to turn off. Channels are private, owner-only; the bot needs a restart after a change.",
+  "personalFeed": {
+    "account": "you@gmail.com",
+    "emailChannelId": "",
+    "calendarChannelId": "",
+    "timeZone": "America/New_York",
+    "noiseSenders": [
+      "listings.example.com"
+    ],
+    "secretSenders": [],
+    "realertHour": 9,
+    "planHour": 7,
+    "realertCap": 5
+  },
+  "//answerShadow": "JEV answer-shadow relevance check (cards answer-shadow-jev & answer-shadow-advisor-reask, src/answershadow.ts): checks final answers against the owner request, adds a small verdict badge edit, and triggers at most one advisor re-ask (falling back to a same-run nudge when advisor is ineligible) on a miss.",
+  "answerShadow": {
+    "enabled": true,
+    "minConfidence": 0.6,
+    "nudge": true,
+    "advisorReask": true
   }
 }

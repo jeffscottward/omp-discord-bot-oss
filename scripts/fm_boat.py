@@ -56,21 +56,21 @@ DEFAULT_TTL = int(os.environ.get("FM_BOAT_TTL") or "14400")
 
 # Verified Boat environments (from `boat env list`):
 # - omp-public   -> owner/vertex-research-public
-# - omp-exampleorg -> ExampleOrg/glen-ross-os
+# - omp-exampleorg -> ExampleOrgAI/example-org-os
 DEFAULT_ENV_MAP: dict[str, str] = {
     "owner/vertex-research-public": "omp-public",
     "vertex-research-public": "omp-public",
-    "ExampleOrg/glen-ross-os": "omp-exampleorg",
-    "glen-ross-os": "omp-exampleorg",
-    "glen-ross/os": "omp-exampleorg",
+    "ExampleOrgAI/example-org-os": "omp-exampleorg",
+    "example-org-os": "omp-exampleorg",
+    "example-org/os": "omp-exampleorg",
 }
 
 DEFAULT_REPO_SPECS: dict[str, tuple[str, str]] = {
     "omp-public": ("owner/vertex-research-public", "vertex/rebuild-darkfactory-20260921"),
-    "omp-exampleorg": ("ExampleOrg/glen-ross-os", "main"),
+    "omp-exampleorg": ("ExampleOrgAI/example-org-os", "main"),
 }
 
-# Card boat-default-routing (owner 2026-11-25, https://discord.com/channels/100000000000000103/100000000000000104/100000000000000149):
+# Card boat-default-routing (owner 2026-11-25, https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001052770304):
 # "We should be defaulting to doing work on the boat servers." In auto mode an unmapped repo with a GitHub origin
 # goes to this generic Boat environment (the account default, `base`). It needs its own GitHub hosts file
 # (gh_hosts_path(env)); without it the job stays local and the reason names the missing file.
@@ -83,7 +83,7 @@ GENERIC_ENV_ALLOW_OWNERS = frozenset({"owner"})
 # never shares a credential with other repos).
 GENERIC_ENV_DENY_OWNERS = frozenset({"exampleorgai"})
 # Local parent/basename keys in DEFAULT_ENV_MAP that are not GitHub owner/repo slugs.
-NON_GITHUB_LOCAL_ENV_KEYS = frozenset({"glen-ross/os"})
+NON_GITHUB_LOCAL_ENV_KEYS = frozenset({"example-org/os"})
 _GH_OWNER_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 # Rig-bound work stays local. Each pattern names something a Boat sandbox does not have.
 _RIG_BOUND_PATTERNS: tuple[tuple[str, re.Pattern], ...] = (
@@ -158,7 +158,7 @@ RIG_NEEDS: tuple[tuple[str, re.Pattern], ...] = (
         re.I,
     )),
     ("tailnet-only", re.compile(r"\b(?:tailnet|tailscale|ts\.net|lan)\b", re.I)),
-    ("RemoteVPS ssh", re.compile(r"quant-?vps", re.I)),
+    ("RemoteVPS ssh", re.compile(r"remote-?vps", re.I)),
     ("local models", re.compile(r"\b(?:local (?:ai )?models?|ollama|llama|local llm)\b", re.I)),
     ("knowledge-base", re.compile(
         r"\b(?:knowledge[-_ ]?base(?:s|d)?|(?<![a-z0-9-])kb[-_](?:build(?:er|ing)?|chat|ingest(?:ion|ing)?|scrap(?:e|er|ing)|sync(?:ing)?|index(?:ing)?|updat(?:e|ing)|delta|refresh|extract(?:ion|ing)?|search|pipeline)|"
@@ -238,7 +238,7 @@ GH_SLUG_RE = re.compile(r"github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?/?$", re.I)
 # (Boat sandboxes have no Tailscale, RemoteVPS SSH, 1Password, or local systemd access).
 LOCAL_ONLY_RISKS = frozenset({
     "service-deploy",
-    "ingest-install",  # rig OpenBB ingest install: rig files, rig systemd units, ssh remote-vps (card fm-isolate-rig-ingest-profile)
+    "ingest-install",  # rig OpenBB ingest install: rig files, rig systemd units, ssh remotevps (card fm-isolate-rig-ingest-profile)
     "kb-build",  # owner standing rule 2026-12-07: knowledge-base work runs on omarchy-rig (card fm-boat-kb-rig-only)
     "orders",
     "arming",
@@ -250,9 +250,9 @@ LOCAL_ONLY_RISKS = frozenset({
     "money",
     "paid-cost",
 })
-# Excludes path segments like `infra/remote-vps/README.md` via `/` in the lookarounds, while matching
-# `RemoteVPS`, `quant-vps`, `remote-vps-deploy`, `root@remote-vps`, `remote-vps:vertex-web`, `vertex-status-b1-remote-vps`.
-REMOTE_VPS_RE = re.compile(r"(?<![a-z0-9/])quant-?vps(?![a-z0-9/])", re.I)
+# Excludes path segments like `infra/remotevps/README.md` via `/` in the lookarounds, while matching
+# `RemoteVPS`, `remote-vps`, `remotevps-deploy`, `root@remotevps`, `remotevps:vertex-web`, `vertex-status-b1-remotevps`.
+REMOTEVPS_RE = re.compile(r"(?<![a-z0-9/])remote-?vps(?![a-z0-9/])", re.I)
 HEADER_PREFIX = r"^\s*(?:[-*]\s+)?(?:\*\*)?"
 _TASK_RISK_RE = re.compile(rf"(?im){HEADER_PREFIX}Risk(?:\*\*)?:\s*(?:\*\*)?\s*`?([a-z0-9_-]+)`?(?:\b|$)")
 _TASK_DEPLOY_RE = re.compile(rf"(?im){HEADER_PREFIX}Deploy(?:\*\*)?:\s*(?:\*\*)?\s*(.+)$")
@@ -263,8 +263,8 @@ _TASK_REPO_RE = re.compile(rf"(?im){HEADER_PREFIX}Repo(?:\*\*)?:\s*(?:\*\*)?\s*(
 _TASK_H1_RE = re.compile(r"(?im)^#\s+(.+)$")
 NO_DEPLOY_RE = re.compile(r"^(?:none|no\b|n/?a\b)", re.I)
 _NEGATED_LINE_RE = re.compile(r"^\s*(?:[-*]\s+)?(?:\*\*)?(?:out of scope|non-?goals?|never\b|no\b)", re.I)
-SSH_REMOTE_VPS_RE = re.compile(
-    r"(?i)(?:^|[\s`\"'(\[;|&])(?:[a-z0-9_./-]+/)?ssh(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+(?:[a-z0-9._-]+@)?quant-?vps(?![a-z0-9/])"
+SSH_REMOTEVPS_RE = re.compile(
+    r"(?i)(?:^|[\s`\"'(\[;|&])(?:[a-z0-9_./-]+/)?ssh(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+(?:[a-z0-9._-]+@)?remote-?vps(?![a-z0-9/])"
 )
 _DEPLOY_QVPS_SVC_RE = re.compile(r"\bvertex-(?:web|history)\b", re.I)
 # Card autogrind-auto-resume-blocked: automatic fallback to local rig when a previous Boat run hit a sandbox or
@@ -280,8 +280,8 @@ _BOAT_FALLBACK_MARKER_RE = re.compile(
 )
 _BOAT_FALLBACK_LIMIT_RE = re.compile(
     r"\bblocked\b[^.\n]{0,80}\b(?:in|inside)\s+(?:a\s+)?(?:boat(?:\.dev)?\s+)?(?:cloud\s+)?sandbox\b"
-    r"|\b(?:cannot|can['’]t|couldn['’]t|unable\s+to)\s+(?:reach|connect(?:\s+to)?|access)\s+(?:the\s+)?(?:https?://)?(?:quant-?vps|localhost|127\.0\.0\.1|tailscale|omarchy-rig|local\s+rig)\b"
-    r"|\b(?:quant-?vps|localhost|127\.0\.0\.1|tailscale|omarchy-rig|local\s+rig)\b(?:[^.\n]|\.\d){0,80}\bunreachable\b"
+    r"|\b(?:cannot|can['’]t|couldn['’]t|unable\s+to)\s+(?:reach|connect(?:\s+to)?|access)\s+(?:the\s+)?(?:https?://)?(?:remote-?vps|localhost|127\.0\.0\.1|tailscale|omarchy-rig|local\s+rig)\b"
+    r"|\b(?:remote-?vps|localhost|127\.0\.0\.1|tailscale|omarchy-rig|local\s+rig)\b(?:[^.\n]|\.\d){0,80}\bunreachable\b"
     r"|\bno\s+tailscale\b"
     r"|\bno\s+ssh\s+(?:to|access|keys?|config|agent|tunnel)\b"
     # Card boat-fallback-rigfile-receipt: rig home files (~/.omp, ~/.config, ~/Documents, ~/.local) are not in the
@@ -412,7 +412,7 @@ def _is_own_github_slug(slug: str) -> bool:
     """True when owner/repo belongs to a controlled GitHub owner (mirrors fm_orphans.own_repo)."""
     owners = {
         o.strip().lower()
-        for o in (os.environ.get("FM_PR_OWNERS") or "owner,ExampleOrg").split(",")
+        for o in (os.environ.get("FM_PR_OWNERS") or "owner,ExampleOrgAI").split(",")
         if o.strip()
     }
     return slug.split("/", 1)[0].lower() in owners
@@ -1389,7 +1389,7 @@ def rig_firstmate_sync_local_reason(
     kind = rig_firstmate_sync_kind(card=card, task_text=task_text)
     return _format_rig_firstmate_sync_reason(kind) if kind else None
 
-# Card fm-boat-kb-rig-only (owner standing rule 2026-12-07, msg 100000000000000150):
+# Card fm-boat-kb-rig-only (owner standing rule 2026-12-07, msg 1450000001367343104):
 # "No, any knowledge-based stuff do on the rig."
 # Route all knowledge-base jobs to omarchy-rig (never Boat): KB stack/area, repo/cwd/remote under
 # knowledge-bases or named kb-*, KB card id/label/tags, or card/task text declaring KB work.
@@ -1734,36 +1734,36 @@ def local_only_reason(
             trk = m.group(1).strip().lower()
             if trk in LOCAL_ONLY_RISKS:
                 return f"task Risk: {trk}"
-    if REMOTE_VPS_RE.search(str(c.get("window") or "")):
+    if REMOTEVPS_RE.search(str(c.get("window") or "")):
         return "card window mentions RemoteVPS"
-    if REMOTE_VPS_RE.search(str(card_id or c.get("id") or "")):
+    if REMOTEVPS_RE.search(str(card_id or c.get("id") or "")):
         return "card id mentions RemoteVPS"
-    if REMOTE_VPS_RE.search(str(c.get("t") or "")):
+    if REMOTEVPS_RE.search(str(c.get("t") or "")):
         return "card title mentions RemoteVPS"
-    if REMOTE_VPS_RE.search(str(c.get("area") or "")) or REMOTE_VPS_RE.search(str(c.get("stack") or "")):
+    if REMOTEVPS_RE.search(str(c.get("area") or "")) or REMOTEVPS_RE.search(str(c.get("stack") or "")):
         return "card area/stack mentions RemoteVPS"
-    if any(REMOTE_VPS_RE.search(t) for t in _iter_card_tags(c)):
+    if any(REMOTEVPS_RE.search(t) for t in _iter_card_tags(c)):
         return "card tag mentions RemoteVPS"
-    if REMOTE_VPS_RE.search(str(label or "")):
+    if REMOTEVPS_RE.search(str(label or "")):
         return "label mentions RemoteVPS"
     if header:
         for m in _TASK_DEPLOY_RE.finditer(header):
             val = m.group(1).strip().strip("*`")
-            if val and not NO_DEPLOY_RE.match(val) and (REMOTE_VPS_RE.search(val) or _DEPLOY_QVPS_SVC_RE.search(val)):
+            if val and not NO_DEPLOY_RE.match(val) and (REMOTEVPS_RE.search(val) or _DEPLOY_QVPS_SVC_RE.search(val)):
                 return "task Deploy targets RemoteVPS"
         for m in _TASK_HOST_RE.finditer(header):
-            if REMOTE_VPS_RE.search(m.group(1)):
+            if REMOTEVPS_RE.search(m.group(1)):
                 return "task Host targets RemoteVPS"
         for m in _TASK_TAGS_RE.finditer(header):
-            if REMOTE_VPS_RE.search(m.group(1)):
+            if REMOTEVPS_RE.search(m.group(1)):
                 return "task Tags mentions RemoteVPS"
         for m in _TASK_H1_RE.finditer(header):
-            if REMOTE_VPS_RE.search(m.group(1)):
+            if REMOTEVPS_RE.search(m.group(1)):
                 return "task heading mentions RemoteVPS"
     for line in (task_text or "").splitlines():
         if _NEGATED_LINE_RE.match(line):
             continue
-        if SSH_REMOTE_VPS_RE.search(line):
+        if SSH_REMOTEVPS_RE.search(line):
             return "task runs ssh to RemoteVPS"
     return None
 
@@ -1803,7 +1803,7 @@ def resolve_gh_hosts_path(
     Named envs always use `gh-hosts-<env>.yml`. For the generic env (`base`),
     `gh-hosts-base.yml` wins when present; otherwise, because `--from omp-base-v1`
     boots with `holdsCreatorLogins: false`, allowed personal repos
-    (`GENERIC_ENV_ALLOW_OWNERS`, never `ExampleOrg/*` or unknown orgs) fall back
+    (`GENERIC_ENV_ALLOW_OWNERS`, never `ExampleOrgAI/*` or unknown orgs) fall back
     to `gh-hosts-omp-public.yml` when present.
     """
     if gitlab:
@@ -1885,15 +1885,15 @@ def git_remote_urls(cwd: str) -> dict[str, list[str]]:
 # Card boat-gitlab-tunnel: GitLab-origin repos may run on Boat through a reverse tunnel to the rig GitLab.
 # Default OFF until the owner approves the per-job token design and the live e2e passes (security gate).
 GITLAB_TUNNEL_FLAG = os.path.join(STATE, "boat-gitlab.on")
-# Owner pick 2026-11-27 (https://discord.com/channels/100000000000000103/100000000000000151/100000000000000152):
+# Owner pick 2026-11-27 (https://discord.com/channels/1450000000008388608/1450000001119879168/1450000001124073472):
 # Example Org GitLab repos get their own Boat env (no GitHub, secrets or Boat CLI credentials injected), never `base`.
-exampleorg_GITLAB_ENV = os.environ.get("FM_BOAT_exampleorg_GITLAB_ENV", "omp-exampleorg-gl")
-_exampleorg_RE = re.compile(r"glen-?ross|exampleorg", re.I)
+EXAMPLEORG_GITLAB_ENV = os.environ.get("FM_BOAT_EXAMPLEORG_GITLAB_ENV", "omp-exampleorg-gl")
+_EXAMPLEORG_RE = re.compile(r"glen-?ross|exampleorg", re.I)
 
 
 def is_exampleorg_repo(project: str | None, cwd: str | None = None) -> bool:
     """True when a GitLab project path or checkout path names Example Org (any spelling)."""
-    return any(_exampleorg_RE.search(x or "") for x in (project, cwd))
+    return any(_EXAMPLEORG_RE.search(x or "") for x in (project, cwd))
 GITLAB_RIG_HTTP_PORT = int(os.environ.get("FM_BOAT_GITLAB_HTTP_PORT", "8080"))
 _GITLAB_RIG_RE = re.compile(
     r"^(?:gitlab-rig:|ssh://git@(?:127\.0\.0\.1|localhost):2222/|https?://(?:127\.0\.0\.1|localhost):\d+/)"
@@ -2055,7 +2055,7 @@ def guard_boat_off(mode: str | None, rig_need: str | None) -> tuple[str, str | N
     return "auto", f"WARNING --boat off names no rig need{extra}; routing as auto (Boat first)"
 
 
-# Card boat-only-guard-and-watchdog (owner 2026-11-28, https://discord.com/channels/100000000000000103/100000000000000104/100000000000000105:
+# Card boat-only-guard-and-watchdog (owner 2026-11-28, https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001136656384:
 # "Boat servers ONLY"): a boat-only job (card field boatOnly 1, or fm-spawn --boat-only) never falls back to the rig.
 # fm-spawn refuses it with EXIT_BOAT_ONLY when it has no Boat route, fm-autogrind waits for a Boat slot instead of
 # taking the rig Claude lane, and fm-boatguard (fm-tick, every minute) closes a boat-only job that runs on the rig.
@@ -2177,9 +2177,9 @@ def _explain_boat_route(m, cwd, *, repo_remote, env_map, off_flag, card, card_id
             rig = rig_bound_reason(task_text, boat_only=card_boat_only(card))
             if rig:
                 return None, rig
-        elif m != exampleorg_GITLAB_ENV:
+        elif m != EXAMPLEORG_GITLAB_ENV:
             return None, f"GitLab repo {gr_gl}: Example Org cannot use Boat env {m}"
-        env = exampleorg_GITLAB_ENV
+        env = EXAMPLEORG_GITLAB_ENV
         if not (env and ENV_NAME_RE.match(env)) or env in (DEFAULT_GENERIC_ENV, "base"):
             return None, f"GitLab repo {gr_gl}: Example Org needs its own Boat env"
         if not gitlab_tunnel_enabled(gitlab_flag, project=gr_gl):
@@ -2732,7 +2732,7 @@ def write_auto_boat_off(token: str, until_ms: int, why: str, path: str | None = 
       longer quota reset). True only when the old flag had ended, the token changed, or it is AUTO_EXTEND_MIN_MS later.
     A new flag is created with os.link, so a manual flag written meanwhile without the lock is never overwritten.
     Same lock as clear_auto_boat_off, so a clear never removes a flag that was just extended."""
-    # Owner 2026-11-25 (https://discord.com/channels/100000000000000103/100000000000000104/100000000000000139):
+    # Owner 2026-11-25 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001035993088):
     # Model-quota / fast-fail auto pauses no longer write boat.off unless FM_BOAT_AUTO_OFF=1; per-lane pauses apply.
     # Owner 2026-12-08 (card fm-spawn-rig-default-mac-overflow): Boat billing depletion (AUTO_BILLING_TOKEN) is a
     # platform-level credit exhaustion (`canStart: false`), so it always writes boat.off until the billing cycle resets.
@@ -3006,7 +3006,7 @@ def sync_boat_billing(
     return {"action": "blocked_other", "billing": info}
 
 # ---------------------------------------------------------------- Boat Claude lane (card boat-claude-login-bundle)
-# Owner 2026-11-22 (https://discord.com/channels/100000000000000103/100000000000000104/100000000000000153): Claude on
+# Owner 2026-11-22 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000964689920): Claude on
 # Boat with a SEPARATE Anthropic grant, the isolated OMP profile `boat-anthropic` (never the rig's main agent.db).
 # Refresh-token rotation: many sandboxes that each hold the refresh token would rotate it and log each other out. So the
 # rig is the only refresher: a sandbox gets the access token only (refresh = ""), and the rig refreshes the profile under
@@ -3030,8 +3030,8 @@ def is_claude_model(model: str | None) -> bool:
     return str(model or "").startswith("anthropic/")
 
 
-# Card boat-claude-two-accounts (owner 2026-11-29, https://discord.com/channels/100000000000000103/100000000000000104/
-# 100000000000000154): the profile may hold several Anthropic logins. Each sandbox gets ONE of them (access token
+# Card boat-claude-two-accounts (owner 2026-11-29, https://discord.com/channels/1450000000008388608/1450000000025165824/
+# 1450000001157627904): the profile may hold several Anthropic logins. Each sandbox gets ONE of them (access token
 # only). Starts spread across the accounts (fewest live sandboxes first), an account the profile's usage report shows
 # as used up is skipped, and a refresh touches only an account no live sandbox uses. Reasons and logs name an account
 # only by its label "#N" (position in `omp auth export` order) or its key (hash of the account id), never by email.
@@ -3599,8 +3599,8 @@ def boat_claude_open(now_ms: int, path: str | None = None) -> tuple[bool, str]:
     return True, "open"
 
 
-# Card lane-auto-group-switch (owner 2026-11-26, https://discord.com/channels/100000000000000103/100000000000000104/
-# 100000000000000140): the Boat Claude lane pauses only while every Anthropic account of its profile is used up. A
+# Card lane-auto-group-switch (owner 2026-11-26, https://discord.com/channels/1450000000008388608/1450000000025165824/
+# 1450000001065353216): the Boat Claude lane pauses only while every Anthropic account of its profile is used up. A
 # sandbox's fast limit exit (also a short 429) still pauses the lane at once; fm-autogrind then re-reads the profile's
 # real usage (`omp --profile boat-anthropic usage`) and lifts a pause that no exhausted account supports.
 def claude_pool_state(doc: dict | None, model: str = "") -> tuple[int, int, int | None] | None:

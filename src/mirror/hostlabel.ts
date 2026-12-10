@@ -57,7 +57,7 @@ export function resolveMachine(raw?: string): MachineDisplay {
   if (/^(?:omarchy-)?mac(?:[-_.:/\s]|$)|^macbook(?:[-_.:/\s]|$)/i.test(cleaned)) {
     return { kind: "mac", emoji: HOST_EMOJI.mac, name: "Mac" };
   }
-  if (/^(?:quant-?vps|vps)(?:[-_.:/\s]|$)/i.test(cleaned)) {
+  if (/^(?:remote-?vps|vps)(?:[-_.:/\s]|$)/i.test(cleaned)) {
     return { kind: "vps", emoji: HOST_EMOJI.vps, name: "RemoteVPS" };
   }
 

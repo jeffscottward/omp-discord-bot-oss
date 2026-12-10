@@ -3,6 +3,10 @@
  * and shared future-date / time-gate parsing across Master Queue and Blockers views
  * (cards master-queue-status-emojis, master-queue-calendar-emoji).
  */
+// Keep in sync with VERTEX_STACKS in src/models.ts and scripts/fm-spawn (avoid importing effect via models.ts).
+const VERTEX_STACKS = new Set(["vertex", "vertex-ui"]);
+
+import { stripMetaClauseForNonVertex, vertexGateHit } from "../ask/vertex-gate.ts";
 
 export type QueueCardLike = {
   id: string;
@@ -336,11 +340,19 @@ export function isArmingCard(c?: QueueCardLike, skipReason?: string): boolean {
   if (risk === "arming" || risk === "orders" || risk === "risk-settings") return true;
   const stack = String(c.stack ?? "").trim().toLowerCase();
   const areaRoot = String(c.area ?? "").trim().toLowerCase().split(":", 1)[0]!.trim();
-  const isTradingStack = stack === "trading" || areaRoot === "trading";
+  const isTradingStack = stack === "trading" || (!VERTEX_STACKS.has(stack) && areaRoot === "trading");
+  const isVertex = !isTradingStack && (VERTEX_STACKS.has(stack) || VERTEX_STACKS.has(areaRoot));
   // Exclude card ID slug from prose fallback when a title/action/note is present (matching fm-autogrind).
   const prose = [c.t ?? "", c.action ?? "", c.n ?? ""].filter(Boolean).join("\n") || String(c.id ?? "");
   if (isTradingStack) {
     return /\b(?:re-?|un-?|dis)?arm(?:s|ed|ing)?\b/i.test(prose);
+  }
+  if (isVertex) {
+    return vertexGateHit(prose) !== null;
+  }
+  // Non-trading, non-Vertex cards mentioning Vertex (e.g., meta-dev/infra): strip only bounded meta-clause prefixes.
+  if (/\bvertex\b/i.test(prose)) {
+    return vertexGateHit(stripMetaClauseForNonVertex(prose)) !== null;
   }
   if (risk === "code" || risk === "research") return false;
   const tradingCtx = /\b(trading|orders?)\b/i.test(prose);

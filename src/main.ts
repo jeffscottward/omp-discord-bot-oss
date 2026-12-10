@@ -63,7 +63,9 @@ import { activeButtonRuns } from "../gate/run.ts";
 import { listPosted } from "../gate/queue.ts";
 import { editReopening, goneOrRetry, JANITOR_LINES, messageRef, runButtonJanitor, strippedRows, TEST_CLOSE_REASON, THREAD_ARCHIVED, withLine } from "./ask/buttonjanitor.ts";
 import { clearStaleButtonTap, clearStaleModalTap, filledRepeatMessageIds } from "./ask/stalebutton.ts";
+import { CROWN_PREFIX, CrownLogin } from "./ops/crownlogin.ts";
 import { feedFetchGone, PersonalFeed, PFEED_BUTTON_PREFIX, PFEED_MODAL_PREFIX, type FeedChannel } from "./ops/personalfeed.ts";
+import { AAR_PREFIX, AarProposalQueue, DAILY_AAR_POST_RE, type AarChannel } from "./ops/aar-queue.ts";
 import { FeedStore } from "./pfeed/store.ts";
 import { gwsRead } from "./pfeed/gwsread.ts";
 import { parseMessage, type GmailMessage } from "./pfeed/gmailparse.ts";
@@ -88,9 +90,10 @@ import { IDLE_ARCHIVE_MIN, ThreadFollow, activeStacks, planThreadKeep } from "./
 import { ALERT_CHANNELS, AUTH_DROPS_CHANNEL_ID, BOT_ENV_FILE, channelRunOverrides, CONFIG, CONFIG_FILE, commandEnabled, DASHBOARD_BASE_URL, DEV_CHANNEL_ID, FIRSTMATE_CHANNEL_ID, FIRSTMATE_SESSION, FM_DIR, HOST_LABEL, LOCAL_MODEL_CHANNEL_ID, NEEDS_YOU_CHANNEL_ID, SESSIONS_DIR, STATE_DIR, CHANNELS, GUILD_ID, IDLE_TIMEOUT_MS, MAX_CONCURRENT, OMP_BIN, OWNER_ID, reloadChannels, RUN_TIMEOUT_MS, trusted, VOICE_CHANNEL_ID, VOICE_FALLBACK_CHANNEL_ID, VOICE_TRANSCRIPT_CHANNEL_ID, WORKING_EMOJI } from "./config.ts";
 import { formatMachineLine } from "./mirror/hostlabel.ts";
 import { answerNoteLine, askLinkLine, formatResolvedPointer, jobAskChannel, menuFallback, needsAskLink, pointerIsStale, pointerTargets, resolveAnswerAnchor, type PointerResolution } from "./ask/asklink.ts";
-import { answeredMenuIds, isAlert, NeedsYouBoard, openMenuMsgIds, readItems, setOwnerStepSource, type BoardChannel, type MenuSource } from "./board/needsyou.ts";
+import { answeredMenuIds, invalidateOwnerStepCache, isAlert, NeedsYouBoard, openMenuMsgIds, readAskSets, readItems, setOwnerStepSource, supersededSets, type BoardChannel, type MenuSource } from "./board/needsyou.ts";
 import { boardMark, loadProviderEmojis, makerOf, sessionFast, sessionModel, sessionThinking, thinkMark } from "./providers/provider.ts";
 import { herdrPlace, isMasterBoard, jobHost, MASTER_QUEUE_CHANNEL_NAME, masterFinishHooks, MasterQueueBoard, MasterQueueChannelResolver, saveMasterQueueChannelId, TITLE_MAX, parseHerdrPanes, parseHerdrTabs, queueBoxAllowed, type HerdrPane, type HerdrTab, type JobPlace, type LiveJob } from "./board/masterqueue.ts";
+import { FINISHED_JOBS_CHANNEL_NAME, FinishedJobsChannelResolver, FinishedJobsReporter, saveFinishedJobsChannelId, type FinishedJobsTarget } from "./board/finishedjobs.ts";
 import type { FmCard } from "./board/masterqueue-types.ts";
 import { forwardMasterQueueMessage, shouldForwardMasterQueueMessage } from "./board/master-queue-forward.ts";
 import { cancelQueuedJob } from "./jobs/cancel.ts";
@@ -847,6 +850,7 @@ const approvals = new Approvals({
     return url;
   },
   onClosed: async (p, r) => {
+    onOwnerStepChanged();
     if (r.status === "denied") return; // Deny button keeps DENIED_LINE + disabled rows; avoid racing its i.update()
     const ref = messageRef(p.url);
     if (!ref || !client.isReady()) return;
@@ -978,6 +982,39 @@ async function syncJobStarts(): Promise<void> {
     log,
   });
   if (r.linked || r.reacted || r.gone) log(`jobstart sync: linked=${r.linked} reacted=${r.reacted} gone=${r.gone}`);
+}
+
+const finishedJobsReporter = new FinishedJobsReporter(join(STATE_DIR, "finished-jobs-reported.json"));
+async function syncFinishedJobs(): Promise<void> {
+  if (!client.isReady()) return;
+  const r = await finishedJobsReporter.sync({
+    cards: () => readCards(ITEMS_FILE),
+    getChannel: async () => {
+      const id = await finishedJobsChannel.resolve();
+      if (!id) return null;
+      const ch = await client.channels.fetch(id).catch(() => null);
+      return ch?.isSendable() ? (ch as unknown as FinishedJobsTarget) : null;
+    },
+    byJob: (t) => mirror.byJob(t, true)?.channelId,
+    byCard: (cardId) => {
+      const recs = jobStarts.records();
+      for (let i = recs.length - 1; i >= 0; i--) {
+        if (recs[i]?.cardId === cardId && recs[i]?.jobChannelId) return recs[i]!.jobChannelId;
+      }
+      return undefined;
+    },
+    stackInfo: (c) => {
+      const name = (c.stack ?? "").trim().toLowerCase();
+      const area = (c.area ?? "").trim().toLowerCase();
+      const s = stackRouter.cfg.stacks.find((x) => (name && x.name === name) || (area && x.areas.some((a) => a.toLowerCase() === area)));
+      return s ? { name: s.name, emoji: s.emoji } : name ? { name } : undefined;
+    },
+    dashboardUrl: CONFIG.dashboardUrl,
+    quietFlags: MessageFlags.SuppressNotifications,
+    onPosted: (chId) => channelGuide.schedule(chId),
+    log,
+  });
+  if (r.posted) log(`finished jobs sync: posted=${r.posted}`);
 }
 
 async function sendText(target: SendableChannels, text: string, links?: LinkButton[], replyTo?: Message, voiceTurn = false, audio?: string, audioFile = "omp-reply.ogg", extraFiles: { path: string; name: string }[] = [], runStartMs?: number, runId?: string, attachFrom?: string[], model?: string, noDash = false, sink?: SendSink): Promise<Message | undefined> {
@@ -1650,6 +1687,7 @@ async function handleAskCancel(i: ButtonInteraction): Promise<void> {
     await clearStaleButtonTap(i, { notice: "This question is no longer open.", line: JANITOR_LINES.ask, keepKept: true });
     return;
   }
+  onOwnerStepChanged();
   const del = new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId(`${ASK_DELETE_PREFIX}${setId}`).setLabel("Delete message").setEmoji("🗑️").setStyle(ButtonStyle.Secondary));
   const mark = (t: string) => `${t.slice(0, 2000 - CANCELLED_LINE.length - 2)}\n\n${CANCELLED_LINE}`;
   await i.update({ content: mark(i.message.content), components: [del] });
@@ -2220,8 +2258,11 @@ async function closeStaleMenus(setIds: string[], reason?: "answered"): Promise<s
   const done = asks.close(setIds.filter((id) => open.has(id)), "closed");
   // Card fm-ask-close-and-stale-host: reason "answered" = the owner answered the same decision in another menu of the
   // card (needsyou.ts supersededSets).
-  await stripClosedMenus(done, reason === "answered" ? "-# ⌛ Closed: you answered this in another menu of the same card." : "-# ⌛ Closed: its job is done or gone (no live card).");
-  if (done.length) log(`needs-you audit closed ${reason === "answered" ? "superseded (answered elsewhere)" : "stale"} menus: ${done.join(", ")}`);
+  await stripClosedMenus(done, reason === "answered" ? "-# ⌛ Closed: you answered this in another menu." : "-# ⌛ Closed: its job is done or gone (no live card).");
+  if (done.length) {
+    log(`needs-you audit closed ${reason === "answered" ? "superseded (answered elsewhere)" : "stale"} menus: ${done.join(", ")}`);
+    onOwnerStepChanged();
+  }
   // Card delete-answered-pointers: their pointer lines go (delayed like the other callers: a pass already running would
   // not see these sets).
   if (done.length) setTimeout(() => void deleteStalePointers(), 1_500);
@@ -4039,6 +4080,7 @@ async function handleTurn(
   if (deny) {
     const id = deny[1]!.toLowerCase();
     const r = approvals.deny(id, "the owner in Discord");
+    if (r === "cancelled") onOwnerStepChanged();
     const reply = {
       cancelled: "Cancelled. Nothing ran.",
       running: "Too late: it was already approved with the password and has started.",
@@ -5453,11 +5495,18 @@ client.once(Events.ClientReady, (c) => {
           }
         }
         void syncJobStarts().catch((e) => log(`jobstart sync: ${(e as Error).message}`));
+        void syncFinishedJobs().catch((e) => log(`finished jobs sync: ${(e as Error).message}`));
       }),
     15_000,
   ); // new/closed tabs (was 60 s)
-  setTimeout(() => void syncJobStarts().catch((e) => log(`jobstart sync: ${(e as Error).message}`)), 5_000);
-  setInterval(() => void syncJobStarts().catch((e) => log(`jobstart sync: ${(e as Error).message}`)), 12_000);
+  setTimeout(() => {
+    void syncJobStarts().catch((e) => log(`jobstart sync: ${(e as Error).message}`));
+    void syncFinishedJobs().catch((e) => log(`finished jobs sync: ${(e as Error).message}`));
+  }, 5_000);
+  setInterval(() => {
+    void syncJobStarts().catch((e) => log(`jobstart sync: ${(e as Error).message}`));
+    void syncFinishedJobs().catch((e) => log(`finished jobs sync: ${(e as Error).message}`));
+  }, 12_000);
   setInterval(() => void mirror.tail(post, status, onWatch, Date.now, onWait).catch((e) => log(`tail error: ${(e as Error).message}`)), 1_000); // owner 2026-10-13: near-instant (was 5 s); tail() skips overlapping runs
   // Card job-channel-live-status-and-stack-subqueue: refresh Stack Sub-Queue boards in place every 12 s while a stack has running jobs (no-op when unchanged; never touches FIRSTMATE).
   const STACK_SUBQUEUE_REFRESH_MS = 12_000;
@@ -5471,6 +5520,8 @@ client.once(Events.ClientReady, (c) => {
     }
   }, STACK_SUBQUEUE_REFRESH_MS);
   personalFeed?.start();
+  aarQueue.start();
+  if (CONFIG.features.crownLogin) setInterval(() => void crownLogin.tick().catch((e) => log(`crown tick: ${(e as Error).message}`)), 10 * 60_000);
   setTimeout(() => void limitWatch.tick().catch((e) => log(`limitwatch: ${(e as Error).message}`)), 20_000);
   setInterval(() => void limitWatch.tick().catch((e) => log(`limitwatch: ${(e as Error).message}`)), LIMIT_TICK_MS);
   setInterval(() => void approvals.tick().catch((e) => log(`approvals error: ${(e as Error).message}`)), 2_000);
@@ -5933,6 +5984,34 @@ const masterQueueChannel = new MasterQueueChannelResolver({
   },
   log,
 });
+// Card finished-jobs-channel (owner 2026-12-09): ✅-finished-jobs directly under FIRSTMATE hosts itemized completion reports.
+let finishedJobsChannelId = CONFIG.finishedJobsChannelId ?? "";
+const finishedJobsChannel = new FinishedJobsChannelResolver({
+  getChannelId: () => finishedJobsChannelId,
+  createChannel: async () => {
+    const fm = FIRSTMATE_CHANNEL_ID ? await client.channels.fetch(FIRSTMATE_CHANNEL_ID).catch(() => null) : null;
+    const guild = await client.guilds.fetch(GUILD_ID);
+    const parent = (fm && "parentId" in fm && fm.parentId) ? fm.parentId : "1450000000226492416";
+    const position = fm && "position" in fm && typeof fm.position === "number" ? fm.position + 1 : undefined;
+    const ch = await guild.channels.create({
+      name: FINISHED_JOBS_CHANNEL_NAME,
+      type: ChannelType.GuildText,
+      parent,
+      ...(position !== undefined ? { position } : {}),
+      topic: "Automatic itemized completion reports for every finished job.",
+    });
+    return ch.id;
+  },
+  saveChannelId: (id) => {
+    const changed = finishedJobsChannelId !== id;
+    finishedJobsChannelId = id;
+    CONFIG.finishedJobsChannelId = id; // mirror #sort reads it at once
+    if (!CONFIG.keepChannelIds.includes(id)) CONFIG.keepChannelIds.push(id);
+    saveFinishedJobsChannelId(CONFIG_FILE, id);
+    if (changed) void channelGuide.syncAll();
+  },
+  log,
+});
 const masterQueue = (FIRSTMATE_CHANNEL_ID || masterQueueChannelId)
   ? new MasterQueueBoard({
       getChannel: async () => {
@@ -6001,9 +6080,9 @@ const masterQueue = (FIRSTMATE_CHANNEL_ID || masterQueueChannelId)
       },
     })
   : null;
-// Card drop-firstmate-questions-channel (owner 2026-12-09): sticky Channel Guide footer at the bottom of the 4 core channels.
+// Card finished-jobs-channel (owner 2026-12-09): sticky Channel Guide footer at the bottom of the 5 core channels.
 const channelGuide = new ChannelGuideBoard({
-  getChannelIds: () => [masterQueueChannelId, FIRSTMATE_CHANNEL_ID, usageChannelId, AUTH_DROPS_CHANNEL_ID].filter(Boolean),
+  getChannelIds: () => [masterQueueChannelId, FIRSTMATE_CHANNEL_ID, finishedJobsChannelId, usageChannelId, AUTH_DROPS_CHANNEL_ID].filter(Boolean),
   getChannel: async (id) => {
     const ch = await client.channels.fetch(id).catch(() => null);
     return ch?.isSendable() && "messages" in ch ? (ch as unknown as ChannelGuideTarget) : null;
@@ -6804,7 +6883,7 @@ client.once(Events.ClientReady, () => {
       tick();
       setInterval(tick, CONFIG.fmClean.sweepMs);
     }, 15_000);
-    // Owner 2026-11-14 (msg 100000000000000210): routed rows show the owner's text; routes recorded before the
+    // Owner 2026-11-14 (msg 1450000000742391808): routed rows show the owner's text; routes recorded before the
     // title field get it once from their copy (header line dropped).
     void (async () => {
       let filled = 0;
@@ -6851,6 +6930,9 @@ client.once(Events.ClientReady, () => {
     log(`master queue board: channel ${masterQueueChannelId || "(creating on first sync)"}`);
     masterQueue.start();
   }
+  void finishedJobsChannel.resolve().then((id) => {
+    if (id) log(`finished jobs channel: ${id}`);
+  });
   if (needsYou) {
     log(`needs-you board: channel ${NEEDS_YOU_CHANNEL_ID}`);
     needsYou.start();
@@ -6925,6 +7007,12 @@ function closeRepeatsOfQid(customId: string): void {
   const m = customId.slice(ASK_PREFIX.length).match(/^([a-z0-9]+):/);
   if (m) closeRepeatsOf(m[1]!);
 }
+/** Card mq-links-uniform-and-stats-audit (2026-12-09): drop stale owner-step cache and refresh Master Queue + Needs-you steps immediately. */
+function onOwnerStepChanged(): void {
+  invalidateOwnerStepCache();
+  masterQueue?.schedule(0, true);
+  needsYou?.schedule(0, true);
+}
 /** Owner 2026-11-10: an answer to one menu also answers every open repeat of the same question. */
 function closeRepeatsOf(setId: string): void {
   const r = asks.answerRepeats(setId);
@@ -6938,6 +7026,15 @@ function closeRepeatsOf(setId: string): void {
     const mids = filledRepeatMessageIds(f);
     if (mids.length) void editCopyMenuIds(f.channelId, mids);
   }
+  // Card mq-links-uniform-and-stats-audit (owner 2026-12-09): immediately close older superseded menus (same-channel
+  // retries and cross-channel copies) instead of waiting for the 60 s Needs-you audit.
+  const openNow = asks.openSets();
+  if (openNow.length) {
+    const closedNow = readAskSets(ASKS_FILE, true);
+    const sup = supersededSets(openNow, [...openNow, ...closedNow], readItems(ITEMS_FILE) ?? []);
+    if (sup.size) void closeStaleMenus([...sup], "answered");
+  }
+  onOwnerStepChanged();
   if (r.closed.length) setTimeout(() => void deleteStalePointers(), 1_500);
 }
 async function editCopyMenuIds(channelId: string, messageIds: string[], note = "✅ Answered in the other copy of this question."): Promise<void> {
@@ -6962,7 +7059,7 @@ async function editCopyMenus(c: { channelId: string; messageIds?: Record<string,
 }
 /**
  * Card delete-answered-pointers (owner 2026-11-05,
- * https://discord.com/channels/100000000000000103/100000000000000104/100000000000000188): delete the recorded
+ * https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000436207616): delete the recorded
  * pointer messages ("❓ Open question in", "⏳ Still waiting") of every set that is answered or closed. Bot's own
  * messages only. Runs after each answer and every minute (covers button picks, typed replies, copies, cancel, sweep).
  */
@@ -7078,7 +7175,7 @@ function noteMenuAnswer(messageIds: (string | undefined)[], via: AnswerVia, text
   if (ids.length) log(`ask: owner answered (${via}) ${ids.join(", ")}`);
   // Copies of the same ask in other channels close with it.
   const copies = ids.flatMap((id) => asks.closeCopies(id));
-  for (const id of ids) closeRepeatsOf(id);
+  for (const id of [...ids, ...again]) closeRepeatsOf(id);
   for (const c of copies) {
     answerLogged.add(c.setId);
     log(`ask ${c.setId}: closed as a copy of ${ids.join(", ")}`);
@@ -7091,7 +7188,7 @@ function noteMenuAnswer(messageIds: (string | undefined)[], via: AnswerVia, text
   if (text?.trim() && !askedBack) for (const id of menuIds) if (!answers.get(id)) answers.set(id, text.trim());
   void markQueued(responseRefs(menuIds, []), { log, expand: true, answers, askedBack });
   setTimeout(() => void deleteStalePointers(), 1_500); // card delete-answered-pointers
-  needsYou?.schedule(1_000);
+  onOwnerStepChanged();
 }
 async function noteOwnerAnswer(msg: Message, asOwner: { restored?: boolean; menuIds?: string[] } | undefined): Promise<void> {
   try {
@@ -7167,8 +7264,14 @@ client.on(Events.MessageReactionRemove, (r, user) => {
 });
 client.on(Events.MessageCreate, (msg) => {
   if (needsYou && msg.channelId === FIRSTMATE_CHANNEL_ID) needsYou.onMessage(msg);
-  // Card master-queue-auto-forward-firstmate: accidental owner messages in 📋-master-queue move to FIRSTMATE and route normally.
-  if (shouldForwardMasterQueueMessage(msg, { masterQueueChannelId, firstmateChannelId: FIRSTMATE_CHANNEL_ID, ownerId: OWNER_ID })) {
+  // Cards master-queue-auto-forward-firstmate & forward-finished-jobs-usage-to-firstmate:
+  // accidental owner messages in 📋-master-queue, ✅-finished-jobs, or 📊-usage move to FIRSTMATE and route normally.
+  const forwardCfg = {
+    sourceChannelIds: [masterQueueChannelId, finishedJobsChannelId, usageChannelId],
+    firstmateChannelId: FIRSTMATE_CHANNEL_ID,
+    ownerId: OWNER_ID,
+  };
+  if (shouldForwardMasterQueueMessage(msg, forwardCfg)) {
     void forwardMasterQueueMessage(
       {
         id: msg.id,
@@ -7180,7 +7283,7 @@ client.on(Events.MessageCreate, (msg) => {
         delete: () => msg.delete(),
         reply: (payload) => msg.reply(payload),
       },
-      { masterQueueChannelId, firstmateChannelId: FIRSTMATE_CHANNEL_ID, ownerId: OWNER_ID },
+      forwardCfg,
       {
         getFirstmateChannel: async () => {
           const fm = await privateChannel(FIRSTMATE_CHANNEL_ID).catch(() => null);
@@ -7284,6 +7387,7 @@ async function handleApproveButton(i: ButtonInteraction): Promise<void> {
   }
   const id = i.customId.slice(APPROVE_PREFIX.length);
   const r = approvals.approveButton(id, "the owner");
+  if (r !== "unknown" && r !== "off") onOwnerStepChanged();
   log(`approve-button: ${id} -> ${r}`);
   const text = {
     started: `▶️ \`${id}\` approved — running. The result follows here.`,
@@ -7299,6 +7403,14 @@ async function handleApproveButton(i: ButtonInteraction): Promise<void> {
   await i.followUp({ content: text, ...QUIET });
 }
 
+const crownLogin = new CrownLogin(
+  async () => {
+    const ch = FIRSTMATE_CHANNEL_ID ? await client.channels.fetch(FIRSTMATE_CHANNEL_ID).catch(() => null) : null; // FIRSTMATE channel
+    return ch?.isSendable() ? ch : null;
+  },
+  (id) => id === OWNER_ID,
+  log,
+);
 // Personal email + calendar feeds (card personal-email-feed, docs/designs/personal-email-feed.md): off without config.personalFeed.
 const PFEED_CFG = CONFIG.personalFeed;
 const personalFeed = PFEED_CFG
@@ -7335,6 +7447,33 @@ const personalFeed = PFEED_CFG
       alert: (text, quiet) => sendOpsAlert(text, quiet),
     })
   : null;
+// Nightly daily-skill-bot AAR fix proposals approve/reject queue (card greg-nightly-aar-queue).
+const aarQueue = new AarProposalQueue({
+  runsDir: process.env.OMP_AAR_RUNS_DIR ?? join(homedir(), ".local", "state", "daily-skill-bot", "runs"),
+  stateFile: join(STATE_DIR, "aar-proposals.json"),
+  fmDir: FM_DIR,
+  fmBin: FM_BIN,
+  dashboardUrl: DASHBOARD_BASE_URL,
+  ownerId: OWNER_ID,
+  botUserId: () => client.user?.id,
+  isAlertsPaused: () => readPause() !== null,
+  getChannel: async (): Promise<AarChannel | null> => {
+    if (!DEV_CHANNEL_ID || !client.isReady()) return null;
+    const ch = await privateChannel(DEV_CHANNEL_ID);
+    if (!ch || !("messages" in ch)) return null;
+    return {
+      channelId: DEV_CHANNEL_ID,
+      send: async (p) => {
+        const m = own(await ch.send(p as unknown as Parameters<typeof ch.send>[0]));
+        return { id: m.id, url: m.url };
+      },
+      edit: async (mid, p) => {
+        await ch.messages.edit(mid, p as unknown as Parameters<typeof ch.messages.edit>[1]);
+      },
+    };
+  },
+  log,
+});
 // OMP session commands (card omp-discord-commands-build, owner pick 2026-10-21). Phases are switched on one by
 // one after their live test (SESSION_PHASES); src/sessioncmds.ts holds the commands, docs/omp-commands.md the routes.
 const SESSION_PHASES = 3;
@@ -7467,6 +7606,7 @@ const STAT_COMMANDS: (ApplicationCommandDataResolvable & { name: string })[] = [
         options: [{ type: ApplicationCommandOptionType.String as const, name: "blind", description: "Blind or room, e.g. office, living room, master bedroom 2 (default: all)", required: false, max_length: 60 }],
       },
       { name: "radio", description: "Lofi Radio status and recent log" },
+      { name: "crown", description: "Market Newsletter open and closed trades" },
       { name: "updates", description: "Pending repo and AUR updates (list only)" },
       { name: "mac", description: "Is the Mac reachable, uptime and battery" },
       { name: "automations", description: "All timers (rig + RemoteVPS): next/last run, result; Run now / Pause / Resume" },
@@ -7821,6 +7961,7 @@ async function handleStatCommand(i: ChatInputCommandInteraction): Promise<void> 
       : name === "remind" ? await rig.remind(i.options.getString("what", true))
       : name === "nest" ? await rig.nest()
       : name === "radio" ? await rig.radio((s) => redact(s).text)
+      : name === "crown" ? await rig.crown()
       : name === "updates" ? await rig.updates()
       : name === "mac" ? await rig.mac()
       : await rigReport(name as StatKind);
@@ -8130,6 +8271,14 @@ client.on(Events.InteractionCreate, (i) => {
     (i.isButton() ? personalFeed.onButton(i) : personalFeed.onModal(i as ModalSubmitInteraction)).catch((e) => log(`personal-feed error: ${(e as Error).message}`));
     return;
   }
+  if (i.isButton() && i.customId.startsWith(AAR_PREFIX)) {
+    aarQueue.onButton(i).catch((e) => void tapFailed(i, "aar-button", e, log));
+    return;
+  }
+  if ((i.isButton() || i.isModalSubmit()) && i.customId.startsWith(CROWN_PREFIX)) {
+    (i.isButton() ? crownLogin.onButton(i) : crownLogin.onModal(i as ModalSubmitInteraction)).catch((e) => log(`crown-login error: ${(e as Error).message}`));
+    return;
+  }
   if (i.isButton() && i.customId.startsWith(RESUME_PREFIX)) {
     handleResumeButton(i).catch((e) => void tapFailed(i, "resume-button", e, log));
     return;
@@ -8226,7 +8375,7 @@ client.on(Events.InteractionCreate, (i) => {
   }
   if (i.isButton() && i.customId.startsWith(DENY_PREFIX)) {
     const allowed = buttonAllowed({ userId: i.user.id, ownerId: OWNER_ID, guildId: i.guildId, ownGuildId: GUILD_ID, isDM: !i.inGuild(), messageAuthorId: i.message.author.id, botId: client.user?.id });
-    handleDenyPress(i, { allowed, deny: (id, by) => approvals.deny(id, by, "denied"), row: approvalRow, log }).catch((e) => void tapFailed(i, "deny-button", e, log));
+    handleDenyPress(i, { allowed, deny: (id, by) => { const r = approvals.deny(id, by, "denied"); if (r === "cancelled") onOwnerStepChanged(); return r; }, row: approvalRow, log }).catch((e) => void tapFailed(i, "deny-button", e, log));
     return;
   }
   if (i.isButton() && i.customId.startsWith(APPROVE_PREFIX)) {
@@ -8331,10 +8480,12 @@ async function finishPickupMessage(p: PickupMessageRef, outcome: "cleared" | "ex
   return finishPickupMessageImpl(p, outcome, pickupMessageDeps());
 }
 secretDrops.onExpired = (d) => {
+  onOwnerStepChanged();
   void clearDropCards(d, "expired");
   void finishDropMessage(d, "expired");
 };
 secretPickups.onExpired = (p) => {
+  onOwnerStepChanged();
   enqueuePickupEdit(p.id, () => finishPickupMessage(p, "expired"));
 };
 setInterval(() => { secretDrops.sweep(); secretPickups.sweep(); }, 60_000).unref?.();
@@ -8361,6 +8512,13 @@ let serveCheckAbort: AbortController | null = null;
 const httpDeps: Parameters<typeof startHttp>[0] = {
   observability: { hub: turboHub, registry: getBotRegistry() },
   feedFlush: personalFeed ? () => void personalFeed.wake() : undefined,
+  aarQueue: {
+    list: (status) => aarQueue.list(status),
+    counts: () => aarQueue.counts(),
+    sync: () => aarQueue.sync(),
+    approve: (id, by) => aarQueue.approve(id, by),
+    reject: (id, by, note) => aarQueue.reject(id, by, note),
+  },
   // Card autogrind-auto-decider: /post `decided` (a session decided a non-gate question itself).
   postDecision: (channelId, d, card) => postSessionDecision(channelId, d, card),
   isPrivateChannel: async (id) => {
@@ -8420,6 +8578,9 @@ const httpDeps: Parameters<typeof startHttp>[0] = {
     const sink: SendSink = { messages: [], asks: [], ...(opts?.card ? { card: opts.card } : {}) };
     await sendText(ch, text, undefined, replyTo, false, undefined, undefined, files, undefined, undefined, undefined, undefined, alert, sink);
     if (opts?.card) for (const a of sink.asks) asks.setCard(a.setId, opts.card);
+    if (channelId === DEV_CHANNEL_ID && DAILY_AAR_POST_RE.test(text)) {
+      void aarQueue.sync().catch((e: Error) => log(`aar-queue sync after post: ${e.message}`));
+    }
     return postResult(sink);
   },
   messages: async (channelId, limit, before) => {
@@ -8470,6 +8631,7 @@ const httpDeps: Parameters<typeof startHttp>[0] = {
       void clearDropCards(old, "expired");
       void finishDropMessage(old, "expired");
     }
+    onOwnerStepChanged();
     ownerNtfy(`secret:${d.id}`, "authentication", `Secret needed: ${d.name}`, m.url, { log });
     log(`secret-drop: link for "${d.name}" → ${d.dest} (expires in ${mins} min)`);
     return { id: d.id, url, expiresAt: d.expiresAt, message: m.url };
@@ -8564,8 +8726,10 @@ const httpDeps: Parameters<typeof startHttp>[0] = {
   },
   closeAsks: (setIds, reason) => {
     const done = asks.close(setIds, reason === "asked-again" ? "asked-again" : "closed");
-    if (done.length) log(`asks closed by request (${reason}): ${done.join(", ")}`);
-    // Card ux-one-menu-per-card: the job already posted this question again in another channel: the old menus link it.
+    if (done.length) {
+      log(`asks closed by request (${reason}): ${done.join(", ")}`);
+      onOwnerStepChanged();
+    }
     // Marked before any edit starts, so stripClosedMenus below leaves those messages to the move.
     const open = asks.openSets();
     const moves = done.flatMap((id) => {
@@ -8633,10 +8797,12 @@ try {
       enqueuePickupEdit(p.id, () => updatePickupCopiedMessage(p));
     },
     onCleared: (p) => {
+      onOwnerStepChanged();
       enqueuePickupEdit(p.id, () => finishPickupMessage(p, "cleared"));
     },
     log,
     onReceived: (d) => {
+      onOwnerStepChanged();
       void clearDropCards(d, "received");
       if (!d.channelId) return;
       // The form message turns into the receipt; only if that edit fails is a separate receipt posted.

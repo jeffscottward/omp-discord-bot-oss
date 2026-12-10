@@ -1,0 +1,1 @@
+Run an AAR: We uploaded 500 records to the CRM `/bulk` endpoint in one POST. The endpoint returned HTTP 200 OK, so our sync marked all 500 synced, but only 100 rows were actually persisted because the API silently truncates arrays above 100.

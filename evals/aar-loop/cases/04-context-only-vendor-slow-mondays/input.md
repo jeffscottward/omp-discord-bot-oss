@@ -1,0 +1,1 @@
+Run an AAR: Our weekly data export took 14 minutes instead of 4 minutes because the upstream vendor's analytics API always runs maintenance snapshots on Monday mornings between 08:00 and 10:00 UTC. Nothing failed, no timeouts tripped, and our client code doesn't need changes.

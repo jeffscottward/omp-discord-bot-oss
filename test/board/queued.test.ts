@@ -12,12 +12,12 @@ const cards: Card[] = [
   { id: "ask-card", s: "open", q: link("100000000000000101") },
   { id: "src-card", s: "waiting", src: link("100000000000000102") },
   { id: "chan-only", s: "waiting", src: `https://discord.com/channels/${G}/100000000000000103` },
-  { id: "blocked-card", s: "blocked", src: link("100000000000000257") },
+  { id: "blocked-card", s: "blocked", src: link("1450000000083886080") },
   { id: "busy", s: "running", q: link("100000000000000104") },
-  { id: "gate-leaps", s: "waiting", t: "Normal gate- prefix card", src: link("100000000000000258") },
-  { id: "explicit-gate", s: "waiting", gate: true, src: link("100000000000000259") },
-  { id: "title-gate", s: "waiting", t: "Gate: pause", src: link("100000000000000260") },
-  { id: "timed", s: "waiting", until: "2099-10-20T09:30:00-04:00", src: link("100000000000000261") },
+  { id: "gate-leaps", s: "waiting", t: "Normal gate- prefix card", src: link("1450000000088080384") },
+  { id: "explicit-gate", s: "waiting", gate: true, src: link("1450000000096468992") },
+  { id: "title-gate", s: "waiting", t: "Gate: pause", src: link("1450000000100663296") },
+  { id: "timed", s: "waiting", until: "2099-10-20T09:30:00-04:00", src: link("1450000000092274688") },
 ];
 
 describe("queued: references", () => {
@@ -42,12 +42,12 @@ describe("queued: matching", () => {
   test("menu message id matches q; replied-to id matches src", () => {
     expect(matchCards(cards, responseRefs(["100000000000000101"], []))).toEqual(["ask-card"]);
     expect(matchCards(cards, responseRefs(["100000000000000102"], []))).toEqual(["src-card"]);
-    expect(matchCards(cards, responseRefs(["100000000000000257"], []))).toEqual(["blocked-card"]);
+    expect(matchCards(cards, responseRefs(["1450000000083886080"], []))).toEqual(["blocked-card"]);
   });
 
   test("reply to a bot message with 'Still waiting' links marks only the replied-to card", () => {
     // main.ts passes the replied-to id + the owner's own text; the bot reply's links are not scanned.
-    const botReply = { id: "100000000000000262" };
+    const botReply = { id: "1450000000104857600" };
     const items: Card[] = [...cards, { id: "reply-card", s: "open", q: link(botReply.id) }];
     expect(matchCards(items, responseRefs(["100000000000000199", botReply.id], ["ok"]))).toEqual(["reply-card"]);
   });
@@ -58,8 +58,8 @@ describe("queued: matching", () => {
 
   test("never matches other states, time gates, channel-only links or no refs", () => {
     expect(matchCards(cards, responseRefs(["100000000000000104"], []))).toEqual([]);
-    expect(matchCards(cards, responseRefs(["100000000000000258"], []))).toEqual(["gate-leaps"]);
-    expect(matchCards(cards, responseRefs(["100000000000000261", "100000000000000259", "100000000000000260"], ["⚓ item:explicit-gate ⚓ item:title-gate ⚓ item:timed ⚓ item:busy"]))).toEqual([]);
+    expect(matchCards(cards, responseRefs(["1450000000088080384"], []))).toEqual(["gate-leaps"]);
+    expect(matchCards(cards, responseRefs(["1450000000092274688", "1450000000096468992", "1450000000100663296"], ["⚓ item:explicit-gate ⚓ item:title-gate ⚓ item:timed ⚓ item:busy"]))).toEqual([]);
     expect(matchCards(cards, responseRefs(["100000000000000103"], []))).toEqual([]);
     expect(matchCards(cards, responseRefs([], []))).toEqual([]);
   });
@@ -161,19 +161,19 @@ describe("queued: fm writes", () => {
 
 describe("queued: answered menu clears a blocked card (card answered-menu-clears-block)", () => {
   const blocked: Card[] = [
-    { id: "blk", s: "partial", q: link("100000000000000263"), src: link("100000000000000264") },
-    { id: "other", s: "partial", src: link("100000000000000265") },
+    { id: "blk", s: "partial", q: link("1450000000331350016"), src: link("1450000000339738624") },
+    { id: "other", s: "partial", src: link("1450000000335544320") },
   ];
   const B = new Map([["blk", 1000], ["other", 1000]]);
   test("a partial card matches only by its q menu, only while blocked and not yet answered", () => {
-    expect(matchCards(blocked, responseRefs(["100000000000000263"], []), B)).toEqual(["blk"]);
-    expect(matchCards(blocked, responseRefs(["100000000000000265", "100000000000000264"], ["⚓ item:other"]), B)).toEqual([]);
-    expect(matchCards(blocked, responseRefs(["100000000000000263"], []))).toEqual([]); // no blocked receipt: in progress
-    expect(matchCards([{ ...blocked[0]!, queued: 2000 }], responseRefs(["100000000000000263"], []), B)).toEqual([]); // answered already
+    expect(matchCards(blocked, responseRefs(["1450000000331350016"], []), B)).toEqual(["blk"]);
+    expect(matchCards(blocked, responseRefs(["1450000000335544320", "1450000000339738624"], ["⚓ item:other"]), B)).toEqual([]);
+    expect(matchCards(blocked, responseRefs(["1450000000331350016"], []))).toEqual([]); // no blocked receipt: in progress
+    expect(matchCards([{ ...blocked[0]!, queued: 2000 }], responseRefs(["1450000000331350016"], []), B)).toEqual([]); // answered already
   });
   test("answeredBlockedRefs lists q ids of partial cards whose menu is answered", () => {
-    const answers = new Map([["100000000000000263", "4 Hold"]]);
-    expect(answeredBlockedRefs([...blocked, { id: "w", s: "waiting", q: link("100000000000000263") }], answers, B)).toEqual(["100000000000000263"]);
+    const answers = new Map([["1450000000331350016", "4 Hold"]]);
+    expect(answeredBlockedRefs([...blocked, { id: "w", s: "waiting", q: link("1450000000331350016") }], answers, B)).toEqual(["1450000000331350016"]);
     expect(answeredBlockedRefs(blocked, answers, new Map())).toEqual([]);
   });
   test("answeredNote cuts long answers", () => {
@@ -204,7 +204,7 @@ describe("queued: answered menu clears a blocked card (card answered-menu-clears
       mkdirSync(receipts);
       writeFileSync(join(receipts, "blk.json"), JSON.stringify({ card: "blk", result: "blocked", tsMs: 1000 }));
       const now = new Date(2026, 10, 5, 9, 7).getTime();
-      const got = await markQueued({ messageIds: ["100000000000000263"], itemIds: [] }, { file: items, fm, now, receipts, answers: new Map([["100000000000000263", "4 Hold"]]) });
+      const got = await markQueued({ messageIds: ["1450000000331350016"], itemIds: [] }, { file: items, fm, now, receipts, answers: new Map([["1450000000331350016", "4 Hold"]]) });
       expect(got).toEqual(["blk"]);
       expect(readFileSync(calls, "utf8").trim().split("\n")).toEqual([`field blk queued ${now}`, "set blk partial 📨 answered 09:07: 4 Hold --from blocked,waiting,open,partial", "q blk -"]);
     } finally {
@@ -217,15 +217,15 @@ test("asked back: a blocked card on the menu is not matched (card answered-menu-
   const dir = mkdtempSync(join(tmpdir(), "queued-"));
   try {
     const items = join(dir, "items.json");
-    writeFileSync(items, JSON.stringify({ items: [{ id: "blk", s: "partial", q: link("100000000000000263") }] }));
+    writeFileSync(items, JSON.stringify({ items: [{ id: "blk", s: "partial", q: link("1450000000331350016") }] }));
     const receipts = join(dir, "receipts");
     mkdirSync(receipts);
     writeFileSync(join(receipts, "blk.json"), JSON.stringify({ card: "blk", result: "blocked", tsMs: 1000 }));
     const fm = join(dir, "fm");
     writeFileSync(fm, "#!/bin/sh\nexit 0\n");
     chmodSync(fm, 0o755);
-    expect(await markQueued({ messageIds: ["100000000000000263"], itemIds: [] }, { file: items, fm, receipts, askedBack: true })).toEqual([]);
-    expect(await markQueued({ messageIds: ["100000000000000263"], itemIds: [] }, { file: items, fm, receipts })).toEqual(["blk"]);
+    expect(await markQueued({ messageIds: ["1450000000331350016"], itemIds: [] }, { file: items, fm, receipts, askedBack: true })).toEqual([]);
+    expect(await markQueued({ messageIds: ["1450000000331350016"], itemIds: [] }, { file: items, fm, receipts })).toEqual(["blk"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -16,13 +16,13 @@ import fm_netns  # noqa: E402
 IP_JSON = json.dumps([
     {"ifname": "lo", "addr_info": [{"family": "inet", "local": "127.0.0.1"}, {"family": "inet6", "local": "::1"}]},
     {"ifname": "eth0", "addr_info": [{"family": "inet", "local": "192.168.1.5"}, {"family": "inet6", "local": "fe80::1"}]},
-    {"ifname": "tailscale0", "addr_info": [{"family": "inet", "local": "100.74.0.9"}, {"family": "inet6", "local": "fd7a::9"}]},
+    {"ifname": "tailscale0", "addr_info": [{"family": "inet", "local": "100.64.0.11"}, {"family": "inet6", "local": "fd7a::9"}]},
 ])
 
 
 class NetnsUnit(unittest.TestCase):
     def test_host_addresses_skip_loopback_and_link_local(self) -> None:
-        self.assertEqual(fm_netns.host_own_addresses(IP_JSON), ["192.168.1.5/32", "100.74.0.9/32", "fd7a::9/128"])
+        self.assertEqual(fm_netns.host_own_addresses(IP_JSON), ["192.168.1.5/32", "100.64.0.11/32", "fd7a::9/128"])
         self.assertEqual(fm_netns.host_own_addresses("not json"), [])
 
     def test_pasta_argv_allow_list(self) -> None:

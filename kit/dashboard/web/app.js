@@ -268,7 +268,7 @@ function changedMs(i) {
 // ?since= (+ ?by=run:<id>): cards this reply's run changed. Without by, fm-autoclear edits (by: autoclear) are left out.
 function writes(i) { const h = Array.isArray(i.hist) && i.hist.length ? i.hist : [{by: i.by, cts: changedMs(i)}]; return h.filter(w => w && +w.cts > since); }
 const isNew = i => since != null && writes(i).some(w => byRun ? w.by === byRun : w.by !== "autoclear");
-const CODE_MAPS = {vertex: "vertex", "vertex-ui": "vertex", "glen-ross": "glen-ross-os", discord: "omp-discord-bot", firstmate: "omp-discord-bot", dashboard: "omp-discord-bot", infra: "omp-discord-bot"}; // stack -> folder under /reports/code-maps/ (written by scripts/code-maps/refresh.mjs)
+const CODE_MAPS = {vertex: "vertex", "vertex-ui": "vertex", "example-org": "example-org-os", discord: "omp-discord-bot", firstmate: "omp-discord-bot", dashboard: "omp-discord-bot", infra: "omp-discord-bot"}; // stack -> folder under /reports/code-maps/ (written by scripts/code-maps/refresh.mjs)
 // Card parked-card-trace-autostart (owner 2026-11-26): every parked (backlog), blocked or planned card shows a trace:
 // why it is parked, what starts it (autogrind / a job / the owner) and where it came from. The hold list comes from
 // fm-autogrind's gates.json (running.json autogrind.gates); an owner gate gets a real button to its menu.
@@ -320,7 +320,7 @@ function traceBox(i) {
   return b;
 }
 function normAnsUrl(u) {
-  return String(u || "").trim().replace(/[.,;:)]+$/, "").replace(/tail752186\.ts\.net/g, "example-tailnet.ts.net");
+  return String(u || "").trim().replace(/[.,;:)]+$/, "").replace(/tail000000\.ts\.net/g, "example-tailnet.ts.net");
 }
 function ansLinkLabel(u) {
   if (/\/reports\//.test(u)) return "📄 Open report ↗";
@@ -455,7 +455,7 @@ function card(i) {
   if (js.length || us.length || i.s === "running") {
     const chips = el("div", "chips");
     js.forEach(j => { const w = j.status === "working" && !jobIdle(j); const x = el("button", "chip " + (w || jobIdle(j) ? "job" : "ok"), (jobIdle(j) ? "⚠️ Idle " + jobIdle(j) + ": " : w ? "🔄 Working: " : "✅ Finished: ") + jobName(j) + " →"); x.type = "button"; x.dataset.job = j.id; x.title = "Show this job in ⚙️ Running"; chips.append(x); });
-    us.forEach(u => { const w = u.state === "running"; const x = el("button", "chip " + (w ? "job" : u.state === "failed" ? "" : "un"), (w ? "🔄 Working: " : u.state === "failed" ? "❌ Failed: " : sched(u) ? "🗓️ Scheduled: " : "⏱️ Queued: ") + u.unit.replace(/\.service$/, "") + (!w && u.next ? (sched(u) ? " · " + whenAbs(u.next) : " · next " + untilShort(u.next)) : "") + " →"); x.type = "button"; x.dataset.svc = svcKey(u); x.title = "Show this " + (u.host === "remote-vps" ? "RemoteVPS " : "") + "unit in ⚙️ Running"; chips.append(x); });
+    us.forEach(u => { const w = u.state === "running"; const x = el("button", "chip " + (w ? "job" : u.state === "failed" ? "" : "un"), (w ? "🔄 Working: " : u.state === "failed" ? "❌ Failed: " : sched(u) ? "🗓️ Scheduled: " : "⏱️ Queued: ") + u.unit.replace(/\.service$/, "") + (!w && u.next ? (sched(u) ? " · " + whenAbs(u.next) : " · next " + untilShort(u.next)) : "") + " →"); x.type = "button"; x.dataset.svc = svcKey(u); x.title = "Show this " + (u.host === "remotevps" ? "RemoteVPS " : "") + "unit in ⚙️ Running"; chips.append(x); });
     if (i.model) { const neon = /gemini|neon|antigravity/i.test(i.model); chips.append(el("span", "chip", (neon ? "♊ Model: " : "🧠 Model: ") + (i.model === "default" ? "Claude (default)" : i.model.replace(/^.*\//, "")))); } // card autogrind-dual-model-throughput
     // Card unitheal-watch-chip (owner 2026-11-25): a unit-down card held by unitheal has no agent job of its own: the
     // self-heal step works on it. Zero-idle (card zero-idle-audit): it retries a network fault at once and starts the
@@ -630,10 +630,10 @@ function drawItems(q) {
     const kt = keepEq("tagbar", tb); if (otb !== kt) { if (otb) otb.remove(); $("q").after(kt); } }
   else if (otb) otb.remove();
   const ag = agOnly ? new Set((RUN && RUN.autogrind && RUN.autogrind.cards) || []) : null;
-  const list = D.items.filter(i => (!ag || ag.has(i.id)) && tagF.every(t => tagsOf(i).includes(t)) && ((q || ag ? inFilterAll(i, f) : inFilter(i, f)) || opened(i)) && (!q || JSON.stringify(i, (k, v) => k[0] === "_" ? undefined : v).toLowerCase().includes(q)))
+  const list = D.items.filter(i => (!ag || ag.has(i.id || i._id)) && tagF.every(t => tagsOf(i).includes(t)) && ((q || ag ? inFilterAll(i, f) : inFilter(i, f)) || opened(i)) && (!q || JSON.stringify(i, (k, v) => k[0] === "_" ? undefined : v).toLowerCase().includes(q)))
     .sort((a, b) => gi(grp(a)) - gi(grp(b)) || (grp(a) === "scheduled" && grp(b) === "scheduled" ? nextFire(a) - nextFire(b) : 0) || (b.owner ? 1 : 0) - (a.owner ? 1 : 0));
   const kids = [], needsFold = (f === "all" && !q) || f === "waiting";
-  if (!list.length) { topStrips(needsFold, kids, null); kids.push(keepEq("empty", el("div", "empty", f === "open" ? "No unanswered questions. ✅" : f === "waiting" ? "Nothing needs you right now. ✅" : f === "scheduled" ? "No scheduled timer jobs. ✅" : tagF.length ? "No cards tagged " + tagF.map(t => "#" + t).join(" + ") + " here." : "No items match."))); setKids(l, kids); return; }
+  if (!list.length) { topStrips(needsFold, kids, null); kids.push(keepEq("empty", el("div", "empty", tagF.length ? "No cards tagged " + tagF.map(t => "#" + t).join(" + ") + " here." : q ? "No items match." : agOnly && RUN && ag && ag.size === 0 ? "No cards started by autogrind today." : f === "done" && !agOnly ? "No cards finished in the last 12 h." : f === "open" ? "No unanswered questions. ✅" : f === "waiting" ? "Nothing needs you right now. ✅" : f === "scheduled" ? "No scheduled timer jobs. ✅" : "No items match."))); setKids(l, kids); return; }
   // Owner 2026-11-02 (card dashboard-perf): every view is grouped and every group folds; Group by state or stack.
   const gb = groupBy("items", "state"), view = "items/" + f + "/" + gb;
   const bar = keepEq("bar", foldBar(view, [["state", "State"], ["stack", "Stack"]], gb, v => setGroupBy("items", v)));
@@ -723,7 +723,7 @@ function jobsFor(i) {
 }
 const svcKey = u => "svc-" + u.host + "-" + String(u.unit).replace(/[^A-Za-z0-9_-]/g, "_");
 // ---------- service groups (accordion; ?svc=RemoteVPS,Trading,!Maintenance = opened / !closed against the default) ----------
-const svcGroup = u => u.host === "remote-vps" ? "RemoteVPS" : (u.group || "Other");
+const svcGroup = u => u.host === "remotevps" ? "RemoteVPS" : (u.group || "Other");
 const svcGroupLabel = g => g === "RemoteVPS" ? "RemoteVPS (read-only over ssh)" : g;
 const svcGroupFailed = g => ((RUN && RUN.services) || []).some(u => svcGroup(u) === g && u.state === "failed");
 const svcIsOpen = g => svcOpenX.has(g) || (svcGroupFailed(g) && !svcClosedX.has(g));
@@ -775,7 +775,7 @@ function svcRow(s) {
   const c = el("div", "c sv " + s.state); c.id = svcKey(s);
   c.append(el("b", null, (s.badge === "Down" ? "🔴 Down" : (SS[s.state] || s.state) + (s.badge ? " · " + s.badge : "")) + " · " + s.unit.replace(/\.service$/, "")), textTree(s.desc || "", "m"));
   const meta = el("div", "meta2");
-  meta.append(el("span", null, s.host === "remote-vps" ? "🖥️ RemoteVPS" : "🖥️ rig"));
+  meta.append(el("span", null, s.host === "remotevps" ? "🖥️ RemoteVPS" : "🖥️ rig"));
   if (s.state === "running" && s.since) meta.append(el("span", null, "▶️ up " + (/^\d+[mhd]$/.test(ago(s.since)) ? ago(s.since) : "since " + ago(s.since))));
   else if (s.lastStart) meta.append(el("span", null, "🕒 last run " + ago(s.lastStart) + (s.result && s.result !== "success" ? " (" + s.result + (s.exitStatus && s.exitStatus !== "0" ? ", exit " + s.exitStatus : "") + ")" : "")));
   if (s.next) meta.append(el("span", null, "⏭️ next " + untilShort(s.next)));
@@ -866,11 +866,11 @@ function drawRunning(q) {
   }
   if (rf === "all" || rf === "services" || rf === "failed") {
     const rows = [];
-    const qv = RUN.remote-vps || {};
+    const qv = RUN.remotevps || {};
     if (qv.ok === false) rows.push(el("div", "note", "⚠️ RemoteVPS did not answer; its rows are from its last answer (" + (qv.lastOk ? ago(qv.lastOk) : "never") + ")."));
     const force = !!q || rf === "failed"; // search or the ❌ filter shows every matching group open (not saved)
     const shown = svcs.filter(x => (rf !== "failed" || x.state === "failed") && (!svcKind || rf !== "services" || (svcKind === "timer") === !!x.timer));
-    const gkey = sgb === "state" ? (x => x.state || "unknown") : sgb === "host" ? (x => x.host === "remote-vps" ? "RemoteVPS" : "rig") : svcGroup;
+    const gkey = sgb === "state" ? (x => x.state || "unknown") : sgb === "host" ? (x => x.host === "remotevps" ? "RemoteVPS" : "rig") : svcGroup;
     const groups = [], byG = {};
     shown.forEach(x => { const g = gkey(x); if (!byG[g]) { byG[g] = []; groups.push(g); } byG[g].push(x); });
     if (sgb === "state") groups.sort((a, b) => (a === "failed" ? -1 : 0) - (b === "failed" ? -1 : 0) || a.localeCompare(b));
@@ -1150,7 +1150,7 @@ function md(text, baseUrl) {
   }
   return out.join("\n");
 }
-// Owner 2026-11-09 (card dash-report-dark-bg, msg 100000000000000127): nothing white behind a report page, e.g. on the
+// Owner 2026-11-09 (card dash-report-dark-bg, msg 1450000000553648128): nothing white behind a report page, e.g. on the
 // iOS pull-down. Dark dashboard: only the canvas around the report goes dark (viewer container, iframe, the report's
 // <html>); the report body keeps its own colours. A report with no background of its own keeps white on its body.
 function reportBg(fr, d) {
@@ -1492,7 +1492,7 @@ setInterval(() => { if (!document.hidden) loadOverseer(); }, 60000);
 // ---------- 🚧 Main blocker (owner 2026-11-04, card mq-main-blocker): mainblocker.json from the Discord bot's 📋 Master queue ----------
 // The same blockers and line as the board: the largest one, then up to 2 more as smaller lines; hidden when none
 // qualifies (>= 3 jobs held up or a wait > 60 min) or the file is older than 15 min (the bot rewrites it every 5 min).
-// Owner 2026-11-04 (msg 100000000000000125): the section sits directly ABOVE ✍️ Needs you (topStrips), as on the board.
+// Owner 2026-11-04 (msg 1450000000411041792): the section sits directly ABOVE ✍️ Needs you (topStrips), as on the board.
 let MB = null, mbText = "";
 function mainBlockerStrip() {
   const bs = MB && Array.isArray(MB.blockers) ? MB.blockers.slice(0, 3) : [];
@@ -1586,7 +1586,7 @@ const laneOf = i => i.stack || i.area || "other";
 const CODE_MAP_LINKS = [
   {id: "omp-discord-bot", label: "🤖 OMP Discord Bot", path: "/reports/code-maps/omp-discord-bot/index.html"},
   {id: "vertex", label: "📈 Vertex", path: "/reports/code-maps/vertex/index.html"},
-  {id: "glen-ross-os", label: "🏛️ Example Org OS", path: "/reports/code-maps/glen-ross-os/index.html"},
+  {id: "example-org-os", label: "🏛️ Example Org OS", path: "/reports/code-maps/example-org-os/index.html"},
 ];
 function buildCodeMapsStrip() {
   const bar = el("div", "cm-strip"); bar.id = "code-maps-strip";

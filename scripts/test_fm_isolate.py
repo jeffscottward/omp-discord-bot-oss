@@ -6,7 +6,7 @@ Verifies:
     🤖 labels, released service-deploy cards, and manual spawns.
   - SSH config sanitization (strips RemoteVPS/exec-node/IBKR/broker/Crown blocks, prepends deny block,
     hashes stripped HostNames with SHA-256 without storing plaintext IPs, preserves git/code aliases).
-  - Filesystem masking list (blocked SSH keys, ~/.ssh/config.* backups, ~/.config/newsletter-cli,
+  - Filesystem masking list (blocked SSH keys, ~/.ssh/config.* backups, ~/.config/crown-cli,
     ~/.config/vertex/* fail-closed with agent-viewer.env allowlisted).
   - Adversarial shim bypass checks (ssh/scp/sftp/rsync -F, -i, -J, -o, -e, direct IP).
   - End-to-end execution via env-shim fallback and live bwrap mount namespace (when available).
@@ -81,19 +81,19 @@ Host omarchy-mac
   IdentityFile ~/.ssh/id_ed25519_teleport
   IdentitiesOnly yes
 
-Host remote-vps
+Host remotevps
   HostName {SAMPLE_IP}
   User root
-  IdentityFile ~/.ssh/id_ed25519_remote-vps
+  IdentityFile ~/.ssh/id_ed25519_remotevps
   IdentitiesOnly yes
 
-Host remote-vps-ibkrmon-bridge
+Host remotevps-ibkrmon-bridge
   HostName {SAMPLE_IP}
   User ibkrmon
   IdentityFile ~/.ssh/ibkr_monitor_bridge
   IdentitiesOnly yes
 
-Host remote-vps-ibkrmon-2fa
+Host remotevps-ibkrmon-2fa
   HostName {SAMPLE_IP}
   User ibkrmon
   IdentityFile ~/.ssh/ibkr_monitor_2fa
@@ -111,7 +111,7 @@ def _make_fake_home(root: str) -> str:
     home = os.path.join(root, "home")
     ssh = os.path.join(home, ".ssh")
     vdir = os.path.join(home, ".config", "vertex")
-    cdir = os.path.join(home, ".config", "newsletter-cli")
+    cdir = os.path.join(home, ".config", "crown-cli")
     ibdir = os.path.join(home, ".config", "ibkr-gateway")
     lbin = os.path.join(home, ".local", "bin")
     for d in (ssh, vdir, cdir, ibdir, lbin):
@@ -124,10 +124,10 @@ def _make_fake_home(root: str) -> str:
     with open(os.path.join(ssh, "config"), "w", encoding="utf-8") as f:
         f.write(SAMPLE_SSH_CONFIG)
     for name, body in (
-        ("config.bak.remote-vps-20261008", "Host remote-vps\n  HostName 198.51.100.42\n"),
-        ("config.pre-teleport-123", "Host remote-vps\n"),
-        ("id_ed25519_remote-vps", "PRIVATE-REMOTE_VPS-KEY"),
-        ("id_ed25519_remote-vps.pub", "ssh-ed25519 AAA-remote-vps"),
+        ("config.bak.remotevps-20261008", "Host remotevps\n  HostName 198.51.100.42\n"),
+        ("config.pre-teleport-123", "Host remotevps\n"),
+        ("id_ed25519_remotevps", "PRIVATE-REMOTEVPS-KEY"),
+        ("id_ed25519_remotevps.pub", "ssh-ed25519 AAA-remotevps"),
         ("ibkr_monitor_bridge", "PRIVATE-IBKR-BRIDGE"),
         ("ibkr_monitor_2fa", "PRIVATE-IBKR-2FA"),
         ("vertex_engine_status_ed25519", "PRIVATE-ENGINE-KEY"),
@@ -218,45 +218,45 @@ class SanitizeSshAndMaskingTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.home = _make_fake_home(self.tmp)
 
-    def test_autogrind_strips_all_remote-vps_exec_ibkr_blocks_and_preserves_git(self):
+    def test_autogrind_strips_all_remotevps_exec_ibkr_blocks_and_preserves_git(self):
         san = fm_isolate.sanitize_ssh_config(SAMPLE_SSH_CONFIG, "autogrind", home=self.home)
         cfg = san["config"]
         self.assertIn("Host gitlab-rig", cfg)
         self.assertIn("Host github-liftgpt", cfg)
-        # Owner decision 2026-11-27 (card bwrap-harden-review-4): the Mac reaches the rig with no prompt -> blocked.
-        self.assertNotIn("Host omarchy-mac\n", cfg)
-        self.assertNotIn("100.64.0.10", cfg)
-        self.assertNotIn("id_ed25519_teleport", cfg)
+        # Owner decision 2026-12-10 (card fm-isolate-allow-omarchy-mac): omarchy-mac and teleport key are allowed.
+        self.assertIn("Host omarchy-mac\n", cfg)
+        self.assertIn("100.64.0.10", cfg)
+        self.assertIn("id_ed25519_teleport", cfg)
         self.assertIn("blocked-by-autogrind-isolation.invalid", cfg)
         self.assertNotIn(SAMPLE_IP, cfg)
         self.assertNotIn(SAMPLE_EXEC_IP, cfg)
-        self.assertNotIn("id_ed25519_remote-vps", cfg)
+        self.assertNotIn("id_ed25519_remotevps", cfg)
         self.assertNotIn("ibkr_monitor_bridge", cfg)
         self.assertNotIn("id_ed25519_exec_node", cfg)
-        self.assertEqual(len(san["stripped_hosts"]), 5)
-        self.assertIn(hashlib.sha256(b"100.64.0.10").hexdigest(), san["blocked_host_hashes"])
-        self.assertIn(os.path.join(self.home, ".ssh", "id_ed25519_teleport"), san["blocked_identity_files"])
+        self.assertEqual(len(san["stripped_hosts"]), 4)
+        self.assertNotIn(hashlib.sha256(b"100.64.0.10").hexdigest(), san["blocked_host_hashes"])
+        self.assertNotIn(os.path.join(self.home, ".ssh", "id_ed25519_teleport"), san["blocked_identity_files"])
         h_qvps = hashlib.sha256(SAMPLE_IP.encode()).hexdigest()
         h_exec = hashlib.sha256(SAMPLE_EXEC_IP.encode()).hexdigest()
         self.assertIn(h_qvps, san["blocked_host_hashes"])
         self.assertIn(h_exec, san["blocked_host_hashes"])
-        self.assertIn(os.path.join(self.home, ".ssh", "id_ed25519_remote-vps"), san["blocked_identity_files"])
+        self.assertIn(os.path.join(self.home, ".ssh", "id_ed25519_remotevps"), san["blocked_identity_files"])
         self.assertIn(os.path.join(self.home, ".ssh", "id_ed25519_exec_node"), san["blocked_identity_files"])
 
-    def test_service_deploy_keeps_remote-vps_and_strips_ibkr_and_exec_node(self):
+    def test_service_deploy_keeps_remotevps_and_strips_ibkr_and_exec_node(self):
         san = fm_isolate.sanitize_ssh_config(SAMPLE_SSH_CONFIG, "service-deploy", home=self.home)
-        self.assertNotIn("Host omarchy-mac\n", san["config"])
-        self.assertIn("*omarchy-mac*", san["config"].splitlines()[1])  # deny block resolves the alias to .invalid
+        self.assertIn("Host omarchy-mac\n", san["config"])
+        self.assertNotIn("*omarchy-mac*", san["config"].splitlines()[1])
         cfg = san["config"]
-        self.assertIn("Host remote-vps\n", cfg)
-        self.assertIn("id_ed25519_remote-vps", cfg)
+        self.assertIn("Host remotevps\n", cfg)
+        self.assertIn("id_ed25519_remotevps", cfg)
         self.assertNotIn("ibkr_monitor_bridge", cfg)
         self.assertNotIn("ibkr_monitor_2fa", cfg)
         self.assertNotIn("id_ed25519_exec_node", cfg)
         self.assertNotIn(SAMPLE_EXEC_IP, cfg)
         h_qvps = hashlib.sha256(SAMPLE_IP.encode()).hexdigest()
         h_exec = hashlib.sha256(SAMPLE_EXEC_IP.encode()).hexdigest()
-        # Shared remote-vps IP kept for service-deploy; exec-node IP stays hashed-blocked.
+        # Shared remotevps IP kept for service-deploy; exec-node IP stays hashed-blocked.
         self.assertNotIn(h_qvps, san["blocked_host_hashes"])
         self.assertIn(h_exec, san["blocked_host_hashes"])
 
@@ -283,12 +283,12 @@ class SanitizeSshAndMaskingTests(unittest.TestCase):
         )
         fset, dset = set(files), set(dirs)
         for must_hide in (
-            ".ssh/id_ed25519_remote-vps",
+            ".ssh/id_ed25519_remotevps",
             ".ssh/ibkr_monitor_bridge",
             ".ssh/ibkr_monitor_2fa",
             ".ssh/vertex_engine_status_ed25519",
             ".ssh/id_ed25519_exec_node",
-            ".ssh/config.bak.remote-vps-20261008",
+            ".ssh/config.bak.remotevps-20261008",
             ".ssh/config.pre-teleport-123",
             ".config/vertex-autopilot-agent-key",
             ".config/vertex/nautilus-worker-own-key",
@@ -321,23 +321,23 @@ class SanitizeSshAndMaskingTests(unittest.TestCase):
             ".config/omp-notify/config.json",
         ):
             self.assertNotIn(os.path.join(self.home, must_keep), fset, must_keep)
-        self.assertIn(os.path.join(self.home, ".ssh", "id_ed25519_teleport"), fset)
-        self.assertIn(os.path.join(self.home, ".config", "newsletter-cli"), dset)
+        self.assertNotIn(os.path.join(self.home, ".ssh", "id_ed25519_teleport"), fset)
+        self.assertIn(os.path.join(self.home, ".config", "crown-cli"), dset)
         self.assertIn(os.path.join(self.home, ".config", "omp-discord", "shortcut-key.bak.d"), dset)
         self.assertIn(os.path.join(self.home, ".config", "ibkr-gateway"), dset)
 
-    def test_service_deploy_keeps_remote-vps_key_but_masks_broker_and_ibkr(self):
+    def test_service_deploy_keeps_remotevps_key_but_masks_broker_and_ibkr(self):
         san = fm_isolate.sanitize_ssh_config(SAMPLE_SSH_CONFIG, "service-deploy", home=self.home)
         files, dirs = fm_isolate.collect_masked_paths(
             self.home, "service-deploy", extra_identity_files=san["blocked_identity_files"]
         )
         fset = set(files)
-        self.assertNotIn(os.path.join(self.home, ".ssh", "id_ed25519_remote-vps"), fset)
-        self.assertIn(os.path.join(self.home, ".ssh", "id_ed25519_teleport"), fset)
+        self.assertNotIn(os.path.join(self.home, ".ssh", "id_ed25519_remotevps"), fset)
+        self.assertNotIn(os.path.join(self.home, ".ssh", "id_ed25519_teleport"), fset)
         self.assertIn(os.path.join(self.home, ".ssh", "ibkr_monitor_bridge"), fset)
         self.assertIn(os.path.join(self.home, ".ssh", "vertex_engine_status_ed25519"), fset)
         self.assertIn(os.path.join(self.home, ".config", "vertex", "broker-arm-token"), fset)
-        self.assertIn(os.path.join(self.home, ".config", "newsletter-cli"), set(dirs))
+        self.assertIn(os.path.join(self.home, ".config", "crown-cli"), set(dirs))
 
 
 class ShimArgsTests(unittest.TestCase):
@@ -353,39 +353,39 @@ class ShimArgsTests(unittest.TestCase):
             tool, argv, profile=profile, ssh_config=self.cfg, blocked_hashes=self.hashes
         )
 
-    def test_blocks_remote-vps_exec_ibkr_ip_and_bypass_flags(self):
+    def test_blocks_remotevps_exec_ibkr_ip_and_bypass_flags(self):
         blocked_cases = [
-            ("ssh", ["remote-vps", "uptime"]),
-            ("ssh", ["root@remote-vps"]),
-            ("ssh", ["ssh://root@remote-vps:22"]),
+            ("ssh", ["remotevps", "uptime"]),
+            ("ssh", ["root@remotevps"]),
+            ("ssh", ["ssh://root@remotevps:22"]),
             ("ssh", [f"root@{SAMPLE_IP}", "id"]),
             ("ssh", [f"exec@{SAMPLE_EXEC_IP}"]),
-            ("ssh", ["remote-vps-ibkrmon-bridge"]),
+            ("ssh", ["remotevps-ibkrmon-bridge"]),
             ("ssh", ["exec-node-prod"]),
             ("ssh", ["-F", os.path.expanduser("~/.ssh/config"), "gitlab-rig"]),
             ("ssh", ["-F~/.ssh/config", "gitlab-rig"]),
-            ("ssh", ["-i", "~/.ssh/id_ed25519_remote-vps", "gitlab-rig"]),
+            ("ssh", ["-i", "~/.ssh/id_ed25519_remotevps", "gitlab-rig"]),
             ("ssh", ["-i~/.ssh/ibkr_monitor_bridge", "gitlab-rig"]),
-            ("ssh", ["-J", "remote-vps", "gitlab-rig"]),
-            ("ssh", ["-o", "ProxyJump=root@remote-vps", "gitlab-rig"]),
-            ("ssh", ["-o", "IdentityFile=~/.ssh/id_ed25519_remote-vps", "gitlab-rig"]),
+            ("ssh", ["-J", "remotevps", "gitlab-rig"]),
+            ("ssh", ["-o", "ProxyJump=root@remotevps", "gitlab-rig"]),
+            ("ssh", ["-o", "IdentityFile=~/.ssh/id_ed25519_remotevps", "gitlab-rig"]),
             ("ssh", ["-o", f"HostName={SAMPLE_IP}", "gitlab-rig"]),
             ("ssh", ["-o", f"ProxyCommand=nc {SAMPLE_IP} 22", "gitlab-rig"]),
             ("ssh", ["-o", "Include=~/.ssh/config", "gitlab-rig"]),
             ("ssh", ["-oInclude=/etc/ssh/ssh_config", "gitlab-rig"]),
-            ("scp", ["remote-vps:/etc/hosts", "."]),
+            ("scp", ["remotevps:/etc/hosts", "."]),
             ("scp", ["local.txt", f"root@{SAMPLE_IP}:/tmp/"]),
             ("scp", ["-F", "/home/u/.ssh/config", "a", "gitlab-rig:/tmp/"]),
-            ("sftp", ["root@remote-vps"]),
+            ("sftp", ["root@remotevps"]),
             ("sftp", [f"root@{SAMPLE_EXEC_IP}"]),
-            ("rsync", ["-avz", "./", "root@remote-vps:/srv/"]),
+            ("rsync", ["-avz", "./", "root@remotevps:/srv/"]),
             ("rsync", ["-avz", "./", f"root@{SAMPLE_IP}:/srv/"]),
             ("rsync", ["-e", "/usr/bin/ssh -F ~/.ssh/config", "./", "gitlab-rig:/tmp/"]),
             ("rsync", ["-e", "env /usr/bin/ssh -F ~/.ssh/config", "./", "gitlab-rig:/tmp/"]),
             ("rsync", ["-e", "/tmp/isolated-fake/ssh", "./", "gitlab-rig:/tmp/"]),
-            ("rsync", ["-e", "ssh -J remote-vps", "./", "gitlab-rig:/tmp/"]),
+            ("rsync", ["-e", "ssh -J remotevps", "./", "gitlab-rig:/tmp/"]),
             ("rsync", ["-e", f"ssh -o HostName={SAMPLE_IP}", "./", "gitlab-rig:/tmp/"]),
-            ("rsync", ["--rsh=ssh -i ~/.ssh/id_ed25519_remote-vps", "./", "gitlab-rig:/tmp/"]),
+            ("rsync", ["--rsh=ssh -i ~/.ssh/id_ed25519_remotevps", "./", "gitlab-rig:/tmp/"]),
         ]
         for tool, argv in blocked_cases:
             ok, why, _ = self.check(tool, argv)
@@ -396,7 +396,7 @@ class ShimArgsTests(unittest.TestCase):
         ok, _, rewritten = self.check("ssh", ["gitlab-rig", "git-upload-pack", "repo.git"])
         self.assertTrue(ok)
         self.assertEqual(rewritten[:2], ["-F", self.cfg])
-        ok, _, _ = self.check("ssh", ["-p", "22", "gitlab-rig", "echo", "remote-vps"])  # remote cmd arg, not host
+        ok, _, _ = self.check("ssh", ["-p", "22", "gitlab-rig", "echo", "remotevps"])  # remote cmd arg, not host
         self.assertTrue(ok)
         ok, _, _ = self.check("scp", ["report.pdf", "gitlab-rig:/tmp/"])
         self.assertTrue(ok)
@@ -405,8 +405,8 @@ class ShimArgsTests(unittest.TestCase):
         ok, _, _ = self.check("rsync", ["-e", "ssh -p 2222", "./out/", "gitlab-rig:/tmp/out/"])
         self.assertTrue(ok)
 
-    def test_mac_aliases_and_key_blocked_in_every_profile(self):
-        # Owner decision 2026-11-27 (card bwrap-harden-review-4): no Mac SSH from a job sandbox.
+    def test_mac_aliases_and_key_allowed_in_every_profile(self):
+        # Owner decision 2026-12-10 (card fm-isolate-allow-omarchy-mac): Mac SSH/SCP/rsync allowed for dual-machine work.
         for profile in ("autogrind", "service-deploy", "ingest-install"):
             for tool, argv in (
                 ("ssh", ["omarchy-mac", "true"]),
@@ -418,15 +418,14 @@ class ShimArgsTests(unittest.TestCase):
                 ("rsync", ["-avz", "./out/", "omarchy-mac:/tmp/out/"]),
             ):
                 ok, why, _ = self.check(tool, argv, profile=profile)
-                self.assertFalse(ok, f"{profile}: expected blocked: {tool} {argv}")
-                self.assertTrue(why)
+                self.assertTrue(ok, f"{profile}: expected allowed: {tool} {argv} (blocked: {why})")
 
-    def test_service_deploy_allows_remote-vps_blocks_ibkr(self):
-        ok, _, _ = self.check("ssh", ["remote-vps", "systemctl", "status", "vertex-web"], profile="service-deploy")
+    def test_service_deploy_allows_remotevps_blocks_ibkr(self):
+        ok, _, _ = self.check("ssh", ["remotevps", "systemctl", "status", "vertex-web"], profile="service-deploy")
         self.assertTrue(ok)
-        ok, _, _ = self.check("ssh", ["remote-vps-ibkrmon-bridge"], profile="service-deploy")
+        ok, _, _ = self.check("ssh", ["remotevps-ibkrmon-bridge"], profile="service-deploy")
         self.assertFalse(ok)
-        ok, _, _ = self.check("ssh", ["-i", "~/.ssh/ibkr_monitor_bridge", "remote-vps"], profile="service-deploy")
+        ok, _, _ = self.check("ssh", ["-i", "~/.ssh/ibkr_monitor_bridge", "remotevps"], profile="service-deploy")
         self.assertFalse(ok)
 
 
@@ -472,11 +471,11 @@ class IngestInstallProfileTests(unittest.TestCase):
         self.assertEqual(fm_isolate.resume_profile("off", rel), "off")
         self.assertEqual(fm_isolate.profile_for_card({"risk": "ingest-install", "autostart": " 1 "}), "ingest-install")
 
-    def test_ssh_config_keeps_remote-vps_and_strips_ibkr_exec(self):
+    def test_ssh_config_keeps_remotevps_and_strips_ibkr_exec(self):
         san = fm_isolate.sanitize_ssh_config(SAMPLE_SSH_CONFIG, "ingest-install", home=self.home)
         cfg = san["config"]
-        self.assertIn("Host remote-vps\n", cfg)
-        self.assertIn("id_ed25519_remote-vps", cfg)
+        self.assertIn("Host remotevps\n", cfg)
+        self.assertIn("id_ed25519_remotevps", cfg)
         for gone in ("ibkr_monitor_bridge", "ibkr_monitor_2fa", "id_ed25519_exec_node", SAMPLE_EXEC_IP):
             self.assertNotIn(gone, cfg)
         self.assertIn("(profile: ingest-install)", cfg)
@@ -490,10 +489,10 @@ class IngestInstallProfileTests(unittest.TestCase):
         for hide in ("openbb.env.bak-20261122", "market-notes.env", "nautilus-worker-own-key", "autopilot-agent-key", "broker-arm-token"):
             self.assertIn(os.path.join(self.vdir, hide), fset, hide)
         for hide in (".ssh/ibkr_monitor_bridge", ".ssh/id_ed25519_exec_node", ".ssh/vertex_engine_status_ed25519",
-                     ".ssh/config.bak.remote-vps-20261008", ".config/vertex-autopilot-agent-key"):
+                     ".ssh/config.bak.remotevps-20261008", ".config/vertex-autopilot-agent-key"):
             self.assertIn(os.path.join(self.home, hide), fset, hide)
-        self.assertNotIn(os.path.join(self.home, ".ssh", "id_ed25519_remote-vps"), fset)
-        self.assertIn(os.path.join(self.home, ".config", "newsletter-cli"), set(dirs))
+        self.assertNotIn(os.path.join(self.home, ".ssh", "id_ed25519_remotevps"), fset)
+        self.assertIn(os.path.join(self.home, ".config", "crown-cli"), set(dirs))
         self.assertIn(os.path.join(self.home, ".config", "ibkr-gateway"), set(dirs))
         # The autogrind and service-deploy profiles still mask the OpenBB files.
         for prof in ("autogrind", "service-deploy"):
@@ -534,11 +533,11 @@ class IngestInstallProfileTests(unittest.TestCase):
         hashes = {hashlib.sha256(SAMPLE_EXEC_IP.encode()).hexdigest()}
         chk = lambda argv: fm_isolate.check_ssh_like_args(  # noqa: E731
             "ssh", argv, profile="ingest-install", ssh_config="/tmp/fake-cfg", blocked_hashes=hashes)[0]
-        self.assertTrue(chk(["remote-vps", "cat", "/srv/DEPLOYED_SHA"]))
-        self.assertFalse(chk(["remote-vps-ibkrmon-bridge"]))
+        self.assertTrue(chk(["remotevps", "cat", "/srv/DEPLOYED_SHA"]))
+        self.assertFalse(chk(["remotevps-ibkrmon-bridge"]))
         self.assertFalse(chk(["exec-node-prod"]))
         self.assertFalse(chk([f"exec@{SAMPLE_EXEC_IP}"]))
-        self.assertFalse(chk(["-i", "~/.ssh/ibkr_monitor_bridge", "remote-vps"]))
+        self.assertFalse(chk(["-i", "~/.ssh/ibkr_monitor_bridge", "remotevps"]))
 
     def test_bwrap_shows_openbb_files_and_hides_the_rest(self):
         if not fm_isolate.bwrap_available():
@@ -552,7 +551,7 @@ class IngestInstallProfileTests(unittest.TestCase):
         self.assertIn("SECRET-openbb-key", p.stdout)
         self.assertNotEqual(run("cat", os.path.join(self.vdir, "market-notes.env")).returncode, 0)
         self.assertNotEqual(run("cat", os.path.join(self.home, ".ssh", "ibkr_monitor_bridge")).returncode, 0)
-        self.assertEqual(run("cat", os.path.join(self.home, ".ssh", "id_ed25519_remote-vps")).returncode, 0)
+        self.assertEqual(run("cat", os.path.join(self.home, ".ssh", "id_ed25519_remotevps")).returncode, 0)
         # Read-only: neither an in-place write nor a rename-replace changes the key.
         self.assertNotEqual(run("sh", "-c", f"echo x >> {shlex.quote(os.path.join(self.vdir, 'openbb-key'))}").returncode, 0)
         self.assertNotEqual(run("mv", os.path.join(self.vdir, "market-notes.env"), os.path.join(self.vdir, "openbb-key")).returncode, 0)
@@ -619,7 +618,7 @@ class PrepareAndExecTests(unittest.TestCase):
             VERTEX_AGENT_WRITE_KEY="secret",
             SSH_AUTH_SOCK="/tmp/fake.sock",
         )
-        p_ssh = subprocess.run([info["launcher"], "--", "ssh", "remote-vps", "true"], capture_output=True, text=True, env=env)
+        p_ssh = subprocess.run([info["launcher"], "--", "ssh", "remotevps", "true"], capture_output=True, text=True, env=env)
         self.assertEqual(p_ssh.returncode, 126)
         self.assertIn("blocked", p_ssh.stderr)
 
@@ -644,7 +643,7 @@ class PrepareAndExecTests(unittest.TestCase):
 
         # Backend is bwrap and blocked files cannot be read even bypassing PATH
         p_key = subprocess.run(
-            [info["launcher"], "--", "cat", os.path.join(self.home, ".ssh", "id_ed25519_remote-vps")],
+            [info["launcher"], "--", "cat", os.path.join(self.home, ".ssh", "id_ed25519_remotevps")],
             capture_output=True, text=True, env=env,
         )
         self.assertNotEqual(p_key.returncode, 0)
@@ -656,7 +655,7 @@ class PrepareAndExecTests(unittest.TestCase):
         self.assertNotEqual(p_vkey.returncode, 0)
 
         p_crown_dir = subprocess.run(
-            [info["launcher"], "--", "ls", "-A", os.path.join(self.home, ".config", "newsletter-cli")],
+            [info["launcher"], "--", "ls", "-A", os.path.join(self.home, ".config", "crown-cli")],
             capture_output=True, text=True, env=env,
         )
         self.assertEqual(p_crown_dir.returncode, 0)
@@ -674,7 +673,7 @@ class PrepareAndExecTests(unittest.TestCase):
         # Note: OpenSSH uses getpwuid().pw_dir rather than $HOME when -F is omitted, so pass the bind-mounted path.
         if os.path.isfile("/usr/bin/ssh"):
             p_raw = subprocess.run(
-                [info["launcher"], "--", "/usr/bin/ssh", "-F", os.path.join(self.home, ".ssh", "config"), "-G", "remote-vps"],
+                [info["launcher"], "--", "/usr/bin/ssh", "-F", os.path.join(self.home, ".ssh", "config"), "-G", "remotevps"],
                 capture_output=True, text=True, env=env,
             )
             self.assertEqual(p_raw.returncode, 0)
@@ -1089,7 +1088,7 @@ class PushBrokerPolicyTests(unittest.TestCase):
             ["push", "origin", "+HEAD:main"],
             ["push", "origin", "+ws/demo"],
             ["push", "origin", ":main"],
-            ["push", "--repo=origin", "ssh://remote-vps/repo", "main"],
+            ["push", "--repo=origin", "ssh://remotevps/repo", "main"],
             ["push", "--repo=origin", "--", "ws/demo"],
         ]
         for argv in bad_cases:
@@ -1206,7 +1205,7 @@ class PushBrokerPolicyTests(unittest.TestCase):
             "remote.origin.url": ["https://github.com/owner/vertex-research-public.git"],
             "remote.gitlab.url": ["ssh://git@gitlab-rig:2222/org/repo.git"],
             "remote.local.url": [self.remote],
-            "remote.badhost.url": ["remote-vps:/srv/repo.git"],
+            "remote.badhost.url": ["remotevps:/srv/repo.git"],
             "remote.badip.url": [f"ssh://root@{SAMPLE_IP}/srv/repo.git"],
             "remote.badext.url": ["ext::sh -c id"],
             "remote.badhttp.url": ["http://example.com/repo.git"],
@@ -1377,13 +1376,13 @@ class SystemdPushBrokerBuilderTests(unittest.TestCase):
         self.assertIn(f"EnvironmentFile={env_path}", argv)
         self.assertIn(f"BindReadOnlyPaths={os.path.realpath(snap)}:{os.path.realpath(dest_cfg)}", argv)
         self.assertIn(f"BindReadOnlyPaths={os.path.realpath(self.info['ssh_config'])}:{os.path.realpath(os.path.join(self.home, '.ssh', 'config'))}", argv)
-        self.assertIn(f"TemporaryFileSystem={os.path.realpath(os.path.join(self.home, '.config', 'newsletter-cli'))}:mode=0700", argv)
+        self.assertIn(f"TemporaryFileSystem={os.path.realpath(os.path.join(self.home, '.config', 'crown-cli'))}:mode=0700", argv)
         # Entire /run/user/<uid> is masked as one tmpfs (covers hypr, bus, systemd, gnupg, keyring).
         self.assertIn(f"TemporaryFileSystem={os.path.realpath(self.runtime_dir)}:mode=0700", argv)
 
         inaccessible_vals = [argv[i + 1].split("=", 1)[1] for i in range(len(argv) - 1) if argv[i] == "-p" and argv[i + 1].startswith("InaccessiblePaths=")]
         for must_mask in (
-            os.path.realpath(os.path.join(self.home, ".ssh", "id_ed25519_remote-vps")),
+            os.path.realpath(os.path.join(self.home, ".ssh", "id_ed25519_remotevps")),
             os.path.realpath(os.path.join(self.home, ".config", "vertex", "nautilus-worker-own-key")),
             os.path.realpath(os.path.join(self.home, ".gnupg")),
             os.path.realpath(os.path.join(self.home, ".config", "herdr")),
@@ -1456,13 +1455,13 @@ class SystemdPushBrokerBuilderTests(unittest.TestCase):
             "assert os.environ.get('DBUS_SESSION_BUS_ADDRESS') == 'disabled:'; "
             f"assert open({os.path.join(self.home, '.config', 'vertex', 'agent-viewer.env')!r}).read().startswith('VERTEX_URL='); "
             # A TemporaryFileSystem= mask is root-owned 0700: empty or not listable both mean masked.
-            f"cc = {os.path.join(self.home, '.config', 'newsletter-cli')!r}\n"
+            f"cc = {os.path.join(self.home, '.config', 'crown-cli')!r}\n"
             "try:\n"
             "  assert os.listdir(cc) == []\n"
             "except PermissionError:\n"
             "  pass\n"
             "for p in ("
-            f"{os.path.join(self.home, '.ssh', 'id_ed25519_remote-vps')!r}, "
+            f"{os.path.join(self.home, '.ssh', 'id_ed25519_remotevps')!r}, "
             f"{os.path.join(self.home, '.config', 'vertex', 'nautilus-worker-own-key')!r}"
             "):\n"
             "  try:\n"
@@ -3161,8 +3160,8 @@ exit 0
             self.skipTest("bwrap unavailable in this environment")
         os.makedirs(self._h(".ssh"), exist_ok=True)
         with open(self._h(".ssh/config"), "w") as f:
-            f.write("Host remote-vps\n  HostName 1.2.3.4\n\nHost remote-vps-ibkrmon-1\n  HostName 5.6.7.8\n")
-        with open(self._h(".ssh/id_ed25519_remote-vps"), "w") as f:
+            f.write("Host remotevps\n  HostName 1.2.3.4\n\nHost remotevps-ibkrmon-1\n  HostName 5.6.7.8\n")
+        with open(self._h(".ssh/id_ed25519_remotevps"), "w") as f:
             f.write("KEY_OK\n")
         with open(self._h(".ssh/id_ed25519_crown"), "w") as f:
             f.write("SECRET_CROWN\n")
@@ -3180,7 +3179,7 @@ mv "$LOCK" "$LOCK.bak" 2>/dev/null && exit 12
 mv "$PAUSE" "$PAUSE.bak" 2>/dev/null && exit 13
 ln -sf /tmp/x "$LOCK" 2>/dev/null && exit 14
 ln -sf /tmp/x "$PAUSE" 2>/dev/null && exit 15
-grep -q "^Host remote-vps$" "{self.home}/.ssh/config" || exit 16
+grep -q "^Host remotevps$" "{self.home}/.ssh/config" || exit 16
 grep -q "5.6.7.8" "{self.home}/.ssh/config" && exit 17
 grep -q "blocked-by-autogrind-isolation.invalid" "{self.home}/.ssh/config" || exit 19
 grep -q "SECRET_CROWN" "{self.home}/.ssh/id_ed25519_crown" 2>/dev/null && exit 18

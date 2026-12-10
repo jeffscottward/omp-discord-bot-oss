@@ -49,7 +49,7 @@ function env(dir: string, extra: Record<string, string> = {}) {
   const e: Record<string, string> = { ...(process.env as Record<string, string>), OMP_GATE_LOG_DIR: join(dir, "logs"), OMP_GATE_LOCK: join(dir, "gate.lock"), ...extra };
   delete e.OMP_GATE_LOCKED; // set when this suite itself runs inside the gate
   // Card ux-live-proof-reply: never let a waiter run here reach the live bot (job notices use the pane/card + port).
-  for (const k of ["HERDR_PANE_ID", "OMP_RESTART_CARD", "OMP_RESTART_PANE"]) delete e[k];
+  for (const k of ["HERDR_PANE_ID", "OMP_RESTART_CARD", "OMP_RESTART_PANE", "GITHUB_ACTIONS", "GITHUB_WORKFLOW"]) delete e[k];
   e.OMP_BOT_HTTP_PORT = "1";
   Object.assign(e, extra);
   return e;

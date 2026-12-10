@@ -1,6 +1,6 @@
 // Card fm-ask-close-and-stale-host (owner 2026-11-19): a card's open menu whose decision the owner already answered in
 // another menu of the same card closes within one Needs-you audit (60 s), with its own closing reason. Fixture: the real
-// sets of 2026-11-19 (test/fixtures/ask-superseded/sets.json): glen-ross-db-url-access mwo9zb874 (open) vs its re-worded
+// sets of 2026-11-19 (test/fixtures/ask-superseded/sets.json): example-org-db-url-access mwo9zb874 (open) vs its re-worded
 // copy mwoa13q05 (answered); vertex-merge-p1-6-payoff-lab mwn5k2gp4 (open) vs mwn6uw1w6, a different decision the owner
 // answered first (he answered mwn5k2gp4 4 min later, so it must stay).
 // Also: POST /asks/pointers/sweep answers at once and runs the scan in the background.
@@ -9,13 +9,13 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startHttp, type PointerSweepResult } from "../../src/http.ts";
-import { loadOpenMenus, NeedsYouBoard, openMenus, supersededSets, type AskSetLite, type ChanInfo, type FmItem, type MenuRow } from "../../src/board/needsyou.ts";
+import { invalidateOwnerStepCache, liveQ, loadOpenMenus, NeedsYouBoard, openMenus, setOwnerStepSource, supersededSets, type AskSetLite, type ChanInfo, type FmItem, type MenuRow } from "../../src/board/needsyou.ts";
 import { sameDecision } from "../../src/ask/onemenu.ts";
 
 type Pair = { open: AskSetLite; answered: AskSetLite };
 const FX = JSON.parse(readFileSync(join(import.meta.dir, "..", "fixtures", "ask-superseded", "sets.json"), "utf8")) as { glen: Pair; payoff: Pair };
 const { glen, payoff } = FX;
-const GLEN = "glen-ross-db-url-access";
+const GLEN = "example-org-db-url-access";
 const card = (s: string, extra: Partial<FmItem> = {}): FmItem => ({ id: GLEN, s, ...extra });
 const copy = <T>(x: T): T => structuredClone(x);
 
@@ -76,7 +76,7 @@ describe("supersededSets: same card, same decision, answered after the menu was 
     expect([...supersededSets([s], [s, done], [card("running")])]).toEqual(["mwo9zb874"]);
   });
 
-  test("review round 3: only a copy in ANOTHER channel closes; an extra question keeps the menu", () => {
+  test("review round 3: same-channel copy below 0.70 qSim (glen 0.67) and extra question keep the menu", () => {
     const sameChannel = { ...copy(glen.answered), channelId: glen.open.channelId };
     expect([...supersededSets([glen.open], [glen.open, sameChannel], [card("running")])]).toEqual([]);
     const extra = { ...copy(glen.open), questions: [...copy(glen.open.questions), { id: "sync", question: "Restart the sync worker afterwards?", options: ["Yes, do it now", "No, leave it as is"] }] };
@@ -118,7 +118,7 @@ describe("sameDecision guards", () => {
   test("review round 2: one swapped subject, versions, times, prefixes and generic options never match", () => {
     const content = ["Restart the service now with the new config", "Keep the current process running until Monday"];
     const pairs: [string, string, string[]][] = [
-      ["Restart vertex-api on glen-ross tonight?", "Restart vertex-web on glen-ross tonight?", content],
+      ["Restart vertex-api on example-org tonight?", "Restart vertex-web on example-org tonight?", content],
       ["Ship v1.2 to the beta users now?", "Ship v1.3 to the beta users now?", content],
       ["Raise the daily limit at 10:00 today?", "Raise the daily limit at 10:30 today?", content],
       ["Rotate the database password on the main cluster now?", "Rotate the redis password on the main cluster now?", content],
@@ -132,7 +132,7 @@ describe("sameDecision guards", () => {
     const hedge = ["Add to the hedge at the open", "Wait until midday for a better fill"];
     expect(sameDecision(set("SPY gapped down pre-market. Add to the hedge at the open?", hedge), set("QQQ is weak pre-market too; should I add to that hedge at the open?", hedge))).toBe(false);
     const deploy = ["Deploy to prod now", "Hold the deploy for review"];
-    expect(sameDecision(set("Ship glen-ross-os v1.3 to prod tonight?", deploy), set("Ship glen-ross-os v1.4 to prod tonight, after the fix?", deploy))).toBe(false);
+    expect(sameDecision(set("Ship example-org-os v1.3 to prod tonight?", deploy), set("Ship example-org-os v1.4 to prod tonight, after the fix?", deploy))).toBe(false);
   });
   test("a question that says it is new never matches", () => {
     expect(sameDecision(set("New question (not the earlier menu): create roles?", ["Create temp read-only roles", "Skip both"]), glen.answered)).toBe(false);
@@ -144,7 +144,7 @@ describe("sameDecision guards", () => {
 
 describe("Needs you: the superseded menu leaves the board and the audit closes it in one pass", () => {
   test("openMenus puts it in stale with reason answered", () => {
-    const chans = new Map<string, ChanInfo>([[glen.open.channelId, { name: "🧑‍💻-glen-ross", archived: false, trading: false, liveJob: true }]]);
+    const chans = new Map<string, ChanInfo>([[glen.open.channelId, { name: "🧑‍💻-example-org", archived: false, trading: false, liveJob: true }]]);
     const stale: MenuRow[] = [];
     const rows = openMenus([glen.open], [card("running")], chans, "1", new Set(), Date.now(), stale, new Set(["mwo9zb874"]));
     expect(rows).toEqual([]);
@@ -171,6 +171,120 @@ describe("Needs you: the superseded menu leaves the board and the audit closes i
       alerts: false, alertsOnly: true, asksFile, chanInfo: async () => live, guildId: "1", closeMenus: async (ids, reason) => (closed.push([ids, reason]), ids) });
     await board.refresh();
     expect(closed).toEqual([[["mwo9zb874"], "answered"]]);
+  });
+});
+
+describe("mq-links-uniform-and-stats-audit: same-channel retry superseding, slug guards, and immediate cache invalidation", () => {
+  const CH = "1450000000213909504";
+  const T0 = 1_796_825_406_551;
+  const mxgOld: AskSetLite = {
+    setId: "mxg7gcwn0",
+    channelId: CH,
+    createdAt: T0,
+    messageIds: { "0": "1450000001388314624" },
+    questions: [{
+      id: "exampleorg-dkim-2fa",
+      question: "Once you approve the Google prompt in #auth-drops, tap below so I copy the DKIM key into Cloudflare and click Start authentication.",
+      options: ["Approved — finish DKIM in Cloudflare now", "Prompt expired — resend it", "✏️ Other (type or dictate a reply)"],
+    }],
+    answers: {},
+  };
+  const mxgNew: AskSetLite = {
+    setId: "mxg8hdsb2",
+    channelId: CH,
+    createdAt: T0 + 1_727_412,
+    answered: true,
+    answeredAt: T0 + 1_738_452,
+    answerVia: "pick",
+    messageIds: { "0": "1450000001392508928" },
+    questions: [{
+      id: "exampleorg-dkim-2fa-2",
+      question: "Once you approve the fresh Google prompt in #auth-drops, tap below and I will finish the DKIM TXT record in Cloudflare.",
+      options: ["Approved — finish DKIM now", "Prompt expired — resend it", "✏️ Other (type or dictate a reply)"],
+    }],
+    answers: { "exampleorg-dkim-2fa-2": ["Approved — finish DKIM now"] },
+  };
+
+  test("same-channel cardless refreshed prompt supersedes the older open prompt (mxg7gcwn0 -> mxg8hdsb2)", () => {
+    expect(sameDecision(mxgOld, mxgNew)).toBe(true);
+    expect([...supersededSets([mxgOld], [mxgOld, mxgNew], [])]).toEqual(["mxg7gcwn0"]);
+  });
+
+  test("same-channel superseding rejects older/stale (>24h), different-card, or option-entity-swapped answers", () => {
+    const tooLate = { ...copy(mxgNew), createdAt: T0 + 25 * 3_600_000, answeredAt: T0 + 25 * 3_600_000 + 5_000 };
+    expect([...supersededSets([mxgOld], [mxgOld, tooLate], [])]).toEqual([]);
+    const earlier = { ...copy(mxgNew), createdAt: T0 - 1_000 };
+    expect([...supersededSets([mxgOld], [mxgOld, earlier], [])]).toEqual([]);
+    expect([...supersededSets([{ ...copy(mxgOld), card: "card-a" }], [{ ...copy(mxgOld), card: "card-a" }, { ...copy(mxgNew), card: "card-b" }], [])]).toEqual([]);
+    const swappedOpt: AskSetLite = {
+      ...copy(mxgNew),
+      questions: [{ ...mxgNew.questions[0]!, options: ["Approved — finish DMARC now", "Prompt expired — resend it", "✏️ Other (type or dictate a reply)"] }],
+      answers: { "exampleorg-dkim-2fa-2": ["Approved — finish DMARC now"] },
+    };
+    expect([...supersededSets([mxgOld], [mxgOld, swappedOpt], [])]).toEqual([]);
+  });
+
+  test("sameDecision rejects differing or one-sided backticked/bracketed card slugs even with shared hyphenated tokens", () => {
+    const opts = ["Approve: go ahead (owner gate: security)", "Keep it parked", "✏️ Other (type or dictate a reply)"];
+    const q1 = "🧱 `vertex-status-collector`: This owner-gate card in #auth-drops needs approval. How should it go on?";
+    const q2 = "🧱 `vertex-deploy-readiness`: This owner-gate card in #auth-drops needs approval. How should it go on?";
+    const q3 = "This owner-gate card in #auth-drops needs approval. How should it go on?";
+    expect(sameDecision({ questions: [{ question: q1, options: opts }] }, { questions: [{ question: q2, options: opts }] })).toBe(false);
+    expect(sameDecision({ questions: [{ question: q1, options: opts }] }, { questions: [{ question: q3, options: opts }] })).toBe(false);
+    expect(sameDecision({ questions: [{ question: "[card-alpha] Approve owner-gate now?", options: opts }] }, { questions: [{ question: "[card-beta] Approve owner-gate now?", options: opts }] })).toBe(false);
+  });
+
+  test("invalidateOwnerStepCache immediately clears liveQ without waiting 5 seconds", () => {
+    let live = new Set(["999999999999999999"]);
+    setOwnerStepSource(() => new Set(live));
+    try {
+      const url = "https://discord.com/channels/1/2/999999999999999999";
+      expect(liveQ(url)).toBe(true);
+      live = new Set();
+      expect(liveQ(url)).toBe(true);
+      invalidateOwnerStepCache();
+      expect(liveQ(url)).toBe(false);
+    } finally {
+      setOwnerStepSource(null);
+    }
+  });
+
+  test("NeedsYouBoard.refresh rewrites needsteps.json immediately after closing superseded menus", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ask-sup-steps-"));
+    const asksFile = join(dir, "asks.json");
+    const itemsFile = join(dir, "items.json");
+    const stepsCopy = join(dir, "needsteps.json");
+    const openIds = new Set(["1450000001388314624"]);
+    writeFileSync(asksFile, JSON.stringify({ sets: [mxgOld], closed: [{ ...mxgNew, closedAt: mxgNew.answeredAt }] }));
+    writeFileSync(itemsFile, JSON.stringify({ items: [{ id: "exampleorg-dkim-dmarc-fix", s: "running" }] }));
+    setOwnerStepSource(() => new Set(openIds));
+    try {
+      const ch = { send: async (o: { content: string }) => ({ id: "1", content: o.content, author: { id: "bot" }, edit: async () => {}, delete: async () => {} }), messages: { fetch: async () => new Map() } };
+      const board = new NeedsYouBoard({
+        getChannel: async () => ch as never,
+        botId: () => "bot",
+        itemsFile,
+        stateFile: join(dir, "s.json"),
+        stepsCopy,
+        dash: "https://dash",
+        log: () => {},
+        now: () => T0 + 2_000_000,
+        alerts: false,
+        alertsOnly: true,
+        asksFile,
+        chanInfo: async () => ({ name: "devops", archived: false, trading: false, liveJob: true }),
+        guildId: "1",
+        closeMenus: async (ids) => {
+          if (ids.includes("mxg7gcwn0")) openIds.delete("1450000001388314624");
+          return ids;
+        },
+      });
+      await board.refresh();
+      const written = JSON.parse(readFileSync(stepsCopy, "utf8")) as { ids: string[] };
+      expect(written.ids).toEqual([]);
+    } finally {
+      setOwnerStepSource(null);
+    }
   });
 });
 

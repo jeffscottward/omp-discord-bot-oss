@@ -13,9 +13,9 @@ describe("scripts/check-directory-hygiene.ts", () => {
   test("normalizeDirName strips case, separators, and single trailing plural s while preserving dots", () => {
     expect(normalizeDirName("test")).toBe("test");
     expect(normalizeDirName("tests")).toBe("test");
-    expect(normalizeDirName("quant-vps")).toBe("quantvp");
-    expect(normalizeDirName("quant_vps")).toBe("quantvp");
-    expect(normalizeDirName("RemoteVPS")).toBe("quantvp");
+    expect(normalizeDirName("remote-vps")).toBe("remotevp");
+    expect(normalizeDirName("remote_vps")).toBe("remotevp");
+    expect(normalizeDirName("RemoteVPS")).toBe("remotevp");
     expect(normalizeDirName("firstmate-index.path.d")).toBe("firstmateindex.path.d");
     expect(normalizeDirName("firstmate-index.service.d")).toBe("firstmateindex.service.d");
     expect(normalizeDirName("bin")).toBe("bin");
@@ -27,8 +27,8 @@ describe("scripts/check-directory-hygiene.ts", () => {
     const violations = checkDirectoryHygiene([
       "test/core/a.test.ts",
       "tests/b.py",
-      "infra/quant-vps/web/README.md",
-      "infra/remote-vps/Caddyfile",
+      "infra/remote-vps/web/README.md",
+      "infra/remotevps/Caddyfile",
       "src/main.ts",
     ]);
     expect(violations.map((v) => `${v.rule}:${v.path}`)).toEqual([

@@ -1,6 +1,6 @@
 /**
  * Card ux-one-menu-per-card (owner 2026-11-12, UX audit fix Q:
- * https://discord.com/channels/100000000000000103/100000000000000189/100000000000000190): "No second copy of the
+ * https://discord.com/channels/1450000000008388608/1450000000616562688/1450000000620756992): "No second copy of the
  * same card's menu in the stack thread and the job channel."
  *
  * The audit's cross-channel copies (income-sleeve-build: stack thread then job channel 1 min apart, 11-11;
@@ -68,7 +68,7 @@ const GENERIC_WORDS = new Set(("yes no do it its now later skip leave as is go a
 const OPPOSITES: [string, string][] = [["enable", "disable"], ["start", "stop"], ["add", "remove"], ["open", "close"], ["on", "off"],
   ["approve", "reject"], ["keep", "delete"], ["buy", "sell"], ["arm", "disarm"], ["merge", "revert"], ["allow", "block"], ["include", "exclude"],
   ["staging", "production"], ["staging", "prod"], ["paper", "live"], ["upgrade", "downgrade"], ["increase", "decrease"], ["raise", "lower"]];
-/** Names in a question: tokens with a digit (v1.2, 10:30, 90%) or an inner hyphen (glen-ross-os), tickers/ids (reask.ts). */
+/** Names in a question: tokens with a digit (v1.2, 10:30, 90%) or an inner hyphen (example-org-os), tickers/ids (reask.ts). */
 const subjects = (t: string): Set<string> => new Set([
   ...(t.match(/[\w#.:-]*\d[\w#.:-]*|\w+(?:-\w+)+/g) ?? []).map((x) => x.toLowerCase().replace(/[.:]+$/, "")),
   ...[...identifiers(t)].map((x) => x.toLowerCase()),
@@ -85,7 +85,7 @@ const subjects = (t: string): Set<string> => new Set([
  * (OPPOSITES, or an un-/de- prefix: pause/unpause); or the questions are near-identical (>= SAME_DECISION_SWAP_QUESTION)
  * and each has a word the other lacks (one swapped subject). A false close of an owner menu is the worst outcome, so
  * every doubt keeps the menu. Measured on asks.json 2026-11-19 (721 same-card pairs, an older menu and a later answer):
- * closes glen-ross-db-url-access mwo9zb874 (options 0.90, lowest label 0.70, question 0.67), never answered after;
+ * closes example-org-db-url-access mwo9zb874 (options 0.90, lowest label 0.70, question 0.67), never answered after;
  * vertex-merge-p1-6-payoff-lab mwn5k2gp4 (options 0.26), a different decision the owner answered later, stays.
  */
 export function sameDecision(a: { questions: { question: string; options?: string[] }[] }, b: { questions: { question: string; options?: string[] }[] }): boolean {
@@ -93,6 +93,16 @@ export function sameDecision(a: { questions: { question: string; options?: strin
   // Review round 3: an extra question in one menu is another decision that the other menu never asked.
   if (a.questions.length !== b.questions.length) return false;
   const [qa, qb] = [a, b].map((s) => s.questions.map((q) => q.question).join(" ")) as [string, string];
+  // Card mq-links-uniform-and-stats-audit (2026-12-09): backticked/bracketed card slugs (`card-a` / [card-a]) scope a
+  // prompt to a specific card; differing or one-sided slugs are never the same decision, even if both share a generic
+  // hyphenated token like `auth-drops` or `owner-gate`.
+  const cardSlugs = (t: string) => new Set(
+    [...t.matchAll(/`([a-z][a-z0-9]*(?:-[a-z0-9]+)+)`|\[([a-z][a-z0-9]*(?:-[a-z0-9]+)+)\]/gi)]
+      .map((m) => (m[1] ?? m[2] ?? "").toLowerCase())
+      .filter(Boolean),
+  );
+  const [ca, cb] = [cardSlugs(qa), cardSlugs(qb)];
+  if ((ca.size || cb.size) && (ca.size !== cb.size || [...ca].some((x) => !cb.has(x)))) return false;
   const [ra, rb] = [qa, qb].map((t) => new Set(t.match(/#\d+/g) ?? []));
   if (ra!.size && rb!.size && ![...ra!].some((r) => rb!.has(r))) return false;
   // Two questions that both name things (vertex-api / vertex-web, SPY / QQQ) and share none are about different subjects.

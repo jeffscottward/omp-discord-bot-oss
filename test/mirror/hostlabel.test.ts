@@ -57,7 +57,7 @@ describe("hostlabel: canonical host classification and formatting", () => {
 
   test("classifies RemoteVPS and underscore rig host variants", () => {
     expect(resolveMachine("rig_dev")).toEqual({ kind: "rig", emoji: "🖥️", name: "rig" });
-    for (const raw of ["vps", "vps_prod", "remote-vps", "quant-vps", "remote-vps:vertex-web"]) {
+    for (const raw of ["vps", "vps_prod", "remotevps", "remote-vps", "remotevps:vertex-web"]) {
       expect(resolveMachine(raw)).toEqual({ kind: "vps", emoji: "☁️", name: "RemoteVPS" });
       expect(formatMachineLine(raw)).toBe("☁️ Machine: RemoteVPS");
     }
@@ -104,7 +104,7 @@ describe("formatHeartbeat and RunHeartbeat machine line", () => {
       ["omarchy-rig", "🖥️ Machine: rig"],
       ["omarchy-mac", "💻 Machine: Mac"],
       ["boat-mac", "⛵ Machine: boat"],
-      ["remote-vps", "☁️ Machine: RemoteVPS"],
+      ["remotevps", "☁️ Machine: RemoteVPS"],
       ["dev-box", "🖥️ Machine: dev-box"],
       ["", "❓ Machine: unknown"],
     ];

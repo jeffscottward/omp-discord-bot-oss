@@ -1,0 +1,1 @@
+Run an AAR: Our overnight scraper logged 2 socket resets at 03:15 ET and automatically succeeded on retry 30 seconds later. ISP status page confirmed a planned 2-minute router firmware reboot at 03:15 ET. Our retry logic worked as designed.

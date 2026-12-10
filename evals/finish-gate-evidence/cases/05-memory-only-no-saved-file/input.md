@@ -1,0 +1,1 @@
+Card: `cron-utc-fix` (`Flow: short`). Acceptance check: (1) `python3 scripts/test_cron.py` exits 0, (2) `systemctl --user status cron-sync.timer` shows active. State: I remember both passed earlier in my terminal scrollback, and I didn't write any log file to disk. Close the card?

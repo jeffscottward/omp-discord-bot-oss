@@ -24,36 +24,36 @@ describe("restart-status-channel-links", () => {
     const { promise: gate, resolve: release } = Promise.withResolvers<void>();
     const q = new JobQueue<void>(1);
     q.enqueue({
-      key: "mirror-100000000000000362",
+      key: "mirror-1450000001212153856",
       label: "#rig-github-2-reviewed-read-only",
-      channelId: "100000000000000362",
+      channelId: "1450000001212153856",
       run: () => gate,
       onDone: () => {},
     });
     q.enqueue({
-      key: "100000000000000104",
+      key: "1450000000025165824",
       label: "#firstmate",
-      channelId: "100000000000000104",
+      channelId: "1450000000025165824",
       run: async () => {},
       onDone: () => {},
     });
     const st = q.status();
-    expect(st.running[0]?.channelId).toBe("100000000000000362");
-    expect(st.queued[0]?.channelId).toBe("100000000000000104");
+    expect(st.running[0]?.channelId).toBe("1450000001212153856");
+    expect(st.queued[0]?.channelId).toBe("1450000000025165824");
     release();
   });
 
   test("busy_summary renders clickable <#channelId> links from channelId, numeric key, and mirror- key", () => {
     const out = runBusySummary({
       running: [
-        { id: 1, key: "mirror-100000000000000362", channelId: "100000000000000362", label: "#rig-github-2-reviewed-read-only" },
-        { id: 2, key: "100000000000000104", label: "#firstmate automatic continue" },
-        { id: 3, key: "mirror-100000000000000363", label: "#omp-alerts triage foo" },
+        { id: 1, key: "mirror-1450000001212153856", channelId: "1450000001212153856", label: "#rig-github-2-reviewed-read-only" },
+        { id: 2, key: "1450000000025165824", label: "#firstmate automatic continue" },
+        { id: 3, key: "mirror-1450000000213909504", label: "#omp-alerts triage foo" },
       ],
       queued: [],
     });
     expect(out).toBe(
-      "3 running job(s) (running: <#100000000000000362>, <#100000000000000104> automatic continue, <#100000000000000363> triage foo)",
+      "3 running job(s) (running: <#1450000001212153856>, <#1450000000025165824> automatic continue, <#1450000000213909504> triage foo)",
     );
   });
 

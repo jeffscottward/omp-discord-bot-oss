@@ -55,7 +55,7 @@ describe("safety", () => {
     expect(isTrading({ host: "rig", timer: "ibkr-x.timer", service: "ibkr-x.service" })).toBe(true);
     expect(isTrading({ host: "rig", timer: "reentry-a.timer", service: "reentry-a.service" })).toBe(true);
     expect(isTrading(by("harness-watch.timer"))).toBe(false);
-    expect(isTrading({ host: "remote-vps", timer: "vertex-status-collect.timer", service: "vertex-status-collect.service" })).toBe(true);
+    expect(isTrading({ host: "remotevps", timer: "vertex-status-collect.timer", service: "vertex-status-collect.service" })).toBe(true);
   });
   test("weekly-update never runs; OS timers are read-only; odd names are refused", () => {
     expect(blocked(by("weekly-update.timer"), "run")).toContain("real system update");
@@ -83,7 +83,7 @@ describe("safety", () => {
 
 describe("formatting", () => {
   test("list: one line per own timer, OS timers on one line, no tables, fits Discord", () => {
-    const msgs = formatList([{ host: "rig", timers: rig }, { host: "remote-vps", timers: [], error: "ssh: timeout" }], now);
+    const msgs = formatList([{ host: "rig", timers: rig }, { host: "remotevps", timers: [], error: "ssh: timeout" }], now);
     const all = msgs.join("\n");
     expect(all).toContain("❌ **harness-watch** · next <t:");
     expect(all).toContain("exit-code, exit 2");

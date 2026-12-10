@@ -16,7 +16,8 @@
     "coverage:check": "bun scripts/check-coverage.ts",
     "test:mbt": "bun test test/mbt/",
     "test:impacted": "bun scripts/impacted-tests.ts -- --timeout 20000",
-    "verify:local": "bun run typecheck && bun run lint:mentions && bun run lint:guardrails && bun run lint:tree && bun run graph:check && bun scripts/impacted-tests.ts -- --timeout 20000"
+    "verify:local": "bun run typecheck && bun run lint:mentions && bun run lint:guardrails && bun run lint:tree && bun run graph:check && bun scripts/impacted-tests.ts -- --timeout 20000",
+    "skill:eval": "bun scripts/skill-eval.ts"
   },
   "devDependencies": {
     "@types/bun": "latest",

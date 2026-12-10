@@ -46,7 +46,10 @@ SWITCHES = [
     {"name": "fresh attempt", "kind": "env", "var": "FM_FRESH_ATTEMPT", "off_value": "0",
      "toggle": "unset FM_FRESH_ATTEMPT", "effect": "fm-spawn --fresh-attempt clean-branch counterfactual retry is disabled"},
     {"name": "cross-model review", "kind": "env", "var": "FM_CROSS_MODEL_REVIEW", "off_value": "0",
-     "toggle": "unset FM_CROSS_MODEL_REVIEW", "effect": "rig Step 6 cross-model review pilot assignment is disabled"},
+     "toggle": "unset FM_CROSS_MODEL_REVIEW", "effect": "rig Step 6 cross-model review prompt wiring and receipt warnings are disabled"},
+    {"name": "cross-model review (file)", "kind": "file", "path": os.path.join(STATE, "fm-spawn/cross-model-review.off"),
+     "state_dir_env": "FM_SPAWN_STATE", "rel_path": "cross-model-review.off",
+     "toggle": "touch/rm the file", "effect": "rig Step 6 cross-model review prompt wiring and receipt warnings are disabled"},
     {"name": "jobguard (4 h guard)", "kind": "tick", "step": "jobguard",
      "toggle": "uncomment the step in fm-tick.steps", "effect": "no 4 h stuck-job prompt"},
     {"name": "autogrind tick", "kind": "tick", "step": "autogrind",
@@ -77,6 +80,8 @@ RULES = [
     ("Deploy only when CI is green", None),
     ("Max three review/fix rounds per change", None),
     ("Fresh-context review before PR", None),
+    ("Step 6 cross-model review wired on rig full-flow jobs",
+     "scripts/fm-spawn + scripts/fm_outcomes.py: auto-wires Step 6 assignment and warns on missing reviewerModel when both labs have quota"),
     ("PR description starts with a before/after graphic", None),
     ("Never push/merge to a Cloudflare branch unless checks green", None),
     ("Options only, defined risk; 2% max-loss gate", None),
@@ -86,7 +91,10 @@ RULES = [
 ]
 
 # Rules whose enforcer is an on/off switch above: not enforced while that switch is OFF/MISSING.
-RULE_SWITCH = {"Job running 4 h sends a blocked receipt": ("jobguard (4 h guard)",)}
+RULE_SWITCH = {
+    "Job running 4 h sends a blocked receipt": ("jobguard (4 h guard)",),
+    "Step 6 cross-model review wired on rig full-flow jobs": ("cross-model review", "cross-model review (file)"),
+}
 
 
 def service_env(unit):
@@ -120,7 +128,10 @@ def switch_state(sw, env=None, steps=None):
     env = os.environ if env is None else env
     k = sw["kind"]
     if k == "file":
-        p = env.get(sw.get("env_override", ""), "") or sw["path"]
+        p = env.get(sw.get("env_override", ""), "")
+        if not p and sw.get("state_dir_env") and env.get(sw["state_dir_env"]):
+            p = os.path.join(os.path.expanduser(env[sw["state_dir_env"]]), sw["rel_path"])
+        p = p or sw["path"]
         return ("OFF", p) if os.path.exists(p) else ("ON", p)
     if k == "env":
         v = env.get(sw["var"])

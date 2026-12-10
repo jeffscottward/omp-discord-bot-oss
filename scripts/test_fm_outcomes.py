@@ -307,8 +307,10 @@ with tempfile.TemporaryDirectory() as d:
     state = os.path.join(d, "state")
     fenv = {**os.environ, "FM_ITEMS": os.path.join(fmdir, "items.json"), "OMP_KIT_ENV": os.path.join(d, "none.env"),
             "FM_STATE_DIR": state, "PI_SESSION_FILE": resumed, "PI_SESSION_ID": "s2", "FM_NO_HERDR": "1",
-            "FM_JOB_SESSIONS": root}
-    for k in ("FM_OUTCOMES", "FM_OUTCOME_LOG", "FM_RECEIPT_HOST"):
+            "FM_JOB_SESSIONS": root, "FM_SPAWN_STATE": os.path.join(d, "spawn-state"),
+            "FM_PROVIDERS_JSON": os.path.join(d, "no-providers.json"),
+            "FM_NEON_LANE_JSON": os.path.join(d, "no-neon-lane.json")}
+    for k in ("FM_OUTCOMES", "FM_OUTCOME_LOG", "FM_RECEIPT_HOST", "FM_CROSS_MODEL_REVIEW"):
         fenv.pop(k, None)
     olog = os.path.join(state, "outcomes.jsonl")
 
@@ -576,5 +578,263 @@ with tempfile.TemporaryDirectory() as d:
        "trailing period stripped from reviewer model evidence")
     cmp_ov = O.compare_cohorts([crow("ov1", "done", "2026-11-05")], "2026-11-01..2026-11-10", "2026-11-01..2026-11-10")
     ok(cmp_ov["overlapExcluded"] == 1 and "Overlap note: 1 card(s)" in O.render_compare_text(cmp_ov), cmp_ov)
+
+    # ---------- Cross-model review wiring: cached quota, assignment, prompt, and fm receipt warnings ----------
+    qdir = os.path.join(d, "quota")
+    os.makedirs(qdir, exist_ok=True)
+    p_both = os.path.join(qdir, "both.json")
+    p_no_ant = os.path.join(qdir, "no-ant.json")
+    p_only_gem = os.path.join(qdir, "only-gem.json")
+    p_collide = os.path.join(qdir, "collide.json")
+    p_stale = os.path.join(qdir, "stale.json")
+    p_future = os.path.join(qdir, "future.json")
+    p_google_ag = os.path.join(qdir, "google-ag.json")
+    l_empty = os.path.join(qdir, "lane-empty.json")
+    l_gem_paused = os.path.join(qdir, "lane-gem.json")
+    l_all_paused = os.path.join(qdir, "lane-all.json")
+    l_ant_paused = os.path.join(qdir, "lane-ant.json")
+    l_opus_paused = os.path.join(qdir, "lane-opus.json")
+
+    def _wjson(path, obj):
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(obj, fh)
+
+    _wjson(p_both, {"generatedAt": now_ms - 60_000, "providers": [
+        {"id": "anthropic", "state": "ok", "rows": [
+            {"account": "je*", "name": "Claude", "window": "7 Day", "pct": 10, "status": "ok"},
+            {"account": "je*", "name": "Claude (Fable)", "window": "7 Day", "pct": 100, "status": "exhausted"},
+        ]},
+        {"id": "antigravity-cli", "state": "ok", "rows": [
+            {"account": "js*7@*", "name": "Gemini Models", "window": "7 days", "pct": 40, "status": "ok"},
+            {"account": "js*7@*", "name": "Gemini Models", "window": "5 hours", "pct": 5, "status": "ok"},
+            {"account": "js*7@*", "name": "Claude and GPT models", "window": "7 days", "pct": 0, "status": "ok"},
+        ]},
+    ]})
+    # Direct Anthropic exhausted, but Antigravity 3p Claude still open -> opusOpen True, preferredClaudeModel = antigravity-cli/claude-opus-5-5
+    _wjson(p_no_ant, {"generatedAt": now_ms - 60_000, "providers": [
+        {"id": "anthropic", "state": "full", "rows": [
+            {"account": "je*", "name": "Claude", "window": "7 Day", "pct": 100, "status": "exhausted"},
+        ]},
+        {"id": "antigravity-cli", "state": "ok", "rows": [
+            {"account": "js*7@*", "name": "Gemini Models", "window": "7 days", "pct": 30, "status": "ok"},
+            {"account": "js*7@*", "name": "Claude and GPT models", "window": "7 days", "pct": 15, "status": "ok"},
+        ]},
+    ]})
+    # Both direct Anthropic and 3p exhausted -> only Gemini open
+    _wjson(p_only_gem, {"generatedAt": now_ms - 60_000, "providers": [
+        {"id": "anthropic", "state": "full", "rows": [
+            {"account": "je*", "name": "Claude", "window": "7 Day", "pct": 100, "status": "exhausted"},
+        ]},
+        {"id": "antigravity-cli", "state": "warn", "rows": [
+            {"account": "js*7@*", "name": "Gemini Models", "window": "7 days", "pct": 30, "status": "ok"},
+            {"account": "js*7@*", "name": "Claude and GPT models", "window": "7 days", "pct": 100, "status": "exhausted"},
+        ]},
+    ]})
+    # Colliding redacted account labels: first js*7@* is exhausted, second js*7@* is open
+    _wjson(p_collide, {"generatedAt": now_ms - 60_000, "providers": [
+        {"id": "anthropic", "state": "warn", "rows": [
+            {"account": "js*7@*", "name": "Claude", "window": "7 Day", "pct": 100, "status": "exhausted"},
+            {"account": "js*7@*", "name": "Claude", "window": "7 Day", "pct": 12, "status": "ok"},
+        ]},
+        {"id": "antigravity-cli", "state": "warn", "rows": [
+            {"account": "account", "name": "Gemini Models", "window": "7 days", "pct": 100, "status": "exhausted"},
+            {"account": "account", "name": "Gemini Models", "window": "5 hours", "pct": 0, "status": "ok"},
+            {"account": "account", "name": "Gemini Models", "window": "7 days", "pct": 25, "status": "ok"},
+            {"account": "account", "name": "Gemini Models", "window": "5 hours", "pct": 10, "status": "ok"},
+        ]},
+    ]})
+    _wjson(p_stale, {"generatedAt": now_ms - (O.PROVIDERS_MAX_AGE_MS + 60_000), "providers": [
+        {"id": "anthropic", "state": "ok", "rows": [{"account": "a", "name": "Claude", "window": "7d", "pct": 0, "status": "ok"}]},
+        {"id": "antigravity-cli", "state": "ok", "rows": [{"account": "a", "name": "Gemini Models", "window": "7d", "pct": 0, "status": "ok"}]},
+    ]})
+    _wjson(p_future, {"generatedAt": now_ms + (O.PROVIDERS_FUTURE_SKEW_MS + 60_000), "providers": [
+        {"id": "anthropic", "state": "ok", "rows": [{"account": "a", "name": "Claude", "window": "7d", "pct": 0, "status": "ok"}]},
+        {"id": "antigravity-cli", "state": "ok", "rows": [{"account": "a", "name": "Gemini Models", "window": "7d", "pct": 0, "status": "ok"}]},
+    ]})
+    # OMP google-antigravity fallback id with 3p Claude rows only
+    _wjson(p_google_ag, {"generatedAt": now_ms - 60_000, "providers": [
+        {"id": "anthropic", "state": "full", "rows": [{"account": "je*", "name": "Claude", "window": "7d", "pct": 100, "status": "exhausted"}]},
+        {"id": "google-antigravity", "state": "ok", "rows": [{"account": "js*", "name": "Claude & GPT (shared)", "window": "7d", "pct": 20, "status": "ok"}]},
+    ]})
+    _wjson(l_empty, {"groups": {}})
+    _wjson(l_gem_paused, {"groups": {"gemini": {"pausedUntilMs": now_ms + 300_000}}})
+    _wjson(l_all_paused, {"pausedUntilMs": now_ms + 300_000})
+    _wjson(l_ant_paused, {"groups": {"anthropic": {"pausedUntilMs": now_ms + 300_000}}})
+    _wjson(l_opus_paused, {"groups": {"anthropic": {"pausedUntilMs": now_ms + 300_000}, "3p": {"pausedUntilMs": now_ms + 300_000}}})
+
+    q_both = O.cross_model_quota_status({"FM_PROVIDERS_JSON": p_both, "FM_NEON_LANE_JSON": l_empty}, now_ms=now_ms)
+    ok(q_both["bothOpen"] is True and q_both["geminiOpen"] is True and q_both["opusOpen"] is True
+       and q_both["preferredClaudeModel"] == "anthropic/claude-opus-5-5", q_both)
+    q_no_ant = O.cross_model_quota_status({"FM_PROVIDERS_JSON": p_no_ant, "FM_NEON_LANE_JSON": l_empty}, now_ms=now_ms)
+    ok(q_no_ant["bothOpen"] is True and q_no_ant["anthropicOpen"] is False and q_no_ant["agClaudeOpen"] is True
+       and q_no_ant["preferredClaudeModel"] == "antigravity-cli/claude-opus-5-5", q_no_ant)
+    q_ant_p = O.cross_model_quota_status({"FM_PROVIDERS_JSON": p_both, "FM_NEON_LANE_JSON": l_ant_paused}, now_ms=now_ms)
+    ok(q_ant_p["bothOpen"] is True and q_ant_p["anthropicOpen"] is False
+       and q_ant_p["preferredClaudeModel"] == "antigravity-cli/claude-opus-5-5", q_ant_p)
+    q_only_gem = O.cross_model_quota_status({"FM_PROVIDERS_JSON": p_only_gem, "FM_NEON_LANE_JSON": l_empty}, now_ms=now_ms)
+    ok(q_only_gem["bothOpen"] is False and q_only_gem["geminiOpen"] is True and q_only_gem["opusOpen"] is False, q_only_gem)
+    q_collide = O.cross_model_quota_status({"FM_PROVIDERS_JSON": p_collide, "FM_NEON_LANE_JSON": l_empty}, now_ms=now_ms)
+    ok(q_collide["bothOpen"] is True and q_collide["geminiOpen"] is True and q_collide["anthropicOpen"] is True, q_collide)
+    q_gem_p = O.cross_model_quota_status({"FM_PROVIDERS_JSON": p_both, "FM_NEON_LANE_JSON": l_gem_paused}, now_ms=now_ms)
+    ok(q_gem_p["bothOpen"] is False and q_gem_p["geminiOpen"] is False and q_gem_p["opusOpen"] is True, q_gem_p)
+    q_all_p = O.cross_model_quota_status({"FM_PROVIDERS_JSON": p_both, "FM_NEON_LANE_JSON": l_all_paused}, now_ms=now_ms)
+    ok(q_all_p["bothOpen"] is False and q_all_p["geminiOpen"] is False and q_all_p["opusOpen"] is False, q_all_p)
+    q_opus_p = O.cross_model_quota_status({"FM_PROVIDERS_JSON": os.path.join(qdir, "none.json"), "FM_NEON_LANE_JSON": l_opus_paused}, now_ms=now_ms)
+    ok(q_opus_p["bothOpen"] is False and q_opus_p["opusOpen"] is False, q_opus_p)
+    q_stale = O.cross_model_quota_status({"FM_PROVIDERS_JSON": p_stale, "FM_NEON_LANE_JSON": l_empty}, now_ms=now_ms)
+    ok(q_stale["bothOpen"] is False and q_stale["stale"] is True, q_stale)
+    q_future = O.cross_model_quota_status({"FM_PROVIDERS_JSON": p_future, "FM_NEON_LANE_JSON": l_empty}, now_ms=now_ms)
+    ok(q_future["bothOpen"] is False and q_future["stale"] is True, q_future)
+    q_gag = O.cross_model_quota_status({"FM_PROVIDERS_JSON": p_google_ag, "FM_NEON_LANE_JSON": l_empty}, now_ms=now_ms)
+    ok(q_gag["opusOpen"] is True and q_gag["agClaudeOpen"] is True and q_gag["preferredClaudeModel"] == "antigravity-cli/claude-opus-5-5", q_gag)
+    # Unknown 3p + only anthropic paused (no providers.json) -> opusOpen stays None (does not assume 3p is drained)
+    q_ant_only_p = O.cross_model_quota_status({"FM_PROVIDERS_JSON": os.path.join(qdir, "none.json"), "FM_NEON_LANE_JSON": l_ant_paused}, now_ms=now_ms)
+    ok(q_ant_only_p["anthropicOpen"] is False and q_ant_only_p["agClaudeOpen"] is None and q_ant_only_p["opusOpen"] is None, q_ant_only_p)
+    # Fable-only Anthropic rows with state="ok" fall back to provider state instead of returning None
+    p_fable_only = os.path.join(qdir, "fable-only.json")
+    _wjson(p_fable_only, {"generatedAt": now_ms - 60_000, "providers": [
+        {"id": "anthropic", "state": "ok", "rows": [{"account": "je*", "name": "Claude (Fable)", "window": "7d", "pct": 10, "status": "ok"}]},
+        {"id": "antigravity-cli", "state": "ok", "rows": [{"account": "js*", "name": "Gemini Models", "window": "7d", "pct": 10, "status": "ok"}]},
+    ]})
+    q_fable = O.cross_model_quota_status({"FM_PROVIDERS_JSON": p_fable_only, "FM_NEON_LANE_JSON": l_empty}, now_ms=now_ms)
+    ok(q_fable["anthropicOpen"] is True and q_fable["bothOpen"] is True and q_fable["preferredClaudeModel"] == "anthropic/claude-opus-5-5", q_fable)
+    # One exhausted non-Neon Gemini group (e.g. Orchestrator) does not block Gemini Models on the same account
+    p_multi_gem = os.path.join(qdir, "multi-gem.json")
+    _wjson(p_multi_gem, {"generatedAt": now_ms - 60_000, "providers": [
+        {"id": "anthropic", "state": "ok", "rows": [{"account": "je*", "name": "Claude", "window": "7d", "pct": 5, "status": "ok"}]},
+        {"id": "antigravity-cli", "state": "warn", "rows": [
+            {"account": "js*", "name": "Orchestrator", "window": "7d", "pct": 100, "status": "exhausted"},
+            {"account": "js*", "name": "Gemini Models", "window": "7d", "pct": 20, "status": "ok"},
+        ]},
+    ]})
+    q_mgem = O.cross_model_quota_status({"FM_PROVIDERS_JSON": p_multi_gem, "FM_NEON_LANE_JSON": l_empty}, now_ms=now_ms)
+    ok(q_mgem["geminiOpen"] is True and q_mgem["bothOpen"] is True, q_mgem)
+
+    # normalize_model_id strips thinking suffixes and rejects non-provider aliases
+    ok(O.normalize_model_id("antigravity-cli/gemini-4-neon:high") == "antigravity-cli/gemini-4-neon", "strip :high")
+    ok(O.normalize_model_id("anthropic/claude-opus-5-5:auto") == "anthropic/claude-opus-5-5", "strip :auto")
+    ok(O.normalize_model_id("default") is None and O.normalize_model_id("opus") is None, "reject bare aliases")
+
+    # review_assignment_for_job + format_review_prompt (treatment, control, 3p fallback, quota fallback, base_ref=None, file kill switch)
+    c_card = next(f"card-{i}" for i in range(20)
+                  if O.assign_cross_model_review(f"card-{i}", "antigravity-cli/gemini-4-neon", env={})["bucket"] == 0)
+    p_tr = O.review_assignment_for_job(t_card, "antigravity-cli/gemini-4-neon:high",
+                                       env={"FM_PROVIDERS_JSON": p_both, "FM_NEON_LANE_JSON": l_empty, "FM_SPAWN_STATE": qdir}, now_ms=now_ms)
+    ok(p_tr["arm"] == "treatment" and p_tr["effectiveReviewerModel"] == "anthropic/claude-opus-5-5" and not p_tr["quotaFallback"], p_tr)
+    pr_tr = O.format_review_prompt(p_tr, base_ref="origin/main")
+    ok("omp -p --no-session --no-tools --tools=read,grep --max-time=5m --model anthropic/claude-opus-5-5" in pr_tr
+       and f"git diff origin/main...HEAD > /tmp/{t_card}-review.diff" in pr_tr
+       and "--reviewer-model anthropic/claude-opus-5-5" in pr_tr and "fall back" in pr_tr, pr_tr)
+    pr_nobase = O.format_review_prompt(p_tr, base_ref=None)
+    ok("None...HEAD" not in pr_nobase and f"git diff origin/HEAD...HEAD > /tmp/{t_card}-review.diff" in pr_nobase, pr_nobase)
+
+    p_tr_3p = O.review_assignment_for_job(t_card, "antigravity-cli/gemini-4-neon",
+                                          env={"FM_PROVIDERS_JSON": p_no_ant, "FM_NEON_LANE_JSON": l_empty, "FM_SPAWN_STATE": qdir}, now_ms=now_ms)
+    ok(p_tr_3p["effectiveReviewerModel"] == "antigravity-cli/claude-opus-5-5" and not p_tr_3p["quotaFallback"], p_tr_3p)
+
+    p_tr_fb = O.review_assignment_for_job(t_card, "antigravity-cli/gemini-4-neon",
+                                          env={"FM_PROVIDERS_JSON": p_only_gem, "FM_NEON_LANE_JSON": l_empty, "FM_SPAWN_STATE": qdir}, now_ms=now_ms)
+    ok(p_tr_fb["quotaFallback"] is True and p_tr_fb["effectiveReviewerModel"] == "antigravity-cli/gemini-4-neon", p_tr_fb)
+    ok("quota-fallback: opus quota exhausted" in O.format_review_prompt(p_tr_fb), O.format_review_prompt(p_tr_fb))
+
+    p_ct = O.review_assignment_for_job(c_card, "antigravity-cli/gemini-4-neon:medium",
+                                       env={"FM_PROVIDERS_JSON": p_both, "FM_NEON_LANE_JSON": l_empty, "FM_SPAWN_STATE": qdir}, now_ms=now_ms)
+    ok(p_ct["arm"] == "control" and p_ct["effectiveReviewerModel"] == "antigravity-cli/gemini-4-neon", p_ct)
+    pr_ct = O.format_review_prompt(p_ct, base_ref="origin/main")
+    ok("arm=control, same-model" in pr_ct and "omp -p --no-session --no-tools --tools=read,grep --max-time=5m --model antigravity-cli/gemini-4-neon" in pr_ct, pr_ct)
+
+    # File kill switch cross-model-review.off disables assignment and warnings
+    off_dir = os.path.join(qdir, "off-state")
+    os.makedirs(off_dir, exist_ok=True)
+    open(os.path.join(off_dir, O.CROSS_MODEL_OFF_FILE), "w").close()
+    p_foff = O.review_assignment_for_job(t_card, "antigravity-cli/gemini-4-neon", env={"FM_SPAWN_STATE": off_dir}, now_ms=now_ms)
+    # CLI fm outcomes --assign-review exposes quotaFallback, effectiveReviewerModel, quota, and normalizes thinking suffix
+    r_ar_json = fmrun("outcomes", "--assign-review", t_card, "--worker-model", "antigravity-cli/gemini-4-neon:high", "--json",
+                      env={**fenv, "FM_PROVIDERS_JSON": p_only_gem, "FM_NEON_LANE_JSON": l_empty, "FM_SPAWN_STATE": qdir})
+    ar_doc = json.loads(r_ar_json.stdout)
+    ok(r_ar_json.returncode == 0 and ar_doc["quotaFallback"] is True
+       and ar_doc["effectiveReviewerModel"] == "antigravity-cli/gemini-4-neon"
+       and ar_doc["workerModel"] == "antigravity-cli/gemini-4-neon"
+       and ar_doc["quota"]["opusOpen"] is False, ar_doc)
+    r_ar_txt = fmrun("outcomes", "--assign-review", t_card, "--worker-model", "antigravity-cli/gemini-4-neon:high",
+                     env={**fenv, "FM_PROVIDERS_JSON": p_only_gem, "FM_NEON_LANE_JSON": l_empty, "FM_SPAWN_STATE": qdir})
+    ok(r_ar_txt.returncode == 0 and "[quota-fallback: opus quota exhausted]" in r_ar_txt.stdout, r_ar_txt.stdout)
+    ok(p_foff["enabled"] is False and O.format_review_prompt(p_foff) == "", p_foff)
+
+    # End-to-end fm receipt missing-reviewerModel warning tests
+    olog_w = os.path.join(d, "outcomes-warn.jsonl")
+    w_base = {**fenv, "FM_OUTCOMES": olog_w, "FM_PROVIDERS_JSON": p_both, "FM_NEON_LANE_JSON": l_empty, "FM_SPAWN_STATE": qdir}
+    # 1) Rig Flow: full done receipt omitting reviewerModel while both labs have quota -> warns, exits 0
+    r = fmrun("receipt", "c1", "done", "shipped without reviewer flag", "--verified", "tests",
+              "--evidence", f"Agent review: {head_sha}", "--review-rounds", "1", "--ci-first-pass", "yes", env=w_base)
+    ok(r.returncode == 0 and "warning: outcome log: reviewerModel omitted on Flow: full rig done receipt" in r.stderr
+       and "reviewer -" in r.stderr, (r.returncode, r.stderr))
+    # 2) Passing --reviewer-model suppresses warning and prints reviewer in stderr summary
+    r = fmrun("receipt", "c1", "done", "shipped with reviewer flag", "--verified", "tests",
+              "--evidence", f"Agent review: {head_sha}", "--reviewer-model", "antigravity-cli/gemini-4-neon",
+              "--review-rounds", "1", "--ci-first-pass", "yes", env=w_base)
+    ok(r.returncode == 0 and "reviewerModel omitted" not in r.stderr
+       and "reviewer antigravity-cli/gemini-4-neon" in r.stderr, (r.returncode, r.stderr))
+    # 3) Passing (model: ...) in Agent review evidence suppresses warning
+    r = fmrun("receipt", "c1", "done", "shipped with evidence model", "--verified", "tests",
+              "--evidence", f"Agent review: {head_sha} (model: antigravity-cli/gemini-4-neon)",
+              "--review-rounds", "1", "--ci-first-pass", "yes", env=w_base)
+    ok(r.returncode == 0 and "reviewerModel omitted" not in r.stderr, (r.returncode, r.stderr))
+    # 4) Agent review: none (<reason>) followed by another --evidence suppresses warning
+    r = fmrun("receipt", "c1", "done", "docs only no code diff", "--verified", "tests",
+              "--evidence", "Agent review: none (docs only, no code diff)", "--evidence", "CI green",
+              "--ci-first-pass", "na", env=w_base)
+    ok(r.returncode == 0 and "reviewerModel omitted" not in r.stderr, (r.returncode, r.stderr))
+    # 5) --review-rounds 0 suppresses warning
+    r = fmrun("receipt", "c1", "done", "zero rounds", "--verified", "tests",
+              "--evidence", f"Agent review: {head_sha}", "--review-rounds", "0", "--ci-first-pass", "na", env=w_base)
+    ok(r.returncode == 0 and "reviewerModel omitted" not in r.stderr, (r.returncode, r.stderr))
+    # 6) Only one lab open -> no warning
+    r = fmrun("receipt", "c1", "done", "single lab open", "--verified", "tests",
+              "--evidence", f"Agent review: {head_sha}", "--review-rounds", "1", "--ci-first-pass", "yes",
+              env={**w_base, "FM_PROVIDERS_JSON": p_only_gem})
+    ok(r.returncode == 0 and "reviewerModel omitted" not in r.stderr, (r.returncode, r.stderr))
+    # 7) Gemini paused in neon-lane.json -> no warning
+    r = fmrun("receipt", "c1", "done", "gemini paused", "--verified", "tests",
+              "--evidence", f"Agent review: {head_sha}", "--review-rounds", "1", "--ci-first-pass", "yes",
+              env={**w_base, "FM_NEON_LANE_JSON": l_gem_paused})
+    ok(r.returncode == 0 and "reviewerModel omitted" not in r.stderr, (r.returncode, r.stderr))
+    # 8) Stale providers.json -> no warning
+    r = fmrun("receipt", "c1", "done", "stale providers", "--verified", "tests",
+              "--evidence", f"Agent review: {head_sha}", "--review-rounds", "1", "--ci-first-pass", "yes",
+              env={**w_base, "FM_PROVIDERS_JSON": p_stale})
+    ok(r.returncode == 0 and "reviewerModel omitted" not in r.stderr, (r.returncode, r.stderr))
+    # 9) Flow: short -> no warning
+    r = fmrun("receipt", "c1", "done", "short flow edit", "--flow", "short", "--verified", "tests",
+              "--evidence", "unit test pass", env=w_base)
+    ok(r.returncode == 0 and "reviewerModel omitted" not in r.stderr, (r.returncode, r.stderr))
+    # 10) blocked receipt -> no warning
+    r = fmrun("receipt", "c1", "blocked", "waiting on owner", "--q", "https://discord.com/channels/1/2/3", env=w_base)
+    ok(r.returncode == 0 and "reviewerModel omitted" not in r.stderr, (r.returncode, r.stderr))
+    # 11) Boat host -> no warning
+    r = fmrun("receipt", "c1", "done", "boat done", "--verified", "tests",
+              "--evidence", f"Agent review: {head_sha}", "--review-rounds", "1", "--ci-first-pass", "yes",
+              env={**w_base, "FM_RECEIPT_HOST": "boat"})
+    ok(r.returncode == 0 and "reviewerModel omitted" not in r.stderr, (r.returncode, r.stderr))
+    # 12) Unknown/Mac host (no local rig transcript, no FM_RECEIPT_HOST=rig) -> no warning
+    r = fmrun("receipt", "c2", "done", "no rig transcript", "--flow", "full", "--verified", "tests",
+              "--evidence", f"Agent review: {head_sha}", "--review-rounds", "1", "--ci-first-pass", "yes",
+              env={**w_base, "PI_SESSION_FILE": fmate})
+    ok(r.returncode == 0 and "reviewerModel omitted" not in r.stderr, (r.returncode, r.stderr))
+    # 13) Kill switch FM_CROSS_MODEL_REVIEW=0 -> no warning
+    r = fmrun("receipt", "c1", "done", "env switch off", "--verified", "tests",
+              "--evidence", f"Agent review: {head_sha}", "--review-rounds", "1", "--ci-first-pass", "yes",
+              env={**w_base, "FM_CROSS_MODEL_REVIEW": "0"})
+    ok(r.returncode == 0 and "reviewerModel omitted" not in r.stderr, (r.returncode, r.stderr))
+    # 14) File kill switch cross-model-review.off -> no warning
+    r = fmrun("receipt", "c1", "done", "file switch off", "--verified", "tests",
+              "--evidence", f"Agent review: {head_sha}", "--review-rounds", "1", "--ci-first-pass", "yes",
+              env={**w_base, "FM_SPAWN_STATE": off_dir})
+    ok(r.returncode == 0 and "reviewerModel omitted" not in r.stderr, (r.returncode, r.stderr))
+    # 15) FM_OUTCOME_LOG=0 -> no warning
+    r = fmrun("receipt", "c1", "done", "outcome log off", "--verified", "tests",
+              "--evidence", f"Agent review: {head_sha}", "--review-rounds", "1", "--ci-first-pass", "yes",
+              env={**w_base, "FM_OUTCOME_LOG": "0"})
+    ok(r.returncode == 0 and "reviewerModel omitted" not in r.stderr, (r.returncode, r.stderr))
 
 print(f"ok {n} checks")

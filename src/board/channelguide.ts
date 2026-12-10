@@ -1,11 +1,11 @@
 /**
- * Sticky "Channel Guide" footer block for the 4 core FIRSTMATE channels
- * (card drop-firstmate-questions-channel, owner 2026-12-09):
+ * Sticky "Channel Guide" footer block for the 5 core FIRSTMATE channels
+ * (card finished-jobs-channel, owner 2026-12-09):
  *   1. 📋-master-queue
  *   2. 👷-firstmate
- *   3. 📊-usage
- *   4. 🔐-auth-drops
- *
+ *   3. ✅-finished-jobs
+ *   4. 📊-usage
+ *   5. 🔐-auth-drops
  * Uses the same heavy/light bookend separators as the Master Queue (`RULE` / `SUB`).
  * Repositions to the bottom of each core channel whenever new messages arrive,
  * replacing only the bot's own previous Channel Guide message inside `boardDelete()`
@@ -37,7 +37,7 @@ export interface ChannelGuideTarget {
 }
 
 export interface ChannelGuideDeps {
-  /** Ordered list of the 4 core channel IDs (empty/blank entries are omitted). */
+  /** Ordered list of the 5 core channel IDs (empty/blank entries are omitted). */
   getChannelIds: () => string[];
   getChannel: (channelId: string) => Promise<ChannelGuideTarget | null>;
   botId: () => string | undefined;

@@ -16,7 +16,7 @@ const srv = startHttp(
     },
     health: () => ({}),
     messages: async (ch, limit) => (ch === "404404404404404404" ? null : Array.from({ length: Math.min(limit, 3) }, () => view)),
-    asks: (ch) => (ch && ch !== "100000000000000287" ? [] : [askView]),
+    asks: (ch) => (ch && ch !== "1450000000020971520" ? [] : [askView]),
     secretDrop: async (o) => (o.dest.startsWith("/home/") ? { id: "x".repeat(32), url: "https://rig.ts.net/secret-drop/xxx", expiresAt: 1 } : { error: "dest must be under home" }),
     secretDropStatus: (id) => (id === "x".repeat(32) ? { state: "waiting" } : null),
     closeAsks: (ids) => {
@@ -88,12 +88,12 @@ describe("GET /messages and /asks", () => {
 });
 
 describe("/post replyTo", () => {
-  const ch = "100000000000000288";
+  const ch = "1450000000075497472";
   test("accepts an id or a same-channel link; refuses others", () => {
     expect(parseReplyTo(undefined, ch)).toBeUndefined();
-    expect(parseReplyTo("100000000000000289", ch)).toEqual({ id: "100000000000000289" });
-    expect(parseReplyTo(`https://discord.com/channels/100000000000000103/${ch}/100000000000000289`, ch)).toEqual({ id: "100000000000000289" });
-    expect(parseReplyTo("https://discord.com/channels/1/100000000000000104/100000000000000289", ch)).toHaveProperty("error");
+    expect(parseReplyTo("1450000000150994944", ch)).toEqual({ id: "1450000000150994944" });
+    expect(parseReplyTo(`https://discord.com/channels/1450000000008388608/${ch}/1450000000150994944`, ch)).toEqual({ id: "1450000000150994944" });
+    expect(parseReplyTo("https://discord.com/channels/1/1450000000025165824/1450000000150994944", ch)).toHaveProperty("error");
     expect(parseReplyTo("abc", ch)).toHaveProperty("error");
     expect(parseReplyTo(5, ch)).toHaveProperty("error");
   });
@@ -101,7 +101,7 @@ describe("/post replyTo", () => {
     const before = posted.length;
     expect((await post("/post", { channel: "debates", text: "x", replyTo: "nope" })).status).toBe(400);
     expect(posted.length).toBe(before);
-    expect((await post("/post", { channel: "debates", text: "x", replyTo: "100000000000000289" })).status).toBe(200);
+    expect((await post("/post", { channel: "debates", text: "x", replyTo: "1450000000150994944" })).status).toBe(200);
   });
 });
 

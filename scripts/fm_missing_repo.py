@@ -2,7 +2,7 @@
 
 Owner standing rule (2026-12-04): whenever `fm-autogrind` (or `fm-unblock` / heal) encounters a card with no target
 repo (`no repo`), never leave it floating:
-1. Search local repos (`~/Github/*` and `~/Github/*/*`), GitHub (`gh repo list` for signed-in user + `ExampleOrg`),
+1. Search local repos (`~/Github/*` and `~/Github/*/*`), GitHub (`gh repo list` for signed-in user + `ExampleOrgAI`),
    and local GitLab (`OMP_GITLAB_API`, if reachable) for the best matching repo candidates for the card's title/stack.
 2. Post an owner `ask` menu (with the best candidate repos + a "Create new private repo" option + Other) with
    `"gate": "owner-fact"` and `"card": cid`, link it on the card (`q`), and move the card to `waiting` with `--action`
@@ -37,12 +37,12 @@ HOME = os.path.expanduser("~")
 DEFAULT_REPOS_ROOT = os.environ.get("FM_AUTOGRIND_REPOS") or os.path.join(HOME, "Github")
 DEFAULT_GITLAB_API = os.environ.get("OMP_GITLAB_API") or "http://127.0.0.1:8080/api/v4"
 DEFAULT_GITLAB_TOKEN_FILE = os.environ.get("OMP_GITLAB_TOKEN_FILE") or os.path.join(HOME, ".config/gitlab-rig/token")
-DEFAULT_GITHUB_ORGS = ("", "ExampleOrg")  # "" = authenticated user's own GitHub repos
+DEFAULT_GITHUB_ORGS = ("", "ExampleOrgAI")  # "" = authenticated user's own GitHub repos
 DEFAULT_REMOTE_HOSTS = tuple(
     h.strip() for h in (os.environ.get("FM_MISSING_REPO_SSH_HOSTS", "omarchy-mac")).split(",") if h.strip()
 )
 DEFAULT_SSH_TIMEOUT_S = 8.0
-FIRSTMATE_ID = "100000000000000104"
+FIRSTMATE_ID = "1450000000025165824"
 LEDGER_NAME = "autogrind-missing-repo.json"
 LEDGER_LOCK_NAME = "autogrind-missing-repo.lock"
 CATALOG_CACHE_NAME = "missing-repo-catalog.json"
@@ -69,7 +69,7 @@ _TRIVIAL_SLASH_SLUGS = frozenset({
 })
 _DISCORD_MSG_RE = re.compile(r"^https://discord\.com/channels/\d+/\d+/(\d+)$")
 _OTHER_PREFIX_RE = re.compile(r"^\s*(?:[^\w]*\s*)?other\s*:\s*", re.I)
-_GLEN_ROSS_RE = re.compile(r"(?i)\bglen[- ]?ross\b|\bexampleorgai\b")
+_EXAMPLE_ORG_RE = re.compile(r"(?i)\bexample[- ]?org\b|\bexampleorgai\b")
 _REPOLESS_ANSWER_RE = re.compile(r"(?i)^(?:none|no\s+repo|repoless|repo\s*:\s*none|n/?a)(?:\s*$|[.,;!\s])")
 _CREATE_ANSWER_RE = re.compile(
     r"(?i)^(?:create|new)(?:\s+(?:a|new|private))*\s+(?:private\s+)?repo(?:sitory)?(?:\s*[:=]\s*|\s+called\s+|\s+named\s+|\s+)(.+)$"
@@ -99,7 +99,7 @@ _GENERIC_NAME_TOKENS = frozenset({
 })
 
 _STACK_CATEGORY_MAP = {
-    "glen-ross": "glen-ross",
+    "example-org": "example-org",
     "vertex": "trading",
     "vertex-ui": "trading",
     "trading": "trading",
@@ -410,7 +410,7 @@ def discover_github_repos(
     timeout: float = 15.0,
     run_fn=None,
 ) -> list[dict]:
-    """List non-archived GitHub repos for the authenticated user (`""`) and configured orgs (e.g. `ExampleOrg`)."""
+    """List non-archived GitHub repos for the authenticated user (`""`) and configured orgs (e.g. `ExampleOrgAI`)."""
     runner = run_fn or subprocess.run
     seen: set[str] = set()
     out: list[dict] = []
@@ -449,7 +449,7 @@ def discover_github_repos(
                 "sources": ["github"],
                 "name": name,
                 "owner": owner,
-                "category": "glen-ross" if owner.lower() == "exampleorgai" else "",
+                "category": "example-org" if owner.lower() == "exampleorgai" else "",
                 "path": "",
                 "display_path": "",
                 "slug": slug,
@@ -524,7 +524,7 @@ def discover_gitlab_repos(
                 "sources": ["gitlab"],
                 "name": name,
                 "owner": owner,
-                "category": "glen-ross" if owner.lower() in ("exampleorgai", "glen-ross") else "",
+                "category": "example-org" if owner.lower() in ("exampleorgai", "example-org") else "",
                 "path": "",
                 "display_path": "",
                 "slug": slug,
@@ -569,7 +569,7 @@ def merge_repo_catalog(
             if len(same_name) == 1:
                 existing_rslug = str(same_name[0].get("remote_slug") or "").lower()
                 # Bare-name match ONLY when local has no remote_slug, or when matching a rig GitLab mirror of the same repo name.
-                # Never merge differing GitHub owners (e.g. local owner/os vs remote ExampleOrg/os).
+                # Never merge differing GitHub owners (e.g. local owner/os vs remote ExampleOrgAI/os).
                 if not existing_rslug or (src == "gitlab" and existing_rslug.split("/")[-1] == rname):
                     target = same_name[0]
         if target is not None:
@@ -721,7 +721,7 @@ def rank_candidates(
     body_toks = _tokenize(body_text) - head_toks
     all_toks = head_toks | body_toks
     mapped_cat = _STACK_CATEGORY_MAP.get(st, st)
-    mentions_glen_ross = st == "glen-ross" or bool(_GLEN_ROSS_RE.search(full_text))
+    mentions_example_org = st == "example-org" or bool(_EXAMPLE_ORG_RE.search(full_text))
     explicit_paths = {p.lower().rstrip(".,);:") for p in _GITHUB_PATH_RE.findall(full_text)}
 
     scored: list[dict] = []
@@ -798,9 +798,9 @@ def rank_candidates(
         if mapped_cat and cat_l == mapped_cat:
             score += 8
             reasons.append(f"stack:{st or mapped_cat}")
-        if mentions_glen_ross and (owner_l == "exampleorgai" or cat_l == "glen-ross"):
+        if mentions_example_org and (owner_l == "exampleorgai" or cat_l == "example-org"):
             score += 8
-            reasons.append("ExampleOrg")
+            reasons.append("ExampleOrgAI")
         if st in ("vertex", "vertex-ui") and "vertex" in name_l:
             score += 10
             reasons.append("vertex")
@@ -833,7 +833,7 @@ def propose_repo_slug(card: dict, stack: str = "", default_owner: str = "") -> t
     """
     st = str(stack or card.get("stack") or card.get("area") or "").strip().lower()
     blob = f"{card.get('t') or ''}\n{card.get('n') or ''}"
-    owner = "ExampleOrg" if (st == "glen-ross" or _GLEN_ROSS_RE.search(blob)) else str(default_owner or "").strip()
+    owner = "ExampleOrgAI" if (st == "example-org" or _EXAMPLE_ORG_RE.search(blob)) else str(default_owner or "").strip()
 
     raw = str(card.get("id") or "").strip().lower()
     if not raw or len(raw) < 3:
@@ -879,8 +879,8 @@ def destination_for_repo(
 
     parent = _stack_container_dir(st, root, stacks_file)
     if not parent:
-        if ow == "exampleorgai" or st == "glen-ross":
-            cat = "glen-ross"
+        if ow == "exampleorgai" or st == "example-org":
+            cat = "example-org"
         elif st in _STACK_CATEGORY_MAP:
             cat = _STACK_CATEGORY_MAP[st]
         elif st and _SAFE_REPO_NAME_RE.match(st) and os.path.isdir(os.path.join(root, st)) and not os.path.exists(os.path.join(root, st, ".git")):
@@ -1073,9 +1073,9 @@ def build_missing_repo_ask(
     stack_bit = f" (stack: `{st}`)" if st else ""
     shown_cands = len([m for m in options_meta if m.get("action") != "create_private"])
     cand_bit = (
-        f"Top {shown_cands} match(es) from local ~/Github (rig + Mac), GitHub (user + ExampleOrg), and local GitLab:"
+        f"Top {shown_cands} match(es) from local ~/Github (rig + Mac), GitHub (user + ExampleOrgAI), and local GitLab:"
         if shown_cands else
-        "No matching repo found across local ~/Github (rig + Mac), GitHub (user + ExampleOrg), or local GitLab."
+        "No matching repo found across local ~/Github (rig + Mac), GitHub (user + ExampleOrgAI), or local GitLab."
     )
     err_bit = f"\nPrevious attempt failed: {_truncate(last_error, 180)}" if str(last_error or "").strip() else ""
     q_text = (
@@ -1560,7 +1560,7 @@ def resolve_owner_answer(
     ans = str(texts[0] or "").strip()
     opts = entry.get("options") or []
     st = str(entry.get("stack") or "")
-    eff_owner = str(entry.get("defaultOwner") or default_owner or ("ExampleOrg" if st == "glen-ross" else "")).strip()
+    eff_owner = str(entry.get("defaultOwner") or default_owner or ("ExampleOrgAI" if st == "example-org" else "")).strip()
     root = os.path.expanduser(repo_root or DEFAULT_REPOS_ROOT)
     top_fn = git_top_fn or (lambda p: _git_top(p, repo_root=root))
 
@@ -1607,7 +1607,7 @@ def resolve_owner_answer(
         if top:
             return {"kind": "local", "path": top, "display_path": _short_path(top)}
 
-    # Scan all tokens for explicit `owner/repo` or unique catalog match (review M7: handles "use ExampleOrg/dnc-dialer")
+    # Scan all tokens for explicit `owner/repo` or unique catalog match (review M7: handles "use ExampleOrgAI/dnc-dialer")
     raw_tokens = [t.strip("`'\".,;:()[]") for t in other_body.split() if t.strip("`'\".,;:()[]")]
     slug_tokens = [t for t in raw_tokens if "/" in t and _SAFE_GITHUB_SLUG_RE.match(t)]
 

@@ -32,7 +32,7 @@ describe("running row host emoji", () => {
     expect(lineFor("some-label")).toStartWith("⚙️🤖 Card one");
   });
   test("Herdr not reachable -> no emoji", () => expect(jobHost("wB:p1", undefined, new Set())).toBeUndefined());
-  test("RemoteVPS -> ☁️ host (bot row, not a Running row)", () => expect(jobHost("remote-vps:x.service", undefined, new Set())).toBe("vps"));
+  test("RemoteVPS -> ☁️ host (bot row, not a Running row)", () => expect(jobHost("remotevps:x.service", undefined, new Set())).toBe("vps"));
   test("non-running rows get no host emoji", () => {
     const line = rowLine({ key: "card:x", title: "Queued", where: "w", state: "queued", at: NOW, host: "rig" }, NOW);
     expect(line).not.toContain("🖥️");

@@ -1,0 +1,1 @@
+Run an AAR: Browser automation failed 5 times with 'No omp browser relay found' even after running `omp browser-relay install` repeatedly. Turns out `omp browser-relay install` restarts Chromium, not Google Chrome, so Google Chrome stayed on cached extension 0.1.0 without nativeMessaging instead of >= 0.2.0.

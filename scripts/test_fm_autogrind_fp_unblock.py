@@ -124,8 +124,8 @@ class SelfHoldTests(unittest.TestCase):
             self.assertEqual(why, want, f"foreign card-ID slot stripped: {tok}")
             # Standalone strip_self_holds(..., card_id=None) also refuses unsafe tokens.
             self.assertEqual(AG.strip_self_holds(note, is_note=True), note)
-        # Standalone card_id=None fallback also refuses skip-rule tokens (`orders`, `deploy`, `paused`, `owner`, `defer`, `later`, `remote-vps`).
-        for tok in ("orders", "deploy", "paused", "owner", "defer", "later", "remote-vps"):
+        # Standalone card_id=None fallback also refuses skip-rule tokens (`orders`, `deploy`, `paused`, `owner`, `defer`, `later`, `remotevps`).
+        for tok in ("orders", "deploy", "paused", "owner", "defer", "later", "remotevps"):
             note = tmpl.format(tok=tok)
             self.assertEqual(AG.strip_self_holds(note, is_note=True), note, f"standalone fallback stripped {tok}")
         # Foreign benign ID on another card is also refused when card_id does not match.
@@ -568,7 +568,7 @@ class ReDoSTimingTests(unittest.TestCase):
         AG._STANDALONE_ARM_PROHIBIT_RE.match(" " * 50_000 + "never arm trading.")
         AG._STANDALONE_ARM_PROHIBIT_RE.match("- " + " " * 50_000 + "x")
         AG._LIVE_UNIT_DECL_RE.match("ib " + " " * 50_000 + "gateway:")
-        AG._LIVE_UNIT_DECL_RE.match("crowncopy-" + "a" * 50_000 + " is a live trading unit:")
+        AG._LIVE_UNIT_DECL_RE.match("copybot-" + "a" * 50_000 + " is a live trading unit:")
         AG._ANAPHORIC_PROHIBIT_RE.match("do not " + " " * 50_000 + "change them.")
         AG._ANAPHORIC_PROHIBIT_RE.match("do not change" + " or change" * 5_000 + " them.")
         AG._sub_outside_limits_blocks((AG.LIMITS_OPEN + "x") * 2_000, lambda s: s)
@@ -609,7 +609,7 @@ class NegatedTradingProhibitionTests(unittest.TestCase):
         task_text = (
             "# Task: vertex-history ibapi 10.30.1 deploy and live check\n"
             "Flow: full\nRepo: ~/Github/trading/vertex-research-public\nRisk: service-deploy\n"
-            "Deploy: remote-vps:vertex-web, remote-vps:vertex-history\n\n"
+            "Deploy: remotevps:vertex-web, remotevps:vertex-history\n\n"
             f"{self.LEGACY_ENGINE_RAIL} IB Gateway and its settings are a live trading unit: do not change them.\n\n"
             "## Target\n"
             "- RemoteVPS `vertex-web` (web readers of bars v2) and `vertex-history` (1.6.0, ibapi 10.30.1).\n"
@@ -767,7 +767,7 @@ class NegatedTradingProhibitionTests(unittest.TestCase):
             ("market-watch-wipe is a trading unit: do not change it.",
              "destructive/irreversible work (archive, delete, reset, force-push, wipe, prod migration)"),
             ("market-watch-*arm is a trading unit: do not change it.", "trading orders/arming"),
-            ("crowncopy-*arming is a trading unit: do not change it.", "trading orders/arming"),
+            ("copybot-*arming is a trading unit: do not change it.", "trading orders/arming"),
             ("market-watch-reboot and Nautilus are trading units: do not change them.", "trading engine deploy"),
             ("market-watch-bounce and IB Gateway are trading units: do not change them.", "trading engine deploy"),
         ]

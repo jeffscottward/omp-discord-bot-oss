@@ -1,4 +1,4 @@
-// Card needsyou-stack-thread-menus (owner 2026-11-14, msg 100000000000000250): a cardless menu posted in a stack
+// Card needsyou-stack-thread-menus (owner 2026-11-14, msg 1450000000725614592): a cardless menu posted in a stack
 // thread (younger than STALE_MENU_MS) must appear under ✍️ Needs you on the master queue.
 import { expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -7,16 +7,16 @@ import { join } from "node:path";
 import { loadOpenMenus } from "../../src/board/needsyou.ts";
 import { needsRows, renderMasterPages } from "../../src/board/masterqueue.ts";
 
-const THREAD = "100000000000000247";
+const THREAD = "1450000000205520896";
 const now = 1_794_700_000_000;
 const set = {
   setId: "mwgzznwt1",
   channelId: THREAD,
   card: null,
   questions: [{ id: "autostart", question: "Let autogrind start more cards by itself?", options: ["Yes", "No"] }],
-  messageIds: { "0": "100000000000000251" },
+  messageIds: { "0": "1450000000704643072" },
   createdAt: now - 30 * 60_000,
-  sourceId: "100000000000000252",
+  sourceId: "1450000000700448768",
 };
 
 function asksFile(): string {
@@ -32,10 +32,10 @@ const doneCard = { id: "ntfy-tap-discord", s: "done", t: "done card whose id end
 test("cardless stack-thread menu (<6 h) is listed under Needs you on the master queue", async () => {
   const menus = await loadOpenMenus({ asksFile: asksFile(), guildId: "g", chanInfo: threadInfo }, [doneCard] as never, undefined, now);
   expect(menus.map((m) => m.key)).toEqual(["mwgzznwt1/autostart"]);
-  const rows = needsRows([], now, "", menus);
+  const rows = needsRows([], now, "", menus, true);
   const text = renderMasterPages(rows, now, "", 1900).join("\n");
   expect(text).toContain("✍️ **Needs you** (1)");
-  expect(text).toContain(`/${THREAD}/100000000000000251`);
+  expect(text).toContain(`/${THREAD}/1450000000704643072`);
 });
 
 test("a failed channel lookup is logged instead of silently dropping the menu", async () => {

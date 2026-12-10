@@ -39,6 +39,7 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 .omp-status.md
 heeler-link/wrangler.jsonc
 config.json
+!evals/*/config.json
 __pycache__/
 *.pyc
 *.pyo

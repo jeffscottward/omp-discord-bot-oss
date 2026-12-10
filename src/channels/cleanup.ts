@@ -125,10 +125,36 @@ export function hasCaveat(text: string): boolean {
   return /\b(could not|couldn't|cannot|can't|unable to|not (yet|confirmed|verified|done|pushed)|pending|need(s)? (a )?(rebase|relay|review|approval|decision)|will need|blocked|failed|failing|todo|on hold|unresolved|unknown)\b/i.test(text.slice(-1500));
 }
 
+/** Card states that count as finished/closed for channel cleanup. */
+export const DONE_CARD_STATES: Record<string, true> = { done: true, destroyed: true, dropped: true };
+
+export type TrackerCard = { id?: string; s?: string; job?: string; q?: string; src?: string; l?: string; n?: string; t?: string };
+
+/** Match FIRSTMATE tracker cards linked to this channel, slug, pane, or tab. */
+export function matchTrackerItems(
+  items: TrackerCard[],
+  target: { slug: string; channelId: string; paneId?: string; tabId?: string },
+): { matched: TrackerCard[]; allDone: boolean; anyOpen: boolean } {
+  const plain = target.slug.replace(/^[^a-z0-9]+-/i, "");
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const paneRe = target.paneId ? new RegExp(`(?:^|[^A-Za-z0-9_-])${esc(target.paneId)}(?:$|[^A-Za-z0-9_-])`) : null;
+  const plainRe = plain ? new RegExp(`(?:^|[^a-z0-9-])${esc(plain)}(?:$|[^a-z0-9-])`, "i") : null;
+  const matched = items.filter((i) => {
+    if (paneRe && i.job && paneRe.test(i.job)) return true;
+    if (target.tabId && i.job && i.job === target.tabId) return true;
+    const raw = JSON.stringify(i);
+    if (target.channelId && raw.includes(target.channelId)) return true;
+    if (plain && (i.id === plain || (plainRe && plainRe.test(raw)))) return true;
+    return false;
+  });
+  const anyOpen = matched.some((i) => !DONE_CARD_STATES[(i.s ?? "").toLowerCase()]);
+  const allDone = matched.length > 0 && !anyOpen;
+  return { matched, allDone, anyOpen };
+}
+
 /** True when a not-done FIRSTMATE tracker item names this channel (slug or id). */
-export function trackerOpen(items: { s?: string }[], slug: string, channelId: string): boolean {
-  const plain = slug.replace(/^[^a-z0-9]+-/i, "");
-  return items.some((i) => i.s !== "done" && (JSON.stringify(i).includes(channelId) || JSON.stringify(i).includes(plain)));
+export function trackerOpen(items: TrackerCard[], slug: string, channelId: string): boolean {
+  return matchTrackerItems(items, { slug, channelId }).anyOpen;
 }
 
 export type Verdict = { kind: "finished" | "unsure" | "active" | "protected"; reason: string };
@@ -154,4 +180,130 @@ export function classify(a: {
 /** At most one ask per channel per week. */
 export function dueForAsk(lastAsked: number | undefined, now: number, weekMs = 7 * 24 * 3_600_000): boolean {
   return lastAsked === undefined || now - lastAsked >= weekMs;
+}
+
+export type PrMrRef = { kind: "gh" | "gl"; repo: string; number: number; url: string };
+export type PrMrState = "merged" | "closed" | "open" | "unknown";
+export type PrMrFetcher = (ref: PrMrRef) => Promise<PrMrState>;
+
+/** Extract deduplicated GitHub PR and GitLab MR references from text snippets. */
+export function extractPrMrRefs(texts: string[]): PrMrRef[] {
+  const seen = new Set<string>();
+  const refs: PrMrRef[] = [];
+  const ghRe = /https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/gi;
+  const glRe = /https?:\/\/[^/\s]+\/([\w.-]+(?:\/[\w.-]+)+)\/-\/merge_requests\/(\d+)/gi;
+  for (const text of texts) {
+    if (!text) continue;
+    for (const m of text.matchAll(ghRe)) {
+      const repo = m[1]!;
+      const number = Number(m[2]);
+      const key = `gh:${repo.toLowerCase()}#${number}`;
+      if (!seen.has(key)) { seen.add(key); refs.push({ kind: "gh", repo, number, url: m[0]! }); }
+    }
+    for (const m of text.matchAll(glRe)) {
+      const repo = m[1]!;
+      const number = Number(m[2]);
+      const key = `gl:${repo.toLowerCase()}#${number}`;
+      if (!seen.has(key)) { seen.add(key); refs.push({ kind: "gl", repo, number, url: m[0]! }); }
+    }
+  }
+  return refs;
+}
+
+/** Infer a PR/MR reference from a channel slug/tab (e.g. `finish-pr-420`, `pr411-finish`) and its git origin remote URL. */
+export function inferPrMrFromSlug(slug: string, remoteUrl?: string): PrMrRef | null {
+  if (!remoteUrl) return null;
+  const numMatch = slug.match(/(?:^|[^a-z0-9])(?:pr|mr)[-_# ]?(\d+)(?:$|[^0-9])/i);
+  if (!numMatch) return null;
+  const number = Number(numMatch[1]);
+  if (!Number.isInteger(number) || number <= 0) return null;
+  const clean = remoteUrl.trim().replace(/\.git$/i, "");
+  const gh = clean.match(/github\.com[:/]([\w.-]+\/[\w.-]+)$/i);
+  if (gh) return { kind: "gh", repo: gh[1]!, number, url: `https://github.com/${gh[1]!}/pull/${number}` };
+  const gl = clean.match(/^(https?:\/\/[^/\s]+)\/([\w.-]+(?:\/[\w.-]+)+)$/i);
+  if (gl) return { kind: "gl", repo: gl[2]!, number, url: `${gl[1]!}/${gl[2]!}/-/merge_requests/${number}` };
+  return null;
+}
+
+/** Live GitHub (`gh api`) and local GitLab (`gitlab-rig`) PR/MR state fetcher. Fails closed to "unknown". */
+export const fetchPrMrState: PrMrFetcher = async (ref) => {
+  if (!Number.isInteger(ref.number) || ref.number <= 0 || !/^[\w.-]+(\/[\w.-]+)+$/.test(ref.repo)) return "unknown";
+  if (ref.kind === "gh") {
+    const p = Bun.spawn(["gh", "api", `repos/${ref.repo}/pulls/${ref.number}`], { stdout: "pipe", stderr: "ignore" });
+    const kill = setTimeout(() => p.kill(), 15_000);
+    try {
+      const d = JSON.parse(await new Response(p.stdout).text()) as { state?: string; merged?: boolean; merged_at?: string | null };
+      if (d.merged === true || d.merged_at) return "merged";
+      if (d.state === "closed") return "closed";
+      if (d.state === "open") return "open";
+      return "unknown";
+    } catch {
+      return "unknown";
+    } finally {
+      clearTimeout(kill);
+    }
+  }
+  try {
+    const api = process.env.OMP_GITLAB_API ?? "http://127.0.0.1:8080/api/v4";
+    const refUrl = new URL(ref.url);
+    const apiUrl = new URL(api);
+    const localHosts: Record<string, true> = { "127.0.0.1": true, localhost: true, "gitlab-rig": true, "omarchy-rig": true, "omarchy-rig.example-tailnet.ts.net": true };
+    if (refUrl.origin !== apiUrl.origin && !localHosts[refUrl.hostname.toLowerCase()]) return "unknown";
+    const tok = readFileSync(join(homedir(), ".config", "gitlab-rig", "token"), "utf8").trim();
+    const r = await fetch(`${api}/projects/${encodeURIComponent(ref.repo)}/merge_requests/${ref.number}`, {
+      headers: { "PRIVATE-TOKEN": tok },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!r.ok) return "unknown";
+    const d = (await r.json()) as { state?: string };
+    if (d.state === "merged") return "merged";
+    if (d.state === "closed") return "closed";
+    if (d.state === "opened") return "open";
+    return "unknown";
+  } catch {
+    return "unknown";
+  }
+};
+
+/**
+ * Cross-check an "unsure" channel against FIRSTMATE dashboard cards and GitHub/GitLab PRs/MRs.
+ * Preserves all safety holds: never promotes protected channels, active agents, open asks, or open cards.
+ */
+export async function crossCheckUnsure(a: {
+  verdict: Verdict;
+  name: string;
+  channelId: string;
+  paneId?: string;
+  tabId?: string;
+  agentStatus: string | null;
+  hasOpenAsk: boolean;
+  trackerItems: TrackerCard[];
+  texts: string[];
+  remoteUrl?: string;
+  fetchPrMr?: PrMrFetcher;
+}): Promise<Verdict> {
+  if (a.verdict.kind !== "unsure") return a.verdict;
+  if (PROTECTED.test(a.name)) return { kind: "protected", reason: "owner never-close list" };
+  if (a.hasOpenAsk) return { kind: "unsure", reason: "channel has an open unanswered ask menu" };
+  if (a.agentStatus === "working" || a.agentStatus === "blocked") return a.verdict;
+
+  const tracker = matchTrackerItems(a.trackerItems, { slug: a.name, channelId: a.channelId, paneId: a.paneId, tabId: a.tabId });
+  if (tracker.anyOpen) return { kind: "unsure", reason: "FIRSTMATE tracker has an open item for it" };
+  if (tracker.allDone) {
+    return { kind: "finished", reason: "cross-check: all matching FIRSTMATE card(s) are done" };
+  }
+
+  const cardTexts = tracker.matched.flatMap((c) => [c.l ?? "", c.n ?? "", c.q ?? "", c.src ?? ""]);
+  const inferred = inferPrMrFromSlug(a.name, a.remoteUrl);
+  const refs = extractPrMrRefs([...a.texts, ...cardTexts, ...(inferred ? [inferred.url] : [])]);
+  if (refs.length > 0) {
+    const fetcher = a.fetchPrMr ?? fetchPrMrState;
+    const states = await Promise.all(refs.map((r) => fetcher(r)));
+    if (states.every((s) => s === "merged" || s === "closed")) {
+      const label = states.includes("merged") ? "merged" : "closed";
+      return { kind: "finished", reason: `cross-check: linked PR/MR is ${label}` };
+    }
+  }
+
+  return a.verdict;
 }

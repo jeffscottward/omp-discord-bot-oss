@@ -1,0 +1,1 @@
+Run an AAR: Our snapshot test checks commit trailers across the branch history, and it failed in GitLab CI because GitLab defaults to shallow clones (`GIT_DEPTH: 20`) which cut off the boundary commit.

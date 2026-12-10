@@ -20,6 +20,7 @@ import {
 } from "./mainblocker.ts";
 import { WORKING_EMOJI } from "../config.ts";
 import { LAST_ROUTED_PREFIX, ROUTED_ROW_PREFIX } from "../channels/fmclean.ts";
+import { crownOn } from "../ops/crownswitch.ts";
 import { readRestartState, restartLine, restartStateFile } from "../jobs/restartline.ts";
 import {
   blockedSummaryLine, blockersSummaryLine, checkSummaryLine, COLLAPSED_META,

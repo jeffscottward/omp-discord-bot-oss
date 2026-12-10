@@ -62,7 +62,7 @@ export function serviceStartOk(ms: number, t: Table = TABLE): boolean {
 
 /** fm_gates.window_open: unknown names are never open (fail closed). */
 export function windowOpen(name: string, ms: number, t: Table = TABLE): boolean {
-  if (name === "remote-vps-deploy") return serviceStartOk(ms, t);
+  if (name === "remotevps-deploy") return serviceStartOk(ms, t);
   if (name === "market-closed") return !marketHours(ms, t);
   return false;
 }

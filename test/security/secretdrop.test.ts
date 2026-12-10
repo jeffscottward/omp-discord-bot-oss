@@ -80,7 +80,7 @@ describe("SecretDrops", () => {
 });
 
 describe("server", () => {
-  const selfIps = () => ["127.0.0.1", "::1", "100.74.219.10", "fd7a:115c:a1e0::682d:db0b"];
+  const selfIps = () => ["127.0.0.1", "::1", "100.64.0.10", "fd7a:115c:a1e0::1000:000a"];
   const login = join(home, "login");
   writeFileSync(login, "owner@example.com\n");
   const drops = new SecretDrops(home);
@@ -99,10 +99,10 @@ describe("server", () => {
     expect((await globalThis.fetch(`${base}/${d.id}`)).status).toBe(403);
     expect((await globalThis.fetch(`${base}/${d.id}`, { headers: { "tailscale-user-login": "other@x", "x-forwarded-for": "100.64.0.2" } })).status).toBe(403);
     expect((await globalThis.fetch(`${base}/${d.id}`, { headers: { "tailscale-user-login": "owner@example.com" } })).status).toBe(403);
-    const selfV4 = await globalThis.fetch(`${base}/${d.id}`, { headers: { "tailscale-user-login": "owner@example.com", "x-forwarded-for": "100.74.219.10" } });
+    const selfV4 = await globalThis.fetch(`${base}/${d.id}`, { headers: { "tailscale-user-login": "owner@example.com", "x-forwarded-for": "100.64.0.10" } });
     expect(selfV4.status).toBe(403);
     expect(await selfV4.text()).toContain("Self-node");
-    const selfV6 = await globalThis.fetch(`${base}/${d.id}`, { headers: { "tailscale-user-login": "owner@example.com", "x-forwarded-for": "fd7a:115c:a1e0::682d:db0b" } });
+    const selfV6 = await globalThis.fetch(`${base}/${d.id}`, { headers: { "tailscale-user-login": "owner@example.com", "x-forwarded-for": "fd7a:115c:a1e0::1000:000a" } });
     expect(selfV6.status).toBe(403);
     const page = await globalThis.fetch(`${base}/${d.id}`, { headers: H });
     expect(page.status).toBe(200);

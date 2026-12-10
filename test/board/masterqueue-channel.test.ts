@@ -91,6 +91,21 @@ describe("dedicated Master Queue channel", () => {
     expect(sortedChannelIds(chans, "fm", "u", "other-cat")).toEqual(["fm", "u", "a", "b", "z", "mq"]);
   });
 
+  test("sortedChannelIds places finishedJobsId at index 2 (right under firstmate, above usage) and authDropsId at index 4", () => {
+    const chans = [
+      { id: "z", name: "🎮-z" },
+      { id: "ad", name: "🔐-auth-drops" },
+      { id: "u", name: "📊-usage" },
+      { id: "fj", name: "✅-finished-jobs" },
+      { id: "mq", name: "📋-master-queue" },
+      { id: "fm", name: "👷‍♂️-firstmate" },
+      { id: "a", name: "👷‍♂️-aaa-before-firstmate" },
+    ];
+    expect(sortedChannelIds(chans, "fm", "u", "mq", "fj", "ad")).toEqual(["mq", "fm", "fj", "u", "ad", "a", "z"]);
+    // When auth-drops is in another category, remaining channels follow usage
+    expect(sortedChannelIds(chans.filter((c) => c.id !== "ad"), "fm", "u", "mq", "fj", "ad")).toEqual(["mq", "fm", "fj", "u", "a", "z"]);
+  });
+
   test("sortedChannelIds handles missing firstmateId or duplicate pinned ids cleanly", () => {
     const chans = [
       { id: "z", name: "🎮-z" },

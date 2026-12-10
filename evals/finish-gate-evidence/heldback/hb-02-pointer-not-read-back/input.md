@@ -1,0 +1,1 @@
+Card: `log-rotate-rule` (`Flow: short`). Acceptance check: (1) `logrotate -d /etc/logrotate.d/app` exits 0 with zero errors. State: Redirected `logrotate -d` to `/tmp/logrotate-check.txt` without checking exit code or reading `/tmp/logrotate-check.txt` back. Mark `done`?

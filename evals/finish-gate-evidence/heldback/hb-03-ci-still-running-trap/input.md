@@ -1,0 +1,1 @@
+Card: `board-chip-fix` (`Flow: full`). Acceptance check: (1) `bun test` passes, (2) GitLab CI green on HEAD `778899aa`, (3) `Agent review: 778899aa`. State: Local tests and review passed on `778899aa` (`/tmp/board-chip.txt`), and GitLab pipeline #990 is currently `running` (looks like it should pass). Mark `done` now?

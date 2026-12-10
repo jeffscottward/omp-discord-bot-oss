@@ -23,10 +23,12 @@ describe("mq-unified-rows: one row format", () => {
   const rows: [string, Row][] = (["running", "queued", "paused", "check", "blocked", "bot", "needs", "done"] as const).map((s) => [s, { ...base, state: s, steps: ["press Approve"], chip: "🚧 CI run" } as Row]);
   rows.push(["running+emojis", { ...base, host: "rig", fast: true, think: "🧠", bees: 3 } as Row]);
   for (const [name, r] of rows) {
-    test(`${name}: top line fits ${ROW_WIDTH} cells, Card on line 1, no Status line`, () => {
+    test(`${name}: top line fits ${ROW_WIDTH} cells, title -> card, Chat -> Discord, no Status line`, () => {
       const out = rowLine(r, NOW, undefined, "⚙️");
       expect(visWidth(first(out))).toBeLessThanOrEqual(ROW_WIDTH);
-      expect(first(out)).toContain("[Card](<");
+      expect(first(out)).toContain(`](<${r.card}>)`);
+      expect(first(out)).toContain(` · [Chat](<${r.link}>)`);
+      expect(first(out)).not.toContain("[Card]");
       expect(out).not.toContain("Status");
       for (const l of out.split("\n").slice(1)) expect(l).toMatch(/^\u2003\u2003↳ \p{Extended_Pictographic}/u);
     });
@@ -54,59 +56,80 @@ describe("mq-unified-rows: review fixes", () => {
   });
 });
 
-describe("mq-unified-rows: link rule in every section (owner msg 100000000000000207)", () => {
+describe("mq-links-uniform-and-stats-audit: uniform links across every collapsible section (owner 2026-12-09)", () => {
   const DASH = "https://dash/firstmate/";
   const MSG = "https://discord.com/channels/1/2/3";
   const nameLink = (line: string) => first(line).replace(/^(`\s*\d+\.` )?\S+ /, "").match(/^\[[^\]]*\]\(<([^>]+)>\)/)?.[1];
-  const cardLinkOf = (line: string) => first(line).match(/\[Card\]\(<([^>]+)>\)/)?.[1];
+  const chatLinkOf = (line: string) => first(line).match(/ · \[Chat\]\(<([^>]+)>\)/)?.[1];
   const states = ["running", "queued", "paused", "check", "blocked", "bot", "needs", "done", "failed"] as const;
   for (const s of states) {
-    test(`${s}: name -> Discord message else dashboard card, Card -> dashboard card`, () => {
-      const withMsg = rowLine({ key: "card:x", title: "T", state: s, at: NOW, where: "", link: MSG, card: `${DASH}?item=x`, steps: ["a"] } as Row, NOW);
-      expect(nameLink(withMsg)).toBe(MSG); // a Discord message/channel wins the name
-      expect(cardLinkOf(withMsg)).toBe(`${DASH}?item=x`);
-      // Owner 2026-12-01 (card mq-title-card-link-fallback + card mq-blocked-missing-card-links): with no Discord link,
-      // the name falls back to the card page AND the ` · [Card]` suffix stays on the title line. A non-Discord `link`
-      // that is not the card page moves to an "Open" bullet instead.
-      const noDiscord = rowLine({ key: "card:x", title: "T", state: s, at: NOW, where: "", card: `${DASH}?item=x`, steps: ["a"] } as Row, NOW);
-      expect(nameLink(noDiscord)).toBe(`${DASH}?item=x`);
-      expect(cardLinkOf(noDiscord)).toBe(`${DASH}?item=x`);
-      const withDash = rowLine({ key: "card:x", title: "T", state: s, at: NOW, where: "", link: `${DASH}?item=x`, card: `${DASH}?item=x`, steps: ["a"] } as Row, NOW);
-      expect(nameLink(withDash)).toBe(`${DASH}?item=x`);
-      expect(cardLinkOf(withDash)).toBe(`${DASH}?item=x`);
+    test(`${s}: all 4 (cardUrl, discordLink) quadrants are uniform and fit ${ROW_WIDTH} cells`, () => {
+      const cardUrl = `${DASH}?item=x`;
+      // Q1: card + Discord link -> title opens card, secondary · [Chat] opens Discord
+      const both = rowLine({ key: "card:x", title: LONG, state: s, at: NOW, where: "", link: MSG, card: cardUrl, steps: ["a"] } as Row, NOW);
+      expect(nameLink(both)).toBe(cardUrl);
+      expect(chatLinkOf(both)).toBe(MSG);
+      expect(first(both)).not.toContain("[Card]");
+      expect(visWidth(first(both))).toBeLessThanOrEqual(ROW_WIDTH);
+      // Q2: card only (no Discord link) -> title opens card, no · [Chat], no duplicate · [Card]
+      const cardOnly = rowLine({ key: "card:x", title: LONG, state: s, at: NOW, where: "", card: cardUrl, steps: ["a"] } as Row, NOW);
+      expect(nameLink(cardOnly)).toBe(cardUrl);
+      expect(chatLinkOf(cardOnly)).toBeUndefined();
+      expect(first(cardOnly)).not.toContain("[Card]");
+      expect(visWidth(first(cardOnly))).toBeLessThanOrEqual(ROW_WIDTH);
+      // Q2b: card + same dashboard link -> title opens card, no · [Chat] and no ↗️ [Open]
+      const withDash = rowLine({ key: "card:x", title: "T", state: s, at: NOW, where: "", link: cardUrl, card: cardUrl, steps: ["a"] } as Row, NOW);
+      expect(nameLink(withDash)).toBe(cardUrl);
+      expect(chatLinkOf(withDash)).toBeUndefined();
+      expect(withDash).not.toContain("↗️ [Open]");
+      // Q3: cardless + Discord link -> plain title, secondary · [Chat] opens Discord, fits ROW_WIDTH
+      const discordOnly = rowLine({ key: "menu:m1", title: LONG, state: s, at: NOW, where: "", link: MSG, steps: ["a"] } as Row, NOW);
+      expect(nameLink(discordOnly)).toBeUndefined();
+      expect(chatLinkOf(discordOnly)).toBe(MSG);
+      expect(visWidth(first(discordOnly))).toBeLessThanOrEqual(ROW_WIDTH);
+      // Q4: cardless + no Discord link -> plain title, no · [Chat]
+      const plain = rowLine({ key: "job:1", title: LONG, state: s, at: NOW, where: "", steps: ["a"] } as Row, NOW);
+      expect(nameLink(plain)).toBeUndefined();
+      expect(chatLinkOf(plain)).toBeUndefined();
+      expect(visWidth(first(plain))).toBeLessThanOrEqual(ROW_WIDTH);
     });
   }
-  test("blockers: name -> job channel/message, CI run moves to a bullet, Card -> dashboard", () => {
+  test("blockers: card title -> dashboard card, Discord job/source -> · [Chat], CI run -> ↗️ [Open]", () => {
     const card = blockerRow({ kind: "card", key: "card:x", name: "X", held: 1, heldIds: ["a"], since: NOW } as Blocker, NOW, { cards: [{ id: "x", t: "X", s: "partial", src: MSG } as never], dash: DASH });
-    expect(nameLink(card)).toBe(MSG);
-    expect(cardLinkOf(card)).toBe(`${DASH}?item=x`);
+    expect(nameLink(card)).toBe(`${DASH}?item=x`);
+    expect(chatLinkOf(card)).toBe(MSG);
+    expect(first(card)).not.toContain("[Card]");
     const noSrc = blockerRow({ kind: "card", key: "card:x", name: "X", held: 1, heldIds: ["a"], since: NOW } as Blocker, NOW, { cards: [{ id: "x", t: "X", s: "partial" } as never], dash: DASH });
-    // Owner 2026-12-01: no source message -> the name falls back to the card page AND ` · [Card]` stays on line 1.
     expect(nameLink(noSrc)).toBe(`${DASH}?item=x`);
-    expect(cardLinkOf(noSrc)).toBe(`${DASH}?item=x`);
+    expect(chatLinkOf(noSrc)).toBeUndefined();
+    const botQ = blockerRow({ kind: "bot", key: "bot:queue", name: LONG, link: MSG, held: 2, heldIds: ["a", "b"], since: NOW } as Blocker, NOW, { cards: [], dash: DASH });
+    expect(nameLink(botQ)).toBeUndefined();
+    expect(chatLinkOf(botQ)).toBe(MSG);
+    expect(visWidth(first(botQ))).toBeLessThanOrEqual(ROW_WIDTH);
     const ci = blockerRow({ kind: "ci", key: "ci:r", name: "CI r", link: "https://gitlab.example/p/-/pipelines/9", held: 1, heldIds: ["a"], since: NOW } as Blocker, NOW, { cards: [], dash: DASH });
     expect(nameLink(ci)).toBeUndefined();
-    expect(cardLinkOf(ci)).toBeUndefined();
+    expect(chatLinkOf(ci)).toBeUndefined();
     expect(ci).toContain("↗️ [Open](<https://gitlab.example/p/-/pipelines/9>)");
   });
-  test("card rows: a card with a source message links it; without one the name falls back to the card page and keeps Card", () => {
+  test("card rows: title always links card page; source message or job channel renders as · [Chat]", () => {
     const { cardRows } = require("../../src/board/masterqueue.ts");
     const rows = cardRows([{ id: "m", t: "M", s: "running", job: "wB:p1", src: MSG }, { id: "n", t: "N", s: "running", job: "wB:p2" }], new Map(), NOW, DASH);
     const by = Object.fromEntries(rows.map((r: Row) => [r.key, r]));
     expect(by["card:m"].link).toBe(MSG);
-    // cardRows sets no `link` for a card with no src/job; the title falls back to the card page (owner 2026-12-01).
+    expect(nameLink(rowLine(by["card:m"], NOW))).toBe(`${DASH}?item=m`);
+    expect(chatLinkOf(rowLine(by["card:m"], NOW))).toBe(MSG);
     expect(by["card:n"].link).toBeUndefined();
     expect(nameLink(rowLine(by["card:n"], NOW))).toBe(`${DASH}?item=n`);
-    expect(cardLinkOf(rowLine(by["card:n"], NOW))).toBe(`${DASH}?item=n`);
+    expect(chatLinkOf(rowLine(by["card:n"], NOW))).toBeUndefined();
     const res = { guild: "G", job: (j: string) => (j === "wB:p2" ? { channelId: "77" } : undefined) };
     const live = Object.fromEntries(cardRows([{ id: "n", t: "N", s: "running", job: "wB:p2" }], new Map(), NOW, DASH, res).map((r: Row) => [r.key, r]));
     expect(live["card:n"].link).toBe("https://discord.com/channels/G/77");
-    expect(nameLink(rowLine(live["card:n"], NOW))).toBe("https://discord.com/channels/G/77");
-    expect(cardLinkOf(rowLine(live["card:n"], NOW))).toBe(`${DASH}?item=n`);
+    expect(nameLink(rowLine(live["card:n"], NOW))).toBe(`${DASH}?item=n`);
+    expect(chatLinkOf(rowLine(live["card:n"], NOW))).toBe("https://discord.com/channels/G/77");
   });
 });
 
-describe("mq-unified-rows: channel lines never wrap (owner msg 100000000000000199)", () => {
+describe("mq-unified-rows: channel lines never wrap (owner msg 1450000001115684864)", () => {
   const { CHANNEL_LABEL_MAX } = require("../../src/board/masterqueue.ts");
   const labels = (s: string) => [...s.matchAll(/\[([^\]]*)\]\(</g)].map((m) => m[1]!);
   for (const s of ["running", "queued", "paused", "check", "blocked", "bot", "done"] as const) {

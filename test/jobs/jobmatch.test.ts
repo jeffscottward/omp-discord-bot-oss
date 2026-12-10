@@ -109,11 +109,11 @@ describe("router-misfile-unsure-match", () => {
 
 describe("matchExactCardJob (card fm-route-ask-answers-to-stack)", () => {
   test("matches single open card by exact id (including area-only), skips done/unmapped/ambiguous", () => {
-    const areaOnly: FmCard = { id: "remote-vps-kernel-watch", t: "RemoteVPS kernel watch", s: "waiting", area: "ops", job: "wB:p2" };
+    const areaOnly: FmCard = { id: "remotevps-kernel-watch", t: "RemoteVPS kernel watch", s: "waiting", area: "ops", job: "wB:p2" };
     expect(
-      matchExactCardJob([...cards, areaOnly], ["remote-vps-kernel-watch"], channelFor, { stack: "infra", areas: ["infra", "ops"], otherStackAreas: ["vertex", "discord"] }),
+      matchExactCardJob([...cards, areaOnly], ["remotevps-kernel-watch"], channelFor, { stack: "infra", areas: ["infra", "ops"], otherStackAreas: ["vertex", "discord"] }),
     ).toMatchObject({
-      id: "remote-vps-kernel-watch",
+      id: "remotevps-kernel-watch",
       channelId: "c4",
     });
     // Card with neither stack nor conflicting area stays eligible.
@@ -130,19 +130,19 @@ describe("matchExactCardJob (card fm-route-ask-answers-to-stack)", () => {
   });
 
   test("enforces stack compatibility: prevents cross-stack job hijacking on multi-card asks and stack overrides", () => {
-    const infraLive: FmCard = { id: "remote-vps-kernel-watch", t: "RemoteVPS kernel watch", s: "running", stack: "infra", area: "ops", job: "wB:p2" };
+    const infraLive: FmCard = { id: "remotevps-kernel-watch", t: "RemoteVPS kernel watch", s: "running", stack: "infra", area: "ops", job: "wB:p2" };
     const vertexNoJob: FmCard = { id: "vertex-chart-fix", t: "Vertex chart fix", s: "waiting", stack: "vertex", area: "vertex" };
     const areaOpsOnly: FmCard = { id: "ops-area-only", t: "Ops area only", s: "running", area: "ops", job: "wB:p2" };
     const pool = [...cards, infraLive, vertexNoJob, areaOpsOnly];
 
     // Multi-card batched ask spanning infra (live job) + vertex (no live job), routed to vertex -> must NOT hijack infra's live job.
     expect(
-      matchExactCardJob(pool, ["remote-vps-kernel-watch", "vertex-chart-fix"], channelFor, { stack: "vertex", areas: ["vertex"], otherStackAreas: ["infra", "ops"] }),
+      matchExactCardJob(pool, ["remotevps-kernel-watch", "vertex-chart-fix"], channelFor, { stack: "vertex", areas: ["vertex"], otherStackAreas: ["infra", "ops"] }),
     ).toBeNull();
 
     // Explicit stack override (e.g. stack:discord or vertex owner rule) on an infra card -> must NOT hijack infra's live job.
     expect(
-      matchExactCardJob(pool, ["remote-vps-kernel-watch"], channelFor, { stack: "discord", areas: ["discord"], otherStackAreas: ["infra", "ops"] }),
+      matchExactCardJob(pool, ["remotevps-kernel-watch"], channelFor, { stack: "discord", areas: ["discord"], otherStackAreas: ["infra", "ops"] }),
     ).toBeNull();
 
     // Area-only card owned by infra ("ops") must NOT be hijacked when turn routed to vertex.
@@ -152,7 +152,7 @@ describe("matchExactCardJob (card fm-route-ask-answers-to-stack)", () => {
 
     // Same infra card when routed to infra -> matches its live job cleanly.
     expect(
-      matchExactCardJob(pool, ["remote-vps-kernel-watch"], channelFor, { stack: "infra", areas: ["infra", "ops"], otherStackAreas: ["vertex"] }),
-    ).toMatchObject({ id: "remote-vps-kernel-watch", channelId: "c4" });
+      matchExactCardJob(pool, ["remotevps-kernel-watch"], channelFor, { stack: "infra", areas: ["infra", "ops"], otherStackAreas: ["vertex"] }),
+    ).toMatchObject({ id: "remotevps-kernel-watch", channelId: "c4" });
   });
 });

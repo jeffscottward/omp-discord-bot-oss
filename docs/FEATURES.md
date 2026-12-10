@@ -20,15 +20,16 @@ Config files:
 
 ## Owner-only pieces that are NOT included
 
-The original install also has finance and home-automation parts. They are not in this kit, and they need
+The original install also has trading and home-automation parts. They are not in this kit, and they need
 private accounts:
 
-- Finance: a read-only status monitor proxy and remote host timers in `/automations`.
-- Home: `/nest` (thermostat), `/blinds` (TaHoma), `/rgb` (main lights), `/stream` (stream server).
+- Trading: market-watch, Market Newsletter copy book, IBKR monitor and `/positions`, `/crown`, RemoteVPS timers in
+  `/automations`, LEAPS and re-entry jobs.
+- Home: `/nest` (thermostat), `/blinds` (TaHoma), `/rgb` (rig lights), `/stream` (Sunshine).
 
-These slash commands (`/rgb`, `/nest`, `/blinds`, `/stream`, `/second`) are registered only
-when `config.json` `optionalCommands` lists them; the default list is empty.
-`/second` pings the optional peer machine (`mirror.peers`).
+These slash commands (`/rgb`, `/nest`, `/blinds`, `/positions`, `/crown`, `/stream`, `/mac`) are registered only
+when `config.json` `optionalCommands` lists them; the default list is empty. The Crown login reminder runs only
+with `features.crownLogin: true` (default false). `/mac` pings the optional peer machine (`mirror.peers`).
 The code for these pieces stays in the repo so the owner's own install keeps working. Do not set them up.
 
 ---
@@ -37,7 +38,7 @@ The code for these pieces stays in the repo so the owner's own install keeps wor
 
 **What it does.** The bot reads the owner's messages in Discord and runs an OMP agent (`omp -p`) for each one.
 The answer comes back in Discord. Only the owner's own messages start a run. Messages from other users, bots,
-webhooks and the bot itself are never routed (`src/policy.ts`).
+webhooks and the bot itself are never routed (`src/security/policy.ts`).
 
 **Day to day.** The owner writes a message in a run channel. The bot opens a thread (name from the link host or
 the first words) and starts a run. Messages in that thread continue the same OMP session. In a DM, the bot keeps
@@ -65,7 +66,7 @@ folders such as `~/Github`, `~/Documents`, `~/Downloads`, `/tmp`).
 **Paste blocks.** A fenced block with info string `text`, `prompt` or `firstmate` posts as its own message, so the
 owner can long-press → Copy Text on the phone.
 
-**Privacy filter.** Every outbound message goes through `src/redact.ts` and `src/secrets.ts`. They remove tokens,
+**Privacy filter.** Every outbound message goes through `src/security/redact.ts` and `src/security/secrets.ts`. They remove tokens,
 account-like numbers, ID numbers and the exact values of secret keys found in `.env` files.
 
 **Commands.** `!status` (runs and queue), `!new` (DM: new session), `!deny <id>` (cancel an approval).
@@ -86,8 +87,8 @@ account-like numbers, ID numbers and the exact values of secret keys found in `.
 | `/panes` | Herdr tabs | Herdr |
 | `/net` | Tailscale state and egress | Tailscale (optional) |
 | `/updates` | Pending repo and package updates (list only) | — |
-| `/second` | Is a second machine reachable | `mirror.peers` (optional) |
-| `/usage` | AI provider use limits (like `omp usage`) | OMP |
+| `/mac` | Is a second machine reachable | `mirror.peers` (optional) |
+| `/usage` | AI provider use limits (like `omp usage`), plus the Antigravity quota per model group (Gemini; Claude and GPT) from the antigravity CLI (`agy -p /usage`) | OMP; `agy` (optional) |
 | `/remind what:` | Set a reminder in plain words (see §11) | — |
 | `/radio` | Lofi Radio status (see §12) | radio bot (optional) |
 | `/automations` | All user timers: next/last run, result; **Run now / Pause / Resume / Refresh** | systemd user timers |
@@ -95,12 +96,12 @@ account-like numbers, ID numbers and the exact values of secret keys found in `.
 Commands that change state report failure honestly. `/restart` never restarts at once; it queues the idle
 restart (§15).
 
-Owner-only commands that need private accounts (`/nest`, `/blinds`, `/rgb`, `/stream`)
+Owner-only commands that need private accounts (`/positions`, `/crown`, `/nest`, `/blinds`, `/rgb`, `/stream`)
 are not part of the kit.
 
 ## 3. Capability sandbox, approvals and trusted mode — REQUIRED (choose one mode)
 
-**Sandbox mode (default).** Each run starts in `bwrap` with a capability profile (`src/sandbox.ts`). The run can
+**Sandbox mode (default).** Each run starts in `bwrap` with a capability profile (`src/security/sandbox.ts`). The run can
 read `~/Github`, write git work trees and a private `/tmp`, and use public network. It cannot read secrets, use
 `sudo`, push to protected repos or touch other panes. Some host commands go through a broker without approval
 (`git push/fetch`, `gh`, read-only `systemctl --user` and `herdr` verbs).
@@ -125,7 +126,7 @@ PATH (the bot does this).
 
 **What it does.** `omp -p` has no interactive `ask` tool. A run ends its answer with a fenced ` ```ask ` JSON block
 (at most 5 questions, 2–25 options). The bot posts one select menu per question (owner only, valid 24 h). When all
-are answered, the picks go back to the same session as the owner's next turn (`src/ask.ts`).
+are answered, the picks go back to the same session as the owner's next turn (`src/ask/ask.ts`).
 
 **Day to day.** The owner taps the choices. Open menus survive a restart (`asks.json`). A tap on a menu that a
 restart lost still goes to the agent as typed text. When the owner answers part of a set, the agent answers only
@@ -136,7 +137,7 @@ instead of menus (§7).
 
 ## 5. Herdr mirror channels — OPTIONAL (strongly recommended)
 
-**What it does.** Every OMP pane in Herdr gets its own Discord channel (`src/mirror.ts`). The bot reads
+**What it does.** Every OMP pane in Herdr gets its own Discord channel (`src/mirror/mirror.ts`). The bot reads
 `herdr agent list` / `herdr tab list` every 60 s. Local panes go in the `local` category, panes of a peer machine
 (over SSH) in the `peer` category. When a pane is gone, its channel moves to the `archive` category (never
 deleted).
@@ -158,7 +159,7 @@ approval prompts are never answered from Discord.
 short provider error continues by itself (2 min, then 8 min; at most 2 per hour).
 
 **Channel names and order.** Each mirrored channel starts with a topic emoji (`👷‍♂️` FIRSTMATE, `📚` knowledge,
-`🧰` tools, `🎮` apps, …; list `TOPIC_EMOJI` in `src/mirror.ts`; default `🤖` local, `💻` peer). Channels in a
+`🧰` tools, `🎮` games, …; list `TOPIC_EMOJI` in `src/mirror/mirror.ts`; default `🤖` local, `💻` peer). Channels in a
 category are sorted by emoji group, then by name. A channel the owner moves to a 📌 Pinned category stays there.
 
 **Channel cleanup.** `channel-cleanup.timer` (daily 10:00) archives channels that are quiet for 24 h and clearly
@@ -199,19 +200,19 @@ at 80 % and 95 %.
 **Send to FIRSTMATE.** A paste block that asks to paste into FIRSTMATE gets a **Send to FIRSTMATE** button. It
 types the block into the FIRSTMATE pane only when that pane is idle and its input box is empty.
 
-**📋 Master queue** (owner 2026-10-23, `src/masterqueue.ts`). One live board at the bottom of the FIRSTMATE channel lists
+**📋 Master queue** (owner 2026-10-23, `src/board/masterqueue.ts`). One live board at the bottom of the FIRSTMATE channel lists
 every job: bot runs in all channels plus tracker cards with a `job` field (side sessions, units) and their receipts.
 Each row: title with a link to its message, where it runs, ⏳/⚙️/✅/❌/🛑 and the finish time. Finished rows stay 24 h.
 
-**🧭 Router** (owner 2026-10-23, `src/router.ts`, `src/stackroute.ts`, chart `docs/router/`). A new owner message in the
+**🧭 Router** (owner 2026-10-23, `src/router/router.ts`, `src/router/stackroute.ts`, chart `docs/router/`). A new owner message in the
 FIRSTMATE channel goes to a domain stack before the run: rules first (`stack:<name>` or `@<name>` prefix, reply to a
 routed message, topic channel, card area, keywords), then the JEV judge for unclear messages (OpenRouter decisions API,
 ≥ 0.6), else FIRSTMATE general. Each stack has one thread under the FIRSTMATE channel, its own OMP session
 (`stack-<name>`) and a serial queue; stacks run in parallel, at most `router.maxParallelStacks` (default 4). A router
 note under the message shows the stack and its state. Replies and menu answers to FIRSTMATE, Undo and handoffs stay
-with FIRSTMATE. Messages with amounts, account ids or finance words never go to the judge. `!stacks` shows counts.
+with FIRSTMATE. Messages with amounts, account ids or trading words never go to the judge. `!stacks` shows counts.
 Status file: `<state>/router/stacks.json`; `/health` field `stacks`. Off: `"router": {"enabled": false}`.
-Stack list (owner 2026-10-28): the catalog `~/.config/omp-discord/stacks.json` (`OMP_BOT_STACKS`, `src/stackcatalog.ts`)
+Stack list (owner 2026-10-28): the catalog `~/.config/omp-discord/stacks.json` (`OMP_BOT_STACKS`, `src/router/stackcatalog.ts`)
 overrides or adds to the code defaults; `scripts/stack-add.ts` and fm-spawn write it, the bot re-reads it within 10 s.
 POST `/stack-job` {stack, text, pane?, machine?, alert?} posts a terminal job into its stack thread with a ❌ Stop
 button (`ps:<machine>:<pane>`, Esc into that OMP pane) and alerts FIRSTMATE; fm-spawn uses it when a pane gets no channel.
@@ -243,14 +244,16 @@ Speak; intent Guild Voice States.
 ## 8. iPhone Shortcut to FIRSTMATE — OPTIONAL
 
 **What it does.** The owner sends a prompt to FIRSTMATE from the iPhone (home screen, widget, Action Button, Siri)
-without opening Discord (`src/shortcut.ts`). Text or a voice recording goes to `POST /firstmate`. The bot posts a
+without opening Discord (`src/security/shortcut.ts`). Text or a voice recording goes to `POST /firstmate`. The bot posts a
 `📱 from Shortcut` note in the FIRSTMATE channel and runs it like an owner message. The answer arrives in Discord.
 
-**Safety.** A loopback server on port 47823 (`OMP_BOT_SHORTCUT_PORT`), published only on the tailnet by
-`tailscale serve`. It accepts only the tailnet login in `~/.config/omp-discord/shortcut-login`, a Bearer key
-(`shortcut-key`), size and rate limits, and a 15 min lockout after bad keys. A one-time setup page (valid 12 h)
-shows the key once and the build steps.
-
+**Safety.** A mode-`0600` Unix-socket server at `/run/user/<uid>/omp-discord-bot/shortcut.sock` (override:
+`OMP_BOT_SHORTCUT_SOCKET`; keep any custom path under `/run/user/<uid>/` so `bwrap` masks it), published only on the
+tailnet by `tailscale serve`. Sandboxed `bwrap` jobs mask `/run/user/<uid>` with an empty private tmpfs so they cannot
+reach the socket. The server fails closed when `~/.config/omp-discord/shortcut-login` is missing, accepts only remote tailnet peers (rejecting self-node hairpin
+requests while sandboxes share the host network namespace), requires a Bearer key (`shortcut-key`) for prompts, and
+enforces size, rate, and 15 min lockout limits. A one-time setup page (valid 12 h) shows the key once and the build
+steps.
 **Needs.** Tailscale on the server and the phone; `tailscale serve` path `/firstmate`; voice notes also need
 `omp-whisper.service`. Steps: SETUP.md §9.
 
@@ -258,7 +261,7 @@ shows the key once and the build steps.
 
 The owner shares a link from the iPhone share sheet into a Discord run channel. The bot opens a thread named after
 the link host and starts a run. Shared text and fetched pages are marked as untrusted data in the run's preamble
-(`src/preamble.ts`).
+(`src/providers/preamble.ts`).
 
 ## 10. Alerts channel and incident triage — REQUIRED
 
@@ -300,7 +303,7 @@ plays while someone listens and stops 5 min after the last listener leaves. It p
 connection per bot per server, and the main bot stays in the voice channel.
 
 **Needs.** A second Discord application; `~/.config/omp-discord/radio.env` (`RADIO_BOT_TOKEN=…`),
-`RADIO_CHANNEL_ID`; `scripts/omp-lofi-radio.service`; `/radio` shows its status.
+`RADIO_CHANNEL_ID`; `systemd/omp-lofi-radio.service`; `/radio` shows its status.
 
 ## 13. Report web pages — OPTIONAL
 
@@ -320,14 +323,6 @@ nothing.
 
 **Needs.** The Heeler app; your own Worker deploy (`cd heeler-link && bunx wrangler deploy`) on your own domain.
 Without it, use the terminal tab on the server.
-
-## 14b. Queue and channel UX (2026-11-03) — REQUIRED (no setup)
-
-Rate errors retry by themselves after a cool-down (🔁 Force retry skips the wait). ⏸️ Pause all shows only while
-work runs. Stopped runs get ▶️ Resume. Full pane categories create an overflow category and an alert to mute it once.
-A pane with no channel gets a thread with ❌ Stop. The master queue is its own silent message without "(continued)"
-pages. Stacks hand off wrong-domain messages; follow-ups go to the existing job channel. Closed channels are
-archived only when a category holds 40 or more channels.
 
 ## 15. Safe restarts — REQUIRED
 

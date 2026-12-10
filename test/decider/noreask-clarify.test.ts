@@ -5,20 +5,20 @@ import { describe, expect, test } from "bun:test";
 import { AskStore, dropRepeatedQuestions, type AskQuestion } from "../../src/ask/ask.ts";
 import { findAnswered, isClarification, isDeferral, isOpenAnswer, REASK_WINDOW_MS } from "../../src/ask/reask.ts";
 
-// Real case: menu 100000000000000292 (Question 1 of 5) and the follow-up FIRSTMATE posted after it explained the
-// context; the filter blocked it as "already answered" (msg 100000000000000293).
+// Real case: menu 1450000000264241152 (Question 1 of 5) and the follow-up FIRSTMATE posted after it explained the
+// context; the filter blocked it as "already answered" (msg 1450000000268435456).
 const OPTIONS = ["Build a value test now", "Backlog until re-entry is on again", "Remove the JEV gate", "✏️ Other (type or dictate a reply)"];
 const DESCRIPTIONS = ["Backtest re-entry with vs without the JEV gate; research only, no trading change", "Re-entry is disarmed, so nothing uses it today", "Simpler re-entry; no AI check", ""];
 const MENU: AskQuestion = { id: "q1", question: "JEV gate on re-entry: what now?", options: OPTIONS, descriptions: DESCRIPTIONS, multi: false };
 const FOLLOW_UP: AskQuestion = { id: "q1", question: "JEV gate on re-entry (gate added 10-14; re-entry is off):", options: OPTIONS, descriptions: DESCRIPTIONS, multi: false };
 const CONFUSED = "I’m confused about the context of the question. What did I send you initially";
-const CHANNEL = "100000000000000104";
+const CHANNEL = "1450000000025165824";
 
 /** A store with the JEV menu posted and answered as `how` at t=2000. */
 function answered(how: { pick?: number; other?: string }): AskStore {
   const s = new AskStore();
   const set = s.create(CHANNEL, [MENU], 1000);
-  s.recordMessage(set.setId, 0, "100000000000000292");
+  s.recordMessage(set.setId, 0, "1450000000264241152");
   const r = s.answer(AskStore.customId(set.setId, 0), how.pick !== undefined ? [String(how.pick)] : [], 2000, how.other);
   expect(r).not.toBe("unknown");
   return s;
@@ -81,8 +81,8 @@ describe("clarification text", () => {
   });
 });
 
-// Live case 2026-10-31 (msg 100000000000000191): the owner's deferral on the voice-call test menu
-// (100000000000000294) stopped the follow-up test menu 3 times.
+// Live case 2026-10-31 (msg 1450000000281018368): the owner's deferral on the voice-call test menu
+// (1450000000276824064) stopped the follow-up test menu 3 times.
 const REMIND = "Remind me to test this later after an idle restart. I can't do anything until that restart happens. And I don't like it sitting in the needs you until I can actually test it. So queue the job as like planned or something. And then it will enter the needs you again once it's fired based on the restart that you do.";
 const VOICE: AskQuestion = {
   id: "q1",
@@ -110,7 +110,7 @@ describe("no-re-ask filters keep a deferred question open", () => {
   const voice = (how: { pick?: number; other?: string }) => {
     const s = new AskStore();
     const set = s.create(CHANNEL, [VOICE], 1000);
-    s.recordMessage(set.setId, 0, "100000000000000294");
+    s.recordMessage(set.setId, 0, "1450000000276824064");
     expect(s.answer(AskStore.customId(set.setId, 0), how.pick !== undefined ? [String(how.pick)] : [], 2000, how.other)).not.toBe("unknown");
     return s;
   };
@@ -153,7 +153,7 @@ describe("no-re-ask filters keep a clarified question open", () => {
   });
   test("a normal Other answer still stops the re-ask", () => {
     const s = answered({ other: "Backlog it until re-entry is on again; no test now" });
-    expect(blocked(s, FOLLOW_UP)?.earlier.messageId).toBe("100000000000000292");
+    expect(blocked(s, FOLLOW_UP)?.earlier.messageId).toBe("1450000000264241152");
     expect(repeated(s, MENU)).toHaveLength(1);
   });
   test("a plain option pick still stops the re-ask", () => {

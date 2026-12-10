@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type AskSetLite, type BoardChannel, type BoardMsg, type FmItem, isNeedsYouBoard, linkLabel, openMenus, NeedsYouBoard, needsYouEntries, needsYouGroup, needsYouRow, newlyNeeding, renderNeedsYou, snapshot } from "../../src/board/needsyou.ts";
+import { type AskSetLite, type BoardChannel, type BoardMsg, type ChanInfo, type FmItem, isNeedsYouBoard, linkLabel, openMenus, NeedsYouBoard, needsYouEntries, needsYouGroup, needsYouRow, newlyNeeding, renderNeedsYou, snapshot } from "../../src/board/needsyou.ts";
 
 const DASH = "https://dash.example/reports/firstmate/";
 const NOW = 1_800_000_000_000;
@@ -295,7 +295,7 @@ describe("needs-you action gate (owner 2026-10-25, card needs-you-action-gate)",
 
 import { actionBlock as _ab } from "../../src/board/needsyou";
 import { it as _it, expect as _ex } from "bun:test";
-_it("menu rows have no 👉 step line (owner 2026-10-25, msg 100000000000000253)", () => {
+_it("menu rows have no 👉 step line (owner 2026-10-25, msg 1450000000201326592)", () => {
   const b = _ab("Q", [], "https://discord.com/channels/1/2/3");
   _ex(b).not.toContain("👉");
   _ex(b).toBe("🏃 Q\n🔗 [Open](<https://discord.com/channels/1/2/3>)");
@@ -350,7 +350,7 @@ describe("no dead links (owner 2026-11-07, card needsyou-no-dead-links)", () => 
 describe("every open menu with a live job is on Needs you (owner 2026-11-10, card open-question-needsyou)", () => {
   const H = 3600_000;
   const sets = [
-    { setId: "alert", channelId: "a", questions: [{ id: "q", question: "Bridge redaction?" }], createdAt: 0, messageIds: { "0": "100000000000000254" } },
+    { setId: "alert", channelId: "a", questions: [{ id: "q", question: "Bridge redaction?" }], createdAt: 0, messageIds: { "0": "1450000000499122176" } },
     { setId: "run", channelId: "r", questions: [{ id: "q", question: "Running job ask" }], createdAt: 0, messageIds: { "0": "2" } },
     { setId: "live", channelId: "l", questions: [{ id: "q", question: "Live ask" }], createdAt: 0, messageIds: { "0": "3" } },
     { setId: "done", channelId: "d", questions: [{ id: "q", question: "Done job ask" }], createdAt: 0, messageIds: { "0": "4" } },
@@ -467,7 +467,7 @@ test("q must be a live owner step: open menu, pending Approve or waiting secret 
     setOwnerStepSource(() => new Set(["3"]));
     expect(needsYouGroup(card("https://discord.com/channels/1/2/3"))).toBe("waiting");
     // An instruction/progress message (no buttons, not in asks.json, approvals or drops) is no owner step.
-    expect(needsYouGroup(card("https://discord.com/channels/1/2/100000000000000106"))).toBeNull();
+    expect(needsYouGroup(card("https://discord.com/channels/1/2/1450000000515899392"))).toBeNull();
     expect(needsYouGroup({ ...card("https://discord.com/channels/1/2/9"), s: "blocked" })).toBeNull();
   } finally {
     setOwnerStepSource(null);
@@ -481,21 +481,21 @@ test("q must be a live owner step: open menu, pending Approve or waiting secret 
 });
 
 test("vertex-close-live-recheck (FIRSTMATE 11-07): an answered menu's plain follow-up is no live q", async () => {
-  // Menu 100000000000000255 was answered 20:47; the job then set s=waiting, q = its plain "Got it" follow-up message
-  // 100000000000000106 (no buttons) and a stale action. The gate must leave it off Needs you.
+  // Menu 1450000000511705088 was answered 20:47; the job then set s=waiting, q = its plain "Got it" follow-up message
+  // 1450000000515899392 (no buttons) and a stale action. The gate must leave it off Needs you.
   const { setOwnerStepSource, openMenuMsgIds } = await import("../../src/board/needsyou.ts");
   const dir = mkdtempSync(join(tmpdir(), "ny-vc-"));
   const asks = join(dir, "asks.json");
   writeFileSync(asks, JSON.stringify({ sets: [
-    { setId: "vc", channelId: "100000000000000256", questions: [{ id: "q1", question: "Test trade?" }], createdAt: 0,
-      messageIds: { "0": "100000000000000255" }, answers: { q1: ["1"] }, answered: true },
+    { setId: "vc", channelId: "1450000000507510784", questions: [{ id: "q1", question: "Test trade?" }], createdAt: 0,
+      messageIds: { "0": "1450000000511705088" }, answers: { q1: ["1"] }, answered: true },
   ] }));
-  const G = "https://discord.com/channels/100000000000000103/100000000000000256";
-  const card: FmItem = { id: "vertex-close-live-recheck", s: "waiting", action: "Answer the open question menu (link)", q: `${G}/100000000000000106` };
+  const G = "https://discord.com/channels/1450000000008388608/1450000000507510784";
+  const card: FmItem = { id: "vertex-close-live-recheck", s: "waiting", action: "Answer the open question menu (link)", q: `${G}/1450000000515899392` };
   try {
     setOwnerStepSource(() => openMenuMsgIds(asks));
     expect(needsYouGroup(card)).toBeNull();
-    expect(needsYouGroup({ ...card, q: `${G}/100000000000000255` })).toBeNull(); // the answered menu itself
+    expect(needsYouGroup({ ...card, q: `${G}/1450000000511705088` })).toBeNull(); // the answered menu itself
     expect(renderNeedsYou([card], NOW, DASH)).not.toContain("vertex-close-live-recheck");
   } finally {
     setOwnerStepSource(null);
@@ -593,4 +593,27 @@ test("openMenus preserves AskSetLite.card on MenuRow (card mq-blocked-missing-ca
   const menus = openMenus(sets, [{ id: "my-card", t: "My card", s: "running" }], chans, "9", new Set(), NOW);
   expect(menus.find((m) => m.key === "s-card/q1")?.card).toBe("my-card");
   expect(menus.find((m) => m.key === "s-none/q2")?.card).toBeUndefined();
+});
+
+// Card needsyou-close-done-trading-menus: trading channels must not keep menus alive once their explicit card is done.
+test("openMenus in trading channel closes done explicit card menu, keeps active explicit and cardless menus", () => {
+  const H = 3600_000;
+  const createdAt = NOW - 8 * H;
+  const doneAt = NOW - 6 * H; // doneAt > createdAt
+  const sets: AskSetLite[] = [
+    { setId: "done-trading", channelId: "ct", createdAt, card: "unit-market-watch-auction", questions: [{ id: "q1", question: "Restart auction unit?" }], messageIds: { "0": "m1" } },
+    { setId: "active-trading", channelId: "ct", createdAt, card: "active-trade-card", questions: [{ id: "q2", question: "Approve risk cap?" }], messageIds: { "0": "m2" } },
+    { setId: "cardless-trading", channelId: "ct", createdAt, questions: [{ id: "q3", question: "Arm live trading?" }], messageIds: { "0": "m3" } },
+  ];
+  const chans = new Map<string, ChanInfo>([
+    ["ct", { name: "📈-trading-alerts", archived: false, trading: true }],
+  ]);
+  const items: FmItem[] = [
+    { id: "unit-market-watch-auction", t: "unit-market-watch-auction", s: "done", doneAt },
+    { id: "active-trade-card", t: "Active trade card", s: "running" },
+  ];
+  const stale: { key: string }[] = [];
+  const live = openMenus(sets, items, chans, "9", new Set(), NOW, stale as never);
+  expect(live.map((m) => m.key).sort()).toEqual(["active-trading/q2", "cardless-trading/q3"]);
+  expect(stale.map((m) => m.key)).toEqual(["done-trading/q1"]);
 });

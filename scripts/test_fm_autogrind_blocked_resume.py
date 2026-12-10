@@ -326,7 +326,7 @@ class AutogrindBlockedResumeTests(unittest.TestCase):
 
         # 3) Structured blocked (until / window / blockedBy) -> NOT transient, IS progress; whitespace ignored
         rec_until = {"result": "blocked", "until": "2026-11-24T11:30:00Z", "tsMs": self.now - 1000}
-        rec_win = {"result": "blocked", "window": "remote-vps-deploy", "tsMs": self.now - 1000}
+        rec_win = {"result": "blocked", "window": "remotevps-deploy", "tsMs": self.now - 1000}
         rec_bb = {"result": "blocked", "blockedBy": ["other-card"], "tsMs": self.now - 1000}
         rec_blank = {"result": "blocked", "until": "   ", "window": "", "blockedBy": [" "], "summary": "transient", "tsMs": self.now - 1000}
         self.assertTrue(AG.is_structured_blocked(rec_until))
@@ -412,9 +412,9 @@ class AutogrindBlockedResumeTests(unittest.TestCase):
 
     def test_owner_gates_holds_jobs_and_external_waits_stay_held(self):
         # Active job (str or list) in non-running state
-        c_job_str, rec_j = self._transient_card(cid="c-timer", extra_card={"job": "remote-vps-kernel-watch.timer"})
+        c_job_str, rec_j = self._transient_card(cid="c-timer", extra_card={"job": "remotevps-kernel-watch.timer"})
         c_job_list, _ = self._transient_card(cid="c-timer-list", extra_card={"job": ["a.timer", "b.service"]})
-        self.assertEqual(AG.skip_reason(c_job_str, {**self.base_ctx, "taskText": GOOD_TASK}), "already has a job (remote-vps-kernel-watch.timer)")
+        self.assertEqual(AG.skip_reason(c_job_str, {**self.base_ctx, "taskText": GOOD_TASK}), "already has a job (remotevps-kernel-watch.timer)")
         self.assertEqual(AG.skip_reason(c_job_list, {**self.base_ctx, "taskText": GOOD_TASK}), "already has a job (a.timer, b.service)")
 
         # External waits (ext field or ⛔ External note)

@@ -50,7 +50,7 @@ class ReceiptGatesTests(unittest.TestCase):
         u, src = fm_gates.receipt_time_gate({"result": "blocked", "until": "2026-11-28T06:30:00-05:00", "tsMs": REC_MS})
         self.assertEqual((u, src), ("2026-11-28T06:30:00-05:00", "until"))
         # 2) Structured window (with valid tsMs)
-        u, src = fm_gates.receipt_time_gate({"result": "blocked", "window": "remote-vps-deploy", "tsMs": REC_MS})
+        u, src = fm_gates.receipt_time_gate({"result": "blocked", "window": "remotevps-deploy", "tsMs": REC_MS})
         self.assertEqual(src, "window")
         self.assertTrue(u and fm_gates.until_valid(u))
         # 3) Prose-only timestamps MUST NOT be parsed (no prose parser)
@@ -70,7 +70,7 @@ class ReceiptGatesTests(unittest.TestCase):
     def test_receipt_time_gate_fail_closed_negatives(self):
         # Unstamped --window receipt fails closed
         self.assertEqual(
-            fm_gates.receipt_time_gate({"result": "blocked", "window": "remote-vps-deploy"}),
+            fm_gates.receipt_time_gate({"result": "blocked", "window": "remotevps-deploy"}),
             (None, ""),
         )
         # Non-finite / boolean tsMs fails closed
@@ -156,11 +156,11 @@ class AutoclearR11Tests(unittest.TestCase):
         self.assertIn(("field", ["c-u", "src", src_url], "R11 receipt link"), acts)
 
         # 2) Structured --window + non-live src -> partial + until (window opening)
-        rec_win = {"result": "blocked", "summary": "Wait for deploy window", "window": "remote-vps-deploy", "src": src_url, "tsMs": REC_MS}
+        rec_win = {"result": "blocked", "summary": "Wait for deploy window", "window": "remotevps-deploy", "src": src_url, "tsMs": REC_MS}
         acts_w = AC.r11({"id": "c-w", "s": "running"}, rec_win, REC_MS, live_ids=set())
         set_w = next(a for a in acts_w if a[0] == "set")
         self.assertEqual(set_w[1][1], "partial")
-        self.assertIn("(remote-vps-deploy window)", set_w[1][2])
+        self.assertIn("(remotevps-deploy window)", set_w[1][2])
         self.assertNotIn("must post an ask", set_w[1][2])
 
         # 3) Prose-only time wait + non-live src is NOT parsed -> stays blocked ("must post an ask")
@@ -287,7 +287,7 @@ class AutogrindTimeGateTests(unittest.TestCase):
 
         # Open card window + future receipt until MUST still hold on receipt until!
         c_ow = {"id": "c-ow", "t": "Window plus until", "s": "partial", "risk": "code",
-                "window": "remote-vps-deploy", "receipt": str(REC_MS)}
+                "window": "remotevps-deploy", "receipt": str(REC_MS)}
         r_ow = {"card": "c-ow", "result": "blocked", "until": "2026-11-29T18:00:00-05:00",
                 "summary": "Recheck Sunday evening", "tsMs": REC_MS}
         sat_ms = int(datetime.datetime(2026, 11, 28, 12, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=-5))).timestamp() * 1000)
@@ -544,7 +544,7 @@ class AuditIntegrationTests(unittest.TestCase):
         self.assertNotIn("c-nar", [x["id"] for x in b_nar["moving"]])
 
         # 6) Open card window + future receipt until lands in buckets['gated'] (NOT 'moving')
-        c_ow = {"id": "c-ow", "s": "partial", "window": "remote-vps-deploy", "cts": REC_MS, "receipt": str(REC_MS)}
+        c_ow = {"id": "c-ow", "s": "partial", "window": "remotevps-deploy", "cts": REC_MS, "receipt": str(REC_MS)}
         r_ow = {"card": "c-ow", "result": "blocked", "until": "2026-11-29T18:00:00-05:00", "tsMs": REC_MS,
                 "summary": "Recheck Sunday evening"}
         sat_s = datetime.datetime(2026, 11, 28, 12, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=-5))).timestamp()

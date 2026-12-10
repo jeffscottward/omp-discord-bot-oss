@@ -6,8 +6,8 @@ import { REPLAY_MAX_AGE_MS, replayAllowed, takeReplays } from "../../src/jobs/re
 
 test("takeReplays reads valid items once and deletes the file", () => {
   const f = join(mkdtempSync(join(tmpdir(), "rp-")), "replay.json");
-  writeFileSync(f, JSON.stringify([{ channelId: "100000000000000349", messageId: "100000000000000350" }, { channelId: "x", messageId: "1" }, null]));
-  expect(takeReplays(f)).toEqual([{ channelId: "100000000000000349", messageId: "100000000000000350" }]);
+  writeFileSync(f, JSON.stringify([{ channelId: "1450000000356515840", messageId: "1450000000360710144" }, { channelId: "x", messageId: "1" }, null]));
+  expect(takeReplays(f)).toEqual([{ channelId: "1450000000356515840", messageId: "1450000000360710144" }]);
   expect(existsSync(f)).toBe(false);
   expect(takeReplays(f)).toEqual([]);
   writeFileSync(f, "{bad");

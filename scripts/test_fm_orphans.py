@@ -142,8 +142,8 @@ class E2E(unittest.TestCase):
             {"id": "e2e-owned", "t": "z", "area": "fm", "s": "done", "l": "https://github.com/owner/omp-discord-bot/pull/78"},
             {"id": "e2e-owner-card", "t": "finish 78", "area": "fm", "s": "running", "n": "https://github.com/owner/omp-discord-bot/pull/78"},
             {"id": "e2e-merged", "t": "m", "area": "fm", "s": "done", "l": "https://github.com/owner/omp-discord-bot/pull/79"},
-            {"id": "e2e-adr", "t": "Example Org OS: tool", "area": "Example Org", "s": "done", "n": "Proposed ADR in PR #16, CI green, not merged",
-             "l": "https://github.com/ExampleOrg/glen-ross-os/pull/16"},
+            {"id": "e2e-adr", "t": "Example Org OS: tool", "area": "example org", "s": "done", "n": "Proposed ADR in PR #16, CI green, not merged",
+             "l": "https://github.com/ExampleOrgAI/example-org-os/pull/16"},
             {"id": "e2e-foreign", "t": "f", "area": "fm", "s": "done", "l": "https://github.com/can1357/oh-my-pi/pull/1"},
         ]
         json.dump({"items": items}, open(self.items, "w"))
@@ -152,7 +152,7 @@ class E2E(unittest.TestCase):
         self.gh = os.path.join(self.d, "gh.json")
         json.dump({f"{REPO}#220": "OPEN", "owner/omp-discord-bot#77": "OPEN", "owner/omp-discord-bot#78": "OPEN",
                    "owner/omp-discord-bot#79": "MERGED", "can1357/oh-my-pi#1": "OPEN",
-                   "ExampleOrg/glen-ross-os#16": {"state": "OPEN", "title": "docs: propose Langfuse for agent observability"}}, open(self.gh, "w"))
+                   "ExampleOrgAI/example-org-os#16": {"state": "OPEN", "title": "docs: propose Langfuse for agent observability"}}, open(self.gh, "w"))
         json.dump({"generated": "2026-11-19T00:00:00+00:00", "jobs": []}, open(os.path.join(self.d, "running.json"), "w"))
         self.env = {**os.environ, "FM_ITEMS": self.items, "FM_ORPHAN_GH": self.gh, "FM_ORPHAN_LOG": os.path.join(self.d, "log"),
                     "FM_ORPHAN_STATE": os.path.join(self.d, "state.json"), "FM_BIN": os.path.join(KIT, "fm"),
@@ -180,7 +180,7 @@ class E2E(unittest.TestCase):
         self.assertNotIn("orphan-pr-omp-discord-bot-78", ids)  # owned by a running card
         self.assertNotIn("orphan-pr-omp-discord-bot-79", ids)  # merged
         self.assertNotIn("orphan-pr-oh-my-pi-1", ids)  # not our repo
-        adr = ids["orphan-pr-glen-ross-os-16"]  # a proposal waits on the owner: backlog + owner, never planned
+        adr = ids["orphan-pr-example-org-os-16"]  # a proposal waits on the owner: backlog + owner, never planned
         self.assertEqual(adr["s"], "backlog")
         self.assertIn(adr.get("owner"), (True, "1", 1, "true"))  # the values fm-autogrind skips
         self.assertEqual(c220.get("owner"), None)
@@ -423,13 +423,13 @@ class GitlabList(unittest.TestCase):
     def test_filter(self):
         import io, urllib.request
         archived = [{"id": 40, "path_with_namespace": "owner/old-repo"},
-                    {"id": 41, "path_with_namespace": "ExampleOrg/retired"}]
+                    {"id": 41, "path_with_namespace": "ExampleOrgAI/retired"}]
         rows = [{"iid": 1, "project_id": 10, "title": "feat: x", "author": {"username": "root"}, "references": {"full": "owner/oil!1"}},
                 {"iid": 2, "project_id": 10, "title": "chore(deps): bump y", "author": {"username": "root"}, "references": {"full": "owner/oil!2"}},
                 {"iid": 3, "project_id": 11, "title": "imported", "author": {"username": "owner_placeholder_ab"}, "references": {"full": "a/b!3"}},
-                {"iid": 4, "project_id": 12, "title": "Draft: docs", "author": {"username": "owner"}, "references": {"full": "ExampleOrg/docs!4"}, "draft": True},
+                {"iid": 4, "project_id": 12, "title": "Draft: docs", "author": {"username": "jsward"}, "references": {"full": "ExampleOrgAI/docs!4"}, "draft": True},
                 {"iid": 5, "project_id": 40, "title": "archived by id", "author": {"username": "root"}, "references": {"full": "owner/old-repo!5"}},
-                {"iid": 6, "title": "archived by path", "author": {"username": "owner"}, "references": {"full": "ExampleOrg/retired!6"}}]
+                {"iid": 6, "title": "archived by path", "author": {"username": "jsward"}, "references": {"full": "ExampleOrgAI/retired!6"}}]
         orig_url = urllib.request.urlopen
         tok = tempfile.NamedTemporaryFile("w", delete=False); tok.write("t"); tok.close()
 
@@ -452,7 +452,7 @@ class GitlabList(unittest.TestCase):
             urllib.request.urlopen, os.path.expanduser = orig_url, old
             os.unlink(tok.name)
         self.assertEqual([(r["repo"], r["num"], r["draft"]) for r in out],
-                         [("gitlab:owner/oil", "1", False), ("gitlab:ExampleOrg/docs", "4", True)])
+                         [("gitlab:owner/oil", "1", False), ("gitlab:ExampleOrgAI/docs", "4", True)])
         self.assertTrue(out[0]["url"].endswith("/owner/oil/-/merge_requests/1"))
 
 
@@ -658,9 +658,9 @@ class GitLabGatedGithubPrRouting(unittest.TestCase):
         d = tempfile.mkdtemp(prefix="gl-gated-")
         proj_fx = os.path.join(d, "gl-projects.json")
         json.dump({
-            "owner/glen-ross-title-factory": {
+            "owner/example-org-title-factory": {
                 "archived": False,
-                "ci_config_path": "glen-ross-title-factory.yml@owner/ci-config",
+                "ci_config_path": "example-org-title-factory.yml@owner/ci-config",
             },
             "owner/darkfactory": {
                 "archived": False,
@@ -703,11 +703,11 @@ class GitLabGatedGithubPrRouting(unittest.TestCase):
             os.environ["FM_GITLAB_GATED_API"] = "off"
 
             # Active GitLab CI + 0 GH checks (no-ci or conflicts) -> True
-            ok, why = O.is_gitlab_gated_github_repo("owner/glen-ross-title-factory", pr={"tier": "no-ci", "checkCount": 0}, checkout="")
+            ok, why = O.is_gitlab_gated_github_repo("owner/example-org-title-factory", pr={"tier": "no-ci", "checkCount": 0}, checkout="")
             self.assertTrue(ok, why)
-            self.assertIn("glen-ross-title-factory.yml@owner/ci-config", why)
+            self.assertIn("example-org-title-factory.yml@owner/ci-config", why)
 
-            ok2, _ = O.is_gitlab_gated_github_repo("owner/glen-ross-title-factory", pr={"tier": "conflicts", "checkCount": 0}, checkout="")
+            ok2, _ = O.is_gitlab_gated_github_repo("owner/example-org-title-factory", pr={"tier": "conflicts", "checkCount": 0}, checkout="")
             self.assertTrue(ok2)
 
             # Active GitLab CI + active GH checks (darkfactory) -> False (stays Boat-eligible!)
@@ -751,8 +751,8 @@ class GitLabGatedGithubPrRouting(unittest.TestCase):
             ok11, _ = O.is_gitlab_gated_github_repo("owner/custom-gated", checkout="")
             self.assertTrue(ok11)
 
-            # Cross-namespace mirror (ExampleOrg/<name> -> owner/<name> on rig GitLab)
-            ok_xns, _ = O.is_gitlab_gated_github_repo("ExampleOrg/glen-ross-title-factory", pr={"tier": "no-ci", "checkCount": 0}, checkout="")
+            # Cross-namespace mirror (ExampleOrgAI/<name> -> owner/<name> on rig GitLab)
+            ok_xns, _ = O.is_gitlab_gated_github_repo("ExampleOrgAI/example-org-title-factory", pr={"tier": "no-ci", "checkCount": 0}, checkout="")
             self.assertTrue(ok_xns)
 
             # Non-origin gitlab remote pointing to archived or no-ci.yml project must NOT false-positive (Finding #5)
@@ -790,15 +790,15 @@ class GitLabGatedGithubPrRouting(unittest.TestCase):
         items_p = os.path.join(d, "items.json")
         proj_fx = os.path.join(d, "gl-projects.json")
         json.dump({
-            "owner/glen-ross-title-factory": {
+            "owner/example-org-title-factory": {
                 "archived": False,
-                "ci_config_path": "glen-ross-title-factory.yml@owner/ci-config",
+                "ci_config_path": "example-org-title-factory.yml@owner/ci-config",
             },
         }, open(proj_fx, "w"))
-        reopen_cid = "orphan-pr-glen-ross-title-factory-51"
+        reopen_cid = "orphan-pr-example-org-title-factory-51"
         items = [
             {"id": reopen_cid, "t": "Finish PR #51", "area": "meta-dev", "s": "done",
-             "l": "https://github.com/owner/glen-ross-title-factory/pull/51"},
+             "l": "https://github.com/owner/example-org-title-factory/pull/51"},
         ]
         json.dump({"items": items}, open(items_p, "w"))
         old_env = {k: os.environ.get(k) for k in ("FM_ITEMS", "FM_ORPHAN_GH", "FM_ORPHAN_GITLAB_PROJECTS", "FM_GITLAB_GATED_FILE", "FM_GITLAB_GATED_REPOS", "FM_GITLAB_GATED_API")}
@@ -810,11 +810,11 @@ class GitLabGatedGithubPrRouting(unittest.TestCase):
         os.environ["FM_GITLAB_GATED_API"] = "off"
         try:
             cid_new, created_new = O.ensure_card(
-                os.path.join(KIT, "fm"), items, "owner/glen-ross-title-factory", "52", "src-card",
+                os.path.join(KIT, "fm"), items, "owner/example-org-title-factory", "52", "src-card",
                 "meta-dev", "GitHub PR #52 still open", os.path.join(d, "tasks"),
             )
             cid_re, created_re = O.ensure_card(
-                os.path.join(KIT, "fm"), items, "owner/glen-ross-title-factory", "51", "src-card",
+                os.path.join(KIT, "fm"), items, "owner/example-org-title-factory", "51", "src-card",
                 "meta-dev", "GitHub PR #51 still open", os.path.join(d, "tasks"), reopen_done=True,
             )
             cid_gh, created_gh = O.ensure_card(
@@ -828,7 +828,7 @@ class GitLabGatedGithubPrRouting(unittest.TestCase):
                 else:
                     os.environ[k] = v
 
-        self.assertEqual((cid_new, created_new), ("orphan-pr-glen-ross-title-factory-52", True))
+        self.assertEqual((cid_new, created_new), ("orphan-pr-example-org-title-factory-52", True))
         self.assertEqual((cid_re, created_re), (reopen_cid, True))
         self.assertEqual((cid_gh, created_gh), ("orphan-pr-vertex-research-public-999", True))
         by_id = {i["id"]: i for i in json.load(open(items_p))["items"]}
@@ -850,14 +850,14 @@ class GitLabGatedGithubPrRouting(unittest.TestCase):
         d = tempfile.mkdtemp(prefix="gl-check-cnt-")
         gh_p = os.path.join(d, "gh.json")
         json.dump({
-            "owner/glen-ross-title-factory#52": {"state": "OPEN", "title": "Add review check", "statusCheckRollup": []},
+            "owner/example-org-title-factory#52": {"state": "OPEN", "title": "Add review check", "statusCheckRollup": []},
             "owner/darkfactory#111": {"state": "OPEN", "title": "CI check", "statusCheckRollup": [{"status": "COMPLETED", "conclusion": "SUCCESS"}]},
         }, open(gh_p, "w"))
         old = os.environ.get("FM_ORPHAN_GH")
         os.environ["FM_ORPHAN_GH"] = gh_p
         try:
-            self.assertEqual(O.pr_state("owner/glen-ross-title-factory", "52"), "OPEN")
-            self.assertEqual(O.CHECK_COUNTS.get("owner/glen-ross-title-factory#52"), 0)
+            self.assertEqual(O.pr_state("owner/example-org-title-factory", "52"), "OPEN")
+            self.assertEqual(O.CHECK_COUNTS.get("owner/example-org-title-factory#52"), 0)
             self.assertEqual(O.pr_state("owner/darkfactory", "111"), "OPEN")
             self.assertEqual(O.CHECK_COUNTS.get("owner/darkfactory#111"), 1)
         finally:
@@ -870,7 +870,7 @@ class GitLabGatedGithubPrRouting(unittest.TestCase):
         from unittest import mock
 
         # 1. _rig_gitlab_path edge cases
-        self.assertEqual(O._rig_gitlab_path("gitlab-rig:owner/glen-ross-title-factory.git"), "owner/glen-ross-title-factory")
+        self.assertEqual(O._rig_gitlab_path("gitlab-rig:owner/example-org-title-factory.git"), "owner/example-org-title-factory")
         self.assertEqual(O._rig_gitlab_path("gitlab-rig:owner/repo.GIT"), "owner/repo")
         self.assertEqual(O._rig_gitlab_path("ssh://git@127.0.0.1:2222/owner/repo.git"), "owner/repo")
         self.assertEqual(O._rig_gitlab_path("http://127.0.0.1:8080/owner/repo/"), "owner/repo")
@@ -902,7 +902,7 @@ class GitLabGatedGithubPrRouting(unittest.TestCase):
             os.environ["FM_GITLAB_GATED_REPOS"] = ""
             os.environ.pop("FM_GITLAB_GATED_API", None)
             with mock.patch.object(O, "local_checkout", side_effect=AssertionError("must not call local_checkout in fixture mode")),                  mock.patch("urllib.request.urlopen", side_effect=AssertionError("must not hit live GitLab API in fixture mode")):
-                ok, _ = O.is_gitlab_gated_github_repo("owner/glen-ross-title-factory", pr={"tier": "no-ci", "checkCount": 0})
+                ok, _ = O.is_gitlab_gated_github_repo("owner/example-org-title-factory", pr={"tier": "no-ci", "checkCount": 0})
                 self.assertFalse(ok)
         finally:
             for k, v in old_env.items():
@@ -918,11 +918,11 @@ class GitLabGatedGithubPrRouting(unittest.TestCase):
             f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> {log_calls}\nexit 0\n"
         )
         os.chmod(stub_fm, 0o755)
-        O.ensure_card(stub_fm, [], "owner/glen-ross-title-factory", "88", "src", "meta-dev", "why",
+        O.ensure_card(stub_fm, [], "owner/example-org-title-factory", "88", "src", "meta-dev", "why",
                       os.path.join(d, "tasks"), gitlab_gated=True)
         calls = open(log_calls).read().splitlines()
-        rn_idx = next(i for i, c in enumerate(calls) if "field orphan-pr-glen-ross-title-factory-88 rigNeed " in c)
-        bt_idx = next(i for i, c in enumerate(calls) if "field orphan-pr-glen-ross-title-factory-88 boat off" in c)
+        rn_idx = next(i for i, c in enumerate(calls) if "field orphan-pr-example-org-title-factory-88 rigNeed " in c)
+        bt_idx = next(i for i, c in enumerate(calls) if "field orphan-pr-example-org-title-factory-88 boat off" in c)
         self.assertLess(rn_idx, bt_idx, calls)
 
         # If rigNeed write fails, boat=off must NOT be written
@@ -933,7 +933,7 @@ class GitLabGatedGithubPrRouting(unittest.TestCase):
             'if [ "$1" = "field" ] && [ "$3" = "rigNeed" ]; then exit 1; fi\nexit 0\n'
         )
         os.chmod(stub_fail_rn, 0o755)
-        O.ensure_card(stub_fail_rn, [], "owner/glen-ross-title-factory", "89", "src", "meta-dev", "why",
+        O.ensure_card(stub_fail_rn, [], "owner/example-org-title-factory", "89", "src", "meta-dev", "why",
                       os.path.join(d, "tasks"), gitlab_gated=True, log=lambda *a: None)
         calls2 = open(log_calls2).read().splitlines()
         self.assertFalse(any(" boat off" in c for c in calls2), calls2)
@@ -1222,13 +1222,13 @@ class TradingAutostartInheritance(unittest.TestCase):
         # B4: unconditional holds: Gate: title, action/q, MANUAL_TEXT, SECRET_TAGS, stopped by owner, CROWN in note/task, Deploy: exec-node, hold.json
         t_crown = os.path.join(tasks_d, "crown-in-task.md")
         with open(t_crown, "w") as fh:
-            fh.write("# Task: check\nSync Crown Macro desk notes.\n")
+            fh.write("# Task: check\nSync Market Newsletter desk notes.\n")
         t_deploy = os.path.join(tasks_d, "deploy-engine.md")
         with open(t_deploy, "w") as fh:
             fh.write("# Task: check\nDeploy: exec-node\n")
         t_qvps = os.path.join(tasks_d, "deploy-qvps.md")
         with open(t_qvps, "w") as fh:
-            fh.write("# Task: check\nDeploy: remote-vps\n")
+            fh.write("# Task: check\nDeploy: remotevps\n")
 
         b4_cases = [
             {"id": "p-gate-title", "area": "trading", "stack": "trading", "s": "done", "risk": "code", "autostart": "1", "t": "Gate: check live"},

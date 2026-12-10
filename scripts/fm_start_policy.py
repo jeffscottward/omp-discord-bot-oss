@@ -8,7 +8,7 @@ Why: the press is no release. The card-start endpoint is forgeable from sandboxe
 card-start-loopback-header-forge). An unreleased ingest-install card gets only the autogrind sandbox
 (fm_isolate.profile_for_card), so its job cannot run its install; an unreleased service-deploy card would get RemoteVPS
 access without the owner's release. The deploy window is the owner's no-deploy-in-market-hours rule (2026-11-16,
-https://discord.com/channels/100000000000000103/100000000000000112/100000000000000113).
+https://discord.com/channels/1450000000008388608/1450000000822083584/1450000000830472192).
 
 Release (same rule as fm-autogrind skip_reason and fm_isolate.profile_for_card): the card field `autostart`
 (1/true/yes/on) plus the host-only release record (fm_release_store; card bwrap-elevated-profile-release-store).
@@ -17,11 +17,11 @@ import json
 
 import fm_gates
 
-# rule id -> refusal class. The rule `window` counts only when the card's `window` field is remote-vps-deploy.
+# rule id -> refusal class. The rule `window` counts only when the card's `window` field is remotevps-deploy.
 START_REFUSE_RULES = {"svc-release": "release", "ingest-release": "release", "svc-window": "window", "isolate-off": "isolate-off"}
 _ON = ("1", "true", "yes", "on")
 
-# Card trace-start-owner-gate (owner 2026-11-28, https://discord.com/channels/100000000000000103/100000000000000104/100000000000000158):
+# Card trace-start-owner-gate (owner 2026-11-28, https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001132462080):
 # hard (`unsafe`) holds the owner may approve himself with "▶️ Start anyway (I approve)". Keyed by the hold reason
 # (skip_reason text), so a rule hold and the same declared risk (risk-declared) match alike. Every other hard hold
 # (trading orders/arming, risk settings, money movement, trading engine deploys, Crown, trading stack, risk conflict,
@@ -178,8 +178,8 @@ def field_press_holds(c, now=None):
         return [{"rule": "svc-window", "eta": _next_open(now),
                  "reason": "service deploy starts only after the close until 04:00 ET or on days the market is closed "
                            "(owner 11-16: no deploy in market hours)"}]
-    if str(c.get("window") or "").strip().lower() == "remote-vps-deploy" and fm_gates.window_closed(c, _secs(now)):
-        return [{"rule": "window", "reason": "waits for the remote-vps-deploy window", "eta": _next_open(now)}]
+    if str(c.get("window") or "").strip().lower() == "remotevps-deploy" and fm_gates.window_closed(c, _secs(now)):
+        return [{"rule": "window", "reason": "waits for the remotevps-deploy window", "eta": _next_open(now)}]
     if fm_gates.card_needs_isolate_off(c):
         return [{"rule": "isolate-off", "reason": "needs unsandboxed host run", "eta": None}]
     # Card autogrind-host-rig-taskwriter: a press starts the job in the same sandbox, which cannot write a lessons file
@@ -197,7 +197,7 @@ def _secs(now):
 
 
 def _next_open(now):
-    return fm_gates.next_window_open("remote-vps-deploy", _secs(now))
+    return fm_gates.next_window_open("remotevps-deploy", _secs(now))
 
 
 def press_refusal(c, gates, now=None):
@@ -210,7 +210,7 @@ def press_refusal(c, gates, now=None):
     for g in list(gates or ()) + field_press_holds(c, now):
         rid = g.get("rule")
         what = START_REFUSE_RULES.get(rid)
-        if rid == "window" and str((c or {}).get("window") or "").strip().lower() == "remote-vps-deploy":
+        if rid == "window" and str((c or {}).get("window") or "").strip().lower() == "remotevps-deploy":
             what = "window"
         if what:
             reason = str(g.get("reason") or rid)

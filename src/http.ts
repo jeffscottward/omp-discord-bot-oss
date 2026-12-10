@@ -14,6 +14,7 @@ import {
   type ObservabilityHandlers,
   type ObservabilityHandlersDeps,
 } from "./runtime/observability-http.ts";
+import type { AarDecisionResult, AarProposal, AarProposalStatus, AarSyncResult } from "./ops/aar-queue.ts";
 /** Card autogrind-auto-decider: the /post `decided` body (a session decided a non-gate question itself). */
 export interface SessionDecision {
   question: string;
@@ -142,6 +143,14 @@ export interface HttpDeps {
   pictureCheck?: (o: { text: string; files: string[]; pane?: string; card?: string }) => { doc: string; picture: boolean } | null;
   /** Optional Turbo Console Logging + XState statechart observability hooks (defaults to shared turboHub + default registry). */
   observability?: ObservabilityHandlersDeps | ObservabilityHandlers;
+  /** Card greg-nightly-aar-queue: daily-skill-bot AAR proposal approve/reject queue (host-only). */
+  aarQueue?: {
+    list: (status?: AarProposalStatus | "all") => AarProposal[];
+    counts: () => { pending: number; approved: number; rejected: number };
+    sync: () => Promise<AarSyncResult>;
+    approve: (id: string, by: string) => Promise<AarDecisionResult>;
+    reject: (id: string, by: string, note?: string) => Promise<AarDecisionResult>;
+  };
 }
 
 export const MAX_MESSAGES = 50;
@@ -385,6 +394,41 @@ export function startHttp(deps: HttpDeps, port = HTTP_PORT, opts: { sandbox?: bo
       if (req.method === "GET" && sp && deps.secretPickupStatus) {
         const st = deps.secretPickupStatus(sp[1]!);
         return st ? Response.json({ ok: true, ...(st as object) }) : Response.json({ error: "unknown pickup" }, { status: 404 });
+      }
+      if (req.method === "GET" && url.pathname === "/aar/proposals" && deps.aarQueue) {
+        const rawStatus = (url.searchParams.get("status") ?? "all").trim();
+        if (rawStatus !== "all" && rawStatus !== "pending" && rawStatus !== "approved" && rawStatus !== "rejected") {
+          return Response.json({ error: "status must be pending|approved|rejected|all" }, { status: 400 });
+        }
+        return Response.json({ ok: true, counts: deps.aarQueue.counts(), proposals: deps.aarQueue.list(rawStatus) });
+      }
+      if (req.method === "POST" && url.pathname === "/aar/sync" && deps.aarQueue) {
+        try {
+          const res = await deps.aarQueue.sync();
+          return Response.json({ ok: true, ...res });
+        } catch (e) {
+          return Response.json({ error: `aar sync failed: ${(e as Error).message}` }, { status: 500 });
+        }
+      }
+      const aarAct = url.pathname.match(/^\/aar\/proposals\/([a-f0-9]{10})\/(approve|reject)$/);
+      if (req.method === "POST" && aarAct && deps.aarQueue) {
+        const [, id, action] = aarAct;
+        let note = "";
+        if (action === "reject" && (req.headers.get("content-type") ?? "").startsWith("application/json")) {
+          const r = await readJson(req);
+          if (r instanceof Response) return r;
+          if (r.body && typeof r.body === "object" && !Array.isArray(r.body) && "note" in r.body && typeof r.body.note === "string") {
+            note = r.body.note;
+          }
+        }
+        try {
+          const res = action === "approve" ? await deps.aarQueue.approve(id!, "http") : await deps.aarQueue.reject(id!, "http", note);
+          return res.ok
+            ? Response.json({ ok: true, proposal: res.proposal, ...(res.alreadyDecided ? { alreadyDecided: true } : {}) })
+            : Response.json({ ok: false, error: res.error }, { status: res.status });
+        } catch (e) {
+          return Response.json({ ok: false, error: `aar ${action} failed: ${(e as Error).message}` }, { status: 500 });
+        }
       }
       if (req.method !== "POST" || url.pathname !== "/post") return Response.json({ error: "not found" }, { status: 404 });
       const parsed = await readJson(req);

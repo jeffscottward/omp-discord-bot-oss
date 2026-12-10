@@ -176,7 +176,7 @@ describe("card master-queue-calendar-emoji: future-date / time-gate detection", 
 
     expect(
       queueStatus(
-        { id: "win", s: "partial", n: "Deploy held [waits until 2026-12-09T16:00:00-05:00 (remote-vps-deploy window)]" },
+        { id: "win", s: "partial", n: "Deploy held [waits until 2026-12-09T16:00:00-05:00 (remotevps-deploy window)]" },
         undefined,
         NOW,
       ),

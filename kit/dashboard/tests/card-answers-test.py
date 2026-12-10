@@ -25,7 +25,7 @@ def make_env(tmp):
             {
                 "id": "card-report",
                 "t": "Blueprint cancellation vs Barbera report",
-                "area": "glen-ross",
+                "area": "example-org",
                 "s": "running",
                 "n": "working on report",
                 "changed": "2026-12-01 19:00",
@@ -64,8 +64,8 @@ def test_receipt_done_appends_and_preserves_history():
             env, "receipt", "card-report", "done",
             "3 answered, 3 partly, 4 not covered; thin deals fit",
             "--verified", "tests",
-            "--evidence", "https://omarchy-rig.tail752186.ts.net/reports/glen-ross-blueprint-double-close/",
-            "--evidence", "/home/owner/Documents/reports/glen-ross/blueprint-double-close-report.pdf",
+            "--evidence", "https://omarchy-rig.tail000000.ts.net/reports/example-org-blueprint-double-close/",
+            "--evidence", "/home/owner/Documents/reports/example-org/blueprint-double-close-report.pdf",
             "--decisions-none",
         )
         assert r1.returncode == 0, f"r1 failed: {r1.stderr}\n{r1.stdout}"
@@ -73,9 +73,9 @@ def test_receipt_done_appends_and_preserves_history():
         ans1 = c1.get("answers") or []
         assert len(ans1) == 1, f"expected 1 answer, got {ans1}"
         assert ans1[0]["summary"] == "3 answered, 3 partly, 4 not covered; thin deals fit"
-        assert ans1[0]["links"] == ["https://omarchy-rig.example-tailnet.ts.net/reports/glen-ross-blueprint-double-close/"]
-        assert ans1[0]["artifacts"] == ["/home/owner/Documents/reports/glen-ross/blueprint-double-close-report.pdf"]
-        assert c1.get("l") == "https://omarchy-rig.example-tailnet.ts.net/reports/glen-ross-blueprint-double-close/"
+        assert ans1[0]["links"] == ["https://omarchy-rig.example-tailnet.ts.net/reports/example-org-blueprint-double-close/"]
+        assert ans1[0]["artifacts"] == ["/home/owner/Documents/reports/example-org/blueprint-double-close-report.pdf"]
+        assert c1.get("l") == "https://omarchy-rig.example-tailnet.ts.net/reports/example-org-blueprint-double-close/"
 
         # Second done receipt appends without clobbering the first
         time.sleep(0.05)
@@ -83,7 +83,7 @@ def test_receipt_done_appends_and_preserves_history():
             env, "receipt", "card-report", "done",
             "Added follow-up addendum with state fee table",
             "--verified", "live",
-            "--evidence", "https://omarchy-rig.example-tailnet.ts.net/reports/glen-ross-blueprint-double-close/addendum.html",
+            "--evidence", "https://omarchy-rig.example-tailnet.ts.net/reports/example-org-blueprint-double-close/addendum.html",
             "--decisions-none",
         )
         assert r2.returncode == 0, f"r2 failed: {r2.stderr}\n{r2.stdout}"
@@ -92,9 +92,9 @@ def test_receipt_done_appends_and_preserves_history():
         assert len(ans2) == 2, f"expected 2 answers, got {ans2}"
         assert ans2[0]["summary"] == "3 answered, 3 partly, 4 not covered; thin deals fit"
         assert ans2[1]["summary"] == "Added follow-up addendum with state fee table"
-        assert ans2[1]["links"] == ["https://omarchy-rig.example-tailnet.ts.net/reports/glen-ross-blueprint-double-close/addendum.html"]
+        assert ans2[1]["links"] == ["https://omarchy-rig.example-tailnet.ts.net/reports/example-org-blueprint-double-close/addendum.html"]
         # Existing `l` is preserved (not overwritten)
-        assert c2.get("l") == "https://omarchy-rig.example-tailnet.ts.net/reports/glen-ross-blueprint-double-close/"
+        assert c2.get("l") == "https://omarchy-rig.example-tailnet.ts.net/reports/example-org-blueprint-double-close/"
 
         # Deduplication via append-answer with same tsMs
         dup = run_fm(env, "append-answer", "card-report", json.dumps(ans2[0]))

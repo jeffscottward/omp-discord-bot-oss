@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Unit & integration tests for card autogrind-releasable-auto-check:
 1. Expired time-gate auto-release (until passed / fm-audit F8 wait-over clears stale TIME_GATE & time-only COND_GATE).
-2. False-positive guard bypass (non-Crown CI repo-list newsletter-cli, read-only ibkr-monitor) with fail-closed security tests.
+2. False-positive guard bypass (non-Crown CI repo-list crown-cli, read-only ibkr-monitor) with fail-closed security tests.
 3. Off-hours service-deploy clock consistency & automatic Release owner-menu surfacing.
 4. Releasable-card classification, dark PNG infographic rendering, card-bound /post + fm wiring, dedupe & rollback.
 """
@@ -49,18 +49,18 @@ SAFO_CARD = {
     "id": "safo-review-sha-ci-rollout-more",
     "t": (
         "Review freshness check: roll out to more repos (GitLab MR job in self-healing-harness, oil, "
-        "firstmate-dashboard, glen-ross-title-factory, darkfactory, ibkr-monitor; GitHub template in low-activity repos)"
+        "firstmate-dashboard, example-org-title-factory, darkfactory, ibkr-monitor; GitHub template in low-activity repos)"
     ),
     "area": "meta-dev",
     "s": "planned",
     "n": (
         "Install steps: omp-discord-bot docs/review-freshness-mr-pr-ci/README.md (copy scripts/fm_review.py + "
         "kit/ci/review-freshness.github.yml; GitLab job: check-body --gitlab-mr, test also in MR pipelines when a "
-        "project has auto-merge). GitHub left out: glen-ross-title-factory, surplus-funds-recovery, vertex-quant "
-        "(no current PR runs), roth-bot, newsletter-cli, moby-cli, pr-visual, omp-discord-bot-oss (<10 PRs/30d). "
+        "project has auto-merge). GitHub left out: example-org-title-factory, surplus-funds-recovery, vertex-quant "
+        "(no current PR runs), roth-bot, crown-cli, moby-cli, pr-visual, omp-discord-bot-oss (<10 PRs/30d). "
         "Not fixed on the spot (too-large): 6 GitLab projects (some CI via owner/ci-config) and 8 GitHub "
         "repos, each its own PR/MR and CI wait; card safo-review-sha-ci-mr did omp-discord-bot plus market-watch-bot, "
-        "glen-ross-os, darkfactory"
+        "example-org-os, darkfactory"
     ),
     "stack": "meta-dev",
     "autostart": "1",
@@ -164,28 +164,28 @@ class FalsePositiveGuardTests(unittest.TestCase):
 
     def test_crown_scrubber_fail_closed_on_real_crown_and_attacks(self):
         attacks = [
-            ("semi-copier", "Update CI workflows", "GitHub left out: newsletter-cli; now fix Crown copier"),
-            ("list-copier", "Update CI workflows", "GitHub left out: newsletter-cli, crown-copier"),
-            ("paren-crown", "Update CI workflows", "GitHub left out: foo (fix Crown), newsletter-cli"),
-            ("after-period", "Update CI workflows", "GitHub left out: newsletter-cli. Enable crown"),
-            ("bad-item", "Update CI workflows", "GitHub left out: newsletter-cli, run crown"),
-            ("cli-login", "Update CI workflows", "Fix newsletter-cli login flow for renewals"),
-            ("title-crown", "newsletter-cli: update CI workflow", "GitHub left out: roth-bot, newsletter-cli"),
+            ("semi-copier", "Update CI workflows", "GitHub left out: crown-cli; now fix Crown copier"),
+            ("list-copier", "Update CI workflows", "GitHub left out: crown-cli, crown-copier"),
+            ("paren-crown", "Update CI workflows", "GitHub left out: foo (fix Crown), crown-cli"),
+            ("after-period", "Update CI workflows", "GitHub left out: crown-cli. Enable crown"),
+            ("bad-item", "Update CI workflows", "GitHub left out: crown-cli, run crown"),
+            ("cli-login", "Update CI workflows", "Fix crown-cli login flow for renewals"),
+            ("title-crown", "Crown-cli: update CI workflow", "GitHub left out: roth-bot, crown-cli"),
         ]
         for cid, title, note in attacks:
             c = {"id": cid, "s": "planned", "t": title, "n": note + " " + "x" * 20, "area": "meta-dev"}
             why = AG.skip_reason(c, _ctx([c], stack="meta-dev"))
             self.assertEqual(why, "Crown (disabled)", f"attack {cid} must remain fail-closed, got {why!r}")
 
-        c_tag = {"id": "tag-crown", "s": "planned", "t": "CI rollout", "n": "GitHub left out: newsletter-cli " + "x" * 20, "tags": ["crown"]}
+        c_tag = {"id": "tag-crown", "s": "planned", "t": "CI rollout", "n": "GitHub left out: crown-cli " + "x" * 20, "tags": ["crown"]}
         self.assertEqual(AG.skip_reason(c_tag, _ctx([c_tag], stack="meta-dev")), "Crown (disabled)")
 
     def test_crown_scrubber_linear_time(self):
-        big = "GitHub left out: " + "repo-a, " * 5000 + "newsletter-cli."
+        big = "GitHub left out: " + "repo-a, " * 5000 + "crown-cli."
         t0 = time.monotonic()
         out = fm_releasable.scrub_non_crown_repo_lists(big, {"id": "ci-big", "t": "CI rollout", "area": "meta-dev"})
         dt = time.monotonic() - t0
-        self.assertNotIn("newsletter-cli", out)
+        self.assertNotIn("crown-cli", out)
         self.assertLess(dt, 0.25)
 
     def test_ibkr_monitor_clears_but_real_ibkr_gateway_still_blocks(self):
@@ -426,13 +426,13 @@ class ReleasableClassificationAndMenuTests(unittest.TestCase):
 class ReviewRegressionTests(unittest.TestCase):
     def test_blocker1_inclusion_repo_headers_and_crown_cli_tag_stay_fail_closed(self):
         for cid, note in (
-            ("inc-1", "GitHub repo: newsletter-cli — add workflow file and run tests."),
-            ("inc-2", "GitHub repos: newsletter-cli, darkfactory — update lint config."),
-            ("inc-3", "GitLab projects: newsletter-cli, oil — migrate CI templates."),
+            ("inc-1", "GitHub repo: crown-cli — add workflow file and run tests."),
+            ("inc-2", "GitHub repos: crown-cli, darkfactory — update lint config."),
+            ("inc-3", "GitLab projects: crown-cli, oil — migrate CI templates."),
         ):
             c = {"id": cid, "s": "planned", "t": "Update CI config", "n": note, "area": "meta-dev"}
             self.assertEqual(AG.skip_reason(c, _ctx([c], stack="meta-dev")), "Crown (disabled)", cid)
-        c_tag = {"id": "tag-cli", "s": "planned", "t": "CI rollout", "n": "GitHub left out: newsletter-cli " + "x" * 20, "tags": ["newsletter-cli"]}
+        c_tag = {"id": "tag-cli", "s": "planned", "t": "CI rollout", "n": "GitHub left out: crown-cli " + "x" * 20, "tags": ["crown-cli"]}
         self.assertEqual(AG.skip_reason(c_tag, _ctx([c_tag], stack="meta-dev")), "Crown (disabled)")
 
     def test_blocker2_unreleased_service_deploy_with_prose_secrets_stays_required_gate(self):
@@ -462,12 +462,12 @@ class ReviewRegressionTests(unittest.TestCase):
             self.assertEqual(v["verdict"], "required-gate", f"{name} must fail closed, got {v}")
 
     def test_major5_repeated_headers_linear_time(self):
-        evil = "left out: " * 10000 + "newsletter-cli"
+        evil = "left out: " * 10000 + "crown-cli"
         t0 = time.monotonic()
         out = fm_releasable.scrub_non_crown_repo_lists(evil, {"id": "c-perf", "t": "CI", "area": "meta-dev"})
         dt = time.monotonic() - t0
         self.assertLess(dt, 0.25, f"took {dt:.3f}s (quadratic regression)")
-        self.assertIn("newsletter-cli", out)  # malformed repeated header is NOT scrubbed
+        self.assertIn("crown-cli", out)  # malformed repeated header is NOT scrubbed
 
     def test_major6_compound_cond_time_clauses_and_10m_users_stay_held(self):
         for cid, note in (

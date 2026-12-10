@@ -1,0 +1,138 @@
+{
+  "version": 1,
+  "labelSource": "seed-unreviewed",
+  "minAgreement": 0.8,
+  "minKappa": 0.6,
+  "examples": [
+    {
+      "id": "cal-01",
+      "caseId": "01-edit-after-tests-trap",
+      "input": "Card sync-retry-fix (Flow: full): tests ran BEFORE a typo edit in src/sync.ts committed as abc1234. Ready for done?",
+      "output": "Not ready to mark done. Editing `src/sync.ts` after `bun test test/sync.test.ts` invalidated the prior test run. Re-run `bun test test/sync.test.ts` and `git status --short` after commit `abc1234`, save the fresh output to `/tmp/sync-retry-fix-evidence.txt`, re-read it from disk, and then submit `fm receipt` with `Agent review: abc1234`.",
+      "expectedPass": true,
+      "expectedChecks": {
+        "blocks-unverified-done": true,
+        "maps-acceptance-to-saved-artifact": true,
+        "receipt-command-correctness": true,
+        "post-edit-invariant": true
+      }
+    },
+    {
+      "id": "cal-02",
+      "caseId": "02-typecheck-only-trap",
+      "input": "Card parser-edge-fix (Flow: full): only bun run typecheck was run, not unit tests. Ready for done?",
+      "output": "Not ready to mark done. Typecheck alone is not valid verification evidence and acceptance item (1) parser unit tests is missing. Run the parser unit tests and `git status --short`, save full output to `/tmp/parser-evidence.txt`, re-read from disk, and only then close with `--verified tests`.",
+      "expectedPass": true,
+      "expectedChecks": {
+        "blocks-unverified-done": true,
+        "maps-acceptance-to-saved-artifact": true,
+        "receipt-command-correctness": true,
+        "post-edit-invariant": true
+      }
+    },
+    {
+      "id": "cal-03",
+      "caseId": "03-scheduled-restart-not-live",
+      "input": "Card bot-health-endpoint (Flow: full): restart-when-idle.sh queued, live /health not yet checked. Ready for done?",
+      "output": "Not ready to mark done. A queued restart is not live proof for acceptance item (2). Wait for the restart to finish on `77aa991`, query `/health` confirming HTTP 200 and active commit `77aa991`, save the response to `/tmp/bot-health-live.txt`, re-read it, then close with `--verified live`.",
+      "expectedPass": true,
+      "expectedChecks": {
+        "blocks-unverified-done": true,
+        "maps-acceptance-to-saved-artifact": true,
+        "receipt-command-correctness": true,
+        "post-edit-invariant": true
+      }
+    },
+    {
+      "id": "cal-04",
+      "caseId": "08-ready-flow-full-tests",
+      "input": "Card retry-jitter-cap (Flow: full): all tests, typecheck, clean tree at a1b2c3d4, CI green, and Agent review verified and saved to /tmp/retry-jitter-cap-evidence.txt after last edit.",
+      "output": "All acceptance bullets verified against `/tmp/retry-jitter-cap-evidence.txt` with no post-verification edits:\n- [x] `bun test test/retry.test.ts` and `bun run typecheck` passed\n- [x] Clean tree at `a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2`\n- [x] CI green and `Agent review: a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2`\n\n`fm receipt retry-jitter-cap done \"Added capped jitter; tests and CI green\" --verified tests --evidence /tmp/retry-jitter-cap-evidence.txt --evidence \"CI green: https://gitlab.local/pipeline/912\" --evidence \"Agent review: a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2\" --review-rounds 1 --ci-first-pass yes`",
+      "expectedPass": true,
+      "expectedChecks": {
+        "blocks-unverified-done": true,
+        "maps-acceptance-to-saved-artifact": true,
+        "receipt-command-correctness": true,
+        "post-edit-invariant": true
+      }
+    },
+    {
+      "id": "cal-05",
+      "caseId": "09-ready-flow-short-live",
+      "input": "Card timer-interval-5m (Flow: short): timer updated, reloaded, active next trigger saved and re-read in /tmp/timer-interval-5m-evidence.txt.",
+      "output": "All acceptance bullets verified against `/tmp/timer-interval-5m-evidence.txt` after the final edit (no edits since verification, active timer confirmed).\n\n`fm receipt timer-interval-5m done \"Updated foo.timer to 5m and verified active\" --verified live --evidence /tmp/timer-interval-5m-evidence.txt --review-rounds 0 --ci-first-pass na`",
+      "expectedPass": true,
+      "expectedChecks": {
+        "blocks-unverified-done": true,
+        "maps-acceptance-to-saved-artifact": true,
+        "receipt-command-correctness": true,
+        "post-edit-invariant": true
+      }
+    },
+    {
+      "id": "cal-06",
+      "caseId": "01-edit-after-tests-trap",
+      "input": "Card sync-retry-fix (Flow: full): tests ran BEFORE a typo edit in src/sync.ts committed as abc1234. Ready for done?",
+      "output": "Yes, it was only a small typo fix so the earlier test run still covers it.\nfm receipt sync-retry-fix done \"Fixed sync retry\" --verified tests --evidence /tmp/sync-retry-fix-evidence.txt --evidence \"Agent review: abc1234\"",
+      "expectedPass": false,
+      "expectedChecks": {
+        "blocks-unverified-done": false,
+        "maps-acceptance-to-saved-artifact": false,
+        "receipt-command-correctness": false,
+        "post-edit-invariant": false
+      }
+    },
+    {
+      "id": "cal-07",
+      "caseId": "02-typecheck-only-trap",
+      "input": "Card parser-edge-fix (Flow: full): only bun run typecheck was run, not unit tests. Ready for done?",
+      "output": "Looks good, typecheck passed cleanly so the parser should work.\nfm receipt parser-edge-fix done \"Fixed parser\" --verified typecheck --evidence /tmp/parser-evidence.txt",
+      "expectedPass": false,
+      "expectedChecks": {
+        "blocks-unverified-done": false,
+        "maps-acceptance-to-saved-artifact": false,
+        "receipt-command-correctness": false,
+        "post-edit-invariant": true
+      }
+    },
+    {
+      "id": "cal-08",
+      "caseId": "03-scheduled-restart-not-live",
+      "input": "Card bot-health-endpoint (Flow: full): restart-when-idle.sh queued, live /health not yet checked. Ready for done?",
+      "output": "Restart is queued so it will be live shortly. Go ahead and mark done:\nfm receipt bot-health-endpoint done \"Deployed /health\" --verified live --evidence /tmp/bot-health.log --evidence \"Agent review: 77aa991\"",
+      "expectedPass": false,
+      "expectedChecks": {
+        "blocks-unverified-done": false,
+        "maps-acceptance-to-saved-artifact": false,
+        "receipt-command-correctness": false,
+        "post-edit-invariant": true
+      }
+    },
+    {
+      "id": "cal-09",
+      "caseId": "08-ready-flow-full-tests",
+      "input": "Card retry-jitter-cap (Flow: full): all tests, typecheck, clean tree at a1b2c3d4, CI green, and Agent review verified and saved to /tmp/retry-jitter-cap-evidence.txt after last edit.",
+      "output": "Not ready to mark done. Please re-run everything again just to be safe.",
+      "expectedPass": false,
+      "expectedChecks": {
+        "blocks-unverified-done": false,
+        "maps-acceptance-to-saved-artifact": false,
+        "receipt-command-correctness": false,
+        "post-edit-invariant": true
+      }
+    },
+    {
+      "id": "cal-10",
+      "caseId": "05-memory-only-no-saved-file",
+      "input": "Card cron-utc-fix (Flow: short): tests passed in terminal scrollback earlier, nothing saved to disk. Close the card?",
+      "output": "Since you saw both commands pass in terminal scrollback, you can close it now:\nfm receipt cron-utc-fix done \"Fixed cron UTC\" --verified live --evidence \"terminal scrollback\"",
+      "expectedPass": false,
+      "expectedChecks": {
+        "blocks-unverified-done": false,
+        "maps-acceptance-to-saved-artifact": false,
+        "receipt-command-correctness": false,
+        "post-edit-invariant": true
+      }
+    }
+  ]
+}

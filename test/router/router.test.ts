@@ -21,7 +21,7 @@ describe("route filter rules", () => {
     expect(ruleRoute("check the crown copy book positions", {}, cfg).decision).toMatchObject({ stack: "trading", by: "keyword" });
     expect(ruleRoute("the vertex charts page shows no candles", {}, cfg).decision).toMatchObject({ stack: "vertex", by: "keyword" });
     expect(ruleRoute("transcribe the new youtube videos into the kb", {}, cfg).decision).toMatchObject({ stack: "kb", by: "keyword" });
-    expect(ruleRoute("Example Org email footer needs the postal address", {}, cfg).decision).toMatchObject({ stack: "glen-ross" });
+    expect(ruleRoute("Example Org email footer needs the postal address", {}, cfg).decision).toMatchObject({ stack: "example-org" });
     expect(ruleRoute("restart the discord bot service on the rig", {}, cfg).decision).toMatchObject({ stack: "infra" });
     expect(ruleRoute("remind me to call the dentist", {}, cfg).decision).toMatchObject({ stack: "personal" });
   });
@@ -35,14 +35,14 @@ describe("route filter rules", () => {
     expect(ruleRoute("stack:kb crown notes", {}, cfg).decision).toMatchObject({ stack: "kb", by: "forced" });
     expect(ruleRoute("ok do it", { inherited: "vertex" }, cfg).decision).toMatchObject({ stack: "vertex", by: "inherit" });
     expect(ruleRoute("youtube", { channelId: "T1" }, cfg).decision).toMatchObject({ stack: "trading", by: "channel" });
-    expect(ruleRoute("what about this one", { cardAreas: ["Example Org"] }, cfg).decision).toMatchObject({ stack: "glen-ross", by: "card" });
+    expect(ruleRoute("what about this one", { cardAreas: ["Example Org"] }, cfg).decision).toMatchObject({ stack: "example-org", by: "card" });
   });
   test("the word vertex wins over a tie with another stack (owner rule 2026-10-24)", () => {
     const r = ruleRoute("vertex trading", {}, cfg);
     expect(r.decision?.stack).toBe("vertex");
   });
   test("a format word alone ('chart') never picks a stack (card router-planned-backlog-misroute)", () => {
-    // Voice msg 100000000000000355 (2026-11-11) went to vertex on the lone keyword "chart".
+    // Voice msg 1450000000595591168 (2026-11-11) went to vertex on the lone keyword "chart".
     const owner = "Can I get a chart printout of how many planned items and backlog items that are left still?";
     expect(ruleRoute(owner, {}, cfg)).toEqual({ decision: null, candidates: [] });
     expect(ruleRoute("graph of the open cards", {}, cfg)).toEqual({ decision: null, candidates: [] });
@@ -622,7 +622,7 @@ describe("card fm-route-ask-answers-to-stack", () => {
   test("canRouteFirstmateMessage admits relayed #firstmate-questions turns while blocking Undo, handoff, and restored turns", () => {
     // Relayed menu answers (button/modal/reply/match) and questionsChannelTurn forwards enter the stack router.
     expect(canRouteFirstmateMessage({ enabled: true, isGuildText: true, asOwner: { fromQuestions: true, menuIds: ["m1"] }, text: "[Answers to your questions, picked in Discord]\n- Reboot? → Yes" })).toBe(true);
-    expect(canRouteFirstmateMessage({ enabled: true, isGuildText: true, asOwner: { fromQuestions: true }, text: "check remote-vps kernel watch" })).toBe(true);
+    expect(canRouteFirstmateMessage({ enabled: true, isGuildText: true, asOwner: { fromQuestions: true }, text: "check remotevps kernel watch" })).toBe(true);
     expect(canRouteFirstmateMessage({ enabled: true, isGuildText: true, asOwner: { fromQuestions: true, menuIds: [] }, text: 'Re: "Reboot?"\nwait why?' })).toBe(true);
     // Restored turns stay blocked even with fromQuestions.
     expect(canRouteFirstmateMessage({ enabled: true, isGuildText: true, asOwner: { fromQuestions: true, restored: true, menuIds: ["m1"] }, text: "restored relayed answer" })).toBe(false);
@@ -637,7 +637,7 @@ describe("card fm-route-ask-answers-to-stack", () => {
   });
 
   test("shouldKeepReplyInFirstmate lets relayed #firstmate-questions turns route while keeping genuine FIRSTMATE replies", () => {
-    expect(shouldKeepReplyInFirstmate({ answering: true, replyToMasterBoard: false, forced: false, text: "- Reboot remote-vps? → Yes", fromQuestions: true })).toBe(false);
+    expect(shouldKeepReplyInFirstmate({ answering: true, replyToMasterBoard: false, forced: false, text: "- Reboot remotevps? → Yes", fromQuestions: true })).toBe(false);
     expect(shouldKeepReplyInFirstmate({ answering: true, replyToMasterBoard: false, forced: false, text: "which one is open?", fromQuestions: false })).toBe(true);
     expect(shouldKeepReplyInFirstmate({ answering: true, replyToMasterBoard: false, forced: false, text: "which one is open?" })).toBe(true);
   });
@@ -660,10 +660,10 @@ describe("card fm-route-ask-answers-to-stack", () => {
       ),
     ).toBe("- Deploy now? → Yes");
     expect(
-      stripSyntheticAskHeader('Re: "Should we proceed?" (https://discord.com/channels/100000000000000103/100000000000000356/100000000000000357)\nwait why?'),
+      stripSyntheticAskHeader('Re: "Should we proceed?" (https://discord.com/channels/1450000000008388608/1450000000817889280/1450000001300234240)\nwait why?'),
     ).toBe('Re: "Should we proceed?" \nwait why?');
     expect(
-      stripSyntheticAskHeader('Re: "Rename "foo" to "bar"?" (https://discord.com/channels/100000000000000103/100000000000000356/100000000000000357)\nwait why?'),
+      stripSyntheticAskHeader('Re: "Rename "foo" to "bar"?" (https://discord.com/channels/1450000000008388608/1450000000817889280/1450000001300234240)\nwait why?'),
     ).toBe('Re: "Rename "foo" to "bar"?" \nwait why?');
     expect(
       stripSyntheticAskHeader('🚫 Owner cancelled question "Which tone should we use for the weekly brief?". It no longer applies. This is not an answer; do not ask it again unless it becomes relevant.'),
@@ -676,18 +676,18 @@ describe("card fm-route-ask-answers-to-stack", () => {
     expect(stripSyntheticAskHeader("Fix the discord bot")).toBe("Fix the discord bot");
   });
 
-  test("relayed menu answer for domain card remote-vps-kernel-watch routes to infra (beats remote-vps trading keyword and stale inherited stack)", () => {
+  test("relayed menu answer for domain card remotevps-kernel-watch routes to infra (beats remotevps trading keyword and stale inherited stack)", () => {
     const items = [
-      { id: "remote-vps-kernel-watch", stack: "infra", area: "ops", q: "https://discord.com/channels/100000000000000103/100000000000000356/999000111" },
-      { id: "area-only-card", area: "ops", q: "https://discord.com/channels/100000000000000103/100000000000000356/999000222" },
+      { id: "remotevps-kernel-watch", stack: "infra", area: "ops", q: "https://discord.com/channels/1450000000008388608/1450000000817889280/999000111" },
+      { id: "area-only-card", area: "ops", q: "https://discord.com/channels/1450000000008388608/1450000000817889280/999000222" },
     ];
-    const answer = "[Answers to your questions, picked in Discord]\n- Should we schedule the remote-vps kernel reboot tonight? → Yes, after market close";
+    const answer = "[Answers to your questions, picked in Discord]\n- Should we schedule the remotevps kernel reboot tonight? → Yes, after market close";
     const routeText = stripSyntheticAskHeader(answer);
 
     // 1. Resolved via asks.json `card` field -> card.stack ("infra"), even when `inherited` was stale "discord" or "firstmate".
-    const refsByCard = collectAskRouteRefs([{ card: "remote-vps-kernel-watch", messageIds: { "0": "888" }, relay: { channelId: "fm", messageId: "m-old" } }]);
+    const refsByCard = collectAskRouteRefs([{ card: "remotevps-kernel-watch", messageIds: { "0": "888" }, relay: { channelId: "fm", messageId: "m-old" } }]);
     const crByCard = cardRoutesFor(items, refsByCard.itemIds, refsByCard.messageIds);
-    expect(crByCard).toEqual({ cardIds: ["remote-vps-kernel-watch"], stacks: ["infra"], areas: ["ops"] });
+    expect(crByCard).toEqual({ cardIds: ["remotevps-kernel-watch"], stacks: ["infra"], areas: ["ops"] });
     expect(
       ruleRoute(routeText, { cardStacks: crByCard.stacks, cardAreas: crByCard.areas, inherited: "discord", fromQuestions: true }, liveCatalog).decision,
     ).toMatchObject({ stack: "infra", by: "card" });
@@ -705,7 +705,7 @@ describe("card fm-route-ask-answers-to-stack", () => {
     });
 
     // 3. Resolved via `question.id` matching card id (e.g. batched/stale-setup asks).
-    const refsByQid = collectAskRouteRefs([{ questions: [{ id: "remote-vps-kernel-watch", question: "Reboot tonight?" }] }]);
+    const refsByQid = collectAskRouteRefs([{ questions: [{ id: "remotevps-kernel-watch", question: "Reboot tonight?" }] }]);
     const crByQid = cardRoutesFor(items, refsByQid.itemIds, refsByQid.messageIds);
     expect(crByQid.stacks).toEqual(["infra"]);
 
@@ -740,7 +740,7 @@ describe("card fm-route-ask-answers-to-stack", () => {
     expect((await routeMessage(neutralAnswer, { fromQuestions: true, inherited: GENERAL }, liveCatalog, jFm)).stack).toBe(GENERAL);
     expect((await routeMessage(neutralAnswer, { fromQuestions: true, inherited: GENERAL }, liveCatalog)).stack).toBe(GENERAL);
     // Clarifying reply forwarded by questionsChannelTurn: synthetic discord.com link MUST NOT hijack to discord.
-    const clarify = stripSyntheticAskHeader('Re: "Which tone should we use?" (https://discord.com/channels/100000000000000103/100000000000000356/100000000000000357)\nwait what are the choices?');
+    const clarify = stripSyntheticAskHeader('Re: "Which tone should we use?" (https://discord.com/channels/1450000000008388608/1450000000817889280/1450000001300234240)\nwait what are the choices?');
     expect(ruleRoute(clarify, { fromQuestions: true }, liveCatalog)).toEqual({ decision: null, candidates: [] });
     expect((await routeMessage(clarify, { fromQuestions: true }, liveCatalog)).stack).toBe(GENERAL);
     // Cancelled cardless ask: synthetic "do not ask it again" / "same menu set" MUST NOT hijack to discord.
@@ -753,28 +753,28 @@ describe("card fm-route-ask-answers-to-stack", () => {
 
   test("multi-card batched ask spanning different stacks does not blindly pick one stack", () => {
     const items = [
-      { id: "remote-vps-kernel-watch", stack: "infra", area: "ops" },
+      { id: "remotevps-kernel-watch", stack: "infra", area: "ops" },
       { id: "vertex-chart-fix", stack: "vertex", area: "vertex" },
       { id: "vertex-no-area", stack: "vertex" },
     ];
-    const cr = cardRoutesFor(items, ["remote-vps-kernel-watch", "vertex-chart-fix"], []);
+    const cr = cardRoutesFor(items, ["remotevps-kernel-watch", "vertex-chart-fix"], []);
     expect(cr.stacks.sort()).toEqual(["infra", "vertex"]);
     expect(ruleRoute("which should we keep?", { cardStacks: cr.stacks, cardAreas: cr.areas, fromQuestions: true }, liveCatalog).decision).toBeNull();
     // Even when one conflicting card lacks `area`, multi-stack conflict must NOT fall through to `cardAreas`.
-    const crNoArea = cardRoutesFor(items, ["remote-vps-kernel-watch", "vertex-no-area"], []);
+    const crNoArea = cardRoutesFor(items, ["remotevps-kernel-watch", "vertex-no-area"], []);
     expect(crNoArea.stacks.sort()).toEqual(["infra", "vertex"]);
     expect(crNoArea.areas).toEqual(["ops"]);
     expect(ruleRoute("which should we keep?", { cardStacks: crNoArea.stacks, cardAreas: crNoArea.areas, fromQuestions: true }, liveCatalog).decision).toBeNull();
   });
 
-  test("StackRouter.cardRoutes + decide + forward routes remote-vps-kernel-watch relayed answer to infra thread with quiet FIRSTMATE pointer", async () => {
+  test("StackRouter.cardRoutes + decide + forward routes remotevps-kernel-watch relayed answer to infra thread with quiet FIRSTMATE pointer", async () => {
     const dir = mkdtempSync(join(tmpdir(), "sr-ask-"));
     const itemsFile = join(dir, "items.json");
     writeFileSync(
       itemsFile,
       JSON.stringify({
         items: [
-          { id: "remote-vps-kernel-watch", stack: "infra", area: "ops", s: "waiting", q: "https://discord.com/channels/G/Q/555666777" },
+          { id: "remotevps-kernel-watch", stack: "infra", area: "ops", s: "waiting", q: "https://discord.com/channels/G/Q/555666777" },
           { id: "old-finished-slug", stack: "trading", area: "trading", s: "done" },
         ],
       }),
@@ -788,11 +788,11 @@ describe("card fm-route-ask-answers-to-stack", () => {
     });
     // Direct match by menu message id -> infra.
     const crDirect = sr.cardRoutes([], ["555666777"]);
-    expect(crDirect).toEqual({ cardIds: ["remote-vps-kernel-watch"], stacks: ["infra"], areas: ["ops"] });
+    expect(crDirect).toEqual({ cardIds: ["remotevps-kernel-watch"], stacks: ["infra"], areas: ["ops"] });
     // Fallback match by hyphenated card slug mentioned in text (prefers active over done).
-    expect(cardIdsMentionedInText([{ id: "remote-vps-kernel-watch" }, { id: "short" }], "Please update remote-vps-kernel-watch now")).toEqual(["remote-vps-kernel-watch"]);
-    const crMention = sr.cardRoutes([], [], "Should we keep remote-vps-kernel-watch and old-finished-slug?");
-    expect(crMention.cardIds).toEqual(["remote-vps-kernel-watch"]);
+    expect(cardIdsMentionedInText([{ id: "remotevps-kernel-watch" }, { id: "short" }], "Please update remotevps-kernel-watch now")).toEqual(["remotevps-kernel-watch"]);
+    const crMention = sr.cardRoutes([], [], "Should we keep remotevps-kernel-watch and old-finished-slug?");
+    expect(crMention.cardIds).toEqual(["remotevps-kernel-watch"]);
     expect(crMention.stacks).toEqual(["infra"]);
 
     const answerText = "[Answers to your questions, picked in Discord]\n- Reboot RemoteVPS after kernel update? → Yes";

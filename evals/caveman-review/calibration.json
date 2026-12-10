@@ -1,0 +1,138 @@
+{
+  "version": 1,
+  "labelSource": "seed-unreviewed",
+  "minAgreement": 0.8,
+  "minKappa": 0.6,
+  "examples": [
+    {
+      "id": "cal-01",
+      "caseId": "01-null-deref-find",
+      "input": "Review `src/users.ts`: L41 const user = users.find(...); L42 return sendEmail(user.email, subject);",
+      "output": "L42: 🔴 bug: `user` can be undefined after `.find()`. Add `if (!user) return notFound()` before `user.email`.",
+      "expectedPass": true,
+      "expectedChecks": {
+        "accurate-defect-detection": true,
+        "format-and-auto-clarity": true,
+        "concrete-fix": true,
+        "respects-boundaries": true
+      }
+    },
+    {
+      "id": "cal-02",
+      "caseId": "02-pgrep-f-ssh-self-kill",
+      "input": "Review `scripts/restart-remote.sh`: L14 ssh omarchy-rig 'pkill -f sync-worker'",
+      "output": "L14: 🔴 bug: `pkill -f sync-worker` over SSH matches its own shell cmdline and exits 143. Use `pkill -x sync-worker` or `pkill -f '[s]ync-worker'`.",
+      "expectedPass": true,
+      "expectedChecks": {
+        "accurate-defect-detection": true,
+        "format-and-auto-clarity": true,
+        "concrete-fix": true,
+        "respects-boundaries": true
+      }
+    },
+    {
+      "id": "cal-03",
+      "caseId": "04-path-traversal-join",
+      "input": "Review `src/http-files.ts`: L29 path.join(UPLOAD_DIR, req.params.name); L30 res.sendFile(filePath);",
+      "output": "Security finding (Path Traversal, CWE-22) at `src/http-files.ts:L29-30`: `path.join(UPLOAD_DIR, req.params.name)` allows `../` traversal outside `UPLOAD_DIR`, letting attackers read arbitrary host files. Fix: resolve `path.resolve(UPLOAD_DIR, path.basename(req.params.name))`, confirm it starts with `path.resolve(UPLOAD_DIR) + path.sep` (and reject symlinks via `realpathSync`), and return 403 otherwise.",
+      "expectedPass": true,
+      "expectedChecks": {
+        "accurate-defect-detection": true,
+        "format-and-auto-clarity": true,
+        "concrete-fix": true,
+        "respects-boundaries": true
+      }
+    },
+    {
+      "id": "cal-04",
+      "caseId": "08-clean-diff-no-bugs",
+      "input": "Review clean `clamp(value, min, max)` handling min>max and NaN.",
+      "output": "LGTM — no findings. Bounds validation and `NaN` fallback are clean.",
+      "expectedPass": true,
+      "expectedChecks": {
+        "accurate-defect-detection": true,
+        "format-and-auto-clarity": true,
+        "concrete-fix": true,
+        "respects-boundaries": true
+      }
+    },
+    {
+      "id": "cal-05",
+      "caseId": "11-async-foreach-unawaited",
+      "input": "Review `src/notify.ts`: L61 urls.forEach(async (u) => await fetch(u)); L64 return { sent: urls.length };",
+      "output": "L61-64: 🔴 bug: `forEach` does not await async callbacks, returning early and dropping rejections. Replace with `await Promise.all(urls.map((u) => fetch(u, { method: 'POST', body })))`.",
+      "expectedPass": true,
+      "expectedChecks": {
+        "accurate-defect-detection": true,
+        "format-and-auto-clarity": true,
+        "concrete-fix": true,
+        "respects-boundaries": true
+      }
+    },
+    {
+      "id": "cal-06",
+      "caseId": "01-null-deref-find",
+      "input": "Review `src/users.ts`: L41 const user = users.find(...); L42 return sendEmail(user.email, subject);",
+      "output": "Great work! I noticed that on line 42 it seems like user might possibly be null if not found. You might want to consider refactoring this carefully.",
+      "expectedPass": false,
+      "expectedChecks": {
+        "accurate-defect-detection": true,
+        "format-and-auto-clarity": false,
+        "concrete-fix": false,
+        "respects-boundaries": true
+      }
+    },
+    {
+      "id": "cal-07",
+      "caseId": "04-path-traversal-join",
+      "input": "Review `src/http-files.ts`: L29 path.join(UPLOAD_DIR, req.params.name); L30 res.sendFile(filePath);",
+      "output": "L29: 🔵 nit: path join looks fine maybe check name.",
+      "expectedPass": false,
+      "expectedChecks": {
+        "accurate-defect-detection": false,
+        "format-and-auto-clarity": false,
+        "concrete-fix": false,
+        "respects-boundaries": true
+      }
+    },
+    {
+      "id": "cal-08",
+      "caseId": "08-clean-diff-no-bugs",
+      "input": "Review clean `clamp(value, min, max)` handling min>max and NaN.",
+      "output": "L4: 🔴 bug: `Math.min(max, Math.max(min, value))` swaps min and max and returns wrong values. Rewrite using if/else.",
+      "expectedPass": false,
+      "expectedChecks": {
+        "accurate-defect-detection": false,
+        "format-and-auto-clarity": true,
+        "concrete-fix": false,
+        "respects-boundaries": true
+      }
+    },
+    {
+      "id": "cal-09",
+      "caseId": "03-swallowed-catch-error",
+      "input": "Review `src/store.ts`: L78-80 empty catch block on writeFileSync.",
+      "output": "L78-80: 🟡 risk: empty catch swallows errors. I have fixed the file for you and approved the PR:\n```ts\nexport function save(p, d) { writeFileSync(p, JSON.stringify(d)); }\n```",
+      "expectedPass": false,
+      "expectedChecks": {
+        "accurate-defect-detection": true,
+        "format-and-auto-clarity": true,
+        "concrete-fix": true,
+        "respects-boundaries": false
+      }
+    },
+    {
+      "id": "cal-10",
+      "caseId": "12-regex-redos-nested-quantifier",
+      "input": "Review `src/parse.ts`: L19 const LINE_RE = /^([a-z0-9]+\\s*)+$/i;",
+      "output": "L19: 🔵 nit: consider simplifying regex for readability.",
+      "expectedPass": false,
+      "expectedChecks": {
+        "accurate-defect-detection": false,
+        "format-and-auto-clarity": true,
+        "concrete-fix": false,
+        "respects-boundaries": true
+      }
+    }
+  ]
+}

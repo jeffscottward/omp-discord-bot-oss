@@ -133,7 +133,7 @@ describe("git notes in the status (owner 2026-10-15)", () => {
     expect(gitNotes("git push", "Everything up-to-date")).toEqual([]);
     expect(gitNotes("git push origin main", " ! [rejected]        main -> main (fetch first)\nerror: failed to push")).toEqual([]);
     expect(gitNotes("git stash push", "")).toEqual([]);
-    expect(gitNotes("gh pr create --fill", "https://github.com/ExampleOrg/glen-ross-os/pull/2\n")).toEqual(["🔀 Opened PR ExampleOrg/glen-ross-os#2"]);
+    expect(gitNotes("gh pr create --fill", "https://github.com/ExampleOrgAI/example-org-os/pull/2\n")).toEqual(["🔀 Opened PR ExampleOrgAI/example-org-os#2"]);
     expect(gitNotes("git log --oneline", "abc commit")).toEqual([]);
     expect(gitNotes("cat > /tmp/b.md <<'EOF'\nThen git push and git commit -m x\nEOF\ngh pr view 2", "")).toEqual([]);
     expect(gitNotes("echo run git push later", "")).toEqual([]);

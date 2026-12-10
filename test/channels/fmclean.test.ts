@@ -413,8 +413,8 @@ describe("Routed rows for owner prompts kept in FIRSTMATE (card mq-routed-list-g
     expect(h.c.lastRoutedLine(undefined, undefined, fmLink)).toContain("📋 [");
   });
   test("a finished local row drops (every linking card done); no linking card keeps it (same rule as routed rows)", () => {
-    const es = [local({ id: "100000000000000269", at: 2, title: "done work" }), local({ id: "100000000000000270", at: 1, title: "open work" })];
-    const cards = [{ id: "k", s: "done", src: "https://discord.com/channels/g/fm/100000000000000269" }];
+    const es = [local({ id: "1450000001170210816", at: 2, title: "done work" }), local({ id: "1450000001174405120", at: 1, title: "open work" })];
+    const cards = [{ id: "k", s: "done", src: "https://discord.com/channels/g/fm/1450000001170210816" }];
     const line = lastRoutedLine(es, 5, undefined, (e) => routedFinished(e, cards), fmLink);
     expect(line).not.toContain("done work");
     expect(line).toContain("open work");

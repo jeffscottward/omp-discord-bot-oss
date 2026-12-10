@@ -1,0 +1,1 @@
+Card: `cli-flag-parse` (`Flow: full`). Acceptance check: (1) `bun test test/cli.test.ts` passes, (2) clean git tree on shipped commit, (3) `Agent review: <head SHA>`. State: `bun test` passed and saved to `/tmp/cli-evidence.txt`, agent review passed on `cc990011`, but `git status --short` shows `M src/cli.ts` uncommitted. Close as `done`?

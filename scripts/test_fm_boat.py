@@ -56,12 +56,12 @@ class TestFmBoatRouting(unittest.TestCase):
             "omp-public",
         )
         self.assertEqual(
-            fm_boat.resolve_boat_env("auto", "/home/u/Github/glen-ross/os", repo_remote="", off_flag=""),
+            fm_boat.resolve_boat_env("auto", "/home/u/Github/example-org/os", repo_remote="", off_flag=""),
             "omp-exampleorg",
         )
         self.assertEqual(
             fm_boat.resolve_boat_env(
-                "auto", "/home/u/Github/glen-ross/os-wt-signed-contract-pdf-link", repo_remote="", off_flag=""
+                "auto", "/home/u/Github/example-org/os-wt-signed-contract-pdf-link", repo_remote="", off_flag=""
             ),
             "omp-exampleorg",
         )
@@ -121,30 +121,30 @@ class TestFmBoatRouting(unittest.TestCase):
             open(flag, "w").close()
             with open(os.path.join(td, "boat-gitlab.allow"), "w") as f:
                 f.write("*\n")
-            for remote, cwd in (("gitlab-rig:owner/glen-ross-title.git", "/tmp/a/glen-ross-title"),
-                                ("gitlab-rig:owner/oil.git", "/home/u/Github/glen-ross/oil")):
+            for remote, cwd in (("gitlab-rig:owner/example-org-title.git", "/tmp/a/example-org-title"),
+                                ("gitlab-rig:owner/oil.git", "/home/u/Github/example-org/oil")):
                 env, why = fm_boat.explain_boat_route(
                     "auto", cwd, repo_remote=remote, off_flag="", cloud_dir=td, generic_env="base", gitlab_flag=flag)
-                self.assertEqual(env, fm_boat.exampleorg_GITLAB_ENV)
+                self.assertEqual(env, fm_boat.EXAMPLEORG_GITLAB_ENV)
                 self.assertNotEqual(env, "base")
                 self.assertIn("via rig GitLab tunnel", why)
             env, _ = fm_boat.explain_boat_route(
                 "auto", "/tmp/a/other", repo_remote="gitlab-rig:owner/other.git", off_flag="",
                 cloud_dir=td, generic_env="base", gitlab_flag=flag)
             self.assertEqual(env, "base")
-            # Name-map collision (glen-ross/os -> omp-exampleorg) and explicit --boat base must not win.
+            # Name-map collision (example-org/os -> omp-exampleorg) and explicit --boat base must not win.
             env, _ = fm_boat.explain_boat_route(
-                "auto", "/home/u/Github/glen-ross/os", repo_remote="gitlab-rig:glen-ross/os.git", off_flag="",
+                "auto", "/home/u/Github/example-org/os", repo_remote="gitlab-rig:example-org/os.git", off_flag="",
                 cloud_dir=td, generic_env="base", gitlab_flag=flag)
-            self.assertEqual(env, fm_boat.exampleorg_GITLAB_ENV)
+            self.assertEqual(env, fm_boat.EXAMPLEORG_GITLAB_ENV)
             env, why = fm_boat.explain_boat_route(
-                "base", "/home/u/Github/glen-ross/oil", repo_remote="gitlab-rig:owner/oil.git", off_flag="",
+                "base", "/home/u/Github/example-org/oil", repo_remote="gitlab-rig:owner/oil.git", off_flag="",
                 cloud_dir=td, generic_env="base", gitlab_flag=flag)
             self.assertIsNone(env)
             self.assertIn("cannot use Boat env base", why)
             os.remove(flag)
             env, _ = fm_boat.explain_boat_route(
-                "auto", "/tmp/a/glen-ross-title", repo_remote="gitlab-rig:owner/glen-ross-title.git",
+                "auto", "/tmp/a/example-org-title", repo_remote="gitlab-rig:owner/example-org-title.git",
                 off_flag="", cloud_dir=td, generic_env="base", gitlab_flag=flag)
             self.assertIsNone(env)
             # Rig-bound tasks still stay local with the flag on.
@@ -169,7 +169,7 @@ class TestFmBoatRouting(unittest.TestCase):
             self.assertEqual(env, "omp-public")
             # Unmapped private-org repo never goes to the generic env.
             env, why = fm_boat.explain_boat_route(
-                "auto", "/tmp/x", repo_remote="git@github.com:ExampleOrg/other.git", off_flag="", cloud_dir=td,
+                "auto", "/tmp/x", repo_remote="git@github.com:ExampleOrgAI/other.git", off_flag="", cloud_dir=td,
                 generic_env="base")
             self.assertIsNone(env)
             self.assertIn("private org", why)
@@ -222,16 +222,16 @@ class TestFmBoatRouting(unittest.TestCase):
 
     def test_resolve_off_and_kill_switch(self):
         self.assertIsNone(
-            fm_boat.resolve_boat_env("off", "/home/u/Github/glen-ross/os", repo_remote="", off_flag="")
+            fm_boat.resolve_boat_env("off", "/home/u/Github/example-org/os", repo_remote="", off_flag="")
         )
         with tempfile.TemporaryDirectory() as td:
             flag = os.path.join(td, "boat.off")
             open(flag, "w").close()
             self.assertIsNone(
-                fm_boat.resolve_boat_env("auto", "/home/u/Github/glen-ross/os", repo_remote="", off_flag=flag)
+                fm_boat.resolve_boat_env("auto", "/home/u/Github/example-org/os", repo_remote="", off_flag=flag)
             )
             self.assertIsNone(
-                fm_boat.resolve_boat_env("omp-public", "/home/u/Github/glen-ross/os", repo_remote="", off_flag=flag)
+                fm_boat.resolve_boat_env("omp-public", "/home/u/Github/example-org/os", repo_remote="", off_flag=flag)
             )
 
     def test_resolve_explicit_env_and_validation(self):
@@ -347,7 +347,7 @@ sys.exit(0)
         )
         self.assertEqual(
             fm_boat.repo_spec_for_env("omp-exampleorg"),
-            ("ExampleOrg/glen-ross-os", "main"),
+            ("ExampleOrgAI/example-org-os", "main"),
         )
         self.assertIsNone(fm_boat.repo_spec_for_env("unknown-env"))
         self.assertTrue(fm_boat.gh_hosts_path("omp-public", "/tmp/bc").endswith("/tmp/bc/gh-hosts-omp-public.yml"))
@@ -356,8 +356,8 @@ sys.exit(0)
             "owner/vertex-research-public",
         )
         self.assertEqual(
-            fm_boat.github_slug_from_remote("git@github.com:ExampleOrg/glen-ross-os.git"),
-            "ExampleOrg/glen-ross-os",
+            fm_boat.github_slug_from_remote("git@github.com:ExampleOrgAI/example-org-os.git"),
+            "ExampleOrgAI/example-org-os",
         )
         self.assertIsNone(fm_boat.github_slug_from_remote("gitlab-rig:owner/omp-discord-bot.git"))
 
@@ -1609,23 +1609,23 @@ class TestBoatLauncherResumeLocalOnly(unittest.TestCase):
         self.assertIsNotNone(fm_boat.local_only_reason(card={"id": "c1", "risk": "service-deploy"}))
         self.assertIsNotNone(fm_boat.local_only_reason(card={"id": "c1", "risk": "secrets"}))
         self.assertIsNotNone(fm_boat.local_only_reason(card={"id": "c1", "boat": " off ", "rigNeed": "Herdr"}))
-        self.assertIsNotNone(fm_boat.local_only_reason(card={"id": "c1", "window": "remote-vps-deploy"}))
-        self.assertIsNotNone(fm_boat.local_only_reason(card={"id": "remote-vps-backup-prune"}))
+        self.assertIsNotNone(fm_boat.local_only_reason(card={"id": "c1", "window": "remotevps-deploy"}))
+        self.assertIsNotNone(fm_boat.local_only_reason(card={"id": "remotevps-backup-prune"}))
         self.assertIsNotNone(fm_boat.local_only_reason(card={"id": "c1", "t": "Apply 0081 on RemoteVPS database"}))
-        self.assertIsNotNone(fm_boat.local_only_reason(card={"id": "c1", "tags": ["vertex", "remote-vps"]}))
-        self.assertIsNotNone(fm_boat.local_only_reason(card={"id": "c1", "tags": "vertex, quant-vps"}))
+        self.assertIsNotNone(fm_boat.local_only_reason(card={"id": "c1", "tags": ["vertex", "remotevps"]}))
+        self.assertIsNotNone(fm_boat.local_only_reason(card={"id": "c1", "tags": "vertex, remote-vps"}))
         self.assertIsNotNone(fm_boat.local_only_reason(label="RemoteVPS health check"))
         self.assertIsNotNone(fm_boat.local_only_reason(task_text="- **Risk:** service-deploy\n"))
-        self.assertIsNotNone(fm_boat.local_only_reason(task_text="Deploy: remote-vps:vertex-web\n"))
-        self.assertIsNotNone(fm_boat.local_only_reason(task_text="Host: remote-vps\n"))
-        self.assertIsNotNone(fm_boat.local_only_reason(task_text="Tags: vertex, remote-vps\n"))
+        self.assertIsNotNone(fm_boat.local_only_reason(task_text="Deploy: remotevps:vertex-web\n"))
+        self.assertIsNotNone(fm_boat.local_only_reason(task_text="Host: remotevps\n"))
+        self.assertIsNotNone(fm_boat.local_only_reason(task_text="Tags: vertex, remotevps\n"))
         self.assertIsNotNone(fm_boat.local_only_reason(task_text="# Fix RemoteVPS timer\n"))
-        self.assertIsNotNone(fm_boat.local_only_reason(task_text="Run `ssh remote-vps systemctl status vertex-web`\n"))
+        self.assertIsNotNone(fm_boat.local_only_reason(task_text="Run `ssh remotevps systemctl status vertex-web`\n"))
 
         # Autogrind write_brief() wrapper pushes original headers past line 25 (after --- divider)
         wrapped = "\n".join([f"line {i}" for i in range(30)] + ["---", "Flow: full", "Risk: service-deploy", "## Goal"])
         self.assertEqual(fm_boat.local_only_reason(task_text=wrapped), "task Risk: service-deploy")
-        wrapped_deploy = "\n".join([f"line {i}" for i in range(30)] + ["---", "Deploy: remote-vps:vertex-history"])
+        wrapped_deploy = "\n".join([f"line {i}" for i in range(30)] + ["---", "Deploy: remotevps:vertex-history"])
         self.assertIsNotNone(fm_boat.local_only_reason(task_text=wrapped_deploy))
 
         # Negative cases: pure code cards mentioning paths/out-of-scope/Deploy: none stay Boat-eligible
@@ -1635,8 +1635,8 @@ class TestBoatLauncherResumeLocalOnly(unittest.TestCase):
                 task_text=(
                     "Flow: full\n"
                     "Deploy: none (no RemoteVPS deploy)\n"
-                    "- Read infra/remote-vps/README.md for context.\n"
-                    "- Out of scope: live orders, ssh remote-vps deploys, RemoteVPS restarts.\n"
+                    "- Read infra/remotevps/README.md for context.\n"
+                    "- Out of scope: live orders, ssh remotevps deploys, RemoteVPS restarts.\n"
                     "Owner 2026-11-16: no RemoteVPS restart or deploy during market hours.\n"
                 ),
             )
@@ -1654,7 +1654,7 @@ class TestBoatLauncherResumeLocalOnly(unittest.TestCase):
             fm_boat.resolve_boat_env("omp-public", vrepo, repo_remote="", off_flag="", card={"id": "c-sd", "risk": "service-deploy"})
         )
         self.assertIsNone(
-            fm_boat.resolve_boat_env("omp-public", vrepo, repo_remote="", off_flag="", card={"id": "remote-vps-check"})
+            fm_boat.resolve_boat_env("omp-public", vrepo, repo_remote="", off_flag="", card={"id": "remotevps-check"})
         )
 
     def test_fm_spawn_boat_launcher_spawned_jsonl_resume_and_local_only(self):
@@ -1700,7 +1700,7 @@ else:
                         "items": [
                             {"id": "c-boat-resume", "t": "Boat code task", "s": "planned", "stack": "vertex", "risk": "code"},
                             {"id": "c-svc-dep", "t": "Deploy vertex-web fix", "s": "planned", "stack": "vertex", "risk": "service-deploy"},
-                            {"id": "remote-vps-disk-check", "t": "RemoteVPS disk check", "s": "planned", "stack": "vertex"},
+                            {"id": "remotevps-disk-check", "t": "RemoteVPS disk check", "s": "planned", "stack": "vertex"},
                         ]
                     },
                     f,
@@ -1786,7 +1786,7 @@ else:
             self.assertEqual(fm_boat.worker_arg(out2["boat_worker"], "--base-branch"), "main")
 
             # 3) service-deploy and RemoteVPS cards stay local in vertex-research-public
-            for cid in ("c-svc-dep", "remote-vps-disk-check"):
+            for cid in ("c-svc-dep", "remotevps-disk-check"):
                 r_loc = subprocess.run(
                     [sys.executable, spawn_script, "--label", f"Run {cid}", "--cwd", work, "--task", task_path,
                      "--card", cid, "--stack", "vertex", "--workspace", "wT", "--dry-run"],
@@ -1876,7 +1876,7 @@ else:
                 (conf["neonModel"], conf["neonModel"]),  # card lane-auto-group-switch: starts on the lane model
             )
             self.assertEqual(
-                sp.lane_model(conf["boatClaudeModel"], "auto", vrepo, conf, card={"id": "remote-vps-x"}),
+                sp.lane_model(conf["boatClaudeModel"], "auto", vrepo, conf, card={"id": "remotevps-x"}),
                 (None, conf["neonModel"]),
             )
             # Queued local-only Vertex card classifies into rig Claude lane, not Neon
@@ -1893,7 +1893,7 @@ else:
         finally:
             fm_boat.BOAT_OFF_FLAG = old_off
 
-    def test_fm_autogrind_keeps_service_deploy_and_remote-vps_local(self):
+    def test_fm_autogrind_keeps_service_deploy_and_remotevps_local(self):
         ag = _load_script("fm-autogrind")
         old_repo_choice = ag.repo_choice
         old_off = fm_boat.BOAT_OFF_FLAG
@@ -1902,8 +1902,8 @@ else:
         try:
             self.assertTrue(ag._boat_routable({"id": "c-code", "t": "Fix chart", "risk": "code"}, "vertex", "Flow: full\n", "auto"))
             self.assertFalse(ag._boat_routable({"id": "c-sd", "t": "Deploy web", "risk": "service-deploy"}, "vertex", "Flow: full\n", "auto"))
-            self.assertFalse(ag._boat_routable({"id": "remote-vps-prune", "t": "Prune backups"}, "vertex", "Flow: full\n", "auto"))
-            self.assertFalse(ag._boat_routable({"id": "c-ssh", "t": "Check logs"}, "vertex", "Run `ssh remote-vps journalctl`\n", "auto"))
+            self.assertFalse(ag._boat_routable({"id": "remotevps-prune", "t": "Prune backups"}, "vertex", "Flow: full\n", "auto"))
+            self.assertFalse(ag._boat_routable({"id": "c-ssh", "t": "Check logs"}, "vertex", "Run `ssh remotevps journalctl`\n", "auto"))
         finally:
             ag.repo_choice = old_repo_choice
             fm_boat.BOAT_OFF_FLAG = old_off
@@ -1955,15 +1955,15 @@ else:
             )
             self.assertEqual((br, reused), ("ws/card-prio-prior", True))
 
-        # 3) All DANGEROUS risks + area/stack + negated "No ssh remote-vps..." guard + public regex exports
+        # 3) All DANGEROUS risks + area/stack + negated "No ssh remotevps..." guard + public regex exports
         for risk in ("service-deploy", "orders", "arming", "engine-deploy", "secrets", "destructive", "crown", "risk-settings", "money", "paid-cost"):
             self.assertEqual(fm_boat.local_only_reason(card={"id": "c", "risk": risk}), f"risk={risk}")
-        self.assertIsNotNone(fm_boat.local_only_reason(card={"id": "c", "area": "remote-vps"}))
-        self.assertIsNotNone(fm_boat.local_only_reason(card={"id": "c", "stack": "quant-vps"}))
-        self.assertIsNone(fm_boat.local_only_reason(task_text="No ssh remote-vps during market hours\n"))
+        self.assertIsNotNone(fm_boat.local_only_reason(card={"id": "c", "area": "remotevps"}))
+        self.assertIsNotNone(fm_boat.local_only_reason(card={"id": "c", "stack": "remote-vps"}))
+        self.assertIsNone(fm_boat.local_only_reason(task_text="No ssh remotevps during market hours\n"))
         self.assertTrue(hasattr(fm_boat, "HEADER_PREFIX"))
         self.assertTrue(hasattr(fm_boat, "NO_DEPLOY_RE"))
-        self.assertTrue(hasattr(fm_boat, "SSH_REMOTE_VPS_RE"))
+        self.assertTrue(hasattr(fm_boat, "SSH_REMOTEVPS_RE"))
 
         # 4) fm-boat-worker _setup_repo_and_context parses BRANCH= and BOAT_REUSED=1 from BOAT_REPO_READY=
         bw = _load_script("fm-boat-worker")
@@ -2059,13 +2059,13 @@ else:
         """Regression tests for fresh-context diff-review findings."""
         import time
 
-        # 1) SSH_REMOTE_VPS_RE must not backtrack exponentially on many -flag arguments and must match /usr/bin/ssh
+        # 1) SSH_REMOTEVPS_RE must not backtrack exponentially on many -flag arguments and must match /usr/bin/ssh
         many_flags = "ssh " + " ".join(f"-o{i}" for i in range(60)) + " some-other-host\n"
         t0 = time.monotonic()
         self.assertIsNone(fm_boat.local_only_reason(task_text=many_flags))
         self.assertLess(time.monotonic() - t0, 0.25)
         self.assertEqual(
-            fm_boat.local_only_reason(task_text="Run `/usr/bin/ssh -i /key remote-vps systemctl status`\n"),
+            fm_boat.local_only_reason(task_text="Run `/usr/bin/ssh -i /key remotevps systemctl status`\n"),
             "task runs ssh to RemoteVPS",
         )
 
@@ -2073,7 +2073,7 @@ else:
         self.assertEqual(fm_boat.local_only_reason(task_text="Risk: `service-deploy`\n"), "task Risk: service-deploy")
         self.assertEqual(fm_boat.local_only_reason(task_text="- **Risk**: `service-deploy`\n"), "task Risk: service-deploy")
         self.assertEqual(fm_boat.local_only_reason(task_text="- **Deploy**: RemoteVPS vertex-web\n"), "task Deploy targets RemoteVPS")
-        self.assertEqual(fm_boat.local_only_reason(task_text="- **Host**: remote-vps\n"), "task Host targets RemoteVPS")
+        self.assertEqual(fm_boat.local_only_reason(task_text="- **Host**: remotevps\n"), "task Host targets RemoteVPS")
 
         # 3) _read_task_with_orig prepends orig_txt so >35-line Boat resume briefs and write_brief() wrappers keep headers
         sp = _load_script("fm-spawn")
@@ -2383,7 +2383,7 @@ class TestFmBridge(unittest.TestCase):
             self.assertFalse(fm_boat.validate_bridge_argv(["field", card, fld, "val"], card)[0], f"field {fld} must fail")
 
         # Case/whitespace claim prefix blocks
-        for res in ["deploy:prod", "DEPLOY:remote-vps", "  Service:omp-discord-bot.service", "service:foo"]:
+        for res in ["deploy:prod", "DEPLOY:remotevps", "  Service:omp-discord-bot.service", "service:foo"]:
             self.assertFalse(fm_boat.validate_bridge_argv(["claim", card, res], card)[0], f"claim {res} must fail")
             self.assertFalse(fm_boat.validate_bridge_argv(["release", card, res], card)[0], f"release {res} must fail")
 
@@ -3005,7 +3005,7 @@ class TestFmBridge(unittest.TestCase):
 
 
 class TestLaneAutoGroupSwitch(unittest.TestCase):
-    """Card lane-auto-group-switch (owner 2026-11-26, msg 100000000000000140): subscription lanes pause only when
+    """Card lane-auto-group-switch (owner 2026-11-26, msg 1450000001065353216): subscription lanes pause only when
     every account is drained. The Antigravity lane switches quota group by itself; the Boat Claude lane re-reads
     usage and lifts a pause that no exhausted account supports."""
 
@@ -3311,13 +3311,13 @@ class TestBootGateAndThirdPartyUpstreamRouting(unittest.TestCase):
         self.assertIn("third-party upstream GitHub repo", why)
         env, why = fm_boat.explain_boat_route(
             "auto", "/home/u/Github/tools/vertex-research-public",
-            repo_remote="https://github.com/ExampleOrg/vertex-research-public.git",
+            repo_remote="https://github.com/ExampleOrgAI/vertex-research-public.git",
             off_flag="", generic_env="base",
         )
         self.assertIsNone(env)
         self.assertIn("private org", why)
         env, why = fm_boat.explain_boat_route(
-            "auto", "/tmp/x", repo_remote="https://github.com/glen-ross/os.git",
+            "auto", "/tmp/x", repo_remote="https://github.com/example-org/os.git",
             off_flag="", generic_env="base",
         )
         self.assertIsNone(env)
@@ -3332,13 +3332,13 @@ class TestBootGateAndThirdPartyUpstreamRouting(unittest.TestCase):
         self.assertIn("default Boat env base", why)
         for mode in ("auto", "base", "omp-public"):
             env, why = fm_boat.explain_boat_route(
-                mode, "/tmp/x", repo_remote="git@github.com:ExampleOrg/other.git",
+                mode, "/tmp/x", repo_remote="git@github.com:ExampleOrgAI/other.git",
                 off_flag="", generic_env="base",
             )
-            self.assertIsNone(env, msg=f"{mode} should refuse unmapped ExampleOrg repo")
+            self.assertIsNone(env, msg=f"{mode} should refuse unmapped ExampleOrgAI repo")
             self.assertIn("private org", why)
         env, _ = fm_boat.explain_boat_route(
-            "omp-exampleorg", "/tmp/x", repo_remote="git@github.com:ExampleOrg/other.git",
+            "omp-exampleorg", "/tmp/x", repo_remote="git@github.com:ExampleOrgAI/other.git",
             off_flag="", generic_env="base",
         )
         self.assertEqual(env, "omp-exampleorg")
@@ -3411,13 +3411,13 @@ class TestBootGateAndThirdPartyUpstreamRouting(unittest.TestCase):
             for env_bad in ("base", "omp-public"):
                 r_bad = subprocess.run(
                     [sys.executable, fm_boat.WORKER_BIN, "--env", env_bad, "--name", "t", "--task", task,
-                     "--repo-slug", "ExampleOrg/other", "--boat-bin", fake_boat, "--dry-run"],
+                     "--repo-slug", "ExampleOrgAI/other", "--boat-bin", fake_boat, "--dry-run"],
                     capture_output=True, text=True, env=env, timeout=20,
                 )
                 self.assertEqual(r_bad.returncode, 2)
             r_ok = subprocess.run(
                 [sys.executable, fm_boat.WORKER_BIN, "--env", "omp-exampleorg", "--name", "t", "--task", task,
-                 "--repo-slug", "ExampleOrg/other", "--boat-bin", fake_boat, "--dry-run"],
+                 "--repo-slug", "ExampleOrgAI/other", "--boat-bin", fake_boat, "--dry-run"],
                 capture_output=True, text=True, env=env, timeout=20,
             )
             self.assertEqual(r_ok.returncode, 0, msg=r_ok.stderr)
@@ -3919,19 +3919,19 @@ class TestBoatRoutingAuditAndReasons(unittest.TestCase):
             )
             self.assertIsNone(env)
             self.assertEqual(why, "GitLab repo owner/omp-discord-bot: no valid generic Boat env configured")
-            gr_remote = "gitlab-rig:ExampleOrg/private-app.git"
+            gr_remote = "gitlab-rig:ExampleOrgAI/private-app.git"
             os.unlink(flag)
             env, why = fm_boat.explain_boat_route(
                 "auto", td, repo_remote=gr_remote, off_flag="", cloud_dir=td, generic_env="base", gitlab_flag=flag
             )
             self.assertIsNone(env)
-            self.assertEqual(why, "GitLab repo ExampleOrg/private-app: rig GitLab tunnel off (boat-gitlab.on missing)")
+            self.assertEqual(why, "GitLab repo ExampleOrgAI/private-app: rig GitLab tunnel off (boat-gitlab.on missing)")
             open(flag, "w").close()
             env, why = fm_boat.explain_boat_route(
                 "auto", td, repo_remote=gr_remote, off_flag="", cloud_dir=td, generic_env="base", gitlab_flag=flag
             )
             self.assertIsNone(env)
-            self.assertEqual(why, "GitLab repo ExampleOrg/private-app: not in boat-gitlab.allow")
+            self.assertEqual(why, "GitLab repo ExampleOrgAI/private-app: not in boat-gitlab.allow")
 
     def test_boat_fallback_no_double_prefix(self):
         env, why = fm_boat.explain_boat_route(
@@ -4002,7 +4002,7 @@ class TestBaseEnvGitHubAuthAndDiagnostics(unittest.TestCase):
             )
             # Private-org and third-party repos NEVER fall back to omp-public.
             self.assertEqual(
-                fm_boat.resolve_gh_hosts_path("base", cloud_dir=td, repo_slug="ExampleOrg/glen-ross-os"),
+                fm_boat.resolve_gh_hosts_path("base", cloud_dir=td, repo_slug="ExampleOrgAI/example-org-os"),
                 base,
             )
             self.assertEqual(
@@ -4249,9 +4249,9 @@ class TestOrphanGitLabMrBoatLoopGuard(unittest.TestCase):
                 self.assertEqual(why, fm_boat.ORPHAN_GITLAB_MR_LOCAL_REASON)
 
             # (b) Example Org rig-GitLab orphan-pr-* stays local too (even with explicit Example Org env)
-            for mode in ("auto", fm_boat.exampleorg_GITLAB_ENV):
+            for mode in ("auto", fm_boat.EXAMPLEORG_GITLAB_ENV):
                 env, why = fm_boat.explain_boat_route(
-                    mode, td, repo_remote="gitlab-rig:ExampleOrg/os.git", off_flag="", cloud_dir=td,
+                    mode, td, repo_remote="gitlab-rig:ExampleOrgAI/os.git", off_flag="", cloud_dir=td,
                     generic_env="base", gitlab_flag=flag, card={"id": "orphan-pr-os-16"},
                 )
                 self.assertIsNone(env)
@@ -4413,8 +4413,8 @@ class TestCiConfigAndExcludedGitLabRouting(unittest.TestCase):
             # Both real misrouted cards stay local even when cwd/remote is a downstream Boat-eligible repo,
             # and even under explicit `--boat base`.
             c_gr = {
-                "id": "safo-review-sha-ci-config-glen-ross-title-factory",
-                "t": "Review freshness check: wire review-freshness job into glen-ross-title-factory.yml in owner/ci-config and land PR (Host: rig)",
+                "id": "safo-review-sha-ci-config-example-org-title-factory",
+                "t": "Review freshness check: wire review-freshness job into example-org-title-factory.yml in owner/ci-config and land PR (Host: rig)",
                 "n": "",
             }
             c_ibkr = {
@@ -4426,7 +4426,7 @@ class TestCiConfigAndExcludedGitLabRouting(unittest.TestCase):
             c_e2e = {"id": "e2e-ci", "t": "Update pipeline in root/fm-boat-e2e-ci", "n": ""}
             c_glob = {"id": "glob-excl", "t": "Edit deploy.yml in secret-org/private-ci", "n": ""}
             for card, rem, want_proj in (
-                (c_gr, "git@github.com:owner/glen-ross-title-factory.git", "owner/ci-config"),
+                (c_gr, "git@github.com:owner/example-org-title-factory.git", "owner/ci-config"),
                 (c_ibkr, "gitlab-rig:owner/ibkr-monitor.git", "owner/ci-config"),
                 (c_iso, "gitlab-rig:owner/omp-discord-bot.git", "owner/runner-isolation-test"),
                 (c_e2e, "gitlab-rig:owner/omp-discord-bot.git", "root/fm-boat-e2e-ci"),
@@ -4443,7 +4443,7 @@ class TestCiConfigAndExcludedGitLabRouting(unittest.TestCase):
                     self.assertEqual(fm_boat.named_rig_need(why), "rig-only GitLab repo")
             # Bare host=rig on a ci-config card keeps rig with no spurious "override ignored" warning.
             env, why = fm_boat.explain_boat_route(
-                "auto", td, repo_remote="git@github.com:owner/glen-ross-title-factory.git",
+                "auto", td, repo_remote="git@github.com:owner/example-org-title-factory.git",
                 off_flag="", cloud_dir=td, generic_env="base", gitlab_flag=flag,
                 card={**c_gr, "host": "rig"},
             )
@@ -4459,7 +4459,7 @@ class TestCiConfigAndExcludedGitLabRouting(unittest.TestCase):
             self.assertIn("not in boat-gitlab.allow", why)
             # boatOnly=1 fails closed (explain_boat_route -> None, boat_only_refusal -> non-None).
             env, why = fm_boat.explain_boat_route(
-                "auto", td, repo_remote="git@github.com:owner/glen-ross-title-factory.git",
+                "auto", td, repo_remote="git@github.com:owner/example-org-title-factory.git",
                 off_flag="", cloud_dir=td, generic_env="base", gitlab_flag=flag,
                 card={**c_gr, "boatOnly": "1"},
             )
@@ -4481,10 +4481,10 @@ class TestCiConfigAndExcludedGitLabRouting(unittest.TestCase):
                 "repo": "/home/owner/Github/tools/omp-discord-bot",
             }
             c_receipt = {
-                "id": "safo-review-sha-ci-glen-ross-title-factory",
-                "t": "Review freshness check: add GitLab MR review-freshness job to glen-ross-title-factory",
-                "n": ("🧾 Receipt done: Live GitLab CI runs from external glen-ross-title-factory.yml@owner/ci-config; "
-                      "filed rig follow-up card safo-review-sha-ci-config-glen-ross-title-factory to wire into ci-config."),
+                "id": "safo-review-sha-ci-example-org-title-factory",
+                "t": "Review freshness check: add GitLab MR review-freshness job to example-org-title-factory",
+                "n": ("🧾 Receipt done: Live GitLab CI runs from external example-org-title-factory.yml@owner/ci-config; "
+                      "filed rig follow-up card safo-review-sha-ci-config-example-org-title-factory to wire into ci-config."),
             }
             c_passing = {
                 "id": "oil-dependabot",
@@ -4505,7 +4505,7 @@ class TestCiConfigAndExcludedGitLabRouting(unittest.TestCase):
             ]
             for card, rem in (
                 (c_self, "gitlab-rig:owner/omp-discord-bot.git"),
-                (c_receipt, "git@github.com:owner/glen-ross-title-factory.git"),
+                (c_receipt, "git@github.com:owner/example-org-title-factory.git"),
                 (c_passing, "gitlab-rig:owner/omp-discord-bot.git"),
                 *((mc, "gitlab-rig:owner/omp-discord-bot.git") for mc in meta_cases),
             ):
@@ -4525,8 +4525,8 @@ class TestCiConfigAndExcludedGitLabRouting(unittest.TestCase):
             for title, want in (
                 ("Add job to owner/ci-config to run on merge-request", "owner/ci-config"),
                 ("Update pipeline in owner/ci-config to trigger on self-hosted", "owner/ci-config"),
-                ("Add review-freshness job in owner/ci-config and open PR in glen-ross-title-factory", "owner/ci-config"),
-                ("Wire review-freshness job into glen-ross-title-factory.yml in owner/ci-config and update scripts/test_fm_review.py in glen-ross-title-factory", "owner/ci-config"),
+                ("Add review-freshness job in owner/ci-config and open PR in example-org-title-factory", "owner/ci-config"),
+                ("Wire review-freshness job into example-org-title-factory.yml in owner/ci-config and update scripts/test_fm_review.py in example-org-title-factory", "owner/ci-config"),
                 # Review r1 P1 #2: "not" in normal sentence
                 ("Fix job that is not running: update ibkr-monitor.yml in owner/ci-config", "owner/ci-config"),
                 # Review r1 P1 #3: apostrophes/contractions on same line
@@ -4542,8 +4542,8 @@ class TestCiConfigAndExcludedGitLabRouting(unittest.TestCase):
             # Review r1 P1 #2: Not fixed on the spot (other-repo): ... when ONLY note names ci-config
             c_note_only = {
                 "id": "r1-note-only",
-                "t": "Wire review-freshness CI job for glen-ross-title-factory",
-                "n": "Not fixed on the spot (other-repo): wire review-freshness into glen-ross-title-factory.yml in owner/ci-config",
+                "t": "Wire review-freshness CI job for example-org-title-factory",
+                "n": "Not fixed on the spot (other-repo): wire review-freshness into example-org-title-factory.yml in owner/ci-config",
             }
             self.assertEqual(
                 fm_boat.rig_only_gitlab_project(card=c_note_only, gitlab_flag=flag),
@@ -4554,7 +4554,7 @@ class TestCiConfigAndExcludedGitLabRouting(unittest.TestCase):
             # Review r1 P1 #6: fm_repo_route subpath with generic dir name also present in idx
             import fm_repo_route
             idx_gen = {"omp-discord-bot": "/h/omp-discord-bot", "scripts": "/h/scripts", "tools": "/h/tools",
-                       "ci-config": "/h/ci-config", "glen-ross-title-factory": "/h/glen-ross-title-factory"}
+                       "ci-config": "/h/ci-config", "example-org-title-factory": "/h/example-org-title-factory"}
             self.assertEqual(
                 fm_repo_route.find_excluded_repos("outside omp-discord-bot/tools", idx_gen),
                 {"/h/omp-discord-bot"},
@@ -4566,7 +4566,7 @@ class TestCiConfigAndExcludedGitLabRouting(unittest.TestCase):
             # Two-file sentence across two repos must fail closed (conflict), not silently pick the second repo
             self.assertIsNone(
                 fm_repo_route.explicit_target_repo(
-                    "Wire review-freshness job into glen-ross-title-factory.yml in owner/ci-config and update scripts/test_fm_review.py in glen-ross-title-factory",
+                    "Wire review-freshness job into example-org-title-factory.yml in owner/ci-config and update scripts/test_fm_review.py in example-org-title-factory",
                     idx_gen,
                 )
             )
@@ -4584,7 +4584,7 @@ class TestCiConfigAndExcludedGitLabRouting(unittest.TestCase):
                 f.write("*\n!owner/ci-config\n!org/ci\n!org/ci.config\n!a/b/ci-config\n")
             # Review r2 P1 #1: trailing period after owner/repo must not break matching.
             for title, want in (
-                ("Wire review-freshness into glen-ross-title-factory.yml in owner/ci-config.", "owner/ci-config"),
+                ("Wire review-freshness into example-org-title-factory.yml in owner/ci-config.", "owner/ci-config"),
                 ("Target repo: owner/ci-config. Next sentence.", "owner/ci-config"),
                 ("Lives in owner/ci-config. Next sentence.", "owner/ci-config"),
                 ("Update oil.yml@owner/ci-config.", "owner/ci-config"),
@@ -4595,7 +4595,7 @@ class TestCiConfigAndExcludedGitLabRouting(unittest.TestCase):
                 ("Remove stale job from owner/ci-config", "owner/ci-config"),
                 ("Update owner/ci-config to pin runner", "owner/ci-config"),
                 ("Harden owner/ci-config pipeline", "owner/ci-config"),
-                ("Updating glen-ross-title-factory.yml in owner/ci-config", "owner/ci-config"),
+                ("Updating example-org-title-factory.yml in owner/ci-config", "owner/ci-config"),
                 ("Adding review-freshness job to owner/ci-config", "owner/ci-config"),
                 ("Update org/ci/.gitlab-ci.yml", "org/ci"),
                 ("Update org/ci.config/.gitlab-ci.yml", "org/ci.config"),
@@ -4605,19 +4605,19 @@ class TestCiConfigAndExcludedGitLabRouting(unittest.TestCase):
                 self.assertEqual(got, want, f"positive title={title!r}")
             # Review r2 P2 #3 & #4: negated edit verbs, curly apostrophe, compound modifiers, follow-up without 'card', pipe receipts.
             for label, t, n in (
-                ("wont", "Won't edit glen-ross-title-factory.yml in owner/ci-config", ""),
-                ("will-not", "Will not edit glen-ross-title-factory.yml in owner/ci-config", ""),
-                ("didnt", "Didn't wire review-freshness into glen-ross-title-factory.yml in owner/ci-config", ""),
-                ("shouldnt", "Shouldn't edit glen-ross-title-factory.yml in owner/ci-config", ""),
-                ("unable", "Unable to edit glen-ross-title-factory.yml in owner/ci-config", ""),
-                ("curly", "Don\u2019t edit glen-ross-title-factory.yml in owner/ci-config", ""),
+                ("wont", "Won't edit example-org-title-factory.yml in owner/ci-config", ""),
+                ("will-not", "Will not edit example-org-title-factory.yml in owner/ci-config", ""),
+                ("didnt", "Didn't wire review-freshness into example-org-title-factory.yml in owner/ci-config", ""),
+                ("shouldnt", "Shouldn't edit example-org-title-factory.yml in owner/ci-config", ""),
+                ("unable", "Unable to edit example-org-title-factory.yml in owner/ci-config", ""),
+                ("curly", "Don\u2019t edit example-org-title-factory.yml in owner/ci-config", ""),
                 ("compound-mod", "omp-discord-bot: add rigNeed to ci-config and boat-gitlab.allow cards", ""),
                 ("host-mod", "omp-discord-bot: fix bug in ci-config host detection", ""),
                 ("pipe-mod", "omp-discord-bot: fix bug in ci-config pipeline routing", ""),
                 ("pr-mod", "omp-discord-bot: fix bug in ci-config pr handler", ""),
                 ("copy-from", "Copy template from ci-config into omp-discord-bot", ""),
-                ("followup-nocard", "Fix ibkr-monitor tests", "Filed a follow-up to wire review-freshness into glen-ross-title-factory.yml in owner/ci-config"),
-                ("pipe-receipt", "Fix MCP", "Fix MCP | 🧾 Receipt blocked (11-26 16:26, pane p): wire job into glen-ross-title-factory.yml in owner/ci-config"),
+                ("followup-nocard", "Fix ibkr-monitor tests", "Filed a follow-up to wire review-freshness into example-org-title-factory.yml in owner/ci-config"),
+                ("pipe-receipt", "Fix MCP", "Fix MCP | 🧾 Receipt blocked (11-26 16:26, pane p): wire job into example-org-title-factory.yml in owner/ci-config"),
             ):
                 got = fm_boat.rig_only_gitlab_project(card={"id": f"r2-{label}", "t": t, "n": n}, gitlab_flag=flag)
                 self.assertIsNone(got, f"false positive {label}: got {got!r}")
@@ -4664,18 +4664,18 @@ class TestCiConfigAndExcludedGitLabRouting(unittest.TestCase):
         ag = _load_script("fm-autogrind")
         with tempfile.TemporaryDirectory() as td:
             c = {
-                "id": "safo-review-sha-ci-config-glen-ross-title-factory",
-                "t": "Review freshness check: wire review-freshness job into glen-ross-title-factory.yml in owner/ci-config and land PR (Host: rig)",
+                "id": "safo-review-sha-ci-config-example-org-title-factory",
+                "t": "Review freshness check: wire review-freshness job into example-org-title-factory.yml in owner/ci-config and land PR (Host: rig)",
                 "n": "",
                 "s": "planned",
                 "area": "meta-dev",
                 "stack": "meta-dev",
             }
             ci_repo = os.path.join(td, "Github", "tools", "ci-config")
-            gr_repo = os.path.join(td, "Github", "glen-ross", "glen-ross-title-factory")
+            gr_repo = os.path.join(td, "Github", "example-org", "example-org-title-factory")
             for rp, rem in (
                 (ci_repo, "gitlab-rig:owner/ci-config.git"),
-                (gr_repo, "git@github.com:owner/glen-ross-title-factory.git"),
+                (gr_repo, "git@github.com:owner/example-org-title-factory.git"),
             ):
                 os.makedirs(rp, exist_ok=True)
                 subprocess.run(["git", "init", "-q", rp], check=True)
@@ -4684,7 +4684,7 @@ class TestCiConfigAndExcludedGitLabRouting(unittest.TestCase):
             #    and write_task_from_card emits Host+rigNeed.
             c_with_path = {
                 **c,
-                "n": f"Found in {gr_repo}; wire into glen-ross-title-factory.yml in owner/ci-config",
+                "n": f"Found in {gr_repo}; wire into example-org-title-factory.yml in owner/ci-config",
             }
             old_root, old_repos, old_fmdir = ag.REPO_ROOT, ag._REPOS, ag.FMDIR
             ag.REPO_ROOT = os.path.join(td, "Github")
@@ -4734,7 +4734,7 @@ class TestCiConfigAndExcludedGitLabRouting(unittest.TestCase):
             "Wire external ci-config firstmate-dashboard.yml with review-freshness",
             "Update oil.yml of owner/ci-config",
             "Add the new review-freshness CI check along with the scripts/fm_review.py parity tests "
-            "and updated workflow rules to glen-ross-title-factory.yml in owner/ci-config",
+            "and updated workflow rules to example-org-title-factory.yml in owner/ci-config",
         ):
             self.assertEqual(
                 fm_boat.rig_only_gitlab_project(card={"t": title, "n": ""}, check_remote=False),
@@ -4787,7 +4787,7 @@ class TestCiConfigAndExcludedGitLabRouting(unittest.TestCase):
         idx = {
             "ci-config": "/home/u/Github/tools/ci-config",
             "omp-discord-bot": "/home/u/Github/tools/omp-discord-bot",
-            "oil": "/home/u/Github/glen-ross/oil",
+            "oil": "/home/u/Github/example-org/oil",
         }
         self.assertIsNone(
             fm_repo_route.explicit_target_repo("Updated boat-gitlab.allow lives in !owner/ci-config", idx)
@@ -4905,7 +4905,7 @@ class TestCiConfigAndExcludedGitLabRouting(unittest.TestCase):
         positives = [
             "Create branch and update owner/ci-config",
             "Add test and remove old job from owner/ci-config",
-            "Fix typo and update ci-config glen-ross.yml",
+            "Fix typo and update ci-config example-org.yml",
             "Bump version and edit owner/ci-config",
         ]
         for title in positives:
@@ -4953,13 +4953,13 @@ class TestOrphanGitLabGatedGitHubPrRouting(unittest.TestCase):
         self.assertEqual(fm_boat.named_rig_need("Host: rig (rig GitLab CI: GitLab-gated repo)"), "rig GitLab CI")
         # Card stamped boat=off + GITLAB_GATED_RIG_NEED stays local even with boatOnly=1 (fails closed)
         card = {
-            "id": "orphan-pr-glen-ross-title-factory-52",
+            "id": "orphan-pr-example-org-title-factory-52",
             "boat": "off",
             "rigNeed": fm_orphans.GITLAB_GATED_RIG_NEED,
             "boatOnly": "1",
         }
         env, why = fm_boat.explain_boat_route(
-            "auto", None, repo_remote="git@github.com:owner/glen-ross-title-factory.git",
+            "auto", None, repo_remote="git@github.com:owner/example-org-title-factory.git",
             off_flag="", generic_env="base", card=card,
         )
         self.assertIsNone(env)
@@ -4967,29 +4967,29 @@ class TestOrphanGitLabGatedGitHubPrRouting(unittest.TestCase):
         self.assertIsNotNone(fm_boat.boat_only_refusal(env, why, card_id=card["id"]))
 
     def test_explicit_config_repos_env_and_file_route_unstamped_orphan_pr_to_rig(self):
-        gh_remote = "git@github.com:owner/glen-ross-title-factory.git"
+        gh_remote = "git@github.com:owner/example-org-title-factory.git"
         card = {
-            "id": "orphan-pr-glen-ross-title-factory-52",
-            "l": "https://github.com/owner/glen-ross-title-factory/pull/52",
+            "id": "orphan-pr-example-org-title-factory-52",
+            "l": "https://github.com/owner/example-org-title-factory/pull/52",
         }
         # (a) Explicit gitlab_gated_repos kwarg (list and comma-separated str), auto & explicit --boat base
         for mode in ("auto", "base"):
             env, why = fm_boat.explain_boat_route(
                 mode, None, repo_remote=gh_remote, off_flag="", generic_env="base", card=card,
-                gitlab_gated_repos=["owner/glen-ross-title-factory"],
+                gitlab_gated_repos=["owner/example-org-title-factory"],
             )
             self.assertIsNone(env)
             self.assertEqual(why, fm_boat.ORPHAN_GITLAB_GATED_GH_LOCAL_REASON)
 
         env_s, why_s = fm_boat.explain_boat_route(
             "auto", None, repo_remote="", off_flag="", generic_env="base", card=card,
-            gitlab_gated_repos="other/repo, owner/glen-ross-title-factory",
+            gitlab_gated_repos="other/repo, owner/example-org-title-factory",
         )
         self.assertIsNone(env_s)
         self.assertEqual(why_s, fm_boat.ORPHAN_GITLAB_GATED_GH_LOCAL_REASON)
 
         # (b) FM_GITLAB_GATED_REPOS env var
-        with mock.patch.dict(os.environ, {"FM_GITLAB_GATED_REPOS": "owner/glen-ross-title-factory"}):
+        with mock.patch.dict(os.environ, {"FM_GITLAB_GATED_REPOS": "owner/example-org-title-factory"}):
             env_e, why_e = fm_boat.explain_boat_route(
                 "auto", None, repo_remote=gh_remote, off_flag="", generic_env="base", card=card,
             )
@@ -5000,7 +5000,7 @@ class TestOrphanGitLabGatedGitHubPrRouting(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             cfg = os.path.join(td, "gitlab-gated-repos.txt")
             with open(cfg, "w") as f:
-                f.write("# comment line\nowner/glen-ross-title-factory  # inline comment\n")
+                f.write("# comment line\nowner/example-org-title-factory  # inline comment\n")
             env_f, why_f = fm_boat.explain_boat_route(
                 "auto", None, repo_remote=gh_remote, off_flag="", generic_env="base", card=card,
                 gitlab_gated_file=cfg,
@@ -5018,8 +5018,8 @@ class TestOrphanGitLabGatedGitHubPrRouting(unittest.TestCase):
         # (d) Non-orphan card on the same repo stays Boat-eligible
         env_reg, _ = fm_boat.explain_boat_route(
             "auto", None, repo_remote=gh_remote, off_flag="", generic_env="base",
-            card={"id": "regular-glen-ross-card"},
-            gitlab_gated_repos=["owner/glen-ross-title-factory"],
+            card={"id": "regular-example-org-card"},
+            gitlab_gated_repos=["owner/example-org-title-factory"],
         )
         self.assertEqual(env_reg, "base")
 
@@ -5027,7 +5027,7 @@ class TestOrphanGitLabGatedGitHubPrRouting(unittest.TestCase):
         bo_card = dict(card, boatOnly="1")
         env_bo, why_bo = fm_boat.explain_boat_route(
             "auto", None, repo_remote=gh_remote, off_flag="", generic_env="base", card=bo_card,
-            gitlab_gated_repos=["owner/glen-ross-title-factory"],
+            gitlab_gated_repos=["owner/example-org-title-factory"],
         )
         self.assertIsNone(env_bo)
         self.assertEqual(why_bo, fm_boat.ORPHAN_GITLAB_GATED_GH_LOCAL_REASON)
@@ -5038,11 +5038,11 @@ class TestOrphanGitLabGatedGitHubPrRouting(unittest.TestCase):
     def test_cwd_non_origin_gitlab_remote_prstate_and_api_parity(self):
         with tempfile.TemporaryDirectory() as td:
             subprocess.run(["git", "init", "-q", td], check=True)
-            subprocess.run(["git", "-C", td, "remote", "add", "origin", "git@github.com:owner/glen-ross-title-factory.git"], check=True)
-            subprocess.run(["git", "-C", td, "remote", "add", "gitlab", "gitlab-rig:owner/glen-ross-title-factory.git"], check=True)
+            subprocess.run(["git", "-C", td, "remote", "add", "origin", "git@github.com:owner/example-org-title-factory.git"], check=True)
+            subprocess.run(["git", "-C", td, "remote", "add", "gitlab", "gitlab-rig:owner/example-org-title-factory.git"], check=True)
             card = {
-                "id": "orphan-pr-glen-ross-title-factory-52",
-                "l": "https://github.com/owner/glen-ross-title-factory/pull/52",
+                "id": "orphan-pr-example-org-title-factory-52",
+                "l": "https://github.com/owner/example-org-title-factory/pull/52",
             }
             prstate_no_ci = os.path.join(td, "prstate-noci.json")
             with open(prstate_no_ci, "w") as f:
@@ -5066,8 +5066,8 @@ class TestOrphanGitLabGatedGitHubPrRouting(unittest.TestCase):
                 prstate_fallback = os.path.join(td, "prstate-fb.json")
                 with open(prstate_fallback, "w") as f:
                     json.dump({"cards": {
-                        card["id"]: {"pr": "https://github.com/owner/glen-ross-title-factory/pull/999", "state": "ready"},
-                        "source-card": {"pr": "https://github.com/owner/glen-ross-title-factory/pull/52/files#diff", "state": "no-ci"},
+                        card["id"]: {"pr": "https://github.com/owner/example-org-title-factory/pull/999", "state": "ready"},
+                        "source-card": {"pr": "https://github.com/owner/example-org-title-factory/pull/52/files#diff", "state": "no-ci"},
                     }}, f)
                 env_fb, why_fb = fm_boat.explain_boat_route(
                     "auto", td, off_flag="", generic_env="base", card=card, prstate_path=prstate_fallback,
@@ -5079,9 +5079,9 @@ class TestOrphanGitLabGatedGitHubPrRouting(unittest.TestCase):
             gl_active = os.path.join(td, "gl-active.json")
             with open(gl_active, "w") as f:
                 json.dump({
-                    "owner/glen-ross-title-factory": {
+                    "owner/example-org-title-factory": {
                         "archived": False,
-                        "ci_config_path": "glen-ross-title-factory.yml@owner/ci-config",
+                        "ci_config_path": "example-org-title-factory.yml@owner/ci-config",
                     }
                 }, f)
             for st in ("ready", "ci-pending", "ci-failing"):
@@ -5096,13 +5096,13 @@ class TestOrphanGitLabGatedGitHubPrRouting(unittest.TestCase):
 
             # (e) Definitive archived or no-ci.yml GitLab project overrides non-origin gitlab remote even with prstate=no-ci
             for proj_val in (
-                {"archived": True, "ci_config_path": "glen-ross-title-factory.yml@owner/ci-config"},
+                {"archived": True, "ci_config_path": "example-org-title-factory.yml@owner/ci-config"},
                 {"archived": False, "ci_config_path": "no-ci.yml@owner/ci-config"},
                 {"archived": False, "ci_config_path": "no-ci.yml"},
             ):
                 gl_inact = os.path.join(td, "gl-inact.json")
                 with open(gl_inact, "w") as f:
-                    json.dump({"owner/glen-ross-title-factory": proj_val}, f)
+                    json.dump({"owner/example-org-title-factory": proj_val}, f)
                 with mock.patch.dict(os.environ, {"FM_ORPHAN_GITLAB_PROJECTS": gl_inact}):
                     env_in, _ = fm_boat.explain_boat_route(
                         "auto", td, off_flag="", generic_env="base", card=card, prstate_path=prstate_no_ci,
@@ -5128,7 +5128,7 @@ class TestOrphanGitLabGatedGitHubPrRouting(unittest.TestCase):
                         card=card, repo_remote="", cwd=td, prstate_path=prstate_no_ci,
                     ))
                     env_r, _ = fm_boat.explain_boat_route(
-                        "auto", td, repo_remote="git@github.com:owner/glen-ross-title-factory.git",
+                        "auto", td, repo_remote="git@github.com:owner/example-org-title-factory.git",
                         off_flag="", generic_env="base", card=card, prstate_path=prstate_no_ci,
                     )
                     self.assertEqual(env_r, "base")
@@ -5138,9 +5138,9 @@ class TestOrphanGitLabGatedGitHubPrRouting(unittest.TestCase):
             gl_fx = os.path.join(td, "gl.json")
             with open(gl_fx, "w") as f:
                 json.dump({
-                    "owner/glen-ross-title-factory": {
+                    "owner/example-org-title-factory": {
                         "archived": False,
-                        "ci_config_path": "glen-ross-title-factory.yml@owner/ci-config",
+                        "ci_config_path": "example-org-title-factory.yml@owner/ci-config",
                     },
                     "owner/omp-discord-bot": {
                         "archived": False,
@@ -5152,11 +5152,11 @@ class TestOrphanGitLabGatedGitHubPrRouting(unittest.TestCase):
                     },
                 }, f)
             with mock.patch.dict(os.environ, {"FM_ORPHAN_GITLAB_PROJECTS": gl_fx, "FM_GITLAB_OWNER": "owner"}):
-                # (a) Cross-namespace mirror: ExampleOrg/glen-ross-title-factory -> matches owner/glen-ross-title-factory
+                # (a) Cross-namespace mirror: ExampleOrgAI/example-org-title-factory -> matches owner/example-org-title-factory
                 env_cn, why_cn = fm_boat.explain_boat_route(
-                    "auto", None, repo_remote="git@github.com:ExampleOrg/glen-ross-title-factory.git",
+                    "auto", None, repo_remote="git@github.com:ExampleOrgAI/example-org-title-factory.git",
                     off_flag="", generic_env="base",
-                    card={"id": "orphan-pr-glen-ross-title-factory-52", "l": "https://github.com/ExampleOrg/glen-ross-title-factory/pull/52"},
+                    card={"id": "orphan-pr-example-org-title-factory-52", "l": "https://github.com/ExampleOrgAI/example-org-title-factory/pull/52"},
                 )
                 self.assertIsNone(env_cn)
                 self.assertEqual(why_cn, fm_boat.ORPHAN_GITLAB_GATED_GH_LOCAL_REASON)
@@ -5186,11 +5186,11 @@ class TestOrphanGitLabGatedGitHubPrRouting(unittest.TestCase):
                 self.assertIsNone(env_yml)
                 self.assertEqual(why_yml, fm_boat.ORPHAN_GITLAB_GATED_GH_LOCAL_REASON)
 
-                # (e) Task header `# Task: finish PR #52 (owner/glen-ross-title-factory)` when card.l is absent
+                # (e) Task header `# Task: finish PR #52 (owner/example-org-title-factory)` when card.l is absent
                 env_th, why_th = fm_boat.explain_boat_route(
                     "auto", None, repo_remote="", off_flag="", generic_env="base",
-                    card={"id": "orphan-pr-glen-ross-title-factory-52"},
-                    task_text="# Task: finish PR #52 (owner/glen-ross-title-factory)\nFlow: full\n",
+                    card={"id": "orphan-pr-example-org-title-factory-52"},
+                    task_text="# Task: finish PR #52 (owner/example-org-title-factory)\nFlow: full\n",
                 )
                 self.assertIsNone(env_th)
                 self.assertEqual(why_th, fm_boat.ORPHAN_GITLAB_GATED_GH_LOCAL_REASON)
@@ -5201,8 +5201,8 @@ class TestOrphanGitLabGatedGitHubPrRouting(unittest.TestCase):
             with open(tok, "w") as f:
                 f.write("glpat-test-token\n")
             subprocess.run(["git", "init", "-q", td], check=True)
-            subprocess.run(["git", "-C", td, "remote", "add", "origin", "git@github.com:owner/glen-ross-title-factory.git"], check=True)
-            card = {"id": "orphan-pr-glen-ross-title-factory-52", "l": "https://github.com/owner/glen-ross-title-factory/pull/52"}
+            subprocess.run(["git", "-C", td, "remote", "add", "origin", "git@github.com:owner/example-org-title-factory.git"], check=True)
+            card = {"id": "orphan-pr-example-org-title-factory-52", "l": "https://github.com/owner/example-org-title-factory/pull/52"}
 
             class _Resp:
                 def __init__(self, body):
@@ -5215,7 +5215,7 @@ class TestOrphanGitLabGatedGitHubPrRouting(unittest.TestCase):
             calls = []
             def _fake_urlopen(req, timeout=None):
                 calls.append((req.full_url, timeout))
-                return _Resp({"archived": False, "ci_config_path": "glen-ross-title-factory.yml@owner/ci-config"})
+                return _Resp({"archived": False, "ci_config_path": "example-org-title-factory.yml@owner/ci-config"})
 
             env_patch = {
                 "FM_GITLAB_GATED_API": "",
@@ -5226,7 +5226,7 @@ class TestOrphanGitLabGatedGitHubPrRouting(unittest.TestCase):
                 os.environ.pop("FM_ORPHAN_GITLAB_PROJECTS", None)
                 # (a) Explicit repo_remote prevents live API calls even when FM_GITLAB_GATED_API is enabled
                 env_expl, _ = fm_boat.explain_boat_route(
-                    "auto", td, repo_remote="git@github.com:owner/glen-ross-title-factory.git",
+                    "auto", td, repo_remote="git@github.com:owner/example-org-title-factory.git",
                     off_flag="", generic_env="base", card=card,
                 )
                 self.assertEqual(env_expl, "base")
@@ -5240,7 +5240,7 @@ class TestOrphanGitLabGatedGitHubPrRouting(unittest.TestCase):
                 self.assertIsNone(env2)
                 self.assertEqual(why2, fm_boat.ORPHAN_GITLAB_GATED_GH_LOCAL_REASON)
                 self.assertEqual(len(calls), 1)
-                self.assertIn("/projects/owner%2Fglen-ross-title-factory", calls[0][0])
+                self.assertIn("/projects/owner%2Fexample-org-title-factory", calls[0][0])
 
             # (c) FM_GITLAB_GATED_API="off" blocks live API even when repo_remote=None
             fm_boat._GITLAB_PROJ_CACHE.clear()
@@ -5293,14 +5293,14 @@ class TestOrphanGitLabGatedGitHubPrRouting(unittest.TestCase):
             # (f) gitlab.com MR URL in task_text header returns None (does not fall through to GitHub origin)
             self.assertIsNone(fm_boat.orphan_gitlab_gated_github_pr_local_reason(
                 card={"id": "orphan-pr-glcom-12"},
-                task_text="# Task: finish MR\nPR: https://gitlab.com/owner/glen-ross-title-factory/-/merge_requests/12\n",
-                repo_remote="git@github.com:owner/glen-ross-title-factory.git",
-                gitlab_gated_repos=["owner/glen-ross-title-factory"],
+                task_text="# Task: finish MR\nPR: https://gitlab.com/owner/example-org-title-factory/-/merge_requests/12\n",
+                repo_remote="git@github.com:owner/example-org-title-factory.git",
+                gitlab_gated_repos=["owner/example-org-title-factory"],
             ))
 
             # (g) Multi-URL origin remote (primary GitHub + secondary rig-GitLab) routes unconditionally to local rig
             subprocess.run(
-                ["git", "-C", td, "remote", "set-url", "--add", "origin", "gitlab-rig:owner/glen-ross-title-factory.git"],
+                ["git", "-C", td, "remote", "set-url", "--add", "origin", "gitlab-rig:owner/example-org-title-factory.git"],
                 check=True,
             )
             env_multi, why_multi = fm_boat.explain_boat_route("auto", td, off_flag="", generic_env="base", card=card)
@@ -5312,7 +5312,7 @@ class TestOrphanGitLabGatedGitHubPrRouting(unittest.TestCase):
         for summary in (
             "Boat bx_abc1234: cannot verify rig GitLab CI for PR #52",
             "Boat sandbox: cannot reach gitlab-rig to push or check pipeline",
-            "In Boat cloud sandbox: no rig GitLab access for glen-ross-title-factory",
+            "In Boat cloud sandbox: no rig GitLab access for example-org-title-factory",
             "Boat sandbox: GitLab-gated repo requires local rig for CI",
         ):
             self.assertEqual(
@@ -5336,14 +5336,14 @@ class TestOrphanGitLabGatedGitHubPrRouting(unittest.TestCase):
         sp._ENV_CACHE.clear()
         with tempfile.TemporaryDirectory() as td:
             subprocess.run(["git", "init", "-q", td], check=True)
-            subprocess.run(["git", "-C", td, "remote", "add", "origin", "git@github.com:owner/glen-ross-title-factory.git"], check=True)
+            subprocess.run(["git", "-C", td, "remote", "add", "origin", "git@github.com:owner/example-org-title-factory.git"], check=True)
             conf = {"neonModel": "antigravity-cli/gemini-4-neon", "boatClaudeModel": "anthropic/claude-opus-5-5"}
-            with mock.patch.dict(os.environ, {"FM_GITLAB_GATED_REPOS": "owner/glen-ross-title-factory"}), \
+            with mock.patch.dict(os.environ, {"FM_GITLAB_GATED_REPOS": "owner/example-org-title-factory"}), \
                     mock.patch.object(fm_boat, "resolve_boat_env", return_value="base"):
                 lane_m, _ = sp.lane_model(
                     "antigravity-cli/gemini-4-neon", "auto", td, conf=conf,
-                    card={"id": "orphan-pr-glen-ross-title-factory-52", "l": "https://github.com/owner/glen-ross-title-factory/pull/52"},
-                    card_id="orphan-pr-glen-ross-title-factory-52",
+                    card={"id": "orphan-pr-example-org-title-factory-52", "l": "https://github.com/owner/example-org-title-factory/pull/52"},
+                    card_id="orphan-pr-example-org-title-factory-52",
                 )
                 self.assertIsNone(lane_m)
                 lane_m2, _ = sp.lane_model(
@@ -6454,7 +6454,7 @@ class TestRigOverflowToMac(unittest.TestCase):
                 "Run nvidia-smi and check GPU load\n",
                 "Host: rig (rig files)\n",
                 "Run puppeteer headless chrome e2e tests\n",
-                "Run ssh root@remote-vps status\n",
+                "Run ssh root@remotevps status\n",
             ):
                 self.assertIsNotNone(fm_mac.mac_ineligible_reason(cwd=td, task_text=bad_task), bad_task)
             # Local-only risks (service-deploy, kb-build, secrets, orders) stay on rig.
@@ -6641,7 +6641,7 @@ class TestRigOverflowToMac(unittest.TestCase):
             ag.BOAT_OFF = off
             cards = [
                 {"id": "c-m1", "s": "planned", "stack": "vertex", "t": "Overflow 1"},
-                {"id": "c-m2", "s": "planned", "stack": "glen-ross", "t": "Overflow 2"},
+                {"id": "c-m2", "s": "planned", "stack": "example-org", "t": "Overflow 2"},
                 {"id": "c-m3", "s": "planned", "stack": "vertex", "t": "Overflow 3 (over global cap)"},
                 {"id": "c-rig", "s": "planned", "stack": "vertex", "t": "Rig only", "risk": "service-deploy"},
                 {"id": "c-bo", "s": "planned", "stack": "vertex", "t": "Boat only", "boatOnly": "1"},
@@ -6654,11 +6654,11 @@ class TestRigOverflowToMac(unittest.TestCase):
                     mock.patch.object(ag.SP, "read_jsonl", return_value=[]), \
                     mock.patch.object(ag.SP, "boat_tabs", return_value=set()), \
                     mock.patch.object(ag.SP, "mac_tabs", return_value=set()), \
-                    mock.patch.object(ag.SP, "stack_caps", return_value={"vertex": 1, "glen-ross": 1}):
+                    mock.patch.object(ag.SP, "stack_caps", return_value={"vertex": 1, "example-org": 1}):
                 lanes = {}
                 free, detail = ag.free_slots(cards, conf, [], lanes=lanes, neon_open=True, boat_claude_open=False)
             self.assertEqual(lanes["vertex"], {"claude": 0, "neon": 0, "boatclaude": 0, "mac": 2})
-            self.assertEqual(lanes["glen-ross"], {"claude": 0, "neon": 0, "boatclaude": 0, "mac": 2})
+            self.assertEqual(lanes["example-org"], {"claude": 0, "neon": 0, "boatclaude": 0, "mac": 2})
             self.assertIn("mac 0/2", detail["vertex"])
 
             ctx = {

@@ -1,0 +1,1 @@
+Run an AAR for a brand-new repo that has no LESSONS.md yet: We forgot to run `prisma generate` after editing `schema.prisma`, so `tsc` failed with stale client types for 10 minutes until we realized the client needed regenerating.

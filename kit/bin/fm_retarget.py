@@ -2,7 +2,7 @@
 
 Card autoclear-retarget-blockedby-to-orphan-pr (incident 2026-12-05: autogrind-route-ci-config-to-rig
 went done after its Boat receipt while MR !257 stayed open under orphan-pr-omp-discord-bot-257;
-safo-review-sha-ci-config-glen-ross-title-factory saw its blocker as done and launched prematurely
+safo-review-sha-ci-config-example-org-title-factory saw its blocker as done and launched prematurely
 in Boat before MR !257 merged).
 
 Shared by kit/bin/fm-autoclear, kit/bin/fm-orphanheal, kit/bin/fm-prwatch, kit/bin/fm-jobwatch,

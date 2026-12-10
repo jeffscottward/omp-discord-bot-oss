@@ -1,9 +1,12 @@
 /**
  * One row format for every master-queue section (owner 2026-11-26, card mq-unified-rows; model: the Blockers rows of
  * card mq-blockers-compact).
- * - Top line: state emoji(s), title cut so ` · time · Card` stays on one line at iPhone width (375 px). The title
+ * - Top line: state emoji(s), title cut so ` · time · Chat` stays on one line at iPhone width (375 px). The title
  *   budget is the row width minus the width of everything else on the line; an emoji counts 2 cells, so a row with
  *   more emojis (Running) gets a shorter title.
+ * - Uniform links (owner 2026-12-09, card mq-links-uniform-and-stats-audit): the title ALWAYS links to the dashboard
+ *   card (`cardUrl`) when a card exists (plain text for cardless items); any Discord message/channel link renders
+ *   uniformly as a secondary ` · [Chat](<discord url>)` suffix on the top line.
  * - Sub-bullets: links (or short emoji-led notes), each with a leading emoji. No Status line: the top-line emoji is
  *   the state. Each bullet is its own indented line (card mq-blocks-trace-stacked).
  */
@@ -56,19 +59,18 @@ export type ItemRow = {
   icon: string;
   /** Title text (not yet cut, no markdown). */
   title: string;
-  /** URL the title opens. */
+  /** Optional Discord message/channel URL (shown as ` · [Chat](…)`), or non-Discord secondary URL (shown as `↗️ [Open](…)`). */
   link?: string;
   /** Time chip (age, clock time); "" = none. */
   when: string;
-  /** Dashboard card page; adds ` · [Card](…)`. */
+  /** Dashboard card page; the item title always links here when present. */
   cardUrl?: string;
-  /** Rank number formatted as fixed-width monospace prefix (e.g. "` 1.` "). */
   n?: number;
   /** Sub-bullets, each led by an emoji. Empty strings are dropped. */
   bullets?: string[];
 };
 
-/** Discord message or channel URL: the only link a row name may carry (owner 2026-11-26, msg 100000000000000207). */
+/** Discord message or channel URL: shown uniformly as the secondary ` · [Chat](…)` link on the top line. */
 export const DISCORD_URL = /^https:\/\/(?:\w+\.)?discord(?:app)?\.com\/channels\//;
 
 /** Fixed-width monospace rank prefix so main-item emojis align vertically across 1–99 in Discord's proportional font. */
@@ -76,26 +78,25 @@ export function rankPrefix(n?: number): string {
   return n !== undefined ? `\`${String(n).padStart(2, " ")}.\` ` : "";
 }
 
-/** Title budget for one row: width left after icon, rank, time and the Card suffix. */
+/** Title budget for one row: width left after icon, rank, time and optional Chat suffix. */
 export function titleBudget(r: Pick<ItemRow, "icon" | "when" | "cardUrl" | "n" | "link">): number {
-  const cardSuffix = r.cardUrl ? " · Card" : "";
-  const rest = `${rankPrefix(r.n)}${r.icon} ${r.when ? ` · ${r.when}` : ""}${cardSuffix}`;
+  const chatSuffix = r.link && DISCORD_URL.test(r.link) ? " · Chat" : "";
+  const rest = `${rankPrefix(r.n)}${r.icon} ${r.when ? ` · ${r.when}` : ""}${chatSuffix}`;
   return Math.max(TITLE_MIN, ROW_WIDTH - visWidth(rest));
 }
 
 /** The top line only (tests measure it). */
 export function topLine(r: ItemRow): string {
-  // Link rule (card mq-unified-rows): the name links a Discord message/channel when one exists, else the card's
-  // dashboard page so every title is clickable (owner 2026-12-01, card mq-title-card-link-fallback).
-  // Standing rule (owner 2026-11-07 card mq-card-link-all; reaffirmed 2026-12-01 msg 100000000000000208, card
-  // mq-blocked-missing-card-links): every row with a card ALWAYS ends its title line with ` · [Card](<…>)` so
-  // the Card link is always visible regardless of whether the title links Discord or the card page.
+  // Uniform link rule (owner 2026-12-09, card mq-links-uniform-and-stats-audit,
+  // https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001396703232):
+  // - Every collapsible section uses the exact same link contract: the item title ALWAYS links to its dashboard card
+  //   (`r.cardUrl`) when a card exists (plain text for cardless rows so a title never switches target).
+  // - Any Discord message/channel link (`r.link` matching DISCORD_URL) sits consistently as ` · [Chat](<…>)` on line 1.
   const discordLink = r.link && DISCORD_URL.test(r.link) ? r.link : undefined;
-  const link = discordLink ?? r.cardUrl;
   const short = cutTitle(r.title, titleBudget(r));
-  const title = link ? `[${short}](<${link}>)` : short;
-  const cardSuffix = r.cardUrl ? ` · [Card](<${r.cardUrl}>)` : "";
-  return `${rankPrefix(r.n)}${r.icon} ${title}${r.when ? ` · ${r.when}` : ""}${cardSuffix}`;
+  const title = r.cardUrl ? `[${short}](<${r.cardUrl}>)` : short;
+  const chatSuffix = discordLink ? ` · [Chat](<${discordLink}>)` : "";
+  return `${rankPrefix(r.n)}${r.icon} ${title}${r.when ? ` · ${r.when}` : ""}${chatSuffix}`;
 }
 
 /** Full row: top line, then the bullets, one indented line each. */

@@ -177,7 +177,7 @@ class FillOrderAndIdentifierTests(unittest.TestCase):
         for stack in ("vertex", "firstmate", "infra"):
             why_arm, _ = skip(CLEAN_TASK + "Verify defined_risk_v2 refuses BAG/combos (arm_gate.py).\n", stack=stack, risk="research")
             self.assertEqual(why_arm, "trading orders/arming")
-            why_crown, _ = skip(CLEAN_TASK + "Fix the Crown Macro copier email parser.\n", stack=stack, risk="code")
+            why_crown, _ = skip(CLEAN_TASK + "Fix the Market Newsletter copier email parser.\n", stack=stack, risk="code")
             self.assertEqual(why_crown, "Crown (disabled)")
 
     def test_hyphenated_trading_verbs_still_match_trading_action(self):
@@ -202,7 +202,7 @@ class CrossStackRealGateTests(unittest.TestCase):
             ("Arm Nautilus.", "trading orders/arming"),
             ("Arm exec-node.", "trading orders/arming"),
             ("Arm server for trading.", "trading orders/arming"),
-            ("Arm host remote-vps.", "trading orders/arming"),
+            ("Arm host remotevps.", "trading orders/arming"),
             ("Re-arm host now.", "trading orders/arming"),
             ("Re-arm container exec-node.", "trading orders/arming"),
             ("Arming servers for the open.", "trading orders/arming"),

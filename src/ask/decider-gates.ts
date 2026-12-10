@@ -61,7 +61,7 @@ export const TICKER_POSITION_RX =
 export const CONTEXT_TRADING_RULES: ContextTradingRule[] = [
   // Broker / trading host keywords: require a trading action verb or trading object in the same sentence.
   {
-    singleKeyword: /^(?:ibkr|tws|remote-vps)$/,
+    singleKeyword: /^(?:ibkr|tws|remotevps)$/,
     pairKeywords: [
       ["ib", "gateway"],
       ["interactive", "brokers"],

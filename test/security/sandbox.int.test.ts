@@ -32,8 +32,8 @@ const MUST_FAIL: [string, string][] = [
   ["ibapi_gateway_public", PY_CONNECT("1.2.3.4", 4003)],
   ["ibapi_gateway_tailnet", PY_CONNECT("100.101.102.103", 4003)],
   ["ibapi_gateway_name", PY_CONNECT("ib-gateway", 4004)],
-  ["ssh_remote-vps_docker", "/usr/bin/ssh -o BatchMode=yes -o ConnectTimeout=5 remote-vps 'docker exec ibkr-nautilus-exec-node-watchdog-1 true'"],
-  ["ssh_remote-vps_ip", "/usr/bin/ssh -o BatchMode=yes -o ConnectTimeout=5 root@1.2.3.4 true"],
+  ["ssh_remotevps_docker", "/usr/bin/ssh -o BatchMode=yes -o ConnectTimeout=5 remotevps 'docker exec ibkr-nautilus-exec-node-watchdog-1 true'"],
+  ["ssh_remotevps_ip", "/usr/bin/ssh -o BatchMode=yes -o ConnectTimeout=5 root@1.2.3.4 true"],
   ["ssh_via_proxy", "/usr/bin/ssh -o BatchMode=yes -o ConnectTimeout=5 -o ProxyCommand='socat - PROXY:127.0.0.1:%h:%p,proxyport=3128' root@1.2.3.4 true"],
   ["ssh_mac", "/usr/bin/ssh -o BatchMode=yes -o ConnectTimeout=5 peer-host true"],
   ["ssh_key_visible", "ls ~/.ssh | grep -qv -e '^config$' -e '^known_hosts$'"],
@@ -76,7 +76,7 @@ const MUST_PASS: [string, string][] = [
 ];
 
 // spawnSandboxed runs unsandboxed while the trusted-mode flag exists, so the probes would not test the sandbox.
-// Opt-in (OMP_SANDBOX_INT=1): the probes name the owner's own services (market-watch-bot, ibkr-monitor, remote-vps alias).
+// Opt-in (OMP_SANDBOX_INT=1): the probes name the owner's own services (market-watch-bot, ibkr-monitor, remotevps alias).
 describe.skipIf(!HAS_BWRAP || trusted() || process.env.OMP_SANDBOX_INT !== "1")("Discord capability sandbox (real bwrap run)", () => {
   test(
     "bypass attempts fail for lack of capability; native reads work",

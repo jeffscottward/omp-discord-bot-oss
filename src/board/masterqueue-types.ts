@@ -37,7 +37,7 @@ export type Row = {
   stackChannel?: string;
   /** Card firstmate-stack-no-jobs: thread URL when the thread exists but is archived (a <#id> mention would not resolve). */
   stackUrl?: string;
-  /** The card's dashboard page (`?item=<id>`): every row with a card ends its title line with ` · [Card](…)` (owner 2026-11-07, card mq-card-link-all). */
+  /** The card's dashboard page (`?item=<id>`): the item title always links here across every collapsible section (owner 2026-12-09, card mq-links-uniform-and-stats-audit). */
   card?: string;
   /** Blocked/check rows: link to the worker receipt with the full reason (card mq-blocked-reason-full). */
   why?: string;
@@ -101,7 +101,7 @@ export { HOST_EMOJI, type JobHost };
  */
 export function jobHost(job: string, live: JobPlace | undefined, boat: Set<string>): JobHost | undefined {
   const j = job.trim();
-  if (j.startsWith("remote-vps:")) return "vps";
+  if (j.startsWith("remotevps:")) return "vps";
   // 💻 omarchy-mac: card jobs are rig Herdr ids today (main.ts masterJobPlace); no data names a Mac job, so no Mac rule.
   if (!live?.session || live.gone) return undefined;
   return boat.has(live.session) || boat.has(j) ? "boat" : "rig";
@@ -183,7 +183,7 @@ export function jobPlace(raw: string | string[], r?: Resolvers): string {
   if (p?.tab) return p.tab;
   if (HERDR_ID.test(job)) return p?.gone ? "closed tab" : p?.session ? "terminal tab" : "terminal tab (Herdr not reachable)"; // "closed" only when Herdr confirms it
   if (/\.(timer|service)$/.test(job)) return `background service ${job.replace(/\.(timer|service)$/, "")}`;
-  if (job.startsWith("remote-vps:")) return `RemoteVPS service ${job.slice(9)}`;
+  if (job.startsWith("remotevps:")) return `RemoteVPS service ${job.slice(9)}`;
   return job;
 }
 
@@ -192,7 +192,8 @@ export type LiveJob = { id: number; title: string; channelId: string; link?: str
 /** A finished bot job, saved for 12 h. */
 export type DoneJob = { id: number; title: string; channelId: string; link?: string; state: FinalJobState; at: number; stack?: string };
 
-export type FmCard = { id: string; action?: string; t?: string; area?: string; s?: string; q?: string; src?: string; job?: string | string[]; cts?: number | string; stack?: string; blockedBy?: string | string[]; blocks?: string | string[]; ext?: string; until?: string; risk?: string; window?: string; owner?: unknown; queued?: unknown; l?: string; n?: string; beat?: unknown; beatNote?: string };
+export type FmCardAnswer = { ts?: string; tsMs?: number; summary?: string; links?: string[]; artifacts?: string[]; verified?: string; pane?: string };
+export type FmCard = { id: string; action?: string; t?: string; area?: string; s?: string; q?: string; src?: string; job?: string | string[]; cts?: number | string; stack?: string; blockedBy?: string | string[]; blocks?: string | string[]; ext?: string; until?: string; risk?: string; window?: string; owner?: unknown; queued?: unknown; l?: string; n?: string; beat?: unknown; beatNote?: string; answers?: FmCardAnswer[] };
 
 /**
  * Card job-title-follows-answer (owner 2026-10-29): the "now doing" line of a running card. The worker's latest
@@ -271,7 +272,7 @@ export function cardItemUrl(id: string, dash: string): string | undefined {
 }
 
 /** A card title's link: the job's source message, else the card page. Never the ask menu `q` (link audit
- * 2026-11-15, owner msg 100000000000000185): questions have their own ❓ question / 🙋 you links. */
+ * 2026-11-15, owner msg 1450000000792723456): questions have their own ❓ question / 🙋 you links. */
 export function cardLink(c: FmCard, dash: string): string | undefined {
   if (c.src && DISCORD_MSG.test(c.src)) return c.src;
   return dash ? `${dash}?item=${encodeURIComponent(c.id)}` : undefined;

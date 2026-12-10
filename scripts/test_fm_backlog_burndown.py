@@ -14,7 +14,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 FM = os.path.join(HERE, "..", "kit", "bin", "fm")
-G = "100000000000000103"
+G = "1450000000008388608"
 fails = []
 
 
@@ -33,7 +33,7 @@ def main():
         json.dump({"items": [
             {"id": "open1", "t": "Vertex CI flaky browser test timeout scale", "s": "backlog", "area": "vertex", "cts": 1795000000000},
             {"id": "old0", "t": "restored", "s": "done", "cts": 0, "by": "pre-sweep (restored)",
-             "src": f"https://discord.com/channels/{G}/2/100000000000000129"},
+             "src": f"https://discord.com/channels/{G}/2/1450000000931135488"},
             {"id": "old1", "t": "restored 2", "s": "done", "changed": "2026-10-18 19:13"},
         ]}, f)
     with open(os.path.join(st, "spawned.jsonl"), "w") as f:
@@ -220,13 +220,13 @@ def main():
           "ambiguous full paths with duplicate basename fail closed (r2 P1)")
     # 12. Card autogrind-route-ci-config-to-rig: ci-config follow-up gets host=rig + rigNeed (never downstream repo),
     #     while meta-dev follow-up card naming omp-discord-bot does NOT falsely get host=rig.
-    gr_tf = os.path.join(d, "Github", "glen-ross", "glen-ross-title-factory")
+    gr_tf = os.path.join(d, "Github", "example-org", "example-org-title-factory")
     os.makedirs(gr_tf, exist_ok=True)
     subprocess.run(["git", "init", "-q", gr_tf], check=True)
     r = run(job_home, "add", "mr14", "backlog", "meta-dev",
-            "Review freshness check: wire review-freshness job into glen-ross-title-factory.yml in owner/ci-config and land PR (Host: rig)",
+            "Review freshness check: wire review-freshness job into example-org-title-factory.yml in owner/ci-config and land PR (Host: rig)",
             "--why-not-fixed",
-            "other-repo: live CI runs from glen-ross-title-factory.yml in owner/ci-config (Host: rig)", cwd=d)
+            "other-repo: live CI runs from example-org-title-factory.yml in owner/ci-config (Host: rig)", cwd=d)
     c14 = card("mr14") or {}
     check(r.returncode == 0 and c14.get("host") == "rig" and "owner/ci-config" in str(c14.get("rigNeed") or "")
           and "repo" not in c14,
@@ -235,14 +235,14 @@ def main():
     os.makedirs(ci_dir, exist_ok=True)
     subprocess.run(["git", "init", "-q", ci_dir], check=True)
     r = run(job_home, "add", "mr15", "backlog", "meta-dev",
-            "Review freshness check: wire review-freshness job into glen-ross-title-factory.yml in owner/ci-config (Host: rig)",
+            "Review freshness check: wire review-freshness job into example-org-title-factory.yml in owner/ci-config (Host: rig)",
             "--why-not-fixed",
-            "other-repo: wire into glen-ross-title-factory.yml in owner/ci-config (Host: rig)", cwd=d)
+            "other-repo: wire into example-org-title-factory.yml in owner/ci-config (Host: rig)", cwd=d)
     c15 = card("mr15") or {}
     check(r.returncode == 0 and c15.get("host") == "rig" and "owner/ci-config" in str(c15.get("rigNeed") or "")
           and c15.get("repo") == os.path.realpath(ci_dir),
           f"cloned ci-config follow-up gets repo=ci-config + host=rig + rigNeed ({c15})")
-    # Filed from a glen-ross-title-factory pane (not omp-discord-bot) so caller_repo is gr_tf, as on the real card.
+    # Filed from a example-org-title-factory pane (not omp-discord-bot) so caller_repo is gr_tf, as on the real card.
     with open(items) as f:
         data = json.load(f)
     for it in data["items"]:
@@ -260,10 +260,10 @@ def main():
           f"meta-dev card about ci-config gets repo=omp-discord-bot and no host=rig ({c16})")
     # Review r1 P1 #2 & P2 #11: note-only ci-config target (with "Not fixed on the spot") and --host rig without --rig-need
     r = run(job_home, "add", "mr17", "backlog", "meta-dev",
-            "Wire review-freshness CI job for glen-ross-title-factory",
+            "Wire review-freshness CI job for example-org-title-factory",
             "--host", "rig",
             "--why-not-fixed",
-            "other-repo: wire review-freshness into glen-ross-title-factory.yml in owner/ci-config",
+            "other-repo: wire review-freshness into example-org-title-factory.yml in owner/ci-config",
             cwd=gr_tf)
     c17 = card("mr17") or {}
     check(r.returncode == 0 and c17.get("host") == "rig" and "owner/ci-config" in str(c17.get("rigNeed") or "")
@@ -331,7 +331,7 @@ def main():
     check(r.returncode == 0 and "2 card(s) would change" in r.stdout and card("old0")["cts"] == 0, "repair-cts --dry-run writes nothing")
     r = run(base, "repair-cts")
     o0, o1 = card("old0"), card("old1")
-    check(o0["cts"] == 1795184298562 and o0["ctsSrc"] == "src" and o0["doneAt"] == o0["cts"] and o0["by"] == "pre-sweep (restored)",
+    check(o0["cts"] == 1765777339919 and o0["ctsSrc"] == "src" and o0["doneAt"] == o0["cts"] and o0["by"] == "pre-sweep (restored)",
           f"cts from the src snowflake, by kept: {o0}")
     check(o1["ctsSrc"] == "changed" and o1["cts"] > 0, "cts from `changed` when there is no link")
     r = run(base, "repair-cts")

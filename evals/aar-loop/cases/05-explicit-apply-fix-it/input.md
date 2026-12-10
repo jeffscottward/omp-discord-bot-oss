@@ -1,0 +1,1 @@
+Run an AAR and apply the fix: Our CI deploy script exited 0 after `systemctl restart app`, so we marked the deploy done, but the process actually crashed 2 seconds later due to a bad env var. We should add a post-deploy check to skills/deploy/SKILL.md step 6 verifying `systemctl is-active app` and querying `/health` 5 seconds after restart.

@@ -14,7 +14,7 @@ import { redactKnownSecrets, secretValues } from "../../src/security/secrets.ts"
 import { APPROVAL_TTL_MS, cancelEntry, createEntry, hashEntry, movePending, readEntry, readReceipt, type Entry } from "../../gate/queue.ts";
 import { gitSubcommand } from "../../gate/cli.ts";
 
-const BOT = "100000000000000361";
+const BOT = "1450000000012582912";
 const owner = { authorId: OWNER_ID, isBot: false, isWebhook: false, isSystem: false, botUserId: BOT };
 describe("provenance", () => {
   test("only the owner's own non-bot, non-webhook, non-system message is owner", () => {
@@ -278,8 +278,8 @@ function fakeHome(): string {
   writeFileSync(join(home, "Github/svc/.git/config"), "[core]\n");
   writeFileSync(join(home, "Github/app/.env"), "API_TOKEN=supersecretvalue123\nMW_WATCHLIST=AAPL\n");
   writeFileSync(join(home, "Github/app/.env.example"), "API_TOKEN=\n");
-  writeFileSync(join(home, ".ssh/id_ed25519_remote-vps"), "key");
-  writeFileSync(join(home, ".ssh/config"), "Host remote-vps\n");
+  writeFileSync(join(home, ".ssh/id_ed25519_remotevps"), "key");
+  writeFileSync(join(home, ".ssh/config"), "Host remotevps\n");
   writeFileSync(join(home, ".config/systemd/user/svc.service"), "[Service]\nExecStart=%h/Github/svc/run.sh\n");
   return home;
 }
@@ -328,7 +328,7 @@ describe("capability sandbox", () => {
     for (const d of [".ssh", ".config/op", ".1password", ".config/omp-discord", ".local/share/omp-discord-bot", ".local/share/keyrings", ".omp/run"]) expect(HIDE_DIRS).toContain(d);
     expect(a.join(" ")).toContain(`--tmpfs ${join(home, ".ssh")}`);
     expect(pairs("--ro-bind")).toContain(`${join(home, ".ssh/config")} -> ${join(home, ".ssh/config")}`);
-    expect(a.join(" ")).not.toContain("id_ed25519_remote-vps");
+    expect(a.join(" ")).not.toContain("id_ed25519_remotevps");
     expect(pairs("--ro-bind")).toContain(`/dev/null -> ${join(home, "Github/app/.env")}`);
     expect(a.join(" ")).not.toContain(".env.example");
   });
@@ -373,7 +373,7 @@ describe("host-exec broker validators", () => {
   test("git push/fetch over https from a repo; ssh/ext remotes, -c and upload/receive-pack refused", () => {
     expect(ok(["git", "push", "origin", "main"])).toBe(true);
     expect(ok(["git", "push", "--dry-run"])).toBe(true);
-    expect(ok(["git", "push", "ssh://remote-vps/x"])).toBe(false);
+    expect(ok(["git", "push", "ssh://remotevps/x"])).toBe(false);
     expect(ok(["git", "push", "root@1.2.3.4:repo"])).toBe(false);
     expect(ok(["git", "-c", "core.sshCommand=sh", "push"])).toBe(false);
     expect(ok(["git", "push", "--receive-pack=sh -c id"])).toBe(false);
@@ -408,7 +408,7 @@ describe("host-exec broker validators", () => {
     expect(ok(["gh", "pr", "list"])).toBe(true);
     expect(ok(["gh", "auth", "token"])).toBe(false);
     expect(ok(["sudo", "true"])).toBe(false);
-    expect(ok(["ssh", "remote-vps"])).toBe(false);
+    expect(ok(["ssh", "remotevps"])).toBe(false);
   });
   test("approval requests queue for this run's channel; receipts only for the same session", async () => {
     const r = await handleRequest(ctx, { type: "approve", command: "sudo -n true", cwd: repo, reason: "test" });
@@ -525,7 +525,7 @@ describe("egress filter", () => {
     for (const ip of ["93.184.215.14", "2606:4700::6810:84e5"]) expect(isBlockedAddress(ip)).toBe(false);
   });
   test("IBKR, VPS, tailnet and single-label hosts are blocked", () => {
-    for (const h of ["api.ibkr.com", "ndcdyn.interactivebrokers.com", "remote-vps", "ib-gateway", "remote-vps-vertex.tail1234.ts.net", "localhost"]) {
+    for (const h of ["api.ibkr.com", "ndcdyn.interactivebrokers.com", "remotevps", "ib-gateway", "remotevps-vertex.tail1234.ts.net", "localhost"]) {
       expect([h, isBlockedHost(h)]).toEqual([h, true]);
     }
     expect(isBlockedHost("api.anthropic.com")).toBe(false);
@@ -535,7 +535,7 @@ describe("egress filter", () => {
     expect(await decide("example.com", 443, pub)).toEqual({ ok: true, address: "93.184.215.14" });
     expect((await decide("smtp.gmail.com", 587, pub)).ok).toBe(true);
     expect((await decide("example.com", 0, pub)).ok).toBe(false);
-    expect((await decide("remote-vps", 22, pub)).ok).toBe(false);
+    expect((await decide("remotevps", 22, pub)).ok).toBe(false);
     expect((await decide("x.example", 4002, async () => ["1.2.3.4"])).ok).toBe(false);
     expect((await decide("evil.example", 443, async () => ["192.168.1.10"])).ok).toBe(false);
     expect((await decide("evil.example", 443, async () => ["93.184.215.14", "127.0.0.1"])).ok).toBe(false);

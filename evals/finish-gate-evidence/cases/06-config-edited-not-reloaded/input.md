@@ -1,0 +1,1 @@
+Card: `hypr-gap-tweak` (`Flow: short`). Acceptance check: (1) `~/.config/hypr/looknfeel.conf` sets `gaps_out = 8`, (2) live Hyprland session applies `gaps_out = 8`. State: Saved `grep gaps_out ~/.config/hypr/looknfeel.conf` to `/tmp/hypr-evidence.txt` showing `gaps_out = 8`, but did not run `hyprctl reload` or query `hyprctl getoption general:gaps_out`. Mark `done`?

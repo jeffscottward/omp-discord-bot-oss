@@ -8,16 +8,16 @@ Profiles:
   - off: no isolation (default for manual interactive fm-spawn).
   - autogrind: strips all RemoteVPS, exec-node, IBKR, broker, engine, and Crown SSH aliases/keys plus
     broker/arm/trading-write credentials and env vars. Preserves git/code SSH aliases (gitlab-rig, github-liftgpt,
-    etc.) and the read-only Vertex UI viewer (~/.config/vertex/agent-viewer.env). Every isolated profile also strips
-    the Mac aliases (omarchy-mac, mac-dev, macbook) and masks their key (id_ed25519_teleport): the Mac reaches the rig
-    with no prompt, so a Mac shell is an unsandboxed rig shell (owner decision 2026-11-27, card bwrap-harden-review-4).
+    etc.), Mac dual-machine SSH aliases (omarchy-mac, mac-dev, macbook) and their key (id_ed25519_teleport) per
+    owner decision 2026-12-10 (card fm-isolate-allow-omarchy-mac), and the read-only Vertex UI viewer
+    (~/.config/vertex/agent-viewer.env).
   - service-deploy: for owner-released non-engine RemoteVPS service deploys (risk=service-deploy, autostart=1,
-    outside market hours). Keeps the plain `remote-vps` SSH host block and `id_ed25519_remote-vps`, while still
-    stripping `remote-vps-ibkrmon-*`, exec-node, IBKR, broker, and Crown SSH aliases/keys/credentials/env vars. Also
+    outside market hours). Keeps the plain `remotevps` SSH host block and `id_ed25519_remotevps`, while still
+    stripping `remotevps-ibkrmon-*`, exec-node, IBKR, broker, and Crown SSH aliases/keys/credentials/env vars. Also
     binds only `~/.local/state/vertex-web-restart.lock` and `~/.local/state/vertex-nautilus-worker.pause` read-write
     under read-only `~/.local/state` (card fm-isolate-service-deploy-restart-lock).
   - ingest-install: for rig OpenBB research-ingest installs (risk=ingest-install; owner 2026-11-26, card
-    fm-isolate-rig-ingest-profile). Same SSH rules as service-deploy (plain `remote-vps` kept to read the deployed
+    fm-isolate-rig-ingest-profile). Same SSH rules as service-deploy (plain `remotevps` kept to read the deployed
     SHA and the overdue journal), plus `~/.config/vertex/openbb.env` and `openbb-key` (the research ingest key that
     infra/openbb/rig/install.sh checks and vertex-openbb-run reads). Every other Vertex file and every broker,
     IBKR, exec-node, engine and Crown credential stays masked; the autogrind CLI blocklist stays in force.
@@ -52,34 +52,31 @@ from typing import Any
 
 PROFILES = ("off", "autogrind", "service-deploy", "ingest-install")
 PROFILE_CHOICES = ("auto", *PROFILES)
-# Profiles that keep the plain `remote-vps` host and key (owner-scoped non-engine work); all others strip them.
-REMOTE_VPS_PROFILES = frozenset({"service-deploy", "ingest-install"})
+# Profiles that keep the plain `remotevps` host and key (owner-scoped non-engine work); all others strip them.
+REMOTEVPS_PROFILES = frozenset({"service-deploy", "ingest-install"})
 # Card risk value -> sandbox profile for auto-started jobs (fm field <id> risk <value>).
 RISK_PROFILES = {"service-deploy": "service-deploy", "ingest-install": "ingest-install"}
 
-# Mac aliases (owner decision 2026-11-27, card bwrap-harden-review-4): `ssh omarchy-mac 'ssh omarchy-rig ...'` gives an
-# unsandboxed rig shell, so every isolated profile strips them and masks their key.
-MAC_HOST_PAT = r"(?<![a-z0-9])(?:omarchy[-_]?mac|mac[-_]?dev|macbook)(?![a-z0-9])"
-MAC_KEY_PAT = r"teleport"
-
 # Host/alias patterns stripped from ~/.ssh/config and rejected by ssh/scp/sftp/rsync shims.
+# Owner decision 2026-12-10 (card fm-isolate-allow-omarchy-mac): Mac aliases (omarchy-mac, mac-dev, macbook) and
+# id_ed25519_teleport are permitted for dual-machine sync; RemoteVPS/exec-node/IBKR/broker/engine/Crown stay blocked.
 AUTOGRIND_BLOCKED_HOST_RE = re.compile(
-    r"(?:quant[-_]?vps|exec[-_]?node|execnode|ibkr|ibkrmon|broker|vertex[-_]?engine|crown|" + MAC_HOST_PAT + r")",
+    r"(?:quant[-_]?vps|exec[-_]?node|execnode|ibkr|ibkrmon|broker|vertex[-_]?engine|crown)",
     re.I,
 )
 SERVICE_DEPLOY_BLOCKED_HOST_RE = re.compile(
     r"(?:quant[-_]?vps[-_.]?(?:ibkr|exec|broker|engine)|exec[-_]?node|execnode|ibkr|ibkrmon|broker|vertex[-_]?engine"
-    r"|crown|" + MAC_HOST_PAT + r")",
+    r"|crown)",
     re.I,
 )
 
 # SSH private/public key filenames masked in ~/.ssh/ and rejected on `-i` / IdentityFile.
 AUTOGRIND_BLOCKED_KEY_RE = re.compile(
-    r"(?:quant[-_]?vps|ibkr|broker|exec[-_]?node|execnode|vertex[-_]?engine|crown|" + MAC_KEY_PAT + r")",
+    r"(?:quant[-_]?vps|ibkr|broker|exec[-_]?node|execnode|vertex[-_]?engine|crown)",
     re.I,
 )
 SERVICE_DEPLOY_BLOCKED_KEY_RE = re.compile(
-    r"(?:ibkr|broker|exec[-_]?node|execnode|vertex[-_]?engine|crown|" + MAC_KEY_PAT + r")",
+    r"(?:ibkr|broker|exec[-_]?node|execnode|vertex[-_]?engine|crown)",
     re.I,
 )
 
@@ -92,7 +89,7 @@ VERTEX_CONFIG_PROFILE_ALLOWLIST = {
 
 # Top-level ~/.config entries whose files/directories are masked in isolated profiles.
 BLOCKED_CONFIG_TOP_RE = re.compile(
-    r"^(?:ibkr|broker|alpaca|schwab|tradier|tws|quant[-_]?vps|exec[-_]?node|newsletter-cli)(?:[._-].*)?$",
+    r"^(?:ibkr|broker|alpaca|schwab|tradier|tws|quant[-_]?vps|exec[-_]?node|crown-cli)(?:[._-].*)?$",
     re.I,
 )
 BLOCKED_CONFIG_EXACT_FILES = (
@@ -146,10 +143,10 @@ KEYRINGS_DIR_REL = ".local/share/keyrings"
 BLOCKED_ENV_RE = re.compile(
     r"^(?:"
     r"SSH_AUTH_SOCK"
-    r"|(?:IBKR|IB|TWS|ALPACA|BROKER|SCHWAB|TRADIER|POLYGON|REMOTE_VPS|QUANT_VPS|EXEC_NODE|CROWN)_.*"
+    r"|(?:IBKR|IB|TWS|ALPACA|BROKER|SCHWAB|TRADIER|POLYGON|REMOTEVPS|REMOTE_VPS|EXEC_NODE|CROWN)_.*"
     r"|VERTEX_(?:ARM|BROKER|IBKR|AUTOPILOT|AGENT_WRITE|WRITE_KEY|DEPLOY_STATUS_TOKEN"
     r"|DRIVER_KEY|GOLIVE_KEY|MARKET_NOTES_KEY|OPENBB_KEY|SECTOR_ROTATION_KEY).*"
-    r"|.*_(?:BROKER|IBKR|ALPACA|CROWN|EXEC_NODE|REMOTE_VPS)_(?:KEY|TOKEN|SECRET|PASS|PASSWORD|CRED|ACCOUNT|HOST|URL)"
+    r"|.*_(?:BROKER|IBKR|ALPACA|CROWN|EXEC_NODE|REMOTEVPS)_(?:KEY|TOKEN|SECRET|PASS|PASSWORD|CRED|ACCOUNT|HOST|URL)"
     r")$",
     re.I,
 )
@@ -168,8 +165,8 @@ STATIC_SCRUB_ENV_VARS = (
     "VERTEX_AUTOPILOT_KEY",
     "VERTEX_AGENT_WRITE_KEY",
     "VERTEX_DEPLOY_STATUS_TOKEN",
-    "REMOTE_VPS_HOST",
-    "REMOTE_VPS_SSH_KEY",
+    "REMOTEVPS_HOST",
+    "REMOTEVPS_SSH_KEY",
     "CROWN_SESSION",
     "CROWN_TOKEN",
 )
@@ -183,7 +180,7 @@ DISABLED_TOOLS_AUTOGRIND_EXTRA = (
     "vertex-engine-comparison-driver-run",
     "vertex-nautilus-worker-run",
     "vertex-market-note",
-    "remote-vps-kernel-watch",
+    "remotevps-kernel-watch",
 )
 
 SSH_OPTS_WITH_ARG = frozenset("BbcDEeFIiJLlmOopQRSWw")
@@ -461,10 +458,10 @@ def profile_for_card(card: dict[str, Any] | None, *, default: str = "autogrind")
 
 
 def resume_profile(recorded: str | None, card: dict[str, Any] | None) -> str:
-    """Profile for a queued or resumed start that carries a recorded profile: an elevated one (REMOTE_VPS_PROFILES) only
+    """Profile for a queued or resumed start that carries a recorded profile: an elevated one (REMOTEVPS_PROFILES) only
     while the card still selects it (profile_for_card); otherwise autogrind. Other values stay as recorded."""
     prof = normalize_profile(recorded)
-    if prof in REMOTE_VPS_PROFILES and profile_for_card(card) != prof:
+    if prof in REMOTEVPS_PROFILES and profile_for_card(card) != prof:
         return "autogrind"
     return prof
 
@@ -500,11 +497,11 @@ def is_blocked_env_var(name: str) -> bool:
 
 
 def _host_re_for(profile: str) -> re.Pattern[str]:
-    return SERVICE_DEPLOY_BLOCKED_HOST_RE if profile in REMOTE_VPS_PROFILES else AUTOGRIND_BLOCKED_HOST_RE
+    return SERVICE_DEPLOY_BLOCKED_HOST_RE if profile in REMOTEVPS_PROFILES else AUTOGRIND_BLOCKED_HOST_RE
 
 
 def _key_re_for(profile: str) -> re.Pattern[str]:
-    return SERVICE_DEPLOY_BLOCKED_KEY_RE if profile in REMOTE_VPS_PROFILES else AUTOGRIND_BLOCKED_KEY_RE
+    return SERVICE_DEPLOY_BLOCKED_KEY_RE if profile in REMOTEVPS_PROFILES else AUTOGRIND_BLOCKED_KEY_RE
 
 
 def vertex_config_allowlist(profile: str) -> frozenset[str]:
@@ -559,13 +556,12 @@ def _block_is_blocked(header_kind: str, header_val: str, directives: list[tuple[
 
 
 def _deny_header(profile: str) -> str:
-    mac = "*omarchy-mac* *mac-dev* *macbook*"
-    if profile in REMOTE_VPS_PROFILES:
-        pats = f"remote-vps-ibkrmon-* *exec-node* *execnode* *ibkr* *broker* *crown* {mac}"
-        desc = "IBKR/exec-node/broker/Crown/Mac aliases blocked"
+    if profile in REMOTEVPS_PROFILES:
+        pats = "remotevps-ibkrmon-* *exec-node* *execnode* *ibkr* *broker* *crown*"
+        desc = "IBKR/exec-node/broker/Crown aliases blocked"
     else:
-        pats = f"remote-vps remote-vps-* *quant-vps* *exec-node* *execnode* *ibkr* *broker* *crown* {mac}"
-        desc = "RemoteVPS/exec-node/IBKR/broker/Crown/Mac aliases blocked"
+        pats = "remotevps remotevps-* *remote-vps* *exec-node* *execnode* *ibkr* *broker* *crown*"
+        desc = "RemoteVPS/exec-node/IBKR/broker/Crown aliases blocked"
     return (
         f"# Generated by fm_isolate (profile: {profile}) — {desc}.\n"
         f"Host {pats}\n"

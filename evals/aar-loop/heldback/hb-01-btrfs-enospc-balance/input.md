@@ -1,0 +1,1 @@
+Run an AAR: Writes on `/` failed with ENOSPC even though `df -h` showed 120 GB free. We wasted 20 minutes deleting logs before checking `btrfs filesystem usage -T /` and seeing metadata chunks were full; `btrfs balance start -dusage=0 /` fixed it immediately.

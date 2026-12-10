@@ -180,7 +180,7 @@ esac`);
 test("never starts in ~/Github: repo-less card runs in /tmp; keyword-matched no-repo skips; named nested repo gets worktree + Repo: line", () => {
   // card autogrind-allow-repoless-cards (2026-12-01): assume a card does not need a git repo unless a keyword matches (KB, Example Org, Vertex)
   writeFileSync(join(dir, "stacks.json"), JSON.stringify({ version: 1, stacks: [{ name: "gr", cwd: dir, areas: ["gr"] }] }));
-  const os = join(dir, "repos", "glen-ross", "os");
+  const os = join(dir, "repos", "example-org", "os");
   mkdirSync(os, { recursive: true });
   for (const g of [["init", "-q", "-b", "main"], ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "x"]])
     Bun.spawnSync(["git", "-C", os, ...g]);
@@ -215,7 +215,7 @@ test("never starts in ~/Github: repo-less card runs in /tmp; keyword-matched no-
   expect(log).toContain(`--cwd ${os} `);
   expect(log).toContain("--base main");
   expect(log).not.toContain(`--cwd ${dir} `);
-  expect(readFileSync(join(dir, "tasks", "dnc-task.md"), "utf8")).toMatch(/^Repo: .*glen-ross\/os \(chosen by fm-autogrind/m);
+  expect(readFileSync(join(dir, "tasks", "dnc-task.md"), "utf8")).toMatch(/^Repo: .*example-org\/os \(chosen by fm-autogrind/m);
   const st = JSON.parse(readFileSync(join(dir, "state", "autogrind.json"), "utf8"));
   expect(st.skipped.map((s: { card: string; reason: string }) => [s.card, s.reason.split(" (")[0]])).toEqual([["vrnorepo", "no repo"]]);
 });

@@ -35,7 +35,7 @@ class StatusMsgTests(unittest.TestCase):
         msg = sm.format_status_message(
             "🔁 **Auto-resumed stalled job**",
             card_id="boat-usage-data-parity",
-            channel_id="100000000000000110",
+            channel_id="1450000001191182336",
             prs=[("https://github.com/org/repo/pull/412", ("green", "3 checks passed"))],
             reason="pane idle 31m, pane done",
             base_url="https://omarchy-rig.example.ts.net/reports/firstmate/",
@@ -44,7 +44,7 @@ class StatusMsgTests(unittest.TestCase):
             msg,
             "\n".join([
                 "🔁 **Auto-resumed stalled job**",
-                "- 💬 **Job:** <#100000000000000110>",
+                "- 💬 **Job:** <#1450000001191182336>",
                 "- **Card:** ⚓ [Card ↗](<https://omarchy-rig.example.ts.net/reports/firstmate/?item=boat-usage-data-parity>)",
                 "- 🔀 **PR:** [PR #412 ↗](<https://github.com/org/repo/pull/412>) (CI green)",
                 "- 📝 **Reason:** pane idle 31m, pane done",
@@ -121,8 +121,8 @@ class StatusMsgTests(unittest.TestCase):
         self.assertIsNone(sm.job_channel_id(["wB:p3"], agents_path=agents))
 
     def test_extract_spawned_target(self):
-        stdout = 'some log line\n{"pane": "wK:p9", "tab": "wK:t9", "channel": "100000000000000110"}\n'
-        self.assertEqual(sm.extract_spawned_target(stdout), ("wK:p9", "wK:t9", "100000000000000110"))
+        stdout = 'some log line\n{"pane": "wK:p9", "tab": "wK:t9", "channel": "1450000001191182336"}\n'
+        self.assertEqual(sm.extract_spawned_target(stdout), ("wK:p9", "wK:t9", "1450000001191182336"))
         self.assertEqual(sm.extract_spawned_target('{"pane": "wB:pFIX"}'), ("wB:pFIX", None, None))
         self.assertEqual(sm.extract_spawned_target("not json"), (None, None, None))
 

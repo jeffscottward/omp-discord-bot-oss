@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   formatMovedMessageParts,
   forwardMasterQueueMessage,
+  resolveForwardSourceChannelIds,
   shouldForwardMasterQueueMessage,
   type ForwardAttachment,
   type ForwardSourceMessage,
@@ -11,11 +12,11 @@ import {
 } from "../../src/board/master-queue-forward.ts";
 import { canRouteFirstmateMessage } from "../../src/router/router.ts";
 
-const CFG: MasterQueueForwardConfig = {
+const CFG = {
   masterQueueChannelId: "mq-chan-1",
   firstmateChannelId: "fm-chan-1",
   ownerId: "owner-1",
-};
+} satisfies MasterQueueForwardConfig;
 
 function makeSource(overrides: Partial<ForwardSourceMessage> = {}): {
   msg: ForwardSourceMessage;
@@ -322,6 +323,85 @@ describe("forwardMasterQueueMessage", () => {
         asOwner: { fromMasterQueue: true, restored: true },
         text: "restored turn",
       }),
+    ).toBe(false);
+  });
+
+  test("resolveForwardSourceChannelIds deduplicates, skips empty strings, and excludes FIRSTMATE", () => {
+    expect(
+      resolveForwardSourceChannelIds({
+        masterQueueChannelId: "mq-chan-1",
+        sourceChannelIds: ["mq-chan-1", "fj-chan-1", "usage-chan-1", "", "fm-chan-1"],
+        firstmateChannelId: "fm-chan-1",
+        ownerId: "owner-1",
+      }),
+    ).toEqual(["mq-chan-1", "fj-chan-1", "usage-chan-1"]);
+    expect(
+      resolveForwardSourceChannelIds({
+        sourceChannelIds: ["fj-chan-1", "usage-chan-1"],
+        firstmateChannelId: "",
+        ownerId: "owner-1",
+      }),
+    ).toEqual([]);
+  });
+
+  test("forwards owner messages from finished-jobs and usage channels with accurate source mentions", async () => {
+    const multiCfg: MasterQueueForwardConfig = {
+      sourceChannelIds: ["mq-chan-1", "fj-chan-1", "usage-chan-1"],
+      firstmateChannelId: CFG.firstmateChannelId,
+      ownerId: CFG.ownerId,
+    };
+
+    for (const [channelId, text] of [
+      ["mq-chan-1", "check master queue"],
+      ["fj-chan-1", "reopen the finished card"],
+      ["usage-chan-1", "check claude quota"],
+    ] as const) {
+      const { msg, calls } = makeSource({ channelId, content: text });
+      const { deps, sent, routed } = makeDeps(calls.order);
+
+      expect(shouldForwardMasterQueueMessage(msg, multiCfg)).toBe(true);
+      const res = await forwardMasterQueueMessage(msg, multiCfg, deps);
+
+      expect(res).toEqual({
+        handled: true,
+        movedMessageId: "fm-msg-1",
+        deletedOriginal: true,
+        routed: "firstmate",
+      });
+      expect(sent[0]!.content).toBe(`↪️ Moved from <#${channelId}>:\n${text}`);
+      expect(calls.deleted).toBe(1);
+      expect(calls.order).toEqual(["fm-send", "delete", "route"]);
+      expect(routed[0]!.input).toMatchObject({
+        authorId: CFG.ownerId,
+        text,
+        fromMasterQueue: true,
+        live: true,
+      });
+    }
+  });
+
+  test("rejects bot, webhook, non-owner, and FIRSTMATE messages when using sourceChannelIds", () => {
+    const multiCfg: MasterQueueForwardConfig = {
+      sourceChannelIds: ["mq-chan-1", "fj-chan-1", "usage-chan-1", "fm-chan-1", ""],
+      firstmateChannelId: "fm-chan-1",
+      ownerId: "owner-1",
+    };
+    for (const channelId of ["fj-chan-1", "usage-chan-1"]) {
+      expect(
+        shouldForwardMasterQueueMessage({ channelId, author: { id: "owner-1", bot: true }, webhookId: null }, multiCfg),
+      ).toBe(false);
+      expect(
+        shouldForwardMasterQueueMessage({ channelId, author: { id: "owner-1", bot: false }, webhookId: "wh-1" }, multiCfg),
+      ).toBe(false);
+      expect(
+        shouldForwardMasterQueueMessage({ channelId, author: { id: "other-user", bot: false }, webhookId: null }, multiCfg),
+      ).toBe(false);
+    }
+    expect(
+      shouldForwardMasterQueueMessage({ channelId: "fm-chan-1", author: { id: "owner-1", bot: false }, webhookId: null }, multiCfg),
+    ).toBe(false);
+    expect(
+      shouldForwardMasterQueueMessage({ channelId: "other-chan", author: { id: "owner-1", bot: false }, webhookId: null }, multiCfg),
     ).toBe(false);
   });
 });

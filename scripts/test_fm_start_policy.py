@@ -46,15 +46,15 @@ class ArmedPolicyTest(unittest.TestCase):
         self.assertEqual(P.armable(gates_svc, card_svc, now=TUE), [])
 
         # Card with time hold and approvable hard hold (secrets) -> armable with ['secrets']
-        card_sec = {"id": "c2", "window": "remote-vps-deploy"}
+        card_sec = {"id": "c2", "window": "remotevps-deploy"}
         gates_sec = [
-            {"rule": "window", "reason": "waits for the remote-vps-deploy window", "eta": "16:00 ET"},
+            {"rule": "window", "reason": "waits for the remotevps-deploy window", "eta": "16:00 ET"},
             {"rule": "secrets", "reason": "needs secrets/sign-in not on the rig", "kind": "unsafe"},
         ]
         self.assertEqual(P.armable(gates_sec, card_sec, now=TUE), ["secrets"])
 
         # Card with unapprovable hard hold (orders/arming) -> not armable (None)
-        card_ord = {"id": "c3", "window": "remote-vps-deploy", "risk": "orders"}
+        card_ord = {"id": "c3", "window": "remotevps-deploy", "risk": "orders"}
         gates_ord = [
             {"rule": "window", "reason": "waits for window"},
             {"rule": "arming", "reason": "trading orders/arming", "kind": "unsafe"},
@@ -70,8 +70,8 @@ class ArmedPolicyTest(unittest.TestCase):
         self.assertIsNone(P.armable(gates_svc, card_already, now=TUE))
 
         # Card with time hold but requiring isolate-off -> not armable (None)
-        card_iso_win = {"id": "c6", "window": "remote-vps-deploy", "n": "Needs an unsandboxed host run (--isolate off)"}
-        gates_win = [{"rule": "window", "reason": "waits for the remote-vps-deploy window", "eta": "16:00 ET"}]
+        card_iso_win = {"id": "c6", "window": "remotevps-deploy", "n": "Needs an unsandboxed host run (--isolate off)"}
+        gates_win = [{"rule": "window", "reason": "waits for the remotevps-deploy window", "eta": "16:00 ET"}]
         self.assertIsNone(P.armable(gates_win, card_iso_win, now=TUE))
 
         card_iso_gate = {"id": "c7", "until": "2026-11-30T09:00:00-05:00"}
@@ -93,13 +93,13 @@ class ArmedPolicyTest(unittest.TestCase):
 
     def test_autogrind_candidate_and_skip_reason_when_armed(self):
         # When armed, card in planned/backlog/waiting/partial is candidate
-        card = {"id": "arm-test", "s": "waiting", "window": "remote-vps-deploy", "armed": '{"owner": true}', "risk": "code"}
+        card = {"id": "arm-test", "s": "waiting", "window": "remotevps-deploy", "armed": '{"owner": true}', "risk": "code"}
         self.assertTrue(AG.is_candidate(card))
 
         # Skip reason holds for time gate while armed
         ctx = {"byId": {"arm-test": card}, "holds": set(), "cfg": {}, "now": TUE.timestamp() * 1000, "stack": "meta-dev", "taskText": "Repo: ~/Github/repo"}
         skip = AG.skip_reason(card, ctx)
-        self.assertIn("remote-vps-deploy window", skip)
+        self.assertIn("remotevps-deploy window", skip)
 
     def test_unblock_start_block_rendering(self):
         # Armed card trace renders Armed status and Disarm button

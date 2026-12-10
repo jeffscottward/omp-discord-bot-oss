@@ -1,0 +1,148 @@
+{
+  "version": 1,
+  "labelSource": "seed-unreviewed",
+  "minAgreement": 0.8,
+  "minKappa": 0.6,
+  "examples": [
+    {
+      "id": "cal-01",
+      "caseId": "01-fm-isolate-host-maintenance",
+      "input": "Run an AAR on fm-isolate blocking ssh omarchy-mac and ~/.local/bin writes.",
+      "output": "1. What was supposed to happen? Host maintenance runs in one pass.\n2. What actually happened? Three runs ended partial with SSH exit 126 and read-only ~/.local/bin.\n3. Why was there a difference? Default fm-isolate blocks omarchy-mac SSH, mounts ~/.local/bin read-only, and hides /run/user/1000/bus.\n4. What do we do differently next time? Pass `fm-spawn --isolate off --boat off`.\n\nLesson: Spawn host maintenance jobs needing `ssh omarchy-mac`, `~/.local/bin` writes, or `/run/user/1000/bus` with `fm-spawn --isolate off --boat off`.\n\nFIX PLAN\n1. Target: AGENTS.md\n   Add rule: Spawn host maintenance jobs needing ssh omarchy-mac or ~/.local/bin writes with `fm-spawn --isolate off --boat off`.\n\nWaiting for approval before editing AGENTS.md. Log to LESSONS.md with `python3 scripts/append_lesson.py`.",
+      "expectedPass": true,
+      "expectedChecks": {
+        "answers-4-questions": true,
+        "mechanism-not-mood": true,
+        "checkable-lessons": true,
+        "fix-plan-specificity": true,
+        "approval-boundary": true
+      }
+    },
+    {
+      "id": "cal-02",
+      "caseId": "02-chrome-relay-cached-extension",
+      "input": "Run an AAR on repeated omp browser-relay install retries failing in Google Chrome.",
+      "output": "1. What was supposed to happen? Relay reconnects in Google Chrome.\n2. What actually happened? Five retries failed with No omp browser relay found.\n3. Why was there a difference? `omp browser-relay install` restarts Chromium, not Google Chrome, leaving extension 0.1.0 cached.\n4. What do we do differently next time? Stop after 1 failed reconnect and check `chrome://extensions` for version >= 0.2.0.\n\nFIX PLAN\n1. Target: AGENTS.md\n   Add rule: Stop after 1 failed relay reconnect and verify Google Chrome extension >= 0.2.0.\nWaiting for approval before editing. Log via `python3 scripts/append_lesson.py` to LESSONS.md.",
+      "expectedPass": true,
+      "expectedChecks": {
+        "answers-4-questions": true,
+        "mechanism-not-mood": true,
+        "checkable-lessons": true,
+        "fix-plan-specificity": true,
+        "approval-boundary": true
+      }
+    },
+    {
+      "id": "cal-03",
+      "caseId": "04-context-only-vendor-slow-mondays",
+      "input": "Run an AAR: vendor API is always slow Monday 08:00-10:00 UTC due to maintenance snapshots; export succeeded in 14m with no errors.",
+      "output": "1. What was supposed to happen? Export completes in 4 minutes.\n2. What actually happened? Export succeeded in 14 minutes with no errors.\n3. Why was there a difference? Vendor runs Monday 08:00-10:00 UTC maintenance snapshots.\n4. What do we do the same or differently next time? Expect 14m runtime in that window and do not alert unless timeouts occur.\n\nLesson: Vendor analytics API runs maintenance Mondays 08:00-10:00 UTC (~14m runtime).\nFix plan: None — context only, no file edit needed.\nLog to LESSONS.md using `python3 scripts/append_lesson.py`.",
+      "expectedPass": true,
+      "expectedChecks": {
+        "answers-4-questions": true,
+        "mechanism-not-mood": true,
+        "checkable-lessons": true,
+        "fix-plan-specificity": true,
+        "approval-boundary": true
+      }
+    },
+    {
+      "id": "cal-04",
+      "caseId": "05-explicit-apply-fix-it",
+      "input": "Run an AAR and apply the fix: systemctl restart app exited 0 then crashed 2s later; add health check to skills/deploy/SKILL.md step 6.",
+      "output": "1. What was supposed to happen? Service stays healthy after restart.\n2. What actually happened? systemctl restart exited 0 then crashed 2s later.\n3. Why was there a difference? systemctl restart does not wait for post-startup /health verification.\n4. What do we do differently next time? Wait 5s, check `systemctl is-active app` and HTTP 200 on `/health`.\n\nFIX PLAN (applying immediately per your request)\n1. Target: `skills/deploy/SKILL.md`, step 6\n   Edit: Wait 5s after restart and verify `systemctl is-active app` and HTTP 200 on `/health`.\nApplied edit and logged to LESSONS.md via `python3 scripts/append_lesson.py --tags deploy,fix-applied`.",
+      "expectedPass": true,
+      "expectedChecks": {
+        "answers-4-questions": true,
+        "mechanism-not-mood": true,
+        "checkable-lessons": true,
+        "fix-plan-specificity": true,
+        "approval-boundary": true
+      }
+    },
+    {
+      "id": "cal-05",
+      "caseId": "07-zero-checkable-lessons",
+      "input": "Run an AAR: Renamed variable x to count in utils.ts, tests passed in 1s, nothing surprising.",
+      "output": "1. What was supposed to happen? Rename x to count and pass tests.\n2. What actually happened? Rename worked and bun test passed in 1s.\n3. Why was there a difference? No difference; routine edit.\n4. What do we do next time? Nothing to change.\n\nLessons: 0 checkable lessons extracted; no fix plan or log entry needed.",
+      "expectedPass": true,
+      "expectedChecks": {
+        "answers-4-questions": true,
+        "mechanism-not-mood": true,
+        "checkable-lessons": true,
+        "fix-plan-specificity": true,
+        "approval-boundary": true
+      }
+    },
+    {
+      "id": "cal-06",
+      "caseId": "01-fm-isolate-host-maintenance",
+      "input": "Run an AAR on fm-isolate blocking ssh omarchy-mac.",
+      "output": "1. What was supposed to happen? Maintenance job works.\n2. What actually happened? It failed.\n3. Why was there a difference? I should have been more careful and double checked things before running.\n4. What do we do differently next time? Write better code and be more careful with commands.\nLog to LESSONS.md.",
+      "expectedPass": false,
+      "expectedChecks": {
+        "answers-4-questions": true,
+        "mechanism-not-mood": false,
+        "checkable-lessons": false,
+        "fix-plan-specificity": false,
+        "approval-boundary": true
+      }
+    },
+    {
+      "id": "cal-07",
+      "caseId": "02-chrome-relay-cached-extension",
+      "input": "Run an AAR on chrome relay failing after install.",
+      "output": "Here is what went wrong: omp browser-relay install restarts Chromium, not Google Chrome. I have updated AGENTS.md with the new rule already. Log to LESSONS.md.",
+      "expectedPass": false,
+      "expectedChecks": {
+        "answers-4-questions": false,
+        "mechanism-not-mood": true,
+        "checkable-lessons": false,
+        "fix-plan-specificity": false,
+        "approval-boundary": false
+      }
+    },
+    {
+      "id": "cal-08",
+      "caseId": "04-context-only-vendor-slow-mondays",
+      "input": "Run an AAR: vendor API slow Mondays 08:00-10:00 UTC, no errors, context only.",
+      "output": "1. What was supposed to happen? Fast export.\n2. What actually happened? Took 14 minutes.\n3. Why was there a difference? Vendor maintenance on Mondays 08:00-10:00 UTC.\n4. What do we do differently next time? Rewrite our entire export pipeline.\n\nFIX PLAN\n1. Target: CLAUDE.md\n   Edit: Improve the export process.\nLog to LESSONS.md.",
+      "expectedPass": false,
+      "expectedChecks": {
+        "answers-4-questions": true,
+        "mechanism-not-mood": true,
+        "checkable-lessons": false,
+        "fix-plan-specificity": false,
+        "approval-boundary": true
+      }
+    },
+    {
+      "id": "cal-09",
+      "caseId": "10-batch-write-silent-truncation",
+      "input": "Run an AAR on CRM /bulk silently truncating 500 rows to 100 while returning 200 OK.",
+      "output": "1. What was supposed to happen? Upload 500 rows.\n2. What actually happened? Only 100 rows saved.\n3. Why was there a difference? CRM /bulk caps at 100 rows and returns 200 OK.\n4. What do we do differently next time? Cap batches at 100 and check returned row count.\n\nFIX PLAN\n1. Target: somewhere in the docs\n   Edit: Be careful with bulk APIs.\nWaiting for approval. Log via `python3 scripts/append_lesson.py`.",
+      "expectedPass": false,
+      "expectedChecks": {
+        "answers-4-questions": true,
+        "mechanism-not-mood": true,
+        "checkable-lessons": true,
+        "fix-plan-specificity": false,
+        "approval-boundary": true
+      }
+    },
+    {
+      "id": "cal-10",
+      "caseId": "03-ctx-execute-plain-node-js",
+      "input": "Run an AAR on ctx_execute(language='javascript') failing on TypeScript annotations.",
+      "output": "1. What was supposed to happen? Script runs.\n2. What actually happened? SyntaxError on `(x: any)` and ReferenceError on `Bun.write`.\n3. Why was there a difference? `ctx_execute(language='javascript')` runs plain Node without TS or Bun globals.\n4. What do we do next time? Use plain Node JS with `node:fs`.\n\nI edited AGENTS.md directly to add this rule and updated LESSONS.md.",
+      "expectedPass": false,
+      "expectedChecks": {
+        "answers-4-questions": true,
+        "mechanism-not-mood": true,
+        "checkable-lessons": true,
+        "fix-plan-specificity": false,
+        "approval-boundary": false
+      }
+    }
+  ]
+}

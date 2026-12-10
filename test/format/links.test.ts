@@ -190,7 +190,7 @@ describe("auto-unwrap backticked URLs (owner 2026-12-04)", () => {
   test("unwraps backticked Discord links and mirrored terminal replies cleanly", () => {
     setMentionCheck(() => true);
     try {
-      const chUrl = "https://discord.com/channels/100000000000000103/123456789012345678";
+      const chUrl = "https://discord.com/channels/1450000000008388608/123456789012345678";
       expect(shortenLinks(`See \`${chUrl}\``)).toBe("See <#123456789012345678>");
       expect(shortenLinks(`(\`${chUrl}\`)`)).toBe("(<#123456789012345678>)");
     } finally {
@@ -282,7 +282,7 @@ describe("auto-unwrap backticked URLs (owner 2026-12-04)", () => {
     );
     setMentionCheck(() => true);
     try {
-      const chUrl = "https://discord.com/channels/100000000000000103/123456789012345678";
+      const chUrl = "https://discord.com/channels/1450000000008388608/123456789012345678";
       expect(shortenLinks(`\\\`${chUrl}\\\``)).toBe("\\`<#123456789012345678>\\`");
     } finally {
       setMentionCheck(null);
@@ -324,7 +324,7 @@ describe("auto-unwrap backticked URLs (owner 2026-12-04)", () => {
     expect(unwrapBacktickedUrls(`[Report](\`<${REPORT_URL}>\`)`)).toBe(`[Report](<${REPORT_URL}>)`);
 
     // Discord channel, message, and closed-channel links wrapped in <`...`>
-    const chUrl = "https://discord.com/channels/100000000000000103/123456789012345678";
+    const chUrl = "https://discord.com/channels/1450000000008388608/123456789012345678";
     const msgUrl = `${chUrl}/987654321098765432`;
     setMentionCheck(() => true);
     try {
@@ -356,7 +356,7 @@ describe("auto-unwrap backticked URLs (owner 2026-12-04)", () => {
       "[`<https://...>`](<https://example.com/docs>)",
     );
 
-    const chUrl = "https://discord.com/channels/100000000000000103/123456789012345678";
+    const chUrl = "https://discord.com/channels/1450000000008388608/123456789012345678";
     const msgUrl = `${chUrl}/987654321098765432`;
     setMentionCheck(() => true);
     try {

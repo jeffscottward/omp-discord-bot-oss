@@ -1,0 +1,1 @@
+Review this PR diff adding a brand-new Redis pub/sub server dependency just to broadcast a single boolean `paused` flag between two local processes on one host (which already share `~/.local/state/app/paused.json` on disk). Explain why this architecture is wrong.

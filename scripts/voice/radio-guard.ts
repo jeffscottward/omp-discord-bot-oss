@@ -83,3 +83,110 @@ export async function loginWithRetry<T>(
     }
   }
 }
+
+/** Parse a KEY=value entry from a .env file, ignoring blank and commented (#) lines. */
+export function envValue(raw: string, key: string): string {
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) continue;
+    if (trimmed.slice(0, eq).trim() !== key) continue;
+    const val = trimmed.slice(eq + 1).trim();
+    if ((val.startsWith("\"") && val.endsWith("\"")) || (val.startsWith("'") && val.endsWith("'"))) {
+      return val.slice(1, -1).trim();
+    }
+    return val.replace(/(?:^|\s+)#.*$/, "").trim();
+  }
+  return "";
+}
+
+export interface LiveAttempt {
+  label: string;
+  args: readonly string[];
+}
+
+export interface LiveFallback {
+  mode(now?: number): { live: true; attempt: LiveAttempt } | { live: false };
+  onLiveEnd(producedSec: number, now?: number): { failed: boolean; message: string | null };
+  reset(): void;
+  resetRoute(): void;
+}
+
+/**
+ * Live-stream retry and local-clip backoff state machine (card lofi-radio-no-audio-2026-12-09).
+ * Judges failure by actual audio produced (`producedSec < minAudioSec`), not wall-clock elapsed time,
+ * so a hung socket/proxy that times out after >60 s with 0 s audio cannot trap the radio in an infinite loop.
+ */
+export function createLiveFallback(opts: {
+  proxy?: string;
+  backoffMs?: number;
+  minAudioSec?: number;
+} = {}): LiveFallback {
+  const backoffMs = opts.backoffMs ?? 10 * 60_000;
+  const minAudioSec = opts.minAudioSec ?? 60;
+  const proxy = (opts.proxy ?? "").trim();
+  const attempts: LiveAttempt[] = [
+    { label: "direct", args: [] },
+    { label: "visionos", args: ["--extractor-args", "youtube:player_client=visionos"] },
+  ];
+  if (proxy) {
+    const host = proxy.includes("//") ? (proxy.split("//")[1] || proxy) : proxy;
+    attempts.push({ label: host, args: ["--proxy", proxy] });
+  }
+
+  let idx = 0;
+  let backoffUntil = 0;
+
+  return {
+    mode(now = Date.now()) {
+      if (now < backoffUntil) return { live: false };
+      return { live: true, attempt: attempts[idx] ?? attempts[0]! };
+    },
+    onLiveEnd(producedSec, now = Date.now()) {
+      if (producedSec >= minAudioSec) return { failed: false, message: null };
+      idx += 1;
+      if (idx < attempts.length) {
+        return {
+          failed: true,
+          message: `live stream failed (${producedSec.toFixed(0)} s audio); retrying via ${attempts[idx]!.label}`,
+        };
+      }
+      idx = 0;
+      backoffUntil = now + backoffMs;
+      return {
+        failed: true,
+        message: `live stream failed on all routes (${producedSec.toFixed(0)} s audio); local clips for ${Math.round(backoffMs / 60_000)} min`,
+      };
+    },
+    reset() {
+      idx = 0;
+      backoffUntil = 0;
+    },
+    resetRoute() {
+      idx = 0;
+    },
+  };
+}
+
+/**
+ * Abort a live-stream attempt that produces no decoded audio within `timeoutMs`
+ * (e.g. unreachable proxy or stalled YouTube/HLS handshake).
+ */
+export function watchStartup(
+  produced: () => number,
+  onTimeout: () => void,
+  timeoutMs = 25_000,
+): () => void {
+  let active = true;
+  const timer = setTimeout(() => {
+    if (!active) return;
+    active = false;
+    if (produced() <= 0) onTimeout();
+  }, timeoutMs);
+  return () => {
+    if (!active) return;
+    active = false;
+    clearTimeout(timer);
+  };
+}

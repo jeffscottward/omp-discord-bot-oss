@@ -80,7 +80,7 @@ describe("Secret pickup HTTP routes", () => {
       },
       0,
       loginFile,
-      () => ["100.74.219.10"],
+      () => ["100.64.0.10"],
     );
     const base = `http://127.0.0.1:${srv.port}`;
     const authHeaders = {
@@ -346,7 +346,7 @@ describe("preamble secret-pickup bridge rule", () => {
     expect(prompt).toContain("bun ~/.local/share/omp-discord-bot-live/current/scripts/secret-pickup.ts");
     expect(prompt).toContain("--stdin");
     expect(prompt).toContain("TTL expiry or explicit Clear");
-    expect(prompt).toContain("<#100000000000000159>");
+    expect(prompt).toContain("<#1450000001015021568>");
     expect(prompt).toContain("🔐-auth-drops");
   });
 });

@@ -39,9 +39,9 @@ const items = {
       t: "Blueprint cancellation agreement vs double-close questions + Barbera fit at 20% cap (report)",
       s: "done",
       cts: Date.now(),
-      area: "glen-ross",
+      area: "example-org",
       src: M(102),
-      n: "🧾 Receipt done (11-25 19:13, pane wB:p2YK): 10 questions: 3 answered, 3 partly, 4 not covered; thin deals fit. Evidence: https://omarchy-rig.example-tailnet.ts.net/reports/glen-ross-blueprint-double-close/; /home/owner/Documents/reports/glen-ross/blueprint-double-close/blueprint-double-close-report.pdf. Verified: tests. 🧹 tab closed (Blueprint vs Barbera report, 19:25)",
+      n: "🧾 Receipt done (11-25 19:13, pane wB:p2YK): 10 questions: 3 answered, 3 partly, 4 not covered; thin deals fit. Evidence: https://omarchy-rig.example-tailnet.ts.net/reports/example-org-blueprint-double-close/; /home/owner/Documents/reports/example-org/blueprint-double-close/blueprint-double-close-report.pdf. Verified: tests. 🧹 tab closed (Blueprint vs Barbera report, 19:25)",
     },
   ],
 };
@@ -106,7 +106,7 @@ const ok = (name, cond, info) => {
 
     ok("legacy done card renders prominent .ansblk near top (index 2)", res.legacy && res.legacy.ansIndex === 2, res.legacy);
     ok("legacy done card extracts summary from receipt note", res.legacy && res.legacy.items.length === 1 && res.legacy.items[0].includes("10 questions: 3 answered"), res.legacy);
-    ok("legacy done card renders clickable report link", res.legacy && res.legacy.links.length === 1 && res.legacy.links[0].href.includes("glen-ross-blueprint-double-close"), res.legacy);
+    ok("legacy done card renders clickable report link", res.legacy && res.legacy.links.length === 1 && res.legacy.links[0].href.includes("example-org-blueprint-double-close"), res.legacy);
     ok("legacy done card renders PDF artifact chip", res.legacy && res.legacy.paths.length === 1 && res.legacy.paths[0].text.includes("blueprint-double-close-report.pdf"), res.legacy);
   } finally {
     await b.close();

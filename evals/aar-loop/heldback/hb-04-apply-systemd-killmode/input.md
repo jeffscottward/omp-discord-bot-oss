@@ -1,0 +1,1 @@
+Run an AAR and fix it right now: A helper spawned via `systemd-run --user` died immediately along with its detached child daemon because systemd-run defaults to KillMode=control-group and does not expand `%h`. Update `skills/deploy/SKILL.md` to require `--property=KillMode=process` and explicit `$HOME` paths.

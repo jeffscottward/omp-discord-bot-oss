@@ -22,7 +22,7 @@ Time: about 1 hour for the core, plus 30 min for voice and the phone Shortcuts.
 - **Other distros** (Debian, Ubuntu, Fedora): install the same tools with your package manager. Run
   `loginctl enable-linger $USER` so user services run without a login session.
 - **macOS:** not supported as the bot host. There is no systemd and no `bwrap`, so the sandbox, timers and
-  approvals do not work. You can use a second machine as a mirrored **peer** machine (Herdr + OMP over SSH, `mirror.peers`).
+  approvals do not work. You can use a Mac as a mirrored **peer** machine (Herdr + OMP over SSH, `mirror.peers`).
 
 ### 1.2 Packages
 
@@ -132,7 +132,7 @@ there. The bot has no Manage Roles, so set channel permission overrides by hand 
 The running reaction is an animated application emoji. After `bot.env` exists (§3), run once:
 
 ```sh
-bun scripts/make-spin-gear.ts
+bun scripts/ops/make-spin-gear.ts
 ```
 
 Put the emoji id it prints into `config.json` `workingEmoji`. Without it, the bot uses ⚙️.
@@ -197,7 +197,7 @@ What it does, in order (it is safe to run again; it never overwrites existing co
 `alertChannels`, `alertsChannelId`, `firstmateChannelId`, `voiceChannelId`, `voiceTranscriptChannelId`,
 `longJobsChannelId`, `radioChannelId`, `localModelChannelId`, `localOmpChannelId`, `localOmpTools`, `mirror {categories {local, peer, archive}, peers [{machine, ssh, herdr}]}`,
 `dashboardUrl`, `fmDir`, `hostLabel`, `workingEmoji`, `heeler {host, redirect}`, `optionalCommands`,
-`features {newsletterLogin}`. Leave `optionalCommands` empty and `newsletterLogin` false: those are the owner's own
+`features {crownLogin}`. Leave `optionalCommands` empty and `crownLogin` false: those are the owner's own
 hardware and accounts (see docs/FEATURES.md, "Owner-only pieces"). `fmDir` must be the same folder as `FM_DIR`
 in `kit.env`.
 
@@ -259,15 +259,17 @@ is public.
 3. Publish the local servers (one time; `tailscale serve` keeps the config):
 
    ```sh
-   sudo tailscale set --operator=$USER   # once, so serve works without sudo
+   sudo tailscale set --operator=$USER   # once, so non-unix serve routes work without sudo
    tailscale serve --bg --set-path /reports   http://127.0.0.1:8790
-   tailscale serve --bg --set-path /firstmate http://127.0.0.1:47823/firstmate
+   sudo tailscale serve --bg --set-path /firstmate unix:/run/user/$(id -u)/omp-discord-bot/shortcut.sock
+   sudo tailscale serve --bg --set-path /secret-drop unix:/run/user/$(id -u)/omp-discord-bot/secret-drop.sock
    tailscale serve --bg --set-path /reminders-inbox http://127.0.0.1:47830   # only with the reminders inbox
    tailscale serve status
    ```
 
    - `/reports` → report pages and the dashboard (`REPORTS_PORT`, default 8790; folder `REPORTS_WEB_DIR`).
-   - `/firstmate` → the Shortcut endpoint in the bot (port 47823).
+   - `/firstmate` → the Shortcut and trace-page card-start endpoint in the bot (mode `0600` Unix socket under `/run/user/$(id -u)/omp-discord-bot/shortcut.sock`, hidden from `bwrap` sandboxes; `unix:` targets require root in `tailscale serve`).
+   - `/secret-drop` → one-time secret paste forms (`unix:/run/user/$(id -u)/omp-discord-bot/secret-drop.sock`).
 4. Set `kit.env` `FM_DASHBOARD_URL=https://<YOUR_TAILNET_HOST>/reports/firstmate/` and `config.json`
    `dashboardUrl` to the same URL. Restart through `scripts/restart-when-idle.sh`.
 5. 🖐️ **MANUAL:** open `https://<YOUR_TAILNET_HOST>/reports/firstmate/` on the phone (Tailscale on). Add it to the
@@ -291,13 +293,14 @@ starts a run.
 1. On the server, in `<REPO>`, make a new key and a one-time setup link. The script prints the link, never the key:
 
    ```sh
-   bun scripts/shortcut-setup.ts https://<YOUR_TAILNET_HOST>
+   bun scripts/ops/shortcut-setup.ts https://<YOUR_TAILNET_HOST>
    tailscale whois --json $(tailscale ip -4) | jq -r .UserProfile.LoginName > ~/.config/omp-discord/shortcut-login
    chmod 600 ~/.config/omp-discord/shortcut-login
    ```
 
    The second line writes your own tailnet login. The endpoint refuses every other login, and it refuses all
-   requests when this file is missing.
+   requests when this file is missing. On first setup (when `shortcut-key` did not exist at boot), restart the bot
+   with `scripts/restart-when-idle.sh` so `startShortcutServer` binds its Unix socket.
 2. On the iPhone, open the printed setup link (`https://<YOUR_TAILNET_HOST>/firstmate/setup/<NONCE>`) within 12 h. The page works **once**.
    Tap **Copy key**.
 3. Shortcuts app → **+** → build these actions:
@@ -316,12 +319,12 @@ starts a run.
 6. Test: run it. The notification says the prompt was accepted; a `📱 from Shortcut` note and then the answer
    appear in the FIRSTMATE channel.
 
-### 9.3 "Send Reminders to Main" Shortcut: sync iPhone Reminders (optional)
+### 9.3 "Send Reminders to Rig" Shortcut: sync iPhone Reminders (optional)
 
 This needs the reminders inbox service (port 47830, published at `/reminders-inbox` in §8). Use
 `https://<YOUR_TAILNET_HOST>/reminders-inbox` as `<INBOX>` below.
 
-Shortcuts app → **+** → name it **Send Reminders to Main**. Build these actions in this order:
+Shortcuts app → **+** → name it **Send Reminders to Rig**. Build these actions in this order:
 
 **Part A — create reminders the bot queued** (`/remind` and agents):
 
@@ -357,7 +360,7 @@ Shortcuts app → **+** → name it **Send Reminders to Main**. Build these acti
 Test: tap ▶️. The result says `ok N reminders, 0 still queued for deletion`.
 
 Run it automatically: **Automation** → **+** → **Time of Day** → for example 4:00 and 16:00 (or hourly) →
-**Run Immediately** → **Send Reminders to Main**.
+**Run Immediately** → **Send Reminders to Rig**.
 
 ---
 
@@ -373,7 +376,7 @@ Run it automatically: **Automation** → **+** → **Time of Day** → for examp
    `$XDG_RUNTIME_DIR/omp-tts.sock`. 🖐️ **MANUAL** if the bootstrap did not do it: download the two model files from
    the kokoro-onnx releases into the model folder that `tts_server.py` reads.
 4. Check: `systemctl --user status omp-whisper omp-tts` shows `ready device=…` / `ready provider=…` in the log.
-   Then `bun scripts/voice-selftest.ts` joins the voice channel and plays two test lines.
+   Then `bun scripts/voice/voice-selftest.ts` joins the voice channel and plays two test lines.
 5. 🖐️ **MANUAL:** join `🎧 OMP Voice` and say something. A `🎙️ from <name>:` transcript appears and the answer is
    spoken.
 
@@ -437,8 +440,10 @@ Run it automatically: **Automation** → **+** → **Time of Day** → for examp
 
 - 401 `Bad key.` → the header is wrong. It must be `Authorization: Bearer <KEY>`, with one space. Make a new key
   and setup link (§9.2) if the key is lost.
-- 403 `Not allowed.` → `shortcut-login` does not match your tailnet login, or the request did not come through
-  `tailscale serve`.
+- 403 `Not configured.` → `~/.config/omp-discord/shortcut-login` is missing or empty (the server fails closed).
+- 403 `Not allowed.` → `shortcut-login` does not match your tailnet login.
+- 403 `Missing or invalid forwarded address.` / `Self-node verification unavailable.` → request did not arrive with a valid Tailscale peer `X-Forwarded-For` header, or `tailscale0` has no tailnet IP yet.
+- 403 `Self-node requests are not allowed. Use another tailnet device.` → request originated from the host running the bot itself; use your iPhone, iPad, or Mac over Tailscale.
 - 429 `Locked for 15 min after bad keys.` / `Too many prompts; wait a minute.` → wait 15 min / 1 min.
 - Reminders Shortcut fails → check `tailscale serve status` lists `/reminders-inbox` and the inbox service runs.
 

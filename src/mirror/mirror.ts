@@ -527,17 +527,23 @@ export class Mirror {
   }
 
   /** Owner 2026-10-30: the live channel of a card's `job` token (pane id, tab id, tab label or channel name). Rig only: card jobs are rig panes, ids repeat per machine. */
-  byJob(token: string): MirrorEntry | undefined {
+  byJob(token: string, includeArchived = false): MirrorEntry | undefined {
     const t = token.trim().toLowerCase();
     if (!t) return undefined;
+    const matchIn = (pool: MirrorEntry[]): MirrorEntry | null | undefined => {
+      // Ids first, labels only when no id matches; more than one channel = ambiguous (null, never guess).
+      for (const keys of [(e: MirrorEntry) => [e.paneId, e.tabId], (e: MirrorEntry) => [e.tab, e.name]]) {
+        const hits = new Set(pool.filter((e) => keys(e).some((v) => v?.toLowerCase() === t)).map((e) => e.channelId));
+        if (hits.size === 1) return pool.find((e) => e.channelId === [...hits][0]);
+        if (hits.size > 1) return null;
+      }
+      return undefined;
+    };
     const live = this.entries.filter((e) => e.machine === "rig" && !e.archived && !this.detached.has(e.channelId));
-    // Ids first, labels only when no id matches; more than one channel = unresolved (never guess).
-    for (const keys of [(e: MirrorEntry) => [e.paneId, e.tabId], (e: MirrorEntry) => [e.tab, e.name]]) {
-      const hits = new Set(live.filter((e) => keys(e).some((v) => v?.toLowerCase() === t)).map((e) => e.channelId));
-      if (hits.size === 1) return live.find((e) => e.channelId === [...hits][0]);
-      if (hits.size > 1) return undefined;
-    }
-    return undefined;
+    const liveHit = matchIn(live);
+    if (liveHit !== undefined || !includeArchived) return liveHit ?? undefined;
+    const archived = this.entries.filter((e) => e.machine === "rig" && e.archived && !this.detached.has(e.channelId));
+    return matchIn(archived) ?? undefined;
   }
 
   byChannel(channelId: string): MirrorEntry | undefined {
@@ -1053,7 +1059,7 @@ export class Mirror {
     if (!parentId) return;
     const chans = [...guild.channels.cache.values()].filter((c) => c.parentId === parentId && c.type === ChannelType.GuildText) as TextChannel[];
     const now = [...chans].sort((a, b) => a.rawPosition - b.rawPosition).map((c) => c.id);
-    const want = sortedChannelIds(chans, this.firstmateId, CONFIG.usageChannelId, CONFIG.masterQueueChannelId);
+    const want = sortedChannelIds(chans, this.firstmateId, CONFIG.usageChannelId, CONFIG.masterQueueChannelId, CONFIG.finishedJobsChannelId, CONFIG.authDropsChannelId);
     if (now.join() === want.join()) return;
     const base = Math.min(...chans.map((c) => c.rawPosition));
     log(`sort ${chans.length} channels in ${parentId}`);

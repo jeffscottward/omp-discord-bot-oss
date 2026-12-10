@@ -1,0 +1,1 @@
+AAR this session: Three times I passed TypeScript syntax `(x: any)` and `Bun.write(...)` into `ctx_execute(language='javascript')` and hit SyntaxError and ReferenceError. It actually executes in plain Node without a TS transpiler or Bun globals.

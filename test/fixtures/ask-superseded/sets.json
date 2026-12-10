@@ -3,11 +3,11 @@
  "glen": {
   "open": {
    "setId": "mwo9zb874",
-   "channelId": "100000000000000311",
+   "channelId": "1450000000222298112",
    "questions": [
     {
      "id": "dbaccess",
-     "question": "Example Org DB check: no stored connection string exists for glen-ross-os prod or darkfactory-staging (checked ~/.config, repos, GitHub secret names; 1Password app is closed; PlanetScale service token c",
+     "question": "Example Org DB check: no stored connection string exists for example-org-os prod or darkfactory-staging (checked ~/.config, repos, GitHub secret names; 1Password app is closed; PlanetScale service token c",
      "options": [
       "Create temp read-only roles",
       "Accept API readiness",
@@ -17,20 +17,20 @@
     }
    ],
    "messageIds": {
-    "0": "100000000000000312"
+    "0": "1450000000914358272"
    },
    "createdAt": 1795136597143,
-   "sourceId": "100000000000000313",
-   "card": "glen-ross-db-url-access",
+   "sourceId": "1450000000905969664",
+   "card": "example-org-db-url-access",
    "answers": {}
   },
   "answered": {
    "setId": "mwoa13q05",
-   "channelId": "100000000000000314",
+   "channelId": "1450000000910163968",
    "questions": [
     {
      "id": "dbroute",
-     "question": "PlanetScale check, databases 3 and 4 of 4 (glen-ross-os prod, darkfactory-staging): no saved connection string exists, and the saved service token has no access to glen-ross-os. A live query needs a n",
+     "question": "PlanetScale check, databases 3 and 4 of 4 (example-org-os prod, darkfactory-staging): no saved connection string exists, and the saved service token has no access to example-org-os. A live query needs a n",
      "options": [
       "Create temp read-only roles",
       "Accept API ready state",
@@ -40,10 +40,10 @@
     }
    ],
    "messageIds": {
-    "0": "100000000000000315"
+    "0": "1450000000918552576"
    },
    "createdAt": 1795136680728,
-   "card": "glen-ross-db-url-access",
+   "card": "example-org-db-url-access",
    "answered": true,
    "answeredAt": 1795136736768,
    "answerVia": "pick",
@@ -61,7 +61,7 @@
  "payoff": {
   "open": {
    "setId": "mwn5k2gp4",
-   "channelId": "100000000000000316",
+   "channelId": "1450000000859832320",
    "questions": [
     {
      "id": "payoff_gate_scope_stock",
@@ -74,7 +74,7 @@
     }
    ],
    "messageIds": {
-    "0": "100000000000000317"
+    "0": "1450000000864026624"
    },
    "createdAt": 1795068701305,
    "card": "vertex-merge-p1-6-payoff-lab",
@@ -82,7 +82,7 @@
   },
   "answered": {
    "setId": "mwn6uw1w6",
-   "channelId": "100000000000000316",
+   "channelId": "1450000000859832320",
    "questions": [
     {
      "id": "payoff_public_history",
@@ -95,7 +95,7 @@
     }
    ],
    "messageIds": {
-    "0": "100000000000000318"
+    "0": "1450000000868220928"
    },
    "createdAt": 1795070885828,
    "card": "vertex-merge-p1-6-payoff-lab",

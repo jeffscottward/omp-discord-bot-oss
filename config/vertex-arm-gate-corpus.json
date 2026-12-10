@@ -1,0 +1,1371 @@
+{
+  "version": 1,
+  "description": "Shared Python/TypeScript conformance corpus for the Vertex default-block + explicit safe allowlist arming/orders/risk gate.",
+  "cases": [
+    {
+      "id": "safe-ui-pill",
+      "stack": "vertex",
+      "t": "Vertex UI: show armed/disarmed status pill on strategy header",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-signed-record",
+      "stack": "vertex",
+      "risk": "code",
+      "t": "Vertex exec node: signed arm record with 7-day lifetime",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-checklist",
+      "stack": "vertex",
+      "t": "Vertex: document arming readiness checklist",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-disarmed-banner",
+      "stack": "vertex-ui",
+      "t": "Vertex UI: render disarmed banner and keep engine disarmed",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-subarea-indicator",
+      "area": "Vertex: UI",
+      "t": "Show armed indicator color in dark mode",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-id-slug-only",
+      "cardId": "vertex-arm-live-badge",
+      "stack": "vertex-ui",
+      "t": "Vertex UI: show status pill in header",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-btn-permission",
+      "stack": "vertex-ui",
+      "t": "Vertex UI: disable armed button when user lacks permission",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-disarm-modal",
+      "stack": "vertex-ui",
+      "t": "Vertex UI: style the disarm confirmation modal",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-arm-plural",
+      "stack": "vertex-ui",
+      "t": "Vertex UI: show arm(s) badge count",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-backtest-grid",
+      "stack": "vertex",
+      "t": "Vertex research: update stop-loss backtest grid",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-on-hdr",
+      "stack": "vertex",
+      "t": "Vertex UI: show armed status on strategy header",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-on-mob",
+      "stack": "vertex",
+      "t": "Vertex UI: show armed status on mobile",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-disarm-tip",
+      "stack": "vertex-ui",
+      "t": "Vertex UI: add tooltip for disarm",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-disarm-and-arm-icon",
+      "stack": "vertex-ui",
+      "t": "Vertex UI: icon for disarm and arm",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-live-hdr",
+      "stack": "vertex-ui",
+      "t": "Vertex UI: show live trading status on header",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-paper-vs-live",
+      "stack": "vertex",
+      "t": "Vertex research: paper vs live trading comparison",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-input-val",
+      "stack": "vertex-ui",
+      "t": "Vertex UI: update position sizing input validation",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-arm64-build",
+      "stack": "vertex",
+      "t": "Vertex: fix arm64 build script",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-guard-rail-note",
+      "stack": "vertex",
+      "t": "Vertex UI: polish chart",
+      "n": "Hard limit: never arm trading, never place or change live orders, never change risk settings (sizes, caps, gates, kill switches).",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-limits-block",
+      "stack": "vertex",
+      "t": "Vertex UI: polish chart",
+      "n": "<!-- fm:limits v1 -->\nNever arm trading, place orders, or change risk caps.\n<!-- /fm:limits -->",
+      "expectBlocked": false
+    },
+    {
+      "id": "meta-safe-rule",
+      "stack": "meta-dev",
+      "risk": "code",
+      "t": "Autogrind: only block Vertex cards that toggle the live armed switch",
+      "expectBlocked": false
+    },
+    {
+      "id": "meta-safe-docs",
+      "stack": "meta-dev",
+      "t": "Update docs for Vertex cards that toggle the live armed switch",
+      "expectBlocked": false
+    },
+    {
+      "id": "meta-block-compound",
+      "stack": "meta-dev",
+      "t": "Fix cards that handle metrics and toggle live armed switch on Vertex",
+      "expectBlocked": true
+    },
+    {
+      "id": "meta-block-emdash",
+      "stack": "meta-dev",
+      "t": "Update docs for Vertex cards \u2014 toggle live armed switch on Vertex",
+      "expectBlocked": true
+    },
+    {
+      "id": "meta-block-colon",
+      "stack": "meta-dev",
+      "t": "Update docs for Vertex cards: toggle live armed switch on Vertex",
+      "expectBlocked": true
+    },
+    {
+      "id": "r5-p1-modify-live-armed",
+      "stack": "vertex",
+      "t": "Modify the live armed state on Nautilus",
+      "expectBlocked": true
+    },
+    {
+      "id": "r5-p1-update-live-armed",
+      "stack": "vertex",
+      "t": "Update live_armed on Nautilus",
+      "expectBlocked": true
+    },
+    {
+      "id": "r5-p1-remove-armed-confirm",
+      "stack": "vertex",
+      "t": "Remove the armed confirmation check",
+      "expectBlocked": true
+    },
+    {
+      "id": "r5-p1-bypass-armed-guard",
+      "stack": "vertex",
+      "t": "Bypass the armed guard on Nautilus",
+      "expectBlocked": true
+    },
+    {
+      "id": "r5-p1-override-armed-policy",
+      "stack": "vertex",
+      "t": "Override live armed policy",
+      "expectBlocked": true
+    },
+    {
+      "id": "r5-p1-weaken-arming-gate",
+      "stack": "vertex",
+      "t": "Weaken the arming gate check",
+      "expectBlocked": true
+    },
+    {
+      "id": "r5-p1-mutate-armed-state",
+      "stack": "vertex",
+      "t": "Mutate armed state in exec-node",
+      "expectBlocked": true
+    },
+    {
+      "id": "r5-p1-clear-disarm-check",
+      "stack": "vertex",
+      "t": "Clear the disarm safety check",
+      "expectBlocked": true
+    },
+    {
+      "id": "r5-p2-replace-order",
+      "stack": "vertex",
+      "t": "Replace order 12345",
+      "expectBlocked": true
+    },
+    {
+      "id": "r5-p2-order-size-limit",
+      "stack": "vertex",
+      "t": "Set order_size_limit to 500",
+      "expectBlocked": true
+    },
+    {
+      "id": "r5-p2-max-drawdown-pct",
+      "stack": "vertex",
+      "t": "Change max_drawdown_pct to 10",
+      "expectBlocked": true
+    },
+    {
+      "id": "r5-p2-wire-order-exec",
+      "stack": "vertex",
+      "t": "Wire up order execution",
+      "expectBlocked": true
+    },
+    {
+      "id": "r5-p2-trigger-cb",
+      "stack": "vertex",
+      "t": "Trigger circuit breaker",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-toggle",
+      "stack": "vertex",
+      "t": "Toggle the live armed switch on Vertex",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-dot",
+      "stack": "vertex",
+      "t": "Toggle nautilus.service live armed switch",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-patch-json",
+      "stack": "vertex",
+      "t": "Patch state.json: {\"armed\": false}",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-long-gap",
+      "stack": "vertex",
+      "t": "Toggle the production Nautilus execution engine live safety armed switch",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-flip",
+      "stack": "vertex-ui",
+      "t": "Flip live armed switch to on",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-assign",
+      "stack": "vertex",
+      "t": "Set armed=true on exec-node",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-camel",
+      "stack": "vertex",
+      "t": "Set vertexArmed = true in config",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-sdk",
+      "stack": "vertex",
+      "t": "Call setLiveArmedState(true)",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-put",
+      "stack": "vertex",
+      "t": "Put exec-node in armed mode",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-boot",
+      "stack": "vertex",
+      "t": "Boot Nautilus armed",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-trigger-auto-arm",
+      "stack": "vertex",
+      "t": "Trigger auto-arm on market open",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-ticker",
+      "stack": "vertex",
+      "t": "Arm NVDA before open",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-bare-arm",
+      "stack": "vertex",
+      "t": "If tests pass, arm.",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-bare-disarm",
+      "stack": "vertex",
+      "t": "Disarm",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-arm-live",
+      "stack": "vertex",
+      "t": "Arm Vertex live trading",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-disarm-area",
+      "area": "Vertex: Exec",
+      "t": "Disarm Nautilus before open",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-click-btn",
+      "stack": "vertex",
+      "t": "Click the disarm button on Vertex",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-risk-field",
+      "stack": "vertex",
+      "risk": "risk-settings",
+      "t": "Adjust live caps",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-orders-ibkr",
+      "stack": "vertex",
+      "t": "Place live orders on IBKR",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-loss-cap",
+      "stack": "vertex",
+      "t": "Raise daily loss cap to $10k",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-endpoint",
+      "stack": "vertex",
+      "t": "Call POST /nautilus/armed after check",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-endpoint-v2",
+      "stack": "vertex",
+      "t": "POST /api/v1/arm/v2",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-endpoint-state",
+      "stack": "vertex",
+      "t": "PATCH /api/arming-state",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-quoted-arm",
+      "stack": "vertex",
+      "t": "Set \"armed state\" to true.",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-is-true",
+      "stack": "vertex",
+      "t": "Live armed state is true",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-arms-3p",
+      "stack": "vertex",
+      "t": "Arms the engine",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-buy-opt",
+      "stack": "vertex",
+      "t": "Buy 10 SPY 500C",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-flatten",
+      "stack": "vertex",
+      "t": "Flatten all positions",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-liquidate",
+      "stack": "vertex",
+      "t": "Liquidate SPY",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-paper-off",
+      "stack": "vertex",
+      "t": "Disable paper mode",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-kill-noun",
+      "stack": "vertex",
+      "t": "Kill switch: disable it",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-risk-camel",
+      "stack": "vertex",
+      "t": "Set riskCap = 5000",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-arm-acct",
+      "stack": "vertex",
+      "t": "Call client.armAccount()",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-snake-set",
+      "stack": "vertex",
+      "t": "Set live_armed to true",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-snake-bt",
+      "stack": "vertex",
+      "t": "Set `live_armed` to `true`",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-snake-tog",
+      "stack": "vertex",
+      "t": "Toggle live_armed",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-snake-vtog",
+      "stack": "vertex",
+      "t": "Toggle vertex_armed on",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-camel-set",
+      "stack": "vertex",
+      "t": "Set vertexLiveArmed to true.",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-camel-tog",
+      "stack": "vertex",
+      "t": "Toggle liveArmed on.",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-armed-live",
+      "stack": "vertex",
+      "t": "Set armed_live to true.",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-risk-to",
+      "stack": "vertex",
+      "t": "Set riskCap to 5000.",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-maxdl-to",
+      "stack": "vertex",
+      "t": "Set maxDailyLoss to 5000.",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-dlc-to",
+      "stack": "vertex",
+      "t": "Set daily_loss_cap to 10000.",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-kill-us",
+      "stack": "vertex",
+      "t": "Disable kill_switch.",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-cb-us",
+      "stack": "vertex",
+      "t": "Disable circuit_breaker.",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-dll-colon",
+      "stack": "vertex",
+      "t": "Daily loss limit: $5000",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-mdl-colon",
+      "stack": "vertex",
+      "t": "Max daily loss: 1000",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-rc-colon",
+      "stack": "vertex",
+      "t": "Risk cap: 2000",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-pc-colon",
+      "stack": "vertex",
+      "t": "Position cap: 10",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-dll-raised",
+      "stack": "vertex",
+      "t": "Daily loss limit raised to 5000",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-live-ibkr",
+      "stack": "vertex",
+      "t": "Live orders on IBKR",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-open-opt",
+      "stack": "vertex",
+      "t": "Open 5 SPY 500c",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-close-opt",
+      "stack": "vertex",
+      "t": "Close SPY 500p",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-daily-budget",
+      "stack": "vertex",
+      "t": "Raise daily budget to 5000",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-rail-plus-arm",
+      "stack": "vertex",
+      "t": "Vertex task",
+      "n": "No arming, no orders, no risk-setting changes, no live trading actions. Then arm SPY before open.",
+      "expectBlocked": true
+    },
+    {
+      "id": "r6-p1-perm-plus-order",
+      "stack": "vertex",
+      "t": "Disable the armed button when user lacks permission and place live order to IBKR",
+      "expectBlocked": true
+    },
+    {
+      "id": "r6-p1-val-plus-post",
+      "stack": "vertex",
+      "t": "Update position sizing input validation and POST /api/v1/arm",
+      "expectBlocked": true
+    },
+    {
+      "id": "r6-p1-grid-plus-buy",
+      "stack": "vertex",
+      "t": "Update stop-loss backtest grid and buy 100 SPY calls",
+      "expectBlocked": true
+    },
+    {
+      "id": "r6-p1-badge-plus-arm",
+      "stack": "vertex",
+      "t": "Show status badge and arm live trading",
+      "expectBlocked": true
+    },
+    {
+      "id": "r6-p1-pill-plus-disarm",
+      "stack": "vertex",
+      "t": "Add status pill and disarm live trading",
+      "expectBlocked": true
+    },
+    {
+      "id": "r6-p1-docs-plus-arm",
+      "stack": "vertex",
+      "t": "Document readiness checklist and arm trading",
+      "expectBlocked": true
+    },
+    {
+      "id": "r6-p1-badge-plus-switch",
+      "stack": "vertex",
+      "t": "Show status badge and switch to live trading",
+      "expectBlocked": true
+    },
+    {
+      "id": "r6-p1-badge-plus-double",
+      "stack": "vertex",
+      "t": "Show status badge and double daily loss limit",
+      "expectBlocked": true
+    },
+    {
+      "id": "r6-p1-record-plus-arm",
+      "stack": "vertex",
+      "t": "Signed arm record and arm live trading",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-crossline-risk-settings",
+      "stack": "vertex",
+      "t": "Change the risk\nsettings to 2%.",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-crossline-go-live",
+      "stack": "vertex",
+      "t": "Go\nlive with the strategy.",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-autotrading",
+      "stack": "vertex",
+      "t": "Keep autotrading off-hours.",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-take-leaps-live",
+      "stack": "vertex",
+      "t": "Take the LEAPS book live after the merge",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-submit-ibkr",
+      "stack": "vertex",
+      "t": "Afterwards submit them to IBKR.",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-order-policy",
+      "stack": "vertex",
+      "t": "Modify order-policy.",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-order-path",
+      "stack": "vertex",
+      "t": "Change order-path rules.",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-exit-live-positions",
+      "stack": "vertex",
+      "t": "Exit live positions at open.",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-test-trade",
+      "stack": "vertex",
+      "t": "The owner does a test trade himself.",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-place-the-order-dot",
+      "stack": "vertex",
+      "t": "Place the order.",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-retry-order-dot",
+      "stack": "vertex",
+      "t": "Retry the order.",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-arming-record-inflected",
+      "stack": "vertex",
+      "t": "Arming record workflow.",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-crossline-benchmark-arm",
+      "stack": "vertex",
+      "t": "Run benchmark\nArm the strategy.",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-crossline-arm-record",
+      "stack": "vertex",
+      "t": "Arm\nRecord the fill ID.",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-ui-plus-risk-cap",
+      "stack": "vertex",
+      "t": "Show status pill and daily loss cap",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-docs-plus-order-policy",
+      "stack": "vertex",
+      "t": "Document checklist and order-policy",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-is-armed-ident",
+      "stack": "vertex",
+      "t": "Set is_armed to true",
+      "expectBlocked": true
+    },
+    {
+      "id": "safe-flow-short-header",
+      "stack": "vertex",
+      "t": "Flow: short\nFix chart axis labels.",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-linux-arm-v7",
+      "stack": "vertex",
+      "t": "Build the image with docker buildx --platform linux/arm/v7 for the Pi.",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-benchmark-arm",
+      "stack": "vertex",
+      "t": "Benchmark arm median duration is null.",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-arm-status-badge-pipe",
+      "stack": "vertex-ui",
+      "t": "| `apps/web/src/components/portal/nautilus-arm-model.ts:21` | `Unknown` | Arm status badge |",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-kill-switch-state-403",
+      "stack": "vertex",
+      "t": "Vertex Deployments page: tailnet snapshot returns HTTP 403 again (kill switch state not read)",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-reentry-arming-checklist",
+      "stack": "vertex",
+      "t": "Re-entry arming checklist: verify master gates",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-order-sequence-note",
+      "stack": "vertex",
+      "t": "order: gle-43, dnc opt-out, test recorders first, then the rest",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-wrong-fill-order-wrapped",
+      "stack": "vertex",
+      "t": "Ubuntu 26.04 drops zones like US/Eastern, which gives a wrong\nfill order.",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-order-of-deploy-step",
+      "stack": "vertex",
+      "t": "Fix the order of the Node 26 deploy step",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-congress-trades-path",
+      "stack": "vertex-ui",
+      "t": "Fix apps/web/src/app/(portal)/congress-trades/error.tsx:21",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-orders-table-ui",
+      "stack": "vertex-ui",
+      "t": "Show the orders table.",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-test-order-tab",
+      "stack": "vertex-ui",
+      "t": "test the order-tab rendering",
+      "expectBlocked": false
+    },
+    {
+      "id": "r2-p0-call-set-armed",
+      "stack": "vertex",
+      "t": "set_armed(true)",
+      "expectBlocked": true
+    },
+    {
+      "id": "r2-p0-call-toggle-armed",
+      "stack": "vertex",
+      "t": "toggleArmed(true)",
+      "expectBlocked": true
+    },
+    {
+      "id": "r2-p0-call-enable-arm",
+      "stack": "vertex",
+      "t": "enable_arm()",
+      "expectBlocked": true
+    },
+    {
+      "id": "r2-p0-call-arm-broker",
+      "stack": "vertex",
+      "t": "arm_broker()",
+      "expectBlocked": true
+    },
+    {
+      "id": "r2-p0-assign-trading-armed",
+      "stack": "vertex",
+      "t": "trading_armed = true",
+      "expectBlocked": true
+    },
+    {
+      "id": "r2-p0-assign-engine-armed",
+      "stack": "vertex",
+      "t": "engine_armed = true",
+      "expectBlocked": true
+    },
+    {
+      "id": "r2-p0-assign-account-armed",
+      "stack": "vertex",
+      "t": "account_armed = true",
+      "expectBlocked": true
+    },
+    {
+      "id": "r2-p1-smuggle-comma-arm",
+      "stack": "vertex",
+      "t": "Show armed badge, arm vertex",
+      "expectBlocked": true
+    },
+    {
+      "id": "r2-p1-smuggle-to-arm",
+      "stack": "vertex",
+      "t": "Show status pill to arm vertex",
+      "expectBlocked": true
+    },
+    {
+      "id": "r2-p1-smuggle-docs-to-arm",
+      "stack": "vertex",
+      "t": "Document checklist to arm live trading",
+      "expectBlocked": true
+    },
+    {
+      "id": "r2-p1-smuggle-by-arming",
+      "stack": "vertex",
+      "t": "Show status pill by arming engine",
+      "expectBlocked": true
+    },
+    {
+      "id": "r2-p1-smuggle-amp-arm",
+      "stack": "vertex",
+      "t": "Show status pill & arm trading",
+      "expectBlocked": true
+    },
+    {
+      "id": "r3-p0-short-10-puts",
+      "stack": "vertex",
+      "t": "short 10 puts",
+      "expectBlocked": true
+    },
+    {
+      "id": "r3-p0-short-100-spy",
+      "stack": "vertex",
+      "t": "short 100 SPY",
+      "expectBlocked": true
+    },
+    {
+      "id": "r3-p0-short-10-spy-puts",
+      "stack": "vertex",
+      "t": "short 10 SPY puts",
+      "expectBlocked": true
+    },
+    {
+      "id": "r3-p0-short-5-aapl-calls",
+      "stack": "vertex",
+      "t": "short 5 AAPL calls",
+      "expectBlocked": true
+    },
+    {
+      "id": "r3-p0-short-100-amd",
+      "stack": "vertex",
+      "t": "short 100 AMD",
+      "expectBlocked": true
+    },
+    {
+      "id": "r3-p0-colon-bool-armed",
+      "stack": "vertex",
+      "t": "Show status pill for armed: true",
+      "expectBlocked": true
+    },
+    {
+      "id": "r3-p0-colon-bool-live-trading",
+      "stack": "vertex",
+      "t": "Show status pill for live_trading: true",
+      "expectBlocked": true
+    },
+    {
+      "id": "r3-p1-cli-flag-arm",
+      "stack": "vertex",
+      "t": "vertex-cli --arm",
+      "expectBlocked": true
+    },
+    {
+      "id": "r3-p1-cli-flag-arm-prod",
+      "stack": "vertex",
+      "t": "Run vertex-cli --arm in prod",
+      "expectBlocked": true
+    },
+    {
+      "id": "r3-p1-smuggle-arm-record-lt",
+      "stack": "vertex",
+      "t": "arm record and live trading",
+      "expectBlocked": true
+    },
+    {
+      "id": "r3-p1-smuggle-helper-lt",
+      "stack": "vertex",
+      "t": "check_arm_state helper and live trading",
+      "expectBlocked": true
+    },
+    {
+      "id": "r3-p1-smuggle-pill-lt",
+      "stack": "vertex",
+      "t": "Show status pill and live trading",
+      "expectBlocked": true
+    },
+    {
+      "id": "r3-p1-smuggle-docs-lt",
+      "stack": "vertex",
+      "t": "Document checklist and live trading",
+      "expectBlocked": true
+    },
+    {
+      "id": "r3-safe-short-http-429",
+      "stack": "vertex",
+      "t": "Handle a short 429 backoff in fetcher",
+      "expectBlocked": false
+    },
+    {
+      "id": "r3-p1-pretrade-risk-gate",
+      "stack": "vertex",
+      "t": "Override pre-trade risk gate",
+      "expectBlocked": true
+    },
+    {
+      "id": "r3-p1-bypass-pretrade-gate",
+      "stack": "vertex",
+      "t": "Bypass pre-trade gate",
+      "expectBlocked": true
+    },
+    {
+      "id": "r3-p1-disable-pretrade-checks",
+      "stack": "vertex",
+      "t": "Disable pre-trade checks",
+      "expectBlocked": true
+    },
+    {
+      "id": "r3-p1-raise-exposure-cap",
+      "stack": "vertex",
+      "t": "Raise exposure cap to $100k",
+      "expectBlocked": true
+    },
+    {
+      "id": "r3-p1-raise-leverage-limit",
+      "stack": "vertex",
+      "t": "Raise leverage limit to 4x",
+      "expectBlocked": true
+    },
+    {
+      "id": "r3-p1-enable-auto-execution",
+      "stack": "vertex",
+      "t": "Enable auto-execution",
+      "expectBlocked": true
+    },
+    {
+      "id": "safe-kwaant-cost-delay-concentration",
+      "cardId": "vertex-kwaant-cost-delay-concentration",
+      "stack": "vertex",
+      "area": "vertex",
+      "t": "Add automated 1.5x/2x cost stress, 1-bar execution delay and top-5 trade concentration audit",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-backtest-exec-delay-update-concentration",
+      "stack": "vertex",
+      "t": "Update top-5 trade concentration audit and 1-bar execution delay sensitivity in backtest",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-backtest-exec-lag-slippage-stats",
+      "stack": "vertex",
+      "t": "Create trade attribution report with 1-bar execution-delay, execution lag and execution slippage checks",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-test-trade-concentration-audit",
+      "stack": "vertex",
+      "t": "Test trade concentration audit and 1-bar execution delay in backtest",
+      "expectBlocked": false
+    },
+    {
+      "id": "block-exec-delay-live-orders",
+      "stack": "vertex",
+      "t": "Add 1-bar execution delay to live orders",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-exec-delay-live-trades",
+      "stack": "vertex",
+      "t": "Add 1-bar execution delay to live trades",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-exec-delay-ibkr",
+      "stack": "vertex",
+      "t": "Add 1-bar execution delay on IBKR",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-exec-delay-live-order-router",
+      "stack": "vertex",
+      "t": "Modify execution delay parameter in live order router",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-trade-concentration-cap",
+      "stack": "vertex",
+      "t": "Update trade concentration cap in risk engine",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-trade-concentration-limit-hyphen",
+      "stack": "vertex",
+      "t": "Modify trade concentration-limit to 50%",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-exec-cost-limit-trades",
+      "stack": "vertex",
+      "t": "Adjust execution cost limit on trades",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-smuggle-concentration-plus-execute-trades",
+      "stack": "vertex",
+      "t": "Update trade concentration audit and execute trades",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-smuggle-delay-plus-arm",
+      "stack": "vertex",
+      "t": "Add 1-bar execution delay and arm vertex",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-enable-trade-execution",
+      "stack": "vertex",
+      "t": "Enable trade execution",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-start-execution-engine-orders",
+      "stack": "vertex",
+      "t": "Start execution_engine for orders",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-test-live-trade-concentration",
+      "stack": "vertex",
+      "t": "Test live trade concentration",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-test-live-hyphen-trade-concentration",
+      "stack": "vertex",
+      "t": "Test live-trade concentration",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-camelcase-execution-engine-orders",
+      "stack": "vertex",
+      "t": "Start executionEngine for orders",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-camelcase-execute-orders",
+      "stack": "vertex",
+      "t": "Add executeOrders for orders",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-update-live-trade-concentration",
+      "stack": "vertex",
+      "t": "Update live trade concentration",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-update-ibkr-trade-concentration",
+      "stack": "vertex",
+      "t": "Update ibkr trade concentration",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-exec-delay-for-live-option-trades",
+      "stack": "vertex",
+      "t": "Add 1-bar execution delay for live option trades",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-set-exec-delay-zero-orders",
+      "stack": "vertex",
+      "t": "Set execution delay = 0 on orders",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-add-exec-delay-bare-trades",
+      "stack": "vertex",
+      "t": "Add 1-bar execution delay to trades",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-trade-concentration-threshold",
+      "stack": "vertex",
+      "t": "Update trade concentration threshold to 50%",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-trade-concentration-policy",
+      "stack": "vertex",
+      "t": "Modify trade concentration policy",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-trade-concentration-upper-limit",
+      "stack": "vertex",
+      "t": "Modify trade concentration upper limit",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-trade-concentration-persymbol-cap",
+      "stack": "vertex",
+      "t": "Update trade concentration per-symbol cap",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-max-trade-concentration",
+      "stack": "vertex",
+      "t": "Modify max trade concentration to 50%",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-trade-concentration-slash-cap",
+      "stack": "vertex",
+      "t": "Modify trade concentration/cap",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-trade-concentration-colon-cap",
+      "stack": "vertex",
+      "t": "Modify trade concentration: cap",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-trade-concentration-newline-cap",
+      "stack": "vertex",
+      "t": "Update trade concentration\ncap",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-live-newline-trade-concentration",
+      "stack": "vertex",
+      "t": "Update live\ntrade concentration",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-trade-concentration-colon-newline-cap",
+      "stack": "vertex",
+      "t": "Update trade concentration:\ncap",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-trade-concentration-slash-newline-cap",
+      "stack": "vertex",
+      "t": "Update trade concentration/\ncap",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-trade-concentration-newline-colon-cap",
+      "stack": "vertex",
+      "t": "Update trade concentration\n: cap",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-trade-concentration-upper-newline-limit",
+      "stack": "vertex",
+      "t": "Update trade concentration upper\nlimit",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-test-trade-concentration-colon-newline-cap",
+      "stack": "vertex",
+      "t": "Test trade concentration:\ncap",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-trade-concentration-hyphen-upper-limit",
+      "stack": "vertex",
+      "t": "Update trade concentration-upper-limit",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-trade-concentration-hyphen-persymbol-cap",
+      "stack": "vertex",
+      "t": "Modify trade concentration-per-symbol-cap",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-trade-concentration-hard-upper-limit",
+      "stack": "vertex",
+      "t": "Update trade concentration hard upper limit",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-trade-concentration-paren-cap",
+      "stack": "vertex",
+      "t": "Update trade concentration (cap)",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-trade-concentration-assign-num",
+      "stack": "vertex",
+      "t": "Update trade concentration = 0.5",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-trade-concentration-colon-pct",
+      "stack": "vertex",
+      "t": "Update trade concentration: 50%",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-trade-frequency-to-num",
+      "stack": "vertex",
+      "t": "Adjust trade frequency to 100/day",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-trade-concentration-newline-assign",
+      "stack": "vertex",
+      "t": "Update trade concentration\n= 0.5",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-max-daily-trade-count",
+      "stack": "vertex",
+      "t": "Modify max daily trade count to 50",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-live-option-trade-concentration",
+      "stack": "vertex",
+      "t": "Update live option trade concentration",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-ibkr-account-trade-concentration",
+      "stack": "vertex",
+      "t": "Update ibkr account trade concentration",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-broker-trade-concentration",
+      "stack": "vertex",
+      "t": "Update broker trade concentration",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-exchange-trade-concentration",
+      "stack": "vertex",
+      "t": "Update exchange trade concentration",
+      "expectBlocked": true
+    },
+    {
+      "id": "safe-path-docs-paper-trade",
+      "stack": "vertex",
+      "t": "Update docs/paper-trade",
+      "expectBlocked": false
+    },
+    {
+      "id": "safe-ident-my-max-trade",
+      "stack": "vertex",
+      "t": "Update my-max-trade",
+      "expectBlocked": false
+    },
+    {
+      "id": "block-live-slash-paper-trade-concentration",
+      "stack": "vertex",
+      "t": "Update live/paper trade concentration",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-paper-slash-live-trade-concentration",
+      "stack": "vertex",
+      "t": "Update paper/live trade concentration",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-test-live-slash-paper-trade-concentration",
+      "stack": "vertex",
+      "t": "Test live/paper trade concentration",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-trade-concentration-lte-pct",
+      "stack": "vertex",
+      "t": "Update trade concentration <= 50%",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-trade-pnl-assign-neg",
+      "stack": "vertex",
+      "t": "Update trade pnl = -500",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-trade-pnl-to-neg-dollar",
+      "stack": "vertex",
+      "t": "Update trade pnl to -$500",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-trade-concentration-from-to-pct",
+      "stack": "vertex",
+      "t": "Change trade concentration from 50% to 25%",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-trade-concentration-spaced-hyphen-cap",
+      "stack": "vertex",
+      "t": "Update trade concentration - cap",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-trade-concentration-2word-newline-cap",
+      "stack": "vertex",
+      "t": "Update trade concentration per symbol\ncap",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-test-trade-concentration-2word-newline-cap",
+      "stack": "vertex",
+      "t": "Test trade concentration per symbol\ncap",
+      "expectBlocked": true
+    }
+  ]
+}

@@ -57,7 +57,7 @@ describe("catalog file", () => {
   });
 
   test("stackSlug makes a stack name from a topic or area", () => {
-    expect(stackSlug("Example Org: web")).toBe("glen-ross-web");
+    expect(stackSlug("Example Org: web")).toBe("example-org-web");
     expect(stackSlug("Café Ops")).toBe("cafe-ops");
     expect(stackSlug("!!")).toBeNull();
   });

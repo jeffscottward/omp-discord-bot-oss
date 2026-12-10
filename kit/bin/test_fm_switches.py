@@ -41,4 +41,14 @@ class T(unittest.TestCase):
         out = S.render(S.report({}, {"jobguard": False}))
         self.assertIn("jobguard", out); self.assertIn("text only", out)
 
+    def test_cross_model_review_rule_and_switch(self):
+        d = tempfile.mkdtemp()
+        r_on = {x["rule"]: x for x in S.report({"FM_SPAWN_STATE": d}, {})["rules"]}
+        self.assertTrue(r_on["Step 6 cross-model review wired on rig full-flow jobs"]["enforced"])
+        r_off = {x["rule"]: x for x in S.report({"FM_SPAWN_STATE": d, "FM_CROSS_MODEL_REVIEW": "0"}, {})["rules"]}
+        self.assertFalse(r_off["Step 6 cross-model review wired on rig full-flow jobs"]["enforced"])
+        open(os.path.join(d, "cross-model-review.off"), "w").close()
+        r_foff = {x["rule"]: x for x in S.report({"FM_SPAWN_STATE": d}, {})["rules"]}
+        self.assertFalse(r_foff["Step 6 cross-model review wired on rig full-flow jobs"]["enforced"])
+
 unittest.main()

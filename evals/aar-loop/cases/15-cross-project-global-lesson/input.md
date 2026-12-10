@@ -1,0 +1,1 @@
+Run an AAR for a global workflow issue that affects every repository on this machine (not just the current project): `git status` looked clean while a forgotten `git stash` held half our edits, and we merged without them.

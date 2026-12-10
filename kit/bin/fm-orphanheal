@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """fm-orphanheal: find follow-up work that lost its owner and give it one card (card orphan-followup-pr-heal).
 
-Owner 2026-11-16 (https://discord.com/channels/100000000000000103/100000000000000107/100000000000000108): card
+Owner 2026-11-16 (https://discord.com/channels/1450000000008388608/1450000000608174080/1450000000834666496): card
 vertex-no-unknown-status ended "done" with "follow-up PR #220 open"; its pane closed and the PR sat 3 days. Runs as the
 fm-tick step `orphanheal` (every 10 min). Deterministic, no LLM. Finds:
   (a) cards that are done or partial with no live job whose own PR link (`l`) is still OPEN;
@@ -73,7 +73,7 @@ def job_live(item):
     jobs = [x.strip() for x in re.split(r"[,\n]", str(item.get("job") or "")) if x.strip()]
     if not jobs:
         return False
-    if any(re.search(r"\.(timer|service)$|^remote-vps:", x) for x in jobs):
+    if any(re.search(r"\.(timer|service)$|^remotevps:", x) for x in jobs):
         return True
     rj = _running()
     if rj is None:

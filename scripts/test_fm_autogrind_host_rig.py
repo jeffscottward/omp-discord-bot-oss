@@ -27,7 +27,7 @@ loader.exec_module(AG)
 
 GH = "git@github.com:owner/vertex-research-public.git"
 KW = dict(repo_remote=GH, off_flag="", env_map={"owner/vertex-research-public": "omp-public"})
-SRC = "https://discord.com/channels/100000000000000103/100000000000000104/100000000000000162"
+SRC = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001178599424"
 fails = []
 
 
@@ -322,8 +322,8 @@ check("card_rig_host sees Mac need in rigNeed",
 
 # Card autogrind-route-ci-config-to-rig: ci-config cards get Host: rig (rig-only GitLab repo: ...),
 # keep normal code steps (never Repo: none rig-files-only), and meta-dev cards about ci-config do not false-positive.
-ci_gr = card("safo-review-sha-ci-config-glen-ross-title-factory",
-             "Review freshness check: wire review-freshness job into glen-ross-title-factory.yml in owner/ci-config and land PR (Host: rig)")
+ci_gr = card("safo-review-sha-ci-config-example-org-title-factory",
+             "Review freshness check: wire review-freshness job into example-org-title-factory.yml in owner/ci-config and land PR (Host: rig)")
 ci_ibkr = card("safo-review-sha-ci-config-ibkr-monitor",
                "Review freshness check: wire review-freshness job + scripts/test_fm_review.py into ibkr-monitor.yml in owner/ci-config (Host: rig)")
 ci_meta = card("autogrind-route-ci-config-to-rig",

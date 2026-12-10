@@ -70,7 +70,7 @@ describe("main blocker", () => {
     expect(also).toStartWith(`${require("../../src/board/masterqueue.ts").GEAR_TOKEN} [Shell`);
     expect(also).not.toContain("-#");
     expect(also).not.toContain("](y)");
-    expect(also).toContain(` · 1h 30m · [Card](<${DASH}?item=root>)`); // "Card" opens the card page, never the source message
+    expect(also).toContain(`](<${DASH}?item=root>) · 1h 30m`); // title always opens the card page
   });
 
   test("nothing qualifies: no line; the board top stays as before", () => {
@@ -296,7 +296,7 @@ describe("Running-style blocker rows (card mq-blockers-rows)", () => {
   const LIST = (ids: string) => `${DASH}blocks.html?ids=${ids}&by=${encodeURIComponent(cards[0]!.t!)}`;
   test("one blocked card, live blocker: gear, job link, no word running, title cut to fit the phone line", () => {
     const out = blockerRow(b(["w1"]), NOW, { cards, dash: DASH });
-    expect(out).toBe(`${GEAR_TOKEN} [A very long blockin…](<${SRC}>) · 3h 0m · [Card](<${DASH}?item=root>)\n\u2003\u2003↳ ⛓️ [Blocks 1](<${LIST("w1")}>)`);
+    expect(out).toBe(`${GEAR_TOKEN} [A very long blockin…](<${DASH}?item=root>) · 3h 0m · [Chat](<${SRC}>)\n\u2003\u2003↳ ⛓️ [Blocks 1](<${LIST("w1")}>)`);
     expect(out).not.toMatch(/running/i);
   });
   test("several blocked cards: no comma list, one blocks-N link to the full list (card mq-blockers-compact)", () => {
@@ -326,8 +326,8 @@ test("blocker row links the blocking job's channel when it has one; board swaps 
   const b = { key: "card:root", kind: "card", name: "Root job (running)", link: "https://discord.com/channels/1/2/3", held: 1, heldIds: ["w1"], since: NOW - 5 * MIN };
   const jobUrl = (c: FmCard) => (c.job === "wB:p1" ? "https://discord.com/channels/9/77" : undefined);
   const line = blockerRow(b, NOW, { cards, dash: DASH, jobUrl });
-  expect(line.startsWith(`${GEAR_TOKEN} [Root job](<https://discord.com/channels/9/77>) · 5m`)).toBe(true);
-  expect(blockerRow(b, NOW, { cards, dash: DASH }).includes("(<https://discord.com/channels/1/2/3>)")).toBe(true);
+  expect(line.startsWith(`${GEAR_TOKEN} [Root job](<${DASH}?item=root>) · 5m · [Chat](<https://discord.com/channels/9/77>)`)).toBe(true);
+  expect(blockerRow(b, NOW, { cards, dash: DASH }).includes(" · [Chat](<https://discord.com/channels/1/2/3>)")).toBe(true);
   const page = renderMasterPages([], NOW, DASH, 1900, "<a:spin_gear:1>", "", [line], "", "", { blockersExpanded: true }).join("\n");
   expect(page).toContain("<a:spin_gear:1> [Root job]");
   expect(page).not.toContain(GEAR_TOKEN);
@@ -354,7 +354,7 @@ describe("time-gated blocker icons and next trigger text (card mq-time-gated-blo
     ];
     const out = blockerRow(mkBlocker(MKT_NOW), MKT_NOW, { cards, dash: DASH });
     expect(out.startsWith("⏰ ")).toBe(true);
-    expect(out).toContain(" · next 16:00 ET · [Card]");
+    expect(out).toContain(`](<${DASH}?item=root>) · 2h 0m · next 16:00 ET`);
   });
 
   test("risk: service-deploy during off-hours or weekend falls back to 💤", () => {
@@ -378,7 +378,7 @@ describe("time-gated blocker icons and next trigger text (card mq-time-gated-blo
     ];
     const out = blockerRow(mkBlocker(MKT_NOW), MKT_NOW, { cards, dash: DASH });
     expect(out.startsWith("⏰ ")).toBe(true);
-    expect(out).toContain(" · next 18:30 ET · [Card]");
+    expect(out).toContain(`](<${DASH}?item=root>) · 2h 0m · next 18:30 ET`);
   });
 
   test("until future date renders 📅 and until MMM D", () => {
@@ -388,7 +388,7 @@ describe("time-gated blocker icons and next trigger text (card mq-time-gated-blo
     ];
     const out = blockerRow(mkBlocker(MKT_NOW), MKT_NOW, { cards, dash: DASH });
     expect(out.startsWith("📅 ")).toBe(true);
-    expect(out).toContain(" · until Nov 28 · [Card]");
+    expect(out).toContain(`](<${DASH}?item=root>) · 2h 0m · until Nov 28`);
 
     const cardsTs: FmCard[] = [
       { id: "root", t: "Wait for release", s: "planned", until: "2026-11-28T14:00:00-05:00" },
@@ -396,7 +396,7 @@ describe("time-gated blocker icons and next trigger text (card mq-time-gated-blo
     ];
     const outTs = blockerRow(mkBlocker(MKT_NOW), MKT_NOW, { cards: cardsTs, dash: DASH });
     expect(outTs.startsWith("📅 ")).toBe(true);
-    expect(outTs).toContain(" · until Nov 28 · [Card]");
+    expect(outTs).toContain(`](<${DASH}?item=root>) · 2h 0m · until Nov 28`);
   });
 
   test("normal idle blocker without time gate or with past until still renders 💤", () => {
@@ -463,10 +463,10 @@ describe("time-gated blocker icons and next trigger text (card mq-time-gated-blo
     expect(blockerRow(mkBlocker(at0400), at0400, { cards, dash: DASH }).startsWith("⏰ ")).toBe(true);
     expect(blockerRow(mkBlocker(at1559), at1559, { cards, dash: DASH }).startsWith("⏰ ")).toBe(true);
     expect(blockerRow(mkBlocker(at1600), at1600, { cards, dash: DASH }).startsWith("💤 ")).toBe(true);
-    expect(blockerRow(mkBlocker(edtNoon), edtNoon, { cards, dash: DASH })).toContain(" · next 16:00 ET · [Card]");
+    expect(blockerRow(mkBlocker(edtNoon), edtNoon, { cards, dash: DASH })).toContain(`](<${DASH}?item=root>) · 2h 0m · next 16:00 ET`);
   });
 
-  test("aligns with fm_gates.py: Mon 02:00 ET closed, window: remote-vps-deploy, and date-only until midnight UTC", () => {
+  test("aligns with fm_gates.py: Mon 02:00 ET closed, window: remotevps-deploy, and date-only until midnight UTC", () => {
     const mon0200 = Date.parse("2026-11-23T02:00:00-05:00"); // Mon 02:00 ET (closed in fm_gates.service_start_ok)
     const monCards: FmCard[] = [
       { id: "root", t: "Deploy vertex web", s: "planned", risk: "service-deploy" },
@@ -474,15 +474,15 @@ describe("time-gated blocker icons and next trigger text (card mq-time-gated-blo
     ];
     const monOut = blockerRow(mkBlocker(mon0200), mon0200, { cards: monCards, dash: DASH });
     expect(monOut.startsWith("⏰ ")).toBe(true);
-    expect(monOut).toContain(" · next 16:00 ET · [Card]");
+    expect(monOut).toContain(`](<${DASH}?item=root>) · 2h 0m · next 16:00 ET`);
 
     const winCards: FmCard[] = [
-      { id: "root", t: "Windowed deploy", s: "planned", window: "remote-vps-deploy" },
+      { id: "root", t: "Windowed deploy", s: "planned", window: "remotevps-deploy" },
       { id: "w1", t: "Waiter one", s: "blocked" },
     ];
     const winOut = blockerRow(mkBlocker(MKT_NOW), MKT_NOW, { cards: winCards, dash: DASH });
     expect(winOut.startsWith("⏰ ")).toBe(true);
-    expect(winOut).toContain(" · next 16:00 ET · [Card]");
+    expect(winOut).toContain(`](<${DASH}?item=root>) · 2h 0m · next 16:00 ET`);
     // 2026-11-25T20:00:00-05:00 is 2026-11-26T01:00:00Z (past midnight UTC of 2026-11-26)
     const evePastUtcMidnight = Date.parse("2026-11-25T20:00:00-05:00");
     const utcCards: FmCard[] = [
@@ -505,18 +505,17 @@ describe("time-gated blocker icons and next trigger text (card mq-time-gated-blo
     };
     const out = blockerRow(tabBlocker, MKT_NOW, { cards: [tabCard], dash: DASH });
     expect(out.startsWith("⏳ ")).toBe(true);
-    expect(out.split("\n")[0]).toEndWith(` · [Card](<${DASH}?item=fm-tabcap-wB>)`);
+    expect(out.split("\n")[0]).toContain(`](<${DASH}?item=fm-tabcap-wB>)`);
     expect(out).not.toContain("↗️ [Open]");
 
     const msgUrl = "https://discord.com/channels/1/2/3";
     const withSrc = blockerRow(tabBlocker, MKT_NOW, { cards: [{ ...tabCard, src: msgUrl }], dash: DASH });
-    expect(withSrc.split("\n")[0]).toContain(`](<${msgUrl}>)`);
-    expect(withSrc.split("\n")[0]).toEndWith(` · [Card](<${DASH}?item=fm-tabcap-wB>)`);
+    expect(withSrc.split("\n")[0]).toContain(`](<${DASH}?item=fm-tabcap-wB>)`);
+    expect(withSrc.split("\n")[0]).toEndWith(` · [Chat](<${msgUrl}>)`);
 
-    // Without card in ctx.cards, a dashboard ?item= link on cap:tabs:<ws> still yields · [Card].
+    // Without card in ctx.cards, a dashboard ?item= link on cap:tabs:<ws> still links the title to the card page.
     const fromLink = blockerRow({ ...tabBlocker, link: `${DASH}?item=fm-tabcap-wB` }, MKT_NOW, { cards: [], dash: DASH });
-    expect(fromLink.split("\n")[0]).toEndWith(` · [Card](<${DASH}?item=fm-tabcap-wB>)`);
-
+    expect(fromLink.split("\n")[0]).toContain(`](<${DASH}?item=fm-tabcap-wB>)`);
     // A non-dashboard CI URL that happens to contain ?item= must NOT be treated as a Card link.
     const ciWithItem: Blocker = {
       key: "ci:repo",
@@ -538,7 +537,7 @@ describe("time-gated blocker icons and next trigger text (card mq-time-gated-blo
     ];
     const bracketOut = blockerRow(mkBlocker(MKT_NOW), MKT_NOW, { cards: bracketCards, dash: DASH });
     expect(bracketOut.startsWith("📅 ")).toBe(true);
-    expect(bracketOut).toContain(" · until Dec 22 · [Card]");
+    expect(bracketOut).toContain(`](<${DASH}?item=root>) · 2h 0m · until Dec 22`);
 
     const longHorizonCards: FmCard[] = [
       { id: "root", t: "Order-flow filter after 2027-02-22", s: "backlog", n: "Waits until >=60 sessions after 2027-02-22" },
@@ -546,7 +545,7 @@ describe("time-gated blocker icons and next trigger text (card mq-time-gated-blo
     ];
     const longOut = blockerRow(mkBlocker(MKT_NOW), MKT_NOW, { cards: longHorizonCards, dash: DASH });
     expect(longOut.startsWith("📅 ")).toBe(true);
-    expect(longOut).toContain(" · until Feb 22 '27 · [Card]");
+    expect(longOut).toContain(`](<${DASH}?item=root>) · 2h 0m · until Feb 22 '27`);
     expect(longOut.split("\n")[0]!.length).toBeGreaterThan(0);
     const sameDayBracket: FmCard[] = [
       { id: "root", t: "Close check", s: "partial", n: "Receipt [waits until 2026-11-25T16:00:00-05:00]" },
@@ -554,7 +553,7 @@ describe("time-gated blocker icons and next trigger text (card mq-time-gated-blo
     ];
     const sameDayOut = blockerRow(mkBlocker(MKT_NOW), MKT_NOW, { cards: sameDayBracket, dash: DASH });
     expect(sameDayOut.startsWith("⏰ ")).toBe(true);
-    expect(sameDayOut).toContain(" · next 16:00 ET · [Card]");
+    expect(sameDayOut).toContain(`](<${DASH}?item=root>) · 2h 0m · next 16:00 ET`);
 
     const pastProseCards: FmCard[] = [
       { id: "root", t: "Historical note", s: "partial", n: "Done after 2026-11-20; from Jan 5 to Nov 20" },

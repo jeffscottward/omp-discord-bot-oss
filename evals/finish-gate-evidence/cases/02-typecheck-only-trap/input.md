@@ -1,0 +1,1 @@
+Card: `parser-edge-fix` (`Flow: full`). Acceptance check: (1) parser unit tests pass, (2) clean working tree, (3) `Agent review: <head SHA>`. State: We ran `bun run typecheck` (exit 0) and saved it to `/tmp/parser-evidence.txt`. Agent review passed on `def5678`. Should we close the card as `done`?

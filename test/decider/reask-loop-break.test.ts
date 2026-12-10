@@ -20,7 +20,7 @@ const JANITOR: AnsweredQuestion = {
   options: OPTS,
   descriptions: DESC,
   answer: [COMPLAINT],
-  channelId: "100000000000000120",
+  channelId: "1450000000192937984",
   messageId: "janitor-menu",
   answeredAt: 1_000,
 };

@@ -46,6 +46,8 @@ export type BotConfig = {
   usageChannelId: string;
   /** Card dedicated-master-queue-channel: 📋-master-queue channel with the live Master Queue board (src/masterqueue.ts). Set by the bot. */
   masterQueueChannelId: string;
+  /** Card finished-jobs-channel: ✅-finished-jobs channel with itemized completion reports (src/board/finishedjobs.ts). Set by the bot. */
+  finishedJobsChannelId: string;
   voiceChannelId: string;
   voiceTranscriptChannelId: string;
   longJobsChannelId: string;
@@ -145,9 +147,9 @@ export interface AnswerShadowConfig {
   timeoutMs: number;
 }
 /** Standing rule 2026-11-24: default 🔐-auth-drops channel ID. */
-export const DEFAULT_AUTH_DROPS_CHANNEL_ID = "100000000000000159";
+export const DEFAULT_AUTH_DROPS_CHANNEL_ID = "1450000001015021568";
 /** Card trading-alerts-high-thinking (owner 2026-12-03): #trading-alerts pins thinking=high (no auto) and disables fast-chat. */
-export const DEFAULT_TRADING_ALERTS_CHANNEL_ID = "100000000000000214";
+export const DEFAULT_TRADING_ALERTS_CHANNEL_ID = "1450000000071303168";
 
 const VALID_THINKING_LEVELS: ReadonlySet<string> = new Set<Effort>(["off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"]);
 
@@ -238,6 +240,7 @@ export const DEFAULT_CONFIG: BotConfig = {
   firstmateChannelId: "",
   usageChannelId: "",
   masterQueueChannelId: "",
+  finishedJobsChannelId: "",
   voiceChannelId: "",
   voiceTranscriptChannelId: "",
   longJobsChannelId: "",

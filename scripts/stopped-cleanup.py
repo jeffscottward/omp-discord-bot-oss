@@ -9,7 +9,7 @@ import json, os, re, sys, time, urllib.request, urllib.error
 from datetime import datetime
 
 HOME = os.path.expanduser("~")
-BOT_ID = "100000000000000161"
+BOT_ID = "1450000000016777216"
 ALERTS_CHANNEL_NAME = "omp-alerts"
 STATE = f"{HOME}/.local/state/omp-discord/stopped-cleanup-state.json"
 OUTDIR = f"{HOME}/.local/state/omp-discord/deleted-stopped"
@@ -130,7 +130,7 @@ def main():
             with open(out, "w") as f: json.dump(saved, f)
             for cid, ref, sid in todo:
                 # Card fm-no-deletes-all (owner 2026-11-22): never delete a FIRSTMATE message.
-                if cid == (os.environ.get("FIRSTMATE_CHANNEL_ID") or "100000000000000104"): continue
+                if cid == (os.environ.get("FIRSTMATE_CHANNEL_ID") or "1450000000025165824"): continue
                 if ref: api(f"/channels/{cid}/messages/{ref}", "DELETE")
                 api(f"/channels/{cid}/messages/{sid}", "DELETE")
             print(f"deleted {len(todo)} pairs; copy in {out}")

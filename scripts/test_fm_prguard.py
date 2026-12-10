@@ -394,7 +394,7 @@ class Units(unittest.TestCase):
 class AlertFormat(Base):
     def test_prguard_alert_bullet_links_unowned_escalate_and_recovery(self):
         agents = os.path.join(self.d, "agents.json")
-        json.dump([{"machine": "rig", "paneId": "wB:p42", "channelId": "100000000000000110", "archived": False}], open(agents, "w"))
+        json.dump([{"machine": "rig", "paneId": "wB:p42", "channelId": "1450000001191182336", "archived": False}], open(agents, "w"))
         self.env["FM_DASHBOARD_URL"] = "https://dash.test/reports/firstmate/"
         self.env["FM_SPAWN_AGENTS"] = agents
 
@@ -403,7 +403,7 @@ class AlertFormat(Base):
         self.write(items, {REPO: [gh_pr(9991)]})
         out_unowned = self.tick(dry=True)
         self.assertIn("🛡️ **PR guard — unowned PR**", out_unowned)
-        self.assertIn("- 💬 **Job:** <#100000000000000110>", out_unowned)
+        self.assertIn("- 💬 **Job:** <#1450000001191182336>", out_unowned)
         self.assertIn("- **Card:** ⚓ [Card ↗](<https://dash.test/reports/firstmate/?item=c-unowned>)", out_unowned)
         self.assertIn(f"- 🔀 **PR:** [PR #9991 ↗](<{U(9991)}>) (conflicts)", out_unowned)
         self.assertNotIn("⚓ item:", out_unowned)
@@ -416,7 +416,7 @@ class AlertFormat(Base):
                   open(self.env["FM_PRGUARD_STATE"], "w"))
         out_esc = self.tick(dry=True)
         self.assertIn("🛡️⚠️ **PR guard — linked cards held**", out_esc)
-        self.assertIn("- 💬 **Job:** <#100000000000000110>", out_esc)
+        self.assertIn("- 💬 **Job:** <#1450000001191182336>", out_esc)
         self.assertIn("- **Card:** ⚓ [Card ↗](<https://dash.test/reports/firstmate/?item=c-unowned>)", out_esc)
         self.assertIn(f"- 🔀 **PR:** [PR #9991 ↗](<{U(9991)}>) (conflicts)", out_esc)
 
@@ -424,7 +424,7 @@ class AlertFormat(Base):
         self.write(items, {REPO: []})
         out_rec = self.tick(dry=True)
         self.assertIn("✅ **PR guard — recovered**", out_rec)
-        self.assertIn("- 💬 **Job:** <#100000000000000110>", out_rec)
+        self.assertIn("- 💬 **Job:** <#1450000001191182336>", out_rec)
         self.assertIn("- **Card:** ⚓ [Card ↗](<https://dash.test/reports/firstmate/?item=c-unowned>)", out_rec)
         self.assertIn(f"- 🔀 **PR:** [PR #9991 ↗](<{U(9991)}>)", out_rec)
         self.assertNotIn("card c-unowned", out_rec)
@@ -521,7 +521,7 @@ class ConflictAndNoSilentStopper(Base):
     def test_boat_setup_failures_excluded_from_heal_run_cap(self):
         """Reproduce triggering incidents (PR #26 / PR #1): 3 Boat repo setup rc=1 / ssh 128 crashes must NOT park the card for 24h."""
         cid = "orphan-pr-vertex-research-public-26"
-        self.write([{"id": cid, "s": "partial", "area": "Example Org", "t": "Close or merge PR #26", "l": U(26)}],
+        self.write([{"id": cid, "s": "partial", "area": "example org", "t": "Close or merge PR #26", "l": U(26)}],
                    {REPO: [gh_pr(26, mergeable="CONFLICTING")]})
         # Write 3 spawns + 3 zero-session Boat outcomes + failed Boat setup receipt
         base_dt = datetime.now().replace(microsecond=0)
@@ -531,7 +531,7 @@ class ConflictAndNoSilentStopper(Base):
                 t_s = int(base_dt.timestamp()) - mins_ago * 60
                 ts_str = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t_s))
                 pane = f"wK:p1{idx}"
-                sf.write(f"{ts_str} spawned 🤖 Finish PR #26: tab wK:t1{idx} pane {pane} cwd /x card {cid} stack glen-ross\n")
+                sf.write(f"{ts_str} spawned 🤖 Finish PR #26: tab wK:t1{idx} pane {pane} cwd /x card {cid} stack example-org\n")
                 ts_list.append((t_s * 1000, pane))
                 of.write(json.dumps({
                     "v": 1, "tsMs": t_s * 1000 + 12_000, "card": cid, "result": "failed", "host": "boat",
@@ -556,7 +556,7 @@ class ConflictAndNoSilentStopper(Base):
 
     def test_infra_overflow_cap_surfaces_infographic_ask_not_silent_hold(self):
         """When Boat setup crashes hit MAX_INFRA_RUNS (5), escalate with infographic + owner ask menu, never silent until."""
-        ask_url = "https://discord.com/channels/100000000000000103/100000000000000104/100000000000000168"
+        ask_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001220542464"
         post_url, calls = self._start_mock_post(
             lambda body, n: (200, {"ok": True, "asks": [{"questions": [{"id": "q1", "url": ask_url}]}]})
         )
@@ -589,7 +589,7 @@ class ConflictAndNoSilentStopper(Base):
 
     def test_real_run_cap_posts_dark_infographic_full_note_and_owner_ask(self):
         """Hitting real heal run cap posts dark infographic (hashed filename, PNG magic bytes, full >450 char note) + ask menu."""
-        ask_url = "https://discord.com/channels/100000000000000103/100000000000000104/100000000000000169"
+        ask_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001224736768"
         post_url, calls = self._start_mock_post(
             lambda body, n: (200, {"ok": True, "asks": [{"questions": [{"id": "q1", "url": ask_url}]}]})
         )
@@ -657,7 +657,7 @@ class ConflictAndNoSilentStopper(Base):
 
     def test_run_cap_decided_precedence_over_asks(self):
         """When /post returns BOTH asks and decided (src/main.ts auto-decide), decided takes precedence and retry proceeds."""
-        d_url = "https://discord.com/channels/100000000000000103/100000000000000104/100000000000000170"
+        d_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001228931072"
         post_url, calls = self._start_mock_post(
             lambda body, n: (200, {
                 "ok": True,
@@ -686,7 +686,7 @@ class ConflictAndNoSilentStopper(Base):
 
     def test_run_cap_transient_post_error_retries_without_silent_hold(self):
         """Transient HTTP 502 from /post must NOT silently park the card for 24h; next tick retries and succeeds."""
-        ask_url = "https://discord.com/channels/100000000000000103/100000000000000104/100000000000000171"
+        ask_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001233125376"
         post_url, calls = self._start_mock_post(
             lambda body, n: (502, {"error": "bot restarting"}) if n == 1 else
             (200, {"ok": True, "asks": [{"questions": [{"id": "q1", "url": ask_url}]}]})
@@ -714,7 +714,7 @@ class ConflictAndNoSilentStopper(Base):
 
     def test_owner_answer_dispatches_resolve_close_and_park(self):
         """Answering the run-cap ask menu honors the owner's actual pick: Resolve, Close, or Keep parked."""
-        ask_url = "https://discord.com/channels/100000000000000103/100000000000000104/100000000000000172"
+        ask_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001237319680"
         post_url, _calls = self._start_mock_post(
             lambda body, n: (200, {"ok": True, "asks": [{"questions": [{"id": "q1", "url": ask_url}]}]})
         )
@@ -766,7 +766,7 @@ class ConflictAndNoSilentStopper(Base):
 
     def test_review_regressions_answered_before_suffix_secondary_unhold_and_park_resume(self):
         """Regression tests for diff-review Blockers 1-3, Majors 4-6, Nit 8-9."""
-        ask_url = "https://discord.com/channels/100000000000000103/100000000000000104/100000000000000173"
+        ask_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001241513984"
         post_url, calls = self._start_mock_post(
             lambda body, n: (200, {"ok": True, "asks": [{"questions": [{"id": "q1", "url": ask_url}]}]})
         )
@@ -862,9 +862,9 @@ class ConflictAndNoSilentStopper(Base):
 
     def test_review_round2_extract_url_already_answered_inline_fence_and_timestamp_choice(self):
         """Regression tests for Round 2 review findings 1-5 and live legacy silent-hold migration."""
-        prose_url = "https://discord.com/channels/100000000000000103/100000000000000104/100000000000000174"
-        ans_url = "https://discord.com/channels/100000000000000103/100000000000000104/100000000000000175"
-        ask_url = "https://discord.com/channels/100000000000000103/100000000000000104/100000000000000176"
+        prose_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001245708288"
+        ans_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001249902592"
+        ask_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001254096896"
 
         # 1) Blocker 1: _extract_msg_url must ignore prose res["url"] so alreadyAnswered triggers cleanly,
         # and a prose-only response with no asks/stillOpen/alreadyAnswered returns False instead of linking prose as q.
@@ -984,7 +984,7 @@ class ConflictAndNoSilentStopper(Base):
 
     def test_legacy_silent_hold_without_ask_url_migrates_immediately_when_post_enabled(self):
         """Pre-existing state.json escalated holds without askUrl lift immediately when /post is enabled."""
-        ask_url = "https://discord.com/channels/100000000000000103/100000000000000104/100000000000000177"
+        ask_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001258291200"
         post_url, calls = self._start_mock_post(
             lambda body, n: (200, {"ok": True, "asks": [{"questions": [{"id": "q1", "url": ask_url}]}]})
         )
@@ -1046,31 +1046,31 @@ class GitLabGatedGithubPrGuard(Base):
         self.env["FM_GITLAB_GATED_API"] = "off"
 
     def test_create_reopen_resume_gitlab_gated_github_prs_and_skip_active_gh_ci(self):
-        tf = "owner/glen-ross-title-factory"
+        tf = "owner/example-org-title-factory"
         df = "owner/darkfactory"
         u_tf = lambda n: f"https://github.com/{tf}/pull/{n}"
         u_df = lambda n: f"https://github.com/{df}/pull/{n}"
         self._set_gl_fixture({
-            tf: {"archived": False, "ci_config_path": "glen-ross-title-factory.yml@owner/ci-config"},
+            tf: {"archived": False, "ci_config_path": "example-org-title-factory.yml@owner/ci-config"},
             df: {"archived": False, "ci_config_path": "darkfactory.yml@owner/ci-config"},
         })
         self.write([
-            # 1. Done source card -> create orphan-pr-glen-ross-title-factory-52 (no-ci)
+            # 1. Done source card -> create orphan-pr-example-org-title-factory-52 (no-ci)
             {"id": "src-tf-52", "s": "done", "area": "meta-dev", "stack": "meta-dev", "t": "Add check", "l": u_tf(52)},
-            # 2. Done source card -> create orphan-pr-glen-ross-title-factory-53 (CONFLICTING with 0 checks!)
+            # 2. Done source card -> create orphan-pr-example-org-title-factory-53 (CONFLICTING with 0 checks!)
             {"id": "src-tf-53", "s": "done", "area": "meta-dev", "stack": "meta-dev", "t": "Conflict", "l": u_tf(53)},
-            # 3. Done canonical card -> reopen orphan-pr-glen-ross-title-factory-54
-            {"id": "orphan-pr-glen-ross-title-factory-54", "s": "done", "area": "meta-dev", "t": "PR #54", "l": u_tf(54)},
-            # 4. Partial unstamped canonical card -> resume orphan-pr-glen-ross-title-factory-55
-            {"id": "orphan-pr-glen-ross-title-factory-55", "s": "partial", "area": "meta-dev", "t": "PR #55", "l": u_tf(55)},
+            # 3. Done canonical card -> reopen orphan-pr-example-org-title-factory-54
+            {"id": "orphan-pr-example-org-title-factory-54", "s": "done", "area": "meta-dev", "t": "PR #54", "l": u_tf(54)},
+            # 4. Partial unstamped canonical card -> resume orphan-pr-example-org-title-factory-55
+            {"id": "orphan-pr-example-org-title-factory-55", "s": "partial", "area": "meta-dev", "t": "PR #55", "l": u_tf(55)},
             # 5. Partial canonical card with existing specific rigNeed -> resume must preserve rigNeed
-            {"id": "orphan-pr-glen-ross-title-factory-56", "s": "partial", "area": "meta-dev", "t": "PR #56", "l": u_tf(56),
+            {"id": "orphan-pr-example-org-title-factory-56", "s": "partial", "area": "meta-dev", "t": "PR #56", "l": u_tf(56),
              "boat": "off", "rigNeed": "GPU benchmark"},
             # 6. Partial canonical card with Boat fallback rigNeed -> resume must replace with canonical rig GitLab CI need
-            {"id": "orphan-pr-glen-ross-title-factory-57", "s": "partial", "area": "meta-dev", "t": "PR #57", "l": u_tf(57),
+            {"id": "orphan-pr-example-org-title-factory-57", "s": "partial", "area": "meta-dev", "t": "PR #57", "l": u_tf(57),
              "boat": "off", "rigNeed": "Boat fallback: sandbox limitation"},
             # 7. Done canonical card with existing specific rigNeed -> reopen must preserve specific rigNeed
-            {"id": "orphan-pr-glen-ross-title-factory-58", "s": "done", "area": "meta-dev", "t": "PR #58", "l": u_tf(58),
+            {"id": "orphan-pr-example-org-title-factory-58", "s": "done", "area": "meta-dev", "t": "PR #58", "l": u_tf(58),
              "boat": "off", "rigNeed": "RemoteVPS ssh"},
             # 8. Done darkfactory card with ACTIVE GitHub CI check -> create must NOT set boat=off
             {"id": "src-df-111", "s": "done", "area": "meta-dev", "t": "DF check", "l": u_df(111)},
@@ -1094,45 +1094,45 @@ class GitLabGatedGithubPrGuard(Base):
         ids = self.ids()
 
         # 1. Created no-ci PR #52 -> boat=off + rigNeed + Host: rig task
-        c52 = ids["orphan-pr-glen-ross-title-factory-52"]
+        c52 = ids["orphan-pr-example-org-title-factory-52"]
         self.assertEqual(c52["s"], "planned")
         self.assertEqual(c52.get("boat"), "off")
         self.assertIn("rig GitLab CI", c52.get("rigNeed", ""))
         self.assertIn("Host: rig (rig GitLab CI: GitLab-gated repo)", open(c52["task"]).read())
 
         # 2. Created CONFLICTING PR #53 with 0 checks -> boat=off + rigNeed + conflict guidance
-        c53 = ids["orphan-pr-glen-ross-title-factory-53"]
+        c53 = ids["orphan-pr-example-org-title-factory-53"]
         self.assertEqual(c53["s"], "planned")
         self.assertEqual(c53.get("boat"), "off")
         self.assertIn("rig GitLab CI", c53.get("rigNeed", ""))
         self.assertIn("prguard-conflict-guidance", open(c53["task"]).read())
 
         # 3. Reopened PR #54 -> boat=off + rigNeed
-        c54 = ids["orphan-pr-glen-ross-title-factory-54"]
+        c54 = ids["orphan-pr-example-org-title-factory-54"]
         self.assertEqual(c54["s"], "planned")
         self.assertEqual(c54.get("boat"), "off")
         self.assertIn("rig GitLab CI", c54.get("rigNeed", ""))
 
         # 4. Resumed unstamped PR #55 -> boat=off + rigNeed
-        c55 = ids["orphan-pr-glen-ross-title-factory-55"]
+        c55 = ids["orphan-pr-example-org-title-factory-55"]
         self.assertEqual(c55["s"], "planned")
         self.assertEqual(c55.get("boat"), "off")
         self.assertIn("rig GitLab CI", c55.get("rigNeed", ""))
 
         # 5. Resumed PR #56 with pre-existing specific rigNeed -> preserved
-        c56 = ids["orphan-pr-glen-ross-title-factory-56"]
+        c56 = ids["orphan-pr-example-org-title-factory-56"]
         self.assertEqual(c56["s"], "planned")
         self.assertEqual(c56.get("boat"), "off")
         self.assertEqual(c56.get("rigNeed"), "GPU benchmark")
 
         # 6. Resumed PR #57 with Boat fallback rigNeed -> upgraded to rig GitLab CI need
-        c57 = ids["orphan-pr-glen-ross-title-factory-57"]
+        c57 = ids["orphan-pr-example-org-title-factory-57"]
         self.assertEqual(c57["s"], "planned")
         self.assertEqual(c57.get("boat"), "off")
         self.assertIn("rig GitLab CI", c57.get("rigNeed", ""))
 
         # 7. Reopened PR #58 with pre-existing specific rigNeed -> preserved
-        c58 = ids["orphan-pr-glen-ross-title-factory-58"]
+        c58 = ids["orphan-pr-example-org-title-factory-58"]
         self.assertEqual(c58["s"], "planned")
         self.assertEqual(c58.get("boat"), "off")
         self.assertEqual(c58.get("rigNeed"), "RemoteVPS ssh")
@@ -1144,11 +1144,11 @@ class GitLabGatedGithubPrGuard(Base):
         self.assertNotIn("rigNeed", c111)
 
     def test_non_orphan_resume_untouched_gitlab_mr_resume_stamps_and_norm_gh_superseded(self):
-        tf = "owner/glen-ross-title-factory"
+        tf = "owner/example-org-title-factory"
         u_tf = lambda n: f"https://github.com/{tf}/pull/{n}"
         gl_url = "https://omarchy-rig.example-tailnet.ts.net:8446/owner/omp-discord-bot/-/merge_requests/310"
         self._set_gl_fixture({
-            tf: {"archived": False, "ci_config_path": "glen-ross-title-factory.yml@owner/ci-config"},
+            tf: {"archived": False, "ci_config_path": "example-org-title-factory.yml@owner/ci-config"},
         })
         self.write([
             # Non-orphan partial card on GitLab-gated repo -> resume must NOT stamp boat=off
@@ -1184,11 +1184,11 @@ class GitLabGatedGithubPrGuard(Base):
         self.assertEqual(normed["tier"], "ready")
 
     def test_escalate_reopening_done_gitlab_gated_card_stamps_boat_off_and_rigneed(self):
-        tf = "owner/glen-ross-title-factory"
+        tf = "owner/example-org-title-factory"
         u_tf = f"https://github.com/{tf}/pull/61"
-        cid = "orphan-pr-glen-ross-title-factory-61"
+        cid = "orphan-pr-example-org-title-factory-61"
         self._set_gl_fixture({
-            tf: {"archived": False, "ci_config_path": "glen-ross-title-factory.yml@owner/ci-config"},
+            tf: {"archived": False, "ci_config_path": "example-org-title-factory.yml@owner/ci-config"},
         })
         self.write([
             {"id": cid, "s": "done", "area": "meta-dev", "t": "PR #61", "l": u_tf},
@@ -1318,8 +1318,8 @@ class TradingAutostartPrGuard(Base):
     def test_escalation_park_clears_autostart_and_close_stays_separate(self):
         """Diff-review B1 & B2: auto-decided Keep parked stays backlog + clears autostart (never falls into close);
         auto-decided Close PR enters close branch (never falls into retry); owner-answered Keep parked clears autostart."""
-        d_url = "https://discord.com/channels/100000000000000103/100000000000000104/100000000000000178"
-        ask_url = "https://discord.com/channels/100000000000000103/100000000000000104/100000000000000179"
+        d_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001262485504"
+        ask_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001266679808"
 
         # 1. Auto-decided "Keep parked" on trading card with autostart=1 -> backlog, autostart cleared, NOT close/planned
         post_park, _ = ConflictAndNoSilentStopper._start_mock_post(
@@ -1404,8 +1404,8 @@ class TradingAutostartPrGuard(Base):
         self.assertTrue(G._pr_has_gated_owner(ent_arm, {"c-clean": clean, "c-arm": prose_arm}, self.d))
         self.assertTrue(G._pr_has_gated_owner(ent_dep, {"c-dep": prose_dep}, self.d))
 
-        d_url = "https://discord.com/channels/100000000000000103/100000000000000104/100000000000000180"
-        ask_url = "https://discord.com/channels/100000000000000103/100000000000000104/100000000000000181"
+        d_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001270874112"
+        ask_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001275068416"
         real_fm = os.path.join(KIT, "fm")
 
         def make_logging_fm(log_path, fail_clear=False):

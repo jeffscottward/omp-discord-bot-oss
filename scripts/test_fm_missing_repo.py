@@ -1,7 +1,7 @@
 """Unit and integration tests for scripts/fm_missing_repo.py (card autogrind-missing-repo-ask).
 
 Covers:
-1. Repo discovery across local (`~/Github/*` + `~/Github/*/*`), GitHub (user + `ExampleOrg`), and local GitLab.
+1. Repo discovery across local (`~/Github/*` + `~/Github/*/*`), GitHub (user + `ExampleOrgAI`), and local GitLab.
 2. Catalog deduplication, caching, and resilience when GitHub or local GitLab is unavailable.
 3. Deterministic candidate ranking (exact paths/slugs, titles, phrases, descriptions, stack/org affinity, local tie-break).
 4. Ask menu generation (local/GitHub/GitLab options, "Create new private repo", Other, gate="owner-fact", re-prompt prefix).
@@ -70,8 +70,8 @@ class TestDiscoveryAndMerge(unittest.TestCase):
             root = os.path.join(td, "Github")
             r1 = _make_git_repo(os.path.join(root, "tools", "omp-discord-bot"),
                                 "gitlab-rig:owner/omp-discord-bot.git")
-            r2 = _make_git_repo(os.path.join(root, "glen-ross", "os"),
-                                "git@github.com:ExampleOrg/os.git")
+            r2 = _make_git_repo(os.path.join(root, "example-org", "os"),
+                                "git@github.com:ExampleOrgAI/os.git")
             r3 = _make_git_repo(os.path.join(root, "solo-app"),
                                 "https://github.com/owner/solo-app.git")
             # Worktree-named directory and file-based .git must both be skipped
@@ -88,7 +88,7 @@ class TestDiscoveryAndMerge(unittest.TestCase):
             self.assertEqual(by_name["omp-discord-bot"]["remote_slug"], "owner/omp-discord-bot")
             self.assertEqual(by_name["omp-discord-bot"]["display_path"], "~/Github/tools/omp-discord-bot")
             self.assertEqual(by_name["omp-discord-bot"]["path"], r1)
-            self.assertEqual(by_name["os"]["remote_slug"], "ExampleOrg/os")
+            self.assertEqual(by_name["os"]["remote_slug"], "ExampleOrgAI/os")
             self.assertEqual(by_name["os"]["path"], r2)
             self.assertEqual(by_name["solo-app"]["category"], "")
             self.assertEqual(by_name["solo-app"]["path"], r3)
@@ -98,12 +98,12 @@ class TestDiscoveryAndMerge(unittest.TestCase):
 
         def fake_run(cmd, **kw):
             calls.append(cmd)
-            if "ExampleOrg" in cmd:
+            if "ExampleOrgAI" in cmd:
                 return FakeProc(0, json.dumps([
-                    {"name": "os", "nameWithOwner": "ExampleOrg/os", "description": "Example Org OS",
-                     "isPrivate": True, "isArchived": False, "url": "https://github.com/ExampleOrg/os"},
-                    {"name": "old-crm", "nameWithOwner": "ExampleOrg/old-crm", "description": "Old",
-                     "isPrivate": True, "isArchived": True, "url": "https://github.com/ExampleOrg/old-crm"},
+                    {"name": "os", "nameWithOwner": "ExampleOrgAI/os", "description": "Example Org OS",
+                     "isPrivate": True, "isArchived": False, "url": "https://github.com/ExampleOrgAI/os"},
+                    {"name": "old-crm", "nameWithOwner": "ExampleOrgAI/old-crm", "description": "Old",
+                     "isPrivate": True, "isArchived": True, "url": "https://github.com/ExampleOrgAI/old-crm"},
                 ]))
             return FakeProc(0, json.dumps([
                 {"name": "omp-discord-bot", "nameWithOwner": "owner/omp-discord-bot",
@@ -113,8 +113,8 @@ class TestDiscoveryAndMerge(unittest.TestCase):
 
         repos = MR.discover_github_repos(run_fn=fake_run)
         self.assertEqual(len(calls), 2)
-        self.assertEqual([r["slug"] for r in repos], ["owner/omp-discord-bot", "ExampleOrg/os"])
-        self.assertEqual(repos[1]["category"], "glen-ross")
+        self.assertEqual([r["slug"] for r in repos], ["owner/omp-discord-bot", "ExampleOrgAI/os"])
+        self.assertEqual(repos[1]["category"], "example-org")
 
     def test_discover_gitlab_repos_reachable_and_unreachable(self):
         with tempfile.TemporaryDirectory() as td:
@@ -158,16 +158,16 @@ class TestDiscoveryAndMerge(unittest.TestCase):
              "category": "", "path": "", "display_path": "", "slug": "owner/omp-discord-bot",
              "remote_slug": "owner/omp-discord-bot", "description": "Bot on GH", "private": True,
              "clone_url": "https://github.com/owner/omp-discord-bot"},
-            {"source": "github", "sources": ["github"], "name": "dnc-dialer", "owner": "ExampleOrg",
-             "category": "glen-ross", "path": "", "display_path": "", "slug": "ExampleOrg/dnc-dialer",
-             "remote_slug": "ExampleOrg/dnc-dialer", "description": "Phone compliance", "private": True,
-             "clone_url": "https://github.com/ExampleOrg/dnc-dialer"},
+            {"source": "github", "sources": ["github"], "name": "dnc-dialer", "owner": "ExampleOrgAI",
+             "category": "example-org", "path": "", "display_path": "", "slug": "ExampleOrgAI/dnc-dialer",
+             "remote_slug": "ExampleOrgAI/dnc-dialer", "description": "Phone compliance", "private": True,
+             "clone_url": "https://github.com/ExampleOrgAI/dnc-dialer"},
         ]
         gl = [
-            {"source": "gitlab", "sources": ["gitlab"], "name": "dnc-dialer", "owner": "ExampleOrg",
-             "category": "glen-ross", "path": "", "display_path": "", "slug": "ExampleOrg/dnc-dialer",
-             "remote_slug": "ExampleOrg/dnc-dialer", "description": "", "private": True,
-             "clone_url": "gitlab-rig:ExampleOrg/dnc-dialer.git"},
+            {"source": "gitlab", "sources": ["gitlab"], "name": "dnc-dialer", "owner": "ExampleOrgAI",
+             "category": "example-org", "path": "", "display_path": "", "slug": "ExampleOrgAI/dnc-dialer",
+             "remote_slug": "ExampleOrgAI/dnc-dialer", "description": "", "private": True,
+             "clone_url": "gitlab-rig:ExampleOrgAI/dnc-dialer.git"},
             {"source": "gitlab", "sources": ["gitlab"], "name": "rig-lab-only", "owner": "owner",
              "category": "", "path": "", "display_path": "", "slug": "owner/rig-lab-only",
              "remote_slug": "owner/rig-lab-only", "description": "Local GitLab repo", "private": True,
@@ -208,15 +208,15 @@ class TestCandidateRanking(unittest.TestCase):
              "display_path": "~/Github/tools/omp-discord-bot", "slug": "tools/omp-discord-bot",
              "remote_slug": "owner/omp-discord-bot", "description": "Discord bot and FIRSTMATE tracker",
              "private": True, "clone_url": ""},
-            {"source": "local", "sources": ["local", "github"], "name": "os", "owner": "ExampleOrg",
-             "category": "glen-ross", "path": "/home/u/Github/glen-ross/os",
-             "display_path": "~/Github/glen-ross/os", "slug": "glen-ross/os",
-             "remote_slug": "ExampleOrg/os", "description": "Example Org operating system",
+            {"source": "local", "sources": ["local", "github"], "name": "os", "owner": "ExampleOrgAI",
+             "category": "example-org", "path": "/home/u/Github/example-org/os",
+             "display_path": "~/Github/example-org/os", "slug": "example-org/os",
+             "remote_slug": "ExampleOrgAI/os", "description": "Example Org operating system",
              "private": True, "clone_url": ""},
-            {"source": "github", "sources": ["github"], "name": "dnc-dialer", "owner": "ExampleOrg",
-             "category": "glen-ross", "path": "", "display_path": "", "slug": "ExampleOrg/dnc-dialer",
-             "remote_slug": "ExampleOrg/dnc-dialer", "description": "Outbound call compliance and do-not-call dialer",
-             "private": True, "clone_url": "https://github.com/ExampleOrg/dnc-dialer"},
+            {"source": "github", "sources": ["github"], "name": "dnc-dialer", "owner": "ExampleOrgAI",
+             "category": "example-org", "path": "", "display_path": "", "slug": "ExampleOrgAI/dnc-dialer",
+             "remote_slug": "ExampleOrgAI/dnc-dialer", "description": "Outbound call compliance and do-not-call dialer",
+             "private": True, "clone_url": "https://github.com/ExampleOrgAI/dnc-dialer"},
             {"source": "gitlab", "sources": ["gitlab"], "name": "vertex-options-pricer", "owner": "owner",
              "category": "", "path": "", "display_path": "", "slug": "owner/vertex-options-pricer",
              "remote_slug": "owner/vertex-options-pricer", "description": "Options pricing analytics for Vertex",
@@ -228,16 +228,16 @@ class TestCandidateRanking(unittest.TestCase):
         ]
 
     def test_ranks_github_candidate_above_stack_fallback(self):
-        card = {"id": "gr-dnc-webhook", "t": "Fix Example Org DNC dialer compliance webhook", "n": "Outbound calls", "stack": "glen-ross"}
-        ranked = MR.rank_candidates(card, stack="glen-ross", catalog=self.catalog)
+        card = {"id": "gr-dnc-webhook", "t": "Fix Example Org DNC dialer compliance webhook", "n": "Outbound calls", "stack": "example-org"}
+        ranked = MR.rank_candidates(card, stack="example-org", catalog=self.catalog)
         self.assertGreaterEqual(len(ranked), 2)
-        self.assertEqual(ranked[0]["slug"], "ExampleOrg/dnc-dialer")
-        self.assertEqual(ranked[1]["slug"], "glen-ross/os")
+        self.assertEqual(ranked[0]["slug"], "ExampleOrgAI/dnc-dialer")
+        self.assertEqual(ranked[1]["slug"], "example-org/os")
 
     def test_ranks_category_name_phrase(self):
-        card = {"id": "gr-os-menu", "t": "Improve Example Org OS sidebar navigation", "n": "", "stack": "glen-ross"}
-        ranked = MR.rank_candidates(card, stack="glen-ross", catalog=self.catalog)
-        self.assertEqual(ranked[0]["slug"], "glen-ross/os")
+        card = {"id": "gr-os-menu", "t": "Improve Example Org OS sidebar navigation", "n": "", "stack": "example-org"}
+        ranked = MR.rank_candidates(card, stack="example-org", catalog=self.catalog)
+        self.assertEqual(ranked[0]["slug"], "example-org/os")
 
     def test_ranks_gitlab_candidate_for_vertex(self):
         card = {"id": "vx-pricer", "t": "Fix Vertex options pricer greeks calculation", "n": "", "stack": "vertex"}
@@ -247,10 +247,10 @@ class TestCandidateRanking(unittest.TestCase):
 
     def test_ambiguous_reason_boosts_both_named_repos(self):
         card = {"id": "ambig-card", "t": "Sync config between repos", "n": "", "stack": "misc"}
-        reason = "no repo (ambiguous: ~/Github/tools/omp-discord-bot, ~/Github/glen-ross/os)"
+        reason = "no repo (ambiguous: ~/Github/tools/omp-discord-bot, ~/Github/example-org/os)"
         ranked = MR.rank_candidates(card, stack="misc", catalog=self.catalog, reason=reason)
         top2 = {r["display_path"] for r in ranked[:2]}
-        self.assertEqual(top2, {"~/Github/tools/omp-discord-bot", "~/Github/glen-ross/os"})
+        self.assertEqual(top2, {"~/Github/tools/omp-discord-bot", "~/Github/example-org/os"})
 
     def test_zero_match_returns_empty_not_noise(self):
         card = {"id": "xyzzy-123", "t": "Prototype quantum banana synthesizer", "n": "completely unrelated", "stack": "weird"}
@@ -262,20 +262,20 @@ class TestAskMenuGeneration(unittest.TestCase):
     def test_build_ask_menu_includes_candidates_create_private_and_other(self):
         with tempfile.TemporaryDirectory() as td:
             root = os.path.join(td, "Github")
-            os.makedirs(os.path.join(root, "glen-ross"), exist_ok=True)
-            card = {"id": "gr-dnc-webhook", "t": "Fix Example Org DNC dialer webhook", "stack": "glen-ross"}
+            os.makedirs(os.path.join(root, "example-org"), exist_ok=True)
+            card = {"id": "gr-dnc-webhook", "t": "Fix Example Org DNC dialer webhook", "stack": "example-org"}
             cands = [
-                {"source": "local", "sources": ["local"], "name": "os", "path": os.path.join(root, "glen-ross", "os"),
-                 "display_path": "~/Github/glen-ross/os", "slug": "glen-ross/os", "description": "Example Org OS"},
-                {"source": "github", "sources": ["github"], "name": "dnc-dialer", "owner": "ExampleOrg",
-                 "slug": "ExampleOrg/dnc-dialer", "description": "Compliance dialer", "private": True,
-                 "clone_url": "https://github.com/ExampleOrg/dnc-dialer"},
+                {"source": "local", "sources": ["local"], "name": "os", "path": os.path.join(root, "example-org", "os"),
+                 "display_path": "~/Github/example-org/os", "slug": "example-org/os", "description": "Example Org OS"},
+                {"source": "github", "sources": ["github"], "name": "dnc-dialer", "owner": "ExampleOrgAI",
+                 "slug": "ExampleOrgAI/dnc-dialer", "description": "Compliance dialer", "private": True,
+                 "clone_url": "https://github.com/ExampleOrgAI/dnc-dialer"},
                 {"source": "gitlab", "sources": ["gitlab"], "name": "lead-router", "owner": "owner",
                  "slug": "owner/lead-router", "description": "Lead router", "private": True,
                  "clone_url": "gitlab-rig:owner/lead-router.git"},
             ]
             text, payload, meta = MR.build_missing_repo_ask(
-                card, cands, stack="glen-ross", reason="no repo", attempt=1, repo_root=root, home=td,
+                card, cands, stack="example-org", reason="no repo", attempt=1, repo_root=root, home=td,
             )
             self.assertIn("```ask\n", text)
             q = payload["questions"][0]
@@ -285,17 +285,17 @@ class TestAskMenuGeneration(unittest.TestCase):
             self.assertNotIn("New question (not the earlier menu):", q["question"])
 
             labels = [o["label"] if isinstance(o, dict) else o for o in q["options"]]
-            self.assertEqual(labels[0], "📁 ~/Github/glen-ross/os")
-            self.assertEqual(labels[1], "🐙 GitHub: ExampleOrg/dnc-dialer")
+            self.assertEqual(labels[0], "📁 ~/Github/example-org/os")
+            self.assertEqual(labels[1], "🐙 GitHub: ExampleOrgAI/dnc-dialer")
             self.assertEqual(labels[2], "🦊 GitLab: owner/lead-router")
-            self.assertTrue(labels[3].startswith("🆕 Create new private repo: ExampleOrg/"))
+            self.assertTrue(labels[3].startswith("🆕 Create new private repo: ExampleOrgAI/"))
             self.assertEqual(labels[4], "✏️ Other (type or dictate a reply)")
             self.assertEqual([m["action"] for m in meta], ["local", "clone_github", "clone_gitlab", "create_private"])
             self.assertTrue(meta[3]["private"])
 
             # Attempt 2 adds saysNew prefix and -r2 suffix so reask.ts never suppresses it
             text2, payload2, _ = MR.build_missing_repo_ask(
-                card, [], stack="glen-ross", reason="no repo", attempt=2, repo_root=root, home=td,
+                card, [], stack="example-org", reason="no repo", attempt=2, repo_root=root, home=td,
             )
             q2 = payload2["questions"][0]
             self.assertTrue(q2["id"].endswith("-r2"))
@@ -310,7 +310,7 @@ class TestNeverFloatAndReprompt(unittest.TestCase):
             asks_path = os.path.join(td, "asks.json")
             now = 1_700_000_000_000
             cards = [
-                {"id": "c-miss", "s": "planned", "t": "Build Example Org lead scorer", "stack": "glen-ross"},
+                {"id": "c-miss", "s": "planned", "t": "Build Example Org lead scorer", "stack": "example-org"},
                 {"id": "c-wait", "s": "planned", "t": "Vertex research feature", "stack": "vertex"},
             ]
             skipped = [("c-miss", "no repo (the card and task name no git repo)")]
@@ -383,7 +383,7 @@ class TestNeverFloatAndReprompt(unittest.TestCase):
     def test_rollback_q_on_fm_set_failure_and_backoff(self):
         with tempfile.TemporaryDirectory() as td:
             now = 1_700_000_000_000
-            card = {"id": "c-fail", "s": "planned", "t": "Card with failed fm set", "stack": "glen-ross"}
+            card = {"id": "c-fail", "s": "planned", "t": "Card with failed fm set", "stack": "example-org"}
             led = {}
             fm_cmds = []
 
@@ -397,7 +397,7 @@ class TestNeverFloatAndReprompt(unittest.TestCase):
                 return FakeProc(0)
 
             res = MR.ask_missing_repo(
-                [(card, "glen-ross", "no repo", 1)], led,
+                [(card, "example-org", "no repo", 1)], led,
                 catalog=[], post_fn=fake_post, run_fn=fake_run,
                 now_ms_fn=lambda: now, repo_root=os.path.join(td, "Github"),
             )
@@ -463,18 +463,18 @@ class TestApplyOwnerAnswers(unittest.TestCase):
     def test_pick_github_and_gitlab_clone_and_create_private_repo(self):
         with tempfile.TemporaryDirectory() as td:
             root = os.path.join(td, "Github")
-            os.makedirs(os.path.join(root, "glen-ross"), exist_ok=True)
+            os.makedirs(os.path.join(root, "example-org"), exist_ok=True)
             asks_path = os.path.join(td, "asks.json")
 
             # 1. GitHub clone
-            gh_dest = os.path.join(root, "glen-ross", "dnc-dialer")
+            gh_dest = os.path.join(root, "example-org", "dnc-dialer")
             qid1 = MR.missing_repo_qid("c-gh", 1)
-            self._write_asks(asks_path, card="c-gh", qid=qid1, mid="6001", answer=["🐙 GitHub: ExampleOrg/dnc-dialer"])
-            card1 = {"id": "c-gh", "s": "waiting", "stack": "glen-ross"}
+            self._write_asks(asks_path, card="c-gh", qid=qid1, mid="6001", answer=["🐙 GitHub: ExampleOrgAI/dnc-dialer"])
+            card1 = {"id": "c-gh", "s": "waiting", "stack": "example-org"}
             led1 = {"c-gh": {
-                "askedMs": 100, "menuId": "6001", "qid": qid1, "attempt": 1, "stack": "glen-ross", "prevNote": "spec",
-                "options": [{"label": "🐙 GitHub: ExampleOrg/dnc-dialer", "action": "clone_github",
-                             "slug": "ExampleOrg/dnc-dialer", "dest": gh_dest}],
+                "askedMs": 100, "menuId": "6001", "qid": qid1, "attempt": 1, "stack": "example-org", "prevNote": "spec",
+                "options": [{"label": "🐙 GitHub: ExampleOrgAI/dnc-dialer", "action": "clone_github",
+                             "slug": "ExampleOrgAI/dnc-dialer", "dest": gh_dest}],
             }}
             gh_cmds = []
 
@@ -487,7 +487,7 @@ class TestApplyOwnerAnswers(unittest.TestCase):
             res1 = MR.apply_missing_repo_answers([card1], led1, asks_path=asks_path, repo_root=root, run_fn=run_gh)
             self.assertEqual(len(res1), 1)
             self.assertEqual(card1["repo"], gh_dest)
-            self.assertIn(["gh", "repo", "clone", "ExampleOrg/dnc-dialer", gh_dest], gh_cmds)
+            self.assertIn(["gh", "repo", "clone", "ExampleOrgAI/dnc-dialer", gh_dest], gh_cmds)
 
             # 2. GitLab clone (uses gitlab-rig: SSH alias, never embeds token)
             gl_dest = os.path.join(root, "tools", "rig-lab-only")
@@ -514,15 +514,15 @@ class TestApplyOwnerAnswers(unittest.TestCase):
             self.assertIn(["git", "clone", "--", "gitlab-rig:owner/rig-lab-only.git", gl_dest], gl_cmds)
 
             # 3. Create new private repo (always --private, bootstraps empty repo!)
-            new_dest = os.path.join(root, "glen-ross", "lead-scorer")
+            new_dest = os.path.join(root, "example-org", "lead-scorer")
             qid3 = MR.missing_repo_qid("c-new", 1)
             self._write_asks(asks_path, card="c-new", qid=qid3, mid="6003",
-                             answer=["🆕 Create new private repo: ExampleOrg/lead-scorer"])
-            card3 = {"id": "c-new", "s": "waiting", "stack": "glen-ross"}
+                             answer=["🆕 Create new private repo: ExampleOrgAI/lead-scorer"])
+            card3 = {"id": "c-new", "s": "waiting", "stack": "example-org"}
             led3 = {"c-new": {
-                "askedMs": 100, "menuId": "6003", "qid": qid3, "attempt": 1, "stack": "glen-ross", "prevNote": "spec",
-                "options": [{"label": "🆕 Create new private repo: ExampleOrg/lead-scorer", "action": "create_private",
-                             "slug": "ExampleOrg/lead-scorer", "name": "lead-scorer", "dest": new_dest, "private": True}],
+                "askedMs": 100, "menuId": "6003", "qid": qid3, "attempt": 1, "stack": "example-org", "prevNote": "spec",
+                "options": [{"label": "🆕 Create new private repo: ExampleOrgAI/lead-scorer", "action": "create_private",
+                             "slug": "ExampleOrgAI/lead-scorer", "name": "lead-scorer", "dest": new_dest, "private": True}],
             }}
             new_cmds = []
 
@@ -609,10 +609,10 @@ class TestUnblockAndAutogrindIntegration(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as td:
             root = os.path.join(td, "Github")
-            repo = _make_git_repo(os.path.join(root, "glen-ross", "os"), "git@github.com:ExampleOrg/os.git")
+            repo = _make_git_repo(os.path.join(root, "example-org", "os"), "git@github.com:ExampleOrgAI/os.git")
             asks_path = os.path.join(td, "asks.json")
             now = 1_700_000_000_000
-            card = {"id": "gr-no-repo", "s": "planned", "t": "Update Example Org OS onboarding", "stack": "glen-ross"}
+            card = {"id": "gr-no-repo", "s": "planned", "t": "Update Example Org OS onboarding", "stack": "example-org"}
             traces = {"gr-no-repo": {"id": "gr-no-repo", "gates": [{"rule": "repo", "reason": "no repo (ambiguous)"}]}}
             inp = {"cards": [card], "byId": {"gr-no-repo": card}, "now": now}
 
@@ -632,7 +632,7 @@ class TestUnblockAndAutogrindIntegration(unittest.TestCase):
             self.assertEqual((applied, asked), (0, 1))
             self.assertEqual(card["s"], "waiting")
             self.assertEqual(card["q"], "https://discord.com/channels/1/2/8801")
-            self.assertIn("ExampleOrg", posted[0][1])
+            self.assertIn("ExampleOrgAI", posted[0][1])
 
             # Now owner answers the menu -> fm-unblock heal resolves it!
             led = MR.load_ledger(td)
@@ -673,7 +673,7 @@ class TestUnblockAndAutogrindIntegration(unittest.TestCase):
             fmdir = os.path.join(td, "firstmate")
             os.makedirs(fmdir, exist_ok=True)
             items_path = os.path.join(fmdir, "items.json")
-            menu_url = "https://discord.com/channels/100000000000000103/100000000000000104/100000000000000167"
+            menu_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001409286144"
             with open(items_path, "w", encoding="utf-8") as f:
                 json.dump({"items": [{
                     "id": "real-fm-wait",
@@ -692,14 +692,14 @@ class TestUnblockAndAutogrindIntegration(unittest.TestCase):
                     "setId": "s-real", "card": "real-fm-wait", "cancelled": False, "answered": True,
                     "answerVia": "pick", "answeredAt": 1_700_000_200_000,
                     "questions": [{"id": qid, "question": "Pick", "options": ["📁 ~/Github/tools/real-repo"], "multi": False}],
-                    "messageIds": {"0": "100000000000000167"},
+                    "messageIds": {"0": "1450000001409286144"},
                     "answers": {qid: ["📁 ~/Github/tools/real-repo"]},
                 }]}, f)
             env = {**os.environ, "FM_DIR": fmdir, "FM_ASKS_FILE": asks_path, "OMP_BOT_STATE_DIR": td}
             with open(items_path, encoding="utf-8") as f:
                 card = json.load(f)["items"][0]
             led = {"real-fm-wait": {
-                "askedMs": 1_700_000_000_000, "menuId": "100000000000000167", "qid": qid, "attempt": 1,
+                "askedMs": 1_700_000_000_000, "menuId": "1450000001409286144", "qid": qid, "attempt": 1,
                 "stack": "discord", "prevNote": "Real spec note",
                 "options": [{"label": "📁 ~/Github/tools/real-repo", "action": "local", "path": repo}],
             }}
@@ -811,8 +811,8 @@ class TestReviewHardening(unittest.TestCase):
     def test_ask_missing_repo_records_resolved_on_decided_and_guards_converted_fm_set(self):
         with tempfile.TemporaryDirectory() as td:
             now = 1_700_000_000_000
-            c1 = {"id": "c-dec", "s": "planned", "t": "Auto-decided card", "stack": "glen-ross", "cts": now - 1000}
-            c2 = {"id": "c-conv", "s": "planned", "t": "Converted card", "stack": "glen-ross", "cts": now - 1000}
+            c1 = {"id": "c-dec", "s": "planned", "t": "Auto-decided card", "stack": "example-org", "cts": now - 1000}
+            c2 = {"id": "c-conv", "s": "planned", "t": "Converted card", "stack": "example-org", "cts": now - 1000}
             led = {}
             fm_cmds = []
 
@@ -833,7 +833,7 @@ class TestReviewHardening(unittest.TestCase):
                 return FakeProc(0)
 
             res = MR.ask_missing_repo(
-                [(c1, "glen-ross", "no repo", 1), (c2, "glen-ross", "no repo", 1)],
+                [(c1, "example-org", "no repo", 1), (c2, "example-org", "no repo", 1)],
                 led, catalog=[], post_fn=fake_post, run_fn=fake_run,
                 now_ms_fn=lambda: now, repo_root=os.path.join(td, "Github"),
             )
@@ -848,7 +848,7 @@ class TestReviewHardening(unittest.TestCase):
             # missing_repo_due suppresses re-ask while card cts <= resolvedMs
             self.assertEqual(MR.missing_repo_due([c1, c2], [("c-dec", "no repo"), ("c-conv", "no repo")], {}, led, now + 3600_000), [])
             # Non-zero fm set with non-empty stdout must roll back fm q and record postFailedMs (not fm-converted)
-            c3 = {"id": "c-err-out", "s": "planned", "t": "Error with stdout", "stack": "glen-ross", "cts": now - 1000}
+            c3 = {"id": "c-err-out", "s": "planned", "t": "Error with stdout", "stack": "example-org", "cts": now - 1000}
             err_cmds = []
             def fake_run_err(cmd, **kw):
                 err_cmds.append(cmd)
@@ -856,7 +856,7 @@ class TestReviewHardening(unittest.TestCase):
                     return FakeProc(1, stdout="lock busy", stderr="failed")
                 return FakeProc(0)
             MR.ask_missing_repo(
-                [(c3, "glen-ross", "no repo", 1)], led, catalog=[],
+                [(c3, "example-org", "no repo", 1)], led, catalog=[],
                 post_fn=lambda ch, txt, cid: {"asks": [{"questions": [{"id": json.loads(txt.split("```ask\n", 1)[1].split("\n```", 1)[0])["questions"][0]["id"], "url": "https://discord.com/channels/1/2/912"}]}]},
                 run_fn=fake_run_err, now_ms_fn=lambda: now, repo_root=os.path.join(td, "Github"),
             )
@@ -894,14 +894,14 @@ class TestReviewHardening(unittest.TestCase):
                      "messageIds": {"0": "8002"}, "answers": {qid: ["auto"]}},
                     # Reply/voice answer stores text in s["answer"] with empty answers[qid]
                     {"setId": "voice", "card": "c-rv", "cancelled": False, "answered": True,
-                     "answerVia": "reply", "answer": "use ExampleOrg/dnc-dialer", "answeredAt": 3000,
+                     "answerVia": "reply", "answer": "use ExampleOrgAI/dnc-dialer", "answeredAt": 3000,
                      "questions": [{"id": qid, "question": "q", "options": ["a"], "multi": False}],
                      "messageIds": {"0": "8003"}, "answers": {}},
                 ]}, f)
             self.assertIsNone(MR.find_menu_answer(asks_path, menu_id="8002", qid=qid, card_id="c-rv"))
             ans = MR.find_menu_answer(asks_path, menu_id="8003", qid=qid, card_id="c-rv")
             self.assertIsNotNone(ans)
-            self.assertEqual(ans["texts"], ["use ExampleOrg/dnc-dialer"])
+            self.assertEqual(ans["texts"], ["use ExampleOrgAI/dnc-dialer"])
 
     def test_repoless_clears_broken_repo_and_replaces_task_repo_line(self):
         """Review H4: Other: none clears broken card repo field and replaces broken task Repo: line."""
@@ -955,21 +955,21 @@ class TestReviewHardening(unittest.TestCase):
             self.assertEqual(due, [])
 
     def test_merge_catalog_never_collides_across_different_github_owners(self):
-        """Review M1: local owner/os must NOT swallow remote ExampleOrg/os."""
+        """Review M1: local owner/os must NOT swallow remote ExampleOrgAI/os."""
         local = [{
             "source": "local", "sources": ["local"], "name": "os", "owner": "", "category": "tools",
             "path": "/home/u/Github/tools/os", "display_path": "~/Github/tools/os",
             "slug": "tools/os", "remote_slug": "owner/os", "description": "", "private": None, "clone_url": "",
         }]
         gh = [{
-            "source": "github", "sources": ["github"], "name": "os", "owner": "ExampleOrg",
-            "category": "glen-ross", "path": "", "display_path": "", "slug": "ExampleOrg/os",
-            "remote_slug": "ExampleOrg/os", "description": "Example Org OS", "private": True,
-            "clone_url": "https://github.com/ExampleOrg/os",
+            "source": "github", "sources": ["github"], "name": "os", "owner": "ExampleOrgAI",
+            "category": "example-org", "path": "", "display_path": "", "slug": "ExampleOrgAI/os",
+            "remote_slug": "ExampleOrgAI/os", "description": "Example Org OS", "private": True,
+            "clone_url": "https://github.com/ExampleOrgAI/os",
         }]
         merged = MR.merge_repo_catalog(local, gh, [])
         self.assertEqual(len(merged), 2)
-        self.assertEqual({r["remote_slug"] for r in merged}, {"owner/os", "ExampleOrg/os"})
+        self.assertEqual({r["remote_slug"] for r in merged}, {"owner/os", "ExampleOrgAI/os"})
 
     def test_other_parsing_handles_wait_repo_names_phrases_ambiguity_and_last_error(self):
         """Review M6 & M7: wait-queue path works, 'use owner/repo' works, ambiguous bare name unresolved, lastError shown."""
@@ -980,13 +980,13 @@ class TestReviewHardening(unittest.TestCase):
             self.assertEqual(ch1["kind"], "local")
             self.assertEqual(ch1["path"], wq)
 
-            ch2 = MR.resolve_owner_answer(["Other: use ExampleOrg/dnc-dialer please"], {"stack": "glen-ross"}, repo_root=root)
+            ch2 = MR.resolve_owner_answer(["Other: use ExampleOrgAI/dnc-dialer please"], {"stack": "example-org"}, repo_root=root)
             self.assertEqual(ch2["kind"], "clone_github")
-            self.assertEqual(ch2["slug"], "ExampleOrg/dnc-dialer")
+            self.assertEqual(ch2["slug"], "ExampleOrgAI/dnc-dialer")
 
             ambig_cat = [
                 {"source": "github", "name": "os", "slug": "owner/os", "owner": "owner"},
-                {"source": "github", "name": "os", "slug": "ExampleOrg/os", "owner": "ExampleOrg"},
+                {"source": "github", "name": "os", "slug": "ExampleOrgAI/os", "owner": "ExampleOrgAI"},
             ]
             ch3 = MR.resolve_owner_answer(["Other: os"], {"stack": "tools"}, catalog=ambig_cat, repo_root=root)
             self.assertEqual(ch3["kind"], "unresolved")

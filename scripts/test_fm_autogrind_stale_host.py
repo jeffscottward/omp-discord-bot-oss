@@ -4,7 +4,7 @@ of fm-autogrind
 - looks for a unit or path that is missing on the rig on the host the card names (allowlist conf staleProbeHosts),
   and an unreachable host is "unknown", never "gone" (card vertex-portfolio-source-state-deploy was held as
   "unit vertex-web.service is gone": the unit is a system unit on RemoteVPS);
-- never connects to a forced-command alias (remote-vps-ibkrmon-2fa / -bridge) that a card names;
+- never connects to a forced-command alias (remotevps-ibkrmon-2fa / -bridge) that a card names;
 - takes an ssh host only from a real `ssh <host>` command in code or a `Host:` field (card
   vertex-status-b5-shell-admin was held as "ssh host gave is not configured" from the table text "ssh gave no answer").
 The ssh probe is a fake here (CI has no ssh config); the live check is `fm-autogrind --stale-check <card>`."""
@@ -23,7 +23,7 @@ FIX = os.path.join(HERE, "..", "test", "fixtures")
 VERTEX = open(os.path.join(FIX, "stale-host", "vertex-portfolio-source-state-deploy-task.md"), encoding="utf-8").read()
 B5 = open(os.path.join(FIX, "autogrind-overskip", "vertex-status-b5-shell-admin-task.md"), encoding="utf-8").read()
 CONF = dict(AG.DEFAULTS)
-HOSTS = {"remote-vps", "remote-vps-ibkrmon-bridge", "remote-vps-ibkrmon-2fa", "omarchy-mac", "omarchy-rig", "gitlab-rig"}
+HOSTS = {"remotevps", "remotevps-ibkrmon-bridge", "remotevps-ibkrmon-2fa", "omarchy-mac", "omarchy-rig", "gitlab-rig"}
 fails = []
 
 
@@ -62,8 +62,8 @@ for label, text in (("full text", VERTEX), ("text before the re-scope", VERTEX.s
     pr, calls = fake(present)
     found, checks = run(text, pr)
     check(f"vertex {label}: no finding", [f["what"] for f in found], [])
-    check(f"vertex {label}: present on remote-vps", f"unit {UNIT}: present on remote-vps (system)" in checks, True)
-    check(f"vertex {label}: one ssh call to remote-vps", [c[0] for c in calls], ["remote-vps"])
+    check(f"vertex {label}: present on remotevps", f"unit {UNIT}: present on remotevps (system)" in checks, True)
+    check(f"vertex {label}: one ssh call to remotevps", [c[0] for c in calls], ["remotevps"])
 
 # 2. RemoteVPS does not answer (ssh error, timeout) -> unknown, never "gone".
 pr, calls = fake(unreachable)
@@ -80,7 +80,7 @@ check("no systemctl: no finding", [f["what"] for f in found], [])
 pr, _ = fake(absent)
 found, checks = run(VERTEX, pr)
 check("absent everywhere: finding", [f["what"] for f in found], [f"unit {UNIT} is gone"])
-check("absent everywhere: evidence names both hosts", "the rig, remote-vps" in found[0]["evidence"] if found else False, True)
+check("absent everywhere: evidence names both hosts", "the rig, remotevps" in found[0]["evidence"] if found else False, True)
 
 # 5. A card that names no host: the rig answer stands (old behavior), and nothing is probed.
 pr, calls = fake(present)
@@ -90,7 +90,7 @@ check("no host named: no ssh", calls, [])
 
 # 6. Forced-command aliases are never probed (advisory 2026-11-20): only conf staleProbeHosts.
 pr, calls = fake(present)
-found, _ = run("Check ibkr-monitor through remote-vps-ibkrmon-2fa and `ssh remote-vps-ibkrmon-bridge status`; "
+found, _ = run("Check ibkr-monitor through remotevps-ibkrmon-2fa and `ssh remotevps-ibkrmon-bridge status`; "
                "restart ibkr-gone.service", pr, card_id="c2", title="ibkr monitor")
 check("forced-command alias: no ssh", calls, [])
 check("forced-command alias: rig answer stands", [f["what"] for f in found], ["unit ibkr-gone.service is gone"])
@@ -99,13 +99,13 @@ check("forced-command alias: rig answer stands", [f["what"] for f in found], ["u
 pr, calls = fake(present, path_on_rig=False)
 found, checks = run("On RemoteVPS keep /home/ubuntu/vertex/apps/web/dist", pr, card_id="c3", title="web dist")
 check("remote path: no finding", [f["what"] for f in found], [])
-check("remote path: probed on remote-vps", [(c[0], c[2]) for c in calls], [("remote-vps", ("/home/ubuntu/vertex/apps/web/dist",))])
-# 7a. Host: fields as real task files write them (card leaps-golive-all, vertex-history-api-163, remote-vps-cve-mitigation,
-#      vertex-p0-push): any case, "Host: ssh remote-vps …", a trailing dot.
+check("remote path: probed on remotevps", [(c[0], c[2]) for c in calls], [("remotevps", ("/home/ubuntu/vertex/apps/web/dist",))])
+# 7a. Host: fields as real task files write them (card leaps-golive-all, vertex-history-api-163, remotevps-cve-mitigation,
+#      vertex-p0-push): any case, "Host: ssh remotevps …", a trailing dot.
 pr, _ = fake(present, unit_on_rig=True)
-for text in ("- Host: RemoteVPS, unit vertex-history-api.service", "Host: ssh remote-vps systemctl status x",
-             "Host: omarchy-rig. Tracker card x", "Host: ssh -p 22 root@remote-vps uptime", "Host: the RemoteVPS box",
-             "host: `ssh remote-vps hostname`"):
+for text in ("- Host: RemoteVPS, unit vertex-history-api.service", "Host: ssh remotevps systemctl status x",
+             "Host: omarchy-rig. Tracker card x", "Host: ssh -p 22 root@remotevps uptime", "Host: the RemoteVPS box",
+             "host: `ssh remotevps hostname`"):
     check(f"Host field ok: {text[:30]}", [f["what"] for f in run(text, pr, card_id="c8")[0] if f["kind"] == "host"], [])
 check("Host field names a host", [h for h, _ in AG.ssh_command_hosts("**Host:** old-vm (the old VM)\nHost: ssh -p 22 u@box2 x")],
       ["old-vm", "box2"])
@@ -143,9 +143,9 @@ check("Host field flagged", [f["what"] for f in run("Host: no-host\n\nSteps", pr
 check("fenced block flagged", [f["what"] for f in run("```bash\nset -e\nssh -p 2222 nohost2 'df -h'\n```", pr,
                                                       card_id="c6")[0]], ["ssh host nohost2 is not configured"])
 check("options and user@", [h for h, _ in AG.ssh_command_hosts(
-    "`timeout 50 ssh -o BatchMode=yes -t root@remote-vps systemctl status x` and `cd /x && ssh omarchy-mac fm board`")],
-    ["remote-vps", "omarchy-mac"])
-check("configured host ok", [f["what"] for f in run("Run `ssh remote-vps hostname`", pr, card_id="c7")[0]], [])
+    "`timeout 50 ssh -o BatchMode=yes -t root@remotevps systemctl status x` and `cd /x && ssh omarchy-mac fm board`")],
+    ["remotevps", "omarchy-mac"])
+check("configured host ok", [f["what"] for f in run("Run `ssh remotevps hostname`", pr, card_id="c7")[0]], [])
 
 # 10. The remote script quotes every item; a probe without its end marker is "no answer".
 script = AG.remote_script(["a.service"], ["~/x y", "/home/u/z"])
@@ -165,21 +165,21 @@ with open(os.path.join(tmp, "ssh"), "w") as f:
 os.chmod(os.path.join(tmp, "ssh"), 0o755)
 os.environ["PATH"] = tmp + os.pathsep + os.environ["PATH"]
 pr = AG.probes()
-got = pr["remote"]("remote-vps", ["no-such-unit-zz9.service"], [tmp + "/new-file", "/no-such-dir-zz9/x"])
+got = pr["remote"]("remotevps", ["no-such-unit-zz9.service"], [tmp + "/new-file", "/no-such-dir-zz9/x"])
 check("e2e: path in an existing folder", (got or {}).get(f"path:{tmp}/new-file"), "present")
 check("e2e: path and folder missing", (got or {}).get("path:/no-such-dir-zz9/x"), "absent")
 check("e2e: missing unit", (got or {}).get("unit:no-such-unit-zz9.service") in ("absent", "unknown"), True)
-pr["remote"]("remote-vps", ["no-such-unit-zz9.service"], [tmp + "/new-file"])  # memo: no second call
+pr["remote"]("remotevps", ["no-such-unit-zz9.service"], [tmp + "/new-file"])  # memo: no second call
 check("e2e: dead host = None", [pr["remote"]("deadhost", ["a.service"], []), pr["remote"]("deadhost", ["b.service"], [])], [None, None])
 lines = open(calls).read().splitlines()
-check("e2e: one call per host", [ln.split()[-3] for ln in lines], ["remote-vps", "deadhost"])
+check("e2e: one call per host", [ln.split()[-3] for ln in lines], ["remotevps", "deadhost"])
 check("e2e: host keys checked, no prompt", all("StrictHostKeyChecking=yes" in ln and "BatchMode=yes" in ln for ln in lines), True)
 
 # 12. The run budget: once REMOTE_BUDGET_S is spent, every remote answer is unknown and no ssh starts.
 budget, AG.REMOTE_BUDGET_S = AG.REMOTE_BUDGET_S, 0
 try:
     pr0 = AG.probes()
-    check("budget spent = None", pr0["remote"]("remote-vps", ["other-unit.service"], []), None)
+    check("budget spent = None", pr0["remote"]("remotevps", ["other-unit.service"], []), None)
     check("budget spent: no ssh", len(open(calls).read().splitlines()), len(lines))
 finally:
     AG.REMOTE_BUDGET_S = budget
@@ -191,7 +191,7 @@ AG.SP.card_list = lambda: [{"id": "vertex-portfolio-source-state-deploy", "t": "
 AG.task_path = lambda c: os.path.join(FIX, "stale-host", "vertex-portfolio-source-state-deploy-task.md")
 rc = AG.stale_check_cli("vertex-portfolio-source-state-deploy", pr=fake(present)[0], out=out.append)
 check("cli rc", rc, 0)
-check("cli line", f"unit {UNIT}: present on remote-vps (system)" in out, True)
+check("cli line", f"unit {UNIT}: present on remotevps (system)" in out, True)
 check("cli ignores staleOk and ends with findings", out[-1], "findings: none")
 check("cli unknown card", AG.stale_check_cli("no-such-card", pr=fake(present)[0], out=out.append), 2)
 
@@ -202,10 +202,10 @@ with open(os.path.join(sysd, "systemctl"), "w") as f:
             'echo "No files found for $3." >&2\nexit 1\n')
 os.chmod(os.path.join(sysd, "systemctl"), 0o755)
 os.environ["PATH"] = sysd + os.pathsep + os.environ["PATH"]
-check("no user bus = unknown", (AG.probes()["remote"]("remote-vps", ["bus-test.service"], []) or {}).get("unit:bus-test.service"), "unknown")
+check("no user bus = unknown", (AG.probes()["remote"]("remotevps", ["bus-test.service"], []) or {}).get("unit:bus-test.service"), "unknown")
 with open(os.path.join(sysd, "systemctl"), "w") as f:
     f.write('#!/bin/sh\n[ "$1" = --user ] && shift\necho "No files found for $3." >&2\nexit 1\n')
-check("both scopes not found = absent", (AG.probes()["remote"]("remote-vps", ["bus-test.service"], []) or {}).get("unit:bus-test.service"), "absent")
+check("both scopes not found = absent", (AG.probes()["remote"]("remotevps", ["bus-test.service"], []) or {}).get("unit:bus-test.service"), "absent")
 
 # 15. Large task texts stay fast (code blocks and spans are found once; fence membership by bisect).
 import time  # noqa: E402
@@ -223,5 +223,5 @@ check("tool: fm_gates.py module is no fm-gates CLI", tool("fm-gates"), False)
 if fails:
     print("FAIL\n" + "\n".join(fails))
     sys.exit(1)
-print("ok: stale-setup host checks (vertex-web on remote-vps, unreachable = unknown, forced-command aliases skipped, "
+print("ok: stale-setup host checks (vertex-web on remotevps, unreachable = unknown, forced-command aliases skipped, "
       "prose ssh is no host)")

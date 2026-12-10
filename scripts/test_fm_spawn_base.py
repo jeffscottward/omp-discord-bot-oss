@@ -17,6 +17,8 @@ os.environ["GIT_CONFIG_GLOBAL"] = os.devnull  # hermetic: no user/system git con
 os.environ["GIT_CONFIG_NOSYSTEM"] = "1"
 os.environ["FM_SPAWN_STATE"] = os.path.join(TMP, "state")
 os.environ["OMP_BOT_STACKS"] = os.path.join(TMP, "no-stacks.json")
+os.environ["FM_PROVIDERS_JSON"] = os.path.join(TMP, "no-providers.json")
+os.environ["FM_NEON_LANE_JSON"] = os.path.join(TMP, "no-neon-lane.json")
 
 loader = SourceFileLoader("fm_spawn", os.path.join(HERE, "fm-spawn"))
 m = module_from_spec(spec_from_loader(loader.name, loader))
@@ -280,5 +282,233 @@ class FreshAttempt(unittest.TestCase):
         self.assertIn("failed lock", cmd)
 
 
+class CrossModelReviewWiring(unittest.TestCase):
+    def test_effective_worker_model_normalizes_and_resolves_default(self):
+        import fm_outcomes as O
+        self.assertEqual(m.effective_worker_model(["--model", "antigravity-cli/gemini-4-neon:high"]),
+                         "antigravity-cli/gemini-4-neon")
+        cfg = os.path.join(TMP, "omp-cfg.yml")
+        old_cfg = m.OMP_CONFIG
+        try:
+            m.OMP_CONFIG = cfg
+            open(cfg, "w").write("modelRoles:\n  default: antigravity-cli/gemini-4-neon:medium\n")
+            self.assertEqual(m.effective_worker_model([]), "antigravity-cli/gemini-4-neon")
+            # Bare alias fails MODEL_RE -> falls back to JOB_SAFE_MODEL
+            open(cfg, "w").write("modelRoles:\n  default: opus\n")
+            self.assertEqual(m.effective_worker_model([]), m.JOB_SAFE_MODEL)
+            # OpenAI default rejected -> falls back to JOB_SAFE_MODEL
+            open(cfg, "w").write("modelRoles:\n  default: openai-codex/gpt-6-luna\n")
+            self.assertEqual(m.effective_worker_model([]), m.JOB_SAFE_MODEL)
+            # Explicit valid model overrides default
+            self.assertEqual(m.effective_worker_model(["--model", "anthropic/claude-opus-5-5:auto"]),
+                             "anthropic/claude-opus-5-5")
+            self.assertIsNotNone(O.normalize_model_id(m.effective_worker_model([])))
+        finally:
+            m.OMP_CONFIG = old_cfg
+
+    def test_plan_and_prompt_wiring_and_guards(self):
+        import json, time
+        import fm_outcomes as O
+        now_ms = int(time.time() * 1000)
+        p_both = os.path.join(TMP, "cmr-both.json")
+        p_only_gem = os.path.join(TMP, "cmr-gem.json")
+        l_empty = os.path.join(TMP, "cmr-lane.json")
+        open(p_both, "w").write(json.dumps({"generatedAt": now_ms - 30_000, "providers": [
+            {"id": "anthropic", "state": "ok", "rows": [{"account": "a", "name": "Claude", "window": "7d", "pct": 5, "status": "ok"}]},
+            {"id": "antigravity-cli", "state": "ok", "rows": [{"account": "b", "name": "Gemini Models", "window": "7d", "pct": 10, "status": "ok"}]},
+        ]}))
+        open(p_only_gem, "w").write(json.dumps({"generatedAt": now_ms - 30_000, "providers": [
+            {"id": "anthropic", "state": "full", "rows": [{"account": "a", "name": "Claude", "window": "7d", "pct": 100, "status": "exhausted"}]},
+            {"id": "antigravity-cli", "state": "ok", "rows": [
+                {"account": "b", "name": "Gemini Models", "window": "7d", "pct": 10, "status": "ok"},
+                {"account": "b", "name": "Claude and GPT models", "window": "7d", "pct": 100, "status": "exhausted"},
+            ]},
+        ]}))
+        open(l_empty, "w").write(json.dumps({"groups": {}}))
+        base_env = {"FM_PROVIDERS_JSON": p_both, "FM_NEON_LANE_JSON": l_empty, "FM_SPAWN_STATE": os.path.join(TMP, "cmr-st")}
+
+        t_card = next(f"cmr-{i}" for i in range(30) if O.assign_cross_model_review(f"cmr-{i}", "antigravity-cli/gemini-4-neon", env=base_env)["bucket"] == 1)
+        c_card = next(f"cmr-{i}" for i in range(30) if O.assign_cross_model_review(f"cmr-{i}", "antigravity-cli/gemini-4-neon", env=base_env)["bucket"] == 0)
+
+        # Treatment on rig Flow: full -> cross-model prompt with CLI + fallback
+        pl_t = m.cross_model_review_plan(t_card, "full", ["--model", "antigravity-cli/gemini-4-neon"], env=base_env, now_ms=now_ms)
+        self.assertTrue(pl_t["enabled"] and pl_t["arm"] == "treatment" and pl_t["effectiveReviewerModel"] == "anthropic/claude-opus-5-5")
+        pr_t = m.cross_model_review_prompt(pl_t, base_ref="origin/main")
+        self.assertIn("arm=treatment, cross-model", pr_t)
+        self.assertIn("omp -p --no-session --no-tools --tools=read,grep --max-time=5m --model anthropic/claude-opus-5-5", pr_t)
+        self.assertIn(f"git diff origin/main...HEAD > /tmp/{t_card}-review.diff", pr_t)
+        self.assertIn("--reviewer-model anthropic/claude-opus-5-5", pr_t)
+
+        # Control on rig Flow: full -> same-model prompt with standardized CLI
+        pl_c = m.cross_model_review_plan(c_card, "full", ["--model", "antigravity-cli/gemini-4-neon"], env=base_env, now_ms=now_ms)
+        self.assertTrue(pl_c["enabled"] and pl_c["arm"] == "control" and pl_c["effectiveReviewerModel"] == "antigravity-cli/gemini-4-neon")
+        pr_c = m.cross_model_review_prompt(pl_c, base_ref=None)
+        self.assertIn("arm=control, same-model", pr_c)
+        self.assertIn("omp -p --no-session --no-tools --tools=read,grep --max-time=5m --model antigravity-cli/gemini-4-neon", pr_c)
+        self.assertNotIn("None...HEAD", pr_c)
+
+        # Treatment when alternate lab exhausted -> quota fallback to worker model
+        pl_fb = m.cross_model_review_plan(t_card, "full", ["--model", "antigravity-cli/gemini-4-neon"],
+                                          env={**base_env, "FM_PROVIDERS_JSON": p_only_gem}, now_ms=now_ms)
+        self.assertTrue(pl_fb["quotaFallback"])
+        self.assertEqual(pl_fb["effectiveReviewerModel"], "antigravity-cli/gemini-4-neon")
+        self.assertIn("quota-fallback", m.cross_model_review_prompt(pl_fb))
+
+        # Scope guards: short flow, Boat, Mac overflow, cardless -> None
+        self.assertIsNone(m.cross_model_review_plan(t_card, "short", ["--model", "antigravity-cli/gemini-4-neon"], env=base_env, now_ms=now_ms))
+        self.assertIsNone(m.cross_model_review_plan(t_card, "full", ["--model", "antigravity-cli/gemini-4-neon"], boat_env="base", env=base_env, now_ms=now_ms))
+        self.assertIsNone(m.cross_model_review_plan(t_card, "full", ["--model", "antigravity-cli/gemini-4-neon"], mac_overflow=True, env=base_env, now_ms=now_ms))
+        self.assertIsNone(m.cross_model_review_plan(None, "full", ["--model", "antigravity-cli/gemini-4-neon"], env=base_env, now_ms=now_ms))
+
+        # Kill switch FM_CROSS_MODEL_REVIEW=0 -> disabled, empty prompt
+        pl_off = m.cross_model_review_plan(t_card, "full", ["--model", "antigravity-cli/gemini-4-neon"],
+                                           env={**base_env, "FM_CROSS_MODEL_REVIEW": "0"}, now_ms=now_ms)
+        self.assertFalse(pl_off["enabled"])
+        self.assertEqual(m.cross_model_review_prompt(pl_off), "")
+
+    def test_dry_run_includes_cross_model_review_for_rig_full_only(self):
+        import json, time
+        repo = make_repo("main")
+        now_ms = int(time.time() * 1000)
+        p_both = os.path.join(TMP, "dry-both.json")
+        l_empty = os.path.join(TMP, "dry-lane.json")
+        open(p_both, "w").write(json.dumps({"generatedAt": now_ms - 10_000, "providers": [
+            {"id": "anthropic", "state": "ok", "rows": [{"account": "a", "name": "Claude", "window": "7d", "pct": 0, "status": "ok"}]},
+            {"id": "antigravity-cli", "state": "ok", "rows": [{"account": "b", "name": "Gemini Models", "window": "7d", "pct": 0, "status": "ok"}]},
+        ]}))
+        open(l_empty, "w").write(json.dumps({"groups": {}}))
+        t_full = os.path.join(TMP, "task-full.md")
+        t_short = os.path.join(TMP, "task-short.md")
+        open(t_full, "w").write("# T\nFlow: full\n## Acceptance check\n- ok\n")
+        open(t_short, "w").write("# T\nFlow: short\n## Acceptance check\n- ok\n")
+        fake_herdr = os.path.join(TMP, "fake-herdr")
+        open(fake_herdr, "w").write('#!/usr/bin/env python3\nimport sys\nprint(\'{"result":{"panes":[],"workspaces":[{"id":"wB","name":"Github"}]}}\')\n')
+        os.chmod(fake_herdr, 0o755)
+        fake_fm = os.path.join(TMP, "fake-fm")
+        open(fake_fm, "w").write('#!/usr/bin/env python3\nimport sys\nprint("{}")\n')
+        os.chmod(fake_fm, 0o755)
+        fake_omp_cfg = os.path.join(TMP, "dry-omp.yml")
+        open(fake_omp_cfg, "w").write("modelRoles:\n  default: antigravity-cli/gemini-4-neon\n")
+        env = {**os.environ, "FM_PROVIDERS_JSON": p_both, "FM_NEON_LANE_JSON": l_empty,
+               "FM_SPAWN_STATE": os.path.join(TMP, "dry-st"), "FM_NO_HERDR": "1",
+               "FM_SPAWN_HERDR": fake_herdr, "FM_SPAWN_FM": fake_fm,
+               "FM_SPAWN_OMP_CONFIG": fake_omp_cfg}
+        env.pop("FM_CROSS_MODEL_REVIEW", None)
+        r_full = subprocess.run(
+            [os.sys.executable, os.path.join(HERE, "fm-spawn"), "--dry-run", "--boat", "off",
+             "--rig-need", "Herdr", "--label", "DryFull", "--cwd", repo, "--task", t_full,
+             "--card", "card-dry-full", "--model", "antigravity-cli/gemini-4-neon"],
+            capture_output=True, text=True, env=env, timeout=30,
+        )
+        self.assertEqual(r_full.returncode, 0, r_full.stderr)
+        out_full = json.loads(r_full.stdout)
+        self.assertIn("cross_model_review", out_full)
+        self.assertTrue(out_full["cross_model_review"]["enabled"])
+        self.assertIn("Step 6 review assignment", out_full.get("cross_model_review_prompt", ""))
+
+        r_off = subprocess.run(
+            [os.sys.executable, os.path.join(HERE, "fm-spawn"), "--dry-run", "--boat", "off",
+             "--rig-need", "Herdr", "--label", "DryOff", "--cwd", repo, "--task", t_full,
+             "--card", "card-dry-full", "--model", "antigravity-cli/gemini-4-neon"],
+            capture_output=True, text=True, env={**env, "FM_CROSS_MODEL_REVIEW": "0"}, timeout=30,
+        )
+        self.assertEqual(r_off.returncode, 0, r_off.stderr)
+        out_off = json.loads(r_off.stdout)
+        self.assertFalse(out_off["cross_model_review"]["enabled"])
+        self.assertNotIn("cross_model_review_prompt", out_off)
+
+        r_short = subprocess.run(
+            [os.sys.executable, os.path.join(HERE, "fm-spawn"), "--dry-run", "--boat", "off",
+             "--rig-need", "Herdr", "--label", "DryShort", "--cwd", repo, "--task", t_short,
+             "--card", "card-dry-short", "--model", "antigravity-cli/gemini-4-neon"],
+            capture_output=True, text=True, env=env, timeout=30,
+        )
+        self.assertEqual(r_short.returncode, 0, r_short.stderr)
+        self.assertNotIn("cross_model_review", json.loads(r_short.stdout))
+
+    def test_launch_queued_and_live_spawn_forward_cross_model_env_and_prompt(self):
+        import json, time
+        from unittest import mock
+        # 1) launch_queued forwards FM_CROSS_MODEL_REVIEW, FM_PROVIDERS_JSON, FM_NEON_LANE_JSON into systemd-run --setenv
+        captured = []
+        class _Res:
+            returncode = 0
+            stdout = ""
+            stderr = ""
+        def _fake_run(cmd, **kw):
+            captured.append(cmd)
+            return _Res()
+        old_launcher = m.LAUNCHER
+        try:
+            m.LAUNCHER = ""
+            with mock.patch.dict(os.environ, {
+                "FM_CROSS_MODEL_REVIEW": "0",
+                "FM_PROVIDERS_JSON": "/tmp/p.json",
+                "FM_NEON_LANE_JSON": "/tmp/l.json",
+            }):
+                with mock.patch.object(m.subprocess, "run", side_effect=_fake_run):
+                    ok_q, _ = m.launch_queued({"id": "q-cmr-1", "label": "Q", "cwd": TMP, "task": "/tmp/t.md",
+                                               "stack": "meta-dev", "workspace": "wB"})
+            self.assertTrue(ok_q)
+            self.assertIn("--setenv=FM_CROSS_MODEL_REVIEW=0", captured[0])
+            self.assertIn("--setenv=FM_PROVIDERS_JSON=/tmp/p.json", captured[0])
+            self.assertIn("--setenv=FM_NEON_LANE_JSON=/tmp/l.json", captured[0])
+            self.assertTrue(any(x.startswith("--setenv=FM_SPAWN_STATE=") for x in captured[0]), captured[0])
+        finally:
+            m.LAUNCHER = old_launcher
+
+        # 2) Live rig spawn (with fake herdr recording argv) injects Step 6 prompt & forwards --env flags
+        repo = make_repo("main")
+        now_ms = int(time.time() * 1000)
+        p_both = os.path.join(TMP, "live-both.json")
+        l_empty = os.path.join(TMP, "live-lane.json")
+        open(p_both, "w").write(json.dumps({"generatedAt": now_ms - 10_000, "providers": [
+            {"id": "anthropic", "state": "ok", "rows": [{"account": "a", "name": "Claude", "window": "7d", "pct": 0, "status": "ok"}]},
+            {"id": "antigravity-cli", "state": "ok", "rows": [{"account": "b", "name": "Gemini Models", "window": "7d", "pct": 0, "status": "ok"}]},
+        ]}))
+        open(l_empty, "w").write(json.dumps({"groups": {}}))
+        t_full = os.path.join(TMP, "live-full.md")
+        open(t_full, "w").write("# T\nFlow: full\n## Acceptance check\n- ok\n")
+        herdr_log = os.path.join(TMP, "herdr-calls.jsonl")
+        fake_herdr = os.path.join(TMP, "fake-live-herdr")
+        open(fake_herdr, "w").write(
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys\n"
+            f"with open({herdr_log!r}, 'a') as fh: fh.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+            "a = sys.argv[1:]\n"
+            "if a[:2] == ['pane', 'list']: print(json.dumps({'result': {'panes': [{'pane_id': 'wB:p0', 'workspace_id': 'wB', 'cwd': '/tmp'}]}}))\n"
+            "elif a[:2] == ['workspace', 'list']: print(json.dumps({'result': {'workspaces': [{'id': 'wB', 'workspace_id': 'wB', 'name': 'Github', 'title': 'Github'}]}}))\n"
+            "elif a[:2] == ['tab', 'list']: print(json.dumps({'result': {'tabs': []}}))\n"
+            "elif a[:2] == ['tab', 'create']: print(json.dumps({'result': {'tab_id': 't1', 'pane_id': 'wB:p1'}}))\n"
+            "elif a[:2] == ['pane', 'process-info']: print(json.dumps({'result': {'process': {'name': 'omp'}}}))\n"
+            f"elif a[:2] == ['pane', 'get']: print(json.dumps({{'result': {{'pane': {{'agent_session': {{'value': {t_full!r}}}}}}}}}))\n"
+            "else: print(json.dumps({'result': {'ok': True}}))\n"
+        )
+        os.chmod(fake_herdr, 0o755)
+        fake_fm = os.path.join(TMP, "fake-live-fm")
+        open(fake_fm, "w").write("#!/usr/bin/env python3\nprint('{}')\n")
+        os.chmod(fake_fm, 0o755)
+        fake_omp_cfg = os.path.join(TMP, "live-omp.yml")
+        open(fake_omp_cfg, "w").write("modelRoles:\n  default: antigravity-cli/gemini-4-neon\n")
+        env = {**os.environ, "FM_PROVIDERS_JSON": p_both, "FM_NEON_LANE_JSON": l_empty,
+               "FM_SPAWN_STATE": os.path.join(TMP, "live-st"), "FM_SPAWN_HERDR": fake_herdr,
+               "FM_SPAWN_FM": fake_fm, "FM_SPAWN_OMP_CONFIG": fake_omp_cfg,
+               "FM_SPAWN_FAST": "1", "FM_SPAWN_CHANNEL_WAIT_S": "0", "FM_SPAWN_OMP_WAIT_S": "5"}
+        env.pop("FM_CROSS_MODEL_REVIEW", None)
+        r = subprocess.run(
+            [os.sys.executable, os.path.join(HERE, "fm-spawn"), "--boat", "off", "--isolate", "off",
+             "--workspace", "wB", "--rig-need", "Herdr", "--label", "LiveRig", "--cwd", repo, "--task", t_full,
+             "--card", "card-live-rig", "--model", "antigravity-cli/gemini-4-neon"],
+            capture_output=True, text=True, env=env, timeout=30,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        calls = [json.loads(line) for line in open(herdr_log)]
+        tab_call = next(c for c in calls if c[:2] == ["tab", "create"])
+        self.assertIn(f"FM_PROVIDERS_JSON={p_both}", tab_call)
+        self.assertIn(f"FM_NEON_LANE_JSON={l_empty}", tab_call)
+        self.assertIn(f"FM_SPAWN_STATE={os.path.join(TMP, 'live-st')}", tab_call)
+        prompt_call = next(c for c in calls if c[:2] == ["agent", "prompt"])
+        self.assertIn("Step 6 review assignment (card card-live-rig", prompt_call[-1])
+        self.assertIn("--reviewer-model", prompt_call[-1])
 if __name__ == "__main__":
     unittest.main(verbosity=1)

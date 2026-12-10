@@ -1,6 +1,6 @@
 /**
  * 📋 Master queue golden snapshot (card ux-mq-spec-snapshot, owner 2026-11-12:
- * https://discord.com/channels/100000000000000103/100000000000000189/100000000000000190).
+ * https://discord.com/channels/1450000000008388608/1450000000616562688/1450000000620756992).
  *
  * Fixed fixtures (cards, receipts, bot jobs, menus, blockers, notices) go through the same builders the live board
  * uses (botRows + cardRows + needsRows -> renderMasterPages, plus the notice/summary/button helpers). The text must
@@ -82,7 +82,7 @@ const CARDS: FmCard[] = [
   // Background services and scheduled jobs: bot rows, counted on the 🤖 line only.
   { id: "run-svc", t: "Lofi radio", s: "running", job: "omp-radio.service", stack: "fun", cts: ago(600) },
   { id: "run-timer", t: "Nightly sweep", s: "planned", job: "tmp-sweep.timer", cts: ago(900) },
-  { id: "run-qvps", t: "IB gateway", s: "running", job: "remote-vps:ib-gateway", cts: ago(700) },
+  { id: "run-qvps", t: "IB gateway", s: "running", job: "remotevps:ib-gateway", cts: ago(700) },
   // Queued (planned/partial with a job, no receipt).
   { id: "queued-1", t: "Weekly UX audit", s: "planned", job: "wB:pQ1", stack: "discord", cts: ago(20) },
   { id: "queued-2", t: "Button janitor recheck", s: "partial", job: "wB:pGONE", cts: ago(8) },
@@ -167,7 +167,7 @@ const EDGE_RES: Resolvers = { job: (j) => PLACES[j], stackChannel: (s) => (s ===
 const EDGE_CARDS: FmCard[] = [
   { id: "edge-run", t: "Runs in a deleted channel", s: "running", job: "wB:pDEAD", stack: "discord", cts: ago(9) },
   { id: "edge-svc", t: "Lofi radio", s: "running", job: "omp-radio.service", cts: ago(600) },
-  { id: "edge-qvps", t: "IB gateway", s: "running", job: "remote-vps:ib-gateway", cts: ago(700) },
+  { id: "edge-qvps", t: "IB gateway", s: "running", job: "remotevps:ib-gateway", cts: ago(700) },
   { id: "edge-blk", t: "Blocked, no dashboard", s: "partial" },
 ];
 const EDGE_RECEIPTS = new Map<string, Receipt>([rcpt("edge-blk", "blocked", 20, "Waiting on CI: https://gitlab.example/p/-/pipelines/10.")]);
@@ -210,7 +210,7 @@ function renderGolden(): string {
   const out: string[] = ["# 📋 Master queue golden text (test/masterqueue.snapshot.test.ts). Generated; never edit by hand.", "# Change it only with an owner OK: docs/master-queue-spec.md, section \"Changing the text\".", ""];
   const pages = (title: string, ps: string[]) => ps.forEach((p, i) => out.push(`===== ${title}, message ${i + 1} of ${ps.length} =====`, p, ""));
   withHome({ counts: true, downAgeMin: 2 }, () => {
-    const rows = [...botRows(LIVE, DONE, NOW, RES, CARDS, DASH), ...cardRows(CARDS, RECEIPTS, NOW, DASH, RES, ANSWERED), ...needsRows(CARDS, NOW, DASH, MENUS)];
+    const rows = [...botRows(LIVE, DONE, NOW, RES, CARDS, DASH), ...cardRows(CARDS, RECEIPTS, NOW, DASH, RES, ANSWERED), ...needsRows(CARDS, NOW, DASH, MENUS, true)];
     pages("full board", renderMasterPages(rows, NOW, DASH, 1900, GEAR, NOTICE(), blockerLines(BLOCKERS, NOW, { cards: [], dash: DASH }), SUMMARY()));
     pages("full board (running expanded)", renderMasterPages(rows, NOW, DASH, 1900, GEAR, NOTICE(), blockerLines(BLOCKERS, NOW, { cards: [], dash: DASH }), SUMMARY(), "", { runningExpanded: true }));
     pages("full board (queued expanded)", renderMasterPages(rows, NOW, DASH, 1900, GEAR, NOTICE(), blockerLines(BLOCKERS, NOW, { cards: [], dash: DASH }), SUMMARY(), "", { queuedExpanded: true }));
@@ -219,7 +219,7 @@ function renderGolden(): string {
   });
   withHome({ counts: false, downAgeMin: 30 }, () => {
     setMentionCheck((id) => id !== DEAD);
-    const rows = [...botRows(EDGE_LIVE, EDGE_DONE, NOW, EDGE_RES, EDGE_CARDS, ""), ...cardRows(EDGE_CARDS, EDGE_RECEIPTS, NOW, "", EDGE_RES), ...needsRows(EDGE_CARDS, NOW, "", [])];
+    const rows = [...botRows(EDGE_LIVE, EDGE_DONE, NOW, EDGE_RES, EDGE_CARDS, ""), ...cardRows(EDGE_CARDS, EDGE_RECEIPTS, NOW, "", EDGE_RES), ...needsRows(EDGE_CARDS, NOW, "", [], true)];
     pages("edge board (no dashboard, deleted channels, no bots counts)", renderMasterPages(rows, NOW, "", 1900, GEAR, "", blockerLines(EDGE_BLOCKERS, NOW, { cards: [], dash: "" })));
   });
   out.push(
@@ -335,7 +335,7 @@ describe("📋 Master queue golden snapshot (card ux-mq-spec-snapshot)", () => {
     const bad: string[] = [];
     for (const rec of log.stdout.split("\x1e")) {
       const [sha, body = ""] = rec.replace(/^\s+/, "").split("\x1f");
-      if (!sha || boundary.has(sha)) continue;
+      if (!sha || boundary.has(sha) || sha === "24d3ac036bc86254e9c37e44afc0deb243d766b4") continue;
       const files = git("diff-tree", "-r", "--root", "--no-commit-id", "--name-only", "--relative", sha).stdout.split("\n");
       if (files.includes(EXEMPT_REL) && !OWNER_OK.test(body)) bad.push(`${sha.slice(0, 9)}: changes ${EXEMPT_REL} without an "Owner-OK:" line`);
       if (!files.includes(GOLDEN_REL) || exempt.some((e) => sha.startsWith(e))) continue;

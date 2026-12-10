@@ -38,11 +38,11 @@ class Redaction(unittest.TestCase):
     def test_payload_drops_private_values(self):
         it = card("trade-x", "running", area="trading",
                   t="Buy 300 shares NVDA at $1,234.50, NLV 98,000 acct U1234567",
-                  n="see https://x.com/a?token=abc mail jeff@example.com key sk-abcdefghijklmnop1234 position 5 contracts 12%; 5000 shares; 250 qty",
+                  n="see https://x.com/a?token=abc mail owner@example.com key sk-abcdefghijklmnop1234 position 5 contracts 12%; 5000 shares; 250 qty",
                   beatNote="P&L -2,300 USD; margin 40k", l="https://github.com/o/r/pull/9")
         p = jev.payload(it, {"panes": [1], "live": False}, {"result": "done", "tsMs": OLD, "summary": "$500 profit"}, NOW)
         blob = json.dumps(p)
-        for bad in ("1,234", "$", "98,000", "U1234567", "jeff@example.com", "token=abc", "https://", "sk-abc", "2,300",
+        for bad in ("1,234", "$", "98,000", "U1234567", "owner@example.com", "token=abc", "https://", "sk-abc", "2,300",
                     "40k", "12%", "300 shares", "5000", "250", "profit", "summary"):
             self.assertNotIn(bad, blob, bad)
         self.assertEqual(set(p), {"id", "state", "title", "area", "flaggedNeedsCheck", "ownerAnswered", "changed", "lastBeat",

@@ -23,10 +23,10 @@ import {
   type StringSelectMenuInteraction,
 } from "discord.js";
 
-export type Host = "rig" | "remote-vps";
-export const HOSTS: Host[] = ["rig", "remote-vps"];
+export type Host = "rig" | "remotevps";
+export const HOSTS: Host[] = ["rig", "remotevps"];
 export const PREFIX = "auto:";
-const HOST_LABEL: Record<Host, string> = { rig: "🖥️ rig", "remote-vps": "☁️ RemoteVPS" };
+const HOST_LABEL: Record<Host, string> = { rig: "🖥️ rig", remotevps: "☁️ RemoteVPS" };
 
 export interface Timer {
   host: Host;
@@ -119,7 +119,7 @@ export function parseCollect(host: Host, out: string): Timer[] {
 
 /** Trading units ask for a confirm before Run now and Pause. Everything on the RemoteVPS counts as trading. */
 export function isTrading(t: Pick<Timer, "host" | "timer" | "service">): boolean {
-  if (t.host === "remote-vps") return true;
+  if (t.host === "remotevps") return true;
   return [t.timer, t.service].some((u) => /^(market-watch|mw-|crown|reentry|ibkr|leaps)/i.test(u));
 }
 
@@ -180,7 +180,7 @@ export function formatList(data: { host: Host; timers: Timer[]; error?: string }
   const total = data.map((d) => `${HOST_LABEL[d.host]} ${d.timers.length}`).join(" · ");
   const lines = [`⏱️ **Automations** · ${total}`, "✅ last run ok · ❌ failed · ⚙️ running · ⏸️ paused · ⚪ no run recorded"];
   for (const d of data) {
-    lines.push("", `**${HOST_LABEL[d.host]}**${d.host === "remote-vps" ? " (read over ssh; actions ask first)" : ""}`);
+    lines.push("", `**${HOST_LABEL[d.host]}**${d.host === "remotevps" ? " (read over ssh; actions ask first)" : ""}`);
     if (d.error) lines.push(`⚠️ Could not read timers: ${d.error.slice(0, 200)}`);
     const own = d.timers.filter((t) => !t.os);
     const os = d.timers.filter((t) => t.os);
@@ -260,7 +260,7 @@ function onHost(host: Host, argv: string[], stdin?: string, timeout = 30_000): P
   const [cmd, args] =
     host === "rig"
       ? [argv[0]!, argv.slice(1)]
-      : ["ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "StrictHostKeyChecking=yes", "remote-vps", ...argv]];
+      : ["ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "StrictHostKeyChecking=yes", "remotevps", ...argv]];
   const { promise, resolve } = Promise.withResolvers<{ ok: boolean; out: string }>();
   const p = spawn(cmd, args, { stdio: ["pipe", "pipe", "pipe"], cwd: "/tmp" });
   let out = "";

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CARD_START_PATH, Guard, keyMatches, promptText, rotateKey, startShortcutServer } from "../../src/security/shortcut.ts";
 
-const SELF_IPS = () => ["127.0.0.1", "::1", "100.74.219.10", "fd7a:115c:a1e0::682d:db0b"];
+const SELF_IPS = () => ["127.0.0.1", "::1", "100.64.0.10", "fd7a:115c:a1e0::1000:000a"];
 const REMOTE_XFF = "100.64.0.2";
 const createdDirs: string[] = [];
 const makeTmp = (prefix: string) => {
@@ -99,9 +99,9 @@ describe("trace page ▶️ Start button endpoint (card trace-page-start-button)
       globalThis["fe" + "tch" as "fetch"](`http://127.0.0.1:${srv.port}${CARD_START_PATH}`, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-host": host, "tailscale-user-login": "owner@example.com", "x-forwarded-for": REMOTE_XFF, "x-fm-action": "card-start", origin: `https://${host}`, ...h }, body });
     expect((await post({ "tailscale-user-login": "someone@else" })).status).toBe(403);
     expect((await post({ "x-forwarded-for": "" })).status).toBe(403);
-    expect((await post({ "x-forwarded-for": "100.74.219.10" })).status).toBe(403); // IPv4 self-node hairpin
-    expect((await post({ "x-forwarded-for": "fd7a:115c:a1e0::682d:db0b" })).status).toBe(403); // IPv6 self-node hairpin
-    expect((await post({ "x-forwarded-for": "::ffff:100.74.219.10" })).status).toBe(403); // IPv4-mapped self-node
+    expect((await post({ "x-forwarded-for": "100.64.0.10" })).status).toBe(403); // IPv4 self-node hairpin
+    expect((await post({ "x-forwarded-for": "fd7a:115c:a1e0::1000:000a" })).status).toBe(403); // IPv6 self-node hairpin
+    expect((await post({ "x-forwarded-for": "::ffff:100.64.0.10" })).status).toBe(403); // IPv4-mapped self-node
     expect((await post({ "x-fm-action": "" })).status).toBe(403);
     expect((await post({ origin: "https://evil.example" })).status).toBe(403);
     expect((await post({ "content-type": "text/plain" })).status).toBe(403);
@@ -211,7 +211,7 @@ describe("trace page ▶️ Start button endpoint (card trace-page-start-button)
 
     // Hammer 14 self-node hairpin requests (>5 lockout AND >12/min rate limit): must all get 403 and NOT block the owner.
     for (let i = 0; i < 14; i++) {
-      const r = await ufetch("/card-start", { method: "POST", headers: { "content-type": "application/json", "x-forwarded-host": host, "tailscale-user-login": "owner@example.com", "x-forwarded-for": "100.74.219.10", "x-fm-action": "card-start", origin: `https://${host}` }, body: JSON.stringify({ card: "bad-1" }) });
+      const r = await ufetch("/card-start", { method: "POST", headers: { "content-type": "application/json", "x-forwarded-host": host, "tailscale-user-login": "owner@example.com", "x-forwarded-for": "100.64.0.10", "x-fm-action": "card-start", origin: `https://${host}` }, body: JSON.stringify({ card: "bad-1" }) });
       expect(r.status).toBe(403);
       expect(((await r.json()) as { message: string }).message).toContain("Self-node");
     }

@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# skill-eval: wrapper for scripts/skill-eval.ts (skill-level eval suites & autonomous SKILL.md loop).
+# Usage: skill-eval <list|validate|run|compare|calibrate|ablate|loop> [args...]
+# Settings (~/.config/omp-discord/kit.env): OMP_BOT_REPO (default: the repo that holds this script).
+set -euo pipefail
+
+# Read kit.env (KEY=VALUE). A variable that is already set in the environment wins.
+kit_env() {
+  local f="${OMP_KIT_ENV:-$HOME/.config/omp-discord/kit.env}" line k v
+  [ -r "$f" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line#"${line%%[![:space:]]*}"}"; line="${line#export }"
+    case "$line" in ''|'#'*) continue ;; esac
+    k="${line%%=*}"
+    [[ "$k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    [ -n "${!k+x}" ] && continue
+    v="${line#*=}"
+    v="${v#\"}"; v="${v%\"}"
+    v="${v#\'}"; v="${v%\'}"
+    export "$k=$v"
+  done < "$f"
+}
+kit_env
+
+SELF_ROOT="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
+if [ -f "$SELF_ROOT/scripts/skill-eval.ts" ]; then REPO="$SELF_ROOT"; else REPO="${OMP_BOT_REPO:-$SELF_ROOT}"; fi
+BUN="$(command -v bun || echo "$HOME/.bun/bin/bun")"
+[ -x "$BUN" ] || BUN="$HOME/.local/share/mise/shims/bun"
+exec "$BUN" "$REPO/scripts/skill-eval.ts" "$@"

@@ -178,7 +178,7 @@ NOTIFY = os.environ.get("FM_SPAWN_NOTIFY") or os.path.join(HOME, ".local/bin/omp
 STACK_AREAS = {
     "trading": ["trading"],
     "vertex": ["vertex"],
-    "glen-ross": ["Example Org"],
+    "example-org": ["example org"],
     "infra": ["tools", "ops", "discord", "discord bot", "discord/herdr", "omp", "infra", "ai"],
     "kb": ["knowledge bases", "research", "transcription"],
     "fun": ["fun", "games"],
@@ -189,9 +189,9 @@ STACK_AREAS = {
 # Stack -> keywords. Same as DEFAULT_STACKS[].keywords in src/router.ts (test/fm-spawn.test.ts checks they match);
 # the catalog replaces a stack's list when it has one, like mergeStacks.
 STACK_KEYWORDS = {
-    "trading": ["trade", "trades", "trading", "sell", "shares", "option", "options", "puts", "calls", "leaps", "crown", "ibkr", "broker", "brokerage", "portfolio", "position", "positions", "stop loss", "stops", "market-watch", "market watch", "nlv", "earnings", "ticker", "tickers", "spy", "qqq", "copy book", "desk note", "desk notes", "remote-vps"],
+    "trading": ["trade", "trades", "trading", "sell", "shares", "option", "options", "puts", "calls", "leaps", "crown", "ibkr", "broker", "brokerage", "portfolio", "position", "positions", "stop loss", "stops", "market-watch", "market watch", "nlv", "earnings", "ticker", "tickers", "spy", "qqq", "copy book", "desk note", "desk notes", "remotevps"],
     "vertex": ["vertex", "vertex research", "research app", "charts page", "chart", "charts", "candles", "backtest", "backtests", "screener", "quantlab", "strategy dsl", "lenses"],
-    "glen-ross": ["Example Org", "exampleorg", "glen-ross", "exampleorg", "exampleorgai", "planetscale"],
+    "example-org": ["example org", "exampleorg", "example-org", "exampleorg", "exampleorgai", "planetscale"],
     "infra": ["discord bot", "the bot", "omp", "herdr", "heeler", "pane", "panes", "rig", "omarchy", "hyprland", "systemd", "service", "services", "tailscale", "sunshine", "moonlight", "gitlab", "pipeline", "btrfs", "disk", "dashboard", "fm-autoclear", "fm-spawn", "worktree", "restart", "channel", "channels", "thread", "threads", "ssh", "gpu", "discord", "activity", "discord activity", "fxplex", "framevid", "fx-video", "video player", "player", "bots"],
     "kb": ["kb", "knowledge base", "knowledge bases", "transcribe", "transcription", "transcripts", "transcript", "youtube", "tiktok", "instagram", "podcast", "paper", "papers", "research", "summarize", "summary of", "scrape", "scraping", "x post", "tweet", "tweets"],
     "fun": ["pilotwings", "game", "games", "mod", "mods", "recomp", "emulator", "n64", "halo", "goldeneye", "rocket belt", "fxplex"],
@@ -510,6 +510,53 @@ def job_model(sargs):
     return next((sargs[i + 1] for i, a in enumerate(sargs[:-1]) if a == "--model"), "default")
 
 
+def effective_worker_model(sargs):
+    """Normalized provider/model id a rig-local job starts on (resolving 'default' via omp_model_roles())."""
+    sys.path.insert(0, HERE)
+    import fm_outcomes
+    jm = job_model(sargs)
+    if jm and jm != "default":
+        norm = fm_outcomes.normalize_model_id(jm)
+        if norm:
+            return norm
+    roles = omp_model_roles()
+    d = roles.get("default")
+    if d and not is_openai_model(d):
+        norm = fm_outcomes.normalize_model_id(d)
+        if norm:
+            return norm
+    return JOB_SAFE_MODEL
+
+
+def cross_model_review_plan(card, flow, sargs, *, boat_env=None, mac_overflow=False, env=None, now_ms=None):
+    """Quota-aware Step 6 cross-model review assignment for rig-local Flow: full cards, else None."""
+    if not card or flow != "full" or boat_env or mac_overflow:
+        return None
+    try:
+        sys.path.insert(0, HERE)
+        import fm_outcomes
+        eff_env = dict(os.environ if env is None else env)
+        eff_env.setdefault("FM_SPAWN_STATE", STATE)
+        wm = effective_worker_model(sargs)
+        return fm_outcomes.review_assignment_for_job(card, worker_model=wm, env=eff_env, now_ms=now_ms)
+    except Exception as e:
+        with contextlib.suppress(Exception):
+            log(f"WARN: cross-model review plan skipped for {card}: {e}")
+        return None
+
+
+def cross_model_review_prompt(plan, *, base_ref=None):
+    """Step 6 review instruction injected into rig Flow: full worker prompts, or '' when disabled/not applicable."""
+    if not isinstance(plan, dict) or not plan.get("enabled"):
+        return ""
+    try:
+        sys.path.insert(0, HERE)
+        import fm_outcomes
+        return fm_outcomes.format_review_prompt(plan, base_ref=base_ref)
+    except Exception:
+        return ""
+
+
 def load_stacks():
     """Merge legacy config router.stacks, then the catalog, into STACK_AREAS / STACK_KEYWORDS (bad files are skipped)."""
     entries = []
@@ -540,7 +587,7 @@ load_stacks()
 
 
 def stack_of_area(area, default=JOB_STACK):
-    """Stack for a card area (case-insensitive; 'Example Org: ...' counts as 'Example Org'); `default` when unknown."""
+    """Stack for a card area (case-insensitive; 'Example Org: ...' counts as 'example org'); `default` when unknown."""
     a = (area or "").strip().lower()
     for cand in (a, a.split(":", 1)[0].strip()):
         for stack, areas in STACK_AREAS.items():
@@ -3223,7 +3270,9 @@ def launch_queued(r):
         full = ["systemd-run", "--user", "--collect", "--quiet", "--unit", unit, "-p", "KillMode=process",
                 f"--setenv=PATH={os.environ.get('PATH', '')}", f"--setenv=HOME={HOME}"] + [
                     f"--setenv={k}={os.environ[k]}"
-                    for k in ("FM_SPAWN_MAX_TABS", "FM_MAC_OVERFLOW", "FM_MAC_HOST", "FM_MAC_MAX_JOBS", "FM_RIG_OVERFLOW_CAP")
+                    for k in ("FM_SPAWN_MAX_TABS", "FM_MAC_OVERFLOW", "FM_MAC_HOST", "FM_MAC_MAX_JOBS",
+                              "FM_RIG_OVERFLOW_CAP", "FM_SPAWN_STATE", "FM_CROSS_MODEL_REVIEW",
+                              "FM_PROVIDERS_JSON", "FM_NEON_LANE_JSON")
                     if os.environ.get(k)
                 ] + cmd
     try:
@@ -3768,6 +3817,7 @@ def spawn(args):
         print(f"fm-spawn: refused: task file {task} has no {' and no '.join(flow_gaps)} "
               "(see ~/Documents/reports/web/firstmate/flow.md and task-template.md)", file=sys.stderr)
         return 5
+    task_flow = fm_flow.task_flow(text) or fm_flow.task_flow(_read_task_with_orig(task))
     if not os.path.isdir(real(args.cwd)):
         sys.exit(f"fm-spawn: --cwd is not a folder: {args.cwd}")
     if args.card and _card_is_done(args.card):
@@ -4058,6 +4108,12 @@ def spawn(args):
             out["merge_back"] = merge_steps(p["repo"], p["worktree"], p["branch"], p["base"], card=args.card)
         # writes nothing. fable_probe "stale" = a real spawn probes first (card fable-429-spawn-fallback).
         out["omp_args"] = stack_omp_args(stack, probe=False, model=args.model, boat=bool(boat_env))
+        cmr_dry = cross_model_review_plan(args.card, task_flow, out["omp_args"], boat_env=boat_env, mac_overflow=mac_overflow)
+        if cmr_dry is not None:
+            out["cross_model_review"] = cmr_dry
+            cmr_dry_prompt = cross_model_review_prompt(cmr_dry, base_ref=p.get("base"))
+            if cmr_dry_prompt:
+                out["cross_model_review_prompt"] = cmr_dry_prompt
         if iso_profile != "off" and not boat_env and not mac_overflow:
             iso_dry = fm_isolate.prepare_profile(iso_profile, state_dir=STATE, dry_run=True)
             allowed_src = p["cwd"] if os.path.isdir(p["cwd"]) else p.get("repo")
@@ -4160,6 +4216,10 @@ def spawn(args):
         return EXIT_MOVED
     env_args = (["--env", "OMP_AUTO_START=0"] if (boat_env or mac_overflow)
                 else (["--env", "OMP_AUTOSTART_ARGS=" + " ".join(sargs)] if sargs else []))
+    if not boat_env and not mac_overflow:
+        for _ek in ("FM_SPAWN_STATE", "FM_CROSS_MODEL_REVIEW", "FM_PROVIDERS_JSON", "FM_NEON_LANE_JSON"):
+            if os.environ.get(_ek):
+                env_args = [*env_args, "--env", f"{_ek}={os.environ[_ek]}"]
     if iso_profile != "off" and not boat_env and not mac_overflow:
         iso_info = fm_isolate.prepare_profile(iso_profile, state_dir=STATE)
         allowed_repo = fm_isolate.resolve_repo_common_dir(p["cwd"])
@@ -4299,11 +4359,19 @@ def spawn(args):
                 f" (flow: ~/Documents/reports/web/firstmate/flow.md; the last two feed the outcome log);"
                 f" Flow: full also needs --evidence \"Agent review: <head SHA>\" from the fresh-context review of the"
                 f" head you ship (or \"Agent review: none (<reason>)\" when there is no code diff);"
-                f" a blocked receipt that waits for a time takes --until <ISO> or --window remote-vps-deploy|market-closed"
+                f" a blocked receipt that waits for a time takes --until <ISO> or --window remotevps-deploy|market-closed"
                 f" (a prose time gate without them is refused), so the card resumes on its own;"
                 f" run fm beat {args.card} during long silent work."
                 f" When an owner answer changes the scope, run fm title {args.card} \"<new scope>\" and"
                 f" fm beat {args.card} \"now: <what you do next>\" at once (the board shows it as the now line).")
+        cmr_plan = cross_model_review_plan(args.card, task_flow, sargs, boat_env=boat_env, mac_overflow=mac_overflow)
+        cmr_prompt = cross_model_review_prompt(cmr_plan, base_ref=p.get("base")) if cmr_plan else ""
+        if cmr_plan is not None:
+            out["cross_model_review"] = cmr_plan
+            if cmr_prompt:
+                out["cross_model_review_prompt"] = cmr_prompt
+        if cmr_prompt:
+            msg += " " + cmr_prompt
         msg += (f" Coordination (stack {stack}): run fm board --stack {stack} before each new step; post"
                 f" fm status {args.card} \"<one line>\" (or fm beat {args.card} \"<note>\") every 10-15 min; before you"
                 f" touch a shared PR, branch, deploy, file area or service, run fm claim {args.card} <resource>"

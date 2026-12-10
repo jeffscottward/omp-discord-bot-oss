@@ -165,7 +165,7 @@ describe("src/automations.ts formatting, controls, and rules", () => {
 
     const tradingTimer: Timer = {
       ...okTimer,
-      host: "remote-vps",
+      host: "remotevps",
       timer: "ibkr-order.timer",
       service: "ibkr-order.service",
     };
@@ -177,7 +177,7 @@ describe("src/automations.ts formatting, controls, and rules", () => {
 
     const pages = formatList([
       { host: "rig", timers: [...timers, { ...okTimer, timer: "systemd-tmpfiles.timer", os: true, service: "systemd-tmpfiles.service" }] },
-      { host: "remote-vps", timers: [tradingTimer], error: "ssh unreachable" },
+      { host: "remotevps", timers: [tradingTimer], error: "ssh unreachable" },
     ], 1_799_999_500_000);
     expect(pages.join("\n")).toContain("Automations");
     expect(pages.join("\n")).toContain("OS timers");

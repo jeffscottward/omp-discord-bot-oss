@@ -134,7 +134,7 @@ def _is_pure_boat_unavailable_need(rig_need: str | None) -> bool:
         return False
     return bool(
         re.search(r"\b(?:lanes?\s+(?:full|closed)|usage_depleted|billing|depleted|boat\s+off|boat\.off)\b", raw)
-        and not re.search(r"\b(?:sandbox|local-network|tailscale|remote-vps|rig\s+files|gitlab)\b", raw)
+        and not re.search(r"\b(?:sandbox|local-network|tailscale|remotevps|rig\s+files|gitlab)\b", raw)
     )
 
 

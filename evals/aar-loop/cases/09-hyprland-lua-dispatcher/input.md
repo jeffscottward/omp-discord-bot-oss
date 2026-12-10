@@ -1,0 +1,1 @@
+AAR: Two drive-screen sessions threw Lua errors because the script called `hl.dispatch(fullscreen)` and `hl.dsp.window.toggle_floating` instead of checking the `hl.dsp` table for real dispatcher functions first.

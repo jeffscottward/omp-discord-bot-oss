@@ -19,7 +19,7 @@
  },
  "vertex-status-b5-shell-admin": {
   "id": "vertex-status-b5-shell-admin",
-  "question": "🗃️ `vertex-status-b5-shell-admin`: Vertex statuses batch 5: shell, admin, error pages and the rest show definite states\nCreated 2026-11-19 from https://discord.com/channels/100000000000000103/100000000000000107/100000000000000319 (planned card). Why: fm-spawn: tab 🤖 vertex-status-b5-shell-admin (wB:p2ED) in worktree /home/owner/Github/trading/vertex-research-public-wt-vertex-status-b5-shell-admin (ws/vertex-status-b5-shell-admin) [job stopped; no receipt; nee…\nAssumes: ssh host gave is not configured\nWhat changed: ~/.ssh/config has no Host gave\nAutogrind did not start it. What should happen?",
+  "question": "🗃️ `vertex-status-b5-shell-admin`: Vertex statuses batch 5: shell, admin, error pages and the rest show definite states\nCreated 2026-11-19 from https://discord.com/channels/1450000000008388608/1450000000608174080/1450000000612368384 (planned card). Why: fm-spawn: tab 🤖 vertex-status-b5-shell-admin (wB:p2ED) in worktree /home/owner/Github/trading/vertex-research-public-wt-vertex-status-b5-shell-admin (ws/vertex-status-b5-shell-admin) [job stopped; no receipt; nee…\nAssumes: ssh host gave is not configured\nWhat changed: ~/.ssh/config has no Host gave\nAutogrind did not start it. What should happen?",
   "options": [
    "Re-scope to the current setup",
    "Drop it (done: obsolete)",

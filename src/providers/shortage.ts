@@ -1,5 +1,5 @@
 /**
- * Owner 2026-11-14 (msg 100000000000000221): a "time since" is one number and one letter: "1s", "45s", "5m", "3h",
+ * Owner 2026-11-14 (msg 1450000000679477248): a "time since" is one number and one letter: "1s", "45s", "5m", "3h",
  * "7d", never "7 days ago" or "5 min ago" (saves tokens and screen space). Rounded down, like Discord's own stamps.
  * Callers drop the word "ago" where the text already says the time is past ("log 5m", "asked 3h").
  */

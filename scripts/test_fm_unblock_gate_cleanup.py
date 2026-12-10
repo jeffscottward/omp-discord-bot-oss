@@ -318,7 +318,7 @@ class GateCleanupTests(unittest.TestCase):
         # 4. Timer targets foreign trading service
         t_foreign, _, _ = self.add_gate_unit("fm-gate-trading", card="c-done", timer_unit="market-watch-bot.service")
         # 5. Foreign Requires=
-        t_req, _, _ = self.add_gate_unit("fm-gate-req", card="c-done", extra_svc="Requires=crowncopy.service")
+        t_req, _, _ = self.add_gate_unit("fm-gate-req", card="c-done", extra_svc="Requires=copybot.service")
         # 6. Symlinked helper script
         outside = os.path.join(self.root, "outside.sh")
         write_exec(outside, "#!/usr/bin/env bash\necho hi\n")

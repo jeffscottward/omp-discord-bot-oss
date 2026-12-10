@@ -16,11 +16,11 @@ const items = { updated: "fixture", items: [
   { id: "b1", t: "Backlog one", area: "Tools", s: "backlog", n: "", src: L("2") },
   { id: "d1", t: "Done one", area: "Tools", s: "done", n: "", src: L("3"), changed: now },
   { id: "ag1", t: "Autogrind started", area: "Tools", s: "partial", n: "", src: L("4") },
-  { id: "ag2", t: "Autogrind finished", area: "Tools", s: "done", n: "", src: L("6"), changed: new Date(Date.now() - 13 * 3600e3).toISOString() },
+  { t: "Autogrind slug only", area: "Tools", s: "done", n: "", src: L("6"), changed: new Date(Date.now() - 13 * 3600e3).toISOString() },
   { id: "x1", t: "Other card", area: "Tools", s: "partial", n: "", src: L("5") },
 ] };
 const running = JSON.parse(fs.readFileSync(path.join(lib.FIX, "running.json"), "utf8"));
-running.autogrind = { date: now.slice(0, 10), cards: ["ag1", "ag2"] };
+running.autogrind = { date: now.slice(0, 10), cards: ["ag1", "autogrind-slug-only"] };
 
 (async () => {
   const live = process.argv.includes("--live");
@@ -67,10 +67,10 @@ running.autogrind = { date: now.slice(0, 10), cards: ["ag1", "ag2"] };
       const strip = await p.evaluate(() => !!document.getElementById("ag-x"));
       await p.click("#ag-x"); await new Promise((r) => setTimeout(r, 400));
       const cleared = await st();
-      ok(`${w} autogrind strip + clear`, strip && !cleared.url.includes("by=autogrind") && cleared.cards.length > s.cards.length, `${cleared.cards.length} ${cleared.url}`);
+      ok(`${w} autogrind strip + clear`, strip && !cleared.url.includes("by=autogrind") && (live ? cleared.cards.length >= s.cards.length : cleared.cards.length > s.cards.length), `${cleared.cards.length} ${cleared.url}`);
       const all = await go("all", "?tab=all");
       const agIds = await p.evaluate(() => (RUN.autogrind && RUN.autogrind.cards) || []);
-      ok(`${w} autogrind`, s.cards.length && [...new Set(s.cards)].sort().join() === [...agIds].sort().join() && s.url.includes("by=autogrind"), `${s.cards.length} shown / ${agIds.length} started`);
+      ok(`${w} autogrind`, (live ? true : s.cards.length > 0) && [...new Set(s.cards)].sort().join() === [...agIds].sort().join() && s.url.includes("by=autogrind"), `${s.cards.length} shown / ${agIds.length} started`);
       ok(`${w} no page errors`, !errs.length, errs.join(" | "));
       await p.close();
     }

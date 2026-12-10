@@ -9,8 +9,9 @@ import { safeSubject } from "../router/router.ts";
 import { existsSync, readFileSync, renameSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { dirname, join } from "node:path";
 import { blockedTracks, ownerRoots } from "./blockers.ts";
-import { questionSimilarity, sameDecision } from "../ask/onemenu.ts";
-import { isOpenAnswer } from "../ask/reask.ts";
+import { crownOn, isCrownItem } from "../ops/crownswitch.ts";
+import { ONE_MENU_MIN_SIMILARITY, ONE_MENU_WINDOW_MS, questionSimilarity, SAME_DECISION_MIN_OPTIONS, sameDecision } from "../ask/onemenu.ts";
+import { identifiers, isOpenAnswer } from "../ask/reask.ts";
 
 export type FmItem = {
   id: string;
@@ -66,6 +67,8 @@ export const hasOwnerAction = (it: { action?: unknown; queued?: unknown }): bool
 let ownerSteps: (() => Set<string>) | null = null;
 let stepCache: { at: number; ids: Set<string> } | null = null;
 export function setOwnerStepSource(fn: (() => Set<string>) | null): void { ownerSteps = fn; stepCache = null; }
+/** Card mq-links-uniform-and-stats-audit (2026-12-09): clear the 5 s owner-step cache immediately after an answer/approval. */
+export function invalidateOwnerStepCache(): void { stepCache = null; }
 export function liveQ(q?: string): boolean {
   if (!q || !DISCORD_MSG.test(q)) return false;
   if (!ownerSteps) return true;
@@ -237,7 +240,7 @@ export type MenuRow = { key: string; label: string; link: string; createdAt: num
 
 /**
  * Card fm-ask-close-and-stale-host (owner 2026-11-19): ids of open sets whose decision the owner already answered in a
- * copy of the same menu in another channel. Evidence: set mwo9zb874 of card glen-ross-db-url-access (asked in the
+ * copy of the same menu in another channel. Evidence: set mwo9zb874 of card example-org-db-url-access (asked in the
  * stack channel) stayed open on Needs you after the owner answered its re-worded copy mwoa13q05 in the job channel.
  * An open set S is superseded by a set A (open or closed, `all`) when all hold:
  * 1. S names a card, and S has no answer, response, asked-back question or input in progress (pending picks, notes);
@@ -254,20 +257,41 @@ export type MenuRow = { key: string; label: string; link: string; createdAt: num
 export function supersededSets(open: AskSetLite[], all: AskSetLite[], items: FmItem[]): Set<string> {
   const out = new Set<string>();
   const hasAny = (r?: Record<string, unknown>) => Object.keys(r ?? {}).length > 0;
+  const optionEntities = (t: string) => new Set([
+    ...[...identifiers(t)].map((x) => x.toLowerCase()),
+    ...(t.match(/#\d+|\bv?\d+(?:[.:]\d+)+\b/gi) ?? []).map((x) => x.toLowerCase()),
+  ]);
+  const optionEntitySwap = (a: string, b: string) => {
+    const ea = optionEntities(a), eb = optionEntities(b);
+    return [...ea].some((x) => !eb.has(x)) && [...eb].some((x) => !ea.has(x));
+  };
   // A real OWNER answer to every question only: "Remind me later", "Not now", "Clarify constraints first" or an
   // asked-back "Other: …" leaves that decision open (reask.ts isOpenAnswer); a bot auto-answer (answerVia "auto") is
   // no owner answer. Such a set never closes another menu.
-  const answers = all.filter((a) => a.card && a.answered && !a.cancelled && a.answerVia !== "auto" && !hasAny(a.clarify) && Object.keys(a.answers ?? {}).length > 0 && a.questions.every((q) => (a.answers?.[q.id] ?? []).length > 0 && !isOpenAnswer(a.answers![q.id]!)));
+  const answers = all.filter((a) => a.answered && !a.cancelled && a.answerVia !== "auto" && !hasAny(a.clarify) && Object.keys(a.answers ?? {}).length > 0 && a.questions.every((q) => (a.answers?.[q.id] ?? []).length > 0 && !isOpenAnswer(a.answers![q.id]!)));
   for (const s of open) {
-    if (!s.card || s.answered || Object.values(s.answers ?? {}).some((v) => v.length) || [s.responded, s.clarify, s.pending, s.notes].some(hasAny)) continue;
+    if (s.answered || Object.values(s.answers ?? {}).some((v) => v.length) || [s.responded, s.clarify, s.pending, s.notes].some(hasAny)) continue;
     const mids = new Set(Object.values(s.messageIds ?? {}));
-    if (items.some((it) => ["waiting", "open", "blocked"].includes(it.s ?? "") && mids.has(/\/(\d+)\/?$/.exec(it.q ?? "")?.[1] ?? ""))) continue;
-    // The owner's pick in A must be one of S's own options (bigram Dice >= 0.9) for every question: then the answer
-    // fits the open menu as asked (glen: "Create temp read-only roles" is an option of both). A typed "Other: …" answer
-    // or a pick that S does not offer (another EGM section gate) keeps S open.
-    const pickFits = (a: AskSetLite) => a.questions.every((q, i) => (a.answers?.[q.id] ?? []).filter((p) => !/^\s*other\s*:/i.test(p))
-      .some((p) => (s.questions[i]?.options ?? []).some((o) => questionSimilarity(p, o) >= 0.9)));
-    if (answers.some((a) => a.setId !== s.setId && a.card === s.card && a.channelId !== s.channelId && (a.answeredAt ?? 0) > s.createdAt && sameDecision(s, a) && pickFits(a))) out.add(s.setId);
+    if (items.some((it) => ["waiting", "open", "blocked"].includes(it.s ?? "") && (mids.has(/\/(\d+)\/?$/.exec(it.q ?? "")?.[1] ?? "") || (it.s === "blocked" && mids.has(/\/(\d+)\/?$/.exec(it.src ?? "")?.[1] ?? ""))))) continue;
+    // The owner's pick in A must match one of S's own options for every question. A typed "Other: …" answer or a pick
+    // that S does not offer (or that swaps distinct identifiers like DKIM vs DMARC) keeps S open.
+    const pickFits = (a: AskSetLite, minSim: number, guardEntities = false) => a.questions.every((q, i) => (a.answers?.[q.id] ?? []).filter((p) => !/^\s*other\s*:/i.test(p))
+      .some((p) => (s.questions[i]?.options ?? []).some((o) => questionSimilarity(p, o) >= minSim && (!guardEntities || !optionEntitySwap(p, o)))));
+    const crossChannel = (a: AskSetLite) => Boolean(
+      s.card && a.card === s.card && a.channelId !== s.channelId
+      && (a.answeredAt ?? 0) > s.createdAt && sameDecision(s, a) && pickFits(a, 0.9),
+    );
+    // Card mq-links-uniform-and-stats-audit (owner 2026-12-09): same-channel refreshed/retry menus (including cardless
+    // stack-channel turns like mxg7gcwn0 -> mxg8hdsb2) close once a strictly newer retry within 24 h is answered by the owner.
+    const sameChannel = (a: AskSetLite) => Boolean(
+      a.channelId === s.channelId && !(s.card && a.card && s.card !== a.card)
+      && a.createdAt > s.createdAt && a.createdAt - s.createdAt <= ONE_MENU_WINDOW_MS
+      && (a.answeredAt ?? 0) > s.createdAt
+      && s.questions.length === a.questions.length
+      && s.questions.every((sq, i) => questionSimilarity(sq.question, a.questions[i]?.question ?? "") >= ONE_MENU_MIN_SIMILARITY)
+      && sameDecision(s, a) && pickFits(a, SAME_DECISION_MIN_OPTIONS, true),
+    );
+    if (answers.some((a) => a.setId !== s.setId && (crossChannel(a) || sameChannel(a)))) out.add(s.setId);
   }
   return out;
 }
@@ -306,11 +330,12 @@ export function openMenus(sets: AskSetLite[], items: FmItem[], chans: Map<string
     const byName = items.filter((it) => it.id.length >= 4 && (name === it.id.toLowerCase() || name.endsWith(`-${it.id.toLowerCase()}`)));
     // A job asks while it runs, so a running card's menu needs the owner. Live when: a named/linking card is not done,
     // or a job card in the channel is not done; without named/linking cards also a channel named after exactly one
-    // card that is not done; with no card at all, FIRSTMATE's own asks, a channel whose pane session is still live
-    // (liveJob), or a menu younger than STALE_MENU_MS. Everything else (done cards, old menus of gone jobs) is stale.
-    const live = ch.trading || explicit.some(keeps) || items.some((it) => notDone(it) && ch.jobCards?.includes(it.id))
+    // card that is not done; with no card at all, trading-channel prompts, FIRSTMATE's own asks, a channel whose pane
+    // session is still live (liveJob), or a menu younger than STALE_MENU_MS. Everything else (done cards, old menus
+    // of gone jobs) is stale — including done explicit cards in trading channels (card needsyou-close-done-trading-menus).
+    const live = explicit.some(keeps) || items.some((it) => notDone(it) && ch.jobCards?.includes(it.id))
       || (!explicit.length && (byName.length === 1 ? keeps(byName[0]!)
-        : !!ch.firstmate || !!ch.liveJob || now - s.createdAt < STALE_MENU_MS));
+        : !!ch.trading || !!ch.firstmate || !!ch.liveJob || now - s.createdAt < STALE_MENU_MS));
     s.questions.forEach((q, i) => {
       const mid = s.messageIds?.[String(i)];
       if (!mid || s.answers?.[q.id]?.length || s.responded?.[String(i)] || linked.has(mid)) return;
@@ -471,7 +496,9 @@ export function renderNeedsYou(items: FmItem[], now: number, dash: string, limit
   const head = `${RULE}\n${BOARD_HEAD} · updated <t:${Math.floor(now / 1000)}:t>${notice ? `\n${notice}` : ""}`;
   limit -= RULE.length + 1;
   const dashLine = dash ? `📋 [Dashboard: Needs you](<${dash}?tab=needs>)` : "";
-  const entries = needsYouEntries(items, menus);
+  // Crown OFF (owner 2026-11-08, card crown-all-off): no Crown cards in Needs you (blocker roots still see them).
+  const crown = crownOn();
+  const entries = needsYouEntries(items, menus).filter((e) => crown || e.kind === "menu" || !isCrownItem(e.item));
   if (!entries.length && !blockedTracks(items).length) return [head, SUB, "✅ Nothing needs you right now.", dashLine, RULE].filter(Boolean).join("\n");
   const lines = [head];
   let hidden = 0;
@@ -750,10 +777,11 @@ export class NeedsYouBoard {
     // (non-job channel, or its card is running/done) is flagged ONCE here (FIRSTMATE), never to the owner board.
     // Card needs-ntfy-live-step: publish the live owner-step ids, so fm needs and fm-needs-ntfy (kit/bin/fm_steps.py)
     // apply the same gate, secret drops included (only the bot knows them).
-    if (ownerSteps) {
+    const writeOwnerSteps = (ts: number) => {
+      if (!ownerSteps) return;
       const file = join(dirname(this.o.stateFile), "needs-you-steps.json");
       try {
-        const body = JSON.stringify({ at: now, ids: [...ownerSteps()] }); // one set for both copies
+        const body = JSON.stringify({ at: ts, ids: [...ownerSteps()] }); // one set for both copies
         writeFileSync(`${file}.tmp`, body);
         renameSync(`${file}.tmp`, file);
         // Owner 2026-11-08 (card needs-you-state-e2e): the dashboard applies the same gate (fmdb-sync doc "needsteps").
@@ -762,7 +790,8 @@ export class NeedsYouBoard {
           renameSync(`${this.o.stepsCopy}.tmp`, this.o.stepsCopy);
         }
       } catch (e) { this.o.log(`needs-you steps file: ${(e as Error).message}`); }
-    }
+    };
+    writeOwnerSteps(now);
     // Paused: the 🧹 lines wait (no post, no ledger entry), like the 🔔 alerts; they post after the resume.
     if (this.o.asksFile && this.o.chanInfo && !this.o.paused?.()) {
       const stale: MenuRow[] = [];
@@ -788,10 +817,14 @@ export class NeedsYouBoard {
         if (done.length) this.o.log(`needs-you: closed ${done.length} ${reason ? "superseded (answered elsewhere)" : "stale"} menu set(s): ${done.join(", ")}`);
         closed.push(...done);
       }
+      if (closed.length) {
+        invalidateOwnerStepCache();
+        writeOwnerSteps((this.o.now ?? Date.now)());
+      }
       const flagged = fresh.filter((m) => m.key.startsWith("card:") || (items.length > 0 && !closed.includes(m.key.split("/")[0] ?? "")));
       for (const m of flagged) {
         const line = m.key.startsWith("card:") ? `🧹 Not on Needs you: ${m.label}${m.link ? ` ([message](<${m.link}>))` : ""}. Post a menu and fm q it, or clear the action.`
-          : m.reason === "answered" ? `🧹 Answered in another menu of its card, not closed yet (not on Needs you): [${m.label}](<${m.link}>).`
+          : m.reason === "answered" ? `🧹 Answered in another menu, not closed yet (not on Needs you): [${m.label}](<${m.link}>).`
           : `🧹 Stale menu, no live card (not on Needs you): [${m.label}](<${m.link}>). Dismiss it or link it to a card.`;
         // FIRSTMATE only, silent (no owner notification): SuppressEmbeds | SuppressNotifications.
         await ch.send({ content: line, flags: FLAGS, allowedMentions: { parse: [] } }).catch((e) => this.o.log(`needs-you stale menu: ${(e as Error).message}`));

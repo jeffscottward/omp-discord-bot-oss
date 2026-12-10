@@ -107,10 +107,10 @@ describe("rows", () => {
     // The reason is cut at a word (no half word before "…") and the full text is one tap away.
     expect(detail.trim()).toBe(`↳ ⛔ [blocked](<${DASH}?item=l1&why=1&receipt=l1.json>)`); // the chip opens the full reason (link audit 2026-11-15)
     expect(line.split("\n")[0]).not.toContain("🗃️");
-    // No src -> the title falls back to the card page AND ` · [Card]` stays at the end (owner 2026-12-01, card mq-blocked-missing-card-links).
+    // Uniform link rule (owner 2026-12-09): title links the card page; no Discord src -> no · [Chat], no duplicate · [Card].
     const firstLine = line.split("\n")[0]!;
-    expect(firstLine).toEndWith(` · 10m · [Card](<${DASH}?item=l1>)`);
-    expect(firstLine.match(/\[Card\]/g)?.length).toBe(1);
+    expect(firstLine).toContain(`](<${DASH}?item=l1>) · 10m`);
+    expect(firstLine).not.toContain("[Card]");
     expect(detail).not.toContain("Commit is blocked");
     // No dashboard URL: no why link, the row still renders.
     expect(cardRows(cards, receipts, NOW, "").find((r) => r.key === "card:s1")?.why).toBeUndefined();
@@ -165,8 +165,8 @@ describe("rows", () => {
     expect(text).not.toContain("Needs Check** (");
     expect(text).not.toContain("⛔ **Blocked**");
     // Owner 2026-11-13 (card mq-check-row-text): the ↳ line shows the check text, not the stack.
-    // The title links the card page (no src) AND line 1 ends with · [Card] (owner 2026-12-01, card mq-blocked-missing-card-links).
-    expect(text).toMatch(/✅ [^\n]*\]\(<https:\/\/dash\.example\/reports\/firstmate\/\?item=dep>\) · \d+[hm] · \[Card\]\(<https:\/\/dash\.example\/reports\/firstmate\/\?item=dep>\)\n\u2003\u2003↳ ▶️ Restarting: blockers done\n/);
+    // Uniform link rule (owner 2026-12-09): title links the card page; no Discord src -> no · [Chat].
+    expect(text).toMatch(/✅ [^\n]*\]\(<https:\/\/dash\.example\/reports\/firstmate\/\?item=dep>\) · \d+[hm]\n\u2003\u2003↳ ▶️ Restarting: blockers done\n/);
     expect(text).not.toContain("🧭 firstmate stack");
     // Not counted as finished.
     expect(text).toContain("🏁 **Finished, last 12 h:** 0");
@@ -238,7 +238,7 @@ describe("rows", () => {
     expect(text).toContain(`trading 1 → [list](<${DASH}?tab=running>)`);
     expect(text).not.toContain("Running one");
     const expanded = renderMasterPages(sampleRows, NOW, DASH, 1900, "⚙️", "", [], "", "", { runningExpanded: true, queuedExpanded: true }).join("\n");
-    expect(expanded).toContain(`⚙️🤖 [Running one](<${MSG}>) · 5m\n\u2003\u2003↳ 🧭 trading stack\n\u2003\u2003↳ 💬 <#c1>`);
+    expect(expanded).toContain(`⚙️🤖 Running one · 5m · [Chat](<${MSG}>)\n\u2003\u2003↳ 🧭 trading stack\n\u2003\u2003↳ 💬 <#c1>`);
     expect(text).toContain("⏳ **Queued** (1)");
     expect(text).toContain(`other 1 → [list](<${DASH}?tab=running>)`);
     expect(text).not.toContain("Waiting one");
@@ -256,7 +256,7 @@ describe("rows", () => {
     expect(all).not.toContain("more on the dashboard");
     expect(all).not.toContain("(continued)"); // owner 2026-11-03
     // Owner 2026-11-03: no blank gap where a page starts (mark inside the first line, no spacer line first),
-    // except a page that opens with 📊 Stats: it keeps one blank line above (owner 2026-11-14, msg 100000000000000206).
+    // except a page that opens with 📊 Stats: it keeps one blank line above (owner 2026-11-14, msg 1450000000775946240).
     for (const p of pages.slice(1)) {
       const [first, second] = p.split("\n");
       if (first!.replace(/[\u200b\u2063\s]/g, "") === "") expect(second).toContain("📊 **Stats**");
@@ -430,7 +430,7 @@ describe("MasterQueueBoard", () => {
     const items = join(dir, "items.json");
     writeFileSync(items, JSON.stringify({ items: [] }));
     const f = fakeChannel("bot");
-    let live: LiveJob[] = Array.from({ length: 60 }, (_, i) => ({ id: i + 1, title: `owner task ${String(i).padStart(2, "0")} aaaa`, channelId: "c1", link: MSG, state: "queued" as const, since: NOW - 60_000 }));
+    let live: LiveJob[] = Array.from({ length: 60 }, (_, i) => ({ id: i + 1, title: `task ${String(i).padStart(2, "0")} aaaa`, channelId: "c1", link: MSG, state: "queued" as const, since: NOW - 60_000 }));
     const b = new MasterQueueBoard({
       getChannel: async () => f.ch, botId: () => "bot", jobs: () => live, mayBeBelow: () => false, log: () => {}, now: () => NOW,
       itemsFile: items, receiptsDir: join(dir, "receipts"), stateFile: join(dir, "mq.json"), dash: DASH,
@@ -669,11 +669,11 @@ describe("plain-English job place (owner 2026-10-23)", () => {
 });
 
 describe("bots section (owner 2026-10-24)", () => {
-  test("service/timer/remote-vps cards leave Running and list under 🤖 Bots", async () => {
+  test("service/timer/remotevps cards leave Running and list under 🤖 Bots", async () => {
     const { renderMaster } = await import("../../src/board/masterqueue.ts");
     const rows = cardRows([
       { id: "b1", t: "Discord bot", job: "omp-discord-bot.service", s: "running" },
-      { id: "b2", t: "Copier", job: ["remote-vps:crowncopy-copier.timer"], s: "running" },
+      { id: "b2", t: "Copier", job: ["remotevps:copybot-copier.timer"], s: "running" },
       { id: "j1", t: "Real job", job: "wB:p1", s: "running" },
     ], new Map(), NOW, DASH);
     expect(rows.filter((r) => r.state === "bot").map((r) => r.key)).toEqual(["card:b1", "card:b2"]);
@@ -712,7 +712,7 @@ test("needs-you cards at the bottom of the master queue (owner 2026-11-03, card 
   expect(rows.map((r) => r.key)).toEqual(["need:w1", "need:o1"]);
   const t = renderMaster(rows, NOW, DASH);
   expect(t).toContain("✍️ **Needs you** (2)");
-  expect(t).toContain(`✍️ [Approve deploy](<https://discord.com/channels/1/2/3>) · 0m · [Card](<${DASH}?item=w1>)\n\u2003\u2003↳ 👉 1. Do the step`);
+  expect(t).toContain(`✍️ [Approve deploy](<${DASH}?item=w1>) · 0m · [Chat](<https://discord.com/channels/1/2/3>)\n\u2003\u2003↳ 👉 1. Do the step`);
   expect(t.indexOf("Needs you")).toBeGreaterThan(t.indexOf("Finished"));
   expect(t.indexOf("Needs you")).toBeGreaterThan(t.indexOf("**Bots:**"));
   expect(t.indexOf("Needs you")).toBeLessThan(t.lastIndexOf("🗂️ [Dashboard]"));
@@ -746,7 +746,7 @@ describe("master queue ✍️ Needs you = 🔔 Needs-you board (owner 2026-10-24
   test("an open menu in a live job channel shows on the master board, with its link and age", async () => {
     const { master, needs } = await boards([{ id: "pilotwings", s: "partial", t: "Pilotwings" }]);
     expect(master).toContain("✍️ **Needs you** (1)");
-    expect(master).toContain(`](<${MENU}>) · 1h 0m`);
+    expect(master).toContain(` · 1h 0m · [Chat](<${MENU}>)`);
     expect(links(master)).toEqual(links(needs));
   });
 
@@ -802,8 +802,8 @@ test("readReceipts: two files for one card keep the newest receipt", () => {
 
 test("master queue needs rows are action blocks with the unblock count (owner 2026-10-25)", async () => {
   const { rowLine } = await import("../../src/board/masterqueue.ts");
-  const l = rowLine({ key: "need:r", title: "Pick a host", where: "x", steps: ["Pick A"], unblocks: 2, link: "https://discord.com/channels/1/2/3", state: "needs", at: NOW }, NOW);
-  expect(l).toContain("✍️ [Pick a host]");
+  const l = rowLine({ key: "need:r", title: "Pick a host", where: "x", steps: ["Pick A"], unblocks: 2, link: "https://discord.com/channels/1/2/3", card: `${DASH}?item=r`, state: "needs", at: NOW }, NOW);
+  expect(l).toContain(`✍️ [Pick a host](<${DASH}?item=r>) · 0m · [Chat](<https://discord.com/channels/1/2/3>)`);
   expect(l).toContain("👉 1. Pick A");
   expect(l).toContain("🔓 unblocks 2 cards");
 });
@@ -955,7 +955,7 @@ test("Blocked row: blocker title links like its Running row, gear for running, �
   const cards: FmCard[] = [{ id: "a", t: "A", s: "partial", blockedBy: ["b"] }, { id: "b", t: "Builder", s: "running", job: "wB:p9" }];
   const rows = cardRows(cards, new Map<string, Receipt>([["a", { card: "a", result: "blocked", tsMs: NOW - 1, summary: "x" }]]), NOW, DASH);
   const text = renderMasterPages(rows, NOW, DASH, 1900, "<a:spin_gear:1>", "", [], "", "", { blockedExpanded: true }).join("\n");
-  expect(text).toMatch(/⛔ .*\]\(<[^>]*\?item=a>\) · \d+[hm]* · \[Card\]\(<[^>]*\?item=a>\)\n/); // no src: title falls back to card AND · [Card] stays (owner 2026-12-01)
+  expect(text).toMatch(/⛔ .*\]\(<[^>]*\?item=a>\) · \d+[hm]*\n/); // uniform link rule (owner 2026-12-09): title -> card, no duplicate · [Card]
   expect(text).not.toContain("🗃️");
   const chip = text.split("\n").find((l) => l.trim().startsWith("↳ ⏳ [b]"))!;
   expect(chip.trim()).toBe(`↳ ⏳ [b](<${DASH}?item=b>)`); // line 3: one chip, one link
@@ -1038,12 +1038,12 @@ test("Blocked and check rows show how long they wait, like Running (owner 2026-1
   expect(c.split("\n")[0]).toContain(" · 5m");
 });
 
-describe("mq-card-link-all: every row with a card always ends its title line with ` · [Card](<…?item=…>)`, no 🗃️ (owner 2026-11-07; reaffirmed 2026-12-01, card mq-blocked-missing-card-links)", () => {
+describe("mq-links-uniform: every row with a card links its title uniformly to `<…?item=…>`, no 🗃️, no duplicate [Card] (owner 2026-12-09)", () => {
   const ends = (line: string, id: string) => {
     const first = line.split("\n")[0]!;
     const cardUrl = `${DASH}?item=${id}`;
-    expect(first).toEndWith(` · [Card](<${cardUrl}>)`);
-    expect(first.match(/\[Card\]/g)?.length).toBe(1);
+    expect(first).toContain(`](<${cardUrl}>)`);
+    expect(first).not.toContain("[Card]");
     expect(line).not.toContain("🗃️");
   };
   const res = { job: (j: string) => (j === "wB:p1" ? { channelId: "77" } : undefined) };
@@ -1240,7 +1240,7 @@ test("header links deep-link to filtered dashboard views", () => {
   const g = require("node:fs").readFileSync(join(import.meta.dir, "..", "golden/master-queue.txt"), "utf8") as string;
   expect(g).toMatch(/🤖 \*\*Bots:\*\*.*\?tab=services&kind=bot>\)/);
   expect(g).toMatch(/⏰ \*\*Scheduled jobs:\*\*.*\?tab=services&kind=timer>\)/);
-  expect(g).toMatch(/🏁 \*\*Finished, last 12 h:\*\*.*\?tab=running>\)/);
+  expect(g).toMatch(/🏁 \*\*Finished, last 12 h:\*\*.*\?tab=done>\)/);
   expect(_agLine({ on: true, started: 38, cards: [], staleAsked: 0 }, D)).toBe(`🤖 **Autogrind:** 38 today → [list](<${D}?tab=all&by=autogrind>)`);
 });
 
@@ -1355,7 +1355,7 @@ describe("pause/resume round trip on the Running page (card mq-buttons-below-run
   });
 });
 
-test("reason chips open what they say (link audit 2026-11-15, owner msg 100000000000000185)", () => {
+test("reason chips open what they say (link audit 2026-11-15, owner msg 1450000000792723456)", () => {
   const { reasonChip, cardItemUrl } = require("../../src/board/masterqueue.ts");
   const D = "https://dash.example/";
   const base = { open: [] as string[], byId: new Map(), dash: D, parked: false, qUrl: "", why: `${D}?item=x&why=1` };
@@ -1368,7 +1368,7 @@ test("reason chips open what they say (link audit 2026-11-15, owner msg 10000000
   expect(reasonChip({ ...base, reason: "x", open: ["root"], byId: new Map([["root", b]]) })).toBe(`⏳ [root](<${cardItemUrl("root", D)}>)`);
 });
 
-describe("⏳ CI chip always links to CI (card mq-ci-chip-link, owner msg 100000000000000197)", () => {
+describe("⏳ CI chip always links to CI (card mq-ci-chip-link, owner msg 1450000001031798784)", () => {
   const { reasonChip, cardRows } = require("../../src/board/masterqueue.ts");
   const D = "https://dash.example/";
   const WHY = `${D}?item=x&why=1`;
@@ -1426,7 +1426,7 @@ import { cardRows as crNJ, rowLine as rlNJ } from "../../src/board/masterqueue.t
 import { DEFAULT_ROUTER as DR_NJ, routerConfig as rcNJ, ruleRoute as rrNJ, GENERAL as G_NJ, JOB_STACK as JS_NJ } from "../../src/router/router.ts";
 describe("card firstmate-stack-no-jobs (owner 2026-11-26)", () => {
   const T = 1_700_000_000_000;
-  const threads: Record<string, string> = { discord: "100000000000000247", "meta-dev": "100000000000000248" };
+  const threads: Record<string, string> = { discord: "1450000000205520896", "meta-dev": "1450000000218103808" };
   const res = { stackChannel: (s: string) => threads[s], stackUrl: (s: string) => (threads[s] ? `https://discord.com/channels/1/${threads[s]}` : undefined) };
   test("every queued row links its stack, also when the thread is archived (no <#id> resolve)", () => {
     const cards: FmCard[] = [

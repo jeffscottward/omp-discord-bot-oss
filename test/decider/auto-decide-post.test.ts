@@ -65,7 +65,7 @@ describe("/post decided", () => {
         sources: [
           "ftp.cmegroup.com /daily_volume (3,247 files, checked 2026-11-22)",
           "workbook footnote 2: open interest is preliminary",
-          "infra/quant-vps/history/vertex_history.py lines 164-169 (no generic ticks)",
+          "infra/remote-vps/history/vertex_history.py lines 164-169 (no generic ticks)",
         ],
         options: [
           "CME public FTP daily volume file",

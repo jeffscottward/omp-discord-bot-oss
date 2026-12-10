@@ -1,0 +1,1 @@
+`L61-64: 🔴 bug: `Array.forEach` ignores async callbacks, so `notifyAll` returns before requests finish and drops rejections. Replace with `await Promise.all(urls.map((u) => fetch(u, { method: 'POST', body })))`.`

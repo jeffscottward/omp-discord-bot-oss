@@ -4,7 +4,7 @@
  *
  * Rules:
  *   1. no-duplicate-sibling-dirs   — blocks near-duplicate sibling directories anywhere in tracked git tree
- *                                    (e.g. test/ vs tests/, infra/quant-vps/ vs infra/remote-vps/).
+ *                                    (e.g. test/ vs tests/, infra/remote-vps/ vs infra/remotevps/).
  *   2. no-ts-tests-outside-test    — blocks *.test.{ts,tsx,js,mjs,cjs} and *.spec.{ts,tsx,js,mjs,cjs} outside test/
  *                                    (keeps src/ purely production code; preserves CI-pinned Python tests).
  *   3. no-systemd-units-in-scripts — blocks *.service / *.timer / *.path unit files inside scripts/.

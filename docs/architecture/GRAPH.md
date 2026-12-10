@@ -1,0 +1,123 @@
+# Module Dependency Architecture (`src/`)
+
+> Generated deterministically by `bun run graph:build` (`scripts/graph.ts`). Verified by `bun run graph:check`.
+
+## Summary
+
+- **Source modules:** 218
+- **Internal dependency edges:** 594
+- **Circular dependency SCCs:** 0
+- **Files > 500 lines:** 41
+
+## Domain Clusters
+
+| Cluster | Modules | Total Lines |
+|---|---:|---:|
+| `src` | 5 | 10349 |
+| `src/ask` | 21 | 6591 |
+| `src/board` | 24 | 7769 |
+| `src/channels` | 12 | 2243 |
+| `src/core` | 5 | 3875 |
+| `src/format` | 15 | 3062 |
+| `src/jobs` | 25 | 7426 |
+| `src/machines` | 9 | 4493 |
+| `src/main` | 4 | 923 |
+| `src/mirror` | 11 | 3299 |
+| `src/ops` | 18 | 3964 |
+| `src/pfeed` | 10 | 1729 |
+| `src/providers` | 13 | 2512 |
+| `src/router` | 10 | 3596 |
+| `src/runtime` | 5 | 2051 |
+| `src/security` | 12 | 2462 |
+| `src/skilleval` | 8 | 3625 |
+| `src/voice` | 11 | 2116 |
+
+## Circular Dependencies
+
+None (0 strongly connected components of size > 1).
+
+## Top Core Hubs (Fan-In)
+
+| Module | Fan-In | Fan-Out | Lines |
+|---|---:|---:|---:|
+| `src/config.ts` | 30 | 3 | 559 |
+| `src/core/turbo-log.ts` | 19 | 2 | 825 |
+| `src/format/mention.ts` | 17 | 0 | 57 |
+| `src/security/redact.ts` | 17 | 1 | 73 |
+| `src/router/router.ts` | 14 | 4 | 903 |
+| `src/ask/ask.ts` | 13 | 5 | 1049 |
+| `src/board/masterqueue-types.ts` | 9 | 5 | 311 |
+| `src/core/redact.ts` | 9 | 1 | 679 |
+| `src/mirror/hostlabel.ts` | 9 | 1 | 73 |
+| `src/board/needsyou.ts` | 8 | 6 | 957 |
+| `src/core/model-resolver.ts` | 8 | 0 | 632 |
+| `src/providers/shortage.ts` | 8 | 0 | 12 |
+| `src/ask/reask.ts` | 7 | 0 | 405 |
+| `src/board/masterqueue.ts` | 7 | 12 | 782 |
+| `src/core/effect-runtime.ts` | 7 | 1 | 743 |
+
+## Top Orchestrators (Fan-Out)
+
+| Module | Fan-Out | Fan-In | Lines |
+|---|---:|---:|---:|
+| `src/main.ts` | 147 | 0 | 8943 |
+| `src/board/masterqueue-render.ts` | 21 | 2 | 782 |
+| `src/mirror/mirror.ts` | 17 | 2 | 1704 |
+| `src/board/masterqueue.ts` | 12 | 7 | 782 |
+| `src/format/outbound.ts` | 12 | 3 | 650 |
+| `src/http.ts` | 12 | 2 | 695 |
+| `src/jobs/omp.ts` | 11 | 3 | 859 |
+| `src/machines/registry.ts` | 9 | 2 | 871 |
+| `src/main/pane-inspect.ts` | 9 | 1 | 358 |
+| `src/runtime/bot-machines.ts` | 9 | 1 | 285 |
+| `src/board/mainblocker.ts` | 8 | 2 | 597 |
+| `src/board/stackqueue.ts` | 8 | 2 | 257 |
+| `src/router/stackroute.ts` | 8 | 1 | 517 |
+| `src/router/fastroute.ts` | 7 | 4 | 931 |
+| `src/board/needsyou.ts` | 6 | 8 | 957 |
+
+## Largest Modules (> 500 Lines)
+
+| Module | Lines |
+|---|---:|
+| `src/main.ts` | 8943 |
+| `src/mirror/mirror.ts` | 1704 |
+| `src/jobs/jobqueue.ts` | 1165 |
+| `src/ask/ask.ts` | 1049 |
+| `src/core/session-store.ts` | 996 |
+| `src/board/needsyou.ts` | 957 |
+| `src/router/fastroute.ts` | 931 |
+| `src/router/router.ts` | 903 |
+| `src/jobs/sessioncmds.ts` | 897 |
+| `src/machines/registry.ts` | 871 |
+| `src/voice/voicechat.ts` | 868 |
+| `src/ask/answershadow.ts` | 861 |
+| `src/jobs/omp.ts` | 859 |
+| `src/core/turbo-log.ts` | 825 |
+| `src/ops/tailscale-serve.ts` | 808 |
+| `src/skilleval/loop.ts` | 803 |
+| `src/runtime/observability-http.ts` | 786 |
+| `src/board/masterqueue-render.ts` | 782 |
+| `src/board/masterqueue.ts` | 782 |
+| `src/ops/aar-queue.ts` | 756 |
+| `src/channels/fmclean.ts` | 750 |
+| `src/board/queued.ts` | 744 |
+| `src/core/effect-runtime.ts` | 743 |
+| `src/providers/usage.ts` | 736 |
+| `src/jobs/queue.ts` | 731 |
+| `src/http.ts` | 695 |
+| `src/machines/router.machine.ts` | 694 |
+| `src/core/redact.ts` | 679 |
+| `src/format/outbound.ts` | 650 |
+| `src/skilleval/grader.ts` | 639 |
+| `src/core/model-resolver.ts` | 632 |
+| `src/machines/card-lifecycle.machine.ts` | 603 |
+| `src/board/mainblocker.ts` | 597 |
+| `src/jobs/heartbeat.ts` | 582 |
+| `src/config.ts` | 559 |
+| `src/skilleval/suite.ts` | 557 |
+| `src/format/links.ts` | 546 |
+| `src/board/finishedjobs.ts` | 541 |
+| `src/machines/run-turn.machine.ts` | 538 |
+| `src/security/secretdrop.ts` | 528 |
+| `src/router/stackroute.ts` | 517 |

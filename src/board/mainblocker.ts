@@ -295,7 +295,7 @@ export type TimeGate = { icon: "⏰" | "📅"; label: string };
  * Time-gate status for an idle card blocker (cards mq-time-gated-blocker-icon, master-queue-calendar-emoji):
  * - Future `until`, `[waits until ...]`, or future-date hold in note/title -> 📅 `until MMM D[ 'YY]`
  * - Future `until` / note timestamp today (ET) -> ⏰ `next HH:MM ET`
- * - `risk === "service-deploy"` or window `remote-vps-deploy`/`market-closed` while that window is closed (NYSE calendar,
+ * - `risk === "service-deploy"` or window `remotevps-deploy`/`market-closed` while that window is closed (NYSE calendar,
  *   src/marketcal.ts: holidays and weekends are open; card flow-unblock-engine) -> ⏰ `next 16:00 ET` (13:00 on early-close days)
  */
 export function cardTimeGate(c: FmCard, now: number): TimeGate | undefined {
@@ -307,8 +307,8 @@ export function cardTimeGate(c: FmCard, now: number): TimeGate | undefined {
     return { icon: "📅", label: `until ${gate.compactDate}` };
   }
   const win = String(c.window ?? "").trim().toLowerCase();
-  const svc = c.risk === "service-deploy" || win === "remote-vps-deploy";
-  if ((svc || win === "market-closed") && !windowOpen(svc ? "remote-vps-deploy" : "market-closed", now)) {
+  const svc = c.risk === "service-deploy" || win === "remotevps-deploy";
+  if ((svc || win === "market-closed") && !windowOpen(svc ? "remotevps-deploy" : "market-closed", now)) {
     return { icon: "⏰", label: `next ${closeLabel(now) ?? "16:00"} ET` };
   }
   return undefined;
@@ -334,7 +334,7 @@ export function blockerIcon(b: Blocker, c?: FmCard, now?: number, gate?: TimeGat
   return b.kind === "cap" ? "⏳" : GEAR; // a CI run or bot job that holds others works now; a full queue waits
 }
 /**
- * Owner 2026-11-14 (msg 100000000000000196, card mq-blockers-rows): a 🚧 Blockers row has the Running-row shape:
+ * Owner 2026-11-14 (msg 1450000000784334848, card mq-blockers-rows): a 🚧 Blockers row has the Running-row shape:
  * icon (gear when live) + masked link to the blocking job (title cut to fit the line, src/mqrow.ts) · wait, then bullets "⛓️ [Blocks N](<blocks.html list>)" and "🔎 trace". Never the word "running".
  */
 /** A trailing "(status)" on a blocker name; the row shows the name without it. */
@@ -346,13 +346,12 @@ export function blockerRow(b: Blocker, now: number, ctx: RowCtx): string {
   const tabCard = tabMatch ? byId.get(`fm-tabcap-${tabMatch[1]!}`) : undefined;
   const m = b.name.match(STATUS_TAG);
   const label = linkLabel(c ? cardName(c, c.id) : m ? m[1]! : b.name);
-  // Owner 2026-11-15 (msg 100000000000000185): like a Running row, the title opens the job (its channel, else the
-  // card's source message) and a plain ` · [Card](…)` opens the card page; "Card" never points at a message.
+  // Uniform link rule (owner 2026-12-09, card mq-links-uniform-and-stats-audit): itemRow links the title to `cardUrl`
+  // (dashboard card), puts a Discord job/source URL as ` · [Chat](…)`, and moves non-Discord links (CI/queue) to `↗️ [Open]`.
   const link = (c && (ctx.jobUrl?.(c) || cardLink(c, ctx.dash)))
     || (tabCard && (ctx.jobUrl?.(tabCard) || cardLink(tabCard, ctx.dash)))
     || b.link;
-  // Card mq-unified-rows: itemRow keeps only a Discord link on the name; a CI run / queue page moves to an ↗️ bullet.
-  // Card mq-blocked-missing-card-links: tab-cap blockers with a card (fm-tabcap-<ws>) also carry a clickable Card link.
+  // Card mq-blocked-missing-card-links: tab-cap blockers with a card (fm-tabcap-<ws>) also carry a dashboard card URL.
   const cardHolder = c ?? tabCard;
   const linkCardUrl = (b.kind === "card" || Boolean(tabMatch)) && b.link && /[?&]item=/.test(b.link) && (!ctx.dash || b.link.startsWith(ctx.dash))
     ? b.link

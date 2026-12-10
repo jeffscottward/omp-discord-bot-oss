@@ -1,5 +1,5 @@
-// Owner 2026-11-03 (msg 100000000000000204): the 📋 Master queue reads from the bottom up.
-// Owner 2026-11-14 (card mq-stats-reorder, msg 100000000000000249): from the bottom: ✍️ Needs you, 📊 Stats,
+// Owner 2026-11-03 (msg 1450000000381681664): the 📋 Master queue reads from the bottom up.
+// Owner 2026-11-14 (card mq-stats-reorder, msg 1450000000759169024): from the bottom: ✍️ Needs you, 📊 Stats,
 // 🚧 Blockers, ⛔ Blocked, Running, Needs Check, then Paused and Queued.
 import { expect, test } from "bun:test";
 import { renderMasterPages, type Row } from "../../src/board/masterqueue.ts";
@@ -76,7 +76,7 @@ test("Stats + Needs you longer than one page: Stats starts a page, Needs you con
   for (let i = 1; i <= 40; i++) rows.push(row(`n-${i}-${"y".repeat(40)}`, "needs", i));
   const pages = renderMasterPages(rows, 10_000, "https://d.example/", 900);
   const p = pages.findIndex((x) => x.includes("📊 **Stats**"));
-  // Owner 2026-11-14 (msg 100000000000000206): one blank line above Stats when it starts a page.
+  // Owner 2026-11-14 (msg 1450000000775946240): one blank line above Stats when it starts a page.
   expect(pages[p]?.replace("\u2063\u200b\n", "").startsWith("📊 **Stats**")).toBe(true);
   expect(pages.at(-1)).toContain("n-1-");
 });

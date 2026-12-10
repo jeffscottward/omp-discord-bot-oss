@@ -12,7 +12,7 @@ import { splitMessage } from "../../src/format/split.ts";
 const HOME = process.env.HOME!;
 const DEV = "100000000000000014";
 const TRADING = "100000000000000013";
-const exampleorg = "100000000000000012";
+const EXAMPLEORG = "100000000000000012";
 const GENERAL = "100000000000000011";
 const base: MsgInfo = {
   authorId: OWNER_ID,
@@ -50,7 +50,7 @@ describe("allow-list", () => {
 describe("channel mapping", () => {
   test("cwds", () => {
     expect(CHANNELS[TRADING]!.cwd).toBe(`${HOME}/Github/trading`);
-    expect(CHANNELS[exampleorg]!.cwd).toBe(`${HOME}/Github/glen-ross`);
+    expect(CHANNELS[EXAMPLEORG]!.cwd).toBe(`${HOME}/Github/example-org`);
     expect(CHANNELS[DEV]!.cwd).toBe(`${HOME}/Github`);
     expect(CHANNELS[GENERAL]!.cwd).toBe(`${HOME}/Github`);
     for (const c of Object.values(CHANNELS)) expect(c.cwd).not.toBe(HOME);
@@ -59,9 +59,9 @@ describe("channel mapping", () => {
     expect(route({ ...base, channelId: TRADING })).toEqual({ kind: "new-thread", cwd: `${HOME}/Github/trading`, channelName: "trading" });
   });
   test("message in thread → continue with parent's cwd", () => {
-    expect(route({ ...base, channelId: "777", isThread: true, parentId: exampleorg })).toEqual({
+    expect(route({ ...base, channelId: "777", isThread: true, parentId: EXAMPLEORG })).toEqual({
       kind: "thread",
-      cwd: `${HOME}/Github/glen-ross`,
+      cwd: `${HOME}/Github/example-org`,
       channelName: "exampleorg",
     });
   });

@@ -99,7 +99,7 @@ def _gitlab_state(path, num, timeout=20):
 
 def own_repo(repo):
     """Only repos the owner controls get follow-up cards (an upstream PR waits on its maintainers, not on us)."""
-    owners = {o.strip().lower() for o in (os.environ.get("FM_PR_OWNERS") or "owner,ExampleOrg").split(",") if o.strip()}
+    owners = {o.strip().lower() for o in (os.environ.get("FM_PR_OWNERS") or "owner,ExampleOrgAI").split(",") if o.strip()}
     return repo.split(":")[-1].split("/")[0].lower() in owners
 
 
@@ -390,7 +390,7 @@ def _has_active_gitlab_ci(proj, checkout_dir=None):
 
 def is_gitlab_gated_github_repo(repo, *, num=None, pr=None, checkout=None, timeout=5):
     """Card prguard-route-gitlab-gated-github-pr-to-rig: return (True, reason) when a GitHub repo/PR is gated on
-    rig GitLab CI (e.g. glen-ross-title-factory where GitHub Actions is disabled and CI runs on rig GitLab), else (False, '')."""
+    rig GitLab CI (e.g. example-org-title-factory where GitHub Actions is disabled and CI runs on rig GitLab), else (False, '')."""
     if not repo or repo.startswith(("gitlab:", "gitlabcom:")):
         return False, ""
     if repo.lower() in _configured_gitlab_gated_repos():
@@ -559,11 +559,11 @@ _CROWN = re.compile(r"\bcrown\b", re.I)
 _TASK_RISK_RE = re.compile(r"(?im)^[ \t]*\**risk\**[ \t]*:[ \t]*\**[ \t]*`?([a-z-]+)`?[ \t]*$")
 _TASK_DEPLOY_RE = re.compile(r"(?im)^[ \t]*\**deploy\**[ \t]*:[ \t]*(.+)$")
 _ENGINE_ONLY_RE = re.compile(
-    r"\b(?:exec[- ]?node|trading[- ]engine|leaps-?engine|nautilus|(?:ib(?:kr)?|quant-?vps)[- ]?gateway|"
+    r"\b(?:exec[- ]?node|trading[- ]engine|leaps-?engine|nautilus|(?:ib(?:kr)?|remote-?vps)[- ]?gateway|"
     r"ibkr-gate|tws|(?:trading|live|nautilus) node|node container|live trading (?:units?|nodes?|bots?))\b",
     re.I,
 )
-_QVPS_RE = re.compile(r"\bquant-?vps\b|\bvertex-(?:history|web)\b", re.I)
+_QVPS_RE = re.compile(r"\bremote-?vps\b|\bvertex-(?:history|web)\b", re.I)
 _AFTER_CARD_RE = re.compile(r":\s*left open after card ([A-Za-z0-9][A-Za-z0-9_.-]*) ended\b")
 _LIMITS_OPEN = "<!-- fm:limits v1 -->"
 _LIMITS_CLOSE = "<!-- /fm:limits -->"
@@ -1158,7 +1158,7 @@ def owner_ask(fm_bin, cid, repo, num, why, env, log=print):
                      {"label": "Leave it open", "description": "Pick this to decide later. I do nothing and do not ask again."},
                      "✏️ Other (type or dictate a reply)"], "recommended": 0, "multi": False}
     import urllib.request
-    body = {"card": cid, "channel": os.environ.get("FM_ORPHAN_ASK_CHANNEL") or "100000000000000104",
+    body = {"card": cid, "channel": os.environ.get("FM_ORPHAN_ASK_CHANNEL") or "1450000000025165824",
             "text": "```ask\n" + json.dumps({"questions": [q]}, ensure_ascii=False) + "\n```"}
     try:
         res = json.loads(urllib.request.urlopen(urllib.request.Request(post, data=json.dumps(body).encode(),
@@ -1244,14 +1244,14 @@ def ensure_promise_card(fm_bin, items, source, phrases, summary, area, tasks_dir
 
 
 # ---- Open-PR sweep (card safo-pr-card-sweep, owner 2026-11-29,
-# https://discord.com/channels/100000000000000103/100000000000000104/100000000000000115): on 2026-11-29, 24 of 31
+# https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001182793728): on 2026-11-29, 24 of 31
 # open owner PRs were linked by no card, and fm-prwatch / fm-orphanheal act only on card-linked PRs. The sweep lists
 # every open PR/MR of the owner accounts (GitHub search + rig GitLab), treats a PR as owned when a non-done card names
 # its URL or its body has a "Card: <id>" line for a non-done card, and lists the rest on ONE digest card.
 CARD_LINE = re.compile(r"^[\s>*_-]*Card[*_]*\s*:[\s`*_]*([a-z0-9][\w.-]{1,80}?)[`*_.,;]*\s*$", re.I | re.M)
 SWEEP_CARD = "pr-sweep-unowned"
-# Rig GitLab users that open MRs for the owner: root (agent pushes, also the GitLab dependabot runner) and owner.
-GITLAB_AUTHORS = {a.strip().lower() for a in (os.environ.get("FM_GITLAB_AUTHORS") or "root,owner,owner").split(",") if a.strip()}
+# Rig GitLab users that open MRs for the owner: root (agent pushes, also the GitLab dependabot runner) and jsward.
+GITLAB_AUTHORS = {a.strip().lower() for a in (os.environ.get("FM_GITLAB_AUTHORS") or "root,jsward,owner").split(",") if a.strip()}
 DEPS_TITLE = re.compile(r"^(?:draft:\s*)?(?:chore|build|fix)\(deps(?:-dev)?\)|^bump ", re.I)
 
 
@@ -1281,7 +1281,7 @@ def open_prs(timeout=60):
         with open(fx) as f:
             return json.load(f)
     out, seen = [], set()
-    owners = [o.strip() for o in (os.environ.get("FM_PR_OWNERS") or "owner,ExampleOrg").split(",") if o.strip()]
+    owners = [o.strip() for o in (os.environ.get("FM_PR_OWNERS") or "owner,ExampleOrgAI").split(",") if o.strip()]
     # PRs the owner account opened (agents open them with its gh login); bot PRs (dependabot, renovate) are excluded:
     # nobody cards them, and on 2026-11-29 they were ~200 of 233 open PRs in owner repos.
     for q in [["--author", o] for o in owners]:

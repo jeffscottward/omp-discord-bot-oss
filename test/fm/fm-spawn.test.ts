@@ -441,7 +441,7 @@ exec ${dir}/herdr.real "$@"
     expect(JSON.parse(spawn("--card", "nocard").out).stack).toBe("meta-dev");
     expect(JSON.parse(spawn().out).stack).toBe("meta-dev");
     writeFileSync(join(dir, "cards", "c2.json"), JSON.stringify({ id: "c2", area: "Example Org: postal address" }));
-    expect(JSON.parse(spawn("--card", "c2", "--dry-run").out).stack).toBe("glen-ross");
+    expect(JSON.parse(spawn("--card", "c2", "--dry-run").out).stack).toBe("example-org");
     expect(spawn("--stack", "Not A Name!").code).not.toBe(0);
   }, 20_000); // runs fm-spawn several times; over 5 s under load (restart gate 2026-11-01)
 

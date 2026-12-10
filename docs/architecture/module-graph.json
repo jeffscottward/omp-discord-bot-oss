@@ -1,0 +1,6481 @@
+{
+  "root": "src",
+  "moduleCount": 218,
+  "edgeCount": 594,
+  "cycles": [],
+  "monolithsOver500": [
+    {
+      "path": "src/main.ts",
+      "lines": 8943
+    },
+    {
+      "path": "src/mirror/mirror.ts",
+      "lines": 1704
+    },
+    {
+      "path": "src/jobs/jobqueue.ts",
+      "lines": 1165
+    },
+    {
+      "path": "src/ask/ask.ts",
+      "lines": 1049
+    },
+    {
+      "path": "src/core/session-store.ts",
+      "lines": 996
+    },
+    {
+      "path": "src/board/needsyou.ts",
+      "lines": 957
+    },
+    {
+      "path": "src/router/fastroute.ts",
+      "lines": 931
+    },
+    {
+      "path": "src/router/router.ts",
+      "lines": 903
+    },
+    {
+      "path": "src/jobs/sessioncmds.ts",
+      "lines": 897
+    },
+    {
+      "path": "src/machines/registry.ts",
+      "lines": 871
+    },
+    {
+      "path": "src/voice/voicechat.ts",
+      "lines": 868
+    },
+    {
+      "path": "src/ask/answershadow.ts",
+      "lines": 861
+    },
+    {
+      "path": "src/jobs/omp.ts",
+      "lines": 859
+    },
+    {
+      "path": "src/core/turbo-log.ts",
+      "lines": 825
+    },
+    {
+      "path": "src/ops/tailscale-serve.ts",
+      "lines": 808
+    },
+    {
+      "path": "src/skilleval/loop.ts",
+      "lines": 803
+    },
+    {
+      "path": "src/runtime/observability-http.ts",
+      "lines": 786
+    },
+    {
+      "path": "src/board/masterqueue-render.ts",
+      "lines": 782
+    },
+    {
+      "path": "src/board/masterqueue.ts",
+      "lines": 782
+    },
+    {
+      "path": "src/ops/aar-queue.ts",
+      "lines": 756
+    },
+    {
+      "path": "src/channels/fmclean.ts",
+      "lines": 750
+    },
+    {
+      "path": "src/board/queued.ts",
+      "lines": 744
+    },
+    {
+      "path": "src/core/effect-runtime.ts",
+      "lines": 743
+    },
+    {
+      "path": "src/providers/usage.ts",
+      "lines": 736
+    },
+    {
+      "path": "src/jobs/queue.ts",
+      "lines": 731
+    },
+    {
+      "path": "src/http.ts",
+      "lines": 695
+    },
+    {
+      "path": "src/machines/router.machine.ts",
+      "lines": 694
+    },
+    {
+      "path": "src/core/redact.ts",
+      "lines": 679
+    },
+    {
+      "path": "src/format/outbound.ts",
+      "lines": 650
+    },
+    {
+      "path": "src/skilleval/grader.ts",
+      "lines": 639
+    },
+    {
+      "path": "src/core/model-resolver.ts",
+      "lines": 632
+    },
+    {
+      "path": "src/machines/card-lifecycle.machine.ts",
+      "lines": 603
+    },
+    {
+      "path": "src/board/mainblocker.ts",
+      "lines": 597
+    },
+    {
+      "path": "src/jobs/heartbeat.ts",
+      "lines": 582
+    },
+    {
+      "path": "src/config.ts",
+      "lines": 559
+    },
+    {
+      "path": "src/skilleval/suite.ts",
+      "lines": 557
+    },
+    {
+      "path": "src/format/links.ts",
+      "lines": 546
+    },
+    {
+      "path": "src/board/finishedjobs.ts",
+      "lines": 541
+    },
+    {
+      "path": "src/machines/run-turn.machine.ts",
+      "lines": 538
+    },
+    {
+      "path": "src/security/secretdrop.ts",
+      "lines": 528
+    },
+    {
+      "path": "src/router/stackroute.ts",
+      "lines": 517
+    }
+  ],
+  "clusters": {
+    "src": {
+      "modules": 5,
+      "lines": 10349
+    },
+    "src/ask": {
+      "modules": 21,
+      "lines": 6591
+    },
+    "src/board": {
+      "modules": 24,
+      "lines": 7769
+    },
+    "src/channels": {
+      "modules": 12,
+      "lines": 2243
+    },
+    "src/core": {
+      "modules": 5,
+      "lines": 3875
+    },
+    "src/format": {
+      "modules": 15,
+      "lines": 3062
+    },
+    "src/jobs": {
+      "modules": 25,
+      "lines": 7426
+    },
+    "src/machines": {
+      "modules": 9,
+      "lines": 4493
+    },
+    "src/main": {
+      "modules": 4,
+      "lines": 923
+    },
+    "src/mirror": {
+      "modules": 11,
+      "lines": 3299
+    },
+    "src/ops": {
+      "modules": 18,
+      "lines": 3964
+    },
+    "src/pfeed": {
+      "modules": 10,
+      "lines": 1729
+    },
+    "src/providers": {
+      "modules": 13,
+      "lines": 2512
+    },
+    "src/router": {
+      "modules": 10,
+      "lines": 3596
+    },
+    "src/runtime": {
+      "modules": 5,
+      "lines": 2051
+    },
+    "src/security": {
+      "modules": 12,
+      "lines": 2462
+    },
+    "src/skilleval": {
+      "modules": 8,
+      "lines": 3625
+    },
+    "src/voice": {
+      "modules": 11,
+      "lines": 2116
+    }
+  },
+  "topFanIn": [
+    {
+      "path": "src/config.ts",
+      "fanIn": 30,
+      "fanOut": 3,
+      "lines": 559
+    },
+    {
+      "path": "src/core/turbo-log.ts",
+      "fanIn": 19,
+      "fanOut": 2,
+      "lines": 825
+    },
+    {
+      "path": "src/format/mention.ts",
+      "fanIn": 17,
+      "fanOut": 0,
+      "lines": 57
+    },
+    {
+      "path": "src/security/redact.ts",
+      "fanIn": 17,
+      "fanOut": 1,
+      "lines": 73
+    },
+    {
+      "path": "src/router/router.ts",
+      "fanIn": 14,
+      "fanOut": 4,
+      "lines": 903
+    },
+    {
+      "path": "src/ask/ask.ts",
+      "fanIn": 13,
+      "fanOut": 5,
+      "lines": 1049
+    },
+    {
+      "path": "src/board/masterqueue-types.ts",
+      "fanIn": 9,
+      "fanOut": 5,
+      "lines": 311
+    },
+    {
+      "path": "src/core/redact.ts",
+      "fanIn": 9,
+      "fanOut": 1,
+      "lines": 679
+    },
+    {
+      "path": "src/mirror/hostlabel.ts",
+      "fanIn": 9,
+      "fanOut": 1,
+      "lines": 73
+    },
+    {
+      "path": "src/board/needsyou.ts",
+      "fanIn": 8,
+      "fanOut": 6,
+      "lines": 957
+    },
+    {
+      "path": "src/core/model-resolver.ts",
+      "fanIn": 8,
+      "fanOut": 0,
+      "lines": 632
+    },
+    {
+      "path": "src/providers/shortage.ts",
+      "fanIn": 8,
+      "fanOut": 0,
+      "lines": 12
+    },
+    {
+      "path": "src/ask/reask.ts",
+      "fanIn": 7,
+      "fanOut": 0,
+      "lines": 405
+    },
+    {
+      "path": "src/board/masterqueue.ts",
+      "fanIn": 7,
+      "fanOut": 12,
+      "lines": 782
+    },
+    {
+      "path": "src/core/effect-runtime.ts",
+      "fanIn": 7,
+      "fanOut": 1,
+      "lines": 743
+    }
+  ],
+  "topFanOut": [
+    {
+      "path": "src/main.ts",
+      "fanOut": 147,
+      "fanIn": 0,
+      "lines": 8943
+    },
+    {
+      "path": "src/board/masterqueue-render.ts",
+      "fanOut": 21,
+      "fanIn": 2,
+      "lines": 782
+    },
+    {
+      "path": "src/mirror/mirror.ts",
+      "fanOut": 17,
+      "fanIn": 2,
+      "lines": 1704
+    },
+    {
+      "path": "src/board/masterqueue.ts",
+      "fanOut": 12,
+      "fanIn": 7,
+      "lines": 782
+    },
+    {
+      "path": "src/format/outbound.ts",
+      "fanOut": 12,
+      "fanIn": 3,
+      "lines": 650
+    },
+    {
+      "path": "src/http.ts",
+      "fanOut": 12,
+      "fanIn": 2,
+      "lines": 695
+    },
+    {
+      "path": "src/jobs/omp.ts",
+      "fanOut": 11,
+      "fanIn": 3,
+      "lines": 859
+    },
+    {
+      "path": "src/machines/registry.ts",
+      "fanOut": 9,
+      "fanIn": 2,
+      "lines": 871
+    },
+    {
+      "path": "src/main/pane-inspect.ts",
+      "fanOut": 9,
+      "fanIn": 1,
+      "lines": 358
+    },
+    {
+      "path": "src/runtime/bot-machines.ts",
+      "fanOut": 9,
+      "fanIn": 1,
+      "lines": 285
+    },
+    {
+      "path": "src/board/mainblocker.ts",
+      "fanOut": 8,
+      "fanIn": 2,
+      "lines": 597
+    },
+    {
+      "path": "src/board/stackqueue.ts",
+      "fanOut": 8,
+      "fanIn": 2,
+      "lines": 257
+    },
+    {
+      "path": "src/router/stackroute.ts",
+      "fanOut": 8,
+      "fanIn": 1,
+      "lines": 517
+    },
+    {
+      "path": "src/router/fastroute.ts",
+      "fanOut": 7,
+      "fanIn": 4,
+      "lines": 931
+    },
+    {
+      "path": "src/board/needsyou.ts",
+      "fanOut": 6,
+      "fanIn": 8,
+      "lines": 957
+    }
+  ],
+  "nodes": [
+    {
+      "path": "src/ask/answershadow.ts",
+      "cluster": "src/ask",
+      "lines": 861,
+      "imports": [
+        "src/board/queued.ts",
+        "src/config.ts",
+        "src/core/model-resolver.ts",
+        "src/mirror/stopsync.ts",
+        "src/security/redact.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/ask/approvals.ts",
+      "cluster": "src/ask",
+      "lines": 340,
+      "imports": [
+        "src/config.ts",
+        "src/mirror/heeler.ts",
+        "src/ops/ownerntfy.ts"
+      ],
+      "importedBy": [
+        "src/ask/denybutton.ts",
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/ask/ask-parse.ts",
+      "cluster": "src/ask",
+      "lines": 408,
+      "imports": [
+        "src/providers/shortage.ts"
+      ],
+      "importedBy": [
+        "src/ask/ask-repeat.ts",
+        "src/ask/ask.ts"
+      ]
+    },
+    {
+      "path": "src/ask/ask-repeat.ts",
+      "cluster": "src/ask",
+      "lines": 95,
+      "imports": [
+        "src/ask/ask-parse.ts",
+        "src/ask/reask.ts"
+      ],
+      "importedBy": [
+        "src/ask/ask.ts"
+      ]
+    },
+    {
+      "path": "src/ask/ask.ts",
+      "cluster": "src/ask",
+      "lines": 1049,
+      "imports": [
+        "src/ask/ask-parse.ts",
+        "src/ask/ask-repeat.ts",
+        "src/ask/reask.ts",
+        "src/core/effect-runtime.ts",
+        "src/core/turbo-log.ts"
+      ],
+      "importedBy": [
+        "src/ask/askgate.ts",
+        "src/ask/askrows.ts",
+        "src/ask/decider-repeat.ts",
+        "src/ask/decider.ts",
+        "src/ask/onemenu.ts",
+        "src/ask/stalebutton.ts",
+        "src/ask/textanswer.ts",
+        "src/format/earlier.ts",
+        "src/http.ts",
+        "src/main.ts",
+        "src/main/pickup-messages.ts",
+        "src/router/fastroute.ts",
+        "src/voice/speakedit.ts"
+      ]
+    },
+    {
+      "path": "src/ask/askgate.ts",
+      "cluster": "src/ask",
+      "lines": 396,
+      "imports": [
+        "src/ask/ask.ts"
+      ],
+      "importedBy": [
+        "src/http.ts",
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/ask/asklink.ts",
+      "cluster": "src/ask",
+      "lines": 162,
+      "imports": [
+        "src/format/mention.ts",
+        "src/router/stackcats.ts"
+      ],
+      "importedBy": [
+        "src/http.ts",
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/ask/askrows.ts",
+      "cluster": "src/ask",
+      "lines": 86,
+      "imports": [
+        "src/ask/ask.ts"
+      ],
+      "importedBy": [
+        "src/ask/buttonjanitor.ts",
+        "src/ask/stalebutton.ts",
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/ask/buttonjanitor.ts",
+      "cluster": "src/ask",
+      "lines": 340,
+      "imports": [
+        "src/ask/askrows.ts"
+      ],
+      "importedBy": [
+        "src/ask/stalebutton.ts",
+        "src/main.ts",
+        "src/main/pickup-messages.ts"
+      ]
+    },
+    {
+      "path": "src/ask/decider-format.ts",
+      "cluster": "src/ask",
+      "lines": 112,
+      "imports": [
+        "src/ask/decisionlog.ts"
+      ],
+      "importedBy": [
+        "src/ask/decider-repeat.ts",
+        "src/ask/decider.ts"
+      ]
+    },
+    {
+      "path": "src/ask/decider-gates.ts",
+      "cluster": "src/ask",
+      "lines": 297,
+      "imports": [
+        "src/core/turbo-log.ts"
+      ],
+      "importedBy": [
+        "src/ask/decider.ts"
+      ]
+    },
+    {
+      "path": "src/ask/decider-repeat.ts",
+      "cluster": "src/ask",
+      "lines": 333,
+      "imports": [
+        "src/ask/ask.ts",
+        "src/ask/decider-format.ts",
+        "src/core/effect-runtime.ts",
+        "src/core/turbo-log.ts"
+      ],
+      "importedBy": [
+        "src/ask/decider.ts"
+      ]
+    },
+    {
+      "path": "src/ask/decider.ts",
+      "cluster": "src/ask",
+      "lines": 497,
+      "imports": [
+        "src/ask/ask.ts",
+        "src/ask/decider-format.ts",
+        "src/ask/decider-gates.ts",
+        "src/ask/decider-repeat.ts",
+        "src/core/turbo-log.ts"
+      ],
+      "importedBy": [
+        "src/http.ts",
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/ask/decisionlog.ts",
+      "cluster": "src/ask",
+      "lines": 131,
+      "imports": [],
+      "importedBy": [
+        "src/ask/decider-format.ts",
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/ask/denybutton.ts",
+      "cluster": "src/ask",
+      "lines": 53,
+      "imports": [
+        "src/ask/approvals.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/ask/onemenu.ts",
+      "cluster": "src/ask",
+      "lines": 221,
+      "imports": [
+        "src/ask/ask.ts",
+        "src/ask/reask.ts"
+      ],
+      "importedBy": [
+        "src/board/needsyou.ts",
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/ask/reask.ts",
+      "cluster": "src/ask",
+      "lines": 405,
+      "imports": [],
+      "importedBy": [
+        "src/ask/ask-repeat.ts",
+        "src/ask/ask.ts",
+        "src/ask/onemenu.ts",
+        "src/ask/stalebutton.ts",
+        "src/ask/textanswer.ts",
+        "src/board/needsyou.ts",
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/ask/stalebutton.ts",
+      "cluster": "src/ask",
+      "lines": 130,
+      "imports": [
+        "src/ask/ask.ts",
+        "src/ask/askrows.ts",
+        "src/ask/buttonjanitor.ts",
+        "src/ask/reask.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/ask/tapfailed.ts",
+      "cluster": "src/ask",
+      "lines": 19,
+      "imports": [],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/ask/textanswer.ts",
+      "cluster": "src/ask",
+      "lines": 175,
+      "imports": [
+        "src/ask/ask.ts",
+        "src/ask/reask.ts",
+        "src/security/redact.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/ask/vertex-gate.ts",
+      "cluster": "src/ask",
+      "lines": 481,
+      "imports": [],
+      "importedBy": [
+        "src/board/queuestatus.ts"
+      ]
+    },
+    {
+      "path": "src/board/autogrind.ts",
+      "cluster": "src/board",
+      "lines": 66,
+      "imports": [],
+      "importedBy": [
+        "src/board/masterqueue-render.ts",
+        "src/board/masterqueue.ts",
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/board/blockers.ts",
+      "cluster": "src/board",
+      "lines": 126,
+      "imports": [],
+      "importedBy": [
+        "src/board/cardsweep.ts",
+        "src/board/mainblocker.ts",
+        "src/board/masterqueue-render.ts",
+        "src/board/needsyou.ts",
+        "src/board/queued.ts"
+      ]
+    },
+    {
+      "path": "src/board/cardsweep.ts",
+      "cluster": "src/board",
+      "lines": 68,
+      "imports": [
+        "src/board/blockers.ts"
+      ],
+      "importedBy": []
+    },
+    {
+      "path": "src/board/channelguide.ts",
+      "cluster": "src/board",
+      "lines": 199,
+      "imports": [
+        "src/board/masterqueue-render.ts",
+        "src/channels/fmguard.ts",
+        "src/format/mention.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/board/dashlink.ts",
+      "cluster": "src/board",
+      "lines": 279,
+      "imports": [
+        "src/config.ts",
+        "src/format/mention.ts"
+      ],
+      "importedBy": [
+        "src/board/jobstart.ts",
+        "src/main.ts",
+        "src/router/fastroute.ts"
+      ]
+    },
+    {
+      "path": "src/board/dropcards.ts",
+      "cluster": "src/board",
+      "lines": 22,
+      "imports": [
+        "src/board/queued.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/board/fileclaims.ts",
+      "cluster": "src/board",
+      "lines": 128,
+      "imports": [
+        "src/jobs/runfeed.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/board/finishedjobs.ts",
+      "cluster": "src/board",
+      "lines": 541,
+      "imports": [
+        "src/board/jobstart.ts",
+        "src/board/masterqueue-types.ts",
+        "src/format/mention.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/board/jobstart.ts",
+      "cluster": "src/board",
+      "lines": 376,
+      "imports": [
+        "src/board/dashlink.ts"
+      ],
+      "importedBy": [
+        "src/board/finishedjobs.ts",
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/board/mainblocker.ts",
+      "cluster": "src/board",
+      "lines": 597,
+      "imports": [
+        "src/board/blockers.ts",
+        "src/board/masterqueue-types.ts",
+        "src/board/mqrow.ts",
+        "src/board/needsyou.ts",
+        "src/board/queuestatus.ts",
+        "src/format/mention.ts",
+        "src/ops/marketcal.ts",
+        "src/router/router.ts"
+      ],
+      "importedBy": [
+        "src/board/masterqueue-render.ts",
+        "src/board/masterqueue.ts"
+      ]
+    },
+    {
+      "path": "src/board/master-queue-forward.ts",
+      "cluster": "src/board",
+      "lines": 273,
+      "imports": [
+        "src/format/mention.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/board/masterqueue-render.ts",
+      "cluster": "src/board",
+      "lines": 782,
+      "imports": [
+        "src/board/autogrind.ts",
+        "src/board/blockers.ts",
+        "src/board/mainblocker.ts",
+        "src/board/masterqueue-store.ts",
+        "src/board/masterqueue-types.ts",
+        "src/board/mqrow.ts",
+        "src/board/needsyou.ts",
+        "src/board/queuestatus.ts",
+        "src/board/runningcollapse.ts",
+        "src/board/unblocklinks.ts",
+        "src/channels/fmclean.ts",
+        "src/channels/fmguard.ts",
+        "src/config.ts",
+        "src/format/maskedlinks.ts",
+        "src/format/mention.ts",
+        "src/jobs/jobstate.ts",
+        "src/mirror/hostlabel.ts",
+        "src/ops/crownswitch.ts",
+        "src/ops/maintpause.ts",
+        "src/providers/provider.ts",
+        "src/router/router.ts"
+      ],
+      "importedBy": [
+        "src/board/channelguide.ts",
+        "src/board/masterqueue.ts"
+      ]
+    },
+    {
+      "path": "src/board/masterqueue-store.ts",
+      "cluster": "src/board",
+      "lines": 153,
+      "imports": [
+        "src/board/masterqueue-types.ts"
+      ],
+      "importedBy": [
+        "src/board/masterqueue-render.ts",
+        "src/board/masterqueue.ts"
+      ]
+    },
+    {
+      "path": "src/board/masterqueue-types.ts",
+      "cluster": "src/board",
+      "lines": 311,
+      "imports": [
+        "src/board/needsyou.ts",
+        "src/format/mention.ts",
+        "src/jobs/jobstate.ts",
+        "src/mirror/hostlabel.ts",
+        "src/router/router.ts"
+      ],
+      "importedBy": [
+        "src/board/finishedjobs.ts",
+        "src/board/mainblocker.ts",
+        "src/board/masterqueue-render.ts",
+        "src/board/masterqueue-store.ts",
+        "src/board/masterqueue.ts",
+        "src/board/runningcollapse.ts",
+        "src/main.ts",
+        "src/main/board-helpers.ts",
+        "src/main/pane-inspect.ts"
+      ]
+    },
+    {
+      "path": "src/board/masterqueue.ts",
+      "cluster": "src/board",
+      "lines": 782,
+      "imports": [
+        "src/board/autogrind.ts",
+        "src/board/mainblocker.ts",
+        "src/board/masterqueue-render.ts",
+        "src/board/masterqueue-store.ts",
+        "src/board/masterqueue-types.ts",
+        "src/board/needsyou.ts",
+        "src/board/runningcollapse.ts",
+        "src/board/unblocklinks.ts",
+        "src/channels/fmclean.ts",
+        "src/config.ts",
+        "src/jobs/restartline.ts",
+        "src/ops/crownswitch.ts"
+      ],
+      "importedBy": [
+        "src/board/queued.ts",
+        "src/board/stackqueue.ts",
+        "src/channels/fmhistory.ts",
+        "src/jobs/jobmatch.ts",
+        "src/main.ts",
+        "src/mirror/statuskeeper.ts",
+        "src/router/stackroute.ts"
+      ]
+    },
+    {
+      "path": "src/board/mqrow.ts",
+      "cluster": "src/board",
+      "lines": 110,
+      "imports": [],
+      "importedBy": [
+        "src/board/mainblocker.ts",
+        "src/board/masterqueue-render.ts"
+      ]
+    },
+    {
+      "path": "src/board/needsyou.ts",
+      "cluster": "src/board",
+      "lines": 957,
+      "imports": [
+        "src/ask/onemenu.ts",
+        "src/ask/reask.ts",
+        "src/board/blockers.ts",
+        "src/channels/fmguard.ts",
+        "src/ops/crownswitch.ts",
+        "src/router/router.ts"
+      ],
+      "importedBy": [
+        "src/board/mainblocker.ts",
+        "src/board/masterqueue-render.ts",
+        "src/board/masterqueue-types.ts",
+        "src/board/masterqueue.ts",
+        "src/board/stackqueue.ts",
+        "src/channels/fmhistory.ts",
+        "src/jobs/jobmatch.ts",
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/board/queued.ts",
+      "cluster": "src/board",
+      "lines": 744,
+      "imports": [
+        "src/board/blockers.ts",
+        "src/board/masterqueue.ts",
+        "src/config.ts",
+        "src/core/turbo-log.ts",
+        "src/machines/card-lifecycle.machine.ts"
+      ],
+      "importedBy": [
+        "src/ask/answershadow.ts",
+        "src/board/dropcards.ts",
+        "src/board/tagquery.ts",
+        "src/channels/reactdone.ts",
+        "src/main.ts",
+        "src/mirror/stopsync.ts"
+      ]
+    },
+    {
+      "path": "src/board/queuestate.ts",
+      "cluster": "src/board",
+      "lines": 165,
+      "imports": [
+        "src/jobs/jobstate.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/board/queuestatus.ts",
+      "cluster": "src/board",
+      "lines": 447,
+      "imports": [
+        "src/ask/vertex-gate.ts"
+      ],
+      "importedBy": [
+        "src/board/mainblocker.ts",
+        "src/board/masterqueue-render.ts"
+      ]
+    },
+    {
+      "path": "src/board/runningcollapse.ts",
+      "cluster": "src/board",
+      "lines": 279,
+      "imports": [
+        "src/board/masterqueue-types.ts",
+        "src/mirror/hostlabel.ts"
+      ],
+      "importedBy": [
+        "src/board/masterqueue-render.ts",
+        "src/board/masterqueue.ts",
+        "src/main.ts",
+        "src/main/board-helpers.ts",
+        "src/mirror/statusreply.ts"
+      ]
+    },
+    {
+      "path": "src/board/stackqueue.ts",
+      "cluster": "src/board",
+      "lines": 257,
+      "imports": [
+        "src/board/masterqueue.ts",
+        "src/board/needsyou.ts",
+        "src/format/mention.ts",
+        "src/jobs/heartbeat.ts",
+        "src/jobs/jobinspect.ts",
+        "src/mirror/hostlabel.ts",
+        "src/mirror/panestop.ts",
+        "src/router/router.ts"
+      ],
+      "importedBy": [
+        "src/main.ts",
+        "src/main/board-helpers.ts"
+      ]
+    },
+    {
+      "path": "src/board/tagquery.ts",
+      "cluster": "src/board",
+      "lines": 56,
+      "imports": [
+        "src/board/queued.ts",
+        "src/config.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/board/unblocklinks.ts",
+      "cluster": "src/board",
+      "lines": 51,
+      "imports": [],
+      "importedBy": [
+        "src/board/masterqueue-render.ts",
+        "src/board/masterqueue.ts"
+      ]
+    },
+    {
+      "path": "src/channels/archivelimit.ts",
+      "cluster": "src/channels",
+      "lines": 7,
+      "imports": [],
+      "importedBy": [
+        "src/mirror/mirror-overflow.ts"
+      ]
+    },
+    {
+      "path": "src/channels/cleanup.ts",
+      "cluster": "src/channels",
+      "lines": 309,
+      "imports": [],
+      "importedBy": []
+    },
+    {
+      "path": "src/channels/declutter.ts",
+      "cluster": "src/channels",
+      "lines": 78,
+      "imports": [
+        "src/config.ts"
+      ],
+      "importedBy": [
+        "src/http.ts",
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/channels/firstmate-uncensored.ts",
+      "cluster": "src/channels",
+      "lines": 100,
+      "imports": [
+        "src/jobs/localomp.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/channels/firstmate.ts",
+      "cluster": "src/channels",
+      "lines": 348,
+      "imports": [
+        "src/config.ts"
+      ],
+      "importedBy": [
+        "src/jobs/jobqueue.ts",
+        "src/jobs/quickreply.ts",
+        "src/main.ts",
+        "src/providers/cyberreset.ts"
+      ]
+    },
+    {
+      "path": "src/channels/fmclean.ts",
+      "cluster": "src/channels",
+      "lines": 750,
+      "imports": [
+        "src/router/routedsummary.ts",
+        "src/router/router.ts"
+      ],
+      "importedBy": [
+        "src/board/masterqueue-render.ts",
+        "src/board/masterqueue.ts",
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/channels/fmguard.ts",
+      "cluster": "src/channels",
+      "lines": 58,
+      "imports": [],
+      "importedBy": [
+        "src/board/channelguide.ts",
+        "src/board/masterqueue-render.ts",
+        "src/board/needsyou.ts",
+        "src/format/outbound.ts",
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/channels/fmhistory.ts",
+      "cluster": "src/channels",
+      "lines": 166,
+      "imports": [
+        "src/board/masterqueue.ts",
+        "src/board/needsyou.ts",
+        "src/channels/fmsystem.ts"
+      ],
+      "importedBy": []
+    },
+    {
+      "path": "src/channels/fmsystem.ts",
+      "cluster": "src/channels",
+      "lines": 56,
+      "imports": [],
+      "importedBy": [
+        "src/channels/fmhistory.ts",
+        "src/main.ts",
+        "src/router/stackroute.ts"
+      ]
+    },
+    {
+      "path": "src/channels/reactdone.ts",
+      "cluster": "src/channels",
+      "lines": 103,
+      "imports": [
+        "src/board/queued.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/channels/reactions.ts",
+      "cluster": "src/channels",
+      "lines": 81,
+      "imports": [],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/channels/threadfollow.ts",
+      "cluster": "src/channels",
+      "lines": 187,
+      "imports": [],
+      "importedBy": [
+        "src/main.ts",
+        "src/router/stackroute.ts"
+      ]
+    },
+    {
+      "path": "src/config.ts",
+      "cluster": "src",
+      "lines": 559,
+      "imports": [
+        "src/jobs/ompsession.ts",
+        "src/router/fastroute-types.ts",
+        "src/router/router.ts"
+      ],
+      "importedBy": [
+        "src/ask/answershadow.ts",
+        "src/ask/approvals.ts",
+        "src/board/dashlink.ts",
+        "src/board/masterqueue-render.ts",
+        "src/board/masterqueue.ts",
+        "src/board/queued.ts",
+        "src/board/tagquery.ts",
+        "src/channels/declutter.ts",
+        "src/channels/firstmate.ts",
+        "src/core/turbo-log.ts",
+        "src/format/attach.ts",
+        "src/format/outbound.ts",
+        "src/http.ts",
+        "src/jobs/heartbeat.ts",
+        "src/jobs/omp.ts",
+        "src/jobs/quickreply.ts",
+        "src/main.ts",
+        "src/mirror/heeler.ts",
+        "src/mirror/mirror-overflow.ts",
+        "src/mirror/mirror-parsers.ts",
+        "src/mirror/mirror.ts",
+        "src/ops/personalfeed.ts",
+        "src/ops/rigcmds.ts",
+        "src/ops/triage.ts",
+        "src/providers/preamble.ts",
+        "src/sandbox-cli.ts",
+        "src/security/egress.ts",
+        "src/security/policy.ts",
+        "src/selftest.ts",
+        "src/voice/speech.ts"
+      ]
+    },
+    {
+      "path": "src/core/effect-runtime.ts",
+      "cluster": "src/core",
+      "lines": 743,
+      "imports": [
+        "src/core/turbo-log.ts"
+      ],
+      "importedBy": [
+        "src/ask/ask.ts",
+        "src/ask/decider-repeat.ts",
+        "src/format/outbound.ts",
+        "src/jobs/jobqueue.ts",
+        "src/mirror/mirror.ts",
+        "src/providers/models.ts",
+        "src/runtime/working-chrome.ts"
+      ]
+    },
+    {
+      "path": "src/core/model-resolver.ts",
+      "cluster": "src/core",
+      "lines": 632,
+      "imports": [],
+      "importedBy": [
+        "src/ask/answershadow.ts",
+        "src/core/session-store.ts",
+        "src/format/replytail.ts",
+        "src/jobs/omp.ts",
+        "src/main.ts",
+        "src/providers/models.ts",
+        "src/providers/provider.ts",
+        "src/skilleval/policy.ts"
+      ]
+    },
+    {
+      "path": "src/core/redact.ts",
+      "cluster": "src/core",
+      "lines": 679,
+      "imports": [
+        "src/security/secrets.ts"
+      ],
+      "importedBy": [
+        "src/core/turbo-log.ts",
+        "src/format/outbound.ts",
+        "src/machines/registry.ts",
+        "src/main.ts",
+        "src/ops/aar-queue.ts",
+        "src/runtime/observability-http.ts",
+        "src/runtime/pause-yield.ts",
+        "src/runtime/working-chrome.ts",
+        "src/security/redact.ts"
+      ]
+    },
+    {
+      "path": "src/core/session-store.ts",
+      "cluster": "src/core",
+      "lines": 996,
+      "imports": [
+        "src/core/model-resolver.ts"
+      ],
+      "importedBy": [
+        "src/format/replytail.ts",
+        "src/jobs/ctxmeter.ts",
+        "src/jobs/heartbeat.ts",
+        "src/jobs/omp.ts",
+        "src/jobs/ompsession.ts",
+        "src/jobs/sessionrotate.ts",
+        "src/providers/provider.ts"
+      ]
+    },
+    {
+      "path": "src/core/turbo-log.ts",
+      "cluster": "src/core",
+      "lines": 825,
+      "imports": [
+        "src/config.ts",
+        "src/core/redact.ts"
+      ],
+      "importedBy": [
+        "src/ask/ask.ts",
+        "src/ask/decider-gates.ts",
+        "src/ask/decider-repeat.ts",
+        "src/ask/decider.ts",
+        "src/board/queued.ts",
+        "src/core/effect-runtime.ts",
+        "src/format/outbound.ts",
+        "src/jobs/jobqueue.ts",
+        "src/jobs/omp.ts",
+        "src/jobs/queue.ts",
+        "src/main.ts",
+        "src/mirror/mirror-types.ts",
+        "src/mirror/mirror.ts",
+        "src/providers/models.ts",
+        "src/runtime/auto-decider-runtime.ts",
+        "src/runtime/bot-machines.ts",
+        "src/runtime/observability-http.ts",
+        "src/runtime/pause-yield.ts",
+        "src/runtime/working-chrome.ts"
+      ]
+    },
+    {
+      "path": "src/format/attach.ts",
+      "cluster": "src/format",
+      "lines": 94,
+      "imports": [
+        "src/config.ts",
+        "src/security/sandbox.ts"
+      ],
+      "importedBy": [
+        "src/http.ts",
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/format/blocks.ts",
+      "cluster": "src/format",
+      "lines": 78,
+      "imports": [
+        "src/format/links.ts"
+      ],
+      "importedBy": [
+        "src/format/outbound.ts",
+        "src/format/tablerender.ts",
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/format/chartrender.ts",
+      "cluster": "src/format",
+      "lines": 441,
+      "imports": [
+        "src/format/tablerender.ts",
+        "src/security/redact.ts",
+        "src/security/secrets.ts"
+      ],
+      "importedBy": [
+        "src/format/picturegate.ts",
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/format/copypost.ts",
+      "cluster": "src/format",
+      "lines": 102,
+      "imports": [
+        "src/format/split.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/format/earlier.ts",
+      "cluster": "src/format",
+      "lines": 166,
+      "imports": [
+        "src/ask/ask.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/format/links.ts",
+      "cluster": "src/format",
+      "lines": 546,
+      "imports": [
+        "src/format/mention.ts"
+      ],
+      "importedBy": [
+        "src/format/blocks.ts",
+        "src/format/outbound.ts",
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/format/maskedlinks.ts",
+      "cluster": "src/format",
+      "lines": 26,
+      "imports": [],
+      "importedBy": [
+        "src/board/masterqueue-render.ts",
+        "src/format/split.ts"
+      ]
+    },
+    {
+      "path": "src/format/mention.ts",
+      "cluster": "src/format",
+      "lines": 57,
+      "imports": [],
+      "importedBy": [
+        "src/ask/asklink.ts",
+        "src/board/channelguide.ts",
+        "src/board/dashlink.ts",
+        "src/board/finishedjobs.ts",
+        "src/board/mainblocker.ts",
+        "src/board/master-queue-forward.ts",
+        "src/board/masterqueue-render.ts",
+        "src/board/masterqueue-types.ts",
+        "src/board/stackqueue.ts",
+        "src/format/links.ts",
+        "src/jobs/jobqueue.ts",
+        "src/jobs/sessioncmds.ts",
+        "src/main.ts",
+        "src/mirror/mirror.ts",
+        "src/ops/personalfeed.ts",
+        "src/router/stackroute.ts",
+        "src/security/authdrops.ts"
+      ]
+    },
+    {
+      "path": "src/format/outbound.ts",
+      "cluster": "src/format",
+      "lines": 650,
+      "imports": [
+        "src/channels/fmguard.ts",
+        "src/config.ts",
+        "src/core/effect-runtime.ts",
+        "src/core/redact.ts",
+        "src/core/turbo-log.ts",
+        "src/format/blocks.ts",
+        "src/format/links.ts",
+        "src/format/split.ts",
+        "src/format/tables.ts",
+        "src/machines/outbound-delivery.machine.ts",
+        "src/security/redact.ts",
+        "src/security/secrets.ts"
+      ],
+      "importedBy": [
+        "src/main.ts",
+        "src/router/fastroute.ts",
+        "src/voice/speakedit.ts"
+      ]
+    },
+    {
+      "path": "src/format/picturegate.ts",
+      "cluster": "src/format",
+      "lines": 141,
+      "imports": [
+        "src/format/chartrender.ts"
+      ],
+      "importedBy": [
+        "src/http.ts",
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/format/replytail.ts",
+      "cluster": "src/format",
+      "lines": 90,
+      "imports": [
+        "src/core/model-resolver.ts",
+        "src/core/session-store.ts",
+        "src/providers/provider.ts"
+      ],
+      "importedBy": [
+        "src/main.ts",
+        "src/router/fastroute.ts"
+      ]
+    },
+    {
+      "path": "src/format/split.ts",
+      "cluster": "src/format",
+      "lines": 82,
+      "imports": [
+        "src/format/maskedlinks.ts"
+      ],
+      "importedBy": [
+        "src/format/copypost.ts",
+        "src/format/outbound.ts",
+        "src/jobs/localomp.ts",
+        "src/providers/localmodel.ts"
+      ]
+    },
+    {
+      "path": "src/format/tablerender.ts",
+      "cluster": "src/format",
+      "lines": 499,
+      "imports": [
+        "src/format/blocks.ts",
+        "src/ops/tailnet.ts",
+        "src/security/redact.ts",
+        "src/security/secrets.ts"
+      ],
+      "importedBy": [
+        "src/format/chartrender.ts",
+        "src/main.ts",
+        "src/router/fastroute.ts"
+      ]
+    },
+    {
+      "path": "src/format/tables.ts",
+      "cluster": "src/format",
+      "lines": 58,
+      "imports": [],
+      "importedBy": [
+        "src/format/outbound.ts"
+      ]
+    },
+    {
+      "path": "src/format/tickerlinks.ts",
+      "cluster": "src/format",
+      "lines": 32,
+      "imports": [],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/http.ts",
+      "cluster": "src",
+      "lines": 695,
+      "imports": [
+        "src/ask/ask.ts",
+        "src/ask/askgate.ts",
+        "src/ask/asklink.ts",
+        "src/ask/decider.ts",
+        "src/channels/declutter.ts",
+        "src/config.ts",
+        "src/format/attach.ts",
+        "src/format/picturegate.ts",
+        "src/jobs/runfeed.ts",
+        "src/ops/aar-queue.ts",
+        "src/ops/triage.ts",
+        "src/runtime/observability-http.ts"
+      ],
+      "importedBy": [
+        "src/main.ts",
+        "src/main/pickup-messages.ts"
+      ]
+    },
+    {
+      "path": "src/jobs/cancel.ts",
+      "cluster": "src/jobs",
+      "lines": 28,
+      "imports": [],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/jobs/compactbase.ts",
+      "cluster": "src/jobs",
+      "lines": 124,
+      "imports": [
+        "src/jobs/ctxmeter.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/jobs/ctxmeter.ts",
+      "cluster": "src/jobs",
+      "lines": 110,
+      "imports": [
+        "src/core/session-store.ts"
+      ],
+      "importedBy": [
+        "src/jobs/compactbase.ts",
+        "src/jobs/sessionrotate.ts",
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/jobs/diagnose.ts",
+      "cluster": "src/jobs",
+      "lines": 149,
+      "imports": [
+        "src/jobs/heartbeat.ts",
+        "src/providers/shortage.ts",
+        "src/security/redact.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/jobs/failcause.ts",
+      "cluster": "src/jobs",
+      "lines": 102,
+      "imports": [],
+      "importedBy": [
+        "src/main.ts",
+        "src/pfeed/classify.ts"
+      ]
+    },
+    {
+      "path": "src/jobs/handoff.ts",
+      "cluster": "src/jobs",
+      "lines": 108,
+      "imports": [
+        "src/jobs/heartbeat.ts",
+        "src/mirror/mirror.ts",
+        "src/security/redact.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/jobs/heartbeat.ts",
+      "cluster": "src/jobs",
+      "lines": 582,
+      "imports": [
+        "src/config.ts",
+        "src/core/session-store.ts",
+        "src/mirror/hostlabel.ts",
+        "src/providers/shortage.ts",
+        "src/security/redact.ts"
+      ],
+      "importedBy": [
+        "src/board/stackqueue.ts",
+        "src/jobs/diagnose.ts",
+        "src/jobs/handoff.ts",
+        "src/jobs/omp.ts",
+        "src/main.ts",
+        "src/mirror/mirror-progress.ts",
+        "src/mirror/mirror.ts"
+      ]
+    },
+    {
+      "path": "src/jobs/jobinspect.ts",
+      "cluster": "src/jobs",
+      "lines": 146,
+      "imports": [
+        "src/jobs/quickreply.ts",
+        "src/mirror/hostlabel.ts",
+        "src/security/redact.ts",
+        "src/security/secrets.ts"
+      ],
+      "importedBy": [
+        "src/board/stackqueue.ts",
+        "src/main.ts",
+        "src/main/pane-inspect.ts"
+      ]
+    },
+    {
+      "path": "src/jobs/jobmatch.ts",
+      "cluster": "src/jobs",
+      "lines": 167,
+      "imports": [
+        "src/board/masterqueue.ts",
+        "src/board/needsyou.ts",
+        "src/router/router.ts",
+        "src/security/redact.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/jobs/jobqueue.ts",
+      "cluster": "src/jobs",
+      "lines": 1165,
+      "imports": [
+        "src/channels/firstmate.ts",
+        "src/core/effect-runtime.ts",
+        "src/core/turbo-log.ts",
+        "src/format/mention.ts",
+        "src/jobs/quickreply.ts",
+        "src/machines/mirror-pane.machine.ts"
+      ],
+      "importedBy": [
+        "src/main.ts",
+        "src/mirror/mirror.ts"
+      ]
+    },
+    {
+      "path": "src/jobs/jobstate.ts",
+      "cluster": "src/jobs",
+      "lines": 48,
+      "imports": [
+        "src/providers/ratelimit.ts"
+      ],
+      "importedBy": [
+        "src/board/masterqueue-render.ts",
+        "src/board/masterqueue-types.ts",
+        "src/board/queuestate.ts",
+        "src/jobs/queue.ts",
+        "src/main.ts",
+        "src/router/router.ts",
+        "src/router/stackroute.ts"
+      ]
+    },
+    {
+      "path": "src/jobs/localomp.ts",
+      "cluster": "src/jobs",
+      "lines": 390,
+      "imports": [
+        "src/format/split.ts",
+        "src/mirror/hostlabel.ts"
+      ],
+      "importedBy": [
+        "src/channels/firstmate-uncensored.ts",
+        "src/main.ts",
+        "src/providers/unrestricted.ts",
+        "src/providers/venice.ts"
+      ]
+    },
+    {
+      "path": "src/jobs/omp.ts",
+      "cluster": "src/jobs",
+      "lines": 859,
+      "imports": [
+        "src/config.ts",
+        "src/core/model-resolver.ts",
+        "src/core/session-store.ts",
+        "src/core/turbo-log.ts",
+        "src/jobs/heartbeat.ts",
+        "src/jobs/ompsession.ts",
+        "src/providers/usage.ts",
+        "src/security/egress.ts",
+        "src/security/hostexec.ts",
+        "src/security/sandbox.ts",
+        "src/security/tunnels.ts"
+      ],
+      "importedBy": [
+        "src/main.ts",
+        "src/sandbox-cli.ts",
+        "src/selftest.ts"
+      ]
+    },
+    {
+      "path": "src/jobs/ompsession.ts",
+      "cluster": "src/jobs",
+      "lines": 484,
+      "imports": [
+        "src/core/session-store.ts",
+        "src/providers/shortage.ts"
+      ],
+      "importedBy": [
+        "src/config.ts",
+        "src/jobs/omp.ts",
+        "src/jobs/sessioncmds.ts"
+      ]
+    },
+    {
+      "path": "src/jobs/pending.ts",
+      "cluster": "src/jobs",
+      "lines": 93,
+      "imports": [
+        "src/ops/buildrev.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/jobs/queue.ts",
+      "cluster": "src/jobs",
+      "lines": 731,
+      "imports": [
+        "src/core/turbo-log.ts",
+        "src/jobs/jobstate.ts",
+        "src/machines/queue-orchestrator.machine.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/jobs/quickreply.ts",
+      "cluster": "src/jobs",
+      "lines": 498,
+      "imports": [
+        "src/channels/firstmate.ts",
+        "src/config.ts"
+      ],
+      "importedBy": [
+        "src/jobs/jobinspect.ts",
+        "src/jobs/jobqueue.ts",
+        "src/main.ts",
+        "src/main/pane-inspect.ts",
+        "src/mirror/mirror-parsers.ts",
+        "src/mirror/mirror-types.ts",
+        "src/mirror/mirror.ts"
+      ]
+    },
+    {
+      "path": "src/jobs/replay.ts",
+      "cluster": "src/jobs",
+      "lines": 32,
+      "imports": [],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/jobs/restartline.ts",
+      "cluster": "src/jobs",
+      "lines": 79,
+      "imports": [],
+      "importedBy": [
+        "src/board/masterqueue.ts"
+      ]
+    },
+    {
+      "path": "src/jobs/resumebtn.ts",
+      "cluster": "src/jobs",
+      "lines": 93,
+      "imports": [
+        "src/ops/maintpause.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/jobs/runfeed.ts",
+      "cluster": "src/jobs",
+      "lines": 303,
+      "imports": [],
+      "importedBy": [
+        "src/board/fileclaims.ts",
+        "src/http.ts",
+        "src/main.ts",
+        "src/main/board-helpers.ts",
+        "src/main/pane-inspect.ts",
+        "src/mirror/mirror.ts"
+      ]
+    },
+    {
+      "path": "src/jobs/sessioncmds.ts",
+      "cluster": "src/jobs",
+      "lines": 897,
+      "imports": [
+        "src/format/mention.ts",
+        "src/jobs/ompsession.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/jobs/sessionrotate.ts",
+      "cluster": "src/jobs",
+      "lines": 125,
+      "imports": [
+        "src/core/session-store.ts",
+        "src/jobs/ctxmeter.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/jobs/stall.ts",
+      "cluster": "src/jobs",
+      "lines": 89,
+      "imports": [
+        "src/mirror/mirror-types.ts"
+      ],
+      "importedBy": [
+        "src/main.ts",
+        "src/mirror/mirror.ts"
+      ]
+    },
+    {
+      "path": "src/jobs/working.ts",
+      "cluster": "src/jobs",
+      "lines": 24,
+      "imports": [],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/machines/ask-approval.machine.ts",
+      "cluster": "src/machines",
+      "lines": 410,
+      "imports": [],
+      "importedBy": [
+        "src/machines/registry.ts",
+        "src/runtime/bot-machines.ts"
+      ]
+    },
+    {
+      "path": "src/machines/card-lifecycle.machine.ts",
+      "cluster": "src/machines",
+      "lines": 603,
+      "imports": [],
+      "importedBy": [
+        "src/board/queued.ts",
+        "src/machines/registry.ts",
+        "src/runtime/bot-machines.ts"
+      ]
+    },
+    {
+      "path": "src/machines/card-start.machine.ts",
+      "cluster": "src/machines",
+      "lines": 69,
+      "imports": [],
+      "importedBy": [
+        "src/machines/registry.ts"
+      ]
+    },
+    {
+      "path": "src/machines/mirror-pane.machine.ts",
+      "cluster": "src/machines",
+      "lines": 434,
+      "imports": [],
+      "importedBy": [
+        "src/jobs/jobqueue.ts",
+        "src/machines/registry.ts",
+        "src/main.ts",
+        "src/runtime/bot-machines.ts"
+      ]
+    },
+    {
+      "path": "src/machines/outbound-delivery.machine.ts",
+      "cluster": "src/machines",
+      "lines": 416,
+      "imports": [],
+      "importedBy": [
+        "src/format/outbound.ts",
+        "src/machines/registry.ts",
+        "src/runtime/bot-machines.ts"
+      ]
+    },
+    {
+      "path": "src/machines/queue-orchestrator.machine.ts",
+      "cluster": "src/machines",
+      "lines": 458,
+      "imports": [],
+      "importedBy": [
+        "src/jobs/queue.ts",
+        "src/machines/registry.ts",
+        "src/runtime/bot-machines.ts"
+      ]
+    },
+    {
+      "path": "src/machines/registry.ts",
+      "cluster": "src/machines",
+      "lines": 871,
+      "imports": [
+        "src/core/redact.ts",
+        "src/machines/ask-approval.machine.ts",
+        "src/machines/card-lifecycle.machine.ts",
+        "src/machines/card-start.machine.ts",
+        "src/machines/mirror-pane.machine.ts",
+        "src/machines/outbound-delivery.machine.ts",
+        "src/machines/queue-orchestrator.machine.ts",
+        "src/machines/router.machine.ts",
+        "src/machines/run-turn.machine.ts"
+      ],
+      "importedBy": [
+        "src/runtime/bot-machines.ts",
+        "src/runtime/observability-http.ts"
+      ]
+    },
+    {
+      "path": "src/machines/router.machine.ts",
+      "cluster": "src/machines",
+      "lines": 694,
+      "imports": [],
+      "importedBy": [
+        "src/machines/registry.ts",
+        "src/runtime/bot-machines.ts"
+      ]
+    },
+    {
+      "path": "src/machines/run-turn.machine.ts",
+      "cluster": "src/machines",
+      "lines": 538,
+      "imports": [],
+      "importedBy": [
+        "src/machines/registry.ts",
+        "src/runtime/bot-machines.ts"
+      ]
+    },
+    {
+      "path": "src/main.ts",
+      "cluster": "src",
+      "lines": 8943,
+      "imports": [
+        "src/ask/answershadow.ts",
+        "src/ask/approvals.ts",
+        "src/ask/ask.ts",
+        "src/ask/askgate.ts",
+        "src/ask/asklink.ts",
+        "src/ask/askrows.ts",
+        "src/ask/buttonjanitor.ts",
+        "src/ask/decider.ts",
+        "src/ask/decisionlog.ts",
+        "src/ask/denybutton.ts",
+        "src/ask/onemenu.ts",
+        "src/ask/reask.ts",
+        "src/ask/stalebutton.ts",
+        "src/ask/tapfailed.ts",
+        "src/ask/textanswer.ts",
+        "src/board/autogrind.ts",
+        "src/board/channelguide.ts",
+        "src/board/dashlink.ts",
+        "src/board/dropcards.ts",
+        "src/board/fileclaims.ts",
+        "src/board/finishedjobs.ts",
+        "src/board/jobstart.ts",
+        "src/board/master-queue-forward.ts",
+        "src/board/masterqueue-types.ts",
+        "src/board/masterqueue.ts",
+        "src/board/needsyou.ts",
+        "src/board/queued.ts",
+        "src/board/queuestate.ts",
+        "src/board/runningcollapse.ts",
+        "src/board/stackqueue.ts",
+        "src/board/tagquery.ts",
+        "src/channels/declutter.ts",
+        "src/channels/firstmate-uncensored.ts",
+        "src/channels/firstmate.ts",
+        "src/channels/fmclean.ts",
+        "src/channels/fmguard.ts",
+        "src/channels/fmsystem.ts",
+        "src/channels/reactdone.ts",
+        "src/channels/reactions.ts",
+        "src/channels/threadfollow.ts",
+        "src/config.ts",
+        "src/core/model-resolver.ts",
+        "src/core/redact.ts",
+        "src/core/turbo-log.ts",
+        "src/format/attach.ts",
+        "src/format/blocks.ts",
+        "src/format/chartrender.ts",
+        "src/format/copypost.ts",
+        "src/format/earlier.ts",
+        "src/format/links.ts",
+        "src/format/mention.ts",
+        "src/format/outbound.ts",
+        "src/format/picturegate.ts",
+        "src/format/replytail.ts",
+        "src/format/tablerender.ts",
+        "src/format/tickerlinks.ts",
+        "src/http.ts",
+        "src/jobs/cancel.ts",
+        "src/jobs/compactbase.ts",
+        "src/jobs/ctxmeter.ts",
+        "src/jobs/diagnose.ts",
+        "src/jobs/failcause.ts",
+        "src/jobs/handoff.ts",
+        "src/jobs/heartbeat.ts",
+        "src/jobs/jobinspect.ts",
+        "src/jobs/jobmatch.ts",
+        "src/jobs/jobqueue.ts",
+        "src/jobs/jobstate.ts",
+        "src/jobs/localomp.ts",
+        "src/jobs/omp.ts",
+        "src/jobs/pending.ts",
+        "src/jobs/queue.ts",
+        "src/jobs/quickreply.ts",
+        "src/jobs/replay.ts",
+        "src/jobs/resumebtn.ts",
+        "src/jobs/runfeed.ts",
+        "src/jobs/sessioncmds.ts",
+        "src/jobs/sessionrotate.ts",
+        "src/jobs/stall.ts",
+        "src/jobs/working.ts",
+        "src/machines/mirror-pane.machine.ts",
+        "src/main/board-helpers.ts",
+        "src/main/card-actions.ts",
+        "src/main/pane-inspect.ts",
+        "src/main/pickup-messages.ts",
+        "src/mirror/heeler.ts",
+        "src/mirror/hostlabel.ts",
+        "src/mirror/mirror.ts",
+        "src/mirror/panestop.ts",
+        "src/mirror/statuskeeper.ts",
+        "src/mirror/statusreply.ts",
+        "src/mirror/stopsync.ts",
+        "src/ops/aar-queue.ts",
+        "src/ops/alertpause.ts",
+        "src/ops/automations.ts",
+        "src/ops/buildrev.ts",
+        "src/ops/crownlogin.ts",
+        "src/ops/maintpause.ts",
+        "src/ops/ownerntfy.ts",
+        "src/ops/pauseall.ts",
+        "src/ops/personalfeed.ts",
+        "src/ops/rgb.ts",
+        "src/ops/rigcmds.ts",
+        "src/ops/rigstats.ts",
+        "src/ops/tailscale-serve.ts",
+        "src/ops/triage.ts",
+        "src/pfeed/gmailparse.ts",
+        "src/pfeed/gwsread.ts",
+        "src/pfeed/store.ts",
+        "src/providers/apifallback.ts",
+        "src/providers/cyberreset.ts",
+        "src/providers/limitwatch.ts",
+        "src/providers/localmodel.ts",
+        "src/providers/models.ts",
+        "src/providers/preamble.ts",
+        "src/providers/provider.ts",
+        "src/providers/ratelimit.ts",
+        "src/providers/shortage.ts",
+        "src/providers/usage.ts",
+        "src/providers/usagechannel.ts",
+        "src/providers/venice.ts",
+        "src/router/claudejudge.ts",
+        "src/router/fastroute.ts",
+        "src/router/routedsummary.ts",
+        "src/router/router.ts",
+        "src/router/stackcatalog.ts",
+        "src/router/stackroute.ts",
+        "src/router/warmlight.ts",
+        "src/runtime/auto-decider-runtime.ts",
+        "src/runtime/bot-machines.ts",
+        "src/runtime/pause-yield.ts",
+        "src/runtime/working-chrome.ts",
+        "src/security/authdrops.ts",
+        "src/security/policy.ts",
+        "src/security/redact.ts",
+        "src/security/secretdrop.ts",
+        "src/security/secretforms.ts",
+        "src/security/secrets.ts",
+        "src/security/shortcut.ts",
+        "src/voice/callspeech.ts",
+        "src/voice/speakedit.ts",
+        "src/voice/speech.ts",
+        "src/voice/spoken.ts",
+        "src/voice/voice.ts",
+        "src/voice/voicechat.ts",
+        "src/voice/voicehead.ts",
+        "src/voice/voicepick.ts"
+      ],
+      "importedBy": []
+    },
+    {
+      "path": "src/main/board-helpers.ts",
+      "cluster": "src/main",
+      "lines": 142,
+      "imports": [
+        "src/board/masterqueue-types.ts",
+        "src/board/runningcollapse.ts",
+        "src/board/stackqueue.ts",
+        "src/jobs/runfeed.ts",
+        "src/mirror/mirror-types.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/main/card-actions.ts",
+      "cluster": "src/main",
+      "lines": 213,
+      "imports": [
+        "src/security/shortcut.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/main/pane-inspect.ts",
+      "cluster": "src/main",
+      "lines": 358,
+      "imports": [
+        "src/board/masterqueue-types.ts",
+        "src/jobs/jobinspect.ts",
+        "src/jobs/quickreply.ts",
+        "src/jobs/runfeed.ts",
+        "src/mirror/mirror-types.ts",
+        "src/mirror/panestop.ts",
+        "src/mirror/stopsync.ts",
+        "src/security/redact.ts",
+        "src/security/secrets.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/main/pickup-messages.ts",
+      "cluster": "src/main",
+      "lines": 210,
+      "imports": [
+        "src/ask/ask.ts",
+        "src/ask/buttonjanitor.ts",
+        "src/http.ts",
+        "src/security/secretdrop.ts",
+        "src/security/secretforms.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/mirror/heeler.ts",
+      "cluster": "src/mirror",
+      "lines": 29,
+      "imports": [
+        "src/config.ts"
+      ],
+      "importedBy": [
+        "src/ask/approvals.ts",
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/mirror/hostlabel.ts",
+      "cluster": "src/mirror",
+      "lines": 73,
+      "imports": [
+        "src/security/redact.ts"
+      ],
+      "importedBy": [
+        "src/board/masterqueue-render.ts",
+        "src/board/masterqueue-types.ts",
+        "src/board/runningcollapse.ts",
+        "src/board/stackqueue.ts",
+        "src/jobs/heartbeat.ts",
+        "src/jobs/jobinspect.ts",
+        "src/jobs/localomp.ts",
+        "src/main.ts",
+        "src/mirror/mirror-progress.ts"
+      ]
+    },
+    {
+      "path": "src/mirror/mirror-overflow.ts",
+      "cluster": "src/mirror",
+      "lines": 187,
+      "imports": [
+        "src/channels/archivelimit.ts",
+        "src/config.ts",
+        "src/mirror/mirror-types.ts",
+        "src/router/router.ts",
+        "src/router/stackcatalog.ts",
+        "src/router/stackcats.ts"
+      ],
+      "importedBy": [
+        "src/mirror/mirror.ts"
+      ]
+    },
+    {
+      "path": "src/mirror/mirror-parsers.ts",
+      "cluster": "src/mirror",
+      "lines": 481,
+      "imports": [
+        "src/config.ts",
+        "src/jobs/quickreply.ts",
+        "src/mirror/mirror-types.ts",
+        "src/router/stackemoji.ts"
+      ],
+      "importedBy": [
+        "src/mirror/mirror.ts"
+      ]
+    },
+    {
+      "path": "src/mirror/mirror-progress.ts",
+      "cluster": "src/mirror",
+      "lines": 140,
+      "imports": [
+        "src/jobs/heartbeat.ts",
+        "src/mirror/hostlabel.ts",
+        "src/mirror/mirror-types.ts"
+      ],
+      "importedBy": [
+        "src/mirror/mirror.ts"
+      ]
+    },
+    {
+      "path": "src/mirror/mirror-types.ts",
+      "cluster": "src/mirror",
+      "lines": 144,
+      "imports": [
+        "src/core/turbo-log.ts",
+        "src/jobs/quickreply.ts"
+      ],
+      "importedBy": [
+        "src/jobs/stall.ts",
+        "src/main/board-helpers.ts",
+        "src/main/pane-inspect.ts",
+        "src/mirror/mirror-overflow.ts",
+        "src/mirror/mirror-parsers.ts",
+        "src/mirror/mirror-progress.ts",
+        "src/mirror/mirror.ts"
+      ]
+    },
+    {
+      "path": "src/mirror/mirror.ts",
+      "cluster": "src/mirror",
+      "lines": 1704,
+      "imports": [
+        "src/config.ts",
+        "src/core/effect-runtime.ts",
+        "src/core/turbo-log.ts",
+        "src/format/mention.ts",
+        "src/jobs/heartbeat.ts",
+        "src/jobs/jobqueue.ts",
+        "src/jobs/quickreply.ts",
+        "src/jobs/runfeed.ts",
+        "src/jobs/stall.ts",
+        "src/mirror/mirror-overflow.ts",
+        "src/mirror/mirror-parsers.ts",
+        "src/mirror/mirror-progress.ts",
+        "src/mirror/mirror-types.ts",
+        "src/mirror/statuskeeper.ts",
+        "src/router/router.ts",
+        "src/router/stackcats.ts",
+        "src/router/stackemoji.ts"
+      ],
+      "importedBy": [
+        "src/jobs/handoff.ts",
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/mirror/panestop.ts",
+      "cluster": "src/mirror",
+      "lines": 247,
+      "imports": [],
+      "importedBy": [
+        "src/board/stackqueue.ts",
+        "src/main.ts",
+        "src/main/pane-inspect.ts"
+      ]
+    },
+    {
+      "path": "src/mirror/statuskeeper.ts",
+      "cluster": "src/mirror",
+      "lines": 103,
+      "imports": [
+        "src/board/masterqueue.ts"
+      ],
+      "importedBy": [
+        "src/main.ts",
+        "src/mirror/mirror.ts"
+      ]
+    },
+    {
+      "path": "src/mirror/statusreply.ts",
+      "cluster": "src/mirror",
+      "lines": 101,
+      "imports": [
+        "src/board/runningcollapse.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/mirror/stopsync.ts",
+      "cluster": "src/mirror",
+      "lines": 90,
+      "imports": [
+        "src/board/queued.ts"
+      ],
+      "importedBy": [
+        "src/ask/answershadow.ts",
+        "src/main.ts",
+        "src/main/pane-inspect.ts"
+      ]
+    },
+    {
+      "path": "src/ops/aar-queue.ts",
+      "cluster": "src/ops",
+      "lines": 756,
+      "imports": [
+        "src/core/redact.ts"
+      ],
+      "importedBy": [
+        "src/http.ts",
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/ops/alertpause.ts",
+      "cluster": "src/ops",
+      "lines": 157,
+      "imports": [
+        "src/providers/shortage.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/ops/automations.ts",
+      "cluster": "src/ops",
+      "lines": 368,
+      "imports": [],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/ops/buildrev.ts",
+      "cluster": "src/ops",
+      "lines": 43,
+      "imports": [],
+      "importedBy": [
+        "src/jobs/pending.ts",
+        "src/main.ts",
+        "src/security/sandbox.ts"
+      ]
+    },
+    {
+      "path": "src/ops/crownlogin.ts",
+      "cluster": "src/ops",
+      "lines": 20,
+      "imports": [],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/ops/crownswitch.ts",
+      "cluster": "src/ops",
+      "lines": 8,
+      "imports": [],
+      "importedBy": [
+        "src/board/masterqueue-render.ts",
+        "src/board/masterqueue.ts",
+        "src/board/needsyou.ts",
+        "src/ops/rigcmds.ts"
+      ]
+    },
+    {
+      "path": "src/ops/maintpause.ts",
+      "cluster": "src/ops",
+      "lines": 62,
+      "imports": [
+        "src/providers/shortage.ts"
+      ],
+      "importedBy": [
+        "src/board/masterqueue-render.ts",
+        "src/jobs/resumebtn.ts",
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/ops/marketcal.ts",
+      "cluster": "src/ops",
+      "lines": 75,
+      "imports": [],
+      "importedBy": [
+        "src/board/mainblocker.ts"
+      ]
+    },
+    {
+      "path": "src/ops/ownerntfy.ts",
+      "cluster": "src/ops",
+      "lines": 77,
+      "imports": [],
+      "importedBy": [
+        "src/ask/approvals.ts",
+        "src/main.ts",
+        "src/providers/apifallback.ts"
+      ]
+    },
+    {
+      "path": "src/ops/pauseall.ts",
+      "cluster": "src/ops",
+      "lines": 320,
+      "imports": [],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/ops/personalfeed.ts",
+      "cluster": "src/ops",
+      "lines": 444,
+      "imports": [
+        "src/config.ts",
+        "src/format/mention.ts",
+        "src/pfeed/caljob.ts",
+        "src/pfeed/render.ts",
+        "src/pfeed/send.ts",
+        "src/pfeed/store.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/ops/remindparse.ts",
+      "cluster": "src/ops",
+      "lines": 50,
+      "imports": [],
+      "importedBy": [
+        "src/ops/rigcmds.ts"
+      ]
+    },
+    {
+      "path": "src/ops/rgb.ts",
+      "cluster": "src/ops",
+      "lines": 43,
+      "imports": [],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/ops/rigcmds.ts",
+      "cluster": "src/ops",
+      "lines": 298,
+      "imports": [
+        "src/config.ts",
+        "src/ops/crownswitch.ts",
+        "src/ops/remindparse.ts",
+        "src/ops/rigstats.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/ops/rigstats.ts",
+      "cluster": "src/ops",
+      "lines": 271,
+      "imports": [],
+      "importedBy": [
+        "src/main.ts",
+        "src/ops/rigcmds.ts",
+        "src/providers/limitwatch.ts",
+        "src/providers/usage.ts"
+      ]
+    },
+    {
+      "path": "src/ops/tailnet.ts",
+      "cluster": "src/ops",
+      "lines": 33,
+      "imports": [],
+      "importedBy": [
+        "src/format/tablerender.ts"
+      ]
+    },
+    {
+      "path": "src/ops/tailscale-serve.ts",
+      "cluster": "src/ops",
+      "lines": 808,
+      "imports": [],
+      "importedBy": [
+        "src/main.ts",
+        "src/security/secretdrop.ts",
+        "src/security/shortcut.ts"
+      ]
+    },
+    {
+      "path": "src/ops/triage.ts",
+      "cluster": "src/ops",
+      "lines": 131,
+      "imports": [
+        "src/config.ts",
+        "src/providers/shortage.ts"
+      ],
+      "importedBy": [
+        "src/http.ts",
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/pfeed/caljob.ts",
+      "cluster": "src/pfeed",
+      "lines": 189,
+      "imports": [
+        "src/pfeed/classify.ts",
+        "src/pfeed/gwsread.ts",
+        "src/pfeed/mailredact.ts",
+        "src/pfeed/rules.ts",
+        "src/pfeed/store.ts"
+      ],
+      "importedBy": [
+        "src/ops/personalfeed.ts"
+      ]
+    },
+    {
+      "path": "src/pfeed/classify.ts",
+      "cluster": "src/pfeed",
+      "lines": 185,
+      "imports": [
+        "src/jobs/failcause.ts",
+        "src/pfeed/gwsread.ts",
+        "src/pfeed/rules.ts",
+        "src/router/fastroute.ts"
+      ],
+      "importedBy": [
+        "src/pfeed/caljob.ts",
+        "src/pfeed/mailjob.ts"
+      ]
+    },
+    {
+      "path": "src/pfeed/gmailparse.ts",
+      "cluster": "src/pfeed",
+      "lines": 103,
+      "imports": [],
+      "importedBy": [
+        "src/main.ts",
+        "src/pfeed/mailjob.ts"
+      ]
+    },
+    {
+      "path": "src/pfeed/gwsread.ts",
+      "cluster": "src/pfeed",
+      "lines": 339,
+      "imports": [
+        "src/security/redact.ts"
+      ],
+      "importedBy": [
+        "src/main.ts",
+        "src/pfeed/caljob.ts",
+        "src/pfeed/classify.ts",
+        "src/pfeed/mailjob.ts"
+      ]
+    },
+    {
+      "path": "src/pfeed/mailjob.ts",
+      "cluster": "src/pfeed",
+      "lines": 204,
+      "imports": [
+        "src/pfeed/classify.ts",
+        "src/pfeed/gmailparse.ts",
+        "src/pfeed/gwsread.ts",
+        "src/pfeed/mailredact.ts",
+        "src/pfeed/rules.ts",
+        "src/pfeed/store.ts"
+      ],
+      "importedBy": []
+    },
+    {
+      "path": "src/pfeed/mailredact.ts",
+      "cluster": "src/pfeed",
+      "lines": 92,
+      "imports": [
+        "src/security/redact.ts"
+      ],
+      "importedBy": [
+        "src/pfeed/caljob.ts",
+        "src/pfeed/mailjob.ts",
+        "src/pfeed/render.ts",
+        "src/pfeed/rules.ts"
+      ]
+    },
+    {
+      "path": "src/pfeed/render.ts",
+      "cluster": "src/pfeed",
+      "lines": 116,
+      "imports": [
+        "src/pfeed/mailredact.ts",
+        "src/pfeed/rules.ts",
+        "src/pfeed/store.ts"
+      ],
+      "importedBy": [
+        "src/ops/personalfeed.ts"
+      ]
+    },
+    {
+      "path": "src/pfeed/rules.ts",
+      "cluster": "src/pfeed",
+      "lines": 80,
+      "imports": [
+        "src/pfeed/mailredact.ts"
+      ],
+      "importedBy": [
+        "src/pfeed/caljob.ts",
+        "src/pfeed/classify.ts",
+        "src/pfeed/mailjob.ts",
+        "src/pfeed/render.ts"
+      ]
+    },
+    {
+      "path": "src/pfeed/send.ts",
+      "cluster": "src/pfeed",
+      "lines": 77,
+      "imports": [],
+      "importedBy": [
+        "src/ops/personalfeed.ts"
+      ]
+    },
+    {
+      "path": "src/pfeed/store.ts",
+      "cluster": "src/pfeed",
+      "lines": 344,
+      "imports": [],
+      "importedBy": [
+        "src/main.ts",
+        "src/ops/personalfeed.ts",
+        "src/pfeed/caljob.ts",
+        "src/pfeed/mailjob.ts",
+        "src/pfeed/render.ts"
+      ]
+    },
+    {
+      "path": "src/providers/apifallback.ts",
+      "cluster": "src/providers",
+      "lines": 64,
+      "imports": [
+        "src/ops/ownerntfy.ts",
+        "src/providers/cyberreset.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/providers/cyberreset.ts",
+      "cluster": "src/providers",
+      "lines": 212,
+      "imports": [
+        "src/channels/firstmate.ts"
+      ],
+      "importedBy": [
+        "src/main.ts",
+        "src/providers/apifallback.ts"
+      ]
+    },
+    {
+      "path": "src/providers/limitwatch.ts",
+      "cluster": "src/providers",
+      "lines": 276,
+      "imports": [
+        "src/ops/rigstats.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/providers/localmodel.ts",
+      "cluster": "src/providers",
+      "lines": 159,
+      "imports": [
+        "src/format/split.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/providers/models.ts",
+      "cluster": "src/providers",
+      "lines": 398,
+      "imports": [
+        "src/core/effect-runtime.ts",
+        "src/core/model-resolver.ts",
+        "src/core/turbo-log.ts",
+        "src/providers/unrestricted.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/providers/preamble.ts",
+      "cluster": "src/providers",
+      "lines": 138,
+      "imports": [
+        "src/config.ts"
+      ],
+      "importedBy": [
+        "src/main.ts",
+        "src/selftest.ts"
+      ]
+    },
+    {
+      "path": "src/providers/provider.ts",
+      "cluster": "src/providers",
+      "lines": 162,
+      "imports": [
+        "src/core/model-resolver.ts",
+        "src/core/session-store.ts"
+      ],
+      "importedBy": [
+        "src/board/masterqueue-render.ts",
+        "src/format/replytail.ts",
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/providers/ratelimit.ts",
+      "cluster": "src/providers",
+      "lines": 43,
+      "imports": [],
+      "importedBy": [
+        "src/jobs/jobstate.ts",
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/providers/shortage.ts",
+      "cluster": "src/providers",
+      "lines": 12,
+      "imports": [],
+      "importedBy": [
+        "src/ask/ask-parse.ts",
+        "src/jobs/diagnose.ts",
+        "src/jobs/heartbeat.ts",
+        "src/jobs/ompsession.ts",
+        "src/main.ts",
+        "src/ops/alertpause.ts",
+        "src/ops/maintpause.ts",
+        "src/ops/triage.ts"
+      ]
+    },
+    {
+      "path": "src/providers/unrestricted.ts",
+      "cluster": "src/providers",
+      "lines": 100,
+      "imports": [
+        "src/jobs/localomp.ts"
+      ],
+      "importedBy": [
+        "src/providers/models.ts"
+      ]
+    },
+    {
+      "path": "src/providers/usage.ts",
+      "cluster": "src/providers",
+      "lines": 736,
+      "imports": [
+        "src/ops/rigstats.ts"
+      ],
+      "importedBy": [
+        "src/jobs/omp.ts",
+        "src/main.ts",
+        "src/providers/usagechannel.ts"
+      ]
+    },
+    {
+      "path": "src/providers/usagechannel.ts",
+      "cluster": "src/providers",
+      "lines": 106,
+      "imports": [
+        "src/providers/usage.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/providers/venice.ts",
+      "cluster": "src/providers",
+      "lines": 106,
+      "imports": [
+        "src/jobs/localomp.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/router/claudejudge.ts",
+      "cluster": "src/router",
+      "lines": 417,
+      "imports": [],
+      "importedBy": [
+        "src/main.ts",
+        "src/router/routedsummary.ts",
+        "src/router/router.ts"
+      ]
+    },
+    {
+      "path": "src/router/fastroute-types.ts",
+      "cluster": "src/router",
+      "lines": 78,
+      "imports": [],
+      "importedBy": [
+        "src/config.ts",
+        "src/router/fastroute.ts"
+      ]
+    },
+    {
+      "path": "src/router/fastroute.ts",
+      "cluster": "src/router",
+      "lines": 931,
+      "imports": [
+        "src/ask/ask.ts",
+        "src/board/dashlink.ts",
+        "src/format/outbound.ts",
+        "src/format/replytail.ts",
+        "src/format/tablerender.ts",
+        "src/router/fastroute-types.ts",
+        "src/security/redact.ts"
+      ],
+      "importedBy": [
+        "src/main.ts",
+        "src/pfeed/classify.ts",
+        "src/router/warmlight.ts",
+        "src/voice/callspeech.ts"
+      ]
+    },
+    {
+      "path": "src/router/routedsummary.ts",
+      "cluster": "src/router",
+      "lines": 101,
+      "imports": [
+        "src/router/claudejudge.ts"
+      ],
+      "importedBy": [
+        "src/channels/fmclean.ts",
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/router/router.ts",
+      "cluster": "src/router",
+      "lines": 903,
+      "imports": [
+        "src/jobs/jobstate.ts",
+        "src/router/claudejudge.ts",
+        "src/router/stackemoji.ts",
+        "src/security/redact.ts"
+      ],
+      "importedBy": [
+        "src/board/mainblocker.ts",
+        "src/board/masterqueue-render.ts",
+        "src/board/masterqueue-types.ts",
+        "src/board/needsyou.ts",
+        "src/board/stackqueue.ts",
+        "src/channels/fmclean.ts",
+        "src/config.ts",
+        "src/jobs/jobmatch.ts",
+        "src/main.ts",
+        "src/mirror/mirror-overflow.ts",
+        "src/mirror/mirror.ts",
+        "src/router/stackcatalog.ts",
+        "src/router/stackcats.ts",
+        "src/router/stackroute.ts"
+      ]
+    },
+    {
+      "path": "src/router/stackcatalog.ts",
+      "cluster": "src/router",
+      "lines": 171,
+      "imports": [
+        "src/router/router.ts",
+        "src/router/stackemoji.ts"
+      ],
+      "importedBy": [
+        "src/main.ts",
+        "src/mirror/mirror-overflow.ts",
+        "src/router/stackroute.ts"
+      ]
+    },
+    {
+      "path": "src/router/stackcats.ts",
+      "cluster": "src/router",
+      "lines": 92,
+      "imports": [
+        "src/router/router.ts",
+        "src/router/stackemoji.ts"
+      ],
+      "importedBy": [
+        "src/ask/asklink.ts",
+        "src/mirror/mirror-overflow.ts",
+        "src/mirror/mirror.ts"
+      ]
+    },
+    {
+      "path": "src/router/stackemoji.ts",
+      "cluster": "src/router",
+      "lines": 65,
+      "imports": [],
+      "importedBy": [
+        "src/mirror/mirror-parsers.ts",
+        "src/mirror/mirror.ts",
+        "src/router/router.ts",
+        "src/router/stackcatalog.ts",
+        "src/router/stackcats.ts",
+        "src/router/stackroute.ts"
+      ]
+    },
+    {
+      "path": "src/router/stackroute.ts",
+      "cluster": "src/router",
+      "lines": 517,
+      "imports": [
+        "src/board/masterqueue.ts",
+        "src/channels/fmsystem.ts",
+        "src/channels/threadfollow.ts",
+        "src/format/mention.ts",
+        "src/jobs/jobstate.ts",
+        "src/router/router.ts",
+        "src/router/stackcatalog.ts",
+        "src/router/stackemoji.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/router/warmlight.ts",
+      "cluster": "src/router",
+      "lines": 321,
+      "imports": [
+        "src/router/fastroute.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/runtime/auto-decider-runtime.ts",
+      "cluster": "src/runtime",
+      "lines": 249,
+      "imports": [
+        "src/core/turbo-log.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/runtime/bot-machines.ts",
+      "cluster": "src/runtime",
+      "lines": 285,
+      "imports": [
+        "src/core/turbo-log.ts",
+        "src/machines/ask-approval.machine.ts",
+        "src/machines/card-lifecycle.machine.ts",
+        "src/machines/mirror-pane.machine.ts",
+        "src/machines/outbound-delivery.machine.ts",
+        "src/machines/queue-orchestrator.machine.ts",
+        "src/machines/registry.ts",
+        "src/machines/router.machine.ts",
+        "src/machines/run-turn.machine.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/runtime/observability-http.ts",
+      "cluster": "src/runtime",
+      "lines": 786,
+      "imports": [
+        "src/core/redact.ts",
+        "src/core/turbo-log.ts",
+        "src/machines/registry.ts"
+      ],
+      "importedBy": [
+        "src/http.ts"
+      ]
+    },
+    {
+      "path": "src/runtime/pause-yield.ts",
+      "cluster": "src/runtime",
+      "lines": 447,
+      "imports": [
+        "src/core/redact.ts",
+        "src/core/turbo-log.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/runtime/working-chrome.ts",
+      "cluster": "src/runtime",
+      "lines": 284,
+      "imports": [
+        "src/core/effect-runtime.ts",
+        "src/core/redact.ts",
+        "src/core/turbo-log.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/sandbox-cli.ts",
+      "cluster": "src",
+      "lines": 44,
+      "imports": [
+        "src/config.ts",
+        "src/jobs/omp.ts"
+      ],
+      "importedBy": []
+    },
+    {
+      "path": "src/security/authdrops.ts",
+      "cluster": "src/security",
+      "lines": 181,
+      "imports": [
+        "src/format/mention.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/security/egress.ts",
+      "cluster": "src/security",
+      "lines": 163,
+      "imports": [
+        "src/config.ts"
+      ],
+      "importedBy": [
+        "src/jobs/omp.ts"
+      ]
+    },
+    {
+      "path": "src/security/hostexec.ts",
+      "cluster": "src/security",
+      "lines": 263,
+      "imports": [
+        "src/security/sandbox.ts"
+      ],
+      "importedBy": [
+        "src/jobs/omp.ts"
+      ]
+    },
+    {
+      "path": "src/security/policy.ts",
+      "cluster": "src/security",
+      "lines": 177,
+      "imports": [
+        "src/config.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/security/redact.ts",
+      "cluster": "src/security",
+      "lines": 73,
+      "imports": [
+        "src/core/redact.ts"
+      ],
+      "importedBy": [
+        "src/ask/answershadow.ts",
+        "src/ask/textanswer.ts",
+        "src/format/chartrender.ts",
+        "src/format/outbound.ts",
+        "src/format/tablerender.ts",
+        "src/jobs/diagnose.ts",
+        "src/jobs/handoff.ts",
+        "src/jobs/heartbeat.ts",
+        "src/jobs/jobinspect.ts",
+        "src/jobs/jobmatch.ts",
+        "src/main.ts",
+        "src/main/pane-inspect.ts",
+        "src/mirror/hostlabel.ts",
+        "src/pfeed/gwsread.ts",
+        "src/pfeed/mailredact.ts",
+        "src/router/fastroute.ts",
+        "src/router/router.ts"
+      ]
+    },
+    {
+      "path": "src/security/sandbox.ts",
+      "cluster": "src/security",
+      "lines": 341,
+      "imports": [
+        "src/ops/buildrev.ts"
+      ],
+      "importedBy": [
+        "src/format/attach.ts",
+        "src/jobs/omp.ts",
+        "src/security/hostexec.ts",
+        "src/security/secrets.ts",
+        "src/security/tunnels.ts"
+      ]
+    },
+    {
+      "path": "src/security/secretdrop.ts",
+      "cluster": "src/security",
+      "lines": 528,
+      "imports": [
+        "src/ops/tailscale-serve.ts",
+        "src/security/secretfields.ts"
+      ],
+      "importedBy": [
+        "src/main.ts",
+        "src/main/pickup-messages.ts"
+      ]
+    },
+    {
+      "path": "src/security/secretfields.ts",
+      "cluster": "src/security",
+      "lines": 205,
+      "imports": [],
+      "importedBy": [
+        "src/security/secretdrop.ts"
+      ]
+    },
+    {
+      "path": "src/security/secretforms.ts",
+      "cluster": "src/security",
+      "lines": 79,
+      "imports": [],
+      "importedBy": [
+        "src/main.ts",
+        "src/main/pickup-messages.ts"
+      ]
+    },
+    {
+      "path": "src/security/secrets.ts",
+      "cluster": "src/security",
+      "lines": 76,
+      "imports": [
+        "src/security/sandbox.ts"
+      ],
+      "importedBy": [
+        "src/core/redact.ts",
+        "src/format/chartrender.ts",
+        "src/format/outbound.ts",
+        "src/format/tablerender.ts",
+        "src/jobs/jobinspect.ts",
+        "src/main.ts",
+        "src/main/pane-inspect.ts"
+      ]
+    },
+    {
+      "path": "src/security/shortcut.ts",
+      "cluster": "src/security",
+      "lines": 309,
+      "imports": [
+        "src/ops/tailscale-serve.ts"
+      ],
+      "importedBy": [
+        "src/main.ts",
+        "src/main/card-actions.ts"
+      ]
+    },
+    {
+      "path": "src/security/tunnels.ts",
+      "cluster": "src/security",
+      "lines": 67,
+      "imports": [
+        "src/security/sandbox.ts"
+      ],
+      "importedBy": [
+        "src/jobs/omp.ts"
+      ]
+    },
+    {
+      "path": "src/selftest.ts",
+      "cluster": "src",
+      "lines": 108,
+      "imports": [
+        "src/config.ts",
+        "src/jobs/omp.ts",
+        "src/providers/preamble.ts"
+      ],
+      "importedBy": []
+    },
+    {
+      "path": "src/skilleval/grader.ts",
+      "cluster": "src/skilleval",
+      "lines": 639,
+      "imports": [
+        "src/skilleval/policy.ts",
+        "src/skilleval/suite.ts",
+        "src/skilleval/types.ts"
+      ],
+      "importedBy": [
+        "src/skilleval/loop.ts",
+        "src/skilleval/runner.ts"
+      ]
+    },
+    {
+      "path": "src/skilleval/loop.ts",
+      "cluster": "src/skilleval",
+      "lines": 803,
+      "imports": [
+        "src/skilleval/grader.ts",
+        "src/skilleval/policy.ts",
+        "src/skilleval/runner.ts",
+        "src/skilleval/suite.ts",
+        "src/skilleval/types.ts"
+      ],
+      "importedBy": []
+    },
+    {
+      "path": "src/skilleval/omp-runner.ts",
+      "cluster": "src/skilleval",
+      "lines": 476,
+      "imports": [
+        "src/skilleval/types.ts"
+      ],
+      "importedBy": []
+    },
+    {
+      "path": "src/skilleval/policy.ts",
+      "cluster": "src/skilleval",
+      "lines": 139,
+      "imports": [
+        "src/core/model-resolver.ts"
+      ],
+      "importedBy": [
+        "src/skilleval/grader.ts",
+        "src/skilleval/loop.ts",
+        "src/skilleval/runner.ts"
+      ]
+    },
+    {
+      "path": "src/skilleval/report.ts",
+      "cluster": "src/skilleval",
+      "lines": 269,
+      "imports": [
+        "src/skilleval/types.ts"
+      ],
+      "importedBy": []
+    },
+    {
+      "path": "src/skilleval/runner.ts",
+      "cluster": "src/skilleval",
+      "lines": 407,
+      "imports": [
+        "src/skilleval/grader.ts",
+        "src/skilleval/policy.ts",
+        "src/skilleval/suite.ts",
+        "src/skilleval/types.ts"
+      ],
+      "importedBy": [
+        "src/skilleval/loop.ts"
+      ]
+    },
+    {
+      "path": "src/skilleval/suite.ts",
+      "cluster": "src/skilleval",
+      "lines": 557,
+      "imports": [
+        "src/skilleval/types.ts"
+      ],
+      "importedBy": [
+        "src/skilleval/grader.ts",
+        "src/skilleval/loop.ts",
+        "src/skilleval/runner.ts"
+      ]
+    },
+    {
+      "path": "src/skilleval/types.ts",
+      "cluster": "src/skilleval",
+      "lines": 335,
+      "imports": [],
+      "importedBy": [
+        "src/skilleval/grader.ts",
+        "src/skilleval/loop.ts",
+        "src/skilleval/omp-runner.ts",
+        "src/skilleval/report.ts",
+        "src/skilleval/runner.ts",
+        "src/skilleval/suite.ts"
+      ]
+    },
+    {
+      "path": "src/voice/callspeech.ts",
+      "cluster": "src/voice",
+      "lines": 311,
+      "imports": [
+        "src/router/fastroute.ts",
+        "src/voice/speech.ts",
+        "src/voice/voicechat.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/voice/ogg.ts",
+      "cluster": "src/voice",
+      "lines": 159,
+      "imports": [],
+      "importedBy": [
+        "src/voice/voicechat.ts",
+        "src/voice/voicedebug.ts"
+      ]
+    },
+    {
+      "path": "src/voice/segment.ts",
+      "cluster": "src/voice",
+      "lines": 88,
+      "imports": [],
+      "importedBy": [
+        "src/voice/voicechat.ts"
+      ]
+    },
+    {
+      "path": "src/voice/speakedit.ts",
+      "cluster": "src/voice",
+      "lines": 82,
+      "imports": [
+        "src/ask/ask.ts",
+        "src/format/outbound.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/voice/speech.ts",
+      "cluster": "src/voice",
+      "lines": 106,
+      "imports": [
+        "src/config.ts",
+        "src/voice/voicepick.ts"
+      ],
+      "importedBy": [
+        "src/main.ts",
+        "src/voice/callspeech.ts",
+        "src/voice/voicechat.ts"
+      ]
+    },
+    {
+      "path": "src/voice/spoken.ts",
+      "cluster": "src/voice",
+      "lines": 60,
+      "imports": [],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/voice/voice.ts",
+      "cluster": "src/voice",
+      "lines": 72,
+      "imports": [],
+      "importedBy": [
+        "src/main.ts",
+        "src/voice/voicechat.ts"
+      ]
+    },
+    {
+      "path": "src/voice/voicechat.ts",
+      "cluster": "src/voice",
+      "lines": 868,
+      "imports": [
+        "src/voice/ogg.ts",
+        "src/voice/segment.ts",
+        "src/voice/speech.ts",
+        "src/voice/voice.ts",
+        "src/voice/voicedebug.ts"
+      ],
+      "importedBy": [
+        "src/main.ts",
+        "src/voice/callspeech.ts"
+      ]
+    },
+    {
+      "path": "src/voice/voicedebug.ts",
+      "cluster": "src/voice",
+      "lines": 208,
+      "imports": [
+        "src/voice/ogg.ts"
+      ],
+      "importedBy": [
+        "src/voice/voicechat.ts"
+      ]
+    },
+    {
+      "path": "src/voice/voicehead.ts",
+      "cluster": "src/voice",
+      "lines": 57,
+      "imports": [],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/voice/voicepick.ts",
+      "cluster": "src/voice",
+      "lines": 105,
+      "imports": [],
+      "importedBy": [
+        "src/main.ts",
+        "src/voice/speech.ts"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "src/ask/answershadow.ts",
+      "to": "src/board/queued.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/answershadow.ts",
+      "to": "src/config.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/answershadow.ts",
+      "to": "src/core/model-resolver.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/answershadow.ts",
+      "to": "src/mirror/stopsync.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/answershadow.ts",
+      "to": "src/security/redact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/approvals.ts",
+      "to": "src/config.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/approvals.ts",
+      "to": "src/mirror/heeler.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/ask/approvals.ts",
+      "to": "src/ops/ownerntfy.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/ask-parse.ts",
+      "to": "src/providers/shortage.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/ask-repeat.ts",
+      "to": "src/ask/ask-parse.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/ask/ask-repeat.ts",
+      "to": "src/ask/reask.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/ask.ts",
+      "to": "src/ask/ask-parse.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/ask.ts",
+      "to": "src/ask/ask-repeat.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/ask.ts",
+      "to": "src/ask/reask.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/ask.ts",
+      "to": "src/core/effect-runtime.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/ask.ts",
+      "to": "src/core/turbo-log.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/askgate.ts",
+      "to": "src/ask/ask.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/asklink.ts",
+      "to": "src/format/mention.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/asklink.ts",
+      "to": "src/router/stackcats.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/ask/askrows.ts",
+      "to": "src/ask/ask.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/buttonjanitor.ts",
+      "to": "src/ask/askrows.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/decider-format.ts",
+      "to": "src/ask/decisionlog.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/ask/decider-gates.ts",
+      "to": "src/core/turbo-log.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/ask/decider-repeat.ts",
+      "to": "src/ask/ask.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/ask/decider-repeat.ts",
+      "to": "src/ask/decider-format.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/decider-repeat.ts",
+      "to": "src/core/effect-runtime.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/decider-repeat.ts",
+      "to": "src/core/turbo-log.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/decider.ts",
+      "to": "src/ask/ask.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/decider.ts",
+      "to": "src/ask/decider-format.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/decider.ts",
+      "to": "src/ask/decider-gates.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/decider.ts",
+      "to": "src/ask/decider-repeat.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/decider.ts",
+      "to": "src/core/turbo-log.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/denybutton.ts",
+      "to": "src/ask/approvals.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/onemenu.ts",
+      "to": "src/ask/ask.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/ask/onemenu.ts",
+      "to": "src/ask/reask.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/stalebutton.ts",
+      "to": "src/ask/ask.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/ask/stalebutton.ts",
+      "to": "src/ask/askrows.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/stalebutton.ts",
+      "to": "src/ask/buttonjanitor.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/stalebutton.ts",
+      "to": "src/ask/reask.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/textanswer.ts",
+      "to": "src/ask/ask.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/textanswer.ts",
+      "to": "src/ask/reask.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/textanswer.ts",
+      "to": "src/security/redact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/cardsweep.ts",
+      "to": "src/board/blockers.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/channelguide.ts",
+      "to": "src/board/masterqueue-render.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/channelguide.ts",
+      "to": "src/channels/fmguard.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/channelguide.ts",
+      "to": "src/format/mention.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/dashlink.ts",
+      "to": "src/config.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/dashlink.ts",
+      "to": "src/format/mention.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/dropcards.ts",
+      "to": "src/board/queued.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/fileclaims.ts",
+      "to": "src/jobs/runfeed.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/finishedjobs.ts",
+      "to": "src/board/jobstart.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/finishedjobs.ts",
+      "to": "src/board/masterqueue-types.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/board/finishedjobs.ts",
+      "to": "src/format/mention.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/jobstart.ts",
+      "to": "src/board/dashlink.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/mainblocker.ts",
+      "to": "src/board/blockers.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/mainblocker.ts",
+      "to": "src/board/masterqueue-types.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/mainblocker.ts",
+      "to": "src/board/mqrow.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/mainblocker.ts",
+      "to": "src/board/needsyou.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/mainblocker.ts",
+      "to": "src/board/queuestatus.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/mainblocker.ts",
+      "to": "src/format/mention.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/mainblocker.ts",
+      "to": "src/ops/marketcal.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/mainblocker.ts",
+      "to": "src/router/router.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/master-queue-forward.ts",
+      "to": "src/format/mention.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue-render.ts",
+      "to": "src/board/autogrind.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue-render.ts",
+      "to": "src/board/blockers.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue-render.ts",
+      "to": "src/board/mainblocker.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue-render.ts",
+      "to": "src/board/masterqueue-store.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue-render.ts",
+      "to": "src/board/masterqueue-types.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue-render.ts",
+      "to": "src/board/mqrow.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue-render.ts",
+      "to": "src/board/needsyou.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue-render.ts",
+      "to": "src/board/queuestatus.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue-render.ts",
+      "to": "src/board/runningcollapse.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue-render.ts",
+      "to": "src/board/unblocklinks.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue-render.ts",
+      "to": "src/channels/fmclean.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue-render.ts",
+      "to": "src/channels/fmguard.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue-render.ts",
+      "to": "src/config.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue-render.ts",
+      "to": "src/format/maskedlinks.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue-render.ts",
+      "to": "src/format/mention.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue-render.ts",
+      "to": "src/jobs/jobstate.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/board/masterqueue-render.ts",
+      "to": "src/mirror/hostlabel.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue-render.ts",
+      "to": "src/ops/crownswitch.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue-render.ts",
+      "to": "src/ops/maintpause.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue-render.ts",
+      "to": "src/providers/provider.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue-render.ts",
+      "to": "src/router/router.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue-store.ts",
+      "to": "src/board/masterqueue-types.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue-types.ts",
+      "to": "src/board/needsyou.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue-types.ts",
+      "to": "src/format/mention.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue-types.ts",
+      "to": "src/jobs/jobstate.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/board/masterqueue-types.ts",
+      "to": "src/mirror/hostlabel.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue-types.ts",
+      "to": "src/router/router.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue.ts",
+      "to": "src/board/autogrind.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue.ts",
+      "to": "src/board/mainblocker.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue.ts",
+      "to": "src/board/masterqueue-render.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue.ts",
+      "to": "src/board/masterqueue-store.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue.ts",
+      "to": "src/board/masterqueue-types.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue.ts",
+      "to": "src/board/needsyou.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue.ts",
+      "to": "src/board/runningcollapse.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue.ts",
+      "to": "src/board/unblocklinks.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue.ts",
+      "to": "src/channels/fmclean.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue.ts",
+      "to": "src/config.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue.ts",
+      "to": "src/jobs/restartline.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue.ts",
+      "to": "src/ops/crownswitch.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/needsyou.ts",
+      "to": "src/ask/onemenu.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/needsyou.ts",
+      "to": "src/ask/reask.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/needsyou.ts",
+      "to": "src/board/blockers.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/needsyou.ts",
+      "to": "src/channels/fmguard.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/needsyou.ts",
+      "to": "src/ops/crownswitch.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/needsyou.ts",
+      "to": "src/router/router.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/queued.ts",
+      "to": "src/board/blockers.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/queued.ts",
+      "to": "src/board/masterqueue.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/queued.ts",
+      "to": "src/config.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/queued.ts",
+      "to": "src/core/turbo-log.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/queued.ts",
+      "to": "src/machines/card-lifecycle.machine.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/queuestate.ts",
+      "to": "src/jobs/jobstate.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/board/queuestatus.ts",
+      "to": "src/ask/vertex-gate.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/runningcollapse.ts",
+      "to": "src/board/masterqueue-types.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/board/runningcollapse.ts",
+      "to": "src/mirror/hostlabel.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/stackqueue.ts",
+      "to": "src/board/masterqueue.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/stackqueue.ts",
+      "to": "src/board/needsyou.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/stackqueue.ts",
+      "to": "src/format/mention.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/stackqueue.ts",
+      "to": "src/jobs/heartbeat.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/stackqueue.ts",
+      "to": "src/jobs/jobinspect.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/stackqueue.ts",
+      "to": "src/mirror/hostlabel.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/stackqueue.ts",
+      "to": "src/mirror/panestop.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/stackqueue.ts",
+      "to": "src/router/router.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/tagquery.ts",
+      "to": "src/board/queued.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/tagquery.ts",
+      "to": "src/config.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/channels/declutter.ts",
+      "to": "src/config.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/channels/firstmate-uncensored.ts",
+      "to": "src/jobs/localomp.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/channels/firstmate.ts",
+      "to": "src/config.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/channels/fmclean.ts",
+      "to": "src/router/routedsummary.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/channels/fmclean.ts",
+      "to": "src/router/router.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/channels/fmhistory.ts",
+      "to": "src/board/masterqueue.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/channels/fmhistory.ts",
+      "to": "src/board/needsyou.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/channels/fmhistory.ts",
+      "to": "src/channels/fmsystem.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/channels/reactdone.ts",
+      "to": "src/board/queued.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/config.ts",
+      "to": "src/jobs/ompsession.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/config.ts",
+      "to": "src/router/fastroute-types.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/config.ts",
+      "to": "src/router/router.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/core/effect-runtime.ts",
+      "to": "src/core/turbo-log.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/core/redact.ts",
+      "to": "src/security/secrets.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/core/session-store.ts",
+      "to": "src/core/model-resolver.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/core/turbo-log.ts",
+      "to": "src/config.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/core/turbo-log.ts",
+      "to": "src/core/redact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/attach.ts",
+      "to": "src/config.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/attach.ts",
+      "to": "src/security/sandbox.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/blocks.ts",
+      "to": "src/format/links.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/chartrender.ts",
+      "to": "src/format/tablerender.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/chartrender.ts",
+      "to": "src/security/redact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/chartrender.ts",
+      "to": "src/security/secrets.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/copypost.ts",
+      "to": "src/format/split.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/earlier.ts",
+      "to": "src/ask/ask.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/links.ts",
+      "to": "src/format/mention.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/outbound.ts",
+      "to": "src/channels/fmguard.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/outbound.ts",
+      "to": "src/config.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/outbound.ts",
+      "to": "src/core/effect-runtime.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/outbound.ts",
+      "to": "src/core/redact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/outbound.ts",
+      "to": "src/core/turbo-log.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/outbound.ts",
+      "to": "src/format/blocks.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/outbound.ts",
+      "to": "src/format/links.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/outbound.ts",
+      "to": "src/format/split.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/outbound.ts",
+      "to": "src/format/tables.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/outbound.ts",
+      "to": "src/machines/outbound-delivery.machine.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/outbound.ts",
+      "to": "src/security/redact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/outbound.ts",
+      "to": "src/security/secrets.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/picturegate.ts",
+      "to": "src/format/chartrender.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/replytail.ts",
+      "to": "src/core/model-resolver.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/replytail.ts",
+      "to": "src/core/session-store.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/replytail.ts",
+      "to": "src/providers/provider.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/split.ts",
+      "to": "src/format/maskedlinks.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/tablerender.ts",
+      "to": "src/format/blocks.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/tablerender.ts",
+      "to": "src/ops/tailnet.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/tablerender.ts",
+      "to": "src/security/redact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/tablerender.ts",
+      "to": "src/security/secrets.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/http.ts",
+      "to": "src/ask/ask.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/http.ts",
+      "to": "src/ask/askgate.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/http.ts",
+      "to": "src/ask/asklink.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/http.ts",
+      "to": "src/ask/decider.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/http.ts",
+      "to": "src/channels/declutter.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/http.ts",
+      "to": "src/config.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/http.ts",
+      "to": "src/format/attach.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/http.ts",
+      "to": "src/format/picturegate.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/http.ts",
+      "to": "src/jobs/runfeed.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/http.ts",
+      "to": "src/ops/aar-queue.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/http.ts",
+      "to": "src/ops/triage.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/http.ts",
+      "to": "src/runtime/observability-http.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/compactbase.ts",
+      "to": "src/jobs/ctxmeter.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/ctxmeter.ts",
+      "to": "src/core/session-store.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/diagnose.ts",
+      "to": "src/jobs/heartbeat.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/diagnose.ts",
+      "to": "src/providers/shortage.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/diagnose.ts",
+      "to": "src/security/redact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/handoff.ts",
+      "to": "src/jobs/heartbeat.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/handoff.ts",
+      "to": "src/mirror/mirror.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/handoff.ts",
+      "to": "src/security/redact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/heartbeat.ts",
+      "to": "src/config.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/heartbeat.ts",
+      "to": "src/core/session-store.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/heartbeat.ts",
+      "to": "src/mirror/hostlabel.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/heartbeat.ts",
+      "to": "src/providers/shortage.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/heartbeat.ts",
+      "to": "src/security/redact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/jobinspect.ts",
+      "to": "src/jobs/quickreply.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/jobinspect.ts",
+      "to": "src/mirror/hostlabel.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/jobinspect.ts",
+      "to": "src/security/redact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/jobinspect.ts",
+      "to": "src/security/secrets.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/jobmatch.ts",
+      "to": "src/board/masterqueue.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/jobs/jobmatch.ts",
+      "to": "src/board/needsyou.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/jobmatch.ts",
+      "to": "src/router/router.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/jobmatch.ts",
+      "to": "src/security/redact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/jobqueue.ts",
+      "to": "src/channels/firstmate.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/jobqueue.ts",
+      "to": "src/core/effect-runtime.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/jobqueue.ts",
+      "to": "src/core/turbo-log.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/jobqueue.ts",
+      "to": "src/format/mention.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/jobqueue.ts",
+      "to": "src/jobs/quickreply.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/jobqueue.ts",
+      "to": "src/machines/mirror-pane.machine.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/jobstate.ts",
+      "to": "src/providers/ratelimit.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/localomp.ts",
+      "to": "src/format/split.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/localomp.ts",
+      "to": "src/mirror/hostlabel.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/omp.ts",
+      "to": "src/config.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/omp.ts",
+      "to": "src/core/model-resolver.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/omp.ts",
+      "to": "src/core/session-store.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/omp.ts",
+      "to": "src/core/turbo-log.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/omp.ts",
+      "to": "src/jobs/heartbeat.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/omp.ts",
+      "to": "src/jobs/ompsession.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/omp.ts",
+      "to": "src/providers/usage.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/omp.ts",
+      "to": "src/security/egress.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/omp.ts",
+      "to": "src/security/hostexec.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/omp.ts",
+      "to": "src/security/sandbox.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/omp.ts",
+      "to": "src/security/tunnels.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/ompsession.ts",
+      "to": "src/core/session-store.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/ompsession.ts",
+      "to": "src/providers/shortage.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/pending.ts",
+      "to": "src/ops/buildrev.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/queue.ts",
+      "to": "src/core/turbo-log.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/queue.ts",
+      "to": "src/jobs/jobstate.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/queue.ts",
+      "to": "src/machines/queue-orchestrator.machine.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/quickreply.ts",
+      "to": "src/channels/firstmate.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/quickreply.ts",
+      "to": "src/config.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/resumebtn.ts",
+      "to": "src/ops/maintpause.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/sessioncmds.ts",
+      "to": "src/format/mention.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/sessioncmds.ts",
+      "to": "src/jobs/ompsession.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/sessionrotate.ts",
+      "to": "src/core/session-store.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/sessionrotate.ts",
+      "to": "src/jobs/ctxmeter.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/stall.ts",
+      "to": "src/mirror/mirror-types.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/machines/registry.ts",
+      "to": "src/core/redact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/machines/registry.ts",
+      "to": "src/machines/ask-approval.machine.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/machines/registry.ts",
+      "to": "src/machines/card-lifecycle.machine.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/machines/registry.ts",
+      "to": "src/machines/card-start.machine.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/machines/registry.ts",
+      "to": "src/machines/mirror-pane.machine.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/machines/registry.ts",
+      "to": "src/machines/outbound-delivery.machine.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/machines/registry.ts",
+      "to": "src/machines/queue-orchestrator.machine.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/machines/registry.ts",
+      "to": "src/machines/router.machine.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/machines/registry.ts",
+      "to": "src/machines/run-turn.machine.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/ask/answershadow.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/ask/approvals.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/ask/ask.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/ask/askgate.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/ask/asklink.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/ask/askrows.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/ask/buttonjanitor.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/ask/decider.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/ask/decisionlog.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/ask/denybutton.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/ask/onemenu.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/ask/reask.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/ask/stalebutton.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/ask/tapfailed.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/ask/textanswer.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/board/autogrind.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/board/channelguide.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/board/dashlink.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/board/dropcards.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/board/fileclaims.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/board/finishedjobs.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/board/jobstart.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/board/master-queue-forward.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/board/masterqueue-types.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/board/masterqueue.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/board/needsyou.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/board/queued.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/board/queuestate.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/board/runningcollapse.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/board/stackqueue.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/board/tagquery.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/channels/declutter.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/channels/firstmate-uncensored.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/channels/firstmate.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/channels/fmclean.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/channels/fmguard.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/channels/fmsystem.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/channels/reactdone.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/channels/reactions.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/channels/threadfollow.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/config.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/core/model-resolver.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/core/redact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/core/turbo-log.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/format/attach.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/format/blocks.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/format/chartrender.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/format/copypost.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/format/earlier.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/format/links.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/format/mention.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/format/outbound.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/format/picturegate.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/format/replytail.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/format/tablerender.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/format/tickerlinks.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/http.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/jobs/cancel.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/jobs/compactbase.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/jobs/ctxmeter.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/jobs/diagnose.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/jobs/failcause.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/jobs/handoff.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/jobs/heartbeat.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/jobs/jobinspect.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/jobs/jobmatch.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/jobs/jobqueue.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/jobs/jobstate.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/jobs/localomp.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/jobs/omp.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/jobs/pending.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/jobs/queue.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/jobs/quickreply.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/jobs/replay.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/jobs/resumebtn.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/jobs/runfeed.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/jobs/sessioncmds.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/jobs/sessionrotate.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/jobs/stall.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/jobs/working.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/machines/mirror-pane.machine.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/main/board-helpers.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/main/card-actions.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/main/pane-inspect.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/main/pickup-messages.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/mirror/heeler.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/mirror/hostlabel.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/mirror/mirror.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/mirror/panestop.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/mirror/statuskeeper.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/mirror/statusreply.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/mirror/stopsync.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/ops/aar-queue.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/ops/alertpause.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/ops/automations.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/ops/buildrev.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/ops/crownlogin.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/ops/maintpause.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/ops/ownerntfy.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/ops/pauseall.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/ops/personalfeed.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/ops/rgb.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/ops/rigcmds.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/ops/rigstats.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/ops/tailscale-serve.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/ops/triage.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/pfeed/gmailparse.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/pfeed/gwsread.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/pfeed/store.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/providers/apifallback.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/providers/cyberreset.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/providers/limitwatch.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/providers/localmodel.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/providers/models.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/providers/preamble.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/providers/provider.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/providers/ratelimit.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/providers/shortage.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/providers/usage.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/providers/usagechannel.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/providers/venice.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/router/claudejudge.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/router/fastroute.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/router/routedsummary.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/router/router.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/router/stackcatalog.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/router/stackroute.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/router/warmlight.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/runtime/auto-decider-runtime.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/runtime/bot-machines.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/runtime/pause-yield.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/runtime/working-chrome.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/security/authdrops.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/security/policy.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/security/redact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/security/secretdrop.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/security/secretforms.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/security/secrets.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/security/shortcut.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/voice/callspeech.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/voice/speakedit.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/voice/speech.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/voice/spoken.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/voice/voice.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/voice/voicechat.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/voice/voicehead.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/voice/voicepick.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main/board-helpers.ts",
+      "to": "src/board/masterqueue-types.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/main/board-helpers.ts",
+      "to": "src/board/runningcollapse.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/main/board-helpers.ts",
+      "to": "src/board/stackqueue.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/main/board-helpers.ts",
+      "to": "src/jobs/runfeed.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main/board-helpers.ts",
+      "to": "src/mirror/mirror-types.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/main/card-actions.ts",
+      "to": "src/security/shortcut.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/main/pane-inspect.ts",
+      "to": "src/board/masterqueue-types.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/main/pane-inspect.ts",
+      "to": "src/jobs/jobinspect.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main/pane-inspect.ts",
+      "to": "src/jobs/quickreply.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main/pane-inspect.ts",
+      "to": "src/jobs/runfeed.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main/pane-inspect.ts",
+      "to": "src/mirror/mirror-types.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/main/pane-inspect.ts",
+      "to": "src/mirror/panestop.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main/pane-inspect.ts",
+      "to": "src/mirror/stopsync.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main/pane-inspect.ts",
+      "to": "src/security/redact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main/pane-inspect.ts",
+      "to": "src/security/secrets.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main/pickup-messages.ts",
+      "to": "src/ask/ask.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/main/pickup-messages.ts",
+      "to": "src/ask/buttonjanitor.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main/pickup-messages.ts",
+      "to": "src/http.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/main/pickup-messages.ts",
+      "to": "src/security/secretdrop.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main/pickup-messages.ts",
+      "to": "src/security/secretforms.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/mirror/heeler.ts",
+      "to": "src/config.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/mirror/hostlabel.ts",
+      "to": "src/security/redact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/mirror/mirror-overflow.ts",
+      "to": "src/channels/archivelimit.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/mirror/mirror-overflow.ts",
+      "to": "src/config.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/mirror/mirror-overflow.ts",
+      "to": "src/mirror/mirror-types.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/mirror/mirror-overflow.ts",
+      "to": "src/router/router.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/mirror/mirror-overflow.ts",
+      "to": "src/router/stackcatalog.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/mirror/mirror-overflow.ts",
+      "to": "src/router/stackcats.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/mirror/mirror-parsers.ts",
+      "to": "src/config.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/mirror/mirror-parsers.ts",
+      "to": "src/jobs/quickreply.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/mirror/mirror-parsers.ts",
+      "to": "src/mirror/mirror-types.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/mirror/mirror-parsers.ts",
+      "to": "src/router/stackemoji.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/mirror/mirror-progress.ts",
+      "to": "src/jobs/heartbeat.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/mirror/mirror-progress.ts",
+      "to": "src/mirror/hostlabel.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/mirror/mirror-progress.ts",
+      "to": "src/mirror/mirror-types.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/mirror/mirror-types.ts",
+      "to": "src/core/turbo-log.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/mirror/mirror-types.ts",
+      "to": "src/jobs/quickreply.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/mirror/mirror.ts",
+      "to": "src/config.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/mirror/mirror.ts",
+      "to": "src/core/effect-runtime.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/mirror/mirror.ts",
+      "to": "src/core/turbo-log.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/mirror/mirror.ts",
+      "to": "src/format/mention.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/mirror/mirror.ts",
+      "to": "src/jobs/heartbeat.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/mirror/mirror.ts",
+      "to": "src/jobs/jobqueue.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/mirror/mirror.ts",
+      "to": "src/jobs/quickreply.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/mirror/mirror.ts",
+      "to": "src/jobs/runfeed.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/mirror/mirror.ts",
+      "to": "src/jobs/stall.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/mirror/mirror.ts",
+      "to": "src/mirror/mirror-overflow.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/mirror/mirror.ts",
+      "to": "src/mirror/mirror-parsers.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/mirror/mirror.ts",
+      "to": "src/mirror/mirror-progress.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/mirror/mirror.ts",
+      "to": "src/mirror/mirror-types.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/mirror/mirror.ts",
+      "to": "src/mirror/statuskeeper.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/mirror/mirror.ts",
+      "to": "src/router/router.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/mirror/mirror.ts",
+      "to": "src/router/stackcats.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/mirror/mirror.ts",
+      "to": "src/router/stackemoji.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/mirror/statuskeeper.ts",
+      "to": "src/board/masterqueue.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/mirror/statusreply.ts",
+      "to": "src/board/runningcollapse.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/mirror/stopsync.ts",
+      "to": "src/board/queued.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ops/aar-queue.ts",
+      "to": "src/core/redact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ops/alertpause.ts",
+      "to": "src/providers/shortage.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ops/maintpause.ts",
+      "to": "src/providers/shortage.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ops/personalfeed.ts",
+      "to": "src/config.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/ops/personalfeed.ts",
+      "to": "src/format/mention.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ops/personalfeed.ts",
+      "to": "src/pfeed/caljob.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ops/personalfeed.ts",
+      "to": "src/pfeed/render.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ops/personalfeed.ts",
+      "to": "src/pfeed/send.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ops/personalfeed.ts",
+      "to": "src/pfeed/store.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ops/rigcmds.ts",
+      "to": "src/config.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ops/rigcmds.ts",
+      "to": "src/ops/crownswitch.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ops/rigcmds.ts",
+      "to": "src/ops/remindparse.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ops/rigcmds.ts",
+      "to": "src/ops/rigstats.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ops/triage.ts",
+      "to": "src/config.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ops/triage.ts",
+      "to": "src/providers/shortage.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/pfeed/caljob.ts",
+      "to": "src/pfeed/classify.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/pfeed/caljob.ts",
+      "to": "src/pfeed/gwsread.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/pfeed/caljob.ts",
+      "to": "src/pfeed/mailredact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/pfeed/caljob.ts",
+      "to": "src/pfeed/rules.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/pfeed/caljob.ts",
+      "to": "src/pfeed/store.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/pfeed/classify.ts",
+      "to": "src/jobs/failcause.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/pfeed/classify.ts",
+      "to": "src/pfeed/gwsread.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/pfeed/classify.ts",
+      "to": "src/pfeed/rules.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/pfeed/classify.ts",
+      "to": "src/router/fastroute.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/pfeed/gwsread.ts",
+      "to": "src/security/redact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/pfeed/mailjob.ts",
+      "to": "src/pfeed/classify.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/pfeed/mailjob.ts",
+      "to": "src/pfeed/gmailparse.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/pfeed/mailjob.ts",
+      "to": "src/pfeed/gwsread.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/pfeed/mailjob.ts",
+      "to": "src/pfeed/mailredact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/pfeed/mailjob.ts",
+      "to": "src/pfeed/rules.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/pfeed/mailjob.ts",
+      "to": "src/pfeed/store.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/pfeed/mailredact.ts",
+      "to": "src/security/redact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/pfeed/render.ts",
+      "to": "src/pfeed/mailredact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/pfeed/render.ts",
+      "to": "src/pfeed/rules.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/pfeed/render.ts",
+      "to": "src/pfeed/store.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/pfeed/rules.ts",
+      "to": "src/pfeed/mailredact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/providers/apifallback.ts",
+      "to": "src/ops/ownerntfy.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/providers/apifallback.ts",
+      "to": "src/providers/cyberreset.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/providers/cyberreset.ts",
+      "to": "src/channels/firstmate.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/providers/limitwatch.ts",
+      "to": "src/ops/rigstats.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/providers/localmodel.ts",
+      "to": "src/format/split.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/providers/models.ts",
+      "to": "src/core/effect-runtime.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/providers/models.ts",
+      "to": "src/core/model-resolver.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/providers/models.ts",
+      "to": "src/core/turbo-log.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/providers/models.ts",
+      "to": "src/providers/unrestricted.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/providers/preamble.ts",
+      "to": "src/config.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/providers/provider.ts",
+      "to": "src/core/model-resolver.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/providers/provider.ts",
+      "to": "src/core/session-store.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/providers/unrestricted.ts",
+      "to": "src/jobs/localomp.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/providers/usage.ts",
+      "to": "src/ops/rigstats.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/providers/usagechannel.ts",
+      "to": "src/providers/usage.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/providers/venice.ts",
+      "to": "src/jobs/localomp.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/router/fastroute.ts",
+      "to": "src/ask/ask.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/router/fastroute.ts",
+      "to": "src/board/dashlink.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/router/fastroute.ts",
+      "to": "src/format/outbound.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/router/fastroute.ts",
+      "to": "src/format/replytail.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/router/fastroute.ts",
+      "to": "src/format/tablerender.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/router/fastroute.ts",
+      "to": "src/router/fastroute-types.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/router/fastroute.ts",
+      "to": "src/security/redact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/router/routedsummary.ts",
+      "to": "src/router/claudejudge.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/router/router.ts",
+      "to": "src/jobs/jobstate.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/router/router.ts",
+      "to": "src/router/claudejudge.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/router/router.ts",
+      "to": "src/router/stackemoji.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/router/router.ts",
+      "to": "src/security/redact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/router/stackcatalog.ts",
+      "to": "src/router/router.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/router/stackcatalog.ts",
+      "to": "src/router/stackemoji.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/router/stackcats.ts",
+      "to": "src/router/router.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/router/stackcats.ts",
+      "to": "src/router/stackemoji.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/router/stackroute.ts",
+      "to": "src/board/masterqueue.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/router/stackroute.ts",
+      "to": "src/channels/fmsystem.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/router/stackroute.ts",
+      "to": "src/channels/threadfollow.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/router/stackroute.ts",
+      "to": "src/format/mention.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/router/stackroute.ts",
+      "to": "src/jobs/jobstate.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/router/stackroute.ts",
+      "to": "src/router/router.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/router/stackroute.ts",
+      "to": "src/router/stackcatalog.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/router/stackroute.ts",
+      "to": "src/router/stackemoji.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/router/warmlight.ts",
+      "to": "src/router/fastroute.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/runtime/auto-decider-runtime.ts",
+      "to": "src/core/turbo-log.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/runtime/bot-machines.ts",
+      "to": "src/core/turbo-log.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/runtime/bot-machines.ts",
+      "to": "src/machines/ask-approval.machine.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/runtime/bot-machines.ts",
+      "to": "src/machines/card-lifecycle.machine.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/runtime/bot-machines.ts",
+      "to": "src/machines/mirror-pane.machine.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/runtime/bot-machines.ts",
+      "to": "src/machines/outbound-delivery.machine.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/runtime/bot-machines.ts",
+      "to": "src/machines/queue-orchestrator.machine.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/runtime/bot-machines.ts",
+      "to": "src/machines/registry.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/runtime/bot-machines.ts",
+      "to": "src/machines/router.machine.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/runtime/bot-machines.ts",
+      "to": "src/machines/run-turn.machine.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/runtime/observability-http.ts",
+      "to": "src/core/redact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/runtime/observability-http.ts",
+      "to": "src/core/turbo-log.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/runtime/observability-http.ts",
+      "to": "src/machines/registry.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/runtime/pause-yield.ts",
+      "to": "src/core/redact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/runtime/pause-yield.ts",
+      "to": "src/core/turbo-log.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/runtime/working-chrome.ts",
+      "to": "src/core/effect-runtime.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/runtime/working-chrome.ts",
+      "to": "src/core/redact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/runtime/working-chrome.ts",
+      "to": "src/core/turbo-log.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/sandbox-cli.ts",
+      "to": "src/config.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/sandbox-cli.ts",
+      "to": "src/jobs/omp.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/security/authdrops.ts",
+      "to": "src/format/mention.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/security/egress.ts",
+      "to": "src/config.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/security/hostexec.ts",
+      "to": "src/security/sandbox.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/security/policy.ts",
+      "to": "src/config.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/security/redact.ts",
+      "to": "src/core/redact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/security/sandbox.ts",
+      "to": "src/ops/buildrev.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/security/secretdrop.ts",
+      "to": "src/ops/tailscale-serve.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/security/secretdrop.ts",
+      "to": "src/security/secretfields.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/security/secrets.ts",
+      "to": "src/security/sandbox.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/security/shortcut.ts",
+      "to": "src/ops/tailscale-serve.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/security/tunnels.ts",
+      "to": "src/security/sandbox.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/selftest.ts",
+      "to": "src/config.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/selftest.ts",
+      "to": "src/jobs/omp.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/selftest.ts",
+      "to": "src/providers/preamble.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/skilleval/grader.ts",
+      "to": "src/skilleval/policy.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/skilleval/grader.ts",
+      "to": "src/skilleval/suite.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/skilleval/grader.ts",
+      "to": "src/skilleval/types.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/skilleval/loop.ts",
+      "to": "src/skilleval/grader.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/skilleval/loop.ts",
+      "to": "src/skilleval/policy.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/skilleval/loop.ts",
+      "to": "src/skilleval/runner.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/skilleval/loop.ts",
+      "to": "src/skilleval/suite.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/skilleval/loop.ts",
+      "to": "src/skilleval/types.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/skilleval/omp-runner.ts",
+      "to": "src/skilleval/types.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/skilleval/policy.ts",
+      "to": "src/core/model-resolver.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/skilleval/report.ts",
+      "to": "src/skilleval/types.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/skilleval/runner.ts",
+      "to": "src/skilleval/grader.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/skilleval/runner.ts",
+      "to": "src/skilleval/policy.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/skilleval/runner.ts",
+      "to": "src/skilleval/suite.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/skilleval/runner.ts",
+      "to": "src/skilleval/types.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/skilleval/suite.ts",
+      "to": "src/skilleval/types.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/voice/callspeech.ts",
+      "to": "src/router/fastroute.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/voice/callspeech.ts",
+      "to": "src/voice/speech.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/voice/callspeech.ts",
+      "to": "src/voice/voicechat.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/voice/speakedit.ts",
+      "to": "src/ask/ask.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/voice/speakedit.ts",
+      "to": "src/format/outbound.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/voice/speech.ts",
+      "to": "src/config.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/voice/speech.ts",
+      "to": "src/voice/voicepick.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/voice/voicechat.ts",
+      "to": "src/voice/ogg.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/voice/voicechat.ts",
+      "to": "src/voice/segment.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/voice/voicechat.ts",
+      "to": "src/voice/speech.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/voice/voicechat.ts",
+      "to": "src/voice/voice.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/voice/voicechat.ts",
+      "to": "src/voice/voicedebug.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/voice/voicedebug.ts",
+      "to": "src/voice/ogg.ts",
+      "typeOnly": false
+    }
+  ]
+}

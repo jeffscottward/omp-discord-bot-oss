@@ -86,20 +86,20 @@ describe("card fm-gate-prefix-id-collision: canonical isGate / isUndatedGate par
     const link = (m: string) => `https://discord.com/channels/1/2/${m}`;
     const raw = JSON.stringify({
       items: [
-        { id: "gate-fp-fix", s: "waiting", t: "Normal fix", src: link("100000000000000337"), cts: 1_000 },
-        { id: "explicit-flag", s: "waiting", t: "Hold", gate: true, src: link("100000000000000338"), cts: 1_000 },
-        { id: "explicit-title", s: "waiting", t: "Gate: pause", src: link("100000000000000339"), cts: 1_000 },
-        { id: "expired-dated", s: "waiting", t: "Gate: Mon", until: "2020-01-01T00:00:00Z", src: link("100000000000000340"), cts: 1_000 },
-        { id: "future-dated", s: "waiting", t: "Gate: Future", until: "2099-01-01T00:00:00Z", src: link("100000000000000341"), cts: 1_000 },
+        { id: "gate-fp-fix", s: "waiting", t: "Normal fix", src: link("1450000000109051904"), cts: 1_000 },
+        { id: "explicit-flag", s: "waiting", t: "Hold", gate: true, src: link("1450000000113246208"), cts: 1_000 },
+        { id: "explicit-title", s: "waiting", t: "Gate: pause", src: link("1450000000117440512"), cts: 1_000 },
+        { id: "expired-dated", s: "waiting", t: "Gate: Mon", until: "2020-01-01T00:00:00Z", src: link("1450000000121634816"), cts: 1_000 },
+        { id: "future-dated", s: "waiting", t: "Gate: Future", until: "2099-01-01T00:00:00Z", src: link("1450000000125829120"), cts: 1_000 },
       ],
     });
     const parsed = parseCards(raw);
-    expect(matchCards(parsed, responseRefs(["100000000000000337", "100000000000000338", "100000000000000339", "100000000000000340", "100000000000000341"], []))).toEqual(["gate-fp-fix", "expired-dated"]);
+    expect(matchCards(parsed, responseRefs(["1450000000109051904", "1450000000113246208", "1450000000117440512", "1450000000121634816", "1450000000125829120"], []))).toEqual(["gate-fp-fix", "expired-dated"]);
 
     const sets = ["gate-fp-fix", "explicit-flag", "explicit-title", "expired-dated", "future-dated"].map((card) => ({
       card,
       at: 5_000,
-      menuIds: ["100000000000000342"],
+      menuIds: ["1450000000130023424"],
     }));
     expect([...matchAnsweredSets(parsed, sets).keys()]).toEqual(["gate-fp-fix", "expired-dated"]);
   });

@@ -2,7 +2,7 @@
 """Releasable-card auto-check & automatic owner-menu fallback (card autogrind-releasable-auto-check).
 
 Implements the owner's hard rule (2026-12-04,
-https://discord.com/channels/100000000000000103/100000000000000156/100000000000000157):
+https://discord.com/channels/1450000000008388608/1450000000272629760/1450000001304428544):
 1. Any `planned` (or eligible parked) card that is unblocked and NOT genuinely calendar-blocked
    (future `until` / future date / closed deploy window) or gated by a required owner gate
    (trading orders/arming, risk settings, money movement, security/credentials/access,
@@ -12,7 +12,7 @@ https://discord.com/channels/100000000000000103/100000000000000156/1000000000000
 2. Pure false-positive guard helpers shared with `scripts/fm-autogrind`:
    - `until_expired`: expired valid ISO `until` timestamp clears stale elapsed-time `TIME_GATE`
      and purely time-only `COND_GATE` matches.
-   - `scrub_non_crown_repo_lists`: strictly O(n) fail-closed scrubber for the repo slug `newsletter-cli`
+   - `scrub_non_crown_repo_lists`: strictly O(n) fail-closed scrubber for the repo slug `crown-cli`
      ONLY inside verified exclusion/left-out repo lists on non-Crown cards.
 """
 from __future__ import annotations
@@ -153,9 +153,9 @@ _COND_TIME_CLAUSE = re.compile(
 _CROWN_WORD_RE = re.compile(r"\bcrown\b", re.I)
 # Operational Crown terms: if any appear anywhere in text, fail closed (never scrub).
 _CROWN_OPS_RE = re.compile(
-    r"\b(?:crowncopy|crown[- ]?copier|"
+    r"\b(?:copybot|crown[- ]?copier|"
     r"crown\s+(?:macro|login|desk|session|sync|sizing|checklist|book|trade|trading|option|options|heal|renew|alert|alerts|copy|copier|bot|key|keys)|"
-    r"newsletter-cli\s+(?:login|session|renew|auth|sync|token|trade|copier|macro|fix|bug|broken))\b",
+    r"crown-cli\s+(?:login|session|renew|auth|sync|token|trade|copier|macro|fix|bug|broken))\b",
     re.I,
 )
 # Strictly exclusion/left-out repo-list headers ONLY (never inclusion headers like `GitHub repos:`).
@@ -165,9 +165,9 @@ _REPO_LIST_HDR = re.compile(
     re.I,
 )
 _SEG_END = re.compile(r"[.;\n]")
-# Strict single repo-slug item with optional short parenthetical note, e.g. `newsletter-cli`, `vertex-quant (no current PR runs)`.
+# Strict single repo-slug item with optional short parenthetical note, e.g. `crown-cli`, `vertex-quant (no current PR runs)`.
 _REPO_LIST_ITEM = re.compile(r"^\s*[a-z0-9][a-z0-9._/-]*(?:\s*\([^()\n]{1,60}\))?\s*$")
-_CROWN_CLI_TOKEN = re.compile(r"\bnewsletter-cli\b")
+_CROWN_CLI_TOKEN = re.compile(r"\bcrown-cli\b")
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
 _XML_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
@@ -218,10 +218,10 @@ def cond_gate_match(text: str, cond_re: re.Pattern[str], time_wait_cleared: bool
 
 
 def scrub_non_crown_repo_lists(text: str, card: dict[str, Any] | None = None) -> str:
-    """Strictly O(n) fail-closed scrubber for the repo slug `newsletter-cli` inside verified exclusion/left-out
+    """Strictly O(n) fail-closed scrubber for the repo slug `crown-cli` inside verified exclusion/left-out
     repo lists on non-Crown cards (e.g. CI workflow rollouts like `safo-review-sha-ci-rollout-more`).
     Never strips on inclusion headers, Crown id/title/area/stack/tags, or operational Crown terms."""
-    if not text or "newsletter-cli" not in text:
+    if not text or "crown-cli" not in text:
         return text
     c = card or {}
     card_meta = " ".join(str(c.get(k) or "") for k in ("id", "t", "area", "stack"))
@@ -233,7 +233,7 @@ def scrub_non_crown_repo_lists(text: str, card: dict[str, Any] | None = None) ->
         return text
 
     # Strictly O(n): partition into disjoint [.;\n] clauses and evaluate at most ONE header per clause
-    # containing `newsletter-cli`. Even 10,000 repeated `left out:` headers in one clause execute in O(n).
+    # containing `crown-cli`. Even 10,000 repeated `left out:` headers in one clause execute in O(n).
     out: list[str] = []
     pos = 0
     n = len(text)
@@ -242,11 +242,11 @@ def scrub_non_crown_repo_lists(text: str, card: dict[str, Any] | None = None) ->
         end_m = _SEG_END.search(text, pos)
         end = end_m.end() if end_m else n
         clause_end = end_m.start() if end_m else n
-        if text.find("newsletter-cli", pos, clause_end) != -1:
+        if text.find("crown-cli", pos, clause_end) != -1:
             hm = _REPO_LIST_HDR.search(text, pos, clause_end)
             if hm:
                 start = hm.end()
-                if text.find("newsletter-cli", start, clause_end) != -1:
+                if text.find("crown-cli", start, clause_end) != -1:
                     seg = text[start:clause_end]
                     items = seg.split(",")
                     if items and all(_REPO_LIST_ITEM.match(it) for it in items):
@@ -829,7 +829,7 @@ def ask_releasable(
     *,
     dry_run: bool = False,
     post_url: str = "http://127.0.0.1:47821/post",
-    channel_id: str = "100000000000000104",
+    channel_id: str = "1450000000025165824",
     fm_bin: str = "fm",
     now_ms_fn: Any = None,
     log_fn: Any = None,

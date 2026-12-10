@@ -117,7 +117,7 @@ export function renderStackSubQueue(opts: StackRunningOpts): StackSubQueueRender
     const first = String(Array.isArray(c.job) ? (c.job[0] ?? "") : c.job).trim();
     if (!first) continue;
     // Skip background services/timers: they are not Herdr/Boat job sessions.
-    if (/\.(service|timer)$/.test(first) || first.startsWith("remote-vps:")) continue;
+    if (/\.(service|timer)$/.test(first) || first.startsWith("remotevps:")) continue;
     if (cardStack(c, res) !== stack) continue;
 
     const trading = isTradingCard(c);

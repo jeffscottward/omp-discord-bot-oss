@@ -125,7 +125,7 @@ RECEIPT_SLACK_S = 120  # R11: a receipt this close to the last real change still
 VERIFIED_TXT = {"live": "live run", "tests": "tests", "typecheck": "typecheck only", "none": "not verified"}  # receipt --verified
 QCACHE = os.path.join(HOME, ".cache/fm-autoclear/answers.json")
 FM = _FM_BIN
-# Owner 2026-10-31 (msg 100000000000000101, card dashboard-autoflow): no area is exempt any more; trading/Vertex cards
+# Owner 2026-10-31 (msg 1450000000260046848, card dashboard-autoflow): no area is exempt any more; trading/Vertex cards
 # flow like every other card. FM_SKIP_AREAS (comma list) stays as an opt-in setting; default empty.
 SKIP_AREAS = {x.strip().lower() for x in (os.environ.get("FM_SKIP_AREAS") or "").split(",") if x.strip()}
 HOLD = os.path.join(HERE, "hold.json")  # owner holds: {"cards": {"<id>": "<reason>"}}; held cards are never auto-swept
@@ -511,7 +511,7 @@ def r20(it, acts):
     bullet = fm_decisions.whole_note(note, iid) + " → This card names an owner gate. How should it go on?"
     title = str(it.get("t") or "")
     head = f"🔐 Owner gate on card {iid}" + (f" ({title[:80]})" if title else "") + "."
-    # Card fm-menu-real-options (owner 2026-11-29, msg 100000000000000102): options name the card's own choices, else
+    # Card fm-menu-real-options (owner 2026-11-29, msg 1450000001166016512): options name the card's own choices, else
     # the gate and what a tap does; the question is marked as an owner gate so the bot never auto-decides it.
     kind = _gate_kind(it, note) or "owner-fact"
     menu = {"options": fm_decisions.gate_options(note, fm_gates.GATE_LABEL.get(kind, "")), "gate": kind}
@@ -670,9 +670,9 @@ def as_list(v):
 
 
 def unit_key(name):
-    """'remote-vps:market-watch-leaps-golive.service' -> ('remote-vps', 'market-watch-leaps-golive'); timers map to their service."""
+    """'remotevps:market-watch-leaps-golive.service' -> ('remotevps', 'market-watch-leaps-golive'); timers map to their service."""
     n, host = str(name).strip().lower(), None
-    if ":" in n and n.split(":", 1)[0] in ("rig", "remote-vps"):
+    if ":" in n and n.split(":", 1)[0] in ("rig", "remotevps"):
         host, n = n.split(":", 1)
     return host, re.sub(r"\.(service|timer)$", "", n)
 
@@ -772,8 +772,8 @@ def r11(it, rec, rms, items=None, live_ids=None, receipt_fn=None, orphan_map=Non
             for raw in [*ev_list, summ]:
                 for m in re.findall(r"https?://[^\s<>\"'\)\]]+", raw):
                     u = m.strip().rstrip(".,;:)")
-                    if "tail752186.ts.net" in u:
-                        u = u.replace("tail752186.ts.net", "example-tailnet.ts.net")
+                    if "tail000000.ts.net" in u:
+                        u = u.replace("tail000000.ts.net", "example-tailnet.ts.net")
                     if u and u not in seen_l:
                         seen_l.add(u); links.append(u)
             for raw in ev_list:
@@ -1036,7 +1036,7 @@ def _decide(it, ctx):
         if tags and not js["exists"] and not newer and s in ("open", "partial", "running") and (not ended or s == "running"):
             note = (re.sub(WORKING, "", MARKS.sub("", note).strip()) + f" [{ENDED}]").strip()
             acts.append(("set", [iid, "partial" if s == "running" else s, note], "R5 job gone"))
-            if not any(t.endswith((".service", ".timer")) or t.startswith("remote-vps:") for t in tags):
+            if not any(t.endswith((".service", ".timer")) or t.startswith("remotevps:") for t in tags):
                 # stop-sync (card dev-freeze-gate): a closed pane/tab ends the job everywhere (master queue row too)
                 acts.append(("field", [iid, "job", "-"], "R5 job unlinked"))
         elif s == "running" and js["exists"] and not js["live"] and not js["recent"] and not js.get("stall_wait"):
@@ -1505,7 +1505,7 @@ def test():
             {"id": "p5", "code": "NOACT", "tabLabel": "No data", "status": "working", "active": None}]
     svcs = [{"host": "rig", "unit": "crown-shorts-slow.service", "state": "running"},
             {"host": "rig", "unit": "kb-ig-daily-retry.service", "state": "waiting"},
-            {"host": "remote-vps", "unit": "market-watch-leaps-golive.service", "state": "waiting"}]
+            {"host": "remotevps", "unit": "market-watch-leaps-golive.service", "state": "waiting"}]
     q = "https://discord.com/channels/1/2/3"
     ctx = {"jobs": jobs, "jobs_ok": True, "item_jobs": {"w1": ["p1"], "w2": ["p1"]}, "services": svcs, "file": files.get, "now": now,
            "answer": lambda u: ("2", "Start review") if u == q else None, "unit": lambda u: "failed" if u == "bad.timer" else "active"}
@@ -1518,7 +1518,7 @@ def test():
     recs["rc3s"] = R("rc3s", "blocked", src="https://discord.com/channels/1/2/7")
     recs["rc3b"] = R("rc3b", "blocked", blockedBy=["card-a", "card-b"])
     recs["rc3u"] = R("rc3u", "blocked", until="2026-11-20T16:05-05:00")  # card fm-stuck-states-forensic (b)
-    recs["rc3w"] = R("rc3w", "blocked", window="remote-vps-deploy")
+    recs["rc3w"] = R("rc3w", "blocked", window="remotevps-deploy")
     recs["rc3x"] = R("rc3x", "blocked", summary="long " * 150, blockedBy=["rc3x", "cyc-b", "card-a", "ghost-z"])
     recs["rc3ql"] = R("rc3ql", "blocked", q=q)
     recs["rcX"] = R("other-card", "done")  # a receipt must name its own card
@@ -1583,7 +1583,7 @@ def test():
     ok(D(id="r5b", s="partial", job="IDL") == [])
     ok(D(id="r5c", s="partial", job="GONE", n=f"x [{ENDED}]") == [])
     a = D(id="r5u", s="running", job="GONE"); ok(("field", ["r5u", "job", "-"], "R5 job unlinked") in a, a)
-    ok(D(id="r5d", s="partial", job="remote-vps:market-watch-leaps-golive.service") == [])
+    ok(D(id="r5d", s="partial", job="remotevps:market-watch-leaps-golive.service") == [])
     ctx["run_ms"] = 1000
     ok(D(id="r5n", s="running", job="GONE", cts=2000) == [], "R5 waits when the card changed after the running.json snapshot")
     a = D(id="r5o", s="running", job="GONE", cts=500, n="working: X. y"); ok(a and a[0][1][1] == "partial", a)
@@ -1644,7 +1644,7 @@ def test():
     ok(any(x[0] == "set" and x[1][1] == "partial" and CHECK_FLAG in x[1][2] for x in a19b)
        and any(x[0] == "q" and x[1][1] == "-" for x in a19b)
        and any(x[0] == "action" and x[1][1] == "-" for x in a19b), f"R19 clears dead-q-only blocked card: {a19b}")
-    b19_ext = {**base, "id": "b19b", "s": "blocked", "q": "https://discord.com/channels/1/2/9", "action": ACT_Q, "blockedBy": ["ext:remote-vps"], "n": "x"}
+    b19_ext = {**base, "id": "b19b", "s": "blocked", "q": "https://discord.com/channels/1/2/9", "action": ACT_Q, "blockedBy": ["ext:remotevps"], "n": "x"}
     ctx19b["deadq"] = {"b19b|9": 2000.0}
     a19e = decide(b19_ext, ctx19b)
     ok(not any(x[0] == "set" for x in a19e) and ("q", ["b19b", "-"], "R19 dead owner link") in a19e
@@ -1674,7 +1674,7 @@ def test():
     ok(parse_answer("❓ Q\n1️⃣ Yes\n2️⃣ Later\n\n✅ ✏️ *already answered*") == ("Other", "already answered"), "typed Other answer counts")
     ok(not msg_link("https://discord.com/channels/1/2") and msg_link("https://discord.com/channels/1/2/3"), "a bare channel URL is not an owner link")
     ok(parse_answer("❓ Q\n1️⃣ a\n2️⃣ b") is None)
-    ok(unit_key("remote-vps:X.timer") == ("remote-vps", "x") and unit_key("kb-a.service") == (None, "kb-a"))
+    ok(unit_key("remotevps:X.timer") == ("remotevps", "x") and unit_key("kb-a.service") == (None, "kb-a"))
     # R9 queued: never back to waiting/open/blocked (stale read before the bot's fm set partial)
     ok(D(id="q1", s="waiting", queued="1", n="x") == [], "R7 must not re-set a queued card to waiting")
     ok(D(id="q2", s="open", queued="1", src="https://discord.com/channels/1/2/3") == [], "R7 must not re-set a queued card to open")
@@ -1690,7 +1690,7 @@ def test():
            P(id="i4o", blockedBy="open1"), P(id="i4d", blockedBy=["done1"]), P(id="i4u", blockedBy="no-such-card"),
            P(id="i5t", job="kb-ig-daily-retry.timer"), P(id="i5r", job="crown-shorts-slow.service"),
            P(id="i5i", job="IDL"), P(id="i5g", job="GONE"), P(id="i5j", job="JUST"), P(id="w1"),
-           P(id="i5h", job="rig:market-watch-leaps-golive.service"), P(id="i5q", job="remote-vps:market-watch-leaps-golive.timer"),
+           P(id="i5h", job="rig:market-watch-leaps-golive.service"), P(id="i5q", job="remotevps:market-watch-leaps-golive.timer"),
            P(id="i6", area="Trading"), P(id="i6g", area="trading", t="LEAPS go-live"), P(id="i7", s="running"), P(id="i8", queued="1"),
            P(id="i9h"), P(id="i9g", until="2099-01-01T00:00:00Z")]
     ctx["holds"] = {"i9h": "owner review"}
@@ -1763,12 +1763,12 @@ def test():
     ok(a[0][0] == "q" and a[1][1][1] == "partial", f"R2: an answered blocked card leaves Needs you: {a}")
     ok(not any(x[0] == "set" for x in D(id="bq3", s="blocked", q="https://discord.com/channels/1/2/9", action="do x")), "R16 keeps an existing action")
     ok(not any(x[1][1:2] == ["waiting"] for x in D(id="bq4", s="blocked", q="https://discord.com/channels/1/2/9", queued="1")), "R16 never moves a queued card")
-    ok(not any(x[0] == "set" for x in D(id="bq5", s="blocked", src="https://discord.com/channels/1/2/9", blockedBy=["ext:remote-vps"], n="w")), "R16 leaves an ext:-blocked card in Blocked")
+    ok(not any(x[0] == "set" for x in D(id="bq5", s="blocked", src="https://discord.com/channels/1/2/9", blockedBy=["ext:remotevps"], n="w")), "R16 leaves an ext:-blocked card in Blocked")
     a = D(id="rc3u", s="running")
     ok(a[0] == ("field", ["rc3u", "until", "2026-11-20T16:05-05:00"], "R11 receipt until") and a[1][1][1] == "partial"
        and a[1][1][2].endswith("[waits until 2026-11-20T16:05-05:00]"), a)
     a = D(id="rc3w", s="running")
-    ok(a[0][0] == "field" and a[0][1][:2] == ["rc3w", "until"] and "(remote-vps-deploy window)]" in a[1][1][2], a)
+    ok(a[0][0] == "field" and a[0][1][:2] == ["rc3w", "until"] and "(remotevps-deploy window)]" in a[1][1][2], a)
     a = D(id="rc3b", s="running")
     ok(a[0] == ("field", ["rc3b", "blockedBy", "card-a,card-b"], "R11 receipt blockedBy") and a[1][1][1] == "partial" and a[1][1][2].endswith("[blocked by card-a, card-b]"), a)
     ctx["items"] = [{"id": "rc3x"}, {"id": "card-a"}, {"id": "cyc-b", "blockedBy": ["rc3x"]}]
@@ -2119,7 +2119,7 @@ def test():
     ok(len(a20_w) == 1 and a20_w[0][0] == "decisions" and "R20" in a20_w[0][2], f"R20 waiting without q/action skips R7: {a20_w}")
     a20_b = decide({"id": "og-3", "s": "blocked", "risk": "paid-cost", "n": "Waiting on owner decision for paid plan."}, r20_base)
     ok(len(a20_b) == 1 and a20_b[0][0] == "decisions", f"R20 blocked without q/action: {a20_b}")
-    # Card fm-menu-real-options (owner 2026-11-29, msg 100000000000000102): the posted R20 menu shows the choices the
+    # Card fm-menu-real-options (owner 2026-11-29, msg 1450000001166016512): the posted R20 menu shows the choices the
     # note names, else options that name the gate and what a tap does; never "Accept as written". Marked as a gate.
     import tempfile
     DECISION_LEDGER = os.path.join(tempfile.mkdtemp(), "l20.json")
@@ -2162,8 +2162,8 @@ def test():
     ok(decide({"id": "vertex-charts-legend-overlap-375-deploy", "s": "backlog",
                "n": "Not fixed on the spot (owner-gate): Boat cloud sandbox has no RemoteVPS SSH access; exact-SHA full CI"}, r20_base) == [],
        "R20 ignores Boat SSH routing note 2 (no six-gate)")
-    ok(decide({"id": "remote-vps-kernel-watch", "s": "partial",
-               "n": "Waiting on Ubuntu fix release; remote-vps-kernel-watch.timer active. Alerts when released; then apt upgrade + reboot needs owner approval."}, r20_base) == [],
+    ok(decide({"id": "remotevps-kernel-watch", "s": "partial",
+               "n": "Waiting on Ubuntu fix release; remotevps-kernel-watch.timer active. Alerts when released; then apt upgrade + reboot needs owner approval."}, r20_base) == [],
        "R20 ignores external Ubuntu release wait (no six-gate)")
     ok(decide({"id": "portfolio-member-orders-403", "s": "backlog",
                "n": "Not fixed on the spot (owner-gate): PortfolioTabs/DraftsAndOrders touches order-screen gating; left out of UI feature-flags PR to preserve strict non-order scope"}, r20_base) == [],

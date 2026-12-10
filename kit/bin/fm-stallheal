@@ -2,7 +2,7 @@
 """fm-stallheal: find cards whose job pane stopped working or died on a terminal 429 and heal them
 (card fm-stalled-job-autoresume; card fm-ratelimit-dead-panes).
 
-Incident 2026-11-19 (owner, https://discord.com/channels/100000000000000103/100000000000000104/100000000000000109):
+Incident 2026-11-19 (owner, https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000876609536):
 card vertex-merge-p1-4-technicals, pane wB:p2CQ. OMP ended its turn with "Stopped waiting · 2 background jobs still
 running"; the background results never woke it.
 
@@ -257,7 +257,7 @@ def stall(card, rj, focused, now, healed=(), shared=(), pane_map=None, cmdlog=No
     state = card.get("s")
     if state not in ("running", "partial") or not card.get("job"):
         return None
-    if re.search(r"\.(service|timer)\b|remote-vps:", str(card.get("job"))):
+    if re.search(r"\.(service|timer)\b|remotevps:", str(card.get("job"))):
         return None
     ps = panes_for(card, rj)
     if len(ps) != 1:
@@ -731,7 +731,7 @@ def admission(card, now=None, usage=None):
         crown_on = open(CROWN_FLAG, encoding="utf-8").read().strip().lower() in ("on", "1", "true", "yes")
     except OSError:
         crown_on = False  # unreadable = off (owner: Crown is all on or all off)
-    if not crown_on and re.search(r"crown", f"{card.get('id')} {card.get('t')} {card.get('area')}", re.I):  # crowncopy-* too
+    if not crown_on and re.search(r"crown", f"{card.get('id')} {card.get('t')} {card.get('area')}", re.I):  # copybot-* too
         return "Crown is off"
     if usage is None and os.environ.get("FM_STALL_USAGE") == "ok":
         usage = lambda: (False, "test")  # noqa: E731  tests: no omp usage call
@@ -1515,8 +1515,8 @@ def test():
            "FM_DASHBOARD_URL": "https://dash.test/reports/firstmate/",
            "FM_SPAWN_AGENTS": os.path.join(d, "agents.json")}
     json.dump([
-        {"machine": "rig", "paneId": "wB:p2CQ", "channelId": "100000000000000110", "archived": False},
-        {"machine": "rig", "paneId": "wB:pIDLE", "channelId": "100000000000000111", "archived": False},
+        {"machine": "rig", "paneId": "wB:p2CQ", "channelId": "1450000001191182336", "archived": False},
+        {"machine": "rig", "paneId": "wB:pIDLE", "channelId": "1450000001195376640", "archived": False},
     ], open(os.path.join(d, "agents.json"), "w"))
     def go(at, stale=False, extra_env=None):
         rj["jobsAt"] = rj["generated"] = iso(at - (3600 if stale else 30))
@@ -1539,12 +1539,12 @@ def test():
     inc_post = next((p for p in posts_c1 if "vertex-merge-p1-4-technicals" in p), "")
     idle_post = next((p for p in posts_c1 if "idle-pane" in p), "")
     ok(inc_post.startswith("🔁 **Auto-resumed stalled job**\n")
-       and "- 💬 **Job:** <#100000000000000110>" in inc_post
+       and "- 💬 **Job:** <#1450000001191182336>" in inc_post
        and "- **Card:** ⚓ [Card ↗](<https://dash.test/reports/firstmate/?item=vertex-merge-p1-4-technicals>)" in inc_post
        and f"- 🔀 **PR:** [PR #324 ↗](<{pr}>) (CI failed)" in inc_post
        and "⚓ item:" not in inc_post and "card vertex-merge-p1-4-technicals" not in inc_post,
        f"auto-resume post renders clean bullet list of clickable links: {inc_post}")
-    ok("- 💬 **Job:** <#100000000000000111>" in idle_post
+    ok("- 💬 **Job:** <#1450000001195376640>" in idle_post
        and "- **Card:** ⚓ [Card ↗](<https://dash.test/reports/firstmate/?item=idle-pane>)" in idle_post
        and "🔀 **PR:**" not in idle_post and "no PR" in idle_post
        and "⚓ item:" not in idle_post,

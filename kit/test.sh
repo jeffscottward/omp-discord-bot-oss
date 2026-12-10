@@ -61,7 +61,7 @@ s() { skip+=("$1"); echo "skip $1: $2"; }
 has() { command -v "$1" >/dev/null 2>&1; }
 
 echo "== syntax"
-SH=("$KIT/install.sh" "$KIT/test.sh" "$KIT/bin/firstmate-tests" "$KIT/bin/longjob" "$KIT/bin/md2pdf")
+SH=("$KIT/install.sh" "$KIT/test.sh" "$KIT/bin/firstmate-tests" "$KIT/bin/longjob" "$KIT/bin/md2pdf" "$KIT/bin/skill-eval")
 for f in "${SH[@]}"; do t "bash -n $(basename "$f")" bash -n "$f"; done
 if shellcheck --version >/dev/null 2>&1; then t "shellcheck" shellcheck -S warning "${SH[@]}"; else s shellcheck "not installed"; fi
 PY=("$KIT/bin/fm" "$KIT/bin/fm-autoclear" "$KIT/bin/fm-boatguard" "$KIT/bin/fm-stallheal" "$KIT/bin/fm-jobwatch" "$KIT/bin/fm-tabwatch" "$KIT/bin/firstmate-sweep" "$KIT/bin/auth-pane"
@@ -105,7 +105,7 @@ t "fm needs leaves out a card without a live owner step" sh -c "! FM_ITEMS='$SCR
 t "fm needs" sh -c "FM_ITEMS='$SCRATCH/needs-items.json' python3 '$KIT/bin/fm' q needs-your-step https://discord.com/channels/1/2/105 >/dev/null && FM_ITEMS='$SCRATCH/needs-items.json' FM_BOT_STATE_DIR='$SCRATCH/bot' python3 '$KIT/bin/fm' needs | grep -q needs-your-step"
 t "fm set" sh -c "FM_BY=kit-test python3 '$KIT/bin/fm' set plain-progress done 'smoke test' && python3 '$KIT/bin/fm' get plain-progress | grep -q '\"by\": \"kit-test\"'"
 mkdir -p "$SCRATCH/fakegh"; printf '#!/bin/sh\necho "{\\"state\\":\\"MERGED\\",\\"mergedAt\\":\\"t\\",\\"mergeCommit\\":{\\"oid\\":\\"abcdef1\\"}}"\n' > "$SCRATCH/fakegh/gh"; chmod +x "$SCRATCH/fakegh/gh"
-export FM_PR_OWNERS="owner,ExampleOrg,o" FM_PR_CHECKOUT_ROOT="$SCRATCH/no-checkouts"
+export FM_PR_OWNERS="owner,ExampleOrgAI,o" FM_PR_CHECKOUT_ROOT="$SCRATCH/no-checkouts"
 t "fm-prwatch --dry-run" sh -c "python3 '$KIT/bin/fm' field pick-theme l https://github.com/o/r/pull/1 >/dev/null && PATH='$SCRATCH/fakegh':\$PATH python3 '$KIT/bin/fm-prwatch' --dry-run | grep -q 'merged abcdef1'"
 mkdir -p "$SCRATCH/fakegh2"; printf '#!/bin/sh\necho "{\\"state\\":\\"MERGED\\",\\"mergedAt\\":\\"2026-01-01T00:00:00Z\\",\\"mergeCommit\\":{\\"oid\\":\\"abcdef1\\"}}"\n' > "$SCRATCH/fakegh2/gh"; chmod +x "$SCRATCH/fakegh2/gh"
 t "fm-prwatch keeps a card with a blocked receipt after merge" sh -c "FM_BY=kit-test python3 '$KIT/bin/fm' set plain-progress partial 'receipt test' >/dev/null && python3 '$KIT/bin/fm' field plain-progress l https://github.com/o/r/pull/2 >/dev/null && echo '{\"card\":\"plain-progress\",\"result\":\"blocked\",\"tsMs\":1893456000000}' > '$FM/receipts/plain-progress.json' && PATH='$SCRATCH/fakegh2':\$PATH python3 '$KIT/bin/fm-prwatch' --dry-run > '$SCRATCH/prw.out'; rm -f '$FM/receipts/plain-progress.json'; grep -q 'plain-progress: receipt blocked after merge' '$SCRATCH/prw.out'"

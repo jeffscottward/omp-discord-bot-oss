@@ -1,0 +1,1 @@
+Run an AAR on this clean run: Migrating the SQLite queue to WAL mode plus `busy_timeout = 5000` eliminated all SQLITE_BUSY errors under 4 parallel workers, and running `PRAGMA quick_check` before and after confirmed zero corruption.

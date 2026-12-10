@@ -246,8 +246,8 @@ class TestRetargetE2E(unittest.TestCase):
                 "n": "Receipt done",
             },
             {
-                "id": "safo-review-sha-ci-config-glen-ross-title-factory",
-                "t": "Wire review-freshness job into glen-ross-title-factory.yml",
+                "id": "safo-review-sha-ci-config-example-org-title-factory",
+                "t": "Wire review-freshness job into example-org-title-factory.yml",
                 "area": "meta-dev",
                 "stack": "meta-dev",
                 "s": "partial",
@@ -266,7 +266,7 @@ class TestRetargetE2E(unittest.TestCase):
         self.assertIn("would retarget blockedBy", rdry.stdout)
         items_after_dry = self.read_items()
         self.assertNotIn("orphan-pr-omp-discord-bot-257", items_after_dry)
-        self.assertEqual(items_after_dry["safo-review-sha-ci-config-glen-ross-title-factory"]["blockedBy"],
+        self.assertEqual(items_after_dry["safo-review-sha-ci-config-example-org-title-factory"]["blockedBy"],
                          "autogrind-route-ci-config-to-rig")
 
         # 2. Real fm-orphanheal creates orphan-pr-omp-discord-bot-257 AND retargets dependent in one pass
@@ -276,7 +276,7 @@ class TestRetargetE2E(unittest.TestCase):
         items = self.read_items()
         self.assertIn("orphan-pr-omp-discord-bot-257", items)
         self.assertEqual(items["orphan-pr-omp-discord-bot-257"]["s"], "planned")
-        dep = items["safo-review-sha-ci-config-glen-ross-title-factory"]
+        dep = items["safo-review-sha-ci-config-example-org-title-factory"]
         self.assertEqual(dep["blockedBy"], "orphan-pr-omp-discord-bot-257")
         self.assertTrue(dep["n"].endswith("[blocked by orphan-pr-omp-discord-bot-257]"), dep["n"])
 
@@ -289,7 +289,7 @@ class TestRetargetE2E(unittest.TestCase):
         # 4. fm-autoclear keeps dependent blocked while orphan-pr-omp-discord-bot-257 is planned (no premature R15)
         rac1 = subprocess.run([sys.executable, AUTOCLEAR], env=env, capture_output=True, text=True)
         self.assertEqual(rac1.returncode, 0, rac1.stderr)
-        dep = self.read_items()["safo-review-sha-ci-config-glen-ross-title-factory"]
+        dep = self.read_items()["safo-review-sha-ci-config-example-org-title-factory"]
         self.assertEqual(dep["blockedBy"], "orphan-pr-omp-discord-bot-257")
         self.assertIn("[blocked by orphan-pr-omp-discord-bot-257]", dep["n"])
         self.assertNotIn("[blocker done; needs check]", dep["n"])
@@ -304,7 +304,7 @@ class TestRetargetE2E(unittest.TestCase):
             json.dump(raw, f)
         rac2 = subprocess.run([sys.executable, AUTOCLEAR], env=env, capture_output=True, text=True)
         self.assertEqual(rac2.returncode, 0, rac2.stderr)
-        dep = self.read_items()["safo-review-sha-ci-config-glen-ross-title-factory"]
+        dep = self.read_items()["safo-review-sha-ci-config-example-org-title-factory"]
         self.assertIn("[blocker done; needs check]", dep["n"])
 
     def test_autoclear_same_run_r11_done_postpass_and_holds(self):
@@ -462,7 +462,7 @@ class TestRetargetE2E(unittest.TestCase):
             {"id": "autogrind-route-ci-config-to-rig", "t": "Route ci-config to rig", "area": "meta-dev", "s": "done", "l": mr257},
             {"id": "orphan-pr-omp-discord-bot-257", "t": "Finish PR #257", "area": "meta-dev", "s": "planned", "l": mr257},
             {
-                "id": "safo-review-sha-ci-config-glen-ross-title-factory",
+                "id": "safo-review-sha-ci-config-example-org-title-factory",
                 "t": "Wire review-freshness job",
                 "area": "meta-dev",
                 "s": "partial",
@@ -473,7 +473,7 @@ class TestRetargetE2E(unittest.TestCase):
         r = subprocess.run([sys.executable, AUTOCLEAR], env=self.base_env(), capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         items = self.read_items()
-        dep = items["safo-review-sha-ci-config-glen-ross-title-factory"]
+        dep = items["safo-review-sha-ci-config-example-org-title-factory"]
         self.assertEqual(dep["blockedBy"], "orphan-pr-omp-discord-bot-257")
         # Immutable blocked receipt still cites the original done blocker; pickup_reason must wait for orphan-pr-*.
         receipts = {
@@ -499,19 +499,19 @@ class TestRetargetE2E(unittest.TestCase):
     def test_orphanheal_partial_dependent_with_own_open_pr_no_spurious_orphan(self):
         """Partial dependent D with its own open PR #52 must not spawn orphan-pr-*-52 when blocker B has open MR !257."""
         mr257 = "https://omarchy-rig.example-tailnet.ts.net:8446/owner/omp-discord-bot/-/merge_requests/257"
-        pr52 = "https://github.com/owner/glen-ross-title-factory/pull/52"
+        pr52 = "https://github.com/owner/example-org-title-factory/pull/52"
         gh_fx = os.path.join(self.fmdir, "gh-pr52.json")
         with open(gh_fx, "w") as f:
             json.dump({
                 "gitlab:owner/omp-discord-bot#257": "OPEN",
-                "owner/glen-ross-title-factory#52": "OPEN",
+                "owner/example-org-title-factory#52": "OPEN",
             }, f)
         env = self.base_env({"FM_ORPHAN_GH": gh_fx})
 
         # Subcase A: orphan-pr-omp-discord-bot-257 does not exist yet, and partial dependent D appears BEFORE done blocker B.
         self.write_items([
             {
-                "id": "safo-review-sha-ci-config-glen-ross-title-factory",
+                "id": "safo-review-sha-ci-config-example-org-title-factory",
                 "t": "Wire review-freshness job",
                 "area": "meta-dev",
                 "stack": "meta-dev",
@@ -533,20 +533,20 @@ class TestRetargetE2E(unittest.TestCase):
         rdry = subprocess.run([sys.executable, ORPHANHEAL, "--no-sweep", "--dry-run"], env=env, capture_output=True, text=True)
         self.assertEqual(rdry.returncode, 0, rdry.stderr)
         self.assertIn("orphan-pr-omp-discord-bot-257", rdry.stdout)
-        self.assertNotIn("orphan-pr-glen-ross-title-factory-52", rdry.stdout)
+        self.assertNotIn("orphan-pr-example-org-title-factory-52", rdry.stdout)
 
         r = subprocess.run([sys.executable, ORPHANHEAL, "--no-sweep"], env=env, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         items = self.read_items()
         self.assertIn("orphan-pr-omp-discord-bot-257", items)
-        self.assertNotIn("orphan-pr-glen-ross-title-factory-52", items)
-        self.assertEqual(items["safo-review-sha-ci-config-glen-ross-title-factory"]["blockedBy"],
+        self.assertNotIn("orphan-pr-example-org-title-factory-52", items)
+        self.assertEqual(items["safo-review-sha-ci-config-example-org-title-factory"]["blockedBy"],
                          "orphan-pr-omp-discord-bot-257")
 
         # Subcase B: orphan-pr-omp-discord-bot-257 already exists before fm-orphanheal runs, while D still points at B.
         self.write_items([
             {
-                "id": "safo-review-sha-ci-config-glen-ross-title-factory",
+                "id": "safo-review-sha-ci-config-example-org-title-factory",
                 "t": "Wire review-freshness job",
                 "area": "meta-dev",
                 "stack": "meta-dev",
@@ -576,21 +576,21 @@ class TestRetargetE2E(unittest.TestCase):
         r2 = subprocess.run([sys.executable, ORPHANHEAL, "--no-sweep"], env=env, capture_output=True, text=True)
         self.assertEqual(r2.returncode, 0, r2.stderr)
         items2 = self.read_items()
-        self.assertNotIn("orphan-pr-glen-ross-title-factory-52", items2)
-        self.assertEqual(items2["safo-review-sha-ci-config-glen-ross-title-factory"]["blockedBy"],
+        self.assertNotIn("orphan-pr-example-org-title-factory-52", items2)
+        self.assertEqual(items2["safo-review-sha-ci-config-example-org-title-factory"]["blockedBy"],
                          "orphan-pr-omp-discord-bot-257")
 
     def test_orphanheal_multi_pr_done_blocker_keeps_all_orphans_and_blocks_partial_pr(self):
         """A done blocker with 2 open PRs retargets dependent to BOTH orphan-pr-* cards (both new, or 1 existing + 1 new)."""
         pr10 = "https://github.com/owner/omp-discord-bot/pull/10"
         pr11 = "https://github.com/owner/omp-discord-bot/pull/11"
-        pr52 = "https://github.com/owner/glen-ross-title-factory/pull/52"
+        pr52 = "https://github.com/owner/example-org-title-factory/pull/52"
         gh_fx = os.path.join(self.fmdir, "gh-multi.json")
         with open(gh_fx, "w") as f:
             json.dump({
                 "owner/omp-discord-bot#10": "OPEN",
                 "owner/omp-discord-bot#11": "OPEN",
-                "owner/glen-ross-title-factory#52": "OPEN",
+                "owner/example-org-title-factory#52": "OPEN",
             }, f)
         env = self.base_env({"FM_ORPHAN_GH": gh_fx})
 
@@ -630,7 +630,7 @@ class TestRetargetE2E(unittest.TestCase):
         items1 = self.read_items()
         self.assertIn("orphan-pr-omp-discord-bot-10", items1)
         self.assertIn("orphan-pr-omp-discord-bot-11", items1)
-        self.assertNotIn("orphan-pr-glen-ross-title-factory-52", items1)
+        self.assertNotIn("orphan-pr-example-org-title-factory-52", items1)
         self.assertEqual(items1["dep-partial"]["blockedBy"],
                          ["orphan-pr-omp-discord-bot-10", "orphan-pr-omp-discord-bot-11"])
         self.assertIn("[blocked by orphan-pr-omp-discord-bot-10, orphan-pr-omp-discord-bot-11]",
@@ -667,7 +667,7 @@ class TestRetargetE2E(unittest.TestCase):
         self.assertEqual(r2.returncode, 0, r2.stderr)
         items2 = self.read_items()
         self.assertIn("orphan-pr-omp-discord-bot-11", items2)
-        self.assertNotIn("orphan-pr-glen-ross-title-factory-52", items2)
+        self.assertNotIn("orphan-pr-example-org-title-factory-52", items2)
         self.assertEqual(set(items2["dep-partial"]["blockedBy"]),
                          {"orphan-pr-omp-discord-bot-10", "orphan-pr-omp-discord-bot-11"})
         self.assertEqual(len(items2["dep-partial"]["blockedBy"]), 2)

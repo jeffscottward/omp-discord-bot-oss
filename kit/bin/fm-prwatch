@@ -66,7 +66,7 @@ LOG = os.environ.get("FM_PRWATCH_LOG") or os.path.join(_FM_DIR, "prwatch.log")
 PRSTATE = os.environ.get("FM_PRWATCH_PRSTATE") or os.path.join(os.path.dirname(ITEMS), "prstate.json")
 STATE = os.environ.get("FM_PRWATCH_STATE") or os.path.expanduser("~/.cache/fm-prwatch/state.json")
 # 2026-11-03 (card fm-prwatch-foreign-pr): only PRs in repos the owner controls change cards.
-OWNERS = {o.strip().lower() for o in (os.environ.get("FM_PR_OWNERS") or "owner,ExampleOrg").split(",") if o.strip()}
+OWNERS = {o.strip().lower() for o in (os.environ.get("FM_PR_OWNERS") or "owner,ExampleOrgAI").split(",") if o.strip()}
 # Opt-in: ~/Github also holds clones of upstream repos (tools/*), so a checkout alone does not prove ownership.
 CHECKOUT_ROOT = os.environ.get("FM_PR_CHECKOUT_ROOT") or ""
 _LOCAL = None
@@ -443,7 +443,7 @@ def job_live(item):
     jobs = [str(x).strip() for x in (raw if isinstance(raw, list) else re.split(r"[,\n]", str(raw or ""))) if str(x).strip()]
     if not jobs:
         return item.get("s") == "running"
-    if any(re.search(r"\.(timer|service)$|^remote-vps:", x) for x in jobs):
+    if any(re.search(r"\.(timer|service)$|^remotevps:", x) for x in jobs):
         return True  # unit jobs are not tracked here
     try:
         rj = json.load(open(RUNNING))

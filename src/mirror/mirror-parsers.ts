@@ -45,19 +45,26 @@ export function sh(ssh: string | null, script: string, timeoutMs = 15_000): Prom
  */
 const TOPIC_EMOJI: [RegExp, string][] = [
   [/firstmate/, "👷‍♂️"], [/fxplex/, "🛠️"], [/reel|insta/, "📱"], [/kb-|knowledge/, "📚"], [/vertex|roboquant|backtest|quant/, "📊"],
-  [/reentry|ibkr|leaps|rally|crown|trading|kobeissi|market/, "💹"], [/glen-ross|real-estate|student-loan/, "🏠"],
+  [/reentry|ibkr|leaps|rally|crown|trading|kobeissi|market/, "💹"], [/example-org|real-estate|student-loan/, "🏠"],
   [/inception|film|movie|debate/, "🎬"], [/local-omp|local-model/, "🧠"], [/self-healing|harness|bot|omp/, "🧰"], [/game|halo|goldeneye/, "🎮"],
 ];
 /** Owner 2026-10-17: sort channels in a category by emoji group (TOPIC_EMOJI order), then by name. */
 /**
- * Category order: pinned channels at the very top in exact order (📋-master-queue, FIRSTMATE, 📊-usage)
- * when present in the category (owner 2026-12-06, card master-queue-channel-top-order), followed by
+ * Category order: pinned channels at the very top in exact order (📋-master-queue, FIRSTMATE, ✅-finished-jobs,
+ * 📊-usage, 🔐-auth-drops) when present in the category (owner 2026-12-09, card finished-jobs-channel), followed by
  * remaining channels sorted by emoji group, then name.
  */
-export function sortedChannelIds(chans: { id: string; name: string }[], firstmateId: string, usageId: string, masterQueueId = ""): string[] {
+export function sortedChannelIds(
+  chans: { id: string; name: string }[],
+  firstmateId: string,
+  usageId: string,
+  masterQueueId = "",
+  finishedJobsId = "",
+  authDropsId = "",
+): string[] {
   const ids = [...chans].sort((a, b) => sortKey(a.name).localeCompare(sortKey(b.name))).map((c) => c.id);
   const pinned: string[] = [];
-  for (const id of [masterQueueId, firstmateId, usageId]) {
+  for (const id of [masterQueueId, firstmateId, finishedJobsId, usageId, authDropsId]) {
     if (id && ids.includes(id) && !pinned.includes(id)) pinned.push(id);
   }
   if (!pinned.length) return ids;

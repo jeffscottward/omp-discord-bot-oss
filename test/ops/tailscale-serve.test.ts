@@ -169,7 +169,7 @@ describe("sameOriginRefusal", () => {
 });
 
 describe("tailscaleCallerRefusal", () => {
-  const selfIps = () => ["127.0.0.1", "::1", "100.74.219.10", "fd7a:115c:a1e0::682d:db0b", "fe80::1%tailscale0"];
+  const selfIps = () => ["127.0.0.1", "::1", "100.64.0.10", "fd7a:115c:a1e0::1000:000a", "fe80::1%tailscale0"];
   const mkReq = (h: Record<string, string>) => new Request("http://localhost/", { headers: h });
 
   test("allows remote tailnet IPv4 and IPv6 peers for the configured owner login", () => {
@@ -184,7 +184,7 @@ describe("tailscaleCallerRefusal", () => {
   });
 
   test("rejects missing, comma-separated, bracketed, zoned, port-suffixed, and non-tailnet X-Forwarded-For", () => {
-    for (const bad of ["", "100.64.0.2, 100.74.219.10", "[100.64.0.2]", "[::1]", "100.64.0.2:443", "fe80::1%eth0", "not-an-ip", "010.0.0.1"]) {
+    for (const bad of ["", "100.64.0.2, 100.64.0.10", "[100.64.0.2]", "[::1]", "100.64.0.2:443", "fe80::1%eth0", "not-an-ip", "010.0.0.1"]) {
       const r = tailscaleCallerRefusal(mkReq({ "tailscale-user-login": "owner@example.com", "x-forwarded-for": bad }), "owner@example.com", selfIps);
       expect(r?.reason).toBe("bad-xff");
     }
@@ -196,13 +196,13 @@ describe("tailscaleCallerRefusal", () => {
 
   test("rejects self-node IPv4, IPv6 (compressed & expanded), and IPv4-mapped IPv6 (dotted & hex)", () => {
     for (const self of [
-      "100.74.219.10",
-      "::ffff:100.74.219.10",
-      "::ffff:644a:db0a",
-      "0:0:0:0:0:ffff:100.74.219.10",
-      "0:0:0:0:0:ffff:644a:db0a",
-      "fd7a:115c:a1e0::682d:db0b",
-      "FD7A:115C:A1E0:0:0:0:682D:DB0B",
+      "100.64.0.10",
+      "::ffff:100.64.0.10",
+      "::ffff:6440:000a",
+      "0:0:0:0:0:ffff:100.64.0.10",
+      "0:0:0:0:0:ffff:6440:000a",
+      "fd7a:115c:a1e0::1000:000a",
+      "FD7A:115C:A1E0:0:0:0:1000:000A",
     ]) {
       const r = tailscaleCallerRefusal(mkReq({ "tailscale-user-login": "owner@example.com", "x-forwarded-for": self }), "owner@example.com", selfIps);
       expect(r?.reason).toBe("self-node");
@@ -213,10 +213,10 @@ describe("tailscaleCallerRefusal", () => {
     const noTs = () => ["127.0.0.1", "192.168.1.159"];
     expect(tailscaleCallerRefusal(mkReq({ "tailscale-user-login": "owner@example.com", "x-forwarded-for": "100.64.0.2" }), "owner@example.com", noTs)?.reason).toBe("no-local-tailnet-ip");
     // IPv4-only local interfaces must fail closed for an IPv6 peer (prevents IPv6 self-hairpin during dual-stack bring-up)
-    const v4Only = () => ["127.0.0.1", "100.74.219.10"];
+    const v4Only = () => ["127.0.0.1", "100.64.0.10"];
     expect(tailscaleCallerRefusal(mkReq({ "tailscale-user-login": "owner@example.com", "x-forwarded-for": "fd7a:115c:a1e0::1" }), "owner@example.com", v4Only)?.reason).toBe("no-local-tailnet-ip");
     // IPv6-only local interfaces must fail closed for an IPv4 peer (and IPv4-mapped IPv6)
-    const v6Only = () => ["::1", "fd7a:115c:a1e0::682d:db0b"];
+    const v6Only = () => ["::1", "fd7a:115c:a1e0::1000:000a"];
     expect(tailscaleCallerRefusal(mkReq({ "tailscale-user-login": "owner@example.com", "x-forwarded-for": "100.64.0.2" }), "owner@example.com", v6Only)?.reason).toBe("no-local-tailnet-ip");
     expect(tailscaleCallerRefusal(mkReq({ "tailscale-user-login": "owner@example.com", "x-forwarded-for": "::ffff:100.64.0.2" }), "owner@example.com", v6Only)?.reason).toBe("no-local-tailnet-ip");
   });
