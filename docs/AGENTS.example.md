@@ -1,6 +1,6 @@
 # Agent Operating Rules (Sanitized Template)
 
-Copy this file to `~/.omp/agent/AGENTS.md` (or your project root) and customize host names, paths, and safety gates for your setup.
+Copy this file to `~/.omp/agent/AGENTS.md` (or your project root) and customize host names, paths, and safety gates for your setup. Pair it with [docs/taste.example.md](taste.example.md) (`~/.omp/agent/taste.md`) and [docs/voice.example.md](voice.example.md) (`~/.omp/agent/voice.md`).
 
 ## 1. Machines and Scope
 
@@ -13,6 +13,7 @@ Copy this file to `~/.omp/agent/AGENTS.md` (or your project root) and customize 
 
 - Never ask for passwords, API keys, tokens, or OTPs in chat, command-line arguments, or logs.
 - Use a dedicated private auth channel and one-time secret-drop/pickup web forms (`scripts/secret-drop.ts`, `scripts/secret-pickup.ts`) over your tailnet for OAuth codes and API keys.
+- Prefer a clickable tailnet Copy page (`scripts/secret-pickup.ts`, `no-store`, re-copyable until TTL expiry or explicit Clear) over asking the user to run a terminal script and copy its output.
 - Never bypass SSH host-key checks, weaken sudo policies, or store plaintext secrets to avoid a prompt.
 - Always state the exact target account email in OAuth prompts so the owner knows which account to authorize.
 
@@ -25,28 +26,33 @@ Copy this file to `~/.omp/agent/AGENTS.md` (or your project root) and customize 
   - Destructive or irreversible actions (deleting repos, wiping data, force-pushing shared branches)
   - New paid services or recurring costs
   - Financial or live production order/risk changes
-- **Strict constraint check:** Whenever the user states a hard constraint with "only" or "never" (for example, "local host only", "read-only"), inspect the tool's fallback paths before running to ensure it fails closed.
+- **Strict constraint check ("only"):** Whenever the user states a hard constraint with "only" or "never" (for example, "remote sandboxes only", "read-only"), inspect the tool's actual code and fallback paths before running to ensure it fails closed.
+- **Rule-hold visuals:** Whenever a safety rule holds or blocks a card, attach a dark infographic showing the complete card note (never truncated), the exact matched rule, and a one-sentence plain-English summary of what the card does.
 
-## 4. Communication Style
+## 4. Communication Style, Taste, and Voice
 
+- Read `~/.omp/agent/taste.md` and `~/.omp/agent/voice.md` before writing or reviewing owner-facing reports, UIs, PR descriptions, or copy. Grade against concrete loved/rejected exemplars rather than abstract adjectives.
 - Use clear, direct technical English: short complete sentences, active voice, one idea per sentence.
 - Lead with the result, what changed, and any owner decision needed.
-- Format stats, counts, and multi-item results as bullets or a short table rather than dense paragraphs.
-- Always output URLs as clickable links, never wrapped in inline code backticks.
+- Format stats, counts, and multi-item results as bullets or a short table rather than dense paragraphs. Group long lists in sets of five without dropping items.
+- Always output URLs as clickable links (`https://...` or `[label](<https://...>)`), never wrapped in inline code backticks. Always link other Discord channels with `<#id>`.
 - Never repeat a previous answer; after a correction, post only the correction.
+- Never write raw tracker field names (`q`, `src`, `l`, `job`) in owner-facing replies; use plain terms ("question link", "source message", "PR link", "job pane").
 
-## 5. Engineering Practice
+## 5. Engineering Practice and Evals Discipline
 
 - **Fix on the spot:** When a job finds a bug or gap inside its authorized scope, fix it in the same job (own commit, same tests and review gates) instead of filing a follow-up ticket.
+- **Agent-shaped & evals discipline:** Before building a new agent, rule out deterministic code, a single LLM call, or a fixed workflow first. Grade outcomes rather than rigid tool-call paths, use deterministic graders before model graders, graduate passing capability evals into regression suites, and run new agents in shadow/dry-run mode before live cutover.
+- **On-demand MCP servers:** Keep large optional MCP tool packs disabled by default and mount them on demand so default session context stays lean.
 - **Standard flow:**
   1. Write the acceptance check before making changes.
   2. Implement in an isolated git worktree (`<repo>-wt-<slug>`).
   3. Verify on the real target (tests, build, or live check).
-  4. Run a fresh-context diff review before opening or merging a PR (max 3 review/fix rounds).
+  4. Run a fresh-context diff review (cross-model when available) before opening or merging a PR (max 3 review/fix rounds).
   5. Merge and deploy only when CI is green on the exact commit SHA.
   6. Verify live on target and record the final receipt.
-- **PR lifecycle:** The job that opens a PR owns it until it is merged (or intentionally closed) and verified on target. Resolve merge conflicts and red CI immediately; never abandon an open PR silently.
-- **Visuals:** Attach dark-mode before/after screenshots or diagrams to PR descriptions and owner-facing plans. Label any mock data clearly with `MOCK`.
+- **PR lifecycle:** The job that opens a PR owns it until it is merged (or intentionally closed) and verified on target. Resolve merge conflicts and red CI immediately without silently stalling; never abandon an open PR.
+- **Visuals:** Attach dark-mode before/after screenshots or visual-art diagrams (not text-box grids) to PR descriptions and owner-facing plans. Label any mock data clearly with `MOCK`.
 
 ## 6. Discord, FIRSTMATE, and Tracker (`fm`)
 
@@ -56,6 +62,11 @@ Copy this file to `~/.omp/agent/AGENTS.md` (or your project root) and customize 
   - Run `fm board --stack <stack>` before each major step.
   - Post `fm status <card> "<one line>"` or `fm beat <card> "<note>"` every 10–15 minutes during long work.
   - Claim shared PRs, branches, files, or services with `fm claim <card> <resource>` before editing.
+- **Auto-hygiene:**
+  - Auto-clear stale question links and owner actions immediately when already answered or auto-decided.
+  - Auto-rescope stale setup checks instead of parking cards on outdated paths or tools.
+  - Auto-start unblocked planned cards immediately unless genuinely calendar-blocked or gated by a mandatory owner gate.
+  - Cross-check quiet idle channels against the tracker (`items.json`) and linked GitHub/GitLab PRs before asking about cleanup.
 - **Receipts:** End every job with:
   ```bash
   fm receipt <card> done|failed|blocked "<summary>" --verified live|tests --evidence <commit/file/URL> --decisions-none

@@ -9,7 +9,7 @@ from your config. Some features expect the same companion tools (Herdr, the FIRS
 Those features stay off or show nothing when the tools are missing.
 
 - **Full harness overview (start here):** [docs/harness-overview.md](docs/harness-overview.md) — how OMP, this Discord bot, Herdr, the FIRSTMATE (`fm`) tracker, and remote/local workers fit together.
-- **Sanitized `AGENTS.md` template:** [docs/AGENTS.example.md](docs/AGENTS.example.md) — ready-to-adapt agent operating rules.
+- **Sanitized operating rules & style templates:** [docs/AGENTS.example.md](docs/AGENTS.example.md) · [docs/taste.example.md](docs/taste.example.md) · [docs/voice.example.md](docs/voice.example.md)
 - **Companion repositories:** [omp-firstmate-dashboard](https://github.com/jeffscottward/omp-firstmate-dashboard) (read-only tracker web dashboard) · [herdr-mobile-relay](https://github.com/jeffscottward/herdr-mobile-relay) (phone approvals & monitoring for Herdr agents).
 - Setup, step by step: [docs/SETUP.md](docs/SETUP.md) (manual steps are marked). One command: `scripts/bootstrap.sh --dry-run`, then without `--dry-run`.
 - Full feature list: [docs/FEATURES.md](docs/FEATURES.md). Design decisions and their dates: [docs/UX-DECISIONS.md](docs/UX-DECISIONS.md).
@@ -31,6 +31,54 @@ The screenshot shows only fake sample data.
 
 Data flow: Discord message → bot → OMP run (or a Herdr pane) → agent updates cards with `fm` → the bot boards and
 the dashboard read the tracker files → answers go back to Discord.
+
+## Directory Structure
+
+```text
+omp-discord-bot-oss/
+├── src/                        # Core TypeScript runtime (0 circular imports, verified by graph:check)
+│   ├── main.ts                 # Discord bot entrypoint, XState wiring, and event orchestration
+│   ├── config.ts               # Central config & environment loader
+│   ├── http.ts                 # Loopback-only HTTP API (127.0.0.1:47821) for /post, /health, /drain, /incident
+│   ├── selftest.ts             # Smoke checks for sandbox, privacy filter, and host connectivity
+│   ├── sandbox-cli.ts          # Standalone CLI wrapper to probe bwrap sandbox confinement
+│   ├── ask/                    # Interactive `ask` menus, auto-decider, approvals, re-ask dedupe, safety gates
+│   ├── board/                  # Master queue board, finished-jobs feed, stack queues, needs-you, blockers
+│   ├── channels/               # Discord channel lifecycle, cleanup, declutter, FIRSTMATE guards & reactions
+│   ├── core/                   # Effect runtime, turbo NDJSON logger, redactor, model resolver, session store
+│   ├── format/                 # Outbound formatting, tables, charts, links, mentions, visual gate
+│   ├── jobs/                   # Job queues, OMP execution, sessions, heartbeats, stalls, restarts
+│   ├── machines/               # XState v5 state machines & registry (queue, router, turn, outbound, ask, card, mirror)
+│   ├── main/                   # Extracted bot handlers (pane-inspect, card-actions, pickup-messages, board-helpers)
+│   ├── mirror/                 # Herdr tab ↔ Discord mirror, Heeler links, pane status & stop sync
+│   ├── ops/                    # Alerts/pauses, AAR queue, Tailscale serve, NYSE calendar, host commands, triage
+│   ├── pfeed/                  # Personal email & calendar feeds (read-only ingestion & classification)
+│   ├── providers/              # Models, providers, usage, rate limits, prompt preamble
+│   ├── router/                 # Fast router, stack catalog/routing, judge fallback, warm-light front
+│   ├── runtime/                # Bot machine controllers, observability HTTP, pause/yield, working chrome
+│   ├── security/               # bwrap capability sandbox, egress, hostexec, policy, redaction, secret-drop, tunnels
+│   ├── skilleval/              # Skill-level evaluation harness, graders, and locked SKILL.md iteration loop
+│   └── voice/                  # Owner-only Discord voice channel, Kokoro TTS, Whisper ASR, Opus/Ogg segmentation
+├── evals/                      # Seeded deterministic and rubric skill-eval suites
+├── gate/                       # Host-side password-gated approval broker & wrapped privileged CLIs
+├── kit/                        # Portable FIRSTMATE CLI (`kit/bin/fm*`) and web dashboard (`kit/dashboard/`)
+├── scripts/                    # Live CLIs, autogrind/spawn/Boat workers, CI gates, and Python tests
+│   ├── bench/                  # Fast-router, warm-light, concurrency, and router-chart benchmarks/tools
+│   ├── ops/                    # Maintenance & operational helpers (janitor, declutter, archive HTML, repair)
+│   ├── voice/                  # Hold-music, radio guard, Whisper transcribe helper, and voice self-test
+│   ├── graph.ts                # Deterministic `src/` dependency graph builder & zero-cycle gate (`graph:check`)
+│   ├── check-guardrails.ts     # Static repo guardrails (`lint:guardrails`)
+│   ├── check-directory-hygiene.ts # Directory-tree hygiene gate (`lint:tree`)
+│   └── restart-when-idle.sh    # Drain-and-restart helper (never interrupts voice mode)
+├── test/                       # Canonical test suite across all domain buckets, fixtures, golden snapshots, MBT
+├── config/                     # Checked-in rule corpuses and model overlays
+├── systemd/                    # User systemd service & timer units for bot, radio, TTS, Whisper, cleanup, and feeds
+├── heeler-link/                # Optional Cloudflare Worker redirect helper
+├── sandbox/                    # Sandbox network forwarder and `/etc/hosts` template
+├── docs/                       # Setup, harness overview, AGENTS/taste/voice templates, UX decisions, module graph
+├── package.json                # Bun scripts (`verify`, `lint:tree`, `graph:check`, `typecheck`, `test`)
+└── SCRUB-REPORT.md             # Public sanitization audit log
+```
 
 ## Prerequisites
 

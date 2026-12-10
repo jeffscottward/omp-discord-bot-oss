@@ -144,3 +144,10 @@ Review fixes (fresh-context review, 2026-11-07): a real streaming-server unit an
 and a real session ID in test fixtures, and the JEV redaction fixture. `fm-audit`'s JEV step is now off by default.
 These strings remain in the history of commit 3e785a3 (removing them needs a history rewrite, owner's decision).
 
+## Automated Sync & Hardening (2026-12-10)
+Ongoing public syncs are now automated via a deterministic, fail-closed pipeline from private `origin/main` (`git archive`, no private git history):
+- Order-preserving Discord snowflake anonymizer (maps all real `15*` snowflakes to synthetic Dec-2025 IDs `1450000000000000000 + rank * 1000000`, keeping numeric order and valid timestamps intact).
+- Complete case- and separator-aware scrubbing of private org names, VPS names, tailnet hostnames (current and legacy), personal emails, home paths, Tailscale IPs, and private newsletter names while preserving public companion repo URLs.
+- Removed private newsletter automation (`src/ops/crownswitch.ts`, `src/ops/crownlogin.ts`) replaced with clean no-op stubs so automated syncs compile without manual conflict resolution; hardcoded OAuth client secret literals stripped to env lookups.
+- Added sanitized `docs/taste.example.md` and `docs/voice.example.md` templates and updated `docs/AGENTS.example.md`, `docs/harness-overview.md`, `README.md`, and `.github/workflows/ci.yml` (`fetch-depth: 0`, `graph:check`, Python self-tests).
+- Every commit and push passes three independent fail-closed gates: private blocklist scan, universal PII/secret/live-env scanner, and `gitleaks dir`/`gitleaks git` (enforced both before commit and by `.git/hooks/pre-push`).

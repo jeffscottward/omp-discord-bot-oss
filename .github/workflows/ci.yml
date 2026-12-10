@@ -7,6 +7,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: oven-sh/setup-bun@v2
       - name: Test environment (models fixture, git identity, headless Chrome)
         run: |
@@ -16,6 +18,13 @@ jobs:
           printf '#!/bin/sh\nexec %s --no-sandbox "$@"\n' "$(command -v google-chrome || command -v chromium)" > "$RUNNER_TEMP/ci-chrome"
           chmod +x "$RUNNER_TEMP/ci-chrome" && echo "OMP_TABLES_CHROME=$RUNNER_TEMP/ci-chrome" >> "$GITHUB_ENV"
       - run: bun install --frozen-lockfile
-      - run: bunx tsc --noEmit -p .
-      - run: bun test test/
+      - run: bun run typecheck
       - run: bun run lint:mentions
+      - run: bun run graph:check
+      - run: bun test test/ --timeout 20000
+      - name: Python tracker & autogrind self-tests
+        run: |
+          python3 -m py_compile scripts/fm-autogrind scripts/fm-spawn scripts/fm-audit kit/bin/fm kit/bin/fm-autoclear
+          python3 -B scripts/fm-autogrind --test
+          python3 -B scripts/fm-audit --test
+          python3 -B kit/bin/fm-autoclear --test

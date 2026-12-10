@@ -1,7 +1,29 @@
-# gitleaks config: default rules plus one allowlist for fake secrets in the redaction tests.
+# gitleaks config: default rules plus verified allowlist for synthetic tokens in redaction/fixture tests.
 [extend]
 useDefault = true
 
 [[allowlists]]
-description = "Fake keys/tokens used to test the outbound and terminal redaction filters"
-paths = ['''test/quickreply\.test\.ts''', '''test/secretdrop\.test\.ts''']
+description = "Synthetic keys, tokens, and private-key headers used strictly to verify outbound/terminal secret redaction tests"
+paths = [
+  '''test/quickreply\.test\.ts''',
+  '''test/secretdrop\.test\.ts''',
+  '''test/jobs/quickreply\.test\.ts''',
+  '''test/jobs/diagnose\.test\.ts''',
+  '''test/jobs/jobinspect\.test\.ts''',
+  '''test/security/secretdrop\.test\.ts''',
+  '''test/security/hardening\.test\.ts''',
+  '''test/security/redact\.test\.ts''',
+  '''test/channels/ux-weekly-audit\.test\.ts''',
+  '''test/ops/pfeed-units\.test\.ts''',
+  '''test/ops/aar-queue\.test\.ts''',
+  '''test/decider/answershadow\.test\.ts''',
+  '''test/core/runtime-observability\.test\.ts''',
+  '''test/core/runtime-modules\.test\.ts''',
+  '''test/core/core-observability-effect\.test\.ts''',
+  '''test/mirror/queue-mirror-ask-fixes\.test\.ts''',
+  '''scripts/fm_audit_jev_test\.py''',
+  '''scripts/test_fm_boat_gitlab\.py''',
+  '''scripts/test_fm_boat\.py''',
+  '''scripts/test_fm_missing_repo\.py''',
+  '''scripts/test_fm_review_gitlab\.py''',
+]
