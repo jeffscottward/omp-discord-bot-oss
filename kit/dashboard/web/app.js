@@ -92,10 +92,87 @@ const isScheduled = i => i.s !== "done" && i.s !== "waiting" && i.s !== "open" &
 const nextFire = i => Math.min(...unitsFor(i).map(u => Date.parse(u.next)).filter(t => t > Date.now()));
 // Owner 2026-10-24: finished cards older than 12 h are not listed (search and ?item= still find them).
 const staleDone = i => i.s === "done" && Date.now() - changedMs(i) > 12 * 3600e3;
+function parseIsoGateMs(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return NaN;
+  const validYmd = (y, mo, d) => {
+    if (mo < 1 || mo > 12 || d < 1 || d > 31) return false;
+    const dt = new Date(Date.UTC(y, mo - 1, d));
+    return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
+  };
+  const dm = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (dm) {
+    const y = +dm[1], mo = +dm[2], d = +dm[3];
+    return validYmd(y, mo, d) ? Date.UTC(y, mo - 1, d) : NaN;
+  }
+  const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:[ \t]*(Z|UTC|GMT|ET|EST|EDT|CT|CST|CDT|PT|PST|PDT|[+-]\d{2}:?\d{2}))?$/i.exec(s);
+  if (!m) return NaN;
+  const y = +m[1], mo = +m[2], d = +m[3], hh = +m[4], mm = +m[5], ss = +(m[6] || 0), tz = (m[7] || "").toUpperCase();
+  if (!validYmd(y, mo, d) || hh > 23 || mm > 59 || ss > 59) return NaN;
+  const base = Date.UTC(y, mo - 1, d, hh, mm, ss);
+  if (!tz) return Date.parse(m[1] + "-" + m[2] + "-" + m[3] + "T" + m[4].padStart(2, "0") + ":" + m[5] + ":" + (m[6] || "00").padStart(2, "0"));
+  if (tz === "Z" || tz === "UTC" || tz === "GMT") return base;
+  const fixed = {EST: -5, EDT: -4, CST: -6, CDT: -5, PST: -8, PDT: -7};
+  if (tz in fixed) return base - fixed[tz] * 36e5;
+  const iana = {ET: "America/New_York", CT: "America/Chicago", PT: "America/Los_Angeles"}[tz];
+  if (iana) {
+    const fmt = new Intl.DateTimeFormat("en-US", {timeZone: iana, year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false});
+    const wall = ms => { const p = {}; fmt.formatToParts(new Date(ms)).forEach(x => { if (x.type !== "literal") p[x.type] = +x.value; }); return Date.UTC(p.year, p.month - 1, p.day, p.hour % 24, p.minute, p.second); };
+    const est1 = base - (wall(base) - base);
+    const res = base - (wall(est1) - est1);
+    return wall(res) < base ? est1 : res;
+  }
+  const om = /^([+-])(\d{2}):?(\d{2})$/.exec(tz);
+  if (!om || +om[2] > 23 || +om[3] > 59) return NaN;
+  return base - (om[1] === "+" ? 1 : -1) * (+om[2] * 60 + +om[3]) * 6e4;
+}
+function hasFutureUntil(i) {
+  const now = Date.now(), rawUntil = String(i.until || "").trim();
+  if (rawUntil) return parseIsoGateMs(rawUntil) > now;
+  const n = String(i.n || "");
+  for (const m of n.matchAll(/\[waits until ([^\]]+)\]/gi)) {
+    if (parseIsoGateMs(m[1].replace(/\s*\([^)]*window\)\s*$/i, "").trim()) > now) return true;
+  }
+  return false;
+}
+// Align with Master Queue (card fix-masterqueue-dashboard-count-mismatch): partial cards held by an open blocker,
+// active future time gate, or active blocked receipt (with no live job or newer owner answer) belong under 🔐 Blocked,
+// not 🔧 In progress.
+function isBlockedPartial(i, sch) {
+  if (i.s !== "partial" || sch || i.job) return false;
+  if (jobsFor(i).some(j => j.status === "working")) return false;
+  const n = String(i.n || "").trim();
+  if (/^⏹️ Paused:/.test(n)) return false;
+  if (i._roots && i._roots.length > 0) return true;
+  if (isQueued(i)) return false;
+  if (hasFutureUntil(i)) return true;
+  const recs = [...n.matchAll(/🧾 Receipt (blocked|done|failed)\b/gi)];
+  if (!recs.length || recs[recs.length - 1][1].toLowerCase() !== "blocked") return false;
+  if (/^📨 answered\b/i.test(n)) return false;
+  if (i._by && i._by.size > 0 && [...i._by].every(cleared)) return false;
+  return true;
+}
+// Effective mutually-exclusive group for pill counts, filters, and state folds:
+// owner-blocked cards appear once in ✍️ Needs you (not duplicated in 🔐 Blocked), scheduled units in 🗓️ Scheduled,
+// and blocked/time-gated partial cards in 🔐 Blocked.
+function effState(i, sch) {
+  if (i.s === "blocked" && needsOwner(i)) return "waiting";
+  if (i.s !== "done" && sch) return "scheduled";
+  if (isBlockedPartial(i, sch)) return "blocked";
+  return i.s;
+}
 const inFilter = (i, k) => !staleDone(i) && inFilterAll(i, k);
-// Card dash-e2e-baseline-fails (2026-11-05): the scheduled ternary is in its own parentheses. Before, "A || k === scheduled ? … : …"
-// parsed as "(A || …) ? isScheduled(i) : …", so an owner-blocked card (blocked-question-surfacing) left the ✍️ Needs you filter.
-const inFilterAll = (i, k) => (k === "waiting" && i.s === "blocked" && needsOwner(i)) || (k === "scheduled" ? isScheduled(i) : k === "all" || (k === "byyou" ? i._track === "owner" : k === "bybot" ? i._track === "bot" : false) || (i.s === k && (k !== "waiting" && k !== "open" || needsOwner(i)) && !((k === "partial" || k === "running") && isScheduled(i)))); // owner 2026-10-25 (answered-clears-needs): an answered card leaves Needs you / Open at once
+function inFilterAll(i, k, sch) {
+  if (k === "all") return true;
+  if (k === "byyou") return i._track === "owner";
+  if (k === "bybot") return i._track === "bot";
+  const s = sch === undefined ? isScheduled(i) : sch;
+  if (k === "scheduled") return s;
+  const es = effState(i, s);
+  if (es !== k) return false;
+  if ((k === "waiting" || k === "open") && !needsOwner(i)) return false;
+  return true;
+}
 function queuedText(i) { return "📨 Answered " + new Date(+i.queued).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) + "; working"; }
 function fmtUpdated(u) { const t = Date.parse(u); return t ? new Date(t).toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"}) : (u || "?"); }
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -409,7 +486,8 @@ function card(i) {
   if (link) c.href = link;
   c.dataset.item = i._id;
   if (chanOnly) c.dataset.chanOnly = "1";
-  c.append(el("b", null, i.t), el("div", "m", (deadAsk(i) ? "🔧 Needs a check (no open menu)" : E[i.s] || i.s) + " · " + i.area));
+  const es = effState(i, isScheduled(i));
+  c.append(el("b", null, i.t), el("div", "m", (deadAsk(i) ? "🔧 Needs a check (no open menu)" : E[es] || E[i.s] || i.s) + " · " + i.area));
   { const ans = answerBox(i); if (ans) c.append(ans); }
   let moreBtn = null;
   if (i.n) { const sn = shortNote(i.n), full = MORE_N.has(i._id);
@@ -519,7 +597,7 @@ function cardSig(i) {
     (i._roots || []).map(r => [r.cls, r.name, r.chain.join("<"), r.item ? r.item._id + ":" + r.item.s + ":" + !!AUD.flow[r.item._id] : ""].join(":")).join(","),
     jobsFor(i).map(j => [j.id, j.status, jobName(j)].join(":")).join(","),
     unitsFor(i).map(u => [svcKey(u), u.state, sched(u), u.next ? whenAbs(u.next) + "|" + untilShort(u.next) : ""].join(":")).join(","),
-    needsOwner(i) + ":" + deadAsk(i) + ":" + liveQ(i)].join("\u0001"); // Needs-you gate (card needs-you-state-e2e): NS and the 3-min grace change it
+    needsOwner(i) + ":" + deadAsk(i) + ":" + liveQ(i) + ":" + effState(i, isScheduled(i))].join("\u0001"); // Needs-you gate (card needs-you-state-e2e) & effective state (fix-masterqueue-dashboard-count-mismatch)
 }
 function cardKeep(i) {
   const sig = cardSig(i); let k = KEEP.cards.get(i._id);
@@ -599,7 +677,7 @@ function drawItems(q) {
   const live = D.items.filter(i => !staleDone(i));
   order.forEach(k => {
     if (k === "scheduled") { const n = D.items.filter(isSch).length; if (!n) return; const b = el("button", "st" + (f === k ? " on" : ""), SCH + " " + n); b.type = "button"; b.id = "f-scheduled"; b.title = "Timer jobs that wait for a future fire time"; b.onclick = () => { f = k; curItem = null; draw(); }; sk.push(b); return; }
-    const n = k === "all" ? live.length : live.filter(i => (k === "waiting" && i.s === "blocked" && needsOwner(i)) || i.s === k && (k !== "waiting" && k !== "open" || needsOwner(i)) && !((k === "partial" || k === "running") && isSch(i))).length, qn = 0; // owner 2026-10-25 (needs-you-action-gate): no "+N 📨" on Needs you / Open; answered cards are In progress only. Same set as inFilterAll (Needs you counts owner-blocked cards too), with the per-draw isSch cache (card dash-mobile-hang)
+    const n = k === "all" ? live.length : live.filter(i => inFilterAll(i, k, isSch(i))).length, qn = 0; // owner 2026-10-25 + fix-masterqueue-dashboard-count-mismatch: same set as inFilterAll with per-draw isSch cache
     if (!n && !qn && k !== "open" && k !== "waiting") return;
     const b = el("button", "st" + (f === k && k !== "running" ? " on" : ""), (k === "all" ? "All" : E[k]) + " " + n + (qn ? " +" + qn + " 📨" : "")); b.type = "button";
     if (qn) b.title = qn + " queued: you responded; the agent works on it";
@@ -616,10 +694,10 @@ function drawItems(q) {
   // Filter row: replaced only when a button differs (equal buttons have equal handlers: label and id name the filter).
   if (sk.length !== s.children.length || sk.some((b, n) => !b.isEqualNode(s.children[n]))) s.replaceChildren(...sk);
   const ord = Object.keys(E);
-  const gm = new Map(), grp = i => { let g = gm.get(i); if (g === undefined) gm.set(i, g = i.s !== "done" && isSch(i) ? "scheduled" : i.s); return g; };
+  const gm = new Map(), grp = i => { let g = gm.get(i); if (g === undefined) gm.set(i, g = effState(i, isSch(i))); return g; };
   const gi = g => g === "scheduled" ? ord.indexOf("partial") + 0.5 : ord.indexOf(g);
   // The open card (?item= or a jump) is listed even when it is a done card older than 12 h (card dash-mobile-hang).
-  const opened = i => i._id === pinId && pinId === curItem && !q && (f === "all" || f === i.s);
+  const opened = i => i._id === pinId && pinId === curItem && !q && (f === "all" || f === grp(i) || f === i.s);
   // Tag filter bar (card tag-filter-optin, owner 2026-11-06): hidden until a card #tag is tapped; sits at the bottom of the
   // top section. Each tag removes alone; the ✕ on the left clears all and hides the bar. Kept when equal.
   const otb = $("tagbar");
@@ -1002,7 +1080,7 @@ function jump(id, fromEl) {
   const prevItem = curItem; curItem = id; // set before the draws below: drawItems also lists an old done card when it is the open one
   let c = $("card-" + id);
   if (!c || (!c.offsetParent && !c.closest("details:not([open])"))) { // a card inside a closed fold is opened in place (reveal)
-    tab = "items"; if (f !== "all" && it.s !== f) f = "all";
+    tab = "items"; if (f !== "all" && effState(it, isScheduled(it)) !== f && it.s !== f) f = "all";
     draw(); c = $("card-" + id);
     if (!c) { $("q").value = ""; f = "all"; draw(); c = $("card-" + id); }
   }

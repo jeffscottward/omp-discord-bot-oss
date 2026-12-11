@@ -31,9 +31,9 @@ discord 6 · infra 1 · meta-dev 1 · 🖥️ 2 rig → [list](<https://dash.exa
 ===== full board, message 5 of 7 =====
 [cont]━━━━━━━━━━━━━━━━━━━━
 [zwsp]
-⛔ **Blocked** (10)
+⛔ **Blocked** (12)
 ———————————
-meta-dev 7 · discord 3 → [list](<https://dash.example/firstmate/?tab=blocked>)
+meta-dev 9 · discord 3 → [list](<https://dash.example/firstmate/?tab=blocked>)
 
 ===== full board, message 6 of 7 =====
 [cont]🚧 **Blockers** (2)
@@ -119,9 +119,9 @@ discord 1 · meta-dev 1 → [list](<https://dash.example/firstmate/?tab=running>
 ===== full board (running expanded), message 5 of 7 =====
 [cont]━━━━━━━━━━━━━━━━━━━━
 [zwsp]
-⛔ **Blocked** (10)
+⛔ **Blocked** (12)
 ———————————
-meta-dev 7 · discord 3 → [list](<https://dash.example/firstmate/?tab=blocked>)
+meta-dev 9 · discord 3 → [list](<https://dash.example/firstmate/?tab=blocked>)
 
 ===== full board (running expanded), message 6 of 7 =====
 [cont]🚧 **Blockers** (2)
@@ -194,9 +194,9 @@ discord 6 · infra 1 · meta-dev 1 · 🖥️ 2 rig → [list](<https://dash.exa
 ===== full board (queued expanded), message 5 of 7 =====
 [cont]━━━━━━━━━━━━━━━━━━━━
 [zwsp]
-⛔ **Blocked** (10)
+⛔ **Blocked** (12)
 ———————————
-meta-dev 7 · discord 3 → [list](<https://dash.example/firstmate/?tab=blocked>)
+meta-dev 9 · discord 3 → [list](<https://dash.example/firstmate/?tab=blocked>)
 
 ===== full board (queued expanded), message 6 of 7 =====
 [cont]🚧 **Blockers** (2)

@@ -54,7 +54,8 @@ describe("rows", () => {
     ]);
     const by = Object.fromEntries(cardRows(cards, receipts, NOW, DASH).map((r) => [r.key, r]));
     expect(by["card:b1"]).toMatchObject({ state: "blocked", where: "⛔ waiting on CI: PR #212, run 🔗, 40 jobs queued ahead since 14:05Z", at: NOW - 600_000 });
-    expect(by["card:b2"]).toBeUndefined();
+    // Active blocked cards never expire after KEEP_FINISHED_MS (12 h is strictly for finished done/failed rows).
+    expect(by["card:b2"]).toMatchObject({ state: "blocked", where: "⛔ waiting on CI: PR #212, run 🔗, 40 jobs queued ahead since 14:05Z", at: NOW - KEEP_FINISHED_MS - 1 });
     expect(by["card:tr"]?.where).toBe("⛔ blocked");
     expect(by["card:p1"]).toBeUndefined();
     expect(by["card:tc"]?.where).toBe("⛔ waiting on CI: PR #7");
@@ -657,12 +658,13 @@ describe("plain-English job place (owner 2026-10-23)", () => {
       { id: "other2", t: "Other 2", job: "wB:pGONE", s: "running" },
     ], new Map(), NOW, DASH, res);
     expect(rows.map((r) => r.where)).toEqual(["📈 vertex-phases", "📈 vertex-phases", "📈 vertex-phases", "closed tab", "closed tab"]);
-    // A blocked card (no job row) listed first must not own the session (review finding).
+    // A blocked card listed first must not own the session (review finding), while still appearing as a blocked row.
     const rows2 = cardRows([
       { id: "b", t: "Blocked first", job: "wB:pPV", s: "blocked", action: "Do the step" },
       { id: "r", t: "Running", job: "wB:pPV", s: "running" },
     ], new Map(), NOW, DASH, res);
-    expect(rows2.map((r) => r.where)).toEqual(["📈 vertex-phases"]);
+    expect(rows2.filter((r) => r.state === "running").map((r) => r.where)).toEqual(["📈 vertex-phases"]);
+    expect(rows2.find((r) => r.key === "card:b")).toMatchObject({ state: "blocked", where: "⛔ blocked" });
     expect(jobPlace("wB:pX", { job: () => ({ session: "wB:pX" }) })).toBe("terminal tab");
     expect(rows.map((r) => rowLine(r, NOW)).join("\n")).not.toContain("same session as");
   });
@@ -922,15 +924,22 @@ describe("answered owner question leaves ⛔ Blocked (card answered-menu-clears-
     expect(row).toMatchObject({ state: "blocked" });
     expect(row?.where).not.toContain("Restarting");
   });
-  test("a cleared card held by an until time gate names the restart time", () => {
+  test("a pickup-cleared card held by an until time gate names the restart time; a non-pickup card with done blockedBy and future until stays blocked", () => {
     const until = new Date(T + 3600_000).toISOString();
     const both: FmCard[] = [
       { id: "dep", t: "Done blocker", s: "done" },
       { id: "held", t: "Held by run cap", s: "partial", blockedBy: "dep", until },
+      { id: "ans-held", t: "Answered but held by run cap", s: "partial", queued: T - 60_000, blockedBy: "dep", until },
     ];
-    const rec = new Map<string, Receipt>([["held", { card: "held", result: "blocked", tsMs: T - 600_000, summary: "x", blockedBy: ["dep"] } as Receipt]]);
-    const row = cardRows(both, rec, T, "").find((r) => r.key === "card:held");
-    expect(row?.where).toBe(`▶️ Restarting: blockers done after <t:${Math.floor((T + 3600_000) / 1000)}:f>`);
+    const rec = new Map<string, Receipt>([
+      ["held", { card: "held", result: "blocked", tsMs: T - 600_000, summary: "x", blockedBy: ["dep"] } as Receipt],
+      ["ans-held", { card: "ans-held", result: "blocked", tsMs: T - 600_000, summary: "x", blockedBy: ["dep"] } as Receipt],
+    ]);
+    const rows = cardRows(both, rec, T, "");
+    const held = rows.find((r) => r.key === "card:held");
+    expect(held).toMatchObject({ state: "blocked", timeGate: true });
+    const ansHeld = rows.find((r) => r.key === "card:ans-held");
+    expect(ansHeld).toMatchObject({ state: "check", timeGate: true, where: `▶️ Restarting with your answer after <t:${Math.floor((T + 3600_000) / 1000)}:f>` });
   });
   test("answeredMenuIds reads open and closed sets; cancelled sets do not count", () => {
     const dir = mkdtempSync(join(tmpdir(), "amids-"));
@@ -1533,21 +1542,25 @@ describe("card master-queue-calendar-emoji: 📅 on Blocked, Needs Check, Paused
     expect(visWidth(line.split("\n")[0]!)).toBeLessThanOrEqual(ROW_WIDTH);
   });
 
-  test("Cleared Needs Check card and Paused card with future time gate append 📅", () => {
+  test("Cleared Needs Check card (owner pickup) and Paused card with future time gate append 📅; non-pickup done-blocker card with future gate stays ⛔📅", () => {
     const cards: FmCard[] = [
       { id: "dep", t: "Done blocker", s: "done" },
-      { id: "check-cal", t: "Cleared but time-gated", s: "partial", blockedBy: "dep", n: "Note [waits until 2026-12-09T16:00:00-05:00]" },
+      { id: "check-cal", t: "Answered but time-gated", s: "partial", queued: BASE - 60_000, blockedBy: "dep", n: "Note [waits until 2026-12-09T16:00:00-05:00]" },
+      { id: "still-gated", t: "Blocker done but still time-gated", s: "partial", blockedBy: "dep", n: "Note [waits until 2026-12-09T16:00:00-05:00]" },
       { id: "paused-cal", t: "Paused with future gate", s: "partial", n: "⏹️ Paused: maintenance", until: "2027-05-19" },
     ];
     const receipts = new Map<string, Receipt>([
       ["check-cal", { card: "check-cal", result: "blocked", tsMs: BASE - 1200_000, summary: "waits on dep", blockedBy: ["dep"] }],
+      ["still-gated", { card: "still-gated", result: "blocked", tsMs: BASE - 1200_000, summary: "waits on dep", blockedBy: ["dep"] }],
     ]);
     const rows = cardRows(cards, receipts, BASE, DASH);
     const checkLine = rowLine(rows.find((r) => r.key === "card:check-cal")!, BASE);
+    const gatedLine = rowLine(rows.find((r) => r.key === "card:still-gated")!, BASE);
     const pausedLine = rowLine(rows.find((r) => r.key === "card:paused-cal")!, BASE);
 
     expect(checkLine.startsWith("✅📅 ")).toBe(true);
-    expect(checkLine).toContain("▶️ Restarting: blockers done after <t:");
+    expect(checkLine).toContain("▶️ Restarting with your answer after <t:");
+    expect(gatedLine.startsWith("⛔📅 ")).toBe(true);
     expect(pausedLine.startsWith("⏸️📅 ")).toBe(true);
   });
 

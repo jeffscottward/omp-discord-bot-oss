@@ -102,7 +102,7 @@ below name the sections; they do not give the order. The head (title and 🗂️
 
 Source: https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001098907648.
 Every row in every section renders through `itemRow` (`src/board/mqrow.ts`):
-- Top line: `[N. ]<state emoji(s)> [<title>](<card page>) · <time>[ · [Chat](<discord url>)]` (cardless items render a plain-text `<title>`). Numbered ranks use plain regular numbers in regular text (`1. `, `2. `, …; no markdown code spans or bold formatting, owner 2026-12-10, msg 1450000001409286144, card queue-plain-numbers, superseding 2026-12-01 monospace rank spans). The title is cut so the top
+- Top line: `[N. ]<state emoji(s)> [<title>](<card page>) · <time>[ · [Chat](<discord url>)]` (cardless items render a plain-text `<title>`). Numbered ranks use plain regular numbers in regular text (`1. `, `2. `, …; no markdown code spans or bold formatting, owner 2026-12-10, msg 1450000001413480448, card queue-plain-numbers, superseding 2026-12-01 monospace rank spans). The title is cut so the top
   line stays within 38 cells (375 px). An emoji counts 2 cells, so a Running row (gear, host, maker, …) gets a
   shorter title.
 - Sub-bullets: indented with `\u2003\u2003↳ `, each led by an emoji (🧭 stack, 💬 channel, 📝 note, ⛓️ Blocks N,
@@ -113,7 +113,7 @@ Every row in every section renders through `itemRow` (`src/board/mqrow.ts`):
 - Needs you: the title opens the dashboard card when the row has a card (plain text for cardless menus), and the Discord
   menu/message link sits uniformly at ` · [Chat](<discord url>)` (no separate `🔗 Open` line).
 - Link rule (owner 2026-12-09, card mq-links-uniform-and-stats-audit,
-  https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001396703232; supersedes 2026-11-26 /
+  https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001400897536; supersedes 2026-11-26 /
   2026-12-01 Discord-on-title + ` · [Card]` rule): across every collapsible section, the item title ALWAYS links to the
   card's dashboard page (`?item=<id>`) when a card exists, and renders as plain text for cardless rows so item titles
   never switch target between dashboard cards and Discord messages. Any Discord message or channel link (job channel,
@@ -176,7 +176,7 @@ Every row in every section renders through `itemRow` (`src/board/mqrow.ts`):
 - Finished jobs are a count line with a dashboard link, kept 12 h (owner 2026-10-24).
 - The `list` link opens the dashboard Done filter (`?tab=done`), which shows finished cards from the last 12 h (`app.js`
   `staleDone` 12 h cutoff; owner 2026-12-09, card mq-links-uniform-and-stats-audit,
-  https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001396703232; supersedes `?tab=running`,
+  https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001400897536; supersedes `?tab=running`,
   which only lists currently running cards and active agent panes). Note: the Master Queue count also includes finished
   and failed/stopped bot turns from the last 12 h.
 - An auto-retried attempt is not a failure; only the last try counts. A failed or stopped job that a later job in
@@ -212,7 +212,7 @@ Every row in every section renders through `itemRow` (`src/board/mqrow.ts`):
 ⛔[📅] [<title>](<dash?item=id>) · <wait>[ · [Chat](<discord url>)]
 [em][em]🧭 <stack> · <chip> · 🔎 [trace]   (one line when it fits 38 cells, else one line each)
 ```
-- Blocked jobs wait, they are not finished: own section (card fm-job-cap-ci-wait, owner 2026-11-01).
+- Blocked jobs wait, they are not finished: own section (card fm-job-cap-ci-wait, owner 2026-11-01). Active blocked cards (`s: "blocked"` not already in `✍️ Needs you`, and `s: "partial"` cards with an active blocked receipt, open blocker, or future time gate) stay visible in `⛔ Blocked` without a 12 h expiry (the 12 h cutoff applies only to finished `done`/`failed` rows); `s: "blocked"` cards without a receipt fall back to their note and timestamp (card fix-masterqueue-dashboard-count-mismatch, owner 2026-12-11: https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001417674752). A card whose `blockedBy` cards are done while an active future time gate still holds remains in `⛔ Blocked` (`⛔📅`) rather than `Needs Check`, matching the Dashboard `🔐 Blocked` pill.
 - Line 3 is ONLY one why-emoji + a ≤4-word chip linked to the blocker; no free-text note (card mq-blocked-compact):
   https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000473956352 (owner msg 1450000000478150656).
   Chips: `⏳ [<blocker card id, 14 chars max>](<its card>)[ +N]` (open blocker cards: the id, not the title, and ⏳,
@@ -300,7 +300,7 @@ https://discord.com/channels/1450000000008388608/1450000000025165824/14500000009
   https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000184549376
 - Every row with a card links its title uniformly to the dashboard card page (`?item=<id>`), with any Discord job/source
   URL at ` · [Chat](…)` (owner 2026-12-09, card mq-links-uniform-and-stats-audit:
-  https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001396703232).
+  https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001400897536).
 - NO `💬 now:` line, no state text, no "waiting on owner" callout: a running job is a gear. Owner 2026-11-08:
   https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000524288000 ·
   https://discord.com/channels/1450000000008388608/1450000000205520896/1450000000532676608
@@ -319,7 +319,7 @@ https://discord.com/channels/1450000000008388608/1450000000025165824/14500000009
 - Same shape as a Running row, a link to the blocking job, the gear instead of the word "running" (card
   mq-blockers-rows, owner 2026-11-14): https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000784334848
 - Card titles always open the card page (`?item=<id>`), never a Discord message; Discord links sit at ` · [Chat](…)` (owner 2026-12-09,
-  https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001396703232).
+  https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001400897536).
 - Link audit 2026-11-15 (same msg): a card title never links the ask menu `q`; Blocked chips `⏳ <card>` open that
   card's page, `🚀 deploy` / `⛔ blocked` the card's why page.
 - `⏳ CI` is always a link to the CI process (card mq-ci-chip-link, owner 2026-11-25; replaces "only a run/pipeline

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { blockerHead, DrainCheck, parseDrainDry, RunStatus, blockerLines, findBlockers, mainBlockers, readCaps, readCiWaits, readSpawnQueue, receiptCi, writeBlockersFile, type Blocker, type CiWait } from "../../src/board/mainblocker.ts";
+import { blockerHead, DrainCheck, parseDrainDry, RunStatus, blockerLines, findBlockers, mainBlockers, readCaps, readCiWaits, readSpawnQueue, receiptCi, receiptRuns, writeBlockersFile, type Blocker, type CiWait } from "../../src/board/mainblocker.ts";
 import { renderMasterPages, type FmCard, type Receipt, type Row } from "../../src/board/masterqueue.ts";
 
 const DASH = "https://dash.example/reports/firstmate/";
@@ -560,5 +560,21 @@ describe("time-gated blocker icons and next trigger text (card mq-time-gated-blo
       { id: "w1", t: "Waiter one", s: "blocked" },
     ];
     expect(blockerRow(mkBlocker(MKT_NOW), MKT_NOW, { cards: pastProseCards, dash: DASH }).startsWith("💤 ")).toBe(true);
+  });
+
+  test("receiptRuns keeps active blocked receipts older than 12 h (no KEEP_FINISHED_MS expiry)", () => {
+    const OLD = NOW - 48 * 3_600_000;
+    const cards: FmCard[] = [
+      { id: "old-blocked", t: "Old blocked", s: "blocked", cts: OLD },
+      { id: "old-partial", t: "Old partial", s: "partial", cts: OLD },
+      { id: "done-card", t: "Done card", s: "done", cts: OLD },
+    ];
+    const receipts = new Map<string, Receipt>([
+      ["old-blocked", { card: "old-blocked", result: "blocked", tsMs: OLD, summary: `waiting on CI: run ${RUN}` }],
+      ["old-partial", { card: "old-partial", result: "blocked", tsMs: OLD, summary: `waiting on CI: run ${RUN}` }],
+      ["done-card", { card: "done-card", result: "blocked", tsMs: OLD, summary: `waiting on CI: run ${RUN}` }],
+    ]);
+    const waits = receiptRuns(cards, receipts, NOW);
+    expect(waits.map((w) => w.card).sort()).toEqual(["old-blocked", "old-partial"]);
   });
 });

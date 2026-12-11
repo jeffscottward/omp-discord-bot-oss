@@ -1389,7 +1389,7 @@ def rig_firstmate_sync_local_reason(
     kind = rig_firstmate_sync_kind(card=card, task_text=task_text)
     return _format_rig_firstmate_sync_reason(kind) if kind else None
 
-# Card fm-boat-kb-rig-only (owner standing rule 2026-12-07, msg 1450000001367343104):
+# Card fm-boat-kb-rig-only (owner standing rule 2026-12-07, msg 1450000001371537408):
 # "No, any knowledge-based stuff do on the rig."
 # Route all knowledge-base jobs to omarchy-rig (never Boat): KB stack/area, repo/cwd/remote under
 # knowledge-bases or named kb-*, KB card id/label/tags, or card/task text declaring KB work.

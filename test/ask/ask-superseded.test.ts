@@ -181,7 +181,7 @@ describe("mq-links-uniform-and-stats-audit: same-channel retry superseding, slug
     setId: "mxg7gcwn0",
     channelId: CH,
     createdAt: T0,
-    messageIds: { "0": "1450000001388314624" },
+    messageIds: { "0": "1450000001392508928" },
     questions: [{
       id: "exampleorg-dkim-2fa",
       question: "Once you approve the Google prompt in #auth-drops, tap below so I copy the DKIM key into Cloudflare and click Start authentication.",
@@ -196,7 +196,7 @@ describe("mq-links-uniform-and-stats-audit: same-channel retry superseding, slug
     answered: true,
     answeredAt: T0 + 1_738_452,
     answerVia: "pick",
-    messageIds: { "0": "1450000001392508928" },
+    messageIds: { "0": "1450000001396703232" },
     questions: [{
       id: "exampleorg-dkim-2fa-2",
       question: "Once you approve the fresh Google prompt in #auth-drops, tap below and I will finish the DKIM TXT record in Cloudflare.",
@@ -254,7 +254,7 @@ describe("mq-links-uniform-and-stats-audit: same-channel retry superseding, slug
     const asksFile = join(dir, "asks.json");
     const itemsFile = join(dir, "items.json");
     const stepsCopy = join(dir, "needsteps.json");
-    const openIds = new Set(["1450000001388314624"]);
+    const openIds = new Set(["1450000001392508928"]);
     writeFileSync(asksFile, JSON.stringify({ sets: [mxgOld], closed: [{ ...mxgNew, closedAt: mxgNew.answeredAt }] }));
     writeFileSync(itemsFile, JSON.stringify({ items: [{ id: "exampleorg-dkim-dmarc-fix", s: "running" }] }));
     setOwnerStepSource(() => new Set(openIds));
@@ -275,7 +275,7 @@ describe("mq-links-uniform-and-stats-audit: same-channel retry superseding, slug
         chanInfo: async () => ({ name: "devops", archived: false, trading: false, liveJob: true }),
         guildId: "1",
         closeMenus: async (ids) => {
-          if (ids.includes("mxg7gcwn0")) openIds.delete("1450000001388314624");
+          if (ids.includes("mxg7gcwn0")) openIds.delete("1450000001392508928");
           return ids;
         },
       });

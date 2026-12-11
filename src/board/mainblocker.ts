@@ -30,7 +30,7 @@ import { safeTitle } from "../format/mention.ts";
 import { isTradingCard, linkLabel, needsYouGroup } from "./needsyou.ts";
 import { safeSubject } from "../router/router.ts";
 import { itemRow } from "./mqrow.ts";
-import { age, asItems, cardItemUrl, cardLink, cardStack, KEEP_FINISHED_MS, type FmCard, type LiveJob, type Receipt, type Resolvers } from "./masterqueue-types.ts";
+import { age, asItems, cardItemUrl, cardLink, cardStack, type FmCard, type LiveJob, type Receipt, type Resolvers } from "./masterqueue-types.ts";
 
 export const MIN_HELD = 3;
 export const MIN_WAIT_MS = 60 * 60_000;
@@ -67,13 +67,13 @@ export type BlockerData = {
   drain?: DrainVerdict;
 };
 
-/** Runs that blocked receipts wait on (cards not running; receipts of the last 12 h); status still unverified. */
+/** Runs that blocked receipts wait on (cards not running); status still unverified. */
 export function receiptRuns(cards: FmCard[], receipts: Map<string, Receipt>, now: number): CiWait[] {
   const out: CiWait[] = [];
   for (const c of cards) {
     if (!WAITS.has(c.s ?? "") || c.s === "running") continue; // a running card's own CI comes from fm-overseer
     const r = receipts.get(c.id);
-    if (r?.result !== "blocked" || now - num(r.tsMs) >= KEEP_FINISHED_MS) continue;
+    if (r?.result !== "blocked") continue;
     const w = receiptCi(c.id, String(r.summary ?? ""), num(r.tsMs) || now);
     if (w) out.push(w);
   }

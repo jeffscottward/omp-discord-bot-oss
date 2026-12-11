@@ -10,7 +10,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { readUnblockIndex, traceTag } from "./unblocklinks.ts";
+import { cardIdOf, readUnblockIndex, traceTag } from "./unblocklinks.ts";
 import { answeredMenuIds, loadOpenMenus, type BoardChannel, type BoardMsg, type MenuRow, type MenuSource } from "./needsyou.ts";
 import { readAutogrindSkipped } from "./autogrind.ts";
 import {
@@ -307,7 +307,9 @@ export class MasterQueueBoard {
     const cards = readCards(this.o.itemsFile) ?? [];
     const receipts = preloadedReceipts ?? readReceipts(this.o.receiptsDir);
     const skipped = readAutogrindSkipped(this.o.autogrindFile);
-    const rows = [...botRows(this.o.jobs(), this.done, now, this.o.resolvers, cards, this.o.dash), ...cardRows(cards, receipts, now, this.o.dash, this.o.resolvers, this.o.menus ? answeredMenuIds(this.o.menus.asksFile) : undefined, skipped), ...needsRows(cards, now, this.o.dash, menus)];
+    const nRows = needsRows(cards, now, this.o.dash, menus);
+    const needsCardIds = new Set(nRows.map((r) => (r.key.startsWith("need:") ? r.key.slice(5) : cardIdOf(r.card))).filter((id): id is string => !!id));
+    const rows = [...botRows(this.o.jobs(), this.done, now, this.o.resolvers, cards, this.o.dash), ...cardRows(cards, receipts, now, this.o.dash, this.o.resolvers, this.o.menus ? answeredMenuIds(this.o.menus.asksFile) : undefined, skipped, needsCardIds), ...nRows];
     return withTraces(rows, readUnblockIndex(this.unblockIndexFile(), now));
   }
 

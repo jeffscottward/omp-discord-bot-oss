@@ -12,13 +12,13 @@ import { safeSubject } from "../router/router.ts";
 import { WORKING_EMOJI } from "../config.ts";
 import { channelMention, safeTitle } from "../format/mention.ts";
 import { cardIdOf, traceTag, type TraceEntry } from "./unblocklinks.ts";
-import { actionSteps, isTradingCard, itemLink, linkLabel, liveQ, needsYouEntries, type BoardChannel, type BoardMsg, type MenuRow } from "./needsyou.ts";
+import { actionSteps, isTradingCard, itemLink, linkLabel, liveQ, needsYouEntries, needsYouGroup, type BoardChannel, type BoardMsg, type MenuRow } from "./needsyou.ts";
 import { cutTitle, itemRow } from "./mqrow.ts";
 import { edges, openRefs, parkedRefs } from "./blockers.ts";
 import { fixMaskedLinks } from "../format/maskedlinks.ts";
 import { maintButton } from "../ops/maintpause.ts";
 import { autogrindButton } from "./autogrind.ts";
-import { cardFutureDateGate, isArmingCard, queueStatus } from "./queuestatus.ts";
+import { cardFutureDateGate, hasExplicitFutureUntil, isArmingCard, queueStatus } from "./queuestatus.ts";
 import { blockerHead, blockerLines, GH_RUN, GL_PIPE, mainBlockers } from "./mainblocker.ts";
 import { crownOn, isCrownItem } from "../ops/crownswitch.ts";
 import {
@@ -65,19 +65,21 @@ export function needsRows(cards: FmCard[], now: number, dash: string, menus: Men
 }
 
 /**
- * Card rows: cards with a `job` field. Running/queued now, or finished (card done / receipt) in the last 12 h.
- * Owner 2026-11-01 (card fm-job-cap-ci-wait): a blocked receipt unlinks the job (fm-autoclear R11); the card still gets
- * a ⛔ row for 12 h, and its place line shows the worker's reason ("waiting on CI: PR #N ...").
+ * Card rows: cards with a `job` field, plus active blocked/paused cards. Finished (`done` / `failed`) rows expire
+ * after 12 h (`KEEP_FINISHED_MS`), while active blocked cards (`s: "blocked"` not already in `✍️ Needs you`, or
+ * `s: "partial"` with an active blocked receipt, open blocker, or future time gate) stay visible in `⛔ Blocked`
+ * until they are unblocked, restarted, paused, moved to backlog, or done.
  * Card mq-blocked-reason-full: the reason is its first sentence (≤ 100 chars, cut at a word) plus a "why" link to the
- * worker receipt (full text). A card blocked by other cards (blockedBy) shows "waits for <title> (<state>)";
- * when every blocker card is done, the row is 🔧 "blocker done; needs a check" (fm-autoclear R15 flags the card too).
+ * worker receipt (when a receipt exists; otherwise falls back to the card note / timestamp). A card blocked by other
+ * cards (blockedBy) shows "waits for <title> (<state>)"; when every blocker card is done and no future time gate
+ * holds, the row is 🔧 "blocker done; needs a check" (fm-autoclear R15 flags the card too).
  */
 /**
  * Card answered-menu-clears-block (owner 2026-11-05): `answered` = menu message ids the owner already answered
  * (needsyou.ts answeredMenuIds). A blocked card whose question is answered, or that the owner answered after the
  * blocked receipt (`queued` newer than the receipt), is a 🔧 "▶️ Restarting with your answer" row without a question link.
  */
-export function cardRows(cards: FmCard[], receipts: Map<string, Receipt>, now: number, dash: string, res?: Resolvers, answered: Map<string, string> = new Map(), skipped?: Map<string, string>): Row[] {
+export function cardRows(cards: FmCard[], receipts: Map<string, Receipt>, now: number, dash: string, res?: Resolvers, answered: Map<string, string> = new Map(), skipped?: Map<string, string>, needsCardIds?: Set<string>): Row[] {
   const rows: Row[] = [];
   const byId = new Map(cards.map((c) => [c.id, c]));
   // Blockers resolve like the dashboard and fm-audit (src/blockers.ts): id or title, reverse `blocks` edges, a
@@ -105,15 +107,28 @@ export function cardRows(cards: FmCard[], receipts: Map<string, Receipt>, now: n
     const blockers = blockEdges.get(c.id) ?? [];
     // Card mainblocker-backlog (owner 2026-11-05): a parked (backlog, not a gate) blocker holds nothing; the row only
     // names it ("🗃️ parked: <id>") and never says "blocker done".
-    const parkedIds = parkedRefs(itemById.get(c.id) ?? { id: c.id }, itemById, blockEdges);
+    const item = itemById.get(c.id) ?? { id: c.id };
+    const parkedIds = parkedRefs(item, itemById, blockEdges);
+    const open = openRefs(item, itemById, now, blockEdges);
     // Named blocker cards (id or title, as edges() resolves refs), minus refs fm-autoclear dropped when it copied the
     // receipt (note mark "[dropped receipt blockedBy: …]"): those never became an edge, so no edge "was cleared".
     // fm-autoclear writes "[dropped receipt blockedBy: <ref> (<reason>), …]", cut at 300 chars (the "]" may be gone).
     const dropMark = [...String(c.n ?? "").matchAll(/\[dropped receipt blockedBy: ([^\]]*)(?:\]|$)/g)].map((m) => `, ${m[1]!.toLowerCase()}`).join("");
     const namedCards = receiptBlockers(r).filter((ref) => !dropMark.includes(`, ${ref.toLowerCase()} (`)).map((ref) => cardRef(ref, itemById)).filter((id): id is string => !!id && id !== c.id);
     const edgesGone = namedCards.length > 0 && blockers.length === 0 && parkedIds.length === 0;
-    const blocked = !pausedCard && c.s === "partial" && r?.result === "blocked" && now - rAt < KEEP_FINISHED_MS && !edgesGone;
-    if (!c.job && !blocked && !pausedCard) continue;
+    const hasBlockedReceipt = r?.result === "blocked" && !edgesGone;
+    // Exclude s: "blocked" cards already surfaced in ✍️ Needs you so a card never duplicates across Needs you and Blocked.
+    const inNeedsYou = c.s === "blocked" && (needsYouGroup(item) !== null || Boolean(needsCardIds?.has(c.id)));
+    // Card master-queue-calendar-emoji: detect active future-date holds across card.until, receipt.until, [waits until ...], and note/title dates.
+    const dateGate = cardFutureDateGate(c, now, hasBlockedReceipt ? { receiptUntil: r?.until, receiptSummary: r?.summary } : undefined);
+    // Active blocked cards never expire after KEEP_FINISHED_MS (12 h is strictly for finished done/failed rows).
+    // For partial cards, gate on !c.job (a live job supersedes a stale blocked receipt) and match Dashboard rules:
+    // open blockers always hold (even after queued), while receipt-less time-gate promotion uses explicit until/[waits until].
+    const blocked = !pausedCard && !inNeedsYou && (
+      c.s === "blocked"
+      || (c.s === "partial" && !c.job && (hasBlockedReceipt || open.length > 0 || (!num(c.queued) && hasExplicitFutureUntil(c, now))))
+    );
+    if (inNeedsYou || (!c.job && !blocked && !pausedCard)) continue;
     const job = c.job ?? "";
     const trading = isTradingCard(c);
     // Trading cards: subject, or the id when the title carries money, sizes or account data (owner 2026-10-30).
@@ -126,15 +141,15 @@ export function cardRows(cards: FmCard[], receipts: Map<string, Receipt>, now: n
     // Owner 2026-11-02: rows that share a session show the same place link as the first row, not "same session as …".
     const sharedWith = session && listed ? sessionOwner.get(session) : undefined;
     if (session && listed && !sharedWith) sessionOwner.set(session, jobPlace(job, res));
-    const open = openRefs(itemById.get(c.id) ?? { id: c.id }, itemById, now, blockEdges);
     const qUrl = c.q ?? "";
     const qMid = /^https:\/\/discord\.com\/channels\/\d+\/\d+\/(\d+)$/.exec(qUrl)?.[1];
     // Card ux-owner-row-action (owner 2026-11-13): only an open menu (buttons) makes the row point at the owner.
     const qLive = qMid !== undefined && liveQ(qUrl);
     // Card zero-idle-pickup: a card that still waits for an open blocker is not restarted (fm-autogrind skips it), so
-    // its row keeps the ⛔ blocker text even after the owner answered.
+    // its row keeps the ⛔ blocker text even after the owner answered. A card whose blockedBy is done while an active
+    // future dateGate still holds remains ⛔ Blocked (aligning Master Queue and Dashboard counts).
     const pickup = blocked && !open.length && ((qMid !== undefined && answered.has(qMid)) || num(c.queued) > rAt);
-    const cleared = blocked && (pickup || (blockers.length > 0 && !open.length && !parkedIds.length));
+    const cleared = blocked && (pickup || (!dateGate && blockers.length > 0 && !open.length && !parkedIds.length));
     const waitsFor = open.slice(0, 2).map((id) => {
       const b = byId.get(id);
       const t = !b ? id : isTradingCard(b) ? safeSubject(b.t, b.id) : linkLabel(safeTitle(b.t ?? b.id, b.id, b.id)); // no markdown or pings from titles
@@ -144,11 +159,12 @@ export function cardRows(cards: FmCard[], receipts: Map<string, Receipt>, now: n
       const label = cutWords(t, 40);
       return `${icon} ${link ? `[${label}](<${link}>)` : label}`;
     });
-    const reason = firstSentence(receiptReason(r?.summary));
+    const rawReason = hasBlockedReceipt && r?.summary
+      ? r.summary
+      : c.n ? String(c.n).replace(/^⛔\s*/, "") : undefined;
+    const reason = firstSentence(receiptReason(rawReason));
     // Card zero-idle-pickup: fm-autogrind restarts a cleared card on its next run, unless an `until` time gate holds it
     // (e.g. a PR guard run cap); then the row names that time instead of promising a restart now.
-    // Card master-queue-calendar-emoji: detect active future-date holds across card.until, receipt.until, [waits until ...], and note/title dates.
-    const dateGate = cardFutureDateGate(c, now, blocked ? { receiptUntil: r?.until, receiptSummary: r?.summary } : undefined);
     const untilMs = dateGate?.ms ?? 0;
     const later = untilMs > now ? ` after <t:${Math.floor(untilMs / 1000)}:f>` : "";
     const where = !blocked
@@ -156,7 +172,7 @@ export function cardRows(cards: FmCard[], receipts: Map<string, Receipt>, now: n
       : pickup
         ? `▶️ Restarting with your answer${later}`
         : cleared
-          ? `▶️ Restarting: blockers done${later}`
+          ? "▶️ Restarting: blockers done"
           : open.length
             ? `⛔ ${waitsFor.join(", ")}${open.length > 2 ? ` +${open.length - 2} more` : ""}`
             : parkedIds.length
@@ -165,10 +181,10 @@ export function cardRows(cards: FmCard[], receipts: Map<string, Receipt>, now: n
     // The why link opens the card's receipt (receipts/<file>, the exact text that the row cuts; the card note may have
     // changed since) in the dashboard's 🧾 Why panel, not as raw JSON (owner 2026-11-03, card why-link-dashboard;
     // deeplink-contract.md ?why= ?receipt=). The file name is kept: it may differ from the card id.
-    const why = blocked && dash ? { why: whyLink(dash, c.id, r?.file ?? `${c.id}.json`) } : {};
+    const why = blocked && dash && hasBlockedReceipt && r ? { why: whyLink(dash, c.id, r.file ?? `${c.id}.json`) } : {};
     // Owner 2026-11-05: a card blocked on an unanswered owner question links that question directly (open menus only).
     const question = blocked && !cleared && qLive ? { question: qUrl } : {};
-    const chip = blocked && !cleared ? { chip: reasonChip({ open, texts: [r?.summary, c.l], prUrl: prUrl(c.l) ?? prUrl(r?.summary), byId, dash, parked: parkedIds.length > 0, qUrl: qLive ? qUrl : "", why: why.why, reason, ...(dateGate ? { untilLabel: dateGate.chipLabel } : {}) }) } : {};
+    const chip = blocked && !cleared ? { chip: reasonChip({ open, texts: [hasBlockedReceipt ? r?.summary : undefined, c.l], prUrl: prUrl(c.l) ?? (hasBlockedReceipt ? prUrl(r?.summary) : undefined), byId, dash, parked: parkedIds.length > 0, qUrl: qLive ? qUrl : "", why: why.why, reason, ...(dateGate ? { untilLabel: dateGate.chipLabel } : {}) }) } : {};
     const base = { key: `card:${c.id}`, title, link: jobChannelUrl(c, res) ?? (c.src && DISCORD_MSG.test(c.src) ? c.src : undefined) /* card mq-unified-rows: name -> job channel, else source message */, ...(dash ? { card: cardItemUrl(c.id, dash) } : {}), ...(res?.guild ? { guild: res.guild } : {}), where, ...why, ...question, ...chip, ...stackOf(cardStack(c, res), res) };
     // Owner 2026-10-24: background services and scheduled jobs are not queue jobs; they get their own section.
     const first = String(Array.isArray(job) ? (job[0] ?? "") : job);
@@ -185,10 +201,10 @@ export function cardRows(cards: FmCard[], receipts: Map<string, Receipt>, now: n
       // The card's q only while that menu is unanswered (a running card keeps q after the answer).
       const qOpen = qMid !== undefined && !answered.has(qMid) ? { ownerQ: qUrl } : {};
       rows.push({ ...base, state: "running", at: cAt || now, ...(nowText ? { now: nowText } : {}), ...(place?.agent ? { agent: place.agent } : {}), ...(place?.host ? { host: place.host } : {}), ...(place?.mark ? { mark: place.mark } : {}), ...(place?.bees ? { bees: place.bees } : {}), ...(place?.think ? { think: place.think } : {}), ...(place?.fast ? { fast: true } : {}), ...qOpen });
-    } else if (c.s === "partial" || c.s === "planned") {
+    } else if (c.s === "partial" || c.s === "planned" || c.s === "blocked") {
       if (pausedCard) rows.push({ ...base, where: "⏸️ stopped by Pause all · ▶️ Resume all continues it", ...(dateGate ? { timeGate: true } : {}), state: "paused", at: cAt || now });
-      else if (r?.result === "failed" && now - rAt < KEEP_FINISHED_MS) rows.push({ ...base, state: "failed", at: rAt });
-      else if (blocked) rows.push({ ...base, ...(dateGate ? { timeGate: true } : {}), state: cleared ? "check" : "blocked", at: rAt });
+      else if (c.s !== "blocked" && r?.result === "failed" && now - rAt < KEEP_FINISHED_MS) rows.push({ ...base, state: "failed", at: rAt });
+      else if (blocked) rows.push({ ...base, ...(dateGate ? { timeGate: true } : {}), state: cleared ? "check" : "blocked", at: (hasBlockedReceipt ? rAt : 0) || cAt || now });
       else {
         const qs = queueStatus(c, skipped?.get(c.id), now);
         const qWhere = qs.icon !== "⏳" ? `${qs.icon} ${qs.label}` : base.where;

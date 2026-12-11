@@ -331,6 +331,26 @@ export function cardFutureDateGate(c: QueueCardLike, now: number, opts?: FutureD
   return best ? buildGate(best, now) : undefined;
 }
 
+/**
+ * True when `card.until` or a `[waits until ...]` tag in `card.n` names a strictly future timestamp
+ * (aligned with Dashboard `hasFutureUntil` for promoting receipt-less `partial` cards to Blocked).
+ */
+export function hasExplicitFutureUntil(c: Pick<QueueCardLike, "until" | "n">, now: number): boolean {
+  const rawUntil = String(c.until ?? "").trim();
+  if (rawUntil) {
+    const parsed = parseIsoUntil(rawUntil, "UTC");
+    return Boolean(parsed && parsed.ms > now);
+  }
+  const n = String(c.n ?? "");
+  BRACKET_WAITS_UNTIL.lastIndex = 0;
+  for (let m = BRACKET_WAITS_UNTIL.exec(n); m !== null; m = BRACKET_WAITS_UNTIL.exec(n)) {
+    const inner = m[1]!.replace(/\s*\([^)]*window\)\s*$/i, "").trim();
+    const parsed = parseIsoUntil(inner, "UTC");
+    if (parsed && parsed.ms > now) return true;
+  }
+  return false;
+}
+
 /** True when a card or its autogrind skip reason involves trading arming. */
 export function isArmingCard(c?: QueueCardLike, skipReason?: string): boolean {
   const r = String(skipReason ?? "");

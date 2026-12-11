@@ -15,7 +15,7 @@
 |---|---:|---:|
 | `src` | 5 | 10349 |
 | `src/ask` | 21 | 6591 |
-| `src/board` | 24 | 7769 |
+| `src/board` | 24 | 7807 |
 | `src/channels` | 12 | 2247 |
 | `src/core` | 5 | 3875 |
 | `src/format` | 15 | 3062 |
@@ -53,7 +53,7 @@ None (0 strongly connected components of size > 1).
 | `src/core/model-resolver.ts` | 8 | 0 | 632 |
 | `src/providers/shortage.ts` | 8 | 0 | 12 |
 | `src/ask/reask.ts` | 7 | 0 | 405 |
-| `src/board/masterqueue.ts` | 7 | 12 | 782 |
+| `src/board/masterqueue.ts` | 7 | 12 | 784 |
 | `src/core/effect-runtime.ts` | 7 | 1 | 743 |
 
 ## Top Orchestrators (Fan-Out)
@@ -61,9 +61,9 @@ None (0 strongly connected components of size > 1).
 | Module | Fan-Out | Fan-In | Lines |
 |---|---:|---:|---:|
 | `src/main.ts` | 147 | 0 | 8943 |
-| `src/board/masterqueue-render.ts` | 21 | 2 | 782 |
+| `src/board/masterqueue-render.ts` | 21 | 2 | 798 |
 | `src/mirror/mirror.ts` | 17 | 2 | 1704 |
-| `src/board/masterqueue.ts` | 12 | 7 | 782 |
+| `src/board/masterqueue.ts` | 12 | 7 | 784 |
 | `src/format/outbound.ts` | 12 | 3 | 650 |
 | `src/http.ts` | 12 | 2 | 695 |
 | `src/jobs/omp.ts` | 11 | 3 | 859 |
@@ -96,9 +96,9 @@ None (0 strongly connected components of size > 1).
 | `src/core/turbo-log.ts` | 825 |
 | `src/ops/tailscale-serve.ts` | 808 |
 | `src/skilleval/loop.ts` | 803 |
+| `src/board/masterqueue-render.ts` | 798 |
 | `src/runtime/observability-http.ts` | 786 |
-| `src/board/masterqueue-render.ts` | 782 |
-| `src/board/masterqueue.ts` | 782 |
+| `src/board/masterqueue.ts` | 784 |
 | `src/ops/aar-queue.ts` | 756 |
 | `src/channels/fmclean.ts` | 750 |
 | `src/board/queued.ts` | 744 |

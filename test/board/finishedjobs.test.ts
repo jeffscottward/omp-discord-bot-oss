@@ -128,13 +128,13 @@ describe("cleanReceiptSummary & formatFinishedJobReport", () => {
       ],
     };
     const msg = formatFinishedJobReport(card, {
-      jobChannelId: "1450000001379926016",
+      jobChannelId: "1450000001384120320",
       stackEmoji: "📊",
       stackName: "vertex",
       dashboardUrl: "https://omarchy-rig.example-tailnet.ts.net/reports/firstmate/",
     });
     expect(msg).toContain("✅ **Publish SPX box-spread report** · 📊 vertex");
-    expect(msg).toContain("💬 Job channel: <#1450000001379926016>");
+    expect(msg).toContain("💬 Job channel: <#1450000001384120320>");
     expect(msg).toContain("Published SPX box-spread report with 3 dark infographics.");
     expect(msg).toContain("📄 Report: https://omarchy-rig.example-tailnet.ts.net/reports/box-spread/");
     expect(msg).toContain("🔀 PR: https://github.com/owner/repo/pull/42");
@@ -183,15 +183,15 @@ describe("cleanReceiptSummary & formatFinishedJobReport", () => {
       id: "channel-mention-card",
       t: "Created comedy channel",
       s: "done",
-      n: "Created <#1450000001384120320> and updated <#1450000001400897536> from <#1450000001379926016>.",
+      n: "Created <#1450000001388314624> and updated <#1450000001405091840> from <#1450000001384120320>.",
     };
     const msg = formatFinishedJobReport(card, {
-      jobChannelId: "1450000001379926016",
-      excludeChannelId: "1450000001400897536",
+      jobChannelId: "1450000001384120320",
+      excludeChannelId: "1450000001405091840",
     });
-    expect(msg).toContain("💬 Job channel: <#1450000001379926016>");
-    expect(msg).toContain("💬 <#1450000001384120320>");
-    expect(msg).not.toContain("💬 <#1450000001400897536>");
+    expect(msg).toContain("💬 Job channel: <#1450000001384120320>");
+    expect(msg).toContain("💬 <#1450000001388314624>");
+    expect(msg).not.toContain("💬 <#1450000001405091840>");
   });
 
   test("falls back to card.src or dashboard card link when card has no report, PR, or job channel", () => {
@@ -200,10 +200,10 @@ describe("cleanReceiptSummary & formatFinishedJobReport", () => {
       t: "Quick config tweak",
       s: "done",
       n: "Updated setting.",
-      src: "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001405091840",
+      src: "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001409286144",
     };
     const msgSrc = formatFinishedJobReport(withSrc);
-    expect(msgSrc).toContain("📌 Source: https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001405091840");
+    expect(msgSrc).toContain("📌 Source: https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001409286144");
     expect(msgSrc).not.toContain("🗂️ Card:");
 
     const bare: FinishedJobCardLike = {

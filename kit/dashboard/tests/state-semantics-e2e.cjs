@@ -100,9 +100,9 @@ const ok = (name, cond, info) => { results.push({name, pass: !!cond, info}); };
   ok("tab=needs shows waiting cards", JSON.stringify(s.cards.sort()) === JSON.stringify(inF("waiting").sort()), s.cards);
   ok("tab=needs: 🚧 Main blocker first, ✍️ Needs you fold second, start-queue third", s.top.length === 3 && s.top[0].id === "mb" && /\bfold\b/.test(s.top[1].cls) && /Needs you/.test(s.top[1].text) && isStartQ(s.top[2]), s.top);
   await go("?tab=progress"); await showAll("tab=progress"); s = await st();
-  // Card unit-firstmate-tests (2026-11-13): partial cards with a scheduled unit live in the Scheduled tab (app.js isScheduled), not In progress.
-  const progWant = await p.evaluate(ids => ids.filter(id => { const i = D.items.find(x => x.id === id); return !(i && isScheduled(i)); }), by("partial"));
-  ok("tab=progress shows partial cards only (scheduled ones excluded)", JSON.stringify(s.cards.sort()) === JSON.stringify(progWant.sort()), s.cards.length + " vs " + progWant.length);
+  // Card unit-firstmate-tests (2026-11-13) + fix-masterqueue-dashboard-count-mismatch: partial cards with a scheduled unit live in Scheduled, and blocked/time-gated partial cards live in Blocked, not In progress (guard typeof for v4 builds before isBlockedPartial is ported).
+  const progWant = await p.evaluate(ids => ids.filter(id => { const i = D.items.find(x => x.id === id); return !(i && (isScheduled(i) || (typeof isBlockedPartial === "function" && isBlockedPartial(i, false)))); }), by("partial"));
+  ok("tab=progress shows active partial cards only (scheduled and blocked excluded)", JSON.stringify(s.cards.sort()) === JSON.stringify(progWant.sort()), s.cards.length + " vs " + progWant.length);
   const tDone = Date.now(); await go("?tab=done"); const doneClicks = await showAll("tab=done"); s = await st();
   // The page judges the 12 h limit when it draws, the test at tDone (about 2 s earlier): a card within 2 min of 12 h is left
   // out of both lists.

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { readAutogrindSkipped } from "../../src/board/autogrind.ts";
 import { blockerIcon, type Blocker } from "../../src/board/mainblocker.ts";
 import { cardRows, needsRows, rowLine, type FmCard } from "../../src/board/masterqueue.ts";
-import { cardFutureDateGate, isArmingCard, queueStatus } from "../../src/board/queuestatus.ts";
+import { cardFutureDateGate, hasExplicitFutureUntil, isArmingCard, queueStatus } from "../../src/board/queuestatus.ts";
 
 const NOW = Date.parse("2026-12-01T18:00:00Z");
 
@@ -335,5 +335,17 @@ describe("card master-queue-calendar-emoji: future-date / time-gate detection", 
     const PRE_DST = Date.parse("2026-03-08T06:00:00Z"); // 01:00 EST
     const dstGate = cardFutureDateGate({ id: "dst", n: "not before 2026-03-08 02:30 ET" }, PRE_DST);
     expect(dstGate?.ms).toBe(Date.parse("2026-03-08T07:30:00Z")); // 03:30 EDT, not 01:30 EST
+  });
+
+  test("hasExplicitFutureUntil matches card.until and [waits until ...] tags only; elapsed skipReason shows ✅📅", () => {
+    const DEC2_10ET = Date.parse("2026-12-02T15:00:00Z");
+    expect(hasExplicitFutureUntil({ until: "2026-12-10" }, DEC2_10ET)).toBe(true);
+    expect(hasExplicitFutureUntil({ until: "2026-12-01" }, DEC2_10ET)).toBe(false);
+    expect(hasExplicitFutureUntil({ n: "Hold [waits until 2026-12-10T16:00:00-05:00 (market-closed window)]" }, DEC2_10ET)).toBe(true);
+    expect(hasExplicitFutureUntil({ n: "Notes say after 2026-12-20 without structured tag" }, DEC2_10ET)).toBe(false);
+    expect(queueStatus({ id: "past-skip", s: "planned" }, "waits until 2026-12-01 (date in card)", DEC2_10ET)).toEqual({
+      icon: "✅📅",
+      label: "elapsed time gate (ready)",
+    });
   });
 });

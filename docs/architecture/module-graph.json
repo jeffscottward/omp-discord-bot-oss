@@ -69,16 +69,16 @@
       "lines": 803
     },
     {
+      "path": "src/board/masterqueue-render.ts",
+      "lines": 798
+    },
+    {
       "path": "src/runtime/observability-http.ts",
       "lines": 786
     },
     {
-      "path": "src/board/masterqueue-render.ts",
-      "lines": 782
-    },
-    {
       "path": "src/board/masterqueue.ts",
-      "lines": 782
+      "lines": 784
     },
     {
       "path": "src/ops/aar-queue.ts",
@@ -180,7 +180,7 @@
     },
     "src/board": {
       "modules": 24,
-      "lines": 7769
+      "lines": 7807
     },
     "src/channels": {
       "modules": 12,
@@ -326,7 +326,7 @@
       "path": "src/board/masterqueue.ts",
       "fanIn": 7,
       "fanOut": 12,
-      "lines": 782
+      "lines": 784
     },
     {
       "path": "src/core/effect-runtime.ts",
@@ -346,7 +346,7 @@
       "path": "src/board/masterqueue-render.ts",
       "fanOut": 21,
       "fanIn": 2,
-      "lines": 782
+      "lines": 798
     },
     {
       "path": "src/mirror/mirror.ts",
@@ -358,7 +358,7 @@
       "path": "src/board/masterqueue.ts",
       "fanOut": 12,
       "fanIn": 7,
-      "lines": 782
+      "lines": 784
     },
     {
       "path": "src/format/outbound.ts",
@@ -846,7 +846,7 @@
     {
       "path": "src/board/masterqueue-render.ts",
       "cluster": "src/board",
-      "lines": 782,
+      "lines": 798,
       "imports": [
         "src/board/autogrind.ts",
         "src/board/blockers.ts",
@@ -913,7 +913,7 @@
     {
       "path": "src/board/masterqueue.ts",
       "cluster": "src/board",
-      "lines": 782,
+      "lines": 784,
       "imports": [
         "src/board/autogrind.ts",
         "src/board/mainblocker.ts",
@@ -1005,7 +1005,7 @@
     {
       "path": "src/board/queuestatus.ts",
       "cluster": "src/board",
-      "lines": 447,
+      "lines": 467,
       "imports": [
         "src/ask/vertex-gate.ts"
       ],

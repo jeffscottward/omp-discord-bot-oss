@@ -15,6 +15,7 @@ const items = {updated: "2026-11-16 12:00", items: [
   {id: "run3", t: "Other formats card", s: "running", area: "x", src: M(17), n: "status ok (pane=wB:p2BY) tabs [wB:tCY/tDR] cwd:/home/someone/Github/x/y"},
   {id: "op1", t: "Open question card", s: "open", area: "x", q: M(16), action: "Answer it", n: "open note"},
   {id: "own1", t: "Owner step card", s: "blocked", area: "x", q: M(13), action: "Pick one option", n: "plain note"},
+  {id: "blk1", t: "Blocked card", s: "blocked", area: "x", n: "waiting on external vendor"},
   {id: "pl1", t: "Planned card", s: "planned", area: "x", n: "note with no pane", tags: ["alpha"]},
   {id: "wt1", t: "Waiting card", s: "waiting", area: "x", q: M(14), action: "Approve it", n: "waiting note"},
   {id: "qu1", t: "Queued card", s: "partial", area: "x", q: M(15), queued: Date.now() - 6e4, n: "queued note"},
@@ -51,7 +52,7 @@ let fails = 0; const ok = (n, c, i) => { console.log((c ? "ok   " : "FAIL ") + n
         };
       });
       ok(w + ": Running, Waiting and Open groups open", s.open.running === true && s.open.waiting === true && s.open.open === true, s.open);
-      ok(w + ": group with an owner card open", s.open.blocked === true, s.open);
+      ok(w + ": owner-blocked card hoisted into open waiting group; non-owner blocked group folded", s.open.waiting === true && s.open.blocked === false && s.own1 !== null, {open: s.open, own1: s.own1});
       ok(w + ": other groups folded", s.open.planned === false && s.open.partial === false && s.open.backlog === false, s.open);
       ok(w + ": fm-spawn note hidden (no title repeat, pane ID, path)", s.run1 !== null && !/fm-spawn|wB:p|\/home\/|Running card…/.test(s.run1), s.run1);
       ok(w + ": receipt note keeps text, drops pane IDs and folder path", /Receipt blocked \(11-16 01:24\): Live finding \(history 1\.4\.0\) in report\.md/.test(s.run2) && !/wB:p|\/home\//.test(s.run2), s.run2);
