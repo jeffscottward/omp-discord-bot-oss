@@ -16,7 +16,7 @@
 | `src` | 5 | 10349 |
 | `src/ask` | 21 | 6591 |
 | `src/board` | 24 | 7769 |
-| `src/channels` | 12 | 2243 |
+| `src/channels` | 12 | 2247 |
 | `src/core` | 5 | 3875 |
 | `src/format` | 15 | 3062 |
 | `src/jobs` | 25 | 7426 |

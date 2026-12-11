@@ -712,3 +712,29 @@ test("auto-steer: new owner add() resets attempt cap while preserving cooldown",
   await q.tick();
   expect(s.escCalls.length).toBe(MAX_INTERRUPT_ATTEMPTS + 1);
 });
+
+test("card channel-prompt-pickup-after-pane-end: delivers immediately when session ends with session_activation and screen shows ADHD ON footer", async () => {
+  const tailWithActivation = `${IDLE_TAIL}${JSON.stringify({ type: "custom", customType: "session_activation" })}\n`;
+  const screenWithAdhd = "\ue0b6 \u{f0d57} \ue0b1 Gemini 4 Neon \ue0b0──33%──1M─\n╰─\n● ADHD ON\n";
+  const { q, s } = setup({ status: "idle", tail: tailWithActivation, screen: screenWithAdhd });
+  q.add(PANE, { ...item(1), text: "publish it to a public URL" });
+  q.add(PANE, { ...item(2), text: "Also, are there any blockers here?" });
+  await q.tick();
+  expect(s.prompts.length).toBe(1);
+  expect(s.prompts[0]).toContain("publish it to a public URL");
+  expect(s.prompts[0]).toContain("Also, are there any blockers here?");
+});
+
+test("card channel-prompt-pickup-after-pane-end: two back-to-back owner prompts during steering fall back to runNormally in order when pane ends", async () => {
+  const { q, s } = setup({ status: "working", tail: BUSY_TAIL });
+  q.add(PANE, { ...item(1), text: "first prompt" });
+  q.add(PANE, { ...item(2), text: "second prompt" });
+  await q.tick();
+  expect(s.escCalls.length).toBe(1);
+  expect(s.runs).toEqual([]);
+
+  // Pane ends before delivery
+  s.live = false;
+  await q.tick();
+  expect(s.runs.map((x) => x.text)).toEqual(["first prompt", "second prompt"]);
+});

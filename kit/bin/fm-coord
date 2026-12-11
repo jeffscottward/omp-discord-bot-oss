@@ -254,8 +254,10 @@ def prompt_ok(pane, panes, spawned, card, cards, yielded):
     return editor_empty(screen.stdout)
 
 
-AFTER_TURN = {"model_usage", "title_change", "thinking_level_change", "model_change", "service_tier_change",
-              "custom:todo_hud_state", "credential_pin", "mode_change", "custom_message:advisor"}  # = src/firstmate.ts
+AFTER_TURN = {"model_usage", "title", "title_change", "thinking_level_change", "model_change", "service_tier_change",
+              "custom:todo_hud_state", "custom:session_exit", "custom:session_activation", "custom:date-cwd-reminder",
+              "custom:system-prompt-digest", "credential_pin", "mode_change", "custom_message:advisor",
+              "custom_message:eval-state-context"}  # = src/channels/firstmate.ts
 
 
 def read_tail(path, size=1024 * 1024):
@@ -292,6 +294,7 @@ def session_idle(tail):
 
 _STATUS_BAR = re.compile("^\ue0b6.*\ue0b0")
 _EMPTY_HINT = re.compile(r"^\s{10,}(?:←\s*)*to see \d+ running agents?\s*$")
+_EDITOR_FOOTER = re.compile(r"^\s*●\s+ADHD\s+(?:ON|OFF)\s*$")
 
 
 def editor_empty(screen):
@@ -303,7 +306,8 @@ def editor_empty(screen):
     if i < 1 or not _STATUS_BAR.search(lines[i - 1]):
         return False, "input box not recognized"
     rest = lines[i][2:]
-    if (rest.strip() and not _EMPTY_HINT.match(rest)) or any(l.strip() for l in lines[i + 1:]):
+    below = [l for l in lines[i + 1:] if not _EDITOR_FOOTER.match(l)]
+    if (rest.strip() and not _EMPTY_HINT.match(rest)) or any(l.strip() for l in below):
         return False, "input box not empty"
     return True, ""
 

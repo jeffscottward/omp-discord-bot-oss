@@ -126,6 +126,7 @@ describe("idle check", () => {
     expect(sessionIdle(user + stop)).toEqual({ ok: true });
     expect(sessionIdle(user + stop + advisor + line({ type: "model_usage" }))).toEqual({ ok: true });
     expect(sessionIdle(user + stop + line({ type: "custom", customType: "session_exit" }) + line({ type: "custom_message", customType: "eval-state-context" }))).toEqual({ ok: true });
+    expect(sessionIdle(user + stop + line({ type: "custom", customType: "session_activation" }))).toEqual({ ok: true });
     expect(sessionIdle(user + toolUse).ok).toBe(false);
     expect(sessionIdle(stop + user).ok).toBe(false);
     expect(sessionIdle(stop + line({ type: "custom", customType: "tool_execution_start" })).ok).toBe(false);
@@ -152,6 +153,18 @@ describe("empty input check (real OMP screen captures)", () => {
     expect(statusBarIdle(`\ue0b6 \u{f0d57} \ue0b1 Gemini 4 Neon\n\ue0b0──24%───1M─\n╰─\n`)).toBe(true);
     expect(statusBarIdle(`\ue0b6 ⠙ 3m \ue0b1 Gemini 4 Neon\n\ue0b0──24%───1M─\n╰─\n`)).toBe(false);
     expect(statusBarIdle(`\ue0b6 \u{f0d57} ⠙ \ue0b1 Gemini 4 Neon \ue0b0──5%─\n╰─\n`)).toBe(false);
+  });
+  test("OMP ADHD footer badge below ╰─ counts as empty (plain, ANSI, and with ghost text)", () => {
+    expect(editorEmpty(`${bar}\n╰─\n● ADHD ON\n`)).toEqual({ ok: true });
+    expect(editorEmpty(`${bar}\n╰─\n● ADHD OFF\n`)).toEqual({ ok: true });
+    const ansiBar = "\x1b[0m\x1b[48;2;18;18;18m\ue0b6 \u{f0d57} \ue0b1 Gemini 4 Neon \ue0b0──19%──1M─\x1b[0m";
+    const ansiPrompt = "\x1b[0m\x1b[38;2;121;225;166m╰─ \x1b[0m";
+    const ansiAdhd = "\x1b[0m\x1b[38;2;147;181;111m●\x1b[0m \x1b[0m\x1b[38;2;217;168;98mADHD ON\x1b[0m";
+    expect(editorEmpty(`${ansiBar}\n${ansiPrompt}\n${ansiAdhd}\n`)).toEqual({ ok: true });
+    const ghostWithAdhd = `${ansiBar}\n\x1b[38;2;254;159;52m╰─ \x1b[0m\x1b[38;2;95;102;115msuggested next prompt\x1b[0m\n${ansiAdhd}\n`;
+    expect(editorEmpty(ghostWithAdhd)).toEqual({ ok: true });
+    const draftWithAdhd = `${ansiBar}\n\x1b[0m\x1b[38;2;254;159;52m╰─ \x1b[0mreal user draft\n${ansiAdhd}\n`;
+    expect(editorEmpty(draftWithAdhd)).toEqual({ ok: false, reason: "input box not empty" });
   });
   test("OMP dimmed ANSI ghost-text suggestion counts as empty; default-color draft still refused", () => {
     const ansiBar = "\x1b[0m\x1b[48;2;18;18;18m\ue0b6 \u{f0d57} \ue0b1 Gemini 4 Neon \ue0b0──19%──1M─\x1b[0m";

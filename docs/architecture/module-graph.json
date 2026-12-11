@@ -184,7 +184,7 @@
     },
     "src/channels": {
       "modules": 12,
-      "lines": 2243
+      "lines": 2247
     },
     "src/core": {
       "modules": 5,
@@ -1113,7 +1113,7 @@
     {
       "path": "src/channels/firstmate.ts",
       "cluster": "src/channels",
-      "lines": 348,
+      "lines": 352,
       "imports": [
         "src/config.ts"
       ],

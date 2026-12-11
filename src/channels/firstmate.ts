@@ -76,6 +76,7 @@ const AFTER_TURN: Record<string, true> = {
   mode_change: true,
   "custom_message:advisor": true,
   "custom_message:eval-state-context": true,
+  "custom:session_activation": true,
 };
 
 /** Session tail: the last turn entry must be a completed assistant turn. */
@@ -119,6 +120,8 @@ const STATUS_BAR_RE = /^\ue0b6.*(?:\ue0b0|\ue0b1)/;
 const STATUS_CONT_RE = /(?:\ue0b0|\ue0b1|─\d+%)/;
 /** Right-aligned hint OMP shows in an empty editor while background/idle agents exist (2+ spaces on narrow panes). */
 const EMPTY_HINT_RE = /^\s{2,}(?:←\s*)*to see \d+ (?:(?:running|idle|background)\s+)?agents?\s*$/;
+/** OMP extension footer badges rendered below the ╰─ editor line (not user-typed draft text). */
+const EDITOR_FOOTER_RE = /^\s*●\s+ADHD\s+(?:ON|OFF)\s*$/;
 /** OMP idle glyph in status bar (󰵗) and working Braille spinners. */
 const IDLE_GLYPH_RE = /\u{f0d57}/u;
 const SPINNER_RE = /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/;
@@ -233,12 +236,13 @@ export function editorEmpty(screen: string): Check {
   while (i >= 0 && !lines[i]!.startsWith("╰─")) i--;
   if (statusBarText(lines, i) === null) return { ok: false, reason: "input box not recognized" };
   const rest = lines[i]!.slice(2);
-  const below = lines.slice(i + 1);
+  const belowRaw = rawLines.slice(i + 1).filter((raw) => !EDITOR_FOOTER_RE.test(stripAnsi(raw)));
+  const below = belowRaw.map(stripAnsi);
   if ((!rest.trim() || EMPTY_HINT_RE.test(rest)) && !below.some((l) => l.trim())) return { ok: true };
   // OMP 19.1.0 renders AI-generated next-prompt ghost suggestions in muted gray ANSI inside ╰─.
   const rawLine = rawLines[i]!;
   const pIdx = rawLine.indexOf("╰─");
-  if (pIdx >= 0 && isGhostOnlyAnsi([rawLine.slice(pIdx + 2), ...rawLines.slice(i + 1)])) return { ok: true };
+  if (pIdx >= 0 && isGhostOnlyAnsi([rawLine.slice(pIdx + 2), ...belowRaw])) return { ok: true };
   return { ok: false, reason: "input box not empty" };
 }
 
