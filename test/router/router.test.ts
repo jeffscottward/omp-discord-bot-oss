@@ -660,10 +660,10 @@ describe("card fm-route-ask-answers-to-stack", () => {
       ),
     ).toBe("- Deploy now? → Yes");
     expect(
-      stripSyntheticAskHeader('Re: "Should we proceed?" (https://discord.com/channels/1450000000008388608/1450000000817889280/1450000001300234240)\nwait why?'),
+      stripSyntheticAskHeader('Re: "Should we proceed?" (https://discord.com/channels/1450000000008388608/1450000000817889280/1450000001304428544)\nwait why?'),
     ).toBe('Re: "Should we proceed?" \nwait why?');
     expect(
-      stripSyntheticAskHeader('Re: "Rename "foo" to "bar"?" (https://discord.com/channels/1450000000008388608/1450000000817889280/1450000001300234240)\nwait why?'),
+      stripSyntheticAskHeader('Re: "Rename "foo" to "bar"?" (https://discord.com/channels/1450000000008388608/1450000000817889280/1450000001304428544)\nwait why?'),
     ).toBe('Re: "Rename "foo" to "bar"?" \nwait why?');
     expect(
       stripSyntheticAskHeader('🚫 Owner cancelled question "Which tone should we use for the weekly brief?". It no longer applies. This is not an answer; do not ask it again unless it becomes relevant.'),
@@ -740,7 +740,7 @@ describe("card fm-route-ask-answers-to-stack", () => {
     expect((await routeMessage(neutralAnswer, { fromQuestions: true, inherited: GENERAL }, liveCatalog, jFm)).stack).toBe(GENERAL);
     expect((await routeMessage(neutralAnswer, { fromQuestions: true, inherited: GENERAL }, liveCatalog)).stack).toBe(GENERAL);
     // Clarifying reply forwarded by questionsChannelTurn: synthetic discord.com link MUST NOT hijack to discord.
-    const clarify = stripSyntheticAskHeader('Re: "Which tone should we use?" (https://discord.com/channels/1450000000008388608/1450000000817889280/1450000001300234240)\nwait what are the choices?');
+    const clarify = stripSyntheticAskHeader('Re: "Which tone should we use?" (https://discord.com/channels/1450000000008388608/1450000000817889280/1450000001304428544)\nwait what are the choices?');
     expect(ruleRoute(clarify, { fromQuestions: true }, liveCatalog)).toEqual({ decision: null, candidates: [] });
     expect((await routeMessage(clarify, { fromQuestions: true }, liveCatalog)).stack).toBe(GENERAL);
     // Cancelled cardless ask: synthetic "do not ask it again" / "same menu set" MUST NOT hijack to discord.

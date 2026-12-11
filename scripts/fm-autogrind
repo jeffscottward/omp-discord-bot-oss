@@ -1782,7 +1782,7 @@ def _hit_cond_gate(ctx, text, time_wait_cleared):
 
 
 # ---------------------------------------------------------------- full hold list (card flow-unblock-engine, 2026-11-26)
-# Owner 2026-11-26 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001073741824): every hold
+# Owner 2026-11-26 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001077936128): every hold
 # of a card, not only the first, with evidence. Each `return "<reason>"` of skip_reason/after_risk is guarded by
 # `_gate(ctx, "<rule id>")`. In a normal run ctx has no "waive" key: _gate is always True and the start decision is the
 # same as before. gates_of() runs skip_reason again with the rule ids found so far waived ("peel"): the list is the
@@ -3158,7 +3158,7 @@ def skip_reason(c, ctx):
     if declared == "service-deploy" and not svc_rec and _gate(ctx, "svc-release"):
         return "service deploy waits for the owner's release (autostart)" if not auto_ok else \
             "service deploy waits: autostart has no host release record (FIRSTMATE: fm field <id> autostart 1 on the host)"
-    # Owner 2026-11-26 (card fm-isolate-rig-ingest-profile, https://discord.com/channels/1450000000008388608/1450000001056964608/1450000001061158912):
+    # Owner 2026-11-26 (card fm-isolate-rig-ingest-profile, https://discord.com/channels/1450000000008388608/1450000001061158912/1450000001065353216):
     # a rig OpenBB ingest install (risk ingest-install) runs in the ingest-install sandbox (openbb.env, openbb-key,
     # ssh remotevps). Like a service deploy it needs a release (autostart: the owner, or an agent decision with a 🤖 line
     # under that owner answer), so a risk word alone grants no RemoteVPS access. Security review: only the card's own
@@ -3279,7 +3279,7 @@ def skip_reason(c, ctx):
         if isinstance(ctx.get("explain"), dict):
             ctx["explain"]["hit"] += f" + «{eng}»"
         return "trading engine deploy"
-    # Owner 2026-11-26 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001103101952): a
+    # Owner 2026-11-26 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001107296256): a
     # worker's own blocked receipt in the note ("no anthropic credentials exist here" on Boat) reports where the last
     # run failed; it is no request for a secret, so the secrets rule skips that receipt text.
     if (any(SECRET_TAGS.match(t) for t in tg) or secrets_hit(ctx, RECEIPT_NOTE.sub(" ¦ ", risk))) and "secrets" not in armed_approved and _gate(ctx, "secrets"):
@@ -4313,7 +4313,7 @@ def free_slots(cards, conf, all_panes, lanes=None, neon_open=True, boat_claude_o
     return out, detail
 
 # ---------------------------------------------------------------- Neon lane (card autogrind-dual-model-throughput)
-# Owner 2026-11-22 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000960495616): use Claude
+# Owner 2026-11-22 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000964689920): use Claude
 # and the free Gemini 4 Neon promo model at the same time. Code/UI cards may run on Neon when the Claude lane is full;
 # review, research and trading-method work stays on Claude. A Neon quota error pauses only the Neon lane.
 NEON_PAUSE = os.path.join(STATE, "neon-lane.json")
@@ -4487,7 +4487,7 @@ def pause_neon(conf, why, until_ms, now, group=None):
                 f"{fm_agquota.active_model(models, new, now)}")
         return
     until_ms = lane_until
-    # Owner 2026-11-25 (msg 1450000001035993088): Boat is never blocked. A Neon quota pause closes only the Neon
+    # Owner 2026-11-25 (msg 1450000001040187392): Boat is never blocked. A Neon quota pause closes only the Neon
     # lane (NEON_PAUSE); it no longer writes boat.off, so the Boat Claude lane stays open.
     if lane_until <= lane_before:  # the lane was already closed at least this long
         return
@@ -4802,7 +4802,7 @@ def set_active_neon_model(conf, now_ms=None):
 
 
 def neon_lane_pick(conf, dry_run=False, probe=None, now_ms=None, quota=None, real=None, anthropic_usage=None):
-    """(open, why, flags). Card lane-auto-group-switch (owner 2026-11-26, msg 1450000001065353216): try the lane models
+    """(open, why, flags). Card lane-auto-group-switch (owner 2026-11-26, msg 1450000001069547520): try the lane models
     (neonModels, preference order) and set conf["neonModel"] to the first one whose quota group is open, so this run's
     lane starts use it. The lane is closed only when every model's group is closed (all pool accounts used up).
     Card ag-disabled-fallback-anthropic (owner 2026-12-02): when an Antigravity model hits an account-disabled / ToS
@@ -8144,7 +8144,7 @@ def selftest():
         check("quota watch sets planned --from running",
               [a[2] for a in acts if a[1] == "set" and a[-2:] == ["--from", "running"]], ["bq", "lq"])
         check("quota pause until reset", (SP._json(NEON_PAUSE, {})["groups"]["all"]["pausedUntilMs"], sent), (54 * 60_000, ["neon-lane"]))
-        # Owner 2026-11-25 (msg 1450000001035993088): a Neon quota pause never writes boat.off; the clear path is still
+        # Owner 2026-11-25 (msg 1450000001040187392): a Neon quota pause never writes boat.off; the clear path is still
         # tested with a flag that an older run (or fm-boat-worker) left behind.
         check("boat.off not written by a Neon pause", os.path.exists(BOAT_OFF), False)
         with open(BOAT_OFF, "w") as f:
@@ -8206,7 +8206,7 @@ def selftest():
         check("quota watch: Boat Fable-card hit requeued",
               quota_watch(_cq, fcards, qp, read=txt.get, act=[].append, now_ms=0, quota=gem_empty), ["bf"])
         st4 = SP._json(NEON_PAUSE, {})
-        # Owner 2026-11-25 (msg 1450000001035993088): Boat is never blocked, so no boat.off and no boat-quota alert.
+        # Owner 2026-11-25 (msg 1450000001040187392): Boat is never blocked, so no boat.off and no boat-quota alert.
         check("quota watch: Boat hit -> CLI's empty group (Gemini, to its reset), Claude lane open; Boat not paused",
               (sorted(st4["groups"]), st4["groups"]["gemini"]["pausedUntilMs"], os.path.exists(BOAT_OFF),
                list(sent[n2:]),

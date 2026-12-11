@@ -129,13 +129,13 @@ describe("cleanReceiptSummary & formatFinishedJobReport", () => {
       ],
     };
     const msg = formatFinishedJobReport(card, {
-      jobChannelId: "1450000001384120320",
+      jobChannelId: "1450000001388314624",
       stackEmoji: "📊",
       stackName: "vertex",
       dashboardUrl: "https://omarchy-rig.example-tailnet.ts.net/reports/firstmate/",
     });
     expect(msg).toContain("✅ **Publish SPX box-spread report** · 📊 vertex");
-    expect(msg).toContain("💬 Job channel: <#1450000001384120320>");
+    expect(msg).toContain("💬 Job channel: <#1450000001388314624>");
     expect(msg).toContain("Published SPX box-spread report with 3 dark infographics.");
     expect(msg).toContain("📄 Report: https://omarchy-rig.example-tailnet.ts.net/reports/box-spread/");
     expect(msg).toContain("🔀 PR: https://github.com/owner/repo/pull/42");
@@ -184,15 +184,15 @@ describe("cleanReceiptSummary & formatFinishedJobReport", () => {
       id: "channel-mention-card",
       t: "Created comedy channel",
       s: "done",
-      n: "Created <#1450000001388314624> and updated <#1450000001405091840> from <#1450000001384120320>.",
+      n: "Created <#1450000001392508928> and updated <#1450000001409286144> from <#1450000001388314624>.",
     };
     const msg = formatFinishedJobReport(card, {
-      jobChannelId: "1450000001384120320",
-      excludeChannelId: "1450000001405091840",
+      jobChannelId: "1450000001388314624",
+      excludeChannelId: "1450000001409286144",
     });
-    expect(msg).toContain("💬 Job channel: <#1450000001384120320>");
-    expect(msg).toContain("💬 <#1450000001388314624>");
-    expect(msg).not.toContain("💬 <#1450000001405091840>");
+    expect(msg).toContain("💬 Job channel: <#1450000001388314624>");
+    expect(msg).toContain("💬 <#1450000001392508928>");
+    expect(msg).not.toContain("💬 <#1450000001409286144>");
   });
 
   test("falls back to card.src or dashboard card link when card has no report, PR, or job channel", () => {
@@ -201,10 +201,10 @@ describe("cleanReceiptSummary & formatFinishedJobReport", () => {
       t: "Quick config tweak",
       s: "done",
       n: "Updated setting.",
-      src: "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001409286144",
+      src: "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001413480448",
     };
     const msgSrc = formatFinishedJobReport(withSrc);
-    expect(msgSrc).toContain("📌 Source: https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001409286144");
+    expect(msgSrc).toContain("📌 Source: https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001413480448");
     expect(msgSrc).not.toContain("🗂️ Card:");
 
     const bare: FinishedJobCardLike = {
@@ -336,7 +336,7 @@ describe("FinishedJobsReporter", () => {
 });
 
 describe("truncated URL prevention (card fix-finished-jobs-truncated-link)", () => {
-  test("repro 1450000001426063360: omits truncated https://omarch fragment from card.n", () => {
+  test("repro 1450000001430257664: omits truncated https://omarch fragment from card.n", () => {
     const fullUrl = "https://omarchy-rig.example-tailnet.ts.net:8446/owner/firstmate-dashboard/-/pipelines/2540";
     const card: FinishedJobCardLike = {
       id: "v4-isblockedpartial-parity",
@@ -354,7 +354,7 @@ describe("truncated URL prevention (card fix-finished-jobs-truncated-link)", () 
     expect(msg).not.toMatch(/🔗 https:\/\/omarch$/m);
   });
 
-  test("repro 1450000001421869056: omits truncated mid-segment prefix URL from card.n", () => {
+  test("repro 1450000001426063360: omits truncated mid-segment prefix URL from card.n", () => {
     const fullUrl = "https://omarchy-rig.example-tailnet.ts.net:8446/example-owner/omp-discord-bot/-/commit/9930609918490bf18759e43fcbbc705699a451f8";
     const card: FinishedJobCardLike = {
       id: "fix-masterqueue-dashboard-count-mismatch",

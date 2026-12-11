@@ -4,8 +4,8 @@
 
 ## Summary
 
-- **Source modules:** 218
-- **Internal dependency edges:** 594
+- **Source modules:** 219
+- **Internal dependency edges:** 596
 - **Circular dependency SCCs:** 0
 - **Files > 500 lines:** 41
 
@@ -13,7 +13,7 @@
 
 | Cluster | Modules | Total Lines |
 |---|---:|---:|
-| `src` | 5 | 10349 |
+| `src` | 5 | 10382 |
 | `src/ask` | 21 | 6591 |
 | `src/board` | 24 | 7890 |
 | `src/channels` | 12 | 2247 |
@@ -25,7 +25,7 @@
 | `src/mirror` | 11 | 3299 |
 | `src/ops` | 18 | 3964 |
 | `src/pfeed` | 10 | 1729 |
-| `src/providers` | 13 | 2512 |
+| `src/providers` | 14 | 2837 |
 | `src/router` | 10 | 3596 |
 | `src/runtime` | 5 | 2051 |
 | `src/security` | 12 | 2462 |
@@ -60,7 +60,7 @@ None (0 strongly connected components of size > 1).
 
 | Module | Fan-Out | Fan-In | Lines |
 |---|---:|---:|---:|
-| `src/main.ts` | 147 | 0 | 8943 |
+| `src/main.ts` | 148 | 0 | 8976 |
 | `src/board/masterqueue-render.ts` | 21 | 2 | 798 |
 | `src/mirror/mirror.ts` | 17 | 2 | 1704 |
 | `src/board/masterqueue.ts` | 12 | 7 | 784 |
@@ -80,7 +80,7 @@ None (0 strongly connected components of size > 1).
 
 | Module | Lines |
 |---|---:|
-| `src/main.ts` | 8943 |
+| `src/main.ts` | 8976 |
 | `src/mirror/mirror.ts` | 1704 |
 | `src/jobs/jobqueue.ts` | 1165 |
 | `src/ask/ask.ts` | 1049 |
@@ -103,7 +103,7 @@ None (0 strongly connected components of size > 1).
 | `src/channels/fmclean.ts` | 750 |
 | `src/board/queued.ts` | 744 |
 | `src/core/effect-runtime.ts` | 743 |
-| `src/providers/usage.ts` | 736 |
+| `src/providers/usage.ts` | 742 |
 | `src/jobs/queue.ts` | 731 |
 | `src/http.ts` | 695 |
 | `src/machines/router.machine.ts` | 694 |

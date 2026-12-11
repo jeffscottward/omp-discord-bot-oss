@@ -564,7 +564,7 @@ def next_window_open(name="remotevps-deploy", now=None):
 
 
 def until_why(it):
-    """Why the card's `until` hold exists (owner 2026-11-26, https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001086324736:
+    """Why the card's `until` hold exists (owner 2026-11-26, https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001090519040:
     a "clears tomorrow" row must say why): the `untilWhy` field, else the note segment that names the until time,
     without URLs, cut to 160 characters. Empty when nothing says why."""
     # Trading cards show no note text (notes may carry money or sizes).

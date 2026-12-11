@@ -346,7 +346,7 @@ describe("preamble secret-pickup bridge rule", () => {
     expect(prompt).toContain("bun ~/.local/share/omp-discord-bot-live/current/scripts/secret-pickup.ts");
     expect(prompt).toContain("--stdin");
     expect(prompt).toContain("TTL expiry or explicit Clear");
-    expect(prompt).toContain("<#1450000001015021568>");
+    expect(prompt).toContain("<#1450000001019215872>");
     expect(prompt).toContain("🔐-auth-drops");
   });
 });

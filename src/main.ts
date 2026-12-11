@@ -159,6 +159,7 @@ import { noteIsLate, showWorking } from "./jobs/working.ts";
 import { rigReport, type StatKind } from "./ops/rigstats.ts";
 import { usageReportMessage } from "./providers/usage.ts";
 import { saveUsageChannelId, USAGE_CHANNEL_NAME, USAGE_TICK_MS, UsageChannel } from "./providers/usagechannel.ts";
+import { BILLING_REMINDERS_CHANNEL_ID, checkDueBillingReminders, loadBillingConfig, markBillingRemindersSent } from "./providers/billing.ts";
 import { pickDeletions, routeFirstmate as routeFirstmateSide, type SweepMsg } from "./channels/declutter.ts";
 import { setRgb } from "./ops/rgb.ts";
 import { fitLines, markRestarted, pendingLine, pendingRestart, recordPendingBoard, takePendingBoards } from "./jobs/pending.ts";
@@ -5180,6 +5181,38 @@ const usageChannel = new UsageChannel({
 client.once(Events.ClientReady, () => {
   setTimeout(() => void usageChannel.tick(), 20_000);
   setInterval(() => void usageChannel.tick(), USAGE_TICK_MS);
+});
+// Card usage-channel-billing-cycles (owner 2026-12-11): advance renewal reminders (3d, 1d), deduped per billing cycle.
+const BILLING_REMINDERS_STATE_FILE = join(STATE_DIR, "billing-reminders-sent.json");
+const runBillingReminders = async (): Promise<void> => {
+  try {
+    const cfg = loadBillingConfig();
+    if (!cfg) return;
+    const hits = checkDueBillingReminders(cfg, BILLING_REMINDERS_STATE_FILE);
+    if (!hits.length) return;
+    const ch = await privateChannel(BILLING_REMINDERS_CHANNEL_ID);
+    if (!ch) {
+      log(`billing-reminders: channel ${BILLING_REMINDERS_CHANNEL_ID} not reachable`);
+      return;
+    }
+    const sentKeys: string[] = [];
+    for (const hit of hits) {
+      try {
+        await ch.send({ content: hit.message, allowedMentions: { parse: [] } });
+        sentKeys.push(hit.key);
+        log(`billing-reminders: sent ${hit.key}`);
+      } catch (err) {
+        log(`billing-reminders: send failed for ${hit.key}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    if (sentKeys.length) markBillingRemindersSent(BILLING_REMINDERS_STATE_FILE, sentKeys);
+  } catch (err) {
+    log(`billing-reminders: ${err instanceof Error ? err.message : String(err)}`);
+  }
+};
+client.once(Events.ClientReady, () => {
+  setTimeout(() => void runBillingReminders(), 30_000);
+  setInterval(() => void runBillingReminders(), 15 * 60_000);
 });
 // Card jev-voice-warm-front: the resident light processes start with the bot (fast router on, `fastRouter.warm`).
 client.once(Events.ClientReady, () => {

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Antigravity quota groups (card usage-antigravity-quota-groups).
 
-Owner 2026-11-22 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001006632960):
+Owner 2026-11-22 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001010827264):
 Antigravity meters its models in groups. Each group has its own weekly and 5-hour limit:
 "Gemini Models" (Gemini 4 Neon/Carbon/Argon/Hydrogen, Orchestrator, Gemini 3.8 Flash) and
 "Claude and GPT models" (Claude Opus/Sonnet 5.5, GPT-OSS 120B). An empty Gemini group does not stop the
@@ -487,7 +487,7 @@ def with_recheck(state: dict | None, group: str, now_ms: int) -> dict:
 
 
 # --- Lane model list (card lane-auto-group-switch, owner 2026-11-26) -----------------------------------------------
-# Owner 2026-11-26 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001065353216): "No Boat
+# Owner 2026-11-26 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001069547520): "No Boat
 # lane should ever be paused unless all accounts have been drained." The Antigravity lane has one model per quota group
 # in preference order (autogrind.json `neonModels`, e.g. [Claude Opus via Antigravity, Gemini 4 Neon]). Each start uses
 # the first model whose group is not paused; the lane closes only when every group is paused.

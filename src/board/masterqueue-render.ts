@@ -231,14 +231,14 @@ function stackOf(stack: string | undefined, res?: Resolvers): Pick<Row, "stack" 
 const COMMIT_URL = /https?:\/\/[^\s<>()[\],;`"']+?\/(?:-\/)?commit\/[0-9a-f]{7,40}/;
 
 /**
- * The link of a "⏳ CI" chip (card mq-ci-chip-link, owner 2026-11-25 msg 1450000001031798784: the chip always opens
+ * The link of a "⏳ CI" chip (card mq-ci-chip-link, owner 2026-11-25 msg 1450000001035993088: the chip always opens
  * the CI process; plan docs/mq-ci-chip-link/plan.md). First match wins:
  *   1. a run/pipeline URL in the receipt summary, else in the card link (`texts` in that order);
  *   2. the PR checks page (GitHub) / MR pipelines page (GitLab): always the head commit's current CI;
  *   3. a commit's checks (GitHub) / pipelines (GitLab) page;
  *   4. the card's why page (undefined without a dashboard).
  * A bare "run <id>" in text is never joined to the PR's repo: the run can belong to another repo (an upstream run
- * named on a fork's card), and that guessed page is a 404 (decided 2026-11-25, job channel msg 1450000001044381696).
+ * named on a fork's card), and that guessed page is a 404 (decided 2026-11-25, job channel msg 1450000001048576000).
  */
 export function ciChipUrl(o: { texts: unknown[]; prUrl?: string; why?: string }): string | undefined {
   const texts = o.texts.map((t) => String(t ?? ""));
@@ -290,7 +290,7 @@ export function withTraces(rows: Row[], traces: Map<string, TraceEntry>): Row[] 
   return rows.map((r) => {
     const e = traces.get(cardIdOf(r.card) ?? "");
     if (!e) return r;
-    // Owner 2026-11-26 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001086324736): a
+    // Owner 2026-11-26 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001090519040): a
     // 🧹 needs-check row links its trace too, so a "clears at <time>" line has its why one tap away.
     if (r.state === "blocked" || r.state === "check") return { ...r, trace: traceTag(e) };
     const n = e.blocks?.length ?? 0;
@@ -348,7 +348,7 @@ export function lead(s: string, emoji: string): string {
 }
 
 /** Card mq-unified-rows (owner 2026-11-26): every section renders through the shared itemRow (src/mqrow.ts). */
-/** Longest label of a channel link in a row bullet (owner 2026-11-26, msg 1450000001115684864). */
+/** Longest label of a channel link in a row bullet (owner 2026-11-26, msg 1450000001119879168). */
 export const CHANNEL_LABEL_MAX = 22;
 
 export function rowLine(r: Row, now: number, n?: number, gear = "⚙️", dash = ""): string {
@@ -362,7 +362,7 @@ export function rowLine(r: Row, now: number, n?: number, gear = "⚙️", dash =
   }
   const when = r.state === "bot" ? `on ${age(now - r.at)}` : r.state === "blocked" || r.state === "check" || r.state === "paused" ? age(now - r.at) /* owner 2026-11-07: waiting time, like Running */ : FINISHED[r.state] ? `<t:${Math.floor(r.at / 1000)}:t>` : r.state === "running" || (r.state === "queued" && r.queueIcon && r.queueIcon !== "⏳") ? age(now - r.at) : `⏳ ${age(now - r.at)}`; // owner 2026-10-24: emoji instead of the word "waiting"
   // A blocked row carries one why chip (card mq-blocked-compact) + trace; a check row its check text.
-  // Owner 2026-11-26 (msg 1450000001115684864): a native <#id> mention shows the full channel name and wraps on the
+  // Owner 2026-11-26 (msg 1450000001119879168): a native <#id> mention shows the full channel name and wraps on the
   // phone; with the guild known it becomes a short masked link (label ≤ CHANNEL_LABEL_MAX).
   const chan = (s: string, label: string) => (r.guild ? s.replace(/<#(\d+)>/g, (_m, id: string) => `[${label}](<https://discord.com/channels/${r.guild}/${id}>)`) : s);
   const fix = (s: string) => chan(s.replaceAll(GEAR_TOKEN, gear), "job channel");
@@ -477,7 +477,7 @@ export type MasterRenderResult = {
 };
 
 /**
- * Card master-queue-collapsible-sections (owner 2026-12-01, msg 1450000001216348160): every list section on the
+ * Card master-queue-collapsible-sections (owner 2026-12-01, msg 1450000001220542464): every list section on the
  * Master queue has its own independent Show all / Hide toggle directly underneath that section.
  */
 export function renderMasterView(rows: Row[], now: number, dash: string, limit = 1900, gear = "⚙️", notice = "", top: string[] = [], summary = "", left = "", opts: RenderMasterOpts = {}): MasterRenderResult {

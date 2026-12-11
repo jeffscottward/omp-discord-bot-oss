@@ -92,7 +92,7 @@ describe("Master Queue & Dashboard count parity (card fix-masterqueue-dashboard-
         t: "Discord UX: link job channel in start messages",
         s: "blocked",
         stack: "meta-dev",
-        src: "https://discord.com/channels/1450000000008388608/1450000000247463936/1450000001363148800",
+        src: "https://discord.com/channels/1450000000008388608/1450000000247463936/1450000001367343104",
         n: "🧾 Receipt blocked (12-07 21:24, pane wB:p307): MR !275 merged to main",
         cts: NOW - 84 * HOUR,
       },
@@ -101,7 +101,7 @@ describe("Master Queue & Dashboard count parity (card fix-masterqueue-dashboard-
         t: "Example Org OS: wire Playbook into AI",
         s: "blocked",
         stack: "example-org",
-        src: "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001329594368",
+        src: "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001333788672",
         n: "🧾 Receipt blocked (12-06 10:26, pane wB:p3V0): Source playbook files exist only locally",
         cts: NOW - 119 * HOUR,
       },
@@ -186,7 +186,7 @@ describe("Master Queue & Dashboard count parity (card fix-masterqueue-dashboard-
   });
 
   test("owner-blocked card with live ask menu appears ONLY in Needs you on both Master Queue and Dashboard (no double-counting)", () => {
-    const LIVE_MENU_ID = "1450000001384120320";
+    const LIVE_MENU_ID = "1450000001388314624";
     setOwnerStepSource(() => new Set([LIVE_MENU_ID]));
     const cards: FmCard[] = [
       {

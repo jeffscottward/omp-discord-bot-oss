@@ -3005,7 +3005,7 @@ class TestFmBridge(unittest.TestCase):
 
 
 class TestLaneAutoGroupSwitch(unittest.TestCase):
-    """Card lane-auto-group-switch (owner 2026-11-26, msg 1450000001065353216): subscription lanes pause only when
+    """Card lane-auto-group-switch (owner 2026-11-26, msg 1450000001069547520): subscription lanes pause only when
     every account is drained. The Antigravity lane switches quota group by itself; the Boat Claude lane re-reads
     usage and lifts a pause that no exhausted account supports."""
 

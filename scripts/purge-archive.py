@@ -93,7 +93,7 @@ SAVED_ROOT = f"{HOME}/.local/state/omp-discord/deleted-archive"
 OUT = f"{SAVED_ROOT}/{time.strftime('%Y%m%dT%H%M%S')}"
 HTML_DIR = f"{HOME}/Documents/reports/web/discord-archive"
 ITEMS = f"{HOME}/Documents/reports/web/firstmate/items.json"
-DEFAULT_AUTH_DROPS_CHANNEL_ID = "1450000001015021568"
+DEFAULT_AUTH_DROPS_CHANNEL_ID = "1450000001019215872"
 DISCORD_EPOCH = 1420070400000
 CAT_IDLE_DAYS = {}  # category id -> idle days of its stack (filled in main from config mirror.stackIdleDays)
 PANE_CATS = set()  # pane mirror categories (filled in main from config); empty = no channel is an empty duplicate

@@ -1,12 +1,12 @@
 {
   "root": "src",
-  "moduleCount": 218,
-  "edgeCount": 594,
+  "moduleCount": 219,
+  "edgeCount": 596,
   "cycles": [],
   "monolithsOver500": [
     {
       "path": "src/main.ts",
-      "lines": 8943
+      "lines": 8976
     },
     {
       "path": "src/mirror/mirror.ts",
@@ -98,7 +98,7 @@
     },
     {
       "path": "src/providers/usage.ts",
-      "lines": 736
+      "lines": 742
     },
     {
       "path": "src/jobs/queue.ts",
@@ -172,7 +172,7 @@
   "clusters": {
     "src": {
       "modules": 5,
-      "lines": 10349
+      "lines": 10382
     },
     "src/ask": {
       "modules": 21,
@@ -219,8 +219,8 @@
       "lines": 1729
     },
     "src/providers": {
-      "modules": 13,
-      "lines": 2512
+      "modules": 14,
+      "lines": 2837
     },
     "src/router": {
       "modules": 10,
@@ -338,9 +338,9 @@
   "topFanOut": [
     {
       "path": "src/main.ts",
-      "fanOut": 147,
+      "fanOut": 148,
       "fanIn": 0,
-      "lines": 8943
+      "lines": 8976
     },
     {
       "path": "src/board/masterqueue-render.ts",
@@ -2018,7 +2018,7 @@
     {
       "path": "src/main.ts",
       "cluster": "src",
-      "lines": 8943,
+      "lines": 8976,
       "imports": [
         "src/ask/answershadow.ts",
         "src/ask/approvals.ts",
@@ -2130,6 +2130,7 @@
         "src/pfeed/gwsread.ts",
         "src/pfeed/store.ts",
         "src/providers/apifallback.ts",
+        "src/providers/billing.ts",
         "src/providers/cyberreset.ts",
         "src/providers/limitwatch.ts",
         "src/providers/localmodel.ts",
@@ -2740,6 +2741,16 @@
       ]
     },
     {
+      "path": "src/providers/billing.ts",
+      "cluster": "src/providers",
+      "lines": 319,
+      "imports": [],
+      "importedBy": [
+        "src/main.ts",
+        "src/providers/usage.ts"
+      ]
+    },
+    {
       "path": "src/providers/cyberreset.ts",
       "cluster": "src/providers",
       "lines": 212,
@@ -2853,9 +2864,10 @@
     {
       "path": "src/providers/usage.ts",
       "cluster": "src/providers",
-      "lines": 736,
+      "lines": 742,
       "imports": [
-        "src/ops/rigstats.ts"
+        "src/ops/rigstats.ts",
+        "src/providers/billing.ts"
       ],
       "importedBy": [
         "src/jobs/omp.ts",
@@ -5309,6 +5321,11 @@
     },
     {
       "from": "src/main.ts",
+      "to": "src/providers/billing.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
       "to": "src/providers/cyberreset.ts",
       "typeOnly": false
     },
@@ -6025,6 +6042,11 @@
     {
       "from": "src/providers/usage.ts",
       "to": "src/ops/rigstats.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/providers/usage.ts",
+      "to": "src/providers/billing.ts",
       "typeOnly": false
     },
     {

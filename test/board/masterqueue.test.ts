@@ -1377,7 +1377,7 @@ test("reason chips open what they say (link audit 2026-11-15, owner msg 14500000
   expect(reasonChip({ ...base, reason: "x", open: ["root"], byId: new Map([["root", b]]) })).toBe(`⏳ [root](<${cardItemUrl("root", D)}>)`);
 });
 
-describe("⏳ CI chip always links to CI (card mq-ci-chip-link, owner msg 1450000001031798784)", () => {
+describe("⏳ CI chip always links to CI (card mq-ci-chip-link, owner msg 1450000001035993088)", () => {
   const { reasonChip, cardRows } = require("../../src/board/masterqueue.ts");
   const D = "https://dash.example/";
   const WHY = `${D}?item=x&why=1`;

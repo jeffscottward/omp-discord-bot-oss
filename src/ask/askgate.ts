@@ -258,7 +258,7 @@ export function bounceNotice(question: string, o: { pane?: string; card?: string
 }
 
 /**
- * Card decided-line-reverse-button (owner 2026-11-25, msg 1450000001048576000): an owner-facing /post that names an
+ * Card decided-line-reverse-button (owner 2026-11-25, msg 1450000001052770304): an owner-facing /post that names an
  * interaction with no matching control ("🤖 decided … Reverse: reply 'x'", "reply 'yes'", "tap Approve") gave the
  * owner nothing to click. Returns why the text is refused, or null. An ask block, a "menu/buttons below" note or a
  * Discord message link (the control lives there) makes the text fine.

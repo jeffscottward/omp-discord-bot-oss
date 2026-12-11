@@ -9,6 +9,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { bar } from "../ops/rigstats.ts";
+import { type BillingConfig, formatBillingBadge, loadBillingConfig, matchBillingAccount } from "./billing.ts";
 
 const run = promisify(execFile);
 
@@ -96,8 +97,8 @@ export function cutLines(text: string, max: number, note = "", allowMidLineSlice
 }
 
 /**
- * Owner 2026-11-22 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001006632960, FIRSTMATE
- * clarification 1450000001010827264): `omp usage` returns no Antigravity report, so /usage shows the antigravity CLI's
+ * Owner 2026-11-22 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001010827264, FIRSTMATE
+ * clarification 1450000001015021568): `omp usage` returns no Antigravity report, so /usage shows the antigravity CLI's
  * own "Models & Quota" numbers: per model group (Gemini; Claude and GPT) the weekly and 5-hour limit REMAINING, with
  * two decimals and "Refreshes in Xh Ym" exactly like the CLI screen, and a disabled limit with the CLI's own reason.
  * Every group is shown, also an empty one. The bar here shows what is left (the CLI's bar), not what is used.
@@ -133,10 +134,12 @@ function formatAgSingleBody(groups: AgGroup[], now: number): string[] {
   return ["-# Models & Quota from the antigravity CLI · each model group has its own quota", ...formatAgGroups(groups, now)];
 }
 
-function formatAgAccountBody(accounts: AgAccount[], now: number): string[] {
+function formatAgAccountBody(accounts: AgAccount[], now: number, billing?: BillingConfig | null): string[] {
   const out = [`-# ${accounts.length} account${accounts.length === 1 ? "" : "s"} · Models & Quota from the antigravity CLI`];
   accounts.forEach((acct, idx) => {
-    out.push(`👤 ${acct.label ? md(acct.label) : `Account ${idx + 1}`}`);
+    const matched = matchBillingAccount(billing, "antigravity-cli", [acct.label]);
+    const badge = matched ? formatBillingBadge(matched, now, billing?.defaultRemindDaysBefore) : null;
+    out.push(`👤 ${acct.label ? md(acct.label) : `Account ${idx + 1}`}${badge ? ` · ${badge}` : ""}`);
     out.push(...formatAgGroups(acct.groups, now));
   });
   return out;
@@ -146,8 +149,8 @@ export function formatAntigravity(groups: AgGroup[], now = Date.now()): string[]
   return ["", `### ${providerDot("antigravity-cli")} Google Antigravity`, ...formatAgSingleBody(groups, now)];
 }
 
-export function formatAntigravityAccounts(accounts: AgAccount[], now = Date.now()): string[] {
-  return ["", `### ${providerDot("antigravity-cli")} Google Antigravity`, ...formatAgAccountBody(accounts, now)];
+export function formatAntigravityAccounts(accounts: AgAccount[], now = Date.now(), billing?: BillingConfig | null): string[] {
+  return ["", `### ${providerDot("antigravity-cli")} Google Antigravity`, ...formatAgAccountBody(accounts, now, billing)];
 }
 
 /** Shorten an email to match `omp usage --redact` (never expose full address). */
@@ -274,7 +277,7 @@ function normalizeAg(u: UsageJson): { agAccounts: AgAccount[]; ag: AgGroup[]; ha
   return { agAccounts, ag, hasAg: agAccounts.length > 0 || ag.length > 0 };
 }
 
-function formatProviderBody(provider: string, reports: Report[], caps: Capacity[], now: number): string[] {
+function formatProviderBody(provider: string, reports: Report[], caps: Capacity[], now: number, billing?: BillingConfig | null): string[] {
   const note = AG_PROVIDERS[provider] ? " · from OMP (% used; agy CLI unavailable)" : "";
   const out: string[] = [`-# ${reports.length} account${reports.length === 1 ? "" : "s"}${note}`];
   for (const r of reports) {
@@ -284,6 +287,9 @@ function formatProviderBody(provider: string, reports: Report[], caps: Capacity[
     if (m.planType) extra.push(`plan ${md(m.planType)}`);
     if (r.resetCredits?.availableCount) extra.push(`✦ ${r.resetCredits.availableCount} saved resets`);
     if (r.fetchedAt && now - r.fetchedAt > 15 * 60_000) extra.push(`data ${age(now - r.fetchedAt)} old`);
+    const matched = matchBillingAccount(billing, provider, [m.email, m.orgName]);
+    const badge = matched ? formatBillingBadge(matched, now, billing?.defaultRemindDaysBefore) : null;
+    if (badge) extra.push(badge);
     out.push(`👤 ${who}${extra.length ? ` · ${extra.join(" · ")}` : ""}`);
     for (const l of dedupeLimits(r.limits ?? [])) {
       const f = Math.max(0, Math.min(1, l.amount?.usedFraction ?? 0));
@@ -433,7 +439,7 @@ export function clipUsageMessage(msg: UsageMessage, maxTotal = MAX_USAGE_EMBED_C
  * Card usage-report-shortened-codex (2026-11-26): render `/usage` and `📊-usage` as one Discord message with
  * per-provider embeds (up to 6,000 embed chars across up to 10 embeds) so every account fits without truncation.
  */
-export function formatUsageMessage(u: UsageJson, now = Date.now()): UsageMessage {
+export function formatUsageMessage(u: UsageJson, now = Date.now(), billing?: BillingConfig | null): UsageMessage {
   const { byProvider, order, agAccounts, ag, hasAg, quiet } = collectSections(u);
   const contentLines: string[] = [`📊 **AI usage** · ${ts(u.generatedAt ?? now, "T")}`];
   const embeds: UsageEmbed[] = [];
@@ -442,14 +448,14 @@ export function formatUsageMessage(u: UsageJson, now = Date.now()): UsageMessage
     const caps = (u.capacity?.[provider] ?? []).filter((c) => c.accounts > 1);
     embeds.push({
       title: `${providerDot(provider)} ${md(providerName(provider))}`,
-      description: formatProviderBody(provider, reports, caps, now).join("\n"),
+      description: formatProviderBody(provider, reports, caps, now, billing).join("\n"),
       color: providerColor(provider),
     });
   }
   if (agAccounts.length) {
     embeds.push({
       title: `${providerDot("antigravity-cli")} Google Antigravity`,
-      description: formatAgAccountBody(agAccounts, now).join("\n"),
+      description: formatAgAccountBody(agAccounts, now, billing).join("\n"),
       color: providerColor("antigravity-cli"),
     });
   } else if (ag.length) {
@@ -475,16 +481,16 @@ export function formatUsageMessage(u: UsageJson, now = Date.now()): UsageMessage
   return clipUsageMessage({ content: contentLines.join("\n"), embeds }, MAX_USAGE_EMBED_CHARS);
 }
 
-export function formatUsage(u: UsageJson, now = Date.now()): string {
+export function formatUsage(u: UsageJson, now = Date.now(), billing?: BillingConfig | null): string {
   const out: string[] = [`📊 **AI usage** · ${ts(u.generatedAt ?? now, "T")}`];
   const { byProvider, order, agAccounts, ag, hasAg, quiet } = collectSections(u);
   for (const [provider, reports] of order) {
     const caps = (u.capacity?.[provider] ?? []).filter((c) => c.accounts > 1);
-    out.push("", `### ${providerDot(provider)} ${md(providerName(provider))}`, ...formatProviderBody(provider, reports, caps, now));
+    out.push("", `### ${providerDot(provider)} ${md(providerName(provider))}`, ...formatProviderBody(provider, reports, caps, now, billing));
   }
   // Kept outside the length cut below, so a long report never drops these lines.
   const tail: string[] = agAccounts.length
-    ? formatAntigravityAccounts(agAccounts, now)
+    ? formatAntigravityAccounts(agAccounts, now, billing)
     : ag.length
       ? formatAntigravity(ag, now)
       : [];
@@ -585,11 +591,11 @@ export async function usageData(ompBin: string, agyBin = process.env.AGY_BIN || 
 }
 
 export async function usageReport(ompBin: string, agyBin = process.env.AGY_BIN || "agy"): Promise<string> {
-  return formatUsage(await usageData(ompBin, agyBin));
+  return formatUsage(await usageData(ompBin, agyBin), Date.now(), loadBillingConfig());
 }
 
 export async function usageReportMessage(ompBin: string, agyBin = process.env.AGY_BIN || "agy"): Promise<UsageMessage> {
-  return formatUsageMessage(await usageData(ompBin, agyBin));
+  return formatUsageMessage(await usageData(ompBin, agyBin), Date.now(), loadBillingConfig());
 }
 
 /**

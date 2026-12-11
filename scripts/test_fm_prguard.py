@@ -394,7 +394,7 @@ class Units(unittest.TestCase):
 class AlertFormat(Base):
     def test_prguard_alert_bullet_links_unowned_escalate_and_recovery(self):
         agents = os.path.join(self.d, "agents.json")
-        json.dump([{"machine": "rig", "paneId": "wB:p42", "channelId": "1450000001191182336", "archived": False}], open(agents, "w"))
+        json.dump([{"machine": "rig", "paneId": "wB:p42", "channelId": "1450000001195376640", "archived": False}], open(agents, "w"))
         self.env["FM_DASHBOARD_URL"] = "https://dash.test/reports/firstmate/"
         self.env["FM_SPAWN_AGENTS"] = agents
 
@@ -403,7 +403,7 @@ class AlertFormat(Base):
         self.write(items, {REPO: [gh_pr(9991)]})
         out_unowned = self.tick(dry=True)
         self.assertIn("🛡️ **PR guard — unowned PR**", out_unowned)
-        self.assertIn("- 💬 **Job:** <#1450000001191182336>", out_unowned)
+        self.assertIn("- 💬 **Job:** <#1450000001195376640>", out_unowned)
         self.assertIn("- **Card:** ⚓ [Card ↗](<https://dash.test/reports/firstmate/?item=c-unowned>)", out_unowned)
         self.assertIn(f"- 🔀 **PR:** [PR #9991 ↗](<{U(9991)}>) (conflicts)", out_unowned)
         self.assertNotIn("⚓ item:", out_unowned)
@@ -416,7 +416,7 @@ class AlertFormat(Base):
                   open(self.env["FM_PRGUARD_STATE"], "w"))
         out_esc = self.tick(dry=True)
         self.assertIn("🛡️⚠️ **PR guard — linked cards held**", out_esc)
-        self.assertIn("- 💬 **Job:** <#1450000001191182336>", out_esc)
+        self.assertIn("- 💬 **Job:** <#1450000001195376640>", out_esc)
         self.assertIn("- **Card:** ⚓ [Card ↗](<https://dash.test/reports/firstmate/?item=c-unowned>)", out_esc)
         self.assertIn(f"- 🔀 **PR:** [PR #9991 ↗](<{U(9991)}>) (conflicts)", out_esc)
 
@@ -424,7 +424,7 @@ class AlertFormat(Base):
         self.write(items, {REPO: []})
         out_rec = self.tick(dry=True)
         self.assertIn("✅ **PR guard — recovered**", out_rec)
-        self.assertIn("- 💬 **Job:** <#1450000001191182336>", out_rec)
+        self.assertIn("- 💬 **Job:** <#1450000001195376640>", out_rec)
         self.assertIn("- **Card:** ⚓ [Card ↗](<https://dash.test/reports/firstmate/?item=c-unowned>)", out_rec)
         self.assertIn(f"- 🔀 **PR:** [PR #9991 ↗](<{U(9991)}>)", out_rec)
         self.assertNotIn("card c-unowned", out_rec)
@@ -556,7 +556,7 @@ class ConflictAndNoSilentStopper(Base):
 
     def test_infra_overflow_cap_surfaces_infographic_ask_not_silent_hold(self):
         """When Boat setup crashes hit MAX_INFRA_RUNS (5), escalate with infographic + owner ask menu, never silent until."""
-        ask_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001220542464"
+        ask_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001224736768"
         post_url, calls = self._start_mock_post(
             lambda body, n: (200, {"ok": True, "asks": [{"questions": [{"id": "q1", "url": ask_url}]}]})
         )
@@ -589,7 +589,7 @@ class ConflictAndNoSilentStopper(Base):
 
     def test_real_run_cap_posts_dark_infographic_full_note_and_owner_ask(self):
         """Hitting real heal run cap posts dark infographic (hashed filename, PNG magic bytes, full >450 char note) + ask menu."""
-        ask_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001224736768"
+        ask_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001228931072"
         post_url, calls = self._start_mock_post(
             lambda body, n: (200, {"ok": True, "asks": [{"questions": [{"id": "q1", "url": ask_url}]}]})
         )
@@ -657,7 +657,7 @@ class ConflictAndNoSilentStopper(Base):
 
     def test_run_cap_decided_precedence_over_asks(self):
         """When /post returns BOTH asks and decided (src/main.ts auto-decide), decided takes precedence and retry proceeds."""
-        d_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001228931072"
+        d_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001233125376"
         post_url, calls = self._start_mock_post(
             lambda body, n: (200, {
                 "ok": True,
@@ -686,7 +686,7 @@ class ConflictAndNoSilentStopper(Base):
 
     def test_run_cap_transient_post_error_retries_without_silent_hold(self):
         """Transient HTTP 502 from /post must NOT silently park the card for 24h; next tick retries and succeeds."""
-        ask_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001233125376"
+        ask_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001237319680"
         post_url, calls = self._start_mock_post(
             lambda body, n: (502, {"error": "bot restarting"}) if n == 1 else
             (200, {"ok": True, "asks": [{"questions": [{"id": "q1", "url": ask_url}]}]})
@@ -714,7 +714,7 @@ class ConflictAndNoSilentStopper(Base):
 
     def test_owner_answer_dispatches_resolve_close_and_park(self):
         """Answering the run-cap ask menu honors the owner's actual pick: Resolve, Close, or Keep parked."""
-        ask_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001237319680"
+        ask_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001241513984"
         post_url, _calls = self._start_mock_post(
             lambda body, n: (200, {"ok": True, "asks": [{"questions": [{"id": "q1", "url": ask_url}]}]})
         )
@@ -766,7 +766,7 @@ class ConflictAndNoSilentStopper(Base):
 
     def test_review_regressions_answered_before_suffix_secondary_unhold_and_park_resume(self):
         """Regression tests for diff-review Blockers 1-3, Majors 4-6, Nit 8-9."""
-        ask_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001241513984"
+        ask_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001245708288"
         post_url, calls = self._start_mock_post(
             lambda body, n: (200, {"ok": True, "asks": [{"questions": [{"id": "q1", "url": ask_url}]}]})
         )
@@ -862,9 +862,9 @@ class ConflictAndNoSilentStopper(Base):
 
     def test_review_round2_extract_url_already_answered_inline_fence_and_timestamp_choice(self):
         """Regression tests for Round 2 review findings 1-5 and live legacy silent-hold migration."""
-        prose_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001245708288"
-        ans_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001249902592"
-        ask_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001254096896"
+        prose_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001249902592"
+        ans_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001254096896"
+        ask_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001258291200"
 
         # 1) Blocker 1: _extract_msg_url must ignore prose res["url"] so alreadyAnswered triggers cleanly,
         # and a prose-only response with no asks/stillOpen/alreadyAnswered returns False instead of linking prose as q.
@@ -984,7 +984,7 @@ class ConflictAndNoSilentStopper(Base):
 
     def test_legacy_silent_hold_without_ask_url_migrates_immediately_when_post_enabled(self):
         """Pre-existing state.json escalated holds without askUrl lift immediately when /post is enabled."""
-        ask_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001258291200"
+        ask_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001262485504"
         post_url, calls = self._start_mock_post(
             lambda body, n: (200, {"ok": True, "asks": [{"questions": [{"id": "q1", "url": ask_url}]}]})
         )
@@ -1318,8 +1318,8 @@ class TradingAutostartPrGuard(Base):
     def test_escalation_park_clears_autostart_and_close_stays_separate(self):
         """Diff-review B1 & B2: auto-decided Keep parked stays backlog + clears autostart (never falls into close);
         auto-decided Close PR enters close branch (never falls into retry); owner-answered Keep parked clears autostart."""
-        d_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001262485504"
-        ask_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001266679808"
+        d_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001266679808"
+        ask_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001270874112"
 
         # 1. Auto-decided "Keep parked" on trading card with autostart=1 -> backlog, autostart cleared, NOT close/planned
         post_park, _ = ConflictAndNoSilentStopper._start_mock_post(
@@ -1404,8 +1404,8 @@ class TradingAutostartPrGuard(Base):
         self.assertTrue(G._pr_has_gated_owner(ent_arm, {"c-clean": clean, "c-arm": prose_arm}, self.d))
         self.assertTrue(G._pr_has_gated_owner(ent_dep, {"c-dep": prose_dep}, self.d))
 
-        d_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001270874112"
-        ask_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001275068416"
+        d_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001275068416"
+        ask_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001279262720"
         real_fm = os.path.join(KIT, "fm")
 
         def make_logging_fm(log_path, fail_clear=False):

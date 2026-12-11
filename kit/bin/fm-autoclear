@@ -511,7 +511,7 @@ def r20(it, acts):
     bullet = fm_decisions.whole_note(note, iid) + " → This card names an owner gate. How should it go on?"
     title = str(it.get("t") or "")
     head = f"🔐 Owner gate on card {iid}" + (f" ({title[:80]})" if title else "") + "."
-    # Card fm-menu-real-options (owner 2026-11-29, msg 1450000001166016512): options name the card's own choices, else
+    # Card fm-menu-real-options (owner 2026-11-29, msg 1450000001170210816): options name the card's own choices, else
     # the gate and what a tap does; the question is marked as an owner gate so the bot never auto-decides it.
     kind = _gate_kind(it, note) or "owner-fact"
     menu = {"options": fm_decisions.gate_options(note, fm_gates.GATE_LABEL.get(kind, "")), "gate": kind}
@@ -2128,7 +2128,7 @@ def test():
     ok(len(a20_w) == 1 and a20_w[0][0] == "decisions" and "R20" in a20_w[0][2], f"R20 waiting without q/action skips R7: {a20_w}")
     a20_b = decide({"id": "og-3", "s": "blocked", "risk": "paid-cost", "n": "Waiting on owner decision for paid plan."}, r20_base)
     ok(len(a20_b) == 1 and a20_b[0][0] == "decisions", f"R20 blocked without q/action: {a20_b}")
-    # Card fm-menu-real-options (owner 2026-11-29, msg 1450000001166016512): the posted R20 menu shows the choices the
+    # Card fm-menu-real-options (owner 2026-11-29, msg 1450000001170210816): the posted R20 menu shows the choices the
     # note names, else options that name the gate and what a tap does; never "Accept as written". Marked as a gate.
     import tempfile
     DECISION_LEDGER = os.path.join(tempfile.mkdtemp(), "l20.json")

@@ -21,7 +21,7 @@ import fm_gates
 START_REFUSE_RULES = {"svc-release": "release", "ingest-release": "release", "svc-window": "window", "isolate-off": "isolate-off"}
 _ON = ("1", "true", "yes", "on")
 
-# Card trace-start-owner-gate (owner 2026-11-28, https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001132462080):
+# Card trace-start-owner-gate (owner 2026-11-28, https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001136656384):
 # hard (`unsafe`) holds the owner may approve himself with "▶️ Start anyway (I approve)". Keyed by the hold reason
 # (skip_reason text), so a rule hold and the same declared risk (risk-declared) match alike. Every other hard hold
 # (trading orders/arming, risk settings, money movement, trading engine deploys, Crown, trading stack, risk conflict,

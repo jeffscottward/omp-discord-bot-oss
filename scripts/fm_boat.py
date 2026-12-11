@@ -70,7 +70,7 @@ DEFAULT_REPO_SPECS: dict[str, tuple[str, str]] = {
     "omp-exampleorg": ("ExampleOrgAI/example-org-os", "main"),
 }
 
-# Card boat-default-routing (owner 2026-11-25, https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001052770304):
+# Card boat-default-routing (owner 2026-11-25, https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001056964608):
 # "We should be defaulting to doing work on the boat servers." In auto mode an unmapped repo with a GitHub origin
 # goes to this generic Boat environment (the account default, `base`). It needs its own GitHub hosts file
 # (gh_hosts_path(env)); without it the job stays local and the reason names the missing file.
@@ -1389,7 +1389,7 @@ def rig_firstmate_sync_local_reason(
     kind = rig_firstmate_sync_kind(card=card, task_text=task_text)
     return _format_rig_firstmate_sync_reason(kind) if kind else None
 
-# Card fm-boat-kb-rig-only (owner standing rule 2026-12-07, msg 1450000001371537408):
+# Card fm-boat-kb-rig-only (owner standing rule 2026-12-07, msg 1450000001375731712):
 # "No, any knowledge-based stuff do on the rig."
 # Route all knowledge-base jobs to omarchy-rig (never Boat): KB stack/area, repo/cwd/remote under
 # knowledge-bases or named kb-*, KB card id/label/tags, or card/task text declaring KB work.
@@ -1885,7 +1885,7 @@ def git_remote_urls(cwd: str) -> dict[str, list[str]]:
 # Card boat-gitlab-tunnel: GitLab-origin repos may run on Boat through a reverse tunnel to the rig GitLab.
 # Default OFF until the owner approves the per-job token design and the live e2e passes (security gate).
 GITLAB_TUNNEL_FLAG = os.path.join(STATE, "boat-gitlab.on")
-# Owner pick 2026-11-27 (https://discord.com/channels/1450000000008388608/1450000001119879168/1450000001124073472):
+# Owner pick 2026-11-27 (https://discord.com/channels/1450000000008388608/1450000001124073472/1450000001128267776):
 # Example Org GitLab repos get their own Boat env (no GitHub, secrets or Boat CLI credentials injected), never `base`.
 EXAMPLEORG_GITLAB_ENV = os.environ.get("FM_BOAT_EXAMPLEORG_GITLAB_ENV", "omp-exampleorg-gl")
 _EXAMPLEORG_RE = re.compile(r"glen-?ross|exampleorg", re.I)
@@ -2055,7 +2055,7 @@ def guard_boat_off(mode: str | None, rig_need: str | None) -> tuple[str, str | N
     return "auto", f"WARNING --boat off names no rig need{extra}; routing as auto (Boat first)"
 
 
-# Card boat-only-guard-and-watchdog (owner 2026-11-28, https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001136656384:
+# Card boat-only-guard-and-watchdog (owner 2026-11-28, https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001140850688:
 # "Boat servers ONLY"): a boat-only job (card field boatOnly 1, or fm-spawn --boat-only) never falls back to the rig.
 # fm-spawn refuses it with EXIT_BOAT_ONLY when it has no Boat route, fm-autogrind waits for a Boat slot instead of
 # taking the rig Claude lane, and fm-boatguard (fm-tick, every minute) closes a boat-only job that runs on the rig.
@@ -2732,7 +2732,7 @@ def write_auto_boat_off(token: str, until_ms: int, why: str, path: str | None = 
       longer quota reset). True only when the old flag had ended, the token changed, or it is AUTO_EXTEND_MIN_MS later.
     A new flag is created with os.link, so a manual flag written meanwhile without the lock is never overwritten.
     Same lock as clear_auto_boat_off, so a clear never removes a flag that was just extended."""
-    # Owner 2026-11-25 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001035993088):
+    # Owner 2026-11-25 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001040187392):
     # Model-quota / fast-fail auto pauses no longer write boat.off unless FM_BOAT_AUTO_OFF=1; per-lane pauses apply.
     # Owner 2026-12-08 (card fm-spawn-rig-default-mac-overflow): Boat billing depletion (AUTO_BILLING_TOKEN) is a
     # platform-level credit exhaustion (`canStart: false`), so it always writes boat.off until the billing cycle resets.
@@ -3006,7 +3006,7 @@ def sync_boat_billing(
     return {"action": "blocked_other", "billing": info}
 
 # ---------------------------------------------------------------- Boat Claude lane (card boat-claude-login-bundle)
-# Owner 2026-11-22 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000964689920): Claude on
+# Owner 2026-11-22 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000968884224): Claude on
 # Boat with a SEPARATE Anthropic grant, the isolated OMP profile `boat-anthropic` (never the rig's main agent.db).
 # Refresh-token rotation: many sandboxes that each hold the refresh token would rotate it and log each other out. So the
 # rig is the only refresher: a sandbox gets the access token only (refresh = ""), and the rig refreshes the profile under
@@ -3031,7 +3031,7 @@ def is_claude_model(model: str | None) -> bool:
 
 
 # Card boat-claude-two-accounts (owner 2026-11-29, https://discord.com/channels/1450000000008388608/1450000000025165824/
-# 1450000001157627904): the profile may hold several Anthropic logins. Each sandbox gets ONE of them (access token
+# 1450000001161822208): the profile may hold several Anthropic logins. Each sandbox gets ONE of them (access token
 # only). Starts spread across the accounts (fewest live sandboxes first), an account the profile's usage report shows
 # as used up is skipped, and a refresh touches only an account no live sandbox uses. Reasons and logs name an account
 # only by its label "#N" (position in `omp auth export` order) or its key (hash of the account id), never by email.
@@ -3600,7 +3600,7 @@ def boat_claude_open(now_ms: int, path: str | None = None) -> tuple[bool, str]:
 
 
 # Card lane-auto-group-switch (owner 2026-11-26, https://discord.com/channels/1450000000008388608/1450000000025165824/
-# 1450000001065353216): the Boat Claude lane pauses only while every Anthropic account of its profile is used up. A
+# 1450000001069547520): the Boat Claude lane pauses only while every Anthropic account of its profile is used up. A
 # sandbox's fast limit exit (also a short 429) still pauses the lane at once; fm-autogrind then re-reads the profile's
 # real usage (`omp --profile boat-anthropic usage`) and lifts a pause that no exhausted account supports.
 def claude_pool_state(doc: dict | None, model: str = "") -> tuple[int, int, int | None] | None:
