@@ -220,19 +220,29 @@ def whole_note(text, card="", cap=1500, stored_cut=True):
     return s
 
 
+_URL_SPAN = re.compile(r"https?://\S+")
+
+
 def fit(text, cap=560):
-    """Card ask-question-truncation: a card-note writer cap that never cuts mid-word. Text over `cap` ends at the
-    last full sentence (else the last whole word) plus "…", so a stored note never ends like "…has no"."""
+    """Card ask-question-truncation: a card-note writer cap that never cuts mid-word or mid-URL. Text over `cap`
+    ends at the last full sentence (else the last whole word before any URL crossing the cap) plus "…", so a
+    stored note never ends like "…has no" or "https://omarch"."""
     s = str(text or "")
     if len(s) <= cap:
         return s
-    t = s[:cap - 1]
-    ends = [m.end() for m in _SENT_END.finditer(t)]
+    limit = cap - 1
+    for m in _URL_SPAN.finditer(s):
+        if m.start() < limit < m.end():
+            limit = m.start()
+            break
+    t = s[:limit]
+    ends = [m.end() for m in _SENT_END.finditer(t) if m.end() < len(s) and s[m.end()].isspace()]
     if ends and ends[-1] >= cap // 2:
         return t[:ends[-1]] + " …"
     sp = t.rfind(" ")
-    return (t[:sp] if sp > 0 else t).rstrip(" ,;:-") + "…"
-
+    if sp > 0:
+        return t[:sp].rstrip(" ,;:-") + "…"
+    return t.rstrip(" ,;:-") + "…"
 
 def gate_options(text, gate_label=""):
     """R20 owner-gate menu (card fm-menu-real-options): the choices the card note names, else two options that name the

@@ -129,6 +129,10 @@
       "lines": 632
     },
     {
+      "path": "src/board/finishedjobs.ts",
+      "lines": 624
+    },
+    {
       "path": "src/machines/card-lifecycle.machine.ts",
       "lines": 603
     },
@@ -151,10 +155,6 @@
     {
       "path": "src/format/links.ts",
       "lines": 546
-    },
-    {
-      "path": "src/board/finishedjobs.ts",
-      "lines": 541
     },
     {
       "path": "src/machines/run-turn.machine.ts",
@@ -180,7 +180,7 @@
     },
     "src/board": {
       "modules": 24,
-      "lines": 7807
+      "lines": 7890
     },
     "src/channels": {
       "modules": 12,
@@ -791,7 +791,7 @@
     {
       "path": "src/board/finishedjobs.ts",
       "cluster": "src/board",
-      "lines": 541,
+      "lines": 624,
       "imports": [
         "src/board/jobstart.ts",
         "src/board/masterqueue-types.ts",

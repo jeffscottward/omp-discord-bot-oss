@@ -162,15 +162,41 @@ function localReportPathToUrl(raw: string, dashboardUrl?: string): string | null
   }
 }
 
+function isValidHttpUrl(raw: string): boolean {
+  if (!/^https?:\/\/\S+$/i.test(raw)) return false;
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+    const host = u.hostname;
+    if (!host) return false;
+    if (host === "localhost") return true;
+    if (host.startsWith("[") && host.endsWith("]")) return true;
+    if (host.startsWith(".") || host.endsWith(".") || host.includes("..")) return false;
+    return host.includes(".");
+  } catch {
+    return false;
+  }
+}
+
+function isTruncatedPrefixOf(candidate: string, other: string): boolean {
+  if (candidate.length >= other.length || !other.startsWith(candidate)) return false;
+  if (candidate.endsWith("/")) return false;
+  const next = other[candidate.length];
+  if (next === "/" || next === "?" || next === "#") return false;
+  if (next === "&" && candidate.includes("?")) return false;
+  return true;
+}
+
 function normalizeLink(raw: string, dashboardUrl?: string): string | null {
   const s = trimTrailingUrlPunct(raw);
   if (!s) return null;
-  if (/^https?:\/\/\S+$/i.test(s)) return s;
+  if (isValidHttpUrl(s)) return s;
   const reportUrl = localReportPathToUrl(s, dashboardUrl);
   if (reportUrl) return reportUrl;
   if (s.startsWith("/") && (dashboardUrl || DEFAULT_DASHBOARD_URL)) {
     try {
-      return new URL(s, dashboardUrl || DEFAULT_DASHBOARD_URL).toString();
+      const resolved = new URL(s, dashboardUrl || DEFAULT_DASHBOARD_URL).toString();
+      return isValidHttpUrl(resolved) ? resolved : null;
     } catch {
       return null;
     }
@@ -181,7 +207,7 @@ function normalizeLink(raw: string, dashboardUrl?: string): string | null {
 function extractUrlsFromText(text: string, dashboardUrl?: string): string[] {
   if (!text) return [];
   const out: string[] = [];
-  const urlRe = /https?:\/\/[^\s<>`"'()[\]]+(?:\([^\s<>`"'()[\]]*\)|[^\s<>`"'()[\]])*/gi;
+  const urlRe = /https?:\/\/(?:\[[^\s<>`"'()[\]]+\]|[^\s<>`"'()[\]]+)(?:\([^\s<>`"'()[\]]*\)|[^\s<>`"'()[\]])*/gi;
   for (const m of text.matchAll(urlRe)) {
     const norm = normalizeLink(m[0], dashboardUrl);
     if (norm) out.push(norm);
@@ -242,9 +268,10 @@ export function extractDeliverableLinks(card: FinishedJobCardLike, dashboardUrl?
   if (typeof card.n === "string" && card.n.trim()) {
     for (const u of extractUrlsFromText(card.n, dashboardUrl)) add(u);
   }
+  const filtered = rawOut.filter((u) => !rawOut.some((other) => isTruncatedPrefixOf(u, other)));
   const rank: Record<DeliverableKind, number> = { report: 0, pr: 1, generic: 2 };
-  rawOut.sort((a, b) => rank[classifyLink(a)] - rank[classifyLink(b)]);
-  return rawOut.slice(0, MAX_LINKS);
+  filtered.sort((a, b) => rank[classifyLink(a)] - rank[classifyLink(b)]);
+  return filtered.slice(0, MAX_LINKS);
 }
 
 /** Extract explicit Discord `<#CHANNEL_ID>` mentions from answers and `card.n`, excluding specified IDs. */
@@ -346,26 +373,82 @@ export function formatFinishedJobReport(card: FinishedJobCardLike, opts: FormatF
 
   const summary = extractFinishedSummary(card);
 
-  const assemble = (bodySummary: string): string => {
-    const parts: string[] = [header];
-    if (metaLines.length) parts.push(metaLines.join("\n"));
+  const trimProseSafe = (text: string, maxLen: number): string => {
+    if (text.length <= maxLen) return text;
+    let limit = Math.max(0, maxLen - 1);
+    for (const m of text.matchAll(/https?:\/\/\S+/gi)) {
+      const start = m.index ?? -1;
+      if (start >= 0 && start < limit && limit < start + m[0].length) {
+        limit = start;
+        break;
+      }
+    }
+    let cut = text.slice(0, limit);
+    const sp = cut.lastIndexOf(" ");
+    if (sp > 0) cut = cut.slice(0, sp);
+    cut = cut.replace(/[\s,;:-]+$/, "");
+    return cut ? `${cut}…` : "";
+  };
+
+  const assemble = (
+    curHeader: string,
+    curMeta: string[],
+    bodySummary: string,
+    curLinks: string[],
+  ): string => {
+    const parts: string[] = [curHeader];
+    if (curMeta.length) parts.push(curMeta.join("\n"));
     if (bodySummary) parts.push(bodySummary);
-    if (linkLines.length) parts.push(linkLines.join("\n"));
+    if (curLinks.length) parts.push(curLinks.join("\n"));
     return parts.join("\n");
   };
 
-  let out = assemble(summary);
+  let out = assemble(header, metaLines, summary, linkLines);
   if (out.length <= MAX_DISCORD_LEN) return out;
 
-  // Trim summary to fit cleanly within MAX_DISCORD_LEN while keeping all links intact.
-  const overhead = assemble("").length + 2; // +1 for newline, +1 for ellipsis
+  // 1. Trim summary to fit cleanly within MAX_DISCORD_LEN without cutting inline URLs.
+  const overhead = assemble(header, metaLines, "", linkLines).length + 1;
   const budget = Math.max(0, MAX_DISCORD_LEN - overhead);
   if (budget > 20 && summary) {
-    out = assemble(`${summary.slice(0, budget - 1).trimEnd()}…`);
-  } else {
-    out = assemble("").slice(0, MAX_DISCORD_LEN);
+    const trimmed = trimProseSafe(summary, budget);
+    if (trimmed) {
+      out = assemble(header, metaLines, trimmed, linkLines);
+      if (out.length <= MAX_DISCORD_LEN) return out;
+    }
   }
-  return out;
+
+  // 2. Drop trailing link lines (whole lines only, never mid-URL) down to 1.
+  const keptLinks = [...linkLines];
+  while (keptLinks.length > 1 && assemble(header, metaLines, "", keptLinks).length > MAX_DISCORD_LEN) {
+    keptLinks.pop();
+  }
+  out = assemble(header, metaLines, "", keptLinks);
+  if (out.length <= MAX_DISCORD_LEN) return out;
+
+  // 3. Drop stackTag / trim title inside **...** without breaking bold markdown.
+  let curHeader = `✅ **${title}**`;
+  out = assemble(curHeader, metaLines, "", keptLinks);
+  if (out.length <= MAX_DISCORD_LEN) return out;
+
+  const headerBudget = MAX_DISCORD_LEN - assemble("✅ ****", metaLines, "", keptLinks).length;
+  if (headerBudget >= 8) {
+    curHeader = `✅ **${title.slice(0, headerBudget - 1).trimEnd()}…**`;
+    out = assemble(curHeader, metaLines, "", keptLinks);
+    if (out.length <= MAX_DISCORD_LEN) return out;
+  }
+
+  // 4. Drop trailing metaLines.
+  const keptMeta = [...metaLines];
+  while (keptMeta.length > 0 && assemble(curHeader, keptMeta, "", keptLinks).length > MAX_DISCORD_LEN) {
+    keptMeta.pop();
+  }
+  out = assemble(curHeader, keptMeta, "", keptLinks);
+  if (out.length <= MAX_DISCORD_LEN) return out;
+
+  // 5. If the single remaining link line itself exceeds MAX_DISCORD_LEN, fall back to dashboard card URL.
+  const fallbackLinks = [`🗂️ Card: ${buildDashboardCardUrl(card.id, opts.dashboardUrl)}`];
+  out = assemble(curHeader, keptMeta, "", fallbackLinks);
+  return out.length <= MAX_DISCORD_LEN ? out : out.slice(0, MAX_DISCORD_LEN);
 }
 
 export interface FinishedJobsTarget {

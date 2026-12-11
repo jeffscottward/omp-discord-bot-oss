@@ -792,7 +792,7 @@ def r11(it, rec, rms, items=None, live_ids=None, receipt_fn=None, orphan_map=Non
             if rec.get("pane"):
                 entry["pane"] = str(rec["pane"])
             ans_acts.append(("append-answer", [iid, json.dumps(entry, ensure_ascii=False)], "R11 receipt answer"))
-        return [("set", [iid, "done", f"🧾 Receipt done{src}: {summ}.{tail}"[:588] + unv], "R11 receipt done"), *ans_acts, mark]
+        return [("set", [iid, "done", _fit(f"🧾 Receipt done{src}: {summ}.{tail}", 588) + unv], "R11 receipt done"), *ans_acts, mark]
     jobs = as_list(it.get("job"))
     jobtxt = f" (job was {', '.join(str(j) for j in jobs)})" if jobs else ""
     pre, state, flag, act = [], "partial", "", []
@@ -1733,6 +1733,15 @@ def test():
     a = D(id="rc1", s="running", job="W", n="working: 🔧 Work. x")
     ok(a[0][0] == "set" and a[0][1][1] == "done" and a[0][1][2].startswith("🧾 Receipt done (") and "pane wB:p1): built it. Evidence: commit abc." in a[0][1][2], a)
     ok(a[1][0] == "append-answer" and a[2] == ("field", ["rc1", "receipt", str(ms(now))], "R11 receipt applied") and len(a) == 3, a)
+    # card fix-finished-jobs-truncated-link: R11 receipt done never slices a URL mid-string (including right after '.')
+    long_url = "https://omarchy-rig.example-tailnet.ts.net:8446/owner/firstmate-dashboard/-/pipelines/2540"
+    dot_pad = "x" * (587 - len("🧾 Receipt done (12-11 10:46): . Evidence: https://omarchy-rig."))
+    rec_dot = {"card": "rc1dot", "result": "done", "ts": "2026-12-11T10:46:00-0500", "tsMs": ms(now),
+               "summary": dot_pad, "evidence": [long_url], "verified": "tests"}
+    a_dot = decide({"id": "rc1dot", "s": "running"}, {**ctx, "receipt": lambda cid: rec_dot if cid == "rc1dot" else None})
+    note_dot = a_dot[0][1][2]
+    ok("https://omarchy-rig." not in note_dot and "https://omarch" not in note_dot and len(note_dot) <= 588,
+       f"R11 receipt done must not slice URL at dot boundary: {note_dot!r}")
     a = D(id="rc1", s="partial", job="W", receipt=str(ms(now)))
     ok(a == [], f"an applied receipt is not applied twice, and R3 does not reopen the card: {a}")
     a = D(id="rc2", s="running", job="W", n="x")

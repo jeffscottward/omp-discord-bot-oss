@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   cleanReceiptSummary,
+  extractDeliverableLinks,
   FINISHED_JOBS_CHANNEL_NAME,
   FinishedJobsChannelResolver,
   FinishedJobsReporter,
@@ -331,5 +332,132 @@ describe("FinishedJobsReporter", () => {
     });
     expect(r2).toEqual({ posted: 1, seeded: 0 });
     expect(sent).toHaveLength(1);
+  });
+});
+
+describe("truncated URL prevention (card fix-finished-jobs-truncated-link)", () => {
+  test("repro 1450000001426063360: omits truncated https://omarch fragment from card.n", () => {
+    const fullUrl = "https://omarchy-rig.example-tailnet.ts.net:8446/owner/firstmate-dashboard/-/pipelines/2540";
+    const card: FinishedJobCardLike = {
+      id: "v4-isblockedpartial-parity",
+      t: "Port isBlockedPartial parity",
+      s: "done",
+      l: fullUrl,
+      n: "🧾 Receipt done (12-11 10:46, pane wB:p43H): Ported parity helpers. Evidence: 44061e81; https://omarch 🧹 tab closed (Port…, 10:54)",
+      answers: [{ ts: "2026-12-11T10:46:02-0500", summary: "Ported parity helpers.", links: [fullUrl] }],
+    };
+    const links = extractDeliverableLinks(card);
+    expect(links).toEqual([fullUrl]);
+    const msg = formatFinishedJobReport(card);
+    expect(msg).toContain(`🔗 ${fullUrl}`);
+    expect(msg).not.toContain("https://omarch\n");
+    expect(msg).not.toMatch(/🔗 https:\/\/omarch$/m);
+  });
+
+  test("repro 1450000001421869056: omits truncated mid-segment prefix URL from card.n", () => {
+    const fullUrl = "https://omarchy-rig.example-tailnet.ts.net:8446/example-owner/omp-discord-bot/-/commit/9930609918490bf18759e43fcbbc705699a451f8";
+    const card: FinishedJobCardLike = {
+      id: "fix-masterqueue-dashboard-count-mismatch",
+      t: "Align Master Queue and Dashboard counts",
+      s: "done",
+      l: fullUrl,
+      n: "🧾 Receipt done (12-11 10:04, pane wB:p43D): Aligned counts. Evidence: live at 9930609; https://omarchy-rig.example-tailnet.ts.net:8446/example-owne 🧹 tab closed (counts, 10:13)",
+      answers: [{ ts: "2026-12-11T10:04:01-0500", summary: "Aligned counts.", links: [fullUrl] }],
+    };
+    const links = extractDeliverableLinks(card);
+    expect(links).toEqual([fullUrl]);
+    const msg = formatFinishedJobReport(card);
+    expect(msg).toContain(`🔗 ${fullUrl}`);
+    expect(msg).not.toMatch(/example-owne$/m);
+  });
+
+  test("rejects trailing-dot truncated hosts while preserving localhost, IPv4, IPv6, and ports", () => {
+    const card: FinishedJobCardLike = {
+      id: "host-edge",
+      t: "Host validation",
+      s: "done",
+      n: [
+        "https://omarchy-rig.",
+        "https://bad..host/path",
+        "http://localhost:8787/health",
+        "http://127.0.0.1:8080/a",
+        "https://[::1]:8080/b",
+      ].join(" "),
+    };
+    const links = extractDeliverableLinks(card);
+    expect(links).toEqual([
+      "http://localhost:8787/health",
+      "http://127.0.0.1:8080/a",
+      "https://[::1]:8080/b",
+    ]);
+  });
+
+  test("preserves valid hierarchical and query-string URL pairs", () => {
+    const card: FinishedJobCardLike = {
+      id: "hier-urls",
+      t: "Hierarchical URLs",
+      s: "done",
+      n: [
+        "https://example.com/reports/",
+        "https://example.com/reports/a",
+        "https://example.com/reports/a/b",
+        "https://example.com/p?x=1",
+        "https://example.com/p?x=1&y=2",
+      ].join(" "),
+    };
+    const links = extractDeliverableLinks(card);
+    expect(links).toHaveLength(5);
+    expect(links).toContain("https://example.com/reports/");
+    expect(links).toContain("https://example.com/reports/a");
+    expect(links).toContain("https://example.com/reports/a/b");
+    expect(links).toContain("https://example.com/p?x=1");
+    expect(links).toContain("https://example.com/p?x=1&y=2");
+  });
+
+  test("prefix dedup runs before MAX_LINKS cap so truncated fragments never evict valid URLs", () => {
+    const valid = [1, 2, 3, 4, 5].map((n) => `https://example.com/item/${n}/full-slug-value`);
+    const card: FinishedJobCardLike = {
+      id: "max-links-evict",
+      t: "Max links eviction",
+      s: "done",
+      n: `https://example.com/item/1/full-slu ${valid.join(" ")}`,
+    };
+    const links = extractDeliverableLinks(card);
+    expect(links).toEqual(valid);
+  });
+
+  test("never slices URLs mid-string under 1950-char Discord limit with long notes and multiple long URLs", () => {
+    const longUrls = [1, 2, 3, 4, 5].map(
+      (n) => `https://omarchy-rig.example-tailnet.ts.net:8446/owner/very-long-repo-name-${n}/-/commit/${"a".repeat(380)}${n}`,
+    );
+    const card: FinishedJobCardLike = {
+      id: "overflow-multi-url",
+      t: "Very long card with five huge GitLab URLs",
+      s: "done",
+      n: `${"Summary word ".repeat(120)} https://example.com/inline-url-that-must-not-be-sliced`,
+      answers: [{ ts: "2026-12-11T10:00:00-0500", summary: `${"Summary word ".repeat(120)} https://example.com/inline-url-that-must-not-be-sliced`, links: longUrls }],
+    };
+    const msg = formatFinishedJobReport(card);
+    expect(msg.length).toBeLessThanOrEqual(1950);
+    const emittedLinks = msg.split("\n").filter((l) => l.startsWith("🔗 "));
+    expect(emittedLinks.length).toBeGreaterThanOrEqual(1);
+    for (const line of emittedLinks) {
+      const url = line.slice("🔗 ".length);
+      expect(longUrls).toContain(url);
+    }
+  });
+
+  test("handles single URL > 1950 chars and long header cleanly with intact bold markdown", () => {
+    const giantUrl = `https://example.com/${"x".repeat(2000)}`;
+    const card: FinishedJobCardLike = {
+      id: "giant-single-url",
+      t: "T".repeat(400),
+      s: "done",
+      l: giantUrl,
+    };
+    const msg = formatFinishedJobReport(card);
+    expect(msg.length).toBeLessThanOrEqual(1950);
+    expect(msg).toContain("🗂️ Card: https://omarchy-rig.example-tailnet.ts.net/reports/firstmate/?item=giant-single-url");
+    expect(msg.split("\n")[0]).toMatch(/^✅ \*\*.+\*\*$/);
   });
 });

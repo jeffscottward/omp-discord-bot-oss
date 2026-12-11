@@ -15,7 +15,7 @@
 |---|---:|---:|
 | `src` | 5 | 10349 |
 | `src/ask` | 21 | 6591 |
-| `src/board` | 24 | 7807 |
+| `src/board` | 24 | 7890 |
 | `src/channels` | 12 | 2247 |
 | `src/core` | 5 | 3875 |
 | `src/format` | 15 | 3062 |
@@ -111,13 +111,13 @@ None (0 strongly connected components of size > 1).
 | `src/format/outbound.ts` | 650 |
 | `src/skilleval/grader.ts` | 639 |
 | `src/core/model-resolver.ts` | 632 |
+| `src/board/finishedjobs.ts` | 624 |
 | `src/machines/card-lifecycle.machine.ts` | 603 |
 | `src/board/mainblocker.ts` | 597 |
 | `src/jobs/heartbeat.ts` | 582 |
 | `src/config.ts` | 559 |
 | `src/skilleval/suite.ts` | 557 |
 | `src/format/links.ts` | 546 |
-| `src/board/finishedjobs.ts` | 541 |
 | `src/machines/run-turn.machine.ts` | 538 |
 | `src/security/secretdrop.ts` | 528 |
 | `src/router/stackroute.ts` | 517 |

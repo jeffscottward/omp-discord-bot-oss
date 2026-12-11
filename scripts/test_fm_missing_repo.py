@@ -673,7 +673,7 @@ class TestUnblockAndAutogrindIntegration(unittest.TestCase):
             fmdir = os.path.join(td, "firstmate")
             os.makedirs(fmdir, exist_ok=True)
             items_path = os.path.join(fmdir, "items.json")
-            menu_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001421869056"
+            menu_url = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001430257664"
             with open(items_path, "w", encoding="utf-8") as f:
                 json.dump({"items": [{
                     "id": "real-fm-wait",
@@ -692,14 +692,14 @@ class TestUnblockAndAutogrindIntegration(unittest.TestCase):
                     "setId": "s-real", "card": "real-fm-wait", "cancelled": False, "answered": True,
                     "answerVia": "pick", "answeredAt": 1_700_000_200_000,
                     "questions": [{"id": qid, "question": "Pick", "options": ["📁 ~/Github/tools/real-repo"], "multi": False}],
-                    "messageIds": {"0": "1450000001421869056"},
+                    "messageIds": {"0": "1450000001430257664"},
                     "answers": {qid: ["📁 ~/Github/tools/real-repo"]},
                 }]}, f)
             env = {**os.environ, "FM_DIR": fmdir, "FM_ASKS_FILE": asks_path, "OMP_BOT_STATE_DIR": td}
             with open(items_path, encoding="utf-8") as f:
                 card = json.load(f)["items"][0]
             led = {"real-fm-wait": {
-                "askedMs": 1_700_000_000_000, "menuId": "1450000001421869056", "qid": qid, "attempt": 1,
+                "askedMs": 1_700_000_000_000, "menuId": "1450000001430257664", "qid": qid, "attempt": 1,
                 "stack": "discord", "prevNote": "Real spec note",
                 "options": [{"label": "📁 ~/Github/tools/real-repo", "action": "local", "path": repo}],
             }}
