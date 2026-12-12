@@ -342,6 +342,41 @@ function changedMs(i) {
   const ch = C[i._id]; if (ch && ch.at && !ch.approx) { const t = Date.parse(ch.at); if (t) return t; }
   const t = Date.parse(String(i.changed || "").replace(" ", "T")); return t || 0;
 }
+// Card fix-dashboard-false-no-live-job-warning: 30-min active heartbeat window (matches fm-autoclear SILENT_S and fm_coord TTL).
+const HEARTBEAT_MS = 30 * 60e3, HEARTBEAT_SKEW_MS = 5 * 60e3;
+function nonAutoChangedMs(i) {
+  if (Array.isArray(i.hist) && i.hist.length) {
+    let best = 0;
+    for (const w of i.hist) {
+      if (w && w.by !== "autoclear") {
+        const t = +w.cts;
+        if (Number.isFinite(t) && t > best) best = t;
+      }
+    }
+    return best;
+  }
+  if (i.by === "autoclear") return 0;
+  return changedMs(i);
+}
+function runningHeartbeat(i, js, now) {
+  const ref = now == null ? Date.now() : now;
+  const valid = v => { const t = Number(v); return Number.isFinite(t) && t > 0 && t <= ref + HEARTBEAT_SKEW_MS ? t : 0; };
+  const beatTs = valid(i.beat);
+  const st = CO && CO.status && CO.status[i._id];
+  const stTs = st ? valid(st.ts) : 0;
+  const rhb = RUN && RUN.itemHeartbeats && RUN.itemHeartbeats[i._id];
+  const rhbTs = rhb ? valid(rhb.ts) : 0;
+  const exited = (js || []).some(j => j.turn === "exited");
+  const chTs = exited ? 0 : valid(nonAutoChangedMs(i));
+  const ts = Math.max(beatTs, stTs, rhbTs, chTs);
+  const live = ts > 0 && ref - ts < HEARTBEAT_MS;
+  const noteSrcs = [
+    {ts: stTs, note: st && typeof st.line === "string" ? st.line.trim() : ""},
+    {ts: beatTs, note: typeof i.beatNote === "string" ? i.beatNote.trim() : ""},
+    {ts: rhbTs, note: rhb && typeof rhb.note === "string" ? rhb.note.trim() : ""},
+  ].filter(s => s.ts > 0 && ref - s.ts < HEARTBEAT_MS && s.note).sort((a, b) => b.ts - a.ts);
+  return {ts, live, note: noteSrcs.length ? noteSrcs[0].note : ""};
+}
 // ?since= (+ ?by=run:<id>): cards this reply's run changed. Without by, fm-autoclear edits (by: autoclear) are left out.
 function writes(i) { const h = Array.isArray(i.hist) && i.hist.length ? i.hist : [{by: i.by, cts: changedMs(i)}]; return h.filter(w => w && +w.cts > since); }
 const isNew = i => since != null && writes(i).some(w => byRun ? w.by === byRun : w.by !== "autoclear");
@@ -539,8 +574,19 @@ function card(i) {
     // self-heal step works on it. Zero-idle (card zero-idle-audit): it retries a network fault at once and starts the
     // fix job (card <id>-fix) at once for a code fault, so the chip says that instead of "No live job found".
     const healWatch = i.by === "unitheal" && (i.tags || []).includes("unit-down");
+    const hb = i.s === "running" ? runningHeartbeat(i, js) : null;
     if (i.s === "running" && healWatch && !js.some(j => j.status === "working")) chips.append(el("span", "chip un", "🩹 Self-heal is on it: a network fault is retried at once; a code fault gets a triage run and a fix job at once (trading units: you are asked)"));
-    else if (i.s === "running" && !js.some(j => j.status === "working") && !us.some(u => u.state === "running")) chips.append(el("span", "chip", "⚠️ No live job found right now (the auto-check moves it back to 🔧 In progress)"));
+    else if (i.s === "running" && !js.some(j => j.status === "working") && !us.some(u => u.state === "running")) {
+      if (hb && hb.live) {
+        const iso = new Date(hb.ts).toISOString(), pre = "💓 Background active · heartbeat ";
+        const x = el("span", "chip ok", pre + ago(iso));
+        x.dataset.ago = iso; x.dataset.pre = pre;
+        x.title = hb.note || "Recent heartbeat or status update within the last 30 min";
+        chips.append(x);
+      } else {
+        chips.append(el("span", "chip", "⚠️ No live job found right now (the auto-check moves it back to 🔧 In progress)"));
+      }
+    }
     c.append(chips);
   }
   if (link) { const ask = i.q && !isQueued(i) && (!NS || liveQ(i)); c.append(el("span", "go", ask ? "✍️" : "↗"), el("span", "act", chanOnly ? "💬 Open the Discord channel (no message link) →" : ask ? "💬 Answer in Discord →" : isQueued(i) ? "💬 Show your answer in Discord →" : "💬 Show message in Discord →")); }
@@ -597,6 +643,7 @@ function cardSig(i) {
     (i._roots || []).map(r => [r.cls, r.name, r.chain.join("<"), r.item ? r.item._id + ":" + r.item.s + ":" + !!AUD.flow[r.item._id] : ""].join(":")).join(","),
     jobsFor(i).map(j => [j.id, j.status, jobName(j)].join(":")).join(","),
     unitsFor(i).map(u => [svcKey(u), u.state, sched(u), u.next ? whenAbs(u.next) + "|" + untilShort(u.next) : ""].join(":")).join(","),
+    i.s === "running" ? (() => { const hb = runningHeartbeat(i, jobsFor(i)); return hb.live ? "1:" + hb.ts + ":" + hb.note : "0"; })() : "",
     needsOwner(i) + ":" + deadAsk(i) + ":" + liveQ(i) + ":" + effState(i, isScheduled(i))].join("\u0001"); // Needs-you gate (card needs-you-state-e2e) & effective state (fix-masterqueue-dashboard-count-mismatch)
 }
 function cardKeep(i) {
@@ -1451,9 +1498,20 @@ const loadAudit = () => get("audit.json").then(r => { if (same("audit", r)) retu
 // coord-run.json (fm-coord, the per-stack coordinator, every 5 min). Only the Running tab shows them.
 // runfeed.json (card agenttrail-run-feed): the bot's /hook record of each job's current tool and last files written.
 // filewrites.json (card agenttrail-file-claims): every path each job wrote (auto claims), cumulative per card.
-let CO = null, COR = null, RF = null, FW = null;
-const loadCoord = () => Promise.all([get("coord.json").catch(() => null), get("coord-run.json").catch(() => null), get("runfeed.json").catch(() => null), get("filewrites.json").catch(() => null)]).then(([c, r, f, w]) => {
-  const ch = (c && c.updated) !== (CO && CO.updated) || (r && r.at) !== (COR && COR.at) || (f && f.updated) !== (RF && RF.updated) || (w && w.updated) !== (FW && FW.updated); CO = c; COR = r; RF = f; FW = w; return ch && tab === "running"; });
+let CO = null, COR = null, RF = null, FW = null, coSig = "";
+const loadCoord = () => Promise.all([
+  get("coord.json").then(v => ({ok: true, v}), () => ({ok: false})),
+  get("coord-run.json").catch(() => null),
+  get("runfeed.json").catch(() => null),
+  get("filewrites.json").catch(() => null),
+]).then(([c, r, f, w]) => {
+  const nextCoSig = c.ok ? JSON.stringify([c.v && c.v.updated, c.v && c.v.status]) : coSig;
+  const coCh = c.ok && nextCoSig !== coSig;
+  if (c.ok) { CO = c.v; coSig = nextCoSig; }
+  const ch = coCh || (r && r.at) !== (COR && COR.at) || (f && f.updated) !== (RF && RF.updated) || (w && w.updated) !== (FW && FW.updated);
+  COR = r; RF = f; FW = w;
+  return (ch && tab === "running") || (coCh && tab === "items" && (!D || D.items.some(i => i.s === "running")));
+});
 const loadStart = () => get("unblock/index.json").then(r => { const n = Array.isArray(r && r.startable) ? r.startable.length : 0, fn = Array.isArray(r && r.forceStartable) ? r.forceStartable.length : 0; if (n === STARTN && fn === FORCEN) return false; STARTN = n; FORCEN = fn; return true; }).catch(() => { if (!STARTN && !FORCEN) return false; STARTN = 0; FORCEN = 0; return true; }); // a missing list hides the strip (review) // card start-queue-page + fm-start-split-force-start
 const loadPR = () => get("prstate.json").then(r => { if (same("prstate", r)) return false; const s = JSON.stringify(r.cards || {}); if (s === JSON.stringify(PRS)) return false; PRS = r.cards || {}; return true; }).catch(() => false);
 // The first draw needs the full list only for a deep link to one card or a search; else the short list draws first.

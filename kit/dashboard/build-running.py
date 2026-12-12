@@ -724,6 +724,18 @@ def jobs():
     return res
 
 
+def _job_matches_want(j, want):
+    w = str(want or "").strip().lower()
+    if not w:
+        return False
+    names = {
+        str(j.get(k) or "").strip().lower()
+        for k in ("code", "tabLabel", "id", "tab")
+        if j.get(k) is not None and str(j.get(k)).strip()
+    }
+    return w in names
+
+
 def link_items(job_list):
     data = bi.read_json(os.path.join(HERE, "items.json"), {}) or {}
     items = data.get("items") if isinstance(data, dict) else None
@@ -737,8 +749,7 @@ def link_items(job_list):
     for iid, it in pairs:
         for j in job_list:
             for want in as_list(it.get("job")):
-                w = str(want).lower()
-                if w and (w == (j["code"] or "").lower() or w == (j["tabLabel"] or "").lower() or w == j["id"].lower()):
+                if _job_matches_want(j, want):
                     tagged.add(j["id"])
     for iid, it in pairs:
         if iid.startswith("owner-") or it.get("owner") or fm_gates.is_undated_gate(it) or until_active(it):
@@ -757,13 +768,52 @@ def link_items(job_list):
                 if lm and t["web"] and t["web"] == f"{lm.group(1)}/{lm.group(2)}-task.md" and j["id"] not in tagged:
                     hit = True
             for want in as_list(it.get("job")):
-                w = str(want).lower()
-                if w and (w == (j["code"] or "").lower() or w == (j["tabLabel"] or "").lower() or w == j["id"].lower()):
+                if _job_matches_want(j, want):
                     hit = True
             if hit:
                 j["items"].append(iid)
                 item_jobs.setdefault(iid, []).append(j["id"])
     return item_jobs
+
+
+def collect_heartbeats():
+    """Read-only heartbeat snapshot for running cards from items.json (`beat`) and coord.json (`status`).
+    Card fix-dashboard-false-no-live-job-warning: emitted in running.json so the dashboard has heartbeat state on first paint."""
+    data = bi.read_json(os.path.join(HERE, "items.json"), {}) or {}
+    items = data.get("items") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        return {}
+    coord = bi.read_json(os.path.join(HERE, "coord.json"), {}) or {}
+    statuses = coord.get("status") if isinstance(coord, dict) and isinstance(coord.get("status"), dict) else {}
+    out = {}
+    for iid, it in zip(bi.item_ids(items), items):
+        if not isinstance(it, dict) or it.get("s") != "running":
+            continue
+        best_ts = 0
+        best_note = ""
+        beat_s = _parse_ts(it.get("beat"))
+        if beat_s is not None:
+            beat_ms = int(round(beat_s * 1000))
+            if beat_ms > best_ts:
+                best_ts = beat_ms
+                best_note = str(it.get("beatNote") or "").strip()[:160]
+        st = statuses.get(iid) or (statuses.get(it.get("id")) if it.get("id") else None)
+        if isinstance(st, dict):
+            st_s = _parse_ts(st.get("ts"))
+            if st_s is not None:
+                st_ms = int(round(st_s * 1000))
+                line = str(st.get("line") or "").strip()[:160]
+                if st_ms > best_ts:
+                    best_ts = st_ms
+                    best_note = line
+                elif st_ms == best_ts and not best_note and line:
+                    best_note = line
+        if best_ts > 0:
+            entry = {"ts": best_ts}
+            if best_note:
+                entry["note"] = best_note
+            out[iid] = entry
+    return out
 
 
 def unit_base(name):
@@ -970,6 +1020,7 @@ def main():
     data = {
         "generated": now_iso(), "host": os.environ.get("FM_HOST_NAME") or socket.gethostname(), "hostLabel": LOCAL_HOST,
         "jobs": j or [], "jobsOk": j is not None, "itemJobs": item_jobs, "itemUnits": item_units,
+        "itemHeartbeats": collect_heartbeats(),
         "services": rig + (vps.get("rows") or []),
         "peer": {"host": PEER_HOST, "group": PEER_GROUP, "ok": vps.get("ok"), "checked": vps.get("checked"), "lastOk": vps.get("lastOk")} if PEER_HOST else None,
     }
