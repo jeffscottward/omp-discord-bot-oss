@@ -10,7 +10,8 @@ Run by firstmate-index.path (items.json changed) and firstmate-index.timer (ever
 The id function must match itemIds() in app.js.
 Settings (~/.config/omp-discord/kit.env): REPORTS_WEB_DIR, FM_DIR (default $REPORTS_WEB_DIR/firstmate).
 """
-import glob, hashlib, json, os, re, tempfile
+import glob, hashlib, html, json, os, re, tempfile
+from collections import defaultdict
 from datetime import datetime, timezone
 
 
@@ -46,10 +47,20 @@ ROOT = os.environ.get("REPORTS_WEB_DIR") or os.path.expanduser("~/.local/share/o
 HERE = os.environ.get("FM_DIR") or os.path.join(ROOT, "firstmate")
 KINDS = {".pdf": "pdf", ".mp3": "audio", ".m4a": "audio", ".wav": "audio", ".ogg": "audio",
          ".mp4": "video", ".webm": "video", ".html": "html", ".md": "md"}
+AUDIO_PRIORITY = {".m4a": 0, ".mp3": 1, ".ogg": 2, ".wav": 3}
+VIDEO_EXTS = {".mp4", ".webm"}
+GENERIC_MEDIA_STEMS = {"reel", "lesson", "video", "audio", "clip", "media", "output", "final", "sample"}
+GENERIC_PDF_NAMES = {"report.pdf", "index.pdf"}
+GENERIC_PATH_SEGMENTS = {
+    "egm", "review", "egm-review", "plans", "evidence", "firstmate", "media", "reports", "tasks", "docs", "final",
+}
+META_TAG_RE = re.compile(r"<meta\b[^>]*>", re.I | re.S)
+META_REFRESH_RE = re.compile(r"""\bhttp-equiv\s*=\s*(?:["']?refresh["']?)\b""", re.I)
+CRYPTIC_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,16}$")
 MD_KEEP = re.compile(r"(status|summary|report|plan|findings)", re.I)
 SKIP_DIRS = {"node_modules", ".git"}
 LINK_FIELDS = ("id", "blockedBy", "blocks")
-
+MAX_JSON_BYTES = 2 * 1024 * 1024
 
 def iso(ts):
     return datetime.fromtimestamp(ts, timezone.utc).isoformat(timespec="seconds")
@@ -93,25 +104,268 @@ def read_json(path, default=None):
         return default
 
 
-def title_of(path, kind):
+def _read_text(path, limit=20000):
     try:
-        with open(path, errors="replace") as f:
-            head = f.read(20000)
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read(limit)
     except OSError:
+        return None
+
+
+def _read_json_capped(path, max_bytes=MAX_JSON_BYTES):
+    try:
+        if os.path.getsize(path) > max_bytes:
+            return None
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def is_redirect_stub(path, size=None):
+    """Return True if an HTML file is a meta-refresh redirect to the dashboard or a tiny redirect stub."""
+    head = _read_text(path, 4096)
+    if not head:
+        return False
+    if size is None:
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            size = 0
+    for m in META_TAG_RE.finditer(head):
+        tag = m.group(0)
+        if META_REFRESH_RE.search(tag):
+            if size < 1024 or "/reports/firstmate/" in tag.lower():
+                return True
+    return False
+
+
+def is_internal_probe(rel):
+    """Return True for internal test/probe fixtures under firstmate/."""
+    parts = rel.split("/")
+    return len(parts) >= 2 and parts[0] == "firstmate" and "probe" in parts[-1].lower()
+
+
+def title_of(path, kind):
+    if kind not in ("html", "md"):
+        return None
+    head = _read_text(path, 20000)
+    if not head:
         return None
     if kind == "html":
         m = re.search(r"<title>(.*?)</title>", head, re.S | re.I)
-        return re.sub(r"\s+", " ", m.group(1)).strip() if m else None
+        if not m:
+            return None
+        text = html.unescape(re.sub(r"\s+", " ", m.group(1)).strip())
+        return text or None
     if kind == "md":
         m = re.search(r"^#\s+(.+)$", head, re.M)
-        return m.group(1).strip() if m else None
+        if not m:
+            return None
+        text = m.group(1).strip()
+        return text or None
     return None
 
 
-def build_reports():
+def humanize_slug(text):
+    """Turn a folder/file slug into a readable title."""
+    words = [w for w in re.split(r"[-_\s]+", (text or "").strip()) if w]
+    if not words:
+        return text or ""
     out = []
-    for top in sorted(os.listdir(ROOT)):
-        d = os.path.join(ROOT, top)
+    for w in words:
+        if len(w) <= 4 and w.isupper():
+            out.append(w)
+        else:
+            out.append(w[0].upper() + w[1:] if len(w) > 1 else w.upper())
+    return " ".join(out)
+
+
+def _is_cryptic_media_stem(stem):
+    low = stem.lower()
+    if low in GENERIC_MEDIA_STEMS:
+        return True
+    # e.g. DeBCHBbOXCb (mixed-case IG/YT shortcode) or zgUVAMLCWGk-voice-clean
+    head = stem.split("-", 1)[0]
+    if CRYPTIC_ID_RE.match(head):
+        has_upper = any(c.isupper() for c in head)
+        has_lower = any(c.islower() for c in head)
+        has_digit = any(c.isdigit() for c in head)
+        if (has_upper and has_lower) or (has_digit and (has_upper or has_lower)):
+            return True
+    return False
+
+
+def _sibling_html_title(dirpath, root):
+    idx = os.path.join(dirpath, "index.html")
+    if os.path.isfile(idx) and not is_redirect_stub(idx):
+        t = title_of(idx, "html")
+        if t:
+            return t
+    # If inside a media/ subfolder strictly below root, check parent index.html
+    if os.path.basename(dirpath).lower() == "media":
+        parent = os.path.dirname(dirpath)
+        if os.path.abspath(parent) != os.path.abspath(root):
+            pidx = os.path.join(parent, "index.html")
+            if os.path.isfile(pidx) and not is_redirect_stub(pidx):
+                t = title_of(pidx, "html")
+                if t:
+                    return t
+    return None
+
+
+def _info_json_title(dirpath, stem, files):
+    candidates = [f for f in files if f.lower().endswith(".info.json")]
+    if not candidates:
+        return None
+    chosen = None
+    exact = f"{stem}.info.json"
+    prefix = f"{stem.split('-', 1)[0]}.info.json"
+    by_lower = {f.lower(): f for f in candidates}
+    if exact.lower() in by_lower:
+        chosen = by_lower[exact.lower()]
+    elif prefix.lower() in by_lower:
+        chosen = by_lower[prefix.lower()]
+    elif len(candidates) == 1:
+        chosen = candidates[0]
+    if not chosen:
+        return None
+    data = _read_json_capped(os.path.join(dirpath, chosen))
+    if not isinstance(data, dict):
+        return None
+    raw_title = (data.get("title") or data.get("fulltitle") or "").strip()
+    uploader = (data.get("uploader") or data.get("channel") or "").strip()
+    desc = (data.get("description") or "").strip()
+    first_desc = ""
+    for line in desc.splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            first_desc = line[:80].rstrip()
+            break
+    if raw_title and not re.match(r"^video\s+by\b", raw_title, re.I):
+        return raw_title
+    if uploader and first_desc:
+        return f"{uploader}: {first_desc}"
+    if uploader:
+        return uploader
+    if first_desc:
+        return first_desc
+    return None
+
+
+def _transcript_title(dirpath):
+    tr = os.path.join(dirpath, "transcript.md")
+    if os.path.isfile(tr):
+        return title_of(tr, "md")
+    return None
+
+
+def _folder_slug_for(dirpath, root, top):
+    rel_dir = os.path.relpath(dirpath, root)
+    if rel_dir in (".", ""):
+        return top
+    parts = [p for p in rel_dir.split(os.sep) if p and p != "."]
+    if parts and parts[-1].lower() == "media" and len(parts) >= 2:
+        return parts[-2]
+    return parts[-1] if parts else top
+
+
+def _resolve_media_title(dirpath, name, kind, rel, top, root, files, academy_titles):
+    stem, ext = os.path.splitext(name)
+    parts = rel.split("/")
+    # 1. academy-media/<slug>/lesson.{mp4,webm}
+    if kind == "video" and len(parts) == 3 and parts[0] == "academy-media" and stem.lower() == "lesson":
+        slug_key = parts[1]
+        entry = academy_titles.get(slug_key)
+        if isinstance(entry, dict) and entry.get("title"):
+            return str(entry["title"]).strip()
+        return humanize_slug(slug_key)
+    # 2. voices/<stem>.<ext> (direct-child Kokoro voice samples)
+    if kind == "audio" and len(parts) == 2 and parts[0] == "voices":
+        return f"Kokoro voice: {stem}"
+    # 3. Generic/cryptic video or audio names
+    if _is_cryptic_media_stem(stem):
+        sib_html = _sibling_html_title(dirpath, root)
+        if sib_html:
+            return f"{sib_html} ({'Video' if kind == 'video' else 'Audio'})"
+        info_t = _info_json_title(dirpath, stem, files)
+        if info_t:
+            return info_t
+        tr_t = _transcript_title(dirpath)
+        if tr_t:
+            return tr_t
+        return humanize_slug(_folder_slug_for(dirpath, root, top))
+    return name
+
+
+def _resolve_pdf_title(dirpath, name, top, root):
+    if name.lower() in GENERIC_PDF_NAMES:
+        sib_html = _sibling_html_title(dirpath, root)
+        if sib_html:
+            return f"{sib_html} (PDF)"
+        return f"{humanize_slug(_folder_slug_for(dirpath, root, top))} (PDF)"
+    return name
+
+
+def _topic_for_path(path, group):
+    clean = path.rstrip("/")
+    parts = [p for p in clean.split("/") if p]
+    # Drop filename if path is not a directory index
+    dir_parts = parts if path.endswith("/") else parts[:-1]
+    for seg in reversed(dir_parts):
+        if seg.lower() not in GENERIC_PATH_SEGMENTS:
+            return seg
+    return dir_parts[-1] if dir_parts else group
+
+
+def _disambiguate_titles(entries):
+    by_title = defaultdict(list)
+    for idx, entry in enumerate(entries):
+        by_title[entry["title"]].append(idx)
+    for title, idxs in by_title.items():
+        if len(idxs) < 2:
+            continue
+        # Pass 1: prefix with topic
+        proposed = {}
+        for i in idxs:
+            topic = _topic_for_path(entries[i]["path"], entries[i]["group"])
+            proposed[i] = f"{topic} — {title}"
+        # Pass 2: resolve remaining collisions within this group
+        counts = defaultdict(list)
+        for i, p in proposed.items():
+            counts[p].append(i)
+        for p, cidxs in counts.items():
+            if len(cidxs) < 2:
+                continue
+            # Try adding stem, then kind, then rel path
+            stems = [os.path.splitext(entries[i]["name"])[0] for i in cidxs]
+            if len(set(stems)) == len(cidxs):
+                for i, st in zip(cidxs, stems):
+                    proposed[i] = f"{p} ({st})"
+            else:
+                kinds = [entries[i]["kind"] for i in cidxs]
+                if len(set(kinds)) == len(cidxs):
+                    for i, kd in zip(cidxs, kinds):
+                        proposed[i] = f"{p} ({kd})"
+                else:
+                    for i in cidxs:
+                        proposed[i] = f"{p} ({entries[i]['path']})"
+        for i, new_title in proposed.items():
+            entries[i]["title"] = new_title
+
+
+def build_reports(root=None):
+    base_root = root if root is not None else ROOT
+    out = []
+    if not os.path.isdir(base_root):
+        return out
+    academy_data = _read_json_capped(os.path.join(base_root, "academy-media", "titles.json"))
+    academy_titles = academy_data.get("lessons", {}) if isinstance(academy_data, dict) else {}
+    if not isinstance(academy_titles, dict):
+        academy_titles = {}
+
+    for top in sorted(os.listdir(base_root)):
+        d = os.path.join(base_root, top)
         if not os.path.isdir(d) or top.startswith("."):
             continue
         for dirpath, dirnames, files in os.walk(d):
@@ -119,25 +373,61 @@ def build_reports():
             if dirpath.count(os.sep) - d.count(os.sep) > 2:
                 dirnames[:] = []
                 continue
-            for name in sorted(files):
-                ext = os.path.splitext(name)[1].lower()
-                kind = KINDS.get(ext)
+
+            sorted_files = sorted(files)
+            # Precompute non-silent video stems (lowercased) in this directory
+            non_silent_videos = set()
+            # Precompute winning audio file per exact stem (priority: .m4a > .mp3 > .ogg > .wav)
+            best_audio = {}
+            for fname in sorted_files:
+                if fname.startswith("."):
+                    continue
+                fstem, fext = os.path.splitext(fname)
+                fext_l = fext.lower()
+                if fext_l in VIDEO_EXTS and not fstem.lower().endswith(".silent"):
+                    non_silent_videos.add(fstem.lower())
+                elif fext_l in AUDIO_PRIORITY:
+                    prio = AUDIO_PRIORITY[fext_l]
+                    prev = best_audio.get(fstem)
+                    if prev is None or (prio, fname) < prev:
+                        best_audio[fstem] = (prio, fname)
+            winning_audios = {fname for _, fname in best_audio.values()}
+
+            for name in sorted_files:
+                stem, ext = os.path.splitext(name)
+                ext_l = ext.lower()
+                kind = KINDS.get(ext_l)
                 if not kind or name.startswith("."):
                     continue
                 full = os.path.join(dirpath, name)
-                rel = os.path.relpath(full, ROOT)
+                rel = os.path.relpath(full, base_root).replace(os.sep, "/")
                 if rel == "firstmate/index.html":
                     continue  # the dashboard itself
+                if is_internal_probe(rel):
+                    continue
                 if kind == "md" and (not MD_KEEP.search(name) or name.endswith("-task.md")):
                     continue
+                if kind == "video" and stem.lower().endswith(".silent"):
+                    base_stem = stem[:-len(".silent")].lower()
+                    if base_stem in non_silent_videos:
+                        continue
+                if kind == "audio" and name not in winning_audios:
+                    continue
                 st = os.stat(full)
+                if kind == "html" and is_redirect_stub(full, st.st_size):
+                    continue
                 path = rel[: -len("index.html")] if name == "index.html" else rel
+                if kind in ("video", "audio"):
+                    title = _resolve_media_title(dirpath, name, kind, rel, top, base_root, sorted_files, academy_titles)
+                elif kind == "pdf":
+                    title = _resolve_pdf_title(dirpath, name, top, base_root)
+                else:
+                    title = title_of(full, kind) or (top if name == "index.html" else name)
                 out.append({"path": path, "group": top, "kind": kind, "name": name,
-                            "title": title_of(full, kind) or (top if name == "index.html" else name),
-                            "size": st.st_size, "mtime": iso(st.st_mtime)})
+                            "title": title, "size": st.st_size, "mtime": iso(st.st_mtime)})
+    _disambiguate_titles(out)
     out.sort(key=lambda r: r["mtime"], reverse=True)
     return out
-
 
 def snapshots():
     """Older items.json copies (agents copy before editing), oldest first."""
