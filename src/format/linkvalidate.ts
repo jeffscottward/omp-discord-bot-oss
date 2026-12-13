@@ -25,7 +25,7 @@ export interface ValidateLinkOpts {
 }
 
 const DISCORD_CHANNELS_RE =
-  /^https?:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/channels\/([^/?#]+)\/([^/?#]+)(?:\/([^/?#]+))?(?:[/?#]|$)/i;
+  /^https?:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com\/channels(?:\/([^/?#]+)(?:\/([^/?#]+)(?:\/([^/?#]+))?)?)?(?:[/?#]|$)/i;
 
 const SNOWFLAKE_RE = /^\d{15,22}$/;
 
@@ -33,12 +33,13 @@ const URL_IN_TEXT_RE =
   /https?:\/\/(?:\[[^\s<>`"'()[\]]+\]|[^\s<>`"'()[\]]+)(?:\([^\s<>`"'()[\]]*\)|[^\s<>`"'()[\]])*/gi;
 
 function defaultReportsRoot(): string {
-  return process.env.OMP_LINKVALIDATE_REPORTS_ROOT ?? process.env.REPORTS_WEB_DIR ?? join(homedir(), "Documents", "reports", "web");
+  const envRoot = (process.env.OMP_LINKVALIDATE_REPORTS_ROOT || process.env.REPORTS_WEB_DIR || "").trim();
+  return envRoot || join(homedir(), "Documents", "reports", "web");
 }
 
 /** Strip surrounding/trailing prose, markdown, JSON, or backtick punctuation from a URL candidate. */
 export function trimUrlPunct(raw: string): string {
-  let s = raw.trim().replace(/^[<(`'"]+/, "");
+  let s = raw.trim().replace(/^[<(`'"*~]+/, "");
   while (s.length > 0) {
     const last = s[s.length - 1];
     if (
@@ -46,6 +47,9 @@ export function trimUrlPunct(raw: string): string {
       last === "," ||
       last === ";" ||
       last === ":" ||
+      last === "!" ||
+      last === "*" ||
+      last === "~" ||
       last === ">" ||
       last === "`" ||
       last === "'" ||
@@ -80,7 +84,8 @@ export function isTruncatedDiscordUrl(url: string): boolean {
   const m = DISCORD_CHANNELS_RE.exec(trimUrlPunct(url));
   if (!m) return false;
   const [, guild, channel, message] = m;
-  if (!guild || !channel) return true;
+  if (!guild) return true;
+  if (!channel) return guild !== "@me";
   if (guild !== "@me" && !SNOWFLAKE_RE.test(guild)) return true;
   if (!SNOWFLAKE_RE.test(channel)) return true;
   if (message !== undefined && !SNOWFLAKE_RE.test(message)) return true;
@@ -117,14 +122,14 @@ export function resolveLocalReportPath(url: string, reportsRoot?: string): Resol
     return null;
   }
   if (u.protocol !== "http:" && u.protocol !== "https:") return null;
-  if (!isLocalReportHost(u)) return null;
   const rawHadReports = /^https?:\/\/[^/?#]+\/reports(?:\/|$)/i.test(clean);
   if (u.pathname !== "/reports" && !u.pathname.startsWith("/reports/")) {
-    if (rawHadReports) {
+    if (rawHadReports && isLocalReportHost(u)) {
       return { kind: "invalid", detail: "path traversal outside reports root" };
     }
     return null;
   }
+  if (!isLocalReportHost(u)) return null;
   let decoded: string;
   try {
     decoded = decodeURIComponent(u.pathname);
@@ -135,16 +140,17 @@ export function resolveLocalReportPath(url: string, reportsRoot?: string): Resol
     return { kind: "invalid", detail: "null byte in report path" };
   }
 
-  // Dynamic routes served by firstmate-front.service (front.mjs:8791).
-  if (/^\/reports\/firstmate(?:\/|$)/i.test(decoded)) {
-    return { kind: "dynamic" };
-  }
-
   const root = resolve(reportsRoot ?? defaultReportsRoot());
-  const rel = decoded.replace(/^\/reports\/?/, "");
+  const rel = decoded.replace(/^\/reports\/+/, "").replace(/^\/reports$/, "");
   const target = resolve(root, rel);
   if (target !== root && !target.startsWith(`${root}${sep}`)) {
     return { kind: "invalid", detail: "path traversal outside reports root" };
+  }
+
+  // Dynamic routes served by firstmate-front.service (front.mjs:8791), checked after containment.
+  const firstmateRoot = resolve(root, "firstmate");
+  if (target === firstmateRoot || target.startsWith(`${firstmateRoot}${sep}`)) {
+    return { kind: "dynamic" };
   }
   return { kind: "file", path: target };
 }

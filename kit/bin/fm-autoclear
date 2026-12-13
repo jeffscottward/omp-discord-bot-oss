@@ -774,14 +774,17 @@ def r11(it, rec, rms, items=None, live_ids=None, receipt_fn=None, orphan_map=Non
                     u = m.strip().rstrip(".,;:)`")
                     if "tail000000.ts.net" in u:
                         u = u.replace("tail000000.ts.net", "example-tailnet.ts.net")
-                    dm = re.match(r"^https?://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/channels/([^/?#]+)/([^/?#]+)(?:/([^/?#]+))?(?:[/?#]|$)", u, re.I)
+                    dm = re.match(r"^https?://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/channels(?:/([^/?#]+)(?:/([^/?#]+)(?:/([^/?#]+))?)?)?(?:[/?#]|$)", u, re.I)
                     if dm:
                         g, c, msg = dm.group(1), dm.group(2), dm.group(3)
-                        bad_g = g != "@me" and (not g.isdigit() or len(g) < 15 or len(g) > 22)
-                        bad_c = not c.isdigit() or len(c) < 15 or len(c) > 22
-                        bad_m = msg is not None and (not msg.isdigit() or len(msg) < 15 or len(msg) > 22)
-                        if bad_g or bad_c or bad_m:
+                        if not g or (not c and g != "@me"):
                             continue
+                        if c:
+                            bad_g = g != "@me" and (not g.isdigit() or len(g) < 15 or len(g) > 22)
+                            bad_c = not c.isdigit() or len(c) < 15 or len(c) > 22
+                            bad_m = msg is not None and (not msg.isdigit() or len(msg) < 15 or len(msg) > 22)
+                            if bad_g or bad_c or bad_m:
+                                continue
                     if u and u not in seen_l:
                         seen_l.add(u); links.append(u)
             for raw in ev_list:

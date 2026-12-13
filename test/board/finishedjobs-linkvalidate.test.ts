@@ -48,4 +48,26 @@ describe("finishedjobs link validation", () => {
     expect(msg).not.toContain("/1581");
     expect(omittedFmt.some((b) => b.reason === "truncated-discord-url")).toBe(true);
   });
+
+  test("omits standalone missing-local-report URL with no matching prefix sibling", () => {
+    const omitted: BrokenLink[] = [];
+    const card = {
+      id: "standalone-missing-report",
+      t: "Standalone missing report",
+      answers: [
+        {
+          summary: "Done",
+          links: [
+            "https://omarchy-rig.example-tailnet.ts.net/reports/nonexistent-report/",
+          ],
+        },
+      ],
+    };
+    const links = extractDeliverableLinks(card, undefined, {
+      reportsRoot,
+      onOmittedLink: (b) => omitted.push(b),
+    });
+    expect(links).toEqual([]);
+    expect(omitted.some((b) => b.reason === "missing-local-report")).toBe(true);
+  });
 });

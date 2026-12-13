@@ -18,7 +18,7 @@
 | `src/board` | 24 | 7921 |
 | `src/channels` | 12 | 2247 |
 | `src/core` | 5 | 3875 |
-| `src/format` | 16 | 3269 |
+| `src/format` | 16 | 3275 |
 | `src/jobs` | 25 | 7426 |
 | `src/machines` | 9 | 4493 |
 | `src/main` | 4 | 923 |

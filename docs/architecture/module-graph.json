@@ -192,7 +192,7 @@
     },
     "src/format": {
       "modules": 16,
-      "lines": 3269
+      "lines": 3275
     },
     "src/jobs": {
       "modules": 25,
@@ -1423,7 +1423,7 @@
     {
       "path": "src/format/linkvalidate.ts",
       "cluster": "src/format",
-      "lines": 207,
+      "lines": 213,
       "imports": [
         "src/ops/tailnet.ts"
       ],

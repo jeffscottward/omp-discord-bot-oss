@@ -591,7 +591,7 @@ def pop_opt(args, name):
 
 ANSWER_URL_RE = re.compile(r"https?://[^\s<>\"'\)\]`]+")
 DISCORD_CHANNELS_RE = re.compile(
-    r"^https?://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/channels/([^/?#]+)/([^/?#]+)(?:/([^/?#]+))?(?:[/?#]|$)",
+    r"^https?://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/channels(?:/([^/?#]+)(?:/([^/?#]+)(?:/([^/?#]+))?)?)?(?:[/?#]|$)",
     re.I,
 )
 CURRENT_TAILNET = "example-tailnet.ts.net"
@@ -601,6 +601,10 @@ def _is_truncated_discord_url(u):
     if not m:
         return False
     guild, ch, msg = m.group(1), m.group(2), m.group(3)
+    if not guild:
+        return True
+    if not ch:
+        return guild != "@me"
     if guild != "@me" and (not guild.isdigit() or len(guild) < 15 or len(guild) > 22):
         return True
     if not ch.isdigit() or len(ch) < 15 or len(ch) > 22:

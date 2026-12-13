@@ -112,4 +112,39 @@ describe("validateLocalReportUrl & validateOutboundLinks", () => {
       "truncated-discord-url",
     ]);
   });
+
+  test("strips trailing ! and markdown bold/italic/strikethrough around valid URLs", () => {
+    const text = [
+      "Report ready: https://omarchy-rig.example-tailnet.ts.net/reports/yt-voice-zgUVAMLCWGk/!",
+      "**https://discord.com/channels/1450000000008388608/1450000000222298112/1450000001434451968**",
+      "~~https://omarchy-rig.example-tailnet.ts.net/reports/yt-voice-zgUVAMLCWGk/~~",
+    ].join("\n");
+    const res = validateOutboundLinks(text, { reportsRoot: root });
+    expect(res.ok).toBe(true);
+    expect(res.broken).toEqual([]);
+  });
+
+  test("rejects /reports/firstmate/%2e%2e traversal and escape attempts", () => {
+    const esc = validateLocalReportUrl(
+      "https://omarchy-rig.example-tailnet.ts.net/reports/firstmate/%2e%2e/%2e%2e/etc/passwd",
+      { reportsRoot: root },
+    );
+    expect(esc.ok).toBe(false);
+    expect(esc.reason).toBe("invalid-report-path");
+
+    const sibling = validateLocalReportUrl(
+      "https://omarchy-rig.example-tailnet.ts.net/reports/firstmate/%2e%2e/yt-voic",
+      { reportsRoot: root },
+    );
+    expect(sibling.ok).toBe(false);
+    expect(sibling.reason).toBe("missing-local-report");
+  });
+
+  test("catches single-segment and empty truncated Discord channel URLs", () => {
+    expect(isTruncatedDiscordUrl("https://discord.com/channels/")).toBe(true);
+    expect(isTruncatedDiscordUrl("https://discord.com/channels/1511")).toBe(true);
+    expect(isTruncatedDiscordUrl("https://discord.com/channels/1450000000008388608")).toBe(true);
+    expect(isTruncatedDiscordUrl("https://discord.com/channels/1450000000008388608/")).toBe(true);
+    expect(isTruncatedDiscordUrl("https://discord.com/channels/@me")).toBe(false);
+  });
 });
