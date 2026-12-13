@@ -1,6 +1,6 @@
 // One-time FIRSTMATE history sweep (owner 2026-11-14, card fm-clean-channel,
-// https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000729808896; mode chosen:
-// "📦 Archive first, then delete", https://discord.com/channels/1450000000008388608/1450000000713031680/1450000000734003200).
+// https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000734003200; mode chosen:
+// "📦 Archive first, then delete", https://discord.com/channels/1450000000008388608/1450000000717225984/1450000000738197504).
 // The live cleaner only handles messages posted after fm-clean/since.txt; this handles the OLD ones. Rules: src/fmhistory.ts
 // (menus, alerts, boards, pins, card links and other authors always stay).
 // --archive <channelId>: a message without a copy is first posted to that channel (silent, no pings, files re-uploaded),
@@ -124,7 +124,7 @@ async function main() {
   const fm = await history(FM); // newest first
   const ledger0 = new Ledger(join(CLEAN, "ledger.jsonl"));
   // Old messages, plus system notes posted after since that the live cleaner never tracked (card fm-history-sweep-2).
-  // --all (owner 2026-11-15, msg 1450000000805306368): every message is planned; only the live Master queue, open asks,
+  // --all (owner 2026-11-15, msg 1450000000809500672): every message is planned; only the live Master queue, open asks,
   // live controls, the archive thread starter and the last 30 min stay.
   const all = process.argv.includes("--all");
   if (all && !archiveCh) throw new Error("--all needs --archive");

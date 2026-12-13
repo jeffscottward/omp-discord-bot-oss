@@ -3,7 +3,7 @@
 // cause in one line, says what to do, and marks transient provider errors, which retry by themselves (two tries, card heal-failed-finished).
 // Patterns come from real session logs (2026-10-12..22): 402 balance, socket closed, Refusal (cyber), ENOSPC.
 
-export type FailKind = "refusal" | "credit" | "usage-limit" | "auth" | "disk-full" | "session-busy" | "rate-limit" | "provider" | "start" | "unknown";
+export type FailKind = "refusal" | "replay-limit" | "credit" | "usage-limit" | "auth" | "disk-full" | "session-busy" | "rate-limit" | "provider" | "start" | "unknown";
 
 export interface FailCause {
   kind: FailKind;
@@ -16,6 +16,12 @@ export interface FailCause {
 const RULES: { kind: FailKind; re: RegExp; line: string; transient: boolean }[] = [
   // Order matters: a 402/429 for credit or plan limits must not count as a transient provider error.
   { kind: "refusal", re: /Refusal \(|stop_reason"?:\s*"?refusal|Usage Policy/i, line: "🚫 **The model refused this request** (provider safety check). A retry sends the same text, so it will likely be refused again; rephrase it or start a fresh session.", transient: false },
+  {
+    kind: "replay-limit",
+    re: /Antigravity CLI conversation replay is \d+ bytes, above the \d+-byte limit/i,
+    line: "📦 **The session exceeded Antigravity CLI's conversation replay limit.** Start a fresh session with `/new` or switch models with `/models`.",
+    transient: false,
+  },
   { kind: "credit", re: /(^|\n)\s*(error:?\s*)?402\b|insufficient (funds|usd|balance|credit)|add credit|credit balance/i, line: "💳 **The model provider has no credit left** for this model. Add credit or pick another model with /models.", transient: false },
   { kind: "usage-limit", re: /usage limit|plan limit|quota exceeded|limit reached|resets at/i, line: "⏳ **The Claude plan limit is reached.** Wait for the reset (or redeem a banked reset) first.", transient: false },
   { kind: "auth", re: /(^|\n)\s*(error:?\s*)?401\b|unauthori[sz]ed|invalid[ _-]?(api[ _-]?key|token|grant)|authentication_error|not logged in|login required/i, line: "🔐 **The model provider rejected the sign-in.** The login needs a check on the rig before a retry can work.", transient: false },

@@ -488,7 +488,7 @@ def close_min(d):
 
 
 def market_hours(now=None):
-    """The owner's market hours (owner 2026-11-16, https://discord.com/channels/1450000000008388608/1450000000822083584/1450000000830472192:
+    """The owner's market hours (owner 2026-11-16, https://discord.com/channels/1450000000008388608/1450000000826277888/1450000000834666496:
     no RemoteVPS restart or deploy in market hours, at least 1 h before the 09:30 open): 08:30 to the close ET (16:00,
     13:00 on early-close days) on an NYSE trading day. Weekends and NYSE holidays have none. No ET clock = market hours
     (fail closed). This is the one meaning of "market hours" and "market closed" in the fm tools."""
@@ -564,7 +564,7 @@ def next_window_open(name="remotevps-deploy", now=None):
 
 
 def until_why(it):
-    """Why the card's `until` hold exists (owner 2026-11-26, https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001090519040:
+    """Why the card's `until` hold exists (owner 2026-11-26, https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001094713344:
     a "clears tomorrow" row must say why): the `untilWhy` field, else the note segment that names the until time,
     without URLs, cut to 160 characters. Empty when nothing says why."""
     # Trading cards show no note text (notes may carry money or sizes).

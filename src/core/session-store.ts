@@ -18,6 +18,10 @@ import { parseModelSpec } from "./model-resolver.ts";
 export const ANTIGRAVITY_EXACT_TOS_NOTICE_RE =
   /^(?:⚠\uFE0F?\s*)?This service has been disabled in this account for violation of Terms of Service\.\s+Please submit an appeal to continue using this product\.$/i;
 
+/** Matches Antigravity CLI conversation replay byte-limit errors emitted before the prompt is sent. */
+export const ANTIGRAVITY_REPLAY_LIMIT_RE =
+  /Antigravity CLI conversation replay is (\d+) bytes, above the (\d+)-byte limit/i;
+
 /** True when `text` consists exclusively of the verbatim Antigravity Terms-of-Service denial banner. */
 export function isAntigravityStandaloneTosNotice(text: string | null | undefined): boolean {
   if (!text) return false;
@@ -938,6 +942,29 @@ export function hasPoisonedAntigravityTosSession(file: string | undefined, maxBy
     const entry = parseSessionEntry(line);
     if (!entry) continue;
     if (entry.kind === "assistant") return Boolean(entry.standaloneAntigravityTos);
+  }
+  return false;
+}
+
+/**
+ * Tail-only check for an oversized Antigravity CLI session: returns `true` iff the trailing assistant
+ * message in the last `maxBytes` (default 256 KiB) failed with Antigravity CLI's conversation replay
+ * byte-limit error. Ignores trailing `session_exit` / `credential_pin` entries written by `omp -p`.
+ * Returns `false` if missing, unreadable, or recovered by a subsequent clean assistant reply.
+ */
+export function hasAntigravityReplayLimitSession(file: string | undefined, maxBytes = 256 * 1024): boolean {
+  if (!file) return false;
+  const text = readTailText(file, maxBytes);
+  if (!text) return false;
+  const lines = text.split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i];
+    if (!line || !line.includes('"assistant"')) continue;
+    const entry = parseSessionEntry(line);
+    if (!entry) continue;
+    if (entry.kind === "assistant") {
+      return Boolean(entry.isError && entry.errorMessage && ANTIGRAVITY_REPLAY_LIMIT_RE.test(entry.errorMessage));
+    }
   }
   return false;
 }

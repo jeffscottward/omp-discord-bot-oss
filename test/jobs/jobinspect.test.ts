@@ -3,7 +3,7 @@ import { formatJobInspect, jobInspectId, parseJobInspectId } from "../../src/job
 
 describe("jobinspect", () => {
   test("encodes and parses channel and card inspect custom ids safely", () => {
-    expect(parseJobInspectId(jobInspectId({ kind: "channel", id: "1450000000574619648" }))).toEqual({ kind: "channel", id: "1450000000574619648" });
+    expect(parseJobInspectId(jobInspectId({ kind: "channel", id: "1450000000578813952" }))).toEqual({ kind: "channel", id: "1450000000578813952" });
     expect(parseJobInspectId(jobInspectId({ kind: "card", id: "job-live-status" }))).toEqual({ kind: "card", id: "job-live-status" });
     expect(parseJobInspectId("ji:card:../etc")).toBeNull();
     expect(parseJobInspectId("other:ch:123")).toBeNull();

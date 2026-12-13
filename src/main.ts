@@ -4801,7 +4801,12 @@ async function handleTurn(
       // (two tries) for transient and unknown failures (src/failcause.ts, card heal-failed-finished).
       const errOut = `${err ? (err as Error).message : ""}\n${res?.stderrTail ?? ""}`;
       let cause = classifyFailure(errOut, res?.code);
-      if (cause.kind === "unknown" && res?.stdout && /Refusal \(/.test(res.stdout)) cause = classifyFailure("Refusal (", res.code); // answer text may quote codes; only a refusal counts
+      if (cause.kind === "unknown" && res?.stdout) {
+        if (/Refusal \(/.test(res.stdout)) cause = classifyFailure("Refusal (", res.code); // answer text may quote codes; only a refusal counts
+        else if (/Antigravity CLI conversation replay is \d+ bytes, above the \d+-byte limit/i.test(res.stdout)) {
+          cause = classifyFailure(res.stdout, res.code);
+        }
+      }
       const detail = err ? (err as Error).message : (res?.stderrTail || res?.stdout || "no output").slice(-800);
       const autoMs = autoRetryDelay(cause, res?.durationMs ?? 0, autoRetried.count(msg.id), res?.toolCalls);
       const attempt = autoRetried.count(msg.id) + 1;
@@ -6916,7 +6921,7 @@ client.once(Events.ClientReady, () => {
       tick();
       setInterval(tick, CONFIG.fmClean.sweepMs);
     }, 15_000);
-    // Owner 2026-11-14 (msg 1450000000742391808): routed rows show the owner's text; routes recorded before the
+    // Owner 2026-11-14 (msg 1450000000746586112): routed rows show the owner's text; routes recorded before the
     // title field get it once from their copy (header line dropped).
     void (async () => {
       let filled = 0;
@@ -7092,7 +7097,7 @@ async function editCopyMenus(c: { channelId: string; messageIds?: Record<string,
 }
 /**
  * Card delete-answered-pointers (owner 2026-11-05,
- * https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000436207616): delete the recorded
+ * https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000440401920): delete the recorded
  * pointer messages ("❓ Open question in", "⏳ Still waiting") of every set that is answered or closed. Bot's own
  * messages only. Runs after each answer and every minute (covers button picks, typed replies, copies, cancel, sweep).
  */

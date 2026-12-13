@@ -471,7 +471,7 @@ export class StackRouter {
     const s = r ? this.stack(r.decision.stack) : undefined;
     if (state !== "running") this.routed.delete(copyId);
     if (!r?.note || !s) return;
-    // Link audit 2026-11-15 (owner msg 1450000000792723456): without the copy's own message the link opens the stack
+    // Link audit 2026-11-15 (owner msg 1450000000796917760): without the copy's own message the link opens the stack
     // thread and says so; without a thread id there is no link (never a broken /channels/<guild>/ URL).
     const thread = this.st.threads[s.name];
     const url = r.copyUrl ?? (thread ? messageLink(this.opts.guildId, thread) : "");

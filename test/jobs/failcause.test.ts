@@ -5,6 +5,7 @@ describe("classifyFailure (UX item 7)", () => {
   // Real error texts from the bridge session logs, 2026-10-12..22.
   const cases: [string, string, boolean][] = [
     ["Error: Refusal (cyber): This request triggered restrictions on violative cyber content", "refusal", false],
+    ["Antigravity CLI conversation replay is 192428 bytes, above the 150000-byte limit. Compact the conversation or start a new session; the prompt was not sent.", "replay-limit", false],
     ["402 Insufficient USD or Diem balance to complete request. Visit https://venice.ai/settings/api to add credits.", "credit", false],
     ["The socket connection was closed unexpectedly before the response completed", "provider", true],
     ["Deadline exceeded", "provider", true],
@@ -46,7 +47,14 @@ describe("auto retry", () => {
     expect(shouldAutoRetry(provider, 5_000, true, 0)).toBe(true);
   });
   test("causes that need an owner fix never retry by themselves", () => {
-    for (const t of ["Refusal (cyber)", "402 insufficient balance", "401 unauthorized", "ENOSPC", "spawn omp ENOENT"]) expect(autoRetryDelay(classifyFailure(t, 1), 1_000, 0, 0)).toBeUndefined();
+    for (const t of [
+      "Refusal (cyber)",
+      "Antigravity CLI conversation replay is 192428 bytes, above the 150000-byte limit.",
+      "402 insufficient balance",
+      "401 unauthorized",
+      "ENOSPC",
+      "spawn omp ENOENT",
+    ]) expect(autoRetryDelay(classifyFailure(t, 1), 1_000, 0, 0)).toBeUndefined();
   });
   test("ledger remembers ids and stays bounded", () => {
     const l = new RetryLedger(2);

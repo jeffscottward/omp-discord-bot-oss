@@ -13,13 +13,13 @@
 
 | Cluster | Modules | Total Lines |
 |---|---:|---:|
-| `src` | 5 | 10401 |
+| `src` | 5 | 10406 |
 | `src/ask` | 21 | 6591 |
 | `src/board` | 24 | 7921 |
 | `src/channels` | 12 | 2247 |
-| `src/core` | 5 | 3875 |
+| `src/core` | 5 | 3902 |
 | `src/format` | 16 | 3275 |
-| `src/jobs` | 25 | 7426 |
+| `src/jobs` | 25 | 7588 |
 | `src/machines` | 9 | 4493 |
 | `src/main` | 4 | 923 |
 | `src/mirror` | 11 | 3299 |
@@ -60,13 +60,13 @@ None (0 strongly connected components of size > 1).
 
 | Module | Fan-Out | Fan-In | Lines |
 |---|---:|---:|---:|
-| `src/main.ts` | 148 | 0 | 8976 |
+| `src/main.ts` | 148 | 0 | 8981 |
 | `src/board/masterqueue-render.ts` | 21 | 2 | 798 |
 | `src/mirror/mirror.ts` | 17 | 2 | 1704 |
 | `src/http.ts` | 13 | 2 | 714 |
 | `src/board/masterqueue.ts` | 12 | 7 | 784 |
 | `src/format/outbound.ts` | 12 | 3 | 650 |
-| `src/jobs/omp.ts` | 11 | 3 | 859 |
+| `src/jobs/omp.ts` | 11 | 3 | 1015 |
 | `src/machines/registry.ts` | 9 | 2 | 871 |
 | `src/main/pane-inspect.ts` | 9 | 1 | 358 |
 | `src/runtime/bot-machines.ts` | 9 | 1 | 285 |
@@ -80,11 +80,12 @@ None (0 strongly connected components of size > 1).
 
 | Module | Lines |
 |---|---:|
-| `src/main.ts` | 8976 |
+| `src/main.ts` | 8981 |
 | `src/mirror/mirror.ts` | 1704 |
 | `src/jobs/jobqueue.ts` | 1165 |
 | `src/ask/ask.ts` | 1049 |
-| `src/core/session-store.ts` | 996 |
+| `src/core/session-store.ts` | 1023 |
+| `src/jobs/omp.ts` | 1015 |
 | `src/board/needsyou.ts` | 957 |
 | `src/router/fastroute.ts` | 931 |
 | `src/router/router.ts` | 903 |
@@ -92,7 +93,6 @@ None (0 strongly connected components of size > 1).
 | `src/machines/registry.ts` | 871 |
 | `src/voice/voicechat.ts` | 868 |
 | `src/ask/answershadow.ts` | 861 |
-| `src/jobs/omp.ts` | 859 |
 | `src/core/turbo-log.ts` | 825 |
 | `src/ops/tailscale-serve.ts` | 808 |
 | `src/skilleval/loop.ts` | 803 |

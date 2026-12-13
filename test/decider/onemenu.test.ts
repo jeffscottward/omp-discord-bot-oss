@@ -9,7 +9,7 @@ import { closeMoves, findMoves, menuUrl, movedLine, ONE_MENU_WINDOW_MS, question
 // Card ux-one-menu-per-card: real pairs from asks.json (UX audit 11-12).
 const INCOME = "Income sleeve is built, NOT armed. Only put credit spreads have a size (max loss about 1.7% NLV per trade, 5% NLV in total). Arm it?";
 const STACK = "1450000000188743680"; // trading stack thread
-const JOB = "1450000000570425344"; // the card's job channel
+const JOB = "1450000000574619648"; // the card's job channel
 // The AskStore block below mixes fixture timestamps with default Date.now() arguments (openSets, answeredSets,
 // prune). A hard-coded 2026-11-10 fixture went stale after the 7-day ASK_TTL_MS: prune() expired the set on every
 // default-now read. Keep the fixture anchored to the real clock so the test stays deterministic at any date.

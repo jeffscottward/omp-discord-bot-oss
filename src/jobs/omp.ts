@@ -22,7 +22,9 @@ import {
   type CanonicalRunModelResult,
 } from "../core/model-resolver.ts";
 import {
+  ANTIGRAVITY_REPLAY_LIMIT_RE,
   fileByteSize,
+  hasAntigravityReplayLimitSession,
   hasPoisonedAntigravityTosSession,
   isAntigravityProviderOrModel,
   isAntigravityStandaloneTosNotice,
@@ -41,6 +43,56 @@ import { checkAnthropicQuotaAvailable } from "../providers/usage.ts";
 export const ANTIGRAVITY_DISABLED_FALLBACK_MODEL = "anthropic/claude-opus-5-5";
 /** Matches Antigravity account-disabled / Terms-of-Service errors. */
 export const ANTIGRAVITY_DISABLED_RE = /disabled in this account|temporarily disabled|violation of terms of service/i;
+export { ANTIGRAVITY_REPLAY_LIMIT_RE };
+
+export interface AntigravityReplayLimitFailure {
+  error: string;
+  bytes?: number;
+  limit?: number;
+}
+
+/**
+ * Returns parsed replay-limit details when a failed turn hit Antigravity CLI's conversation replay
+ * byte limit before running tools, else null.
+ */
+export function detectAntigravityReplayLimitFailure(
+  res: RunResult,
+  lastErrorMessage?: string,
+  lastErrorModel?: string,
+): AntigravityReplayLimitFailure | null {
+  if (res.ok || res.cancelled || res.timedOut) return null;
+  if ((res.toolCalls ?? 0) > 0) return null;
+  const candidateModel = lastErrorModel ?? res.observedModel ?? res.model ?? res.requestedModel;
+  if (candidateModel && !isAntigravityModel(candidateModel)) return null;
+
+  const candidates: (string | undefined)[] = [lastErrorMessage, res.stderrTail, res.stdout];
+  for (const text of candidates) {
+    if (!text) continue;
+    const match = ANTIGRAVITY_REPLAY_LIMIT_RE.exec(text);
+    if (!match) continue;
+    const bytes = Number(match[1]);
+    const limit = Number(match[2]);
+    return {
+      error: text.trim(),
+      ...(Number.isFinite(bytes) ? { bytes } : {}),
+      ...(Number.isFinite(limit) ? { limit } : {}),
+    };
+  }
+  return null;
+}
+
+/** Deterministic 2-line handoff header prepended when a session rotates due to Antigravity CLI's replay byte limit. */
+export function replayLimitRotationNotice(key: string, info: { bytes?: number; limit?: number }): string {
+  const limitText = info.limit ? `${info.limit}-byte` : "150000-byte";
+  const bytesText = info.bytes ? ` (${info.bytes} bytes)` : "";
+  const stackMatch = /^stack-([a-z0-9-]+)$/i.exec(key);
+  const stateRef = stackMatch
+    ? `Read ~/.local/state/fm-stacks/${stackMatch[1]}.md and run \`fm board --stack ${stackMatch[1]}\` before acting.`
+    : /^firstmate(?:-[a-z0-9-]+)?$/i.test(key)
+      ? "Check current card and queue state with `fm` before acting."
+      : "Prior session log is kept in session history.";
+  return `[Session auto-rotated: previous ${key} session exceeded Antigravity CLI's ${limitText} conversation replay limit${bytesText}; prior log kept in session history.\n${stateRef}]\n\n`;
+}
 
 /** True when `model` refers to an Antigravity provider or model spec. */
 export function isAntigravityModel(model?: string | null): boolean {
@@ -110,6 +162,7 @@ export interface RunOmpAttemptOutcome {
   lastStandaloneTosMessage?: string;
   lastStandaloneTosModel?: string;
   sessionEndSize?: number;
+  effectiveFresh?: boolean;
 }
 
 export interface RunOmpDeps {
@@ -150,6 +203,8 @@ export interface RunResult {
   startedAt?: number;
   /** Set when an Antigravity disabled-account/ToS error triggered an automatic retry on Anthropic. */
   antigravityDisabledFallback?: { from: string; to: string; error: string };
+  /** Set when an Antigravity CLI replay-limit error triggered an automatic fresh-session rotation. */
+  antigravityReplayLimitRotated?: { bytes?: number; limit?: number; prevFile?: string };
 }
 
 /** Session keys come from Discord snowflakes ("123…" or "dm-123…"). */
@@ -512,6 +567,8 @@ async function runOmpAttempt(key: string, cwd: string, prompt: string, target: R
     });
   }
   let cont: boolean;
+  let effectiveFresh = Boolean(target.fresh);
+  let effectivePrompt = prompt;
   let started: number;
   let preExistingNewest: string | undefined;
   let preSessionFile: string | undefined;
@@ -552,7 +609,7 @@ async function runOmpAttempt(key: string, cwd: string, prompt: string, target: R
     // never observe a stale pre-existing session file from offset 0.
     preExistingNewest = newestSessionFile(dir) ?? undefined;
     preSessionFile = target.resumeFile ?? (cont && !target.fresh ? preExistingNewest : undefined);
-    if (cont && !target.fresh && !target.resumeFile && preSessionFile && hasPoisonedAntigravityTosSession(preSessionFile)) {
+    if (cont && !effectiveFresh && !target.resumeFile && preSessionFile && hasPoisonedAntigravityTosSession(preSessionFile)) {
       turboWarn(
         { file: "src/omp.ts", fn: "runOmpAttempt", channelId: target.channelId, runId: target.runId, label: "omp-poisoned-tos-session-reset" },
         "resetPoisonedSession",
@@ -563,18 +620,37 @@ async function runOmpAttempt(key: string, cwd: string, prompt: string, target: R
       preExistingNewest = undefined;
       preSessionFile = undefined;
     }
-    startOffset = preSessionFile ? fileByteSize(preSessionFile) : 0;
     stored = target.resumeFile ? storedModel(target.resumeFile) : undefined;
     const cfg = readOmpDefaultConfig();
     resolved = canonicalRunModel(target.model, cfg.rawDefault, stored);
     model = resolved.model;
+    if (
+      cont &&
+      !effectiveFresh &&
+      !target.resumeFile &&
+      preSessionFile &&
+      isAntigravityModel(model) &&
+      hasAntigravityReplayLimitSession(preSessionFile)
+    ) {
+      turboWarn(
+        { file: "src/omp.ts", fn: "runOmpAttempt", channelId: target.channelId, runId: target.runId, label: "omp-replay-limit-session-rotate" },
+        "rotateReplayLimitSession",
+        { key, sessionFile: preSessionFile, model },
+      );
+      effectiveFresh = true;
+      preSessionFile = undefined;
+      if (!effectivePrompt.startsWith("[Session auto-rotated:")) {
+        effectivePrompt = `${replayLimitRotationNotice(key, {})}${effectivePrompt}`;
+      }
+    }
+    startOffset = preSessionFile ? fileByteSize(preSessionFile) : 0;
     const usesOverlay = Boolean(model && (model.startsWith("unrestricted/") || needsIsolationOverlay(model)));
     requestedThinking = usesOverlay
       ? "off"
       : (extractThinkingArg(target.extraArgs) ??
         resolved.thinking ??
         (resolved.source === "config-default" ? cfg.defaultThinkingLevel : undefined));
-    const ignoreFile = !cont || target.fresh ? preExistingNewest : undefined;
+    const ignoreFile = !cont || effectiveFresh ? preExistingNewest : undefined;
     // Created before spawn so it records the session file sizes this run starts from.
     hb = new RunHeartbeat(started, dir, target.resumeFile, model ?? stored, requestedThinking, ignoreFile, HOST_LABEL);
     turboLog({ file: "src/omp.ts", fn: "runOmp", channelId: target.channelId, runId: target.runId, label: "omp-spawn" }, "spawn", {
@@ -585,10 +661,10 @@ async function runOmpAttempt(key: string, cwd: string, prompt: string, target: R
       source: resolved.source,
       startOffset,
       cont,
-      fresh: Boolean(target.fresh),
+      fresh: effectiveFresh,
       hasResumeFile: Boolean(target.resumeFile),
     });
-    child = spawnSandboxed(key, cwd, [OMP_BIN, ...ompArgs(key, prompt, cont, target.resumeFile, model, target.extraArgs, target.fresh, resolved.thinking)], target);
+    child = spawnSandboxed(key, cwd, [OMP_BIN, ...ompArgs(key, effectivePrompt, cont, target.resumeFile, model, target.extraArgs, effectiveFresh, resolved.thinking)], target);
     killTree = (sig: NodeJS.Signals) => {
       try {
         if (child.pid) process.kill(-child.pid, sig);
@@ -663,7 +739,7 @@ async function runOmpAttempt(key: string, cwd: string, prompt: string, target: R
     const sessionFile = resolvePostRunSessionFile({
       resumeFile: target.resumeFile,
       cont,
-      fresh: target.fresh,
+      fresh: effectiveFresh,
       preExistingNewest,
       postNewest: newestSessionFile(dir) ?? undefined,
     });
@@ -730,6 +806,7 @@ async function runOmpAttempt(key: string, cwd: string, prompt: string, target: R
       lastStandaloneTosMessage: obs?.lastStandaloneTosMessage,
       lastStandaloneTosModel: obs?.lastStandaloneTosModel,
       sessionEndSize,
+      effectiveFresh,
     });
   };
   child.on("error", (e) => {
@@ -743,7 +820,87 @@ async function runOmpAttempt(key: string, cwd: string, prompt: string, target: R
 
 export async function runOmp(key: string, cwd: string, prompt: string, target: RunTarget, deps?: RunOmpDeps): Promise<RunResult> {
   const attempt = deps?.runAttempt ?? runOmpAttempt;
-  const first = await attempt(key, cwd, prompt, target);
+  const rollback = deps?.rollbackSession ?? rollbackPoisonedTurn;
+  let activeOutcome = await attempt(key, cwd, prompt, target);
+  let activePrompt = prompt;
+  let activeTarget = target;
+  let accumulatedDurationMs = 0;
+  let replayLimitRotated: RunResult["antigravityReplayLimitRotated"];
+
+  const replayLimit = detectAntigravityReplayLimitFailure(
+    activeOutcome.result,
+    activeOutcome.lastErrorMessage,
+    activeOutcome.lastErrorModel,
+  );
+  if (replayLimit) {
+    const rollbackStatus = rollback({
+      sessionFile: activeOutcome.result.sessionFile,
+      sessionDir: sessionDir(key),
+      startOffset: activeOutcome.result.startOffset,
+      expectedSize: activeOutcome.sessionEndSize,
+      resumeFile: target.resumeFile,
+    });
+    if (rollbackStatus !== "skipped") {
+      turboWarn(
+        { file: "src/omp.ts", fn: "runOmp", channelId: target.channelId, runId: target.runId, label: "omp-replay-limit-turn-rolled-back" },
+        "rollback",
+        { key, status: rollbackStatus, sessionFile: activeOutcome.result.sessionFile, startOffset: activeOutcome.result.startOffset },
+      );
+    }
+    const survivingSessionFile = rollbackStatus === "unlinked" ? undefined : activeOutcome.result.sessionFile;
+
+    if (target.fresh || target.resumeFile || activeOutcome.effectiveFresh) {
+      const mergedStderr =
+        activeOutcome.result.stderrTail && !ANTIGRAVITY_REPLAY_LIMIT_RE.test(activeOutcome.result.stderrTail)
+          ? `${activeOutcome.result.stderrTail}\n${replayLimit.error}`
+          : activeOutcome.result.stderrTail || replayLimit.error;
+      return {
+        ...activeOutcome.result,
+        stderrTail: mergedStderr,
+        sessionFile: survivingSessionFile,
+      };
+    }
+
+    const prevFile = survivingSessionFile;
+    replayLimitRotated = {
+      ...(replayLimit.bytes !== undefined ? { bytes: replayLimit.bytes } : {}),
+      ...(replayLimit.limit !== undefined ? { limit: replayLimit.limit } : {}),
+      ...(prevFile ? { prevFile } : {}),
+    };
+    activePrompt = prompt.startsWith("[Session auto-rotated:")
+      ? prompt
+      : `${replayLimitRotationNotice(key, replayLimit)}${prompt}`;
+    activeTarget = { ...target, fresh: true, resumeFile: undefined };
+    turboWarn(
+      { file: "src/omp.ts", fn: "runOmp", channelId: target.channelId, runId: target.runId, label: "omp-antigravity-replay-limit-rotate" },
+      "replayLimitRotate",
+      { key, bytes: replayLimit.bytes, limit: replayLimit.limit, prevFile },
+    );
+    accumulatedDurationMs += activeOutcome.result.durationMs;
+    activeOutcome = await attempt(key, cwd, activePrompt, activeTarget);
+    const retryReplayLimit = detectAntigravityReplayLimitFailure(
+      activeOutcome.result,
+      activeOutcome.lastErrorMessage,
+      activeOutcome.lastErrorModel,
+    );
+    if (retryReplayLimit) {
+      const mergedStderr =
+        activeOutcome.result.stderrTail && !ANTIGRAVITY_REPLAY_LIMIT_RE.test(activeOutcome.result.stderrTail)
+          ? `${activeOutcome.result.stderrTail}\n${retryReplayLimit.error}`
+          : activeOutcome.result.stderrTail || retryReplayLimit.error;
+      activeOutcome = {
+        ...activeOutcome,
+        result: { ...activeOutcome.result, stderrTail: mergedStderr },
+      };
+    }
+  }
+  const attachRotation = (res: RunResult): RunResult => ({
+    ...res,
+    durationMs: accumulatedDurationMs + res.durationMs,
+    ...(replayLimitRotated ? { antigravityReplayLimitRotated: replayLimitRotated } : {}),
+  });
+
+  const first = activeOutcome;
   const disabledErr = detectAntigravityDisabledFailure(
     first.result,
     first.lastErrorMessage,
@@ -751,7 +908,7 @@ export async function runOmp(key: string, cwd: string, prompt: string, target: R
     first.lastStandaloneTosMessage,
     first.lastStandaloneTosModel,
   );
-  if (!disabledErr) return first.result;
+  if (!disabledErr) return attachRotation(first.result);
 
   const fromModel =
     first.lastErrorModel ??
@@ -762,13 +919,12 @@ export async function runOmp(key: string, cwd: string, prompt: string, target: R
     "antigravity-cli";
 
   // Always roll back the poisoned turn before quota check/retry so even an unretried turn leaves history clean.
-  const rollback = deps?.rollbackSession ?? rollbackPoisonedTurn;
   const rollbackStatus = rollback({
     sessionFile: first.result.sessionFile,
     sessionDir: sessionDir(key),
     startOffset: first.result.startOffset,
     expectedSize: first.sessionEndSize,
-    resumeFile: target.resumeFile,
+    resumeFile: activeTarget.resumeFile,
   });
   if (rollbackStatus !== "skipped") {
     turboWarn(
@@ -801,7 +957,7 @@ export async function runOmp(key: string, cwd: string, prompt: string, target: R
     if (!hadActive) active.delete(target.channelId);
   }
   if (stopped.delete(target.channelId) || quotaAbort.signal.aborted) {
-    return { ...first.result, ok: false, cancelled: true, sessionFile: survivingSessionFile };
+    return attachRotation({ ...first.result, ok: false, cancelled: true, sessionFile: survivingSessionFile });
   }
 
   if (!quotaOk) {
@@ -814,16 +970,16 @@ export async function runOmp(key: string, cwd: string, prompt: string, target: R
       first.result.stderrTail && !ANTIGRAVITY_DISABLED_RE.test(first.result.stderrTail)
         ? `${first.result.stderrTail}\n${disabledErr}`
         : first.result.stderrTail || disabledErr;
-    return {
+    return attachRotation({
       ...first.result,
       ok: false,
       stdout: "",
       stderrTail: mergedStderr,
       sessionFile: survivingSessionFile,
-    };
+    });
   }
 
-  let retryTarget: RunTarget = { ...target, model: ANTIGRAVITY_DISABLED_FALLBACK_MODEL };
+  let retryTarget: RunTarget = { ...activeTarget, model: ANTIGRAVITY_DISABLED_FALLBACK_MODEL };
   if (rollbackStatus === "skipped" && survivingSessionFile && hasPoisonedAntigravityTosSession(survivingSessionFile)) {
     turboWarn(
       { file: "src/omp.ts", fn: "runOmp", channelId: target.channelId, runId: target.runId, label: "omp-poisoned-tos-rollback-skipped-fresh-retry" },
@@ -839,14 +995,14 @@ export async function runOmp(key: string, cwd: string, prompt: string, target: R
     { key, fromModel, toModel: ANTIGRAVITY_DISABLED_FALLBACK_MODEL, error: disabledErr.slice(0, 200) },
   );
   const fallbackAt = Date.now();
-  const second = await attempt(key, cwd, prompt, retryTarget);
+  const second = await attempt(key, cwd, activePrompt, retryTarget);
   const fallbackEvent: FallbackEvent = {
     from: fromModel,
     to: ANTIGRAVITY_DISABLED_FALLBACK_MODEL,
     reason: "error-fallback",
     at: fallbackAt,
   };
-  return {
+  return attachRotation({
     ...second.result,
     durationMs: first.result.durationMs + second.result.durationMs,
     fallbackEvents: [...(first.result.fallbackEvents ?? []), fallbackEvent, ...(second.result.fallbackEvents ?? [])],
@@ -855,5 +1011,5 @@ export async function runOmp(key: string, cwd: string, prompt: string, target: R
       to: ANTIGRAVITY_DISABLED_FALLBACK_MODEL,
       error: disabledErr.slice(0, 200),
     },
-  };
+  });
 }

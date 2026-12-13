@@ -4,7 +4,7 @@ have scanned its OMP sessions. The OMP chat logs stay on disk as the record (lik
 
 Candidates: channels of closed mirrored panes (agents.json entry archived=true) and every channel still in a
 legacy 📦 Archive category (config mirror.categories.archive / mirror.archives, if any are left).
-Rule (owner 2026-11-05, msg 1450000000432013312, supersedes the 2026-11-01 40-channel gate, which is gone):
+Rule (owner 2026-11-05, msg 1450000000436207616, supersedes the 2026-11-01 40-channel gate, which is gone):
 a channel with no message for 7 days whose job is done and that holds no open work is deleted, in any category.
 A candidate is deleted only when ALL of these hold:
   (a) idle: no Discord message and no OMP log write for IDLE_DAYS days (7 unless --idle-days N says otherwise; config
@@ -54,7 +54,7 @@ AS_JSON = "--json" in args
 DROP_CATS = "--drop-categories" in args
 IGNORE_LEARNED = "--ignore-learned" in args
 EMPTY_DUPES = "--empty-dupes" in args
-# Owner 2026-11-05 (msg 1450000000432013312, cards channel-cleanup-week, channel-purge-stuck): every eligible channel idle
+# Owner 2026-11-05 (msg 1450000000436207616, cards channel-cleanup-week, channel-purge-stuck): every eligible channel idle
 # >= IDLE_DAYS (no message, no log write) is deleted, in any category; the 40-channel gate of 2026-11-01 is superseded.
 IDLE_DAYS = 7.0
 if "--idle-days" in args:
@@ -93,7 +93,7 @@ SAVED_ROOT = f"{HOME}/.local/state/omp-discord/deleted-archive"
 OUT = f"{SAVED_ROOT}/{time.strftime('%Y%m%dT%H%M%S')}"
 HTML_DIR = f"{HOME}/Documents/reports/web/discord-archive"
 ITEMS = f"{HOME}/Documents/reports/web/firstmate/items.json"
-DEFAULT_AUTH_DROPS_CHANNEL_ID = "1450000001019215872"
+DEFAULT_AUTH_DROPS_CHANNEL_ID = "1450000001023410176"
 DISCORD_EPOCH = 1420070400000
 CAT_IDLE_DAYS = {}  # category id -> idle days of its stack (filled in main from config mirror.stackIdleDays)
 PANE_CATS = set()  # pane mirror categories (filled in main from config); empty = no channel is an empty duplicate
@@ -314,7 +314,7 @@ def pick_oldest(rows, n):
 
 
 def stack_idle_days(mcfg):
-    """Owner 2026-11-15 (card vertex-discord-consolidate, msg 1450000000813694976): finished channels of one stack may
+    """Owner 2026-11-15 (card vertex-discord-consolidate, msg 1450000000817889280): finished channels of one stack may
     go after fewer idle days, so the stack fits in one category. config mirror.stackIdleDays {stack: days} ->
     {category id: days} over mirror.stackCategories. Invalid values (not a number, <= 0) are ignored."""
     out = {}
@@ -603,7 +603,7 @@ def main():
         results.append({"id": c["id"], "name": c["name"], "delete": ok, "reason": why, "category": c.get("parent_id") or "",
                         "idleDays": round((time.time() * 1000 - snowflake_ms(c.get("last_message_id") or c["id"])) / 86400000, 1)})
 
-    # Owner 2026-11-05 (msg 1450000000432013312): the 2026-11-01 40-channel gate is superseded; every eligible candidate
+    # Owner 2026-11-05 (msg 1450000000436207616): the 2026-11-01 40-channel gate is superseded; every eligible candidate
     # goes, oldest first (decide() already applied the idle rule and the holds).
     by_id = {c["id"]: c for c in cands}
     eligible = sorted((r for r in results if r["delete"]), key=lambda r: int(by_id[r["id"]].get("last_message_id") or r["id"]))

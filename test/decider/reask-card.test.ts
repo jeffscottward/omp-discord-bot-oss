@@ -14,13 +14,13 @@ const DESCRIPTIONS = [
 ];
 const RUN_FEED: AskQuestion = { id: "q1", question: "AgentTrail: build the live run feed in the dashboard and the browser extension now?", options: OPTIONS, descriptions: DESCRIPTIONS, multi: false };
 const FILE_CLAIMS = { question: "AgentTrail: build the live file claims view in the dashboard and the browser extension now?", options: OPTIONS, descriptions: DESCRIPTIONS };
-const RUN_FEED_CHANNEL = "1450000000545259520";
+const RUN_FEED_CHANNEL = "1450000000549453824";
 
 /** The run-feed menu posted by card agenttrail-run-feed and answered "Build it now" at t=2000. */
 function runFeedAnswered(card?: string): AskStore {
   const s = new AskStore();
   const set = s.create(RUN_FEED_CHANNEL, [RUN_FEED], 1000);
-  s.recordMessage(set.setId, 0, "1450000000549453824");
+  s.recordMessage(set.setId, 0, "1450000000553648128");
   if (card) s.setCard(set.setId, card);
   expect(s.answer(AskStore.customId(set.setId, 0), ["0"], 2000)).not.toBe("unknown");
   return s;
@@ -48,7 +48,7 @@ describe("no-reask filter and card ids", () => {
 
   test("the same card still matches a true repeat", () => {
     const answered = runFeedAnswered("agenttrail-run-feed").answeredQuestions(REASK_WINDOW_MS, 3000);
-    expect(findAnswered({ ...RUN_FEED, card: "agenttrail-run-feed" }, answered, 3000)?.earlier.messageId).toBe("1450000000549453824");
+    expect(findAnswered({ ...RUN_FEED, card: "agenttrail-run-feed" }, answered, 3000)?.earlier.messageId).toBe("1450000000553648128");
   });
 
   test("a card on one side only keeps the old matching", () => {

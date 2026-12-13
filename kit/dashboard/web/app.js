@@ -1275,7 +1275,7 @@ function md(text, baseUrl) {
   }
   return out.join("\n");
 }
-// Owner 2026-11-09 (card dash-report-dark-bg, msg 1450000000553648128): nothing white behind a report page, e.g. on the
+// Owner 2026-11-09 (card dash-report-dark-bg, msg 1450000000557842432): nothing white behind a report page, e.g. on the
 // iOS pull-down. Dark dashboard: only the canvas around the report goes dark (viewer container, iframe, the report's
 // <html>); the report body keeps its own colours. A report with no background of its own keeps white on its body.
 function reportBg(fr, d) {
@@ -1628,7 +1628,7 @@ setInterval(() => { if (!document.hidden) loadOverseer(); }, 60000);
 // ---------- 🚧 Main blocker (owner 2026-11-04, card mq-main-blocker): mainblocker.json from the Discord bot's 📋 Master queue ----------
 // The same blockers and line as the board: the largest one, then up to 2 more as smaller lines; hidden when none
 // qualifies (>= 3 jobs held up or a wait > 60 min) or the file is older than 15 min (the bot rewrites it every 5 min).
-// Owner 2026-11-04 (msg 1450000000411041792): the section sits directly ABOVE ✍️ Needs you (topStrips), as on the board.
+// Owner 2026-11-04 (msg 1450000000415236096): the section sits directly ABOVE ✍️ Needs you (topStrips), as on the board.
 let MB = null, mbText = "";
 function mainBlockerStrip() {
   const bs = MB && Array.isArray(MB.blockers) ? MB.blockers.slice(0, 3) : [];

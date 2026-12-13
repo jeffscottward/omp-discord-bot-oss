@@ -216,7 +216,7 @@ decision, and record the new date.
   work) is a candidate. Its tab is closed only when it is finished: final report, no open question, idle agent,
   no process in the tab. The channel is not moved (owner 2026-10-23). `scripts/purge-archive.py` deletes it after
   7 days with no message and no open work, once the learners processed its log (owner 2026-11-05,
-  msg 1450000000432013312; this replaces the earlier rule that kept every finished channel in 📦 Archive).
+  msg 1450000000436207616; this replaces the earlier rule that kept every finished channel in 📦 Archive).
 - Card links to deleted channels (owner 2026-11-12, card ux-stable-threads-links): after its deletes, each
   purge-archive run (not the bot's server-full sweep; the next hourly run covers it) points every card whose `l`/`src`/`q` links a deleted channel at its saved copy
   (reports/web/discord-archive/<id>.html, rendered from the JSON copy, at the linked message) via `fm relink`:
@@ -402,7 +402,7 @@ Owner: "Whenever you don't want me to approve something and you're asking me to 
 
 ## 🧹 FIRSTMATE clean channel (owner 2026-11-14, card fm-clean-channel)
 
-- Owner idea: https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000683671552 · pick "Also clear FIRSTMATE's quick answers": https://discord.com/channels/1450000000008388608/1450000000205520896/1450000000687865856 · design `docs/designs/fm-clean-channel.md`.
+- Owner idea: https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000687865856 · pick "Also clear FIRSTMATE's quick answers": https://discord.com/channels/1450000000008388608/1450000000205520896/1450000000692060160 · design `docs/designs/fm-clean-channel.md`.
 - FIRSTMATE keeps the Master queue, open menus, 🔔 alerts and anything with unknown state. New owner messages are copied completely (all text in parts, files re-uploaded, checked), card `src`/`q` move to the copy, then the original is deleted (`src/fmclean.ts`, `src/copypost.ts`).
 - Routed messages: canonical copy in the stack thread (plus the job channel for an existing job). Messages FIRSTMATE answers itself: copied with the answer to the 📁 FIRSTMATE archive thread 30 min after the answer, or when the ✅ follow-up starts (the follow-up links the archive copy).
 - Judge failure (HTTP 402, timeout): the message stays, FIRSTMATE answers it, one 🔔 notice per outage worded as the action ("🔔 Kept in FIRSTMATE; answering here (router judge timeout)"). Card router-judge-timeout (owner 2026-11-15): Claude gets 8 s per attempt and one retry after a timeout, the JEV backup runs after it, 12 s hard cap; a single keyword lead (no tie) still routes when both judges fail; 🔄 shows on the owner message while the judge takes over 1.5 s; the `router: →` log line lists each attempt with its latency.

@@ -12,16 +12,16 @@ import {
 describe("isTruncatedDiscordUrl", () => {
   test("accepts valid 3-segment and 2-segment Discord URLs including @me, ptb, canary, query/hash", () => {
     expect(
-      isTruncatedDiscordUrl("https://discord.com/channels/1450000000008388608/1450000000222298112/1450000001434451968"),
+      isTruncatedDiscordUrl("https://discord.com/channels/1450000000008388608/1450000000222298112/1450000001438646272"),
     ).toBe(false);
     expect(
       isTruncatedDiscordUrl("https://discord.com/channels/1450000000008388608/1450000000222298112"),
     ).toBe(false);
     expect(
-      isTruncatedDiscordUrl("https://discord.com/channels/@me/1450000000222298112/1450000001434451968"),
+      isTruncatedDiscordUrl("https://discord.com/channels/@me/1450000000222298112/1450000001438646272"),
     ).toBe(false);
     expect(
-      isTruncatedDiscordUrl("https://ptb.discord.com/channels/1450000000008388608/1450000000222298112/1450000001434451968?foo=1#bar"),
+      isTruncatedDiscordUrl("https://ptb.discord.com/channels/1450000000008388608/1450000000222298112/1450000001438646272?foo=1#bar"),
     ).toBe(false);
     expect(
       isTruncatedDiscordUrl("https://canary.discordapp.com/channels/1450000000008388608/1450000000222298112"),
@@ -116,7 +116,7 @@ describe("validateLocalReportUrl & validateOutboundLinks", () => {
   test("strips trailing ! and markdown bold/italic/strikethrough around valid URLs", () => {
     const text = [
       "Report ready: https://omarchy-rig.example-tailnet.ts.net/reports/yt-voice-zgUVAMLCWGk/!",
-      "**https://discord.com/channels/1450000000008388608/1450000000222298112/1450000001434451968**",
+      "**https://discord.com/channels/1450000000008388608/1450000000222298112/1450000001438646272**",
       "~~https://omarchy-rig.example-tailnet.ts.net/reports/yt-voice-zgUVAMLCWGk/~~",
     ].join("\n");
     const res = validateOutboundLinks(text, { reportsRoot: root });

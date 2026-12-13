@@ -88,7 +88,7 @@ export function titleBudget(r: Pick<ItemRow, "icon" | "when" | "cardUrl" | "n" |
 /** The top line only (tests measure it). */
 export function topLine(r: ItemRow): string {
   // Uniform link rule (owner 2026-12-09, card mq-links-uniform-and-stats-audit,
-  // https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001405091840):
+  // https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001409286144):
   // - Every collapsible section uses the exact same link contract: the item title ALWAYS links to its dashboard card
   //   (`r.cardUrl`) when a card exists (plain text for cardless rows so a title never switches target).
   // - Any Discord message/channel link (`r.link` matching DISCORD_URL) sits consistently as ` · [Chat](<…>)` on line 1.

@@ -48,7 +48,7 @@ beforeEach(() => {
     FM_COORD_HERDR: join(dir, "no-herdr"),
     HERDR_PANE_ID: "",
   };
-  writeFileSync(join(dir, "agents.json"), JSON.stringify([{ paneId: "wT:p1", channelId: "1450000001195376640", machine: "rig" }]));
+  writeFileSync(join(dir, "agents.json"), JSON.stringify([{ paneId: "wT:p1", channelId: "1450000001199570944", machine: "rig" }]));
   writeFileSync(join(dir, "bot-config.json"), JSON.stringify({ guildId: "999", dashboardUrl: "https://dash.test/reports/firstmate/" }));
   items([
     { id: "a", t: "Job A", s: "running", job: "wT:p1", stack: "vertex" },
@@ -64,7 +64,7 @@ test("two jobs claim the same PR: the second is refused with the holder card, pa
   expect(r.code).toBe(4);
   expect(r.err).toContain("held by card a");
   expect(r.err).toContain("pane wT:p1");
-  expect(r.err).toContain("https://discord.com/channels/999/1450000001195376640");
+  expect(r.err).toContain("https://discord.com/channels/999/1450000001199570944");
   expect(coord().claims.map((c: { card: string }) => c.card)).toEqual(["a"]);
   expect(coord().waits[0]).toMatchObject({ card: "b", resource: "pr:vertex#12", holder: "a" });
 });
@@ -146,7 +146,7 @@ test("coordinator: a planted overlap gives ONE deduped line per incident and a s
   expect(v.posts[0].channel).toBe("777");
   expect(v.posts[0].text).toContain("a");
   expect(v.posts[0].text).toContain("🤝 **Coordinator · vertex**");
-  expect(v.posts[0].text).toContain("- 💬 **Job:** <#1450000001195376640>");
+  expect(v.posts[0].text).toContain("- 💬 **Job:** <#1450000001199570944>");
   expect(v.posts[0].text).toContain("⚓ [a ↗](<https://dash.test/reports/firstmate/?item=a>)");
   expect(v.posts[0].text).not.toContain("⚓ item:");
   expect(v.proposals.a).toContain("same checkout");

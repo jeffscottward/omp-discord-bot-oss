@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { findAnswered, saysNew, type AnsweredQuestion } from "../../src/ask/reask.ts";
 
-// Card reask-false-match-2 (2026-11-02): live case, bridge msg 1450000000327155712.
+// Card reask-false-match-2 (2026-11-02): live case, bridge msg 1450000000331350016.
 const earlier: AnsweredQuestion = {
   question: "New rule for Crown copies: cap the MAX LOSS per trade at $10k?",
   options: ["Yes, $10k max loss per trade", "Yes, but as % of account", "No, keep Crown size 1 = 10% NLV", "✏️ Other (type or dictate a reply)"],

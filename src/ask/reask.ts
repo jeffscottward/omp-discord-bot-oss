@@ -212,7 +212,7 @@ export function isGoBack(text: string): boolean {
   return GO_BACK.test(text.replace(/[\u2018\u2019]/g, "'").replace(/^\s*(?:✏️\s*)?other:\s*/i, "").trim());
 }
 
-// Card bot-reask-false-match (2026-11-02, msg 1450000000322961408): a new RSP-leg question matched the answered
+// Card bot-reask-false-match (2026-11-02, msg 1450000000327155712): a new RSP-leg question matched the answered
 // "short SPY" question twice. Both share the pair words (RSP, SPY, leg, Crown, size). Two guards:
 // 1. A question that says it is new or separate ("New question (not the SPY short)", "separate from the approved …")
 //    is never a re-ask: the asking session already knows the earlier answer does not cover it.

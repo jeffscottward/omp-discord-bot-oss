@@ -248,7 +248,7 @@ test("fallback menu: the question with Not now and ✏️ Other, a valid ask blo
   expect(ask.questions?.[0]?.options).toEqual([NOT_NOW_OPTION, OTHER_OPTION]);
 });
 
-test("fallback menu offers real choices, never only Not now + Other for a decision (owner msg 1450000000792723456)", () => {
+test("fallback menu offers real choices, never only Not now + Other for a decision (owner msg 1450000000796917760)", () => {
   const opts = (q: string) => extractAsk(fallbackMenu(q)).questions?.[0]?.options;
   // Live menus from 2026-11-13/14 that showed only "⏸️ Not now" + ✏️ Other:
   expect(opts("Decision for you: do you want more agent capacity (an extra rig or a VPS)?")).toEqual(["Extra rig", "VPS", NOT_NOW_OPTION, OTHER_OPTION]);
@@ -324,7 +324,7 @@ describe("finished report that links its posted ask", () => {
     "",
     "**Decision for you**",
     "- The stage 2 card also planned to store these labels in Postgres.",
-    "- The question has buttons, 2 options and a timing chart: [store now, or wait](https://discord.com/channels/1450000000008388608/1450000000738197504/1450000000926941184). I recommend \"wait\".",
+    "- The question has buttons, 2 options and a timing chart: [store now, or wait](https://discord.com/channels/1450000000008388608/1450000000742391808/1450000000931135488). I recommend \"wait\".",
     "",
     "**Card status**",
     "- `x` is done.",
