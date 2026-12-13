@@ -528,6 +528,112 @@ def effective_worker_model(sargs):
     return JOB_SAFE_MODEL
 
 
+E2BIG_CONTEXT_MAX_BYTES_DEFAULT = 80_000
+
+
+def _e2big_context_threshold(env=None):
+    """Max ancestor context bytes before antigravity-cli/* falls back to Opus (<= 0 disables guard)."""
+    e = os.environ if env is None else env
+    raw = (e.get("FM_SPAWN_E2BIG_CONTEXT_MAX_BYTES") or "").strip()
+    if not raw:
+        return E2BIG_CONTEXT_MAX_BYTES_DEFAULT
+    try:
+        return int(raw)
+    except ValueError:
+        print(f"fm-spawn: invalid FM_SPAWN_E2BIG_CONTEXT_MAX_BYTES={raw!r}; using {E2BIG_CONTEXT_MAX_BYTES_DEFAULT}", file=sys.stderr)
+        return E2BIG_CONTEXT_MAX_BYTES_DEFAULT
+
+
+def measure_context_bytes(cwd, *, home=None):
+    """Total byte size of OMP-loaded global (~/.omp/agent/{AGENTS,CLAUDE}.md) and ancestor ({AGENTS,CLAUDE}.md
+    from `cwd` up to `/`) context files, deduplicated by realpath. Never raises."""
+    h = home or HOME
+    seen = set()
+    total = 0
+
+    def _add(path):
+        nonlocal total
+        try:
+            if not os.path.isfile(path):
+                return
+            rp = os.path.realpath(path)
+            if rp in seen:
+                return
+            seen.add(rp)
+            total += os.path.getsize(rp)
+        except OSError:
+            pass
+
+    agent_dir = os.path.join(h, ".omp", "agent")
+    for fname in ("AGENTS.md", "CLAUDE.md"):
+        _add(os.path.join(agent_dir, fname))
+
+    if cwd:
+        cur = os.path.abspath(os.path.expanduser(str(cwd)))
+        while True:
+            for fname in ("AGENTS.md", "CLAUDE.md"):
+                _add(os.path.join(cur, fname))
+            parent = os.path.dirname(cur)
+            if parent == cur:
+                break
+            cur = parent
+    return total
+
+
+def e2big_preflight_model(stack, model, cwd, *, probe=True, now_ms=None, env=None, home=None):
+    """Card dead-channel-e2big-error-guard: for rig-local spawns, if the effective model is antigravity-cli/*
+    and ancestor context bytes >= threshold (default 80 KB -> posix_spawn agy > 128 KiB MAX_ARG_STRLEN risk),
+    fall back to JOB_SAFE_MODEL (anthropic/claude-opus-5-5) when Anthropic quota is open.
+    Returns (selected_model, info_dict_or_None)."""
+    threshold = _e2big_context_threshold(env)
+    if threshold <= 0 or not cwd:
+        return model, None
+    sys.path.insert(0, HERE)
+    import fm_agquota, fm_outcomes
+    preview_args = stack_omp_args(stack, probe=False, model=model, boat=False)
+    eff_model = effective_worker_model(preview_args)
+    if not fm_agquota.is_antigravity(eff_model):
+        return model, None
+    ctx_bytes = measure_context_bytes(cwd, home=home)
+    if ctx_bytes < threshold:
+        return model, None
+    eff_env = dict(os.environ if env is None else env)
+    eff_env.setdefault("FM_SPAWN_STATE", STATE)
+    quota = fm_outcomes.cross_model_quota_status(env=eff_env, now_ms=now_ms)
+    ant_open = quota.get("anthropicOpen")
+    if ant_open is True:
+        info = {
+            "reason": "e2big_preflight_fallback",
+            "contextBytes": ctx_bytes,
+            "thresholdBytes": threshold,
+            "fromModel": eff_model,
+            "toModel": JOB_SAFE_MODEL,
+            "cwd": cwd,
+        }
+        msg = (f"e2big_preflight_fallback: context files {ctx_bytes} B >= {threshold} B in {cwd}; "
+               f"switching {eff_model} -> {JOB_SAFE_MODEL}")
+        if probe:
+            with contextlib.suppress(Exception):
+                log(msg)
+        print(f"fm-spawn: {msg}", file=sys.stderr)
+        return JOB_SAFE_MODEL, info
+    info = {
+        "reason": "e2big_preflight_skipped",
+        "contextBytes": ctx_bytes,
+        "thresholdBytes": threshold,
+        "fromModel": eff_model,
+        "anthropicOpen": ant_open,
+        "cwd": cwd,
+    }
+    msg = (f"e2big_preflight_skipped: context files {ctx_bytes} B >= {threshold} B in {cwd}, "
+           f"keeping {eff_model} (anthropicOpen={ant_open})")
+    if probe:
+        with contextlib.suppress(Exception):
+            log(msg)
+    print(f"fm-spawn: {msg}", file=sys.stderr)
+    return model, info
+
+
 def cross_model_review_plan(card, flow, sargs, *, boat_env=None, mac_overflow=False, env=None, now_ms=None):
     """Quota-aware Step 6 cross-model review assignment for rig-local Flow: full cards, else None."""
     if not card or flow != "full" or boat_env or mac_overflow:
@@ -4338,6 +4444,12 @@ def spawn(args):
                 fresh_info["failure_note"], fresh_info["keep_tests"],
             ),
         }
+    e2big_info = None
+    if not boat_env and not mac_overflow:
+        ctx_cwd = p["cwd"] if os.path.isdir(p["cwd"]) else (repo_cwd or p.get("repo") or p.get("from"))
+        args.model, e2big_info = e2big_preflight_model(stack, args.model, ctx_cwd, probe=not args.dry_run)
+        if e2big_info:
+            out["e2big_preflight"] = e2big_info
     if args.dry_run:
         pl = place(ws, all_panes) if full else {"ws": ws}  # where the tab would go (home or overflow); creates nothing
         if pl.get("ws") != ws:

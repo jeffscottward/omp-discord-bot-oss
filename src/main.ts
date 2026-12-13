@@ -5322,6 +5322,12 @@ client.once(Events.ClientReady, (c) => {
   const post = async (channelId: string, text: string) => {
     const ch = await mirror.channel(channelId);
     if (!ch) return;
+    // Card dead-channel-e2big-error-guard: send standalone turn-crash notices plainly without ask-gate, TTS, or shadow judge.
+    if (text.startsWith("❌ **Agent turn crashed**")) {
+      const content = prepareOutbound(text).messages[0]?.content.slice(0, 2000);
+      if (content) await ch.send({ content, ...QUIET });
+      return;
+    }
     const gate = gateOwnerQuestion(text);
     // A newer terminal reply makes a bounce still waiting (or still being decided) for this pane stale.
     const seq = (replySeq.get(channelId) ?? 0) + 1;

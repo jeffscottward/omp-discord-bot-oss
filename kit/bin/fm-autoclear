@@ -145,11 +145,16 @@ STOPPED_NR = "job stopped; no receipt; needs check"  # pane jobs: the session st
 SILENT = "silent 30 min; no receipt; needs check"
 BLOCKER_DONE = "blocker done; needs check"  # R15
 BLOCKED_BY = re.compile(r"\s*\[blocked by [^\]]*\]")  # R11 flag "[blocked by a, b]"
-MARKS = re.compile(r"\s*\[(?:" + "|".join(re.escape(x) for x in (ENDED, ENDED_OLD, STOPPED, STOPPED_NR, SILENT)) + r")\]")
+MARKS = re.compile(
+    r"\s*\[(?:" + "|".join(re.escape(x) for x in (ENDED, ENDED_OLD, STOPPED, STOPPED_NR, SILENT)) + r"|❌ Turn crashed: [^\]]*)\]"
+)
 WORKING = r"^working: .*?\.(?:\s+|$)"  # lead written by R2/R3; labels may contain dots (unit.service)
 RECENT_S = 600  # a pane that worked in the last 10 min still counts as its job (no flapping between turns)
 STALL_GRACE_S = 40 * 60  # R8: keep a live non-exited pane `running` past fm-stallheal (30 min) & quota_watch (2x5 min)
 CRASH_GRACE_S = 5 * 60  # R8: shorter grace for panes confirmed crashed-to-shell (fm-stallheal runs every 2 min)
+# Card dead-channel-e2big-error-guard: non-shell stopReason=="error" panes keep a 12-min grace so fm-stallheal
+# (5-min fm-tick) gets >= 2 passes for 429/ag-disabled/E2BIG recovery before R8 unlinks `job`.
+TURN_CRASH_GRACE_S = 12 * 60
 BOOT_ID_FILE = "/proc/sys/kernel/random/boot_id"  # R14
 MAINBLOCKER = os.path.join(HERE, "mainblocker.json")  # R17 (the bot writes it; src/mainblocker.ts writeBlockersFile)
 MB_STALE_S = 15 * 60  # R17: an older file is not used (the dashboard hides it too: bot down)
@@ -696,7 +701,8 @@ def job_state(it, ctx):
         h, b = unit_key(t)
         units += [s for s in ctx.get("services", []) if unit_key(s.get("unit", ""))[1] == b and h in (None, s.get("host"))]
     now = ctx.get("now", time.time())
-    crashed_p = [j for j in panes if j.get("turn") == "crashed" or j.get("crashedToShell")]
+    shell_crashed_p = [j for j in panes if j.get("crashedToShell")]
+    crashed_p = [j for j in panes if j.get("turn") == "crashed" or j.get("status") == "crashed" or j.get("crashedToShell")]
     live_p = [j for j in panes if j.get("status") == "working" and j not in crashed_p]
     live_u = [s["unit"] for s in units if s.get("state") == "running"]
     live = [j.get("tabLabel") or j["id"] for j in live_p] + live_u
@@ -705,18 +711,30 @@ def job_state(it, ctx):
             return datetime.fromisoformat(j.get("active")).timestamp()
         except Exception:
             return 0.0
+    def crash_grace(j):
+        if j in shell_crashed_p:
+            return CRASH_GRACE_S
+        if j in crashed_p:
+            return TURN_CRASH_GRACE_S
+        return STALL_GRACE_S
     beat = beat_s(it)
+    all_shell_crashed = bool(panes) and len(shell_crashed_p) == len(panes)
     all_crashed = bool(panes) and len(crashed_p) == len(panes)
-    recent_win = CRASH_GRACE_S if all_crashed else RECENT_S
-    recent = any(now - act(j) < (CRASH_GRACE_S if j in crashed_p else RECENT_S) for j in panes) or (beat > 0 and now - beat < recent_win)
+    recent_win = CRASH_GRACE_S if all_shell_crashed else (TURN_CRASH_GRACE_S if all_crashed else RECENT_S)
+    recent = any(
+        now - act(j) < (CRASH_GRACE_S if j in shell_crashed_p else (TURN_CRASH_GRACE_S if j in crashed_p else RECENT_S))
+        for j in panes
+    ) or (beat > 0 and now - beat < recent_win)
     # R8 dead-zone guard: a live non-exited pane inside the stallheal (30 min) / quota_watch (2x5 min) recovery window
     # stays `running` until STALL_GRACE_S (40 min) so those tools do not lose sight of it. Cleanly exited sessions
     # (`turn == "exited"`) and unit jobs still demote after RECENT_S (10 min). Confirmed crashed-to-shell panes use
-    # CRASH_GRACE_S (5 min) so fm-stallheal (2 min cadence) gets two passes before R8 demotes unrecovered cards.
+    # CRASH_GRACE_S (5 min); turn-error panes (`status`/`turn == "crashed"`, not crashedToShell) use TURN_CRASH_GRACE_S
+    # (12 min) so fm-stallheal gets >= 2 passes for 429/E2BIG recovery before R8 unlinks `job`.
+    beat_grace = CRASH_GRACE_S if all_shell_crashed else (TURN_CRASH_GRACE_S if all_crashed else STALL_GRACE_S)
     stall_wait = bool(panes) and not live_p and not units and any(
         j.get("turn") != "exited" and (
-            (act(j) > 0 and now - act(j) < (CRASH_GRACE_S if j in crashed_p else STALL_GRACE_S))
-            or (beat > 0 and now - beat < (CRASH_GRACE_S if all_crashed else STALL_GRACE_S))
+            (act(j) > 0 and now - act(j) < crash_grace(j))
+            or (beat > 0 and now - beat < beat_grace)
         )
         for j in panes
     )
@@ -725,10 +743,14 @@ def job_state(it, ctx):
     silent = bool(live_p) and not live_u and all(acts) and now - max(acts + [act(j) for j in panes] + [beat]) > SILENT_S
     label = live_p[0]["id"] if live_p else None
     ended_p = bool(panes) and not live_p and all(
-        j.get("status") in ("done", "exited") or j.get("turn") in ("exited", "crashed") or j.get("crashedToShell")
+        j.get("status") in ("done", "exited", "crashed") or j.get("turn") in ("exited", "crashed") or j.get("crashedToShell")
         for j in panes
     )
-    return {"exists": bool(panes or units), "live": live, "recent": recent, "label": label, "units": bool(units), "silent": silent, "stall_wait": stall_wait, "crashed": bool(crashed_p), "ended": ended_p}
+    crash_err = next((str(j.get("error") or "").strip() for j in crashed_p if str(j.get("error") or "").strip()), None)
+    return {
+        "exists": bool(panes or units), "live": live, "recent": recent, "label": label, "units": bool(units),
+        "silent": silent, "stall_wait": stall_wait, "crashed": bool(crashed_p), "ended": ended_p, "error": crash_err,
+    }
 
 
 def beat_s(it):
@@ -1074,7 +1096,12 @@ def _decide(it, ctx):
         elif s == "running" and js["exists"] and not js["live"] and not js["recent"] and not js.get("stall_wait") and not newer:
             # R8: a unit waiting for its timer is queued; a pane session that stopped without fm receipt needs a check.
             mk = STOPPED if js.get("units") else STOPPED_NR
-            note = (re.sub(WORKING, "", MARKS.sub("", note).strip()) + f" [{mk}]").strip()
+            err_tag = ""
+            if not js.get("units") and js.get("error"):
+                clean_err = re.sub(r"[\[\]\r\n]+", " ", str(js["error"])).strip()[:120]
+                if clean_err:
+                    err_tag = f" [❌ Turn crashed: {clean_err}]"
+            note = (re.sub(WORKING, "", MARKS.sub("", note).strip()) + f" [{mk}]{err_tag}").strip()
             acts.append(("set", [iid, "partial", note], "R8 job stopped"))
             if pane_tags and not js.get("units"):
                 acts.append(("field", [iid, "job", unlinked_job_val], "R8 stopped pane unlinked"))

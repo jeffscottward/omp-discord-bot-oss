@@ -30,6 +30,7 @@ RATELIMIT_DEAD_QUIET_S = int(os.environ.get("FM_RATELIMIT_DEAD_S") or 5 * 60)
 TRANSIENT_DEAD_QUIET_S = int(os.environ.get("FM_TRANSIENT_DEAD_S") or 2 * 60)
 TERMINAL_ERR_DEAD_QUIET_S = int(os.environ.get("FM_TERMINAL_ERR_DEAD_S") or 5 * 60)
 AG_DISABLED_DEAD_QUIET_S = int(os.environ.get("FM_AG_DISABLED_DEAD_S") or 2 * 60)
+TURN1_ERROR_QUIET_S = int(os.environ.get("FM_TURN1_ERROR_DEAD_S") or 60)
 CRASHED_PANE_QUIET_S = int(os.environ.get("FM_CRASHED_PANE_S") or 2 * 60)
 OMP_RETRY_MAX_DELAY_MS = int(os.environ.get("FM_OMP_RETRY_MAX_DELAY_MS") or 300_000)
 ANTIGRAVITY_DISABLED_FALLBACK_MODEL = "anthropic/claude-opus-5-5"
@@ -66,6 +67,14 @@ TERMINAL_NONRETRYABLE_ERR = re.compile(
     r"|maximum context length",
     re.I,
 )
+E2BIG_AGY_RE = re.compile(r"\bE2BIG\b.*\bagy\b", re.I)
+# Transient network/5xx errors that src/jobs/stall.ts auto-continues at 2 min; non-E2BIG turn-1 watchdog skips these.
+TURN1_TRANSIENT_RE = re.compile(
+    r"\b5\d\d\b|overloaded|server[_ ]error|service[_ ]unavailable|bad gateway|gateway timeout"
+    r"|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|socket|connection (?:was )?(?:closed|reset|timeout|error|refused)"
+    r"|stream (?:closed|stalled|error)|websocket (?:closed|transport)|timed? ?out|temporar|try again",
+    re.I,
+)
 AG_DISABLED_ERR = re.compile(
     r"disabled in this account|temporarily disabled|violation of terms of service",
     re.I,
@@ -95,6 +104,7 @@ TAIL_BYTES = 256_000
 _cache = {}
 _exit_cache = {}
 _term_err_cache = {}
+_turn1_err_cache = {}
 
 
 def session_path(p):
@@ -117,6 +127,12 @@ def is_antigravity_provider(provider=None, model=None):
         or m in ("antigravity-cli", "google-antigravity")
         or m.startswith(("antigravity-cli/", "google-antigravity/"))
     )
+
+
+def is_e2big_agy_error(raw_err):
+    """True when `raw_err` is an `E2BIG` posix_spawn failure invoking the `agy` CLI."""
+    raw = re.sub(r"\s+", " ", str(raw_err or "")).strip()
+    return bool(raw and E2BIG_AGY_RE.search(raw))
 
 
 def is_terminal_nonretryable_error(raw_err):
@@ -363,6 +379,113 @@ def session_terminal_error(path, st=None):
     _session_inspect(path, st)
     cached = _term_err_cache.get(path)
     return cached[1] if (cached and cached[0] == key) else None
+
+
+def session_turn1_error(path, st=None):
+    """Card dead-channel-e2big-error-guard: detect a turn-1 (0 tool calls, 0 prior assistant turns) `stopReason == "error"`
+    crash in `path` -> {kind: 'e2big-agy'|'turn1-error', provider, model, error, fallbackModel} or None.
+    Fails closed when file > TAIL_BYTES, has trailing session_exit, any toolCall/toolResult or prior completed turn,
+    or belongs to sign-in / 429 / ag-disabled / transient-staging / terminal-nonretryable / transient-5xx errors."""
+    if not path:
+        return None
+    try:
+        st = st or os.stat(path)
+    except OSError:
+        return None
+    if st.st_size > TAIL_BYTES:
+        return None  # a turn-1 0-tool session fits well inside TAIL_BYTES; fail closed on larger sessions
+    max_delay_ms = int(os.environ.get("FM_OMP_RETRY_MAX_DELAY_MS") or OMP_RETRY_MAX_DELAY_MS)
+    key = (st.st_mtime_ns, st.st_size, max_delay_ms)
+    cached = _turn1_err_cache.get(path)
+    if cached and cached[0] == key:
+        return cached[1]
+
+    res = None
+    try:
+        with open(path, "rb") as f:
+            raw = f.read().decode(errors="replace")
+    except OSError:
+        return None
+
+    lines = [x for x in raw.split("\n") if x.strip()]
+    last_msg = None
+    has_exit = False
+    disqualified = False
+    assistant_msgs = 0
+
+    for ln in lines:
+        try:
+            e = json.loads(ln)
+        except ValueError:
+            disqualified = True
+            break
+        if e.get("type") == "custom" and e.get("customType") == "session_exit":
+            has_exit = True
+            continue
+        if e.get("type") != "message" or not isinstance(e.get("message"), dict):
+            continue
+        has_exit = False  # a message after session_exit supersedes it
+        m = e["message"]
+        role = m.get("role")
+        if role == "toolResult":
+            disqualified = True
+            break
+        if role == "assistant":
+            assistant_msgs += 1
+            content = m.get("content")
+            if isinstance(content, list):
+                for part in content:
+                    if isinstance(part, dict) and part.get("type") in ("toolCall", "tool_use"):
+                        disqualified = True
+                        break
+            if disqualified:
+                break
+            stop = m.get("stopReason")
+            if stop in ("toolUse", "tool_use", "stop"):
+                disqualified = True
+                break
+            if assistant_msgs > 1:
+                disqualified = True
+                break
+        last_msg = m
+
+    if not disqualified and not has_exit and isinstance(last_msg, dict) and last_msg.get("role") == "assistant" and last_msg.get("stopReason") == "error":
+        raw_err = str(last_msg.get("errorMessage") or "error")
+        cleaned = _clean_error(raw_err)
+        prov = last_msg.get("provider") or None
+        mod = last_msg.get("model") or None
+        is_e2big = is_e2big_agy_error(raw_err)
+        if is_e2big:
+            short_err = cleaned[:119] + "…" if len(cleaned) > 120 else cleaned
+            res = {
+                "kind": "e2big-agy",
+                "provider": prov,
+                "model": mod,
+                "error": short_err,
+                "fallbackModel": ANTIGRAVITY_DISABLED_FALLBACK_MODEL,
+            }
+        else:
+            rl = parse_ratelimit_error(raw_err, st.st_mtime)
+            is_other_handled = (
+                bool(SIGNIN_ERROR.search(raw_err) or SIGNIN_ERROR.search(cleaned))
+                or is_terminal_nonretryable_error(raw_err)
+                or is_antigravity_disabled_error(raw_err, prov, mod)
+                or is_transient_staging_error(raw_err)
+                or bool(rl)
+                or bool(TURN1_TRANSIENT_RE.search(raw_err) or TURN1_TRANSIENT_RE.search(cleaned))
+            )
+            if not is_other_handled:
+                short_err = cleaned[:119] + "…" if len(cleaned) > 120 else cleaned
+                res = {
+                    "kind": "turn1-error",
+                    "provider": prov,
+                    "model": mod,
+                    "error": short_err,
+                    "fallbackModel": None,
+                }
+
+    _turn1_err_cache[path] = (key, res)
+    return res
 
 def session_analysis(path, st=None):
     """Single-pass tail inspection of `path` -> (verdict_str|None, ratelimit_dict|None)."""
@@ -632,6 +755,7 @@ def dead_pane(p, now=None, fg=None, include_crashed=False):
     quiet = now_s - st.st_mtime
     verdict, rl, tr, ag_dis = _session_inspect(path, st)
     term_err = session_terminal_error(path, st)
+    turn1_err = session_turn1_error(path, st)
     if ag_dis:
         ag_quiet_s = int(os.environ.get("FM_AG_DISABLED_DEAD_S") or AG_DISABLED_DEAD_QUIET_S)
         if quiet < ag_quiet_s:
@@ -652,6 +776,11 @@ def dead_pane(p, now=None, fg=None, include_crashed=False):
         if quiet < te_quiet_s:
             return None
         why = verdict or f"turn ended in an error: {term_err['error']}"
+    elif turn1_err:
+        t1_quiet_s = int(os.environ.get("FM_TURN1_ERROR_DEAD_S") or TURN1_ERROR_QUIET_S)
+        if quiet < t1_quiet_s:
+            return None
+        why = verdict or f"turn ended in an error: {turn1_err['error']}"
     else:
         dead_quiet_s = int(os.environ.get("FM_DEAD_PANE_S") or DEAD_QUIET_S)
         if status not in ("working", "blocked") or quiet < dead_quiet_s or not verdict:

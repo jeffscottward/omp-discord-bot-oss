@@ -76,6 +76,8 @@ export type MirrorEntry = {
   boatModel?: string;
   /** Card job-channel-live-status-and-stack-subqueue: live Boat sandbox id from /hook telemetry. */
   sandboxId?: string;
+  /** Card dead-channel-e2big-error-guard: dedup key of the last posted turn-crash error notice (persisted across restarts). */
+  lastErrorKey?: string;
 };
 
 /** One tool step of a running turn, for the live status message. */
@@ -118,8 +120,8 @@ export type SessionEvent =
   /** A tool result (plan P5: closes the open call `callId`). */
   | { kind: "result"; ts: number; callId: string }
   | { kind: "reply"; ts: number; text: string; entryId?: string }
-  /** `error`: the provider's error message when reason is "error" (plan P5 auto-continue). */
-  | { kind: "stopped"; ts: number; reason: string; error?: string }
+  /** `error`: the provider's error message when reason is "error" (plan P5 auto-continue); `entryId` dedups crash posts. */
+  | { kind: "stopped"; ts: number; reason: string; error?: string; entryId?: string }
   | { kind: "git"; ts: number; label: string }
   /** Owner 2026-10-19: the model the session uses (model_change entry or an assistant message). */
   | { kind: "model"; ts: number; model: string }

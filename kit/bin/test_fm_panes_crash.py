@@ -273,6 +273,77 @@ class TestFmPanesCrash(unittest.TestCase):
             # Dead working pane (replay-limit error + no spinner) -> pane_working False
             self.assertFalse(fm_panes.pane_working({**blocked_pane, "agent_status": "working"}, now=now))
 
+    def test_turn1_e2big_and_generic_turn1_error_detection(self):
+        now = 1_800_000_000.0
+        with tempfile.TemporaryDirectory() as td:
+            sp_e2big = _mk_session(
+                td,
+                "turn1_e2big",
+                [
+                    {"type": "message", "message": {"role": "user", "content": [{"type": "text", "text": "do task"}]}},
+                    {
+                        "type": "message",
+                        "message": {
+                            "role": "assistant",
+                            "content": [],
+                            "provider": "antigravity-cli",
+                            "model": "gemini-4-neon",
+                            "stopReason": "error",
+                            "errorMessage": "E2BIG: argument list too long, posix_spawn '/home/u/.omp/antigravity-cli/bin/1.5.30/agy'",
+                        },
+                    },
+                ],
+                mtime=now - 75,  # 75s quiet (> 60s TURN1_ERROR_QUIET_S)
+            )
+            hit = fm_panes.session_turn1_error(sp_e2big)
+            self.assertIsNotNone(hit)
+            self.assertEqual(hit["kind"], "e2big-agy")
+            self.assertEqual(hit["fallbackModel"], fm_panes.ANTIGRAVITY_DISABLED_FALLBACK_MODEL)
+            pane = {"pane_id": "wB:pE2", "agent": "omp", "agent_status": "working", "terminal_title": "os", "agent_session": {"kind": "path", "value": sp_e2big}}
+            self.assertIsNotNone(fm_panes.dead_pane(pane, now=now))
+            self.assertIsNone(fm_panes.dead_pane(pane, now=now - 30))  # 45s < 60s
+
+            # Generic non-transient turn-1 error -> turn1-error
+            sp_gen = _mk_session(
+                td,
+                "turn1_gen",
+                [
+                    {"type": "message", "message": {"role": "user", "content": "hi"}},
+                    {"type": "message", "message": {"role": "assistant", "content": [], "stopReason": "error", "errorMessage": "Invalid request payload schema"}},
+                ],
+                mtime=now - 75,
+            )
+            hit_gen = fm_panes.session_turn1_error(sp_gen)
+            self.assertIsNotNone(hit_gen)
+            self.assertEqual(hit_gen["kind"], "turn1-error")
+            self.assertIsNone(hit_gen["fallbackModel"])
+
+            # Transient 503 error on turn 1 is excluded so stall.ts 2-min auto-continue runs first
+            sp_503 = _mk_session(
+                td,
+                "turn1_503",
+                [
+                    {"type": "message", "message": {"role": "user", "content": "hi"}},
+                    {"type": "message", "message": {"role": "assistant", "content": [], "stopReason": "error", "errorMessage": "503 Service Unavailable overloaded"}},
+                ],
+                mtime=now - 75,
+            )
+            self.assertIsNone(fm_panes.session_turn1_error(sp_503))
+
+            # Session with prior tool call is NOT a turn-1 error
+            sp_tools = _mk_session(
+                td,
+                "turn2_err",
+                [
+                    {"type": "message", "message": {"role": "user", "content": "hi"}},
+                    {"type": "message", "message": {"role": "assistant", "stopReason": "toolUse", "content": [{"type": "toolCall", "name": "bash"}]}},
+                    {"type": "message", "message": {"role": "toolResult", "toolCallId": "1", "content": "ok"}},
+                    {"type": "message", "message": {"role": "assistant", "content": [], "stopReason": "error", "errorMessage": "E2BIG: posix_spawn agy"}},
+                ],
+                mtime=now - 75,
+            )
+            self.assertIsNone(fm_panes.session_turn1_error(sp_tools))
+
 
 if __name__ == "__main__":
     unittest.main()

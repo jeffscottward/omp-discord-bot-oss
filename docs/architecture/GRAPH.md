@@ -13,7 +13,7 @@
 
 | Cluster | Modules | Total Lines |
 |---|---:|---:|
-| `src` | 5 | 10413 |
+| `src` | 5 | 10419 |
 | `src/ask` | 21 | 6606 |
 | `src/board` | 24 | 7959 |
 | `src/channels` | 12 | 2247 |
@@ -22,7 +22,7 @@
 | `src/jobs` | 25 | 7588 |
 | `src/machines` | 9 | 4493 |
 | `src/main` | 4 | 923 |
-| `src/mirror` | 11 | 3299 |
+| `src/mirror` | 11 | 3369 |
 | `src/ops` | 18 | 3964 |
 | `src/pfeed` | 10 | 1729 |
 | `src/providers` | 14 | 2837 |
@@ -60,9 +60,9 @@ None (0 strongly connected components of size > 1).
 
 | Module | Fan-Out | Fan-In | Lines |
 |---|---:|---:|---:|
-| `src/main.ts` | 148 | 0 | 8988 |
+| `src/main.ts` | 148 | 0 | 8994 |
 | `src/board/masterqueue-render.ts` | 21 | 2 | 822 |
-| `src/mirror/mirror.ts` | 17 | 2 | 1704 |
+| `src/mirror/mirror.ts` | 17 | 2 | 1758 |
 | `src/http.ts` | 13 | 2 | 714 |
 | `src/board/masterqueue.ts` | 12 | 7 | 784 |
 | `src/format/outbound.ts` | 12 | 3 | 650 |
@@ -80,8 +80,8 @@ None (0 strongly connected components of size > 1).
 
 | Module | Lines |
 |---|---:|
-| `src/main.ts` | 8988 |
-| `src/mirror/mirror.ts` | 1704 |
+| `src/main.ts` | 8994 |
+| `src/mirror/mirror.ts` | 1758 |
 | `src/jobs/jobqueue.ts` | 1165 |
 | `src/ask/ask.ts` | 1048 |
 | `src/core/session-store.ts` | 1023 |

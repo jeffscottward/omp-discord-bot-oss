@@ -73,6 +73,8 @@ export function renderProgress(tab: string, p: Progress, host?: string): string 
   // Git notes stay visible after the turn ends (the finished status is otherwise one line).
   const git = (p.git ?? []).map((x) => `${x.label} · <t:${Math.floor(x.ts / 1000)}:t>`);
   if (p.state === "done") return [`✅ **${tab}** · turn finished <t:${l}:R> · ${steps} in ${duration(p.lastTs - p.startTs)}`, ...git].join("\n");
+  if (p.state === "stopped" && p.reason === "error")
+    return [`❌ **${tab}** · Crashed <t:${l}:R> · ${steps} in ${duration(p.lastTs - p.startTs)}`, ...git].join("\n");
   if (p.state === "stopped")
     return [`⏹️ **${tab}** · turn stopped (${p.reason ?? "unknown"}) <t:${l}:R> · ${steps} in ${duration(p.lastTs - p.startTs)}`, ...git].join("\n");
   const lines = p.steps.map((x) => (x.label.startsWith("💬 ") ? `${x.label}` : `• <t:${Math.floor(x.ts / 1000)}:t> ${x.label}`));
@@ -130,8 +132,14 @@ export function applyEvent(p: Progress | undefined, ev: SessionEvent): { p: Prog
       // No tool steps in this turn: no status message is needed, the reply says it all.
       if (!p || p.state !== "working") return { p, urgent: false };
       if (!p.msgId && p.count === 0) return { p: undefined, urgent: false };
-      // A reused card (job-status-last) keeps its last content for a turn without tool steps.
-      if (p.count === 0) return { p: { ...p, state: ev.kind === "reply" ? "done" : "stopped", reason: ev.kind === "stopped" ? ev.reason : undefined, lastTs: ev.ts }, urgent: false };
+      // A reused card (job-status-last) flips urgently to Crashed on turn-1 errors so it never stays "✅ turn finished".
+      if (p.count === 0) {
+        const isCrash = ev.kind === "stopped" && ev.reason === "error";
+        return {
+          p: { ...p, state: ev.kind === "reply" ? "done" : "stopped", reason: ev.kind === "stopped" ? ev.reason : undefined, lastTs: ev.ts },
+          urgent: isCrash,
+        };
+      }
       return {
         p: { ...p, state: ev.kind === "reply" ? "done" : "stopped", reason: ev.kind === "stopped" ? ev.reason : undefined, lastTs: ev.ts },
         urgent: true,

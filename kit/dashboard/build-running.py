@@ -354,33 +354,56 @@ def session_info(path):
     return info
 
 
-def turn_state(path):
-    """'ended' when the OMP session's last message is an assistant reply without a tool call (the turn is over, e.g.
-    "Stopped waiting · N background jobs still running" while Herdr still says working); 'tool' while a tool call
-    runs or the model answers a tool result; 'exited' after session_exit; None when unknown. Reads the last 256 KB.
-    Card fm-stalled-job-autoresume; the same rule is in kit/bin/fm-stallheal."""
+def _short_turn_error(raw_err, max_len=120):
+    """Compact sanitized error snippet for running.json (no home paths, single line, bounded length)."""
+    raw = str(raw_err or "").strip()
+    if not raw:
+        return "error"
+    if fm_panes is not None and hasattr(fm_panes, "_clean_error"):
+        cleaned = fm_panes._clean_error(raw)
+    else:
+        cleaned = re.sub(r"\s+", " ", raw).strip()
+    cleaned = tilde_all(cleaned)
+    cleaned = re.sub(r"/home/[^/\s'\"]+", "~", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip() or "error"
+    return (cleaned[:max_len - 1] + "…") if len(cleaned) > max_len else cleaned
+
+
+def turn_detail(path):
+    """Return (turn, error_snippet) for the OMP session's last message (reads last 256 KB).
+    Card dead-channel-e2big-error-guard: classifies `stopReason == "error"` as ('crashed', short_err) instead of 'ended'."""
     try:
         with open(path, "rb") as f:
             f.seek(0, 2)
             f.seek(max(0, f.tell() - 256 * 1024))
             lines = f.read().decode("utf-8", "replace").split("\n")
     except (OSError, TypeError):
-        return None
+        return None, None
     for line in reversed(lines):
         try:
             o = json.loads(line)
         except ValueError:
             continue
         if o.get("type") == "custom" and o.get("customType") == "session_exit":
-            return "exited"
+            return "exited", None
         if o.get("type") != "message":
             continue
         m = o.get("message") or {}
         if m.get("role") != "assistant":
-            return "tool"
+            return "tool", None
+        stop_reason = m.get("stopReason")
+        if stop_reason == "error":
+            return "crashed", _short_turn_error(m.get("errorMessage"))
         calls = [c for c in (m.get("content") or []) if isinstance(c, dict) and c.get("type") in ("toolCall", "tool_use")]
-        return "tool" if calls or m.get("stopReason") in ("toolUse", "tool_use") else "ended"
-    return None
+        return ("tool", None) if calls or stop_reason in ("toolUse", "tool_use") else ("ended", None)
+    return None, None
+
+
+def turn_state(path):
+    """'crashed' on assistant stopReason=='error', 'ended' on assistant reply without tool call, 'tool' while a tool
+    call runs or the model answers a tool result, 'exited' after session_exit, None when unknown. Reads last 256 KB.
+    Card fm-stalled-job-autoresume; card dead-channel-e2big-error-guard."""
+    return turn_detail(path)[0]
 
 
 def screen_turn(pane, turn, status):
@@ -727,12 +750,28 @@ def jobs():
         if not is_boat and fm_panes is not None and orig_status in ("working", "blocked"):
             # Cross-check Herdr process-info only after quiet >= CRASHED_PANE_QUIET_S (zero forks on active panes).
             crashed_hit = fm_panes.crashed_shell_pane(p, fg=_pane_pi, now=now_s)
+        turn_err = None
         if crashed_hit:
             clean_exit = bool(crashed_hit.get("cleanExit"))
             status = "done" if clean_exit else "idle"
             turn = "exited" if clean_exit else "crashed"
         else:
-            turn = screen_turn(p["pane_id"], turn_state(sess), orig_status)
+            raw_turn, raw_err = turn_detail(sess)
+            has_spinner = bool(
+                fm_panes is not None
+                and (
+                    fm_panes.SPINNER.search(p.get("terminal_title") or "")
+                    or fm_panes.SPINNER.search(p.get("terminal_title_stripped") or "")
+                )
+            )
+            is_signin = bool(raw_err and fm_panes is not None and fm_panes.SIGNIN_ERROR.search(raw_err))
+            if raw_turn == "crashed" and not has_spinner and not is_signin:
+                status = "crashed"
+                turn = "crashed"
+                turn_err = raw_err
+            else:
+                eff_turn = "ended" if raw_turn == "crashed" else raw_turn
+                turn = screen_turn(p["pane_id"], eff_turn, orig_status)
         title = si["title"] or clean_title(p.get("terminal_title_stripped"))
         m = re.match(r"^([A-Z0-9]{2,8}):\s*(.*)$", title)
         tab = tabs.get(p.get("tab_id"), {})
@@ -742,11 +781,13 @@ def jobs():
             "status": status, "cwd": tilde(p.get("cwd")),
             "started": started, "active": active, "turn": turn, "tasks": [task_ref(t) for t in si["tasks"]], "items": [],
         }
+        if turn_err:
+            row["error"] = turn_err
         if crashed_hit:
             row["crashedToShell"] = True
             row["staleHerdrStatus"] = orig_status
         res.append(row)
-    order = {"working": 0, "done": 1, "idle": 2}
+    order = {"working": 0, "crashed": 1, "done": 2, "idle": 3}
     # Card jobs-chip-counts-stale-1202: keep a `done`/`idle` pane only while it is recent (its `active` time within
     # DONE_KEEP_H) so running.json stops carrying week-old finished panes (one showed a 7-day-old done job). A live job
     # is always kept. Uses the same freshness idea as the dashboard's FIN_H; the chip then counts these directly.
@@ -755,7 +796,8 @@ def jobs():
         if j.get("crashedToShell") and j.get("turn") == "crashed":
             return True
         # Keep every status that is not finished (working, blocked, unknown): a live job is never hidden.
-        if j["status"] not in ("done", "idle"):
+        # Non-crashedToShell crashed panes age out after DONE_KEEP_H so manual crashed tabs do not linger forever.
+        if j["status"] not in ("done", "idle", "crashed"):
             return True
         act = j.get("active")
         if not act:

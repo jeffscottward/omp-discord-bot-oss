@@ -360,6 +360,10 @@ function nonAutoChangedMs(i) {
 }
 function runningHeartbeat(i, js, now) {
   const ref = now == null ? Date.now() : now;
+  // Card dead-channel-e2big-error-guard: a crashed pane with no live working pane never shows "Background active".
+  if ((js || []).some(isCrashedJob) && !(js || []).some(j => j.status === "working" && !isCrashedJob(j))) {
+    return {ts: 0, live: false, note: ""};
+  }
   const valid = v => { const t = Number(v); return Number.isFinite(t) && t > 0 && t <= ref + HEARTBEAT_SKEW_MS ? t : 0; };
   const beatTs = valid(i.beat);
   const st = CO && CO.status && CO.status[i._id];
@@ -385,7 +389,7 @@ const CODE_MAPS = {vertex: "vertex", "vertex-ui": "vertex", "example-org": "exam
 // why it is parked, what starts it (autogrind / a job / the owner) and where it came from. The hold list comes from
 // fm-autogrind's gates.json (running.json autogrind.gates); an owner gate gets a real button to its menu.
 const isMsgUrl = u => typeof u === "string" && /^https:\/\/discord\.com\/channels\/(?:\d+|@me)\/\d+\/\d+/.test(u);
-const IDLE_RE = "needs check|⏹️ Stopped|Paused|no receipt|Receipt blocked";
+const IDLE_RE = "needs check|⏹️ Stopped|Paused|no receipt|Receipt blocked|Turn crashed";
 const ISO_OFF_RE = /\[waits for host run outside sandbox\]|--isolate(?:=|\s+)off(?![\w-])|\b(?:needs?|requires?|must\s+run|start(?:ed)?|run(?:ning)?)\s+(?:an?\s+)?(?:unsandboxed|unisolated)\b|\boutside\s+(?:the\s+)?(?:job\s+sandbox|fm-isolate)\b/i;
 const idleWhy = n => { const m = String(n || "").match(new RegExp("\\[([^\\]]*(?:" + IDLE_RE + ")[^\\]]*)\\]", "i")) || String(n || "").match(new RegExp("([^.\\[]*(?:" + IDLE_RE + ")[^.\\]]*)", "i")); return m ? m[1].trim() : "job ended"; };
 function parkTrace(i) {
@@ -567,16 +571,35 @@ function card(i) {
   const js = jobsFor(i), us = unitsFor(i);
   if (js.length || us.length || i.s === "running") {
     const chips = el("div", "chips");
-    js.forEach(j => { const w = j.status === "working" && !jobIdle(j); const x = el("button", "chip " + (w || jobIdle(j) ? "job" : "ok"), (jobIdle(j) ? "⚠️ Idle " + jobIdle(j) + ": " : w ? "🔄 Working: " : "✅ Finished: ") + jobName(j) + " →"); x.type = "button"; x.dataset.job = j.id; x.title = "Show this job in ⚙️ Running"; chips.append(x); });
+    // Card unitheal-watch-chip (owner 2026-11-25) & dead-channel-e2big-error-guard (2026-12-13): compute liveness
+    // before rendering job chips so a crashed pane renders red ❌ Crashed (never green ✅ Finished) and a running
+    // card never shows contradictory "✅ Finished" alongside "⚠️ No live job found right now".
+    const healWatch = i.by === "unitheal" && (i.tags || []).includes("unit-down");
+    const hasWorkingJob = js.some(j => j.status === "working" && !isCrashedJob(j));
+    const hasCrashedJob = js.some(isCrashedJob);
+    const hb = i.s === "running" ? runningHeartbeat(i, js) : null;
+    const showNoLiveWarn = i.s === "running" && !healWatch && !hasWorkingJob && !us.some(u => u.state === "running") && !hasCrashedJob && !(hb && hb.live);
+    js.forEach(j => {
+      const cr = isCrashedJob(j);
+      const w = j.status === "working" && !jobIdle(j) && !cr;
+      if (cr) {
+        const errPart = j.error ? " — " + (j.error.length > 60 ? j.error.slice(0, 59) + "…" : j.error) : "";
+        const x = el("button", "chip err", "❌ Crashed: " + jobName(j) + errPart + " →");
+        x.type = "button"; x.dataset.job = j.id;
+        x.title = "Show this crashed job in ⚙️ Running" + (j.error ? " · " + j.error : "");
+        chips.append(x);
+      } else {
+        const cls = "chip " + (w || jobIdle(j) ? "job" : showNoLiveWarn ? "warn" : "ok");
+        const lbl = jobIdle(j) ? "⚠️ Idle " + jobIdle(j) + ": " : w ? "🔄 Working: " : showNoLiveWarn ? "⏹️ Ended: " : "✅ Finished: ";
+        const x = el("button", cls, lbl + jobName(j) + " →");
+        x.type = "button"; x.dataset.job = j.id; x.title = "Show this job in ⚙️ Running";
+        chips.append(x);
+      }
+    });
     us.forEach(u => { const w = u.state === "running"; const x = el("button", "chip " + (w ? "job" : u.state === "failed" ? "" : "un"), (w ? "🔄 Working: " : u.state === "failed" ? "❌ Failed: " : sched(u) ? "🗓️ Scheduled: " : "⏱️ Queued: ") + u.unit.replace(/\.service$/, "") + (!w && u.next ? (sched(u) ? " · " + whenAbs(u.next) : " · next " + untilShort(u.next)) : "") + " →"); x.type = "button"; x.dataset.svc = svcKey(u); x.title = "Show this " + (u.host === "remotevps" ? "RemoteVPS " : "") + "unit in ⚙️ Running"; chips.append(x); });
     if (i.model) { const neon = /gemini|neon|antigravity/i.test(i.model); chips.append(el("span", "chip", (neon ? "♊ Model: " : "🧠 Model: ") + (i.model === "default" ? "Claude (default)" : i.model.replace(/^.*\//, "")))); } // card autogrind-dual-model-throughput
-    // Card unitheal-watch-chip (owner 2026-11-25): a unit-down card held by unitheal has no agent job of its own: the
-    // self-heal step works on it. Zero-idle (card zero-idle-audit): it retries a network fault at once and starts the
-    // fix job (card <id>-fix) at once for a code fault, so the chip says that instead of "No live job found".
-    const healWatch = i.by === "unitheal" && (i.tags || []).includes("unit-down");
-    const hb = i.s === "running" ? runningHeartbeat(i, js) : null;
-    if (i.s === "running" && healWatch && !js.some(j => j.status === "working")) chips.append(el("span", "chip un", "🩹 Self-heal is on it: a network fault is retried at once; a code fault gets a triage run and a fix job at once (trading units: you are asked)"));
-    else if (i.s === "running" && !js.some(j => j.status === "working") && !us.some(u => u.state === "running")) {
+    if (i.s === "running" && healWatch && !hasWorkingJob) chips.append(el("span", "chip un", "🩹 Self-heal is on it: a network fault is retried at once; a code fault gets a triage run and a fix job at once (trading units: you are asked)"));
+    else if (i.s === "running" && !hasWorkingJob && !us.some(u => u.state === "running") && !hasCrashedJob) {
       if (hb && hb.live) {
         const iso = new Date(hb.ts).toISOString(), pre = "💓 Background active · heartbeat ";
         const x = el("span", "chip ok", pre + ago(iso));
@@ -641,7 +664,7 @@ function cardSig(i) {
     pr ? [pr.state, pr.detail, pr.pr].join("|") : "", fl ? fl.why : "", AUD.owner[i._id] ? 1 : 0,
     [...i._by].map(b => [b._id, b.t, cleared(b), b.s].join(":")).join(","), [...i._un].map(d => d._id + ":" + d.t).join(","),
     (i._roots || []).map(r => [r.cls, r.name, r.chain.join("<"), r.item ? r.item._id + ":" + r.item.s + ":" + !!AUD.flow[r.item._id] : ""].join(":")).join(","),
-    jobsFor(i).map(j => [j.id, j.status, jobName(j)].join(":")).join(","),
+    jobsFor(i).map(j => [j.id, j.status, j.turn || "", j.error || "", j.crashedToShell ? 1 : 0, jobIdle(j), jobName(j)].join(":")).join(","),
     unitsFor(i).map(u => [svcKey(u), u.state, sched(u), u.next ? whenAbs(u.next) + "|" + untilShort(u.next) : ""].join(":")).join(","),
     i.s === "running" ? (() => { const hb = runningHeartbeat(i, jobsFor(i)); return hb.live ? "1:" + hb.ts + ":" + hb.note : "0"; })() : "",
     needsOwner(i) + ":" + deadAsk(i) + ":" + liveQ(i) + ":" + effState(i, isScheduled(i))].join("\u0001"); // Needs-you gate (card needs-you-state-e2e) & effective state (fix-masterqueue-dashboard-count-mismatch)
@@ -822,8 +845,10 @@ function drawReports(q) {
 }
 
 // ---------- running view (running.json from build-running.py) ----------
-const JS = {working: "🔄 Working", done: "✅ Finished", idle: "💤 Idle", unknown: "❔ Unknown"};
+const JS = {working: "🔄 Working", crashed: "❌ Crashed", done: "✅ Finished", idle: "💤 Idle", unknown: "❔ Unknown"};
 const SS = {running: "🟢 Running", active: "🟢 Active", waiting: "⏱️ Waiting", failed: "❌ Failed", stopped: "⚪ Stopped", off: "🚫 Off", missing: "❔ Missing", unknown: "❔ Unknown"};
+// Card dead-channel-e2big-error-guard: crashed panes include stopReason=="error" (status/turn "crashed") and crashedToShell (turn "crashed").
+const isCrashedJob = j => !!j && (j.status === "crashed" || j.turn === "crashed");
 // Card fm-stalled-job-autoresume: Herdr keeps "working" after OMP's "Stopped waiting · N background jobs still running";
 // build-running.py marks that pane turn "stopped". Show how long it sits idle instead of "Working".
 const jobIdle = j => { if (j.turn !== "stopped") return ""; const s = (Date.now() - Date.parse(j.active || "")) / 1000; return s > 0 ? (s >= 3600 ? Math.floor(s / 3600) + "h" : Math.floor(s / 60) + "m") : "?"; };
@@ -843,8 +868,10 @@ function runMap() {
 function jobsFor(i) {
   if (!RUN || !RUN.itemJobs) return [];
   const byId = runMap().jobs, ids = RUN.itemJobs[i._id]; if (!ids) return [];
-  return ids.map(id => byId.get(id)).filter(j => j && (j.status === "working" || ((j.status === "done" || j.status === "idle") && recent(j.active, FIN_H))))
-    .sort((a, b) => (a.status === "working" ? 0 : 1) - (b.status === "working" ? 0 : 1)).filter((j, n, arr) => j.status === "working" || arr.findIndex(x => x.status !== "working") === n);
+  const rank = j => (j.status === "working" && !isCrashedJob(j)) ? 0 : isCrashedJob(j) ? 1 : 2;
+  return ids.map(id => byId.get(id)).filter(j => j && (j.status === "working" || isCrashedJob(j) || ((j.status === "done" || j.status === "idle") && recent(j.active, FIN_H))))
+    .sort((a, b) => rank(a) - rank(b))
+    .filter((j, n, arr) => j.status === "working" || isCrashedJob(j) || arr.findIndex(x => x.status !== "working" && !isCrashedJob(x)) === n);
 }
 const svcKey = u => "svc-" + u.host + "-" + String(u.unit).replace(/[^A-Za-z0-9_-]/g, "_");
 // ---------- service groups (accordion; ?svc=RemoteVPS,Trading,!Maintenance = opened / !closed against the default) ----------
@@ -880,10 +907,15 @@ const sched = u => u.state !== "running" && u.state !== "failed" && (u.timerEnab
 function whenAbs(iso) { const t = Date.parse(iso); if (!t) return ""; return t - Date.now() > 864e5 ? new Date(t).toLocaleString([], {weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit"}) : untilShort(iso); }
 function untilShort(iso) { const t = Date.parse(iso); if (!t) return ""; const m = Math.round((t - Date.now()) / 60000); if (m < 1) return "now"; if (m < 90) return "in " + m + " min"; if (m < 36 * 60) return "in " + Math.round(m / 60) + " h"; return new Date(t).toLocaleString([], {weekday: "short", hour: "2-digit", minute: "2-digit"}); }
 function jobCard(j) {
-  const c = el("div", "c jb" + (j.status === "working" ? " jwk" : "")); c.id = jobKey(j.id);
-  const t = el("b", null, jobName(j)); if (j.status === "working" && !jobIdle(j)) t.prepend(el("span", "spin")); c.append(t);
-  c.append(tree([(jobIdle(j) ? "⚠️ Idle " + jobIdle(j) + " (OMP stopped waiting; nothing will wake it)" : JS[j.status] || j.status) + (j.tabLabel ? " · tab " + j.tabLabel + (j.tabNumber ? " (#" + j.tabNumber + ")" : "") : ""), j.cwd ? "📁 " + j.cwd : null], "m"));
-  if (j.status === "working" && !jobIdle(j)) c.append(el("div", "dni", "⛔ Do not interrupt: the agent is working. Do not type in its pane."));
+  const cr = isCrashedJob(j);
+  const wk = j.status === "working" && !jobIdle(j) && !cr;
+  const c = el("div", "c jb" + (cr ? " jerr" : wk ? " jwk" : "")); c.id = jobKey(j.id);
+  const t = el("b", null, jobName(j)); if (wk) t.prepend(el("span", "spin")); c.append(t);
+  const stateLine = cr
+    ? ("❌ Crashed" + (j.error ? " — " + j.error : ""))
+    : (jobIdle(j) ? "⚠️ Idle " + jobIdle(j) + " (OMP stopped waiting; nothing will wake it)" : JS[j.status] || j.status);
+  c.append(tree([stateLine + (j.tabLabel ? " · tab " + j.tabLabel + (j.tabNumber ? " (#" + j.tabNumber + ")" : "") : ""), j.cwd ? "📁 " + j.cwd : null], "m"));
+  if (wk) c.append(el("div", "dni", "⛔ Do not interrupt: the agent is working. Do not type in its pane."));
   const meta = el("div", "meta2");
   if (j.started) meta.append(el("span", null, "🚀 started " + ago(j.started)));
   if (j.active) meta.append(el("span", null, "🕒 last activity " + ago(j.active)));
@@ -958,7 +990,7 @@ function liveBoard(q, view) {
 function drawRunning(q) {
   const s = $("s"), l = $("l"); s.innerHTML = ""; l.innerHTML = ""; topStrips(false);
   if (!RUN) { l.append(el("div", "empty", "No running.json yet.")); return; }
-  const jobs = (RUN.jobs || []).filter(j => !q || (jobName(j) + " " + j.tabLabel + " " + j.cwd + " " + j.status).toLowerCase().includes(q));
+  const jobs = (RUN.jobs || []).filter(j => !q || (jobName(j) + " " + j.tabLabel + " " + j.cwd + " " + j.status + " " + (j.error || "")).toLowerCase().includes(q));
   const svcs = (RUN.services || []).filter(x => !q || (x.unit + " " + x.desc + " " + x.group + " " + x.host + " " + x.state).toLowerCase().includes(q));
   const wk = (RUN.jobs || []).filter(j => j.status === "working").length, fl = (RUN.services || []).filter(x => x.state === "failed").length;
   // Card jobs-chip-counts-stale-1202: the chip counts only jobs that are live, using the same rule as the Agent-jobs

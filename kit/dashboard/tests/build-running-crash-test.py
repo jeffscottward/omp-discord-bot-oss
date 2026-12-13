@@ -157,6 +157,103 @@ class TestBuildRunningCrash(unittest.TestCase):
             self.assertEqual(by_id["wB:pOLDCRASH"]["turn"], "crashed")
             self.assertTrue(by_id["wB:pOLDCRASH"]["crashedToShell"])
 
+    def test_turn_error_emits_crashed_status_and_scrubbed_error_respects_spinner_signin_and_aging(self):
+        br = _load_br()
+        now = time.time()
+        with tempfile.TemporaryDirectory() as td:
+            sp_e2big = os.path.join(td, "e2big.jsonl")
+            with open(sp_e2big, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"type": "session", "timestamp": "2026-12-13T22:10:27Z"}) + "\n")
+                fh.write(json.dumps({"type": "message", "message": {
+                    "role": "assistant", "stopReason": "error", "content": [],
+                    "errorMessage": "E2BIG: argument list too long, posix_spawn '/home/owner/.omp/antigravity-cli/bin/1.5.30/agy'",
+                }}) + "\n")
+            os.utime(sp_e2big, (now - 30, now - 30))
+
+            sp_spin = os.path.join(td, "spin.jsonl")
+            with open(sp_spin, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"type": "session", "timestamp": "2026-12-13T22:10:27Z"}) + "\n")
+                fh.write(json.dumps({"type": "message", "message": {
+                    "role": "assistant", "stopReason": "error", "content": [],
+                    "errorMessage": "503 overloaded",
+                }}) + "\n")
+            os.utime(sp_spin, (now - 10, now - 10))
+
+            sp_auth = os.path.join(td, "auth.jsonl")
+            with open(sp_auth, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"type": "session", "timestamp": "2026-12-13T22:10:27Z"}) + "\n")
+                fh.write(json.dumps({"type": "message", "message": {
+                    "role": "assistant", "stopReason": "error", "content": [],
+                    "errorMessage": "401 Unauthorized: please run /login",
+                }}) + "\n")
+            os.utime(sp_auth, (now - 30, now - 30))
+
+            sp_old_err = os.path.join(td, "old_err.jsonl")
+            with open(sp_old_err, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"type": "session", "timestamp": "2026-12-10T00:00:00Z"}) + "\n")
+                fh.write(json.dumps({"type": "message", "message": {
+                    "role": "assistant", "stopReason": "error", "content": [],
+                    "errorMessage": "E2BIG old crash",
+                }}) + "\n")
+            os.utime(sp_old_err, (now - 24 * 3600, now - 24 * 3600))
+
+            panes = [
+                {
+                    "pane_id": "wB:pE2BIG", "tab_id": "wB:tE2", "agent": "omp", "agent_status": "done",
+                    "terminal_title": "os", "terminal_title_stripped": "os", "cwd": td,
+                    "agent_session": {"kind": "path", "value": sp_e2big},
+                },
+                {
+                    "pane_id": "wB:pSPIN", "tab_id": "wB:tSP", "agent": "omp", "agent_status": "working",
+                    "terminal_title": "\u280b retrying", "terminal_title_stripped": "\u280b retrying", "cwd": td,
+                    "agent_session": {"kind": "path", "value": sp_spin},
+                },
+                {
+                    "pane_id": "wB:pAUTH", "tab_id": "wB:tAU", "agent": "omp", "agent_status": "blocked",
+                    "terminal_title": "auth", "terminal_title_stripped": "auth", "cwd": td,
+                    "agent_session": {"kind": "path", "value": sp_auth},
+                },
+                {
+                    "pane_id": "wB:pOLDERR", "tab_id": "wB:tOE", "agent": "omp", "agent_status": "done",
+                    "terminal_title": "old", "terminal_title_stripped": "old", "cwd": td,
+                    "agent_session": {"kind": "path", "value": sp_old_err},
+                },
+            ]
+            tabs = [{"tab_id": p["tab_id"], "label": p["terminal_title"], "number": i + 1} for i, p in enumerate(panes)]
+
+            def fake_run(cmd, timeout=15):
+                if cmd[:3] == ["herdr", "pane", "list"]:
+                    return 0, json.dumps({"result": {"panes": panes}})
+                if cmd[:3] == ["herdr", "tab", "list"]:
+                    return 0, json.dumps({"result": {"tabs": tabs}})
+                if cmd[:2] == ["ps", "-eo"]:
+                    return 0, ""
+                if cmd[:3] == ["herdr", "pane", "process-info"]:
+                    return 0, json.dumps({"result": {"process_info": {"shell_pid": 500, "foreground_processes": [{"name": "omp", "pid": 501}]}}})
+                if cmd[:3] == ["herdr", "agent", "read"]:
+                    return 0, ""
+                return 1, ""
+
+            br.run = fake_run
+            rows = br.jobs()
+            by_id = {r["id"]: r for r in rows}
+
+            self.assertEqual(by_id["wB:pE2BIG"]["status"], "crashed")
+            self.assertEqual(by_id["wB:pE2BIG"]["turn"], "crashed")
+            self.assertIn("E2BIG: argument list too long", by_id["wB:pE2BIG"]["error"])
+            self.assertNotIn("/home/owner", by_id["wB:pE2BIG"]["error"])
+
+            # Braille spinner active -> stays working, not crashed
+            self.assertEqual(by_id["wB:pSPIN"]["status"], "working")
+            self.assertNotEqual(by_id["wB:pSPIN"]["turn"], "crashed")
+
+            # Sign-in 401 -> stays blocked, not crashed
+            self.assertEqual(by_id["wB:pAUTH"]["status"], "blocked")
+            self.assertNotEqual(by_id["wB:pAUTH"]["turn"], "crashed")
+
+            # Non-crashedToShell crashed pane older than DONE_KEEP_H ages out
+            self.assertNotIn("wB:pOLDERR", by_id)
+
 
 if __name__ == "__main__":
     unittest.main()

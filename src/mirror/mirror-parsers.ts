@@ -423,7 +423,13 @@ export function sessionEvents(chunk: Buffer, now = Date.now()): { events: Sessio
       if (stopReason === "stop") events.push({ kind: "reply", ts, text: assistantText(content), ...(e.id ? { entryId: e.id } : {}) });
       else if (stopReason === "aborted" || stopReason === "error" || stopReason === "length") {
         const err = e.message.errorMessage;
-        events.push({ kind: "stopped", ts, reason: stopReason, error: stopReason === "error" && typeof err === "string" ? err.slice(0, 500) : undefined });
+        events.push({
+          kind: "stopped",
+          ts,
+          reason: stopReason,
+          error: stopReason === "error" && typeof err === "string" ? err.slice(0, 500) : undefined,
+          ...(e.id ? { entryId: e.id } : {}),
+        });
       }
     } catch {}
   }

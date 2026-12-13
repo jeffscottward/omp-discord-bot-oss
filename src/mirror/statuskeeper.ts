@@ -8,7 +8,7 @@ import { moveDelay } from "../board/masterqueue.ts";
 
 /** True for the text of a pane status card (src/mirror.ts renderProgress). */
 export function isStatusCard(text: string): boolean {
-  return /^(⚙️|✅|⏹️) \*\*[^\n]+?\*\* · (working|turn finished|turn stopped)/.test(text);
+  return /^(⚙️|✅|⏹️|❌) \*\*[^\n]+?\*\* · (working|turn finished|turn stopped|Crashed)/.test(text);
 }
 
 /**

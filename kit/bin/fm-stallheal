@@ -54,10 +54,12 @@ STOPPED_MIN = 90  # "Stopped waiting": longer than the 3600 s bash job limit, so
 RATELIMIT_MIN = int(os.environ.get("FM_STALL_RATELIMIT_MIN") or 5)
 TRANSIENT_MIN = int(os.environ.get("FM_STALL_TRANSIENT_MIN") or 2)
 AG_DISABLED_MIN = int(os.environ.get("FM_STALL_AG_DISABLED_MIN") or 2)
+TURN1_ERROR_MIN = float(os.environ.get("FM_STALL_TURN1_ERROR_MIN") or 1)
 CRASH_MIN = int(os.environ.get("FM_STALL_CRASH_MIN") or 2)
 MAX_RL_HEALS = 2  # max 429 heals (resumes + requeues combined) per card per 6 h
 MAX_TRANSIENT_HEALS = int(os.environ.get("FM_STALL_MAX_TRANSIENT_HEALS") or 5)  # max transient staging heals per card per 6 h
 MAX_AG_DISABLED_HEALS = int(os.environ.get("FM_STALL_MAX_AG_DISABLED_HEALS") or 3)
+MAX_E2BIG_HEALS = int(os.environ.get("FM_STALL_MAX_E2BIG_HEALS") or 1)
 MAX_CRASH_HEALS = int(os.environ.get("FM_STALL_MAX_CRASH_HEALS") or 2)
 STORM_WINDOW_S = int(os.environ.get("FM_STALL_STORM_WINDOW_S") or 900)
 STORM_THRESHOLD = int(os.environ.get("FM_STALL_STORM_THRESHOLD") or 2)
@@ -353,6 +355,29 @@ def pane_transient_error(pane_id, live_pane, cmdlog=None):
     return tr, st.st_mtime
 
 
+def pane_turn1_error(pane_id, live_pane, cmdlog=None):
+    """Return (t1_dict, session_mtime_s) when `live_pane` died on turn 1 (0 tool calls) with stopReason=='error'
+    (card dead-channel-e2big-error-guard), else (None, 0.0)."""
+    if not live_pane:
+        return None, 0.0
+    if fm_panes.SPINNER.search(live_pane.get("terminal_title") or ""):
+        return None, 0.0
+    sp = fm_panes.session_path(live_pane)
+    if not sp:
+        return None, 0.0
+    try:
+        st = os.stat(sp)
+    except OSError:
+        return None, 0.0
+    t1 = fm_panes.session_turn1_error(sp, st)
+    if not t1:
+        return None, 0.0
+    files = fm_panes.omp_open_sessions(pane_fg(pane_id, cmdlog))
+    if files and os.path.realpath(sp) not in {os.path.realpath(f) for f in files}:
+        return None, 0.0
+    return t1, st.st_mtime
+
+
 def stall(card, rj, focused, now, healed=(), shared=(), pane_map=None, cmdlog=None):
     """(pane job, idle seconds, reason, err_dict|None, active_s) when the card's job pane is stalled,
     429-dead, or dead on a transient provider staging error, else None."""
@@ -373,7 +398,7 @@ def stall(card, rj, focused, now, healed=(), shared=(), pane_map=None, cmdlog=No
         last = max(active_s, float(card.get("beat") or 0) / 1000)
         if not active_s or now - last < AG_DISABLED_MIN * 60:
             return None
-        if j.get("status") not in ("working", "blocked", "idle", "done"):
+        if j.get("status") not in ("working", "blocked", "idle", "done", "crashed"):
             return None
         if receipt_after(card["id"], iso_s(j.get("started")) or last - 1):
             return None  # fm-autoclear applies the receipt
@@ -388,7 +413,7 @@ def stall(card, rj, focused, now, healed=(), shared=(), pane_map=None, cmdlog=No
         last = max(active_s, float(card.get("beat") or 0) / 1000)
         if not active_s or now - last < RATELIMIT_MIN * 60:
             return None
-        if j.get("status") not in ("working", "blocked", "idle", "done"):
+        if j.get("status") not in ("working", "blocked", "idle", "done", "crashed"):
             return None
         if receipt_after(card["id"], iso_s(j.get("started")) or last - 1):
             return None  # fm-autoclear applies the receipt
@@ -403,7 +428,7 @@ def stall(card, rj, focused, now, healed=(), shared=(), pane_map=None, cmdlog=No
         last = max(active_s, float(card.get("beat") or 0) / 1000)
         if not active_s or now - last < TRANSIENT_MIN * 60:
             return None
-        if j.get("status") not in ("working", "blocked", "idle", "done"):
+        if j.get("status") not in ("working", "blocked", "idle", "done", "crashed"):
             return None
         if receipt_after(card["id"], iso_s(j.get("started")) or last - 1):
             return None  # fm-autoclear applies the receipt
@@ -412,6 +437,22 @@ def stall(card, rj, focused, now, healed=(), shared=(), pane_map=None, cmdlog=No
         who = f"{prov}/{mod}" if mod and not str(mod).startswith(str(prov) + "/") else (mod or prov)
         why = f"transient provider staging error on {who} ({tr.get('error')})"
         return j, int(now - last), why, tr, active_s
+    t1, t1_active_s = pane_turn1_error(j["id"], (pane_map or {}).get(j["id"]), cmdlog)
+    if t1:
+        active_s = t1_active_s or iso_s(j.get("active"))
+        last = max(active_s, float(card.get("beat") or 0) / 1000)
+        if not active_s or now - last < TURN1_ERROR_MIN * 60:
+            return None
+        if j.get("status") not in ("working", "blocked", "idle", "done", "crashed"):
+            return None
+        if receipt_after(card["id"], iso_s(j.get("started")) or last - 1):
+            return None  # fm-autoclear applies the receipt
+        why = (
+            f"turn-1 E2BIG agy crash ({t1.get('error')})"
+            if t1.get("kind") == "e2big-agy"
+            else f"turn-1 crash ({t1.get('error')})"
+        )
+        return j, int(now - last), why, t1, active_s
     if not j.get("boat") and not j.get("isBoat"):
         crash_hit, crash_active_s = pane_crashed_shell(
             j["id"], (pane_map or {}).get(j["id"]), cmdlog, now=now, spawn_ts_s=iso_s(j.get("started")) or None
@@ -468,7 +509,7 @@ def stall(card, rj, focused, now, healed=(), shared=(), pane_map=None, cmdlog=No
         return None  # a tool call or OMP's own live wait for background jobs is in flight
     if working and ts != "stopped":
         return None  # only the "Stopped waiting" screen proves a working pane is dead (build-running screen_turn)
-    if not working and j.get("status") not in ("idle", "done"):
+    if not working and j.get("status") not in ("idle", "done", "crashed"):
         return None  # blocked (open menu), unknown: not ours
     why = ("turn ended while Herdr shows working (Stopped waiting: background jobs never resumed it)"
            if j.get("status") == "working" else f"pane {j.get('status')}")
@@ -1140,6 +1181,7 @@ def main():
     st = load_state()
     st.setdefault("resumes", {}); st.setdefault("healed", {}); st.setdefault("rl_heals", {})
     st.setdefault("transient_heals", {}); st.setdefault("ag_disabled_heals", {}); st.setdefault("ag_disabled_flags", {})
+    st.setdefault("e2big_heals", {})
     st.setdefault("crash_heals", {}); st.setdefault("crash_storm", []); st.setdefault("crash_escalated", {})
     st["healed"] = {k: v for k, v in st["healed"].items() if now - v < 86400}
     st["ag_disabled_flags"] = {
@@ -1637,6 +1679,169 @@ def main():
             else:
                 log(f"{cid}: fm-spawn failed rc={rc} after staging-dead close: {out.strip()[-300:]}")
                 needs_check(card, idle_s, why + f"; auto-resume spawn failed (rc {rc})", cmdlog, from_state=from_cas, j=j)
+            continue
+
+        # ---- Turn-1 crash & E2BIG agy fast watchdog path (card dead-channel-e2big-error-guard) ----
+        if rl is not None and rl.get("kind") in ("e2big-agy", "turn1-error"):
+            is_e2big = rl.get("kind") == "e2big-agy"
+            err_short = str(rl.get("error") or "turn-1 error")
+            e2big_past = [t for t in st["e2big_heals"].get(cid, []) if now - t < RESUME_EVERY_S]
+            if DRY:
+                if not rec:
+                    plan_act = "partial (not fm-spawn)" if orig_s == "running" else "skip (not fm-spawn)"
+                elif orig_s == "partial" and (
+                    card.get("q")
+                    or str(card.get("action") or "").strip()
+                    or any(tok in str(card.get("n") or "") for tok in STOP_NOTE_MARKERS)
+                ):
+                    plan_act = "close+unlink (keep partial stop/owner state)"
+                elif is_e2big and len(e2big_past) < MAX_E2BIG_HEALS:
+                    hold = admission(card, now, usage=cached_usage, disk=cached_disk)
+                    if hold:
+                        plan_act = f"close+unlink -> planned/held ({hold})"
+                    else:
+                        ps = pool_fn(ANTIGRAVITY_DISABLED_FALLBACK_MODEL)
+                        if ps is not None and ps[0] > 0:
+                            plan_act = f"close+unlink -> respawn once on {ANTIGRAVITY_DISABLED_FALLBACK_MODEL} ({ps[0]}/{ps[1]} Claude usable)"
+                        else:
+                            plan_act = "close+unlink -> partial (Anthropic quota unavailable)"
+                else:
+                    plan_act = f"close+unlink -> partial (❌ Turn crashed: {err_short})"
+                log(f"{cid}: turn1-crash pane {j['id']} idle {idle_s // 60} min ({why}); would {plan_act}")
+                continue
+            if not rec:
+                if orig_s == "running":
+                    acted += 1
+                    note = f"❌ Turn crashed: {err_short} (pane not made by fm-spawn; {NEEDS})"
+                    rc_set, _ = run([os.path.join(BIN, "fm"), "set", cid, "partial", note, "--from", "running"], cmdlog, timeout=15)
+                    if rc_set == 0:
+                        ch, pane = _job_channel(j=j, card=card)
+                        post(fm_status_msg.format_status_message(
+                            "❌ **Turn-1 crash — moved to In progress**",
+                            card_id=cid, channel_id=ch, pane_id=pane, prs=pr_urls(card),
+                            reason=f"{why}; pane not made by fm-spawn, not closed",
+                        ))
+                continue
+            acted += 1
+            from_cas = "running,partial" if orig_s == "running" else orig_s
+            rc, _ = run(["herdr", "pane", "close", j["id"]], cmdlog, timeout=15)
+            if rc != 0:
+                log(f"{cid}: closing turn1-crashed pane {j['id']} failed (rc={rc})")
+                if orig_s == "running":
+                    note = f"❌ Turn crashed: {err_short} (could not close dead pane; {NEEDS})"
+                    run([os.path.join(BIN, "fm"), "set", cid, "partial", note, "--from", from_cas], cmdlog, timeout=15)
+                continue
+            st["healed"][j["id"]] = now
+            save_state(st)
+            gone_wait(j["id"], cmdlog)
+            run([os.path.join(BIN, "fm"), "field", cid, "job", "-"], cmdlog, timeout=15)
+
+            if orig_s == "partial" and (
+                card.get("q")
+                or str(card.get("action") or "").strip()
+                or any(tok in str(card.get("n") or "") for tok in STOP_NOTE_MARKERS)
+            ):
+                log(f"{cid}: closed turn1-crashed pane {j['id']} and unlinked job; kept partial owner/stop state")
+                ch, pane = _job_channel(j=j, card=card)
+                post(fm_status_msg.format_status_message(
+                    "🧹 **Closed turn-1 crashed pane**",
+                    card_id=cid, channel_id=ch, pane_id=pane, prs=pr_urls(card),
+                    reason=f"{why}; unlinked job, partial owner/stop state kept",
+                ))
+                continue
+
+            if is_e2big and len(e2big_past) < MAX_E2BIG_HEALS:
+                hold = admission(card, now, usage=cached_usage, disk=cached_disk)
+                if hold:
+                    note = f"🔁 Turn-1 E2BIG pane {j['id']} closed ({why}); waits: {hold}"
+                    set_rc, set_out = run([os.path.join(BIN, "fm"), "set", cid, "planned", note, "--from", from_cas], cmdlog, timeout=15)
+                    if set_rc != 0:
+                        log(f"{cid}: fm set planned (e2big admission hold) failed (rc={set_rc}): {set_out.strip()[:200]}; skipping post")
+                        continue
+                    task = write_resume_task(card, j, rec, idle_s, why, now, route_why=hold, kind_tag="e2big")
+                    if task:
+                        run([os.path.join(BIN, "fm"), "field", cid, "task", task], cmdlog, timeout=15)
+                    ch, pane = _job_channel(j=j, card=card)
+                    post(fm_status_msg.format_status_message(
+                        "🧹 **Closed E2BIG turn-1 pane**",
+                        card_id=cid, channel_id=ch, pane_id=pane, prs=pr_urls(card),
+                        reason=f"{why}; waits: {hold}",
+                    ))
+                    continue
+
+                ps = pool_fn(ANTIGRAVITY_DISABLED_FALLBACK_MODEL)
+                if ps is not None and ps[0] > 0:
+                    usable, total, _ = ps
+                    st["e2big_heals"][cid] = e2big_past + [now]
+                    save_state(st)
+                    cwd = rec.get("cwd") or os.path.expanduser(j.get("cwd") or "~")
+                    route_why = (f"turn-1 E2BIG agy crash; auto-fallback to {ANTIGRAVITY_DISABLED_FALLBACK_MODEL} "
+                                 f"({usable}/{total} Claude account(s) usable)")
+                    task = write_resume_task(card, j, rec, idle_s, why, now, route_why=route_why, kind_tag="e2big")
+                    spawn_task = task or _existing_task_path(card, rec)
+                    if not spawn_task:
+                        note = f"❌ Turn crashed: {err_short} (could not write resume task; {NEEDS})"
+                        run([os.path.join(BIN, "fm"), "set", cid, "partial", note, "--from", from_cas], cmdlog, timeout=15)
+                        continue
+                    label = re.sub(r"\s*\(resume\)$", "", rec.get("label") or j.get("tabLabel") or cid) + " (resume)"
+                    iso_args = resume_isolate_args(rec, card)
+                    cmd = [os.path.join(BIN, "fm-spawn"), "--label", label, "--cwd", cwd,
+                           "--task", spawn_task, "--card", cid, "--no-worktree",
+                           "--model", ANTIGRAVITY_DISABLED_FALLBACK_MODEL] + (
+                           ["--stack", rec["stack"]] if rec.get("stack") else []) + iso_args
+                    spawn_to = 60 if cmdlog else max(15, min(60, int(TICK_BUDGET_S - (time.monotonic() - t0))))
+                    rc, out = run(cmd, cmdlog, timeout=spawn_to)
+                    if rc == 7:
+                        time.sleep(0 if cmdlog else 15)
+                        spawn_to = 60 if cmdlog else max(15, min(60, int(TICK_BUDGET_S - (time.monotonic() - t0))))
+                        rc, out = run(cmd, cmdlog, timeout=spawn_to)
+                    if rc in (0, 6):
+                        run([os.path.join(BIN, "fm"), "field", cid, "model", ANTIGRAVITY_DISABLED_FALLBACK_MODEL], cmdlog, timeout=15)
+                        log(f"{cid}: auto-recovered turn-1 E2BIG crash on {ANTIGRAVITY_DISABLED_FALLBACK_MODEL} "
+                            f"(pane {j['id']} closed; {usable}/{total} Claude usable; task {spawn_task}; rc {rc})")
+                        ch, pane = _job_channel(j=j, card=card, spawn_out=out)
+                        post(fm_status_msg.format_status_message(
+                            f"🔁 **Auto-recovered turn-1 E2BIG crash on {ANTIGRAVITY_DISABLED_FALLBACK_MODEL}**",
+                            card_id=cid, channel_id=ch, pane_id=pane, prs=pr_urls(card),
+                            reason=f"{why}; {usable}/{total} Claude account(s) usable",
+                        ))
+                        continue
+                    if rc in (4, 8, fm_disk.EXIT_DISK_LOW):
+                        note = (f"🔁 Requeued on {ANTIGRAVITY_DISABLED_FALLBACK_MODEL} after turn-1 E2BIG crash "
+                                f"({why}; fm-spawn rc {rc}; pane {j['id']} closed; worktree {cwd})")
+                        set_rc, set_out = run([os.path.join(BIN, "fm"), "set", cid, "planned", note, "--from", from_cas], cmdlog, timeout=15)
+                        if set_rc == 0:
+                            run([os.path.join(BIN, "fm"), "field", cid, "model", ANTIGRAVITY_DISABLED_FALLBACK_MODEL], cmdlog, timeout=15)
+                            if task:
+                                run([os.path.join(BIN, "fm"), "field", cid, "task", task], cmdlog, timeout=15)
+                            ch, pane = _job_channel(j=j, card=card)
+                            post(fm_status_msg.format_status_message(
+                                f"📅 **Requeued on {ANTIGRAVITY_DISABLED_FALLBACK_MODEL} after turn-1 E2BIG crash**",
+                                card_id=cid, channel_id=ch, pane_id=pane, prs=pr_urls(card),
+                                reason=f"{why}; dead pane closed, fm-spawn rc {rc}",
+                            ))
+                        continue
+                    log(f"{cid}: fm-spawn failed rc={rc} after turn-1 E2BIG close: {out.strip()[-300:]}")
+                    note = f"❌ Turn crashed: {err_short} (Opus fallback spawn failed rc {rc}; {NEEDS})"
+                    run([os.path.join(BIN, "fm"), "set", cid, "partial", note, "--from", from_cas], cmdlog, timeout=15)
+                    continue
+
+            # Non-E2BIG turn-1 error, E2BIG retry cap reached, or Anthropic quota unavailable -> move out of running immediately.
+            suffix = " (Anthropic quota unavailable)" if (is_e2big and len(e2big_past) < MAX_E2BIG_HEALS) else (
+                f" (E2BIG fallback cap {MAX_E2BIG_HEALS}/6h reached)" if is_e2big else ""
+            )
+            note = f"❌ Turn crashed: {err_short}{suffix}; dead pane {j['id']} closed; {NEEDS}"
+            set_rc, set_out = run([os.path.join(BIN, "fm"), "set", cid, "partial", note, "--from", from_cas], cmdlog, timeout=15)
+            if set_rc == 0:
+                log(f"{cid}: moved turn-1 crashed card to partial (pane {j['id']} closed; {why})")
+                ch, pane = _job_channel(j=j, card=card)
+                post(fm_status_msg.format_status_message(
+                    "❌ **Turn-1 crash — moved to In progress**",
+                    card_id=cid, channel_id=ch, pane_id=pane, prs=pr_urls(card),
+                    reason=f"{why}{suffix}; dead pane closed",
+                ))
+            else:
+                log(f"{cid}: fm set partial (turn1-crash) failed (rc={set_rc}): {set_out.strip()[:200]}")
             continue
 
         # ---- Terminal 429 dead pane path ----
@@ -3050,6 +3255,89 @@ def test():
            "write_resume_task returns None on OSError instead of raising")
     finally:
         globals()["RESUME_DIR"] = old_rdir
+
+    # ---- Turn-1 E2BIG & generic crash fast watchdog tests (card dead-channel-e2big-error-guard) ----
+    # 10. Turn-1 E2BIG agy crash (<2 min quiet, status="crashed") -> closes dead pane and respawns ONCE on Opus 5.5
+    now_e1 = now_cr8 + 600
+    s_e2big = os.path.join(d2, "turn1_e2big.jsonl")
+    with open(s_e2big, "w") as f:
+        f.write(json.dumps({"type": "session", "timestamp": iso(now_e1 - 95)}) + "\n")
+        f.write(json.dumps({"type": "message", "message": {"role": "user", "content": [{"type": "text", "text": "do task"}]}}) + "\n")
+        f.write(json.dumps({"type": "message", "message": {
+            "role": "assistant", "content": [], "provider": "antigravity-cli", "model": "gemini-4-neon",
+            "stopReason": "error", "errorMessage": "E2BIG: argument list too long, posix_spawn '/home/u/.omp/antigravity-cli/bin/1.5.30/agy'",
+        }}) + "\n")
+    os.utime(s_e2big, (now_e1 - 90, now_e1 - 90))
+    with open(os.path.join(d2, "spawned.jsonl"), "a") as f:
+        f.write(json.dumps({"pane": "wB:pE2A", "card": "c-e2big-1", "label": "gr-retell",
+                            "cwd": "/w/gr-os", "stack": "example-org", "tsMs": int((now_e1 - 100) * 1000)}) + "\n")
+    rj2["jobs"] = [{
+        "id": "wB:pE2A", "tab": "tE2A", "tabLabel": "gr-retell", "status": "crashed",
+        "turn": "crashed", "error": "E2BIG: argument list too long", "started": iso(now_e1 - 95),
+        "active": iso(now_e1 - 90), "cwd": "/w/gr-os", "tasks": [],
+    }]
+    items2 = {"items": [{"id": "c-e2big-1", "s": "running", "job": "wB:pE2A"}]}
+    json.dump(items2, open(os.path.join(d2, "items.json"), "w"))
+    cmds_e2_1 = go2(now_e1, {
+        "FM_STALL_PANES": json.dumps([{"pane_id": "wB:pE2A", "agent": "omp", "agent_status": "done",
+                                       "agent_session": {"kind": "path", "value": s_e2big}, "terminal_title": "gr-retell"}]),
+        "FM_STALL_POOL": json.dumps({"usable": 2, "total": 3, "earliestResetMs": None}),
+    })
+    ok(any(c[:3] == ["herdr", "pane", "close"] and c[3] == "wB:pE2A" for c in cmds_e2_1)
+       and any("fm-spawn" in c[0] and "--model" in c and ANTIGRAVITY_DISABLED_FALLBACK_MODEL in c for c in cmds_e2_1)
+       and any(len(c) >= 5 and c[1:5] == ["field", "c-e2big-1", "model", ANTIGRAVITY_DISABLED_FALLBACK_MODEL] for c in cmds_e2_1),
+       f"turn-1 E2BIG agy crash (<2 min) closes pane and respawns on Opus 5.5: {cmds_e2_1}")
+
+    # 11. Second E2BIG crash on the same card within 6h (retry cap 1) -> transitions to partial (❌ Turn crashed), no respawn
+    now_e2 = now_e1 + 180
+    os.utime(s_e2big, (now_e2 - 90, now_e2 - 90))
+    with open(os.path.join(d2, "spawned.jsonl"), "a") as f:
+        f.write(json.dumps({"pane": "wB:pE2B", "card": "c-e2big-1", "label": "gr-retell (resume)",
+                            "cwd": "/w/gr-os", "stack": "example-org", "tsMs": int((now_e2 - 100) * 1000)}) + "\n")
+    rj2["jobs"] = [{
+        "id": "wB:pE2B", "tab": "tE2B", "tabLabel": "gr-retell", "status": "crashed",
+        "turn": "crashed", "error": "E2BIG: argument list too long", "started": iso(now_e2 - 95),
+        "active": iso(now_e2 - 90), "cwd": "/w/gr-os", "tasks": [],
+    }]
+    items2 = {"items": [{"id": "c-e2big-1", "s": "running", "job": "wB:pE2B"}]}
+    json.dump(items2, open(os.path.join(d2, "items.json"), "w"))
+    cmds_e2_2 = go2(now_e2, {
+        "FM_STALL_PANES": json.dumps([{"pane_id": "wB:pE2B", "agent": "omp", "agent_status": "done",
+                                       "agent_session": {"kind": "path", "value": s_e2big}, "terminal_title": "gr-retell"}]),
+        "FM_STALL_POOL": json.dumps({"usable": 2, "total": 3, "earliestResetMs": None}),
+    })
+    ok(not any("fm-spawn" in c[0] for c in cmds_e2_2)
+       and any(len(c) >= 5 and c[1:4] == ["set", "c-e2big-1", "partial"] and "❌ Turn crashed:" in c[4] for c in cmds_e2_2),
+       f"second turn-1 E2BIG crash hits retry cap and moves to partial: {cmds_e2_2}")
+
+    # 12. Non-E2BIG turn-1 error -> immediately moves out of running to partial (❌ Turn crashed: <err>) within 2 min
+    now_e3 = now_e2 + 180
+    s_t1_gen = os.path.join(d2, "turn1_gen.jsonl")
+    with open(s_t1_gen, "w") as f:
+        f.write(json.dumps({"type": "session", "timestamp": iso(now_e3 - 95)}) + "\n")
+        f.write(json.dumps({"type": "message", "message": {"role": "user", "content": "start"}}) + "\n")
+        f.write(json.dumps({"type": "message", "message": {
+            "role": "assistant", "content": [], "stopReason": "error", "errorMessage": "Malformed tool schema rejected",
+        }}) + "\n")
+    os.utime(s_t1_gen, (now_e3 - 80, now_e3 - 80))
+    with open(os.path.join(d2, "spawned.jsonl"), "a") as f:
+        f.write(json.dumps({"pane": "wB:pT1G", "card": "c-t1-gen", "label": "t1-gen",
+                            "cwd": "/w/t1-gen", "stack": "discord", "tsMs": int((now_e3 - 100) * 1000)}) + "\n")
+    rj2["jobs"] = [{
+        "id": "wB:pT1G", "tab": "tT1G", "tabLabel": "t1-gen", "status": "crashed",
+        "turn": "crashed", "error": "Malformed tool schema rejected", "started": iso(now_e3 - 95),
+        "active": iso(now_e3 - 80), "cwd": "/w/t1-gen", "tasks": [],
+    }]
+    items2 = {"items": [{"id": "c-t1-gen", "s": "running", "job": "wB:pT1G"}]}
+    json.dump(items2, open(os.path.join(d2, "items.json"), "w"))
+    cmds_t1_gen = go2(now_e3, {
+        "FM_STALL_PANES": json.dumps([{"pane_id": "wB:pT1G", "agent": "omp", "agent_status": "done",
+                                       "agent_session": {"kind": "path", "value": s_t1_gen}, "terminal_title": "t1-gen"}]),
+    })
+    ok(any(c[:3] == ["herdr", "pane", "close"] and c[3] == "wB:pT1G" for c in cmds_t1_gen)
+       and not any("fm-spawn" in c[0] for c in cmds_t1_gen)
+       and any(len(c) >= 5 and c[1:4] == ["set", "c-t1-gen", "partial"] and "❌ Turn crashed: Malformed tool schema rejected" in c[4] for c in cmds_t1_gen),
+       f"non-E2BIG turn-1 error closes pane and moves to partial immediately: {cmds_t1_gen}")
 
     print("fm-stallheal tests: " + ("OK" if not fails else "FAILED\n  " + "\n  ".join(map(str, fails))))
     return 1 if fails else 0

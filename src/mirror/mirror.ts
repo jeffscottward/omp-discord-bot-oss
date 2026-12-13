@@ -56,8 +56,26 @@ export * from "./mirror-progress.ts";
 const FILE = "src/mirror.ts";
 const MAP_FILE = join(STATE_DIR, "agents.json");
 const PRUNE_EVERY_MS = 24 * 3600_000;
+/** First-sight turn-1 crash recency window (card dead-channel-e2big-error-guard). */
+const FIRST_SIGHT_ERROR_MS = 5 * 60_000;
 const GITHUB = join(homedir(), "Github");
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), "[mirror]", ...a);
+
+/** Prefix for standalone turn-crash notices posted to mirrored channels (checked in src/main.ts post()). */
+export const TURN_CRASH_PREFIX = "❌ **Agent turn crashed**";
+
+/** Sanitize an assistant turn crash error for Discord: single line, no mentions or backticks, preserve `_` and `/`. */
+export function sanitizeCrashError(error?: string, maxLen = 300): string {
+  const cleaned = (error ?? "")
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/`/g, "'")
+    .replace(/<@[!&]?\d+>/g, "[mention]")
+    .replace(/@/g, "@\u200b")
+    .trim();
+  if (!cleaned) return "unknown error";
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned;
+}
 
 export class Mirror {
   entries: MirrorEntry[] = [];
@@ -456,13 +474,14 @@ export class Mirror {
     );
     if (Exit.isSuccess(loadExit)) {
       this.entries = loadExit.value.map(
-        ({ machine, paneId, tabId, workspace, tab, name, channelId, archived, cwd, sessionFile, offset, progress, watch, wait, threadOnly, boat, boatModel, sandboxId }) =>
+        ({ machine, paneId, tabId, workspace, tab, name, channelId, archived, cwd, sessionFile, offset, progress, watch, wait, threadOnly, boat, boatModel, sandboxId, lastErrorKey }) =>
           ({
             machine, paneId, tabId, workspace, tab, name, channelId, archived, cwd, sessionFile, offset, progress, watch, wait,
             ...(threadOnly ? { threadOnly } : {}),
             ...(boat ? { boat } : {}),
             ...(boatModel ? { boatModel } : {}),
             ...(sandboxId ? { sandboxId } : {}),
+            ...(lastErrorKey ? { lastErrorKey } : {}),
           }),
       );
       turboLog(
@@ -1020,6 +1039,7 @@ export class Mirror {
       }
       if (e.sessionFile !== p.sessionFile) {
         e.offset = undefined; // new session: mirror from now on
+        e.lastErrorKey = undefined;
         this.#halt(e, "new session");
       }
       Object.assign(e, { paneId: p.paneId, tabId: p.tabId, workspace: p.workspace, tab: p.tab, name: p.name, cwd: p.cwd, sessionFile: p.sessionFile, archived: false, boat: p.boat, boatModel: p.boat ? (p.boatModel ?? e.boatModel) : undefined, ...(p.boat ? {} : { sandboxId: undefined }) });
@@ -1472,12 +1492,22 @@ export class Mirror {
         const r = await this.#read(e, start ?? 0);
         if (!r) continue;
         if (start === undefined || r.size < start) {
+          const isFirstSight = start === undefined;
           e.offset = r.size; // first sight or truncated: start mirroring from here
           if (onWatch) e.watch = { ...freshWatch(now()), size: r.size };
+          // Card dead-channel-e2big-error-guard: if a brand-new session crashed on turn 1 before our first poll
+          // (e.g. 5s after fm-spawn), still post the visible error notice once (deduped by lastErrorKey).
+          if (isFirstSight && r.size > 0 && r.size <= MAX_TAIL_BYTES && r.chunk.length) {
+            const firstEvs = sessionEvents(r.chunk, now()).events;
+            const lastLife = [...firstEvs].reverse().find((ev) => ev.kind === "turn" || ev.kind === "step" || ev.kind === "reply" || ev.kind === "stopped");
+            if (lastLife?.kind === "stopped" && lastLife.reason === "error" && Math.abs(now() - lastLife.ts) <= FIRST_SIGHT_ERROR_MS) {
+              await this.#postTurnError(e, lastLife, post);
+            }
+          }
           dirty = true;
           continue;
         }
-        const { events, consumed } = r.chunk.length ? sessionEvents(r.chunk) : { events: [], consumed: 0 };
+        const { events, consumed } = r.chunk.length ? sessionEvents(r.chunk, now()) : { events: [], consumed: 0 };
         if (onWatch && (await this.#watch(e, events, r.size, onWatch, now()))) dirty = true;
         // Card job-subagents-line: list the turn's subagents (rig session files only; remote hosts are skipped).
         if (status && e.machine === "rig" && e.progress?.state === "working" && e.progress.count > 0) {
@@ -1513,6 +1543,10 @@ export class Mirror {
           if (ev.kind === "reply" && ev.text && !(this.firstmateId && e.channelId === this.firstmateId)) {
             await this.#toPane(e, () => post(e.channelId, `🖥️ **${e.tab}** · terminal reply\n${ev.text}`)).catch((err: Error) => log(`post failed: ${err.message}`));
           }
+          // Card dead-channel-e2big-error-guard: always surface turn-crash errors visibly, even on turn-1 (p null / count === 0).
+          if (ev.kind === "stopped" && ev.reason === "error") {
+            if (await this.#postTurnError(e, ev, post)) dirty = true;
+          }
           if (onWait) await this.#waitEvent(e, ev, events.slice(n + 1), answered, onWait, now());
         }
         // Prompt rig status card on turn start when model/task is already known (and the turn is still working after this chunk).
@@ -1525,6 +1559,26 @@ export class Mirror {
       if (dirty) this.save();
       this.#tailing = false;
     }
+  }
+
+  /** Post a visible crash notice once per session error entry (deduped across polls and bot restarts via lastErrorKey). */
+  async #postTurnError(
+    e: MirrorEntry,
+    ev: Extract<SessionEvent, { kind: "stopped" }>,
+    post: (channelId: string, text: string) => Promise<void>,
+  ): Promise<boolean> {
+    if (this.firstmateId && e.channelId === this.firstmateId) return false;
+    const cleanErr = sanitizeCrashError(ev.error);
+    const key = `${e.sessionFile ?? e.paneId}:${ev.entryId ?? `${ev.ts}:${cleanErr.slice(0, 80)}`}`;
+    if (e.lastErrorKey === key) return false;
+    let ok = true;
+    await this.#toPane(e, () => post(e.channelId, `${TURN_CRASH_PREFIX} (\`error\`): ${cleanErr}`)).catch((err: Error) => {
+      ok = false;
+      log(`crash notice post failed: ${err.message}`);
+    });
+    if (!ok) return false;
+    e.lastErrorKey = key;
+    return true;
   }
 
   /** Orca #2: open or close the pane's wait card for one session event. */

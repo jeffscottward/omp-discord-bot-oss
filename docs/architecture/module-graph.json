@@ -6,11 +6,11 @@
   "monolithsOver500": [
     {
       "path": "src/main.ts",
-      "lines": 8988
+      "lines": 8994
     },
     {
       "path": "src/mirror/mirror.ts",
-      "lines": 1704
+      "lines": 1758
     },
     {
       "path": "src/jobs/jobqueue.ts",
@@ -172,7 +172,7 @@
   "clusters": {
     "src": {
       "modules": 5,
-      "lines": 10413
+      "lines": 10419
     },
     "src/ask": {
       "modules": 21,
@@ -208,7 +208,7 @@
     },
     "src/mirror": {
       "modules": 11,
-      "lines": 3299
+      "lines": 3369
     },
     "src/ops": {
       "modules": 18,
@@ -340,7 +340,7 @@
       "path": "src/main.ts",
       "fanOut": 148,
       "fanIn": 0,
-      "lines": 8988
+      "lines": 8994
     },
     {
       "path": "src/board/masterqueue-render.ts",
@@ -352,7 +352,7 @@
       "path": "src/mirror/mirror.ts",
       "fanOut": 17,
       "fanIn": 2,
-      "lines": 1704
+      "lines": 1758
     },
     {
       "path": "src/http.ts",
@@ -2036,7 +2036,7 @@
     {
       "path": "src/main.ts",
       "cluster": "src",
-      "lines": 8988,
+      "lines": 8994,
       "imports": [
         "src/ask/answershadow.ts",
         "src/ask/approvals.ts",
@@ -2299,7 +2299,7 @@
     {
       "path": "src/mirror/mirror-parsers.ts",
       "cluster": "src/mirror",
-      "lines": 481,
+      "lines": 487,
       "imports": [
         "src/config.ts",
         "src/jobs/quickreply.ts",
@@ -2313,7 +2313,7 @@
     {
       "path": "src/mirror/mirror-progress.ts",
       "cluster": "src/mirror",
-      "lines": 140,
+      "lines": 148,
       "imports": [
         "src/jobs/heartbeat.ts",
         "src/mirror/hostlabel.ts",
@@ -2326,7 +2326,7 @@
     {
       "path": "src/mirror/mirror-types.ts",
       "cluster": "src/mirror",
-      "lines": 144,
+      "lines": 146,
       "imports": [
         "src/core/turbo-log.ts",
         "src/jobs/quickreply.ts"
@@ -2344,7 +2344,7 @@
     {
       "path": "src/mirror/mirror.ts",
       "cluster": "src/mirror",
-      "lines": 1704,
+      "lines": 1758,
       "imports": [
         "src/config.ts",
         "src/core/effect-runtime.ts",
