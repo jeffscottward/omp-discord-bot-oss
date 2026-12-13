@@ -24,13 +24,13 @@ Runs as the fm-tick step `stallheal` (every 5 min, 120 s timeout). Deterministic
      with a bounded `until` (<= 12 h), capped at MAX_RL_HEALS (2) per card per 6 h.
    - `planned` cards are left to `fm-spawn --close-finished` (single owner per card state).
 """
-import json, os, re, subprocess, sys, time, urllib.request
+import hashlib, html, json, os, re, shutil, subprocess, sys, time, urllib.request
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import fm_disk
 import fm_panes
 import fm_status_msg
-
 HOME = os.path.expanduser("~")
 FMDIR = os.environ.get("FM_DIR") or os.path.join(HOME, "Documents/reports/web/firstmate")
 ITEMS = os.environ.get("FM_ITEMS") or os.path.join(FMDIR, "items.json")
@@ -54,12 +54,22 @@ STOPPED_MIN = 90  # "Stopped waiting": longer than the 3600 s bash job limit, so
 RATELIMIT_MIN = int(os.environ.get("FM_STALL_RATELIMIT_MIN") or 5)
 TRANSIENT_MIN = int(os.environ.get("FM_STALL_TRANSIENT_MIN") or 2)
 AG_DISABLED_MIN = int(os.environ.get("FM_STALL_AG_DISABLED_MIN") or 2)
+CRASH_MIN = int(os.environ.get("FM_STALL_CRASH_MIN") or 2)
 MAX_RL_HEALS = 2  # max 429 heals (resumes + requeues combined) per card per 6 h
 MAX_TRANSIENT_HEALS = int(os.environ.get("FM_STALL_MAX_TRANSIENT_HEALS") or 5)  # max transient staging heals per card per 6 h
 MAX_AG_DISABLED_HEALS = int(os.environ.get("FM_STALL_MAX_AG_DISABLED_HEALS") or 3)
+MAX_CRASH_HEALS = int(os.environ.get("FM_STALL_MAX_CRASH_HEALS") or 2)
+STORM_WINDOW_S = int(os.environ.get("FM_STALL_STORM_WINDOW_S") or 900)
+STORM_THRESHOLD = int(os.environ.get("FM_STALL_STORM_THRESHOLD") or 2)
+ESCALATE_COOLDOWN_S = int(os.environ.get("FM_STALL_ESCALATE_COOLDOWN_S") or 3600)
 ANTIGRAVITY_DISABLED_FALLBACK_MODEL = fm_panes.ANTIGRAVITY_DISABLED_FALLBACK_MODEL
 RESUME_EVERY_S = 6 * 3600
 MAX_REQUEUE_WAIT_S = 12 * 3600
+STATE_FALLBACK = os.environ.get("FM_STALL_STATE_FALLBACK") or (
+    "" if os.environ.get("FM_STALL_STATE")
+    else os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "fm-stallheal", "state.json")
+)
+VISUAL_DIR = os.environ.get("FM_STALL_VISUAL_DIR") or "/tmp/fm-stallheal-visuals"
 FAILOVER_GRACE_S = 5 * 60
 TICK_BUDGET_S = int(os.environ.get("FM_STALL_TICK_BUDGET_S") or 90)
 USAGE_INVALIDATE_TIMEOUT_S = 15
@@ -95,13 +105,49 @@ def load(path, default):
         return default
 
 
-def save_state(st):
-    os.makedirs(os.path.dirname(STATE), exist_ok=True)
-    tmp = f"{STATE}.{os.getpid()}.tmp"
-    with open(tmp, "w") as f:
-        json.dump(st, f)
-    os.replace(tmp, STATE)
+def _write_json_atomic(path, st):
+    tmp = f"{path}.{os.getpid()}.tmp"
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(st, f)
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        try:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+        except OSError:
+            pass
+        return False
 
+
+def load_state():
+    best_data, best_mtime = None, -1.0
+    seen = set()
+    for path in (STATE, STATE_FALLBACK):
+        if not path or path in seen:
+            continue
+        seen.add(path)
+        try:
+            mt = os.stat(path).st_mtime
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict) and mt >= best_mtime:
+                best_data, best_mtime = data, mt
+        except (OSError, ValueError):
+            continue
+    return best_data if isinstance(best_data, dict) else {}
+
+
+def save_state(st):
+    if _write_json_atomic(STATE, st):
+        return True
+    if STATE_FALLBACK and STATE_FALLBACK != STATE and _write_json_atomic(STATE_FALLBACK, st):
+        log(f"state write to {STATE} failed (ENOSPC/OSError); fell back to {STATE_FALLBACK}")
+        return True
+    log(f"state write failed for both {STATE} and {STATE_FALLBACK}")
+    return False
 
 def iso_s(v):
     try:
@@ -172,17 +218,73 @@ def spawned_rec(pane, card, started_s):
     return rec
 
 
-def pane_fg(pane_id, cmdlog):
+def pane_pi(pane_id, cmdlog):
     if cmdlog:
-        return None
+        raw = os.environ.get("FM_STALL_PI")
+        if not raw:
+            return None
+        try:
+            return json.loads(raw).get(pane_id)
+        except ValueError:
+            return None
     try:
         p = subprocess.run(["herdr", "pane", "process-info", "--pane", pane_id], capture_output=True, text=True, timeout=10)
         if p.returncode != 0:
             return None
-        return (json.loads(p.stdout).get("result") or {}).get("process_info", {}).get("foreground_processes")
+        return (json.loads(p.stdout).get("result") or {}).get("process_info")
     except Exception:
         return None
 
+
+def pane_fg(pane_id, cmdlog):
+    pi = pane_pi(pane_id, cmdlog)
+    if isinstance(pi, dict):
+        return pi.get("foreground_processes")
+    if isinstance(pi, list):
+        return pi
+    return None
+
+
+def pane_read_tail(pane_id, cmdlog, lines=40):
+    if cmdlog:
+        raw = os.environ.get("FM_STALL_TAIL")
+        if not raw:
+            return ""
+        try:
+            return str(json.loads(raw).get(pane_id) or "")
+        except ValueError:
+            return ""
+    try:
+        p = subprocess.run(["herdr", "pane", "read", pane_id, "--lines", str(lines)], capture_output=True, text=True, timeout=10)
+        return p.stdout if p.returncode == 0 else ""
+    except Exception:
+        return ""
+
+
+def pane_crashed_shell(pane_id, live_pane, cmdlog=None, now=None, spawn_ts_s=None):
+    """Return (crash_dict, active_s) when `live_pane` is an OMP pane whose process vanished to a bare shell, else (None, 0.0)."""
+    if not live_pane:
+        return None, 0.0
+    now_val = now_s() if now is None else float(now)
+    hit = fm_panes.crashed_shell_pane(
+        live_pane,
+        fg=lambda pid: pane_pi(pid, cmdlog),
+        now=now_val,
+        min_quiet_s=CRASH_MIN * 60,
+        spawn_ts_s=spawn_ts_s,
+    )
+    if not hit:
+        return None, 0.0
+    sp = hit.get("sessionPath")
+    active_s = 0.0
+    if sp:
+        try:
+            active_s = os.stat(sp).st_mtime
+        except OSError:
+            active_s = 0.0
+    if not active_s:
+        active_s = max(1.0, now_val - float(hit.get("quietS") or 0))
+    return hit, active_s
 
 def pane_ratelimit(pane_id, live_pane, cmdlog=None):
     """Return (rl_dict, session_mtime_s) when `live_pane` is a terminal 429 pane, else (None, 0.0)."""
@@ -310,6 +412,38 @@ def stall(card, rj, focused, now, healed=(), shared=(), pane_map=None, cmdlog=No
         who = f"{prov}/{mod}" if mod and not str(mod).startswith(str(prov) + "/") else (mod or prov)
         why = f"transient provider staging error on {who} ({tr.get('error')})"
         return j, int(now - last), why, tr, active_s
+    if not j.get("boat") and not j.get("isBoat"):
+        crash_hit, crash_active_s = pane_crashed_shell(
+            j["id"], (pane_map or {}).get(j["id"]), cmdlog, now=now, spawn_ts_s=iso_s(j.get("started")) or None
+        )
+        if crash_hit and crash_hit.get("staleStatus") not in ("working", "blocked") and crash_hit.get("cleanExit"):
+            crash_hit = None
+        if crash_hit and state != "running":
+            note_s = str(card.get("n") or "")
+            has_owner_or_stop = bool(
+                card.get("q")
+                or str(card.get("action") or "").strip()
+                or any(tok in note_s for tok in STOP_NOTE_MARKERS)
+            )
+            if not (state == "partial" and (has_owner_or_stop or R8_STOPPED_MARKER in note_s)):
+                crash_hit = None
+        if crash_hit:
+            active_s = crash_active_s or iso_s(j.get("active"))
+            last = max(active_s, float(card.get("beat") or 0) / 1000)
+            if not active_s or now - last < CRASH_MIN * 60:
+                return None
+            if receipt_after(card["id"], iso_s(j.get("started")) or last - 1):
+                return None  # fm-autoclear applies the receipt
+            tail_text = pane_read_tail(j["id"], cmdlog)
+            sig = fm_panes.detect_crash_reason(tail_text)
+            if sig:
+                why = f"OMP crashed to bare shell: {sig}"
+            elif crash_hit.get("cleanExit"):
+                why = "OMP exited cleanly to bare shell without receipt"
+            else:
+                why = "OMP process vanished (bare shell; stale Herdr status)"
+            crash_hit = {**crash_hit, "signal": sig}
+            return j, int(now - last), why, crash_hit, active_s
     if state != "running":
         # Close R8 dead zone: also allow an R8-demoted `partial` card whose stalled pane is still listed as `job`,
         # provided it has no owner step (`q`/`action`) and was not explicitly stopped/paused.
@@ -414,13 +548,28 @@ def resume_text(card, j, rec, idle_s, why, prs, route_why=None):
     return "\n".join(lines)
 
 
+def _existing_task_path(card, rec):
+    raw = (rec or {}).get("task")
+    if raw:
+        p = os.path.expanduser(str(raw))
+        if os.path.isfile(p):
+            return p
+    import fm_gates
+    tf = fm_gates.task_file(card, os.path.dirname(os.environ.get("FM_ITEMS") or ITEMS)) or ""
+    return tf if tf and os.path.isfile(tf) else None
+
+
 def write_resume_task(card, j, rec, idle_s, why, now, route_why=None, kind_tag="ratelimit"):
     prs = [(u, ci_state(u)) for u in pr_urls(card)]
-    os.makedirs(RESUME_DIR, exist_ok=True)
-    task = os.path.join(RESUME_DIR, f"{card['id']}-{kind_tag}-{int(now * 1000)}.md")
-    with open(task, "w") as f:
-        f.write(resume_text(card, j, rec, idle_s, why, prs, route_why=route_why))
-    return task
+    try:
+        os.makedirs(RESUME_DIR, exist_ok=True)
+        task = os.path.join(RESUME_DIR, f"{card['id']}-{kind_tag}-{int(now * 1000)}.md")
+        with open(task, "w") as f:
+            f.write(resume_text(card, j, rec, idle_s, why, prs, route_why=route_why))
+        return task
+    except OSError as e:
+        log(f"{card['id']}: could not write resume task ({type(e).__name__}: {e})")
+        return None
 
 
 def _next_test_rc(cmd):
@@ -696,16 +845,42 @@ def resume_isolate_args(rec, card):
     return ["--isolate", iso if iso == "autogrind" or iso == now_prof else "autogrind"]
 
 
-def admission(card, now=None, usage=None):
+def make_cached_disk():
+    """Cache fm_disk.check_disk_headroom() once per tick (test hooks: FM_STALL_DISK=ok or FM_STALL_DISK_JSON)."""
+    box = {}
+
+    def get():
+        if "v" not in box:
+            fx_json = os.environ.get("FM_STALL_DISK_JSON")
+            if fx_json:
+                try:
+                    box["v"] = json.loads(fx_json)
+                except ValueError:
+                    box["v"] = fm_disk.check_disk_headroom()
+            elif os.environ.get("FM_STALL_DISK") == "ok":
+                box["v"] = {
+                    "level": "ok", "ok": True, "warn": False,
+                    "freeGib": 100.0, "totalGib": 500.0, "usedPct": 80.0,
+                    "btrfsUnallocGib": 50.0, "reason": None, "guardDisabled": False,
+                }
+            else:
+                box["v"] = fm_disk.check_disk_headroom()
+        return box["v"]
+
+    return get
+
+
+def admission(card, now=None, usage=None, disk=None):
     """Why a resume must wait now, or None (card fm-stuck-states-forensic, owner 2026-11-19: stallheal resumes pass the
     same start checks as fm-autogrind): an active until/window, a dangerous risk value, a service deploy outside the
-    16:00-04:00 ET window, Crown work while Crown is off, Claude usage at or above the cap. usage() -> (high, why)."""
+    16:00-04:00 ET window, Crown work while Crown is off, Claude usage at or above the cap, or low rig disk headroom."""
     sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
     import fm_gates
     gate = fm_gates.time_gate(card, now)
     if gate:
         return gate
     field = risk = str(card.get("risk") or "").strip().lower()
+    head = ""
     try:  # the task file's header `Risk:` line counts too; the more dangerous value wins (as in fm-autogrind)
         # post-review m3: the module's ITEMS honors FM_DIR (a kit install with another reports dir)
         tf = fm_gates.task_file(card, os.path.dirname(os.environ.get("FM_ITEMS") or ITEMS)) or ""
@@ -733,13 +908,16 @@ def admission(card, now=None, usage=None):
         crown_on = False  # unreadable = off (owner: Crown is all on or all off)
     if not crown_on and re.search(r"crown", f"{card.get('id')} {card.get('t')} {card.get('area')}", re.I):  # copybot-* too
         return "Crown is off"
+    disk_st = disk() if callable(disk) else (disk if isinstance(disk, dict) else make_cached_disk()())
+    disk_blocked, disk_why, _ = fm_disk.spawn_gate(card, head, is_remote=False, status=disk_st)
+    if disk_blocked:
+        return f"rig disk low ({disk_why})"
     if usage is None and os.environ.get("FM_STALL_USAGE") == "ok":
         usage = lambda: (False, "test")  # noqa: E731  tests: no omp usage call
     high, why = (usage or _usage)()
     if high:
         return f"Claude usage high ({why})"
     return None
-
 
 def _usage():
     """fm-autogrind's usage gate (one rule for every starter); unreadable = high (fails closed, as fm-autogrind)."""
@@ -783,6 +961,159 @@ def needs_check(card, idle_s, why, cmdlog, from_state="running", j=None):
     ))
     return True
 
+def _render_crash_escalation_png(card_id, pane_id, signal_label, attempts_n, cap_n, disk_st, trigger_why):
+    """Render a compact dark diagnostic PNG into /tmp using allowlisted structured fields only (never raw terminal lines)."""
+    rsvg = shutil.which("rsvg-convert")
+    if not rsvg:
+        return None
+    sig = html.escape(str(signal_label or "OMP process vanished")[:48])
+    cid_esc = html.escape(str(card_id)[:42])
+    pane_esc = html.escape(str(pane_id or "?")[:20])
+    trig_esc = html.escape(str(trigger_why or "escalation")[:64])
+    ds = disk_st if isinstance(disk_st, dict) else {}
+    level = str(ds.get("level") or "unknown").upper()
+    free_g = ds.get("freeGib")
+    unalloc_g = ds.get("btrfsUnallocGib")
+    free_txt = f"{free_g:.1f} GiB" if isinstance(free_g, (int, float)) else "unknown"
+    unalloc_txt = f"{unalloc_g:.1f} GiB" if isinstance(unalloc_g, (int, float)) else "n/a"
+    lvl_color = {"OK": "#3fb950", "WARN": "#d29922", "CRITICAL": "#f85149", "HARD_FLOOR": "#ff4444"}.get(level, "#8b949e")
+    free_bar = min(240, max(6, int((float(free_g) / 50.0) * 240))) if isinstance(free_g, (int, float)) else 24
+    unalloc_bar = min(240, max(6, int((float(unalloc_g) / 15.0) * 240))) if isinstance(unalloc_g, (int, float)) else 24
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="760" height="330" viewBox="0 0 760 330">'
+        '<rect width="760" height="330" rx="14" fill="#0d1117"/>'
+        '<rect x="16" y="16" width="728" height="298" rx="10" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>'
+        '<rect x="16" y="16" width="728" height="54" rx="10" fill="#21262d"/>'
+        '<circle cx="40" cy="43" r="8" fill="#f85149"/>'
+        '<text x="58" y="49" fill="#f0f6fc" font-family="DejaVu Sans,sans-serif" font-size="18" font-weight="700">'
+        'Crash Recovery Paused — Owner Choice Needed</text>'
+        f'<text x="36" y="96" fill="#8b949e" font-family="DejaVu Sans,sans-serif" font-size="13">Card: </text>'
+        f'<text x="78" y="96" fill="#58a6ff" font-family="DejaVu Sans Mono,monospace" font-size="13" font-weight="700">{cid_esc}</text>'
+        f'<text x="520" y="96" fill="#8b949e" font-family="DejaVu Sans,sans-serif" font-size="13">Pane: </text>'
+        f'<text x="562" y="96" fill="#f0f6fc" font-family="DejaVu Sans Mono,monospace" font-size="13">{pane_esc}</text>'
+        '<rect x="34" y="114" width="336" height="148" rx="8" fill="#0d1117" stroke="#30363d"/>'
+        '<text x="50" y="140" fill="#f85149" font-family="DejaVu Sans,sans-serif" font-size="13" font-weight="700">CRASH SIGNAL &amp; RETRIES</text>'
+        f'<text x="50" y="170" fill="#f0f6fc" font-family="DejaVu Sans Mono,monospace" font-size="14" font-weight="700">{sig}</text>'
+        f'<text x="50" y="200" fill="#c9d1d9" font-family="DejaVu Sans,sans-serif" font-size="13">Auto-resumes in 6h: {int(attempts_n)} / {int(cap_n)}</text>'
+        f'<text x="50" y="232" fill="#d29922" font-family="DejaVu Sans,sans-serif" font-size="12">Stop trigger: {trig_esc}</text>'
+        '<rect x="390" y="114" width="336" height="148" rx="8" fill="#0d1117" stroke="#30363d"/>'
+        f'<text x="406" y="140" fill="{lvl_color}" font-family="DejaVu Sans,sans-serif" font-size="13" font-weight="700">RIG DISK (/) — {html.escape(level)}</text>'
+        f'<text x="406" y="168" fill="#c9d1d9" font-family="DejaVu Sans,sans-serif" font-size="12">Free space: {html.escape(free_txt)} (block &lt; 12 GiB)</text>'
+        '<rect x="406" y="176" width="240" height="10" rx="5" fill="#21262d"/>'
+        f'<rect x="406" y="176" width="{free_bar}" height="10" rx="5" fill="{lvl_color}"/>'
+        f'<text x="406" y="212" fill="#c9d1d9" font-family="DejaVu Sans,sans-serif" font-size="12">Btrfs unallocated: {html.escape(unalloc_txt)} (block &lt; 3 GiB)</text>'
+        '<rect x="406" y="220" width="240" height="10" rx="5" fill="#21262d"/>'
+        f'<rect x="406" y="220" width="{unalloc_bar}" height="10" rx="5" fill="{lvl_color}"/>'
+        '<text x="36" y="294" fill="#8b949e" font-family="DejaVu Sans,sans-serif" font-size="12">'
+        'Dead pane closed &amp; unlinked. Pick an option in the menu below to continue or hold.</text>'
+        '</svg>'
+    )
+    digest = hashlib.sha256(f"{card_id}|{pane_id}|{signal_label}|{trigger_why}|{level}".encode()).hexdigest()[:16]
+    svg_path = os.path.join(VISUAL_DIR, f"crash-{digest}-{os.getpid()}.svg")
+    png_path = os.path.join(VISUAL_DIR, f"crash-{digest}.png")
+    try:
+        os.makedirs(VISUAL_DIR, exist_ok=True)
+        with open(svg_path, "w", encoding="utf-8") as f:
+            f.write(svg)
+        p = subprocess.run([rsvg, "-w", "1440", "-o", png_path, svg_path], capture_output=True, text=True, timeout=15)
+        try:
+            os.unlink(svg_path)
+        except OSError:
+            pass
+        return png_path if p.returncode == 0 and os.path.isfile(png_path) else None
+    except Exception:
+        try:
+            if os.path.exists(svg_path):
+                os.unlink(svg_path)
+        except OSError:
+            pass
+        return None
+
+
+def _post_ask_payload(channel_id, text, card_id=None, files=None, cmdlog=None):
+    """Post a fenced ```ask menu (and optional dark PNG attachment) via loopback /post."""
+    payload = {"channel": channel_id, "text": text}
+    if card_id:
+        payload["card"] = card_id
+    if files:
+        payload["files"] = list(files)
+    if cmdlog:
+        run(["post-ask", json.dumps(payload)], cmdlog)
+        return True
+    try:
+        req = urllib.request.Request(
+            POST_URL,
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        urllib.request.urlopen(req, timeout=30).read()
+        return True
+    except urllib.error.HTTPError as e:
+        log(f"crash escalation ask post failed: HTTP {e.code}")
+        return False
+    except Exception as e:
+        log(f"crash escalation ask post failed: {type(e).__name__}")
+        return False
+
+
+def _escalate_crash(card, j, crash_info, attempts_n, disk_st, trigger_key, trigger_why, from_cas, idle_s, st, now, cmdlog):
+    """Persist escalation cooldown BEFORE posting an owner ask menu + dark PNG, then set card partial."""
+    cid = card["id"]
+    sig = crash_info.get("signal") or ("clean exit without receipt" if crash_info.get("cleanExit") else "OMP process vanished")
+    esc_key = f"{cid}:{trigger_key}"
+    last_esc = float((st.get("crash_escalated") or {}).get(esc_key) or 0)
+    skip_post = (now - last_esc) < ESCALATE_COOLDOWN_S
+    if not skip_post:
+        st.setdefault("crash_escalated", {})[esc_key] = now
+        if not save_state(st):
+            log(f"{cid}: state write failed (ENOSPC/OSError); failing closed and skipping crash escalation post")
+            skip_post = True
+    if not skip_post:
+        png_path = _render_crash_escalation_png(cid, j["id"], sig, attempts_n, MAX_CRASH_HEALS, disk_st, trigger_why)
+        ch, _pane = _job_channel(j=j, card=card)
+        if not ch:
+            ch = str(load(os.path.join(HOME, ".config/omp-discord/config.json"), {}).get("firstmateChannelId") or "")
+        if not ch and cmdlog:
+            ch = "test-channel"
+        disk_lvl = str((disk_st or {}).get("level") or "unknown")
+        disk_free = (disk_st or {}).get("freeGib")
+        disk_unalloc = (disk_st or {}).get("btrfsUnallocGib")
+        disk_summary = (
+            f"{disk_free:.1f} GiB free, {disk_unalloc:.1f} GiB btrfs unallocated ({disk_lvl})"
+            if isinstance(disk_free, (int, float)) and isinstance(disk_unalloc, (int, float))
+            else f"status: {disk_lvl}"
+        )
+        slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", cid).strip("-")[:24] or "card"
+        tkey = re.sub(r"[^a-zA-Z0-9_-]+", "-", str(trigger_key or "crash")).strip("-")[:10] or "crash"
+        qid = f"cr-{slug}-{tkey}"[:40]
+        ask_obj = {
+            "questions": [{
+                "id": qid,
+                "question": (
+                    f"Pane {j['id']} crashed ({sig}; {attempts_n}/{MAX_CRASH_HEALS} auto-resumes in 6h). "
+                    f"Auto-resume stopped because: {trigger_why}. Rig disk: {disk_summary}. How should we proceed?"
+                ),
+                "options": [
+                    "Free rig disk space first, then retry" if disk_lvl in ("critical", "hard_floor") else "Retry job once more in existing worktree",
+                    "Wait for disk/host recovery, then auto-resume on Boat or rig",
+                    "Keep card paused for manual inspection",
+                    "✏️ Other (type or dictate a reply)",
+                ],
+                "recommended": 0,
+                "multi": False,
+                "gate": "owner-fact",
+            }],
+        }
+        ask_text = (
+            f"🚨 **Job crash recovery paused** — card `{cid}` (pane `{j['id']}`): {sig}. "
+            f"Trigger: {trigger_why}. Rig disk: {disk_summary}.\n\n"
+            f"```ask\n{json.dumps(ask_obj, indent=2)}\n```"
+        )
+        if ch:
+            _post_ask_payload(ch, ask_text, card_id=cid, files=[png_path] if png_path else None, cmdlog=cmdlog)
+    note = f"⚠️ crashed ({sig}): {trigger_why}; dead pane {j['id']} closed; {NEEDS}"
+    run([os.path.join(BIN, "fm"), "set", cid, "partial", note, "--from", from_cas], cmdlog, timeout=15)
+
 
 def paused():
     """Any agent pause (omp-maintenance, bot pause-all, IBKR yield, test pause) stops panes on purpose: never heal then."""
@@ -806,13 +1137,22 @@ def main():
         log("herdr pane list failed; nothing judged")
         return 0
     items = load(ITEMS, {}).get("items", [])
-    st = load(STATE, {})
+    st = load_state()
     st.setdefault("resumes", {}); st.setdefault("healed", {}); st.setdefault("rl_heals", {})
     st.setdefault("transient_heals", {}); st.setdefault("ag_disabled_heals", {}); st.setdefault("ag_disabled_flags", {})
+    st.setdefault("crash_heals", {}); st.setdefault("crash_storm", []); st.setdefault("crash_escalated", {})
     st["healed"] = {k: v for k, v in st["healed"].items() if now - v < 86400}
     st["ag_disabled_flags"] = {
         k: v for k, v in st["ag_disabled_flags"].items()
         if isinstance(v, dict) and now - float(v.get("at") or 0) < 86400
+    }
+    st["crash_storm"] = [
+        e for e in (st.get("crash_storm") or [])
+        if isinstance(e, dict) and now - float(e.get("at") or 0) < STORM_WINDOW_S
+    ]
+    st["crash_escalated"] = {
+        k: v for k, v in (st.get("crash_escalated") or {}).items()
+        if isinstance(v, (int, float)) and now - float(v) < 86400
     }
     claims = {}
     for c in items:
@@ -822,6 +1162,7 @@ def main():
     shared = {k for k, n in claims.items() if n > 1}
     cmdlog = os.environ.get("FM_STALL_CMD")
     cached_usage = make_cached_usage()
+    cached_disk = make_cached_disk()
     pool_fn = make_anthropic_pool_reader()
     failover_present = os.path.isfile(os.environ.get("FM_STALL_FAILOVER_BIN") or FAILOVER_BIN)
     anthropic_invalidated = False
@@ -839,6 +1180,160 @@ def main():
         orig_s = card.get("s") or "running"
         rec = spawned_rec(j["id"], cid, iso_s(j.get("started")) or now)
 
+        # ---- Crashed-to-shell zombie OMP pane path (card job-stall-sigbus-zombie-pane-audit) ----
+        if rl is not None and rl.get("kind") == "crashed-shell":
+            crash_past = [t for t in st["crash_heals"].get(cid, []) if now - t < RESUME_EVERY_S]
+            sig = str(rl.get("signal") or "")
+            disk_st = cached_disk()
+            head_txt = ""
+            try:
+                tf_c = _existing_task_path(card, rec)
+                if tf_c:
+                    head_txt = open(tf_c, encoding="utf-8", errors="replace").read(4000)
+            except OSError:
+                head_txt = ""
+            disk_blocked, disk_why, _ = fm_disk.spawn_gate(card, head_txt, is_remote=False, status=disk_st)
+            storm_cards = {e.get("card") for e in st["crash_storm"] if e.get("card")}
+            if "SIGBUS" in sig or "ENOSPC" in sig:
+                storm_cards.add(cid)
+            storm_active = len(storm_cards) >= STORM_THRESHOLD and ("SIGBUS" in sig or "ENOSPC" in sig)
+            if DRY:
+                if not rec:
+                    plan_act = "needs check (not fm-spawn)" if orig_s == "running" else "skip (not fm-spawn)"
+                elif orig_s == "partial" and (
+                    card.get("q")
+                    or str(card.get("action") or "").strip()
+                    or any(tok in str(card.get("n") or "") for tok in STOP_NOTE_MARKERS)
+                ):
+                    plan_act = "close+unlink (keep partial stop/owner state)"
+                elif disk_blocked:
+                    plan_act = f"close+unlink -> escalate ask+PNG (disk low: {disk_why})"
+                elif storm_active:
+                    plan_act = f"close+unlink -> escalate ask+PNG (crash storm: {len(storm_cards)} cards)"
+                elif len(crash_past) >= MAX_CRASH_HEALS:
+                    plan_act = f"close+unlink -> escalate ask+PNG (retry cap {MAX_CRASH_HEALS}/6h)"
+                else:
+                    hold = admission(card, now, usage=cached_usage, disk=cached_disk)
+                    plan_act = f"close+unlink -> planned/held ({hold})" if hold else "close+unlink -> resume (crashed OMP)"
+                log(f"{cid}: crashed-shell pane {j['id']} idle {idle_s // 60} min ({why}); would {plan_act}")
+                continue
+            if not rec:
+                if orig_s == "running":
+                    acted += 1
+                    log(f"{cid}: crashed-shell pane {j['id']} ({why}) not made by fm-spawn; needs check")
+                    needs_check(card, idle_s, why + "; pane not made by fm-spawn, not closed", cmdlog, from_state="running", j=j)
+                continue
+            acted += 1
+            from_cas = "running,partial" if orig_s == "running" else orig_s
+            rc, _ = run(["herdr", "pane", "close", j["id"]], cmdlog, timeout=15)
+            if rc != 0:
+                log(f"{cid}: closing crashed-shell pane {j['id']} failed (rc={rc})")
+                if orig_s == "running":
+                    needs_check(card, idle_s, why + "; could not close the crashed pane", cmdlog, from_state=from_cas, j=j)
+                continue
+            st["healed"][j["id"]] = now
+            if "SIGBUS" in sig or "ENOSPC" in sig:
+                st["crash_storm"].append({"card": cid, "at": now, "signal": sig})
+            save_state(st)
+            gone_wait(j["id"], cmdlog)
+            run([os.path.join(BIN, "fm"), "field", cid, "job", "-"], cmdlog, timeout=15)
+
+            if orig_s == "partial" and (
+                card.get("q")
+                or str(card.get("action") or "").strip()
+                or any(tok in str(card.get("n") or "") for tok in STOP_NOTE_MARKERS)
+            ):
+                log(f"{cid}: closed crashed-shell pane {j['id']} and unlinked job; kept partial owner/stop state")
+                ch, pane = _job_channel(j=j, card=card)
+                post(fm_status_msg.format_status_message(
+                    "🧹 **Closed crashed OMP pane**",
+                    card_id=cid, channel_id=ch, pane_id=pane, prs=pr_urls(card),
+                    reason=f"{why}; unlinked job, partial owner/stop state kept",
+                ))
+                continue
+            if disk_blocked:
+                log(f"{cid}: crashed-shell pane {j['id']} closed; escalating due to low rig disk ({disk_why})")
+                _escalate_crash(card, j, rl, len(crash_past), disk_st, "disk-low",
+                                f"rig disk {disk_st.get('level')} ({disk_why})",
+                                from_cas, idle_s, st, now, cmdlog)
+                continue
+            if storm_active:
+                log(f"{cid}: crashed-shell pane {j['id']} closed; crash storm ({len(storm_cards)} distinct cards in {STORM_WINDOW_S // 60}m)")
+                _escalate_crash(card, j, rl, len(crash_past), disk_st, "crash-storm",
+                                f"crash storm ({len(storm_cards)} distinct cards hit SIGBUS/ENOSPC within {STORM_WINDOW_S // 60} min)",
+                                from_cas, idle_s, st, now, cmdlog)
+                continue
+            if len(crash_past) >= MAX_CRASH_HEALS:
+                log(f"{cid}: {len(crash_past) + 1} crashes within 6 h (pane {j['id']} closed); escalating")
+                _escalate_crash(card, j, rl, len(crash_past), disk_st, "retry-cap",
+                                f"reached auto-resume cap ({MAX_CRASH_HEALS} retries within 6 h)",
+                                from_cas, idle_s, st, now, cmdlog)
+                continue
+            hold = admission(card, now, usage=cached_usage, disk=cached_disk)
+            if hold:
+                note = f"🔁 Crashed pane {j['id']} closed ({why}); waits: {hold}"
+                set_rc, set_out = run([os.path.join(BIN, "fm"), "set", cid, "planned", note, "--from", from_cas], cmdlog, timeout=15)
+                if set_rc != 0:
+                    log(f"{cid}: fm set planned (crash admission hold) failed (rc={set_rc}): {set_out.strip()[:200]}; skipping post")
+                    continue
+                task = write_resume_task(card, j, rec, idle_s, why, now, route_why=hold, kind_tag="crash")
+                if task:
+                    run([os.path.join(BIN, "fm"), "field", cid, "task", task], cmdlog, timeout=15)
+                log(f"{cid}: closed crashed pane {j['id']} ({why}); requeued/held: {hold}")
+                ch, pane = _job_channel(j=j, card=card)
+                post(fm_status_msg.format_status_message(
+                    "🧹 **Closed crashed OMP pane**",
+                    card_id=cid, channel_id=ch, pane_id=pane, prs=pr_urls(card),
+                    reason=f"{why}; waits: {hold}",
+                ))
+                continue
+            st["crash_heals"][cid] = crash_past + [now]
+            save_state(st)
+            cwd = rec.get("cwd") or os.path.expanduser(j.get("cwd") or "~")
+            route_why = f"crashed OMP auto-recovery ({len(crash_past) + 1}/{MAX_CRASH_HEALS} in 6h)"
+            task = write_resume_task(card, j, rec, idle_s, why, now, route_why=route_why, kind_tag="crash")
+            spawn_task = task or _existing_task_path(card, rec)
+            if not spawn_task:
+                needs_check(card, idle_s, why + "; could not write resume task (OSError)", cmdlog, from_state=from_cas, j=j)
+                continue
+            label = re.sub(r"\s*\(resume\)$", "", rec.get("label") or j.get("tabLabel") or cid) + " (resume)"
+            iso_args = resume_isolate_args(rec, card)
+            cmd = [os.path.join(BIN, "fm-spawn"), "--label", label, "--cwd", cwd,
+                   "--task", spawn_task, "--card", cid, "--no-worktree"] + (["--stack", rec["stack"]] if rec.get("stack") else []) + iso_args
+            spawn_to = 60 if cmdlog else max(15, min(60, int(TICK_BUDGET_S - (time.monotonic() - t0))))
+            rc, out = run(cmd, cmdlog, timeout=spawn_to)
+            if rc == 7:
+                time.sleep(0 if cmdlog else 15)
+                spawn_to = 60 if cmdlog else max(15, min(60, int(TICK_BUDGET_S - (time.monotonic() - t0))))
+                rc, out = run(cmd, cmdlog, timeout=spawn_to)
+            if rc in (0, 6):
+                log(f"{cid}: auto-resumed after OMP crash (pane {j['id']} closed; {why}; task {task}; rc {rc})")
+                ch, pane = _job_channel(j=j, card=card, spawn_out=out)
+                post(fm_status_msg.format_status_message(
+                    "🔁 **Auto-resumed crashed job**",
+                    card_id=cid, channel_id=ch, pane_id=pane, prs=pr_urls(card),
+                    reason=f"{why}; {route_why}",
+                ))
+            elif rc in (4, 8, fm_disk.EXIT_DISK_LOW):
+                note = f"🔁 Requeued after OMP crash ({why}; fm-spawn rc {rc}; pane {j['id']} closed; worktree {cwd})"
+                set_rc, set_out = run([os.path.join(BIN, "fm"), "set", cid, "planned", note, "--from", from_cas], cmdlog, timeout=15)
+                if set_rc != 0:
+                    log(f"{cid}: fm set planned (crash spawn rc={rc}) failed (rc={set_rc}): {set_out.strip()[:200]}; skipping post")
+                    continue
+                if task:
+                    run([os.path.join(BIN, "fm"), "field", cid, "task", task], cmdlog, timeout=15)
+                log(f"{cid}: fm-spawn rc={rc} after closing crashed pane {j['id']}; requeued planned")
+                ch, pane = _job_channel(j=j, card=card)
+                post(fm_status_msg.format_status_message(
+                    "📅 **Requeued job after OMP crash**",
+                    card_id=cid, channel_id=ch, pane_id=pane, prs=pr_urls(card),
+                    reason=f"{why}; dead pane closed, fm-spawn rc {rc}",
+                ))
+            else:
+                log(f"{cid}: fm-spawn failed rc={rc} after crash close: {out.strip()[-300:]}")
+                needs_check(card, idle_s, why + f"; auto-resume spawn failed (rc {rc})", cmdlog, from_state=from_cas, j=j)
+            continue
+
         # ---- Antigravity disabled-account / ToS fallback path (card ag-disabled-fallback-anthropic) ----
         if rl is not None and rl.get("kind") == "antigravity-disabled":
             ag_past = [t for t in st["ag_disabled_heals"].get(cid, []) if now - t < RESUME_EVERY_S]
@@ -854,7 +1349,7 @@ def main():
                 elif len(ag_past) >= MAX_AG_DISABLED_HEALS:
                     plan_act = "flag + close+unlink -> needs check (Antigravity disabled cap)"
                 else:
-                    hold = admission(card, now, usage=cached_usage)
+                    hold = admission(card, now, usage=cached_usage, disk=cached_disk)
                     if hold:
                         plan_act = f"flag + close+unlink -> planned/held ({hold})"
                     else:
@@ -915,7 +1410,7 @@ def main():
                 needs_check(card, idle_s, why + f"; {MAX_AG_DISABLED_HEALS + 1} Antigravity disabled hits within 6 h (dead pane closed)",
                             cmdlog, from_state=from_cas, j=j)
                 continue
-            hold = admission(card, now, usage=cached_usage)
+            hold = admission(card, now, usage=cached_usage, disk=cached_disk)
             if hold:
                 note = f"🔁 Antigravity disabled pane {j['id']} closed ({why}); waits: {hold}"
                 set_rc, set_out = run([os.path.join(BIN, "fm"), "set", cid, "planned", note, "--from", from_cas], cmdlog, timeout=15)
@@ -923,7 +1418,8 @@ def main():
                     log(f"{cid}: fm set planned (ag-disabled admission hold) failed (rc={set_rc}): {set_out.strip()[:200]}; skipping post")
                     continue
                 task = write_resume_task(card, j, rec, idle_s, why, now, route_why=hold, kind_tag="ag-disabled")
-                run([os.path.join(BIN, "fm"), "field", cid, "task", task], cmdlog, timeout=15)
+                if task:
+                    run([os.path.join(BIN, "fm"), "field", cid, "task", task], cmdlog, timeout=15)
                 log(f"{cid}: closed ag-disabled pane {j['id']} ({why}); requeued/held: {hold}")
                 ch, pane = _job_channel(j=j, card=card)
                 post(fm_status_msg.format_status_message(
@@ -951,7 +1447,8 @@ def main():
                     continue
                 run([os.path.join(BIN, "fm"), "field", cid, "until", until_iso], cmdlog, timeout=15)
                 task = write_resume_task(card, j, rec, idle_s, why, now, route_why=route_why, kind_tag="ag-disabled")
-                run([os.path.join(BIN, "fm"), "field", cid, "task", task], cmdlog, timeout=15)
+                if task:
+                    run([os.path.join(BIN, "fm"), "field", cid, "task", task], cmdlog, timeout=15)
                 log(f"{cid}: requeued planned until {until_iso} after ag-disabled hit ({route_why})")
                 ch, pane = _job_channel(j=j, card=card)
                 post(fm_status_msg.format_status_message(
@@ -967,10 +1464,14 @@ def main():
             route_why = (f"Antigravity account disabled/ToS hit; switched model/provider to "
                          f"{ANTIGRAVITY_DISABLED_FALLBACK_MODEL} ({usable}/{total} Claude account(s) usable)")
             task = write_resume_task(card, j, rec, idle_s, why, now, route_why=route_why, kind_tag="ag-disabled")
+            spawn_task = task or _existing_task_path(card, rec)
+            if not spawn_task:
+                needs_check(card, idle_s, why + "; could not write resume task (OSError)", cmdlog, from_state=from_cas, j=j)
+                continue
             label = re.sub(r"\s*\(resume\)$", "", rec.get("label") or j.get("tabLabel") or cid) + " (resume)"
             iso_args = resume_isolate_args(rec, card)
             cmd = [os.path.join(BIN, "fm-spawn"), "--label", label, "--cwd", cwd,
-                   "--task", task, "--card", cid, "--no-worktree",
+                   "--task", spawn_task, "--card", cid, "--no-worktree",
                    "--model", ANTIGRAVITY_DISABLED_FALLBACK_MODEL] + (
                    ["--stack", rec["stack"]] if rec.get("stack") else []) + iso_args
             spawn_to = 60 if cmdlog else max(15, min(60, int(TICK_BUDGET_S - (time.monotonic() - t0))))
@@ -991,7 +1492,7 @@ def main():
                     card_id=cid, channel_id=ch, pane_id=pane, prs=pr_urls(card),
                     reason=f"{why}; {usable}/{total} Claude account(s) usable",
                 ))
-            elif rc in (4, 8):
+            elif rc in (4, 8, fm_disk.EXIT_DISK_LOW):
                 note = (f"🔁 Requeued on {ANTIGRAVITY_DISABLED_FALLBACK_MODEL} after Antigravity disabled error "
                         f"({why}; fm-spawn rc {rc}; pane {j['id']} closed; worktree {cwd})")
                 set_rc, set_out = run([os.path.join(BIN, "fm"), "set", cid, "planned", note, "--from", from_cas], cmdlog, timeout=15)
@@ -1001,7 +1502,8 @@ def main():
                 st["ag_disabled_flags"][cid]["switchedTo"] = ANTIGRAVITY_DISABLED_FALLBACK_MODEL
                 save_state(st)
                 run([os.path.join(BIN, "fm"), "field", cid, "model", ANTIGRAVITY_DISABLED_FALLBACK_MODEL], cmdlog, timeout=15)
-                run([os.path.join(BIN, "fm"), "field", cid, "task", task], cmdlog, timeout=15)
+                if task:
+                    run([os.path.join(BIN, "fm"), "field", cid, "task", task], cmdlog, timeout=15)
                 log(f"{cid}: fm-spawn rc={rc} after closing ag-disabled pane {j['id']}; requeued planned on {ANTIGRAVITY_DISABLED_FALLBACK_MODEL}")
                 ch, pane = _job_channel(j=j, card=card)
                 post(fm_status_msg.format_status_message(
@@ -1029,7 +1531,7 @@ def main():
                 elif len(tr_past) >= MAX_TRANSIENT_HEALS:
                     plan_act = "close+unlink -> needs check (transient staging cap)"
                 else:
-                    hold = admission(card, now, usage=cached_usage)
+                    hold = admission(card, now, usage=cached_usage, disk=cached_disk)
                     plan_act = (f"close+unlink -> planned/held ({hold})" if hold
                                 else "close+unlink -> resume (transient staging error)")
                 log(f"{cid}: staging-dead pane {j['id']} idle {idle_s // 60} min ({why}); would {plan_act}")
@@ -1071,7 +1573,7 @@ def main():
                 needs_check(card, idle_s, why + f"; {MAX_TRANSIENT_HEALS + 1} transient staging errors within 6 h (dead pane closed)",
                             cmdlog, from_state=from_cas, j=j)
                 continue
-            hold = admission(card, now, usage=cached_usage)
+            hold = admission(card, now, usage=cached_usage, disk=cached_disk)
             if hold:
                 note = f"🔁 Staging-error pane {j['id']} closed ({why}); waits: {hold}"
                 set_rc, set_out = run([os.path.join(BIN, "fm"), "set", cid, "planned", note, "--from", from_cas], cmdlog, timeout=15)
@@ -1079,7 +1581,8 @@ def main():
                     log(f"{cid}: fm set planned (staging admission hold) failed (rc={set_rc}): {set_out.strip()[:200]}; skipping post")
                     continue
                 task = write_resume_task(card, j, rec, idle_s, why, now, route_why=hold, kind_tag="staging")
-                run([os.path.join(BIN, "fm"), "field", cid, "task", task], cmdlog, timeout=15)
+                if task:
+                    run([os.path.join(BIN, "fm"), "field", cid, "task", task], cmdlog, timeout=15)
                 log(f"{cid}: closed staging-dead pane {j['id']} ({why}); requeued/held: {hold}")
                 ch, pane = _job_channel(j=j, card=card)
                 post(fm_status_msg.format_status_message(
@@ -1094,10 +1597,14 @@ def main():
             cwd = rec.get("cwd") or os.path.expanduser(j.get("cwd") or "~")
             route_why = "transient provider staging error auto-recovery"
             task = write_resume_task(card, j, rec, idle_s, why, now, route_why=route_why, kind_tag="staging")
+            spawn_task = task or _existing_task_path(card, rec)
+            if not spawn_task:
+                needs_check(card, idle_s, why + "; could not write resume task (OSError)", cmdlog, from_state=from_cas, j=j)
+                continue
             label = re.sub(r"\s*\(resume\)$", "", rec.get("label") or j.get("tabLabel") or cid) + " (resume)"
             iso_args = resume_isolate_args(rec, card)
             cmd = [os.path.join(BIN, "fm-spawn"), "--label", label, "--cwd", cwd,
-                   "--task", task, "--card", cid, "--no-worktree"] + (["--stack", rec["stack"]] if rec.get("stack") else []) + iso_args
+                   "--task", spawn_task, "--card", cid, "--no-worktree"] + (["--stack", rec["stack"]] if rec.get("stack") else []) + iso_args
             spawn_to = 60 if cmdlog else max(15, min(60, int(TICK_BUDGET_S - (time.monotonic() - t0))))
             rc, out = run(cmd, cmdlog, timeout=spawn_to)
             if rc == 7:
@@ -1112,13 +1619,14 @@ def main():
                     card_id=cid, channel_id=ch, pane_id=pane, prs=pr_urls(card),
                     reason=why,
                 ))
-            elif rc in (4, 8):
+            elif rc in (4, 8, fm_disk.EXIT_DISK_LOW):
                 note = f"🔁 Requeued after transient staging error ({why}; fm-spawn rc {rc}; pane {j['id']} closed; worktree {cwd})"
                 set_rc, set_out = run([os.path.join(BIN, "fm"), "set", cid, "planned", note, "--from", from_cas], cmdlog, timeout=15)
                 if set_rc != 0:
                     log(f"{cid}: fm set planned (staging spawn rc={rc}) failed (rc={set_rc}): {set_out.strip()[:200]}; skipping post")
                     continue
-                run([os.path.join(BIN, "fm"), "field", cid, "task", task], cmdlog, timeout=15)
+                if task:
+                    run([os.path.join(BIN, "fm"), "field", cid, "task", task], cmdlog, timeout=15)
                 log(f"{cid}: fm-spawn rc={rc} after closing staging-dead pane {j['id']}; requeued planned")
                 ch, pane = _job_channel(j=j, card=card)
                 post(fm_status_msg.format_status_message(
@@ -1142,7 +1650,7 @@ def main():
                 elif len(rl_past) >= MAX_RL_HEALS:
                     plan_act = "close+unlink -> needs check (429 cap)"
                 else:
-                    hold = admission(card, now, usage=cached_usage)
+                    hold = admission(card, now, usage=cached_usage, disk=cached_disk)
                     if hold:
                         plan_act = f"close+unlink -> planned/held ({hold})"
                     else:
@@ -1189,7 +1697,7 @@ def main():
                 needs_check(card, idle_s, why + f"; {MAX_RL_HEALS + 1} rate-limit deaths within 6 h (dead pane closed)",
                             cmdlog, from_state=from_cas, j=j)
                 continue
-            hold = admission(card, now, usage=cached_usage)
+            hold = admission(card, now, usage=cached_usage, disk=cached_disk)
             if hold:
                 note = f"🔁 429-dead pane {j['id']} closed ({why}); waits: {hold}"
                 set_rc, set_out = run([os.path.join(BIN, "fm"), "set", cid, "planned", note, "--from", from_cas], cmdlog, timeout=15)
@@ -1197,7 +1705,8 @@ def main():
                     log(f"{cid}: fm set planned (admission hold) failed (rc={set_rc}): {set_out.strip()[:200]}; skipping post")
                     continue
                 task = write_resume_task(card, j, rec, idle_s, why, now, route_why=hold)
-                run([os.path.join(BIN, "fm"), "field", cid, "task", task], cmdlog, timeout=15)
+                if task:
+                    run([os.path.join(BIN, "fm"), "field", cid, "task", task], cmdlog, timeout=15)
                 log(f"{cid}: closed 429-dead pane {j['id']} ({why}); requeued/held: {hold}")
                 ch, pane = _job_channel(j=j, card=card)
                 post(fm_status_msg.format_status_message(
@@ -1222,7 +1731,8 @@ def main():
                     continue
                 run([os.path.join(BIN, "fm"), "field", cid, "until", until_iso], cmdlog, timeout=15)
                 task = write_resume_task(card, j, rec, idle_s, why, now, route_why=route_why)
-                run([os.path.join(BIN, "fm"), "field", cid, "task", task], cmdlog, timeout=15)
+                if task:
+                    run([os.path.join(BIN, "fm"), "field", cid, "task", task], cmdlog, timeout=15)
                 log(f"{cid}: requeued planned until {until_iso} (pane {j['id']} closed; {why}; {route_why})")
                 ch, pane = _job_channel(j=j, card=card)
                 post(fm_status_msg.format_status_message(
@@ -1233,10 +1743,14 @@ def main():
                 continue
 
             task = write_resume_task(card, j, rec, idle_s, why, now, route_why=route_why)
+            spawn_task = task or _existing_task_path(card, rec)
+            if not spawn_task:
+                needs_check(card, idle_s, why + "; could not write resume task (OSError)", cmdlog, from_state=from_cas, j=j)
+                continue
             label = re.sub(r"\s*\(resume\)$", "", rec.get("label") or j.get("tabLabel") or cid) + " (resume)"
             iso_args = resume_isolate_args(rec, card)
             cmd = [os.path.join(BIN, "fm-spawn"), "--label", label, "--cwd", cwd,
-                   "--task", task, "--card", cid, "--no-worktree"] + (["--stack", rec["stack"]] if rec.get("stack") else []) + iso_args
+                   "--task", spawn_task, "--card", cid, "--no-worktree"] + (["--stack", rec["stack"]] if rec.get("stack") else []) + iso_args
             spawn_to = 60 if cmdlog else max(15, min(60, int(TICK_BUDGET_S - (time.monotonic() - t0))))
             rc, out = run(cmd, cmdlog, timeout=spawn_to)
             if rc == 7:  # fm-spawn still saw the closed pane as the card's live job: retry once
@@ -1251,13 +1765,14 @@ def main():
                     card_id=cid, channel_id=ch, pane_id=pane, prs=pr_urls(card),
                     reason=f"{why}; {route_why}",
                 ))
-            elif rc in (4, 8):
+            elif rc in (4, 8, fm_disk.EXIT_DISK_LOW):
                 note = f"🔁 Requeued after 429 dead pane ({why}; fm-spawn rc {rc}; pane {j['id']} closed; worktree {cwd})"
                 set_rc, set_out = run([os.path.join(BIN, "fm"), "set", cid, "planned", note, "--from", from_cas], cmdlog, timeout=15)
                 if set_rc != 0:
                     log(f"{cid}: fm set planned (spawn rc={rc}) failed (rc={set_rc}): {set_out.strip()[:200]}; skipping post")
                     continue
-                run([os.path.join(BIN, "fm"), "field", cid, "task", task], cmdlog, timeout=15)
+                if task:
+                    run([os.path.join(BIN, "fm"), "field", cid, "task", task], cmdlog, timeout=15)
                 log(f"{cid}: fm-spawn rc={rc} after closing 429-dead pane {j['id']}; requeued planned")
                 ch, pane = _job_channel(j=j, card=card)
                 post(fm_status_msg.format_status_message(
@@ -1289,15 +1804,23 @@ def main():
             log(f"{cid}: second stall within 6 h (pane {j['id']}, {why}); needs check")
             needs_check(card, idle_s, why + "; second stall within 6 h", cmdlog, from_state=orig_s, j=j)
             continue
-        hold = admission(card, now, usage=cached_usage)
+        hold = admission(card, now, usage=cached_usage, disk=cached_disk)
         if hold:  # the pane stays; the next run checks again (the 6 h limit is not used up)
             log(f"{cid}: stalled pane {j['id']} ({why}); resume waits: {hold}")
             continue
         prs = [(u, ci_state(u)) for u in pr_urls(card)]
-        os.makedirs(RESUME_DIR, exist_ok=True)
-        task = os.path.join(RESUME_DIR, f"{cid}-stall-{int(now * 1000)}.md")
-        with open(task, "w") as f:
-            f.write(resume_text(card, j, rec, idle_s, why, prs))
+        task = None
+        try:
+            os.makedirs(RESUME_DIR, exist_ok=True)
+            task = os.path.join(RESUME_DIR, f"{cid}-stall-{int(now * 1000)}.md")
+            with open(task, "w") as f:
+                f.write(resume_text(card, j, rec, idle_s, why, prs))
+        except OSError as e:
+            log(f"{cid}: could not write stall resume task ({type(e).__name__}: {e})")
+            task = _existing_task_path(card, rec)
+            if not task:
+                needs_check(card, idle_s, why + "; could not write resume task (OSError)", cmdlog, from_state=orig_s, j=j)
+                continue
         st["resumes"][cid] = past + [now]
         save_state(st)  # the 6 h limit holds even when the spawn below fails
         label = re.sub(r"\s*\(resume\)$", "", rec.get("label") or j.get("tabLabel") or cid) + " (resume)"
@@ -1343,6 +1866,7 @@ def test():
     d = tempfile.mkdtemp(prefix="fm-stallheal-e2e-")
     now = 1_800_000_000.0
     os.environ["FM_STALL_USAGE"] = "ok"
+    os.environ["FM_STALL_DISK"] = "ok"
     # Card fm-stuck-states-forensic: the resume admission check (one rule set with fm-autogrind).
     hi = lambda: (True, "95%")  # noqa: E731
     lo = lambda: (False, "40%")  # noqa: E731
@@ -2281,6 +2805,251 @@ def test():
     ok(any(len(c) > 4 and c[1:4] == ["set", "v-agdis-cap", "partial"] and "4 Antigravity disabled hits" in c[4] for c in cmds_agd5)
        and not any(c[0].endswith("/fm-spawn") for c in cmds_agd5),
        f"4th ag-disabled hit hits cap and marks needs_check: {cmds_agd5}")
+
+    # ---- Disk headroom admission & crashed-to-shell zombie pane tests (card job-stall-sigbus-zombie-pane-audit) ----
+    crit_disk = {"level": "critical", "ok": False, "warn": True, "freeGib": 9.5, "totalGib": 600.0,
+                 "usedPct": 98.4, "btrfsUnallocGib": 2.0, "reason": "free 9.5 GiB < 12.0 GiB", "guardDisabled": False}
+    ok_disk = {"level": "ok", "ok": True, "warn": False, "freeGib": 80.0, "totalGib": 600.0,
+               "usedPct": 86.7, "btrfsUnallocGib": 20.0, "reason": None, "guardDisabled": False}
+    ok((admission({"id": "a", "t": "UI fix"}, evening, lo, disk=crit_disk) or "").startswith("rig disk low"),
+       "admission blocks regular card when rig disk is critical")
+    ok(admission({"id": "rig-disk-clean", "t": "Free space"}, evening, lo, disk=crit_disk) is None,
+       "admission allows rig-disk-* cleanup card even when rig disk is critical")
+    ok(admission({"id": "a", "t": "UI fix"}, evening, lo, disk=ok_disk) is None,
+       "admission allows regular card when rig disk is ok")
+
+    vis_dir = os.path.join(d2, "visuals")
+    now_cr = now_agd5 + 600
+    # 1. Zombie working pane with SIGBUS tail -> closes pane & auto-resumes with crash reason
+    s_cr1 = os.path.join(d2, "cr1.jsonl")
+    with open(s_cr1, "w") as f:
+        f.write(json.dumps({"type": "session", "timestamp": iso(now_cr - 600)}) + "\n")
+        f.write(json.dumps({"type": "message", "message": {"role": "assistant", "stopReason": "toolUse", "content": []}}) + "\n")
+    os.utime(s_cr1, (now_cr - 180, now_cr - 180))
+    with open(os.path.join(d2, "spawned.jsonl"), "a") as f:
+        f.write(json.dumps({"pane": "wB:pCR1", "card": "c-sigbus-1", "label": "🤖 c-sigbus-1",
+                            "cwd": "/w/c-sigbus-1", "stack": "meta-dev", "tsMs": int((now_cr - 600) * 1000)}) + "\n")
+    rj2["jobs"] = [{
+        "id": "wB:pCR1", "tab": "tCR1", "tabLabel": "🤖 c-sigbus-1", "status": "working",
+        "turn": "tool", "started": iso(now_cr - 600), "active": iso(now_cr - 180),
+        "cwd": "/w/c-sigbus-1", "tasks": [],
+    }]
+    items2 = {"items": [{"id": "c-sigbus-1", "s": "running", "job": "wB:pCR1"}]}
+    json.dump(items2, open(os.path.join(d2, "items.json"), "w"))
+    pi_cr1 = {"wB:pCR1": {"shell_pid": 4100, "foreground_processes": [{"pid": 4100, "name": "bash", "argv": ["/usr/bin/bash"]}]}}
+    tail_cr1 = {"wB:pCR1": "Bus error (core dumped)\n[jeff@rig]$ "}
+    cmds_cr1 = go2(now_cr, {
+        "FM_STALL_PANES": json.dumps([{"pane_id": "wB:pCR1", "agent": "omp", "agent_status": "working",
+                                       "agent_session": {"kind": "path", "value": s_cr1}, "terminal_title": "π c-sigbus-1"}]),
+        "FM_STALL_PI": json.dumps(pi_cr1),
+        "FM_STALL_TAIL": json.dumps(tail_cr1),
+        "FM_STALL_VISUAL_DIR": vis_dir,
+    })
+    ok(any(c[0] == "herdr" and c[1:4] == ["pane", "close", "wB:pCR1"] for c in cmds_cr1)
+       and any(len(c) > 3 and c[1:4] == ["field", "c-sigbus-1", "job"] for c in cmds_cr1)
+       and any(c[0].endswith("/fm-spawn") and "--no-worktree" in c for c in cmds_cr1)
+       and any(c[0] == "post" and "SIGBUS" in c[1] for c in cmds_cr1),
+       f"zombie working SIGBUS pane closes and auto-resumes: {cmds_cr1}")
+
+    # 2. Healthy pane with omp in foreground -> ignored
+    now_cr2 = now_cr + 60
+    rj2["jobs"] = [{
+        "id": "wB:pCR_OK", "tab": "tCROK", "tabLabel": "🤖 c-ok", "status": "working",
+        "turn": "tool", "started": iso(now_cr2 - 600), "active": iso(now_cr2 - 180),
+        "cwd": "/w/c-ok", "tasks": [],
+    }]
+    items2 = {"items": [{"id": "c-ok", "s": "running", "job": "wB:pCR_OK"}]}
+    json.dump(items2, open(os.path.join(d2, "items.json"), "w"))
+    cmds_cr_ok = go2(now_cr2, {
+        "FM_STALL_PANES": json.dumps([{"pane_id": "wB:pCR_OK", "agent": "omp", "agent_status": "working",
+                                       "agent_session": {"kind": "path", "value": s_cr1}, "terminal_title": "π c-ok"}]),
+        "FM_STALL_PI": json.dumps({"wB:pCR_OK": {"shell_pid": 4200, "foreground_processes": [{"pid": 4201, "name": "omp", "argv": ["omp"]}]}}),
+        "FM_STALL_TAIL": json.dumps({"wB:pCR_OK": "Bus error (core dumped)"}),
+    })
+    ok(not cmds_cr_ok, f"healthy omp pane is ignored even if old SIGBUS text in scrollback: {cmds_cr_ok}")
+
+    # 3. Crash storm: second distinct card hits SIGBUS within 15 min -> closes pane & escalates ask + PNG, no spawn
+    now_cr3 = now_cr2 + 120
+    os.utime(s_cr1, (now_cr3 - 180, now_cr3 - 180))
+    with open(os.path.join(d2, "spawned.jsonl"), "a") as f:
+        f.write(json.dumps({"pane": "wB:pCR2", "card": "c-sigbus-2", "label": "🤖 c-sigbus-2",
+                            "cwd": "/w/c-sigbus-2", "stack": "meta-dev", "tsMs": int((now_cr3 - 600) * 1000)}) + "\n")
+    rj2["jobs"] = [{
+        "id": "wB:pCR2", "tab": "tCR2", "tabLabel": "🤖 c-sigbus-2", "status": "working",
+        "turn": "tool", "started": iso(now_cr3 - 600), "active": iso(now_cr3 - 180),
+        "cwd": "/w/c-sigbus-2", "tasks": [],
+    }]
+    items2 = {"items": [{"id": "c-sigbus-2", "s": "running", "job": "wB:pCR2"}]}
+    json.dump(items2, open(os.path.join(d2, "items.json"), "w"))
+    cmds_storm = go2(now_cr3, {
+        "FM_STALL_PANES": json.dumps([{"pane_id": "wB:pCR2", "agent": "omp", "agent_status": "working",
+                                       "agent_session": {"kind": "path", "value": s_cr1}, "terminal_title": "π c-sigbus-2"}]),
+        "FM_STALL_PI": json.dumps({"wB:pCR2": {"shell_pid": 4300, "foreground_processes": [{"pid": 4300, "name": "bash", "argv": ["bash"]}]}}),
+        "FM_STALL_TAIL": json.dumps({"wB:pCR2": "Bus error (core dumped)"}),
+        "FM_STALL_VISUAL_DIR": vis_dir,
+    })
+    ask_storm = next((json.loads(c[1]) for c in cmds_storm if c[0] == "post-ask"), None)
+    _ask_m = re.search(r"```ask\s*\n([\s\S]*?)\n```", (ask_storm or {}).get("text", ""))
+    _ask_json = json.loads(_ask_m.group(1)) if _ask_m else {}
+    _ask_qs = _ask_json.get("questions") if isinstance(_ask_json, dict) else None
+    ok(any(c[0] == "herdr" and c[1:4] == ["pane", "close", "wB:pCR2"] for c in cmds_storm)
+       and not any(c[0].endswith("/fm-spawn") for c in cmds_storm)
+       and ask_storm is not None and ask_storm.get("card") == "c-sigbus-2"
+       and isinstance(_ask_qs, list) and len(_ask_qs) == 1
+       and len(str(_ask_qs[0].get("id") or "")) <= 40
+       and len(_ask_qs[0].get("options") or []) >= 2
+       and _ask_qs[0].get("gate") == "owner-fact"
+       and "crash storm" in ask_storm.get("text", ""),
+       f"2nd distinct SIGBUS card within 15 min triggers valid ask schema + card binding without spawning: {cmds_storm}")
+    if shutil.which("rsvg-convert"):
+        ok(bool(ask_storm and ask_storm.get("files") and os.path.isfile(ask_storm["files"][0])),
+           f"crash escalation attaches dark PNG in VISUAL_DIR: {ask_storm}")
+    # 4. Retry cap (3rd non-SIGBUS crash within 6 h) -> closes pane, escalates ask+PNG, sets partial, no spawn
+    now_cr4 = now_cr3 + 2000
+    os.utime(s_cr1, (now_cr4 - 180, now_cr4 - 180))
+    st_cr = json.load(open(os.path.join(d2, "state.json")))
+    st_cr.setdefault("crash_heals", {})["c-cap-3"] = [now_cr4 - 900, now_cr4 - 500]
+    json.dump(st_cr, open(os.path.join(d2, "state.json"), "w"))
+    with open(os.path.join(d2, "spawned.jsonl"), "a") as f:
+        f.write(json.dumps({"pane": "wB:pCR3", "card": "c-cap-3", "label": "🤖 c-cap-3",
+                            "cwd": "/w/c-cap-3", "stack": "meta-dev", "tsMs": int((now_cr4 - 600) * 1000)}) + "\n")
+    rj2["jobs"] = [{
+        "id": "wB:pCR3", "tab": "tCR3", "tabLabel": "🤖 c-cap-3", "status": "working",
+        "turn": "tool", "started": iso(now_cr4 - 600), "active": iso(now_cr4 - 180),
+        "cwd": "/w/c-cap-3", "tasks": [],
+    }]
+    items2 = {"items": [{"id": "c-cap-3", "s": "running", "job": "wB:pCR3"}]}
+    json.dump(items2, open(os.path.join(d2, "items.json"), "w"))
+    cmds_cap = go2(now_cr4, {
+        "FM_STALL_PANES": json.dumps([{"pane_id": "wB:pCR3", "agent": "omp", "agent_status": "working",
+                                       "agent_session": {"kind": "path", "value": s_cr1}, "terminal_title": "π c-cap-3"}]),
+        "FM_STALL_PI": json.dumps({"wB:pCR3": {"shell_pid": 4400, "foreground_processes": [{"pid": 4400, "name": "bash", "argv": ["bash"]}]}}),
+        "FM_STALL_TAIL": json.dumps({"wB:pCR3": "Segmentation fault (core dumped)"}),
+        "FM_STALL_VISUAL_DIR": vis_dir,
+    })
+    ok(not any(c[0].endswith("/fm-spawn") for c in cmds_cap)
+       and any(c[0] == "post-ask" and "auto-resume cap" in c[1] for c in cmds_cap)
+       and any(len(c) > 3 and c[1:4] == ["set", "c-cap-3", "partial"] for c in cmds_cap),
+       f"3rd crash in 6h hits cap and escalates without spawning: {cmds_cap}")
+
+    # 5. Critical rig disk -> escalates without respawning; manual pane -> needs_check without closing
+    now_cr5 = now_cr4 + 300
+    os.utime(s_cr1, (now_cr5 - 180, now_cr5 - 180))
+    with open(os.path.join(d2, "spawned.jsonl"), "a") as f:
+        f.write(json.dumps({"pane": "wB:pCR4", "card": "c-disk-crit", "label": "🤖 c-disk-crit",
+                            "cwd": "/w/c-disk-crit", "stack": "meta-dev", "tsMs": int((now_cr5 - 600) * 1000)}) + "\n")
+    rj2["jobs"] = [
+        {"id": "wB:pCR4", "tab": "tCR4", "tabLabel": "🤖 c-disk-crit", "status": "working",
+         "turn": "tool", "started": iso(now_cr5 - 600), "active": iso(now_cr5 - 180), "cwd": "/w/c-disk-crit", "tasks": []},
+        {"id": "wB:pCR_MAN", "tab": "tMAN", "tabLabel": "manual", "status": "working",
+         "turn": "tool", "started": iso(now_cr5 - 600), "active": iso(now_cr5 - 180), "cwd": "/w/man", "tasks": []},
+    ]
+    items2 = {"items": [
+        {"id": "c-disk-crit", "s": "running", "job": "wB:pCR4"},
+        {"id": "c-manual-crash", "s": "running", "job": "wB:pCR_MAN"},
+    ]}
+    json.dump(items2, open(os.path.join(d2, "items.json"), "w"))
+    cmds_disk = go2(now_cr5, {
+        "FM_STALL_PANES": json.dumps([
+            {"pane_id": "wB:pCR4", "agent": "omp", "agent_status": "working", "agent_session": {"kind": "path", "value": s_cr1}, "terminal_title": "π c-disk-crit"},
+            {"pane_id": "wB:pCR_MAN", "agent": "omp", "agent_status": "working", "agent_session": {"kind": "path", "value": s_cr1}, "terminal_title": "π manual"},
+        ]),
+        "FM_STALL_PI": json.dumps({
+            "wB:pCR4": {"shell_pid": 4500, "foreground_processes": [{"pid": 4500, "name": "bash", "argv": ["bash"]}]},
+            "wB:pCR_MAN": {"shell_pid": 4600, "foreground_processes": [{"pid": 4600, "name": "bash", "argv": ["bash"]}]},
+        }),
+        "FM_STALL_TAIL": json.dumps({"wB:pCR4": "No space left on device", "wB:pCR_MAN": "Killed"}),
+        "FM_STALL_DISK_JSON": json.dumps(crit_disk),
+        "FM_STALL_VISUAL_DIR": vis_dir,
+    })
+    ok(any(c[0] == "herdr" and c[1:4] == ["pane", "close", "wB:pCR4"] for c in cmds_disk)
+       and not any(c[0] == "herdr" and c[1:4] == ["pane", "close", "wB:pCR_MAN"] for c in cmds_disk)
+       and not any(c[0].endswith("/fm-spawn") for c in cmds_disk)
+       and any(c[0] == "post-ask" and "rig disk critical" in c[1] for c in cmds_disk)
+       and any(len(c) > 4 and c[1:4] == ["set", "c-manual-crash", "partial"] and "not made by fm-spawn" in c[4] for c in cmds_disk),
+       f"critical disk escalates without spawn and manual pane marks needs_check without closing: {cmds_disk}")
+
+    # 6. State write failure (both primary and fallback unwritable) -> fail closed (no post-ask storm)
+    now_cr6 = now_cr5 + 300
+    os.utime(s_cr1, (now_cr6 - 180, now_cr6 - 180))
+    with open(os.path.join(d2, "spawned.jsonl"), "a") as f:
+        f.write(json.dumps({"pane": "wB:pCR5", "card": "c-enospc-state", "label": "🤖 c-enospc-state",
+                            "cwd": "/w/c-enospc-state", "stack": "meta-dev", "tsMs": int((now_cr6 - 600) * 1000)}) + "\n")
+    rj2["jobs"] = [{
+        "id": "wB:pCR5", "tab": "tCR5", "tabLabel": "🤖 c-enospc-state", "status": "working",
+        "turn": "tool", "started": iso(now_cr6 - 600), "active": iso(now_cr6 - 180), "cwd": "/w/c-enospc-state", "tasks": [],
+    }]
+    items2 = {"items": [{"id": "c-enospc-state", "s": "running", "job": "wB:pCR5"}]}
+    json.dump(items2, open(os.path.join(d2, "items.json"), "w"))
+    cmds_failclosed = go2(now_cr6, {
+        "FM_STALL_STATE": "/dev/null/impossible/state.json",
+        "FM_STALL_STATE_FALLBACK": "/dev/null/impossible/fallback.json",
+        "FM_STALL_PANES": json.dumps([{"pane_id": "wB:pCR5", "agent": "omp", "agent_status": "working",
+                                       "agent_session": {"kind": "path", "value": s_cr1}, "terminal_title": "π c-enospc-state"}]),
+        "FM_STALL_PI": json.dumps({"wB:pCR5": {"shell_pid": 4700, "foreground_processes": [{"pid": 4700, "name": "bash", "argv": ["bash"]}]}}),
+        "FM_STALL_TAIL": json.dumps({"wB:pCR5": "Bus error (core dumped)"}),
+        "FM_STALL_DISK_JSON": json.dumps(crit_disk),
+    })
+    ok(not any(c[0] == "post-ask" for c in cmds_failclosed)
+       and any(len(c) > 3 and c[1:4] == ["set", "c-enospc-state", "partial"] for c in cmds_failclosed),
+       f"unwritable primary+fallback state fails closed without posting ask storm: {cmds_failclosed}")
+
+    # 7. Cleanly exited done pane on plain partial card (no R8 marker) -> NOT misclassified as crash or auto-resumed
+    now_cr7 = now_cr6 + 300
+    s_clean_done = os.path.join(d2, "clean_done.jsonl")
+    with open(s_clean_done, "w") as f:
+        f.write(json.dumps({"type": "session", "timestamp": iso(now_cr7 - 600)}) + "\n")
+        f.write(json.dumps({"type": "custom", "customType": "session_exit"}) + "\n")
+    os.utime(s_clean_done, (now_cr7 - 180, now_cr7 - 180))
+    with open(os.path.join(d2, "spawned.jsonl"), "a") as f:
+        f.write(json.dumps({"pane": "wB:pCLEAN", "card": "c-clean-partial", "label": "🤖 c-clean-partial",
+                            "cwd": "/w/c-clean", "stack": "meta-dev", "tsMs": int((now_cr7 - 600) * 1000)}) + "\n")
+    rj2["jobs"] = [{
+        "id": "wB:pCLEAN", "tab": "tCLEAN", "tabLabel": "🤖 c-clean-partial", "status": "done",
+        "turn": "exited", "started": iso(now_cr7 - 600), "active": iso(now_cr7 - 180), "cwd": "/w/c-clean", "tasks": [],
+    }]
+    items2 = {"items": [{"id": "c-clean-partial", "s": "partial", "job": "wB:pCLEAN", "n": "needs check"}]}
+    json.dump(items2, open(os.path.join(d2, "items.json"), "w"))
+    cmds_clean_done = go2(now_cr7, {
+        "FM_STALL_PANES": json.dumps([{"pane_id": "wB:pCLEAN", "agent": "omp", "agent_status": "done",
+                                       "agent_session": {"kind": "path", "value": s_clean_done}, "terminal_title": "π c-clean-partial"}]),
+        "FM_STALL_PI": json.dumps({"wB:pCLEAN": {"shell_pid": 4800, "foreground_processes": [{"pid": 4800, "name": "bash", "argv": ["bash"]}]}}),
+        "FM_STALL_TAIL": json.dumps({"wB:pCLEAN": "$ "}),
+    })
+    ok(not cmds_clean_done, f"cleanly exited done pane on plain partial card is not auto-resumed as crash: {cmds_clean_done}")
+
+    # 8. Escalation cooldown key stays stable when live disk freeGib shifts by 0.01 GiB (no duplicate post-ask)
+    now_cr8 = now_cr7 + 300
+    os.utime(s_cr1, (now_cr8 - 180, now_cr8 - 180))
+    with open(os.path.join(d2, "spawned.jsonl"), "a") as f:
+        f.write(json.dumps({"pane": "wB:pCR4B", "card": "c-disk-crit", "label": "🤖 c-disk-crit",
+                            "cwd": "/w/c-disk-crit", "stack": "meta-dev", "tsMs": int((now_cr8 - 600) * 1000)}) + "\n")
+    rj2["jobs"] = [{
+        "id": "wB:pCR4B", "tab": "tCR4B", "tabLabel": "🤖 c-disk-crit", "status": "working",
+        "turn": "tool", "started": iso(now_cr8 - 600), "active": iso(now_cr8 - 180), "cwd": "/w/c-disk-crit", "tasks": [],
+    }]
+    items2 = {"items": [{"id": "c-disk-crit", "s": "running", "job": "wB:pCR4B"}]}
+    json.dump(items2, open(os.path.join(d2, "items.json"), "w"))
+    crit_disk_shifted = {**crit_disk, "freeGib": 7.99, "reason": "free 7.99 GiB < 12.0 GiB"}
+    cmds_disk_dup = go2(now_cr8, {
+        "FM_STALL_PANES": json.dumps([{"pane_id": "wB:pCR4B", "agent": "omp", "agent_status": "working",
+                                       "agent_session": {"kind": "path", "value": s_cr1}, "terminal_title": "π c-disk-crit"}]),
+        "FM_STALL_PI": json.dumps({"wB:pCR4B": {"shell_pid": 4900, "foreground_processes": [{"pid": 4900, "name": "bash", "argv": ["bash"]}]}}),
+        "FM_STALL_TAIL": json.dumps({"wB:pCR4B": "No space left on device"}),
+        "FM_STALL_DISK_JSON": json.dumps(crit_disk_shifted),
+    })
+    ok(not any(c[0] == "post-ask" for c in cmds_disk_dup)
+       and any(c[0] == "herdr" and c[1:4] == ["pane", "close", "wB:pCR4B"] for c in cmds_disk_dup),
+       f"shifted freeGib still hits stable disk-low cooldown without duplicate post-ask: {cmds_disk_dup}")
+
+    # 9. write_resume_task handles OSError cleanly (returns None instead of crashing tick)
+    old_rdir = RESUME_DIR
+    try:
+        globals()["RESUME_DIR"] = "/dev/null/impossible-resume-dir"
+        ok(write_resume_task({"id": "c-oserr"}, {"id": "wB:pX"}, {}, 120, "test", now_cr8) is None,
+           "write_resume_task returns None on OSError instead of raising")
+    finally:
+        globals()["RESUME_DIR"] = old_rdir
 
     print("fm-stallheal tests: " + ("OK" if not fails else "FAILED\n  " + "\n  ".join(map(str, fails))))
     return 1 if fails else 0

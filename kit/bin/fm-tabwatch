@@ -183,14 +183,16 @@ def fg_procs(pane):
 
 def plain_shell(pane):
     pi, fg = fg_procs(pane)
-    return bool(fg) and all(p.get("name") in SHELLS and p.get("pid") == pi.get("shell_pid") for p in fg)
+    return fm_panes.is_plain_shell_fg(fg, shell_pid=pi.get("shell_pid"))
 
 
 def dead_pane(p):
-    """Reason when `p` is a dead OMP pane (kit/bin/fm_panes.py, card fm-dead-pane-slots), else None."""
-    return fm_panes.dead_pane(p, fg=lambda pane: fg_procs(pane)[1])
-
-
+    """Reason when `p` is a dead OMP pane (kit/bin/fm_panes.py, card fm-dead-pane-slots), else None.
+    Keeps include_crashed=False so fm-tabwatch never closes an unrecovered crashed pane before fm-stallheal acts."""
+    def _pi(pane):
+        pi, fg = fg_procs(pane)
+        return {**(pi or {}), "foreground_processes": fg}
+    return fm_panes.dead_pane(p, fg=_pi, include_crashed=False)
 def norm(s):
     return (s or "").strip().lower()
 

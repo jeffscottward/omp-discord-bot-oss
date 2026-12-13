@@ -80,6 +80,7 @@ import fm_vertex_gate  # noqa: E402  default-block + explicit safe allowlist Ver
 import fm_missing_repo  # noqa: E402  auto-search repos + keep asking on missing target repo (card autogrind-missing-repo-ask)
 import fm_releasable  # noqa: E402  releasable-card auto-check & dark-infographic owner menu (card autogrind-releasable-auto-check)
 import fm_retarget  # noqa: E402  hold blockedBy unblock on active orphan-pr-* and pending Boat MR (card autoclear-boat-mr-retarget-race)
+import fm_disk  # noqa: E402  proactive rig root disk headroom guard (card job-stall-sigbus-zombie-pane-audit)
 HOME = os.path.expanduser("~")
 OWNER_RULE = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000490733568"
 
@@ -3479,6 +3480,14 @@ def pick(cards, ctx, free):
                 "external", "boat-only card: no Boat route now (kill switch, repo env map or a local-only card field); "
                             "it waits for Boat and never runs on the rig")
             continue
+        disk_st = ctx.get("disk")
+        disk_active = isinstance(disk_st, dict) and not disk_st.get("guardDisabled")
+        disk_bypass = fm_disk.allow_low_disk(c, route_text) if disk_active else False
+        if disk_active and disk_st.get("level") == "hard_floor" and not disk_bypass:
+            ctx.setdefault("waits", {})[c.get("id")] = (
+                "external", f"rig root disk at hard_floor ({disk_st.get('reason')}); all non-cleanup starts wait")
+            continue
+        disk_crit = bool(disk_active and disk_st.get("level") == "critical" and not disk_bypass)
         if lanes is not None:  # card autogrind-dual-model-throughput: pick the lane by load
             # A Neon-capable card takes a free Neon slot first, then Boat Claude. A Claude-only card (not neon_eligible,
             # e.g. lane=claude, research/review/evals) never uses Boat Neon (0 anthropic rows in agent.db): it takes Boat
@@ -3487,20 +3496,26 @@ def pick(cards, ctx, free):
             # card—falls back to an idle rig Claude slot; run() forces boat_mode="off" with a Boat fallback rig_need so
             # it runs locally on the rig instead of starting a sandbox without a lane model (card autogrind-boat-claude-fallback-guard).
             # A boat-only card never takes that rig Claude fallback: it waits for a Boat lane slot.
-            if lanes.get("neon", 0) > 0 and neon_eligible(c, route_text):
+            # On critical rig disk headroom, non-cleanup cards cannot take the local rig Claude lane (Boat/Mac stay eligible).
+            can_rig = (not boat_only) and (not disk_crit)
+            if lanes.get("neon", 0) > 0 and neon_eligible(c, route_text) and (boat or not disk_crit):
                 lane = "neon"
             elif boat and lanes.get("boatclaude", 0) > 0:
                 lane = "boatclaude"
-            elif lanes.get("claude", 0) > 0 and not boat_only and (ctx.get("rigThreshRem") is None or ctx["rigThreshRem"] > 0):
+            elif lanes.get("claude", 0) > 0 and can_rig and (ctx.get("rigThreshRem") is None or ctx["rigThreshRem"] > 0):
                 lane = "claude"
             elif lanes.get("mac", 0) > 0 and not boat_only and ctx.get("macOk") and ctx["macOk"](c, stack, route_text):
                 lane = "mac"
-            elif lanes.get("claude", 0) > 0 and not boat_only:
+            elif lanes.get("claude", 0) > 0 and can_rig:
                 lane = "claude"
             else:
-                ctx.setdefault("waits", {})[c.get("id")] = (
-                    "lane", ("boat-only card: no free Boat lane slot" if boat_only else "no free slot in a lane this card may use")
-                    + f" ({stack}: {json.dumps(lanes, sort_keys=True)})")
+                if disk_crit and not boat_only and (lanes.get("claude", 0) > 0 or (not boat and lanes.get("neon", 0) > 0)):
+                    ctx.setdefault("waits", {})[c.get("id")] = (
+                        "external", f"rig root disk critical ({disk_st.get('reason')}); local rig starts paused (Boat/Mac/cleanup still eligible)")
+                else:
+                    ctx.setdefault("waits", {})[c.get("id")] = (
+                        "lane", ("boat-only card: no free Boat lane slot" if boat_only else "no free slot in a lane this card may use")
+                        + f" ({stack}: {json.dumps(lanes, sort_keys=True)})")
                 continue  # no slot in a lane this card may use: it waits
             if lane == "mac":
                 # Global omarchy-mac concurrency cap applies across all stacks.
@@ -3514,6 +3529,10 @@ def pick(cards, ctx, free):
                 if lane == "claude" and ctx.get("rigThreshRem") is not None:
                     ctx["rigThreshRem"] = max(0, ctx["rigThreshRem"] - 1)
             ctx.setdefault("laneOf", {})[c.get("id")] = lane
+        elif disk_crit and not boat:
+            ctx.setdefault("waits", {})[c.get("id")] = (
+                "external", f"rig root disk critical ({disk_st.get('reason')}); local rig starts paused")
+            continue
         starts.append((c, stack))
         free[stack] = max(0, free.get(stack, 0) - 1)
     return starts, skipped
@@ -6098,6 +6117,7 @@ def run(args):
         c, stack, text, receipt=(ctx.get("receipts") or {}).get(c.get("id"))
     )
     ctx["lanes"] = lanes
+    ctx["disk"] = fm_disk.check_disk_headroom()
     starts, skipped = pick(cards, ctx, free)
     neon_ids = {k for k, v in (ctx.get("laneOf") or {}).items() if v == "neon"}
     if neon_ids and not args.dry_run and "stale" in nflags:
@@ -6546,7 +6566,8 @@ START_NOW_EXIT = {6: ("queued", "fm-spawn queued it: its stack has no free job s
                   3: ("refused", "the card moved (closed) while fm-spawn ran"),
                   5: ("refused", "the task file has a bad Claims: line"),
                   # card boat-only-guard-and-watchdog: nothing was created, so it is no try (history counts no refusal)
-                  fm_boat.EXIT_BOAT_ONLY: ("refused", "boat-only card: no Boat route now; it waits for Boat and never runs on the rig")}
+                  fm_boat.EXIT_BOAT_ONLY: ("refused", "boat-only card: no Boat route now; it waits for Boat and never runs on the rig"),
+                  fm_disk.EXIT_DISK_LOW: ("refused", "rig root disk headroom is critically low; free space or run a disk-cleanup job with --allow-low-disk")}
 
 def start_refusal(c, gates, now=None):
     """Card start-now-unreleased-ingest-profile: why the owner's Start press must not start card c with hold list
@@ -9476,6 +9497,50 @@ def selftest():
         for k, v in ssaved.items():
             setattr(SP, k, v)
         shutil.rmtree(td, ignore_errors=True)
+    # Card job-stall-sigbus-zombie-pane-audit: disk headroom gating in pick() and START_NOW_EXIT
+    _disk_crit = {"level": "critical", "ok": False, "warn": True, "freeGib": 9.0, "totalGib": 600.0,
+                  "usedPct": 98.5, "btrfsUnallocGib": 2.0, "reason": "free 9.0 GiB < 12.0 GiB", "guardDisabled": False}
+    _disk_floor = {"level": "hard_floor", "ok": False, "warn": True, "freeGib": 1.5, "totalGib": 600.0,
+                   "usedPct": 99.8, "btrfsUnallocGib": 0.5, "reason": "free 1.5 GiB < 2.0 GiB", "guardDisabled": False}
+    _dc_norm = {"id": "c-disk-norm", "s": "planned", "t": "Refactor queue retry handler", "n": "Fix retry loop in queue handler with tests."}
+    _dc_clean = {"id": "rig-disk-clean-now", "s": "planned", "t": "Clean safe rig caches", "n": "Clear regenerable uv and mise caches on rig."}
+    _base_dctx = {
+        "byId": {}, "holds": set(), "cfg": conf, "now": 10 * 86400_000, "recent": {}, "freeze": None,
+        "queued": set(), "tries": {}, "progress": {}, "receipts": {}, "today": datetime.date(2026, 12, 12),
+        "stackOf": lambda _c: "infra", "budget": 4, "boatOk": lambda _c, _s, _t: True,
+    }
+    # Critical disk + only rig claude open -> regular waits ("external"), rig-disk-* starts on claude
+    _ctx_c1 = {**_base_dctx, "disk": _disk_crit, "lanes": {"infra": {"claude": 2, "neon": 0, "boatclaude": 0}}, "waits": {}, "laneOf": {}}
+    _st_c1, _ = pick([_dc_norm, _dc_clean], _ctx_c1, {"infra": 2})
+    check("disk critical blocks regular card on rig claude lane but allows rig-disk-* cleanup card",
+          ([c["id"] for c, _ in _st_c1], _ctx_c1["waits"].get("c-disk-norm", (None,))[0]),
+          (["rig-disk-clean-now"], "external"))
+    # Critical disk + Boat neon lane open -> regular card still picks Boat neon lane
+    _ctx_c2 = {**_base_dctx, "disk": _disk_crit, "lanes": {"infra": {"claude": 1, "neon": 1, "boatclaude": 0}}, "waits": {}, "laneOf": {}}
+    _st_c2, _ = pick([_dc_norm], _ctx_c2, {"infra": 2})
+    check("disk critical still routes regular card to Boat neon lane",
+          ([c["id"] for c, _ in _st_c2], _ctx_c2["laneOf"].get("c-disk-norm")),
+          (["c-disk-norm"], "neon"))
+    # Critical disk + Boat neon open + rig-only card (boatOk=False) -> must NOT take neon; waits "external" (or spills to mac)
+    _ctx_c3 = {**_base_dctx, "boatOk": lambda _c, _s, _t: False, "disk": _disk_crit,
+               "lanes": {"infra": {"claude": 1, "neon": 2, "boatclaude": 0, "mac": 0}}, "waits": {}, "laneOf": {}}
+    _st_c3, _ = pick([_dc_norm], _ctx_c3, {"infra": 2})
+    check("disk critical blocks rig-only card (boatOk=False) even when neon lane has free slots",
+          ([c["id"] for c, _ in _st_c3], _ctx_c3["waits"].get("c-disk-norm", (None,))[0]),
+          ([], "external"))
+    _ctx_c4 = {**_base_dctx, "boatOk": lambda _c, _s, _t: False, "macOk": lambda _c, _s, _t: True, "disk": _disk_crit,
+               "lanes": {"infra": {"claude": 1, "neon": 2, "boatclaude": 0, "mac": 1}}, "waits": {}, "laneOf": {}}
+    _st_c4, _ = pick([_dc_norm], _ctx_c4, {"infra": 2})
+    check("disk critical overflows rig-only card to mac lane when macOk=True and mac slot free",
+          ([c["id"] for c, _ in _st_c4], _ctx_c4["laneOf"].get("c-disk-norm")),
+          (["c-disk-norm"], "mac"))
+    # Hard floor -> blocks regular card even when Boat neon lane is open, while rig-disk-* still starts
+    _ctx_f1 = {**_base_dctx, "disk": _disk_floor, "lanes": {"infra": {"claude": 1, "neon": 2, "boatclaude": 1}}, "waits": {}, "laneOf": {}}
+    _st_f1, _ = pick([_dc_norm, _dc_clean], _ctx_f1, {"infra": 4})
+    check("disk hard_floor blocks regular card even on Boat neon, while rig-disk-* still starts",
+          ([c["id"] for c, _ in _st_f1], _ctx_f1["waits"].get("c-disk-norm", (None,))[0]),
+          (["rig-disk-clean-now"], "external"))
+    check("START_NOW_EXIT maps EXIT_DISK_LOW to refused", START_NOW_EXIT.get(fm_disk.EXIT_DISK_LOW, (None,))[0], "refused")
     for f in fails[_printed:]:
         print("FAIL", f)
     print(f"fm-autogrind self-test: {'all' if not fails else 'NOT all'} checks passed ({len(fails)} failed)")

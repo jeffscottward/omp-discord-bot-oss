@@ -1,12 +1,12 @@
 {
   "root": "src",
   "moduleCount": 220,
-  "edgeCount": 599,
+  "edgeCount": 601,
   "cycles": [],
   "monolithsOver500": [
     {
       "path": "src/main.ts",
-      "lines": 8981
+      "lines": 8987
     },
     {
       "path": "src/mirror/mirror.ts",
@@ -18,7 +18,7 @@
     },
     {
       "path": "src/ask/ask.ts",
-      "lines": 1049
+      "lines": 1048
     },
     {
       "path": "src/core/session-store.ts",
@@ -172,11 +172,11 @@
   "clusters": {
     "src": {
       "modules": 5,
-      "lines": 10406
+      "lines": 10412
     },
     "src/ask": {
       "modules": 21,
-      "lines": 6591
+      "lines": 6606
     },
     "src/board": {
       "modules": 24,
@@ -278,7 +278,7 @@
       "path": "src/ask/ask.ts",
       "fanIn": 13,
       "fanOut": 5,
-      "lines": 1049
+      "lines": 1048
     },
     {
       "path": "src/board/masterqueue-types.ts",
@@ -340,7 +340,7 @@
       "path": "src/main.ts",
       "fanOut": 148,
       "fanIn": 0,
-      "lines": 8981
+      "lines": 8987
     },
     {
       "path": "src/board/masterqueue-render.ts",
@@ -466,7 +466,8 @@
       ],
       "importedBy": [
         "src/ask/ask-repeat.ts",
-        "src/ask/ask.ts"
+        "src/ask/ask.ts",
+        "src/ask/askrows.ts"
       ]
     },
     {
@@ -484,7 +485,7 @@
     {
       "path": "src/ask/ask.ts",
       "cluster": "src/ask",
-      "lines": 1049,
+      "lines": 1048,
       "imports": [
         "src/ask/ask-parse.ts",
         "src/ask/ask-repeat.ts",
@@ -536,9 +537,11 @@
     {
       "path": "src/ask/askrows.ts",
       "cluster": "src/ask",
-      "lines": 86,
+      "lines": 102,
       "imports": [
-        "src/ask/ask.ts"
+        "src/ask/ask-parse.ts",
+        "src/ask/ask.ts",
+        "src/format/split.ts"
       ],
       "importedBy": [
         "src/ask/buttonjanitor.ts",
@@ -1525,6 +1528,7 @@
         "src/format/maskedlinks.ts"
       ],
       "importedBy": [
+        "src/ask/askrows.ts",
         "src/format/copypost.ts",
         "src/format/outbound.ts",
         "src/jobs/localomp.ts",
@@ -2032,7 +2036,7 @@
     {
       "path": "src/main.ts",
       "cluster": "src",
-      "lines": 8981,
+      "lines": 8987,
       "imports": [
         "src/ask/answershadow.ts",
         "src/ask/approvals.ts",
@@ -3631,7 +3635,17 @@
     },
     {
       "from": "src/ask/askrows.ts",
+      "to": "src/ask/ask-parse.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/askrows.ts",
       "to": "src/ask/ask.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/askrows.ts",
+      "to": "src/format/split.ts",
       "typeOnly": false
     },
     {

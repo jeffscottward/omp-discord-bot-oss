@@ -85,6 +85,8 @@ beforeEach(() => {
     FM_BOAT_MODE: "off", FM_BOAT_CLAUDE_PROFILE: "fm-spawn-test-none",
     // card fm-spawn-rig-default-mac-overflow: no live SSH probe to omarchy-mac in isolated fm-spawn unit tests
     FM_MAC_OVERFLOW: "0",
+    // card job-stall-sigbus-zombie-pane-audit: isolate existing tests from CI/host disk level (tested explicitly below)
+    FM_DISK_GUARD: "0",
     // decide whether a job gets the no-OpenAI roles overlay)
     FM_SPAWN_OMP_CONFIG: join(dir, "omp-config.yml"), FM_SPAWN_ROLES_OVERLAY: join(dir, "no-openai-roles.yml"),
   };
@@ -3002,5 +3004,151 @@ esac
     expect(rTag.code).toBe(3);
     const afterTag = JSON.parse(readFileSync(join(dir, "items.json"), "utf8")).items.find((x: { id: string }) => x.id === "c-race");
     expect(afterTag.tags).toBeUndefined();
+  });
+});
+
+describe("rig disk headroom guard and crashed-shell dead_pane (card job-stall-sigbus-zombie-pane-audit)", () => {
+  const cards = (list: Record<string, unknown>[]) =>
+    writeFileSync(join(dir, "items.json"), JSON.stringify({ items: list }));
+  test("refuses local spawn with exit 12 when rig disk is below critical threshold, allows --allow-low-disk and rig-disk-*", () => {
+    setPanes([]);
+    cards([
+      { id: "c-normal", s: "planned", stack: "infra" },
+      { id: "rig-disk-rescue-1", s: "planned", stack: "infra" },
+    ]);
+    env.FM_DISK_GUARD = "1";
+    env.FM_DISK_PATH = dir;
+    env.FM_DISK_MIN_FREE_GIB = "999999";
+    env.FM_DISK_WARN_FREE_GIB = "999999";
+    env.FM_DISK_HARD_FLOOR_GIB = "0";
+    env.FM_BTRFS_MIN_UNALLOC_GIB = "0";
+    env.FM_BTRFS_WARN_UNALLOC_GIB = "0";
+    env.FM_BTRFS_HARD_FLOOR_GIB = "0";
+
+    const rBlocked = spawn("--card", "c-normal", "--stack", "infra", "--dry-run");
+    expect(rBlocked.code).toBe(12);
+    expect(rBlocked.err).toContain("rig root disk headroom is critical");
+    expect(calls()).not.toContain("herdr tab create");
+
+    const rFlag = spawn("--card", "c-normal", "--stack", "infra", "--allow-low-disk", "--dry-run");
+    expect(rFlag.code).toBe(0);
+
+    const rCleanup = spawn("--card", "rig-disk-rescue-1", "--stack", "infra", "--dry-run");
+    expect(rCleanup.code).toBe(0);
+  });
+
+  test("Boat spawn passes critical disk guard but is blocked by hard_floor (exit 12)", () => {
+    setPanes([]);
+    cards([{ id: "c-boat-disk", s: "planned", stack: "infra" }]);
+    env.FM_BOAT_MODE = "base";
+    env.FM_BOAT_OFF_FLAG = join(dir, "no-boat-off");
+    env.FM_DISK_GUARD = "1";
+    env.FM_DISK_PATH = dir;
+    env.FM_DISK_MIN_FREE_GIB = "999999";
+    env.FM_DISK_WARN_FREE_GIB = "999999";
+    env.FM_DISK_HARD_FLOOR_GIB = "0";
+    env.FM_BTRFS_MIN_UNALLOC_GIB = "0";
+    env.FM_BTRFS_WARN_UNALLOC_GIB = "0";
+    env.FM_BTRFS_HARD_FLOOR_GIB = "0";
+
+    const rCritBoat = spawn("--card", "c-boat-disk", "--stack", "infra", "--boat", "base", "--dry-run");
+    expect(rCritBoat.code).toBe(0);
+
+    env.FM_DISK_HARD_FLOOR_GIB = "999999";
+    const rFloorBoat = spawn("--card", "c-boat-disk", "--stack", "infra", "--boat", "base", "--dry-run");
+    expect(rFloorBoat.code).toBe(12);
+    expect(rFloorBoat.err).toContain("hard_floor");
+  });
+
+  test("crashed-to-shell zombie OMP pane counts as dead and frees the stack slot", () => {
+    const sess = join(dir, "zombie-sess.jsonl");
+    writeFileSync(sess, JSON.stringify({ type: "session", timestamp: "2026-12-12T00:00:00Z" }) + "\n");
+    const oldTime = new Date(Date.now() - 10 * 60 * 1000);
+    const { utimesSync } = require("node:fs");
+    utimesSync(sess, oldTime, oldTime);
+    writeFileSync(
+      join(dir, "panes.json"),
+      JSON.stringify([{
+        pane_id: "wT:pZOM", tab_id: "wT:tZOM", workspace_id: "wT",
+        agent: "omp", agent_status: "working",
+        agent_session: { kind: "path", value: sess },
+        terminal_title: "π zombie", cwd: "/elsewhere",
+      }]),
+    );
+    writeFileSync(
+      join(dir, "herdr"),
+      `#!/bin/bash
+printf '%s\\n' "herdr $*" >> ${dir}/calls.log
+case "$1 $2" in
+  "pane list") printf '{"result":{"panes":%s}}' "$(cat ${dir}/panes.json)";;
+  "tab list") printf '{"result":{"tabs":[]}}';;
+  "workspace list") printf '{"result":{"workspaces":[{"workspace_id":"wT","label":"Github"}]}}';;
+  "pane process-info") echo '{"result":{"process_info":{"shell_pid":777,"foreground_processes":[{"pid":777,"name":"bash","argv":["/usr/bin/bash"]}]}}}';;
+esac
+`,
+    );
+    chmodSync(join(dir, "herdr"), 0o755);
+    cards([
+      { id: "c-zombie", s: "running", stack: "infra", job: "wT:pZOM" },
+      { id: "c-next", s: "planned", stack: "infra" },
+    ]);
+    writeFileSync(join(dir, "caps.json"), JSON.stringify({ infra: 1 }));
+    env.FM_SPAWN_CAPS = join(dir, "caps.json");
+
+    const r = spawn("--card", "c-next", "--stack", "infra", "--dry-run");
+    expect(r.code).toBe(0);
+    const out = JSON.parse(r.out);
+    expect(out.dry_run).toBe(true);
+    expect(out.queued).toBeUndefined();
+  });
+
+  test("--drain-queue holds local queued jobs when rig disk is critical without dropping them", () => {
+    setPanes([]);
+    cards([{ id: "c-q-disk", s: "planned", stack: "infra" }]);
+    mkdirSync(join(dir, "state"), { recursive: true });
+    writeFileSync(
+      join(dir, "state", "queued.jsonl"),
+      JSON.stringify({
+        id: "q-disk-1", tsMs: Date.now() - 60_000, stack: "infra", label: "🧪 q disk",
+        cwd: repo, task: join(dir, "task.md"), card: "c-q-disk", workspace: "wT", attempts: 0,
+      }) + "\n",
+    );
+    env.FM_DISK_GUARD = "1";
+    env.FM_DISK_PATH = dir;
+    env.FM_DISK_MIN_FREE_GIB = "999999";
+    env.FM_DISK_WARN_FREE_GIB = "999999";
+    env.FM_DISK_HARD_FLOOR_GIB = "0";
+    env.FM_BTRFS_MIN_UNALLOC_GIB = "0";
+    env.FM_BTRFS_WARN_UNALLOC_GIB = "0";
+    env.FM_BTRFS_HARD_FLOOR_GIB = "0";
+
+    const r = sh(["python3", SCRIPT, "--drain-queue", "--dry-run"]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("waits: rig disk low");
+    expect(calls()).not.toContain("herdr tab create");
+  });
+
+  test("unwritable STATE (simulated ENOSPC) still returns exit 12 and never aborts in log() or wall_alert()", () => {
+    setPanes([]);
+    cards([{ id: "c-enospc-refuse", s: "planned", stack: "infra" }]);
+    const blocker = join(dir, "state-blocker-file");
+    writeFileSync(blocker, "not a dir");
+    const rtDir = join(dir, "rt-tmpfs");
+    mkdirSync(rtDir, { recursive: true });
+    env.FM_SPAWN_STATE = blocker;
+    env.XDG_RUNTIME_DIR = rtDir;
+    env.FM_DISK_GUARD = "1";
+    env.FM_DISK_PATH = dir;
+    env.FM_DISK_MIN_FREE_GIB = "999999";
+    env.FM_DISK_WARN_FREE_GIB = "999999";
+    env.FM_DISK_HARD_FLOOR_GIB = "999999";
+    env.FM_BTRFS_MIN_UNALLOC_GIB = "0";
+    env.FM_BTRFS_WARN_UNALLOC_GIB = "0";
+    env.FM_BTRFS_HARD_FLOOR_GIB = "0";
+
+    // Live refusal (not --dry-run) hits log(), record_refusal(), and wall_alert() under unwritable STATE
+    const r = spawn("--card", "c-enospc-refuse", "--stack", "infra", "--boat", "off");
+    expect(r.code).toBe(12);
+    expect(r.err).toContain("hard_floor");
   });
 });

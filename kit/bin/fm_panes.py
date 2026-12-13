@@ -29,8 +29,19 @@ DEAD_QUIET_S = int(os.environ.get("FM_DEAD_PANE_S") or 2 * 3600)
 RATELIMIT_DEAD_QUIET_S = int(os.environ.get("FM_RATELIMIT_DEAD_S") or 5 * 60)
 TRANSIENT_DEAD_QUIET_S = int(os.environ.get("FM_TRANSIENT_DEAD_S") or 2 * 60)
 AG_DISABLED_DEAD_QUIET_S = int(os.environ.get("FM_AG_DISABLED_DEAD_S") or 2 * 60)
+CRASHED_PANE_QUIET_S = int(os.environ.get("FM_CRASHED_PANE_S") or 2 * 60)
 OMP_RETRY_MAX_DELAY_MS = int(os.environ.get("FM_OMP_RETRY_MAX_DELAY_MS") or 300_000)
 ANTIGRAVITY_DISABLED_FALLBACK_MODEL = "anthropic/claude-opus-5-5"
+SHELL_NAMES = frozenset({"bash", "zsh", "sh", "fish", "dash"})
+ANSI_RE = re.compile(r"\x1b\[[0-9:;<=>?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+CRASH_SIGBUS_RE = re.compile(r"Bus error(?:\s*\(core dumped\))?|\bSIGBUS\b", re.I)
+CRASH_SIGSEGV_RE = re.compile(r"Segmentation fault(?:\s*\(core dumped\))?|\bSIGSEGV\b", re.I)
+CRASH_SIGKILL_RE = re.compile(
+    r"Out of memory|oom-kill|\bSIGKILL\b|^(?:[^\n]{0,80}:\s*line\s+\d+:\s*\d+\s+|[^\n]{0,40}:\s*)?Killed(?:\s|$)",
+    re.I,
+)
+CRASH_SIGABRT_RE = re.compile(r"Aborted\s*\(core dumped\)|\bSIGABRT\b", re.I)
+CRASH_ENOSPC_RE = re.compile(r"No space left on device|\bENOSPC\b", re.I)
 SPINNER = re.compile("[\u2801-\u28ff]")  # OMP's braille spinner in the terminal title while it works
 WAKE_TYPES = {"async-result", "irc:incoming", "launch-completion"}  # custom_message types that start a turn
 SIGNIN_ERROR = re.compile(r"\b40[13]\b|\bauth\b|authenticat|unauthori|log ?in\b|credential|sign.?in|api.?key", re.I)
@@ -70,6 +81,7 @@ UNIT_MS = {
 }
 TAIL_BYTES = 256_000
 _cache = {}
+_exit_cache = {}
 
 
 def session_path(p):
@@ -218,13 +230,14 @@ def _session_inspect(path, st=None):
     lines = [x for x in raw.split("\n") if x.strip()]
     if st.st_size > TAIL_BYTES:
         lines = lines[1:]  # the first line of the tail may be cut
-    wakes, why, rl, tr, ag_dis = 0, None, None, None, None
+    wakes, why, rl, tr, ag_dis, has_exit = 0, None, None, None, None, False
     for l in reversed(lines):
         try:
             e = json.loads(l)
         except ValueError:
             break  # broken entry: not provably dead
         if e.get("type") == "custom" and e.get("customType") == "session_exit":
+            has_exit = True
             break  # exited session: not a live dead turn
         if e.get("type") == "custom_message":
             wakes += e.get("customType") in WAKE_TYPES
@@ -296,8 +309,8 @@ def _session_inspect(path, st=None):
         break
     res = (why, rl, tr, ag_dis)
     _cache[path] = (key, res)
+    _exit_cache[path] = (key, has_exit)
     return res
-
 
 def session_analysis(path, st=None):
     """Single-pass tail inspection of `path` -> (verdict_str|None, ratelimit_dict|None)."""
@@ -326,12 +339,145 @@ def session_antigravity_disabled(path, st=None):
     return _session_inspect(path, st)[3]
 
 
+def session_has_exit(path, st=None):
+    """True when the session tail ends with a clean `session_exit` custom event (cached with `_session_inspect`)."""
+    if not path:
+        return False
+    try:
+        st = st or os.stat(path)
+    except OSError:
+        return False
+    max_delay_ms = int(os.environ.get("FM_OMP_RETRY_MAX_DELAY_MS") or OMP_RETRY_MAX_DELAY_MS)
+    key = (st.st_mtime_ns, st.st_size, max_delay_ms)
+    cached = _exit_cache.get(path)
+    if cached and cached[0] == key:
+        return bool(cached[1])
+    _session_inspect(path, st)
+    cached = _exit_cache.get(path)
+    return bool(cached[1]) if cached and cached[0] == key else False
+
+
+def _parse_epoch_s(val):
+    """Parse an ISO-8601 timestamp or epoch seconds/ms into float seconds, else None."""
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, (int, float)):
+        v = float(val)
+        if v > 1e12:
+            v /= 1000.0
+        return v if v > 1e8 else None
+    s = str(val).strip()
+    if not s:
+        return None
+    try:
+        v = float(s)
+        if v > 1e12:
+            v /= 1000.0
+        return v if v > 1e8 else None
+    except ValueError:
+        pass
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.astimezone()
+        return dt.timestamp()
+    except ValueError:
+        return None
+
+
+def is_plain_shell_fg(fg, shell_pid=None):
+    """True iff `fg` is a non-empty list of dicts containing ONLY an interactive plain shell
+    (no `omp`, `agy`, worker, or non-shell process; no `-c` subshell; and `pid == shell_pid` when both present).
+    Fails closed (False) on None, empty list, or malformed items."""
+    if not isinstance(fg, list) or not fg:
+        return False
+    spid = None
+    if shell_pid is not None and not isinstance(shell_pid, bool):
+        try:
+            spid = int(shell_pid)
+        except (TypeError, ValueError):
+            spid = None
+    for pr in fg:
+        if not isinstance(pr, dict):
+            return False
+        name = str(pr.get("name") or "").strip().lstrip("-").lower()
+        if name not in SHELL_NAMES:
+            return False
+        if spid is not None and pr.get("pid") is not None and not isinstance(pr.get("pid"), bool):
+            try:
+                if int(pr["pid"]) != spid:
+                    return False
+            except (TypeError, ValueError):
+                return False
+        argv = pr.get("argv")
+        if isinstance(argv, list) and any(str(a) == "-c" for a in argv[1:]):
+            return False
+    return True
+
+
+def _normalize_fg(pane_id, fg, shell_pid=None):
+    """Resolve `fg` (None, list, process_info dict, or callable(pane_id)) -> (shell_pid, fg_list|None)."""
+    val = fg
+    if callable(val):
+        if not pane_id:
+            return shell_pid, None
+        try:
+            val = val(pane_id)
+        except Exception:
+            return shell_pid, None
+    if isinstance(val, dict):
+        if "result" in val and isinstance(val.get("result"), dict):
+            val = val["result"].get("process_info") or {}
+        elif "process_info" in val and isinstance(val.get("process_info"), dict):
+            val = val["process_info"]
+        spid = shell_pid if shell_pid is not None else val.get("shell_pid")
+        fg_list = val.get("foreground_processes")
+        return spid, (fg_list if isinstance(fg_list, list) else None)
+    if isinstance(val, list):
+        return shell_pid, val
+    return shell_pid, None
+
+
+def detect_crash_reason(pane_text):
+    """Extract an allowlisted crash signal string from terminal scrollback tail (bottom-up over last 60 non-empty lines).
+    Returns None when no known crash signature is present. Never echoes raw terminal text."""
+    if not pane_text:
+        return None
+    clean = ANSI_RE.sub("", str(pane_text))
+    lines = [ln.strip() for ln in clean.splitlines() if ln.strip()][-60:]
+    if not lines:
+        return None
+    has_enospc = any(CRASH_ENOSPC_RE.search(ln) for ln in lines)
+    signal_label = None
+    for ln in reversed(lines):
+        if CRASH_SIGBUS_RE.search(ln):
+            signal_label = "SIGBUS (Bus error)"
+            break
+        if CRASH_SIGSEGV_RE.search(ln):
+            signal_label = "SIGSEGV (Segmentation fault)"
+            break
+        if CRASH_SIGKILL_RE.search(ln):
+            signal_label = "SIGKILL / OOM (Killed)"
+            break
+        if CRASH_SIGABRT_RE.search(ln):
+            signal_label = "SIGABRT (Aborted)"
+            break
+    if signal_label:
+        if has_enospc and "ENOSPC" not in signal_label:
+            return signal_label[:-1] + "; ENOSPC)" if signal_label.endswith(")") else f"{signal_label} (ENOSPC)"
+        return signal_label
+    if has_enospc:
+        return "ENOSPC (No space left on device)"
+    return None
+
+
 def omp_open_sessions(fg):
     """Session .jsonl files the pane's OMP processes hold open, from Herdr process-info foreground processes
-    `fg` ([{pid, name}]). None when unknown (no OMP pid, or /proc not readable)."""
+    `fg` ([{pid, name}] or process_info dict). None when unknown (no OMP pid, or /proc not readable)."""
+    _, fg_list = _normalize_fg(None, fg)
     out, seen = set(), False
-    for pr in fg or []:
-        if pr.get("name") != "omp" or not pr.get("pid"):
+    for pr in fg_list or []:
+        if not isinstance(pr, dict) or pr.get("name") != "omp" or not pr.get("pid"):
             continue
         try:
             fds = os.listdir(f"/proc/{pr['pid']}/fd")
@@ -348,12 +494,82 @@ def omp_open_sessions(fg):
     return out if seen else None
 
 
-def dead_pane(p, now=None, fg=None):
+def crashed_shell_pane(p, fg=None, now=None, shell_pid=None, min_quiet_s=None, spawn_ts_s=None):
+    """Structured dict when Herdr OMP pane `p` has dropped back to a bare interactive shell prompt
+    with no live `omp` process (`foreground_processes` is plain shell only) after `min_quiet_s` (default
+    CRASHED_PANE_QUIET_S = 120 s), else None. Computes quiet duration BEFORE invoking callable `fg`."""
+    if not isinstance(p, dict):
+        return None
+    path = session_path(p)
+    if p.get("agent") != "omp" and not path:
+        return None
+    status = p.get("agent_status")
+    if status not in ("working", "blocked", "idle", "done"):
+        return None
+    if SPINNER.search(p.get("terminal_title") or "") or SPINNER.search(p.get("terminal_title_stripped") or ""):
+        return None
+    now_s = time.time() if now is None else float(now)
+    threshold = int(min_quiet_s) if min_quiet_s is not None else int(os.environ.get("FM_CRASHED_PANE_S") or CRASHED_PANE_QUIET_S)
+    st = None
+    ref_s = None
+    if path:
+        try:
+            st = os.stat(path)
+            ref_s = st.st_mtime
+        except OSError:
+            st = None
+    if ref_s is None and spawn_ts_s is not None:
+        ref_s = _parse_epoch_s(spawn_ts_s)
+    if ref_s is None:
+        ref_s = _parse_epoch_s(p.get("started_at"))
+    if ref_s is None:
+        return None  # fail closed when quiet/startup age cannot be verified
+    quiet_s = now_s - ref_s
+    if quiet_s < threshold:
+        return None
+    pane_id = p.get("pane_id")
+    spid, fg_list = _normalize_fg(pane_id, fg, shell_pid=shell_pid)
+    if not is_plain_shell_fg(fg_list, shell_pid=spid):
+        return None
+    clean_exit = session_has_exit(path, st) if (path and st is not None) else False
+    return {
+        "kind": "crashed-shell",
+        "pane": pane_id,
+        "staleStatus": status,
+        "cleanExit": clean_exit,
+        "quietS": int(quiet_s),
+        "sessionPath": path,
+        "activeS": ref_s,
+    }
+
+
+def dead_pane(p, now=None, fg=None, include_crashed=False):
     """Reason (str) when the Herdr pane `p` is a dead OMP pane, else None. See the module doc. `fg(pane_id)` returns
-    Herdr's foreground processes of the pane; without it the open-file check is skipped."""
+    Herdr's foreground processes (or full process_info dict) of the pane; without it the open-file and crashed-shell
+    checks are skipped. Set `include_crashed=True` for callers (e.g. fm-spawn) that should count zombie crashed-to-shell
+    panes as dead."""
     status = p.get("agent_status")
     if status not in ("working", "blocked", "idle", "done") or SPINNER.search(p.get("terminal_title") or ""):
         return None
+    now_s = time.time() if now is None else float(now)
+    fg_memo = {"loaded": False, "val": None}
+
+    def _get_fg(pid):
+        if not fg_memo["loaded"]:
+            fg_memo["loaded"] = True
+            fg_memo["val"] = _normalize_fg(pid, fg)
+        return fg_memo["val"]
+
+    if include_crashed and fg is not None:
+        crashed = crashed_shell_pane(
+            p,
+            fg=lambda pid: {"shell_pid": _get_fg(pid)[0], "foreground_processes": _get_fg(pid)[1]},
+            now=now_s,
+        )
+        if crashed and (crashed["staleStatus"] in ("working", "blocked") or not crashed["cleanExit"]):
+            qs = crashed["quietS"]
+            dur = f"{int(qs // 3600)} h" if qs >= 3600 else f"{int(qs // 60)} min"
+            return f"dead OMP pane (OMP process crashed to bare shell; Herdr status {crashed['staleStatus']}; no session write for {dur})"
     path = session_path(p)
     if not path:
         return None
@@ -361,7 +577,7 @@ def dead_pane(p, now=None, fg=None):
         st = os.stat(path)
     except OSError:
         return None
-    quiet = (time.time() if now is None else now) - st.st_mtime
+    quiet = now_s - st.st_mtime
     verdict, rl, tr, ag_dis = _session_inspect(path, st)
     if ag_dis:
         ag_quiet_s = int(os.environ.get("FM_AG_DISABLED_DEAD_S") or AG_DISABLED_DEAD_QUIET_S)
@@ -383,8 +599,9 @@ def dead_pane(p, now=None, fg=None):
         if status not in ("working", "blocked") or quiet < dead_quiet_s or not verdict:
             return None
         why = verdict
-    if fg and p.get("pane_id"):
-        files = omp_open_sessions(fg(p["pane_id"]))
+    if fg is not None and p.get("pane_id"):
+        _, fg_list = _get_fg(p["pane_id"])
+        files = omp_open_sessions(fg_list)
         if files and os.path.realpath(path) not in {os.path.realpath(f) for f in files}:
             return None  # OMP writes another session now: Herdr's path is stale
     dur = f"{int(quiet // 3600)} h" if quiet >= 3600 else f"{int(quiet // 60)} min"

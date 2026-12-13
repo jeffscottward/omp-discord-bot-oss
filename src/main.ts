@@ -167,7 +167,7 @@ import { maskedLabelText } from "./format/links.ts";
 import { allItemIds, dashboardLine, hasChannelLink, resolvedCardId, stripTokens } from "./board/dashlink.ts";
 import { cardJobTokens, discordErrorCode, JobStartTracker, resolveCardJobChannel, shouldTrackStartMessage, type JobStartMessageLike } from "./board/jobstart.ts";
 import { parseTagAsk, tagReplyFromDisk } from "./board/tagquery.ts";
-import { ASK_AGAIN_PREFIX, ASK_CANCEL_PREFIX, ASK_DELETE_PREFIX, askRows, AUTODEC_PREFIX, hasLiveButtons, isDenyPick, pickedLine, pickedUpdate, withNote } from "./ask/askrows.ts";
+import { ASK_AGAIN_PREFIX, ASK_CANCEL_PREFIX, ASK_DELETE_PREFIX, askRows, AUTODEC_PREFIX, formatCustomAnswer, hasLiveButtons, isDenyPick, pickedLine, pickedUpdate, withNote } from "./ask/askrows.ts";
 import { handleDenyPress } from "./ask/denybutton.ts";
 import { stopCardById, stopCardsForPane } from "./mirror/stopsync.ts";
 import {
@@ -2231,12 +2231,14 @@ async function useLostTap(i: ButtonInteraction | ModalSubmitInteraction, pick: n
   }
   // Card deny-button: a lost menu's ⛔ Deny tap still reads as a denial.
   const deniedTap = i.isButton() && "label" in i.component && /⛔ Deny/.test(i.component.label ?? "");
-  const shown = typed ? `✏️ *${typed.replace(/[*_`]/g, "").slice(0, 300)}*` : `**${(pick ?? 0) + 1}**`;
-  if (i.isButton()) await i.update({ content: `${i.message.content}\n\n${deniedTap ? `⛔ **Denied** (${(pick ?? 0) + 1})` : `✅ ${shown}`}`.slice(0, 2000), components: [] });
+  const shown = typed ? formatCustomAnswer(typed) : `**${(pick ?? 0) + 1}**`;
+  const lostUpd = pickedUpdate(i.message.content, deniedTap ? `⛔ **Denied** (${(pick ?? 0) + 1})` : `✅ ${shown}`);
+  if (i.isButton()) await i.update({ content: lostUpd.content, components: [] });
   else {
     await i.deferUpdate();
-    await i.message.edit({ content: `${i.message.content}\n\n✅ ${shown}`.slice(0, 2000), components: [] });
+    await i.message.edit({ content: lostUpd.content, components: [] });
   }
+  await sendPickedExtras(i.message, lostUpd);
   const m = i.customId.match(/ask:([a-z0-9]+):(\d+)/);
   const setId = m?.[1] ?? `msg-${i.message.id}`;
   const late = (m ? asks.lateKind(setId) : null) ?? { kind: "lost" as const };
@@ -2466,14 +2468,14 @@ async function handleAskButton(i: ButtonInteraction): Promise<void> {
     const q0 = asks.question(m[1]!);
     if (!q0) {
       // Lost menu: still open the text box; the modal handler recovers the question from the message.
-      const input = new TextInputBuilder().setCustomId("text").setLabel("Your answer").setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(1000);
+      const input = new TextInputBuilder().setCustomId("text").setLabel("Your answer").setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(4000);
       await i.showModal(new ModalBuilder().setCustomId(`askmodal:${m[1]}`).setTitle("Your answer").addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(input)));
       return;
     }
-    const input = new TextInputBuilder().setCustomId("text").setLabel(q0.multi ? "Your note (sent with ✅ Done)" : "Your answer").setStyle(TextInputStyle.Paragraph).setRequired(!q0.multi).setMaxLength(1000);
+    const input = new TextInputBuilder().setCustomId("text").setLabel(q0.multi ? "Your note (sent with ✅ Done)" : "Your answer").setStyle(TextInputStyle.Paragraph).setRequired(!q0.multi).setMaxLength(4000);
     // Multi-select (card bot-ask-multi-other): the box edits the kept note; empty clears it.
     const prev = q0.multi ? asks.note(m[1]!) : "";
-    if (prev) input.setValue(prev);
+    if (prev) input.setValue(prev.slice(0, 4000));
     await i.showModal(new ModalBuilder().setCustomId(`askmodal:${m[1]}`).setTitle(shortLabel(q0.question, 45)).addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(input)));
     return;
   }
@@ -2514,7 +2516,7 @@ async function handleAskButton(i: ButtonInteraction): Promise<void> {
   const denied = isDenyPick(q, values);
   const upd = pickedUpdate(i.message.content, pickedLine(q, values, note));
   await i.update({ content: upd.content, components: denied ? askRows(setId, Number(qiStr), q, new Set(), "", { disabled: true }) : [] });
-  if (upd.extra) await i.message.reply({ content: upd.extra, ...QUIET }).catch(() => undefined);
+  await sendPickedExtras(i.message, upd);
   if (denied) log(`ask ${qid}: denied by the owner (Deny button)`);
   if (r === "partial") {
     void markQueued(responseRefs([i.message.id], []), { log }); // 📨 this question's card; the run waits for the rest
@@ -2551,9 +2553,9 @@ async function handleAskModal(i: ModalSubmitInteraction): Promise<void> {
     return;
   }
   await i.deferUpdate();
-  const modalUpd = pickedUpdate(i.message.content, `✅ ✏️ *${text.replace(/[*_`]/g, "").slice(0, 300)}*`);
+  const modalUpd = pickedUpdate(i.message.content, `✅ ${formatCustomAnswer(text)}`);
   await i.message.edit({ content: modalUpd.content, components: [] });
-  if (modalUpd.extra) await i.message.reply({ content: modalUpd.extra, ...QUIET }).catch(() => undefined);
+  await sendPickedExtras(i.message, modalUpd);
   if (r === "partial") {
     void markQueued(responseRefs([i.message.id], []), { log });
     return;
@@ -2582,9 +2584,9 @@ async function answerByReply(msg: Message, target: SendableChannels, replyRef: s
   const ch = msg.channel.isTextBased() ? msg.channel : target;
   const menu = "messages" in ch ? await ch.messages.fetch(menuId).catch(() => null) : null;
   if (menu) {
-    const replyUpd = pickedUpdate(menu.content, `✅ ✏️ *${text.replace(/[*_`]/g, "").slice(0, 300)}*`);
+    const replyUpd = pickedUpdate(menu.content, `✅ ${formatCustomAnswer(text)}`);
     await menu.edit({ content: replyUpd.content, components: [] }).catch((e: Error) => log(`ask reply edit: ${e.message}`));
-    if (replyUpd.extra) await menu.reply({ content: replyUpd.extra, ...QUIET }).catch(() => undefined);
+    await sendPickedExtras(menu, replyUpd);
   }
   void statusReact.set(msg, "✅");
   if (menuId !== replyRef) noteMenuAnswer([menuId], "reply"); // reply hit a non-last part of a long question
@@ -2642,7 +2644,7 @@ async function answerByMatch(msg: Message, target: SendableChannels, text: strin
   if (menu) {
     const matchUpd = pickedUpdate(menu.content, `✅ **${option + 1}** · ${byVoice ? "🎙️ answered by voice" : "⌨️ answered by text"}: *${said}*`);
     await menu.edit({ content: matchUpd.content, components: [] }).catch((e: Error) => log(`ask match edit: ${e.message}`));
-    if (matchUpd.extra) await menu.reply({ content: matchUpd.extra, ...QUIET }).catch(() => undefined);
+    await sendPickedExtras(menu, matchUpd);
   }
   void statusReact.set(msg, "✅");
   if (cand.messageId) noteMenuAnswer([cand.messageId], byVoice ? "voice" : "text", text);
@@ -7086,11 +7088,15 @@ async function editCopyMenuIds(channelId: string, messageIds: string[], note = "
       ch.isThread() ? ch : {},
       async () => {
         await m.edit({ content: upd.content, components: [] });
-        if (upd.extra) await m.reply({ content: upd.extra, ...QUIET }).catch(() => undefined);
+        await sendPickedExtras(m, upd);
       },
       (msg) => log(`ask copy edit: ${msg}`),
     );
   }
+}
+async function sendPickedExtras(msg: Message, upd: { extra?: string; extras?: string[] }): Promise<void> {
+  const chunks = upd.extras ?? (upd.extra ? [upd.extra] : []);
+  for (const chunk of chunks) await msg.reply({ content: chunk, ...QUIET }).catch(() => undefined);
 }
 async function editCopyMenus(c: { channelId: string; messageIds?: Record<string, string> }, note = "✅ Answered in the other copy of this question."): Promise<void> {
   await editCopyMenuIds(c.channelId, Object.values(c.messageIds ?? {}), note);

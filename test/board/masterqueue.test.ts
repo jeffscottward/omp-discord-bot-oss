@@ -342,7 +342,7 @@ describe("MasterQueueBoard", () => {
     expect(f.sends.length).toBe(sent);
     expect(f.list.filter((m) => isMasterBoard(m.content)).map((m) => m.id)).toEqual(boardIds);
     expect(f.list[0]!.content).toBe("⏳ **Queue**");
-    expect(f.list[1]!.content).toContain("🏁 **Finished, last 12 h:** 1");
+    expect(f.list.some((m) => m.content.includes("🏁 **Finished, last 12 h:** 1"))).toBe(true);
 
     // Owner writes: the board moves back to the bottom as fresh silent posts; the old pages are gone.
     f.post("hi", "owner");
@@ -1261,7 +1261,7 @@ test("board bookends: a ━ rule under the title + dashboard link and above the 
   const dashLines = all.map((l, i) => [l, i] as const).filter(([l]) => l.includes("[Dashboard]")).map(([, i]) => i);
   expect(dashLines).toHaveLength(2);
   expect(all[dashLines[0]! + 1]).toBe(RULE); // top bookend: title, link, rule
-  expect(all[dashLines[1]! - 2]).toBe(RULE); // bottom bookend: rule, updated line (card mq-stats-reorder), link, rule
+  expect(all[dashLines[1]! - 2]?.replace(/^\u2063/, "")).toBe(RULE); // bottom bookend: rule, updated line (card mq-stats-reorder), link, rule
   expect(all[dashLines[1]! - 1]).toStartWith("📋 **Master queue** · updated");
   expect(all[dashLines[1]! + 1]).toBe(RULE);
 });
@@ -1275,8 +1275,8 @@ describe("buttons under Running (card mq-buttons-below-running)", () => {
     expect(pages[at]).toContain("**Running** (1)");
     expect(pages[at]!.trimEnd().endsWith(RULE)).toBe(false);
     expect(pages[at + 1]!.startsWith(`${MASTER_CONT}${RULE}`)).toBe(true);
-    expect(pages[at + 1]).toContain("📊 **Stats**");
-    expect(pages[at]).not.toContain("📊 **Stats**");
+    expect(pages[at + 1]).toContain("✍️ **Needs you**");
+    expect(pages[at + 1]).not.toContain("📊 **Stats**");
   });
   test("no Running rows: controlsPage falls back to the last page (with Needs you)", async () => {
     const { renderMasterView } = await import("../../src/board/masterqueue.ts");
@@ -1284,10 +1284,36 @@ describe("buttons under Running (card mq-buttons-below-running)", () => {
     expect(view.controlsPage).toBe(view.pages.length - 1);
     expect(view.pageSections[view.controlsPage]).toBe("needs");
   });
+  test("Running > 0 and Needs you === 0: closing bookend has a single top rule and buttonsPage matches controlsPage", async () => {
+    const { renderMasterView, buttonsPage, MASTER_CONT, RULE } = await import("../../src/board/masterqueue.ts");
+    const rows = cardRows([{ id: "c1", t: "Fix", job: "wB:pMC", s: "running" }], new Map(), NOW, DASH);
+    const view = renderMasterView(rows, NOW, DASH);
+    expect(buttonsPage(view.pages)).toBe(view.controlsPage);
+    const last = view.pages.at(-1)!;
+    expect(last.startsWith(`${MASTER_CONT}${RULE}\n📋`)).toBe(true);
+    expect(last.split("\n").filter((l) => l.replace(MASTER_CONT, "") === RULE).length).toBe(2);
+  });
+  test("Running === 0, Blocked > 0, Needs you === 0: buttonsPage matches controlsPage (last page)", async () => {
+    const { renderMasterView, buttonsPage } = await import("../../src/board/masterqueue.ts");
+    const rows = cardRows([{ id: "b1", t: "Stuck", s: "blocked" }], new Map(), NOW, DASH);
+    const view = renderMasterView(rows, NOW, DASH);
+    expect(view.controlsPage).toBe(view.pages.length - 1);
+    expect(buttonsPage(view.pages)).toBe(view.controlsPage);
+  });
+  test("Stats block moves whole to a new page when it does not fit in the space left", async () => {
+    const { renderMasterView } = await import("../../src/board/masterqueue.ts");
+    const rows = cardRows([{ id: "c1", t: "Fix", job: "wB:pMC", s: "running" }], new Map(), NOW, DASH);
+    const longNotice = "⚠️ " + "x".repeat(320);
+    const view = renderMasterView(rows, NOW, DASH, 600, "⚙️", longNotice);
+    const statsPage = view.pages.find((p) => p.includes("📊 **Stats**"))!;
+    expect(statsPage).toBeDefined();
+    expect(statsPage).toContain("🤖 **Bots:**");
+    expect(statsPage).toContain("🏁 **Finished, last 12 h:**");
+  });
 });
 
 describe("pause/resume round trip on the Running page (card mq-buttons-below-running)", () => {
-  test("toggling Pause all and autogrind writes the toggled labels to the page that ends Running, never the Stats page", async () => {
+  test("toggling Pause all and autogrind writes the toggled labels to the page that ends Running, never the closing page", async () => {
     const { readMaintPause } = await import("../../src/ops/maintpause.ts");
     const { readAutogrind, setAutogrind } = await import("../../src/board/autogrind.ts");
     const dir = mkdtempSync(join(tmpdir(), "mqbtn-"));
@@ -1330,10 +1356,9 @@ describe("pause/resume round trip on the Running page (card mq-buttons-below-run
       expect(withBtn.length).toBe(1);
       const pg = withBtn[0]!;
       expect(pg.content).toContain("**Running** (1)");
-      expect(pg.content).not.toContain("📊 **Stats**");
       expect(pg.components![0]!.components.map((c) => c.label)).toEqual([pause, grind]);
-      const stats = sent.find((s) => s.content.includes("📊 **Stats**"));
-      expect(stats?.components ?? []).toEqual([]);
+      const closing = sent.find((s) => s !== pg);
+      expect(closing?.components ?? []).toEqual([]);
       sent.length = 0;
     };
     b.onQueueChange();

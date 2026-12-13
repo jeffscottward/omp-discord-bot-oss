@@ -161,40 +161,44 @@ def _find_build_index(here=None, env=None, home=None, which=None):
     return _first_existing_file(candidates, "build-index.py")
 
 
-def _find_fm_gates(here=None, env=None, home=None, which=None):
-    """Locate fm_gates.py with fallback when build-running.py is copied outside kit/dashboard
-    (card build-running-fm-gates-fallback).
-
-    Priority:
-      1. Sibling kit/repo layout relative to `here` (../bin/fm_gates.py, ../../scripts/fm_gates.py, fm_gates.py).
-      2. Installed CI-gated release ($BOT_INSTALL_DIR/current or ~/.local/share/omp-discord-bot-live/current).
-      3. Sibling of installed `fm` CLI (PATH or ~/.local/bin/fm, resolved through symlinks) or ~/.local/bin/fm_gates.py.
-      4. $OMP_BOT_REPO (kit/bin/fm_gates.py or scripts/fm_gates.py).
-    """
+def _find_kit_module(filename, *, search_scripts=True, here=None, env=None, home=None, which=None):
+    """Locate a kit/bin Python module with fallback when build-running.py is copied outside kit/dashboard."""
     here = _HERE if here is None else os.path.realpath(here)
     env = os.environ if env is None else env
     home = HOME if home is None else home
     which = _default_which(env) if which is None else which
     live_root = _expand_home(env.get("BOT_INSTALL_DIR"), home) or os.path.join(home, ".local", "share", "omp-discord-bot-live")
     live_cur = os.path.join(live_root, "current")
-    candidates = [
-        os.path.join(here, "..", "bin", "fm_gates.py"),
-        os.path.join(here, "..", "..", "scripts", "fm_gates.py"),
-        os.path.join(here, "fm_gates.py"),
-        os.path.join(live_cur, "kit", "bin", "fm_gates.py"),
-        os.path.join(live_cur, "scripts", "fm_gates.py"),
-    ]
+    candidates = [os.path.join(here, "..", "bin", filename)]
+    if search_scripts:
+        candidates.append(os.path.join(here, "..", "..", "scripts", filename))
+    candidates.append(os.path.join(here, filename))
+    candidates.append(os.path.join(live_cur, "kit", "bin", filename))
+    if search_scripts:
+        candidates.append(os.path.join(live_cur, "scripts", filename))
     for bin_dir in _iter_fm_bin_dirs(home, which):
-        candidates.append(os.path.join(bin_dir, "fm_gates.py"))
-        candidates.append(os.path.join(bin_dir, "..", "..", "scripts", "fm_gates.py"))
-    candidates.append(os.path.join(home, ".local", "bin", "fm_gates.py"))
+        candidates.append(os.path.join(bin_dir, filename))
+        if search_scripts:
+            candidates.append(os.path.join(bin_dir, "..", "..", "scripts", filename))
+    candidates.append(os.path.join(home, ".local", "bin", filename))
     repo = _expand_home(env.get("OMP_BOT_REPO") or "", home)
     if repo:
-        candidates.extend([
-            os.path.join(repo, "kit", "bin", "fm_gates.py"),
-            os.path.join(repo, "scripts", "fm_gates.py"),
-        ])
-    return _first_existing_file(candidates, "fm_gates.py")
+        candidates.append(os.path.join(repo, "kit", "bin", filename))
+        if search_scripts:
+            candidates.append(os.path.join(repo, "scripts", filename))
+    return _first_existing_file(candidates, filename)
+
+
+def _find_fm_gates(here=None, env=None, home=None, which=None):
+    """Locate fm_gates.py with fallback when build-running.py is copied outside kit/dashboard
+    (card build-running-fm-gates-fallback)."""
+    return _find_kit_module("fm_gates.py", search_scripts=True, here=here, env=env, home=home, which=which)
+
+
+def _find_fm_panes(here=None, env=None, home=None, which=None):
+    """Locate fm_panes.py (kit/bin only)."""
+    return _find_kit_module("fm_panes.py", search_scripts=False, here=here, env=env, home=home, which=which)
+
 
 _spec = importlib.util.spec_from_file_location("bi", _find_build_index())
 bi = importlib.util.module_from_spec(_spec)
@@ -202,7 +206,14 @@ _spec.loader.exec_module(bi)
 _fg_spec = importlib.util.spec_from_file_location("fm_gates", _find_fm_gates())
 fm_gates = importlib.util.module_from_spec(_fg_spec)
 _fg_spec.loader.exec_module(fm_gates)
+try:
+    _fp_spec = importlib.util.spec_from_file_location("fm_panes", _find_fm_panes())
+    fm_panes = importlib.util.module_from_spec(_fp_spec)
+    _fp_spec.loader.exec_module(fm_panes)
+except FileNotFoundError:
+    fm_panes = None  # optional: standalone layouts without fm_panes.py fail closed (skip process-info check)
 
+MAX_PI_CHECKS = int(os.environ.get("FM_RUNNING_MAX_PI_CHECKS") or 12)
 # (group, unit-name regex), in display order. kit.env FM_SERVICE_GROUPS='Group=regex;Group=regex' replaces the list.
 RIG_GROUPS = _pairs(os.environ.get("FM_SERVICE_GROUPS")) or [
     ("Discord + OMP", r"^(omp-|channel-cleanup)"),
@@ -681,6 +692,22 @@ def jobs():
                 if prev is None or ts >= (_parse_ts(prev.get("tsMs")) or 0.0):
                     spawned_by_pane[pid] = row
     res = []
+    pi_checks = 0
+    now_s = time.time()
+
+    def _pane_pi(pid):
+        nonlocal pi_checks
+        if pi_checks >= MAX_PI_CHECKS:
+            return None
+        pi_checks += 1
+        rc_pi, out_pi = run(["herdr", "pane", "process-info", "--pane", pid], timeout=5)
+        if rc_pi or not out_pi.strip():
+            return None
+        try:
+            return (json.loads(out_pi).get("result") or {}).get("process_info") or None
+        except ValueError:
+            return None
+
     for p in panes:
         is_boat = False
         if p.get("pane_id") in boat and p.get("agent") != "omp":
@@ -694,20 +721,39 @@ def jobs():
         started, active = (_boat_pane_times(p["pane_id"], p, boat[p["pane_id"]], items_by_id=items_by_id, items_by_job=items_by_job,
                                             ledger_cache=ledger_cache, spawned_by_pane=spawned_by_pane)
                            if is_boat else (si["started"], si["active"]))
+        orig_status = p.get("agent_status") or "unknown"
+        status = orig_status
+        crashed_hit = None
+        if not is_boat and fm_panes is not None and orig_status in ("working", "blocked"):
+            # Cross-check Herdr process-info only after quiet >= CRASHED_PANE_QUIET_S (zero forks on active panes).
+            crashed_hit = fm_panes.crashed_shell_pane(p, fg=_pane_pi, now=now_s)
+        if crashed_hit:
+            clean_exit = bool(crashed_hit.get("cleanExit"))
+            status = "done" if clean_exit else "idle"
+            turn = "exited" if clean_exit else "crashed"
+        else:
+            turn = screen_turn(p["pane_id"], turn_state(sess), orig_status)
         title = si["title"] or clean_title(p.get("terminal_title_stripped"))
         m = re.match(r"^([A-Z0-9]{2,8}):\s*(.*)$", title)
         tab = tabs.get(p.get("tab_id"), {})
-        res.append({
+        row = {
             "id": p["pane_id"], "tab": p.get("tab_id"), "tabLabel": GLYPH.sub("", tab.get("label") or "").strip() or None,
             "tabNumber": tab.get("number"), "title": title, "code": m.group(1) if m else None,
-            "status": p.get("agent_status") or "unknown", "cwd": tilde(p.get("cwd")),
-            "started": started, "active": active, "turn": screen_turn(p["pane_id"], turn_state(sess), p.get("agent_status")), "tasks": [task_ref(t) for t in si["tasks"]], "items": [],
-        })
+            "status": status, "cwd": tilde(p.get("cwd")),
+            "started": started, "active": active, "turn": turn, "tasks": [task_ref(t) for t in si["tasks"]], "items": [],
+        }
+        if crashed_hit:
+            row["crashedToShell"] = True
+            row["staleHerdrStatus"] = orig_status
+        res.append(row)
     order = {"working": 0, "done": 1, "idle": 2}
     # Card jobs-chip-counts-stale-1202: keep a `done`/`idle` pane only while it is recent (its `active` time within
     # DONE_KEEP_H) so running.json stops carrying week-old finished panes (one showed a 7-day-old done job). A live job
     # is always kept. Uses the same freshness idea as the dashboard's FIN_H; the chip then counts these directly.
     def _fresh(j, now):
+        # Keep crashed zombie panes regardless of age so fm-stallheal can close & recover them.
+        if j.get("crashedToShell") and j.get("turn") == "crashed":
+            return True
         # Keep every status that is not finished (working, blocked, unknown): a live job is never hidden.
         if j["status"] not in ("done", "idle"):
             return True

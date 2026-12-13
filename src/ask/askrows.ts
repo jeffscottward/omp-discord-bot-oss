@@ -8,6 +8,8 @@
  */
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle } from "discord.js";
 import { AskStore, denyIndex, isOtherOption, type AskQuestion } from "./ask.ts";
+import { shortLabel } from "./ask-parse.ts";
+import { splitMessage } from "../format/split.ts";
 
 export const ASK_CANCEL_PREFIX = "askcancel:";
 export const ASK_DELETE_PREFIX = "askdel:";
@@ -52,10 +54,19 @@ export function isDenyPick(q: AskQuestion, values: number[]): boolean {
   return deny >= 0 && values.length === 1 && values[0] === deny;
 }
 
+/** Format a custom ✏️ Other answer without cutting off mid-word. Uses italics only for short single-line text so multi-paragraph or multi-chunk answers never leave stray asterisks or strip underscores. */
+export function formatCustomAnswer(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed) return "";
+  if (trimmed.includes("\n") || trimmed.length > 1800) return `✏️\n${trimmed}`;
+  const clean = trimmed.replace(/[*_`]/g, "").trim();
+  return clean ? `✏️ *${clean}*` : `✏️\n${trimmed}`;
+}
+
 /** The line a picked menu ends with: "✅ **2**" (+ ✏️ note), or "⛔ **Denied**" for the Deny button (card deny-button). */
 export function pickedLine(q: AskQuestion, values: number[], note: string): string {
   if (isDenyPick(q, values)) return `⛔ **Denied** (${values[0]! + 1}) · nothing was approved.`;
-  const doneLine = [values.length ? `**${values.map((v) => v + 1).join(", ")}**` : "", note ? `✏️ *${note.replace(/[*_`]/g, "").slice(0, 300)}*` : ""].filter(Boolean).join(" + ");
+  const doneLine = [values.length ? `**${values.map((v) => v + 1).join(", ")}**` : "", note ? formatCustomAnswer(note) : ""].filter(Boolean).join(" + ");
   return `✅ ${doneLine}`;
 }
 
@@ -73,14 +84,19 @@ export function withNote(content: string, note: string): string {
   // Shorten the note to fit; never cut the menu text (its options and hint must stay).
   const room = 2000 - base.length - NOTE_MARK.length - 2;
   if (room < 20) return base;
-  const shown = note.replace(/[*_`]/g, "").slice(0, Math.min(300, room));
+  const shown = shortLabel(note.replace(/[*_`]/g, "").replace(/\s+/g, " ").trim(), Math.min(300, room));
+  if (!shown) return base;
   return `${base}${NOTE_MARK}*${shown}*`;
 }
 
 /** Card ask-question-truncation: the message text after a tap. The question text is never cut: when the picked line
  * does not fit in the same 2000-char message, the message keeps its text and `extra` is sent as its own message. */
-export function pickedUpdate(content: string, picked: string): { content: string; extra?: string } {
+export function pickedUpdate(content: string, picked: string): { content: string; extra?: string; extras?: string[] } {
   const base = withNote(content, "");
   const joined = `${base}\n\n${picked}`;
-  return joined.length <= 2000 ? { content: joined } : { content: base, extra: picked.slice(0, 2000) };
+  if (joined.length <= 2000) return { content: joined };
+  const chunks = splitMessage(picked, 2000);
+  const belowNote = picked.includes("✏️") ? `${base}\n\n✅ ✏️ Answered below` : "";
+  const nextContent = belowNote && belowNote.length <= 2000 ? belowNote : base;
+  return { content: nextContent, extra: chunks[0], extras: chunks };
 }

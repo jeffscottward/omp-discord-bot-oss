@@ -298,7 +298,7 @@ export function recoverLine(content: string | undefined, pick: number | null, ty
     answer = label ? `${pick + 1}. ${label}` : String(pick + 1);
   }
   if (!answer) return null;
-  return `- ${question.slice(0, 300)} → ${answer.slice(0, 1000)}`;
+  return `- ${question.slice(0, 300)} → ${answer}`;
 }
 
 /** "Question 2 of 3" → 3; a single question → 1. */

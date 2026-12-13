@@ -65,8 +65,8 @@ SH=("$KIT/install.sh" "$KIT/test.sh" "$KIT/bin/firstmate-tests" "$KIT/bin/longjo
 for f in "${SH[@]}"; do t "bash -n $(basename "$f")" bash -n "$f"; done
 if shellcheck --version >/dev/null 2>&1; then t "shellcheck" shellcheck -S warning "${SH[@]}"; else s shellcheck "not installed"; fi
 PY=("$KIT/bin/fm" "$KIT/bin/fm-autoclear" "$KIT/bin/fm-boatguard" "$KIT/bin/fm-stallheal" "$KIT/bin/fm-jobwatch" "$KIT/bin/fm-tabwatch" "$KIT/bin/firstmate-sweep" "$KIT/bin/auth-pane"
-    "$KIT/bin/fm-notify" "$KIT/bin/fm-prwatch" "$KIT/bin/fm_status_msg.py" "$KIT/dashboard/build-index.py" "$KIT/dashboard/build-running.py" "$KIT/dashboard/tests/fm-unit-test.py"
-    "$KIT/dashboard/tests/build-running-boat-test.py" "$KIT/dashboard/tests/build-running-fm-gates-test.py" "$KIT/dashboard/tests/build-running-link-items-test.py" "$KIT/dashboard/tests/test-build-index.py" "$KIT/dashboard/tests/sweep-notify-test.py" "$KIT/web/serve.py")
+    "$KIT/bin/fm-notify" "$KIT/bin/fm-prwatch" "$KIT/bin/fm_disk.py" "$KIT/bin/fm_panes.py" "$KIT/bin/fm_status_msg.py" "$KIT/dashboard/build-index.py" "$KIT/dashboard/build-running.py" "$KIT/dashboard/tests/fm-unit-test.py"
+    "$KIT/dashboard/tests/build-running-boat-test.py" "$KIT/dashboard/tests/build-running-crash-test.py" "$KIT/dashboard/tests/build-running-fm-gates-test.py" "$KIT/dashboard/tests/build-running-link-items-test.py" "$KIT/dashboard/tests/test-build-index.py" "$KIT/dashboard/tests/sweep-notify-test.py" "$KIT/web/serve.py")
 for f in "${PY[@]}"; do t "py_compile $(basename "$f")" python3 -m py_compile "$f"; done
 if has node; then
   for f in "$KIT"/dashboard/web/*.js "$KIT"/dashboard/tests/*.cjs; do t "node --check $(basename "$f")" node --check "$f"; done
@@ -81,6 +81,7 @@ t "fm unit tests" env FM_BIN="$KIT/bin/fm" python3 "$KIT/dashboard/tests/fm-unit
 t "build-running boat panes" python3 "$KIT/dashboard/tests/build-running-boat-test.py"
 t "build-running fm_gates fallback" python3 "$KIT/dashboard/tests/build-running-fm-gates-test.py"
 t "build-running link_items & heartbeats" python3 "$KIT/dashboard/tests/build-running-link-items-test.py"
+t "build-running zombie crash cross-check" python3 "$KIT/dashboard/tests/build-running-crash-test.py"
 t "build-index reports cleanup tests" python3 "$KIT/dashboard/tests/test-build-index.py"
 t "sweep-notify test" env SWEEP_BIN="$KIT/bin/firstmate-sweep" python3 "$KIT/dashboard/tests/sweep-notify-test.py"
 t "fm-autoclear --test" python3 "$KIT/bin/fm-autoclear" --test
@@ -89,6 +90,8 @@ t "fm-tabwatch --test" python3 "$KIT/bin/fm-tabwatch" --test
 t "auth-pane --test" python3 "$KIT/bin/auth-pane" --test
 t "fm-stallheal --test" python3 "$KIT/bin/fm-stallheal" --test
 t "test_fm_jobwatch.py" python3 "$KIT/bin/test_fm_jobwatch.py"
+t "test_fm_disk.py" python3 "$KIT/bin/test_fm_disk.py"
+t "test_fm_panes_crash.py" python3 "$KIT/bin/test_fm_panes_crash.py"
 t "test_fm_boatguard.py" python3 -W ignore "$KIT/bin/test_fm_boatguard.py"
 t "test_fm_status_msg.py" python3 "$KIT/bin/test_fm_status_msg.py"
 t "test_fm_retarget.py" python3 "$KIT/bin/test_fm_retarget.py"

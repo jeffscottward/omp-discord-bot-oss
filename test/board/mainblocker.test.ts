@@ -86,7 +86,7 @@ describe("main blocker", () => {
     expect(mainBlockers(all, NOW)[0]).toMatchObject({ key: "bot:queue", name: "Bot job queue (1 running)", held: 3 });
   });
 
-  test("the Main blocker section sits directly above 📊 Stats, then ✍️ Needs you (owner 2026-11-04; card mq-stats-reorder)", () => {
+  test("the Main blocker section sits directly above ⚙️ Running, then ✍️ Needs you (card mq-swap-running-and-stats)", () => {
     const rows: Row[] = [
       { key: "job:1", title: "t", where: "w", state: "running", at: NOW },
       { key: "needs:x", title: "Answer me", where: "", state: "needs", at: NOW, steps: ["do it"], link: "https://discord.com/channels/1/2/3" },
@@ -96,16 +96,15 @@ describe("main blocker", () => {
     const ls = page.split("\n");
     const at = (p: string) => ls.findIndex((l) => l.startsWith(p));
     expect(at("⏸️ notice")).toBe(4); // the notice stays below the head (rule, title, link, bookend rule: card mq-bookends)
-    expect(at("🚧 **Blockers** (2)")).toBeGreaterThan(ls.findIndex((l) => l.includes("**Running**")));
+    expect(at("🚧 **Blockers** (2)")).toBeGreaterThan(at("📊 **Stats**"));
     expect(at("🚧 **2.** Y")).toBe(at("🚧 **Blockers** (2)") + 3);
     expect(page).not.toContain("ranked by");
-    // Next lines: a spacer, then the 📊 Stats title; Needs you follows the stats lines.
-    expect(ls[at("🚧 **2.** Y") + 1]).toBe("\u2063\u200b");
-    expect(ls[at("🚧 **2.** Y") + 2]).toBe("📊 **Stats**");
-    expect(at("✍️ **Needs you** (1)")).toBeGreaterThan(at("📊 **Stats**"));
-    // No Needs you: 📊 Stats still follows the blockers (card mq-stats-reorder).
+    // Next lines: ⚙️ Running follows Blockers, then ✍️ Needs you follows Running.
+    expect(ls[at("🚧 **2.** Y") + 1]).toContain("⚙️ **Running**");
+    expect(at("✍️ **Needs you** (1)")).toBeGreaterThan(ls.findIndex((l) => l.includes("⚙️ **Running**")));
+    // No Needs you: ⚙️ Running still follows the blockers.
     const none = renderMasterPages(rows.slice(0, 1), NOW, DASH, 1900, "⚙️", "", top, "", "", { blockersExpanded: true }).join("\n").split("\n");
-    expect(none[none.findIndex((l) => l.startsWith("🚧 **2.** Y")) + 2]).toBe("📊 **Stats**");
+    expect(none[none.findIndex((l) => l.startsWith("🚧 **2.** Y")) + 1]).toContain("⚙️ **Running**");
   });
 
   test("an empty board shows the 🚧 Blockers heading + rule above its lines too (card mq-render-small-bugs)", () => {

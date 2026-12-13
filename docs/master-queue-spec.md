@@ -76,13 +76,15 @@ Jobs from other stacks: ask the owner (ask menu in your job channel) before step
 Golden notation: `[zwsp]` = spacer line (U+200B), `[em]` = em space (U+2003, indent), `[cont]` = later-message mark.
 Empty sections are not shown.
 
-Order on the board (card mq-stats-reorder, owner 2026-11-14:
+Order on the board (card mq-swap-running-and-stats, owner 2026-12-12:
+https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001442840576; swaps ⚙️ Running and
+📊 Stats from card mq-stats-reorder, owner 2026-11-14:
 https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000763363328). The owner reads from the
-bottom up. From the bottom: ✍️ Needs you (12), `📊 **Stats**` (sections 3-5 under one title and rule), 🚧 Blockers
-(11), ⛔ Blocked (7), Running (10), Needs Check (6), then Paused (9) and Queued (8). Top to bottom the board is: head
-(1), notice (2), Queued, Paused, Needs Check, Running, Blocked, Blockers, Stats, Needs you, foot (13). The numbers
-below name the sections; they do not give the order. The head (title and 🗂️ Dashboard link) and the notice lines
-(for example 🔁 Restart queued) stay at the very top: they are status, not stats (FIRSTMATE pick).
+bottom up. From the bottom: ✍️ Needs you (12), ⚙️ Running (10), 🚧 Blockers (11), ⛔ Blocked (7), `📊 **Stats**`
+(sections 3-5 under one title and rule), Needs Check (6), then Paused (9) and Queued (8). Top to bottom the board is:
+head (1), notice (2), Queued, Paused, Needs Check, Stats, Blocked, Blockers, Running, Needs you, foot (13). The
+numbers below name the sections; they do not give the order. The head (title and 🗂️ Dashboard link) and the notice
+lines (for example 🔁 Restart queued) stay at the very top: they are status, not stats (FIRSTMATE pick).
 
 ### 📊 Stats heading
 ```
@@ -91,12 +93,11 @@ below name the sections; they do not give the order. The head (title and 🗂️
 ———————————
 🤖 **Bots:** …
 ```
-- 📊 Stats and ✍️ Needs you stay together on the last message: when they do not fit in the space left, Stats
-  starts a new message (if they are longer than one message, Stats starts one and Needs you continues).
-- When Stats starts a new message, that message opens with one blank line, so a blank line separates the
-  section above (🚧 Blockers / Blocked) from 📊 Stats (owner 2026-11-14, msg 1450000000780140544).
-- Holds the count lines of sections 3-5 (Bots, Scheduled jobs, Finished, Planned, Backlog, Autogrind, Routed), right
-  above 🚧 Blockers / ✍️ Needs you.
+- The 📊 Stats block stays together on one message: when it does not fit in the space left, Stats starts a new message.
+- When Stats starts a new message, that message opens with one blank line, so a blank line separates the section above
+  from 📊 Stats (owner 2026-11-14, msg 1450000000780140544).
+- Holds the count lines of sections 3-5 (Bots, Scheduled jobs, Finished, Planned, Backlog, Autogrind, Routed), between
+  Needs Check and ⛔ Blocked.
 
 ## Row format (all sections; owner 2026-11-26, card mq-unified-rows)
 
@@ -305,9 +306,9 @@ https://discord.com/channels/1450000000008388608/1450000000025165824/14500000010
   https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000528482304 ·
   https://discord.com/channels/1450000000008388608/1450000000205520896/1450000000536870912
 - Trading cards show their id when the title carries money, sizes or accounts (owner 2026-10-30).
-- Each non-empty list section (Queued, Paused, Needs Check, Running, Blocked, Main blockers) ends its own board message so its `▶️ Show all <section> (N)` / `◀️ Hide <section>` toggle attaches directly underneath that section (owner 2026-12-01, card master-queue-collapsible-sections: https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001224736768). `⏸️ Pause all` / `▶️ Resume all` and 🤖 Autogrind attach to
-  that message, so they show directly under Running. The next message opens with a `━━━━━━━━━━━━━━━━━━━━` rule (same
-  as the bookends) above the next section. The 📊 Stats message carries no buttons (owner 2026-11-15, card
+- Each non-empty list section (Queued, Paused, Needs Check, Blocked, Main blockers, Running) ends its own board message so its `▶️ Show all <section> (N)` / `◀️ Hide <section>` toggle attaches directly underneath that section (owner 2026-12-01, card master-queue-collapsible-sections: https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001224736768). `⏸️ Pause all` / `▶️ Resume all` and 🤖 Autogrind attach to
+  the Running message, so they show directly under Running. The next message opens with a `━━━━━━━━━━━━━━━━━━━━` rule (same
+  as the bookends) above the next section (or closing bookend when Needs you is empty). Owner 2026-11-15 (card
   mq-buttons-below-running): https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000805306368
 ### 11. `🚧 **Blockers** (N)`
 ```
@@ -328,7 +329,7 @@ https://discord.com/channels/1450000000008388608/1450000000025165824/14500000010
   `/checks` or `/pipelines` page; the card's why page. A bare run id is never joined to a guessed repo (404 risk).
 - The 🗂️ dashboard copy (mainblocker.json) keeps the ranked line
   `🚧 **<rank>.** <name> · <status> · ⛔ <N> jobs · ⏱️ <wait> → [CI run|running jobs|job|Card](<link>)`.
-- The main blockers sit directly above 📊 Stats, which sits above ✍️ Needs you (card mq-stats-reorder; before: card mq-main-blocker, owner msg 1450000000415236096):
+- The main blockers sit directly above ⚙️ Running, which sits above ✍️ Needs you (card mq-swap-running-and-stats, owner 2026-12-12, msg 1450000001442840576; before: card mq-stats-reorder / mq-main-blocker, owner msg 1450000000415236096):
   https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000411041792
 - One ranked list, one line shape (card blocker-list-format):
   https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000432013312

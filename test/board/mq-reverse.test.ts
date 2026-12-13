@@ -1,11 +1,11 @@
 // Owner 2026-11-03 (msg 1450000000385875968): the 📋 Master queue reads from the bottom up.
-// Owner 2026-11-14 (card mq-stats-reorder, msg 1450000000763363328): from the bottom: ✍️ Needs you, 📊 Stats,
-// 🚧 Blockers, ⛔ Blocked, Running, Needs Check, then Paused and Queued.
+// Owner 2026-12-12 (card mq-swap-running-and-stats, msg 1450000001442840576): from the bottom: ✍️ Needs you,
+// ⚙️ Running, 🚧 Blockers, ⛔ Blocked, 📊 Stats, Needs Check, then Paused and Queued.
 import { expect, test } from "bun:test";
 import { renderMasterPages, type Row } from "../../src/board/masterqueue.ts";
 
 const row = (key: string, state: Row["state"], at: number): Row => ({ key, title: key, where: "x", state, at });
-const ORDER = ["**Queued**", "**Paused**", "**Needs Check**", "**Running**", "**Blocked**", "🚧 **Blockers**", "📊 **Stats**", "🤖 **Bots:**", "Finished, last", "**Needs you**"];
+const ORDER = ["**Queued**", "**Paused**", "**Needs Check**", "📊 **Stats**", "🤖 **Bots:**", "Finished, last", "**Blocked**", "🚧 **Blockers**", "**Running**", "**Needs you**"];
 const mixed = (n: number): Row[] => {
   const out: Row[] = [];
   for (const [s, p] of [["running", "r"], ["queued", "q"], ["paused", "p"], ["blocked", "b"], ["check", "c"], ["needs", "n"], ["done", "d"]] as const)
@@ -13,7 +13,7 @@ const mixed = (n: number): Row[] => {
   return out;
 };
 
-test("top to bottom: Queued, Paused, Needs Check, Running, Blocked, Blockers, Stats, Needs you; oldest row lowest", () => {
+test("top to bottom: Queued, Paused, Needs Check, Stats, Blocked, Blockers, Running, Needs you; oldest row lowest", () => {
   const rows = [row("r-old", "running", 1), row("r-new", "running", 2), row("q-old", "queued", 1), row("q-new", "queued", 2), row("b1", "blocked", 1), row("c1", "check", 1), row("pa", "paused", 1), row("d1", "done", 1), row("n-old", "needs", 1), row("n-new", "needs", 2)];
   const t = renderMasterPages(rows, 10_000, "", 100_000, "⚙️", "", ["blocker line"]).join("\n");
   const at = (s: string) => t.indexOf(s);
@@ -36,7 +36,7 @@ test("top to bottom: Queued, Paused, Needs Check, Running, Blocked, Blockers, St
 });
 
 for (const pagesWanted of [1, 2, 3]) {
-  test(`${pagesWanted} page(s): section order holds and 📊 Stats sits right above ✍️ Needs you on the last page`, () => {
+  test(`${pagesWanted} page(s): section order holds and ⚙️ Running sits right above ✍️ Needs you`, () => {
     const rows = mixed(4);
     let limit = 100_000;
     if (pagesWanted > 1) {
@@ -48,11 +48,10 @@ for (const pagesWanted of [1, 2, 3]) {
     const t = pages.join("\n");
     const present = ORDER.filter((s) => s !== "🚧 **Blockers**");
     present.slice(1).forEach((next, i) => expect(t.indexOf(present[i] ?? "")).toBeLessThan(t.indexOf(next)));
-    // 📊 Stats and ✍️ Needs you are together on the last page.
-    expect(pages.at(-1)).toContain("📊 **Stats**");
+    // ⚙️ Running sits directly above ✍️ Needs you, with Needs you on the last page.
     expect(pages.at(-1)).toContain("**Needs you**");
-    const between = t.slice(t.indexOf("📊 **Stats**"), t.indexOf("**Needs you**"));
-    expect(between).not.toMatch(/\*\*(Running|Blocked|Queued|Paused|Needs Check)\*\*/);
+    const between = t.slice(t.indexOf("**Running**"), t.indexOf("**Needs you**"));
+    expect(between).not.toMatch(/\*\*(Stats|Blocked|Queued|Paused|Needs Check)\*\*/);
   });
 }
 

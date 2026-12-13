@@ -699,6 +699,72 @@ class TestFmJobwatch(unittest.TestCase):
             self.assertTrue(set_cmd, fm_cmds)
             self.assertEqual(set_cmd[0][-2:], ["--from", "planned"], set_cmd[0])
 
+    def test_w1_rejects_subshell_and_state_write_falls_back_to_tmpfs(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = self._mk_env(td)
+            now = 2_000_000_000_000
+            with open(p["items_path"], "w", encoding="utf-8") as f:
+                json.dump([{"id": "c-sub", "s": "running", "job": "wB:p80"}], f)
+            with open(p["spawned_path"], "w", encoding="utf-8") as f:
+                f.write(
+                    json.dumps(
+                        {
+                            "tsMs": now - 120_000,
+                            "pane": "wB:p80",
+                            "mode": "boat",
+                            "card": "c-sub",
+                            "label": "c-sub",
+                            "boat_worker": ["fm-boat-worker", "--env", "omp-public", "--name", "c-sub", "--pane", "wB:p80"],
+                        }
+                    )
+                    + "\n"
+                )
+
+            def fake_run(cmd, timeout=20.0):
+                if cmd[:3] == ["herdr", "pane", "list"]:
+                    return subprocess.CompletedProcess(cmd, 0, json.dumps({"result": {"panes": [{"pane_id": "wB:p80", "focused": False}]}}), "")
+                if cmd[:2] == ["ps", "-eo"]:
+                    return subprocess.CompletedProcess(cmd, 0, "", "")
+                if cmd[:3] == ["herdr", "pane", "process-info"]:
+                    # Subshell running `bash -c ...` with pid != shell_pid must NOT be treated as idle shell!
+                    return subprocess.CompletedProcess(
+                        cmd,
+                        0,
+                        json.dumps({"result": {"process_info": {"shell_pid": 100, "foreground_processes": [{"name": "bash", "pid": 200, "argv": ["bash", "-c", "sleep 60"]}]}}}),
+                        "",
+                    )
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            res = jw.run_once(now_ms=now, run_fn=fake_run, http_fn=lambda *a, **kw: (200, {}), **p)
+            self.assertEqual([a for a in res["actions"] if a["rule"].startswith("W1")], [])
+
+            # ENOSPC fallback: unwritable primary state path falls back to XDG_RUNTIME_DIR tmpfs
+            rt_dir = os.path.join(td, "runtime")
+            os.makedirs(rt_dir, exist_ok=True)
+            old_rt = os.environ.get("XDG_RUNTIME_DIR")
+            os.environ["XDG_RUNTIME_DIR"] = rt_dir
+            try:
+                # Point primary path under a regular file so makedirs/open raises OSError (simulating ENOSPC)
+                blocker = os.path.join(td, "not-a-dir")
+                with open(blocker, "w", encoding="utf-8") as fh:
+                    fh.write("x")
+                bad_state = os.path.join(blocker, "jobwatch-state.json")
+                saved = jw._save_json_atomic(bad_state, {"requeued": {"c1": [now]}})
+                self.assertTrue(saved)
+                loaded = jw._load_state(bad_state)
+                self.assertEqual(loaded, {"requeued": {"c1": [now]}})
+                # Another directory using the same basename must NOT read bad_state's fallback
+                other_dir = os.path.join(td, "other")
+                os.makedirs(other_dir, exist_ok=True)
+                other_state = os.path.join(other_dir, "jobwatch-state.json")
+                self.assertNotEqual(jw._runtime_fallback_path(bad_state), jw._runtime_fallback_path(other_state))
+                self.assertEqual(jw._load_state(other_state), {})
+            finally:
+                if old_rt is None:
+                    os.environ.pop("XDG_RUNTIME_DIR", None)
+                else:
+                    os.environ["XDG_RUNTIME_DIR"] = old_rt
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -156,14 +156,14 @@ describe("Master queue collapsed Running & Queued summaries (card master-queue-s
     ];
     const { pages, meta, pageSections, controlsPage } = renderMasterView(rows, NOW, DASH, 1900, "⚙️", "", [], "", "", { stackEmoji: EMOJI });
     expect(meta).toMatchObject({ runningCount: 15, runningExpanded: false, queuedCount: 16, queuedExpanded: false, checkCount: 1, checkExpanded: false, blockedCount: 1, blockedExpanded: false, needsCount: 1, needsExpanded: true });
-    expect(pageSections).toEqual(["queued", "check", "running", "blocked", "needs"]);
-    expect(controlsPage).toBe(2);
+    expect(pageSections).toEqual(["queued", "check", "blocked", "running", "needs"]);
+    expect(controlsPage).toBe(3);
     expect(pages[0]).toContain("⏳ **Queued** (16)");
     expect(pages[0]).toContain(`💬 discord 8 · 📈 vertex 8 → [list](<${DASH}?tab=running>)`);
     expect(pages[0]).not.toContain("Queued 00");
-    expect(pages[2]).toContain("⚙️ **Running** (15)");
-    expect(pages[2]).toContain(`💬 discord 10 · 📈 vertex 5 · 🖥️ 8 rig · ⛵ 7 boat → [list](<${DASH}?tab=running>)`);
-    expect(pages[2]).not.toContain("Run 00");
+    expect(pages[3]).toContain("⚙️ **Running** (15)");
+    expect(pages[3]).toContain(`💬 discord 10 · 📈 vertex 5 · 🖥️ 8 rig · ⛵ 7 boat → [list](<${DASH}?tab=running>)`);
+    expect(pages[3]).not.toContain("Run 00");
     expect(pages[0]).toContain(`🗂️ [Dashboard](<${DASH}>)`);
     expect(pages.at(-1)).toContain(`🗂️ [Dashboard](<${DASH}>)`);
   });
@@ -732,8 +732,25 @@ describe("Master queue per-section collapsible buttons (card master-queue-collap
     ];
     const top = ["🚧 **PR #99** blocks 2 cards", "🚧 **CI queue** blocks 1 card"];
     const v = renderMasterView(rows, NOW, DASH, 1900, "⚙️", "", top, "", "", { stackEmoji: EMOJI });
-    expect(v.pageSections).toEqual(["queued", "paused", "check", "running", "blocked", "blockers", "needs"]);
-    expect(v.controlsPage).toBe(3);
+    expect(v.pageSections).toEqual(["queued", "paused", "check", "blocked", "blockers", "running", "needs"]);
+    expect(v.controlsPage).toBe(5);
+    // Verify top-to-bottom section order: Queued -> Paused -> Needs Check -> Stats -> Blocked -> Blockers -> Running -> Needs you
+    const joined = v.pages.join("\n");
+    const headings = [
+      "⏳ **Queued**",
+      "⏸️ **Paused**",
+      "✅ 🔧 🔍 **Needs Check**",
+      "📊 **Stats**",
+      "⛔ **Blocked**",
+      "🚧 **Blockers**",
+      "⚙️ **Running**",
+      "✍️ **Needs you**",
+    ];
+    const positions = headings.map((h) => joined.indexOf(h));
+    for (let k = 0; k < positions.length; k++) {
+      expect(positions[k]).toBeGreaterThan(-1);
+      if (k > 0) expect(positions[k]).toBeGreaterThan(positions[k - 1]!);
+    }
 
     for (let i = 0; i < v.pages.length; i++) {
       const btns = pageButtons(v.pageSections[i]!, i === v.controlsPage, false, true, true, v.meta);
@@ -755,10 +772,11 @@ describe("Master queue per-section collapsible buttons (card master-queue-collap
         expect(btns.map((b) => b.customId)).toEqual([`${MQ_NEEDS_PREFIX}hide`]);
       }
     }
-    expect(v.pages[4]).toContain("⛔ **Blocked** (2)");
-    expect(v.pages[4]).not.toContain("Blocked item 1");
-    expect(v.pages[5]).toContain("2 active blockers");
-    expect(v.pages[5]).not.toContain("PR #99");
+    expect(v.pages[3]).toContain("⛔ **Blocked** (2)");
+    expect(v.pages[3]).not.toContain("Blocked item 1");
+    expect(v.pages[4]).toContain("2 active blockers");
+    expect(v.pages[4]).not.toContain("PR #99");
+    expect(v.pages[5]).toContain("⚙️ **Running** (4)");
     expect(v.pages[6]).toContain("Needs item");
   });
 

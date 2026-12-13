@@ -608,22 +608,23 @@ function layoutMaster(rows: Row[], now: number, dash: string, limit: number, gea
     ...(left ? [left] : []),
     ...(summary ? [summary] : []),
   ];
-  // Owner 2026-11-14 (card mq-stats-reorder): bottom to top the board reads ✍️ Needs you, 📊 Stats (the count
-  // lines above), 🚧 Blockers, ⛔ Blocked, Running, Needs Check, then Paused and Queued. The title and dashboard
-  // link stay at the very top.
+  // Owner 2026-12-12 (card mq-swap-running-and-stats, msg 1450000001442840576): swap ⚙️ Running and 📊 Stats so
+  // top to bottom reads Queued, Paused, Needs Check, 📊 Stats, ⛔ Blocked, 🚧 Blockers, ⚙️ Running, ✍️ Needs you.
+  // Running sits directly above Needs you near the bottom (seen immediately without scrolling).
   // Card master-queue-collapsible-sections: each non-empty list section ends its own page so its Show/Hide toggle
   // button sits directly underneath that section.
   section(`⏳ **Queued** (${plan.queuedCount})`, [...plan.queuedRows], "queued");
   section(`⏸️ **Paused** (${plan.pausedCount})`, [...plan.pausedRows], "paused");
   section("✅ 🔧 🔍 **Needs Check**", [...plan.checkRows], "check");
-  section(`${gear} **Running** (${plan.runningCount})`, [...plan.runRows], "running");
+  const statsAt = lines.length;
+  lines.push("\u200b", "📊 **Stats**", SUB, ...group);
+  const statsEnd = lines.length;
   section(`⛔ **Blocked** (${plan.blockedCount})`, [...plan.blockedRows], "blocked");
   if (plan.blockersRows.length) {
     lines.push("\u200b", blockerHead(plan.blockersCount), SUB, ...plan.blockersRows);
     sectionEnds.set(lines.length, "blockers");
   }
-  const statsAt = lines.length;
-  lines.push("\u200b", "📊 **Stats**", SUB, ...group);
+  section(`${gear} **Running** (${plan.runningCount})`, [...plan.runRows], "running");
   // Owner 2026-11-03 (card mq-needs-bottom): ✍️ Needs you sits at the BOTTOM, right above the dashboard link.
   section(`✍️ **Needs you** (${plan.needsCount})`, [...plan.needsRows]);
   // Owner 2026-11-14 (msg 1450000000771751936, card mq-stats-reorder): the bottom repeats the title line with the
@@ -633,32 +634,31 @@ function layoutMaster(rows: Row[], now: number, dash: string, limit: number, gea
   const pageSections: (ToggleSection | null)[] = [];
   let cur = [head];
   let len = head.length;
-  // Card mq-stats-reorder: 📊 Stats and ✍️ Needs you stay together on the last page; when the tail does not fit in
-  // the space left, Stats starts a new page (a tail longer than one page still starts with Stats).
-  const tail = lines.slice(statsAt).reduce((n, x) => n + Math.min(x.length, limit - 199) + 1, 0);
+  // Keep the 📊 Stats block together on one page; when it does not fit in the space left, Stats starts a new page.
+  const statsLen = lines.slice(statsAt, statsEnd).reduce((n, x) => n + Math.min(x.length, limit - 199) + 1, 0);
   // Card restart-fix-76a0f6f: the closing block (spacer, rule, updated line, dashboard link) never sits alone on a
   // page: the last row before it only goes on a page that also has room for the whole closing block. With one
   // ✍️ Needs you row, its heading (from the spacer above it) moves with it, so no heading ends a page without rows.
   const closeAt = lines.length - (foot ? 4 : 3);
-  const keepAt = plan.needsRows.length === 1 ? closeAt - 4 : closeAt - 1;
-  const keepLen = lines.slice(keepAt + 1).reduce((n, x) => n + Math.min(x.length, limit - 199) + 1, 0);
+  const keepAt = sectionEnds.has(closeAt) ? -1 : plan.needsRows.length === 1 ? closeAt - 4 : closeAt - 1;
+  const keepLen = keepAt >= 0 ? lines.slice(keepAt + 1).reduce((n, x) => n + Math.min(x.length, limit - 199) + 1, 0) : 0;
   for (const [i, raw] of lines.entries()) {
     const l = raw.length > limit - 200 ? `${raw.slice(0, limit - 201)}…` : raw;
     const ended = sectionEnds.get(i);
     if (ended) {
       pages.push(cur.join("\n"));
       pageSections.push(ended);
-      cur = ended === "running" ? [`${MASTER_CONT}${RULE}`] : [];
-      len = ended === "running" ? cur[0]!.length + 1 : MASTER_CONT.length;
+      cur = ended === "running" && i !== closeAt ? [`${MASTER_CONT}${RULE}`] : [];
+      len = ended === "running" && i !== closeAt ? cur[0]!.length + 1 : MASTER_CONT.length;
     }
-    const keep = i === keepAt && cur.length > 0 && len + l.length + 1 + keepLen + RULE.length + 1 > limit;
+    const canSplit = cur.length > 0 && !(cur.length === 1 && cur[0] === `${MASTER_CONT}${RULE}`);
+    const keep = i === keepAt && canSplit && len + l.length + 1 + keepLen + RULE.length + 1 > limit;
     // Card mq-orphan-section-title: a section title and its rule never end a page; the spacer, title, rule and
     // first row move to the next page together.
-    const canSplit = cur.length > 0 && !(cur.length === 1 && cur[0] === `${MASTER_CONT}${RULE}`);
     const sec = i !== statsAt && raw === "\u200b" && lines[i + 2] === SUB && i + 3 < lines.length && canSplit;
     const secLen = sec ? lines.slice(i, i + 4).reduce((n, x) => n + Math.min(x.length, limit - 199) + 1, 0) : 0;
     const orphan = sec && len + secLen + RULE.length + 1 > limit;
-    if ((i === statsAt && cur.length > 1 && len + tail + RULE.length + 1 > limit) || keep || orphan || len + l.length + 1 + RULE.length + 1 > limit) {
+    if ((i === statsAt && cur.length > 1 && len + statsLen + RULE.length + 1 > limit) || keep || orphan || len + l.length + 1 + RULE.length + 1 > limit) {
       pages.push(cur.join("\n"));
       pageSections.push(null);
       cur = [];
@@ -668,7 +668,7 @@ function layoutMaster(rows: Row[], now: number, dash: string, limit: number, gea
     // (an own line showed as a blank gap between list items). A page never starts with a blank spacer line, except
     // the spacer above 📊 Stats (owner 2026-11-14, msg 1450000000780140544: blank line between Blocked and Stats).
     if (!cur.length) {
-      if (l.replace(/[\u200b\s]/g, "") === "" && i !== statsAt) continue;
+      if (l.replace(/[\u200b\s]/g, "") === "" && i !== statsAt && !(i === closeAt && sectionEnds.get(closeAt) !== "running")) continue;
       cur.push(`${MASTER_CONT}${l}`);
     } else cur.push(l);
     len += l.length + 1;

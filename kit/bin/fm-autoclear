@@ -149,6 +149,7 @@ MARKS = re.compile(r"\s*\[(?:" + "|".join(re.escape(x) for x in (ENDED, ENDED_OL
 WORKING = r"^working: .*?\.(?:\s+|$)"  # lead written by R2/R3; labels may contain dots (unit.service)
 RECENT_S = 600  # a pane that worked in the last 10 min still counts as its job (no flapping between turns)
 STALL_GRACE_S = 40 * 60  # R8: keep a live non-exited pane `running` past fm-stallheal (30 min) & quota_watch (2x5 min)
+CRASH_GRACE_S = 5 * 60  # R8: shorter grace for panes confirmed crashed-to-shell (fm-stallheal runs every 2 min)
 BOOT_ID_FILE = "/proc/sys/kernel/random/boot_id"  # R14
 MAINBLOCKER = os.path.join(HERE, "mainblocker.json")  # R17 (the bot writes it; src/mainblocker.ts writeBlockersFile)
 MB_STALE_S = 15 * 60  # R17: an older file is not used (the dashboard hides it too: bot down)
@@ -695,7 +696,8 @@ def job_state(it, ctx):
         h, b = unit_key(t)
         units += [s for s in ctx.get("services", []) if unit_key(s.get("unit", ""))[1] == b and h in (None, s.get("host"))]
     now = ctx.get("now", time.time())
-    live_p = [j for j in panes if j.get("status") == "working"]
+    crashed_p = [j for j in panes if j.get("turn") == "crashed" or j.get("crashedToShell")]
+    live_p = [j for j in panes if j.get("status") == "working" and j not in crashed_p]
     live_u = [s["unit"] for s in units if s.get("state") == "running"]
     live = [j.get("tabLabel") or j["id"] for j in live_p] + live_u
     def act(j):
@@ -704,14 +706,17 @@ def job_state(it, ctx):
         except Exception:
             return 0.0
     beat = beat_s(it)
-    recent = any(now - act(j) < RECENT_S for j in panes) or now - beat < RECENT_S
+    all_crashed = bool(panes) and len(crashed_p) == len(panes)
+    recent_win = CRASH_GRACE_S if all_crashed else RECENT_S
+    recent = any(now - act(j) < (CRASH_GRACE_S if j in crashed_p else RECENT_S) for j in panes) or (beat > 0 and now - beat < recent_win)
     # R8 dead-zone guard: a live non-exited pane inside the stallheal (30 min) / quota_watch (2x5 min) recovery window
     # stays `running` until STALL_GRACE_S (40 min) so those tools do not lose sight of it. Cleanly exited sessions
-    # (`turn == "exited"`) and unit jobs still demote after RECENT_S (10 min).
+    # (`turn == "exited"`) and unit jobs still demote after RECENT_S (10 min). Confirmed crashed-to-shell panes use
+    # CRASH_GRACE_S (5 min) so fm-stallheal (2 min cadence) gets two passes before R8 demotes unrecovered cards.
     stall_wait = bool(panes) and not live_p and not units and any(
         j.get("turn") != "exited" and (
-            (act(j) > 0 and now - act(j) < STALL_GRACE_S)
-            or (beat > 0 and now - beat < STALL_GRACE_S)
+            (act(j) > 0 and now - act(j) < (CRASH_GRACE_S if j in crashed_p else STALL_GRACE_S))
+            or (beat > 0 and now - beat < (CRASH_GRACE_S if all_crashed else STALL_GRACE_S))
         )
         for j in panes
     )
@@ -719,7 +724,7 @@ def job_state(it, ctx):
     acts = [act(j) for j in live_p]
     silent = bool(live_p) and not live_u and all(acts) and now - max(acts + [act(j) for j in panes] + [beat]) > SILENT_S
     label = live_p[0]["id"] if live_p else None
-    return {"exists": bool(panes or units), "live": live, "recent": recent, "label": label, "units": bool(units), "silent": silent, "stall_wait": stall_wait}
+    return {"exists": bool(panes or units), "live": live, "recent": recent, "label": label, "units": bool(units), "silent": silent, "stall_wait": stall_wait, "crashed": bool(crashed_p)}
 
 
 def beat_s(it):
@@ -1050,7 +1055,7 @@ def _decide(it, ctx):
             if not any(t.endswith((".service", ".timer")) or t.startswith("remotevps:") for t in tags):
                 # stop-sync (card dev-freeze-gate): a closed pane/tab ends the job everywhere (master queue row too)
                 acts.append(("field", [iid, "job", "-"], "R5 job unlinked"))
-        elif s == "running" and js["exists"] and not js["live"] and not js["recent"] and not js.get("stall_wait"):
+        elif s == "running" and js["exists"] and not js["live"] and not js["recent"] and not js.get("stall_wait") and not newer:
             # R8: a unit waiting for its timer is queued; a pane session that stopped without fm receipt needs a check.
             mk = STOPPED if js.get("units") else STOPPED_NR
             note = (re.sub(WORKING, "", MARKS.sub("", note).strip()) + f" [{mk}]").strip()
@@ -2188,6 +2193,20 @@ def test():
     ok(decide({"id": "portfolio-member-orders-403", "s": "backlog",
                "n": "Not fixed on the spot (owner-gate): PortfolioTabs/DraftsAndOrders touches order-screen gating; left out of UI feature-flags PR to preserve strict non-order scope"}, r20_base) == [],
        "R20 ignores scope note (no six-gate)")
+    # Card job-stall-sigbus-zombie-pane-audit: crashed panes never trigger R3, demote at CRASH_GRACE_S (5 min)
+    # instead of 40 min, and R8 never flaps a card whose cts is newer than the running.json snapshot.
+    crashed_jobs = [
+        {"id": "pC1", "status": "idle", "turn": "crashed", "crashedToShell": True, "active": iso(now - 240)},
+        {"id": "pC2", "status": "idle", "turn": "crashed", "crashedToShell": True, "active": iso(now - 360)},
+        {"id": "pC3", "status": "working", "turn": "crashed", "crashedToShell": True, "active": iso(now - 360)},
+        {"id": "pNEW", "status": "idle", "active": None},
+    ]
+    c_ctx = {**ctx, "jobs": crashed_jobs, "item_jobs": {}, "run_ms": ms(now - 30)}
+    ok(decide({**base, "id": "cr-r3", "s": "partial", "job": "pC3"}, c_ctx) == [], "R3 never promotes crashed pane")
+    ok(decide({**base, "id": "cr-wait", "s": "running", "job": "pC1", "cts": ms(now - 300)}, c_ctx) == [], "crashed pane inside 5m CRASH_GRACE_S stays running for fm-stallheal")
+    cr_demote = decide({**base, "id": "cr-demote", "s": "running", "job": "pC2", "cts": ms(now - 400), "beat": ms(now - 350)}, c_ctx)
+    ok(cr_demote and cr_demote[0][0] == "set" and cr_demote[0][1][1] == "partial" and STOPPED_NR in cr_demote[0][1][2], f"crashed pane past 5m (even with 350s beat) demotes via R8: {cr_demote}")
+    ok(decide({**base, "id": "cr-newer", "s": "running", "job": "pNEW", "cts": ms(now - 5)}, c_ctx) == [], "R8 skips card changed after running.json snapshot (no early-spawn flap)")
     print(f"all tests passed ({n})")
 
 

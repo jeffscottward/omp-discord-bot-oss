@@ -659,10 +659,16 @@ def resolve_stack(stack=None, area=None, text=None, create=True):
 
 
 def log(msg):
-    os.makedirs(STATE, exist_ok=True)
-    with open(LOG, "a") as f:
-        f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n")
-
+    line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n"
+    try:
+        os.makedirs(STATE, exist_ok=True)
+        with open(LOG, "a") as f:
+            f.write(line)
+    except OSError as e:
+        try:
+            sys.stderr.write(f"fm-spawn: log write failed ({e!r}): {line}")
+        except OSError:
+            pass
 
 def run(cmd, cwd=None, check=True):
     r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=60)
@@ -1365,44 +1371,109 @@ def ws_lock():
         yield
 
 
+def _wall_alert_fallback_path(primary_path):
+    import hashlib
+    rt = os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/fm-spawn-{os.getuid()}"
+    key = hashlib.sha256(os.path.dirname(os.path.realpath(primary_path)).encode("utf-8")).hexdigest()[:12]
+    return os.path.join(rt, "fm-spawn", f"{key}-{os.path.basename(primary_path)}")
+
+
+def _write_wall_alert_state(path, seen):
+    """Persist wall-alert cooldown state atomically; fall back to XDG_RUNTIME_DIR tmpfs on OSError.
+    Returns the written path, or None if both primary and fallback fail (caller fails closed)."""
+    for target in (path, _wall_alert_fallback_path(path)):
+        tmp = f"{target}.tmp.{os.getpid()}"
+        try:
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(seen, f)
+            os.replace(tmp, target)
+            return target
+        except OSError:
+            try:
+                if os.path.exists(tmp):
+                    os.unlink(tmp)
+            except OSError:
+                pass
+    return None
+
+
+def _load_wall_alert_state(path):
+    fb = _wall_alert_fallback_path(path)
+    p_data = _json(path, None)
+    f_data = _json(fb, None) if os.path.isfile(fb) else None
+    if isinstance(p_data, dict) and isinstance(f_data, dict):
+        try:
+            return f_data if os.path.getmtime(fb) > os.path.getmtime(path) else p_data
+        except OSError:
+            return p_data
+    if isinstance(p_data, dict):
+        return p_data
+    return f_data if isinstance(f_data, dict) else {}
+
+
 def wall_alert(text, key, cards=(), dry=False, url=None):
     """A start that cannot get a tab is never silent (owner 2026-11-20): one #omp-alerts line per `key` per
     WALL_ALERT_S (a failed post is tried again next time), and the reason in the note of each card in `cards` (once
-    per card and key in the same window; cards in waiting/open/done keep their note). Never raises."""
+    per card and key in the same window; cards in waiting/open/done keep their note). Never raises.
+    Persists cooldown state (with XDG_RUNTIME_DIR tmpfs fallback) BEFORE posting so ENOSPC cannot spam #omp-alerts."""
     cards = [c for c in ([cards] if isinstance(cards, str) else cards) if c]
     if dry:
         return
     path = os.path.join(STATE, "wall-alerts.json")
+    fb_path = _wall_alert_fallback_path(path)
+    lk = None
     try:
-        os.makedirs(STATE, exist_ok=True)
-        with open(path + ".lock", "w") as lk:
-            fcntl.flock(lk, fcntl.LOCK_EX)
-            now = _now_ms()
-            seen = {k: v for k, v in (_json(path, {}) or {}).items()
-                    if isinstance(v, (int, float)) and now - v < WALL_ALERT_S * 1000}
-            if key not in seen:  # the alert first: a failing `fm` must never silence it
-                tag = f" ⚓ item:{cards[0]}" if len(cards) == 1 else ""
-                ok, detail = post("omp-alerts", f"⛔ {text[:600]}{tag}", url=url, timeout=5)
-                log(f"wall alert {key}: {'posted ' + detail if ok else 'FAILED ' + detail}")
-                if ok:
-                    seen[key] = now
-            for card in cards:
-                if f"{key}|note|{card}" in seen:
-                    continue
-                try:
-                    st = str((json.loads(run([FM, "get", card], check=False).stdout or "{}") or {}).get("s") or "")
-                    if st in ("planned", "backlog", "partial", "blocked", "running"):  # owner states need an action
-                        r = run([FM, "set", card, st, f"⛔ fm-spawn could not start the job: {text[:300]}", "--from", st], check=False)
-                        if r.returncode == 0:
-                            seen[f"{key}|note|{card}"] = now
-                except Exception as e:
-                    log(f"wall alert {key}: note for {card} failed: {e!r}")
-            with open(path + ".tmp", "w") as f:
-                json.dump(seen, f)
-            os.replace(path + ".tmp", path)
+        for lk_path in (path + ".lock", fb_path + ".lock"):
+            try:
+                os.makedirs(os.path.dirname(lk_path), exist_ok=True)
+                lk = open(lk_path, "w")
+                fcntl.flock(lk, fcntl.LOCK_EX)
+                break
+            except OSError:
+                if lk is not None:
+                    try:
+                        lk.close()
+                    except OSError:
+                        pass
+                    lk = None
+        if lk is None:
+            log(f"wall alert {key}: could not acquire primary or tmpfs lock (ENOSPC); failing closed")
+            return
+        now = _now_ms()
+        seen = {k: v for k, v in _load_wall_alert_state(path).items()
+                if isinstance(v, (int, float)) and now - v < WALL_ALERT_S * 1000}
+        if key not in seen:  # persist cooldown BEFORE posting so ENOSPC never spams #omp-alerts
+            seen[key] = now
+            if _write_wall_alert_state(path, seen) is None:
+                log(f"wall alert {key}: state write failed on primary and tmpfs; failing closed without posting")
+                return
+            tag = f" ⚓ item:{cards[0]}" if len(cards) == 1 else ""
+            ok, detail = post("omp-alerts", f"⛔ {text[:600]}{tag}", url=url, timeout=5)
+            log(f"wall alert {key}: {'posted ' + detail if ok else 'FAILED ' + detail}")
+            if not ok:
+                seen.pop(key, None)
+                _write_wall_alert_state(path, seen)
+        for card in cards:
+            if f"{key}|note|{card}" in seen:
+                continue
+            try:
+                st = str((json.loads(run([FM, "get", card], check=False).stdout or "{}") or {}).get("s") or "")
+                if st in ("planned", "backlog", "partial", "blocked", "running"):  # owner states need an action
+                    r = run([FM, "set", card, st, f"⛔ fm-spawn could not start the job: {text[:300]}", "--from", st], check=False)
+                    if r.returncode == 0:
+                        seen[f"{key}|note|{card}"] = now
+            except Exception as e:
+                log(f"wall alert {key}: note for {card} failed: {e!r}")
+        _write_wall_alert_state(path, seen)
     except Exception as e:
         log(f"wall alert {key} failed: {e!r}")
-
+    finally:
+        if lk is not None:
+            try:
+                lk.close()
+            except OSError:
+                pass
 
 # Brief lint (pstack orchestrate brief template, 2026-10-25): a side session without a goal, a done check or a
 # verify step drifts. Warn only (the owner's task files stay free-form); the gaps also go into the prompt.
@@ -1499,11 +1570,30 @@ def record_refusal(args, rc, why):
 
 @contextlib.contextmanager
 def slots_lock():
-    os.makedirs(STATE, exist_ok=True)
-    with open(SLOTS_LOCK, "w") as lk:
-        fcntl.flock(lk, fcntl.LOCK_EX)
+    lk = None
+    for target in (SLOTS_LOCK, _wall_alert_fallback_path(SLOTS_LOCK)):
+        try:
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            lk = open(target, "w")
+            fcntl.flock(lk, fcntl.LOCK_EX)
+            break
+        except OSError:
+            if lk is not None:
+                try:
+                    lk.close()
+                except OSError:
+                    pass
+                lk = None
+    if lk is None:
         yield
-
+        return
+    try:
+        yield
+    finally:
+        try:
+            lk.close()
+        except OSError:
+            pass
 
 def stack_caps():
     """DEFAULT_CAPS, then stack-caps.json ({"vertex": 3, "kb": 2}; 0 or null removes a cap)."""
@@ -1888,6 +1978,15 @@ def panes_mod():
     return fm_panes
 
 
+def disk_mod():
+    """kit/bin/fm_disk.py (rig root disk headroom guard), shared with fm-stallheal and fm-autogrind."""
+    kit = os.path.join(HERE, "..", "kit", "bin")
+    if kit not in sys.path:
+        sys.path.insert(0, kit)
+    import fm_disk
+    return fm_disk
+
+
 _PI = {}
 
 
@@ -1903,15 +2002,14 @@ def pane_fg(pane):
 
 
 def plain_shell(pane):
-    """The pane's foreground process is its own shell (same test as fm-tabwatch plain_shell)."""
+    """The pane's foreground process is its own shell (shared via kit/bin/fm_panes.py)."""
     pi = pane_pi(pane)
-    fg = pi.get("foreground_processes") or []
-    return bool(fg) and all(x.get("name") in ("bash", "zsh", "sh", "fish", "dash") and x.get("pid") == pi.get("shell_pid") for x in fg)
+    return panes_mod().is_plain_shell_fg(pi.get("foreground_processes"), shell_pid=pi.get("shell_pid"))
 
 
 def dead_pane(p):
-    """Reason when `p` is a dead OMP pane (kit/bin/fm_panes.py, card fm-dead-pane-slots), else None."""
-    return panes_mod().dead_pane(p, fg=pane_fg)
+    """Reason when `p` is a dead OMP pane (kit/bin/fm_panes.py, card fm-dead-pane-slots; includes crashed-to-shell), else None."""
+    return panes_mod().dead_pane(p, fg=pane_pi, include_crashed=True)
 
 
 def pane_busy(p):
@@ -2375,6 +2473,7 @@ EXIT_CLAIMED = 8  # a resource on the task file's Claims: line is held by anothe
 EXIT_ARCHIVED = 9  # origin archived on GitHub, no fm.liveCheckout (card fm-spawn-archived-remote-worktree)
 EXIT_BOAT_ONLY = 10  # boat-only start without a Boat route (card boat-only-guard-and-watchdog); same as fm_boat.EXIT_BOAT_ONLY
 EXIT_FRESH_CAP = 11  # fresh-attempt counterfactual retry cap exceeded (AMS P1.1, max 2 per card)
+EXIT_DISK_LOW = 12  # rig root disk headroom below critical/hard_floor (card job-stall-sigbus-zombie-pane-audit)
 FRESH_ATTEMPT_CAP = 2
 
 
@@ -2931,7 +3030,8 @@ def queue_entry(args, stack, ws, attempts=0):
             **({"freshAttempt": args.fresh_attempt} if getattr(args, "fresh_attempt", None) else {}),
             **({"keepTests": list(args.keep_tests)} if getattr(args, "keep_tests", None) else {}),
             **({"priorBranch": args.prior_branch} if getattr(args, "prior_branch", None) else {}),
-            **({"failureNote": args.failure_note} if getattr(args, "failure_note", None) else {})}
+            **({"failureNote": args.failure_note} if getattr(args, "failure_note", None) else {}),
+            **({"allowLowDisk": True} if getattr(args, "allow_low_disk", False) else {})}
 
 
 def cap_check(args, stack, ws, task_text="", repo_cwd=None):
@@ -3178,7 +3278,7 @@ def requeue_front(args, rc):
     if args.dry_run:
         return
     # card boat-only-guard-and-watchdog: a boat-only refusal (10) waits for Boat like the tab cap; it never counts
-    attempts = int(args.queue_attempts or 0) + (0 if rc in (4, "pause", EXIT_CLAIMED, EXIT_BOAT_ONLY) else 1)
+    attempts = int(args.queue_attempts or 0) + (0 if rc in (4, "pause", EXIT_CLAIMED, EXIT_BOAT_ONLY, EXIT_DISK_LOW) else 1)
     entry = queue_entry(args, args.stack, args.workspace, attempts)
     with slots_lock():
         rows = [r for r in read_jsonl(QUEUE) if r.get("id") != args.queue_id]
@@ -3257,7 +3357,7 @@ def queued_cmd(r):
         cmd += ["--failure-note", str(r["failureNote"])]
     if r.get("macOverflow"):
         cmd += ["--mac-overflow", str(r["macOverflow"])]
-    return cmd + (["--no-worktree"] if r.get("no_worktree") else [])
+    return cmd + (["--no-worktree"] if r.get("no_worktree") else []) + (["--allow-low-disk"] if r.get("allowLowDisk") else [])
 
 def launch_queued(r):
     """Start a queued spawn in its own transient --user unit (KillMode=process): the fm-tick oneshot ends at once,
@@ -3272,7 +3372,10 @@ def launch_queued(r):
                     f"--setenv={k}={os.environ[k]}"
                     for k in ("FM_SPAWN_MAX_TABS", "FM_MAC_OVERFLOW", "FM_MAC_HOST", "FM_MAC_MAX_JOBS",
                               "FM_RIG_OVERFLOW_CAP", "FM_SPAWN_STATE", "FM_CROSS_MODEL_REVIEW",
-                              "FM_PROVIDERS_JSON", "FM_NEON_LANE_JSON")
+                              "FM_PROVIDERS_JSON", "FM_NEON_LANE_JSON",
+                              "FM_DISK_GUARD", "FM_DISK_PATH", "FM_DISK_MIN_FREE_GIB", "FM_DISK_WARN_FREE_GIB",
+                              "FM_DISK_HARD_FLOOR_GIB", "FM_BTRFS_MIN_UNALLOC_GIB", "FM_BTRFS_WARN_UNALLOC_GIB",
+                              "FM_BTRFS_HARD_FLOOR_GIB")
                     if os.environ.get(k)
                 ] + cmd
     try:
@@ -3562,6 +3665,7 @@ def drain_queue(dry_run=False):
         print(f"fm-spawn --drain-queue: agent work is paused ({pause}); queue kept")
         return 0
     cards, caps, nconf = card_list(), stack_caps(), neon_conf()
+    disk_st = disk_mod().check_disk_headroom()
     state = {c["id"]: c.get("s") for c in cards}
     by_id, btabs = {c["id"]: c for c in cards}, boat_tabs()
     # stop-sync (card dev-freeze-gate): a card stopped while its start was in flight must not come back from the queue
@@ -3640,6 +3744,23 @@ def drain_queue(dry_run=False):
                 keep.append(r)
                 continue
             lk = lane_free(lmodel)
+            _row_card = _card_for_boat(r.get("card"), by_id)
+            _row_task = _read_task_with_orig(r.get("task"))
+            _row_bypass = bool(r.get("allowLowDisk"))
+            # Enforce hard_floor upfront (blocks Boat, Mac, and rig except cleanup jobs).
+            d_floor_blocked, d_floor_why, _ = disk_mod().spawn_gate(
+                _row_card, _row_task, is_remote=True, explicit_bypass=_row_bypass, status=disk_st,
+            )
+            if d_floor_blocked:
+                print(f"fm-spawn --drain-queue: {r.get('label')} waits: rig disk low ({d_floor_why})")
+                if _now_ms() - int(r.get("tsMs") or 0) > QUEUE_ALERT_S * 1000 and not r.get("alerted"):
+                    alert.append({**r, "_waitWhy": f"rig disk low ({d_floor_why})"})
+                keep.append(r)
+                continue
+            # Under critical disk (above hard_floor), block local rig starts while still letting Boat and Mac-overflow run.
+            local_disk_blocked, local_disk_why, _ = disk_mod().spawn_gate(
+                _row_card, _row_task, is_remote=(lk[1] != "claude"), explicit_bypass=_row_bypass, status=disk_st,
+            )
             ws = r.get("workspace") or pick_workspace(all_panes, None)
             if ws not in tabs_ok:
                 cap_why = tab_cap(ws, all_panes)  # None also when an overflow workspace has room or can be made
@@ -3678,7 +3799,7 @@ def drain_queue(dry_run=False):
                         1 for s_row in start if lane_of(s_row.get("laneModel"), nconf) == "claude"
                     )
                     rig_at_thresh = rig_now >= rig_thresh
-            if (own or (free[lk] > 0 and not rig_at_thresh)) and tabs_ok[ws] and h_ok:
+            if (own or (free[lk] > 0 and not rig_at_thresh)) and tabs_ok[ws] and h_ok and not local_disk_blocked:
                 if r.get("handoff") and not caps.get(st):
                     hfree[st] -= 1
                     hstarts += 1
@@ -3725,7 +3846,7 @@ def drain_queue(dry_run=False):
                     start.append({**{k: v for k, v in rs.items() if k != "own"}, "stack": st, "workspace": ws,
                                   "laneModel": fm_mac.MAC_LANE_SENTINEL, "macOverflow": "on", "macSpilled": True})
                     continue
-                if rig_at_thresh and free[lk] > 0:
+                if rig_at_thresh and free[lk] > 0 and not local_disk_blocked:
                     # Global rig threshold hit but Mac overflow unavailable/ineligible: fall back to available rig slot.
                     if r.get("handoff") and not caps.get(st):
                         hfree[st] -= 1
@@ -3733,6 +3854,12 @@ def drain_queue(dry_run=False):
                     free[lk] -= 1
                     start.append({**{k: v for k, v in rs.items() if k != "own"}, "stack": st, "workspace": ws, "laneModel": lmodel})
                     continue
+            if local_disk_blocked:
+                print(f"fm-spawn --drain-queue: {r.get('label')} waits: rig disk low ({local_disk_why})")
+                if _now_ms() - int(r.get("tsMs") or 0) > QUEUE_ALERT_S * 1000 and not r.get("alerted"):
+                    alert.append({**r, "_waitWhy": f"rig disk low ({local_disk_why})"})
+                keep.append(r)
+                continue
             if _now_ms() - int(r.get("tsMs") or 0) > QUEUE_ALERT_S * 1000 and not r.get("alerted"):
                 alert.append(r)
             keep.append(r)
@@ -3897,6 +4024,21 @@ def spawn(args):
         rc = boat_only_gate(args, env0, why0)
         if rc:
             return rc
+    _early_floor_blocked, _early_floor_why, _early_floor_st = disk_mod().spawn_gate(
+        card_bo,
+        _read_task_with_orig(task) or text,
+        is_remote=True,
+        explicit_bypass=bool(getattr(args, "allow_low_disk", False)),
+    )
+    if _early_floor_blocked:
+        msg = (f"fm-spawn: refused: rig root disk headroom is {_early_floor_st.get('level')} ({_early_floor_why}); "
+               "free space or pass --allow-low-disk for disk-cleanup jobs")
+        if not args.dry_run:
+            log(f"REFUSED {args.label}: {msg}")
+        record_refusal(args, EXIT_DISK_LOW, msg)
+        wall_alert(msg.removeprefix("fm-spawn: refused: "), "disk:/", cards=[args.card] if args.card else (), dry=args.dry_run)
+        print(msg, file=sys.stderr)
+        return EXIT_DISK_LOW
     all_panes = panes()
     ws = pick_workspace(all_panes, args.workspace)
     # --queue starts nothing now, so the tab cap does not apply; the drain checks it when it starts the entry.
@@ -4078,6 +4220,26 @@ def spawn(args):
             stack=stack,
             model=getattr(args, "model", None),
         )
+    d_blocked, d_why, d_st = disk_mod().spawn_gate(
+        card_obj,
+        full_task_text,
+        is_remote=bool(boat_env or mac_overflow),
+        explicit_bypass=bool(getattr(args, "allow_low_disk", False)),
+    )
+    if d_blocked:
+        msg = (f"fm-spawn: refused: rig root disk headroom is {d_st.get('level')} ({d_why}); "
+               "free space or pass --allow-low-disk for disk-cleanup jobs")
+        if not args.dry_run:
+            log(f"REFUSED {args.label}: {msg}")
+        record_refusal(args, EXIT_DISK_LOW, msg)
+        wall_alert(msg.removeprefix("fm-spawn: refused: "), "disk:/", cards=[args.card] if args.card else (), dry=args.dry_run)
+        print(msg, file=sys.stderr)
+        return EXIT_DISK_LOW
+    if d_st.get("warn") and d_st.get("reason") and not d_st.get("guardDisabled"):
+        warn_msg = f"fm-spawn: warning: rig root disk headroom low ({d_st['reason']})"
+        if not args.dry_run:
+            log(warn_msg)
+        print(warn_msg, file=sys.stderr)
     out = {"label": args.label, "workspace": ws, **{k: p.get(k) for k in ("cwd", "worktree", "branch", "base", "reason", "moved")},
            "stack": stack}
     if boat_env:
@@ -5503,6 +5665,8 @@ def main():
     ap.add_argument("--mac-overflow", default=None,
                     choices=("auto", "on", "off"),
                     help="Rig overflow to omarchy-mac over SSH: auto (overflow when rig cap reached), on (force if eligible), off (disable)")
+    ap.add_argument("--allow-low-disk", action="store_true",
+                    help="allow starting a disk-cleanup/rescue job even when rig root disk headroom is critical")
     ap.add_argument("--isolate", default=os.environ.get("FM_SPAWN_ISOLATE", "auto"),
                     choices=("auto", "off", "autogrind", "service-deploy", "ingest-install"),
                     help="runtime capability isolation: auto (isolate autogrind/handoff starts), off, autogrind, service-deploy, or ingest-install")

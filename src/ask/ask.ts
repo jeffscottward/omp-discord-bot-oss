@@ -115,7 +115,7 @@ export class AskStore {
         if (openSet.notes) delete openSet.notes[idx];
       }
     }
-    const explicit = opts.answerText?.trim().slice(0, 1000);
+    const explicit = opts.answerText?.trim();
     const derived =
       explicit ||
       ("answers" in target && target.answers
@@ -123,7 +123,6 @@ export class AskStore {
             .flat()
             .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
             .join("; ")
-            .slice(0, 1000)
         : "");
     if (derived) target.answer = derived;
 
@@ -401,7 +400,7 @@ export class AskStore {
     const p = this.parse(customId);
     if (!p) return;
     const notes = (p.set.notes ??= {});
-    const t = text?.trim().slice(0, 1000);
+    const t = text?.trim();
     if (t) notes[String(p.qi)] = t;
     else delete notes[String(p.qi)];
     this.save();
@@ -432,8 +431,8 @@ export class AskStore {
     const picked = values.map((v) => q.options[Number(v)]).filter((x): x is string => x !== undefined);
     // Card bot-ask-multi-other: a pending ✏️ Other note goes with every answer path (Done, reply, voice, typed numbers).
     const kept = q.multi ? set.notes?.[qiKey] : undefined;
-    const typed = freeText?.trim().slice(0, 1000) ?? "";
-    if (kept && kept !== typed) freeText = typed ? `${kept}\n\n${typed}` : kept; // each part keeps its own 1000 cap
+    const typed = freeText?.trim() ?? "";
+    if (kept && kept !== typed) freeText = typed ? `${kept}\n\n${typed}` : kept;
     else freeText = typed;
     if (freeText) picked.push(`Other: ${freeText}`);
     if (!picked.length || (!q.multi && picked.length > 1)) return "unknown";
@@ -757,7 +756,7 @@ export class AskStore {
           complete: true,
         });
       } else if (!asksBack && text?.trim() && !s.answer) {
-        s.answer = text.trim().slice(0, 1000);
+        s.answer = text.trim();
       }
       if (re) reanswered?.push(s.setId);
       marked.push(s.setId);

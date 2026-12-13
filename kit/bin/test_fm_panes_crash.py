@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""Unit & property tests for zombie/crashed-to-shell OMP detection in kit/bin/fm_panes.py
+(card job-stall-sigbus-zombie-pane-audit)."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+import fm_panes  # noqa: E402
+
+
+def _mk_session(td: str, name: str, entries: list[dict], mtime: float) -> str:
+    p = os.path.join(td, f"{name}.jsonl")
+    with open(p, "w", encoding="utf-8") as fh:
+        for e in entries:
+            fh.write(json.dumps(e) + "\n")
+    os.utime(p, (mtime, mtime))
+    return p
+
+
+class TestFmPanesCrash(unittest.TestCase):
+    def test_is_plain_shell_fg_invariants(self):
+        # Accept interactive plain shells (with or without login '-' prefix)
+        self.assertTrue(fm_panes.is_plain_shell_fg([{"name": "bash", "pid": 100, "argv": ["/usr/bin/bash"]}], shell_pid=100))
+        self.assertTrue(fm_panes.is_plain_shell_fg([{"name": "-bash", "pid": 100}], shell_pid=100))
+        self.assertTrue(fm_panes.is_plain_shell_fg([{"name": "zsh"}]))
+        self.assertTrue(fm_panes.is_plain_shell_fg([{"name": "bash"}]))  # minimal test fixture without pid
+
+        # Fail closed on empty / None / malformed / live omp / child process / subshell
+        self.assertFalse(fm_panes.is_plain_shell_fg(None))
+        self.assertFalse(fm_panes.is_plain_shell_fg([]))
+        self.assertFalse(fm_panes.is_plain_shell_fg("bash"))
+        self.assertFalse(fm_panes.is_plain_shell_fg(["bash"]))
+        self.assertFalse(fm_panes.is_plain_shell_fg([{"name": "bash", "pid": 100}, {"name": "omp", "pid": 101}], shell_pid=100))
+        self.assertFalse(fm_panes.is_plain_shell_fg([{"name": "bash", "pid": 100}, {"name": "agy", "pid": 102}], shell_pid=100))
+        self.assertFalse(fm_panes.is_plain_shell_fg([{"name": "python3", "pid": 105}], shell_pid=100))
+        # Subshell pid != shell_pid rejected
+        self.assertFalse(fm_panes.is_plain_shell_fg([{"name": "bash", "pid": 205}], shell_pid=100))
+        # Non-interactive `bash -c ...` rejected even without shell_pid
+        self.assertFalse(fm_panes.is_plain_shell_fg([{"name": "bash", "argv": ["bash", "-c", "sleep 300"]}]))
+
+    def test_normalize_fg_accepts_list_dict_and_callable(self):
+        # Plain list
+        self.assertEqual(fm_panes._normalize_fg("wB:p1", [{"name": "bash"}]), (None, [{"name": "bash"}]))
+        # Raw process_info dict
+        pi = {"shell_pid": 42, "foreground_processes": [{"name": "bash", "pid": 42}]}
+        self.assertEqual(fm_panes._normalize_fg("wB:p1", pi), (42, [{"name": "bash", "pid": 42}]))
+        # Wrapped herdr JSON dict
+        wrapped = {"result": {"process_info": pi}}
+        self.assertEqual(fm_panes._normalize_fg("wB:p1", wrapped), (42, [{"name": "bash", "pid": 42}]))
+        # Callable returning process_info dict
+        self.assertEqual(fm_panes._normalize_fg("wB:p1", lambda pid: pi if pid == "wB:p1" else {}), (42, [{"name": "bash", "pid": 42}]))
+        # omp_open_sessions accepts process_info dict without raising AttributeError
+        self.assertIsNone(fm_panes.omp_open_sessions(pi))
+
+    def test_detect_crash_reason_signals_and_enospc_combo(self):
+        self.assertEqual(
+            fm_panes.detect_crash_reason('bash: line 1: 2781234 Bus error (core dumped) "$_omp_private" "$@"\n$ '),
+            "SIGBUS (Bus error)",
+        )
+        self.assertEqual(
+            fm_panes.detect_crash_reason("OSError: [Errno 28] No space left on device\nBus error (core dumped)\n$ "),
+            "SIGBUS (Bus error; ENOSPC)",
+        )
+        self.assertEqual(
+            fm_panes.detect_crash_reason("\x1b[31mSegmentation fault (core dumped)\x1b[0m\n$ "),
+            "SIGSEGV (Segmentation fault)",
+        )
+        self.assertEqual(
+            fm_panes.detect_crash_reason("bash: line 4: 9912 Killed omp\n$ "),
+            "SIGKILL / OOM (Killed)",
+        )
+        self.assertEqual(
+            fm_panes.detect_crash_reason("Aborted (core dumped)\n$ "),
+            "SIGABRT (Aborted)",
+        )
+        self.assertEqual(
+            fm_panes.detect_crash_reason("ENOSPC: no space left on device, write\n$ "),
+            "ENOSPC (No space left on device)",
+        )
+        # Bottom-up precedence: latest signal wins
+        self.assertEqual(
+            fm_panes.detect_crash_reason("Segmentation fault\n...later...\nBus error (core dumped)\n"),
+            "SIGBUS (Bus error)",
+        )
+        # Ordinary prose mentioning "killed" mid-sentence does not false-trigger
+        self.assertIsNone(fm_panes.detect_crash_reason("mutants killed: 2/2\nall tests passed\n"))
+        self.assertIsNone(fm_panes.detect_crash_reason(""))
+
+    def test_crashed_shell_pane_and_quiet_fast_path(self):
+        now = 1_800_000_500.0
+        with tempfile.TemporaryDirectory() as td:
+            sp = _mk_session(
+                td,
+                "midtool",
+                [{"type": "message", "message": {"role": "assistant", "stopReason": "toolUse", "content": [{"type": "toolCall"}]}}],
+                mtime=now - 150,
+            )
+            pane = {
+                "pane_id": "wB:p45B",
+                "agent": "omp",
+                "agent_status": "working",
+                "terminal_title": "tools",
+                "terminal_title_stripped": "tools",
+                "agent_session": {"kind": "path", "value": sp},
+            }
+            pi = {"shell_pid": 500, "foreground_processes": [{"name": "bash", "pid": 500}]}
+
+            # Crashed pane quiet >= 120s -> detected!
+            hit = fm_panes.crashed_shell_pane(pane, fg=pi, now=now)
+            self.assertIsNotNone(hit)
+            self.assertEqual(hit["kind"], "crashed-shell")
+            self.assertEqual(hit["staleStatus"], "working")
+            self.assertFalse(hit["cleanExit"])
+            self.assertEqual(hit["quietS"], 150)
+
+            # Boundary: quiet == 119s MUST NOT trigger AND MUST NOT call fg()!
+            fg_calls = []
+            def spy_fg(pid):
+                fg_calls.append(pid)
+                return pi
+            self.assertIsNone(fm_panes.crashed_shell_pane(pane, fg=spy_fg, now=now - 31))
+            self.assertEqual(fg_calls, [], "fg() must not be called before quiet threshold")
+
+            # Boundary: quiet == 120s triggers and calls fg once
+            hit120 = fm_panes.crashed_shell_pane(pane, fg=spy_fg, now=now - 30)
+            self.assertIsNotNone(hit120)
+            self.assertEqual(fg_calls, ["wB:p45B"])
+
+            # Healthy working pane with omp in foreground_processes -> None
+            live_pi = {"shell_pid": 500, "foreground_processes": [{"name": "bash", "pid": 500}, {"name": "omp", "pid": 501}]}
+            self.assertIsNone(fm_panes.crashed_shell_pane(pane, fg=live_pi, now=now))
+
+            # Spinner in title -> None
+            spin_pane = {**pane, "terminal_title": "π ⢰ Working"}
+            self.assertIsNone(fm_panes.crashed_shell_pane(spin_pane, fg=pi, now=now))
+
+            # Clean session_exit sets cleanExit=True
+            sp_exit = _mk_session(
+                td,
+                "exited",
+                [
+                    {"type": "message", "message": {"role": "assistant", "stopReason": "stop", "content": [{"type": "text", "text": "done"}]}},
+                    {"type": "custom", "customType": "session_exit"},
+                ],
+                mtime=now - 200,
+            )
+            exit_pane = {**pane, "agent_status": "done", "agent_session": {"kind": "path", "value": sp_exit}}
+            hit_exit = fm_panes.crashed_shell_pane(exit_pane, fg=pi, now=now)
+            self.assertIsNotNone(hit_exit)
+            self.assertTrue(hit_exit["cleanExit"])
+
+            # Missing session file falls back to spawn_ts_s, else started_at, else fail closed None
+            no_sess = {**pane, "agent_session": None}
+            self.assertIsNone(fm_panes.crashed_shell_pane(no_sess, fg=pi, now=now))
+            self.assertIsNotNone(fm_panes.crashed_shell_pane(no_sess, fg=pi, now=now, spawn_ts_s=now - 180))
+            self.assertIsNone(fm_panes.crashed_shell_pane(no_sess, fg=pi, now=now, spawn_ts_s=now - 60))
+
+    def test_dead_pane_include_crashed_opt_in_and_single_fg_call(self):
+        now = 1_800_000_500.0
+        with tempfile.TemporaryDirectory() as td:
+            sp = _mk_session(
+                td,
+                "sigbus",
+                [{"type": "message", "message": {"role": "assistant", "stopReason": "toolUse", "content": [{"type": "toolCall"}]}}],
+                mtime=now - 180,
+            )
+            pane = {
+                "pane_id": "wB:p45H",
+                "agent": "omp",
+                "agent_status": "working",
+                "terminal_title": "os-wt",
+                "agent_session": {"kind": "path", "value": sp},
+            }
+            pi = {"shell_pid": 700, "foreground_processes": [{"name": "bash", "pid": 700}]}
+
+            # Default include_crashed=False (fm-tabwatch safety): does NOT flag mid-tool zombie pane
+            self.assertIsNone(fm_panes.dead_pane(pane, now=now, fg=lambda _p: pi))
+
+            # include_crashed=True (fm-spawn slot release): flags crashed zombie pane in 1 fg call
+            calls = []
+            def counting_fg(pid):
+                calls.append(pid)
+                return pi
+            why = fm_panes.dead_pane(pane, now=now, fg=counting_fg, include_crashed=True)
+            self.assertIsNotNone(why)
+            self.assertIn("crashed to bare shell", why)
+            self.assertIn("Herdr status working", why)
+            self.assertEqual(len(calls), 1)
+
+            # Clean done exit is NOT flagged as crashed dead pane even with include_crashed=True
+            sp_clean = _mk_session(
+                td,
+                "clean_done",
+                [{"type": "custom", "customType": "session_exit"}],
+                mtime=now - 180,
+            )
+            clean_pane = {**pane, "agent_status": "done", "agent_session": {"kind": "path", "value": sp_clean}}
+            self.assertIsNone(fm_panes.dead_pane(clean_pane, now=now, fg=lambda _p: pi, include_crashed=True))
+
+
+if __name__ == "__main__":
+    unittest.main()
