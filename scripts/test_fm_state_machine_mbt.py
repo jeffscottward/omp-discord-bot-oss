@@ -454,5 +454,53 @@ class TestNoSilentStalls(unittest.TestCase):
         tier, detail = PW.pr_tier({"mergeable": "CONFLICTING", "isDraft": False, "statusCheckRollup": []})
         self.assertEqual(tier, "conflicts", f"fm-prwatch must classify CONFLICTING PR explicitly; got {(tier, detail)}")
 
+    def test_planned_card_with_stale_job_unlinks_and_autogrind_does_not_skip_as_already_running(self):
+        """Card fix-queued-already-running-limbo: a planned card left with a stale pane job after reconcile
+        unlinks via fm-autoclear and is never skipped by fm-autogrind as 'already has a job' / 'already running'."""
+        c = {
+            "id": "limbo-stale",
+            "t": "Reconciled planned card with stale pane",
+            "s": "planned",
+            "job": "wB:p46J",
+            "n": "🧭 needs check (overseer): pane wB:p46J blocked on input 16 min, no receipt [reconcile: resume -> planned]",
+            "cts": FIXED_NOW_MS - 1200_000,
+        }
+        ac_ctx = {
+            **ac_ctx_for(c, has_job_live=False),
+            "jobs": [{"id": "wB:p46J", "status": "blocked", "active": "2026-12-01T17:40:00+00:00", "turn": "ended"}],
+        }
+        acts = AC.decide(c, ac_ctx)
+        self.assertIn(("field", ["limbo-stale", "job", "-"], "R8 stale stopped job on planned card unlinked"), acts)
+
+        ag_ctx = {
+            **ag_ctx_for(c),
+            "allPanes": [{"pane_id": "wB:p46J", "tab_id": "wB:t1", "agent_status": "blocked", "terminal_title": "π > STALE"}],
+            "panesOk": True,
+            "panesAtMs": FIXED_NOW_MS,
+            "deadPaneFn": lambda _p: None,
+        }
+        why = AG.skip_reason(c, ag_ctx)
+        self.assertIsNone(why, f"fm-autogrind must not skip planned card with stale blocked pane; got {why!r}")
+
+    def test_planned_card_with_live_working_job_promotes_to_running(self):
+        """Card fix-queued-already-running-limbo: a planned card with a genuinely live working pane promotes to
+        running via fm-autoclear R3 instead of sitting in Queued."""
+        c = {
+            "id": "limbo-live",
+            "t": "Planned card with live working pane",
+            "s": "planned",
+            "job": "wB:pLIVE",
+            "n": "still running",
+            "cts": FIXED_NOW_MS - 120_000,
+        }
+        ac_ctx = {
+            **ac_ctx_for(c, has_job_live=False),
+            "jobs": [{"id": "wB:pLIVE", "tabLabel": "LiveTab", "status": "working", "active": "2026-12-01T17:59:30+00:00", "turn": "tool"}],
+        }
+        acts = AC.decide(c, ac_ctx)
+        set_targets = [args[1] for cmd, args, _ in acts if cmd == "set" and len(args) >= 2]
+        self.assertIn("running", set_targets, f"R3 must promote planned card with live working pane to running; got {acts}")
+
+
 if __name__ == "__main__":
     unittest.main()

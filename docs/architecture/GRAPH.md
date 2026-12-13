@@ -13,9 +13,9 @@
 
 | Cluster | Modules | Total Lines |
 |---|---:|---:|
-| `src` | 5 | 10412 |
+| `src` | 5 | 10413 |
 | `src/ask` | 21 | 6606 |
-| `src/board` | 24 | 7921 |
+| `src/board` | 24 | 7959 |
 | `src/channels` | 12 | 2247 |
 | `src/core` | 5 | 3902 |
 | `src/format` | 16 | 3275 |
@@ -60,8 +60,8 @@ None (0 strongly connected components of size > 1).
 
 | Module | Fan-Out | Fan-In | Lines |
 |---|---:|---:|---:|
-| `src/main.ts` | 148 | 0 | 8987 |
-| `src/board/masterqueue-render.ts` | 21 | 2 | 798 |
+| `src/main.ts` | 148 | 0 | 8988 |
+| `src/board/masterqueue-render.ts` | 21 | 2 | 822 |
 | `src/mirror/mirror.ts` | 17 | 2 | 1704 |
 | `src/http.ts` | 13 | 2 | 714 |
 | `src/board/masterqueue.ts` | 12 | 7 | 784 |
@@ -80,7 +80,7 @@ None (0 strongly connected components of size > 1).
 
 | Module | Lines |
 |---|---:|
-| `src/main.ts` | 8987 |
+| `src/main.ts` | 8988 |
 | `src/mirror/mirror.ts` | 1704 |
 | `src/jobs/jobqueue.ts` | 1165 |
 | `src/ask/ask.ts` | 1048 |
@@ -94,9 +94,9 @@ None (0 strongly connected components of size > 1).
 | `src/voice/voicechat.ts` | 868 |
 | `src/ask/answershadow.ts` | 861 |
 | `src/core/turbo-log.ts` | 825 |
+| `src/board/masterqueue-render.ts` | 822 |
 | `src/ops/tailscale-serve.ts` | 808 |
 | `src/skilleval/loop.ts` | 803 |
-| `src/board/masterqueue-render.ts` | 798 |
 | `src/runtime/observability-http.ts` | 786 |
 | `src/board/masterqueue.ts` | 784 |
 | `src/ops/aar-queue.ts` | 756 |

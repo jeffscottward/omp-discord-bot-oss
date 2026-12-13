@@ -724,7 +724,11 @@ def job_state(it, ctx):
     acts = [act(j) for j in live_p]
     silent = bool(live_p) and not live_u and all(acts) and now - max(acts + [act(j) for j in panes] + [beat]) > SILENT_S
     label = live_p[0]["id"] if live_p else None
-    return {"exists": bool(panes or units), "live": live, "recent": recent, "label": label, "units": bool(units), "silent": silent, "stall_wait": stall_wait, "crashed": bool(crashed_p)}
+    ended_p = bool(panes) and not live_p and all(
+        j.get("status") in ("done", "exited") or j.get("turn") in ("exited", "crashed") or j.get("crashedToShell")
+        for j in panes
+    )
+    return {"exists": bool(panes or units), "live": live, "recent": recent, "label": label, "units": bool(units), "silent": silent, "stall_wait": stall_wait, "crashed": bool(crashed_p), "ended": ended_p}
 
 
 def beat_s(it):
@@ -1033,8 +1037,9 @@ def _decide(it, ctx):
             return acts + [("q", [iid, it["src"]], "R16 live src menu"),
                            ("set", [iid, "waiting", note, "--action", ACT_Q], "R16 owner-blocked card to Needs you")]
     # R3
-    # waiting = an owner action: a working job does not complete it, so only partial cards are promoted.
-    if s == "partial" and can_run and ctx["jobs_ok"] and not receipt_current(it) and not stopped:
+    # waiting = an owner action: a working job does not complete it; partial and planned cards with a live working job
+    # promote to running so no genuinely working job sits in Queued (card fix-queued-already-running-limbo).
+    if s in ("partial", "planned") and can_run and ctx["jobs_ok"] and not receipt_current(it) and not stopped:
         base = re.sub(WORKING, "", MARKS.sub("", note).strip())
         lead = f"working: {js['live'][0]}."
         return acts + jobfield + [("set", [iid, "running", f"{lead} {base}".strip()[:600]], "R3 job working")]
@@ -1044,6 +1049,8 @@ def _decide(it, ctx):
         if READY.search(note) and lm:
             return acts + [("set", [iid, "done", f"Report ready: {lm.group(1)}"], "R4 report ready"), ("field", [iid, "l", lm.group(1)], "R4 link")]
     tags = as_list(it.get("job"))
+    pane_tags, unit_tags = fm_gates.split_job_tags(tags)
+    unlinked_job_val = ",".join(unit_tags) if unit_tags else "-"
     # R5 job gone / R8 job stopped
     if ctx["jobs_ok"] and not rep:
         ended = ENDED in note or ENDED_OLD in note
@@ -1052,14 +1059,25 @@ def _decide(it, ctx):
         if tags and not js["exists"] and not newer and s in ("open", "partial", "running") and (not ended or s == "running"):
             note = (re.sub(WORKING, "", MARKS.sub("", note).strip()) + f" [{ENDED}]").strip()
             acts.append(("set", [iid, "partial" if s == "running" else s, note], "R5 job gone"))
-            if not any(t.endswith((".service", ".timer")) or t.startswith("remotevps:") for t in tags):
-                # stop-sync (card dev-freeze-gate): a closed pane/tab ends the job everywhere (master queue row too)
-                acts.append(("field", [iid, "job", "-"], "R5 job unlinked"))
+            if pane_tags and not (stopped and s == "partial"):
+                # stop-sync (card dev-freeze-gate) + mixed [pane, unit] preservation (card fix-queued-already-running-limbo);
+                # stopped partial cards defer job unlink to R13 below so no duplicate field job action is emitted.
+                acts.append(("field", [iid, "job", unlinked_job_val], "R5 job unlinked"))
+        elif s == "planned" and pane_tags and not newer and not stopped:
+            # Card fix-queued-already-running-limbo: a planned card with a stale non-unit pane job never lingers in
+            # Queued as "already running". Bypasses 40-min stall_wait (strictly for running cards) while keeping
+            # RECENT_S (10 min) for non-ended panes so active OMP panes between turns are never unlinked.
+            if not js["exists"]:
+                acts.append(("field", [iid, "job", unlinked_job_val], "R5 stale job on planned card unlinked"))
+            elif not js["live"] and (not js["recent"] or js.get("ended")):
+                acts.append(("field", [iid, "job", unlinked_job_val], "R8 stale stopped job on planned card unlinked"))
         elif s == "running" and js["exists"] and not js["live"] and not js["recent"] and not js.get("stall_wait") and not newer:
             # R8: a unit waiting for its timer is queued; a pane session that stopped without fm receipt needs a check.
             mk = STOPPED if js.get("units") else STOPPED_NR
             note = (re.sub(WORKING, "", MARKS.sub("", note).strip()) + f" [{mk}]").strip()
             acts.append(("set", [iid, "partial", note], "R8 job stopped"))
+            if pane_tags and not js.get("units"):
+                acts.append(("field", [iid, "job", unlinked_job_val], "R8 stopped pane unlinked"))
         elif s == "running" and js.get("silent") and SILENT not in note:
             note = (note.strip() + f" [{SILENT}]").strip()
             acts.append(("set", [iid, "running", note], "R12 job silent"))
@@ -1069,7 +1087,7 @@ def _decide(it, ctx):
     # R13 stop-sync (card dev-freeze-gate, owner 2026-11-01): a card stopped or paused by any route (fm stop, a run's
     # fm set partial "⏹️ Stopped ...", the freeze checker) still had its job tag, so the master queue kept its row.
     newer13 = int(it.get("cts") or 0) > int(ctx.get("run_ms") or 0) > 0  # changed after the snapshot: judge next pass
-    if tags and s in ("partial", "planned", "backlog") and stopped and not newer13:
+    if tags and s in ("partial", "planned", "backlog") and stopped and not newer13 and not any(a[0] == "field" and len(a[1]) >= 2 and a[1][1] == "job" for a in acts):
         acts.append(("field", [iid, "job", "-"], "R13 stopped job unlinked"))
     s2 = next((a[1][1] for a in acts if a[0] == "set"), s)
     # R6
@@ -1311,6 +1329,8 @@ def main(dry):
         if not it.get("id") and it.get("s") != "done":
             print(f"skip: card without id (fm cannot address it): {it.get('t', '')[:60]}")
         cur = it.get("s")  # the state the rules read; every set passes it as --from (card sma-fm-set-cas)
+        raw_j0 = it.get("job")
+        cur_job = ",".join(str(x).strip() for x in raw_j0 if str(x).strip()) if isinstance(raw_j0, list) else str(raw_j0 or "").strip()
         for cmd, args, why in decide(it, ctx):
             n += 1
             line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {'DRY ' if dry else ''}{why}: fm {cmd} {' '.join(args)}"
@@ -1340,7 +1360,12 @@ def main(dry):
                 if not ok_:
                     break  # the receipt marker is not written, so the next run retries (the ledger stops a 2nd menu)
                 continue
-            guard = ["--from", cur] if (cmd in ("set", "action") or (cmd == "field" and why.startswith("R15 retarget"))) and cur else []  # action: card fm-action-from-guard
+            # Lock-side CAS guards: `--from <cur>` on state/action/retarget/job-unlink writes, plus `--expect <old_job>`
+            # on R5/R8/R13 job unlinks so a concurrently spawned job on a planned card is never clobbered.
+            is_job_unlink = cmd == "field" and len(args) >= 3 and args[1] == "job" and why.startswith(("R5", "R8", "R13"))
+            guard = ["--from", cur] if (cmd in ("set", "action") or (cmd == "field" and why.startswith("R15 retarget")) or is_job_unlink) and cur else []
+            if is_job_unlink and cur_job and "--expect" not in args:
+                guard += ["--expect", cur_job]
             r = subprocess.run([FM, cmd, *args, *guard], env={**os.environ, "FM_AUTO": why}, capture_output=True, text=True)
             if r.returncode == MOVED:  # the card changed after this run read it: the rest of its actions are stale
                 with open(LOG, "a") as f:
@@ -1348,6 +1373,8 @@ def main(dry):
                 break
             if cmd == "set" and r.returncode == 0:
                 cur = "partial" if args[1] in ("stopped", "paused") else args[1]  # fm maps stop/pause to partial
+            elif cmd == "field" and r.returncode == 0 and len(args) >= 3 and args[1] == "job":
+                cur_job = "" if args[2] == "-" else str(args[2]).strip()
             with open(LOG, "a") as f:
                 f.write(line + ("" if r.returncode == 0 else f"  FAILED: {r.stderr.strip()[:200]}") + "\n")
             if r.returncode != 0 and (why.startswith("R11") or why.startswith("R15 retarget") or cmd == "set"):
@@ -1625,8 +1652,56 @@ def test():
     a_ex = D(id="r8_exit", s="running", job="EXIT20", n="working: Exited 20m. z")
     ok(a_ex and a_ex[0][1][1] == "partial" and a_ex[0][1][2] == f"z [{STOPPED_NR}]", f"R8 demotes cleanly exited session after 10 min: {a_ex}")
     a_45 = D(id="r8_45", s="running", job="STALL45", n="working: Stalled 45m. z")
-    ok(a_45 and a_45[0][1][1] == "partial" and a_45[0][1][2] == f"z [{STOPPED_NR}]", f"R8 backstops pane past 40 min grace: {a_45}")
-    a = D(id="r8t", s="running", job="kb-ig-daily-retry.timer"); ok(a[0][1][1] == "partial" and a[0][1][2] == f"[{STOPPED}]", a)
+    ok(a_45 and a_45[0][1][1] == "partial" and a_45[0][1][2] == f"z [{STOPPED_NR}]"
+       and ("field", ["r8_45", "job", "-"], "R8 stopped pane unlinked") in a_45, f"R8 backstops pane past 40 min grace and unlinks job: {a_45}")
+    a = D(id="r8t", s="running", job="kb-ig-daily-retry.timer")
+    ok(a[0][1][1] == "partial" and a[0][1][2] == f"[{STOPPED}]" and not any(x[0] == "field" for x in a), f"R8 timer keeps job: {a}")
+    # Card fix-queued-already-running-limbo: planned cards with live working vs dead/done/blocked/mixed jobs
+    jobs.extend([
+        {"id": "p_blk16", "code": "BLK16", "tabLabel": "Blocked 16m", "status": "blocked", "active": iso(now - 16 * 60), "turn": "ended"},
+        {"id": "p_done5", "code": "DONE5", "tabLabel": "Done 5m", "status": "done", "active": iso(now - 5 * 60), "turn": "ended"},
+        {"id": "p_idle2", "code": "IDLE2", "tabLabel": "Idle 2m", "status": "idle", "active": iso(now - 120), "turn": "ended"},
+    ])
+    a_pl_live = D(id="pl-live", s="planned", job="W", n="reconciled")
+    ok(a_pl_live and a_pl_live[0][1][1] == "running" and "working: 🔧 Work" in a_pl_live[0][1][2],
+       f"R3 promotes planned card with live working pane to running: {a_pl_live}")
+    a_pl_gone = D(id="pl-gone", s="planned", job="GONE", n="reconciled [reconcile: resume -> planned]")
+    ok(a_pl_gone == [("field", ["pl-gone", "job", "-"], "R5 stale job on planned card unlinked")],
+       f"R5 unlinks gone pane on planned card: {a_pl_gone}")
+    a_pl_blk = D(id="pl-blk", s="planned", job="BLK16", n="overseer blocked 16 min [reconcile: resume -> planned]")
+    ok(a_pl_blk == [("field", ["pl-blk", "job", "-"], "R8 stale stopped job on planned card unlinked")],
+       f"R8 unlinks blocked pane > 10m on planned card without 40m stall_wait: {a_pl_blk}")
+    a_pl_done = D(id="pl-done", s="planned", job="DONE5", n="reconciled")
+    ok(a_pl_done == [("field", ["pl-done", "job", "-"], "R8 stale stopped job on planned card unlinked")],
+       f"R8 unlinks done pane on planned card immediately: {a_pl_done}")
+    ok(D(id="pl-idle2", s="planned", job="IDLE2") == [], "planned card with recently active idle pane is NOT unlinked")
+    ok(D(id="pl-unit", s="planned", job="kb-ig-daily-retry.timer") == [], "planned card with unit/timer keeps job")
+    a_pl_mix = D(id="pl-mix", s="planned", job=["GONE", "kb-ig-daily-retry.timer"])
+    ok(a_pl_mix == [("field", ["pl-mix", "job", "kb-ig-daily-retry.timer"], "R8 stale stopped job on planned card unlinked")],
+       f"planned card with mixed [stale pane, timer] preserves timer: {a_pl_mix}")
+    a_pl_stop = D(id="pl-stop", s="planned", job="GONE", n="⏹️ Stopped by owner")
+    ok(len([x for x in a_pl_stop if x[0] == "field" and x[1][1] == "job"]) == 1,
+       f"stopped planned card emits only one job unlink (R13, no duplicate): {a_pl_stop}")
+    a_pt_stop = D(id="pt-stop", s="partial", job="GONE", n="⏹️ Stopped by owner")
+    ok(len([x for x in a_pt_stop if x[0] == "field" and x[1][1] == "job"]) == 1,
+       f"stopped partial card with gone job emits only one job unlink (R13, no R5 duplicate): {a_pt_stop}")
+    ctx["run_ms"] = 1000
+    ok(D(id="pl-new", s="planned", job="GONE", cts=2000) == [], "planned stale-job unlink waits when card changed after snapshot")
+    ctx["run_ms"] = 0
+    # Lock-side --expect CAS test on real kit/bin/fm
+    import tempfile
+    with tempfile.TemporaryDirectory() as td_cas:
+        cas_items = os.path.join(td_cas, "items.json")
+        json.dump({"items": [{"id": "cas1", "t": "CAS test", "s": "planned", "job": "wB:pNEW", "area": "meta-dev"}]}, open(cas_items, "w"))
+        cas_env = {**os.environ, "FM_DIR": td_cas}
+        r_miss = subprocess.run([FM, "field", "cas1", "job", "-", "--from", "planned", "--expect", "wB:pOLD"],
+                                env=cas_env, capture_output=True, text=True)
+        ok(r_miss.returncode == MOVED, f"fm field --expect refuses stale job unlink (rc={r_miss.returncode}): {r_miss.stderr}")
+        ok(json.load(open(cas_items))["items"][0].get("job") == "wB:pNEW", "new job preserved on --expect mismatch")
+        r_hit = subprocess.run([FM, "field", "cas1", "job", "-", "--from", "planned", "--expect", "wB:pNEW"],
+                               env=cas_env, capture_output=True, text=True)
+        ok(r_hit.returncode == 0 and "job" not in json.load(open(cas_items))["items"][0],
+           f"fm field --expect clears exact matched job: rc={r_hit.returncode} {r_hit.stderr}")
     ctx["jobs_ok"] = False
     ok(D(id="r8x", s="running", job="GONE") == [], "no job decisions when running.json is stale")
     ctx["jobs_ok"] = True

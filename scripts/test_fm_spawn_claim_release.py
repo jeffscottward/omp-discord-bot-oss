@@ -6,7 +6,7 @@ handler that read __file__ raised NameError and the claims of a failed start sta
 07:36:45, vertex-portal-shell-auth-timer-flake). fm-spawn now reads its path once at import (SELF/HERE).
 
 Run: python3 scripts/test_fm_spawn_claim_release.py"""
-import ast, atexit, os, shutil, subprocess, sys, tempfile, unittest
+import ast, atexit, json, os, shutil, subprocess, sys, tempfile, unittest
 from unittest import mock
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
@@ -86,6 +86,66 @@ class ClaimRelease(unittest.TestCase):
             if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
                 late += [f"line {n.lineno}" for n in ast.walk(fn) if isinstance(n, ast.Name) and n.id == "__file__"]
         self.assertEqual(late, [])
+
+    def test_abandoned_planned_pane_ignored_while_working_and_partial_stay_protected(self):
+        """Card fix-queued-already-running-limbo: unlinked non-working blocked pane on a planned card past
+        LAUNCH_HOLD_S never blocks card_live_job or holds a stack slot; active working panes, fresh spawns,
+        still-linked jobs, running cards, and partial blocked-receipt cards (sweep-dup-live-job) stay protected."""
+        d, env = env_for("abandoned")
+        os.makedirs(env["FM_SPAWN_STATE"], exist_ok=True)
+        now_ms = 1_800_000_000_000
+        old_ts = now_ms - 600_000  # 10 min ago (> LAUNCH_HOLD_S = 180 s)
+        fresh_ts = now_ms - 30_000  # 30 s ago (< LAUNCH_HOLD_S)
+        spawned_path = os.path.join(env["FM_SPAWN_STATE"], "spawned.jsonl")
+        with open(spawned_path, "w") as f:
+            for row in [
+                {"card": "pl-unlinked", "pane": "wB:p46J", "tab": "wB:t1", "stack": "vertex", "tsMs": old_ts},
+                {"card": "pl-still-linked", "pane": "wB:p46K", "tab": "wB:t2", "stack": "vertex", "tsMs": old_ts},
+                {"card": "pl-linked-stale", "pane": "wB:p46Q", "tab": "wB:t6", "stack": "vertex", "tsMs": old_ts},
+                {"card": "pl-working", "pane": "wB:p46L", "tab": "wB:t3", "stack": "vertex", "tsMs": old_ts},
+                {"card": "pl-fresh", "pane": "wB:p46N", "tab": "wB:t4", "stack": "vertex", "tsMs": fresh_ts},
+                {"card": "part-blocked", "pane": "wB:p46P", "tab": "wB:t5", "stack": "vertex", "tsMs": old_ts},
+            ]:
+                f.write(json.dumps(row) + "\n")
+        panes = [
+            {"pane_id": "wB:p46J", "tab_id": "wB:t1", "agent": "omp", "agent_status": "blocked", "terminal_title": "π > SIGNAL"},
+            {"pane_id": "wB:p46K", "tab_id": "wB:t2", "agent": "omp", "agent_status": "blocked", "terminal_title": "π > LINKED"},
+            {"pane_id": "wB:p46Q", "tab_id": "wB:t6", "agent": "omp", "agent_status": "blocked", "terminal_title": "π > STALE"},
+            {"pane_id": "wB:p46L", "tab_id": "wB:t3", "agent": "omp", "agent_status": "working", "terminal_title": "π ⠇ WORK"},
+            {"pane_id": "wB:p46N", "tab_id": "wB:t4", "agent": "omp", "agent_status": "blocked", "terminal_title": "π > FRESH"},
+            {"pane_id": "wB:p46P", "tab_id": "wB:t5", "agent": "omp", "agent_status": "blocked", "terminal_title": "π > PARTIAL"},
+        ]
+        cards = [
+            {"id": "pl-unlinked", "s": "planned", "stack": "vertex"},
+            {"id": "pl-still-linked", "s": "planned", "stack": "vertex", "job": "wB:p46K", "beat": now_ms - 60_000},
+            {"id": "pl-linked-stale", "s": "planned", "stack": "vertex", "job": "wB:p46Q"},
+            {"id": "pl-working", "s": "planned", "stack": "vertex"},
+            {"id": "pl-fresh", "s": "planned", "stack": "vertex"},
+            {"id": "part-blocked", "s": "partial", "stack": "vertex"},
+        ]
+        with mock.patch.dict(os.environ, env):
+            loader = SourceFileLoader("fm_spawn_abandoned_test", SPAWN)
+            m = module_from_spec(spec_from_loader(loader.name, loader))
+            loader.exec_module(m)
+            with mock.patch.object(m, "_now_ms", return_value=now_ms), \
+                 mock.patch.object(m, "dead_pane", return_value=None), \
+                 mock.patch.object(m, "_live_worker_panes", return_value=set()), \
+                 mock.patch.object(m, "reservations", return_value=[]), \
+                 mock.patch.object(m, "claim_holder", return_value=None), \
+                 mock.patch.object(m, "slot_freed_ms", return_value=0), \
+                 mock.patch.object(m, "ci_wait_ms", return_value=None), \
+                 mock.patch.object(m, "_receipt", return_value={}):
+                self.assertIsNone(m.card_live_job("pl-unlinked", panes, cards))
+                self.assertEqual(m.card_live_job("pl-still-linked", panes, cards), "wB:p46K")
+                self.assertIsNone(m.card_live_job("pl-linked-stale", panes, cards))
+                self.assertEqual(m.card_live_job("pl-working", panes, cards), "wB:p46L")
+                self.assertEqual(m.card_live_job("pl-fresh", panes, cards), "wB:p46N")
+                self.assertEqual(m.card_live_job("part-blocked", panes, cards), "wB:p46P")
+                held_slots = m.live_slots("vertex", panes, cards)
+                self.assertNotIn("pl-unlinked", held_slots)
+                self.assertIn("pl-working", held_slots)
+                self.assertIn("pl-fresh", held_slots)
+                self.assertIn("part-blocked", held_slots)
 
 
 if __name__ == "__main__":

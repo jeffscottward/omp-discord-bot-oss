@@ -830,6 +830,132 @@ class UxAuditQSkiphealTests(unittest.TestCase):
         AG.skipheal_due([c_rc], [("c-rc", why_rc)], {}, led_rc, self.now + 2000)
         self.assertNotIn("alreadyAnsweredMs", led_rc["c-rc"])
 
+    def test_classify_card_jobs_stale_vs_live_fail_closed_and_tab_labels(self):
+        """Card fix-queued-already-running-limbo: fm-autogrind does not skip a planned card when its old pane is
+        gone/done/dead/stale-blocked, skips when live/unit/reserved/recent-idle, and fails closed on Herdr outage."""
+        now_ms = int(AG.datetime.datetime(2026, 12, 1, 18, 0, 0, tzinfo=AG.datetime.timezone.utc).timestamp() * 1000)
+        old_iso = "2026-12-01T17:00:00+00:00"
+        recent_iso = "2026-12-01T17:58:00+00:00"
+        base = {
+            "byId": {},
+            "holds": {},
+            "cfg": dict(AG.DEFAULTS),
+            "queued": set(),
+            "recent": {},
+            "tries": {},
+            "progress": {},
+            "receipts": {},
+            "freeze": None,
+            "stack": "meta-dev",
+            "now": now_ms,
+            "taskText": GOOD_TASK,
+            "panesAtMs": now_ms,
+            "deadPaneFn": lambda _p: None,
+        }
+        c_pl = {
+            "id": "pl-1",
+            "s": "planned",
+            "t": "Planned code card ready for restart",
+            "n": "Detailed note explaining the exact bugfix scope and verification steps.",
+            "src": "https://discord.com/channels/1/2/3",
+            "risk": "code",
+            "job": "wB:p46J",
+            "cts": now_ms - 600_000,
+        }
+
+        # 1. Fail closed whenever Herdr returns empty [] (panesOk=False), EVEN if running.json is fresh
+        run_fresh_done = {"jobsOk": True, "jobs": [{"id": "wB:p46J", "status": "done", "active": old_iso}]}
+        self.assertEqual(
+            AG.skip_reason(c_pl, {**base, "allPanes": [], "panesOk": False, "running": None}),
+            "already has a job (wB:p46J)",
+        )
+        self.assertEqual(
+            AG.skip_reason(c_pl, {**base, "allPanes": [], "panesOk": False, "running": run_fresh_done}),
+            "already has a job (wB:p46J)",
+        )
+        # 1b. Non-planned (partial) card with stale pane stays gated (never exempts sweep-dup-live-job)
+        c_part = {**c_pl, "s": "partial"}
+        self.assertEqual(
+            AG.skip_reason(c_part, {**base, "allPanes": [], "panesOk": True}),
+            "already has a job (wB:p46J)",
+        )
+
+        # 2. Gone pane (panesOk=True, pane absent) -> stale -> NOT skipped
+        self.assertIsNone(AG.skip_reason(c_pl, {**base, "allPanes": [], "panesOk": True}))
+
+        # 3. Done pane -> stale -> NOT skipped
+        p_done = {"pane_id": "wB:p46J", "tab_id": "wB:t1", "agent_status": "done", "terminal_title": "repo"}
+        self.assertIsNone(AG.skip_reason(c_pl, {**base, "allPanes": [p_done], "panesOk": True}))
+
+        # 4. Stale blocked pane (no activity within RECENT_S) -> stale -> NOT skipped
+        p_blk = {"pane_id": "wB:p46J", "tab_id": "wB:t1", "agent_status": "blocked", "terminal_title": "π > SIGNAL"}
+        self.assertIsNone(AG.skip_reason(c_pl, {**base, "allPanes": [p_blk], "panesOk": True}))
+
+        # 5. Live working pane -> live -> skipped
+        p_work = {"pane_id": "wB:p46J", "tab_id": "wB:t1", "agent_status": "working", "terminal_title": "π ⠇ WORK"}
+        self.assertEqual(
+            AG.skip_reason(c_pl, {**base, "allPanes": [p_work], "panesOk": True}),
+            "already has a job (wB:p46J)",
+        )
+
+        # 6. Dead working pane (deadPaneFn returns reason) -> stale -> NOT skipped
+        self.assertIsNone(
+            AG.skip_reason(c_pl, {**base, "allPanes": [p_work], "panesOk": True, "deadPaneFn": lambda _p: "dead OMP pane"})
+        )
+
+        # 7. Active Boat/Mac worker pane -> live -> skipped
+        self.assertEqual(
+            AG.skip_reason(c_pl, {**base, "allPanes": [p_blk], "panesOk": True, "workerPanes": {"wB:p46J"}}),
+            "already has a job (wB:p46J)",
+        )
+
+        # 8. Active reservation -> live -> skipped
+        self.assertEqual(
+            AG.skip_reason(c_pl, {**base, "allPanes": [], "panesOk": True, "reservations": [{"card": "pl-1"}]}),
+            "already has a job (wB:p46J)",
+        )
+
+        # 9. Fresh spawn within SP.LAUNCH_HOLD_S (180 s) -> live -> skipped
+        self.assertEqual(
+            AG.skip_reason(c_pl, {**base, "allPanes": [p_blk], "panesOk": True,
+                                  "spawned": [{"card": "pl-1", "pane": "wB:p46J", "tsMs": now_ms - 60_000}]}),
+            "already has a job (wB:p46J)",
+        )
+
+        # 10. Newer card (cts > panesAtMs) -> live -> skipped
+        self.assertEqual(
+            AG.skip_reason({**c_pl, "cts": now_ms + 1000}, {**base, "allPanes": [], "panesOk": True}),
+            "already has a job (wB:p46J)",
+        )
+
+        # 11. Idle OMP pane with recent activity (< 600 s) -> live; with old activity (> 600 s) -> stale
+        p_idle = {"pane_id": "wB:p46J", "tab_id": "wB:t1", "agent_status": "idle", "terminal_title": "π > IDLE"}
+        run_recent = {"jobsOk": True, "jobs": [{"id": "wB:p46J", "status": "idle", "active": recent_iso}]}
+        run_old = {"jobsOk": True, "jobs": [{"id": "wB:p46J", "status": "idle", "active": old_iso}]}
+        self.assertEqual(
+            AG.skip_reason(c_pl, {**base, "allPanes": [p_idle], "panesOk": True, "running": run_recent}),
+            "already has a job (wB:p46J)",
+        )
+        self.assertIsNone(
+            AG.skip_reason(c_pl, {**base, "allPanes": [p_idle], "panesOk": True, "running": run_old})
+        )
+
+        # 12. Non-ID job tag (tabLabel): fail closed without fresh running.json; resolved via running.json
+        c_lbl = {**c_pl, "job": "MyTabLabel"}
+        self.assertEqual(
+            AG.skip_reason(c_lbl, {**base, "allPanes": [p_done], "panesOk": True, "running": None}),
+            "already has a job (MyTabLabel)",
+        )
+        run_lbl_done = {"jobsOk": True, "jobs": [{"id": "wB:p46J", "tabLabel": "MyTabLabel", "status": "done", "active": old_iso}]}
+        self.assertIsNone(
+            AG.skip_reason(c_lbl, {**base, "allPanes": [p_done], "panesOk": True, "running": run_lbl_done})
+        )
+        run_lbl_work = {"jobsOk": True, "jobs": [{"id": "wB:p46J", "tabLabel": "MyTabLabel", "status": "working", "active": recent_iso}]}
+        self.assertEqual(
+            AG.skip_reason(c_lbl, {**base, "allPanes": [p_work], "panesOk": True, "running": run_lbl_work}),
+            "already has a job (MyTabLabel)",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

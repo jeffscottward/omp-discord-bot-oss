@@ -1621,4 +1621,72 @@ describe("card master-queue-calendar-emoji: 📅 on Blocked, Needs Check, Paused
     expect(proseLine.startsWith("⛔📅 ")).toBe(true);
     expect(proseLine).toContain(`↳ 📅 [until Dec 19](<${DASH}?item=rec-prose&why=1&receipt=rec-prose.json>)`);
   });
+
+  test("Card fix-queued-already-running-limbo: live working planned/partial cards render in Running; stale/gone/done/blocked never render as already running in Queued", () => {
+    const cards: FmCard[] = [
+      { id: "pl-live", t: "Planned with live working pane", s: "planned", job: "wB:pLIVE", cts: BASE - 60_000, n: "now running" },
+      { id: "part-live", t: "Partial with live working pane", s: "partial", job: "wB:pLIVE2", cts: BASE - 60_000 },
+      { id: "pl-stopped", t: "Stopped card with working agent", s: "planned", job: "wB:pSTOP", cts: BASE - 60_000, n: "⏹️ Stopped: owner" },
+      { id: "pl-rec-done", t: "Planned card whose receipt ended after cts", s: "planned", job: "wB:pREC", cts: BASE - 120_000 },
+      { id: "part-r11-slack", t: "Partial card whose R11 cts landed 3s after rAt", s: "partial", job: "wB:pREC", cts: BASE - 27_000, n: "🧾 Receipt failed (10:00): boom" },
+      { id: "pl-blk", t: "Planned with stale blocked pane", s: "planned", job: "wB:p46J", cts: BASE - 600_000, n: "overseer blocked [reconcile: resume -> planned]" },
+      { id: "pl-done", t: "Planned with done pane", s: "planned", job: "wB:p454", cts: BASE - 600_000 },
+      { id: "pl-gone", t: "Planned with closed pane", s: "planned", job: "wB:pGONE", cts: BASE - 600_000 },
+      { id: "pl-idle", t: "Planned with idle OMP pane", s: "planned", job: "wB:pIDLE", cts: BASE - 60_000 },
+      { id: "pl-mixed", t: "Planned with dead pane and timer", s: "planned", job: ["wB:pGONE", "watch.timer"], cts: BASE - 600_000 },
+      { id: "pl-csv-live", t: "Planned with CSV live pane and timer", s: "planned", job: "wB:pLIVE,watch.timer", cts: BASE - 60_000 },
+      { id: "pl-multi-pane", t: "Planned with dead pane plus live pane", s: "planned", job: ["wB:pGONE", "wB:pLIVE"], cts: BASE - 60_000 },
+    ];
+    const receipts = new Map<string, Receipt>([
+      ["pl-rec-done", { card: "pl-rec-done", result: "failed", tsMs: BASE - 30_000, summary: "failed earlier" }],
+      ["part-r11-slack", { card: "part-r11-slack", result: "failed", tsMs: BASE - 30_000, summary: "boom" }],
+    ]);
+    const skipped = new Map<string, string>([
+      ["pl-live", "already has a job (wB:pLIVE)"],
+      ["pl-blk", "already has a job (wB:p46J)"],
+      ["pl-done", "already has a job (wB:p454)"],
+      ["pl-gone", "already has a job (wB:pGONE)"],
+      ["pl-idle", "already has a job (wB:pIDLE)"],
+    ]);
+    const places: Record<string, { tab?: string; session?: string; agent?: string; gone?: boolean; host?: "rig" }> = {
+      "wB:pLIVE": { tab: "live-tab", session: "wB:pLIVE", agent: "working", host: "rig" },
+      "wB:pLIVE2": { tab: "live-tab-2", session: "wB:pLIVE2", agent: "working", host: "rig" },
+      "wB:pSTOP": { tab: "stop-tab", session: "wB:pSTOP", agent: "working", host: "rig" },
+      "wB:pREC": { tab: "rec-tab", session: "wB:pREC", agent: "working", host: "rig" },
+      "wB:p46J": { tab: "flextiger", session: "wB:p46J", agent: "blocked", host: "rig" },
+      "wB:p454": { tab: "charm", session: "wB:p454", agent: "done", host: "rig" },
+      "wB:pGONE": { gone: true },
+      "wB:pIDLE": { tab: "idle-tab", session: "wB:pIDLE", agent: "idle", host: "rig" },
+    };
+    const rows = cardRows(cards, receipts, BASE, DASH, { job: (j) => places[j] }, new Map(), skipped);
+    const byKey = new Map(rows.map((r) => [r.key, r]));
+
+    // Live working planned/partial cards appear in Running, NEVER Queued
+    expect(byKey.get("card:pl-live")?.state).toBe("running");
+    expect(byKey.get("card:part-live")?.state).toBe("running");
+    // Stopped and receipt-ended cards (including R11 cts 3s after rAt) are NOT falsely promoted to Running
+    expect(byKey.get("card:pl-stopped")?.state).toBe("queued");
+    expect(byKey.get("card:pl-rec-done")?.state).toBe("failed");
+    expect(byKey.get("card:part-r11-slack")?.state).toBe("failed");
+    // Comma-separated mixed string and multi-pane array with a live second pane both resolve to Running
+    expect(byKey.get("card:pl-csv-live")?.state).toBe("running");
+    expect(byKey.get("card:pl-multi-pane")?.state).toBe("running");
+    // Stale blocked / done / gone panes never say "already running" or "closed tab"
+    for (const id of ["pl-blk", "pl-done", "pl-gone"]) {
+      const r = byKey.get(`card:${id}`)!;
+      expect(r.state).toBe("queued");
+      expect(r.where).toBe("⏳ queued");
+      expect(r.where).not.toContain("already running");
+    }
+    // Idle OMP pane is NOT treated as stale; shows transient reconciling label (never "already running")
+    expect(byKey.get("card:pl-idle")?.state).toBe("queued");
+    expect(byKey.get("card:pl-idle")?.where).toBe("🔄 reconciling job");
+    // Mixed [dead pane, timer] routes to Bots section with the timer name
+    expect(byKey.get("card:pl-mixed")?.state).toBe("bot");
+    expect(byKey.get("card:pl-mixed")?.title).toBe("watch");
+    // Global invariant: zero queued rows contain "already running"
+    for (const r of rows.filter((x) => x.state === "queued")) {
+      expect(r.where.toLowerCase()).not.toContain("already running");
+    }
+  });
 });

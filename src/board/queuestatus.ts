@@ -13,6 +13,7 @@ export type QueueCardLike = {
   t?: string;
   s?: string;
   n?: string;
+  job?: string | string[];
   stack?: string;
   area?: string;
   risk?: string;
@@ -394,15 +395,28 @@ export function isArmingCard(c?: QueueCardLike, skipReason?: string): boolean {
  * - 🙏🛡️       Needs arming (shield appended after 🙏)
  * - 🅿️         Parked
  * - ⛔         Blocked by another card
- * - ⚙️         Already running (live pane)
+ * - 🔄         Reconciling job (transient until tracker moves it to Running or clears stale job)
  */
-export function queueStatus(c: QueueCardLike, skipReason: string | undefined, now: number): QueueStatus {
+export function queueStatus(
+  c: QueueCardLike,
+  skipReason: string | undefined,
+  now: number,
+  opts?: { jobStale?: boolean },
+): QueueStatus {
   const reason = String(skipReason ?? "").trim();
   const arming = isArmingCard(c, reason);
   const futureGate = cardFutureDateGate(c, now, { skipReason: reason });
 
   if (/already (?:has a job|running)/i.test(reason)) {
-    return { icon: "⚙️", label: "already running" };
+    const hasJob = Array.isArray(c.job)
+      ? c.job.some((x) => String(x ?? "").trim() !== "")
+      : Boolean(String(c.job ?? "").trim());
+    // Card fix-queued-already-running-limbo: never render "⚙️ already running" inside ⏳ Queued.
+    // If the pane is confirmed stale or the job field is absent/cleared (kit/bin/fm pops `job`), fall through to
+    // the real queue status; otherwise show a neutral transient label until fm-autoclear converges the card state.
+    if (!opts?.jobStale && hasJob) {
+      return { icon: "🔄", label: "reconciling job" };
+    }
   }
   if (/^blocked by /i.test(reason)) {
     const short = reason.length > 48 ? `${reason.slice(0, 47).trimEnd()}…` : reason;

@@ -6,7 +6,7 @@
   "monolithsOver500": [
     {
       "path": "src/main.ts",
-      "lines": 8987
+      "lines": 8988
     },
     {
       "path": "src/mirror/mirror.ts",
@@ -61,16 +61,16 @@
       "lines": 825
     },
     {
+      "path": "src/board/masterqueue-render.ts",
+      "lines": 822
+    },
+    {
       "path": "src/ops/tailscale-serve.ts",
       "lines": 808
     },
     {
       "path": "src/skilleval/loop.ts",
       "lines": 803
-    },
-    {
-      "path": "src/board/masterqueue-render.ts",
-      "lines": 798
     },
     {
       "path": "src/runtime/observability-http.ts",
@@ -172,7 +172,7 @@
   "clusters": {
     "src": {
       "modules": 5,
-      "lines": 10412
+      "lines": 10413
     },
     "src/ask": {
       "modules": 21,
@@ -180,7 +180,7 @@
     },
     "src/board": {
       "modules": 24,
-      "lines": 7921
+      "lines": 7959
     },
     "src/channels": {
       "modules": 12,
@@ -340,13 +340,13 @@
       "path": "src/main.ts",
       "fanOut": 148,
       "fanIn": 0,
-      "lines": 8987
+      "lines": 8988
     },
     {
       "path": "src/board/masterqueue-render.ts",
       "fanOut": 21,
       "fanIn": 2,
-      "lines": 798
+      "lines": 822
     },
     {
       "path": "src/mirror/mirror.ts",
@@ -850,7 +850,7 @@
     {
       "path": "src/board/masterqueue-render.ts",
       "cluster": "src/board",
-      "lines": 798,
+      "lines": 822,
       "imports": [
         "src/board/autogrind.ts",
         "src/board/blockers.ts",
@@ -1009,7 +1009,7 @@
     {
       "path": "src/board/queuestatus.ts",
       "cluster": "src/board",
-      "lines": 467,
+      "lines": 481,
       "imports": [
         "src/ask/vertex-gate.ts"
       ],
@@ -2036,7 +2036,7 @@
     {
       "path": "src/main.ts",
       "cluster": "src",
-      "lines": 8987,
+      "lines": 8988,
       "imports": [
         "src/ask/answershadow.ts",
         "src/ask/approvals.ts",

@@ -823,6 +823,18 @@ if cmd in ("set", "stop", "action", "field", "tag") and "--from" in a:
 REOPEN = False
 NOT_REOPENED_AFTER = None  # None | "any" | int (epoch ms)
 EXPECT_PR = None
+# Card fix-queued-already-running-limbo: lock-side value CAS on `fm field <id> <k> <v> --expect <old>` so automated
+# stale-job unlinks never clobber a newer `job` written concurrently by fm-spawn.
+EXPECT_VAL = None
+if cmd == "field" and "--expect" in a:
+    if a.count("--expect") > 1:
+        sys.exit("--expect may only be passed once")
+    k = a.index("--expect")
+    if k + 1 >= len(a):
+        sys.exit("--expect needs the expected current field value (or '-' for empty)")
+    ev = a[k + 1]
+    EXPECT_VAL = "" if ev == "-" else ev.strip()
+    a = a[:k] + a[k + 2:]
 if cmd in ("set", "stop"):
     if "--reopen" in a:
         REOPEN = True
@@ -1754,6 +1766,17 @@ elif cmd == "field" and len([x for x in a if x != "--force"]) in (4, 6) and len(
         if FROM is not None and it.get("s") not in FROM:
             print(f"card moved: {a[1]} is {it.get('s')}, expected {','.join(sorted(FROM))}; nothing written", file=sys.stderr)
             sys.exit(MOVED)
+        if EXPECT_VAL is not None:
+            raw_cur = it.get(a[2])
+            if isinstance(raw_cur, list):
+                cur_val = ",".join(str(x).strip() for x in raw_cur if str(x).strip())
+            elif raw_cur is None:
+                cur_val = ""
+            else:
+                cur_val = str(raw_cur).strip()
+            if cur_val != EXPECT_VAL:
+                print(f"field moved: {a[1]}.{a[2]} is {cur_val!r}, expected {EXPECT_VAL!r}; nothing written", file=sys.stderr)
+                sys.exit(MOVED)
         if a[2] in ("blockedBy", "blocks") and a[3] != "-":
             refuse_links(d["items"], a[1], a[2], [x.strip() for x in a[3].split(",") if x.strip()], force)
         # Card fm-isolate-rig-ingest-profile (security review): risk ingest-install + the autostart field give the next

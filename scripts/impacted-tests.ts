@@ -57,12 +57,33 @@ export function select(changed: string[]): Selection {
   }
   // Text links: a file that names another file's path or basename (spawn, readFileSync, path joins) depends on it, so a
   // test that launches a script also depends on what that script imports.
+  // Single-pass O(N) scan equivalent to matching ["'`/](?:<path>|<basename>)["'`] for every file (avoids O(N^2) timeout).
+  const byBase = new Map<string, string[]>();
   for (const g of files) {
-    // Path or basename as a string literal or path tail: "scripts/x.ts", "x.ts", `.../x.ts` (comments do not count).
-    const esc = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const name = basename(g);
-    const re = new RegExp(`["'\`/](?:${esc(g)}${name.length >= 5 ? `|${esc(name)}` : ""})["'\`]`);
-    for (const [f, src] of text) if (f !== g && re.test(src)) (rev.get(g) ?? rev.set(g, new Set()).get(g)!).add(f);
+    if (name.length >= 5) {
+      let arr = byBase.get(name);
+      if (!arr) byBase.set(name, (arr = []));
+      arr.push(g);
+    }
+  }
+  const textRef = /["'`/]([^"'`\r\n]+\.(?:ts|tsx|js|mjs))(?=["'`])/g;
+  for (const [f, src] of text) {
+    for (const m of src.matchAll(textRef)) {
+      const tok = m[1]!;
+      for (let idx = 0; ; ) {
+        const sub = idx === 0 ? tok : tok.slice(idx);
+        if (fileSet.has(sub) && sub !== f) (rev.get(sub) ?? rev.set(sub, new Set()).get(sub)!).add(f);
+        const next = tok.indexOf("/", idx);
+        if (next === -1) break;
+        idx = next + 1;
+      }
+      const slash = tok.lastIndexOf("/");
+      const base = slash === -1 ? tok : tok.slice(slash + 1);
+      if (base.length >= 5) {
+        for (const g of byBase.get(base) ?? []) if (g !== f) (rev.get(g) ?? rev.set(g, new Set()).get(g)!).add(f);
+      }
+    }
   }
   const preload = new Set(["test/setup.ts"]);
   for (const q = [...preload]; q.length; ) for (const d of fwd.get(q.pop()!) ?? []) if (!preload.has(d)) (preload.add(d), q.push(d));

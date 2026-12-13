@@ -2020,6 +2020,62 @@ def pane_busy(p):
     return busy and not dead_pane(p)
 
 
+def pane_working(p):
+    """Canonical live-working check (kit/bin/fm_panes.py): actively working or streaming spinner, not dead."""
+    return panes_mod().pane_working(p, fg=pane_pi, include_crashed=True)
+
+
+_STALE_PLANNED_QUIET_S = 600
+
+
+def _pane_last_active_ms(c, pane_obj, running_by_id):
+    """Latest known activity time (epoch ms) for a pane from beat, running.json active, or session mtime (0 if none)."""
+    best = 0
+    try:
+        best = max(best, int(c.get("beat") or 0))
+    except (TypeError, ValueError):
+        pass
+    rj = running_by_id.get(pane_obj.get("pane_id")) if isinstance(pane_obj, dict) else None
+    if isinstance(rj, dict) and rj.get("active"):
+        try:
+            best = max(best, int(datetime.fromisoformat(str(rj["active"]).replace("Z", "+00:00")).timestamp() * 1000))
+        except Exception:
+            pass
+    sp = panes_mod().session_path(pane_obj) if isinstance(pane_obj, dict) else None
+    if sp:
+        try:
+            best = max(best, int(os.path.getmtime(sp) * 1000))
+        except OSError:
+            pass
+    return best
+
+
+def _is_abandoned_planned_pane(c, pane, ts, now_ms, tab_of, working_tabs, worker_panes, pane_by_id=None, running_by_id=None):
+    """Card fix-queued-already-running-limbo: structural abandonment check (no prose scraping). True iff `c` is
+    `planned` (never `running` or `partial`), past LAUNCH_HOLD_S, the pane is not actively working or driven by a
+    live Boat/Mac worker, AND either (a) `pane` was already unlinked from `c['job']`, or (b) `pane` is non-working
+    and quiet past _STALE_PLANNED_QUIET_S (600 s) so fm-spawn agrees with fm-autogrind during the 1-tick race before
+    fm-autoclear unlinks `job` (avoiding spurious EXIT 7 + 30-min refusal backoff)."""
+    if not isinstance(c, dict) or c.get("s") != "planned":
+        return False
+    if now_ms - ts < LAUNCH_HOLD_S * 1000:
+        return False
+    tab = tab_of.get(pane, pane)
+    if tab in working_tabs or pane in worker_panes:
+        return False
+    job_tags = set(_tags(c.get("job")))
+    if pane not in job_tags and tab not in job_tags:
+        return True
+    p_obj = (pane_by_id or {}).get(pane)
+    if p_obj and p_obj.get("agent_status") == "done":
+        return True
+    act_ms = _pane_last_active_ms(c, p_obj, running_by_id or {})
+    if act_ms > 0:
+        return (now_ms - act_ms) >= _STALE_PLANNED_QUIET_S * 1000
+    # No activity metadata available: fall back to spawn age >= _STALE_PLANNED_QUIET_S for blocked panes only
+    return bool(p_obj and p_obj.get("agent_status") == "blocked" and (now_ms - ts) >= _STALE_PLANNED_QUIET_S * 1000)
+
+
 def dead_tab(tab, all_panes):
     """Reason when every agent pane of `tab` (a tab id, or a pane id for a tab-less pane) is a dead OMP pane, else
     None. A running card whose job names such a tab holds no slot and no live job (card fm-dead-pane-slots)."""
@@ -2055,7 +2111,10 @@ def live_slots(stack, all_panes, cards, why=None):
             held[c["id"]] = hit
             if why is not None:
                 why[c["id"]] = "running"
+    pane_by_id = {p["pane_id"]: p for p in all_panes if p.get("pane_id")}
+    running_by_id = {j.get("id"): j for j in (running.get("jobs") if isinstance(running, dict) else []) or [] if isinstance(j, dict) and j.get("id")}
     worker_panes = _live_worker_panes()
+    working_tabs = {tab_of[p["pane_id"]] for p in all_panes if p.get("pane_id") and pane_working(p)}
     busy_tabs = {
         tab_of[p["pane_id"]]
         for p in all_panes
@@ -2076,6 +2135,8 @@ def live_slots(stack, all_panes, cards, why=None):
             continue
         ci_ts = ci_wait_ms(cid) if cid else None  # a CI-wait receipt without tsMs counts as written after the spawn
         ci_hold = ci_ts is not None and (ci_ts == 0 or ci_ts >= ts) and not ci_wait_done(cid, ci_ts, ledger)
+        if not ci_hold and _is_abandoned_planned_pane(c, pane, ts, now, tab_of, working_tabs, worker_panes, pane_by_id, running_by_id):
+            continue  # abandoned non-working pane on a planned card no longer holds a stack slot
         if not (busy or ci_hold or now - ts < LAUNCH_HOLD_S * 1000):
             continue  # finished pane (done/idle) of a card that does not run and does not wait on CI
         held[cid or pane] = tab_of[pane]
@@ -2838,10 +2899,15 @@ def claim_holder(card, all_panes, cards):
                        and num(c.get("ts")) and num(c.get("renewed"))]  # one bad entry must not hide the others
         live, _ = fc.split_live(d, {x["id"]: x for x in cards if x.get("id")},
                                 lambda x: fc.receipt_ms(receipts, x), set(alias), now, fc.job_activity(running, now))
+        tab_of = {p.get("pane_id"): p.get("tab_id") or p.get("pane_id") for p in all_panes if p.get("pane_id")}
+        card_obj = next((x for x in cards if x.get("id") == card), None)
         for c in live:
             pane = str(c.get("pane") or "").lower()
             if pane in alias and alias[pane].lower() != me:
-                return alias[pane]
+                holder = alias[pane]
+                if card_obj and card_obj.get("s") != "running" and dead_tab(tab_of.get(holder, holder), all_panes):
+                    continue
+                return holder
     except Exception as e:
         log(f"claims: claim_holder({card}) failed: {e!r}")
     return None
@@ -2867,7 +2933,16 @@ def card_live_job(card, all_panes, cards, skip_qid=None):
             next((p for p in _tags(item_jobs.get(card)) if p in tab_of), None)
         if hit and not dead_tab(tab_of.get(hit, hit), all_panes):
             return hit
-    busy_tabs = {tab_of[p["pane_id"]] for p in all_panes if p.get("pane_id") and pane_busy(p)}
+    pane_by_id = {p["pane_id"]: p for p in all_panes if p.get("pane_id")}
+    running_snap = _json(os.environ.get("FM_SPAWN_RUNNING") or os.path.join(os.path.dirname(ITEMS), "running.json"), {})
+    running_by_id = {j.get("id"): j for j in (running_snap.get("jobs") if isinstance(running_snap, dict) else []) or [] if isinstance(j, dict) and j.get("id")}
+    worker_panes = _live_worker_panes()
+    working_tabs = {tab_of[p["pane_id"]] for p in all_panes if p.get("pane_id") and pane_working(p)}
+    busy_tabs = {
+        tab_of[p["pane_id"]]
+        for p in all_panes
+        if p.get("pane_id") and (pane_busy(p) or p["pane_id"] in worker_panes)
+    }
     now = _now_ms()
     blocked = _receipt(card).get("result") == "blocked"
     for e in read_jsonl(SPAWNED):
@@ -2875,6 +2950,8 @@ def card_live_job(card, all_panes, cards, skip_qid=None):
         if e.get("card") != card or pane not in tab_of:
             continue
         ts = int(e.get("tsMs") or 0)
+        if _is_abandoned_planned_pane(c, pane, ts, now, tab_of, working_tabs, worker_panes, pane_by_id, running_by_id):
+            continue
         busy = tab_of[pane] in busy_tabs
         if (c and c.get("s") == "done") or (slot_freed_ms(card) >= ts and not (blocked and busy)):
             continue

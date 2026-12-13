@@ -78,13 +78,37 @@ describe("queueStatus legend", () => {
       icon: "⛔",
       label: "blocked by fm-isolate-pnpm-verify-deps",
     });
-    expect(queueStatus({ id: "l" }, "already has a job (wK:p16)", NOW)).toEqual({
-      icon: "⚙️",
-      label: "already running",
+    expect(queueStatus({ id: "l", job: "wK:p16" }, "already has a job (wK:p16)", NOW)).toEqual({
+      icon: "🔄",
+      label: "reconciling job",
     });
-    expect(queueStatus({ id: "l2" }, "already running", NOW)).toEqual({
-      icon: "⚙️",
-      label: "already running",
+    expect(queueStatus({ id: "l2", job: "wK:p16" }, "already running", NOW)).toEqual({
+      icon: "🔄",
+      label: "reconciling job",
+    });
+    // Card fix-queued-already-running-limbo: stale pane or cleared/absent job key falls through instead of showing running
+    expect(queueStatus({ id: "l3", job: "wB:p46J" }, "already has a job (wB:p46J)", NOW, { jobStale: true })).toEqual({
+      icon: "⏳",
+      label: "queued",
+    });
+    expect(
+      queueStatus(
+        { id: "l4", job: "wB:p454", until: "2026-12-06T20:00:00-05:00" },
+        "already has a job (wB:p454)",
+        NOW,
+        { jobStale: true },
+      ),
+    ).toEqual({
+      icon: "📅",
+      label: "Dec 6",
+    });
+    expect(queueStatus({ id: "l5", job: "" }, "already has a job (wB:p454)", NOW)).toEqual({
+      icon: "⏳",
+      label: "queued",
+    });
+    expect(queueStatus({ id: "l6" }, "already has a job (wB:p454)", NOW)).toEqual({
+      icon: "⏳",
+      label: "queued",
     });
   });
 

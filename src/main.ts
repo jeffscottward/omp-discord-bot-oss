@@ -5804,6 +5804,7 @@ function masterJobPlace(job: string): JobPlace | undefined {
   return {
     ...(a.channelId && !a.archived ? { channelId: a.channelId } : {}),
     ...(a.tab ? { tab: a.tab } : live?.tab ? { tab: live.tab } : {}),
+    ...(live?.gone ? { gone: true } : {}),
     ...(live?.session ? { session: live.session } : {}),
     ...(live?.agent ? { agent: live.agent } : {}),
     ...(host ? { host } : {}),

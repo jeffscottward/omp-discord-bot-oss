@@ -205,6 +205,74 @@ class TestFmPanesCrash(unittest.TestCase):
             clean_pane = {**pane, "agent_status": "done", "agent_session": {"kind": "path", "value": sp_clean}}
             self.assertIsNone(fm_panes.dead_pane(clean_pane, now=now, fg=lambda _p: pi, include_crashed=True))
 
+    def test_terminal_replay_limit_dead_pane_and_pane_working(self):
+        now = 1_800_000_900.0
+        with tempfile.TemporaryDirectory() as td:
+            sp_replay = _mk_session(
+                td,
+                "replay_limit",
+                [
+                    {
+                        "type": "message",
+                        "message": {
+                            "role": "assistant",
+                            "stopReason": "error",
+                            "provider": "antigravity-cli",
+                            "model": "gemini-4-neon",
+                            "errorMessage": "Antigravity CLI conversation replay is 304171 bytes, above the 150000-byte limit. Compact the conversation or start a new session.",
+                        },
+                    }
+                ],
+                mtime=now - 360,  # 6 min quiet (> 5 min TERMINAL_ERR_DEAD_QUIET_S)
+            )
+            blocked_pane = {
+                "pane_id": "wB:p46J",
+                "agent": "omp",
+                "agent_status": "blocked",
+                "terminal_title": "π > SIGNAL: Complete task",
+                "agent_session": {"kind": "path", "value": sp_replay},
+            }
+            why = fm_panes.dead_pane(blocked_pane, now=now)
+            self.assertIsNotNone(why, "replay-limit error blocked pane must be dead after 5 min")
+            self.assertIn("conversation replay", why)
+            self.assertFalse(fm_panes.pane_working(blocked_pane, now=now))
+
+            # Under 5 min quiet -> not yet dead
+            self.assertIsNone(fm_panes.dead_pane(blocked_pane, now=now - 200))
+
+            # Sign-in / 401 auth errors are strictly excluded from fast terminal-error death
+            sp_auth = _mk_session(
+                td,
+                "auth_err",
+                [
+                    {
+                        "type": "message",
+                        "message": {
+                            "role": "assistant",
+                            "stopReason": "error",
+                            "errorMessage": "401 Unauthorized: prompt is too long auth sign-in required",
+                        },
+                    }
+                ],
+                mtime=now - 360,
+            )
+            auth_pane = {**blocked_pane, "agent_session": {"kind": "path", "value": sp_auth}}
+            self.assertIsNone(fm_panes.dead_pane(auth_pane, now=now), "401 auth error must not trigger fast dead_pane")
+
+            # Active working pane with no error -> pane_working True; done/idle -> False
+            sp_ok = _mk_session(
+                td,
+                "working_ok",
+                [{"type": "message", "message": {"role": "assistant", "stopReason": "toolUse", "content": [{"type": "toolCall"}]}}],
+                mtime=now - 10,
+            )
+            work_pane = {**blocked_pane, "agent_status": "working", "agent_session": {"kind": "path", "value": sp_ok}}
+            self.assertTrue(fm_panes.pane_working(work_pane, now=now))
+            self.assertFalse(fm_panes.pane_working({**work_pane, "agent_status": "done"}, now=now))
+            self.assertFalse(fm_panes.pane_working({**work_pane, "agent_status": "idle"}, now=now))
+            # Dead working pane (replay-limit error + no spinner) -> pane_working False
+            self.assertFalse(fm_panes.pane_working({**blocked_pane, "agent_status": "working"}, now=now))
+
 
 if __name__ == "__main__":
     unittest.main()

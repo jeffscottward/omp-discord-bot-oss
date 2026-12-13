@@ -28,6 +28,7 @@ import json, os, re, time
 DEAD_QUIET_S = int(os.environ.get("FM_DEAD_PANE_S") or 2 * 3600)
 RATELIMIT_DEAD_QUIET_S = int(os.environ.get("FM_RATELIMIT_DEAD_S") or 5 * 60)
 TRANSIENT_DEAD_QUIET_S = int(os.environ.get("FM_TRANSIENT_DEAD_S") or 2 * 60)
+TERMINAL_ERR_DEAD_QUIET_S = int(os.environ.get("FM_TERMINAL_ERR_DEAD_S") or 5 * 60)
 AG_DISABLED_DEAD_QUIET_S = int(os.environ.get("FM_AG_DISABLED_DEAD_S") or 2 * 60)
 CRASHED_PANE_QUIET_S = int(os.environ.get("FM_CRASHED_PANE_S") or 2 * 60)
 OMP_RETRY_MAX_DELAY_MS = int(os.environ.get("FM_OMP_RETRY_MAX_DELAY_MS") or 300_000)
@@ -52,6 +53,17 @@ TRANSIENT_STAGING_ERR = re.compile(
 )
 STAGING_AUTH_EXCLUDE = re.compile(
     r"sign in again|requires sign-in|invalid_grant|must be refreshed before use",
+    re.I,
+)
+# Card fix-queued-already-running-limbo: terminal non-retryable session/context overflow errors (e.g. Antigravity
+# replay-limit exceeded) cannot recover by waiting 2 hours; treat as dead after TERMINAL_ERR_DEAD_QUIET_S (5 min)
+# while strictly excluding SIGNIN_ERROR so 401/403/auth prompts stay alive for /login.
+TERMINAL_NONRETRYABLE_ERR = re.compile(
+    r"conversation replay is \d+ bytes,\s*above the \d+-byte limit"
+    r"|compact the conversation or start a new session"
+    r"|prompt is too long"
+    r"|context length exceeded"
+    r"|maximum context length",
     re.I,
 )
 AG_DISABLED_ERR = re.compile(
@@ -82,6 +94,7 @@ UNIT_MS = {
 TAIL_BYTES = 256_000
 _cache = {}
 _exit_cache = {}
+_term_err_cache = {}
 
 
 def session_path(p):
@@ -104,6 +117,17 @@ def is_antigravity_provider(provider=None, model=None):
         or m in ("antigravity-cli", "google-antigravity")
         or m.startswith(("antigravity-cli/", "google-antigravity/"))
     )
+
+
+def is_terminal_nonretryable_error(raw_err):
+    """True when `raw_err` is a permanent session/replay/context-length overflow error (never auth/sign-in)."""
+    raw = re.sub(r"\s+", " ", str(raw_err or "")).strip()
+    if not raw:
+        return False
+    cleaned = _clean_error(raw)
+    if SIGNIN_ERROR.search(raw) or SIGNIN_ERROR.search(cleaned):
+        return False
+    return bool(TERMINAL_NONRETRYABLE_ERR.search(raw) or TERMINAL_NONRETRYABLE_ERR.search(cleaned))
 
 
 def is_antigravity_disabled_error(raw_err, provider=None, model=None):
@@ -230,7 +254,7 @@ def _session_inspect(path, st=None):
     lines = [x for x in raw.split("\n") if x.strip()]
     if st.st_size > TAIL_BYTES:
         lines = lines[1:]  # the first line of the tail may be cut
-    wakes, why, rl, tr, ag_dis, has_exit = 0, None, None, None, None, False
+    wakes, why, rl, tr, ag_dis, term_err, has_exit = 0, None, None, None, None, None, False
     for l in reversed(lines):
         try:
             e = json.loads(l)
@@ -263,9 +287,18 @@ def _session_inspect(path, st=None):
                     if not prov and str(m.get("api") or "").strip().lower() == "antigravity-acp":
                         prov = "antigravity-cli"
             is_tr = is_transient_staging_error(raw_err)
-            if is_ag_dis or is_tr or not SIGNIN_ERROR.search(err):
+            is_term = is_terminal_nonretryable_error(raw_err)
+            if is_ag_dis or is_tr or is_term or not SIGNIN_ERROR.search(err):
                 shown = ag_err_text if is_ag_dis else err
                 why = "turn ended in an error: " + (shown[:60] + "…" if len(shown) > 60 else shown)
+            if is_term:
+                short_err = err[:79] + "…" if len(err) > 80 else err
+                term_err = {
+                    "kind": "terminal-error",
+                    "provider": prov,
+                    "model": mod,
+                    "error": short_err,
+                }
             if is_ag_dis:
                 short_err = ag_err_text[:79] + "…" if len(ag_err_text) > 80 else ag_err_text
                 ag_dis = {
@@ -310,7 +343,26 @@ def _session_inspect(path, st=None):
     res = (why, rl, tr, ag_dis)
     _cache[path] = (key, res)
     _exit_cache[path] = (key, has_exit)
+    _term_err_cache[path] = (key, term_err)
     return res
+
+
+def session_terminal_error(path, st=None):
+    """Structured terminal non-retryable error dict for `path` ({kind, provider, model, error}), or None."""
+    if not path:
+        return None
+    try:
+        st = st or os.stat(path)
+    except OSError:
+        return None
+    max_delay_ms = int(os.environ.get("FM_OMP_RETRY_MAX_DELAY_MS") or OMP_RETRY_MAX_DELAY_MS)
+    key = (st.st_mtime_ns, st.st_size, max_delay_ms)
+    cached = _term_err_cache.get(path)
+    if cached and cached[0] == key:
+        return cached[1]
+    _session_inspect(path, st)
+    cached = _term_err_cache.get(path)
+    return cached[1] if (cached and cached[0] == key) else None
 
 def session_analysis(path, st=None):
     """Single-pass tail inspection of `path` -> (verdict_str|None, ratelimit_dict|None)."""
@@ -579,6 +631,7 @@ def dead_pane(p, now=None, fg=None, include_crashed=False):
         return None
     quiet = now_s - st.st_mtime
     verdict, rl, tr, ag_dis = _session_inspect(path, st)
+    term_err = session_terminal_error(path, st)
     if ag_dis:
         ag_quiet_s = int(os.environ.get("FM_AG_DISABLED_DEAD_S") or AG_DISABLED_DEAD_QUIET_S)
         if quiet < ag_quiet_s:
@@ -594,6 +647,11 @@ def dead_pane(p, now=None, fg=None, include_crashed=False):
         if quiet < tr_quiet_s:
             return None
         why = verdict or f"turn ended in an error: {tr['error']}"
+    elif term_err:
+        te_quiet_s = int(os.environ.get("FM_TERMINAL_ERR_DEAD_S") or TERMINAL_ERR_DEAD_QUIET_S)
+        if quiet < te_quiet_s:
+            return None
+        why = verdict or f"turn ended in an error: {term_err['error']}"
     else:
         dead_quiet_s = int(os.environ.get("FM_DEAD_PANE_S") or DEAD_QUIET_S)
         if status not in ("working", "blocked") or quiet < dead_quiet_s or not verdict:
@@ -606,3 +664,12 @@ def dead_pane(p, now=None, fg=None, include_crashed=False):
             return None  # OMP writes another session now: Herdr's path is stale
     dur = f"{int(quiet // 3600)} h" if quiet >= 3600 else f"{int(quiet // 60)} min"
     return f"dead OMP pane ({why}; no session write for {dur})"
+
+
+def pane_working(p, now=None, fg=None, include_crashed=True):
+    """Canonical live-working check (card fix-queued-already-running-limbo): True iff Herdr reports `agent_status == 'working'`
+    or an active OMP braille spinner in `terminal_title`, AND the pane is not a `dead_pane`."""
+    if not isinstance(p, dict):
+        return False
+    active = p.get("agent_status") == "working" or bool(SPINNER.search(p.get("terminal_title") or ""))
+    return bool(active and not dead_pane(p, now=now, fg=fg, include_crashed=include_crashed))

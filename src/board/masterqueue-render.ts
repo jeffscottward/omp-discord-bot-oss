@@ -38,6 +38,10 @@ import {
 import { botCounts, downUnits, type DownUnit } from "./masterqueue-store.ts";
 
 const NEEDS_WHERE = { waiting: "your action", open: "your answer to a question", blocked: "your step" } as const;
+const STOP_NOTE_RE = /⏹️ ?(?:Stopped|Paused)|⏸️ ?frozen|stopped by (?:the )?owner/i;
+const UNIT_JOB_RE = /\.(?:service|timer)$|^remotevps:/i;
+const RECEIPT_SLACK_MS = 120_000; // matches fm-autoclear RECEIPT_SLACK_S = 120
+const RECEIPT_NOTE_RE = /^🧾 Receipt (?:done|failed|blocked)\b/i;
 
 /**
  * Owner 2026-10-24: ✍️ Needs you on the board (owner 2026-11-03: at the bottom). Card mq-needs-menus: the SAME items as the 🔔 Needs-you board
@@ -133,8 +137,12 @@ export function cardRows(cards: FmCard[], receipts: Map<string, Receipt>, now: n
     const trading = isTradingCard(c);
     // Trading cards: subject, or the id when the title carries money, sizes or account data (owner 2026-10-30).
     const title = trading ? safeSubject(c.t, c.id) : (c.t ?? c.id);
-    const first0 = String(Array.isArray(job) ? (job[0] ?? "") : job).trim();
-    const place = res?.job?.(first0);
+    const jobTags = (Array.isArray(job) ? job : String(job).split(",")).map((x) => String(x ?? "").trim()).filter(Boolean);
+    const first0 = jobTags[0] ?? "";
+    const paneTags = jobTags.filter((t) => !UNIT_JOB_RE.test(t));
+    const panePlaces = paneTags.map((t) => res?.job?.(t));
+    // Keep first-tag place for running rows (golden fixture "Two places, first shown"); promoted planned/partial rows use the live working pane.
+    const place = first0 ? res?.job?.(first0) : undefined;
     const session = place?.session; // only live Herdr sessions are grouped
     // Only cards that get a job row may own or share a session (blocked/waiting cards are not listed here).
     const listed = c.s === "running" || c.s === "partial" || c.s === "planned";
@@ -187,27 +195,43 @@ export function cardRows(cards: FmCard[], receipts: Map<string, Receipt>, now: n
     const chip = blocked && !cleared ? { chip: reasonChip({ open, texts: [hasBlockedReceipt ? r?.summary : undefined, c.l], prUrl: prUrl(c.l) ?? (hasBlockedReceipt ? prUrl(r?.summary) : undefined), byId, dash, parked: parkedIds.length > 0, qUrl: qLive ? qUrl : "", why: why.why, reason, ...(dateGate ? { untilLabel: dateGate.chipLabel } : {}) }) } : {};
     const base = { key: `card:${c.id}`, title, link: jobChannelUrl(c, res) ?? (c.src && DISCORD_MSG.test(c.src) ? c.src : undefined) /* card mq-unified-rows: name -> job channel, else source message */, ...(dash ? { card: cardItemUrl(c.id, dash) } : {}), ...(res?.guild ? { guild: res.guild } : {}), where, ...why, ...question, ...chip, ...stackOf(cardStack(c, res), res) };
     // Owner 2026-10-24: background services and scheduled jobs are not queue jobs; they get their own section.
-    const first = String(Array.isArray(job) ? (job[0] ?? "") : job);
-    if (/\.(service|timer)$/.test(first) || first.startsWith("remotevps:")) {
+    const first = first0;
+    const unitTag = jobTags.find((t) => UNIT_JOB_RE.test(t));
+    // Never treat `idle` as stale (masterqueue-types.ts: working OMP panes report idle between turns).
+    // Stale only when every non-unit pane tag is gone/done/blocked (or no pane tags remain).
+    const jobStale = paneTags.length === 0
+      || panePlaces.every((p) => Boolean(p?.gone || p?.agent === "done" || p?.agent === "blocked"));
+    if (UNIT_JOB_RE.test(first) || (unitTag && jobStale)) {
       // Title = the bot's own name; the card it belongs to goes on the second line.
-      const bot = first.replace(/^remotevps:/, "RemoteVPS ").replace(/\.(service|timer)$/, "");
+      const chosenUnit = UNIT_JOB_RE.test(first) ? first : unitTag!;
+      const bot = chosenUnit.replace(/^remotevps:/, "RemoteVPS ").replace(/\.(service|timer)$/, "");
       if (c.s !== "done") rows.push({ ...base, title: bot, where: `Card: ${title}`, state: "bot", at: num(c.cts) || now });
       continue;
     }
     const cAt = num(c.cts);
-    if (c.s === "running") {
+    const stoppedCard = STOP_NOTE_RE.test(String(c.n ?? ""));
+    // Account for R11 stamping c.cts seconds after rAt (mirrors fm-autoclear RECEIPT_SLACK_S = 120).
+    const receiptEnded = Boolean(
+      r && rAt > 0 && (rAt >= cAt - RECEIPT_SLACK_MS || RECEIPT_NOTE_RE.test(String(c.n ?? "").trim())),
+    );
+    const liveWorkingPane = !stoppedCard && !receiptEnded && panePlaces.some((p) => p?.agent === "working");
+    // Card fix-queued-already-running-limbo: never show a genuinely live working job under ⏳ Queued.
+    if (c.s === "running" || ((c.s === "planned" || c.s === "partial") && !pausedCard && !blocked && liveWorkingPane)) {
       // Card job-title-follows-answer: what the job does now, and whether its pane works or waits on the owner.
       const nowText = nowLine(c);
       // The card's q only while that menu is unanswered (a running card keeps q after the answer).
       const qOpen = qMid !== undefined && !answered.has(qMid) ? { ownerQ: qUrl } : {};
-      rows.push({ ...base, state: "running", at: cAt || now, ...(nowText ? { now: nowText } : {}), ...(place?.agent ? { agent: place.agent } : {}), ...(place?.host ? { host: place.host } : {}), ...(place?.mark ? { mark: place.mark } : {}), ...(place?.bees ? { bees: place.bees } : {}), ...(place?.think ? { think: place.think } : {}), ...(place?.fast ? { fast: true } : {}), ...qOpen });
+      const runPlace = c.s === "running" ? place : (panePlaces.find((p) => p?.agent === "working") ?? place);
+      rows.push({ ...base, state: "running", at: cAt || now, ...(nowText ? { now: nowText } : {}), ...(runPlace?.agent ? { agent: runPlace.agent } : {}), ...(runPlace?.host ? { host: runPlace.host } : {}), ...(runPlace?.mark ? { mark: runPlace.mark } : {}), ...(runPlace?.bees ? { bees: runPlace.bees } : {}), ...(runPlace?.think ? { think: runPlace.think } : {}), ...(runPlace?.fast ? { fast: true } : {}), ...qOpen });
     } else if (c.s === "partial" || c.s === "planned" || c.s === "blocked") {
       if (pausedCard) rows.push({ ...base, where: "⏸️ stopped by Pause all · ▶️ Resume all continues it", ...(dateGate ? { timeGate: true } : {}), state: "paused", at: cAt || now });
       else if (c.s !== "blocked" && r?.result === "failed" && now - rAt < KEEP_FINISHED_MS) rows.push({ ...base, state: "failed", at: rAt });
       else if (blocked) rows.push({ ...base, ...(dateGate ? { timeGate: true } : {}), state: cleared ? "check" : "blocked", at: (hasBlockedReceipt ? rAt : 0) || cAt || now });
       else {
-        const qs = queueStatus(c, skipped?.get(c.id), now);
-        const qWhere = qs.icon !== "⏳" ? `${qs.icon} ${qs.label}` : base.where;
+        const rawSkip = skipped?.get(c.id);
+        const suppressedAlreadyRunning = jobStale && /already (?:has a job|running)/i.test(String(rawSkip ?? ""));
+        const qs = queueStatus(c, rawSkip, now, { jobStale });
+        const qWhere = qs.icon !== "⏳" ? `${qs.icon} ${qs.label}` : (suppressedAlreadyRunning ? "⏳ queued" : base.where);
         rows.push({ ...base, where: qWhere, queueIcon: qs.icon, ...(qs.arming ? { arming: true } : {}), state: "queued", at: cAt || now });
       }
     } else if (c.s === "done") {

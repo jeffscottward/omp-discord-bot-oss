@@ -563,6 +563,21 @@ def audit(items, ctx):
     fleet_auth_cards = fleet_auth["cards"]
     fleet_held_ids = set()
 
+    def _plan_job_kw(it, drop_units=False):
+        """Card fix-queued-already-running-limbo: when moving a non-working card to planned, clear stale non-unit
+        pane job tags (preserving any scheduled unit/timer tags unless drop_units=True, e.g. F8 timer wait over)."""
+        raw_job = it.get("job")
+        if not raw_job:
+            return {}
+        pane_tags, unit_tags = fm_gates.split_job_tags(raw_job)
+        if not pane_tags and not (drop_units and unit_tags):
+            return {}
+        return {
+            "unjob": True,
+            "keep_units": [] if drop_units else unit_tags,
+            "seen": {"job": raw_job},
+        }
+
     def add(it, kind, why, fix, **kw):
         if fix == "flow" and spawn_queued(it, ctx):
             qflow.add(it["id"])  # fm-tick starts it when a stack slot frees; a sweep must not (stack cap)
@@ -624,8 +639,9 @@ def audit(items, ctx):
             continue
         if s in ("partial", "planned", "blocked") and refs and not all_open_bb and not rec_until_active and not working(iid) and quiet and not owner_step:
             if s != "planned" or fix == "flow":  # a planned card with a task file is fm-autogrind's already
+                eff_fix = "flow" if s == "planned" else fix
                 add(it, "unblocked", "all blockers are done (" + ", ".join(refs[:4]) + "); nothing works on it",
-                    "flow" if s == "planned" else fix)
+                    eff_fix, **(_plan_job_kw(it) if eff_fix == "plan" else {}))
             continue
         jx = J[iid]
         if (s in ("partial", "blocked") and has_time_gate and not rec_until_active and not rec_iso and not rec_no_auto
@@ -633,9 +649,11 @@ def audit(items, ctx):
             # F8 gate-passed: protected() let the card through, so its until is past or its window is open. A
             # recurring timer as its only job does not count as work (it stays active for ever, RC10).
             wait = f"until {it.get('until') or rec_until}" if (it.get("until") or rec_until) else f"the {it.get('window')} window is open"
+            pjk = _plan_job_kw(it, drop_units=bool(jx["timer"]))
+            seen_f8 = {k: it.get(k) for k in ("until", "window", "job")}
             add(it, "gate-passed", f"its wait is over ({wait}); nothing works on it", fix,
                 clear_until=bool(it.get("until")), clear_window=bool(it.get("window")),
-                unjob=bool(jx["timer"] and it.get("job")), seen={k: it.get(k) for k in ("until", "window", "job")})
+                unjob=bool(pjk.get("unjob")), keep_units=pjk.get("keep_units", []), seen=seen_f8)
             continue
         if s == "partial" and not open_bb and not working(iid):
             if NEEDS_CHECK.search(str(it.get("n") or "")) and quiet:
@@ -645,7 +663,7 @@ def audit(items, ctx):
                     add(it, "retry-cap", f"failed {tries} times with the same cause: {cause[:80]}", "needs-you", cause=cause)
                 else:
                     add(it, "needs-check", "flagged needs check (job ended or stopped without a receipt); nothing works on it", fix,
-                        **({"cause": cause} if cause else {}))
+                        **({"cause": cause} if cause else {}), **(_plan_job_kw(it) if fix == "plan" else {}))
             elif it.get("queued") and now - float(it.get("queued") or 0) / 1000 > ANSWER_S and quiet:
                 # Post-review R2-m1: an answer to an autogrind skip-heal ask (try once more / park / drop; mistake / real)
                 # needs a reader, so it goes to the sweep ("flow"); a blind move to planned would lose it.
@@ -655,7 +673,9 @@ def audit(items, ctx):
                 heal = (ctx.get("skipheal") or {}).get(iid, {}).get("askedMs") \
                     or AUTOGRIND_ASK.search(str(it.get("n") or "")) or AUTOGRIND_ACTION.match(str(it.get("action") or "")) \
                     or AUTOGRIND_ANSWER.search(str(it.get("n") or ""))
-                add(it, "answered", "the owner answered; no job took the answer for 30 min", "flow" if heal else fix)
+                eff_fix = "flow" if heal else fix
+                add(it, "answered", "the owner answered; no job took the answer for 30 min", eff_fix,
+                    **(_plan_job_kw(it) if eff_fix == "plan" else {}))
 
     def cls(x):
         """Leaf class: owner | bot | external | parked | unknown. Flow cards and plain partial cards are bot; held cards are owner."""
@@ -795,9 +815,9 @@ def fm(argv, why):
 
 
 def apply_plan(f, it, marks, fm_run=None, fm_get=None):
-    """Move finding `f` (card `it`) to planned; returns (ok, err). The guarded state move first; then the wait fields
-    are cleared only while they still hold what this run read (drift report 5: a new until from R11 in between is
-    kept; a failed `fm get` keeps them, the safe side)."""
+    """Move finding `f` (card `it`) to planned; returns (ok, err). The guarded state move first; then stale job/wait
+    fields are cleared under lock-side CAS (`--from planned --expect <seen>`) only while they still hold what this
+    run read (drift report 5 + card fix-queued-already-running-limbo)."""
     fm_run = fm_run or fm
     fm_get = fm_get or (lambda cid: json.loads(subprocess.run([FM, "get", cid], capture_output=True, text=True,
                                                               timeout=30).stdout) or {})
@@ -810,9 +830,16 @@ def apply_plan(f, it, marks, fm_run=None, fm_get=None):
         except (ValueError, OSError, subprocess.SubprocessError):
             now_it = {}
     seen = f.get("seen") or {}
-    for key, flag in (("job", "unjob"), ("until", "clear_until"), ("window", "clear_window")):
-        if ok and f.get(flag) and now_it.get(key) == seen.get(key):
-            fm_run(["field", f["id"], key, "-"], f"F8 {key} used up")
+    kind_lbl = f.get("kind") or "reconcile"
+    if ok and f.get("unjob") and seen.get("job") and now_it.get("job") == seen.get("job") and now_it.get("s") in (None, "planned"):
+        old_raw = seen["job"]
+        expect_val = ",".join(str(x).strip() for x in old_raw if str(x).strip()) if isinstance(old_raw, list) else str(old_raw).strip()
+        keep_units = f.get("keep_units") or []
+        new_val = ",".join(keep_units) if keep_units else "-"
+        fm_run(["field", f["id"], "job", new_val, "--from", "planned", "--expect", expect_val], f"{kind_lbl} job cleared")
+    for key, flag in (("until", "clear_until"), ("window", "clear_window")):
+        if ok and f.get(flag) and seen.get(key) and now_it.get(key) == seen.get(key) and now_it.get("s") in (None, "planned"):
+            fm_run(["field", f["id"], key, "-", "--from", "planned", "--expect", str(seen[key]).strip()], f"{kind_lbl} {key} cleared")
     return ok, err
 
 
@@ -1736,16 +1763,22 @@ def test():
     ok(where.get("lost") == "unclassified" and "bk2" not in where, f"unclassified/backlog scope: {where}")
     open_now = fm_gates.service_start_ok(now)
     ok(("win" in k2) == open_now, f"window card moves only while the window is open ({open_now})")
-    # 91c5725 F8 (post-review m4): move first, then clear only the wait fields that still hold what this run read
+    # 91c5725 F8 + card fix-queued-already-running-limbo: move first, then clear job/wait fields with lock-side CAS
     calls = []
     fake_run = lambda argv, why: calls.append(argv) or (True, "")  # noqa: E731
     f8 = {"id": "w8", "kind": "gate-passed", "clear_until": True, "unjob": True, "seen": {"until": "2026-01-01", "job": "x.timer"}}
     ok(apply_plan(f8, {"id": "w8"}, {}, fake_run, lambda cid: {"until": "2026-01-01", "job": "x.timer"}) == (True, ""), calls)
-    ok(calls[0][:3] == ["set", "w8", "planned"] and ["field", "w8", "job", "-"] in calls and ["field", "w8", "until", "-"] in calls,
-       f"F8 move then clear: {calls}")
+    ok(calls[0][:3] == ["set", "w8", "planned"]
+       and ["field", "w8", "job", "-", "--from", "planned", "--expect", "x.timer"] in calls
+       and ["field", "w8", "until", "-", "--from", "planned", "--expect", "2026-01-01"] in calls,
+       f"F8 move then CAS clear: {calls}")
     calls.clear()
     apply_plan(f8, {"id": "w8"}, {}, fake_run, lambda cid: {"until": "2027-01-01", "job": "x.timer"})
-    ok(["field", "w8", "until", "-"] not in calls and ["field", "w8", "job", "-"] in calls, f"F8 keeps a new until: {calls}")
+    ok(not any(c[:3] == ["field", "w8", "until"] for c in calls)
+       and ["field", "w8", "job", "-", "--from", "planned", "--expect", "x.timer"] in calls, f"F8 keeps a new until: {calls}")
+    calls.clear()
+    apply_plan(f8, {"id": "w8"}, {}, fake_run, lambda cid: {"s": "running", "until": "2026-01-01", "job": "x.timer"})
+    ok(len(calls) == 1, f"apply_plan refuses field clear when card already moved to running: {calls}")
     calls.clear()
     def bad_get(cid):
         raise ValueError("no json")
@@ -1755,6 +1788,35 @@ def test():
     apply_plan(f8, {"id": "w8"}, {}, lambda argv, why: calls.append(argv) or (False, "skipped: card moved"),
                lambda cid: {"until": "2026-01-01", "job": "x.timer"})
     ok(len(calls) == 1, f"F8 failed move clears nothing: {calls}")
+
+    # Card fix-queued-already-running-limbo: F1/F4/F6/F8 plan findings clear stale pane jobs (preserving units)
+    items_limbo = [
+        mk("done-dep", "done"),
+        mk("f4-pane", "partial", job="wB:p46J", task="/t/f4.md",
+           n="🧭 needs check (overseer): pane wB:p46J blocked on input 16 min, no receipt"),
+        mk("f4-mixed", "partial", job=["wB:p454", "watch.timer"], task="/t/f4m.md",
+           n="🧭 needs check (overseer): pane wB:p454 done 28 min, no receipt"),
+        mk("f4-unit", "partial", job="watch.timer", task="/t/f4u.md", n="needs check"),
+        mk("f1-pane", "partial", blockedBy=["done-dep"], job="wB:p11", task="/t/f1.md"),
+        mk("f6-pane", "partial", queued=int((now - 3600) * 1000), job="wB:p12", task="/t/f6.md"),
+        mk("f8-pane", "partial", until=past, job="wB:p13", task="/t/f8.md"),
+    ]
+    old_act = datetime.fromtimestamp(now - 1800).astimezone().isoformat()
+    ctx_limbo = {**ctx2, "jobs": [{"id": "wB:p46J", "status": "blocked", "active": old_act}], "services": []}
+    kl = {f["id"]: f for f in audit(items_limbo, ctx_limbo)}
+    ok(kl.get("f4-pane", {}).get("unjob") is True and kl["f4-pane"].get("seen", {}).get("job") == "wB:p46J",
+       f"F4 [reconcile: resume -> planned] flags stale pane job for unlink: {kl.get('f4-pane')}")
+    ok(kl.get("f4-mixed", {}).get("unjob") is True and kl["f4-mixed"].get("keep_units") == ["watch.timer"],
+       f"F4 mixed [pane, unit] preserves unit tag: {kl.get('f4-mixed')}")
+    ok(not kl.get("f4-unit", {}).get("unjob"), f"F4 unit-only job stays intact: {kl.get('f4-unit')}")
+    ok(kl.get("f1-pane", {}).get("unjob") is True, f"F1 unblocked clears stale pane job: {kl.get('f1-pane')}")
+    ok(kl.get("f6-pane", {}).get("unjob") is True, f"F6 answered clears stale pane job: {kl.get('f6-pane')}")
+    ok(kl.get("f8-pane", {}).get("unjob") is True, f"F8 gate-passed clears stale pane job: {kl.get('f8-pane')}")
+    calls.clear()
+    apply_plan(kl["f4-mixed"], items_limbo[2], {"needs-check": "[reconcile: resume -> planned]"},
+               fake_run, lambda cid: {"s": "planned", "job": ["wB:p454", "watch.timer"]})
+    ok(["field", "f4-mixed", "job", "watch.timer", "--from", "planned", "--expect", "wB:p454,watch.timer"] in calls,
+       f"apply_plan keeps unit tag with lock-side CAS: {calls}")
 
     # Card boat-auth-audit-circuit-breaker: fail_cause normalizes Boat sandbox IDs
     fc_a = fail_cause({"result": "failed", "summary": "Boat bx_c4c2eme4: omp exited after 4 s: No API key found for antigravity-cli."})

@@ -2960,6 +2960,178 @@ def owner_gate_words(title, note, ctx, card_id=None, vertex=False):
         return (kind, m.group(0))
     return None
 
+_HERDR_ID_RE = re.compile(r"^w[A-Za-z0-9]+:[pt][A-Za-z0-9]+$")
+_JOB_RECENT_S = 600
+
+
+def _read_running_snapshot(now_s=None):
+    """Fresh running.json snapshot -> (dict, snapshot_ms) when present, < 300 s old, and jobsOk; else (None, 0)."""
+    path = os.environ.get("FM_SPAWN_RUNNING") or os.path.join(os.path.dirname(SP.ITEMS), "running.json")
+    try:
+        mt = os.path.getmtime(path)
+        cur_s = time.time() if now_s is None else float(now_s)
+        if cur_s - mt >= 300:
+            return None, 0
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None, 0
+    if not isinstance(data, dict) or not data.get("jobsOk"):
+        return None, 0
+    snap_ms = 0
+    for k in ("jobsAt", "generated"):
+        try:
+            snap_ms = int(datetime.datetime.fromisoformat(str(data.get(k)).replace("Z", "+00:00")).timestamp() * 1000)
+            break
+        except Exception:
+            continue
+    return data, snap_ms
+
+
+def _iso_epoch_s(val):
+    try:
+        return datetime.datetime.fromisoformat(str(val).replace("Z", "+00:00")).timestamp()
+    except Exception:
+        return 0.0
+
+
+def classify_card_jobs(c, ctx):
+    """Read-only job liveness classifier (card fix-queued-already-running-limbo) -> (state, refs).
+    state in {'none', 'unit', 'unknown', 'live', 'stale'}. Fails closed ('unknown') when Herdr pane telemetry is
+    unavailable or a non-ID job tag (tab label/code) cannot be resolved via fresh running.json."""
+    jobs = links(c.get("job"))
+    if not jobs:
+        return "none", []
+    if c.get("s") == "running":
+        return "live", jobs
+    pane_tags, unit_tags = fm_gates.split_job_tags(jobs)
+    if unit_tags:
+        return "unit", jobs
+    cid = c.get("id") or ""
+    for r in (ctx.get("reservations") or ()):
+        if isinstance(r, dict) and r.get("card") == cid:
+            return "live", jobs
+    all_panes = ctx.get("allPanes")
+    running = ctx.get("running")
+    panes_ok = bool(ctx["panesOk"]) if "panesOk" in ctx else bool(all_panes)
+    # Fail closed whenever live Herdr pane telemetry is unavailable (even if running.json is < 5 min old).
+    if not panes_ok:
+        return "unknown", jobs
+    running_ok = isinstance(running, dict) and bool(running.get("jobsOk"))
+    panes_ms = int(ctx.get("panesAtMs") or 0)
+    run_ms = int(ctx.get("runMs") or 0)
+    try:
+        c_cts = int(c.get("cts") or 0)
+    except (TypeError, ValueError):
+        c_cts = 0
+    if panes_ms > 0 and c_cts > panes_ms:
+        return "live", jobs
+    now_ms = float(ctx.get("now") or (time.time() * 1000))
+    now_s = now_ms / 1000.0
+    try:
+        beat_sec = float(c.get("beat") or 0) / 1000.0
+    except (TypeError, ValueError):
+        beat_sec = 0.0
+    worker_panes = set(ctx.get("workerPanes") or ())
+    spawned = ctx.get("spawned") or ()
+    launch_hold_ms = float(getattr(SP, "LAUNCH_HOLD_S", 180)) * 1000.0
+    dead_fn = ctx.get("deadPaneFn") or SP.dead_pane
+    pm = SP.panes_mod()
+
+    panes_list = [p for p in (all_panes or ()) if isinstance(p, dict)]
+    by_pane = {p.get("pane_id"): p for p in panes_list if p.get("pane_id")}
+    by_tab = {}
+    for p in panes_list:
+        tid = p.get("tab_id")
+        if tid:
+            by_tab.setdefault(tid, []).append(p)
+    run_jobs = [j for j in ((running or {}).get("jobs") or ()) if isinstance(j, dict)] if running_ok else []
+    run_by_id = {j.get("id"): j for j in run_jobs if j.get("id")}
+
+    def _spawn_recent(ref):
+        for e in spawned:
+            if isinstance(e, dict) and ref in (e.get("pane"), e.get("tab")) and (not cid or e.get("card") in (None, "", cid)):
+                try:
+                    ts = int(e.get("tsMs") or 0)
+                except (TypeError, ValueError):
+                    ts = 0
+                if ts > 0 and now_ms - ts < launch_hold_ms:
+                    return True
+        return False
+
+    def _pane_active_s(p):
+        pid = p.get("pane_id")
+        best = beat_sec
+        rj = run_by_id.get(pid)
+        if rj:
+            best = max(best, _iso_epoch_s(rj.get("active")))
+        sp = pm.session_path(p)
+        if sp:
+            try:
+                best = max(best, os.path.getmtime(sp))
+            except OSError:
+                pass
+        return best
+
+    def _herdr_pane_live(p):
+        pid = p.get("pane_id")
+        if pid and pid in worker_panes:
+            return True
+        if pid and _spawn_recent(pid):
+            return True
+        active = p.get("agent_status") == "working" or bool(pm.SPINNER.search(p.get("terminal_title") or ""))
+        if active and not dead_fn(p):
+            return True
+        st = p.get("agent_status")
+        if st == "done":
+            return False
+        if dead_fn(p):
+            return False
+        if st in ("idle", "blocked"):
+            act_s = _pane_active_s(p)
+            if act_s <= 0:
+                return st == "idle"  # fail closed on unverified idle OMP pane; stale blocked without activity is not live
+            return (now_s - act_s) < _JOB_RECENT_S
+        return False
+
+    live_refs = []
+    for t in pane_tags:
+        if t in worker_panes or _spawn_recent(t):
+            live_refs.append(t)
+            continue
+        if _HERDR_ID_RE.match(t):
+            matched_panes = ([by_pane[t]] if t in by_pane else []) or list(by_tab.get(t) or ())
+            if matched_panes and any(_herdr_pane_live(p) for p in matched_panes):
+                live_refs.append(t)
+            continue
+        # Non-ID job tag (tabLabel or code): requires fresh running.json to resolve safely; fail closed otherwise.
+        if not running_ok:
+            return "unknown", jobs
+        if run_ms > 0 and c_cts > run_ms:
+            return "live", jobs
+        tl = t.lower()
+        r_hits = [j for j in run_jobs if tl in {str(j.get(k) or "").lower() for k in ("id", "tab", "tabLabel", "code") if j.get(k)}]
+        for rj in r_hits:
+            rid = rj.get("id")
+            if rid and (rid in worker_panes or _spawn_recent(rid)):
+                live_refs.append(t)
+                break
+            p = by_pane.get(rid)
+            if p is not None:
+                if _herdr_pane_live(p):
+                    live_refs.append(t)
+                    break
+            elif rj.get("status") == "working" and rj.get("turn") != "crashed" and not rj.get("crashedToShell"):
+                live_refs.append(t)
+                break
+            elif rj.get("status") == "idle":
+                act_s = max(_iso_epoch_s(rj.get("active")), beat_sec)
+                if act_s <= 0 or (now_s - act_s) < _JOB_RECENT_S:
+                    live_refs.append(t)
+                    break
+    return ("live", live_refs) if live_refs else ("stale", jobs)
+
+
 def skip_reason(c, ctx):
     """Why this planned/backlog card must not start automatically, or None. ctx: byId, holds, cfg, queued (card ids in
     the fm-spawn queue), recent ({card: (tsMs, result)} autogrind starts), now (ms), freeze (reason or None), stack."""
@@ -3010,9 +3182,11 @@ def skip_reason(c, ctx):
         return "time/boot gate"
     if cid in ctx.get("holds", ()) and _gate(ctx, "hold"):
         return "owner hold (hold.json)"
-    jobs = links(c.get("job"))
-    if jobs and not ro and _gate(ctx, "job"):
-        return "already running" if c.get("s") == "running" else f"already has a job ({', '.join(jobs[:3])})"
+    job_state, job_refs = classify_card_jobs(c, ctx)
+    # Only `planned` cards bypass the job gate on a verified stale pane; `partial`/`backlog`/`blocked` keep
+    # existing protection (e.g. card sweep-dup-live-job) until reconciled to `planned`.
+    if (job_state in ("unit", "unknown", "live") or (job_state == "stale" and c.get("s") != "planned")) and not ro and _gate(ctx, "job"):
+        return "already running" if c.get("s") == "running" else f"already has a job ({', '.join(job_refs[:3])})"
     ext_val = c.get("ext")
     if not ro and ((ext_val is not False and bool(str(ext_val or "").strip())) or _hit(ctx, EXTERNAL_NOTE, note)) and _gate(ctx, "external"):
         return "external wait"
@@ -6044,7 +6218,19 @@ def run(args):
            "queued": {q.get("card") for q in SP.read_jsonl(SP.QUEUE) if q.get("card")}, "budget": budget,
            "stackOf": stack_fn, "tries": tries, "progress": progress, "receipts": receipts,
            "repo": lambda c, stack, text: repo_choice(c, text, stack)}
+    panes_at_ms = SP._now_ms()
     all_panes = SP.panes()
+    running_snap, run_ms = _read_running_snapshot(now_s=panes_at_ms / 1000.0)
+    ctx.update(
+        allPanes=all_panes,
+        panesOk=bool(all_panes),
+        panesAtMs=panes_at_ms,
+        running=running_snap,
+        runMs=run_ms,
+        workerPanes=SP._live_worker_panes(),
+        spawned=SP.read_jsonl(SP.SPAWNED),
+        reservations=SP.reservations(),
+    )
     # fm-spawn's default workspace without HERDR_PANE_ID (the systemd user manager env has none): the first pane's
     ws = next((p.get("workspace_id") for p in all_panes if p.get("workspace_id")), None)
     lanes = {}
@@ -6313,6 +6499,8 @@ def run(args):
             fctx = {**ctx, "stack": stack, "byId": now_cards, "holds": holds(),
                     "receipts": fresh_receipts, "progress": fresh_progress,
                     "queued": {q.get("card") for q in SP.read_jsonl(SP.QUEUE) if q.get("card")},
+                    "reservations": SP.reservations(),
+                    "spawned": SP.read_jsonl(SP.SPAWNED),
                     "taskText": open(ftp, encoding="utf-8", errors="replace").read(200_000) if ftp else ""}
             assert not fctx.get("waive"), "waive set in a start decision"  # card flow-unblock-engine: fail closed
             again = skip_reason(fresh, fctx) if is_candidate(fresh, fresh_receipts, now_cards, now=ctx.get("now")) else \

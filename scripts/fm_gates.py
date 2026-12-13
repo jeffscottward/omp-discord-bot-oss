@@ -689,3 +689,33 @@ def is_owner_errand(it):
     tags = [str(t).lower() for t in (it.get("tags") or [])]
     return it.get("s") in ("backlog", "planned", "partial", "blocked") and (
         it.get("owner") in (True, "true", "1", 1) or any(t in ("owner-manual", "macos-manual") for t in tags))
+
+
+def is_unit_tag(tag):
+    """Canonical check (card fix-queued-already-running-limbo): True when a card `job` tag names a systemd or
+    RemoteVPS service/timer rather than a terminal pane."""
+    s = str(tag or "").strip().lower()
+    return bool(s) and (s.endswith((".service", ".timer")) or s.startswith("remotevps:"))
+
+
+def split_job_tags(raw):
+    """Normalize a card `job` field (str, list, or None) into `(pane_tags, unit_tags)`, preserving order."""
+    if raw is None:
+        items = []
+    elif isinstance(raw, list):
+        items = raw
+    else:
+        items = str(raw).split(",")
+    pane_tags, unit_tags = [], []
+    for entry in items:
+        for part in (str(entry).split(",") if isinstance(entry, str) else [str(entry)]):
+            t = part.strip()
+            if not t:
+                continue
+            if is_unit_tag(t):
+                if t not in unit_tags:
+                    unit_tags.append(t)
+            else:
+                if t not in pane_tags:
+                    pane_tags.append(t)
+    return pane_tags, unit_tags
