@@ -28,6 +28,9 @@ process.env.CROWN_SWITCH_FILE ??= `${process.env.TMPDIR ?? "/tmp"}/crown-switch-
 // Card restart-flow-queue-line: board tests never read the live restart-pending state file.
 process.env.OMP_RESTART_STATE ??= "/nonexistent/omp-restart-pending.json";
 
+// Card bot-validate-report-links-no-truncate: isolate local /reports/ validation from host ~/Documents/reports/web.
+process.env.OMP_LINKVALIDATE_REPORTS_ROOT ??= join(tmpdir(), `omp-bot-test-reports-web-${process.pid}-absent`);
+
 // Dynamic import after process.env setup prevents ESM hoisting from loading any src/ module before isolation runs.
 const { seedSecretValuesForTests } = await import("../src/security/secrets.ts");
 

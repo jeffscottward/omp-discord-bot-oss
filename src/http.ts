@@ -4,6 +4,7 @@ import { bounceNotice, falseInteraction, gateOwnerQuestion, type GateResult } fr
 import { parseHookEvent, type HookEvent } from "./jobs/runfeed.ts";
 import { checkPostFiles } from "./format/attach.ts";
 import { postFix } from "./format/picturegate.ts";
+import { validateOutboundLinks } from "./format/linkvalidate.ts";
 import { ALERT_CHANNELS, CHANNELS, HTTP_HOST, HTTP_PORT } from "./config.ts";
 import { parseIncident, type Incident } from "./ops/triage.ts";
 import { GATE_LABEL, gateOfDecision } from "./ask/decider.ts";
@@ -82,6 +83,8 @@ export interface HttpDeps {
   post: (channelId: string, text: string, files?: { path: string; name: string }[], opts?: { copy?: boolean; replyTo?: string; card?: string }) => Promise<PostResult | void>;
   /** Card autogrind-auto-decider: /post `decided`: post the 🤖 line with ↩️ Reverse and log the session's decision. */
   postDecision?: (channelId: string, d: SessionDecision, card?: string) => Promise<{ id: string; url: string } | { error: string; why: string }>;
+  /** Optional override for local `/reports/` web root (defaults to REPORTS_WEB_DIR or ~/Documents/reports/web). */
+  reportsRoot?: string;
   health: () => unknown;
   /** Personal feed (card personal-email-feed): wake the posting loop. Body ignored. */
   feedFlush?: () => void;
@@ -520,9 +523,25 @@ export function startHttp(deps: HttpDeps, port = HTTP_PORT, opts: { sandbox?: bo
       // `out` (a gate-added menu is a real control); reply/tap lines count only on job posts (pane or card).
       // `taskEcho: true`: the job's own task text echoed by fm-jobwatch (written to the job, not the owner).
       const taskEcho = "taskEcho" in body && body.taskEcho === true;
+      const skipLinkCheck = "skipLinkCheck" in body ? body.skipLinkCheck : undefined;
+      if (skipLinkCheck !== undefined && typeof skipLinkCheck !== "boolean")
+        return Response.json({ error: "skipLinkCheck must be a boolean" }, { status: 400 });
       if (!("copy" in body && body.copy === true) && toJob !== true && !taskEcho) {
         const fi = falseInteraction(out);
         if (fi && (fi.kind === "decided-text" || who.pane || who.card)) return Response.json({ error: "false-interaction", kind: fi.kind, hit: fi.hit, fix: fi.fix }, { status: 400 });
+        if (skipLinkCheck !== true) {
+          const lv = validateOutboundLinks(out, { reportsRoot: deps.reportsRoot });
+          if (!lv.ok) {
+            return Response.json(
+              {
+                error: "broken-link",
+                broken: lv.broken,
+                fix: "Fix or remove broken /reports/ or truncated Discord URLs before posting.",
+              },
+              { status: 400 },
+            );
+          }
+        }
       }
       const isAsk = /```ask\b/.test(out);
       const to = (who.pane || who.card) && (isAsk || toJob) ? (deps.askReroute?.({ targetId: asked, ...who }) ?? null) : null;

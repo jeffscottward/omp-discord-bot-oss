@@ -11,6 +11,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { channelMention } from "../format/mention.ts";
+import { validateOutboundUrl, type BrokenLink } from "../format/linkvalidate.ts";
 import { cardJobTokens } from "./jobstart.ts";
 import type { FmCardAnswer } from "./masterqueue-types.ts";
 
@@ -97,6 +98,8 @@ export interface FormatFinishedJobOpts {
   stackEmoji?: string;
   stackName?: string;
   dashboardUrl?: string;
+  reportsRoot?: string;
+  onOmittedLink?: (broken: BrokenLink) => void;
 }
 
 /** Strip internal receipt boilerplate, pane IDs, and tab-closed suffixes from a card note. */
@@ -242,7 +245,11 @@ function formatDeliverableLine(url: string): string {
 }
 
 /** Collect deduplicated, prioritized clickable URLs from answers, `card.l`, `card.n`, and local report paths. */
-export function extractDeliverableLinks(card: FinishedJobCardLike, dashboardUrl?: string): string[] {
+export function extractDeliverableLinks(
+  card: FinishedJobCardLike,
+  dashboardUrl?: string,
+  opts?: { reportsRoot?: string; onOmittedLink?: (broken: BrokenLink) => void },
+): string[] {
   const seen = new Set<string>();
   const rawOut: string[] = [];
   const add = (raw?: string) => {
@@ -268,7 +275,16 @@ export function extractDeliverableLinks(card: FinishedJobCardLike, dashboardUrl?
   if (typeof card.n === "string" && card.n.trim()) {
     for (const u of extractUrlsFromText(card.n, dashboardUrl)) add(u);
   }
-  const filtered = rawOut.filter((u) => !rawOut.some((other) => isTruncatedPrefixOf(u, other)));
+  const filtered = rawOut
+    .filter((u) => !rawOut.some((other) => isTruncatedPrefixOf(u, other)))
+    .filter((u) => {
+      const err = validateOutboundUrl(u, { reportsRoot: opts?.reportsRoot });
+      if (err) {
+        opts?.onOmittedLink?.(err);
+        return false;
+      }
+      return true;
+    });
   const rank: Record<DeliverableKind, number> = { report: 0, pr: 1, generic: 2 };
   filtered.sort((a, b) => rank[classifyLink(a)] - rank[classifyLink(b)]);
   return filtered.slice(0, MAX_LINKS);
@@ -359,10 +375,21 @@ export function formatFinishedJobReport(card: FinishedJobCardLike, opts: FormatF
     metaLines.push(`💬 ${channelMention(chId)}`);
   }
 
-  const links = extractDeliverableLinks(card, opts.dashboardUrl);
+  const links = extractDeliverableLinks(card, opts.dashboardUrl, {
+    reportsRoot: opts.reportsRoot,
+    onOmittedLink: opts.onOmittedLink,
+  });
   const linkLines = links.map(formatDeliverableLine);
 
-  const srcUrl = card.src ? normalizeLink(card.src, opts.dashboardUrl) : null;
+  const rawSrcUrl = card.src ? normalizeLink(card.src, opts.dashboardUrl) : null;
+  let srcUrl = rawSrcUrl;
+  if (rawSrcUrl) {
+    const srcErr = validateOutboundUrl(rawSrcUrl, { reportsRoot: opts.reportsRoot });
+    if (srcErr) {
+      opts.onOmittedLink?.(srcErr);
+      srcUrl = null;
+    }
+  }
   const hasDeliverableOrChannel = linkLines.length > 0 || metaLines.length > 0;
   if (srcUrl && !links.includes(srcUrl)) {
     linkLines.push(`📌 Source: ${srcUrl}`);
@@ -463,6 +490,7 @@ export interface FinishedJobsSyncDeps {
   byCard?: (cardId: string) => string | undefined;
   stackInfo?: (card: FinishedJobCardLike) => { name?: string; emoji?: string } | undefined;
   dashboardUrl?: string;
+  reportsRoot?: string;
   quietFlags?: number;
   onPosted?: (channelId: string) => void;
   now?: () => number;
@@ -555,6 +583,9 @@ export class FinishedJobsReporter {
           stackEmoji: stack?.emoji,
           stackName: stack?.name ?? card.stack,
           dashboardUrl: deps.dashboardUrl,
+          reportsRoot: deps.reportsRoot,
+          onOmittedLink: (b) =>
+            deps.log?.(`finished jobs: omitted broken link for ${card.id} (${b.reason}): ${b.url}`),
         });
         try {
           await ch.send({

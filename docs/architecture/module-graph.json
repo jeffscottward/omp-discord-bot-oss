@@ -1,7 +1,7 @@
 {
   "root": "src",
-  "moduleCount": 219,
-  "edgeCount": 596,
+  "moduleCount": 220,
+  "edgeCount": 599,
   "cycles": [],
   "monolithsOver500": [
     {
@@ -106,7 +106,7 @@
     },
     {
       "path": "src/http.ts",
-      "lines": 695
+      "lines": 714
     },
     {
       "path": "src/machines/router.machine.ts",
@@ -115,6 +115,10 @@
     {
       "path": "src/core/redact.ts",
       "lines": 679
+    },
+    {
+      "path": "src/board/finishedjobs.ts",
+      "lines": 655
     },
     {
       "path": "src/format/outbound.ts",
@@ -127,10 +131,6 @@
     {
       "path": "src/core/model-resolver.ts",
       "lines": 632
-    },
-    {
-      "path": "src/board/finishedjobs.ts",
-      "lines": 624
     },
     {
       "path": "src/machines/card-lifecycle.machine.ts",
@@ -172,7 +172,7 @@
   "clusters": {
     "src": {
       "modules": 5,
-      "lines": 10382
+      "lines": 10401
     },
     "src/ask": {
       "modules": 21,
@@ -180,7 +180,7 @@
     },
     "src/board": {
       "modules": 24,
-      "lines": 7890
+      "lines": 7921
     },
     "src/channels": {
       "modules": 12,
@@ -191,8 +191,8 @@
       "lines": 3875
     },
     "src/format": {
-      "modules": 15,
-      "lines": 3062
+      "modules": 16,
+      "lines": 3269
     },
     "src/jobs": {
       "modules": 25,
@@ -355,6 +355,12 @@
       "lines": 1704
     },
     {
+      "path": "src/http.ts",
+      "fanOut": 13,
+      "fanIn": 2,
+      "lines": 714
+    },
+    {
       "path": "src/board/masterqueue.ts",
       "fanOut": 12,
       "fanIn": 7,
@@ -365,12 +371,6 @@
       "fanOut": 12,
       "fanIn": 3,
       "lines": 650
-    },
-    {
-      "path": "src/http.ts",
-      "fanOut": 12,
-      "fanIn": 2,
-      "lines": 695
     },
     {
       "path": "src/jobs/omp.ts",
@@ -791,10 +791,11 @@
     {
       "path": "src/board/finishedjobs.ts",
       "cluster": "src/board",
-      "lines": 624,
+      "lines": 655,
       "imports": [
         "src/board/jobstart.ts",
         "src/board/masterqueue-types.ts",
+        "src/format/linkvalidate.ts",
         "src/format/mention.ts"
       ],
       "importedBy": [
@@ -1420,6 +1421,18 @@
       ]
     },
     {
+      "path": "src/format/linkvalidate.ts",
+      "cluster": "src/format",
+      "lines": 207,
+      "imports": [
+        "src/ops/tailnet.ts"
+      ],
+      "importedBy": [
+        "src/board/finishedjobs.ts",
+        "src/http.ts"
+      ]
+    },
+    {
       "path": "src/format/maskedlinks.ts",
       "cluster": "src/format",
       "lines": 26,
@@ -1555,7 +1568,7 @@
     {
       "path": "src/http.ts",
       "cluster": "src",
-      "lines": 695,
+      "lines": 714,
       "imports": [
         "src/ask/ask.ts",
         "src/ask/askgate.ts",
@@ -1564,6 +1577,7 @@
         "src/channels/declutter.ts",
         "src/config.ts",
         "src/format/attach.ts",
+        "src/format/linkvalidate.ts",
         "src/format/picturegate.ts",
         "src/jobs/runfeed.ts",
         "src/ops/aar-queue.ts",
@@ -2570,6 +2584,7 @@
       "lines": 33,
       "imports": [],
       "importedBy": [
+        "src/format/linkvalidate.ts",
         "src/format/tablerender.ts"
       ]
     },
@@ -3781,6 +3796,11 @@
     },
     {
       "from": "src/board/finishedjobs.ts",
+      "to": "src/format/linkvalidate.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/finishedjobs.ts",
       "to": "src/format/mention.ts",
       "typeOnly": false
     },
@@ -4285,6 +4305,11 @@
       "typeOnly": false
     },
     {
+      "from": "src/format/linkvalidate.ts",
+      "to": "src/ops/tailnet.ts",
+      "typeOnly": false
+    },
+    {
       "from": "src/format/outbound.ts",
       "to": "src/channels/fmguard.ts",
       "typeOnly": false
@@ -4422,6 +4447,11 @@
     {
       "from": "src/http.ts",
       "to": "src/format/attach.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/http.ts",
+      "to": "src/format/linkvalidate.ts",
       "typeOnly": false
     },
     {

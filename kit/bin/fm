@@ -589,11 +589,41 @@ def pop_opt(args, name):
         sys.exit(f"{name} needs a value")
     return args[:k] + args[k + 2:], args[k + 1]
 
-ANSWER_URL_RE = re.compile(r"https?://[^\s<>\"'\)\]]+")
+ANSWER_URL_RE = re.compile(r"https?://[^\s<>\"'\)\]`]+")
+DISCORD_CHANNELS_RE = re.compile(
+    r"^https?://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/channels/([^/?#]+)/([^/?#]+)(?:/([^/?#]+))?(?:[/?#]|$)",
+    re.I,
+)
 CURRENT_TAILNET = "example-tailnet.ts.net"
 
+def _is_truncated_discord_url(u):
+    m = DISCORD_CHANNELS_RE.match(str(u or "").strip())
+    if not m:
+        return False
+    guild, ch, msg = m.group(1), m.group(2), m.group(3)
+    if guild != "@me" and (not guild.isdigit() or len(guild) < 15 or len(guild) > 22):
+        return True
+    if not ch.isdigit() or len(ch) < 15 or len(ch) > 22:
+        return True
+    if msg is not None and (not msg.isdigit() or len(msg) < 15 or len(msg) > 22):
+        return True
+    return False
+
+def _fit_url_safe(text, cap, max_cap=None):
+    """Cap text at `cap` without ever slicing inside an https?:// URL (extends to end of URL up to max_cap)."""
+    s = str(text or "")
+    if len(s) <= cap:
+        return s
+    hard = max_cap if max_cap is not None else cap + 500
+    limit = cap
+    for m in ANSWER_URL_RE.finditer(s):
+        if m.start() < limit < m.end():
+            limit = m.end() if m.end() <= hard else m.start()
+            break
+    return s[:limit].rstrip()
+
 def _norm_answer_url(u):
-    u = str(u or "").strip().rstrip(".,;:)")
+    u = str(u or "").strip().rstrip(".,;:)`")
     if OLD_TAILNET in u:
         u = u.replace(OLD_TAILNET, CURRENT_TAILNET)
     return u
@@ -636,6 +666,8 @@ def _safe_answer_url(u):
     if not isinstance(u, str):
         return ""
     u = _norm_answer_url(u)
+    if _is_truncated_discord_url(u):
+        return ""
     return u if (u.startswith("https://") or u.startswith("http://") or u.startswith("/reports/")) else ""
 
 def _append_answer(it, entry):
@@ -1996,14 +2028,14 @@ elif cmd == "receipt" and len(a) >= 4 and a[2] in RESULTS:
         k = rest.index("--evidence")
         if k + 1 >= len(rest):
             sys.exit("--evidence needs a value")
-        ev.append(rest[k + 1][:300]); rest = rest[:k] + rest[k + 2:]
+        ev.append(_fit_url_safe(rest[k + 1], 1000)); rest = rest[:k] + rest[k + 2:]
     for flag, key in (("--q", "q"), ("--src", "src"), ("--blocked-by", "blockedBy"), ("--verified", "verified"),
                       ("--flow", "flow"), ("--followup", "followup"), ("--until", "until"), ("--window", "window")):
         if flag in rest:
             k = rest.index(flag)
             if k + 1 >= len(rest):
                 sys.exit(f"{flag} needs a value")
-            extra[key] = rest[k + 1][:300]; rest = rest[:k] + rest[k + 2:]
+            extra[key] = rest[k + 1].strip() if key in ("q", "src") else rest[k + 1][:300]; rest = rest[:k] + rest[k + 2:]
     # Card safo-outcome-log-routing: outcome log flags (the line itself is written after the receipt file).
     oflags = {}
     for flag in ("--usage", "--review-rounds", "--ci-first-pass", "--reviewer-model"):
@@ -2165,7 +2197,7 @@ elif cmd == "receipt" and len(a) >= 4 and a[2] in RESULTS:
     now = time.time()
     _rhost = (os.environ.get("FM_RECEIPT_HOST") or "").strip().lower()
     extra.setdefault("host", "boat" if _rhost == "boat" else "rig")
-    rec = {"card": iid, "result": a[2], "summary": summary[:600], "evidence": ev[:20],
+    rec = {"card": iid, "result": a[2], "summary": _fit_url_safe(summary, 600), "evidence": ev[:20],
            "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(now)), "tsMs": int(now * 1000),
            "pane": os.environ.get("HERDR_PANE_ID", ""), "by": who(), **extra}
     os.makedirs(RECEIPTS, exist_ok=True)

@@ -4,8 +4,8 @@
 
 ## Summary
 
-- **Source modules:** 219
-- **Internal dependency edges:** 596
+- **Source modules:** 220
+- **Internal dependency edges:** 599
 - **Circular dependency SCCs:** 0
 - **Files > 500 lines:** 41
 
@@ -13,12 +13,12 @@
 
 | Cluster | Modules | Total Lines |
 |---|---:|---:|
-| `src` | 5 | 10382 |
+| `src` | 5 | 10401 |
 | `src/ask` | 21 | 6591 |
-| `src/board` | 24 | 7890 |
+| `src/board` | 24 | 7921 |
 | `src/channels` | 12 | 2247 |
 | `src/core` | 5 | 3875 |
-| `src/format` | 15 | 3062 |
+| `src/format` | 16 | 3269 |
 | `src/jobs` | 25 | 7426 |
 | `src/machines` | 9 | 4493 |
 | `src/main` | 4 | 923 |
@@ -63,9 +63,9 @@ None (0 strongly connected components of size > 1).
 | `src/main.ts` | 148 | 0 | 8976 |
 | `src/board/masterqueue-render.ts` | 21 | 2 | 798 |
 | `src/mirror/mirror.ts` | 17 | 2 | 1704 |
+| `src/http.ts` | 13 | 2 | 714 |
 | `src/board/masterqueue.ts` | 12 | 7 | 784 |
 | `src/format/outbound.ts` | 12 | 3 | 650 |
-| `src/http.ts` | 12 | 2 | 695 |
 | `src/jobs/omp.ts` | 11 | 3 | 859 |
 | `src/machines/registry.ts` | 9 | 2 | 871 |
 | `src/main/pane-inspect.ts` | 9 | 1 | 358 |
@@ -105,13 +105,13 @@ None (0 strongly connected components of size > 1).
 | `src/core/effect-runtime.ts` | 743 |
 | `src/providers/usage.ts` | 742 |
 | `src/jobs/queue.ts` | 731 |
-| `src/http.ts` | 695 |
+| `src/http.ts` | 714 |
 | `src/machines/router.machine.ts` | 694 |
 | `src/core/redact.ts` | 679 |
+| `src/board/finishedjobs.ts` | 655 |
 | `src/format/outbound.ts` | 650 |
 | `src/skilleval/grader.ts` | 639 |
 | `src/core/model-resolver.ts` | 632 |
-| `src/board/finishedjobs.ts` | 624 |
 | `src/machines/card-lifecycle.machine.ts` | 603 |
 | `src/board/mainblocker.ts` | 597 |
 | `src/jobs/heartbeat.ts` | 582 |
