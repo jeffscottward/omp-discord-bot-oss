@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Owner 2026-10-23 (Discord UX item 2): ask the owner for a token without it passing through Discord or a model.
 // Standing rule 2026-11-24: default channel is <#1450000001023410176> (🔐-auth-drops).
-//   secret-drop --name "TaHoma token" --dest ~/.config/tahoma/token [--channel <name|id>] [--overwrite] [--ttl-min 15] [--no-wait] [--card <id>]
+//   secret-drop --name "TaHoma token" --dest ~/.config/tahoma/token [--channel <name|id>] [--overwrite] [--ttl-min 60] [--wait] [--no-wait] [--card <id>]
 // The job's Herdr pane ($HERDR_PANE_ID) and --card are sent along, so the owner's replies in 🔐-auth-drops
 // (text, screenshots) come back to this job (card fm-12h-triage).
 // The bot posts a 🔐 button with a one-time, tailnet-only form. The owner pastes the value on the phone; the
@@ -57,6 +57,17 @@ export function parseFieldArgs(args: string[]): Field[] | { error: string } | un
   return checkFields(out);
 }
 
+/**
+ * Card ux-audit-f-20261214: default to non-blocking so agent turns never stall waiting for submission.
+ * `--no-wait` stays accepted as a backwards-compatible no-op; `--wait` opts into polling; both together error.
+ */
+export function parseWaitFlag(args: readonly string[]): boolean | { error: string } {
+  const wait = args.includes("--wait");
+  const noWait = args.includes("--no-wait");
+  if (wait && noWait) return { error: "use --wait or --no-wait, not both" };
+  return wait;
+}
+
 export function buildSecretDropBody(
   args: string[],
   env: Record<string, string | undefined> = process.env,
@@ -88,9 +99,20 @@ export function buildSecretDropBody(
   };
 }
 
+const USAGE = `usage: secret-drop --name "<label>" --dest <~/.config/... file> [--channel <name|id>] [--overwrite] [--ttl-min 60] [--wait] [--no-wait] [--card <id>] [--field name:type:label[:required|optional]]... [--schema <json|@file>] (returns immediately by default; --wait polls until receipt; field types: text name email tel address date number textarea select=a|b|c secret; only secret is masked) (default channel: ${AUTH_DROPS_CHANNEL_ID || DEFAULT_AUTH_DROPS_CHANNEL_ID})`;
+
 if (import.meta.main) {
   const PORT = Number(process.env.OMP_BOT_HTTP_PORT ?? 47821);
   const args = process.argv.slice(2);
+  if (args.includes("--help") || args.includes("-h")) {
+    console.log(USAGE);
+    process.exit(0);
+  }
+  const wait = parseWaitFlag(args);
+  if (typeof wait !== "boolean") {
+    console.error(`secret-drop: ${wait.error}`);
+    process.exit(2);
+  }
   let body: SecretDropRequestBody | null;
   try {
     body = buildSecretDropBody(args);
@@ -98,11 +120,9 @@ if (import.meta.main) {
     console.error(`secret-drop: ${(e as Error).message}`);
     process.exit(2);
   }
-  if (!body || args.includes("--help") || args.includes("-h")) {
-    console.log(
-      `usage: secret-drop --name "<label>" --dest <~/.config/... file> [--channel <name|id>] [--overwrite] [--ttl-min N] [--no-wait] [--card <id>] [--field name:type:label[:required|optional]]... [--schema <json|@file>] (field types: text name email tel address date number textarea select=a|b|c secret; only secret is masked) (default channel: ${AUTH_DROPS_CHANNEL_ID || DEFAULT_AUTH_DROPS_CHANNEL_ID})`,
-    );
-    process.exit(body ? 0 : 2);
+  if (!body) {
+    console.log(USAGE);
+    process.exit(2);
   }
   const r = await globalThis.fetch(`http://127.0.0.1:${PORT}/secret-drop`, {
     method: "POST",
@@ -115,7 +135,7 @@ if (import.meta.main) {
     process.exit(1);
   }
   console.log(`🔐 Button posted for "${body.name}" (${j.message ?? "Discord"}). Expires ${new Date(j.expiresAt!).toLocaleTimeString()}.`);
-  if (args.includes("--no-wait")) {
+  if (!wait) {
     console.log(`Check later: GET 127.0.0.1:${PORT}/secret-drop/${j.id}`);
     process.exit(0);
   }

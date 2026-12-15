@@ -4936,6 +4936,29 @@ class TestCiConfigAndExcludedGitLabRouting(unittest.TestCase):
         )
         self.assertLess(time.monotonic() - t0, 0.25)
 
+    def test_github_url_and_github_qualifier_not_hijacked_as_rig_only_gitlab(self):
+        for title in (
+            "Update foo.yml in https://github.com/owner/ci-config.git",
+            "Update foo.yml in git@github.com:owner/ci-config.git",
+            "Repo: owner/ci-config (GitHub)",
+            "Update foo.yml in GitHub owner/ci-config",
+        ):
+            self.assertIsNone(
+                fm_boat.rig_only_gitlab_project(card={"id": "c-gh", "t": title, "n": ""}, allow_file=""),
+                title,
+            )
+        # DiffReviewR1 Major #3: prepositions after "GitHub" must NOT be stripped before excluded GitLab targets.
+        for title in (
+            "Disable GitHub in ci-config",
+            "Update foo.yml for GitHub in owner/ci-config",
+            "Mirror from GitHub into owner/ci-config",
+        ):
+            self.assertEqual(
+                fm_boat.rig_only_gitlab_project(card={"id": "c-gh-prep", "t": title, "n": ""}, allow_file=""),
+                "owner/ci-config",
+                title,
+            )
+
 
 class TestOrphanGitLabGatedGitHubPrRouting(unittest.TestCase):
     """Card prguard-route-gitlab-gated-github-pr-to-rig (Layer 3): spawn-time safety net in fm_boat.py."""

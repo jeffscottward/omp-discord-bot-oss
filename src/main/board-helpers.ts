@@ -17,6 +17,33 @@ import type { MasterButtonDef } from "../board/runningcollapse.ts";
 import { loadFeed, type FeedEntry } from "../jobs/runfeed.ts";
 import type { StackJobLive, StackSubQueueControls } from "../board/stackqueue.ts";
 
+export const BOARD_RULE = "━━━━━━━━━━━━━━━━━━━━";
+export const QUEUE_BOARD_HEADER = "⏳ **Queue**";
+export const RUNNING_JOBS_BOARD_HEADER = "⚙️ **Running jobs**";
+const RUNNING_JOBS_HEADER_RE = /^(?:━━━━━━━━━━━━━━━━━━━━\n)?⚙️ \*\*Running jobs\*\*(?:\n|$)/;
+
+/** Choose the top board header: show "⚙️ **Running jobs**" when a stack thread has only active stack jobs and no queued/running chat messages. */
+export function selectQueueBoardHeader(opts: {
+  runningCount: number;
+  waitingCount: number;
+  stackRouterCount?: number;
+  stackRunningCount: number;
+}): string {
+  if (opts.runningCount === 0 && opts.waitingCount === 0 && (opts.stackRouterCount ?? 0) === 0 && opts.stackRunningCount > 0) {
+    return RUNNING_JOBS_BOARD_HEADER;
+  }
+  return QUEUE_BOARD_HEADER;
+}
+
+/** True for a channel queue board (either "⏳ **Queue**" or a stack thread's "⚙️ **Running jobs**" board). */
+export function isQueueBoardText(t: string): boolean {
+  return (
+    t.startsWith("⏳ **Queue") ||
+    t.startsWith(`${BOARD_RULE}\n⏳ **Queue`) ||
+    RUNNING_JOBS_HEADER_RE.test(t)
+  );
+}
+
 export interface HerdrSnapshotLike {
   boat: ReadonlySet<string>;
   boatModels: ReadonlyMap<string, string>;
@@ -83,6 +110,9 @@ export function buildStackLiveMap(
     const startedAt = p?.startTs ?? fe?.started ?? (typeof c.cts === "number" ? c.cts : null);
     const lastTool = p?.lastTool?.tool ?? fe?.lastTool ?? fe?.tool ?? null;
     const lastToolDone = p?.lastTool ? p.lastTool.done : (fe?.lastToolDone ?? !fe?.tool);
+    const feSubs = fe?.event !== "Stop" ? fe?.subagents : undefined;
+    const rawSubs = p?.state === "working" ? (p.subagents?.length ? p.subagents : feSubs) : !p ? feSubs : undefined;
+    const activeSubagents = rawSubs?.filter((s) => !s.done).map((s) => s.name) ?? [];
     const steps = p?.count ?? fe?.tools;
     out[c.id] = {
       host,
@@ -90,6 +120,7 @@ export function buildStackLiveMap(
       startedAt,
       lastTool,
       lastToolDone,
+      ...(activeSubagents.length ? { activeSubagents } : {}),
       steps,
       paneId: m?.paneId ?? fe?.pane ?? (/^w[A-Za-z0-9]+:p[A-Za-z0-9]+$/.test(first) ? first : null),
       channelId: m?.channelId ?? null,

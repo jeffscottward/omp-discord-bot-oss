@@ -5,6 +5,7 @@
 import { formatMachineLine } from "../mirror/hostlabel.ts";
 import { redact } from "../security/redact.ts";
 import { redactKnownSecrets } from "../security/secrets.ts";
+import { formatLastToolStatus } from "./heartbeat.ts";
 import { redactTerminal } from "./quickreply.ts";
 
 export const JOB_INSPECT_PREFIX = "ji:";
@@ -96,11 +97,18 @@ export function formatJobInspect(d: JobInspectData, now = Date.now()): string {
   if (d.thinking) lines.push(`🧠 Reasoning: ${cleanInline(d.thinking, 30)}`);
 
   const stepsCount = d.stepsCount ?? 0;
-  if (d.lastTool?.tool) {
-    const intent = d.lastTool.intent ? `: ${cleanInline(d.lastTool.intent, 80)}` : "";
-    const status = d.lastTool.done ? "done" : "running";
-    const when = d.lastTool.ts ? ` · <t:${Math.floor(d.lastTool.ts / 1000)}:R>` : "";
-    lines.push(`🛠️ **Last tool:** \`${cleanCode(d.lastTool.tool, 30)}\`${intent} · ${status}${when} (${stepsCount} steps)`);
+  const activeSubs = d.subagents?.filter((s) => !s.done).map((s) => s.name);
+  const lastToolText = d.lastTool?.tool
+    ? formatLastToolStatus({
+        tool: d.lastTool.tool,
+        intent: d.lastTool.intent,
+        done: d.lastTool.done,
+        activeSubagents: activeSubs,
+      })
+    : "";
+  if (lastToolText) {
+    const when = d.lastTool?.ts ? ` · <t:${Math.floor(d.lastTool.ts / 1000)}:R>` : "";
+    lines.push(`🛠️ **Last tool:** ${lastToolText}${when} (${stepsCount} steps)`);
   } else {
     lines.push(`🛠️ **Last tool:** none yet (${stepsCount} steps)`);
   }

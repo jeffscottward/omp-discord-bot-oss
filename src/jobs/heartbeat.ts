@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { WORKING_EMOJI } from "../config.ts";
 import { formatMachineLine } from "../mirror/hostlabel.ts";
 import { redact } from "../security/redact.ts";
+import { redactKnownSecrets } from "../security/secrets.ts";
 import { shortAge } from "../providers/shortage.ts";
 import { parseSessionEntry } from "../core/session-store.ts";
 
@@ -327,6 +328,82 @@ const MAX_SUBAGENTS = 5;
 
 /** "anthropic/claude-opus-5-5" -> "claude-opus-5-5". */
 export const shortModel = (m: string): string => m.slice(m.lastIndexOf("/") + 1);
+
+export const cleanToolCode = (s: string, max: number): string =>
+  redactKnownSecrets(redact(s).text)
+    .text.replace(/\s+/g, " ")
+    .replace(/[`<>@]/g, "")
+    .trim()
+    .slice(0, max);
+
+const cleanToolInline = (s: string, max: number): string =>
+  redactKnownSecrets(redact(s).text)
+    .text.replace(/\s+/g, " ")
+    .replace(/[`*~|<>@]/g, "")
+    .trim()
+    .slice(0, max);
+
+function normalizeSubagentNames(names?: readonly string[], maxLen = 36): string[] {
+  if (!names?.length) return [];
+  const out: string[] = [];
+  for (const raw of names) {
+    const cleaned = cleanToolInline(raw, maxLen);
+    if (cleaned) out.push(cleaned);
+  }
+  return out;
+}
+
+/**
+ * Compact tool status for Stack Sub-Queue lines and select-menu descriptions.
+ * Translates raw `wait` calls into plain active wording so running jobs never read as queued.
+ */
+export function formatCompactToolStatus(
+  tool: string,
+  done = false,
+  opts?: { activeSubagents?: readonly string[]; plain?: boolean; maxToolLen?: number },
+): string {
+  const cleanTool = cleanToolCode(tool, opts?.maxToolLen ?? 24);
+  if (!cleanTool) return "";
+  if (cleanTool.toLowerCase() === "wait") {
+    if (done) return "background task (done)";
+    const subs = normalizeSubagentNames(opts?.activeSubagents);
+    if (subs.length > 0) return subs.length === 1 ? "running subagent" : `running ${subs.length} subagents`;
+    return "running background task";
+  }
+  const state = done ? "done" : "running";
+  return opts?.plain ? `${cleanTool} (${state})` : `\`${cleanTool}\` (${state})`;
+}
+
+/**
+ * Detailed "Last tool" body for mirrored status cards and 🔍 Inspect views.
+ * Translates raw `wait` calls into plain active wording (omits raw `wait` intent per owner msg 1450000000784334848).
+ */
+export function formatLastToolStatus(opts: {
+  tool: string;
+  intent?: string | null;
+  done?: boolean;
+  activeSubagents?: readonly string[];
+  maxToolLen?: number;
+  maxIntentLen?: number;
+  maxSubagentLen?: number;
+}): string {
+  const cleanTool = cleanToolCode(opts.tool, opts.maxToolLen ?? 30);
+  if (!cleanTool) return "";
+  if (cleanTool.toLowerCase() === "wait") {
+    if (opts.done) return "background task · done";
+    const subs = normalizeSubagentNames(opts.activeSubagents, opts.maxSubagentLen ?? 36);
+    if (subs.length === 1) return `running subagent **${subs[0]}**`;
+    if (subs.length > 1) {
+      const shown = subs.slice(0, 3).join(", ");
+      const extra = subs.length > 3 ? ` +${subs.length - 3}` : "";
+      return `running subagents **${shown}**${extra}`;
+    }
+    return "running background task";
+  }
+  const cleanIntent = opts.intent ? cleanToolInline(opts.intent, opts.maxIntentLen ?? 80) : "";
+  const status = opts.done ? "done" : "running";
+  return `\`${cleanTool}\`${cleanIntent ? `: ${cleanIntent}` : ""} · ${status}`;
+}
 
 /** The Working message text. Discord renders <t:…:T> in the owner's own time zone. */
 export function formatHeartbeat(v: HeartbeatView): string {

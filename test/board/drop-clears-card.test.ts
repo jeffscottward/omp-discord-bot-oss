@@ -43,8 +43,9 @@ describe("fake drop lifecycle", () => {
     s.setMessage(b.id, "1450000000306184192");
     const r = s.receive(a.id, "secret", t + 1);
     expect("drop" in r && r.drop.messageId).toBe("1450000000301989888");
-    expect(s.sweep(t + 16 * 60_000).map((d) => d.messageId)).toEqual(["1450000000306184192"]);
-    s.sweep(t + 17 * 60_000);
+    expect(s.sweep(t + 16 * 60_000)).toEqual([]);
+    expect(s.sweep(t + 61 * 60_000).map((d) => d.messageId)).toEqual(["1450000000306184192"]);
+    s.sweep(t + 62 * 60_000);
     expect(expired.map((d) => d.messageId)).toEqual(["1450000000306184192"]);
   });
 });

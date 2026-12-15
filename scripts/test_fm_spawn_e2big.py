@@ -142,6 +142,56 @@ class TestE2BigPreflight(unittest.TestCase):
         self.assertEqual(model, "antigravity-cli/gemini-4-neon")
         self.assertIsNone(info)
 
+    def test_prompt_bytes_pushes_borderline_repo_to_opus(self):
+        # repo_small has 77,000 B of context files (3,000 B below 80 KB); a 4,000 B prompt crosses 80 KB.
+        err = io.StringIO()
+        with mock.patch.object(m, "OMP_CONFIG", self.cfg_path), mock.patch.object(m, "log") as mock_log, redirect_stderr(err):
+            model, info = m.e2big_preflight_model(
+                "meta-dev", "antigravity-cli/gemini-4-neon", self.repo_small,
+                prompt_bytes=4_000, probe=True, env=self.env, home=self.home,
+            )
+        self.assertEqual(model, m.JOB_SAFE_MODEL)
+        self.assertIsNotNone(info)
+        self.assertEqual(info["reason"], "e2big_preflight_fallback")
+        self.assertEqual(info["contextBytes"], 77_000)
+        self.assertEqual(info["promptBytes"], 4_000)
+        self.assertEqual(info["totalBytes"], 81_000)
+        self.assertIn("prompt 4000 B", err.getvalue())
+        mock_log.assert_called_once()
+
+    def test_home_dot_claude_excluded_but_project_dotdirs_and_gemini_counted(self):
+        # CRITICAL regression: host ~/.claude/CLAUDE.md (e.g. 50 KB) must NOT inflate small repos under $HOME.
+        _write(os.path.join(self.home, ".claude", "CLAUDE.md"), "h" * 50_000)
+        _write(os.path.join(self.home, ".omp", "AGENTS.md"), "o" * 20_000)
+        self.assertEqual(m.measure_context_bytes(self.repo_small, home=self.home), 77_000)
+        with mock.patch.object(m, "OMP_CONFIG", self.cfg_path):
+            model, info = m.e2big_preflight_model(
+                "discord", "antigravity-cli/gemini-4-neon", self.repo_small,
+                probe=True, env=self.env, home=self.home,
+            )
+        self.assertEqual(model, "antigravity-cli/gemini-4-neon")
+        self.assertIsNone(info)
+
+        # Project-level GEMINI.md, .omp/AGENTS.md, and .claude/CLAUDE.md ARE counted.
+        proj = os.path.join(self.home, "Github", "dotdir-proj")
+        _write(os.path.join(proj, "GEMINI.md"), "g" * 2_000)
+        _write(os.path.join(proj, ".omp", "AGENTS.md"), "a" * 1_500)
+        _write(os.path.join(proj, ".claude", "CLAUDE.md"), "c" * 1_000)
+        self.assertEqual(m.measure_context_bytes(proj, home=self.home), 74_000 + 3_000 + 2_000 + 1_500 + 1_000)
+
+    def test_vertex_live_fable_probe_fallback_recheck(self):
+        # Simulate live stack_omp_args(probe=True) dropping Fable after probe failure -> resolved_sargs has no --model,
+        # so effective_worker_model resolves to modelRoles.default (antigravity-cli/gemini-4-neon) and triggers Opus.
+        err = io.StringIO()
+        with mock.patch.object(m, "OMP_CONFIG", self.cfg_path), mock.patch.object(m, "log"), redirect_stderr(err):
+            model, info = m.e2big_preflight_model(
+                "vertex", None, self.repo_big,
+                probe=True, env=self.env, home=self.home, resolved_sargs=["--config", "/tmp/vertex-overlay.yml"],
+            )
+        self.assertEqual(model, m.JOB_SAFE_MODEL)
+        self.assertIsNotNone(info)
+        self.assertEqual(info["reason"], "e2big_preflight_fallback")
+
     def test_real_example_org_os_if_present_triggers_fallback(self):
         real_gr = os.path.expanduser("~/Github/example-org/os")
         if not os.path.isdir(real_gr):

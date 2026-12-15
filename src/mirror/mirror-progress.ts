@@ -4,7 +4,7 @@
  * Extracted from `src/mirror.ts`. All public symbols remain re-exported from `src/mirror.ts`.
  */
 import { existsSync, statSync } from "node:fs";
-import { SessionTail, shortModel, subagentFiles } from "../jobs/heartbeat.ts";
+import { formatLastToolStatus, SessionTail, shortModel, subagentFiles } from "../jobs/heartbeat.ts";
 import { formatMachineLine } from "./hostlabel.ts";
 import type { Progress, ProgressSub, SessionEvent } from "./mirror-types.ts";
 
@@ -85,8 +85,12 @@ export function renderProgress(tab: string, p: Progress, host?: string): string 
     ? [`🤖 Model: \`${p.model.replace(/[`*_~|<>@]/g, "").slice(0, 80)}\``, ...(p.thinking ? [`🧠 Reasoning: ${p.thinking.replace(/[`*_~|<>@]/g, "").slice(0, 30)}`] : [])]
     : [];
   const lt = p.lastTool;
-  const last = lt
-    ? `🛠️ **Last tool:** \`${lt.tool.replace(/[`*_~|<>@]/g, "").slice(0, 30)}\`${lt.intent ? `: ${lt.intent}` : ""} · ${lt.done ? "done" : "running"} · called <t:${Math.floor(lt.ts / 1000)}:R>`
+  const activeSubs = p.subagents?.filter((s) => !s.done).map((s) => s.name);
+  const lastBody = lt
+    ? formatLastToolStatus({ tool: lt.tool, intent: lt.intent, done: lt.done, activeSubagents: activeSubs })
+    : "";
+  const last = lastBody && lt
+    ? `🛠️ **Last tool:** ${lastBody} · called <t:${Math.floor(lt.ts / 1000)}:R>`
     : "🛠️ **Last tool:** none yet";
   const machine = host !== undefined ? [formatMachineLine(host)] : [];
   return [`⚙️ **${tab}** · working · started <t:${s}:R> · ${steps} · last step <t:${l}:R>`, ...machine, ...model, ...renderSubagents(p.subagents, p.model), ...task, ...git, ...lines, last].join("\n");

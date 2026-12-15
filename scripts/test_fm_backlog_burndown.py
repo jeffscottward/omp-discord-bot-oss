@@ -327,6 +327,67 @@ def main():
     check(r.returncode == 0 and "host" not in c23 and "rigNeed" not in c23,
           f"foo-legacy-sync.mjs substring does not leak host=rig ({c23})")
 
+    # Card fmspawn-wrong-repo-gr-os-1214: derive_place matches org + host from remote URL, never wrong-org basename.
+    gr_gh = os.path.join(d, "Github", "example-org", "os")
+    gr_gl = os.path.join(d, "Github", "example-org", "example-org-os")
+    for rp, url in (
+        (gr_gh, "https://github.com/ExampleOrgAltAI/example-org-os.git"),
+        (gr_gl, "gitlab-rig:ExampleOrgAI/example-org-os.git"),
+    ):
+        os.makedirs(rp, exist_ok=True)
+        subprocess.run(["git", "init", "-q", rp], check=True)
+        subprocess.run(["git", "-C", rp, "remote", "add", "origin", url], check=True)
+    r = run(job_home, "add", "mr24", "backlog", "example-org",
+            "Wire lock follow-up",
+            "--why-not-fixed", "other-repo: Repo: ExampleOrgAltAI/example-org-os", cwd=bot)
+    c24 = card("mr24") or {}
+    check(r.returncode == 0 and c24.get("repo") == os.path.realpath(gr_gh),
+          f"derive_place Repo: ExampleOrgAltAI/example-org-os picks example-org/os ({c24})")
+    r = run(job_home, "add", "mr25", "backlog", "example-org",
+            "Wire lock follow-up slug",
+            "--why-not-fixed", "other-repo: fix lives in ExampleOrgAltAI/example-org-os", cwd=bot)
+    c25 = card("mr25") or {}
+    check(r.returncode == 0 and c25.get("repo") == os.path.realpath(gr_gh),
+          f"derive_place lives in ExampleOrgAltAI/example-org-os picks example-org/os ({c25})")
+    r = run(job_home, "add", "mr26", "backlog", "example-org",
+            "Unknown org fail-closed",
+            "--why-not-fixed", "other-repo: Repo: UnknownOrg/example-org-os", cwd=bot)
+    c26 = card("mr26") or {}
+    check(r.returncode == 0 and "repo" not in c26,
+          f"derive_place Repo: UnknownOrg/example-org-os fails closed ({c26})")
+    r = run(job_home, "add", "mr27", "backlog", "example-org",
+            "GitLab org match",
+            "--why-not-fixed", "other-repo: Repo: ExampleOrgAI/example-org-os", cwd=bot)
+    c27 = card("mr27") or {}
+    check(r.returncode == 0 and c27.get("repo") == os.path.realpath(gr_gl),
+          f"derive_place Repo: ExampleOrgAI/example-org-os picks example-org/example-org-os ({c27})")
+    # DiffReviewR1 Major #6 & #7: Repo: in -- note (not why), bare colliding example-org-os, and duplicate basename remote+remote-less.
+    r = run(job_home, "add", "mr28", "backlog", "example-org",
+            "Wire lock note-only Repo",
+            "--why-not-fixed", "other-repo: lives in another checkout",
+            "--", "Repo: ExampleOrgAltAI/example-org-os. Fix wire auto-match.", cwd=bot)
+    c28 = card("mr28") or {}
+    check(r.returncode == 0 and c28.get("repo") == os.path.realpath(gr_gh),
+          f"derive_place falls back to Repo: in note when why lacks Repo: ({c28})")
+    r = run(job_home, "add", "mr29", "backlog", "example-org",
+            "Bare colliding example-org-os",
+            "--why-not-fixed", "other-repo: fix lint in example-org-os", cwd=bot)
+    c29 = card("mr29") or {}
+    check(r.returncode == 0 and "repo" not in c29,
+          f"derive_place fails closed on bare colliding example-org-os ({c29})")
+    dup_a = os.path.join(d, "Github", "tools", "dup-widget")
+    dup_b = os.path.join(d, "Github", "fun", "dup-widget")
+    for rp in (dup_a, dup_b):
+        os.makedirs(rp, exist_ok=True)
+        subprocess.run(["git", "init", "-q", rp], check=True)
+    subprocess.run(["git", "-C", dup_a, "remote", "add", "origin", "https://github.com/Acme/dup-widget.git"], check=True)
+    r = run(job_home, "add", "mr30", "backlog", "tools",
+            "Duplicate basename remote vs remote-less",
+            "--why-not-fixed", "other-repo: fix bug in dup-widget", cwd=bot)
+    c30 = card("mr30") or {}
+    check(r.returncode == 0 and "repo" not in c30,
+          f"derive_place fails closed when one duplicate basename has remote and sibling is remote-less ({c30})")
+
     r = run(base, "repair-cts", "--dry-run")
     check(r.returncode == 0 and "2 card(s) would change" in r.stdout and card("old0")["cts"] == 0, "repair-cts --dry-run writes nothing")
     r = run(base, "repair-cts")

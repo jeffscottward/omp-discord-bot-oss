@@ -1,16 +1,20 @@
 {
   "root": "src",
-  "moduleCount": 220,
-  "edgeCount": 601,
+  "moduleCount": 221,
+  "edgeCount": 607,
   "cycles": [],
   "monolithsOver500": [
     {
       "path": "src/main.ts",
-      "lines": 8994
+      "lines": 9077
     },
     {
       "path": "src/mirror/mirror.ts",
       "lines": 1758
+    },
+    {
+      "path": "src/jobs/omp.ts",
+      "lines": 1354
     },
     {
       "path": "src/jobs/jobqueue.ts",
@@ -23,10 +27,6 @@
     {
       "path": "src/core/session-store.ts",
       "lines": 1023
-    },
-    {
-      "path": "src/jobs/omp.ts",
-      "lines": 1015
     },
     {
       "path": "src/board/needsyou.ts",
@@ -117,6 +117,10 @@
       "lines": 679
     },
     {
+      "path": "src/jobs/heartbeat.ts",
+      "lines": 659
+    },
+    {
       "path": "src/board/finishedjobs.ts",
       "lines": 655
     },
@@ -141,10 +145,6 @@
       "lines": 597
     },
     {
-      "path": "src/jobs/heartbeat.ts",
-      "lines": 582
-    },
-    {
       "path": "src/config.ts",
       "lines": 559
     },
@@ -162,7 +162,7 @@
     },
     {
       "path": "src/security/secretdrop.ts",
-      "lines": 528
+      "lines": 532
     },
     {
       "path": "src/router/stackroute.ts",
@@ -172,19 +172,19 @@
   "clusters": {
     "src": {
       "modules": 5,
-      "lines": 10419
+      "lines": 10502
     },
     "src/ask": {
       "modules": 21,
-      "lines": 6606
+      "lines": 6660
     },
     "src/board": {
       "modules": 24,
-      "lines": 7959
+      "lines": 7973
     },
     "src/channels": {
       "modules": 12,
-      "lines": 2247
+      "lines": 2309
     },
     "src/core": {
       "modules": 5,
@@ -196,7 +196,7 @@
     },
     "src/jobs": {
       "modules": 25,
-      "lines": 7588
+      "lines": 8012
     },
     "src/machines": {
       "modules": 9,
@@ -204,11 +204,11 @@
     },
     "src/main": {
       "modules": 4,
-      "lines": 923
+      "lines": 977
     },
     "src/mirror": {
-      "modules": 11,
-      "lines": 3369
+      "modules": 12,
+      "lines": 3462
     },
     "src/ops": {
       "modules": 18,
@@ -232,7 +232,7 @@
     },
     "src/security": {
       "modules": 12,
-      "lines": 2462
+      "lines": 2514
     },
     "src/skilleval": {
       "modules": 8,
@@ -311,36 +311,36 @@
       "lines": 632
     },
     {
+      "path": "src/jobs/heartbeat.ts",
+      "fanIn": 8,
+      "fanOut": 6,
+      "lines": 659
+    },
+    {
       "path": "src/providers/shortage.ts",
       "fanIn": 8,
       "fanOut": 0,
       "lines": 12
     },
     {
+      "path": "src/security/secrets.ts",
+      "fanIn": 8,
+      "fanOut": 1,
+      "lines": 76
+    },
+    {
       "path": "src/ask/reask.ts",
       "fanIn": 7,
       "fanOut": 0,
-      "lines": 405
-    },
-    {
-      "path": "src/board/masterqueue.ts",
-      "fanIn": 7,
-      "fanOut": 12,
-      "lines": 784
-    },
-    {
-      "path": "src/core/effect-runtime.ts",
-      "fanIn": 7,
-      "fanOut": 1,
-      "lines": 743
+      "lines": 428
     }
   ],
   "topFanOut": [
     {
       "path": "src/main.ts",
-      "fanOut": 148,
+      "fanOut": 149,
       "fanIn": 0,
-      "lines": 8994
+      "lines": 9077
     },
     {
       "path": "src/board/masterqueue-render.ts",
@@ -376,19 +376,19 @@
       "path": "src/jobs/omp.ts",
       "fanOut": 11,
       "fanIn": 3,
-      "lines": 1015
+      "lines": 1354
+    },
+    {
+      "path": "src/main/pane-inspect.ts",
+      "fanOut": 11,
+      "fanIn": 1,
+      "lines": 381
     },
     {
       "path": "src/machines/registry.ts",
       "fanOut": 9,
       "fanIn": 2,
       "lines": 871
-    },
-    {
-      "path": "src/main/pane-inspect.ts",
-      "fanOut": 9,
-      "fanIn": 1,
-      "lines": 358
     },
     {
       "path": "src/runtime/bot-machines.ts",
@@ -406,7 +406,7 @@
       "path": "src/board/stackqueue.ts",
       "fanOut": 8,
       "fanIn": 2,
-      "lines": 257
+      "lines": 271
     },
     {
       "path": "src/router/stackroute.ts",
@@ -552,13 +552,15 @@
     {
       "path": "src/ask/buttonjanitor.ts",
       "cluster": "src/ask",
-      "lines": 340,
+      "lines": 371,
       "imports": [
-        "src/ask/askrows.ts"
+        "src/ask/askrows.ts",
+        "src/mirror/stackjobs.ts"
       ],
       "importedBy": [
         "src/ask/stalebutton.ts",
         "src/main.ts",
+        "src/main/pane-inspect.ts",
         "src/main/pickup-messages.ts"
       ]
     },
@@ -652,7 +654,7 @@
     {
       "path": "src/ask/reask.ts",
       "cluster": "src/ask",
-      "lines": 405,
+      "lines": 428,
       "imports": [],
       "importedBy": [
         "src/ask/ask-repeat.ts",
@@ -1037,7 +1039,7 @@
     {
       "path": "src/board/stackqueue.ts",
       "cluster": "src/board",
-      "lines": 257,
+      "lines": 271,
       "imports": [
         "src/board/masterqueue.ts",
         "src/board/needsyou.ts",
@@ -1087,7 +1089,7 @@
     {
       "path": "src/channels/cleanup.ts",
       "cluster": "src/channels",
-      "lines": 309,
+      "lines": 371,
       "imports": [],
       "importedBy": []
     },
@@ -1665,18 +1667,20 @@
     {
       "path": "src/jobs/heartbeat.ts",
       "cluster": "src/jobs",
-      "lines": 582,
+      "lines": 659,
       "imports": [
         "src/config.ts",
         "src/core/session-store.ts",
         "src/mirror/hostlabel.ts",
         "src/providers/shortage.ts",
-        "src/security/redact.ts"
+        "src/security/redact.ts",
+        "src/security/secrets.ts"
       ],
       "importedBy": [
         "src/board/stackqueue.ts",
         "src/jobs/diagnose.ts",
         "src/jobs/handoff.ts",
+        "src/jobs/jobinspect.ts",
         "src/jobs/omp.ts",
         "src/main.ts",
         "src/mirror/mirror-progress.ts",
@@ -1686,8 +1690,9 @@
     {
       "path": "src/jobs/jobinspect.ts",
       "cluster": "src/jobs",
-      "lines": 146,
+      "lines": 154,
       "imports": [
+        "src/jobs/heartbeat.ts",
         "src/jobs/quickreply.ts",
         "src/mirror/hostlabel.ts",
         "src/security/redact.ts",
@@ -1765,7 +1770,7 @@
     {
       "path": "src/jobs/omp.ts",
       "cluster": "src/jobs",
-      "lines": 1015,
+      "lines": 1354,
       "imports": [
         "src/config.ts",
         "src/core/model-resolver.ts",
@@ -2036,7 +2041,7 @@
     {
       "path": "src/main.ts",
       "cluster": "src",
-      "lines": 8994,
+      "lines": 9077,
       "imports": [
         "src/ask/answershadow.ts",
         "src/ask/approvals.ts",
@@ -2127,6 +2132,7 @@
         "src/mirror/hostlabel.ts",
         "src/mirror/mirror.ts",
         "src/mirror/panestop.ts",
+        "src/mirror/stackjobs.ts",
         "src/mirror/statuskeeper.ts",
         "src/mirror/statusreply.ts",
         "src/mirror/stopsync.ts",
@@ -2192,7 +2198,7 @@
     {
       "path": "src/main/board-helpers.ts",
       "cluster": "src/main",
-      "lines": 142,
+      "lines": 173,
       "imports": [
         "src/board/masterqueue-types.ts",
         "src/board/runningcollapse.ts",
@@ -2201,7 +2207,8 @@
         "src/mirror/mirror-types.ts"
       ],
       "importedBy": [
-        "src/main.ts"
+        "src/main.ts",
+        "src/main/pane-inspect.ts"
       ]
     },
     {
@@ -2218,12 +2225,14 @@
     {
       "path": "src/main/pane-inspect.ts",
       "cluster": "src/main",
-      "lines": 358,
+      "lines": 381,
       "imports": [
+        "src/ask/buttonjanitor.ts",
         "src/board/masterqueue-types.ts",
         "src/jobs/jobinspect.ts",
         "src/jobs/quickreply.ts",
         "src/jobs/runfeed.ts",
+        "src/main/board-helpers.ts",
         "src/mirror/mirror-types.ts",
         "src/mirror/panestop.ts",
         "src/mirror/stopsync.ts",
@@ -2283,7 +2292,7 @@
     {
       "path": "src/mirror/mirror-overflow.ts",
       "cluster": "src/mirror",
-      "lines": 187,
+      "lines": 188,
       "imports": [
         "src/channels/archivelimit.ts",
         "src/config.ts",
@@ -2313,7 +2322,7 @@
     {
       "path": "src/mirror/mirror-progress.ts",
       "cluster": "src/mirror",
-      "lines": 148,
+      "lines": 152,
       "imports": [
         "src/jobs/heartbeat.ts",
         "src/mirror/hostlabel.ts",
@@ -2372,12 +2381,22 @@
     {
       "path": "src/mirror/panestop.ts",
       "cluster": "src/mirror",
-      "lines": 247,
+      "lines": 248,
       "imports": [],
       "importedBy": [
         "src/board/stackqueue.ts",
         "src/main.ts",
         "src/main/pane-inspect.ts"
+      ]
+    },
+    {
+      "path": "src/mirror/stackjobs.ts",
+      "cluster": "src/mirror",
+      "lines": 87,
+      "imports": [],
+      "importedBy": [
+        "src/ask/buttonjanitor.ts",
+        "src/main.ts"
       ]
     },
     {
@@ -3148,7 +3167,7 @@
     {
       "path": "src/security/authdrops.ts",
       "cluster": "src/security",
-      "lines": 181,
+      "lines": 229,
       "imports": [
         "src/format/mention.ts"
       ],
@@ -3234,7 +3253,7 @@
     {
       "path": "src/security/secretdrop.ts",
       "cluster": "src/security",
-      "lines": 528,
+      "lines": 532,
       "imports": [
         "src/ops/tailscale-serve.ts",
         "src/security/secretfields.ts"
@@ -3275,6 +3294,7 @@
         "src/format/chartrender.ts",
         "src/format/outbound.ts",
         "src/format/tablerender.ts",
+        "src/jobs/heartbeat.ts",
         "src/jobs/jobinspect.ts",
         "src/main.ts",
         "src/main/pane-inspect.ts"
@@ -3652,6 +3672,11 @@
       "from": "src/ask/buttonjanitor.ts",
       "to": "src/ask/askrows.ts",
       "typeOnly": false
+    },
+    {
+      "from": "src/ask/buttonjanitor.ts",
+      "to": "src/mirror/stackjobs.ts",
+      "typeOnly": true
     },
     {
       "from": "src/ask/decider-format.ts",
@@ -4559,6 +4584,16 @@
       "typeOnly": false
     },
     {
+      "from": "src/jobs/heartbeat.ts",
+      "to": "src/security/secrets.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/jobs/jobinspect.ts",
+      "to": "src/jobs/heartbeat.ts",
+      "typeOnly": false
+    },
+    {
       "from": "src/jobs/jobinspect.ts",
       "to": "src/jobs/quickreply.ts",
       "typeOnly": false
@@ -5260,6 +5295,11 @@
     },
     {
       "from": "src/main.ts",
+      "to": "src/mirror/stackjobs.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
       "to": "src/mirror/statuskeeper.ts",
       "typeOnly": false
     },
@@ -5585,8 +5625,13 @@
     },
     {
       "from": "src/main/pane-inspect.ts",
+      "to": "src/ask/buttonjanitor.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main/pane-inspect.ts",
       "to": "src/board/masterqueue-types.ts",
-      "typeOnly": true
+      "typeOnly": false
     },
     {
       "from": "src/main/pane-inspect.ts",
@@ -5601,6 +5646,11 @@
     {
       "from": "src/main/pane-inspect.ts",
       "to": "src/jobs/runfeed.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main/pane-inspect.ts",
+      "to": "src/main/board-helpers.ts",
       "typeOnly": false
     },
     {

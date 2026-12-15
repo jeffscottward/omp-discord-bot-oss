@@ -17,8 +17,9 @@
  */
 import { chmodSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { ASK_AGAIN_PREFIX, ASK_DELETE_PREFIX, AUTODEC_PREFIX } from "./askrows.ts";
+import type { StackJobRecord } from "../mirror/stackjobs.ts";
 
-export type JanitorKind = "ask" | "approval" | "secret-form";
+export type JanitorKind = "ask" | "approval" | "secret-form" | "stack-job";
 
 export interface JanitorTarget {
   kind: JanitorKind;
@@ -40,6 +41,7 @@ export const JANITOR_LINES: Record<JanitorKind, string> = {
   approval: "-# ⌛ Closed: this approval is no longer pending.",
   // Neutral on purpose: the form may have expired or its secret may have been saved (and the receipt edit failed).
   "secret-form": "-# ⌛ This form link no longer works.",
+  "stack-job": "-# ✅ Ended: this job is no longer running.",
 };
 /** Same wording as editExpiredMenus in main.ts, without the age (the janitor does not know when the owner saw it). */
 export const EXPIRED_LINE = "⌛ Expired (not answered) · tap 🔁 Ask again for a fresh menu.";
@@ -80,6 +82,27 @@ export function strippedRows(rows: readonly unknown[]): Comp[] | null {
     .filter((r): r is Comp => !!r && (!r.components || r.components.length > 0));
 }
 
+/**
+ * Remove only the component matching `customId` from `rows` (keeping sibling buttons such as Scrollback/Inspect
+ * intact), dropping rows left empty. Returns null when `customId` is not present.
+ */
+export function stripButtonById(rows: readonly unknown[], customId: string): Comp[] | null {
+  if (!customId) return null;
+  const api = rows.map(toApi);
+  let removed = false;
+  const keep = (c: Comp): boolean => {
+    if (c.custom_id === customId) {
+      removed = true;
+      return false;
+    }
+    return true;
+  };
+  const next = api
+    .map((r) => (r.components ? { ...r, components: r.components.filter(keep) } : keep(r) ? r : null))
+    .filter((r): r is Comp => !!r && (!r.components || r.components.length > 0));
+  return removed ? next : null;
+}
+
 /** `content` with `line` added on its own line (once), shortened so the whole stays within 2000 characters. */
 export function withLine(content: string, line: string): string {
   if (content.includes(line)) return content;
@@ -101,6 +124,10 @@ export interface JanitorRecords {
   secretForms: { channelId: string; messageId: string }[];
   /** Message ids of forms still open (waiting drops). */
   liveForms: Set<string>;
+  /** Fallback `/stack-job` messages carrying a `❌ Stop` button (stack-jobs.json). */
+  stackJobs?: readonly StackJobRecord[];
+  /** Return true while the tracked `/stack-job` pane is still running (or inside its startup grace window). */
+  isStackJobLive?: (job: StackJobRecord) => boolean;
   /** Message ids already handled by an earlier sweep. */
   done: Set<string>;
   now?: number;
@@ -136,6 +163,10 @@ export function janitorTargets(r: JanitorRecords): JanitorTarget[] {
   for (const f of r.secretForms) {
     if (r.liveForms.has(f.messageId)) continue;
     add({ kind: "secret-form", channelId: f.channelId, messageId: f.messageId, ref: f.messageId });
+  }
+  for (const sj of r.stackJobs ?? []) {
+    if (!r.isStackJobLive || r.isStackJobLive(sj)) continue;
+    add({ kind: "stack-job", channelId: sj.channelId, messageId: sj.messageId, ref: `${sj.machine}:${sj.paneId}` });
   }
   return [...out.values()];
 }
@@ -335,6 +366,6 @@ export async function runButtonJanitor(
   }
   if (res.done.length || res.failedIds.length || stale.length) saveJanitorState(file, { done, tries: state.tries }, log);
   const by = (k: JanitorKind) => res.stripped.filter((t) => t.kind === k).length;
-  log(`button janitor: checked ${res.checked}, stripped ${res.stripped.length} (ask ${by("ask")}, approval ${by("approval")}, secret-form ${by("secret-form")}), gone ${res.gone}, skipped ${res.skipped}, failed ${res.failed}${givenUp.length ? `, given up after ${JANITOR_MAX_TRIES} passes: ${givenUp.join(", ")}` : ""}`);
+  log(`button janitor: checked ${res.checked}, stripped ${res.stripped.length} (ask ${by("ask")}, approval ${by("approval")}, secret-form ${by("secret-form")}, stack-job ${by("stack-job")}), gone ${res.gone}, skipped ${res.skipped}, failed ${res.failed}${givenUp.length ? `, given up after ${JANITOR_MAX_TRIES} passes: ${givenUp.join(", ")}` : ""}`);
   return res;
 }

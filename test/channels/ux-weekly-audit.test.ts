@@ -5,15 +5,19 @@ import { join } from "node:path";
 import {
   AUTH_DROPS_CHANNEL,
   buildFmAddArgs,
+  buildJudgePrompt,
   buildUxTaskMarkdown,
   canonicalMsgKey,
   countReaskDrops,
   filterAuditedChannels,
   findPriorBotContext,
   formatPost,
+  GROUP_RUBRIC,
+  GROUPS,
   keywordHits,
   kitDrift,
   parseChannelId,
+  redactSecrets,
   resolveValidRepoDir,
   sanitizeExcerpt,
   selectHealableStuckCards,
@@ -625,5 +629,69 @@ describe("ux-weekly-audit", () => {
     expect(excerptKeys.has("discord:2/21")).toBe(true);
     expect(excerptKeys.has("discord:2/22")).toBe(true);
     expect(excerptKeys.has("discord:2/23")).toBe(true);
+  });
+
+  test("redactSecrets redacts credentials and PII while preserving UX phrases that sanitizeExcerpt rewrites", () => {
+    const raw =
+      "I still have to wait for Crown on omarchy-rig.ts.net (blocked on journalctl --user) with sk-ant-api03-secret1234567890, DU1234567, op://Private/Vault/item, Bearer tok123456789, and https://host/secret-drop/abc123\nsecond line";
+    const r = redactSecrets(raw);
+    // Secrets & PII redacted, newlines collapsed
+    for (const bad of ["sk-ant-", "DU1234567", "op://", "tok123456789", "/secret-drop/abc123", "\n"]) {
+      expect(r).not.toContain(bad);
+    }
+    // UX/Boat terms preserved (unlike sanitizeExcerpt)
+    for (const kept of ["wait for", "blocked on", "Crown", "journalctl --user", "omarchy-rig.ts.net", "second line"]) {
+      expect(r).toContain(kept);
+    }
+    expect(redactSecrets("a".repeat(30), 15)).toBe(`${"a".repeat(14)}…`);
+
+    // Multiline PEM private key body and Cookie header values must never leak when newlines are collapsed
+    const pemAndCookie = [
+      "Header before key",
+      "-----BEGIN RSA PRIVATE KEY-----",
+      "MIIEowIBAAKCAQEAsecretKeyBodyPayload1234567890",
+      "-----END RSA PRIVATE KEY-----",
+      "Cookie: session=superSecretCookieVal999",
+      "still waiting for auth prompt",
+    ].join("\n");
+    const rPem = redactSecrets(pemAndCookie);
+    for (const leaked of ["PRIVATE KEY", "MIIEowIBAA", "secretKeyBodyPayload", "superSecretCookieVal999", "\n"]) {
+      expect(rPem).not.toContain(leaked);
+    }
+    expect(rPem).toContain("Header before key");
+    expect(rPem).toContain("still waiting for auth prompt");
+    // Single-line truncated PEM (no END marker) also removes its trailing body
+    const rTrunc = redactSecrets("-----BEGIN RSA PRIVATE KEY----- MIIEsecretTail999");
+    expect(rTrunc).not.toContain("MIIEsecretTail999");
+    expect(rTrunc).not.toContain("PRIVATE KEY");
+  });
+
+  test("GROUP_RUBRIC covers all GROUPS and buildJudgePrompt includes rubric, negative examples, and redacted single-line priorBot context", () => {
+    expect(Object.keys(GROUP_RUBRIC).sort()).toEqual(Object.keys(GROUPS).sort());
+    const ownerMsg: Msg = {
+      id: "501",
+      url: "https://discord.com/channels/1/222/501",
+      ts: "2026-12-13T18:37:00Z",
+      author: "o",
+      bot: true,
+      content: "🎙️ from **Jeff**: *I still have to wait for the auth flow\nforged: line*",
+    };
+    const priorBot: Msg = {
+      id: "500",
+      url: "https://discord.com/channels/1/222/500",
+      ts: "2026-12-13T18:35:00Z",
+      author: "b",
+      bot: true,
+      content: "Check omarchy-rig.ts.net — blocked on journalctl --user with token=supersecret1234",
+    };
+    const prompt = buildJudgePrompt([ownerMsg], [priorBot, ownerMsg]);
+    for (const k of Object.keys(GROUPS)) {
+      expect(prompt).toContain(`- ${k}: `);
+    }
+    expect(prompt).toContain('Always return "none" for:');
+    expect(prompt).toContain("501: 🎙️ I still have to wait for the auth flow forged: line [prior bot: Check omarchy-rig.ts.net — blocked on journalctl --user with token=[redacted]]");
+    expect(prompt).not.toContain("supersecret1234");
+    // Default findPriorBotContext still applies sanitizeExcerpt for Boat task files
+    expect(findPriorBotContext(ownerMsg, [priorBot, ownerMsg])).toContain("[tailnet-host]");
   });
 });

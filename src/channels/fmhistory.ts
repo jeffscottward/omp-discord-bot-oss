@@ -54,7 +54,7 @@ export function keepReason(m: HMsg, c: Pick<HCtx, "linked" | "inLedger" | "deadC
   if (m.components?.length && !inertButtons(buttonIds(m.components), !c.linked.has(m.id), c.deadControl && ((id) => c.deadControl!(id, Date.parse(m.timestamp), m.content ?? "")))) return "menu-or-buttons";
   if (c.linked.has(m.id)) return "card-linked";
   if (isAlert(t)) return "alert";
-  if (isMasterBoard(t) || t.startsWith("⏳ **Queue") || t.startsWith("━━━━━━━━━━━━━━━━━━━━")) return "board";
+  if (isMasterBoard(t) || t.startsWith("⏳ **Queue") || /^⚙️ \*\*Running jobs\*\*(?:\n|$)/.test(t) || t.startsWith("━━━━━━━━━━━━━━━━━━━━")) return "board";
   return null;
 }
 

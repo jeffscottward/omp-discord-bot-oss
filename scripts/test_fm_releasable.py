@@ -919,6 +919,67 @@ class UxAuditQRegressionTests(unittest.TestCase):
         self.assertTrue(fm_releasable.is_entry_latched({"postFailedMs": OFF_HOURS_MS}, now_ms=OFF_HOURS_MS + 60_000, include_failed=True))
         self.assertFalse(fm_releasable.is_entry_latched({"postFailedMs": OFF_HOURS_MS}, now_ms=OFF_HOURS_MS + 7 * 3600_000, include_failed=True))
 
+    def test_ux_audit_c_partial_isolate_off_surfaces_menu_and_transitions_with_partial_from(self):
+        c_iso = {
+            "id": "gr-simbox-iso",
+            "s": "partial",
+            "t": "Install simbox on rig",
+            "n": "🧾 Receipt blocked (12-11 12:16): Needs host run [waits for host run outside sandbox]",
+            "cts": OFF_HOURS_MS + 120_000,
+        }
+        v = fm_releasable.classify_card(
+            c_iso,
+            gates=[{"rule": "isolate-off", "kind": "fix", "clears": "owner", "reason": fm_gates.ISOLATE_OFF_TRACE_MSG}],
+            now_s=OFF_HOURS_MS / 1000,
+        )
+        self.assertEqual(v["verdict"], "surface-menu")
+        self.assertEqual(v["rule"], "isolate-off")
+
+        # SVG badge uses "Release & Start" for isolate-off.
+        svg = fm_releasable.build_releasable_svg(c_iso, "isolate-off", fm_gates.ISOLATE_OFF_TRACE_MSG)
+        self.assertIn("Release &amp; Start", svg)
+
+        # Latch resets when partial isolate-off card returns with newer cts and no q/action.
+        led = {"gr-simbox-iso": {"askedMs": OFF_HOURS_MS, "rule": "isolate-off", "reason": "old"}}
+        gates_out = {"gr-simbox-iso": {"gates": [{"rule": "isolate-off", "kind": "fix", "clears": "owner", "reason": fm_gates.ISOLATE_OFF_TRACE_MSG}]}}
+        due = fm_releasable.releasable_menu_due([c_iso], [], [], gates_out, {}, led, OFF_HOURS_MS + 180_000)
+        self.assertEqual([x[0]["id"] for x in due], ["gr-simbox-iso"])
+
+        # ask_releasable passes --from planned,backlog,partial so partial cards do not fail MOVED.
+        class _Resp:
+            def __init__(self, body):
+                self._b = json.dumps(body).encode("utf-8")
+            def read(self):
+                return self._b
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+
+        fm_calls = []
+        real_run = fm_releasable.subprocess.run
+        def fake_run(argv, **kw):
+            if argv and argv[0] == "fm":
+                fm_calls.append(argv)
+                return mock.Mock(returncode=0, stdout="", stderr="")
+            return real_run(argv, **kw)
+
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(fm_releasable.subprocess, "run", side_effect=fake_run):
+            led2 = {}
+            res = fm_releasable.ask_releasable(
+                [(c_iso, "isolate-off", fm_gates.ISOLATE_OFF_TRACE_MSG, "")],
+                led2,
+                dry_run=False,
+                visual_dir=td,
+                now_ms_fn=lambda: OFF_HOURS_MS,
+                opener=lambda r, timeout=60: _Resp({"asks": [{"questions": [{"url": "https://discord.com/channels/1/2/99"}]}]}),
+            )
+            self.assertEqual(len(res), 1)
+            set_call = next(a for a in fm_calls if len(a) > 1 and a[1] == "set")
+            self.assertIn("--from", set_call)
+            from_val = set_call[set_call.index("--from") + 1]
+            self.assertIn("partial", from_val.split(","))
+
 
 if __name__ == "__main__":
     unittest.main()

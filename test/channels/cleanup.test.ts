@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { asksOwner, classify, crossCheckUnsure, dueForAsk, extractPrMrRefs, hasCaveat, inferPrMrFromSlug, matchTrackerItems, paneBusy, percentile, sessionEnded, trackerOpen } from "../../src/channels/cleanup.ts";
+import { buildIdleArchiveAskBlock, asksOwner, classify, crossCheckUnsure, dueForAsk, extractPrMrRefs, hasCaveat, idleArchiveMenuSurfaced, inferPrMrFromSlug, matchTrackerItems, MAX_IDLE_ARCHIVE_CHANNELS, paneBusy, percentile, sessionEnded, trackerOpen } from "../../src/channels/cleanup.ts";
+import { dropRepeatedQuestions } from "../../src/ask/ask-repeat.ts";
+import { findAnswered, saysNew } from "../../src/ask/reask.ts";
+import { AskStore } from "../../src/ask/ask.ts";
 
 const H = 3_600_000;
 const base = { name: "rig-github-x", idleMs: 30 * H, thresholdMs: 24 * H, lastFromOwner: false, lastText: "Done. Report posted.", agentStatus: "idle", busy: false, ended: true };
@@ -209,5 +212,83 @@ describe("cleanup", () => {
       number: 411,
     });
     expect(inferPrMrFromSlug("🤖-openbb-iv-caveat", "git@github.com:org/repo.git")).toBeNull();
+  });
+
+  test("buildIdleArchiveAskBlock scopes daily batches, sets deletion gate, caps at 23, and avoids answered drops while deduping identical open batches", () => {
+    const now = Date.UTC(2026, 11, 14, 15, 5, 0);
+    const many = Array.from({ length: 30 }, (_, i) => ({ channelId: String(2000 + i), name: `rig-github-ch-${i}` }));
+    const capped = buildIdleArchiveAskBlock(many, now);
+    const q = capped.questions[0];
+    expect(q.id.length).toBeLessThanOrEqual(40);
+    expect(q.id).toMatch(/^idle-archive-20261214-[0-9a-f]{6}$/);
+    expect(q.gate).toBe("deletion");
+    expect(q.multi).toBe(true);
+    expect(q.options).toHaveLength(MAX_IDLE_ARCHIVE_CHANNELS + 1);
+    expect(q.options.at(-1)).toBe("None, keep all");
+    expect(saysNew(q.question)).toBe(true);
+
+    // Deterministic hash regardless of input ordering
+    const b1 = buildIdleArchiveAskBlock(
+      [
+        { channelId: "200", name: "ch-b" },
+        { channelId: "100", name: "ch-a" },
+      ],
+      now,
+    ).questions[0];
+    const b2 = buildIdleArchiveAskBlock(
+      [
+        { channelId: "100", name: "ch-a" },
+        { channelId: "200", name: "ch-b" },
+      ],
+      now,
+    ).questions[0];
+    expect(b1.id).toBe(b2.id);
+    expect(b1.question).toBe(b2.question);
+
+    // Distinct same-day batch with equal channel count gets a distinct hash in both id and question
+    const b3 = buildIdleArchiveAskBlock(
+      [
+        { channelId: "300", name: "ch-c" },
+        { channelId: "400", name: "ch-d" },
+      ],
+      now,
+    ).questions[0];
+    expect(b3.id).not.toBe(b1.id);
+    expect(b3.question).not.toBe(b1.question);
+
+    // Integration with AskStore + dropRepeatedQuestions + findAnswered:
+    // 1) Yesterday's answered idle-archive does NOT drop today's batch
+    const store = new AskStore();
+    const prev = store.create(
+      "1450000000025165824",
+      [{ id: "idle-archive", question: "Which of these idle channels may I archive (and close their Herdr tabs when idle)?", options: ["old-ch", "None, keep all"], multi: true }],
+      now - 86_400_000,
+    );
+    store.recordMessage(prev.setId, 0, "m-prev");
+    store.answer(AskStore.customId(prev.setId, 0), ["1"], now - 86_000_000);
+    expect(findAnswered(b1, store.answeredQuestions(7 * 86_400_000, now), now)).toBeNull();
+    expect(dropRepeatedQuestions([b1], store.openSets(), store.answeredSets()).keep).toHaveLength(1);
+
+    // 2) Identical open batch still dedupes in openQ; distinct same-day equal-count batch does NOT collide
+    const open = store.create("1450000000025165824", [b1], now);
+    store.recordMessage(open.setId, 0, "m-open");
+    const dup = dropRepeatedQuestions([b2], store.openSets(), store.answeredSets());
+    expect(dup.keep).toHaveLength(0);
+    expect(dup.repeated).toHaveLength(1);
+    expect(dup.repeated[0]?.messageId).toBe("m-open");
+
+    const distinct = dropRepeatedQuestions([b3], store.openSets(), store.answeredSets());
+    expect(distinct.keep).toHaveLength(1);
+    expect(distinct.repeated).toHaveLength(0);
+  });
+
+  test("idleArchiveMenuSurfaced accepts asks/stillOpen and rejects alreadyAnswered/decided/empty", () => {
+    expect(idleArchiveMenuSurfaced({ ok: true, asks: [{ setId: "s1", questions: [{ id: "q", url: "https://discord.com/channels/1/2/3" }] }] })).toBe(true);
+    expect(idleArchiveMenuSurfaced({ ok: true, stillOpen: [{ question: "x", url: "https://discord.com/channels/1/2/3" }] })).toBe(true);
+    expect(idleArchiveMenuSurfaced({ ok: true, alreadyAnswered: [{ question: "x", answer: ["None"], url: "https://discord.com/channels/1/2/3" }] })).toBe(false);
+    expect(idleArchiveMenuSurfaced({ ok: true, decided: [{ setId: "s1", id: "q", question: "x", choice: "delegate", kind: "delegate", url: "https://discord.com/channels/1/2/3" }] })).toBe(false);
+    expect(idleArchiveMenuSurfaced({ ok: true, asks: [] })).toBe(false);
+    expect(idleArchiveMenuSurfaced({ ok: false, asks: [{ setId: "s1", questions: [{ id: "q", url: "https://discord.com/channels/1/2/3" }] }] })).toBe(false);
+    expect(idleArchiveMenuSurfaced(null)).toBe(false);
   });
 });

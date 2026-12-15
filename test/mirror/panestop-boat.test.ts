@@ -33,9 +33,12 @@ describe("panestop Boat vs rig parity", () => {
       " 7890 python3 -c print('fm-boat-worker --pane wB:pPYC')",
       " 8901 ssh rig fm-boat-worker --pane wB:pSSH",
       " 9012 /usr/bin/env python3 /home/user/scripts/fm-boat-worker --env base --pane=wB:p99 --card other",
+      " 9123 /usr/bin/python3 /home/user/scripts/fm-mac-worker --host omarchy-mac --pane wB:p48W --card mac-card",
     ].join("\n");
     expect(boatWorkerPidForPane(ps, "wB:p3QH")).toBe(1234);
     expect(boatWorkerPidForPane(ps, "wB:p99")).toBe(9012);
+    expect(boatWorkerPidForPane(ps, "wB:p48W")).toBe(9123);
+    expect(boatWorkerPidForPane(ps, "mac-card")).toBe(9123);
     expect(boatWorkerPidForPane(ps, "wB:pOTHER")).toBeNull();
     expect(boatWorkerPidForPane(ps, "wB:pGREP")).toBeNull();
     expect(boatWorkerPidForPane(ps, "wB:pPYC")).toBeNull();

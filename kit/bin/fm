@@ -1125,46 +1125,168 @@ def derive_place(why, note, place, root=None, caller_repo=None, title=""):
     def _scan_root_names():
         names = {}
         try:
-            for cat in os.listdir(root):
-                cd = os.path.join(root, cat)
-                if os.path.isdir(cd) and not cat.startswith("."):
-                    for r in os.listdir(cd):
-                        if "-wt-" not in r and os.path.exists(os.path.join(cd, r, ".git")):
-                            names.setdefault(r.lower(), []).append(os.path.realpath(os.path.join(cd, r)))
+            for entry in sorted(os.listdir(root)):
+                if entry.startswith("."):
+                    continue
+                ed = os.path.join(root, entry)
+                if not os.path.isdir(ed):
+                    continue
+                if "-wt-" not in entry.lower() and os.path.isdir(os.path.join(ed, ".git")):
+                    names.setdefault(entry.lower(), []).append(os.path.realpath(ed))
+                    continue
+                for r in sorted(os.listdir(ed)):
+                    if "-wt-" not in r.lower() and os.path.isdir(os.path.join(ed, r, ".git")):
+                        names.setdefault(r.lower(), []).append(os.path.realpath(os.path.join(ed, r)))
         except OSError:
             pass
         return names
 
     if "repo" not in place:
+        remotes = fm_repo_route.build_remote_index(root)
+        names = _scan_root_names()
+        unique_idx = {k: v[0] for k, v in names.items() if len(v) == 1}
         if excl_proj:
-            # Card autogrind-route-ci-config-to-rig: bind to the excluded repo if cloned, never a downstream repo.
-            names = _scan_root_names()
-            excl_name = excl_proj.rsplit("/", 1)[-1].lower()
-            if len(names.get(excl_name, [])) == 1:
-                out["repo"] = names[excl_name][0]
+            # Card autogrind-route-ci-config-to-rig & fmspawn-wrong-repo-gr-os-1214: bind to the excluded GitLab repo
+            # by org+host when cloned (falling back to unique basename for remote-less local repos), never a downstream repo.
+            excl_org, excl_name = excl_proj.rsplit("/", 1) if "/" in excl_proj else ("", excl_proj)
+            excl_top, excl_conf = fm_repo_route.resolve_remote_spec(
+                excl_org.lower(), excl_name.lower(), remotes, idx=unique_idx, host_hint="gitlab-rig"
+            )
+            if excl_top and not excl_conf:
+                out["repo"] = fm_repo_route._norm(excl_top)
         else:
-            path_hits = []
-            for p in _REPO_PATH_RE.findall(blob):
-                rp = os.path.realpath(os.path.expanduser(p.rstrip(".")))
-                if "-wt-" in os.path.basename(rp):
-                    continue  # a worktree is never a card repo (repo_choice cannot start it; review finding 1)
-                if os.path.exists(os.path.join(rp, ".git")) and rp not in path_hits:
-                    path_hits.append(rp)
-            path_ambiguous = False
-            if path_hits:
-                picked = fm_repo_route.resolve_multi_repo(blob, path_hits, caller_repo=caller_repo)
-                if picked:
-                    out["repo"] = picked
-                elif len(fm_repo_route.remaining_candidates(blob, path_hits, caller_repo=caller_repo)) > 1:
-                    path_ambiguous = True  # fail closed: do not let bare-name scan drop duplicate-basename full paths
-            if "repo" not in out and not path_ambiguous and why:
-                names = _scan_root_names()
-                hits = {names[w][0] for w in re.findall(r"[a-z0-9][a-z0-9._-]*[a-z0-9]", why.lower())
-                        if len(names.get(w, [])) == 1}
-                if hits:
-                    picked = fm_repo_route.resolve_multi_repo(blob, hits, caller_repo=caller_repo)
+            # Explicit `Repo: <url|org/repo|[host] repo>` in why (fallback to note): resolve by org+host and fail closed.
+            explicit_remote_failed = False
+            why_inline = fm_repo_route.find_inline_repo_specs(why) if why else []
+            if not why_inline and note:
+                why_inline = fm_repo_route.find_inline_repo_specs(note)
+            if why_inline:
+                in_hits = set()
+                for _raw_v, spec in why_inline:
+                    if spec is None:
+                        explicit_remote_failed = True
+                        break
+                    hh, org, repo_nm = spec
+                    rep, conf = fm_repo_route.resolve_remote_spec(
+                        org, repo_nm, remotes, idx=unique_idx, host_hint=hh
+                    )
+                    if conf or not rep:
+                        explicit_remote_failed = True
+                        break
+                    in_hits.add(fm_repo_route._norm(rep))
+                if not explicit_remote_failed and len(in_hits) == 1:
+                    cand = next(iter(in_hits))
+                    if caller_repo and cand == fm_repo_route._norm(caller_repo):
+                        explicit_remote_failed = True
+                    else:
+                        out["repo"] = cand
+                elif len(in_hits) > 1:
+                    explicit_remote_failed = True
+
+            if "repo" not in out and not explicit_remote_failed:
+                path_hits = []
+                for p in _REPO_PATH_RE.findall(blob):
+                    rp = os.path.realpath(os.path.expanduser(p.rstrip(".")))
+                    if "-wt-" in os.path.basename(rp):
+                        continue  # a worktree is never a card repo (repo_choice cannot start it; review finding 1)
+                    if os.path.exists(os.path.join(rp, ".git")) and rp not in path_hits:
+                        path_hits.append(rp)
+                path_ambiguous = False
+                if path_hits:
+                    picked = fm_repo_route.resolve_multi_repo(blob, path_hits, caller_repo=caller_repo, remotes=remotes)
                     if picked:
                         out["repo"] = picked
+                    elif len(fm_repo_route.remaining_candidates(blob, path_hits, caller_repo=caller_repo, remotes=remotes)) > 1:
+                        path_ambiguous = True  # fail closed: do not let bare-name scan drop duplicate-basename full paths
+                if "repo" not in out and not path_ambiguous and why:
+                    def _mask_spans(s, spans):
+                        if not spans:
+                            return s
+                        chars = list(s)
+                        for a, b in spans:
+                            for k in range(max(0, a), min(len(chars), b)):
+                                chars[k] = " "
+                        return "".join(chars)
+
+                    hits = set()
+                    work_why = fm_repo_route.strip_negative_spans(why, idx=unique_idx, remotes=remotes)
+                    # Pass 1: remote URLs
+                    u_spans = []
+                    for a, b, u_host, u_org, u_repo in fm_repo_route.extract_remote_urls(work_why):
+                        u_spans.append((a, b))
+                        rep, conf = fm_repo_route.resolve_remote_spec(u_org, u_repo, remotes, idx=unique_idx, host_hint=u_host)
+                        if rep and not conf:
+                            hits.add(fm_repo_route._norm(rep))
+                    work_why = _mask_spans(work_why, u_spans)
+                    # Pass 2: org/repo slugs
+                    rem_norm_map, _ = fm_repo_route._norm_remotes(remotes) if remotes else ({}, {})
+                    s_spans = []
+                    for m in fm_repo_route._ORG_REPO_RE.finditer(work_why):
+                        ns_l = m.group("ns").lower()
+                        repo_slug = m.group("repo").lower()
+                        ns_first = ns_l.split("/", 1)[0]
+                        hh, h_ok = fm_repo_route._merge_host_hints(m.group("host_hint"), m.group("host_hint_after"))
+                        if not h_ok:
+                            s_spans.append((m.start(), m.end()))
+                            continue
+                        if remotes:
+                            rep, conf, any_excl = fm_repo_route._resolve_remote_only_prefix(ns_l, repo_slug, remotes, host_hint=hh)
+                            if rep:
+                                hits.add(fm_repo_route._norm(rep))
+                                s_spans.append((m.start(), m.end()))
+                                continue
+                            if conf or any_excl:
+                                s_spans.append((m.start(), m.end()))
+                                continue
+                        if ns_first in unique_idx:
+                            if hh and rem_norm_map:
+                                spec_first = rem_norm_map.get(fm_repo_route._norm(unique_idx[ns_first]))
+                                if spec_first and not fm_repo_route.host_matches(hh, spec_first[0]):
+                                    s_spans.append((m.start(), m.end()))
+                            continue
+                        if ns_first in fm_repo_route._NON_NAMESPACE_DIRS:
+                            continue
+                        s_spans.append((m.start(), m.end()))
+                        rep, conf = fm_repo_route.resolve_remote_spec(ns_l, repo_slug, remotes, idx=unique_idx, host_hint=hh)
+                        if rep and not conf:
+                            hits.add(fm_repo_route._norm(rep))
+                    work_why = _mask_spans(work_why, s_spans)
+                    # Pass 3: host-prefixed/suffixed bare repo names
+                    h_spans = []
+                    for m in fm_repo_route._HOST_REPO_RE.finditer(work_why):
+                        hh = fm_repo_route.normalize_host_hint(m.group("h1") or m.group("h2"))
+                        repo_nm = (m.group("r1") or m.group("r2")).lower()
+                        if len(repo_nm) < 3 or repo_nm in fm_repo_route._PLATFORM_NOUNS:
+                            continue
+                        if repo_nm not in unique_idx and not fm_repo_route.find_remote_peers(repo_nm, remotes, idx=unique_idx):
+                            continue
+                        h_spans.append((m.start(), m.end()))
+                        rep, conf = fm_repo_route.resolve_remote_spec("", repo_nm, remotes, idx=unique_idx, host_hint=hh)
+                        if rep and not conf:
+                            hits.add(fm_repo_route._norm(rep))
+                    work_why = _mask_spans(work_why, h_spans)
+                    # Pass 4: bare words (including remote peers + remote-less duplicate basenames so collisions fail closed)
+                    for w in re.findall(r"[a-z0-9][a-z0-9._-]*[a-z0-9]", work_why.lower()):
+                        peers = fm_repo_route.find_remote_peers(w, remotes, idx=unique_idx) if remotes else []
+                        if len(names.get(w, [])) > 1:
+                            peer_norms = {fm_repo_route._norm(p) for p in peers}
+                            for dup_p in names[w]:
+                                nd = fm_repo_route._norm(dup_p)
+                                if nd not in rem_norm_map and nd not in peer_norms:
+                                    peers.append(dup_p)
+                                    peer_norms.add(nd)
+                        if len(peers) > 1:
+                            narrowed = fm_repo_route.disambiguate_by_context(blob, peers, remotes)
+                            for p in narrowed:
+                                hits.add(fm_repo_route._norm(p))
+                        elif len(peers) == 1:
+                            hits.add(fm_repo_route._norm(peers[0]))
+                        elif len(names.get(w, [])) == 1:
+                            hits.add(names[w][0])
+                    if hits:
+                        picked = fm_repo_route.resolve_multi_repo(blob, hits, caller_repo=caller_repo, remotes=remotes)
+                        if picked:
+                            out["repo"] = picked
     if excl_proj and fb is not None:
         if "host" not in place:
             out["host"] = "rig"
@@ -1590,6 +1712,23 @@ elif cmd == "set" and len(a) >= 3 and a[2] in STATUSES:
             it.pop("action", None)
         elif not action and a[2] == "running":
             it.pop("action", None)
+            old_q = it.get("q")
+            if old_q:
+                # Card ux-audit-c-20261214: clear answered, auto-decided, or dead q links on running cards
+                # while preserving genuinely live open ask menus.
+                if auto_decision(old_q):
+                    it.pop("q", None)
+                else:
+                    import fm_steps
+                    bdir = fm_steps.bot_state_dir()
+                    has_state = (
+                        os.path.isfile(os.path.join(bdir, "asks.json"))
+                        or os.path.isfile(os.path.join(bdir, "needs-you-steps.json"))
+                    )
+                    if fm_steps.answered_ask(old_q) or (
+                        old_s != "running" and has_state and not fm_steps.live_q(old_q, fm_steps.live_step_ids(union=True))
+                    ):
+                        it.pop("q", None)
         elif not action and old_s in ("waiting", "open") and a[2] in ("planned", "partial", "backlog"):
             if not fm_gates.is_owner_errand(it):
                 it.pop("action", None)

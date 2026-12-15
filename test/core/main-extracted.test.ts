@@ -1,6 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import type { ButtonInteraction } from "discord.js";
-import { buildStackLiveMap, buildSubQueueRows, toActionRows } from "../../src/main/board-helpers.ts";
+import {
+  BOARD_RULE,
+  buildStackLiveMap,
+  buildSubQueueRows,
+  isQueueBoardText,
+  QUEUE_BOARD_HEADER,
+  RUNNING_JOBS_BOARD_HEADER,
+  selectQueueBoardHeader,
+  toActionRows,
+} from "../../src/main/board-helpers.ts";
+import { isStatusCard } from "../../src/mirror/statuskeeper.ts";
 import {
   CARD_DESTROY_NO_PREFIX,
   CARD_DESTROY_OK_PREFIX,
@@ -60,12 +70,21 @@ function fakeButtonInteraction(overrides: Record<string, unknown> = {}) {
     update: [] as unknown[],
     deferUpdate: [] as unknown[],
     channelSend: [] as unknown[],
+    messageEdit: [] as unknown[],
   };
   const i = {
     user: { id: "owner-1" },
     channelId: "ch-1",
     customId: "test:1",
-    message: { author: { id: "bot-1" }, content: "Original", components: [] as unknown[] },
+    isButton: () => true,
+    message: {
+      author: { id: "bot-1" },
+      content: "Original",
+      components: [] as unknown[],
+      edit: async (p: unknown) => {
+        calls.messageEdit.push(p);
+      },
+    },
     channel: {
       send: async (p: unknown) => {
         calls.channelSend.push(p);
@@ -320,6 +339,134 @@ describe("src/main/pane-inspect.ts", () => {
     const badRef = fakeButtonInteraction({ customId: "ps:bad" });
     await handlePaneStop(badRef.i, deps);
     expect(badRef.calls.reply).toHaveLength(1);
+  });
+
+  test("handlePaneStop strips clicked Stop button on non-board messages, keeps siblings, skips live Queue boards, and survives edit failure", async () => {
+    const mirror = fakeMirror([]);
+    const logs: string[] = [];
+    const baseDeps = (text: string, ok: boolean): PaneInspectDeps => ({
+      mirror,
+      fmDir: "/tmp/none",
+      itemsFile: "/tmp/none/items.json",
+      noPings: { allowedMentions: { parse: [] } },
+      quickReplyAllowed: () => true,
+      herdrOn: async () => ({ code: 0, out: "" }),
+      boatStopper: createBoatStopper({
+        mirror,
+        fmDir: "/tmp/none",
+        boatBin: "boat",
+        readBoatLedgerText: () => "",
+        execFileAsync: async () => ({ stdout: "" }),
+      }),
+      log: (m) => logs.push(m),
+      readCards: () => [],
+      stopPaneFn: async () => ({ ok, alreadyStopped: false, text }),
+      stopCardsForPaneFn: async () => [],
+      stopCardByIdFn: async () => [],
+    });
+
+    // 1. Closed pane on fallback /stack-job message: strips Stop button & appends Ended line.
+    const stackJobBtn = fakeButtonInteraction({
+      customId: "ps:rig:wB:p47G",
+      message: {
+        author: { id: "bot-1" },
+        content: "📝 **Terminal job** (fm-spawn): demo",
+        components: [{ type: 1, components: [{ type: 2, custom_id: "ps:rig:wB:p47G", label: "Stop" }] }],
+        edit: async (p: unknown) => {
+          stackJobBtn.calls.messageEdit.push(p);
+        },
+      },
+    });
+    await handlePaneStop(stackJobBtn.i, baseDeps("Pane `wB:p47G` is closed. Nothing to stop.", false));
+    expect(stackJobBtn.calls.messageEdit).toHaveLength(1);
+    expect(stackJobBtn.calls.messageEdit[0]).toMatchObject({
+      content: "📝 **Terminal job** (fm-spawn): demo\n-# ✅ Ended: this job is no longer running.",
+      components: [],
+    });
+
+    // 2. Status message with sibling buttons: strips ONLY clicked Stop, keeps Scrollback & Inspect.
+    const statusBtn = fakeButtonInteraction({
+      customId: "ps:rig:wB:p10",
+      message: {
+        author: { id: "bot-1" },
+        content: "⚙️ Working…",
+        components: [
+          {
+            type: 1,
+            components: [
+              { type: 2, custom_id: "sb:ch-1", label: "Last 40 lines" },
+              { type: 2, custom_id: "ji:c:ch-1", label: "Inspect" },
+              { type: 2, custom_id: "ps:rig:wB:p10", label: "Stop" },
+            ],
+          },
+        ],
+        edit: async (p: unknown) => {
+          statusBtn.calls.messageEdit.push(p);
+        },
+      },
+    });
+    await handlePaneStop(statusBtn.i, baseDeps("🛑 Stop sent", true));
+    expect(statusBtn.calls.messageEdit).toHaveLength(1);
+    expect(statusBtn.calls.messageEdit[0]).toMatchObject({
+      content: "⚙️ Working…\n-# ⏹️ Stopped by owner.",
+      components: [
+        {
+          type: 1,
+          components: [
+            { type: 2, custom_id: "sb:ch-1", label: "Last 40 lines" },
+            { type: 2, custom_id: "ji:c:ch-1", label: "Inspect" },
+          ],
+        },
+      ],
+    });
+
+    // 3. Live Stack Sub-Queue board: NEVER edited or stripped.
+    const boardBtn = fakeButtonInteraction({
+      customId: "ps:rig:wB:p10",
+      message: {
+        author: { id: "bot-1" },
+        content: "━━━━━━━━━━━━━━━━━━━━\n⏳ **Queue**\n⚙️ job A\n⚙️ job B",
+        components: [
+          { type: 1, components: [{ type: 2, custom_id: "ps:rig:wB:p10", label: "Stop A" }] },
+          { type: 1, components: [{ type: 2, custom_id: "ps:rig:wB:p11", label: "Stop B" }] },
+        ],
+        edit: async (p: unknown) => {
+          boardBtn.calls.messageEdit.push(p);
+        },
+      },
+    });
+    await handlePaneStop(boardBtn.i, baseDeps("🛑 Stop sent", true));
+    expect(boardBtn.calls.messageEdit).toHaveLength(0);
+
+    const runningBoardBtn = fakeButtonInteraction({
+      customId: "ps:rig:wB:p10",
+      message: {
+        author: { id: "bot-1" },
+        content: "━━━━━━━━━━━━━━━━━━━━\n⚙️ **Running jobs**\n⚙️ job A\n⚙️ job B",
+        components: [{ type: 1, components: [{ type: 2, custom_id: "ps:rig:wB:p10", label: "Stop A" }] }],
+        edit: async (p: unknown) => {
+          runningBoardBtn.calls.messageEdit.push(p);
+        },
+      },
+    });
+    await handlePaneStop(runningBoardBtn.i, baseDeps("🛑 Stop sent", true));
+    expect(runningBoardBtn.calls.messageEdit).toHaveLength(0);
+
+    // 4. Message edit rejection does not prevent ephemeral reply.
+    const failEdit = fakeButtonInteraction({
+      customId: "ps:rig:wB:p12",
+      message: {
+        author: { id: "bot-1" },
+        content: "📝 **Terminal job** (fm-spawn): gone",
+        components: [{ type: 1, components: [{ type: 2, custom_id: "ps:rig:wB:p12", label: "Stop" }] }],
+        edit: async () => {
+          throw new Error("Unknown Message");
+        },
+      },
+    });
+    await handlePaneStop(failEdit.i, baseDeps("Pane `wB:p12` is closed. Nothing to stop.", false));
+    expect(failEdit.calls.editReply).toHaveLength(1);
+    expect(logs.some((l) => l.includes("pane-stop button strip: Unknown Message"))).toBe(true);
   });
 });
 
@@ -615,5 +762,140 @@ describe("src/main/pickup-messages.ts & src/main/board-helpers.ts", () => {
       ],
     });
     expect(selRows).toHaveLength(1);
+  });
+
+  test("ux-audit-d-20261214: selectQueueBoardHeader, isQueueBoardText, and buildStackLiveMap activeSubagents", () => {
+    expect(selectQueueBoardHeader({ runningCount: 0, waitingCount: 0, stackRunningCount: 3 })).toBe(RUNNING_JOBS_BOARD_HEADER);
+    expect(selectQueueBoardHeader({ runningCount: 1, waitingCount: 0, stackRunningCount: 3 })).toBe(QUEUE_BOARD_HEADER);
+    expect(selectQueueBoardHeader({ runningCount: 0, waitingCount: 1, stackRunningCount: 3 })).toBe(QUEUE_BOARD_HEADER);
+    expect(selectQueueBoardHeader({ runningCount: 0, waitingCount: 0, stackRouterCount: 1, stackRunningCount: 3 })).toBe(QUEUE_BOARD_HEADER);
+    expect(selectQueueBoardHeader({ runningCount: 0, waitingCount: 0, stackRunningCount: 0 })).toBe(QUEUE_BOARD_HEADER);
+
+    const stackBoard = `${BOARD_RULE}\n${RUNNING_JOBS_BOARD_HEADER}\n———————————\n⚙️ 🖥️ Daily Sweep`;
+    expect(isQueueBoardText(stackBoard)).toBe(true);
+    expect(isQueueBoardText(RUNNING_JOBS_BOARD_HEADER)).toBe(true);
+    expect(isQueueBoardText(`${BOARD_RULE}\n${QUEUE_BOARD_HEADER}\n———————————`)).toBe(true);
+    expect(isQueueBoardText("⏳ **Queue**")).toBe(true);
+    // Must not false-positive on mirrored status cards or prose mentioning Running jobs
+    expect(isQueueBoardText("⚙️ **Running jobs** · working · started <t:1:R>")).toBe(false);
+    expect(isQueueBoardText("⚙️ **Running jobs** looks wrong")).toBe(false);
+    expect(isStatusCard(stackBoard)).toBe(false);
+    expect(isStatusCard(RUNNING_JOBS_BOARD_HEADER)).toBe(false);
+
+    const live = buildStackLiveMap(
+      [
+        { id: "c-mirror", s: "running", job: "w1:p2" },
+        { id: "c-done-turn", s: "running", job: "w1:p3" },
+        { id: "c-boat", s: "running", job: "bx_sub" },
+      ],
+      {
+        fmDir: "/tmp/none",
+        entries: [
+          sampleEntry({
+            paneId: "w1:p2",
+            tab: "c-mirror",
+            channelId: "ch-1",
+            progress: {
+              startTs: 1000,
+              lastTs: 2000,
+              count: 5,
+              steps: [],
+              state: "working",
+              lastTool: { ts: 2000, tool: "wait", intent: "", done: false },
+              subagents: [
+                { name: "goldfish", done: false, calls: 2, lastWrite: 2000 },
+                { name: "finished-sub", done: true, calls: 1, lastWrite: 1500 },
+              ],
+            },
+          }),
+          sampleEntry({
+            paneId: "w1:p3",
+            tab: "c-done-turn",
+            channelId: "ch-2",
+            progress: {
+              startTs: 1000,
+              lastTs: 2000,
+              count: 5,
+              steps: [],
+              state: "done",
+              subagents: [{ name: "stale-sub", done: false, calls: 1, lastWrite: 1500 }],
+            },
+          }),
+        ],
+        herdrSnapshot: () => ({ boat: new Set(["bx_sub"]), boatModels: new Map() }),
+        loadFeedFn: () => ({
+          cards: {
+            "c-boat": {
+              card: "c-boat",
+              host: "boat",
+              ts: 2000,
+              started: 1000,
+              session: "boat-sess",
+              tools: 5,
+              files: [],
+              event: "PreToolUse",
+              tool: "wait",
+              subagents: [
+                { name: "boat-reviewer", done: false, calls: 3, lastWrite: 2000 },
+                { name: "boat-old", done: true, calls: 1, lastWrite: 1500 },
+              ],
+            },
+          },
+        }),
+      },
+    );
+    expect(live["c-mirror"]?.activeSubagents).toEqual(["goldfish"]);
+    expect(live["c-done-turn"]?.activeSubagents).toBeUndefined();
+    expect(live["c-boat"]?.activeSubagents).toEqual(["boat-reviewer"]);
+
+    // Step 6 review: fe.event === "Stop" never leaks stale subagents into either working-turn fallback or !p branch
+    const stopLive = buildStackLiveMap(
+      [
+        { id: "c-work-stopfe", s: "running", job: "w1:p4" },
+        { id: "c-boat-stopfe", s: "running", job: "bx_stop" },
+      ],
+      {
+        fmDir: "/tmp/none",
+        entries: [
+          sampleEntry({
+            paneId: "w1:p4",
+            tab: "c-work-stopfe",
+            channelId: "ch-4",
+            progress: { startTs: 1000, lastTs: 2000, count: 1, steps: [], state: "working" },
+          }),
+        ],
+        herdrSnapshot: () => ({ boat: new Set(["bx_stop"]), boatModels: new Map() }),
+        loadFeedFn: () => ({
+          cards: {
+            "c-work-stopfe": {
+              card: "c-work-stopfe",
+              host: "rig",
+              ts: 2000,
+              started: 1000,
+              session: "s-work",
+              tools: 2,
+              files: [],
+              tool: null,
+              event: "Stop",
+              subagents: [{ name: "stale-working-sub", done: false, calls: 1, lastWrite: 1500 }],
+            },
+            "c-boat-stopfe": {
+              card: "c-boat-stopfe",
+              host: "boat",
+              ts: 2000,
+              started: 1000,
+              session: "s-boat",
+              tools: 2,
+              files: [],
+              tool: null,
+              event: "Stop",
+              subagents: [{ name: "stale-boat-sub", done: false, calls: 1, lastWrite: 1500 }],
+            },
+          },
+        }),
+      },
+    );
+    expect(stopLive["c-work-stopfe"]?.activeSubagents).toBeUndefined();
+    expect(stopLive["c-boat-stopfe"]?.activeSubagents).toBeUndefined();
   });
 });

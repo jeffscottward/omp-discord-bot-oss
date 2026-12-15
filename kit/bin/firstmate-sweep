@@ -110,6 +110,62 @@ def notify(summary):
         log(f"notify failed: {e}")
 
 
+def _e2big_preflight_env_args(cwd, prompt_text, *, env=None, home=None, now_ms=None, dry=False):
+    """Card fix-agy-e2big-0005-live: if the sweep session's default model is antigravity-cli/* and
+    context + prompt bytes >= threshold (default 80 KB), return `--env OMP_AUTOSTART_ARGS=--model anthropic/claude-opus-5-5`
+    when Anthropic quota is open. Never raises."""
+    try:
+        kit_bin = os.path.dirname(os.path.realpath(__file__))
+        if kit_bin not in sys.path:
+            sys.path.insert(0, kit_bin)
+        import fm_e2big, fm_outcomes
+        eff_env = dict(os.environ if env is None else env)
+        threshold = fm_e2big.e2big_context_threshold(eff_env, warn_prefix="firstmate-sweep")
+        if threshold <= 0 or not cwd:
+            return [], None
+        h = home or HOME
+        default_model = fm_e2big.read_omp_default_model(env=eff_env, home=h)
+        if not fm_e2big.is_antigravity_model(default_model):
+            return [], None
+        prompt_bytes = len((prompt_text or "").encode("utf-8"))
+        ctx_bytes, p_bytes, total_bytes = fm_e2big.total_e2big_bytes(cwd, prompt_bytes, home=h)
+        if total_bytes < threshold:
+            return [], None
+        eff_env.setdefault("FM_PROVIDERS_JSON", os.path.join(HERE, "providers.json"))
+        quota = fm_outcomes.cross_model_quota_status(env=eff_env, now_ms=now_ms)
+        ant_open = quota.get("anthropicOpen")
+        if ant_open is True:
+            info = {
+                "reason": "e2big_preflight_fallback",
+                "contextBytes": ctx_bytes,
+                "promptBytes": p_bytes,
+                "totalBytes": total_bytes,
+                "thresholdBytes": threshold,
+                "fromModel": default_model,
+                "toModel": fm_e2big.JOB_SAFE_MODEL,
+                "cwd": cwd,
+            }
+            log(f"{'DRY ' if dry else ''}e2big_preflight_fallback: context {ctx_bytes} B + prompt {p_bytes} B = "
+                f"{total_bytes} B >= {threshold} B in {cwd}; switching {default_model} -> {fm_e2big.JOB_SAFE_MODEL}")
+            return ["--env", f"OMP_AUTOSTART_ARGS=--model {fm_e2big.JOB_SAFE_MODEL}"], info
+        info = {
+            "reason": "e2big_preflight_skipped",
+            "contextBytes": ctx_bytes,
+            "promptBytes": p_bytes,
+            "totalBytes": total_bytes,
+            "thresholdBytes": threshold,
+            "fromModel": default_model,
+            "anthropicOpen": ant_open,
+            "cwd": cwd,
+        }
+        log(f"{'DRY ' if dry else ''}e2big_preflight_skipped: context {ctx_bytes} B + prompt {p_bytes} B = "
+            f"{total_bytes} B >= {threshold} B in {cwd}, keeping {default_model} (anthropicOpen={ant_open})")
+        return [], info
+    except Exception as e:
+        log(f"e2big_preflight error (continuing with default model): {e}")
+        return [], None
+
+
 def main(dry):
     # Card omp-pause-button: start nothing while omp-maintenance has paused agent work.
     pf = os.environ.get("OMP_MAINT_PAUSED") or os.path.join(HOME, ".local/state/omp-maintenance/paused.json")
@@ -165,11 +221,17 @@ def main(dry):
         return 0
     run_id = time.strftime("%Y%m%dT%H%M%S")
     receipt = os.path.join(RUNS, f"{run_id}.done")
+    sweep_prompt = (
+        f"Read {TASK} and carry it out fully. Run id: {run_id}. Idle cards: {', '.join(i for i in ids if i not in fids) or 'none'}. "
+        f"Auditor cards (audit.json flow): {'; '.join(f['id'] + ' = ' + str(f.get('kind')) for f in flow) or 'none'}. "
+        f"Receipt file: {receipt}. Deadline: 45 min."
+    )
+    env_args, _ = _e2big_preflight_env_args(HERE, sweep_prompt, dry=dry)
     if dry:
         log(f"DRY would start sweep {run_id} in {ws} for {len(ids)} card(s): {', '.join(ids)}")
         return 0
     os.makedirs(RUNS, exist_ok=True)
-    r = herdr("tab", "create", "--workspace", ws, "--cwd", HERE, "--label", LABEL, "--no-focus")
+    r = herdr("tab", "create", "--workspace", ws, "--cwd", HERE, "--label", LABEL, "--no-focus", *env_args)
     res = r.get("result", {})
     tab_id = (res.get("tab") or {}).get("tab_id") or res.get("tab_id")
     pane = (res.get("root_pane") or {}).get("pane_id") or res.get("pane_id")
@@ -193,10 +255,7 @@ def main(dry):
             herdr("tab", "close", tab_id, check=False)
             return 1
         time.sleep(3)
-        herdr("agent", "prompt", pane,
-              f"Read {TASK} and carry it out fully. Run id: {run_id}. Idle cards: {', '.join(i for i in ids if i not in fids) or 'none'}. "
-              f"Auditor cards (audit.json flow): {'; '.join(f['id'] + ' = ' + str(f.get('kind')) for f in flow) or 'none'}. "
-              f"Receipt file: {receipt}. Deadline: 45 min.")
+        herdr("agent", "prompt", pane, sweep_prompt)
         seen_work, quiet = False, 0
         while time.time() - started < DEADLINE_S:
             time.sleep(30)

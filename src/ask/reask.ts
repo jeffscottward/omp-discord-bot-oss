@@ -75,10 +75,26 @@ function stem(w: string): string {
   return w;
 }
 
-/** Topic words of a question with its options and descriptions. Numbers and URLs are dropped. */
-export function topicWords(question: string, options: string[] = [], descriptions: string[] = []): Set<string> {
-  const text = [question, ...options, ...descriptions].join(" ").toLowerCase().replace(/https?:\/\/\S+/g, " ");
+const EMAIL_RE = /\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b(?!:\S)/gi;
+
+/** Lowercase email addresses named in text, excluding URLs, SSH/git remotes (`git@…`, `user@host:path`), and `.ts.net` hosts. */
+export function emails(text: string): Set<string> {
+  const noUrls = text.replace(/https?:\/\/\S+/g, " ");
   const out = new Set<string>();
+  for (const raw of noUrls.match(EMAIL_RE) ?? []) {
+    const addr = raw.toLowerCase();
+    if (addr.startsWith("git@") || addr.endsWith(".ts.net")) continue;
+    out.add(addr);
+  }
+  return out;
+}
+
+/** Topic words of a question with its options and descriptions. Numbers and URLs are dropped; emails stay atomic tokens. */
+export function topicWords(question: string, options: string[] = [], descriptions: string[] = []): Set<string> {
+  const noUrls = [question, ...options, ...descriptions].join(" ").toLowerCase().replace(/https?:\/\/\S+/g, " ");
+  const foundEmails = emails(noUrls);
+  const text = noUrls.replace(EMAIL_RE, (m) => (foundEmails.has(m.toLowerCase()) ? " " : m));
+  const out = new Set<string>(foundEmails);
   for (const raw of text.split(/[^a-z]+/)) {
     if (raw.length < 3 || STOP.has(raw)) continue;
     const w = stem(raw);
@@ -248,6 +264,7 @@ export function findAnswered(
   if (saysNew(q.question)) return null;
   const words = topicWords(q.question, q.options, q.descriptions);
   const ids = identifiers(q.question);
+  const qEmails = emails([q.question, ...q.options, ...(q.descriptions ?? [])].join(" "));
   const steps = stepMarkers([q.question, ...q.options].join(" "));
   // Card reask-cardids-narrow (2026-11-14): only real board card ids count from the text; any hyphenated word
   // ("review-report", "follow-up") used to count and lowered the score floor to REASK_CARD_SCORE. No board: card field only.
@@ -267,9 +284,15 @@ export function findAnswered(
     if (now - e.answeredAt > REASK_WINDOW_MS || !e.answer.length) continue;
     // Asking back or putting it off leaves the question open (card noreask-clarify).
     if (isOpenAnswer(e.answer)) continue;
-    const earlierIds = identifiers([e.question, ...e.options, ...(e.descriptions ?? [])].join(" "));
+    const earlierText = [e.question, ...e.options, ...(e.descriptions ?? [])].join(" ");
+    const earlierIds = identifiers(earlierText);
     // Only within one subject area: both name identifiers, share one, and the new one adds another (EWG next to RSP/SPY).
     if ([...ids].some((x) => earlierIds.has(x)) && [...ids].some((x) => !earlierIds.has(x))) continue;
+    // Card ux-audit-q-20261214: questions naming different email accounts never answer each other.
+    if (qEmails.size) {
+      const earlierEmails = emails(earlierText);
+      if (earlierEmails.size && [...qEmails].some((x) => !earlierEmails.has(x))) continue;
+    }
     // Card reask-filter-card-gate (2026-11-14): numbered steps of one flow ("Stage 5" then "Stage 6") are separate gates.
     const earlierSteps = stepMarkers([e.question, ...e.options].join(" "));
     if (steps.size && earlierSteps.size && !sameSet(steps, earlierSteps)) continue;

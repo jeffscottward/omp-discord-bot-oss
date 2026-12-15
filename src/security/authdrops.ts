@@ -65,6 +65,54 @@ export function authDropTarget(
 }
 
 /**
+ * Card ux-audit-f-20261214: #🔐-auth-drops is an unmapped channel, so an answered ask menu there has no session of
+ * its own and must relay to the poster's job channel (or card's job/stack channel), else FIRSTMATE.
+ * Returns null for menus outside #🔐-auth-drops or when channel IDs are missing/identical. Pure.
+ */
+export function authDropsAskTarget(
+  o: {
+    channelId: string;
+    parentId?: string | null;
+    authDropsId: string;
+    firstmateId: string;
+    poster: Pick<AuthPoster, "pane" | "card" | "machine"> | null;
+    card?: string;
+  },
+  resolve: (who: { pane?: string; card?: string; machine?: "rig" | "mac" }) => string | null,
+): { channelId: string; kind: "job" | "firstmate"; keepInFirstmate?: boolean } | null {
+  if (!o.authDropsId || !o.firstmateId || o.authDropsId === o.firstmateId) return null;
+  if (o.channelId !== o.authDropsId && o.parentId !== o.authDropsId) return null;
+  const safeResolve = (who: { pane?: string; card?: string; machine?: "rig" | "mac" }): string | null => {
+    const id = resolve(who);
+    return id && id !== o.authDropsId ? id : null;
+  };
+  const primary = authDropTarget(o.poster, safeResolve, o.firstmateId);
+  if (primary.kind === "job") return primary;
+  // Preserve jobAskChannel Mac-pane isolation: a Mac pane stays on FIRSTMATE instead of redirecting to a rig card channel.
+  if (o.poster?.machine === "mac") return { channelId: o.firstmateId, kind: "firstmate", keepInFirstmate: true };
+  const fallbackCard = o.card?.trim() || o.poster?.card?.trim() || undefined;
+  if (fallbackCard) return authDropTarget({ card: fallbackCard }, safeResolve, o.firstmateId);
+  return { channelId: o.firstmateId, kind: "firstmate" };
+}
+
+/**
+ * Card ux-audit-f-20261214: deliver an #🔐-auth-drops ask-menu relay with fallback to FIRSTMATE when a job channel
+ * is deleted or unsendable (`via === "menu"`). Pure DI helper so fallback behavior is directly unit-tested.
+ */
+export async function relayWithFallback<M>(
+  target: { channelId: string; kind: "job" | "firstmate" },
+  firstmateId: string,
+  deliver: (channelId: string) => Promise<{ anchor: M; via: "relay" | "note" | "menu" }>,
+): Promise<{ anchor: M; via: "relay" | "note" | "menu"; channelId: string; fellBack: boolean }> {
+  const first = await deliver(target.channelId);
+  if (first.via !== "menu" || target.kind !== "job" || !firstmateId || target.channelId === firstmateId) {
+    return { ...first, channelId: target.channelId, fellBack: false };
+  }
+  const second = await deliver(firstmateId);
+  return { ...second, channelId: firstmateId, fellBack: true };
+}
+
+/**
  * Hide what looks like a sign-in code or token (pure). The owner may paste an OAuth code here; codes, tokens and
  * credentials never reach a model (AGENTS.md). Hidden: long letter+digit words with no spaces, and the query of any
  * URL that carries code/token/state values. The agent is told to post a secret-drop form instead.

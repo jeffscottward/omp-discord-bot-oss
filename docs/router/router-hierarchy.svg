@@ -93,15 +93,15 @@
 <path fill="none" stroke="#30363d" d="M455.8,-439.26C486.8,-433.63 519.77,-426.84 550,-419 743.3,-368.85 948.26,-239.32 1028.22,-185.38"/>
 <polygon fill="#30363d" stroke="#30363d" points="1029.79,-188.55 1036.09,-180.04 1025.85,-182.76 1029.79,-188.55"/>
 </g>
-<!-- s_glen&#45;ross -->
+<!-- s_example&#45;org -->
 <g id="node8" class="node">
-<title>s_glen&#45;ross</title>
+<title>s_example&#45;org</title>
 <path fill="#161b22" stroke="#58a6ff" stroke-width="2" d="M290.88,-178.25C290.88,-178.25 223.12,-178.25 223.12,-178.25 217.12,-178.25 211.12,-172.25 211.12,-166.25 211.12,-166.25 211.12,-154.25 211.12,-154.25 211.12,-148.25 217.12,-142.25 223.12,-142.25 223.12,-142.25 290.88,-142.25 290.88,-142.25 296.88,-142.25 302.88,-148.25 302.88,-154.25 302.88,-154.25 302.88,-166.25 302.88,-166.25 302.88,-172.25 296.88,-178.25 290.88,-178.25"/>
-<text xml:space="preserve" text-anchor="middle" x="257" y="-156.15" font-family="DejaVu Sans" font-size="13.00" fill="#e6edf3">🏛️ glen&#45;ross</text>
+<text xml:space="preserve" text-anchor="middle" x="257" y="-156.15" font-family="DejaVu Sans" font-size="13.00" fill="#e6edf3">🏛️ example&#45;org</text>
 </g>
-<!-- rules&#45;&gt;s_glen&#45;ross -->
+<!-- rules&#45;&gt;s_example&#45;org -->
 <g id="edge7" class="edge">
-<title>rules&#45;&gt;s_glen&#45;ross</title>
+<title>rules&#45;&gt;s_example&#45;org</title>
 <path fill="none" stroke="#30363d" d="M337.23,-439.45C352.82,-395.63 384.76,-284.66 341,-209.25 334.54,-198.13 324.44,-189.36 313.44,-182.54"/>
 <polygon fill="#30363d" stroke="#30363d" points="315.37,-179.61 304.93,-177.78 311.95,-185.72 315.37,-179.61"/>
 </g>
@@ -198,9 +198,9 @@
 <path fill="none" stroke="#30363d" stroke-dasharray="5,2" d="M1039.65,-141.46C1021.42,-128.55 994.91,-111.86 969,-103 886.68,-74.87 790.45,-62.18 711.4,-56.63"/>
 <polygon fill="#30363d" stroke="#30363d" points="711.92,-54.56 705.8,-56.25 711.64,-58.75 711.92,-54.56"/>
 </g>
-<!-- s_glen&#45;ross&#45;&gt;report -->
+<!-- s_example&#45;org&#45;&gt;report -->
 <g id="edge15" class="edge">
-<title>s_glen&#45;ross&#45;&gt;report</title>
+<title>s_example&#45;org&#45;&gt;report</title>
 <path fill="none" stroke="#30363d" stroke-dasharray="5,2" d="M285.97,-141.3C306.57,-129.15 335.23,-113.47 362,-103 389.79,-92.14 420.77,-82.93 449.59,-75.5"/>
 <polygon fill="#30363d" stroke="#30363d" points="450.1,-77.53 455.4,-74.02 449.07,-73.46 450.1,-77.53"/>
 </g>

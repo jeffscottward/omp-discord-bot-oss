@@ -6,7 +6,7 @@
  * The form is served only on the tailnet (`tailscale serve` path /secret-drop on the tailnet-only HTTPS port, never
  * the Funnel port and never the Cloudflare share mirror). The owner pastes the value; the server writes it straight
  * to the destination file with mode 0600 and answers "Received, N characters". The value is never logged, never
- * posted to Discord, never stored elsewhere and never reaches a model. Each link works once and expires (15 min).
+ * posted to Discord, never stored elsewhere and never reaches a model. Each link works once and expires (60 min default).
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { closeSync, constants, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
@@ -28,8 +28,12 @@ export function defaultSecretDropListen(env: NodeJS.ProcessEnv = process.env, ui
   return defaultUnixListen("OMP_BOT_SECRET_DROP_SOCKET", "secret-drop.sock", env, uid);
 }
 export const SECRET_DROP_PATH = "/secret-drop";
-export const DEFAULT_TTL_MS = 15 * 60_000;
+/** Default upload-form TTL (60 min; waiting upload drops store zero secret material). */
+export const DEFAULT_TTL_MS = 60 * 60_000;
 export const MAX_TTL_MS = 60 * 60_000;
+/** Tighter TTL for secret pickups (15 min default / 60 min max; pickups hold live secrets in RAM). */
+export const PICKUP_DEFAULT_TTL_MS = 15 * 60_000;
+export const PICKUP_MAX_TTL_MS = 60 * 60_000;
 export const MAX_VALUE = 16 * 1024;
 const MAX_OPEN = 20;
 
@@ -279,7 +283,7 @@ export class SecretPickups {
     const note = o.note?.trim() || undefined;
     if (note && note.length > 240) return { error: "note too long (max 240 chars)" };
     if ([...this.pickups.values()].filter((p) => p.state === "waiting").length >= MAX_OPEN) return { error: "too many open pickups" };
-    const ttl = Math.min(Math.max(o.ttlMs ?? DEFAULT_TTL_MS, 60_000), MAX_TTL_MS);
+    const ttl = Math.min(Math.max(o.ttlMs ?? PICKUP_DEFAULT_TTL_MS, 60_000), PICKUP_MAX_TTL_MS);
     const p: Pickup = {
       id: randomBytes(24).toString("base64url"),
       name,

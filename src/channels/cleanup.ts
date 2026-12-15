@@ -1,6 +1,7 @@
 // Idle channel/tab cleanup (owner 2026-10-18). Pure helpers are exported for tests; the CLI is
 // scripts/channel-cleanup.ts. It deletes no channel itself: it closes finished tabs, and scripts/purge-archive.py
 // deletes the channel after 7 idle days with no open work, once the learners processed its log (owner 2026-11-05).
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -306,4 +307,65 @@ export async function crossCheckUnsure(a: {
   }
 
   return a.verdict;
+}
+
+/** Reserve room for "None, keep all" + auto-appended "✏️ Other" within MAX_OPT (25). */
+export const MAX_IDLE_ARCHIVE_CHANNELS = 23;
+
+export interface IdleArchiveAskBlock {
+  questions: [
+    {
+      id: string;
+      question: string;
+      options: string[];
+      multi: true;
+      gate: "deletion";
+    },
+  ];
+}
+
+/**
+ * Build a batch-scoped idle-channel archive ask block.
+ * - `id` is <= 40 chars (`idle-archive-YYYYMMDD-<sha6>`).
+ * - `question` uses the `New question (...)` prefix so yesterday's answered batch never drops today's menu,
+ *   while embedding `#<sha6>` so `dropRepeatedQuestions()` `openQ` still dedupes an identical open batch
+ *   without colliding on distinct same-day batches of equal size.
+ * - `gate: "deletion"` prevents `autoDecide()` from silently swallowing this timer-driven menu as `delegate`.
+ */
+export function buildIdleArchiveAskBlock(channels: { channelId: string; name: string }[], now: number): IdleArchiveAskBlock {
+  const batch = channels.slice(0, MAX_IDLE_ARCHIVE_CHANNELS);
+  const isoDate = new Date(now).toISOString().slice(0, 10);
+  const stamp = isoDate.replace(/-/g, "");
+  const hash = createHash("sha1")
+    .update(batch.map((c) => c.channelId).sort().join(","))
+    .digest("hex")
+    .slice(0, 6);
+  return {
+    questions: [
+      {
+        id: `idle-archive-${stamp}-${hash}`,
+        question: `New question (not earlier idle-channel batches): Which of these ${batch.length} idle channel(s) (${isoDate} #${hash}) may I archive (and close their Herdr tabs when idle)?`,
+        options: [...batch.map((c) => c.name.slice(0, 90)), "None, keep all"],
+        multi: true,
+        gate: "deletion",
+      },
+    ],
+  };
+}
+
+/**
+ * True only when `/post` actually surfaced an interactive menu (`asks` with at least one question)
+ * or linked an already-open menu (`stillOpen`). Excludes `alreadyAnswered`-only and `decided`-only posts.
+ */
+export function idleArchiveMenuSurfaced(res: unknown): boolean {
+  if (!res || typeof res !== "object" || Array.isArray(res)) return false;
+  const r = res as {
+    ok?: unknown;
+    asks?: { questions?: { url?: unknown }[] }[];
+    stillOpen?: unknown[];
+  };
+  if (r.ok !== true) return false;
+  const hasAsk = Array.isArray(r.asks) && r.asks.some((a) => Array.isArray(a?.questions) && a.questions.some((q) => typeof q?.url === "string" && q.url.trim().length > 0));
+  const hasOpen = Array.isArray(r.stillOpen) && r.stillOpen.length > 0;
+  return hasAsk || hasOpen;
 }

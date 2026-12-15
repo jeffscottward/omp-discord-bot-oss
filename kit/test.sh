@@ -65,7 +65,7 @@ SH=("$KIT/install.sh" "$KIT/test.sh" "$KIT/bin/firstmate-tests" "$KIT/bin/longjo
 for f in "${SH[@]}"; do t "bash -n $(basename "$f")" bash -n "$f"; done
 if shellcheck --version >/dev/null 2>&1; then t "shellcheck" shellcheck -S warning "${SH[@]}"; else s shellcheck "not installed"; fi
 PY=("$KIT/bin/fm" "$KIT/bin/fm-autoclear" "$KIT/bin/fm-boatguard" "$KIT/bin/fm-stallheal" "$KIT/bin/fm-jobwatch" "$KIT/bin/fm-tabwatch" "$KIT/bin/firstmate-sweep" "$KIT/bin/auth-pane"
-    "$KIT/bin/fm-notify" "$KIT/bin/fm-prwatch" "$KIT/bin/fm_disk.py" "$KIT/bin/fm_panes.py" "$KIT/bin/fm_status_msg.py" "$KIT/dashboard/build-index.py" "$KIT/dashboard/build-running.py" "$KIT/dashboard/tests/fm-unit-test.py"
+    "$KIT/bin/fm-notify" "$KIT/bin/fm-prwatch" "$KIT/bin/fm_disk.py" "$KIT/bin/fm_e2big.py" "$KIT/bin/fm_panes.py" "$KIT/bin/fm_status_msg.py" "$KIT/dashboard/build-index.py" "$KIT/dashboard/build-running.py" "$KIT/dashboard/tests/fm-unit-test.py"
     "$KIT/dashboard/tests/build-running-boat-test.py" "$KIT/dashboard/tests/build-running-crash-test.py" "$KIT/dashboard/tests/build-running-fm-gates-test.py" "$KIT/dashboard/tests/build-running-link-items-test.py" "$KIT/dashboard/tests/test-build-index.py" "$KIT/dashboard/tests/sweep-notify-test.py" "$KIT/web/serve.py")
 for f in "${PY[@]}"; do t "py_compile $(basename "$f")" python3 -m py_compile "$f"; done
 if has node; then

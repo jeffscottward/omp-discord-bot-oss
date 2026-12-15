@@ -531,86 +531,106 @@ def effective_worker_model(sargs):
 E2BIG_CONTEXT_MAX_BYTES_DEFAULT = 80_000
 
 
+def _e2big_mod():
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import fm_e2big
+    return fm_e2big
+
+
 def _e2big_context_threshold(env=None):
-    """Max ancestor context bytes before antigravity-cli/* falls back to Opus (<= 0 disables guard)."""
-    e = os.environ if env is None else env
-    raw = (e.get("FM_SPAWN_E2BIG_CONTEXT_MAX_BYTES") or "").strip()
-    if not raw:
-        return E2BIG_CONTEXT_MAX_BYTES_DEFAULT
-    try:
-        return int(raw)
-    except ValueError:
-        print(f"fm-spawn: invalid FM_SPAWN_E2BIG_CONTEXT_MAX_BYTES={raw!r}; using {E2BIG_CONTEXT_MAX_BYTES_DEFAULT}", file=sys.stderr)
-        return E2BIG_CONTEXT_MAX_BYTES_DEFAULT
+    """Max combined context + prompt bytes before antigravity-cli/* falls back to Opus (<= 0 disables guard)."""
+    return _e2big_mod().e2big_context_threshold(env, warn_prefix="fm-spawn")
 
 
 def measure_context_bytes(cwd, *, home=None):
-    """Total byte size of OMP-loaded global (~/.omp/agent/{AGENTS,CLAUDE}.md) and ancestor ({AGENTS,CLAUDE}.md
-    from `cwd` up to `/`) context files, deduplicated by realpath. Never raises."""
-    h = home or HOME
-    seen = set()
-    total = 0
-
-    def _add(path):
-        nonlocal total
-        try:
-            if not os.path.isfile(path):
-                return
-            rp = os.path.realpath(path)
-            if rp in seen:
-                return
-            seen.add(rp)
-            total += os.path.getsize(rp)
-        except OSError:
-            pass
-
-    agent_dir = os.path.join(h, ".omp", "agent")
-    for fname in ("AGENTS.md", "CLAUDE.md"):
-        _add(os.path.join(agent_dir, fname))
-
-    if cwd:
-        cur = os.path.abspath(os.path.expanduser(str(cwd)))
-        while True:
-            for fname in ("AGENTS.md", "CLAUDE.md"):
-                _add(os.path.join(cur, fname))
-            parent = os.path.dirname(cur)
-            if parent == cur:
-                break
-            cur = parent
-    return total
+    """Total byte size of OMP-loaded global and ancestor context files (shared via scripts/fm_e2big.py)."""
+    return _e2big_mod().measure_context_bytes(cwd, home=home or HOME)
 
 
-def e2big_preflight_model(stack, model, cwd, *, probe=True, now_ms=None, env=None, home=None):
-    """Card dead-channel-e2big-error-guard: for rig-local spawns, if the effective model is antigravity-cli/*
-    and ancestor context bytes >= threshold (default 80 KB -> posix_spawn agy > 128 KiB MAX_ARG_STRLEN risk),
-    fall back to JOB_SAFE_MODEL (anthropic/claude-opus-5-5) when Anthropic quota is open.
+def _estimate_initial_prompt_bytes(task, args, p, stack, fresh_info=None, gaps=None):
+    """Estimate UTF-8 byte length of the initial `herdr agent prompt` message before tab creation."""
+    msg = f"Read {task} and do the task."
+    if fresh_info:
+        brief = build_counterfactual_brief(
+            fresh_info["card"], fresh_info["attempt"], fresh_info["prior_branch"],
+            fresh_info["failure_note"], fresh_info["keep_tests"],
+        )
+        msg = brief + "\n\n" + msg
+    pane_ph = "w0:p000"
+    msg += (" Owner questions: ONLY as a fenced ```ask JSON block posted via the bot /post (buttons), never as a numbered list;"
+            " last option \"✏️ Other (type or dictate a reply)\"; put"
+            + (f" \"pane\": \"{pane_ph}\"" + (f", \"card\": \"{args.card}\"" if args.card else ""))
+            + " in the /post body so the menu lands in this job's own channel and FIRSTMATE gets only a one-line link;"
+            " read the message back and confirm it has buttons.")
+    if args.card:
+        msg += (f" Card: {args.card} (update it with fm set/fm field)."
+                f" Last step: write the worker-done receipt with fm receipt {args.card} done|failed|blocked"
+                f" \"<summary>\" --verified live|tests --evidence <commit/file/URL> --review-rounds <N> --ci-first-pass yes|no|na"
+                f" (flow: ~/Documents/reports/web/firstmate/flow.md; the last two feed the outcome log);"
+                f" Flow: full also needs --evidence \"Agent review: <head SHA>\" from the fresh-context review of the"
+                f" head you ship (or \"Agent review: none (<reason>)\" when there is no code diff);"
+                f" a blocked receipt that waits for a time takes --until <ISO> or --window remotevps-deploy|market-closed"
+                f" (a prose time gate without them is refused), so the card resumes on its own;"
+                f" run fm beat {args.card} during long silent work."
+                f" When an owner answer changes the scope, run fm title {args.card} \"<new scope>\" and"
+                f" fm beat {args.card} \"now: <what you do next>\" at once (the board shows it as the now line)."
+                f" Coordination (stack {stack}): run fm board --stack {stack} before each new step; post"
+                f" fm status {args.card} \"<one line>\" (or fm beat {args.card} \"<note>\") every 10-15 min; before you"
+                f" touch a shared PR, branch, deploy, file area or service, run fm claim {args.card} <resource>"
+                " (refused = another job holds it: wait or talk to it).")
+    if gaps:
+        msg += f" The task file names no {', '.join(gaps)}: write your own before you start and report against it."
+    msg += " For engineering work follow ~/Documents/reports/web/firstmate/flow.md."
+    msg += (f" Time budget: 4 h wall-clock max; if stuck, file fm receipt {args.card} blocked before hitting it."
+            if args.card else " Time budget: 4 h wall-clock max; file a blocked receipt before hitting it if stuck.")
+    msg += (" Fix bugs and gaps you find on the spot inside this job's scope (own commit, same gates); file a follow-up"
+            " card only when the fix needs an owner gate, is destructive, touches files another job claimed, lives in"
+            " another repo or is too large: fm add ... --why-not-fixed \"<kind>: <why>\" (fm refuses a job's card without"
+            " it and lists similar open cards: add to those instead of a new card).")
+    if p and p.get("moved"):
+        msg += (f" REPO MOVED: {p['moved']}. The task text may name the old folder: read there if you must, but edit, "
+                f"commit and merge only in {p['cwd']}.")
+    if p and p.get("worktree"):
+        with contextlib.suppress(Exception):
+            msg += " " + merge_steps(p["repo"], p["worktree"], p["branch"], p["base"], card=args.card)
+    return len(msg.encode("utf-8"))
+
+
+def e2big_preflight_model(stack, model, cwd, *, prompt_bytes=0, probe=True, now_ms=None, env=None, home=None, resolved_sargs=None):
+    """Card dead-channel-e2big-error-guard & fix-agy-e2big-0005-live: for rig-local spawns, if the effective model
+    is antigravity-cli/* and combined context + prompt bytes >= threshold (default 80 KB -> posix_spawn agy > 128 KiB
+    MAX_ARG_STRLEN risk), fall back to JOB_SAFE_MODEL (anthropic/claude-opus-5-5) when Anthropic quota is open.
     Returns (selected_model, info_dict_or_None)."""
     threshold = _e2big_context_threshold(env)
     if threshold <= 0 or not cwd:
         return model, None
     sys.path.insert(0, HERE)
     import fm_agquota, fm_outcomes
-    preview_args = stack_omp_args(stack, probe=False, model=model, boat=False)
+    preview_args = resolved_sargs if resolved_sargs is not None else stack_omp_args(stack, probe=False, model=model, boat=False)
     eff_model = effective_worker_model(preview_args)
     if not fm_agquota.is_antigravity(eff_model):
         return model, None
-    ctx_bytes = measure_context_bytes(cwd, home=home)
-    if ctx_bytes < threshold:
+    ctx_bytes, p_bytes, total_bytes = _e2big_mod().total_e2big_bytes(cwd, prompt_bytes, home=home or HOME)
+    if total_bytes < threshold:
         return model, None
     eff_env = dict(os.environ if env is None else env)
     eff_env.setdefault("FM_SPAWN_STATE", STATE)
     quota = fm_outcomes.cross_model_quota_status(env=eff_env, now_ms=now_ms)
     ant_open = quota.get("anthropicOpen")
+    detail = f"context files {ctx_bytes} B" + (f" + prompt {p_bytes} B = {total_bytes} B" if p_bytes else "")
     if ant_open is True:
         info = {
             "reason": "e2big_preflight_fallback",
             "contextBytes": ctx_bytes,
+            "promptBytes": p_bytes,
+            "totalBytes": total_bytes,
             "thresholdBytes": threshold,
             "fromModel": eff_model,
             "toModel": JOB_SAFE_MODEL,
             "cwd": cwd,
         }
-        msg = (f"e2big_preflight_fallback: context files {ctx_bytes} B >= {threshold} B in {cwd}; "
+        msg = (f"e2big_preflight_fallback: {detail} >= {threshold} B in {cwd}; "
                f"switching {eff_model} -> {JOB_SAFE_MODEL}")
         if probe:
             with contextlib.suppress(Exception):
@@ -620,12 +640,14 @@ def e2big_preflight_model(stack, model, cwd, *, probe=True, now_ms=None, env=Non
     info = {
         "reason": "e2big_preflight_skipped",
         "contextBytes": ctx_bytes,
+        "promptBytes": p_bytes,
+        "totalBytes": total_bytes,
         "thresholdBytes": threshold,
         "fromModel": eff_model,
         "anthropicOpen": ant_open,
         "cwd": cwd,
     }
-    msg = (f"e2big_preflight_skipped: context files {ctx_bytes} B >= {threshold} B in {cwd}, "
+    msg = (f"e2big_preflight_skipped: {detail} >= {threshold} B in {cwd}, "
            f"keeping {eff_model} (anthropicOpen={ant_open})")
     if probe:
         with contextlib.suppress(Exception):
@@ -4445,9 +4467,14 @@ def spawn(args):
             ),
         }
     e2big_info = None
+    ctx_cwd = None
+    est_prompt_bytes = 0
     if not boat_env and not mac_overflow:
         ctx_cwd = p["cwd"] if os.path.isdir(p["cwd"]) else (repo_cwd or p.get("repo") or p.get("from"))
-        args.model, e2big_info = e2big_preflight_model(stack, args.model, ctx_cwd, probe=not args.dry_run)
+        est_prompt_bytes = _estimate_initial_prompt_bytes(task, args, p, stack, fresh_info=fresh_info, gaps=gaps)
+        args.model, e2big_info = e2big_preflight_model(
+            stack, args.model, ctx_cwd, prompt_bytes=est_prompt_bytes, probe=not args.dry_run
+        )
         if e2big_info:
             out["e2big_preflight"] = e2big_info
     if args.dry_run:
@@ -4523,6 +4550,17 @@ def spawn(args):
             print(why, file=sys.stderr)
             return e.rc
     sargs = stack_omp_args(stack, model=args.model, boat=bool(boat_env))
+    # Card fix-agy-e2big-0005-live: if a live Vertex Fable probe failed inside stack_omp_args(probe=True) and
+    # fell back to modelRoles.default (antigravity-cli/*), run E2BIG preflight against the resolved sargs.
+    if not boat_env and not mac_overflow and e2big_info is None and ctx_cwd:
+        fb_model, fb_info = e2big_preflight_model(
+            stack, args.model, ctx_cwd, prompt_bytes=est_prompt_bytes, probe=True, resolved_sargs=sargs
+        )
+        if fb_info:
+            out["e2big_preflight"] = fb_info
+            if fb_model != args.model:
+                args.model = fb_model
+                sargs = stack_omp_args(stack, model=args.model, boat=False)
     setup_warn = []
     wt_created = bool(p["worktree"] and not boat_env and not mac_overflow)
     if wt_created:

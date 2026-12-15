@@ -12,10 +12,14 @@
 // The bot's own sweep (src/main.ts buttonJanitor) does the record part at startup and every hour; this script does not
 // write its state file. Secret forms listed in secret-forms.json are skipped here (only the bot knows whether they are
 // still open).
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ID_RE, listPosted, readEntry } from "../../gate/queue.ts";
 import { editReopening, JANITOR_LINES, janitorTargets, sweepButtons, type JanitorTarget } from "../../src/ask/buttonjanitor.ts";
+import { parseHerdrPanes } from "../../src/board/masterqueue.ts";
+import { PANE_STOP_PREFIX, parsePaneStopId } from "../../src/mirror/panestop.ts";
+import { STACK_JOB_GRACE_MS } from "../../src/mirror/stackjobs.ts";
 import { SECRET_DROP_PATH } from "../../src/security/secretdrop.ts";
 import { readSecretForms } from "../../src/security/secretforms.ts";
 
@@ -30,7 +34,7 @@ const legacy = process.argv.includes("--legacy");
 // Secret forms exist since 2026-10-23; the legacy scan reads each channel back to this date (--since=YYYY-MM-DD).
 const since = Date.parse(process.argv.find((a) => a.startsWith("--since="))?.slice(8) ?? "2026-10-20");
 
-type Msg = { id: string; content: string; author?: { id?: string }; timestamp: string; components?: { components?: { style?: number; url?: string }[] }[] };
+type Msg = { id: string; content: string; author?: { id?: string }; timestamp: string; components?: { components?: { style?: number; url?: string; custom_id?: string; disabled?: boolean }[] }[] };
 type Ch = { id: string; name: string; type: number; parent_id?: string; thread_metadata?: { archived?: boolean; locked?: boolean } };
 
 /** Discord REST call; 429 waits and retries. Returns status and parsed body. */
@@ -94,6 +98,9 @@ async function main() {
 
   if (legacy) {
     const me = (await api("/users/@me")).body as { id: string };
+    const herdrOut = spawnSync("herdr", ["pane", "list"], { encoding: "utf8", timeout: 5_000 });
+    const parsedPanes = herdrOut.status === 0 ? parseHerdrPanes(herdrOut.stdout) : null;
+    const liveRigPanes = parsedPanes ? new Set(parsedPanes.map((p) => p.pane_id)) : null;
     const top = ((await api(`/guilds/${cfg.guildId}/channels`)).body as Ch[]).filter((c) => c.type === 0 || c.type === 5 || c.type === 15);
     const threads = ((await api(`/guilds/${cfg.guildId}/threads/active`)).body as { threads: Ch[] }).threads;
     for (const c of top) {
@@ -120,10 +127,23 @@ async function main() {
         if (!page.length) break;
         scanned += page.length;
         for (const m of page) {
+          if (m.author?.id !== me.id) continue;
+          const ageMs = Date.now() - Date.parse(m.timestamp);
           // A form lives at most 60 min (MAX_TTL_MS): a younger one may still be open.
-          if (m.author?.id !== me.id || Date.now() - Date.parse(m.timestamp) < 61 * 60_000) continue;
-          const form = (m.components ?? []).some((row) => (row.components ?? []).some((b) => b.style === 5 && (b.url ?? "").includes(`${SECRET_DROP_PATH}/`)));
-          if (form && !targets.some((t) => t.messageId === m.id)) targets.push({ kind: "secret-form", channelId: c.id, messageId: m.id, ref: `legacy ${m.timestamp.slice(0, 10)}` });
+          if (ageMs >= 61 * 60_000) {
+            const form = (m.components ?? []).some((row) => (row.components ?? []).some((b) => b.style === 5 && (b.url ?? "").includes(`${SECRET_DROP_PATH}/`)));
+            if (form && !targets.some((t) => t.messageId === m.id)) targets.push({ kind: "secret-form", channelId: c.id, messageId: m.id, ref: `legacy ${m.timestamp.slice(0, 10)}` });
+          }
+          // Legacy fallback /stack-job posts ("📝 **Terminal job**" / "⚠️ Terminal job") with stale rig Stop buttons.
+          if (liveRigPanes && ageMs >= STACK_JOB_GRACE_MS && /^(?:📝 \*\*Terminal job\*\*|⚠️ Terminal job\b)/.test(m.content)) {
+            const stopBtn = (m.components ?? [])
+              .flatMap((row) => row.components ?? [])
+              .find((b) => !b.disabled && typeof b.custom_id === "string" && b.custom_id.startsWith(PANE_STOP_PREFIX));
+            const ref = stopBtn?.custom_id ? parsePaneStopId(stopBtn.custom_id) : null;
+            if (ref && ref.machine === "rig" && !liveRigPanes.has(ref.paneId) && !targets.some((t) => t.messageId === m.id)) {
+              targets.push({ kind: "stack-job", channelId: c.id, messageId: m.id, ref: `${ref.machine}:${ref.paneId}` });
+            }
+          }
         }
         before = page[page.length - 1]!.id;
         if (Date.parse(page[page.length - 1]!.timestamp) < since) break; // older than the first secret form

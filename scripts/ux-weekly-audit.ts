@@ -16,6 +16,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { redactString } from "../src/core/redact.ts";
 
 const HOME = process.env.HOME ?? "";
 const REPO = join(import.meta.dir, "..");
@@ -37,6 +38,17 @@ export const GROUPS: Record<string, string> = {
   D: "Deploys that did not go live",
   R: "Routing",
   F: "Stale forms / buttons",
+};
+
+/** Explicit per-group judge rubric so ordinary owner domain/task questions stay "none". */
+export const GROUP_RUBRIC: Record<string, string> = {
+  C: "Things not cleared: answered/finished cards, pointers, or alerts stayed stuck on Needs You, in the queue, or uncleared after the owner already acted.",
+  N: "Master-queue noise: unwanted spam, duplicate updates, excessive verbosity, wrong ordering, or clutter in the Master Queue / FIRSTMATE feed.",
+  Q: "Questions not surfacing: the bot's own ask-menu, approval buttons, auth/OAuth prompt, secret-drop link, or Needs-You card failed to appear, got falsely dropped as 'Already answered', or left the owner waiting for a bot prompt. NEVER use Q for ordinary questions the owner asks the bot about taxes, trading, code, reports, domains, or tasks.",
+  CH: "Channels / threads: wrong Discord channel/thread lifecycle, missing job channel, unwanted archiving/deletion, or thread clutter.",
+  D: "Deploys that did not go live: a claimed fix, restart, or deploy did not actually take effect on the running bot/service.",
+  R: "Routing: a message or job was routed to the wrong stack, channel, repo, or machine.",
+  F: "Stale forms / buttons: old/expired/broken buttons, secret-drop forms, or outdated ask menus that failed when clicked or remained live after superseding.",
 };
 
 /** Keyword filter: a message that may be a complaint (the judge decides). */
@@ -167,23 +179,21 @@ export function filterAuditedChannels(channels: Iterable<string>): string[] {
 }
 
 /**
- * Sanitize a Discord message excerpt for embedding in tracker card notes and Boat task files:
- *  - removes control chars, collapses whitespace, replaces `"` and `` ` `` with `'`
- *  - redacts secrets, tokens, Bearer credentials, `op://` URIs, PEM keys, and secret-drop/userinfo URLs
- *  - neutralizes `fm_boat._RIG_BOUND_PATTERNS` terms so Boat-routable UX fixes do not bounce off Boat
- *  - neutralizes `fm-autogrind` false-positive skip triggers (`CROWN`, `ARM_REF`, `DESTRUCTIVE`, `cond-wait`,
- *    `engine_sentence`, and protected host config paths)
+ * Redact secrets, credentials, and PII (`src/core/redact.ts` + `op://`, `/secret-drop/`, userinfo URLs,
+ * Bearer tokens, and key=value secrets) and collapse to a single line without rewriting UX phrases.
  */
-export function sanitizeExcerpt(raw: string, maxLen = 220): string {
-  let s = String(raw ?? "")
-    .replace(/[\x00-\x1f\x7f]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (!s) return "";
+export function redactSecrets(raw: string, maxLen = 0): string {
+  const input = String(raw ?? "");
+  if (!input.trim()) return "";
 
-  // 1. Secret & credential redaction
-  s = s
-    .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/gi, "[redacted-secret]")
+  // Run PEM block redaction and core redactString() BEFORE collapsing newlines so multiline
+  // PEM blocks and multiline Cookie/Set-Cookie headers never leak key/cookie bodies.
+  let s = input.replace(
+    /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/gi,
+    "[redacted-secret]",
+  );
+  s = redactString(s)
+    .replace(/[\x00-\x1f\x7f]+/g, " ")
     .replace(/https?:\/\/\S*\/secret-drop\/\S*/gi, "[redacted-secret-url]")
     .replace(/\bop:\/\/\S+/gi, "[redacted-secret]")
     .replace(/https?:\/\/[^/\s@]+:[^/\s@]+@\S+/gi, "[redacted-url]")
@@ -192,7 +202,29 @@ export function sanitizeExcerpt(raw: string, maxLen = 220): string {
       "[redacted-secret]",
     )
     .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}(?=\s|$|["',;)])/gi, "Bearer [redacted]")
-    .replace(/\b(api[-_]?key|auth[-_]?token|token|password|passwd|secret)\s*([=:])\s*["']?[^\s"',;]{6,}["']?/gi, "$1$2[redacted]");
+    .replace(/\b(api[-_]?key|auth[-_]?token|token|password|passwd|secret)\s*([=:])\s*["']?[^\s"',;]{6,}["']?/gi, "$1$2[redacted]")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!s) return "";
+
+  if (maxLen > 0 && s.length > maxLen) {
+    return `${s.slice(0, Math.max(1, maxLen - 1)).trimEnd()}…`;
+  }
+  return s;
+}
+
+/**
+ * Sanitize a Discord message excerpt for embedding in tracker card notes and Boat task files:
+ *  - removes control chars, collapses whitespace, replaces `"` and `` ` `` with `'`
+ *  - redacts secrets, tokens, Bearer credentials, `op://` URIs, PEM keys, and secret-drop/userinfo URLs
+ *  - neutralizes `fm_boat._RIG_BOUND_PATTERNS` terms so Boat-routable UX fixes do not bounce off Boat
+ *  - neutralizes `fm-autogrind` false-positive skip triggers (`CROWN`, `ARM_REF`, `DESTRUCTIVE`, `cond-wait`,
+ *    `engine_sentence`, and protected host config paths)
+ */
+export function sanitizeExcerpt(raw: string, maxLen = 220): string {
+  // 1. Secret & credential redaction (preserve full text until final truncation)
+  let s = redactSecrets(raw, 0);
+  if (!s) return "";
 
   // 2. Boat routing safety (scripts/fm_boat.py _RIG_BOUND_PATTERNS)
   s = s
@@ -243,7 +275,12 @@ export function sanitizeExcerpt(raw: string, maxLen = 220): string {
  * Find the latest non-trivial bot message in the same Discord channel within 30 minutes strictly before `target`.
  * Skips voice transcript echoes, voice answer echoes, and tiny `-# ...` status footers, and sanitizes the result.
  */
-export function findPriorBotContext(target: Msg, allMsgs: Msg[], maxLen = 180): string | undefined {
+export function findPriorBotContext(
+  target: Msg,
+  allMsgs: Msg[],
+  maxLen = 180,
+  clean: (raw: string, maxLen?: number) => string = sanitizeExcerpt,
+): string | undefined {
   const chan = parseChannelId(target.url);
   if (!chan) return undefined;
   const targetMs = Date.parse(target.ts);
@@ -270,8 +307,8 @@ export function findPriorBotContext(target: Msg, allMsgs: Msg[], maxLen = 180): 
     }
   }
   if (!bestText) return undefined;
-  const clean = sanitizeExcerpt(bestText, maxLen);
-  return clean || undefined;
+  const cleaned = clean(bestText, maxLen);
+  return cleaned || undefined;
 }
 
 /** Return canonical path only when `candidate` resolves to a valid non-worktree git repo root (accepted by `fm add --repo`). */
@@ -567,7 +604,33 @@ async function readChannel(id: string, since: number): Promise<{ msgs: Msg[]; fa
   return { msgs: out, failed: false };
 }
 
-async function judge(msgs: Msg[]): Promise<Record<string, string> | null> {
+/** Build the Haiku classification prompt with explicit per-group rubrics, negative examples, and redacted priorBot context. */
+export function buildJudgePrompt(batch: Msg[], allMsgs: Msg[] = []): string {
+  const rubricLines = Object.keys(GROUPS)
+    .map((k) => `- ${k}: ${GROUP_RUBRIC[k] ?? GROUPS[k]}`)
+    .join("\n");
+  const rows = batch.map((m) => {
+    const body = redactSecrets(ownerText(m) ?? m.content, 400);
+    const prior = allMsgs.length ? findPriorBotContext(m, allMsgs, 180, redactSecrets) : undefined;
+    return prior ? `${m.id}: ${body} [prior bot: ${prior}]` : `${m.id}: ${body}`;
+  });
+  return [
+    'Each line is an owner message to a Discord bot that runs coding jobs. Answer JSON only: {"<id>": "<group>"} where <group> is one of the UX complaint groups below, or "none" when the message is NOT a complaint about the bot\'s own Discord UX.',
+    "",
+    "Groups:",
+    rubricLines,
+    "",
+    'Always return "none" for:',
+    '- Ordinary domain or task questions the owner asks the bot (e.g. "Is this true? Why would I have to pay this?", "Should it be at least 9 months? And why", "Did you talk about that?", "Is that update still on main?").',
+    '- Task directives or troubleshooting requests about external services/screenshots (e.g. "Figure out why", "Do we have to go through the flow again" after a host error).',
+    "- Feature requests, normal workflow discussion, or status questions without a Discord UX failure.",
+    "",
+    "Messages:",
+    ...rows,
+  ].join("\n");
+}
+
+async function judge(msgs: Msg[], allMsgs: Msg[] = []): Promise<Record<string, string> | null> {
   if (!msgs.length) return {};
   try {
     const ompBin = process.env.OMP_BOT_OMP_BIN ?? join(HOME, ".local/share/mise/shims/omp");
@@ -577,10 +640,10 @@ async function judge(msgs: Msg[]): Promise<Record<string, string> | null> {
     const out: Record<string, string> = {};
     for (let i = 0; i < msgs.length; i += 40) {
       const batch = msgs.slice(i, i + 40);
-      const groups = Object.entries(GROUPS).map(([k, v]) => `${k} = ${v}`).join("; ");
-      const user = `Each line is an owner message to a Discord bot that runs coding jobs. Answer JSON only: {"<id>": "<group>"} with group one of ${groups}; or "none" when it is not a complaint about the bot's Discord UX (feature requests without a problem, task talk, questions are none).\n\n${batch.map((m) => `${m.id}: ${ownerText(m)!.replace(/\s+/g, " ").slice(0, 400)}`).join("\n")}`;
+      const user = buildJudgePrompt(batch, allMsgs);
       const r = await fetch("https://api.anthropic.com/v1/messages", {
         method: "POST",
+        signal: AbortSignal.timeout(30_000),
         // OMP's store holds an OAuth token (sk-ant-oat…) on the rig: Bearer + the oauth beta; a plain API key uses x-api-key.
         headers: { ...(key.startsWith("sk-ant-oat") ? { authorization: `Bearer ${key}`, "anthropic-beta": "oauth-2025-04-20" } : { "x-api-key": key }), "anthropic-version": "2023-06-01", "content-type": "application/json" },
         body: JSON.stringify({ model: "claude-haiku-4-5", max_tokens: 2000, system: "You are Claude Code, Anthropic's official CLI for Claude.", messages: [{ role: "user", content: user }] }),
@@ -635,7 +698,7 @@ async function main(): Promise<void> {
     }
   }
   const hits = keywordHits(msgs).sort((a, b) => a.ts.localeCompare(b.ts));
-  const verdict = await judge(hits);
+  const verdict = await judge(hits, msgs);
   const groups: Record<string, Msg[]> = {};
   for (const m of hits) {
     const g = verdict ? verdict[m.id] : "keyword";

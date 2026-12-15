@@ -77,5 +77,38 @@ with tempfile.TemporaryDirectory() as tmp:
     r = run("why", "r"); check("fm why reverse blocks edge", r.stdout.startswith("owner") and "o <- r" in r.stdout, r.stdout)
     r = run("why", "nope"); check("fm why unknown id", r.returncode != 0)
 
+    # Card ux-audit-c-20261214: fm set <id> running clears answered, auto-decided, and dead q while keeping live open asks.
+    bdir = os.path.join(tmp, "bot-state")
+    os.makedirs(bdir, exist_ok=True)
+    q_live = "https://discord.com/channels/1/2/9001"
+    q_ans = "https://discord.com/channels/1/2/9002"
+    q_dead = "https://discord.com/channels/1/2/9003"
+    q_auto = "https://discord.com/channels/1/2/9004"
+    json.dump({
+        "sets": [{"setId": "s-live", "answered": False, "questions": [{"id": "q1"}], "messageIds": {"0": "9001"}}],
+        "closed": [{"setId": "s-ans", "answered": True, "questions": [{"id": "q1"}], "messageIds": {"0": "9002"}, "answers": {"q1": ["Yes"]}}],
+    }, open(os.path.join(bdir, "asks.json"), "w"))
+    open(os.path.join(bdir, "decisions.jsonl"), "w").write(json.dumps({"id": "d-auto", "kind": "pick", "messageId": "9004", "choice": "Auto"}) + "\n")
+    json.dump({"updated": "", "items": [
+        {"id": "rlive", "t": "live", "s": "waiting", "job": "wB:p1", "q": q_live, "action": "answer"},
+        {"id": "rans", "t": "ans", "s": "blocked", "job": "wB:p2", "q": q_ans, "action": "answer"},
+        {"id": "rdead", "t": "dead", "s": "blocked", "job": "wB:p3", "q": q_dead, "action": "answer"},
+        {"id": "rauto", "t": "auto", "s": "partial", "job": "wB:p4", "q": q_auto, "action": "answer"},
+        {"id": "rans_run", "t": "ans-run", "s": "running", "job": "wB:p5", "q": q_ans},
+        {"id": "rauto_run", "t": "auto-run", "s": "running", "job": "wB:p6", "q": q_auto},
+        {"id": "rdead_run", "t": "dead-run", "s": "running", "job": "wB:p7", "q": q_dead},
+    ]}, open(items, "w"))
+    def run_b(*args):
+        env = dict(os.environ, FM_ITEMS=items, FM_BY="unit-test", FM_BOT_STATE_DIR=bdir)
+        env.pop("FM_AUTO", None)
+        return subprocess.run([sys.executable, FM, *args], env=env, capture_output=True, text=True)
+    r = run_b("set", "rlive", "running", "go"); check("fm set running keeps live open q", r.returncode == 0 and card("rlive").get("q") == q_live and "action" not in card("rlive"), f"{r.stderr} {card('rlive')}")
+    r = run_b("set", "rans", "running", "go"); check("fm set running clears answered q", r.returncode == 0 and "q" not in card("rans") and "action" not in card("rans"), f"{r.stderr} {card('rans')}")
+    r = run_b("set", "rdead", "running", "go"); check("fm set running clears dead q", r.returncode == 0 and "q" not in card("rdead") and "action" not in card("rdead"), f"{r.stderr} {card('rdead')}")
+    r = run_b("set", "rauto", "running", "go"); check("fm set running clears auto-decided q", r.returncode == 0 and "q" not in card("rauto") and "action" not in card("rauto"), f"{r.stderr} {card('rauto')}")
+    r = run_b("set", "rans_run", "running", "note"); check("fm set running (already running) clears answered q via answered_ask", r.returncode == 0 and "q" not in card("rans_run"), f"{r.stderr} {card('rans_run')}")
+    r = run_b("set", "rauto_run", "running", "note"); check("fm set running (already running) clears auto-decided q via auto_decision", r.returncode == 0 and "q" not in card("rauto_run"), f"{r.stderr} {card('rauto_run')}")
+    r = run_b("set", "rdead_run", "running", "note"); check("fm set running (already running) preserves non-answered q on note update", r.returncode == 0 and card("rdead_run").get("q") == q_dead, f"{r.stderr} {card('rdead_run')}")
+
 print(f"{'PASS' if not fails else 'FAIL'}: fm unit tests, {fails} failed")
 sys.exit(1 if fails else 0)

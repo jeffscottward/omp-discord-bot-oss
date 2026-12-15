@@ -1,4 +1,4 @@
-import { shortModel } from "../jobs/heartbeat.ts";
+import { cleanToolCode, formatCompactToolStatus, shortModel } from "../jobs/heartbeat.ts";
 import { HOST_EMOJI, resolveMachine, type JobHost } from "../mirror/hostlabel.ts";
 import { jobInspectId } from "../jobs/jobinspect.ts";
 import { cardLink, cardStack, cutWords, jobPlace, type FmCard, type Resolvers } from "./masterqueue.ts";
@@ -19,6 +19,7 @@ export interface StackJobLive {
   startedAt?: number | null;
   lastTool?: string | null;
   lastToolDone?: boolean;
+  activeSubagents?: string[];
   steps?: number;
   paneId?: string | null;
   channelId?: string | null;
@@ -45,6 +46,7 @@ export interface StackSubQueueJob {
   startedAt?: number;
   lastTool?: string;
   lastToolDone?: boolean;
+  activeSubagents?: string[];
   steps?: number;
   sandboxId?: string;
   inspectCustomId: string;
@@ -132,10 +134,15 @@ export function renderStackSubQueue(opts: StackRunningOpts): StackSubQueueRender
     const host = normalizeHost(lv?.host ?? p?.host);
     const model = lv?.model ? cleanCode(shortModel(lv.model), 36) : undefined;
     const startedAt = typeof lv?.startedAt === "number" && lv.startedAt > 0 ? lv.startedAt : undefined;
-    const lastTool = lv?.lastTool ? cleanCode(lv.lastTool, 24) : undefined;
+    const rawLastTool = lv?.lastTool?.trim() || undefined;
+    const activeSubagents = lv?.activeSubagents?.length ? lv.activeSubagents : undefined;
+    const toolStatus = rawLastTool
+      ? formatCompactToolStatus(rawLastTool, Boolean(lv?.lastToolDone), { activeSubagents })
+      : "";
+    const lastTool = toolStatus ? cleanToolCode(rawLastTool!, 24) || undefined : undefined;
     const steps = typeof lv?.steps === "number" && lv.steps >= 0 ? lv.steps : undefined;
 
-    const hasLiveDetails = Boolean(lv || host || model || startedAt || lastTool || steps !== undefined);
+    const hasLiveDetails = Boolean(lv || host || model || startedAt || toolStatus || steps !== undefined);
     const hostPrefix = host ? `${HOST_EMOJI[host]} ` : "";
 
     let baseLine: string;
@@ -151,7 +158,7 @@ export function renderStackSubQueue(opts: StackRunningOpts): StackSubQueueRender
       const meta: string[] = [];
       if (model) meta.push(`🤖 \`${model}\``);
       if (startedAt) meta.push(`<t:${Math.floor(startedAt / 1000)}:R>`);
-      if (lastTool) meta.push(`🛠️ \`${lastTool}\` (${lv?.lastToolDone ? "done" : "running"})`);
+      if (toolStatus) meta.push(`🛠️ ${toolStatus}`);
       if (steps !== undefined) meta.push(`${steps} step${steps === 1 ? "" : "s"}`);
       if (meta.length) line = `${baseLine} · ${meta.join(" · ")}`;
     }
@@ -170,6 +177,7 @@ export function renderStackSubQueue(opts: StackRunningOpts): StackSubQueueRender
       startedAt,
       lastTool,
       lastToolDone: lv?.lastToolDone,
+      activeSubagents,
       steps,
       sandboxId: lv?.sandboxId ?? undefined,
       inspectCustomId,
@@ -203,7 +211,13 @@ export function renderStackSubQueue(opts: StackRunningOpts): StackSubQueueRender
       const parts: string[] = [];
       if (j.host) parts.push(j.host);
       if (j.model) parts.push(j.model);
-      if (j.lastTool) parts.push(`${j.lastTool} (${j.lastToolDone ? "done" : "running"})`);
+      const toolDesc = j.lastTool
+        ? formatCompactToolStatus(j.lastTool, Boolean(j.lastToolDone), {
+            activeSubagents: j.activeSubagents,
+            plain: true,
+          })
+        : "";
+      if (toolDesc) parts.push(toolDesc);
       if (j.steps !== undefined) parts.push(`${j.steps} steps`);
       return (parts.join(" · ") || j.cardId).slice(0, 100);
     };

@@ -5167,6 +5167,7 @@ def quota_watch(conf, cards, all_panes, read=None, act=None, now_ms=None, quota=
 
 REPO_ROOT = os.environ.get("FM_AUTOGRIND_REPOS") or os.path.join(HOME, "Github")
 _REPOS = None
+_REMOTES = None
 GENERIC_REPO_NAMES = {"docs", "web", "app", "api", "site", "tools", "scripts", "data", "notes", "test", "tests", "src",
                       "lib", "infra", "research", "reports", "trading", "dev", "bot", "server", "client", "core",
                       "config", "home", "work", "skills", "plugins", "templates", "examples", "backup", "archive"}
@@ -5180,12 +5181,20 @@ def repo_index():
         import glob
         _REPOS = {}
         for pat in ("*", "*/*"):
-            for d in glob.glob(os.path.join(REPO_ROOT, pat, ".git")):
+            for d in sorted(glob.glob(os.path.join(REPO_ROOT, pat, ".git"))):
                 top = os.path.dirname(d)
                 name = os.path.basename(top).lower()
                 if os.path.isdir(d) and "-wt-" not in name and len(name) >= 3 and name not in GENERIC_REPO_NAMES:
                     _REPOS.setdefault(name, top)
     return _REPOS
+
+
+def remote_index():
+    """{realpath(repo): (host_kind, org, repo)} for all git repos under ~/Github/* and ~/Github/*/* (including short/generic names)."""
+    global _REMOTES
+    if _REMOTES is None:
+        _REMOTES = fm_repo_route.build_remote_index(REPO_ROOT)
+    return _REMOTES
 
 
 def repo_for_word(word, idx):
@@ -5204,11 +5213,11 @@ def repo_for_word(word, idx):
 # Card no-repo-phrase-1125 & fix-overseer-card-repo-routing (2026-12-03): an explicit sentence that names the repo
 # to work in (exact folder names only, skips negated clauses and `this/current job's scope is`, fails closed on
 # conflicting target phrases). Shared with kit/bin/fm via scripts/fm_repo_route.py.
-def explicit_repo_phrase(blob, idx, excluded=None):
+def explicit_repo_phrase(blob, idx, excluded=None, remotes=None):
     """The repo an explicit phrase names ("items live in vertex-research-platform",
     "fm-overseer lives in self-healing-harness/bin/fm-overseer", "scope is market-watch-bot"), or None."""
     return fm_repo_route.explicit_target_repo(
-        blob, idx, excluded=excluded, generic_names=GENERIC_REPO_NAMES
+        blob, idx, excluded=excluded, generic_names=GENERIC_REPO_NAMES, remotes=remotes
     )
 
 
@@ -5418,19 +5427,48 @@ def stack_repo(stack, root_only=False):
     return ""
 
 
-def repo_choice(c, text, stack, idx=None, nested=None, cmds=None):
+def repo_choice(c, text, stack, idx=None, nested=None, cmds=None, remotes=None):
     """(repo, how) for the job's worktree: how = "task" (a Repo: line, else a cwd:/folder: line or a ~/Github repo
     path in the task or card), "stack" (the card's stack is bound to one repo: its catalog cwd is that repo's top
-    folder; checked before any word), "named" (the card/task names the repo exactly: its folder name or a
-    "<parent> <folder>" phrase; the most mentioned one wins; tool command names in the card title add to the count),
-    "command" (the same, but the winning repo is named only by a tool command in the title, fm-spawn ->
+    folder; checked before any word), "named" (the card/task names the repo exactly: its folder name, remote org+host
+    spec, or "<parent> <folder>" phrase; the most mentioned one wins; tool command names in the card title add to the
+    count), "command" (the same, but the winning repo is named only by a tool command in the title, fm-spawn ->
     omp-discord-bot: started, but no Repo: line is written), "guessed" (only partial words, and only for a repo in
     the card's stack folder ~/Github/<stack>/), "stack" again as the last resort
     (the stack catalog's cwd is inside a git repo). (None, why) when a Repo: line does not resolve, nothing names a
-    repo, two repos tie, or only a partial word points at a repo outside the stack folder. Owner rule (AGENTS.md
-    autogrind): an auto-started job runs in a worktree of the repo the card names, never in a main checkout or in
-    ~/Github (card autogrind-fixes: example-org-phone-dnc-gap was started in ~/Github on 2026-11-08)."""
+    repo, two repos tie, a remote org/host contradicts local checkouts, or only a partial word points at a repo
+    outside the stack folder. Owner rule (AGENTS.md autogrind): an auto-started job runs in a worktree of the repo
+    the card names, never in a main checkout or in ~/Github (card autogrind-fixes: example-org-phone-dnc-gap was
+    started in ~/Github on 2026-11-08)."""
     title, body, blob = _dedup_card_body(c, text)
+    injected_scope = (idx is not None or nested is not None)
+    eff_idx = repo_index() if idx is None else idx
+    eff_nested = nested_index() if (nested is None and idx is None) else (nested or {})
+    if remotes is None:
+        if not injected_scope:
+            eff_remotes = remote_index()
+        else:
+            eff_remotes = fm_repo_route.remotes_for_paths(list(eff_idx.values()) + list(eff_nested.keys()))
+    else:
+        eff_remotes = dict(remotes)
+
+    canon_map = {}
+    for p in list(eff_idx.values()) + list(eff_nested.keys()):
+        if p:
+            canon_map.setdefault(fm_repo_route._norm(p), p)
+
+    def _canon(p):
+        if not p:
+            return p
+        return canon_map.get(fm_repo_route._norm(p), p)
+
+    def _rem_with(extra_paths):
+        if not extra_paths or remotes is not None or not injected_scope:
+            return eff_remotes
+        merged = dict(eff_remotes)
+        merged.update(fm_repo_route.remotes_for_paths(extra_paths))
+        return merged
+
     def folder(raw):  # a file or a not-yet-made subfolder named in a line: its nearest existing folder
         p = os.path.expanduser(raw.rstrip(".,);:"))
         while p and not os.path.isdir(p) and p != os.path.dirname(p):
@@ -5442,10 +5480,23 @@ def repo_choice(c, text, stack, idx=None, nested=None, cmds=None):
     if str(c.get("repo") or "").strip():
         raw = str(c["repo"]).strip()
         top = _git_top(folder(raw)) if folder(raw) else ""
-        return (top, "card") if top else (None, f"its repo field {raw} is not a git repo")
+        if top:
+            return top, "card"
+        spec = fm_repo_route.parse_repo_spec(raw)
+        if spec:
+            rep, conf = fm_repo_route.resolve_remote_spec(
+                spec[1], spec[2], eff_remotes, idx=eff_idx, host_hint=spec[0], generic_names=GENERIC_REPO_NAMES
+            )
+            if rep:
+                return _canon(rep), "card"
+            if conf:
+                return None, f"its repo field {raw} is ambiguous across local checkouts"
+        return None, f"its repo field {raw} is not a git repo"
+
+    unfenced_blob = re.sub(r"(?s)```.*?```", "", blob)
     # An explicit `Repo:` line is the answer, or nothing is: never swap in a guessed repo (review finding 4). Every
     # Repo: line counts (the first that resolves wins); cwd:/folder:/worktree: lines are only hints.
-    repo_lines = [r for r in re.findall(r"(?im)^\s*[-*]?\s*repo\s*:\s*`?([~/][^\s`]+)", blob) if "-wt-" not in r]
+    repo_lines = [r for r in re.findall(r"(?im)^\s*[-*]?\s*repo\s*:\s*`?([~/][^\s`]+)", unfenced_blob) if "-wt-" not in r]
     for raw in repo_lines:
         top = _git_top(folder(raw)) if folder(raw) else ""
         if top:
@@ -5460,6 +5511,31 @@ def repo_choice(c, text, stack, idx=None, nested=None, cmds=None):
     if not text and card_rig_files_only(c):
         return None, "explicit Repo: none"
 
+    # Card fmspawn-wrong-repo-gr-os-1214: start-of-line `Repo: <url|org/repo|[host] repo>` resolves by remote org+host
+    # and fails closed with `"its Repo: line ..."` so wrong-org/uncloned specs never fall through to guessing or /tmp.
+    sol_remote_hits = set()
+    for raw in re.findall(r"(?im)^\s*[-*]?\s*(?:target\s+)?repo\s*:\s*([^\n]+)", unfenced_blob):
+        raw_s = raw.strip()
+        if not raw_s or raw_s.lstrip("`'\"").startswith(("~/", "/")):
+            continue
+        spec, contradicted = fm_repo_route.parse_repo_spec_detail(raw_s)
+        if contradicted:
+            return None, f"its Repo: line {raw_s} has contradictory host hints"
+        if not spec:
+            continue
+        rep, conf = fm_repo_route.resolve_remote_spec(
+            spec[1], spec[2], eff_remotes, idx=eff_idx, host_hint=spec[0], generic_names=GENERIC_REPO_NAMES
+        )
+        if conf:
+            return None, f"its Repo: line {raw_s} is ambiguous across local checkouts"
+        if not rep:
+            return None, f"its Repo: line {raw_s} does not match any local git repo"
+        sol_remote_hits.add(_canon(rep))
+    if len(sol_remote_hits) == 1:
+        return sol_remote_hits.pop(), "task"
+    if len(sol_remote_hits) > 1:
+        return None, "its Repo: line is ambiguous: " + ", ".join(t.replace(HOME, "~") for t in sorted(sol_remote_hits)[:3])
+
     def _is_excluded_repo(repo_path, excl_set):
         if not repo_path:
             return False
@@ -5467,22 +5543,52 @@ def repo_choice(c, text, stack, idx=None, nested=None, cmds=None):
         if repo_path in excl_set or rp in excl_set:
             return True
         name = os.path.basename(rp).lower()
-        return rp in fm_repo_route.find_excluded_repos(body, {name: rp}, path_map={rp: rp})
+        r_map = _rem_with([rp])
+        excl_found = fm_repo_route.find_excluded_repos(body, {name: rp}, path_map={rp: rp}, remotes=r_map)
+        return rp in excl_found or repo_path in excl_found or rp in {fm_repo_route._norm(x) for x in excl_found}
+
+    # Explicit inline `Repo: <org/repo|url|[host] repo>` (e.g. `Follow-up ... Repo: ExampleOrgAltAI/example-org-os.` or
+    # `Not fixed (other-repo): Repo: ...`): resolves by org+host before excl_proj/cands/stack_repo and fails closed.
+    inline_specs = fm_repo_route.find_inline_repo_specs(unfenced_blob)
+    if inline_specs:
+        inline_hits = set()
+        for raw_val, spec in inline_specs:
+            if spec is None:
+                return None, f"unresolved remote repo: {raw_val}"
+            hh, org, repo_nm = spec
+            rep, conf = fm_repo_route.resolve_remote_spec(
+                org, repo_nm, eff_remotes, idx=eff_idx, host_hint=hh, generic_names=GENERIC_REPO_NAMES
+            )
+            if conf:
+                return None, f"ambiguous: {raw_val} matches multiple local checkouts"
+            if not rep:
+                return None, f"unresolved remote repo: {raw_val}"
+            c_rep = _canon(rep)
+            if not _is_excluded_repo(c_rep, set()):
+                inline_hits.add(c_rep)
+        if len(inline_hits) == 1:
+            return inline_hits.pop(), "named"
+        if len(inline_hits) > 1:
+            return None, "ambiguous: " + ", ".join(t.replace(HOME, "~") for t in sorted(inline_hits)[:3])
 
     # Card autogrind-route-ci-config-to-rig: a card targeting ci-config or a boat-gitlab.allow-excluded GitLab
     # project routes to that repo (if cloned under ~/Github) rather than a passing ~/Github path, downstream repo,
     # or stack default. Runs after explicit card.repo / Repo: / Repo: none.
     excl_proj = fm_boat.rig_only_gitlab_project(card=c, task_text=text, check_remote=False)
     if excl_proj:
-        excl_idx = repo_index() if idx is None else idx
-        excl_name = excl_proj.rsplit("/", 1)[-1].lower()
-        excl_top = excl_idx.get(excl_name)
+        excl_org, excl_name = excl_proj.rsplit("/", 1) if "/" in excl_proj else ("", excl_proj)
+        excl_top, excl_conf = fm_repo_route.resolve_remote_spec(
+            excl_org.lower(), excl_name.lower(), eff_remotes, idx=eff_idx, host_hint="gitlab-rig"
+        )
+        if excl_conf:
+            return None, f"ambiguous: {excl_proj} matches multiple local checkouts"
         if excl_top:
+            excl_top = _canon(excl_top)
             if not _is_excluded_repo(excl_top, set()):
                 return excl_top, "named"
         else:
-            sentinel = f"/{excl_name}"
-            if sentinel not in fm_repo_route.find_excluded_repos(body, {excl_name: sentinel}, path_map={sentinel: sentinel}):
+            sentinel = f"/{excl_name.lower()}"
+            if sentinel not in fm_repo_route.find_excluded_repos(body, {excl_name.lower(): sentinel}, path_map={sentinel: sentinel}):
                 return None, f"target rig-only GitLab repo {excl_proj} is not cloned under ~/Github"
 
     cands = re.findall(r"(?im)^\s*[-*]?\s*(?:cwd|folder|work dir|worktree)\s*:\s*`?([~/][^\s`]+)", blob)
@@ -5498,15 +5604,17 @@ def repo_choice(c, text, stack, idx=None, nested=None, cmds=None):
                     cand_tops.append(ntop)
     cand_excluded = set()
     if cand_tops:
+        cand_remotes = _rem_with(cand_tops)
         cand_by_name = {}
         for p in cand_tops:
             cand_by_name.setdefault(os.path.basename(p).lower(), []).append(p)
         cand_idx = {k: v[0] for k, v in cand_by_name.items() if len(v) == 1}
-        cand_excluded = fm_repo_route.find_excluded_repos(blob, cand_idx, path_map={p: p for p in cand_tops})
-        picked = fm_repo_route.resolve_multi_repo(blob, cand_tops)
+        cand_excluded = fm_repo_route.find_excluded_repos(blob, cand_idx, path_map={p: p for p in cand_tops}, remotes=cand_remotes)
+        picked = fm_repo_route.resolve_multi_repo(blob, cand_tops, remotes=cand_remotes)
         if picked:
             return picked, "task"
-        rem_cands = [p for p in cand_tops if p not in cand_excluded]
+        cand_excl_norms = {fm_repo_route._norm(x) for x in cand_excluded}
+        rem_cands = [p for p in cand_tops if p not in cand_excluded and fm_repo_route._norm(p) not in cand_excl_norms]
         if len(rem_cands) > 1:
             return None, "ambiguous: " + ", ".join(t.replace(HOME, "~") for t in sorted(rem_cands)[:3])
 
@@ -5522,58 +5630,197 @@ def repo_choice(c, text, stack, idx=None, nested=None, cmds=None):
     top = stack_repo(stack, root_only=True) if stack and declared == stack else ""
     if top and not _is_excluded_repo(top, cand_excluded):
         return top, "stack"
-    # A repo the card names by its folder name ("darkfactory", "title-factory", "omp-discord-bot" ...) or as
-    # "<parent> <folder>" ("Example Org OS"): the most mentioned one wins, so the job gets a worktree of the right repo.
-    if nested is None:
-        nested = nested_index() if idx is None else {}
+    # A repo the card names by its folder name ("darkfactory", "title-factory", "omp-discord-bot" ...), remote org/host,
+    # or "<parent> <folder>" ("Example Org OS"): the most mentioned one wins, so the job gets a worktree of the right repo.
+    nested = eff_nested
     if cmds is None:
         cmds = command_index() if idx is None else {}
-    exact, partial, idx = {}, {}, (repo_index() if idx is None else idx)
-    raw_excluded = set(cand_excluded) | fm_repo_route.find_excluded_repos(body, idx)
+    exact, partial, idx = {}, {}, eff_idx
+    raw_excluded = set(cand_excluded) | fm_repo_route.find_excluded_repos(body, idx, remotes=eff_remotes)
     excluded_paths = {os.path.realpath(p) for p in raw_excluded if p}
 
     def _excluded(repo_path):
         return bool(repo_path) and (repo_path in raw_excluded or os.path.realpath(repo_path) in excluded_paths)
 
-    count_blob = fm_repo_route.strip_negative_spans(blob, idx=idx)
+    count_blob = fm_repo_route.strip_negative_spans(blob, idx=idx, remotes=eff_remotes)
+    work_blob = count_blob
+    remote_conflicts = []
+    rejected_specs = []
+    bare_peer_ties = set()
+
+    def _mask_spans(s, spans):
+        if not spans:
+            return s
+        chars = list(s)
+        for a, b in spans:
+            for k in range(max(0, a), min(len(chars), b)):
+                chars[k] = " "
+        return "".join(chars)
+
+    # Pass 1: Remote URLs (`https://github.com/org/repo`, `gitlab-rig:org/repo`, `git@github.com:org/repo`, ...).
+    url_spans = []
+    for a, b, u_host, u_org, u_repo in fm_repo_route.extract_remote_urls(work_blob):
+        url_spans.append((a, b))
+        raw_url = work_blob[a:b]
+        rep, conf = fm_repo_route.resolve_remote_spec(
+            u_org, u_repo, eff_remotes, idx=idx, host_hint=u_host, excluded=excluded_paths, generic_names=GENERIC_REPO_NAMES
+        )
+        if rep:
+            c_rep = _canon(rep)
+            if not _excluded(c_rep):
+                exact[c_rep] = exact.get(c_rep, 0) + 1
+        elif conf:
+            remote_conflicts.append(raw_url)
+        else:
+            raw_l = raw_url.lower()
+            is_clone_url = raw_l.endswith(".git") or raw_l.startswith(("git@", "ssh://git@", "gitlab-rig:"))
+            if is_clone_url or u_repo in idx or fm_repo_route.find_remote_peers(u_repo, eff_remotes, idx=idx):
+                rejected_specs.append(raw_url)
+    work_blob = _mask_spans(work_blob, url_spans)
+
+    # Pass 2: Owner-qualified git slugs (`[host] org/repo [(host)]`, e.g. `ExampleOrgAltAI/example-org-os`, `org/group/ci-config`).
+    rem_norm_map, _ = fm_repo_route._norm_remotes(eff_remotes) if eff_remotes else ({}, {})
+    slug_spans = []
+    for m in fm_repo_route._ORG_REPO_RE.finditer(work_blob):
+        ns_l = m.group("ns").lower()
+        repo_slug = m.group("repo").lower()
+        ns_first = ns_l.split("/", 1)[0]
+        hh, h_ok = fm_repo_route._merge_host_hints(m.group("host_hint"), m.group("host_hint_after"))
+        if not h_ok:
+            slug_spans.append((m.start(), m.end()))
+            remote_conflicts.append(m.group(0).strip())
+            continue
+        # Step 1: exact remote-only lookup (supports <org>/<repo>/<subpath> and 3-level GitLab subgroups).
+        if eff_remotes:
+            rep, conf, any_excl = fm_repo_route._resolve_remote_only_prefix(
+                ns_l, repo_slug, eff_remotes, host_hint=hh, excluded=excluded_paths
+            )
+            if rep:
+                c_rep = _canon(rep)
+                if not _excluded(c_rep):
+                    exact[c_rep] = exact.get(c_rep, 0) + 1
+                slug_spans.append((m.start(), m.end()))
+                continue
+            if conf:
+                remote_conflicts.append(m.group(0).strip())
+                slug_spans.append((m.start(), m.end()))
+                continue
+            if any_excl:
+                slug_spans.append((m.start(), m.end()))
+                continue
+        # Step 2 & 3: local subpath or non-namespace directory. Reject & mask when an explicit host hint contradicts
+        # `idx[ns_first]`'s known remote host (e.g. `GitHub omp-discord-bot/scripts/foo` on a GitLab-only checkout).
+        if ns_first in idx:
+            if hh and rem_norm_map:
+                spec_first = rem_norm_map.get(fm_repo_route._norm(idx[ns_first]))
+                if spec_first and not fm_repo_route.host_matches(hh, spec_first[0]):
+                    slug_spans.append((m.start(), m.end()))
+                    rejected_specs.append(m.group(0).strip())
+            continue
+        if ns_first in fm_repo_route._NON_NAMESPACE_DIRS:
+            continue
+        # Step 4: unmatched org — check remote-less idx fallback; reject if known remote contradicts org/host.
+        slug_spans.append((m.start(), m.end()))
+        rep, conf = fm_repo_route.resolve_remote_spec(
+            ns_l, repo_slug, eff_remotes, idx=idx, host_hint=hh, excluded=excluded_paths, generic_names=GENERIC_REPO_NAMES
+        )
+        if rep:
+            c_rep = _canon(rep)
+            if not _excluded(c_rep):
+                exact[c_rep] = exact.get(c_rep, 0) + 1
+        elif conf:
+            remote_conflicts.append(m.group(0).strip())
+        elif repo_slug in idx or fm_repo_route.find_remote_peers(repo_slug, eff_remotes, idx=idx):
+            rejected_specs.append(m.group(0).strip())
+    work_blob = _mask_spans(work_blob, slug_spans)
+
+    # Pass 3: Host-prefixed/suffixed bare repo names (`GitHub example-org-os`, `GitLab example-org-os`, `example-org-os (GitHub)`).
+    hr_spans = []
+    for m in fm_repo_route._HOST_REPO_RE.finditer(work_blob):
+        hh = fm_repo_route.normalize_host_hint(m.group("h1") or m.group("h2"))
+        repo_nm = (m.group("r1") or m.group("r2")).lower()
+        if len(repo_nm) < 3 or repo_nm in fm_repo_route._PLATFORM_NOUNS or repo_nm in GENERIC_REPO_NAMES:
+            continue
+        # Only consume spans that name a known repo (by folder or remote); leave prose like `GitHub login` untouched.
+        known_peers = fm_repo_route.find_remote_peers(repo_nm, eff_remotes, idx=idx)
+        if not known_peers and repo_nm not in idx:
+            continue
+        hr_spans.append((m.start(), m.end()))
+        rep, conf = fm_repo_route.resolve_remote_spec(
+            "", repo_nm, eff_remotes, idx=idx, host_hint=hh, excluded=excluded_paths, generic_names=GENERIC_REPO_NAMES
+        )
+        if rep:
+            c_rep = _canon(rep)
+            if not _excluded(c_rep):
+                exact[c_rep] = exact.get(c_rep, 0) + 1
+        elif conf:
+            remote_conflicts.append(m.group(0).strip())
+        else:
+            rejected_specs.append(m.group(0).strip())
+    work_blob = _mask_spans(work_blob, hr_spans)
+
+    # Pass 4: Bare words & partial words.
     trading = os.path.join(REPO_ROOT, "trading") + os.sep
+    remote_repo_names = {
+        rr for (_, _, rr) in rem_norm_map.values()
+        if len(rr) >= 3 and rr not in GENERIC_REPO_NAMES and rr not in fm_repo_route._PLATFORM_NOUNS
+    }
     # "@darkfactory/api" is a package scope (vertex-research-public has it too), not a repo name.
     # Reject `.<alnum>` suffixes (e.g. `example-org-title-factory.yml`, `ibkr-monitor.yml`) so filenames do not
     # vote as downstream repo names (card autogrind-route-ci-config-to-rig).
-    for word in re.findall(r"(?<![\w/.@!-])[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?!(?:[\w-]|\.[a-z0-9]))", count_blob.lower()):
-        if word in idx:
-            if not _excluded(idx[word]):
-                exact[idx[word]] = exact.get(idx[word], 0) + 1
+    word_spans = []
+    for m_w in re.finditer(r"(?<![\w/.@!-])(?:[a-z][a-z0-9]*|[0-9]+[a-z][a-z0-9]*)(?:[-_.][a-z0-9]+)*(?!(?:[\w-]|\.[a-z0-9]))", work_blob.lower()):
+        word = m_w.group(0)
+        if word in idx or word in remote_repo_names:
+            word_spans.append((m_w.start(), m_w.end()))
+            peers = fm_repo_route.find_remote_peers(word, eff_remotes, idx=idx, excluded=excluded_paths) if eff_remotes else []
+            if len(peers) > 1:
+                narrowed = fm_repo_route.disambiguate_by_context(count_blob, peers, eff_remotes)
+                if len(narrowed) == 1:
+                    c_rep = _canon(narrowed[0])
+                    if not _excluded(c_rep):
+                        exact[c_rep] = exact.get(c_rep, 0) + 1
+                else:
+                    peer_set = set()
+                    for p in peers:
+                        c_rep = _canon(p)
+                        if not _excluded(c_rep):
+                            exact[c_rep] = exact.get(c_rep, 0) + 1
+                            peer_set.add(c_rep)
+                    if len(peer_set) > 1:
+                        bare_peer_ties.add(frozenset(peer_set))
+            elif len(peers) == 1:
+                c_rep = _canon(peers[0])
+                if not _excluded(c_rep):
+                    exact[c_rep] = exact.get(c_rep, 0) + 1
+            elif word in idx and (not eff_remotes or fm_repo_route._norm(idx[word]) not in rem_norm_map):
+                if not _excluded(idx[word]):
+                    exact[idx[word]] = exact.get(idx[word], 0) + 1
             continue
         top = repo_for_word(word, idx)
         if top and top.startswith(trading):
             top = None  # a trading repo only when the card names it exactly (never by a partial word)
         if top and not _excluded(top):
             partial[top] = partial.get(top, 0) + 1
-    # Owner-qualified git slugs like `owner/ci-config` or `org/group/repo` (card autogrind-route-ci-config-to-rig).
-    for ns, repo_slug in re.findall(
-        r"(?<![\w/.@!-])([a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)*)/([a-z][a-z0-9]*(?:-[a-z0-9]+)*)(?!(?:[\w-]|\.[a-z0-9]))",
-        count_blob.lower(),
-    ):
-        ns_first = ns.split("/", 1)[0]
-        if ns_first in idx or ns_first in fm_repo_route._NON_NAMESPACE_DIRS:
-            continue
-        if repo_slug in idx and not _excluded(idx[repo_slug]):
-            exact[idx[repo_slug]] = exact.get(idx[repo_slug], 0) + 1
+    work_blob = _mask_spans(work_blob, word_spans)
+
+    # Pass 5: Nested `<parent> <folder>` phrases (e.g. "Example Org OS" -> example-org/os).
     for top, (parent, name) in nested.items():
         if parent in GENERIC_REPO_NAMES or parent == "trading" or _excluded(top):
             continue  # "tools scripts" / "trading api" are common words; those repos need their exact folder name
-        n = len(_phrase(parent, name).findall(count_blob))
+        n = len(_phrase(parent, name).findall(work_blob))
         if n:
-            exact[top] = exact.get(top, 0) + n
+            c_top = _canon(top)
+            exact[c_top] = exact.get(c_top, 0) + n
     # A tool command in ~/.local/bin that links into a repo (fm-spawn, fm-autogrind -> omp-discord-bot) names that repo
     # like its folder name does (1 per mention, same table), but only in the card TITLE, after fm's own text is
     # removed: task files and notes mention fm commands in generated lines and in passing (card
     # autogrind-cmd-name-routing). `folders` keeps the hits without them, for the label.
     folders = dict(exact)
     for top, n in title_commands(c.get("t"), cmds).items():
-        if not _excluded(top):
-            exact[top] = exact.get(top, 0) + n
+        c_top = _canon(top)
+        if not _excluded(c_top):
+            exact[c_top] = exact.get(c_top, 0) + n
     home = os.path.join(REPO_ROOT, stack) if stack else ""
     # A partial word ("browser", "firstmate", "surplus") is a weak signal: it never outweighs a repo the card names
     # exactly, and alone it picks only a repo in the card's own stack folder (~/Github/<stack>/). Card
@@ -5585,27 +5832,34 @@ def repo_choice(c, text, stack, idx=None, nested=None, cmds=None):
         best = max(hits.values())
         tied = sorted(t for t in hits if hits[t] == best)
         if len(tied) > 1 and home:
-            mine = [t for t in tied if t == home or t.startswith(home + os.sep)]
-            tied = mine if len(mine) == 1 else tied  # the one tied repo in the card's stack folder (~/Github/<stack>)
+            if not any(set(tied) <= pset for pset in bare_peer_ties):
+                mine = [t for t in tied if t == home or t.startswith(home + os.sep)]
+                tied = mine if len(mine) == 1 else tied  # the one tied repo in the card's stack folder (~/Github/<stack>)
         return tied
 
     # Card no-repo-phrase-1125 & fix-overseer-card-repo-routing (2026-12-03): an explicit phrase that NAMES the repo
     # to work in — "items live in vertex-research-platform", "fm-overseer lives in self-healing-harness/bin/fm-overseer",
     # "scope is market-watch-bot", "work in darkfactory" — breaks ties AND beats passing mentions whenever multiple
     # repos appear in exact hits. Read from deduplicated note/task body (never the title); fails closed on conflict.
-    if len(exact) > 1:
+    if len(exact) > 1 or (exact and (remote_conflicts or rejected_specs)):
         named, conflicted = fm_repo_route._explicit_target_result(
-            body, idx, excluded=excluded_paths, generic_names=GENERIC_REPO_NAMES
+            body, idx, excluded=excluded_paths, generic_names=GENERIC_REPO_NAMES, remotes=eff_remotes
         )
         if not named and not conflicted and title:
             named, conflicted = fm_repo_route._explicit_target_result(
-                title, idx, excluded=excluded_paths, generic_names=GENERIC_REPO_NAMES
+                title, idx, excluded=excluded_paths, generic_names=GENERIC_REPO_NAMES, remotes=eff_remotes
             )
         if named:
+            named = _canon(named)
             how = "named" if (not folders or named in folders) else "command"
             return named, how
         if conflicted:
             return None, "ambiguous: " + ", ".join(t.replace(HOME, "~") for t in sorted(exact)[:3])
+
+    if remote_conflicts and not exact:
+        return None, f"ambiguous: {remote_conflicts[0]} matches multiple local checkouts"
+    if rejected_specs and not exact:
+        return None, f"unresolved remote repo: {rejected_specs[0]}"
 
     hits = exact or guess
     if hits:
@@ -5649,20 +5903,23 @@ def card_needs_repo(c, text="", stack=None):
 def resolve_run_cwd(c, text, stack, repo_fn=None):
     """(cwd, how) for starting a card. Uses repo_choice when a git repo is found; falls back to
     (DEFAULT_REPOLESS_CWD, 'repoless') when the task declares `Repo: none`, or when no repo is found
-    and the card neither names a broken repo path nor matches a repo-required keyword/stack (KB, Example Org, Vertex)."""
+    and the card neither names a broken/unresolved/ambiguous repo nor matches a repo-required keyword/stack."""
     cwd, how = (repo_fn or repo_choice)(c, text, stack)
     if cwd:
         return cwd, how
     if how == "explicit Repo: none" or str(how or "").startswith("target rig-only GitLab repo "):
         return DEFAULT_REPOLESS_CWD, "repoless"
-    if str(how or "").startswith(("its repo field", "its Repo: line")) or card_needs_repo(c, text, stack):
+    if (
+        str(how or "").startswith(("its repo field", "its Repo: line", "ambiguous:", "unresolved remote repo:"))
+        or card_needs_repo(c, text, stack)
+    ):
         return None, how
     return DEFAULT_REPOLESS_CWD, "repoless"
 
 
-def cwd_for(c, text, stack, idx=None, nested=None, cmds=None):
+def cwd_for(c, text, stack, idx=None, nested=None, cmds=None, remotes=None):
     """The repo the job starts in (a worktree of it), or None: never a main checkout or ~/Github."""
-    return repo_choice(c, text, stack, idx, nested, cmds)[0]
+    return repo_choice(c, text, stack, idx, nested, cmds, remotes=remotes)[0]
 
 
 def write_repo_line(tp, repo):
@@ -8908,10 +9165,10 @@ def selftest():
                 open(target, "w").close()
             os.symlink(target, os.path.join(bindir, name))
         open(os.path.join(bindir, "plain-script"), "w").close()  # a file, not a link into a repo
-        saved = (REPO_ROOT, BIN_DIR, _REPOS, _NESTED, _COMMANDS)
+        saved = (REPO_ROOT, BIN_DIR, _REPOS, _REMOTES, _NESTED, _COMMANDS)
         g = globals()
         try:
-            g.update(REPO_ROOT=root, BIN_DIR=bindir, _REPOS=None, _NESTED=None, _COMMANDS=None)
+            g.update(REPO_ROOT=root, BIN_DIR=bindir, _REPOS=None, _REMOTES=None, _NESTED=None, _COMMANDS=None)
             check("command index: hyphenated links into a repo or INSTALLED_REPO release only; plain (fm, crown, um, longjob), repo-named, "
                   "trading, dangling, outside names left out", command_index(), {"fm-audit": brepo, "fm-spawn": brepo})
             check("index built from the temporary ~/Github and bin (not injected): title command picks its repo",
@@ -8923,7 +9180,7 @@ def selftest():
                 check(f"plain command names are words: {t}",
                       repo_choice({"t": t}, "", "no-such-stack"), (None, "the card and task name no git repo"))
         finally:
-            g.update(zip(("REPO_ROOT", "BIN_DIR", "_REPOS", "_NESTED", "_COMMANDS"), saved))
+            g.update(zip(("REPO_ROOT", "BIN_DIR", "_REPOS", "_REMOTES", "_NESTED", "_COMMANDS"), saved))
     check("no trading by partial word", repo_for_word("full-port", ridx), f"{G}/trading/full-port")
     check("cwd trading partial blocked", cwd_for({"id": "x", "t": "fix the full-port-x", "n": "the port is full"}, "",
                                                  "no-such-stack", idx={"full-port-x-y": f"{G}/trading/full-port-x-y"}), None)
@@ -9007,35 +9264,35 @@ def selftest():
     c_ibkr_ci = {"t": "Review freshness check: wire review-freshness job + scripts/test_fm_review.py into ibkr-monitor.yml in owner/ci-config (Host: rig)",
                  "n": ""}
     check("ci-config card routes to ci-config when cloned (beats downstream repo)",
-          repo_choice(c_gr_ci, "", "meta-dev", idx=cidx, nested={}, cmds={}),
+          repo_choice(c_gr_ci, "", "meta-dev", idx=cidx, nested={}, cmds={}, remotes={}),
           (f"{G}/tools/ci-config", "named"))
     check("ci-config ibkr card routes to ci-config when cloned",
-          repo_choice(c_ibkr_ci, "", "meta-dev", idx=cidx, nested={}, cmds={}),
+          repo_choice(c_ibkr_ci, "", "meta-dev", idx=cidx, nested={}, cmds={}, remotes={}),
           (f"{G}/tools/ci-config", "named"))
     check("ci-config card never falls back to downstream repo when ci-config uncloned",
-          repo_choice(c_gr_ci, "", "meta-dev", idx=cidx_noci, nested={}, cmds={}),
+          repo_choice(c_gr_ci, "", "meta-dev", idx=cidx_noci, nested={}, cmds={}, remotes={}),
           (None, "target rig-only GitLab repo owner/ci-config is not cloned under ~/Github"))
     check("resolve_run_cwd runs uncloned ci-config card repoless on rig even when filename has example-org",
-          resolve_run_cwd(c_gr_ci, "", "meta-dev", repo_fn=lambda cc, tt, ss: repo_choice(cc, tt, ss, idx=cidx_noci, nested={}, cmds={})),
+          resolve_run_cwd(c_gr_ci, "", "meta-dev", repo_fn=lambda cc, tt, ss: repo_choice(cc, tt, ss, idx=cidx_noci, nested={}, cmds={}, remotes={})),
           (DEFAULT_REPOLESS_CWD, "repoless"))
     check("filename .yml does not vote for downstream repo; owner/repo slug matches target",
           repo_choice({"t": "Update ibkr-monitor.yml in owner/omp-discord-bot", "n": ""},
-                      "", "no-such-stack", idx=cidx, nested={}, cmds={}),
+                      "", "no-such-stack", idx=cidx, nested={}, cmds={}, remotes={}),
           (f"{G}/tools/omp-discord-bot", "named"))
     check("meta-dev card about ci-config routes to omp-discord-bot",
           repo_choice({"t": "omp-discord-bot: fm-autogrind/fm-spawn route ci-config and boat-gitlab.allow-excluded cards to rig with rigNeed",
                        "n": "Not fixed on the spot (other-repo): fm-autogrind/fm-spawn live in omp-discord-bot; no access to rig-only GitLab owner/ci-config"},
-                      "", "meta-dev", idx=cidx, nested={}, cmds={}),
+                      "", "meta-dev", idx=cidx, nested={}, cmds={}, remotes={}),
           (f"{G}/tools/omp-discord-bot", "named"))
     check("meta-dev modifier-noun ci-config card is not hijacked by excl_proj",
           repo_choice({"t": "omp-discord-bot: add rigNeed to ci-config cards",
                        "n": "Live logic is in omp-discord-bot."},
-                      "", "meta-dev", idx=cidx, nested={}, cmds={}),
+                      "", "meta-dev", idx=cidx, nested={}, cmds={}, remotes={}),
           (f"{G}/tools/omp-discord-bot", "named"))
     check("note-only ci-config card with Not fixed on the spot routes to ci-config (not downstream repo)",
           repo_choice({"t": "Wire review-freshness CI job for example-org-title-factory",
                        "n": "Not fixed on the spot (other-repo): wire review-freshness into example-org-title-factory.yml in owner/ci-config"},
-                      "", "meta-dev", idx=cidx, nested={}, cmds={}),
+                      "", "meta-dev", idx=cidx, nested={}, cmds={}, remotes={}),
           (f"{G}/tools/ci-config", "named"))
     check("excluded repo is filtered out of title commands (P1)",
           repo_choice({"t": "fm-autogrind: fix uncloned helper",
@@ -9116,6 +9373,197 @@ def selftest():
                 os.environ.pop("HOME", None)
             else:
                 os.environ["HOME"] = saved_env_home
+    # Card fmspawn-wrong-repo-gr-os-1214: org + host remote URL matching when two checkouts share a repo name
+    # (GitHub ExampleOrgAltAI/example-org-os in ~/Github/example-org/os vs GitLab ExampleOrgAI/example-org-os in ~/Github/example-org/example-org-os).
+    with tempfile.TemporaryDirectory() as td_rem:
+        gh_root = os.path.join(td_rem, "Github")
+        r_gr_gh = os.path.join(gh_root, "example-org", "os")
+        r_gr_gl = os.path.join(gh_root, "example-org", "example-org-os")
+        r_gl_only = os.path.join(gh_root, "tools", "only-gitlab-repo")
+        r_dual_gh = os.path.join(gh_root, "tools", "widget-gh")
+        r_dual_gl = os.path.join(gh_root, "fun", "widget-gl")
+        r_vr_main = os.path.join(gh_root, "trading", "vertex-research-public")
+        r_vr_dep = os.path.join(gh_root, "trading", "vertex-deploy-8fb03f1")
+        r_bot_local = os.path.join(gh_root, "tools", "omp-discord-bot")
+        r_bot_fleet = os.path.join(gh_root, "tools", "omp-agy-fleet")
+        r_fun_browser = os.path.join(gh_root, "fun", "browser-decomp-games")
+        for rp, url in (
+            (r_gr_gh, "https://github.com/ExampleOrgAltAI/example-org-os.git"),
+            (r_gr_gl, "gitlab-rig:ExampleOrgAI/example-org-os.git"),
+            (r_gl_only, "gitlab-rig:owner/only-gitlab-repo.git"),
+            (r_dual_gh, "https://github.com/Acme/widget.git"),
+            (r_dual_gl, "gitlab-rig:Acme/widget.git"),
+            (r_vr_main, "https://github.com/owner/vertex-research-public.git"),
+            (r_vr_dep, "https://github.com/owner/vertex-research-public.git"),
+            (r_bot_local, "gitlab-rig:owner/omp-discord-bot.git"),
+            (r_bot_fleet, r_bot_local),  # local filesystem remote must be ignored
+            (r_fun_browser, "https://github.com/owner/browser-decomp-games.git"),
+        ):
+            os.makedirs(rp, exist_ok=True)
+            subprocess.run(["git", "init", "-q", rp], check=True)
+            subprocess.run(["git", "-C", rp, "remote", "add", "origin", url], check=True)
+        saved_rem = (REPO_ROOT, _REPOS, _REMOTES, _NESTED, _COMMANDS)
+        g = globals()
+        try:
+            g.update(REPO_ROOT=gh_root, _REPOS=None, _REMOTES=None, _NESTED=None, _COMMANDS=None)
+            # 1. Exact reproduction of card gr-os-wire-automatch-lock
+            inc_card = {
+                "id": "gr-os-wire-automatch-lock",
+                "t": "Example Org OS: prevent concurrent bank syncs from auto-matching two wires to the same deal",
+                "stack": "example-org",
+                "n": "Follow-up to gr-os-close-gate-wires (PR #110, merged 3ff0f292). Repo: ExampleOrgAltAI/example-org-os. Two concurrent bank syncs can each auto-match a different wire to the same deal.",
+            }
+            check("incident card gr-os-wire-automatch-lock routes to GitHub example-org/os (not GitLab example-org-os)",
+                  repo_choice(inc_card, "", "example-org", cmds={})[0], os.path.realpath(r_gr_gh))
+            check("inline Repo: ExampleOrgAltAI/example-org-os without 'Example Org OS' title routes to example-org/os",
+                  repo_choice({"t": "Prevent concurrent bank syncs", "n": "Repo: ExampleOrgAltAI/example-org-os. Fix lock."}, "", "example-org", cmds={})[0],
+                  os.path.realpath(r_gr_gh))
+            check("start-of-line Repo: ExampleOrgAltAI/example-org-os routes to example-org/os",
+                  repo_choice({"t": "Fix lock"}, "Repo: ExampleOrgAltAI/example-org-os\n", "example-org", cmds={}),
+                  (os.path.realpath(r_gr_gh), "task"))
+            check("inline Repo: ExampleOrgAI/example-org-os (double-n) routes to GitLab example-org/example-org-os",
+                  repo_choice({"t": "Fix CI pipeline", "n": "Repo: ExampleOrgAI/example-org-os. Fix runner."}, "", "example-org", cmds={})[0],
+                  os.path.realpath(r_gr_gl))
+            # 2. Remote URLs (HTTPS, SSH, web PR/MR URLs)
+            for label, txt, want in (
+                ("github https .git", "Repo: https://github.com/ExampleOrgAltAI/example-org-os.git", r_gr_gh),
+                ("github ssh", "Fix lock in git@github.com:ExampleOrgAltAI/example-org-os.git", r_gr_gh),
+                ("github PR URL", "Follow-up to https://github.com/ExampleOrgAltAI/example-org-os/pull/110", r_gr_gh),
+                ("gitlab-rig scp", "Repo: gitlab-rig:ExampleOrgAI/example-org-os.git", r_gr_gl),
+                ("gitlab-rig MR URL", "See https://omarchy-rig.example-tailnet.ts.net:8446/ExampleOrgAI/example-org-os/-/merge_requests/12", r_gr_gl),
+                ("host prefix GitHub", "Fix wire lock in GitHub example-org-os", r_gr_gh),
+                ("host suffix (GitHub)", "Fix wire lock in example-org-os (GitHub)", r_gr_gh),
+                ("host prefix GitLab", "Fix pipeline in GitLab example-org-os", r_gr_gl),
+                ("host suffix (GitLab)", "Fix pipeline in example-org-os (GitLab)", r_gr_gl),
+            ):
+                check(f"remote spec ({label})", repo_choice({"t": "Task", "n": txt}, "", "example-org", cmds={})[0], os.path.realpath(want))
+            # 3. Wrong-org / wrong-host / non-ExampleOrg fail-closed (both repo_choice and resolve_run_cwd)
+            check("inline Repo: UnknownOrg/example-org-os fails closed even with Example Org OS title",
+                  repo_choice({"t": "Example Org OS: fix lock", "n": "Not fixed (other-repo): Repo: UnknownOrg/example-org-os"}, "", "example-org", cmds={})[0],
+                  None)
+            sol_bad = repo_choice({"t": "Fix lint"}, "Repo: UnknownOrg/only-gitlab-repo\n", "infra", cmds={})
+            check("start-of-line Repo: UnknownOrg fails closed with 'its Repo: line' prefix",
+                  (sol_bad[0], sol_bad[1].startswith("its Repo: line ")), (None, True))
+            check("resolve_run_cwd fails closed on non-ExampleOrg card with start-of-line Repo: UnknownOrg",
+                  resolve_run_cwd({"t": "Fix lint"}, "Repo: UnknownOrg/only-gitlab-repo\n", "infra")[0], None)
+            check("resolve_run_cwd fails closed on non-ExampleOrg card with inline Repo: UnknownOrg",
+                  resolve_run_cwd({"t": "Fix lint", "n": "Repo: UnknownOrg/only-gitlab-repo."}, "", "infra")[0], None)
+            check("wrong-host spec GitHub only-gitlab-repo fails closed (masked before bare word)",
+                  resolve_run_cwd({"t": "Fix GitHub only-gitlab-repo", "n": ""}, "", "infra")[0], None)
+            # 4. Fenced code block Repo: is ignored
+            check("fenced code block Repo: line does not hijack routing",
+                  repo_choice({"t": "Fix omp-discord-bot", "n": "Example:\n```\nRepo: UnknownOrg/example-org-os\n```\n"}, "", "tools", cmds={})[0],
+                  os.path.realpath(r_bot_local))
+            # 5. Bare colliding repo name disambiguation & ~/Github path non-leak
+            bare_amb = repo_choice({"t": "Fix lint in example-org-os", "n": ""}, "", "example-org", cmds={})
+            check("bare example-org-os with no org/host fails closed as ambiguous",
+                  (bare_amb[0], bare_amb[1].startswith("ambiguous:")), (None, True))
+            check("bare example-org-os with ~/Github/... path does NOT leak github host cue",
+                  repo_choice({"t": "Fix lint in example-org-os", "n": "Compare path ~/Github/tools/nonexistent-dir"}, "", "example-org", cmds={})[0],
+                  None)
+            check("bare example-org-os disambiguated by ExampleOrgAltAI org context",
+                  repo_choice({"t": "Fix lint in example-org-os", "n": "Org is ExampleOrgAltAI."}, "", "example-org", cmds={})[0],
+                  os.path.realpath(r_gr_gh))
+            check("bare example-org-os disambiguated by ExampleOrgAI org context",
+                  repo_choice({"t": "Fix lint in example-org-os", "n": "Org is ExampleOrgAI."}, "", "example-org", cmds={})[0],
+                  os.path.realpath(r_gr_gl))
+            check("bare example-org-os with contradictory ExampleOrgAltAI + GitLab context fails closed",
+                  repo_choice({"t": "Fix lint in example-org-os", "n": "Org is ExampleOrgAltAI on GitLab."}, "", "example-org", cmds={})[0],
+                  None)
+            check("bare example-org-os + 'Example Org OS' title picks example-org/os (gr-os-prod-2fa-schema-missing)",
+                  repo_choice({"t": "Example Org OS prod: missing schema", "n": "PlanetScale db example-org-os branch main"}, "", "example-org", cmds={})[0],
+                  os.path.realpath(r_gr_gh))
+            # 6. Same org/repo on two different hosts (GitHub vs GitLab)
+            check("same Acme/widget on GitHub and GitLab fails closed without host cue",
+                  resolve_run_cwd({"t": "Fix Acme/widget", "n": ""}, "", "tools")[0], None)
+            check("same Acme/widget with GitHub cue picks widget-gh",
+                  repo_choice({"t": "Fix GitHub Acme/widget", "n": ""}, "", "tools", cmds={})[0], os.path.realpath(r_dual_gh))
+            check("same Acme/widget with GitLab cue picks widget-gl",
+                  repo_choice({"t": "Fix GitLab Acme/widget", "n": ""}, "", "tools", cmds={})[0], os.path.realpath(r_dual_gl))
+            # 7. Multi-clone same remote deduplicates to basename and never redirects excluded repo to stale clone
+            check("multi-clone vertex-research-public picks canonical basename checkout",
+                  repo_choice({"t": "Fix owner/vertex-research-public", "n": ""}, "", "trading", cmds={})[0],
+                  os.path.realpath(r_vr_main))
+            check("excluding vertex-research-public does NOT redirect to vertex-deploy-8fb03f1",
+                  repo_choice({"t": "Fix helper", "n": "outside vertex-research-public; owner/vertex-research-public"}, "", "trading", cmds={})[0],
+                  None)
+            # 8. Local filesystem remote (omp-agy-fleet) ignored; c["repo"] remote spec; platform nouns
+            check("omp-discord-bot resolves cleanly without local-remote omp-agy-fleet collision",
+                  repo_choice({"t": "Fix owner/omp-discord-bot", "n": ""}, "", "tools", cmds={})[0],
+                  os.path.realpath(r_bot_local))
+            check("c['repo'] remote spec resolves to matching checkout",
+                  repo_choice({"t": "Fix lock", "repo": "ExampleOrgAltAI/example-org-os"}, "", "example-org", cmds={}),
+                  (os.path.realpath(r_gr_gh), "card"))
+            check("c['repo'] unknown org fails closed",
+                  repo_choice({"t": "Fix lock", "repo": "UnknownOrg/example-org-os"}, "", "example-org", cmds={})[0], None)
+            check("platform nouns (GitHub actions, GitLab runner) do not false-trigger remote rejection",
+                  repo_choice({"t": "Fix GitHub actions and GitLab runner in omp-discord-bot", "n": ""}, "", "tools", cmds={})[0],
+                  os.path.realpath(r_bot_local))
+            check("qualified <org>/<repo>/<subpath> exclusion excludes only matching org checkout",
+                  repo_choice({"t": "Fix example-org-os", "n": "outside ExampleOrgAI/example-org-os/packages/api; work in ExampleOrgAltAI/example-org-os"}, "", "example-org", cmds={})[0],
+                  os.path.realpath(r_gr_gh))
+            # 9. Stack-repo remote-aware exclusion
+            cat_rem = os.path.join(td_rem, "stacks.json")
+            with open(cat_rem, "w") as fh:
+                json.dump({"stacks": [{"name": "gr-bound", "cwd": r_gr_gh}]}, fh)
+            old_cat = SP.STACKS_FILE
+            try:
+                SP.STACKS_FILE = cat_rem
+                check("stack_repo excludes example-org/os on 'outside ExampleOrgAltAI/example-org-os'",
+                      repo_choice({"t": "Fix tool", "stack": "gr-bound", "n": "outside ExampleOrgAltAI/example-org-os; fix in uncloned-repo"}, "", "gr-bound", cmds={})[0],
+                      None)
+                check("stack_repo keeps example-org/os on 'outside ExampleOrgAI/example-org-os' (different org)",
+                      repo_choice({"t": "Fix tool", "stack": "gr-bound", "n": "outside ExampleOrgAI/example-org-os"}, "", "gr-bound", cmds={}),
+                      (os.path.realpath(r_gr_gh), "stack"))
+            finally:
+                SP.STACKS_FILE = old_cat
+            # 10. DiffReviewR1 regressions: prose URLs, multi-clone exclusions, quoted/backticked/contradictory Repo:,
+            # partial-word vs rejected remote spec, bare remote repo name with no matching folder, and host-cue boundaries.
+            check("repoless card with localhost dev URL, tailnet /reports/ URL, and upstream GitHub issue stays repoless",
+                  resolve_run_cwd(
+                      {"t": "Audit health endpoint",
+                       "n": "Check http://127.0.0.1:3000/api/health and https://omarchy-rig.ts.net:8443/reports/foo and https://github.com/oven-sh/bun/issues/123"},
+                      "", "infra"),
+                  (DEFAULT_REPOLESS_CWD, "repoless"))
+            check("resolve_multi_repo excludes ALL sibling clones of vertex-research-public (never redirects to vertex-deploy-8fb03f1)",
+                  fm_repo_route.resolve_multi_repo("outside vertex-research-public", [r_vr_main, r_vr_dep], remotes=remote_index()),
+                  None)
+            check("find_excluded_repos expands multi-clone exclusion on org/repo",
+                  fm_repo_route.find_excluded_repos("outside owner/vertex-research-public", repo_index(), remotes=remote_index()) >= {os.path.realpath(r_vr_main), os.path.realpath(r_vr_dep)},
+                  True)
+            for label, txt, want in (
+                ("quoted slug", 'Repo: "ExampleOrgAltAI/example-org-os". Fix lock.', os.path.realpath(r_gr_gh)),
+                ("backticked slug + host", "Repo: `Acme/widget` (GitHub). Fix widget.", os.path.realpath(r_dual_gh)),
+                ("parenthesized Repo:", "(Repo: ExampleOrgAltAI/example-org-os) fix lock", os.path.realpath(r_gr_gh)),
+                ("schemeless github.com/", "Repo: github.com/ExampleOrgAltAI/example-org-os. Fix lock.", os.path.realpath(r_gr_gh)),
+            ):
+                check(f"quoted/backticked/paren Repo: ({label})",
+                      repo_choice({"t": "Task", "n": txt}, "", "example-org", cmds={})[0], want)
+            for label, txt in (
+                ("backticked unknown org", "Repo: GitHub `UnknownOrg/example-org-os`"),
+                ("contradictory prefix+suffix", "Repo: GitHub ExampleOrgAltAI/example-org-os (GitLab)"),
+                ("contradictory prefix+URL", "Repo: GitHub https://gitlab.com/Acme/widget.git"),
+            ):
+                check(f"contradictory/backticked Repo: fails closed ({label})",
+                      repo_choice({"t": "Example Org OS: fix lock", "n": txt}, "", "example-org", cmds={})[0], None)
+            check("start-of-line contradictory Repo: fails closed with 'its Repo: line' prefix",
+                  repo_choice({"t": "Example Org OS: fix"}, "Repo: GitHub ExampleOrgAltAI/example-org-os (GitLab)\n", "infra", cmds={})[1].startswith("its Repo: line "),
+                  True)
+            check("rejected remote spec is NOT overridden by stack-folder partial word guess",
+                  repo_choice({"t": "Fix GitHub only-gitlab-repo browser", "n": ""}, "", "fun", cmds={})[0], None)
+            check("target phrase with ambiguous Acme/widget fails closed even alongside passing repo",
+                  repo_choice({"t": "Target repo is Acme/widget; compare with omp-discord-bot", "n": ""}, "", "tools", cmds={})[0], None)
+            check("bare remote repo name 'widget' (no folder named 'widget') disambiguates via host context",
+                  repo_choice({"t": "Fix widget on GitHub", "n": ""}, "", "tools", cmds={})[0], os.path.realpath(r_dual_gh))
+            check("bare remote repo name 'widget' without org/host fails closed as ambiguous",
+                  repo_choice({"t": "Fix widget", "n": ""}, "", "tools", cmds={})[0], None)
+            check("hyphenated boat-gitlab.allow does NOT leak gitlab host cue in disambiguate_by_context",
+                  repo_choice({"t": "Fix lint in example-org-os", "n": "Check boat-gitlab.allow and $HOME/Github/foo"}, "", "example-org", cmds={})[0],
+                  None)
+            check("contradicting host hint on local subpath fails closed (GitHub omp-discord-bot/scripts/foo)",
+                  repo_choice({"t": "Fix GitHub omp-discord-bot/scripts/foo", "n": ""}, "", "tools", cmds={})[0], None)
+        finally:
+            g.update(zip(("REPO_ROOT", "_REPOS", "_REMOTES", "_NESTED", "_COMMANDS"), saved_rem))
     # a tie broken by the card's stack folder (surplus-ci-portless-orphan: "surplus" vs "browser" partial words)
     tidx = {**ridx, "browser-decomp-games": f"{G}/fun/browser-decomp-games"}
     tie = {"t": "surplus CI: portless orphan browser", "n": "the surplus e2e browser stays up"}

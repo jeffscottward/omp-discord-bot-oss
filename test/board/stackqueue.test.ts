@@ -218,4 +218,73 @@ describe("renderStackSubQueue (live Stack Sub-Queue + 5-row component cap)", () 
       }
     }
   });
+
+  test("ux-audit-d-20261214: translates wait tool to active plain wording in rows and select descriptions", () => {
+    const T0 = 1_796_333_580_000;
+    const cards: FmCard[] = [
+      { id: "c-bg", t: "Daily Sweep", s: "running", stack: "vertex", job: "wB:p1" },
+      { id: "c-sub1", t: "Sell the Double", s: "running", stack: "vertex", job: "wB:p2" },
+      { id: "c-sub2", t: "Gann Reversal", s: "running", stack: "vertex", job: "wB:p3" },
+      { id: "c-done", t: "Done wait", s: "running", stack: "vertex", job: "wB:p4" },
+      { id: "c-empty", t: "Empty tool", s: "running", stack: "vertex", job: "wB:p5" },
+    ];
+    const res: Resolvers = {
+      job: (j) => ({ channelId: `1450000000004194304${j.slice(-1)}`, tab: j, host: "rig" }),
+    };
+    const sub = renderStackSubQueue({
+      stack: "vertex",
+      cards,
+      res,
+      live: {
+        "c-bg": { host: "rig", model: "anthropic/claude-opus-5-5", startedAt: T0, lastTool: "wait", lastToolDone: false, steps: 314 },
+        "c-sub1": { host: "rig", model: "anthropic/claude-opus-5-5", startedAt: T0, lastTool: "wait", lastToolDone: false, activeSubagents: ["reviewer"], steps: 89 },
+        "c-sub2": { host: "boat", model: "antigravity-cli/gemini-4-neon", startedAt: T0, lastTool: "WAIT", lastToolDone: false, activeSubagents: ["g1", "g2"], steps: 54 },
+        "c-done": { host: "rig", model: "anthropic/claude-opus-5-5", startedAt: T0, lastTool: "wait", lastToolDone: true, steps: 10 },
+        "c-empty": { host: "rig", model: "anthropic/claude-opus-5-5", startedAt: T0, lastTool: "<>", lastToolDone: false, steps: 2 },
+      },
+    });
+
+    expect(sub.lines[0]).toContain("🛠️ running background task");
+    expect(sub.lines[0]).not.toContain("`wait`");
+    expect(sub.lines[1]).toContain("🛠️ running subagent");
+    expect(sub.lines[2]).toContain("🛠️ running 2 subagents");
+    expect(sub.lines[3]).toContain("🛠️ background task (done)");
+    expect(sub.lines[4]).not.toContain("🛠️");
+
+    expect(sub.controls.mode).toBe("select");
+    if (sub.controls.mode === "select") {
+      const opts = sub.controls.rows[0]!.options;
+      expect(opts[0]!.description).toContain("running background task");
+      expect(opts[0]!.description).not.toContain("`");
+      expect(opts[1]!.description).toContain("running subagent");
+      expect(opts[2]!.description).toContain("running 2 subagents");
+      expect(opts[3]!.description).toContain("background task (done)");
+      for (const opt of opts) expect((opt.description ?? "").length).toBeLessThanOrEqual(100);
+    }
+  });
+
+  test("Step 6 review: redacts secrets in lastTool before slicing for both rows and select descriptions", () => {
+    // built at runtime so the public-mirror secret scan (scripts/oss_scrub.py github-pat) does not flag this fixture
+    const secret = "ghp" + "_1234567890abcdefghijklmnopqrstuvwxyz";
+    const cards: FmCard[] = Array.from({ length: 5 }, (_, i) => ({
+      id: `c-sec-${i + 1}`,
+      t: `Job ${i + 1}`,
+      s: "running",
+      stack: "vertex",
+      job: `wB:p${i + 1}`,
+    }));
+    const sub = renderStackSubQueue({
+      stack: "vertex",
+      cards,
+      live: {
+        "c-sec-1": { host: "rig", lastTool: secret, lastToolDone: false, steps: 1 },
+      },
+    });
+    expect(sub.lines[0]).not.toContain("ghp_1234567890");
+    expect(sub.jobs[0]!.lastTool).not.toContain("ghp_1234567890");
+    expect(sub.controls.mode).toBe("select");
+    if (sub.controls.mode === "select") {
+      expect(sub.controls.rows[0]!.options[0]!.description).not.toContain("ghp_1234567890");
+    }
+  });
 });

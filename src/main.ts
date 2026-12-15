@@ -61,7 +61,8 @@ import type { LinkButton } from "./mirror/heeler.ts";
 import { approvalButtons, Approvals, APPROVE_PREFIX, DENIED_LINE, DENY_PREFIX } from "./ask/approvals.ts";
 import { activeButtonRuns } from "../gate/run.ts";
 import { listPosted } from "../gate/queue.ts";
-import { editReopening, goneOrRetry, JANITOR_LINES, messageRef, runButtonJanitor, strippedRows, TEST_CLOSE_REASON, THREAD_ARCHIVED, withLine } from "./ask/buttonjanitor.ts";
+import { editReopening, goneOrRetry, JANITOR_LINES, messageRef, readJanitorState, runButtonJanitor, strippedRows, TEST_CLOSE_REASON, THREAD_ARCHIVED, withLine } from "./ask/buttonjanitor.ts";
+import { addStackJobs, isStackJobLive, readStackJobs, type StackJobRecord } from "./mirror/stackjobs.ts";
 import { clearStaleButtonTap, clearStaleModalTap, filledRepeatMessageIds } from "./ask/stalebutton.ts";
 import { CROWN_PREFIX, CrownLogin } from "./ops/crownlogin.ts";
 import { feedFetchGone, PersonalFeed, PFEED_BUTTON_PREFIX, PFEED_MODAL_PREFIX, type FeedChannel } from "./ops/personalfeed.ts";
@@ -128,7 +129,7 @@ import { StatusReactions } from "./channels/reactions.ts";
 import { dropCardCommands } from "./board/dropcards.ts";
 import { defaultSecretDropListen, type Drop, SECRET_DROP_PATH, SecretDrops, SecretPickups, startSecretDropServer } from "./security/secretdrop.ts";
 import { addSecretForm, deleteLeftoverSecretForms, readSecretForms, removeSecretForm } from "./security/secretforms.ts";
-import { AuthDropPosters, authDropNoteLine, authDropTarget, authDropTurnText, maskCodes } from "./security/authdrops.ts";
+import { AuthDropPosters, authDropNoteLine, authDropsAskTarget, authDropTarget, authDropTurnText, maskCodes, relayWithFallback } from "./security/authdrops.ts";
 import { Triage, triagePrompt, type Incident } from "./ops/triage.ts";
 import { defaultModel, hasSession, isolatedTag, modelArgs, sessionDir, onApprovalRequest, qwenSessionKey, refreshDiscovery, resetSession, runHeartbeat, runModel, runOmp, storedModel, stopRun, waitSessionFreeOrCancel, type RunResult, type RunTarget } from "./jobs/omp.ts";
 import { HEARTBEAT_MS, lastActivity } from "./jobs/heartbeat.ts";
@@ -197,8 +198,12 @@ import {
   type PickupMessageRef,
 } from "./main/pickup-messages.ts";
 import {
+  BOARD_RULE,
   buildStackLiveMap as buildStackLiveMapImpl,
   buildSubQueueRows,
+  isQueueBoardText,
+  RUNNING_JOBS_BOARD_HEADER,
+  selectQueueBoardHeader,
   toActionRows,
 } from "./main/board-helpers.ts";
 import { answeredBlockedRefs, answeredCardRefs, blockedReceipts, clearCancelledCards as clearCancelledTrackerCards, FM_BIN, ITEMS_FILE, markQueued, messageIdOf, parseCards, QUEUED_BY, responseRefs, setAnswerSource, setAppliedSink, setCardSource, setOpenMenuSource, setRefExpander } from "./board/queued.ts";
@@ -1341,27 +1346,63 @@ function relayedTurnMeta(r: ResolvedAnswerAnchor, extraCardId?: string, extraCar
     ...(r.askMeta ? { askMeta: r.askMeta } : {}),
   };
 }
+/** Shared #🔐-auth-drops poster -> job/stack channel resolver (used by authDropsTurn and answerAnchor). */
+function resolveAuthDropsChannel(who: { pane?: string; card?: string; machine?: "rig" | "mac" }): string | null {
+  return jobAskChannel(who, { byJob: (t) => mirror.byJob(t)?.channelId, cards: mirror.cards(), threads: stackRouter.tracker.threads, firstmateId: FIRSTMATE_CHANNEL_ID });
+}
 async function answerAnchor(setId: string | undefined, menu: Message, question: string): Promise<ResolvedAnswerAnchor> {
   const set = setId ? asks.setById(setId) : null;
   const askCardId = set?.card;
   const askMeta = snapshotAskMeta(set);
   const inFirstmate = Boolean(FIRSTMATE_CHANNEL_ID && menu.channelId === FIRSTMATE_CHANNEL_ID);
   const relay = set?.relay;
-  if (!relay) {
-    return { anchor: menu, relayed: inFirstmate, ...(setId ? { askSetId: setId } : {}), ...(askCardId ? { askCardId } : {}), ...(askMeta ? { askMeta } : {}) };
-  }
   const sendable = async (id: string) => {
     const ch = await client.channels.fetch(id).catch(() => null);
     return ch?.isSendable() && "messages" in ch ? ch : null;
   };
-  const r = await resolveAnswerAnchor(relay, menu, {
-    fetchMessage: async (cid, mid) => (await sendable(cid))?.messages.fetch(mid).catch(() => null) ?? null,
-    sendNote: async (cid) => {
+  const anchorDeps = {
+    fetchMessage: async (cid: string, mid: string) => (await sendable(cid))?.messages.fetch(mid).catch(() => null) ?? null,
+    sendNote: async (cid: string) => {
       const title = redactKnownSecrets(redact(question).text).text;
       const ch = await sendable(cid);
       return (await ch?.send({ content: answerNoteLine(menu.channelId, title, menu.url), flags: 4 | 4096, allowedMentions: { parse: [] } }).catch((e: Error) => void log(`answer note: ${e.message}`))) ?? null;
     },
-  });
+  };
+  if (!relay) {
+    // Card ux-audit-f-20261214: #🔐-auth-drops is unmapped in CHANNELS, so an answered ask menu there must relay
+    // to its poster's job/stack channel (else FIRSTMATE) instead of dropping silently in handleTurn().
+    const parentId = menu.channel.isThread() ? menu.channel.parentId : null;
+    let posterPick = authPosters.pick(menu.id);
+    if (!posterPick && set?.messageIds) {
+      for (const mid of Object.values(set.messageIds)) {
+        if (mid === menu.id) continue;
+        posterPick = authPosters.pick(mid);
+        if (posterPick) break;
+      }
+    }
+    const authTarget = authDropsAskTarget(
+      {
+        channelId: menu.channelId,
+        parentId,
+        authDropsId: AUTH_DROPS_CHANNEL_ID,
+        firstmateId: FIRSTMATE_CHANNEL_ID,
+        poster: posterPick?.poster ?? null,
+        card: askCardId,
+      },
+      resolveAuthDropsChannel,
+    );
+    if (!authTarget) {
+      return { anchor: menu, relayed: inFirstmate, ...(setId ? { askSetId: setId } : {}), ...(askCardId ? { askCardId } : {}), ...(askMeta ? { askMeta } : {}) };
+    }
+    const r = await relayWithFallback(authTarget, FIRSTMATE_CHANNEL_ID, (cid) => resolveAnswerAnchor({ channelId: cid }, menu, anchorDeps));
+    if (r.via === "menu") {
+      log(`ask ${setId}: auth-drops answer relay failed (target ${authTarget.channelId} and FIRSTMATE unreachable); staying on menu ${menu.id}`);
+    } else {
+      log(`ask ${setId}: auth-drops answer relayed to ${r.channelId} via ${r.via}${r.fellBack ? " (FIRSTMATE fallback)" : ""}`);
+    }
+    return { anchor: r.anchor, relayed: !authTarget.keepInFirstmate && (r.via !== "menu" || inFirstmate), ...(setId ? { askSetId: setId } : {}), ...(askCardId ? { askCardId } : {}), ...(askMeta ? { askMeta } : {}) };
+  }
+  const r = await resolveAnswerAnchor(relay, menu, anchorDeps);
   log(`ask ${setId}: answer relayed to ${relay.channelId} via ${r.via}`); // card fm-asks-never-in-firstmate (live check)
   return { anchor: r.anchor, relayed: r.via !== "menu" || inFirstmate, ...(setId ? { askSetId: setId } : {}), ...(askCardId ? { askCardId } : {}), ...(askMeta ? { askMeta } : {}) };
 }
@@ -1392,9 +1433,7 @@ async function authDropsTurn(msg: Message, text: string, authorId: string, reply
     return;
   }
   const pick = authPosters.pick(replyRef);
-  const resolve = (who: { pane?: string; card?: string; machine?: "rig" | "mac" }) =>
-    jobAskChannel(who, { byJob: (t) => mirror.byJob(t)?.channelId, cards: mirror.cards(), threads: stackRouter.tracker.threads, firstmateId: FIRSTMATE_CHANNEL_ID });
-  let to = authDropTarget(pick?.poster ?? null, resolve, FIRSTMATE_CHANNEL_ID);
+  let to = authDropTarget(pick?.poster ?? null, resolveAuthDropsChannel, FIRSTMATE_CHANNEL_ID);
   // Codes and tokens never reach a model or the note line (AGENTS.md): known secrets, redact() rules, then code-like words.
   const safe = maskCodes(redactKnownSecrets(redact(said).text).text);
   const sendNote = async (channelId: string) =>
@@ -2342,11 +2381,19 @@ async function moveOldMenus(moves: MenuMove[], newMenu: Message, menus: Message[
  * (asks.json, approvals/posted, secret-forms.json); src/buttonjanitor.ts decides, this only reaches Discord.
  */
 const BUTTON_JANITOR_FILE = join(STATE_DIR, "button-janitor.json");
+const STACK_JOBS_FILE = join(STATE_DIR, "stack-jobs.json");
 let buttonJanitorBusy = false;
+function liveRigPanesSnapshot(): ReadonlySet<string> | null {
+  const snap = herdrSnapshot();
+  return snap ? new Set(snap.panes.map((p) => p.pane_id)) : null;
+}
 async function buttonJanitor(): Promise<void> {
   if (!client.isReady() || buttonJanitorBusy) return;
   buttonJanitorBusy = true;
   const openIds = () => new Set(asks.openSets().flatMap((s) => [...Object.values(s.messageIds ?? {}), ...(s.partIds ?? [])]));
+  const stackJobs = readStackJobs(STACK_JOBS_FILE);
+  const stackJobsById = new Map<string, StackJobRecord>(stackJobs.map((j) => [j.messageId, j]));
+  const liveRigPanes = stackJobs.length ? liveRigPanesSnapshot() : null;
   try {
     await runButtonJanitor(
       BUTTON_JANITOR_FILE,
@@ -2357,6 +2404,8 @@ async function buttonJanitor(): Promise<void> {
         isPending: (id) => approvals.isPending(id),
         secretForms: readSecretForms(SECRET_FORMS_FILE),
         liveForms: new Set([...secretDrops.waitingMessageIds(), ...secretPickups.waitingMessageIds()]),
+        stackJobs,
+        isStackJobLive: (j) => isStackJobLive(j, liveRigPanes),
         done,
       }),
       {
@@ -2377,12 +2426,15 @@ async function buttonJanitor(): Promise<void> {
           // An archived thread refuses the edit (50083): editReopening opens it, edits, and archives it again.
           return editReopening(ch.isThread() ? ch : {}, () => ch.messages.edit(t.messageId, { content, components: rows }), (m) => log(`button janitor ${t.kind} ${t.messageId}: ${m}`));
         },
-        stillStale: (t) =>
-          t.kind === "ask"
-            ? !openIds().has(t.messageId)
-            : t.kind === "approval"
-              ? !approvals.isPending(t.ref)
-              : !secretDrops.waitingMessageIds().includes(t.messageId) && !secretPickups.waitingMessageIds().includes(t.messageId),
+        stillStale: (t) => {
+          if (t.kind === "ask") return !openIds().has(t.messageId);
+          if (t.kind === "approval") return !approvals.isPending(t.ref);
+          if (t.kind === "stack-job") {
+            const sj = stackJobsById.get(t.messageId);
+            return sj ? !isStackJobLive(sj, liveRigPanesSnapshot()) : false;
+          }
+          return !secretDrops.waitingMessageIds().includes(t.messageId) && !secretPickups.waitingMessageIds().includes(t.messageId);
+        },
       },
       log,
     );
@@ -2391,6 +2443,19 @@ async function buttonJanitor(): Promise<void> {
   } finally {
     buttonJanitorBusy = false;
   }
+}
+
+/** Fast sweep triggered from mirror sync only when tracked `/stack-job` panes have exited (zero idle work). */
+async function sweepEndedStackJobs(): Promise<void> {
+  if (!client.isReady() || buttonJanitorBusy) return;
+  const jobs = readStackJobs(STACK_JOBS_FILE);
+  if (!jobs.length) return;
+  const state = readJanitorState(BUTTON_JANITOR_FILE);
+  const pending = jobs.filter((j) => !state.done.has(j.messageId) && (state.tries[j.messageId] ?? 0) === 0);
+  if (!pending.length) return;
+  const liveRigPanes = liveRigPanesSnapshot();
+  if (!pending.some((j) => !isStackJobLive(j, liveRigPanes))) return;
+  await buttonJanitor();
 }
 
 /** Edit the menus of expired sets to "⌛ Expired · 🔁 Ask again" (buttons replaced). Runs every 10 min. */
@@ -3244,7 +3309,6 @@ async function handleStopButton(i: ButtonInteraction): Promise<void> {
  * channel while a queue exists. Reprinted below every new message (debounced), updated by edits.
  * Number buttons at the bottom cancel the matching waiting job, so no per-message "Queued." notes.
  */
-const BOARD_RULE = "━━━━━━━━━━━━━━━━━━━━";
 const SILENT = { flags: MessageFlags.SuppressNotifications as const };
 function waitingFor(channelId: string) {
   return queue.status().queued.filter((q) => jobKeys.get(q.id) === channelId);
@@ -3266,16 +3330,23 @@ function renderBoard(channelId: string, recent: string[]): string {
     waiting.push(l);
     used += l.length + 1;
   }
-  const lines = [BOARD_RULE, "⏳ **Queue**", "———————————", ...running, ...waiting];
-  // FIRSTMATE router: the stacks' jobs run in their own threads; list them here too.
-  if (channelId === FIRSTMATE_CHANNEL_ID) {
-    const stackLines = stackRouter.tracker.boardLines((j) => (j.link ? `[${maskedLabelText(j.preview)}](${j.link})` : maskedLabelText(j.preview)));
-    if (stackLines.length) lines.push("\u200b", ...stackLines);
-  }
+  const stackLines =
+    channelId === FIRSTMATE_CHANNEL_ID
+      ? stackRouter.tracker.boardLines((j) => (j.link ? `[${maskedLabelText(j.preview)}](${j.link})` : maskedLabelText(j.preview)))
+      : [];
   const stackName = Object.entries(stackRouter.tracker.threads).find(([, id]) => id === channelId)?.[0];
   const stackSub = stackName ? buildStackSubQueue(stackName) : null;
   const stackRunning = stackSub?.lines ?? [];
-  if (stackRunning.length) lines.push(...(running.length || waiting.length ? ["\u200b", "⚙️ **Running jobs**", "———————————"] : []), ...stackRunning);
+  const header = selectQueueBoardHeader({
+    runningCount: running.length,
+    waitingCount: waiting.length,
+    stackRouterCount: stackLines.length,
+    stackRunningCount: stackRunning.length,
+  });
+  const lines = [BOARD_RULE, header, "———————————", ...running, ...waiting];
+  // FIRSTMATE router: the stacks' jobs run in their own threads; list them here too.
+  if (stackLines.length) lines.push("\u200b", ...stackLines);
+  if (stackRunning.length) lines.push(...(header !== RUNNING_JOBS_BOARD_HEADER ? ["\u200b", RUNNING_JOBS_BOARD_HEADER, "———————————"] : []), ...stackRunning);
   if (!running.length && !waiting.length && !stackRunning.length) lines.push("*No messages waiting. (Herdr sessions may still be working.)*");
   // Other channels' jobs also hold the restart; name them (labels start with "#channel").
   const elsewhere = [...st.running, ...st.queued].filter((r) => !mine(r.id)).map((r) => r.label.match(/^#[\w-]+/)?.[0] ?? "another channel");
@@ -3490,7 +3561,7 @@ async function editBoard(channelId: string, line: string): Promise<void> {
   if (b.text.includes("Restart pending")) recordPendingBoard(STATE_DIR, channelId, b.msg.id);
 }
 
-const isBoardText = (t: string) => t.startsWith("⏳ **Queue") || t.startsWith(`${BOARD_RULE}\n⏳ **Queue`);
+const isBoardText = isQueueBoardText;
 const boardTimers = new Map<string, NodeJS.Timeout>();
 const boardChains = new Map<string, Promise<void>>();
 const boardFinal = new Set<string>();
@@ -3571,6 +3642,10 @@ async function clearStaleBoards(msg: Message): Promise<void> {
   for (const m of older?.values() ?? []) {
     if (m.author.id !== client.user?.id || queueBoards.get(msg.channelId)?.msg.id === m.id) continue;
     if (isBoardText(m.content)) {
+      if (stackBoardMsg.get(msg.channelId)?.id === m.id) {
+        stackBoardMsg.delete(msg.channelId);
+        stackBoardLastSig.delete(msg.channelId);
+      }
       await boardDelete(() => m.delete()).catch((e) => log(`stale board delete: ${(e as Error).message}`));
       continue;
     }
@@ -4061,6 +4136,7 @@ async function handleTurn(
   }
   if (r?.kind === "ignore") {
     if (r.reason === "not-owner" || r.reason === "bot") log(`ignored message from ${msg.author.id} (${r.reason})`);
+    else if (asOwner) log(`ignored owner turn on ${msg.id} in ${msg.channelId} (${r.reason})${asOwner.askSetId ? ` ask=${asOwner.askSetId}` : ""}`);
     return;
   }
 
@@ -5542,6 +5618,7 @@ client.once(Events.ClientReady, (c) => {
         }
         void syncJobStarts().catch((e) => log(`jobstart sync: ${(e as Error).message}`));
         void syncFinishedJobs().catch((e) => log(`finished jobs sync: ${(e as Error).message}`));
+        void sweepEndedStackJobs().catch((e) => log(`stack-job sweep: ${(e as Error).message}`));
       }),
     15_000,
   ); // new/closed tabs (was 60 s)
@@ -8744,6 +8821,12 @@ const httpDeps: Parameters<typeof startHttp>[0] = {
       log(`stack-job: FIRSTMATE alert failed: ${e.message}`);
       return null;
     });
+    if (o.pane) {
+      const now = Date.now();
+      const tracked: StackJobRecord[] = [{ channelId: t.id, messageId: m.id, machine: o.machine, paneId: o.pane, createdAt: now }];
+      if (a) tracked.push({ channelId: parent.id, messageId: a.id, machine: o.machine, paneId: o.pane, createdAt: now });
+      addStackJobs(STACK_JOBS_FILE, tracked, log);
+    }
     log(`stack-job: ${o.stack} pane ${o.pane ?? "-"} -> thread ${t.id} (${m.id}); FIRSTMATE alert ${a?.id ?? "FAILED"}`);
     return { url: m.url, thread: t.id, ...(a ? { alert: a.url } : {}) };
   },

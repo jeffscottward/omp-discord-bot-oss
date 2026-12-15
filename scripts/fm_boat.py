@@ -881,8 +881,22 @@ def _match_excluded_project_token(token: str, patterns: list[str]) -> str | None
     return None
 
 
-def _clean_excl_text(text: str, *, strip_receipt: bool = False) -> str:
-    """Strip fences, quoted snippets, receipt notes, follow-up mentions, and negated/contrast spans."""
+_EXCL_GITHUB_URL_RE = re.compile(
+    r"(?i)(?:https?://(?:[^@\s/]+@)?(?:www\.)?github\.com/[^\s`'\"<>()\[\],;]+"
+    r"|(?:git@github[A-Za-z0-9._-]*:|ssh://git@github[A-Za-z0-9._-]*(?::\d+)?/)[A-Za-z0-9._/-]+)"
+)
+_EXCL_GITHUB_QUAL_RE = re.compile(
+    r"(?i)(?:\bgithub(?:\.com)?\s+(?:repo\s+)?`?(?P<p1>[A-Za-z0-9._/-]+)`?"
+    r"|(?<![A-Za-z0-9._/-])`?(?P<p2>[A-Za-z0-9._/-]+)`?\s*\(\s*github(?:\.com)?\s*\))"
+)
+_EXCL_GITHUB_STOPWORDS = frozenset({
+    "in", "into", "to", "on", "of", "for", "from", "with", "at", "by", "as", "and", "or",
+    "is", "are", "was", "were", "the", "a", "an", "that", "this", "not", "no",
+})
+
+
+def _clean_excl_text(text: str, *, strip_receipt: bool = False, patterns: list[str] | None = None) -> str:
+    """Strip fences, quoted snippets, receipt notes, follow-up mentions, negated spans, and GitHub URLs/qualifiers."""
     s = str(text or "")
     if not s.strip():
         return ""
@@ -894,6 +908,21 @@ def _clean_excl_text(text: str, *, strip_receipt: bool = False) -> str:
     s = _EXCL_QUOTED_RE.sub(" ", s)
     s = _EXCL_FOLLOWUP_RE.sub(" ", s)
     s = _EXCL_NEG_SPAN_RE.sub(" ", s)
+    if "github" in s.lower():
+        s = _EXCL_GITHUB_URL_RE.sub(" ", s)
+
+        def _strip_gh_qual(m: re.Match) -> str:
+            tok = (m.group("p1") or m.group("p2") or "").strip().strip("`").rstrip(".,;:!?")
+            if not tok:
+                return m.group(0)
+            if patterns is not None:
+                return " " if _match_excluded_project_token(tok, patterns) else m.group(0)
+            tl = tok.lower()
+            if tl in _EXCL_GITHUB_STOPWORDS or ("/" not in tl and len(tl) < 4):
+                return m.group(0)
+            return " "
+
+        s = _EXCL_GITHUB_QUAL_RE.sub(_strip_gh_qual, s)
     return s
 
 
@@ -1053,9 +1082,9 @@ def rig_only_gitlab_project(
                 if hit:
                     return hit
     chunks = [
-        (_clean_excl_text(str(c.get("t") or ""), strip_receipt=False), True),
-        (_clean_excl_text(str(c.get("n") or ""), strip_receipt=True), False),
-        (_clean_excl_text(str(task_text or ""), strip_receipt=True), False),
+        (_clean_excl_text(str(c.get("t") or ""), strip_receipt=False, patterns=pats), True),
+        (_clean_excl_text(str(c.get("n") or ""), strip_receipt=True, patterns=pats), False),
+        (_clean_excl_text(str(task_text or ""), strip_receipt=True, patterns=pats), False),
     ]
     for chunk, allow_plain_prefix in chunks:
         hit = _find_excluded_target_in_text(chunk, pats, allow_plain_prefix=allow_plain_prefix)
@@ -1888,7 +1917,7 @@ GITLAB_TUNNEL_FLAG = os.path.join(STATE, "boat-gitlab.on")
 # Owner pick 2026-11-27 (https://discord.com/channels/1450000000008388608/1450000001128267776/1450000001132462080):
 # Example Org GitLab repos get their own Boat env (no GitHub, secrets or Boat CLI credentials injected), never `base`.
 EXAMPLEORG_GITLAB_ENV = os.environ.get("FM_BOAT_EXAMPLEORG_GITLAB_ENV", "omp-exampleorg-gl")
-_EXAMPLEORG_RE = re.compile(r"glen-?ross|exampleorg", re.I)
+_EXAMPLEORG_RE = re.compile(r"example-?org|exampleorg", re.I)
 
 
 def is_exampleorg_repo(project: str | None, cwd: str | None = None) -> bool:

@@ -257,3 +257,33 @@ test("B5: 2-chunk 0-tool rig turn still closes working card after StatusKeeper m
   ]);
   expect(m2.entries[0]!.progress?.workingShown).toBeUndefined();
 });
+
+test("ux-audit-d-20261214: renderProgress translates active wait tool using subagents or background task", () => {
+  const base = {
+    startTs: T0,
+    lastTs: T0 + 10_000,
+    count: 3,
+    steps: [{ ts: T0 + 10_000, label: "wait" }],
+    state: "working" as const,
+    lastTool: { ts: T0 + 10_000, tool: "wait", intent: "Wait for resolve", done: false },
+  };
+  const bg = renderProgress("SWEEP", base);
+  expect(bg).toContain("🛠️ **Last tool:** running background task · called <t:");
+  expect(bg).not.toContain("`wait`");
+  expect(bg).not.toContain("Wait for resolve");
+
+  const withSub = renderProgress("SWEEP", {
+    ...base,
+    subagents: [
+      { name: "reviewer", done: false, calls: 2, lastWrite: T0 + 9_000 },
+      { name: "scout", done: true, calls: 4, lastWrite: T0 + 5_000 },
+    ],
+  });
+  expect(withSub).toContain("🛠️ **Last tool:** running subagent **reviewer** · called <t:");
+
+  const doneWait = renderProgress("SWEEP", {
+    ...base,
+    lastTool: { ts: T0 + 10_000, tool: "wait", intent: "", done: true },
+  });
+  expect(doneWait).toContain("🛠️ **Last tool:** background task · done · called <t:");
+});

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import {
   AuthDropPosters,
   authDropNoteLine,
+  authDropsAskTarget,
   authDropTarget,
   authDropTurnText,
   MAX_POSTERS,
@@ -15,6 +16,7 @@ import {
   POSTER_TTL_MS,
   posterOf,
   RECENT_MS,
+  relayWithFallback,
   type AuthPoster,
 } from "../../src/security/authdrops.ts";
 import { HTTP_PORT } from "../../src/config.ts";
@@ -199,5 +201,102 @@ describe("scripts/secret-drop.ts sends the job's pane and --card", () => {
     expect(bad).not.toHaveProperty("pane");
     expect(bad).not.toHaveProperty("card");
     expect(buildSecretDropBody(["--name", "K", "--dest", "~/.config/k", "--card", "--no-wait"], {}, "/home/u")).not.toHaveProperty("card");
+  });
+});
+
+describe("authDropsAskTarget (card ux-audit-f-20261214)", () => {
+  const resolve = (who: { pane?: string; card?: string; machine?: "rig" | "mac" }) => {
+    if (who.machine === "mac") return null;
+    if (who.pane === "wB:pLive") return "222";
+    if (who.pane === "wB:pSelfLoop") return AD;
+    if (who.pane) return null; // dead pane
+    if (who.card === "gr-sendblue") return "333";
+    if (who.card === "card-self-loop") return AD;
+    if (who.card === "card-fm") return FM;
+    return null;
+  };
+
+  test("returns null outside #🔐-auth-drops or when IDs are missing/identical", () => {
+    expect(authDropsAskTarget({ channelId: "999", authDropsId: AD, firstmateId: FM, poster: null }, resolve)).toBeNull();
+    expect(authDropsAskTarget({ channelId: AD, authDropsId: "", firstmateId: FM, poster: null }, resolve)).toBeNull();
+    expect(authDropsAskTarget({ channelId: AD, authDropsId: AD, firstmateId: "", poster: null }, resolve)).toBeNull();
+    expect(authDropsAskTarget({ channelId: AD, authDropsId: AD, firstmateId: AD, poster: null }, resolve)).toBeNull();
+  });
+
+  test("routes live poster pane to its job channel", () => {
+    expect(
+      authDropsAskTarget({ channelId: AD, authDropsId: AD, firstmateId: FM, poster: { pane: "wB:pLive", card: "gr-sendblue" } }, resolve),
+    ).toEqual({ channelId: "222", kind: "job" });
+  });
+
+  test("falls back to card (or poster.card) when poster pane is closed, unless poster is a Mac pane", () => {
+    expect(
+      authDropsAskTarget({ channelId: AD, authDropsId: AD, firstmateId: FM, poster: { pane: "wB:pClosed" }, card: "gr-sendblue" }, resolve),
+    ).toEqual({ channelId: "333", kind: "job" });
+    expect(
+      authDropsAskTarget({ channelId: AD, authDropsId: AD, firstmateId: FM, poster: { pane: "wB:pClosed", card: "gr-sendblue" } }, resolve),
+    ).toEqual({ channelId: "333", kind: "job" });
+    // Mac pane isolation: never redirect a Mac-pane ask to a rig card channel, and keep the relayed turn in FIRSTMATE.
+    expect(
+      authDropsAskTarget({ channelId: AD, authDropsId: AD, firstmateId: FM, poster: { pane: "wB:pMac", card: "gr-sendblue", machine: "mac" }, card: "gr-sendblue" }, resolve),
+    ).toEqual({ channelId: FM, kind: "firstmate", keepInFirstmate: true });
+  });
+
+  test("repro mxnes6aee: no poster and no card relays directly to FIRSTMATE", () => {
+    expect(authDropsAskTarget({ channelId: AD, authDropsId: AD, firstmateId: FM, poster: null }, resolve)).toEqual({
+      channelId: FM,
+      kind: "firstmate",
+    });
+    expect(authDropsAskTarget({ channelId: AD, authDropsId: AD, firstmateId: FM, poster: {} }, resolve)).toEqual({
+      channelId: FM,
+      kind: "firstmate",
+    });
+  });
+
+  test("relays menus in threads under #🔐-auth-drops via parentId", () => {
+    expect(
+      authDropsAskTarget({ channelId: "thread-1", parentId: AD, authDropsId: AD, firstmateId: FM, poster: null, card: "gr-sendblue" }, resolve),
+    ).toEqual({ channelId: "333", kind: "job" });
+  });
+
+  test("prevents self-loop when resolve returns #🔐-auth-drops itself", () => {
+    expect(
+      authDropsAskTarget({ channelId: AD, authDropsId: AD, firstmateId: FM, poster: { pane: "wB:pSelfLoop" } }, resolve),
+    ).toEqual({ channelId: FM, kind: "firstmate" });
+    expect(
+      authDropsAskTarget({ channelId: AD, authDropsId: AD, firstmateId: FM, poster: null, card: "card-self-loop" }, resolve),
+    ).toEqual({ channelId: FM, kind: "firstmate" });
+  });
+});
+
+describe("relayWithFallback (card ux-audit-f-20261214)", () => {
+  test("returns job result directly when job delivery succeeds", async () => {
+    const calls: string[] = [];
+    const r = await relayWithFallback({ channelId: "222", kind: "job" }, FM, async (cid) => {
+      calls.push(cid);
+      return { anchor: `note-${cid}`, via: "note" };
+    });
+    expect(calls).toEqual(["222"]);
+    expect(r).toEqual({ anchor: "note-222", via: "note", channelId: "222", fellBack: false });
+  });
+
+  test("falls back to FIRSTMATE when job channel delivery returns via='menu'", async () => {
+    const calls: string[] = [];
+    const r = await relayWithFallback({ channelId: "222", kind: "job" }, FM, async (cid) => {
+      calls.push(cid);
+      return cid === "222" ? { anchor: "menu-orig", via: "menu" } : { anchor: `note-${cid}`, via: "note" };
+    });
+    expect(calls).toEqual(["222", FM]);
+    expect(r).toEqual({ anchor: `note-${FM}`, via: "note", channelId: FM, fellBack: true });
+  });
+
+  test("does not retry twice when primary target is already FIRSTMATE", async () => {
+    const calls: string[] = [];
+    const r = await relayWithFallback({ channelId: FM, kind: "firstmate" }, FM, async (cid) => {
+      calls.push(cid);
+      return { anchor: "menu-orig", via: "menu" };
+    });
+    expect(calls).toEqual([FM]);
+    expect(r).toEqual({ anchor: "menu-orig", via: "menu", channelId: FM, fellBack: false });
   });
 });

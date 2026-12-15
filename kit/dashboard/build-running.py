@@ -428,8 +428,17 @@ def classify_screen(out):
 
 
 def task_ref(p):
-    rel = os.path.relpath(p, WEB) if p.startswith(WEB + os.sep) else None
-    return {"path": tilde(p), "web": rel, "exists": os.path.isfile(p)}
+    if not p:
+        return {"path": tilde(p), "web": None, "exists": False}
+    real_p = os.path.realpath(p)
+    real_web = os.path.realpath(WEB)
+    rel = None
+    try:
+        if os.path.commonpath([real_p, real_web]) == real_web and real_p != real_web:
+            rel = os.path.relpath(real_p, real_web)
+    except ValueError:
+        rel = None
+    return {"path": tilde(p), "web": rel, "exists": os.path.isfile(real_p)}
 
 
 def _epoch_iso(ts):
@@ -1048,17 +1057,67 @@ def vps_services():
     return data
 
 
+BROKER_ACCT = re.compile(r"\b[UDF]{1,2}\d{5,9}\b")
 ACCT = re.compile(r"\b(?:[UDF]{1,2}\d{5,9}|\d{8,})\b")
 
+# Structural join-key paths in running.json that must stay exact (never ACCT-scrubbed) so
+# card <-> job <-> service <-> autogrind links remain valid when card IDs or unit names contain
+# 8+ digit dates (e.g. ux-audit-q-20261214; card unit-firstmate-tests-fix). Free-text fields
+# (title, tabLabel, cwd, error, code, desc, note, heartbeat notes, gate reasons) stay scrubbed.
+_UNSCRUBBED_PATHS = frozenset({
+    ("hostLabel",),
+    ("peer", "host"),
+    ("itemJobs",),
+    ("itemUnits",),
+    ("jobs", "id"),
+    ("jobs", "tab"),
+    ("jobs", "items"),
+    ("services", "unit"),
+    ("services", "host"),
+    ("services", "timer"),
+    ("services", "logs"),
+    ("services", "items"),
+    ("autogrind", "cards"),
+})
 
-def scrub(obj):
+
+def _clone(obj):
+    if isinstance(obj, list):
+        return [_clone(x) for x in obj]
+    if isinstance(obj, dict):
+        return {k: _clone(v) for k, v in obj.items()}
+    return obj
+
+
+def _is_safe_web_rel(v):
+    return isinstance(v, str) and bool(v) and not v.startswith("/") and ".." not in v.replace("\\", "/").split("/")
+
+
+def scrub(obj, _path=()):
     """Drop anything that looks like an account number (broker U1234567 style or long digit runs)."""
     if isinstance(obj, str):
         return ACCT.sub("[hidden]", obj) if not re.match(r"^\d{4}-\d\d-\d\dT", obj) else obj
     if isinstance(obj, list):
-        return [scrub(x) for x in obj]
+        return [scrub(x, _path) for x in obj]
     if isinstance(obj, dict):
-        return {k: scrub(v) for k, v in obj.items()}
+        if _path == ("jobs", "tasks") and obj.get("exists") is True:
+            out = {}
+            for k, v in obj.items():
+                if k == "web" and _is_safe_web_rel(v):
+                    out[k] = BROKER_ACCT.sub("[hidden]", v)
+                else:
+                    out[k] = scrub(v, _path + (k,))
+            return out
+        out = {}
+        for k, v in obj.items():
+            child_path = _path + (k,)
+            if child_path in _UNSCRUBBED_PATHS:
+                out[k] = _clone(v)
+            elif child_path == ("services", "link") and isinstance(v, str):
+                out[k] = BROKER_ACCT.sub("[hidden]", v)
+            else:
+                out[k] = scrub(v, child_path)
+        return out
     return obj
 
 

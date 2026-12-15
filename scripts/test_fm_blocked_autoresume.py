@@ -115,6 +115,9 @@ class ReceiptGatesTests(unittest.TestCase):
             "Needs a non isolated session; do not auto-start in the sandbox again",
             "Do not auto-start it in the sandbox again",
             "Don\u2019t auto-start in the sandbox again",
+            "Needs a host-level (isolate-off) rig session to run restart-when-idle.sh",
+            "This /tmp isolated session has empty FM_ISOLATE_BROKERED_CHECKOUTS so fm-push-broker refused host-op systemd-run",
+            "fm-push-broker: refused: empty FM_ISOLATE_BROKERED_CHECKOUTS",
         ):
             self.assertTrue(fm_gates.receipt_needs_isolate_off({"result": "blocked", "summary": summ}), summ)
         for summ in (
@@ -124,11 +127,14 @@ class ReceiptGatesTests(unittest.TestCase):
             "Do not auto-start yet, rerun in the sandbox again",
             "Fix: never auto-start daemons in the sandbox",
             "Observed card note 'Needs fm-spawn --isolate off' in meta-dev bug",
+            "Card fix-isolate-off-bug is waiting on CI",
+            "Document how FM_ISOLATE_BROKERED_CHECKOUTS works in docs/README.md",
         ):
             self.assertFalse(fm_gates.receipt_needs_isolate_off({"result": "blocked", "summary": summ}), summ)
         self.assertFalse(fm_gates.receipt_needs_isolate_off({"result": "done", "summary": "fm-spawn --isolate off"}))
         self.assertTrue(fm_gates.note_needs_isolate_off("🧾 Receipt blocked: host run [waits for host run outside sandbox]"))
         self.assertFalse(fm_gates.note_needs_isolate_off("Observed 'Needs fm-spawn --isolate off' in test"))
+        self.assertFalse(fm_gates.note_needs_isolate_off("Resolved task [autogrind: releasable-card menu open (isolate-off)]"))
 
         # active_blocked_receipt freshness & card-id checks
         c = {"id": "c1", "receipt": str(REC_MS)}

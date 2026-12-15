@@ -19,6 +19,7 @@ import {
   readJanitorState,
   runButtonJanitor,
   saveJanitorState,
+  stripButtonById,
   strippedRows,
   sweepButtons,
   withLine,
@@ -381,5 +382,56 @@ describe("AskStore.close (POST /asks/close) feeds the janitor", () => {
     expect(closed?.reason).toBe("closed");
     const t = janitorTargets(records({ closedSets: store.closedSets() }));
     expect(t.filter((x) => x.ref === set.setId).map((x) => x.messageId)).toEqual(["menu-1", "part-1"]);
+  });
+});
+
+describe("stack-job button janitor and stripButtonById (ux-audit-c-20261214)", () => {
+  test("stripButtonById removes only the matching custom_id and drops empty rows", () => {
+    const rows = [row(btn("sb:ch-1"), btn("ps:rig:wB:p47G")), row(btn("ps:rig:wB:p99"))];
+    const next = stripButtonById(rows, "ps:rig:wB:p47G");
+    expect(next).toEqual([row(btn("sb:ch-1")), row(btn("ps:rig:wB:p99"))]);
+    const single = stripButtonById([row(btn("ps:rig:wB:p47G"))], "ps:rig:wB:p47G");
+    expect(single).toEqual([]);
+    expect(stripButtonById(rows, "ps:rig:missing")).toBeNull();
+    expect(stripButtonById(rows, "")).toBeNull();
+  });
+
+  test("janitorTargets and runButtonJanitor strip ended stack-job Stop buttons and skip live ones", async () => {
+    const file = fresh();
+    const stackJobs = [
+      { channelId: "th-1", messageId: "sj-dead", machine: "rig" as const, paneId: "wB:p47G", createdAt: 1000 },
+      { channelId: "th-1", messageId: "sj-live", machine: "rig" as const, paneId: "wB:p999", createdAt: 1000 },
+    ];
+    const f = fakeIo({
+      "sj-dead": { content: "📝 **Terminal job** (fm-spawn): demo", components: [row(btn("ps:rig:wB:p47G"))] },
+      "sj-live": { content: "📝 **Terminal job** (fm-spawn): active", components: [row(btn("ps:rig:wB:p999"))] },
+    });
+    const logs: string[] = [];
+    const res = await runButtonJanitor(
+      file,
+      (done) =>
+        records({
+          done,
+          stackJobs,
+          isStackJobLive: (j) => j.paneId === "wB:p999",
+        }),
+      f.io,
+      (m) => logs.push(m),
+    );
+    expect(res?.stripped.map((x) => x.messageId)).toEqual(["sj-dead"]);
+    expect(f.edits).toHaveLength(1);
+    expect(f.edits[0]).toEqual({
+      id: "sj-dead",
+      content: `📝 **Terminal job** (fm-spawn): demo\n${JANITOR_LINES["stack-job"]}`,
+      components: [],
+    });
+    expect(logs[0]).toContain("stack-job 1");
+    expect(readJanitorState(file).done.has("sj-dead")).toBe(true);
+    expect(readJanitorState(file).done.has("sj-live")).toBe(false);
+  });
+
+  test("janitorTargets fails safe (emits no stack-job targets) when isStackJobLive is omitted", () => {
+    const stackJobs = [{ channelId: "th-1", messageId: "sj-1", machine: "rig" as const, paneId: "wB:p47G", createdAt: 1000 }];
+    expect(janitorTargets(records({ stackJobs }))).toEqual([]);
   });
 });

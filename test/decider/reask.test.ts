@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { AskStore, type AskQuestion } from "../../src/ask/ask.ts";
-import { findAnswered, isOpenAnswer, REASK_WINDOW_MS, type AnsweredQuestion } from "../../src/ask/reask.ts";
+import { emails, findAnswered, isOpenAnswer, REASK_WINDOW_MS, topicWords, type AnsweredQuestion } from "../../src/ask/reask.ts";
 
 // Real case 2026-10-31: menu 1450000000239075328 (answered "2. Allow deleting old CI artifacts") and the re-ask
 // 1450000000243269632 posted 2 h later by another session for another card.
@@ -169,4 +169,104 @@ describe("store: a 'do this first' pick does not hold back the re-posted gate (c
   for (const a of ["Pause the timer", "Pause the stage timer", "Other: I will change the stop to 450", "Other: We'll add 10 more shares", "Other: I'll fix it myself, close the card", "Fix the first issue only", "Check the first box", "Add to SPY first, then RSP", "Review first, then merge", "Go back to v1", "Hold", "Hold the position", "Wait for the open", "Back to v1 config", "Deploy staging first, then prod", "Yes, start"])
     test(`answer: ${a}`, () => expect(isOpenAnswer([a])).toBe(false));
   for (const a of ["Pause here", "Other: pause for now", "Other: I'll update the doc first", "Pause stage (keep context)"]) test(`open: ${a}`, () => expect(isOpenAnswer([a])).toBe(true));
+});
+
+describe("email tokenization and cross-email isolation (card ux-audit-q-20261214)", () => {
+  // Real Hit #7 (2026-12-13, card gr-first-american-title-application): mxm6lbjzd matched the HTTP 403 fallback
+  // at score 0.488 because owner@example.org split into 3 separate intent words (owner, example, org).
+  const oauthDone: AnsweredQuestion = {
+    id: "q1",
+    question: "Completed Google OAuth sign-in for owner@example.org (gws-work)?",
+    options: [
+      "✅ Done — I finished sign-in on the rig/tunnel",
+      "📱 Signed in on phone (paste localhost:41513 redirect URL)",
+      "✏️ Other (type or dictate a reply)",
+    ],
+    descriptions: [
+      "Verify gws-work token and send the approved First American Title email now",
+      "Click Other and paste the http://localhost:41513/?code=... URL if your phone could not reach localhost",
+      "Paste redirect URL or give instructions",
+    ],
+    answer: [
+      "Other: Trigger the auth form flow because I’m on my phone right now and I will paste in, you know, whatever it gives back to me for you to authenticate",
+    ],
+    channelId: "1450000001023410176",
+    messageId: "1450000001447034880",
+    answeredAt: 1_000_000,
+    card: "gr-first-american-title-application",
+  };
+
+  test("emails() strips URLs, keeps prose-colon emails, and skips git/SSH remotes and .ts.net hosts", () => {
+    const found = emails(
+      "Account Owner@Example.org: verify sign-in? Ignore https://user:pass@example.com/a?email=foo@x.com, git@github.com:org/repo.git, user@example.com:org/repo, user@example.com:22, and owner@" +
+        // the .ts.net host is joined at runtime so the public-mirror email scan (scripts/oss_scrub.py) skips the fixture
+        "my-host.example-tailnet.ts.net",
+    );
+    expect([...found]).toEqual(["owner@example.org"]);
+    const proseWords = topicWords("owner@example.org: OAuth token expired");
+    expect(proseWords.has("owner@example.org")).toBe(true);
+    expect(proseWords.has("org")).toBe(false);
+  });
+
+  test("topicWords() keeps an email address as 1 atomic token instead of 3 words", () => {
+    const words = topicWords("Finish owner@example.org OAuth now");
+    expect(words.has("owner@example.org")).toBe(true);
+    expect(words.has("owner")).toBe(false);
+    expect(words.has("example")).toBe(false);
+    expect(words.has("org")).toBe(false);
+  });
+
+  test("live Hit #7: HTTP 403 OAuth fallback question is not dropped by earlier sign-in check", () => {
+    const fallback = {
+      id: "q1",
+      question: "Cannot open a secret-drop form from this isolated job sandbox (HTTP 403). How should we finish owner@example.org OAuth?",
+      options: [
+        "🖥️ Sign in on rig/tunnel Chrome",
+        "📱 Paste the localhost redirect URL here",
+        "✏️ Other (type or dictate a reply)",
+      ],
+      descriptions: [
+        "Complete Google OAuth in rig Chrome so gws-work saves the token",
+        "Click Other and paste the redirect URL after signing in on phone",
+        "Give other instructions",
+      ],
+      card: "gr-first-american-title-application",
+    };
+    expect(findAnswered(fallback, [oauthDone], 1_300_000)).toBeNull();
+  });
+
+  test("genuine same-email re-ask still matches", () => {
+    const repeat = {
+      id: "q1",
+      question: "Completed Google OAuth sign-in for owner@example.org (gws-work) yet?",
+      options: oauthDone.options,
+      descriptions: oauthDone.descriptions,
+      card: "gr-first-american-title-application",
+    };
+    expect(findAnswered(repeat, [oauthDone], 1_300_000)?.earlier.messageId).toBe("1450000001447034880");
+  });
+
+  test("cross-email isolation blocks matching different accounts in question or options", () => {
+    const otherAccount = {
+      id: "q1",
+      question: "Completed Google OAuth sign-in for owner@example.com (gws-personal)?",
+      options: oauthDone.options,
+      descriptions: oauthDone.descriptions,
+    };
+    expect(findAnswered(otherAccount, [oauthDone], 1_300_000)).toBeNull();
+
+    const optEarlier: AnsweredQuestion = {
+      question: "Complete Google Workspace OAuth verification for the active mail account?",
+      options: ["Sign in as owner@example.org on rig Chrome", "Cancel Google Workspace OAuth verification", "✏️ Other (type or dictate a reply)"],
+      answer: ["Sign in as owner@example.org on rig Chrome"],
+      channelId: "c",
+      messageId: "m-opt",
+      answeredAt: 1_000_000,
+    };
+    const optNew = {
+      question: "Complete Google Workspace OAuth verification for the active mail account?",
+      options: ["Sign in as owner@example.com on rig Chrome", "Cancel Google Workspace OAuth verification", "✏️ Other (type or dictate a reply)"],
+    };
+    expect(findAnswered(optNew, [optEarlier], 1_300_000)).toBeNull();
+  });
 });

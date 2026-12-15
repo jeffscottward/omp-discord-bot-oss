@@ -14,7 +14,8 @@ import { parseStackCategories, type StackCard } from "../router/stackcats.ts";
 import type { Machine, ServerSweepResult } from "./mirror-types.ts";
 
 const PEER = CONFIG.mirror.peers[0];
-export const DEFAULT_BOAT_PS_CMD = "out=$(ps -eo args) || exit 1; printf '%s\n' \"$out\" | grep '[f]m-boat-worker' || true";
+export const DEFAULT_BOAT_PS_CMD = "out=$(ps -eo args) || exit 1; printf '%s\n' \"$out\" | grep -E '[f]m-(boat|mac)-worker' || true";
+
 export const HOSTS: { machine: Machine; ssh: string | null; herdr: string; psCmd?: string }[] = [
   { machine: "rig", ssh: null, herdr: "herdr" },
   ...(PEER ? [{ machine: "mac" as const, ssh: PEER.ssh, herdr: PEER.herdr }] : []),

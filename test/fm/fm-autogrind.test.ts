@@ -441,3 +441,69 @@ test("Neon lane: a code card goes to the Neon lane with --model after a passed p
   sh(join(dir, "omp"), 'echo "429 RESOURCE_EXHAUSTED" >&2; exit 1');
   delete env.FM_SPAWN_OMP;
 });
+
+test("card fmspawn-wrong-repo-gr-os-1214: Repo: ExampleOrgAltAI/example-org-os routes to GitHub example-org/os, not GitLab example-org/example-org-os", () => {
+  const reposRoot = join(dir, "repos");
+  const grGh = join(reposRoot, "example-org", "os");
+  const grGl = join(reposRoot, "example-org", "example-org-os");
+  mkdirSync(grGh, { recursive: true });
+  mkdirSync(grGl, { recursive: true });
+  for (const [repoDir, remoteUrl] of [
+    [grGh, "https://github.com/ExampleOrgAltAI/example-org-os.git"],
+    [grGl, "gitlab-rig:ExampleOrgAI/example-org-os.git"],
+  ] as const) {
+    for (const g of [
+      ["init", "-q", "-b", "main"],
+      ["remote", "add", "origin", remoteUrl],
+      ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"],
+    ]) {
+      Bun.spawnSync(["git", "-C", repoDir, ...g]);
+    }
+  }
+  writeFileSync(join(dir, "stacks.json"), JSON.stringify({
+    version: 1,
+    stacks: [{ name: "example-org", cwd: join(reposRoot, "example-org"), areas: ["example-org"] }],
+  }));
+  writeFileSync(join(dir, "items.json"), JSON.stringify({
+    updated: "",
+    items: [
+      {
+        id: "gr-os-wire-automatch-lock",
+        t: "Example Org OS: prevent concurrent bank syncs from auto-matching two wires to the same deal",
+        s: "planned",
+        area: "example-org",
+        stack: "example-org",
+        cts: "100",
+        n: "Follow-up to gr-os-close-gate-wires (PR #110, merged 3ff0f292). Repo: ExampleOrgAltAI/example-org-os. Add a database lock with a Postgres concurrency test.",
+      },
+      {
+        id: "gr-gl-ci-fix",
+        t: "Fix GitLab pipeline integration retry step in ExampleOrgAI repo",
+        s: "planned",
+        area: "example-org",
+        stack: "example-org",
+        cts: "200",
+        n: "Repo: ExampleOrgAI/example-org-os. Update the pipeline test stage to retry transient DB startup failures and add a unit test.",
+      },
+      {
+        id: "gr-unknown-org",
+        t: "Example Org OS: fix unknown-org card must fail closed",
+        s: "planned",
+        area: "example-org",
+        stack: "example-org",
+        cts: "300",
+        n: "Repo: UnknownOrg/example-org-os. This card targets an uncloned org and must never start in either example-org checkout.",
+      },
+    ],
+  }));
+  const r = run();
+  expect(r.code).toBe(0);
+  const log = launched();
+  const lines = log.trim().split("\n");
+  const ghLine = lines.find((l) => l.includes("--card gr-os-wire-automatch-lock")) ?? "";
+  const glLine = lines.find((l) => l.includes("--card gr-gl-ci-fix")) ?? "";
+  expect(ghLine).toContain(`--cwd ${grGh}`);
+  expect(ghLine).not.toContain(`--cwd ${grGl}`);
+  expect(glLine).toContain(`--cwd ${grGl}`);
+  expect(log).not.toContain("--card gr-unknown-org");
+}, 20_000);

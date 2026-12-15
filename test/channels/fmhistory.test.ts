@@ -17,8 +17,12 @@ describe("keepReason: kept in every mode", () => {
     [msg("al", ME, { content: "🔔 needs you" }), "alert"],
     [msg("mq", ME, { content: "📋 **Master queue** · updated" }), "board"],
     [msg("q", ME, { content: "⏳ **Queue** 2" }), "board"],
+    [msg("rj", ME, { content: "⚙️ **Running jobs**\n———————————" }), "board"],
   ])("%#", (m, why) => expect(keepReason(m, c)).toBe(why));
-  test("plain text has no reason", () => expect(keepReason(msg("z", ME), c)).toBeNull());
+  test("plain text and Running jobs status cards have no board reason", () => {
+    expect(keepReason(msg("z", ME), c)).toBeNull();
+    expect(keepReason(msg("sc", ME, { content: "⚙️ **Running jobs** · working" }), c)).toBeNull();
+  });
 });
 
 describe("planSweep", () => {

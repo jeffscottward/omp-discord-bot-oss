@@ -1,9 +1,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve, sep } from "node:path";
-import { CACHE_DIR, HOST_LABEL, IDLE_TIMEOUT_MS, OMP_BIN, QUEUE_DIR, RUN_TIMEOUT_MS, SCRATCH_DIR, SESSIONS_DIR, STATE_DIR, trusted } from "../config.ts";
+import { dirname, join, resolve, sep } from "node:path";
+import { CACHE_DIR, FM_DIR, HOST_LABEL, IDLE_TIMEOUT_MS, OMP_BIN, QUEUE_DIR, RUN_TIMEOUT_MS, SCRATCH_DIR, SESSIONS_DIR, STATE_DIR, trusted } from "../config.ts";
 import { startEgressProxy } from "../security/egress.ts";
 import { startHostExec, type RunContext } from "../security/hostexec.ts";
 import { discover, discoverAsync, OMP_RW_DIRS, runEnv, sandboxCommand, serviceRepos, SMTP_PORT, type Discovery, type SandboxSpec } from "../security/sandbox.ts";
@@ -43,7 +43,182 @@ import { checkAnthropicQuotaAvailable } from "../providers/usage.ts";
 export const ANTIGRAVITY_DISABLED_FALLBACK_MODEL = "anthropic/claude-opus-5-5";
 /** Matches Antigravity account-disabled / Terms-of-Service errors. */
 export const ANTIGRAVITY_DISABLED_RE = /disabled in this account|temporarily disabled|violation of terms of service/i;
+/** Default combined context + prompt byte ceiling before antigravity-cli/* falls back to Opus (matches scripts/fm_e2big.py). */
+export const E2BIG_CONTEXT_MAX_BYTES_DEFAULT = 80_000;
+/** Matches Linux posix_spawn E2BIG crashes when launching Antigravity CLI (`agy`), in either order. */
+export const ANTIGRAVITY_E2BIG_RE =
+  /(?:\bE2BIG\b[\s\S]*(?:posix_spawn|argument list too long|antigravity-cli|\bagy\b)|(?:posix_spawn|argument list too long|antigravity-cli|\bagy\b)[\s\S]*\bE2BIG\b)/i;
 export { ANTIGRAVITY_REPLAY_LIMIT_RE };
+
+const E2BIG_PROVIDERS_MAX_AGE_MS = 60 * 60_000;
+const E2BIG_PROVIDERS_FUTURE_SKEW_MS = 5 * 60_000;
+const E2BIG_QUOTA_CACHE_TTL_MS = 60_000;
+let cachedAnthropicQuota: { ok: boolean; at: number } | null = null;
+
+/** Test helper: clears the short-TTL live Anthropic quota cache. */
+export function resetAnthropicQuotaCacheForTest(): void {
+  cachedAnthropicQuota = null;
+}
+
+/** Max combined context + prompt bytes before antigravity-cli/* falls back to Opus (<= 0 disables guard). */
+export function e2bigContextThreshold(env: Record<string, string | undefined> = process.env): number {
+  const raw = (env.FM_SPAWN_E2BIG_CONTEXT_MAX_BYTES ?? "").trim();
+  if (!raw) return E2BIG_CONTEXT_MAX_BYTES_DEFAULT;
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed) || String(parsed) !== raw.replace(/^\+/, "")) return E2BIG_CONTEXT_MAX_BYTES_DEFAULT;
+  return parsed;
+}
+
+/**
+ * Total byte size of OMP-loaded global (`~/.omp/agent/{AGENTS,CLAUDE,GEMINI}.md`) and ancestor context files
+ * (`{AGENTS,CLAUDE,GEMINI}.md` from `cwd` up to `/`, plus project-only `.omp/AGENTS.md` and `.claude/CLAUDE.md`
+ * strictly outside `$HOME` itself so host `~/.claude/CLAUDE.md` is never double-counted). Deduplicated by realpath.
+ * Never throws.
+ */
+export function measureContextBytes(cwd: string, home: string = homedir()): number {
+  const seen = new Set<string>();
+  let total = 0;
+  let homeReal = "";
+  try {
+    homeReal = realpathSync(resolve(home));
+  } catch {
+    homeReal = resolve(home);
+  }
+  const add = (p: string): void => {
+    try {
+      const st = statSync(p);
+      if (!st.isFile()) return;
+      const rp = realpathSync(p);
+      if (seen.has(rp)) return;
+      seen.add(rp);
+      total += statSync(rp).size;
+    } catch {
+      // ignore missing/unreadable files
+    }
+  };
+
+  const agentDir = join(home, ".omp", "agent");
+  for (const fname of ["AGENTS.md", "CLAUDE.md", "GEMINI.md"]) {
+    add(join(agentDir, fname));
+  }
+  if (cwd) {
+    let cur = resolve(cwd);
+    for (;;) {
+      for (const fname of ["AGENTS.md", "CLAUDE.md", "GEMINI.md"]) {
+        add(join(cur, fname));
+      }
+      let curReal = cur;
+      try {
+        curReal = realpathSync(cur);
+      } catch {}
+      if (homeReal && curReal !== homeReal) {
+        add(join(cur, ".omp", "AGENTS.md"));
+        add(join(cur, ".claude", "CLAUDE.md"));
+      }
+      const parent = dirname(cur);
+      if (parent === cur) break;
+      cur = parent;
+    }
+  }
+  return total;
+}
+
+/**
+ * Fast, zero-subprocess local Anthropic quota check from `providers.json` (mirrors scripts/fm_outcomes.py).
+ * Returns `true` / `false` when the cache is fresh (<= 60 min), else `null`.
+ */
+export function readFastLocalAnthropicQuota(providersPath: string, nowMs: number = Date.now()): boolean | null {
+  try {
+    const raw = readFileSync(providersPath, "utf8");
+    const doc = JSON.parse(raw) as {
+      generatedAt?: unknown;
+      providers?: Array<{
+        id?: unknown;
+        state?: unknown;
+        rows?: Array<{ account?: unknown; name?: unknown; window?: unknown; status?: unknown; pct?: unknown }>;
+      }>;
+    };
+    if (!doc || typeof doc !== "object") return null;
+    const gen = doc.generatedAt;
+    if (typeof gen !== "number" || !Number.isFinite(gen)) return null;
+    const ageMs = nowMs - gen;
+    if (ageMs < -E2BIG_PROVIDERS_FUTURE_SKEW_MS || ageMs > E2BIG_PROVIDERS_MAX_AGE_MS) return null;
+    const provs = Array.isArray(doc.providers) ? doc.providers : [];
+    const ant = provs.find((p) => p && typeof p.id === "string" && p.id.trim().toLowerCase() === "anthropic");
+    if (!ant) return null;
+    const rows = (Array.isArray(ant.rows) ? ant.rows : []).filter(
+      (r) => r && typeof r === "object" && !String(r.name ?? "").toLowerCase().includes("fable"),
+    );
+    if (rows.length === 0) {
+      const st = String(ant.state ?? "").trim().toLowerCase();
+      if (st === "ok" || st === "warn") return true;
+      if (st === "full") return false;
+      return null;
+    }
+    const instances: typeof rows[] = [];
+    let curKey: string | null = null;
+    let curSeen = new Set<string>();
+    for (const r of rows) {
+      const key = `${String(r.account ?? "")}\0${String(r.name ?? "")}`;
+      const win = String(r.window ?? "");
+      if (instances.length === 0 || key !== curKey || curSeen.has(win)) {
+        instances.push([r]);
+        curKey = key;
+        curSeen = new Set([win]);
+      } else {
+        instances[instances.length - 1]!.push(r);
+        curSeen.add(win);
+      }
+    }
+    for (const inst of instances) {
+      if (
+        inst.every((r) => {
+          const st = String(r.status ?? "").trim().toLowerCase();
+          return (st === "ok" || st === "warning") && typeof r.pct === "number" && Number.isFinite(r.pct) && r.pct < 100;
+        })
+      ) {
+        return true;
+      }
+    }
+    return false;
+  } catch {
+    return null;
+  }
+}
+
+/** True when `text` contains an Antigravity `E2BIG` posix_spawn error AND `model` is Antigravity (fail-closed). */
+export function isAntigravityE2BigError(text: string | null | undefined, model: string | null | undefined): boolean {
+  if (!text || !text.trim()) return false;
+  if (!isAntigravityModel(model)) return false;
+  return ANTIGRAVITY_E2BIG_RE.test(text);
+}
+
+/**
+ * Returns the matched E2BIG error string when a completed turn crashed on an Antigravity model with
+ * `E2BIG: argument list too long` before executing any tool calls (safe to roll back and retry once on Opus), else null.
+ */
+export function detectAntigravityE2BigFailure(
+  res: RunResult,
+  lastErrorMessage?: string,
+  lastErrorModel?: string,
+): string | null {
+  if (res.cancelled || res.timedOut) return null;
+  if ((res.toolCalls ?? 0) > 0) return null;
+  const candidateModel = lastErrorModel ?? res.observedModel ?? res.model ?? res.requestedModel;
+  if (!isAntigravityModel(candidateModel)) return null;
+  const stdoutTrimmed = res.stdout.trim();
+  if (res.ok && !(lastErrorMessage && !stdoutTrimmed)) return null;
+
+  const candidates: (string | undefined)[] = [lastErrorMessage];
+  if (!res.ok) {
+    candidates.push(res.stderrTail);
+    if (!lastErrorMessage && !res.stderrTail.trim()) candidates.push(res.stdout);
+  }
+  for (const text of candidates) {
+    if (text && ANTIGRAVITY_E2BIG_RE.test(text)) return text.trim();
+  }
+  return null;
+}
 
 export interface AntigravityReplayLimitFailure {
   error: string;
@@ -169,6 +344,14 @@ export interface RunOmpDeps {
   checkAnthropicQuota?: (targetModel: string, signal?: AbortSignal) => Promise<boolean>;
   runAttempt?: (key: string, cwd: string, prompt: string, target: RunTarget) => Promise<RunOmpAttemptOutcome>;
   rollbackSession?: (opts: RollbackPoisonedTurnOptions) => RollbackPoisonedTurnResult;
+  /** Override home dir for deterministic E2BIG context measurement in tests. */
+  homeDir?: string;
+  /** Override env vars for deterministic E2BIG threshold / providers path in tests. */
+  env?: Record<string, string | undefined>;
+  /** Override providers.json path for fast local Anthropic quota checks in tests. */
+  providersJsonPath?: string;
+  /** Override raw OMP default model for deterministic preflight resolution in tests. */
+  defaultModel?: string;
 }
 
 export interface RunResult {
@@ -203,6 +386,16 @@ export interface RunResult {
   startedAt?: number;
   /** Set when an Antigravity disabled-account/ToS error triggered an automatic retry on Anthropic. */
   antigravityDisabledFallback?: { from: string; to: string; error: string };
+  /** Set when an Antigravity E2BIG pre-flight guard or runtime crash triggered a switch to Anthropic Opus. */
+  antigravityE2BigFallback?: {
+    from: string;
+    to: string;
+    phase: "preflight" | "runtime";
+    contextBytes?: number;
+    promptBytes?: number;
+    thresholdBytes?: number;
+    error?: string;
+  };
   /** Set when an Antigravity CLI replay-limit error triggered an automatic fresh-session rotation. */
   antigravityReplayLimitRotated?: { bytes?: number; limit?: number; prevFile?: string };
 }
@@ -821,11 +1014,107 @@ async function runOmpAttempt(key: string, cwd: string, prompt: string, target: R
 export async function runOmp(key: string, cwd: string, prompt: string, target: RunTarget, deps?: RunOmpDeps): Promise<RunResult> {
   const attempt = deps?.runAttempt ?? runOmpAttempt;
   const rollback = deps?.rollbackSession ?? rollbackPoisonedTurn;
-  let activeOutcome = await attempt(key, cwd, prompt, target);
+  const effEnv = deps?.env ?? process.env;
+  const checkQuota =
+    deps?.checkAnthropicQuota ??
+    ((targetModel: string, signal?: AbortSignal) => checkAnthropicQuotaAvailable(OMP_BIN, targetModel, signal));
+
   let activePrompt = prompt;
   let activeTarget = target;
   let accumulatedDurationMs = 0;
   let replayLimitRotated: RunResult["antigravityReplayLimitRotated"];
+  let preflightFallback: RunResult["antigravityE2BigFallback"];
+  let preflightEvent: FallbackEvent | undefined;
+  let preflightQuotaDenied = false;
+
+  // Card fix-agy-e2big-0005-live: pre-flight E2BIG guard before spawning omp on Antigravity.
+  if (!isolatedTag(target.model) && !isSmallContextModel(target.model)) {
+    const stored = target.resumeFile ? storedModel(target.resumeFile) : undefined;
+    const cfgRawDefault = deps?.defaultModel !== undefined ? deps.defaultModel : readOmpDefaultConfig().rawDefault;
+    const preResolved = canonicalRunModel(target.model, cfgRawDefault, stored);
+    const effModel = preResolved.model;
+    const threshold = e2bigContextThreshold(effEnv);
+    if (effModel && isAntigravityModel(effModel) && !isSmallContextModel(effModel) && threshold > 0) {
+      const ctxBytes = measureContextBytes(cwd, deps?.homeDir);
+      const promptBytes = Buffer.byteLength(prompt, "utf8");
+      const totalBytes = ctxBytes + promptBytes;
+      if (totalBytes >= threshold) {
+        const preStart = Date.now();
+        let quotaOk: boolean | null = null;
+        if (!deps?.checkAnthropicQuota) {
+          const provPath = deps?.providersJsonPath ?? effEnv.FM_PROVIDERS_JSON ?? join(FM_DIR, "providers.json");
+          quotaOk = readFastLocalAnthropicQuota(provPath);
+          if (quotaOk === null && cachedAnthropicQuota && Date.now() - cachedAnthropicQuota.at < E2BIG_QUOTA_CACHE_TTL_MS) {
+            quotaOk = cachedAnthropicQuota.ok;
+          }
+        }
+        if (quotaOk === null) {
+          const quotaAbort = new AbortController();
+          const hadActive = active.has(target.channelId);
+          if (!hadActive) {
+            active.set(target.channelId, () => {
+              stopped.add(target.channelId);
+              quotaAbort.abort();
+            });
+          }
+          try {
+            quotaOk = await checkQuota(ANTIGRAVITY_DISABLED_FALLBACK_MODEL, quotaAbort.signal);
+            if (!deps?.checkAnthropicQuota && !quotaAbort.signal.aborted) {
+              cachedAnthropicQuota = { ok: quotaOk, at: Date.now() };
+            }
+          } catch {
+            quotaOk = false;
+          } finally {
+            if (!hadActive) active.delete(target.channelId);
+          }
+          if (stopped.delete(target.channelId) || quotaAbort.signal.aborted) {
+            return {
+              ok: false,
+              timedOut: false,
+              idle: false,
+              cancelled: true,
+              code: null,
+              stdout: "",
+              stderrTail: "",
+              durationMs: Date.now() - preStart,
+              startedAt: preStart,
+            };
+          }
+        }
+        if (quotaOk) {
+          activeTarget = { ...activeTarget, model: ANTIGRAVITY_DISABLED_FALLBACK_MODEL };
+          preflightFallback = {
+            from: effModel,
+            to: ANTIGRAVITY_DISABLED_FALLBACK_MODEL,
+            phase: "preflight",
+            contextBytes: ctxBytes,
+            promptBytes,
+            thresholdBytes: threshold,
+          };
+          preflightEvent = {
+            from: effModel,
+            to: ANTIGRAVITY_DISABLED_FALLBACK_MODEL,
+            reason: "model-switch",
+            at: Date.now(),
+          };
+          turboWarn(
+            { file: "src/omp.ts", fn: "runOmp", channelId: target.channelId, runId: target.runId, label: "omp-antigravity-e2big-preflight-fallback" },
+            "e2bigPreflightSwitch",
+            { key, fromModel: effModel, toModel: ANTIGRAVITY_DISABLED_FALLBACK_MODEL, ctxBytes, promptBytes, totalBytes, threshold },
+          );
+        } else {
+          preflightQuotaDenied = true;
+          turboWarn(
+            { file: "src/omp.ts", fn: "runOmp", channelId: target.channelId, runId: target.runId, label: "omp-antigravity-e2big-preflight-skipped" },
+            "e2bigPreflightSkipped",
+            { key, fromModel: effModel, ctxBytes, promptBytes, totalBytes, threshold },
+          );
+        }
+      }
+    }
+  }
+
+  let activeOutcome = await attempt(key, cwd, activePrompt, activeTarget);
 
   const replayLimit = detectAntigravityReplayLimitFailure(
     activeOutcome.result,
@@ -894,11 +1183,18 @@ export async function runOmp(key: string, cwd: string, prompt: string, target: R
       };
     }
   }
-  const attachRotation = (res: RunResult): RunResult => ({
-    ...res,
-    durationMs: accumulatedDurationMs + res.durationMs,
-    ...(replayLimitRotated ? { antigravityReplayLimitRotated: replayLimitRotated } : {}),
-  });
+  const attachMeta = (res: RunResult): RunResult => {
+    const mergedEvents = preflightEvent
+      ? [preflightEvent, ...(res.fallbackEvents ?? [])]
+      : res.fallbackEvents;
+    return {
+      ...res,
+      durationMs: accumulatedDurationMs + res.durationMs,
+      ...(mergedEvents ? { fallbackEvents: mergedEvents } : {}),
+      ...(replayLimitRotated ? { antigravityReplayLimitRotated: replayLimitRotated } : {}),
+      ...(preflightFallback && !res.antigravityE2BigFallback ? { antigravityE2BigFallback: preflightFallback } : {}),
+    };
+  };
 
   const first = activeOutcome;
   const disabledErr = detectAntigravityDisabledFailure(
@@ -908,7 +1204,12 @@ export async function runOmp(key: string, cwd: string, prompt: string, target: R
     first.lastStandaloneTosMessage,
     first.lastStandaloneTosModel,
   );
-  if (!disabledErr) return attachRotation(first.result);
+  const e2bigErr = disabledErr
+    ? null
+    : detectAntigravityE2BigFailure(first.result, first.lastErrorMessage, first.lastErrorModel);
+  const fallbackErr = disabledErr ?? e2bigErr;
+  const fallbackKind: "disabled" | "e2big" = disabledErr ? "disabled" : "e2big";
+  if (!fallbackErr) return attachMeta(first.result);
 
   const fromModel =
     first.lastErrorModel ??
@@ -928,49 +1229,65 @@ export async function runOmp(key: string, cwd: string, prompt: string, target: R
   });
   if (rollbackStatus !== "skipped") {
     turboWarn(
-      { file: "src/omp.ts", fn: "runOmp", channelId: target.channelId, runId: target.runId, label: "omp-poisoned-tos-turn-rolled-back" },
+      {
+        file: "src/omp.ts",
+        fn: "runOmp",
+        channelId: target.channelId,
+        runId: target.runId,
+        label: fallbackKind === "e2big" ? "omp-poisoned-e2big-turn-rolled-back" : "omp-poisoned-tos-turn-rolled-back",
+      },
       "rollback",
       { key, status: rollbackStatus, sessionFile: first.result.sessionFile, startOffset: first.result.startOffset },
     );
   }
   const survivingSessionFile = rollbackStatus === "unlinked" ? undefined : first.result.sessionFile;
 
-  const checkQuota =
-    deps?.checkAnthropicQuota ??
-    ((targetModel: string, signal?: AbortSignal) => checkAnthropicQuotaAvailable(OMP_BIN, targetModel, signal));
-
-  // Keep ❌ Stop active during the quota check so a user cancel aborts both the subprocess and the fallback retry.
-  const quotaAbort = new AbortController();
-  const hadActive = active.has(target.channelId);
-  if (!hadActive) {
-    active.set(target.channelId, () => {
-      stopped.add(target.channelId);
-      quotaAbort.abort();
-    });
-  }
   let quotaOk = false;
-  try {
-    quotaOk = await checkQuota(ANTIGRAVITY_DISABLED_FALLBACK_MODEL, quotaAbort.signal);
-  } catch {
+  if (fallbackKind === "e2big" && preflightQuotaDenied) {
     quotaOk = false;
-  } finally {
-    if (!hadActive) active.delete(target.channelId);
-  }
-  if (stopped.delete(target.channelId) || quotaAbort.signal.aborted) {
-    return attachRotation({ ...first.result, ok: false, cancelled: true, sessionFile: survivingSessionFile });
+  } else {
+    // Keep ❌ Stop active during the quota check so a user cancel aborts both the subprocess and the fallback retry.
+    const quotaAbort = new AbortController();
+    const hadActive = active.has(target.channelId);
+    if (!hadActive) {
+      active.set(target.channelId, () => {
+        stopped.add(target.channelId);
+        quotaAbort.abort();
+      });
+    }
+    try {
+      quotaOk = await checkQuota(ANTIGRAVITY_DISABLED_FALLBACK_MODEL, quotaAbort.signal);
+      if (!deps?.checkAnthropicQuota && !quotaAbort.signal.aborted) {
+        cachedAnthropicQuota = { ok: quotaOk, at: Date.now() };
+      }
+    } catch {
+      quotaOk = false;
+    } finally {
+      if (!hadActive) active.delete(target.channelId);
+    }
+    if (stopped.delete(target.channelId) || quotaAbort.signal.aborted) {
+      return attachMeta({ ...first.result, ok: false, cancelled: true, sessionFile: survivingSessionFile });
+    }
   }
 
   if (!quotaOk) {
+    const matchRe = fallbackKind === "e2big" ? ANTIGRAVITY_E2BIG_RE : ANTIGRAVITY_DISABLED_RE;
     turboWarn(
-      { file: "src/omp.ts", fn: "runOmp", channelId: target.channelId, runId: target.runId, label: "omp-antigravity-disabled-no-quota" },
+      {
+        file: "src/omp.ts",
+        fn: "runOmp",
+        channelId: target.channelId,
+        runId: target.runId,
+        label: fallbackKind === "e2big" ? "omp-antigravity-e2big-no-quota" : "omp-antigravity-disabled-no-quota",
+      },
       "fallbackSkipped",
-      { key, fromModel, toModel: ANTIGRAVITY_DISABLED_FALLBACK_MODEL, error: disabledErr.slice(0, 200) },
+      { key, fromModel, toModel: ANTIGRAVITY_DISABLED_FALLBACK_MODEL, error: fallbackErr.slice(0, 200) },
     );
     const mergedStderr =
-      first.result.stderrTail && !ANTIGRAVITY_DISABLED_RE.test(first.result.stderrTail)
-        ? `${first.result.stderrTail}\n${disabledErr}`
-        : first.result.stderrTail || disabledErr;
-    return attachRotation({
+      first.result.stderrTail && !matchRe.test(first.result.stderrTail)
+        ? `${first.result.stderrTail}\n${fallbackErr}`
+        : first.result.stderrTail || fallbackErr;
+    return attachMeta({
       ...first.result,
       ok: false,
       stdout: "",
@@ -980,7 +1297,12 @@ export async function runOmp(key: string, cwd: string, prompt: string, target: R
   }
 
   let retryTarget: RunTarget = { ...activeTarget, model: ANTIGRAVITY_DISABLED_FALLBACK_MODEL };
-  if (rollbackStatus === "skipped" && survivingSessionFile && hasPoisonedAntigravityTosSession(survivingSessionFile)) {
+  if (
+    fallbackKind === "disabled" &&
+    rollbackStatus === "skipped" &&
+    survivingSessionFile &&
+    hasPoisonedAntigravityTosSession(survivingSessionFile)
+  ) {
     turboWarn(
       { file: "src/omp.ts", fn: "runOmp", channelId: target.channelId, runId: target.runId, label: "omp-poisoned-tos-rollback-skipped-fresh-retry" },
       "freshRetry",
@@ -990,9 +1312,15 @@ export async function runOmp(key: string, cwd: string, prompt: string, target: R
   }
 
   turboWarn(
-    { file: "src/omp.ts", fn: "runOmp", channelId: target.channelId, runId: target.runId, label: "omp-antigravity-disabled-fallback" },
+    {
+      file: "src/omp.ts",
+      fn: "runOmp",
+      channelId: target.channelId,
+      runId: target.runId,
+      label: fallbackKind === "e2big" ? "omp-antigravity-e2big-fallback" : "omp-antigravity-disabled-fallback",
+    },
     "fallbackSwitch",
-    { key, fromModel, toModel: ANTIGRAVITY_DISABLED_FALLBACK_MODEL, error: disabledErr.slice(0, 200) },
+    { key, fromModel, toModel: ANTIGRAVITY_DISABLED_FALLBACK_MODEL, error: fallbackErr.slice(0, 200) },
   );
   const fallbackAt = Date.now();
   const second = await attempt(key, cwd, activePrompt, retryTarget);
@@ -1002,14 +1330,25 @@ export async function runOmp(key: string, cwd: string, prompt: string, target: R
     reason: "error-fallback",
     at: fallbackAt,
   };
-  return attachRotation({
+  return attachMeta({
     ...second.result,
     durationMs: first.result.durationMs + second.result.durationMs,
     fallbackEvents: [...(first.result.fallbackEvents ?? []), fallbackEvent, ...(second.result.fallbackEvents ?? [])],
-    antigravityDisabledFallback: {
-      from: fromModel,
-      to: ANTIGRAVITY_DISABLED_FALLBACK_MODEL,
-      error: disabledErr.slice(0, 200),
-    },
+    ...(fallbackKind === "e2big"
+      ? {
+          antigravityE2BigFallback: {
+            from: fromModel,
+            to: ANTIGRAVITY_DISABLED_FALLBACK_MODEL,
+            phase: "runtime" as const,
+            error: fallbackErr.slice(0, 200),
+          },
+        }
+      : {
+          antigravityDisabledFallback: {
+            from: fromModel,
+            to: ANTIGRAVITY_DISABLED_FALLBACK_MODEL,
+            error: fallbackErr.slice(0, 200),
+          },
+        }),
   });
 }

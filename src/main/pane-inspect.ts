@@ -8,10 +8,14 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import {
   MessageFlags,
+  type APIActionRowComponent,
+  type APIComponentInMessageActionRow,
   type ButtonInteraction,
   type StringSelectMenuInteraction,
 } from "discord.js";
-import type { FmCard } from "../board/masterqueue-types.ts";
+import { isMasterBoard, type FmCard } from "../board/masterqueue-types.ts";
+import { stripButtonById, withLine } from "../ask/buttonjanitor.ts";
+import { isQueueBoardText } from "./board-helpers.ts";
 import type { MirrorEntry } from "../mirror/mirror-types.ts";
 import {
   boatWorkerPidForPane,
@@ -353,6 +357,25 @@ export async function handlePaneStop(
         ...deps.noPings,
       })
       .catch((e: Error) => deps.log(`stop-sync post: ${e.message}`));
+  }
+  const canStripStop =
+    typeof i.isButton === "function" &&
+    i.isButton() &&
+    (r.ok || r.alreadyStopped || /is closed|does not run OMP now/.test(r.text));
+  if (canStripStop && i.message && typeof i.message.edit === "function") {
+    const content = typeof i.message.content === "string" ? i.message.content : "";
+    const rawRows = Array.isArray(i.message.components) ? i.message.components : [];
+    const liveBoard = isMasterBoard(content) || isQueueBoardText(content);
+    if (!liveBoard && rawRows.length) {
+      const nextRows = stripButtonById(rawRows, customId);
+      if (nextRows) {
+        const line = r.ok ? "-# ⏹️ Stopped by owner." : "-# ✅ Ended: this job is no longer running.";
+        const rows = nextRows as APIActionRowComponent<APIComponentInMessageActionRow>[];
+        await i.message
+          .edit({ content: withLine(content, line), components: rows, ...deps.noPings })
+          .catch((e: Error) => deps.log(`pane-stop button strip: ${e.message}`));
+      }
+    }
   }
   await i.editReply(r.text + (stopped.length ? `\nCards stopped: ${stopped.join(", ")}.` : ""));
 }

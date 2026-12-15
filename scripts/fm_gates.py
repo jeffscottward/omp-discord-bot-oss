@@ -72,6 +72,9 @@ RECEIPT_CI_OR_EXT_RE = re.compile(
 _SINGLE_QUOTED_RE = re.compile(r"(?<!\w)'[^'\n]{4,}'(?!\w)")
 RECEIPT_ISOLATE_OFF_RE = re.compile(
     r"(?i)(?:--isolate(?:=|\s+)off(?![\w-])"
+    r"|\b(?:needs?|requires?|must\s+run|host-level)\s+(?:an?\s+)?(?:\w+\s+){0,2}?\(?isolate-off\)?(?![\w-])"
+    r"|\bfm-push-broker:?\s+refused\b"
+    r"|\b(?:empty|missing|outside|not\s+in|refused|blocked)\b[^.\n;]{0,40}\bFM_ISOLATE_BROKERED_CHECKOUTS\b"
     r"|\b(?:needs?|requires?|must\s+run|start(?:ed)?|run(?:ning)?)\s+(?:an?\s+)?(?:unsandboxed|unisolated|non[-\s]?isolated|non[-\s]?sandboxed)\b"
     r"|\b(?:do\s+not|don['\u2019]?t)\s+auto[-\s]?start(?:\s+[\w-]+){0,2}?\s+in\s+(?:the\s+)?(?:job\s+)?sandbox\s+again\b"
     r"|\boutside\s+(?:the\s+)?(?:job\s+sandbox|fm-isolate)\b)"

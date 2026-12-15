@@ -44,4 +44,46 @@ describe("jobinspect", () => {
     expect(out).toContain("goldfish-review");
     expect(out).not.toContain("ghp_1234567890abcdefghijklmnopqrstuvwxyz");
   });
+
+  test("ux-audit-d-20261214: translates wait tool clearly, preserves underscores, and redacts secrets in lastTool", () => {
+    const withSub = formatJobInspect(
+      {
+        title: "daily-sweep",
+        host: "rig",
+        state: "working",
+        stepsCount: 12,
+        lastTool: { tool: "wait", intent: "Wait for resolve", done: false, ts: 1_796_000_200_000 },
+        subagents: [{ name: "goldfish_review", done: false, calls: 4, lastWrite: 1_796_000_200_000 }],
+      },
+      1_796_000_240_000,
+    );
+    expect(withSub).toContain("🛠️ **Last tool:** running subagent **goldfish_review** · <t:");
+    expect(withSub).not.toContain("`wait`");
+    expect(withSub).not.toContain("Wait for resolve");
+
+    const bg = formatJobInspect(
+      {
+        title: "daily-sweep",
+        host: "rig",
+        state: "working",
+        stepsCount: 12,
+        lastTool: { tool: "wait", intent: "wait", done: false, ts: 1_796_000_200_000 },
+      },
+      1_796_000_240_000,
+    );
+    expect(bg).toContain("🛠️ **Last tool:** running background task · <t:");
+
+    const redacted = formatJobInspect(
+      {
+        title: "tool-secret",
+        host: "rig",
+        state: "working",
+        stepsCount: 1,
+        lastTool: { tool: "mcp_tool_name", intent: "KEY=ghp_1234567890abcdefghijklmnopqrstuvwxyz", done: false },
+      },
+      1_796_000_240_000,
+    );
+    expect(redacted).toContain("`mcp_tool_name`");
+    expect(redacted).not.toContain("ghp_1234567890abcdefghijklmnopqrstuvwxyz");
+  });
 });

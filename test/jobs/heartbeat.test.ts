@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cpuPercent, formatHeartbeat, HUNG_MS, RunHeartbeat, sampleTree, SessionTail, verdict, type HeartbeatView, type TreeSample } from "../../src/jobs/heartbeat.ts";
+import { cpuPercent, formatCompactToolStatus, formatHeartbeat, formatLastToolStatus, HUNG_MS, RunHeartbeat, sampleTree, SessionTail, verdict, type HeartbeatView, type TreeSample } from "../../src/jobs/heartbeat.ts";
 
 const T0 = Date.parse("2026-10-15T17:00:00Z");
 const entry = (ts: number, message: object) => JSON.stringify({ type: "message", timestamp: new Date(ts).toISOString(), message }) + "\n";
@@ -160,5 +160,40 @@ describe("live run", () => {
     } finally {
       child.kill();
     }
+  });
+});
+
+describe("formatCompactToolStatus & formatLastToolStatus (ux-audit-d-20261214)", () => {
+  test("formatCompactToolStatus translates wait clearly across 0/1/N subagents, done, plain, and empty tool", () => {
+    expect(formatCompactToolStatus("wait", false)).toBe("running background task");
+    expect(formatCompactToolStatus("WAIT", false)).toBe("running background task");
+    expect(formatCompactToolStatus("wait", false, { activeSubagents: ["reviewer"] })).toBe("running subagent");
+    expect(formatCompactToolStatus("wait", false, { activeSubagents: ["a", "b", "c"] })).toBe("running 3 subagents");
+    expect(formatCompactToolStatus("wait", false, { activeSubagents: ["", "   ", "***"] })).toBe("running background task");
+    expect(formatCompactToolStatus("wait", true)).toBe("background task (done)");
+    expect(formatCompactToolStatus("bash", false)).toBe("`bash` (running)");
+    expect(formatCompactToolStatus("mcp_foo_bar", true)).toBe("`mcp_foo_bar` (done)");
+    expect(formatCompactToolStatus("bash", false, { plain: true })).toBe("bash (running)");
+    expect(formatCompactToolStatus("wait", false, { plain: true, activeSubagents: ["sub1"] })).toBe("running subagent");
+    expect(formatCompactToolStatus("<>@", false)).toBe("");
+  });
+
+  test("formatLastToolStatus handles wait subagents cap, omits raw wait intent, preserves underscores, and redacts secrets", () => {
+    expect(formatLastToolStatus({ tool: "wait", intent: "Wait for resolve", done: false })).toBe("running background task");
+    expect(formatLastToolStatus({ tool: "wait", intent: "wait for scrub", done: true })).toBe("background task · done");
+    expect(formatLastToolStatus({ tool: "wait", done: false, activeSubagents: ["goldfish-review"] })).toBe("running subagent **goldfish-review**");
+    expect(formatLastToolStatus({ tool: "wait", done: false, activeSubagents: ["s1", "s2", "s3"] })).toBe("running subagents **s1, s2, s3**");
+    expect(formatLastToolStatus({ tool: "wait", done: false, activeSubagents: ["s1", "s2", "s3", "s4", "s5"] })).toBe("running subagents **s1, s2, s3** +2");
+    expect(formatLastToolStatus({ tool: "wait", done: false, activeSubagents: ["***", "  "] })).toBe("running background task");
+    const longSub = "a".repeat(60);
+    expect(formatLastToolStatus({ tool: "wait", done: false, activeSubagents: [longSub] })).toBe(`running subagent **${"a".repeat(36)}**`);
+    expect(formatLastToolStatus({ tool: "mcp_ide_read", intent: "read_file_1", done: false })).toBe("`mcp_ide_read`: read_file_1 · running");
+    // built at runtime so the public-mirror secret scan (scripts/oss_scrub.py github-pat) does not flag this fixture
+    const fakePat = "ghp" + "_1234567890abcdefghijklmnopqrstuvwxyz";
+    const leaked = formatLastToolStatus({ tool: "bash", intent: `TOKEN=${fakePat}`, done: false });
+    expect(leaked).not.toContain(fakePat);
+    const longIntent = "x".repeat(120);
+    expect(formatLastToolStatus({ tool: "bash", intent: longIntent, done: true })).toBe(`\`bash\`: ${"x".repeat(80)} · done`);
+    expect(formatLastToolStatus({ tool: "<>", done: false })).toBe("");
   });
 });

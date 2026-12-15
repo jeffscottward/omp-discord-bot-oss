@@ -344,13 +344,16 @@ def _has_live_job(card: dict[str, Any]) -> bool:
 
 def _is_releasable_state(card: dict[str, Any], now_s: float) -> bool:
     """Planned cards always participate; backlog cards participate when explicitly released (`autostart`)
-    or carrying an expired structured `until`."""
+    or carrying an expired structured `until`; partial cards participate ONLY when held on an outside-sandbox
+    receipt/note (`isolate-off`, card ux-audit-c-20261214) so they surface an owner menu instead of stalling."""
     st = card.get("s")
     if st == "planned":
         return True
     if st == "backlog":
         auto_ok = str(card.get("autostart") or "").strip().lower() in _ON
         return auto_ok or until_expired(card, now_s)
+    if st == "partial":
+        return fm_gates.note_needs_isolate_off(card.get("n"))
     return False
 
 
@@ -502,10 +505,10 @@ def releasable_menu_due(
                 continue
             led.pop(cid, None)
             e0 = {}
-        # If the card returned to planned/backlog with no open q/action AFTER a real posted ask, allow re-surfacing.
+        # If the card returned to a releasable state with no open q/action AFTER a real posted ask, allow re-surfacing.
         asked_ms = int(e0.get("askedMs") or 0)
         card_cts = int(c.get("cts") or 0)
-        if asked_ms and c.get("s") in ("planned", "backlog") and not c.get("q") and not c.get("action") and card_cts > asked_ms:
+        if asked_ms and _is_releasable_state(c, now_s) and not c.get("q") and not c.get("action") and card_cts > asked_ms:
             led.pop(cid, None)
         e = led.setdefault(cid, {"sinceMs": now_ms, "rule": rule, "reason": reason})
         if e.get("rule") != rule and not is_entry_latched(e):
@@ -559,7 +562,7 @@ def build_releasable_svg(card: dict[str, Any], rule: str, reason: str, matched: 
     rule_s = html.escape(_clip(rule, 22))
     reason_s = html.escape(_clip(reason, 86))
     hit_s = html.escape(_clip(matched, 86)) if matched else ""
-    action_label = "Release &amp; Start" if rule in ("svc-release", "ingest-release") else "Pick Repo / Action" if rule == "repo" else "Approve / Park"
+    action_label = "Release &amp; Start" if rule in ("svc-release", "ingest-release", "isolate-off") else "Pick Repo / Action" if rule == "repo" else "Approve / Park"
 
     hit_row = (
         f'<text x="44" y="328" fill="#8b949e" font-family="DejaVu Sans, sans-serif" font-size="12">'
@@ -906,7 +909,7 @@ def ask_releasable(
         note = (old_note if mark in old_note else (old_note + " " + mark).strip())[-560:]
         action = "Answer the autogrind releasable-card menu: release/start, park or drop"
         rs = (
-            _safe_fm(fm_bin, ["set", cid, "waiting", note, "--action", action, "--from", "planned,backlog"], log_fn)
+            _safe_fm(fm_bin, ["set", cid, "waiting", note, "--action", action, "--from", "planned,backlog,partial"], log_fn)
             if rq is not None and rq.returncode == 0
             else None
         )

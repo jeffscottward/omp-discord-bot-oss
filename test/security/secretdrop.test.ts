@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { destDenied, SecretDrops, startSecretDropServer, writeSecretFile } from "../../src/security/secretdrop.ts";
+import { DEFAULT_TTL_MS, destDenied, MAX_TTL_MS, SecretDrops, startSecretDropServer, writeSecretFile } from "../../src/security/secretdrop.ts";
 
 const home = mkdtempSync(join(tmpdir(), "sdrop-"));
 mkdirSync(join(home, ".config", "tahoma"), { recursive: true });
@@ -52,8 +52,17 @@ describe("SecretDrops", () => {
     expect(d.receive(a.id, "again", t0 + 2000)).toMatchObject({ status: 410 });
     const b = d.create({ name: "late", dest: join(home, ".config/tahoma/late") }, t0);
     if ("error" in b) throw new Error(b.error);
-    expect(d.receive(b.id, "v", t0 + 16 * 60_000)).toMatchObject({ status: 410 });
-    expect(d.status(b.id, t0 + 16 * 60_000)!.state).toBe("expired");
+    expect(DEFAULT_TTL_MS).toBe(60 * 60_000);
+    expect(d.status(b.id, t0 + 16 * 60_000)!.state).toBe("waiting");
+    expect(d.status(b.id, t0 + DEFAULT_TTL_MS)!.state).toBe("waiting");
+    expect(d.receive(b.id, "v", t0 + DEFAULT_TTL_MS + 1)).toMatchObject({ status: 410 });
+    expect(d.status(b.id, t0 + DEFAULT_TTL_MS + 1)!.state).toBe("expired");
+    const capped = d.create({ name: "capped", dest: join(home, ".config/tahoma/capped"), ttlMs: MAX_TTL_MS * 3 }, t0);
+    if ("error" in capped) throw new Error(capped.error);
+    expect(capped.expiresAt - t0).toBe(MAX_TTL_MS);
+    const floored = d.create({ name: "floored", dest: join(home, ".config/tahoma/floored"), ttlMs: 1_000 }, t0);
+    if ("error" in floored) throw new Error(floored.error);
+    expect(floored.expiresAt - t0).toBe(60_000);
   });
   test("a failed write is reported as failed, never as received", () => {
     const d = new SecretDrops(home);

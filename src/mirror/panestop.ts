@@ -72,7 +72,8 @@ export function boatWorkerPidForPane(psRaw: string, paneOrCard: string): number 
     const cmd = m[2]!;
     if (!Number.isInteger(pid) || pid <= 0) continue;
     if (pid === process.pid) continue;
-    if (!/^(?:(?:\/usr\/bin\/)?env\s+(?:-S\s+)?)?(?:(?:\S+\/)?python3?(?:\.\d+)?\s+)?(?:\S+\/)?fm-boat-worker(?:\s|$)/.test(cmd)) continue;
+    if (!/^(?:(?:\/usr\/bin\/)?env\s+(?:-S\s+)?)?(?:(?:\S+\/)?python3?(?:\.\d+)?\s+)?(?:\S+\/)?fm-(?:boat|mac)-worker(?:\s|$)/.test(cmd)) continue;
+
     const pane = cmd.match(/\s--pane[=\s]+(\S+)/)?.[1]?.replace(/^['"]|['"]$/g, "");
     const card = cmd.match(/\s--card[=\s]+(\S+)/)?.[1]?.replace(/^['"]|['"]$/g, "");
     if (pane === paneOrCard || card === paneOrCard) return pid;

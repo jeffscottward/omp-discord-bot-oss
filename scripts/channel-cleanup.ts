@@ -9,7 +9,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { CONFIG, FIRSTMATE_CHANNEL_ID, FM_DIR, GUILD_ID, HTTP_PORT, OWNER_ID, STATE_DIR } from "../src/config.ts";
 import { ARCHIVE_IDS, DETACHED_CHANNEL_IDS, HOSTS, paneCategoryIds, pickArchive, sh, type MirrorEntry } from "../src/mirror/mirror.ts";
-import { classify, crossCheckUnsure, discord, dueForAsk, fetchMessages, loadToken, paneBusy, sessionEnded, trackerOpen, type TrackerCard, type Verdict } from "../src/channels/cleanup.ts";
+import { buildIdleArchiveAskBlock, classify, crossCheckUnsure, discord, dueForAsk, fetchMessages, idleArchiveMenuSurfaced, loadToken, MAX_IDLE_ARCHIVE_CHANNELS, paneBusy, sessionEnded, trackerOpen, type TrackerCard, type Verdict } from "../src/channels/cleanup.ts";
 import { askedAgainOpen, askSetId, CLOSED_LINE, discordLink, menuQuestion, staleCards, staleMenus, type Card, type ChannelState, type MenuMsg } from "../src/board/cardsweep.ts";
 import { ASK_TTL_MS } from "../src/ask/ask.ts";
 import { spawnSync } from "node:child_process";
@@ -258,31 +258,30 @@ const linked = cards.filter((c) => discordLink(c.q) || discordLink(c.src));
 log(`CARDS channels_scanned=${scanned} fetch_errors=${fetchErrors} menus_with_buttons=${menusFound} open_sets=${openSets.size} menus_closed=${closedMenus.size} cards_linked=${linked.length} cards_live=${linked.filter((c) => [discordLink(c.q)?.channel, discordLink(c.src)?.channel].every((x) => !x || chanState(x) === "live")).length} cards_flagged=${flagged.length}`);
 
 const askState: Record<string, number> = existsSync(ASK_STATE) ? JSON.parse(readFileSync(ASK_STATE, "utf8")) : {};
-const toAsk = results.filter((x) => x.v.kind === "unsure" && dueForAsk(askState[x.e.channelId], now)).slice(0, 24);
+const toAsk = results.filter((x) => x.v.kind === "unsure" && dueForAsk(askState[x.e.channelId], now)).slice(0, MAX_IDLE_ARCHIVE_CHANNELS);
+let askedCount = 0;
 if (toAsk.length && !noAsk) {
   // Owner 2026-11-03: show the channel name (mention) and the card title, never a bare "discord.com ↗" link.
   const cardTitle = (id: string) => cards.find((c) => [discordLink(c.q)?.channel, discordLink(c.src)?.channel].includes(id))?.t;
   const lines = toAsk.map((r) => `- ${channelMention(r.e.channelId, `#${r.e.name}`)}${cardTitle(r.e.channelId) ? ` — ${cardTitle(r.e.channelId)}` : ""} (${r.e.machine}, quiet ${Math.round(r.idleH)} h: ${r.v.reason})`);
-  const block = {
-    questions: [{
-      id: "idle-archive",
-      question: "Which of these idle channels may I archive (and close their Herdr tabs when idle)?",
-      options: [...toAsk.map((r) => r.e.name.slice(0, 90)), "None, keep all"],
-      multi: true,
-    }],
-  };
+  const block = buildIdleArchiveAskBlock(toAsk.map((r) => ({ channelId: r.e.channelId, name: r.e.name })), now);
   const text = `🧹 Idle channel cleanup: ${toAsk.length} channel(s) quiet over ${thresholdH} h, but not clearly finished.\n${lines.join("\n")}\n\n\`\`\`ask\n${JSON.stringify(block)}\n\`\`\``;
   if (apply) {
     const r = await fetch(`http://127.0.0.1:${HTTP_PORT}/post`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ channel: FIRSTMATE_CHANNEL_ID, text }) });
-    const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-    if (j.ok) {
+    const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string; asks?: unknown[]; stillOpen?: unknown[]; alreadyAnswered?: unknown[]; decided?: unknown[] };
+    if (r.ok && idleArchiveMenuSurfaced(j)) {
       for (const x of toAsk) askState[x.e.channelId] = now;
       writeFileSync(ASK_STATE, JSON.stringify(askState, null, 2));
+      askedCount = toAsk.length;
       log(`asked owner about ${toAsk.length} channel(s)`);
-    } else log(`ask post failed: ${j.error ?? r.status}`);
+    } else if (r.ok && j.ok) {
+      log(`ask post did not surface a menu (asks=${j.asks?.length ?? 0} stillOpen=${j.stillOpen?.length ?? 0} alreadyAnswered=${j.alreadyAnswered?.length ?? 0} decided=${j.decided?.length ?? 0}); keeping ${toAsk.length} channel(s) eligible`);
+    } else {
+      log(`ask post failed: ${j.error ?? r.status}`);
+    }
   } else log(`would ask:\n${text}`);
 }
-log(`SUMMARY archived=${archived.length} asked=${apply && !noAsk ? toAsk.length : 0} finished=${results.filter((x) => x.v.kind === "finished").length} unsure=${results.filter((x) => x.v.kind === "unsure").length}`);
+log(`SUMMARY archived=${archived.length} asked=${askedCount} finished=${results.filter((x) => x.v.kind === "finished").length} unsure=${results.filter((x) => x.v.kind === "unsure").length}`);
 if (apply) {
   if (fails.alerted) await alert("✅ channel-cleanup.timer recovered.");
   writeFileSync(FAIL_STATE, JSON.stringify({ n: 0, alerted: false }));

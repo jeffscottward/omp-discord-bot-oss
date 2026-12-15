@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_AUTH_DROPS_CHANNEL_ID } from "../../src/config.ts";
-import { SecretDrops, SecretPickups, startSecretDropServer } from "../../src/security/secretdrop.ts";
+import { PICKUP_DEFAULT_TTL_MS, PICKUP_MAX_TTL_MS, SecretDrops, SecretPickups, startSecretDropServer } from "../../src/security/secretdrop.ts";
 import { buildSecretPickupBody } from "../../scripts/secret-pickup.ts";
 import { buildPrompt, TRUSTED_RULES } from "../../src/providers/preamble.ts";
 
@@ -54,6 +54,25 @@ describe("SecretPickups store", () => {
     expect("error" in cExp && cExp.status).toBe(410);
     expect(p2.value).toBeNull();
     expect(p2.state).toBe("expired");
+  });
+
+  test("keeps tighter 15-min default TTL and 60-min cap for live in-RAM secrets", () => {
+    const pickups = new SecretPickups();
+    const t0 = 1_700_000_000_000;
+    const def = pickups.create({ name: "Default pickup", value: "RAM-SECRET-1" }, t0);
+    expect("error" in def).toBe(false);
+    if ("error" in def) return;
+    expect(PICKUP_DEFAULT_TTL_MS).toBe(15 * 60_000);
+    expect(def.expiresAt - t0).toBe(PICKUP_DEFAULT_TTL_MS);
+    expect(pickups.status(def.id, t0 + PICKUP_DEFAULT_TTL_MS)?.state).toBe("waiting");
+    const after = pickups.consume(def.id, t0 + PICKUP_DEFAULT_TTL_MS + 1);
+    expect("error" in after && after.status).toBe(410);
+    expect(def.value).toBeNull();
+
+    const capped = pickups.create({ name: "Long pickup", value: "RAM-SECRET-2", ttlMs: PICKUP_MAX_TTL_MS * 3 }, t0);
+    expect("error" in capped).toBe(false);
+    if ("error" in capped) return;
+    expect(capped.expiresAt - t0).toBe(PICKUP_MAX_TTL_MS);
   });
 });
 
