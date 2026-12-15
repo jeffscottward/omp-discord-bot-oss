@@ -241,4 +241,75 @@ describe("/post decided", () => {
       srv2.stop(true);
     }
   });
+
+  test("card decider-harness-gate: /post decided refuses harness text, explicit gate, and top-level gate; controls pass", async () => {
+    const n = logged.length;
+    // 1. 2026-12-14 incident text in /post decided
+    const inc = await post({
+      card: "c-h1",
+      decided: {
+        question: "🚨⚠️ Agent-behavior change: how far should the Instagram stop go?",
+        choice: "Block scraping only",
+        why: "Block bulk scraping on every stack.",
+        options: ["Block scraping only", "Keep it kb-only"],
+      },
+    });
+    expect(inc.status).toBe(400);
+    expect(inc.json).toMatchObject({ error: "hard-gate", gate: "harness" });
+
+    // 2. Explicit gate: "harness" inside decided
+    const exp = await post({
+      card: "c-h2",
+      decided: { question: "Pick default?", choice: "Option A", why: "routine", gate: "harness" },
+    });
+    expect(exp.status).toBe(400);
+    expect(exp.json).toMatchObject({ error: "hard-gate", gate: "harness" });
+
+    // 3. Top-level gate: "harness" on /post body with decided
+    const top = await post({
+      card: "c-h3",
+      gate: "harness",
+      decided: { question: "Pick default?", choice: "Option A", why: "routine" },
+    });
+    expect(top.status).toBe(400);
+    expect(top.json).toMatchObject({ error: "hard-gate", gate: "harness" });
+
+    // 4. Harness edit in `why`
+    const whyEdit = await post({
+      card: "c-h4",
+      decided: { question: "Apply stop rule?", choice: "Yes", why: "It updates AGENTS.md and adds a harness check." },
+    });
+    expect(whyEdit.status).toBe(400);
+    expect(whyEdit.json).toMatchObject({ error: "hard-gate", gate: "harness" });
+    expect(logged).toHaveLength(n);
+
+    // 5. Defense-in-depth direct classifyDecision check
+    expect(classifyDecision({ question: "Pick default?", choice: "A", why: "routine", gate: "harness" }, { cardRisk: "code" })).toMatchObject({
+      owner: true,
+      gate: "harness",
+    });
+
+    // 6. parseDecided fail-closed gate matrix
+    expect(parseDecided({ question: "Q", choice: "A", why: "w", gate: "harness" })).toMatchObject({ gate: "harness" });
+    expect(parseDecided({ question: "Q", choice: "A", why: "w", gate: true })).toMatchObject({ gate: "owner-fact" });
+    expect(parseDecided({ question: "Q", choice: "A", why: "w", gate: "   " })).toMatchObject({ gate: "owner-fact" });
+    expect(parseDecided({ question: "Q", choice: "A", why: "w", gate: 0 })).toMatchObject({ gate: "owner-fact" });
+    expect(parseDecided({ question: "Q", choice: "A", why: "w", gate: {} })).toMatchObject({ gate: "owner-fact" });
+    for (const offVal of [false, null, "", undefined]) {
+      const parsed = parseDecided({ question: "Q", choice: "A", why: "w", ...(offVal !== undefined ? { gate: offVal } : {}) });
+      expect("error" in parsed).toBe(false);
+      expect("gate" in parsed).toBe(false);
+    }
+
+    // 7. Non-harness controls return HTTP 200
+    for (const decided of [
+      { question: "Check self-healing-harness logs?", choice: "Yes", why: "Routine diagnostics." },
+      { question: "Update the test harness check for the parser?", choice: "Yes", why: "Fixes unit test flake." },
+      { question: "Grid or list for the board?", choice: "Grid", why: "Per AGENTS.md standing rule, keep layouts scannable." },
+    ]) {
+      const ok = await post({ card: "c-ctrl", decided });
+      expect(ok.status).toBe(200);
+      expect(ok.json).toMatchObject({ ok: true });
+    }
+  });
 });

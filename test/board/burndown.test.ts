@@ -47,24 +47,42 @@ describe("park-note gate words: Python matches the bot", () => {
     "later: re-arm the engine after the review",
     "Owner 11-16: parked, nothing will be built now",
     "research the put spread rule later",
+    "parked: add a check to the harness",
   ];
-  test("Python reads every non-trading GATE_WORDS entry (exact count)", () => {
-    const want = GATE_WORDS.filter(([k]) => k !== "trading").length;
-    const code = `import sys\nsys.path.insert(0, ${JSON.stringify(join(import.meta.dir, "../../scripts"))})\nimport fm_gates\nw = fm_gates.gate_words()\nprint(len(w) if w else 0)`;
+  test("Python reads every six-gate GATE_WORDS entry (exact count) and compiles every entry including harness", () => {
+    expect(GATE_WORDS.some(([k]) => k === "harness")).toBe(true);
+    const want = GATE_WORDS.filter(([k]) => k !== "trading" && k !== "harness").length;
+    const code = [
+      "import re, sys",
+      `sys.path.insert(0, ${JSON.stringify(join(import.meta.dir, "../../scripts"))})`,
+      "import fm_gates",
+      "w = fm_gates.gate_words()",
+      "assert w is not None, 'fm_gates.gate_words() failed closed'",
+      "src = open(fm_gates._decider_path(), encoding='utf-8').read()",
+      "start = src.index('export const GATE_WORDS')",
+      "blk = src[start:src.index('\\n];', start) + 1]",
+      "seen = re.findall(r'(?m)^\\s*\\[\\s*\"([\\w-]+)\"\\s*,', blk)",
+      "parsed = re.findall(r'\\[\"([\\w-]+)\",\\s*/(.*?)/([a-z]*)\\],[ \\t]*\\n', blk)",
+      "assert len(parsed) == len(seen), f'parse mismatch {len(parsed)} != {len(seen)}'",
+      "for kind, body, flags in parsed: re.compile(body, re.I if 'i' in flags else 0)",
+      "assert any(kind == 'harness' for kind, _, _ in parsed), 'harness entry not parsed'",
+      "print(len(w))",
+    ].join("\n");
     const r = spawnSync("python3", ["-c", code], { encoding: "utf8" });
+    expect(r.status).toBe(0);
     expect(Number(r.stdout.trim())).toBe(want);
   });
-  test("same gate (trading family excluded) for every fixture", () => {
+  test("same gate (trading and harness families excluded) for every fixture", () => {
     const code = `import sys, json\nsys.path.insert(0, ${JSON.stringify(join(import.meta.dir, "../../scripts"))})\nimport fm_gates\nprint(json.dumps([ (fm_gates.gate_in_text(t) or [None])[0] for t in json.load(sys.stdin)]))`;
     const r = spawnSync("python3", ["-c", code], { input: JSON.stringify(texts), encoding: "utf8" });
     expect(r.status).toBe(0);
     const py = JSON.parse(r.stdout) as (string | null)[];
     const ts = texts.map((t) => {
       const g = gateInText(t);
-      return g && g.gate !== "trading" && g.gate !== "owner-fact" ? g.gate : null;
+      return g && g.gate !== "trading" && g.gate !== "harness" && g.gate !== "owner-fact" ? g.gate : null;
     });
     expect(py).toEqual(ts);
     expect(py.slice(0, 6)).toEqual(["paid-cost", "security", "money", "deletion", "risk", "live-orders"]);
-    expect(py.slice(6)).toEqual([null, null]);
+    expect(py.slice(6)).toEqual([null, null, null]);
   });
 });

@@ -6,7 +6,7 @@
  */
 import type { TurboLogHub } from "../core/turbo-log.ts";
 
-export type GateKind = "live-orders" | "trading" | "risk" | "money" | "security" | "deletion" | "paid-cost" | "owner-fact";
+export type GateKind = "live-orders" | "trading" | "risk" | "money" | "security" | "deletion" | "paid-cost" | "harness" | "owner-fact";
 
 
 export interface DecisionInput {
@@ -14,6 +14,7 @@ export interface DecisionInput {
   choice: string;
   why: string;
   options?: string[];
+  gate?: string;
 }
 
 export interface DecisionContext {
@@ -283,9 +284,31 @@ export function blankEqualDataContractRatios(why: string): string {
   );
 }
 
+const NON_AGENT_HARNESS_RX = /\b(?:test|bench|benchmark|eval|ci|fuzz|mock|mbt)[- ]+harness\b/gi;
+
+/** Blank software test/benchmark/CI harness phrases before running the agent-harness gate regex. */
+export function stripNonAgentHarness(text: string): string {
+  return text.replace(NON_AGENT_HARNESS_RX, " ");
+}
+
+const HARNESS_EDIT_VERB_RX =
+  /\b(?:chang(?:e|es|ed|ing)|updat(?:e|es|ed|ing)|modif(?:y|ies|ied|ying)|edit(?:s|ed|ing)?|patch(?:es|ed|ing)?|writ(?:e|es|ing)|wrote|rewrit(?:e|es|ing)|append(?:s|ed|ing)?|add(?:s|ed|ing)?|remov(?:e|es|ed|ing)|delet(?:e|es|ed|ing)|prun(?:e|es|ed|ing)|overrid(?:e|es|ing)|disabl(?:e|es|ed|ing)|enabl(?:e|es|ed|ing)|tighten(?:s|ed|ing)?|relax(?:es|ed|ing)?)\b/i;
+
+const READ_ONLY_HARNESS_DOC_CITATION_RX =
+  /\b(?:per|see|from|follows?|following|under|citing)\s+(?:the\s+)?`?(?:[\w.~/-]+\/)?(?:agents|claude|skill)\.md\b`?/gi;
+
+/**
+ * Blank read-only policy citations ("Per AGENTS.md...", "Follows SKILL.md...") in `/post decided` `why` prose
+ * when no edit/change verb appears in `why`, so routine decisions citing standing rules do not false-positive.
+ */
+export function blankReadOnlyHarnessCitations(why: string): string {
+  if (HARNESS_EDIT_VERB_RX.test(why)) return why;
+  return why.replace(READ_ONLY_HARNESS_DOC_CITATION_RX, " ");
+}
+
 /**
  * Hard-gate check for /post `decided` (cards decider-hard-gate-false-positives, omp-bot-post-contracts-gate-v2):
- * 1. All six non-trading owner hard gates, strict trading patterns, and ticker-action patterns from GATE_WORDS run on
+ * 1. All seven non-trading owner hard gates, strict trading patterns, and ticker-action patterns from GATE_WORDS run on
  *    the joined payload (matching gateInText) and on question + each option, plus ticker+position detection.
  *    For GATE_WORDS[STRICT_TRADING_GATE_INDEX] only, equal positive contract ratios in `why` immediately preceded
  *    (horizontal whitespace only) by a market-data noun and an allowlisted data word are blanked when no contract-rule

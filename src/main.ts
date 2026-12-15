@@ -122,7 +122,7 @@ import { boatWorkerPidForPane, cardIdFromLedger, PANE_STOP_PREFIX, paneStopId, p
 import { findRouteNote, StackRouter, stackRouterFiles, stackSessionKey } from "./router/stackroute.ts";
 import { parseSpokenNumbers, spokenIntent } from "./voice/spoken.ts";
 import { VoiceChat } from "./voice/voicechat.ts";
-import { resolveChannel, SANDBOX_HTTP_PORT, startHttp, type PostResult } from "./http.ts";
+import { resolveChannel, SANDBOX_HTTP_PORT, startHttp, type PostResult, type SessionDecision } from "./http.ts";
 import { claimsMissingMenu, earlierExtras, newestSessionFile, ownerFirstAnswer, runAnswers } from "./format/earlier.ts";
 import { isPooledProvider } from "./core/model-resolver.ts";
 import { StatusReactions } from "./channels/reactions.ts";
@@ -2126,7 +2126,7 @@ async function resendAutoTurns(): Promise<void> {
 }
 
 /** /post `decided` (a session decided a question itself): post the 🤖 line with ↩️ Reverse and log it. */
-async function postSessionDecision(channelId: string, d: { question: string; choice: string; why: string; sources: string[]; options: string[] }, card?: string): Promise<{ id: string; url: string } | { error: string; why: string }> {
+async function postSessionDecision(channelId: string, d: SessionDecision, card?: string): Promise<{ id: string; url: string } | { error: string; why: string }> {
   // Same set context as autoDecide (review): kill switch and the card's risk keep the decision with the owner.
   const risk = card ? cardRisk(card) : "";
   const v = classifyDecision(d, {

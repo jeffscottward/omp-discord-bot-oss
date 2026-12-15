@@ -9,7 +9,7 @@
 import { isOtherOption, type AskQuestion } from "./ask.ts";
 import { turboHub, turboLog, turboState, turboWarn, type TurboLogHub } from "../core/turbo-log.ts";
 import {
-  blankEqualDataContractRatios, CONTEXT_TRADING_RULES, contextTradingGateInText, CONTRACT_RULE_PAIR_TRIGGERS, CONTRACT_RULE_SINGLE_TRIGGER, findRuleSpansInText, STRONG_TRADE_ACTION_PAIRS, STRONG_TRADE_ACTION_SINGLE, TICKER_POSITION_RX,
+  blankEqualDataContractRatios, blankReadOnlyHarnessCitations, CONTEXT_TRADING_RULES, contextTradingGateInText, CONTRACT_RULE_PAIR_TRIGGERS, CONTRACT_RULE_SINGLE_TRIGGER, findRuleSpansInText, stripNonAgentHarness, STRONG_TRADE_ACTION_PAIRS, STRONG_TRADE_ACTION_SINGLE, TICKER_POSITION_RX,
   type DecisionContext, type DecisionInput, type DecisionVerdict, type GateKind,
 } from "./decider-gates.ts";
 import { DEFAULT_MAX_AUTO_REPEATS, evaluateAutoPickRepeat, type AutoDecideRepeatTracker, type AutoRepeatDecision } from "./decider-repeat.ts";
@@ -29,6 +29,7 @@ export const GATE_LABEL: Record<GateKind, string> = {
   security: "security, credentials and access",
   deletion: "deleting data or repos",
   "paid-cost": "new paid costs",
+  harness: "harness and agent-behavior changes",
   "owner-fact": "a fact only the owner has",
 };
 
@@ -46,6 +47,8 @@ export const GATE_WORDS: [GateKind, RegExp][] = [
   ["trading", /\b(?:[Bb]uy|BUY|[Ss]ell|SELL|[Ee]nter|ENTER|[Ss]hort|SHORT|[Tt]rim|TRIM|[Aa]dd\s+to|ADD\s+TO|[Cc]lose|CLOSE|[Hh]old|HOLD|[Hh]edge|HEDGE)\s+(?:\d+\s+)?(?!(?:PR|MR|CI|UI|API|DB|URL|PDF|CLI|SSH|DNS|JSON|HTML|CSS|EGM|OMP|LLM|KB|ETA|TODO)\b)[A-Z]{2,5}\b/],
   // Review additions (missed phrasings): live trading switches, crypto sends.
   ["live-orders", /\b(?:(?:start|run|turn\s+on|enable|switch)\s+(?:the\s+)?(?:[\w-]+\s+){0,3}(?:live(?![- ](?:check|checks|test|tests|probe|probes|page|site|url|view|demo|preview|data|e2e|bundle|deploy|server|reload))|real[- ]money)|auto[- ]?trad\w*|real[- ]money|paper\s+to\s+live)\b/i],
+  // Owner rule 2026-12-10 (card decider-harness-gate): harness, AGENTS/CLAUDE/SKILL.md, system prompts, context overlays, auto-decider.
+  ["harness", /(?:🚨[ \t]*⚠|⚠[️]?[ \t]*🚨|\bagent[- ]behaviou?r(?:al)?(?:[- ](?:chang(?:e|es|ed|ing)|updat(?:e|es|ed|ing)|rules?|gates?))?\b|\b(?:chang(?:e|es|ed|ing)|updat(?:e|es|ed|ing)|modif(?:y|ies|ied|ying)|edit(?:s|ed|ing)?|patch(?:es|ed|ing)?|configur(?:e|es|ed|ing)|disabl(?:e|es|ed|ing)|relax(?:es|ed|ing)?|tighten(?:s|ed|ing)?|overrid(?:e|es|ing))\s+(?:the\s+|our\s+|this\s+)?(?:(?:agent|omp)[- ]?)?`?harness`?\b(?![-/])|(?<![-/])\b(?:(?:agent|omp)[- ])?`?harness`?[- ](?:chang(?:e|es|ed|ing)|checks?|hooks?|rules?|behaviou?r|gates?|guardrails?|polic(?:y|ies))\b|\b(?:chang(?:e|es|ed|ing)|checks?|hooks?|rules?|gates?|guardrails?|polic(?:y|ies))\s+(?:to|in|for|on)\s+(?:the\s+|our\s+|this\s+)?(?:(?:agent|omp)[- ]?)?`?harness`?\b(?![-/])|\b(?:agents|claude|skill)\.md\b|\bsystem[- ]prompts?\b|\bcontext[- ]overlays?\b|\bauto[- ]?decid(?:er|e|ing)\b)/iu],
   ["risk", /\b(?:(?:daily\s+|weekly\s+)?loss\s+limits?|drawdown|(?:loss|risk|exposure|size|per[- ]trade|position|trade|daily|weekly)\s+(?:caps?|limits?)|risk\s+(?:settings?|limits?|caps?|budgets?|rules?|parameters?|gates?)|size\s+caps?|premium\s+caps?|position[- ]siz(?:e|es|ing)|sizing|max(?:imum)?[- ](?:\w+\s+){0,2}loss(?:es)?|stop[- ]loss(?:es)?|leverage|%\s*(?:of\s+)?nlv|nlv|margin\s+(?:requirements?|calls?|usage|limits?)|options[- ]only|defined[- ]risk)\b/i],
   ["money", /\b(?:transfer(?:s|ring)?\s+(?:money|funds|cash|\$)|(?:withdraw(?:al|als|ing)?|deposit(?:s|ing)?)\b|wire(?:s|d)?\s+(?:money|funds|transfer)|payments?|pay\s+(?:for|out|the|an?)|refunds?|invoices?|move\s+(?:the\s+)?(?:money|funds|cash)|fund(?:ing)?\s+(?:the|an?)\s+account|money\s+(?:movement|split)|\b(?:btc|eth|usdc|usdt|bitcoin|ethereum|crypto(?:currency)?|wallet)\b|send\s+[\d.]+\s+\w+\s+to|(?:move|shift)\s+(?:part\s+of\s+)?(?:the\s+)?(?:\w+[- ])?(?:share|allocation|capital))/i],
   ["security", /\b(?:passwords?|passphrases?|credentials?|secrets?|(?:bot|api|access|auth|discord|github|gitlab|gh|bearer|refresh|session|oauth|personal|ntfy)\s+tokens?|api[- ]keys?|revok\w*|rotat\w*\s+(?:[\w/.-]+\s+){0,4}keys?|ssh[- ]keys?|private[- ]keys?|2fa|mfa|otp|one-time\s+codes?|recovery\s+codes?|sign(?:ed|s)?[- ]?ins?|log(?:ged|s)?[- ]?ins?|security|cves?|vulnerabilit\w*|privacy|private\s+data|personal\s+data|leak(?:s|ed)?|cloud\s+approval|(?:send|upload|share)s?\s+(?:[\w/.-]+\s+){0,10}(?:to|with)\s+(?:claude|codex|openai|anthropic|openrouter|google|the\s+cloud|cloud)|public\s+(?:\w+\s+)?(?:repo|repository)|permissions?|sudo(?:ers)?|pam|firewall|funnel|(?:grant|revoke|give|remove)\s+(?:\w+\s+)?access|access\s+(?:to|for|rights|control|policy)|authenticat\w*|authoriz\w*|oauth|1password|vault|encrypt\w*|luks|tpm|secure\s+boot|acl|user\s+accounts?|exposed?\s+(?:to\s+)?(?:the\s+)?internet|public(?:ly)?\s+(?:repo|link|url|share))\b/i],
@@ -71,12 +74,17 @@ export interface DeciderVerdict {
   why: string;
 }
 
+/** Resolve an explicit `gate` marker (prototype-safe; unknown kinds fail closed to `"owner-fact"`). */
+function explicitGate(gate?: string): { gate: GateKind; hit: string } | null {
+  if (!gate?.trim()) return null;
+  const g = gate.trim().toLowerCase();
+  return { gate: Object.hasOwn(GATE_LABEL, g) ? (g as GateKind) : "owner-fact", hit: `marked gate "${gate}"` };
+}
+
 /** First gate a question hits, or null. An explicit `gate` marker wins (unknown kinds count as owner-fact). */
 export function gateOf(q: AskQuestion): { gate: GateKind; hit: string } | null {
-  if (q.gate?.trim()) {
-    const g = q.gate.trim().toLowerCase();
-    return { gate: g in GATE_LABEL ? (g as GateKind) : "owner-fact", hit: `marked gate "${q.gate}"` };
-  }
+  const marked = explicitGate(q.gate);
+  if (marked) return marked;
   // Checked: the question, every option and every option description.
   return gateInText([q.question, ...q.options, ...(q.descriptions ?? [])].join("\n"));
 }
@@ -92,8 +100,10 @@ export function setApprovalIdCheck(fn: ((id: string) => boolean) | null): void {
 
 /** First gate word in free text, or null. */
 export function gateInText(text: string): { gate: GateKind; hit: string } | null {
+  let harnessText: string | undefined;
   for (const [gate, rx] of GATE_WORDS) {
-    const m = text.match(rx);
+    const target = gate === "harness" ? (harnessText ??= stripNonAgentHarness(text)) : text;
+    const m = target.match(rx);
     if (m) return { gate, hit: m[0] };
   }
   if (knownApprovalId)
@@ -109,6 +119,8 @@ export const CONTEXT_TRADING_GATE_INDEX = 2;
 
 
 export function gateOfDecision(d: DecisionInput): { gate: GateKind; hit: string } | null {
+  const marked = explicitGate(d.gate);
+  if (marked) return marked;
   const options = d.options ?? [];
   const fields = [d.question, d.choice, d.why, ...options];
   const strictTexts = [fields.join("\n"), ...options.map((opt) => `${d.question}\n${opt}`)];
@@ -118,10 +130,15 @@ export function gateOfDecision(d: DecisionInput): { gate: GateKind; hit: string 
       ? blankEqualDataContractRatios(d.why)
       : d.why;
   const strictTradingTexts = [[d.question, d.choice, dataWhy, ...options].join("\n"), ...strictTexts.slice(1)];
+  const harnessTexts = [
+    [d.question, d.choice, blankReadOnlyHarnessCitations(d.why), ...options].join("\n"),
+    ...strictTexts.slice(1),
+  ].map(stripNonAgentHarness);
   for (let i = 0; i < GATE_WORDS.length; i++) {
     if (i === CONTEXT_TRADING_GATE_INDEX) continue;
     const [gate, rx] = GATE_WORDS[i]!;
-    for (const text of i === STRICT_TRADING_GATE_INDEX ? strictTradingTexts : strictTexts) {
+    const candidates = i === STRICT_TRADING_GATE_INDEX ? strictTradingTexts : gate === "harness" ? harnessTexts : strictTexts;
+    for (const text of candidates) {
       const m = text.match(rx);
       if (m) return { gate, hit: m[0] };
     }

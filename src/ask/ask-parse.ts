@@ -22,8 +22,9 @@ export interface AskQuestion {
   /** Card deny-button (owner 2026-11-08): an approve/deny question; its ⛔ Deny option gets the Deny button. */
   approval?: boolean;
   /**
-   * Card autogrind-auto-decider (owner 2026-11-19): the producer marks a hard-gate question ("live-orders", "risk",
-   * "money", "security", "deletion", "paid-cost", "owner-fact"); any marked question keeps its owner menu.
+   * Card autogrind-auto-decider (owner 2026-11-19) & card decider-harness-gate (owner 2026-12-10): the producer marks
+   * a hard-gate question ("live-orders", "risk", "money", "security", "deletion", "paid-cost", "harness", "owner-fact");
+   * any marked question keeps its owner menu.
    */
   gate?: string;
 }
@@ -233,11 +234,22 @@ export function extractAsk(text: string): { text: string; questions: AskQuestion
     if (usedIds.has(id)) id = `q${i + 1}`;
     while (usedIds.has(id)) id += "_";
     usedIds.add(id);
-    // Card autogrind-auto-decider (review): any present gate other than false/""/null marks an owner gate (fail-closed).
-    const gate = typeof o.gate === "string" && o.gate.trim() ? { gate: o.gate.trim().slice(0, 40) } : o.gate !== undefined && o.gate !== null && o.gate !== false && o.gate !== "" ? { gate: "owner-fact" } : {};
+    const gate = parseGateField(o.gate);
     questions.push({ id, question, options, ...withDesc, multi: o.multi === true, ...(recommended !== undefined ? { recommended } : {}), ...(approval ? { approval: true } : {}), ...gate });
   }
   return { text: text.replace(m[0], "").replace(/\n{3,}/g, "\n\n").trim(), questions };
+}
+
+/**
+ * Fail-closed parser for explicit `gate` markers on ask questions and `/post decided` payloads:
+ * - `undefined`, `null`, `false`, `""` -> omitted (`{}`)
+ * - non-empty string -> `{ gate: trimmed.slice(0, 40) }`
+ * - whitespace-only string or any other present value (`true`, `0`, `{}`, `[]`) -> `{ gate: "owner-fact" }`
+ */
+export function parseGateField(raw: unknown): { gate?: string } {
+  if (typeof raw === "string" && raw.trim()) return { gate: raw.trim().slice(0, 40) };
+  if (raw !== undefined && raw !== null && raw !== false && raw !== "") return { gate: "owner-fact" };
+  return {};
 }
 
 /** Owner's answers as the next turn's text. */

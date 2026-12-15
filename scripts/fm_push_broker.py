@@ -1971,6 +1971,8 @@ def run_bwrap_with_push_broker(
             # until the bot runs with its sandbox listener (restart, card bwrap-loopback-filter).
             print(f"fm-isolate: WARNING: the bot's sandbox listener 127.0.0.1:{fm_netns.BOT_SANDBOX_PORT} does not "
                   "answer; bot posts from this job fail until the bot restarts", file=sys.stderr)
+        if use_netns and (lowat_warn := fm_netns.notsent_lowat_warning()):
+            print(lowat_warn, file=sys.stderr)  # card rig-sandbox-upload-stall: the job runs; large uploads stall
 
         # Use a Python handler (not SIG_IGN) so the child resets SIGINT to SIG_DFL across exec().
         signal.signal(signal.SIGINT, lambda _signum, _frame: None)

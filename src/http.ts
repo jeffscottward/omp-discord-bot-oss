@@ -1,5 +1,5 @@
 import { jobNoticeLine } from "./ask/asklink.ts";
-import { extractAsk, OPTION_FORMAT_HINT } from "./ask/ask.ts";
+import { extractAsk, OPTION_FORMAT_HINT, parseGateField } from "./ask/ask.ts";
 import { bounceNotice, falseInteraction, gateOwnerQuestion, type GateResult } from "./ask/askgate.ts";
 import { parseHookEvent, type HookEvent } from "./jobs/runfeed.ts";
 import { checkPostFiles } from "./format/attach.ts";
@@ -7,7 +7,7 @@ import { postFix } from "./format/picturegate.ts";
 import { validateOutboundLinks } from "./format/linkvalidate.ts";
 import { ALERT_CHANNELS, CHANNELS, HTTP_HOST, HTTP_PORT } from "./config.ts";
 import { parseIncident, type Incident } from "./ops/triage.ts";
-import { GATE_LABEL, gateOfDecision } from "./ask/decider.ts";
+import { GATE_LABEL, gateOfDecision, type DecisionInput } from "./ask/decider.ts";
 import { routeFirstmate } from "./channels/declutter.ts";
 import {
   createObservabilityHandlers,
@@ -17,10 +17,7 @@ import {
 } from "./runtime/observability-http.ts";
 import type { AarDecisionResult, AarProposal, AarProposalStatus, AarSyncResult } from "./ops/aar-queue.ts";
 /** Card autogrind-auto-decider: the /post `decided` body (a session decided a non-gate question itself). */
-export interface SessionDecision {
-  question: string;
-  choice: string;
-  why: string;
+export interface SessionDecision extends DecisionInput {
   sources: string[];
   options: string[];
 }
@@ -31,7 +28,7 @@ export function parseDecided(v: unknown): SessionDecision | { error: string } {
   const list = (x: unknown) => (Array.isArray(x) ? x.filter((s): s is string => typeof s === "string" && !!s.trim()).map((s) => s.trim().slice(0, 300)).slice(0, 10) : []);
   if (!o || !str(o.question, 1200) || !str(o.choice, 600) || !str(o.why, 600))
     return { error: "decided needs {question, choice, why} (strings) and optional sources[] and options[]" };
-  return { question: str(o.question, 1200), choice: str(o.choice, 600), why: str(o.why, 600), sources: list(o.sources), options: list(o.options) };
+  return { question: str(o.question, 1200), choice: str(o.choice, 600), why: str(o.why, 600), sources: list(o.sources), options: list(o.options), ...parseGateField(o.gate) };
 }
 
 /** What /post returns (owner 2026-10-23, Discord UX item 1): agents need ids/links without the bot token. */
@@ -497,6 +494,8 @@ export function startHttp(deps: HttpDeps, port = HTTP_PORT, opts: { sandbox?: bo
           return Response.json({ error: "decided goes alone: post {channel, pane|card, decided} without text or files" }, { status: 400 });
         const d = parseDecided((body as { decided?: unknown }).decided);
         if ("error" in d) return Response.json({ error: d.error }, { status: 400 });
+        const topGate = parseGateField("gate" in body ? body.gate : undefined);
+        if (topGate.gate && !d.gate) d.gate = topGate.gate;
         // A session may not decide a hard gate itself: that stays an owner menu.
         const g = gateOfDecision(d);
         if (g) return Response.json({ error: "hard-gate", gate: g.gate, hit: g.hit, fix: `This is an owner decision (${GATE_LABEL[g.gate]}): post an ask block with "gate": "${g.gate}" instead.` }, { status: 400 });

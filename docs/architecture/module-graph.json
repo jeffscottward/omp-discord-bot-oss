@@ -106,7 +106,7 @@
     },
     {
       "path": "src/http.ts",
-      "lines": 714
+      "lines": 713
     },
     {
       "path": "src/machines/router.machine.ts",
@@ -167,16 +167,20 @@
     {
       "path": "src/router/stackroute.ts",
       "lines": 517
+    },
+    {
+      "path": "src/ask/decider.ts",
+      "lines": 514
     }
   ],
   "clusters": {
     "src": {
       "modules": 5,
-      "lines": 10502
+      "lines": 10501
     },
     "src/ask": {
       "modules": 21,
-      "lines": 6660
+      "lines": 6712
     },
     "src/board": {
       "modules": 24,
@@ -358,7 +362,7 @@
       "path": "src/http.ts",
       "fanOut": 13,
       "fanIn": 2,
-      "lines": 714
+      "lines": 713
     },
     {
       "path": "src/board/masterqueue.ts",
@@ -460,7 +464,7 @@
     {
       "path": "src/ask/ask-parse.ts",
       "cluster": "src/ask",
-      "lines": 408,
+      "lines": 420,
       "imports": [
         "src/providers/shortage.ts"
       ],
@@ -579,7 +583,7 @@
     {
       "path": "src/ask/decider-gates.ts",
       "cluster": "src/ask",
-      "lines": 297,
+      "lines": 320,
       "imports": [
         "src/core/turbo-log.ts"
       ],
@@ -604,7 +608,7 @@
     {
       "path": "src/ask/decider.ts",
       "cluster": "src/ask",
-      "lines": 497,
+      "lines": 514,
       "imports": [
         "src/ask/ask.ts",
         "src/ask/decider-format.ts",
@@ -1574,7 +1578,7 @@
     {
       "path": "src/http.ts",
       "cluster": "src",
-      "lines": 714,
+      "lines": 713,
       "imports": [
         "src/ask/ask.ts",
         "src/ask/askgate.ts",

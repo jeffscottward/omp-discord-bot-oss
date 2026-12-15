@@ -47,6 +47,29 @@ def pasta_available() -> bool:
     return shutil.which("pasta") is not None and shutil.which("ip") is not None
 
 
+NOTSENT_LOWAT_PATH = "/proc/sys/net/ipv4/tcp_notsent_lowat"
+TCP_WMEM_PATH = "/proc/sys/net/ipv4/tcp_wmem"
+
+
+def notsent_lowat_warning(lowat_path: str = NOTSENT_LOWAT_PATH, wmem_path: str = TCP_WMEM_PATH) -> str | None:
+    """Card rig-sandbox-upload-stall: pasta advertises a TCP window sized from the host socket send buffer, but a host
+    net.ipv4.tcp_notsent_lowat below the send-buffer maximum makes that socket refuse writes early. Pasta then drops the
+    job's segments and uploads over ~1-2 MB stall. Returns a warning when the host limit is below tcp_wmem's maximum
+    (fix: scripts/install-sandbox-sysctl.sh), else None. Unreadable values return None (nothing to judge)."""
+    try:
+        with open(lowat_path, encoding="ascii") as f:
+            lowat = int(f.read().strip())
+        with open(wmem_path, encoding="ascii") as f:
+            wmem_max = int(f.read().split()[-1])
+    except (OSError, ValueError, IndexError):
+        return None
+    if lowat >= wmem_max:
+        return None
+    return (f"fm-isolate: WARNING: host net.ipv4.tcp_notsent_lowat={lowat} is below the send buffer max {wmem_max}; "
+            "uploads over ~1-2 MB from this sandbox stall (pasta). Fix: omp-discord-bot "
+            "scripts/install-sandbox-sysctl.sh")
+
+
 def tcp_spec(bot_sandbox_port: int = BOT_SANDBOX_PORT) -> str:
     return ",".join([*(str(p) for p in LOOPBACK_TCP_ALLOW), f"{BOT_PORT}:{bot_sandbox_port}"])
 

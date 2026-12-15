@@ -21,6 +21,37 @@ IP_JSON = json.dumps([
 
 
 class NetnsUnit(unittest.TestCase):
+    def _lowat(self, lowat: str, wmem: str) -> str | None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as d:
+            lp, wp = os.path.join(d, "lowat"), os.path.join(d, "wmem")
+            with open(lp, "w") as f:
+                f.write(lowat)
+            with open(wp, "w") as f:
+                f.write(wmem)
+            return fm_netns.notsent_lowat_warning(lp, wp)
+
+    def test_notsent_lowat_warning(self) -> None:
+        # Card rig-sandbox-upload-stall: Omarchy's 131072 under a 16 MiB send buffer stalls sandbox uploads.
+        warn = self._lowat("131072\n", "4096\t16384\t16777216\n")
+        self.assertIsNotNone(warn)
+        self.assertIn("tcp_notsent_lowat=131072", warn or "")
+        self.assertIn("install-sandbox-sysctl.sh", warn or "")
+        self.assertIsNone(self._lowat("4294967295\n", "4096\t16384\t16777216\n"))  # kernel default
+        self.assertIsNone(self._lowat("16777216\n", "4096\t16384\t16777216\n"))
+        self.assertIsNone(self._lowat("garbage\n", "4096 16384 16777216\n"))
+        self.assertIsNone(fm_netns.notsent_lowat_warning("/nonexistent/a", "/nonexistent/b"))
+
+    def test_sysctl_dropin_sets_kernel_default_and_sorts_last(self) -> None:
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        path = os.path.join(root, "config", "sysctl", "zz-omp-sandbox-pasta.conf")
+        with open(path) as f:
+            keys = [ln.split("=", 1) for ln in f if ln.strip() and not ln.lstrip().startswith("#")]
+        self.assertEqual([(k.strip(), v.strip()) for k, v in keys], [("net.ipv4.tcp_notsent_lowat", "4294967295")])
+        # sysctl.d applies files in name order: a letter sorts after every digit-prefixed drop-in (99-zz-* too).
+        self.assertGreater(os.path.basename(path)[0], "9")
+
     def test_host_addresses_skip_loopback_and_link_local(self) -> None:
         self.assertEqual(fm_netns.host_own_addresses(IP_JSON), ["192.168.1.5/32", "100.64.0.11/32", "fd7a::9/128"])
         self.assertEqual(fm_netns.host_own_addresses("not json"), [])

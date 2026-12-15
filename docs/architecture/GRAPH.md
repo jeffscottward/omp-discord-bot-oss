@@ -7,14 +7,14 @@
 - **Source modules:** 221
 - **Internal dependency edges:** 607
 - **Circular dependency SCCs:** 0
-- **Files > 500 lines:** 41
+- **Files > 500 lines:** 42
 
 ## Domain Clusters
 
 | Cluster | Modules | Total Lines |
 |---|---:|---:|
-| `src` | 5 | 10502 |
-| `src/ask` | 21 | 6660 |
+| `src` | 5 | 10501 |
+| `src/ask` | 21 | 6712 |
 | `src/board` | 24 | 7973 |
 | `src/channels` | 12 | 2309 |
 | `src/core` | 5 | 3902 |
@@ -63,7 +63,7 @@ None (0 strongly connected components of size > 1).
 | `src/main.ts` | 149 | 0 | 9077 |
 | `src/board/masterqueue-render.ts` | 21 | 2 | 822 |
 | `src/mirror/mirror.ts` | 17 | 2 | 1758 |
-| `src/http.ts` | 13 | 2 | 714 |
+| `src/http.ts` | 13 | 2 | 713 |
 | `src/board/masterqueue.ts` | 12 | 7 | 784 |
 | `src/format/outbound.ts` | 12 | 3 | 650 |
 | `src/jobs/omp.ts` | 11 | 3 | 1354 |
@@ -105,7 +105,7 @@ None (0 strongly connected components of size > 1).
 | `src/core/effect-runtime.ts` | 743 |
 | `src/providers/usage.ts` | 742 |
 | `src/jobs/queue.ts` | 731 |
-| `src/http.ts` | 714 |
+| `src/http.ts` | 713 |
 | `src/machines/router.machine.ts` | 694 |
 | `src/core/redact.ts` | 679 |
 | `src/jobs/heartbeat.ts` | 659 |
@@ -121,3 +121,4 @@ None (0 strongly connected components of size > 1).
 | `src/machines/run-turn.machine.ts` | 538 |
 | `src/security/secretdrop.ts` | 532 |
 | `src/router/stackroute.ts` | 517 |
+| `src/ask/decider.ts` | 514 |

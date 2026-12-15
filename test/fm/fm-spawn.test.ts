@@ -70,6 +70,9 @@ beforeEach(() => {
     OMP_MAINT_PAUSED: join(dir, "paused.json"),
     // the dev freeze flag (card dev-freeze-gate): a scratch path, so a live freeze never blocks these tests
     FM_DEV_FREEZE: join(dir, "frozen.json"),
+    // the E2BIG pre-flight (card fix-agy-e2big-0005-live) measures the host's real ~/.omp/agent/AGENTS.md; off here,
+    // so a large host context file never swaps an antigravity --model for Opus (card unit-omp-discord-bot-oss-sync-fix)
+    FM_SPAWN_E2BIG_CONTEXT_MAX_BYTES: "0",
     // the stack catalog (owner 2026-10-28): a scratch file, so auto-created stacks never reach the real catalog
     OMP_BOT_STACKS: join(dir, "stacks.json"),
     // stack fallback: 3 quick tries, then a fake omp-notify that logs (the default transport fails; ntfy works)

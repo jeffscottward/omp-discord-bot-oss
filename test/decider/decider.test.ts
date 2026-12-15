@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AskQuestion } from "../../src/ask/ask.ts";
 import { AskStore, answersText, extractAsk, AUTO_ANSWER_HEADER } from "../../src/ask/ask.ts";
-import { AUTO_BURST, classifyDecision, classifySet, CONTEXT_TRADING_GATE_INDEX, DANGEROUS_RISKS, decide, decidedLine, digestDue, digestText, GATE_WORDS, gateOf, gateOfDecision, proseTail, questionKey, setApprovalIdCheck, STRICT_TRADING_GATE_INDEX } from "../../src/ask/decider.ts";
+import { AUTO_BURST, classifyDecision, classifySet, CONTEXT_TRADING_GATE_INDEX, DANGEROUS_RISKS, decide, decidedLine, digestDue, digestText, GATE_WORDS, gateInText, gateOf, gateOfDecision, proseTail, questionKey, setApprovalIdCheck, STRICT_TRADING_GATE_INDEX } from "../../src/ask/decider.ts";
 import { TurboLogHub } from "../../src/core/turbo-log.ts";
 import { DecisionLog } from "../../src/ask/decisionlog.ts";
 
@@ -605,5 +605,130 @@ describe("auto-decider (owner 2026-11-19, card autogrind-auto-decider)", () => {
     const labels = hub.query({ limit: 20 }).map((e) => e.label);
     expect(labels).toContain("auto-decide-auto");
     expect(labels).toContain("auto-decide-owner");
+  });
+
+  test("card decider-harness-gate (owner 2026-12-10): 2026-12-14 incident, harness phrases, explicit gate, and low false-positive controls", () => {
+    // Full 2026-12-14 kb Instagram stop incident (unmarked ask with recommended: 0).
+    const incidentAsk = q(
+      "🚨⚠️ Agent-behavior change: how far should the Instagram stop go?",
+      ["Block scraping only", "Block Instagram on every stack", "Keep it kb-only", OTHER],
+      {
+        recommended: 0,
+        descriptions: [
+          "Block bulk profile and KB scraping on every stack. I can still fetch single reels you send me",
+          "No job on any stack can fetch from Instagram, including single reels you send",
+          "Keep the current kb stack rule and flag file. No harness change",
+          "",
+        ],
+      },
+    );
+    expect(gateInText(incidentAsk.question)).toMatchObject({ gate: "harness" });
+    expect(gateOf(incidentAsk)).toMatchObject({ gate: "harness" });
+    expect(classifySet([incidentAsk], { prose: "To block Instagram for every stack and every script, I must add a check to the harness." })).toMatchObject({
+      owner: true,
+      gate: "harness",
+    });
+    expect(
+      gateOfDecision({
+        question: incidentAsk.question,
+        choice: "Block scraping only",
+        why: "Block bulk profile and KB scraping everywhere.",
+        options: incidentAsk.options,
+      }),
+    ).toMatchObject({ gate: "harness" });
+
+    // Isolated incident signals & required harness phrasings (no emoji short-circuiting).
+    for (const text of [
+      "🚨⚠️ Should we proceed with this?",
+      "🚨⚠ Should we proceed with this?",
+      "🚨 ⚠️ Should we proceed with this?",
+      "⚠🚨 Should we proceed with this?",
+      "⚠️🚨 Should we proceed with this?",
+      "⚠️ 🚨 Should we proceed with this?",
+      "Agent-behavior change: how far should the Instagram stop go?",
+      "Change agent behavior for Instagram?",
+      "Keep the current kb stack rule. No harness change",
+      "Add a harness check for scraping",
+      "Install a new harness hook before pushes",
+      "I must add a check to the harness.",
+      "Should we change the harness?",
+      "Update the harness to block scraping",
+      "Modify the OMP harness",
+      "add a check to the `harness`",
+      "Change agent-harness rules",
+      "Update AGENTS.md with the new rule",
+      "Edit CLAUDE.md in this repo",
+      "Change SKILL.md trigger text",
+      "Modify the system prompt for FIRSTMATE",
+      "Add a context overlay for vertex",
+      "Change auto-decider behavior",
+      "Should auto-decide handle this?",
+      // Harness banner wins over incidental security/deletion/cost words.
+      "🚨⚠️ Agent-behavior change: remove old files or expose debug logs ($5)?",
+    ]) {
+      expect(gateInText(text)?.gate).toBe("harness");
+      expect(gateOf(q(text, ["Yes", "No", OTHER], { recommended: 0 }))?.gate).toBe("harness");
+      expect(gateOfDecision({ question: text, choice: "Yes", why: "routine" })?.gate).toBe("harness");
+    }
+
+    // Explicit gate: "harness" on ask question, ask block parser, and /post decided payload.
+    const explicitAsk = q("Which option should we pick?", ["Option A", "Option B", OTHER], { recommended: 0, gate: "harness" });
+    expect(gateOf(explicitAsk)).toEqual({ gate: "harness", hit: 'marked gate "harness"' });
+    expect(classifySet([explicitAsk])).toMatchObject({ owner: true, gate: "harness" });
+    const parsedAsk = extractAsk('```ask\n{"questions":[{"question":"Which mode?","options":["A","B"],"recommended":0,"gate":"harness"}]}\n```');
+    expect(parsedAsk.questions?.[0]?.gate).toBe("harness");
+    expect(classifySet(parsedAsk.questions!)).toMatchObject({ owner: true, gate: "harness" });
+    expect(gateOfDecision({ question: "Which mode?", choice: "A", why: "routine", gate: "harness" })).toEqual({
+      gate: "harness",
+      hit: 'marked gate "harness"',
+    });
+
+    // Prototype keys on explicit gate fall back safely to "owner-fact" (never leak Object.prototype properties).
+    for (const protoKey of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+      expect(gateOf(q("Which option?", ["A", "B"], { gate: protoKey }))?.gate).toBe("owner-fact");
+      expect(gateOfDecision({ question: "Which option?", choice: "A", why: "routine", gate: protoKey })?.gate).toBe("owner-fact");
+    }
+
+    // Non-harness controls (low false positives): repo paths, test harnesses, timer names, bare single alerts, routine asks.
+    for (const text of [
+      "Check self-healing-harness logs?",
+      "Fix a bug in self-healing-harness repo?",
+      "Update the test harness check for the parser?",
+      "Fix the test harness hooks?",
+      "Change the bench harness config?",
+      "Restart harness-tick unit?",
+      "Rebase ws/foo on main and re-run CI?",
+      "Grid or list for the board?",
+      "🚨-omp-alerts channel cleanup?",
+      "🚨 Crash alert on worker pane?",
+      "⚠️ Warning: cache miss on first boot?",
+    ]) {
+      expect(gateInText(text)).toBeNull();
+      expect(gateOf(q(text, ["Yes", "No", OTHER], { recommended: 0 }))).toBeNull();
+      expect(gateOfDecision({ question: text, choice: "Yes", why: "routine" })).toBeNull();
+    }
+
+    // Read-only policy citations in /post decided `why` pass (plain and backticked paths); edits to AGENTS.md in `why` still gate.
+    expect(
+      gateOfDecision({
+        question: "Grid or list for the board?",
+        choice: "Grid",
+        why: "Per ~/.omp/agent/AGENTS.md standing rule, keep layouts scannable.",
+      }),
+    ).toBeNull();
+    expect(
+      gateOfDecision({
+        question: "Grid or list for the board?",
+        choice: "Grid",
+        why: "Per `~/.omp/agent/AGENTS.md` standing rule, keep layouts scannable.",
+      }),
+    ).toBeNull();
+    expect(
+      gateOfDecision({
+        question: "Grid or list for the board?",
+        choice: "Grid",
+        why: "It updates AGENTS.md with a new layout rule.",
+      })?.gate,
+    ).toBe("harness");
   });
 });
