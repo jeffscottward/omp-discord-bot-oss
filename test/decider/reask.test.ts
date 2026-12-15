@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { AskStore, type AskQuestion } from "../../src/ask/ask.ts";
 import { emails, findAnswered, isOpenAnswer, REASK_WINDOW_MS, topicWords, type AnsweredQuestion } from "../../src/ask/reask.ts";
 
-// Real case 2026-10-31: menu 1450000000239075328 (answered "2. Allow deleting old CI artifacts") and the re-ask
-// 1450000000243269632 posted 2 h later by another session for another card.
+// Real case 2026-10-31: menu 1450000000260046848 (answered "2. Allow deleting old CI artifacts") and the re-ask
+// 1450000000264241152 posted 2 h later by another session for another card.
 const A = { question: `vertex-adx-filter (PR #80): the work is done and 3 of 4 CI lanes pass. The coverage lane fails only because GitHub Actions artifact storage quota is full ("Artifact storage quota has been hit"); its tests passed. This blocks every Vertex PR, not only this one. How should I proceed?`,
  options: ["Wait and rerun automatically", "Allow deleting old CI artifacts", "✏️ Other (type or dictate a reply)"],
  descriptions: ["A timer reruns the failed CI jobs every 3 h for 24 h and writes the done receipt when all 4 lanes pass. No deletion, no billing change.", "Delete vertex-research Actions artifacts older than 1 day (coverage blobs, Playwright reports) to free storage now, then rerun. Deletion on GitHub needs your OK.", ""]};
@@ -16,12 +16,12 @@ const negs = [
  { question: "vertex-adx-filter PR #80 is green. Merge it now or wait for a human review of the filter thresholds?", options: ["Merge now", "Wait for review", "✏️ Other (type or dictate a reply)"], descriptions:["Squash-merge to main after CI passes.","Hold the PR until you review the thresholds.",""] },
 ];
 
-const earlier: AnsweredQuestion = { ...A, answer: ["Allow deleting old CI artifacts"], channelId: "1450000000025165824", messageId: "1450000000239075328", answeredAt: 1_000_000 };
+const earlier: AnsweredQuestion = { ...A, answer: ["Allow deleting old CI artifacts"], channelId: "1450000000025165824", messageId: "1450000000260046848", answeredAt: 1_000_000 };
 
 describe("no re-ask of answered questions", () => {
   test("real case: the artifact-quota re-ask matches the answered menu", () => {
     const m = findAnswered(B, [earlier], 1_000_000 + 2 * 3_600_000);
-    expect(m?.earlier.messageId).toBe("1450000000239075328");
+    expect(m?.earlier.messageId).toBe("1450000000260046848");
     expect(m?.earlier.answer).toEqual(["Allow deleting old CI artifacts"]);
   });
   test("negative: same card and CI, other topic (lint)", () => expect(findAnswered(negs[0]!, [earlier], 1_000_001)).toBeNull());
@@ -66,13 +66,13 @@ describe("retest / unsure replies leave the question open (card reask-retest-def
   for (const a of ["Other: Yes, I'm sure", "1", "Other: 1"]) test(`answer: ${a}`, () => expect(isOpenAnswer([a])).toBe(false));
 });
 
-// Card reask-filter-card-gate (2026-11-14): on card egm-visuals-gate the answered gate menu 1450000000641728512
-// dropped a new gate menu as "Already answered" (1450000000645922816). Same card, other option labels.
+// Card reask-filter-card-gate (2026-11-14): on card egm-visuals-gate the answered gate menu 1450000000662700032
+// dropped a new gate menu as "Already answered" (1450000000666894336). Same card, other option labels.
 describe("same-card gate menus", () => {
   const gate1: AnsweredQuestion = {
     question: "EGM visuals gate, proposed (see picture): the bot /post refuses a job's plan, proposal, brief or review-report post that has no image in files, and fm receipt refuses a receipt that names a plan doc unless an image is in the evidence or at the top of the doc. All other posts and receipts stay as they are. How do you want to proceed?",
     options: ["Review with Goldfishes", "Clarify constraints first", "✏️ Other (type or dictate a reply)"],
-    answer: ["Clarify constraints first"], channelId: "1450000000637534208", messageId: "1450000000641728512", answeredAt: 1_000_000, card: "egm-visuals-gate",
+    answer: ["Clarify constraints first"], channelId: "1450000000658505728", messageId: "1450000000662700032", answeredAt: 1_000_000, card: "egm-visuals-gate",
   };
   const gate2 = {
     question: "Option 2 is set (only briefs, design docs, review reports and plan menus need a picture; chat passes). Start the goldfish brainstorm review of this 3-route picture check now?",
@@ -106,7 +106,7 @@ describe("same-card gate menus", () => {
     card: "reask-filter-card-gate",
   });
   const s5 = stage(5, "Initial Zoom Out Review", "zoom_out_report.md", "Comprehension Test");
-  const s5answered: AnsweredQuestion = { ...s5, answer: [s5.options[0]!], channelId: "1450000000654311424", messageId: "1450000000666894336", answeredAt: 1_000_000 };
+  const s5answered: AnsweredQuestion = { ...s5, answer: [s5.options[0]!], channelId: "1450000000675282944", messageId: "1450000000687865856", answeredAt: 1_000_000 };
   test("EGM Stage 6 checkpoint is not answered by the Stage 5 checkpoint", () =>
     expect(findAnswered(stage(6, "Comprehension Test", "comprehension_report.md", "Critic Review"), [s5answered], 1_000_001)).toBeNull());
   test("the last stage (no next-stage option) is not answered by the stage before it", () => {
@@ -125,7 +125,7 @@ describe("same-card gate menus", () => {
     expect(findAnswered(q("Stage 5b"), [ans("Stage 5a")], 1_000_001)).toBeNull();
   });
   test("the same Stage 5 checkpoint posted again still matches", () =>
-    expect(findAnswered(s5, [s5answered], 1_000_001)?.earlier.messageId).toBe("1450000000666894336"));
+    expect(findAnswered(s5, [s5answered], 1_000_001)?.earlier.messageId).toBe("1450000000687865856"));
 });
 
 describe("'do this first' answers leave the gate open (card reask-goback-answers)", () => {
@@ -190,8 +190,8 @@ describe("email tokenization and cross-email isolation (card ux-audit-q-20261214
     answer: [
       "Other: Trigger the auth form flow because I’m on my phone right now and I will paste in, you know, whatever it gives back to me for you to authenticate",
     ],
-    channelId: "1450000001023410176",
-    messageId: "1450000001447034880",
+    channelId: "1450000001044381696",
+    messageId: "1450000001468006400",
     answeredAt: 1_000_000,
     card: "gr-first-american-title-application",
   };
@@ -243,7 +243,7 @@ describe("email tokenization and cross-email isolation (card ux-audit-q-20261214
       descriptions: oauthDone.descriptions,
       card: "gr-first-american-title-application",
     };
-    expect(findAnswered(repeat, [oauthDone], 1_300_000)?.earlier.messageId).toBe("1450000001447034880");
+    expect(findAnswered(repeat, [oauthDone], 1_300_000)?.earlier.messageId).toBe("1450000001468006400");
   });
 
   test("cross-email isolation blocks matching different accounts in question or options", () => {

@@ -1,5 +1,5 @@
 /**
- * Card master-queue-collapsible-sections (owner 2026-12-01, msg 1450000001224736768; extends
+ * Card master-queue-collapsible-sections (owner 2026-12-01, msg 1450000001245708288; extends
  * master-queue-show-hide-all): every list section on the Master queue (Queued, Paused, Needs Check, Running,
  * Blocked, Blockers, Needs you) has its own independent Show all / Hide toggle button placed directly underneath
  * that section. Queued, Paused, Needs Check, Running, Blocked, and Blockers fold to ONE summary line by default;

@@ -11,9 +11,8 @@
 #   --force     replace files that differ from the kit copy (old file saved as .bak-kit-<time>).
 #   --fixtures  when FM_DIR has no tracker data yet, start with the example cards (kit/dashboard/fixtures).
 #   --check     write nothing; exit 1 when an installed command differs from kit/bin, a dashboard web asset
-#               in FM_DIR differs from kit/dashboard/web, or FM_DIR/build-running.py / build-index.py is not
-#               a live symlink to kit/dashboard (cards ux-live-proof-reply, dash-web-release-sync,
-#               build-running-fm-gates-fallback).
+#               in FM_DIR differs from kit/dashboard/web, FM_DIR/build-running.py / build-index.py is not a
+#               live symlink to kit/dashboard, or an OMP extension in EXT_DIR is missing/symlinked/drifted.
 # Settings: $OMP_KIT_ENV, else ~/.config/omp-discord/kit.env (created from kit/kit.env.example when missing).
 # Works with a scratch HOME (HOME=/tmp/x kit/install.sh): then it never calls systemctl.
 set -euo pipefail
@@ -28,7 +27,7 @@ while [ $# -gt 0 ]; do
     --check) CHECK=1 ;;
     --prefix) [ $# -ge 2 ] || { echo "--prefix needs a folder" >&2; exit 2; }; PREFIX=$2; shift ;;
     --prefix=*) PREFIX=${1#--prefix=} ;;
-    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
     *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
   shift
@@ -77,6 +76,7 @@ REPORTS_WEB_DIR="${REPORTS_WEB_DIR:-$HOME/.local/share/omp-discord/reports-web}"
 FM_DIR="${FM_DIR:-$REPORTS_WEB_DIR/firstmate}"
 BIN_DIR="${PREFIX:-$HOME/.local/bin}"
 UNIT_DIR="$HOME/.config/systemd/user"
+EXT_DIR="${OMP_EXTENSIONS_DIR:-$HOME/.omp/agent/extensions}"
 # bun for the reminders units: a stable path (not a version folder), so upgrades do not break the units.
 if [ -x "$HOME/.bun/bin/bun" ]; then BUN_BIN="$HOME/.bun/bin/bun"
 elif [ -x "$HOME/.local/share/mise/shims/bun" ]; then BUN_BIN="$HOME/.local/share/mise/shims/bun"
@@ -138,19 +138,39 @@ say "bin      $BIN_DIR"
 say "FM_DIR   $FM_DIR"
 say "web      $REPORTS_WEB_DIR"
 say "units    $UNIT_DIR"
+say "ext      $EXT_DIR"
 [ $DRY = 1 ] && say "(dry run: nothing is written outside /tmp)"
 
-# Copy SRC to DST. Missing: copy. Same: nothing. Different: keep (or replace with --force, after a backup).
+# Copy SRC to DST atomically as a regular file. Missing: copy. Same regular file: nothing.
+# Identical symlink: replace cleanly with a regular file (bwrap safety). Different: keep (or replace with --force).
 place() {
-  local src=$1 dst=$2 mode=${3:-644}
-  if [ -e "$dst" ] && cmp -s "$src" "$dst"; then
+  local src=$1 dst=$2 mode=${3:-644} tmp
+  if [ -f "$dst" ] && [ ! -L "$dst" ] && cmp -s "$src" "$dst"; then
     say "ok   $dst"
-  elif [ -e "$dst" ] && [ $FORCE = 0 ]; then
+  elif [ -L "$dst" ] && cmp -s "$src" "$dst"; then
+    act "replace symlink $dst with regular file"
+    if writable "$dst"; then
+      run mkdir -p "$(dirname "$dst")"
+      tmp="$(dirname "$dst")/.$(basename "$dst").tmp.$$"
+      run install -m "$mode" "$src" "$tmp"
+      run mv -T "$tmp" "$dst"
+    fi
+  elif { [ -e "$dst" ] || [ -L "$dst" ]; } && [ $FORCE = 0 ]; then
     say "keep $dst (differs from the kit copy; --force replaces it)"
   else
-    if [ -e "$dst" ]; then act "back up $dst -> $dst.bak-kit-$STAMP"; if writable "$dst"; then run cp -p "$dst" "$dst.bak-kit-$STAMP"; fi; fi
+    if [ -e "$dst" ] || [ -L "$dst" ]; then
+      act "back up $dst -> $dst.bak-kit-$STAMP"
+      if writable "$dst"; then
+        run cp -pL "$dst" "$dst.bak-kit-$STAMP" 2>/dev/null || run cp -P "$dst" "$dst.bak-kit-$STAMP"
+      fi
+    fi
     act "install $dst"
-    if writable "$dst"; then run mkdir -p "$(dirname "$dst")"; run install -m "$mode" "$src" "$dst"; fi
+    if writable "$dst"; then
+      run mkdir -p "$(dirname "$dst")"
+      tmp="$(dirname "$dst")/.$(basename "$dst").tmp.$$"
+      run install -m "$mode" "$src" "$tmp"
+      run mv -T "$tmp" "$dst"
+    fi
   fi
 }
 
@@ -231,7 +251,20 @@ if [ $CHECK = 1 ]; then
       fi
     fi
   done
-  [ $drift = 0 ] && say "kit/bin, kit/dashboard/web, dashboard scripts, $BIN_DIR and $FM_DIR match"
+  if [ -d "$EXT_DIR" ] && [ -d "$CHECK_KIT/omp-extensions" ]; then
+    for f in "$CHECK_KIT"/omp-extensions/*.ts; do
+      [ -f "$f" ] || continue
+      dst="$EXT_DIR/$(basename "$f")"
+      if [ ! -e "$dst" ] && [ ! -L "$dst" ]; then
+        echo "DRIFT $dst is missing (expected $f; run bot-install or kit/install.sh)" >&2; drift=1
+      elif [ -L "$dst" ]; then
+        echo "DRIFT $dst is a symlink instead of a regular file (run bot-install or kit/install.sh --force)" >&2; drift=1
+      elif ! cmp -s "$f" "$dst"; then
+        echo "DRIFT $dst differs from $f (reconcile into kit/omp-extensions, then bot-install or kit/install.sh --force)" >&2; drift=1
+      fi
+    done
+  fi
+  [ $drift = 0 ] && say "kit/bin, kit/dashboard/web, dashboard scripts, omp-extensions, $BIN_DIR, $FM_DIR and $EXT_DIR match"
   exit $drift
 fi
 
@@ -291,6 +324,15 @@ if [ -e "$REPORTS_WEB_DIR/assets/report.css" ] || [ -L "$REPORTS_WEB_DIR/assets/
 elif [ -f "$CMD_KIT/reports/report.css" ]; then
   act "link $REPORTS_WEB_DIR/assets/report.css -> $CMD_KIT/reports/report.css"
   if writable "$REPORTS_WEB_DIR"; then run mkdir -p "$REPORTS_WEB_DIR/assets"; run ln -s "$CMD_KIT/reports/report.css" "$REPORTS_WEB_DIR/assets/report.css"; fi
+fi
+
+# ---------- 2b. OMP extensions (atomic regular 0644 files; never symlinks for bwrap safety) ----------
+if [ -d "$CMD_KIT/omp-extensions" ]; then
+  say "== omp extensions"
+  for f in "$CMD_KIT"/omp-extensions/*.ts; do
+    [ -f "$f" ] || continue
+    place "$f" "$EXT_DIR/$(basename "$f")" 644
+  done
 fi
 
 # ---------- 3. systemd user units ----------

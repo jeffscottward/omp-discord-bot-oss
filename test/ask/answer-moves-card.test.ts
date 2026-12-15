@@ -11,8 +11,8 @@ import { ANSWER_FROM, answeredCardRefs, blockedReceipts, markQueued, matchAnswer
 const G = "100000000000000002";
 const CH = "100000000000000031";
 const link = (m: string) => `https://discord.com/channels/${G}/${CH}/${m}`;
-const MENU = "1450000000578813952";
-const OTHER = "1450000000591396864";
+const MENU = "1450000000599785472";
+const OTHER = "1450000000612368384";
 const set = (card: string, at: number, menuIds = [MENU]): AnsweredSet => ({ card, at, menuIds });
 
 const dirs: string[] = [];

@@ -106,6 +106,7 @@ kit/test.sh                 # all self-tests on a scratch copy; browser tests sk
 kit/test.sh --no-browser    # without the browser tests
 firstmate-tests             # installed contract tests (fixture copy of your installed app)
 firstmate-tests --live      # browser tests against the live dashboard (FM_DASHBOARD_URL); data replaced in the browser only
+firstmate-tests --v4 <front> <data> [--only a,b] [--out dir] [-- <before cmd>]  # only the v4 browser suites against these URLs (shared runner of firstmate-dashboard scripts/v4-parity.mjs); no lock, no state files
 kit/bin/fm-autoclear --test; kit/bin/fm-tabwatch --test; kit/bin/auth-pane --test
 ```
 

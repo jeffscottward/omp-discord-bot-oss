@@ -303,6 +303,30 @@ class TestFmPanesCrash(unittest.TestCase):
             self.assertIsNotNone(fm_panes.dead_pane(pane, now=now))
             self.assertIsNone(fm_panes.dead_pane(pane, now=now - 30))  # 45s < 60s
 
+            # Reverse-order E2BIG message (posix_spawn/argument list too long before E2BIG) also triggers e2big-agy
+            sp_e2big_rev = _mk_session(
+                td,
+                "turn1_e2big_rev",
+                [
+                    {"type": "message", "message": {"role": "user", "content": "hi"}},
+                    {
+                        "type": "message",
+                        "message": {
+                            "role": "assistant",
+                            "content": [],
+                            "provider": "antigravity-cli",
+                            "model": "gemini-4-neon",
+                            "stopReason": "error",
+                            "errorMessage": "posix_spawn '/home/u/.omp/antigravity-cli/bin/1.5.31/agy' failed: E2BIG",
+                        },
+                    },
+                ],
+                mtime=now - 75,
+            )
+            hit_rev = fm_panes.session_turn1_error(sp_e2big_rev)
+            self.assertIsNotNone(hit_rev)
+            self.assertEqual(hit_rev["kind"], "e2big-agy")
+
             # Generic non-transient turn-1 error -> turn1-error
             sp_gen = _mk_session(
                 td,

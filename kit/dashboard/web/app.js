@@ -64,7 +64,7 @@ const isQueued = i => i.s === "partial" && +i.queued > 0;
 // Owner 2026-10-25 (card needs-you-action-gate): Needs you / Open list a card ONLY when it names a concrete owner
 // action (`action`) and is not answered/queued (📨). Same rule as omp-discord-bot src/needsyou.ts hasOwnerAction.
 const hasAction = i => String(i.action || "").trim() !== "" && !(+i.queued > 0);
-const needsOwnerOld = i => (i.s === "waiting" || i.s === "open" || (i.s === "blocked" && /^https:\/\/discord\.com\/channels\/\d+\/\d+\/\d+$/.test(i.q || i.src || ""))) && hasAction(i); // blocked-question-surfacing: owner-blocked cards too. kit/dashboard/tests/state-semantics-e2e.cjs keeps a copy of this rule: change both
+const needsOwnerOld = i => (i.s === "waiting" || i.s === "open" || (i.s === "blocked" && /^https:\/\/discord\.com\/channels\/\d+\/\d+\/\d+$/.test(i.q || i.src || ""))) && hasAction(i); // blocked-question-surfacing: owner-blocked cards too
 // Owner 2026-11-08 (card needs-you-state-e2e): ONE needs-you truth. With the bot's live owner-step ids (needsteps.json:
 // open ask menus, unexpired Approve requests, secret drops) a card needs the owner only when its q is one of them (or a
 // worker's blocked receipt question) — the same gate as the board (src/needsyou.ts) and fm needs/ntfy (kit/bin/fm_steps.py).
@@ -76,6 +76,7 @@ const liveQ = i => { const m = MSGQ.exec(i.q || ""); return !!m && !!NS && (NS.h
 // step is for FIRSTMATE/agents or whose owner answer is already recorded is an agent step, never "Needs you".
 const AGENT_STEP = /🧾 Receipt blocked(?: \([^)\n]*\))?:\s*(?:Needs|For) FIRSTMATE\b(?![\s\S]*🧾 Receipt blocked)/i;
 const receiptSrc = i => { const b = [].concat(i.blockedBy || []), m = MSGQ.exec(i.src || ""); return !!m && !!NS && NS.has(m[1]) && String(i.n || "").includes("🧾 Receipt blocked") && !AGENT_STEP.test(String(i.n || "")) && !i.ext && !b.some(x => /^(ext|time):/i.test(String(x))); };
+// kit/dashboard/tests/state-semantics-e2e.cjs keeps a copy of the live-menu rule below (needsOwner with NS): change both.
 const needsOwner = i => !NS ? needsOwnerOld(i) : i.s === "blocked" ? !(+i.queued > 0) && (liveQ(i) || receiptSrc(i)) : (i.s === "waiting" || i.s === "open") && hasAction(i) && liveQ(i);
 // A waiting/open card that fails the gate claims the owner with a dead link: shown as 🔧 needs a check, never "Needs you".
 const deadAsk = i => !!NS && (i.s === "waiting" || i.s === "open") && !needsOwner(i);
@@ -1307,7 +1308,7 @@ function md(text, baseUrl) {
   }
   return out.join("\n");
 }
-// Owner 2026-11-09 (card dash-report-dark-bg, msg 1450000000557842432): nothing white behind a report page, e.g. on the
+// Owner 2026-11-09 (card dash-report-dark-bg, msg 1450000000578813952): nothing white behind a report page, e.g. on the
 // iOS pull-down. Dark dashboard: only the canvas around the report goes dark (viewer container, iframe, the report's
 // <html>); the report body keeps its own colours. A report with no background of its own keeps white on its body.
 function reportBg(fr, d) {
@@ -1660,7 +1661,7 @@ setInterval(() => { if (!document.hidden) loadOverseer(); }, 60000);
 // ---------- 🚧 Main blocker (owner 2026-11-04, card mq-main-blocker): mainblocker.json from the Discord bot's 📋 Master queue ----------
 // The same blockers and line as the board: the largest one, then up to 2 more as smaller lines; hidden when none
 // qualifies (>= 3 jobs held up or a wait > 60 min) or the file is older than 15 min (the bot rewrites it every 5 min).
-// Owner 2026-11-04 (msg 1450000000415236096): the section sits directly ABOVE ✍️ Needs you (topStrips), as on the board.
+// Owner 2026-11-04 (msg 1450000000436207616): the section sits directly ABOVE ✍️ Needs you (topStrips), as on the board.
 let MB = null, mbText = "";
 function mainBlockerStrip() {
   const bs = MB && Array.isArray(MB.blockers) ? MB.blockers.slice(0, 3) : [];

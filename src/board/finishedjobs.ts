@@ -8,6 +8,7 @@
  * - Posts one clean, mobile-friendly, itemized report whenever any card newly transitions
  *   to `done` in items.json, then triggers the sticky Channel Guide to stay at the bottom.
  */
+import { reportImageFiles } from "../format/reportimages.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { channelMention } from "../format/mention.ts";
@@ -480,7 +481,7 @@ export function formatFinishedJobReport(card: FinishedJobCardLike, opts: FormatF
 
 export interface FinishedJobsTarget {
   id: string;
-  send: (payload: { content: string; flags?: number; allowedMentions?: { parse: [] } }) => Promise<unknown>;
+  send: (payload: { content: string; flags?: number; allowedMentions?: { parse: [] }; files?: { attachment: string; name: string }[] }) => Promise<unknown>;
 }
 
 export interface FinishedJobsSyncDeps {
@@ -588,8 +589,11 @@ export class FinishedJobsReporter {
             deps.log?.(`finished jobs: omitted broken link for ${card.id} (${b.reason}): ${b.url}`),
         });
         try {
+          // Card discord-report-image-inline: tailnet image links do not render in Discord; upload the files.
+          const imgs = reportImageFiles(content, deps.reportsRoot ? { root: deps.reportsRoot } : {});
           await ch.send({
             content,
+            ...(imgs.length ? { files: imgs.map((f) => ({ attachment: f.path, name: f.name })) } : {}),
             ...(deps.quietFlags !== undefined ? { flags: deps.quietFlags } : {}),
             allowedMentions: { parse: [] },
           });

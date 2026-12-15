@@ -4,8 +4,8 @@
 
 ## Summary
 
-- **Source modules:** 221
-- **Internal dependency edges:** 607
+- **Source modules:** 222
+- **Internal dependency edges:** 612
 - **Circular dependency SCCs:** 0
 - **Files > 500 lines:** 42
 
@@ -13,12 +13,12 @@
 
 | Cluster | Modules | Total Lines |
 |---|---:|---:|
-| `src` | 5 | 10501 |
+| `src` | 5 | 10505 |
 | `src/ask` | 21 | 6712 |
-| `src/board` | 24 | 7973 |
+| `src/board` | 24 | 7977 |
 | `src/channels` | 12 | 2309 |
 | `src/core` | 5 | 3902 |
-| `src/format` | 16 | 3275 |
+| `src/format` | 17 | 3349 |
 | `src/jobs` | 25 | 8012 |
 | `src/machines` | 9 | 4493 |
 | `src/main` | 4 | 977 |
@@ -40,7 +40,7 @@ None (0 strongly connected components of size > 1).
 
 | Module | Fan-In | Fan-Out | Lines |
 |---|---:|---:|---:|
-| `src/config.ts` | 30 | 3 | 559 |
+| `src/config.ts` | 31 | 3 | 559 |
 | `src/core/turbo-log.ts` | 19 | 2 | 825 |
 | `src/format/mention.ts` | 17 | 0 | 57 |
 | `src/security/redact.ts` | 17 | 1 | 73 |
@@ -60,7 +60,7 @@ None (0 strongly connected components of size > 1).
 
 | Module | Fan-Out | Fan-In | Lines |
 |---|---:|---:|---:|
-| `src/main.ts` | 149 | 0 | 9077 |
+| `src/main.ts` | 150 | 0 | 9081 |
 | `src/board/masterqueue-render.ts` | 21 | 2 | 822 |
 | `src/mirror/mirror.ts` | 17 | 2 | 1758 |
 | `src/http.ts` | 13 | 2 | 713 |
@@ -80,7 +80,7 @@ None (0 strongly connected components of size > 1).
 
 | Module | Lines |
 |---|---:|
-| `src/main.ts` | 9077 |
+| `src/main.ts` | 9081 |
 | `src/mirror/mirror.ts` | 1758 |
 | `src/jobs/omp.ts` | 1354 |
 | `src/jobs/jobqueue.ts` | 1165 |
@@ -108,8 +108,8 @@ None (0 strongly connected components of size > 1).
 | `src/http.ts` | 713 |
 | `src/machines/router.machine.ts` | 694 |
 | `src/core/redact.ts` | 679 |
+| `src/board/finishedjobs.ts` | 659 |
 | `src/jobs/heartbeat.ts` | 659 |
-| `src/board/finishedjobs.ts` | 655 |
 | `src/format/outbound.ts` | 650 |
 | `src/skilleval/grader.ts` | 639 |
 | `src/core/model-resolver.ts` | 632 |

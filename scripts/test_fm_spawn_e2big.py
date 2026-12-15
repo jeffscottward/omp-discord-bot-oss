@@ -70,6 +70,10 @@ class TestE2BigPreflight(unittest.TestCase):
             "FM_NEON_LANE_JSON": self.lane_path,
             "FM_SPAWN_STATE": os.path.join(self.td, "state"),
         }
+        self.env_80k = {
+            **self.env,
+            "FM_SPAWN_E2BIG_CONTEXT_MAX_BYTES": "80000",
+        }
 
     def test_measure_context_bytes_and_symlink_dedup(self):
         big = m.measure_context_bytes(self.repo_big, home=self.home)
@@ -82,12 +86,26 @@ class TestE2BigPreflight(unittest.TestCase):
         os.symlink(os.path.join(sym_repo, "AGENTS.md"), os.path.join(sym_repo, "CLAUDE.md"))
         self.assertEqual(m.measure_context_bytes(sym_repo, home=self.home), 74_000 + 3_000 + 5_000)
 
-    def test_large_repo_falls_back_from_neon_to_opus_and_logs(self):
+    def test_default_threshold_is_disabled_and_keeps_neon_over_121kb(self):
+        # Card neon-first-e2big-root-fix: default threshold is 0 (disabled) so >121 KB repos stay on Neon high.
+        self.assertEqual(m.E2BIG_CONTEXT_MAX_BYTES_DEFAULT, 0)
+        repo_vertex = os.path.join(self.home, "Github", "trading", "vertex-research-public")
+        _write(os.path.join(repo_vertex, "AGENTS.md"), "V" * 45_000)  # 74 + 3 + 45 = 122 KB
+        with mock.patch.object(m, "OMP_CONFIG", self.cfg_path), mock.patch.object(m, "log") as mock_log:
+            model, info = m.e2big_preflight_model(
+                "trading", "antigravity-cli/gemini-4-neon:high", repo_vertex,
+                prompt_bytes=5_000, probe=True, env=self.env, home=self.home,
+            )
+        self.assertEqual(model, "antigravity-cli/gemini-4-neon:high")
+        self.assertIsNone(info)
+        mock_log.assert_not_called()
+
+    def test_large_repo_falls_back_from_neon_to_opus_when_threshold_enabled(self):
         err = io.StringIO()
         with mock.patch.object(m, "OMP_CONFIG", self.cfg_path), mock.patch.object(m, "log") as mock_log, redirect_stderr(err):
             model, info = m.e2big_preflight_model(
                 "example-org", "antigravity-cli/gemini-4-neon", self.repo_big,
-                probe=True, env=self.env, home=self.home,
+                probe=True, env=self.env_80k, home=self.home,
             )
         self.assertEqual(model, "anthropic/claude-opus-5-5")
         self.assertIsNotNone(info)
@@ -97,12 +115,12 @@ class TestE2BigPreflight(unittest.TestCase):
         self.assertIn("e2big_preflight_fallback", err.getvalue())
         mock_log.assert_called_once()
 
-    def test_default_antigravity_model_also_falls_back_when_no_explicit_model(self):
+    def test_default_antigravity_model_also_falls_back_when_threshold_enabled(self):
         err = io.StringIO()
         with mock.patch.object(m, "OMP_CONFIG", self.cfg_path), mock.patch.object(m, "log") as mock_log, redirect_stderr(err):
             model, info = m.e2big_preflight_model(
                 "example-org", None, self.repo_big,
-                probe=False, env=self.env, home=self.home,
+                probe=False, env=self.env_80k, home=self.home,
             )
         self.assertEqual(model, "anthropic/claude-opus-5-5")
         self.assertEqual(info["reason"], "e2big_preflight_fallback")
@@ -113,19 +131,19 @@ class TestE2BigPreflight(unittest.TestCase):
         with mock.patch.object(m, "OMP_CONFIG", self.cfg_path), mock.patch.object(m, "log") as mock_log:
             model, info = m.e2big_preflight_model(
                 "discord", "antigravity-cli/gemini-4-neon", self.repo_small,
-                probe=True, env=self.env, home=self.home,
+                probe=True, env=self.env_80k, home=self.home,
             )
         self.assertEqual(model, "antigravity-cli/gemini-4-neon")
         self.assertIsNone(info)
         mock_log.assert_not_called()
 
-    def test_exhausted_anthropic_skips_fallback(self):
+    def test_exhausted_anthropic_skips_fallback_when_threshold_enabled(self):
         _write(self.prov_path, json.dumps(_providers_doc(100)))
         err = io.StringIO()
         with mock.patch.object(m, "OMP_CONFIG", self.cfg_path), mock.patch.object(m, "log") as mock_log, redirect_stderr(err):
             model, info = m.e2big_preflight_model(
                 "example-org", "antigravity-cli/gemini-4-neon", self.repo_big,
-                probe=True, env=self.env, home=self.home,
+                probe=True, env=self.env_80k, home=self.home,
             )
         self.assertEqual(model, "antigravity-cli/gemini-4-neon")
         self.assertEqual(info["reason"], "e2big_preflight_skipped")
@@ -142,13 +160,13 @@ class TestE2BigPreflight(unittest.TestCase):
         self.assertEqual(model, "antigravity-cli/gemini-4-neon")
         self.assertIsNone(info)
 
-    def test_prompt_bytes_pushes_borderline_repo_to_opus(self):
+    def test_prompt_bytes_pushes_borderline_repo_to_opus_when_threshold_enabled(self):
         # repo_small has 77,000 B of context files (3,000 B below 80 KB); a 4,000 B prompt crosses 80 KB.
         err = io.StringIO()
         with mock.patch.object(m, "OMP_CONFIG", self.cfg_path), mock.patch.object(m, "log") as mock_log, redirect_stderr(err):
             model, info = m.e2big_preflight_model(
                 "meta-dev", "antigravity-cli/gemini-4-neon", self.repo_small,
-                prompt_bytes=4_000, probe=True, env=self.env, home=self.home,
+                prompt_bytes=4_000, probe=True, env=self.env_80k, home=self.home,
             )
         self.assertEqual(model, m.JOB_SAFE_MODEL)
         self.assertIsNotNone(info)
@@ -167,7 +185,7 @@ class TestE2BigPreflight(unittest.TestCase):
         with mock.patch.object(m, "OMP_CONFIG", self.cfg_path):
             model, info = m.e2big_preflight_model(
                 "discord", "antigravity-cli/gemini-4-neon", self.repo_small,
-                probe=True, env=self.env, home=self.home,
+                probe=True, env=self.env_80k, home=self.home,
             )
         self.assertEqual(model, "antigravity-cli/gemini-4-neon")
         self.assertIsNone(info)
@@ -181,22 +199,37 @@ class TestE2BigPreflight(unittest.TestCase):
 
     def test_vertex_live_fable_probe_fallback_recheck(self):
         # Simulate live stack_omp_args(probe=True) dropping Fable after probe failure -> resolved_sargs has no --model,
-        # so effective_worker_model resolves to modelRoles.default (antigravity-cli/gemini-4-neon) and triggers Opus.
+        # so effective_worker_model resolves to modelRoles.default (antigravity-cli/gemini-4-neon) and triggers Opus
+        # when explicit preflight threshold is set.
         err = io.StringIO()
         with mock.patch.object(m, "OMP_CONFIG", self.cfg_path), mock.patch.object(m, "log"), redirect_stderr(err):
             model, info = m.e2big_preflight_model(
                 "vertex", None, self.repo_big,
-                probe=True, env=self.env, home=self.home, resolved_sargs=["--config", "/tmp/vertex-overlay.yml"],
+                probe=True, env=self.env_80k, home=self.home, resolved_sargs=["--config", "/tmp/vertex-overlay.yml"],
             )
         self.assertEqual(model, m.JOB_SAFE_MODEL)
         self.assertIsNotNone(info)
         self.assertEqual(info["reason"], "e2big_preflight_fallback")
 
-    def test_real_example_org_os_if_present_triggers_fallback(self):
+    def test_real_example_org_os_if_present_keeps_neon_by_default_and_honors_override(self):
         real_gr = os.path.expanduser("~/Github/example-org/os")
         if not os.path.isdir(real_gr):
             self.skipTest("~/Github/example-org/os not present on this host")
-        self.assertGreaterEqual(m.measure_context_bytes(real_gr), m.E2BIG_CONTEXT_MAX_BYTES_DEFAULT)
+        self.assertGreaterEqual(m.measure_context_bytes(real_gr), 80_000)
+        with mock.patch.object(m, "OMP_CONFIG", self.cfg_path):
+            model_def, info_def = m.e2big_preflight_model(
+                "example-org", "antigravity-cli/gemini-4-neon:high", real_gr,
+                probe=False, env=self.env,
+            )
+            self.assertEqual(model_def, "antigravity-cli/gemini-4-neon:high")
+            self.assertIsNone(info_def)
+            model_ovr, info_ovr = m.e2big_preflight_model(
+                "example-org", "antigravity-cli/gemini-4-neon:high", real_gr,
+                probe=False, env=self.env_80k,
+            )
+            self.assertEqual(model_ovr, m.JOB_SAFE_MODEL)
+            self.assertIsNotNone(info_ovr)
+            self.assertEqual(info_ovr["reason"], "e2big_preflight_fallback")
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 import { boardDelete, guardRest, ownerDelete } from "./channels/fmguard.ts";
+import { reportImageFiles } from "./format/reportimages.ts";
 import { tapFailed } from "./ask/tapfailed.ts";
 import { speakInPlace } from "./voice/speakedit.ts";
 import { onHook } from "./board/fileclaims.ts";
@@ -6115,7 +6116,7 @@ const finishedJobsChannel = new FinishedJobsChannelResolver({
   createChannel: async () => {
     const fm = FIRSTMATE_CHANNEL_ID ? await client.channels.fetch(FIRSTMATE_CHANNEL_ID).catch(() => null) : null;
     const guild = await client.guilds.fetch(GUILD_ID);
-    const parent = (fm && "parentId" in fm && fm.parentId) ? fm.parentId : "1450000000226492416";
+    const parent = (fm && "parentId" in fm && fm.parentId) ? fm.parentId : "1450000000247463936";
     const position = fm && "position" in fm && typeof fm.position === "number" ? fm.position + 1 : undefined;
     const ch = await guild.channels.create({
       name: FINISHED_JOBS_CHANNEL_NAME,
@@ -7007,7 +7008,7 @@ client.once(Events.ClientReady, () => {
       tick();
       setInterval(tick, CONFIG.fmClean.sweepMs);
     }, 15_000);
-    // Owner 2026-11-14 (msg 1450000000746586112): routed rows show the owner's text; routes recorded before the
+    // Owner 2026-11-14 (msg 1450000000767557632): routed rows show the owner's text; routes recorded before the
     // title field get it once from their copy (header line dropped).
     void (async () => {
       let filled = 0;
@@ -7187,7 +7188,7 @@ async function editCopyMenus(c: { channelId: string; messageIds?: Record<string,
 }
 /**
  * Card delete-answered-pointers (owner 2026-11-05,
- * https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000440401920): delete the recorded
+ * https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000461373440): delete the recorded
  * pointer messages ("❓ Open question in", "⏳ Still waiting") of every set that is answered or closed. Bot's own
  * messages only. Runs after each answer and every minute (covers button picks, typed replies, copies, cancel, sweep).
  */
@@ -8704,6 +8705,9 @@ const httpDeps: Parameters<typeof startHttp>[0] = {
     const chName = (ch as { name?: string }).name;
     if (isTradingChannel(channelId, [ALERT_CHANNELS[channelId]?.name, CHANNELS[channelId]?.name, chName])) text = linkTickers(text, CONFIG.vertexAppUrl);
     const sink: SendSink = { messages: [], asks: [], ...(opts?.card ? { card: opts.card } : {}) };
+    // Card discord-report-image-inline: tailnet /reports image links do not render in Discord; upload them too.
+    const imgs = reportImageFiles(text, { skip: files.map((f) => f.path), max: Math.min(4, Math.max(0, 10 - files.length)) });
+    if (imgs.length) files = [...files, ...imgs];
     await sendText(ch, text, undefined, replyTo, false, undefined, undefined, files, undefined, undefined, undefined, undefined, alert, sink);
     if (opts?.card) for (const a of sink.asks) asks.setCard(a.setId, opts.card);
     if (channelId === DEV_CHANNEL_ID && DAILY_AAR_POST_RE.test(text)) {

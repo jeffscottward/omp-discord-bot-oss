@@ -2,7 +2,7 @@
 """Releasable-card auto-check & automatic owner-menu fallback (card autogrind-releasable-auto-check).
 
 Implements the owner's hard rule (2026-12-04,
-https://discord.com/channels/1450000000008388608/1450000000272629760/1450000001312817152):
+https://discord.com/channels/1450000000008388608/1450000000293601280/1450000001333788672):
 1. Any `planned` (or eligible parked) card that is unblocked and NOT genuinely calendar-blocked
    (future `until` / future date / closed deploy window) or gated by a required owner gate
    (trading orders/arming, risk settings, money movement, security/credentials/access,

@@ -27,7 +27,7 @@ Run with `/tmp/rpcspike.ts` on COPIES in `/tmp/spike-sess` (never on a live chan
 | `sessions/cli-test`, `sessions/int-test` (empty) | `get_state` | success, 735 ms |
 | same | `prompt "/context"` | success, `agentInvoked: false`, 309 ms |
 | same | `compact` | refused: "Nothing to compact (session too small)" |
-| `sessions/1450000000146800640` (55 KB, 1 user / 9 assistant messages) | `prompt "/context"` | success, `agentInvoked: false`, 316 ms |
+| `sessions/1450000000167772160` (55 KB, 1 user / 9 assistant messages) | `prompt "/context"` | success, `agentInvoked: false`, 316 ms |
 | same | `compact` | success, 11.4 s, returned a summary |
 | same | `get_session_stats` after compact | 0 user / 3 assistant messages (was 1 / 9): the copy's JSONL was compacted |
 

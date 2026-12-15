@@ -29,10 +29,10 @@ const DISCORD_CHANNELS_RE =
 
 const SNOWFLAKE_RE = /^\d{15,22}$/;
 
-const URL_IN_TEXT_RE =
+export const URL_IN_TEXT_RE =
   /https?:\/\/(?:\[[^\s<>`"'()[\]]+\]|[^\s<>`"'()[\]]+)(?:\([^\s<>`"'()[\]]*\)|[^\s<>`"'()[\]])*/gi;
 
-function defaultReportsRoot(): string {
+export function defaultReportsRoot(): string {
   const envRoot = (process.env.OMP_LINKVALIDATE_REPORTS_ROOT || process.env.REPORTS_WEB_DIR || "").trim();
   return envRoot || join(homedir(), "Documents", "reports", "web");
 }
@@ -92,7 +92,7 @@ export function isTruncatedDiscordUrl(url: string): boolean {
   return false;
 }
 
-function isLocalReportHost(u: URL): boolean {
+export function isLocalReportHost(u: URL): boolean {
   const host = u.hostname.toLowerCase();
   const port = u.port;
   if (host === "127.0.0.1" || host === "localhost") {

@@ -13,8 +13,8 @@
 # Update rule: a release is installed only when the GitLab pipeline for the exact SHA is green
 # (scripts/ci-green.sh from this immutable release; fails closed if missing). --no-ci-check skips that (tests only).
 #
-# Usage: scripts/bot-install [--ref REF] [--ci-wait SECONDS] [--no-ci-check] [--no-bin] [--no-units] [--no-web] [--no-tick]
-#        scripts/bot-install --rollback [--no-bin] [--no-units] [--no-web] [--no-tick]
+# Usage: scripts/bot-install [--ref REF] [--ci-wait SECONDS] [--no-ci-check] [--no-bin] [--no-units] [--no-web] [--no-extensions] [--no-tick]
+#        scripts/bot-install --rollback [--no-bin] [--no-units] [--no-web] [--no-extensions] [--no-tick]
 # Exit codes: 0 = ok, 1 = operational error, 2 = CI not green (nothing changed), 64 = bad argument.
 set -euo pipefail
 
@@ -25,6 +25,7 @@ rollback=0
 do_bin=1
 do_units=1
 do_web=1
+do_ext=1
 do_tick=1
 
 while [ $# -gt 0 ]; do
@@ -36,6 +37,7 @@ while [ $# -gt 0 ]; do
     --no-bin) do_bin=0; shift ;;
     --no-units) do_units=0; shift ;;
     --no-web) do_web=0; shift ;;
+    --no-extensions) do_ext=0; shift ;;
     --no-tick) do_tick=0; shift ;;
     -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
     *) echo "bot-install: unknown argument $1" >&2; exit 64 ;;
@@ -82,6 +84,12 @@ elif [ "$root" = "$default_root" ]; then
     [ -n "$web_dir" ] || web_dir="${REPORTS_WEB_DIR:-$HOME/.local/share/omp-discord/reports-web}/firstmate"
   fi
 fi
+ext_dir=""
+if [ -n "${BOT_INSTALL_EXTENSIONS_DIR+x}" ]; then
+  ext_dir="$BOT_INSTALL_EXTENSIONS_DIR"
+elif [ "$root" = "$default_root" ]; then
+  ext_dir="${OMP_EXTENSIONS_DIR:-$HOME/.omp/agent/extensions}"
+fi
 tick_dir=""
 if [ -n "${BOT_INSTALL_TICK_DIR+x}" ]; then
   tick_dir="$BOT_INSTALL_TICK_DIR"
@@ -103,6 +111,7 @@ cleanup_all() {
   [ -n "$tmp" ] && rm -rf "$tmp"
   rm -f "$root"/.*.tmp.$$ "$bin_dir"/.*.tmp.$$ "$unit_dir"/.*.tmp.$$ 2>/dev/null || true
   [ -n "$web_dir" ] && rm -f "$web_dir"/.*.tmp.$$ 2>/dev/null || true
+  [ -n "$ext_dir" ] && rm -f "$ext_dir"/.*.tmp.$$ 2>/dev/null || true
   [ -n "$tick_dir" ] && rm -f "$tick_dir"/.*.tmp.$$ 2>/dev/null || true
 }
 trap cleanup_all EXIT INT TERM
@@ -293,6 +302,52 @@ sync_web() {
     swap_link "$web_dir" "$script" "$target"
   done
   prune_dangling_web_links
+}
+
+# Sync kit/omp-extensions/*.ts as atomic regular 0644 files (never symlinks, for bwrap safety).
+# Never touches unmanaged extensions (herdr-omp-agent-state.ts, ig-scrape-guard.ts, safo-guard.ts).
+sync_extensions() { # sync_extensions [prev-release-dir]
+  [ "$do_ext" = 1 ] || return 0
+  [ -n "$ext_dir" ] || return 0
+  local cur="$root/current"
+  local prev_rel="${1:-$root/previous}"
+  local src_dir="$cur/kit/omp-extensions"
+  local prev_dir="$prev_rel/kit/omp-extensions"
+  local stamp f name dst etmp pf
+  stamp=$(date +%Y%m%d-%H%M%S)
+  if [ -d "$src_dir" ]; then
+    mkdir -p "$ext_dir"
+    for f in "$src_dir"/*.ts; do
+      [ -f "$f" ] || continue
+      name=$(basename "$f")
+      dst="$ext_dir/$name"
+      if [ -f "$dst" ] && [ ! -L "$dst" ] && cmp -s "$f" "$dst"; then
+        continue
+      fi
+      if [ -e "$dst" ] || [ -L "$dst" ]; then
+        if ! cmp -s "$f" "$dst" && { [ ! -f "$prev_dir/$name" ] || ! cmp -s "$prev_dir/$name" "$dst"; }; then
+          cp -pL "$dst" "$dst.bak-bot-install-$stamp" 2>/dev/null || cp -P "$dst" "$dst.bak-bot-install-$stamp" || true
+        fi
+      fi
+      etmp="$ext_dir/.${name}.tmp.$$"
+      install -m 644 "$f" "$etmp"
+      mv -T "$etmp" "$dst"
+    done
+  fi
+  # Rollback/upgrade cleanup: remove kit extensions present in previous release but absent in current.
+  if [ -d "$prev_dir" ] && [ -d "$ext_dir" ]; then
+    for pf in "$prev_dir"/*.ts; do
+      [ -f "$pf" ] || continue
+      name=$(basename "$pf")
+      [ -f "$src_dir/$name" ] && continue
+      dst="$ext_dir/$name"
+      [ -f "$dst" ] && [ ! -L "$dst" ] || continue
+      if ! cmp -s "$pf" "$dst"; then
+        cp -p "$dst" "$dst.bak-bot-install-$stamp" || true
+      fi
+      rm -f "$dst"
+    done
+  fi
 }
 
 resolve_dir_target() { # resolve_dir_target <base-dir> <link-value> -> absolute path
@@ -511,20 +566,34 @@ activate_release() { # activate_release <new-rel-target> <is-rollback:0|1>
   fi
   local sync_rc=0
   set +e
-  (set -euo pipefail; sync_bin && sync_units && sync_web && sync_tick)
+  (set -euo pipefail; sync_bin && sync_units && sync_web && sync_extensions && sync_tick)
   sync_rc=$?
   set -e
   if [ "$sync_rc" -ne 0 ]; then
-    # Restore prior symlinks and re-sync bin/units/web/tick so a failed sync never leaves mutated files or flipped pointers.
+    # Restore prior symlinks and re-sync bin/units/web/extensions/tick so a failed sync never leaves mutated files or flipped pointers.
     if [ -n "$old_cur" ]; then swap_link "$root" "current" "$old_cur" || true; else rm -f "$root/current"; fi
     if [ -n "$old_prev" ]; then swap_link "$root" "previous" "$old_prev" || true; else rm -f "$root/previous"; fi
+    local failed_rel_abs
+    failed_rel_abs=$(resolve_rel_target "$new_target")
     if [ -n "$old_cur" ] && [ -d "$(resolve_rel_target "$old_cur")" ]; then
       sync_bin || true
       BOT_INSTALL_NO_SYSTEMCTL=1 sync_units || true
       sync_web || true
+      sync_extensions "$failed_rel_abs" || true
       sync_tick || true
     else
       prune_dangling_web_links || true
+      if [ "$do_ext" = 1 ] && [ -n "$ext_dir" ] && [ -d "$ext_dir" ] && [ -d "$failed_rel_abs/kit/omp-extensions" ]; then
+        local ef ename edst
+        for ef in "$failed_rel_abs"/kit/omp-extensions/*.ts; do
+          [ -f "$ef" ] || continue
+          ename=$(basename "$ef")
+          edst="$ext_dir/$ename"
+          if [ -f "$edst" ] && [ ! -L "$edst" ] && cmp -s "$ef" "$edst"; then
+            rm -f "$edst" || true
+          fi
+        done
+      fi
       if [ -d "$bin_dir" ]; then
         local p ltarget
         for p in "$bin_dir"/*; do

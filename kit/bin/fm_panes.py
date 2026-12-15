@@ -67,7 +67,12 @@ TERMINAL_NONRETRYABLE_ERR = re.compile(
     r"|maximum context length",
     re.I,
 )
-E2BIG_AGY_RE = re.compile(r"\bE2BIG\b.*\bagy\b", re.I)
+# Matches Linux posix_spawn E2BIG crashes when launching Antigravity CLI (`agy`), in either order (matches src/jobs/omp.ts).
+E2BIG_AGY_RE = re.compile(
+    r"(?:\bE2BIG\b[\s\S]*(?:posix_spawn|argument list too long|antigravity-cli|\bagy\b)"
+    r"|(?:posix_spawn|argument list too long|antigravity-cli|\bagy\b)[\s\S]*\bE2BIG\b)",
+    re.I,
+)
 # Transient network/5xx errors that src/jobs/stall.ts auto-continues at 2 min; non-E2BIG turn-1 watchdog skips these.
 TURN1_TRANSIENT_RE = re.compile(
     r"\b5\d\d\b|overloaded|server[_ ]error|service[_ ]unavailable|bad gateway|gateway timeout"

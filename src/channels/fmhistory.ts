@@ -1,6 +1,6 @@
 /**
  * One-time FIRSTMATE history sweep (owner 2026-11-14, card fm-clean-channel; choice "📦 Archive first, then delete",
- * https://discord.com/channels/1450000000008388608/1450000000717225984/1450000000738197504).
+ * https://discord.com/channels/1450000000008388608/1450000000738197504/1450000000759169024).
  * Pure plan: which old FIRSTMATE messages stay, which are deleted, and which are first copied to the archive channel.
  * scripts/fm-history-sweep.ts does the Discord calls.
  */
@@ -29,7 +29,7 @@ export type HCtx = {
   present?: Set<string>;
   /** A control whose target is gone (Stop of an ended job, a closed pane, Crown login while Crown is off). */
   deadControl?: (customId: string, at: number, text: string) => boolean;
-  /** Owner 2026-11-15 (msg 1450000000809500672): FIRSTMATE keeps only the live Master queue and still-open asks.
+  /** Owner 2026-11-15 (msg 1450000000830472192): FIRSTMATE keeps only the live Master queue and still-open asks.
    *  Every other message is copied, then deleted, whatever it answers. Needs archive mode. */
   all?: { liveBoard: Set<string>; keepIds: Set<string>; keepAfter: number };
 };

@@ -111,9 +111,9 @@ def notify(summary):
 
 
 def _e2big_preflight_env_args(cwd, prompt_text, *, env=None, home=None, now_ms=None, dry=False):
-    """Card fix-agy-e2big-0005-live: if the sweep session's default model is antigravity-cli/* and
-    context + prompt bytes >= threshold (default 80 KB), return `--env OMP_AUTOSTART_ARGS=--model anthropic/claude-opus-5-5`
-    when Anthropic quota is open. Never raises."""
+    """Card neon-first-e2big-root-fix: optional opt-in E2BIG context preflight (default 0 = disabled; enable via
+    FM_SPAWN_E2BIG_CONTEXT_MAX_BYTES > 0). When enabled and context + prompt bytes >= threshold for antigravity-cli/*,
+    returns `--env OMP_AUTOSTART_ARGS=--model anthropic/claude-opus-5-5` if Anthropic quota is open. Never raises."""
     try:
         kit_bin = os.path.dirname(os.path.realpath(__file__))
         if kit_bin not in sys.path:

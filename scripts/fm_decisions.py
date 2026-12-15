@@ -15,7 +15,7 @@ ANY_HEAD = re.compile(r"^\s{0,3}(?:#{1,6}\s|\*\*[^*]+\*\*\s*$)", re.M)
 NONE_TXT = re.compile(r"^\s*(?:[-*]\s*)?(?:none|n/?a|no(?:thing| open)?(?: decisions?| questions?)?(?: open| needed| left)?)\s*\.?\s*$", re.I)
 BULLET = re.compile(r"^\s{0,3}(?:[-*+]|\d+[.)])\s+(.*\S)")
 OTHER = "✏️ Other (type or dictate a reply)"
-# Card fm-menu-real-options (owner 2026-11-29, msg 1450000001174405120): the old default "Accept as written" did not say
+# Card fm-menu-real-options (owner 2026-11-29, msg 1450000001195376640): the old default "Accept as written" did not say
 # what was written or what a tap does. A menu shows the choices the card or receipt names (options_for); only when it
 # names none, the default labels say what happens, with a description line under each.
 GO_AHEAD = {"label": "Yes: go ahead as the question text says",

@@ -70,31 +70,38 @@ with tempfile.TemporaryDirectory() as home:
         check("sweep-task.md forbids raw herdr tab create and removes manual job overwrite",
               "herdr tab create --workspace" not in doc_text and 'Then `fm field <id> job "<tab label>"`' not in doc_text)
 
-    # 3. firstmate-sweep E2BIG preflight switches to Opus when context + prompt >= 80 KB and Claude is open
+    # 3. firstmate-sweep E2BIG context preflight defaults to 0 (disabled; card neon-first-e2big-root-fix),
+    # and switches to Opus only when FM_SPAWN_E2BIG_CONTEXT_MAX_BYTES is explicitly enabled.
     cfg_path = os.path.join(home, ".omp", "agent", "config.yml")
-    _write(cfg_path, "modelRoles:\n  default: antigravity-cli/gemini-4-neon:xhigh\n")
+    _write(cfg_path, "modelRoles:\n  default: antigravity-cli/gemini-4-neon:high\n")
     _write(os.path.join(home, ".omp", "agent", "AGENTS.md"), "x" * 76_000)
     # Host ~/.claude/CLAUDE.md must NOT be counted
     _write(os.path.join(home, ".claude", "CLAUDE.md"), "h" * 50_000)
     prov_path = os.path.join(fm_dir, "providers.json")
     _write(prov_path, json.dumps(_providers_doc(10)))
     env_t = {"FM_SPAWN_OMP_CONFIG": cfg_path, "FM_PROVIDERS_JSON": prov_path, "FM_NEON_LANE_JSON": os.path.join(home, "no-lane.json")}
+    env_80k = {**env_t, "FM_SPAWN_E2BIG_CONTEXT_MAX_BYTES": "80000"}
 
-    # 76 KB + 1 KB prompt = 77 KB < 80 KB -> stays on default Antigravity
-    env_args_small, info_small = mod._e2big_preflight_env_args(fm_dir, "a" * 1_000, env=env_t, home=home, dry=True)
+    # Default (threshold unset = 0): even >121 KB context + prompt stays on Neon high
+    env_args_def, info_def = mod._e2big_preflight_env_args(fm_dir, "a" * 50_000, env=env_t, home=home, dry=True)
+    check("firstmate-sweep keeps default Neon when threshold unset even above 121 KB",
+          env_args_def == [] and info_def is None, f"got={env_args_def} info={info_def}")
+
+    # Explicit 80 KB threshold: 76 KB + 1 KB prompt = 77 KB < 80 KB -> stays on default Antigravity
+    env_args_small, info_small = mod._e2big_preflight_env_args(fm_dir, "a" * 1_000, env=env_80k, home=home, dry=True)
     check("firstmate-sweep keeps default below 80 KB (ignoring ~/.claude/CLAUDE.md)",
           env_args_small == [] and info_small is None, f"got={env_args_small} info={info_small}")
 
-    # 76 KB + 5 KB prompt = 81 KB >= 80 KB -> switches to Opus
-    env_args_big, info_big = mod._e2big_preflight_env_args(fm_dir, "a" * 5_000, env=env_t, home=home, dry=True)
-    check("firstmate-sweep switches to Opus when context + prompt >= 80 KB",
+    # Explicit 80 KB threshold: 76 KB + 5 KB prompt = 81 KB >= 80 KB -> switches to Opus
+    env_args_big, info_big = mod._e2big_preflight_env_args(fm_dir, "a" * 5_000, env=env_80k, home=home, dry=True)
+    check("firstmate-sweep switches to Opus when explicit 80 KB threshold exceeded",
           env_args_big == ["--env", "OMP_AUTOSTART_ARGS=--model anthropic/claude-opus-5-5"]
           and isinstance(info_big, dict) and info_big.get("reason") == "e2big_preflight_fallback",
           f"got={env_args_big} info={info_big}")
 
-    # Exhausted Anthropic -> skips fallback
+    # Exhausted Anthropic -> skips fallback under explicit 80 KB threshold
     _write(prov_path, json.dumps(_providers_doc(100)))
-    env_args_exh, info_exh = mod._e2big_preflight_env_args(fm_dir, "a" * 5_000, env=env_t, home=home, dry=True)
+    env_args_exh, info_exh = mod._e2big_preflight_env_args(fm_dir, "a" * 5_000, env=env_80k, home=home, dry=True)
     check("firstmate-sweep skips fallback when Anthropic quota is exhausted",
           env_args_exh == [] and isinstance(info_exh, dict) and info_exh.get("reason") == "e2big_preflight_skipped",
           f"got={env_args_exh} info={info_exh}")

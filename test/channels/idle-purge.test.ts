@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // Card channel-purge-stuck (owner 2026-11-07): the daily idle purge deleted nothing (428 held). The 40-channel gate of
-// 2026-11-01 was still in the code although the 2026-11-05 rule (msg 1450000000436207616) superseded it, and every
+// 2026-11-01 was still in the code although the 2026-11-05 rule (msg 1450000000457179136) superseded it, and every
 // channel whose session daily-skill-bot's cost cap left unsampled waited forever for a marker. Empty stack categories
 // were not deleted either. These tests pin the new rule.
 
@@ -317,7 +317,7 @@ print(json.dumps({"code": code, "out": buf.getvalue(), "calls": calls}))
   expect(runPy(home, `print(json.dumps(pa.relink_pass([{"id": "x", "src": "https://discord.com/channels/1/1450000000041943040/2"}], "", set())))`)).toContain("the guild channel list is empty");
 }, 30_000);
 
-// Card vertex-discord-consolidate (owner 2026-11-15, msg 1450000000817889280): finished Vertex channels go after 2 idle
+// Card vertex-discord-consolidate (owner 2026-11-15, msg 1450000000838860800): finished Vertex channels go after 2 idle
 // days so the stack fits in one category; other stacks keep 7 days.
 test("stack idle days: config mirror.stackIdleDays shortens the idle rule for that stack's categories only", () => {
   const home = tempDir("idle-stack-");

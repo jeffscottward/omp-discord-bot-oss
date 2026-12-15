@@ -528,14 +528,17 @@ def effective_worker_model(sargs):
     return JOB_SAFE_MODEL
 
 
-E2BIG_CONTEXT_MAX_BYTES_DEFAULT = 80_000
-
-
 def _e2big_mod():
     if HERE not in sys.path:
         sys.path.insert(0, HERE)
     import fm_e2big
     return fm_e2big
+
+
+try:
+    E2BIG_CONTEXT_MAX_BYTES_DEFAULT = _e2big_mod().E2BIG_CONTEXT_MAX_BYTES_DEFAULT
+except ModuleNotFoundError:
+    E2BIG_CONTEXT_MAX_BYTES_DEFAULT = 0
 
 
 def _e2big_context_threshold(env=None):
@@ -598,10 +601,11 @@ def _estimate_initial_prompt_bytes(task, args, p, stack, fresh_info=None, gaps=N
 
 
 def e2big_preflight_model(stack, model, cwd, *, prompt_bytes=0, probe=True, now_ms=None, env=None, home=None, resolved_sargs=None):
-    """Card dead-channel-e2big-error-guard & fix-agy-e2big-0005-live: for rig-local spawns, if the effective model
-    is antigravity-cli/* and combined context + prompt bytes >= threshold (default 80 KB -> posix_spawn agy > 128 KiB
-    MAX_ARG_STRLEN risk), fall back to JOB_SAFE_MODEL (anthropic/claude-opus-5-5) when Anthropic quota is open.
-    Returns (selected_model, info_dict_or_None)."""
+    """Card neon-first-e2big-root-fix (supersedes 80 KB default from fix-agy-e2big-0005-live): optional opt-in
+    context-byte pre-flight guard (default 0 = disabled, since OMP 19.x sends system prompts over ACP stdin and
+    `e2big-env-guard.ts` scrubs >120 KiB `.env` vars). When `FM_SPAWN_E2BIG_CONTEXT_MAX_BYTES` > 0 and combined
+    context + prompt bytes >= threshold for antigravity-cli/*, falls back to JOB_SAFE_MODEL when Anthropic quota
+    is open. Returns (selected_model, info_dict_or_None)."""
     threshold = _e2big_context_threshold(env)
     if threshold <= 0 or not cwd:
         return model, None

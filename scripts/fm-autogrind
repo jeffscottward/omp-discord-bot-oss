@@ -2,7 +2,7 @@
 """fm-autogrind: start the next planned, then backlog, card when a stack has a free job slot (card fm-autogrind).
 
 Owner 2026-11-07 picked "Yes: planned, then backlog"
-(https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000490733568): when a stack has a free
+(https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000511705088): when a stack has a free
 slot, start the next planned card (highest priority first); when no planned card is left, pull the next backlog card.
 
 Runs as the fm-tick step `autogrind` (every 2 min since 2026-11-25, stage 2: after fm-autoclear, in parallel with fm-audit and spawnq,
@@ -82,7 +82,7 @@ import fm_releasable  # noqa: E402  releasable-card auto-check & dark-infographi
 import fm_retarget  # noqa: E402  hold blockedBy unblock on active orphan-pr-* and pending Boat MR (card autoclear-boat-mr-retarget-race)
 import fm_disk  # noqa: E402  proactive rig root disk headroom guard (card job-stall-sigbus-zombie-pane-audit)
 HOME = os.path.expanduser("~")
-OWNER_RULE = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000490733568"
+OWNER_RULE = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000511705088"
 
 
 def _load_spawn():
@@ -535,7 +535,7 @@ ARM_REF = re.compile(
 )
 
 
-# Card orphan-followup-pr-heal (owner 2026-11-19, https://discord.com/channels/1450000000008388608/1450000000612368384/1450000000876609536):
+# Card orphan-followup-pr-heal (owner 2026-11-19, https://discord.com/channels/1450000000008388608/1450000000633339904/1450000000897581056):
 # the skip rules judge the card's real actions, not the screen text a copy task quotes. A quoted string ("..." or “...”;
 # backticks are commands and always stay) or a wide (4+ column) markdown table row is cut from the task text before the ACTION rules run, unless it names a real engine
 # (ENGINE_ONLY), an arm script (ARM_REF) or an order action (QUOTE_KEEP): those stay, so a quoted or tabled real engine
@@ -1783,7 +1783,7 @@ def _hit_cond_gate(ctx, text, time_wait_cleared):
 
 
 # ---------------------------------------------------------------- full hold list (card flow-unblock-engine, 2026-11-26)
-# Owner 2026-11-26 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001082130432): every hold
+# Owner 2026-11-26 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001103101952): every hold
 # of a card, not only the first, with evidence. Each `return "<reason>"` of skip_reason/after_risk is guarded by
 # `_gate(ctx, "<rule id>")`. In a normal run ctx has no "waive" key: _gate is always True and the start decision is the
 # same as before. gates_of() runs skip_reason again with the rule ids found so far waived ("peel"): the list is the
@@ -3323,7 +3323,7 @@ def skip_reason(c, ctx):
     # exec-engine deploys).
     if declared in RISK_SKIP and _gate(ctx, "risk-declared"):
         return RISK_SKIP[declared]
-    # Owner 2026-11-16 (https://discord.com/channels/1450000000008388608/1450000000826277888/1450000000834666496):
+    # Owner 2026-11-16 (https://discord.com/channels/1450000000008388608/1450000000847249408/1450000000855638016):
     # non-engine RemoteVPS service deploys (risk service-deploy, released) may auto-start, but never a restart or deploy
     # in market hours: start such a job only when fm_gates.service_start_ok says so (after the close, early morning
     # after a trading day, any time on a weekend or NYSE holiday; card flow-unblock-engine).
@@ -3333,7 +3333,7 @@ def skip_reason(c, ctx):
     if declared == "service-deploy" and not svc_rec and _gate(ctx, "svc-release"):
         return "service deploy waits for the owner's release (autostart)" if not auto_ok else \
             "service deploy waits: autostart has no host release record (FIRSTMATE: fm field <id> autostart 1 on the host)"
-    # Owner 2026-11-26 (card fm-isolate-rig-ingest-profile, https://discord.com/channels/1450000000008388608/1450000001065353216/1450000001069547520):
+    # Owner 2026-11-26 (card fm-isolate-rig-ingest-profile, https://discord.com/channels/1450000000008388608/1450000001086324736/1450000001090519040):
     # a rig OpenBB ingest install (risk ingest-install) runs in the ingest-install sandbox (openbb.env, openbb-key,
     # ssh remotevps). Like a service deploy it needs a release (autostart: the owner, or an agent decision with a 🤖 line
     # under that owner answer), so a risk word alone grants no RemoteVPS access. Security review: only the card's own
@@ -3366,7 +3366,7 @@ def skip_reason(c, ctx):
     crown_src = fm_releasable.scrub_non_crown_repo_lists(CROWN_NOTE.sub(" ¦ ", raw), c)
     if _hit(ctx, CROWN, crown_src) and _gate(ctx, "crown"):  # Crown and arm scripts read the uncut text (review round 7)
         return "Crown (disabled)"
-    # Owner 2026-11-15 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000813694976):
+    # Owner 2026-11-15 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000834666496):
     # trading code/research cards with `autostart` may start; orders, arming, engine deploys, secrets, Crown and
     # destructive work still skip below. Such cards get the strict Vertex order, arming and deploy checks.
     # Card autogrind-starve-1116 (review round 5): a trusted card (released + risk code/research) skips ONLY the
@@ -3454,7 +3454,7 @@ def skip_reason(c, ctx):
         if isinstance(ctx.get("explain"), dict):
             ctx["explain"]["hit"] += f" + «{eng}»"
         return "trading engine deploy"
-    # Owner 2026-11-26 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001111490560): a
+    # Owner 2026-11-26 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001132462080): a
     # worker's own blocked receipt in the note ("no anthropic credentials exist here" on Boat) reports where the last
     # run failed; it is no request for a secret, so the secrets rule skips that receipt text.
     if (any(SECRET_TAGS.match(t) for t in tg) or secrets_hit(ctx, RECEIPT_NOTE.sub(" ¦ ", risk))) and "secrets" not in armed_approved and _gate(ctx, "secrets"):
@@ -3713,7 +3713,7 @@ def pick(cards, ctx, free):
 
 
 # ---------------------------------------------------------------- stale-setup check (owner addendum 2026-11-07)
-# Owner (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000494927872): "If a card or an
+# Owner (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000515899392): "If a card or an
 # item is making an assumption of a previous setup that we had that no longer exists, then flag that for a question
 # for me to answer and include the context, because these might be old items that I don't even remember asking for."
 
@@ -4506,7 +4506,7 @@ def free_slots(cards, conf, all_panes, lanes=None, neon_open=True, boat_claude_o
     return out, detail
 
 # ---------------------------------------------------------------- Neon lane (card autogrind-dual-model-throughput)
-# Owner 2026-11-22 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000968884224): use Claude
+# Owner 2026-11-22 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000989855744): use Claude
 # and the free Gemini 4 Neon promo model at the same time. Code/UI cards may run on Neon when the Claude lane is full;
 # review, research and trading-method work stays on Claude. A Neon quota error pauses only the Neon lane.
 NEON_PAUSE = os.path.join(STATE, "neon-lane.json")
@@ -4680,7 +4680,7 @@ def pause_neon(conf, why, until_ms, now, group=None):
                 f"{fm_agquota.active_model(models, new, now)}")
         return
     until_ms = lane_until
-    # Owner 2026-11-25 (msg 1450000001044381696): Boat is never blocked. A Neon quota pause closes only the Neon
+    # Owner 2026-11-25 (msg 1450000001065353216): Boat is never blocked. A Neon quota pause closes only the Neon
     # lane (NEON_PAUSE); it no longer writes boat.off, so the Boat Claude lane stays open.
     if lane_until <= lane_before:  # the lane was already closed at least this long
         return
@@ -4995,7 +4995,7 @@ def set_active_neon_model(conf, now_ms=None):
 
 
 def neon_lane_pick(conf, dry_run=False, probe=None, now_ms=None, quota=None, real=None, anthropic_usage=None):
-    """(open, why, flags). Card lane-auto-group-switch (owner 2026-11-26, msg 1450000001073741824): try the lane models
+    """(open, why, flags). Card lane-auto-group-switch (owner 2026-11-26, msg 1450000001094713344): try the lane models
     (neonModels, preference order) and set conf["neonModel"] to the first one whose quota group is open, so this run's
     lane starts use it. The lane is closed only when every model's group is closed (all pool accounts used up).
     Card ag-disabled-fallback-anthropic (owner 2026-12-02): when an Antigravity model hits an account-disabled / ToS
@@ -7975,7 +7975,7 @@ def selftest():
                                                   {**base, "stack": "infra"}), want)
     check("crown raw note", why(n="Check the Crown login page, not staging " + "x" * 20), "Crown (disabled)")
     check("trading stack", why(stack="trading"), "trading stack (never auto-started)")
-    # Owner 2026-11-15 (msg 1450000000813694976): autostart lets trading code/research cards through the stack rule only.
+    # Owner 2026-11-15 (msg 1450000000834666496): autostart lets trading code/research cards through the stack rule only.
     check("trading stack autostart code", why(stack="trading", autostart="1", t="Add payoff chart to the lab page"), None)
     check("trading stack autostart orders", why(stack="trading", autostart="1", n="Then place live orders on IBKR " + "x" * 20),
           "trading orders/arming")
@@ -8610,7 +8610,7 @@ def selftest():
         check("quota watch sets planned --from running",
               [a[2] for a in acts if a[1] == "set" and a[-2:] == ["--from", "running"]], ["bq", "lq"])
         check("quota pause until reset", (SP._json(NEON_PAUSE, {})["groups"]["all"]["pausedUntilMs"], sent), (54 * 60_000, ["neon-lane"]))
-        # Owner 2026-11-25 (msg 1450000001044381696): a Neon quota pause never writes boat.off; the clear path is still
+        # Owner 2026-11-25 (msg 1450000001065353216): a Neon quota pause never writes boat.off; the clear path is still
         # tested with a flag that an older run (or fm-boat-worker) left behind.
         check("boat.off not written by a Neon pause", os.path.exists(BOAT_OFF), False)
         with open(BOAT_OFF, "w") as f:
@@ -8672,7 +8672,7 @@ def selftest():
         check("quota watch: Boat Fable-card hit requeued",
               quota_watch(_cq, fcards, qp, read=txt.get, act=[].append, now_ms=0, quota=gem_empty), ["bf"])
         st4 = SP._json(NEON_PAUSE, {})
-        # Owner 2026-11-25 (msg 1450000001044381696): Boat is never blocked, so no boat.off and no boat-quota alert.
+        # Owner 2026-11-25 (msg 1450000001065353216): Boat is never blocked, so no boat.off and no boat-quota alert.
         check("quota watch: Boat hit -> CLI's empty group (Gemini, to its reset), Claude lane open; Boat not paused",
               (sorted(st4["groups"]), st4["groups"]["gemini"]["pausedUntilMs"], os.path.exists(BOAT_OFF),
                list(sent[n2:]),

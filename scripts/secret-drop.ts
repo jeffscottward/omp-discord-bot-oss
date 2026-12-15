@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Owner 2026-10-23 (Discord UX item 2): ask the owner for a token without it passing through Discord or a model.
-// Standing rule 2026-11-24: default channel is <#1450000001023410176> (🔐-auth-drops).
+// Standing rule 2026-11-24: default channel is <#1450000001044381696> (🔐-auth-drops).
 //   secret-drop --name "TaHoma token" --dest ~/.config/tahoma/token [--channel <name|id>] [--overwrite] [--ttl-min 60] [--wait] [--no-wait] [--card <id>]
 // The job's Herdr pane ($HERDR_PANE_ID) and --card are sent along, so the owner's replies in 🔐-auth-drops
 // (text, screenshots) come back to this job (card fm-12h-triage).

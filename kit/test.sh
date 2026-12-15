@@ -73,6 +73,7 @@ if has node; then
 else s "node --check" "node not installed"; fi
 if has bun; then
   for f in server.ts daily.ts; do t "bun build reminders-inbox/$f" bun build --target=bun "$KIT/reminders-inbox/$f" --outdir "$SCRATCH/bunout-$f"; done
+  for f in "$KIT"/omp-extensions/*.ts; do [ -f "$f" ] && t "bun build omp-extensions/$(basename "$f")" bun build --target=bun "$f" --outdir "$SCRATCH/bunout-ext-$(basename "$f")"; done
   t "reminders daily digest (dry run)" bun "$KIT/reminders-inbox/daily.ts" --dry-run
 else s "bun build" "bun not installed"; fi
 
@@ -140,8 +141,11 @@ t "build-index.py" sh -c "python3 '$KIT/dashboard/build-index.py' && python3 -c 
 t "fm-autoclear --dry-run" python3 "$KIT/bin/fm-autoclear" --dry-run
 t "firstmate-sweep --dry-run" python3 "$KIT/bin/firstmate-sweep" --dry-run
 t "fm-notify --dry-run" sh -c "python3 '$KIT/bin/fm-notify' --dry-run --kind test --summary 'kit self-test' | grep -q '\"channel\"'"
-t "install.sh --check passes when installed commands match kit/bin" sh -c "d='$SCRATCH/chk'; mkdir -p \$d && cp -p '$KIT/bin/fm' \$d/fm && OMP_KIT_ENV=/dev/null FM_DIR='$FM' '$KIT/install.sh' --check --prefix \$d >/dev/null"
-t "install.sh --check fails on a drifted copy" sh -c "d='$SCRATCH/chk2'; mkdir -p \$d && echo '# host edit' > \$d/fm && ! OMP_KIT_ENV=/dev/null FM_DIR='$FM' '$KIT/install.sh' --check --prefix \$d 2>/dev/null"
+t "install.sh --check passes when installed commands match kit/bin" sh -c "d='$SCRATCH/chk'; mkdir -p \$d && cp -p '$KIT/bin/fm' \$d/fm && OMP_KIT_ENV=/dev/null FM_DIR='$FM' OMP_EXTENSIONS_DIR='$SCRATCH/no-ext' '$KIT/install.sh' --check --prefix \$d >/dev/null"
+t "install.sh --check fails on a drifted copy" sh -c "d='$SCRATCH/chk2'; mkdir -p \$d && echo '# host edit' > \$d/fm && ! OMP_KIT_ENV=/dev/null FM_DIR='$FM' OMP_EXTENSIONS_DIR='$SCRATCH/no-ext' '$KIT/install.sh' --check --prefix \$d 2>/dev/null"
+t "install.sh --check passes when installed omp-extensions match" sh -c "d='$SCRATCH/chk-ext-ok'; e='$SCRATCH/ext-ok'; mkdir -p \$d \$e && cp -p '$KIT'/omp-extensions/*.ts \$e/ && OMP_KIT_ENV=/dev/null FM_DIR='$FM' OMP_EXTENSIONS_DIR=\$e '$KIT/install.sh' --check --prefix \$d >/dev/null"
+t "install.sh --check fails on drifted omp-extension" sh -c "d='$SCRATCH/chk-ext-drift'; e='$SCRATCH/ext-drift'; mkdir -p \$d \$e && cp -p '$KIT'/omp-extensions/*.ts \$e/ && echo '// drift' >> \$e/e2big-env-guard.ts && ! OMP_KIT_ENV=/dev/null FM_DIR='$FM' OMP_EXTENSIONS_DIR=\$e '$KIT/install.sh' --check --prefix \$d 2>/dev/null"
+t "install.sh --check fails on symlinked omp-extension" sh -c "d='$SCRATCH/chk-ext-sym'; e='$SCRATCH/ext-sym'; mkdir -p \$d \$e && cp -p '$KIT'/omp-extensions/*.ts \$e/ && ln -sfn '$KIT/omp-extensions/e2big-env-guard.ts' \$e/e2big-env-guard.ts && ! OMP_KIT_ENV=/dev/null FM_DIR='$FM' OMP_EXTENSIONS_DIR=\$e '$KIT/install.sh' --check --prefix \$d 2>/dev/null"
 if has systemctl || has herdr; then
   # build-running.py only reads (herdr pane list, systemctl --user show); it writes running.json in the scratch folder.
   t "build-running.py" sh -c "timeout 120 python3 '$KIT/dashboard/build-running.py' && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert \"services\" in d and d[\"hostLabel\"]' '$FM/running.json'"

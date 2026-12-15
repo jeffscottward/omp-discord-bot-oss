@@ -43,8 +43,8 @@ import { checkAnthropicQuotaAvailable } from "../providers/usage.ts";
 export const ANTIGRAVITY_DISABLED_FALLBACK_MODEL = "anthropic/claude-opus-5-5";
 /** Matches Antigravity account-disabled / Terms-of-Service errors. */
 export const ANTIGRAVITY_DISABLED_RE = /disabled in this account|temporarily disabled|violation of terms of service/i;
-/** Default combined context + prompt byte ceiling before antigravity-cli/* falls back to Opus (matches scripts/fm_e2big.py). */
-export const E2BIG_CONTEXT_MAX_BYTES_DEFAULT = 80_000;
+/** Default combined context + prompt byte ceiling before antigravity-cli/* falls back to Opus (0 = disabled by default; matches scripts/fm_e2big.py). */
+export const E2BIG_CONTEXT_MAX_BYTES_DEFAULT = 0;
 /** Matches Linux posix_spawn E2BIG crashes when launching Antigravity CLI (`agy`), in either order. */
 export const ANTIGRAVITY_E2BIG_RE =
   /(?:\bE2BIG\b[\s\S]*(?:posix_spawn|argument list too long|antigravity-cli|\bagy\b)|(?:posix_spawn|argument list too long|antigravity-cli|\bagy\b)[\s\S]*\bE2BIG\b)/i;

@@ -1,6 +1,6 @@
 /**
  * Discord (notably iOS) shows a masked link `[label](<url>)` as raw markdown when the label holds an emoji.
- * Owner 2026-10-23 (needsyou linkLabel) and again 2026-11-07 (msg 1450000000461373440): a hard-coded
+ * Owner 2026-10-23 (needsyou linkLabel) and again 2026-11-07 (msg 1450000000482344960): a hard-coded
  * card-box-emoji Card link bypassed the per-label sanitizer. This is the send-boundary guard: every outgoing text
  * passes through it, so no emoji ever sits inside a masked-link label, whoever built the string.
  */

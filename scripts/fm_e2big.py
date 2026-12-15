@@ -7,7 +7,12 @@ import os
 import re
 import sys
 
-E2BIG_CONTEXT_MAX_BYTES_DEFAULT = 80_000
+# Card neon-first-e2big-root-fix: OMP 19.x sends system prompts to agy over ACP stdin, not argv.
+# Real E2BIG crashes came from oversized `<cwd>/.env` values (>128 KiB MAX_ARG_STRLEN), now scrubbed
+# at OMP startup by `kit/omp-extensions/e2big-env-guard.ts`. Default context preflight is 0 (off);
+# set `FM_SPAWN_E2BIG_CONTEXT_MAX_BYTES=<N>` to re-enable an explicit ceiling, while runtime E2BIG
+# retry in `src/jobs/omp.ts` and `kit/bin/fm-stallheal` remains active as a safety net.
+E2BIG_CONTEXT_MAX_BYTES_DEFAULT = 0
 JOB_SAFE_MODEL = "anthropic/claude-opus-5-5"
 
 _GLOBAL_CONTEXT_FILES = ("AGENTS.md", "CLAUDE.md", "GEMINI.md")

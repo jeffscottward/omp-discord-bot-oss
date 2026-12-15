@@ -1,12 +1,12 @@
 {
   "root": "src",
-  "moduleCount": 221,
-  "edgeCount": 607,
+  "moduleCount": 222,
+  "edgeCount": 612,
   "cycles": [],
   "monolithsOver500": [
     {
       "path": "src/main.ts",
-      "lines": 9077
+      "lines": 9081
     },
     {
       "path": "src/mirror/mirror.ts",
@@ -117,12 +117,12 @@
       "lines": 679
     },
     {
-      "path": "src/jobs/heartbeat.ts",
+      "path": "src/board/finishedjobs.ts",
       "lines": 659
     },
     {
-      "path": "src/board/finishedjobs.ts",
-      "lines": 655
+      "path": "src/jobs/heartbeat.ts",
+      "lines": 659
     },
     {
       "path": "src/format/outbound.ts",
@@ -176,7 +176,7 @@
   "clusters": {
     "src": {
       "modules": 5,
-      "lines": 10501
+      "lines": 10505
     },
     "src/ask": {
       "modules": 21,
@@ -184,7 +184,7 @@
     },
     "src/board": {
       "modules": 24,
-      "lines": 7973
+      "lines": 7977
     },
     "src/channels": {
       "modules": 12,
@@ -195,8 +195,8 @@
       "lines": 3902
     },
     "src/format": {
-      "modules": 16,
-      "lines": 3275
+      "modules": 17,
+      "lines": 3349
     },
     "src/jobs": {
       "modules": 25,
@@ -250,7 +250,7 @@
   "topFanIn": [
     {
       "path": "src/config.ts",
-      "fanIn": 30,
+      "fanIn": 31,
       "fanOut": 3,
       "lines": 559
     },
@@ -342,9 +342,9 @@
   "topFanOut": [
     {
       "path": "src/main.ts",
-      "fanOut": 149,
+      "fanOut": 150,
       "fanIn": 0,
-      "lines": 9077
+      "lines": 9081
     },
     {
       "path": "src/board/masterqueue-render.ts",
@@ -800,12 +800,13 @@
     {
       "path": "src/board/finishedjobs.ts",
       "cluster": "src/board",
-      "lines": 655,
+      "lines": 659,
       "imports": [
         "src/board/jobstart.ts",
         "src/board/masterqueue-types.ts",
         "src/format/linkvalidate.ts",
-        "src/format/mention.ts"
+        "src/format/mention.ts",
+        "src/format/reportimages.ts"
       ],
       "importedBy": [
         "src/main.ts"
@@ -1235,6 +1236,7 @@
         "src/core/turbo-log.ts",
         "src/format/attach.ts",
         "src/format/outbound.ts",
+        "src/format/reportimages.ts",
         "src/http.ts",
         "src/jobs/heartbeat.ts",
         "src/jobs/omp.ts",
@@ -1438,6 +1440,7 @@
       ],
       "importedBy": [
         "src/board/finishedjobs.ts",
+        "src/format/reportimages.ts",
         "src/http.ts"
       ]
     },
@@ -1524,6 +1527,20 @@
       "importedBy": [
         "src/main.ts",
         "src/router/fastroute.ts"
+      ]
+    },
+    {
+      "path": "src/format/reportimages.ts",
+      "cluster": "src/format",
+      "lines": 74,
+      "imports": [
+        "src/config.ts",
+        "src/format/linkvalidate.ts",
+        "src/security/sandbox.ts"
+      ],
+      "importedBy": [
+        "src/board/finishedjobs.ts",
+        "src/main.ts"
       ]
     },
     {
@@ -2045,7 +2062,7 @@
     {
       "path": "src/main.ts",
       "cluster": "src",
-      "lines": 9077,
+      "lines": 9081,
       "imports": [
         "src/ask/answershadow.ts",
         "src/ask/approvals.ts",
@@ -2101,6 +2118,7 @@
         "src/format/outbound.ts",
         "src/format/picturegate.ts",
         "src/format/replytail.ts",
+        "src/format/reportimages.ts",
         "src/format/tablerender.ts",
         "src/format/tickerlinks.ts",
         "src/http.ts",
@@ -3248,6 +3266,7 @@
       ],
       "importedBy": [
         "src/format/attach.ts",
+        "src/format/reportimages.ts",
         "src/jobs/omp.ts",
         "src/security/hostexec.ts",
         "src/security/secrets.ts",
@@ -3848,6 +3867,11 @@
       "typeOnly": false
     },
     {
+      "from": "src/board/finishedjobs.ts",
+      "to": "src/format/reportimages.ts",
+      "typeOnly": false
+    },
+    {
       "from": "src/board/jobstart.ts",
       "to": "src/board/dashlink.ts",
       "typeOnly": false
@@ -4430,6 +4454,21 @@
     {
       "from": "src/format/replytail.ts",
       "to": "src/providers/provider.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/reportimages.ts",
+      "to": "src/config.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/reportimages.ts",
+      "to": "src/format/linkvalidate.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/reportimages.ts",
+      "to": "src/security/sandbox.ts",
       "typeOnly": false
     },
     {
@@ -5120,6 +5159,11 @@
     {
       "from": "src/main.ts",
       "to": "src/format/replytail.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/format/reportimages.ts",
       "typeOnly": false
     },
     {

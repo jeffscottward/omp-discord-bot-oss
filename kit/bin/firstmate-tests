@@ -6,6 +6,17 @@
 # Usage: firstmate-tests [--alert] [--live]
 #   --alert  after 3 consecutive failed runs, post once per incident to the alerts channel ($OMP_NOTIFY, default fm-notify) + a recovery notice.
 #   --live   browser tests read the live dashboard ($FM_DASHBOARD_URL). Default: FM_TESTS_LIVE=1 in kit.env.
+# v4 mode (card bot-firstmate-tests-v4-runner, plan docs/firstmate-tests-v4-runner/plan.md): the shared runner for the
+# v4 browser suites. firstmate-dashboard scripts/v4-parity.mjs calls it, so the suite run rules live only here.
+#   firstmate-tests --v4 <front> <data> [--suites <dir>] [--only <a,b>] [--timeout <s>] [--out <dir>] [-- <before command...>]
+#   Runs only the *-e2e.cjs suites (v4_loop) against <front>/<data>: no other suites, no live fmdb-sync, no run.lock,
+#   no state files, no alerts. The before command runs (no shell, in the caller's folder) before each attempt; when it
+#   fails the run exits 2.
+#   Output: "ok   v4:<name>[ (flaky: passed on retry)]" or "FAIL v4:<name>" plus its last 40 log lines (4-space indent).
+#   Exit: 0 all pass, 1 a suite failed, 2 usage/setup error or a failed before command.
+#   --out <dir> keeps v4.log and the per-suite OUT/SHOT_DIR folders (shots/<suite>) there after the run.
+#   Callers detect this mode by reading the file (never by running an older release): marker line below.
+# firstmate-tests-v4-protocol: 1
 # Settings: ~/.config/omp-discord/kit.env (FM_DIR, FM_DASHBOARD_URL, FM_TESTS_LIVE, OMP_NOTIFY, PUPPETEER_CORE, CHROME_BIN).
 set -u
 
@@ -24,6 +35,33 @@ kit_env() {
 }
 kit_env
 
+USAGE="usage: firstmate-tests [--alert] [--live]
+       firstmate-tests --v4 <front> <data> [--suites <dir>] [--only <a,b>] [--timeout <s>] [--out <dir>] [-- <before command...>]"
+usage() { [ -n "${1:-}" ] && echo "firstmate-tests: $1" >&2; echo "$USAGE" >&2; exit 2; }
+# Arguments are read before the run lock, so --help and a --v4 run never wait for or skip on the timer's run.
+ARGS=("$@") # the parser shifts; a re-exec of the current release must get every argument
+CALLER_PWD=$PWD # the before command runs here, so its relative paths mean what the caller meant
+ALERT=0; LIVE="${FM_TESTS_LIVE:-0}"; MODE_FLAGS=0
+V4_ONLY=0; V4_FRONT=""; V4_DATA=""; V4_SUITES=""; V4_NAMES=""; V4_OUT=""; V4_OPTS=0; T_LIMIT=240; BEFORE=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --alert) ALERT=1; MODE_FLAGS=1 ;;
+    --live) LIVE=1; MODE_FLAGS=1 ;;
+    --v4) { [ $# -ge 3 ] && [ -n "$2" ] && [ -n "$3" ]; } || usage "--v4 needs <front> <data>"
+      V4_ONLY=1; V4_FRONT=$2; V4_DATA=$3; shift 2 ;;
+    --suites|--only|--timeout|--out) { [ $# -ge 2 ] && [ -n "$2" ]; } || usage "$1 needs a value"
+      case "$1" in --suites) V4_SUITES=$2 ;; --only) V4_NAMES=$2 ;; --timeout) T_LIMIT=$2 ;; --out) V4_OUT=$2 ;; esac
+      V4_OPTS=1; shift ;;
+    --) shift; BEFORE=("$@"); [ ${#BEFORE[@]} -gt 0 ] || usage "-- needs a before command"; V4_OPTS=1; break ;;
+    -h|--help) echo "$USAGE"; exit 0 ;;
+    *) usage "unknown argument: $1" ;;
+  esac
+  shift
+done
+[[ "$T_LIMIT" =~ ^[1-9][0-9]*$ ]] || usage "--timeout must be a positive number of seconds"
+[ "$V4_ONLY" = 1 ] && [ "$MODE_FLAGS" = 1 ] && usage "--alert and --live do not go with --v4"
+[ "$V4_ONLY" = 0 ] && [ "$V4_OPTS" = 1 ] && usage "--suites, --only, --timeout, --out and -- need --v4"
+
 SELF=$(readlink -m "$0" 2>/dev/null || readlink -f "$0" 2>/dev/null || printf '%s' "$0")
 BIN_DIR_RAW=$(dirname "$SELF")
 BIN=$(cd "$BIN_DIR_RAW" 2>/dev/null && pwd) || BIN="$BIN_DIR_RAW"
@@ -35,7 +73,10 @@ WEB_DIR="${REPORTS_WEB_DIR:-$HOME/.local/share/omp-discord/reports-web}"
 HERE="${FM_DIR:-$WEB_DIR/firstmate}"
 STATE="$HOME/.local/state/firstmate-tests"; mkdir -p "$STATE"
 # Single-flight (rig 11-07): a second run while one is active exits 0 without testing.
-exec 9>"$STATE/run.lock"; flock -n 9 || { echo "firstmate-tests already running; skipped"; exit 0; }
+# --v4 runs skip it: a gate run that exits 0 without testing would look like a pass.
+if [ "$V4_ONLY" = 0 ]; then
+  exec 9>"$STATE/run.lock"; flock -n 9 || { echo "firstmate-tests already running; skipped"; exit 0; }
+fi
 # Card unit-firstmate-tests-fix: pin an immutable release directory with a shared flock lease on fd 8
 # while briefly holding shared .install.lock so concurrent bot-install deploys cannot prune this release
 # mid-run. If this release was already pruned before we acquired .install.lock, re-exec current once.
@@ -68,7 +109,7 @@ if [ "$IS_RELEASE" = 1 ]; then
   if { [ ! -d "$TESTS" ] || [ ! -f "$RELEASE_ROOT/INSTALLED_FROM" ]; } && [ -z "${FM_TESTS_REEXEC:-}" ] && [ -x "$LIVE_ROOT/current/kit/bin/firstmate-tests" ]; then
     [ "$HAVE_INSTALL_LOCK" = 1 ] && exec 7>&-
     exec 9>&-
-    exec env FM_TESTS_REEXEC=1 "$LIVE_ROOT/current/kit/bin/firstmate-tests" "$@"
+    exec env FM_TESTS_REEXEC=1 "$LIVE_ROOT/current/kit/bin/firstmate-tests" "${ARGS[@]}"
   fi
   if command -v flock >/dev/null 2>&1 && [ -d "$RELEASE_ROOT" ]; then
     if exec 8<"$RELEASE_ROOT"; then
@@ -77,7 +118,8 @@ if [ "$IS_RELEASE" = 1 ]; then
   fi
   [ "$HAVE_INSTALL_LOCK" = 1 ] && exec 7>&-
 fi
-LOG="$STATE/last.log"; : > "$LOG"
+# --v4 runs keep their log in the run folder, so they never replace the timer's last.log.
+if [ "$V4_ONLY" = 0 ]; then LOG="$STATE/last.log"; : > "$LOG"; fi
 # Card test-tmp-leak (2026-11-01): each run left Chrome profiles and Chrome temp files in /tmp (tmpfs inodes).
 # All tests of a run now write temp files into one folder (TMPDIR) that is removed when the run ends.
 # A later run removes a folder left by a killed run after 6 hours.
@@ -86,27 +128,94 @@ find "$TMP_BASE" -maxdepth 1 -type d -name 'firstmate-tests.*' -mmin +360 -exec 
 RUN_TMP=$(mktemp -d "$TMP_BASE/firstmate-tests.XXXXXX") || exit 2
 export TMPDIR="$RUN_TMP"
 trap 'rm -rf "$RUN_TMP"' EXIT
-trap 'exit 143' TERM
-trap 'exit 130' INT
-ALERT=0; LIVE="${FM_TESTS_LIVE:-0}"
-for a in "$@"; do
-  case "$a" in
-    --alert) ALERT=1 ;;
-    --live) LIVE=1 ;;
-    *) echo "usage: firstmate-tests [--alert] [--live]" >&2; exit 2 ;;
-  esac
-done
+# timeout(1) puts itself and the suite (and its Chrome) in a new process group, so a group kill of this script never
+# reaches them. Attempts run in the background (run_limited) so these traps fire at once; they send the signal to
+# timeout, which passes it to its whole group. Used by the timer and by --v4 runs (firstmate-dashboard v4-parity.mjs).
+CHILD=""
+stop_child() {
+  [ -n "$CHILD" ] || return 0
+  kill -TERM "$CHILD" 2>/dev/null # timeout passes TERM to its group
+  for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$CHILD" 2>/dev/null || break; sleep 0.5; done # max 5 s, then KILL
+  kill -KILL -- "-$CHILD" 2>/dev/null; wait "$CHILD" 2>/dev/null; CHILD=""; }
+trap 'stop_child; exit 143' TERM
+trap 'stop_child; exit 130' INT
+# --out <dir> keeps the v4 log and the screenshots after the run (the gate's --keep); else they go with RUN_TMP.
+if [ "$V4_ONLY" = 1 ]; then
+  V4_OUT_DIR="${V4_OUT:-$RUN_TMP}"
+  mkdir -p "$V4_OUT_DIR" 2>/dev/null && V4_OUT_DIR=$(cd "$V4_OUT_DIR" && pwd) || usage "cannot make --out folder: $V4_OUT"
+  LOG="$V4_OUT_DIR/v4.log"; : > "$LOG"
+fi
 # The browser tests copy the installed app (FM_DIR) when it is there, else the kit copy.
 if [ -z "${FM_WEB_DIR:-}" ] && [ -f "$HERE/app.js" ]; then export FM_WEB_DIR="$HERE"; fi
 fail=(); pass=0
-t() { local name=$1; shift
-  # 8>&- 9>&-: a child that outlives the run (Chrome) must not keep the release lease or run lock.
+# One attempt: run "$@" under the time limit, output to LOG. 8>&- 9>&-: a child that outlives the run (Chrome) must not
+# keep the release lease or run lock.
+run_limited() {
+  local rc
+  timeout -k 10 "$T_LIMIT" "$@" >>"$LOG" 2>&1 8>&- 9>&- </dev/null &
+  CHILD=$!
+  wait "$CHILD"; rc=$?
+  # timeout(1) leads its own group (pgid = its pid): remove what the attempt left behind in that group, as the gate's
+  # runSuite did. A child that called setsid is out of reach: puppeteer starts Chrome that way, and Chrome closes when
+  # the suite gets TERM (lib.cjs exits on SIGTERM, puppeteer closes the browser on exit).
+  kill -KILL -- "-$CHILD" 2>/dev/null
+  CHILD=""
+  return "$rc"; }
+# The before command (--v4 ... -- <cmd>) runs before each attempt with its own time limit; a failure ends the run.
+before() {
+  [ ${#BEFORE[@]} -gt 0 ] || return 0
+  local start rc; start=$(wc -l <"$LOG")
+  echo "---- before: ${BEFORE[*]}" >>"$LOG"
+  run_limited env -C "$CALLER_PWD" "${BEFORE[@]}"; rc=$?
+  [ "$rc" = 0 ] && return 0
+  echo "SETUP ERROR: v4 before command failed (exit $rc); last lines:"
+  tail -n +"$((start + 2))" "$LOG" | tail -n 40 | sed 's/^/    /'
+  exit 2; }
+t() { local name=$1 start; shift
+  start=$(wc -l <"$LOG")
   # One retry: e2e page loads time out under rig load (~20% of runs, random test).
-  if timeout 240 "$@" >>"$LOG" 2>&1 8>&- 9>&-; then pass=$((pass+1)); echo "ok   $name"
-  elif echo "---- retry $name" >>"$LOG" && timeout 240 "$@" >>"$LOG" 2>&1 8>&- 9>&-; then
+  if before && run_limited "$@"; then pass=$((pass+1)); echo "ok   $name"
+  elif echo "---- retry $name" >>"$LOG" && before && run_limited "$@"; then
     pass=$((pass+1)); echo "ok   $name (flaky: passed on retry)"
-  else fail+=("$name"); echo "FAIL $name"; fi
+  else fail+=("$name"); echo "FAIL $name"
+    [ "$V4_ONLY" = 1 ] && tail -n +"$((start + 1))" "$LOG" | tail -n 40 | sed 's/^/    /'
+  fi
   echo "---- end $name" >>"$LOG"; }
+# The v4 suite run rules (also used by firstmate-dashboard scripts/v4-parity.mjs through --v4): link-contract gets
+# "<front>?tab=all" as its argument and no BASE/DATA; every other suite gets BASE=<front> DATA=<data>.
+# Args: <front> <data> <dir> [suite names: run only these]. --v4 runs give each suite its own OUT/SHOT_DIR folder.
+v4_loop() {
+  local front=$1 data=$2 dir=$3 f b extra; shift 3
+  for f in "$dir"/*-e2e.cjs; do
+    [ -f "$f" ] || continue
+    b=$(basename "$f")
+    if [ $# -gt 0 ]; then case " $* " in *" $b "*) ;; *) continue ;; esac; fi
+    extra=()
+    if [ "$V4_ONLY" = 1 ]; then mkdir -p "$V4_OUT_DIR/shots/$b"; extra=(OUT="$V4_OUT_DIR/shots/$b" SHOT_DIR="$V4_OUT_DIR/shots/$b"); fi
+    if [ "$b" = link-contract-e2e.cjs ]; then t "v4:$b" env -u BASE -u DATA "${extra[@]}" node "$f" "${front}?tab=all"
+    else t "v4:$b" env "${extra[@]}" BASE="$front" DATA="$data" node "$f"; fi
+  done; }
+if [ "$V4_ONLY" = 1 ]; then
+  SUITES=$(cd "${V4_SUITES:-$TESTS}" 2>/dev/null && pwd) || usage "suites folder not found: ${V4_SUITES:-$TESTS}"
+  names=()
+  if [ -n "$V4_NAMES" ]; then
+    IFS=, read -r -a req <<<"$V4_NAMES"
+    for s in "${req[@]}"; do
+      s="${s//[[:space:]]/}"; [ -n "$s" ] || continue
+      case "$s" in */*) usage "suite name must be a file name: $s" ;; *-e2e.cjs) ;; *) s="$s-e2e.cjs" ;; esac
+      [ -f "$SUITES/$s" ] || usage "unknown suite: $s (not in $SUITES)"
+      names+=("$s")
+    done
+    [ ${#names[@]} -gt 0 ] || usage "--only names no suite"
+  fi
+  cd "$SUITES" || exit 2
+  v4_loop "$V4_FRONT" "$V4_DATA" "$SUITES" "${names[@]}"
+  n=${#fail[@]}
+  [ $((pass + n)) -gt 0 ] || { echo "SETUP ERROR: no *-e2e.cjs suites in $SUITES"; exit 2; }
+  echo "$([ "$n" = 0 ] && echo PASS || echo FAIL): $pass passed, $n failed${fail[*]:+ (${fail[*]})}"
+  [ "$n" = 0 ] && exit 0
+  exit 1
+fi
 cd "$TESTS" || exit 2
 t fm-unit env FM_BIN="$BIN/fm" python3 "$TESTS/fm-unit-test.py"
 t fm-autoclear "$BIN/fm-autoclear" --test
@@ -141,11 +250,7 @@ fi
 V4="${FM_V4_URL:-http://127.0.0.1:8791/reports/firstmate/}"
 if [ -f "$FMDB_REPO/scripts/fmdb-sync.py" ] && systemctl --user -q is-active firstmate-trailbase.service firstmate-front.service 2>/dev/null 8>&- 9>&-; then
   t v4-dbsync python3 "$FMDB_REPO/scripts/fmdb-sync.py"
-  for f in "$TESTS"/*-e2e.cjs; do
-    b=$(basename "$f")
-    if [ "$b" = link-contract-e2e.cjs ]; then t "v4:$b" node "$f" "${V4}?tab=all"
-    else t "v4:$b" env BASE="$V4" DATA="http://127.0.0.1:${REPORTS_PORT:-8790}/firstmate/" node "$f"; fi
-  done
+  v4_loop "$V4" "http://127.0.0.1:${REPORTS_PORT:-8790}/firstmate/" "$TESTS"
 fi
 n=${#fail[@]}
 fails=$(cat "$STATE/fails" 2>/dev/null); [[ "$fails" =~ ^[0-9]+$ ]] || fails=0

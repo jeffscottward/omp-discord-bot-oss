@@ -35,12 +35,27 @@ const ok = (name, cond, info) => { results.push({name, pass: !!cond, info}); };
   // Fixture (firstmate-tests, 2026-10-19): live items.json plus one card per owner state, served to the page only (live file untouched).
   const items = await (await fetch((process.env.DATA || BASE) + "items.json", {cache: "no-store"})).json();
   const L = m => "https://discord.com/channels/1/2/" + m, now = Date.now();
-  // Same rule as app.js needsOwner (owner 2026-10-25, needs-you-action-gate + answered-clears-needs; blocked-question-surfacing
-  // 2026-11-05): waiting/open, or blocked with a Discord message link, that names an `action` and is not answered (📨).
-  const MSG = /^https:\/\/discord\.com\/channels\/\d+\/\d+\/\d+$/;
-  const needsOwner = i => (i.s === "waiting" || i.s === "open" || (i.s === "blocked" && MSG.test(i.q || i.src || ""))) && String(i.action || "").trim() !== "" && !(+i.queued > 0);
-  for (const s of ["open", "waiting"]) if (!items.items.some(i => i.s === s && needsOwner(i)))
-    items.items.push({id: "e2e-fixture-" + s, t: "e2e fixture " + s, area: "test", s, n: "", q: L(String(9e5 + now % 1e5)), action: "e2e fixture step", changed: "2026-10-19 00:00", cts: now - 864e5, by: "manual"});
+  // Card unit-firstmate-tests-fix (2026-12-15): the page gets a FRESH menu list (needsteps.json) that holds the message id
+  // of every card's q link, so the legacy app and the v4 front both use the live-menu rule. The v4 front has no fallback
+  // to the older rule (firstmate-dashboard 2a10d76): a stale list showed "?" counts and an empty Needs you / Open.
+  // Same rule as app.js needsOwner / v4 filters.mjs needsOwner (needs-you-state-e2e, needsyou-stale-answered): keep in sync.
+  const MSGQ = /^https:\/\/discord\.com\/channels\/\d+\/\d+\/(\d+)$/;
+  const AGENT_STEP = /🧾 Receipt blocked(?: \([^)\n]*\))?:\s*(?:Needs|For) FIRSTMATE\b(?![\s\S]*🧾 Receipt blocked)/i;
+  const msgId = u => { const m = MSGQ.exec(u || ""); return m ? m[1] : ""; };
+  let NS = new Set();
+  const hasAction = i => String(i.action || "").trim() !== "" && !(+i.queued > 0);
+  // Every q id is in NS, so the page's 3-min "new menu" grace in liveQ never changes the result.
+  const liveQ = i => NS.has(msgId(i.q));
+  const receiptSrc = i => NS.has(msgId(i.src)) && String(i.n || "").includes("🧾 Receipt blocked") && !AGENT_STEP.test(String(i.n || "")) && !i.ext && ![].concat(i.blockedBy || []).some(x => /^(ext|time):/i.test(String(x)));
+  const needsOwner = i => i.s === "blocked" ? !(+i.queued > 0) && (liveQ(i) || receiptSrc(i)) : (i.s === "waiting" || i.s === "open") && hasAction(i) && liveQ(i);
+  // Guard (runs in every mode, before NS is built): when the data has no open, waiting or owner-blocked card that will
+  // qualify (a Discord q link, plus an action for open/waiting, not queued), add one per state with its own q id.
+  const QOFF = {waiting: 0, open: 1, blocked: 2};
+  const willQualify = (i, s) => i.s === s && !!msgId(i.q) && (s === "blocked" ? !(+i.queued > 0) : hasAction(i));
+  for (const s of ["open", "waiting", "blocked"]) if (!items.items.some(i => willQualify(i, s)))
+    items.items.push({id: "e2e-fixture-" + s, t: "e2e fixture " + s, area: "test", s, n: "", q: L(String(9e5 + now % 1e5 + QOFF[s])), action: "e2e fixture step", changed: "2026-10-19 00:00", cts: now - 864e5, by: "manual"});
+  NS = new Set(items.items.map(i => msgId(i.q)).filter(Boolean));
+  const nsBody = () => JSON.stringify({at: Date.now(), ids: [...NS]});
   // Owner 2026-10-24: the Done list shows only cards finished in the last 12 h. The fixture cards are old, so in fixture
   // mode two of them get a recent write (the other two stay hidden from the list; ?item= still finds them).
   if (!tg.live) items.items.filter(i => i.s === "done").slice(0, 2).forEach((i, n) => { i.cts = now - (n + 1) * 3600e3; });
@@ -66,8 +81,11 @@ const ok = (name, cond, info) => { results.push({name, pass: !!cond, info}); };
   let STARTABLE = START_TWO;
   const startBody = () => JSON.stringify({v: 1, updatedMs: 0, cards: {}, startable: STARTABLE});
   const isStartQ = x => !!x && /\bneeds\b/.test(x.cls) && /Ready for you to start \(2\)/.test(x.text) && x.href === "unblock/start.html";
-  p.on("request", r => { if (/needsteps\.json/.test(r.url())) r.respond({status: 200, contentType: "application/json", body: '{"at":0,"ids":[]}'}); else if (/\/unblock\/index\.json(\?|$)/.test(r.url())) r.respond({status: 200, contentType: "application/json", body: startBody()}); else if (/\/mainblocker\.json(\?|$)/.test(r.url())) r.respond({status: 200, contentType: "application/json", body: mbBody()}); else if (/\/changes\.json(\?|$)/.test(r.url())) r.respond({status: 200, contentType: "application/json", body: JSON.stringify(CHJ)}); else if (/\/items\.json(\?|$)/.test(r.url())) r.respond({status: 200, contentType: "application/json", body: FIX}); else r.continue(); });
+  p.on("request", r => { if (/needsteps\.json/.test(r.url())) r.respond({status: 200, contentType: "application/json", body: nsBody()}); else if (/\/unblock\/index\.json(\?|$)/.test(r.url())) r.respond({status: 200, contentType: "application/json", body: startBody()}); else if (/\/mainblocker\.json(\?|$)/.test(r.url())) r.respond({status: 200, contentType: "application/json", body: mbBody()}); else if (/\/changes\.json(\?|$)/.test(r.url())) r.respond({status: 200, contentType: "application/json", body: JSON.stringify(CHJ)}); else if (/\/items\.json(\?|$)/.test(r.url())) r.respond({status: 200, contentType: "application/json", body: FIX}); else r.continue(); });
   const by = s => items.items.filter(i => i.s === s).map(i => i.id);
+  // The All view groups by effective state: an owner-blocked card (needsOwner) sits in the ✍️ waiting group (app.js and
+  // v4 filters.mjs effState).
+  const effWaiting = () => items.items.filter(i => i.s === "waiting" || (i.s === "blocked" && needsOwner(i))).map(i => i.id);
   // Needs you lists waiting + owner-blocked cards, Open lists open cards; both only with needsOwner (an answered card is In progress only).
   const inF = k => items.items.filter(i => (i.s === k || (k === "waiting" && i.s === "blocked")) && needsOwner(i)).map(i => i.id);
   // Same lookup as app.js changedMs: cts, else a non-approximate changes.json entry, else the `changed` text.
@@ -78,10 +96,10 @@ const ok = (name, cond, info) => { results.push({name, pass: !!cond, info}); };
   await go("");
   let s = await st();
   ok("default: no JS errors, header z-index kept, no horizontal overflow", !errs.length && s.headerZ === "10" && s.sw <= 390, {errs, z: s.headerZ, sw: s.sw});
-  // Owner 2026-11-04 (msg 1450000000415236096, card mq-main-blocker): 🚧 Main blocker sits directly ABOVE ✍️ Needs you;
+  // Owner 2026-11-04 (msg 1450000000436207616, card mq-main-blocker): 🚧 Main blocker sits directly ABOVE ✍️ Needs you;
   // card start-queue-page + unit-firstmate-tests-fix: ▶️ Ready for you to start (N) sits directly BELOW ✍️ Needs you.
   ok("default: 🚧 Main blocker first, ✍️ Needs you group second, start-queue third (hoisted)", s.top.length === 3 && s.top[0].id === "mb" && /Main blocker/.test(s.top[0].text) && /\bfold\b/.test(s.top[1].cls) && /Needs you/.test(s.top[1].text) && isStartQ(s.top[2]), s.top);
-  ok("default: first cards are the waiting ones", JSON.stringify(s.cards.slice(0, by("waiting").length).sort()) === JSON.stringify(by("waiting").sort()), s.cards.slice(0, 4)); // All groups by state: ✍️ waiting first
+  ok("default: first cards are the waiting ones", JSON.stringify(s.cards.slice(0, effWaiting().length).sort()) === JSON.stringify(effWaiting().sort()), s.cards.slice(0, 4)); // All groups by state: ✍️ waiting first
   MBF = []; await go(""); s = await st();
   ok("default without a main blocker: Needs you section first, start-queue second (hoisted)", s.top.length >= 2 && s.top[0].id !== "mb" && /\bfold\b/.test(s.top[0].cls) && /Needs you/.test(s.top[0].text) && isStartQ(s.top[1]), s.top);
   MBF = MB_ONE; MB_AGE = 16 * 60e3; await go(""); s = await st();

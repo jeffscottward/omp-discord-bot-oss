@@ -1379,4 +1379,116 @@ describe("scripts/bot-install", () => {
     expect(installed).toContain("Description=Legacy Radio");
     expect(installed).toContain(`WorkingDirectory=${root}/current`);
   });
+
+  test("sync_extensions installs atomic regular files, replaces symlinks, preserves unmanaged extensions, and cleans up on rollback", () => {
+    const repo = makeFakeRepo("ext-sync");
+    const root = join(work, "ext-sync-live");
+    const bin = join(work, "ext-sync-bin");
+    const units = join(work, "ext-sync-units");
+    const ext = join(work, "ext-sync-dir");
+    mkdirSync(join(repo, "kit/omp-extensions"), { recursive: true });
+    writeFileSync(join(repo, "kit/omp-extensions/fm-runfeed.ts"), "export default function () { /* v1 */ }\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-qm", "v1 with fm-runfeed only");
+
+    // Pre-existing unmanaged extension and a symlink at fm-runfeed.ts (must be replaced with regular file)
+    mkdirSync(ext, { recursive: true });
+    writeFileSync(join(ext, "safo-guard.ts"), "// unmanaged user extension\n");
+    symlinkSync(join(repo, "kit/omp-extensions/fm-runfeed.ts"), join(ext, "fm-runfeed.ts"));
+
+    const r1 = runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"], {
+      BOT_INSTALL_EXTENSIONS_DIR: ext,
+    });
+    expect(r1.exitCode).toBe(0);
+    expect(lstatSync(join(ext, "fm-runfeed.ts")).isSymbolicLink()).toBe(false);
+    expect(readFileSync(join(ext, "fm-runfeed.ts"), "utf8")).toContain("v1");
+    expect(readFileSync(join(ext, "safo-guard.ts"), "utf8")).toContain("unmanaged");
+
+    // v2 adds e2big-env-guard.ts
+    writeFileSync(join(repo, "kit/omp-extensions/e2big-env-guard.ts"), "export default function () { /* guard v2 */ }\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-qm", "v2 adds e2big-env-guard");
+
+    const r2 = runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"], {
+      BOT_INSTALL_EXTENSIONS_DIR: ext,
+    });
+    expect(r2.exitCode).toBe(0);
+    expect(lstatSync(join(ext, "e2big-env-guard.ts")).isSymbolicLink()).toBe(false);
+    expect(readFileSync(join(ext, "e2big-env-guard.ts"), "utf8")).toContain("guard v2");
+
+    // Rollback to v1 removes dropped kit extension e2big-env-guard.ts while keeping fm-runfeed.ts and unmanaged safo-guard.ts
+    const r3 = runInstall(repo, root, bin, units, ["--rollback"], {
+      BOT_INSTALL_EXTENSIONS_DIR: ext,
+    });
+    expect(r3.exitCode).toBe(0);
+    expect(existsSync(join(ext, "e2big-env-guard.ts"))).toBe(false);
+    expect(existsSync(join(ext, "fm-runfeed.ts"))).toBe(true);
+    expect(readFileSync(join(ext, "safo-guard.ts"), "utf8")).toContain("unmanaged");
+
+    // Local drift in fm-runfeed.ts is backed up (.bak-bot-install-*) before replacement
+    writeFileSync(join(ext, "fm-runfeed.ts"), "// local hand edit\n");
+    const r4 = runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"], {
+      BOT_INSTALL_EXTENSIONS_DIR: ext,
+    });
+    expect(r4.exitCode).toBe(0);
+    expect(readFileSync(join(ext, "fm-runfeed.ts"), "utf8")).toContain("v1");
+    const baks = readdirSync(ext).filter((f) => f.startsWith("fm-runfeed.ts.bak-bot-install-"));
+    expect(baks.length).toBeGreaterThanOrEqual(1);
+
+    // --no-extensions skips modifying ext_dir
+    writeFileSync(join(ext, "fm-runfeed.ts"), "// keep under --no-extensions\n");
+    const r5 = runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check", "--no-extensions"], {
+      BOT_INSTALL_EXTENSIONS_DIR: ext,
+    });
+    expect(r5.exitCode).toBe(0);
+    expect(readFileSync(join(ext, "fm-runfeed.ts"), "utf8")).toContain("keep under --no-extensions");
+  });
+
+  test("ambient OMP_EXTENSIONS_DIR is ignored for non-default BOT_INSTALL_DIR and failed activation cleans up new extensions", () => {
+    const repo = makeFakeRepo("ext-iso");
+    const root = join(work, "ext-iso-live");
+    const bin = join(work, "ext-iso-bin");
+    const units = join(work, "ext-iso-units");
+    const ambientExt = join(work, "ext-iso-ambient");
+    const explicitExt = join(work, "ext-iso-explicit");
+    mkdirSync(join(repo, "kit/omp-extensions"), { recursive: true });
+    writeFileSync(join(repo, "kit/omp-extensions/fm-runfeed.ts"), "export default function () { /* v1 */ }\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-qm", "v1");
+
+    // Ambient OMP_EXTENSIONS_DIR must NOT be touched when BOT_INSTALL_DIR != default_root
+    mkdirSync(ambientExt, { recursive: true });
+    const r1 = runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"], {
+      OMP_EXTENSIONS_DIR: ambientExt,
+    });
+    expect(r1.exitCode).toBe(0);
+    expect(existsSync(join(ambientExt, "fm-runfeed.ts"))).toBe(false);
+
+    // Install v1 cleanly into explicitExt
+    const r2 = runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"], {
+      BOT_INSTALL_EXTENSIONS_DIR: explicitExt,
+    });
+    expect(r2.exitCode).toBe(0);
+    expect(readFileSync(join(explicitExt, "fm-runfeed.ts"), "utf8")).toContain("v1");
+
+    // v2 modifies fm-runfeed.ts and adds e2big-env-guard.ts, but sync_tick fails via unwritable BOT_INSTALL_TICK_DIR file
+    writeFileSync(join(repo, "kit/omp-extensions/fm-runfeed.ts"), "export default function () { /* v2 */ }\n");
+    writeFileSync(join(repo, "kit/omp-extensions/e2big-env-guard.ts"), "export default function () { /* v2 */ }\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-qm", "v2");
+
+    const badTick = join(work, "ext-iso-bad-tick");
+    mkdirSync(join(badTick, "current/harness"), { recursive: true });
+    writeFileSync(join(badTick, "current/harness/INSTALLED_FROM"), "abcdef1234567890\n");
+    writeFileSync(join(badTick, "releases"), "not-a-directory\n");
+    const r3 = runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"], {
+      BOT_INSTALL_EXTENSIONS_DIR: explicitExt,
+      BOT_INSTALL_TICK_DIR: badTick,
+    });
+    expect(r3.exitCode).toBe(1);
+    // Restored cleanly: v2's added e2big-env-guard.ts removed, fm-runfeed.ts restored to v1 with no spurious .bak
+    expect(existsSync(join(explicitExt, "e2big-env-guard.ts"))).toBe(false);
+    expect(readFileSync(join(explicitExt, "fm-runfeed.ts"), "utf8")).toContain("v1");
+    expect(readdirSync(explicitExt).filter((f) => f.includes(".bak-bot-install-"))).toEqual([]);
+  });
 });

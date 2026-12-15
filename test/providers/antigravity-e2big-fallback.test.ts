@@ -151,7 +151,48 @@ describe("E2BIG context measurement & error matcher", () => {
 });
 
 describe("runOmp E2BIG pre-flight and runtime fallback", () => {
-  test("pre-flight switches to Opus 5.5 when context + prompt >= 80 KB and Anthropic quota is open", async () => {
+  test("default pre-flight threshold is 0 (disabled) and keeps Neon high on >121 KB context", async () => {
+    resetAnthropicQuotaCacheForTest();
+    expect(E2BIG_CONTEXT_MAX_BYTES_DEFAULT).toBe(0);
+    const td = mkdtempSync(join(tmpdir(), "omp-e2big-default-off-"));
+    try {
+      const home = join(td, "home");
+      const repo = join(home, "Github", "vertex-research-public");
+      writeFile(join(home, ".omp", "agent", "AGENTS.md"), "a".repeat(74_000));
+      writeFile(join(repo, "AGENTS.md"), "v".repeat(50_000)); // 124 KB context
+      const seenModels: (string | undefined)[] = [];
+      let quotaCalls = 0;
+
+      const res = await runOmp(
+        "ch-default-off",
+        repo,
+        "p".repeat(3_000),
+        makeTarget({ model: "antigravity-cli/gemini-4-neon:high" }),
+        {
+          homeDir: home,
+          env: {},
+          defaultModel: "antigravity-cli/gemini-4-neon:high",
+          checkAnthropicQuota: async () => {
+            quotaCalls++;
+            return true;
+          },
+          runAttempt: async (_k, _cwd, _p, t): Promise<RunOmpAttemptOutcome> => {
+            seenModels.push(t.model);
+            return { result: makeResult({ ok: true, code: 0, stdout: "done on neon", model: t.model }) };
+          },
+        },
+      );
+
+      expect(quotaCalls).toBe(0);
+      expect(seenModels).toEqual(["antigravity-cli/gemini-4-neon:high"]);
+      expect(res.ok).toBe(true);
+      expect(res.antigravityE2BigFallback).toBeUndefined();
+    } finally {
+      rmSync(td, { recursive: true, force: true });
+    }
+  });
+
+  test("pre-flight switches to Opus 5.5 when explicit threshold >= 80 KB is set and Anthropic quota is open", async () => {
     resetAnthropicQuotaCacheForTest();
     const td = mkdtempSync(join(tmpdir(), "omp-e2big-pre-"));
     try {
@@ -169,7 +210,7 @@ describe("runOmp E2BIG pre-flight and runtime fallback", () => {
         makeTarget(),
         {
           homeDir: home,
-          env: {},
+          env: { FM_SPAWN_E2BIG_CONTEXT_MAX_BYTES: "80000" },
           defaultModel: "antigravity-cli/gemini-4-neon",
           checkAnthropicQuota: async () => {
             quotaCalls++;
@@ -209,7 +250,7 @@ describe("runOmp E2BIG pre-flight and runtime fallback", () => {
 
       const res = await runOmp("ch-fast-1", repo, "hi", makeTarget(), {
         homeDir: home,
-        env: {},
+        env: { FM_SPAWN_E2BIG_CONTEXT_MAX_BYTES: "80000" },
         providersJsonPath: provPath,
         defaultModel: "antigravity-cli/gemini-4-neon",
         runAttempt: async (_k, _cwd, _p, t): Promise<RunOmpAttemptOutcome> => {
@@ -239,7 +280,7 @@ describe("runOmp E2BIG pre-flight and runtime fallback", () => {
 
       const res = await runOmp("ch-deny-1", repo, "hi", makeTarget(), {
         homeDir: home,
-        env: {},
+        env: { FM_SPAWN_E2BIG_CONTEXT_MAX_BYTES: "80000" },
         defaultModel: "antigravity-cli/gemini-4-neon",
         checkAnthropicQuota: async () => {
           quotaCalls++;
@@ -281,7 +322,7 @@ describe("runOmp E2BIG pre-flight and runtime fallback", () => {
 
       const res = await runOmp("ch-cancel-1", repo, "hi", target, {
         homeDir: home,
-        env: {},
+        env: { FM_SPAWN_E2BIG_CONTEXT_MAX_BYTES: "80000" },
         defaultModel: "antigravity-cli/gemini-4-neon",
         checkAnthropicQuota: async (_m, signal) => {
           stopRun(target.channelId);

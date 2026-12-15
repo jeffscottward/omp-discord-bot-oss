@@ -30,7 +30,7 @@ from typing import Any
 # consults). Reports static server 8790 (files the job can already read). DNS 53 (systemd-resolved stub). GitLab SSH
 # 2222 and GitLab HTTP/API 8080 (docker-proxy; `gitlab-rig` remote and ci-green.sh pipeline checks; owner kept that
 # key and token readable in the sandbox, review H6).
-# Browser relay 9224: owner decision 2026-11-28 (job channel, msg 1450000001136656384) reverses the block: jobs keep it
+# Browser relay 9224: owner decision 2026-11-28 (job channel, msg 1450000001157627904) reverses the block: jobs keep it
 # (risk accepted: a sandboxed job can drive the logged-in Google/Discord tabs).
 LOOPBACK_TCP_ALLOW: tuple[int, ...] = (53, 2222, 4000, 4010, 8080, 8765, 8787, 8790, 9224)
 LOOPBACK_UDP_ALLOW: tuple[int, ...] = (53,)
