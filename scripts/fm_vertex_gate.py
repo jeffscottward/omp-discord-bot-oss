@@ -224,7 +224,7 @@ HARD_BLOCK_HTTP_RE = re.compile(
     re.I,
 )
 HARD_BLOCK_CALL_RE = re.compile(
-    r"\b[a-z0-9_.]*(?:arm|order|risk|kill|circuit)[a-z0-9_]*\s*\((?!s\))",
+    r"\b(?!skills?\s*\()[a-z0-9_.]*(?:arm|order|risk|kill|circuit)[a-z0-9_]*\s*\((?!s\))",
     re.I,
 )
 HARD_BLOCK_BARE_ARM_RE = re.compile(

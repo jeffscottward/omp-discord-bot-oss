@@ -124,3 +124,42 @@ export function ownerRoots(items: BItem[]): { root: BItem; unblocks: BItem[] }[]
   }
   return [...m.values()];
 }
+
+/**
+ * Transitive count of other unfinished, unparked cards blocked by each card over open (uncleared, unparked) edges.
+ * A cleared or parked card reports 0; cycle-safe per-node BFS avoids double-counting diamonds or self.
+ */
+export function blocksCounts(items: BItem[], now = Date.now()): Map<string, number> {
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const e = edges(items);
+  const rev = new Map<string, Set<string>>();
+  for (const i of items) {
+    if (i.s === "done" || parked(i)) continue;
+    for (const r of openRefs(i, byId, now, e)) {
+      if (!byId.has(r)) continue;
+      let s = rev.get(r);
+      if (!s) { s = new Set<string>(); rev.set(r, s); }
+      s.add(i.id);
+    }
+  }
+  const counts = new Map<string, number>();
+  for (const c of items) {
+    if (cleared(c, now) || parked(c)) {
+      counts.set(c.id, 0);
+      continue;
+    }
+    const visited = new Set<string>();
+    const queue = [c.id];
+    while (queue.length) {
+      const u = queue.shift()!;
+      for (const d of rev.get(u) ?? []) {
+        if (d !== c.id && !visited.has(d)) {
+          visited.add(d);
+          queue.push(d);
+        }
+      }
+    }
+    counts.set(c.id, visited.size);
+  }
+  return counts;
+}

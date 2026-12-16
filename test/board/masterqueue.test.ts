@@ -257,7 +257,7 @@ describe("rows", () => {
     expect(all).not.toContain("more on the dashboard");
     expect(all).not.toContain("(continued)"); // owner 2026-11-03
     // Owner 2026-11-03: no blank gap where a page starts (mark inside the first line, no spacer line first),
-    // except a page that opens with 📊 Stats: it keeps one blank line above (owner 2026-11-14, msg 1450000000817889280).
+    // except a page that opens with 📊 Stats: it keeps one blank line above (owner 2026-11-14, msg 1450000000796917760).
     for (const p of pages.slice(1)) {
       const [first, second] = p.split("\n");
       if (first!.replace(/[\u200b\u2063\s]/g, "") === "") expect(second).toContain("📊 **Stats**");
@@ -1389,7 +1389,7 @@ describe("pause/resume round trip on the Running page (card mq-buttons-below-run
   });
 });
 
-test("reason chips open what they say (link audit 2026-11-15, owner msg 1450000000834666496)", () => {
+test("reason chips open what they say (link audit 2026-11-15, owner msg 1450000000813694976)", () => {
   const { reasonChip, cardItemUrl } = require("../../src/board/masterqueue.ts");
   const D = "https://dash.example/";
   const base = { open: [] as string[], byId: new Map(), dash: D, parked: false, qUrl: "", why: `${D}?item=x&why=1` };
@@ -1402,7 +1402,7 @@ test("reason chips open what they say (link audit 2026-11-15, owner msg 14500000
   expect(reasonChip({ ...base, reason: "x", open: ["root"], byId: new Map([["root", b]]) })).toBe(`⏳ [root](<${cardItemUrl("root", D)}>)`);
 });
 
-describe("⏳ CI chip always links to CI (card mq-ci-chip-link, owner msg 1450000001082130432)", () => {
+describe("⏳ CI chip always links to CI (card mq-ci-chip-link, owner msg 1450000001061158912)", () => {
   const { reasonChip, cardRows } = require("../../src/board/masterqueue.ts");
   const D = "https://dash.example/";
   const WHY = `${D}?item=x&why=1`;

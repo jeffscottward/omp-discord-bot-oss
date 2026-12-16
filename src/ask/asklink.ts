@@ -59,7 +59,7 @@ export function needsAskLink(o: { channelId: string; firstmateId: string; dm: bo
 
 /**
  * Owner 2026-11-15 (card fm-asks-never-in-firstmate,
- * https://discord.com/channels/1450000000008388608/1450000000838860800/1450000000847249408): "I don't think that
+ * https://discord.com/channels/1450000000008388608/1450000000817889280/1450000000826277888): "I don't think that
  * there's any situation where like I say something and [FIRSTMATE] and then like a question pops up in there. It
  * should be routed." A menu aimed at the FIRSTMATE channel itself (not its threads) goes to the questions channel.
  * Pure.
@@ -127,7 +127,7 @@ export function jobNoticeLine(channelId: string, text: string, url: string): str
 
 /**
  * Card delete-answered-pointers (owner 2026-11-05,
- * https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000478150656): "Whenever we answer a
+ * https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000465567744): "Whenever we answer a
  * question, we should delete the open question message that points to it."
  * The menu message ids a bot pointer message links to, or null when `content` is not a pointer. Pure.
  */

@@ -938,6 +938,29 @@ class UxAuditQRegressionTests(unittest.TestCase):
         # SVG badge uses "Release & Start" for isolate-off.
         svg = fm_releasable.build_releasable_svg(c_iso, "isolate-off", fm_gates.ISOLATE_OFF_TRACE_MSG)
         self.assertIn("Release &amp; Start", svg)
+        self.assertIn("Automatic Hold", svg)
+        self.assertNotIn("Non-Required Hold", svg)
+
+        # Copy hygiene: no raw CLI/flag jargon or double-negative "non-required guard" in menus or SVGs.
+        raw_svc_reason = "service deploy waits: autostart has no host release record (FIRSTMATE: fm field <id> autostart 1 on the host)"
+        svc_txt, _ = fm_releasable.releasable_ask_payload({"id": "c-svc-copy", "t": "Deploy web"}, "svc-release", raw_svc_reason)
+        self.assertIn("Release: start it", svc_txt)
+        self.assertNotIn("autostart 1", svc_txt)
+        self.assertNotIn("`autostart`", svc_txt)
+        self.assertNotIn("card field `risk`", svc_txt)
+        self.assertNotIn("non-required guard", svc_txt)
+        svc_svg = fm_releasable.build_releasable_svg({"id": "c-svc-copy", "t": "Deploy web"}, "svc-release", raw_svc_reason)
+        self.assertNotIn("autostart 1", svc_svg)
+        self.assertNotIn("fm field", svc_svg)
+        self.assertIn("service deploy waits for a verified host release", svc_svg)
+
+        gen_txt, _ = fm_releasable.releasable_ask_payload({"id": "c-gen-copy", "t": "Gen"}, "isolate-off", "held by automatic hold")
+        self.assertNotIn("non-required guard", gen_txt)
+        self.assertNotIn("non-required hold", gen_txt)
+        self.assertIn("automatic hold", gen_txt)
+
+        repo_txt, _ = fm_releasable.releasable_ask_payload({"id": "c-repo-copy", "t": "Multi"}, "repo", "multiple repos match")
+        self.assertNotIn("Repo: none", repo_txt)
 
         # Latch resets when partial isolate-off card returns with newer cts and no q/action.
         led = {"gr-simbox-iso": {"askedMs": OFF_HOURS_MS, "rule": "isolate-off", "reason": "old"}}

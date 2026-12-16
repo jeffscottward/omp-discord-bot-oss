@@ -1,11 +1,11 @@
 // Owner 2026-11-03 (msg 1450000000423624704): the 📋 Master queue reads from the bottom up.
-// Owner 2026-12-12 (card mq-swap-running-and-stats, msg 1450000001488977920): from the bottom: ✍️ Needs you,
+// Owner 2026-12-12 (card mq-swap-running-and-stats, msg 1450000001463812096): from the bottom: ✍️ Needs you,
 // ⚙️ Running, 🚧 Blockers, ⛔ Blocked, 📊 Stats, Needs Check, then Paused and Queued.
 import { expect, test } from "bun:test";
 import { renderMasterPages, type Row } from "../../src/board/masterqueue.ts";
 
-const row = (key: string, state: Row["state"], at: number): Row => ({ key, title: key, where: "x", state, at });
-const ORDER = ["**Queued**", "**Paused**", "**Needs Check**", "📊 **Stats**", "🤖 **Bots:**", "Finished, last", "**Blocked**", "🚧 **Blockers**", "**Running**", "**Needs you**"];
+const row = (key: string, state: Row["state"], at: number, extra: Partial<Row> = {}): Row => ({ key, title: key, where: "x", state, at, ...extra });
+const ORDER = ["**Queued**", "**Paused**", "**Needs Check**", "📊 **Stats**", "🤖 **Bots:**", "Finished, last", "**Blocked**", "**Running**", "**Needs you**"];
 const mixed = (n: number): Row[] => {
   const out: Row[] = [];
   for (const [s, p] of [["running", "r"], ["queued", "q"], ["paused", "p"], ["blocked", "b"], ["check", "c"], ["needs", "n"], ["done", "d"]] as const)
@@ -13,9 +13,10 @@ const mixed = (n: number): Row[] => {
   return out;
 };
 
-test("top to bottom: Queued, Paused, Needs Check, Stats, Blocked, Blockers, Running, Needs you; oldest row lowest", () => {
+test("top to bottom: Queued, Paused, Needs Check, Stats, Blocked, Running, Needs you (no 🚧 Blockers); oldest row lowest", () => {
   const rows = [row("r-old", "running", 1), row("r-new", "running", 2), row("q-old", "queued", 1), row("q-new", "queued", 2), row("b1", "blocked", 1), row("c1", "check", 1), row("pa", "paused", 1), row("d1", "done", 1), row("n-old", "needs", 1), row("n-new", "needs", 2)];
   const t = renderMasterPages(rows, 10_000, "", 100_000, "⚙️", "", ["blocker line"]).join("\n");
+  expect(t).not.toContain("🚧 **Blockers**");
   const at = (s: string) => t.indexOf(s);
   ORDER.slice(1).forEach((next, i) => {
     const prev = ORDER[i] ?? "";
@@ -46,7 +47,7 @@ for (const pagesWanted of [1, 2, 3]) {
     const pages = renderMasterPages(rows, 10_000, "https://d.example/", limit);
     expect(pages.length).toBeGreaterThanOrEqual(Math.max(2, pagesWanted)); // card mq-buttons-below-running: Running always ends a page
     const t = pages.join("\n");
-    const present = ORDER.filter((s) => s !== "🚧 **Blockers**");
+    const present = ORDER;
     present.slice(1).forEach((next, i) => expect(t.indexOf(present[i] ?? "")).toBeLessThan(t.indexOf(next)));
     // ⚙️ Running sits directly above ✍️ Needs you, with Needs you on the last page.
     expect(pages.at(-1)).toContain("**Needs you**");
@@ -75,7 +76,7 @@ test("Stats + Needs you longer than one page: Stats starts a page, Needs you con
   for (let i = 1; i <= 40; i++) rows.push(row(`n-${i}-${"y".repeat(40)}`, "needs", i));
   const pages = renderMasterPages(rows, 10_000, "https://d.example/", 900);
   const p = pages.findIndex((x) => x.includes("📊 **Stats**"));
-  // Owner 2026-11-14 (msg 1450000000817889280): one blank line above Stats when it starts a page.
+  // Owner 2026-11-14 (msg 1450000000796917760): one blank line above Stats when it starts a page.
   expect(pages[p]?.replace("\u2063\u200b\n", "").startsWith("📊 **Stats**")).toBe(true);
   expect(pages.at(-1)).toContain("n-1-");
 });
@@ -97,4 +98,20 @@ test("the closing rule, updated line and dashboard link never sit alone on the l
         if (p.includes("✍️ **Needs you**")) expect(p).toMatch(/✍️ \*\*Needs you\*\*[^]*n-\d+-/);
       }
     }
+});
+
+test("⛔ Blocked sorts by blocksCount descending (biggest lowest for bottom-up reading) and shows ⛓️ Blocks N on both chip and non-chip rows", () => {
+  const rows: Row[] = [
+    row("card:b-zero-old", "blocked", 100, { chip: "⛔ blocked" }),
+    row("card:b-one-new", "blocked", 300, { blocksCount: 1, chip: "⏳ CI" }),
+    row("card:b-one-old", "blocked", 200, { blocksCount: 1 }), // no chip branch
+    row("card:b-three", "blocked", 500, { blocksCount: 3, chip: "🔀 PR" }),
+  ];
+  const t = renderMasterPages(rows, 10_000, "", 100_000, "⚙️", "", [], "", "", { blockedExpanded: true }).join("\n");
+  // Bottom-up order: b-three (3) lowest, then b-one-old (1, older), then b-one-new (1, newer), then b-zero-old (0) highest.
+  expect(t.indexOf("b-zero-old")).toBeLessThan(t.indexOf("b-one-new"));
+  expect(t.indexOf("b-one-new")).toBeLessThan(t.indexOf("b-one-old"));
+  expect(t.indexOf("b-one-old")).toBeLessThan(t.indexOf("b-three"));
+  expect(t).toContain("⛓️ Blocks 3");
+  expect(t).toContain("⛓️ Blocks 1");
 });

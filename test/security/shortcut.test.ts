@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CARD_START_PATH, Guard, keyMatches, promptText, rotateKey, startShortcutServer } from "../../src/security/shortcut.ts";
+import { CARD_ASK_PATH, CARD_START_PATH, Guard, keyMatches, promptText, rotateKey, startShortcutServer } from "../../src/security/shortcut.ts";
 
 const SELF_IPS = () => ["127.0.0.1", "::1", "100.64.0.10", "fd7a:115c:a1e0::1000:000a"];
 const REMOTE_XFF = "100.64.0.2";
@@ -254,6 +254,115 @@ describe("trace page ▶️ Start button endpoint (card trace-page-start-button)
     writeFileSync(lf, "owner@example.com\n");
     const rOk = await call({ "tailscale-user-login": "owner@example.com", "x-forwarded-for": REMOTE_XFF });
     expect(rOk.status).toBe(200);
+    srv.stop(true);
+  });
+
+  test("POST /firstmate/card-ask enforces auth, Origin/Sec-Fetch-Site, 4KB cap, dedicated rate limit, 409 running, and no CORS on OPTIONS", async () => {
+    const dir = makeTmp("sc-ask-");
+    const kf = join(dir, "key"), sf = join(dir, "setup"), lf = join(dir, "login");
+    rotateKey(kf, sf);
+    writeFileSync(lf, "owner@example.com");
+    const key = readFileSync(kf, "utf8");
+    const asked: string[] = [];
+    const srv = startShortcutServer(
+      {
+        submit: async () => ({ position: 1 }),
+        log: () => {},
+        cardAsk: async (card) => {
+          asked.push(card);
+          if (card === "live-job") return { ok: false, result: "refused", running: true, card, why: "A live job is already running." };
+          if (card === "boom") throw new Error("discord down");
+          return { ok: true, result: "posted", card, url: "https://discord.com/channels/1/2/3", channel: "2", wall: "svc-release", why: "Posted ask menu in Discord." };
+        },
+      },
+      0,
+      kf,
+      sf,
+      lf,
+      SELF_IPS,
+    );
+    const host = "rig.example.ts.net";
+    const base = `http://127.0.0.1:${srv.port}`;
+    const post = (h: Record<string, string> = {}, body = JSON.stringify({ card: "svc-1" })) =>
+      globalThis.fetch(`${base}${CARD_ASK_PATH}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-forwarded-host": host,
+          "tailscale-user-login": "owner@example.com",
+          "x-forwarded-for": REMOTE_XFF,
+          "x-fm-action": "card-ask",
+          origin: `https://${host}`,
+          ...h,
+        },
+        body,
+      });
+
+    // OPTIONS returns 404 with no CORS headers
+    const opt = await globalThis.fetch(`${base}${CARD_ASK_PATH}`, {
+      method: "OPTIONS",
+      headers: { "tailscale-user-login": "owner@example.com", "x-forwarded-for": REMOTE_XFF, origin: "https://evil.example" },
+    });
+    expect(opt.status).toBe(404);
+    expect(opt.headers.get("access-control-allow-origin")).toBeNull();
+
+    // Missing action header, wrong origin, missing origin+sec-fetch-site -> 403
+    expect((await post({ "x-fm-action": "card-start" })).status).toBe(403);
+    expect((await post({ origin: "https://evil.example" })).status).toBe(403);
+    const noOrig = await globalThis.fetch(`${base}${CARD_ASK_PATH}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-forwarded-host": host,
+        "tailscale-user-login": "owner@example.com",
+        "x-forwarded-for": REMOTE_XFF,
+        "x-fm-action": "card-ask",
+      },
+      body: JSON.stringify({ card: "svc-1" }),
+    });
+    expect(noOrig.status).toBe(403);
+
+    // Sec-Fetch-Site: same-origin accepted when Origin omitted
+    const sfs = await globalThis.fetch(`${base}${CARD_ASK_PATH}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-forwarded-host": host,
+        "tailscale-user-login": "owner@example.com",
+        "x-forwarded-for": REMOTE_XFF,
+        "x-fm-action": "card-ask",
+        "sec-fetch-site": "same-origin",
+      },
+      body: JSON.stringify({ card: "svc-sfs" }),
+    });
+    expect(sfs.status).toBe(200);
+
+    // Body > 4KB and bad card id -> 400
+    expect((await post({}, JSON.stringify({ card: "svc-1", pad: "a".repeat(5000) }))).status).toBe(400);
+    expect((await post({}, JSON.stringify({ card: "../bad" }))).status).toBe(400);
+
+    // Running card refusal -> 409; uncaught error -> 500
+    const runRes = await post({}, JSON.stringify({ card: "live-job" }));
+    expect(runRes.status).toBe(409);
+    const errRes = await post({}, JSON.stringify({ card: "boom" }));
+    expect(errRes.status).toBe(500);
+
+    // Valid call -> 200 with no-store
+    const okRes = await post({}, JSON.stringify({ card: "svc-1" }));
+    expect(okRes.status).toBe(200);
+    expect(okRes.headers.get("cache-control")).toBe("no-store");
+    expect(await okRes.json()).toMatchObject({ ok: true, result: "posted", url: "https://discord.com/channels/1/2/3" });
+
+    // Exhaust card-ask rate limit (12/min; includes earlier bad-body/id requests counted right after CSRF); Siri Shortcut keeps its own bucket
+    for (let i = 0; i < 10; i++) await post({}, JSON.stringify({ card: `rl-${i}` }));
+    expect((await post({}, JSON.stringify({ card: "rl-over" }))).status).toBe(429);
+    const siri = await globalThis.fetch(`${base}/firstmate`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/json", "tailscale-user-login": "owner@example.com", "x-forwarded-for": REMOTE_XFF },
+      body: JSON.stringify({ text: "still works" }),
+    });
+    expect(siri.status).toBe(200);
+    expect(asked).toContain("svc-1");
     srv.stop(true);
   });
 });

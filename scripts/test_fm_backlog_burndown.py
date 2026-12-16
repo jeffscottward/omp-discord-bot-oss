@@ -33,7 +33,7 @@ def main():
         json.dump({"items": [
             {"id": "open1", "t": "Vertex CI flaky browser test timeout scale", "s": "backlog", "area": "vertex", "cts": 1795000000000},
             {"id": "old0", "t": "restored", "s": "done", "cts": 0, "by": "pre-sweep (restored)",
-             "src": f"https://discord.com/channels/{G}/2/1450000000973078528"},
+             "src": f"https://discord.com/channels/{G}/2/1450000000952107008"},
             {"id": "old1", "t": "restored 2", "s": "done", "changed": "2026-10-18 19:13"},
         ]}, f)
     with open(os.path.join(st, "spawned.jsonl"), "w") as f:
@@ -392,7 +392,7 @@ def main():
     check(r.returncode == 0 and "2 card(s) would change" in r.stdout and card("old0")["cts"] == 0, "repair-cts --dry-run writes nothing")
     r = run(base, "repair-cts")
     o0, o1 = card("old0"), card("old1")
-    check(o0["cts"] == 1765777339929 and o0["ctsSrc"] == "src" and o0["doneAt"] == o0["cts"] and o0["by"] == "pre-sweep (restored)",
+    check(o0["cts"] == 1765777339924 and o0["ctsSrc"] == "src" and o0["doneAt"] == o0["cts"] and o0["by"] == "pre-sweep (restored)",
           f"cts from the src snowflake, by kept: {o0}")
     check(o1["ctsSrc"] == "changed" and o1["cts"] > 0, "cts from `changed` when there is no link")
     r = run(base, "repair-cts")

@@ -11,7 +11,6 @@ import {
   masterButtons,
   MasterQueueBoard,
   MQ_BLOCKED_PREFIX,
-  MQ_BLOCKERS_PREFIX,
   MQ_CHECK_PREFIX,
   MQ_NEEDS_PREFIX,
   MQ_PAUSED_PREFIX,
@@ -180,7 +179,7 @@ describe("Master queue collapsed Running & Queued summaries (card master-queue-s
   });
 
   test("pageButtons places each section's toggle on its own page (max 3 buttons, never grouping Queued under Running)", () => {
-    const collapsedMeta: MasterToggleMeta = { ...COLLAPSED_META, runningCount: 12, queuedCount: 16, blockedCount: 4, blockersCount: 2 };
+    const collapsedMeta: MasterToggleMeta = { ...COLLAPSED_META, runningCount: 12, queuedCount: 16, blockedCount: 4 };
     const runRow = pageButtons("running", true, false, true, true, collapsedMeta);
     expect(runRow.map((b) => [b.customId, b.label])).toEqual([
       ["mqrun:show", "Show all running (12)"],
@@ -720,7 +719,7 @@ describe("!status collapsed/expanded parity (renderStatusReply)", () => {
 });
 
 describe("Master queue per-section collapsible buttons (card master-queue-collapsible-sections)", () => {
-  test("every section (Queued, Paused, Needs Check, Running, Blocked, Blockers, Needs you) gets its own button directly underneath it", () => {
+  test("every section (Queued, Paused, Needs Check, Blocked, Running, Needs you) gets its own button directly underneath it (no 🚧 Blockers)", () => {
     const rows: Row[] = [
       ...makeQueued(3),
       { key: "card:p1", title: "Paused item", where: "⏸️ paused", state: "paused", at: NOW - 100_000, stack: "discord" },
@@ -732,17 +731,17 @@ describe("Master queue per-section collapsible buttons (card master-queue-collap
     ];
     const top = ["🚧 **PR #99** blocks 2 cards", "🚧 **CI queue** blocks 1 card"];
     const v = renderMasterView(rows, NOW, DASH, 1900, "⚙️", "", top, "", "", { stackEmoji: EMOJI });
-    expect(v.pageSections).toEqual(["queued", "paused", "check", "blocked", "blockers", "running", "needs"]);
-    expect(v.controlsPage).toBe(5);
-    // Verify top-to-bottom section order: Queued -> Paused -> Needs Check -> Stats -> Blocked -> Blockers -> Running -> Needs you
+    expect(v.pageSections).toEqual(["queued", "paused", "check", "blocked", "running", "needs"]);
+    expect(v.controlsPage).toBe(4);
+    // Verify top-to-bottom section order: Queued -> Paused -> Needs Check -> Stats -> Blocked -> Running -> Needs you
     const joined = v.pages.join("\n");
+    expect(joined).not.toContain("🚧 **Blockers**");
     const headings = [
       "⏳ **Queued**",
       "⏸️ **Paused**",
       "✅ 🔧 🔍 **Needs Check**",
       "📊 **Stats**",
       "⛔ **Blocked**",
-      "🚧 **Blockers**",
       "⚙️ **Running**",
       "✍️ **Needs you**",
     ];
@@ -765,37 +764,40 @@ describe("Master queue per-section collapsible buttons (card master-queue-collap
       if (v.pageSections[i] === "blocked") {
         expect(btns.map((b) => b.customId)).toEqual([`${MQ_BLOCKED_PREFIX}show`]);
       }
-      if (v.pageSections[i] === "blockers") {
-        expect(btns.map((b) => b.customId)).toEqual([`${MQ_BLOCKERS_PREFIX}show`]);
-      }
       if (v.pageSections[i] === "needs") {
         expect(btns.map((b) => b.customId)).toEqual([`${MQ_NEEDS_PREFIX}hide`]);
       }
     }
     expect(v.pages[3]).toContain("⛔ **Blocked** (2)");
     expect(v.pages[3]).not.toContain("Blocked item 1");
-    expect(v.pages[4]).toContain("2 active blockers");
-    expect(v.pages[4]).not.toContain("PR #99");
-    expect(v.pages[5]).toContain("⚙️ **Running** (4)");
-    expect(v.pages[6]).toContain("Needs item");
+    expect(v.pages[4]).toContain("⚙️ **Running** (4)");
+    expect(v.pages[5]).toContain("Needs item");
   });
 
-  test("parseMasterToggle and isMasterToggleId recognize all 7 section prefixes", () => {
+  test("parseMasterToggle and isMasterToggleId recognize all 6 active section prefixes plus legacy mqblockers: stale guard", () => {
     const cases: [string, ToggleSection, "show" | "hide"][] = [
       [`${MQ_RUN_PREFIX}show`, "running", "show"],
       [`${MQ_QUEUED_PREFIX}hide`, "queued", "hide"],
       [`${MQ_PAUSED_PREFIX}show`, "paused", "show"],
       [`${MQ_CHECK_PREFIX}hide`, "check", "hide"],
       [`${MQ_BLOCKED_PREFIX}show`, "blocked", "show"],
-      [`${MQ_BLOCKERS_PREFIX}hide`, "blockers", "hide"],
       [`${MQ_NEEDS_PREFIX}hide`, "needs", "hide"],
     ];
     for (const [id, section, action] of cases) {
       expect(isMasterToggleId(id)).toBe(true);
       expect(parseMasterToggle(id)).toEqual({ section, action });
     }
+    // Pre-deploy mqblockers:* buttons route into the stale-board handler instead of timing out.
+    expect(isMasterToggleId("mqblockers:show")).toBe(true);
+    expect(isMasterToggleId("mqblockers:hide")).toBe(true);
+    expect(parseMasterToggle("mqblockers:show")).toBeUndefined();
+    expect(parseMasterToggle("mqblockers:hide")).toBeUndefined();
     expect(isMasterToggleId("autogrind:off")).toBe(false);
     expect(parseMasterToggle("autogrind:off")).toBeUndefined();
+    const { fitTokens } = require("../../src/board/runningcollapse.ts");
+    expect(fitTokens(["a", "very-long-stack-token"], ["k"], " → x", 16)).toBe("a · … · k → x");
+    expect(fitTokens(["very-long-stack-token"], ["keep-host"], " → x", 8)).toBe("… → x");
+    expect(fitTokens(["very-long-stack-token"], ["keep-host"], " → long-suffix", 4).length).toBeLessThanOrEqual(4);
   });
 
   test("MasterQueueBoard toggles Blocked and Needs you independently without affecting Running or Queued", async () => {

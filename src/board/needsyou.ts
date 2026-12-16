@@ -28,7 +28,10 @@ export type FmItem = {
   queued?: unknown;
   job?: string;
   blockedBy?: string | string[];
+  blocks?: string | string[];
   ext?: string;
+  until?: string;
+  gate?: unknown;
   /** Card note (fm-autoclear R11 writes "🧾 Receipt blocked …" for a worker's blocked receipt). */
   n?: string;
   /** Owner 2026-10-25 (card needs-you-action-gate): the concrete step(s) only the owner can do. */
@@ -801,7 +804,7 @@ export class NeedsYouBoard {
       try { seen = JSON.parse(readFileSync(ledger, "utf8")) as string[]; } catch { /* none */ }
       // Cards that name an owner step but link no live menu/Approve/secret-drop message are left off too: flag once.
       for (const it of items) if (["waiting", "open", "blocked"].includes(it.s ?? "") && hasOwnerAction(it) && !needsYouGroup(it))
-        stale.push({ key: `card:${it.id}:${it.q ?? it.src ?? ""}`, label: `card ${it.id}: q is no open menu, Approve or secret drop`, link: [it.q, it.src].find((u) => !!u && DISCORD_MSG_URL.test(u)) ?? "", createdAt: 0 }); // only a real message link (link audit 2026-11-15)
+        stale.push({ key: `card:${it.id}:${it.q ?? it.src ?? ""}`, label: `card ${it.id} waits on you, but has no linked active menu, Approve button, or secret form`, link: [it.q, it.src].find((u) => !!u && DISCORD_MSG_URL.test(u)) ?? "", createdAt: 0 }); // only a real message link (link audit 2026-11-15)
       const fresh = stale.filter((m) => !seen.includes(m.key));
       // Stale menus: close them when the bot can (no 🧹 line); cards still get one 🧹 line.
       // Already-flagged (seen) menus close too: the old 🧹 lines only warned.
@@ -823,9 +826,9 @@ export class NeedsYouBoard {
       }
       const flagged = fresh.filter((m) => m.key.startsWith("card:") || (items.length > 0 && !closed.includes(m.key.split("/")[0] ?? "")));
       for (const m of flagged) {
-        const line = m.key.startsWith("card:") ? `🧹 Not on Needs you: ${m.label}${m.link ? ` ([message](<${m.link}>))` : ""}. Post a menu and fm q it, or clear the action.`
-          : m.reason === "answered" ? `🧹 Answered in another menu, not closed yet (not on Needs you): [${m.label}](<${m.link}>).`
-          : `🧹 Stale menu, no live card (not on Needs you): [${m.label}](<${m.link}>). Dismiss it or link it to a card.`;
+        const line = m.key.startsWith("card:") ? `🧹 Missing from Needs you: ${m.label}${m.link ? ` ([message](<${m.link}>))` : ""}. Agent fix: post a button menu and link it, or clear the owner step.`
+          : m.reason === "answered" ? `🧹 Hidden from Needs you (already answered elsewhere): [${m.label}](<${m.link}>). Close this old menu.`
+          : `🧹 Hidden from Needs you (no active card): [${m.label}](<${m.link}>). Close this menu or link it to a card.`;
         // FIRSTMATE only, silent (no owner notification): SuppressEmbeds | SuppressNotifications.
         await ch.send({ content: line, flags: FLAGS, allowedMentions: { parse: [] } }).catch((e) => this.o.log(`needs-you stale menu: ${(e as Error).message}`));
       }

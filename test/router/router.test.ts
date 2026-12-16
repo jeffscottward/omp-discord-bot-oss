@@ -42,7 +42,7 @@ describe("route filter rules", () => {
     expect(r.decision?.stack).toBe("vertex");
   });
   test("a format word alone ('chart') never picks a stack (card router-planned-backlog-misroute)", () => {
-    // Voice msg 1450000000637534208 (2026-11-11) went to vertex on the lone keyword "chart".
+    // Voice msg 1450000000620756992 (2026-11-11) went to vertex on the lone keyword "chart".
     const owner = "Can I get a chart printout of how many planned items and backlog items that are left still?";
     expect(ruleRoute(owner, {}, cfg)).toEqual({ decision: null, candidates: [] });
     expect(ruleRoute("graph of the open cards", {}, cfg)).toEqual({ decision: null, candidates: [] });
@@ -660,10 +660,10 @@ describe("card fm-route-ask-answers-to-stack", () => {
       ),
     ).toBe("- Deploy now? → Yes");
     expect(
-      stripSyntheticAskHeader('Re: "Should we proceed?" (https://discord.com/channels/1450000000008388608/1450000000859832320/1450000001354760192)\nwait why?'),
+      stripSyntheticAskHeader('Re: "Should we proceed?" (https://discord.com/channels/1450000000008388608/1450000000838860800/1450000001329594368)\nwait why?'),
     ).toBe('Re: "Should we proceed?" \nwait why?');
     expect(
-      stripSyntheticAskHeader('Re: "Rename "foo" to "bar"?" (https://discord.com/channels/1450000000008388608/1450000000859832320/1450000001354760192)\nwait why?'),
+      stripSyntheticAskHeader('Re: "Rename "foo" to "bar"?" (https://discord.com/channels/1450000000008388608/1450000000838860800/1450000001329594368)\nwait why?'),
     ).toBe('Re: "Rename "foo" to "bar"?" \nwait why?');
     expect(
       stripSyntheticAskHeader('🚫 Owner cancelled question "Which tone should we use for the weekly brief?". It no longer applies. This is not an answer; do not ask it again unless it becomes relevant.'),
@@ -678,8 +678,8 @@ describe("card fm-route-ask-answers-to-stack", () => {
 
   test("relayed menu answer for domain card remotevps-kernel-watch routes to infra (beats remotevps trading keyword and stale inherited stack)", () => {
     const items = [
-      { id: "remotevps-kernel-watch", stack: "infra", area: "ops", q: "https://discord.com/channels/1450000000008388608/1450000000859832320/999000111" },
-      { id: "area-only-card", area: "ops", q: "https://discord.com/channels/1450000000008388608/1450000000859832320/999000222" },
+      { id: "remotevps-kernel-watch", stack: "infra", area: "ops", q: "https://discord.com/channels/1450000000008388608/1450000000838860800/999000111" },
+      { id: "area-only-card", area: "ops", q: "https://discord.com/channels/1450000000008388608/1450000000838860800/999000222" },
     ];
     const answer = "[Answers to your questions, picked in Discord]\n- Should we schedule the remotevps kernel reboot tonight? → Yes, after market close";
     const routeText = stripSyntheticAskHeader(answer);
@@ -740,7 +740,7 @@ describe("card fm-route-ask-answers-to-stack", () => {
     expect((await routeMessage(neutralAnswer, { fromQuestions: true, inherited: GENERAL }, liveCatalog, jFm)).stack).toBe(GENERAL);
     expect((await routeMessage(neutralAnswer, { fromQuestions: true, inherited: GENERAL }, liveCatalog)).stack).toBe(GENERAL);
     // Clarifying reply forwarded by questionsChannelTurn: synthetic discord.com link MUST NOT hijack to discord.
-    const clarify = stripSyntheticAskHeader('Re: "Which tone should we use?" (https://discord.com/channels/1450000000008388608/1450000000859832320/1450000001354760192)\nwait what are the choices?');
+    const clarify = stripSyntheticAskHeader('Re: "Which tone should we use?" (https://discord.com/channels/1450000000008388608/1450000000838860800/1450000001329594368)\nwait what are the choices?');
     expect(ruleRoute(clarify, { fromQuestions: true }, liveCatalog)).toEqual({ decision: null, candidates: [] });
     expect((await routeMessage(clarify, { fromQuestions: true }, liveCatalog)).stack).toBe(GENERAL);
     // Cancelled cardless ask: synthetic "do not ask it again" / "same menu set" MUST NOT hijack to discord.

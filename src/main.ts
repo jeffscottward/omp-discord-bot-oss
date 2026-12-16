@@ -190,6 +190,7 @@ import {
   handleStopButton as handleStopButtonImpl,
   runFmDestroy as runFmDestroyImpl,
 } from "./main/card-actions.ts";
+import { createCardAskHandler } from "./main/card-ask.ts";
 import {
   createPickupEditQueue,
   finishDropMessage as finishDropMessageImpl,
@@ -957,6 +958,8 @@ interface SendSink {
   decided?: { setId: string; id: string; question: string; choice: string; kind: "pick" | "delegate" | "owner"; url: string }[];
   /** Card answer-shadow-jev: the last answer-text message posted (distinct from menus, pointers, or overflow images). */
   lastText?: Message;
+  /** Card dash-ask-discord-and-force-start-ux: owner-triggered dashboard ask bypasses answered-repeat suppression (after open-set dedupe). */
+  allowReask?: boolean;
 }
 
 // Owner 2026-12-08 (card job-start-channel-link-done-emoji): track job start messages so missing job channels are
@@ -1219,7 +1222,7 @@ async function sendText(target: SendableChannels, text: string, links?: LinkButt
   for (const d of tbl.tmpDirs ?? []) rmSync(d, { recursive: true, force: true });
   // In voice mode the owner is offered the choice first (see offerQuestionsInVoice).
   // Owner 2026-10-27: a question whose menu is still open is not asked again; link the open menu instead.
-  if (ask.questions) ask.questions = (await stopAnsweredQuestions(target, ask.questions, text, sink, () => posted++)) ?? null;
+  if (ask.questions && !sink?.allowReask) ask.questions = (await stopAnsweredQuestions(target, ask.questions, text, sink, () => posted++)) ?? null;
   let movedMenus: MenuMove[] = [];
   // Card fm-asks-never-in-firstmate (review F9): where the menu goes, resolved once (questions channel for FIRSTMATE).
   const home = ask.questions ? await menuHome(target, replyTo?.id) : { target };
@@ -1228,7 +1231,9 @@ async function sendText(target: SendableChannels, text: string, links?: LinkButt
     // Card ux-reask-loop-break: a question the breaker let through above is not held back here.
     const all = ask.questions;
     const forced = new Set(all.filter((q) => repostedAsks.has(q)));
-    const d = dropRepeatedQuestions(all.filter((q) => !forced.has(q)), asks.openSets(), asks.answeredSets(), sink?.card);
+    const d = sink?.allowReask
+      ? { keep: all, repeated: [] }
+      : dropRepeatedQuestions(all.filter((q) => !forced.has(q)), asks.openSets(), asks.answeredSets(), sink?.card);
     // Card ux-one-menu-per-card: a question the job closed in another channel (same card, near-duplicate, 24 h) and asks
     // again here posts; its old menu message becomes a link to the new menu (moveOldMenus).
     movedMenus = sink?.card ? findMoves({ questions: d.keep, card: sink.card, channelId: home.target.id, closed: asks.closedForCard(sink.card, Date.now() - ONE_MENU_WINDOW_MS), now: Date.now() }) : [];
@@ -6489,15 +6494,6 @@ const masterQueue = (FIRSTMATE_CHANNEL_ID || masterQueueChannelId)
       dash: DASHBOARD_BASE_URL,
       log,
       menus: needsMenuSource,
-      // Card mq-main-blocker: 🚧 Main blocker sources (fm-overseer CI state, fm-spawn stack queue + caps); the
-      // dashboard reads the same blockers from mainblocker.json.
-      blockers: {
-        overseerFile: join(FM_DIR, "overseer.json"),
-        ciCacheFile: join(homedir(), ".cache", "fm-overseer", "ci-cache.json"),
-        spawnQueueFile: join(homedir(), ".local", "state", "fm-spawn", "queued.jsonl"),
-        capsFile: join(homedir(), ".config", "omp-discord", "stack-caps.json"),
-        outFile: join(FM_DIR, "mainblocker.json"),
-      },
       onRows: (rows, now) => keepStackThreads(rows, now),
       resolvers: {
         guild: GUILD_ID,
@@ -7346,7 +7342,7 @@ client.once(Events.ClientReady, () => {
       tick();
       setInterval(tick, CONFIG.fmClean.sweepMs);
     }, 15_000);
-    // Owner 2026-11-14 (msg 1450000000784334848): routed rows show the owner's text; routes recorded before the
+    // Owner 2026-11-14 (msg 1450000000767557632): routed rows show the owner's text; routes recorded before the
     // title field get it once from their copy (header line dropped).
     void (async () => {
       let filled = 0;
@@ -7533,7 +7529,7 @@ async function editCopyMenus(c: { channelId: string; messageIds?: Record<string,
 }
 /**
  * Card delete-answered-pointers (owner 2026-11-05,
- * https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000478150656): delete the recorded
+ * https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000465567744): delete the recorded
  * pointer messages ("❓ Open question in", "⏳ Still waiting") of every set that is answered or closed. Bot's own
  * messages only. Runs after each answer and every minute (covers button picks, typed replies, copies, cancel, sweep).
  */
@@ -9415,6 +9411,24 @@ if (shortcutConfigured()) {
       },
       // Card fm-card-destroy: the dashboard & unblock page 🗑️ Destroy button.
       cardDestroy: (card, reason) => runFmDestroy(card, reason || "Destroyed from dashboard"),
+      // Card dash-ask-discord-and-force-start-ux: dashboard "Ask me in Discord" button posts a real ask menu.
+      cardAsk: createCardAskHandler({
+        guildId: GUILD_ID,
+        firstmateChannelId: FIRSTMATE_CHANNEL_ID,
+        openAsks: () => asks.openSets(),
+        resolveChannel: (card) => httpDeps.askReroute?.({ targetId: FIRSTMATE_CHANNEL_ID, card }) ?? null,
+        postAsk: async (channelId, text, files, card) => {
+          if (!client.isReady()) throw new Error("gateway not ready");
+          const ch = await privateChannel(channelId);
+          if (!ch) throw new Error("channel not sendable");
+          const sink: SendSink = { messages: [], asks: [], card, allowReask: true };
+          await sendText(ch, text, undefined, undefined, false, undefined, undefined, files, undefined, undefined, undefined, undefined, false, sink);
+          for (const a of sink.asks) asks.setCard(a.setId, card);
+          return postResult(sink);
+        },
+        onOwnerStepChanged,
+        log,
+      }),
       submit: async (text, _via, voice) => {
         if (!client.isReady()) throw new Error("gateway not ready");
         const target = await privateChannel(VOICE_FALLBACK_CHANNEL_ID); // #rig-github-firstmate

@@ -201,7 +201,7 @@ const HARD_BLOCK_ASSIGN_RE =
   /(?<![!<>=])(?:=|:=|->|=>)\s*['"`]?(?:(?:true|false|on|off|1|0|yes|no|live|active)\b|\$?\d)|(?<![a-z0-9]):\s*\$?\d|:\s+\$?\d|:\$\d/i;
 const HARD_BLOCK_HTTP_RE =
   /\b(?:POST|PATCH|PUT|DELETE)\s+\/\S*(?:arm|order|cancel|trade|risk|limit|cap|kill|circuit)/i;
-const HARD_BLOCK_CALL_RE = /\b[a-z0-9_.]*(?:arm|order|risk|kill|circuit)[a-z0-9_]*\s*\((?!s\))/i;
+const HARD_BLOCK_CALL_RE = /\b(?!skills?\s*\()[a-z0-9_.]*(?:arm|order|risk|kill|circuit)[a-z0-9_]*\s*\((?!s\))/i;
 const HARD_BLOCK_BARE_ARM_RE =
   /^\s*(?:if\s+[^,]+,\s*)?(?:re-?|un-?|dis)?arm(?:\s+[a-z0-9._-]+)?\s*[.!?]?\s*$/i;
 const HARD_BLOCK_VERB_RE = new RegExp(

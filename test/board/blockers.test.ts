@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { blockedTracks, ownerRoots, roots, type BItem } from "../../src/board/blockers.ts";
+import { blockedTracks, blocksCounts, ownerRoots, roots, type BItem } from "../../src/board/blockers.ts";
 import { renderNeedsYou } from "../../src/board/needsyou.ts";
 
 const M = (n: number) => `https://discord.com/channels/1/2/${n}`;
@@ -89,4 +89,57 @@ _t("untilHolds: only a future until holds; unreadable holds (fm-until-gate-expir
   _e(_uh("2020-01-01T00:00:00Z", now)).toBe(false);
   _e(_uh("garbage", now)).toBe(true);
   _e(_uh(undefined, now)).toBe(false);
+});
+
+describe("blocksCounts (transitive unfinished downstream count)", () => {
+  const NOW = Date.parse("2026-12-16T12:00:00Z");
+
+  test("chains, diamonds, done dependents, parked dependents, expired until, and gate cards", () => {
+    const its: BItem[] = [
+      // Diamond: root -> (m1, m2) -> leaf => root blocks 3 (not 4), m1 blocks 1, m2 blocks 1
+      { id: "root", s: "blocked" },
+      { id: "m1", s: "blocked", blockedBy: "root" },
+      { id: "m2", s: "partial", blockedBy: "root" },
+      { id: "leaf", s: "planned", blockedBy: ["m1", "m2"] },
+      // Done dependent excluded; parked non-gate dependent excluded
+      { id: "done-dep", s: "done", blockedBy: "root" },
+      { id: "parked-dep", s: "backlog", blockedBy: "root" },
+      // Unfinished dependent whose own time gate expired still counts as waiting on its blocker
+      { id: "exp-dep", s: "partial", until: "2020-01-01T00:00:00Z", blockedBy: "m1" },
+      // Cleared blocker (passed until) blocks nothing and breaks transitivity
+      { id: "cleared-mid", s: "partial", until: "2020-01-01T00:00:00Z", blockedBy: "root" },
+      { id: "behind-cleared", s: "blocked", blockedBy: "cleared-mid" },
+      // Parked non-gate blocker blocks nothing and breaks transitivity
+      { id: "parked-mid", s: "backlog", blockedBy: "root" },
+      { id: "behind-parked", s: "blocked", blockedBy: "parked-mid" },
+      // Backlog gate card IS an active open blocker
+      { id: "gate-b", t: "Gate: release", s: "backlog", gate: 1 },
+      { id: "behind-gate", s: "blocked", blockedBy: "gate-b" },
+      // Reverse `blocks` edge
+      { id: "rev-b", s: "blocked", blocks: "rev-dep" },
+      { id: "rev-dep", s: "blocked" },
+    ];
+    const c = blocksCounts(its, NOW);
+    // root blocks: m1, m2, leaf, exp-dep (via m1), cleared-mid (still unfinished, not parked!) = 5; behind-cleared is NOT counted because cleared-mid is cleared.
+    expect(c.get("root")).toBe(5);
+    expect(c.get("m1")).toBe(2); // leaf, exp-dep
+    expect(c.get("m2")).toBe(1); // leaf
+    expect(c.get("leaf")).toBe(0);
+    expect(c.get("cleared-mid")).toBe(0);
+    expect(c.get("parked-mid")).toBe(0);
+    expect(c.get("gate-b")).toBe(1);
+    expect(c.get("rev-b")).toBe(1);
+  });
+
+  test("cycles terminate without counting self", () => {
+    const its: BItem[] = [
+      { id: "a", s: "blocked", blockedBy: "b" },
+      { id: "b", s: "blocked", blockedBy: "a" },
+      { id: "c", s: "blocked", blockedBy: "b" },
+    ];
+    const c = blocksCounts(its, NOW);
+    expect(c.get("a")).toBe(2); // b, c
+    expect(c.get("b")).toBe(2); // a, c
+    expect(c.get("c")).toBe(0);
+  });
 });

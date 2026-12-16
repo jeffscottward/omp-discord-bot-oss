@@ -66,13 +66,13 @@ describe("retest / unsure replies leave the question open (card reask-retest-def
   for (const a of ["Other: Yes, I'm sure", "1", "Other: 1"]) test(`answer: ${a}`, () => expect(isOpenAnswer([a])).toBe(false));
 });
 
-// Card reask-filter-card-gate (2026-11-14): on card egm-visuals-gate the answered gate menu 1450000000679477248
-// dropped a new gate menu as "Already answered" (1450000000683671552). Same card, other option labels.
+// Card reask-filter-card-gate (2026-11-14): on card egm-visuals-gate the answered gate menu 1450000000662700032
+// dropped a new gate menu as "Already answered" (1450000000666894336). Same card, other option labels.
 describe("same-card gate menus", () => {
   const gate1: AnsweredQuestion = {
     question: "EGM visuals gate, proposed (see picture): the bot /post refuses a job's plan, proposal, brief or review-report post that has no image in files, and fm receipt refuses a receipt that names a plan doc unless an image is in the evidence or at the top of the doc. All other posts and receipts stay as they are. How do you want to proceed?",
     options: ["Review with Goldfishes", "Clarify constraints first", "✏️ Other (type or dictate a reply)"],
-    answer: ["Clarify constraints first"], channelId: "1450000000675282944", messageId: "1450000000679477248", answeredAt: 1_000_000, card: "egm-visuals-gate",
+    answer: ["Clarify constraints first"], channelId: "1450000000658505728", messageId: "1450000000662700032", answeredAt: 1_000_000, card: "egm-visuals-gate",
   };
   const gate2 = {
     question: "Option 2 is set (only briefs, design docs, review reports and plan menus need a picture; chat passes). Start the goldfish brainstorm review of this 3-route picture check now?",
@@ -106,7 +106,7 @@ describe("same-card gate menus", () => {
     card: "reask-filter-card-gate",
   });
   const s5 = stage(5, "Initial Zoom Out Review", "zoom_out_report.md", "Comprehension Test");
-  const s5answered: AnsweredQuestion = { ...s5, answer: [s5.options[0]!], channelId: "1450000000692060160", messageId: "1450000000704643072", answeredAt: 1_000_000 };
+  const s5answered: AnsweredQuestion = { ...s5, answer: [s5.options[0]!], channelId: "1450000000675282944", messageId: "1450000000687865856", answeredAt: 1_000_000 };
   test("EGM Stage 6 checkpoint is not answered by the Stage 5 checkpoint", () =>
     expect(findAnswered(stage(6, "Comprehension Test", "comprehension_report.md", "Critic Review"), [s5answered], 1_000_001)).toBeNull());
   test("the last stage (no next-stage option) is not answered by the stage before it", () => {
@@ -125,7 +125,7 @@ describe("same-card gate menus", () => {
     expect(findAnswered(q("Stage 5b"), [ans("Stage 5a")], 1_000_001)).toBeNull();
   });
   test("the same Stage 5 checkpoint posted again still matches", () =>
-    expect(findAnswered(s5, [s5answered], 1_000_001)?.earlier.messageId).toBe("1450000000704643072"));
+    expect(findAnswered(s5, [s5answered], 1_000_001)?.earlier.messageId).toBe("1450000000687865856"));
 });
 
 describe("'do this first' answers leave the gate open (card reask-goback-answers)", () => {
@@ -190,8 +190,8 @@ describe("email tokenization and cross-email isolation (card ux-audit-q-20261214
     answer: [
       "Other: Trigger the auth form flow because I’m on my phone right now and I will paste in, you know, whatever it gives back to me for you to authenticate",
     ],
-    channelId: "1450000001065353216",
-    messageId: "1450000001493172224",
+    channelId: "1450000001044381696",
+    messageId: "1450000001468006400",
     answeredAt: 1_000_000,
     card: "gr-first-american-title-application",
   };
@@ -243,7 +243,7 @@ describe("email tokenization and cross-email isolation (card ux-audit-q-20261214
       descriptions: oauthDone.descriptions,
       card: "gr-first-american-title-application",
     };
-    expect(findAnswered(repeat, [oauthDone], 1_300_000)?.earlier.messageId).toBe("1450000001493172224");
+    expect(findAnswered(repeat, [oauthDone], 1_300_000)?.earlier.messageId).toBe("1450000001468006400");
   });
 
   test("cross-email isolation blocks matching different accounts in question or options", () => {

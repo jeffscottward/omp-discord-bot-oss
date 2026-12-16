@@ -6,12 +6,12 @@ import { buildPrompt } from "../../src/providers/preamble.ts";
 import { buildSecretDropBody, parseWaitFlag } from "../../scripts/secret-drop.ts";
 
 describe("auth-drops default channel (standing rule 2026-11-24)", () => {
-  test("DEFAULT_AUTH_DROPS_CHANNEL_ID is 🔐-auth-drops (1450000001065353216)", () => {
-    expect(DEFAULT_AUTH_DROPS_CHANNEL_ID).toBe("1450000001065353216");
+  test("DEFAULT_AUTH_DROPS_CHANNEL_ID is 🔐-auth-drops (1450000001044381696)", () => {
+    expect(DEFAULT_AUTH_DROPS_CHANNEL_ID).toBe("1450000001044381696");
   });
 
   test("resolveAuthDropsChannelId falls back to default and honors config/env overrides", () => {
-    expect(resolveAuthDropsChannelId({}, { authDropsChannelId: "" })).toBe("1450000001065353216");
+    expect(resolveAuthDropsChannelId({}, { authDropsChannelId: "" })).toBe("1450000001044381696");
     expect(resolveAuthDropsChannelId({}, { authDropsChannelId: "999999999999999999" })).toBe("999999999999999999");
     expect(
       resolveAuthDropsChannelId({ OMP_AUTH_DROPS_CHANNEL_ID: "888888888888888888" }, { authDropsChannelId: "999999999999999999" }),
@@ -19,16 +19,16 @@ describe("auth-drops default channel (standing rule 2026-11-24)", () => {
   });
 
   test("CONFIG.keepChannelIds always protects 🔐-auth-drops from channel-cleanup", () => {
-    expect(CONFIG.keepChannelIds).toContain("1450000001065353216");
+    expect(CONFIG.keepChannelIds).toContain("1450000001044381696");
   });
 
-  test("scripts/secret-drop.ts defaults channel to 1450000001065353216 and allows overrides", () => {
+  test("scripts/secret-drop.ts defaults channel to 1450000001044381696 and allows overrides", () => {
     const def = buildSecretDropBody(["--name", "API key", "--dest", "~/.config/app/key"], {}, "/home/u");
     expect(def).toEqual({
       name: "API key",
       dest: "/home/u/.config/app/key",
       overwrite: false,
-      channel: "1450000001065353216",
+      channel: "1450000001044381696",
     });
 
     const envOverride = buildSecretDropBody(
@@ -62,14 +62,14 @@ describe("auth-drops default channel (standing rule 2026-11-24)", () => {
     };
     for (const trustedMode of [true, false]) {
       const prompt = buildPrompt(input, trustedMode);
-      expect(prompt).toContain("<#1450000001065353216>");
+      expect(prompt).toContain("<#1450000001044381696>");
       expect(prompt).toContain("🔐-auth-drops");
     }
   });
 
-  test("scripts/purge-archive.py protects 1450000001065353216 in its keep set", () => {
+  test("scripts/purge-archive.py protects 1450000001044381696 in its keep set", () => {
     const src = readFileSync(join(import.meta.dir, "..", "..", "scripts", "purge-archive.py"), "utf8");
-    expect(src).toContain('DEFAULT_AUTH_DROPS_CHANNEL_ID = "1450000001065353216"');
+    expect(src).toContain('DEFAULT_AUTH_DROPS_CHANNEL_ID = "1450000001044381696"');
     expect(src).toContain('keep = set(cfg.get("keepChannelIds", [])) | {DEFAULT_AUTH_DROPS_CHANNEL_ID}');
   });
 

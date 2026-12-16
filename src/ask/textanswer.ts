@@ -110,7 +110,7 @@ export function plainPick(text: string, options: string[]): number {
 export const CLOSED_MENU_WINDOW_MS = 6 * 3_600_000;
 
 /**
- * Card discord-closed-menu-reply (owner 2026-11-19, msg 1450000000939524096): the owner typed "1" under a menu that had
+ * Card discord-closed-menu-reply (owner 2026-11-19, msg 1450000000918552576): the owner typed "1" under a menu that had
  * just been closed (no buttons), and the run got only "1". A bare number or option label typed in a channel whose
  * recent menu is closed and unanswered goes to the run with that menu's question and the picked option. Several
  * recent menus fit: the run gets them all as context. Returns the new run text, or null (the text runs unchanged).

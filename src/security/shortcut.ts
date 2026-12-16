@@ -110,12 +110,26 @@ export interface ShortcutDeps {
   cardStart?: (card: string, approve?: string[], options?: { arm?: boolean; disarm?: boolean }) => Promise<CardStartResult>;
   /** Card fm-card-destroy: destroy one card on the owner's say-so (fm destroy <id> --yes). */
   cardDestroy?: (card: string, reason?: string) => Promise<CardDestroyResult>;
+  /** Card dash-ask-discord-and-force-start-ux: post (or return existing) Discord ask menu for one card. */
+  cardAsk?: (card: string) => Promise<CardAskResult>;
 }
 
 export type CardStartResult = { result: "started" | "queued" | "running" | "refused" | "failed"; why: string; card: string; job?: string | null; channel?: string | null; holds?: string[] };
 export const CARD_START_PATH = "/firstmate/card-start";
 export type CardDestroyResult = { ok: boolean; card: string; title?: string; cleaned?: Record<string, unknown>; message: string };
 export const CARD_DESTROY_PATH = "/firstmate/card-destroy";
+export type CardAskResult = {
+  ok: boolean;
+  result: "posted" | "existing" | "refused" | "failed";
+  card: string;
+  url?: string;
+  channel?: string | null;
+  wall?: string | null;
+  running?: boolean;
+  why: string;
+};
+export const CARD_ASK_PATH = "/firstmate/card-ask";
+export const CARD_ASK_MAX_BYTES = 4096;
 export const CARD_ID_RE = /^[a-z0-9][a-z0-9._-]{0,99}$/i;
 /** Card trace-start-owner-gate: owner-approvable hard holds ("▶️ Start anyway (I approve)"); fm-autogrind decides the rest. */
 export const CARD_APPROVE_KEYS = ["secrets", "destructive", "paid-cost"] as const;
@@ -134,6 +148,15 @@ export function cardStartRefusal(req: Request): string | null {
 export function cardDestroyRefusal(req: Request): string | null {
   if (req.headers.get("x-fm-action") !== "card-destroy") return "Missing action header.";
   if (!(req.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json")) return "JSON only.";
+  return sameOriginRefusal(req) ? "Wrong origin." : null;
+}
+
+export function cardAskRefusal(req: Request): string | null {
+  if (req.headers.get("x-fm-action") !== "card-ask") return "Missing action header.";
+  if (!(req.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json")) return "JSON only.";
+  const hasOrigin = Boolean(req.headers.get("origin")?.trim());
+  const secFetchSite = (req.headers.get("sec-fetch-site") ?? "").trim().toLowerCase();
+  if (!hasOrigin && secFetchSite !== "same-origin") return "Missing origin.";
   return sameOriginRefusal(req) ? "Wrong origin." : null;
 }
 
@@ -170,6 +193,7 @@ export function startShortcutServer(
   getLocalIps: () => Iterable<string> = localHostIps,
 ) {
   const guard = new Guard();
+  const askGuard = new Guard();
   return listenTailscaleServer(listen, {
     maxRequestBodySize: MAX_AUDIO + 1024,
     async fetch(req) {
@@ -251,6 +275,63 @@ export function startShortcutServer(
         } catch (e) {
           deps.log(`card-destroy: ${card} failed: ${(e as Error).message}`);
           return Response.json({ ok: false, card, message: `destroy did not finish: ${(e as Error).message.slice(0, 200)}` }, { status: 500 });
+        }
+      }
+      if (req.method === "POST" && sub === "/card-ask" && deps.cardAsk) {
+        const bad = cardAskRefusal(req);
+        if (bad) return (deps.log(`card-ask: rejected "${bad}" from ${who}`), Response.json({ ok: false, message: bad }, { status: 403 }));
+        if (!askGuard.allow()) return Response.json({ ok: false, message: "Too many presses; wait a minute." }, { status: 429 });
+        const clHeader = Number(req.headers.get("content-length") ?? "0");
+        if (Number.isFinite(clHeader) && clHeader > CARD_ASK_MAX_BYTES) {
+          return Response.json({ ok: false, message: "Body too large." }, { status: 400 });
+        }
+        let rawText = "";
+        try {
+          if (req.body) {
+            const reader = req.body.getReader();
+            const chunks: Uint8Array[] = [];
+            let total = 0;
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (!value) continue;
+              total += value.byteLength;
+              if (total > CARD_ASK_MAX_BYTES) {
+                await reader.cancel().catch(() => {});
+                return Response.json({ ok: false, message: "Body too large." }, { status: 400 });
+              }
+              chunks.push(value);
+            }
+            const merged = new Uint8Array(total);
+            let off = 0;
+            for (const c of chunks) {
+              merged.set(c, off);
+              off += c.byteLength;
+            }
+            rawText = new TextDecoder().decode(merged);
+          }
+        } catch {
+          return Response.json({ ok: false, message: "Bad JSON body." }, { status: 400 });
+        }
+        let card = "";
+        try {
+          const body = JSON.parse(rawText) as { card?: unknown };
+          card = String(body.card ?? "");
+        } catch {
+          return Response.json({ ok: false, message: "Bad JSON body." }, { status: 400 });
+        }
+        if (!CARD_ID_RE.test(card)) return Response.json({ ok: false, message: "Bad card id." }, { status: 400 });
+        try {
+          const r = await deps.cardAsk(card);
+          deps.log(`card-ask: ${card} by ${who}: ${r.result} (${r.why.slice(0, 160)})`);
+          const status = r.result === "refused" && r.running ? 409 : 200;
+          return Response.json(r, { status, headers: { "cache-control": "no-store" } });
+        } catch (e) {
+          deps.log(`card-ask: ${card} failed: ${(e as Error).message}`);
+          return Response.json(
+            { ok: false, result: "failed", card, why: `ask did not finish: ${(e as Error).message.slice(0, 200)}` },
+            { status: 500, headers: { "cache-control": "no-store" } },
+          );
         }
       }
       if (req.method !== "POST" || sub !== "/") return (deps.log(`shortcut: rejected "not found" from ${who}`), Response.json({ ok: false, message: "not found" }, { status: 404 }));

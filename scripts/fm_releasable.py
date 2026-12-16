@@ -2,7 +2,7 @@
 """Releasable-card auto-check & automatic owner-menu fallback (card autogrind-releasable-auto-check).
 
 Implements the owner's hard rule (2026-12-04,
-https://discord.com/channels/1450000000008388608/1450000000310378496/1450000001358954496):
+https://discord.com/channels/1450000000008388608/1450000000310378496/1450000001333788672):
 1. Any `planned` (or eligible parked) card that is unblocked and NOT genuinely calendar-blocked
    (future `until` / future date / closed deploy window) or gated by a required owner gate
    (trading orders/arming, risk settings, money movement, security/credentials/access,
@@ -437,7 +437,7 @@ def classify_card(
         "id": cid,
         "verdict": "surface-menu",
         "rule": str(primary.get("rule") or "non-required"),
-        "reason": str(primary.get("reason") or why_str or primary.get("rule") or "held by non-required guard"),
+        "reason": str(primary.get("reason") or why_str or primary.get("rule") or "held by automatic hold"),
         "matched": str(primary.get("matched") or ""),
         "gates": gs,
     }
@@ -554,15 +554,65 @@ def _visual_dir(out_dir: str | None = None, *, dry_run: bool = False) -> str:
     return tmp_dir
 
 
-def build_releasable_svg(card: dict[str, Any], rule: str, reason: str, matched: str = "") -> str:
-    """Dark-theme visual decision-flow SVG showing why a releasable planned card surfaced an owner menu."""
+def _display_reason(reason: str) -> str:
+    """Strip internal CLI/flag hints from gate reasons before rendering Discord menu copy or PNGs."""
+    s = str(reason or "").strip()
+    if not s:
+        return s
+    if re.match(r"(?i)^service deploy waits: autostart has no host release record", s):
+        return "service deploy waits for a verified host release"
+    if re.match(r"(?i)^service deploy waits for the owner's release \(autostart\)$", s):
+        return "service deploy waits for your release"
+    if re.match(r"(?i)^ingest install waits: set the card fields risk ingest-install and autostart 1$", s):
+        return "rig ingest install waits for your release"
+    if re.match(r"(?i)^ingest install waits for a release \(autostart\)$", s):
+        return "rig ingest install waits for your release"
+    s = re.sub(r"\s*\((?:`?autostart(?:\s+1)?`?|FIRSTMATE:\s*fm field [^)]+)\)", "", s, flags=re.I).strip()
+    return s or str(reason or "").strip()
+
+
+def build_releasable_svg(
+    card: dict[str, Any],
+    rule: str,
+    reason: str,
+    matched: str = "",
+    *,
+    hard_gate: bool = False,
+) -> str:
+    """Dark-theme visual decision-flow SVG showing why a card surfaced an owner menu.
+    When `hard_gate=True`, renders a red REQUIRED OWNER GATE banner (never green Required Gates: CLEAR)."""
     cid = html.escape(_clip(str(card.get("id") or "card"), 46))
     title = html.escape(_clip(str(card.get("t") or ""), 74))
     stack = html.escape(_clip(str(card.get("stack") or card.get("area") or "general"), 24))
     rule_s = html.escape(_clip(rule, 22))
-    reason_s = html.escape(_clip(reason, 86))
+    reason_s = html.escape(_clip(_display_reason(reason), 86))
     hit_s = html.escape(_clip(matched, 86)) if matched else ""
-    action_label = "Release &amp; Start" if rule in ("svc-release", "ingest-release", "isolate-off") else "Pick Repo / Action" if rule == "repo" else "Approve / Park"
+    if hard_gate:
+        action_label = "Owner Approval"
+        gate_stroke = "#f85149"
+        gate_fill = "#3d1719"
+        gate_text_color = "#ff7b72"
+        gate_badge = "BLOCKED"
+        hold_title = "Hard Owner Gate"
+        hold_stroke = "#f85149"
+        hold_fill = "#3d1719"
+        hold_text_color = "#ff7b72"
+        arrow_mid = "#f85149"
+        banner_color = "#ff7b72"
+        banner_text = "REQUIRED OWNER GATE — MANUAL APPROVAL ONLY"
+    else:
+        action_label = "Release &amp; Start" if rule in ("svc-release", "ingest-release", "isolate-off") else "Pick Repo / Action" if rule == "repo" else "Approve / Park"
+        gate_stroke = "#238636"
+        gate_fill = "#1b4721"
+        gate_text_color = "#3fb950"
+        gate_badge = "CLEAR"
+        hold_title = "Automatic Hold"
+        hold_stroke = "#d29922"
+        hold_fill = "#3b2e10"
+        hold_text_color = "#e3b341"
+        arrow_mid = "#d29922"
+        banner_color = "#e3b341"
+        banner_text = "AUTOGRIND RELEASABLE-CARD CHECK — NOT STRANDED IN PLANNED"
 
     hit_row = (
         f'<text x="44" y="328" fill="#8b949e" font-family="DejaVu Sans, sans-serif" font-size="12">'
@@ -580,7 +630,7 @@ def build_releasable_svg(card: dict[str, Any], rule: str, reason: str, matched: 
       <path d="M 0 1 L 10 5 L 0 9 z" fill="#58a6ff"/>
     </marker>
     <marker id="arrowWarn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d29922"/>
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="{arrow_mid}"/>
     </marker>
   </defs>
 
@@ -605,21 +655,21 @@ def build_releasable_svg(card: dict[str, Any], rule: str, reason: str, matched: 
 
   <line x1="194" y1="169" x2="226" y2="169" stroke="#58a6ff" stroke-width="2.5" marker-end="url(#arrow)"/>
 
-  <rect x="234" y="110" width="166" height="118" rx="12" fill="#161b22" stroke="#238636" stroke-width="1.8"/>
-  <circle cx="317" cy="144" r="18" fill="#238636" opacity="0.22"/>
-  <path d="M317 132 L327 137 L327 146 C327 152 322 156 317 158 C312 156 307 152 307 146 L307 137 Z" fill="none" stroke="#3fb950" stroke-width="2.3" stroke-linejoin="round"/>
+  <rect x="234" y="110" width="166" height="118" rx="12" fill="#161b22" stroke="{gate_stroke}" stroke-width="1.8"/>
+  <circle cx="317" cy="144" r="18" fill="{gate_stroke}" opacity="0.22"/>
+  <path d="M317 132 L327 137 L327 146 C327 152 322 156 317 158 C312 156 307 152 307 146 L307 137 Z" fill="none" stroke="{gate_text_color}" stroke-width="2.3" stroke-linejoin="round"/>
   <text x="317" y="182" text-anchor="middle" fill="#f0f6fc" font-family="DejaVu Sans, sans-serif" font-size="13" font-weight="bold">Required Gates</text>
-  <rect x="268" y="194" width="98" height="22" rx="11" fill="#1b4721"/>
-  <text x="317" y="209" text-anchor="middle" fill="#3fb950" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="bold">CLEAR</text>
+  <rect x="268" y="194" width="98" height="22" rx="11" fill="{gate_fill}"/>
+  <text x="317" y="209" text-anchor="middle" fill="{gate_text_color}" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="bold">{gate_badge}</text>
 
-  <line x1="400" y1="169" x2="432" y2="169" stroke="#d29922" stroke-width="2.5" marker-end="url(#arrowWarn)"/>
+  <line x1="400" y1="169" x2="432" y2="169" stroke="{arrow_mid}" stroke-width="2.5" marker-end="url(#arrowWarn)"/>
 
-  <rect x="440" y="110" width="176" height="118" rx="12" fill="#161b22" stroke="#d29922" stroke-width="2"/>
-  <circle cx="528" cy="144" r="18" fill="#d29922" opacity="0.22"/>
-  <path d="M528 134 L528 147 M528 152 L528 154" fill="none" stroke="#e3b341" stroke-width="3" stroke-linecap="round"/>
-  <text x="528" y="182" text-anchor="middle" fill="#f0f6fc" font-family="DejaVu Sans, sans-serif" font-size="13" font-weight="bold">Non-Required Hold</text>
-  <rect x="462" y="194" width="132" height="22" rx="11" fill="#3b2e10"/>
-  <text x="528" y="209" text-anchor="middle" fill="#e3b341" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="bold">{rule_s}</text>
+  <rect x="440" y="110" width="176" height="118" rx="12" fill="#161b22" stroke="{hold_stroke}" stroke-width="2"/>
+  <circle cx="528" cy="144" r="18" fill="{hold_stroke}" opacity="0.22"/>
+  <path d="M528 134 L528 147 M528 152 L528 154" fill="none" stroke="{hold_text_color}" stroke-width="3" stroke-linecap="round"/>
+  <text x="528" y="182" text-anchor="middle" fill="#f0f6fc" font-family="DejaVu Sans, sans-serif" font-size="13" font-weight="bold">{hold_title}</text>
+  <rect x="462" y="194" width="132" height="22" rx="11" fill="{hold_fill}"/>
+  <text x="528" y="209" text-anchor="middle" fill="{hold_text_color}" font-family="DejaVu Sans, sans-serif" font-size="11" font-weight="bold">{rule_s}</text>
 
   <line x1="616" y1="169" x2="648" y2="169" stroke="#58a6ff" stroke-width="2.5" marker-end="url(#arrow)"/>
 
@@ -632,7 +682,7 @@ def build_releasable_svg(card: dict[str, Any], rule: str, reason: str, matched: 
 
   <!-- Footer reason bar -->
   <rect x="24" y="252" width="792" height="90" rx="10" fill="#161b22" stroke="#30363d"/>
-  <text x="44" y="278" fill="#e3b341" font-family="DejaVu Sans, sans-serif" font-size="12.5" font-weight="bold">AUTOGRIND RELEASABLE-CARD CHECK — NOT STRANDED IN PLANNED</text>
+  <text x="44" y="278" fill="{banner_color}" font-family="DejaVu Sans, sans-serif" font-size="12.5" font-weight="bold">{banner_text}</text>
   <text x="44" y="303" fill="#f0f6fc" font-family="DejaVu Sans, sans-serif" font-size="12.5">Hold: {reason_s}</text>
   {hit_row}
 </svg>
@@ -647,14 +697,15 @@ def render_releasable_infographic(
     *,
     out_dir: str | None = None,
     dry_run: bool = False,
+    hard_gate: bool = False,
 ) -> str | None:
-    """Atomically render a dark PNG infographic for a releasable-card owner ask menu.
+    """Atomically render a dark PNG infographic for an owner ask menu.
     Uses a hash-only filename (`autogrind-rel-<sha1>.png`) so card IDs containing words like
     `token`/`secret`/`key` never trigger `src/attach.ts` `isSecretName` rejection."""
     vdir = _visual_dir(out_dir, dry_run=dry_run)
-    digest = hashlib.sha1(f"{card.get('id') or ''}:{rule}:{reason}:{matched}".encode("utf-8")).hexdigest()[:16]
+    digest = hashlib.sha1(f"{card.get('id') or ''}:{rule}:{reason}:{matched}:{'hard' if hard_gate else 'rel'}".encode("utf-8")).hexdigest()[:16]
     png_path = os.path.join(vdir, f"autogrind-rel-{digest}.png")
-    svg = build_releasable_svg(card, rule, reason, matched)
+    svg = build_releasable_svg(card, rule, reason, matched, hard_gate=hard_gate)
     svg_tmp = None
     html_tmp = None
     png_tmp = None
@@ -739,21 +790,23 @@ def releasable_ask_payload(
     qid = _ask_qid(cid, rule)
     hit_part = f"\nMatched: {fm_decisions.whole_note(matched, cid, 240)}" if matched else ""
 
+    clean_reason = _display_reason(reason)
+
     if rule in ("svc-release", "ingest-release"):
         kind_lbl = "RemoteVPS service deploy (off-hours window is open)" if rule == "svc-release" else "rig ingest install"
         extra = ""
         if "no host release record" in str(reason or ""):
-            extra = " (card has `autostart` set without a host release record)"
+            extra = " (needs a verified host release record)"
         elif not str(card.get("risk") or "").strip():
-            extra = " (note: set card field `risk` on the host too)"
+            extra = " (also requires host risk confirmation)"
         q_text = (
             f"🔓 `{cid}`: {title}\n"
-            f"Card is unblocked and eligible now ({kind_lbl}), waiting only on host release (`autostart 1`){extra}.{hit_part}\n"
+            f"Card is unblocked and eligible now ({kind_lbl}), waiting only for your release{extra}.{hit_part}\n"
             "Pick one: release and start it now, keep parked, or drop it?"
         )
         options: list[Any] = [
             {"label": "Release: start it",
-             "description": "Grant host release (`autostart 1`) so autogrind launches this card automatically on the next tick."},
+             "description": "Approve host release so autogrind starts this card automatically on the next tick."},
             {"label": "Keep it parked",
              "description": "Leave the card parked until you decide to release it later."},
             {"label": "Drop the card",
@@ -765,7 +818,7 @@ def releasable_ask_payload(
         cands = _extract_ambiguous_repos(reason)
         q_text = (
             f"🧭 `{cid}`: {title}\n"
-            f"Card cleared all blockers and owner gates, but autogrind could not pick a single repo ({reason}).{hit_part}\n"
+            f"Card cleared all blockers and owner gates, but autogrind could not pick a single repo ({clean_reason}).{hit_part}\n"
             "Pick how to start it:"
         )
         options = []
@@ -778,7 +831,7 @@ def releasable_ask_payload(
                 })
         options.append({
             "label": "Start repoless (/tmp)",
-            "description": "Run without a single repo worktree (`Repo: none`) so the job can touch multiple repos.",
+            "description": "Run in a shared workspace without a single repo worktree so the job can touch multiple repos.",
         })
         options.append({
             "label": "Keep it parked",
@@ -789,12 +842,12 @@ def releasable_ask_payload(
     else:
         q_text = (
             f"🤖 `{cid}`: {title}\n"
-            f"Card is unblocked and has no future calendar wait or required owner gate, but non-required guard `{rule}` held it: {reason}.{hit_part}\n"
+            f"Card is unblocked and has no future calendar wait or required owner gate, but an automatic hold (`{rule}`) paused it: {clean_reason}.{hit_part}\n"
             "Pick one: release and start it now, keep parked, or drop it?"
         )
         options = [
             {"label": "Release: start it",
-             "description": "Clear the non-required hold and start the card automatically."},
+             "description": "Clear this automatic hold and start the card automatically."},
             {"label": "Keep it parked",
              "description": "Leave the card parked in backlog until you want it."},
             {"label": "Drop the card",
@@ -813,7 +866,7 @@ def releasable_ask_payload(
             "gate": gate,
         }]
     }
-    head = f"🔓 Releasable card ready (`{cid}`): held only by non-required guard `{rule}`."
+    head = f"🔓 Releasable card ready (`{cid}`): held only by automatic hold `{rule}`."
     text = f"{head}\n```ask\n{json.dumps(ask, ensure_ascii=False)}\n```"
     return text, ask
 

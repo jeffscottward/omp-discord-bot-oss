@@ -335,6 +335,24 @@ function index() {
     walk(i, [i.t], new Set([i]));
     i._track = !i._roots.length ? "" : i._roots.some(r => r.cls === "owner") ? "owner" : i._roots.some(r => r.cls === "bot") ? "bot" : i._roots[0].cls;
   });
+  // Transitive unfinished downstream count over open (unparked, uncleared) blocker edges.
+  const rev = new Map();
+  items.forEach(b => {
+    if (cleared(b) || parked(b)) return;
+    const deps = [];
+    b._un.forEach(d => { if (d.s !== "done" && !parked(d)) deps.push(d); });
+    if (deps.length) rev.set(b, deps);
+  });
+  items.forEach(c => {
+    if (cleared(c) || parked(c)) { c._blocksCount = 0; return; }
+    const visited = new Set(), queue = [c];
+    while (queue.length) {
+      const u = queue.shift(), deps = rev.get(u);
+      if (!deps) continue;
+      for (const d of deps) if (d !== c && !visited.has(d)) { visited.add(d); queue.push(d); }
+    }
+    c._blocksCount = visited.size;
+  });
 }
 
 // ---------- items view ----------
@@ -543,6 +561,7 @@ function card(i) {
     ab.append(el("div", "actrule", "━━━━━━━━━━━━━━━━━━━━")); c.append(ab);
   }
   const meta = el("div", "meta2");
+  if (i._blocksCount > 0) meta.append(el("span", "blocks-tag", "⛓️ Blocks " + i._blocksCount));
   if (isQueued(i)) meta.append(el("span", "qtag", queuedText(i)));
   if (isNew(i)) meta.append(el("span", "newtag", "🆕 changed in this reply"));
   if (i.owner) meta.append(el("span", null, "👤 Owner step"));
@@ -662,7 +681,7 @@ const verOf = o => { let v = objV.get(o); if (!v) { v = ++objN; objV.set(o, v); 
 function cardSig(i) {
   const ch = i.ch ? {at: i.ch} : C[i._id], pr = PRS[i.id], fl = AUD.flow[i._id];
   return [verOf(i), isNew(i), ch ? (ch.new ? "n" : "") + (ch.approx ? "~" : "") + (ch.at ? ch.at : "b" + ch.before) : "", i.until ? until(i.until) : "",
-    pr ? [pr.state, pr.detail, pr.pr].join("|") : "", fl ? fl.why : "", AUD.owner[i._id] ? 1 : 0,
+    pr ? [pr.state, pr.detail, pr.pr].join("|") : "", fl ? fl.why : "", AUD.owner[i._id] ? 1 : 0, i._blocksCount || 0,
     [...i._by].map(b => [b._id, b.t, cleared(b), b.s].join(":")).join(","), [...i._un].map(d => d._id + ":" + d.t).join(","),
     (i._roots || []).map(r => [r.cls, r.name, r.chain.join("<"), r.item ? r.item._id + ":" + r.item.s + ":" + !!AUD.flow[r.item._id] : ""].join(":")).join(","),
     jobsFor(i).map(j => [j.id, j.status, j.turn || "", j.error || "", j.crashedToShell ? 1 : 0, jobIdle(j), jobName(j)].join(":")).join(","),
@@ -715,8 +734,6 @@ function emptyFold(F) { setKids(F.d, [], 1); F.filled = false; }
 function topStrips(needsFold, out, waitFold) {
   const l = $("l"), need = D ? D.items.filter(i => (i.s === "waiting" || i.s === "blocked") && needsOwner(i)) : [];
   const put = (slot, n) => { if (out) out.push(keepEq(slot, n)); else l.append(n); };
-  const mb = mainBlockerStrip(); // 🚧 Main blocker directly above ✍️ Needs you (owner 2026-11-04)
-  if (mb) put("mb", mb);
   if (waitFold) { if (out) out.push(waitFold); else l.append(waitFold); }
   else if (need.length && !needsFold) {
     const b = el("div", "strip needs"); b.append(el("b", null, "✍️ Needs you (" + need.length + ")"));
@@ -789,8 +806,10 @@ function drawItems(q) {
   const key = gb === "stack" ? (i => i.stack || i.area || "other") : grp;
   const groups = []; const byG = {};
   list.forEach(i => { const g = key(i); if (!byG[g]) { byG[g] = []; groups.push(g); } byG[g].push(i); });
+  const cmpBlocked = (a, b) => (b._blocksCount || 0) - (a._blocksCount || 0) || (changedMs(a) || Number.MAX_SAFE_INTEGER) - (changedMs(b) || Number.MAX_SAFE_INTEGER) || String(a.t || a._id).localeCompare(String(b.t || b._id)) || String(a._id).localeCompare(String(b._id));
+  groups.forEach(g => { if (f === "byyou" || f === "bybot" || g === "blocked" || (gb === "stack" && f === "blocked")) byG[g].sort(cmpBlocked); });
   if (gb === "stack") groups.sort((a, b) => a.localeCompare(b));
-  // Hoist the ✍️ Needs you fold into topStrips so 🚧 Main blocker -> ✍️ Needs you -> ▶️ Ready for you to start stays in one order (card unit-firstmate-tests-fix).
+  // Hoist the ✍️ Needs you fold into topStrips so ✍️ Needs you -> ▶️ Ready for you to start stays in one order.
   const waitFold = needsFold && gb === "state" && byG.waiting ? foldKeep(view + "|waiting", E.waiting, byG.waiting, {pin: true}) : null;
   topStrips(needsFold, kids, waitFold);
   const one = groups.length === 1;
@@ -1308,7 +1327,7 @@ function md(text, baseUrl) {
   }
   return out.join("\n");
 }
-// Owner 2026-11-09 (card dash-report-dark-bg, msg 1450000000595591168): nothing white behind a report page, e.g. on the
+// Owner 2026-11-09 (card dash-report-dark-bg, msg 1450000000578813952): nothing white behind a report page, e.g. on the
 // iOS pull-down. Dark dashboard: only the canvas around the report goes dark (viewer container, iframe, the report's
 // <html>); the report body keeps its own colours. A report with no background of its own keeps white on its body.
 function reportBg(fr, d) {
@@ -1658,36 +1677,6 @@ const loadOverseer = () => get("overseer.json").then(drawOverseer).catch(() => d
 loadOverseer();
 setInterval(() => { if (!document.hidden) loadOverseer(); }, 60000);
 
-// ---------- 🚧 Main blocker (owner 2026-11-04, card mq-main-blocker): mainblocker.json from the Discord bot's 📋 Master queue ----------
-// The same blockers and line as the board: the largest one, then up to 2 more as smaller lines; hidden when none
-// qualifies (>= 3 jobs held up or a wait > 60 min) or the file is older than 15 min (the bot rewrites it every 5 min).
-// Owner 2026-11-04 (msg 1450000000452984832): the section sits directly ABOVE ✍️ Needs you (topStrips), as on the board.
-let MB = null, mbText = "";
-function mainBlockerStrip() {
-  const bs = MB && Array.isArray(MB.blockers) ? MB.blockers.slice(0, 3) : [];
-  if (!bs.length || !(Date.now() - (MB.generated || 0) < 15 * 60000)) return null;
-  const span = ms => { const t = Math.max(0, Math.round(ms / 60000)); if (t < 60) return t + "m"; const h = Math.floor(t / 60); return h < 48 ? h + "h " + (t % 60) + "m" : Math.round(h / 24) + "d"; };
-  const box = el("div", "strip mb"); box.id = "mb"; box.setAttribute("role", "status"); box.setAttribute("aria-label", "Main blocker");
-  box.append(...bs.map((b, n) => {
-    const row = el("div", n ? "mbx" : "mbm");
-    if (!n) row.append(el("b", null, "🚧 Main blocker: "));
-    else row.append("🚧 Also: ");
-    const held = Number(b.held) || 0;
-    row.append(String(b.name || "?") + " — holds up " + held + " job" + (held === 1 ? "" : "s") + ", oldest waiting " + span(Date.now() - (Number(b.since) || Date.now())));
-    if (typeof b.link === "string" && /^https:\/\//.test(b.link)) {
-      const a = el("a", null, String(b.linkLabel || "open")); a.href = b.link; a.target = "_blank"; a.rel = "noopener";
-      row.append(" → ", a);
-    }
-    return row;
-  }));
-  return box;
-}
-// Redraw only when the blockers changed (ages refresh with the normal redraw).
-const loadMainBlocker = () => get("mainblocker.json").then(m => m, () => null).then(m => {
-  const t = JSON.stringify(m && m.blockers || []); MB = m;
-  if (t !== mbText) { mbText = t; if (D) requestDraw(); }
-});
-loadMainBlocker();
 let nsText = "";
 const loadNeedSteps = () => get("needsteps.json").then(m => m, () => null).then(m => {
   const ids = m && Array.isArray(m.ids) ? m.ids.map(String) : null, t = JSON.stringify(ids);
@@ -1696,7 +1685,6 @@ const loadNeedSteps = () => get("needsteps.json").then(m => m, () => null).then(
 });
 loadNeedSteps();
 setInterval(() => { if (!document.hidden) loadNeedSteps(); }, 30000);
-setInterval(() => { if (!document.hidden) loadMainBlocker(); }, 60000);
 
 // ---------- 🧭 Map (owner 2026-10-30, card live-state-chart): bird's-eye dependency graph of unfinished cards ----------
 // Lanes = stack (else area), columns = blocker depth (a card sits right of everything that blocks it).

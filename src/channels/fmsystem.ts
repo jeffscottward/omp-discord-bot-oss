@@ -9,13 +9,13 @@ const NOTES: [name: string, re: RegExp][] = [
   ["overseer", /^🧭 Overseer: /u],
   ["notice", /^🔁 Notice in /u],
   ["answer-note", /^📨 Answer from /u], // card fm-asks-never-in-firstmate: the line an answer turn from the questions channel runs on
-  ["not-on-needs-you", /^🧹 Not on Needs you: /u],
+  ["not-on-needs-you", /^🧹 (?:Not on|Missing from) Needs you: /u],
   ["idle-cleanup", /^🧹 Idle channel cleanup: /u],
   ["already-answered", /^↩️ Already answered: /u],
   ["job-pick", /^→ \S+ [\w.-]+ · existing job /u],
   ["job-menu", /^\S+ [\w.-]+(?: \(routed by [^\n]*\))?: is this a follow-up to /u],
   ["question-part", /^❓ \*\*Question \d+ of \d+\*\*/u],
-  // Owner 2026-11-15 (msg 1450000000847249408): status posts do not stay in FIRSTMATE either.
+  // Owner 2026-11-15 (msg 1450000000826277888): status posts do not stay in FIRSTMATE either.
   ["bot-restart", /^━+\n🤖 \*\*Bot restart\*\*/u],
   ["ai-usage", /^📊 \*\*AI usage\*\*/u],
   ["reminder-set", /^⏰ \*\*Reminder set\*\*(?![\s\S]*⚠️)/u], // a reminder warning stays

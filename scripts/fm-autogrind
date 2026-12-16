@@ -2,7 +2,7 @@
 """fm-autogrind: start the next planned, then backlog, card when a stack has a free job slot (card fm-autogrind).
 
 Owner 2026-11-07 picked "Yes: planned, then backlog"
-(https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000528482304): when a stack has a free
+(https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000511705088): when a stack has a free
 slot, start the next planned card (highest priority first); when no planned card is left, pull the next backlog card.
 
 Runs as the fm-tick step `autogrind` (every 2 min since 2026-11-25, stage 2: after fm-autoclear, in parallel with fm-audit and spawnq,
@@ -82,7 +82,7 @@ import fm_releasable  # noqa: E402  releasable-card auto-check & dark-infographi
 import fm_retarget  # noqa: E402  hold blockedBy unblock on active orphan-pr-* and pending Boat MR (card autoclear-boat-mr-retarget-race)
 import fm_disk  # noqa: E402  proactive rig root disk headroom guard (card job-stall-sigbus-zombie-pane-audit)
 HOME = os.path.expanduser("~")
-OWNER_RULE = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000528482304"
+OWNER_RULE = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000511705088"
 
 
 def _load_spawn():
@@ -218,6 +218,13 @@ _EDIT_VERB = (r"(?:edit(?:s|ed|ing)?|(?:re)?writ(?:e|es|ing|ten)|wrote|updat(?:e
               r"sav(?:e|es|ed|ing)|creat(?:e|es|ed|ing)|replac(?:e|es|ed|ing)|delet(?:e|es|ed|ing)|remov(?:e|es|ed|ing)|"
               r"prun(?:e|es|ed|ing)|supersed(?:e|es|ed|ing))")
 _NEG_EDIT = re.compile(r"(?i)(?:\bnot|n['’]t|\bnever|\bno|\bwithout)\s+(?:to\s+)?(?:\w+\s+)?" + _EDIT_VERB + r"\b")
+# Bounded adjectival past-participle modifiers ("the newly created `foo` skill (~/.omp/agent/skills/...)"):
+# never strips "just" or bare imperative edit commands.
+_ADJ_HOST_RO_MOD = re.compile(
+    r"(?i)\b(?:the|a|an|this|that|our)\s+(?:newly|already|previously|recently)\s+"
+    r"(?:created|added|installed|written|saved|updated)\s+"
+    r"(?:`?[a-z0-9][a-z0-9._-]*`?\s+)?(?:skill|file|script|config|unit|hook|extension|plugin|rule|agent)\b"
+)
 HOST_RO_EDIT = re.compile(
     r"(?i)\b" + _EDIT_VERB + r"\b"
     r"(?:(?!\b(?:read|reads|reading|run|runs|then|call|calls|check|see|from)\b)(?:\.(?=[\w/])|[^.\n;,])){0,40}?"
@@ -321,7 +328,8 @@ TRADING_ORDERS = re.compile(
 # ("Build the ARM image for the Pi runner") and code identifiers. Shares _ARM_HW_FOLLOW on bare `arm`.
 _NON_VERTEX_ARM_FOLLOW = (
     r"(?!\s+(?:status|state|badge|model|cell|control|value|object|block|time|median|"
-    r"served|history|audit|duration|column|label|icon|row|field)\b)"
+    r"served|history|audit|duration|column|label|icon|row|field)\b"
+    r"|(?:[ \t]+(?:(?:a|an|the|this|that)\b[ \t]+)?(?:(?:gave-up|stalled|failed|assignment|deal)\b[ \t]+){0,2}healer\b))"
 )
 NON_VERTEX_TRADING_CTX = re.compile(
     r"trad|order|leaps|option|calls?\b|puts?\b|shares|spy\b|ibkr|"
@@ -343,6 +351,17 @@ _ARM_RAW_NON_VERTEX = re.compile(
     + r"|(?:re-?|un-?)arm(?:s|ed|ing)?(?![_-]\w|\.\w)" + _NON_VERTEX_ARM_FOLLOW
     + r"|arm(?:s|ed|ing)(?![_-]\w|\.\w)" + _NON_VERTEX_ARM_FOLLOW
     + r"|disarm[a-z]*(?![_-]\w|\.\w)" + _NON_VERTEX_ARM_FOLLOW + r")\b",
+    re.I,
+)
+# Non-Vertex TRADING_ORDERS variant: shares _NON_VERTEX_ARM_FOLLOW so ordinary words like "calls"/"optional"
+# in a non-trading card never re-trigger `re-arm ... healer` via TRADING_ORDERS.
+_TRADING_ORDERS_NON_VERTEX = re.compile(
+    _ARM_RAW_NON_VERTEX.pattern + r"|(?<![\w/-])\bre-?entry(?![_-]\w|\.\w)\b|"
+    r"\b((?:go|goes|going|went)\s+live|go-?live|take\s+\S+(?:\s+\S+){0,3}\s+live\b(?!\s+(?:shots?|screenshots?|evidence|checks?|data|pages?|views?|tests?|pass|passes)\b)|live\s+trading|"
+    r"auto-?trad\w*|paper\s+to\s+live|let\s+(?:it|them)\s+trade|execute[sd]?\s+(?:the\s+)?(?:orders?|trades?)|"
+    r"(place[sd]?|placing|send|submit|cancel|live|limit|market|stop|buy|sell|opening|closing)\s+"
+    r"(an?\s+|the\s+)?(live\s+)?orders?|(buy|sell)\s+\d+|order\s+(placement|entry|ticket)|"
+    r"orders?\s+(to|at|on)\s+(ibkr|the\s+broker)|risk\s+settings?|position\s+siz\w*)\b",
     re.I,
 )
 # Trading stack (card autogrind-overskip-1114; Vertex itself moved to focused live-arm/order/risk matchers below in
@@ -564,7 +583,7 @@ ARM_REF = re.compile(
 )
 
 
-# Card orphan-followup-pr-heal (owner 2026-11-19, https://discord.com/channels/1450000000008388608/1450000000650117120/1450000000914358272):
+# Card orphan-followup-pr-heal (owner 2026-11-19, https://discord.com/channels/1450000000008388608/1450000000633339904/1450000000893386752):
 # the skip rules judge the card's real actions, not the screen text a copy task quotes. A quoted string ("..." or “...”;
 # backticks are commands and always stay) or a wide (4+ column) markdown table row is cut from the task text before the ACTION rules run, unless it names a real engine
 # (ENGINE_ONLY), an arm script (ARM_REF) or an order action (QUOTE_KEEP): those stay, so a quoted or tabled real engine
@@ -1812,7 +1831,7 @@ def _hit_cond_gate(ctx, text, time_wait_cleared):
 
 
 # ---------------------------------------------------------------- full hold list (card flow-unblock-engine, 2026-11-26)
-# Owner 2026-11-26 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001124073472): every hold
+# Owner 2026-11-26 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001103101952): every hold
 # of a card, not only the first, with evidence. Each `return "<reason>"` of skip_reason/after_risk is guarded by
 # `_gate(ctx, "<rule id>")`. In a normal run ctx has no "waive" key: _gate is always True and the start decision is the
 # same as before. gates_of() runs skip_reason again with the rule ids found so far waived ("peel"): the list is the
@@ -3295,15 +3314,19 @@ def skip_reason(c, ctx):
         if c_risk == "service-deploy":
             return "needs host run: service deploy (FIRSTMATE: release first, then fm-spawn --isolate service-deploy)"
         return "needs unsandboxed host run (FIRSTMATE: fm-spawn --isolate off)"
-    ro_text = _NEG_EDIT.sub(" ¦ ", _ABOUT_CARDS.sub(" ¦ ", " ".join((text, unquoted_note, _SINGLE_QUOTED.sub(" ¦ ", clean_task)))))
+    check_sandbox = (not ro) or bool(ctx.get("checkSandbox"))
+    ro_text = _ADJ_HOST_RO_MOD.sub(
+        " ¦ ",
+        _NEG_EDIT.sub(" ¦ ", _ABOUT_CARDS.sub(" ¦ ", " ".join((text, unquoted_note, _SINGLE_QUOTED.sub(" ¦ ", clean_task))))),
+    )
     ingest_released = str(c.get("risk") or "").strip().lower() == "ingest-install" and \
         str(c.get("autostart") or "").strip().lower() in ("1", "true", "yes", "on")
-    if not ro and not ingest_released and _hit(ctx, HOST_RO_EDIT, ro_text) and _gate(ctx, "host-ro-path"):
+    if check_sandbox and not ingest_released and _hit(ctx, HOST_RO_EDIT, ro_text) and _gate(ctx, "host-ro-path"):
         return "edits a read-only host path in the job sandbox (~/.omp/agent/lessons, AGENTS.md, ...; FIRSTMATE starts it)"
     # Card autogrind-host-rig-taskwriter: work no job sandbox can do is checked LAST (sandbox_reach at the returns
     # below), so an owner, Crown, trading or secrets gate always names the hold first and never gets a FIRSTMATE
     # "start it outside the sandbox" hand-off.
-    reach = (lambda: None) if ro else (lambda: sandbox_reach(c, ctx, clean_note, clean_task, ingest_released))
+    reach = (lambda: None) if not check_sandbox else (lambda: sandbox_reach(c, ctx, clean_note, clean_task, ingest_released))
     # Card backlog-burndown-autodecide (owner 2026-11-20, auto-decider rule 2026-11-19): a park or deferral note holds a
     # card only for one of the six owner gates (gate words from src/decider.ts, fm_gates.gate_in_text) or for an input
     # only the owner can give ("owner will send ..."). Any other park is decided by the agent: the card goes on to the
@@ -3373,7 +3396,7 @@ def skip_reason(c, ctx):
     # exec-engine deploys).
     if declared in RISK_SKIP and _gate(ctx, "risk-declared"):
         return RISK_SKIP[declared]
-    # Owner 2026-11-16 (https://discord.com/channels/1450000000008388608/1450000000864026624/1450000000872415232):
+    # Owner 2026-11-16 (https://discord.com/channels/1450000000008388608/1450000000843055104/1450000000851443712):
     # non-engine RemoteVPS service deploys (risk service-deploy, released) may auto-start, but never a restart or deploy
     # in market hours: start such a job only when fm_gates.service_start_ok says so (after the close, early morning
     # after a trading day, any time on a weekend or NYSE holiday; card flow-unblock-engine).
@@ -3383,7 +3406,7 @@ def skip_reason(c, ctx):
     if declared == "service-deploy" and not svc_rec and _gate(ctx, "svc-release"):
         return "service deploy waits for the owner's release (autostart)" if not auto_ok else \
             "service deploy waits: autostart has no host release record (FIRSTMATE: fm field <id> autostart 1 on the host)"
-    # Owner 2026-11-26 (card fm-isolate-rig-ingest-profile, https://discord.com/channels/1450000000008388608/1450000001107296256/1450000001111490560):
+    # Owner 2026-11-26 (card fm-isolate-rig-ingest-profile, https://discord.com/channels/1450000000008388608/1450000001086324736/1450000001090519040):
     # a rig OpenBB ingest install (risk ingest-install) runs in the ingest-install sandbox (openbb.env, openbb-key,
     # ssh remotevps). Like a service deploy it needs a release (autostart: the owner, or an agent decision with a 🤖 line
     # under that owner answer), so a risk word alone grants no RemoteVPS access. Security review: only the card's own
@@ -3416,7 +3439,7 @@ def skip_reason(c, ctx):
     crown_src = fm_releasable.scrub_non_crown_repo_lists(CROWN_NOTE.sub(" ¦ ", raw), c)
     if _hit(ctx, CROWN, crown_src) and _gate(ctx, "crown"):  # Crown and arm scripts read the uncut text (review round 7)
         return "Crown (disabled)"
-    # Owner 2026-11-15 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000851443712):
+    # Owner 2026-11-15 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000830472192):
     # trading code/research cards with `autostart` may start; orders, arming, engine deploys, secrets, Crown and
     # destructive work still skip below. Such cards get the strict Vertex order, arming and deploy checks.
     # Card autogrind-starve-1116 (review round 5): a trusted card (released + risk code/research) skips ONLY the
@@ -3451,7 +3474,7 @@ def skip_reason(c, ctx):
             elif trading:
                 if (_hit(ctx, ARM_ANY, acut) or _hit(ctx, TRADING_ACTION, _flat(acut))) and _gate(ctx, "arming"):
                     return "trading orders/arming"
-            elif ((NON_VERTEX_TRADING_CTX.search(_flat(aff)) and _hit(ctx, TRADING_ORDERS, _flat(acut)))
+            elif ((NON_VERTEX_TRADING_CTX.search(_flat(aff)) and _hit(ctx, _TRADING_ORDERS_NON_VERTEX, _flat(acut)))
                   or _hit(ctx, _ARM_RAW_NON_VERTEX, acut)) and _gate(ctx, "arming"):
                 return "trading orders/arming"
         # Engine deploy: an engine word (exec-node, Nautilus, IB gateway, ...) and a deploy/restart word in the SAME
@@ -3486,7 +3509,7 @@ def skip_reason(c, ctx):
             return "gate card (the owner's own gate)"
         if not owner_safe and _hit(ctx, DESTRUCTIVE, DESTRUCTIVE_RAIL_RE.sub(" ¦ ", aff)) and "destructive" not in armed_approved and _gate(ctx, "destructive"):
             return "destructive/irreversible work (archive, delete, reset, force-push, wipe, prod migration)"
-        return None if ro else (after_risk(c, ctx, cid, note, stack, conf) or reach())
+        return reach() if ro else (after_risk(c, ctx, cid, note, stack, conf) or reach())
     if vertex_stack:
         if _hit_vertex_arm_or_order(ctx, cut) and _gate(ctx, "arming"):
             return "trading orders/arming"
@@ -3494,7 +3517,7 @@ def skip_reason(c, ctx):
         if (_hit(ctx, ARM_ANY, cut) or _hit(ctx, TRADING_ACTION, _flat(cut))
                 or (_hit(ctx, TRADING_ORDERS, _flat(cut)) if trusted else _hit(ctx, VERTEX_ORDERS, _flat(cut)))) and _gate(ctx, "arming"):
             return "trading orders/arming"
-    elif ((NON_VERTEX_TRADING_CTX.search(_flat(risk)) and _hit(ctx, TRADING_ORDERS, _flat(cut)))
+    elif ((NON_VERTEX_TRADING_CTX.search(_flat(risk)) and _hit(ctx, _TRADING_ORDERS_NON_VERTEX, _flat(cut)))
           or _hit(ctx, _ARM_RAW_NON_VERTEX, cut)) and _gate(ctx, "arming"):
         return "trading orders/arming"
     if trading and not service and _hit(ctx, VERTEX_DEPLOY, _flat(cut)) and _gate(ctx, "engine-deploy"):
@@ -3504,7 +3527,7 @@ def skip_reason(c, ctx):
         if isinstance(ctx.get("explain"), dict):
             ctx["explain"]["hit"] += f" + «{eng}»"
         return "trading engine deploy"
-    # Owner 2026-11-26 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001157627904): a
+    # Owner 2026-11-26 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001136656384): a
     # worker's own blocked receipt in the note ("no anthropic credentials exist here" on Boat) reports where the last
     # run failed; it is no request for a secret, so the secrets rule skips that receipt text.
     if (any(SECRET_TAGS.match(t) for t in tg) or secrets_hit(ctx, RECEIPT_NOTE.sub(" ¦ ", risk))) and "secrets" not in armed_approved and _gate(ctx, "secrets"):
@@ -3513,7 +3536,7 @@ def skip_reason(c, ctx):
         return "gate card (the owner's own gate)"
     if _hit(ctx, DESTRUCTIVE, DESTRUCTIVE_RAIL_RE.sub(" ¦ ", risk)) and "destructive" not in armed_approved and _gate(ctx, "destructive"):
         return "destructive/irreversible work (archive, delete, reset, force-push, wipe, prod migration)"
-    return None if ro else (after_risk(c, ctx, cid, note, stack, conf) or reach())
+    return reach() if ro else (after_risk(c, ctx, cid, note, stack, conf) or reach())
 
 
 def sandbox_reach(c, ctx, clean_note, clean_task, ingest_released=False):
@@ -3763,7 +3786,7 @@ def pick(cards, ctx, free):
 
 
 # ---------------------------------------------------------------- stale-setup check (owner addendum 2026-11-07)
-# Owner (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000532676608): "If a card or an
+# Owner (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000515899392): "If a card or an
 # item is making an assumption of a previous setup that we had that no longer exists, then flag that for a question
 # for me to answer and include the context, because these might be old items that I don't even remember asking for."
 
@@ -4318,12 +4341,13 @@ def skipheal_ask(due, limit=5):
                        # (an auto "Try once more" would reset the count and loop).
                        "multi": False})
             continue
-        q = (f"🧱 `{c['id']}`: {c.get('t')}\nAutogrind has not started it for {SKIPHEAL_H}+ h. Rule: {why}."
-             f"{f' Matched: ' + fm_decisions.whole_note(hit, c['id'], 300) if hit else ''}\nPick one: is this a real {why.split(' (')[0]} step, or did the rule match by mistake?")
+        q = (f"🧱 `{c['id']}`: {c.get('t')}\nAutogrind held this card for {SKIPHEAL_H}+ h on a safety check ({why})."
+             f"{f' Matched: ' + fm_decisions.whole_note(hit, c['id'], 300) if hit else ''}\n"
+             f"Safety check ({why.split(' (')[0]}): clear this hold and start it, or keep it parked?")
         qs.append({"id": _heal_qid(c["id"]), "question": q,
-                   "options": [{"label": "Mistake: start it", "description": "Pick this if it is not a risk step. I set risk code from your answer; autogrind starts it."},
-                               {"label": "Real: keep it parked", "description": "Pick this if it is a real risk step. It waits until you start it."},
-                               {"label": "Drop the card", "description": "Pick this if the work is no longer needed. I will close the card."},
+                   "options": [{"label": "Clear check: start it", "description": "Safe for auto-start. Clears this safety check so autogrind starts the card."},
+                               {"label": "Keep it parked", "description": "Keep this card parked behind the safety gate until you decide to start it."},
+                               {"label": "Drop the card", "description": "Close this card because the work is no longer needed."},
                                "✏️ Other (type or dictate a reply)"],
                    # Card autogrind-auto-decider (owner 2026-11-19): whether a held risk step may start stays an owner
                    # gate (risk settings), so the bot never auto-answers it.
@@ -4333,10 +4357,10 @@ def skipheal_ask(due, limit=5):
     if caps == n:  # post-review m1: the retry cap waited 1 h and no word matched
         head = f"🔁 Autogrind retry cap: {n} card{'s' if n != 1 else ''} did not finish after the allowed starts."
     elif caps:
-        head = f"🤖 Autogrind holds {n} card{'s' if n != 1 else ''}: a risk rule or the retry cap stopped the automatic start."
+        head = f"🤖 Autogrind holds {n} card{'s' if n != 1 else ''}: a safety check or the retry cap stopped automatic start."
     else:
-        head = (f"🤖 Autogrind skip rule held {n} planned card{'s' if n != 1 else ''} for {SKIPHEAL_H}+ h. A word in the "
-                f"task may have matched a risk rule by mistake.")
+        head = (f"🤖 Autogrind safety check held {n} planned card{'s' if n != 1 else ''} for {SKIPHEAL_H}+ h. "
+                f"Review each hold to clear it or keep it parked.")
     text = (f"{head}\n```ask\n{json.dumps({'questions': qs}, ensure_ascii=False)}\n```")
     return text, {"questions": qs}
 
@@ -4391,7 +4415,7 @@ def ask_skipheal(due, led, dry_run):
         rs = subprocess.run([fm, "set", cid, "waiting", note,
                              "--action", ("Answer the autogrind retry question: try once more, park or drop"
                                           if retry_cap(why) else
-                                          "Answer the autogrind skip question: mistake (start it), real (keep parked) or drop"),
+                                          "Answer the autogrind safety check: clear check (start it), keep parked, or drop"),
                              "--from", _skipheal_from(why)], capture_output=True, text=True, timeout=30) \
             if rq.returncode == 0 else None
         if rs is None or rs.returncode != 0:
@@ -4556,7 +4580,7 @@ def free_slots(cards, conf, all_panes, lanes=None, neon_open=True, boat_claude_o
     return out, detail
 
 # ---------------------------------------------------------------- Neon lane (card autogrind-dual-model-throughput)
-# Owner 2026-11-22 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001006632960): use Claude
+# Owner 2026-11-22 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000985661440): use Claude
 # and the free Gemini 4 Neon promo model at the same time. Code/UI cards may run on Neon when the Claude lane is full;
 # review, research and trading-method work stays on Claude. A Neon quota error pauses only the Neon lane.
 NEON_PAUSE = os.path.join(STATE, "neon-lane.json")
@@ -4730,7 +4754,7 @@ def pause_neon(conf, why, until_ms, now, group=None):
                 f"{fm_agquota.active_model(models, new, now)}")
         return
     until_ms = lane_until
-    # Owner 2026-11-25 (msg 1450000001086324736): Boat is never blocked. A Neon quota pause closes only the Neon
+    # Owner 2026-11-25 (msg 1450000001065353216): Boat is never blocked. A Neon quota pause closes only the Neon
     # lane (NEON_PAUSE); it no longer writes boat.off, so the Boat Claude lane stays open.
     if lane_until <= lane_before:  # the lane was already closed at least this long
         return
@@ -5045,7 +5069,7 @@ def set_active_neon_model(conf, now_ms=None):
 
 
 def neon_lane_pick(conf, dry_run=False, probe=None, now_ms=None, quota=None, real=None, anthropic_usage=None):
-    """(open, why, flags). Card lane-auto-group-switch (owner 2026-11-26, msg 1450000001115684864): try the lane models
+    """(open, why, flags). Card lane-auto-group-switch (owner 2026-11-26, msg 1450000001094713344): try the lane models
     (neonModels, preference order) and set conf["neonModel"] to the first one whose quota group is open, so this run's
     lane starts use it. The lane is closed only when every model's group is closed (all pool accounts used up).
     Card ag-disabled-fallback-anthropic (owner 2026-12-02): when an Antigravity model hits an account-disabled / ToS
@@ -7071,10 +7095,10 @@ START_NOW_EXIT = {6: ("queued", "fm-spawn queued it: its stack has no free job s
                   fm_boat.EXIT_BOAT_ONLY: ("refused", "boat-only card: no Boat route now; it waits for Boat and never runs on the rig"),
                   fm_disk.EXIT_DISK_LOW: ("refused", "rig root disk headroom is critically low; free space or run a disk-cleanup job with --allow-low-disk")}
 
-def start_refusal(c, gates, now=None):
+def start_refusal(c, gates, now=None, task_text=""):
     """Card start-now-unreleased-ingest-profile: why the owner's Start press must not start card c with hold list
     `gates` (gates_of), or None. The rules are in scripts/fm_start_policy.py (shared with the fm-unblock trace page)."""
-    return fm_start_policy.endpoint_text(fm_start_policy.press_refusal(c, gates, now), (c or {}).get("id"))
+    return fm_start_policy.endpoint_text(fm_start_policy.press_refusal(c, gates, now, task_text=task_text), (c or {}).get("id"))
 
 
 def start_now(cid, spawn=None, approve=None, fm_run=None, arm=False, disarm=False):
@@ -7107,7 +7131,7 @@ def start_now(cid, spawn=None, approve=None, fm_run=None, arm=False, disarm=Fals
     tp = task_path(c)
     text = open(tp, encoding="utf-8", errors="replace").read(200_000) if tp else ""
     ctx = {"byId": by_id, "holds": holds(), "cfg": cfg(), "now": SP._now_ms(), "today": datetime.date.today(),
-           "riskOnly": True, "stack": stack, "taskText": text}
+           "riskOnly": True, "checkSandbox": True, "stack": stack, "taskText": text}
     gates = gates_of(c, ctx)
     hard = fm_start_policy.hard_gates(gates)
     out["holds"] = [g.get("reason") for g in gates]
@@ -7157,7 +7181,7 @@ def start_now(cid, spawn=None, approve=None, fm_run=None, arm=False, disarm=Fals
                 + " (the page was older than the card; reload it)"}
     if approve and not hard:
         approve = []  # nothing to approve: a plain start (no approval note)
-    wait = start_refusal(c, gates)
+    wait = start_refusal(c, gates, task_text=text)
     if wait:
         return {**out, "result": "refused", "why": wait}
     if not tp:
@@ -8042,7 +8066,7 @@ def selftest():
                                                   {**base, "stack": "infra"}), want)
     check("crown raw note", why(n="Check the Crown login page, not staging " + "x" * 20), "Crown (disabled)")
     check("trading stack", why(stack="trading"), "trading stack (never auto-started)")
-    # Owner 2026-11-15 (msg 1450000000851443712): autostart lets trading code/research cards through the stack rule only.
+    # Owner 2026-11-15 (msg 1450000000830472192): autostart lets trading code/research cards through the stack rule only.
     check("trading stack autostart code", why(stack="trading", autostart="1", t="Add payoff chart to the lab page"), None)
     check("trading stack autostart orders", why(stack="trading", autostart="1", n="Then place live orders on IBKR " + "x" * 20),
           "trading orders/arming")
@@ -8677,7 +8701,7 @@ def selftest():
         check("quota watch sets planned --from running",
               [a[2] for a in acts if a[1] == "set" and a[-2:] == ["--from", "running"]], ["bq", "lq"])
         check("quota pause until reset", (SP._json(NEON_PAUSE, {})["groups"]["all"]["pausedUntilMs"], sent), (54 * 60_000, ["neon-lane"]))
-        # Owner 2026-11-25 (msg 1450000001086324736): a Neon quota pause never writes boat.off; the clear path is still
+        # Owner 2026-11-25 (msg 1450000001065353216): a Neon quota pause never writes boat.off; the clear path is still
         # tested with a flag that an older run (or fm-boat-worker) left behind.
         check("boat.off not written by a Neon pause", os.path.exists(BOAT_OFF), False)
         with open(BOAT_OFF, "w") as f:
@@ -8739,7 +8763,7 @@ def selftest():
         check("quota watch: Boat Fable-card hit requeued",
               quota_watch(_cq, fcards, qp, read=txt.get, act=[].append, now_ms=0, quota=gem_empty), ["bf"])
         st4 = SP._json(NEON_PAUSE, {})
-        # Owner 2026-11-25 (msg 1450000001086324736): Boat is never blocked, so no boat.off and no boat-quota alert.
+        # Owner 2026-11-25 (msg 1450000001065353216): Boat is never blocked, so no boat.off and no boat-quota alert.
         check("quota watch: Boat hit -> CLI's empty group (Gemini, to its reset), Claude lane open; Boat not paused",
               (sorted(st4["groups"]), st4["groups"]["gemini"]["pausedUntilMs"], os.path.exists(BOAT_OFF),
                list(sent[n2:]),
@@ -9895,8 +9919,12 @@ def selftest():
     _et_mon = datetime.datetime(2026, 11, 16, 10, 7, tzinfo=datetime.timezone(datetime.timedelta(hours=-5))).timestamp()
     check("window opens 16:00:00 ET", fm_gates.next_window_open("remotevps-deploy", _et_mon), "2026-11-16T16:00:00-05:00")
     check("window open now", fm_gates.next_window_open("remotevps-deploy", _et_mon + 7 * 3600 + 5), "2026-11-16T17:07:05-05:00")
-    check("skipheal ask has buttons", "Mistake: start it" in skipheal_ask([(hc[0], "trading engine deploy", "")])[0]
-          and "✏️ Other" in skipheal_ask([(hc[0], "trading engine deploy", "")])[0], True)
+    _sh_txt = skipheal_ask([(hc[0], "trading engine deploy", "")])[0]
+    check("skipheal ask has buttons", "Clear check: start it" in _sh_txt
+          and "Mistake: start it" not in _sh_txt
+          and "Keep it parked" in _sh_txt
+          and "Real: keep it parked" not in _sh_txt
+          and "✏️ Other" in _sh_txt, True)
     check("starve grouped", "2x trading orders/arming;" in txt[0] and txt[1] == "trading orders/arming: arm", True)
     check("starve folds digits", "- 1x auto-started N h ago (failed)" in txt[2], True)
     big = [(f"c{i}", f"reason number {chr(97 + i % 20)} long text here") for i in range(60)]
@@ -9981,6 +10009,35 @@ def selftest():
            why_task(clean_task + "Change risk settings.\n", risk="code", stack="firstmate"),
            why_task(clean_task + limits_block() + "\nBuild the ARM image for the Pi runner.\n", risk="code", stack="infra")),
           ("trading orders/arming", "trading orders/arming", None))
+    check("matcher: non-vertex example-org re-arm healer deal (with calls/optional) unblocked; trading prose targets stay blocked",
+          (why_task(clean_task + "Example Org OS: manual ASSIGNMENT createContract on a buyer_selected deal calls coordinateDealEvent with optional flags; re-arm a gave-up healer deal. Claimed: routers/contracts.ts\n",
+                    risk="code", stack="example-org"),
+           why_task(clean_task + "Arm the account after reconcile.\n", risk="code", stack="firstmate"),
+           why_task(clean_task + "Disarm live after market close.\n", risk="code", stack="firstmate"),
+           why_task(clean_task + "Re-arm SPY before open.\n", risk="code", stack="firstmate"),
+           why_task(clean_task + "Re-arm all once ready.\n", risk="code", stack="firstmate")),
+          (None, "trading orders/arming", "trading orders/arming", "trading orders/arming", "trading orders/arming"))
+    check("matcher: adjectival newly created skill (backticked & unbackticked) does not hit host-ro-path; imperative & just edits stay blocked",
+          (skip_reason({"id": "tla-adj", "s": "planned", "t": "Run state machine audit skill on vertex repo",
+                        "n": "Read-only architecture audit and publish report on vertex-research-public.", "stack": "vertex"},
+                       {"byId": {}, "holds": set(), "cfg": dict(DEFAULTS), "now": 0, "today": datetime.date(2026, 12, 16),
+                        "stack": "vertex",
+                        "taskText": "Run the newly created `state-machine-tla-audit` skill (`~/.omp/agent/skills/state-machine-tla-audit/SKILL.md`) and publish a report.\n"}),
+           skip_reason({"id": "tla-adj-plain", "s": "planned", "t": "Run state machine audit skill on vertex repo",
+                        "n": "Read-only architecture audit and publish report on vertex-research-public.", "stack": "vertex"},
+                       {"byId": {}, "holds": set(), "cfg": dict(DEFAULTS), "now": 0, "today": datetime.date(2026, 12, 16),
+                        "stack": "vertex",
+                        "taskText": "Run the newly created state-machine-tla-audit skill (~/.omp/agent/skills/state-machine-tla-audit/SKILL.md) and publish a report.\n"}),
+           bool(skip_reason({"id": "ro-just-edit", "s": "planned", "t": "Just edit AGENTS", "stack": "firstmate"},
+                            {"byId": {}, "holds": set(), "cfg": dict(DEFAULTS), "now": 0, "today": datetime.date(2026, 12, 16),
+                             "stack": "firstmate", "taskText": "Just edit ~/.omp/agent/AGENTS.md now.\n"})),
+           bool(skip_reason({"id": "ro-just-created", "s": "planned", "t": "Just created skill", "stack": "firstmate"},
+                            {"byId": {}, "holds": set(), "cfg": dict(DEFAULTS), "now": 0, "today": datetime.date(2026, 12, 16),
+                             "stack": "firstmate", "taskText": "Just created ~/.omp/agent/skills/foo/SKILL.md.\n"})),
+           bool(skip_reason({"id": "ro-remove-unit", "s": "planned", "t": "Remove timer", "stack": "kb"},
+                            {"byId": {}, "holds": set(), "cfg": dict(DEFAULTS), "now": 0, "today": datetime.date(2026, 12, 16),
+                             "stack": "kb", "taskText": "Remove ~/.config/systemd/user/atm-webinar-recorder.timer.\n"}))),
+          (None, None, True, True, True))
     pr182 = ("Exception to the standing merge approval (2026-11-12, after PR #182, card vertex-pr182-owner-review): "
              "a PR that adds or changes an order path, an execution or risk path, an order policy, or sizing/budget rules "
              "stops at a green PR. Do not merge it. Post one ask menu for the owner's review and merge only after the "
@@ -10188,6 +10245,23 @@ def selftest():
                   bool(start_refusal({"id": "x", "risk": "ingest-install", "tags": ["autostart"]}, [], sat)), True)
             check("start-refusal: released service deploy, market hours, empty hold list: window",
                   "window opens (2026-11-24T16:00:00-05:00)" in (start_refusal({"id": "x", "risk": "service-deploy", "autostart": "1"}, [], tue) or ""), True)
+            check("start-refusal: host-ro-path refused in press_refusal",
+                  bool(start_refusal({"id": "ro1"}, [{"rule": "host-ro-path", "reason": "edits a read-only host path"}])), True)
+            _ro_tp = os.path.join(td, "ro-task-only-task.md")
+            with open(_ro_tp, "w", encoding="utf-8") as _tf:
+                _tf.write("# Task\nRepo: ~/Github/tools/omp-discord-bot\nFix bug and remove ~/.config/systemd/user/foo.timer\n")
+            _prev_tp = g["task_path"]
+            g["task_path"] = lambda c: c.get("task") if c.get("id") == "ro-task-only" else _prev_tp(c)
+            try:
+                sn_cards.append({"id": "ro-task-only", "s": "planned", "t": "Fix PR bug in repo", "n": "code fix", "task": _ro_tp})
+                r_ro = start_now("ro-task-only", spawn=ok_spawn)
+                check("start-now: task-only host-ro-path with code words is refused", (r_ro["result"], "unsandboxed" in r_ro["why"]), ("refused", True))
+            finally:
+                g["task_path"] = _prev_tp
+                try:
+                    os.unlink(_ro_tp)
+                except OSError:
+                    pass
             check("start-refusal: remotevps-deploy window field, market hours, empty hold list",
                   bool(start_refusal({"id": "x", "window": "remotevps-deploy"}, [], tue)), True)
             check("start-refusal: market-closed window field, market hours: the press may start it",

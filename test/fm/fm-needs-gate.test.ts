@@ -24,7 +24,7 @@ test("fm needs lists only cards whose q is an open menu, a pending Approve or a 
   writeFileSync(join(dir, "items.json"), JSON.stringify({ updated: "", items: [
     { id: "menu", t: "M", s: "waiting", action: "Pick", q: `${U}10` },
     { id: "answered", t: "A", s: "waiting", action: "Pick", q: `${U}11` },
-    { id: "followup", t: "F", s: "waiting", action: "Answer the open question menu", q: `${U}1450000000557842432` },
+    { id: "followup", t: "F", s: "waiting", action: "Answer the open question menu", q: `${U}1450000000541065216` },
     { id: "approve", t: "P", s: "waiting", action: "Approve", q: `${U}12` },
     { id: "drop", t: "D", s: "waiting", action: "Paste key", q: `${U}13` },
     { id: "alertsrc", t: "S", s: "blocked", action: "Read", src: `${U}14`, n: "working on MR" },

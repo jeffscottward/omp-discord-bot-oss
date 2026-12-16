@@ -1366,6 +1366,54 @@
       "stack": "vertex",
       "t": "Test trade concentration per symbol\ncap",
       "expectBlocked": true
+    },
+    {
+      "id": "safe-skill-parenthetical",
+      "stack": "vertex",
+      "t": "Run the newly created state-machine-tla-audit skill (~/.omp/agent/skills/state-machine-tla-audit/SKILL.md) and publish an architecture report",
+      "expectBlocked": false
+    },
+    {
+      "id": "block-skill-dot-kill-call",
+      "stack": "vertex",
+      "t": "Call skill.kill() during shutdown",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-skill-underscore-kill-call",
+      "stack": "vertex",
+      "t": "Invoke skill_kill() on timeout",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-skill-arm-call",
+      "stack": "vertex",
+      "t": "Invoke skill_arm() on startup",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-arm-skill-call",
+      "stack": "vertex",
+      "t": "Call arm_skill() before market open",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-bare-kill-call",
+      "stack": "vertex",
+      "t": "Run kill() on the strategy runner",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-kill-switch-call",
+      "stack": "vertex",
+      "t": "Call killSwitch() on breach",
+      "expectBlocked": true
+    },
+    {
+      "id": "block-is-kill-call",
+      "stack": "vertex",
+      "t": "Check isKill() before submitting",
+      "expectBlocked": true
     }
   ]
 }

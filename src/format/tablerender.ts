@@ -356,7 +356,7 @@ async function measure(tmp: string, src: string, prof: string, width: number): P
 
 /**
  * Render the table PNG. Tables that fit a phone: the grid at scale 3. Wide tables (> PNG_GRID_MAX_W CSS px): no image
- * (returns []). Owner 2026-11-14 (card no-card-images, msg 1450000000708837376): the old "3 cards per image, several
+ * (returns []). Owner 2026-11-14 (card no-card-images, msg 1450000000692060160): the old "3 cards per image, several
  * images" layout is gone; a wide table is the 📊 Table web page link only.
  */
 export async function renderPng(t: Table, pngPath: string): Promise<string[] | void> {

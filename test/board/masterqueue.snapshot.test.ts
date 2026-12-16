@@ -1,6 +1,6 @@
 /**
  * 📋 Master queue golden snapshot (card ux-mq-spec-snapshot, owner 2026-11-12:
- * https://discord.com/channels/1450000000008388608/1450000000658505728/1450000000662700032).
+ * https://discord.com/channels/1450000000008388608/1450000000641728512/1450000000645922816).
  *
  * Fixed fixtures (cards, receipts, bot jobs, menus, blockers, notices) go through the same builders the live board
  * uses (botRows + cardRows + needsRows -> renderMasterPages, plus the notice/summary/button helpers). The text must
@@ -22,7 +22,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { autogrindButton, autogrindLine } from "../../src/board/autogrind.ts";
 import { pauseLine } from "../../src/ops/alertpause.ts";
-import { blockerLines, type Blocker } from "../../src/board/mainblocker.ts";
 import { maintButton, maintLine } from "../../src/ops/maintpause.ts";
 import { botRows, botsLine, cardRows, needsRows, queuedButtons, renderMasterPages, runningButtons, type DoneJob, type FmCard, type LiveJob, type Receipt, type Resolvers } from "../../src/board/masterqueue.ts";
 import { setMentionCheck } from "../../src/format/mention.ts";
@@ -90,7 +89,7 @@ const CARDS: FmCard[] = [
   { id: "paused-1", t: "Charts redraw", s: "partial", n: "⏹️ Paused: Pause all 14:40", stack: "discord", cts: ago(25) },
   // Blocked: CI, PR, deploy, plain reason, open blocker card(s), owner question, parked blocker, CI/PR without a URL.
   { id: "blk-ci", t: "Restart gate flake", s: "partial", stack: "discord" },
-  { id: "blk-ci2", t: "Gate rerun", s: "partial" },
+  { id: "blk-ci2", t: "Gate rerun", s: "partial", blockedBy: "blk-ci" },
   { id: "blk-pr", t: "Public repo sync", s: "partial", l: "https://github.com/acme/omp-discord-bot/pull/42" },
   { id: "blk-pr2", t: "Mirror push", s: "partial" },
   { id: "blk-deploy", t: "Voice reconnect", s: "partial", stack: "discord" },
@@ -154,10 +153,6 @@ const DONE: DoneJob[] = [
   { id: 80, title: "Older than 12 h", channelId: STACK_DISCORD, state: "failed", at: ago(13 * 60) },
 ];
 const MENUS: MenuRow[] = [{ key: "set-9:0", label: "Pick the board order", link: msg(JOB_CH, "2200000000000000001"), createdAt: ago(18) }];
-const BLOCKERS: Blocker[] = [
-  { key: "ci:omp", kind: "ci", name: "omp-discord-bot CI (running)", link: "https://gitlab.example/p/-/pipelines/9", held: 3, heldIds: ["blk-ci", "a", "b"], since: ago(95) },
-  { key: "cap:discord", kind: "cap", name: "discord stack cap", held: 1, heldIds: ["queued-1"], since: ago(40) },
-];
 const NOTICE = () => [maintLine({ since: new Date(ago(10)).toISOString(), reason: "Rig maintenance" }, NOW), pauseLine({ until: NOW + 60 * MIN, reason: "Meeting", setAt: ago(5), by: "owner" }, NOW)].join("\n");
 const SUMMARY = () => autogrindLine({ on: true, started: 2, cards: ["ux-mq-spec-snapshot", "ux-weekly-audit"], staleAsked: 0 }, DASH);
 
@@ -173,7 +168,6 @@ const EDGE_CARDS: FmCard[] = [
 const EDGE_RECEIPTS = new Map<string, Receipt>([rcpt("edge-blk", "blocked", 20, "Waiting on CI: https://gitlab.example/p/-/pipelines/10.")]);
 const EDGE_LIVE: LiveJob[] = [{ id: 201, title: "Job in a deleted channel", channelId: DEAD, link: msg(DEAD, "2100000000000000201"), state: "running", since: ago(4) }];
 const EDGE_DONE: DoneJob[] = [{ id: 200, title: "Finished, no dashboard", channelId: JOB_CH, state: "done", at: ago(30) }];
-const EDGE_BLOCKERS: Blocker[] = [{ key: "card:x", kind: "card", name: `Very long blocker ${"x".repeat(1800)}`, held: 2, heldIds: ["a", "b"], since: ago(70) }];
 
 /** Invisible characters made visible, so the golden file is exact and reviewable. */
 function visible(s: string): string {
@@ -211,16 +205,17 @@ function renderGolden(): string {
   const pages = (title: string, ps: string[]) => ps.forEach((p, i) => out.push(`===== ${title}, message ${i + 1} of ${ps.length} =====`, p, ""));
   withHome({ counts: true, downAgeMin: 2 }, () => {
     const rows = [...botRows(LIVE, DONE, NOW, RES, CARDS, DASH), ...cardRows(CARDS, RECEIPTS, NOW, DASH, RES, ANSWERED), ...needsRows(CARDS, NOW, DASH, MENUS, true)];
-    pages("full board", renderMasterPages(rows, NOW, DASH, 1900, GEAR, NOTICE(), blockerLines(BLOCKERS, NOW, { cards: [], dash: DASH }), SUMMARY()));
-    pages("full board (running expanded)", renderMasterPages(rows, NOW, DASH, 1900, GEAR, NOTICE(), blockerLines(BLOCKERS, NOW, { cards: [], dash: DASH }), SUMMARY(), "", { runningExpanded: true }));
-    pages("full board (queued expanded)", renderMasterPages(rows, NOW, DASH, 1900, GEAR, NOTICE(), blockerLines(BLOCKERS, NOW, { cards: [], dash: DASH }), SUMMARY(), "", { queuedExpanded: true }));
+    pages("full board", renderMasterPages(rows, NOW, DASH, 1900, GEAR, NOTICE(), [], SUMMARY()));
+    pages("full board (running expanded)", renderMasterPages(rows, NOW, DASH, 1900, GEAR, NOTICE(), [], SUMMARY(), "", { runningExpanded: true }));
+    pages("full board (queued expanded)", renderMasterPages(rows, NOW, DASH, 1900, GEAR, NOTICE(), [], SUMMARY(), "", { queuedExpanded: true }));
+    pages("full board (blocked expanded)", renderMasterPages(rows, NOW, DASH, 1900, GEAR, NOTICE(), [], SUMMARY(), "", { blockedExpanded: true }));
     pages("empty board", renderMasterPages([], NOW, DASH, 1900, GEAR));
-    pages("empty board with notice, blockers and autogrind", renderMasterPages([], NOW, DASH, 1900, GEAR, NOTICE(), blockerLines(BLOCKERS, NOW, { cards: [], dash: DASH }), SUMMARY()));
+    pages("empty board with notice and autogrind", renderMasterPages([], NOW, DASH, 1900, GEAR, NOTICE(), [], SUMMARY()));
   });
   withHome({ counts: false, downAgeMin: 30 }, () => {
     setMentionCheck((id) => id !== DEAD);
     const rows = [...botRows(EDGE_LIVE, EDGE_DONE, NOW, EDGE_RES, EDGE_CARDS, ""), ...cardRows(EDGE_CARDS, EDGE_RECEIPTS, NOW, "", EDGE_RES), ...needsRows(EDGE_CARDS, NOW, "", [], true)];
-    pages("edge board (no dashboard, deleted channels, no bots counts)", renderMasterPages(rows, NOW, "", 1900, GEAR, "", blockerLines(EDGE_BLOCKERS, NOW, { cards: [], dash: "" })));
+    pages("edge board (no dashboard, deleted channels, no bots counts)", renderMasterPages(rows, NOW, "", 1900, GEAR, "", []));
   });
   out.push(
     "===== single lines =====",

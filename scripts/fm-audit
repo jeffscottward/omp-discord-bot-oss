@@ -72,8 +72,8 @@ NOJOB_S = 15 * 60          # F2
 DAEMON_S = 6 * 3600        # F3
 ANSWER_S = 30 * 60         # F6
 AUTOGRIND_ASK = re.compile(r"\[autogrind: (retry cap|skip rule held it|releasable-card menu open)")  # fm-autogrind skip-heal / releasable ask notes (R2-m1)
-AUTOGRIND_ACTION = re.compile(r"Answer the autogrind (retry|skip|releasable-card) (question|menu)")  # the ask's --action (fm-autogrind ask_skipheal / ask_releasable)
-AUTOGRIND_ANSWER = re.compile(r"📨 answered[^:]*(?::\d\d)?:\s*(Try once more|Park it in backlog|Drop the card|Mistake: start it|"
+AUTOGRIND_ACTION = re.compile(r"Answer the autogrind (?:(?:retry|skip|releasable-card) (?:question|menu)|safety check)")  # the ask's --action (fm-autogrind ask_skipheal / ask_releasable)
+AUTOGRIND_ANSWER = re.compile(r"📨 answered[^:]*(?::\d\d)?:\s*(Try once more|Park it in backlog|Drop the card|Clear check: start it|Mistake: start it|"
                               r"Real: keep it parked|Release: start it|Keep it parked|Start in |Start repoless)")  # skip-heal / releasable menu labels
 RECENT_S = 10 * 60         # pane activity / beat this recent = a job works on it
 SWEEP_GAP_S = 20 * 60      # minimum time between two sweeps started by fm-audit
@@ -721,9 +721,9 @@ def audit(items, ctx):
         if bad:
             c, leaf, chain = bad[0]
             lt = by.get(leaf, {})
-            what = {"parked": f"{lt.get('s')} card", "missing": "not a card",
+            what = {"parked": f"{lt.get('s')} card", "missing": "missing from the board",
                     "loop": "a blocker loop", "unknown": f"{lt.get('s')} card with no job or owner step"}[c]
-            add(it, "unclear", f"waits on {leaf} ({what}); nothing moves it", "ask", root=leaf, rootClass=c,
+            add(it, "unclear", f"waits on {leaf} ({what}); nothing is working on it", "ask", root=leaf, rootClass=c,
                 rootTitle=str(lt.get("t") or leaf)[:100], chain=chain)
         else:
             add(it, "unclear", "blocked, but names no blocker and no owner question", "ask", root="", rootClass="none", rootTitle="", chain=[iid])
@@ -771,7 +771,7 @@ def question(fs):
         opts = [f"▶️ Start {iid} now", f"🗃️ Park {iid} in backlog"]
         rec = 0
     elif f.get("rootClass") in ("missing", "loop"):
-        what = "not a card" if f["rootClass"] == "missing" else "a blocker loop"
+        what = "missing from the board" if f["rootClass"] == "missing" else "a blocker loop"
         q = f"{ids} wait on {root}, which is {what}. What should happen? (applies to all {len(fs)})"
         opts = ["✂️ Drop the link; start the waiting cards now", "🗃️ Park the waiting cards in backlog"]
         rec = 0
@@ -784,7 +784,7 @@ def question(fs):
 
 
 def ask_text(fs):
-    head = "❔ Dashboard auditor: a blocker that nothing moves. Pick what happens; I apply your answer to every waiting card."
+    head = "❔ Dashboard auditor: blocked card(s) with nothing moving them. Pick what happens; your answer applies to every waiting card."
     return head + "\n```ask\n" + json.dumps({"questions": [question(fs)]}, ensure_ascii=False) + "\n```"
 
 
@@ -1659,14 +1659,14 @@ def test():
         ITEMS, RUNNING, LOG = os.path.join(fmdir, "items.json"), os.path.join(fmdir, "no-running.json"), os.path.join(fmdir, "audit.log")
         d0 = json.load(open(ITEMS))
         d0["items"].append({"id": "cts0", "t": "restored", "s": "done", "cts": 0, "by": "pre-sweep (restored)",
-                            "src": "https://discord.com/channels/1/2/1450000000973078528"})
+                            "src": "https://discord.com/channels/1/2/1450000000952107008"})
         json.dump(d0, open(ITEMS, "w"))
         try:
             main(False, False)
         finally:
             ITEMS, RUNNING, LOG = it0, run0, log0
         c0 = next(i for i in json.load(open(os.path.join(fmdir, "items.json")))["items"] if i["id"] == "cts0")
-        ok(c0.get("cts") == 1765777339929 and c0.get("ctsSrc") == "src" and c0.get("doneAt") == c0["cts"]
+        ok(c0.get("cts") == 1765777339924 and c0.get("ctsSrc") == "src" and c0.get("doneAt") == c0["cts"]
            and c0.get("by") == "pre-sweep (restored)", f"cts 0 -> Discord time of src, by kept: {c0}")
     finally:
         os.environ.clear(); os.environ.update(env0)
@@ -1721,6 +1721,10 @@ def test():
            action="Answer the autogrind retry question: try once more, park or drop"),               # the bot's real note
         mk("ans-heal4", "partial", queued=int((now - 3600) * 1000), task="/t/h4.md", n="📨 answered 20:10: yes"),  # ledger only
         mk("ans-heal3", "partial", queued=int((now - 3600) * 1000), task="/t/h3.md", n="📨 answered 20:10: Park it in backlog"),
+        mk("ans-heal-new", "partial", queued=int((now - 3600) * 1000), task="/t/hn.md", n="📨 answered 12:30: Clear check: start it",
+           action="Answer the autogrind safety check: clear check (start it), keep parked, or drop"),
+        mk("ans-heal-legacy", "partial", queued=int((now - 3600) * 1000), task="/t/hl.md", n="📨 answered 12:31: Mistake: start it",
+           action="Answer the autogrind skip question: mistake (start it), real (keep parked) or drop"),
         mk("ans-iso", "partial", queued=int((now - 3600) * 1000), task="/t/iso.md",
            n="📨 answered 00:09: Release (outside sandbox)", receipt=str(int((now - 5000) * 1000))),
         mk("unb-iso", "partial", blockedBy=["d1"], task="/t/iso2.md",
@@ -1752,6 +1756,14 @@ def test():
        f"answered autogrind ask with the bot's note -> flow: {k2.get('ans-heal2')} {k2.get('ans-heal3')}")
     ok(k2.get("ans-heal4", {}).get("fix") == "flow", f"answered card with a skip-heal ledger ask -> flow: {k2.get('ans-heal4')}")
     ok(k2.get("ans-heal", {}).get("fix") == "flow", f"answered autogrind ask -> flow, an agent reads it (R2-m1): {k2.get('ans-heal')}")
+    ok(k2.get("ans-heal-new", {}).get("fix") == "flow", f"new safety-check answer -> flow: {k2.get('ans-heal-new')}")
+    ok(k2.get("ans-heal-legacy", {}).get("fix") == "flow", f"legacy Mistake answer -> flow: {k2.get('ans-heal-legacy')}")
+    ok(bool(AUTOGRIND_ACTION.match("Answer the autogrind safety check: clear check (start it), keep parked, or drop")), "new safety-check action matches")
+    ok(bool(AUTOGRIND_ACTION.match("Answer the autogrind skip question: mistake (start it), real (keep parked) or drop")), "legacy skip action matches")
+    ok(bool(AUTOGRIND_ANSWER.search("📨 answered 12:30: Clear check: start it")), "new Clear check answer matches")
+    ok(bool(AUTOGRIND_ANSWER.search("📨 answered 12:30: Mistake: start it")), "legacy Mistake answer matches")
+    ok(bool(AUTOGRIND_ANSWER.search("📨 answered 12:30: Real: keep it parked")), "legacy Real answer matches")
+    ok(bool(AUTOGRIND_ANSWER.search("📨 answered 12:30: Keep it parked")), "Keep it parked answer matches")
     ok(k2.get("ans-iso", {}).get("fix") == "flow", f"answered card with isolate-off blocked receipt -> flow, never plan: {k2.get('ans-iso')}")
     ok(k2.get("unb-iso", {}).get("fix") == "flow", f"unblocked card with isolate-off blocked receipt -> flow, never plan: {k2.get('unb-iso')}")
     bk = buckets(items2 + [mk("r1", "running", job="wB:p1"), mk("lost", "partial"), mk("bk2", "backlog", priority="p2"),

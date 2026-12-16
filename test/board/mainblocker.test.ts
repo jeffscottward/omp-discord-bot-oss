@@ -86,36 +86,27 @@ describe("main blocker", () => {
     expect(mainBlockers(all, NOW)[0]).toMatchObject({ key: "bot:queue", name: "Bot job queue (1 running)", held: 3 });
   });
 
-  test("the Main blocker section sits directly above ⚙️ Running, then ✍️ Needs you (card mq-swap-running-and-stats)", () => {
+  test("Master queue omits the retired 🚧 Blockers section even when top lines are passed (card remove-main-blocker-sort-by-blocked-count)", () => {
     const rows: Row[] = [
       { key: "job:1", title: "t", where: "w", state: "running", at: NOW },
       { key: "needs:x", title: "Answer me", where: "", state: "needs", at: NOW, steps: ["do it"], link: "https://discord.com/channels/1/2/3" },
     ];
     const top = ["🚧 **1.** X · ⛔ 3 jobs · ⏱️ 1h 0m", "🚧 **2.** Y · ⛔ 1 job · ⏱️ 2h 0m"];
-    const page = renderMasterPages(rows, NOW, DASH, 1900, "⚙️", "⏸️ notice", top, "", "", { blockersExpanded: true }).join("\n");
+    const page = renderMasterPages(rows, NOW, DASH, 1900, "⚙️", "⏸️ notice", top).join("\n");
     const ls = page.split("\n");
     const at = (p: string) => ls.findIndex((l) => l.startsWith(p));
-    expect(at("⏸️ notice")).toBe(4); // the notice stays below the head (rule, title, link, bookend rule: card mq-bookends)
-    expect(at("🚧 **Blockers** (2)")).toBeGreaterThan(at("📊 **Stats**"));
-    expect(at("🚧 **2.** Y")).toBe(at("🚧 **Blockers** (2)") + 3);
-    expect(page).not.toContain("ranked by");
-    // Next lines: ⚙️ Running follows Blockers, then ✍️ Needs you follows Running.
-    expect(ls[at("🚧 **2.** Y") + 1]).toContain("⚙️ **Running**");
+    expect(at("⏸️ notice")).toBe(4);
+    expect(page).not.toContain("🚧 **Blockers**");
+    expect(page).not.toContain("🚧 **1.** X");
     expect(at("✍️ **Needs you** (1)")).toBeGreaterThan(ls.findIndex((l) => l.includes("⚙️ **Running**")));
-    // No Needs you: ⚙️ Running still follows the blockers.
-    const none = renderMasterPages(rows.slice(0, 1), NOW, DASH, 1900, "⚙️", "", top, "", "", { blockersExpanded: true }).join("\n").split("\n");
-    expect(none[none.findIndex((l) => l.startsWith("🚧 **2.** Y")) + 1]).toContain("⚙️ **Running**");
   });
 
-  test("an empty board shows the 🚧 Blockers heading + rule above its lines too (card mq-render-small-bugs)", () => {
+  test("an empty board omits the retired 🚧 Blockers section even when top lines are passed", () => {
     const top = ["🚧 **1.** X · ⛔ 3 jobs · ⏱️ 1h 0m", "🚧 **2.** Y · ⛔ 1 job · ⏱️ 2h 0m"];
-    const ls = renderMasterPages([], NOW, DASH, 1900, "⚙️", "⏸️ notice", top, "", "", { blockersExpanded: true }).join("\n").split("\n");
-    const at = (p: string) => ls.findIndex((l) => l.startsWith(p));
-    expect(at("🚧 **Blockers** (2)")).toBeGreaterThan(at("⏸️ notice"));
-    expect(at("🚧 **1.** X")).toBe(at("🚧 **Blockers** (2)") + 2);
-    expect(at("✅ No jobs queued")).toBeGreaterThan(at("🚧 **2.** Y"));
-    // No blockers: no heading.
-    expect(renderMasterPages([], NOW, DASH).join("\n")).not.toContain("**Blockers**");
+    const page = renderMasterPages([], NOW, DASH, 1900, "⚙️", "⏸️ notice", top).join("\n");
+    expect(page).not.toContain("**Blockers**");
+    expect(page).toContain("⏸️ notice");
+    expect(page).toContain("✅ No jobs queued");
   });
 
   test("receiptCi parses run, PR or nothing", () => {
@@ -327,9 +318,6 @@ test("blocker row links the blocking job's channel when it has one; board swaps 
   const line = blockerRow(b, NOW, { cards, dash: DASH, jobUrl });
   expect(line.startsWith(`${GEAR_TOKEN} [Root job](<${DASH}?item=root>) · 5m · [Chat](<https://discord.com/channels/9/77>)`)).toBe(true);
   expect(blockerRow(b, NOW, { cards, dash: DASH }).includes(" · [Chat](<https://discord.com/channels/1/2/3>)")).toBe(true);
-  const page = renderMasterPages([], NOW, DASH, 1900, "<a:spin_gear:1>", "", [line], "", "", { blockersExpanded: true }).join("\n");
-  expect(page).toContain("<a:spin_gear:1> [Root job]");
-  expect(page).not.toContain(GEAR_TOKEN);
 });
 
 describe("time-gated blocker icons and next trigger text (card mq-time-gated-blocker-icon)", () => {

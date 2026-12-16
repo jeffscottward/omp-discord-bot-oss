@@ -72,6 +72,8 @@ export type Row = {
   arming?: boolean;
   /** Blocked / Needs Check / Paused rows held by an active future-date / time-gate requirement: appends 📅 (card master-queue-calendar-emoji). */
   timeGate?: boolean;
+  /** Blocked rows: number of other unfinished cards directly or transitively blocked by this card (card remove-main-blocker-sort-by-blocked-count). */
+  blocksCount?: number;
 };
 
 /** Where a card's job runs, in plain words (owner 2026-10-23: no raw Herdr ids like "wB:pMC"). */
@@ -195,7 +197,7 @@ export type LiveJob = { id: number; title: string; channelId: string; link?: str
 export type DoneJob = { id: number; title: string; channelId: string; link?: string; state: FinalJobState; at: number; stack?: string };
 
 export type FmCardAnswer = { ts?: string; tsMs?: number; summary?: string; links?: string[]; artifacts?: string[]; verified?: string; pane?: string };
-export type FmCard = { id: string; action?: string; t?: string; area?: string; s?: string; q?: string; src?: string; job?: string | string[]; cts?: number | string; stack?: string; blockedBy?: string | string[]; blocks?: string | string[]; ext?: string; until?: string; risk?: string; window?: string; owner?: unknown; queued?: unknown; l?: string; n?: string; beat?: unknown; beatNote?: string; answers?: FmCardAnswer[] };
+export type FmCard = { id: string; action?: string; t?: string; area?: string; s?: string; q?: string; src?: string; job?: string | string[]; cts?: number | string; stack?: string; blockedBy?: string | string[]; blocks?: string | string[]; ext?: string; until?: string; gate?: unknown; risk?: string; window?: string; owner?: unknown; queued?: unknown; l?: string; n?: string; beat?: unknown; beatNote?: string; answers?: FmCardAnswer[] };
 
 /**
  * Card job-title-follows-answer (owner 2026-10-29): the "now doing" line of a running card. The worker's latest
@@ -274,7 +276,7 @@ export function cardItemUrl(id: string, dash: string): string | undefined {
 }
 
 /** A card title's link: the job's source message, else the card page. Never the ask menu `q` (link audit
- * 2026-11-15, owner msg 1450000000834666496): questions have their own ❓ question / 🙋 you links. */
+ * 2026-11-15, owner msg 1450000000813694976): questions have their own ❓ question / 🙋 you links. */
 export function cardLink(c: FmCard, dash: string): string | undefined {
   if (c.src && DISCORD_MSG.test(c.src)) return c.src;
   return dash ? `${dash}?item=${encodeURIComponent(c.id)}` : undefined;

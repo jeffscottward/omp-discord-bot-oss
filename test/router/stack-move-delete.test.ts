@@ -4,7 +4,7 @@ import { deleteOldStackCopy } from "../../src/channels/fmclean.ts";
 describe("deleteOldStackCopy", () => {
   const FM_ID = "1450000000025165824";
   const SOURCE_THREAD_ID = "1450000000230686720";
-  const OLD_MSG_ID = "1450000001073741824";
+  const OLD_MSG_ID = "1450000001052770304";
 
   test("deletes the old copy in the source stack thread", async () => {
     const calls: string[] = [];

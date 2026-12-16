@@ -1,8 +1,8 @@
 /**
- * Card master-queue-collapsible-sections (owner 2026-12-01, msg 1450000001270874112; extends
+ * Card master-queue-collapsible-sections (owner 2026-12-01, msg 1450000001245708288; extends
  * master-queue-show-hide-all): every list section on the Master queue (Queued, Paused, Needs Check, Running,
- * Blocked, Blockers, Needs you) has its own independent Show all / Hide toggle button placed directly underneath
- * that section. Queued, Paused, Needs Check, Running, Blocked, and Blockers fold to ONE summary line by default;
+ * Blocked, Needs you) has its own independent Show all / Hide toggle button placed directly underneath
+ * that section. Queued, Paused, Needs Check, Running, and Blocked fold to ONE summary line by default;
  * Needs you stays open by default so owner actions remain visible, while still offering a Hide button.
  * Pure helpers only; masterqueue.ts, statusreply.ts and main.ts use them.
  */
@@ -24,13 +24,13 @@ export const MQ_CHECK_PREFIX = "mqcheck:";
 /** customId prefix of Master queue Blocked toggle buttons (`mqblocked:<show|hide>`). */
 export const MQ_BLOCKED_PREFIX = "mqblocked:";
 
-/** customId prefix of Master queue Blockers toggle buttons (`mqblockers:<show|hide>`). */
-export const MQ_BLOCKERS_PREFIX = "mqblockers:";
+/** Retired Main blockers prefix kept unexported so pre-deploy Discord buttons clear cleanly via clearStaleButtonTap. */
+const LEGACY_MQ_BLOCKERS_PREFIX = "mqblockers:";
 
 /** customId prefix of Master queue Needs you toggle buttons (`mqneeds:<show|hide>`). */
 export const MQ_NEEDS_PREFIX = "mqneeds:";
 
-export const TOGGLE_SECTIONS = ["queued", "paused", "check", "running", "blocked", "blockers", "needs"] as const;
+export const TOGGLE_SECTIONS = ["queued", "paused", "check", "running", "blocked", "needs"] as const;
 export type ToggleSection = (typeof TOGGLE_SECTIONS)[number];
 export type ToggleAction = "show" | "hide";
 export type MasterToggle = { section: ToggleSection; action: ToggleAction };
@@ -41,7 +41,6 @@ const SECTION_PREFIX: Record<ToggleSection, string> = {
   paused: MQ_PAUSED_PREFIX,
   check: MQ_CHECK_PREFIX,
   blocked: MQ_BLOCKED_PREFIX,
-  blockers: MQ_BLOCKERS_PREFIX,
   needs: MQ_NEEDS_PREFIX,
 };
 
@@ -51,7 +50,6 @@ const SECTION_LABEL: Record<ToggleSection, string> = {
   paused: "paused",
   check: "needs check",
   blocked: "blocked",
-  blockers: "blockers",
   needs: "needs you",
 };
 
@@ -76,10 +74,6 @@ export type MasterToggleMeta = {
   blockedCount: number;
   /** Whether the Blocked section rendered expanded. */
   blockedExpanded: boolean;
-  /** Number of main-blocker lines in the board input. */
-  blockersCount: number;
-  /** Whether the Main blockers section rendered expanded. */
-  blockersExpanded: boolean;
   /** Number of needs-you rows in the board input. */
   needsCount: number;
   /** Whether the Needs you section rendered expanded. */
@@ -97,8 +91,6 @@ export const COLLAPSED_META: MasterToggleMeta = {
   checkExpanded: false,
   blockedCount: 0,
   blockedExpanded: false,
-  blockersCount: 0,
-  blockersExpanded: false,
   needsCount: 0,
   needsExpanded: false,
 };
@@ -189,13 +181,6 @@ export function blockedSummaryLine(blocked: Pick<Row, "stack">[], dash: string, 
   return sectionSummaryLine(blocked, dash, false, stackEmoji, maxLen, "blocked");
 }
 
-/** The collapsed Main blockers line: active count + dashboard link. */
-export function blockersSummaryLine(count: number, dash: string, maxLen = 1700): string {
-  if (count <= 0) return "";
-  const label = `${count} active ${count === 1 ? "blocker" : "blockers"}`;
-  return fitTokens([label], [], dash ? ` → [list](<${dash}?tab=blocked>)` : "", maxLen);
-}
-
 /** The collapsed Needs you line: counts per stack, then ` → [list](<dash>?tab=needs)`. */
 export function needsSummaryLine(needs: Pick<Row, "stack">[], dash: string, stackEmoji?: (stack: string) => string | undefined, maxLen = 1700): string {
   return sectionSummaryLine(needs, dash, false, stackEmoji, maxLen, "needs");
@@ -244,8 +229,6 @@ export function sectionButtons(section: ToggleSection, meta: MasterToggleMeta): 
       return sectionToggleButtons(MQ_CHECK_PREFIX, SECTION_LABEL.check, meta.checkCount, meta.checkExpanded);
     case "blocked":
       return sectionToggleButtons(MQ_BLOCKED_PREFIX, SECTION_LABEL.blocked, meta.blockedCount, meta.blockedExpanded);
-    case "blockers":
-      return sectionToggleButtons(MQ_BLOCKERS_PREFIX, SECTION_LABEL.blockers, meta.blockersCount, meta.blockersExpanded);
     case "needs":
       return sectionToggleButtons(MQ_NEEDS_PREFIX, SECTION_LABEL.needs, meta.needsCount, meta.needsExpanded);
   }
@@ -261,9 +244,9 @@ export function queuedButtons(meta: Pick<MasterToggleMeta, "queuedCount" | "queu
   return sectionToggleButtons(prefix, SECTION_LABEL.queued, meta.queuedCount, meta.queuedExpanded);
 }
 
-/** True when `customId` belongs to any Master queue section toggle (or `!status` running toggle). */
+/** True when `customId` belongs to any Master queue section toggle (or `!status` running toggle or legacy `mqblockers:`). */
 export function isMasterToggleId(customId: string): boolean {
-  return TOGGLE_SECTIONS.some((s) => customId.startsWith(SECTION_PREFIX[s]));
+  return customId.startsWith(LEGACY_MQ_BLOCKERS_PREFIX) || TOGGLE_SECTIONS.some((s) => customId.startsWith(SECTION_PREFIX[s]));
 }
 
 /** Parse a Master queue section toggle button id (`mq<section>:show|hide`); undefined for others. */

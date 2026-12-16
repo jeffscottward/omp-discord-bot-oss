@@ -1,7 +1,7 @@
 # Task: Vertex statuses batch 3: market data, flow, GEX, IV, charts, feeds show definite states
 Flow: full
 Tags: vertex, ui, status-language
-Card: vertex-status-b3-market-data (stack vertex). Follow-up of card vertex-no-unknown-status (owner 2026-11-11: "anything ambiguous in our dashboard should also be unacceptable"). https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000645922816
+Card: vertex-status-b3-market-data (stack vertex). Follow-up of card vertex-no-unknown-status (owner 2026-11-11: "anything ambiguous in our dashboard should also be unacceptable"). https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000629145600
 
 ## Rule
 - Every status shows a definite state, the reason, since when, and what happens next.

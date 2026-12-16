@@ -44,7 +44,7 @@ export interface BillingReminderHit {
 
 export const DEFAULT_BILLING_CONFIG_PATH = path.join(os.homedir(), ".config", "omp-discord", "billing-cycles.json");
 export const DEFAULT_REMIND_DAYS_BEFORE = [3, 1];
-export const BILLING_REMINDERS_CHANNEL_ID = "1450000000977272832";
+export const BILLING_REMINDERS_CHANNEL_ID = "1450000000956301312";
 
 const YMD_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

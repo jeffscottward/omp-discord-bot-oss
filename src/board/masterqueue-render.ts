@@ -14,15 +14,15 @@ import { channelMention, safeTitle } from "../format/mention.ts";
 import { cardIdOf, traceTag, type TraceEntry } from "./unblocklinks.ts";
 import { actionSteps, isTradingCard, itemLink, linkLabel, liveQ, needsYouEntries, needsYouGroup, type BoardChannel, type BoardMsg, type MenuRow } from "./needsyou.ts";
 import { cutTitle, itemRow } from "./mqrow.ts";
-import { edges, openRefs, parkedRefs } from "./blockers.ts";
+import { blocksCounts, edges, openRefs, parkedRefs } from "./blockers.ts";
 import { fixMaskedLinks } from "../format/maskedlinks.ts";
 import { maintButton } from "../ops/maintpause.ts";
 import { autogrindButton } from "./autogrind.ts";
 import { cardFutureDateGate, hasExplicitFutureUntil, isArmingCard, queueStatus } from "./queuestatus.ts";
-import { blockerHead, blockerLines, GH_RUN, GL_PIPE, mainBlockers } from "./mainblocker.ts";
+import { GH_RUN, GL_PIPE } from "./mainblocker.ts";
 import { crownOn, isCrownItem } from "../ops/crownswitch.ts";
 import {
-  blockedSummaryLine, blockersSummaryLine, checkSummaryLine, COLLAPSED_META,
+  blockedSummaryLine, checkSummaryLine, COLLAPSED_META,
   needsSummaryLine, paginateRunningRows, pausedSummaryLine, queuedButtons,
   queuedSummaryLine, runningButtons, runningSummaryLine, sectionButtons,
   type MasterButtonDef, type MasterToggleMeta, type ToggleSection,
@@ -91,6 +91,7 @@ export function cardRows(cards: FmCard[], receipts: Map<string, Receipt>, now: n
   const items = asItems(cards);
   const itemById = new Map(items.map((i) => [i.id, i]));
   const blockEdges = edges(items);
+  const bCounts = blocksCounts(items, now);
   // Owner 2026-10-24 ("are these not the same thing?"): cards that share one job session show it once.
   const sessionOwner = new Map<string, string>();
   for (const c of cards) {
@@ -226,7 +227,10 @@ export function cardRows(cards: FmCard[], receipts: Map<string, Receipt>, now: n
     } else if (c.s === "partial" || c.s === "planned" || c.s === "blocked") {
       if (pausedCard) rows.push({ ...base, where: "⏸️ stopped by Pause all · ▶️ Resume all continues it", ...(dateGate ? { timeGate: true } : {}), state: "paused", at: cAt || now });
       else if (c.s !== "blocked" && r?.result === "failed" && now - rAt < KEEP_FINISHED_MS) rows.push({ ...base, state: "failed", at: rAt });
-      else if (blocked) rows.push({ ...base, ...(dateGate ? { timeGate: true } : {}), state: cleared ? "check" : "blocked", at: (hasBlockedReceipt ? rAt : 0) || cAt || now });
+      else if (blocked) {
+        const bc = !cleared ? (bCounts.get(c.id) ?? 0) : 0;
+        rows.push({ ...base, ...(dateGate ? { timeGate: true } : {}), ...(bc > 0 ? { blocksCount: bc } : {}), state: cleared ? "check" : "blocked", at: (hasBlockedReceipt ? rAt : 0) || cAt || now });
+      }
       else {
         const rawSkip = skipped?.get(c.id);
         const suppressedAlreadyRunning = jobStale && /already (?:has a job|running)/i.test(String(rawSkip ?? ""));
@@ -255,14 +259,14 @@ function stackOf(stack: string | undefined, res?: Resolvers): Pick<Row, "stack" 
 const COMMIT_URL = /https?:\/\/[^\s<>()[\],;`"']+?\/(?:-\/)?commit\/[0-9a-f]{7,40}/;
 
 /**
- * The link of a "⏳ CI" chip (card mq-ci-chip-link, owner 2026-11-25 msg 1450000001082130432: the chip always opens
+ * The link of a "⏳ CI" chip (card mq-ci-chip-link, owner 2026-11-25 msg 1450000001061158912: the chip always opens
  * the CI process; plan docs/mq-ci-chip-link/plan.md). First match wins:
  *   1. a run/pipeline URL in the receipt summary, else in the card link (`texts` in that order);
  *   2. the PR checks page (GitHub) / MR pipelines page (GitLab): always the head commit's current CI;
  *   3. a commit's checks (GitHub) / pipelines (GitLab) page;
  *   4. the card's why page (undefined without a dashboard).
  * A bare "run <id>" in text is never joined to the PR's repo: the run can belong to another repo (an upstream run
- * named on a fork's card), and that guessed page is a 404 (decided 2026-11-25, job channel msg 1450000001094713344).
+ * named on a fork's card), and that guessed page is a 404 (decided 2026-11-25, job channel msg 1450000001073741824).
  */
 export function ciChipUrl(o: { texts: unknown[]; prUrl?: string; why?: string }): string | undefined {
   const texts = o.texts.map((t) => String(t ?? ""));
@@ -286,7 +290,7 @@ export function reasonChip(o: { texts?: unknown[]; prUrl?: string; open: string[
   if (o.open.length) {
     const b = o.byId.get(o.open[0]!);
     const more = o.open.length > 1 ? ` +${o.open.length - 1}` : "";
-    // Link audit 2026-11-15 (owner msg 1450000000834666496): a card-id label opens that card's page, not a message.
+    // Link audit 2026-11-15 (owner msg 1450000000813694976): a card-id label opens that card's page, not a message.
     return `⏳ ${ln(cutWords(o.open[0]!, 14), b ? cardItemUrl(b.id, o.dash) : undefined)}${more}`;
   }
   if (o.qUrl) return `🙋 ${ln("you", o.qUrl)}`;
@@ -314,7 +318,7 @@ export function withTraces(rows: Row[], traces: Map<string, TraceEntry>): Row[] 
   return rows.map((r) => {
     const e = traces.get(cardIdOf(r.card) ?? "");
     if (!e) return r;
-    // Owner 2026-11-26 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001136656384): a
+    // Owner 2026-11-26 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001115684864): a
     // 🧹 needs-check row links its trace too, so a "clears at <time>" line has its why one tap away.
     if (r.state === "blocked" || r.state === "check") return { ...r, trace: traceTag(e) };
     const n = e.blocks?.length ?? 0;
@@ -372,7 +376,7 @@ export function lead(s: string, emoji: string): string {
 }
 
 /** Card mq-unified-rows (owner 2026-11-26): every section renders through the shared itemRow (src/mqrow.ts). */
-/** Longest label of a channel link in a row bullet (owner 2026-11-26, msg 1450000001170210816). */
+/** Longest label of a channel link in a row bullet (owner 2026-11-26, msg 1450000001145044992). */
 export const CHANNEL_LABEL_MAX = 22;
 
 export function rowLine(r: Row, now: number, n?: number, gear = "⚙️", dash = ""): string {
@@ -386,7 +390,7 @@ export function rowLine(r: Row, now: number, n?: number, gear = "⚙️", dash =
   }
   const when = r.state === "bot" ? `on ${age(now - r.at)}` : r.state === "blocked" || r.state === "check" || r.state === "paused" ? age(now - r.at) /* owner 2026-11-07: waiting time, like Running */ : FINISHED[r.state] ? `<t:${Math.floor(r.at / 1000)}:t>` : r.state === "running" || (r.state === "queued" && r.queueIcon && r.queueIcon !== "⏳") ? age(now - r.at) : `⏳ ${age(now - r.at)}`; // owner 2026-10-24: emoji instead of the word "waiting"
   // A blocked row carries one why chip (card mq-blocked-compact) + trace; a check row its check text.
-  // Owner 2026-11-26 (msg 1450000001170210816): a native <#id> mention shows the full channel name and wraps on the
+  // Owner 2026-11-26 (msg 1450000001145044992): a native <#id> mention shows the full channel name and wraps on the
   // phone; with the guild known it becomes a short masked link (label ≤ CHANNEL_LABEL_MAX).
   const chan = (s: string, label: string) => (r.guild ? s.replace(/<#(\d+)>/g, (_m, id: string) => `[${label}](<https://discord.com/channels/${r.guild}/${id}>)`) : s);
   const fix = (s: string) => chan(s.replaceAll(GEAR_TOKEN, gear), "job channel");
@@ -399,7 +403,10 @@ export function rowLine(r: Row, now: number, n?: number, gear = "⚙️", dash =
   const stackShown = stackRef ? `🧭 ${chan(stackRef, cutTitle(`${r.stack ?? "job"} stack`, CHANNEL_LABEL_MAX))}` : r.stack ? (r.stackUrl ? `🧭 [${cutTitle(`${r.stack} stack`, CHANNEL_LABEL_MAX)}](<${r.stackUrl}>)` : `🧭 ${r.stack} stack`) : "";
   const stack = !stackShown || r.where === stackRef ? "" : stackShown;
   if (r.state === "check") return itemRow({ ...base, icon: r.timeGate ? "✅📅" : ICON.check, when, bullets: [where, trace] });
-  if (r.state === "blocked") return itemRow({ ...base, icon: r.timeGate ? "⛔📅" : ICON.blocked, when, bullets: r.chip ? [stack, lead(fix(r.chip), "📝"), trace] : [stack, where, question] });
+  if (r.state === "blocked") {
+    const blocks = r.blocksCount && r.blocksCount > 0 ? `⛓️ Blocks ${r.blocksCount}` : "";
+    return itemRow({ ...base, icon: r.timeGate ? "⛔📅" : ICON.blocked, when, bullets: r.chip ? [stack, lead(fix(r.chip), "📝"), blocks, trace] : [stack, where, blocks, question] });
+  }
   if (r.state === "bot") return itemRow({ ...base, icon: ICON.bot, when, bullets: [where] });
   // Card board-row-emoji-polish / provider-logo-emoji / mq-running-where: gear, lane, maker, thinking, fast, bees.
   const icon = r.state === "running"
@@ -428,7 +435,7 @@ export function botsLine(c: { running: number; scheduled: number; down: number }
   if (!n) return s;
   s += ` · ⚠️ ${n} down`;
   if (!down) return s;
-  // Owner 2026-11-08 (card needs-you-state-e2e, msg 1450000000570425344): "needs you" only when the card is in the
+  // Owner 2026-11-08 (card needs-you-state-e2e, msg 1450000000553648128): "needs you" only when the card is in the
   // board's ✍️ Needs you list (a live menu/Approve to act on). The harness says "needs you" from its own phase even
   // when the menu was already answered or never posted; that row is a 🔧 needs a check (ours), not the owner's.
   const states = down.map((u) => (u.state === "needs you" && needIds && !needIds.has(u.card) ? "check" : u.state));
@@ -444,7 +451,7 @@ export const MASTER_CONT = "\u2063";
  * Board pages (each ≤ limit chars). Owner 2026-10-24: every row is shown, no "+N more"; a long board continues in
  * more messages. Sections: Running, Queued, Blocked (receipt reason), Finished (12 h), then 🤖 Bots and scheduled jobs.
  */
-/** Owner 2026-11-13: how much work is left. Owner 2026-11-14 (msg 1450000000763363328): planned and backlog on
+/** Owner 2026-11-13: how much work is left. Owner 2026-11-14 (msg 1450000000746586112): planned and backlog on
  *  their own lines, in the same "**Name:**" format as the other summary lines. */
 export function leftLine(cards: FmCard[], dash: string): string {
   const planned = cards.filter((c) => c.s === "planned").length;
@@ -466,8 +473,6 @@ type SectionPlan = {
   runRows: string[];
   blockedCount: number;
   blockedRows: string[];
-  blockersCount: number;
-  blockersRows: string[];
   needsCount: number;
   needsRows: string[];
 };
@@ -483,8 +488,6 @@ export type RenderMasterOpts = {
   checkExpanded?: boolean;
   /** Blocked rows shown (default false: one summary line with counts per stack). */
   blockedExpanded?: boolean;
-  /** Main blockers rows shown (default false: one summary line with active blocker count). */
-  blockersExpanded?: boolean;
   /** Needs you rows shown (default true so owner actions stay visible, while still collapsible). */
   needsExpanded?: boolean;
   /** Stack emoji for the collapsed summary lines (main.ts: the stack catalog). */
@@ -500,17 +503,11 @@ export type MasterRenderResult = {
 };
 
 /**
- * Card master-queue-collapsible-sections (owner 2026-12-01, msg 1450000001270874112): every list section on the
+ * Card master-queue-collapsible-sections (owner 2026-12-01, msg 1450000001245708288): every list section on the
  * Master queue has its own independent Show all / Hide toggle directly underneath that section.
  */
-export function renderMasterView(rows: Row[], now: number, dash: string, limit = 1900, gear = "⚙️", notice = "", top: string[] = [], summary = "", left = "", opts: RenderMasterOpts = {}): MasterRenderResult {
+export function renderMasterView(rows: Row[], now: number, dash: string, limit = 1900, gear = "⚙️", notice = "", _top: string[] = [], summary = "", left = "", opts: RenderMasterOpts = {}): MasterRenderResult {
   const summaryMax = Math.max(80, limit - 300);
-  const blockersExpanded = Boolean(top.length && opts.blockersExpanded);
-  const blockersRows = !top.length
-    ? []
-    : blockersExpanded
-      ? top.map((l) => l.replaceAll(GEAR_TOKEN, gear))
-      : [blockersSummaryLine(top.length, dash, summaryMax)];
   if (!rows.length) {
     const emptyPlan: SectionPlan = {
       queuedCount: 0, queuedRows: [],
@@ -518,22 +515,23 @@ export function renderMasterView(rows: Row[], now: number, dash: string, limit =
       checkCount: 0, checkRows: [],
       runningCount: 0, runRows: [],
       blockedCount: 0, blockedRows: [],
-      blockersCount: top.length, blockersRows,
       needsCount: 0, needsRows: [],
     };
-    const laid = layoutMaster(rows, now, dash, limit, gear, notice, top, summary, left, emptyPlan);
+    const laid = layoutMaster(rows, now, dash, limit, gear, notice, summary, left, emptyPlan);
     return {
       pages: laid.pages.map(fixMaskedLinks),
       pageSections: laid.pageSections,
       controlsPage: laid.controlsPage,
-      meta: { ...COLLAPSED_META, blockersCount: top.length, blockersExpanded },
+      meta: { ...COLLAPSED_META },
     };
   }
   const running = rows.filter((r) => r.state === "running").sort((a, b) => a.at - b.at);
   const queued = rows.filter((r) => r.state === "queued").sort((a, b) => a.at - b.at);
   const paused = rows.filter((r) => r.state === "paused").sort((a, b) => a.at - b.at);
   const check = rows.filter((r) => r.state === "check").sort((a, b) => a.at - b.at);
-  const blocked = rows.filter((r) => r.state === "blocked").sort((a, b) => a.at - b.at);
+  const blocked = rows
+    .filter((r) => r.state === "blocked")
+    .sort((a, b) => (b.blocksCount ?? 0) - (a.blocksCount ?? 0) || a.at - b.at || a.key.localeCompare(b.key));
   const needs = rows.filter((r) => r.state === "needs").sort((a, b) => a.at - b.at);
 
   const runningExpanded = Boolean(running.length && opts.runningExpanded);
@@ -557,10 +555,9 @@ export function renderMasterView(rows: Row[], now: number, dash: string, limit =
     checkCount: check.length, checkRows,
     runningCount: running.length, runRows,
     blockedCount: blocked.length, blockedRows,
-    blockersCount: top.length, blockersRows,
     needsCount: needs.length, needsRows,
   };
-  const laid = layoutMaster(rows, now, dash, limit, gear, notice, top, summary, left, plan);
+  const laid = layoutMaster(rows, now, dash, limit, gear, notice, summary, left, plan);
   return {
     pages: laid.pages.map(fixMaskedLinks),
     pageSections: laid.pageSections,
@@ -571,33 +568,28 @@ export function renderMasterView(rows: Row[], now: number, dash: string, limit =
       pausedCount: paused.length, pausedExpanded,
       checkCount: check.length, checkExpanded,
       blockedCount: blocked.length, blockedExpanded,
-      blockersCount: top.length, blockersExpanded,
       needsCount: needs.length, needsExpanded,
     },
   };
 }
 
-export function renderMasterPages(rows: Row[], now: number, dash: string, limit = 1900, gear = "⚙️", notice = "", top: string[] = [], summary = "", left = "", opts: RenderMasterOpts = {}): string[] {
-  return renderMasterView(rows, now, dash, limit, gear, notice, top, summary, left, opts).pages;
+export function renderMasterPages(rows: Row[], now: number, dash: string, limit = 1900, gear = "⚙️", notice = "", _top: string[] = [], summary = "", left = "", opts: RenderMasterOpts = {}): string[] {
+  return renderMasterView(rows, now, dash, limit, gear, notice, _top, summary, left, opts).pages;
 }
 
-function layoutMaster(rows: Row[], now: number, dash: string, limit: number, gear: string, notice: string, top: string[], summary: string, left: string, plan: SectionPlan): { pages: string[]; pageSections: (ToggleSection | null)[]; controlsPage: number } {
+function layoutMaster(rows: Row[], now: number, dash: string, limit: number, gear: string, notice: string, summary: string, left: string, plan: SectionPlan): { pages: string[]; pageSections: (ToggleSection | null)[]; controlsPage: number } {
   const foot = dash ? `🗂️ [Dashboard](<${dash}>)` : "";
   // Owner 2026-11-03 (card mq-top-link): the dashboard link also sits near the top, right below the title.
   // Owner 2026-11-14 (short ages): the board is rewritten only when its rows change, so a bot-computed "updated 0s"
   // would never move; the clock time of the last write (<t:…:t>, "4:05 PM") replaces Discord's long "7 minutes ago".
-  // Owner 2026-11-14 (msg 1450000000813694976, card mq-bookends): a ━ rule under the title + dashboard link and one above
+  // Owner 2026-11-14 (msg 1450000000792723456, card mq-bookends): a ━ rule under the title + dashboard link and one above
   // the closing dashboard link, so the board content sits between two bookends.
   const stamp = `${MASTER_HEAD} · updated <t:${Math.floor(now / 1000)}:t>`;
   const head = [RULE, stamp, foot, foot && RULE].filter(Boolean).join("\n");
-  // Owner 2026-11-04 (msg 1450000000452984832, card mq-main-blocker): the 🚧 Main blocker section sits directly ABOVE
-  // ✍️ Needs you (near the bottom, where the owner starts reading). An empty board shows it below the notice, with
-  // the same heading + rule (card mq-blockers-heading; card mq-render-small-bugs).
   if (!rows.length) {
-    const blockers = plan.blockersRows.length ? ["\u200b", blockerHead(plan.blockersCount), SUB, ...plan.blockersRows] : [];
     return {
-      pages: [[head, notice, ...blockers, SUB, "✅ No jobs queued, running or finished in the last 12 h.", left, RULE, stamp, foot, RULE].filter(Boolean).join("\n")],
-      pageSections: [plan.blockersCount > 0 ? "blockers" : null],
+      pages: [[head, notice, SUB, "✅ No jobs queued, running or finished in the last 12 h.", left, RULE, stamp, foot, RULE].filter(Boolean).join("\n")],
+      pageSections: [null],
       controlsPage: 0,
     };
   }
@@ -631,8 +623,8 @@ function layoutMaster(rows: Row[], now: number, dash: string, limit: number, gea
     ...(left ? [left] : []),
     ...(summary ? [summary] : []),
   ];
-  // Owner 2026-12-12 (card mq-swap-running-and-stats, msg 1450000001488977920): swap ⚙️ Running and 📊 Stats so
-  // top to bottom reads Queued, Paused, Needs Check, 📊 Stats, ⛔ Blocked, 🚧 Blockers, ⚙️ Running, ✍️ Needs you.
+  // Owner 2026-12-12 (card mq-swap-running-and-stats) & 2026-12-16 (card remove-main-blocker-sort-by-blocked-count):
+  // top to bottom reads Queued, Paused, Needs Check, 📊 Stats, ⛔ Blocked, ⚙️ Running, ✍️ Needs you.
   // Running sits directly above Needs you near the bottom (seen immediately without scrolling).
   // Card master-queue-collapsible-sections: each non-empty list section ends its own page so its Show/Hide toggle
   // button sits directly underneath that section.
@@ -643,14 +635,10 @@ function layoutMaster(rows: Row[], now: number, dash: string, limit: number, gea
   lines.push("\u200b", "📊 **Stats**", SUB, ...group);
   const statsEnd = lines.length;
   section(`⛔ **Blocked** (${plan.blockedCount})`, [...plan.blockedRows], "blocked");
-  if (plan.blockersRows.length) {
-    lines.push("\u200b", blockerHead(plan.blockersCount), SUB, ...plan.blockersRows);
-    sectionEnds.set(lines.length, "blockers");
-  }
   section(`${gear} **Running** (${plan.runningCount})`, [...plan.runRows], "running");
   // Owner 2026-11-03 (card mq-needs-bottom): ✍️ Needs you sits at the BOTTOM, right above the dashboard link.
   section(`✍️ **Needs you** (${plan.needsCount})`, [...plan.needsRows]);
-  // Owner 2026-11-14 (msg 1450000000809500672, card mq-stats-reorder): the bottom repeats the title line with the
+  // Owner 2026-11-14 (msg 1450000000788529152, card mq-stats-reorder): the bottom repeats the title line with the
   // same updated time as the top, between the bookend rule and the dashboard link (last page only).
   lines.push("\u200b", RULE, stamp, ...(foot ? [foot] : [])); // owner 2026-10-24: blank line above; card mq-bookends: rule
   const pages: string[] = [];
@@ -689,7 +677,7 @@ function layoutMaster(rows: Row[], now: number, dash: string, limit: number, gea
     }
     // Owner 2026-11-03: the invisible page mark sits INSIDE the first line of a later page, never on its own line
     // (an own line showed as a blank gap between list items). A page never starts with a blank spacer line, except
-    // the spacer above 📊 Stats (owner 2026-11-14, msg 1450000000817889280: blank line between Blocked and Stats).
+    // the spacer above 📊 Stats (owner 2026-11-14, msg 1450000000796917760: blank line between Blocked and Stats).
     if (!cur.length) {
       if (l.replace(/[\u200b\s]/g, "") === "" && i !== statsAt && !(i === closeAt && sectionEnds.get(closeAt) !== "running")) continue;
       cur.push(`${MASTER_CONT}${l}`);

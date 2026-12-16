@@ -10,20 +10,14 @@
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { cardIdOf, readUnblockIndex, traceTag } from "./unblocklinks.ts";
+import { cardIdOf, readUnblockIndex } from "./unblocklinks.ts";
 import { answeredMenuIds, loadOpenMenus, type BoardChannel, type BoardMsg, type MenuRow, type MenuSource } from "./needsyou.ts";
 import { readAutogrindSkipped } from "./autogrind.ts";
-import {
-  blockerLines, DrainCheck, findBlockers, fmSpawnDryRun, ghGlRunFetch, GH_RUN, GL_PIPE, mainBlockers,
-  OVERSEER_STALE_MS, readCaps, readCiCache, readCiWaits, readSpawnQueue,
-  receiptRuns, RunStatus, writeBlockersFile, type BlockerFiles,
-} from "./mainblocker.ts";
 import { WORKING_EMOJI } from "../config.ts";
-import { crownOn } from "../ops/crownswitch.ts";
 import { readRestartState, restartLine, restartStateFile } from "../jobs/restartline.ts";
 import {
-  blockedSummaryLine, blockersSummaryLine, checkSummaryLine, COLLAPSED_META,
-  isMasterToggleId, MQ_BLOCKED_PREFIX, MQ_BLOCKERS_PREFIX, MQ_CHECK_PREFIX,
+  blockedSummaryLine, checkSummaryLine, COLLAPSED_META,
+  isMasterToggleId, MQ_BLOCKED_PREFIX, MQ_CHECK_PREFIX,
   MQ_NEEDS_PREFIX, MQ_PAUSED_PREFIX, MQ_QUEUED_PREFIX, MQ_RUN_PREFIX,
   needsSummaryLine, paginateRunningRows, parseMasterToggle, pausedSummaryLine,
   queuedButtons, queuedSummaryLine, runningButtons, runningSummaryLine,
@@ -44,8 +38,8 @@ import {
 } from "./masterqueue-render.ts";
 
 export {
-  blockedSummaryLine, blockersSummaryLine, checkSummaryLine, COLLAPSED_META,
-  isMasterToggleId, MQ_BLOCKED_PREFIX, MQ_BLOCKERS_PREFIX, MQ_CHECK_PREFIX,
+  blockedSummaryLine, checkSummaryLine, COLLAPSED_META,
+  isMasterToggleId, MQ_BLOCKED_PREFIX, MQ_CHECK_PREFIX,
   MQ_NEEDS_PREFIX, MQ_PAUSED_PREFIX, MQ_QUEUED_PREFIX, MQ_RUN_PREFIX,
   needsSummaryLine, paginateRunningRows, parseMasterToggle, pausedSummaryLine,
   queuedButtons, queuedSummaryLine, runningButtons, runningSummaryLine,
@@ -88,8 +82,6 @@ export type MasterOpts = {
   /** Open question menus (same source as the 🔔 Needs-you board), card mq-needs-menus. */
   menus?: MenuSource;
   now?: () => number;
-  /** 🚧 Main blocker sources (card mq-main-blocker); without it the board shows no blocker line. */
-  blockers?: BlockerFiles;
   /** Card stack-thread-follow: called with the board rows on each refresh (owner joins/leaves stack threads). */
   onRows?: (rows: Row[], now: number) => void;
 };
@@ -147,7 +139,6 @@ export class MasterQueueBoard {
     check: false,
     running: false,
     blocked: false,
-    blockers: false,
     needs: true,
   };
   private lastMeta: MasterToggleMeta = { ...COLLAPSED_META };
@@ -329,11 +320,6 @@ export class MasterQueueBoard {
   }
   private lastMenuKeys = "";
 
-  /** Live status of runs named in blocked receipts (card mq-main-blocker); created on first use. */
-  private runs: RunStatus | null = null;
-  /** fm-spawn's own verdict on its queue (why queued jobs wait); created on first use. */
-  private drain: DrainCheck | null = null;
-
   /** 🔁 One "Restart queued" line while scripts/restart-when-idle.sh waits (card restart-flow-queue-line). */
   restartTop(now: number): string[] {
     try {
@@ -352,56 +338,6 @@ export class MasterQueueBoard {
     }
   }
 
-  /** 🚧 Main blocker lines for the board head (card mq-main-blocker); also writes the dashboard copy. */
-  blockerTop(now: number, preloadedReceipts?: Map<string, Receipt>): string[] {
-    const f = this.o.blockers;
-    if (!f) return [];
-    try {
-      const cards = readCards(this.o.itemsFile) ?? [];
-      const receipts = preloadedReceipts ?? readReceipts(this.o.receiptsDir);
-      // fm-overseer's cache (fresh entries) first, else our own lookup; a lookup that changes a status redraws.
-      this.runs ??= new RunStatus(f.runFetch ?? ghGlRunFetch, () => this.now());
-      const runs = this.runs;
-      void runs.update(receiptRuns(cards, receipts, now)).then((n) => n && this.schedule(1000)).catch(() => {});
-      this.drain ??= new DrainCheck(f.drainRun ?? fmSpawnDryRun, () => this.now());
-      void this.drain.update().then((ch) => ch && this.schedule(1000)).catch(() => {});
-      const cache = readCiCache(f.ciCacheFile);
-      const runInfo = (k: string) => {
-        const o = cache[k];
-        const mine = runs.get(k);
-        return o?.status && now - (o.at ?? 0) < OVERSEER_STALE_MS && (o.at ?? 0) >= (mine?.at ?? 0) ? o : mine;
-      };
-      const all = findBlockers({
-        cards,
-        receipts,
-        now,
-        dash: this.o.dash,
-        ci: readCiWaits(f.overseerFile, f.ciCacheFile, now),
-        spawnQueue: readSpawnQueue(f.spawnQueueFile),
-        caps: readCaps(f.capsFile),
-        jobs: this.o.jobs(),
-        runInfo,
-        ...(this.drain.get() ? { drain: this.drain.get() } : {}),
-        ...(this.o.resolvers ? { res: this.o.resolvers } : {}),
-      });
-      const shown = mainBlockers(all, now);
-      // A failed dashboard write must not hide the board line.
-      if (f.outFile) try { writeBlockersFile(f.outFile, shown, now); } catch (e) { this.o.log(`master queue blockers file: ${(e as Error).message}`); }
-      const g = this.o.guildId;
-      const res = this.o.resolvers;
-      // Link a card blocker to its job's channel (like Running rows' place); without one, the card link stays.
-      const jobUrl = g && res?.job ? (c: FmCard) => {
-        const job = String(Array.isArray(c.job) ? (c.job[0] ?? "") : (c.job ?? "")).trim();
-        const ch = job ? res.job!(job)?.channelId : undefined;
-        return ch ? `https://discord.com/channels/${g}/${ch}` : undefined;
-      } : undefined;
-      const traces = readUnblockIndex(this.unblockIndexFile(), now);
-      return blockerLines(shown, now, { cards, dash: this.o.dash, ...(jobUrl ? { jobUrl } : {}), trace: (id: string) => traceTag(traces.get(id)) });
-    } catch (e) {
-      this.o.log(`master queue blockers: ${(e as Error).message}`);
-      return [];
-    }
-  }
 
   async refresh(force = false, target?: Record<ToggleSection, boolean>, useSnapshot = false): Promise<void> {
     const ch = await this.o.getChannel();
@@ -428,7 +364,7 @@ export class MasterQueueBoard {
       data = {
         allRows,
         notice: [this.o.notice?.() ?? "", ...this.restartTop(now)].filter(Boolean).join("\n"),
-        top: this.blockerTop(now, receipts),
+        top: [],
         summary: this.o.summary?.() ?? "",
         left: leftLine(readCards(this.o.itemsFile) ?? [], this.o.dash),
       };
@@ -442,7 +378,6 @@ export class MasterQueueBoard {
       pausedExpanded: want.paused,
       checkExpanded: want.check,
       blockedExpanded: want.blocked,
-      blockersExpanded: want.blockers,
       needsExpanded: want.needs,
       stackEmoji: this.o.stackEmoji,
     });
@@ -474,7 +409,6 @@ export class MasterQueueBoard {
         paused: meta.pausedExpanded,
         check: meta.checkExpanded,
         blocked: meta.blockedExpanded,
-        blockers: meta.blockersExpanded,
         needs: meta.needsCount > 0 ? meta.needsExpanded : true,
       };
       this.lastMeta = meta;

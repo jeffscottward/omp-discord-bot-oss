@@ -1,4 +1,4 @@
-// Card discord-closed-menu-reply (owner 2026-11-19, msg 1450000000939524096): replay of the 11-19 vertex thread case.
+// Card discord-closed-menu-reply (owner 2026-11-19, msg 1450000000918552576): replay of the 11-19 vertex thread case.
 import { describe, expect, test } from "bun:test";
 import type { ClosedSet } from "../../src/ask/ask.ts";
 import { TEST_CLOSE_REASON } from "../../src/ask/buttonjanitor.ts";
@@ -10,7 +10,7 @@ const closed = (over: Partial<ClosedSet> = {}): ClosedSet => ({
   setId: "mwo8mctq0",
   channelId: "1450000000230686720",
   questions: [{ id: "unit-vertex-openbb", question: "unit vertex-openbb is down: what now?", options: OPTS, multi: false }],
-  messageIds: { "0": "1450000000935329792" },
+  messageIds: { "0": "1450000000914358272" },
   createdAt: NOW - 37_000,
   closedAt: NOW - 26_000,
   reason: "closed",
@@ -34,7 +34,7 @@ describe("typed pick under a menu without buttons", () => {
     expect(ctx).toContain("[Answers to your questions]");
     expect(ctx).toContain("unit vertex-openbb is down: what now?");
     expect(ctx).toContain("-> 🔧 Retry the unit once");
-    expect(ctx).toContain("https://discord.com/channels/g/1450000000230686720/1450000000935329792");
+    expect(ctx).toContain("https://discord.com/channels/g/1450000000230686720/1450000000914358272");
   });
 
   test("no context: other channel, answered, cancelled, deleted, or too old", () => {
@@ -54,10 +54,10 @@ describe("typed pick under a menu without buttons", () => {
   });
 
   test("11-19 pair: two closed copies of the same question give one answer (the newest copy)", () => {
-    const ctx = closedMenuContext("1", [closed({ setId: "mwo8fb2y3", createdAt: NOW - 366_000, messageIds: { "0": "1450000000931135488" } }), closed()], ["1450000000230686720"], "g", NOW)!;
+    const ctx = closedMenuContext("1", [closed({ setId: "mwo8fb2y3", createdAt: NOW - 366_000, messageIds: { "0": "1450000000910163968" } }), closed()], ["1450000000230686720"], "g", NOW)!;
     expect(ctx).toStartWith("[Answers to your questions]");
-    expect(ctx).toContain("1450000000935329792");
-    expect(ctx).not.toContain("1450000000931135488");
+    expect(ctx).toContain("1450000000914358272");
+    expect(ctx).not.toContain("1450000000910163968");
   });
 
   test("open menu: a bare number answers the one open question without the judge", async () => {

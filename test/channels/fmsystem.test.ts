@@ -8,6 +8,7 @@ describe("systemNoteKind", () => {
     ["🔁 Notice in <#157>: 🎨 Redrawn → https://x", "notice"],
     ["📨 Answer from <#157>: Remove old separators? → https://x", "answer-note"],
     ["🧹 Not on Needs you: card mq-bookends: q is not a menu", "not-on-needs-you"],
+    ["🧹 Missing from Needs you: card mq-bookends waits on you, but has no linked active menu, Approve button, or secret form.", "not-on-needs-you"],
     ["🧹 Idle channel cleanup: 5 channel(s) quiet over 24 h", "idle-cleanup"],
     ["↩️ Already answered: **Yes** for \"q\"", "already-answered"],
     ["→ 💬 discord · existing job `restart-flow` (owner pick): <#1>", "job-pick"],
@@ -15,7 +16,15 @@ describe("systemNoteKind", () => {
     ["💬 discord (routed by judge discord 0.60 (keyword tie: a, b); also 🛠️ infra): is this a follow-up to `x` (<#1>) or a new job?", "job-menu"],
     ["❓ **Question 1 of 2**\nReact fix?", "question-part"],
   ])("%s", (t, k) => expect(systemNoteKind(t)).toBe(k));
-  test.each(["plain answer", "🔔 alert", "📋 **Master queue**", "🎙️ from **x**: *hi*", "📁 FIRSTMATE archive"])("not a note: %s", (t) => expect(systemNoteKind(t)).toBeNull());
+  test.each([
+    "plain answer",
+    "🔔 alert",
+    "📋 **Master queue**",
+    "🎙️ from **x**: *hi*",
+    "📁 FIRSTMATE archive",
+    "🧹 Hidden from Needs you (already answered elsewhere): [Pick](<https://discord.com/channels/1/2/3>). Close this old menu.",
+    "🧹 Hidden from Needs you (no active card): [Pick](<https://discord.com/channels/1/2/3>). Close this menu or link it to a card.",
+  ])("not a note: %s", (t) => expect(systemNoteKind(t)).toBeNull());
 });
 
 describe("inertButtons / buttonIds", () => {

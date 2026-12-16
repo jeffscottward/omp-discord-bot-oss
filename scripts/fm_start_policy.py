@@ -8,7 +8,7 @@ Why: the press is no release. The card-start endpoint is forgeable from sandboxe
 card-start-loopback-header-forge). An unreleased ingest-install card gets only the autogrind sandbox
 (fm_isolate.profile_for_card), so its job cannot run its install; an unreleased service-deploy card would get RemoteVPS
 access without the owner's release. The deploy window is the owner's no-deploy-in-market-hours rule (2026-11-16,
-https://discord.com/channels/1450000000008388608/1450000000864026624/1450000000872415232).
+https://discord.com/channels/1450000000008388608/1450000000843055104/1450000000851443712).
 
 Release (same rule as fm-autogrind skip_reason and fm_isolate.profile_for_card): the card field `autostart`
 (1/true/yes/on) plus the host-only release record (fm_release_store; card bwrap-elevated-profile-release-store).
@@ -18,10 +18,16 @@ import json
 import fm_gates
 
 # rule id -> refusal class. The rule `window` counts only when the card's `window` field is remotevps-deploy.
-START_REFUSE_RULES = {"svc-release": "release", "ingest-release": "release", "svc-window": "window", "isolate-off": "isolate-off"}
+START_REFUSE_RULES = {
+    "svc-release": "release",
+    "ingest-release": "release",
+    "svc-window": "window",
+    "isolate-off": "isolate-off",
+    "host-ro-path": "isolate-off",
+}
 _ON = ("1", "true", "yes", "on")
 
-# Card trace-start-owner-gate (owner 2026-11-28, https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001186988032):
+# Card trace-start-owner-gate (owner 2026-11-28, https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001161822208):
 # hard (`unsafe`) holds the owner may approve himself with "▶️ Start anyway (I approve)". Keyed by the hold reason
 # (skip_reason text), so a rule hold and the same declared risk (risk-declared) match alike. Every other hard hold
 # (trading orders/arming, risk settings, money movement, trading engine deploys, Crown, trading stack, risk conflict,
@@ -118,10 +124,10 @@ def armable(gates, c=None, task_text="", now=None):
     if not th:
         return None
     if fm_gates.card_needs_isolate_off(c) or any(g.get("rule") in ("isolate-off", "host-ro-path")
-                                                 for g in list(gates or ()) + field_press_holds(c, now)):
+                                                 for g in list(gates or ()) + field_press_holds(c, now, task_text=task_text)):
         return None
     risk = str((c or {}).get("risk") or "").strip().lower()
-    if not (risk == "ingest-install" and released(c, risk)) and fm_gates.card_sandbox_write_ro(c):
+    if not (risk == "ingest-install" and released(c, risk)) and fm_gates.card_sandbox_write_ro(c, task_text):
         return None  # card autogrind-host-rig-taskwriter: an armed start would still be held by the sandbox rule
     hard = hard_gates(gates)
     app = approvable(gates, c, task_text)
@@ -165,7 +171,7 @@ def released(c, risk):
     return fm_release_store.card_profile_released(c, risk)
 
 
-def field_press_holds(c, now=None):
+def field_press_holds(c, now=None, task_text=""):
     """The START_REFUSE_RULES holds read from the card's own fields (risk, autostart, tags, window) as
     [{rule, reason, eta}]. now = epoch seconds or an aware datetime (None = now). The reasons are skip_reason's."""
     c = c or {}
@@ -183,10 +189,10 @@ def field_press_holds(c, now=None):
     if fm_gates.card_needs_isolate_off(c):
         return [{"rule": "isolate-off", "reason": "needs unsandboxed host run", "eta": None}]
     # Card autogrind-host-rig-taskwriter: a press starts the job in the same sandbox, which cannot write a lessons file
-    # or a read-only rig path (fm_gates.card_sandbox_write_ro, read from the card alone, so the trace page and the Start
-    # endpoint refuse alike). A released ingest-install card installs through the host broker (as in skip_reason).
+    # or a read-only rig path (fm_gates.card_sandbox_write_ro, read from card + task text when supplied, so the trace
+    # page and Start endpoint refuse alike). A released ingest-install card installs through the host broker.
     if not (risk == "ingest-install" and released(c, risk)):
-        ro = fm_gates.card_sandbox_write_ro(c)
+        ro = fm_gates.card_sandbox_write_ro(c, task_text)
         if ro:
             return [{"rule": "isolate-off", "reason": ro, "eta": None}]
     return []
@@ -200,14 +206,14 @@ def _next_open(now):
     return fm_gates.next_window_open("remotevps-deploy", _secs(now))
 
 
-def press_refusal(c, gates, now=None):
+def press_refusal(c, gates, now=None, task_text=""):
     """{"class": release|window|cut, "reason", "eta"} when a Start press must not start card c with hold list `gates`
     (fm-autogrind gates_of), else None. The card's own fields count too (field_press_holds), so a hold list that is
     short (not an autogrind candidate, an early stop) cannot hide them; a list marked `cut` refuses."""
     if any(g.get("cut") for g in gates or ()):
         return {"class": "cut", "reason": "the hold list may miss holds (a rule found twice, or more than 12 holds)",
                 "eta": None}
-    for g in list(gates or ()) + field_press_holds(c, now):
+    for g in list(gates or ()) + field_press_holds(c, now, task_text=task_text):
         rid = g.get("rule")
         what = START_REFUSE_RULES.get(rid)
         if rid == "window" and str((c or {}).get("window") or "").strip().lower() == "remotevps-deploy":

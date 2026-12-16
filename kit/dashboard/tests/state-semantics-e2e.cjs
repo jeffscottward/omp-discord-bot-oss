@@ -63,6 +63,14 @@ const ok = (name, cond, info) => { results.push({name, pass: !!cond, info}); };
   // 30-row fold limit and the "⬇️ Show N more" path runs in CI too, not only when live data has more than 30.
   const FIX_DONE = 31;
   if (!tg.live) for (let n = 0; n < FIX_DONE; n++) items.items.push({id: "e2e-fixture-done-" + n, t: "e2e fixture done " + n, area: "test", s: "done", n: "", changed: "2026-10-19 00:00", cts: now - (n + 3) * 60e3, by: "manual"});
+  // Card remove-main-blocker-sort-by-blocked-count: deterministic non-owner blocked chain (no q/src/action -> does not affect inF/effWaiting/partial/done).
+  const BLK_FIX = [
+    {id: "e2e-blk-leaf1", t: "e2e blocked leaf 1", area: "test", s: "blocked", blockedBy: ["e2e-blk-mid"], n: "leaf 1", changed: "2026-10-19 00:00", cts: now - 40e3, by: "manual"},
+    {id: "e2e-blk-leaf2", t: "e2e blocked leaf 2", area: "test", s: "blocked", blockedBy: ["e2e-blk-root"], n: "leaf 2", changed: "2026-10-19 00:00", cts: now - 30e3, by: "manual"},
+    {id: "e2e-blk-mid", t: "e2e blocked mid", area: "test", s: "blocked", blockedBy: ["e2e-blk-root"], n: "mid", changed: "2026-10-19 00:00", cts: now - 20e3, by: "manual"},
+    {id: "e2e-blk-root", t: "e2e blocked root", area: "test", s: "blocked", n: "root", changed: "2026-10-19 00:00", cts: now - 10e3, by: "manual"},
+  ];
+  for (const c of BLK_FIX) if (!items.items.some(i => i.id === c.id)) items.items.push(c);
   const FIX = JSON.stringify(items);
   // changes.json (card firstmate-tests-flaky-1114): the page gets the same copy the test reads below, so the test and the
   // page judge card ages from one file (the page polls it every 10 s; build-index.py rewrites it). A failed read serves an
@@ -96,9 +104,9 @@ const ok = (name, cond, info) => { results.push({name, pass: !!cond, info}); };
   await go("");
   let s = await st();
   ok("default: no JS errors, header z-index kept, no horizontal overflow", !errs.length && s.headerZ === "10" && s.sw <= 390, {errs, z: s.headerZ, sw: s.sw});
-  // Owner 2026-11-04 (msg 1450000000452984832, card mq-main-blocker): 🚧 Main blocker sits directly ABOVE ✍️ Needs you;
-  // card start-queue-page + unit-firstmate-tests-fix: ▶️ Ready for you to start (N) sits directly BELOW ✍️ Needs you.
-  ok("default: 🚧 Main blocker first, ✍️ Needs you group second, start-queue third (hoisted)", s.top.length === 3 && s.top[0].id === "mb" && /Main blocker/.test(s.top[0].text) && /\bfold\b/.test(s.top[1].cls) && /Needs you/.test(s.top[1].text) && isStartQ(s.top[2]), s.top);
+  // Owner 2026-12-16 (card remove-main-blocker-sort-by-blocked-count): 🚧 Main blocker banner is retired;
+  // ✍️ Needs you is first and ▶️ Ready for you to start (N) sits directly below it even when mainblocker.json is fresh.
+  ok("default: no 🚧 Main blocker strip, ✍️ Needs you group first, start-queue second (hoisted)", s.top.length >= 2 && s.top[0].id !== "mb" && !s.top.some(x => x.id === "mb" || /Main blocker/.test(x.text)) && /\bfold\b/.test(s.top[0].cls) && /Needs you/.test(s.top[0].text) && isStartQ(s.top[1]), s.top);
   ok("default: first cards are the waiting ones", JSON.stringify(s.cards.slice(0, effWaiting().length).sort()) === JSON.stringify(effWaiting().sort()), s.cards.slice(0, 4)); // All groups by state: ✍️ waiting first
   MBF = []; await go(""); s = await st();
   ok("default without a main blocker: Needs you section first, start-queue second (hoisted)", s.top.length >= 2 && s.top[0].id !== "mb" && /\bfold\b/.test(s.top[0].cls) && /Needs you/.test(s.top[0].text) && isStartQ(s.top[1]), s.top);
@@ -106,17 +114,24 @@ const ok = (name, cond, info) => { results.push({name, pass: !!cond, info}); };
   ok("default with a stale (16 min) mainblocker.json: no 🚧 strip, Needs you first, start-queue second", s.top.length >= 2 && s.top[0].id !== "mb" && /\bfold\b/.test(s.top[0].cls) && /Needs you/.test(s.top[0].text) && isStartQ(s.top[1]), s.top);
   MB_AGE = 0;
   STARTABLE = []; await go(""); s = await st();
-  ok("default with empty startable list: no start-queue strip rendered", s.top.length >= 2 && s.top[0].id === "mb" && /\bfold\b/.test(s.top[1].cls) && /Needs you/.test(s.top[1].text) && !s.top.some(x => /Ready for you to start/.test(x.text)), s.top);
+  ok("default with empty startable list: no start-queue strip rendered", s.top.length >= 1 && s.top[0].id !== "mb" && /\bfold\b/.test(s.top[0].cls) && /Needs you/.test(s.top[0].text) && !s.top.some(x => /Ready for you to start/.test(x.text)), s.top);
   STARTABLE = START_TWO;
+
+  await go("?tab=blocked"); await showAll("tab=blocked"); s = await st();
+  const blkOrder = ["e2e-blk-root", "e2e-blk-mid", "e2e-blk-leaf1", "e2e-blk-leaf2"].map(id => s.cards.indexOf(id));
+  const blkTags = await p.evaluate(() => ({
+    root: document.querySelector('.c[data-item="e2e-blk-root"] .blocks-tag')?.textContent || "",
+    mid: document.querySelector('.c[data-item="e2e-blk-mid"] .blocks-tag')?.textContent || "",
+    leaf: document.querySelector('.c[data-item="e2e-blk-leaf1"] .blocks-tag')?.textContent || "",
+  }));
+  ok("tab=blocked sorts blockers by transitive blocked-card count descending and shows ⛓️ Blocks N", blkOrder.every(x => x >= 0) && blkOrder[0] < blkOrder[1] && blkOrder[1] < blkOrder[2] && blkOrder[2] < blkOrder[3] && blkTags.root === "⛓️ Blocks 3" && blkTags.mid === "⛓️ Blocks 1" && blkTags.leaf === "", {blkOrder, blkTags});
 
   await go("?tab=open"); await showAll("tab=open"); s = await st();
   ok("tab=open shows only open (unanswered) cards + needs strip on top", JSON.stringify(s.cards.sort()) === JSON.stringify(inF("open").sort()) && /Needs you/.test(s.strips[0] || "") && s.url === "?tab=open", s);
-  // In the All view the ✍️ Needs you strip is not drawn (the waiting group comes second), so the strip order is checked here:
-  // 🚧 Main blocker strip, ✍️ Needs you strip, then ▶️ Ready for you to start.
-  ok("tab=open: 🚧 Main blocker strip first, ✍️ Needs you strip second, start-queue third", s.top.length === 3 && s.top[0].id === "mb" && /\bneeds\b/.test(s.top[1].cls) && /Needs you/.test(s.top[1].text) && isStartQ(s.top[2]), s.top);
+  ok("tab=open: no 🚧 Main blocker strip, ✍️ Needs you strip first, start-queue second", s.top.length >= 2 && s.top[0].id !== "mb" && /\bneeds\b/.test(s.top[0].cls) && /Needs you/.test(s.top[0].text) && isStartQ(s.top[1]), s.top);
   await go("?tab=needs"); await showAll("tab=needs"); s = await st();
   ok("tab=needs shows waiting cards", JSON.stringify(s.cards.sort()) === JSON.stringify(inF("waiting").sort()), s.cards);
-  ok("tab=needs: 🚧 Main blocker first, ✍️ Needs you fold second, start-queue third", s.top.length === 3 && s.top[0].id === "mb" && /\bfold\b/.test(s.top[1].cls) && /Needs you/.test(s.top[1].text) && isStartQ(s.top[2]), s.top);
+  ok("tab=needs: no 🚧 Main blocker strip, ✍️ Needs you fold first, start-queue second", s.top.length >= 2 && s.top[0].id !== "mb" && /\bfold\b/.test(s.top[0].cls) && /Needs you/.test(s.top[0].text) && isStartQ(s.top[1]), s.top);
   await go("?tab=progress"); await showAll("tab=progress"); s = await st();
   // Card unit-firstmate-tests (2026-11-13) + fix-masterqueue-dashboard-count-mismatch: partial cards with a scheduled unit live in Scheduled, and blocked/time-gated partial cards live in Blocked, not In progress (guard typeof for v4 builds before isBlockedPartial is ported).
   const progWant = await p.evaluate(ids => ids.filter(id => { const i = D.items.find(x => x.id === id); return !(i && (isScheduled(i) || (typeof isBlockedPartial === "function" && isBlockedPartial(i, false)))); }), by("partial"));
@@ -133,7 +148,7 @@ const ok = (name, cond, info) => { results.push({name, pass: !!cond, info}); };
   ok("tab=running opens Running tab with running cards first, needs strip on top", s.tabOn[0] === "t-running" && by("running").every(id => s.cards.includes(id)) && /Needs you/.test(s.strips[0] || ""), s);
   await go("?tab=reports"); s = await st();
   ok("tab=reports opens Reports with needs strip", s.tabOn[0] === "t-reports" && /Needs you/.test(s.strips[0] || ""), s.tabOn);
-  ok("tab=reports: 🚧 Main blocker strip first, ✍️ Needs you strip second, start-queue third", s.top.length === 3 && s.top[0].id === "mb" && /\bneeds\b/.test(s.top[1].cls) && /Needs you/.test(s.top[1].text) && isStartQ(s.top[2]), s.top);
+  ok("tab=reports: no 🚧 Main blocker strip, ✍️ Needs you strip first, start-queue second", s.top.length >= 2 && s.top[0].id !== "mb" && /\bneeds\b/.test(s.top[0].cls) && /Needs you/.test(s.top[0].text) && isStartQ(s.top[1]), s.top);
   await go("?tab=bogus"); s = await st();
   ok("tab=bogus falls back to All with a toast", /Unknown tab/.test(s.toast) && s.stOn[0].startsWith("All"), s);
 
