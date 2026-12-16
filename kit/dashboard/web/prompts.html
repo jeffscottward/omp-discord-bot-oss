@@ -1,0 +1,649 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0d1117">
+<title>Owner Prompts · FIRSTMATE</title>
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<style>
+:root{
+  --bg:#0d1117;
+  --surface:#161b22;
+  --surface-2:#1c222b;
+  --border:#2b313a;
+  --fg:#e6edf3;
+  --mut:#8b949e;
+  --acc:#58a6ff;
+  --acc-bg:rgba(88,166,255,.14);
+  --ok:#3fb950;
+  --warn:#d29922;
+  --priv:#a371f7;
+  --priv-bg:rgba(163,113,247,.14);
+}
+*{box-sizing:border-box}
+html,body{max-width:100%;overflow-x:clip;background:var(--bg);color:var(--fg)}
+body{margin:0;font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;-webkit-text-size-adjust:100%}
+a{color:var(--acc);text-decoration:none}
+a:hover{text-decoration:underline}
+header{
+  position:sticky;top:0;z-index:20;
+  background:rgba(13,17,23,.95);
+  backdrop-filter:blur(10px);
+  border-bottom:1px solid var(--border);
+  padding:10px 14px 10px;
+  padding-top:max(10px,env(safe-area-inset-top));
+}
+.wrap{max-width:920px;margin:0 auto}
+.topbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.back{
+  display:inline-flex;align-items:center;gap:4px;
+  min-height:36px;padding:0 10px;border-radius:8px;
+  background:var(--surface);border:1px solid var(--border);
+  color:var(--fg);font-size:13px;font-weight:600;white-space:nowrap;
+}
+.back:hover{border-color:var(--acc);text-decoration:none}
+h1{font-size:18px;margin:0;display:flex;align-items:center;gap:8px;flex:1;min-width:160px}
+.count{
+  font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;
+  background:var(--acc-bg);color:var(--acc);border:1px solid rgba(88,166,255,.3);
+}
+.meta-bar{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--mut)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ok);display:inline-block}
+.dot.err{background:#f85149}
+.btn{
+  min-height:34px;padding:0 10px;border-radius:8px;
+  border:1px solid var(--border);background:var(--surface);color:var(--fg);
+  font:600 13px/1 inherit;cursor:pointer;display:inline-flex;align-items:center;gap:4px;
+}
+.btn:hover{border-color:var(--acc)}
+.search-row{display:flex;gap:8px;margin-top:10px;align-items:center}
+.search-box{position:relative;flex:1;min-width:0}
+#q{
+  width:100%;min-height:40px;padding:8px 34px 8px 12px;border-radius:10px;
+  border:1px solid var(--border);background:var(--surface);color:var(--fg);
+  font:15px/1.3 inherit;outline:none;
+}
+#q:focus{border-color:var(--acc);box-shadow:0 0 0 2px rgba(88,166,255,.2)}
+#clear-q{
+  position:absolute;right:6px;top:50%;transform:translateY(-50%);
+  width:28px;height:28px;border-radius:6px;border:0;background:transparent;
+  color:var(--mut);cursor:pointer;font-size:14px;display:none;
+}
+#clear-q.show{display:inline-flex;align-items:center;justify-content:center}
+.chips{
+  display:flex;gap:6px;margin-top:8px;overflow-x:auto;padding-bottom:2px;
+  scrollbar-width:none;-webkit-overflow-scrolling:touch;
+}
+.chips::-webkit-scrollbar{display:none}
+.chip{
+  flex:none;min-height:32px;padding:0 11px;border-radius:999px;
+  border:1px solid var(--border);background:var(--surface);color:var(--mut);
+  font:600 12.5px/1 inherit;cursor:pointer;white-space:nowrap;
+}
+.chip.on{background:var(--acc-bg);color:var(--acc);border-color:rgba(88,166,255,.55)}
+.chips.stacks{margin-top:6px}
+main{padding:12px 14px 36px}
+.banner{
+  margin-bottom:12px;padding:10px 12px;border-radius:10px;
+  background:#2d191c;border:1px solid rgba(248,81,73,.45);color:#ff7b72;
+  font-size:13px;display:none;
+}
+.banner.show{display:block}
+.summary-line{font-size:12.5px;color:var(--mut);margin:0 0 10px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.card{
+  background:var(--surface);border:1px solid var(--border);border-radius:12px;
+  padding:12px 14px;display:flex;flex-direction:column;gap:8px;min-width:0;
+}
+.card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;min-width:0}
+.title-wrap{display:flex;align-items:flex-start;gap:8px;min-width:0;flex:1}
+.emoji{font-size:16px;line-height:1.3;flex:none}
+.title{font-weight:700;font-size:15px;color:var(--fg);word-break:break-word}
+.time{font-size:12px;color:var(--mut);white-space:nowrap;flex:none;text-align:right}
+.body{
+  margin:0;color:#c9d1d9;font-size:14px;line-height:1.48;
+  white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;
+}
+.body.private{color:var(--priv);font-style:italic}
+.more-btn{
+  align-self:flex-start;background:transparent;border:0;padding:2px 0;
+  color:var(--acc);font:600 12.5px/1.2 inherit;cursor:pointer;
+}
+.pills{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.pill{
+  font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:999px;
+  background:var(--surface-2);border:1px solid var(--border);color:var(--mut);
+  max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.pill.stack{color:#79c0ff;border-color:rgba(88,166,255,.35);background:rgba(88,166,255,.08)}
+.pill.voice{color:#d2a8ff;border-color:rgba(163,113,247,.35);background:var(--priv-bg)}
+.pill.priv{color:var(--priv);border-color:rgba(163,113,247,.45);background:var(--priv-bg)}
+.links{display:flex;flex-wrap:wrap;gap:8px;padding-top:2px}
+.jlink{
+  display:inline-flex;align-items:center;gap:4px;
+  min-height:32px;padding:0 10px;border-radius:8px;
+  background:var(--surface-2);border:1px solid var(--border);
+  font-size:12.5px;font-weight:600;color:var(--acc);
+}
+.jlink:hover{border-color:var(--acc);text-decoration:none}
+.jlink.card-link{color:#56d364;border-color:rgba(63,185,80,.35)}
+.empty{
+  text-align:center;padding:42px 18px;border-radius:12px;
+  background:var(--surface);border:1px dashed var(--border);color:var(--mut);
+}
+.empty strong{display:block;color:var(--fg);font-size:16px;margin-bottom:6px}
+@media (max-width:480px){
+  header{padding:8px 10px}
+  main{padding:10px 10px 28px}
+  .card{padding:11px 12px}
+  .card-head{flex-direction:column;gap:4px}
+  .time{text-align:left}
+  .jlink{min-height:36px}
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="topbar">
+      <a class="back" href="./">← Dashboard</a>
+      <h1><span>📨 Owner Prompts</span><span class="count" id="count">0</span></h1>
+      <div class="meta-bar">
+        <span class="dot" id="dot" aria-hidden="true"></span>
+        <span id="updated">Loading…</span>
+        <button class="btn" id="refresh" type="button" aria-label="Refresh prompts">↻</button>
+      </div>
+    </div>
+    <div class="search-row">
+      <div class="search-box">
+        <input id="q" type="search" placeholder="Search your prompts, channels, stacks, cards…" autocomplete="off" spellcheck="false" aria-label="Search owner prompts">
+        <button id="clear-q" type="button" aria-label="Clear search">✕</button>
+      </div>
+    </div>
+    <div class="chips" id="origin-chips" role="group" aria-label="Filter by origin"></div>
+    <div class="chips stacks" id="stack-chips" role="group" aria-label="Filter by stack" hidden></div>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="banner" id="banner" role="alert"></div>
+  <div class="summary-line">
+    <span id="shown-note">Owner inputs only — no bot replies or system turns.</span>
+    <span id="filter-note"></span>
+  </div>
+  <ul id="list"></ul>
+  <div class="empty" id="empty" hidden>
+    <strong id="empty-title">No prompts yet</strong>
+    <span id="empty-sub">Your prompts from FIRSTMATE, forwarded channels, stack threads, job channels, and voice notes will appear here.</span>
+  </div>
+</main>
+
+<script>
+(() => {
+  const DISCORD_URL_RE = /^https:\/\/discord\.com\/channels\//;
+  const CARD_ID_RE = /^[A-Za-z0-9:_.-]{1,120}$/;
+  const POLL_MS = 15000;
+  const BODY_PREVIEW_CHARS = 240;
+
+  const ORIGIN_FILTERS = [
+    { key: "all", label: "All" },
+    { key: "firstmate", label: "📋 FIRSTMATE" },
+    { key: "forwarded", label: "↪️ Forwarded" },
+    { key: "stack", label: "🧭 Stack" },
+    { key: "job", label: "🧵 Job" },
+    { key: "voice", label: "🎙️ Voice" },
+    { key: "other", label: "💬 Other" },
+  ];
+
+  const ORIGIN_EMOJI = {
+    firstmate: "📋",
+    forwarded: "↪️",
+    stack: "🧭",
+    job: "🧵",
+    channel: "💬",
+    dm: "✉️",
+    "voice-call": "🎙️",
+    shortcut: "📱",
+    "auth-drops": "🔐",
+  };
+
+  const ORIGIN_NAME = {
+    firstmate: "FIRSTMATE",
+    forwarded: "Forwarded",
+    stack: "Stack thread",
+    job: "Job channel",
+    channel: "Channel",
+    dm: "DM",
+    "voice-call": "Voice call",
+    shortcut: "Shortcut",
+    "auth-drops": "Auth drops",
+  };
+
+  const params = new URLSearchParams(location.search);
+  const state = {
+    prompts: [],
+    updatedAt: 0,
+    dataKey: "",
+    q: params.get("q") || "",
+    origin: params.get("origin") || "all",
+    stack: params.get("stack") || "",
+    expanded: new Set(),
+    reqSeq: 0,
+    abort: null,
+    timer: null,
+  };
+
+  const elQ = document.getElementById("q");
+  const elClearQ = document.getElementById("clear-q");
+  const elCount = document.getElementById("count");
+  const elUpdated = document.getElementById("updated");
+  const elDot = document.getElementById("dot");
+  const elRefresh = document.getElementById("refresh");
+  const elOriginChips = document.getElementById("origin-chips");
+  const elStackChips = document.getElementById("stack-chips");
+  const elBanner = document.getElementById("banner");
+  const elFilterNote = document.getElementById("filter-note");
+  const elList = document.getElementById("list");
+  const elEmpty = document.getElementById("empty");
+  const elEmptyTitle = document.getElementById("empty-title");
+  const elEmptySub = document.getElementById("empty-sub");
+
+  elQ.value = state.q;
+  elClearQ.classList.toggle("show", state.q.length > 0);
+
+  function safeDiscordUrl(u) {
+    return typeof u === "string" && DISCORD_URL_RE.test(u) ? u : "";
+  }
+
+  function safeCardId(id) {
+    return typeof id === "string" && CARD_ID_RE.test(id) ? id : "";
+  }
+
+  function syncUrl() {
+    const p = new URLSearchParams();
+    if (state.q) p.set("q", state.q);
+    if (state.origin && state.origin !== "all") p.set("origin", state.origin);
+    if (state.stack) p.set("stack", state.stack);
+    const qs = p.toString();
+    const next = location.pathname + (qs ? "?" + qs : "");
+    if (next !== location.pathname + location.search) {
+      try { history.replaceState(null, "", next); } catch {}
+    }
+  }
+
+  function relTime(at) {
+    const diff = Math.max(0, Date.now() - Number(at || 0));
+    const s = Math.floor(diff / 1000);
+    if (s < 60) return "just now";
+    const m = Math.floor(s / 60);
+    if (m < 60) return m + "m ago";
+    const h = Math.floor(m / 60);
+    if (h < 24) return h + "h ago";
+    const d = Math.floor(h / 24);
+    return d + "d ago";
+  }
+
+  function fmtDate(at) {
+    try {
+      return new Date(Number(at || 0)).toLocaleString("en-US", {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+        timeZone: "America/New_York",
+      });
+    } catch {
+      return "";
+    }
+  }
+
+  function matchesOrigin(p, filter) {
+    if (filter === "all") return true;
+    if (filter === "voice") return Boolean(p.voice || p.origin === "voice-call");
+    if (filter === "other") return p.origin === "channel" || p.origin === "dm" || p.origin === "shortcut" || p.origin === "auth-drops";
+    return p.origin === filter;
+  }
+
+  function matchesQuery(p, qLower) {
+    if (!qLower) return true;
+    const hay = [
+      p.title,
+      p.summary,
+      p.text,
+      p.sourceChannelName,
+      p.destChannelName,
+      p.stack,
+      p.cardId,
+      p.origin,
+      Array.isArray(p.attachments) ? p.attachments.join(" ") : "",
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    return hay.includes(qLower);
+  }
+
+  function renderOriginChips() {
+    elOriginChips.replaceChildren();
+    for (const f of ORIGIN_FILTERS) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "chip" + (state.origin === f.key ? " on" : "");
+      b.dataset.origin = f.key;
+      b.textContent = f.label;
+      b.addEventListener("click", () => {
+        state.origin = f.key;
+        syncUrl();
+        renderOriginChips();
+        renderList();
+      });
+      elOriginChips.appendChild(b);
+    }
+  }
+
+  function renderStackChips() {
+    const counts = new Map();
+    const emojis = new Map();
+    for (const p of state.prompts) {
+      if (!p.stack) continue;
+      counts.set(p.stack, (counts.get(p.stack) || 0) + 1);
+      if (p.stackEmoji && !emojis.has(p.stack)) emojis.set(p.stack, p.stackEmoji);
+    }
+    const stacks = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+    if (!stacks.length) {
+      elStackChips.hidden = true;
+      elStackChips.replaceChildren();
+      return;
+    }
+    elStackChips.hidden = false;
+    elStackChips.replaceChildren();
+    const allBtn = document.createElement("button");
+    allBtn.type = "button";
+    allBtn.className = "chip" + (!state.stack ? " on" : "");
+    allBtn.dataset.stack = "";
+    allBtn.textContent = "All stacks";
+    allBtn.addEventListener("click", () => {
+      state.stack = "";
+      syncUrl();
+      renderStackChips();
+      renderList();
+    });
+    elStackChips.appendChild(allBtn);
+
+    for (const [name, cnt] of stacks) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "chip" + (state.stack === name ? " on" : "");
+      b.dataset.stack = name;
+      b.textContent = (emojis.get(name) ? emojis.get(name) + " " : "") + name + " (" + cnt + ")";
+      b.addEventListener("click", () => {
+        state.stack = state.stack === name ? "" : name;
+        syncUrl();
+        renderStackChips();
+        renderList();
+      });
+      elStackChips.appendChild(b);
+    }
+  }
+
+  function makeJumpLink(href, label, extraClass) {
+    const a = document.createElement("a");
+    a.className = "jlink" + (extraClass ? " " + extraClass : "");
+    a.href = href;
+    if (extraClass !== "card-link") {
+      a.target = "_blank";
+      a.rel = "noopener";
+    }
+    a.textContent = label;
+    return a;
+  }
+
+  function buildCard(p) {
+    const li = document.createElement("li");
+    li.className = "card";
+    li.dataset.id = String(p.id || "");
+
+    const head = document.createElement("div");
+    head.className = "card-head";
+
+    const titleWrap = document.createElement("div");
+    titleWrap.className = "title-wrap";
+    const em = document.createElement("span");
+    em.className = "emoji";
+    em.textContent = p.stackEmoji || (p.voice && (p.origin === "firstmate" || p.origin === "forwarded") ? "🎙️" : ORIGIN_EMOJI[p.origin] || "📋");
+    const title = document.createElement("span");
+    title.className = "title";
+    title.textContent = p.summary || p.title || "(prompt)";
+    titleWrap.append(em, title);
+
+    const time = document.createElement("span");
+    time.className = "time";
+    const rel = relTime(p.at);
+    const abs = fmtDate(p.at);
+    time.textContent = abs ? rel + " · " + abs : rel;
+
+    head.append(titleWrap, time);
+    li.appendChild(head);
+
+    const rawBody = typeof p.text === "string" ? p.text : "";
+    if (rawBody) {
+      const body = document.createElement("p");
+      body.className = "body" + (p.private ? " private" : "");
+      const isLong = rawBody.length > BODY_PREVIEW_CHARS;
+      const isExp = state.expanded.has(p.id);
+      body.textContent = isLong && !isExp ? rawBody.slice(0, BODY_PREVIEW_CHARS).trimEnd() + "…" : rawBody;
+      li.appendChild(body);
+
+      if (isLong) {
+        const more = document.createElement("button");
+        more.type = "button";
+        more.className = "more-btn";
+        more.textContent = isExp ? "Show less" : "Show full prompt";
+        more.addEventListener("click", () => {
+          if (state.expanded.has(p.id)) state.expanded.delete(p.id);
+          else state.expanded.add(p.id);
+          renderList();
+        });
+        li.appendChild(more);
+      }
+    }
+
+    const pills = document.createElement("div");
+    pills.className = "pills";
+    const origPill = document.createElement("span");
+    origPill.className = "pill";
+    const origBase = ORIGIN_NAME[p.origin] || p.origin || "Prompt";
+    origPill.textContent =
+      p.origin === "forwarded" && p.sourceChannelName
+        ? "↪️ From " + p.sourceChannelName
+        : p.sourceChannelName
+          ? origBase + " · " + p.sourceChannelName
+          : origBase;
+    pills.appendChild(origPill);
+
+    if (p.stack) {
+      const sp = document.createElement("span");
+      sp.className = "pill stack";
+      sp.textContent = (p.stackEmoji ? p.stackEmoji + " " : "🧭 ") + p.stack;
+      pills.appendChild(sp);
+    }
+    if (p.voice) {
+      const vp = document.createElement("span");
+      vp.className = "pill voice";
+      vp.textContent = "🎙️ Voice";
+      pills.appendChild(vp);
+    }
+    if (p.attachmentCount > 0) {
+      const ap = document.createElement("span");
+      ap.className = "pill";
+      ap.textContent = "📎 " + p.attachmentCount + (p.attachmentCount === 1 ? " attachment" : " attachments");
+      pills.appendChild(ap);
+    }
+    if (p.private) {
+      const pp = document.createElement("span");
+      pp.className = "pill priv";
+      pp.textContent = "🔒 Redacted";
+      pills.appendChild(pp);
+    }
+    li.appendChild(pills);
+
+    const links = document.createElement("div");
+    links.className = "links";
+    const destUrl = safeDiscordUrl(p.destUrl);
+    const movedUrl = safeDiscordUrl(p.movedUrl);
+    const sourceUrl = safeDiscordUrl(p.sourceUrl);
+    const cardId = safeCardId(p.cardId);
+    const shownUrls = new Set();
+
+    if (destUrl) {
+      const destLabel = p.destChannelName
+        ? (p.stackEmoji || "🧭") + " " + p.destChannelName + " ↗"
+        : p.stack
+          ? (p.stackEmoji || "🧭") + " " + p.stack + " ↗"
+          : "💬 Open message ↗";
+      links.appendChild(makeJumpLink(destUrl, destLabel));
+      shownUrls.add(destUrl);
+    }
+    if (movedUrl && !shownUrls.has(movedUrl)) {
+      links.appendChild(makeJumpLink(movedUrl, "📋 FIRSTMATE copy ↗"));
+      shownUrls.add(movedUrl);
+    }
+    if (sourceUrl && !shownUrls.has(sourceUrl) && !p.sourceDeleted) {
+      const srcLabel = p.sourceChannelName ? "💬 " + p.sourceChannelName + " ↗" : "💬 Original ↗";
+      links.appendChild(makeJumpLink(sourceUrl, srcLabel));
+      shownUrls.add(sourceUrl);
+    }
+    if (!shownUrls.size && sourceUrl) {
+      links.appendChild(makeJumpLink(sourceUrl, "💬 Open in Discord ↗"));
+    }
+    if (cardId) {
+      links.appendChild(makeJumpLink("./?item=" + encodeURIComponent(cardId), "⚓ " + cardId + " ↗", "card-link"));
+    }
+    if (links.childNodes.length) li.appendChild(links);
+
+    return li;
+  }
+
+  function renderList() {
+    const qLower = state.q.trim().toLowerCase();
+    const filtered = state.prompts.filter((p) => {
+      if (!matchesOrigin(p, state.origin)) return false;
+      if (state.stack && p.stack !== state.stack) return false;
+      return matchesQuery(p, qLower);
+    });
+
+    elCount.textContent = String(state.prompts.length);
+    elFilterNote.textContent =
+      filtered.length === state.prompts.length
+        ? state.prompts.length + " total"
+        : "Showing " + filtered.length + " of " + state.prompts.length;
+
+    elList.replaceChildren();
+    if (!filtered.length) {
+      elEmpty.hidden = false;
+      if (state.prompts.length > 0) {
+        elEmptyTitle.textContent = "No matching prompts";
+        elEmptySub.textContent = "Try clearing the search query or switching filter chips.";
+      } else {
+        elEmptyTitle.textContent = "No prompts recorded yet";
+        elEmptySub.textContent = "Your prompts from FIRSTMATE, forwarded channels, stack threads, job channels, and voice notes will appear here.";
+      }
+      return;
+    }
+
+    elEmpty.hidden = true;
+    const frag = document.createDocumentFragment();
+    for (const p of filtered) frag.appendChild(buildCard(p));
+    elList.appendChild(frag);
+  }
+
+  function setStatus(ok, text) {
+    elDot.classList.toggle("err", !ok);
+    elUpdated.textContent = text;
+  }
+
+  async function load(forceRender = false) {
+    const seq = ++state.reqSeq;
+    if (state.abort) state.abort.abort();
+    const ac = new AbortController();
+    state.abort = ac;
+    try {
+      const res = await fetch("./prompts.json", { cache: "no-cache", signal: ac.signal });
+      if (seq !== state.reqSeq) return;
+      if (res.status === 404) {
+        elBanner.classList.remove("show");
+        state.prompts = [];
+        state.updatedAt = 0;
+        const key = "empty:404";
+        if (forceRender || state.dataKey !== key) {
+          state.dataKey = key;
+          renderStackChips();
+          renderList();
+        }
+        setStatus(true, "Waiting for first prompt");
+        return;
+      }
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const doc = await res.json();
+      if (seq !== state.reqSeq) return;
+      const list = Array.isArray(doc && doc.prompts) ? doc.prompts : [];
+      const updatedAt = Number((doc && doc.updatedAt) || 0);
+      const key = updatedAt + ":" + list.length + ":" + (list[0] && list[0].id ? list[0].id : "") + ":" + (list[0] && list[0].summary ? list[0].summary : "");
+      elBanner.classList.remove("show");
+      if (forceRender || state.dataKey !== key) {
+        state.prompts = list;
+        state.updatedAt = updatedAt;
+        state.dataKey = key;
+        renderStackChips();
+        renderList();
+      }
+      const stamp = new Date().toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+      setStatus(true, "Updated " + stamp);
+    } catch (e) {
+      if (e && e.name === "AbortError") return;
+      if (seq !== state.reqSeq) return;
+      elBanner.textContent = "Could not load prompts.json: " + (e && e.message ? e.message : String(e));
+      elBanner.classList.add("show");
+      setStatus(false, "Offline");
+    }
+  }
+
+  elQ.addEventListener("input", () => {
+    state.q = elQ.value;
+    elClearQ.classList.toggle("show", state.q.length > 0);
+    syncUrl();
+    renderList();
+  });
+
+  elClearQ.addEventListener("click", () => {
+    state.q = "";
+    elQ.value = "";
+    elClearQ.classList.remove("show");
+    elQ.focus();
+    syncUrl();
+    renderList();
+  });
+
+  elRefresh.addEventListener("click", () => void load(true));
+
+  function startPoll() {
+    if (state.timer) clearInterval(state.timer);
+    state.timer = setInterval(() => {
+      if (!document.hidden) void load(false);
+    }, POLL_MS);
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) void load(false);
+  });
+
+  renderOriginChips();
+  void load(true);
+  startPoll();
+})();
+</script>
+</body>
+</html>

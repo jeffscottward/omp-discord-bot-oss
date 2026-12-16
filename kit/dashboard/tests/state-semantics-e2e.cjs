@@ -96,7 +96,7 @@ const ok = (name, cond, info) => { results.push({name, pass: !!cond, info}); };
   await go("");
   let s = await st();
   ok("default: no JS errors, header z-index kept, no horizontal overflow", !errs.length && s.headerZ === "10" && s.sw <= 390, {errs, z: s.headerZ, sw: s.sw});
-  // Owner 2026-11-04 (msg 1450000000436207616, card mq-main-blocker): 🚧 Main blocker sits directly ABOVE ✍️ Needs you;
+  // Owner 2026-11-04 (msg 1450000000452984832, card mq-main-blocker): 🚧 Main blocker sits directly ABOVE ✍️ Needs you;
   // card start-queue-page + unit-firstmate-tests-fix: ▶️ Ready for you to start (N) sits directly BELOW ✍️ Needs you.
   ok("default: 🚧 Main blocker first, ✍️ Needs you group second, start-queue third (hoisted)", s.top.length === 3 && s.top[0].id === "mb" && /Main blocker/.test(s.top[0].text) && /\bfold\b/.test(s.top[1].cls) && /Needs you/.test(s.top[1].text) && isStartQ(s.top[2]), s.top);
   ok("default: first cards are the waiting ones", JSON.stringify(s.cards.slice(0, effWaiting().length).sort()) === JSON.stringify(effWaiting().sort()), s.cards.slice(0, 4)); // All groups by state: ✍️ waiting first

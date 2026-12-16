@@ -2,7 +2,7 @@
 
 Owner: "This should never happen again where it gets stuck in a bad state. Make that a hard rule that you should always
 be watching pull requests through their entire life cycle and verify that that change has been made successfully."
-Source: https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001069547520
+Source: https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001090519040
 
 Incidents: vertex-research-public PR #411 stayed open and CONFLICTING for 2+ days (its card was blocked, the blocker
 went done, nothing resumed it); orphan-pr-...-411 and -407 were set done while their PRs stayed open; PRs #410/#420/...

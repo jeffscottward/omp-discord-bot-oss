@@ -30,9 +30,14 @@ from typing import Any
 # consults). Reports static server 8790 (files the job can already read). DNS 53 (systemd-resolved stub). GitLab SSH
 # 2222 and GitLab HTTP/API 8080 (docker-proxy; `gitlab-rig` remote and ci-green.sh pipeline checks; owner kept that
 # key and token readable in the sandbox, review H6).
-# Browser relay 9224: owner decision 2026-11-28 (job channel, msg 1450000001157627904) reverses the block: jobs keep it
+# Browser relay 9224: owner decision 2026-11-28 (job channel, msg 1450000001182793728) reverses the block: jobs keep it
 # (risk accepted: a sandboxed job can drive the logged-in Google/Discord tabs).
 LOOPBACK_TCP_ALLOW: tuple[int, ...] = (53, 2222, 4000, 4010, 8080, 8765, 8787, 8790, 9224)
+# Extra host loopback ports allowed only for specific elevated profiles (card bwrap-firstmate-front-deploy-host-op):
+# 8791 is firstmate-front.service (read-only Vike/TrailBase dashboard front; TrailBase admin 8793 stays blocked).
+LOOPBACK_TCP_ALLOW_PROFILE: dict[str, tuple[int, ...]] = {
+    "service-deploy": (8791,),
+}
 LOOPBACK_UDP_ALLOW: tuple[int, ...] = (53,)
 BOT_PORT = int(os.environ.get("OMP_BOT_HTTP_PORT") or 47821)
 BOT_SANDBOX_PORT = int(os.environ.get("OMP_BOT_SANDBOX_HTTP_PORT") or 47822)
@@ -70,20 +75,24 @@ def notsent_lowat_warning(lowat_path: str = NOTSENT_LOWAT_PATH, wmem_path: str =
             "scripts/install-sandbox-sysctl.sh")
 
 
-def tcp_spec(bot_sandbox_port: int = BOT_SANDBOX_PORT) -> str:
-    return ",".join([*(str(p) for p in LOOPBACK_TCP_ALLOW), f"{BOT_PORT}:{bot_sandbox_port}"])
+def tcp_spec(bot_sandbox_port: int = BOT_SANDBOX_PORT, *, profile: str | None = None) -> str:
+    ports = list(LOOPBACK_TCP_ALLOW)
+    for p in LOOPBACK_TCP_ALLOW_PROFILE.get((profile or "").strip().lower(), ()):
+        if p not in ports:
+            ports.append(p)
+    return ",".join([*(str(p) for p in ports), f"{BOT_PORT}:{bot_sandbox_port}"])
 
 
 def udp_spec() -> str:
     return ",".join(str(p) for p in LOOPBACK_UDP_ALLOW)
 
 
-def pasta_argv(child_pid: int, *, bot_sandbox_port: int = BOT_SANDBOX_PORT) -> list[str]:
+def pasta_argv(child_pid: int, *, bot_sandbox_port: int = BOT_SANDBOX_PORT, profile: str | None = None) -> list[str]:
     ns = f"/proc/{child_pid}"
     return [
         "pasta", "--config-net", "--quiet",
         "--netns", f"{ns}/ns/net", "--userns", f"{ns}/ns/user",
-        "-T", tcp_spec(bot_sandbox_port), "-U", udp_spec(),
+        "-T", tcp_spec(bot_sandbox_port, profile=profile), "-U", udp_spec(),
         "-t", "none", "-u", "none",
         "--no-map-gw", "--map-guest-addr", "none",
     ]
@@ -192,14 +201,14 @@ def block_host_addresses(child_pid: int, targets: list[str]) -> list[str]:
     return blocked
 
 
-def setup(child_pid: int) -> dict[str, Any]:
+def setup(child_pid: int, *, profile: str | None = None) -> dict[str, Any]:
     """Connect the bwrap child's empty network namespace (raises on any failure: the caller fails closed).
     The host address/subnet list is read once here; an address the host gets later is not blocked in a running job."""
     host_json = subprocess.run(["ip", "-j", "addr", "show"], capture_output=True, text=True, check=True,
                                timeout=30).stdout
     route_json = subprocess.run(["ip", "-j", "-4", "route", "show"], capture_output=True, text=True, check=True,
                                 timeout=30).stdout
-    cp = subprocess.run(pasta_argv(child_pid), capture_output=True, text=True, timeout=30)
+    cp = subprocess.run(pasta_argv(child_pid, profile=profile), capture_output=True, text=True, timeout=30)
     if cp.returncode != 0:
         raise RuntimeError(f"pasta failed (rc {cp.returncode}): {(cp.stderr or cp.stdout).strip()[:300]}")
     own = host_own_addresses(host_json)
@@ -208,7 +217,7 @@ def setup(child_pid: int) -> dict[str, Any]:
     json.loads(route_json)  # raises on unparsable output (fail closed)
     targets = [*own, *host_bridge_subnets(route_json)]
     blocked = block_host_addresses(child_pid, targets)
-    return {"tcp": tcp_spec(), "udp": udp_spec(), "blocked": blocked}
+    return {"tcp": tcp_spec(profile=profile), "udp": udp_spec(), "blocked": blocked}
 
 
 def bot_sandbox_listening(port: int = BOT_SANDBOX_PORT, timeout: float = 1.0) -> bool:

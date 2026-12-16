@@ -76,7 +76,7 @@ Main keys: `REPORTS_WEB_DIR`, `FM_DIR` (must be `$REPORTS_WEB_DIR/firstmate`), `
 | `dashboard/build-index.py` | Writes `reports.json` (every report under `REPORTS_WEB_DIR`) and `changes.json`. | `firstmate-index.timer` (1 min) + `firstmate-index.path` (items.json changed) | same folder |
 | `dashboard/build-running.py` | Writes `running.json`: OMP jobs from Herdr, user units (grouped by `FM_SERVICE_GROUPS`), optional peer host over ssh. Read-only. | `firstmate-running.timer` (30 s) | same folder |
 | `dashboard/docs/` | `task-template.md`, `sweep-task.md` (agent instructions), `deeplink-contract.md` (URL + UI contracts). Copied into `FM_DIR`. | – | same folder |
-| `dashboard/tests/` | `fm-unit-test.py`, `sweep-notify-test.py` and browser tests (`*-e2e.cjs`, puppeteer-core) with a shared `lib.cjs`. | via `firstmate-tests` | same folder |
+| `dashboard/tests/` | `fm-unit-test.py`, `sweep-notify-test.py`, legacy v1 browser tests (`*-e2e.cjs`), Dashboard v2 default-route smoke check (`v2-smoke.cjs`, puppeteer-core) with a shared `lib.cjs`. | via `firstmate-tests` | same folder |
 | `dashboard/fixtures/` | Example data (10 fake cards, running/reports/changes/limits) for tests and demos. | – | new |
 | `web/serve.py` | Static report server: Range requests (iOS audio/video) and `no-cache`. Loopback only; publish with `tailscale serve /reports`. | `omp-reports-web.service` | `~/.local/share/omp-reports-web/serve.py` |
 | `reminders-inbox/` | iOS Reminders inbox (`server.ts`: POST /reminders, GET /delete-queue, GET /add-queue) and the 8 AM digest (`daily.ts`). | `reminders-inbox.service`, `reminders-daily.timer` | `~/Github/tools/reminders-inbox/` |
@@ -105,7 +105,7 @@ Data written at run time (never in the repo): `FM_DIR/{items,running,reports,cha
 kit/test.sh                 # all self-tests on a scratch copy; browser tests skip when node/puppeteer-core/Chrome are missing
 kit/test.sh --no-browser    # without the browser tests
 firstmate-tests             # installed contract tests (fixture copy of your installed app)
-firstmate-tests --live      # browser tests against the live dashboard (FM_DASHBOARD_URL); data replaced in the browser only
+firstmate-tests --live      # browser tests against the live dashboard (FM_DASHBOARD_URL; maps /reports/firstmate/ to /v1/ for legacy v1 suites and runs v2-smoke on /reports/firstmate/ while firstmate-front.service is active; FM_V2_SMOKE=0 skips v2 smoke); data replaced in the browser only
 firstmate-tests --v4 <front> <data> [--only a,b] [--out dir] [-- <before cmd>]  # only the v4 browser suites against these URLs (shared runner of firstmate-dashboard scripts/v4-parity.mjs); no lock, no state files
 kit/bin/fm-autoclear --test; kit/bin/fm-tabwatch --test; kit/bin/auth-pane --test
 ```

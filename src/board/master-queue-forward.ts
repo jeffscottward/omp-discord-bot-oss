@@ -40,12 +40,24 @@ export interface MasterQueueForwardConfig {
   ownerId: string;
 }
 
+export interface ForwardedPromptEvent {
+  sourceMessageId: string;
+  sourceChannelId: string;
+  authorId: string;
+  movedMsg: ForwardTargetMessage;
+  text: string;
+  attachments: { name: string; url: string }[];
+  voice: boolean;
+  deletedOriginal: boolean;
+}
+
 export interface MasterQueueForwardDeps {
   getFirstmateChannel: () => Promise<ForwardTargetChannel | null>;
   isVoice: (a: ForwardAttachment) => boolean;
   transcribe: (url: string) => Promise<string>;
   isIbkrInstruction?: (text: string) => boolean;
   onIbkrYield?: (text: string) => Promise<unknown> | void;
+  onForwarded?: (ev: ForwardedPromptEvent) => Promise<unknown> | void;
   resolveTagReply?: (text: string) => string | undefined;
   routeToFirstmate: (
     movedMsg: ForwardTargetMessage,
@@ -217,6 +229,27 @@ export async function forwardMasterQueueMessage(
     `master-queue-forward: moved ${msg.id} from ${msg.channelId} (${msg.attachments.length} attachment(s), voice ${voiceAttachments.length}) → FIRSTMATE ${movedMsg.id}`,
   );
 
+  const repostedNonVoice = movedMsg.attachments
+    .filter((a) => !deps.isVoice(a))
+    .map((a) => ({ name: a.name, url: a.url }));
+
+  if (deps.onForwarded && (combinedText || repostedNonVoice.length > 0 || voiceAttachments.length > 0)) {
+    try {
+      await deps.onForwarded({
+        sourceMessageId: msg.id,
+        sourceChannelId: msg.channelId,
+        authorId: msg.author.id,
+        movedMsg,
+        text: combinedText,
+        attachments: repostedNonVoice,
+        voice: voiceAttachments.length > 0,
+        deletedOriginal,
+      });
+    } catch (e) {
+      deps.log(`master-queue-forward: onForwarded ${msg.id}: ${(e as Error).message}`);
+    }
+  }
+
   if (combinedText && deps.isIbkrInstruction?.(combinedText)) {
     void Promise.resolve(deps.onIbkrYield?.(combinedText)).catch((e: Error) =>
       deps.log(`master-queue-forward: ibkrYield: ${e.message}`),
@@ -230,10 +263,6 @@ export async function forwardMasterQueueMessage(
       .catch((e: Error) => deps.log(`master-queue-forward: tag reply: ${e.message}`));
     return { handled: true, movedMessageId: movedMsg.id, deletedOriginal, routed: "tag" };
   }
-
-  const repostedNonVoice = movedMsg.attachments
-    .filter((a) => !deps.isVoice(a))
-    .map((a) => ({ name: a.name, url: a.url }));
 
   if (!combinedText && repostedNonVoice.length === 0) {
     if (voiceAttachments.length > 0) {

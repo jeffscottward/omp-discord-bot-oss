@@ -1,20 +1,22 @@
 /**
- * Sticky "Channel Guide" footer block for the 5 core FIRSTMATE channels
- * (card finished-jobs-channel, owner 2026-12-09):
- *   1. 📋-master-queue
- *   2. 👷-firstmate
- *   3. ✅-finished-jobs
- *   4. 📊-usage
- *   5. 🔐-auth-drops
+ * Sticky "Channel Guide" footer block for core FIRSTMATE channels and all active stack threads/channels:
+ *   Core navigation links inside the block:
+ *     1. 📋-master-queue
+ *     2. 👷-firstmate
+ *     3. ✅-finished-jobs
+ *     4. 📊-usage
+ *     5. 🔐-auth-drops
+ *   Attached permanently at the bottom of the 5 core channels plus every active stack thread
+ *   and configured stack channel (`getTargetChannelIds`).
  * Uses the same heavy/light bookend separators as the Master Queue (`RULE` / `SUB`).
- * Repositions to the bottom of each core channel whenever new messages arrive,
+ * Repositions to the bottom of each target channel whenever new messages arrive,
  * replacing only the bot's own previous Channel Guide message inside `boardDelete()`
  * so the `fm-no-deletes-all` guard in 👷-firstmate is respected and non-guide
  * messages are never deleted.
  */
 import { channelMention } from "../format/mention.ts";
 import { boardDelete } from "../channels/fmguard.ts";
-import { RULE, SUB } from "./masterqueue-render.ts";
+import { RULE, SUB } from "./masterqueue-types.ts";
 
 export const CHANNEL_GUIDE_HEAD = "🧭 **Channel Guide**";
 
@@ -37,14 +39,21 @@ export interface ChannelGuideTarget {
 }
 
 export interface ChannelGuideDeps {
-  /** Ordered list of the 5 core channel IDs (empty/blank entries are omitted). */
+  /** Ordered list of core channel IDs rendered as clickable links inside the Channel Guide block. */
   getChannelIds: () => string[];
+  /**
+   * Optional list of channels/threads where the sticky Channel Guide footer is permanently attached
+   * (e.g. core channels + all stack threads + configured stack channels). Defaults to `getChannelIds()`.
+   */
+  getTargetChannelIds?: () => string[];
   getChannel: (channelId: string) => Promise<ChannelGuideTarget | null>;
   botId: () => string | undefined;
   /** Optional flags (e.g. MessageFlags.SuppressNotifications) for silent posts. */
   quietFlags?: number;
   debounceMs?: number;
   maxWaitMs?: number;
+  /** Optional inter-channel pacing delay (ms) during `syncAll()` to avoid Discord REST bursts (default 0). */
+  syncDelayMs?: number;
   log?: (msg: string) => void;
 }
 
@@ -75,20 +84,33 @@ export class ChannelGuideBoard {
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private readonly pendingSince = new Map<string, number>();
   private readonly chains = new Map<string, Promise<ChannelGuideSyncResult>>();
+  private syncAllInFlight: Promise<Record<string, ChannelGuideSyncResult>> | null = null;
+  private syncAllDirty = false;
   private stopped = false;
 
   constructor(private readonly deps: ChannelGuideDeps) {}
 
-  /** True when `channelId` is one of the configured core channels. */
-  isCoreChannel(channelId: string): boolean {
-    if (!channelId) return false;
-    return this.deps.getChannelIds().includes(channelId);
+  private targetIds(): string[] {
+    const raw = this.deps.getTargetChannelIds ? this.deps.getTargetChannelIds() : this.deps.getChannelIds();
+    return [...new Set(raw.map((id) => id.trim()).filter(Boolean))];
   }
 
-  /** React to any message posted in a core channel; ignores our own Channel Guide posts. */
+  /** True when `channelId` is one of the configured core guide channels. */
+  isCoreChannel(channelId: string): boolean {
+    if (!channelId) return false;
+    return this.deps.getChannelIds().map((id) => id.trim()).includes(channelId);
+  }
+
+  /** True when `channelId` is any channel/thread that carries the sticky Channel Guide footer. */
+  isTargetChannel(channelId: string): boolean {
+    if (!channelId) return false;
+    return this.targetIds().includes(channelId);
+  }
+
+  /** React to any message posted in a target channel/thread; ignores our own Channel Guide posts. */
   onMessage(msg: { channelId: string; author: { id: string }; content: string }): void {
     if (this.stopped) return;
-    if (!this.isCoreChannel(msg.channelId)) return;
+    if (!this.isTargetChannel(msg.channelId)) return;
     const me = this.deps.botId();
     if (me && msg.author.id === me && isChannelGuide(msg.content)) return;
     this.schedule(msg.channelId);
@@ -125,9 +147,11 @@ export class ChannelGuideBoard {
 
   /** Ensure the Channel Guide is the very last message in `channelId`. */
   async syncChannel(channelId: string): Promise<ChannelGuideSyncResult> {
-    const ids = this.deps.getChannelIds().map((id) => id.trim()).filter(Boolean);
-    if (!ids.includes(channelId)) return "skipped";
-    const text = renderChannelGuide(ids);
+    if (this.stopped) return "skipped";
+    const targets = this.targetIds();
+    if (!targets.includes(channelId)) return "skipped";
+    const linkIds = this.deps.getChannelIds().map((id) => id.trim()).filter(Boolean);
+    const text = renderChannelGuide(linkIds);
     if (!text) return "skipped";
     const me = this.deps.botId();
     if (!me) return "skipped";
@@ -179,19 +203,42 @@ export class ChannelGuideBoard {
     return "posted";
   }
 
-  /** Sync all configured core channels. */
-  async syncAll(): Promise<Record<string, ChannelGuideSyncResult>> {
-    const ids = [...new Set(this.deps.getChannelIds().map((id) => id.trim()).filter(Boolean))];
-    const out: Record<string, ChannelGuideSyncResult> = {};
-    for (const id of ids) {
-      out[id] = await this.enqueueSync(id);
+  /** Sync all configured target channels (single-flight coalesced, paced by `syncDelayMs`). */
+  syncAll(): Promise<Record<string, ChannelGuideSyncResult>> {
+    if (this.syncAllInFlight) {
+      this.syncAllDirty = true;
+      return this.syncAllInFlight;
     }
-    return out;
+    const run = (async (): Promise<Record<string, ChannelGuideSyncResult>> => {
+      const out: Record<string, ChannelGuideSyncResult> = {};
+      const delayMs = Math.max(0, this.deps.syncDelayMs ?? 0);
+      do {
+        this.syncAllDirty = false;
+        const ids = this.targetIds();
+        for (let i = 0; i < ids.length; i++) {
+          if (this.stopped) break;
+          const id = ids[i]!;
+          out[id] = await this.enqueueSync(id);
+          if (delayMs > 0 && i + 1 < ids.length && !this.stopped) {
+            const { promise, resolve } = Promise.withResolvers<void>();
+            const timer = setTimeout(resolve, delayMs);
+            if (typeof timer === "object" && "unref" in timer && typeof timer.unref === "function") timer.unref();
+            await promise;
+          }
+        }
+      } while (this.syncAllDirty && !this.stopped);
+      return out;
+    })().finally(() => {
+      this.syncAllInFlight = null;
+    });
+    this.syncAllInFlight = run;
+    return run;
   }
 
   /** Stop all pending timers. */
   stop(): void {
     this.stopped = true;
+    this.syncAllDirty = false;
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
     this.pendingSince.clear();

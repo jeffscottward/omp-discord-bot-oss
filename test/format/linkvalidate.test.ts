@@ -12,29 +12,29 @@ import {
 describe("isTruncatedDiscordUrl", () => {
   test("accepts valid 3-segment and 2-segment Discord URLs including @me, ptb, canary, query/hash", () => {
     expect(
-      isTruncatedDiscordUrl("https://discord.com/channels/1450000000008388608/1450000000243269632/1450000001459617792"),
+      isTruncatedDiscordUrl("https://discord.com/channels/1450000000008388608/1450000000260046848/1450000001484783616"),
     ).toBe(false);
     expect(
-      isTruncatedDiscordUrl("https://discord.com/channels/1450000000008388608/1450000000243269632"),
+      isTruncatedDiscordUrl("https://discord.com/channels/1450000000008388608/1450000000260046848"),
     ).toBe(false);
     expect(
-      isTruncatedDiscordUrl("https://discord.com/channels/@me/1450000000243269632/1450000001459617792"),
+      isTruncatedDiscordUrl("https://discord.com/channels/@me/1450000000260046848/1450000001484783616"),
     ).toBe(false);
     expect(
-      isTruncatedDiscordUrl("https://ptb.discord.com/channels/1450000000008388608/1450000000243269632/1450000001459617792?foo=1#bar"),
+      isTruncatedDiscordUrl("https://ptb.discord.com/channels/1450000000008388608/1450000000260046848/1450000001484783616?foo=1#bar"),
     ).toBe(false);
     expect(
-      isTruncatedDiscordUrl("https://canary.discordapp.com/channels/1450000000008388608/1450000000243269632"),
+      isTruncatedDiscordUrl("https://canary.discordapp.com/channels/1450000000008388608/1450000000260046848"),
     ).toBe(false);
     expect(isTruncatedDiscordUrl("https://github.com/owner/omp-discord-bot/pull/123")).toBe(false);
   });
 
   test("flags truncated Discord channel/message snowflakes", () => {
     expect(
-      isTruncatedDiscordUrl("https://discord.com/channels/1450000000008388608/1450000000243269632/1581"),
+      isTruncatedDiscordUrl("https://discord.com/channels/1450000000008388608/1450000000260046848/1581"),
     ).toBe(true);
     expect(isTruncatedDiscordUrl("https://discord.com/channels/1450000000008388608/15657")).toBe(true);
-    expect(isTruncatedDiscordUrl("https://discord.com/channels/1511/1450000000243269632")).toBe(true);
+    expect(isTruncatedDiscordUrl("https://discord.com/channels/1511/1450000000260046848")).toBe(true);
     expect(isTruncatedDiscordUrl("https://discord.com/channels/@me/15657/1581")).toBe(true);
   });
 });
@@ -103,7 +103,7 @@ describe("validateLocalReportUrl & validateOutboundLinks", () => {
     const text = [
       "Report: [voice](<https://omarchy-rig.example-tailnet.ts.net/reports/yt-voic>).",
       "Good: https://omarchy-rig.example-tailnet.ts.net/reports/yt-voice-zgUVAMLCWGk/",
-      "Msg: `https://discord.com/channels/1450000000008388608/1450000000243269632/1581`",
+      "Msg: `https://discord.com/channels/1450000000008388608/1450000000260046848/1581`",
     ].join("\n");
     const res = validateOutboundLinks(text, { reportsRoot: root });
     expect(res.ok).toBe(false);
@@ -116,7 +116,7 @@ describe("validateLocalReportUrl & validateOutboundLinks", () => {
   test("strips trailing ! and markdown bold/italic/strikethrough around valid URLs", () => {
     const text = [
       "Report ready: https://omarchy-rig.example-tailnet.ts.net/reports/yt-voice-zgUVAMLCWGk/!",
-      "**https://discord.com/channels/1450000000008388608/1450000000243269632/1450000001459617792**",
+      "**https://discord.com/channels/1450000000008388608/1450000000260046848/1450000001484783616**",
       "~~https://omarchy-rig.example-tailnet.ts.net/reports/yt-voice-zgUVAMLCWGk/~~",
     ].join("\n");
     const res = validateOutboundLinks(text, { reportsRoot: root });

@@ -124,6 +124,10 @@ export class StackRouter {
        * (src/threadfollow.ts activeStacks). Such a thread is never archived and gets the 1-week auto-archive.
        */
       busy?: (stack: string) => boolean;
+      /** Called after a stack thread is newly created or unarchived (e.g. to attach the sticky Channel Guide). */
+      onThreadReady?: (threadId: string) => void;
+      /** Called when the stack catalog reloads after initial startup (new stacks/channels added). */
+      onCatalogReload?: (stacks: readonly StackDef[]) => void;
     },
   ) {
     this.st = loadRouterState(opts.stateFile);
@@ -143,6 +147,7 @@ export class StackRouter {
     if (!file) return false;
     const at = catalogMtime(file);
     if (at === this.catalogAt) return false;
+    const hadLoaded = this.catalogAt !== -1;
     this.catalogAt = at;
     const before = this.cfg.stacks.length;
     let entries: Record<string, unknown>[];
@@ -155,6 +160,7 @@ export class StackRouter {
     }
     this.cfg.stacks = mergeStacks([...(this.opts.legacyStacks ?? []), ...parseCatalog(entries).stacks]);
     this.opts.log(`router: stack catalog loaded: ${this.cfg.stacks.length} stacks (was ${before})`);
+    if (hadLoaded) this.opts.onCatalogReload?.(this.cfg.stacks);
     return true;
   }
 
@@ -248,10 +254,12 @@ export class StackRouter {
       const minutes = archiveMinutes(this.opts.busy?.(s.name) ?? false);
       if (old) {
         this.live.set(s.name, old);
+        const wasArchived = Boolean(old.archived);
         // Unarchive first: Discord refuses other edits of an archived thread (same order as mirror.ts openThread).
-        if (old.archived) await old.setArchived(false).catch((e) => this.opts.log(`router: unarchive ${s.name}: ${(e as Error).message}`));
+        if (wasArchived) await old.setArchived(false).catch((e) => this.opts.log(`router: unarchive ${s.name}: ${(e as Error).message}`));
         if (old.autoArchiveDuration !== minutes)
           await old.setAutoArchiveDuration?.(minutes).catch((e: Error) => this.opts.log(`router: ${s.name} auto-archive ${minutes} min: ${e.message}`));
+        if (wasArchived && !old.archived) this.opts.onThreadReady?.(old.id);
         return old;
       }
       const t = await parent.threads.create({ name: `${s.emoji} ${s.name} stack`, autoArchiveDuration: minutes, type: ChannelType.PublicThread, reason: "FIRSTMATE router stack" });
@@ -260,6 +268,7 @@ export class StackRouter {
       this.tracker.threads = this.st.threads;
       saveRouterState(this.opts.stateFile, this.st);
       this.opts.log(`router: created thread ${t.id} for stack ${s.name}`);
+      this.opts.onThreadReady?.(t.id);
       return t;
     })().finally(() => this.creating.delete(s.name));
     this.creating.set(s.name, p);
@@ -471,7 +480,7 @@ export class StackRouter {
     const s = r ? this.stack(r.decision.stack) : undefined;
     if (state !== "running") this.routed.delete(copyId);
     if (!r?.note || !s) return;
-    // Link audit 2026-11-15 (owner msg 1450000000817889280): without the copy's own message the link opens the stack
+    // Link audit 2026-11-15 (owner msg 1450000000834666496): without the copy's own message the link opens the stack
     // thread and says so; without a thread id there is no link (never a broken /channels/<guild>/ URL).
     const thread = this.st.threads[s.name];
     const url = r.copyUrl ?? (thread ? messageLink(this.opts.guildId, thread) : "");

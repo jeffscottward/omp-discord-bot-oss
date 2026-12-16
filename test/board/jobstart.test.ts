@@ -172,8 +172,8 @@ describe("JobStartTracker", () => {
 
       const ok = tracker.record({
         cardId: "ux-1",
-        channelId: "1450000000268435456",
-        messageId: "1450000001392508928",
+        channelId: "1450000000285212672",
+        messageId: "1450000001417674752",
         channelLinked: false,
         now: 1_000,
       });
@@ -182,16 +182,16 @@ describe("JobStartTracker", () => {
       expect(
         tracker.record({
           cardId: "ux-1",
-          channelId: "1450000000268435456",
-          messageId: "1450000001392508928",
+          channelId: "1450000000285212672",
+          messageId: "1450000001417674752",
           channelLinked: false,
         }),
       ).toBe(false);
       expect(tracker.record({ cardId: "", channelId: "c", messageId: "m", channelLinked: false })).toBe(false);
 
       const { msg, edits, reacts } = fakeMsg(
-        "1450000000268435456",
-        "1450000001392508928",
+        "1450000000285212672",
+        "1450000001417674752",
         "Started **Discord UX** (`ux-1`).\n\n- 🧠 claude-opus-5-5\n- ⚓ [Card ↗](<https://dash.test/reports/firstmate/?item=ux-1>)",
       );
 
@@ -211,7 +211,7 @@ describe("JobStartTracker", () => {
       expect(reacts).toEqual([]);
 
       // Pass 2: mirror.sync created the job channel -> backfills clickable link.
-      jobChannel = "1450000001409286144";
+      jobChannel = "1450000001434451968";
       const r2 = await tracker.sync({
         cards: () => [{ id: "ux-1", s: cardState, job: "wB:p42" }],
         byJob: (t) => (t === "wB:p42" ? jobChannel : undefined),
@@ -221,7 +221,7 @@ describe("JobStartTracker", () => {
       });
       expect(r2).toEqual({ linked: 1, reacted: 0, gone: 0, pruned: 0 });
       expect(edits.length).toBe(1);
-      expect(msg.content).toContain("· 💬 <#1450000001409286144>");
+      expect(msg.content).toContain("· 💬 <#1450000001434451968>");
       expect(reacts).toEqual([]);
 
       // Persistence check: reload tracker from disk and complete the card.
@@ -275,12 +275,12 @@ describe("JobStartTracker", () => {
 
       const res = await tracker.sync({
         cards: () => [{ id: "c-split", s: "done", job: "wB:p7" }],
-        byJob: (t) => (t === "wB:p7" ? "1450000001354760192" : undefined),
+        byJob: (t) => (t === "wB:p7" ? "1450000001379926016" : undefined),
         fetchMessage: async (_ch, mid) => (mid === "m-tail" ? tail.msg : main.msg),
         now: () => 2_000,
       });
       expect(res).toEqual({ linked: 1, reacted: 1, gone: 0, pruned: 0 });
-      expect(tail.msg.content).toContain("<#1450000001354760192>");
+      expect(tail.msg.content).toContain("<#1450000001379926016>");
       expect(main.reacts).toEqual([DONE_EMOJI]);
       expect(tail.reacts).toEqual([]);
     } finally {
@@ -293,10 +293,10 @@ describe("JobStartTracker", () => {
     try {
       const tracker = new JobStartTracker(join(dir, "job-starts.json"));
       tracker.record({ cardId: "c-has", channelId: "100", messageId: "m1", channelLinked: false, now: 1_000 });
-      const { msg, edits } = fakeMsg("100", "m1", "Started in <#1450000001371537408>");
+      const { msg, edits } = fakeMsg("100", "m1", "Started in <#1450000001396703232>");
       const res = await tracker.sync({
         cards: () => [{ id: "c-has", s: "running", job: "wB:p8" }],
-        byJob: () => "1450000001371537408",
+        byJob: () => "1450000001396703232",
         fetchMessage: async () => msg,
         now: () => 2_000,
       });
@@ -413,7 +413,7 @@ describe("JobStartTracker", () => {
       for (let i = 0; i < 10; i++) {
         const res = await loaded.sync({
           cards: () => [{ id: "c-cap", s: "running", job: "wB:p99" }],
-          byJob: () => "1450000001384120320",
+          byJob: () => "1450000001409286144",
           fetchMessage: async () => ({
             id: "m-cap",
             channelId: "c1",
@@ -499,7 +499,7 @@ describe("JobStartTracker", () => {
       // First pass: message too long to append link -> marks channelLinked=true once, no edit.
       const r1 = await tracker.sync({
         cards: () => [{ id: "c-full", s: "running", job: "wB:p55" }],
-        byJob: () => "1450000001388314624",
+        byJob: () => "1450000001413480448",
         fetchMessage: async () => {
           fetches++;
           return full.msg;
@@ -515,7 +515,7 @@ describe("JobStartTracker", () => {
       // Second pass while still running: zero fetches (no infinite polling loop).
       await tracker.sync({
         cards: () => [{ id: "c-full", s: "running", job: "wB:p55" }],
-        byJob: () => "1450000001388314624",
+        byJob: () => "1450000001413480448",
         fetchMessage: async () => {
           fetches++;
           return full.msg;
@@ -527,7 +527,7 @@ describe("JobStartTracker", () => {
       // Card finishes -> 💯 reaction still fires!
       const r3 = await tracker.sync({
         cards: () => [{ id: "c-full", s: "done", job: "wB:p55" }],
-        byJob: () => "1450000001388314624",
+        byJob: () => "1450000001413480448",
         fetchMessage: async () => {
           fetches++;
           return full.msg;
@@ -557,7 +557,7 @@ describe("JobStartTracker", () => {
       const main = fakeMsg("100", "m-main", "Started big job");
       const res = await tracker.sync({
         cards: () => [{ id: "c-tail-gone", s: "done", job: "wB:p66" }],
-        byJob: () => "1450000001396703232",
+        byJob: () => "1450000001421869056",
         fetchMessage: async (_ch, mid) => (mid === "m-tail-deleted" ? null : main.msg),
         now: () => 2_000,
       });
@@ -581,7 +581,7 @@ describe("fm-spawn ensure_job_channel integration", () => {
           const body: unknown = await req.json();
           const pane = body && typeof body === "object" && "pane" in body && typeof body.pane === "string" ? body.pane : "";
           if (pane === "wB:p77") {
-            return Response.json({ ok: true, channelId: "1450000001405091840" });
+            return Response.json({ ok: true, channelId: "1450000001430257664" });
           }
           return Response.json({ ok: false, channelId: null });
         }
@@ -610,7 +610,7 @@ describe("fm-spawn ensure_job_channel integration", () => {
       const p1 = Bun.spawn(["python3", "-c", py], { env: envBase, stdout: "pipe", stderr: "pipe" });
       const [code1, out1] = await Promise.all([p1.exited, new Response(p1.stdout).text()]);
       expect(code1).toBe(0);
-      expect(JSON.parse(out1.trim())).toEqual({ hit: "1450000001405091840", miss: null });
+      expect(JSON.parse(out1.trim())).toEqual({ hit: "1450000001430257664", miss: null });
 
       // When FM_SPAWN_NO_WAITER=1, skip HTTP call and return None.
       const p2 = Bun.spawn(["python3", "-c", py], {

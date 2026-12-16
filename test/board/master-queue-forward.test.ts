@@ -404,4 +404,42 @@ describe("forwardMasterQueueMessage", () => {
       shouldForwardMasterQueueMessage({ channelId: "other-chan", author: { id: "owner-1", bot: false }, webhookId: null }, multiCfg),
     ).toBe(false);
   });
+
+  test("invokes onForwarded with original source metadata before tag-reply or FIRSTMATE routing and isolates errors", async () => {
+    const { msg, calls } = makeSource({ channelId: "mq-chan-1", content: "show tag trading" });
+    const { deps } = makeDeps(calls.order);
+    const events: unknown[] = [];
+    deps.onForwarded = (ev) => {
+      events.push(ev);
+    };
+    deps.resolveTagReply = () => "3 trading cards";
+
+    const res = await forwardMasterQueueMessage(msg, CFG, deps);
+    expect(res).toEqual({
+      handled: true,
+      movedMessageId: "fm-msg-1",
+      deletedOriginal: true,
+      routed: "tag",
+    });
+    expect(events.length).toBe(1);
+    expect(events[0]).toMatchObject({
+      sourceMessageId: "src-msg-1",
+      sourceChannelId: "mq-chan-1",
+      authorId: CFG.ownerId,
+      text: "show tag trading",
+      voice: false,
+      deletedOriginal: true,
+    });
+
+    // Throwing onForwarded must not abort forwarding or routing.
+    const { msg: msg2, calls: calls2 } = makeSource({ channelId: "mq-chan-1", content: "keep routing please" });
+    const { deps: deps2, routed: routed2, logs: logs2 } = makeDeps(calls2.order);
+    deps2.onForwarded = () => {
+      throw new Error("disk full");
+    };
+    const res2 = await forwardMasterQueueMessage(msg2, CFG, deps2);
+    expect(res2.routed).toBe("firstmate");
+    expect(routed2.length).toBe(1);
+    expect(logs2.some((l) => l.includes("onForwarded") && l.includes("disk full"))).toBe(true);
+  });
 });

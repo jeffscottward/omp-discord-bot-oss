@@ -1,5 +1,5 @@
 /**
- * Pure Discord queue-board component builders and live stack telemetry aggregation.
+ * Pure Discord queue-board component builders, board budgeting, and live stack telemetry aggregation.
  *
  * Extracted from `src/main.ts` so every branch is unit-testable in isolation.
  */
@@ -11,37 +11,247 @@ import {
   StringSelectMenuBuilder,
   type MessageActionRowComponentBuilder,
 } from "discord.js";
-import type { FmCard } from "../board/masterqueue-types.ts";
+import { num, RULE, SUB, type FmCard } from "../board/masterqueue-types.ts";
 import type { MirrorEntry } from "../mirror/mirror-types.ts";
 import type { MasterButtonDef } from "../board/runningcollapse.ts";
 import { loadFeed, type FeedEntry } from "../jobs/runfeed.ts";
+import { fitLines } from "../jobs/pending.ts";
 import type { StackJobLive, StackSubQueueControls } from "../board/stackqueue.ts";
 
-export const BOARD_RULE = "━━━━━━━━━━━━━━━━━━━━";
+export const BOARD_RULE = RULE;
+export const BOARD_SUB = SUB;
 export const QUEUE_BOARD_HEADER = "⏳ **Queue**";
 export const RUNNING_JOBS_BOARD_HEADER = "⚙️ **Running jobs**";
-const RUNNING_JOBS_HEADER_RE = /^(?:━━━━━━━━━━━━━━━━━━━━\n)?⚙️ \*\*Running jobs\*\*(?:\n|$)/;
 
-/** Choose the top board header: show "⚙️ **Running jobs**" when a stack thread has only active stack jobs and no queued/running chat messages. */
+const RUNNING_BOARD_SINGLE_LINE_RE = /^(?:<a?:\w+:\d+>|⚙️?) \*\*Running(?: jobs)?\*\*(?: \(\d+\))?$/;
+const RUNNING_JOBS_HEADER_RE = /^(?:━━━━━━━━━━━━━━━━━━━━\n)?(?:<a?:\w+:\d+>|⚙️?) \*\*Running(?: jobs)?\*\*(?: \(\d+\))?(?:\n|$)/;
+
+/** Format the Master Queue-aligned Running section/board header (`<gear> **Running** (N)`). */
+export function runningBoardHeader(count?: number, gear = "⚙️"): string {
+  const g = gear.trim() || "⚙️";
+  return `${g} **Running**${count !== undefined ? ` (${count})` : ""}`;
+}
+
+/** True when a single-line board header is a Running jobs/section header (static or animated gear). */
+export function isRunningBoardHeader(header: string): boolean {
+  return RUNNING_BOARD_SINGLE_LINE_RE.test(header.trim());
+}
+
+/** Choose the top board header: show `<gear> **Running** (N)` when a stack thread has only active stack jobs and no queued/running chat messages. */
 export function selectQueueBoardHeader(opts: {
   runningCount: number;
   waitingCount: number;
   stackRouterCount?: number;
   stackRunningCount: number;
+  gear?: string;
 }): string {
   if (opts.runningCount === 0 && opts.waitingCount === 0 && (opts.stackRouterCount ?? 0) === 0 && opts.stackRunningCount > 0) {
-    return RUNNING_JOBS_BOARD_HEADER;
+    return runningBoardHeader(opts.stackRunningCount, opts.gear);
   }
   return QUEUE_BOARD_HEADER;
 }
 
-/** True for a channel queue board (either "⏳ **Queue**" or a stack thread's "⚙️ **Running jobs**" board). */
+/** True for a channel queue board (either "⏳ **Queue**" or a stack thread's static/animated Running board). */
 export function isQueueBoardText(t: string): boolean {
   return (
     t.startsWith("⏳ **Queue") ||
     t.startsWith(`${BOARD_RULE}\n⏳ **Queue`) ||
     RUNNING_JOBS_HEADER_RE.test(t)
   );
+}
+
+/**
+ * Strip short elapsed ages (` · 6m`, `(since 5m)`, `(2h left)`) from rendered board text so
+ * minute ticks alone do not trigger unnecessary edits or delete+repost churn against Channel Guide.
+ */
+export function stripBoardAges(text: string): string {
+  return text
+    .replace(/ · (?:on |\p{Extended_Pictographic}\uFE0F? )?\d+[smhd]( \d+[smhd])?\b/gu, " · ~")
+    .replace(/\(since \d+[smhd]\)/g, "(since ~)")
+    .replace(/\(\d+[smhd] left\)/g, "(~ left)");
+}
+
+export interface BoardSectionBudgetInput {
+  head: string[];
+  chatLines?: string[];
+  stackHeader?: string[];
+  stackRunning?: string[];
+  stackTotalJobs?: number;
+  emptyNotice?: string[];
+  scopedStats?: string[];
+  scopedNeedsYou?: string[];
+  notices?: string[];
+  recent?: string[];
+  footer?: string[];
+}
+
+/**
+ * Assemble a single Discord board message (<= `max` chars) while reserving space for fixed chrome
+ * (opening header, notices, scoped Stats / Needs you, and closing Dashboard/rule bookend) before
+ * filling `stackRunning` rows with an explicit `… N more` overflow marker.
+ */
+export function fitBoardSections(input: BoardSectionBudgetInput, max = 1900): string {
+  const head = input.head ?? [];
+  const chatLines = input.chatLines ?? [];
+  const stackHeader = input.stackHeader ?? [];
+  const stackRunning = input.stackRunning ?? [];
+  const totalJobs = Math.max(input.stackTotalJobs ?? stackRunning.length, stackRunning.length);
+  const emptyNotice = input.emptyNotice ?? [];
+  const scopedStats = input.scopedStats ?? [];
+  const scopedNeedsYou = input.scopedNeedsYou ?? [];
+  const notices = input.notices ?? [];
+  const recent = input.recent ?? [];
+  const footer = input.footer ?? [];
+
+  const joinLen = (arr: readonly string[]): number => (arr.length ? arr.join("\n").length : 0);
+  const blockCost = (arr: readonly string[], hasBefore: boolean): number =>
+    arr.length ? (hasBefore ? 1 : 0) + joinLen(arr) : 0;
+
+  // Reserve opening head + emptyNotice, then high-priority tail blocks (footer -> notices -> scopedNeedsYou -> scopedStats -> recent)
+  // BEFORE budgeting variable-length chatLines and stackRunning so Restart pending and closing bookends are never evicted.
+  const baseHeadLen = joinLen(head) + blockCost(emptyNotice, head.length > 0);
+  const keptTail: string[][] = [];
+  let tailLen = 0;
+  const tryReserve = (block: string[]): boolean => {
+    if (!block.length) return true;
+    const cost = blockCost(block, baseHeadLen > 0 || tailLen > 0);
+    if (baseHeadLen + tailLen + cost <= max) {
+      tailLen += cost;
+      return true;
+    }
+    return false;
+  };
+
+  const keepFooter = tryReserve(footer);
+  const keepNotices = tryReserve(notices);
+  const keepNeeds = tryReserve(scopedNeedsYou);
+  const keepStats = tryReserve(scopedStats);
+  const keepRecent = tryReserve(recent);
+
+  let remaining = Math.max(0, max - baseHeadLen - tailLen);
+  let hasPrior = head.length > 0;
+
+  // Budget chatLines within remaining space so long chat queues cannot drop Restart pending or closing bookends.
+  const chatFitted: string[] = [];
+  if (chatLines.length > 0) {
+    for (let i = 0; i < chatLines.length; i++) {
+      const row = chatLines[i]!;
+      const leftAfter = chatLines.length - (i + 1);
+      const overflowReserve = leftAfter > 0 ? 1 + `… ${leftAfter} more`.length : 0;
+      const rowCost = (hasPrior || chatFitted.length > 0 ? 1 : 0) + row.length;
+      if (rowCost + overflowReserve <= remaining) {
+        chatFitted.push(row);
+        remaining -= rowCost;
+      } else {
+        const marker = `… ${chatLines.length - chatFitted.length} more`;
+        const markerCost = (hasPrior || chatFitted.length > 0 ? 1 : 0) + marker.length;
+        if (markerCost <= remaining) {
+          chatFitted.push(marker);
+          remaining -= markerCost;
+        }
+        break;
+      }
+    }
+    if (chatFitted.length > 0) hasPrior = true;
+  }
+
+  // Budget stackRunning rows within remaining space; never emit an orphan stackHeader or exceed `max`.
+  const stackFitted: string[] = [];
+  if (stackRunning.length > 0) {
+    const headerCost = blockCost(stackHeader, hasPrior);
+    const minOverflow = `… ${totalJobs} more`;
+    const minOverflowCost = (hasPrior || stackHeader.length > 0 ? 1 : 0) + minOverflow.length;
+    if (headerCost <= remaining) {
+      let stackRem = remaining - headerCost;
+      const chosen: string[] = [];
+      for (let i = 0; i < stackRunning.length; i++) {
+        const row = stackRunning[i]!;
+        const leftAfter = totalJobs - (i + 1);
+        const overflowReserve = leftAfter > 0 ? 1 + `… ${leftAfter} more`.length : 0;
+        const rowCost = (chosen.length > 0 || stackHeader.length > 0 || hasPrior ? 1 : 0) + row.length;
+        if (rowCost + overflowReserve <= stackRem) {
+          chosen.push(row);
+          stackRem -= rowCost;
+        } else {
+          break;
+        }
+      }
+      const hidden = totalJobs - chosen.length;
+      if (chosen.length > 0) {
+        stackFitted.push(...stackHeader, ...chosen);
+        if (hidden > 0) {
+          const marker = `… ${hidden} more`;
+          if (1 + marker.length <= stackRem) stackFitted.push(marker);
+        }
+      } else if (headerCost + minOverflowCost <= remaining) {
+        stackFitted.push(...stackHeader, minOverflow);
+      }
+    }
+  }
+
+  if (keepStats && scopedStats.length) keptTail.push(scopedStats);
+  if (keepNeeds && scopedNeedsYou.length) keptTail.push(scopedNeedsYou);
+  if (keepNotices && notices.length) keptTail.push(notices);
+  if (keepRecent && recent.length) keptTail.push(recent);
+  if (keepFooter && footer.length) keptTail.push(footer);
+
+  const all = [...head, ...chatFitted, ...stackFitted, ...emptyNotice, ...keptTail.flat()];
+  const joined = all.join("\n");
+  if (joined.length <= max) return joined;
+  // Final hard clamp strictly <= max (accounting for fitLines' 2-char "\n…" suffix).
+  if (keepFooter && footer.length) {
+    const fText = footer.join("\n");
+    const bodyLimit = max - fText.length - 3;
+    if (bodyLimit > 0) {
+      const body = all.slice(0, all.length - footer.length);
+      const out = `${fitLines(body, bodyLimit)}\n${fText}`;
+      if (out.length <= max) return out;
+    }
+  }
+  const fitted = fitLines(all, Math.max(0, max - 2));
+  return fitted.length <= max ? fitted : fitted.slice(0, max);
+}
+
+/**
+ * Build the deduplicated list of Channel Guide targets: core channels first,
+ * followed by all active/known stack threads and configured stack catalog channel IDs.
+ */
+export function collectChannelGuideTargets(
+  coreIds: readonly string[],
+  stackThreads: Readonly<Record<string, string | undefined>>,
+  stackCatalog: readonly { channelIds?: readonly string[] }[],
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const add = (raw: string | undefined): void => {
+    const id = raw?.trim();
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    out.push(id);
+  };
+  for (const id of coreIds) add(id);
+  for (const id of Object.values(stackThreads)) add(id);
+  for (const s of stackCatalog) {
+    for (const id of s.channelIds ?? []) add(id);
+  }
+  return out;
+}
+
+/**
+ * Find the newest message in a newest-first sequence that is NOT the bot's own sticky Channel Guide.
+ * Used by stack boards and queue boards so updating a board above the Channel Guide edits in place
+ * instead of reposting below the guide and causing thrashing.
+ */
+export function findNewestNonGuide<T extends { author: { id: string }; content: string }>(
+  messages: Iterable<T>,
+  botId: string | undefined,
+  isGuide: (content: string) => boolean,
+): T | undefined {
+  for (const m of messages) {
+    if (botId && m.author.id === botId && isGuide(m.content)) continue;
+    return m;
+  }
+  return undefined;
 }
 
 export interface HerdrSnapshotLike {
@@ -107,7 +317,7 @@ export function buildStackLiveMap(
       fe?.model ??
       (host === "boat" ? snap?.boatModels.get(first) : undefined) ??
       null;
-    const startedAt = p?.startTs ?? fe?.started ?? (typeof c.cts === "number" ? c.cts : null);
+    const startedAt = p?.startTs ?? fe?.started ?? (num(c.cts) || null);
     const lastTool = p?.lastTool?.tool ?? fe?.lastTool ?? fe?.tool ?? null;
     const lastToolDone = p?.lastTool ? p.lastTool.done : (fe?.lastToolDone ?? !fe?.tool);
     const feSubs = fe?.event !== "Stop" ? fe?.subagents : undefined;

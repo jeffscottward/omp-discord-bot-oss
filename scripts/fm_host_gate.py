@@ -18,12 +18,23 @@ read-only). Four narrow host routes replace what jobs still need:
    tick-runner run lock dir, repo `.git` with read-only mirror objects and hooks), then atomically installs the three exact host files from
    mirror-verified blobs and runs gated `systemctl --user daemon-reload` (+ optional `enable --now vertex-openbb.timer`).
 
-The in-sandbox clients are `fm_isolate.py host-op git-merge|systemd-run|ingest-install`, called by the shims.
+5. Op `firstmate-dashboard-deploy` (push-broker socket, `service-deploy` profile + `firstmate-dashboard` origin only):
+   fast-forwards the main checkout from a broker-owned trusted mirror via a private gitdir, runs optional confined
+   `npm ci --ignore-scripts`, runs `check:app` + `vike build` + `v4-parity.mjs` in a `PrivateNetwork=yes` confined
+   systemd-run unit (only `dist.next/`, `node_modules/.vite`, and cache writable), audits `dist.next/`, atomically
+   swaps `dist`, and runs gated host `systemctl --user restart/show` on `firstmate-front.service` (+ `firstmate-trailbase.service`
+   when `traildepot/` changed).
+6. Op `firstmate-front-systemctl` (push-broker socket, `service-deploy` profile + `firstmate-dashboard` scope only):
+   runs gated `systemctl --user is-active|status|show|restart` on `firstmate-front.service` / `firstmate-trailbase.service`.
+
+The in-sandbox clients are `fm_isolate.py host-op git-merge|systemd-run|ingest-install|firstmate-dashboard-deploy|firstmate-front-systemctl`,
+called by the shims.
 """
 
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import re
@@ -66,6 +77,33 @@ INGEST_CACHE_SUBDIRS = (
 # origin may supply it, whatever other repos the session's broker authorizes (card bwrap-ingest-install-host-op).
 INGEST_ALLOWED_ORIGINS = frozenset({"https://github.com/owner/vertex-research-public"})
 
+# Card bwrap-firstmate-front-deploy-host-op: only firstmate-dashboard checkouts may run dashboard deploys or
+# firstmate-front/firstmate-trailbase systemctl ops through the host broker.
+FIRSTMATE_DASHBOARD_ALLOWED_ORIGINS = frozenset({
+    "gitlab-rig:owner/firstmate-dashboard",
+    "https://github.com/owner/firstmate-dashboard",
+})
+FIRSTMATE_DASHBOARD_SHA_RE = re.compile(r"[0-9a-f]{7,40}")
+FIRSTMATE_DASHBOARD_DEPLOY_REL = os.path.join("scripts", "deploy.sh")
+FIRSTMATE_DEPLOY_LOCK_WAIT_S = 600
+FIRSTMATE_DEPLOY_MIN_TIMEOUT_S = 1200
+FIRSTMATE_FRONT_UNITS = frozenset({"firstmate-front.service", "firstmate-trailbase.service"})
+FIRSTMATE_FRONT_UNIT_ALIASES = {
+    "firstmate-front": "firstmate-front.service",
+    "firstmate-front.service": "firstmate-front.service",
+    "firstmate-trailbase": "firstmate-trailbase.service",
+    "firstmate-trailbase.service": "firstmate-trailbase.service",
+}
+FIRSTMATE_SYSTEMCTL_ACTIONS = frozenset({"is-active", "status", "show", "restart"})
+FIRSTMATE_SHOW_ALLOWED_PROPERTIES = (
+    "Id", "LoadState", "ActiveState", "SubState", "MainPID", "ExecMainPID",
+    "ExecMainStatus", "ExecMainCode", "ActiveEnterTimestamp", "ActiveExitTimestamp",
+    "StateChangeTimestamp", "Result", "NRestarts",
+)
+FIRSTMATE_SHOW_ALLOWED_SET = frozenset(FIRSTMATE_SHOW_ALLOWED_PROPERTIES)
+FIRSTMATE_DEPLOY_CACHE_SUBDIRS = ("npm", "xdg-cache", "xdg-state", "xdg-config")
+FIRSTMATE_PASSWORD_LINE_RE = re.compile(r"(?im)(\bpassword\s*[:=]).*$")
+
 
 def normalize_origin_url(url: str) -> str:
     """`host/path` for https/ssh/scp-style URLs (no user, port, `.git` or trailing slash); `file:<path>` for an
@@ -89,6 +127,11 @@ def normalize_origin_url(url: str) -> str:
 def _ingest_origin_allowed(url: str) -> bool:
     norm = normalize_origin_url(url)
     return bool(norm) and norm in {normalize_origin_url(a) for a in INGEST_ALLOWED_ORIGINS}
+
+
+def _firstmate_dashboard_origin_allowed(url: str) -> bool:
+    norm = normalize_origin_url(url)
+    return bool(norm) and norm in {normalize_origin_url(a) for a in FIRSTMATE_DASHBOARD_ALLOWED_ORIGINS}
 
 
 # ---------------------------------------------------------------- Herdr proxy (host side)
@@ -357,6 +400,10 @@ def handle_host_op(broker: Any, conn: socket.socket, req: dict[str, Any], t0: fl
         _op_restart(broker, conn, req, t0, checkouts)
     elif op == "ingest-install":
         _op_ingest_install(broker, conn, req, t0, checkouts)
+    elif op == "firstmate-dashboard-deploy":
+        _op_firstmate_dashboard_deploy(broker, conn, req, t0, checkouts)
+    elif op == "firstmate-front-systemctl":
+        _op_firstmate_front_systemctl(broker, conn, req, t0, checkouts)
     else:
         broker._deny(conn, f"unknown op {str(op)[:40]!r}", t0=t0)
 
@@ -1675,6 +1722,1170 @@ def _op_ingest_install(broker: Any, conn: socket.socket, req: dict[str, Any], t0
             shutil.rmtree(broker_gitdir, ignore_errors=True)
         os.close(op_lock_fd)
 
+
+def _atomic_write_text(dest: str, text: str, mode: int) -> None:
+    parent = os.path.dirname(dest)
+    tmp = os.path.join(parent, f".{os.path.basename(dest)}-{secrets.token_hex(6)}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, mode)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.chmod(tmp, mode)
+        os.replace(tmp, dest)
+    finally:
+        if os.path.lexists(tmp):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def _read_plain_single_link_text(path: str, *, max_bytes: int = 4096) -> tuple[bool, str, str]:
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(path, flags)
+    except FileNotFoundError:
+        return False, "missing", ""
+    except OSError as e:
+        return False, f"failed to open {path}: {e}", ""
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_uid != os.getuid():
+            os.close(fd)
+            return False, f"{path} must be a plain single-link file owned by current user", ""
+        with os.fdopen(fd, "r", encoding="utf-8") as f:
+            return True, "", f.read(max_bytes)
+    except OSError as e:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        return False, f"failed to read {path}: {e}", ""
+
+
+def _atomic_write_in_safe_dir(
+    root: str, rel_parts: tuple[str, ...], data: bytes, mode: int, *, create_parents: bool = False
+) -> tuple[bool, str]:
+    """Walk `root` -> `rel_parts[:-1]` using O_DIRECTORY|O_NOFOLLOW dir_fds, then atomically replace `rel_parts[-1]`."""
+    if not rel_parts or any(not p or p in (".", "..") or os.sep in p for p in rel_parts):
+        return False, f"invalid relative path parts: {rel_parts!r}"
+    uid = os.getuid()
+    dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC
+    step_flags = dir_flags | os.O_NOFOLLOW
+    try:
+        cur_fd = os.open(root, dir_flags)
+    except OSError as e:
+        return False, f"failed to open root dir {root}: {e}"
+    try:
+        st_root = os.fstat(cur_fd)
+        if not stat.S_ISDIR(st_root.st_mode) or st_root.st_uid != uid:
+            return False, f"unsafe root dir {root}"
+        for part in rel_parts[:-1]:
+            try:
+                next_fd = os.open(part, step_flags, dir_fd=cur_fd)
+            except FileNotFoundError:
+                if not create_parents:
+                    return False, f"missing directory component {part!r} under {root}"
+                try:
+                    os.mkdir(part, 0o755, dir_fd=cur_fd)
+                except FileExistsError:
+                    pass
+                next_fd = os.open(part, step_flags, dir_fd=cur_fd)
+            st = os.fstat(next_fd)
+            if not stat.S_ISDIR(st.st_mode) or st.st_uid != uid:
+                os.close(next_fd)
+                return False, f"unsafe directory component {part!r} under {root}"
+            os.close(cur_fd)
+            cur_fd = next_fd
+        leaf = rel_parts[-1]
+        tmp_name = f".{leaf}-{secrets.token_hex(6)}.tmp"
+        wfd = os.open(tmp_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, mode, dir_fd=cur_fd)
+        try:
+            with os.fdopen(wfd, "wb") as f:
+                f.write(data)
+                f.flush()
+                os.fchmod(f.fileno(), mode)
+            os.replace(tmp_name, leaf, src_dir_fd=cur_fd, dst_dir_fd=cur_fd)
+            return True, ""
+        finally:
+            try:
+                os.unlink(tmp_name, dir_fd=cur_fd)
+            except OSError:
+                pass
+    except OSError as e:
+        return False, f"safe write failed for {'/'.join(rel_parts)}: {e}"
+    finally:
+        try:
+            os.close(cur_fd)
+        except OSError:
+            pass
+
+
+def _validate_common_dir_for_dashboard(common_dir: str) -> tuple[bool, str]:
+    replace_dir = os.path.join(common_dir, "refs", "replace")
+    if os.path.islink(replace_dir):
+        return False, "common_dir refs/replace is a symlink"
+    if os.path.isdir(replace_dir):
+        for _root, dirs, files in os.walk(replace_dir):
+            if dirs or files:
+                return False, "common_dir contains refs/replace entries"
+    elif os.path.lexists(replace_dir):
+        return False, "common_dir refs/replace is not a directory"
+
+    for rel in (
+        os.path.join("info", "grafts"),
+        "shallow",
+        os.path.join("objects", "info", "alternates"),
+        os.path.join("info", "attributes"),
+    ):
+        if os.path.lexists(os.path.join(common_dir, rel)):
+            return False, f"disallowed git metadata in common_dir: {rel}"
+
+    wt_cfg = os.path.join(common_dir, "config.worktree")
+    if os.path.lexists(wt_cfg):
+        try:
+            st_cfg = os.lstat(wt_cfg)
+        except OSError as e:
+            return False, f"failed to stat config.worktree: {e}"
+        if (
+            not stat.S_ISREG(st_cfg.st_mode) or st_cfg.st_size != 0
+            or st_cfg.st_nlink != 1 or st_cfg.st_uid != os.getuid()
+        ):
+            return False, "disallowed git metadata in common_dir: config.worktree (must be absent or empty regular file)"
+
+    for sub in ("hooks", "objects"):
+        p = os.path.join(common_dir, sub)
+        if os.path.islink(p) or not os.path.isdir(p):
+            return False, f"common_dir/{sub} must be an existing non-symlink directory"
+
+    for dir_rel in (
+        "logs", "refs", os.path.join("refs", "heads"), os.path.join("refs", "remotes"),
+        os.path.join("refs", "remotes", "origin"),
+        os.path.join("objects", "pack"), os.path.join("objects", "info"),
+    ):
+        p = os.path.join(common_dir, dir_rel)
+        if os.path.lexists(p) and (os.path.islink(p) or not os.path.isdir(p)):
+            return False, f"common_dir/{dir_rel} must be a non-symlink directory"
+
+    cfg_path = os.path.join(common_dir, "config")
+    try:
+        st_c = os.lstat(cfg_path)
+    except OSError:
+        return False, "common_dir/config must be an existing plain regular file"
+    if not stat.S_ISREG(st_c.st_mode) or st_c.st_nlink != 1 or st_c.st_uid != os.getuid():
+        return False, "common_dir/config must be a plain single-link regular file owned by current user"
+
+    for file_rel in ("HEAD", "index", "packed-refs", "FETCH_HEAD", "ORIG_HEAD"):
+        ok, err = _verify_safe_file_or_absent(common_dir, os.path.join(common_dir, file_rel))
+        if not ok:
+            return False, err
+    return True, ""
+
+
+def _prepare_dashboard_gitdir(
+    gitdir: str,
+    branch: str,
+    sha: str,
+    *,
+    mirror_dir: str,
+    toplevel: str,
+    git_bin: str,
+    git_env: dict[str, str],
+) -> tuple[bool, str]:
+    os.makedirs(gitdir, mode=0o700, exist_ok=True)
+    for sub in ("objects", "refs", os.path.join("refs", "heads"), "hooks"):
+        os.makedirs(os.path.join(gitdir, sub), mode=0o700, exist_ok=True)
+    _reset_minimal_git_config(gitdir, bare=False)
+    with open(os.path.join(gitdir, "config"), "a", encoding="utf-8") as f:
+        f.write("[core]\n\tlogAllRefUpdates = false\n")
+    _atomic_write_text(os.path.join(gitdir, "HEAD"), f"ref: refs/heads/{branch}\n", 0o600)
+    _atomic_write_text(os.path.join(gitdir, "refs", "heads", branch), f"{sha}\n", 0o600)
+    idx_path = os.path.join(gitdir, "index")
+    ok, err = _write_index_from_mirror(mirror_dir, sha, idx_path, git_bin=git_bin, git_env=git_env)
+    if not ok:
+        return False, err
+    priv_env = {**git_env, "GIT_OBJECT_DIRECTORY": os.path.join(mirror_dir, "objects")}
+    priv_env.pop("GIT_ALTERNATE_OBJECT_DIRECTORIES", None)
+    subprocess.run(
+        [
+            git_bin, "--git-dir", gitdir, "--work-tree", toplevel, "--no-replace-objects",
+            "-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false",
+            "-c", "extensions.worktreeConfig=false", "-c", f"core.attributesFile={os.devnull}",
+            "-c", "core.logAllRefUpdates=false", "-c", "protocol.ext.allow=never",
+            "update-index", "-q", "--refresh",
+        ],
+        capture_output=True, text=True, timeout=30, check=False, env=priv_env,
+    )
+    return True, ""
+
+
+def _audit_staged_tree(root: str) -> tuple[bool, str]:
+    """Recursively verify a staged dist.next directory contains only current-user regular files and dirs (no symlinks,
+    hardlinks, or special files) and includes client/index.html."""
+    uid = os.getuid()
+    try:
+        st_root = os.lstat(root)
+    except OSError as e:
+        return False, f"staged build missing {root}: {e}"
+    if not stat.S_ISDIR(st_root.st_mode) or st_root.st_uid != uid:
+        return False, f"staged build root is not an owned directory: {root}"
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        for name in (*dirnames, *filenames):
+            p = os.path.join(dirpath, name)
+            try:
+                st = os.lstat(p)
+            except OSError as e:
+                return False, f"lstat failed in staged build ({p}): {e}"
+            if st.st_uid != uid:
+                return False, f"unowned entry in staged build: {p}"
+            if stat.S_ISLNK(st.st_mode):
+                return False, f"symlink rejected in staged build: {p}"
+            if stat.S_ISREG(st.st_mode):
+                if st.st_nlink != 1:
+                    return False, f"hardlink rejected in staged build: {p}"
+            elif not stat.S_ISDIR(st.st_mode):
+                return False, f"special file rejected in staged build: {p}"
+    idx_html = os.path.join(root, "client", "index.html")
+    try:
+        st_idx = os.lstat(idx_html)
+    except OSError:
+        return False, f"staged build missing {idx_html}"
+    if not stat.S_ISREG(st_idx.st_mode) or st_idx.st_nlink != 1 or st_idx.st_uid != uid:
+        return False, f"staged build client/index.html is not a plain owned regular file: {idx_html}"
+    return True, ""
+
+
+def _firstmate_dashboard_scope(broker: Any, checkouts: list[str]) -> tuple[str | None, str | None]:
+    """Return `(checkout, common_dir)` of the first authorized checkout whose pre-bwrap origin matches firstmate-dashboard."""
+    origin_urls = getattr(broker, "origin_urls", {}) or {}
+    for co in checkouts:
+        common = os.path.realpath(os.path.join(co, ".git"))
+        url = origin_urls.get(common, "")
+        if url and _firstmate_dashboard_origin_allowed(url):
+            return co, common
+    return None, None
+
+
+def _op_firstmate_dashboard_deploy(
+    broker: Any, conn: socket.socket, req: dict[str, Any], t0: float, checkouts: list[str]
+) -> None:
+    import fm_isolate
+    import fm_push_broker
+
+    repo = req.get("repo")
+    sha = req.get("sha")
+    argv_log = ["firstmate-dashboard-deploy", str(repo), str(sha or "HEAD")]
+
+    if fm_isolate.normalize_profile(broker.profile) != "service-deploy":
+        broker._deny(
+            conn,
+            f"firstmate-dashboard-deploy: profile {broker.profile!r} is not allowed to run firstmate-dashboard-deploy",
+            t0=t0, argv=argv_log,
+        )
+        return
+    extra_keys = set(req.keys()) - {"op", "token", "cwd", "repo", "sha"}
+    if extra_keys:
+        broker._deny(
+            conn,
+            f"firstmate-dashboard-deploy: unsupported request field(s): {', '.join(sorted(extra_keys))}",
+            t0=t0, argv=argv_log,
+        )
+        return
+    if sha is not None and (not isinstance(sha, str) or not FIRSTMATE_DASHBOARD_SHA_RE.fullmatch(sha)):
+        broker._deny(conn, f"firstmate-dashboard-deploy: invalid commit SHA {sha!r}", t0=t0, argv=argv_log)
+        return
+    if not isinstance(repo, str) or not repo or os.path.realpath(repo) not in checkouts:
+        broker._deny(
+            conn,
+            f"firstmate-dashboard-deploy: {repo!r} is not a protected checkout of this job's repo",
+            t0=t0, argv=argv_log,
+        )
+        return
+
+    toplevel = os.path.realpath(repo)
+    git_bin = fm_push_broker.resolve_real_git(broker.info.get("bin_dir"))
+    dirs = fm_push_broker._resolve_repo_dirs(toplevel, git_bin=git_bin)
+    if dirs is None or dirs[0] != toplevel:
+        broker._deny(conn, f"firstmate-dashboard-deploy: not a git worktree root: {toplevel}",
+                     t0=t0, cwd=toplevel, argv=argv_log)
+        return
+    _top, git_dir, common_dir = dirs
+    if common_dir != os.path.join(toplevel, ".git") or git_dir != common_dir:
+        broker._deny(
+            conn,
+            f"firstmate-dashboard-deploy: {toplevel} is not a main checkout (common dir {common_dir})",
+            t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log,
+        )
+        return
+
+    origin_url = getattr(broker, "origin_urls", {}).get(common_dir)
+    if not origin_url:
+        broker._deny(
+            conn,
+            f"firstmate-dashboard-deploy: no pre-bwrap origin URL recorded for {common_dir}",
+            t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log,
+        )
+        return
+    if not _firstmate_dashboard_origin_allowed(origin_url):
+        broker._deny(
+            conn,
+            f"firstmate-dashboard-deploy: origin of {toplevel} is not the firstmate-dashboard repo",
+            t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log,
+        )
+        return
+
+    home = os.path.realpath(broker.info["home"])
+    state_root = os.path.realpath(broker.state_dir)
+    os.makedirs(state_root, mode=0o700, exist_ok=True)
+    mirror_dir = os.path.join(state_root, "firstmate-dashboard-mirror.git")
+    deployed_sha_stamp = os.path.join(state_root, "firstmate-dashboard-deployed-sha")
+    cache_root = os.path.join(home, ".cache", "fm-firstmate-dashboard-deploy")
+    lock_stamp_path = os.path.join(cache_root, "node_modules-lock.sha256")
+    op_lock_path = os.path.join(state_root, "firstmate-dashboard-deploy.lock")
+
+    try:
+        op_lock_fd = _acquire_lock(op_lock_path, conn, timeout_s=FIRSTMATE_DEPLOY_LOCK_WAIT_S)
+    except OSError as e:
+        broker._deny(conn, f"firstmate-dashboard-deploy: failed to acquire lock {op_lock_path}: {e}",
+                     t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log)
+        return
+    if op_lock_fd is None:
+        broker._deny(
+            conn,
+            f"firstmate-dashboard-deploy: {op_lock_path} still held after {FIRSTMATE_DEPLOY_LOCK_WAIT_S}s",
+            t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log,
+        )
+        return
+
+    host_lock_fd: int | None = None
+    req_dir: str | None = None
+    try:
+        host_rt = broker.runtime_dir or broker.base_env.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+        if host_rt and os.path.isdir(host_rt) and not os.path.islink(host_rt):
+            ok_rt, _ = _verify_safe_dir(os.path.dirname(os.path.abspath(host_rt)), host_rt, create=False)
+            if ok_rt:
+                host_lock_path = os.path.join(host_rt, "firstmate-deploy.lock")
+                try:
+                    host_lock_fd = _acquire_lock(host_lock_path, conn, timeout_s=FIRSTMATE_DEPLOY_LOCK_WAIT_S)
+                except OSError as e:
+                    broker._deny(conn, f"firstmate-dashboard-deploy: unsafe host deploy lock {host_lock_path}: {e}",
+                                 t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log)
+                    return
+                if host_lock_fd is None:
+                    broker._deny(
+                        conn,
+                        f"firstmate-dashboard-deploy: {host_lock_path} still held after {FIRSTMATE_DEPLOY_LOCK_WAIT_S}s",
+                        t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log,
+                    )
+                    return
+
+        req_dir = tempfile.mkdtemp(prefix="fdd-", dir=broker.pb_root)
+        os.chmod(req_dir, 0o700)
+
+        for root_dir, target, do_create, mode in (
+            (home, toplevel, False, 0o755),
+            (state_root, mirror_dir, False, 0o700),
+            (home, cache_root, True, 0o700),
+            *((cache_root, os.path.join(cache_root, sub), True, 0o700) for sub in FIRSTMATE_DEPLOY_CACHE_SUBDIRS),
+        ):
+            ok, err = _verify_safe_dir(root_dir, target, create=do_create, mode=mode)
+            if not ok:
+                broker._deny(conn, f"firstmate-dashboard-deploy: {err}",
+                             t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log)
+                return
+
+        for drel in ("dist", "dist.next", "dist.prev", "node_modules", "scripts", "bin", "traildepot"):
+            dp = os.path.join(toplevel, drel)
+            if os.path.lexists(dp):
+                ok, err = _verify_safe_dir(toplevel, dp, create=False)
+                if not ok:
+                    broker._deny(conn, f"firstmate-dashboard-deploy: {err}",
+                                 t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log)
+                    return
+
+        for froot, fpath in (
+            (toplevel, os.path.join(toplevel, "dist", "DEPLOYED_SHA")),
+            (toplevel, os.path.join(toplevel, "package.json")),
+            (toplevel, os.path.join(toplevel, "package-lock.json")),
+            (toplevel, os.path.join(toplevel, FIRSTMATE_DASHBOARD_DEPLOY_REL)),
+            (state_root, deployed_sha_stamp),
+            (cache_root, lock_stamp_path),
+        ):
+            ok, err = _verify_safe_file_or_absent(froot, fpath)
+            if not ok:
+                broker._deny(conn, f"firstmate-dashboard-deploy: {err}",
+                             t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log)
+                return
+
+        ok, err = _validate_common_dir_for_dashboard(common_dir)
+        if not ok:
+            broker._deny(conn, f"firstmate-dashboard-deploy: {err}",
+                         t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log)
+            return
+
+        ok, err, _repo_cfg_binds, _snap = fm_push_broker.snapshot_and_validate_repo_config(
+            toplevel, git_dir, common_dir, work_dir=req_dir, home_dir=home, git_bin=git_bin,
+            strip_worktree_config=True,
+        )
+        if not ok:
+            broker._deny(conn, f"firstmate-dashboard-deploy: {err}",
+                         t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log)
+            return
+
+        head_resolver = getattr(broker, "origin_head_resolver", None)
+        if head_resolver is not None:
+            ok, err, remote_info = head_resolver(toplevel, common_dir, origin_url)
+        else:
+            ok, err, remote_info = _resolve_remote_head(origin_url, git_bin=git_bin, base_env=broker.base_env)
+        if not ok:
+            broker._deny(conn, f"firstmate-dashboard-deploy: {err}",
+                         t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log)
+            return
+        remote_head, ref_name = remote_info if isinstance(remote_info, tuple) else (str(remote_info), "HEAD")
+        if not re.fullmatch(r"[0-9a-f]{40}", remote_head):
+            broker._deny(conn, f"firstmate-dashboard-deploy: invalid remote head {remote_head!r}",
+                         t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log)
+            return
+
+        mirror_syncer = getattr(broker, "mirror_syncer", None)
+        if mirror_syncer is not None:
+            ok, err = mirror_syncer(mirror_dir, origin_url, remote_head, ref_name)
+        else:
+            ok, err = _sync_trusted_mirror(
+                mirror_dir, origin_url, remote_head, ref_name, git_bin=git_bin, base_env=broker.base_env, sha=sha
+            )
+        if not ok:
+            broker._deny(conn, f"firstmate-dashboard-deploy: {err}",
+                         t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log)
+            return
+
+        git_env = _clean_git_env(broker.base_env)
+        m_prefix = _mirror_git_prefix(git_bin, mirror_dir)
+        target_spec = remote_head if sha is None else sha
+        cp_rev = subprocess.run(
+            [*m_prefix, "rev-parse", "--verify", "--quiet", f"{target_spec}^{{commit}}"],
+            capture_output=True, text=True, timeout=15, check=False, env=git_env,
+        )
+        full_sha = cp_rev.stdout.strip()
+        if cp_rev.returncode != 0 or not re.fullmatch(r"[0-9a-f]{40}", full_sha):
+            broker._deny(conn, f"firstmate-dashboard-deploy: commit {target_spec!r} not found in trusted origin mirror",
+                         t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log)
+            return
+        if full_sha != remote_head:
+            cp_anc = subprocess.run(
+                [*m_prefix, "merge-base", "--is-ancestor", full_sha, remote_head],
+                capture_output=True, text=True, timeout=15, check=False, env=git_env,
+            )
+            if cp_anc.returncode != 0:
+                broker._deny(
+                    conn,
+                    f"firstmate-dashboard-deploy: commit {full_sha[:12]} is not an ancestor of origin HEAD ({remote_head[:12]})",
+                    t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log,
+                )
+                return
+
+        def _read_mirror_blob(rel_path: str) -> bytes | None:
+            cp_b = subprocess.run(
+                [*m_prefix, "cat-file", "blob", f"{full_sha}:{rel_path}"],
+                capture_output=True, timeout=15, check=False, env=git_env,
+            )
+            return cp_b.stdout if cp_b.returncode == 0 and cp_b.stdout else None
+
+        required_blobs = (
+            "scripts/deploy.sh", "scripts/build-app.mjs", "scripts/v4-parity.mjs", "package.json", "package-lock.json"
+        )
+        blob_map: dict[str, bytes] = {}
+        for rel in required_blobs:
+            data = _read_mirror_blob(rel)
+            if data is None:
+                broker._deny(conn, f"firstmate-dashboard-deploy: {full_sha[:12]} missing {rel}",
+                             t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log)
+                return
+            blob_map[rel] = data
+        lock_sha256 = hashlib.sha256(blob_map["package-lock.json"]).hexdigest()
+
+        old_deployed_sha = ""
+        for cand_stamp in (os.path.join(toplevel, "dist", "DEPLOYED_SHA"), deployed_sha_stamp):
+            ok_s, _err_s, raw_s = _read_plain_single_link_text(cand_stamp, max_bytes=128)
+            cand_val = raw_s.strip() if ok_s else ""
+            if re.fullmatch(r"[0-9a-f]{40}", cand_val):
+                cp_old = subprocess.run(
+                    [*m_prefix, "cat-file", "-e", f"{cand_val}^{{commit}}"],
+                    capture_output=True, text=True, timeout=15, check=False, env=git_env,
+                )
+                if cp_old.returncode == 0:
+                    old_deployed_sha = cand_val
+                    break
+
+        ok_h, err_h, raw_head = _read_plain_single_link_text(os.path.join(common_dir, "HEAD"), max_bytes=256)
+        if not ok_h:
+            broker._deny(conn, f"firstmate-dashboard-deploy: unsafe HEAD: {err_h}",
+                         t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log)
+            return
+        head_line = raw_head.strip()
+        if head_line not in ("ref: refs/heads/master", "ref: refs/heads/main"):
+            broker._deny(conn, f"firstmate-dashboard-deploy: HEAD must be master or main (got {head_line!r})",
+                         t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log)
+            return
+        branch = head_line.rsplit("/", 1)[-1]
+        loose_ref = os.path.join(common_dir, "refs", "heads", branch)
+        if os.path.lexists(loose_ref):
+            ok_lr, err_lr, _ = _read_plain_single_link_text(loose_ref, max_bytes=128)
+            if not ok_lr:
+                broker._deny(conn, f"firstmate-dashboard-deploy: unsafe branch ref: {err_lr}",
+                             t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log)
+                return
+
+        mirror_obj_env = {**git_env, "GIT_OBJECT_DIRECTORY": os.path.join(mirror_dir, "objects")}
+        mirror_obj_env.pop("GIT_ALTERNATE_OBJECT_DIRECTORIES", None)
+        cp_cur = subprocess.run(
+            [
+                git_bin, "--git-dir", common_dir, "--no-replace-objects",
+                "-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false",
+                "-c", "extensions.worktreeConfig=false", "-c", f"core.attributesFile={os.devnull}",
+                "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}^{{commit}}",
+            ],
+            capture_output=True, text=True, timeout=15, check=False, env=mirror_obj_env,
+        )
+        cur_head = cp_cur.stdout.strip()
+        if cp_cur.returncode != 0 or not re.fullmatch(r"[0-9a-f]{40}", cur_head):
+            broker._deny(conn, f"firstmate-dashboard-deploy: current HEAD on {branch} is not a trusted mirror commit",
+                         t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log)
+            return
+        if cur_head != full_sha:
+            cp_ff = subprocess.run(
+                [*m_prefix, "merge-base", "--is-ancestor", cur_head, full_sha],
+                capture_output=True, text=True, timeout=15, check=False, env=git_env,
+            )
+            if cp_ff.returncode != 0:
+                broker._deny(
+                    conn,
+                    f"firstmate-dashboard-deploy: non-fast-forward ({cur_head[:12]} is not an ancestor of {full_sha[:12]})",
+                    t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log,
+                )
+                return
+
+        # Verify working tree cleanliness and perform fast-forward via a private broker-owned gitdir (never live common_dir).
+        priv_gitdir = os.path.join(req_dir, "priv-gitdir")
+        ok_pg, err_pg = _prepare_dashboard_gitdir(
+            priv_gitdir, branch, cur_head, mirror_dir=mirror_dir, toplevel=toplevel, git_bin=git_bin, git_env=git_env
+        )
+        if not ok_pg:
+            broker._deny(conn, f"firstmate-dashboard-deploy: {err_pg}",
+                         t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log)
+            return
+
+        priv_git_prefix = [
+            git_bin, "--git-dir", priv_gitdir, "--work-tree", toplevel, "--no-replace-objects",
+            "-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false",
+            "-c", "extensions.worktreeConfig=false", "-c", f"core.attributesFile={os.devnull}",
+            "-c", "core.logAllRefUpdates=false", "-c", "protocol.ext.allow=never",
+        ]
+        cp_dirty = subprocess.run(
+            [*priv_git_prefix, "diff-index", "--quiet", cur_head, "--"],
+            capture_output=True, text=True, timeout=30, check=False, env={**mirror_obj_env, "GIT_OPTIONAL_LOCKS": "0"},
+        )
+        if cp_dirty.returncode != 0:
+            broker._deny(
+                conn,
+                "firstmate-dashboard-deploy: main checkout working tree has tracked changes or does not match HEAD",
+                t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log,
+            )
+            return
+
+        cp_untracked = subprocess.run(
+            [*priv_git_prefix, "ls-files", "--others", "--exclude-standard", "--", "scripts", "bin"],
+            capture_output=True, text=True, timeout=30, check=False, env={**mirror_obj_env, "GIT_OPTIONAL_LOCKS": "0"},
+        )
+        if cp_untracked.returncode != 0 or cp_untracked.stdout.strip():
+            broker._deny(
+                conn,
+                f"firstmate-dashboard-deploy: untracked files in scripts/ or bin/ are not allowed: "
+                f"{cp_untracked.stdout.strip()[:200]}",
+                t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log,
+            )
+            return
+
+        traildepot_private = [
+            p for p in (
+                os.path.join(toplevel, "traildepot", "secrets"),
+                os.path.join(toplevel, "traildepot", "data"),
+                os.path.join(toplevel, "traildepot", "backups"),
+            )
+            if os.path.exists(p)
+        ]
+        ssh_dir = os.path.join(home, ".ssh")
+        extra_tmpfs = [broker.pb_root]
+        if os.path.isdir(ssh_dir):
+            extra_tmpfs.append(ssh_dir)
+
+        if cur_head != full_sha:
+            # Pin refs/heads/origin-default to remote_head in the trusted mirror (covers warm cache hits & non-tip
+            # ancestor deploys without needing uploadpack.allowReachableSHA1InWant), then transfer objects into
+            # common_dir BEFORE mutating toplevel so a fetch failure never leaves toplevel diverged from HEAD.
+            cp_ur = subprocess.run(
+                [*m_prefix, "update-ref", "refs/heads/origin-default", remote_head],
+                capture_output=True, text=True, timeout=15, check=False, env=git_env,
+            )
+            if cp_ur.returncode != 0:
+                broker._deny(
+                    conn,
+                    f"firstmate-dashboard-deploy: mirror update-ref failed: {(cp_ur.stderr or '').strip()[:200]}",
+                    t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log,
+                )
+                return
+
+            fetch_cmd = [
+                git_bin, "--git-dir", common_dir, "--no-replace-objects",
+                "-c", "transfer.fsckObjects=true", "-c", "fetch.fsckObjects=true",
+                "-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false",
+                "-c", "extensions.worktreeConfig=false", "-c", f"core.attributesFile={os.devnull}",
+                "-c", "core.logAllRefUpdates=false", "-c", "core.sshCommand=false",
+                "-c", "protocol.ext.allow=never",
+                "fetch", "--no-tags", "--no-write-fetch-head", "--", mirror_dir, "refs/heads/origin-default",
+            ]
+            if getattr(broker, "dashboard_deploy_runner", None) is None:
+                avail_ok, avail_err = fm_push_broker.check_systemd_push_available(
+                    sudo_bin=broker.sudo_bin, systemd_run_bin=broker.systemd_run_bin
+                )
+                if not avail_ok:
+                    broker._deny(conn, f"firstmate-dashboard-deploy: systemd-run isolation unavailable ({avail_err})",
+                                 t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log)
+                    return
+                # Always bind a broker-owned minimal git config over common_dir/config (eliminates deleted-config TOCTOU).
+                fetch_cfg = os.path.join(req_dir, "fetch-git-config")
+                _atomic_write_text(
+                    fetch_cfg,
+                    MINIMAL_BARE_GIT_CONFIG.replace("bare = true", "bare = false") + "[core]\n\tlogAllRefUpdates = false\n",
+                    0o600,
+                )
+                f_env_file = os.path.join(req_dir, "fetch-env")
+                f_unset = ("GIT_SSH", "GIT_SSH_COMMAND", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT")
+                f_base = {k: v for k, v in broker.base_env.items() if k not in f_unset}
+                fm_push_broker.write_broker_env_file(
+                    f_env_file, broker.info, base_env=f_base,
+                    extra_env={"GIT_TERMINAL_PROMPT": "0", "GIT_NO_REPLACE_OBJECTS": "1",
+                               "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+                               "GIT_ALLOW_PROTOCOL": "file"},
+                    unset_env=f_unset,
+                )
+                f_unit = f"fm-dashboard-fetch-{os.getpid()}-{secrets.token_hex(4)}"
+                f_inacc = [*_sibling_pb_dirs(broker.info), *traildepot_private]
+                f_argv = fm_push_broker.build_systemd_push_argv(
+                    broker.info, fetch_cmd, cwd=toplevel, env_file=f_env_file, unit_name=f_unit,
+                    sock_dir=broker.sock_dir, config_binds=[(fetch_cfg, os.path.join(common_dir, "config"))],
+                    runtime_dir=broker.runtime_dir, timeout_s=120, env=broker.base_env,
+                    sudo_bin=broker.sudo_bin, systemd_run_bin=broker.systemd_run_bin,
+                    writable_paths=[common_dir], include_worktree_deps=False,
+                    extra_ro_binds=[(mirror_dir, mirror_dir)], extra_tmpfs=extra_tmpfs,
+                    extra_inaccessible=f_inacc, mandatory_ro_extra=[os.path.join(common_dir, "hooks")],
+                    extra_tmp_check_paths=[toplevel, common_dir, req_dir, mirror_dir], private_network=True,
+                )
+                broker._active_unit = f_unit
+                try:
+                    cp_fetch = subprocess.run(f_argv, capture_output=True, text=True, timeout=135, check=False)
+                except subprocess.TimeoutExpired:
+                    fm_push_broker._stop_systemd_unit(f_unit, sudo_bin=broker.sudo_bin, systemctl_bin=broker.systemctl_bin)
+                    broker._deny(conn, "firstmate-dashboard-deploy: object sync timed out",
+                                 t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log)
+                    return
+                except BaseException:
+                    fm_push_broker._stop_systemd_unit(f_unit, sudo_bin=broker.sudo_bin, systemctl_bin=broker.systemctl_bin)
+                    raise
+                finally:
+                    broker._active_unit = None
+            else:
+                fetch_env = {**git_env, "GIT_ALLOW_PROTOCOL": "file"}
+                cp_fetch = subprocess.run(fetch_cmd, capture_output=True, text=True, timeout=60, check=False, env=fetch_env)
+            if cp_fetch.returncode != 0:
+                broker._deny(
+                    conn,
+                    f"firstmate-dashboard-deploy: failed syncing objects to host repo: {(cp_fetch.stderr or '').strip()[:240]}",
+                    t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log,
+                )
+                return
+
+            cp_rt = subprocess.run(
+                [*priv_git_prefix, "read-tree", "-m", "-u", cur_head, full_sha],
+                capture_output=True, text=True, timeout=60, check=False, env=mirror_obj_env,
+            )
+            if cp_rt.returncode != 0:
+                broker._deny(
+                    conn,
+                    f"firstmate-dashboard-deploy: fast-forward checkout failed: {(cp_rt.stderr or cp_rt.stdout).strip()[:240]}",
+                    t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log,
+                )
+                return
+
+            branch_updated = False
+
+            def _rollback_checkout() -> None:
+                subprocess.run(
+                    [*priv_git_prefix, "read-tree", "-m", "-u", full_sha, cur_head],
+                    capture_output=True, text=True, timeout=60, check=False, env=mirror_obj_env,
+                )
+                if branch_updated:
+                    _atomic_write_in_safe_dir(
+                        common_dir, ("refs", "heads", branch), f"{cur_head}\n".encode("ascii"), 0o644,
+                        create_parents=True,
+                    )
+
+            ok_recheck, err_recheck = _validate_common_dir_for_dashboard(common_dir)
+            if not ok_recheck:
+                _rollback_checkout()
+                broker._deny(conn, f"firstmate-dashboard-deploy: {err_recheck}",
+                             t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log)
+                return
+            with open(os.path.join(priv_gitdir, "index"), "rb") as f_idx:
+                priv_idx_bytes = f_idx.read()
+            # Write index, origin ref, and HEAD BEFORE refs/heads/<branch> so refs/heads/<branch> is the final commit point.
+            for rel_parts, payload_bytes, fmode, mk_parents in (
+                (("index",), priv_idx_bytes, 0o644, False),
+                (("refs", "remotes", "origin", branch), f"{remote_head}\n".encode("ascii"), 0o644, True),
+                (("HEAD",), f"ref: refs/heads/{branch}\n".encode("ascii"), 0o644, False),
+                (("refs", "heads", branch), f"{full_sha}\n".encode("ascii"), 0o644, True),
+            ):
+                ok_w, err_w = _atomic_write_in_safe_dir(
+                    common_dir, rel_parts, payload_bytes, fmode, create_parents=mk_parents
+                )
+                if not ok_w:
+                    _rollback_checkout()
+                    broker._deny(conn, f"firstmate-dashboard-deploy: {err_w}",
+                                 t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log)
+                    return
+                if rel_parts == ("refs", "heads", branch):
+                    branch_updated = True
+
+        # Determine if npm ci is needed (missing node_modules/.package-lock.json, stamp mismatch, or lockfile diff).
+        nm_dir = os.path.join(toplevel, "node_modules")
+        nm_lock = os.path.join(nm_dir, ".package-lock.json")
+        need_npm_ci = (not os.path.isdir(nm_dir)) or (not os.path.isfile(nm_lock))
+        if not need_npm_ci:
+            ok_st, _err_st, raw_stamp = _read_plain_single_link_text(lock_stamp_path, max_bytes=128)
+            if ok_st and raw_stamp.strip() != lock_sha256:
+                need_npm_ci = True
+            elif not ok_st:
+                for prev_ref in (cur_head, old_deployed_sha):
+                    if prev_ref and prev_ref != full_sha:
+                        cp_ld = subprocess.run(
+                            [*m_prefix, "diff", "--quiet", prev_ref, full_sha, "--", "package-lock.json"],
+                            capture_output=True, text=True, timeout=15, check=False, env=git_env,
+                        )
+                        if cp_ld.returncode != 0:
+                            need_npm_ci = True
+                            break
+
+        # Fresh broker-owned read-only gitdir to bind over common_dir in Phase 0.5 and Phase 1 (eliminates live TOCTOU).
+        ro_gitdir = os.path.join(req_dir, "ro-gitdir")
+        ok_rg, err_rg = _prepare_dashboard_gitdir(
+            ro_gitdir, branch, full_sha, mirror_dir=mirror_dir, toplevel=toplevel, git_bin=git_bin, git_env=git_env
+        )
+        if not ok_rg:
+            broker._deny(conn, f"firstmate-dashboard-deploy: {err_rg}",
+                         t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log)
+            return
+
+        extra_ro_binds = [
+            (ro_gitdir, common_dir),
+            (os.path.join(mirror_dir, "objects"), os.path.join(common_dir, "objects")),
+        ]
+        extra_inaccessible = [*_sibling_pb_dirs(broker.info), mirror_dir, *traildepot_private]
+
+        phase1_unset_env = (
+            "FM_DEPLOY_BUILD", "FM_DEPLOY_GATE", "FM_DEPLOY_RESTART", "FM_OUTDIR", "FM_DIST",
+            "FM_DEFAULT_UI", "OMP_KIT_ENV", "FM_WEB_DIR", "CHROME_BIN", "PUPPETEER_CORE",
+            "BOT_INSTALL_DIR", "BOT_INSTALL_LOCK", "NODE_OPTIONS", "PYTHONPATH", "PYTHONSTARTUP",
+            "npm_config_scripts_prepend_node_path", "XDG_DATA_HOME",
+            "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        )
+        phase1_base_env = {k: v for k, v in broker.base_env.items() if k not in phase1_unset_env}
+        phase1_extra_env = {
+            "npm_config_cache": os.path.join(cache_root, "npm"),
+            "HUSKY": "0",
+            "XDG_CACHE_HOME": os.path.join(cache_root, "xdg-cache"),
+            "XDG_STATE_HOME": os.path.join(cache_root, "xdg-state"),
+            "XDG_CONFIG_HOME": os.path.join(cache_root, "xdg-config"),
+            "GIT_OPTIONAL_LOCKS": "0",
+            "GIT_NO_REPLACE_OBJECTS": "1",
+            "GIT_CONFIG_COUNT": "4",
+            "GIT_CONFIG_KEY_0": "core.hooksPath",
+            "GIT_CONFIG_VALUE_0": os.devnull,
+            "GIT_CONFIG_KEY_1": "core.fsmonitor",
+            "GIT_CONFIG_VALUE_1": "false",
+            "GIT_CONFIG_KEY_2": "extensions.worktreeConfig",
+            "GIT_CONFIG_VALUE_2": "false",
+            "GIT_CONFIG_KEY_3": "core.attributesFile",
+            "GIT_CONFIG_VALUE_3": os.devnull,
+        }
+        eff_timeout = max(int(broker.timeout_s), FIRSTMATE_DEPLOY_MIN_TIMEOUT_S)
+
+        # Phase 0.5: confined npm ci (--ignore-scripts, only node_modules + cache_root writable) when needed.
+        if need_npm_ci:
+            ok_nm, err_nm = _verify_safe_dir(toplevel, nm_dir, create=True, mode=0o755)
+            if not ok_nm:
+                broker._deny(conn, f"firstmate-dashboard-deploy: {err_nm}",
+                             t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log)
+                return
+            npm_env_file = os.path.join(req_dir, "npm-env")
+            npm_broker_env = fm_push_broker.write_broker_env_file(
+                npm_env_file, broker.info, base_env=phase1_base_env, extra_env=phase1_extra_env,
+                unset_env=phase1_unset_env,
+            )
+            npm_bin = shutil.which("npm") or "/usr/bin/npm"
+            npm_cmd = [npm_bin, "ci", "--no-audit", "--no-fund", "--ignore-scripts"]
+            npm_unit = f"fm-dashboard-npmci-{os.getpid()}-{secrets.token_hex(4)}"
+            npm_runner = getattr(broker, "npm_ci_runner", None)
+            if npm_runner is not None:
+                npm_rc = npm_runner(
+                    conn=conn, cwd=toplevel, cmd=npm_cmd, broker_env=npm_broker_env, env_file=npm_env_file,
+                    extra_ro_binds=extra_ro_binds, extra_tmpfs=extra_tmpfs, extra_inaccessible=extra_inaccessible,
+                    writable_paths=[nm_dir, cache_root], private_network=False, unit_name=npm_unit,
+                    timeout_s=eff_timeout,
+                )
+            else:
+                avail_ok, avail_err = fm_push_broker.check_systemd_push_available(
+                    sudo_bin=broker.sudo_bin, systemd_run_bin=broker.systemd_run_bin
+                )
+                if not avail_ok:
+                    broker._deny(conn, f"firstmate-dashboard-deploy: systemd-run isolation unavailable ({avail_err})",
+                                 t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log)
+                    return
+                npm_argv = fm_push_broker.build_systemd_push_argv(
+                    broker.info, npm_cmd, cwd=toplevel, env_file=npm_env_file, unit_name=npm_unit,
+                    sock_dir=broker.sock_dir, runtime_dir=broker.runtime_dir, timeout_s=eff_timeout,
+                    env=broker.base_env, sudo_bin=broker.sudo_bin, systemd_run_bin=broker.systemd_run_bin,
+                    writable_paths=[nm_dir, cache_root], include_worktree_deps=False,
+                    extra_ro_binds=extra_ro_binds, extra_tmpfs=extra_tmpfs, extra_inaccessible=extra_inaccessible,
+                    extra_tmp_check_paths=[toplevel, nm_dir, cache_root, common_dir, req_dir, mirror_dir],
+                    private_network=False,
+                )
+                broker._active_unit = npm_unit
+                try:
+                    npm_rc = fm_push_broker._stream_subprocess(
+                        npm_argv, conn, timeout_s=eff_timeout,
+                        on_cancel=lambda: fm_push_broker._stop_systemd_unit(
+                            npm_unit, sudo_bin=broker.sudo_bin, systemctl_bin=broker.systemctl_bin
+                        ),
+                    )
+                finally:
+                    broker._active_unit = None
+            if npm_rc != 0:
+                fm_push_broker._send_frame(conn, {"type": "exit", "code": int(npm_rc)})
+                _audit_allow(broker, toplevel, common_dir, argv_log, npm_rc, t0,
+                             extra={"deployed_sha": full_sha, "need_npm_ci": True, "stage": "npm-ci"})
+                return
+            _atomic_write_text(lock_stamp_path, f"{lock_sha256}\n", 0o600)
+
+        # Phase 1: PrivateNetwork=yes build + v4 parity gate. Live dist/, scripts/, bin/, src/, .git stay read-only.
+        dist_next_dir = os.path.join(toplevel, "dist.next")
+        if os.path.lexists(dist_next_dir):
+            if os.path.islink(dist_next_dir) or not os.path.isdir(dist_next_dir):
+                broker._deny(conn, f"firstmate-dashboard-deploy: unsafe dist.next: {dist_next_dir}",
+                             t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log)
+                return
+            shutil.rmtree(dist_next_dir)
+        ok_dn, err_dn = _verify_safe_dir(toplevel, dist_next_dir, create=True, mode=0o755)
+        if not ok_dn:
+            broker._deny(conn, f"firstmate-dashboard-deploy: {err_dn}",
+                         t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log)
+            return
+
+        # Vite 8 writes node_modules/.vite and node_modules/.vite-temp; Vike 0.4 writes ephemeral +config.js.build-*.mjs
+        # inside pages/. Bind an ephemeral copy of pages/ writable over toplevel/pages so host pages/ stays untouched.
+        p1_writable = [dist_next_dir, cache_root]
+        p1_extra_rw_binds: list[tuple[str, str]] = []
+        if os.path.isdir(nm_dir) and not os.path.islink(nm_dir):
+            for sub_cache in (".vite", ".vite-temp"):
+                cdir = os.path.join(nm_dir, sub_cache)
+                ok_vc, err_vc = _verify_safe_dir(nm_dir, cdir, create=True, mode=0o755)
+                if not ok_vc:
+                    broker._deny(conn, f"firstmate-dashboard-deploy: {err_vc}",
+                                 t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log)
+                    return
+                p1_writable.append(cdir)
+        pages_dir = os.path.join(toplevel, "pages")
+        if os.path.lexists(pages_dir):
+            ok_pgdir, err_pgdir = _verify_safe_dir(toplevel, pages_dir, create=False)
+            if not ok_pgdir:
+                broker._deny(conn, f"firstmate-dashboard-deploy: {err_pgdir}",
+                             t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log)
+                return
+            for dp, dns, fns in os.walk(pages_dir, followlinks=False):
+                for nm in (*dns, *fns):
+                    if os.path.islink(os.path.join(dp, nm)):
+                        broker._deny(conn, f"firstmate-dashboard-deploy: symlink inside pages/: {nm}",
+                                     t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log)
+                        return
+            req_pages = os.path.join(req_dir, "pages-rw")
+            shutil.copytree(pages_dir, req_pages, symlinks=False)
+            p1_extra_rw_binds.append((req_pages, pages_dir))
+            p1_writable.append(pages_dir)
+
+        env_file = os.path.join(req_dir, "env")
+        broker_env = fm_push_broker.write_broker_env_file(
+            env_file, broker.info, base_env=phase1_base_env, extra_env=phase1_extra_env,
+            unset_env=phase1_unset_env,
+        )
+        bash_bin = shutil.which("bash") or BASH_BIN
+        deploy_cmd = [
+            bash_bin, "-c",
+            "set -euo pipefail; npm run --silent check:app; "
+            "FM_OUTDIR=dist.next ./node_modules/.bin/vike build; "
+            "node scripts/v4-parity.mjs --dist dist.next/client",
+        ]
+        unit_name = f"fm-dashboard-deploy-{os.getpid()}-{secrets.token_hex(4)}"
+        deploy_runner = getattr(broker, "dashboard_deploy_runner", None)
+        if deploy_runner is not None:
+            rc = deploy_runner(
+                conn=conn, cwd=toplevel, cmd=deploy_cmd, broker_env=broker_env, env_file=env_file,
+                config_binds=[], extra_rw_binds=p1_extra_rw_binds, extra_ro_binds=extra_ro_binds,
+                extra_tmpfs=extra_tmpfs, extra_inaccessible=extra_inaccessible, writable_paths=p1_writable,
+                private_network=True, need_npm_ci=need_npm_ci, unit_name=unit_name, timeout_s=eff_timeout,
+            )
+        else:
+            avail_ok, avail_err = fm_push_broker.check_systemd_push_available(
+                sudo_bin=broker.sudo_bin, systemd_run_bin=broker.systemd_run_bin
+            )
+            if not avail_ok:
+                broker._deny(conn, f"firstmate-dashboard-deploy: systemd-run isolation unavailable ({avail_err})",
+                             t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log)
+                return
+            systemd_argv = fm_push_broker.build_systemd_push_argv(
+                broker.info, deploy_cmd, cwd=toplevel, env_file=env_file, unit_name=unit_name,
+                sock_dir=broker.sock_dir, runtime_dir=broker.runtime_dir, timeout_s=eff_timeout,
+                env=broker.base_env, sudo_bin=broker.sudo_bin, systemd_run_bin=broker.systemd_run_bin,
+                writable_paths=p1_writable, include_worktree_deps=False,
+                extra_rw_binds=p1_extra_rw_binds, extra_ro_binds=extra_ro_binds, extra_tmpfs=extra_tmpfs,
+                extra_inaccessible=extra_inaccessible,
+                extra_tmp_check_paths=[toplevel, dist_next_dir, cache_root, common_dir, req_dir, mirror_dir],
+                private_network=True,
+            )
+            broker._active_unit = unit_name
+            try:
+                rc = fm_push_broker._stream_subprocess(
+                    systemd_argv, conn, timeout_s=eff_timeout,
+                    on_cancel=lambda: fm_push_broker._stop_systemd_unit(
+                        unit_name, sudo_bin=broker.sudo_bin, systemctl_bin=broker.systemctl_bin
+                    ),
+                )
+            finally:
+                broker._active_unit = None
+
+        if rc != 0:
+            if os.path.isdir(dist_next_dir) and not os.path.islink(dist_next_dir):
+                shutil.rmtree(dist_next_dir, ignore_errors=True)
+            fm_push_broker._send_frame(conn, {"type": "exit", "code": int(rc)})
+            _audit_allow(broker, toplevel, common_dir, argv_log, rc, t0,
+                         extra={"deployed_sha": full_sha, "need_npm_ci": need_npm_ci, "stage": "phase1"})
+            return
+
+        # Phase 2: audit dist.next recursively, atomically swap dist, restart units, stamp DEPLOYED_SHA, verify show.
+        ok_aud, err_aud = _audit_staged_tree(dist_next_dir)
+        if not ok_aud:
+            if os.path.isdir(dist_next_dir) and not os.path.islink(dist_next_dir):
+                shutil.rmtree(dist_next_dir, ignore_errors=True)
+            broker._deny(conn, f"firstmate-dashboard-deploy: {err_aud}",
+                         t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log)
+            return
+
+        dist_dir = os.path.join(toplevel, "dist")
+        dist_prev = os.path.join(toplevel, "dist.prev")
+        for check_d in (dist_dir, dist_prev):
+            if os.path.lexists(check_d) and (os.path.islink(check_d) or not os.path.isdir(check_d)):
+                broker._deny(conn, f"firstmate-dashboard-deploy: unsafe dist target {check_d}",
+                             t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log)
+                return
+
+        units = ["firstmate-front.service"]
+        if old_deployed_sha and old_deployed_sha != full_sha:
+            cp_td = subprocess.run(
+                [*m_prefix, "diff", "--quiet", old_deployed_sha, full_sha, "--", "traildepot/"],
+                capture_output=True, text=True, timeout=15, check=False, env=git_env,
+            )
+            if cp_td.returncode == 1:
+                units = ["firstmate-trailbase.service", "firstmate-front.service"]
+            elif cp_td.returncode != 0:
+                broker._deny(
+                    conn,
+                    f"firstmate-dashboard-deploy: traildepot diff failed (rc {cp_td.returncode})",
+                    t0=t0, cwd=toplevel, common_dir=common_dir, argv=argv_log,
+                )
+                return
+
+        # Unconditionally persist old_deployed_sha into host state_root before moving dist/DEPLOYED_SHA out of dist/,
+        # so a failed restart (first broker deploy OR after an intervening manual deploy) preserves the exact prior SHA.
+        if old_deployed_sha:
+            _atomic_write_text(deployed_sha_stamp, f"{old_deployed_sha}\n", 0o600)
+
+        if os.path.exists(dist_prev):
+            shutil.rmtree(dist_prev)
+        if os.path.exists(dist_dir):
+            os.rename(dist_dir, dist_prev)
+        os.rename(dist_next_dir, dist_dir)
+
+        sc_rc, sc_out, sc_err = _run_host_systemctl(broker, ["--user", "restart", *units])
+        if sc_out:
+            _frame(conn, "stdout", sc_out)
+        if sc_err:
+            _frame(conn, "stderr", sc_err)
+        if sc_rc != 0:
+            fm_push_broker._send_frame(conn, {"type": "exit", "code": int(sc_rc)})
+            _audit_allow(broker, toplevel, common_dir, argv_log, sc_rc, t0,
+                         extra={"deployed_sha": full_sha, "restarted_units": units, "need_npm_ci": need_npm_ci,
+                                "stage": "restart"})
+            return
+
+        _atomic_write_text(os.path.join(dist_dir, "DEPLOYED_SHA"), f"{full_sha}\n", 0o644)
+        _atomic_write_text(deployed_sha_stamp, f"{full_sha}\n", 0o600)
+
+        show_args = [
+            "--user", "--no-pager",
+            "--property=Id,ActiveState,SubState,MainPID,ActiveEnterTimestamp",
+            "show", *units,
+        ]
+        show_rc, show_out, show_err = _run_host_systemctl(broker, show_args)
+        if show_out:
+            _frame(conn, "stdout", show_out)
+        if show_err:
+            _frame(conn, "stderr", show_err)
+        _frame(
+            conn, "stderr",
+            f"fm-host-gate: deployed firstmate-dashboard at {full_sha[:12]} (restarted: {' '.join(units)})\n",
+        )
+        fm_push_broker._send_frame(conn, {"type": "exit", "code": int(show_rc)})
+        _audit_allow(
+            broker, toplevel, common_dir, argv_log, show_rc, t0,
+            extra={"deployed_sha": full_sha, "restarted_units": units, "need_npm_ci": need_npm_ci, "show_rc": show_rc},
+        )
+    finally:
+        if req_dir and not os.path.islink(req_dir):
+            shutil.rmtree(req_dir, ignore_errors=True)
+        if host_lock_fd is not None:
+            os.close(host_lock_fd)
+        os.close(op_lock_fd)
+
+
+def _op_firstmate_front_systemctl(
+    broker: Any, conn: socket.socket, req: dict[str, Any], t0: float, checkouts: list[str]
+) -> None:
+    import fm_isolate
+    import fm_push_broker
+
+    action = req.get("action")
+    raw_units = req.get("units")
+    quiet = req.get("quiet", False)
+    value = req.get("value", False)
+    properties = req.get("properties") or []
+    argv_log = ["firstmate-front-systemctl", str(action), str(raw_units)]
+
+    if fm_isolate.normalize_profile(broker.profile) != "service-deploy":
+        broker._deny(
+            conn,
+            f"firstmate-front-systemctl: profile {broker.profile!r} is not allowed",
+            t0=t0, argv=argv_log,
+        )
+        return
+
+    co, common_dir = _firstmate_dashboard_scope(broker, checkouts)
+    if co is None or common_dir is None:
+        broker._deny(
+            conn,
+            "firstmate-front-systemctl: session has no authorized firstmate-dashboard checkout",
+            t0=t0, argv=argv_log,
+        )
+        return
+
+    extra_keys = set(req.keys()) - {"op", "token", "cwd", "action", "units", "quiet", "value", "properties"}
+    if extra_keys:
+        broker._deny(
+            conn,
+            f"firstmate-front-systemctl: unsupported field(s): {', '.join(sorted(extra_keys))}",
+            t0=t0, cwd=co, common_dir=common_dir, argv=argv_log,
+        )
+        return
+    if not isinstance(action, str) or action not in FIRSTMATE_SYSTEMCTL_ACTIONS:
+        broker._deny(conn, f"firstmate-front-systemctl: disallowed action {action!r}",
+                     t0=t0, cwd=co, common_dir=common_dir, argv=argv_log)
+        return
+    if (
+        not isinstance(raw_units, list)
+        or not (1 <= len(raw_units) <= 2)
+        or not all(isinstance(u, str) and u in FIRSTMATE_FRONT_UNITS for u in raw_units)
+    ):
+        broker._deny(conn, f"firstmate-front-systemctl: disallowed units {raw_units!r}",
+                     t0=t0, cwd=co, common_dir=common_dir, argv=argv_log)
+        return
+    units = list(dict.fromkeys(raw_units))
+
+    if not isinstance(quiet, bool) or (quiet and action != "is-active"):
+        broker._deny(conn, "firstmate-front-systemctl: quiet is only allowed for is-active",
+                     t0=t0, cwd=co, common_dir=common_dir, argv=argv_log)
+        return
+    if not isinstance(value, bool) or (value and action != "show"):
+        broker._deny(conn, "firstmate-front-systemctl: value is only allowed for show",
+                     t0=t0, cwd=co, common_dir=common_dir, argv=argv_log)
+        return
+    if (
+        not isinstance(properties, list)
+        or (properties and action != "show")
+        or len(properties) > len(FIRSTMATE_SHOW_ALLOWED_PROPERTIES)
+        or not all(isinstance(p, str) and p in FIRSTMATE_SHOW_ALLOWED_SET for p in properties)
+    ):
+        broker._deny(conn, "firstmate-front-systemctl: disallowed show properties",
+                     t0=t0, cwd=co, common_dir=common_dir, argv=argv_log)
+        return
+
+    if action == "is-active":
+        sc_args = ["--user", *(("--quiet",) if quiet else ()), "is-active", *units]
+    elif action == "status":
+        sc_args = ["--user", "--no-pager", "status", *units]
+    elif action == "show":
+        props = list(dict.fromkeys(properties)) if properties else list(FIRSTMATE_SHOW_ALLOWED_PROPERTIES)
+        sc_args = [
+            "--user", "--no-pager",
+            *(("--value",) if value else ()),
+            *(f"--property={p}" for p in props),
+            "show", *units,
+        ]
+    else:  # restart
+        sc_args = ["--user", "restart", *units]
+
+    lock_fd: int | None = None
+    try:
+        if action == "restart":
+            state_root = os.path.realpath(broker.state_dir)
+            os.makedirs(state_root, mode=0o700, exist_ok=True)
+            lock_path = os.path.join(state_root, "firstmate-dashboard-deploy.lock")
+            try:
+                lock_fd = _acquire_lock(lock_path, conn, timeout_s=FIRSTMATE_DEPLOY_LOCK_WAIT_S)
+            except OSError as e:
+                broker._deny(conn, f"firstmate-front-systemctl: failed to acquire lock {lock_path}: {e}",
+                             t0=t0, cwd=co, common_dir=common_dir, argv=argv_log)
+                return
+            if lock_fd is None:
+                broker._deny(conn, f"firstmate-front-systemctl: {lock_path} still held after {FIRSTMATE_DEPLOY_LOCK_WAIT_S}s",
+                             t0=t0, cwd=co, common_dir=common_dir, argv=argv_log)
+                return
+
+        sc_rc, sc_out, sc_err = _run_host_systemctl(broker, sc_args)
+    finally:
+        if lock_fd is not None:
+            os.close(lock_fd)
+
+    if action == "status":
+        if sc_out:
+            sc_out = FIRSTMATE_PASSWORD_LINE_RE.sub(r"\1 [redacted]", sc_out)
+        if sc_err:
+            sc_err = FIRSTMATE_PASSWORD_LINE_RE.sub(r"\1 [redacted]", sc_err)
+    if sc_out:
+        _frame(conn, "stdout", sc_out)
+    if sc_err:
+        _frame(conn, "stderr", sc_err)
+    fm_push_broker._send_frame(conn, {"type": "exit", "code": int(sc_rc)})
+    _audit_allow(broker, co, common_dir, argv_log, sc_rc, t0, extra={"action": action, "units": units})
+
+
 def _audit_allow(broker: Any, cwd: str, common_dir: str, argv: list[str], rc: int, t0: float,
                  extra: dict[str, Any] | None = None) -> None:
     import fm_push_broker
@@ -1845,20 +3056,15 @@ def parse_ingest_install(argv: list[str]) -> tuple[str | None, str | None, bool,
     return repo, sha, enable, None
 
 
-def _resolve_ingest_checkout(
+def _resolve_brokered_checkout(
     repo_arg: str | None,
     *,
+    marker_rel: str,
     cwd: str | None = None,
     brokered: list[str] | None = None,
     sha: str | None = None,
 ) -> tuple[str | None, str]:
-    """Map `--repo`, else the current directory, else the one fitting brokered checkout, to a brokered main checkout.
-
-    The broker reads install.sh from its trusted origin mirror at the requested commit, so the main checkout's working
-    tree does not need the file (card ingest-install-main-checkout-stale: the rig main checkout can be detached at a
-    commit older than install.sh). Without --repo or a mapped cwd, a checkout fits when its working tree has the file
-    or its object store has `<sha>:infra/openbb/rig/install.sh`; a single brokered checkout always fits.
-    """
+    """Map `--repo`, else the current directory, else the one fitting brokered checkout, to a brokered main checkout."""
     checkouts = _brokered_env() if brokered is None else [os.path.realpath(c) for c in brokered]
     mains = {os.path.realpath(os.path.join(co, ".git")): co for co in checkouts}
     git = _real_bin("git")
@@ -1877,14 +3083,14 @@ def _resolve_ingest_checkout(
                 return mains[common]
         return real
 
-    def _has_install(co: str) -> bool:
-        if os.path.isfile(os.path.join(co, INGEST_INSTALL_REL)):
+    def _has_marker(co: str) -> bool:
+        if os.path.isfile(os.path.join(co, marker_rel)):
             return True
         if not sha or not INGEST_SHA_RE.fullmatch(sha):
             return False
         cp = subprocess.run(
             [git, "--git-dir", os.path.join(co, ".git"), "-c", "core.fsmonitor=false",
-             "cat-file", "-e", f"{sha}:{INGEST_INSTALL_REL}"],
+             "cat-file", "-e", f"{sha}:{marker_rel}"],
             capture_output=True, text=True, check=False,
         )
         return cp.returncode == 0
@@ -1895,18 +3101,27 @@ def _resolve_ingest_checkout(
     cur = cwd if cwd is not None else os.getcwd()
     if cur and os.path.isdir(cur):
         mapped = _map_to_brokered(cur)
-        # Another brokered repo's checkout is no fit: its origin would be fetched into the vertex-openbb mirror.
-        if mapped in checkouts and (len(checkouts) == 1 or _has_install(mapped)):
+        if mapped in checkouts and (len(checkouts) == 1 or _has_marker(mapped)):
             return mapped, ""
 
     if len(checkouts) == 1:
         return checkouts[0], ""
-    matches = [co for co in checkouts if _has_install(co)]
+    matches = [co for co in checkouts if _has_marker(co)]
     if len(matches) == 1:
         return matches[0], ""
     if len(matches) > 1:
-        return None, "multiple brokered checkouts contain infra/openbb/rig/install.sh; pass --repo <path>"
-    return None, "no brokered checkout contains infra/openbb/rig/install.sh; pass --repo <path>"
+        return None, f"multiple brokered checkouts contain {marker_rel}; pass --repo <path>"
+    return None, f"no brokered checkout contains {marker_rel}; pass --repo <path>"
+
+
+def _resolve_ingest_checkout(
+    repo_arg: str | None,
+    *,
+    cwd: str | None = None,
+    brokered: list[str] | None = None,
+    sha: str | None = None,
+) -> tuple[str | None, str]:
+    return _resolve_brokered_checkout(repo_arg, marker_rel=INGEST_INSTALL_REL, cwd=cwd, brokered=brokered, sha=sha)
 
 
 def client_ingest_install(argv: list[str]) -> int:
@@ -1925,6 +3140,156 @@ def client_ingest_install(argv: list[str]) -> int:
     )
 
 
+def parse_firstmate_dashboard_deploy(argv: list[str]) -> tuple[str | None, str | None, str | None]:
+    """Parse `[--repo <path>] [<sha>]` (in any order). Returns `(repo, sha, err)`."""
+    repo: str | None = None
+    sha: str | None = None
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--repo":
+            if repo is not None:
+                return None, None, "duplicate --repo"
+            if i + 1 >= len(argv) or not argv[i + 1]:
+                return None, None, "missing value after --repo"
+            repo = argv[i + 1]
+            i += 2
+            continue
+        if a.startswith("--repo="):
+            if repo is not None:
+                return None, None, "duplicate --repo"
+            val = a.split("=", 1)[1]
+            if not val:
+                return None, None, "missing value after --repo="
+            repo = val
+            i += 1
+            continue
+        if a.startswith("-"):
+            return None, None, f"unknown option: {a} (usage: firstmate-dashboard-deploy [--repo <path>] [<sha>])"
+        if sha is not None:
+            return None, None, f"unexpected argument: {a}"
+        sha = a
+        i += 1
+    return repo, sha, None
+
+
+def client_firstmate_dashboard_deploy(argv: list[str]) -> int:
+    repo_arg, sha, err = parse_firstmate_dashboard_deploy(argv)
+    if err:
+        print(f"fm-isolate firstmate-dashboard-deploy: {err}", file=sys.stderr)
+        return 2
+    repo, rerr = _resolve_brokered_checkout(repo_arg, marker_rel=FIRSTMATE_DASHBOARD_DEPLOY_REL, sha=sha)
+    if rerr or repo is None:
+        print(f"fm-isolate firstmate-dashboard-deploy: {rerr}", file=sys.stderr)
+        return 2
+    import fm_push_broker
+
+    payload: dict[str, Any] = {"op": "firstmate-dashboard-deploy", "repo": repo}
+    if sha is not None:
+        payload["sha"] = sha
+    return fm_push_broker.run_push_client([], payload=payload)
+
+
+def parse_firstmate_front_systemctl(argv: list[str]) -> tuple[dict[str, Any] | None, bool, str | None]:
+    """Parse `systemctl --user ... firstmate-front|firstmate-trailbase ...`.
+
+    Returns `(payload, should_broker, err)`:
+    - `should_broker=False` only when `--user` is absent OR no argument references firstmate-front/firstmate-trailbase.
+    - `should_broker=True` with `err` refuses disallowed flags/actions/units cleanly (exit 126, never fall through).
+    """
+    has_user = "--user" in argv
+    mentions_target = any(a in FIRSTMATE_FRONT_UNIT_ALIASES for a in argv)
+    if not has_user or not mentions_target:
+        return None, False, None
+
+    quiet = False
+    value = False
+    properties: list[str] = []
+    pos: list[str] = []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in ("--user", "--no-pager"):
+            i += 1
+            continue
+        if a in ("-q", "--quiet"):
+            quiet = True
+            i += 1
+            continue
+        if a == "--value":
+            value = True
+            i += 1
+            continue
+        if a in ("-p", "--property"):
+            if i + 1 >= len(argv) or not argv[i + 1]:
+                return None, True, f"missing value after {a}"
+            raw_prop = argv[i + 1]
+            i += 2
+        elif a.startswith("--property="):
+            raw_prop = a.split("=", 1)[1]
+            i += 1
+        elif a.startswith("-p") and len(a) > 2:
+            raw_prop = a[2:]
+            i += 1
+        elif a.startswith("-"):
+            return None, True, f"disallowed systemctl option: {a}"
+        else:
+            pos.append(a)
+            i += 1
+            continue
+
+        parts = raw_prop.split(",")
+        if not parts or any(not p for p in parts):
+            return None, True, f"empty property token in {raw_prop!r}"
+        for p in parts:
+            if p not in FIRSTMATE_SHOW_ALLOWED_SET:
+                return None, True, f"disallowed systemctl show property: {p!r}"
+            if p not in properties:
+                properties.append(p)
+
+    if len(pos) < 2:
+        return None, True, "usage: systemctl --user is-active|status|show|restart firstmate-front.service|firstmate-trailbase.service"
+    action = pos[0]
+    if action not in FIRSTMATE_SYSTEMCTL_ACTIONS:
+        return None, True, f"disallowed systemctl action {action!r} (allowed: {', '.join(sorted(FIRSTMATE_SYSTEMCTL_ACTIONS))})"
+    if quiet and action != "is-active":
+        return None, True, "-q/--quiet is only allowed with is-active"
+    if (value or properties) and action != "show":
+        return None, True, "--value and -p/--property are only allowed with show"
+
+    units: list[str] = []
+    for raw_u in pos[1:]:
+        norm = FIRSTMATE_FRONT_UNIT_ALIASES.get(raw_u)
+        if norm is None:
+            return None, True, f"disallowed unit {raw_u!r} (allowed: firstmate-front.service, firstmate-trailbase.service)"
+        if norm not in units:
+            units.append(norm)
+    if not units or len(pos[1:]) > 2:
+        return None, True, "at most 2 allowed units may be specified"
+
+    payload: dict[str, Any] = {"op": "firstmate-front-systemctl", "action": action, "units": units}
+    if quiet:
+        payload["quiet"] = True
+    if value:
+        payload["value"] = True
+    if properties:
+        payload["properties"] = properties
+    return payload, True, None
+
+
+def client_firstmate_front_systemctl(argv: list[str]) -> int:
+    payload, should_broker, err = parse_firstmate_front_systemctl(argv)
+    if not should_broker:
+        sc = _real_bin("systemctl")
+        os.execv(sc, [sc, *argv])
+    if err or payload is None:
+        print(f"fm-isolate systemctl: {err}", file=sys.stderr)
+        return 126
+    import fm_push_broker
+
+    return fm_push_broker.run_push_client([], payload=payload)
+
+
 def run_host_op(kind: str, argv: list[str]) -> int:
     if kind == "git-merge":
         return client_git_merge(argv)
@@ -1932,5 +3297,9 @@ def run_host_op(kind: str, argv: list[str]) -> int:
         return client_systemd_run(argv)
     if kind == "ingest-install":
         return client_ingest_install(argv)
+    if kind == "firstmate-dashboard-deploy":
+        return client_firstmate_dashboard_deploy(argv)
+    if kind == "firstmate-front-systemctl":
+        return client_firstmate_front_systemctl(argv)
     print(f"fm-isolate host-op: unknown kind {kind!r}", file=sys.stderr)
     return 2

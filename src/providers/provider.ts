@@ -1,5 +1,5 @@
 /**
- * Card provider-logo-emoji (owner 2026-11-22, msg 1450000001010827264): a running job shows the logo of its model's
+ * Card provider-logo-emoji (owner 2026-11-22, msg 1450000001027604480): a running job shows the logo of its model's
  * maker next to the spinning gear, on the Master queue board and in the job channel name.
  * The mark follows the MODEL's maker, not the transport: antigravity-cli/claude-* is Anthropic, openrouter/openai/* is
  * OpenAI. Board rows use the custom app emojis made by scripts/make-provider-emojis.ts (ids in provider-emojis.json);
@@ -85,7 +85,7 @@ export function lastModel(text: string): string | undefined {
   return errorFallback;
 }
 
-/** Owner 2026-11-22 (msg 1450000001015021568): one mark per thinking level; "off" has no mark (owner final pick 2026-11-22). */
+/** Owner 2026-11-22 (msg 1450000001035993088): one mark per thinking level; "off" has no mark (owner final pick 2026-11-22). */
 export const THINK_MARK: Record<string, string> = { max: "🔥", xhigh: "🛰️", high: "🚀", medium: "🔆", low: "🔅", minimal: "▫️" };
 /** Owner 2026-11-22 (card board-row-emoji-polish): no mark for an unknown thinking level, and no auto-router mark. */
 export const THINK_UNKNOWN = "";

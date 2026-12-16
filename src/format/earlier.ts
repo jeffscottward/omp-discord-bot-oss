@@ -67,7 +67,7 @@ export async function runAnswers(file: string, sinceMs: number): Promise<string[
 }
 
 /**
- * Card bridge-answer-latest-only (owner 2026-11-29, msg 1450000001216348160): OMP's advisor can append a review
+ * Card bridge-answer-latest-only (owner 2026-11-29, msg 1450000001241513984): OMP's advisor can append a review
  * after the answer to the owner, and the agent then answers that review in a new turn. `omp -p` stdout holds only
  * that last (advisory-only) answer, so the owner got a reply to reviewer notes instead of his question.
  * Returns the text to post: the answer that ended the turn started by the owner's message, with one short

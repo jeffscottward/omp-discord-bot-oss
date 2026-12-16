@@ -27,7 +27,7 @@ const rec = process.env.REC;
 const name = require("node:path").basename(__filename);
 const prev = fs.existsSync(rec) ? fs.readFileSync(rec, "utf8").split("\\n").filter((l) => l && JSON.parse(l).name === name).length : 0;
 fs.appendFileSync(rec, JSON.stringify({ name, argv: process.argv.slice(2), BASE: process.env.BASE ?? null, DATA: process.env.DATA ?? null,
-  OUT: process.env.OUT ?? null, SHOT_DIR: process.env.SHOT_DIR ?? null, cwd: process.cwd() }) + "\\n");
+  OUT: process.env.OUT ?? null, SHOT_DIR: process.env.SHOT_DIR ?? null, FM_DASHBOARD_URL: process.env.FM_DASHBOARD_URL ?? null, cwd: process.cwd() }) + "\\n");
 console.log("suite " + name + " attempt " + (prev + 1));
 const plan = ${JSON.stringify(plan)};
 if (plan === "sleep") setTimeout(() => process.exit(0), 30000);
@@ -54,7 +54,7 @@ function setup(plans: Record<string, string>): Setup {
 
 function env(s: Setup, extra: Record<string, string> = {}): Record<string, string> {
   const e: Record<string, string> = { ...(process.env as Record<string, string>), HOME: s.home, OMP_KIT_ENV: "/dev/null", REC: s.rec };
-  for (const k of ["BASE", "DATA", "OUT", "SHOT_DIR", "FM_DIR", "FM_WEB_DIR", "FM_TESTS_LIVE", "BOT_INSTALL_DIR", "REPORTS_PORT",
+  for (const k of ["BASE", "DATA", "OUT", "SHOT_DIR", "FM_DIR", "FM_WEB_DIR", "FM_TESTS_LIVE", "FM_V2_SMOKE", "BOT_INSTALL_DIR", "REPORTS_PORT",
     "REPORTS_WEB_DIR", "FMDB_REPO", "FM_V4_URL", "FM_DASHBOARD_URL", "FM_TESTS_REEXEC", "OMP_NOTIFY"]) delete e[k];
   return { ...e, ...extra };
 }
@@ -313,10 +313,339 @@ process.exit(0);
     expect(readFileSync(syncLog, "utf8")).toBe("sync\n");
     const v4recs = records(s).filter((x) => x.BASE === v4 || x.argv[0]?.startsWith(v4));
     expect(v4recs).toEqual([
-      { name: "link-contract-e2e.cjs", argv: [`${v4}?tab=all`], BASE: null, DATA: null, OUT: null, SHOT_DIR: null, cwd: s.suites },
-      { name: "queued-state-e2e.cjs", argv: [], BASE: v4, DATA: "http://127.0.0.1:9/firstmate/", OUT: null, SHOT_DIR: null, cwd: s.suites },
+      { name: "link-contract-e2e.cjs", argv: [`${v4}?tab=all`], BASE: null, DATA: null, OUT: null, SHOT_DIR: null, FM_DASHBOARD_URL: null, cwd: s.suites },
+      { name: "queued-state-e2e.cjs", argv: [], BASE: v4, DATA: "http://127.0.0.1:9/firstmate/", OUT: null, SHOT_DIR: null, FM_DASHBOARD_URL: null, cwd: s.suites },
     ]);
     // The timer path still writes its state.
     expect(readFileSync(join(s.home, ".local/state/firstmate-tests/history.log"), "utf8")).toMatch(/pass=\d+ fail=0/);
+  });
+});
+
+// Helper to stub the non-e2e timer steps for testing timer live/host/v4 routing rules.
+function setupTimer(
+  plans: Record<string, string>,
+  opts: { frontActive: boolean; trailbaseActive?: boolean; hostSuites?: Record<string, string>; v2SmokePlan?: string },
+) {
+  const s = setup(plans);
+  writeFileSync(join(s.kit, "bin/fm-autoclear"), "#!/bin/sh\nexit 0\n");
+  writeFileSync(join(s.kit, "install.sh"), "#!/bin/sh\nexit 0\n");
+  chmodSync(join(s.kit, "bin/fm-autoclear"), 0o755);
+  chmodSync(join(s.kit, "install.sh"), 0o755);
+  for (const f of ["fm-unit-test.py", "sweep-notify-test.py"]) writeFileSync(join(s.suites, f), "print('ok')\n");
+  writeFileSync(join(s.suites, "lib-serve-fixture-test.cjs"), "console.log('ok');\n");
+  writeFileSync(join(s.suites, "v2-smoke.cjs"), suite(opts.v2SmokePlan ?? "pass"));
+  const fmdb = join(s.dir, "fmdb");
+  mkdirSync(join(fmdb, "scripts"), { recursive: true });
+  writeFileSync(join(fmdb, "scripts/fmdb-sync.py"), "print('sync')\n");
+  const fmDir = join(s.dir, "fm-dir");
+  mkdirSync(fmDir, { recursive: true });
+  for (const [name, plan] of Object.entries(opts.hostSuites ?? {})) writeFileSync(join(fmDir, name), suite(plan));
+  const stubBin = join(s.dir, "stubbin");
+  mkdirSync(stubBin);
+  const tbActive = opts.trailbaseActive ?? opts.frontActive;
+  writeFileSync(
+    join(stubBin, "systemctl"),
+    `#!/bin/sh
+for a in "$@"; do
+  case "$a" in
+    firstmate-front.service) exit ${opts.frontActive ? 0 : 1} ;;
+    firstmate-trailbase.service) exit ${tbActive ? 0 : 1} ;;
+  esac
+done
+exit 1
+`,
+  );
+  chmodSync(join(stubBin, "systemctl"), 0o755);
+  return { s, fmdb, fmDir, stubBin };
+}
+
+describe("firstmate-tests legacy v1 routing after v2 default flip (card firstmate-tests-v2-default-route)", () => {
+  test("front active + live mode maps /reports/firstmate variants to /v1/ for kit live + host suites while keeping FM_DASHBOARD_URL intact", () => {
+    const variants = [
+      "https://rig.ts.net/reports/firstmate/",
+      "https://rig.ts.net/reports/firstmate",
+      "https://rig.ts.net/reports/firstmate//",
+      "https://rig.ts.net/reports/firstmate/index.html",
+      "https://rig.ts.net/reports/firstmate/?tab=all",
+      "https://rig.ts.net/reports/firstmate/#frag",
+      "https://rig.ts.net/reports/firstmate/v2",
+      "https://rig.ts.net/reports/firstmate/v2/",
+      "https://rig.ts.net/reports/firstmate/v2/index.html",
+      "https://rig.ts.net/reports/firstmate/v1",
+      "https://rig.ts.net/reports/firstmate/v1/",
+    ];
+    for (const url of variants) {
+      const { s, fmdb, fmDir, stubBin } = setupTimer(
+        { "link-contract-e2e.cjs": "pass", "queued-state-e2e.cjs": "pass" },
+        { frontActive: true, trailbaseActive: false, hostSuites: { "scheduled-section-e2e.cjs": "pass" } },
+      );
+      const r = run(s, [], {
+        PATH: `${stubBin}:${process.env.PATH}`,
+        FMDB_REPO: fmdb,
+        FM_DASHBOARD_URL: url,
+        FM_TESTS_LIVE: "1",
+        FM_DIR: fmDir,
+      });
+      expect(r.code, `variant=${url}\n${r.out}\n${r.err}`).toBe(0);
+      const recs = records(s);
+      const liveKit = recs.find((x) => x.name === "link-contract-e2e.cjs");
+      const queuedKit = recs.find((x) => x.name === "queued-state-e2e.cjs");
+      const hostSuite = recs.find((x) => x.name === "scheduled-section-e2e.cjs");
+      expect(liveKit?.BASE, url).toBe("https://rig.ts.net/reports/firstmate/v1/");
+      expect(liveKit?.FM_DASHBOARD_URL, url).toBe(url);
+      expect(queuedKit?.BASE, url).toBeNull();
+      expect(hostSuite?.BASE, url).toBe("https://rig.ts.net/reports/firstmate/v1/");
+      expect(hostSuite?.FM_DASHBOARD_URL, url).toBe(url);
+    }
+  });
+
+  test("front inactive (static-only tailscale host) never rewrites /reports/firstmate/ in live or FM_TESTS_LIVE=0 host-only mode", () => {
+    for (const live of ["1", "0"]) {
+      const { s, fmdb, fmDir, stubBin } = setupTimer(
+        { "a-e2e.cjs": "pass" },
+        { frontActive: false, hostSuites: { "scheduled-section-e2e.cjs": "pass" } },
+      );
+      const url = "https://static.example.ts.net/reports/firstmate/";
+      const r = run(s, [], {
+        PATH: `${stubBin}:${process.env.PATH}`,
+        FMDB_REPO: fmdb,
+        FM_DASHBOARD_URL: url,
+        FM_TESTS_LIVE: live,
+        FM_DIR: fmDir,
+      });
+      expect(r.code, `live=${live}\n${r.out}\n${r.err}`).toBe(0);
+      const recs = records(s);
+      const kitSuite = recs.find((x) => x.name === "a-e2e.cjs");
+      const hostSuite = recs.find((x) => x.name === "scheduled-section-e2e.cjs");
+      expect(kitSuite?.BASE, `live=${live}`).toBe(live === "1" ? url : null);
+      expect(hostSuite?.BASE, `live=${live}`).toBe(url);
+    }
+  });
+
+  test("static loopback URL (unset FM_DASHBOARD_URL or :8790/firstmate/) stays without /v1/ even when front is active", () => {
+    for (const extra of [{ REPORTS_PORT: "8790" }, { FM_DASHBOARD_URL: "http://127.0.0.1:8790/firstmate/" }] as Array<Record<string, string>>) {
+      const { s, fmdb, fmDir, stubBin } = setupTimer(
+        { "a-e2e.cjs": "pass" },
+        { frontActive: true, trailbaseActive: false, hostSuites: { "scheduled-section-e2e.cjs": "pass" } },
+      );
+      const r = run(s, [], {
+        PATH: `${stubBin}:${process.env.PATH}`,
+        FMDB_REPO: fmdb,
+        FM_TESTS_LIVE: "1",
+        FM_DIR: fmDir,
+        ...extra,
+      });
+      expect(r.code, r.out + r.err).toBe(0);
+      const recs = records(s);
+      expect(recs.find((x) => x.name === "a-e2e.cjs")?.BASE).toBe("http://127.0.0.1:8790/firstmate/");
+      expect(recs.find((x) => x.name === "scheduled-section-e2e.cjs")?.BASE).toBe("http://127.0.0.1:8790/firstmate/");
+    }
+  });
+
+  test("timer v4 parity block defaults V4 to :8791/reports/firstmate/v1/ when FM_V4_URL is unset and normalizes explicit FM_V4_URL", () => {
+    const { s, fmdb, fmDir, stubBin } = setupTimer(
+      { "link-contract-e2e.cjs": "pass", "queued-state-e2e.cjs": "pass" },
+      { frontActive: true, trailbaseActive: true },
+    );
+    const r = run(s, [], {
+      PATH: `${stubBin}:${process.env.PATH}`,
+      FMDB_REPO: fmdb,
+      REPORTS_PORT: "9",
+      FM_TESTS_LIVE: "0",
+      FM_DIR: fmDir,
+    });
+    expect(r.code, r.out + r.err).toBe(0);
+    const v4Default = "http://127.0.0.1:8791/reports/firstmate/v1/";
+    const v4recs = records(s).filter((x) => x.BASE === v4Default || x.argv[0]?.startsWith(v4Default));
+    expect(v4recs).toEqual([
+      { name: "link-contract-e2e.cjs", argv: [`${v4Default}?tab=all`], BASE: null, DATA: null, OUT: null, SHOT_DIR: null, FM_DASHBOARD_URL: null, cwd: s.suites },
+      { name: "queued-state-e2e.cjs", argv: [], BASE: v4Default, DATA: "http://127.0.0.1:9/firstmate/", OUT: null, SHOT_DIR: null, FM_DASHBOARD_URL: null, cwd: s.suites },
+    ]);
+
+    const t2 = setupTimer(
+      { "link-contract-e2e.cjs": "pass", "queued-state-e2e.cjs": "pass" },
+      { frontActive: true, trailbaseActive: true },
+    );
+    const r2 = run(t2.s, [], {
+      PATH: `${t2.stubBin}:${process.env.PATH}`,
+      FMDB_REPO: t2.fmdb,
+      FM_V4_URL: "http://127.0.0.1:9/v4?x=1",
+      REPORTS_PORT: "9",
+      FM_TESTS_LIVE: "0",
+      FM_DIR: t2.fmDir,
+    });
+    expect(r2.code, r2.out + r2.err).toBe(0);
+    const v4Norm = "http://127.0.0.1:9/v4/";
+    const v4recs2 = records(t2.s).filter((x) => x.BASE === v4Norm || x.argv[0]?.startsWith(v4Norm));
+    expect(v4recs2.map((x) => ({ name: x.name, argv: x.argv, BASE: x.BASE }))).toEqual([
+      { name: "link-contract-e2e.cjs", argv: [`${v4Norm}?tab=all`], BASE: null },
+      { name: "queued-state-e2e.cjs", argv: [], BASE: v4Norm },
+    ]);
+  });
+
+  test("gate mode --v4 passes <front> verbatim even when FM_DASHBOARD_URL and FM_V4_URL are set", () => {
+    const s = setup({ "link-contract-e2e.cjs": "pass", "queued-state-e2e.cjs": "pass" });
+    const r = run(s, ["--v4", FRONT, DATA, "--suites", s.suites], {
+      FM_DASHBOARD_URL: "https://rig.ts.net/reports/firstmate/",
+      FM_V4_URL: "http://127.0.0.1:8791/reports/firstmate/v1/",
+    });
+    expect(r.code, r.out + r.err).toBe(0);
+    const recs = records(s);
+    expect(recs[0]?.argv).toEqual([`${FRONT}?tab=all`]);
+    expect(recs[1]?.BASE).toBe(FRONT);
+  });
+});
+
+describe("firstmate-tests Dashboard v2 default-route smoke wiring (card firstmate-tests-v2-smoke)", () => {
+  test("front active + live mode runs v2-smoke on /reports/firstmate/ (and /v2 variants) plus v4:v2-smoke on :8791", () => {
+    for (const url of [
+      "https://rig.ts.net/reports/firstmate/",
+      "https://rig.ts.net/reports/firstmate",
+      "https://rig.ts.net/reports/firstmate/index.html?x=1",
+      "https://rig.ts.net/reports/firstmate/v2/",
+      "https://rig.ts.net/reports/firstmate/v2",
+    ]) {
+      const { s, fmdb, fmDir, stubBin } = setupTimer(
+        { "a-e2e.cjs": "pass" },
+        { frontActive: true, trailbaseActive: true },
+      );
+      const r = run(s, [], {
+        PATH: `${stubBin}:${process.env.PATH}`,
+        FMDB_REPO: fmdb,
+        FM_DASHBOARD_URL: url,
+        FM_TESTS_LIVE: "1",
+        FM_DIR: fmDir,
+        REPORTS_PORT: "9",
+      });
+      expect(r.code, `url=${url}\n${r.out}\n${r.err}`).toBe(0);
+      expect(r.out).toContain("ok   v2-smoke\n");
+      expect(r.out).toContain("ok   v4:v2-smoke\n");
+      const v2Recs = records(s).filter((x) => x.name === "v2-smoke.cjs");
+      expect(v2Recs.map((x) => x.BASE), url).toEqual([
+        "https://rig.ts.net/reports/firstmate/",
+        "http://127.0.0.1:8791/reports/firstmate/",
+      ]);
+      expect(v2Recs[0]?.FM_DASHBOARD_URL, url).toBe(url);
+    }
+  });
+
+  test("explicit /reports/firstmate/v1/ in FM_DASHBOARD_URL skips live v2-smoke", () => {
+    const { s, fmdb, fmDir, stubBin } = setupTimer(
+      { "a-e2e.cjs": "pass" },
+      { frontActive: true, trailbaseActive: false },
+    );
+    const r = run(s, [], {
+      PATH: `${stubBin}:${process.env.PATH}`,
+      FMDB_REPO: fmdb,
+      FM_DASHBOARD_URL: "https://rig.ts.net/reports/firstmate/v1/",
+      FM_TESTS_LIVE: "1",
+      FM_DIR: fmDir,
+    });
+    expect(r.code, r.out + r.err).toBe(0);
+    expect(r.out).not.toContain("v2-smoke");
+    expect(records(s).filter((x) => x.name === "v2-smoke.cjs")).toHaveLength(0);
+  });
+
+  test("FM_V2_SMOKE=0 rollback toggle skips both v2-smoke and v4:v2-smoke while keeping legacy v1 suites running", () => {
+    const { s, fmdb, fmDir, stubBin } = setupTimer(
+      { "a-e2e.cjs": "pass" },
+      { frontActive: true, trailbaseActive: true },
+    );
+    const r = run(s, [], {
+      PATH: `${stubBin}:${process.env.PATH}`,
+      FMDB_REPO: fmdb,
+      FM_DASHBOARD_URL: "https://rig.ts.net/reports/firstmate/",
+      FM_TESTS_LIVE: "1",
+      FM_V2_SMOKE: "0",
+      FM_DIR: fmDir,
+      REPORTS_PORT: "9",
+    });
+    expect(r.code, r.out + r.err).toBe(0);
+    expect(r.out).not.toContain("v2-smoke");
+    expect(records(s).filter((x) => x.name === "v2-smoke.cjs")).toHaveLength(0);
+    expect(records(s).filter((x) => x.name === "a-e2e.cjs")).toHaveLength(2);
+  });
+
+  test("FM_TESTS_LIVE=0 with front+trailbase active skips live v2-smoke but runs v4:v2-smoke on :8791", () => {
+    const { s, fmdb, fmDir, stubBin } = setupTimer(
+      { "a-e2e.cjs": "pass" },
+      { frontActive: true, trailbaseActive: true },
+    );
+    const r = run(s, [], {
+      PATH: `${stubBin}:${process.env.PATH}`,
+      FMDB_REPO: fmdb,
+      FM_DASHBOARD_URL: "https://rig.ts.net/reports/firstmate/",
+      FM_TESTS_LIVE: "0",
+      FM_DIR: fmDir,
+      REPORTS_PORT: "9",
+    });
+    expect(r.code, r.out + r.err).toBe(0);
+    expect(r.out).not.toContain("ok   v2-smoke\n");
+    expect(r.out).toContain("ok   v4:v2-smoke\n");
+    expect(records(s).filter((x) => x.name === "v2-smoke.cjs").map((x) => x.BASE)).toEqual([
+      "http://127.0.0.1:8791/reports/firstmate/",
+    ]);
+  });
+
+  test("static-only host (FRONT_ACTIVE=0) runs neither v2-smoke nor v4:v2-smoke", () => {
+    const { s, fmdb, fmDir, stubBin } = setupTimer(
+      { "a-e2e.cjs": "pass" },
+      { frontActive: false, trailbaseActive: false },
+    );
+    const r = run(s, [], {
+      PATH: `${stubBin}:${process.env.PATH}`,
+      FMDB_REPO: fmdb,
+      FM_DASHBOARD_URL: "https://static.example.ts.net/reports/firstmate/",
+      FM_TESTS_LIVE: "1",
+      FM_DIR: fmDir,
+    });
+    expect(r.code, r.out + r.err).toBe(0);
+    expect(r.out).not.toContain("v2-smoke");
+    expect(records(s).filter((x) => x.name === "v2-smoke.cjs")).toHaveLength(0);
+  });
+
+  test("static loopback FM_DASHBOARD_URL (unset or :8790) and custom FM_V4_URL skip v2-smoke and v4:v2-smoke", () => {
+    for (const extra of [{}, { FM_DASHBOARD_URL: "http://127.0.0.1:8790/firstmate/" }] as Array<Record<string, string>>) {
+      const { s, fmdb, fmDir, stubBin } = setupTimer(
+        { "a-e2e.cjs": "pass" },
+        { frontActive: true, trailbaseActive: true },
+      );
+      const r = run(s, [], {
+        PATH: `${stubBin}:${process.env.PATH}`,
+        FMDB_REPO: fmdb,
+        FM_V4_URL: "http://127.0.0.1:9/v4?x=1",
+        FM_TESTS_LIVE: "1",
+        FM_DIR: fmDir,
+        REPORTS_PORT: "9",
+        ...extra,
+      });
+      expect(r.code, r.out + r.err).toBe(0);
+      expect(r.out).not.toContain("v2-smoke");
+      expect(records(s).filter((x) => x.name === "v2-smoke.cjs")).toHaveLength(0);
+    }
+  });
+
+  test("v2-smoke failure fails firstmate-tests with exit 1 and logs FAIL v2-smoke", () => {
+    const { s, fmdb, fmDir, stubBin } = setupTimer(
+      { "a-e2e.cjs": "pass" },
+      { frontActive: true, trailbaseActive: false, v2SmokePlan: "fail" },
+    );
+    const r = run(s, [], {
+      PATH: `${stubBin}:${process.env.PATH}`,
+      FMDB_REPO: fmdb,
+      FM_DASHBOARD_URL: "https://rig.ts.net/reports/firstmate/",
+      FM_TESTS_LIVE: "1",
+      FM_DIR: fmDir,
+    });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("FAIL v2-smoke\n");
+  });
+
+  test("gate mode --v4 never runs v2-smoke.cjs even when present in suites folder", () => {
+    const s = setup({ "a-e2e.cjs": "pass" });
+    writeFileSync(join(s.suites, "v2-smoke.cjs"), suite("fail"));
+    const r = run(s, ["--v4", FRONT, DATA, "--suites", s.suites]);
+    expect(r.code, r.out + r.err).toBe(0);
+    expect(records(s).map((x) => x.name)).toEqual(["a-e2e.cjs"]);
   });
 });

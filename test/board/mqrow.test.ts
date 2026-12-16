@@ -129,7 +129,7 @@ describe("mq-links-uniform-and-stats-audit: uniform links across every collapsib
   });
 });
 
-describe("mq-unified-rows: channel lines never wrap (owner msg 1450000001145044992)", () => {
+describe("mq-unified-rows: channel lines never wrap (owner msg 1450000001170210816)", () => {
   const { CHANNEL_LABEL_MAX } = require("../../src/board/masterqueue.ts");
   const labels = (s: string) => [...s.matchAll(/\[([^\]]*)\]\(</g)].map((m) => m[1]!);
   for (const s of ["running", "queued", "paused", "check", "blocked", "bot", "done"] as const) {

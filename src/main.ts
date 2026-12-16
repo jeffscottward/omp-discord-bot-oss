@@ -83,7 +83,7 @@ import { closedMenuContext, jevMenuJudge, matchMenuAnswer, menuCandidates, type 
 import { createShadowJudge, formatShadowCardNote, recordShadowCard, resolveAdvisorReaskTarget, runAnswerShadow, ShadowNudgeCap } from "./ask/answershadow.ts";
 import { ASK_PREFIX, AskStore, answersText, shortLabel, dropRepeatedQuestions, extractAsk, isOtherOption, lateHeader, menuTotal, recoverLine, TapBatcher, type AskPointer, type AskQuestion, type AskRelay, type AnswerVia, type LateKind } from "./ask/ask.ts";
 import { closeMoves, findMoves, menuUrl, movedLine, ONE_MENU_WINDOW_MS, stillMovable, type MenuMove } from "./ask/onemenu.ts";
-import { LocalModelChat, routeMessage } from "./providers/localmodel.ts";
+import { isReset as isLocalReset, LocalModelChat, routeMessage } from "./providers/localmodel.ts";
 import { instanceFor, LocalOmpChat, MODEL as LOCAL_OMP_MODEL, routeMessage as routeLocalOmp } from "./jobs/localomp.ts";
 import { LABEL as VENICE_LABEL, MODEL_ID as VENICE_MODEL_ID, PROVIDER as VENICE_PROVIDER, veniceProfile } from "./providers/venice.ts";
 import { DEFAULT_TOOLS as UNCENSORED_TOOLS, LABEL as UNCENSORED_LABEL, MODEL_ID as UNCENSORED_MODEL_ID, PROVIDER as UNCENSORED_PROVIDER, uncensoredProfile } from "./channels/firstmate-uncensored.ts";
@@ -92,12 +92,13 @@ import { IDLE_ARCHIVE_MIN, ThreadFollow, activeStacks, planThreadKeep } from "./
 import { ALERT_CHANNELS, AUTH_DROPS_CHANNEL_ID, BOT_ENV_FILE, channelRunOverrides, CONFIG, CONFIG_FILE, commandEnabled, DASHBOARD_BASE_URL, DEV_CHANNEL_ID, FIRSTMATE_CHANNEL_ID, FIRSTMATE_SESSION, FM_DIR, HOST_LABEL, LOCAL_MODEL_CHANNEL_ID, NEEDS_YOU_CHANNEL_ID, SESSIONS_DIR, STATE_DIR, CHANNELS, GUILD_ID, IDLE_TIMEOUT_MS, MAX_CONCURRENT, OMP_BIN, OWNER_ID, reloadChannels, RUN_TIMEOUT_MS, trusted, VOICE_CHANNEL_ID, VOICE_FALLBACK_CHANNEL_ID, VOICE_TRANSCRIPT_CHANNEL_ID, WORKING_EMOJI } from "./config.ts";
 import { formatMachineLine } from "./mirror/hostlabel.ts";
 import { answerNoteLine, askLinkLine, formatResolvedPointer, jobAskChannel, menuFallback, needsAskLink, pointerIsStale, pointerTargets, resolveAnswerAnchor, type PointerResolution } from "./ask/asklink.ts";
-import { answeredMenuIds, invalidateOwnerStepCache, isAlert, NeedsYouBoard, openMenuMsgIds, readAskSets, readItems, setOwnerStepSource, supersededSets, type BoardChannel, type MenuSource } from "./board/needsyou.ts";
+import { answeredMenuIds, invalidateOwnerStepCache, isAlert, isTradingCard, NeedsYouBoard, openMenuMsgIds, readAskSets, readItems, setOwnerStepSource, supersededSets, type BoardChannel, type MenuSource } from "./board/needsyou.ts";
 import { boardMark, loadProviderEmojis, makerOf, sessionFast, sessionModel, sessionThinking, thinkMark } from "./providers/provider.ts";
-import { herdrPlace, isMasterBoard, jobHost, MASTER_QUEUE_CHANNEL_NAME, masterFinishHooks, MasterQueueBoard, MasterQueueChannelResolver, saveMasterQueueChannelId, TITLE_MAX, parseHerdrPanes, parseHerdrTabs, queueBoxAllowed, type HerdrPane, type HerdrTab, type JobPlace, type LiveJob } from "./board/masterqueue.ts";
+import { AGE_REPOST_MS, herdrPlace, isMasterBoard, jobHost, MASTER_QUEUE_CHANNEL_NAME, masterFinishHooks, MasterQueueBoard, MasterQueueChannelResolver, saveMasterQueueChannelId, TITLE_MAX, parseHerdrPanes, parseHerdrTabs, queueBoxAllowed, type HerdrPane, type HerdrTab, type JobPlace, type LiveJob } from "./board/masterqueue.ts";
 import { FINISHED_JOBS_CHANNEL_NAME, FinishedJobsChannelResolver, FinishedJobsReporter, saveFinishedJobsChannelId, type FinishedJobsTarget } from "./board/finishedjobs.ts";
 import type { FmCard } from "./board/masterqueue-types.ts";
 import { forwardMasterQueueMessage, shouldForwardMasterQueueMessage } from "./board/master-queue-forward.ts";
+import { OwnerPromptsStore, shouldRecordOwnerPrompt, type OwnerPromptOrigin, type RecordOwnerPromptInput } from "./board/ownerprompts.ts";
 import { cancelQueuedJob } from "./jobs/cancel.ts";
 import { clearPause, HELD_FILE, holdAlert, parseDuration, pauseLine, pauseTransition, readPause, restoreHeld, resumeDigest, setPause, takeHeld } from "./ops/alertpause.ts";
 import * as pauseall from "./ops/pauseall.ts";
@@ -164,7 +165,7 @@ import { saveUsageChannelId, USAGE_CHANNEL_NAME, USAGE_TICK_MS, UsageChannel } f
 import { BILLING_REMINDERS_CHANNEL_ID, checkDueBillingReminders, loadBillingConfig, markBillingRemindersSent } from "./providers/billing.ts";
 import { pickDeletions, routeFirstmate as routeFirstmateSide, type SweepMsg } from "./channels/declutter.ts";
 import { setRgb } from "./ops/rgb.ts";
-import { fitLines, markRestarted, pendingLine, pendingRestart, recordPendingBoard, takePendingBoards } from "./jobs/pending.ts";
+import { markRestarted, pendingLine, pendingRestart, recordPendingBoard, takePendingBoards } from "./jobs/pending.ts";
 import { maskedLabelText } from "./format/links.ts";
 import { allItemIds, dashboardLine, hasChannelLink, resolvedCardId, stripTokens } from "./board/dashlink.ts";
 import { cardJobTokens, discordErrorCode, JobStartTracker, resolveCardJobChannel, shouldTrackStartMessage, type JobStartMessageLike } from "./board/jobstart.ts";
@@ -200,11 +201,17 @@ import {
 } from "./main/pickup-messages.ts";
 import {
   BOARD_RULE,
+  BOARD_SUB,
   buildStackLiveMap as buildStackLiveMapImpl,
   buildSubQueueRows,
+  collectChannelGuideTargets,
+  findNewestNonGuide,
+  fitBoardSections,
   isQueueBoardText,
-  RUNNING_JOBS_BOARD_HEADER,
+  isRunningBoardHeader,
+  runningBoardHeader,
   selectQueueBoardHeader,
+  stripBoardAges,
   toActionRows,
 } from "./main/board-helpers.ts";
 import { answeredBlockedRefs, answeredCardRefs, blockedReceipts, clearCancelledCards as clearCancelledTrackerCards, FM_BIN, ITEMS_FILE, markQueued, messageIdOf, parseCards, QUEUED_BY, responseRefs, setAnswerSource, setAppliedSink, setCardSource, setOpenMenuSource, setRefExpander } from "./board/queued.ts";
@@ -248,7 +255,7 @@ import * as models from "./providers/models.ts";
 import { LimitWatch, TICK_MS as LIMIT_TICK_MS } from "./providers/limitwatch.ts";
 import { shortAge } from "./providers/shortage.ts";
 import { postCopy, type CopyCheck, type Extras, type SourceFile } from "./format/copypost.ts";
-import { deleteOldStackCopy, FmCleaner, Ledger, linksMessage, localPromptTitle, reconcileStaleRouteNotes, routedFinished, routedNeedingTitle, routedRowShown, routedTitle, writeDeletedPage, type CardRef, type Entry as FmEntry } from "./channels/fmclean.ts";
+import { deleteOldStackCopy, FmCleaner, Ledger, linksMessage, localPromptTitle, reconcileStaleRouteNotes, routedNeedingTitle, routedTitle, writeDeletedPage, type CardRef, type Entry as FmEntry } from "./channels/fmclean.ts";
 import { buttonIds, inertButtons, systemNoteKind } from "./channels/fmsystem.ts";
 import { rateLimitLine, rateLimitUntil, RateLimited } from "./providers/ratelimit.ts";
 
@@ -558,6 +565,8 @@ function startLight(warm: WarmLight, o: { prompt: string; onText: (text: string)
 
 /** Stacks with a running, queued or blocked card job on the last 📋 Master queue refresh (card ux-stable-threads-links). */
 let boardBusyStacks = new Set<string>();
+/** Channel Guide target IDs already synced or scheduled so catalog reloads schedule only newly added channels. */
+const seenGuideTargets = new Set<string>();
 /**
  * FIRSTMATE fan-out router (owner 2026-10-23, card fm-router; src/router.ts, src/stackroute.ts): owner messages
  * in the FIRSTMATE channel go to a domain stack thread (one serial queue + one OMP session per stack); stacks run
@@ -572,6 +581,19 @@ const stackRouter = new StackRouter(routerConfig(CONFIG.router), {
   catalogFile: STACKS_FILE,
   legacyStacks: CONFIG.router?.stacks ?? [],
   busy: (s) => boardBusyStacks.has(s),
+  onThreadReady: (threadId) => {
+    seenGuideTargets.add(threadId);
+    if (client.isReady()) channelGuide.schedule(threadId);
+  },
+  onCatalogReload: () => {
+    if (!client.isReady()) return;
+    const targets = collectChannelGuideTargets(coreChannelIds(), stackRouter.tracker.threads, stackRouter.cfg.stacks);
+    for (const id of targets) {
+      if (seenGuideTargets.has(id)) continue;
+      seenGuideTargets.add(id);
+      channelGuide.schedule(id);
+    }
+  },
 });
 // Owner 2026-10-28: stacks added to the catalog (stack-add.ts, fm-spawn auto-create) route without a restart.
 setInterval(() => stackRouter.refresh(), 10_000);
@@ -1457,6 +1479,25 @@ async function authDropsTurn(msg: Message, text: string, authorId: string, reply
   const ack = await msg.reply({ content: `📨 Sent to ${to.kind === "job" ? "the job that posted this sign-in" : "FIRSTMATE"}: ${channelMention(to.channelId)}`, ...QUIET }).catch(() => undefined);
   // The conversation stays with this poster: a reply to the owner's message or to the 📨 line goes the same way (review F4).
   authPosters.record([msg.id, ack?.id], to.kind === "job" ? (pick?.poster ?? {}) : {});
+  if (shouldRecordOwnerPrompt({ authorId, ownerId: OWNER_ID, relayedOwner: true, text: safe.text, attachmentCount: attachments.length + (voice.length > 0 ? 1 : 0) })) {
+    recordOwnerPrompt({
+      id: msg.id,
+      aliases: [msg.id, note.id],
+      at: msg.createdTimestamp || Date.now(),
+      origin: "auth-drops",
+      sourceChannelId: msg.channelId,
+      sourceChannelName: promptChannelName(msg.channelId, "🔐-auth-drops"),
+      sourceUrl: msg.url,
+      text: safe.text,
+      voice: voice.length > 0,
+      attachments: attachments.map((a) => a.name),
+      forcePrivate: true,
+      destChannelId: to.channelId,
+      destChannelName: promptChannelName(to.channelId),
+      destUrl: note.url,
+      ...(pick?.poster.card ? { cardId: pick.poster.card } : {}),
+    });
+  }
   const quoted = replyRef ? await fetchQuoted(msg.channelId, replyRef) : null;
   const turn = authDropTurnText({ said: safe.text, masked: safe.masked, attachmentCount: attachments.length, url: msg.url, poster: pick?.poster ?? null, why: pick?.why ?? "none" });
   // asOwner without fromVoice: routeFirstmate() keeps a FIRSTMATE forward with FIRSTMATE's own session (no stack thread),
@@ -1684,6 +1725,48 @@ async function onVoiceTranscript(text: string): Promise<void> {
   const turn = new CallTurn(() => void voicechat.speak("One moment.").then(() => voicechat.startHold(holdTracks())).catch(() => {}));
   relayAuthors.set(note.id, OWNER_ID); // the owner's words (recentContext labels them "Jeff", not "OMP")
   voicechat.mark("turn-to-agent", { chars: text.length, channel: target.id });
+  if (shouldRecordOwnerPrompt({ authorId: OWNER_ID, ownerId: OWNER_ID, relayedOwner: true, text })) {
+    const voiceStack = target.isThread() ? stackRouter.stackByThread(target.id) : undefined;
+    const voiceParentId = target.isThread() ? target.parentId : null;
+    const voiceAlertStack = ALERT_CHANNELS[target.id]?.listen ?? (voiceParentId ? ALERT_CHANNELS[voiceParentId]?.listen : undefined);
+    const voiceParentName = target.isThread() ? target.parent?.name : undefined;
+    const voiceMirrored = mirror.resolve(target.id, voiceParentId).entry;
+    const voiceJobCard = voiceMirrored && voiceMirrored.channelId !== FIRSTMATE_CHANNEL_ID
+      ? cardForMirroredPane(voiceMirrored.paneId, voiceMirrored.tab)
+      : undefined;
+    const voiceTrading =
+      voiceStack?.name.toLowerCase() === "trading" ||
+      voiceAlertStack?.toLowerCase() === "trading" ||
+      isTradingChannel(target.id, [promptChannelName(target.id), voiceMirrored?.name, voiceParentName]) ||
+      Boolean(voiceJobCard && isTradingCard(voiceJobCard));
+    const voiceNoSummarize =
+      localOmps.has(target.id) ||
+      target.id === LOCAL_MODEL_CHANNEL_ID ||
+      CONFIG.unrestrictedChannelIds.includes(target.id) ||
+      Boolean(voiceParentId && CONFIG.unrestrictedChannelIds.includes(voiceParentId)) ||
+      Boolean(isolatedTag(models.resolveOverride(modelOverrides, target.id, voiceParentId)));
+    recordOwnerPrompt(
+      {
+        id: note.id,
+        aliases: [note.id],
+        at: note.createdTimestamp || Date.now(),
+        origin: "voice-call",
+        sourceChannelId: target.id,
+        sourceChannelName: promptChannelName(target.id),
+        sourceUrl: note.url,
+        text,
+        voice: true,
+        forcePrivate: voiceTrading,
+        ...(voiceNoSummarize ? { noSummarize: true } : {}),
+        ...(voiceStack
+          ? { stack: voiceStack.name, stackEmoji: voiceStack.emoji, destChannelId: target.id, destChannelName: `#${voiceStack.name} stack`, destUrl: note.url }
+          : voiceTrading
+            ? { stack: "trading" }
+            : {}),
+      },
+      target.id === FIRSTMATE_CHANNEL_ID,
+    );
+  }
   // Card jev-fast-router (owner 2026-11-10 20:50): with the fast path the voice front speaks at once instead;
   // handle() calls the fallback only for turns it does not speak (router skipped or failed, a joined prompt).
   const targetParentId = target.isThread() ? target.parentId : null;
@@ -3250,7 +3333,7 @@ const boardItem = (id: number, text: string) => {
 };
 /** Owner 2026-10-15: queue position as a number emoji on each waiting message (1️⃣ 2️⃣ 3️⃣ …). */
 /** Owner 2026-10-15: animated spinning ⚙️ (Twemoji artwork, app emoji from scripts/make-spin-gear.ts) while a job runs. */
-const WORKING = WORKING_EMOJI;
+const WORKING = WORKING_EMOJI.trim() || "⚙️";
 const queuedNotes = new Map<number, Message>();
 const queuedMsgs = new Map<number, { msg: Message }>();
 /**
@@ -3314,7 +3397,15 @@ const SILENT = { flags: MessageFlags.SuppressNotifications as const };
 function waitingFor(channelId: string) {
   return queue.status().queued.filter((q) => jobKeys.get(q.id) === channelId);
 }
-function renderBoard(channelId: string, recent: string[]): string {
+interface RenderedBoardPayload {
+  text: string;
+  rows: ActionRowBuilder<MessageActionRowComponentBuilder>[];
+  controlSig: string;
+  agelessSig: string;
+}
+
+/** Render board text and matching component rows from one stack snapshot (avoids double disk reads and text/button skew). */
+function renderBoardWithComponents(channelId: string, recent: string[]): RenderedBoardPayload {
   const st = queue.status();
   const mine = (id: number) => jobKeys.get(id) === channelId;
   const running = st.running.filter((r) => mine(r.id)).map((r) => `${WORKING} ${boardItem(r.id, r.preview ?? r.label)}`);
@@ -3337,26 +3428,65 @@ function renderBoard(channelId: string, recent: string[]): string {
       : [];
   const stackName = Object.entries(stackRouter.tracker.threads).find(([, id]) => id === channelId)?.[0];
   const stackSub = stackName ? buildStackSubQueue(stackName) : null;
-  const stackRunning = stackSub?.lines ?? [];
+  // Pass raw job lines (not pre-truncated stackSub.lines) so fitBoardSections owns the single `… N more` marker.
+  const stackRunning = stackSub?.jobs.map((j) => j.line) ?? [];
+  const stackJobCount = stackSub?.jobs.length ?? 0;
   const header = selectQueueBoardHeader({
     runningCount: running.length,
     waitingCount: waiting.length,
     stackRouterCount: stackLines.length,
-    stackRunningCount: stackRunning.length,
+    stackRunningCount: stackJobCount,
+    gear: WORKING,
   });
-  const lines = [BOARD_RULE, header, "———————————", ...running, ...waiting];
-  // FIRSTMATE router: the stacks' jobs run in their own threads; list them here too.
-  if (stackLines.length) lines.push("\u200b", ...stackLines);
-  if (stackRunning.length) lines.push(...(header !== RUNNING_JOBS_BOARD_HEADER ? ["\u200b", RUNNING_JOBS_BOARD_HEADER, "———————————"] : []), ...stackRunning);
-  if (!running.length && !waiting.length && !stackRunning.length) lines.push("*No messages waiting. (Herdr sessions may still be working.)*");
+  const chatLines = [...running, ...waiting, ...(stackLines.length ? ["\u200b", ...stackLines] : [])];
+  const stackHeader =
+    stackRunning.length && !isRunningBoardHeader(header)
+      ? ["\u200b", runningBoardHeader(stackJobCount, WORKING), BOARD_SUB]
+      : [];
+  const emptyNotice =
+    !running.length && !waiting.length && !stackRunning.length
+      ? ["*No messages waiting. (Herdr sessions may still be working.)*"]
+      : [];
   // Other channels' jobs also hold the restart; name them (labels start with "#channel").
   const elsewhere = [...st.running, ...st.queued].filter((r) => !mine(r.id)).map((r) => r.label.match(/^#[\w-]+/)?.[0] ?? "another channel");
   const pending = pendingLine(pendingRestart(), elsewhere, queue.draining(), holdingJobs(channelId));
-  if (pending) lines.push("\u200b", pending);
   const maint = maintLine(readMaintPause());
-  if (maint) lines.push("\u200b", maint);
-  if (recent.length) lines.push("\u200b", "🏁 **Finished**", "———————————", ...recent.slice(-5));
-  return fitLines(lines);
+  const notices = [...(pending ? ["\u200b", pending] : []), ...(maint ? ["\u200b", maint] : [])];
+  const recentBlock = recent.length ? ["\u200b", "🏁 **Finished**", BOARD_SUB, ...recent.slice(-5)] : [];
+  const footer = stackName
+    ? [BOARD_RULE, ...(DASHBOARD_BASE_URL ? [`🗂️ [Dashboard](<${DASHBOARD_BASE_URL}>)`, BOARD_RULE] : [])]
+    : [];
+
+  const text = fitBoardSections({
+    head: [BOARD_RULE, header, BOARD_SUB],
+    chatLines,
+    stackHeader,
+    stackRunning,
+    stackTotalJobs: stackJobCount,
+    emptyNotice,
+    scopedStats: stackSub?.statsLines,
+    scopedNeedsYou: stackSub?.needsYouLines,
+    notices,
+    recent: recentBlock,
+    footer,
+  });
+
+  const base: ActionRowBuilder<MessageActionRowComponentBuilder>[] = [checkRow(channelId)];
+  const rows =
+    !stackName || channelId === FIRSTMATE_CHANNEL_ID || !stackSub
+      ? base
+      : [...base, ...buildSubQueueRows(stackSub.controls)].slice(0, 5);
+  const controlSig = !stackName || channelId === FIRSTMATE_CHANNEL_ID || !stackSub ? "" : JSON.stringify(stackSub.controls);
+  return {
+    text,
+    rows,
+    controlSig,
+    agelessSig: `${stripBoardAges(text)}\n---\n${controlSig}`,
+  };
+}
+
+function renderBoard(channelId: string, recent: string[]): string {
+  return renderBoardWithComponents(channelId, recent).text;
 }
 
 /** Build live per-card telemetry map (mirror + runfeed) for a stack's Stack Sub-Queue. */
@@ -3369,6 +3499,7 @@ function buildStackSubQueue(stackName: string) {
     stack: stackName,
     cards,
     res: {
+      guild: GUILD_ID,
       job: (job) => masterJobPlace(job),
       areaStack: (area) => {
         const a = area.toLowerCase().trim();
@@ -3377,20 +3508,15 @@ function buildStackSubQueue(stackName: string) {
       },
     },
     dash: DASHBOARD_BASE_URL,
+    gear: WORKING,
     live: buildStackLiveMap(cards),
   });
 }
 
 /** Build the full component array for a queue board (Check row + Stack Sub-Queue controls, always <= 5 rows). */
 function boardComponents(channelId: string): { rows: ActionRowBuilder<MessageActionRowComponentBuilder>[]; controlSig: string } {
-  const base: ActionRowBuilder<MessageActionRowComponentBuilder>[] = [checkRow(channelId)];
-  const stackName = Object.entries(stackRouter.tracker.threads).find(([, id]) => id === channelId)?.[0];
-  if (!stackName || channelId === FIRSTMATE_CHANNEL_ID) return { rows: base, controlSig: "" };
-  const sub = buildStackSubQueue(stackName);
-  return {
-    rows: [...base, ...buildSubQueueRows(sub.controls)].slice(0, 5),
-    controlSig: JSON.stringify(sub.controls),
-  };
+  const { rows, controlSig } = renderBoardWithComponents(channelId, []);
+  return { rows, controlSig };
 }
 
 /** UX item 6: while draining, the running jobs that hold the restart (linked to their Working… message). */
@@ -3542,30 +3668,71 @@ async function handleHandoffPick(i: ChannelSelectMenuInteraction): Promise<void>
   await i.editReply({ content: await doHandoff(srcId, i.values[0] ?? "", null, msgId) });
 }
 
-/** Record an event (✅/❌/🛑 lines are kept as "finished") and re-render the board in place. */
-async function editBoard(channelId: string, line: string): Promise<void> {
-  const b = queueBoards.get(channelId);
-  if (!b) return;
-  if (/\*\*(Done|Stopped):\*\*/.test(line)) b.recent.push(line.trim().replace(/\*\*(Done|Stopped):\*\* /, ""));
-  // Let the queue settle (the finished job is removed just before onDone).
-  await new Promise((r) => setTimeout(r, 50));
-  const text = renderBoard(channelId, b.recent);
-  if (text === b.text) return;
-  // Owner 2026-10-30 (card discord-queue-own-message): no edits; post a new silent board, delete the old one.
-  if (!b.msg.channel.isSendable()) return;
-  const fresh = await b.msg.channel.send({ content: text, components: boardComponents(channelId).rows, ...QUIET }).catch((e) => (log(`board post: ${(e as Error).message}`), null));
-  if (!fresh) return; // b.text unchanged: the next call retries
-  b.text = text;
-  const old = b.msg;
-  b.msg = fresh;
-  await boardDelete(() => old.delete()).catch(() => {});
-  if (b.text.includes("Restart pending")) recordPendingBoard(STATE_DIR, channelId, b.msg.id);
-}
-
 const isBoardText = isQueueBoardText;
 const boardTimers = new Map<string, NodeJS.Timeout>();
 const boardChains = new Map<string, Promise<void>>();
 const boardFinal = new Set<string>();
+const stackBoardLastSig = new Map<string, string>();
+const stackBoardLastWriteAt = new Map<string, number>();
+const stackBoardMsg = new Map<string, Message>();
+
+function isStackThreadChannel(channelId: string): boolean {
+  return Object.values(stackRouter.tracker.threads).includes(channelId);
+}
+
+function stackBoardShouldWrite(channelId: string, agelessSig: string, now = Date.now()): boolean {
+  return stackBoardLastSig.get(channelId) !== agelessSig || now - (stackBoardLastWriteAt.get(channelId) ?? 0) >= AGE_REPOST_MS;
+}
+
+/** Record an event (✅/❌/🛑 lines are kept as "finished") and re-render the board serialized on `boardChains`. */
+async function editBoard(channelId: string, line: string): Promise<void> {
+  const b0 = queueBoards.get(channelId);
+  if (!b0) return;
+  if (/\*\*(Done|Stopped):\*\*/.test(line)) b0.recent.push(line.trim().replace(/\*\*(Done|Stopped):\*\* /, ""));
+  // Let the queue settle (the finished job is removed just before onDone).
+  const { promise: settled, resolve: onSettled } = Promise.withResolvers<void>();
+  setTimeout(onSettled, 50);
+  await settled;
+  const run = (boardChains.get(channelId) ?? Promise.resolve())
+    .then(async () => {
+      const b = queueBoards.get(channelId);
+      if (!b || !b.msg.channel.isSendable()) return;
+      const rendered = renderBoardWithComponents(channelId, b.recent);
+      const isStack = isStackThreadChannel(channelId);
+      if (rendered.text === b.text && (!isStack || !stackBoardShouldWrite(channelId, rendered.agelessSig))) return;
+      const recent = await b.msg.channel.messages.fetch({ limit: 15 }).catch(() => null);
+      const newestNonGuide = findNewestNonGuide(recent?.values() ?? [], client.user?.id, isChannelGuide);
+      if (newestNonGuide?.id === b.msg.id) {
+        const edited = await b.msg.edit({ content: rendered.text, components: rendered.rows, ...NO_PINGS }).catch(() => null);
+        if (edited) {
+          b.msg = edited;
+          b.text = rendered.text;
+          if (isStack) {
+            stackBoardMsg.set(channelId, edited);
+            stackBoardLastSig.set(channelId, rendered.agelessSig);
+            stackBoardLastWriteAt.set(channelId, Date.now());
+          }
+          if (b.text.includes("Restart pending")) recordPendingBoard(STATE_DIR, channelId, b.msg.id);
+          return;
+        }
+      }
+      const fresh = await b.msg.channel.send({ content: rendered.text, components: rendered.rows, ...QUIET }).catch((e) => (log(`board post: ${(e as Error).message}`), null));
+      if (!fresh) return; // b.text unchanged: the next call retries
+      b.text = rendered.text;
+      const old = b.msg;
+      b.msg = fresh;
+      if (isStack) {
+        stackBoardMsg.set(channelId, fresh);
+        stackBoardLastSig.set(channelId, rendered.agelessSig);
+        stackBoardLastWriteAt.set(channelId, Date.now());
+      }
+      await boardDelete(() => old.delete()).catch(() => {});
+      if (b.text.includes("Restart pending")) recordPendingBoard(STATE_DIR, channelId, b.msg.id);
+    })
+    .catch((e) => log(`board edit: ${(e as Error).message}`));
+  boardChains.set(channelId, run);
+  await run;
+}
 /** Board reprints running now; with boardTimers, /health reports them so a restart never cuts the 🏁 Finished post. */
 let boardInflight = 0;
 /** First time a reprint was requested and not yet run: a steady stream of messages must not hold the board back. */
@@ -3595,20 +3762,48 @@ async function reprintBoard(channelId: string, close: boolean, asked = Date.now(
   const b = queueBoards.get(channelId);
   if (!b || !b.msg.channel.isSendable()) return void log(`board reprint skipped: ${b ? "channel not sendable" : "no board"} close=${close}`);
   const ch = b.msg.channel;
-  b.text = renderBoard(channelId, b.recent);
+  const rendered = renderBoardWithComponents(channelId, b.recent);
+  b.text = rendered.text;
   const recent = await ch.messages.fetch({ limit: 30 }).catch((e) => (log(`board fetch: ${(e as Error).message}`), null));
   const tFetch = Date.now();
   let action = "keep";
-  // Owner 2026-10-30: the board is its own silent message; it is never edited, only replaced by a new post.
-  const bc = boardComponents(channelId);
-  const sig = `${b.text}\n---\n${bc.controlSig}`;
-  if (recent?.first()?.id === b.msg.id && b.msg.content === b.text && (!bc.controlSig || stackBoardLastSig.get(channelId) === sig)) {
-    // already the newest message with the same text and controls
+  const isStack = isStackThreadChannel(channelId);
+  const newestNonGuide = findNewestNonGuide(recent?.values() ?? [], client.user?.id, isChannelGuide);
+  if (newestNonGuide?.id === b.msg.id) {
+    const unchanged =
+      stripBoardAges(b.msg.content) === stripBoardAges(b.text) &&
+      (!isStack || !stackBoardShouldWrite(channelId, rendered.agelessSig, t0));
+    if (!unchanged) {
+      // Edit in place when only the sticky Channel Guide sits below the board (prevents delete+repost thrashing).
+      const edited = await b.msg.edit({ content: b.text, components: rendered.rows, ...NO_PINGS }).catch(() => null);
+      if (edited) {
+        action = "edit";
+        b.msg = edited;
+        if (isStack) {
+          stackBoardLastSig.set(channelId, rendered.agelessSig);
+          stackBoardLastWriteAt.set(channelId, Date.now());
+          stackBoardMsg.set(channelId, edited);
+        }
+      } else {
+        action = "post";
+        const fresh = await ch.send({ content: b.text, components: rendered.rows, ...QUIET }).catch((e) => (log(`board post: ${(e as Error).message}`), null));
+        if (fresh) {
+          if (isStack) {
+            stackBoardLastSig.set(channelId, rendered.agelessSig);
+            stackBoardLastWriteAt.set(channelId, Date.now());
+            stackBoardMsg.set(channelId, fresh);
+          }
+          { const prev = b.msg; await boardDelete(() => prev.delete()).catch(() => {}); }
+          b.msg = fresh;
+        } else action = "post-failed";
+      }
+    }
   } else {
     action = "post";
-    const fresh = await ch.send({ content: b.text, components: bc.rows, ...QUIET }).catch((e) => (log(`board post: ${(e as Error).message}`), null));
-    if (fresh && Object.values(stackRouter.tracker.threads).includes(channelId)) {
-      stackBoardLastSig.set(channelId, sig);
+    const fresh = await ch.send({ content: b.text, components: rendered.rows, ...QUIET }).catch((e) => (log(`board post: ${(e as Error).message}`), null));
+    if (fresh && isStack) {
+      stackBoardLastSig.set(channelId, rendered.agelessSig);
+      stackBoardLastWriteAt.set(channelId, Date.now());
       stackBoardMsg.set(channelId, fresh);
     }
     if (fresh) {
@@ -3646,6 +3841,7 @@ async function clearStaleBoards(msg: Message): Promise<void> {
       if (stackBoardMsg.get(msg.channelId)?.id === m.id) {
         stackBoardMsg.delete(msg.channelId);
         stackBoardLastSig.delete(msg.channelId);
+        stackBoardLastWriteAt.delete(msg.channelId);
       }
       await boardDelete(() => m.delete()).catch((e) => log(`stale board delete: ${(e as Error).message}`));
       continue;
@@ -4144,8 +4340,16 @@ async function handleTurn(
   if (asOwner && !asOwner.restored && text.startsWith("!")) return;
   if (text === "/queue" || text === "!queue") {
     const ch = msg.channelId;
-    const sent = await msg.reply({ content: renderBoard(ch, []), components: boardComponents(ch).rows, ...QUIET }).catch(() => null);
-    if (sent) queueBoards.set(ch, { msg: sent, text: sent.content, recent: [] });
+    const rendered = renderBoardWithComponents(ch, []);
+    const sent = await msg.reply({ content: rendered.text, components: rendered.rows, ...QUIET }).catch(() => null);
+    if (sent) {
+      queueBoards.set(ch, { msg: sent, text: sent.content, recent: [] });
+      if (isStackThreadChannel(ch)) {
+        stackBoardMsg.set(ch, sent);
+        stackBoardLastSig.set(ch, rendered.agelessSig);
+        stackBoardLastWriteAt.set(ch, Date.now());
+      }
+    }
     return;
   }
   if (text === "!stacks") {
@@ -4251,6 +4455,8 @@ async function handleTurn(
   if (!asOwner?.auto && !(asOwner?.restored && threadId && stackRouter.stackByThread(threadId))) lastOwnerChannelId = target.id;
 
   if (!text && msg.attachments.size === 0) return;
+  const origMsgId = msg.id;
+  let voiceSwappedAndDeleted = false;
   // Voice messages: transcribe locally, show the transcript, use it as the typed message.
   const voice = asOwner ? [] : [...msg.attachments.values()].filter((a) => isVoice(a));
   let spoken = "";
@@ -4287,7 +4493,7 @@ async function handleTurn(
     if (swap && posted) {
       // Owner 2026-11-22 (card fm-no-deletes-all): FIRSTMATE never deletes messages; skip delete to avoid fm-guard warns.
       if (msg.channelId !== FIRSTMATE_CHANNEL_ID) {
-        await msg.delete().catch((e) => log(`voice source delete: ${(e as Error).message}`));
+        await msg.delete().then(() => { voiceSwappedAndDeleted = true; }).catch((e) => log(`voice source delete: ${(e as Error).message}`));
       }
       relayAuthors.set(posted.id, authorId);
       if (relayAuthors.size > 500) relayAuthors.delete(relayAuthors.keys().next().value!);
@@ -4312,8 +4518,62 @@ async function handleTurn(
       closedMenuPick = true;
     }
   }
+  // Card mq-all-owner-prompts-log: record every genuine direct owner prompt (after ignore/control/menu filters, before routing).
+  const isFmRoot = Boolean(mirrored && !threadId && mirrored.channelId === FIRSTMATE_CHANNEL_ID);
+  if (!asOwner && shouldRecordOwnerPrompt({
+    authorId,
+    ownerId: OWNER_ID,
+    isBot: false,
+    isWebhook: Boolean(msg.webhookId),
+    isSystem: msg.system,
+    closedMenuPick,
+    text: ownerWords,
+    attachmentCount: attachments.length + (hadVoiceAttachment ? 1 : 0),
+  })) {
+    const directStack = mirrored && threadId ? stackRouter.stackByThread(threadId) : alertListen?.stack ? stackRouter.stack(alertListen.stack) : undefined;
+    const origin: OwnerPromptOrigin = isFmRoot ? "firstmate" : directStack ? "stack" : mirrored ? "job" : isDM ? "dm" : "channel";
+    const jobCard = mirrored && !directStack && !isFmRoot ? cardForMirroredPane(mirrored.paneId, mirrored.tab) : undefined;
+    const chLabel = isDM ? "DM" : promptChannelName(origChannelId, mirrored?.name ?? (r && "channelName" in r ? r.channelName : undefined));
+    const parentName = isThread && "parent" in msg.channel ? msg.channel.parent?.name : undefined;
+    const isTradingCh =
+      directStack?.name.toLowerCase() === "trading" ||
+      alertListen?.stack?.toLowerCase() === "trading" ||
+      isTradingChannel(origChannelId, [chLabel, mirrored?.name, parentName]) ||
+      Boolean(jobCard && isTradingCard(jobCard));
+    const directOverride = pinnedQwen ? models.UNRESTRICTED_MODEL : models.resolveOverride(modelOverrides, msg.channelId, parentId ?? origChannelId);
+    const noSummarize = Boolean(pinnedQwen || isolatedTag(directOverride));
+    recordOwnerPrompt(
+      {
+        id: origMsgId,
+        aliases: origMsgId !== msg.id ? [origMsgId, msg.id] : [msg.id],
+        at: msg.createdTimestamp || Date.now(),
+        origin,
+        sourceChannelId: origChannelId,
+        sourceChannelName: chLabel,
+        sourceUrl: msg.url,
+        ...(voiceSwappedAndDeleted ? { sourceDeleted: true } : {}),
+        text: ownerWords,
+        voice: hadVoiceAttachment,
+        attachments: attachments.map((a) => a.name),
+        forcePrivate: isTradingCh,
+        ...(noSummarize ? { noSummarize: true } : {}),
+        ...(directStack
+          ? { stack: directStack.name, stackEmoji: directStack.emoji, destChannelId: msg.channelId, destChannelName: `#${directStack.name} stack`, destUrl: msg.url }
+          : isTradingCh
+            ? { stack: "trading" }
+            : {}),
+        ...(!directStack && mirrored && !isFmRoot ? { destChannelId: msg.channelId, destChannelName: chLabel, destUrl: msg.url } : {}),
+        ...(jobCard ? { cardId: jobCard.id } : {}),
+      },
+      isFmRoot,
+    );
+  }
   // FIRSTMATE router (src/router.ts): a new owner message in the FIRSTMATE channel may go to a domain stack thread.
-  if (mirrored && !threadId && mirrored.channelId === FIRSTMATE_CHANNEL_ID && (await routeFirstmate(msg, text, attachments, asOwner, replyRef, parentId))) return;
+  if (isFmRoot) {
+    if (await routeFirstmate(msg, text, attachments, asOwner, replyRef, parentId)) return;
+    // Stayed in FIRSTMATE: safe to run deferred Haiku summary now that trading-stack routing did not claim it.
+    maybeSummarizeOwnerPrompt(msg.id);
+  }
   // A stack thread under FIRSTMATE: the stack's own OMP session and work folder (never the pane's session).
   const stack = mirrored && threadId ? stackRouter.stackByThread(threadId) : alertListen?.stack ? stackRouter.stack(alertListen.stack) : undefined;
   // /models override: the thread's own, else its parent channel's. Qwen (unrestricted) runs here like any other
@@ -4450,6 +4710,10 @@ async function handleTurn(
       if (fast !== "heavy") {
         text = fast.text;
         ownerWords = fast.text;
+        if (fast.joined.length > 0) {
+          const merged = ownerPrompts.mergeJoined(msg.id, fast.joined.map((m) => m.id), fast.text);
+          if (merged.merged && merged.needsSummary) void summarizeOwnerPrompt(merged.id, merged.text);
+        }
         for (const m of fast.joined) void statusReact.set(m, "➕");
       }
       // Today's path runs and nothing was said for this call turn (router skipped or failed, a joined prompt):
@@ -4965,9 +5229,16 @@ async function handleTurn(
     const place = queue.status().queued.findIndex((q) => q.id === id) + 1 || position;
     if (queueBoards.has(target.id)) await editBoard(target.id, `\n➕ **Queued:** ${maskedLabelText(preview)} (#${place} in line)`);
     else if (queueBoxAllowed(target.id, FIRSTMATE_CHANNEL_ID)) {
-      const text = renderBoard(target.id, []);
-      const sent = await target.send({ content: text, components: boardComponents(target.id).rows, ...QUIET }).catch(() => null);
-      if (sent) queueBoards.set(target.id, { msg: sent, text, recent: [] });
+      const rendered = renderBoardWithComponents(target.id, []);
+      const sent = await target.send({ content: rendered.text, components: rendered.rows, ...QUIET }).catch(() => null);
+      if (sent) {
+        queueBoards.set(target.id, { msg: sent, text: rendered.text, recent: [] });
+        if (isStackThreadChannel(target.id)) {
+          stackBoardMsg.set(target.id, sent);
+          stackBoardLastSig.set(target.id, rendered.agelessSig);
+          stackBoardLastWriteAt.set(target.id, Date.now());
+        }
+      }
     }
     if (queueBoxAllowed(target.id, FIRSTMATE_CHANNEL_ID)) keepBoardLast(target.id);
   }
@@ -5586,7 +5857,7 @@ client.once(Events.ClientReady, (c) => {
   };
   // Card job-status-last: keep the status card the last message (debounced move, stray cards deleted).
   // Card status-board-loop: the 📋 Master queue (FIRSTMATE) and ⏳ Queue boxes stay below the card; they never move it.
-  const staysBelow = (content: string): boolean => isMasterBoard(content) || isBoardText(content);
+  const staysBelow = (content: string): boolean => isMasterBoard(content) || isBoardText(content) || isChannelGuide(content);
   statusKeeper = new StatusKeeper({
     log,
     staysBelow,
@@ -5936,30 +6207,27 @@ function relaxStackThread(name: string, id: string): void {
  * not archive it (opts.busy). When its last card job ends, the stack is transient again: the router archives the
  * thread after its 90 s grace (unless a chat job runs there) and the thread is back on the 1-hour auto-archive.
  */
-const stackBoardLastSig = new Map<string, string>();
-const stackBoardMsg = new Map<string, Message>();
 function refreshStackSubQueueInPlace(stackName: string, threadId: string): void {
   if (threadId === FIRSTMATE_CHANNEL_ID) return;
-  const existing = queueBoards.get(threadId);
-  const text = renderBoard(threadId, existing?.recent ?? []);
-  const { rows, controlSig } = boardComponents(threadId);
-  const sig = `${text}\n---\n${controlSig}`;
-  if (stackBoardLastSig.get(threadId) === sig) return;
   const ch = client.channels.cache.get(threadId);
   if (!ch?.isThread() || ch.archived || !ch.isSendable()) return;
-  stackBoardLastSig.set(threadId, sig);
   const run = (boardChains.get(threadId) ?? Promise.resolve())
     .then(async () => {
+      const existing = queueBoards.get(threadId);
+      const rendered = renderBoardWithComponents(threadId, existing?.recent ?? []);
+      if (!stackBoardShouldWrite(threadId, rendered.agelessSig)) return;
       const target = queueBoards.get(threadId)?.msg ?? stackBoardMsg.get(threadId);
       if (target) {
-        const edited = await target.edit({ content: text, components: rows, ...NO_PINGS }).catch(() => null);
+        const edited = await target.edit({ content: rendered.text, components: rendered.rows, ...NO_PINGS }).catch(() => null);
         if (edited) {
           const qb = queueBoards.get(threadId);
           if (qb && qb.msg.id === target.id) {
             qb.msg = edited;
-            qb.text = text;
+            qb.text = rendered.text;
           }
           stackBoardMsg.set(threadId, edited);
+          stackBoardLastSig.set(threadId, rendered.agelessSig);
+          stackBoardLastWriteAt.set(threadId, Date.now());
           return;
         }
         stackBoardMsg.delete(threadId);
@@ -5967,32 +6235,32 @@ function refreshStackSubQueueInPlace(stackName: string, threadId: string): void 
       const recent = await ch.messages.fetch({ limit: 15 }).catch(() => null);
       const boards = [...(recent?.values() ?? [])].filter((m) => m.author.id === client.user?.id && isBoardText(m.content));
       if (boards[0]) {
-        const edited = await boards[0].edit({ content: text, components: rows, ...NO_PINGS }).catch(() => null);
+        const edited = await boards[0].edit({ content: rendered.text, components: rendered.rows, ...NO_PINGS }).catch(() => null);
         if (edited) {
           const qb = queueBoards.get(threadId);
           if (qb) {
             qb.msg = edited;
-            qb.text = text;
+            qb.text = rendered.text;
           }
           stackBoardMsg.set(threadId, edited);
+          stackBoardLastSig.set(threadId, rendered.agelessSig);
+          stackBoardLastWriteAt.set(threadId, Date.now());
           return;
         }
       }
-      const fresh = await ch.send({ content: text, components: rows, ...QUIET }).catch((e) => (log(`stack subqueue post ${stackName}: ${(e as Error).message}`), null));
-      if (!fresh) {
-        stackBoardLastSig.delete(threadId);
-        return;
-      }
+      const fresh = await ch.send({ content: rendered.text, components: rendered.rows, ...QUIET }).catch((e) => (log(`stack subqueue post ${stackName}: ${(e as Error).message}`), null));
+      if (!fresh) return;
       const qb = queueBoards.get(threadId);
       if (qb) {
         qb.msg = fresh;
-        qb.text = text;
+        qb.text = rendered.text;
       }
       stackBoardMsg.set(threadId, fresh);
+      stackBoardLastSig.set(threadId, rendered.agelessSig);
+      stackBoardLastWriteAt.set(threadId, Date.now());
       for (const old of boards) await boardDelete(() => old.delete()).catch(() => {});
     })
     .catch((e) => {
-      stackBoardLastSig.delete(threadId);
       log(`stack subqueue refresh ${stackName}: ${(e as Error).message}`);
     });
   boardChains.set(threadId, run);
@@ -6000,49 +6268,41 @@ function refreshStackSubQueueInPlace(stackName: string, threadId: string): void 
 
 function syncStackThreadBoard(stackName: string, threadId: string, busy: boolean): void {
   if (threadId === FIRSTMATE_CHANNEL_ID) return;
-  const existing = queueBoards.get(threadId);
-  const { rows, controlSig } = boardComponents(threadId);
-  if (existing) {
-    const next = renderBoard(threadId, existing.recent);
-    const sig = `${next}\n---\n${controlSig}`;
-    if (next === existing.text && stackBoardLastSig.get(threadId) === sig) return;
-    // Let reprintBoard be the sole writer of stackBoardLastSig on successful post so control-only diffs apply and failures retry.
-    const run = (boardChains.get(threadId) ?? Promise.resolve())
-      .then(() => reprintBoard(threadId, false))
-      .catch((e) => log(`stack board sync ${stackName}: ${(e as Error).message}`));
-    boardChains.set(threadId, run);
-    return;
-  }
-  const ch = client.channels.cache.get(threadId);
-  if (!ch?.isThread() || ch.archived || !ch.isSendable()) return;
-  const text = renderBoard(threadId, []);
-  const sig = `${text}\n---\n${controlSig}`;
-  if (stackBoardLastSig.get(threadId) === sig) return;
-  if (!stackBoardLastSig.has(threadId) && !busy) return;
-  stackBoardLastSig.set(threadId, sig);
   const run = (boardChains.get(threadId) ?? Promise.resolve())
     .then(async () => {
-      if (queueBoards.has(threadId)) return;
+      const existing = queueBoards.get(threadId);
+      if (existing) {
+        const rendered = renderBoardWithComponents(threadId, existing.recent);
+        if (stripBoardAges(rendered.text) === stripBoardAges(existing.text) && !stackBoardShouldWrite(threadId, rendered.agelessSig)) return;
+        await reprintBoard(threadId, false);
+        return;
+      }
+      const ch = client.channels.cache.get(threadId);
+      if (!ch?.isThread() || ch.archived || !ch.isSendable()) return;
+      const rendered = renderBoardWithComponents(threadId, []);
+      if (!stackBoardShouldWrite(threadId, rendered.agelessSig)) return;
+      if (!stackBoardLastSig.has(threadId) && !busy) return;
       const recent = await ch.messages.fetch({ limit: 15 }).catch(() => null);
       const boards = [...(recent?.values() ?? [])].filter((m) => m.author.id === client.user?.id && isBoardText(m.content));
-      if (boards[0] && recent?.first()?.id === boards[0].id) {
-        const edited = await boards[0].edit({ content: text, components: rows, ...NO_PINGS }).catch(() => null);
+      const newestNonGuide = findNewestNonGuide(recent?.values() ?? [], client.user?.id, isChannelGuide);
+      if (boards[0] && newestNonGuide?.id === boards[0].id) {
+        const edited = await boards[0].edit({ content: rendered.text, components: rendered.rows, ...NO_PINGS }).catch(() => null);
         if (edited) {
           stackBoardMsg.set(threadId, edited);
+          stackBoardLastSig.set(threadId, rendered.agelessSig);
+          stackBoardLastWriteAt.set(threadId, Date.now());
           return;
         }
       }
       if (!boards.length && !busy) return;
-      const fresh = await ch.send({ content: text, components: rows, ...QUIET }).catch((e) => (log(`stack board post ${stackName}: ${(e as Error).message}`), null));
-      if (!fresh) {
-        stackBoardLastSig.delete(threadId);
-        return;
-      }
+      const fresh = await ch.send({ content: rendered.text, components: rendered.rows, ...QUIET }).catch((e) => (log(`stack board post ${stackName}: ${(e as Error).message}`), null));
+      if (!fresh) return;
       stackBoardMsg.set(threadId, fresh);
+      stackBoardLastSig.set(threadId, rendered.agelessSig);
+      stackBoardLastWriteAt.set(threadId, Date.now());
       for (const old of boards) await boardDelete(() => old.delete()).catch(() => {});
     })
     .catch((e) => {
-      stackBoardLastSig.delete(threadId);
       log(`stack board sync ${stackName}: ${(e as Error).message}`);
     });
   boardChains.set(threadId, run);
@@ -6079,6 +6339,8 @@ const threadFollow = new ThreadFollow({
       // Owner 2026-11-07: never reopen an idle stack thread just to add the owner (threads stay transient).
       if (!active) return false;
       await ch.setArchived(false, "stack has a running job");
+      seenGuideTargets.add(id);
+      channelGuide.schedule(id);
     }
     await ch.members.add(OWNER_ID);
     return true;
@@ -6116,7 +6378,7 @@ const finishedJobsChannel = new FinishedJobsChannelResolver({
   createChannel: async () => {
     const fm = FIRSTMATE_CHANNEL_ID ? await client.channels.fetch(FIRSTMATE_CHANNEL_ID).catch(() => null) : null;
     const guild = await client.guilds.fetch(GUILD_ID);
-    const parent = (fm && "parentId" in fm && fm.parentId) ? fm.parentId : "1450000000247463936";
+    const parent = (fm && "parentId" in fm && fm.parentId) ? fm.parentId : "1450000000264241152";
     const position = fm && "position" in fm && typeof fm.position === "number" ? fm.position + 1 : undefined;
     const ch = await guild.channels.create({
       name: FINISHED_JOBS_CHANNEL_NAME,
@@ -6137,6 +6399,54 @@ const finishedJobsChannel = new FinishedJobsChannelResolver({
   },
   log,
 });
+/** Card routed-rows-short & mq-all-owner-prompts-log: Haiku key + unified owner-prompts store. */
+const routedKey = ompAnthropicKey(OMP_BIN);
+const ownerPrompts = new OwnerPromptsStore({
+  ledgerFile: join(STATE_DIR, "owner-prompts.jsonl"),
+  exportFile: process.env.OMP_FM_PROMPTS ?? join(FM_DIR, "prompts.json"),
+  stacks: () => stackRouter.cfg.stacks,
+  onChange: (urgent) => {
+    masterQueue?.schedule(urgent ? 4_000 : 5_000, false);
+  },
+  log,
+});
+function promptChannelName(channelId: string, fallback?: string): string | undefined {
+  if (fallback) return fallback === "DM" || fallback.startsWith("#") ? fallback : `#${fallback}`;
+  const cached = client.channels.cache.get(channelId) as { name?: string } | undefined;
+  return cached?.name ? `#${cached.name}` : undefined;
+}
+function cardForMirroredPane(paneId?: string, tab?: string): FmCard | undefined {
+  if (!paneId && !tab) return undefined;
+  const cards = readCards(ITEMS_FILE);
+  if (!cards) return undefined;
+  return cards.find((c) => {
+    const jobs = Array.isArray(c.job) ? c.job : typeof c.job === "string" ? c.job.split(",") : [];
+    return jobs.some((j) => {
+      const t = j.trim();
+      return (paneId && t === paneId) || (tab && t === tab);
+    });
+  });
+}
+async function summarizeOwnerPrompt(primaryId: string, expectedText: string): Promise<boolean> {
+  const existing = ownerPrompts.get(primaryId);
+  if (!existing || existing.id !== primaryId || existing.private || existing.noSummarize || existing.origin === "auth-drops") return false;
+  if (existing.text !== expectedText) return false;
+  const summary = await summarizeRouted(expectedText, { keyFn: routedKey });
+  if (!summary) return false;
+  return ownerPrompts.setSummary(primaryId, summary, expectedText);
+}
+function maybeSummarizeOwnerPrompt(anyMsgId: string): void {
+  const existing = ownerPrompts.get(anyMsgId);
+  if (!existing || existing.private || existing.noSummarize || existing.origin === "auth-drops" || existing.summary) return;
+  const singleLine = existing.text.replace(/\s+/g, " ").trim();
+  if (!singleLine || (/^(\(|Attachment:)/.test(singleLine) && existing.attachmentCount)) return;
+  if (!/https?:\/\/[^\s>]+/i.test(singleLine) && singleLine.length <= 30) return;
+  void summarizeOwnerPrompt(existing.id, existing.text);
+}
+function recordOwnerPrompt(input: RecordOwnerPromptInput, deferSummary = false): void {
+  const res = ownerPrompts.record(input);
+  if (!deferSummary && res.needsSummary) void summarizeOwnerPrompt(res.entry.id, res.entry.text);
+}
 const masterQueue = (FIRSTMATE_CHANNEL_ID || masterQueueChannelId)
   ? new MasterQueueBoard({
       getChannel: async () => {
@@ -6157,8 +6467,8 @@ const masterQueue = (FIRSTMATE_CHANNEL_ID || masterQueueChannelId)
       // Owner 2026-11-03: no context lines on the Master queue (neither FIRSTMATE nor stacks).
       notice: () => [maintLine(readMaintPause(), Date.now()), pauseLine(readPause(), Date.now())].filter(Boolean).join("\n"),
       // Card fm-autogrind (owner 2026-11-07): "🤖 auto-started N" daily line below 🏁 Finished.
-      // Card fm-clean-channel G11: "📨 Routed:" rows below it (never force a repost by themselves).
-      summary: () => [autogrindLine(readAutogrind(), DASHBOARD_BASE_URL), (() => { const cards = readCards(ITEMS_FILE) as { id: string; s?: string; src?: unknown; q?: unknown }[] | null; return fmCleaner?.lastRoutedLine((name) => stackRouter.stack(name)?.emoji, (e) => routedFinished(e, cards, mentionGone), (e) => e.copyUrl ?? fmLink(e.channelId, e.id)) ?? ""; })()].filter(Boolean).join("\n"),
+      // Card mq-all-owner-prompts-log: last 5 genuine owner prompts + clickable link to full prompts log.
+      summary: () => [autogrindLine(readAutogrind(), DASHBOARD_BASE_URL), ownerPrompts.lastPromptsLine(DASHBOARD_BASE_URL, (name) => stackRouter.stack(name)?.emoji)].filter(Boolean).join("\n"),
       components: (meta?: MasterToggleMeta, section?: ToggleSection | null, includeControls = true) => {
         // Owner 2026-11-01: show ⏸️ Pause all only while work runs (bot jobs or running cards); ▶️ Resume all while paused.
         // Test allowlist pause (card pause-all-live-button-check) also shows ▶️.
@@ -6205,15 +6515,29 @@ const masterQueue = (FIRSTMATE_CHANNEL_ID || masterQueueChannelId)
       },
     })
   : null;
-// Card finished-jobs-channel (owner 2026-12-09): sticky Channel Guide footer at the bottom of the 5 core channels.
+// Card finished-jobs-channel (owner 2026-12-09) & stack-board-mq-format-and-channel-guide (owner 2026-12-15):
+// sticky Channel Guide footer at the bottom of the 5 core channels plus every active stack thread and stack channel.
+const coreChannelIds = (): string[] =>
+  [masterQueueChannelId, FIRSTMATE_CHANNEL_ID, finishedJobsChannelId, usageChannelId, AUTH_DROPS_CHANNEL_ID].filter(Boolean);
 const channelGuide = new ChannelGuideBoard({
-  getChannelIds: () => [masterQueueChannelId, FIRSTMATE_CHANNEL_ID, finishedJobsChannelId, usageChannelId, AUTH_DROPS_CHANNEL_ID].filter(Boolean),
+  getChannelIds: coreChannelIds,
+  getTargetChannelIds: () => collectChannelGuideTargets(coreChannelIds(), stackRouter.tracker.threads, stackRouter.cfg.stacks),
   getChannel: async (id) => {
-    const ch = await client.channels.fetch(id).catch(() => null);
-    return ch?.isSendable() && "messages" in ch ? (ch as unknown as ChannelGuideTarget) : null;
+    const cached = client.channels.cache.get(id);
+    const isCoreOrMapped =
+      coreChannelIds().includes(id) || stackRouter.cfg.stacks.some((s) => s.channelIds.includes(id));
+    // Active threads are populated in cache at GUILD_CREATE; avoid wasted REST fetches for archived stack threads.
+    if (!cached && !isCoreOrMapped) return null;
+    const ch = cached ?? (await client.channels.fetch(id).catch(() => null));
+    if (!ch?.isSendable() || !("messages" in ch)) return null;
+    if (ch.isThread() && (ch.archived || ch.locked)) return null;
+    return ch as unknown as ChannelGuideTarget;
   },
   botId: () => client.user?.id,
   quietFlags: MessageFlags.SuppressNotifications,
+  debounceMs: 2200,
+  maxWaitMs: 4500,
+  syncDelayMs: 250,
   log,
 });
 /** Job id -> its reply thread in an alert channel; archived 90 s after its last job ends (owner 2026-10-23). */
@@ -6451,16 +6775,14 @@ function fmTrackLocal(msg: Message, jobId: number, o: { owner: boolean; reply: b
   const row = o.owner ? localPromptTitle(o.text, { reply: o.reply, menu: o.menu, at: msg.createdTimestamp, private: privateText(o.text, stackRouter.cfg.stacks) }) : { title: "", private: false };
   // A private (financial) row carries its neutral label as the summary: no owner words stored, no summarizer call.
   const rowFields = row.title ? { title: row.title, ...(row.private ? { summary: row.title } : {}) } : {};
-  const summarize = () => { if (row.title && !row.private) void summarizeRoutedRow(msg.id, o.text, false); };
   const known = fmCleaner.d.ledger.get(msg.id);
   if (fmNoTrack.has(msg.id) || fmCleaner.resolve(msg.id)) {
     // Judge-failed (held) or restored: keep the entry and its state; only add a missing title.
     if (!fmNoTrack.has(msg.id)) fmCleaner.setJob(msg.id, jobId);
-    if (row.title && known?.kind === "owner-local" && !known.title && fmCleaner.update(msg.id, rowFields)) summarize();
+    if (row.title && known?.kind === "owner-local" && !known.title) fmCleaner.update(msg.id, rowFields);
     return;
   }
   fmCleaner.track({ id: msg.id, kind: "owner-local", channelId: msg.channelId, pairId: msg.id, replyTo: msg.reference?.messageId, jobId, jobState: "queued", ...rowFields });
-  summarize();
 }
 /** FIRSTMATE answer parts of a tracked turn: same pair, due 30 min after the last part. */
 function fmAnswerPosted(targetId: string, replyTo: Message | undefined, ids: string[]): void {
@@ -6488,24 +6810,10 @@ function fmJobSettled(jobId: number, state: "done" | "failed" | "stopped"): void
   for (const e of fmCleaner.d.ledger.all()) if (e.jobId === jobId && e.kind === "owner-local" && e.state === "tracked" && e.dueAt === undefined) fmCleaner.update(e.id, { dueAt: Date.now() + CONFIG.fmClean.quickAnswerMs });
   void fmCleaner.sweep();
 }
-/** Card routed-rows-short: cache a 3-6 word Haiku summary for one routed row; the row refreshes with the next board post. */
-const routedKey = ompAnthropicKey(OMP_BIN);
-async function summarizeRoutedRow(id: string, text: string, force = true): Promise<boolean> {
-  const summary = await summarizeRouted(text, { keyFn: routedKey });
-  if (!summary || !fmCleaner) return false;
-  const ok = fmCleaner.update(id, { summary });
-  // Routed rows never force a repost on their own; a new summary reaches the board with the next refresh.
-  // Card mq-routed-list-gaps: a FIRSTMATE-kept prompt (force=false) already shows by its title with the job's own
-  // board refresh; its summary waits for the next refresh, so a late summary never adds a write.
-  if (ok) masterQueue?.schedule(5_000, force);
-  return ok;
-}
-
 /** A routed copy: record the owner message (+ its route note). Incomplete copy = held for good + one alert. */
-function fmTrackRouted(msg: Message, s: StackDef, copy: Message, copyUrl: string, check: CopyCheck | undefined, noteId?: string, received = false, copyPartIds?: string[]): void {
+function fmTrackRouted(msg: Message, s: StackDef, copy: Message, copyUrl: string, check: CopyCheck | undefined, noteId?: string, received = false, copyPartIds?: string[], body?: string): void {
   if (!fmCleaner || msg.channelId !== FIRSTMATE_CHANNEL_ID || !check || msg.createdTimestamp < FM_SINCE) return;
-  fmCleaner.track({ id: msg.id, kind: "owner-routed", channelId: msg.channelId, stack: s.name, title: routedTitle(msg.content, 300), copyUrl, copyId: copy.id, copyOk: check.ok, ...(noteId ? { noteId } : {}), ...(copyPartIds?.length ? { copyPartIds } : {}), replyTo: msg.reference?.messageId, ...(received ? { jobState: "running" as const } : {}), ...(check.ok ? {} : { state: "held" as const, held: check.reason }) });
-  void summarizeRoutedRow(msg.id, msg.content);
+  fmCleaner.track({ id: msg.id, kind: "owner-routed", channelId: msg.channelId, stack: s.name, title: routedTitle(body ?? msg.content, 300), copyUrl, copyId: copy.id, copyOk: check.ok, ...(noteId ? { noteId } : {}), ...(copyPartIds?.length ? { copyPartIds } : {}), replyTo: msg.reference?.messageId, ...(received ? { jobState: "running" as const } : {}), ...(check.ok ? {} : { state: "held" as const, held: check.reason }) });
   if (noteId) fmCleaner.track({ id: noteId, kind: "route-note", channelId: msg.channelId, stack: s.name, copyId: copy.id, copyUrl, ...(received ? { jobState: "done" as const } : {}) });
   if (!check.ok) fmAlert(`Your message stays in FIRSTMATE: its copy is incomplete (${check.reason}). Copy: ${copyUrl}`);
 }
@@ -6661,6 +6969,15 @@ async function fmReroute(i: ButtonInteraction | StringSelectMenuInteraction): Pr
         },
       };
     },
+  });
+  ownerPrompts.updateDestination(id, {
+    aliases: made.parts.map((m) => m.id),
+    stack: target.name,
+    stackEmoji: target.emoji,
+    destChannelId: made.canonical.channelId,
+    destChannelName: `#${target.name} stack`,
+    destUrl: copyUrl,
+    cardId: null,
   });
   const attachments = made.parts.flatMap((m) => [...m.attachments.values()].map((a) => ({ name: a.name ?? "file", url: a.url })));
   void handle(own(made.canonical), { authorId: OWNER_ID, text: body, attachments, restored: true, live: true }).catch((err) => log(`fm-clean: reroute handle: ${(err as Error).message}`));
@@ -6851,8 +7168,17 @@ async function forwardToStack(msg: Message, s: StackDef, d: RouteDecision, body:
     log(`router: forward to ${s.name} failed, FIRSTMATE keeps it: ${(e as Error).message}`);
     return false;
   }
+  ownerPrompts.updateDestination(msg.id, {
+    aliases: made ? made.parts.map((m) => m.id) : [copy.id],
+    stack: s.name,
+    stackEmoji: s.emoji,
+    destChannelId: copy.channelId,
+    destChannelName: `#${s.name} stack`,
+    destUrl: copy.url,
+  });
+  maybeSummarizeOwnerPrompt(msg.id);
   if (made) {
-    fmTrackRouted(msg, s, copy, fmLink(copy.channelId, copy.id), made.check, stackRouter.routedFor(copy.id)?.note?.id, false, made.parts.map((m) => m.id));
+    fmTrackRouted(msg, s, copy, fmLink(copy.channelId, copy.id), made.check, stackRouter.routedFor(copy.id)?.note?.id, false, made.parts.map((m) => m.id), body);
     // The job reads the copy's files (the original's go with it).
     const copied = made.parts.flatMap((m) => [...m.attachments.values()].map((a) => ({ name: a.name ?? "file", url: a.url })));
     if (copied.length) attachments = copied;
@@ -6923,9 +7249,20 @@ async function forwardToJob(msg: Message, s: StackDef, job: OpenJob, by: string,
     } else await t?.send({ content: `📨 [Follow-up](<${msg.url}>) → existing job \`${job.id}\`: ${channelMention(job.channelId)}`, ...QUIET }).catch(() => {});
   }
   stackRouter.remember([msg.id, note?.id, copy.id, ...(canonical?.parts.map((m) => m.id) ?? [])], s.name);
+  ownerPrompts.updateDestination(msg.id, {
+    aliases: [copy.id, ...(made?.parts.map((m) => m.id) ?? []), ...(canonical?.parts.map((m) => m.id) ?? [])],
+    stack: s.name,
+    stackEmoji: s.emoji,
+    destChannelId: job.channelId,
+    destChannelName: promptChannelName(job.channelId),
+    destUrl: copy.url,
+    cardId: job.id,
+    forcePrivate: Boolean(job.trading || isTradingChannel(job.channelId, [promptChannelName(job.channelId)])),
+  });
+  maybeSummarizeOwnerPrompt(msg.id);
   if (made && canonical) {
     const check: CopyCheck = !made.check.ok ? made.check : canonical.check;
-    fmTrackRouted(msg, s, canonical.copy, fmLink(canonical.copy.channelId, canonical.copy.id), check, note?.id, true, canonical.parts.map((m) => m.id));
+    fmTrackRouted(msg, s, canonical.copy, fmLink(canonical.copy.channelId, canonical.copy.id), check, note?.id, true, canonical.parts.map((m) => m.id), body);
     const copied = made.parts.flatMap((m) => [...m.attachments.values()].map((a) => ({ name: a.name ?? "file", url: a.url })));
     if (copied.length) attachments = copied;
   }
@@ -6997,6 +7334,7 @@ async function handleJobRouteButton(i: ButtonInteraction): Promise<void> {
   if (!ok) await forwardToStack(p.msg, p.s, p.d, p.body, p.attachments, p.asOwner, p.replyRef);
 }
 client.once(Events.ClientReady, () => {
+  ownerPrompts.flush();
   if (fmCleaner) {
     // Card fm-clean-channel: finish pending deletes from before the restart, then sweep every sweepMs.
     log(`fm-clean: ${CONFIG.fmClean.enabled ? "on" : "off (deletes stopped)"}; ledger ${fmCleaner.d.ledger.all().length} entries`);
@@ -7008,7 +7346,7 @@ client.once(Events.ClientReady, () => {
       tick();
       setInterval(tick, CONFIG.fmClean.sweepMs);
     }, 15_000);
-    // Owner 2026-11-14 (msg 1450000000767557632): routed rows show the owner's text; routes recorded before the
+    // Owner 2026-11-14 (msg 1450000000784334848): routed rows show the owner's text; routes recorded before the
     // title field get it once from their copy (header line dropped).
     void (async () => {
       let filled = 0;
@@ -7020,12 +7358,16 @@ client.once(Events.ClientReady, () => {
         const title = m ? routedTitle(m.content.split("\n").slice(1).join("\n")) : "";
         if (title && fmCleaner.update(e.id, { title })) filled++;
       }
-      // Card routed-rows-short: rows shown on the board without a cached summary get one (from the stored title).
-      const shown = fmCleaner!.d.ledger.all().filter((e) => routedRowShown(e) && e.title && !e.summary).sort((a, b) => b.at - a.at).slice(0, 5);
-      for (const e of shown) if (await summarizeRoutedRow(e.id, e.title!)) filled++;
-      log(`fm-clean: routed titles filled ${filled}`);
-      // Routed rows never force a repost on their own; new titles must reach the board once.
-      if (filled) masterQueue?.schedule(5_000, true);
+      // Card mq-all-owner-prompts-log: seed empty owner-prompts store from historical fmCleaner rows & flush initial prompts.json.
+      const seeded = ownerPrompts.seedFromFmCleaner(fmCleaner.d.ledger.all(), (ch, id) => fmLink(ch, id));
+      ownerPrompts.flush();
+      for (const e of ownerPrompts.recent(5)) {
+        if (!e.private && !e.noSummarize && e.origin !== "auth-drops" && !e.summary && e.title && e.text.length > 30) {
+          if (await summarizeOwnerPrompt(e.id, e.text)) filled++;
+        }
+      }
+      log(`fm-clean: routed titles filled ${filled} (owner-prompts seeded ${seeded}, total ${ownerPrompts.size})`);
+      if (filled || seeded) masterQueue?.schedule(5_000, false);
     })().catch((err) => log(`fm-clean: routed titles: ${(err as Error).message}`));
     // Card orphan-pr-omp-discord-bot-267: repair historical stale FIRSTMATE route-notes whose owner moved stacks.
     void reconcileStaleRouteNotes({
@@ -7063,6 +7405,9 @@ client.once(Events.ClientReady, () => {
     needsYou.start();
   }
   setTimeout(() => {
+    for (const id of collectChannelGuideTargets(coreChannelIds(), stackRouter.tracker.threads, stackRouter.cfg.stacks)) {
+      seenGuideTargets.add(id);
+    }
     void channelGuide.syncAll().then((res) => {
       log(`channel-guide initial sync: ${JSON.stringify(res)}`);
     });
@@ -7188,7 +7533,7 @@ async function editCopyMenus(c: { channelId: string; messageIds?: Record<string,
 }
 /**
  * Card delete-answered-pointers (owner 2026-11-05,
- * https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000461373440): delete the recorded
+ * https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000478150656): delete the recorded
  * pointer messages ("❓ Open question in", "⏳ Still waiting") of every set that is answered or closed. Bot's own
  * messages only. Runs after each answer and every minute (covers button picks, typed replies, copies, cancel, sweep).
  */
@@ -7391,6 +7736,12 @@ client.on(Events.MessageReactionAdd, (r, user) => {
 client.on(Events.MessageReactionRemove, (r, user) => {
   void ownerDoneReaction(r, user.id, false).catch((e) => log(`react-done: ${(e as Error).message}`));
 });
+client.on(Events.ThreadUpdate, (oldThread, newThread) => {
+  if (oldThread.archived && !newThread.archived && channelGuide.isTargetChannel(newThread.id)) {
+    seenGuideTargets.add(newThread.id);
+    channelGuide.schedule(newThread.id);
+  }
+});
 client.on(Events.MessageCreate, (msg) => {
   if (needsYou && msg.channelId === FIRSTMATE_CHANNEL_ID) needsYou.onMessage(msg);
   // Cards master-queue-auto-forward-firstmate & forward-finished-jobs-usage-to-firstmate:
@@ -7435,6 +7786,31 @@ client.on(Events.MessageCreate, (msg) => {
         transcribe,
         isIbkrInstruction: (t) => pauseall.isIbkrInstruction(t),
         onIbkrYield: (t) => ibkrYield(t),
+        onForwarded: (ev) => {
+          if (!shouldRecordOwnerPrompt({ authorId: ev.authorId, ownerId: OWNER_ID, relayedOwner: true, text: ev.text, attachmentCount: ev.attachments.length + (ev.voice ? 1 : 0) })) return;
+          recordOwnerPrompt(
+            {
+              id: ev.sourceMessageId,
+              aliases: [ev.sourceMessageId, ev.movedMsg.id],
+              at: msg.createdTimestamp || Date.now(),
+              origin: "forwarded",
+              sourceChannelId: ev.sourceChannelId,
+              sourceChannelName: promptChannelName(ev.sourceChannelId),
+              sourceUrl: ev.deletedOriginal ? ev.movedMsg.url : msg.url,
+              sourceDeleted: ev.deletedOriginal,
+              movedMessageId: ev.movedMsg.id,
+              movedUrl: ev.movedMsg.url,
+              text: ev.text,
+              voice: ev.voice,
+              attachments: ev.attachments.map((a) => a.name),
+              ...(isolatedTag(models.resolveOverride(modelOverrides, FIRSTMATE_CHANNEL_ID, null)) ? { noSummarize: true } : {}),
+              destChannelId: FIRSTMATE_CHANNEL_ID,
+              destChannelName: promptChannelName(FIRSTMATE_CHANNEL_ID, "👷-firstmate"),
+              destUrl: ev.movedMsg.url,
+            },
+            true,
+          );
+        },
         resolveTagReply: (t) => {
           const ta = parseTagAsk(t);
           return ta ? tagReplyFromDisk(ta) : undefined;
@@ -7462,13 +7838,50 @@ client.on(Events.MessageCreate, (msg) => {
   const lo = localOmps.get(msg.channelId);
   if (lo) {
     const ompRoute = routeLocalOmp({ channelId: msg.channelId, authorId: msg.author.id, bot: msg.author.bot }, msg.channelId, OWNER_ID);
-    if (ompRoute === "local-omp" && msg.content.trim()) lo.handle(msg.content).catch((e) => log(`local-omp: ${(e as Error).message}`));
+    if (ompRoute === "local-omp" && msg.content.trim()) {
+      const isPrivateLocalChannel = CONFIG.veniceChannelIds.includes(msg.channelId) || CONFIG.uncensoredChannelIds.includes(msg.channelId);
+      if (!isPrivateLocalChannel && !isLocalReset(msg.content) && shouldRecordOwnerPrompt({ authorId: msg.author.id, ownerId: OWNER_ID, isBot: msg.author.bot, isWebhook: Boolean(msg.webhookId), isSystem: msg.system, text: msg.content })) {
+        recordOwnerPrompt({
+          id: msg.id,
+          aliases: [msg.id],
+          at: msg.createdTimestamp || Date.now(),
+          origin: "channel",
+          sourceChannelId: msg.channelId,
+          sourceChannelName: promptChannelName(msg.channelId),
+          sourceUrl: msg.url,
+          text: msg.content,
+          noSummarize: true,
+          destChannelId: msg.channelId,
+          destChannelName: promptChannelName(msg.channelId),
+          destUrl: msg.url,
+        });
+      }
+      lo.handle(msg.content).catch((e) => log(`local-omp: ${(e as Error).message}`));
+    }
     return;
   }
   // 🧠-local-model: this channel never reaches OMP/Claude. Owner → local model; everyone else is ignored.
   const route = routeMessage({ channelId: msg.channelId, authorId: msg.author.id, bot: msg.author.bot }, LOCAL_MODEL_CHANNEL_ID, OWNER_ID);
   if (route !== "other") {
-    if (route === "local" && msg.content.trim()) localModel.handle(msg.content).catch((e) => log(`local-model: ${(e as Error).message}`));
+    if (route === "local" && msg.content.trim()) {
+      if (!isLocalReset(msg.content) && shouldRecordOwnerPrompt({ authorId: msg.author.id, ownerId: OWNER_ID, isBot: msg.author.bot, isWebhook: Boolean(msg.webhookId), isSystem: msg.system, text: msg.content })) {
+        recordOwnerPrompt({
+          id: msg.id,
+          aliases: [msg.id],
+          at: msg.createdTimestamp || Date.now(),
+          origin: "channel",
+          sourceChannelId: msg.channelId,
+          sourceChannelName: promptChannelName(msg.channelId),
+          sourceUrl: msg.url,
+          text: msg.content,
+          noSummarize: true,
+          destChannelId: msg.channelId,
+          destChannelName: promptChannelName(msg.channelId),
+          destUrl: msg.url,
+        });
+      }
+      localModel.handle(msg.content).catch((e) => log(`local-model: ${(e as Error).message}`));
+    }
     return;
   }
   if (!(msg.author.id === client.user?.id && (isBoardText(msg.content) || isMasterBoard(msg.content) || isChannelGuide(msg.content)))) keepBoardLast(msg.channelId);
@@ -7477,6 +7890,22 @@ client.on(Events.MessageCreate, (msg) => {
   const tagAsk = msg.author.id === OWNER_ID ? parseTagAsk(msg.content) : undefined;
   const tagText = tagAsk ? tagReplyFromDisk(tagAsk) : undefined;
   if (tagText) {
+    if (shouldRecordOwnerPrompt({ authorId: msg.author.id, ownerId: OWNER_ID, isBot: msg.author.bot, isWebhook: Boolean(msg.webhookId), isSystem: msg.system, text: msg.content })) {
+      recordOwnerPrompt({
+        id: msg.id,
+        aliases: [msg.id],
+        at: msg.createdTimestamp || Date.now(),
+        origin: msg.channelId === FIRSTMATE_CHANNEL_ID ? "firstmate" : "channel",
+        sourceChannelId: msg.channelId,
+        sourceChannelName: promptChannelName(msg.channelId),
+        sourceUrl: msg.url,
+        text: msg.content,
+        noSummarize: true,
+        destChannelId: msg.channelId,
+        destChannelName: promptChannelName(msg.channelId),
+        destUrl: msg.url,
+      });
+    }
     void msg.reply({ content: tagText.slice(0, 1990), ...NO_PINGS }).catch((e) => log(`tag reply: ${(e as Error).message}`));
     return;
   }
@@ -8994,6 +9423,23 @@ if (shortcutConfigured()) {
         // The note carries the owner's own words: "Jeff" in recent context, and a 📋 Routed row (card mq-routed-list-gaps).
         relayAuthors.set(note.id, OWNER_ID);
         if (relayAuthors.size > 500) relayAuthors.delete(relayAuthors.keys().next().value!);
+        if (shouldRecordOwnerPrompt({ authorId: OWNER_ID, ownerId: OWNER_ID, relayedOwner: true, text })) {
+          recordOwnerPrompt(
+            {
+              id: note.id,
+              aliases: [note.id],
+              at: note.createdTimestamp || Date.now(),
+              origin: "shortcut",
+              sourceChannelId: target.id,
+              sourceChannelName: promptChannelName(target.id, "👷-firstmate"),
+              sourceUrl: note.url,
+              text,
+              voice: Boolean(voice),
+              ...(isolatedTag(models.resolveOverride(modelOverrides, target.id, null)) ? { noSummarize: true } : {}),
+            },
+            target.id === FIRSTMATE_CHANNEL_ID,
+          );
+        }
         void handle(note, { authorId: OWNER_ID, text }).catch((e) => log(`shortcut handle: ${(e as Error).message}`));
         await new Promise((r) => setTimeout(r, 300)); // let it enqueue
         const busy = queue.status().running.some((r) => jobKeys.get(r.id) === target.id);
@@ -9046,6 +9492,7 @@ const shutdown = (sig: string) => {
   serveCheckAbort?.abort();
   const st = queue.status();
   saveQueueState(STATE_DIR, savedJobs.freeze(queue.peekNextId(), [...st.running, ...st.queued]));
+  ownerPrompts.flush();
   botMachines.stopAll();
   server.stop(true);
   sandboxServer?.stop(true);

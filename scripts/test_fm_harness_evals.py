@@ -312,7 +312,7 @@ class TestHarnessEvals(unittest.TestCase):
         (sdir / "stack-discord").mkdir(parents=True)
         (sdir / "firstmate").mkdir(parents=True)
         (sdir / "firstmate.old-12345").mkdir(parents=True)
-        (sdir / "1450000001048576000").mkdir(parents=True)
+        (sdir / "1450000001069547520").mkdir(parents=True)
 
         # Bloated Claude router (>= 180K)
         (sdir / "stack-discord" / "s1.jsonl").write_text(
@@ -351,7 +351,7 @@ class TestHarnessEvals(unittest.TestCase):
             encoding="utf-8",
         )
         # Non-router channel with > 180K context -> NOT in bloated_routers
-        (sdir / "1450000001048576000" / "c1.jsonl").write_text(
+        (sdir / "1450000001069547520" / "c1.jsonl").write_text(
             json.dumps({
                 "type": "message",
                 "message": {
@@ -648,7 +648,7 @@ class TestLeadCurve(unittest.TestCase):
         write_session(self.routers / "firstmate" / "in.jsonl", [(1.0, 1000)])
         write_session(self.routers / "firstmate" / "old.jsonl", [(1.0, 1000)], mtime=NOW_EPOCH - 40 * 86400)
         write_session(self.routers / "firstmate" / "future.jsonl", [(1.0, 1000)], mtime=NOW_EPOCH + 3 * 86400)
-        write_session(self.routers / "1450000001048576000" / "job.jsonl", [(1.0, 1000)])  # non-router channel
+        write_session(self.routers / "1450000001069547520" / "job.jsonl", [(1.0, 1000)])  # non-router channel
         write_session(self.routers / "firstmate.old-1" / "arch.jsonl", [(1.0, 1000)])  # archived folder
         write_session(self.panes / "-proj" / "sub" / "subagent.jsonl", [(1.0, 1000)])  # subagent transcript
         write_session(self.panes / "-proj" / "p.jsonl", [(1.0, 1000)])

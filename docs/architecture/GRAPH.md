@@ -4,29 +4,29 @@
 
 ## Summary
 
-- **Source modules:** 222
-- **Internal dependency edges:** 612
+- **Source modules:** 223
+- **Internal dependency edges:** 622
 - **Circular dependency SCCs:** 0
-- **Files > 500 lines:** 42
+- **Files > 500 lines:** 43
 
 ## Domain Clusters
 
 | Cluster | Modules | Total Lines |
 |---|---:|---:|
-| `src` | 5 | 10505 |
+| `src` | 5 | 10952 |
 | `src/ask` | 21 | 6712 |
-| `src/board` | 24 | 7977 |
+| `src/board` | 25 | 9163 |
 | `src/channels` | 12 | 2309 |
 | `src/core` | 5 | 3902 |
 | `src/format` | 17 | 3349 |
 | `src/jobs` | 25 | 8012 |
 | `src/machines` | 9 | 4493 |
-| `src/main` | 4 | 977 |
+| `src/main` | 4 | 1187 |
 | `src/mirror` | 12 | 3462 |
 | `src/ops` | 18 | 3964 |
 | `src/pfeed` | 10 | 1729 |
 | `src/providers` | 14 | 2837 |
-| `src/router` | 10 | 3596 |
+| `src/router` | 10 | 3605 |
 | `src/runtime` | 5 | 2051 |
 | `src/security` | 12 | 2514 |
 | `src/skilleval` | 8 | 3625 |
@@ -42,37 +42,37 @@ None (0 strongly connected components of size > 1).
 |---|---:|---:|---:|
 | `src/config.ts` | 31 | 3 | 559 |
 | `src/core/turbo-log.ts` | 19 | 2 | 825 |
+| `src/security/redact.ts` | 18 | 1 | 73 |
 | `src/format/mention.ts` | 17 | 0 | 57 |
-| `src/security/redact.ts` | 17 | 1 | 73 |
-| `src/router/router.ts` | 14 | 4 | 903 |
+| `src/router/router.ts` | 15 | 4 | 903 |
 | `src/ask/ask.ts` | 13 | 5 | 1048 |
-| `src/board/masterqueue-types.ts` | 9 | 5 | 311 |
+| `src/board/masterqueue-types.ts` | 11 | 5 | 313 |
 | `src/core/redact.ts` | 9 | 1 | 679 |
 | `src/mirror/hostlabel.ts` | 9 | 1 | 73 |
+| `src/security/secrets.ts` | 9 | 1 | 76 |
 | `src/board/needsyou.ts` | 8 | 6 | 957 |
 | `src/core/model-resolver.ts` | 8 | 0 | 632 |
 | `src/jobs/heartbeat.ts` | 8 | 6 | 659 |
 | `src/providers/shortage.ts` | 8 | 0 | 12 |
-| `src/security/secrets.ts` | 8 | 1 | 76 |
 | `src/ask/reask.ts` | 7 | 0 | 428 |
 
 ## Top Orchestrators (Fan-Out)
 
 | Module | Fan-Out | Fan-In | Lines |
 |---|---:|---:|---:|
-| `src/main.ts` | 150 | 0 | 9081 |
-| `src/board/masterqueue-render.ts` | 21 | 2 | 822 |
+| `src/main.ts` | 151 | 0 | 9528 |
+| `src/board/masterqueue-render.ts` | 21 | 1 | 833 |
 | `src/mirror/mirror.ts` | 17 | 2 | 1758 |
 | `src/http.ts` | 13 | 2 | 713 |
-| `src/board/masterqueue.ts` | 12 | 7 | 784 |
+| `src/board/stackqueue.ts` | 12 | 2 | 416 |
 | `src/format/outbound.ts` | 12 | 3 | 650 |
+| `src/board/masterqueue.ts` | 11 | 6 | 783 |
 | `src/jobs/omp.ts` | 11 | 3 | 1354 |
 | `src/main/pane-inspect.ts` | 11 | 1 | 381 |
 | `src/machines/registry.ts` | 9 | 2 | 871 |
 | `src/runtime/bot-machines.ts` | 9 | 1 | 285 |
 | `src/board/mainblocker.ts` | 8 | 2 | 597 |
-| `src/board/stackqueue.ts` | 8 | 2 | 271 |
-| `src/router/stackroute.ts` | 8 | 1 | 517 |
+| `src/router/stackroute.ts` | 8 | 1 | 526 |
 | `src/router/fastroute.ts` | 7 | 4 | 931 |
 | `src/board/needsyou.ts` | 6 | 8 | 957 |
 
@@ -80,25 +80,26 @@ None (0 strongly connected components of size > 1).
 
 | Module | Lines |
 |---|---:|
-| `src/main.ts` | 9081 |
+| `src/main.ts` | 9528 |
 | `src/mirror/mirror.ts` | 1758 |
 | `src/jobs/omp.ts` | 1354 |
 | `src/jobs/jobqueue.ts` | 1165 |
 | `src/ask/ask.ts` | 1048 |
 | `src/core/session-store.ts` | 1023 |
 | `src/board/needsyou.ts` | 957 |
+| `src/board/ownerprompts.ts` | 953 |
 | `src/router/fastroute.ts` | 931 |
 | `src/router/router.ts` | 903 |
 | `src/jobs/sessioncmds.ts` | 897 |
 | `src/machines/registry.ts` | 871 |
 | `src/voice/voicechat.ts` | 868 |
 | `src/ask/answershadow.ts` | 861 |
+| `src/board/masterqueue-render.ts` | 833 |
 | `src/core/turbo-log.ts` | 825 |
-| `src/board/masterqueue-render.ts` | 822 |
 | `src/ops/tailscale-serve.ts` | 808 |
 | `src/skilleval/loop.ts` | 803 |
 | `src/runtime/observability-http.ts` | 786 |
-| `src/board/masterqueue.ts` | 784 |
+| `src/board/masterqueue.ts` | 783 |
 | `src/ops/aar-queue.ts` | 756 |
 | `src/channels/fmclean.ts` | 750 |
 | `src/board/queued.ts` | 744 |
@@ -120,5 +121,5 @@ None (0 strongly connected components of size > 1).
 | `src/format/links.ts` | 546 |
 | `src/machines/run-turn.machine.ts` | 538 |
 | `src/security/secretdrop.ts` | 532 |
-| `src/router/stackroute.ts` | 517 |
+| `src/router/stackroute.ts` | 526 |
 | `src/ask/decider.ts` | 514 |

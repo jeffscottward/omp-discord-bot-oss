@@ -1,6 +1,6 @@
 /**
  * One-time FIRSTMATE history sweep (owner 2026-11-14, card fm-clean-channel; choice "📦 Archive first, then delete",
- * https://discord.com/channels/1450000000008388608/1450000000738197504/1450000000759169024).
+ * https://discord.com/channels/1450000000008388608/1450000000754974720/1450000000775946240).
  * Pure plan: which old FIRSTMATE messages stay, which are deleted, and which are first copied to the archive channel.
  * scripts/fm-history-sweep.ts does the Discord calls.
  */
@@ -29,7 +29,7 @@ export type HCtx = {
   present?: Set<string>;
   /** A control whose target is gone (Stop of an ended job, a closed pane, Crown login while Crown is off). */
   deadControl?: (customId: string, at: number, text: string) => boolean;
-  /** Owner 2026-11-15 (msg 1450000000830472192): FIRSTMATE keeps only the live Master queue and still-open asks.
+  /** Owner 2026-11-15 (msg 1450000000847249408): FIRSTMATE keeps only the live Master queue and still-open asks.
    *  Every other message is copied, then deleted, whatever it answers. Needs archive mode. */
   all?: { liveBoard: Set<string>; keepIds: Set<string>; keepAfter: number };
 };
@@ -54,7 +54,7 @@ export function keepReason(m: HMsg, c: Pick<HCtx, "linked" | "inLedger" | "deadC
   if (m.components?.length && !inertButtons(buttonIds(m.components), !c.linked.has(m.id), c.deadControl && ((id) => c.deadControl!(id, Date.parse(m.timestamp), m.content ?? "")))) return "menu-or-buttons";
   if (c.linked.has(m.id)) return "card-linked";
   if (isAlert(t)) return "alert";
-  if (isMasterBoard(t) || t.startsWith("⏳ **Queue") || /^⚙️ \*\*Running jobs\*\*(?:\n|$)/.test(t) || t.startsWith("━━━━━━━━━━━━━━━━━━━━")) return "board";
+  if (isMasterBoard(t) || t.startsWith("⏳ **Queue") || /^(?:<a?:\w+:\d+>|⚙️?) \*\*Running(?: jobs)?\*\*(?: \(\d+\))?(?:\n|$)/.test(t) || t.startsWith("━━━━━━━━━━━━━━━━━━━━")) return "board";
   return null;
 }
 

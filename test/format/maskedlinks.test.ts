@@ -18,7 +18,7 @@ test("splitMessage (bot answers) applies the guard", () => {
   expect(badMaskedLabels(splitMessage("see [🧩 Card](<https://x>)").join("\n"))).toEqual([]);
 });
 
-// Lint: no hard-coded masked link in src may put an emoji in its label (owner 2026-11-07, msg 1450000000482344960).
+// Lint: no hard-coded masked link in src may put an emoji in its label (owner 2026-11-07, msg 1450000000499122176).
 test("no source literal has an emoji inside a masked-link label", () => {
   const dir = join(import.meta.dir, "../../src");
   const bad: string[] = [];

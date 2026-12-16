@@ -5,7 +5,7 @@
 # with kit/dashboard/fixtures, or (live mode) read the live page and replace its data in the browser only.
 # Usage: firstmate-tests [--alert] [--live]
 #   --alert  after 3 consecutive failed runs, post once per incident to the alerts channel ($OMP_NOTIFY, default fm-notify) + a recovery notice.
-#   --live   browser tests read the live dashboard ($FM_DASHBOARD_URL). Default: FM_TESTS_LIVE=1 in kit.env.
+#   --live   browser tests read the live dashboard ($FM_DASHBOARD_URL; maps /reports/firstmate[/] to /v1/ for legacy v1 suites and runs v2-smoke / v4:v2-smoke on /reports/firstmate/ while firstmate-front.service is active; FM_V2_SMOKE=0 skips v2 smoke). Default: FM_TESTS_LIVE=1 in kit.env.
 # v4 mode (card bot-firstmate-tests-v4-runner, plan docs/firstmate-tests-v4-runner/plan.md): the shared runner for the
 # v4 browser suites. firstmate-dashboard scripts/v4-parity.mjs calls it, so the suite run rules live only here.
 #   firstmate-tests --v4 <front> <data> [--suites <dir>] [--only <a,b>] [--timeout <s>] [--out <dir>] [-- <before command...>]
@@ -17,7 +17,7 @@
 #   --out <dir> keeps v4.log and the per-suite OUT/SHOT_DIR folders (shots/<suite>) there after the run.
 #   Callers detect this mode by reading the file (never by running an older release): marker line below.
 # firstmate-tests-v4-protocol: 1
-# Settings: ~/.config/omp-discord/kit.env (FM_DIR, FM_DASHBOARD_URL, FM_TESTS_LIVE, OMP_NOTIFY, PUPPETEER_CORE, CHROME_BIN).
+# Settings: ~/.config/omp-discord/kit.env (FM_DIR, FM_DASHBOARD_URL, FM_V4_URL, FM_TESTS_LIVE, FM_V2_SMOKE, OMP_NOTIFY, PUPPETEER_CORE, CHROME_BIN).
 set -u
 
 # Read kit.env (KEY=VALUE). A variable that is already set in the environment wins.
@@ -229,28 +229,60 @@ t lib-serve-fixture node "$TESTS/lib-serve-fixture-test.cjs"
 [ -f "$HERE/prwatch-test.py" ] && t fm-prwatch python3 "$HERE/prwatch-test.py"
 FMDB_REPO="${FMDB_REPO:-$HOME/Github/tools/firstmate-dashboard}"
 [ -f "$FMDB_REPO/scripts/fmdb-sync-test.py" ] && t fmdb-sync-unit python3 "$FMDB_REPO/scripts/fmdb-sync-test.py"
+# Card firstmate-tests-v2-default-route: /reports/firstmate/ serves Dashboard v2 by default on firstmate-front.service.
+# Point legacy v1 browser suites at /reports/firstmate/v1/ only while firstmate-front.service is active, keeping
+# FM_DASHBOARD_URL at /reports/firstmate/ for owner links and leaving static :8790 or static-only hosts unchanged.
+FRONT_ACTIVE=0
+systemctl --user -q is-active firstmate-front.service 2>/dev/null 8>&- 9>&- && FRONT_ACTIVE=1
+LIVE_BASE="${FM_DASHBOARD_URL:-http://127.0.0.1:${REPORTS_PORT:-8790}/firstmate/}"
+V2_LIVE_BASE=""
+if [ "$FRONT_ACTIVE" = 1 ]; then
+  _u="${LIVE_BASE%%[?#]*}"
+  while [ -n "$_u" ] && [ "${_u%/}" != "$_u" ]; do _u="${_u%/}"; done
+  _u="${_u%/index.html}"
+  while [ -n "$_u" ] && [ "${_u%/}" != "$_u" ]; do _u="${_u%/}"; done
+  case "$_u" in
+    */reports/firstmate|*/reports/firstmate/v2)
+      V2_LIVE_BASE="${_u%/v2}/"
+      LIVE_BASE="${_u%/v2}/v1/"
+      ;;
+    */reports/firstmate/v1) LIVE_BASE="${_u}/" ;;
+  esac
+fi
 for f in "$TESTS"/*-e2e.cjs; do
   name=$(basename "$f")
   # queued-state always uses its own fixture; the others read the live page in live mode.
   if [ "$LIVE" = 1 ] && [ "$name" != queued-state-e2e.cjs ]; then
-    t "$name" env BASE="${FM_DASHBOARD_URL:-http://127.0.0.1:${REPORTS_PORT:-8790}/firstmate/}" node "$f"
+    t "$name" env BASE="$LIVE_BASE" node "$f"
   else
     t "$name" env -u BASE node "$f"
   fi
 done
+# Card firstmate-tests-v2-smoke: lightweight Dashboard v2 default-route smoke check while firstmate-front.service is active.
+if [ "$LIVE" = 1 ] && [ -n "$V2_LIVE_BASE" ] && [ "${FM_V2_SMOKE:-1}" != 0 ]; then
+  t v2-smoke env BASE="$V2_LIVE_BASE" node "$TESTS/v2-smoke.cjs"
+fi
 # Host-only browser suites (rig: installed in FM_DIR, not in kit/dashboard/tests yet): run against the live page,
 # as the host copy of this script did before card ux-live-proof-reply moved the timer to the kit copy.
 if [ "$HERE" != "$TESTS" ]; then
   for f in "$HERE"/*-e2e.cjs; do
     [ -f "$f" ] && [ ! -e "$TESTS/$(basename "$f")" ] || continue
-    t "host:$(basename "$f")" env BASE="${FM_DASHBOARD_URL:-http://127.0.0.1:${REPORTS_PORT:-8790}/firstmate/}" node "$f"
+    t "host:$(basename "$f")" env BASE="$LIVE_BASE" node "$f"
   done
 fi
 # v4 parity (Vike + TrailBase, FMDB_REPO): same browser suites against the loopback front; skipped while not running.
-V4="${FM_V4_URL:-http://127.0.0.1:8791/reports/firstmate/}"
-if [ -f "$FMDB_REPO/scripts/fmdb-sync.py" ] && systemctl --user -q is-active firstmate-trailbase.service firstmate-front.service 2>/dev/null 8>&- 9>&-; then
+V4="${FM_V4_URL:-http://127.0.0.1:8791/reports/firstmate/v1/}"
+V4="${V4%%[?#]*}"
+while [ -n "$V4" ] && [ "${V4%/}" != "$V4" ]; do V4="${V4%/}"; done
+V4="${V4}/"
+if [ -f "$FMDB_REPO/scripts/fmdb-sync.py" ] && [ "$FRONT_ACTIVE" = 1 ] && systemctl --user -q is-active firstmate-trailbase.service 2>/dev/null 8>&- 9>&-; then
   t v4-dbsync python3 "$FMDB_REPO/scripts/fmdb-sync.py"
   v4_loop "$V4" "http://127.0.0.1:${REPORTS_PORT:-8790}/firstmate/" "$TESTS"
+  V2_V4=""
+  case "$V4" in */reports/firstmate/v1/) V2_V4="${V4%/v1/}/" ;; esac
+  if [ -n "$V2_V4" ] && [ "${FM_V2_SMOKE:-1}" != 0 ]; then
+    t v4:v2-smoke env BASE="$V2_V4" node "$TESTS/v2-smoke.cjs"
+  fi
 fi
 n=${#fail[@]}
 fails=$(cat "$STATE/fails" 2>/dev/null); [[ "$fails" =~ ^[0-9]+$ ]] || fails=0

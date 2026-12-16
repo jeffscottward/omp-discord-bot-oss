@@ -376,7 +376,7 @@ export function formatCompactToolStatus(
 
 /**
  * Detailed "Last tool" body for mirrored status cards and 🔍 Inspect views.
- * Translates raw `wait` calls into plain active wording (omits raw `wait` intent per owner msg 1450000000805306368).
+ * Translates raw `wait` calls into plain active wording (omits raw `wait` intent per owner msg 1450000000822083584).
  */
 export function formatLastToolStatus(opts: {
   tool: string;
@@ -422,7 +422,7 @@ export function formatHeartbeat(v: HeartbeatView): string {
   // Owner 2026-10-31: reasoning level on its own 🧠 line below the model line.
   if (v.model && v.thinking) lines.push(`🧠 Reasoning: ${clean(v.thinking, 30)}`);
   const p = v.pending.at(-1);
-  // Owner 2026-11-14 (msg 1450000000805306368): "Wait for resolve" was unclear. The `wait` tool waits for
+  // Owner 2026-11-14 (msg 1450000000822083584): "Wait for resolve" was unclear. The `wait` tool waits for
   // subagents or background jobs; name running subagents in plain words, else say "background work".
   const running = v.subagents.filter((s) => !s.done).map((s) => clean(s.name, 40));
   const waitText = (since: number) =>

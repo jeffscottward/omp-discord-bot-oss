@@ -241,4 +241,85 @@ describe("ChannelGuideBoard", () => {
     }
     board.stop();
   });
+
+  test("attaches sticky Channel Guide to all stack threads and mapped stack channels while rendering core links", async () => {
+    const stackThreadIds = ["2001", "2002"];
+    const stackChannelIds = ["3001"];
+    const allTargets = [...CORE_IDS, ...stackThreadIds, ...stackChannelIds];
+    const channels = new Map<string, ReturnType<typeof makeFakeChannel>>();
+    for (const id of allTargets) channels.set(id, makeFakeChannel(id));
+
+    const board = new ChannelGuideBoard({
+      getChannelIds: () => [...CORE_IDS],
+      getTargetChannelIds: () => [...allTargets],
+      getChannel: async (id) => channels.get(id)?.target ?? null,
+      botId: () => BOT_ID,
+    });
+
+    expect(board.isCoreChannel("2001")).toBe(false);
+    expect(board.isTargetChannel("2001")).toBe(true);
+    expect(board.isTargetChannel("3001")).toBe(true);
+    expect(board.isTargetChannel("9999")).toBe(false);
+
+    // Put a stack board message in stack thread 2001 before syncing
+    const st1 = channels.get("2001")!;
+    pushUserMsg(st1.state, "sb-1", "━━━━━━━━━━━━━━━━━━━━\n<a:spin_gear:1> **Running** (1)\n———————————", BOT_ID);
+
+    const results = await board.syncAll();
+    for (const id of allTargets) {
+      expect(results[id]).toBe("posted");
+      expect(channels.get(id)!.state.messages[0]!.content).toBe(renderChannelGuide(CORE_IDS));
+    }
+    // Stack board message is untouched (never deleted) and sits directly above the guide
+    expect(st1.state.messages.map((m) => m.id)).toEqual(["90101", "sb-1"]);
+    expect(st1.state.deletedIds).toEqual([]);
+
+    // New message in stack thread repositions guide without deleting stack board or user message
+    pushUserMsg(st1.state, "u-stack-1", "status update", USER_ID);
+    expect(await board.syncChannel("2001")).toBe("posted");
+    expect(st1.state.deletedIds).toEqual(["90101"]);
+    expect(st1.state.messages.some((m) => m.id === "sb-1")).toBe(true);
+    expect(st1.state.messages.some((m) => m.id === "u-stack-1")).toBe(true);
+    board.stop();
+  });
+
+  test("syncAll single-flight coalescing re-runs once when a new stack target is added mid-flight", async () => {
+    const dynamicTargets = ["1001", "2001"];
+    const channels = new Map<string, ReturnType<typeof makeFakeChannel>>([
+      ["1001", makeFakeChannel("1001")],
+      ["2001", makeFakeChannel("2001")],
+      ["2002", makeFakeChannel("2002")],
+    ]);
+
+    let firstGateRelease: (() => void) | null = null;
+    const firstGate = Promise.withResolvers<void>();
+    firstGateRelease = firstGate.resolve;
+    let firstFetch = true;
+
+    const board = new ChannelGuideBoard({
+      getChannelIds: () => ["1001"],
+      getTargetChannelIds: () => [...dynamicTargets],
+      getChannel: async (id) => {
+        if (firstFetch && id === "1001") {
+          firstFetch = false;
+          await firstGate.promise;
+        }
+        return channels.get(id)?.target ?? null;
+      },
+      botId: () => BOT_ID,
+    });
+
+    const p1 = board.syncAll();
+    // Mid-flight: add new stack 2002 and call syncAll again (coalesced onto same promise)
+    dynamicTargets.push("2002");
+    const p2 = board.syncAll();
+    expect(p2).toBe(p1);
+    firstGateRelease!();
+
+    const res = await p1;
+    expect(res["1001"]).toBe("unchanged"); // posted on pass 1, unchanged on pass 2
+    expect(res["2002"]).toBe("posted");
+    expect(channels.get("2002")!.state.sendCount).toBe(1);
+    board.stop();
+  });
 });

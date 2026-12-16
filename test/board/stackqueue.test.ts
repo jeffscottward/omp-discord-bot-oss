@@ -5,9 +5,9 @@ import type { FmCard, Resolvers } from "../../src/board/masterqueue.ts";
 describe("renderStackRunningLines", () => {
   const res: Resolvers = {
     job: (job) => {
-      if (job === "wB:p1") return { channelId: "1450000000599785472", tab: "rig-stack-queue" };
+      if (job === "wB:p1") return { channelId: "1450000000616562688", tab: "rig-stack-queue" };
       if (job === "wB:p2") return { tab: "rig-no-channel-yet", session: "s2" };
-      if (job === "wB:p3") return { channelId: "1450000000608174080", tab: "rig-other-stack" };
+      if (job === "wB:p3") return { channelId: "1450000000624951296", tab: "rig-other-stack" };
       return undefined;
     },
     areaStack: (area) => (area === "discord-bot" ? "discord" : undefined),
@@ -33,8 +33,8 @@ describe("renderStackRunningLines", () => {
     });
 
     expect(lines).toEqual([
-      "⚙️ Fix stack queue → <#1450000000599785472>",
-      "⚙️ [Pending channel job](<https://dash.example/firstmate/?item=c2>) (rig-no-channel-yet)",
+      "⚙️🤖 [Fix stack queue](<https://dash.example/firstmate/?item=c1>)\n\u2003\u2003↳ 💬 <#1450000000616562688>",
+      "⚙️🤖 [Pending channel job](<https://dash.example/firstmate/?item=c2>)\n\u2003\u2003↳ 📝 rig-no-channel-yet",
     ]);
   });
 
@@ -46,8 +46,8 @@ describe("renderStackRunningLines", () => {
     ];
     const lines = renderStackRunningLines({ stack: "discord", cards, res, maxItems: 2 });
     expect(lines).toEqual([
-      "⚙️ Job A → <#1450000000599785472>",
-      "⚙️ Job B → <#1450000000599785472>",
+      "⚙️🤖 Job A\n\u2003\u2003↳ 💬 <#1450000000616562688>",
+      "⚙️🤖 Job B\n\u2003\u2003↳ 💬 <#1450000000616562688>",
       "… 1 more",
     ]);
   });
@@ -69,13 +69,14 @@ describe("renderStackSubQueue (live Stack Sub-Queue + 5-row component cap)", () 
     const res: Resolvers = {
       job: (j) =>
         j === "wB:p1"
-          ? { channelId: "1450000000599785472", tab: "boat-live", host: "boat" }
-          : { channelId: "1450000000603979776", tab: "rig-guard", host: "rig" },
+          ? { channelId: "1450000000616562688", tab: "boat-live", host: "boat" }
+          : { channelId: "1450000000620756992", tab: "rig-guard", host: "rig" },
     };
     const sub = renderStackSubQueue({
       stack: "meta-dev",
       cards,
       res,
+      now: T0 + 300_000,
       live: {
         "card-boat": {
           host: "boat",
@@ -85,7 +86,7 @@ describe("renderStackSubQueue (live Stack Sub-Queue + 5-row component cap)", () 
           lastToolDone: false,
           steps: 14,
           paneId: "wB:p1",
-          channelId: "1450000000599785472",
+          channelId: "1450000000616562688",
           sandboxId: "bx_abc123",
         },
         "card-rig": {
@@ -96,7 +97,7 @@ describe("renderStackSubQueue (live Stack Sub-Queue + 5-row component cap)", () 
           lastToolDone: true,
           steps: 7,
           paneId: "wB:p2",
-          channelId: "1450000000603979776",
+          channelId: "1450000000620756992",
         },
       },
     });
@@ -104,12 +105,13 @@ describe("renderStackSubQueue (live Stack Sub-Queue + 5-row component cap)", () 
     expect(sub.jobs.length).toBe(2);
     expect(sub.lines[0]).toContain("⛵");
     expect(sub.lines[0]).toContain("Boat live status card");
-    expect(sub.lines[0]).toContain("<#1450000000599785472>");
+    expect(sub.lines[0]).toContain("<#1450000000616562688>");
     expect(sub.lines[0]).toContain("`gemini-4-neon`");
-    expect(sub.lines[0]).toContain(`<t:${Math.floor(T0 / 1000)}:R>`);
+    expect(sub.lines[0]).toContain(" · 5m");
     expect(sub.lines[0]).toContain("`bash`");
     expect(sub.lines[0]).toContain("14 steps");
     expect(sub.lines[1]).toContain("🖥️");
+    expect(sub.lines[1]).toContain(" · 7m");
     expect(sub.lines[1]).toContain("`claude-opus-5-5`");
     expect(sub.lines[1]).toContain("7 steps");
 
@@ -146,7 +148,7 @@ describe("renderStackSubQueue (live Stack Sub-Queue + 5-row component cap)", () 
       { id: "card-beta", t: "Beta task", s: "running", stack: "meta-dev", job: "wB:p1" },
     ];
     const res: Resolvers = {
-      job: () => ({ channelId: "1450000000599785472", tab: "shared", host: "rig" }),
+      job: () => ({ channelId: "1450000000616562688", tab: "shared", host: "rig" }),
     };
     const sub = renderStackSubQueue({ stack: "meta-dev", cards, res });
     expect(sub.controls.mode).toBe("buttons");
@@ -287,4 +289,101 @@ describe("renderStackSubQueue (live Stack Sub-Queue + 5-row component cap)", () 
       expect(sub.controls.rows[0]!.options[0]!.description).not.toContain("ghp_1234567890");
     }
   });
+
+  test("Master Queue format: animated spinning gear, provider/think/fast/bees icons, [Chat] link, c.cts age fallback, and scoped Stats + Needs you", () => {
+    const GEAR = "<a:spin_gear:1450000000096468992>";
+    const GOOGLE = "<:prov_google:1450000001031798784>";
+    const NOW = 1_797_400_000_000;
+    const cards: FmCard[] = [
+      { id: "run-1", t: "Match stack boards", s: "running", stack: "meta-dev", job: "wB:p1", cts: String(NOW - 180_000) },
+      { id: "plan-1", t: "Planned item", s: "planned", stack: "meta-dev" },
+      { id: "pause-1", t: "Paused item", s: "partial", stack: "meta-dev", n: "⏹️ Paused: maintenance" },
+      { id: "blk-1", t: "Blocked item", s: "blocked", stack: "meta-dev" },
+      { id: "back-1", t: "Backlog item", s: "backlog", stack: "meta-dev" },
+      { id: "need-1", t: "Approve stack config", s: "waiting", stack: "meta-dev", action: "Tap approve", q: "https://discord.com/channels/1450000000008388608/1450000001149239296/1450000001509949440", cts: NOW - 600_000 },
+      { id: "down-other", t: "Downstream in another stack", s: "blocked", stack: "vertex", blockedBy: ["need-1"] },
+      { id: "other-stack-run", t: "Other stack running", s: "running", stack: "vertex", job: "wB:p9" },
+    ];
+    const res: Resolvers = {
+      guild: "1450000000008388608",
+      job: (j) =>
+        j === "wB:p1"
+          ? { channelId: "1450000001501560832", tab: "stack-board", host: "rig", mark: GOOGLE, think: "🚀", fast: true, bees: 2 }
+          : { channelId: "1450000001505755136", tab: "other", host: "boat" },
+    };
+
+    const sub = renderStackSubQueue({
+      stack: "meta-dev",
+      cards,
+      res,
+      dash: "https://dash.example/firstmate/",
+      gear: GEAR,
+      now: NOW,
+      live: {
+        "run-1": { host: "rig", model: "antigravity-cli/gemini-4-neon", lastTool: "edit", lastToolDone: false, steps: 9 },
+      },
+    });
+
+    expect(sub.jobs.length).toBe(1);
+    const line0 = sub.lines[0]!;
+    expect(line0).toStartWith(`${GEAR}🖥️${GOOGLE}🚀⚡🐝2 `);
+    expect(line0).toContain("https://dash.example/firstmate/?item=run-1");
+    expect(line0).toContain(" · 3m");
+    expect(line0).toContain(" · [Chat](<https://discord.com/channels/1450000000008388608/1450000001501560832>)");
+    // No duplicate job-channel URL bullet when top line already has [Chat]
+    expect(line0).not.toContain("💬 [job channel]");
+    expect(line0).toContain("\u2003\u2003↳ 🤖 `gemini-4-neon` · 🛠️ `edit` (running) · 9 steps");
+
+    // Buttons preserved
+    expect(sub.controls.mode).toBe("buttons");
+    if (sub.controls.mode === "buttons") {
+      expect(sub.controls.rows[0]!.inspectCustomId).toBe("ji:card:run-1");
+      expect(sub.controls.rows[0]!.stopCustomId).toBe("ps:rig:wB:p1#run-1");
+    }
+
+    // Scoped Stats matches Master Queue semantics (paused detected, blocked excludes needs-you)
+    expect(sub.statsLines).toEqual([
+      "\u200b",
+      "📊 **Stats**",
+      "———————————",
+      "📋 **Planned:** 1 · ⛔ **Blocked:** 1 · ⏸️ **Paused:** 1 · 🗃️ **Backlog:** 1",
+    ]);
+
+    // Scoped Needs you preserves cross-stack unblocks
+    const needsText = sub.needsYouLines.join("\n");
+    expect(needsText).toContain("✍️ **Needs you** (1)");
+    expect(needsText).toContain("Approve stack config");
+    expect(needsText).toContain("🔓 unblocks 1 card");
+
+    // Blocked cards that are already in Needs you stay excluded from Stats -> Blocked
+    const blockedNeedSub = renderStackSubQueue({
+      stack: "meta-dev",
+      cards: [
+        ...cards,
+        {
+          id: "blk-need",
+          t: "Approve blocked step",
+          s: "blocked",
+          stack: "meta-dev",
+          action: "Confirm step",
+          q: "https://discord.com/channels/1450000000008388608/1450000001149239296/1450000001514143744",
+          cts: NOW - 90_000,
+        },
+      ],
+      res,
+      now: NOW,
+    });
+    expect(blockedNeedSub.statsLines).toEqual([
+      "\u200b",
+      "📊 **Stats**",
+      "———————————",
+      "📋 **Planned:** 1 · ⛔ **Blocked:** 1 · ⏸️ **Paused:** 1 · 🗃️ **Backlog:** 1",
+    ]);
+    expect(blockedNeedSub.needsYouLines.join("\n")).toContain("✍️ **Needs you** (2)");
+
+    // Blank gear falls back cleanly to static ⚙️
+    const fallback = renderStackSubQueue({ stack: "meta-dev", cards, res, gear: "   ", now: NOW });
+    expect(fallback.lines[0]).toStartWith(`⚙️🖥️${GOOGLE}🚀⚡🐝2 `);
+  });
 });
+

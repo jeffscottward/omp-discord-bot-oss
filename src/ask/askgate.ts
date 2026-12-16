@@ -258,7 +258,7 @@ export function bounceNotice(question: string, o: { pane?: string; card?: string
 }
 
 /**
- * Card decided-line-reverse-button (owner 2026-11-25, msg 1450000001077936128): an owner-facing /post that names an
+ * Card decided-line-reverse-button (owner 2026-11-25, msg 1450000001098907648): an owner-facing /post that names an
  * interaction with no matching control ("🤖 decided … Reverse: reply 'x'", "reply 'yes'", "tap Approve") gave the
  * owner nothing to click. Returns why the text is refused, or null. An ask block, a "menu/buttons below" note or a
  * Discord message link (the control lives there) makes the text fine.
@@ -293,7 +293,7 @@ export const NOT_NOW_OPTION = "⏸️ Not now";
 
 /**
  * A bounce that cannot reach the job (no live job pane, bounced recently, an owner message already waiting)
- * still gives the owner buttons, so it lists in Needs you. Owner 2026-11-15 (msg 1450000000817889280): a menu of only
+ * still gives the owner buttons, so it lists in Needs you. Owner 2026-11-15 (msg 1450000000834666496): a menu of only
  * "Not now" + ✏️ Other is no real choice. The menu offers the question's own alternatives ("(an extra rig or a VPS)")
  * when it names two, else ✅ Yes / ❌ No; then ⏸️ Not now and ✏️ Other.
  */

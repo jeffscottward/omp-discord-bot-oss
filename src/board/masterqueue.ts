@@ -19,7 +19,6 @@ import {
   receiptRuns, RunStatus, writeBlockersFile, type BlockerFiles,
 } from "./mainblocker.ts";
 import { WORKING_EMOJI } from "../config.ts";
-import { LAST_ROUTED_PREFIX, ROUTED_ROW_PREFIX } from "../channels/fmclean.ts";
 import { crownOn } from "../ops/crownswitch.ts";
 import { readRestartState, restartLine, restartStateFile } from "../jobs/restartline.ts";
 import {
@@ -452,8 +451,8 @@ export class MasterQueueBoard {
     const pageComps = pages.map((_, i) => this.comps(i, pageSections, controlsPage, meta));
     // Lines 0-1 are the ━ rule and the head with the changing `updated <t:…:t>` stamp: compare the rows below them.
     const comps = JSON.stringify(pageComps);
-    // Card fm-clean-channel: the "📨 Routed:" header and its rows never force a repost; they refresh with the next one.
-    const rowsOf = (t: string) => t.split("\n").slice(2).filter((l) => !l.includes(`${MASTER_HEAD} · updated <t:`) && !l.startsWith(LAST_ROUTED_PREFIX) && !l.startsWith(ROUTED_ROW_PREFIX)).join("\n");
+    // Card mq-all-owner-prompts-log: include the "📨 Routed:" last-5 prompts rows in the board diff so new owner prompts edit in place immediately.
+    const rowsOf = (t: string) => t.split("\n").slice(2).filter((l) => !l.includes(`${MASTER_HEAD} · updated <t:`)).join("\n");
     const sameRows = rowsOf(text) === rowsOf(this.lastText) && comps === this.lastComps;
     // Only elapsed times changed ("1m" -> "6m"): no write before AGE_REPOST_MS, so running jobs do not churn the channel.
     const ageOnly = !sameRows && comps === this.lastComps && ageless(text) === ageless(this.lastText) && now - this.lastEdit < AGE_REPOST_MS;

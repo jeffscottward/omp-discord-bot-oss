@@ -2565,6 +2565,515 @@ class PnpmSandboxAndStaleNodeModulesTests(unittest.TestCase):
         self.assertEqual(unlinked, [nm])
         self.assertNotIn(nm, fm_isolate.worktree_ro_dep_dirs(self.wt, home=self.home))
 
+    def _seed_matching_pnpm_locks(self, wt: str) -> str:
+        lock_bytes = b"lockfileVersion: '9.0'\n"
+        with open(os.path.join(wt, "pnpm-lock.yaml"), "wb") as f:
+            f.write(lock_bytes)
+        nm = os.path.join(wt, "node_modules")
+        os.makedirs(os.path.join(nm, ".pnpm"), exist_ok=True)
+        with open(os.path.join(nm, ".pnpm", "lock.yaml"), "wb") as f:
+            f.write(lock_bytes)
+        return nm
+
+    def test_pnpm11_json_modules_yaml_mismatch_unlinks_and_updates_bwrap_and_broker(self):
+        nm = self._seed_matching_pnpm_locks(self.wt)
+        host_store = os.path.join(self.home, ".local/share/pnpm/store/v11")
+        with open(os.path.join(nm, ".modules.yaml"), "w", encoding="utf-8") as f:
+            json.dump({"layoutVersion": 5, "packageManager": "pnpm@11.16.0", "storeDir": host_store + "/"}, f, indent=2)
+
+        host_store_file = os.path.join(self.tmp.name, "host-json-pkg.js")
+        with open(host_store_file, "wb") as f:
+            f.write(b"host-store-pkg")
+        os.link(host_store_file, os.path.join(nm, "pkg.js"))
+
+        expected_store = os.path.join(self.home, ".cache/fm-isolate/pnpm/store")
+        self.assertEqual(fm_isolate._pnpm_modules_store_dir(os.path.realpath(self.wt)), os.path.normpath(host_store))
+        self.assertTrue(fm_isolate.is_pnpm_worktree_stale(self.wt, expected_store_dir=expected_store))
+        # Fail-closed: while hard links remain, node_modules stays in worktree_ro_dep_dirs.
+        self.assertIn(nm, fm_isolate.worktree_ro_dep_dirs(self.wt, home=self.home))
+
+        unlinked = fm_isolate.unlink_stale_pnpm_node_modules([self.wt], home=self.home)
+        self.assertEqual(unlinked, [nm])
+        self.assertEqual(os.stat(host_store_file).st_nlink, 1)
+        self.assertNotIn(nm, fm_isolate.worktree_ro_dep_dirs(self.wt, home=self.home))
+
+        info = {
+            **fm_isolate.prepare_profile("autogrind", home=self.home, state_dir=os.path.join(self.tmp.name, "state-json-mismatch")),
+            "job_writable": [self.wt],
+        }
+        bwrap_argv = fm_isolate.build_bwrap_argv(info, ["true"])
+        self.assertNotIn(nm, bwrap_argv)
+        sd_argv = fm_push_broker.build_systemd_push_argv(
+            info,
+            ["git", "push"],
+            cwd=self.wt,
+            env_file=os.path.join(self.tmp.name, "env"),
+            unit_name="test-unit",
+            sock_dir=os.path.join(self.tmp.name, "sock"),
+        )
+        self.assertFalse(any(nm in a for a in sd_argv if a.startswith("ReadOnlyPaths=")))
+
+    def test_pnpm11_json_modules_yaml_matching_sandbox_store_and_symlinked_cache_stays_ro(self):
+        real_cache = os.path.join(self.tmp.name, "external-cache")
+        os.makedirs(os.path.join(real_cache, "fm-isolate/pnpm/store/v11"), exist_ok=True)
+        os.makedirs(os.path.join(self.home, ".cache"), exist_ok=True)
+        iso_cache_link = os.path.join(self.home, ".cache", "fm-isolate")
+        if os.path.isdir(iso_cache_link) and not os.path.islink(iso_cache_link):
+            shutil.rmtree(iso_cache_link)
+        os.symlink(os.path.join(real_cache, "fm-isolate"), iso_cache_link)
+
+        nm = self._seed_matching_pnpm_locks(self.wt)
+        expected_store = os.path.join(self.home, ".cache/fm-isolate/pnpm/store")
+        for store_val in (
+            expected_store,
+            os.path.join(expected_store, "v11"),
+            os.path.join(expected_store, "v11") + "/",
+            os.path.join(real_cache, "fm-isolate/pnpm/store/v11"),
+        ):
+            with self.subTest(store_val=store_val):
+                with open(os.path.join(nm, ".modules.yaml"), "w", encoding="utf-8") as f:
+                    json.dump({"layoutVersion": 5, "storeDir": store_val}, f)
+                self.assertFalse(fm_isolate.is_pnpm_worktree_stale(self.wt, expected_store_dir=expected_store))
+                self.assertEqual(fm_isolate.unlink_stale_pnpm_node_modules([self.wt], home=self.home), [])
+                self.assertIn(nm, fm_isolate.worktree_ro_dep_dirs(self.wt, home=self.home))
+
+        info = {
+            **fm_isolate.prepare_profile("autogrind", home=self.home, state_dir=os.path.join(self.tmp.name, "state-json-match")),
+            "job_writable": [self.wt],
+        }
+        bwrap_argv = fm_isolate.build_bwrap_argv(info, ["true"])
+        self.assertIn(nm, bwrap_argv)
+        sd_argv = fm_push_broker.build_systemd_push_argv(
+            info,
+            ["git", "push"],
+            cwd=self.wt,
+            env_file=os.path.join(self.tmp.name, "env"),
+            unit_name="test-unit",
+            sock_dir=os.path.join(self.tmp.name, "sock"),
+        )
+        self.assertTrue(any(f"ReadOnlyPaths=-{nm}" in a for a in sd_argv))
+
+    def test_pnpm11_json_modules_yaml_prefix_collision_traversal_relative_and_symlink_escape_stale(self):
+        nm = self._seed_matching_pnpm_locks(self.wt)
+        expected_store = os.path.join(self.home, ".cache/fm-isolate/pnpm/store")
+        outside_store = os.path.join(self.tmp.name, "outside-store")
+        os.makedirs(outside_store, exist_ok=True)
+        os.makedirs(expected_store, exist_ok=True)
+        escape_link = os.path.join(expected_store, "escape")
+        os.symlink(outside_store, escape_link)
+
+        for store_val in (
+            expected_store + "-evil",
+            os.path.join(expected_store, "v11", "..", ".."),
+            "../.pnpm-store",
+            escape_link,
+        ):
+            with self.subTest(store_val=store_val):
+                with open(os.path.join(nm, ".modules.yaml"), "w", encoding="utf-8") as f:
+                    json.dump({"storeDir": store_val}, f)
+                self.assertTrue(fm_isolate.is_pnpm_worktree_stale(self.wt, expected_store_dir=expected_store))
+
+    def test_pnpm_modules_yaml_bom_yaml_quotes_and_edge_cases(self):
+        nm = self._seed_matching_pnpm_locks(self.wt)
+        w_real = os.path.realpath(self.wt)
+        mod_yaml = os.path.join(nm, ".modules.yaml")
+        expected_store = os.path.join(self.home, ".cache/fm-isolate/pnpm/store")
+        host_store = os.path.join(self.home, ".local/share/pnpm/store/v11")
+
+        # UTF-8 BOM JSON parses cleanly.
+        with open(mod_yaml, "wb") as f:
+            f.write(b"\xef\xbb\xbf" + json.dumps({"storeDir": f"  {host_store}/  "}).encode("utf-8"))
+        self.assertEqual(fm_isolate._pnpm_modules_store_dir(w_real), os.path.normpath(host_store))
+        self.assertTrue(fm_isolate.is_pnpm_worktree_stale(self.wt, expected_store_dir=expected_store))
+
+        # Legacy YAML with whitespace-padded matching single/double quotes parses cleanly.
+        for yaml_line in (
+            f'storeDir: "  {host_store}/  "\n',
+            f"storeDir: ' {host_store} '\n",
+        ):
+            with self.subTest(yaml_line=yaml_line):
+                with open(mod_yaml, "w", encoding="utf-8") as f:
+                    f.write("layoutVersion: 5\n" + yaml_line)
+                self.assertEqual(fm_isolate._pnpm_modules_store_dir(w_real), os.path.normpath(host_store))
+
+        # Edge cases that return None and fail closed (node_modules kept un-deleted and RO).
+        edge_payloads: list[tuple[str, bytes]] = [
+            ("missing_key", json.dumps({"layoutVersion": 5}).encode()),
+            ("null_value", json.dumps({"storeDir": None}).encode()),
+            ("int_value", json.dumps({"storeDir": 123}).encode()),
+            ("list_value", json.dumps({"storeDir": [host_store]}).encode()),
+            ("empty_str", json.dumps({"storeDir": ""}).encode()),
+            ("whitespace_str", json.dumps({"storeDir": "   "}).encode()),
+            ("nul_byte", json.dumps({"storeDir": f"{host_store}\x00bad"}).encode()),
+            ("newline_in_val", json.dumps({"storeDir": f"{host_store}\nbad"}).encode()),
+            ("lone_surrogate", b'{"storeDir": "/tmp/\\ud800"}'),
+            ("json_list", b"[]"),
+            ("json_int", b"123"),
+            ("json_string_no_yaml_fallthrough", json.dumps(f"storeDir: {host_store}").encode()),
+            ("json_dict_nested_no_yaml_fallthrough", json.dumps({"note": f"x\nstoreDir: {host_store}"}).encode()),
+            ("deeply_nested_json", (b"[" * 2000) + (b"]" * 2000)),
+            ("truncated_json", f'{{"storeDir": "{host_store}"'.encode()),
+            ("yaml_empty_quotes", b'storeDir: "   "\n'),
+        ]
+        for label, payload in edge_payloads:
+            with self.subTest(edge=label):
+                with open(mod_yaml, "wb") as f:
+                    f.write(payload)
+                self.assertIsNone(fm_isolate._pnpm_modules_store_dir(w_real))
+                self.assertFalse(fm_isolate.is_pnpm_worktree_stale(self.wt, expected_store_dir=expected_store))
+                self.assertEqual(fm_isolate.unlink_stale_pnpm_node_modules([self.wt], home=self.home), [])
+                self.assertIn(nm, fm_isolate.worktree_ro_dep_dirs(self.wt, home=self.home))
+
+        # Symlinked .modules.yaml returns None and fails closed.
+        outside_mod = os.path.join(self.tmp.name, "outside-modules.yaml")
+        with open(outside_mod, "w", encoding="utf-8") as f:
+            json.dump({"storeDir": host_store}, f)
+        os.unlink(mod_yaml)
+        os.symlink(outside_mod, mod_yaml)
+        self.assertIsNone(fm_isolate._pnpm_modules_store_dir(w_real))
+        self.assertFalse(fm_isolate.is_pnpm_worktree_stale(self.wt, expected_store_dir=expected_store))
+        self.assertEqual(fm_isolate.unlink_stale_pnpm_node_modules([self.wt], home=self.home), [])
+        self.assertIn(nm, fm_isolate.worktree_ro_dep_dirs(self.wt, home=self.home))
+
+        # FIFO .modules.yaml does not block and returns None.
+        os.unlink(mod_yaml)
+        os.mkfifo(mod_yaml)
+        self.assertIsNone(fm_isolate._pnpm_modules_store_dir(w_real))
+        self.assertFalse(fm_isolate.is_pnpm_worktree_stale(self.wt, expected_store_dir=expected_store))
+        self.assertEqual(fm_isolate.unlink_stale_pnpm_node_modules([self.wt], home=self.home), [])
+        self.assertIn(nm, fm_isolate.worktree_ro_dep_dirs(self.wt, home=self.home))
+
+
+
+class PerPushBrokerUnlinkTests(unittest.TestCase):
+    """Card fm-push-broker-unlink-new-wt: per-push TOCTOU-safe unlinking of stale pnpm node_modules."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="fm-push-unlink-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.home = os.path.realpath(os.path.join(self.tmp, "home"))
+        os.makedirs(os.path.join(self.home, "Github"), exist_ok=True)
+        self.state = os.path.join(self.tmp, "state")
+        self.real_git = fm_push_broker.resolve_real_git()
+
+        self.remote = os.path.join(self.tmp, "remote.git")
+        subprocess.run([self.real_git, "init", "--bare", self.remote], check=True, capture_output=True)
+
+        self.repo = os.path.realpath(os.path.join(self.home, "Github", "demo"))
+        os.makedirs(self.repo, exist_ok=True)
+        subprocess.run([self.real_git, "-C", self.repo, "init", "-b", "main"], check=True, capture_output=True)
+        subprocess.run([self.real_git, "-C", self.repo, "config", "user.email", "test@example.com"], check=True, capture_output=True)
+        subprocess.run([self.real_git, "-C", self.repo, "config", "user.name", "Test"], check=True, capture_output=True)
+        subprocess.run([self.real_git, "-C", self.repo, "remote", "add", "origin", self.remote], check=True, capture_output=True)
+        with open(os.path.join(self.repo, "README.md"), "w", encoding="utf-8") as f:
+            f.write("hello\n")
+        subprocess.run([self.real_git, "-C", self.repo, "add", "README.md"], check=True, capture_output=True)
+        subprocess.run([self.real_git, "-C", self.repo, "commit", "-m", "init"], check=True, capture_output=True)
+
+        self.wt = os.path.realpath(os.path.join(self.home, "Github", "demo-wt-feat"))
+        subprocess.run([self.real_git, "-C", self.repo, "worktree", "add", "-b", "ws/feat", self.wt, "main"], check=True, capture_output=True)
+        self.wt_other = os.path.realpath(os.path.join(self.home, "Github", "demo-wt-other"))
+        subprocess.run([self.real_git, "-C", self.repo, "worktree", "add", "-b", "ws/other", self.wt_other, "main"], check=True, capture_output=True)
+
+        self.common_dir = os.path.realpath(os.path.join(self.repo, ".git"))
+        base_info = fm_isolate.prepare_profile("autogrind", state_dir=self.state, home=self.home)
+        self.info = {
+            **base_info,
+            "repo_common_dirs": [self.common_dir],
+            "job_writable": [self.common_dir, self.wt],
+        }
+
+    def _seed_stale_worktree(
+        self,
+        wt: str,
+        *,
+        hardlink: bool = True,
+        store_dir: str | None = None,
+        lock_mismatch: bool = True,
+    ) -> tuple[str, str, str, str]:
+        with open(os.path.join(wt, "pnpm-lock.yaml"), "wb") as f:
+            f.write(b"lockfileVersion: '9.0'\nnew: true\n" if lock_mismatch else b"lockfileVersion: '9.0'\n")
+        nm = os.path.join(wt, "node_modules")
+        acad_nm = os.path.join(wt, "packages", "academy", "node_modules")
+        venv = os.path.join(wt, ".venv")
+        os.makedirs(os.path.join(nm, ".pnpm"), exist_ok=True)
+        os.makedirs(os.path.join(acad_nm, ".bin"), exist_ok=True)
+        os.makedirs(venv, exist_ok=True)
+        with open(os.path.join(nm, ".pnpm", "lock.yaml"), "wb") as f:
+            f.write(b"lockfileVersion: '9.0'\nold: true\n" if lock_mismatch else b"lockfileVersion: '9.0'\n")
+        if store_dir is not None:
+            with open(os.path.join(nm, ".modules.yaml"), "w", encoding="utf-8") as f:
+                json.dump({"layoutVersion": 5, "storeDir": store_dir}, f)
+        host_store_file = os.path.join(self.tmp, f"host-store-{os.path.basename(wt)}.js")
+        with open(host_store_file, "wb") as f:
+            f.write(b"host-store-content")
+        if hardlink:
+            os.link(host_store_file, os.path.join(nm, "pkg.js"))
+            os.link(host_store_file, os.path.join(acad_nm, ".bin", "tool"))
+        else:
+            with open(os.path.join(nm, "pkg.js"), "wb") as f:
+                f.write(b"sandbox-copy-content")
+            with open(os.path.join(acad_nm, ".bin", "tool"), "wb") as f:
+                f.write(b"sandbox-bin")
+        return nm, acad_nm, venv, host_store_file
+
+    def _run_brokered_push(self, cwd: str, branch: str = "ws/feat") -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
+        captured: list[list[str]] = []
+
+        def fake_stream(argv, conn, **_kw):
+            captured.append(list(argv))
+            return 0
+
+        broker = fm_push_broker.PushBrokerServer(
+            self.info,
+            allowed_common_dirs=frozenset({self.common_dir}),
+            state_dir=self.state,
+            base_env={"PATH": os.environ.get("PATH") or "/usr/bin:/bin", "HOME": self.home},
+            runner=None,
+        )
+        broker.start()
+        self.addCleanup(broker.stop)
+        shim_env = _clean_host_env(
+            PATH=fm_isolate._prepend_path(self.info["bin_dir"], os.environ.get("PATH") or "/usr/bin:/bin"),
+            FM_PUSH_BROKER_SOCK=broker.sock_path,
+            FM_PUSH_BROKER_TOKEN=broker.token,
+        )
+        with (
+            mock.patch.object(fm_push_broker, "check_systemd_push_available", return_value=(True, "")),
+            mock.patch.object(fm_push_broker, "_stream_subprocess", side_effect=fake_stream),
+        ):
+            proc = subprocess.run(
+                ["git", "-C", cwd, "push", "-u", "origin", branch],
+                capture_output=True,
+                text=True,
+                env=shim_env,
+            )
+        return proc, captured
+
+    def test_per_push_unlinks_stale_hardlinked_worktree_and_omits_ro_binds(self):
+        host_store = os.path.join(self.home, ".local/share/pnpm/store/v11")
+        nm, acad_nm, venv, host_store_file = self._seed_stale_worktree(
+            self.wt, hardlink=True, store_dir=host_store, lock_mismatch=False
+        )
+        self.assertEqual(os.stat(host_store_file).st_nlink, 3)
+
+        proc, captured = self._run_brokered_push(self.wt)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(len(captured), 1)
+        sd_argv = captured[0]
+
+        # Hard-linked files and stale metadata removed; host store untouched; at most empty cache dirs remain.
+        self.assertEqual(os.stat(host_store_file).st_nlink, 1)
+        with open(host_store_file, "rb") as f:
+            self.assertEqual(f.read(), b"host-store-content")
+        self.assertFalse(os.path.exists(os.path.join(nm, "pkg.js")))
+        self.assertFalse(os.path.exists(os.path.join(nm, ".pnpm")))
+        self.assertFalse(os.path.exists(os.path.join(nm, ".modules.yaml")))
+        self.assertFalse(os.path.exists(os.path.join(acad_nm, ".bin")))
+        self.assertTrue(set(os.listdir(nm)).issubset(set(fm_isolate.NODE_MODULES_CACHE_DIRS)))
+        self.assertTrue(set(os.listdir(acad_nm)).issubset(set(fm_isolate.NODE_MODULES_CACHE_DIRS)))
+        self.assertTrue(fm_isolate._is_dir_without_hardlinks(nm, root=self.wt))
+        self.assertTrue(fm_isolate._is_dir_without_hardlinks(acad_nm, root=self.wt))
+
+        ro_args = [a for a in sd_argv if a.startswith("ReadOnlyPaths=")]
+        self.assertFalse(any(nm in a for a in ro_args), ro_args)
+        self.assertFalse(any(acad_nm in a for a in ro_args), ro_args)
+        self.assertTrue(any(f"ReadOnlyPaths=-{venv}" in a for a in ro_args), ro_args)
+
+    def test_per_push_from_subdirectory_unlinks_worktree_root(self):
+        nm, acad_nm, venv, host_store_file = self._seed_stale_worktree(
+            self.wt, hardlink=True, store_dir=None, lock_mismatch=True
+        )
+        subdir = os.path.join(self.wt, "packages", "academy")
+        proc, captured = self._run_brokered_push(subdir)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(os.stat(host_store_file).st_nlink, 1)
+        self.assertFalse(os.path.exists(os.path.join(nm, "pkg.js")))
+        self.assertFalse(os.path.exists(os.path.join(acad_nm, ".bin")))
+        ro_args = [a for a in captured[0] if a.startswith("ReadOnlyPaths=")]
+        self.assertFalse(any(nm in a for a in ro_args), ro_args)
+        self.assertFalse(any(acad_nm in a for a in ro_args), ro_args)
+        self.assertTrue(any(f"ReadOnlyPaths=-{venv}" in a for a in ro_args), ro_args)
+
+    def test_per_push_preserves_hardlink_free_sandbox_store_node_modules(self):
+        sandbox_store = os.path.join(self.home, ".cache/fm-isolate/pnpm/store/v11")
+        nm, acad_nm, venv, _ = self._seed_stale_worktree(
+            self.wt, hardlink=False, store_dir=sandbox_store, lock_mismatch=True
+        )
+        proc, captured = self._run_brokered_push(self.wt)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(len(captured), 1)
+        # Sandbox-copied node_modules preserved (not wiped), yet still left writable (not RO).
+        self.assertTrue(os.path.isfile(os.path.join(nm, "pkg.js")))
+        self.assertTrue(os.path.isfile(os.path.join(acad_nm, ".bin", "tool")))
+        ro_args = [a for a in captured[0] if a.startswith("ReadOnlyPaths=")]
+        self.assertFalse(any(nm in a for a in ro_args), ro_args)
+        self.assertFalse(any(acad_nm in a for a in ro_args), ro_args)
+        self.assertTrue(any(f"ReadOnlyPaths=-{venv}" in a for a in ro_args), ro_args)
+
+    def test_per_push_unlinks_reflink_host_store_mismatch_even_without_hardlinks(self):
+        host_store = os.path.join(self.home, ".local/share/pnpm/store/v11")
+        nm, acad_nm, _venv, _ = self._seed_stale_worktree(
+            self.wt, hardlink=False, store_dir=host_store, lock_mismatch=False
+        )
+        proc, captured = self._run_brokered_push(self.wt)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(len(captured), 1)
+        self.assertFalse(os.path.exists(os.path.join(nm, ".modules.yaml")))
+        self.assertFalse(os.path.exists(os.path.join(nm, "pkg.js")))
+        self.assertFalse(os.path.exists(os.path.join(acad_nm, ".bin")))
+        ro_args = [a for a in captured[0] if a.startswith("ReadOnlyPaths=")]
+        self.assertFalse(any(nm in a for a in ro_args), ro_args)
+        self.assertFalse(any(acad_nm in a for a in ro_args), ro_args)
+
+    def test_per_push_never_unlinks_main_checkout_sibling_worktree_or_common_dir(self):
+        host_store = os.path.join(self.home, ".local/share/pnpm/store/v11")
+        main_nm, _main_acad, _main_venv, main_store = self._seed_stale_worktree(
+            self.repo, hardlink=True, store_dir=host_store, lock_mismatch=True
+        )
+        other_nm, _other_acad, _other_venv, other_store = self._seed_stale_worktree(
+            self.wt_other, hardlink=True, store_dir=host_store, lock_mismatch=True
+        )
+        # Drop a dummy .git file + stale node_modules inside common_dir to ensure .git common dirs are filtered out.
+        with open(os.path.join(self.common_dir, ".git"), "w", encoding="utf-8") as f:
+            f.write("gitdir: fake\n")
+        common_nm, _, _, _ = self._seed_stale_worktree(
+            self.common_dir, hardlink=True, store_dir=host_store, lock_mismatch=True
+        )
+
+        # Push with cwd in main checkout -> main checkout and common_dir remain untouched.
+        proc_main, _ = self._run_brokered_push(self.repo, branch="main")
+        self.assertEqual(proc_main.returncode, 0, proc_main.stderr)
+        self.assertTrue(os.path.isfile(os.path.join(main_nm, "pkg.js")))
+        self.assertEqual(os.stat(main_store).st_nlink, 3)
+        self.assertTrue(os.path.isfile(os.path.join(common_nm, "pkg.js")))
+
+        # Push with cwd in sibling worktree outside job_writable -> sibling worktree remains untouched.
+        proc_other, _ = self._run_brokered_push(self.wt_other, branch="ws/other")
+        self.assertEqual(proc_other.returncode, 0, proc_other.stderr)
+        self.assertTrue(os.path.isfile(os.path.join(other_nm, "pkg.js")))
+        self.assertEqual(os.stat(other_store).st_nlink, 3)
+
+    def test_fd_anchored_unlink_cache_dirs_and_hardlink_check_reject_symlinks(self):
+        outside = os.path.join(self.tmp, "outside-target")
+        outside_nm = os.path.join(outside, "node_modules")
+        os.makedirs(outside_nm, exist_ok=True)
+        sentinel = os.path.join(outside_nm, "keep.txt")
+        with open(sentinel, "w", encoding="utf-8") as f:
+            f.write("do-not-delete")
+
+        # Symlinked intermediate dir (`packages/linked -> outside`) and symlinked root node_modules.
+        os.makedirs(os.path.join(self.wt, "packages"), exist_ok=True)
+        os.symlink(outside, os.path.join(self.wt, "packages", "linked"))
+        os.symlink(outside_nm, os.path.join(self.wt, "node_modules"))
+        with open(os.path.join(self.wt, "pnpm-lock.yaml"), "wb") as f:
+            f.write(b"lockfileVersion: '9.0'\n")
+
+        self.assertEqual(fm_isolate.worktree_dep_dirs(self.wt), [])
+        self.assertFalse(fm_isolate._is_dir_without_hardlinks(os.path.join(self.wt, "node_modules"), root=self.wt))
+        self.assertFalse(fm_isolate._is_dir_without_hardlinks(os.path.join(self.wt, "packages", "linked", "node_modules"), root=self.wt))
+        self.assertFalse(fm_isolate._unlink_and_recreate_dir_nofollow(self.wt, ("node_modules",)))
+        self.assertFalse(fm_isolate._unlink_and_recreate_dir_nofollow(self.wt, ("packages", "linked", "node_modules")))
+        for bad_parts in ((), ("other",), ("..", "node_modules"), ("a/b", "node_modules"), ("", "node_modules")):
+            self.assertFalse(fm_isolate._unlink_and_recreate_dir_nofollow(self.wt, bad_parts))
+        fm_isolate.ensure_node_modules_cache_dirs([self.wt])
+        self.assertTrue(os.path.isfile(sentinel))
+        for c in fm_isolate.NODE_MODULES_CACHE_DIRS:
+            self.assertFalse(os.path.exists(os.path.join(outside_nm, c)))
+
+        # Direct unlink_stale_pnpm_node_modules still recreates strictly empty directories.
+        os.unlink(os.path.join(self.wt, "node_modules"))
+        nm, acad_nm, _venv, host_store_file = self._seed_stale_worktree(self.wt, hardlink=True, lock_mismatch=True)
+        unlinked = fm_isolate.unlink_stale_pnpm_node_modules([self.wt, self.wt], home=self.home)
+        self.assertEqual(sorted(unlinked), sorted([nm, acad_nm]))
+        self.assertEqual(os.listdir(nm), [])
+        self.assertEqual(os.listdir(acad_nm), [])
+        self.assertEqual(os.stat(host_store_file).st_nlink, 1)
+
+    def test_internal_symlink_wide_dir_fd_bound_and_cross_device_guards(self):
+        # 1. Symlink inside real node_modules (pnpm workspace layout): skipped safely without escaping or deleting target.
+        outside = os.path.join(self.tmp, "outside-pkg")
+        os.makedirs(outside, exist_ok=True)
+        sentinel = os.path.join(outside, "keep.txt")
+        with open(sentinel, "w", encoding="utf-8") as f:
+            f.write("keep")
+        hard_target = os.path.join(self.tmp, "hard-outside.txt")
+        with open(hard_target, "w", encoding="utf-8") as f:
+            f.write("hard")
+        os.link(hard_target, os.path.join(outside, "linked.txt"))
+
+        nm = os.path.join(self.wt, "node_modules")
+        os.makedirs(nm, exist_ok=True)
+        os.symlink(outside, os.path.join(nm, "pkg-link"))
+        with open(os.path.join(self.wt, "pnpm-lock.yaml"), "wb") as f:
+            f.write(b"lockfileVersion: '9.0'\n")
+
+        self.assertTrue(fm_isolate._is_dir_without_hardlinks(nm, root=self.wt))
+        unlinked = fm_isolate.unlink_stale_pnpm_node_modules([self.wt], home=self.home)
+        self.assertEqual(unlinked, [nm])
+        self.assertEqual(os.listdir(nm), [])
+        self.assertTrue(os.path.isfile(sentinel))
+        self.assertEqual(os.stat(hard_target).st_nlink, 2)
+
+        # 2. Wide directory (150 sibling subdirs, mimicking pnpm .pnpm): peak open FDs stay O(depth), never O(breadth).
+        pnpm_dir = os.path.join(nm, ".pnpm")
+        for i in range(150):
+            os.makedirs(os.path.join(pnpm_dir, f"pkg-{i:03d}", "node_modules"), exist_ok=True)
+        orig_open = os.open
+        orig_close = os.close
+        open_fds: set[int] = set()
+        peak_fds = 0
+
+        def tracking_open(*args, **kwargs):
+            nonlocal peak_fds
+            fd = orig_open(*args, **kwargs)
+            open_fds.add(fd)
+            if len(open_fds) > peak_fds:
+                peak_fds = len(open_fds)
+            return fd
+
+        def tracking_close(fd):
+            open_fds.discard(fd)
+            return orig_close(fd)
+
+        with (
+            mock.patch.object(fm_isolate.os, "open", side_effect=tracking_open),
+            mock.patch.object(fm_isolate.os, "close", side_effect=tracking_close),
+        ):
+            self.assertTrue(fm_isolate._is_dir_without_hardlinks(nm, root=self.wt))
+        self.assertEqual(open_fds, set())
+        self.assertLessEqual(peak_fds, 8, f"expected O(depth) peak FDs, got {peak_fds}")
+
+        # 3. Cross-device (st_dev != root_dev) fails closed across _open_dir_chain_nofollow, _is_dir_without_hardlinks, and _remove_tree_at_fd.
+        sub_nm = os.path.join(self.wt, "..dotpref", "node_modules")
+        os.makedirs(sub_nm, exist_ok=True)
+        self.assertTrue(fm_isolate._is_dir_without_hardlinks(sub_nm, root=self.wt))
+
+        orig_fstat = os.fstat
+        fstat_calls = {"n": 0}
+
+        def cross_dev_fstat(fd):
+            st = orig_fstat(fd)
+            fstat_calls["n"] += 1
+            if fstat_calls["n"] >= 2:
+                return os.stat_result((st.st_mode, st.st_ino, st.st_dev + 999, st.st_nlink, st.st_uid, st.st_gid, st.st_size, st.st_atime, st.st_mtime, st.st_ctime))
+            return st
+
+        with mock.patch.object(fm_isolate.os, "fstat", side_effect=cross_dev_fstat):
+            self.assertIsNone(fm_isolate._open_dir_chain_nofollow(self.wt, ("..dotpref", "node_modules")))
+
+        fstat_calls["n"] = 0
+        with mock.patch.object(fm_isolate.os, "fstat", side_effect=cross_dev_fstat):
+            self.assertFalse(fm_isolate._is_dir_without_hardlinks(nm))
+
+        pfd = os.open(self.wt, fm_isolate._DIR_NOFOLLOW_FLAGS)
+        try:
+            real_dev = os.fstat(pfd).st_dev
+            self.assertFalse(fm_isolate._remove_tree_at_fd(pfd, "node_modules", real_dev + 999))
+            self.assertTrue(os.path.isdir(nm))
+        finally:
+            os.close(pfd)
 
 
 class ServiceDeployStateFilesTests(unittest.TestCase):
@@ -3199,6 +3708,42 @@ echo "EDGE_BWRAP_OK"
             got = fm_isolate.ensure_profile_rw_files(self.home, "service-deploy")
         self.assertEqual(got, [self._h(self.LOCK_REL)])
         self.assertFalse(os.path.lexists(pause_p))
+
+    def test_firstmate_traildepot_secrets_masked_in_all_isolated_profiles(self):
+        secrets_dir = self._h(fm_isolate.FIRSTMATE_TRAILDEPOT_SECRETS_REL)
+        os.makedirs(secrets_dir, exist_ok=True)
+        with open(os.path.join(secrets_dir, "admin-password"), "w") as f:
+            f.write("super-secret\n")
+        for prof in ("autogrind", "service-deploy", "ingest-install"):
+            _files, dirs = fm_isolate.collect_masked_paths(self.home, prof)
+            self.assertIn(secrets_dir, dirs, f"traildepot/secrets must be masked in {prof}")
+
+    def test_firstmate_dashboard_and_systemctl_shims_only_in_service_deploy(self):
+        info_sd = fm_isolate.prepare_profile(
+            "service-deploy", state_dir=self.state_dir, home=self.home, ssh_config_src="/dev/null", tailscale_serve_ports=[]
+        )
+        deploy_shim = os.path.join(info_sd["bin_dir"], "firstmate-dashboard-deploy")
+        sc_shim = os.path.join(info_sd["bin_dir"], "systemctl")
+        self.assertTrue(os.path.isfile(deploy_shim))
+        self.assertTrue(os.path.isfile(sc_shim))
+        with open(deploy_shim, encoding="utf-8") as f:
+            self.assertIn("host-op firstmate-dashboard-deploy", f.read())
+        with open(sc_shim, encoding="utf-8") as f:
+            sc_body = f.read()
+        self.assertIn("host-op firstmate-front-systemctl", sc_body)
+        self.assertIn("FM_PUSH_BROKER_ACTIVE", sc_body)
+
+        for other in ("autogrind", "ingest-install"):
+            other_bin = fm_isolate.profile_paths(self.state_dir, other)["bin_dir"]
+            os.makedirs(other_bin, exist_ok=True)
+            for name in ("firstmate-dashboard-deploy", "systemctl"):
+                with open(os.path.join(other_bin, name), "w") as f:
+                    f.write("stale\n")
+            info_o = fm_isolate.prepare_profile(
+                other, state_dir=self.state_dir, home=self.home, ssh_config_src="/dev/null", tailscale_serve_ports=[]
+            )
+            self.assertFalse(os.path.exists(os.path.join(info_o["bin_dir"], "firstmate-dashboard-deploy")))
+            self.assertFalse(os.path.exists(os.path.join(info_o["bin_dir"], "systemctl")))
 
 
 if __name__ == "__main__":

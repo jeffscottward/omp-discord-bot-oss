@@ -2,14 +2,22 @@ import { describe, expect, test } from "bun:test";
 import type { ButtonInteraction } from "discord.js";
 import {
   BOARD_RULE,
+  BOARD_SUB,
   buildStackLiveMap,
   buildSubQueueRows,
+  collectChannelGuideTargets,
+  findNewestNonGuide,
+  fitBoardSections,
   isQueueBoardText,
+  isRunningBoardHeader,
   QUEUE_BOARD_HEADER,
   RUNNING_JOBS_BOARD_HEADER,
+  runningBoardHeader,
   selectQueueBoardHeader,
+  stripBoardAges,
   toActionRows,
 } from "../../src/main/board-helpers.ts";
+import { CHANNEL_GUIDE_HEAD, isChannelGuide, renderChannelGuide } from "../../src/board/channelguide.ts";
 import { isStatusCard } from "../../src/mirror/statuskeeper.ts";
 import {
   CARD_DESTROY_NO_PREFIX,
@@ -764,22 +772,34 @@ describe("src/main/pickup-messages.ts & src/main/board-helpers.ts", () => {
     expect(selRows).toHaveLength(1);
   });
 
-  test("ux-audit-d-20261214: selectQueueBoardHeader, isQueueBoardText, and buildStackLiveMap activeSubagents", () => {
-    expect(selectQueueBoardHeader({ runningCount: 0, waitingCount: 0, stackRunningCount: 3 })).toBe(RUNNING_JOBS_BOARD_HEADER);
-    expect(selectQueueBoardHeader({ runningCount: 1, waitingCount: 0, stackRunningCount: 3 })).toBe(QUEUE_BOARD_HEADER);
-    expect(selectQueueBoardHeader({ runningCount: 0, waitingCount: 1, stackRunningCount: 3 })).toBe(QUEUE_BOARD_HEADER);
-    expect(selectQueueBoardHeader({ runningCount: 0, waitingCount: 0, stackRouterCount: 1, stackRunningCount: 3 })).toBe(QUEUE_BOARD_HEADER);
-    expect(selectQueueBoardHeader({ runningCount: 0, waitingCount: 0, stackRunningCount: 0 })).toBe(QUEUE_BOARD_HEADER);
+  test("ux-audit-d-20261214 & stack-board-mq-format: selectQueueBoardHeader, isQueueBoardText, animated spinning gear, and buildStackLiveMap activeSubagents", () => {
+    const SPIN = "<a:spin_gear:1450000000096468992>";
+    expect(selectQueueBoardHeader({ runningCount: 0, waitingCount: 0, stackRunningCount: 3 })).toBe("⚙️ **Running** (3)");
+    expect(selectQueueBoardHeader({ runningCount: 0, waitingCount: 0, stackRunningCount: 3, gear: SPIN })).toBe(`${SPIN} **Running** (3)`);
+    expect(selectQueueBoardHeader({ runningCount: 1, waitingCount: 0, stackRunningCount: 3, gear: SPIN })).toBe(QUEUE_BOARD_HEADER);
+    expect(selectQueueBoardHeader({ runningCount: 0, waitingCount: 1, stackRunningCount: 3, gear: SPIN })).toBe(QUEUE_BOARD_HEADER);
+    expect(selectQueueBoardHeader({ runningCount: 0, waitingCount: 0, stackRouterCount: 1, stackRunningCount: 3, gear: SPIN })).toBe(QUEUE_BOARD_HEADER);
+    expect(selectQueueBoardHeader({ runningCount: 0, waitingCount: 0, stackRunningCount: 0, gear: SPIN })).toBe(QUEUE_BOARD_HEADER);
 
-    const stackBoard = `${BOARD_RULE}\n${RUNNING_JOBS_BOARD_HEADER}\n———————————\n⚙️ 🖥️ Daily Sweep`;
-    expect(isQueueBoardText(stackBoard)).toBe(true);
+    const legacyStackBoard = `${BOARD_RULE}\n${RUNNING_JOBS_BOARD_HEADER}\n${BOARD_SUB}\n⚙️ 🖥️ Daily Sweep`;
+    const animatedStackBoard = `${BOARD_RULE}\n${runningBoardHeader(3, SPIN)}\n${BOARD_SUB}\n${SPIN}🖥️ Daily Sweep`;
+    expect(isQueueBoardText(legacyStackBoard)).toBe(true);
+    expect(isQueueBoardText(animatedStackBoard)).toBe(true);
+    expect(isQueueBoardText(`${SPIN} **Running** (1)`)).toBe(true);
+    expect(isQueueBoardText("⚙ **Running** (2)")).toBe(true);
     expect(isQueueBoardText(RUNNING_JOBS_BOARD_HEADER)).toBe(true);
-    expect(isQueueBoardText(`${BOARD_RULE}\n${QUEUE_BOARD_HEADER}\n———————————`)).toBe(true);
+    expect(isQueueBoardText(`${BOARD_RULE}\n${QUEUE_BOARD_HEADER}\n${BOARD_SUB}`)).toBe(true);
     expect(isQueueBoardText("⏳ **Queue**")).toBe(true);
-    // Must not false-positive on mirrored status cards or prose mentioning Running jobs
+    expect(isRunningBoardHeader(`${SPIN} **Running** (3)`)).toBe(true);
+    expect(isRunningBoardHeader(RUNNING_JOBS_BOARD_HEADER)).toBe(true);
+    expect(isRunningBoardHeader(QUEUE_BOARD_HEADER)).toBe(false);
+    // Must not false-positive on mirrored status cards, Channel Guide, or prose mentioning Running jobs
     expect(isQueueBoardText("⚙️ **Running jobs** · working · started <t:1:R>")).toBe(false);
     expect(isQueueBoardText("⚙️ **Running jobs** looks wrong")).toBe(false);
-    expect(isStatusCard(stackBoard)).toBe(false);
+    expect(isQueueBoardText(`${SPIN} **Running** (3) looks wrong`)).toBe(false);
+    expect(isQueueBoardText(renderChannelGuide(["1001", "1002"]))).toBe(false);
+    expect(isStatusCard(legacyStackBoard)).toBe(false);
+    expect(isStatusCard(animatedStackBoard)).toBe(false);
     expect(isStatusCard(RUNNING_JOBS_BOARD_HEADER)).toBe(false);
 
     const live = buildStackLiveMap(
@@ -897,5 +917,83 @@ describe("src/main/pickup-messages.ts & src/main/board-helpers.ts", () => {
     );
     expect(stopLive["c-work-stopfe"]?.activeSubagents).toBeUndefined();
     expect(stopLive["c-boat-stopfe"]?.activeSubagents).toBeUndefined();
+  });
+
+  test("stack-board-mq-format: fitBoardSections reserves Stats, Needs you, notices, and Dashboard bookend under 1900 chars with no duplicate overflow", () => {
+    const SPIN = "<a:spin_gear:1450000000096468992>";
+    const stackRunning = Array.from({ length: 12 }, (_, i) =>
+      `${SPIN}🖥️<:prov_google:1450000001031798784>🚀 [Long Running Job Title ${i + 1}](<https://dash.example/firstmate/?item=job-${i + 1}>) · ${i + 1}m · [Chat](<https://discord.com/channels/1450000000008388608/15824993105144750${i}>)\n\u2003\u2003↳ 🤖 \`gemini-4-neon\` · 🛠️ \`bash\` (running) · ${i * 10 + 5} steps`,
+    );
+    const out = fitBoardSections({
+      head: [BOARD_RULE, runningBoardHeader(12, SPIN), BOARD_SUB],
+      stackRunning,
+      stackTotalJobs: 12,
+      scopedStats: ["\u200b", "📊 **Stats**", BOARD_SUB, "📋 **Planned:** 4 · ⛔ **Blocked:** 2 · 🗃️ **Backlog:** 3"],
+      scopedNeedsYou: [
+        "\u200b",
+        "✍️ **Needs you** (2)",
+        BOARD_SUB,
+        "✍️ [Approve config](<https://dash.example/firstmate/?item=n1>) · 10m\n\u2003\u2003↳ 👉 1. Tap approve",
+        "✍️ [Confirm target](<https://dash.example/firstmate/?item=n2>) · 5m\n\u2003\u2003↳ 👉 1. Confirm repo",
+      ],
+      notices: ["\u200b", "🔄 **Restart pending:** 1 update queued."],
+      footer: [BOARD_RULE, "🗂️ [Dashboard](<https://dash.example/firstmate/>)", BOARD_RULE],
+    }, 1900);
+
+    expect(out.length).toBeLessThanOrEqual(1900);
+    expect(out).toContain(`${SPIN} **Running** (12)`);
+    // Exactly one `… N more` overflow marker
+    expect(out.match(/… \d+ more/g)?.length).toBe(1);
+    expect(out).toContain("📊 **Stats**");
+    expect(out).toContain("✍️ **Needs you** (2)");
+    expect(out).toContain("Restart pending");
+    expect(out).toContain("🗂️ [Dashboard](<https://dash.example/firstmate/>)");
+    expect(out.endsWith(BOARD_RULE)).toBe(true);
+
+    // Long chatLines must never evict Restart pending or closing footer, and tight space must not emit an orphan stackHeader
+    const chatHeavy = fitBoardSections({
+      head: [BOARD_RULE, QUEUE_BOARD_HEADER, BOARD_SUB],
+      chatLines: Array.from({ length: 25 }, (_, i) => `${i + 1}. Queued message ${"x".repeat(75)}`),
+      stackHeader: ["\u200b", runningBoardHeader(2, SPIN), BOARD_SUB],
+      stackRunning: stackRunning.slice(0, 2),
+      stackTotalJobs: 2,
+      notices: ["\u200b", "🔄 **Restart pending:** waiting for empty queue."],
+      footer: [BOARD_RULE, "🗂️ [Dashboard](<https://dash.example/firstmate/>)", BOARD_RULE],
+    }, 1900);
+    expect(chatHeavy.length).toBeLessThanOrEqual(1900);
+    expect(chatHeavy).toContain("Restart pending");
+    expect(chatHeavy).toContain("🗂️ [Dashboard](<https://dash.example/firstmate/>)");
+    expect(chatHeavy.endsWith(BOARD_RULE)).toBe(true);
+
+    // Tight max clamp never exceeds max and never emits an orphan stackHeader without rows or overflow marker
+    const tight = fitBoardSections({
+      head: [BOARD_RULE, QUEUE_BOARD_HEADER, BOARD_SUB],
+      stackHeader: ["\u200b", runningBoardHeader(3, SPIN), BOARD_SUB],
+      stackRunning: stackRunning.slice(0, 3),
+      stackTotalJobs: 3,
+      notices: ["\u200b", "🔄 **Restart pending:** soon."],
+      footer: [BOARD_RULE, "🗂️ [Dashboard](<https://dash.example/firstmate/>)", BOARD_RULE],
+    }, 180);
+    expect(tight.length).toBeLessThanOrEqual(180);
+    expect(tight).not.toContain(runningBoardHeader(3, SPIN));
+  });
+
+  test("stack-board-mq-format: stripBoardAges, collectChannelGuideTargets, and findNewestNonGuide", () => {
+    expect(stripBoardAges("Job · 5m · [Chat](<u1>)\nRestart (since 12m) (2h left)")).toBe(
+      stripBoardAges("Job · 6m · [Chat](<u1>)\nRestart (since 13m) (1h left)"),
+    );
+
+    const targets = collectChannelGuideTargets(
+      ["1001", "1002", " "],
+      { "meta-dev": "2001", vertex: "2002", dup: "1002" },
+      [{ channelIds: ["3001", "2001"] }, { channelIds: ["3002"] }, {}],
+    );
+    expect(targets).toEqual(["1001", "1002", "2001", "2002", "3001", "3002"]);
+
+    const guideMsg = { id: "g1", author: { id: "bot" }, content: `${BOARD_RULE}\n${CHANNEL_GUIDE_HEAD}\n${BOARD_SUB}\n<#1001>\n${BOARD_RULE}` };
+    const boardMsg = { id: "b1", author: { id: "bot" }, content: `${BOARD_RULE}\n<a:spin_gear:1> **Running** (1)\n${BOARD_SUB}` };
+    const userMsg = { id: "u1", author: { id: "owner" }, content: "hello" };
+    expect(findNewestNonGuide([guideMsg, boardMsg, userMsg], "bot", isChannelGuide)?.id).toBe("b1");
+    expect(findNewestNonGuide([guideMsg], "bot", isChannelGuide)).toBeUndefined();
   });
 });

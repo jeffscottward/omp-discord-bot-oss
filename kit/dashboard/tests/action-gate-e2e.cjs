@@ -14,14 +14,14 @@ const ok = (name, cond, info) => results.push({ name, pass: !!cond, info });
 const L = (m) => `https://discord.com/channels/1/2/${m}`;
 const now = Date.now();
 const fixture = { updated: "fixture", items: [
-  { id: "act-w", t: "Approve the deploy", area: "Tools", s: "waiting", n: "", q: L("1450000000146800640"), action: "Tap Approve on the menu; Type the 2FA code in the auth pane", cts: now - 6e5 },
-  { id: "act-o", t: "Which model?", area: "Tools", s: "open", n: "", q: L("1450000000150994944"), action: "Pick a model in the menu", cts: now - 6e5 },
-  { id: "noact-w", t: "FYI waiting without action", area: "Tools", s: "waiting", n: "", q: L("1450000000155189248"), cts: now },
-  { id: "bug-q", t: "Owner bug report fuel tank bleed", area: "Tools", s: "partial", n: "📨 answered", src: L("1450000000159383552"), queued: String(now), queuedFrom: "open" },
-  { id: "q-open", t: "Queued but still open", area: "Tools", s: "open", n: "", q: L("1450000000163577856"), action: "Pick", queued: String(now) },
+  { id: "act-w", t: "Approve the deploy", area: "Tools", s: "waiting", n: "", q: L("1450000000163577856"), action: "Tap Approve on the menu; Type the 2FA code in the auth pane", cts: now - 6e5 },
+  { id: "act-o", t: "Which model?", area: "Tools", s: "open", n: "", q: L("1450000000167772160"), action: "Pick a model in the menu", cts: now - 6e5 },
+  { id: "noact-w", t: "FYI waiting without action", area: "Tools", s: "waiting", n: "", q: L("1450000000171966464"), cts: now },
+  { id: "bug-q", t: "Owner bug report fuel tank bleed", area: "Tools", s: "partial", n: "📨 answered", src: L("1450000000176160768"), queued: String(now), queuedFrom: "open" },
+  { id: "q-open", t: "Queued but still open", area: "Tools", s: "open", n: "", q: L("1450000000180355072"), action: "Pick", queued: String(now) },
 ] };
 // Open menus: act-w and act-o. noact-w has no action and q-open is answered (queued), so their menus do not count.
-const needSteps = () => ({ at: Date.now(), ids: ["1450000000146800640", "1450000000150994944"] });
+const needSteps = () => ({ at: Date.now(), ids: ["1450000000163577856", "1450000000167772160"] });
 
 (async () => {
   const shot = process.argv.includes("--shot") ? process.argv[process.argv.indexOf("--shot") + 1] : "";

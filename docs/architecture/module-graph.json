@@ -1,12 +1,12 @@
 {
   "root": "src",
-  "moduleCount": 222,
-  "edgeCount": 612,
+  "moduleCount": 223,
+  "edgeCount": 622,
   "cycles": [],
   "monolithsOver500": [
     {
       "path": "src/main.ts",
-      "lines": 9081
+      "lines": 9528
     },
     {
       "path": "src/mirror/mirror.ts",
@@ -33,6 +33,10 @@
       "lines": 957
     },
     {
+      "path": "src/board/ownerprompts.ts",
+      "lines": 953
+    },
+    {
       "path": "src/router/fastroute.ts",
       "lines": 931
     },
@@ -57,12 +61,12 @@
       "lines": 861
     },
     {
-      "path": "src/core/turbo-log.ts",
-      "lines": 825
+      "path": "src/board/masterqueue-render.ts",
+      "lines": 833
     },
     {
-      "path": "src/board/masterqueue-render.ts",
-      "lines": 822
+      "path": "src/core/turbo-log.ts",
+      "lines": 825
     },
     {
       "path": "src/ops/tailscale-serve.ts",
@@ -78,7 +82,7 @@
     },
     {
       "path": "src/board/masterqueue.ts",
-      "lines": 784
+      "lines": 783
     },
     {
       "path": "src/ops/aar-queue.ts",
@@ -166,7 +170,7 @@
     },
     {
       "path": "src/router/stackroute.ts",
-      "lines": 517
+      "lines": 526
     },
     {
       "path": "src/ask/decider.ts",
@@ -176,15 +180,15 @@
   "clusters": {
     "src": {
       "modules": 5,
-      "lines": 10505
+      "lines": 10952
     },
     "src/ask": {
       "modules": 21,
       "lines": 6712
     },
     "src/board": {
-      "modules": 24,
-      "lines": 7977
+      "modules": 25,
+      "lines": 9163
     },
     "src/channels": {
       "modules": 12,
@@ -208,7 +212,7 @@
     },
     "src/main": {
       "modules": 4,
-      "lines": 977
+      "lines": 1187
     },
     "src/mirror": {
       "modules": 12,
@@ -228,7 +232,7 @@
     },
     "src/router": {
       "modules": 10,
-      "lines": 3596
+      "lines": 3605
     },
     "src/runtime": {
       "modules": 5,
@@ -261,20 +265,20 @@
       "lines": 825
     },
     {
+      "path": "src/security/redact.ts",
+      "fanIn": 18,
+      "fanOut": 1,
+      "lines": 73
+    },
+    {
       "path": "src/format/mention.ts",
       "fanIn": 17,
       "fanOut": 0,
       "lines": 57
     },
     {
-      "path": "src/security/redact.ts",
-      "fanIn": 17,
-      "fanOut": 1,
-      "lines": 73
-    },
-    {
       "path": "src/router/router.ts",
-      "fanIn": 14,
+      "fanIn": 15,
       "fanOut": 4,
       "lines": 903
     },
@@ -286,9 +290,9 @@
     },
     {
       "path": "src/board/masterqueue-types.ts",
-      "fanIn": 9,
+      "fanIn": 11,
       "fanOut": 5,
-      "lines": 311
+      "lines": 313
     },
     {
       "path": "src/core/redact.ts",
@@ -301,6 +305,12 @@
       "fanIn": 9,
       "fanOut": 1,
       "lines": 73
+    },
+    {
+      "path": "src/security/secrets.ts",
+      "fanIn": 9,
+      "fanOut": 1,
+      "lines": 76
     },
     {
       "path": "src/board/needsyou.ts",
@@ -327,12 +337,6 @@
       "lines": 12
     },
     {
-      "path": "src/security/secrets.ts",
-      "fanIn": 8,
-      "fanOut": 1,
-      "lines": 76
-    },
-    {
       "path": "src/ask/reask.ts",
       "fanIn": 7,
       "fanOut": 0,
@@ -342,15 +346,15 @@
   "topFanOut": [
     {
       "path": "src/main.ts",
-      "fanOut": 150,
+      "fanOut": 151,
       "fanIn": 0,
-      "lines": 9081
+      "lines": 9528
     },
     {
       "path": "src/board/masterqueue-render.ts",
       "fanOut": 21,
-      "fanIn": 2,
-      "lines": 822
+      "fanIn": 1,
+      "lines": 833
     },
     {
       "path": "src/mirror/mirror.ts",
@@ -365,16 +369,22 @@
       "lines": 713
     },
     {
-      "path": "src/board/masterqueue.ts",
+      "path": "src/board/stackqueue.ts",
       "fanOut": 12,
-      "fanIn": 7,
-      "lines": 784
+      "fanIn": 2,
+      "lines": 416
     },
     {
       "path": "src/format/outbound.ts",
       "fanOut": 12,
       "fanIn": 3,
       "lines": 650
+    },
+    {
+      "path": "src/board/masterqueue.ts",
+      "fanOut": 11,
+      "fanIn": 6,
+      "lines": 783
     },
     {
       "path": "src/jobs/omp.ts",
@@ -407,16 +417,10 @@
       "lines": 597
     },
     {
-      "path": "src/board/stackqueue.ts",
-      "fanOut": 8,
-      "fanIn": 2,
-      "lines": 271
-    },
-    {
       "path": "src/router/stackroute.ts",
       "fanOut": 8,
       "fanIn": 1,
-      "lines": 517
+      "lines": 526
     },
     {
       "path": "src/router/fastroute.ts",
@@ -751,9 +755,9 @@
     {
       "path": "src/board/channelguide.ts",
       "cluster": "src/board",
-      "lines": 199,
+      "lines": 246,
       "imports": [
-        "src/board/masterqueue-render.ts",
+        "src/board/masterqueue-types.ts",
         "src/channels/fmguard.ts",
         "src/format/mention.ts"
       ],
@@ -846,7 +850,7 @@
     {
       "path": "src/board/master-queue-forward.ts",
       "cluster": "src/board",
-      "lines": 273,
+      "lines": 302,
       "imports": [
         "src/format/mention.ts"
       ],
@@ -857,7 +861,7 @@
     {
       "path": "src/board/masterqueue-render.ts",
       "cluster": "src/board",
-      "lines": 822,
+      "lines": 833,
       "imports": [
         "src/board/autogrind.ts",
         "src/board/blockers.ts",
@@ -882,7 +886,6 @@
         "src/router/router.ts"
       ],
       "importedBy": [
-        "src/board/channelguide.ts",
         "src/board/masterqueue.ts"
       ]
     },
@@ -901,7 +904,7 @@
     {
       "path": "src/board/masterqueue-types.ts",
       "cluster": "src/board",
-      "lines": 311,
+      "lines": 313,
       "imports": [
         "src/board/needsyou.ts",
         "src/format/mention.ts",
@@ -910,12 +913,14 @@
         "src/router/router.ts"
       ],
       "importedBy": [
+        "src/board/channelguide.ts",
         "src/board/finishedjobs.ts",
         "src/board/mainblocker.ts",
         "src/board/masterqueue-render.ts",
         "src/board/masterqueue-store.ts",
         "src/board/masterqueue.ts",
         "src/board/runningcollapse.ts",
+        "src/board/stackqueue.ts",
         "src/main.ts",
         "src/main/board-helpers.ts",
         "src/main/pane-inspect.ts"
@@ -924,7 +929,7 @@
     {
       "path": "src/board/masterqueue.ts",
       "cluster": "src/board",
-      "lines": 784,
+      "lines": 783,
       "imports": [
         "src/board/autogrind.ts",
         "src/board/mainblocker.ts",
@@ -934,14 +939,12 @@
         "src/board/needsyou.ts",
         "src/board/runningcollapse.ts",
         "src/board/unblocklinks.ts",
-        "src/channels/fmclean.ts",
         "src/config.ts",
         "src/jobs/restartline.ts",
         "src/ops/crownswitch.ts"
       ],
       "importedBy": [
         "src/board/queued.ts",
-        "src/board/stackqueue.ts",
         "src/channels/fmhistory.ts",
         "src/jobs/jobmatch.ts",
         "src/main.ts",
@@ -956,7 +959,8 @@
       "imports": [],
       "importedBy": [
         "src/board/mainblocker.ts",
-        "src/board/masterqueue-render.ts"
+        "src/board/masterqueue-render.ts",
+        "src/board/stackqueue.ts"
       ]
     },
     {
@@ -979,6 +983,21 @@
         "src/board/stackqueue.ts",
         "src/channels/fmhistory.ts",
         "src/jobs/jobmatch.ts",
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/board/ownerprompts.ts",
+      "cluster": "src/board",
+      "lines": 953,
+      "imports": [
+        "src/channels/fmclean.ts",
+        "src/router/routedsummary.ts",
+        "src/router/router.ts",
+        "src/security/redact.ts",
+        "src/security/secrets.ts"
+      ],
+      "importedBy": [
         "src/main.ts"
       ]
     },
@@ -1022,7 +1041,8 @@
       ],
       "importedBy": [
         "src/board/mainblocker.ts",
-        "src/board/masterqueue-render.ts"
+        "src/board/masterqueue-render.ts",
+        "src/board/stackqueue.ts"
       ]
     },
     {
@@ -1044,15 +1064,19 @@
     {
       "path": "src/board/stackqueue.ts",
       "cluster": "src/board",
-      "lines": 271,
+      "lines": 416,
       "imports": [
-        "src/board/masterqueue.ts",
+        "src/board/masterqueue-types.ts",
+        "src/board/mqrow.ts",
         "src/board/needsyou.ts",
+        "src/board/queuestatus.ts",
         "src/format/mention.ts",
         "src/jobs/heartbeat.ts",
         "src/jobs/jobinspect.ts",
         "src/mirror/hostlabel.ts",
         "src/mirror/panestop.ts",
+        "src/ops/crownswitch.ts",
+        "src/providers/provider.ts",
         "src/router/router.ts"
       ],
       "importedBy": [
@@ -1145,7 +1169,7 @@
       ],
       "importedBy": [
         "src/board/masterqueue-render.ts",
-        "src/board/masterqueue.ts",
+        "src/board/ownerprompts.ts",
         "src/main.ts"
       ]
     },
@@ -1833,7 +1857,8 @@
         "src/ops/buildrev.ts"
       ],
       "importedBy": [
-        "src/main.ts"
+        "src/main.ts",
+        "src/main/board-helpers.ts"
       ]
     },
     {
@@ -2062,7 +2087,7 @@
     {
       "path": "src/main.ts",
       "cluster": "src",
-      "lines": 9081,
+      "lines": 9528,
       "imports": [
         "src/ask/answershadow.ts",
         "src/ask/approvals.ts",
@@ -2090,6 +2115,7 @@
         "src/board/masterqueue-types.ts",
         "src/board/masterqueue.ts",
         "src/board/needsyou.ts",
+        "src/board/ownerprompts.ts",
         "src/board/queued.ts",
         "src/board/queuestate.ts",
         "src/board/runningcollapse.ts",
@@ -2220,11 +2246,12 @@
     {
       "path": "src/main/board-helpers.ts",
       "cluster": "src/main",
-      "lines": 173,
+      "lines": 383,
       "imports": [
         "src/board/masterqueue-types.ts",
         "src/board/runningcollapse.ts",
         "src/board/stackqueue.ts",
+        "src/jobs/pending.ts",
         "src/jobs/runfeed.ts",
         "src/mirror/mirror-types.ts"
       ],
@@ -2518,6 +2545,7 @@
         "src/board/masterqueue-render.ts",
         "src/board/masterqueue.ts",
         "src/board/needsyou.ts",
+        "src/board/stackqueue.ts",
         "src/ops/rigcmds.ts"
       ]
     },
@@ -2880,6 +2908,7 @@
       ],
       "importedBy": [
         "src/board/masterqueue-render.ts",
+        "src/board/stackqueue.ts",
         "src/format/replytail.ts",
         "src/main.ts"
       ]
@@ -3006,6 +3035,7 @@
         "src/router/claudejudge.ts"
       ],
       "importedBy": [
+        "src/board/ownerprompts.ts",
         "src/channels/fmclean.ts",
         "src/main.ts"
       ]
@@ -3025,6 +3055,7 @@
         "src/board/masterqueue-render.ts",
         "src/board/masterqueue-types.ts",
         "src/board/needsyou.ts",
+        "src/board/ownerprompts.ts",
         "src/board/stackqueue.ts",
         "src/channels/fmclean.ts",
         "src/config.ts",
@@ -3082,7 +3113,7 @@
     {
       "path": "src/router/stackroute.ts",
       "cluster": "src/router",
-      "lines": 517,
+      "lines": 526,
       "imports": [
         "src/board/masterqueue.ts",
         "src/channels/fmsystem.ts",
@@ -3240,6 +3271,7 @@
       "importedBy": [
         "src/ask/answershadow.ts",
         "src/ask/textanswer.ts",
+        "src/board/ownerprompts.ts",
         "src/format/chartrender.ts",
         "src/format/outbound.ts",
         "src/format/tablerender.ts",
@@ -3313,6 +3345,7 @@
         "src/security/sandbox.ts"
       ],
       "importedBy": [
+        "src/board/ownerprompts.ts",
         "src/core/redact.ts",
         "src/format/chartrender.ts",
         "src/format/outbound.ts",
@@ -3813,7 +3846,7 @@
     },
     {
       "from": "src/board/channelguide.ts",
-      "to": "src/board/masterqueue-render.ts",
+      "to": "src/board/masterqueue-types.ts",
       "typeOnly": false
     },
     {
@@ -4098,11 +4131,6 @@
     },
     {
       "from": "src/board/masterqueue.ts",
-      "to": "src/channels/fmclean.ts",
-      "typeOnly": false
-    },
-    {
-      "from": "src/board/masterqueue.ts",
       "to": "src/config.ts",
       "typeOnly": false
     },
@@ -4144,6 +4172,31 @@
     {
       "from": "src/board/needsyou.ts",
       "to": "src/router/router.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/ownerprompts.ts",
+      "to": "src/channels/fmclean.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/ownerprompts.ts",
+      "to": "src/router/routedsummary.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/ownerprompts.ts",
+      "to": "src/router/router.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/ownerprompts.ts",
+      "to": "src/security/redact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/ownerprompts.ts",
+      "to": "src/security/secrets.ts",
       "typeOnly": false
     },
     {
@@ -4193,12 +4246,22 @@
     },
     {
       "from": "src/board/stackqueue.ts",
-      "to": "src/board/masterqueue.ts",
+      "to": "src/board/masterqueue-types.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/stackqueue.ts",
+      "to": "src/board/mqrow.ts",
       "typeOnly": false
     },
     {
       "from": "src/board/stackqueue.ts",
       "to": "src/board/needsyou.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/stackqueue.ts",
+      "to": "src/board/queuestatus.ts",
       "typeOnly": false
     },
     {
@@ -4224,6 +4287,16 @@
     {
       "from": "src/board/stackqueue.ts",
       "to": "src/mirror/panestop.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/stackqueue.ts",
+      "to": "src/ops/crownswitch.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/stackqueue.ts",
+      "to": "src/providers/provider.ts",
       "typeOnly": false
     },
     {
@@ -5023,6 +5096,11 @@
     },
     {
       "from": "src/main.ts",
+      "to": "src/board/ownerprompts.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
       "to": "src/board/queued.ts",
       "typeOnly": false
     },
@@ -5644,7 +5722,7 @@
     {
       "from": "src/main/board-helpers.ts",
       "to": "src/board/masterqueue-types.ts",
-      "typeOnly": true
+      "typeOnly": false
     },
     {
       "from": "src/main/board-helpers.ts",
@@ -5655,6 +5733,11 @@
       "from": "src/main/board-helpers.ts",
       "to": "src/board/stackqueue.ts",
       "typeOnly": true
+    },
+    {
+      "from": "src/main/board-helpers.ts",
+      "to": "src/jobs/pending.ts",
+      "typeOnly": false
     },
     {
       "from": "src/main/board-helpers.ts",

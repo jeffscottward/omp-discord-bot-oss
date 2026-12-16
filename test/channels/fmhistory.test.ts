@@ -18,10 +18,13 @@ describe("keepReason: kept in every mode", () => {
     [msg("mq", ME, { content: "📋 **Master queue** · updated" }), "board"],
     [msg("q", ME, { content: "⏳ **Queue** 2" }), "board"],
     [msg("rj", ME, { content: "⚙️ **Running jobs**\n———————————" }), "board"],
+    [msg("rja", ME, { content: "<a:spin_gear:1450000000096468992> **Running** (3)\n———————————" }), "board"],
+    [msg("rjs", ME, { content: "⚙ **Running** (1)\n———————————" }), "board"],
   ])("%#", (m, why) => expect(keepReason(m, c)).toBe(why));
   test("plain text and Running jobs status cards have no board reason", () => {
     expect(keepReason(msg("z", ME), c)).toBeNull();
     expect(keepReason(msg("sc", ME, { content: "⚙️ **Running jobs** · working" }), c)).toBeNull();
+    expect(keepReason(msg("sca", ME, { content: "<a:spin_gear:1450000000096468992> **Running** (3) looks wrong" }), c)).toBeNull();
   });
 });
 

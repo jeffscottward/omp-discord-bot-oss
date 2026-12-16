@@ -147,9 +147,9 @@ export interface AnswerShadowConfig {
   timeoutMs: number;
 }
 /** Standing rule 2026-11-24: default 🔐-auth-drops channel ID. */
-export const DEFAULT_AUTH_DROPS_CHANNEL_ID = "1450000001044381696";
+export const DEFAULT_AUTH_DROPS_CHANNEL_ID = "1450000001065353216";
 /** Card trading-alerts-high-thinking (owner 2026-12-03): #trading-alerts pins thinking=high (no auto) and disables fast-chat. */
-export const DEFAULT_TRADING_ALERTS_CHANNEL_ID = "1450000000071303168";
+export const DEFAULT_TRADING_ALERTS_CHANNEL_ID = "1450000000083886080";
 
 const VALID_THINKING_LEVELS: ReadonlySet<string> = new Set<Effort>(["off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"]);
 

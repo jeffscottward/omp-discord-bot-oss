@@ -7,9 +7,9 @@ import { join } from "node:path";
 // 2026-11-05); 38 done cards still linked a deleted channel. `fm relink` points them at the saved copy.
 const FM = join(import.meta.dir, "..", "..", "kit", "bin", "fm");
 const G = "1450000000008388608";
-const DEAD = "1450000000176160768";
-const DEAD_THREAD = "1450000000180355072";
-const LIVE = "1450000000188743680";
+const DEAD = "1450000000192937984";
+const DEAD_THREAD = "1450000000197132288";
+const LIVE = "1450000000205520896";
 const SAVED = `https://rig.example.ts.net/reports/discord-archive/${DEAD}.html`;
 const msg = (ch: string, m: string) => `https://discord.com/channels/${G}/${ch}/${m}`;
 let dir = "";
@@ -82,7 +82,7 @@ test("fm relink replaces every link into the deleted channel and its threads in 
 // The tailnet was renamed: saved-copy links on the old host (omarchy-rig.tail000000.ts.net) no longer open.
 test("fm relink moves an old-host saved-copy link in `l` to the current page and drops the then redundant note line", () => {
   const OLD = `https://old-host.example.ts.net/reports/discord-archive/${DEAD}.html`;
-  const OTHER = `https://old-host.example.ts.net/reports/discord-archive/1450000000192937984.html`;
+  const OTHER = `https://old-host.example.ts.net/reports/discord-archive/1450000000209715200.html`;
   const BLOB = `https://github.com/x/y/blob/main/reports/discord-archive/${DEAD}.html`;
   const NOTE = "📦 Discord channel deleted; saved copy: ";
   writeFileSync(join(dir, "items.json"), JSON.stringify({ updated: "", items: [
@@ -107,7 +107,7 @@ test("fm relink moves an old-host saved-copy link in `l` to the current page and
 
 test("fm relink with a bare /reports/ path never replaces a working full link; several pairs in one call", () => {
   const BARE = `/reports/discord-archive/${DEAD}.html`;
-  const OTHER_DEAD = "1450000000184549376";
+  const OTHER_DEAD = "1450000000201326592";
   writeFileSync(join(dir, "items.json"), JSON.stringify({ updated: "", items: [
     { id: "full", s: "done", l: `${SAVED}#m5` }, // already on the current host
     { id: "new", s: "done", src: msg(DEAD, "6") },

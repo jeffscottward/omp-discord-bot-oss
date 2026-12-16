@@ -11,8 +11,10 @@ import { channelMention } from "../format/mention.ts";
 import { isTradingCard, itemLink, type FmItem } from "./needsyou.ts";
 import type { FinalJobState, JobState } from "../jobs/jobstate.ts";
 
+export const RULE = "━━━━━━━━━━━━━━━━━━━━";
+export const SUB = "———————————";
 export const MASTER_HEAD = "📋 **Master queue**";
-export const isMasterBoard = (text: string): boolean => text.startsWith(MASTER_HEAD) || text.startsWith("\u2063") || text.startsWith(`━━━━━━━━━━━━━━━━━━━━\n${MASTER_HEAD}`);
+export const isMasterBoard = (text: string): boolean => text.startsWith(MASTER_HEAD) || text.startsWith("\u2063") || text.startsWith(`${RULE}\n${MASTER_HEAD}`);
 export const KEEP_FINISHED_MS = 12 * 3_600_000; // owner 2026-10-24: finished jobs older than 12 h are not listed
 
 export type RowState = JobState | "blocked" | "check" | "bot" | "needs" | "paused";
@@ -272,7 +274,7 @@ export function cardItemUrl(id: string, dash: string): string | undefined {
 }
 
 /** A card title's link: the job's source message, else the card page. Never the ask menu `q` (link audit
- * 2026-11-15, owner msg 1450000000817889280): questions have their own ❓ question / 🙋 you links. */
+ * 2026-11-15, owner msg 1450000000834666496): questions have their own ❓ question / 🙋 you links. */
 export function cardLink(c: FmCard, dash: string): string | undefined {
   if (c.src && DISCORD_MSG.test(c.src)) return c.src;
   return dash ? `${dash}?item=${encodeURIComponent(c.id)}` : undefined;

@@ -46,7 +46,7 @@ ok(d.options_for("Options: R2; Pages")[:2] == ["R2", "Pages"], d.options_for("Op
 ok(d.options_for("Keep the feed.") == [d.GO_AHEAD, d.LATER, d.OTHER], d.options_for("Keep the feed."))
 ok(all("as written" not in json.dumps(o) for o in d.DEFAULT_OPTS), "no 'Accept as written' default (card fm-menu-real-options)")
 ok(all(isinstance(o, dict) and o["description"] for o in d.DEFAULT_OPTS[:-1]), "default options say what a tap does")
-# Card fm-menu-real-options: the owner-gate menu of card kbchat-spreadstrader-kb-not-approved (msg 1450000001191182336)
+# Card fm-menu-real-options: the owner-gate menu of card kbchat-spreadstrader-kb-not-approved (msg 1450000001216348160)
 # showed "Accept as written" although its note named the two choices.
 KB = ("Found by card vertex-calendar-spread-checklist-spreadstrader on 2026-11-29: POST /agui for agent kb-spreadstrader "
       "returns 403 'Cloud inference is blocked'. The KB holds public Instagram reel transcripts. Owner decision: approve it "

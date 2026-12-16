@@ -16,14 +16,14 @@ describe("finishedjobs link validation", () => {
       id: "yt-voice-test",
       t: "Extract voice",
       l: "https://omarchy-rig.example-tailnet.ts.net/reports/yt-voic",
-      src: "https://discord.com/channels/1450000000008388608/1450000000243269632/1581",
+      src: "https://discord.com/channels/1450000000008388608/1450000000260046848/1581",
       answers: [
         {
           summary: "Done",
           links: [
             "https://omarchy-rig.example-tailnet.ts.net/reports/yt-voic",
             "https://omarchy-rig.example-tailnet.ts.net/reports/yt-voice-zgUVAMLCWGk/",
-            "https://discord.com/channels/1450000000008388608/1450000000243269632/1581",
+            "https://discord.com/channels/1450000000008388608/1450000000260046848/1581",
           ],
         },
       ],

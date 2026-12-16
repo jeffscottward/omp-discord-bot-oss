@@ -60,7 +60,7 @@ function sampleFixPlan(overrides: Record<string, unknown> = {}): Record<string, 
   };
 }
 
-function makeFakeChannel(channelId = "1450000000075497472") {
+function makeFakeChannel(channelId = "1450000000088080384") {
   let seq = 1000;
   const sent: Array<{ id: string; url: string; content: string; components: unknown[] }> = [];
   const edited: Array<{ messageId: string; content: string; components: unknown[] }> = [];
@@ -668,12 +668,12 @@ describe("AarProposalQueue lifecycle & interactions", () => {
     const edited: Array<{ messageId: string; content: string; components: unknown[] }> = [];
     let onFirstSend!: () => Promise<void>;
     const channel: AarChannel = {
-      channelId: "1450000000075497472",
+      channelId: "1450000000088080384",
       send: async (p) => {
         const id = String(++seq);
         sent.push({ id, content: p.content });
         if (sent.length === 1) await onFirstSend();
-        return { id, url: `https://discord.com/channels/1450000000008388608/1450000000075497472/${id}` };
+        return { id, url: `https://discord.com/channels/1450000000008388608/1450000000088080384/${id}` };
       },
       edit: async (messageId, p) => {
         edited.push({ messageId, content: p.content, components: p.components });

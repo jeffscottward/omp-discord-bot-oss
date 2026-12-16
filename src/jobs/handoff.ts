@@ -55,7 +55,7 @@ export interface SourceMessage {
 }
 
 /** Bot status posts that carry no conversation (board, Working…, checks, restarts, queued notes). */
-const NOISE = /^(━━━|⏳ \*\*Queue|⚙️ \*\*Running jobs\*\*(?:\n|$)|⏳ Queued|<a?:\w+:\d+> Working…|⚙️ Working…|🩺 \*\*Check|🔁 Run it again|🛑 Stop)/;
+const NOISE = /^(━━━|⏳ \*\*Queue|(?:<a?:\w+:\d+>|⚙️?) \*\*Running(?: jobs)?\*\*(?: \(\d+\))?(?:\n|$)|⏳ Queued|<a?:\w+:\d+> Working…|⚙️ Working…|🩺 \*\*Check|🔁 Run it again|🛑 Stop)/;
 
 /** The last `max` conversation messages, oldest first, each cut and redacted. */
 export function excerpt(msgs: SourceMessage[], max = 6, chars = 300): string[] {

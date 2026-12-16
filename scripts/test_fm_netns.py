@@ -60,12 +60,25 @@ class NetnsUnit(unittest.TestCase):
         argv = fm_netns.pasta_argv(123, bot_sandbox_port=47822)
         tcp = argv[argv.index("-T") + 1].split(",")
         self.assertIn("47821:47822", tcp)
-        for blocked in ("3461", "8375", "9229", "9230", "8793", "5432", "47821"):
+        for blocked in ("3461", "8375", "9229", "9230", "8791", "8793", "5432", "47821"):
             self.assertNotIn(blocked, tcp)
         self.assertEqual(argv[argv.index("-t") + 1], "none")
         self.assertEqual(argv[argv.index("-u") + 1], "none")
         self.assertIn("--no-map-gw", argv)
         self.assertIn("/proc/123/ns/net", argv)
+
+    def test_pasta_argv_profile_scoped_8791(self) -> None:
+        # Card bwrap-firstmate-front-deploy-host-op: 8791 (firstmate-front.service) is allowed only in service-deploy.
+        for prof in (None, "autogrind", "ingest-install"):
+            tcp = fm_netns.tcp_spec(47822, profile=prof).split(",")
+            self.assertNotIn("8791", tcp, f"8791 must not be allowed in profile {prof!r}")
+            self.assertNotIn("8793", tcp)
+        sd_argv = fm_netns.pasta_argv(123, bot_sandbox_port=47822, profile="service-deploy")
+        sd_tcp = sd_argv[sd_argv.index("-T") + 1].split(",")
+        self.assertIn("8791", sd_tcp)
+        self.assertIn("47821:47822", sd_tcp)
+        for blocked in ("3461", "8375", "9229", "9230", "8793", "5432", "47821"):
+            self.assertNotIn(blocked, sd_tcp)
 
     def test_disable_switch(self) -> None:
         self.assertTrue(fm_netns.enabled({}))

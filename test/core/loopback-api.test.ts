@@ -88,12 +88,12 @@ describe("GET /messages and /asks", () => {
 });
 
 describe("/post replyTo", () => {
-  const ch = "1450000000075497472";
+  const ch = "1450000000088080384";
   test("accepts an id or a same-channel link; refuses others", () => {
     expect(parseReplyTo(undefined, ch)).toBeUndefined();
-    expect(parseReplyTo("1450000000171966464", ch)).toEqual({ id: "1450000000171966464" });
-    expect(parseReplyTo(`https://discord.com/channels/1450000000008388608/${ch}/1450000000171966464`, ch)).toEqual({ id: "1450000000171966464" });
-    expect(parseReplyTo("https://discord.com/channels/1/1450000000025165824/1450000000171966464", ch)).toHaveProperty("error");
+    expect(parseReplyTo("1450000000188743680", ch)).toEqual({ id: "1450000000188743680" });
+    expect(parseReplyTo(`https://discord.com/channels/1450000000008388608/${ch}/1450000000188743680`, ch)).toEqual({ id: "1450000000188743680" });
+    expect(parseReplyTo("https://discord.com/channels/1/1450000000025165824/1450000000188743680", ch)).toHaveProperty("error");
     expect(parseReplyTo("abc", ch)).toHaveProperty("error");
     expect(parseReplyTo(5, ch)).toHaveProperty("error");
   });
@@ -101,7 +101,7 @@ describe("/post replyTo", () => {
     const before = posted.length;
     expect((await post("/post", { channel: "debates", text: "x", replyTo: "nope" })).status).toBe(400);
     expect(posted.length).toBe(before);
-    expect((await post("/post", { channel: "debates", text: "x", replyTo: "1450000000171966464" })).status).toBe(200);
+    expect((await post("/post", { channel: "debates", text: "x", replyTo: "1450000000188743680" })).status).toBe(200);
   });
 });
 

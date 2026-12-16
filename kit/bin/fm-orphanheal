@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """fm-orphanheal: find follow-up work that lost its owner and give it one card (card orphan-followup-pr-heal).
 
-Owner 2026-11-16 (https://discord.com/channels/1450000000008388608/1450000000633339904/1450000000859832320): card
+Owner 2026-11-16 (https://discord.com/channels/1450000000008388608/1450000000650117120/1450000000876609536): card
 vertex-no-unknown-status ended "done" with "follow-up PR #220 open"; its pane closed and the PR sat 3 days. Runs as the
 fm-tick step `orphanheal` (every 10 min). Deterministic, no LLM. Finds:
   (a) cards that are done or partial with no live job whose own PR link (`l`) is still OPEN;

@@ -138,6 +138,8 @@ DBUS_DISABLED_ADDRESS = "disabled:"
 
 # GNOME keyring on-disk store, masked in every bwrap profile and brokered unit (card bwrap-mask-local-share-keyrings).
 KEYRINGS_DIR_REL = ".local/share/keyrings"
+# Live TrailBase admin password/keys directory (card bwrap-firstmate-front-deploy-host-op).
+FIRSTMATE_TRAILDEPOT_SECRETS_REL = os.path.join("Github", "tools", "firstmate-dashboard", "traildepot", "secrets")
 
 # Environment variables scrubbed from isolated panes and processes.
 BLOCKED_ENV_RE = re.compile(
@@ -764,6 +766,11 @@ def collect_masked_paths(
     if os.path.isdir(keyrings_dir):
         # A symlinked store is masked at its real target (a tmpfs over the link itself would fail in bwrap).
         dirs.add(os.path.realpath(keyrings_dir) if os.path.islink(keyrings_dir) else keyrings_dir)
+
+    # 4. Live TrailBase admin secrets (card bwrap-firstmate-front-deploy-host-op).
+    tb_secrets = os.path.join(home, FIRSTMATE_TRAILDEPOT_SECRETS_REL)
+    if os.path.isdir(tb_secrets):
+        dirs.add(os.path.realpath(tb_secrets) if os.path.islink(tb_secrets) else tb_secrets)
     return sorted(files), sorted(dirs)
 
 
@@ -1037,16 +1044,221 @@ def ensure_host_protect_files(home: str) -> None:
                 pass
 
 
+_DIR_NOFOLLOW_FLAGS = (
+    os.O_RDONLY
+    | getattr(os, "O_DIRECTORY", 0)
+    | getattr(os, "O_NOFOLLOW", 0)
+    | getattr(os, "O_CLOEXEC", 0)
+)
+
+
+def _valid_rel_part(part: Any) -> bool:
+    if not isinstance(part, str) or part in ("", ".", ".."):
+        return False
+    if os.sep in part or "\x00" in part:
+        return False
+    if os.altsep and os.altsep in part:
+        return False
+    return True
+
+
+def _open_dir_chain_nofollow(w_real: str, rel_parts: tuple[str, ...]) -> tuple[int, int] | None:
+    """Open `w_real` and each directory component in `rel_parts` using O_DIRECTORY | O_NOFOLLOW on the same device."""
+    if not w_real or not isinstance(w_real, str):
+        return None
+    for part in rel_parts:
+        if not _valid_rel_part(part):
+            return None
+    cur_fd = -1
+    try:
+        cur_fd = os.open(w_real, _DIR_NOFOLLOW_FLAGS)
+        root_dev = os.fstat(cur_fd).st_dev
+        for part in rel_parts:
+            next_fd = os.open(part, _DIR_NOFOLLOW_FLAGS, dir_fd=cur_fd)
+            os.close(cur_fd)
+            cur_fd = next_fd
+            if os.fstat(cur_fd).st_dev != root_dev:
+                os.close(cur_fd)
+                cur_fd = -1
+                return None
+        res_fd = cur_fd
+        cur_fd = -1
+        return res_fd, root_dev
+    except OSError:
+        return None
+    finally:
+        if cur_fd >= 0:
+            try:
+                os.close(cur_fd)
+            except OSError:
+                pass
+
+
+def _remove_tree_at_fd(parent_fd: int, name: str, root_dev: int) -> bool:
+    """Iteratively remove directory `name` under `parent_fd` using dir_fd + O_NOFOLLOW without crossing devices (Python 3.11+)."""
+    if not _valid_rel_part(name):
+        return False
+    try:
+        st = os.lstat(name, dir_fd=parent_fd)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    if not stat.S_ISDIR(st.st_mode) or st.st_dev != root_dev:
+        return False
+    try:
+        top = os.open(name, _DIR_NOFOLLOW_FLAGS, dir_fd=parent_fd)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    try:
+        if os.fstat(top).st_dev != root_dev:
+            os.close(top)
+            return False
+    except OSError:
+        os.close(top)
+        return False
+
+    ok = True
+    stack: list[list[Any]] = [[top, None, None]]
+    try:
+        while stack:
+            frame = stack[-1]
+            fd = frame[0]
+            if frame[1] is None:
+                try:
+                    with os.scandir(fd) as it:
+                        frame[1] = list(it)
+                except OSError:
+                    frame[1] = []
+                    ok = False
+            descended = False
+            while frame[1]:
+                e = frame[1].pop()
+                try:
+                    s = e.stat(follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    ok = False
+                    continue
+                if not stat.S_ISDIR(s.st_mode):
+                    try:
+                        os.unlink(e.name, dir_fd=fd)
+                    except FileNotFoundError:
+                        pass
+                    except OSError:
+                        ok = False
+                    continue
+                if s.st_dev != root_dev:
+                    ok = False
+                    continue
+                try:
+                    child = os.open(e.name, _DIR_NOFOLLOW_FLAGS, dir_fd=fd)
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    ok = False
+                    continue
+                try:
+                    same_dev = os.fstat(child).st_dev == root_dev
+                except OSError:
+                    same_dev = False
+                if not same_dev:
+                    os.close(child)
+                    ok = False
+                    continue
+                stack.append([child, None, e.name])
+                descended = True
+                break
+            if descended:
+                continue
+            os.close(fd)
+            stack.pop()
+            if stack:
+                try:
+                    os.rmdir(frame[2], dir_fd=stack[-1][0])
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    ok = False
+    finally:
+        for frame in stack:
+            try:
+                os.close(frame[0])
+            except OSError:
+                pass
+
+    if ok:
+        try:
+            os.rmdir(name, dir_fd=parent_fd)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            return False
+    try:
+        os.lstat(name, dir_fd=parent_fd)
+    except FileNotFoundError:
+        return ok
+    except OSError:
+        return False
+    return False
+
+
+def _unlink_and_recreate_dir_nofollow(w_real: str, rel_parts: tuple[str, ...]) -> bool:
+    """Remove and recreate `rel_parts` (ending in 'node_modules') strictly inside `w_real` with fd-anchored O_NOFOLLOW."""
+    if not rel_parts or rel_parts[-1] != "node_modules":
+        return False
+    for part in rel_parts:
+        if not _valid_rel_part(part):
+            return False
+    opened = _open_dir_chain_nofollow(w_real, rel_parts[:-1])
+    if opened is None:
+        return False
+    parent_fd, root_dev = opened
+    try:
+        if not _remove_tree_at_fd(parent_fd, "node_modules", root_dev):
+            return False
+        try:
+            os.mkdir("node_modules", 0o755, dir_fd=parent_fd)
+        except FileExistsError:
+            try:
+                st = os.lstat("node_modules", dir_fd=parent_fd)
+            except OSError:
+                return False
+            if not stat.S_ISDIR(st.st_mode) or st.st_dev != root_dev:
+                return False
+        except OSError:
+            return False
+        return True
+    finally:
+        os.close(parent_fd)
+
+
 def worktree_dep_dirs(worktree: str, *, max_depth: int = 4) -> list[str]:
-    """node_modules/.venv dirs of a job worktree (lockfile roots up to `max_depth`, as fm-spawn share_into installs)."""
+    """node_modules/.venv dirs of a job worktree (lockfile roots up to `max_depth`, skipping symlinks)."""
+    if not worktree or not os.path.isdir(worktree):
+        return []
+    w_real = os.path.realpath(worktree)
     out: list[str] = []
-    base = worktree.rstrip(os.sep).count(os.sep)
-    for dirpath, dirnames, _files in os.walk(worktree):
-        hit = [d for d in dirnames if d in WORKTREE_DEP_DIRS]
-        out.extend(os.path.realpath(os.path.join(dirpath, d)) for d in hit)
+    base = w_real.rstrip(os.sep).count(os.sep)
+    for dirpath, dirnames, _files in os.walk(w_real, followlinks=False):
+        if _has_symlink_component(w_real, dirpath):
+            dirnames[:] = []
+            continue
+        hit = [
+            d for d in dirnames
+            if d in WORKTREE_DEP_DIRS and not os.path.islink(os.path.join(dirpath, d))
+        ]
+        out.extend(os.path.normpath(os.path.join(dirpath, d)) for d in hit)
         if dirpath.count(os.sep) - base >= max_depth - 1:
             dirnames[:] = []
-        dirnames[:] = [d for d in dirnames if d not in WORKTREE_DEP_DIRS and d != ".git"]
+        else:
+            dirnames[:] = [
+                d for d in dirnames
+                if d not in WORKTREE_DEP_DIRS and d != ".git" and not os.path.islink(os.path.join(dirpath, d))
+            ]
     return sorted(set(out))
 
 
@@ -1055,7 +1267,7 @@ MAX_PNPM_LOCK_BYTES = 32 * 1024 * 1024
 
 def _read_regular_nofollow(path: str, *, max_bytes: int = MAX_PNPM_LOCK_BYTES) -> bytes | None:
     """Read a bounded regular file without blocking on FIFOs or following a final symlink."""
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
     try:
         fd = os.open(path, flags)
     except OSError:
@@ -1078,19 +1290,118 @@ def _read_regular_nofollow(path: str, *, max_bytes: int = MAX_PNPM_LOCK_BYTES) -
                 pass
 
 
+def _read_rel_regular_nofollow(
+    w_real: str,
+    rel_parts: tuple[str, ...],
+    *,
+    max_bytes: int = MAX_PNPM_LOCK_BYTES,
+) -> tuple[str, bytes | None]:
+    """Read `rel_parts` under `w_real` with step-by-step O_NOFOLLOW traversal.
+
+    Returns ("ok", data), ("missing", None) on ENOENT, or ("unsafe", None) on symlink/cross-dev/non-regular/error.
+    """
+    if not w_real or not rel_parts or any(not _valid_rel_part(p) for p in rel_parts):
+        return "unsafe", None
+    cur_fd = -1
+    fd = -1
+    try:
+        try:
+            cur_fd = os.open(w_real, _DIR_NOFOLLOW_FLAGS)
+        except FileNotFoundError:
+            return "missing", None
+        except OSError:
+            return "unsafe", None
+        root_dev = os.fstat(cur_fd).st_dev
+        for part in rel_parts[:-1]:
+            try:
+                next_fd = os.open(part, _DIR_NOFOLLOW_FLAGS, dir_fd=cur_fd)
+            except FileNotFoundError:
+                return "missing", None
+            except OSError:
+                return "unsafe", None
+            os.close(cur_fd)
+            cur_fd = next_fd
+            if os.fstat(cur_fd).st_dev != root_dev:
+                return "unsafe", None
+        flags = (
+            os.O_RDONLY
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_NONBLOCK", 0)
+            | getattr(os, "O_CLOEXEC", 0)
+        )
+        try:
+            fd = os.open(rel_parts[-1], flags, dir_fd=cur_fd)
+        except FileNotFoundError:
+            return "missing", None
+        except OSError:
+            return "unsafe", None
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_dev != root_dev or st.st_size > max_bytes:
+            return "unsafe", None
+        with os.fdopen(fd, "rb") as f:
+            fd = -1
+            data = f.read(max_bytes + 1)
+            return ("unsafe", None) if len(data) > max_bytes else ("ok", data)
+    except OSError:
+        return "unsafe", None
+    finally:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        if cur_fd >= 0:
+            try:
+                os.close(cur_fd)
+            except OSError:
+                pass
+
+
+def _normalize_store_dir(val: Any) -> str | None:
+    if not isinstance(val, str):
+        return None
+    if "\x00" in val or "\r" in val or "\n" in val:
+        return None
+    try:
+        val.encode("utf-8")
+    except UnicodeEncodeError:
+        return None
+    val = val.strip()
+    return os.path.normpath(val) if val else None
+
+
 def _pnpm_modules_store_dir(worktree_real: str) -> str | None:
-    """Return normalized storeDir from node_modules/.modules.yaml, or None if absent/unreadable/symlink."""
-    mod_yaml = os.path.join(worktree_real, "node_modules", ".modules.yaml")
-    if _has_symlink_component(worktree_real, mod_yaml):
+    """Return normalized storeDir from node_modules/.modules.yaml (JSON or legacy YAML), or None if absent/unreadable/symlink."""
+    status, raw = _read_rel_regular_nofollow(worktree_real, ("node_modules", ".modules.yaml"))
+    if status != "ok" or raw is None:
         return None
-    raw = _read_regular_nofollow(mod_yaml)
-    if raw is None:
-        return None
-    for line in raw.decode("utf-8", errors="replace").splitlines():
+    text = raw.decode("utf-8-sig", errors="replace")
+    try:
+        parsed = json.loads(text)
+    except (ValueError, RecursionError):
+        pass
+    else:
+        return _normalize_store_dir(parsed.get("storeDir")) if isinstance(parsed, dict) else None
+    for line in text.splitlines():
         if line.startswith("storeDir:"):
-            val = line.split(":", 1)[1].strip().strip('\"' + "'")
-            return os.path.normpath(val) if val else None
+            val = line.split(":", 1)[1].strip()
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+                val = val[1:-1]
+            return _normalize_store_dir(val)
     return None
+
+
+def _is_pnpm_store_dir_mismatched(worktree_real: str, expected_store_dir: str | None) -> bool:
+    if not expected_store_dir:
+        return False
+    exp = os.path.normpath(os.path.realpath(expected_store_dir))
+    got = _pnpm_modules_store_dir(worktree_real)
+    if got is None:
+        return False
+    if not os.path.isabs(got):
+        return True
+    got_real = os.path.normpath(os.path.realpath(got))
+    return not _is_under(got_real, exp)
 
 
 def is_pnpm_worktree_stale(worktree: str, *, expected_store_dir: str | None = None) -> bool:
@@ -1098,42 +1409,92 @@ def is_pnpm_worktree_stale(worktree: str, *, expected_store_dir: str | None = No
     if not worktree or not os.path.isdir(worktree):
         return False
     w_real = os.path.realpath(worktree)
-    lock_path = os.path.join(w_real, "pnpm-lock.yaml")
-    if _has_symlink_component(w_real, lock_path):
+    lock_status, lock_bytes = _read_rel_regular_nofollow(w_real, ("pnpm-lock.yaml",))
+    if lock_status != "ok" or lock_bytes is None:
         return False
-    lock_bytes = _read_regular_nofollow(lock_path)
-    if lock_bytes is None:
+    inst_status, installed_bytes = _read_rel_regular_nofollow(w_real, ("node_modules", ".pnpm", "lock.yaml"))
+    if inst_status == "unsafe":
         return False
-    installed_lock = os.path.join(w_real, "node_modules", ".pnpm", "lock.yaml")
-    if _has_symlink_component(w_real, installed_lock):
-        return False
-    installed_bytes = _read_regular_nofollow(installed_lock)
-    if installed_bytes is None or lock_bytes != installed_bytes:
+    if inst_status == "missing" or installed_bytes is None or lock_bytes != installed_bytes:
         return True
-    if expected_store_dir:
-        exp = os.path.normpath(os.path.realpath(expected_store_dir))
-        got = _pnpm_modules_store_dir(w_real)
-        if got is not None and got != exp and not got.startswith(exp + os.sep):
-            return True
-    return False
+    return _is_pnpm_store_dir_mismatched(w_real, expected_store_dir)
 
 
-def _is_dir_without_hardlinks(path: str) -> bool:
+def _is_dir_without_hardlinks(path: str, *, root: str | None = None) -> bool:
     """Fail-closed check: True only when `path` is a real non-symlink dir containing zero hard-linked files (st_nlink > 1)."""
-    if not path or os.path.islink(path) or not os.path.isdir(path):
+    if not path:
         return False
-    try:
-        def _raise_walk_err(err: OSError) -> None:
-            raise err
+    if root is not None:
+        r_real = os.path.realpath(root)
+        rel = os.path.relpath(path, r_real)
+        if rel in ("", ".", "..") or rel.startswith(".." + os.sep) or os.path.isabs(rel):
+            return False
+        opened = _open_dir_chain_nofollow(r_real, tuple(rel.split(os.sep)))
+        if opened is None:
+            return False
+        top_fd, root_dev = opened
+    else:
+        try:
+            top_fd = os.open(path, _DIR_NOFOLLOW_FLAGS)
+        except OSError:
+            return False
+        try:
+            root_dev = os.fstat(top_fd).st_dev
+        except OSError:
+            os.close(top_fd)
+            return False
 
-        for dirpath, dirnames, filenames in os.walk(path, onerror=_raise_walk_err, followlinks=False):
-            for name in filenames:
-                st = os.lstat(os.path.join(dirpath, name))
-                if stat.S_ISREG(st.st_mode) and st.st_nlink > 1:
+    # Lazy DFS frame stack ([fd, pending_entries]) bounds peak open FDs to O(depth) even for wide pnpm .pnpm trees.
+    stack: list[list[Any]] = [[top_fd, None]]
+    try:
+        while stack:
+            frame = stack[-1]
+            fd = frame[0]
+            if frame[1] is None:
+                try:
+                    with os.scandir(fd) as it:
+                        frame[1] = list(it)
+                except OSError:
                     return False
-            dirnames[:] = [d for d in dirnames if not os.path.islink(os.path.join(dirpath, d))]
+            descended = False
+            while frame[1]:
+                e = frame[1].pop()
+                try:
+                    st = e.stat(follow_symlinks=False)
+                except OSError:
+                    return False
+                if stat.S_ISREG(st.st_mode):
+                    if st.st_nlink > 1:
+                        return False
+                elif stat.S_ISDIR(st.st_mode):
+                    if st.st_dev != root_dev:
+                        return False
+                    try:
+                        child_fd = os.open(e.name, _DIR_NOFOLLOW_FLAGS, dir_fd=fd)
+                    except OSError:
+                        return False
+                    try:
+                        same_dev = os.fstat(child_fd).st_dev == root_dev
+                    except OSError:
+                        same_dev = False
+                    if not same_dev:
+                        os.close(child_fd)
+                        return False
+                    stack.append([child_fd, None])
+                    descended = True
+                    break
+            if descended:
+                continue
+            stack.pop()
+            os.close(fd)
     except OSError:
         return False
+    finally:
+        for frame in stack:
+            try:
+                os.close(frame[0])
+            except OSError:
+                pass
     return True
 
 
@@ -1143,18 +1504,28 @@ def _sandbox_pnpm_store_dir(home: str | None) -> str | None:
     return os.path.join(os.path.realpath(home), SANDBOX_CACHE_ENV["pnpm_config_store_dir"])
 
 
-def unlink_stale_pnpm_node_modules(worktrees: Any, *, max_depth: int = 4, home: str | None = None) -> list[str]:
-    """Remove stale hard-linked node_modules in pnpm worktrees at startup and recreate empty dirs so installs cannot mutate host stores."""
+def unlink_stale_pnpm_node_modules(
+    worktrees: Any,
+    *,
+    max_depth: int = 4,
+    home: str | None = None,
+    only_if_hardlinked: bool = False,
+) -> list[str]:
+    """Remove stale hard-linked node_modules in pnpm worktrees and recreate empty dirs using fd-anchored O_NOFOLLOW traversal."""
     expected_store = _sandbox_pnpm_store_dir(home)
     unlinked: list[str] = []
+    seen_worktrees: set[str] = set()
     for w in worktrees or ():
         if not w or not os.path.exists(os.path.join(w, ".git")):
             continue
-        if not is_pnpm_worktree_stale(w, expected_store_dir=expected_store):
-            continue
         w_real = os.path.realpath(w)
+        if w_real in seen_worktrees:
+            continue
+        seen_worktrees.add(w_real)
+        if not is_pnpm_worktree_stale(w_real, expected_store_dir=expected_store):
+            continue
         base = w_real.rstrip(os.sep).count(os.sep)
-        candidates: list[str] = []
+        raw_candidates: set[str] = set()
         for dirpath, dirnames, _files in os.walk(w_real, followlinks=False):
             if _has_symlink_component(w_real, dirpath):
                 dirnames[:] = []
@@ -1162,7 +1533,7 @@ def unlink_stale_pnpm_node_modules(worktrees: Any, *, max_depth: int = 4, home: 
             for d in list(dirnames):
                 cand = os.path.join(dirpath, d)
                 if d == "node_modules" and not os.path.islink(cand) and not _has_symlink_component(w_real, cand):
-                    candidates.append(cand)
+                    raw_candidates.add(os.path.normpath(cand))
             if dirpath.count(os.sep) - base >= max_depth - 1:
                 dirnames[:] = []
             else:
@@ -1170,49 +1541,79 @@ def unlink_stale_pnpm_node_modules(worktrees: Any, *, max_depth: int = 4, home: 
                     d for d in dirnames
                     if d not in WORKTREE_DEP_DIRS and d != ".git" and not os.path.islink(os.path.join(dirpath, d))
                 ]
-        for cand in sorted(set(candidates)):
+        valid_candidates: list[tuple[str, tuple[str, ...]]] = []
+        for cand in sorted(raw_candidates):
             d_real = os.path.realpath(cand)
             if not _is_under(d_real, w_real) or d_real == w_real or _has_symlink_component(w_real, cand):
                 continue
-            try:
-                shutil.rmtree(cand)
-                os.makedirs(cand, mode=0o755, exist_ok=True)
-                unlinked.append(d_real)
-            except OSError:
-                pass
+            rel = os.path.relpath(cand, w_real)
+            rel_parts = tuple(rel.split(os.sep))
+            if not rel_parts or rel_parts[-1] != "node_modules" or any(not _valid_rel_part(p) for p in rel_parts):
+                continue
+            valid_candidates.append((cand, rel_parts))
+        if not valid_candidates:
+            continue
+        if only_if_hardlinked:
+            store_mismatch = _is_pnpm_store_dir_mismatched(w_real, expected_store)
+            has_hardlinks = any(not _is_dir_without_hardlinks(cand, root=w_real) for cand, _ in valid_candidates)
+            if not store_mismatch and not has_hardlinks:
+                continue
+        for _cand, rel_parts in valid_candidates:
+            if _unlink_and_recreate_dir_nofollow(w_real, rel_parts):
+                unlinked.append(os.path.join(w_real, *rel_parts))
     return unlinked
 
 
 def worktree_ro_dep_dirs(worktree: str, *, max_depth: int = 4, home: str | None = None) -> list[str]:
     """Dependency dirs in `worktree` to bind read-only; omits a node_modules dir only when pnpm deps are stale AND verified free of hard links."""
-    deps = worktree_dep_dirs(worktree, max_depth=max_depth)
-    if not is_pnpm_worktree_stale(worktree, expected_store_dir=_sandbox_pnpm_store_dir(home)):
+    w_real = os.path.realpath(worktree)
+    deps = worktree_dep_dirs(w_real, max_depth=max_depth)
+    if not is_pnpm_worktree_stale(w_real, expected_store_dir=_sandbox_pnpm_store_dir(home)):
         return deps
     out: list[str] = []
     for d in deps:
-        if os.path.basename(d) == "node_modules" and _is_dir_without_hardlinks(d):
+        if os.path.basename(d) == "node_modules" and _is_dir_without_hardlinks(d, root=w_real):
             continue
         out.append(d)
     return out
 
 
 def ensure_node_modules_cache_dirs(worktrees: Any) -> None:
-    """Create node_modules tool cache dirs (.vite, .cache, .vite-temp, .vitest-cache) in job worktrees so they can stay writable."""
+    """Create node_modules tool cache dirs (.vite, .cache, .vite-temp, .vitest-cache) via fd-anchored O_NOFOLLOW traversal."""
+    seen_worktrees: set[str] = set()
     for w in worktrees or ():
-        if not os.path.exists(os.path.join(w, ".git")):
+        if not w or not os.path.exists(os.path.join(w, ".git")):
             continue
         w_real = os.path.realpath(w)
-        for d in worktree_dep_dirs(w):
-            if os.path.basename(d) != "node_modules" or os.path.islink(d) or not _is_under(os.path.realpath(d), w_real):
+        if w_real in seen_worktrees:
+            continue
+        seen_worktrees.add(w_real)
+        for d in worktree_dep_dirs(w_real):
+            if os.path.basename(d) != "node_modules" or not _is_under(d, w_real) or d == w_real:
                 continue
-            for c in NODE_MODULES_CACHE_DIRS:
-                cand = os.path.join(d, c)
-                if os.path.islink(cand):
-                    continue
-                try:
-                    os.makedirs(cand, exist_ok=True)
-                except OSError:
-                    pass
+            rel = os.path.relpath(d, w_real)
+            rel_parts = tuple(rel.split(os.sep))
+            opened = _open_dir_chain_nofollow(w_real, rel_parts)
+            if opened is None:
+                continue
+            nm_fd, root_dev = opened
+            try:
+                for c in NODE_MODULES_CACHE_DIRS:
+                    if not _valid_rel_part(c):
+                        continue
+                    try:
+                        os.mkdir(c, 0o755, dir_fd=nm_fd)
+                    except FileExistsError:
+                        try:
+                            st = os.lstat(c, dir_fd=nm_fd)
+                            if not stat.S_ISDIR(st.st_mode) or st.st_dev != root_dev:
+                                continue
+                        except OSError:
+                            continue
+                    except OSError:
+                        pass
+            finally:
+                os.close(nm_fd)
 
 
 def node_modules_cache_dirs(worktree: str, deps: list[str] | None = None) -> list[str]:
@@ -2252,6 +2653,42 @@ def prepare_profile(
         except FileNotFoundError:
             pass
 
+    # Rig firstmate-dashboard deploy and firstmate-front systemctl shims (service-deploy profile only;
+    # card bwrap-firstmate-front-deploy-host-op).
+    fd_deploy_shim = os.path.join(paths["bin_dir"], "firstmate-dashboard-deploy")
+    sc_shim = os.path.join(paths["bin_dir"], "systemctl")
+    if prof == "service-deploy":
+        fd_deploy_body = (
+            "#!/bin/sh\n"
+            f"exec {shlex.quote(py_exe)} {shlex.quote(self_py)} host-op firstmate-dashboard-deploy -- \"$@\"\n"
+        )
+        _write_if_changed(fd_deploy_shim, fd_deploy_body, 0o700)
+        real_sc = _real_system_bin_or_none("systemctl", paths["bin_dir"])
+        sc_fallback = (
+            f"exec {shlex.quote(real_sc)} \"$@\"\n"
+            if real_sc
+            else "printf 'fm-isolate: systemctl binary not found\\n' >&2\nexit 127\n"
+        )
+        sc_shim_body = (
+            "#!/bin/sh\n"
+            'if [ -n "${FM_PUSH_BROKER_SOCK:-}" ] && [ "${FM_PUSH_BROKER_ACTIVE:-0}" != "1" ]'
+            ' && [ -n "${FM_ISOLATE_BROKERED_CHECKOUTS:-}" ]; then\n'
+            '  case " $* " in\n'
+            "    *firstmate-front*|*firstmate-trailbase*)\n"
+            f"      exec {shlex.quote(py_exe)} {shlex.quote(self_py)} host-op firstmate-front-systemctl -- \"$@\"\n"
+            "      ;;\n"
+            "  esac\n"
+            "fi\n"
+            + sc_fallback
+        )
+        _write_if_changed(sc_shim, sc_shim_body, 0o700)
+    else:
+        for stale in (fd_deploy_shim, sc_shim):
+            try:
+                os.unlink(stale)
+            except FileNotFoundError:
+                pass
+
     # Disabled trading/broker/engine CLI shims
     want_disabled = set(disabled_tools_for(prof))
     all_disabled = set(DISABLED_TOOLS_COMMON) | set(DISABLED_TOOLS_AUTOGRIND_EXTRA)
@@ -3141,8 +3578,14 @@ def main(argv: list[str] | None = None) -> int:
     p_push = sub.add_parser("push-client", help="internal git push shim client for host push broker")
     p_push.add_argument("args", nargs=argparse.REMAINDER)
 
-    p_hop = sub.add_parser("host-op", help="internal git-merge/systemd-run/ingest-install shim client for host broker ops")
-    p_hop.add_argument("kind", choices=("git-merge", "systemd-run", "ingest-install"))
+    p_hop = sub.add_parser(
+        "host-op",
+        help="internal git-merge/systemd-run/ingest-install/firstmate-dashboard-deploy/firstmate-front-systemctl shim client",
+    )
+    p_hop.add_argument(
+        "kind",
+        choices=("git-merge", "systemd-run", "ingest-install", "firstmate-dashboard-deploy", "firstmate-front-systemctl"),
+    )
     p_hop.add_argument("args", nargs=argparse.REMAINDER)
 
     ns = ap.parse_args(argv)

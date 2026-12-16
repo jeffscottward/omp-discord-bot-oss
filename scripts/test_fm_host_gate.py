@@ -2724,5 +2724,616 @@ class IngestInstallHardeningAndBrokerTests(Fixture):
         self.assertEqual(cp.returncode, 0, cp.stderr)
         self.assertIn("LIVE_SD_INGEST_OK", cp.stdout)
 
+
+def _send_broker_req(broker: fm_push_broker.PushBrokerServer, payload: dict) -> tuple[int, str, str]:
+    req = {"token": broker.token, **payload}
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(30.0)
+    sock.connect(broker.sock_path)
+    try:
+        sock.sendall((json.dumps(req) + "\n").encode("utf-8"))
+        out, err, code = [], [], -1
+        buf = b""
+        while True:
+            chunk = sock.recv(65536)
+            if not chunk:
+                break
+            buf += chunk
+            while b"\n" in buf:
+                line, buf = buf.split(b"\n", 1)
+                if not line.strip():
+                    continue
+                fr = json.loads(line.decode("utf-8"))
+                t = fr.get("type")
+                if t == "stdout":
+                    out.append(base64.b64decode(fr["b64"]).decode("utf-8", errors="replace"))
+                elif t == "stderr":
+                    err.append(base64.b64decode(fr["b64"]).decode("utf-8", errors="replace"))
+                elif t == "exit":
+                    code = int(fr["code"])
+        return code, "".join(out), "".join(err)
+    finally:
+        sock.close()
+
+
+class FirstmateDashboardHostOpTests(Fixture):
+    def _git(self, cwd: str, *args: str) -> str:
+        git_bin = fm_push_broker.resolve_real_git()
+        env = {
+            **os.environ,
+            "GIT_AUTHOR_NAME": "Test",
+            "GIT_AUTHOR_EMAIL": "test@example.com",
+            "GIT_COMMITTER_NAME": "Test",
+            "GIT_COMMITTER_EMAIL": "test@example.com",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+        }
+        env.pop("FM_PUSH_BROKER_SOCK", None)
+        cp = subprocess.run([git_bin, "-C", cwd, *args], capture_output=True, text=True, check=True, env=env)
+        return cp.stdout.strip()
+
+    def _make_dashboard_repo(self) -> tuple[str, str, str, str]:
+        """Create bare origin + main checkout at commit c1, plus second commit c2 (with traildepot change) on origin."""
+        origin = os.path.join(self.tmp, "firstmate-dashboard-origin.git")
+        os.makedirs(origin)
+        self._git(origin, "init", "--bare", "-b", "master")
+        src_work = os.path.join(self.tmp, "src-work")
+        os.makedirs(src_work)
+        self._git(src_work, "init", "-b", "master")
+        self._git(src_work, "remote", "add", "origin", origin)
+        _touch(os.path.join(src_work, "scripts", "deploy.sh"), "#!/bin/sh\necho deploy\n")
+        _touch(os.path.join(src_work, "scripts", "build-app.mjs"), "console.log('ok');\n")
+        _touch(os.path.join(src_work, "scripts", "v4-parity.mjs"), "console.log('ok');\n")
+        _touch(os.path.join(src_work, "scripts", "front.mjs"), "// front v1\n")
+        _touch(os.path.join(src_work, "pages", "index", "+Page.jsx"), "export default () => null;\n")
+        _touch(os.path.join(src_work, "package.json"), '{"name":"firstmate-dashboard"}\n')
+        _touch(os.path.join(src_work, "package-lock.json"), '{"lockfileVersion":3,"v":1}\n')
+        _touch(os.path.join(src_work, "traildepot", "config.textproto"), 'server { application_name: "FM" }\n')
+        self._git(src_work, "add", ".")
+        self._git(src_work, "commit", "-m", "v1")
+        c1 = self._git(src_work, "rev-parse", "HEAD")
+        self._git(src_work, "push", "origin", "master")
+
+        clone = os.path.join(self.home, "Github", "tools", "firstmate-dashboard")
+        os.makedirs(os.path.dirname(clone), exist_ok=True)
+        subprocess.run([fm_push_broker.resolve_real_git(), "clone", "-q", origin, clone], check=True)
+        _touch(os.path.join(clone, "dist", "client", "index.html"), "<html>v1</html>\n")
+        _touch(os.path.join(clone, "dist", "DEPLOYED_SHA"), f"{c1}\n")
+        _touch(os.path.join(clone, "node_modules", ".package-lock.json"), '{"v":1}\n')
+        _touch(os.path.join(clone, "traildepot", "secrets", "admin-password"), "SECRET_TB\n")
+        _touch(os.path.join(clone, "traildepot", "data", "main.db"), "db\n")
+        _touch(os.path.join(clone, "traildepot", "backups", "b.bak"), "bak\n")
+
+        # Advance origin to c2 (updates front.mjs and package-lock.json, NOT traildepot/).
+        _touch(os.path.join(src_work, "scripts", "front.mjs"), "// front v2\n")
+        _touch(os.path.join(src_work, "package-lock.json"), '{"lockfileVersion":3,"v":2}\n')
+        self._git(src_work, "add", ".")
+        self._git(src_work, "commit", "-m", "v2")
+        c2 = self._git(src_work, "rev-parse", "HEAD")
+        self._git(src_work, "push", "origin", "master")
+        return origin, clone, c1, c2
+
+    def _start_broker(self, profile: str, common_dirs: list[str], **kw) -> fm_push_broker.PushBrokerServer:
+        info = fm_isolate.prepare_profile(
+            profile, state_dir=self.state, home=self.home, ssh_config_src="/dev/null", tailscale_serve_ports=[]
+        )
+        b = fm_push_broker.PushBrokerServer(
+            info,
+            allowed_common_dirs=frozenset(common_dirs),
+            state_dir=self.state,
+            base_env={
+                "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                "HOME": self.home,
+                "XDG_RUNTIME_DIR": self.run_dir,
+                "FM_DEPLOY_BUILD": "evil-build",
+                "FM_DEPLOY_GATE": "evil-gate",
+                "FM_DEPLOY_RESTART": "evil-restart",
+                "NODE_OPTIONS": "--require=/tmp/evil.js",
+                "PYTHONPATH": "/tmp/evil-py",
+            },
+            runtime_dir=self.run_dir,
+            **kw,
+        )
+        b.start()
+        self.addCleanup(b.stop)
+        return b
+
+    def test_snapshot_origin_urls_ignores_includes_and_symlinks(self) -> None:
+        origin, clone, _c1, _c2 = self._make_dashboard_repo()
+        common = os.path.join(clone, ".git")
+        # Include file trying to override remote.origin.url must be ignored (--no-includes).
+        inc = _touch(os.path.join(self.tmp, "evil.gitconfig"), '[remote "origin"]\n\turl = https://evil.example/x.git\n')
+        with open(os.path.join(common, "config"), "a", encoding="utf-8") as f:
+            f.write(f"\n[include]\n\tpath = {inc}\n")
+        snapped = fm_push_broker._snapshot_origin_urls(frozenset({common}))
+        self.assertEqual(snapped.get(common), origin)
+
+        # Symlinked .git/config must be skipped completely.
+        real_cfg = os.path.join(self.tmp, "real-cfg")
+        shutil.move(os.path.join(common, "config"), real_cfg)
+        os.symlink(real_cfg, os.path.join(common, "config"))
+        self.assertEqual(fm_push_broker._snapshot_origin_urls(frozenset({common})), {})
+
+    def test_parse_clients_and_checkout_resolution(self) -> None:
+        self.assertEqual(fm_host_gate.parse_firstmate_dashboard_deploy([]), (None, None, None))
+        self.assertEqual(fm_host_gate.parse_firstmate_dashboard_deploy(["88989fa"]), (None, "88989fa", None))
+        self.assertEqual(
+            fm_host_gate.parse_firstmate_dashboard_deploy(["--repo", "/a/b", "88989fa"]), ("/a/b", "88989fa", None)
+        )
+        self.assertEqual(fm_host_gate.parse_firstmate_dashboard_deploy(["--repo=/a/b"]), ("/a/b", None, None))
+        for bad in (["--keep"], ["--allow-fail", "x"], ["--repo"], ["--repo", "/a", "--repo", "/b"], ["a", "b"]):
+            self.assertIsNotNone(fm_host_gate.parse_firstmate_dashboard_deploy(bad)[2], f"should reject {bad}")
+
+        # Worktree maps to brokered main checkout.
+        _origin, clone, _c1, _c2 = self._make_dashboard_repo()
+        wt = os.path.join(self.home, "Github", "tools", "firstmate-dashboard-wt-test")
+        self._git(clone, "worktree", "add", "-q", "-b", "ws/t", wt)
+        other = os.path.join(self.home, "Github", "tools", "other-repo")
+        os.makedirs(other)
+        self._git(other, "init", "-q")
+        resolved, err = fm_host_gate._resolve_brokered_checkout(
+            None, marker_rel=fm_host_gate.FIRSTMATE_DASHBOARD_DEPLOY_REL, cwd=wt, brokered=[clone, other]
+        )
+        self.assertEqual(err, "")
+        self.assertEqual(resolved, os.path.realpath(clone))
+
+        # systemctl parser: non-target / missing --user -> should_broker=False.
+        self.assertEqual(fm_host_gate.parse_firstmate_front_systemctl(["--user", "status", "omp-discord-bot.service"]),
+                         (None, False, None))
+        self.assertEqual(fm_host_gate.parse_firstmate_front_systemctl(["status", "firstmate-front.service"]),
+                         (None, False, None))
+        # Valid brokered forms (alias normalization + comma-split -p).
+        p1, br1, e1 = fm_host_gate.parse_firstmate_front_systemctl(
+            ["--user", "-q", "is-active", "firstmate-front"]
+        )
+        self.assertTrue(br1 and e1 is None)
+        self.assertEqual(p1, {"op": "firstmate-front-systemctl", "action": "is-active",
+                              "units": ["firstmate-front.service"], "quiet": True})
+        p2, br2, e2 = fm_host_gate.parse_firstmate_front_systemctl(
+            ["--user", "--no-pager", "--value", "-p", "ActiveState,SubState", "show", "firstmate-front", "firstmate-trailbase"]
+        )
+        self.assertTrue(br2 and e2 is None)
+        self.assertEqual(p2, {"op": "firstmate-front-systemctl", "action": "show",
+                              "units": ["firstmate-front.service", "firstmate-trailbase.service"],
+                              "value": True, "properties": ["ActiveState", "SubState"]})
+        # Disallowed forms -> should_broker=True with error (exit 126, never fall through).
+        for bad_sc in (
+            ["--user", "stop", "firstmate-front.service"],
+            ["--user", "restart", "firstmate-front.service", "omp-discord-bot.service"],
+            ["--user", "show", "-p", "Environment", "firstmate-front.service"],
+            ["--user", "show", "-p", "ActiveState,", "firstmate-front.service"],
+            ["--user", "-q", "restart", "firstmate-front.service"],
+            ["--user", "--value", "status", "firstmate-front.service"],
+            ["--user", "--root=/", "status", "firstmate-front.service"],
+        ):
+            _p, br, err = fm_host_gate.parse_firstmate_front_systemctl(bad_sc)
+            self.assertTrue(br, f"must intercept {bad_sc}")
+            self.assertIsNotNone(err, f"must reject {bad_sc}")
+
+    def test_profile_and_origin_confinement(self) -> None:
+        origin, clone, _c1, _c2 = self._make_dashboard_repo()
+        common = os.path.join(clone, ".git")
+        with mock.patch.object(fm_host_gate, "FIRSTMATE_DASHBOARD_ALLOWED_ORIGINS", frozenset({origin})):
+            for prof in ("autogrind", "ingest-install"):
+                b = self._start_broker(prof, [common])
+                rc, _o, err = _send_broker_req(b, {"op": "firstmate-dashboard-deploy", "repo": clone})
+                self.assertEqual(rc, 126)
+                self.assertIn("not allowed", err)
+                rc2, _o2, err2 = _send_broker_req(
+                    b, {"op": "firstmate-front-systemctl", "action": "is-active", "units": ["firstmate-front.service"]}
+                )
+                self.assertEqual(rc2, 126)
+                self.assertIn("not allowed", err2)
+
+        # service-deploy with a non-firstmate-dashboard origin (e.g. vertex-research-public) must be denied.
+        b_other = self._start_broker("service-deploy", [common])
+        rc, _o, err = _send_broker_req(b_other, {"op": "firstmate-dashboard-deploy", "repo": clone})
+        self.assertEqual(rc, 126)
+        self.assertIn("not the firstmate-dashboard repo", err)
+        rc2, _o2, err2 = _send_broker_req(
+            b_other, {"op": "firstmate-front-systemctl", "action": "is-active", "units": ["firstmate-front.service"]}
+        )
+        self.assertEqual(rc2, 126)
+        self.assertIn("no authorized firstmate-dashboard checkout", err2)
+
+    def test_deploy_happy_path_npm_ci_traildepot_and_phase1_confinement(self) -> None:
+        origin, clone, c1, c2 = self._make_dashboard_repo()
+        common = os.path.join(clone, ".git")
+
+        # Delete c2 from clone/.git/objects (clone never fetched c2) to prove fast-forward reads strictly from mirror_dir.
+        npm_calls: list[dict] = []
+        p1_calls: list[dict] = []
+        sc_calls: list[list[str]] = []
+
+        def fake_npm(**kw) -> int:
+            npm_calls.append(kw)
+            _touch(os.path.join(clone, "node_modules", ".package-lock.json"), '{"v":2}\n')
+            return 0
+
+        def fake_deploy(**kw) -> int:
+            p1_calls.append(kw)
+            # Build systemd-run argv with real builder to assert exact confinement properties!
+            sd_argv = fm_push_broker.build_systemd_push_argv(
+                broker.info, kw["cmd"], cwd=kw["cwd"], env_file=kw["env_file"], unit_name=kw["unit_name"],
+                sock_dir=broker.sock_dir, runtime_dir=self.run_dir, timeout_s=kw["timeout_s"], env=broker.base_env,
+                writable_paths=kw["writable_paths"], include_worktree_deps=False,
+                extra_rw_binds=kw["extra_rw_binds"], extra_ro_binds=kw["extra_ro_binds"],
+                extra_tmpfs=kw["extra_tmpfs"], extra_inaccessible=kw["extra_inaccessible"],
+                private_network=kw["private_network"],
+            )
+            kw["sd_argv"] = sd_argv
+            _touch(os.path.join(clone, "dist.next", "client", "index.html"), "<html>v2</html>\n")
+            return 0
+
+        def fake_sc(cmd: list[str]) -> tuple[int, str, str]:
+            sc_calls.append(cmd)
+            if "show" in cmd:
+                return 0, "Id=firstmate-front.service\nActiveState=active\n", ""
+            return 0, "", ""
+
+        with mock.patch.object(fm_host_gate, "FIRSTMATE_DASHBOARD_ALLOWED_ORIGINS", frozenset({origin})):
+            broker = self._start_broker(
+                "service-deploy", [common],
+                npm_ci_runner=fake_npm, dashboard_deploy_runner=fake_deploy, systemctl_runner=fake_sc,
+            )
+            rc, out, err = _send_broker_req(broker, {"op": "firstmate-dashboard-deploy", "repo": clone})
+            self.assertEqual(rc, 0, out + err)
+            self.assertIn("ActiveState=active", out)
+            self.assertEqual(len(npm_calls), 1)
+            self.assertIn("--ignore-scripts", npm_calls[0]["cmd"])
+            self.assertEqual(len(p1_calls), 1)
+
+            # Assert Phase 1 confinement invariants.
+            p1 = p1_calls[0]
+            self.assertTrue(p1["private_network"])
+            sd_argv = p1["sd_argv"]
+            self.assertIn("PrivateNetwork=yes", sd_argv)
+            self.assertIn("ProtectHome=read-only", sd_argv)
+            self.assertIn("PrivatePIDs=yes", sd_argv)
+            self.assertIn("NoNewPrivileges=yes", sd_argv)
+            rw_props = [a.split("=", 1)[1] for a in sd_argv if a.startswith("ReadWritePaths=")]
+            self.assertIn(os.path.realpath(os.path.join(clone, "dist.next")), rw_props)
+            self.assertIn(os.path.realpath(os.path.join(clone, "node_modules", ".vite")), rw_props)
+            self.assertIn(os.path.realpath(os.path.join(clone, "node_modules", ".vite-temp")), rw_props)
+            self.assertIn(os.path.realpath(os.path.join(clone, "pages")), rw_props)
+            self.assertIn(os.path.realpath(os.path.join(self.home, ".cache", "fm-firstmate-dashboard-deploy")), rw_props)
+            self.assertNotIn(os.path.realpath(clone), rw_props)
+            self.assertNotIn(os.path.realpath(os.path.join(clone, "dist")), rw_props)
+            self.assertNotIn(os.path.realpath(os.path.join(clone, "scripts")), rw_props)
+            bind_props = [a.split("=", 1)[1] for a in sd_argv if a.startswith("BindPaths=")]
+            self.assertTrue(
+                any(b.endswith(":" + os.path.realpath(os.path.join(clone, "pages"))) and "pages-rw:" in b for b in bind_props),
+                f"expected ephemeral pages-rw BindPaths in {bind_props}",
+            )
+            inacc = [a.split("=", 1)[1] for a in sd_argv if a.startswith("InaccessiblePaths=")]
+            tmpfs_props = [a.split("=", 1)[1].split(":", 1)[0] for a in sd_argv if a.startswith("TemporaryFileSystem=")]
+            secrets_real = os.path.realpath(os.path.join(clone, "traildepot", "secrets"))
+            self.assertTrue(
+                secrets_real in inacc or secrets_real in tmpfs_props,
+                f"traildepot/secrets must be masked via TemporaryFileSystem or InaccessiblePaths (tmpfs={tmpfs_props}, inacc={inacc})",
+            )
+            self.assertIn(os.path.realpath(os.path.join(clone, "traildepot", "data")), inacc)
+            self.assertIn(os.path.realpath(os.path.join(clone, "traildepot", "backups")), inacc)
+            self.assertIn(os.path.realpath(os.path.join(self.state, "firstmate-dashboard-mirror.git")), inacc)
+            # Assert dangerous deploy/runtime env vars stripped.
+            for stripped in ("FM_DEPLOY_BUILD", "FM_DEPLOY_GATE", "FM_DEPLOY_RESTART", "NODE_OPTIONS", "PYTHONPATH"):
+                self.assertNotIn(stripped, p1["broker_env"])
+
+            # Main checkout fast-forwarded to c2, dist swapped, dist.prev holds v1, DEPLOYED_SHA=c2.
+            self.assertEqual(self._git(clone, "rev-parse", "HEAD"), c2)
+            with open(os.path.join(clone, "scripts", "front.mjs"), encoding="utf-8") as f:
+                self.assertIn("front v2", f.read())
+            with open(os.path.join(clone, "dist", "client", "index.html"), encoding="utf-8") as f:
+                self.assertIn("v2", f.read())
+            with open(os.path.join(clone, "dist.prev", "client", "index.html"), encoding="utf-8") as f:
+                self.assertIn("v1", f.read())
+            with open(os.path.join(clone, "dist", "DEPLOYED_SHA"), encoding="utf-8") as f:
+                self.assertEqual(f.read().strip(), c2)
+            # traildepot/ unchanged -> only firstmate-front.service restarted.
+            self.assertEqual(sc_calls[0][1:], ["--user", "restart", "firstmate-front.service"])
+            self.assertEqual(sc_calls[1][1:4], ["--user", "--no-pager", "--property=Id,ActiveState,SubState,MainPID,ActiveEnterTimestamp"])
+
+            # Second deploy at same SHA skips npm ci (stamp matches).
+            rc2, _o2, err2 = _send_broker_req(broker, {"op": "firstmate-dashboard-deploy", "repo": clone, "sha": c2[:10]})
+            self.assertEqual(rc2, 0, err2)
+            self.assertEqual(len(npm_calls), 1)
+
+            # Now advance origin with a traildepot/ change -> restarts both trailbase and front; failed restart preserves old SHA for retry!
+            src_work = os.path.join(self.tmp, "src-work")
+            _touch(os.path.join(src_work, "traildepot", "migrations", "001.sql"), "SELECT 1;\n")
+            self._git(src_work, "add", ".")
+            self._git(src_work, "commit", "-m", "v3-mig")
+            c3 = self._git(src_work, "rev-parse", "HEAD")
+            self._git(src_work, "push", "origin", "master")
+
+            fail_restart = {"fail": True}
+            sc_calls.clear()
+
+            def flaky_sc(cmd: list[str]) -> tuple[int, str, str]:
+                sc_calls.append(cmd)
+                if "restart" in cmd and fail_restart["fail"]:
+                    fail_restart["fail"] = False
+                    return 1, "", "restart failed\n"
+                return 0, "ActiveState=active\n", ""
+
+            broker.systemctl_runner = flaky_sc
+            rc_fail, _of, _ef = _send_broker_req(broker, {"op": "firstmate-dashboard-deploy", "repo": clone})
+            self.assertEqual(rc_fail, 1)
+            self.assertEqual(sc_calls[0][1:], ["--user", "restart", "firstmate-trailbase.service", "firstmate-front.service"])
+            # DEPLOYED_SHA was NOT stamped to c3 on failed restart, so retry still sees c2 and restarts trailbase!
+            self.assertFalse(os.path.exists(os.path.join(clone, "dist", "DEPLOYED_SHA")))
+            sc_calls.clear()
+            rc_retry, _or, er = _send_broker_req(broker, {"op": "firstmate-dashboard-deploy", "repo": clone})
+            self.assertEqual(rc_retry, 0, er)
+            self.assertEqual(sc_calls[0][1:], ["--user", "restart", "firstmate-trailbase.service", "firstmate-front.service"])
+            with open(os.path.join(clone, "dist", "DEPLOYED_SHA"), encoding="utf-8") as f:
+                self.assertEqual(f.read().strip(), c3)
+
+    def test_deploy_rejects_staged_symlinks_hardlinks_and_tampering(self) -> None:
+        origin, clone, c1, _c2 = self._make_dashboard_repo()
+        common = os.path.join(clone, ".git")
+
+        def plant_symlink(**kw) -> int:
+            _touch(os.path.join(clone, "dist.next", "client", "index.html"), "<html>ok</html>\n")
+            os.symlink("/etc/passwd", os.path.join(clone, "dist.next", "client", "leak.txt"))
+            return 0
+
+        def plant_hardlink(**kw) -> int:
+            idx = _touch(os.path.join(clone, "dist.next", "client", "index.html"), "<html>ok</html>\n")
+            os.link(idx, os.path.join(clone, "dist.next", "client", "dup.html"))
+            return 0
+
+        with mock.patch.object(fm_host_gate, "FIRSTMATE_DASHBOARD_ALLOWED_ORIGINS", frozenset({origin})):
+            broker = self._start_broker(
+                "service-deploy", [common], dashboard_deploy_runner=plant_symlink,
+                systemctl_runner=lambda cmd: (0, "", ""),
+            )
+            # Symlink in dist.next -> denied 126, dist.next removed, live dist untouched.
+            rc, _o, err = _send_broker_req(broker, {"op": "firstmate-dashboard-deploy", "repo": clone, "sha": c1})
+            self.assertEqual(rc, 126)
+            self.assertIn("symlink rejected", err)
+            self.assertFalse(os.path.exists(os.path.join(clone, "dist.next")))
+            with open(os.path.join(clone, "dist", "client", "index.html"), encoding="utf-8") as f:
+                self.assertIn("v1", f.read())
+
+            # Hardlink in dist.next -> denied 126.
+            broker.dashboard_deploy_runner = plant_hardlink
+            rc, _o, err = _send_broker_req(broker, {"op": "firstmate-dashboard-deploy", "repo": clone, "sha": c1})
+            self.assertEqual(rc, 126)
+            self.assertIn("hardlink rejected", err)
+
+            # Untracked file in scripts/ (sys.path[0] shadowing defense) -> denied 126.
+            rogue = _touch(os.path.join(clone, "scripts", "json.py"), "raise RuntimeError('pwn')\n")
+            rc, _o, err = _send_broker_req(broker, {"op": "firstmate-dashboard-deploy", "repo": clone, "sha": c1})
+            self.assertEqual(rc, 126)
+            self.assertIn("untracked files in scripts/ or bin/", err)
+            os.unlink(rogue)
+
+            # Non-empty config.worktree -> denied 126.
+            wt_cfg = _touch(os.path.join(common, "config.worktree"), "[core]\n\tfsmonitor = evil\n")
+            rc, _o, err = _send_broker_req(broker, {"op": "firstmate-dashboard-deploy", "repo": clone, "sha": c1})
+            self.assertEqual(rc, 126)
+            self.assertIn("config.worktree", err)
+            os.unlink(wt_cfg)
+
+            # refs/replace entry -> denied 126.
+            rep_f = _touch(os.path.join(common, "refs", "replace", "deadbeef"), c1 + "\n")
+            rc, _o, err = _send_broker_req(broker, {"op": "firstmate-dashboard-deploy", "repo": clone, "sha": c1})
+            self.assertEqual(rc, 126)
+            self.assertIn("refs/replace", err)
+            os.unlink(rep_f)
+
+            # Unmerged / nonexistent SHA -> denied 126.
+            rc, _o, err = _send_broker_req(
+                broker, {"op": "firstmate-dashboard-deploy", "repo": clone, "sha": "deadbeef0123456789abcdef0123456789abcdef"}
+            )
+            self.assertEqual(rc, 126)
+            self.assertIn("not found in trusted origin mirror", err)
+
+            # Dirty tracked file -> denied 126.
+            with open(os.path.join(clone, "scripts", "front.mjs"), "w", encoding="utf-8") as f:
+                f.write("// dirty\n")
+            rc, _o, err = _send_broker_req(broker, {"op": "firstmate-dashboard-deploy", "repo": clone, "sha": c1})
+            self.assertEqual(rc, 126)
+            self.assertIn("working tree has tracked changes", err)
+
+    def test_firstmate_front_systemctl_ops_redaction_and_denials(self) -> None:
+        origin, clone, _c1, _c2 = self._make_dashboard_repo()
+        common = os.path.join(clone, ".git")
+        calls: list[list[str]] = []
+
+        def fake_sc(cmd: list[str]) -> tuple[int, str, str]:
+            calls.append(cmd)
+            if "is-active" in cmd:
+                return 3, "inactive\n", ""
+            if "status" in cmd:
+                return (
+                    0,
+                    "● firstmate-trailbase.service\n"
+                    "Dec 15 19:00:00 omarchy-rig trail[1234]: password: leaked-journal-pass\n"
+                    "   password=leaked-eq-pass\n",
+                    "",
+                )
+            if "show" in cmd:
+                return 0, "active\n", ""
+            return 0, "", ""
+
+        with mock.patch.object(fm_host_gate, "FIRSTMATE_DASHBOARD_ALLOWED_ORIGINS", frozenset({origin})):
+            broker = self._start_broker("service-deploy", [common], systemctl_runner=fake_sc)
+
+            # is-active preserves legitimate non-zero systemctl exit code (3 = inactive).
+            rc, out, _err = _send_broker_req(
+                broker, {"op": "firstmate-front-systemctl", "action": "is-active",
+                         "units": ["firstmate-front.service"], "quiet": True}
+            )
+            self.assertEqual(rc, 3)
+            self.assertEqual(calls[-1][1:], ["--user", "--quiet", "is-active", "firstmate-front.service"])
+
+            # status redacts timestamped journal password: and password= lines.
+            rc, out, _err = _send_broker_req(
+                broker, {"op": "firstmate-front-systemctl", "action": "status",
+                         "units": ["firstmate-trailbase.service"]}
+            )
+            self.assertEqual(rc, 0)
+            self.assertNotIn("leaked-journal-pass", out)
+            self.assertNotIn("leaked-eq-pass", out)
+            self.assertIn("password: [redacted]", out)
+            self.assertIn("password= [redacted]", out)
+
+            # show defaults to safe allowlist (never dumps Environment).
+            rc, out, _err = _send_broker_req(
+                broker, {"op": "firstmate-front-systemctl", "action": "show",
+                         "units": ["firstmate-front.service"]}
+            )
+            self.assertEqual(rc, 0)
+            self.assertIn("--property=ActiveState", calls[-1])
+            self.assertNotIn("--property=Environment", calls[-1])
+
+            # restart succeeds and acquires deploy lock.
+            rc, _o, _e = _send_broker_req(
+                broker, {"op": "firstmate-front-systemctl", "action": "restart",
+                         "units": ["firstmate-front.service", "firstmate-trailbase.service"]}
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(calls[-1][1:], ["--user", "restart", "firstmate-front.service", "firstmate-trailbase.service"])
+
+            # Denials: disallowed action, unit, property, extra field.
+            for bad in (
+                {"action": "stop", "units": ["firstmate-front.service"]},
+                {"action": "restart", "units": ["omp-discord-bot.service"]},
+                {"action": "show", "units": ["firstmate-front.service"], "properties": ["Environment"]},
+                {"action": "restart", "units": ["firstmate-front.service"], "quiet": True},
+                {"action": "status", "units": ["firstmate-front.service"], "extra": 1},
+            ):
+                rc, _o, _e = _send_broker_req(broker, {"op": "firstmate-front-systemctl", **bad})
+                self.assertEqual(rc, 126, f"expected 126 for {bad}")
+
+    def test_review_r1_regressions_cwd_nontip_fifo_first_deploy_and_core_cfg(self) -> None:
+        origin, clone, c1, c2 = self._make_dashboard_repo()
+        common = os.path.join(clone, ".git")
+
+        # 1. Non-tip ancestor deploy (c1 -> c2 when origin is at c3) + first-deploy failed restart without prior stamp.
+        src_work = os.path.join(self.tmp, "src-work")
+        _touch(os.path.join(src_work, "traildepot", "migrations", "002.sql"), "SELECT 2;\n")
+        self._git(src_work, "add", ".")
+        self._git(src_work, "commit", "-m", "v3-tip")
+        c3 = self._git(src_work, "rev-parse", "HEAD")
+        self._git(src_work, "push", "origin", "master")
+
+        def stage_ok(**kw) -> int:
+            _touch(os.path.join(clone, "dist.next", "client", "index.html"), "<html>staged</html>\n")
+            return 0
+
+        sc_calls: list[list[str]] = []
+        fail_first = {"v": True}
+
+        def sc_runner(cmd: list[str]) -> tuple[int, str, str]:
+            sc_calls.append(cmd)
+            if "restart" in cmd and fail_first["v"]:
+                fail_first["v"] = False
+                return 1, "", "boom\n"
+            return 0, "ActiveState=active\n", ""
+
+        with mock.patch.object(fm_host_gate, "FIRSTMATE_DASHBOARD_ALLOWED_ORIGINS", frozenset({origin})):
+            broker = self._start_broker(
+                "service-deploy", [common],
+                npm_ci_runner=lambda **kw: (_touch(os.path.join(clone, "node_modules", ".package-lock.json"), "{}\n"), 0)[1],
+                dashboard_deploy_runner=stage_ok,
+                systemctl_runner=sc_runner,
+            )
+            # 1a. Real run_push_client() injects "cwd" -> must succeed for both ops!
+            env_patch = {
+                "FM_PUSH_BROKER_SOCK": broker.sock_path,
+                "FM_PUSH_BROKER_TOKEN": broker.token,
+            }
+            with mock.patch.dict(os.environ, env_patch, clear=False):
+                # Deploy non-tip ancestor c2 while origin is at c3 (first restart fails -> rc=1).
+                rc_p = fm_push_broker.run_push_client(
+                    [], payload={"op": "firstmate-dashboard-deploy", "repo": clone, "sha": c2}
+                )
+                self.assertEqual(rc_p, 1)
+                self.assertEqual(self._git(clone, "rev-parse", "HEAD"), c2)
+                self.assertEqual(self._git(clone, "rev-parse", "refs/remotes/origin/master"), c3)
+
+                # Brokered systemctl via real run_push_client() (with "cwd") succeeds!
+                rc_sc = fm_push_broker.run_push_client(
+                    [], payload={"op": "firstmate-front-systemctl", "action": "is-active",
+                                 "units": ["firstmate-front.service"]}
+                )
+                self.assertEqual(rc_sc, 0)
+
+            # 1b. First deploy (no prior deployed_sha_stamp) persisted c1 before swap, so deploying c3 (with
+            # traildepot/ change) STILL sees old_deployed_sha=c1 and restarts firstmate-trailbase.service!
+            stamp = os.path.join(self.state, "firstmate-dashboard-deployed-sha")
+            with open(stamp, encoding="utf-8") as f:
+                self.assertEqual(f.read().strip(), c1)
+            sc_calls.clear()
+            rc_c3, _o3, e3 = _send_broker_req(broker, {"op": "firstmate-dashboard-deploy", "repo": clone, "sha": c3})
+            self.assertEqual(rc_c3, 0, e3)
+            self.assertEqual(sc_calls[0][1:], ["--user", "restart", "firstmate-trailbase.service", "firstmate-front.service"])
+
+            # 2. _read_plain_single_link_text never blocks on a FIFO (O_NONBLOCK + fstat).
+            fifo_p = os.path.join(self.tmp, "blocker.fifo")
+            os.mkfifo(fifo_p)
+            ok_f, err_f, _txt_f = fm_host_gate._read_plain_single_link_text(fifo_p)
+            self.assertFalse(ok_f)
+            self.assertIn("plain single-link file", err_f)
+
+            # 3. _atomic_write_in_safe_dir rejects symlinked intermediate directory.
+            evil_dir = os.path.join(self.tmp, "evil-outside")
+            os.makedirs(evil_dir)
+            sym_parent = os.path.join(self.tmp, "sym-root")
+            os.makedirs(sym_parent)
+            os.symlink(evil_dir, os.path.join(sym_parent, "heads"))
+            ok_aw, _err_aw = fm_host_gate._atomic_write_in_safe_dir(sym_parent, ("heads", "master"), b"x\n", 0o644)
+            self.assertFalse(ok_aw)
+            self.assertFalse(os.path.exists(os.path.join(evil_dir, "master")))
+
+            # 4. Intervening manual host deploy updates dist/DEPLOYED_SHA while stale deployed_sha_stamp exists:
+            # failed broker restart must overwrite stale stamp with the manual deploy's SHA before moving dist.
+            _touch(stamp, f"{c1}\n")
+            _touch(os.path.join(clone, "dist", "DEPLOYED_SHA"), f"{c2}\n")
+            _touch(os.path.join(src_work, "scripts", "front.mjs"), "// front v4\n")
+            self._git(src_work, "add", ".")
+            self._git(src_work, "commit", "-m", "v4-no-td")
+            c4 = self._git(src_work, "rev-parse", "HEAD")
+            self._git(src_work, "push", "origin", "master")
+            fail_first["v"] = True
+            rc_c4, _o4, _e4 = _send_broker_req(broker, {"op": "firstmate-dashboard-deploy", "repo": clone, "sha": c4})
+            self.assertEqual(rc_c4, 1)
+            with open(stamp, encoding="utf-8") as f:
+                self.assertEqual(f.read().strip(), c2)
+
+            # 5. _validate_common_dir_for_dashboard rejects missing common_dir/config and symlinked objects/pack.
+            cfg_bak = os.path.join(self.tmp, "cfg.bak")
+            shutil.move(os.path.join(common, "config"), cfg_bak)
+            ok_mc, err_mc = fm_host_gate._validate_common_dir_for_dashboard(common)
+            self.assertFalse(ok_mc)
+            self.assertIn("common_dir/config", err_mc)
+            shutil.move(cfg_bak, os.path.join(common, "config"))
+
+            pack_dir = os.path.join(common, "objects", "pack")
+            if os.path.isdir(pack_dir):
+                shutil.rmtree(pack_dir)
+            os.symlink(evil_dir, pack_dir)
+            ok_v, err_v = fm_host_gate._validate_common_dir_for_dashboard(common)
+            self.assertFalse(ok_v)
+            self.assertIn("objects/pack", err_v)
+
+            # 5. _prepare_dashboard_gitdir writes core.logAllRefUpdates = false under [core].
+            gdir = os.path.join(self.tmp, "check-gitdir")
+            mirror_dir = os.path.join(self.state, "firstmate-dashboard-mirror.git")
+            ok_pg, err_pg = fm_host_gate._prepare_dashboard_gitdir(
+                gdir, "master", c3, mirror_dir=mirror_dir, toplevel=clone,
+                git_bin=fm_push_broker.resolve_real_git(), git_env=fm_host_gate._clean_git_env(None),
+            )
+            self.assertTrue(ok_pg, err_pg)
+            cp_cfg = subprocess.run(
+                [fm_push_broker.resolve_real_git(), "config", "--file", os.path.join(gdir, "config"),
+                 "--get", "core.logAllRefUpdates"],
+                capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(cp_cfg.stdout.strip(), "false")
+
 if __name__ == "__main__":
     unittest.main()

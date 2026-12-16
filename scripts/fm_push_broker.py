@@ -185,6 +185,43 @@ def resolve_repo_common_dir(path: str | None, *, git_bin: str | None = None) -> 
     return os.path.realpath(out)
 
 
+def _authorized_push_worktrees(
+    job_writable: Any,
+    allowed_common_dirs: Any,
+    *,
+    toplevel: str,
+    git_dir: str,
+    common_dir: str,
+) -> list[str]:
+    """Return deduplicated authorized linked worktree roots in `job_writable` eligible for per-push unlink/cache prep.
+
+    Excludes `.git` common dirs, main checkouts (`.git` directory), and any path outside exact `job_writable` roots.
+    """
+    fm_isolate = _get_isolate_mod()
+    allowed_common_real = {os.path.realpath(str(c)) for c in (allowed_common_dirs or ()) if c}
+    c_real = os.path.realpath(common_dir)
+    g_real = os.path.realpath(git_dir)
+    t_real = os.path.realpath(toplevel)
+    roots: list[str] = []
+    seen: set[str] = set()
+    for w in job_writable or ():
+        if not w:
+            continue
+        w_real = os.path.realpath(str(w))
+        if w_real in seen:
+            continue
+        if any(fm_isolate._is_under(w_real, c) for c in allowed_common_real):
+            continue
+        git_marker = os.path.join(w_real, ".git")
+        if os.path.islink(git_marker) or not os.path.isfile(git_marker):
+            continue
+        seen.add(w_real)
+        roots.append(w_real)
+    if g_real != c_real and c_real in allowed_common_real and t_real in seen:
+        return [t_real] + [r for r in roots if r != t_real]
+    return roots
+
+
 def _resolve_repo_dirs(real_cwd: str, *, git_bin: str) -> tuple[str, str, str] | None:
     """Return `(toplevel, git_dir, common_dir)` for `real_cwd`, or None if not in a git worktree."""
     try:
@@ -1003,8 +1040,9 @@ def build_systemd_push_argv(
     extra_inaccessible: list[str] | None = None,
     mandatory_ro_extra: list[str] | None = None,
     extra_tmp_check_paths: list[str] | None = None,
+    private_network: bool = False,
 ) -> list[str]:
-    """Build the `sudo -n /usr/bin/systemd-run` command for a confined host op (push, merge-ff, ingest-install)."""
+    """Build the `sudo -n /usr/bin/systemd-run` command for a confined host op (push, merge-ff, ingest-install, dashboard deploy)."""
     fm_isolate = _get_isolate_mod()
     spec = fm_isolate.build_isolation_spec(info, env=env)
     real_uid = os.getuid() if uid is None else uid
@@ -1062,6 +1100,8 @@ def build_systemd_push_argv(
     ]
     if use_private_tmp:
         argv.extend(["-p", "PrivateTmp=yes"])
+    if private_network:
+        argv.extend(["-p", "PrivateNetwork=yes"])
 
     seen_dests: set[str] = set()
 
@@ -1448,16 +1488,23 @@ def _stream_subprocess(
 
 
 def _snapshot_origin_urls(common_dirs: frozenset[str], *, bin_dir: str | None = None) -> dict[str, str]:
-    """Snapshot `remote.origin.url` for each authorized repo before bwrap starts (ingest-install only)."""
+    """Snapshot `remote.origin.url` for each authorized repo before bwrap starts (ingest-install and service-deploy)."""
     git_bin = resolve_real_git(bin_dir)
     out: dict[str, str] = {}
+    cfg_env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
     for common in sorted(common_dirs):
         if not os.path.isdir(common):
             continue
+        cfg = os.path.join(common, "config")
+        try:
+            st = os.lstat(cfg)
+        except OSError:
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            continue
         cp = subprocess.run(
-            [git_bin, "--git-dir", common, "-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}",
-             "config", "--get", "remote.origin.url"],
-            capture_output=True, text=True, timeout=10, check=False,
+            [git_bin, "config", "--file", cfg, "--no-includes", "--get", "remote.origin.url"],
+            capture_output=True, text=True, timeout=10, check=False, env=cfg_env,
         )
         if cp.returncode == 0:
             url = cp.stdout.strip()
@@ -1479,8 +1526,10 @@ class PushBrokerServer:
         base_env: dict[str, str] | None = None,
         runner: Callable[..., int] | None = None,
         ingest_runner: Callable[..., int] | None = None,
+        dashboard_deploy_runner: Callable[..., int] | None = None,
+        npm_ci_runner: Callable[..., int] | None = None,
         systemctl_runner: Callable[[list[str]], tuple[int, str, str]] | None = None,
-        origin_head_resolver: Callable[..., tuple[bool, str, str]] | None = None,
+        origin_head_resolver: Callable[..., Any] | None = None,
         mirror_syncer: Callable[..., tuple[bool, str]] | None = None,
         gh_token_resolver: Callable[[], str | None] | None = None,
         sudo_bin: str = SUDO_BIN,
@@ -1497,6 +1546,8 @@ class PushBrokerServer:
         self.base_env = dict(os.environ if base_env is None else base_env)
         self.runner = runner
         self.ingest_runner = ingest_runner
+        self.dashboard_deploy_runner = dashboard_deploy_runner
+        self.npm_ci_runner = npm_ci_runner
         self.systemctl_runner = systemctl_runner
         self.origin_head_resolver = origin_head_resolver
         self.mirror_syncer = mirror_syncer
@@ -1504,7 +1555,7 @@ class PushBrokerServer:
         fm_isolate = _get_isolate_mod()
         self.origin_urls: dict[str, str] = (
             _snapshot_origin_urls(self.allowed_common_dirs, bin_dir=info.get("bin_dir"))
-            if fm_isolate.normalize_profile(self.profile) == "ingest-install"
+            if fm_isolate.normalize_profile(self.profile) in ("ingest-install", "service-deploy")
             else {}
         )
         self.sudo_bin = sudo_bin
@@ -1756,7 +1807,19 @@ class PushBrokerServer:
                     )
                     return
                 try:
-                    fm_isolate.ensure_node_modules_cache_dirs(self.info.get("job_writable"))
+                    push_worktrees = _authorized_push_worktrees(
+                        self.info.get("job_writable"),
+                        self.allowed_common_dirs,
+                        toplevel=toplevel,
+                        git_dir=git_dir,
+                        common_dir=common_dir,
+                    )
+                    fm_isolate.unlink_stale_pnpm_node_modules(
+                        push_worktrees,
+                        home=self.info.get("home"),
+                        only_if_hardlinked=True,
+                    )
+                    fm_isolate.ensure_node_modules_cache_dirs(push_worktrees)
                     systemd_argv = build_systemd_push_argv(
                         self.info,
                         git_cmd,
@@ -1990,7 +2053,7 @@ def run_bwrap_with_push_broker(
             try:
                 netns_fds.remove(info_r)  # read_child_pid closes it
                 ns_pid = fm_netns.read_child_pid(info_r)
-                fm_netns.setup(ns_pid)
+                fm_netns.setup(ns_pid, profile=info["profile"])
                 os.write(block_w, b"1")
             except BaseException as e:
                 # Kill before the finally closes block_w: EOF on --block-fd would release the job unfiltered. The

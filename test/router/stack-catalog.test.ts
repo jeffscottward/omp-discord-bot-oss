@@ -104,6 +104,68 @@ describe("router reads the catalog", () => {
     expect(r.stack("home")).toBeDefined();
     expect(logs.some((l) => l.includes("unreadable, keeping"))).toBe(true);
   });
+
+  test("StackRouter invokes onCatalogReload on hot reload and onThreadReady only on thread create or unarchive", async () => {
+    const d = scratch();
+    const file = join(d, "stacks.json");
+    const reloads: number[] = [];
+    const readyThreads: string[] = [];
+    let trackerHadNewThread = false;
+
+    const r = new StackRouter(routerConfig(undefined), {
+      stateFile: join(d, "state.json"),
+      statusFile: join(d, "stacks-status.json"),
+      itemsFile: join(d, "items.json"),
+      guildId: "g",
+      log: () => {},
+      catalogFile: file,
+      onCatalogReload: (stacks) => reloads.push(stacks.length),
+      onThreadReady: (tid) => {
+        readyThreads.push(tid);
+        if (tid === "th-new") trackerHadNewThread = Object.values(r.tracker.threads).includes(tid);
+      },
+    });
+    // Initial construction load must NOT trigger onCatalogReload
+    expect(reloads).toEqual([]);
+
+    upsertStack({ name: "garden", emoji: "🌱", channelIds: ["999001"] }, { file });
+    utimesSync(file, new Date(), new Date(Date.now() + 5_000));
+    expect(r.refresh()).toBe(true);
+    expect(reloads).toHaveLength(1);
+
+    const garden = r.stack("garden")!;
+    // Create new thread -> fires onThreadReady AFTER tracker.threads is updated
+    const fakeThread = {
+      id: "th-new",
+      archived: false,
+      autoArchiveDuration: 60,
+      setArchived: async (v: boolean) => {
+        fakeThread.archived = v;
+      },
+      setAutoArchiveDuration: async (m: number) => {
+        fakeThread.autoArchiveDuration = m;
+      },
+    };
+    const parent = {
+      threads: {
+        create: async () => fakeThread,
+        fetch: async () => fakeThread,
+      },
+    } as unknown as Parameters<StackRouter["thread"]>[0];
+
+    await r.thread(parent, garden);
+    expect(readyThreads).toEqual(["th-new"]);
+    expect(trackerHadNewThread).toBe(true);
+
+    // Already-open lookup -> does NOT re-fire onThreadReady
+    await r.thread(parent, garden);
+    expect(readyThreads).toEqual(["th-new"]);
+
+    // Archived thread reopened -> fires onThreadReady once
+    fakeThread.archived = true;
+    await r.thread(parent, garden);
+    expect(readyThreads).toEqual(["th-new", "th-new"]);
+  });
 });
 
 describe("POST /stack-job body", () => {

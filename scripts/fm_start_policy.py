@@ -8,7 +8,7 @@ Why: the press is no release. The card-start endpoint is forgeable from sandboxe
 card-start-loopback-header-forge). An unreleased ingest-install card gets only the autogrind sandbox
 (fm_isolate.profile_for_card), so its job cannot run its install; an unreleased service-deploy card would get RemoteVPS
 access without the owner's release. The deploy window is the owner's no-deploy-in-market-hours rule (2026-11-16,
-https://discord.com/channels/1450000000008388608/1450000000847249408/1450000000855638016).
+https://discord.com/channels/1450000000008388608/1450000000864026624/1450000000872415232).
 
 Release (same rule as fm-autogrind skip_reason and fm_isolate.profile_for_card): the card field `autostart`
 (1/true/yes/on) plus the host-only release record (fm_release_store; card bwrap-elevated-profile-release-store).
@@ -21,7 +21,7 @@ import fm_gates
 START_REFUSE_RULES = {"svc-release": "release", "ingest-release": "release", "svc-window": "window", "isolate-off": "isolate-off"}
 _ON = ("1", "true", "yes", "on")
 
-# Card trace-start-owner-gate (owner 2026-11-28, https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001161822208):
+# Card trace-start-owner-gate (owner 2026-11-28, https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001186988032):
 # hard (`unsafe`) holds the owner may approve himself with "▶️ Start anyway (I approve)". Keyed by the hold reason
 # (skip_reason text), so a rule hold and the same declared risk (risk-declared) match alike. Every other hard hold
 # (trading orders/arming, risk settings, money movement, trading engine deploys, Crown, trading stack, risk conflict,
