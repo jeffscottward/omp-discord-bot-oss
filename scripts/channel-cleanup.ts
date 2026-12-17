@@ -9,7 +9,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { CONFIG, FIRSTMATE_CHANNEL_ID, FM_DIR, GUILD_ID, HTTP_PORT, OWNER_ID, STATE_DIR } from "../src/config.ts";
 import { ARCHIVE_IDS, DETACHED_CHANNEL_IDS, HOSTS, paneCategoryIds, pickArchive, sh, type MirrorEntry } from "../src/mirror/mirror.ts";
-import { buildIdleArchiveAskBlock, classify, crossCheckUnsure, discord, dueForAsk, fetchMessages, idleArchiveMenuSurfaced, loadToken, MAX_IDLE_ARCHIVE_CHANNELS, paneBusy, sessionEnded, trackerOpen, type TrackerCard, type Verdict } from "../src/channels/cleanup.ts";
+import { buildIdleArchiveAskBlock, classify, crossCheckUnsure, discord, dueForAsk, fetchMessages, fetchOldestMessages, findPrMrByBranch, idleArchiveMenuSurfaced, loadToken, matchTrackerItems, MAX_IDLE_ARCHIVE_CHANNELS, paneBusy, prMrKey, PROTECTED, sessionEnded, verifyPrMrState, type PrMrCheck, type PrMrRef, type TrackerCard, type Verdict } from "../src/channels/cleanup.ts";
 import { askedAgainOpen, askSetId, CLOSED_LINE, discordLink, menuQuestion, staleCards, staleMenus, type Card, type ChannelState, type MenuMsg } from "../src/board/cardsweep.ts";
 import { ASK_TTL_MS } from "../src/ask/ask.ts";
 import { spawnSync } from "node:child_process";
@@ -72,12 +72,54 @@ async function tabBusy(e: MirrorEntry, panes: Pane[]): Promise<boolean> {
   return false;
 }
 
+const sq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
+const gitlabWebBase = (() => {
+  try {
+    return new URL(process.env.OMP_GITLAB_API ?? "http://127.0.0.1:8080/api/v4").origin;
+  } catch {
+    return "http://127.0.0.1:8080";
+  }
+})();
+
 async function sessionTail(e: MirrorEntry): Promise<string> {
   if (!e.sessionFile) return "";
   const host = HOSTS.find((h) => h.machine === e.machine)!;
-  const r = await sh(host.ssh, `tail -c 200000 ${JSON.stringify(e.sessionFile)} 2>/dev/null`);
+  const r = await sh(host.ssh, `tail -c 200000 ${sq(e.sessionFile)} 2>/dev/null`);
   return r.out.toString("utf8");
 }
+
+async function readGitContext(e: MirrorEntry): Promise<{ remoteUrl?: string; branch?: string; failed?: boolean }> {
+  if (!e.cwd) return {};
+  if (e.machine === "rig") {
+    if (!existsSync(e.cwd)) return {};
+    const remote = spawnSync("git", ["-C", e.cwd, "remote", "get-url", "origin"], { encoding: "utf8", timeout: 5_000 });
+    const branch = spawnSync("git", ["-C", e.cwd, "rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8", timeout: 5_000 });
+    if (remote.error || branch.error) return { failed: true };
+    return {
+      remoteUrl: remote.status === 0 ? remote.stdout.trim() || undefined : undefined,
+      branch: branch.status === 0 ? branch.stdout.trim() || undefined : undefined,
+    };
+  }
+  const host = HOSTS.find((h) => h.machine === e.machine);
+  if (!host) return { failed: true };
+  const q = sq(e.cwd);
+  const r = await sh(host.ssh, `[ -d ${q} ] && { git -C ${q} remote get-url origin 2>/dev/null; printf '\\n@@\\n'; git -C ${q} rev-parse --abbrev-ref HEAD 2>/dev/null; } || true`);
+  if (r.code !== 0) return { failed: true };
+  const [rem = "", br = ""] = r.out.toString("utf8").split("\n@@\n");
+  return { remoteUrl: rem.trim() || undefined, branch: br.trim() || undefined };
+}
+
+const prCheckCache = new Map<string, Promise<PrMrCheck>>();
+const verifyPrMrCached = (ref: PrMrRef): Promise<PrMrCheck> => {
+  const key = prMrKey(ref);
+  let p = prCheckCache.get(key);
+  if (!p) {
+    p = verifyPrMrState(ref);
+    prCheckCache.set(key, p);
+  }
+  return p;
+};
 
 const results: { e: MirrorEntry; v: Verdict; idleH: number; tabPanes: Pane[] }[] = [];
 const seen = new Set<string>();
@@ -90,42 +132,83 @@ for (const e of entries) {
   if (!ch || !paneCats.has(ch.parent_id ?? "")) continue; // pinned/archived/other: leave
   const panes = panesByHost.get(e.machine);
   if (!panes) { log(`skip ${ch.name}: ${e.machine} unreadable`); continue; }
-  const msgs = await fetchMessages(token, e.channelId, 20).catch(() => []);
-  const last = msgs.at(-1);
-  const idleMs = last ? now - last.ts : now - Number(BigInt(e.channelId) >> 22n) - 1420070400000;
+  let msgFetchFailed = false;
+  const newestMsgs = await fetchMessages(token, e.channelId, 100).catch(() => {
+    msgFetchFailed = true;
+    return [];
+  });
+  const newestLast = newestMsgs.at(-1);
+  const idleMs = newestLast ? now - newestLast.ts : now - Number(BigInt(e.channelId) >> 22n) - 1420070400000;
+  const isProtected = PROTECTED.test(ch.name);
+  const allMsgs = !msgFetchFailed && !isProtected && idleMs >= thresholdMs && newestMsgs.length >= 100
+    ? await fetchOldestMessages(token, e.channelId, 10)
+        .then((oldest) => {
+          const byId = new Map(oldest.map((m) => [m.id, m]));
+          for (const m of newestMsgs) byId.set(m.id, m);
+          return [...byId.values()].sort((a, b) => a.ts - b.ts);
+        })
+        .catch(() => {
+          msgFetchFailed = true;
+          return newestMsgs;
+        })
+    : newestMsgs;
+  const texts = allMsgs.map((m) => m.content);
+  const last = allMsgs.at(-1);
   const tabPanes = panes.filter((p) => p.tab_id === e.tabId);
   const pane = panes.find((p) => p.pane_id === e.paneId);
-  let busy = false;
-  let ended: boolean | null = null;
-  const cheap = classify({ name: e.name, idleMs, thresholdMs, lastFromOwner: false, lastText: "x", agentStatus: "idle", busy: false, ended: true });
-  if (cheap.kind === "finished") {
-    busy = await tabBusy(e, tabPanes);
-    ended = sessionEnded(await sessionTail(e));
-  }
-  const otherWorking = tabPanes.some((p) => p.pane_id !== e.paneId && (p.agent_status === "working" || p.agent_status === "blocked"));
-  const rawVerdict = classify({
-    name: e.name, idleMs, thresholdMs,
-    lastFromOwner: last?.authorId === OWNER_ID, lastText: [...msgs].reverse().find((m) => m.content.trim())?.content ?? "",
-    agentStatus: otherWorking ? "working" : (pane?.agent_status ?? null), busy, ended,
-    openTrackerItem: trackerOpen(trackerItems, e.name, e.channelId),
-  });
-  const remoteUrl = e.machine === "rig" && e.cwd && existsSync(e.cwd)
-    ? spawnSync("git", ["-C", e.cwd, "remote", "get-url", "origin"], { encoding: "utf8" }).stdout.trim() || undefined
-    : undefined;
-  const v = rawVerdict.kind === "unsure"
-    ? await crossCheckUnsure({
+  let v: Verdict;
+  if (msgFetchFailed) {
+    v = isProtected
+      ? { kind: "protected", reason: "owner never-close list" }
+      : newestLast && idleMs < thresholdMs
+        ? { kind: "active", reason: "under the idle threshold" }
+        : { kind: "unsure", reason: "channel messages unreadable" };
+  } else {
+    let busy = false;
+    let ended: boolean | null = null;
+    const cheap = classify({ name: ch.name, idleMs, thresholdMs, lastFromOwner: false, lastText: "x", agentStatus: "idle", busy: false, ended: true });
+    if (cheap.kind === "finished") {
+      busy = await tabBusy(e, tabPanes);
+      ended = sessionEnded(await sessionTail(e));
+    }
+    const otherWorking = tabPanes.some((p) => p.pane_id !== e.paneId && (p.agent_status === "working" || p.agent_status === "blocked"));
+    const agentStatus = otherWorking ? "working" : (pane?.agent_status ?? null);
+    const tracker = matchTrackerItems(trackerItems, { slug: ch.name, channelId: e.channelId, paneId: e.paneId, tabId: e.tabId, texts });
+    const rawVerdict = classify({
+      name: ch.name, idleMs, thresholdMs,
+      lastFromOwner: last?.authorId === OWNER_ID, lastText: [...allMsgs].reverse().find((m) => m.content.trim())?.content ?? "",
+      agentStatus, busy, ended,
+      openTrackerItem: tracker.anyOpen,
+    });
+    const hasOpenAsk = openAskChannels.has(e.channelId);
+    v = rawVerdict.kind === "finished" && hasOpenAsk
+      ? { kind: "unsure", reason: "channel has an open unanswered ask menu" }
+      : rawVerdict;
+    const hasLocalHold = agentStatus === "working" || agentStatus === "blocked" || busy || hasOpenAsk || tracker.anyOpen;
+    if ((v.kind === "unsure" || v.kind === "finished") && !hasLocalHold) {
+      const gitCtx = await readGitContext(e);
+      const branchRes = gitCtx.failed
+        ? { refs: [], lookupFailed: true }
+        : await findPrMrByBranch({ remoteUrl: gitCtx.remoteUrl, branch: gitCtx.branch, gitlabWebBase });
+      v = await crossCheckUnsure({
         verdict: rawVerdict,
         name: ch.name,
         channelId: e.channelId,
         paneId: e.paneId,
         tabId: e.tabId,
-        agentStatus: otherWorking ? "working" : (pane?.agent_status ?? null),
+        agentStatus,
+        busy,
         hasOpenAsk: openAskChannels.has(e.channelId),
         trackerItems,
-        texts: msgs.map((m) => m.content),
-        remoteUrl,
-      })
-    : rawVerdict;
+        texts,
+        remoteUrl: gitCtx.remoteUrl,
+        gitlabWebBase,
+        branchPrMrRefs: branchRes.refs,
+        branchLookupFailed: Boolean(gitCtx.failed || branchRes.lookupFailed),
+        verifyPrMr: verifyPrMrCached,
+      });
+    }
+  }
   results.push({ e: { ...e, name: ch.name }, v, idleH: idleMs / 3_600_000, tabPanes });
 }
 
@@ -150,7 +233,7 @@ for (const r of finished) {
   const tp = panes.filter((p) => p.tab_id === r.e.tabId);
   const crossChecked = r.v.reason.startsWith("cross-check:");
   const agentActive = tp.some((p) => !!p.agent && (crossChecked ? (p.agent_status === "working" || p.agent_status === "blocked") : p.agent_status !== "idle"));
-  if (!tp.length || agentActive || (!crossChecked && (await tabBusy(r.e, tp)))) { log(`skip #${r.e.name}: no longer idle`); continue; }
+  if (!tp.length || agentActive || (await tabBusy(r.e, tp))) { log(`skip #${r.e.name}: no longer idle`); continue; }
   const c = await sh(host.ssh, `${host.herdr} tab close ${JSON.stringify(r.e.tabId)}`);
   if (c.code !== 0) { log(`skip #${r.e.name}: tab close failed`); continue; }
   // Owner 2026-10-23: no move. The bot sync marks the closed pane's channel archived; scripts/purge-archive.py
@@ -258,7 +341,7 @@ const linked = cards.filter((c) => discordLink(c.q) || discordLink(c.src));
 log(`CARDS channels_scanned=${scanned} fetch_errors=${fetchErrors} menus_with_buttons=${menusFound} open_sets=${openSets.size} menus_closed=${closedMenus.size} cards_linked=${linked.length} cards_live=${linked.filter((c) => [discordLink(c.q)?.channel, discordLink(c.src)?.channel].every((x) => !x || chanState(x) === "live")).length} cards_flagged=${flagged.length}`);
 
 const askState: Record<string, number> = existsSync(ASK_STATE) ? JSON.parse(readFileSync(ASK_STATE, "utf8")) : {};
-const toAsk = results.filter((x) => x.v.kind === "unsure" && dueForAsk(askState[x.e.channelId], now)).slice(0, MAX_IDLE_ARCHIVE_CHANNELS);
+const toAsk = results.filter((x) => x.v.kind === "unsure" && x.v.reason !== "channel messages unreadable" && dueForAsk(askState[x.e.channelId], now)).slice(0, MAX_IDLE_ARCHIVE_CHANNELS);
 let askedCount = 0;
 if (toAsk.length && !noAsk) {
   // Owner 2026-11-03: show the channel name (mention) and the card title, never a bare "discord.com ↗" link.

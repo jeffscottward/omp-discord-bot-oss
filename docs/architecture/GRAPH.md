@@ -7,7 +7,7 @@
 - **Source modules:** 224
 - **Internal dependency edges:** 624
 - **Circular dependency SCCs:** 0
-- **Files > 500 lines:** 44
+- **Files > 500 lines:** 45
 
 ## Domain Clusters
 
@@ -16,7 +16,7 @@
 | `src` | 5 | 10966 |
 | `src/ask` | 21 | 6712 |
 | `src/board` | 25 | 9112 |
-| `src/channels` | 12 | 2309 |
+| `src/channels` | 12 | 3007 |
 | `src/core` | 5 | 3902 |
 | `src/format` | 17 | 3349 |
 | `src/jobs` | 25 | 8012 |
@@ -84,6 +84,7 @@ None (0 strongly connected components of size > 1).
 | `src/mirror/mirror.ts` | 1758 |
 | `src/jobs/omp.ts` | 1354 |
 | `src/jobs/jobqueue.ts` | 1165 |
+| `src/channels/cleanup.ts` | 1069 |
 | `src/ask/ask.ts` | 1048 |
 | `src/core/session-store.ts` | 1023 |
 | `src/board/needsyou.ts` | 960 |

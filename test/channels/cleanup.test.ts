@@ -1,18 +1,56 @@
 import { describe, expect, test } from "bun:test";
-import { buildIdleArchiveAskBlock, asksOwner, classify, crossCheckUnsure, dueForAsk, extractPrMrRefs, hasCaveat, idleArchiveMenuSurfaced, inferPrMrFromSlug, matchTrackerItems, MAX_IDLE_ARCHIVE_CHANNELS, paneBusy, percentile, sessionEnded, trackerOpen } from "../../src/channels/cleanup.ts";
+import {
+  asksOwner,
+  buildIdleArchiveAskBlock,
+  classify,
+  crossCheckUnsure,
+  describePrMrHold,
+  dueForAsk,
+  evaluateGitHubStatusCheckRollup,
+  extractCardIds,
+  extractCardTexts,
+  extractPrMrRefs,
+  findPrMrByBranch,
+  hasCaveat,
+  idleArchiveMenuSurfaced,
+  inferPrMrFromSlug,
+  isFmIsolateCommand,
+  isPrMrVerifiedMerged,
+  mapGitLabPipelineStatus,
+  matchTrackerItems,
+  MAX_IDLE_ARCHIVE_CHANNELS,
+  paneBusy,
+  parseGitRemote,
+  percentile,
+  sessionEnded,
+  trackerOpen,
+  verifyPrMrState,
+  type PrMrCheck,
+} from "../../src/channels/cleanup.ts";
 import { dropRepeatedQuestions } from "../../src/ask/ask-repeat.ts";
 import { findAnswered, saysNew } from "../../src/ask/reask.ts";
 import { AskStore } from "../../src/ask/ask.ts";
 
 const H = 3_600_000;
 const base = { name: "rig-github-x", idleMs: 30 * H, thresholdMs: 24 * H, lastFromOwner: false, lastText: "Done. Report posted.", agentStatus: "idle", busy: false, ended: true };
-const info = (fg: string[]) => JSON.stringify({ result: { process_info: { shell_pid: 100, foreground_processes: fg.map((name) => ({ name })) } } });
+const info = (fg: (string | { name: string; argv?: string[] })[]) =>
+  JSON.stringify({
+    result: {
+      process_info: {
+        shell_pid: 100,
+        foreground_processes: fg.map((x) => (typeof x === "string" ? { name: x } : x)),
+      },
+    },
+  });
+
+const MERGED_GREEN: PrMrCheck = { state: "merged", draft: false, ci: "green" };
 
 describe("cleanup", () => {
   test("percentile", () => {
     expect(percentile([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 90)).toBe(9);
     expect(percentile([], 50)).toBe(0);
   });
+
   test("classify", () => {
     expect(classify(base).kind).toBe("finished");
     expect(classify({ ...base, name: "rig-github-firstmate" }).kind).toBe("protected");
@@ -26,11 +64,13 @@ describe("cleanup", () => {
     expect(classify({ ...base, agentStatus: null }).kind).toBe("unsure");
     expect(classify({ ...base, ended: false }).kind).toBe("unsure");
   });
+
   test("asksOwner", () => {
     expect(asksOwner("All done.")).toBe(false);
     expect(asksOwner("Which one do you want?")).toBe(true);
     expect(asksOwner("Still waiting: P2b start")).toBe(true);
   });
+
   test("unsure triggers: caveats, empty text, open tracker items", () => {
     expect(classify({ ...base, lastText: "I could not confirm 50144's status because the account read was failing." }).kind).toBe("unsure");
     expect(classify({ ...base, lastText: "They will need a rebase onto that sync before they can be pushed." }).kind).toBe("unsure");
@@ -41,14 +81,67 @@ describe("cleanup", () => {
     expect(trackerOpen(items, "rig-github-example-org-os", "1")).toBe(true);
     expect(trackerOpen(items, "rig-github-debates", "2")).toBe(false);
   });
-  test("paneBusy", () => {
-    const ps = ["100 1 bash /usr/bin/bash", "200 100 omp omp", "300 200 python3 /usr/bin/python3 ~/.local/share/omp-integrations/jev-browser/bridge.py mcp", "301 200 node-MainThread node /x/context-mode/server.bundle.mjs"].join("\n");
+
+  test("paneBusy: standard omp and fm-isolate wrapper trees", () => {
+    const ps = [
+      "100 1 bash /usr/bin/bash",
+      "200 100 omp omp",
+      "300 200 python3 /usr/bin/python3 ~/.local/share/omp-integrations/jev-browser/bridge.py mcp",
+      "301 200 node-MainThread node /x/context-mode/server.bundle.mjs",
+    ].join("\n");
     expect(paneBusy(info(["bash", "omp"]), ps)).toBe(false);
     expect(paneBusy(info(["bash", "omp"]), `${ps}\n400 200 bash bash -c yt-dlp foo`)).toBe(true);
     expect(paneBusy(info(["bash", "longjob"]), ps)).toBe(true);
     expect(paneBusy(info(["bash"]), "100 1 bash bash\n500 100 sleep sleep 100")).toBe(true);
     expect(paneBusy("not json", ps)).toBe(true);
+
+    // Real fm-isolate tree: bash -> python3 fm_isolate.py -> bwrap -> bwrap -> {omp, omp __omp_worker_daemon}
+    const isoFg = info([
+      { name: "bash", argv: ["/usr/bin/bash"] },
+      { name: "python3", argv: ["/usr/bin/python3", "-sE", "/home/u/.local/share/harness-tick/current/bot/scripts/fm_isolate.py", "exec", "--profile"] },
+      { name: "bwrap", argv: ["bwrap", "--unshare-pid", "--unshare-net"] },
+      { name: "bwrap", argv: ["bwrap", "--unshare-pid", "--unshare-net"] },
+      { name: "omp", argv: ["/home/u/.local/share/omp-integrations/shift-selection-19.6.0/packages/coding-agent/dist/omp", "--resume", "s.jsonl"] },
+    ]);
+    const isoPs = [
+      "100 1 bash /usr/bin/bash",
+      "200 100 python3 /usr/bin/python3 -sE /home/u/.local/share/harness-tick/current/bot/scripts/fm_isolate.py exec --profile autogrind",
+      "201 200 bwrap bwrap --unshare-pid --unshare-net -- /home/u/dist/omp --resume s.jsonl",
+      "202 201 bwrap bwrap --unshare-pid --unshare-net -- /home/u/dist/omp --resume s.jsonl",
+      "203 202 omp /home/u/dist/omp --resume s.jsonl",
+      "204 202 omp daemon /home/u/dist/omp __omp_worker_daemon",
+      "205 203 node node /x/context-mode/server.bundle.mjs",
+    ].join("\n");
+    expect(paneBusy(isoFg, isoPs)).toBe(false);
+
+    // Active workload inside bwrap (under omp or directly under bwrap) -> busy
+    expect(paneBusy(isoFg, `${isoPs}\n206 203 bun bun test`)).toBe(true);
+    expect(paneBusy(isoFg, `${isoPs}\n207 202 bash /usr/bin/bash -c cargo build`)).toBe(true);
+
+    // fm-isolate without any omp inside yet -> busy
+    const noOmpPs = [
+      "100 1 bash /usr/bin/bash",
+      "200 100 python3 /usr/bin/python3 -sE /x/fm_isolate.py exec",
+      "201 200 bwrap bwrap --unshare-pid",
+    ].join("\n");
+    expect(paneBusy(isoFg, noOmpPs)).toBe(true);
+
+    // Spoofed python3 -c / -m, attached -c, combined -sW, or direct non-exec subcommand -> busy
+    expect(isFmIsolateCommand(["/usr/bin/python3", "-sE", "/x/fm_isolate.py", "exec"])).toBe(true);
+    expect(isFmIsolateCommand(["python3", "-c", "import os # fm_isolate.py"])).toBe(false);
+    expect(isFmIsolateCommand(["python3", "-cprint(1)#/fm_isolate.py"])).toBe(false);
+    expect(isFmIsolateCommand(["python3", "-sW", "/opt/fm_isolate.py", "-c", "import time"])).toBe(false);
+    expect(isFmIsolateCommand(["python3", "-m", "pytest", "fm_isolate.py"])).toBe(false);
+    expect(isFmIsolateCommand(["python3", "train.py", "fm_isolate.py"])).toBe(false);
+    expect(isFmIsolateCommand(["fm-isolate", "exec", "--profile", "autogrind"])).toBe(true);
+    expect(isFmIsolateCommand(["fm-isolate", "shell"])).toBe(false);
+    const spoofFg = info([
+      { name: "bash", argv: ["/usr/bin/bash"] },
+      { name: "python3", argv: ["python3", "-c", "import time; # fm_isolate.py"] },
+    ]);
+    expect(paneBusy(spoofFg, isoPs)).toBe(true);
   });
+
   test("sessionEnded", () => {
     const a = (stop: string) => JSON.stringify({ type: "message", message: { role: "assistant", stopReason: stop } });
     expect(sessionEnded(a("stop"))).toBe(true);
@@ -56,20 +149,73 @@ describe("cleanup", () => {
     expect(sessionEnded(`${a("stop")}\n${JSON.stringify({ type: "message", message: { role: "user" } })}`)).toBe(false);
     expect(sessionEnded("")).toBe(null);
   });
+
   test("dueForAsk once per week", () => {
     expect(dueForAsk(undefined, 0)).toBe(true);
     expect(dueForAsk(0, 6 * 24 * H)).toBe(false);
     expect(dueForAsk(0, 7 * 24 * H)).toBe(true);
   });
-  test("matchTrackerItems and extractPrMrRefs", () => {
+
+  test("extractCardIds and matchTrackerItems for healed channels", () => {
+    const ids = extractCardIds([
+      "- Card: `no-real-fetch-in-jsdom-tests` · Repo: `vertex`",
+      "Dashboard: https://omarchy-rig.example-tailnet.ts.net/reports/firstmate/?tab=all&item=durable-postgres",
+      "**Card:** `bold-card-id`",
+      "⚓ item:k-keyboard-map-animated",
+      "Run: fm receipt audio-to-decision-e2e-suite done \"merged\"",
+      "Card: none · Card: `TBD` · fm receipt --help",
+    ]);
+    expect(ids).toEqual([
+      "no-real-fetch-in-jsdom-tests",
+      "durable-postgres",
+      "bold-card-id",
+      "k-keyboard-map-animated",
+      "audio-to-decision-e2e-suite",
+    ]);
+
+    // Retried/healed channel: card.job moved to a newer pane, card.id does not match channel slug
     const items = [
+      { id: "jsdom-fetch-card", s: "done", job: "wB:p999", answers: [{ link: "https://github.com/org/repo/pull/77" }] },
       { id: "c-done", s: "done", job: "wB:p10", n: "https://github.com/org/repo/pull/42" },
       { id: "c-destroyed", s: "destroyed", q: "https://discord.com/channels/1/999/1" },
       { id: "c-open", s: "running", job: "wB:p20" },
     ];
+    const healed = matchTrackerItems(items, {
+      slug: "🤖-no-real-fetch-in-jsdom-tests",
+      channelId: "5555",
+      paneId: "wB:p100",
+      texts: ["Task started for Card: `jsdom-fetch-card`"],
+    });
+    expect(healed.matched).toHaveLength(1);
+    expect(healed.matched[0]?.id).toBe("jsdom-fetch-card");
+    expect(healed.allDone).toBe(true);
+    expect(extractCardTexts(healed.matched[0]!)).toContain('[{"link":"https://github.com/org/repo/pull/77"}]');
+
     expect(matchTrackerItems(items, { slug: "rig-github-x", channelId: "111", paneId: "wB:p10" }).allDone).toBe(true);
     expect(matchTrackerItems(items, { slug: "rig-github-y", channelId: "999" }).allDone).toBe(true);
     expect(matchTrackerItems(items, { slug: "rig-github-z", channelId: "222", paneId: "wB:p20" }).anyOpen).toBe(true);
+
+    // Numeric pane prefix and slug prefix must not collide
+    expect(matchTrackerItems([{ id: "fix-a", s: "done", job: "wB:p10" }], { slug: "rig-github-other", channelId: "9999", paneId: "wB:p1" }).matched).toHaveLength(0);
+    expect(matchTrackerItems([{ id: "rig-github-fix-a", s: "done" }], { slug: "rig-github-fix", channelId: "9999" }).matched).toHaveLength(0);
+  });
+
+  test("parseGitRemote, extractPrMrRefs, inferPrMrFromSlug, and findPrMrByBranch", async () => {
+    expect(parseGitRemote("git@github.com:org/repo.git")).toEqual({ kind: "gh", repo: "org/repo", webBase: "https://github.com" });
+    expect(parseGitRemote("https://x-access-token:tok@github.com/org/repo.git")).toEqual({ kind: "gh", repo: "org/repo", webBase: "https://github.com" });
+    expect(parseGitRemote("https://user@github.com/org/repo.git")).toEqual({ kind: "gh", repo: "org/repo", webBase: "https://github.com" });
+    expect(parseGitRemote("https://github.com/-evil/repo.git")).toBeNull();
+    expect(parseGitRemote("gitlab-rig:owner/omp-discord-bot.git")).toEqual({ kind: "gl", repo: "owner/omp-discord-bot", webBase: "http://127.0.0.1:8080" });
+    expect(parseGitRemote("ssh://git@gitlab-rig:2222/team/sub/repo.git")).toEqual({ kind: "gl", repo: "team/sub/repo", webBase: "http://127.0.0.1:8080" });
+    expect(parseGitRemote("https://bitbucket.org/org/repo.git")).toBeNull();
+
+    // Cross-host GitLab refs must not collide on dedup key
+    const crossHostGl = extractPrMrRefs([
+      "http://127.0.0.1:8080/org/repo/-/merge_requests/5",
+      "https://gitlab.com/org/repo/-/merge_requests/5",
+    ]);
+    expect(crossHostGl).toHaveLength(2);
+
     const refs = extractPrMrRefs([
       "Opened https://github.com/org/repo/pull/42 and duplicate https://github.com/org/repo/pull/42",
       "GitLab MR: http://127.0.0.1:8080/root/omp-discord-bot/-/merge_requests/17",
@@ -77,9 +223,238 @@ describe("cleanup", () => {
     expect(refs).toHaveLength(2);
     expect(refs[0]).toMatchObject({ kind: "gh", repo: "org/repo", number: 42 });
     expect(refs[1]).toMatchObject({ kind: "gl", repo: "root/omp-discord-bot", number: 17 });
+
+    expect(inferPrMrFromSlug("🤖-finish-pr-420", "git@github.com:owner/vertex-research-public.git")).toMatchObject({
+      kind: "gh",
+      repo: "owner/vertex-research-public",
+      number: 420,
+    });
+    expect(inferPrMrFromSlug("🤖-mr-292-check", "gitlab-rig:owner/omp-discord-bot.git")).toMatchObject({
+      kind: "gl",
+      repo: "owner/omp-discord-bot",
+      number: 292,
+    });
+    expect(inferPrMrFromSlug("🤖-openbb-iv-caveat", "git@github.com:org/repo.git")).toBeNull();
+
+    // Branch lookup skips main/HEAD
+    expect(await findPrMrByBranch({ remoteUrl: "git@github.com:org/repo.git", branch: "main" })).toEqual({ refs: [], lookupFailed: false });
+    expect(await findPrMrByBranch({ remoteUrl: "git@github.com:org/repo.git", branch: "HEAD" })).toEqual({ refs: [], lookupFailed: false });
+
+    // GitHub branch lookup succeeds
+    const ghBranch = await findPrMrByBranch(
+      { remoteUrl: "git@github.com:org/repo.git", branch: "ws/fix-ci" },
+      { exec: async () => ({ ok: true, stdout: JSON.stringify([{ number: 88, url: "https://github.com/org/repo/pull/88" }]) }) },
+    );
+    expect(ghBranch).toEqual({
+      refs: [{ kind: "gh", repo: "org/repo", number: 88, url: "https://github.com/org/repo/pull/88" }],
+      lookupFailed: false,
+    });
+
+    // GitHub branch lookup failure sets lookupFailed = true
+    const ghFail = await findPrMrByBranch(
+      { remoteUrl: "git@github.com:org/repo.git", branch: "ws/fix-ci" },
+      { exec: async () => ({ ok: false, stdout: "" }) },
+    );
+    expect(ghFail).toEqual({ refs: [], lookupFailed: true });
+
+    // GitLab branch lookup maps `iid` (not global `id`)
+    const glBranch = await findPrMrByBranch(
+      { remoteUrl: "gitlab-rig:owner/omp-discord-bot.git", branch: "ws/cleanup-pr-ci-check" },
+      {
+        readToken: () => "tok",
+        fetchFn: async () => new Response(JSON.stringify([{ id: 9999, iid: 301, web_url: "http://127.0.0.1:8080/owner/omp-discord-bot/-/merge_requests/301" }]), { status: 200 }),
+      },
+    );
+    expect(glBranch).toEqual({
+      refs: [{ kind: "gl", repo: "owner/omp-discord-bot", number: 301, url: "http://127.0.0.1:8080/owner/omp-discord-bot/-/merge_requests/301" }],
+      lookupFailed: false,
+    });
   });
-  test("crossCheckUnsure: done card -> finished, merged PR/MR -> finished, open card/ask/protected -> kept", async () => {
+
+  test("evaluateGitHubStatusCheckRollup, mapGitLabPipelineStatus, verifyPrMrState, and isPrMrVerifiedMerged", async () => {
+    expect(evaluateGitHubStatusCheckRollup([])).toEqual({ ci: "missing", cancelledOnly: false });
+
+    // Superseded cancelled run replaced by newer passing run with same name -> green
+    expect(
+      evaluateGitHubStatusCheckRollup([
+        { __typename: "CheckRun", name: "Changes", status: "COMPLETED", conclusion: "CANCELLED", startedAt: "2026-12-17T14:48:07Z", completedAt: "2026-12-17T14:48:13Z" },
+        { __typename: "CheckRun", name: "Changes", status: "COMPLETED", conclusion: "SUCCESS", startedAt: "2026-12-17T14:48:20Z", completedAt: "2026-12-17T14:48:41Z" },
+        { __typename: "CheckRun", name: "Lint", status: "COMPLETED", conclusion: "SKIPPED", startedAt: "2026-12-17T14:48:20Z", completedAt: "2026-12-17T14:48:30Z" },
+        { __typename: "StatusContext", context: "vercel", state: "SUCCESS", createdAt: "2026-12-17T14:49:00Z" },
+      ]),
+    ).toEqual({ ci: "green", cancelledOnly: false });
+
+    // Two workflows sharing the same job name must NOT overwrite each other
+    expect(
+      evaluateGitHubStatusCheckRollup([
+        { __typename: "CheckRun", workflowName: "CI", name: "test", status: "COMPLETED", conclusion: "FAILURE", completedAt: "2026-12-17T14:48:00Z" },
+        { __typename: "CheckRun", workflowName: "Docs", name: "test", status: "COMPLETED", conclusion: "SUCCESS", completedAt: "2026-12-17T14:49:00Z" },
+      ]),
+    ).toEqual({ ci: "failed", cancelledOnly: false });
+
+    // Failing Commit Status fails even when CheckRuns are green
+    expect(
+      evaluateGitHubStatusCheckRollup([
+        { __typename: "CheckRun", name: "CI", status: "COMPLETED", conclusion: "SUCCESS" },
+        { __typename: "StatusContext", context: "vercel", state: "FAILURE" },
+      ]),
+    ).toEqual({ ci: "failed", cancelledOnly: false });
+
+    // Cancelled-only draft check reports cancelledOnly: true
+    expect(
+      evaluateGitHubStatusCheckRollup([
+        { __typename: "CheckRun", name: "ci-gate (draft)", status: "COMPLETED", conclusion: "CANCELLED" },
+        { __typename: "CheckRun", name: "ci-gate", status: "COMPLETED", conclusion: "SUCCESS" },
+      ]),
+    ).toEqual({ ci: "failed", cancelledOnly: true });
+
+    // In-progress check -> pending
+    expect(
+      evaluateGitHubStatusCheckRollup([
+        { __typename: "CheckRun", name: "CI", status: "IN_PROGRESS", conclusion: null },
+      ]),
+    ).toEqual({ ci: "pending", cancelledOnly: false });
+
+    // Unnamed check -> fail closed unknown
+    expect(evaluateGitHubStatusCheckRollup([{ __typename: "CheckRun", name: " ", status: "COMPLETED", conclusion: "SUCCESS" }])).toEqual({
+      ci: "unknown",
+      cancelledOnly: false,
+    });
+
+    // GitLab pipeline mapping
+    expect(mapGitLabPipelineStatus("success")).toBe("green");
+    expect(mapGitLabPipelineStatus("running")).toBe("pending");
+    expect(mapGitLabPipelineStatus("failed")).toBe("failed");
+    expect(mapGitLabPipelineStatus(null)).toBe("missing");
+    expect(mapGitLabPipelineStatus("weird-state")).toBe("unknown");
+
+    // verifyPrMrState GitHub: cancelled draft check on headRefOid + green mergeCommit -> verified green
+    const sha = "a".repeat(40);
+    const mergeSha = "b".repeat(40);
+    const prRef = { kind: "gh" as const, repo: "org/repo", number: 500, url: "https://github.com/org/repo/pull/500" };
+    const cancelledDraftFallback = await verifyPrMrState(prRef, {
+      exec: async (cmd) => {
+        if (cmd[1] === "pr") {
+          return {
+            ok: true,
+            stdout: JSON.stringify({
+              isDraft: false,
+              state: "MERGED",
+              mergedAt: "2026-12-17T10:00:00Z",
+              headRefOid: sha,
+              mergeCommit: { oid: mergeSha },
+              statusCheckRollup: [
+                { __typename: "CheckRun", name: "ci-gate (draft)", status: "COMPLETED", conclusion: "CANCELLED" },
+                { __typename: "CheckRun", name: "ci-gate", status: "COMPLETED", conclusion: "SUCCESS" },
+              ],
+            }),
+          };
+        }
+        if (cmd[2]?.includes("/check-runs")) {
+          return {
+            ok: true,
+            stdout: JSON.stringify({ total_count: 1, check_runs: [{ id: 10, name: "CI", status: "completed", conclusion: "success" }] }),
+          };
+        }
+        return { ok: true, stdout: JSON.stringify({ statuses: [] }) };
+      },
+    });
+    expect(isPrMrVerifiedMerged(cancelledDraftFallback)).toBe(true);
+
+    // verifyPrMrState GitHub: real FAILURE on headRefOid is NEVER masked by green mergeCommit
+    const realFailure = await verifyPrMrState(prRef, {
+      exec: async (cmd) => {
+        if (cmd[1] === "pr") {
+          return {
+            ok: true,
+            stdout: JSON.stringify({
+              isDraft: false,
+              state: "MERGED",
+              mergedAt: "2026-12-17T10:00:00Z",
+              headRefOid: sha,
+              mergeCommit: { oid: mergeSha },
+              statusCheckRollup: [{ __typename: "CheckRun", name: "Tests", status: "COMPLETED", conclusion: "FAILURE" }],
+            }),
+          };
+        }
+        return { ok: true, stdout: JSON.stringify({ total_count: 1, check_runs: [{ id: 10, name: "CI", status: "completed", conclusion: "success" }] }) };
+      },
+    });
+    expect(isPrMrVerifiedMerged(realFailure)).toBe(false);
+    expect(realFailure.ci).toBe("failed");
+
+    // verifyPrMrState GitHub: draft PR, closed-unmerged PR, and API failure
+    const draftRes = await verifyPrMrState(prRef, {
+      exec: async () => ({ ok: true, stdout: JSON.stringify({ isDraft: true, state: "OPEN", mergedAt: null, statusCheckRollup: [] }) }),
+    });
+    expect(draftRes.draft).toBe(true);
+    expect(isPrMrVerifiedMerged(draftRes)).toBe(false);
+
+    const closedUnmerged = await verifyPrMrState(prRef, {
+      exec: async () => ({ ok: true, stdout: JSON.stringify({ isDraft: false, state: "CLOSED", mergedAt: null, statusCheckRollup: [] }) }),
+    });
+    expect(closedUnmerged.state).toBe("closed");
+    expect(isPrMrVerifiedMerged(closedUnmerged)).toBe(false);
+
+    const apiFail = await verifyPrMrState(prRef, { exec: async () => ({ ok: false, stdout: "" }) });
+    expect(apiFail.state).toBe("unknown");
+    expect(isPrMrVerifiedMerged(apiFail)).toBe(false);
+
+    // Null JSON payload from gh pr view fails closed without throwing
+    const nullPayload = await verifyPrMrState(prRef, { exec: async () => ({ ok: true, stdout: "null" }) });
+    expect(nullPayload.state).toBe("unknown");
+    expect(isPrMrVerifiedMerged(nullPayload)).toBe(false);
+
+    // Truncated /commits/{sha}/status fails closed
+    const truncStatus = await verifyPrMrState(prRef, {
+      exec: async (cmd) => {
+        if (cmd[1] === "pr") {
+          return {
+            ok: true,
+            stdout: JSON.stringify({ isDraft: false, state: "MERGED", mergedAt: "2026-12-17T10:00:00Z", mergeCommit: { oid: mergeSha }, statusCheckRollup: [] }),
+          };
+        }
+        if (cmd[2]?.includes("/check-runs")) {
+          return { ok: true, stdout: JSON.stringify({ total_count: 1, check_runs: [{ id: 1, name: "CI", status: "completed", conclusion: "success" }] }) };
+        }
+        return { ok: true, stdout: JSON.stringify({ total_count: 2, statuses: [{ context: "a", state: "success" }] }) };
+      },
+    });
+    expect(isPrMrVerifiedMerged(truncStatus)).toBe(false);
+    expect(truncStatus.ci).toBe("unknown");
+
+    // verifyPrMrState GitLab: merged + head_pipeline success vs failed/missing, redirect error, empty ref.url fail-closed
+    const mrRef = { kind: "gl" as const, repo: "owner/omp-discord-bot", number: 292, url: "http://127.0.0.1:8080/owner/omp-discord-bot/-/merge_requests/292" };
+    let seenRedirect: string | undefined;
+    const glGreen = await verifyPrMrState(mrRef, {
+      readToken: () => "tok",
+      fetchFn: async (_u, init) => {
+        seenRedirect = init?.redirect;
+        return new Response(JSON.stringify({ state: "merged", draft: false, head_pipeline: { status: "success" } }), { status: 200 });
+      },
+    });
+    expect(isPrMrVerifiedMerged(glGreen)).toBe(true);
+    expect(seenRedirect).toBe("error");
+
+    const glEmptyUrl = await verifyPrMrState({ ...mrRef, url: "" }, {
+      readToken: () => "tok",
+      fetchFn: async () => { throw new Error("must not fetch empty url"); },
+    });
+    expect(isPrMrVerifiedMerged(glEmptyUrl)).toBe(false);
+    expect(glEmptyUrl.state).toBe("unknown");
+
+    const glFailed = await verifyPrMrState(mrRef, {
+      readToken: () => "tok",
+      fetchFn: async () => new Response(JSON.stringify({ state: "merged", draft: false, head_pipeline: { status: "failed" } }), { status: 200 }),
+    });
+    expect(isPrMrVerifiedMerged(glFailed)).toBe(false);
+    expect(describePrMrHold(mrRef, glFailed)).toContain("CI checks failed");
+  });
+
+  test("crossCheckUnsure: requires submitted + CI-green + merged on PR/MRs (even for done cards and finished verdicts)", async () => {
     const unsure = { kind: "unsure" as const, reason: "no readable final message" };
+
+    // Done card with no PR/MR -> finished
     const doneCard = await crossCheckUnsure({
       verdict: unsure,
       name: "rig-github-fix-a",
@@ -91,33 +466,132 @@ describe("cleanup", () => {
       texts: [],
     });
     expect(doneCard.kind).toBe("finished");
-    expect(doneCard.reason).toContain("cross-check");
+    expect(doneCard.reason).toContain("cross-check:");
 
+    // Merged + CI green PR -> finished
     const mergedPr = await crossCheckUnsure({
-      verdict: { kind: "unsure", reason: "a process still runs in the tab" },
+      verdict: unsure,
       name: "rig-github-fix-b",
       channelId: "1002",
       agentStatus: "idle",
       hasOpenAsk: false,
       trackerItems: [],
       texts: ["Merged https://github.com/org/repo/pull/99"],
-      fetchPrMr: async () => "merged",
+      verifyPrMr: async () => MERGED_GREEN,
     });
     expect(mergedPr.kind).toBe("finished");
-    expect(mergedPr.reason).toContain("merged");
+    expect(mergedPr.reason).toStartWith("cross-check:");
 
-    const openPr = await crossCheckUnsure({
+    // Done card whose linked PR is still open -> stays unsure (never auto-closed!)
+    const doneCardOpenPr = await crossCheckUnsure({
       verdict: unsure,
-      name: "rig-github-fix-c",
-      channelId: "1003",
+      name: "rig-github-fix-done-open",
+      channelId: "1002b",
+      paneId: "wB:p2",
+      agentStatus: "idle",
+      hasOpenAsk: false,
+      trackerItems: [{ id: "fix-done-open", s: "done", job: "wB:p2", l: "https://github.com/org/repo/pull/199" }],
+      texts: [],
+      verifyPrMr: async () => ({ state: "open", draft: false, ci: "green" }),
+    });
+    expect(doneCardOpenPr.kind).toBe("unsure");
+    expect(doneCardOpenPr.reason).toContain("still open");
+
+    // Finished verdict downgraded to unsure if branch PR is closed-unmerged or failing CI
+    const finishedClosedUnmerged = await crossCheckUnsure({
+      verdict: { kind: "finished", reason: "final report, no open question, agent idle, nothing running" },
+      name: "rig-github-fix-fin",
+      channelId: "1002c",
       agentStatus: "idle",
       hasOpenAsk: false,
       trackerItems: [],
-      texts: ["Opened https://github.com/org/repo/pull/100"],
-      fetchPrMr: async () => "open",
+      texts: [],
+      branchPrMrRefs: [{ kind: "gh", repo: "org/repo", number: 201, url: "https://github.com/org/repo/pull/201" }],
+      verifyPrMr: async () => ({ state: "closed", draft: false, ci: "green" }),
     });
-    expect(openPr.kind).toBe("unsure");
+    expect(finishedClosedUnmerged.kind).toBe("unsure");
+    expect(finishedClosedUnmerged.reason).toContain("closed without merging");
 
+    // Closed-unmerged PR -> stays unsure
+    const closedUnmerged = await crossCheckUnsure({
+      verdict: unsure,
+      name: "rig-github-fix-closed",
+      channelId: "1003a",
+      agentStatus: "idle",
+      hasOpenAsk: false,
+      trackerItems: [],
+      texts: ["Closed https://github.com/org/repo/pull/100"],
+      verifyPrMr: async () => ({ state: "closed", draft: false, ci: "green" }),
+    });
+    expect(closedUnmerged.kind).toBe("unsure");
+
+    // Draft PR -> stays unsure
+    const draftPr = await crossCheckUnsure({
+      verdict: unsure,
+      name: "rig-github-fix-draft",
+      channelId: "1003b",
+      agentStatus: "idle",
+      hasOpenAsk: false,
+      trackerItems: [],
+      texts: ["Draft https://github.com/org/repo/pull/100"],
+      verifyPrMr: async () => ({ state: "open", draft: true, ci: "green" }),
+    });
+    expect(draftPr.kind).toBe("unsure");
+
+    // Merged PR with failing or pending CI -> stays unsure
+    const failingCi = await crossCheckUnsure({
+      verdict: unsure,
+      name: "rig-github-fix-failci",
+      channelId: "1003c",
+      agentStatus: "idle",
+      hasOpenAsk: false,
+      trackerItems: [],
+      texts: ["Merged https://github.com/org/repo/pull/100"],
+      verifyPrMr: async () => ({ state: "merged", draft: false, ci: "failed" }),
+    });
+    expect(failingCi.kind).toBe("unsure");
+
+    const pendingCi = await crossCheckUnsure({
+      verdict: unsure,
+      name: "rig-github-fix-pendci",
+      channelId: "1003d",
+      agentStatus: "idle",
+      hasOpenAsk: false,
+      trackerItems: [],
+      texts: ["Merged https://github.com/org/repo/pull/100"],
+      verifyPrMr: async () => ({ state: "merged", draft: false, ci: "pending" }),
+    });
+    expect(pendingCi.kind).toBe("unsure");
+
+    // Branch lookup failure fails closed even when card is done
+    const branchFail = await crossCheckUnsure({
+      verdict: unsure,
+      name: "rig-github-fix-bfail",
+      channelId: "1003e",
+      paneId: "wB:p3",
+      agentStatus: "idle",
+      hasOpenAsk: false,
+      trackerItems: [{ id: "fix-bfail", s: "done", job: "wB:p3" }],
+      texts: [],
+      branchLookupFailed: true,
+    });
+    expect(branchFail.kind).toBe("unsure");
+
+    // Busy pane safety hold prevents promotion even when PR is merged + green
+    const busyHold = await crossCheckUnsure({
+      verdict: unsure,
+      name: "rig-github-fix-busy",
+      channelId: "1003f",
+      agentStatus: "idle",
+      busy: true,
+      hasOpenAsk: false,
+      trackerItems: [],
+      texts: ["Merged https://github.com/org/repo/pull/99"],
+      verifyPrMr: async () => MERGED_GREEN,
+    });
+    expect(busyHold.kind).toBe("unsure");
+
+    // Open card, open ask, protected channel, working agent safety holds preserved
     const activeCard = await crossCheckUnsure({
       verdict: unsure,
       name: "rig-github-fix-d",
@@ -130,7 +604,7 @@ describe("cleanup", () => {
         { id: "fix-d-2", s: "running", job: "wB:p4" },
       ],
       texts: ["Merged https://github.com/org/repo/pull/101"],
-      fetchPrMr: async () => "merged",
+      verifyPrMr: async () => MERGED_GREEN,
     });
     expect(activeCard.kind).toBe("unsure");
 
@@ -158,11 +632,6 @@ describe("cleanup", () => {
     });
     expect(protectedChan.kind).toBe("protected");
 
-    // P1 regression: numeric pane prefix and slug prefix must not collide
-    expect(matchTrackerItems([{ id: "fix-a", s: "done", job: "wB:p10" }], { slug: "rig-github-other", channelId: "9999", paneId: "wB:p1" }).matched).toHaveLength(0);
-    expect(matchTrackerItems([{ id: "rig-github-fix-a", s: "done" }], { slug: "rig-github-fix", channelId: "9999" }).matched).toHaveLength(0);
-
-    // P3: working/blocked agent safety hold
     const workingHold = await crossCheckUnsure({
       verdict: { kind: "unsure", reason: "agent is working" },
       name: "rig-github-fix-w",
@@ -172,11 +641,11 @@ describe("cleanup", () => {
       hasOpenAsk: false,
       trackerItems: [{ id: "fix-w", s: "done", job: "wB:p7" }],
       texts: ["Merged https://github.com/org/repo/pull/107"],
-      fetchPrMr: async () => "merged",
+      verifyPrMr: async () => MERGED_GREEN,
     });
     expect(workingHold.kind).toBe("unsure");
 
-    // P3: fail closed on unknown or mixed PR states
+    // Fail closed on unknown or mixed PR states
     const unknownPr = await crossCheckUnsure({
       verdict: unsure,
       name: "rig-github-fix-u",
@@ -185,7 +654,7 @@ describe("cleanup", () => {
       hasOpenAsk: false,
       trackerItems: [],
       texts: ["https://github.com/org/repo/pull/108"],
-      fetchPrMr: async () => "unknown",
+      verifyPrMr: async () => ({ state: "unknown", draft: false, ci: "unknown" }),
     });
     expect(unknownPr.kind).toBe("unsure");
 
@@ -197,21 +666,9 @@ describe("cleanup", () => {
       hasOpenAsk: false,
       trackerItems: [],
       texts: ["https://github.com/org/repo/pull/109 and https://github.com/org/repo/pull/110"],
-      fetchPrMr: async (ref) => (ref.number === 109 ? "merged" : "open"),
+      verifyPrMr: async (ref) => (ref.number === 109 ? MERGED_GREEN : { state: "open", draft: false, ci: "green" }),
     });
     expect(mixedPr.kind).toBe("unsure");
-
-    expect(inferPrMrFromSlug("🤖-finish-pr-420", "git@github.com:owner/vertex-research-public.git")).toMatchObject({
-      kind: "gh",
-      repo: "owner/vertex-research-public",
-      number: 420,
-    });
-    expect(inferPrMrFromSlug("🤖-pr411-finish", "http://127.0.0.1:8080/root/omp-discord-bot.git")).toMatchObject({
-      kind: "gl",
-      repo: "root/omp-discord-bot",
-      number: 411,
-    });
-    expect(inferPrMrFromSlug("🤖-openbb-iv-caveat", "git@github.com:org/repo.git")).toBeNull();
   });
 
   test("buildIdleArchiveAskBlock scopes daily batches, sets deletion gate, caps at 23, and avoids answered drops while deduping identical open batches", () => {
@@ -227,7 +684,6 @@ describe("cleanup", () => {
     expect(q.options.at(-1)).toBe("None, keep all");
     expect(saysNew(q.question)).toBe(true);
 
-    // Deterministic hash regardless of input ordering
     const b1 = buildIdleArchiveAskBlock(
       [
         { channelId: "200", name: "ch-b" },
@@ -245,7 +701,6 @@ describe("cleanup", () => {
     expect(b1.id).toBe(b2.id);
     expect(b1.question).toBe(b2.question);
 
-    // Distinct same-day batch with equal channel count gets a distinct hash in both id and question
     const b3 = buildIdleArchiveAskBlock(
       [
         { channelId: "300", name: "ch-c" },
@@ -256,8 +711,6 @@ describe("cleanup", () => {
     expect(b3.id).not.toBe(b1.id);
     expect(b3.question).not.toBe(b1.question);
 
-    // Integration with AskStore + dropRepeatedQuestions + findAnswered:
-    // 1) Yesterday's answered idle-archive does NOT drop today's batch
     const store = new AskStore();
     const prev = store.create(
       "1450000000025165824",
@@ -269,7 +722,6 @@ describe("cleanup", () => {
     expect(findAnswered(b1, store.answeredQuestions(7 * 86_400_000, now), now)).toBeNull();
     expect(dropRepeatedQuestions([b1], store.openSets(), store.answeredSets()).keep).toHaveLength(1);
 
-    // 2) Identical open batch still dedupes in openQ; distinct same-day equal-count batch does NOT collide
     const open = store.create("1450000000025165824", [b1], now);
     store.recordMessage(open.setId, 0, "m-open");
     const dup = dropRepeatedQuestions([b2], store.openSets(), store.answeredSets());

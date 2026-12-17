@@ -21,6 +21,10 @@
       "lines": 1165
     },
     {
+      "path": "src/channels/cleanup.ts",
+      "lines": 1069
+    },
+    {
       "path": "src/ask/ask.ts",
       "lines": 1048
     },
@@ -196,7 +200,7 @@
     },
     "src/channels": {
       "modules": 12,
-      "lines": 2309
+      "lines": 3007
     },
     "src/core": {
       "modules": 5,
@@ -1120,7 +1124,7 @@
     {
       "path": "src/channels/cleanup.ts",
       "cluster": "src/channels",
-      "lines": 371,
+      "lines": 1069,
       "imports": [],
       "importedBy": []
     },
