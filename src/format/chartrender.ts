@@ -9,6 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync, statSync } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ACCOUNT_RE, chrome, TABLE_LINE_PREFIX, TABLES_BASE_URL, TABLES_DIR } from "./tablerender.ts";
+import { JSON_VIEW_CSS, JSON_VIEW_SCRIPT, PAN_ZOOM_CSS, PAN_ZOOM_SCRIPT, renderFoldableJsonHtml, renderPanZoomHtml, STATIC_CHART_CSS } from "./reportwidgets.ts";
 import { redact } from "../security/redact.ts";
 import { redactKnownSecrets } from "../security/secrets.ts";
 
@@ -318,51 +319,30 @@ export async function renderChartPng(b: ChartBlock, pngPath: string): Promise<vo
 }
 
 export function pageHtml(b: ChartBlock, created: Date): string {
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(b.title)}</title>
+  const baseCss = "body{background:#1e1f22;color:#dbdee1;font-family:-apple-system,system-ui,sans-serif;max-width:860px;margin:0 auto;padding:16px;box-sizing:border-box}pre{background:#2b2d31;padding:12px;border-radius:8px;overflow:auto}";
+  if (b.kind === "chart") {
+    const jsonView = renderFoldableJsonHtml(b.source, { label: "chart JSON" });
+    return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${esc(b.title)}</title>
 <style>
-body{background:#1e1f22;color:#dbdee1;font-family:-apple-system,system-ui,sans-serif;margin:16px}
-.pz-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;background:#2b2d31;border:1px solid #40444b;border-radius:10px;padding:7px 9px;margin:8px 0 6px;box-sizing:border-box;max-width:100%}
-.pz-btn{font:600 13px/1.2 -apple-system,system-ui,sans-serif;padding:5px 10px;min-height:30px;border-radius:8px;border:1px solid #4f545c;background:#1e1f22;color:#dbdee1;cursor:pointer}
-.pz-pct{font:700 12px ui-monospace,SFMono-Regular,Menlo,monospace;padding:4px 8px;border-radius:8px;background:#1e1f22;border:1px solid #40444b;color:#9a9a9f;min-width:46px;text-align:center}
-.pz-hint{font-size:11.5px;color:#9a9a9f;margin-left:auto}
-.pz-canvas{position:relative;width:100%;max-width:100%;box-sizing:border-box;height:clamp(300px,62vh,620px);overflow:hidden;border-radius:12px;border:1px solid #40444b;background:#0d1117;background-image:radial-gradient(#30363d 1px,transparent 1px);background-size:18px 18px;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none}
-.pz-canvas.drag{cursor:grabbing}
-.pz-stage{position:absolute;top:0;left:0;transform-origin:0 0;will-change:transform}
-.pz-stage>img{display:block;max-width:none!important;height:auto;border-radius:8px}
-pre{background:#2b2d31;padding:12px;border-radius:8px;overflow:auto}
+${baseCss}
+${STATIC_CHART_CSS}
+${JSON_VIEW_CSS}
 </style></head>
 <body><h2>${esc(b.title)}</h2>
-<div class="pz-bar" id="pz-bar"><button type="button" class="pz-btn" id="pz-in" aria-label="Zoom in">＋</button><button type="button" class="pz-btn" id="pz-out" aria-label="Zoom out">－</button><span class="pz-pct" id="pz-pct">100%</span><button type="button" class="pz-btn" id="pz-fit">⊡ Fit</button><button type="button" class="pz-btn" id="pz-100">1:1</button><span class="pz-hint">Pinch or scroll to zoom · drag to pan · double-tap to fit</span></div>
-<div class="pz-canvas" id="pz-canvas" data-pz-bound="1" tabindex="0"><div class="pz-stage" id="pz-stage"><img id="pz-img" src="chart.png" alt="${esc(b.title)}" draggable="false"></div></div>
-<h3>Source (${b.kind === "chart" ? "chart JSON" : "flow chart"})</h3><pre>${esc(b.source)}</pre><p><small>Created ${created.toISOString()}</small></p>
-<script>(function(){
-var c=document.getElementById("pz-canvas"),st=document.getElementById("pz-stage"),im=document.getElementById("pz-img"),pct=document.getElementById("pz-pct");
-var s={tx:0,ty:0,scale:1},MIN=0.25,MAX=6,pts=new Map(),drag=null,pinch=null,tp=null,gs=null,lt=null;
-function clamp(v){return Math.max(MIN,Math.min(MAX,v));}
-function apply(){st.style.transform="translate("+s.tx.toFixed(1)+"px,"+s.ty.toFixed(1)+"px) scale("+s.scale.toFixed(3)+")";pct.textContent=Math.round(s.scale*100)+"%";}
-function zoomAt(ns,px,py){ns=clamp(ns);var r=ns/s.scale;s.tx=px-(px-s.tx)*r;s.ty=py-(py-s.ty)*r;s.scale=ns;apply();}
-function fit(){var cw=c.clientWidth||360,ch=c.clientHeight||320,w=im.naturalWidth||im.clientWidth||640,h=im.naturalHeight||im.clientHeight||360;s.scale=clamp(Math.min(1,Math.min((cw-20)/w,(ch-20)/h)));s.tx=Math.max(8,(cw-w*s.scale)/2);s.ty=Math.max(8,(ch-h*s.scale)/2);apply();}
-function loc(x,y){var r=c.getBoundingClientRect();return {x:x-r.left,y:y-r.top};}
-function stepPinch(base,p1s,p2s,p1n,p2n){var d0=Math.max(1,Math.hypot(p2s.x-p1s.x,p2s.y-p1s.y)),d1=Math.max(1,Math.hypot(p2n.x-p1n.x,p2n.y-p1n.y));var m0x=(p1s.x+p2s.x)/2,m0y=(p1s.y+p2s.y)/2,m1x=(p1n.x+p2n.x)/2,m1y=(p1n.y+p2n.y)/2;var ns=clamp(base.scale*(d1/d0)),r=ns/base.scale;s.tx=m1x-(m0x-base.tx)*r;s.ty=m1y-(m0y-base.ty)*r;s.scale=ns;apply();}
-c.addEventListener("pointerdown",function(e){if(e.pointerType==="mouse"&&e.button!==0)return;pts.set(e.pointerId,{x:e.clientX,y:e.clientY});if(pts.size===1){drag={id:e.pointerId,x:e.clientX,y:e.clientY,tx:s.tx,ty:s.ty,moved:false};}else if(pts.size===2){var a=Array.from(pts.entries());pinch={base:{tx:s.tx,ty:s.ty,scale:s.scale},ids:[a[0][0],a[1][0]],p1:loc(a[0][1].x,a[0][1].y),p2:loc(a[1][1].x,a[1][1].y)};drag=null;tp=null;c.classList.remove("drag");}});
-c.addEventListener("pointermove",function(e){if(!pts.has(e.pointerId))return;if(e.pointerType==="mouse"&&e.buttons===0){endP(e);return;}pts.set(e.pointerId,{x:e.clientX,y:e.clientY});if(pinch&&pts.size>=2){var a=pts.get(pinch.ids[0]),b=pts.get(pinch.ids[1]);if(a&&b)stepPinch(pinch.base,pinch.p1,pinch.p2,loc(a.x,a.y),loc(b.x,b.y));return;}if(drag&&e.pointerId===drag.id){var dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(!drag.moved&&Math.hypot(dx,dy)>5){drag.moved=true;c.classList.add("drag");try{c.setPointerCapture(e.pointerId);}catch(_){}}if(drag.moved){s.tx=drag.tx+dx;s.ty=drag.ty+dy;apply();}}});
-function endP(e){if(!pts.has(e.pointerId))return;pts.delete(e.pointerId);if(pinch){if(pts.size<2){pinch=null;if(pts.size===1){var rem=Array.from(pts.entries())[0];drag={id:rem[0],x:rem[1].x,y:rem[1].y,tx:s.tx,ty:s.ty,moved:true};try{c.setPointerCapture(rem[0]);}catch(_){}}else{c.classList.remove("drag");}}return;}if(drag&&e.pointerId===drag.id){var mv=drag.moved;c.classList.remove("drag");drag=null;if(!mv&&e.pointerType==="touch"){var now=Date.now();if(lt&&now-lt.t<=320&&Math.hypot(e.clientX-lt.x,e.clientY-lt.y)<=28){lt=null;fit();}else lt={t:now,x:e.clientX,y:e.clientY};}}}
-c.addEventListener("pointerup",endP);c.addEventListener("pointercancel",endP);c.addEventListener("lostpointercapture",endP);window.addEventListener("pointerup",endP);window.addEventListener("pointercancel",endP);
-c.addEventListener("touchstart",function(e){if(e.touches.length>=2){e.preventDefault();if(pts.size<2){tp={base:{tx:s.tx,ty:s.ty,scale:s.scale},p1:loc(e.touches[0].clientX,e.touches[0].clientY),p2:loc(e.touches[1].clientX,e.touches[1].clientY)};drag=null;}}},{passive:false});
-c.addEventListener("touchmove",function(e){if(e.touches.length>=2){e.preventDefault();if(tp&&pts.size<2)stepPinch(tp.base,tp.p1,tp.p2,loc(e.touches[0].clientX,e.touches[0].clientY),loc(e.touches[1].clientX,e.touches[1].clientY));}},{passive:false});
-function endT(e){if(!e.touches||e.touches.length<2)tp=null;}
-c.addEventListener("touchend",endT);c.addEventListener("touchcancel",endT);
-c.addEventListener("gesturestart",function(e){e.preventDefault();if(pts.size<2&&!tp){var p=loc(e.clientX||0,e.clientY||0);gs={base:{tx:s.tx,ty:s.ty,scale:s.scale},px:p.x,py:p.y};}},{passive:false});
-c.addEventListener("gesturechange",function(e){e.preventDefault();if(gs&&pts.size<2&&!tp&&isFinite(e.scale)&&e.scale>0){var ns=clamp(gs.base.scale*e.scale),r=ns/gs.base.scale;s.tx=gs.px-(gs.px-gs.base.tx)*r;s.ty=gs.py-(gs.py-gs.base.ty)*r;s.scale=ns;apply();}},{passive:false});
-c.addEventListener("gestureend",function(e){e.preventDefault();gs=null;},{passive:false});
-c.addEventListener("wheel",function(e){e.preventDefault();var p=loc(e.clientX,e.clientY),f=e.ctrlKey?Math.max(0.7,Math.min(1.4,Math.exp(-e.deltaY*0.01))):(e.deltaY<0?1.12:1/1.12);zoomAt(s.scale*f,p.x,p.y);},{passive:false});
-c.addEventListener("dblclick",function(){fit();});
-document.getElementById("pz-in").onclick=function(){zoomAt(s.scale*1.25,(c.clientWidth||360)/2,(c.clientHeight||320)/2);};
-document.getElementById("pz-out").onclick=function(){zoomAt(s.scale/1.25,(c.clientWidth||360)/2,(c.clientHeight||320)/2);};
-document.getElementById("pz-fit").onclick=fit;
-document.getElementById("pz-100").onclick=function(){zoomAt(1,(c.clientWidth||360)/2,(c.clientHeight||320)/2);};
-if(im.complete&&im.naturalWidth>0)fit();else im.addEventListener("load",fit,{once:true});
-})();</script></body></html>`;
+<figure class="chart-static"><img src="chart.png" width="${CHART_W}" height="${CHART_H}" alt="${esc(b.title)}"></figure>
+<h3>Source (chart JSON)</h3>${jsonView.html}<p><small>Created ${created.toISOString()}</small></p>
+${jsonView.valid ? `<script>${JSON_VIEW_SCRIPT}</script>` : ""}</body></html>`;
+  }
+  const pz = renderPanZoomHtml(`<img id="pz-img" src="chart.png" alt="${esc(b.title)}" draggable="false">`, { index: 0 });
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${esc(b.title)}</title>
+<style>
+${baseCss}
+${PAN_ZOOM_CSS}
+</style></head>
+<body><h2>${esc(b.title)}</h2>
+${pz}
+<h3>Source (flow chart)</h3><pre>${esc(b.source)}</pre><p><small>Created ${created.toISOString()}</small></p>
+<script>${PAN_ZOOM_SCRIPT}</script></body></html>`;
 }
 
 export interface RenderedCharts { text: string; files: { path: string; name: string }[]; tmpDirs: string[] }

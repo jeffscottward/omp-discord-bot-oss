@@ -11,8 +11,20 @@ trap 'rm -rf "$tmp"' EXIT
 title=$(grep -m1 '^# ' "$in" | sed 's/^# //' || true)
 [ -n "$title" ] || title=$(basename "$in")
 title=${title//&/&amp;}; title=${title//</&lt;}
+# Resolve bun cleanly even under minimal systemd PATHs.
+BUN_BIN=$(command -v bun || true)
+if [ -z "$BUN_BIN" ] && [ -x "$HOME/.bun/bin/bun" ]; then BUN_BIN="$HOME/.bun/bin/bun"
+elif [ -z "$BUN_BIN" ] && [ -x "$HOME/.local/share/mise/shims/bun" ]; then BUN_BIN="$HOME/.local/share/mise/shims/bun"
+fi
+BUNX_BIN=$(command -v bunx || true)
+if [ -z "$BUNX_BIN" ] && [ -n "$BUN_BIN" ] && [ -x "$(dirname "$BUN_BIN")/bunx" ]; then BUNX_BIN="$(dirname "$BUN_BIN")/bunx"; fi
 # Write marked output to a file: piped stdout from `bunx --bun marked` was cut at ~128 KiB (2026-10-24).
-bunx --bun marked@15 --gfm -i "$in" -o "$tmp/body.html"
+"${BUNX_BIN:-bunx}" --bun marked@15 --gfm -i "$in" -o "$tmp/body.html"
+# Card report-page-static-charts-foldable-json (2026-12-17): enhance ```json blocks with dark syntax highlighting
+# and folding, and wrap ONLY opted-in state charts / directed node-edge graphs in pan/zoom controls.
+if [ -n "$BUN_BIN" ] && [ -f "$kit/reports/enhance-html.ts" ]; then
+  "$BUN_BIN" "$kit/reports/enhance-html.ts" "$tmp/body.html"
+fi
 printf '<!doctype html><html lang="en"><head><meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1">\n<meta name="robots" content="noindex">\n<title>%s</title>\n' "$title"
 if [ "$css" = inline ]; then printf '<style>\n'; cat "$kit/reports/report.css"; printf '</style>\n'
 else printf '<link rel="stylesheet" href="%s">\n' "$(sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/"/\&quot;/g' <<<"$css")"; fi

@@ -1491,4 +1491,26 @@ describe("scripts/bot-install", () => {
     expect(readFileSync(join(explicitExt, "fm-runfeed.ts"), "utf8")).toContain("v1");
     expect(readdirSync(explicitExt).filter((f) => f.includes(".bak-bot-install-"))).toEqual([]);
   });
+
+  test("sync_web links <reports-web>/assets/report.css to the installed release", () => {
+    const repo = makeFakeRepo("report-css");
+    const root = join(work, "report-css-live");
+    const bin = join(work, "report-css-bin");
+    const units = join(work, "report-css-units");
+    const reportsWeb = join(work, "report-css-web");
+    const fmWeb = join(reportsWeb, "firstmate");
+    mkdirSync(join(repo, "kit/reports"), { recursive: true });
+    writeFileSync(join(repo, "kit/reports/report.css"), "/* report css v1 */\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-qm", "report css v1");
+
+    const r1 = runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"], {
+      BOT_INSTALL_WEB_DIR: fmWeb,
+    });
+    expect(r1.exitCode).toBe(0);
+    const linked = join(reportsWeb, "assets/report.css");
+    expect(lstatSync(linked).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(linked)).toBe(join(root, "current/kit/reports/report.css"));
+    expect(readFileSync(linked, "utf8")).toContain("report css v1");
+  });
 });

@@ -263,7 +263,8 @@ sync_web() {
   local prev_dir="$root/previous/kit/dashboard/web"
   local src_dir="$cur/kit/dashboard/web"
   local dash_dir="$cur/kit/dashboard"
-  if [ ! -d "$src_dir" ] && [ ! -f "$dash_dir/build-running.py" ] && [ ! -f "$dash_dir/build-index.py" ]; then
+  local report_css="$cur/kit/reports/report.css"
+  if [ ! -d "$src_dir" ] && [ ! -f "$dash_dir/build-running.py" ] && [ ! -f "$dash_dir/build-index.py" ] && [ ! -f "$report_css" ]; then
     prune_dangling_web_links
     return 0
   fi
@@ -301,6 +302,15 @@ sync_web() {
     fi
     swap_link "$web_dir" "$script" "$target"
   done
+  # Card report-page-static-charts-foldable-json: keep <reports-web>/assets/report.css synced to the live release.
+  if [ "$(basename "$web_dir")" = "firstmate" ] && [ -f "$report_css" ]; then
+    local assets_dir
+    assets_dir="$(dirname "$web_dir")/assets"
+    mkdir -p "$assets_dir"
+    if [ ! -L "$assets_dir/report.css" ] || [ "$(readlink "$assets_dir/report.css" 2>/dev/null || true)" != "$report_css" ]; then
+      swap_link "$assets_dir" "report.css" "$report_css"
+    fi
+  fi
   prune_dangling_web_links
 }
 

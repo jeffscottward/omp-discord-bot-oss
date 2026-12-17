@@ -1,7 +1,7 @@
 {
   "root": "src",
-  "moduleCount": 224,
-  "edgeCount": 624,
+  "moduleCount": 225,
+  "edgeCount": 625,
   "cycles": [],
   "monolithsOver500": [
     {
@@ -137,6 +137,10 @@
       "lines": 650
     },
     {
+      "path": "src/format/reportwidgets.ts",
+      "lines": 641
+    },
+    {
       "path": "src/skilleval/grader.ts",
       "lines": 639
     },
@@ -207,8 +211,8 @@
       "lines": 3902
     },
     "src/format": {
-      "modules": 17,
-      "lines": 3349
+      "modules": 18,
+      "lines": 3970
     },
     "src/jobs": {
       "modules": 25,
@@ -1415,8 +1419,9 @@
     {
       "path": "src/format/chartrender.ts",
       "cluster": "src/format",
-      "lines": 441,
+      "lines": 421,
       "imports": [
+        "src/format/reportwidgets.ts",
         "src/format/tablerender.ts",
         "src/security/redact.ts",
         "src/security/secrets.ts"
@@ -1571,6 +1576,15 @@
       "importedBy": [
         "src/board/finishedjobs.ts",
         "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/format/reportwidgets.ts",
+      "cluster": "src/format",
+      "lines": 641,
+      "imports": [],
+      "importedBy": [
+        "src/format/chartrender.ts"
       ]
     },
     {
@@ -4423,6 +4437,11 @@
     {
       "from": "src/format/blocks.ts",
       "to": "src/format/links.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/chartrender.ts",
+      "to": "src/format/reportwidgets.ts",
       "typeOnly": false
     },
     {

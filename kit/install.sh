@@ -264,6 +264,14 @@ if [ $CHECK = 1 ]; then
       fi
     done
   fi
+  if [ -f "$CHECK_KIT/reports/report.css" ]; then
+    dst="$REPORTS_WEB_DIR/assets/report.css"
+    if [ -e "$dst" ] || [ -L "$dst" ]; then
+      if ! cmp -s "$CHECK_KIT/reports/report.css" "$dst"; then
+        echo "DRIFT $dst differs from $CHECK_KIT/reports/report.css (run bot-install or kit/install.sh --force)" >&2; drift=1
+      fi
+    fi
+  fi
   [ $drift = 0 ] && say "kit/bin, kit/dashboard/web, dashboard scripts, omp-extensions, $BIN_DIR, $FM_DIR and $EXT_DIR match"
   exit $drift
 fi
@@ -318,12 +326,9 @@ if [ "$(readlink -m "$FM_DIR")" != "$(readlink -m "$REPORTS_WEB_DIR/firstmate")"
     if writable "$REPORTS_WEB_DIR"; then run mkdir -p "$REPORTS_WEB_DIR"; run ln -s "$FM_DIR" "$REPORTS_WEB_DIR/firstmate"; fi
   fi
 fi
-# Shared report stylesheet (card unslop-fix-report-pages): /reports/assets/report.css.
-if [ -e "$REPORTS_WEB_DIR/assets/report.css" ] || [ -L "$REPORTS_WEB_DIR/assets/report.css" ]; then
-  say "ok   $REPORTS_WEB_DIR/assets/report.css"
-elif [ -f "$CMD_KIT/reports/report.css" ]; then
-  act "link $REPORTS_WEB_DIR/assets/report.css -> $CMD_KIT/reports/report.css"
-  if writable "$REPORTS_WEB_DIR"; then run mkdir -p "$REPORTS_WEB_DIR/assets"; run ln -s "$CMD_KIT/reports/report.css" "$REPORTS_WEB_DIR/assets/report.css"; fi
+# Shared report stylesheet (card unslop-fix-report-pages & report-page-static-charts-foldable-json): /reports/assets/report.css.
+if [ -f "$CMD_KIT/reports/report.css" ]; then
+  link "$CMD_KIT/reports/report.css" "$REPORTS_WEB_DIR/assets/report.css"
 fi
 
 # ---------- 2b. OMP extensions (atomic regular 0644 files; never symlinks for bwrap safety) ----------

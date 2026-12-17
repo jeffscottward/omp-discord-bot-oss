@@ -4,10 +4,10 @@
 
 ## Summary
 
-- **Source modules:** 224
-- **Internal dependency edges:** 624
+- **Source modules:** 225
+- **Internal dependency edges:** 625
 - **Circular dependency SCCs:** 0
-- **Files > 500 lines:** 45
+- **Files > 500 lines:** 46
 
 ## Domain Clusters
 
@@ -18,7 +18,7 @@
 | `src/board` | 25 | 9112 |
 | `src/channels` | 12 | 3007 |
 | `src/core` | 5 | 3902 |
-| `src/format` | 17 | 3349 |
+| `src/format` | 18 | 3970 |
 | `src/jobs` | 25 | 8012 |
 | `src/machines` | 9 | 4493 |
 | `src/main` | 5 | 1714 |
@@ -113,6 +113,7 @@ None (0 strongly connected components of size > 1).
 | `src/board/finishedjobs.ts` | 659 |
 | `src/jobs/heartbeat.ts` | 659 |
 | `src/format/outbound.ts` | 650 |
+| `src/format/reportwidgets.ts` | 641 |
 | `src/skilleval/grader.ts` | 639 |
 | `src/core/model-resolver.ts` | 632 |
 | `src/machines/card-lifecycle.machine.ts` | 603 |

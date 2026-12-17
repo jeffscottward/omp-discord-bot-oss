@@ -18,5 +18,8 @@ mkdir -p "$root/assets" "$root/$topic"
 # Relative href, so the page works on the tailnet host and on any mirror of the folder.
 depth=$(awk -F/ '{print NF}' <<<"${topic%/}")
 up=$(printf '../%.0s' $(seq 1 "$depth"))
-"$kit/bin/md2html" "$in" "${up}assets/report.css" > "$root/$topic/index.html"
+tmp_out=$(mktemp "$root/$topic/.index.html.tmp.XXXXXX")
+trap 'rm -f "$tmp_out"' EXIT
+"$kit/bin/md2html" "$in" "${up}assets/report.css" > "$tmp_out"
+mv -f "$tmp_out" "$root/$topic/index.html"
 echo "$root/$topic/index.html"

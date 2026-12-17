@@ -84,10 +84,12 @@ describe("renderCharts", () => {
     expect(r.text).toBe(BAR);
     expect(r.files).toEqual([]);
   });
-  test("pageHtml embeds standalone pinch-and-zoom controls and touch-action:none", () => {
+  test("pageHtml embeds standalone pinch-and-zoom controls for flow/state charts", () => {
     const blocks = findCharts(FLOW);
     expect(blocks.length).toBe(1);
     const html = pageHtml(blocks[0]!, new Date("2026-12-01T20:00:00Z"));
+    expect(html).toContain('<html lang="en">');
+    expect(html).toContain('<meta name="robots" content="noindex">');
     expect(html).toContain('data-pz-bound="1"');
     expect(html).toContain("touch-action:none");
     expect(html).toContain('id="pz-in"');
@@ -99,6 +101,41 @@ describe("renderCharts", () => {
     expect(html).toContain("gesturechange");
     expect(html).toContain("wheel");
     expect(html).toContain('<img id="pz-img" src="chart.png"');
+    expect(html).toContain("<h3>Source (flow chart)</h3>");
+  });
+  test("pageHtml renders regular chart as static responsive image with syntax-highlighted foldable JSON (no zoom/pan)", () => {
+    const blocks = findCharts(BAR);
+    expect(blocks.length).toBe(1);
+    const html = pageHtml(blocks[0]!, new Date("2026-12-17T21:12:35.597Z"));
+    expect(html).toContain('<html lang="en">');
+    expect(html).toContain('<meta name="robots" content="noindex">');
+    expect(html).toContain('<figure class="chart-static"><img src="chart.png" width="760" height="460" alt="Sales"></figure>');
+    // Regular data charts must never have pan/zoom controls.
+    expect(html).not.toContain('data-pz-bound="1"');
+    expect(html).not.toContain('class="pz-bar"');
+    expect(html).not.toContain('class="pz-canvas"');
+    expect(html).not.toContain('id="pz-in"');
+    expect(html).not.toContain("touch-action:none");
+    // Chart JSON is syntax-highlighted and foldable like a code editor.
+    expect(html).toContain("<h3>Source (chart JSON)</h3>");
+    expect(html).toContain('data-jv="1"');
+    expect(html).toContain('class="jv-node"');
+    expect(html).toContain('class="jv-key"');
+    expect(html).toContain('class="jv-str"');
+    expect(html).toContain('class="jv-num"');
+    expect(html).toContain('data-jv-action="expand"');
+    expect(html).toContain('data-jv-action="collapse"');
+    expect(html).toContain('data-jv-action="copy"');
+    expect(html).toContain("beforeprint");
+    expect(html).toContain("2026-12-17T21:12:35.597Z");
+  });
+  test("pageHtml chart with malformed source falls back cleanly without JSON script", () => {
+    const blocks = findCharts(BAR);
+    const broken = { ...blocks[0]!, source: "{not valid json" };
+    const html = pageHtml(broken, new Date("2026-12-17T21:12:35.597Z"));
+    expect(html).toContain('class="jv-fallback"');
+    expect(html).not.toContain('data-jv="1"');
+    expect(html).not.toContain('data-pz-bound="1"');
   });
   test("orderImages follows lines", () => {
     expect(orderImages("📈 Chart: a\n📊 Table: b\n📈 Chart: c", ["T"], ["C1", "C2"])).toEqual(["C1", "T", "C2"]);
