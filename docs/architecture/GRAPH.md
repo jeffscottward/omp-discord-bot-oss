@@ -13,8 +13,8 @@
 
 | Cluster | Modules | Total Lines |
 |---|---:|---:|
-| `src` | 5 | 10966 |
-| `src/ask` | 21 | 6712 |
+| `src` | 5 | 10976 |
+| `src/ask` | 21 | 6716 |
 | `src/board` | 25 | 9112 |
 | `src/channels` | 12 | 3007 |
 | `src/core` | 5 | 3902 |
@@ -23,9 +23,9 @@
 | `src/machines` | 9 | 4493 |
 | `src/main` | 5 | 1714 |
 | `src/mirror` | 12 | 3462 |
-| `src/ops` | 18 | 3964 |
+| `src/ops` | 18 | 4040 |
 | `src/pfeed` | 10 | 1729 |
-| `src/providers` | 14 | 2837 |
+| `src/providers` | 14 | 2844 |
 | `src/router` | 10 | 3605 |
 | `src/runtime` | 5 | 2051 |
 | `src/security` | 12 | 2595 |
@@ -60,7 +60,7 @@ None (0 strongly connected components of size > 1).
 
 | Module | Fan-Out | Fan-In | Lines |
 |---|---:|---:|---:|
-| `src/main.ts` | 152 | 0 | 9542 |
+| `src/main.ts` | 152 | 0 | 9552 |
 | `src/board/masterqueue-render.ts` | 21 | 1 | 821 |
 | `src/mirror/mirror.ts` | 17 | 2 | 1758 |
 | `src/http.ts` | 13 | 3 | 713 |
@@ -80,7 +80,7 @@ None (0 strongly connected components of size > 1).
 
 | Module | Lines |
 |---|---:|
-| `src/main.ts` | 9542 |
+| `src/main.ts` | 9552 |
 | `src/mirror/mirror.ts` | 1758 |
 | `src/jobs/omp.ts` | 1354 |
 | `src/jobs/jobqueue.ts` | 1165 |

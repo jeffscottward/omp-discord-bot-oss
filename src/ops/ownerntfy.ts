@@ -15,11 +15,71 @@ export type OwnerKind = "input" | "approval" | "authentication";
 export const SENT_FILE = process.env.OMP_NEEDS_YOU_SENT ?? join(process.env.HOME ?? "", ".local", "state", "omp-notify", "needs-you-sent.json");
 const KEEP_MS = 30 * 24 * 3_600_000;
 
-/** Short, single-line text without account-like digit runs. */
-export function cleanSummary(s: string, max = 200): string {
-  const t = s.replace(/[*_`~>|]/g, "").replace(/\s+/g, " ").replace(/\d{6,}/g, "…").trim();
-  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+const DEFAULT_TABS: Record<OwnerKind, string> = {
+  input: "Needs you",
+  approval: "Approvals",
+  authentication: "Auth drops",
+};
+
+/** Redact credential patterns before any truncation so partial secrets cannot leak across a slice. */
+function redactSecrets(value: string): string {
+  return value
+    .replace(/-----BEGIN [^\n]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [^\n]*PRIVATE KEY(?: BLOCK)?-----|$)/gi, "[redacted private key]")
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s<>"`]+/gi, (url) =>
+      /:\/\/[^/?#\s]*@|[?&#](?:[^=&#]*(?:token|secret|password|passwd|credential|sig|key|auth|code)[^=&#]*)=/i.test(url)
+        ? "[redacted credential URL]" : url)
+    .replace(/\b(?:authorization|proxy-authorization|cookie|set-cookie)\s*[:=][^\n]*/gi, "[redacted credential]")
+    .replace(/\b(?:bearer|basic)\s+[`"']?[A-Za-z0-9+/=_~.-]+[`"']?/gi, "[redacted credential]")
+    .replace(/\b[A-Za-z_][A-Za-z0-9_-]*(?:key|token|secret|password|passwd)\b["'`]*\s*[:=][^\n]*/gi, "[redacted credential]")
+    .replace(/(?:["'`*_]*\b(?:password|passwd|passphrase|pwd|(?:api|private|access|secret)[ _-]?key|(?:access|refresh|id|auth)[ _-]?token|token|secret|client[ _-]?secret|otp|(?:verification|authentication|recovery|backup|security|login|sign[ -]?in|one[ -]?time)[ _-]?code)s?\b["'`*_]*\s*(?::|=|\bis\b)\s*)[^\n]*/gi, "[redacted credential]")
+    .replace(/\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]+|xox[baprs]-[A-Za-z0-9-]+|(?:AKIA|ASIA)[A-Z0-9]{16}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b/g, "[redacted credential]");
 }
+
+/**
+ * Sanitize multi-line notification summary while preserving blank lines and `- ` bullets:
+ * redacts credentials first, neutralizes non-LF control/bidi/tab chars (which omp-notify rejects),
+ * masks 6+ digit account-like runs, and truncates cleanly at a word boundary.
+ */
+export function cleanSummary(s: string, max = 600): string {
+  // Strip format/zero-width chars to "" BEFORE redacting so zero-width chars cannot evade secret regexes.
+  const noFmt = s.replace(/\r\n?/g, "\n").replace(/\p{Cf}/gu, "");
+  const safe = redactSecrets(noFmt)
+    .replace(/(?!\n)[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/gu, " ");
+  const lines = safe.split("\n").map((line) => {
+    const cleaned = line
+      .replace(/[*_`~>|]/g, "")
+      .replace(/^\s*#{1,6}\s+/u, "")
+      .replace(/\d{6,}/g, "…")
+      .replace(/[ \t]+/g, " ")
+      .trim();
+    // Neutralize standalone Setext H2/H1 underlines (--- / ===) from user/card text.
+    return /^[-=]{3,}$/.test(cleaned) ? "" : cleaned;
+  });
+  const t = lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  const chars = Array.from(t);
+  if (chars.length <= max) return t;
+  if (max <= 1) return "…";
+  let cut = chars.slice(0, max - 1).join("");
+  const lastWs = Math.max(cut.lastIndexOf(" "), cut.lastIndexOf("\n"));
+  if (lastWs >= Math.floor(cut.length * 0.5)) cut = cut.slice(0, lastWs);
+  cut = cut.replace(/(?:\n-\s*|\s+)$/u, "");
+  return `${cut}…`;
+}
+
+/** Sanitize action text/URL before slicing (redacts credentials without masking Discord snowflake IDs). */
+export function cleanAction(s: string | undefined, max = 400): string {
+  const raw = s || "Open Discord and answer it";
+  const noFmt = raw.replace(/\r\n?/g, "\n").replace(/\p{Cf}/gu, "");
+  const safe = redactSecrets(noFmt)
+    .replace(/(?!\n)[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/gu, " ")
+    .replace(/[ \t]+/g, " ")
+    .trim();
+  if (!safe) return "Open Discord and answer it";
+  const chars = Array.from(safe);
+  return chars.length <= max ? safe : chars.slice(0, max).join("");
+}
+
+
 
 function readSent(file: string): Record<string, number> {
   try {
@@ -48,6 +108,8 @@ export interface OwnerNtfyDeps {
   bin?: string;
   run?: (bin: string, args: string[]) => void;
   log?: (s: string) => void;
+  workspace?: string;
+  tab?: string;
 }
 
 /** Push once per key. Never throws; a failed push does not block the Discord flow. */
@@ -58,7 +120,21 @@ export function ownerNtfy(key: string, kind: OwnerKind, summary: string, action:
     if (!claimKey(key, deps.file)) return false;
     // fm-needs-ntfy skips a card whose q is a message the bot already pushed (one push per item).
     if (action) claimKey(`url:${action}`, deps.file);
-    const args = ["--kind", kind, "--summary", cleanSummary(summary) || "Something needs you", "--action", (action || "Open Discord and answer it").slice(0, 240)];
+    const workspace = deps.workspace ?? "FIRSTMATE";
+    const tab = deps.tab ?? DEFAULT_TABS[kind];
+    const args = [
+      "--kind",
+      kind,
+      "--workspace",
+      workspace,
+      "--tab",
+      tab,
+      "--summary",
+      cleanSummary(summary) || "Something needs you",
+      "--action",
+      cleanAction(action, 400),
+    ];
+
     const bin = deps.bin ?? join(process.env.HOME ?? "", ".local", "bin", "omp-notify");
     const run = deps.run ?? ((b, a) => {
       if (!existsSync(b)) return deps.log?.(`needs-you ntfy: ${b} missing`);

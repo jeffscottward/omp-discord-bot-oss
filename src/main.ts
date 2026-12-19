@@ -876,7 +876,9 @@ const approvals = new Approvals({
       const sent = await ch.send({ content: m.content, components: last ? [row] : [], ...NO_PINGS });
       if (last) url = sent.url;
     }
-    ownerNtfy(`approval:${id}`, "approval", `Approve ${id}: ${text.split("\n").find((l) => l.trim()) ?? ""}`, url, { log });
+    const approvalLead = text.split("\n").find((l) => l.trim())?.trim() ?? "";
+    ownerNtfy(`approval:${id}`, "approval", approvalLead ? `Approve ${id}\n\n- ${approvalLead}` : `Approve ${id}`, url, { log });
+
     return url;
   },
   onClosed: async (p, r) => {
@@ -1951,7 +1953,13 @@ async function sendQuestions(asked: SendableChannels, questions: AskQuestion[], 
     if (rec && lastQ) rec.menus[qi] = lastQ;
   }
   // Owner 2026-10-30: one ntfy push per new ask menu (in addition to Discord).
-  if (lastQ) ownerNtfy(`ask:${set.setId}`, "input", questions.map((q) => q.question).join(" / "), firstMenu ? `https://discord.com/channels/${GUILD_ID}/${target.id}/${firstMenu}` : lastQ.url, { log });
+  if (lastQ) {
+    const askSummary = questions.length === 1
+      ? questions[0]!.question
+      : questions.map((q) => `- ${q.question}`).join("\n");
+    ownerNtfy(`ask:${set.setId}`, "input", askSummary, firstMenu ? `https://discord.com/channels/${GUILD_ID}/${target.id}/${firstMenu}` : lastQ.url, { log });
+  }
+
   // Owner 2026-11-04 (card fm-asks-in-job-channels): a menu in a job channel or stack thread sends FIRSTMATE one silent line.
   const linkParent = target.isThread() ? target.parentId : null;
   const jobCh = needsAskLink({
@@ -9189,7 +9197,8 @@ const httpDeps: Parameters<typeof startHttp>[0] = {
       void finishDropMessage(old, "expired");
     }
     onOwnerStepChanged();
-    ownerNtfy(`secret:${d.id}`, "authentication", `Secret needed: ${d.name}`, m.url, { log });
+    ownerNtfy(`secret:${d.id}`, "authentication", `Secret needed: ${d.name}\n\n- Channel: #auth-drops`, m.url, { log });
+
     log(`secret-drop: link for "${d.name}" → ${d.dest} (expires in ${mins} min)`);
     return { id: d.id, url, expiresAt: d.expiresAt, message: m.url };
   },
@@ -9219,7 +9228,8 @@ const httpDeps: Parameters<typeof startHttp>[0] = {
     secretPickups.setMessage(p.id, m.id);
     if (channelId === AUTH_DROPS_CHANNEL_ID && authPosters.record([m.id], { pane, card, machine })) log(`auth-drops: poster of pickup ${m.id}: ${pane ?? "-"} ${card ?? "-"}`);
     addSecretForm(SECRET_FORMS_FILE, { channelId, messageId: m.id }, log);
-    ownerNtfy(`pickup:${p.id}`, "authentication", `Secret ready to copy: ${p.name}`, m.url, { log });
+    ownerNtfy(`pickup:${p.id}`, "authentication", `Secret ready to copy: ${p.name}\n\n- Channel: #auth-drops`, m.url, { log });
+
     log(`secret-pickup: link for "${p.name}" (${p.chars} chars, expires in ${mins} min)`);
     return { id: p.id, url, expiresAt: p.expiresAt, message: m.url };
   },

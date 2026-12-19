@@ -29,9 +29,63 @@ def key(i):
     return f"card:{i.get('id')}:{h}"
 
 
-def clean(s, n=200):
-    s = re.sub(r"\d{6,}", "…", re.sub(r"\s+", " ", re.sub(r"[*_`~>|]", "", str(s)))).strip()
-    return s if len(s) <= n else s[: n - 1] + "…"
+_FMT_STRIP_RE = re.compile(r"[\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
+_CTRL_RE = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f\u2028\u2029]")
+_CRED_URL_RE = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s<>\"`]+", re.I)
+_CRED_URL_CHECK_RE = re.compile(r"://[^/?#\s]*@|[?&#](?:[^=&#]*(?:token|secret|password|passwd|credential|sig|key|auth|code)[^=&#]*)=", re.I)
+_SECRET_RES = (
+    (re.compile(r"-----BEGIN [^\n]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [^\n]*PRIVATE KEY(?: BLOCK)?-----|$)", re.I), "[redacted private key]"),
+    (re.compile(r"\b(?:authorization|proxy-authorization|cookie|set-cookie)\s*[:=][^\n]*", re.I), "[redacted credential]"),
+    (re.compile(r"\b(?:bearer|basic)\s+[`\"']?[A-Za-z0-9+/=_~.-]+[`\"']?", re.I), "[redacted credential]"),
+    (re.compile(r"\b[A-Za-z_][A-Za-z0-9_-]*(?:key|token|secret|password|passwd)\b[\"'`]*\s*[:=][^\n]*", re.I), "[redacted credential]"),
+    (re.compile(r"(?:[\"'`*_]*\b(?:password|passwd|passphrase|pwd|(?:api|private|access|secret)[ _-]?key|(?:access|refresh|id|auth)[ _-]?token|token|secret|client[ _-]?secret|otp|(?:verification|authentication|recovery|backup|security|login|sign[ -]?in|one[ -]?time)[ _-]?code)s?\b[\"'`*_]*\s*(?::|=|\bis\b)\s*)[^\n]*", re.I), "[redacted credential]"),
+    (re.compile(r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]+|xox[baprs]-[A-Za-z0-9-]+|(?:AKIA|ASIA)[A-Z0-9]{16}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b"), "[redacted credential]"),
+)
+
+
+def _redact(s):
+    # Strip zero-width/format chars to "" BEFORE redacting so zero-width chars cannot bypass secret regexes.
+    out = _FMT_STRIP_RE.sub("", str(s).replace("\r\n", "\n").replace("\r", "\n"))
+    out = _CRED_URL_RE.sub(lambda m: "[redacted credential URL]" if _CRED_URL_CHECK_RE.search(m.group(0)) else m.group(0), out)
+    for rx, rep in _SECRET_RES:
+        out = rx.sub(rep, out)
+    return out
+
+
+def clean(s, n=600, single_line=False):
+    raw = _CTRL_RE.sub(" ", _redact(s))
+    lines = []
+    for ln in raw.split("\n"):
+        ln = re.sub(r"^\s*#{1,6}\s+", "", re.sub(r"[*_`~>|]", "", ln))
+        ln = re.sub(r"\d{6,}", "…", re.sub(r"[ \t]+", " ", ln)).strip()
+        if re.fullmatch(r"[-=]{3,}", ln):
+            ln = ""
+        lines.append(ln)
+    t = re.sub(r"\s+", " ", " ".join(lines)).strip() if single_line else re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    if len(t) <= n:
+        return t
+    if n <= 1:
+        return "…"
+    cut = t[: n - 1]
+    ws = max(cut.rfind(" "), cut.rfind("\n"))
+    if ws >= n // 2:
+        cut = cut[:ws]
+    cut = re.sub(r"(?:\n-\s*|\s+)$", "", cut)
+    return cut + "…"
+
+
+def format_card_summary(i):
+    title = clean(i.get("t") or i.get("id") or "FIRSTMATE card", 180, single_line=True) or "FIRSTMATE card"
+    card_id = clean(i.get("id") or "", 80, single_line=True)
+    act = clean(i.get("action") or "", 300, single_line=True)
+    bullets = []
+    if card_id:
+        bullets.append(f"- Card: {card_id}")
+    if act:
+        bullets.append(f"- Action: {act}")
+    return f"{title}\n\n" + "\n".join(bullets) if bullets else title
+
+
 
 
 def plan(items, state, now, bot_sent=None, ids=None):
@@ -49,7 +103,8 @@ def plan(items, state, now, bot_sent=None, ids=None):
         sent[k] = now
         if not seed and f"url:{i.get('q') or ''}" not in (bot_sent or {}):
             kind = "input" if i.get("s") == "open" or i.get("q") else "approval"
-            pushes.append((kind, clean(f"{i.get('t', '')}: {i.get('action')}"), fm_steps.step_link(i, ids)))
+            pushes.append((kind, format_card_summary(i), fm_steps.step_link(i, ids)))
+
     return pushes, {"seeded": state.get("seeded", now), "sent": sent}
 
 
@@ -76,7 +131,17 @@ def main(dry):
             json.dump(new, f)
         os.replace(tmp, STATE)
     for kind, summary, link in pushes:
-        argv = [os.path.join(HOME, ".local/bin/omp-notify"), "--kind", kind, "--summary", summary] + ["--action", (link or "Open FIRSTMATE in Discord")[:240]]
+        action_val = _CTRL_RE.sub(" ", _redact(link or "")).strip()[:400] or "Open FIRSTMATE in Discord"
+
+        argv = [
+            os.path.join(HOME, ".local/bin/omp-notify"),
+            "--kind", kind,
+            "--workspace", "FIRSTMATE",
+            "--tab", "Needs you",
+            "--summary", summary,
+            "--action", action_val,
+        ]
+
         if dry:
             print("would push:", kind, summary, link)
             continue
@@ -97,7 +162,8 @@ def test():
     assert p == [] and "seeded" in st, p  # first run seeds
     d = {"id": "d", "s": "open", "action": "answer 12345678", "q": U + "4", "t": "D"}
     p, st = plan([a, b, c, d], st, 200, ids=ids)
-    assert p == [("input", "D: answer …", U + "4")], p
+    assert p == [("input", "D\n\n- Card: d\n- Action: answer …", U + "4")], p
+
     p, st = plan([a, b, c, d], st, 300, ids=ids)
     assert p == [], p  # no repeat
     d2 = dict(d, q=U + "5")
@@ -115,7 +181,19 @@ def test():
     bl = {"id": "bl", "s": "blocked", "action": "Read and reply", "src": U + "9", "n": "🧾 Receipt blocked (11-07): pick", "t": "BL"}
     bl_dead = {"id": "bl-dead", "s": "blocked", "action": "Read and reply", "src": U + "99", "n": "🧾 Receipt blocked (11-07): pick", "t": "BLD"}
     p, st = plan([bl, dict(bl, id="bl2", n="working on MR"), bl_dead], st, 700, ids=ids)
-    assert p == [("approval", "BL: Read and reply", U + "9")], p  # live blocked receipt pushes; progress or closed/dead src does not
+    assert p == [("approval", "BL\n\n- Card: bl\n- Action: Read and reply", U + "9")], p  # live blocked receipt pushes; progress or closed/dead src does not
+    # Regression: zero-width bypass, credential URLs, C1 controls, Setext lines, empty fallbacks
+    sec = "x" * 170 + " sk-\u200bsyntheticsecret1234567890"
+    assert "syntheticsecret" not in clean(sec, 180)
+    cred_url = "https://user:mySuperSecretPass@example.test/path?x=1"
+    assert "mySuperSecretPass" not in clean("x" * 150 + " " + cred_url, 170)
+    assert "api key: topsecret123" not in clean("api key: topsecret123", 100)
+    assert "\t" not in clean("a\tb\u202ec\x85\u2028\n- item", 100)
+    assert "\x85" not in clean("a\x85b", 100) and "\u2028" not in clean("a\u2028b", 100)
+    assert "---" not in clean("heading\n---\nbody", 100)
+    assert format_card_summary({"id": "", "t": "***", "action": "\x00\u200b"}) == "FIRSTMATE card"
+
+
     print("all tests passed")
 
 

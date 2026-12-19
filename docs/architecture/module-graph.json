@@ -6,7 +6,7 @@
   "monolithsOver500": [
     {
       "path": "src/main.ts",
-      "lines": 9542
+      "lines": 9552
     },
     {
       "path": "src/mirror/mirror.ts",
@@ -192,11 +192,11 @@
   "clusters": {
     "src": {
       "modules": 5,
-      "lines": 10966
+      "lines": 10976
     },
     "src/ask": {
       "modules": 21,
-      "lines": 6712
+      "lines": 6716
     },
     "src/board": {
       "modules": 25,
@@ -232,7 +232,7 @@
     },
     "src/ops": {
       "modules": 18,
-      "lines": 3964
+      "lines": 4040
     },
     "src/pfeed": {
       "modules": 10,
@@ -240,7 +240,7 @@
     },
     "src/providers": {
       "modules": 14,
-      "lines": 2837
+      "lines": 2844
     },
     "src/router": {
       "modules": 10,
@@ -360,7 +360,7 @@
       "path": "src/main.ts",
       "fanOut": 152,
       "fanIn": 0,
-      "lines": 9542
+      "lines": 9552
     },
     {
       "path": "src/board/masterqueue-render.ts",
@@ -466,7 +466,7 @@
     {
       "path": "src/ask/approvals.ts",
       "cluster": "src/ask",
-      "lines": 340,
+      "lines": 344,
       "imports": [
         "src/config.ts",
         "src/mirror/heeler.ts",
@@ -2108,7 +2108,7 @@
     {
       "path": "src/main.ts",
       "cluster": "src",
-      "lines": 9542,
+      "lines": 9552,
       "imports": [
         "src/ask/answershadow.ts",
         "src/ask/approvals.ts",
@@ -2608,7 +2608,7 @@
     {
       "path": "src/ops/ownerntfy.ts",
       "cluster": "src/ops",
-      "lines": 77,
+      "lines": 153,
       "imports": [],
       "importedBy": [
         "src/ask/approvals.ts",
@@ -2853,7 +2853,7 @@
     {
       "path": "src/providers/apifallback.ts",
       "cluster": "src/providers",
-      "lines": 64,
+      "lines": 71,
       "imports": [
         "src/ops/ownerntfy.ts",
         "src/providers/cyberreset.ts"

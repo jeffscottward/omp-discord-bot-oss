@@ -183,7 +183,11 @@ export class Approvals {
       Object.assign(posted, tab);
       writePosted(this.dir, posted);
       if (!tab.tabId) await this.deps.send(ch, `⚠️ Could not open the approval tab for \`${e.id}\` (${tab.error}). It stays pending until it expires or \`!deny ${e.id}\`.`);
-      if (!this.deps.queueDir) ownerNtfy(`approval:${e.id}`, "approval", `Approve ${e.id}: ${requestText(e).split("\n").find((l) => l.trim()) ?? ""}`, undefined, { log: this.deps.log });
+      if (!this.deps.queueDir) {
+        const lead = requestText(e).split("\n").find((l) => l.trim())?.trim() ?? "";
+        ownerNtfy(`approval:${e.id}`, "approval", lead ? `Approve ${e.id}\n\n- ${lead}` : `Approve ${e.id}`, undefined, { log: this.deps.log });
+      }
+
       this.deps.log(`approval ${e.id}: posted; tab ${tab.tabId ?? "none"}`);
     } finally {
       this.inflight.delete(e.id);

@@ -55,7 +55,14 @@ export async function checkApiFallback(c: FallbackCheck): Promise<boolean> {
     if (!claimKey(key, c.stateFile)) return false;
     c.log(`api-fallback: OpenRouter Claude used in ${c.channelLabel}; notifying`);
     await c.post(`${NOTICE}\n• First seen in: ${c.channelLabel}`).catch((e) => c.log(`api-fallback post: ${(e as Error).message}`));
-    (c.ntfy ?? ownerNtfy)(`${key}:ntfy`, "input", "Claude limit reached: OMP is now on the OpenRouter API (Opus 5.5, billed per token). Watch the cost.", undefined, { file: c.stateFile, log: c.log });
+    (c.ntfy ?? ownerNtfy)(
+      `${key}:ntfy`,
+      "input",
+      "Claude limit reached: switched to OpenRouter API\n\n- Model: Opus 5.5 (billed per token)\n- Action: Watch spend until subscription resets",
+      "Check usage and spend in Discord.",
+      { file: c.stateFile, log: c.log, workspace: "FIRSTMATE", tab: "API fallback" },
+    );
+
     return true;
   } catch (e) {
     c.log(`api-fallback: ${(e as Error).message}`);
