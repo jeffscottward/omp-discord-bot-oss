@@ -7,13 +7,11 @@ https://discord.com/channels/1450000000008388608/1450000000310378496/14500000013
    (future `until` / future date / closed deploy window) or gated by a required owner gate
    (trading orders/arming, risk settings, money movement, security/credentials/access,
    destructive/irreversible work, paid cost, true physical `owner-manual`, explicit owner holds,
-   Crown disabled, KB builds) must either auto-start immediately or, if held by a non-required
+   KB builds) must either auto-start immediately or, if held by a non-required
    guard, automatically surface a card-bound owner ask menu with a dark PNG infographic.
 2. Pure false-positive guard helpers shared with `scripts/fm-autogrind`:
    - `until_expired`: expired valid ISO `until` timestamp clears stale elapsed-time `TIME_GATE`
      and purely time-only `COND_GATE` matches.
-   - `scrub_non_crown_repo_lists`: strictly O(n) fail-closed scrubber for the repo slug `crown-cli`
-     ONLY inside verified exclusion/left-out repo lists on non-Crown cards.
 """
 from __future__ import annotations
 
@@ -150,24 +148,6 @@ _COND_TIME_CLAUSE = re.compile(
     re.I,
 )
 
-_CROWN_WORD_RE = re.compile(r"\bcrown\b", re.I)
-# Operational Crown terms: if any appear anywhere in text, fail closed (never scrub).
-_CROWN_OPS_RE = re.compile(
-    r"\b(?:copybot|crown[- ]?copier|"
-    r"crown\s+(?:macro|login|desk|session|sync|sizing|checklist|book|trade|trading|option|options|heal|renew|alert|alerts|copy|copier|bot|key|keys)|"
-    r"crown-cli\s+(?:login|session|renew|auth|sync|token|trade|copier|macro|fix|bug|broken))\b",
-    re.I,
-)
-# Strictly exclusion/left-out repo-list headers ONLY (never inclusion headers like `GitHub repos:`).
-_REPO_LIST_HDR = re.compile(
-    r"\b(?:(?:github|gitlab|repos?|projects?)\s+(?:left\s+out|excluded|skipped|omitted|not\s+included)|"
-    r"left\s+out)\s*:\s*",
-    re.I,
-)
-_SEG_END = re.compile(r"[.;\n]")
-# Strict single repo-slug item with optional short parenthetical note, e.g. `crown-cli`, `vertex-quant (no current PR runs)`.
-_REPO_LIST_ITEM = re.compile(r"^\s*[a-z0-9][a-z0-9._/-]*(?:\s*\([^()\n]{1,60}\))?\s*$")
-_CROWN_CLI_TOKEN = re.compile(r"\bcrown-cli\b")
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
 _XML_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
@@ -217,50 +197,6 @@ def cond_gate_match(text: str, cond_re: re.Pattern[str], time_wait_cleared: bool
     return None
 
 
-def scrub_non_crown_repo_lists(text: str, card: dict[str, Any] | None = None) -> str:
-    """Strictly O(n) fail-closed scrubber for the repo slug `crown-cli` inside verified exclusion/left-out
-    repo lists on non-Crown cards (e.g. CI workflow rollouts like `safo-review-sha-ci-rollout-more`).
-    Never strips on inclusion headers, Crown id/title/area/stack/tags, or operational Crown terms."""
-    if not text or "crown-cli" not in text:
-        return text
-    c = card or {}
-    card_meta = " ".join(str(c.get(k) or "") for k in ("id", "t", "area", "stack"))
-    raw_tags = c.get("tags") or []
-    tag_list = [t.strip().lower() for t in (raw_tags.split(",") if isinstance(raw_tags, str) else raw_tags) if str(t).strip()]
-    if _CROWN_WORD_RE.search(card_meta) or any(_CROWN_WORD_RE.search(t) for t in tag_list):
-        return text
-    if _CROWN_OPS_RE.search(text):
-        return text
-
-    # Strictly O(n): partition into disjoint [.;\n] clauses and evaluate at most ONE header per clause
-    # containing `crown-cli`. Even 10,000 repeated `left out:` headers in one clause execute in O(n).
-    out: list[str] = []
-    pos = 0
-    n = len(text)
-    changed = False
-    while pos < n:
-        end_m = _SEG_END.search(text, pos)
-        end = end_m.end() if end_m else n
-        clause_end = end_m.start() if end_m else n
-        if text.find("crown-cli", pos, clause_end) != -1:
-            hm = _REPO_LIST_HDR.search(text, pos, clause_end)
-            if hm:
-                start = hm.end()
-                if text.find("crown-cli", start, clause_end) != -1:
-                    seg = text[start:clause_end]
-                    items = seg.split(",")
-                    if items and all(_REPO_LIST_ITEM.match(it) for it in items):
-                        if not any(_CROWN_WORD_RE.search(p) for p in re.findall(r"\([^()\n]*\)", seg)):
-                            out.append(text[pos:start])
-                            out.append(_CROWN_CLI_TOKEN.sub(" ¦ ", seg))
-                            out.append(text[clause_end:end])
-                            changed = True
-                            pos = end
-                            continue
-        out.append(text[pos:end])
-        pos = end
-    return "".join(out) if changed else text
-
 
 # ------------------------------------------------------------------ releasable-card classification
 
@@ -307,7 +243,6 @@ REQUIRED_OWNER_RULES = frozenset({
     "paused",
     "pause-gate",
     "gate-card",
-    "crown",
     "kb",
     "unknown",
 })

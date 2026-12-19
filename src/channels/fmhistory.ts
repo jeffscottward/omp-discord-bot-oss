@@ -27,7 +27,7 @@ export type HCtx = {
   archive: boolean;
   /** Every message id still in the channel (also newer ones). A reply to an id missing here answers a deleted message. */
   present?: Set<string>;
-  /** A control whose target is gone (Stop of an ended job, a closed pane, Crown login while Crown is off). */
+  /** A control whose target is gone (Stop of an ended job, a closed pane). */
   deadControl?: (customId: string, at: number, text: string) => boolean;
   /** Owner 2026-11-15 (msg 1450000000826277888): FIRSTMATE keeps only the live Master queue and still-open asks.
    *  Every other message is copied, then deleted, whatever it answers. Needs archive mode. */

@@ -80,15 +80,15 @@ describe("auto-decider (owner 2026-11-19, card autogrind-auto-decider)", () => {
 
   test("synthetic copies of real trading questions with no classic gate word still reach the owner", () => {
     for (const text of [
-      "XYZ 55/60C Nov 6 (Crown -93.5%, worth $0.11): what do we do?",
+      "XYZ 55/60C Nov 6 (copy trading -93.5%, worth $0.11): what do we do?",
       "ABC/DEF add-back size (no order until you pick; market opens Mon):",
       "After the cut, QRS keeps 56 spreads (~$9.9k risk). Apply the new 1% rule to it too?",
-      "Bring the broker back in line with Crown's open book?",
+      "Bring the broker back in line with the copy book?",
       "TUV override: max total loss you accept on this trade (all entries together)?",
       "Your current WXYZ shares have stops at 111.29, 102.01 and 92.72. Change them?",
       "Money split: move part of the copy-trading share to income?",
       "Which tickers did you mean by 'new, bold, evil'?",
-      "While Crown is OFF, what should the Crown gate do for re-entry?",
+      "While the copy book is paused, what should the risk gate do for re-entry?",
       "GitHub CI email PDF: screenshots need your signed-in GitHub. Which route?",
       "🔐 The public Vertex repo has 18 links to your Discord server. What should happen?",
       "May the Knowledge chat send text from the 10 skipped trading KBs to Claude/Codex servers?",
@@ -279,15 +279,15 @@ describe("auto-decider (owner 2026-11-19, card autogrind-auto-decider)", () => {
 
     // All 12 synthetic real trading/security questions stay blocked on /post decided too.
     for (const text of [
-      "XYZ 55/60C Nov 6 (Crown -93.5%, worth $0.11): what do we do?",
+      "XYZ 55/60C Nov 6 (copy trading -93.5%, worth $0.11): what do we do?",
       "ABC/DEF add-back size (no order until you pick; market opens Mon):",
       "After the cut, QRS keeps 56 spreads (~$9.9k risk). Apply the new 1% rule to it too?",
-      "Bring the broker back in line with Crown's open book?",
+      "Bring the broker back in line with the copy book?",
       "TUV override: max total loss you accept on this trade (all entries together)?",
       "Your current WXYZ shares have stops at 111.29, 102.01 and 92.72. Change them?",
       "Money split: move part of the copy-trading share to income?",
       "Which tickers did you mean by 'new, bold, evil'?",
-      "While Crown is OFF, what should the Crown gate do for re-entry?",
+      "While the copy book is paused, what should the risk gate do for re-entry?",
       "GitHub CI email PDF: screenshots need your signed-in GitHub. Which route?",
       "🔐 The public Vertex repo has 18 links to your Discord server. What should happen?",
       "May the Knowledge chat send text from the 10 skipped trading KBs to Claude/Codex servers?",

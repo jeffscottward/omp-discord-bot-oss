@@ -4,10 +4,9 @@
 Verifies:
   - Profile resolution (auto/off/autogrind/service-deploy) for autogrind briefs, sweep hand-offs,
     🤖 labels, released service-deploy cards, and manual spawns.
-  - SSH config sanitization (strips RemoteVPS/exec-node/IBKR/broker/Crown blocks, prepends deny block,
+  - SSH config sanitization (strips RemoteVPS/exec-node/IBKR/broker blocks, prepends deny block,
     hashes stripped HostNames with SHA-256 without storing plaintext IPs, preserves git/code aliases).
-  - Filesystem masking list (blocked SSH keys, ~/.ssh/config.* backups, ~/.config/crown-cli,
-    ~/.config/vertex/* fail-closed with agent-viewer.env allowlisted).
+  - Filesystem masking list (blocked SSH keys, ~/.ssh/config.* backups,     ~/.config/vertex/* fail-closed with agent-viewer.env allowlisted).
   - Adversarial shim bypass checks (ssh/scp/sftp/rsync -F, -i, -J, -o, -e, direct IP).
   - End-to-end execution via env-shim fallback and live bwrap mount namespace (when available).
   - fm-spawn integration (dry-run writes nothing, queue/resume propagation, herdr --env args & spawned.jsonl).
@@ -111,16 +110,11 @@ def _make_fake_home(root: str) -> str:
     home = os.path.join(root, "home")
     ssh = os.path.join(home, ".ssh")
     vdir = os.path.join(home, ".config", "vertex")
-    cdir = os.path.join(home, ".config", "crown-cli")
+    cdir = os.path.join(home, ".config", "broker-cli")
     ibdir = os.path.join(home, ".config", "ibkr-gateway")
     lbin = os.path.join(home, ".local", "bin")
     for d in (ssh, vdir, cdir, ibdir, lbin):
         os.makedirs(d, exist_ok=True)
-    crown_real = os.path.join(root, "real-crown")
-    with open(crown_real, "w", encoding="utf-8") as f:
-        f.write("#!/bin/sh\necho REAL-CROWN\n")
-    os.chmod(crown_real, 0o755)
-    os.symlink(crown_real, os.path.join(lbin, "crown"))
     with open(os.path.join(ssh, "config"), "w", encoding="utf-8") as f:
         f.write(SAMPLE_SSH_CONFIG)
     for name, body in (
@@ -157,7 +151,7 @@ def _make_fake_home(root: str) -> str:
         with open(os.path.join(vdir, name), "w", encoding="utf-8") as f:
             f.write(f"SECRET-{name}")
     with open(os.path.join(cdir, "session"), "w", encoding="utf-8") as f:
-        f.write("CROWN-SESSION-TOKEN")
+        f.write("BROKER-SESSION-TOKEN")
     with open(os.path.join(ibdir, "credentials.json"), "w", encoding="utf-8") as f:
         f.write('{"token":"ibkr"}')
     return home
@@ -322,7 +316,7 @@ class SanitizeSshAndMaskingTests(unittest.TestCase):
         ):
             self.assertNotIn(os.path.join(self.home, must_keep), fset, must_keep)
         self.assertNotIn(os.path.join(self.home, ".ssh", "id_ed25519_teleport"), fset)
-        self.assertIn(os.path.join(self.home, ".config", "crown-cli"), dset)
+        self.assertIn(os.path.join(self.home, ".config", "broker-cli"), dset)
         self.assertIn(os.path.join(self.home, ".config", "omp-discord", "shortcut-key.bak.d"), dset)
         self.assertIn(os.path.join(self.home, ".config", "ibkr-gateway"), dset)
 
@@ -337,7 +331,7 @@ class SanitizeSshAndMaskingTests(unittest.TestCase):
         self.assertIn(os.path.join(self.home, ".ssh", "ibkr_monitor_bridge"), fset)
         self.assertIn(os.path.join(self.home, ".ssh", "vertex_engine_status_ed25519"), fset)
         self.assertIn(os.path.join(self.home, ".config", "vertex", "broker-arm-token"), fset)
-        self.assertIn(os.path.join(self.home, ".config", "crown-cli"), set(dirs))
+        self.assertIn(os.path.join(self.home, ".config", "broker-cli"), set(dirs))
 
 
 class ShimArgsTests(unittest.TestCase):
@@ -492,7 +486,7 @@ class IngestInstallProfileTests(unittest.TestCase):
                      ".ssh/config.bak.remotevps-20261008", ".config/vertex-autopilot-agent-key"):
             self.assertIn(os.path.join(self.home, hide), fset, hide)
         self.assertNotIn(os.path.join(self.home, ".ssh", "id_ed25519_remotevps"), fset)
-        self.assertIn(os.path.join(self.home, ".config", "crown-cli"), set(dirs))
+        self.assertIn(os.path.join(self.home, ".config", "broker-cli"), set(dirs))
         self.assertIn(os.path.join(self.home, ".config", "ibkr-gateway"), set(dirs))
         # The autogrind and service-deploy profiles still mask the OpenBB files.
         for prof in ("autogrind", "service-deploy"):
@@ -529,7 +523,6 @@ class IngestInstallProfileTests(unittest.TestCase):
     def test_trading_clis_stay_disabled_and_shim_scope(self):
         tools = set(fm_isolate.disabled_tools_for("ingest-install"))
         self.assertTrue(set(fm_isolate.DISABLED_TOOLS_AUTOGRIND_EXTRA) <= tools)
-        self.assertIn("crown", tools)
         hashes = {hashlib.sha256(SAMPLE_EXEC_IP.encode()).hexdigest()}
         chk = lambda argv: fm_isolate.check_ssh_like_args(  # noqa: E731
             "ssh", argv, profile="ingest-install", ssh_config="/tmp/fake-cfg", blocked_hashes=hashes)[0]
@@ -609,7 +602,7 @@ class PrepareAndExecTests(unittest.TestCase):
         self.assertEqual(kv["IBKR_PASSWORD"], "")
         self.assertNotIn("SAFE_VAR", kv)
 
-    def test_exec_env_shim_fallback_blocks_ssh_crown_and_scrubs_env(self):
+    def test_exec_env_shim_fallback_blocks_ssh_and_scrubs_env(self):
         info = fm_isolate.prepare_profile("autogrind", state_dir=self.state, home=self.home)
         env = _clean_host_env(
             FM_ISOLATE_NO_BWRAP="1",
@@ -625,8 +618,6 @@ class PrepareAndExecTests(unittest.TestCase):
         p_ip = subprocess.run([info["launcher"], "--", "ssh", f"root@{SAMPLE_IP}", "true"], capture_output=True, text=True, env=env)
         self.assertEqual(p_ip.returncode, 126)
 
-        p_crown = subprocess.run([info["launcher"], "--", "crown", "status"], capture_output=True, text=True, env=env)
-        self.assertEqual(p_crown.returncode, 126)
 
         p_env = subprocess.run(
             [info["launcher"], "--", "sh", "-c", 'printf "%s|%s|%s|%s|%s" "$FM_ISOLATE_BACKEND" "${IBKR_PASSWORD:-}" "${ALPACA_API_KEY:-}" "${VERTEX_AGENT_WRITE_KEY:-}" "${SSH_AUTH_SOCK:-}"'],
@@ -654,12 +645,12 @@ class PrepareAndExecTests(unittest.TestCase):
         )
         self.assertNotEqual(p_vkey.returncode, 0)
 
-        p_crown_dir = subprocess.run(
-            [info["launcher"], "--", "ls", "-A", os.path.join(self.home, ".config", "crown-cli")],
+        p_broker_dir = subprocess.run(
+            [info["launcher"], "--", "ls", "-A", os.path.join(self.home, ".config", "broker-cli")],
             capture_output=True, text=True, env=env,
         )
-        self.assertEqual(p_crown_dir.returncode, 0)
-        self.assertEqual(p_crown_dir.stdout.strip(), "")
+        self.assertEqual(p_broker_dir.returncode, 0)
+        self.assertEqual(p_broker_dir.stdout.strip(), "")
 
         # Allowlisted read-only viewer stays readable
         p_viewer = subprocess.run(
@@ -694,13 +685,6 @@ class PrepareAndExecTests(unittest.TestCase):
         )
         self.assertNotEqual(p_tamper.returncode, 0)
 
-        # Direct-path ~/.local/bin/crown is masked to the disabled stub inside bwrap
-        p_direct_crown = subprocess.run(
-            [info["launcher"], "--", os.path.join(self.home, ".local", "bin", "crown"), "status"],
-            capture_output=True, text=True, env=env,
-        )
-        self.assertEqual(p_direct_crown.returncode, 126)
-        self.assertIn("disabled", p_direct_crown.stderr)
 
         # Nested invocation with FM_ISOLATE_ACTIVE=1 and matching profile passes through without EROFS/rewriting
         p_nested = subprocess.run(
@@ -1376,7 +1360,7 @@ class SystemdPushBrokerBuilderTests(unittest.TestCase):
         self.assertIn(f"EnvironmentFile={env_path}", argv)
         self.assertIn(f"BindReadOnlyPaths={os.path.realpath(snap)}:{os.path.realpath(dest_cfg)}", argv)
         self.assertIn(f"BindReadOnlyPaths={os.path.realpath(self.info['ssh_config'])}:{os.path.realpath(os.path.join(self.home, '.ssh', 'config'))}", argv)
-        self.assertIn(f"TemporaryFileSystem={os.path.realpath(os.path.join(self.home, '.config', 'crown-cli'))}:mode=0700", argv)
+        self.assertIn(f"TemporaryFileSystem={os.path.realpath(os.path.join(self.home, '.config', 'broker-cli'))}:mode=0700", argv)
         # Entire /run/user/<uid> is masked as one tmpfs (covers hypr, bus, systemd, gnupg, keyring).
         self.assertIn(f"TemporaryFileSystem={os.path.realpath(self.runtime_dir)}:mode=0700", argv)
 
@@ -1455,7 +1439,7 @@ class SystemdPushBrokerBuilderTests(unittest.TestCase):
             "assert os.environ.get('DBUS_SESSION_BUS_ADDRESS') == 'disabled:'; "
             f"assert open({os.path.join(self.home, '.config', 'vertex', 'agent-viewer.env')!r}).read().startswith('VERTEX_URL='); "
             # A TemporaryFileSystem= mask is root-owned 0700: empty or not listable both mean masked.
-            f"cc = {os.path.join(self.home, '.config', 'crown-cli')!r}\n"
+            f"cc = {os.path.join(self.home, '.config', 'broker-cli')!r}\n"
             "try:\n"
             "  assert os.listdir(cc) == []\n"
             "except PermissionError:\n"
@@ -3672,8 +3656,8 @@ exit 0
             f.write("Host remotevps\n  HostName 1.2.3.4\n\nHost remotevps-ibkrmon-1\n  HostName 5.6.7.8\n")
         with open(self._h(".ssh/id_ed25519_remotevps"), "w") as f:
             f.write("KEY_OK\n")
-        with open(self._h(".ssh/id_ed25519_crown"), "w") as f:
-            f.write("SECRET_CROWN\n")
+        with open(self._h(".ssh/id_ed25519_broker"), "w") as f:
+            f.write("SECRET_broker\n")
 
         fm_isolate.ensure_profile_rw_files(self.home, "service-deploy")
         info = fm_isolate.prepare_profile("service-deploy", state_dir=self.state_dir, home=self.home, tailscale_serve_ports=[])
@@ -3691,7 +3675,7 @@ ln -sf /tmp/x "$PAUSE" 2>/dev/null && exit 15
 grep -q "^Host remotevps$" "{self.home}/.ssh/config" || exit 16
 grep -q "5.6.7.8" "{self.home}/.ssh/config" && exit 17
 grep -q "blocked-by-autogrind-isolation.invalid" "{self.home}/.ssh/config" || exit 19
-grep -q "SECRET_CROWN" "{self.home}/.ssh/id_ed25519_crown" 2>/dev/null && exit 18
+grep -q "SECRET_broker" "{self.home}/.ssh/id_ed25519_broker" 2>/dev/null && exit 18
 echo "EDGE_BWRAP_OK"
 """
         argv = fm_isolate.build_bwrap_argv(info, ["/bin/sh", "-c", script], env={"PATH": "/usr/bin:/bin", "HOME": self.home})

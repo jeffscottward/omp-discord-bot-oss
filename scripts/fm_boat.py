@@ -245,7 +245,6 @@ LOCAL_ONLY_RISKS = frozenset({
     "engine-deploy",
     "secrets",
     "destructive",
-    "crown",
     "risk-settings",
     "money",
     "paid-cost",

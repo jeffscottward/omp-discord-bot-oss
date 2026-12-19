@@ -74,7 +74,7 @@ decision, and record the new date.
 - Owner only; anyone else gets a private refusal. `/help` lists them all.
 - Rig: `/cpu /gpu /memory /stats /disk /services /logs /restart /panes /net /stream /mac /updates`
 - Tools: `/usage` (AI provider limits, like `omp usage`), `/rgb` (toggle, or `state:on|off`), `/remind`, `/nest`,
-  `/radio`, `/crown`, `/positions` (read-only).
+  `/radio`, `/retired_macro`, `/positions` (read-only).
 - `/restart` asks first (private confirm button). The bot restarts only through the idle restart. The Claude
   broker and DarkFactory gateway cannot be picked.
 - Commands that change state must report failure honestly: no "set" or "restarted" unless it really happened.
@@ -286,7 +286,7 @@ decision, and record the new date.
   read-only line per host.
 - A menu below the list picks a timer. The private detail shows Run now / Pause / Resume / Refresh buttons.
   Run now = `systemctl start --no-block <service>`; Pause = `disable --now <timer>`; Resume = `enable --now`.
-- Run now and Pause on trading units (market-watch*, mw-*, crown*, reentry*, ibkr*, leaps*, and everything on the
+- Run now and Pause on trading units (market-watch*, mw-*, retired_macro*, reentry*, ibkr*, leaps*, and everything on the
   RemoteVPS) ask for a confirm. weekly-update.service never starts from here (real system update). OS timers are
   read-only.
 - Only the owner's presses act. Every action, refusal and confirm request goes to
@@ -344,7 +344,7 @@ decision, and record the new date.
 ## 🧠 Reply tail and trading tables (2026-10-21, card discord-reply-footer)
 
 - The model signature and the dashboard link form one bullet list at the end of a reply: content, exactly one blank line, `- 🧠 <provider/model>`, `- ⚓ [Open …](<url>)`. Without a dashboard link the list has only the 🧠 line. With audio, the list stays on the audio message, above the spacer. If the list does not fit in 2000 characters, it goes in its own follow-up message; the 🧠 line is never dropped. Copy posts get no tail. Code: `src/replytail.ts`.
-- Tables in trading channels (channel, parent or category name matches trading/crown/market/leaps/ibkr, or an id in `OMP_TRADING_CHANNEL_IDS`) are PNG only, with no page under /reports/tables/. This also covers market-watch-bot `/post` calls to those channels. The account-number rule stays.
+- Tables in trading channels (channel, parent or category name matches trading/retired_macro/market/leaps/ibkr, or an id in `OMP_TRADING_CHANNEL_IDS`) are PNG only, with no page under /reports/tables/. This also covers market-watch-bot `/post` calls to those channels. The account-number rule stays.
 
 ## 🧠-local-model channel (owner 2026-10-19, card local-model-channel)
 - Channel `🧠-local-model` (1450000000150994944) in 🔔 Alerts, outside the mirrored categories so sync never moves or archives it.

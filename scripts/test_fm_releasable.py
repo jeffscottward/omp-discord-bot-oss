@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Unit & integration tests for card autogrind-releasable-auto-check:
 1. Expired time-gate auto-release (until passed / fm-audit F8 wait-over clears stale TIME_GATE & time-only COND_GATE).
-2. False-positive guard bypass (non-Crown CI repo-list crown-cli, read-only ibkr-monitor) with fail-closed security tests.
+2. False-positive guard bypass (read-only ibkr-monitor) with fail-closed security tests.
 3. Off-hours service-deploy clock consistency & automatic Release owner-menu surfacing.
 4. Releasable-card classification, dark PNG infographic rendering, card-bound /post + fm wiring, dedupe & rollback.
 """
@@ -57,7 +57,7 @@ SAFO_CARD = {
         "Install steps: omp-discord-bot docs/review-freshness-mr-pr-ci/README.md (copy scripts/fm_review.py + "
         "kit/ci/review-freshness.github.yml; GitLab job: check-body --gitlab-mr, test also in MR pipelines when a "
         "project has auto-merge). GitHub left out: example-org-title-factory, surplus-funds-recovery, vertex-quant "
-        "(no current PR runs), roth-bot, crown-cli, moby-cli, pr-visual, omp-discord-bot-oss (<10 PRs/30d). "
+        "(no current PR runs), roth-bot, moby-cli, pr-visual, omp-discord-bot-oss (<10 PRs/30d). "
         "Not fixed on the spot (too-large): 6 GitLab projects (some CI via owner/ci-config) and 8 GitHub "
         "repos, each its own PR/MR and CI wait; card safo-review-sha-ci-mr did omp-discord-bot plus market-watch-bot, "
         "example-org-os, darkfactory"
@@ -157,36 +157,11 @@ class ExpiredTimeGateTests(unittest.TestCase):
 
 
 class FalsePositiveGuardTests(unittest.TestCase):
-    def test_safo_rollout_clears_crown_and_ibkr_engine_deploy(self):
+    def test_safo_rollout_clears_ibkr_engine_deploy(self):
         ctx = _ctx([SAFO_CARD], stack="meta-dev")
         self.assertIsNone(AG.skip_reason(SAFO_CARD, ctx))
         self.assertEqual(AG.gates_of(SAFO_CARD, ctx), [])
 
-    def test_crown_scrubber_fail_closed_on_real_crown_and_attacks(self):
-        attacks = [
-            ("semi-copier", "Update CI workflows", "GitHub left out: crown-cli; now fix Crown copier"),
-            ("list-copier", "Update CI workflows", "GitHub left out: crown-cli, crown-copier"),
-            ("paren-crown", "Update CI workflows", "GitHub left out: foo (fix Crown), crown-cli"),
-            ("after-period", "Update CI workflows", "GitHub left out: crown-cli. Enable crown"),
-            ("bad-item", "Update CI workflows", "GitHub left out: crown-cli, run crown"),
-            ("cli-login", "Update CI workflows", "Fix crown-cli login flow for renewals"),
-            ("title-crown", "Crown-cli: update CI workflow", "GitHub left out: roth-bot, crown-cli"),
-        ]
-        for cid, title, note in attacks:
-            c = {"id": cid, "s": "planned", "t": title, "n": note + " " + "x" * 20, "area": "meta-dev"}
-            why = AG.skip_reason(c, _ctx([c], stack="meta-dev"))
-            self.assertEqual(why, "Crown (disabled)", f"attack {cid} must remain fail-closed, got {why!r}")
-
-        c_tag = {"id": "tag-crown", "s": "planned", "t": "CI rollout", "n": "GitHub left out: crown-cli " + "x" * 20, "tags": ["crown"]}
-        self.assertEqual(AG.skip_reason(c_tag, _ctx([c_tag], stack="meta-dev")), "Crown (disabled)")
-
-    def test_crown_scrubber_linear_time(self):
-        big = "GitHub left out: " + "repo-a, " * 5000 + "crown-cli."
-        t0 = time.monotonic()
-        out = fm_releasable.scrub_non_crown_repo_lists(big, {"id": "ci-big", "t": "CI rollout", "area": "meta-dev"})
-        dt = time.monotonic() - t0
-        self.assertNotIn("crown-cli", out)
-        self.assertLess(dt, 0.25)
 
     def test_ibkr_monitor_clears_but_real_ibkr_gateway_still_blocks(self):
         c_ok = {
@@ -284,7 +259,7 @@ class ReleasableClassificationAndMenuTests(unittest.TestCase):
         self.assertEqual(ask["questions"][0]["gate"], "owner-fact")
 
     def test_required_owner_gates_and_blockers_never_surface_non_required_menu(self):
-        for req_rule in ("arming", "engine-deploy", "secrets", "destructive", "owner-manual", "crown", "kb", "gate-card"):
+        for req_rule in ("arming", "engine-deploy", "secrets", "destructive", "owner-manual", "kb", "gate-card"):
             v = fm_releasable.classify_card(
                 {"id": f"c-{req_rule}", "s": "planned", "t": "Test"},
                 gates=[{"rule": "repo", "kind": "fix", "clears": "agent", "reason": "no repo"},
@@ -424,16 +399,6 @@ class ReleasableClassificationAndMenuTests(unittest.TestCase):
 
 
 class ReviewRegressionTests(unittest.TestCase):
-    def test_blocker1_inclusion_repo_headers_and_crown_cli_tag_stay_fail_closed(self):
-        for cid, note in (
-            ("inc-1", "GitHub repo: crown-cli — add workflow file and run tests."),
-            ("inc-2", "GitHub repos: crown-cli, darkfactory — update lint config."),
-            ("inc-3", "GitLab projects: crown-cli, oil — migrate CI templates."),
-        ):
-            c = {"id": cid, "s": "planned", "t": "Update CI config", "n": note, "area": "meta-dev"}
-            self.assertEqual(AG.skip_reason(c, _ctx([c], stack="meta-dev")), "Crown (disabled)", cid)
-        c_tag = {"id": "tag-cli", "s": "planned", "t": "CI rollout", "n": "GitHub left out: crown-cli " + "x" * 20, "tags": ["crown-cli"]}
-        self.assertEqual(AG.skip_reason(c_tag, _ctx([c_tag], stack="meta-dev")), "Crown (disabled)")
 
     def test_blocker2_unreleased_service_deploy_with_prose_secrets_stays_required_gate(self):
         c = {
@@ -461,13 +426,6 @@ class ReviewRegressionTests(unittest.TestCase):
             v = fm_releasable.classify_card(c, gates=gates, now_s=OFF_HOURS_MS / 1000)
             self.assertEqual(v["verdict"], "required-gate", f"{name} must fail closed, got {v}")
 
-    def test_major5_repeated_headers_linear_time(self):
-        evil = "left out: " * 10000 + "crown-cli"
-        t0 = time.monotonic()
-        out = fm_releasable.scrub_non_crown_repo_lists(evil, {"id": "c-perf", "t": "CI", "area": "meta-dev"})
-        dt = time.monotonic() - t0
-        self.assertLess(dt, 0.25, f"took {dt:.3f}s (quadratic regression)")
-        self.assertIn("crown-cli", out)  # malformed repeated header is NOT scrubbed
 
     def test_major6_compound_cond_time_clauses_and_10m_users_stay_held(self):
         for cid, note in (

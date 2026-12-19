@@ -199,20 +199,20 @@ describe("src/runtime/pause-yield.ts", () => {
     const jobs: PauseJobLike[] = [
       { id: 10, key: `mirror-${FM}`, label: "firstmate" },
       { id: 11, key: "mirror-trading-ch", label: "ibkr-positions", isTrading: true },
-      { id: 12, key: "mirror-crown-ch", label: "crown-desk" },
+      { id: 12, key: "mirror-copytrade-ch", label: "copytrade-desk" },
       { id: 13, key: "mirror-dev-ch", label: "refactor-task" },
     ];
     const jobKeys = new Map<number, string>([
       [10, FM],
       [11, "trading-ch"],
-      [12, "crown-ch"],
+      [12, "copytrade-ch"],
       [13, "dev-ch"],
     ]);
 
     const res = selectYieldableJobs(jobs, {
       firstmateChannelId: FM,
       jobKeys,
-      isTradingJob: (_job, ch) => ch === "crown-ch",
+      isTradingJob: (_job, ch) => ch === "copytrade-ch",
       dryRun: true,
       hub,
     });
@@ -241,8 +241,8 @@ describe("src/runtime/pause-yield.ts", () => {
       },
       {
         jobId: 12,
-        queueKey: "mirror-crown-ch",
-        stopChannelId: "crown-ch",
+        queueKey: "mirror-copytrade-ch",
+        stopChannelId: "copytrade-ch",
         reason: "trading-protected",
       },
     ]);

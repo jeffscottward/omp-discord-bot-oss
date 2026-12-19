@@ -229,7 +229,7 @@ export function isGoBack(text: string): boolean {
 }
 
 // Card bot-reask-false-match (2026-11-02, msg 1450000000364904448): a new RSP-leg question matched the answered
-// "short SPY" question twice. Both share the pair words (RSP, SPY, leg, Crown, size). Two guards:
+// "short SPY" question twice. Both share the pair words (RSP, SPY, leg, copy, size). Two guards:
 // 1. A question that says it is new or separate ("New question (not the SPY short)", "separate from the approved …")
 //    is never a re-ask: the asking session already knows the earlier answer does not cover it.
 // 2. Uppercase identifiers (tickers, IDs like EWG, PR numbers) in the new question text that the earlier question

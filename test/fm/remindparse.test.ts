@@ -14,7 +14,7 @@ describe("/remind free text (owner 2026-10-15)", () => {
     expect(ok("in 2 hours call mom")).toEqual({ at: "2026-10-15 23:15:00", msg: "Call mom" });
     expect(ok("call mom in 45 minutes")).toEqual({ at: "2026-10-15 22:00:00", msg: "Call mom" });
     expect(ok("in 1h30m stretch")).toEqual({ at: "2026-10-15 22:45:00", msg: "Stretch" });
-    expect(ok("in 3 days renew crown")).toEqual({ at: "2026-10-18 21:15:00", msg: "Renew crown" });
+    expect(ok("in 3 days renew copytrade")).toEqual({ at: "2026-10-18 21:15:00", msg: "Renew copytrade" });
     expect(ok("in 3 hours bot self-test")).toEqual({ at: "2026-10-16 00:15:00", msg: "Bot self-test" });
     expect(ok("in 2 weeks review repos").at).toBe("2026-10-29 21:15:00");
   });

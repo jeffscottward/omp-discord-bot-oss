@@ -96,7 +96,7 @@ describe("main.ts XState + Effect + Turbo wiring contracts", () => {
       [4, "400000000000000004"], // general non-trading channel
     ]);
     const parentNames: Record<string, string> = { "200000000000000002": "ibkr-trading-desk" };
-    const mirrorNames: Record<string, string> = { "300000000000000003": "crown-macro-positions" };
+    const mirrorNames: Record<string, string> = { "300000000000000003": "trading-macro-positions" };
 
     const sel = selectYieldableJobs(
       [

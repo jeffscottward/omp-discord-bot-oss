@@ -123,7 +123,7 @@ export type BotConfig = {
    * autoDecide (card autogrind-auto-decider, owner 2026-11-19, on by default): ask sets with no hard gate get no menu;
    * the bot answers them (src/decider.ts). false = every set goes to the owner.
    */
-  features: { crownLogin: boolean; fastRouter: boolean; autoDecide: boolean };
+  features: { fastRouter: boolean; autoDecide: boolean };
   /** Fast-router knobs (src/fastroute.ts FAST_ROUTER_DEFAULTS); omitted = defaults. */
   fastRouter?: Partial<FastRouterSettings>;
   /** Sandboxed runs: extra public IPs the egress proxy refuses (for example a trading VPS). */
@@ -267,7 +267,7 @@ export const DEFAULT_CONFIG: BotConfig = {
   heeler: { host: "", redirect: "" },
   fmClean: { enabled: true, quickAnswerMs: 30 * 60_000, sweepMs: 60_000, keepFilesDays: 90 },
   optionalCommands: [],
-  features: { crownLogin: false, fastRouter: true, autoDecide: true },
+  features: { fastRouter: true, autoDecide: true },
   sandbox: { denyIps: [] },
   answerShadow: { enabled: true, minConfidence: 0.6, nudge: true, advisorReask: true, timeoutMs: 8_000 },
 };
@@ -332,7 +332,7 @@ export function answerShadowConfig(raw: unknown): AnswerShadowConfig {
   return { enabled, minConfidence, nudge, advisorReask, timeoutMs };
 }
 /** Optional slash commands; every other command is always registered. */
-export const OPTIONAL_COMMANDS = ["rgb", "nest", "blinds", "positions", "crown", "stream", "mac"] as const;
+export const OPTIONAL_COMMANDS = ["rgb", "nest", "blinds", "positions", "stream", "mac"] as const;
 
 function expandHome(p: string): string {
   if (p === "~") return HOME;

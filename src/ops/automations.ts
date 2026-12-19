@@ -3,7 +3,7 @@
  * RemoteVPS (system timers, read over ssh) with next run, last run and last result. Pick a timer in the menu
  * to get Run now / Pause / Resume buttons.
  * - Run now = `systemctl start --no-block <service>`; Pause = `disable --now <timer>`; Resume = `enable --now <timer>`.
- * - Trading units (market-watch*, mw-*, crown*, reentry*, ibkr*, leaps*, and everything on the RemoteVPS) ask for a
+ * - Trading units (market-watch*, mw-*, reentry*, ibkr*, leaps*, and everything on the RemoteVPS) ask for a
  *   confirm before Run now and Pause.
  * - weekly-update.service is never started (it runs a real system update). OS-provided timers are read-only.
  * - Only the owner's own button presses act; every action is logged to automations-actions.jsonl.
@@ -120,7 +120,7 @@ export function parseCollect(host: Host, out: string): Timer[] {
 /** Trading units ask for a confirm before Run now and Pause. Everything on the RemoteVPS counts as trading. */
 export function isTrading(t: Pick<Timer, "host" | "timer" | "service">): boolean {
   if (t.host === "remotevps") return true;
-  return [t.timer, t.service].some((u) => /^(market-watch|mw-|crown|reentry|ibkr|leaps)/i.test(u));
+  return [t.timer, t.service].some((u) => /^(market-watch|mw-|reentry|ibkr|leaps)/i.test(u));
 }
 
 export type Action = "run" | "pause" | "resume";

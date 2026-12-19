@@ -158,7 +158,7 @@ describe("open menus (owner 2026-10-22)", () => {
   ];
   const chans = new Map<string, unknown>([
     ["1", { name: "📺-tv-setup", archived: false, trading: false }],
-    ["2", { name: "💹-crown-triage", archived: false, trading: true }],
+    ["2", { name: "💹-copytrade-triage", archived: false, trading: true }],
     ["3", { name: "old", archived: true, trading: false }],
     ["4", null],
   ]);
@@ -166,7 +166,7 @@ describe("open menus (owner 2026-10-22)", () => {
   const items = [{ id: "c1", s: "waiting", action: "Pick one", q: "https://discord.com/channels/9/1/51" }, { id: "tv-setup", s: "partial" }];
   test("filters, newest first, trading hides text", () => {
     const rows = openMenus(sets, items, chans, "9");
-    expect(rows.map((r: { label: string }) => r.label)).toEqual(["Trading question: crown-triage", "What next for the TV?"]);
+    expect(rows.map((r: { label: string }) => r.label)).toEqual(["Trading question: copytrade-triage", "What next for the TV?"]);
     expect(rows[1].link).toBe("https://discord.com/channels/9/1/11");
     const text = render([], 10_000, "", 1900, rows);
     expect(text).toContain("❓ **Open menus** (2)");

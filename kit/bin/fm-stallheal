@@ -869,7 +869,6 @@ def ratelimit_decision(rl, active_s, now, default_mod, pool_fn, failover_present
     return "requeue", until_s, "same model still inside retry-after cooldown"
 
 
-CROWN_FLAG = os.environ.get("FM_STALL_CROWN_FLAG") or os.path.join(HOME, ".config/crown/enabled")
 
 
 def resume_isolate_args(rec, card):
@@ -914,7 +913,7 @@ def make_cached_disk():
 def admission(card, now=None, usage=None, disk=None):
     """Why a resume must wait now, or None (card fm-stuck-states-forensic, owner 2026-11-19: stallheal resumes pass the
     same start checks as fm-autogrind): an active until/window, a dangerous risk value, a service deploy outside the
-    16:00-04:00 ET window, Crown work while Crown is off, Claude usage at or above the cap, or low rig disk headroom."""
+    16:00-04:00 ET window, Claude usage at or above the cap, or low rig disk headroom."""
     sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
     import fm_gates
     gate = fm_gates.time_gate(card, now)
@@ -943,12 +942,6 @@ def admission(card, now=None, usage=None, disk=None):
         return "ingest install without a release (autostart)"
     if risk == "service-deploy" and not fm_gates.service_start_ok(now):
         return "service deploy outside its start window (after the close until 04:00 ET, or a day the market is closed)"
-    try:
-        crown_on = open(CROWN_FLAG, encoding="utf-8").read().strip().lower() in ("on", "1", "true", "yes")
-    except OSError:
-        crown_on = False  # unreadable = off (owner: Crown is all on or all off)
-    if not crown_on and re.search(r"crown", f"{card.get('id')} {card.get('t')} {card.get('area')}", re.I):  # copybot-* too
-        return "Crown is off"
     disk_st = disk() if callable(disk) else (disk if isinstance(disk, dict) else make_cached_disk()())
     disk_blocked, disk_why, _ = fm_disk.spawn_gate(card, head, is_remote=False, status=disk_st)
     if disk_blocked:
@@ -2101,10 +2094,6 @@ def test():
         ((admission({"id": "a", "t": "x", "until": "2099-01-01"}, evening, lo) or "").startswith("waits until"), "until waits"),
         ((admission({"id": "a", "t": "x"}, evening, hi) or "").startswith("Claude usage"), "high usage waits"),
     ]
-    os.environ["FM_STALL_CROWN_FLAG"] = os.path.join(d, "crown-enabled")
-    global CROWN_FLAG
-    CROWN_FLAG = os.environ["FM_STALL_CROWN_FLAG"]
-    adm.append((admission({"id": "a", "t": "Crown copier fix"}, evening, lo) == "Crown is off", "Crown work waits while Crown is off"))
     global ITEMS
     prev_items, prev_env = ITEMS, os.environ.pop("FM_ITEMS", None)
     os.makedirs(os.path.join(d, "fmdir", "tasks"), exist_ok=True)

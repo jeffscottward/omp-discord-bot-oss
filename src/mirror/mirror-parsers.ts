@@ -45,7 +45,7 @@ export function sh(ssh: string | null, script: string, timeoutMs = 15_000): Prom
  */
 const TOPIC_EMOJI: [RegExp, string][] = [
   [/firstmate/, "👷‍♂️"], [/fxplex/, "🛠️"], [/reel|insta/, "📱"], [/kb-|knowledge/, "📚"], [/vertex|roboquant|backtest|quant/, "📊"],
-  [/reentry|ibkr|leaps|rally|crown|trading|kobeissi|market/, "💹"], [/example-org|real-estate|student-loan/, "🏠"],
+  [/reentry|ibkr|leaps|rally|trading|kobeissi|market/, "💹"], [/example-org|real-estate|student-loan/, "🏠"],
   [/inception|film|movie|debate/, "🎬"], [/local-omp|local-model/, "🧠"], [/self-healing|harness|bot|omp/, "🧰"], [/game|halo|goldeneye/, "🎮"],
 ];
 /** Owner 2026-10-17: sort channels in a category by emoji group (TOPIC_EMOJI order), then by name. */

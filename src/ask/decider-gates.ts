@@ -93,7 +93,7 @@ export const CONTEXT_TRADING_RULES: ContextTradingRule[] = [
   {
     singleKeyword: /^positions?$/,
     singleTrigger: new RegExp(
-      `^(?:${CORE_TRADE_VERBS}|cover|covers|covering|covered|adjust\\w*|long|live|winning|losing|profitable|options?|shares?|stocks?|equity|futures|crypto|crown|ibkr|broker|trading|trades?|portfolio|book|holdings?|exposure)$`,
+      `^(?:${CORE_TRADE_VERBS}|cover|covers|covering|covered|adjust\\w*|long|live|winning|losing|profitable|options?|shares?|stocks?|equity|futures|crypto|ibkr|broker|trading|trades?|portfolio|book|holdings?|exposure)$`,
     ),
     pairTriggers: [
       [/^(?:add|adds|added|adding)$/, /^to$/],

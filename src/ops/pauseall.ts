@@ -73,7 +73,7 @@ const isWorkingOmp = (p: Pane) => p.agent === "omp" && p.agent_status === "worki
 /** Trading cards never yield to an IBKR request (they may be the request). */
 export function isTradingCard(c: Card): boolean {
   const k = `${c.area ?? ""} ${c.stack ?? ""}`.toLowerCase();
-  return /trad|ibkr|crown|\bmarkets?\b|\boptions?\b|portfolio/.test(k);
+  return /trad|ibkr|\bmarkets?\b|\boptions?\b|portfolio/.test(k);
 }
 
 /** Owner text that asks FIRSTMATE about IBKR positions/portfolio or an order. */

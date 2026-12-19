@@ -18,7 +18,7 @@ const judgeSays = (stack: string, confidence: number): Judge & { calls: string[]
 
 describe("route filter rules", () => {
   test("keywords pick the domain stack", () => {
-    expect(ruleRoute("check the crown copy book positions", {}, cfg).decision).toMatchObject({ stack: "trading", by: "keyword" });
+    expect(ruleRoute("check the copy trading book positions", {}, cfg).decision).toMatchObject({ stack: "trading", by: "keyword" });
     expect(ruleRoute("the vertex charts page shows no candles", {}, cfg).decision).toMatchObject({ stack: "vertex", by: "keyword" });
     expect(ruleRoute("transcribe the new youtube videos into the kb", {}, cfg).decision).toMatchObject({ stack: "kb", by: "keyword" });
     expect(ruleRoute("Example Org email footer needs the postal address", {}, cfg).decision).toMatchObject({ stack: "example-org" });
@@ -29,10 +29,10 @@ describe("route filter rules", () => {
     expect(ruleRoute("kbd layout and tvl numbers", {}, cfg).decision).toBeNull();
   });
   test("forced prefix, inherited stack, channel and card area come before keywords", () => {
-    expect(forcedStack("stack:kb crown notes", cfg.stacks)).toEqual({ stack: "kb", rest: "crown notes" });
+    expect(forcedStack("stack:kb copytrade notes", cfg.stacks)).toEqual({ stack: "kb", rest: "copytrade notes" });
     expect(forcedStack("@general what is running", cfg.stacks)?.stack).toBe(GENERAL);
     expect(forcedStack("@someone hi", cfg.stacks)).toBeNull();
-    expect(ruleRoute("stack:kb crown notes", {}, cfg).decision).toMatchObject({ stack: "kb", by: "forced" });
+    expect(ruleRoute("stack:kb copytrade notes", {}, cfg).decision).toMatchObject({ stack: "kb", by: "forced" });
     expect(ruleRoute("ok do it", { inherited: "vertex" }, cfg).decision).toMatchObject({ stack: "vertex", by: "inherit" });
     expect(ruleRoute("youtube", { channelId: "T1" }, cfg).decision).toMatchObject({ stack: "trading", by: "channel" });
     expect(ruleRoute("what about this one", { cardAreas: ["Example Org"] }, cfg).decision).toMatchObject({ stack: "example-org", by: "card" });
@@ -80,7 +80,7 @@ describe("judge fallback", () => {
   });
   test("rule match never calls the judge", async () => {
     const j = judgeSays("kb", 1);
-    expect((await routeMessage("crown options", {}, cfg, j)).stack).toBe("trading");
+    expect((await routeMessage("copytrade options", {}, cfg, j)).stack).toBe("trading");
     expect(j.calls.length).toBe(0);
   });
   test("low confidence, unknown stack, error, timeout and no judge all fall back to FIRSTMATE", async () => {
@@ -109,7 +109,7 @@ describe("judge fallback", () => {
     // financial text with a two-stack tie and no trading word: fallback, not the first candidate.
     expect(await routeMessage("youtube dashboard costs $40", {}, cfg, j)).toMatchObject({ stack: GENERAL, by: "fallback" });
     // a clear trading rule match still stays in trading.
-    expect((await routeMessage("crown copy book positions, buy 10 shares", {}, cfg, j)).stack).toBe("trading");
+    expect((await routeMessage("copy trading book positions, buy 10 shares", {}, cfg, j)).stack).toBe("trading");
     expect(j.calls).toEqual([]);
   });
   test("weak judge outside the keyword leaders does not overrule them (card router-misfile-unsure-match)", async () => {
@@ -228,14 +228,14 @@ describe("status reporting", () => {
     const dir = mkdtempSync(join(tmpdir(), "st-"));
     const file = join(dir, "stacks.json");
     const t = new StackTracker(cfg, file, () => 1_000);
-    t.add({ id: "1", stack: "trading", preview: "crown check", link: "https://discord.com/channels/1/2/3", by: "keyword", detail: "" });
+    t.add({ id: "1", stack: "trading", preview: "copytrade check", link: "https://discord.com/channels/1/2/3", by: "keyword", detail: "" });
     t.add({ id: "2", stack: "trading", preview: "second", by: "keyword", detail: "" });
     t.add({ id: "3", stack: "kb", preview: "transcribe", by: "judge", detail: "" });
     t.start("1");
     t.start("3");
     const lines = t.boardLines((j) => j.preview);
     expect(lines[0]).toBe("🧭 **Stacks**");
-    expect(lines).toContain("💹 **trading**: ⚙️ crown check · 1. second");
+    expect(lines).toContain("💹 **trading**: ⚙️ copytrade check · 1. second");
     t.finish("1", "done");
     t.finish("3", "failed");
     t.finish("2", "stopped");
@@ -269,8 +269,8 @@ describe("status reporting", () => {
     r.archiveGraceMs = 5;
     const notes: string[] = [];
     const msg = (id: string) => ({ id, url: `https://discord.com/channels/G/F/${id}`, reply: async (o: { content: string }) => { const m = { id: `N${id}`, content: o.content, edit: async (e: { content: string }) => void notes.push(e.content) }; notes.push(o.content); return m; } });
-    const d = { stack: "trading", by: "keyword" as const, confidence: 0.9, detail: "keywords crown" };
-    const copy1 = await r.forward(msg("o1") as never, parent as never, r.stack("trading")!, d, "crown check");
+    const d = { stack: "trading", by: "keyword" as const, confidence: 0.9, detail: "keywords copytrade" };
+    const copy1 = await r.forward(msg("o1") as never, parent as never, r.stack("trading")!, d, "copytrade check");
     const copy2 = await r.forward(msg("o2") as never, parent as never, r.stack("trading")!, d, "second");
     expect(created).toEqual(["💹 trading stack"]);
     expect(r.stackByThread("T1")?.name).toBe("trading");
@@ -283,7 +283,7 @@ describe("status reporting", () => {
     // Owner replies to the original or the router note: same stack.
     expect(r.inherited(["o1"])).toBe("trading");
     expect(r.inherited(["No1"])).toBe("trading");
-    r.track(10, r.stack("trading")!, "crown check", "x", copy1.id, true);
+    r.track(10, r.stack("trading")!, "copytrade check", "x", copy1.id, true);
     r.track(11, r.stack("trading")!, "second", "x", copy2.id, false);
     await Promise.resolve();
     expect(notes.some((t) => t.includes("⚙️ running"))).toBe(true);
@@ -360,7 +360,7 @@ test("StackRouter: a stack with a running or blocked card job keeps its thread o
   expect(t).toMatchObject({ archived: false, autoArchiveDuration: 10080 });
   jest.useFakeTimers();
   try {
-    r.track(1, r.stack("trading")!, "crown check", "x", "M1", true);
+    r.track(1, r.stack("trading")!, "copytrade check", "x", "M1", true);
     r.ended(1, "done");
     jest.advanceTimersByTime(r.archiveGraceMs + 1);
     expect(t.archived).toBe(false); // the stack's blocked/running card still holds the thread

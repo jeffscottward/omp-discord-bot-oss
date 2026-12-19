@@ -1956,7 +1956,7 @@ else:
             self.assertEqual((br, reused), ("ws/card-prio-prior", True))
 
         # 3) All DANGEROUS risks + area/stack + negated "No ssh remotevps..." guard + public regex exports
-        for risk in ("service-deploy", "orders", "arming", "engine-deploy", "secrets", "destructive", "crown", "risk-settings", "money", "paid-cost"):
+        for risk in ("service-deploy", "orders", "arming", "engine-deploy", "secrets", "destructive", "risk-settings", "money", "paid-cost"):
             self.assertEqual(fm_boat.local_only_reason(card={"id": "c", "risk": risk}), f"risk={risk}")
         self.assertIsNotNone(fm_boat.local_only_reason(card={"id": "c", "area": "remotevps"}))
         self.assertIsNotNone(fm_boat.local_only_reason(card={"id": "c", "stack": "remote-vps"}))

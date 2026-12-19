@@ -26,12 +26,12 @@ WINDOWS = ("remotevps-deploy", "market-closed")
 # Risk words (kit/bin/fm `fm field <id> risk`, fm add --risk, task `Risk:` lines). DANGEROUS values always skip in
 # fm-autogrind and can be lowered to a safe value only by an owner answer (fm field ... --owner-answer <message url>).
 RISKS = ("code", "research", "service-deploy", "ingest-install", "kb-build", "orders", "arming", "engine-deploy", "secrets",
-         "destructive", "crown", "risk-settings", "money", "paid-cost", "unknown")
+         "destructive", "risk-settings", "money", "paid-cost", "unknown")
 # Card backlog-burndown-autodecide (owner six gates, 2026-11-19): every owner gate has a risk value, so a kept card names
 # its gate in `risk`: arming and live orders = orders|arming, risk settings and size caps = risk-settings, money
 # movement = money, security/credentials/access = secrets, deleting data or repos = destructive, new paid costs =
 # paid-cost. A park or deferral note alone no longer holds a card (fm-autogrind skip_reason).
-DANGEROUS = ("orders", "arming", "engine-deploy", "secrets", "destructive", "crown", "risk-settings", "money", "paid-cost")
+DANGEROUS = ("orders", "arming", "engine-deploy", "secrets", "destructive", "risk-settings", "money", "paid-cost")
 SAFE = ("code", "research")
 # Card fm-isolate-rig-ingest-profile (owner 2026-11-26): values that give the job more than the autogrind sandbox
 # (fm_isolate RISK_PROFILES: service-deploy keeps ssh remotevps; ingest-install also the OpenBB ingest key). They rank
@@ -136,7 +136,7 @@ _NO_EDIT_RE = re.compile(r"(?i)\b(?:not|never|no|without|cannot|can['’]t|don['
 # "lessons" and a lessons file name (the topic files of ~/.omp/agent/lessons, 2026-11-29) in one sentence, or an order
 # near `lessons/<name>.md`. A repo's docs/trading.md is no lessons file.
 LESSONS_NAMES = ("agent-style", "auth-herdr", "browser", "context-mode", "desktop", "dev-practice", "discord-firstmate",
-                 "egm", "email-crown", "fun", "machines", "model-prompting", "network-sharing", "notifications", "rig-ops",
+                 "egm", "email", "fun", "machines", "model-prompting", "network-sharing", "notifications", "rig-ops",
                  "trading", "wispr-clipboard")
 _LESSONS_FILE = (r"(?:(?<=lessons/)|(?<![\w/.-]))(?:" + "|".join(sorted(LESSONS_NAMES, key=len, reverse=True))
                  + r")\.md\b")

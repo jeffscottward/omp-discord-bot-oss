@@ -13,7 +13,7 @@ const withJudge = (out: { stack: string; confidence: number } | null) =>
 
 test("state chart: keyword message → dispatch to its stack → queued → running → reported", () => {
   const a = createActor(withJudge(null), { input: {} }).start();
-  a.send({ type: "OWNER_MESSAGE", text: "check the crown copy book" });
+  a.send({ type: "OWNER_MESSAGE", text: "check the copy trading book" });
   expect(a.getSnapshot().value).toBe("queued");
   expect(a.getSnapshot().context.decision?.stack).toBe("trading");
   a.send({ type: "START" });
@@ -60,7 +60,7 @@ test("docs/router/router.machine.ts re-exports the live canonical routerMachine"
 });
 
 test("driveLiveRouter drives the live canonical routerMachine with real rules, judge, and fallback", async () => {
-  const ruleHit = await driveLiveRouter({ text: "check the crown copy book" });
+  const ruleHit = await driveLiveRouter({ text: "check the copy trading book" });
   expect(ruleHit.finalState).toBe("dispatched");
   expect(ruleHit.dispatchTarget).toBe("stackThread");
   expect(ruleHit.targetStack).toBe("trading");

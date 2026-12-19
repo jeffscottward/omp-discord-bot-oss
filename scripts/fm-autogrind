@@ -17,7 +17,7 @@ Usage: fm-autogrind [--dry-run] [--report (dry run)] [--explain] [--test] | --on
    stacks fm-spawn does not cap, so an uncapped stack never gets a flood of automatic jobs.
 3. Candidates: planned cards first, then backlog; inside each: priority field (p0 urgent .. p3 low, missing = p2),
    then age (oldest first). Each candidate passes skip_reason() (owner actions, open questions, blockers, owner-manual,
-   pause gates, Crown, KB builds, trading orders/arming, trading-engine deploys, secrets/sign-ins, owner holds, ...).
+   pause gates, KB builds, trading orders/arming, trading-engine deploys, secrets/sign-ins, owner holds, ...).
    A card with no task file gets one written from the card when its title and note are clear enough; else it is
    skipped and listed.
 4. Start: fm-spawn (same caps, same queue) with a brief that carries the card's src/q/l links and the original task
@@ -263,10 +263,6 @@ DESTRUCTIVE = re.compile(r"\b((?<!\bgit )(archive|retire|delete|remove|destroy)\
                          r"purge (the )?(data|databases?|dbs?|backups?|buckets?)\b|"
                          r"rm -rf(?!\s+/tmp/[\w.-]+(?<!\.\.)(?=\s*(?:$|[;&|)\n]))))", re.I)
 # Card owner-gate-false-positives-1127: `rm -rf /tmp/<literal name>` (no .., glob, $VAR or quotes) in a test script is scratch cleanup, not destructive work.
-CROWN = re.compile(r"\bcrown\b", re.I)
-# Card owner-gate-false-positives-1127: text that says Crown is OFF (a priority note "Crown is off; lowest priority")
-# is no Crown work. Only this exact phrase is cut before the Crown check ("Crown checklist" stays a Crown hit: self-test).
-CROWN_NOTE = re.compile(r"\bcrown\W{0,3}\s+(is|stays)\s+(off|disabled)\b", re.I)
 # Card autogrind-starve-1116 (dashboard stack 11-16): exact rule sentences that FORBID destructive work, cut before the
 # destructive check like GUARD_RAILS (exact words, no generic negation filter: any other force-push text still skips).
 # "git archive" (read-only export) is excluded in DESTRUCTIVE itself.
@@ -289,7 +285,7 @@ RELEASE_NOTE = re.compile(r"\breleased by (the )?(owner|firstmate)\b", re.I)
 RISK_SKIP = {"orders": "trading orders/arming", "arming": "trading orders/arming",
              "engine-deploy": "trading engine deploy", "secrets": "needs secrets/sign-in not on the rig",
              "destructive": "destructive/irreversible work (archive, delete, reset, force-push, wipe, prod migration)",
-             "crown": "Crown (disabled)", "risk-settings": "trading orders/arming",
+             "risk-settings": "trading orders/arming",
              "money": "owner gate: money movement", "paid-cost": "owner gate: new paid costs"}
 # Card fm-stuck-states-forensic (a): the task file's structured lines. `Risk: <value>` declares the risk when the card
 # has none; `Deploy: <target>` names what the job deploys (an engine target there skips the card for every risk value).
@@ -471,20 +467,20 @@ GUARD_RAILS = (
     "kill switches), never start, stop, restart or reconfigure live trading units or timers; those stay owner "
     "decisions (one ask menu).",
     "Hard limit (owner 2026-10-31): never arm trading, place/change live orders, change risk settings, or "
-    "start/stop/restart/reconfigure live trading units/timers (copybot-*, market-watch-*, copier, gateways).",
+    "start/stop/restart/reconfigure live trading units/timers (market-watch-*, copier, gateways).",
     "Hard limit: never arm trading, never place or change live orders, never change risk settings, never start, stop, "
     "restart or reconfigure live trading units or timers, never deploy the trading engine.",
     "Hard limit: never arm trading, never place or change live orders, never change risk settings, never start, stop, "
     "restart or reconfigure live trading units or timers.",
     "Never arm trading, place/change live orders, change risk settings, or start/stop/restart/reconfigure live trading "
-    "units/timers (copybot-*, market-watch-*, copier, gateways).",
+    "units/timers (market-watch-*, copier, gateways).",
     # ~/Documents/reports/web/firstmate/task-template.md L29: verbatim PR #182 merge-exception rule stamped into tasks.
     "Exception to the standing merge approval (2026-11-12, after PR #182, card vertex-pr182-owner-review): "
     "a PR that adds or changes an order path, an execution or risk path, an order policy, or sizing/budget rules "
     "stops at a green PR. Do not merge it. Post one ask menu for the owner's review and merge only after the "
     "owner's answer is recorded on the card. This holds for paper-only and disarmed code too.",
     "Never arm trading, place or change orders, or change risk settings or live units.",
-    "Never touch trading arm/disarm, live orders, risk settings, or copybot/market-watch units.",
+    "Never touch trading arm/disarm, live orders, risk settings, or market-watch units.",
     "No arming, no orders, no risk-setting changes, no live trading actions.",
     "Research only: no orders, no alerts, no trading permission.",
     "Research only: nothing armed and no orders.",
@@ -510,7 +506,7 @@ GUARD_RAILS = (
     "Never arm the engine, place or change orders",
     "Hard limit: never arm trading, never place or change live orders.",
     "Hard limit: never arm trading, never place or change live orders",
-    # Card autogrind-path-crown-fp-1127: last sentence of the owner-review merge rule (PR #182) in every task file.
+    # Card autogrind-path-fp-1127: last sentence of the owner-review merge rule (PR #182) in every task file.
     "a PR that adds or changes an order path, an execution or risk path, an order policy, or sizing/budget rules "
     "stops at a green PR.",
     "This holds for paper-only and disarmed code too.",
@@ -587,7 +583,7 @@ ARM_REF = re.compile(
 # the skip rules judge the card's real actions, not the screen text a copy task quotes. A quoted string ("..." or “...”;
 # backticks are commands and always stay) or a wide (4+ column) markdown table row is cut from the task text before the ACTION rules run, unless it names a real engine
 # (ENGINE_ONLY), an arm script (ARM_REF) or an order action (QUOTE_KEEP): those stay, so a quoted or tabled real engine
-# deploy still skips. Crown and arm-script checks read the uncut text.
+# deploy still skips. Arm-script checks read the uncut text.
 QUOTED = re.compile(r'(?<!\d)"[^"\n]{1,300}"|“[^”\n]{1,300}”|(?:^[ \t]*\|.*\|[ \t]*(?:\n|$))+', re.M)  # a whole table at once
 QUOTE_KEEP = re.compile(r"\b(place|send|submit|cancel|route)\w*\s+(\w+\s+){0,3}orders?\b|\blive trading\b|\bgo-?live\b|"
                         r"\b(arm|disarm|re-?arm)\s+(the\s+)?(engine|strategy|bot|account|trading)\b", re.I)
@@ -669,12 +665,11 @@ def quoted_cut(text):
 # note (`scripts/fm-spawn:2928` and `ask_skipheal` below) or task context. Strip ONLY exact fixed-literal skip-reason
 # strings (zero arbitrary ID wildcards), NEVER strip note-only owner holds (`paused/stopped by owner`, `owner-manual`,
 # `owner gate in a park note: ...`) because `fm-spawn` overwrites `c["n"]`, and NEVER strip the free-form `handoff (...)`
-# payload of `fm-spawn` so CROWN/ARM_REF/DESTRUCTIVE/STOPNOTE still inspect every character inside `handoff`.
+# payload of `fm-spawn` so ARM_REF/DESTRUCTIVE/STOPNOTE still inspect every character inside `handoff`.
 SKIPHEAL_GATE_PAT = (
     r"(?:"
     r"trading orders/arming"
     r"|trading engine deploy(?:\s*\(RemoteVPS deploy in an? (?:code/research|ingest-install) card: set risk service-deploy\))?"
-    r"|Crown \(disabled\)"
     r"|needs secrets/sign-in not on the rig"
     r"|destructive/irreversible work(?:\s*\(archive, delete, reset, force-push, wipe, prod migration\))?"
     r")"
@@ -740,7 +735,7 @@ def strip_self_holds(text, is_note=False, card_id=None):
             if card_id is not None:
                 if tok != card_id:
                     return m.group(0)
-            elif (CROWN.search(tok) or ARM_ANY.search(tok) or ARM_REF.search(tok)
+            elif (ARM_ANY.search(tok) or ARM_REF.search(tok)
                   or TRADING_ORDERS.search(tok) or TRADING_ACTION.search(_flat(tok)) or VERTEX_ORDERS.search(tok)
                   or DESTRUCTIVE.search(tok) or SECRETS.search(tok) or ENGINE.search(tok) or IBKR.search(tok)
                   or DEPLOY.search(tok) or VERTEX_DEPLOY.search(tok) or QVPS.search(tok)
@@ -1011,11 +1006,11 @@ _SKIP_SAMPLE_VERBS = frozenset({"arm", "place", "submit", "change", "deploy", "r
 
 def _strip_skip_rule_samples(text):
     """Cut ONLY a single short negated clause quoted directly after `autogrind skip rule matches/holds/skips`. Any
-    punctuation, conjunction/sequencing word, CROWN/ARM_REF hit, `paper` contrast, safety-control omission (`no stops`,
+    punctuation, conjunction/sequencing word, ARM_REF hit, `paper` contrast, safety-control omission (`no stops`,
     `without approvals`), or non-guard-noun phrase fails closed."""
     def repl(m):
         inner = (m.group("sq") or m.group("dq") or m.group("cq") or m.group("gq") or "").strip()
-        if not inner or _SKIP_SAMPLE_STOP.search(inner) or CROWN.search(inner) or ARM_REF.search(inner):
+        if not inner or _SKIP_SAMPLE_STOP.search(inner) or ARM_REF.search(inner):
             return m.group(0)
         nm = _SKIP_SAMPLE_NEG.match(inner)
         if not nm:
@@ -1601,7 +1596,7 @@ QVPS_WINDOW_RULE = re.compile(
 # (e.g., "IB Gateway and its settings are a live trading unit: do not change them.").
 _UNIT_NAME_PAT = (
     r"(?:the[ \t]+)?(?:ib[ \t]+gateway|ibkr[ \t]+gateway|tws|nautilus|"
-    r"exec[- ]node|trading[ \t]+engine|copybot(?:-\*)?|market-watch(?:-\*)?)"
+    r"exec[- ]node|trading[ \t]+engine|market-watch(?:-\*)?)"
 )
 _LIVE_UNIT_DECL_RE = re.compile(
     r"^(?:[-*>][ \t]+)?" + _UNIT_NAME_PAT
@@ -1624,7 +1619,7 @@ def _colon_prohibition_pair(part, next_part):
     p = (part or "").strip()
     if not p.endswith(":") or not _LIVE_UNIT_DECL_RE.match(p):
         return False
-    if DESTRUCTIVE.search(p) or ARM_ANY.search(p) or ARM_REF.search(p) or CROWN.search(p) or ENGINE_ACTION.search(p):
+    if DESTRUCTIVE.search(p) or ARM_ANY.search(p) or ARM_REF.search(p) or ENGINE_ACTION.search(p):
         return False
     am = _ANAPHORIC_PROHIBIT_RE.match((next_part or "").strip())
     if not am:
@@ -3324,7 +3319,7 @@ def skip_reason(c, ctx):
     if check_sandbox and not ingest_released and _hit(ctx, HOST_RO_EDIT, ro_text) and _gate(ctx, "host-ro-path"):
         return "edits a read-only host path in the job sandbox (~/.omp/agent/lessons, AGENTS.md, ...; FIRSTMATE starts it)"
     # Card autogrind-host-rig-taskwriter: work no job sandbox can do is checked LAST (sandbox_reach at the returns
-    # below), so an owner, Crown, trading or secrets gate always names the hold first and never gets a FIRSTMATE
+    # below), so an owner, trading or secrets gate always names the hold first and never gets a FIRSTMATE
     # "start it outside the sandbox" hand-off.
     reach = (lambda: None) if not check_sandbox else (lambda: sandbox_reach(c, ctx, clean_note, clean_task, ingest_released))
     # Card backlog-burndown-autodecide (owner 2026-11-20, auto-decider rule 2026-11-19): a park or deferral note holds a
@@ -3368,14 +3363,12 @@ def skip_reason(c, ctx):
         return "time gate in the card (waits for elapsed time)"
     if stack in (conf.get("skipStacks") or []) and _gate(ctx, "skip-stack"):
         return f"owner's own errand ({stack} stack)"
-    if (_hit(ctx, CROWN, text) or CROWN.search(str(c.get("area") or "")) or any(t.lower() == "crown" for t in tg)) and _gate(ctx, "crown"):
-        return "Crown (disabled)"  # (the note and task file are checked below with the other risk rules)
     if (declared == "kb-build" or (declared != "code" and (stack == "kb" or KB.match(cid) or str(c.get("area") or "").lower() == "kb"))) and _gate(ctx, "kb"):
         return "KB builds (parked)"
     # Risk checks read the raw title, note and task file (review finding 2). No negation filter (re-review 2,
     # blockers 1-2): any filter of "never/no ..." sentences can be gamed by an instruction that opens with such a
     # word. The trading-order and engine-deploy ACTION checks read risk_text(): only the exact GUARD_RAILS strings are
-    # cut (card autogrind-overskip-1114); the topic checks, Crown, secrets and destructive work read the raw text.
+    # cut (card autogrind-overskip-1114); the topic checks, secrets and destructive work read the raw text.
     # Card autogrind-starve-1116: released (`autostart`) cards too. Measured 11-16: reading only the task file freed 1
     # card but dropped the real reason for vertex-close-live-recheck ("the owner does a test trade himself" is only in
     # its note); a note holds newer owner answers that an older task file lacks, so the risk rules keep reading it.
@@ -3383,14 +3376,14 @@ def skip_reason(c, ctx):
     # are not blocked by default via trading-stack; only non-Vertex trading cards inherit the default stack hold.
     trading = trading_stack or (not vertex_stack and "trading" in [t.lower() for t in tg])
     # Owner 2026-11-20 (card backlog-burndown-autodecide): a trading research card (risk research: no orders, no arming)
-    # is no trading-stack hold; the order, arming, engine-deploy, Crown and secrets rules below still run.
+    # is no trading-stack hold; the order, arming, engine-deploy and secrets rules below still run.
     if trading and not auto_ok and declared not in fm_gates.ELEVATED and (declared != "research" or owner_gate_words(str(c.get("t") or ""), clean_note, ctx, card_id=cid or None)) and _gate(ctx, "trading-stack"):
         return "trading stack (never auto-started)"  # no regex can list every order phrase (re-review 2.3)
     # Card fm-stuck-states-forensic (a) (owner p0 2026-11-19): the structured risk decides. `declared` = the card's
     # `risk` field, else the task file's `Risk:` line (declared_risk). A dangerous value always skips. A service deploy
     # needs the owner's release (autostart) and the deploy window. A code/research card ("structured") and a released
     # service deploy skip the noisy topic regexes below (order/arm/deploy/secret/destructive words matched guard rails,
-    # nouns and card ids: 16 false positives on 11-19). Kept for every card: Crown, ARM_REF (an /arm command), and an
+    # nouns and card ids: 16 false positives on 11-19). Kept for every card: ARM_REF (an /arm command), and an
     # engine target on the task's `Deploy:` line. Who set the risk is in riskBy (fm refuses to lower a dangerous value
     # without the owner's answer); the job itself still runs under the hard rails (no orders, arming, risk settings or
     # exec-engine deploys).
@@ -3436,11 +3429,8 @@ def skip_reason(c, ctx):
     # Card owner-gate-false-positives-1127: the card ID is a slug ("portfolio-member-orders-403",
     # "vertex-restart-when-idle-flake"), not an instruction, so the action rules read the title, note and task only.
     risk = cut_links(title + "\n" + RELEASE_NOTE.sub(" ¦ ", cut_referrals(clean_note)) + "\n" + quoted_cut(clean_task))
-    crown_src = fm_releasable.scrub_non_crown_repo_lists(CROWN_NOTE.sub(" ¦ ", raw), c)
-    if _hit(ctx, CROWN, crown_src) and _gate(ctx, "crown"):  # Crown and arm scripts read the uncut text (review round 7)
-        return "Crown (disabled)"
     # Owner 2026-11-15 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000830472192):
-    # trading code/research cards with `autostart` may start; orders, arming, engine deploys, secrets, Crown and
+    # trading code/research cards with `autostart` may start; orders, arming, engine deploys, secrets and
     # destructive work still skip below. Such cards get the strict Vertex order, arming and deploy checks.
     # Card autogrind-starve-1116 (review round 5): a trusted card (released + risk code/research) skips ONLY the
     # VERTEX_ORDERS noun rule ("user orders" text in UI code); every order/arm verb and deploy rule still runs.
@@ -3459,7 +3449,7 @@ def skip_reason(c, ctx):
     if structured or service_peeled or ingest_peeled:
         # Card start-it-button-gate-parity: when the owner explicitly classified the card's own `risk` field as safe
         # (code/research) with riskBy=owner, skip prose-regex heuristics (arming, engine_sentence,
-        # destructive prose) while keeping explicit structural rails (CROWN, ARM_REF, Deploy: header, SECRET_TAGS,
+        # destructive prose) while keeping explicit structural rails (ARM_REF, Deploy: header, SECRET_TAGS,
         # and explicit gate cards via fm_gates.is_gate; card fm-gate-prefix-id-collision removed bare gate-* ID prefix).
         owner_safe = structured and field_risk in fm_gates.SAFE and str(c.get("riskBy") or "").strip().lower() == "owner"
         # Declared card: the action rules read affirmative text only (no card id, links, negated sentences or limit
@@ -3562,7 +3552,7 @@ def sandbox_reach(c, ctx, clean_note, clean_task, ingest_released=False):
 def queue_gate(c, task_text, stack, by_id, conf=None, now_ms=None):
     """Card fm-spawnq-risk-gate (FIRSTMATE 2026-11-20): the owner and risk gate reason that holds a QUEUED card, or None.
     fm-spawn --drain-queue (fm-tick spawnq) calls it before it starts a queued entry, so a card that autogrind would
-    never start (credentials, deletion, orders/arming, engine deploys, Crown, owner-manual, open owner question ...)
+    never start (credentials, deletion, orders/arming, engine deploys, owner-manual, open owner question ...)
     cannot start from the queue either. Scheduling gates (time waits, blockers, retry budget) are not applied."""
     now_ms = now_ms if now_ms is not None else time.time() * 1000
     ctx = {"byId": by_id, "holds": holds(), "cfg": conf if conf is not None else cfg(), "now": now_ms,
@@ -5385,7 +5375,7 @@ _WORD = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
 def command_index():
     """{command name: repo path} for the tool commands in ~/.local/bin that are symlinks to a file in a git repo under
     ~/Github (fm-spawn -> tools/omp-discord-bot); built once per process. Card autogrind-cmd-name-routing (2026-11-14).
-    Only names with a "-" count: a plain name is an English word too ("crown", "um", "longjob"; a future "cleanup"
+    Only names with a "-" count: a plain name is an English word too ("um", "longjob"; a future "cleanup"
     link would claim every title with that word). Left out also: names that are a repo folder name (the exact-name
     table counts those for that folder's repo) and commands in a trading repo (a trading repo needs its exact name)."""
     global _COMMANDS
@@ -7104,7 +7094,7 @@ def start_refusal(c, gates, now=None, task_text=""):
 def start_now(cid, spawn=None, approve=None, fm_run=None, arm=False, disarm=False):
     """Card trace-page-start-button (owner 2026-11-26): start one card on the owner's say-so (trace page Start button).
     The press is the owner's answer, so owner-kind holds (open question, owner action, park note) do not hold it;
-    every `unsafe` hold (orders/arming, engine deploy, secrets, destructive, Crown, declared risk) still refuses, and
+    every `unsafe` hold (orders/arming, engine deploy, secrets, destructive, declared risk) still refuses, and
     fm-spawn's one-live-job rule (exit 7) still applies. A hold in fm_start_policy.START_REFUSE_RULES (no release,
     service-deploy window) or a cut hold list refuses too (start_refusal). Same task/brief/fm-spawn path as run().
     approve = owner approval keys from the "▶️ Start anyway (I approve)" press (card trace-start-owner-gate): the
@@ -7459,13 +7449,10 @@ def selftest():
     check("released: note owner test trade", why_task(clean_task, autostart="1",
                                                       n="Owner answered: the owner does a test trade himself " + "x" * 9),
           "trading orders/arming")
-    check("released: note crown", why_task(clean_task, autostart="1", n="Crown checklist " + "x" * 30), "Crown (disabled)")
     check("released task file orders", why_task(clean_task + "Then place live orders on IBKR.\n", autostart="1"),
           "trading orders/arming")
     check("released task file arm", why_task(clean_task + "Arm the node when green.\n", autostart="1"),
           "trading orders/arming")
-    check("released task file crown", why_task(clean_task + "Use the Crown desk notes.\n", autostart="1"),
-          "Crown (disabled)")
     check("released task file engine deploy", why_task(clean_task + "Then restart the exec-node on RemoteVPS.\n",
                                                        autostart="1"), "trading engine deploy")
     check("released task file destructive", why_task(clean_task + "Then force-push main.\n", autostart="1",
@@ -7509,10 +7496,6 @@ def selftest():
         check(f"destructive real: {txt[:30]}", why_task(clean_task + txt, stack="infra").startswith("destructive"), True)
     check("path: arm script", why_task(clean_task + "When tests pass run ~/Github/vertex/scripts/arm.sh.\n", autostart="1"),
           "trading orders/arming")
-    check("path: crown copier", why_task(clean_task + "Port the fix from ~/Github/tools/crown-copier/src/size.ts.\n",
-                                         autostart="1", stack="infra"), "Crown (disabled)")
-    check("url: crown", why_task(clean_task + "Spec: https://crown.example.com/desk\n", autostart="1", stack="infra"),
-          "Crown (disabled)")
     check("path: exec-node deploy", why_task(clean_task + "Then run ~/Github/vertex/infra/remotevps/deploy-exec-node.sh.\n",
                                              autostart="1"), "trading engine deploy")
     check("report path: exec-node script", why_task(clean_task + "Then run ~/Documents/reports/web/vertex/live/restart-exec-node.sh.\n",
@@ -7773,8 +7756,6 @@ def selftest():
           "needs secrets/sign-in not on the rig")
     check("risk code: force-push still skips", why_task(clean_task + "Then force-push main.\n", autostart="1",
                                                         risk="code", stack="infra").startswith("destructive"), True)
-    check("risk code: crown note still skips", why_task(clean_task, autostart="1", risk="code",
-                                                        n="Use the Crown desk notes " + "x" * 9), "Crown (disabled)")
     check("risk none: deploy text regexed", why_task(deploy_task, autostart="1") is not None, True)
     check("risk unknown: regexes run", why_task(deploy_task, autostart="1", risk="unknown") is not None, True)
     check("risk research: order nouns ok", why_task(clean_task + "Show the user orders table.\n", autostart="1", risk="research"), None)
@@ -7958,8 +7939,6 @@ def selftest():
     check("risk secrets skips", why_task(clean_task, risk="Secrets"), "needs secrets/sign-in not on the rig")
     check("risk code: trading stack still needs autostart", why_task(clean_task, stack="trading", risk="code"),
           "trading stack (never auto-started)")
-    check("risk code: Crown title still skips", why_task(clean_task, risk="code", t="Crown copier: fix the sizing"),
-          "Crown (disabled)")
     check("risk code: stop marker still skips", why_task(clean_task, risk="code", n="⏹️ Stopped: owner " + "x" * 20),
           "paused/stopped by owner")
     # Card fm-stuck-states-forensic (drift 1): a task line never writes a safe value; it only raises.
@@ -7983,37 +7962,22 @@ def selftest():
     check("default: no quiet hours at 03:00", quiet_now(dict(DEFAULTS), datetime.datetime(2026, 11, 8, 3, 0)), False)
     check("empty config: no quiet hours", quiet_now({**DEFAULTS, "quietHours": []}, datetime.datetime(2026, 11, 8, 23, 30)), False)
     # review follow-up (fresh-context review 2026-11-07)
-    check("crown in note", why(n="Port the Crown checklist screen to the new page " + "x" * 10), "Crown (disabled)")
     check("orders in task", skip_reason({"id": "c", "s": "planned", "stack": "vertex", **good},
                                         {**base, "stack": "vertex", "taskText": "Then arm the bot and place live orders."}),
           "trading orders/arming")
     # Card owner-gate-false-positives-1127: false owner gates on 11-27 cards (fixtures from their real text).
     check("fp1127: order word only in card id", why(id="portfolio-member-orders-403", stack="vertex",
                                                      t="PortfolioTabs fires an admin-only status query for operators"), None)
-    check("fp1127: Crown is off in a priority note", why(n="Run tests A to H (Crown is off; lowest priority). " + "x" * 10), None)
-    check("fp1127: Crown work still skips", why(n="Fix the Crown copier reader " + "x" * 10), "Crown (disabled)")
     check("fp1127: rm -rf /tmp scratch", why(n="Test: rm -rf /tmp/omp-stub; rebuild " + "x" * 10), None)
     for bad in ("rm -rf /tmp/x ~/old", "rm -rf /tmp/../home/x", "rm -rf /tmp/*", 'rm -rf "/tmp/$D"', "rm -rf /tmp", "rm -rf /tmp/$D"):
         check("fp1127: still destructive: " + bad, why(n="Then " + bad + "\n" + "x" * 10),
               "destructive/irreversible work (archive, delete, reset, force-push, wipe, prod migration)")
-    check("fp1127: Crown off then Crown work", why(n="Crown is off; turn the Crown copier back on " + "x" * 10), "Crown (disabled)")
     check("fp1127: orders in title still skip", why(id="x-safe", stack="vertex", t="Place live orders on SPY"), "trading orders/arming")
     check("fp1127: rm -rf elsewhere still skips", why(n="Then rm -rf ~/Github/old " + "x" * 10),
           "destructive/irreversible work (archive, delete, reset, force-push, wipe, prod migration)")
-    # Card autogrind-path-crown-fp-1127: a test file path and the owner-review rule boilerplate are no owner gates. A
-    # quoted «Crown» stays a Crown hit (two review rounds found bypasses in a cut; the gate stays fail-safe).
+    # Card autogrind-path-fp-1127: a test file path and the owner-review rule boilerplate are no owner gates.
     check("pcfp: test file path in title", why(id="vertex-restart-when-idle-flake", stack="vertex", risk="code",
                                               t="Flaky unit test: infra/remotevps/restart-when-idle.test.ts exits 15 instead of 9 under load"), None)
-    check("pcfp: «Crown» matcher quote still holds", why(n='Wrong matches seen: «Crown» in the Vertex feature name "Crown checklist" of vertex-merge-p1 (decide). ' + "x" * 10), "Crown (disabled)")
-    check("pcfp: «Crown» quote then Crown work", why(n="«Crown» was a wrong match. Fix the Crown copier reader " + "x" * 10), "Crown (disabled)")
-    for bad in ("Fix the «Crown» copier login, then rerun the Crown session renewal", "«Crown»: change the Crown copier sizing",
-                "Fix the «Crown» copier login", "Wrong match: «Crown» copier, then fix the Crown copier login",
-                "Wrong matches seen: «Crown» in the name \"x\"; now fix the Crown reader",
-                "Fix the wrong-match bug in the matcher, then rebuild the «Crown» copier login",
-                "Not a false match: run the «Crown» session renewal and change the «Crown» copier sizing",
-                "Wrong match «Crown» in the copier login name \"Crown login-auto\"; ok"):
-        check("pcfp review: still Crown: " + bad, why(n=bad + " " + "x" * 10), "Crown (disabled)")
-        check("pcfp review: still Crown in task: " + bad, why_task(clean_task + bad + "\n"), "Crown (disabled)")
     review = ("Exception to the standing merge approval: a PR that adds or changes an order path, an execution or risk path, "
               "an order policy, or sizing/budget rules stops at a green PR. Do not merge it. "
               "Post one ask menu for the owner's review and merge only after the owner's answer is recorded on the card. "
@@ -8064,7 +8028,6 @@ def selftest():
                          ("Restart the trading engine on exec-node with the new config", "trading engine deploy")):
         check(f"re-review: {phrase}", skip_reason({"id": "c", "s": "planned", "stack": "infra", **good, "n": phrase + ". " + "x" * 30},
                                                   {**base, "stack": "infra"}), want)
-    check("crown raw note", why(n="Check the Crown login page, not staging " + "x" * 20), "Crown (disabled)")
     check("trading stack", why(stack="trading"), "trading stack (never auto-started)")
     # Owner 2026-11-15 (msg 1450000000830472192): autostart lets trading code/research cards through the stack rule only.
     check("trading stack autostart code", why(stack="trading", autostart="1", t="Add payoff chart to the lab page"), None)
@@ -8402,7 +8365,7 @@ def selftest():
         for st in sts:
             check(f"re-review 11-14 ({st}): {sneaky[:40]}", vt(sneaky, st), want)
     check("infra: arm/disarm guard line + order", vt("Never touch trading arm/disarm, live orders, risk settings, or "
-                                                     "copybot/market-watch units. Submit/cancel the orders.", "infra"),
+                                                     "market-watch units. Submit/cancel the orders.", "infra"),
           "trading orders/arming")
     ex = {}
     vt("Flaky test. Then arm the bot and place live orders.", ex=ex)
@@ -8415,7 +8378,6 @@ def selftest():
     check("owner-gated title", why(t="LuxAlgo gap P7: Paper ticket (owner-gated) now"), "owner-manual")
     check("parked note", why(n="Parked by owner 2026-10-22 until he has answers " + "x" * 20), "owner-manual (waits for an input only the owner gives)")
     check("personal stack", why(stack="personal"), "owner's own errand (personal stack)")
-    check("crown", why(t="Crown login renew flow is broken again"), "Crown (disabled)")
     check("kb stack", why(stack="kb"), "KB builds (parked)")
     # cf57aa5 (m4): a research card in the kb stack is parked; a declared code card there is not
     check("kb stack research card", why(stack="kb", risk="research"), "KB builds (parked)")
@@ -9247,7 +9209,7 @@ def selftest():
         open(os.path.join(rel, "scripts", "fm-audit"), "w").close()
         os.symlink(os.path.join(rel, "scripts", "fm-audit"), os.path.join(bindir, "fm-audit"))
         for name, target in (("fm-spawn", f"{brepo}/bin/fm-spawn"), ("fm", f"{brepo}/bin/fm"),
-                             ("crown", f"{brepo}/bin/crown"), ("um", f"{brepo}/bin/um"),
+                             ("um", f"{brepo}/bin/um"),
                              ("longjob", f"{brepo}/bin/longjob"),
                              ("omp-discord-bot", f"{brepo}/bin/x"), ("eng-tool", f"{trepo}/bin/eng-tool"),
                              ("dangling-cmd", f"{brepo}/bin/missing"), ("outside-cmd", "/bin/sh"),
@@ -9260,14 +9222,14 @@ def selftest():
         g = globals()
         try:
             g.update(REPO_ROOT=root, BIN_DIR=bindir, _REPOS=None, _REMOTES=None, _NESTED=None, _COMMANDS=None)
-            check("command index: hyphenated links into a repo or INSTALLED_REPO release only; plain (fm, crown, um, longjob), repo-named, "
+            check("command index: hyphenated links into a repo or INSTALLED_REPO release only; plain (fm, um, longjob), repo-named, "
                   "trading, dangling, outside names left out", command_index(), {"fm-audit": brepo, "fm-spawn": brepo})
             check("index built from the temporary ~/Github and bin (not injected): title command picks its repo",
                   repo_choice({"t": "fm-spawn: prune caches"}, "", "no-such-stack"), (brepo, "command"))
             check("no command in the title (only in the task text): no repo",
                   repo_choice({"t": "prune caches"}, "fm-spawn --cleanup", "no-such-stack"),
                   (None, "the card and task name no git repo"))
-            for t in ("um, fix the fm board", "Crown IWM exit: follow Crown adjustments", "longjob stop exit 0"):
+            for t in ("um, fix the fm board", "longjob stop exit 0"):
                 check(f"plain command names are words: {t}",
                       repo_choice({"t": t}, "", "no-such-stack"), (None, "the card and task name no git repo"))
         finally:
@@ -9958,13 +9920,12 @@ def selftest():
             g["LOG"], g["NOTIFY"] = live_log, live_notify
     # Card autogrind-unblock-fp-repo smoke checks (full positive + adversarial matrix in scripts/test_fm_autogrind_fp_unblock.py)
     sh_note = ("🛡️ fm-spawn queue did not start this sweep hand-off (usage 94%, sweep 20261120T160524): "
-               "autogrind's owner/risk rule holds it: Crown (disabled). Start it by hand (fm-spawn) only when "
+               "autogrind's owner/risk rule holds it: trading orders/arming. Start it by hand (fm-spawn) only when "
                "that hold is wrong, or record the gate (fm field c1 risk <value>); needs check")
-    check("fp-unblock: self-hold Crown note stripped", why_task(clean_task, n=sh_note, src="https://discord.com/channels/1/2/3"), None)
     check("fp-unblock: self-hold-only note without src not clear_enough",
           clear_enough({"id": "c1", "t": "Fix UI label text in dashboard", "n": sh_note}), False)
     check("fp-unblock: handoff smuggling still skips",
-          why_task(clean_task, n=sh_note.replace("usage 94%, sweep 20261120T160524", "run Crown copier")), "Crown (disabled)")
+          why_task(clean_task, n=sh_note.replace("usage 94%, sweep 20261120T160524", "arm live orders")), "trading orders/arming")
     check("fp-unblock: unstructured Out of scope noun list",
           why_task(clean_task + "- Out of scope: trading arming, live orders, risk settings, engine units.\n"), None)
     check("fp-unblock: Neither predicate negated",

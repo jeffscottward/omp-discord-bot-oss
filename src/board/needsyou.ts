@@ -9,7 +9,6 @@ import { safeSubject } from "../router/router.ts";
 import { existsSync, readFileSync, renameSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { dirname, join } from "node:path";
 import { blockedTracks, ownerRoots } from "./blockers.ts";
-import { crownOn, isCrownItem } from "../ops/crownswitch.ts";
 import { ONE_MENU_MIN_SIMILARITY, ONE_MENU_WINDOW_MS, questionSimilarity, SAME_DECISION_MIN_OPTIONS, sameDecision } from "../ask/onemenu.ts";
 import { identifiers, isOpenAnswer } from "../ask/reask.ts";
 
@@ -499,9 +498,7 @@ export function renderNeedsYou(items: FmItem[], now: number, dash: string, limit
   const head = `${RULE}\n${BOARD_HEAD} · updated <t:${Math.floor(now / 1000)}:t>${notice ? `\n${notice}` : ""}`;
   limit -= RULE.length + 1;
   const dashLine = dash ? `📋 [Dashboard: Needs you](<${dash}?tab=needs>)` : "";
-  // Crown OFF (owner 2026-11-08, card crown-all-off): no Crown cards in Needs you (blocker roots still see them).
-  const crown = crownOn();
-  const entries = needsYouEntries(items, menus).filter((e) => crown || e.kind === "menu" || !isCrownItem(e.item));
+  const entries = needsYouEntries(items, menus);
   if (!entries.length && !blockedTracks(items).length) return [head, SUB, "✅ Nothing needs you right now.", dashLine, RULE].filter(Boolean).join("\n");
   const lines = [head];
   let hidden = 0;

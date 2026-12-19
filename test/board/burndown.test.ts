@@ -18,7 +18,7 @@ describe("burndownLine", () => {
     { id: "d", s: "done", doneAt: NOW - 3 * H, n: "🤖 closed by the auto-decider (card x): obsolete" },
     { id: "e", s: "done", doneAt: String(NOW - 4 * H), n: "receipt" },
     { id: "f", s: "done", doneAt: NOW - 40 * H },
-    { id: "h", s: "backlog", risk: "crown", created: NOW - 50 * H },
+    { id: "h", s: "backlog", risk: "copytrade", created: NOW - 50 * H },
     { id: "g", s: "running", hist: [{ cts: 1 }, { cts: 2 }, { cts: 3 }, { cts: 4 }, { cts: NOW - H }] },
   ];
   test("counts created, done, size and gate holds", () => {

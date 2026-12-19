@@ -5,7 +5,7 @@
 ## Summary
 
 - **Source modules:** 225
-- **Internal dependency edges:** 625
+- **Internal dependency edges:** 620
 - **Circular dependency SCCs:** 0
 - **Files > 500 lines:** 46
 
@@ -13,17 +13,17 @@
 
 | Cluster | Modules | Total Lines |
 |---|---:|---:|
-| `src` | 5 | 10976 |
+| `src` | 5 | 10960 |
 | `src/ask` | 21 | 6716 |
-| `src/board` | 25 | 9112 |
+| `src/board` | 25 | 9100 |
 | `src/channels` | 12 | 3007 |
 | `src/core` | 5 | 3902 |
 | `src/format` | 18 | 3970 |
 | `src/jobs` | 25 | 8012 |
 | `src/machines` | 9 | 4493 |
-| `src/main` | 5 | 1714 |
+| `src/main` | 5 | 1713 |
 | `src/mirror` | 12 | 3462 |
-| `src/ops` | 18 | 4040 |
+| `src/ops` | 18 | 4032 |
 | `src/pfeed` | 10 | 1729 |
 | `src/providers` | 14 | 2844 |
 | `src/router` | 10 | 3605 |
@@ -50,7 +50,7 @@ None (0 strongly connected components of size > 1).
 | `src/core/redact.ts` | 9 | 1 | 679 |
 | `src/mirror/hostlabel.ts` | 9 | 1 | 73 |
 | `src/security/secrets.ts` | 9 | 1 | 76 |
-| `src/board/needsyou.ts` | 8 | 6 | 960 |
+| `src/board/needsyou.ts` | 8 | 5 | 957 |
 | `src/core/model-resolver.ts` | 8 | 0 | 632 |
 | `src/jobs/heartbeat.ts` | 8 | 6 | 659 |
 | `src/providers/shortage.ts` | 8 | 0 | 12 |
@@ -60,12 +60,12 @@ None (0 strongly connected components of size > 1).
 
 | Module | Fan-Out | Fan-In | Lines |
 |---|---:|---:|---:|
-| `src/main.ts` | 152 | 0 | 9552 |
-| `src/board/masterqueue-render.ts` | 21 | 1 | 821 |
+| `src/main.ts` | 151 | 0 | 9536 |
+| `src/board/masterqueue-render.ts` | 20 | 1 | 818 |
 | `src/mirror/mirror.ts` | 17 | 2 | 1758 |
 | `src/http.ts` | 13 | 3 | 713 |
-| `src/board/stackqueue.ts` | 12 | 2 | 416 |
 | `src/format/outbound.ts` | 12 | 3 | 650 |
+| `src/board/stackqueue.ts` | 11 | 2 | 410 |
 | `src/jobs/omp.ts` | 11 | 3 | 1354 |
 | `src/main/pane-inspect.ts` | 11 | 1 | 381 |
 | `src/board/masterqueue.ts` | 9 | 6 | 717 |
@@ -74,20 +74,20 @@ None (0 strongly connected components of size > 1).
 | `src/board/mainblocker.ts` | 8 | 1 | 597 |
 | `src/router/stackroute.ts` | 8 | 1 | 526 |
 | `src/router/fastroute.ts` | 7 | 4 | 931 |
-| `src/board/needsyou.ts` | 6 | 8 | 960 |
+| `src/jobs/heartbeat.ts` | 6 | 8 | 659 |
 
 ## Largest Modules (> 500 Lines)
 
 | Module | Lines |
 |---|---:|
-| `src/main.ts` | 9552 |
+| `src/main.ts` | 9536 |
 | `src/mirror/mirror.ts` | 1758 |
 | `src/jobs/omp.ts` | 1354 |
 | `src/jobs/jobqueue.ts` | 1165 |
 | `src/channels/cleanup.ts` | 1069 |
 | `src/ask/ask.ts` | 1048 |
 | `src/core/session-store.ts` | 1023 |
-| `src/board/needsyou.ts` | 960 |
+| `src/board/needsyou.ts` | 957 |
 | `src/board/ownerprompts.ts` | 953 |
 | `src/router/fastroute.ts` | 931 |
 | `src/router/router.ts` | 903 |
@@ -96,7 +96,7 @@ None (0 strongly connected components of size > 1).
 | `src/voice/voicechat.ts` | 868 |
 | `src/ask/answershadow.ts` | 861 |
 | `src/core/turbo-log.ts` | 825 |
-| `src/board/masterqueue-render.ts` | 821 |
+| `src/board/masterqueue-render.ts` | 818 |
 | `src/ops/tailscale-serve.ts` | 808 |
 | `src/skilleval/loop.ts` | 803 |
 | `src/runtime/observability-http.ts` | 786 |
@@ -123,6 +123,6 @@ None (0 strongly connected components of size > 1).
 | `src/format/links.ts` | 546 |
 | `src/machines/run-turn.machine.ts` | 538 |
 | `src/security/secretdrop.ts` | 532 |
-| `src/main/card-ask.ts` | 527 |
+| `src/main/card-ask.ts` | 526 |
 | `src/router/stackroute.ts` | 526 |
 | `src/ask/decider.ts` | 514 |

@@ -65,7 +65,6 @@ import { listPosted } from "../gate/queue.ts";
 import { editReopening, goneOrRetry, JANITOR_LINES, messageRef, readJanitorState, runButtonJanitor, strippedRows, TEST_CLOSE_REASON, THREAD_ARCHIVED, withLine } from "./ask/buttonjanitor.ts";
 import { addStackJobs, isStackJobLive, readStackJobs, type StackJobRecord } from "./mirror/stackjobs.ts";
 import { clearStaleButtonTap, clearStaleModalTap, filledRepeatMessageIds } from "./ask/stalebutton.ts";
-import { CROWN_PREFIX, CrownLogin } from "./ops/crownlogin.ts";
 import { feedFetchGone, PersonalFeed, PFEED_BUTTON_PREFIX, PFEED_MODAL_PREFIX, type FeedChannel } from "./ops/personalfeed.ts";
 import { AAR_PREFIX, AarProposalQueue, DAILY_AAR_POST_RE, type AarChannel } from "./ops/aar-queue.ts";
 import { FeedStore } from "./pfeed/store.ts";
@@ -5929,7 +5928,6 @@ client.once(Events.ClientReady, (c) => {
   }, STACK_SUBQUEUE_REFRESH_MS);
   personalFeed?.start();
   aarQueue.start();
-  if (CONFIG.features.crownLogin) setInterval(() => void crownLogin.tick().catch((e) => log(`crown tick: ${(e as Error).message}`)), 10 * 60_000);
   setTimeout(() => void limitWatch.tick().catch((e) => log(`limitwatch: ${(e as Error).message}`)), 20_000);
   setInterval(() => void limitWatch.tick().catch((e) => log(`limitwatch: ${(e as Error).message}`)), LIMIT_TICK_MS);
   setInterval(() => void approvals.tick().catch((e) => log(`approvals error: ${(e as Error).message}`)), 2_000);
@@ -7965,14 +7963,6 @@ async function handleApproveButton(i: ButtonInteraction): Promise<void> {
   await i.followUp({ content: text, ...QUIET });
 }
 
-const crownLogin = new CrownLogin(
-  async () => {
-    const ch = FIRSTMATE_CHANNEL_ID ? await client.channels.fetch(FIRSTMATE_CHANNEL_ID).catch(() => null) : null; // FIRSTMATE channel
-    return ch?.isSendable() ? ch : null;
-  },
-  (id) => id === OWNER_ID,
-  log,
-);
 // Personal email + calendar feeds (card personal-email-feed, docs/designs/personal-email-feed.md): off without config.personalFeed.
 const PFEED_CFG = CONFIG.personalFeed;
 const personalFeed = PFEED_CFG
@@ -8168,7 +8158,6 @@ const STAT_COMMANDS: (ApplicationCommandDataResolvable & { name: string })[] = [
         options: [{ type: ApplicationCommandOptionType.String as const, name: "blind", description: "Blind or room, e.g. office, living room, master bedroom 2 (default: all)", required: false, max_length: 60 }],
       },
       { name: "radio", description: "Lofi Radio status and recent log" },
-      { name: "crown", description: "Market Newsletter open and closed trades" },
       { name: "updates", description: "Pending repo and AUR updates (list only)" },
       { name: "mac", description: "Is the Mac reachable, uptime and battery" },
       { name: "automations", description: "All timers (rig + RemoteVPS): next/last run, result; Run now / Pause / Resume" },
@@ -8523,7 +8512,6 @@ async function handleStatCommand(i: ChatInputCommandInteraction): Promise<void> 
       : name === "remind" ? await rig.remind(i.options.getString("what", true))
       : name === "nest" ? await rig.nest()
       : name === "radio" ? await rig.radio((s) => redact(s).text)
-      : name === "crown" ? await rig.crown()
       : name === "updates" ? await rig.updates()
       : name === "mac" ? await rig.mac()
       : await rigReport(name as StatKind);
@@ -8835,10 +8823,6 @@ client.on(Events.InteractionCreate, (i) => {
   }
   if (i.isButton() && i.customId.startsWith(AAR_PREFIX)) {
     aarQueue.onButton(i).catch((e) => void tapFailed(i, "aar-button", e, log));
-    return;
-  }
-  if ((i.isButton() || i.isModalSubmit()) && i.customId.startsWith(CROWN_PREFIX)) {
-    (i.isButton() ? crownLogin.onButton(i) : crownLogin.onModal(i as ModalSubmitInteraction)).catch((e) => log(`crown-login error: ${(e as Error).message}`));
     return;
   }
   if (i.isButton() && i.customId.startsWith(RESUME_PREFIX)) {

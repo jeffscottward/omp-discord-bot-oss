@@ -438,8 +438,8 @@ class AutogrindBlockedResumeTests(unittest.TestCase):
             why = AG.skip_reason(c_g, {**self.base_ctx, **extra_ctx, "taskText": GOOD_TASK})
             self.assertIsNotNone(why, msg=f"{label} should be skipped")
 
-        # All 6 hard owner gates + engine-deploy + crown
-        for risk in ("orders", "arming", "risk-settings", "money", "secrets", "destructive", "paid-cost", "engine-deploy", "crown"):
+        # All 6 hard owner gates + engine-deploy
+        for risk in ("orders", "arming", "risk-settings", "money", "secrets", "destructive", "paid-cost", "engine-deploy"):
             c_r, _ = self._transient_card(cid=f"c-{risk}", extra_card={"risk": risk})
             why = AG.skip_reason(c_r, {**self.base_ctx, "taskText": GOOD_TASK})
             self.assertIsNotNone(why, msg=f"risk={risk} must skip")

@@ -167,7 +167,7 @@ async function main() {
     }
   }
 
-  // --dead-controls: Stop of a job not in the saved queue, ps of a pane herdr no longer lists, Crown login while Crown is OFF.
+  // --dead-controls: Stop of a job not in the saved queue, ps of a pane herdr no longer lists.
   let deadControl: ((id: string, at: number, text: string) => boolean) | undefined;
   if (process.argv.includes("--dead-controls")) {
     const live = new Set(loadQueueState(STATE_DIR).jobs.map((j) => String(j.id)));
@@ -175,7 +175,6 @@ async function main() {
     if (panesOut.exitCode !== 0) throw new Error("herdr pane list failed: no pane state, no dead controls");
     const panes = new Set([...panesOut.stdout.toString().matchAll(/"pane_id":"([^"]+)"/g)].map((x) => x[1]!));
     if (!panes.size) throw new Error("herdr listed no panes: dead-control check stopped (fail closed)");
-    const crownOff = (() => { try { return readFileSync(join(process.env.HOME!, ".config", "crown", "enabled"), "utf8").trim() === "off"; } catch { return false; } })();
     // A job-route menu lives in bot memory only: one posted before the bot's last start is dead.
     const started = Date.parse(Bun.spawnSync(["systemctl", "--user", "show", "omp-discord-bot", "-p", "ActiveEnterTimestamp", "--value"]).stdout.toString().trim());
     deadControl = (id, at, text) => {
@@ -191,7 +190,6 @@ async function main() {
           return !(e && typeof e === "object" && "expiresAt" in e && typeof e.expiresAt === "number" && e.expiresAt >= Date.now());
         } catch { return true; }
       }
-      if (k === "crownlogin") return crownOff;
       // Owner 2026-11-15: copy blocks and old blinds panels older than a day are dead copies (posted again when needed).
       // A pane Stop is never aged out: the pane may run a long job (checked above against herdr only).
       if (["fm-send", "blind"].includes(k!) && Date.now() - at > 86_400_000) return true;

@@ -197,7 +197,7 @@ What it does, in order (it is safe to run again; it never overwrites existing co
 `alertChannels`, `alertsChannelId`, `firstmateChannelId`, `voiceChannelId`, `voiceTranscriptChannelId`,
 `longJobsChannelId`, `radioChannelId`, `localModelChannelId`, `localOmpChannelId`, `localOmpTools`, `mirror {categories {local, peer, archive}, peers [{machine, ssh, herdr}]}`,
 `dashboardUrl`, `fmDir`, `hostLabel`, `workingEmoji`, `heeler {host, redirect}`, `optionalCommands`,
-`features {crownLogin}`. Leave `optionalCommands` empty and `crownLogin` false: those are the owner's own
+`features {retiredLogin}`. Leave `optionalCommands` empty and `retiredLogin` false: those are the owner's own
 hardware and accounts (see docs/FEATURES.md, "Owner-only pieces"). `fmDir` must be the same folder as `FM_DIR`
 in `kit.env`.
 

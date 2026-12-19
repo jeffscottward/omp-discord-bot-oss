@@ -5,4 +5,4 @@ test("vertex word beats card area", () => { expect(ruleRoute("Why is the trading
 test("vertex beats financial tie", async () => { expect((await routeMessage("trading card vertex phases, buy 10 shares", {} as any, cfg)).stack).toBe("vertex"); });
 test("vertex beats inherit and channel", () => { expect(ruleRoute("vertex portfolio url?", { inherited: "trading", channelId: "T" } as any, cfg).decision?.stack).toBe("vertex"); });
 test("stack prefix still wins", () => { expect(ruleRoute("stack:trading vertex stuff", {} as any, cfg).decision?.stack).toBe("trading"); });
-test("no vertex word unchanged", () => { expect(ruleRoute("crown copy trade", { inherited: "trading" } as any, cfg).decision?.stack).toBe("trading"); });
+test("no vertex word unchanged", () => { expect(ruleRoute("copy trading trade", { inherited: "trading" } as any, cfg).decision?.stack).toBe("trading"); });

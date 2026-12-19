@@ -6,27 +6,27 @@ runtime, not only through text rules and skip regexes.
 
 Profiles:
   - off: no isolation (default for manual interactive fm-spawn).
-  - autogrind: strips all RemoteVPS, exec-node, IBKR, broker, engine, and Crown SSH aliases/keys plus
+  - autogrind: strips all RemoteVPS, exec-node, IBKR, broker, and engine SSH aliases/keys plus
     broker/arm/trading-write credentials and env vars. Preserves git/code SSH aliases (gitlab-rig, github-liftgpt,
     etc.), Mac dual-machine SSH aliases (omarchy-mac, mac-dev, macbook) and their key (id_ed25519_teleport) per
     owner decision 2026-12-10 (card fm-isolate-allow-omarchy-mac), and the read-only Vertex UI viewer
     (~/.config/vertex/agent-viewer.env).
   - service-deploy: for owner-released non-engine RemoteVPS service deploys (risk=service-deploy, autostart=1,
     outside market hours). Keeps the plain `remotevps` SSH host block and `id_ed25519_remotevps`, while still
-    stripping `remotevps-ibkrmon-*`, exec-node, IBKR, broker, and Crown SSH aliases/keys/credentials/env vars. Also
+    stripping `remotevps-ibkrmon-*`, exec-node, IBKR, and broker SSH aliases/keys/credentials/env vars. Also
     binds only `~/.local/state/vertex-web-restart.lock` and `~/.local/state/vertex-nautilus-worker.pause` read-write
     under read-only `~/.local/state` (card fm-isolate-service-deploy-restart-lock).
   - ingest-install: for rig OpenBB research-ingest installs (risk=ingest-install; owner 2026-11-26, card
     fm-isolate-rig-ingest-profile). Same SSH rules as service-deploy (plain `remotevps` kept to read the deployed
     SHA and the overdue journal), plus `~/.config/vertex/openbb.env` and `openbb-key` (the research ingest key that
     infra/openbb/rig/install.sh checks and vertex-openbb-run reads). Every other Vertex file and every broker,
-    IBKR, exec-node, engine and Crown credential stays masked; the autogrind CLI blocklist stays in force.
+    IBKR, exec-node, and engine credential stays masked; the autogrind CLI blocklist stays in force.
 
 Two layers work together:
   1. Generated sanitized ssh_config + PATH shims (ssh, scp, sftp, rsync, disabled trading CLIs) + GIT_SSH_COMMAND /
      RSYNC_RSH + environment scrubbing. Works everywhere, including CI containers without user namespaces.
   2. Bubblewrap (`bwrap`) mount-namespace isolation when available (active on omarchy-rig): bind-mounts the
-     sanitized ssh_config over ~/.ssh/config, masks blocked SSH keys, ~/.ssh/config.* backups, and broker/arm/Crown
+     sanitized ssh_config over ~/.ssh/config, masks blocked SSH keys, ~/.ssh/config.* backups, and broker/arm
      credential files/directories, and scrubs blocked env vars for OMP and every tool/subagent it spawns.
 """
 
@@ -59,24 +59,23 @@ RISK_PROFILES = {"service-deploy": "service-deploy", "ingest-install": "ingest-i
 
 # Host/alias patterns stripped from ~/.ssh/config and rejected by ssh/scp/sftp/rsync shims.
 # Owner decision 2026-12-10 (card fm-isolate-allow-omarchy-mac): Mac aliases (omarchy-mac, mac-dev, macbook) and
-# id_ed25519_teleport are permitted for dual-machine sync; RemoteVPS/exec-node/IBKR/broker/engine/Crown stay blocked.
+# id_ed25519_teleport are permitted for dual-machine sync; RemoteVPS/exec-node/IBKR/broker/engine stay blocked.
 AUTOGRIND_BLOCKED_HOST_RE = re.compile(
-    r"(?:quant[-_]?vps|exec[-_]?node|execnode|ibkr|ibkrmon|broker|vertex[-_]?engine|crown)",
+    r"(?:quant[-_]?vps|exec[-_]?node|execnode|ibkr|ibkrmon|broker|vertex[-_]?engine)",
     re.I,
 )
 SERVICE_DEPLOY_BLOCKED_HOST_RE = re.compile(
-    r"(?:quant[-_]?vps[-_.]?(?:ibkr|exec|broker|engine)|exec[-_]?node|execnode|ibkr|ibkrmon|broker|vertex[-_]?engine"
-    r"|crown)",
+    r"(?:quant[-_]?vps[-_.]?(?:ibkr|exec|broker|engine)|exec[-_]?node|execnode|ibkr|ibkrmon|broker|vertex[-_]?engine)",
     re.I,
 )
 
 # SSH private/public key filenames masked in ~/.ssh/ and rejected on `-i` / IdentityFile.
 AUTOGRIND_BLOCKED_KEY_RE = re.compile(
-    r"(?:quant[-_]?vps|ibkr|broker|exec[-_]?node|execnode|vertex[-_]?engine|crown)",
+    r"(?:quant[-_]?vps|ibkr|broker|exec[-_]?node|execnode|vertex[-_]?engine)",
     re.I,
 )
 SERVICE_DEPLOY_BLOCKED_KEY_RE = re.compile(
-    r"(?:ibkr|broker|exec[-_]?node|execnode|vertex[-_]?engine|crown)",
+    r"(?:ibkr|broker|exec[-_]?node|execnode|vertex[-_]?engine)",
     re.I,
 )
 
@@ -89,7 +88,7 @@ VERTEX_CONFIG_PROFILE_ALLOWLIST = {
 
 # Top-level ~/.config entries whose files/directories are masked in isolated profiles.
 BLOCKED_CONFIG_TOP_RE = re.compile(
-    r"^(?:ibkr|broker|alpaca|schwab|tradier|tws|quant[-_]?vps|exec[-_]?node|crown-cli)(?:[._-].*)?$",
+    r"^(?:ibkr|broker|alpaca|schwab|tradier|tws|quant[-_]?vps|exec[-_]?node)(?:[._-].*)?$",
     re.I,
 )
 BLOCKED_CONFIG_EXACT_FILES = (
@@ -145,10 +144,10 @@ FIRSTMATE_TRAILDEPOT_SECRETS_REL = os.path.join("Github", "tools", "firstmate-da
 BLOCKED_ENV_RE = re.compile(
     r"^(?:"
     r"SSH_AUTH_SOCK"
-    r"|(?:IBKR|IB|TWS|ALPACA|BROKER|SCHWAB|TRADIER|POLYGON|REMOTEVPS|REMOTE_VPS|EXEC_NODE|CROWN)_.*"
+    r"|(?:IBKR|IB|TWS|ALPACA|BROKER|SCHWAB|TRADIER|POLYGON|REMOTEVPS|REMOTE_VPS|EXEC_NODE)_.*"
     r"|VERTEX_(?:ARM|BROKER|IBKR|AUTOPILOT|AGENT_WRITE|WRITE_KEY|DEPLOY_STATUS_TOKEN"
     r"|DRIVER_KEY|GOLIVE_KEY|MARKET_NOTES_KEY|OPENBB_KEY|SECTOR_ROTATION_KEY).*"
-    r"|.*_(?:BROKER|IBKR|ALPACA|CROWN|EXEC_NODE|REMOTEVPS)_(?:KEY|TOKEN|SECRET|PASS|PASSWORD|CRED|ACCOUNT|HOST|URL)"
+    r"|.*_(?:BROKER|IBKR|ALPACA|EXEC_NODE|REMOTEVPS)_(?:KEY|TOKEN|SECRET|PASS|PASSWORD|CRED|ACCOUNT|HOST|URL)"
     r")$",
     re.I,
 )
@@ -169,12 +168,9 @@ STATIC_SCRUB_ENV_VARS = (
     "VERTEX_DEPLOY_STATUS_TOKEN",
     "REMOTEVPS_HOST",
     "REMOTEVPS_SSH_KEY",
-    "CROWN_SESSION",
-    "CROWN_TOKEN",
 )
 
 DISABLED_TOOLS_COMMON = (
-    "crown",
     "vertex-ibkr-auth-check",
 )
 DISABLED_TOOLS_AUTOGRIND_EXTRA = (
@@ -559,11 +555,11 @@ def _block_is_blocked(header_kind: str, header_val: str, directives: list[tuple[
 
 def _deny_header(profile: str) -> str:
     if profile in REMOTEVPS_PROFILES:
-        pats = "remotevps-ibkrmon-* *exec-node* *execnode* *ibkr* *broker* *crown*"
-        desc = "IBKR/exec-node/broker/Crown aliases blocked"
+        pats = "remotevps-ibkrmon-* *exec-node* *execnode* *ibkr* *broker*"
+        desc = "IBKR/exec-node/broker aliases blocked"
     else:
-        pats = "remotevps remotevps-* *remote-vps* *exec-node* *execnode* *ibkr* *broker* *crown*"
-        desc = "RemoteVPS/exec-node/IBKR/broker/Crown aliases blocked"
+        pats = "remotevps remotevps-* *remote-vps* *exec-node* *execnode* *ibkr* *broker*"
+        desc = "RemoteVPS/exec-node/IBKR/broker aliases blocked"
     return (
         f"# Generated by fm_isolate (profile: {profile}) — {desc}.\n"
         f"Host {pats}\n"
@@ -705,7 +701,7 @@ def collect_masked_paths(
         add_file_if_exists(idf)
         add_file_if_exists(idf + ".pub")
 
-    # 2. ~/.config broker/arm/Crown/Vertex-write credentials (fail-closed inside ~/.config/vertex/)
+    # 2. ~/.config broker/arm/Vertex-write credentials (fail-closed inside ~/.config/vertex/)
     cfg_dir = os.path.join(home, ".config")
     if os.path.isdir(cfg_dir):
         for exact in BLOCKED_CONFIG_EXACT_FILES:

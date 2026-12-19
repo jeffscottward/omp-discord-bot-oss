@@ -181,9 +181,8 @@ function withHome<T>(o: { counts: boolean; downAgeMin: number }, fn: () => T): T
   if (o.counts) writeFileSync(join(bots, "counts.json"), JSON.stringify({ running: 14, scheduled: 9, down: 6 }));
   const units = [{ card: "unit-a", state: "healing" }, { card: "need-wait", state: "needs you" }, { card: "unit-c", state: "needs you" }, { card: "unit-d", state: "blocked" }, { card: "unit-e", state: "needs a check" }];
   writeFileSync(join(bots, "down.json"), JSON.stringify({ at: new Date(NOW - o.downAgeMin * MIN).toISOString(), units }));
-  const prev = { HOME: process.env.HOME, CROWN: process.env.CROWN_SWITCH_FILE };
+  const prev = { HOME: process.env.HOME };
   process.env.HOME = home;
-  process.env.CROWN_SWITCH_FILE = join(home, "crown-enabled");
   // Without providers (the default) every Discord message link is a live owner step and every channel id links.
   setOwnerStepSource(null);
   setMentionCheck(null);
@@ -193,8 +192,6 @@ function withHome<T>(o: { counts: boolean; downAgeMin: number }, fn: () => T): T
     setMentionCheck(null);
     if (prev.HOME === undefined) delete process.env.HOME;
     else process.env.HOME = prev.HOME;
-    if (prev.CROWN === undefined) delete process.env.CROWN_SWITCH_FILE;
-    else process.env.CROWN_SWITCH_FILE = prev.CROWN;
     rmSync(home, { recursive: true, force: true });
   }
 }
@@ -204,7 +201,7 @@ function renderGolden(): string {
   const out: string[] = ["# 📋 Master queue golden text (test/masterqueue.snapshot.test.ts). Generated; never edit by hand.", "# Change it only with an owner OK: docs/master-queue-spec.md, section \"Changing the text\".", ""];
   const pages = (title: string, ps: string[]) => ps.forEach((p, i) => out.push(`===== ${title}, message ${i + 1} of ${ps.length} =====`, p, ""));
   withHome({ counts: true, downAgeMin: 2 }, () => {
-    const rows = [...botRows(LIVE, DONE, NOW, RES, CARDS, DASH), ...cardRows(CARDS, RECEIPTS, NOW, DASH, RES, ANSWERED), ...needsRows(CARDS, NOW, DASH, MENUS, true)];
+    const rows = [...botRows(LIVE, DONE, NOW, RES, CARDS, DASH), ...cardRows(CARDS, RECEIPTS, NOW, DASH, RES, ANSWERED), ...needsRows(CARDS, NOW, DASH, MENUS)];
     pages("full board", renderMasterPages(rows, NOW, DASH, 1900, GEAR, NOTICE(), [], SUMMARY()));
     pages("full board (running expanded)", renderMasterPages(rows, NOW, DASH, 1900, GEAR, NOTICE(), [], SUMMARY(), "", { runningExpanded: true }));
     pages("full board (queued expanded)", renderMasterPages(rows, NOW, DASH, 1900, GEAR, NOTICE(), [], SUMMARY(), "", { queuedExpanded: true }));
@@ -214,7 +211,7 @@ function renderGolden(): string {
   });
   withHome({ counts: false, downAgeMin: 30 }, () => {
     setMentionCheck((id) => id !== DEAD);
-    const rows = [...botRows(EDGE_LIVE, EDGE_DONE, NOW, EDGE_RES, EDGE_CARDS, ""), ...cardRows(EDGE_CARDS, EDGE_RECEIPTS, NOW, "", EDGE_RES), ...needsRows(EDGE_CARDS, NOW, "", [], true)];
+    const rows = [...botRows(EDGE_LIVE, EDGE_DONE, NOW, EDGE_RES, EDGE_CARDS, ""), ...cardRows(EDGE_CARDS, EDGE_RECEIPTS, NOW, "", EDGE_RES), ...needsRows(EDGE_CARDS, NOW, "", [])];
     pages("edge board (no dashboard, deleted channels, no bots counts)", renderMasterPages(rows, NOW, "", 1900, GEAR, "", []));
   });
   out.push(

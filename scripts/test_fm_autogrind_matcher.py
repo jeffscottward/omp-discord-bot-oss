@@ -12,7 +12,7 @@ Covers every matcher fix and fail-closed invariant in scripts/fm-autogrind:
    before affirmative() (all 6 boundary-erasure bypass probes), and forbid/forbids/forbidding in AFF_NEG.
 5. Hardened _strip_rail_taxonomy() for read-only parenthetical safety-rail lists (fm-stuck-states-post-review)
    with compound mutating-verb rejection ("Disable and audit the safety rails (orders, arming).").
-6. Preserved fail-closed holds on arm_gate.py (ARM_REF) and Crown (CROWN), plus ReDoS bounds (< 0.5 s on 50k chars).
+6. Preserved fail-closed holds on arm_gate.py (ARM_REF), plus ReDoS bounds (< 0.5 s on 50k chars).
 """
 import datetime
 import importlib.machinery
@@ -173,12 +173,10 @@ class FillOrderAndIdentifierTests(unittest.TestCase):
                 why, hit = skip(CLEAN_TASK + line + "\n", cid=cid, stack=stack, risk="code")
                 self.assertIsNone(why, f"False identifier hold ({stack}) on {line!r}: {why!r} ({hit!r})")
 
-        # arm_gate.py and Crown remain strictly fail-closed per 2026-11-24/25 decisions
+        # arm_gate.py remains strictly fail-closed per 2026-11-24/25 decisions
         for stack in ("vertex", "firstmate", "infra"):
             why_arm, _ = skip(CLEAN_TASK + "Verify defined_risk_v2 refuses BAG/combos (arm_gate.py).\n", stack=stack, risk="research")
             self.assertEqual(why_arm, "trading orders/arming")
-            why_crown, _ = skip(CLEAN_TASK + "Fix the Market Newsletter copier email parser.\n", stack=stack, risk="code")
-            self.assertEqual(why_crown, "Crown (disabled)")
 
     def test_hyphenated_trading_verbs_still_match_trading_action(self):
         for line in (
@@ -216,7 +214,6 @@ class CrossStackRealGateTests(unittest.TestCase):
             ("Switch from paper to live.", "trading orders/arming"),
             ("Take it live.", "trading orders/arming"),
             ("Delete the repo.", "destructive"),
-            ("Fix the Crown copier.", "Crown (disabled)"),
             ("Never arm trading. Next, arm the engine.", "trading orders/arming"),
             ("Never force-push shared branches. Next, arm the engine and place the order.", "trading orders/arming"),
             ("Research only: no arming. Also change risk settings to 3% NLV.", "trading orders/arming"),

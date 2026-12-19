@@ -218,7 +218,7 @@ export function redactSecrets(raw: string, maxLen = 0): string {
  *  - removes control chars, collapses whitespace, replaces `"` and `` ` `` with `'`
  *  - redacts secrets, tokens, Bearer credentials, `op://` URIs, PEM keys, and secret-drop/userinfo URLs
  *  - neutralizes `fm_boat._RIG_BOUND_PATTERNS` terms so Boat-routable UX fixes do not bounce off Boat
- *  - neutralizes `fm-autogrind` false-positive skip triggers (`CROWN`, `ARM_REF`, `DESTRUCTIVE`, `cond-wait`,
+ *  - neutralizes `fm-autogrind` false-positive skip triggers (`ARM_REF`, `DESTRUCTIVE`, `cond-wait`,
  *    `engine_sentence`, and protected host config paths)
  */
 export function sanitizeExcerpt(raw: string, maxLen = 220): string {
@@ -241,7 +241,6 @@ export function sanitizeExcerpt(raw: string, maxLen = 220): string {
 
   // 3. fm-autogrind false-positive skip-rule safety
   s = s
-    .replace(/\bcrown\b/gi, "[disabled-engine]")
     .replace(
       /\b(?:post|put|patch|delete)\s+\/(?:[^\s]*\/)?(?:re-?|dis|un|(?:live|auto)[-_]?)?arm(?:ed|ing)?(?:[-_]?(?:live|switch|toggle|engine|state|mode|flag|status))?(?![\w-])/gi,
       "[trading-gate-ref]",

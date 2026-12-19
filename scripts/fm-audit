@@ -950,7 +950,7 @@ def read_skips():
 def buckets(items, found, ctx, skips):
     """Card fm-stuck-states-forensic (owner acceptance rule): every open card in one bucket with its reason.
     running = a live job; moving = this run moves it (plan/flow) or it is planned with no skip; gated = one named gate
-    with a trigger (time, window, boot, blockers, Crown, an fm-autogrind skip reason); asked = an owner question or
+    with a trigger (time, window, boot, blockers, an fm-autogrind skip reason); asked = an owner question or
     step; unclassified = none of these (fm-audit alerts after 30 min). Scope: planned, partial, blocked, running,
     waiting, open, and backlog p0/p1."""
     now = ctx["now"]

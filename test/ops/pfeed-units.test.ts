@@ -386,7 +386,7 @@ describe("mail redaction (fixtures)", () => {
   test("secret mail detection", () => {
     expect(isSecretMail("Your verification code", "", "x.com", [])).toBe(true);
     expect(isSecretMail("Hi", "Your code is 123456", "x.com", [])).toBe(true);
-    expect(isSecretMail("Login", "", "newsletter.example.com", ["newsletter.example.com"])).toBe(true);
+    expect(isSecretMail("Login", "", "copytrademacro.com", ["copytrademacro.com"])).toBe(true);
     expect(isSecretMail("Code review requested", "please review", "github.com", [])).toBe(false);
   });
 });

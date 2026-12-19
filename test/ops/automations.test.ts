@@ -14,14 +14,14 @@ const timers = [
   show({ Id: "market-watch-bot.timer", Description: "MW", UnitFileState: "enabled", ActiveState: "active", SubState: "waiting", Unit: "market-watch-bot.service", FragmentPath: "/home/u/.config/systemd/user/market-watch-bot.timer" }),
   show({ Id: "harness-watch.timer", UnitFileState: "enabled", ActiveState: "active", SubState: "waiting", Unit: "harness-watch.service", FragmentPath: "/home/u/.config/systemd/user/harness-watch.timer" }),
   show({ Id: "weekly-update.timer", UnitFileState: "enabled", ActiveState: "active", SubState: "waiting", Unit: "weekly-update.service", FragmentPath: "/home/u/.config/systemd/user/weekly-update.timer" }),
-  show({ Id: "crown-sync-fast.timer", UnitFileState: "disabled", ActiveState: "inactive", SubState: "dead", Unit: "crown-sync-fast.service", FragmentPath: "/home/u/.config/systemd/user/crown-sync-fast.timer" }),
+  show({ Id: "leaps-sync-fast.timer", UnitFileState: "disabled", ActiveState: "inactive", SubState: "dead", Unit: "leaps-sync-fast.service", FragmentPath: "/home/u/.config/systemd/user/leaps-sync-fast.timer" }),
   show({ Id: "systemd-tmpfiles-clean.timer", UnitFileState: "static", ActiveState: "active", SubState: "waiting", Unit: "systemd-tmpfiles-clean.service", FragmentPath: "/usr/lib/systemd/user/systemd-tmpfiles-clean.timer" }),
 ].join("\n\n");
 const svcs = [
   show({ Id: "market-watch-bot.service", ActiveState: "inactive", Result: "success", ExecMainStatus: "0", ExecMainExitTimestamp: "Mon 2026-10-19 10:55:00 EDT" }),
   show({ Id: "harness-watch.service", ActiveState: "failed", Result: "exit-code", ExecMainStatus: "2" }),
   show({ Id: "weekly-update.service", ActiveState: "inactive", Result: "success", ExecMainStatus: "0", ExecMainExitTimestamp: "" }),
-  show({ Id: "crown-sync-fast.service", ActiveState: "inactive", Result: "success", ExecMainStatus: "0" }),
+  show({ Id: "leaps-sync-fast.service", ActiveState: "inactive", Result: "success", ExecMainStatus: "0" }),
   show({ Id: "systemd-tmpfiles-clean.service", ActiveState: "inactive", Result: "success", ExecMainStatus: "0" }),
 ].join("\n\n");
 const out = `${list}\n\n@@@\n${timers}\n\n@@@\n${svcs}\n`;
@@ -30,17 +30,17 @@ const by = (n: string) => rig.find((t) => t.timer === n)!;
 
 describe("parseCollect", () => {
   test("reads every timer with service, times, result and OS flag", () => {
-    expect(rig.map((t) => t.timer)).toEqual(["crown-sync-fast.timer", "harness-watch.timer", "market-watch-bot.timer", "systemd-tmpfiles-clean.timer", "weekly-update.timer"]);
+    expect(rig.map((t) => t.timer)).toEqual(["harness-watch.timer", "leaps-sync-fast.timer", "market-watch-bot.timer", "systemd-tmpfiles-clean.timer", "weekly-update.timer"]);
     const mw = by("market-watch-bot.timer");
     expect(mw).toMatchObject({ service: "market-watch-bot.service", next: now + 60_000, last: now - 240_000, exit: 0, os: false });
     expect(by("systemd-tmpfiles-clean.timer").os).toBe(true);
     // A disabled timer that is not in list-timers still shows (so Resume is reachable).
-    expect(by("crown-sync-fast.timer").next).toBeUndefined();
+    expect(by("leaps-sync-fast.timer").next).toBeUndefined();
   });
   test("states", () => {
     expect(state(by("market-watch-bot.timer"))).toBe("ok");
     expect(state(by("harness-watch.timer"))).toBe("failed");
-    expect(state(by("crown-sync-fast.timer"))).toBe("paused");
+    expect(state(by("leaps-sync-fast.timer"))).toBe("paused");
     expect(state(by("weekly-update.timer"))).toBe("none");
   });
   test("survives broken list JSON", () => {
@@ -51,7 +51,7 @@ describe("parseCollect", () => {
 describe("safety", () => {
   test("trading units and everything on the RemoteVPS need a confirm", () => {
     expect(isTrading(by("market-watch-bot.timer"))).toBe(true);
-    expect(isTrading(by("crown-sync-fast.timer"))).toBe(true);
+    expect(isTrading(by("leaps-sync-fast.timer"))).toBe(true);
     expect(isTrading({ host: "rig", timer: "ibkr-x.timer", service: "ibkr-x.service" })).toBe(true);
     expect(isTrading({ host: "rig", timer: "reentry-a.timer", service: "reentry-a.service" })).toBe(true);
     expect(isTrading(by("harness-watch.timer"))).toBe(false);
@@ -68,7 +68,7 @@ describe("safety", () => {
   test("commands", () => {
     expect(command(by("harness-watch.timer"), "run")).toEqual(["start", "--no-block", "harness-watch.service"]);
     expect(command(by("harness-watch.timer"), "pause")).toEqual(["disable", "--now", "harness-watch.timer"]);
-    expect(command(by("crown-sync-fast.timer"), "resume")).toEqual(["enable", "--now", "crown-sync-fast.timer"]);
+    expect(command(by("leaps-sync-fast.timer"), "resume")).toEqual(["enable", "--now", "leaps-sync-fast.timer"]);
     const noInstall: Timer = { ...by("harness-watch.timer"), timer: "x-static.timer", unitFile: "static" };
     expect(command(noInstall, "pause")).toEqual(["stop", "x-static.timer"]);
     expect(command(noInstall, "resume")).toEqual(["start", "x-static.timer"]);
@@ -87,7 +87,7 @@ describe("formatting", () => {
     const all = msgs.join("\n");
     expect(all).toContain("❌ **harness-watch** · next <t:");
     expect(all).toContain("exit-code, exit 2");
-    expect(all).toContain("⏸️ **crown-sync-fast** · paused");
+    expect(all).toContain("⏸️ **leaps-sync-fast** · paused");
     expect(all).toContain("🐧 OS timers (1, read-only): systemd-tmpfiles-clean");
     expect(all).toContain("⚠️ Could not read timers: ssh: timeout");
     expect(all).not.toContain("|");

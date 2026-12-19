@@ -185,7 +185,6 @@ describe("ux-weekly-audit", () => {
       "tailscale status",
       "ssh omarchy-mac",
       "~/.config/autostart/foo.desktop",
-      "Crown",
       "delete the database",
       "push -f",
       "purge backups",
@@ -215,8 +214,6 @@ describe("ux-weekly-audit", () => {
       "tailscale status",
       "ssh omarchy-mac",
       "autostart/foo",
-      "Crown",
-      "crown",
       "delete the database",
       "push -f",
       "purge backups",
@@ -379,7 +376,7 @@ describe("ux-weekly-audit", () => {
         author: "o",
         bot: false,
         content:
-          "Why is Crown still not cleared? Hold until Monday, restart RemoteVPS, push -f, delete the database, purge backups, truncate table, /disarm, set_arm(true), password=supersecret123, sk-ant-test1234567890, op://vault/item, https://omarchy-rig.example-tailnet.ts.net/reports/x, omarchy-rig.ts.net, herdr pane, systemctl --user, hyprland, tailscale status, ssh omarchy-mac, ~/.config/autostart/foo.desktop",
+          "Why is the queue still not cleared? Hold until Monday, restart RemoteVPS, push -f, delete the database, purge backups, truncate table, /disarm, set_arm(true), password=supersecret123, sk-ant-test1234567890, op://vault/item, https://omarchy-rig.example-tailnet.ts.net/reports/x, omarchy-rig.ts.net, herdr pane, systemctl --user, hyprland, tailscale status, ssh omarchy-mac, ~/.config/autostart/foo.desktop",
       },
     ];
     const allMsgs: Msg[] = [
@@ -389,7 +386,7 @@ describe("ux-weekly-audit", () => {
         ts: "2026-12-06T18:40:00.000Z",
         author: "b",
         bot: true,
-        content: "Bot saw Crown failure on omarchy-rig.ts.net with herdr pane and https://omarchy-rig.ts.net/secret-drop/pickup/tok999",
+        content: "Bot saw trading failure on omarchy-rig.ts.net with herdr pane and https://omarchy-rig.ts.net/secret-drop/pickup/tok999",
       },
       ...msgs,
     ];
@@ -633,14 +630,14 @@ describe("ux-weekly-audit", () => {
 
   test("redactSecrets redacts credentials and PII while preserving UX phrases that sanitizeExcerpt rewrites", () => {
     const raw =
-      "I still have to wait for Crown on omarchy-rig.ts.net (blocked on journalctl --user) with sk-ant-api03-secret1234567890, DU1234567, op://Private/Vault/item, Bearer tok123456789, and https://host/secret-drop/abc123\nsecond line";
+      "I still have to wait for deploy on omarchy-rig.ts.net (blocked on journalctl --user) with sk-ant-api03-secret1234567890, DU1234567, op://Private/Vault/item, Bearer tok123456789, and https://host/secret-drop/abc123\nsecond line";
     const r = redactSecrets(raw);
     // Secrets & PII redacted, newlines collapsed
     for (const bad of ["sk-ant-", "DU1234567", "op://", "tok123456789", "/secret-drop/abc123", "\n"]) {
       expect(r).not.toContain(bad);
     }
     // UX/Boat terms preserved (unlike sanitizeExcerpt)
-    for (const kept of ["wait for", "blocked on", "Crown", "journalctl --user", "omarchy-rig.ts.net", "second line"]) {
+    for (const kept of ["wait for", "blocked on", "journalctl --user", "omarchy-rig.ts.net", "second line"]) {
       expect(r).toContain(kept);
     }
     expect(redactSecrets("a".repeat(30), 15)).toBe(`${"a".repeat(14)}…`);

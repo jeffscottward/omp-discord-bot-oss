@@ -32,7 +32,7 @@ const doneCard = { id: "ntfy-tap-discord", s: "done", t: "done card whose id end
 test("cardless stack-thread menu (<6 h) is listed under Needs you on the master queue", async () => {
   const menus = await loadOpenMenus({ asksFile: asksFile(), guildId: "g", chanInfo: threadInfo }, [doneCard] as never, undefined, now);
   expect(menus.map((m) => m.key)).toEqual(["mwgzznwt1/autostart"]);
-  const rows = needsRows([], now, "", menus, true);
+  const rows = needsRows([], now, "", menus);
   const text = renderMasterPages(rows, now, "", 1900).join("\n");
   expect(text).toContain("✍️ **Needs you** (1)");
   expect(text).toContain(`/${THREAD}/1450000000729808896`);

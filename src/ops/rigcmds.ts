@@ -1,10 +1,9 @@
 /**
  * Owner 2026-10-15: extra rig slash commands (/services /logs /disk /positions /restart /panes /net /stream
- * /remind /nest /blinds /radio /crown /updates /mac). All read-only except /restart (asks first), /remind and /blinds.
+ * /remind /nest /blinds /radio /updates /mac). All read-only except /restart (asks first), /remind and /blinds.
  * Output is plain text built from local commands; process command lines are never shown.
  */
 import { execFile } from "node:child_process";
-import { crownOn } from "./crownswitch.ts";
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -242,13 +241,6 @@ export async function radio(redact: (s: string) => string = (s) => s): Promise<s
   const state = await sh("systemctl", ["--user", "is-active", SERVICES.radio!]);
   const log = (await sh("journalctl", ["--user", "-u", SERVICES.radio!, "-n", "6", "-o", "cat", "--no-pager"])).split("\n").map((l) => l.slice(0, 140)).join("\n");
   return `📻 **Lofi Radio** ${state === "active" ? "🟢" : "🔴"} ${state}\n${block(redact(log))}`;
-}
-
-export async function crown(): Promise<string> {
-  // Crown OFF (owner 2026-11-08, card crown-all-off): show the switch state; flip it with `crown on|off` on the rig.
-  if (!crownOn()) return `👑 **Market Newsletter**\n${block(await sh("bun", [join(HOME, "Github/tools/crown-cli/crown.ts"), "status"], 45_000))}`;
-  const out = await sh("bun", [join(HOME, "Github/tools/crown-cli/crown.ts")], 45_000);
-  return `👑 **Market Newsletter**\n${block(out)}`;
 }
 
 export async function updates(): Promise<string> {

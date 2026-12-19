@@ -555,7 +555,6 @@ _MANUAL_TEXT = re.compile(
 )
 _SECRET_TAGS = re.compile(r"^(?:api-keys|secrets?|credentials|sign-in)$", re.I)
 _STOPNOTE = re.compile(r"⏹️ ?(?:Stopped|Paused)|⏸️|stopped by (?:the )?owner", re.I)
-_CROWN = re.compile(r"\bcrown\b", re.I)
 _TASK_RISK_RE = re.compile(r"(?im)^[ \t]*\**risk\**[ \t]*:[ \t]*\**[ \t]*`?([a-z-]+)`?[ \t]*$")
 _TASK_DEPLOY_RE = re.compile(r"(?im)^[ \t]*\**deploy\**[ \t]*:[ \t]*(.+)$")
 _ENGINE_ONLY_RE = re.compile(
@@ -750,7 +749,7 @@ def _has_unsafe_deploy_header(task_text):
 _AUTOGRIND_CACHE = {}
 # Scheduling/stack-only gates waived when evaluating parent/owner cards against fm-autogrind's canonical riskOnly rules.
 # Under riskOnly=True, fm-autogrind enforces owner-field, owner-action, owner-question, window, hold, paused,
-# owner-manual, owner-input, park-unreadable, park-gate, crown, kb, risk-declared, svc-release, risk-conflict,
+# owner-manual, owner-input, park-unreadable, park-gate, kb, risk-declared, svc-release, risk-conflict,
 # ingest-release, svc-window, arming, engine-deploy, qvps-in-code, secrets, gate-card, and destructive.
 _AUTOGRIND_PARENT_WAIVE = frozenset({
     "trading-stack",
@@ -843,8 +842,6 @@ def _is_card_gated_or_unsafe(card, fmdir=None, holds=(), *, task_info=None):
         return True
     task_text, task_ok = task_info if task_info is not None else _resolve_task_text(card, fmdir=fmdir)
     if not task_ok:
-        return True
-    if "crown" in tg or _CROWN.search(str(card.get("area") or "")) or _CROWN.search(f"{cid} {title}\n{note}\n{task_text}"):
         return True
     if _effective_card_risk(card, task_text=task_text, task_ok=task_ok) not in _SAFE_RISKS:
         return True

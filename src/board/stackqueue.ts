@@ -18,7 +18,6 @@ import { itemRow } from "./mqrow.ts";
 import { channelMention, safeTitle } from "../format/mention.ts";
 import { actionSteps, isTradingCard, itemLink, linkLabel, needsYouEntries } from "./needsyou.ts";
 import { isArmingCard } from "./queuestatus.ts";
-import { crownOn, isCrownItem } from "../ops/crownswitch.ts";
 import { UNKNOWN_MARK } from "../providers/provider.ts";
 import { paneStopId } from "../mirror/panestop.ts";
 import { safeSubject } from "../router/router.ts";
@@ -58,8 +57,6 @@ export interface StackRunningOpts {
   now?: number;
   /** Optional Discord guild ID (falls back to `res?.guild`) for compact `[Chat]` links matching Master Queue. */
   guild?: string;
-  /** Whether Crown items are included in scoped `✍️ Needs you` (defaults to `crownOn()`). */
-  crown?: boolean;
   /** Max scoped `✍️ Needs you` rows rendered on the stack board (defaults to 3). */
   maxNeeds?: number;
   /** Optional live telemetry keyed by card id (from mirror.ts + runfeed.json). */
@@ -161,7 +158,6 @@ export function renderStackSubQueue(opts: StackRunningOpts): StackSubQueueRender
   const gearEmoji = opts.gear?.trim() || "⚙️";
   const now = opts.now ?? Date.now();
   const guildId = opts.guild?.trim() || res?.guild?.trim() || undefined;
-  const crown = opts.crown ?? crownOn();
   const jobs: StackSubQueueJob[] = [];
 
   for (const c of cards) {
@@ -264,7 +260,6 @@ export function renderStackSubQueue(opts: StackRunningOpts): StackSubQueueRender
 
   // Scoped Needs you: evaluate needsYouEntries on the FULL cards array first so cross-stack unblocks counts stay intact.
   const allNeeds = needsYouEntries(asItems(cards), []);
-  // Build needsCardIds BEFORE the crown filter so a Crown blocked needs-you card never falls through into Stats -> Blocked.
   const needsCardIds = new Set(
     allNeeds
       .filter((e): e is Extract<(typeof allNeeds)[number], { kind: "card" }> => e.kind === "card")
@@ -272,7 +267,7 @@ export function renderStackSubQueue(opts: StackRunningOpts): StackSubQueueRender
   );
   const stackNeeds = allNeeds
     .filter((e): e is Extract<(typeof allNeeds)[number], { kind: "card" }> =>
-      e.kind === "card" && cardStack(e.item, res) === stack && (crown || !isCrownItem(e.item)),
+      e.kind === "card" && cardStack(e.item, res) === stack,
     )
     .sort((a, b) => (num(a.item.cts) || now) - (num(b.item.cts) || now));
 
@@ -314,7 +309,6 @@ export function renderStackSubQueue(opts: StackRunningOpts): StackSubQueueRender
   let backlog = 0;
   for (const c of cards) {
     if (!c.id || cardStack(c, res) !== stack) continue;
-    if (!crown && isCrownItem(c)) continue;
     const isPaused = c.s === "partial" && /^⏹️ Paused:/.test(String(c.n ?? "").trim());
     if (isPaused) {
       paused++;

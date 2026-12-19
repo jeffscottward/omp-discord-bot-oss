@@ -675,7 +675,7 @@ describe("bots section (owner 2026-10-24)", () => {
     const { renderMaster } = await import("../../src/board/masterqueue.ts");
     const rows = cardRows([
       { id: "b1", t: "Discord bot", job: "omp-discord-bot.service", s: "running" },
-      { id: "b2", t: "Copier", job: ["remotevps:copybot-copier.timer"], s: "running" },
+      { id: "b2", t: "Copier", job: ["remotevps:copytrade-copier.timer"], s: "running" },
       { id: "j1", t: "Real job", job: "wB:p1", s: "running" },
     ], new Map(), NOW, DASH);
     expect(rows.filter((r) => r.state === "bot").map((r) => r.key)).toEqual(["card:b1", "card:b2"]);

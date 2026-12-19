@@ -206,7 +206,7 @@ export type FmCard = { id: string; action?: string; t?: string; area?: string; s
  */
 export function nowLine(c: FmCard): string | undefined {
   // Notes can carry money/sizes: hide them for every trading-like card (the broad rule of pauseall.ts isTradingCard).
-  if (isTradingCard(c) || /trad|ibkr|crown|\bmarkets?\b|\boptions?\b|portfolio/.test(`${c.area ?? ""} ${c.stack ?? ""}`.toLowerCase())) return undefined;
+  if (isTradingCard(c) || /trad|ibkr|\bmarkets?\b|\boptions?\b|portfolio/.test(`${c.area ?? ""} ${c.stack ?? ""}`.toLowerCase())) return undefined;
   const beat = num(c.beat);
   // A note from before this run started (re-spawned card) is the last job's, not this one's.
   const note = beat && num(c.cts) && beat < num(c.cts) ? "" : String(c.beatNote ?? "").replace(/\s+/g, " ").trim();

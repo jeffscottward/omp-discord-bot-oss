@@ -114,7 +114,7 @@ describe("IBKR priority yield", () => {
 
   test("non-trading jobs yield, trading jobs keep running; dry run changes nothing", async () => {
     const panes = [pane("p:fm", "t:fm"), pane("p:v", "t:v"), pane("p:a", "t:a"), pane("p:vi", "t:v", "idle")];
-    const cards: Card[] = [{ id: "vertex-ui", s: "running", area: "vertex", job: "Vertex UI" }, { id: "crown", s: "running", area: "trading", job: "Job A" }];
+    const cards: Card[] = [{ id: "vertex-ui", s: "running", area: "vertex", job: "Vertex UI" }, { id: "copytrade", s: "running", area: "trading", job: "Job A" }];
     const w = world(panes, cards);
     const dry = await pause({ ...w, reason: "y", kind: "yield", cards: (c) => !isTradingCard(c), dryRun: true });
     expect(dry).toMatchObject({ panes: ["p:v"], cards: ["vertex-ui"] });

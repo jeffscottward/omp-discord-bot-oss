@@ -1003,7 +1003,7 @@ class TradingAutostartInheritance(unittest.TestCase):
 
         # Negative: elevated, dangerous, kb-build, unknown, unrecognized risks (even with autostart=1)
         for bad_risk in ("service-deploy", "ingest-install", "orders", "arming", "engine-deploy",
-                         "secrets", "destructive", "crown", "risk-settings", "money", "paid-cost",
+                         "secrets", "destructive", "risk-settings", "money", "paid-cost",
                          "kb-build", "unknown", "custom-risk"):
             p_bad = {"id": f"p-{bad_risk}", "area": "trading", "stack": "trading", "s": "done",
                      "risk": bad_risk, "autostart": "1"}
@@ -1015,7 +1015,7 @@ class TradingAutostartInheritance(unittest.TestCase):
                     "risk": "code", "autostart": "1", "task": tpath}
             self.assertFalse(O.should_inherit_autostart([p_tr], tid, "trading", "trading"), tid)
 
-        # Negative: parent owner/gate/manual/owner-prefix/STOPNOTE/crown flags (even with autostart=1)
+        # Negative: parent owner/gate/manual/owner-prefix/STOPNOTE flags (even with autostart=1)
         bad_parents = [
             {"id": "p-owner", "area": "trading", "stack": "trading", "s": "done", "risk": "code", "autostart": "1", "owner": "1"},
             {"id": "p-gate", "area": "trading", "stack": "trading", "s": "done", "risk": "code", "autostart": "1", "gate": "1"},
@@ -1024,8 +1024,6 @@ class TradingAutostartInheritance(unittest.TestCase):
             {"id": "owner-ibkr", "area": "trading", "stack": "trading", "s": "done", "risk": "code", "autostart": "1"},
             {"id": "p-stop", "area": "trading", "stack": "trading", "s": "done", "risk": "code", "autostart": "1", "n": "⏹️ Stopped by owner"},
             {"id": "p-frozen", "area": "trading", "stack": "trading", "s": "done", "risk": "code", "autostart": "1", "n": "⏸️ frozen"},
-            {"id": "p-crown-tag", "area": "trading", "stack": "trading", "s": "done", "risk": "code", "autostart": "1", "tags": ["crown"]},
-            {"id": "crown-sync", "area": "trading", "stack": "trading", "s": "done", "risk": "code", "autostart": "1"},
         ]
         for bp in bad_parents:
             self.assertFalse(O.should_inherit_autostart([bp], bp["id"], "trading", "trading"), bp["id"])
@@ -1219,10 +1217,7 @@ class TradingAutostartInheritance(unittest.TestCase):
         self.assertTrue(O.should_inherit_autostart([fc_one, p_one], fc_one["id"], "trading", "trading",
                                                    existing_card=fc_one, tasks_dir=tasks_d))
 
-        # B4: unconditional holds: Gate: title, action/q, MANUAL_TEXT, SECRET_TAGS, stopped by owner, CROWN in note/task, Deploy: exec-node, hold.json
-        t_crown = os.path.join(tasks_d, "crown-in-task.md")
-        with open(t_crown, "w") as fh:
-            fh.write("# Task: check\nSync Market Newsletter desk notes.\n")
+        # B4: unconditional holds: Gate: title, action/q, MANUAL_TEXT, SECRET_TAGS, stopped by owner, Deploy: exec-node, hold.json
         t_deploy = os.path.join(tasks_d, "deploy-engine.md")
         with open(t_deploy, "w") as fh:
             fh.write("# Task: check\nDeploy: exec-node\n")
@@ -1237,8 +1232,6 @@ class TradingAutostartInheritance(unittest.TestCase):
             {"id": "p-mantxt", "area": "trading", "stack": "trading", "s": "done", "risk": "code", "autostart": "1", "n": "do not auto-start this"},
             {"id": "p-sec", "area": "trading", "stack": "trading", "s": "done", "risk": "code", "autostart": "1", "tags": ["secrets"]},
             {"id": "p-stopowner", "area": "trading", "stack": "trading", "s": "done", "risk": "code", "autostart": "1", "n": "stopped by owner"},
-            {"id": "p-crown-note", "area": "trading", "stack": "trading", "s": "done", "risk": "code", "autostart": "1", "n": "Check Crown desk"},
-            {"id": "p-crown-task", "area": "trading", "stack": "trading", "s": "done", "risk": "code", "autostart": "1", "task": t_crown},
             {"id": "p-dep-eng", "area": "trading", "stack": "trading", "s": "done", "risk": "code", "autostart": "1", "task": t_deploy},
             {"id": "p-dep-qvps", "area": "trading", "stack": "trading", "s": "done", "risk": "code", "autostart": "1", "task": t_qvps},
         ]

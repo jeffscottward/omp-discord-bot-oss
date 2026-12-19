@@ -58,7 +58,7 @@ menu/Approve button (q) AND a non-empty `action` (concrete steps only the owner 
                                 priority (card fm-autogrind, 2026-11-07): p0 urgent, p1 high, p2 normal (= no field), p3 low
                                 (also urgent/high/normal/low); fm-autogrind starts planned, then backlog cards in this order
                                 autostart: 1 = owner release: fm-autogrind ignores parked/deferral/owner-note/"paused" text on this card; stop markers, hold.json, pause gates, owner-manual, condition waits ("hold until ..."), time/date gates and risk rules still apply (remove with `fm field <id> autostart -`)
-                                risk: code|research|service-deploy|ingest-install|kb-build|orders|arming|engine-deploy|secrets|destructive|crown|
+                                risk: code|research|service-deploy|ingest-install|kb-build|orders|arming|engine-deploy|secrets|destructive|
                                 risk-settings|money|paid-cost|unknown = what the job may do. fm writes riskBy (who set it). Lowering a dangerous
                                 value (orders..risk-settings, money, paid-cost) to a safe one, or lowering service-deploy (also to ingest-install) or ingest-install, needs
                                 --owner-answer <discord message url>. ingest-install (owner 2026-11-26): a rig OpenBB ingest install, released by
@@ -364,7 +364,7 @@ FIELDS = {"job", "l", "auto", "src", "task", "owner", "blockedBy", "blocks", "qu
           "triesFrom",  # triesFrom: epoch ms; fm-autogrind counts starts after it (post-review M2, card fm-stuck-states-post-review)
           "autostart",  # autostart: 1 = release (owner, or an agent decision with a 🤖 line); fm-autogrind ignores "paused" text and trading-stack holds (card autogrind-starve-1116; park notes hold only for owner gates since 2026-11-20)
           "ownerApproval",  # ownerApproval: "<time> owner via trace page: <gates>" = the owner's ▶️ Start anyway press (card trace-start-owner-gate); a record only, never a waiver
-          "risk",  # risk: code|research|service-deploy|ingest-install|kb-build|orders|arming|engine-deploy|secrets|destructive|crown|risk-settings|money|paid-cost|unknown
+          "risk",  # risk: code|research|service-deploy|ingest-install|kb-build|orders|arming|engine-deploy|secrets|destructive|risk-settings|money|paid-cost|unknown
           "riskBy", "riskSrc",  # who set risk (fm writes them with risk; card fm-stuck-states-forensic)
           "until",  # until: ISO date/date-time; holds the card until then (fm_gates.until_active; card fm-stuck-states-forensic)
           "window",  # window: named start window, remotevps-deploy or market-closed (fm_gates.window_closed, NYSE calendar)
@@ -800,7 +800,7 @@ cmd = a[0]
 STOP_JOB = False
 # Structured card risk (card autogrind-starve-1116): what the job may do. fm-autogrind skips orders/arming/engine-deploy/
 # secrets/destructive cards, starts code/research cards without the text regexes, and runs the regexes on unknown/none.
-RISKS = fm_gates.RISKS  # code|research|service-deploy|ingest-install|kb-build|orders|arming|engine-deploy|secrets|destructive|crown|risk-settings|money|paid-cost|unknown
+RISKS = fm_gates.RISKS  # code|research|service-deploy|ingest-install|kb-build|orders|arming|engine-deploy|secrets|destructive|risk-settings|money|paid-cost|unknown
 STOP_WORD = None
 # Card sma-fm-set-cas (2026-11-03): compare-and-set. `--from <s>[,<s>]` on set/stop writes only when the card's state,
 # read under the lock, is one of the given states; else nothing is written and fm exits MOVED (3). Automated writers
@@ -1538,7 +1538,7 @@ elif cmd == "title" and len(a) >= 3:
     jobs = [str(j).strip() for j in (raw if isinstance(raw, list) else str(raw).split(","))]
     jobs = [j for j in jobs if re.match(r"^\w+:[pt]\w+$", j)]
     # Trading cards: the tab name shows on the board as-is, so money/size words in a title never go there.
-    trading = bool(re.search(r"trad|ibkr|crown|\bmarkets?\b|\boptions?\b|portfolio", f"{it.get('area') or ''} {it.get('stack') or ''}".lower()))
+    trading = bool(re.search(r"trad|ibkr|\bmarkets?\b|\boptions?\b|portfolio", f"{it.get('area') or ''} {it.get('stack') or ''}".lower()))
     if trading and jobs:
         print("tab not renamed: trading card (the board shows tab names)")
     if jobs and not trading and os.environ.get("FM_NO_HERDR") != "1":

@@ -1,12 +1,12 @@
 {
   "root": "src",
   "moduleCount": 225,
-  "edgeCount": 625,
+  "edgeCount": 620,
   "cycles": [],
   "monolithsOver500": [
     {
       "path": "src/main.ts",
-      "lines": 9552
+      "lines": 9536
     },
     {
       "path": "src/mirror/mirror.ts",
@@ -34,7 +34,7 @@
     },
     {
       "path": "src/board/needsyou.ts",
-      "lines": 960
+      "lines": 957
     },
     {
       "path": "src/board/ownerprompts.ts",
@@ -70,7 +70,7 @@
     },
     {
       "path": "src/board/masterqueue-render.ts",
-      "lines": 821
+      "lines": 818
     },
     {
       "path": "src/ops/tailscale-serve.ts",
@@ -178,7 +178,7 @@
     },
     {
       "path": "src/main/card-ask.ts",
-      "lines": 527
+      "lines": 526
     },
     {
       "path": "src/router/stackroute.ts",
@@ -192,7 +192,7 @@
   "clusters": {
     "src": {
       "modules": 5,
-      "lines": 10976
+      "lines": 10960
     },
     "src/ask": {
       "modules": 21,
@@ -200,7 +200,7 @@
     },
     "src/board": {
       "modules": 25,
-      "lines": 9112
+      "lines": 9100
     },
     "src/channels": {
       "modules": 12,
@@ -224,7 +224,7 @@
     },
     "src/main": {
       "modules": 5,
-      "lines": 1714
+      "lines": 1713
     },
     "src/mirror": {
       "modules": 12,
@@ -232,7 +232,7 @@
     },
     "src/ops": {
       "modules": 18,
-      "lines": 4040
+      "lines": 4032
     },
     "src/pfeed": {
       "modules": 10,
@@ -327,8 +327,8 @@
     {
       "path": "src/board/needsyou.ts",
       "fanIn": 8,
-      "fanOut": 6,
-      "lines": 960
+      "fanOut": 5,
+      "lines": 957
     },
     {
       "path": "src/core/model-resolver.ts",
@@ -358,15 +358,15 @@
   "topFanOut": [
     {
       "path": "src/main.ts",
-      "fanOut": 152,
+      "fanOut": 151,
       "fanIn": 0,
-      "lines": 9552
+      "lines": 9536
     },
     {
       "path": "src/board/masterqueue-render.ts",
-      "fanOut": 21,
+      "fanOut": 20,
       "fanIn": 1,
-      "lines": 821
+      "lines": 818
     },
     {
       "path": "src/mirror/mirror.ts",
@@ -381,16 +381,16 @@
       "lines": 713
     },
     {
-      "path": "src/board/stackqueue.ts",
-      "fanOut": 12,
-      "fanIn": 2,
-      "lines": 416
-    },
-    {
       "path": "src/format/outbound.ts",
       "fanOut": 12,
       "fanIn": 3,
       "lines": 650
+    },
+    {
+      "path": "src/board/stackqueue.ts",
+      "fanOut": 11,
+      "fanIn": 2,
+      "lines": 410
     },
     {
       "path": "src/jobs/omp.ts",
@@ -441,10 +441,10 @@
       "lines": 931
     },
     {
-      "path": "src/board/needsyou.ts",
+      "path": "src/jobs/heartbeat.ts",
       "fanOut": 6,
       "fanIn": 8,
-      "lines": 960
+      "lines": 659
     }
   ],
   "nodes": [
@@ -873,7 +873,7 @@
     {
       "path": "src/board/masterqueue-render.ts",
       "cluster": "src/board",
-      "lines": 821,
+      "lines": 818,
       "imports": [
         "src/board/autogrind.ts",
         "src/board/blockers.ts",
@@ -892,7 +892,6 @@
         "src/format/mention.ts",
         "src/jobs/jobstate.ts",
         "src/mirror/hostlabel.ts",
-        "src/ops/crownswitch.ts",
         "src/ops/maintpause.ts",
         "src/providers/provider.ts",
         "src/router/router.ts"
@@ -976,13 +975,12 @@
     {
       "path": "src/board/needsyou.ts",
       "cluster": "src/board",
-      "lines": 960,
+      "lines": 957,
       "imports": [
         "src/ask/onemenu.ts",
         "src/ask/reask.ts",
         "src/board/blockers.ts",
         "src/channels/fmguard.ts",
-        "src/ops/crownswitch.ts",
         "src/router/router.ts"
       ],
       "importedBy": [
@@ -1074,7 +1072,7 @@
     {
       "path": "src/board/stackqueue.ts",
       "cluster": "src/board",
-      "lines": 416,
+      "lines": 410,
       "imports": [
         "src/board/masterqueue-types.ts",
         "src/board/mqrow.ts",
@@ -1085,7 +1083,6 @@
         "src/jobs/jobinspect.ts",
         "src/mirror/hostlabel.ts",
         "src/mirror/panestop.ts",
-        "src/ops/crownswitch.ts",
         "src/providers/provider.ts",
         "src/router/router.ts"
       ],
@@ -2108,7 +2105,7 @@
     {
       "path": "src/main.ts",
       "cluster": "src",
-      "lines": 9552,
+      "lines": 9536,
       "imports": [
         "src/ask/answershadow.ts",
         "src/ask/approvals.ts",
@@ -2210,7 +2207,6 @@
         "src/ops/alertpause.ts",
         "src/ops/automations.ts",
         "src/ops/buildrev.ts",
-        "src/ops/crownlogin.ts",
         "src/ops/maintpause.ts",
         "src/ops/ownerntfy.ts",
         "src/ops/pauseall.ts",
@@ -2296,7 +2292,7 @@
     {
       "path": "src/main/card-ask.ts",
       "cluster": "src/main",
-      "lines": 527,
+      "lines": 526,
       "imports": [
         "src/ask/ask.ts",
         "src/http.ts",
@@ -2567,21 +2563,14 @@
       "cluster": "src/ops",
       "lines": 20,
       "imports": [],
-      "importedBy": [
-        "src/main.ts"
-      ]
+      "importedBy": []
     },
     {
       "path": "src/ops/crownswitch.ts",
       "cluster": "src/ops",
       "lines": 8,
       "imports": [],
-      "importedBy": [
-        "src/board/masterqueue-render.ts",
-        "src/board/needsyou.ts",
-        "src/board/stackqueue.ts",
-        "src/ops/rigcmds.ts"
-      ]
+      "importedBy": []
     },
     {
       "path": "src/ops/maintpause.ts",
@@ -2662,10 +2651,9 @@
     {
       "path": "src/ops/rigcmds.ts",
       "cluster": "src/ops",
-      "lines": 298,
+      "lines": 290,
       "imports": [
         "src/config.ts",
-        "src/ops/crownswitch.ts",
         "src/ops/remindparse.ts",
         "src/ops/rigstats.ts"
       ],
@@ -4076,11 +4064,6 @@
     },
     {
       "from": "src/board/masterqueue-render.ts",
-      "to": "src/ops/crownswitch.ts",
-      "typeOnly": false
-    },
-    {
-      "from": "src/board/masterqueue-render.ts",
       "to": "src/ops/maintpause.ts",
       "typeOnly": false
     },
@@ -4187,11 +4170,6 @@
     {
       "from": "src/board/needsyou.ts",
       "to": "src/channels/fmguard.ts",
-      "typeOnly": false
-    },
-    {
-      "from": "src/board/needsyou.ts",
-      "to": "src/ops/crownswitch.ts",
       "typeOnly": false
     },
     {
@@ -4312,11 +4290,6 @@
     {
       "from": "src/board/stackqueue.ts",
       "to": "src/mirror/panestop.ts",
-      "typeOnly": false
-    },
-    {
-      "from": "src/board/stackqueue.ts",
-      "to": "src/ops/crownswitch.ts",
       "typeOnly": false
     },
     {
@@ -5496,11 +5469,6 @@
     },
     {
       "from": "src/main.ts",
-      "to": "src/ops/crownlogin.ts",
-      "typeOnly": false
-    },
-    {
-      "from": "src/main.ts",
       "to": "src/ops/maintpause.ts",
       "typeOnly": false
     },
@@ -6117,11 +6085,6 @@
     {
       "from": "src/ops/rigcmds.ts",
       "to": "src/config.ts",
-      "typeOnly": false
-    },
-    {
-      "from": "src/ops/rigcmds.ts",
-      "to": "src/ops/crownswitch.ts",
       "typeOnly": false
     },
     {

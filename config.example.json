@@ -79,10 +79,9 @@
     "sweepMs": 60000,
     "keepFilesDays": 90
   },
-  "//optionalCommands": "Owner-specific slash commands; leave empty unless you have the matching hardware/accounts: rgb, nest, blinds, positions, crown, stream, mac.",
+  "//optionalCommands": "Owner-specific slash commands; leave empty unless you have the matching hardware/accounts: rgb, nest, blinds, positions, stream, mac.",
   "optionalCommands": [],
   "features": {
-    "crownLogin": false
   },
   "timeLimitContinueChannelIds": [],
   "//router": "FIRSTMATE fan-out router (src/router.ts): owner messages in the FIRSTMATE channel go to a domain stack thread (rules, then the JEV judge). channelIds: topic channels whose jobs carry that stack's tag. Omit the key for the defaults (on, 4 stacks in parallel).",

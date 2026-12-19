@@ -4,18 +4,18 @@ import { expect, test } from "bun:test";
 import { findAnswered, identifiers, saysNew, type AnsweredQuestion } from "../../src/ask/reask.ts";
 
 const SPY: AnsweredQuestion = {
-  question: "RSP/SPY: add the missing short SPY leg to match Crown's 10-29 pair?",
-  options: ["Yes, short SPY to match Crown's size", "No, leave RSP long only", "Close the RSP long too", "✏️ Other (type or dictate a reply)"],
-  answer: ["Yes, short SPY to match Crown's size"],
+  question: "RSP/SPY: add the missing short SPY leg to match Copytrade's 10-29 pair?",
+  options: ["Yes, short SPY to match Copytrade's size", "No, leave RSP long only", "Close the RSP long too", "✏️ Other (type or dictate a reply)"],
+  answer: ["Yes, short SPY to match Copytrade's size"],
   channelId: "1450000000226492416",
   messageId: "1450000000360710144",
   answeredAt: 1000,
 };
-const OPTS = ["Yes, buy RSP to match Crown's pair size", "No, leave the SPY short alone", "Move RSP shares from RSP/EWG to this pair", "✏️ Other (type or dictate a reply)"];
-const CTX = "⚓ card crown-rsp-spy-pair";
+const OPTS = ["Yes, buy RSP to match Copytrade's pair size", "No, leave the SPY short alone", "Move RSP shares from RSP/EWG to this pair", "✏️ Other (type or dictate a reply)"];
+const CTX = "⚓ card copytrade-rsp-spy-pair";
 
 test("the RSP-leg question (1st wording) is not matched to the SPY answer", () => {
-  const q = { question: "RSP/SPY: SPY short is on (-23). The RSP long leg for this pair is missing: all 82 RSP shares belong to RSP/EWG. Buy ~82 RSP to match Crown's pair?", options: OPTS };
+  const q = { question: "RSP/SPY: SPY short is on (-23). The RSP long leg for this pair is missing: all 82 RSP shares belong to RSP/EWG. Buy ~82 RSP to match Copytrade's pair?", options: OPTS };
   expect(findAnswered(q, [SPY], 2000, CTX)).toBeNull();
 });
 
@@ -26,7 +26,7 @@ test("the RSP-leg question (2nd wording, says it is new) is not matched", () => 
 });
 
 test("the same SPY question again with other wording still matches", () => {
-  const q = { question: "RSP/SPY: add the missing short SPY leg so we match Crown's 10-29 pair size?", options: SPY.options };
+  const q = { question: "RSP/SPY: add the missing short SPY leg so we match Copytrade's 10-29 pair size?", options: SPY.options };
   expect(findAnswered(q, [SPY], 2000, CTX)?.earlier.messageId).toBe("1450000000360710144");
 });
 
@@ -44,7 +44,7 @@ test("card ux-reask-loop-break: a marked-new question never matches, a marked ea
 });
 
 test("ordinary wording is not a new-question marker; order words are not identifiers", () => {
-  expect(saysNew("RSP/SPY: our SPY short size is different from Crown's pair; add it?")).toBe(false);
-  const q = { question: "RSP/SPY: add the missing short SPY leg via a MOC order to match Crown's 10-29 pair?", options: SPY.options };
+  expect(saysNew("RSP/SPY: our SPY short size is different from Copytrade's pair; add it?")).toBe(false);
+  const q = { question: "RSP/SPY: add the missing short SPY leg via a MOC order to match Copytrade's 10-29 pair?", options: SPY.options };
   expect(findAnswered(q, [SPY], 2000, CTX)?.earlier.messageId).toBe("1450000000360710144");
 });

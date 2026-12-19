@@ -79,7 +79,7 @@ describe("paneStack", () => {
   });
   test("the word vertex, then a clear keyword winner in the tab", () => {
     expect(paneStack({ ...p, tab: "📊 vertex phases 1-5" }, [], STACKS)).toBe("vertex");
-    expect(paneStack({ ...p, tab: "crown llm first" }, [], STACKS)).toBe("trading");
+    expect(paneStack({ ...p, tab: "ibkr options first" }, [], STACKS)).toBe("trading");
   });
   test("the deepest stack folder holds the pane (worktrees count); ~/Github alone is too broad", () => {
     const gh = join(homedir(), "Github");
@@ -99,7 +99,7 @@ describe("stack categories", () => {
   test("a new pane gets its stack category: one category create, saved, channel inside it", async () => {
     const m = splitMirror();
     const { g, calls } = guild(CATEGORY_LIMIT);
-    await m.apply(g, "rig", [pane("a", "crown copy")]);
+    await m.apply(g, "rig", [pane("a", "ibkr copy book")]);
     expect(calls[0]).toMatchObject({ name: "💹 trading", type: 4, position: 4 });
     expect(calls[1]).toMatchObject({ parent: "new1" });
     expect(m.stackCats).toEqual({ trading: ["new1"] });
@@ -110,7 +110,7 @@ describe("stack categories", () => {
   test("categories are made one at a time: a second stack in the same minute waits (Rig has room: channel goes there)", async () => {
     const m = splitMirror();
     const { g, calls } = guild(3);
-    await m.apply(g, "rig", [pane("a", "crown copy"), pane("b", "pilotwings game")]);
+    await m.apply(g, "rig", [pane("a", "ibkr copy book"), pane("b", "pilotwings game")]);
     expect(calls.filter((c) => c.type === 4).map((c) => c.name)).toEqual(["💹 trading"]);
     const b = calls.find((c) => c.name.includes("pilotwings"));
     expect(b?.parent).toBe(RIG);
@@ -121,9 +121,9 @@ describe("stack categories", () => {
     addChan({ id: "T", name: "💹 trading", parentId: null, type: 4, position: 4, rawPosition: 4 });
     addChan({ id: "PIN", name: "📌 Pinned", parentId: null, type: 4, position: 9, rawPosition: 9 });
     const m = splitMirror({ trading: ["T"] });
-    const panes = Array.from({ length: MOVES_PER_PASS + 2 }, (_, i) => pane(`p${i}`, `crown ${i}`));
+    const panes = Array.from({ length: MOVES_PER_PASS + 2 }, (_, i) => pane(`p${i}`, `ibkr ${i}`));
     m.entries = panes.map((p, i) => ({ ...p, channelId: `c${i}`, archived: false }) as MirrorEntry);
-    panes.forEach((_, i) => addChan({ id: `c${i}`, name: `💹-crown-${i}`, parentId: RIG, type: 0, rawPosition: i }));
+    panes.forEach((_, i) => addChan({ id: `c${i}`, name: `💹-ibkr-${i}`, parentId: RIG, type: 0, rawPosition: i }));
     const pinned = cache.get(`c${MOVES_PER_PASS + 1}`)!;
     pinned.parentId = "PIN";
     pinned.parent = { name: "📌 Pinned" };
@@ -137,10 +137,10 @@ describe("stack categories", () => {
   test("a closed pane's channel in 🖥️ Rig moves when its stack category exists; no category is made for it", async () => {
     const { g, cache, calls, addChan } = guild(0);
     addChan({ id: "T", name: "💹 trading", parentId: null, type: 4, position: 4, rawPosition: 4 });
-    addChan({ id: "c1", name: "💹-crown-1", parentId: RIG, type: 0, rawPosition: 1 });
+    addChan({ id: "c1", name: "💹-ibkr-1", parentId: RIG, type: 0, rawPosition: 1 });
     addChan({ id: "c2", name: "🎮-game", parentId: RIG, type: 0, rawPosition: 2 });
     const m = splitMirror({ trading: ["T"] });
-    m.entries = [{ ...pane("a", "crown 1"), channelId: "c1", archived: true }, { ...pane("b", "pilotwings game"), channelId: "c2", archived: true }];
+    m.entries = [{ ...pane("a", "ibkr 1"), channelId: "c1", archived: true }, { ...pane("b", "pilotwings game"), channelId: "c2", archived: true }];
     await m.apply(g, "rig", []);
     expect(cache.get("c1")!.parentId).toBe("T");
     expect(cache.get("c2")!.parentId).toBe(RIG);
@@ -152,7 +152,7 @@ describe("stack categories", () => {
     addChan({ id: "T", name: "💹 trading", parentId: null, type: 4, position: 4, rawPosition: 4 });
     for (let i = 0; i < CATEGORY_LIMIT; i++) addChan({ id: `t${i}`, name: `x${i}`, parentId: "T", type: 0, rawPosition: i });
     const m = splitMirror({ trading: ["T"] });
-    await m.apply(g, "rig", [pane("a", "crown copy")]);
+    await m.apply(g, "rig", [pane("a", "ibkr copy book")]);
     expect(calls[0]).toMatchObject({ name: "💹 trading 2", type: 4, position: 5 });
     expect(m.stackCats).toEqual({ trading: ["T", "new1"] });
   });
@@ -170,12 +170,12 @@ describe("stack categories", () => {
     const m = splitMirror();
     m.createPausedUntil = Date.now() + 60_000;
     const a = guild(0);
-    await m.apply(a.g, "rig", [pane("a", "crown copy")]);
+    await m.apply(a.g, "rig", [pane("a", "ibkr copy book")]);
     expect(a.calls).toEqual([]);
     const m2 = splitMirror();
     const rl = Object.assign(new Error("rate limited"), { name: "RateLimitError[/guilds/:id/channels]", timeToReset: 3_600_000 });
     const b = guild(0, () => { throw rl; });
-    await m2.apply(b.g, "rig", [pane("a", "crown copy"), pane("b", "crown two")]);
+    await m2.apply(b.g, "rig", [pane("a", "ibkr copy book"), pane("b", "ibkr two")]);
     expect(b.calls.length).toBe(1); // the category try; no channel create after the pause starts
     expect(m2.createPausedUntil).toBeGreaterThan(Date.now() + 3_000_000);
   });
@@ -210,7 +210,7 @@ describe("review fixes (881edcd)", () => {
   test("Rig full + split: two stacks in one pass make ONE category; no '🖥️ Rig N' overflow is made", async () => {
     const m = splitMirror();
     const { g, calls } = guild(CATEGORY_LIMIT);
-    await m.apply(g, "rig", [pane("a", "crown copy"), pane("b", "pilotwings game")]);
+    await m.apply(g, "rig", [pane("a", "ibkr copy book"), pane("b", "pilotwings game")]);
     expect(calls.filter((c) => c.type === 4).map((c) => c.name)).toEqual(["💹 trading"]);
   });
 
@@ -221,13 +221,13 @@ describe("review fixes (881edcd)", () => {
       const fm: string[] = [];
       m.alertFirstmate = (t) => fm.push(t);
       const { g, calls } = guild(0, (o) => { if (o.type === 4) throw new Error("Missing Permissions"); });
-      await m.apply(g, "rig", [pane("a", "crown copy")]);
+      await m.apply(g, "rig", [pane("a", "ibkr copy book")]);
       setSystemTime(new Date(t0 + 5 * 60_000));
-      await m.apply(g, "rig", [pane("a", "crown copy"), pane("b", "pilotwings game")]);
+      await m.apply(g, "rig", [pane("a", "ibkr copy book"), pane("b", "pilotwings game")]);
       expect(calls.filter((c) => c.type === 4).length).toBe(1);
       expect(fm.length).toBe(1);
       setSystemTime(new Date(t0 + 61 * 60_000));
-      await m.apply(g, "rig", [pane("a", "crown copy"), pane("b", "pilotwings game")]);
+      await m.apply(g, "rig", [pane("a", "ibkr copy book"), pane("b", "pilotwings game")]);
       expect(calls.filter((c) => c.type === 4).length).toBe(2);
     } finally {
       setSystemTime();
@@ -241,7 +241,7 @@ describe("review fixes (881edcd)", () => {
     const { g, cache, calls } = guild(0);
     cache.delete(RIG);
     cache.set("other", { id: "other", name: "#general", parentId: null, type: 0, rawPosition: 0 } as never);
-    await m.apply(g, "rig", [pane("a", "crown copy")]);
+    await m.apply(g, "rig", [pane("a", "ibkr copy book")]);
     expect(calls.filter((c) => c.type === 4)).toEqual([]);
     expect(fm.join("\n")).toContain("permissions");
   });
@@ -249,13 +249,13 @@ describe("review fixes (881edcd)", () => {
   test("a failed move is not retried on the next pass", async () => {
     const { g, cache, addChan } = guild(0);
     addChan({ id: "T", name: "💹 trading", parentId: null, type: 4, position: 4, rawPosition: 4 });
-    const ch = addChan({ id: "c1", name: "💹-crown", parentId: RIG, type: 0, rawPosition: 1 });
+    const ch = addChan({ id: "c1", name: "💹-ibkr", parentId: RIG, type: 0, rawPosition: 1 });
     let tries = 0;
     ch.setParent = async () => { tries++; throw new Error("Missing Access"); };
     const m = splitMirror({ trading: ["T"] });
-    m.entries = [{ ...pane("a", "crown copy"), channelId: "c1", archived: false }];
-    await m.apply(g, "rig", [pane("a", "crown copy")]);
-    await m.apply(g, "rig", [pane("a", "crown copy")]);
+    m.entries = [{ ...pane("a", "ibkr copy book"), channelId: "c1", archived: false }];
+    await m.apply(g, "rig", [pane("a", "ibkr copy book")]);
+    await m.apply(g, "rig", [pane("a", "ibkr copy book")]);
     expect(tries).toBe(1);
     expect(cache.get("c1")!.parentId).toBe(RIG);
   });
@@ -265,7 +265,7 @@ describe("review fixes (881edcd)", () => {
     addChan({ id: "T2", name: "💹 trading 2", parentId: null, type: 4, position: 4, rawPosition: 4 });
     for (let i = 0; i < CATEGORY_LIMIT; i++) addChan({ id: `t${i}`, name: `x${i}`, parentId: "T2", type: 0, rawPosition: i });
     const m = splitMirror({ trading: ["T2"] });
-    await m.apply(g, "rig", [pane("a", "crown copy")]);
+    await m.apply(g, "rig", [pane("a", "ibkr copy book")]);
     expect(calls[0]?.name).toBe("💹 trading 3");
   });
 });
@@ -290,7 +290,7 @@ describe("category order and tab ids (review follow-up)", () => {
     const calls: { channel: string; position: number }[][] = [];
     // Fake guild: record every bulk position call (channel sorts use the same API).
     Object.assign(g.channels, { setPositions: async (p: { channel: string; position: number }[]) => { calls.push(p); } });
-    await m.apply(g, "rig", [pane("a", "crown copy")]);
+    await m.apply(g, "rig", [pane("a", "ibkr copy book")]);
     const ids = (calls.find((c) => c.some((x) => x.channel === RIG)) ?? []).map((x) => x.channel);
     expect(ids.indexOf(RIG)).toBeLessThan(ids.indexOf("new1"));
     expect(ids.indexOf("new1")).toBeLessThan(ids.indexOf("900")); // 💹 trading sits right after 🖥️ Rig, before 📦 Archive

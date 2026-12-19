@@ -23,13 +23,13 @@ Config files:
 The original install also has trading and home-automation parts. They are not in this kit, and they need
 private accounts:
 
-- Trading: market-watch, Market Newsletter copy book, IBKR monitor and `/positions`, `/crown`, RemoteVPS timers in
+- Trading: market-watch, retired macro Macro copy book, IBKR monitor and `/positions`, `/retired_macro`, RemoteVPS timers in
   `/automations`, LEAPS and re-entry jobs.
 - Home: `/nest` (thermostat), `/blinds` (TaHoma), `/rgb` (rig lights), `/stream` (Sunshine).
 
-These slash commands (`/rgb`, `/nest`, `/blinds`, `/positions`, `/crown`, `/stream`, `/mac`) are registered only
-when `config.json` `optionalCommands` lists them; the default list is empty. The Crown login reminder runs only
-with `features.crownLogin: true` (default false). `/mac` pings the optional peer machine (`mirror.peers`).
+These slash commands (`/rgb`, `/nest`, `/blinds`, `/positions`, `/retired_macro`, `/stream`, `/mac`) are registered only
+when `config.json` `optionalCommands` lists them; the default list is empty. The retired macro login reminder runs only
+with `features.retiredLogin: true` (default false). `/mac` pings the optional peer machine (`mirror.peers`).
 The code for these pieces stays in the repo so the owner's own install keeps working. Do not set them up.
 
 ---
@@ -96,7 +96,7 @@ account-like numbers, ID numbers and the exact values of secret keys found in `.
 Commands that change state report failure honestly. `/restart` never restarts at once; it queues the idle
 restart (§15).
 
-Owner-only commands that need private accounts (`/positions`, `/crown`, `/nest`, `/blinds`, `/rgb`, `/stream`)
+Owner-only commands that need private accounts (`/positions`, `/retired_macro`, `/nest`, `/blinds`, `/rgb`, `/stream`)
 are not part of the kit.
 
 ## 3. Capability sandbox, approvals and trusted mode — REQUIRED (choose one mode)

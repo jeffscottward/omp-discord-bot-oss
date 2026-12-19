@@ -36,7 +36,7 @@ export function attachTail(content: string, tail: string, spacer = "", max = DIS
 }
 
 /** Trading channels get table PNGs only, never a web page (owner 2026-10-21). */
-const TRADING_RE = /trading|crown|market|leaps|ibkr/i;
+const TRADING_RE = /trading|market|leaps|ibkr/i;
 export function isTradingChannel(
   id: string | undefined,
   names: (string | null | undefined)[],

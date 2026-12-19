@@ -20,7 +20,6 @@ import { maintButton } from "../ops/maintpause.ts";
 import { autogrindButton } from "./autogrind.ts";
 import { cardFutureDateGate, hasExplicitFutureUntil, isArmingCard, queueStatus } from "./queuestatus.ts";
 import { GH_RUN, GL_PIPE } from "./mainblocker.ts";
-import { crownOn, isCrownItem } from "../ops/crownswitch.ts";
 import {
   blockedSummaryLine, checkSummaryLine, COLLAPSED_META,
   needsSummaryLine, paginateRunningRows, pausedSummaryLine, queuedButtons,
@@ -48,10 +47,8 @@ const RECEIPT_NOTE_RE = /^🧾 Receipt (?:done|failed|blocked)\b/i;
  * (src/needsyou.ts needsYouEntries): open question menus plus waiting/open/blocked-on-you cards. A card whose q is a
  * menu shows once. The "Waiting on bots / Blocker unclear" summaries stay off this board.
  */
-export function needsRows(cards: FmCard[], now: number, dash: string, menus: MenuRow[] = [], crown = crownOn()): Row[] {
-  // Crown OFF (owner 2026-11-08, card crown-all-off): no Crown cards in Needs you.
-  // Filter the entries, not the input: blocker roots stay computed from every card.
-  const entries = needsYouEntries(asItems(cards), menus).filter((e) => crown || e.kind === "menu" || !isCrownItem(e.item));
+export function needsRows(cards: FmCard[], now: number, dash: string, menus: MenuRow[] = []): Row[] {
+  const entries = needsYouEntries(asItems(cards), menus);
   return entries.map((e): Row => {
     if (e.kind === "menu") {
       const linked = cards.find((x) => (e.menu.card && x.id === e.menu.card) || (e.menu.link && x.q === e.menu.link) || x.id === e.menu.key);

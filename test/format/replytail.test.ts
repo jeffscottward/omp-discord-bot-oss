@@ -40,7 +40,7 @@ test("near 2000: tail moves to a follow-up, never dropped", () => {
 });
 
 test("trading channel detection", () => {
-  expect(isTradingChannel("1", ["crown-copy-book"], new Set())).toBe(true);
+  expect(isTradingChannel("1", ["trading-copy-book"], new Set())).toBe(true);
   expect(isTradingChannel("1", ["general", "📈 Trading"], new Set())).toBe(true);
   expect(isTradingChannel("1", ["rig-github-firstmate", "Github"], new Set())).toBe(false);
   expect(isTradingChannel("42", ["general"], new Set(["42"]))).toBe(true);

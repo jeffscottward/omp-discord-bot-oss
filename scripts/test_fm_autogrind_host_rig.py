@@ -211,9 +211,7 @@ check("read of a read-only config: starts", skip(card("rd", "Check the clock mod
 check("repo path edit: starts", skip(card("gh", "Update ~/Github/trading/vertex-research-public/README.md with the new setup steps")), None)
 check("placeholder path is no edit target", fm_gates.home_edit_ro("Save the key: secret-drop --dest ~/.config/<app>/<file>"), None)
 check("bare top folder is no edit target", fm_gates.home_edit_ro("The tool writes ~/.config when it starts"), None)
-# Owner, Crown, trading and secrets gates name the hold first; the sandbox rules never mask them.
-check("Crown card with both hosts keeps its Crown hold",
-      skip(card("cr", "Route the Crown copier LLM key on both hosts", "Crown copy book reader key")), "Crown (disabled)")
+# Owner, trading and secrets gates name the hold first; the sandbox rules never mask them.
 check("secrets card editing ~/.config keeps its secrets hold",
       skip(card("se", "Store the Tailscale API key in ~/.config/tailscale/api-key", tags=["secrets"])),
       "needs secrets/sign-in not on the rig")

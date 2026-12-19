@@ -63,14 +63,14 @@ describe("matchJob", () => {
 });
 
 describe("privacy and timeout", () => {
-  const trade: FmCard[] = [{ id: "crown-leg", t: "Close SPY leg 40 contracts", s: "running", stack: "trading", job: "wB:pYK" }];
+  const trade: FmCard[] = [{ id: "copytrade-leg", t: "Close SPY leg 40 contracts", s: "running", stack: "trading", job: "wB:pYK" }];
   test("trading card title never shown; keywords still match locally; no judge", async () => {
     const jobs = openJobs(trade, "trading", channelFor);
-    expect(jobs[0]?.title).toBe("Trading card: crown-leg");
+    expect(jobs[0]?.title).toBe("Trading card: copytrade-leg");
     let called = false;
     const m = await matchJob("about the spy leg close", jobs, async () => ((called = true), null));
     expect(called).toBe(false);
-    expect(m.kind === "match" && m.job.id).toBe("crown-leg");
+    expect(m.kind === "match" && m.job.id).toBe("copytrade-leg");
   });
   test("a hung judge times out to the keyword result", async () => {
     const jobs = openJobs(cards, "vertex", channelFor);

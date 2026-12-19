@@ -41,7 +41,7 @@ export const GATE_WORDS: [GateKind, RegExp][] = [
   // Split into strict trading terms (index 1) and context-dependent broker/host/expiry/position keywords (index 2,
   // CONTEXT_TRADING_GATE_INDEX) so /post decided can require a trading action next to context-dependent keywords
   // without duplicating GATE_WORDS or changing ask-menu matching or scripts/fm_gates.py literal parsing.
-  ["trading", /(?:\b\d+(?:\.\d+)?(?:\/\d+(?:\.\d+)?)?[CP]\b|\b(?:(?:debit|credit|calendar|vertical|diagonal|bull|bear|put|call|box)\s+spreads?|spreads?\s+(?:width|risk|size)|\d+\s+spreads?|(?:iron\s+)?condors?|crown|tickers?|(?:this|that|the|a|each)\s+trade|copy[- ]trad\w*|(?:your|the|current|\d+)\s+(?:[a-z]{2,5}\s+)?shares|stops?\s+(?:at|to|levels?|prices?)|trailing\s+stops?|strangles?|straddles?|strikes?|\d+\s+contracts?|leaps|crown(?:'s)?\s+(?:open\s+)?(?:book|cop(?:y|ies)|trades?|positions?|entr(?:y|ies)|legs?)|copy\s+book|copier|add[- ]back|\d+(?:\.\d+)?\s*%\s+rule|(?:share|stock|option|options|crown)\s+(?:trades?|entr(?:y|ies)|positions?)|vertex\s+(?:engine|orders?|signals?)|(?:long|short)\s+(?:calls?|puts?|options?|shares?|stock)|cash[- ]secured|naked\s+(?:short|puts?|calls?)|roll(?:s|ed|ing)?\s+(?:the\s+)?(?:calls?|puts?|spreads?|options?|legs?))\b)/i],
+  ["trading", /(?:\b\d+(?:\.\d+)?(?:\/\d+(?:\.\d+)?)?[CP]\b|\b(?:(?:debit|credit|calendar|vertical|diagonal|bull|bear|put|call|box)\s+spreads?|spreads?\s+(?:width|risk|size)|\d+\s+spreads?|(?:iron\s+)?condors?|tickers?|(?:this|that|the|a|each)\s+trade|copy[- ]trad\w*|(?:your|the|current|\d+)\s+(?:[a-z]{2,5}\s+)?shares|stops?\s+(?:at|to|levels?|prices?)|trailing\s+stops?|strangles?|straddles?|strikes?|\d+\s+contracts?|leaps|copy\s+book|copier|add[- ]back|\d+(?:\.\d+)?\s*%\s+rule|(?:share|stock|option|options)\s+(?:trades?|entr(?:y|ies)|positions?)|vertex\s+(?:engine|orders?|signals?)|(?:long|short)\s+(?:calls?|puts?|options?|shares?|stock)|cash[- ]secured|naked\s+(?:short|puts?|calls?)|roll(?:s|ed|ing)?\s+(?:the\s+)?(?:calls?|puts?|spreads?|options?|legs?))\b)/i],
   ["trading", /\b(?:ibkr|ib\s+gateway|interactive\s+brokers|tws|remotevps|positions?|expir(?:y|ies|ation))\b/i],
   // Verb in any case, ticker in capitals ("Sell TSLA", "BUY SLV"); common dev acronyms are no tickers ("Close PR #3").
   ["trading", /\b(?:[Bb]uy|BUY|[Ss]ell|SELL|[Ee]nter|ENTER|[Ss]hort|SHORT|[Tt]rim|TRIM|[Aa]dd\s+to|ADD\s+TO|[Cc]lose|CLOSE|[Hh]old|HOLD|[Hh]edge|HEDGE)\s+(?:\d+\s+)?(?!(?:PR|MR|CI|UI|API|DB|URL|PDF|CLI|SSH|DNS|JSON|HTML|CSS|EGM|OMP|LLM|KB|ETA|TODO)\b)[A-Z]{2,5}\b/],
@@ -196,7 +196,7 @@ export function gateOfDecision(d: DecisionInput): { gate: GateKind; hit: string 
  */
 
 
-export const DANGEROUS_RISKS = ["orders", "arming", "engine-deploy", "secrets", "destructive", "crown", "risk-settings", "money", "paid-cost"];
+export const DANGEROUS_RISKS = ["orders", "arming", "engine-deploy", "secrets", "destructive", "risk-settings", "money", "paid-cost"];
 
 /** Auto-decisions per channel per hour; at this count the next set goes to the owner. */
 export const AUTO_BURST = 12;

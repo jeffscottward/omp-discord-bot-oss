@@ -49,7 +49,7 @@
     "unsafe": {
       "clears": "owner",
       "by": "owner",
-      "label": "owner gate: trading, Crown, secrets, deletion"
+      "label": "owner gate: trading, secrets, deletion"
     },
     "fix": {
       "clears": "agent",
@@ -87,7 +87,6 @@
     "cond-wait": "fix",
     "text-time": "fix",
     "skip-stack": "owner",
-    "crown": "unsafe",
     "kb": "owner",
     "trading-stack": "unsafe",
     "risk-declared": "unsafe",

@@ -1573,7 +1573,7 @@ def test():
             {"id": "p3", "code": "JUST", "tabLabel": "Just done", "status": "done", "active": iso(now - 60)},
             {"id": "p4", "code": "SIL", "tabLabel": "🤫 Silent", "status": "working", "active": iso(now - 3600)},
             {"id": "p5", "code": "NOACT", "tabLabel": "No data", "status": "working", "active": None}]
-    svcs = [{"host": "rig", "unit": "crown-shorts-slow.service", "state": "running"},
+    svcs = [{"host": "rig", "unit": "market-watch-slow.service", "state": "running"},
             {"host": "rig", "unit": "kb-ig-daily-retry.service", "state": "waiting"},
             {"host": "remotevps", "unit": "market-watch-leaps-golive.service", "state": "waiting"}]
     q = "https://discord.com/channels/1/2/3"
@@ -1638,11 +1638,11 @@ def test():
     ok(D(id="w1", s="partial", n="⏹️ Stopped: owner") == [], "a stopped card with no job is never relinked or promoted (itemJobs)")
     a = D(id="w1", s="waiting", src="https://discord.com/channels/1/2/3"); ok(len(a) == 1 and a[0][1][1] == "waiting" and NOMENU in a[0][1][2], a)  # owner 2026-10-25: waiting needs a menu q
     a = D(id="r8u", s="running", job="kb-ig-daily-retry.timer", n="working: kb-ig-daily-retry.timer. keep this"); ok(a[0][1][2] == f"keep this [{STOPPED}]", a)
-    a = D(id="r3x", s="partial", job="crown-shorts-slow.service", n="working: crown-shorts-slow.service. keep"); ok(a[0][1][2] == "working: crown-shorts-slow.service. keep", a)
+    a = D(id="r3x", s="partial", job="market-watch-slow.service", n="working: market-watch-slow.service. keep"); ok(a[0][1][2] == "working: market-watch-slow.service. keep", a)
     a = D(id="r3", s="partial", job="W", n="old"); ok(len(a) == 1 and a[0][1][1] == "running" and a[0][1][2] == "working: 🔧 Work. old", a)
     ok(D(id="r3tab", s="running", job="t1", n="working: 🔧 Work. x") == [], "a tab-id job tag resolves to its live pane")
     a = D(id="r3tp", s="partial", job="t1", n="old"); ok(a and a[0][1][1] == "running", a)
-    a = D(id="r3u", s="partial", job="crown-shorts-slow.service"); ok(a[0][1][1] == "running" and "crown-shorts-slow.service" in a[0][1][2], a)
+    a = D(id="r3u", s="partial", job="market-watch-slow.service"); ok(a[0][1][1] == "running" and "market-watch-slow.service" in a[0][1][2], a)
     ok(D(id="r3t", s="partial", job="kb-ig-daily-retry.timer") == [], "a waiting timer is queued, not running")
     ok(D(id="r3h", s="partial", job="rig:market-watch-leaps-golive.service")[0][1][2].endswith(f"[{ENDED}]"), "host prefix must match")
     ok(D(id="r3r", s="running", job="W", n="working: 🔧 Work. x") == [], "running card with live job stays")
@@ -1806,7 +1806,7 @@ def test():
     its = [P(id="i1"), P(id="i2a", by="autoclear", cts=now * 1000), P(id="i2m", by="manual", cts=now * 1000),
            P(id="i3", changed=recent), {"id": "open1", "s": "planned"}, {"id": "done1", "s": "done"},
            P(id="i4o", blockedBy="open1"), P(id="i4d", blockedBy=["done1"]), P(id="i4u", blockedBy="no-such-card"),
-           P(id="i5t", job="kb-ig-daily-retry.timer"), P(id="i5r", job="crown-shorts-slow.service"),
+           P(id="i5t", job="kb-ig-daily-retry.timer"), P(id="i5r", job="market-watch-slow.service"),
            P(id="i5i", job="IDL"), P(id="i5g", job="GONE"), P(id="i5j", job="JUST"), P(id="w1"),
            P(id="i5h", job="rig:market-watch-leaps-golive.service"), P(id="i5q", job="remotevps:market-watch-leaps-golive.timer"),
            P(id="i6", area="Trading"), P(id="i6g", area="trading", t="LEAPS go-live"), P(id="i7", s="running"), P(id="i8", queued="1"),
@@ -1940,7 +1940,7 @@ def test():
     ok(D(id="s1", s="running", job="SIL", n=f"z [{SILENT}]") == [], "flag once")
     ok(D(id="s2", s="running", job="SIL", beat=ms(now - 60)) == [], "a recent fm beat keeps a working pane from being silent")
     ok(D(id="s3", s="running", job="NOACT") == [], "no activity data -> not silent")
-    ok(D(id="s4", s="running", job=["SIL", "crown-shorts-slow.service"]) == [], "a running unit is never silent")
+    ok(D(id="s4", s="running", job=["SIL", "market-watch-slow.service"]) == [], "a running unit is never silent")
     a = D(id="s5", s="running", job="W", n=f"working: 🔧 Work. z [{SILENT}]")
     ok(a == [("set", ["s5", "running", "working: 🔧 Work. z"], "R12 activity resumed")], a)
     a = D(id="s6", s="partial", job="W", n=f"z [{SILENT}]"); ok(a[-1][1] == ["s6", "running", "working: 🔧 Work. z"], a)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Regression test (card autogrind-starve-1116, FIRSTMATE 2026-11-16): run fm-autogrind's skip rules on a snapshot of
 real items.json cards (test/fixtures/autogrind-risk-snapshot.json, with their task files). FAILS when a released
-code/research card is skipped by a RISK guard (orders/arming, engine deploy, secrets, Crown, destructive), and when
+code/research card is skipped by a RISK guard (orders/arming, engine deploy, secrets, destructive), and when
 the real trading card vertex-close-live-recheck is NOT skipped."""
 import importlib.machinery
 import importlib.util
@@ -15,7 +15,7 @@ spec = importlib.util.spec_from_loader("fm_autogrind", loader)
 AG = importlib.util.module_from_spec(spec)
 loader.exec_module(AG)
 
-RISK_REASONS = ("trading orders/arming", "trading engine deploy", "needs secrets/sign-in", "Crown (disabled)",
+RISK_REASONS = ("trading orders/arming", "trading engine deploy", "needs secrets/sign-in",
                 "destructive/irreversible work")
 MUST_PASS = ("srl-indicators-vertex", "vertex-lens-jobs-ibkr-first", "vertex-merge-p1-6-payoff-lab",
              "vertex-gex-context-fixes", "vertex-fx-history", "vertex-smart-money-gaps")

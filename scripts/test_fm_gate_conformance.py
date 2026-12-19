@@ -37,7 +37,7 @@ NOT_SITES = {"slot", "budget", "lane", "repo", "receipt-ci", "missing-blocker",
              "unit-trading-days", "unit-market-closed", "unit-date", "unit-unknown"}
 OWNER_ONLY = {"owner-field", "owner-action", "owner-question", "hold", "pause-gate", "paused", "owner-manual",
               "owner-input", "park-gate", "skip-stack", "kb", "svc-release", "ingest-release", "risk-conflict", "gate-card",
-              "crown", "trading-stack", "risk-declared", "arming", "engine-deploy", "secrets", "destructive"}
+              "trading-stack", "risk-declared", "arming", "engine-deploy", "secrets", "destructive"}
 
 
 class Table(unittest.TestCase):

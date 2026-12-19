@@ -143,7 +143,7 @@ if (video) {
   const steps: Hl[] = [
     { step: 1, caption: "1. The owner sends 3 messages to FIRSTMATE (the one place he talks)" },
     { step: 2, caption: "2. The router checks rules first; only unclear messages go to the JEV judge" },
-    { step: 3, caption: "3. Fan-out: crown check → trading, chart bug → vertex, podcast → kb", stacks: { trading: A, vertex: A, kb: A } },
+    { step: 3, caption: "3. Fan-out: copy trading check → trading, chart bug → vertex, podcast → kb", stacks: { trading: A, vertex: A, kb: A } },
     { step: 4, caption: "4. Three stacks run in parallel; each stack stays serial (one job at a time)", stacks: { trading: { color: C.accent, label: "⚙️ running" }, vertex: { color: C.accent, label: "⚙️ running" }, kb: { color: C.accent, label: "⚙️ running" } } },
     { step: 5, caption: "5. Fan-in: each stack reports up; router notes turn ✅ and the master queue board updates", stacks: { trading: { color: C.ok, label: "✅ done" }, vertex: { color: C.ok, label: "✅ done" }, kb: { color: C.bad, label: "❌ failed (isolated)" } } },
     { step: 6, caption: "6. A failure stays in its stack: the other stacks and FIRSTMATE keep working", stacks: { trading: { color: C.ok, label: "✅ done" }, vertex: { color: C.ok, label: "✅ done" }, kb: { color: C.warn, label: "🔁 next job runs" } } },

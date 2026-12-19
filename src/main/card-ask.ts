@@ -60,7 +60,6 @@ const HARD_OWNER_WALLS: Record<string, true> = {
   "engine-deploy": true,
   "risk-settings": true,
   money: true,
-  crown: true,
   secrets: true,
   destructive: true,
   "paid-cost": true,

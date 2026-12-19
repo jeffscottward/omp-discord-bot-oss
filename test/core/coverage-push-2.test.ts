@@ -19,7 +19,6 @@ import {
   blinds,
   blindsArgs,
   blindsEta,
-  crown,
   disk,
   logs,
   mac,
@@ -59,7 +58,6 @@ describe("src/rigcmds.ts read-only collectors and validators", () => {
       expect(typeof (await stream())).toBe("string");
       expect(typeof (await nest())).toBe("string");
       expect(typeof (await radio())).toBe("string");
-      expect(typeof (await crown())).toBe("string");
       expect(typeof (await updates())).toBe("string");
       expect(typeof (await mac())).toBe("string");
       expect(typeof (await blinds())).toBe("string");
@@ -73,6 +71,7 @@ describe("src/rigcmds.ts read-only collectors and validators", () => {
     }
   });
 });
+
 
 describe("src/mirror-overflow.ts & src/cleanup.ts helpers", () => {
   test("mirror overflow selection, sweep parsing, rate-limit guard, and config save", () => {

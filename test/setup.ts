@@ -22,8 +22,8 @@ process.env.OMP_BOT_STATE_DIR = mkdtempSync(join(tmpdir(), "omp-bot-test-state-"
 delete process.env.FM_DIR;
 delete process.env.OMP_FM_ITEMS;
 
-// Crown master switch (card crown-all-off): tests run with Crown ON whatever the rig switch says.
-process.env.CROWN_SWITCH_FILE ??= `${process.env.TMPDIR ?? "/tmp"}/crown-switch-absent-means-on`;
+// Copytrade master switch (card copytrade-all-off): tests run with Copytrade ON whatever the rig switch says.
+process.env.TEST_SWITCH_FILE ??= `${process.env.TMPDIR ?? "/tmp"}/copytrade-switch-absent-means-on`;
 
 // Card restart-flow-queue-line: board tests never read the live restart-pending state file.
 process.env.OMP_RESTART_STATE ??= "/nonexistent/omp-restart-pending.json";

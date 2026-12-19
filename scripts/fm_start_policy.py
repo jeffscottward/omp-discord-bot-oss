@@ -30,7 +30,7 @@ _ON = ("1", "true", "yes", "on")
 # Card trace-start-owner-gate (owner 2026-11-28, https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001161822208):
 # hard (`unsafe`) holds the owner may approve himself with "▶️ Start anyway (I approve)". Keyed by the hold reason
 # (skip_reason text), so a rule hold and the same declared risk (risk-declared) match alike. Every other hard hold
-# (trading orders/arming, risk settings, money movement, trading engine deploys, Crown, trading stack, risk conflict,
+# (trading orders/arming, risk settings, money movement, trading engine deploys, trading stack, risk conflict,
 # gate cards, unknown) never gets that button: it keeps its own approval flow.
 APPROVABLE = {"needs secrets/sign-in not on the rig": "secrets",
               "destructive/irreversible work (archive, delete, reset, force-push, wipe, prod migration)": "destructive",
@@ -42,7 +42,7 @@ def hard_gates(gates):
     return [g for g in gates or () if g.get("kind") == "unsafe" or g.get("rule") == "unknown"]
 
 
-NEVER_APPROVE_RISKS = {"orders", "arming", "engine-deploy", "crown", "risk-settings", "money"}
+NEVER_APPROVE_RISKS = {"orders", "arming", "engine-deploy", "risk-settings", "money"}
 
 
 def declared_risks(c, task_text=""):
@@ -139,7 +139,7 @@ def armable(gates, c=None, task_text="", now=None):
 def approvable(gates, c=None, task_text=""):
     """Sorted approval keys (secrets, destructive, paid-cost) when EVERY hard hold of `gates` is one the owner may
     approve himself; [] when there is no hard hold; None when any hard hold is not approvable, or the card's field or
-    task file declares a risk that is never approvable (orders, arming, engine deploy, Crown, risk settings, money)."""
+    task file declares a risk that is never approvable (orders, arming, engine deploy, risk settings, money)."""
     if declared_risks(c, task_text) & NEVER_APPROVE_RISKS:
         return None
     keys = set()

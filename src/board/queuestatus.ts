@@ -447,7 +447,7 @@ export function queueStatus(
   if (futureGate) {
     return { icon: "📅", label: futureGate.chipLabel };
   }
-  if (/parked|KB builds|Crown \(disabled\)/i.test(reason)) {
+  if (/parked|KB builds/i.test(reason)) {
     return { icon: "🅿️", label: /KB builds/i.test(reason) ? "parked (KB build)" : "parked" };
   }
 

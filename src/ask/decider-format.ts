@@ -69,7 +69,7 @@ export function digestText(entries: DecisionEntry[], since: number, guildId: str
   ).slice(0, 1990);
 }
 
-/** Risk values that name one of the six owner gates (owner 2026-11-19); engine-deploy and crown are hard limits. */
+/** Risk values that name one of the six owner gates (owner 2026-11-19); engine-deploy is a hard limit. */
 export const OWNER_GATE_RISKS = ["orders", "arming", "risk-settings", "money", "secrets", "destructive", "paid-cost"];
 
 /** The card fields the burn-down line reads (items.json). */

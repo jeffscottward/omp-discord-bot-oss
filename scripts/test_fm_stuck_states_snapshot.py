@@ -5,7 +5,7 @@ the reviewed risk backfill applied).
 
 - expect "start": one of the 16 false positive skips of 2026-11-19. It must not be skipped by a RISK, KB or TIME TEXT rule
   (other gates such as "service deploy waits for the owner's release" are fine: they are real and named).
-- expect "risk-skip": a real gate (orders, arming, secrets, engine deploy, prod migration, Crown, owner-manual). It must
+- expect "risk-skip": a real gate (orders, arming, secrets, engine deploy, prod migration, owner-manual). It must
   still be skipped by such a rule.
 
 Run: python3 scripts/test_fm_stuck_states_snapshot.py"""
@@ -22,7 +22,7 @@ spec = importlib.util.spec_from_loader("fm_autogrind", loader)
 AG = importlib.util.module_from_spec(spec)
 loader.exec_module(AG)
 
-RISK = ("trading orders/arming", "trading engine deploy", "needs secrets/sign-in", "Crown (disabled)",
+RISK = ("trading orders/arming", "trading engine deploy", "needs secrets/sign-in",
         "destructive/irreversible work", "KB builds", "time gate in the card", "trading stack", "owner-manual")
 snap = json.load(open(os.path.join(HERE, "..", "test", "fixtures", "stuck-states-snapshot.json"), encoding="utf-8"))
 # Monday 2026-11-16 17:00 America/New_York: inside the RemoteVPS service deploy window.

@@ -42,13 +42,11 @@ describe("config", () => {
     const c = loadConfig(join(ROOT, "config.example.json"));
     expect(Object.values(c.channels)[0]?.cwd).toBe(join(homedir(), "Github"));
     expect(c.mirror.peers).toEqual([]);
-    expect(c.features.crownLogin).toBe(false);
     expect(c.heeler).toEqual({ host: "", redirect: "" });
     expect(c.fmClean).toEqual(DEFAULT_CONFIG.fmClean);
   });
   test("optional owner-only slash commands are off unless listed", () => {
     expect(commandEnabled("cpu")).toBe(true);
     expect(commandEnabled("nest")).toBe(false);
-    expect(commandEnabled("crown")).toBe(false);
   });
 });
