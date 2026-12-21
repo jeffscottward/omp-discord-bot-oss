@@ -175,7 +175,7 @@ describe("Needs you: the superseded menu leaves the board and the audit closes i
 });
 
 describe("mq-links-uniform-and-stats-audit: same-channel retry superseding, slug guards, and immediate cache invalidation", () => {
-  const CH = "1450000000251658240";
+  const CH = "1450000000255852544";
   const T0 = 1_796_825_406_551;
   const mxgOld: AskSetLite = {
     setId: "mxg7gcwn0",

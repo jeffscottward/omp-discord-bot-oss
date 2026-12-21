@@ -1,6 +1,6 @@
 /**
  * Owner 2026-11-04 (card fm-asks-in-job-channels,
- * https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000444596224):
+ * https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000448790528):
  * "Any questions have to be pushed over to those channels directly; FIRSTMATE gets a notification with a link,
  * very terse. Never print the whole question and its context in FIRSTMATE."
  *
@@ -127,7 +127,7 @@ export function jobNoticeLine(channelId: string, text: string, url: string): str
 
 /**
  * Card delete-answered-pointers (owner 2026-11-05,
- * https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000465567744): "Whenever we answer a
+ * https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000469762048): "Whenever we answer a
  * question, we should delete the open question message that points to it."
  * The menu message ids a bot pointer message links to, or null when `content` is not a pointer. Pure.
  */

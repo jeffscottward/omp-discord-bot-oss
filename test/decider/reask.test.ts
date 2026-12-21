@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { AskStore, type AskQuestion } from "../../src/ask/ask.ts";
 import { emails, findAnswered, isOpenAnswer, REASK_WINDOW_MS, topicWords, type AnsweredQuestion } from "../../src/ask/reask.ts";
 
-// Real case 2026-10-31: menu 1450000000276824064 (answered "2. Allow deleting old CI artifacts") and the re-ask
-// 1450000000281018368 posted 2 h later by another session for another card.
+// Real case 2026-10-31: menu 1450000000281018368 (answered "2. Allow deleting old CI artifacts") and the re-ask
+// 1450000000285212672 posted 2 h later by another session for another card.
 const A = { question: `vertex-adx-filter (PR #80): the work is done and 3 of 4 CI lanes pass. The coverage lane fails only because GitHub Actions artifact storage quota is full ("Artifact storage quota has been hit"); its tests passed. This blocks every Vertex PR, not only this one. How should I proceed?`,
  options: ["Wait and rerun automatically", "Allow deleting old CI artifacts", "✏️ Other (type or dictate a reply)"],
  descriptions: ["A timer reruns the failed CI jobs every 3 h for 24 h and writes the done receipt when all 4 lanes pass. No deletion, no billing change.", "Delete vertex-research Actions artifacts older than 1 day (coverage blobs, Playwright reports) to free storage now, then rerun. Deletion on GitHub needs your OK.", ""]};
@@ -16,12 +16,12 @@ const negs = [
  { question: "vertex-adx-filter PR #80 is green. Merge it now or wait for a human review of the filter thresholds?", options: ["Merge now", "Wait for review", "✏️ Other (type or dictate a reply)"], descriptions:["Squash-merge to main after CI passes.","Hold the PR until you review the thresholds.",""] },
 ];
 
-const earlier: AnsweredQuestion = { ...A, answer: ["Allow deleting old CI artifacts"], channelId: "1450000000025165824", messageId: "1450000000276824064", answeredAt: 1_000_000 };
+const earlier: AnsweredQuestion = { ...A, answer: ["Allow deleting old CI artifacts"], channelId: "1450000000025165824", messageId: "1450000000281018368", answeredAt: 1_000_000 };
 
 describe("no re-ask of answered questions", () => {
   test("real case: the artifact-quota re-ask matches the answered menu", () => {
     const m = findAnswered(B, [earlier], 1_000_000 + 2 * 3_600_000);
-    expect(m?.earlier.messageId).toBe("1450000000276824064");
+    expect(m?.earlier.messageId).toBe("1450000000281018368");
     expect(m?.earlier.answer).toEqual(["Allow deleting old CI artifacts"]);
   });
   test("negative: same card and CI, other topic (lint)", () => expect(findAnswered(negs[0]!, [earlier], 1_000_001)).toBeNull());

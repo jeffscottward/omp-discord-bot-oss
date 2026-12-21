@@ -4,7 +4,7 @@ have scanned its OMP sessions. The OMP chat logs stay on disk as the record (lik
 
 Candidates: channels of closed mirrored panes (agents.json entry archived=true) and every channel still in a
 legacy 📦 Archive category (config mirror.categories.archive / mirror.archives, if any are left).
-Rule (owner 2026-11-05, msg 1450000000461373440, supersedes the 2026-11-01 40-channel gate, which is gone):
+Rule (owner 2026-11-05, msg 1450000000465567744, supersedes the 2026-11-01 40-channel gate, which is gone):
 a channel with no message for 7 days whose job is done and that holds no open work is deleted, in any category.
 A candidate is deleted only when ALL of these hold:
   (a) idle: no Discord message and no OMP log write for IDLE_DAYS days (7 unless --idle-days N says otherwise; config
@@ -54,7 +54,7 @@ AS_JSON = "--json" in args
 DROP_CATS = "--drop-categories" in args
 IGNORE_LEARNED = "--ignore-learned" in args
 EMPTY_DUPES = "--empty-dupes" in args
-# Owner 2026-11-05 (msg 1450000000461373440, cards channel-cleanup-week, channel-purge-stuck): every eligible channel idle
+# Owner 2026-11-05 (msg 1450000000465567744, cards channel-cleanup-week, channel-purge-stuck): every eligible channel idle
 # >= IDLE_DAYS (no message, no log write) is deleted, in any category; the 40-channel gate of 2026-11-01 is superseded.
 IDLE_DAYS = 7.0
 if "--idle-days" in args:
@@ -603,7 +603,7 @@ def main():
         results.append({"id": c["id"], "name": c["name"], "delete": ok, "reason": why, "category": c.get("parent_id") or "",
                         "idleDays": round((time.time() * 1000 - snowflake_ms(c.get("last_message_id") or c["id"])) / 86400000, 1)})
 
-    # Owner 2026-11-05 (msg 1450000000461373440): the 2026-11-01 40-channel gate is superseded; every eligible candidate
+    # Owner 2026-11-05 (msg 1450000000465567744): the 2026-11-01 40-channel gate is superseded; every eligible candidate
     # goes, oldest first (decide() already applied the idle rule and the holds).
     by_id = {c["id"]: c for c in cands}
     eligible = sorted((r for r in results if r["delete"]), key=lambda r: int(by_id[r["id"]].get("last_message_id") or r["id"]))

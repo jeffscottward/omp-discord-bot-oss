@@ -24,23 +24,36 @@ import shutil
 import tempfile
 import time
 import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
+
+_SCRIPTS_DIR = os.path.dirname(os.path.realpath(__file__))
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+try:
+    from fm_model_priority import (
+        ANTHROPIC_FALLBACK_MODEL as _CFG_ANTHROPIC_FALLBACK_MODEL,
+        UNIFIED_MODEL_PRIORITY as _CFG_UNIFIED_MODEL_PRIORITY,
+    )
+except ImportError:
+    _CFG_ANTHROPIC_FALLBACK_MODEL = "anthropic/claude-opus-5-5"
+    _CFG_UNIFIED_MODEL_PRIORITY = (
+        "antigravity-cli/gemini-4-neon",
+        "antigravity-cli/claude-opus-5-5",
+        _CFG_ANTHROPIC_FALLBACK_MODEL,
+    )
 
 ALL = "all"
 GEMINI = "gemini"
 THIRD_PARTY = "3p"  # the CLI's bucket ids: "3p-weekly", "3p-5h" for the Claude and GPT group
 ANTHROPIC = "anthropic"  # Anthropic direct subscription via live OMP usage
 EMPTY = 0.005  # remaining fraction at or under this counts as used up (the CLI shows it as 0%)
-ANTHROPIC_FALLBACK_MODEL = "anthropic/claude-opus-5-5"
+ANTHROPIC_FALLBACK_MODEL = _CFG_ANTHROPIC_FALLBACK_MODEL
 AG_DISABLED_RE = re.compile(
     r"disabled in this account|temporarily disabled|violation of terms of service",
     re.I,
 )
-UNIFIED_MODEL_PRIORITY = (
-    "antigravity-cli/gemini-4-neon",
-    "antigravity-cli/claude-opus-5-5",
-    ANTHROPIC_FALLBACK_MODEL,
-)
+UNIFIED_MODEL_PRIORITY = _CFG_UNIFIED_MODEL_PRIORITY
 
 
 def model_group(model: str | None) -> str:

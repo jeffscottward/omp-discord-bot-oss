@@ -295,7 +295,7 @@ describe("needs-you action gate (owner 2026-10-25, card needs-you-action-gate)",
 
 import { actionBlock as _ab } from "../../src/board/needsyou";
 import { it as _it, expect as _ex } from "bun:test";
-_it("menu rows have no 👉 step line (owner 2026-10-25, msg 1450000000239075328)", () => {
+_it("menu rows have no 👉 step line (owner 2026-10-25, msg 1450000000243269632)", () => {
   const b = _ab("Q", [], "https://discord.com/channels/1/2/3");
   _ex(b).not.toContain("👉");
   _ex(b).toBe("🏃 Q\n🔗 [Open](<https://discord.com/channels/1/2/3>)");

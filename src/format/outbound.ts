@@ -316,141 +316,110 @@ export async function finalizeStatusMessage(
   const inFirstmate = opts.inFirstmate === true || Boolean(fmId && channelId && channelId === fmId);
   if (!msg) return { action: "noop", channelId, inFirstmate };
 
-  const actor = createActor(outboundDeliveryMachine, {
-    id: `outbound:chrome:${msg.id ?? channelId ?? "msg"}`,
-    input: { deliveryId: msg.id ?? "chrome", channelId, inFirstmate },
-  });
-  actor.start();
-  try {
-    actor.send({ type: "BEGIN_DELIVERY", deliveryId: msg.id ?? "chrome", channelId, inFirstmate });
-    actor.send({ type: "REDACTED" });
-    actor.send({ type: "SKIP_MEDIA" });
-    actor.send({ type: "CHUNKS_READY", totalChunks: 1 });
-    actor.send({ type: "SEND_OK" });
-
-    const emitChromeState = (eventType: string, prev: string, next: string) => {
-      turboState(
-        {
-          file: FILE,
-          line: 332,
-          fn: "finalizeStatusMessage",
-          machineId: "outboundDelivery",
-          actorId: `outbound:chrome:${msg.id ?? channelId ?? "msg"}`,
-          channelId,
-          prevState: prev,
-          nextState: next,
-          eventType,
-          stateContext: { inFirstmate, messageId: msg.id, chromeFinalizedMode: actor.getSnapshot().context.chromeFinalizedMode },
-        },
-        hub,
-      );
-    };
-
-    if (inFirstmate || opts.keepContent || opts.finalText !== undefined) {
-      const prev = JSON.stringify(actor.getSnapshot().value);
-      const chromeEvent = inFirstmate ? ({ type: "APPLY_FIRSTMATE_CHROME" } as const) : ({ type: "APPLY_EDIT_IN_PLACE" } as const);
-      actor.send(chromeEvent);
-      emitChromeState(chromeEvent.type, prev, JSON.stringify(actor.getSnapshot().value));
-      const content = buildFinalContent(msg, opts);
-      const res = await stripMessageComponents(msg, {
-        content,
-        maxRetries: opts.maxRetries,
-        baseDelayMs: opts.baseDelayMs,
-        hub,
-      });
-      if (res.ok) {
-        actor.send({ type: "CHROME_DONE" });
-        actor.send({ type: "CLEANUP_DONE" });
-        return { action: "edited", channelId, inFirstmate, content };
-      }
-      actor.send({ type: "DELIVERY_ERROR", error: res.error });
-      actor.send({ type: "CLEANUP_DONE" });
-      return { action: "failed", channelId, inFirstmate, error: res.error };
-    }
-
-    // Non-FIRSTMATE channel: delete temporary status notice with bounded retry on transient/429 errors.
-    const prev = JSON.stringify(actor.getSnapshot().value);
-    actor.send({ type: "APPLY_STANDARD_CHROME" });
-    emitChromeState("APPLY_STANDARD_CHROME", prev, JSON.stringify(actor.getSnapshot().value));
-
-    const maxRetries = Math.max(0, opts.maxRetries ?? 2);
-    const baseDelayMs = Math.max(1, opts.baseDelayMs ?? 150);
-    const deleteEffect = Effect.tryPromise({
-      try: async () => {
-        await msg.delete();
+  const emitChromeState = (
+    eventType: "APPLY_FIRSTMATE_CHROME" | "APPLY_EDIT_IN_PLACE" | "APPLY_STANDARD_CHROME",
+    nextSubstate: "editInPlaceStripButtons" | "editingInPlace" | "deleteWorkingNotice",
+    chromeFinalizedMode: "editInPlaceStripButtons" | "deleteWorkingNotice",
+  ) => {
+    turboState(
+      {
+        file: FILE,
+        line: 332,
+        fn: "finalizeStatusMessage",
+        machineId: "outboundDelivery",
+        actorId: `outbound:chrome:${msg.id ?? channelId ?? "msg"}`,
+        channelId,
+        prevState: JSON.stringify({ finalizingWorkingChrome: "checkingPolicy" }),
+        nextState: JSON.stringify({ finalizingWorkingChrome: nextSubstate }),
+        eventType,
+        stateContext: { inFirstmate, messageId: msg.id, chromeFinalizedMode },
       },
-      catch: (cause) => {
-        const info = inspectDiscordError(cause);
-        return new DiscordDeliveryError({
-          message: cause instanceof Error ? cause.message : String(cause),
-          channelId,
-          status: info.status,
-          retryable: info.retryable,
-          cause,
-        });
-      },
-    });
-
-    const exit = await runBotEffectExit(
-      withRetryEffect(deleteEffect, {
-        times: maxRetries,
-        baseDelayMs,
-        label: `outbound-delete-chrome:${msg.id ?? "msg"}`,
-        while: (err) => Boolean(err.retryable),
-        hub,
-      }),
       hub,
     );
-    if (Exit.isSuccess(exit)) {
-      actor.send({ type: "CHROME_DONE" });
-      actor.send({ type: "CLEANUP_DONE" });
-      turboLog(
-        { file: FILE, line: 413, fn: "finalizeStatusMessage", channelId, label: "outbound-chrome-deleted" },
-        "chromeDeleted",
-        { messageId: msg.id, channelId, inFirstmate: false },
-        undefined,
-        hub,
-      );
-      return { action: "deleted", channelId, inFirstmate: false };
-    }
-    const err = Cause.squash(exit.cause);
-    const info = inspectDiscordError(err);
-    if (info.unknownMessage) {
-      actor.send({ type: "CHROME_DONE" });
-      actor.send({ type: "CLEANUP_DONE" });
-      return { action: "deleted", channelId, inFirstmate: false };
-    }
-    if (info.fmBlocked) {
-      // Safety net: if fm-guard ever blocks delete even when inFirstmate was not passed, fall back to edit-in-place!
-      turboWarn(
-        { file: FILE, line: 432, fn: "finalizeStatusMessage", channelId, label: "outbound-fm-guard-fallback-edit" },
-        "fmGuardFallback",
-        { messageId: msg.id, channelId },
-        "fm-guard blocked delete; falling back to edit-in-place strip buttons",
-        hub,
-      );
-      const content = buildFinalContent(msg, opts);
-      const res = await stripMessageComponents(msg, { content, maxRetries, baseDelayMs, hub });
-      actor.send(res.ok ? { type: "CHROME_DONE" } : { type: "DELIVERY_ERROR", error: res.error });
-      actor.send({ type: "CLEANUP_DONE" });
-      return res.ok
-        ? { action: "edited", channelId, inFirstmate: true, content }
-        : { action: "failed", channelId, inFirstmate: true, error: res.error };
-    }
-    const errMsg = err instanceof Error ? err.message : String(err);
-    turboError(
-      { file: FILE, line: 451, fn: "finalizeStatusMessage", channelId, label: "outbound-chrome-delete-failed" },
-      "error",
-      err,
+  };
+
+  if (inFirstmate || opts.keepContent || opts.finalText !== undefined) {
+    if (inFirstmate) emitChromeState("APPLY_FIRSTMATE_CHROME", "editInPlaceStripButtons", "editInPlaceStripButtons");
+    else emitChromeState("APPLY_EDIT_IN_PLACE", "editingInPlace", "editInPlaceStripButtons");
+    const content = buildFinalContent(msg, opts);
+    const res = await stripMessageComponents(msg, {
+      content,
+      maxRetries: opts.maxRetries,
+      baseDelayMs: opts.baseDelayMs,
+      hub,
+    });
+    if (res.ok) return { action: "edited", channelId, inFirstmate, content };
+    return { action: "failed", channelId, inFirstmate, error: res.error };
+  }
+
+  // Non-FIRSTMATE channel: delete temporary status notice with bounded retry on transient/429 errors.
+  emitChromeState("APPLY_STANDARD_CHROME", "deleteWorkingNotice", "deleteWorkingNotice");
+
+  const maxRetries = Math.max(0, opts.maxRetries ?? 2);
+  const baseDelayMs = Math.max(1, opts.baseDelayMs ?? 150);
+  const deleteEffect = Effect.tryPromise({
+    try: async () => {
+      await msg.delete();
+    },
+    catch: (cause) => {
+      const info = inspectDiscordError(cause);
+      return new DiscordDeliveryError({
+        message: cause instanceof Error ? cause.message : String(cause),
+        channelId,
+        status: info.status,
+        retryable: info.retryable,
+        cause,
+      });
+    },
+  });
+
+  const exit = await runBotEffectExit(
+    withRetryEffect(deleteEffect, {
+      times: maxRetries,
+      baseDelayMs,
+      label: `outbound-delete-chrome:${msg.id ?? "msg"}`,
+      while: (err) => Boolean(err.retryable),
+      hub,
+    }),
+    hub,
+  );
+  if (Exit.isSuccess(exit)) {
+    turboLog(
+      { file: FILE, line: 413, fn: "finalizeStatusMessage", channelId, label: "outbound-chrome-deleted" },
+      "chromeDeleted",
+      { messageId: msg.id, channelId, inFirstmate: false },
       undefined,
       hub,
     );
-    actor.send({ type: "DELIVERY_ERROR", error: errMsg });
-    actor.send({ type: "CLEANUP_DONE" });
-    return { action: "failed", channelId, inFirstmate: false, error: errMsg };
-  } finally {
-    actor.stop();
+    return { action: "deleted", channelId, inFirstmate: false };
   }
+  const err = Cause.squash(exit.cause);
+  const info = inspectDiscordError(err);
+  if (info.unknownMessage) return { action: "deleted", channelId, inFirstmate: false };
+  if (info.fmBlocked) {
+    // Safety net: if fm-guard ever blocks delete even when inFirstmate was not passed, fall back to edit-in-place!
+    turboWarn(
+      { file: FILE, line: 432, fn: "finalizeStatusMessage", channelId, label: "outbound-fm-guard-fallback-edit" },
+      "fmGuardFallback",
+      { messageId: msg.id, channelId },
+      "fm-guard blocked delete; falling back to edit-in-place strip buttons",
+      hub,
+    );
+    const content = buildFinalContent(msg, opts);
+    const res = await stripMessageComponents(msg, { content, maxRetries, baseDelayMs, hub });
+    return res.ok
+      ? { action: "edited", channelId, inFirstmate: true, content }
+      : { action: "failed", channelId, inFirstmate: true, error: res.error };
+  }
+  const errMsg = err instanceof Error ? err.message : String(err);
+  turboError(
+    { file: FILE, line: 451, fn: "finalizeStatusMessage", channelId, label: "outbound-chrome-delete-failed" },
+    "error",
+    err,
+    undefined,
+    hub,
+  );
+  return { action: "failed", channelId, inFirstmate: false, error: errMsg };
 }
 
 export interface DeliverOutboundOptions<T = unknown> {

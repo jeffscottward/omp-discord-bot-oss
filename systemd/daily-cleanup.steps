@@ -5,3 +5,5 @@ audio-prune  60      0     1     nice -n 10 ~/.local/bin/omp-audio-prune --days 
 # Owner 2026-11-05 (card channel-cleanup-week): daily, delete learned finished channels idle >= 7 days in any category
 # (open card, ask menu, queued job, live pane and keep list still hold them). Runs after channel-cleanup.ts archived them.
 idle-purge   900     0     1     /usr/bin/python3 ~/.local/share/omp-discord-bot-live/current/scripts/purge-archive.py --idle-days 7
+# P2-2: archive flat <card-id>-task.md files for done cards older than 30 days into archive/YYYY-MM/tasks/ (receipts stay until fmdb-sync supports archived receipts).
+sprawl-archive 120   0     1     /usr/bin/python3 ~/.local/share/omp-discord-bot-live/current/scripts/firstmate-archive-sprawl.py --apply --days 30

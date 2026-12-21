@@ -594,7 +594,7 @@ function layoutMaster(rows: Row[], now: number, dash: string, limit: number, gea
   const bots = rows.filter((r) => r.state === "bot").sort((a, b) => a.title.localeCompare(b.title));
   // Board notice (owner alert pause, src/alertpause.ts) right below the head.
   const lines: string[] = notice ? [notice] : [];
-  // Owner 2026-11-03 (msg 1450000000423624704): the whole board reads from the BOTTOM up, so the owner never scrolls.
+  // Owner 2026-11-03 (msg 1450000000427819008): the whole board reads from the BOTTOM up, so the owner never scrolls.
   // Bottom to top: ✍️ Needs you, Running, Queued, Blocked, Needs a check, Finished, Bots. Inside each list the
   // oldest row is lowest (seen first from the bottom); the section title stays above its rows.
   const sectionEnds = new Map<number, ToggleSection>();

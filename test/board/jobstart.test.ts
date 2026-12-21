@@ -172,7 +172,7 @@ describe("JobStartTracker", () => {
 
       const ok = tracker.record({
         cardId: "ux-1",
-        channelId: "1450000000285212672",
+        channelId: "1450000000289406976",
         messageId: "1450000001392508928",
         channelLinked: false,
         now: 1_000,
@@ -182,7 +182,7 @@ describe("JobStartTracker", () => {
       expect(
         tracker.record({
           cardId: "ux-1",
-          channelId: "1450000000285212672",
+          channelId: "1450000000289406976",
           messageId: "1450000001392508928",
           channelLinked: false,
         }),
@@ -190,7 +190,7 @@ describe("JobStartTracker", () => {
       expect(tracker.record({ cardId: "", channelId: "c", messageId: "m", channelLinked: false })).toBe(false);
 
       const { msg, edits, reacts } = fakeMsg(
-        "1450000000285212672",
+        "1450000000289406976",
         "1450000001392508928",
         "Started **Discord UX** (`ux-1`).\n\n- 🧠 claude-opus-5-5\n- ⚓ [Card ↗](<https://dash.test/reports/firstmate/?item=ux-1>)",
       );

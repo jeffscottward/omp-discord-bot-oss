@@ -278,7 +278,7 @@ describe("main.ts XState + Effect + Turbo wiring contracts", () => {
     const src = readFileSync(new URL("../../src/main.ts", import.meta.url), "utf8");
 
     // 1. Turbo logger & core secret redactor + isTestRuntime disk guard (MINOR #10)
-    expect(src).toContain('import { isTestRuntime, turboHub, turboLog, turboWarn, type TurboLogLevel } from "./core/turbo-log.ts";');
+    expect(src).toContain('import { isTestRuntime, turboHub, turboLog, turboState, turboWarn, type TurboLogLevel } from "./core/turbo-log.ts";');
     expect(src).toContain('process.env.OMP_BOT_LOG_DISK !== "0" && !isTestRuntime()');
     expect(src).toContain('join(STATE_DIR, "bot-turbo.ndjson")');
     expect(src).toContain("refreshCoreSecrets(");
@@ -287,14 +287,14 @@ describe("main.ts XState + Effect + Turbo wiring contracts", () => {
     // 2. Observability HTTP endpoints
     expect(src).toContain("observability: { hub: turboHub, registry: getBotRegistry() }");
 
-    // 3. All 7 XState v5 actors wired via botMachines
+    // 3. Live XState v5 actors wired via botMachines (synthetic runTurn/cardLifecycle replays replaced by direct turboState, P1-1)
     expect(src).toContain("botMachines.ensureQueueOrchestrator(");
     expect(src).toContain("firstmateChannelId: FIRSTMATE_CHANNEL_ID");
     expect(src).toContain("botMachines.spawnRouter(");
-    expect(src).toContain("botMachines.spawnRunTurn(");
+    expect(src).not.toContain("botMachines.spawnRunTurn(");
     expect(src).toContain("botMachines.spawnOutboundDelivery(");
     expect(src).toContain("botMachines.spawnAskApproval(");
-    expect(src).toContain("botMachines.spawnCardLifecycle(");
+    expect(src).not.toContain("botMachines.spawnCardLifecycle(");
     expect(src).toContain("botMachines.spawnMirrorPane(");
     expect(src).toContain("botMachines.stopAll()");
 
@@ -318,8 +318,9 @@ describe("main.ts XState + Effect + Turbo wiring contracts", () => {
     expect(src).toContain('actor.send({ type: "RECREATE_CHANNEL", channelId })');
     expect(src).toContain('actor.send({ type: "ARCHIVE" })');
 
-    // 7. MAJOR #3: trackCardLifecycle transitions backlog -> planned -> waiting
-    expect(src).toContain('actor.send({ type: "PLAN" });');
+    // 7. P1-1: trackCardLifecycle emits direct turboState events without synthetic actor replay
+    expect(src).toContain('machineId: "cardLifecycle"');
+    expect(src).toContain('action === "answer" ? "ANSWER_MENU" : "CANCEL_MENU"');
 
     // 8. MAJOR #5 & NIT #12: autoDecide computes repeatChecks before spawnAskApproval and passes autoRepeatCount
     const repeatChecksIdx = src.indexOf("const repeatChecks = v.owner");
@@ -331,16 +332,18 @@ describe("main.ts XState + Effect + Turbo wiring contracts", () => {
     expect(sendTextBody).not.toContain("let first: Message | undefined;");
     expect(src).not.toContain("void first;");
 
-    // 9. MAJOR #6: runOmpTracked branches DELIVERED vs DELIVERY_FAILED on res.ok
-    expect(src).toContain('actor.send({ type: "DELIVERY_FAILED", error: res.stderrTail.slice(-200) || `exit ${String(res.code ?? "null")}` });');
+    // 9. P1-1: runOmpTracked emits direct turboState DELIVERED vs DELIVERY_FAILED on res.ok
+    expect(src).toContain('machineId: "runTurn"');
+    expect(src).toContain('"DELIVERY_FAILED"');
 
     // 10. MINOR #7: routerActor only sends DISPATCH_OK inside if (ok) on forwardToJob/askJobRoute
     expect(src).not.toContain('forwardToJob returned false');
     expect(src).not.toContain('askJobRoute returned false');
 
-    // 11. MINOR #8: /models __default__ lingering-override warning clamped to 2000 chars
-    expect(src).toContain("models-default-lingering-thread-overrides");
-    expect(src).toContain('.slice(0, 2000);');
+    // 11. MINOR #8: /models __default__ lingering-override warning clamped to 2000 chars (extracted to src/main/menus.ts)
+    const menusSrc = readFileSync(new URL("../../src/main/menus.ts", import.meta.url), "utf8");
+    expect(menusSrc).toContain("models-default-lingering-thread-overrides");
+    expect(menusSrc).toContain('.slice(0, 2000);');
 
     // 12. MINOR #11: finishedJobs stores ChromeOutcome in a Map
     expect(src).toContain("const finishedJobs = new Map<number, ChromeOutcome>();");

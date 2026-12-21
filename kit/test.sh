@@ -66,6 +66,7 @@ for f in "${SH[@]}"; do t "bash -n $(basename "$f")" bash -n "$f"; done
 if shellcheck --version >/dev/null 2>&1; then t "shellcheck" shellcheck -S warning "${SH[@]}"; else s shellcheck "not installed"; fi
 PY=("$KIT/bin/fm" "$KIT/bin/fm-autoclear" "$KIT/bin/fm-boatguard" "$KIT/bin/fm-stallheal" "$KIT/bin/fm-jobwatch" "$KIT/bin/fm-tabwatch" "$KIT/bin/firstmate-sweep" "$KIT/bin/auth-pane"
     "$KIT/bin/fm-notify" "$KIT/bin/fm-prwatch" "$KIT/bin/fm_disk.py" "$KIT/bin/fm_e2big.py" "$KIT/bin/fm_panes.py" "$KIT/bin/fm_status_msg.py" "$KIT/dashboard/build-index.py" "$KIT/dashboard/build-running.py" "$KIT/dashboard/tests/fm-unit-test.py"
+    "$KIT/bin/test_fm_autoclear_selftest.py" "$KIT/bin/test_fm_stallheal_selftest.py" "$KIT/bin/test_fm_tabwatch_selftest.py"
     "$KIT/dashboard/tests/build-running-boat-test.py" "$KIT/dashboard/tests/build-running-crash-test.py" "$KIT/dashboard/tests/build-running-fm-gates-test.py" "$KIT/dashboard/tests/build-running-link-items-test.py" "$KIT/dashboard/tests/test-build-index.py" "$KIT/dashboard/tests/sweep-notify-test.py" "$KIT/web/serve.py")
 for f in "${PY[@]}"; do t "py_compile $(basename "$f")" python3 -m py_compile "$f"; done
 if has node; then
@@ -85,6 +86,8 @@ t "build-running fm_gates fallback" python3 "$KIT/dashboard/tests/build-running-
 t "build-running link_items & heartbeats" python3 "$KIT/dashboard/tests/build-running-link-items-test.py"
 t "build-running zombie crash cross-check" python3 "$KIT/dashboard/tests/build-running-crash-test.py"
 t "build-index reports cleanup tests" python3 "$KIT/dashboard/tests/test-build-index.py"
+[ -f "$KIT/../scripts/test_fm_autogrind_unblock_notify.py" ] && t "autogrind unblock-notify tests" python3 "$KIT/../scripts/test_fm_autogrind_unblock_notify.py"
+[ -f "$KIT/../scripts/test_fm_autogrind_unblock_edge_cases.py" ] && t "autogrind unblock edge-case tests" python3 "$KIT/../scripts/test_fm_autogrind_unblock_edge_cases.py"
 t "sweep-notify test" env SWEEP_BIN="$KIT/bin/firstmate-sweep" python3 "$KIT/dashboard/tests/sweep-notify-test.py"
 t "fm-autoclear --test" python3 "$KIT/bin/fm-autoclear" --test
 t "fm-needs-invariant --test" python3 "$KIT/bin/fm-needs-invariant" --test
@@ -98,6 +101,11 @@ t "test_fm_boatguard.py" python3 -W ignore "$KIT/bin/test_fm_boatguard.py"
 t "test_fm_status_msg.py" python3 "$KIT/bin/test_fm_status_msg.py"
 t "test_fm_retarget.py" python3 "$KIT/bin/test_fm_retarget.py"
 t "test_fm_gate_prefix_collision.py" python3 "$KIT/../scripts/test_fm_gate_prefix_collision.py"
+t "test_fm_archive.py" python3 "$KIT/../scripts/test_fm_archive.py"
+t "test_fm_model_priority.py" python3 "$KIT/../scripts/test_fm_model_priority.py"
+t "test_firstmate_archive_sprawl.py" python3 "$KIT/../scripts/test_firstmate_archive_sprawl.py"
+t "test_fm_monolith_di.py" python3 "$KIT/../scripts/test_fm_monolith_di.py"
+t "graph_py.py --check" python3 "$KIT/../scripts/graph_py.py" --check
 if has node; then t "lib.serveFixture unit test" node "$KIT/dashboard/tests/lib-serve-fixture-test.cjs"
 else s "lib.serveFixture unit test" "node not installed"; fi
 

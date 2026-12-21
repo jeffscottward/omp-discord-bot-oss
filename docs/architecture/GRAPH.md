@@ -4,8 +4,8 @@
 
 ## Summary
 
-- **Source modules:** 225
-- **Internal dependency edges:** 620
+- **Source modules:** 227
+- **Internal dependency edges:** 636
 - **Circular dependency SCCs:** 0
 - **Files > 500 lines:** 46
 
@@ -13,19 +13,19 @@
 
 | Cluster | Modules | Total Lines |
 |---|---:|---:|
-| `src` | 5 | 10960 |
-| `src/ask` | 21 | 6716 |
+| `src` | 5 | 10670 |
+| `src/ask` | 21 | 6760 |
 | `src/board` | 25 | 9100 |
 | `src/channels` | 12 | 3007 |
 | `src/core` | 5 | 3902 |
-| `src/format` | 18 | 3970 |
-| `src/jobs` | 25 | 8012 |
+| `src/format` | 18 | 3939 |
+| `src/jobs` | 25 | 8013 |
 | `src/machines` | 9 | 4493 |
-| `src/main` | 5 | 1713 |
+| `src/main` | 8 | 2333 |
 | `src/mirror` | 12 | 3462 |
-| `src/ops` | 18 | 4032 |
+| `src/ops` | 16 | 4004 |
 | `src/pfeed` | 10 | 1729 |
-| `src/providers` | 14 | 2844 |
+| `src/providers` | 15 | 2772 |
 | `src/router` | 10 | 3605 |
 | `src/runtime` | 5 | 2051 |
 | `src/security` | 12 | 2595 |
@@ -41,11 +41,11 @@ None (0 strongly connected components of size > 1).
 | Module | Fan-In | Fan-Out | Lines |
 |---|---:|---:|---:|
 | `src/config.ts` | 31 | 3 | 559 |
-| `src/core/turbo-log.ts` | 19 | 2 | 825 |
-| `src/security/redact.ts` | 18 | 1 | 73 |
-| `src/format/mention.ts` | 17 | 0 | 57 |
+| `src/core/turbo-log.ts` | 20 | 2 | 825 |
+| `src/security/redact.ts` | 19 | 1 | 73 |
+| `src/format/mention.ts` | 18 | 0 | 57 |
+| `src/ask/ask.ts` | 15 | 5 | 1090 |
 | `src/router/router.ts` | 15 | 4 | 903 |
-| `src/ask/ask.ts` | 14 | 5 | 1048 |
 | `src/board/masterqueue-types.ts` | 11 | 5 | 315 |
 | `src/core/redact.ts` | 9 | 1 | 679 |
 | `src/mirror/hostlabel.ts` | 9 | 1 | 73 |
@@ -60,32 +60,32 @@ None (0 strongly connected components of size > 1).
 
 | Module | Fan-Out | Fan-In | Lines |
 |---|---:|---:|---:|
-| `src/main.ts` | 151 | 0 | 9536 |
+| `src/main.ts` | 149 | 0 | 9246 |
 | `src/board/masterqueue-render.ts` | 20 | 1 | 818 |
 | `src/mirror/mirror.ts` | 17 | 2 | 1758 |
 | `src/http.ts` | 13 | 3 | 713 |
-| `src/format/outbound.ts` | 12 | 3 | 650 |
+| `src/format/outbound.ts` | 12 | 3 | 619 |
+| `src/jobs/omp.ts` | 12 | 3 | 1355 |
 | `src/board/stackqueue.ts` | 11 | 2 | 410 |
-| `src/jobs/omp.ts` | 11 | 3 | 1354 |
+| `src/main/menus.ts` | 11 | 1 | 367 |
 | `src/main/pane-inspect.ts` | 11 | 1 | 381 |
 | `src/board/masterqueue.ts` | 9 | 6 | 717 |
 | `src/machines/registry.ts` | 9 | 2 | 871 |
 | `src/runtime/bot-machines.ts` | 9 | 1 | 285 |
 | `src/board/mainblocker.ts` | 8 | 1 | 597 |
 | `src/router/stackroute.ts` | 8 | 1 | 526 |
-| `src/router/fastroute.ts` | 7 | 4 | 931 |
-| `src/jobs/heartbeat.ts` | 6 | 8 | 659 |
+| `src/main/pickup-messages.ts` | 7 | 1 | 286 |
 
 ## Largest Modules (> 500 Lines)
 
 | Module | Lines |
 |---|---:|
-| `src/main.ts` | 9536 |
+| `src/main.ts` | 9246 |
 | `src/mirror/mirror.ts` | 1758 |
-| `src/jobs/omp.ts` | 1354 |
+| `src/jobs/omp.ts` | 1355 |
 | `src/jobs/jobqueue.ts` | 1165 |
+| `src/ask/ask.ts` | 1090 |
 | `src/channels/cleanup.ts` | 1069 |
-| `src/ask/ask.ts` | 1048 |
 | `src/core/session-store.ts` | 1023 |
 | `src/board/needsyou.ts` | 957 |
 | `src/board/ownerprompts.ts` | 953 |
@@ -112,10 +112,10 @@ None (0 strongly connected components of size > 1).
 | `src/core/redact.ts` | 679 |
 | `src/board/finishedjobs.ts` | 659 |
 | `src/jobs/heartbeat.ts` | 659 |
-| `src/format/outbound.ts` | 650 |
 | `src/format/reportwidgets.ts` | 641 |
 | `src/skilleval/grader.ts` | 639 |
 | `src/core/model-resolver.ts` | 632 |
+| `src/format/outbound.ts` | 619 |
 | `src/machines/card-lifecycle.machine.ts` | 603 |
 | `src/board/mainblocker.ts` | 597 |
 | `src/config.ts` | 559 |
@@ -126,3 +126,35 @@ None (0 strongly connected components of size > 1).
 | `src/main/card-ask.ts` | 526 |
 | `src/router/stackroute.ts` | 526 |
 | `src/ask/decider.ts` | 514 |
+
+## Python Control Plane (`scripts/` + `kit/bin/`)
+
+- **Python modules (deduped):** 77 (67480 lines)
+- **Internal import edges:** 163 (119 top-level, 44 lazy)
+- **Top-level circular dependency SCCs:** 0
+- **Function-local lazy cycle SCCs:** 1
+- **Python files > 500 lines:** 43
+
+### Python Lazy Cycles (Reported, Not Blocking)
+
+- `scripts/fm_host_gate.py` ↔ `scripts/fm_isolate.py` ↔ `scripts/fm_push_broker.py`
+
+### Largest Python Modules (> 500 Lines)
+
+| Script | Lines |
+|---|---:|
+| `scripts/fm_boat.py` | 5009 |
+| `scripts/fm_isolate.py` | 3620 |
+| `scripts/fm_host_gate.py` | 3305 |
+| `kit/bin/fm` | 3060 |
+| `scripts/fm_push_broker.py` | 2184 |
+| `scripts/fm_missing_repo.py` | 2173 |
+| `kit/bin/fm-stallheal` | 2078 |
+| `scripts/fm-unblock` | 1939 |
+| `scripts/fm-harness-evals` | 1809 |
+| `kit/bin/fm-autoclear` | 1741 |
+| `kit/bin/fm_prguard.py` | 1740 |
+| `scripts/fm_autogrind_text.py` | 1707 |
+| `scripts/fm_outcomes.py` | 1564 |
+| `scripts/fm-boat-worker` | 1543 |
+| `scripts/fm-spawn` | 1505 |

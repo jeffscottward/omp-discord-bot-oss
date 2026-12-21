@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // Card channel-purge-stuck (owner 2026-11-07): the daily idle purge deleted nothing (428 held). The 40-channel gate of
-// 2026-11-01 was still in the code although the 2026-11-05 rule (msg 1450000000461373440) superseded it, and every
+// 2026-11-01 was still in the code although the 2026-11-05 rule (msg 1450000000465567744) superseded it, and every
 // channel whose session daily-skill-bot's cost cap left unsampled waited forever for a marker. Empty stack categories
 // were not deleted either. These tests pin the new rule.
 

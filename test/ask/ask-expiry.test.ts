@@ -4,7 +4,7 @@ import { describe, expect, jest, test } from "bun:test";
 import { mkdtempSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ASK_TTL_MS, AskStore, CLOSED_KEEP_MS, lateHeader, menuTotal, recoverAnswer, setIdTime, TapBatcher, type AskQuestion } from "../../src/ask/ask.ts";
+import { ASK_TTL_MS, AskStore, CLOSED_KEEP_MS, CLOSED_MAX_SETS, lateHeader, menuTotal, recoverAnswer, setIdTime, TapBatcher, type AskQuestion } from "../../src/ask/ask.ts";
 import { askedAgainOpen } from "../../src/board/cardsweep.ts";
 
 const Q: AskQuestion[] = [
@@ -68,6 +68,81 @@ describe("store expiry", () => {
     expect(s2.lateKind(set.setId, t0 + 1000)!.kind).toBe("closed");
     const s3 = new AskStore(dir, t0 + CLOSED_KEEP_MS + 2000);
     expect(s3.closedSet(set.setId)).toBeNull();
+  });
+
+  test("closed-set count cap evicts auto/cancelled before owner-answered and protects recent/pending/unedited/pointers", () => {
+    expect(CLOSED_MAX_SETS).toBe(400);
+    const dir = mkdtempSync(join(tmpdir(), "askcap-"));
+    const DAY = 24 * 60 * 60_000;
+    const t0 = 1_700_000_000_000;
+    const store = new AskStore(dir, t0, undefined, { maxClosedSets: 3 });
+
+    const answerAll = (setId: string, at: number) => {
+      expect(store.answer(AskStore.customId(setId, 0), ["0"], at)).toBe("partial");
+      const done = store.answer(AskStore.customId(setId, 1), ["1"], at + 1);
+      expect(typeof done).toBe("object");
+    };
+
+    // 1. Old owner-answered set (10 days old: evictable Tier 1)
+    const oldOwner = store.create("c1", Q, t0);
+    answerAll(oldOwner.setId, t0 + 1000);
+
+    // 2. Old auto-answered set whose autoTurn was already sent (10 days old: evictable Tier 0)
+    const oldAuto = store.create("c2", Q, t0 + 2000);
+    expect(store.answerAuto(oldAuto.setId, { a: ["Yes"], b: ["No"] }, t0 + 3000)).not.toBeNull();
+    store.markAutoTurnSent(oldAuto.setId, true);
+
+    // 3. Old auto-answered set with pending autoTurn (protected!)
+    const pendingAuto = store.create("c3", Q, t0 + 4000);
+    expect(store.answerAuto(pendingAuto.setId, { a: ["Yes"], b: ["No"] }, t0 + 5000)).not.toBeNull();
+
+    // 4. Old cancelled set with active pointer (protected!)
+    const withPointer = store.create("c4", Q, t0 + 6000);
+    store.recordPointer(withPointer.setId, "ch-ptr", "msg-ptr");
+    store.close([withPointer.setId], "cancelled", t0 + 7000);
+
+    // 5. Recent owner-answered set (3 days ago: protected within 7d REASK_WINDOW_MS)
+    const recentOwner = store.create("c5", Q, t0 + 7 * DAY);
+    answerAll(recentOwner.setId, t0 + 7 * DAY + 1000);
+
+    // 6. Very recent cancelled set (<24h ago: protected by OLD_ASK_TTL_MS for buttonjanitor/lateKind)
+    const recentCancel = store.create("c6", Q, t0 + 10 * DAY - 10_000);
+    store.close([recentCancel.setId], "cancelled", t0 + 10 * DAY - 5_000);
+
+    // Reload at t0 + 10 days -> prune runs against maxClosedSets=3
+    const reloaded = new AskStore(dir, t0 + 10 * DAY, undefined, { maxClosedSets: 3 });
+    // Evictable sets (oldAuto Tier 0, oldOwner Tier 1) must be evicted because 4 protected sets already exceed cap=3
+    expect(reloaded.closedSet(oldAuto.setId)).toBeNull();
+    expect(reloaded.closedSet(oldOwner.setId)).toBeNull();
+    // All 4 protected sets must remain intact
+    expect(reloaded.closedSet(pendingAuto.setId)).not.toBeNull();
+    expect(reloaded.closedSet(withPointer.setId)).not.toBeNull();
+    expect(reloaded.closedSet(recentOwner.setId)).not.toBeNull();
+    expect(reloaded.closedSet(recentCancel.setId)).not.toBeNull();
+  });
+
+  test("tier priority: auto-answered evicted before older owner-answered when only 1 eviction needed", () => {
+    const dir = mkdtempSync(join(tmpdir(), "asktier-"));
+    const DAY = 24 * 60 * 60_000;
+    const t0 = 1_700_000_000_000;
+    const store = new AskStore(dir, t0, undefined, { maxClosedSets: 2 });
+
+    // Owner-answered is OLDER than auto-answered, yet Tier 0 (auto) must still be evicted first
+    const olderOwner = store.create("c1", Q, t0);
+    expect(store.answer(AskStore.customId(olderOwner.setId, 0), ["0"], t0 + 1000)).toBe("partial");
+    expect(typeof store.answer(AskStore.customId(olderOwner.setId, 1), ["1"], t0 + 1001)).toBe("object");
+
+    const newerAuto = store.create("c2", Q, t0 + DAY);
+    expect(store.answerAuto(newerAuto.setId, { a: ["Yes"], b: ["No"] }, t0 + DAY + 1000)).not.toBeNull();
+    store.markAutoTurnSent(newerAuto.setId, true);
+
+    // Third set at t0 + 10 days pushes count to 3 > cap=2
+    const recent = store.create("c3", Q, t0 + 10 * DAY);
+    store.close([recent.setId], "closed", t0 + 10 * DAY + 1000);
+
+    expect(store.closedSet(newerAuto.setId)).toBeNull();
+    expect(store.closedSet(olderOwner.setId)).not.toBeNull();
+    expect(store.closedSet(recent.setId)).not.toBeNull();
   });
 });
 

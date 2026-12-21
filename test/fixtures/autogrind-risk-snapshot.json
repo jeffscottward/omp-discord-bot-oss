@@ -50,7 +50,7 @@
    ],
    "autostart": "1",
    "risk": "orders",
-   "taskText": "# Task: Vertex Close: live check on the next real position (owner role) (card vertex-close-live-recheck)\nFlow: full\n\nWritten by fm-autogrind from the card on 2026-11-07 (no task file existed; owner rule 2026-11-07: https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000511705088).\n\n## Goal\nVertex Close: live check on the next real position (owner role)\n\n## Context (card note)\nFrom soxx-close-diagnose: owner-role Close passed server-code tests only (session lookup skipped, public checkout). On the next real position, check that Close preview/status return 200 in the RemoteVPS Vertex log and that a real owner Close works.\n\n## Links\n- Owner request (src): https://discord.com/channels/1450000000008388608/1450000000226492416/1450000000452984832\n\n## Steps\n1. Find the repo, the current state and whether the card is still needed (it may be done already: then say so with evidence).\n2. Do the work in a worktree, with tests; follow skill pstack.\n3. Anything that needs an owner decision, a secret that is not on the rig or a sign-in: one ```ask block in this job's channel and a blocked receipt with --q.\n\n## Acceptance check\n- The card's goal is met and verified (tests or a live check), with evidence (commit, file or URL) in the receipt.\nfm receipt vertex-close-live-recheck done|failed|blocked \"<summary>\" --verified live|tests --evidence <commit/file/URL>\n"
+   "taskText": "# Task: Vertex Close: live check on the next real position (owner role) (card vertex-close-live-recheck)\nFlow: full\n\nWritten by fm-autogrind from the card on 2026-11-07 (no task file existed; owner rule 2026-11-07: https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000515899392).\n\n## Goal\nVertex Close: live check on the next real position (owner role)\n\n## Context (card note)\nFrom soxx-close-diagnose: owner-role Close passed server-code tests only (session lookup skipped, public checkout). On the next real position, check that Close preview/status return 200 in the RemoteVPS Vertex log and that a real owner Close works.\n\n## Links\n- Owner request (src): https://discord.com/channels/1450000000008388608/1450000000226492416/1450000000457179136\n\n## Steps\n1. Find the repo, the current state and whether the card is still needed (it may be done already: then say so with evidence).\n2. Do the work in a worktree, with tests; follow skill pstack.\n3. Anything that needs an owner decision, a secret that is not on the rig or a sign-in: one ```ask block in this job's channel and a blocked receipt with --q.\n\n## Acceptance check\n- The card's goal is met and verified (tests or a live check), with evidence (commit, file or URL) in the receipt.\nfm receipt vertex-close-live-recheck done|failed|blocked \"<summary>\" --verified live|tests --evidence <commit/file/URL>\n"
   },
   {
    "id": "vertex-merge-p1-6-payoff-lab",
@@ -70,7 +70,7 @@
   {
    "id": "vertex-smart-money-gaps",
    "t": "Smart-money coverage gaps vs Unusual Whales MCP: Congress tickers, market-wide flow scan, insider breadth",
-   "n": "Released by owner 11-16 (https://discord.com/channels/1450000000008388608/1450000000310378496/1450000000847249408); order: gle-43, dnc opt-out, test recorders first, then the rest. Earlier hold notes no longer apply. Earlier context (facts, paths): ~/Documents/reports/web/firstmate/held-release-context-1116.md#vertex-smart-money-gaps",
+   "n": "Released by owner 11-16 (https://discord.com/channels/1450000000008388608/1450000000314572800/1450000000847249408); order: gle-43, dnc opt-out, test recorders first, then the rest. Earlier hold notes no longer apply. Earlier context (facts, paths): ~/Documents/reports/web/firstmate/held-release-context-1116.md#vertex-smart-money-gaps",
    "s": "planned",
    "stack": "vertex",
    "area": "vertex",
@@ -87,7 +87,7 @@
   {
    "id": "vertex-lens-jobs-ibkr-first",
    "t": "Vertex research-lens data jobs (PR #159): IBKR first, Yahoo fills gaps",
-   "n": "Released by owner 11-16 (https://discord.com/channels/1450000000008388608/1450000000310378496/1450000000847249408); order: gle-43, dnc opt-out, test recorders first, then the rest. Earlier hold notes no longer apply. Earlier context (facts, paths): ~/Documents/reports/web/firstmate/held-release-context-1116.md#vertex-lens-jobs-ibkr-first",
+   "n": "Released by owner 11-16 (https://discord.com/channels/1450000000008388608/1450000000314572800/1450000000847249408); order: gle-43, dnc opt-out, test recorders first, then the rest. Earlier hold notes no longer apply. Earlier context (facts, paths): ~/Documents/reports/web/firstmate/held-release-context-1116.md#vertex-lens-jobs-ibkr-first",
    "s": "backlog",
    "stack": "vertex",
    "area": "vertex",

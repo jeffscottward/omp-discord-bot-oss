@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -235,6 +235,11 @@ describe("fm-spawn per-stack OMP args", () => {
       mkdirSync(join(r, "scripts"), { recursive: true });
       mkdirSync(join(r, "config"), { recursive: true });
       cpSync(join(repoRoot, "scripts", "fm-spawn"), join(r, "scripts", "fm-spawn"));
+      for (const f of readdirSync(join(repoRoot, "scripts"))) {
+        if (f.startsWith("fm_spawn_") && f.endsWith(".py")) {
+          cpSync(join(repoRoot, "scripts", f), join(r, "scripts", f));
+        }
+      }
       writeFileSync(join(r, "config", "vertex-overlay.yml"), overlay);
     };
     const swap = (name: string) => { // tick-install's swap: new link, then mv -T over `current`

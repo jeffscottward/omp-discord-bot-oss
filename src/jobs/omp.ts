@@ -37,10 +37,11 @@ import {
   type RollbackPoisonedTurnResult,
 } from "../core/session-store.ts";
 import { turboError, turboLog, turboWarn } from "../core/turbo-log.ts";
+import { ANTHROPIC_FALLBACK_MODEL } from "../providers/model-priority.ts";
 import { checkAnthropicQuotaAvailable } from "../providers/usage.ts";
 
 /** Target fallback model when an Antigravity account hits a disabled-account / ToS error (owner 2026-12-02). */
-export const ANTIGRAVITY_DISABLED_FALLBACK_MODEL = "anthropic/claude-opus-5-5";
+export const ANTIGRAVITY_DISABLED_FALLBACK_MODEL = ANTHROPIC_FALLBACK_MODEL;
 /** Matches Antigravity account-disabled / Terms-of-Service errors. */
 export const ANTIGRAVITY_DISABLED_RE = /disabled in this account|temporarily disabled|violation of terms of service/i;
 /** Default combined context + prompt byte ceiling before antigravity-cli/* falls back to Opus (0 = disabled by default; matches scripts/fm_e2big.py). */

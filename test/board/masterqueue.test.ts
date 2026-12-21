@@ -1460,7 +1460,7 @@ import { cardRows as crNJ, rowLine as rlNJ } from "../../src/board/masterqueue.t
 import { DEFAULT_ROUTER as DR_NJ, routerConfig as rcNJ, ruleRoute as rrNJ, GENERAL as G_NJ, JOB_STACK as JS_NJ } from "../../src/router/router.ts";
 describe("card firstmate-stack-no-jobs (owner 2026-11-26)", () => {
   const T = 1_700_000_000_000;
-  const threads: Record<string, string> = { discord: "1450000000243269632", "meta-dev": "1450000000255852544" };
+  const threads: Record<string, string> = { discord: "1450000000247463936", "meta-dev": "1450000000260046848" };
   const res = { stackChannel: (s: string) => threads[s], stackUrl: (s: string) => (threads[s] ? `https://discord.com/channels/1/${threads[s]}` : undefined) };
   test("every queued row links its stack, also when the thread is archived (no <#id> resolve)", () => {
     const cards: FmCard[] = [

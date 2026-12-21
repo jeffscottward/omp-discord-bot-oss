@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """FIRSTMATE tracker CLI (rig). Small output so agents do not load the whole file.
-  fm find <keywords...>         id | status | title for matching items (max 10)
-  fm find [keywords...] --tag <tag>   only items with this theme tag (card fm-card-tags, owner 2026-11-05)
+  fm find <keywords...> [--all] id | status | title for matching items (max 10; --all also searches items-archive-*.json)
+  fm find [keywords...] --tag <tag> [--all]  only items with this theme tag (card fm-card-tags, owner 2026-11-05)
   fm tag <id> +x -y [z] [--from S[,S]]  add (+x or bare z) / remove (-y) theme tags: short slugs (a-z 0-9 -) that cut across
                                 stacks/areas, e.g. api-keys, macos, macos-manual, instagram. Many-to-many; stack/area stay.
   fm tags                       every tag in use with its card count
-  fm get <id>                   one item as JSON
+  fm get <id>                   one item as JSON (falls back to items-archive-*.json; alias: fm show <id>)
+  fm repair-ids [--dry-run]     assign deterministic unique IDs to legacy cards missing an id field
+  fm archive [--days 30] [--dry-run] [--apply] [--allow-dbsync-drift]  archive old done cards to items-archive-YYYY-MM.json
   fm stop <id> [reason]         stop a job everywhere: partial "⏹️ Stopped: reason", job unlinked, spawn queue entry removed
                                 (also `fm set <id> stopped|paused [reason]`; card dev-freeze-gate, 2026-11-01)
   fm set <id> <status> [note]   update status (open|waiting|blocked|partial|running|planned|backlog|done) and note
@@ -568,6 +570,228 @@ def stamp(it):
 def load():
     with open(F) as f:
         return json.load(f)
+
+
+def _fsync_dir(path):
+    """Best-effort parent directory fsync for crash-safe atomic renames."""
+    parent = os.path.dirname(os.path.abspath(path))
+    try:
+        dfd = os.open(parent, os.O_RDONLY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    except OSError:
+        pass
+
+
+def _is_valid_id(val):
+    return isinstance(val, str) and bool(val.strip())
+
+
+def _count_missing_ids(items):
+    return sum(1 for it in items if isinstance(it, dict) and not _is_valid_id(it.get("id")))
+
+
+def _validate_items(items, *, strict_all_ids=False, baseline_missing_ids=0):
+    if not isinstance(items, list):
+        raise ValueError("items.json 'items' must be a list")
+    missing = 0
+    for idx, it in enumerate(items):
+        if not isinstance(it, dict):
+            raise ValueError(f"items[{idx}] must be an object, got {type(it).__name__}")
+        raw_id = it.get("id")
+        if raw_id is not None and not isinstance(raw_id, str):
+            raise ValueError(f"items[{idx}].id must be a string, got {type(raw_id).__name__}")
+        if not _is_valid_id(raw_id):
+            missing += 1
+    if strict_all_ids and missing > 0:
+        raise ValueError(f"items.json contains {missing} card(s) missing a non-empty string id; run `fm repair-ids`")
+    if missing > baseline_missing_ids:
+        raise ValueError(f"mutation introduced item(s) missing a non-empty string id ({missing} > {baseline_missing_ids})")
+    if missing > 0:
+        sys.stderr.write(f"warning: items.json has {missing} legacy card(s) missing 'id'; run `fm repair-ids`\n")
+
+
+def _write_json_atomic(path, payload):
+    """Write JSON to a dot-prefixed PID temp file (invisible to items.json.* and items-archive-*.json globs), fsync, rename, dir-fsync."""
+    abs_path = os.path.abspath(path)
+    parent = os.path.dirname(abs_path)
+    tmp = os.path.join(parent, f".{os.path.basename(abs_path)}.tmp.{os.getpid()}")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=0, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, abs_path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    _fsync_dir(abs_path)
+
+
+def _write_items_atomic(d, *, strict_all_ids=False, baseline_missing_ids=0, update_stamp=True):
+    _validate_items(d.get("items"), strict_all_ids=strict_all_ids, baseline_missing_ids=baseline_missing_ids)
+    if update_stamp:
+        d["updated"] = time.strftime("%Y-%m-%d %H:%M %Z")
+    _write_json_atomic(F, d)
+
+
+def _mutate_items(fn, *, strict_all_ids=False, update_stamp=True):
+    """Single-writer locked mutation helper for items.json. `fn(d)` returns `(should_write, result)`."""
+    with open(F + ".lock", "a+") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        d = load()
+        baseline_missing = _count_missing_ids(d.get("items") or [])
+        should_write, result = fn(d)
+        if should_write:
+            _write_items_atomic(
+                d,
+                strict_all_ids=strict_all_ids,
+                baseline_missing_ids=baseline_missing,
+                update_stamp=update_stamp,
+            )
+        return result
+
+
+def _archive_paths():
+    import glob as _glob
+    parent = os.path.dirname(os.path.abspath(F))
+    # Newest monthly archive first so lookups (fm get/show/find --all) return the most recent snapshot on overlap.
+    return sorted(_glob.glob(os.path.join(parent, "items-archive-*.json")), reverse=True)
+
+
+def _load_archive_items(strict=False):
+    out = []
+    for p in _archive_paths():
+        try:
+            with open(p, encoding="utf-8") as f:
+                raw = json.load(f)
+        except Exception as e:
+            if strict:
+                raise ValueError(f"corrupt archive file {p}: {e}") from e
+            continue
+        items = raw.get("items") if isinstance(raw, dict) else None
+        if not isinstance(items, list):
+            if strict:
+                raise ValueError(f"invalid archive schema in {p}: expected object with 'items' list")
+            continue
+        out.extend(it for it in items if isinstance(it, dict))
+    return out
+
+
+def _resolve_dbsync_script():
+    env_p = os.environ.get("FM_DBSYNC_SCRIPT", "").strip()
+    if env_p:
+        return os.path.expanduser(env_p)
+    svc = os.path.expanduser("~/.config/systemd/user/firstmate-dbsync.service")
+    if os.path.isfile(svc):
+        try:
+            with open(svc, encoding="utf-8") as sf:
+                for line in sf:
+                    s = line.strip()
+                    if s.startswith("ExecStart="):
+                        parts = s.split("=", 1)[1].split()
+                        for tok in reversed(parts):
+                            if tok.endswith(".py"):
+                                return os.path.expanduser(tok.replace("%h", os.path.expanduser("~")))
+        except OSError:
+            pass
+    return os.path.expanduser("~/Github/tools/firstmate-dashboard/scripts/fmdb-sync.py")
+
+
+def _dbsync_supports_archives(script_path=None):
+    """Fail-closed AST check: verify fmdb-sync.py exists and non-docstring executable code references 'items-archive-'."""
+    import ast
+    path = script_path or _resolve_dbsync_script()
+    if not os.path.isfile(path):
+        return False, f"fmdb-sync.py not found at {path}"
+    try:
+        with open(path, encoding="utf-8") as fh:
+            src = fh.read()
+        tree = ast.parse(src, filename=path)
+    except Exception as e:
+        return False, f"failed to parse {path}: {e}"
+    # Collect docstring Constant nodes to ignore them so comments/docstrings never bypass the guard.
+    doc_nodes = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.body:
+            first = node.body[0]
+            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+                doc_nodes.add(id(first.value))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in doc_nodes:
+            if "items-archive-" in node.value:
+                return True, path
+    return False, f"{path} does not read items-archive-*.json (running archive would delete archived cards from TrailBase)"
+
+
+def _card_archive_ts_ms(it):
+    """Resolve card completion timestamp in UTC epoch ms: doneAt -> cts -> changed (%Y-%m-%d %H:%M) -> None."""
+    import calendar
+    for key in ("doneAt", "cts"):
+        v = it.get(key)
+        if isinstance(v, bool):
+            continue
+        try:
+            iv = int(v)
+            if iv > 0:
+                return iv
+        except (TypeError, ValueError):
+            pass
+    ch = str(it.get("changed") or "").strip()[:16]
+    if ch:
+        try:
+            tm = time.strptime(ch, "%Y-%m-%d %H:%M")
+            return int(calendar.timegm(tm) * 1000)
+        except ValueError:
+            pass
+    return None
+
+
+def _active_blocked_refs(items, receipts_dir):
+    """IDs (and titles) referenced in blockedBy/blocks of any non-done card or its receipt."""
+    refs = set()
+    for it in items:
+        if it.get("s") == "done":
+            continue
+        for field in ("blockedBy", "blocks"):
+            vals = it.get(field)
+            if isinstance(vals, list):
+                for v in vals:
+                    if isinstance(v, str) and v.strip():
+                        refs.add(v.strip())
+            elif isinstance(vals, str) and vals.strip():
+                refs.add(vals.strip())
+        cid = it.get("id")
+        if _is_valid_id(cid) and receipts_dir:
+            rp = os.path.join(receipts_dir, cid + ".json")
+            if os.path.isfile(rp):
+                try:
+                    with open(rp, encoding="utf-8") as rf:
+                        rec = json.load(rf)
+                    bb = rec.get("blockedBy") if isinstance(rec, dict) else None
+                    if isinstance(bb, list):
+                        for v in bb:
+                            if isinstance(v, str) and v.strip():
+                                refs.add(v.strip())
+                except Exception:
+                    pass
+    return refs
+
+
+def _slug_id_from_title(title, used_ids):
+    raw = re.sub(r"[^a-z0-9]+", "-", str(title or "").lower()).strip("-")
+    base = ("repaired-" + (raw[:36].rstrip("-") or "card")).rstrip("-")
+    cand = base
+    n = 2
+    while cand in used_ids:
+        cand = f"{base}-{n}"
+        n += 1
+    return cand
 
 TAG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 
@@ -1407,11 +1631,22 @@ if cmd == "market":
     sys.exit(1)
 
 if cmd == "find":
+    include_all = "--all" in a
+    a = [x for x in a if x != "--all"]
     a, tag = pop_opt(a, "--tag")
     if tag is not None and not norm_tag(tag):
         sys.exit(f"--tag: {tag!r} is no tag slug (a-z 0-9 -)")
     kws = [k.lower() for k in a[1:]]
-    hits = [i for i in load()["items"] if all(k in item_text(i) for k in kws)
+    pool = list(load()["items"])
+    if include_all:
+        seen_ids = {i.get("id") for i in pool if _is_valid_id(i.get("id"))}
+        for ai in _load_archive_items(strict=False):
+            aid = ai.get("id")
+            if not _is_valid_id(aid) or aid not in seen_ids:
+                pool.append(ai)
+                if _is_valid_id(aid):
+                    seen_ids.add(aid)
+    hits = [i for i in pool if all(k in item_text(i) for k in kws)
             and (tag is None or norm_tag(tag) in tags_of(i))]
     if tag is not None:
         hits.sort(key=lambda i: i.get("s") == "done")  # open work first
@@ -1436,9 +1671,7 @@ elif cmd == "tag" and len(a) >= 3:
         if not t:
             sys.exit(f"bad tag {x!r}: use +slug / -slug (a-z 0-9 -, max 32)")
         (rm if x.startswith("-") else add).append(t)
-    with open(F + ".lock", "w") as lk:
-        fcntl.flock(lk, fcntl.LOCK_EX)
-        d = load()
+    def _do_tag(d):
         it = next((i for i in d["items"] if i.get("id") == a[1]), None)
         if not it:
             sys.exit(f"no item {a[1]}")
@@ -1455,11 +1688,8 @@ elif cmd == "tag" and len(a) >= 3:
             it.pop("tags", None)
         tidy(it)
         touch(it)  # bookkeeping only, like fm field: `changed` stays the status time
-        d["updated"] = time.strftime("%Y-%m-%d %H:%M %Z")
-        tmp = F + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(d, f, indent=0, ensure_ascii=False)
-        os.replace(tmp, F)
+        return True, cur
+    cur = _mutate_items(_do_tag)
     print(f"{a[1]} tags -> {', '.join(cur) or '(none)'}")
 elif cmd == "relink" and len([x for x in a if x != "--dry-run"]) >= 3 and len([x for x in a if x != "--dry-run"]) % 2 == 1:
     # Card ux-stable-threads-links: see relink(). A link repair, not a card change: no touch(), so cts/changed/by stay
@@ -1473,16 +1703,10 @@ elif cmd == "relink" and len([x for x in a if x != "--dry-run"]) >= 3 and len([x
     for ids, url in pairs:
         if not ids or not all(re.fullmatch(r"\d{15,21}", x) for x in ids) or not re.fullmatch(r"(?:https?://|/reports/)\S+", url) or url.startswith(DISCORD):
             sys.exit("usage: fm relink <channel-id>[,<thread-id>...] <saved-copy-url> [<ids> <url>]... [--dry-run]  (url: http(s):// or /reports/...)")
-    with open(F + ".lock", "w") as lk:
-        fcntl.flock(lk, fcntl.LOCK_EX)
-        d = load()
+    def _do_relink(d):
         lines = [x for ids, url in pairs for x in relink(d["items"], ids, url)]
-        if lines and not dry:
-            d["updated"] = time.strftime("%Y-%m-%d %H:%M %Z")
-            tmp = F + ".tmp"
-            with open(tmp, "w") as f:
-                json.dump(d, f, indent=0, ensure_ascii=False)
-            os.replace(tmp, F)
+        return bool(lines and not dry), lines
+    lines = _mutate_items(_do_relink)
     print("\n".join(("(dry run) " if dry else "") + x for x in lines) if lines else "nothing to relink")
 elif cmd == "rehost" and len([x for x in a if x != "--dry-run"]) <= 2:
     # Card card-links-old-tailnet-host: see rehost(). A link repair like relink: no touch(), so cts/changed/by stay.
@@ -1494,16 +1718,10 @@ elif cmd == "rehost" and len([x for x in a if x != "--dry-run"]) <= 2:
         sys.exit("usage: fm rehost [<old-tailnet-suffix, e.g. tail000000.ts.net>] [--dry-run]")
     if not new or new == old:
         sys.exit(f"current tailnet suffix unknown or still {old!r}: set TAILNET_SUFFIX or run tailnet-sync ({TAILNET_ENV_FILES[0]})")
-    with open(F + ".lock", "w") as lk:
-        fcntl.flock(lk, fcntl.LOCK_EX)
-        d = load()
+    def _do_rehost(d):
         lines, missing = rehost(d["items"], old, new, os.environ.get("REPORTS_WEB_DIR") or os.path.expanduser("~/Documents/reports/web"))
-        if lines and not dry:
-            d["updated"] = time.strftime("%Y-%m-%d %H:%M %Z")
-            tmp = F + ".tmp"
-            with open(tmp, "w") as f:
-                json.dump(d, f, indent=0, ensure_ascii=False)
-            os.replace(tmp, F)
+        return bool(lines and not dry), (lines, missing)
+    lines, missing = _mutate_items(_do_rehost)
     print("\n".join(("(dry run) " if dry else "") + x for x in lines + missing) if lines or missing else "nothing to rehost")
 elif cmd == "title" and len(a) >= 3:
     # Card job-title-follows-answer (owner 2026-10-29): an owner answer that changes a job's scope retitles the card
@@ -1512,9 +1730,7 @@ elif cmd == "title" and len(a) >= 3:
     new = re.sub(r"\s+", " ", " ".join(a[2:])).strip()
     if not new:
         sys.exit("usage: fm title <id> <new title>")
-    with open(F + ".lock", "w") as lk:
-        fcntl.flock(lk, fcntl.LOCK_EX)
-        d = load()
+    def _do_title(d):
         it = next((i for i in d["items"] if i.get("id") == a[1]), None)
         if not it:
             sys.exit(f"no item {a[1]}")
@@ -1527,11 +1743,8 @@ elif cmd == "title" and len(a) >= 3:
             it["tPrev"] = old
         it["t"] = new
         touch(it)  # bookkeeping only, like fm tag: `changed` stays the status time
-        d["updated"] = time.strftime("%Y-%m-%d %H:%M %Z")
-        tmp = F + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(d, f, indent=0, ensure_ascii=False)
-        os.replace(tmp, F)
+        return True, it
+    it = _mutate_items(_do_title)
     print(f"{a[1]} title -> {new}")
     # The job tab: keep its leading emoji, replace the words. Only Herdr pane/tab ids; units have no tab.
     raw = it.get("job") or ""
@@ -1558,8 +1771,11 @@ elif cmd == "title" and len(a) >= 3:
             label = f"{emoji} {short}".strip()
             r = subprocess.run(["herdr", "tab", "rename", tid, label], capture_output=True, text=True, timeout=5)
             print(f"tab {tid} -> {label}" if r.returncode == 0 else f"tab {tid}: rename failed")
-elif cmd == "get" and len(a) == 2:
-    print(json.dumps(next((i for i in load()["items"] if i.get("id") == a[1]), None), ensure_ascii=False))
+elif cmd in ("get", "show") and len(a) == 2:
+    found = next((i for i in load()["items"] if i.get("id") == a[1]), None)
+    if found is None:
+        found = next((i for i in _load_archive_items(strict=False) if i.get("id") == a[1]), None)
+    print(json.dumps(found, ensure_ascii=False))
 elif cmd == "needs":
     # Card needs-ntfy-live-step: the same gate as the Needs-you board (a live menu/Approve/secret-drop q), fm_steps.py.
     sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -1596,9 +1812,10 @@ elif cmd == "set" and len(a) >= 3 and a[2] in STATUSES:
                 print(f"warning: PR close check skipped: {e}", file=sys.stderr); _ref = None
             if _ref:
                 sys.exit(_ref)
-    with open(F + ".lock", "w") as lk:
+    with open(F + ".lock", "a+") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
         d = load()
+        _base_missing = _count_missing_ids(d.get("items") or [])
         it = next((i for i in d["items"] if i.get("id") == a[1]), None)
         if not it:
             sys.exit(f"no item {a[1]}")
@@ -1740,11 +1957,7 @@ elif cmd == "set" and len(a) >= 3 and a[2] in STATUSES:
         stamp(it)
         # Card mainblocker-backlog (owner 2026-11-05): a parked card holds no parent, so its blockedBy links go.
         unlinked = drop_parked_links(d["items"], it) if parked(it) else []
-        d["updated"] = time.strftime("%Y-%m-%d %H:%M %Z")
-        tmp = F + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(d, f, indent=0, ensure_ascii=False)
-        os.replace(tmp, F)
+        _write_items_atomic(d, baseline_missing_ids=_base_missing)
     print(f"{a[1]} -> {a[2]}")
     if a[2] in ("waiting", "open") and it.get("q") and not os.environ.get("FM_AUTO"):
         sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -1764,9 +1977,7 @@ elif cmd == "set" and len(a) >= 3 and a[2] in STATUSES:
             print(f"{a[1]}: {n} claim(s) released")
 elif cmd == "q" and len(a) == 3:
     need_discord("q", a[2])
-    with open(F + ".lock", "w") as lk:
-        fcntl.flock(lk, fcntl.LOCK_EX)
-        d = load()
+    def _do_q(d):
         it = next((i for i in d["items"] if i.get("id") == a[1]), None)
         if not it:
             sys.exit(f"no item {a[1]}")
@@ -1778,11 +1989,8 @@ elif cmd == "q" and len(a) == 3:
             it["q"] = a[2]
         tidy(it)
         stamp(it)
-        d["updated"] = time.strftime("%Y-%m-%d %H:%M %Z")
-        tmp = F + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(d, f, indent=0, ensure_ascii=False)
-        os.replace(tmp, F)
+        return True, it
+    it = _mutate_items(_do_q)
     print(f"{a[1]} q -> {a[2]}")
     if a[2] != "-" and it.get("s") in ("waiting", "open", "blocked"):
         sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -1791,9 +1999,7 @@ elif cmd == "q" and len(a) == 3:
         if w:
             print(f"{a[1]}: {w}", file=sys.stderr)
 elif cmd == "action" and len(a) == 3:
-    with open(F + ".lock", "w") as lk:
-        fcntl.flock(lk, fcntl.LOCK_EX)
-        d = load()
+    def _do_action(d):
         it = next((i for i in d["items"] if i.get("id") == a[1]), None)
         if not it:
             sys.exit(f"no item {a[1]}")
@@ -1814,11 +2020,8 @@ elif cmd == "action" and len(a) == 3:
             it["action"] = a[2].strip()
         tidy(it)
         touch(it)
-        d["updated"] = time.strftime("%Y-%m-%d %H:%M %Z")
-        tmp = F + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(d, f, indent=0, ensure_ascii=False)
-        os.replace(tmp, F)
+        return True, None
+    _mutate_items(_do_action)
     print(f"{a[1]} action -> {a[2]}")
 elif cmd == "field" and len(a) == 4 and a[2] == "q":
     sys.exit("set the question link with: fm q <id> <discord-url>")
@@ -1896,9 +2099,10 @@ elif cmd == "field" and len([x for x in a if x != "--force"]) in (4, 6) and len(
             sys.exit("boat takes `auto`, `off`, a valid Boat env name ([A-Za-z0-9][A-Za-z0-9._-]{0,63}), or -")
     if a[2] == "job" and a[3] != "-" and not force:
         check_job_tags(a[1], [x.strip() for x in a[3].split(",") if x.strip()])
-    with open(F + ".lock", "w") as lk:
+    with open(F + ".lock", "a+") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
         d = load()
+        _base_missing = _count_missing_ids(d.get("items") or [])
         it = next((i for i in d["items"] if i.get("id") == a[1]), None)
         if not it:
             sys.exit(f"no item {a[1]}")
@@ -1971,11 +2175,7 @@ elif cmd == "field" and len([x for x in a if x != "--force"]) in (4, 6) and len(
             touch(it)  # bookkeeping: only the ?since= stamp + by, so `changed` stays the status time (fm-autoclear R1)
         if os.environ.get("FM_AUTO") and a[2] not in ("auto", "boatMrPending"):
             it["auto"] = time.strftime("%Y-%m-%d %H:%M") + " " + os.environ["FM_AUTO"][:120]
-        d["updated"] = time.strftime("%Y-%m-%d %H:%M %Z")
-        tmp = F + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(d, f, indent=0, ensure_ascii=False)
-        os.replace(tmp, F)
+        _write_items_atomic(d, baseline_missing_ids=_base_missing)
         if a[2] in ("risk", "autostart"):
             # Card bwrap-elevated-profile-release-store: the release proof lives in a host-only store (read-only in
             # the job sandbox); fm_isolate.profile_for_card and fm-autogrind require it next to the card fields.
@@ -2078,10 +2278,9 @@ elif cmd == "add" and len(a) >= 5 and a[2] in STATUSES:
             sys.exit(f"--repo {place['repo']}: not a git repo top folder (worktrees are refused)")
         place["repo"] = rp
     is_other_repo = bool(why_nf and re.match(r"\s*other-repo\s*:", why_nf))
-    with open(F + ".lock", "w") as lk:
-        fcntl.flock(lk, fcntl.LOCK_EX)
-        d = load()
-        if any(i.get("id") == a[1] for i in d["items"]): sys.exit(f"id exists: {a[1]}")
+    def _do_add(d):
+        if any(i.get("id") == a[1] for i in d["items"]) or any(i.get("id") == a[1] for i in _load_archive_items(strict=False)):
+            sys.exit(f"id exists: {a[1]}")
         if is_other_repo:  # review: derive only for other-repo follow-ups (under lock so found_by lookup is consistent)
             caller_repo = _caller_repo(found_by, d["items"])
             for k, v in derive_place(why_nf, note, place, caller_repo=caller_repo, title=" ".join(rest)).items():
@@ -2089,7 +2288,7 @@ elif cmd == "add" and len(a) >= 5 and a[2] in STATUSES:
         if is_other_repo and not place.get("repo"):
             sys.stderr.write("fm add: other-repo card without a repo: autogrind cannot start it. Add --repo ~/Github/<cat>/<repo> "
                              "(and --host rig when it must run on the rig).\n")
-        sim = similar_cards(d["items"], " ".join(rest), int(time.time() * 1000)) if job_pane else []
+        sim_local = similar_cards(d["items"], " ".join(rest), int(time.time() * 1000)) if job_pane else []
         new = {"id": a[1], "t": " ".join(rest), "area": a[3], "s": a[2], "n": note, "changed": time.strftime("%Y-%m-%d %H:%M"), "cts": int(time.time() * 1000), "by": who(), **links}
         new["created"] = new["cts"]  # card backlog-burndown-autodecide: creation time; no other verb writes it
         if found_by:
@@ -2099,10 +2298,8 @@ elif cmd == "add" and len(a) >= 5 and a[2] in STATUSES:
             new["doneAt"] = new["cts"]
         tidy(new)
         d["items"].insert(0, new)
-        d["updated"] = time.strftime("%Y-%m-%d %H:%M %Z")
-        tmp = F + ".tmp"
-        with open(tmp, "w") as f: json.dump(d, f, indent=0, ensure_ascii=False)
-        os.replace(tmp, F)
+        return True, sim_local
+    sim = _mutate_items(_do_add)
     print(f"added {a[1]}")
     if job_pane:
         for j, sid, st in sim:
@@ -2130,12 +2327,10 @@ elif cmd == "repair-cts":
         except (TypeError, ValueError):
             return True
 
-    with open(F + ".lock", "w") as lk:
-        fcntl.flock(lk, fcntl.LOCK_EX)
-        d = load()
+    def _do_repair_cts(d):
         good = [int(i["cts"]) for i in d["items"] if not bad(i.get("cts"))]
         oldest = min(good) if good else int(time.time() * 1000)
-        fixed = 0
+        fixed_local = 0
         for it in d["items"]:
             if not bad(it.get("cts")) or not it.get("id"):  # a card without id is left as is (design decision 5)
                 continue
@@ -2148,17 +2343,14 @@ elif cmd == "repair-cts":
                 except ValueError:
                     ms, src = oldest, "oldest"
             print(f"{it.get('id') or '(no id: ' + str(it.get('t'))[:40] + ')'} cts -> {ms} ({src})")
-            fixed += 1
+            fixed_local += 1
             if dry:
                 continue
             it["cts"], it["ctsSrc"] = ms, src
             if it.get("s") == "done" and not it.get("doneAt"):
                 it["doneAt"] = ms
-        if fixed and not dry:
-            tmp = F + ".tmp"
-            with open(tmp, "w") as f:
-                json.dump(d, f, indent=0, ensure_ascii=False)
-            os.replace(tmp, F)
+        return bool(fixed_local and not dry), fixed_local
+    fixed = _mutate_items(_do_repair_cts, update_stamp=False)
     print(f"repair-cts: {fixed} card(s) {'would change' if dry else 'changed'}")
 elif cmd == "outcomes":
     # Card safo-outcome-log-routing: outcome log report (measurement only; never changes a model setting).
@@ -2377,16 +2569,10 @@ elif cmd == "receipt" and len(a) >= 4 and a[2] in RESULTS:
     if a[2] == "done":
         try:
             entry = _extract_answer_entry(rec)
-            with open(F + ".lock", "w") as lk:
-                fcntl.flock(lk, fcntl.LOCK_EX)
-                d = load()
+            def _do_rec_ans(d):
                 it = next((i for i in d["items"] if i.get("id") == iid), None)
-                if it is not None and _append_answer(it, entry):
-                    d["updated"] = time.strftime("%Y-%m-%d %H:%M %Z")
-                    ftmp = F + ".tmp"
-                    with open(ftmp, "w") as f:
-                        json.dump(d, f, indent=0, ensure_ascii=False)
-                    os.replace(ftmp, F)
+                return bool(it is not None and _append_answer(it, entry)), None
+            _mutate_items(_do_rec_ans)
         except Exception as e:
             print(f"warning: append answer skipped: {e}", file=sys.stderr)
     n = coord_release(iid)  # the job ended: its claims and waits end too (card agent-coordination-protocol)
@@ -2426,21 +2612,18 @@ elif cmd == "append-answer" and len(a) == 3:
         sys.exit(f"bad answer json: {e}")
     if not isinstance(entry, dict):
         sys.exit("answer json must be an object")
-    with open(F + ".lock", "w") as lk:
-        fcntl.flock(lk, fcntl.LOCK_EX)
-        d = load()
+    def _do_append_ans(d):
         it = next((i for i in d["items"] if i.get("id") == iid), None)
         if it is None:
             sys.exit(f"no item {iid}")
         if _append_answer(it, entry):
-            d["updated"] = time.strftime("%Y-%m-%d %H:%M %Z")
-            ftmp = F + ".tmp"
-            with open(ftmp, "w") as f:
-                json.dump(d, f, indent=0, ensure_ascii=False)
-            os.replace(ftmp, F)
-            print(f"{iid}: answer appended ({len(it['answers'])} total)")
-        else:
-            print(f"{iid}: answer already recorded")
+            return True, len(it["answers"])
+        return False, None
+    total_ans = _mutate_items(_do_append_ans)
+    if total_ans is not None:
+        print(f"{iid}: answer appended ({total_ans} total)")
+    else:
+        print(f"{iid}: answer already recorded")
 elif cmd == "why" and len(a) == 2:
     # Dependency track (owner 2026-10-23, card blocker-tracks): blockedBy chain to its root leaves + root class.
     # Same rules as src/blockers.ts: owner | bot | external | unknown.
@@ -2513,9 +2696,7 @@ elif cmd == "why" and len(a) == 2:
         link = it.get("q") or it.get("src") or it.get("job") or ""
         print(f"{cls:8} {' <- '.join(reversed(chain))}" + (f"  [{link}]" if link else ""))
 elif cmd == "beat" and len(a) >= 2:
-    with open(F + ".lock", "w") as lk:
-        fcntl.flock(lk, fcntl.LOCK_EX)
-        d = load()
+    def _do_beat(d):
         it = next((i for i in d["items"] if i.get("id") == a[1]), None)
         if not it:
             sys.exit(f"no item {a[1]}")
@@ -2523,10 +2704,8 @@ elif cmd == "beat" and len(a) >= 2:
         tidy(it)
         if len(a) > 2:
             it["beatNote"] = " ".join(a[2:])[:160]
-        tmp = F + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(d, f, indent=0, ensure_ascii=False)
-        os.replace(tmp, F)
+        return True, None
+    _mutate_items(_do_beat, update_stamp=False)
     if len(a) > 2:  # a beat note is also the job's board status (card agent-coordination-protocol)
         try:
             fc = coord_mod()
@@ -2576,9 +2755,10 @@ elif cmd == "destroy" and len(a) >= 2:
         "refreshed": False,
     }
 
-    with open(F + ".lock", "w") as lk:
+    with open(F + ".lock", "a+") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
         d = load()
+        _base_missing = _count_missing_ids(d.get("items") or [])
         idx = next((idx for idx, it in enumerate(d["items"]) if it.get("id") == cid), None)
         if idx is None:
             msg = f"no item {cid}"
@@ -2623,11 +2803,7 @@ elif cmd == "destroy" and len(a) >= 2:
 
         if not dry:
             d["items"].pop(idx)
-            d["updated"] = time.strftime("%Y-%m-%d %H:%M %Z")
-            tmp = F + ".tmp"
-            with open(tmp, "w") as f:
-                json.dump(d, f, indent=0, ensure_ascii=False)
-            os.replace(tmp, F)
+            _write_items_atomic(d, baseline_missing_ids=_base_missing)
             audit_rec = {
                 "id": cid,
                 "t": title,
@@ -2764,6 +2940,120 @@ elif cmd == "destroy" and len(a) >= 2:
         print(json.dumps(out, ensure_ascii=False))
     else:
         print(f"destroyed {cid}: {title}")
+elif cmd == "repair-ids":
+    dry = "--dry-run" in a
+    def _do_repair_ids(d):
+        used = {i.get("id") for i in d["items"] if _is_valid_id(i.get("id"))}
+        used.update(i.get("id") for i in _load_archive_items(strict=False) if _is_valid_id(i.get("id")))
+        repaired = []
+        for idx, it in enumerate(d["items"]):
+            if not isinstance(it, dict) or _is_valid_id(it.get("id")):
+                continue
+            new_id = _slug_id_from_title(it.get("t"), used)
+            used.add(new_id)
+            repaired.append((idx, new_id, str(it.get("t") or "")[:60]))
+            if not dry:
+                it["id"] = new_id
+        return bool(repaired and not dry), repaired
+    repaired = _mutate_items(_do_repair_ids, strict_all_ids=not dry)
+    for idx, new_id, title in repaired:
+        print(f"{'(dry run) ' if dry else ''}items[{idx}] -> {new_id} ({title})")
+    print(f"repair-ids: {len(repaired)} card(s) {'would be repaired' if dry else 'repaired'}")
+elif cmd == "archive":
+    rest = list(a[1:])
+    dry = "--dry-run" in rest
+    apply_flag = "--apply" in rest
+    allow_drift = "--allow-dbsync-drift" in rest
+    rest = [x for x in rest if x not in ("--dry-run", "--apply", "--allow-dbsync-drift")]
+    rest, days_raw = pop_opt(rest, "--days")
+    if rest:
+        sys.exit(f"fm archive: unexpected arguments: {' '.join(rest)}")
+    try:
+        days = int(days_raw) if days_raw is not None else 30
+        if days < 0:
+            raise ValueError("negative")
+    except ValueError:
+        sys.exit("fm archive: --days must be a non-negative integer")
+    if dry and apply_flag:
+        sys.exit("fm archive: choose either --dry-run or --apply")
+    if not apply_flag:
+        dry = True
+    if not dry and not allow_drift:
+        ok_sync, reason_sync = _dbsync_supports_archives()
+        if not ok_sync:
+            sys.exit(f"fm archive refused (TrailBase safety guard): {reason_sync}. Pass --allow-dbsync-drift only if TrailBase sync is disabled or updated.")
+    now_ms = int(time.time() * 1000)
+    cutoff_ms = now_ms - days * 86_400_000
+    fm_dir = os.path.dirname(os.path.abspath(F))
+    with open(F + ".lock", "a+") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        d = load()
+        items = d.get("items") or []
+        _validate_items(items, strict_all_ids=not dry, baseline_missing_ids=_count_missing_ids(items))
+        active_refs = _active_blocked_refs(items, RECEIPTS)
+        active_refs_lower = {r.lower() for r in active_refs}
+        kept, to_archive = [], {}
+        skipped_ref = 0
+        skipped_no_ts = 0
+        for it in items:
+            cid = it.get("id")
+            if it.get("s") != "done" or not _is_valid_id(cid):
+                kept.append(it)
+                continue
+            if cid in active_refs or (it.get("t") and str(it.get("t")).strip().lower() in active_refs_lower):
+                skipped_ref += 1
+                kept.append(it)
+                continue
+            ts = _card_archive_ts_ms(it)
+            if ts is None:
+                skipped_no_ts += 1
+                kept.append(it)
+                continue
+            if ts > cutoff_ms:
+                kept.append(it)
+                continue
+            ym = time.strftime("%Y-%m", time.gmtime(ts / 1000.0))
+            to_archive.setdefault(ym, []).append(it)
+        total_arch = sum(len(v) for v in to_archive.values())
+        if dry or total_arch == 0:
+            print(f"{'(dry run) ' if dry else ''}archive: {total_arch} card(s) across {len(to_archive)} bucket(s), keeping {len(kept)} active/recent (skipped: {skipped_ref} active-blockedBy, {skipped_no_ts} unknown-age)")
+            for ym in sorted(to_archive):
+                print(f"  items-archive-{ym}.json: +{len(to_archive[ym])}")
+        else:
+            # Phase 1: Validate every target archive bucket up front (fail closed on corrupt JSON).
+            existing_buckets = {}
+            for ym in sorted(to_archive):
+                ap = os.path.join(fm_dir, f"items-archive-{ym}.json")
+                if os.path.isfile(ap):
+                    try:
+                        with open(ap, encoding="utf-8") as af:
+                            raw_b = json.load(af)
+                    except Exception as e:
+                        sys.exit(f"fm archive aborted: corrupt archive {ap}: {e}")
+                    if not isinstance(raw_b, dict) or not isinstance(raw_b.get("items"), list):
+                        sys.exit(f"fm archive aborted: invalid archive schema in {ap}")
+                    existing_buckets[ym] = raw_b["items"]
+                else:
+                    existing_buckets[ym] = []
+            # Phase 2: Write & fsync every archive bucket BEFORE shrinking items.json.
+            stamp_str = time.strftime("%Y-%m-%d %H:%M %Z")
+            for ym in sorted(to_archive):
+                ap = os.path.join(fm_dir, f"items-archive-{ym}.json")
+                by_id = {}
+                for prev in existing_buckets[ym]:
+                    if isinstance(prev, dict) and _is_valid_id(prev.get("id")):
+                        by_id[prev["id"]] = prev
+                for it in to_archive[ym]:
+                    cid = it["id"]
+                    old_it = by_id.get(cid)
+                    if old_it is None or (_card_archive_ts_ms(it) or 0) >= (_card_archive_ts_ms(old_it) or 0):
+                        by_id[cid] = it
+                merged = sorted(by_id.values(), key=lambda x: (_card_archive_ts_ms(x) or 0, str(x.get("id") or "")), reverse=True)
+                _write_json_atomic(ap, {"updated": stamp_str, "items": merged})
+            # Phase 3: Only after all archive buckets are durable on disk, shrink items.json atomically.
+            d["items"] = kept
+            _write_items_atomic(d, strict_all_ids=True, update_stamp=True)
+            print(f"archive: moved {total_arch} card(s) into {len(to_archive)} bucket(s), kept {len(kept)} in items.json (skipped: {skipped_ref} active-blockedBy, {skipped_no_ts} unknown-age)")
 elif cmd in ("claim", "release", "claims", "status", "board"):
     coord_cmd(cmd, a[1:])
 else:

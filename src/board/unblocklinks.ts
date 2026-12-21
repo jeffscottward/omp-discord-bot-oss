@@ -1,6 +1,6 @@
 /**
  * Master queue trace links (card flow-unblock-engine; owner 2026-11-26 addendum,
- * https://discord.com/channels/1450000000008388608/1450000000247463936/1450000001107296256): every 🚧 Blockers row,
+ * https://discord.com/channels/1450000000008388608/1450000000251658240/1450000001107296256): every 🚧 Blockers row,
  * every ⛔ Blocked row and every Running row that other cards wait for ("Blocking") links its full trace page (written by
  * scripts/fm-unblock to firstmate/unblock/<id>.html) with the trace bottom line and the JEV judge verdict as emoji.
  * Source: firstmate/unblock/index.json; older than INDEX_STALE_MS or unreadable = no links (the board stays as before).

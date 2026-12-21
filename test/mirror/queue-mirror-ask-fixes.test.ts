@@ -939,11 +939,11 @@ describe("Outbound (src/outbound.ts): fm-guard edit-in-place finalizer & deliver
     expect(stripped.ok).toBe(true);
   });
 
-  test("MAJOR #4: finalizeStatusMessage and deliverOutboundMessages stop their XState actor in finally even on uncaught throw", async () => {
+  test("MAJOR #4: finalizeStatusMessage uses zero transient XState actors and deliverOutboundMessages stops its XState actor in finally on uncaught throw", async () => {
     const actorProto = Object.getPrototypeOf(createActor(outboundDeliveryMachine, { input: { deliveryId: "proto", channelId: "c", inFirstmate: false } })) as { stop: () => unknown };
     const stopSpy = spyOn(actorProto, "stop");
     try {
-      // 1. finalizeStatusMessage: force an unexpected throw after actor.start() via a throwing content getter
+      // 1. finalizeStatusMessage: direct turboState without transient actor spawn; propagates unexpected getter throw cleanly
       const throwingMsg: FinalizableMessage = {
         id: "throw-msg-1",
         channelId: "fm-chan-throw",
@@ -962,7 +962,7 @@ describe("Outbound (src/outbound.ts): fm-guard edit-in-place finalizer & deliver
           hub: mkHub(),
         }),
       ).rejects.toThrow("unexpected-getter-boom");
-      expect(stopSpy.mock.calls.length).toBeGreaterThan(beforeFinalize);
+      expect(stopSpy.mock.calls.length).toBe(beforeFinalize);
 
       // 2. deliverOutboundMessages: force an unexpected throw inside transition/turboState (throwing hub.emit)
       const throwingHub = mkHub();

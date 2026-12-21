@@ -9,7 +9,6 @@ import { spawnSync } from "node:child_process";
 import { channelMention, mentionable, setMentionCheck } from "./format/mention.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, watchFile, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { connect as netConnect } from "node:net";
 import { homedir } from "node:os";
 import { randomBytes } from "node:crypto";
 import {
@@ -76,7 +75,6 @@ import { isVoice, transcribe, transcribeFile } from "./voice/voice.ts";
 import { postVoiceHeader, voiceHeaderParts } from "./voice/voicehead.ts";
 import { speakable, synthesize } from "./voice/speech.ts";
 import { BRIDGE_ACK, CallSpeaker, CallTurn, callNeedsStart, callPlan, EarlySpeech, type CallVoice } from "./voice/callspeech.ts";
-import * as voicepick from "./voice/voicepick.ts";
 import { answerLabel, leavesOpen, loopBreakLine, planReask, ReaskBreaker, reaskKey } from "./ask/reask.ts";
 import { closedMenuContext, jevMenuJudge, matchMenuAnswer, menuCandidates, type MenuCandidate } from "./ask/textanswer.ts";
 import { createShadowJudge, formatShadowCardNote, recordShadowCard, resolveAdvisorReaskTarget, runAnswerShadow, ShadowNudgeCap } from "./ask/answershadow.ts";
@@ -127,9 +125,8 @@ import { resolveChannel, SANDBOX_HTTP_PORT, startHttp, type PostResult, type Ses
 import { claimsMissingMenu, earlierExtras, newestSessionFile, ownerFirstAnswer, runAnswers } from "./format/earlier.ts";
 import { isPooledProvider } from "./core/model-resolver.ts";
 import { StatusReactions } from "./channels/reactions.ts";
-import { dropCardCommands } from "./board/dropcards.ts";
 import { defaultSecretDropListen, type Drop, SECRET_DROP_PATH, SecretDrops, SecretPickups, startSecretDropServer } from "./security/secretdrop.ts";
-import { addSecretForm, deleteLeftoverSecretForms, readSecretForms, removeSecretForm } from "./security/secretforms.ts";
+import { addSecretForm, readSecretForms, removeSecretForm } from "./security/secretforms.ts";
 import { AuthDropPosters, authDropNoteLine, authDropsAskTarget, authDropTarget, authDropTurnText, maskCodes, relayWithFallback } from "./security/authdrops.ts";
 import { Triage, triagePrompt, type Incident } from "./ops/triage.ts";
 import { defaultModel, hasSession, isolatedTag, modelArgs, sessionDir, onApprovalRequest, qwenSessionKey, refreshDiscovery, resetSession, runHeartbeat, runModel, runOmp, storedModel, stopRun, waitSessionFreeOrCancel, type RunResult, type RunTarget } from "./jobs/omp.ts";
@@ -158,12 +155,10 @@ import { redact } from "./security/redact.ts";
 import { AUTO_BURST, type BurndownCard, burndownLine, classifyDecision, classifySet, decidedLine, DELEGATE_NOTE, digestDue, digestText, questionKey, setApprovalIdCheck } from "./ask/decider.ts";
 import { DecisionLog, type DecisionEntry } from "./ask/decisionlog.ts";
 import { noteIsLate, showWorking } from "./jobs/working.ts";
-import { rigReport, type StatKind } from "./ops/rigstats.ts";
 import { usageReportMessage } from "./providers/usage.ts";
 import { saveUsageChannelId, USAGE_CHANNEL_NAME, USAGE_TICK_MS, UsageChannel } from "./providers/usagechannel.ts";
 import { BILLING_REMINDERS_CHANNEL_ID, checkDueBillingReminders, loadBillingConfig, markBillingRemindersSent } from "./providers/billing.ts";
 import { pickDeletions, routeFirstmate as routeFirstmateSide, type SweepMsg } from "./channels/declutter.ts";
-import { setRgb } from "./ops/rgb.ts";
 import { markRestarted, pendingLine, pendingRestart, recordPendingBoard, takePendingBoards } from "./jobs/pending.ts";
 import { maskedLabelText } from "./format/links.ts";
 import { allItemIds, dashboardLine, hasChannelLink, resolvedCardId, stripTokens } from "./board/dashlink.ts";
@@ -190,15 +185,33 @@ import {
   runFmDestroy as runFmDestroyImpl,
 } from "./main/card-actions.ts";
 import { createCardAskHandler } from "./main/card-ask.ts";
+import { BLINDS_PREFIX, handleBlindsButton } from "./main/blinds.ts";
 import {
+  buildHelpText,
+  createModelsMenuController,
+  handleRestartServiceButton,
+  handleStatCommand as handleStatCommandImpl,
+  RSVC_PREFIX,
+  STAT_COMMANDS,
+} from "./main/menus.ts";
+import {
+  cleanupLeftoverSecretForms,
+  clearDropCards as clearDropCardsImpl,
   createPickupEditQueue,
   finishDropMessage as finishDropMessageImpl,
   finishPickupMessage as finishPickupMessageImpl,
   formatPostResult,
+  resolveSecretDropOrigin,
   updatePickupCopiedMessage as updatePickupCopiedMessageImpl,
   type CopiedPickupRef,
   type PickupMessageRef,
 } from "./main/pickup-messages.ts";
+import {
+  handleVoicePick as handleVoicePickImpl,
+  holdTracks as holdTracksImpl,
+  isVoicePickCustomId,
+  spokenQuestion,
+} from "./main/voice-helpers.ts";
 import {
   BOARD_RULE,
   BOARD_SUB,
@@ -217,7 +230,7 @@ import {
 import { answeredBlockedRefs, answeredCardRefs, blockedReceipts, clearCancelledCards as clearCancelledTrackerCards, FM_BIN, ITEMS_FILE, markQueued, messageIdOf, parseCards, QUEUED_BY, responseRefs, setAnswerSource, setAppliedSink, setCardSource, setOpenMenuSource, setRefExpander } from "./board/queued.ts";
 import type { Actor } from "xstate";
 import type { mirrorPaneMachine } from "./machines/mirror-pane.machine.ts";
-import { isTestRuntime, turboHub, turboLog, turboWarn, type TurboLogLevel } from "./core/turbo-log.ts";
+import { isTestRuntime, turboHub, turboLog, turboState, turboWarn, type TurboLogLevel } from "./core/turbo-log.ts";
 import { refreshSecretValues as refreshCoreSecrets } from "./core/redact.ts";
 import { botMachines, getBotRegistry } from "./runtime/bot-machines.ts";
 import { hasFirstmateActiveJobs, selectHardPauseTargets, selectYieldableJobs } from "./runtime/pause-yield.ts";
@@ -248,7 +261,6 @@ import {
   type ExpectedServeMount,
   type ServeHealthSummary,
 } from "./ops/tailscale-serve.ts";
-import * as rig from "./ops/rigcmds.ts";
 import { isPlanAnswer, PHASE1, PHASE2, PHASE3, PREFIX as SESSION_PREFIX, SessionCommands, type SessionCtx } from "./jobs/sessioncmds.ts";
 import * as automations from "./ops/automations.ts";
 import * as models from "./providers/models.ts";
@@ -315,13 +327,20 @@ const log = (...a: unknown[]) => {
   });
 };
 
+/** Log unexpected non-Discord async failures via turboWarn instead of silent `.catch(() => null)` swallows (P2-1). */
+function warnSwallow<T>(label: string, fn: string, err: unknown, fallback: T): T {
+  const msg = err instanceof Error ? err.message : String(err);
+  turboWarn({ file: "src/main.ts", fn, label }, "error", msg, `${label}: ${msg}`);
+  return fallback;
+}
+
 /** Live XState v5 singleton orchestrator actor tracking global serviceMode (pause / drain / IBKR yield). */
 const queueOrchestratorActor = botMachines.ensureQueueOrchestrator({
   allowlistedChannels: FIRSTMATE_CHANNEL_ID ? [FIRSTMATE_CHANNEL_ID] : [],
   ...(FIRSTMATE_CHANNEL_ID ? { firstmateChannelId: FIRSTMATE_CHANNEL_ID } : {}),
 });
 
-/** Live XState v5 RunTurn wrapper around runOmp(): always stops cleanly in finally. */
+/** Structured telemetry wrapper around runOmp(): emits direct turboLog/turboState events without synthetic XState actor replay (P1-1). */
 async function runOmpTracked(
   key: string,
   cwd: string,
@@ -329,74 +348,105 @@ async function runOmpTracked(
   target: RunTarget,
   meta: { jobId?: string | number; modelSource?: string; requestedThinking?: string | null } = {},
 ): Promise<RunResult> {
-  const actorId = `runTurn:${target.runId ?? target.channelId}:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 6)}`;
+  const runId = target.runId ?? `${target.channelId}:${Date.now().toString(36)}:${Math.random().toString(36).slice(2, 6)}`;
+  const actorId = `runTurn:${runId}`;
   const requestedModel = target.model ?? defaultModel() ?? null;
+  const modelSource = meta.modelSource ?? (target.model ? "override" : "default");
   const isoTag = isolatedTag(target.model);
-  const actor = botMachines.spawnRunTurn(actorId, {
-    input: {
-      runId: target.runId ?? actorId,
+  turboState({
+    file: "src/main.ts",
+    line: 340,
+    fn: "runOmpTracked",
+    machineId: "runTurn",
+    actorId,
+    channelId: target.channelId,
+    prevState: "idle",
+    nextState: "running",
+    eventType: "START_TURN",
+    stateContext: {
+      runId,
       jobId: meta.jobId !== undefined ? String(meta.jobId) : "",
-      channelId: target.channelId,
       sessionKey: key,
       requestedModel,
       requestedThinking: meta.requestedThinking ?? null,
-      modelSource: meta.modelSource ?? (target.model ? "override" : "default"),
+      modelSource,
       isolationTag: isoTag,
+      sessionFile: target.resumeFile ?? null,
     },
   });
   try {
-    actor.send({ type: "START_TURN", runId: target.runId ?? actorId, channelId: target.channelId, sessionKey: key, isolationTag: isoTag });
-    actor.send({ type: "MODEL_RESOLVED", requestedModel, requestedThinking: meta.requestedThinking ?? null, modelSource: meta.modelSource ?? (target.model ? "override" : "default") });
-    actor.send({ type: "LOCK_ACQUIRED", sessionFile: target.resumeFile ?? null, startOffset: 0 });
-    actor.send({ type: "SPAWNED", sessionFile: target.resumeFile ?? null, startOffset: 0 });
     const res = await runOmp(key, cwd, prompt, target);
-    if (res.observedModel) actor.send({ type: "OBSERVE_MODEL", model: res.observedModel });
-    if (res.observedThinking) actor.send({ type: "OBSERVE_THINKING", thinking: res.observedThinking });
-    if (res.fallbackEvents?.length) {
-      for (const fb of res.fallbackEvents) {
-        actor.send({ type: "FALLBACK_DETECTED", fromModel: fb.from, toModel: fb.to, reason: fb.reason });
-      }
-    }
-    if (res.toolCalls && res.toolCalls > 0) actor.send({ type: "TOOL_CALL", toolName: `x${res.toolCalls}` });
-    if (res.cancelled) {
-      actor.send({ type: "CANCEL" });
-    } else if (res.idle) {
-      actor.send({ type: "IDLE_TIMEOUT" });
-    } else if (res.timedOut) {
-      actor.send({ type: "HARD_TIMEOUT" });
-    } else {
-      actor.send({ type: "PROCESS_EXIT", exitCode: res.code ?? (res.ok ? 0 : 1), observedModel: res.observedModel ?? res.model ?? null, observedThinking: res.observedThinking ?? res.thinking ?? null });
-      actor.send({ type: "FINAL_OBSERVED", observedModel: res.observedModel ?? res.model ?? null, observedThinking: res.observedThinking ?? res.thinking ?? null });
-      if (res.ok) {
-        actor.send({ type: "DELIVERED" });
-      } else {
-        actor.send({ type: "DELIVERY_FAILED", error: res.stderrTail.slice(-200) || `exit ${String(res.code ?? "null")}` });
-      }
-    }
+    const eventType = res.cancelled
+      ? "CANCEL"
+      : res.idle
+        ? "IDLE_TIMEOUT"
+        : res.timedOut
+          ? "HARD_TIMEOUT"
+          : res.ok
+            ? "DELIVERED"
+            : "DELIVERY_FAILED";
+    const nextState = res.cancelled
+      ? "cancelled"
+      : res.idle || res.timedOut
+        ? "timedOut"
+        : res.ok
+          ? "delivered"
+          : "failed";
+    turboState({
+      file: "src/main.ts",
+      line: 375,
+      fn: "runOmpTracked",
+      machineId: "runTurn",
+      actorId,
+      channelId: target.channelId,
+      prevState: "running",
+      nextState,
+      eventType,
+      stateContext: {
+        runId,
+        exitCode: res.code ?? (res.ok ? 0 : 1),
+        observedModel: res.observedModel ?? res.model ?? null,
+        observedThinking: res.observedThinking ?? res.thinking ?? null,
+        toolCalls: res.toolCalls ?? 0,
+        fallbackCount: res.fallbackEvents?.length ?? 0,
+        ...(res.ok ? {} : { error: res.stderrTail.slice(-200) || `exit ${String(res.code ?? "null")}` }),
+      },
+    });
     return res;
   } catch (err) {
-    actor.send({ type: "PROCESS_ERROR", error: err instanceof Error ? err.message : String(err) });
+    turboState({
+      file: "src/main.ts",
+      line: 396,
+      fn: "runOmpTracked",
+      machineId: "runTurn",
+      actorId,
+      channelId: target.channelId,
+      prevState: "running",
+      nextState: "failed",
+      eventType: "PROCESS_ERROR",
+      stateContext: { runId, error: err instanceof Error ? err.message : String(err) },
+    });
     throw err;
-  } finally {
-    actor.stop();
   }
 }
 
-/** Live XState v5 CardLifecycle tracker for card answer/cancel transitions (bounded via MachineRegistry eviction). */
+/** Direct structured turboState telemetry for card answer/cancel menu transitions (replaces synthetic XState replay, P1-1). */
 function trackCardLifecycle(cardIds: readonly string[], action: "answer" | "cancel"): void {
+  const eventType = action === "answer" ? "ANSWER_MENU" : "CANCEL_MENU";
   for (const cardId of cardIds) {
     if (!cardId) continue;
-    const actor = botMachines.spawnCardLifecycle(`card:${cardId}:${Date.now().toString(36)}`, {
-      input: { cardId, hasOpenMenu: true, hasAction: false, jobPaneLive: false },
+    turboState({
+      file: "src/main.ts",
+      line: 416,
+      fn: "trackCardLifecycle",
+      machineId: "cardLifecycle",
+      actorId: `card:${cardId}`,
+      cardId,
+      prevState: "waiting",
+      nextState: "planned",
+      eventType,
+      stateContext: { cardId, hasOpenMenu: false, queuedBadge: action === "answer" },
     });
-    try {
-      actor.send({ type: "PLAN" });
-      actor.send({ type: "WAIT_ON_OWNER", hasOpenMenu: true, hasAction: false });
-      if (action === "answer") actor.send({ type: "ANSWER_MENU", jobPaneLive: false });
-      else actor.send({ type: "CANCEL_MENU" });
-    } finally {
-      actor.stop();
-    }
   }
 }
 
@@ -1082,7 +1132,7 @@ async function sendText(target: SendableChannels, text: string, links?: LinkButt
         const { promise: syncTimeout, resolve: endSyncWait } = Promise.withResolvers<void>();
         const waitTimer = setTimeout(endSyncWait, 2_500);
         try {
-          await Promise.race([mirror.sync().catch(() => {}), syncTimeout]);
+          await Promise.race([mirror.sync().catch((e) => warnSwallow("mirror-sync-failed", "sendText", e, undefined)), syncTimeout]);
         } finally {
           clearTimeout(waitTimer);
         }
@@ -1623,12 +1673,6 @@ async function offerQuestionsInVoice(target: SendableChannels, questions: AskQue
   await say(`I have ${n} question${s}. Read them out, or post them?`);
 }
 
-function spokenQuestion(a: VoiceAsk): string {
-  const q = a.questions[a.qi]!;
-  const head = a.questions.length > 1 ? `Question ${a.qi + 1} of ${a.questions.length}. ` : "";
-  const opts = q.options.map((o, i) => `${i + 1}. ${o}`).join(". ");
-  return `${head}${q.question} ${opts}.${q.multi ? " You can say more than one number." : ""}`;
-}
 
 /**
  * A spoken utterance while questions are open. True when it answered them (or chose how to get
@@ -1692,15 +1736,7 @@ async function handleVoiceAsk(text: string): Promise<boolean> {
 }
 
 /** A transcribed utterance from the voice channel, handled as the owner's typed message. */
-/** Pre-encoded hold-music clips (scripts/hold-music.sh). */
-function holdTracks(): string[] {
-  try {
-    const dir = join(STATE_DIR, "hold-music", "ready");
-    return readdirSync(dir).filter((f) => f.endsWith(".ogg") && !f.includes(".tmp") && !f.includes(".part")).map((f) => join(dir, f));
-  } catch {
-    return [];
-  }
-}
+const holdTracks = () => holdTracksImpl(STATE_DIR);
 
 /** Speak in the call and log it to the transcript. */
 async function say(text: string): Promise<void> {
@@ -1728,7 +1764,7 @@ async function onVoiceTranscript(text: string): Promise<void> {
   void transcriptLog(`🎙️ **${member?.displayName ?? "Owner"}:** ${text}`);
   // Owner pick 2026-10-13: short acknowledgement so the thinking time is not dead air.
   // Then quiet hold music until the answer is spoken (stops automatically when speech starts).
-  const turn = new CallTurn(() => void voicechat.speak("One moment.").then(() => voicechat.startHold(holdTracks())).catch(() => {}));
+  const turn = new CallTurn(() => void voicechat.speak("One moment.").then(() => voicechat.startHold(holdTracks())).catch((e) => warnSwallow("voice-hold-failed", "onVoiceTranscript", e, undefined)));
   relayAuthors.set(note.id, OWNER_ID); // the owner's words (recentContext labels them "Jeff", not "OMP")
   voicechat.mark("turn-to-agent", { chars: text.length, channel: target.id });
   if (shouldRecordOwnerPrompt({ authorId: OWNER_ID, ownerId: OWNER_ID, relayedOwner: true, text })) {
@@ -2854,7 +2890,7 @@ async function handleSendButton(i: ButtonInteraction): Promise<void> {
     return;
   }
   const file = i.message.attachments.find((a) => /^paste-\d+\.txt$/.test(a.name));
-  const block = file ? await attachmentText(file.url).catch(() => null) : blockFromContent(i.message.content);
+  const block = file ? await attachmentText(file.url).catch((e) => warnSwallow("attachment-text-failed", "handleSendButton", e, null)) : blockFromContent(i.message.content);
   if (block === null) {
     await i.editReply("Could not read the block from this message. Nothing was sent.");
     return;
@@ -4026,7 +4062,7 @@ async function lightReply(msg: Message, target: SendableChannels, key: string, t
     if (answered) {
       void statusReact.set(msg, jobReaction("done", WORKING));
       if (speaker) {
-        await speaker.queued().catch(() => {}); // review: the gate opens only after every sentence is queued
+        await speaker.queued().catch((e) => warnSwallow("speaker-queue-failed", "lightReply", e, undefined)); // review: the gate opens only after every sentence is queued
         void finishCall(speaker, target, msg);
       }
       return true;
@@ -4120,7 +4156,7 @@ async function sayAck(o: FastInput, front: LightRun | null, abort: AbortControll
   call.handled = true;
   const late = Promise.withResolvers<null>();
   const t = setTimeout(() => late.resolve(null), fastSettings.ackWaitMs);
-  const r = front ? await Promise.race([front(() => {}).catch(() => null), late.promise]) : null;
+  const r = front ? await Promise.race([front(() => {}).catch((e) => warnSwallow("fast-router-front-failed", "sayAck", e, null)), late.promise]) : null;
   clearTimeout(t);
   abort.abort();
   const ack = r?.escalate && r.ack ? r.ack : bridge ? BRIDGE_ACK : DEFAULT_ACK;
@@ -4648,9 +4684,9 @@ async function handleTurn(
       ? firstmateNoWorkPreamble()
       : "";
   // Card discord-side-run-duplicates-job-pane: never start a second omp in a live job pane's folder; refuse with a reply.
-  if (mirrored && !stack) {
-    const d = await mirror.decide(mirrored.channelId, threadId, FIRSTMATE_CHANNEL_ID).catch(() => null);
-    if (d?.mode === "busy") {
+    if (mirrored && !stack) {
+      const d = await mirror.decide(mirrored.channelId, threadId, FIRSTMATE_CHANNEL_ID).catch((e) => warnSwallow("mirror-decide-failed", "handle", e, null));
+      if (d?.mode === "busy") {
       // Card answer-shadow-advisor-reask (TOCTOU): if the pane became busy before dispatch, signal fallback cleanly
       // without posting QUEUED_NOTE chrome so runAnswerShadow falls through to the plain shadow nudge (with shadowLine).
       if (asOwner?.advisorReask) {
@@ -4983,7 +5019,7 @@ async function handleTurn(
         // Card bridge-answer-latest-only: post the answer to the owner's message, not a later advisory-only follow-up.
         let spokenText = res.stdout;
         if (res.sessionFile && res.startedAt) {
-          const fixed = await ownerFirstAnswer(res.sessionFile, res.startedAt, res.stdout).catch(() => null);
+          const fixed = await ownerFirstAnswer(res.sessionFile, res.startedAt, res.stdout).catch((e) => warnSwallow("owner-first-answer-failed", "runTurn", e, null));
           if (fixed) {
             log(`job ${id}: final answer was an advisory follow-up; posting the owner answer first`);
             res.stdout = fixed.text;
@@ -4993,7 +5029,7 @@ async function handleTurn(
         // Owner 2026-10-31: speech is made on demand (🔊 button) to keep the GPU free; voice-call answers are still spoken at once.
         const spokenSource = prepareOutbound(extractAsk(spokenText).text).messages.filter((m) => !m.paste).map((m) => m.content).join("\n");
         const voice = asOwner?.fromVoice === true;
-        const audio = voice ? synthesize(spokenSource).catch(() => null) : Promise.resolve(null);
+        const audio = voice ? synthesize(spokenSource).catch((e) => warnSwallow("voice-synthesize-failed", "runTurn", e, null)) : Promise.resolve(null);
         const ready = voice ? await Promise.race([audio, new Promise<"late">((r) => setTimeout(() => r("late"), 45_000))]) : null;
         const turnThinking = askedEffort ? (useAdvisorTurn ? `${askedEffort} (advisor re-ask)` : `${askedEffort} (asked in prompt)`) : (res.thinking ?? lastThinking(res.sessionFile));
         const shadowSink: SendSink = { messages: [], asks: [] };
@@ -5030,7 +5066,7 @@ async function handleTurn(
             advisorReask: async (prompt) => {
               let paneStored: string | undefined;
               if (mirrored && !stack) {
-                const d = await mirror.decide(mirrored.channelId, threadId, FIRSTMATE_CHANNEL_ID).catch(() => null);
+                const d = await mirror.decide(mirrored.channelId, threadId, FIRSTMATE_CHANNEL_ID).catch((e) => warnSwallow("mirror-decide-failed", "advisorReask", e, null));
                 if (!d || d.entry.archived) return "ended";
                 // Live job pane owns this folder/session; fall back to queuing the shadow prompt into jobQueue.
                 if (d.mode === "busy") return "fallback";
@@ -5056,7 +5092,7 @@ async function handleTurn(
             },
             nudge: async (prompt, shadowRes) => {
               if (mirrored && !stack) {
-                const d = await mirror.decide(mirrored.channelId, threadId, FIRSTMATE_CHANNEL_ID).catch(() => null);
+                const d = await mirror.decide(mirrored.channelId, threadId, FIRSTMATE_CHANNEL_ID).catch((e) => warnSwallow("mirror-decide-failed", "shadowNudge", e, null));
                 if (!d || d.entry.archived) return "ended";
                 if (d.mode === "busy") {
                   const qOk = jobQueue.add(d.entry.paneId, {
@@ -5741,8 +5777,8 @@ client.once(Events.ClientReady, (c) => {
           },
           nudge: async (prompt, res) => {
             if (replySeq.get(channelId) !== seq) return "skipped";
-            const d = await mirror.decide(channelId, null, FIRSTMATE_CHANNEL_ID).catch(() => null);
-            if (replySeq.get(channelId) !== seq) return "skipped";
+    const d = await mirror.decide(channelId, null, FIRSTMATE_CHANNEL_ID).catch((e) => warnSwallow("mirror-decide-failed", "onMirrorReply", e, null));
+    if (replySeq.get(channelId) !== seq) return "skipped";
             if (d?.mode !== "busy") return "ended";
             const queued = jobQueue.add(d.entry.paneId, {
               messageId: paneText.id,
@@ -5805,8 +5841,8 @@ client.once(Events.ClientReady, (c) => {
       if (!cooling && !repeat) bouncing.add(channelId);
       // Off the tail loop: decide() may ssh to the Mac. A bounce that cannot reach the job posts a fallback menu.
       void (async () => {
-        const d = cooling || repeat ? null : await mirror.decide(channelId, null, FIRSTMATE_CHANNEL_ID).catch(() => null);
-        const paneId = d?.mode === "busy" ? d.entry.paneId : null;
+    const d = cooling || repeat ? null : await mirror.decide(channelId, null, FIRSTMATE_CHANNEL_ID).catch((e) => warnSwallow("mirror-decide-failed", "onMirrorAuto", e, null));
+    const paneId = d?.mode === "busy" ? d.entry.paneId : null;
         const r = bounceRoute({ stale: replySeq.get(channelId) !== seq, cooling, live: !!paneId, ownerWaiting: !!paneId && jobQueue.hasOwnerItem(paneId), repeat });
         log(`ask gate ${channelId}: bounce -> ${r.route} (${r.why})`);
         if (r.route === "skip") return;
@@ -5886,7 +5922,7 @@ client.once(Events.ClientReady, (c) => {
     const keeper = statusKeeper;
     for (const e of mirror.entries.filter((x) => !x.archived && x.progress?.msgId)) {
       await new Promise((r) => setTimeout(r, 2_000));
-      await keeper?.lock(e.channelId, () => keeper.moveNow(e.channelId)).catch(() => undefined);
+      await keeper?.lock(e.channelId, () => keeper.moveNow(e.channelId)).catch((err) => warnSwallow("keeper-move-failed", "onMirrorPromote", err, undefined));
     }
   });
   setInterval(
@@ -6389,7 +6425,7 @@ const finishedJobsChannel = new FinishedJobsChannelResolver({
   createChannel: async () => {
     const fm = FIRSTMATE_CHANNEL_ID ? await client.channels.fetch(FIRSTMATE_CHANNEL_ID).catch(() => null) : null;
     const guild = await client.guilds.fetch(GUILD_ID);
-    const parent = (fm && "parentId" in fm && fm.parentId) ? fm.parentId : "1450000000264241152";
+    const parent = (fm && "parentId" in fm && fm.parentId) ? fm.parentId : "1450000000268435456";
     const position = fm && "position" in fm && typeof fm.position === "number" ? fm.position + 1 : undefined;
     const ch = await guild.channels.create({
       name: FINISHED_JOBS_CHANNEL_NAME,
@@ -7535,7 +7571,7 @@ async function editCopyMenus(c: { channelId: string; messageIds?: Record<string,
 }
 /**
  * Card delete-answered-pointers (owner 2026-11-05,
- * https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000465567744): delete the recorded
+ * https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000469762048): delete the recorded
  * pointer messages ("❓ Open question in", "⏳ Still waiting") of every set that is answered or closed. Bot's own
  * messages only. Runs after each answer and every minute (covers button picks, typed replies, copies, cancel, sweep).
  */
@@ -8103,101 +8139,7 @@ const autoRetried = new RetryLedger();
 /** Bot job ids whose failure scheduled an automatic retry (not counted as failed on the Master queue). */
 const autoRetryIds = new Set<number>();
 
-// Owner 2026-10-15: /cpu, /gpu, /memory and /stats report the rig's usage; /usage shows AI provider limits
-// like `omp usage`; /rgb toggles the rig lights (state:on|off sets them). Guild commands (they appear at once).
-const STAT_COMMANDS: (ApplicationCommandDataResolvable & { name: string })[] = [
-  { name: "cpu", description: "Rig CPU usage, load, temperature and top programs" },
-  { name: "gpu", description: "Rig GPU load, VRAM, temperature, power and top programs" },
-  { name: "memory", description: "Rig memory and swap usage and top programs" },
-  { name: "stats", description: "Rig CPU, GPU and memory in one report" },
-  { name: "usage", description: "AI provider usage limits for every account (like omp usage)" },
-  {
-    name: "rgb",
-    description: "Toggle all rig lights, or set them on or off",
-    options: [
-      {
-        type: ApplicationCommandOptionType.String,
-        name: "state",
-        description: "on or off (leave empty to toggle)",
-        required: false,
-        choices: [
-          { name: "on", value: "on" },
-          { name: "off", value: "off" },
-        ],
-      },
-    ],
-  },
-  ...(() => {
-    const svc = (list: readonly string[], desc: string) => ({
-      type: ApplicationCommandOptionType.String as const,
-      name: "service",
-      description: desc,
-      required: true,
-      choices: list.map((s) => ({ name: s, value: s })),
-    });
-    return [
-      { name: "services", description: "Status of the bot, radio, IG bot, IBKR monitor, Sunshine and other services" },
-      { name: "logs", description: "Last 20 log lines of one service", options: [svc(Object.keys(rig.SERVICES), "Which service")] },
-      { name: "disk", description: "Free space per drive and the largest folders in ~" },
-      { name: "positions", description: "Open IBKR positions and P&L (read-only)" },
-      { name: "restart", description: "Restart one service (asks first)", options: [svc(rig.RESTARTABLE, "Which service")] },
-      { name: "panes", description: "Herdr tabs on the rig" },
-      { name: "net", description: "Tailscale exit node, egress location, ping to the peer machine" },
-      { name: "stream", description: "Sunshine status, monitor power and VRAM leak check" },
-      {
-        name: "remind",
-        description: "Set an Omarchy reminder on the rig, in plain words",
-        options: [
-          { type: ApplicationCommandOptionType.String as const, name: "what", description: "When and what, e.g. in 2 hours call mom · tomorrow 9am pay rent", required: true, max_length: 300 },
-        ],
-      },
-      { name: "nest", description: "Nest thermostat temperatures and modes" },
-      {
-        name: "blinds",
-        description: "TaHoma blinds: list plus open/stop/close/My buttons",
-        options: [{ type: ApplicationCommandOptionType.String as const, name: "blind", description: "Blind or room, e.g. office, living room, master bedroom 2 (default: all)", required: false, max_length: 60 }],
-      },
-      { name: "radio", description: "Lofi Radio status and recent log" },
-      { name: "updates", description: "Pending repo and AUR updates (list only)" },
-      { name: "mac", description: "Is the Mac reachable, uptime and battery" },
-      { name: "automations", description: "All timers (rig + RemoteVPS): next/last run, result; Run now / Pause / Resume" },
-      { name: "pause", description: "Pause all agent work: the queue starts nothing new; fm-spawn and sweeps wait", options: [{ type: ApplicationCommandOptionType.String as const, name: "reason", description: "Why (shown on the boards)", required: false, max_length: 200 }] },
-      { name: "resume-work", description: "Resume agent work after /pause and continue the saved sessions" },
-    ];
-  })(),
-  { name: "models", description: "Show or switch the model used in this channel" },
-  { name: "model", description: "Show or switch the model used in this channel (same as /models)" },
-  {
-    name: "alerts",
-    description: "Pause or resume owner alerts (#omp-alerts, Needs-you pings, OMP notices); every pause ends by itself",
-    options: [
-      {
-        type: ApplicationCommandOptionType.String,
-        name: "action",
-        description: "Pause for how long, resume now, or show the state",
-        required: true,
-        choices: ["1h", "4h", "8h", "24h", "resume", "status"].map((v) => ({ name: /^\d/.test(v) ? `pause ${v}` : v, value: v })),
-      },
-      { type: ApplicationCommandOptionType.String, name: "reason", description: "Shown on the boards (optional)", required: false },
-    ],
-  },
-  { name: "voice-change", description: "Pick the voice that reads answers aloud (hear samples first)" },
-  { name: "voice-status", description: "Show the text-to-speech voice and whether the speech server answers" },
-  { name: "help", description: "List the bot's slash commands" },
-];
-/** /help text: every registered command with its description and options. */
-function helpText(): string {
-  const lines = ["📖 **Slash commands**", "———————————"];
-  for (const c of STAT_COMMANDS.filter((x) => commandEnabled(x.name))) {
-    const opts = "options" in c && Array.isArray(c.options) ? (c.options as { name: string; choices?: { name: string }[] }[]) : [];
-    const args = opts.map((o) => ` [${o.name}:${o.choices?.map((x) => x.name).join("|") ?? "…"}]`).join("");
-    lines.push(`\`/${c.name}${args}\` · ${"description" in c ? c.description : ""}`);
-  }
-  for (const c of SESSION_COMMANDS) lines.push(`\`/${c.name}\` · ${"description" in c ? c.description : ""}`);
-  lines.push("`/handoff to:<channel> [note]` · Move this conversation to another channel (also: long-press a message → Apps → Send to another channel)");
-  lines.push("", "💬 Anything else: just write a message here.");
-  return lines.join("\n");
-}
+const helpText = () => buildHelpText(commandEnabled, SESSION_COMMANDS);
 // Owner 2026-10-19 watchdog: every 10 s, a listed channel whose last message is a plain time-limit stop and that
 // has no running/queued job gets "continue" (a stop the in-run auto-continue missed, e.g. right before a restart).
 const watchdogHandled = new Set<string>();
@@ -8460,108 +8402,21 @@ async function maintAction(i: ChatInputCommandInteraction | ButtonInteraction, a
   masterQueue?.schedule(0, true);
 }
 async function handleStatCommand(i: ChatInputCommandInteraction): Promise<void> {
-  if (i.user.id !== OWNER_ID) return void (await i.reply({ content: "These commands are for the owner only.", flags: MessageFlags.Ephemeral }));
-  if (!commandEnabled(i.commandName)) return void (await i.reply({ content: `/${i.commandName} is turned off (config.json optionalCommands).`, flags: MessageFlags.Ephemeral }));
-  if (i.commandName === "restart") {
-    // Ask first: a private confirm button; the restart runs only after the owner presses it.
-    const svc = i.options.getString("service", true);
-    const yes = new ButtonBuilder().setCustomId(`${RSVC_PREFIX}${svc}`).setLabel(`Restart ${svc}`).setEmoji("🔄").setStyle(ButtonStyle.Danger);
-    return void (await i.reply({ content: `🔄 Restart **${svc}**?`, components: [new ActionRowBuilder<ButtonBuilder>().addComponents(yes)], flags: MessageFlags.Ephemeral }));
-  }
-  if (i.commandName === "automations") return void (await automations.handleCommand(i, AUTOMATIONS));
-  if (i.commandName === "pause") return void (await maintAction(i, "pause", i.options.getString("reason") ?? ""));
-  if (i.commandName === "resume-work") return void (await maintAction(i, "resume", ""));
-  if (i.commandName === "models" || i.commandName === "model") return void (await i.reply({ ...modelsMenu(i.channelId), flags: MessageFlags.Ephemeral }));
-  if (i.commandName === "voice-change") return void (await i.reply({ ...voicepick.pickerMenu(voicepick.readVoice(STATE_DIR)), flags: MessageFlags.Ephemeral }));
-  if (i.commandName === "voice-status") return void (await i.reply({ content: await voiceStatus(), flags: MessageFlags.Ephemeral }));
-  if (i.commandName === "blinds") {
-    await i.deferReply();
-    const target = (i.options.getString("blind") ?? "all").trim() || "all";
-    const text = await rig.blinds().catch((e) => `❌ ${(e as Error).message.split("\n")[0]}`);
-    return void (await i.editReply({ content: `${text}\n🎯 Buttons act on: **${target}**`, components: blindsRows(target), allowedMentions: { parse: [] } }));
-  }
-  // Card firstmate-channel-declutter (owner 2026-11-20): /usage is a private reply the owner can dismiss, like /models.
-  // Card usage-report-shortened-codex (2026-11-26): render per-provider embeds so every account fits in one reply.
-  if (i.commandName === "usage") {
-    await i.deferReply({ flags: MessageFlags.Ephemeral });
-    try {
-      const msg = await usageReportMessage(OMP_BIN);
-      await i.editReply({ content: msg.content, embeds: msg.embeds, allowedMentions: { parse: [] } });
-    } catch (e) {
-      const errText = `⚠️ **/usage failed:** ${(e as Error).message.split("\n")[0]?.slice(0, 300)}`;
-      log(`/usage error: ${(e as Error).message}`);
-      await i.editReply({ content: errText, embeds: [], allowedMentions: { parse: [] } });
-    }
-    return;
-  }
-  await i.deferReply();
-  let text: string;
-  try {
-    const name = i.commandName;
-    text =
-      name === "help" ? helpText()
-      : name === "alerts" ? alertsCommand(i.options.getString("action", true), i.options.getString("reason") ?? "")
-      : name === "rgb" ? await setRgb((i.options.getString("state") as "on" | "off" | null) ?? "toggle")
-      : name === "services" ? await rig.services()
-      : name === "logs" ? await rig.logs(i.options.getString("service", true), (s) => redact(s).text)
-      : name === "disk" ? await rig.disk()
-      : name === "positions" ? await rig.positions()
-      : name === "panes" ? await rig.panes()
-      : name === "net" ? await rig.net()
-      : name === "stream" ? await rig.stream()
-      : name === "remind" ? await rig.remind(i.options.getString("what", true))
-      : name === "nest" ? await rig.nest()
-      : name === "radio" ? await rig.radio((s) => redact(s).text)
-      : name === "updates" ? await rig.updates()
-      : name === "mac" ? await rig.mac()
-      : await rigReport(name as StatKind);
-  } catch (e) {
-    // Never leave "is thinking…" hanging: answer with the error's first line.
-    text = `⚠️ **/${i.commandName} failed:** ${(e as Error).message.split("\n")[0]?.slice(0, 300)}`;
-    log(`/${i.commandName} error: ${(e as Error).message}`);
-  }
-  await i.editReply({ content: text, allowedMentions: { parse: [] } });
-}
-/** /voice-status: saved voice, speech server socket and unit state, cached samples. */
-async function voiceStatus(): Promise<string> {
-  const sock = join(process.env.XDG_RUNTIME_DIR ?? "/tmp", "omp-tts.sock");
-  const serverUp = await new Promise<boolean>((res) => {
-    const c = netConnect(sock);
-    c.setTimeout(2000, () => (c.destroy(), res(false)));
-    c.on("connect", () => (c.destroy(), res(true)));
-    c.on("error", () => res(false));
+  return handleStatCommandImpl(i, {
+    ownerId: OWNER_ID,
+    stateDir: STATE_DIR,
+    ompBin: OMP_BIN,
+    commandEnabled,
+    automationsDeps: AUTOMATIONS,
+    maintAction,
+    modelsMenu,
+    helpText,
+    alertsCommand,
+    log,
   });
-  const service = spawnSync("systemctl", ["--user", "is-active", "omp-tts.service"], { encoding: "utf8", timeout: 5000 }).stdout.trim() || "unknown";
-  const cached = voicepick.ALL_VOICES.filter((v) => voicepick.cachedPreview(STATE_DIR, v)).length;
-  return voicepick.statusText({ voice: voicepick.readVoice(STATE_DIR), serverUp, service, cached });
 }
-/** /voice-change menus: "use" saves the voice and removes the menu; "hear" posts a cached sample clip. */
-async function handleVoicePick(i: StringSelectMenuInteraction): Promise<void> {
-  if (i.user.id !== OWNER_ID) return void (await i.reply({ content: "Only the owner can change the voice.", flags: MessageFlags.Ephemeral }));
-  const v = i.values[0] ?? "";
-  if (!voicepick.isVoice(v)) return void (await i.reply({ content: "❌ Unknown voice.", flags: MessageFlags.Ephemeral }));
-  if (i.customId.startsWith(voicepick.SET_PREFIX)) {
-    voicepick.writeVoice(STATE_DIR, v);
-    log(`/voice-change: ${v}`);
-    return void (await i.update({ content: `✅ Voice set to **${voicepick.voiceLabel(v)}** (\`${v}\`). New spoken answers use it.`, components: [] }));
-  }
-  await i.deferReply({ flags: MessageFlags.Ephemeral });
-  let file = voicepick.cachedPreview(STATE_DIR, v);
-  if (!file) {
-    const out = voicepick.previewPath(STATE_DIR, v);
-    mkdirSync(dirname(out), { recursive: true });
-    // Write to a temp name and rename on success: a cut-off or concurrent clip never lands in the cache (review).
-    const tmp = `${out}.${process.pid}.${Date.now()}.tmp.ogg`;
-    const made = await synthesize(voicepick.PREVIEW_TEXT, { voice: v, out: tmp, raw: true });
-    if (made) {
-      renameSync(tmp, out);
-      file = out;
-    } else rmSync(tmp, { force: true });
-  }
-  if (!file) return void (await i.editReply("❌ The speech server did not answer. Check `/voice-status`."));
-  await i.editReply({ content: `🔊 **${voicepick.voiceLabel(v)}** (\`${v}\`)`, files: [new AttachmentBuilder(file, { name: `${v}.ogg` })] });
-}
-const RSVC_PREFIX = "rsvc:";
+const handleVoicePick = (i: StringSelectMenuInteraction) =>
+  handleVoicePickImpl(i, { ownerId: OWNER_ID, stateDir: STATE_DIR, log });
 /** Orca #6 (owner 2026-10-19): /automations buttons and menus; every action goes to automations-actions.jsonl. */
 const AUTOMATIONS: automations.AutoDeps = { ownerId: OWNER_ID, logFile: join(STATE_DIR, "automations-actions.jsonl"), log };
 /** Orca #5 (owner 2026-10-19): Claude plan-limit watch: pinned countdowns + 80 %/95 % alerts in #omp-alerts. */
@@ -8590,61 +8445,24 @@ const limitWatch = new LimitWatch({
   },
   log,
 });
-/** /blinds buttons: row 1 open/stop/close, row 2 positions (percent open). customId = blind:<action>:<target>. */
-function blindsRows(target: string): ActionRowBuilder<ButtonBuilder>[] {
-  const b = (action: string, label: string, emoji?: string, style = ButtonStyle.Secondary) => {
-    const x = new ButtonBuilder().setCustomId(`${rig.BLINDS_PREFIX}${action}:${target}`.slice(0, 100)).setLabel(label).setStyle(style);
-    return emoji ? x.setEmoji(emoji) : x;
-  };
-  return [
-    // The owner's blinds are one-way RTS motors: no position feedback and no % moves, so no position row.
-    new ActionRowBuilder<ButtonBuilder>().addComponents(b("open", "Open", "⬆️", ButtonStyle.Primary), b("stop", "Stop", "⏹️"), b("close", "Close", "⬇️", ButtonStyle.Primary), b("my", "My", "⭐")),
-  ];
-}
-/** Provider picked in the first /models dropdown, per channel (memory only; defaults to the current model's provider). */
-const modelsProvider = new Map<string, string>();
-const modelsPage = new Map<string, number>();
-/** /models reply (owner 2026-10-25): two dropdowns. 1) provider, 2) a model of that provider (+ "default"). */
-function modelsMenu(channelId: string): { content: string; components: ActionRowBuilder<StringSelectMenuBuilder | ButtonBuilder>[] } {
-  const def = models.defaultModel();
-  if (localOmps.has(channelId)) return { content: "📌 This channel is pinned to its own sandboxed model; /models cannot change it.", components: [] };
-  if (CONFIG.unrestrictedChannelIds.includes(channelId)) return { content: `📌 This channel is pinned to **${models.UNRESTRICTED_MODEL}** (full tools, no sandbox); /models cannot change it.`, components: [] };
-  const cur = modelOverrides.get(channelId);
-  const grouped = models.listGrouped();
-  // Discord limit: 25 options per select menu. More providers than that: keep the first 25 (catalog order).
-  const provs = Object.keys(grouped).filter((id) => grouped[id]?.length).slice(0, 25).map((id) => models.providerMeta(id));
-  const pick = modelsProvider.get(channelId) ?? models.providerOf(cur ?? def);
-  const prov = provs.some((p) => p.id === pick) ? pick : (provs[0]?.id ?? "anthropic");
-  const list = grouped[prov] ?? [];
-  const { items, page, totalPages } = models.modelPageSlice(list, modelsPage.get(channelId) ?? 0);
-  modelsPage.set(channelId, page);
-  const provMenu = new StringSelectMenuBuilder()
-    .setCustomId(`${models.PROVIDER_PREFIX}${channelId}`)
-    .setPlaceholder("1. Pick a provider")
-    .addOptions(provs.map((p) => ({ label: `${p.label} (${grouped[p.id]!.length})`.slice(0, 100), value: p.id, emoji: p.emoji, default: p.id === prov })));
-  const modelMenu = new StringSelectMenuBuilder()
-    .setCustomId(`${models.PREFIX}${channelId}`)
-    .setPlaceholder(totalPages > 1 ? `2. Pick a model (page ${page + 1}/${totalPages})` : "2. Pick a model")
-    .addOptions(
-      { label: `default (${def})`.slice(0, 100), value: models.DEFAULT_VALUE, default: !cur },
-      ...items.map((m) => ({ label: m.slice(0, 100), value: m, default: m === cur, ...(models.modelDescription(m) ? { description: models.modelDescription(m)!.slice(0, 100) } : {}) })),
-    );
-  const rows: ActionRowBuilder<StringSelectMenuBuilder | ButtonBuilder>[] = [
-    new ActionRowBuilder<StringSelectMenuBuilder | ButtonBuilder>().addComponents(provMenu),
-    new ActionRowBuilder<StringSelectMenuBuilder | ButtonBuilder>().addComponents(modelMenu),
-  ];
-  if (totalPages > 1) {
-    rows.push(new ActionRowBuilder<StringSelectMenuBuilder | ButtonBuilder>().addComponents(
-      new ButtonBuilder().setCustomId(`${models.PAGE_PREFIX}${channelId}:prev`).setLabel("◀ Prev").setStyle(ButtonStyle.Secondary).setDisabled(page <= 0),
-      new ButtonBuilder().setCustomId(`${models.PAGE_PREFIX}${channelId}:info`).setLabel(`Page ${page + 1}/${totalPages} (${list.length} models)`).setStyle(ButtonStyle.Secondary).setDisabled(true),
-      new ButtonBuilder().setCustomId(`${models.PAGE_PREFIX}${channelId}:next`).setLabel("Next ▶").setStyle(ButtonStyle.Secondary).setDisabled(page >= totalPages - 1),
-    ));
-  }
-  return {
-    content: cur ? `🧠 Model in this channel: **${cur}**` : `🧠 Model in this channel: **${def}** (default)`,
-    components: rows,
-  };
-}
+const modelsMenuController = createModelsMenuController({
+  ownerId: OWNER_ID,
+  firstmateChannelId: FIRSTMATE_CHANNEL_ID,
+  unrestrictedChannelIds: CONFIG.unrestrictedChannelIds,
+  hasLocalOmp: (channelId) => localOmps.has(channelId),
+  modelOverrides,
+  stackThreads: () => stackRouter.tracker.threads,
+  lookupChannel: (channelId) => {
+    const cached = client.channels.cache.get(channelId);
+    if (!cached) return undefined;
+    return {
+      parentId: "parentId" in cached ? cached.parentId : null,
+      name: "name" in cached && typeof cached.name === "string" ? cached.name : undefined,
+    };
+  },
+  log,
+});
+const modelsMenu = (channelId: string) => modelsMenuController.buildMenu(channelId);
 client.on(Events.InteractionCreate, (i) => {
   if (i.isChatInputCommand() && i.commandName === "handoff") {
     void handleHandoffCommand(i).catch((e) => log(`handoff error: ${(e as Error).message}`));
@@ -8670,72 +8488,20 @@ client.on(Events.InteractionCreate, (i) => {
     sessionCmds.handle(i).catch((e) => log(`session command error: ${(e as Error).message}`));
     return;
   }
-  if (i.isStringSelectMenu() && (i.customId.startsWith(voicepick.SET_PREFIX) || i.customId.startsWith(voicepick.HEAR_PREFIX))) {
+  if (i.isStringSelectMenu() && isVoicePickCustomId(i.customId)) {
     handleVoicePick(i).catch((e) => void tapFailed(i, "voice pick", e, log));
     return;
   }
   if (i.isStringSelectMenu() && i.customId.startsWith(models.PROVIDER_PREFIX)) {
-    if (i.user.id !== OWNER_ID) return;
-    const ch = i.customId.slice(models.PROVIDER_PREFIX.length);
-    modelsProvider.set(ch, i.values[0] ?? "anthropic");
-    modelsPage.set(ch, 0);
-    void i.update(modelsMenu(ch)).catch((e) => log(`models-provider error: ${(e as Error).message}`));
+    modelsMenuController.handleProviderPick(i);
     return;
   }
   if (i.isButton() && i.customId.startsWith(models.PAGE_PREFIX)) {
-    if (i.user.id !== OWNER_ID) return;
-    const rest = i.customId.slice(models.PAGE_PREFIX.length);
-    const sep = rest.lastIndexOf(":");
-    const ch = sep >= 0 ? rest.slice(0, sep) : rest;
-    const dir = sep >= 0 ? rest.slice(sep + 1) : "";
-    const curPage = modelsPage.get(ch) ?? 0;
-    modelsPage.set(ch, dir === "next" ? curPage + 1 : Math.max(0, curPage - 1));
-    void i.update(modelsMenu(ch)).catch((e) => log(`models-page error: ${(e as Error).message}`));
+    modelsMenuController.handlePageButton(i);
     return;
   }
   if (i.isStringSelectMenu() && i.customId.startsWith(models.PREFIX)) {
-    if (i.user.id !== OWNER_ID) return;
-    const ch = i.customId.slice(models.PREFIX.length);
-    const v = i.values[0] ?? models.DEFAULT_VALUE;
-    void (async () => {
-      if (localOmps.has(ch)) return void (await i.update(modelsMenu(ch)));
-      modelOverrides.set(ch, v === models.DEFAULT_VALUE ? null : v);
-      log(`/models ${ch}: ${v}`);
-      const menu = modelsMenu(ch);
-      // RC-7: when clearing a parent/FIRSTMATE channel back to __default__, surface any routed stack threads
-      // or child threads that still hold their own explicit model override so the owner is never surprised.
-      if (v === models.DEFAULT_VALUE) {
-        const stackThreadNames = new Map<string, string>();
-        if (ch === FIRSTMATE_CHANNEL_ID) {
-          for (const [stackName, threadId] of Object.entries(stackRouter.tracker.threads)) {
-            if (threadId) stackThreadNames.set(threadId, `${stackName} stack`);
-          }
-        }
-        const lingering: { id: string; label: string; model: string }[] = [];
-        for (const [overrideId, overrideModel] of modelOverrides.entries()) {
-          if (overrideId === ch) continue;
-          const stackLabel = stackThreadNames.get(overrideId);
-          const cached = client.channels.cache.get(overrideId);
-          const isChildThread = cached && "parentId" in cached && cached.parentId === ch;
-          if (stackLabel || isChildThread) {
-            const label = stackLabel ?? (cached && "name" in cached && typeof cached.name === "string" ? `#${cached.name}` : overrideId);
-            lingering.push({ id: overrideId, label, model: overrideModel });
-          }
-        }
-        if (lingering.length) {
-          turboLog(
-            { file: "src/main.ts", fn: "modelsSelectHandler", channelId: ch, label: "models-default-lingering-thread-overrides" },
-            "lingeringOverrides",
-            lingering,
-            `${lingering.length} thread override(s) still active after setting ${ch} to default`,
-          );
-          const lines = lingering.slice(0, 8).map((o) => `• ${channelMention(o.id, o.label)}: **${o.model}**`);
-          const more = lingering.length > 8 ? `\n• …and ${lingering.length - 8} more` : "";
-          menu.content = `${menu.content}\n⚠️ Active thread override${lingering.length === 1 ? "" : "s"} still pinned:\n${lines.join("\n")}${more}`.slice(0, 2000);
-        }
-      }
-      await i.update(menu);
-    })().catch((e) => log(`models-select error: ${(e as Error).message}`));
+    void modelsMenuController.handleModelPick(i).catch((e) => log(`models-select error: ${(e as Error).message}`));
     return;
   }
   if (i.isChatInputCommand() && STAT_COMMANDS.some((s) => s.name === i.commandName)) {
@@ -8790,31 +8556,11 @@ client.on(Events.InteractionCreate, (i) => {
     return;
   }
   if (i.isButton() && i.customId.startsWith(RSVC_PREFIX)) {
-    if (i.user.id !== OWNER_ID) return;
-    const svc = i.customId.slice(RSVC_PREFIX.length);
-    void (async () => {
-      await i.update({ content: `🔄 Restarting **${svc}**…`, components: [] });
-      const text = await rig.restartService(svc, REPO_DIR).catch((e) => `❌ ${(e as Error).message.split("\n")[0]}`);
-      await i.editReply({ content: text });
-      log(`/restart ${svc}: ${text}`);
-    })().catch((e) => log(`restart-button error: ${(e as Error).message}`));
+    void handleRestartServiceButton(i, { ownerId: OWNER_ID, repoDir: REPO_DIR, log }).catch((e) => log(`restart-button error: ${(e as Error).message}`));
     return;
   }
-  if (i.isButton() && i.customId.startsWith(rig.BLINDS_PREFIX)) {
-    if (i.user.id !== OWNER_ID) return;
-    const [action = "", ...rest] = i.customId.slice(rig.BLINDS_PREFIX.length).split(":");
-    const target = rest.join(":");
-    void (async () => {
-      await i.deferUpdate();
-      const head = `${await rig.blinds()}\n🎯 Buttons act on: **${target}**`;
-      // Owner 2026-10-15: signals don't always get through the walls, so open/close are sent 3x and checked.
-      const reps = action === "open" || action === "close" ? " 3×" : "";
-      await i.editReply({ content: `${head}\n⏳ Sending **${action}**${reps} and waiting for the box (~${rig.blindsEta(action)} s)…`, components: [], allowedMentions: { parse: [] } });
-      const result = await rig.blindsAct(action, target);
-      log(`/blinds ${action} ${target}: ${result}`);
-      const note = "\n📻 One-way radio: the box can't see whether a blind moved. If one didn't, press again.";
-      await i.editReply({ content: `${head}\n${result}${note}`, components: blindsRows(target), allowedMentions: { parse: [] } });
-    })().catch((e) => log(`blinds-button error: ${(e as Error).message}`));
+  if (i.isButton() && i.customId.startsWith(BLINDS_PREFIX)) {
+    void handleBlindsButton(i, { ownerId: OWNER_ID, log }).catch((e) => log(`blinds-button error: ${(e as Error).message}`));
     return;
   }
   if (personalFeed && ((i.isButton() && i.customId.startsWith(PFEED_BUTTON_PREFIX)) || (i.isModalSubmit() && i.customId.startsWith(PFEED_MODAL_PREFIX)))) {
@@ -8965,46 +8711,17 @@ const secretPickups = new SecretPickups();
 // Card needsyou-no-dead-links (owner 2026-11-07): a Needs-you card row needs q = an open ask menu, a pending Approve
 // button or a waiting secret drop; any other message (alert, progress, instructions) is no owner step.
 setOwnerStepSource(() => new Set([...openMenuMsgIds(needsMenuSource.asksFile), ...approvals.pendingMessageIds(), ...secretDrops.waitingMessageIds(), ...secretPickups.waitingMessageIds()]));
-// Owner 2026-11-01 (card drop-clears-card): a received or expired drop clears the cards that wait on it.
-async function clearDropCards(d: Drop, outcome: "received" | "expired"): Promise<void> {
-  if (!d.messageId) return;
-  try {
-    const { FM_AUTO: _auto, ...base } = process.env;
-    const env = { ...base, FM_BY: QUEUED_BY };
-    const cmds = dropCardCommands(parseCards(readFileSync(ITEMS_FILE, "utf8")), d.messageId, outcome);
-    for (const argv of cmds) await execFileAsync(FM_BIN, argv, { env, timeout: 10_000 }).catch((e: Error) => log(`secret-drop card: fm ${argv.slice(0, 2).join(" ")} failed: ${e.message.slice(0, 200)}`));
-    if (cmds.length) {
-      log(`secret-drop: ${outcome} "${d.name}" → cleared ${new Set(cmds.map((c) => c[1])).size} card(s)`);
-      needsYou?.schedule(1_000);
-    }
-  } catch (e) {
-    log(`secret-drop card update failed: ${(e as Error).message}`);
-  }
-}
-/**
- * Owner 2026-11-09: a used or expired secret form leaves no dead button behind. Used: the form message becomes the
- * one-line receipt (no button, no second message). Expired or replaced by a newer form: the form message is deleted.
- */
-/**
- * Owner 2026-11-09: drops live only in memory, so a bot restart kills every open form link. The form messages are
- * listed in a small state file; on the next start the bot deletes the ones left over (their links no longer work).
- */
+const clearDropCards = (d: Drop, outcome: "received" | "expired") =>
+  clearDropCardsImpl(d, outcome, {
+    itemsFile: ITEMS_FILE,
+    fmBin: FM_BIN,
+    queuedBy: QUEUED_BY,
+    log,
+    onCleared: () => needsYou?.schedule(1_000),
+  });
 const SECRET_FORMS_FILE = join(STATE_DIR, "secret-forms.json");
 client.once(Events.ClientReady, () => {
-  void deleteLeftoverSecretForms(SECRET_FORMS_FILE, async (f) => {
-    const ch = await privateChannel(f.channelId);
-    if (!ch) return false;
-    // A message already gone counts as deleted; archived threads are reopened; any other failure stays for buttonJanitor.
-    return editReopening(
-      ch.isThread() ? ch : {},
-      () =>
-        ch.messages.delete(f.messageId).catch((e: unknown) => {
-          if (goneOrRetry(e) === "gone") return;
-          throw e;
-        }),
-      (m) => log(`secret-drop leftover delete ${f.messageId}: ${m}`),
-    );
-  }, log);
+  void cleanupLeftoverSecretForms({ secretFormsFile: SECRET_FORMS_FILE, privateChannel, log });
 });
 const pickupEditQueue = createPickupEditQueue();
 function enqueuePickupEdit(id: string, fn: () => Promise<void>): void {
@@ -9035,14 +8752,7 @@ secretPickups.onExpired = (p) => {
   enqueuePickupEdit(p.id, () => finishPickupMessage(p, "expired"));
 };
 setInterval(() => { secretDrops.sweep(); secretPickups.sweep(); }, 60_000).unref?.();
-/** Tailnet origin of the secret form (same host as the dashboard: tailnet-only HTTPS, not the Funnel port). */
-const SECRET_DROP_ORIGIN = (() => {
-  try {
-    return DASHBOARD_BASE_URL ? new URL(DASHBOARD_BASE_URL).origin : "";
-  } catch {
-    return "";
-  }
-})();
+const SECRET_DROP_ORIGIN = resolveSecretDropOrigin(DASHBOARD_BASE_URL);
 const mirrorChannel = (ref: string) => {
   const e = mirror.entries.find((x) => !x.archived && (x.channelId === ref || x.name === ref));
   return e ? { id: e.channelId, name: e.name } : null;

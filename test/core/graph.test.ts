@@ -147,10 +147,41 @@ describe("scripts/graph.ts static dependency graph", () => {
     }
   });
 
+  test("MAIN_TS_RATCHET rejects src/main.ts growth above maxLines/maxFanOut and Python top-level cycles", () => {
+    const dir = mkdtempSync(join(tmpdir(), "graph-ratchet-"));
+    try {
+      mkdirSync(join(dir, "src"), { recursive: true });
+      writeFileSync(join(dir, "src", "a.ts"), "export const A = 1;\n");
+      writeFileSync(join(dir, "src", "b.ts"), "export const B = 2;\n");
+      writeFileSync(join(dir, "src", "main.ts"), 'import { A } from "./a.ts";\nimport { B } from "./b.ts";\nexport const M = A + B;\n// line 4\n');
+      buildGraphFiles(dir);
+      expect(checkGraphFiles(dir, "docs/architecture", { maxLines: 10, maxFanOut: 5 }).ok).toBe(true);
+      const badLines = checkGraphFiles(dir, "docs/architecture", { maxLines: 2, maxFanOut: 5 });
+      expect(badLines.ok).toBe(false);
+      expect(badLines.errors.some((e) => e.includes("maxLines"))).toBe(true);
+      const badFanOut = checkGraphFiles(dir, "docs/architecture", { maxLines: 10, maxFanOut: 1 });
+      expect(badFanOut.ok).toBe(false);
+      expect(badFanOut.errors.some((e) => e.includes("maxFanOut"))).toBe(true);
+
+      // Python top-level cycle detection
+      mkdirSync(join(dir, "scripts"), { recursive: true });
+      writeFileSync(join(dir, "scripts", "py_a.py"), "import py_b\n");
+      writeFileSync(join(dir, "scripts", "py_b.py"), "import py_a\n");
+      buildGraphFiles(dir);
+      const pyBad = checkGraphFiles(dir, "docs/architecture", { maxLines: 10, maxFanOut: 5 });
+      expect(pyBad.ok).toBe(false);
+      expect(pyBad.errors.some((e) => e.includes("Python top-level circular dependency"))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("repository src/ graph has zero circular dependencies and up-to-date architecture docs", () => {
     const root = resolve(import.meta.dir, "..", "..");
     const res = checkGraphFiles(root);
     expect(res.errors).toEqual([]);
     expect(res.ok).toBe(true);
+    expect(res.report.python?.moduleCount).toBeGreaterThan(20);
+    expect(res.report.python?.topLevelCycles).toEqual([]);
   });
 });

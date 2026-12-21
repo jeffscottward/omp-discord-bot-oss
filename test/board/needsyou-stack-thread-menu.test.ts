@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { loadOpenMenus } from "../../src/board/needsyou.ts";
 import { needsRows, renderMasterPages } from "../../src/board/masterqueue.ts";
 
-const THREAD = "1450000000243269632";
+const THREAD = "1450000000247463936";
 const now = 1_794_700_000_000;
 const set = {
   setId: "mwgzznwt1",

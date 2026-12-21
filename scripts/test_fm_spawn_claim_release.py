@@ -6,7 +6,7 @@ handler that read __file__ raised NameError and the claims of a failed start sta
 07:36:45, vertex-portal-shell-auth-timer-flake). fm-spawn now reads its path once at import (SELF/HERE).
 
 Run: python3 scripts/test_fm_spawn_claim_release.py"""
-import ast, atexit, json, os, shutil, subprocess, sys, tempfile, unittest
+import ast, atexit, glob, json, os, shutil, subprocess, sys, tempfile, unittest
 from unittest import mock
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
@@ -46,6 +46,8 @@ class ClaimRelease(unittest.TestCase):
         """fm-spawn run as __main__ (a copy whose main() is a failed start after a claim): the atexit release works."""
         d, env = env_for("main")
         os.makedirs(os.path.join(d, "scripts"))
+        for _mod in sorted(glob.glob(os.path.join(HERE, "fm_spawn_*.py"))):
+            os.symlink(_mod, os.path.join(d, "scripts", os.path.basename(_mod)))
         os.symlink(os.path.join(HERE, "..", "kit"), os.path.join(d, "kit"))  # HERE/../kit/bin, as in the repo
         src = open(SPAWN).read()
         tail = 'if __name__ == "__main__":\n    sys.exit(main())\n'
@@ -79,12 +81,19 @@ class ClaimRelease(unittest.TestCase):
         self.assertNotIn("failed", log_text(env))
 
     def test_no_function_reads_file_late(self):
-        """__file__ only at module level (SELF/HERE): any function may run from an atexit handler."""
-        tree = ast.parse(open(SPAWN).read())
+        """__file__ only at module level (SELF/HERE): any function in fm-spawn or fm_spawn_*.py may run from an atexit handler."""
+        targets = [SPAWN, *sorted(glob.glob(os.path.join(HERE, "fm_spawn_*.py")))]
         late = []
-        for fn in ast.walk(tree):
-            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
-                late += [f"line {n.lineno}" for n in ast.walk(fn) if isinstance(n, ast.Name) and n.id == "__file__"]
+        for path in targets:
+            base = os.path.basename(path)
+            tree = ast.parse(open(path, encoding="utf-8").read(), filename=path)
+            for fn in ast.walk(tree):
+                if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                    for n in ast.walk(fn):
+                        if isinstance(n, ast.Name) and n.id == "__file__":
+                            late.append(f"{base}:{n.lineno} (__file__)")
+                        elif isinstance(n, ast.Attribute) and n.attr == "__file__":
+                            late.append(f"{base}:{n.lineno} (.{n.attr})")
         self.assertEqual(late, [])
 
     def test_abandoned_planned_pane_ignored_while_working_and_partial_stay_protected(self):

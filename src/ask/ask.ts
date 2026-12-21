@@ -8,7 +8,7 @@ import { atomicWriteJsonEffect, readJsonSafeEffect } from "../core/effect-runtim
 import { turboError, turboHub, turboLog, turboState, turboWarn, type TurboLogHub } from "../core/turbo-log.ts";
 import { isOpenAnswer, leavesOpen, REASK_WINDOW_MS, saysNew, type AnsweredQuestion } from "./reask.ts";
 import {
-  ANSWER_ECHO_MS, ASK_PREFIX, ASK_TTL_MS, CLOSED_KEEP_MS, COPY_WINDOW_MS, OLD_ASK_TTL_MS, setIdTime,
+  ANSWER_ECHO_MS, ASK_PREFIX, ASK_TTL_MS, CLOSED_KEEP_MS, CLOSED_MAX_SETS, COPY_WINDOW_MS, OLD_ASK_TTL_MS, setIdTime,
   type AnswerVia, type AskPointer, type AskQuestion, type AskRelay, type AskSet,
   type AskStatus, type ClosedSet, type LateKind,
 } from "./ask-parse.ts";
@@ -29,13 +29,15 @@ export class AskStore {
   private n = 0;
   private file: string | null;
   private hub: TurboLogHub;
+  private maxClosedSets: number;
   /** Non-null when asks.json was corrupt on startup and backed up instead of silently wiped. */
   corruptBackupPath: string | null = null;
 
   /** `dir`: where asks.json lives; omit for a memory-only store. */
-  constructor(dir?: string, now = Date.now(), hub: TurboLogHub = turboHub) {
+  constructor(dir?: string, now = Date.now(), hub: TurboLogHub = turboHub, opts?: { maxClosedSets?: number }) {
     this.file = dir ? join(dir, "asks.json") : null;
     this.hub = hub;
+    this.maxClosedSets = Math.max(0, Math.floor(opts?.maxClosedSets ?? CLOSED_MAX_SETS));
     if (!this.file) return;
     const loadExit = Effect.runSyncExit(
       readJsonSafeEffect<{ sets?: AskSet[]; closed?: ClosedSet[] }>(
@@ -335,6 +337,7 @@ export class AskStore {
     delete c.answerVia;
     delete c.answer;
     this.closed.set(setId, c);
+    this.prune(now, false);
     this.save();
     turboLog(
       { file: FILE, line: 583, fn: "AskStore.cancel", channelId: s.channelId, cardId: s.card, label: "ask-cancel" },
@@ -474,6 +477,7 @@ export class AskStore {
         reason: "closed",
         edited: true,
       });
+      this.prune(now, false);
       this.save();
       turboLog(
         { file: FILE, line: 670, fn: "AskStore.answer", channelId: set.channelId, cardId: set.card, label: "ask-answer" },
@@ -685,7 +689,10 @@ export class AskStore {
         this.hub,
       );
     }
-    if (done.length) this.save();
+    if (done.length) {
+      this.prune(now, false);
+      this.save();
+    }
     return done;
   }
 
@@ -823,7 +830,10 @@ export class AskStore {
       this.closed.set(s.setId, c);
       out.push(c);
     }
-    if (out.length) this.save();
+    if (out.length) {
+      this.prune(now, false);
+      this.save();
+    }
     return out;
   }
 
@@ -865,6 +875,7 @@ export class AskStore {
         closed.push(c);
       } else filled.push(structuredClone(s));
     }
+    if (closed.length) this.prune(now, false);
     if (closed.length || filled.length) this.save();
     return { closed, filled };
   }
@@ -900,7 +911,10 @@ export class AskStore {
       this.closed.set(s.setId, c);
       duplicates.push(c);
     }
-    if (duplicates.length) this.save();
+    if (duplicates.length) {
+      this.prune(now, false);
+      this.save();
+    }
     const closedIds = new Set([...closed, ...duplicates].map((c) => c.setId));
     const filled = [...filledById.values()].filter((f) => !closedIds.has(f.setId) && this.sets.has(f.setId));
     return { closed, duplicates, filled };
@@ -968,6 +982,7 @@ export class AskStore {
       autoTurn: "pending",
     };
     this.closed.set(setId, c);
+    this.prune(now, false);
     this.save();
     turboLog(
       { file: FILE, line: 1014, fn: "AskStore.answerAuto", channelId: set.channelId, cardId: set.card, label: "ask-answer-auto" },
@@ -1007,7 +1022,19 @@ export class AskStore {
     return [...this.closed.values()].filter((c) => c.autoTurn === "pending" && now - c.closedAt <= maxAgeMs);
   }
 
-  private prune(now: number): void {
+  private isProtectedClosed(c: ClosedSet, now: number): boolean {
+    if (c.reason === "expired" && !c.edited) return true;
+    if (c.autoTurn === "pending") return true;
+    if ((c.pointers?.length ?? 0) > 0) return true;
+    // Keep sets closed within OLD_ASK_TTL_MS (24h) so buttonjanitor retries, ONE_MENU_WINDOW_MS, and lateKind stay intact.
+    if (now - c.closedAt < OLD_ASK_TTL_MS) return true;
+    // Keep owner-answered sets within REASK_WINDOW_MS (7d) so no-reask-answered and answeredQuestions never drop recent answers.
+    const isOwnerAnswered = Boolean(c.answered && !c.cancelled && c.answerVia !== "auto");
+    if (isOwnerAnswered && now - (c.answeredAt ?? c.closedAt) < REASK_WINDOW_MS) return true;
+    return false;
+  }
+
+  private prune(now: number, saveOnChange = true): void {
     let changed = false;
     for (const [k, s] of this.sets)
       if (now - s.createdAt > ASK_TTL_MS) {
@@ -1043,6 +1070,21 @@ export class AskStore {
         this.closed.delete(k);
         changed = true;
       }
-    if (changed && this.file) this.save();
+    if (this.closed.size > this.maxClosedSets) {
+      const evictable: Array<{ key: string; tier: number; closedAt: number }> = [];
+      for (const [k, c] of this.closed) {
+        if (this.isProtectedClosed(c, now)) continue;
+        const isOwnerAnswered = Boolean(c.answered && !c.cancelled && c.answerVia !== "auto");
+        // Tier 0: auto-answered, cancelled, superseded, or unanswered expired; Tier 1: owner-answered (>7d old).
+        evictable.push({ key: k, tier: isOwnerAnswered ? 1 : 0, closedAt: c.closedAt });
+      }
+      evictable.sort((a, b) => a.tier - b.tier || a.closedAt - b.closedAt);
+      const toDrop = Math.min(this.closed.size - this.maxClosedSets, evictable.length);
+      for (let i = 0; i < toDrop; i++) {
+        this.closed.delete(evictable[i]!.key);
+        changed = true;
+      }
+    }
+    if (changed && saveOnChange && this.file) this.save();
   }
 }

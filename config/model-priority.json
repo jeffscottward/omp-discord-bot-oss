@@ -1,0 +1,16 @@
+{
+  "defaultNeonModel": "antigravity-cli/gemini-4-neon",
+  "anthropicFallback": "anthropic/claude-opus-5-5",
+  "fableModel": "anthropic/claude-fable-5-2",
+  "unifiedPriority": [
+    "antigravity-cli/gemini-4-neon",
+    "antigravity-cli/claude-opus-5-5",
+    "anthropic/claude-opus-5-5"
+  ],
+  "antigravityPinned": [
+    "antigravity-cli/gemini-4-neon",
+    "antigravity-cli/claude-opus-5-5",
+    "antigravity-cli/gemini-4-hydrogen",
+    "inkling/inkling-2-mini"
+  ]
+}

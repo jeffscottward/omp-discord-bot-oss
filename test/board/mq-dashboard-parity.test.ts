@@ -92,7 +92,7 @@ describe("Master Queue & Dashboard count parity (card fix-masterqueue-dashboard-
         t: "Discord UX: link job channel in start messages",
         s: "blocked",
         stack: "meta-dev",
-        src: "https://discord.com/channels/1450000000008388608/1450000000285212672/1450000001392508928",
+        src: "https://discord.com/channels/1450000000008388608/1450000000289406976/1450000001392508928",
         n: "🧾 Receipt blocked (12-07 21:24, pane wB:p307): MR !275 merged to main",
         cts: NOW - 84 * HOUR,
       },

@@ -1,4 +1,4 @@
-// Owner 2026-10-31 (card voice-answer-closes-menu, msg 1450000000327155712): a spoken answer ("Yes, I heard it.")
+// Owner 2026-10-31 (card voice-answer-closes-menu, msg 1450000000331350016): a spoken answer ("Yes, I heard it.")
 // or a typed free-text message that is not a Discord reply can still answer an open menu in the same channel. The
 // judge maps the text to one option of one open question. A sure match records the pick (menu closed, Needs you
 // cleared, one answers turn to the asking session). An unsure match leaves the menu open and says so.

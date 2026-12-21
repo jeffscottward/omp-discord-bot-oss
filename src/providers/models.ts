@@ -14,6 +14,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Effect, Exit } from "effect";
 import { MODEL_ID, PROVIDER } from "./unrestricted.ts";
+import { ANTIGRAVITY_PINNED_MODELS, FABLE_MODEL_ID } from "./model-priority.ts";
 import { readOmpDefaultConfig } from "../core/model-resolver.ts";
 import { atomicWriteJsonEffect, readJsonSafeEffect } from "../core/effect-runtime.ts";
 import { turboLog } from "../core/turbo-log.ts";
@@ -22,12 +23,7 @@ export const PREFIX = "models:";
 export const DEFAULT_VALUE = "__default__";
 const MAX_OPTIONS = 25; // Discord select-menu limit (one slot is "default")
 /** Offered first, in this order, when OMP reports them (owner 2026-11-23: Neon must be selectable in /models). */
-const ANTIGRAVITY_PINNED = [
-  "antigravity-cli/gemini-4-neon",
-  "antigravity-cli/claude-opus-5-5",
-  "antigravity-cli/gemini-4-hydrogen",
-  "inkling/inkling-2-mini", // local multimodal model on the rig GPU (owner 2026-11-30); pinned so the 25-slot cap never hides it
-]; // Discord select-menu limit (one slot is "default")
+const ANTIGRAVITY_PINNED = [...ANTIGRAVITY_PINNED_MODELS];
 
 export const isUnrestrictedModel = (m: string | null | undefined) => m === UNRESTRICTED_MODEL;
 /**
@@ -215,7 +211,7 @@ export function listGrouped(ompBin = join(homedir(), ".local", "bin", "omp")): R
  * only for Vertex work. Runs in these stacks get Fable (unless a /models override is set) and the overlay that turns
  * claudeResets.autoRedeem on (global config has it off). scripts/fm-spawn mirrors this for Herdr jobs.
  */
-export const FABLE_MODEL = "anthropic/claude-fable-5-2";
+export const FABLE_MODEL = FABLE_MODEL_ID;
 export const VERTEX_STACKS: ReadonlySet<string> = new Set(["vertex", "vertex-ui"]);
 export const VERTEX_OVERLAY = join(import.meta.dir, "..", "..", "config", "vertex-overlay.yml");
 export const LIMITWATCH_STATE = join(process.env.OMP_BOT_STATE_DIR ?? join(homedir(), ".local", "share", "omp-discord-bot"), "limitwatch.json");

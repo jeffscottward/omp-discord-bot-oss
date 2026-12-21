@@ -2541,7 +2541,10 @@ class IngestInstallHardeningAndBrokerTests(Fixture):
             rc = fm_isolate.main(["host-op", "ingest-install", "--", "abcdef1", "--enable"])
         self.assertEqual(rc, 42)
         m.assert_called_once_with(["abcdef1", "--enable"])
-        ag_src = open(os.path.join(HERE, "fm-autogrind"), encoding="utf-8").read()
+        ag_src = "\n".join(
+            open(os.path.join(HERE, f), encoding="utf-8").read()
+            for f in ("fm-autogrind", "fm_autogrind_repo.py")
+        )
         self.assertIn("vertex-openbb-install <sha> [--enable]", ag_src)
 
     def test_security_edge_cases_config_rollback_systemctl_and_origin_urls(self) -> None:

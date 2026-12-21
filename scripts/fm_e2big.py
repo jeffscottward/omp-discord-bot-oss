@@ -12,8 +12,16 @@ import sys
 # at OMP startup by `kit/omp-extensions/e2big-env-guard.ts`. Default context preflight is 0 (off);
 # set `FM_SPAWN_E2BIG_CONTEXT_MAX_BYTES=<N>` to re-enable an explicit ceiling, while runtime E2BIG
 # retry in `src/jobs/omp.ts` and `kit/bin/fm-stallheal` remains active as a safety net.
+_SCRIPTS_DIR = os.path.dirname(os.path.realpath(__file__))
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+try:
+    from fm_model_priority import ANTHROPIC_FALLBACK_MODEL as _ANTHROPIC_FALLBACK_MODEL
+except ImportError:
+    _ANTHROPIC_FALLBACK_MODEL = "anthropic/claude-opus-5-5"
+
 E2BIG_CONTEXT_MAX_BYTES_DEFAULT = 0
-JOB_SAFE_MODEL = "anthropic/claude-opus-5-5"
+JOB_SAFE_MODEL = _ANTHROPIC_FALLBACK_MODEL
 
 _GLOBAL_CONTEXT_FILES = ("AGENTS.md", "CLAUDE.md", "GEMINI.md")
 _ANCESTOR_CONTEXT_FILES = ("AGENTS.md", "CLAUDE.md", "GEMINI.md")

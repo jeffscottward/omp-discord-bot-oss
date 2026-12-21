@@ -31,7 +31,10 @@ def load_autogrind():
 
 AG = load_autogrind()
 TABLE = fm_gates.load_gate_kinds()
-SRC = open(os.path.join(HERE, "fm-autogrind"), encoding="utf-8").read()
+SRC = "\n".join(
+    open(os.path.join(HERE, f), encoding="utf-8").read()
+    for f in ("fm-autogrind", "fm_autogrind_rules.py")
+)
 # Rule ids that are not skip_reason sites: pick() waits, run stops, fm-unblock (receipts, gate units, bad states).
 NOT_SITES = {"slot", "budget", "lane", "repo", "receipt-ci", "missing-blocker",
              "unit-trading-days", "unit-market-closed", "unit-date", "unit-unknown"}

@@ -1,12 +1,12 @@
 /**
- * Typed Effect v4 runtime utilities for the OMP Discord bot:
- * - Data.TaggedError domain error hierarchy
- * - runBotEffect with TurboLogHub Effect logger layer
- * - atomicWriteJsonEffect (unique temp file + fsync + rename, zero .tmp races)
- * - readJsonSafeEffect (loud turboError + .corrupt-<ts> backup, never silently wipes)
- * - execCommandEffect (detached process group inside acquireRelease + ensuring)
- * - withRetryEffect (Effect.retry + Schedule.exponential + turboWarn per retry)
- * - safeStepEffect / safeStepExitEffect (never silently swallows failures)
+ * Typed Effect v4 runtime utilities for the OMP Discord bot.
+ *
+ * Narrow approved scope (P1-1 architecture boundary — do not mix Effect into ordinary Discord handlers):
+ * - Atomic JSON persistence (`atomicWriteJsonEffect`: unique temp file + fsync + rename, zero .tmp races)
+ * - Safe JSON reads (`readJsonSafeEffect`: loud turboError + `.corrupt-<ts>` backup, never silently wipes)
+ * - Detached process-group cleanup (`execCommandEffect`: acquireRelease + ensuring)
+ * - Bounded exponential retry (`withRetryEffect`: Effect.retry + Schedule.exponential + turboWarn)
+ * - Typed domain errors & logged safe steps (`Data.TaggedError`, `runBotEffect`, `safeStepEffect`)
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";

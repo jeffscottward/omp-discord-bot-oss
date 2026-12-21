@@ -3,12 +3,19 @@
  *
  * Extracted from `src/main.ts` with explicit dependency injection so every branch is unit-testable.
  */
+import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { promisify } from "node:util";
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, type Message } from "discord.js";
 import type { AskQuestion } from "../ask/ask.ts";
-import { errorCode, goneOrRetry, THREAD_ARCHIVED } from "../ask/buttonjanitor.ts";
+import { editReopening, errorCode, goneOrRetry, THREAD_ARCHIVED } from "../ask/buttonjanitor.ts";
+import { dropCardCommands } from "../board/dropcards.ts";
+import { parseCards } from "../board/queued.ts";
 import type { PostResult } from "../http.ts";
 import { SECRET_DROP_PATH, type Drop } from "../security/secretdrop.ts";
-import { removeSecretForm } from "../security/secretforms.ts";
+import { deleteLeftoverSecretForms, removeSecretForm } from "../security/secretforms.ts";
+
+const execFileAsync = promisify(execFile);
 
 export interface PickupMessageRef {
   id: string;
@@ -207,4 +214,73 @@ export function formatPostResult(sink: PostResultSink, stillOpenHint: string): P
         }
       : {}),
   };
+}
+
+/** Tailnet origin of the secret form (same host as the dashboard: tailnet-only HTTPS, not the Funnel port). */
+export function resolveSecretDropOrigin(dashboardBaseUrl: string | undefined): string {
+  try {
+    return dashboardBaseUrl ? new URL(dashboardBaseUrl).origin : "";
+  } catch {
+    return "";
+  }
+}
+
+export interface ClearDropCardsDeps {
+  itemsFile: string;
+  fmBin: string;
+  queuedBy: string;
+  log: (msg: string) => void;
+  onCleared?: () => void;
+  execFmFn?: (argv: string[], env: NodeJS.ProcessEnv) => Promise<unknown>;
+}
+
+/** A received or expired secret drop clears the tracker cards waiting on its form message. */
+export async function clearDropCards(
+  d: Drop,
+  outcome: "received" | "expired",
+  deps: ClearDropCardsDeps,
+): Promise<void> {
+  if (!d.messageId) return;
+  try {
+    const { FM_AUTO: _auto, ...base } = process.env;
+    const env = { ...base, FM_BY: deps.queuedBy };
+    const cmds = dropCardCommands(parseCards(readFileSync(deps.itemsFile, "utf8")), d.messageId, outcome);
+    const runFm = deps.execFmFn ?? ((argv, runEnv) => execFileAsync(deps.fmBin, argv, { env: runEnv, timeout: 10_000 }));
+    for (const argv of cmds) {
+      await runFm(argv, env).catch((e: Error) => deps.log(`secret-drop card: fm ${argv.slice(0, 2).join(" ")} failed: ${e.message.slice(0, 200)}`));
+    }
+    if (cmds.length) {
+      deps.log(`secret-drop: ${outcome} "${d.name}" → cleared ${new Set(cmds.map((c) => c[1])).size} card(s)`);
+      deps.onCleared?.();
+    }
+  } catch (e) {
+    deps.log(`secret-drop card update failed: ${(e as Error).message}`);
+  }
+}
+
+export interface LeftoverSecretFormsDeps {
+  secretFormsFile: string;
+  privateChannel: (channelId: string) => Promise<(PickupChannelLike & { isThread?: () => boolean }) | null | undefined>;
+  log: (msg: string) => void;
+}
+
+/** On startup, delete secret-drop form messages left over from before the restart (their memory links expired). */
+export async function cleanupLeftoverSecretForms(deps: LeftoverSecretFormsDeps): Promise<void> {
+  await deleteLeftoverSecretForms(
+    deps.secretFormsFile,
+    async (f) => {
+      const ch = await deps.privateChannel(f.channelId);
+      if (!ch) return false;
+      return editReopening(
+        ch.isThread?.() ? ch : {},
+        () =>
+          ch.messages.delete(f.messageId).catch((e: unknown) => {
+            if (goneOrRetry(e) === "gone") return;
+            throw e;
+          }),
+        (m) => deps.log(`secret-drop leftover delete ${f.messageId}: ${m}`),
+      );
+    },
+    deps.log,
+  );
 }

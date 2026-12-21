@@ -98,6 +98,8 @@ export const ASK_TTL_MS = 7 * 24 * 60 * 60_000;
 export const OLD_ASK_TTL_MS = 24 * 60 * 60_000;
 /** Closed/expired sets are remembered this long (late-tap label, 🔁 Ask again). */
 export const CLOSED_KEEP_MS = 30 * 24 * 60 * 60_000;
+/** Soft cap on closed sets retained in asks.json (protected sets are never evicted). */
+export const CLOSED_MAX_SETS = 400;
 export const OPTION_FORMAT_HINT = "Options are plain strings or {\"label\": \"…\", \"description\": \"…\"} objects.";
 const MAX_Q = 5; // one action row each; Discord allows 5 rows per message, we post one message per question
 const MAX_OPT = 25; // Discord select-menu limit

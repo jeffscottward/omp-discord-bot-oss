@@ -6,8 +6,28 @@
  *   bun run graph:build  — regenerate docs/architecture/module-graph.json and docs/architecture/GRAPH.md
  *   bun run graph:check  — fail on circular imports (SCC > 1) or structural drift vs docs/architecture/module-graph.json
  */
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, normalize, relative, resolve } from "node:path";
+
+/** CI ratchet capping src/main.ts fan-out (exact) and line count (+50 bugfix buffer) so new domains cannot land in main.ts (P0-2). */
+export const MAIN_TS_RATCHET = {
+  maxLines: 9300,
+  maxFanOut: 149,
+} as const;
+
+export interface PythonGraphReport {
+  roots: string[];
+  moduleCount: number;
+  totalLines: number;
+  edgeCount: number;
+  topLevelEdgeCount: number;
+  lazyEdgeCount: number;
+  topLevelCycles: string[][];
+  lazyCycles: string[][];
+  parseErrors: Array<{ path: string; error: string }>;
+  monolithsOver500: Array<{ path: string; lines: number }>;
+}
 
 export interface ModuleEdge {
   from: string;
@@ -34,6 +54,7 @@ export interface GraphReport {
   topFanOut: Array<{ path: string; fanOut: number; fanIn: number; lines: number }>;
   nodes: ModuleNode[];
   edges: ModuleEdge[];
+  python?: PythonGraphReport;
 }
 
 const TS_TRANSPILER = new Bun.Transpiler({ loader: "ts" });
@@ -272,6 +293,7 @@ export function analyzeSourceGraph(rootDir: string, srcSubdir = "src"): GraphRep
     .slice(0, 15)
     .map((n) => ({ path: n.path, fanOut: n.imports.length, fanIn: n.importedBy.length, lines: n.lines }));
 
+  const python = analyzePythonGraph(absRoot);
   return {
     root: srcSubdir,
     moduleCount: nodes.length,
@@ -283,7 +305,54 @@ export function analyzeSourceGraph(rootDir: string, srcSubdir = "src"): GraphRep
     topFanOut,
     nodes,
     edges,
+    ...(python ? { python } : {}),
   };
+}
+
+/** Run scripts/graph_py.py when scripts/ or kit/bin/ exists under rootDir; returns undefined for synthetic TS-only test repos. */
+export function analyzePythonGraph(rootDir: string): PythonGraphReport | undefined {
+  const absRoot = resolve(rootDir);
+  if (!existsSync(join(absRoot, "scripts")) && !existsSync(join(absRoot, "kit", "bin"))) {
+    return undefined;
+  }
+  const pyScript = resolve(import.meta.dir, "graph_py.py");
+  if (!existsSync(pyScript)) return undefined;
+  const r = spawnSync("python3", [pyScript, "--root", absRoot, "--json"], {
+    encoding: "utf8",
+    timeout: 30_000,
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  if (r.status !== 0 || !r.stdout.trim()) {
+    return {
+      roots: ["scripts", "kit/bin"],
+      moduleCount: 0,
+      totalLines: 0,
+      edgeCount: 0,
+      topLevelEdgeCount: 0,
+      lazyEdgeCount: 0,
+      topLevelCycles: [],
+      lazyCycles: [],
+      parseErrors: [{ path: "scripts/graph_py.py", error: (r.stderr || r.error?.message || `exit ${String(r.status)}`).trim() }],
+      monolithsOver500: [],
+    };
+  }
+  try {
+    const parsed = JSON.parse(r.stdout) as PythonGraphReport;
+    return parsed.moduleCount > 0 || parsed.parseErrors.length > 0 ? parsed : undefined;
+  } catch (e) {
+    return {
+      roots: ["scripts", "kit/bin"],
+      moduleCount: 0,
+      totalLines: 0,
+      edgeCount: 0,
+      topLevelEdgeCount: 0,
+      lazyEdgeCount: 0,
+      topLevelCycles: [],
+      lazyCycles: [],
+      parseErrors: [{ path: "scripts/graph_py.py", error: `invalid JSON from graph_py.py: ${e instanceof Error ? e.message : String(e)}` }],
+      monolithsOver500: [],
+    };
+  }
 }
 
 export function renderGraphMarkdown(report: GraphReport): string {
@@ -331,6 +400,31 @@ export function renderGraphMarkdown(report: GraphReport): string {
   for (const m of report.monolithsOver500) {
     lines.push(`| \`${m.path}\` | ${m.lines} |`);
   }
+  if (report.python) {
+    const py = report.python;
+    lines.push(
+      "",
+      "## Python Control Plane (`scripts/` + `kit/bin/`)",
+      "",
+      `- **Python modules (deduped):** ${py.moduleCount} (${py.totalLines} lines)`,
+      `- **Internal import edges:** ${py.edgeCount} (${py.topLevelEdgeCount} top-level, ${py.lazyEdgeCount} lazy)`,
+      `- **Top-level circular dependency SCCs:** ${py.topLevelCycles.length}`,
+      `- **Function-local lazy cycle SCCs:** ${py.lazyCycles.length}`,
+      `- **Python files > 500 lines:** ${py.monolithsOver500.length}`,
+    );
+    if (py.lazyCycles.length > 0) {
+      lines.push("", "### Python Lazy Cycles (Reported, Not Blocking)", "");
+      for (const cyc of py.lazyCycles) {
+        lines.push(`- ${cyc.map((c) => `\`${c}\``).join(" ↔ ")}`);
+      }
+    }
+    if (py.monolithsOver500.length > 0) {
+      lines.push("", "### Largest Python Modules (> 500 Lines)", "", "| Script | Lines |", "|---|---:|");
+      for (const m of py.monolithsOver500.slice(0, 15)) {
+        lines.push(`| \`${m.path}\` | ${m.lines} |`);
+      }
+    }
+  }
   lines.push("");
   return lines.join("\n");
 }
@@ -358,12 +452,30 @@ export function buildGraphFiles(rootDir: string, outDir = "docs/architecture"): 
 export function checkGraphFiles(
   rootDir: string,
   outDir = "docs/architecture",
+  ratchet: { maxLines: number; maxFanOut: number } = MAIN_TS_RATCHET,
 ): { ok: boolean; errors: string[]; report: GraphReport } {
   const report = analyzeSourceGraph(rootDir);
   const errors: string[] = [];
   if (report.cycles.length > 0) {
     for (const cyc of report.cycles) {
       errors.push(`Circular dependency detected: ${cyc.join(" <-> ")}`);
+    }
+  }
+  const mainNode = report.nodes.find((n) => n.path === "src/main.ts");
+  if (mainNode) {
+    if (mainNode.lines > ratchet.maxLines) {
+      errors.push(`src/main.ts ratchet exceeded: ${mainNode.lines} lines > maxLines ${ratchet.maxLines} (extract a module under src/main/ instead of growing main.ts)`);
+    }
+    if (mainNode.imports.length > ratchet.maxFanOut) {
+      errors.push(`src/main.ts ratchet exceeded: ${mainNode.imports.length} internal imports > maxFanOut ${ratchet.maxFanOut} (extract a module under src/main/ instead of adding imports to main.ts)`);
+    }
+  }
+  if (report.python) {
+    for (const cyc of report.python.topLevelCycles) {
+      errors.push(`Python top-level circular dependency detected: ${cyc.join(" <-> ")}`);
+    }
+    for (const pe of report.python.parseErrors) {
+      errors.push(`Python parse error in ${pe.path}: ${pe.error}`);
     }
   }
   const absOut = resolve(rootDir, outDir);

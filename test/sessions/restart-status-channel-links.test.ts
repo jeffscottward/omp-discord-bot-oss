@@ -48,12 +48,12 @@ describe("restart-status-channel-links", () => {
       running: [
         { id: 1, key: "mirror-1450000001241513984", channelId: "1450000001241513984", label: "#rig-github-2-reviewed-read-only" },
         { id: 2, key: "1450000000025165824", label: "#firstmate automatic continue" },
-        { id: 3, key: "mirror-1450000000251658240", label: "#omp-alerts triage foo" },
+        { id: 3, key: "mirror-1450000000255852544", label: "#omp-alerts triage foo" },
       ],
       queued: [],
     });
     expect(out).toBe(
-      "3 running job(s) (running: <#1450000001241513984>, <#1450000000025165824> automatic continue, <#1450000000251658240> triage foo)",
+      "3 running job(s) (running: <#1450000001241513984>, <#1450000000025165824> automatic continue, <#1450000000255852544> triage foo)",
     );
   });
 
