@@ -88,7 +88,7 @@ class TestUnblockNotifyUnit(unittest.TestCase):
             "stack": "fun",
             "lane": "claude",
             "result": "started",
-            "channel": "1450000001530920960",
+            "channel": "1450000001568669696",
             "unblockedFrom": ["game-eleanor-lighting-fix"],
         }
         cards_by_id = {
@@ -110,7 +110,7 @@ class TestUnblockNotifyUnit(unittest.TestCase):
         self.assertEqual(payload["channel"], "1450000000234881024")
         self.assertTrue(payload["skipLinkCheck"])
         self.assertNotIn("card", payload)
-        self.assertIn("<#1450000001530920960>", payload["text"])
+        self.assertIn("<#1450000001568669696>", payload["text"])
         self.assertNotIn("https://example.com", payload["text"])
 
         # Second call with same confirmed start is deduped

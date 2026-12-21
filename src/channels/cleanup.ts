@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { channelMention } from "../format/mention.ts";
 
 export const API = "https://discord.com/api/v10";
 
@@ -1010,6 +1011,15 @@ export async function crossCheckUnsure(a: {
 /** Reserve room for "None, keep all" + auto-appended "✏️ Other" within MAX_OPT (25). */
 export const MAX_IDLE_ARCHIVE_CHANNELS = 23;
 
+const DISCORD_SNOWFLAKE_RE = /^\d{17,20}$/;
+
+export interface IdleArchiveChannel {
+  channelId: string;
+  name: string;
+  /** Optional concise context (card title, host, quiet duration, reason) appended after the channel link. */
+  detail?: string;
+}
+
 export interface IdleArchiveAskBlock {
   questions: [
     {
@@ -1022,28 +1032,111 @@ export interface IdleArchiveAskBlock {
   ];
 }
 
+function stripRecommendedTags(text: string): string {
+  let out = text;
+  let prev: string;
+  do {
+    prev = out;
+    out = out.replace(/\s*\(recommended\)/gi, "");
+  } while (out !== prev);
+  return out;
+}
+
+function truncateWord(text: string, maxChars: number): string {
+  if (Array.from(text).length <= maxChars) return text;
+  if (maxChars <= 1) return "…".slice(0, Math.max(0, maxChars));
+  const cut = Array.from(text).slice(0, maxChars - 1).join("");
+  const sp = cut.lastIndexOf(" ");
+  const base = (sp > 0 ? cut.slice(0, sp) : cut).replace(/[\s,;:.\-–—([{]+$/, "");
+  return `${base || cut}…`;
+}
+
+function sanitizeIdleDetail(raw: string | undefined, maxChars: number): string {
+  if (!raw || maxChars < 4) return "";
+  const cleaned = stripRecommendedTags(
+    raw
+      .replace(/https?:\/\/\S+/gi, "")
+      .replace(/<[#@][!&]?\d+>/g, "")
+      .replace(/[`*_~<>|]/g, "")
+      .replace(/\s+/g, " ")
+      .trim(),
+  )
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return "";
+  return stripRecommendedTags(truncateWord(cleaned, maxChars)).trim();
+}
+
+function formatIdleFallbackName(rawName: string, maxChars: number): string {
+  const clean = stripRecommendedTags(
+    rawName
+      .replace(/[`*_~<>|]/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/^#+/, "")
+      .trim(),
+  )
+    .replace(/\s+/g, " ")
+    .trim();
+  const limit = Math.max(8, maxChars - 1);
+  return `#${clean ? truncateWord(clean, limit) : "channel"}`;
+}
+
 /**
  * Build a batch-scoped idle-channel archive ask block.
+ * - Every valid live channel option starts with a clickable Discord channel mention (`<#channelId>`) via
+ *   `channelMention()`, falling back to `#<name>` if the ID is invalid or rejected by `setMentionCheck`.
+ * - Optional `detail` is sanitized (no raw URLs, markdown/backticks, or `(recommended)` tags) and length-budgeted
+ *   so every batch (up to 23 channels) fits inside a single Discord message (`<= 2000` chars).
  * - `id` is <= 40 chars (`idle-archive-YYYYMMDD-<sha6>`).
  * - `question` uses the `New question (...)` prefix so yesterday's answered batch never drops today's menu,
  *   while embedding `#<sha6>` so `dropRepeatedQuestions()` `openQ` still dedupes an identical open batch
  *   without colliding on distinct same-day batches of equal size.
  * - `gate: "deletion"` prevents `autoDecide()` from silently swallowing this timer-driven menu as `delegate`.
  */
-export function buildIdleArchiveAskBlock(channels: { channelId: string; name: string }[], now: number): IdleArchiveAskBlock {
+export function buildIdleArchiveAskBlock(channels: IdleArchiveChannel[], now: number): IdleArchiveAskBlock {
   const batch = channels.slice(0, MAX_IDLE_ARCHIVE_CHANNELS);
   const isoDate = new Date(now).toISOString().slice(0, 10);
   const stamp = isoDate.replace(/-/g, "");
   const hash = createHash("sha1")
-    .update(batch.map((c) => c.channelId).sort().join(","))
+    .update(batch.map((c) => c.channelId.trim()).sort().join(","))
     .digest("hex")
     .slice(0, 6);
+
+  // Keep the full rendered Discord ask message (framing + up to 23 options + None + Other + hint) <= 1,900 chars
+  // so it never splits across messages (preserving menuQuestion, recoverLine, and withNote).
+  const perLineBudget = Math.floor((1880 - 330) / Math.max(1, batch.length)) - 9;
+  const fallbackCap = Math.min(90, Math.max(16, perLineBudget));
+  const emitted = new Set<string>();
+
+  const channelOptions = batch.map((c) => {
+    const trimmedId = c.channelId.trim();
+    const snowflake = DISCORD_SNOWFLAKE_RE.test(trimmedId) ? trimmedId : "";
+    const fallback = formatIdleFallbackName(c.name, fallbackCap);
+    const mention = channelMention(snowflake, fallback);
+    const detailMax = Math.max(0, Math.min(60, perLineBudget - mention.length - 3));
+    const detail = sanitizeIdleDetail(c.detail, detailMax);
+    const base = detail ? `${mention} — ${detail}` : mention;
+    let candidate = base;
+    let count = 1;
+    while (emitted.has(candidate)) {
+      count++;
+      const suffix = ` (#${count})`;
+      candidate =
+        base.length + suffix.length <= perLineBudget
+          ? `${base}${suffix}`
+          : `${truncateWord(base, Math.max(mention.length, perLineBudget - suffix.length))}${suffix}`;
+    }
+    emitted.add(candidate);
+    return candidate;
+  });
+
   return {
     questions: [
       {
         id: `idle-archive-${stamp}-${hash}`,
         question: `New question (not earlier idle-channel batches): Which of these ${batch.length} idle channel(s) (${isoDate} #${hash}) may I archive (and close their Herdr tabs when idle)?`,
-        options: [...batch.map((c) => c.name.slice(0, 90)), "None, keep all"],
+        options: [...channelOptions, "None, keep all"],
         multi: true,
         gate: "deletion",
       },

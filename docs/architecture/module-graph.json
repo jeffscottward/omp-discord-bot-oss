@@ -1,12 +1,12 @@
 {
   "root": "src",
   "moduleCount": 227,
-  "edgeCount": 636,
+  "edgeCount": 637,
   "cycles": [],
   "monolithsOver500": [
     {
       "path": "src/main.ts",
-      "lines": 9246
+      "lines": 9239
     },
     {
       "path": "src/mirror/mirror.ts",
@@ -21,12 +21,12 @@
       "lines": 1165
     },
     {
-      "path": "src/ask/ask.ts",
-      "lines": 1090
+      "path": "src/channels/cleanup.ts",
+      "lines": 1162
     },
     {
-      "path": "src/channels/cleanup.ts",
-      "lines": 1069
+      "path": "src/ask/ask.ts",
+      "lines": 1090
     },
     {
       "path": "src/core/session-store.ts",
@@ -192,11 +192,11 @@
   "clusters": {
     "src": {
       "modules": 5,
-      "lines": 10670
+      "lines": 10663
     },
     "src/ask": {
       "modules": 21,
-      "lines": 6760
+      "lines": 6775
     },
     "src/board": {
       "modules": 25,
@@ -204,7 +204,7 @@
     },
     "src/channels": {
       "modules": 12,
-      "lines": 3007
+      "lines": 3100
     },
     "src/core": {
       "modules": 5,
@@ -277,16 +277,16 @@
       "lines": 825
     },
     {
+      "path": "src/format/mention.ts",
+      "fanIn": 19,
+      "fanOut": 0,
+      "lines": 57
+    },
+    {
       "path": "src/security/redact.ts",
       "fanIn": 19,
       "fanOut": 1,
       "lines": 73
-    },
-    {
-      "path": "src/format/mention.ts",
-      "fanIn": 18,
-      "fanOut": 0,
-      "lines": 57
     },
     {
       "path": "src/ask/ask.ts",
@@ -360,7 +360,7 @@
       "path": "src/main.ts",
       "fanOut": 149,
       "fanIn": 0,
-      "lines": 9246
+      "lines": 9239
     },
     {
       "path": "src/board/masterqueue-render.ts",
@@ -559,7 +559,7 @@
     {
       "path": "src/ask/askrows.ts",
       "cluster": "src/ask",
-      "lines": 102,
+      "lines": 117,
       "imports": [
         "src/ask/ask-parse.ts",
         "src/ask/ask.ts",
@@ -1127,8 +1127,10 @@
     {
       "path": "src/channels/cleanup.ts",
       "cluster": "src/channels",
-      "lines": 1069,
-      "imports": [],
+      "lines": 1162,
+      "imports": [
+        "src/format/mention.ts"
+      ],
       "importedBy": []
     },
     {
@@ -1504,6 +1506,7 @@
         "src/board/masterqueue-render.ts",
         "src/board/masterqueue-types.ts",
         "src/board/stackqueue.ts",
+        "src/channels/cleanup.ts",
         "src/format/links.ts",
         "src/jobs/jobqueue.ts",
         "src/jobs/sessioncmds.ts",
@@ -2109,7 +2112,7 @@
     {
       "path": "src/main.ts",
       "cluster": "src",
-      "lines": 9246,
+      "lines": 9239,
       "imports": [
         "src/ask/answershadow.ts",
         "src/ask/approvals.ts",
@@ -4362,6 +4365,11 @@
     {
       "from": "src/board/tagquery.ts",
       "to": "src/config.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/channels/cleanup.ts",
+      "to": "src/format/mention.ts",
       "typeOnly": false
     },
     {

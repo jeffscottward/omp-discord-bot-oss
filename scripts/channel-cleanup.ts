@@ -346,8 +346,18 @@ let askedCount = 0;
 if (toAsk.length && !noAsk) {
   // Owner 2026-11-03: show the channel name (mention) and the card title, never a bare "discord.com ↗" link.
   const cardTitle = (id: string) => cards.find((c) => [discordLink(c.q)?.channel, discordLink(c.src)?.channel].includes(id))?.t;
-  const lines = toAsk.map((r) => `- ${channelMention(r.e.channelId, `#${r.e.name}`)}${cardTitle(r.e.channelId) ? ` — ${cardTitle(r.e.channelId)}` : ""} (${r.e.machine}, quiet ${Math.round(r.idleH)} h: ${r.v.reason})`);
-  const block = buildIdleArchiveAskBlock(toAsk.map((r) => ({ channelId: r.e.channelId, name: r.e.name })), now);
+  const lines = toAsk.map((r) => {
+    const title = cardTitle(r.e.channelId)?.trim();
+    return `- ${channelMention(r.e.channelId, `#${r.e.name}`)}${title ? ` — ${title}` : ""} (${r.e.machine}, quiet ${Math.round(r.idleH)} h: ${r.v.reason})`;
+  });
+  const block = buildIdleArchiveAskBlock(
+    toAsk.map((r) => {
+      const title = cardTitle(r.e.channelId)?.trim();
+      const meta = `${r.e.machine}, ${Math.round(r.idleH)}h: ${r.v.reason}`;
+      return { channelId: r.e.channelId, name: r.e.name, detail: title ? `${title} · ${meta}` : meta };
+    }),
+    now,
+  );
   const text = `🧹 Idle channel cleanup: ${toAsk.length} channel(s) quiet over ${thresholdH} h, but not clearly finished.\n${lines.join("\n")}\n\n\`\`\`ask\n${JSON.stringify(block)}\n\`\`\``;
   if (apply) {
     const r = await fetch(`http://127.0.0.1:${HTTP_PORT}/post`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ channel: FIRSTMATE_CHANNEL_ID, text }) });

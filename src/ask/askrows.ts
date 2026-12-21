@@ -18,6 +18,21 @@ export const ASK_AGAIN_PREFIX = "askagain:";
 /** Card autogrind-auto-decider: ↩️ Reverse on a 🤖 decided line (stays after its set closes: card decided-line-reverse-button). */
 export const AUTODEC_PREFIX = "autodec:";
 const MAX_OPTION_BUTTONS = 20;
+const NUM = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"];
+
+/** Render the Discord message body for one ask question (shared by sendQuestions and tests). */
+export function formatAskQuestion(q: AskQuestion, qi: number, total: number, approveLinks = ""): string {
+  const n = total > 1 ? ` **Question ${qi + 1} of ${total}**\n` : " ";
+  // Owner 2026-10-23: {label, description} options show the description on the next line.
+  const desc = (oi: number) => (q.descriptions?.[oi] ? `\n   ↳ *${q.descriptions[oi]!.replace(/[*_`]/g, "")}*` : "");
+  const list = q.options
+    .map((o, oi) => `${NUM[oi] ?? `**${oi + 1}.**`} ${isOtherOption(o) ? "✏️ Other (type or dictate a reply)" : o}${q.recommended === oi ? " **⭐ (Recommended)**" : ""}${desc(oi)}`)
+    .join("\n");
+  const hint = q.multi
+    ? "\n*Tap all that apply (✏️ adds a note), then ✅ Done. Or type or dictate a reply.*"
+    : "\n*Tap a number (✏️ opens a text box), or type or dictate a reply.*";
+  return `❓${n}${q.question}\n\n${list}\n${approveLinks}${hint}`;
+}
 
 export function askRows(setId: string, qi: number, q: AskQuestion, picked = new Set<number>(), note = "", opts: { disabled?: boolean } = {}): ActionRowBuilder<ButtonBuilder>[] {
   const max = q.multi ? MAX_OPTION_BUTTONS - 1 : MAX_OPTION_BUTTONS;

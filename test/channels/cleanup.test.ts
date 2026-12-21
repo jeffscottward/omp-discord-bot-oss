@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import {
   asksOwner,
   buildIdleArchiveAskBlock,
@@ -29,7 +29,12 @@ import {
 } from "../../src/channels/cleanup.ts";
 import { dropRepeatedQuestions } from "../../src/ask/ask-repeat.ts";
 import { findAnswered, saysNew } from "../../src/ask/reask.ts";
-import { AskStore } from "../../src/ask/ask.ts";
+import { answersText, AskStore, extractAsk, recoverLine } from "../../src/ask/ask.ts";
+import { askRows, formatAskQuestion } from "../../src/ask/askrows.ts";
+import { plainPick } from "../../src/ask/textanswer.ts";
+import { setMentionCheck } from "../../src/format/mention.ts";
+import { prepareOutbound } from "../../src/format/outbound.ts";
+import { validateOutboundLinks } from "../../src/format/linkvalidate.ts";
 
 const H = 3_600_000;
 const base = { name: "rig-github-x", idleMs: 30 * H, thresholdMs: 24 * H, lastFromOwner: false, lastText: "Done. Report posted.", agentStatus: "idle", busy: false, ended: true };
@@ -671,9 +676,19 @@ describe("cleanup", () => {
     expect(mixedPr.kind).toBe("unsure");
   });
 
-  test("buildIdleArchiveAskBlock scopes daily batches, sets deletion gate, caps at 23, and avoids answered drops while deduping identical open batches", () => {
+  afterEach(() => setMentionCheck(null));
+
+  test("buildIdleArchiveAskBlock scopes daily batches, sets deletion gate, caps at 23, includes clickable <#channelId> links, and avoids answered drops while deduping identical open batches", () => {
     const now = Date.UTC(2026, 11, 14, 15, 5, 0);
-    const many = Array.from({ length: 30 }, (_, i) => ({ channelId: String(2000 + i), name: `rig-github-ch-${i}` }));
+    const idA = "1450000001530920960";
+    const idB = "1450000001535115264";
+    const idC = "1450000001539309568";
+    const idD = "1450000001543503872";
+    const many = Array.from({ length: 30 }, (_, i) => ({
+      channelId: String(1450000001547698176n + BigInt(i)),
+      name: `rig-github-ch-${i}`,
+      detail: `Long card title for channel ${i} explaining why cleanup is unsure · rig, 72h: no final report yet`,
+    }));
     const capped = buildIdleArchiveAskBlock(many, now);
     const q = capped.questions[0];
     expect(q.id.length).toBeLessThanOrEqual(40);
@@ -683,28 +698,32 @@ describe("cleanup", () => {
     expect(q.options).toHaveLength(MAX_IDLE_ARCHIVE_CHANNELS + 1);
     expect(q.options.at(-1)).toBe("None, keep all");
     expect(saysNew(q.question)).toBe(true);
+    for (let i = 0; i < MAX_IDLE_ARCHIVE_CHANNELS; i++) {
+      expect(q.options[i]).toContain(`<#${many[i]!.channelId}>`);
+    }
 
     const b1 = buildIdleArchiveAskBlock(
       [
-        { channelId: "200", name: "ch-b" },
-        { channelId: "100", name: "ch-a" },
+        { channelId: idB, name: "ch-b" },
+        { channelId: ` ${idA} `, name: "ch-a" },
       ],
       now,
     ).questions[0];
     const b2 = buildIdleArchiveAskBlock(
       [
-        { channelId: "100", name: "ch-a" },
-        { channelId: "200", name: "ch-b" },
+        { channelId: idA, name: "ch-a" },
+        { channelId: idB, name: "ch-b" },
       ],
       now,
     ).questions[0];
     expect(b1.id).toBe(b2.id);
     expect(b1.question).toBe(b2.question);
+    expect(b1.options).toEqual([`<#${idB}>`, `<#${idA}>`, "None, keep all"]);
 
     const b3 = buildIdleArchiveAskBlock(
       [
-        { channelId: "300", name: "ch-c" },
-        { channelId: "400", name: "ch-d" },
+        { channelId: idC, name: "ch-c" },
+        { channelId: idD, name: "ch-d" },
       ],
       now,
     ).questions[0];
@@ -720,18 +739,140 @@ describe("cleanup", () => {
     store.recordMessage(prev.setId, 0, "m-prev");
     store.answer(AskStore.customId(prev.setId, 0), ["1"], now - 86_000_000);
     expect(findAnswered(b1, store.answeredQuestions(7 * 86_400_000, now), now)).toBeNull();
-    expect(dropRepeatedQuestions([b1], store.openSets(), store.answeredSets()).keep).toHaveLength(1);
+    expect(dropRepeatedQuestions([b1], store.openSets(undefined, now), store.answeredSets()).keep).toHaveLength(1);
 
     const open = store.create("1450000000025165824", [b1], now);
     store.recordMessage(open.setId, 0, "m-open");
-    const dup = dropRepeatedQuestions([b2], store.openSets(), store.answeredSets());
+    const dup = dropRepeatedQuestions([b2], store.openSets(undefined, now), store.answeredSets());
     expect(dup.keep).toHaveLength(0);
     expect(dup.repeated).toHaveLength(1);
     expect(dup.repeated[0]?.messageId).toBe("m-open");
 
-    const distinct = dropRepeatedQuestions([b3], store.openSets(), store.answeredSets());
+    const distinct = dropRepeatedQuestions([b3], store.openSets(undefined, now), store.answeredSets());
     expect(distinct.keep).toHaveLength(1);
     expect(distinct.repeated).toHaveLength(0);
+  });
+
+  test("buildIdleArchiveAskBlock renders clickable <#channelId> links end-to-end with clean button labels, single-message budget, and working answer matching", () => {
+    const now = Date.UTC(2026, 11, 21, 15, 0, 0);
+    const id1 = "1450000001551892480";
+    const id2 = "1450000001556086784";
+    const block = buildIdleArchiveAskBlock(
+      [
+        { channelId: id1, name: "🤖-3", detail: "rig, 52h: agent idle" },
+        // Same display name with a distinct snowflake must both survive extractAsk.
+        { channelId: id2, name: "🤖-3", detail: "Auth fix · rig, 64h: unsure" },
+      ],
+      now,
+    );
+    const payload = `🧹 Idle channel cleanup: 2 channel(s)\n\n\`\`\`ask\n${JSON.stringify(block)}\n\`\`\``;
+    expect(validateOutboundLinks(payload)).toEqual({ ok: true, broken: [] });
+
+    const extracted = extractAsk(payload);
+    expect(extracted.error).toBeUndefined();
+    expect(extracted.questions).toHaveLength(1);
+    const q = extracted.questions![0]!;
+    expect(q.recommended).toBeUndefined();
+    expect(q.options).toHaveLength(4); // 2 channels + None, keep all + auto-appended Other
+
+    const rendered = formatAskQuestion(q, 0, 1);
+    const outbound = prepareOutbound(rendered);
+    expect(outbound.messages).toHaveLength(1);
+    const body = outbound.messages[0]!.content;
+    expect(body).toContain(`1️⃣ <#${id1}> — rig, 52h: agent idle`);
+    expect(body).toContain(`2️⃣ <#${id2}> — Auth fix · rig, 64h: unsure`);
+    expect(body).toContain("3️⃣ None, keep all");
+    expect(body).toContain("4️⃣ ✏️ Other (type or dictate a reply)");
+
+    // Button labels stay purely numeric / emoji (zero raw <#channelId>).
+    const rows = askRows("set1", 0, q);
+    const buttonLabel = (b: { toJSON(): object }): string => {
+      const json = b.toJSON();
+      return "label" in json && typeof json.label === "string" ? json.label : "";
+    };
+    const labels = rows.flatMap((r) => r.components.map(buttonLabel));
+    expect(labels).toEqual(["1", "2", "3", "4 ✏️", "✅ Done", "Cancel question"]);
+    for (const label of labels) {
+      expect(label).not.toContain("<#");
+      expect(label).not.toContain(id1);
+      expect(label).not.toContain(id2);
+    }
+
+    // Answer selection, answersText, recoverLine, and numeric plainPick all keep working.
+    const store = new AskStore();
+    const set = store.create("1450000000025165824", [q], now);
+    const answered = store.answer(AskStore.customId(set.setId, 0), ["0"], now + 1000);
+    expect(typeof answered).toBe("object");
+    if (typeof answered === "object") {
+      expect(answersText(answered)).toContain(`<#${id1}>`);
+    }
+    expect(recoverLine(body, 0)).toContain(`1. <#${id1}> — rig, 52h: agent idle`);
+    expect(plainPick("1", q.options)).toBe(0);
+    expect(plainPick("3", q.options)).toBe(2);
+
+    // Max 23-channel batch with long details still fits inside ONE Discord message (<= 2000 chars).
+    const maxBatch = Array.from({ length: MAX_IDLE_ARCHIVE_CHANNELS }, (_, i) => ({
+      channelId: String(1450000001572864000n + BigInt(i)),
+      name: `🤖-ch-${i}`,
+      detail: `Very long card title number ${i} about idle channel review · omarchy-rig, 120h: no final report yet`,
+    }));
+    const maxExtracted = extractAsk(`\`\`\`ask\n${JSON.stringify(buildIdleArchiveAskBlock(maxBatch, now))}\n\`\`\``);
+    expect(maxExtracted.error).toBeUndefined();
+    const maxQ = maxExtracted.questions![0]!;
+    expect(maxQ.options).toHaveLength(MAX_IDLE_ARCHIVE_CHANNELS + 2); // 23 + None + Other
+    const maxOutbound = prepareOutbound(formatAskQuestion(maxQ, 0, 1));
+    expect(maxOutbound.messages).toHaveLength(1);
+    expect(maxOutbound.messages[0]!.content.length).toBeLessThanOrEqual(2000);
+    for (const ch of maxBatch) {
+      expect(maxOutbound.messages[0]!.content).toContain(`<#${ch.channelId}>`);
+    }
+    const maxRows = askRows("setmax", 0, maxQ);
+    const maxLabels = maxRows.flatMap((r) => r.components.map(buttonLabel));
+    expect(maxRows.length).toBeLessThanOrEqual(5);
+    expect(maxLabels.every((l) => !l.includes("<#"))).toBe(true);
+  });
+
+  test("buildIdleArchiveAskBlock falls back safely on invalid/dead IDs, disambiguates duplicate fallbacks, and sanitizes untrusted detail", () => {
+    const now = Date.UTC(2026, 11, 21, 15, 0, 0);
+    const liveId = "1450000001560281088";
+    const deadId = "1450000001564475392";
+    setMentionCheck((id) => id === liveId);
+
+    const block = buildIdleArchiveAskBlock(
+      [
+        {
+          channelId: liveId,
+          name: "live-ch",
+          detail: "Fix `code` *bold* <#1450000001577058304> https://discord.com/channels/1/2/3 (rec(recommended)ommended) (recommended)",
+        },
+        { channelId: deadId, name: "##  🤖-3\nnext", detail: "   (recommended)  " },
+        { channelId: "200", name: "🤖-3", detail: "https://omarchy-rig.example-tailnet.ts.net/reports/x" },
+        { channelId: "not-a-snowflake", name: "🤖-3" },
+        { channelId: "bad-3", name: "🤖-3 (#2)" },
+        { channelId: "bad-emoji", name: `🤖-${"a".repeat(88)}🔥` },
+      ],
+      now,
+    );
+    const payload = `\`\`\`ask\n${JSON.stringify(block)}\n\`\`\``;
+    expect(validateOutboundLinks(payload)).toEqual({ ok: true, broken: [] });
+    const extracted = extractAsk(payload);
+    expect(extracted.error).toBeUndefined();
+    const q = extracted.questions![0]!;
+    expect(q.recommended).toBeUndefined();
+    // All 6 channel options + None, keep all + Other survive without duplicate collision drops.
+    expect(q.options).toHaveLength(8);
+    expect(q.options[0]).toBe(`<#${liveId}> — Fix code bold`);
+    expect(q.options[0]).not.toMatch(/[`*_~|]|https?:\/\/|\(recommended\)/i);
+    expect(q.options[1]).toBe("#🤖-3 next");
+    expect(q.options[2]).toBe("#🤖-3");
+    expect(q.options[3]).toBe("#🤖-3 (#2)");
+    expect(q.options[4]).toBe("#🤖-3 (#2) (#2)");
+    // Emoji fallback truncation preserves valid UTF-16 (no lone surrogate) and ends with ellipsis.
+    expect(q.options[5]).toEndWith("…");
+    expect(q.options[5]!.isWellFormed()).toBe(true);
+    expect(q.options.join("\n")).not.toContain(`<#${deadId}>`);
+    expect(q.options.join("\n")).not.toContain("<#200>");
+    expect(q.options.join("\n")).not.toContain("<#not-a-snowflake>");
   });
 
   test("idleArchiveMenuSurfaced accepts asks/stillOpen and rejects alreadyAnswered/decided/empty", () => {

@@ -5,7 +5,7 @@
 ## Summary
 
 - **Source modules:** 227
-- **Internal dependency edges:** 636
+- **Internal dependency edges:** 637
 - **Circular dependency SCCs:** 0
 - **Files > 500 lines:** 46
 
@@ -13,10 +13,10 @@
 
 | Cluster | Modules | Total Lines |
 |---|---:|---:|
-| `src` | 5 | 10670 |
-| `src/ask` | 21 | 6760 |
+| `src` | 5 | 10663 |
+| `src/ask` | 21 | 6775 |
 | `src/board` | 25 | 9100 |
-| `src/channels` | 12 | 3007 |
+| `src/channels` | 12 | 3100 |
 | `src/core` | 5 | 3902 |
 | `src/format` | 18 | 3939 |
 | `src/jobs` | 25 | 8013 |
@@ -42,8 +42,8 @@ None (0 strongly connected components of size > 1).
 |---|---:|---:|---:|
 | `src/config.ts` | 31 | 3 | 559 |
 | `src/core/turbo-log.ts` | 20 | 2 | 825 |
+| `src/format/mention.ts` | 19 | 0 | 57 |
 | `src/security/redact.ts` | 19 | 1 | 73 |
-| `src/format/mention.ts` | 18 | 0 | 57 |
 | `src/ask/ask.ts` | 15 | 5 | 1090 |
 | `src/router/router.ts` | 15 | 4 | 903 |
 | `src/board/masterqueue-types.ts` | 11 | 5 | 315 |
@@ -60,7 +60,7 @@ None (0 strongly connected components of size > 1).
 
 | Module | Fan-Out | Fan-In | Lines |
 |---|---:|---:|---:|
-| `src/main.ts` | 149 | 0 | 9246 |
+| `src/main.ts` | 149 | 0 | 9239 |
 | `src/board/masterqueue-render.ts` | 20 | 1 | 818 |
 | `src/mirror/mirror.ts` | 17 | 2 | 1758 |
 | `src/http.ts` | 13 | 3 | 713 |
@@ -80,12 +80,12 @@ None (0 strongly connected components of size > 1).
 
 | Module | Lines |
 |---|---:|
-| `src/main.ts` | 9246 |
+| `src/main.ts` | 9239 |
 | `src/mirror/mirror.ts` | 1758 |
 | `src/jobs/omp.ts` | 1355 |
 | `src/jobs/jobqueue.ts` | 1165 |
+| `src/channels/cleanup.ts` | 1162 |
 | `src/ask/ask.ts` | 1090 |
-| `src/channels/cleanup.ts` | 1069 |
 | `src/core/session-store.ts` | 1023 |
 | `src/board/needsyou.ts` | 957 |
 | `src/board/ownerprompts.ts` | 953 |

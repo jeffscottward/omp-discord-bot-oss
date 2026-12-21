@@ -164,7 +164,7 @@ import { maskedLabelText } from "./format/links.ts";
 import { allItemIds, dashboardLine, hasChannelLink, resolvedCardId, stripTokens } from "./board/dashlink.ts";
 import { cardJobTokens, discordErrorCode, JobStartTracker, resolveCardJobChannel, shouldTrackStartMessage, type JobStartMessageLike } from "./board/jobstart.ts";
 import { parseTagAsk, tagReplyFromDisk } from "./board/tagquery.ts";
-import { ASK_AGAIN_PREFIX, ASK_CANCEL_PREFIX, ASK_DELETE_PREFIX, askRows, AUTODEC_PREFIX, formatCustomAnswer, hasLiveButtons, isDenyPick, pickedLine, pickedUpdate, withNote } from "./ask/askrows.ts";
+import { ASK_AGAIN_PREFIX, ASK_CANCEL_PREFIX, ASK_DELETE_PREFIX, askRows, AUTODEC_PREFIX, formatAskQuestion, formatCustomAnswer, hasLiveButtons, isDenyPick, pickedLine, pickedUpdate, withNote } from "./ask/askrows.ts";
 import { handleDenyPress } from "./ask/denybutton.ts";
 import { stopCardById, stopCardsForPane } from "./mirror/stopsync.ts";
 import {
@@ -1836,8 +1836,6 @@ async function onVoiceTranscript(text: string): Promise<void> {
  * long labels off on phones), with one short number button each. Multi-select: buttons toggle,
  * then "✅ Done". Owner-only; see src/ask.ts.
  */
-const NUM = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"];
-
 const CANCELLED_LINE = "🚫 Cancelled by the owner.";
 
 /** 🚫 Cancel (owner 2026-10-25, card ask-cancel-button): close the set, edit every menu, clear linked cards, tell the run. */
@@ -1948,15 +1946,10 @@ async function sendQuestions(asked: SendableChannels, questions: AskQuestion[], 
   let lastQ: Message | undefined;
   let firstMenu: string | undefined;
   for (const [qi, q] of questions.entries()) {
-    const n = questions.length > 1 ? ` **Question ${qi + 1} of ${questions.length}**\n` : " ";
-    // Owner 2026-10-23: {label, description} options show the description on the next line.
-    const desc = (oi: number) => (q.descriptions?.[oi] ? `\n   ↳ *${q.descriptions[oi]!.replace(/[*_`]/g, "")}*` : "");
-    const list = q.options.map((o, oi) => `${NUM[oi] ?? `**${oi + 1}.**`} ${isOtherOption(o) ? "✏️ Other (type or dictate a reply)" : o}${q.recommended === oi ? " **⭐ (Recommended)**" : ""}${desc(oi)}`).join("\n");
-    const hint = q.multi ? "\n*Tap all that apply (✏️ adds a note), then ✅ Done. Or type or dictate a reply.*" : "\n*Tap a number (✏️ opens a text box), or type or dictate a reply.*";
     // Owner 2026-10-23: a menu that names a pending approval links to the message with its Approve button.
     const approve = approvals.pendingLinks([q.question, ...q.options, ...(q.descriptions ?? [])].join("\n"))
       .map((l) => `\n🔐 Approve button for \`${l.id}\`: ${l.url}`).join("");
-    const text = `❓${n}${q.question}\n\n${list}\n${approve}${hint}`;
+    const text = formatAskQuestion(q, qi, questions.length, approve);
     // Owner 2026-10-22: never cut a question or option off. A question longer than one Discord message
     // is split; the number buttons ride on the last part.
     const parts = prepareOutbound(text).messages.map((m) => m.content).filter(Boolean);
