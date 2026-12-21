@@ -17,13 +17,21 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { redactString } from "../src/core/redact.ts";
+import type { MirrorEntry } from "../src/mirror/mirror-types.ts";
 
 const HOME = process.env.HOME ?? "";
 const REPO = join(import.meta.dir, "..");
 const STATE = process.env.OMP_BOT_STATE_DIR ?? join(HOME, ".local/share/omp-discord-bot");
 const BOT = process.env.OMP_BOT_URL ?? "http://127.0.0.1:47821";
-const FIRSTMATE_CHANNEL = "1450000000025165824";
+export const FIRSTMATE_CHANNEL = "1450000000025165824";
 export const AUTH_DROPS_CHANNEL = "1450000001044381696";
+const NON_REPO_BASENAMES: Record<string, true> = {
+  github: true,
+  tools: true,
+  tmp: true,
+  home: true,
+  users: true,
+};
 const GUILD = "1450000000008388608";
 const MAX_TASK_SAMPLES = 10;
 const MAX_NOTE_SAMPLES = 3;
@@ -44,9 +52,9 @@ export const GROUPS: Record<string, string> = {
 export const GROUP_RUBRIC: Record<string, string> = {
   C: "Things not cleared: answered/finished cards, pointers, or alerts stayed stuck on Needs You, in the queue, or uncleared after the owner already acted.",
   N: "Master-queue noise: unwanted spam, duplicate updates, excessive verbosity, wrong ordering, or clutter in the Master Queue / FIRSTMATE feed.",
-  Q: "Questions not surfacing: the bot's own ask-menu, approval buttons, auth/OAuth prompt, secret-drop link, or Needs-You card failed to appear, got falsely dropped as 'Already answered', or left the owner waiting for a bot prompt. NEVER use Q for ordinary questions the owner asks the bot about taxes, trading, code, reports, domains, or tasks.",
+  Q: "Questions not surfacing: the bot's own ask-menu, approval buttons, auth/OAuth prompt, secret-drop link, or Needs-You card failed to appear, got falsely dropped as 'Already answered', wrongly auto-decided a hard-gated owner question (such as a 🚨⚠️ agent-behavior-change/harness, trading, security, or deletion warning), or left the owner waiting for a bot prompt. NEVER use Q for ordinary questions the owner asks the bot (taxes, trading, code, reports, domains, tasks) or for prompts, confirmation popups, voice/TTS output, or login forms belonging to an external app or website being built or debugged.",
   CH: "Channels / threads: wrong Discord channel/thread lifecycle, missing job channel, unwanted archiving/deletion, or thread clutter.",
-  D: "Deploys that did not go live: a claimed fix, restart, or deploy did not actually take effect on the running bot/service.",
+  D: "Deploys that did not go live: a claimed fix, restart, or deploy of omp-discord-bot, the FIRSTMATE dashboard, or the installed fm/bot kit did not actually take effect on the live Discord bot/kit. NEVER use D for bugs, failed fixes, test failures, or model/config switches in another app or repo that a coding job is editing.",
   R: "Routing: a message or job was routed to the wrong stack, channel, repo, or machine.",
   F: "Stale forms / buttons: old/expired/broken buttons, secret-drop forms, or outdated ask menus that failed when clicked or remained live after superseding.",
 };
@@ -603,24 +611,114 @@ async function readChannel(id: string, since: number): Promise<{ msgs: Msg[]; fa
   return { msgs: out, failed: false };
 }
 
-/** Build the Haiku classification prompt with explicit per-group rubrics, negative examples, and redacted priorBot context. */
-export function buildJudgePrompt(batch: Msg[], allMsgs: Msg[] = []): string {
+export type AgentChannelMeta = Partial<Pick<MirrorEntry, "channelId" | "tab" | "name" | "cwd" | "archived">>;
+
+function truncateWellFormed(s: string, maxLen: number): string {
+  if (maxLen <= 0 || s.length <= maxLen) return s;
+  let end = Math.max(1, maxLen - 1);
+  const last = s.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end--;
+  return `${s.slice(0, end).trimEnd()}…`;
+}
+
+function cleanChannelPart(raw: unknown, maxLen: number): string {
+  if (typeof raw !== "string") return "";
+  const s = redactSecrets(raw, 0)
+    .replace(/(?:[a-z]:)?[\\/]+(?:home|Users)[\\/][^\\/\s),;:"'[\]]+(?=[\\/\s),;:"'[\]]|$)/gi, "")
+    .replace(/[[\]]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!s) return "";
+  return truncateWellFormed(s, maxLen);
+}
+
+function extractRepoLabel(cwd: unknown, maxLen = 28): string {
+  if (typeof cwd !== "string") return "";
+  const normalized = cwd.trim().replace(/\\+/g, "/").replace(/\/+/g, "/").replace(/\/+$/, "");
+  if (!normalized || /^[a-z]:$/i.test(normalized) || /^(?:[a-z]:)?\/(?:home|Users)\/[^/]+$/i.test(normalized)) {
+    return "";
+  }
+  const base = basename(normalized).replace(/-wt-[^/]*$/, "");
+  if (!base || base === "." || base === ".." || base === "~") return "";
+  if (Object.hasOwn(NON_REPO_BASENAMES, base.toLowerCase())) return "";
+  const homeBase = HOME ? basename(HOME.replace(/\\+/g, "/").replace(/\/+$/, "")) : "";
+  if (homeBase && base === homeBase) return "";
+  return cleanChannelPart(base, maxLen);
+}
+
+/**
+ * Build a privacy-safe channelId -> context label map for the UX judge from FIRSTMATE,
+ * router stack threads, and agents.json entries (basename-only repo, no home paths or secrets).
+ */
+export function buildChannelContext(
+  opts: {
+    firstmateChannel?: string;
+    routerThreads?: Record<string, string>;
+    agents?: Iterable<AgentChannelMeta>;
+  } = {},
+): Map<string, string> {
+  const out = new Map<string, string>();
+  const pinned = new Set<string>();
+  const fmId = (opts.firstmateChannel ?? FIRSTMATE_CHANNEL).trim();
+  if (fmId) {
+    out.set(fmId, "FIRSTMATE");
+    pinned.add(fmId);
+  }
+  for (const [stack, rawCh] of Object.entries(opts.routerThreads ?? {})) {
+    const ch = typeof rawCh === "string" ? rawCh.trim() : "";
+    const cleanStack = cleanChannelPart(stack, 32);
+    if (!ch || !cleanStack || pinned.has(ch)) continue;
+    out.set(ch, `stack: ${cleanStack}`);
+    pinned.add(ch);
+  }
+  if (opts.agents && typeof opts.agents !== "string" && typeof opts.agents[Symbol.iterator] === "function") {
+    const archivedByChan = new Map<string, boolean>();
+    for (const entry of opts.agents) {
+      if (!entry || typeof entry !== "object") continue;
+      const ch = typeof entry.channelId === "string" ? entry.channelId.trim() : "";
+      if (!ch || pinned.has(ch)) continue;
+      const label = cleanChannelPart(entry.tab, 36) || cleanChannelPart(entry.name, 36);
+      const repo = extractRepoLabel(entry.cwd, 28);
+      const formatted =
+        label && repo ? `job: ${label} (repo: ${repo})` : label ? `job: ${label}` : repo ? `job (repo: ${repo})` : "";
+      if (!formatted) continue;
+      const isArchived = Boolean(entry.archived);
+      const prevArchived = archivedByChan.get(ch);
+      if (prevArchived === undefined || (prevArchived && !isArchived)) {
+        out.set(ch, formatted);
+        archivedByChan.set(ch, isArchived);
+      }
+    }
+  }
+  return out;
+}
+
+/** Build the Haiku classification prompt with explicit per-group rubrics, negative examples, optional channel/repo context, and redacted priorBot context. */
+export function buildJudgePrompt(
+  batch: Msg[],
+  allMsgs: Msg[] = [],
+  channelContext?: ReadonlyMap<string, string>,
+): string {
   const rubricLines = Object.keys(GROUPS)
     .map((k) => `- ${k}: ${GROUP_RUBRIC[k] ?? GROUPS[k]}`)
     .join("\n");
   const rows = batch.map((m) => {
     const body = redactSecrets(ownerText(m) ?? m.content, 400);
+    const chId = parseChannelId(m.url);
+    const chLabel = chId && channelContext ? cleanChannelPart(channelContext.get(chId), 100) : "";
     const prior = allMsgs.length ? findPriorBotContext(m, allMsgs, 180, redactSecrets) : undefined;
-    return prior ? `${m.id}: ${body} [prior bot: ${prior}]` : `${m.id}: ${body}`;
+    return `${m.id}: ${body}${chLabel ? ` [channel: ${chLabel}]` : ""}${prior ? ` [prior bot: ${prior}]` : ""}`;
   });
   return [
     'Each line is an owner message to a Discord bot that runs coding jobs. Answer JSON only: {"<id>": "<group>"} where <group> is one of the UX complaint groups below, or "none" when the message is NOT a complaint about the bot\'s own Discord UX.',
+    'When present, [channel: ...] names the channel or project repo context, NOT an exemption: still classify genuine live omp-discord-bot, FIRSTMATE, or fm-kit UX/deploy failures posted inside an external-repo job channel, and still return "none" for in-branch code, test, or model debugging even inside an omp-discord-bot job channel.',
     "",
     "Groups:",
     rubricLines,
     "",
     'Always return "none" for:',
     '- Ordinary domain or task questions the owner asks the bot (e.g. "Is this true? Why would I have to pay this?", "Should it be at least 9 months? And why", "Did you talk about that?", "Is that update still on main?").',
+    '- Debugging feedback, failed test runs, or model/config disagreements about a target app, desktop/voice tool, trading engine, or external repo that a coding job is editing (e.g. "I didn\'t ask you to switch back to TypeSafe. I thought we were going to go with Llama", "It generated a text output but didn\'t actually do any of the actions", testing OpenSky or a web app).',
     '- Task directives or troubleshooting requests about external services/screenshots (e.g. "Figure out why", "Do we have to go through the flow again" after a host error).',
     "- Feature requests, normal workflow discussion, or status questions without a Discord UX failure.",
     "",
@@ -629,7 +727,11 @@ export function buildJudgePrompt(batch: Msg[], allMsgs: Msg[] = []): string {
   ].join("\n");
 }
 
-async function judge(msgs: Msg[], allMsgs: Msg[] = []): Promise<Record<string, string> | null> {
+async function judge(
+  msgs: Msg[],
+  allMsgs: Msg[] = [],
+  channelContext?: ReadonlyMap<string, string>,
+): Promise<Record<string, string> | null> {
   if (!msgs.length) return {};
   try {
     const ompBin = process.env.OMP_BOT_OMP_BIN ?? join(HOME, ".local/share/mise/shims/omp");
@@ -639,7 +741,7 @@ async function judge(msgs: Msg[], allMsgs: Msg[] = []): Promise<Record<string, s
     const out: Record<string, string> = {};
     for (let i = 0; i < msgs.length; i += 40) {
       const batch = msgs.slice(i, i + 40);
-      const user = buildJudgePrompt(batch, allMsgs);
+      const user = buildJudgePrompt(batch, allMsgs, channelContext);
       const r = await fetch("https://api.anthropic.com/v1/messages", {
         method: "POST",
         signal: AbortSignal.timeout(30_000),
@@ -696,8 +798,14 @@ async function main(): Promise<void> {
     msgs.push(m);
     }
   }
+  let agents: AgentChannelMeta[] = [];
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(join(STATE, "agents.json"), "utf8"));
+    if (Array.isArray(parsed)) agents = parsed as AgentChannelMeta[];
+  } catch {}
+  const channelContext = buildChannelContext({ routerThreads: router.threads, agents });
   const hits = keywordHits(msgs).sort((a, b) => a.ts.localeCompare(b.ts));
-  const verdict = await judge(hits, msgs);
+  const verdict = await judge(hits, msgs, channelContext);
   const groups: Record<string, Msg[]> = {};
   for (const m of hits) {
     const g = verdict ? verdict[m.id] : "keyword";
