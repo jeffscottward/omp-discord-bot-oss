@@ -1513,4 +1513,257 @@ describe("scripts/bot-install", () => {
     expect(readlinkSync(linked)).toBe(join(root, "current/kit/reports/report.css"));
     expect(readFileSync(linked, "utf8")).toContain("report css v1");
   });
+
+  function waitForWorkFile(target: string, proc: { exited: Promise<number> }, timeoutMs = 5000): Promise<void> {
+    if (existsSync(target)) return Promise.resolve();
+    const { promise, resolve: resolveWait, reject: rejectWait } = Promise.withResolvers<void>();
+    const signal = AbortSignal.timeout(timeoutMs);
+    let settled = false;
+    let watcher: FSWatcher | undefined;
+    const onAbort = () => done(new Error(`timed out after ${timeoutMs}ms waiting for ${target}`));
+    const done = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener("abort", onAbort);
+      watcher?.close();
+      if (err) rejectWait(err);
+      else resolveWait();
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    watcher = watch(work, () => {
+      if (existsSync(target)) done();
+    });
+    if (existsSync(target)) {
+      done();
+      return promise;
+    }
+    proc.exited.then(() => {
+      if (!existsSync(target)) done(new Error(`process exited before creating ${target}`));
+    });
+    return promise;
+  }
+
+  test("card unit-firstmate-tests-fix: bot-install does not hold .install.lock while waiting on ci-green.sh (--ci-wait)", async () => {
+    const repo = makeFakeRepo("ciwait-lock");
+    mkdirSync(join(repo, "kit/dashboard/web"), { recursive: true });
+    writeFileSync(join(repo, "kit/install.sh"), readFileSync(join(REPO, "kit/install.sh")), { mode: 0o755 });
+    writeFileSync(join(repo, "kit/dashboard/web/index.html"), "<html>v1</html>\n");
+    git(repo, "add", "kit");
+    git(repo, "commit", "-qm", "ciwait v1");
+    const sha1 = git(repo, "rev-parse", "HEAD");
+
+    const root = join(work, "ciwait-root");
+    const bin = join(work, "ciwait-bin");
+    const units = join(work, "ciwait-units");
+    const scratchHome = mkdtempSync(join(work, "ciwaithome-"));
+    const web = join(scratchHome, "fm");
+    mkdirSync(web, { recursive: true });
+
+    expect(
+      runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"], {
+        BOT_INSTALL_WEB_DIR: web,
+      }).exitCode,
+    ).toBe(0);
+
+    writeFileSync(join(repo, "kit/dashboard/web/index.html"), "<html>v2</html>\n");
+    git(repo, "add", "kit");
+    git(repo, "commit", "-qm", "ciwait v2");
+    const sha2 = git(repo, "rev-parse", "HEAD");
+
+    const startedFile = join(work, "ciwait-started");
+    const gateFile = join(work, "ciwait-release");
+    const ciStub = join(work, "ciwait-stub.sh");
+    writeFileSync(
+      ciStub,
+      `#!/bin/sh\nprintf '%s\\n' "$1 $2" > "${startedFile}.tmp"\nmv -f "${startedFile}.tmp" "${startedFile}"\nwhile [ ! -f "${gateFile}" ]; do sleep 0.05; done\nexit 0\n`,
+      { mode: 0o755 },
+    );
+
+    const installer = Bun.spawn(["bash", SCRIPT, "--ref", "HEAD", "--ci-wait", "30"], {
+      env: {
+        ...process.env,
+        BOT_INSTALL_REPO: repo,
+        BOT_INSTALL_DIR: root,
+        BOT_INSTALL_BIN_DIR: bin,
+        BOT_INSTALL_UNIT_DIR: units,
+        BOT_INSTALL_WEB_DIR: web,
+        BOT_INSTALL_CI_GREEN: ciStub,
+        BOT_INSTALL_NO_SYSTEMCTL: "1",
+        BOT_INSTALL_NO_BUN_INSTALL: "1",
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+
+    try {
+      await waitForWorkFile(startedFile, installer);
+      expect(readFileSync(startedFile, "utf8").trim()).toBe(`${sha2} 30`);
+      expect(installer.exitCode).toBeNull();
+
+      // While bot-install is waiting inside ci-green.sh, kit/install.sh --check must acquire shared .install.lock immediately.
+      const v1Check = join(root, "releases", sha1.slice(0, 12), "kit/install.sh");
+      const cleanEnv: Record<string, string | undefined> = {
+        ...process.env,
+        HOME: scratchHome,
+        FM_DIR: web,
+        BOT_INSTALL_LOCK_WAIT: "1",
+      };
+      delete cleanEnv.BOT_INSTALL_DIR;
+      delete cleanEnv.BOT_INSTALL_LOCK;
+      const midCheck = Bun.spawnSync(["bash", v1Check, "--check", "--prefix", bin], {
+        env: cleanEnv,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(midCheck.exitCode).toBe(0);
+      expect(midCheck.stdout.toString()).toContain(`releases/${sha1.slice(0, 12)}/kit`);
+
+      // Release ci-green.sh and confirm bot-install completes and activates v2.
+      writeFileSync(gateFile, "go\n");
+      const rc = await installer.exited;
+      expect(rc).toBe(0);
+
+      const postCheck = Bun.spawnSync(["bash", v1Check, "--check", "--prefix", bin], {
+        env: cleanEnv,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(postCheck.exitCode).toBe(0);
+      expect(postCheck.stdout.toString()).toContain(`releases/${sha2.slice(0, 12)}/kit`);
+    } finally {
+      writeFileSync(gateFile, "go\n");
+      if (installer.exitCode === null) {
+        installer.kill();
+        await installer.exited;
+      }
+    }
+  });
+
+  test("card unit-firstmate-tests-fix: bot-install releases .install.lock across slow bun install and re-acquires it before activating", async () => {
+    const repo = makeFakeRepo("buninstall-lock");
+    mkdirSync(join(repo, "kit/dashboard/web"), { recursive: true });
+    writeFileSync(join(repo, "kit/install.sh"), readFileSync(join(REPO, "kit/install.sh")), { mode: 0o755 });
+    writeFileSync(join(repo, "kit/dashboard/web/index.html"), "<html>v1</html>\n");
+    git(repo, "add", "kit");
+    git(repo, "commit", "-qm", "bunlock v1");
+    const sha1 = git(repo, "rev-parse", "HEAD");
+
+    const root = join(work, "bunlock-root");
+    const bin = join(work, "bunlock-bin");
+    const units = join(work, "bunlock-units");
+    const scratchHome = mkdtempSync(join(work, "bunlockhome-"));
+    const web = join(scratchHome, "fm");
+    mkdirSync(web, { recursive: true });
+
+    expect(
+      runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"], {
+        BOT_INSTALL_WEB_DIR: web,
+      }).exitCode,
+    ).toBe(0);
+
+    // Change bun.lock so bot-install takes the bun install branch instead of reflinking.
+    writeFileSync(join(repo, "bun.lock"), "lock-v2\n");
+    writeFileSync(join(repo, "kit/dashboard/web/index.html"), "<html>v2</html>\n");
+    git(repo, "add", "bun.lock", "kit");
+    git(repo, "commit", "-qm", "bunlock v2");
+    const sha2 = git(repo, "rev-parse", "HEAD");
+
+    const fakeBin = mkdtempSync(join(work, "fake-bun-"));
+    const startedFile = join(work, "buninstall-started");
+    const bunDoneFile = join(work, "buninstall-done");
+    const gateFile = join(work, "buninstall-release");
+    writeFileSync(
+      join(fakeBin, "bun"),
+      `#!/bin/sh\nprintf '%s\\n' "$*" > "${startedFile}.tmp"\nmv -f "${startedFile}.tmp" "${startedFile}"\nwhile [ ! -f "${gateFile}" ]; do sleep 0.05; done\nmkdir -p node_modules/fake-pkg\nprintf 'done\\n' > "${bunDoneFile}.tmp"\nmv -f "${bunDoneFile}.tmp" "${bunDoneFile}"\nexit 0\n`,
+      { mode: 0o755 },
+    );
+
+    const installEnv: Record<string, string | undefined> = {
+      ...process.env,
+      PATH: `${fakeBin}:${process.env.PATH ?? ""}`,
+      BOT_INSTALL_REPO: repo,
+      BOT_INSTALL_DIR: root,
+      BOT_INSTALL_BIN_DIR: bin,
+      BOT_INSTALL_UNIT_DIR: units,
+      BOT_INSTALL_WEB_DIR: web,
+      BOT_INSTALL_NO_SYSTEMCTL: "1",
+    };
+    delete installEnv.BOT_INSTALL_NO_BUN_INSTALL;
+
+    const installer = Bun.spawn(["bash", SCRIPT, "--ref", "HEAD", "--no-ci-check"], {
+      env: installEnv,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+
+    const lockPath = join(root, ".install.lock");
+    let reacquireBlocker: Bun.Subprocess<"pipe", "pipe", "ignore"> | undefined;
+    try {
+      await waitForWorkFile(startedFile, installer);
+      expect(readFileSync(startedFile, "utf8")).toContain("install --frozen-lockfile");
+      expect(installer.exitCode).toBeNull();
+
+      // While fake bun install is running, kit/install.sh --check must not block on .install.lock.
+      const v1Check = join(root, "releases", sha1.slice(0, 12), "kit/install.sh");
+      const cleanEnv: Record<string, string | undefined> = {
+        ...process.env,
+        HOME: scratchHome,
+        FM_DIR: web,
+        BOT_INSTALL_LOCK_WAIT: "1",
+      };
+      delete cleanEnv.BOT_INSTALL_DIR;
+      delete cleanEnv.BOT_INSTALL_LOCK;
+      const midCheck = Bun.spawnSync(["bash", v1Check, "--check", "--prefix", bin], {
+        env: cleanEnv,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(midCheck.exitCode).toBe(0);
+      expect(midCheck.stdout.toString()).toContain(`releases/${sha1.slice(0, 12)}/kit`);
+
+      // Hold .install.lock before fake bun finishes to prove bot-install re-acquires .install.lock before activating v2.
+      reacquireBlocker = Bun.spawn(["flock", lockPath, "sh", "-c", "echo locked; read _"], {
+        stdin: "pipe",
+        stdout: "pipe",
+        stderr: "ignore",
+      });
+      const breader = reacquireBlocker.stdout.getReader();
+      await breader.read();
+      breader.releaseLock();
+
+      writeFileSync(gateFile, "go\n");
+      await waitForWorkFile(bunDoneFile, installer);
+      expect(installer.exitCode).toBeNull();
+      expect(readlinkSync(join(root, "current"))).toBe(`releases/${sha1.slice(0, 12)}`);
+
+      // Release .install.lock so bot-install re-acquires it and completes activation of v2.
+      reacquireBlocker.stdin.end();
+      await reacquireBlocker.exited;
+
+      const rc = await installer.exited;
+      expect(rc).toBe(0);
+      expect(existsSync(join(root, "releases", sha2.slice(0, 12), "node_modules/fake-pkg"))).toBe(true);
+
+      const postCheck = Bun.spawnSync(["bash", v1Check, "--check", "--prefix", bin], {
+        env: cleanEnv,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(postCheck.exitCode).toBe(0);
+      expect(postCheck.stdout.toString()).toContain(`releases/${sha2.slice(0, 12)}/kit`);
+    } finally {
+      writeFileSync(gateFile, "go\n");
+      if (reacquireBlocker) {
+        try { reacquireBlocker.stdin.end(); } catch {}
+        if (reacquireBlocker.exitCode === null) {
+          reacquireBlocker.kill();
+          await reacquireBlocker.exited;
+        }
+      }
+      if (installer.exitCode === null) {
+        installer.kill();
+        await installer.exited;
+      }
+    }
+  });
 });

@@ -98,13 +98,30 @@ elif [ "$root" = "$default_root" ]; then
 fi
 lock_file="${BOT_INSTALL_LOCK:-$root/.install.lock}"
 lock_wait="${BOT_INSTALL_LOCK_WAIT:-120}"
+case "$lock_wait" in
+  ''|*[!0-9]*) lock_wait=120 ;;
+esac
 
-mkdir -p "$root" "$(dirname "$lock_file")"
-exec 9>"$lock_file"
-if ! flock -w "$lock_wait" 9; then
-  echo "bot-install: install lock $lock_file busy for more than ${lock_wait}s" >&2
-  exit 1
-fi
+# Card unit-firstmate-tests-fix: acquire .install.lock only around local release/symlink mutations
+# (never across git fetch, ci-green.sh --ci-wait, or network bun install) so concurrent kit/install.sh --check
+# and firstmate-tests runs do not time out waiting on a CI pipeline.
+lock_held=0
+acquire_install_lock() {
+  [ "$lock_held" = 1 ] && return 0
+  mkdir -p "$root" "$(dirname "$lock_file")"
+  exec 9>"$lock_file"
+  if ! flock -w "$lock_wait" 9; then
+    echo "bot-install: install lock $lock_file busy for more than ${lock_wait}s" >&2
+    exit 1
+  fi
+  lock_held=1
+}
+
+release_install_lock() {
+  [ "$lock_held" = 1 ] || return 0
+  exec 9>&-
+  lock_held=0
+}
 
 tmp=""
 cleanup_all() {
@@ -622,6 +639,7 @@ activate_release() { # activate_release <new-rel-target> <is-rollback:0|1>
 }
 
 if [ "$rollback" = 1 ]; then
+  acquire_install_lock
   if [ ! -L "$root/previous" ]; then
     echo "bot-install: no previous release to roll back to" >&2
     exit 1
@@ -693,26 +711,24 @@ if [ "$ci" = 1 ]; then
     echo "bot-install: CI gate script is missing or not executable: $ci_green" >&2
     exit 2
   fi
-  if ! OMP_GITLAB_PROJECT="${OMP_GITLAB_PROJECT:-owner%2Fomp-discord-bot}" "$ci_green" "$sha" "$ci_wait" >&2 9>&-; then
+  if ! OMP_GITLAB_PROJECT="${OMP_GITLAB_PROJECT:-owner%2Fomp-discord-bot}" "$ci_green" "$sha" "$ci_wait" >&2; then
     echo "bot-install: $short is not CI green; nothing installed" >&2
     exit 2
   fi
 fi
 
+acquire_install_lock
+
 rel="$root/releases/$short"
 mkdir -p "$root/releases"
 
-need_build=1
-if [ -d "$rel" ] && [ -r "$rel/INSTALLED_FROM" ]; then
-  existing_sha=$(tr -d '\r\n' <"$rel/INSTALLED_FROM")
-  if [ "$existing_sha" = "$sha" ]; then
-    need_build=0
-  fi
-fi
+release_already_built() {
+  [ -d "$rel" ] && [ -r "$rel/INSTALLED_FROM" ] && [ "$(tr -d '\r\n' <"$rel/INSTALLED_FROM")" = "$sha" ]
+}
 
-if [ "$need_build" = 1 ]; then
-  # Guard against overwriting an active current release on a 12-char SHA collision.
+guard_active_collision() {
   if [ -e "$rel" ] && [ -L "$root/current" ]; then
+    local cur_real rel_real
     cur_real=$(readlink -f "$root/current" 2>/dev/null || true)
     rel_real=$(readlink -f "$rel" 2>/dev/null || true)
     if [ -n "$cur_real" ] && [ "$cur_real" = "$rel_real" ]; then
@@ -720,6 +736,16 @@ if [ "$need_build" = 1 ]; then
       exit 1
     fi
   fi
+}
+
+need_build=1
+if release_already_built; then
+  need_build=0
+fi
+
+if [ "$need_build" = 1 ]; then
+  # Guard against overwriting an active current release on a 12-char SHA collision.
+  guard_active_collision
 
   tmp=$(mktemp -d "$root/releases/.new.XXXX")
   if ! git -C "$repo" archive "$sha" | tar -x -C "$tmp"; then
@@ -728,7 +754,8 @@ if [ "$need_build" = 1 ]; then
   fi
 
   # Dependencies: NEVER copy from mutable $repo/node_modules. Reflink only from an already-verified installed release
-  # ($root/current/node_modules) when its committed bun.lock matches exactly; otherwise bun install --frozen-lockfile.
+  # ($root/current/node_modules) when its committed bun.lock matches exactly; otherwise bun install --frozen-lockfile
+  # outside .install.lock so concurrent readers (kit/install.sh --check) never time out on network installs.
   if [ -f "$tmp/bun.lock" ]; then
     cur_dir=""
     if [ -L "$root/current" ]; then
@@ -738,36 +765,47 @@ if [ "$need_build" = 1 ]; then
     if [ -n "$cur_dir" ] && [ -d "$cur_dir/node_modules" ] && [ -f "$cur_dir/bun.lock" ] && cmp -s "$tmp/bun.lock" "$cur_dir/bun.lock"; then
       cp -a --reflink=auto "$cur_dir/node_modules" "$tmp/node_modules"
     elif [ -z "${BOT_INSTALL_NO_BUN_INSTALL:-}" ]; then
-      if ! (cd "$tmp" && bun install --frozen-lockfile --ignore-scripts >/dev/null 2>&1 9>&-); then
+      release_install_lock
+      if ! (cd "$tmp" && bun install --frozen-lockfile --ignore-scripts >/dev/null 2>&1); then
         echo "bot-install: bun install --frozen-lockfile failed for $short" >&2
         exit 1
+      fi
+      acquire_install_lock
+      if release_already_built; then
+        rm -rf "$tmp"
+        tmp=""
+        need_build=0
+      else
+        guard_active_collision
       fi
     fi
   fi
 
-  # Rewrite default release path inside archived .steps files when installing to a custom root (tests).
-  if [ "$root" != "$default_root" ] && [ -d "$tmp/systemd" ]; then
-    esc_root=$(esc_sed "$root")
-    for sf in "$tmp"/systemd/*.steps; do
-      [ -f "$sf" ] || continue
-      sed -i -e "s|~/\.local/share/omp-discord-bot-live|$esc_root|g" \
-             -e "s|\\\$HOME/\.local/share/omp-discord-bot-live|$esc_root|g" "$sf"
-    done
-  fi
+  if [ "$need_build" = 1 ]; then
+    # Rewrite default release path inside archived .steps files when installing to a custom root (tests).
+    if [ "$root" != "$default_root" ] && [ -d "$tmp/systemd" ]; then
+      esc_root=$(esc_sed "$root")
+      for sf in "$tmp"/systemd/*.steps; do
+        [ -f "$sf" ] || continue
+        sed -i -e "s|~/\.local/share/omp-discord-bot-live|$esc_root|g" \
+               -e "s|\\\$HOME/\.local/share/omp-discord-bot-live|$esc_root|g" "$sf"
+      done
+    fi
 
-  printf '%s\n' "$sha" >"$tmp/INSTALLED_FROM"
-  printf '%s\n' "$repo" >"$tmp/INSTALLED_REPO"
+    printf '%s\n' "$sha" >"$tmp/INSTALLED_FROM"
+    printf '%s\n' "$repo" >"$tmp/INSTALLED_REPO"
 
-  if [ -e "$rel" ]; then
-    stale="$root/releases/.stale.$$"
-    rm -rf "$stale"
-    mv -T "$rel" "$stale"
-    mv -T "$tmp" "$rel"
-    tmp=""
-    rm -rf "$stale"
-  else
-    mv -T "$tmp" "$rel"
-    tmp=""
+    if [ -e "$rel" ]; then
+      stale="$root/releases/.stale.$$"
+      rm -rf "$stale"
+      mv -T "$rel" "$stale"
+      mv -T "$tmp" "$rel"
+      tmp=""
+      rm -rf "$stale"
+    else
+      mv -T "$tmp" "$rel"
+      tmp=""
+    fi
   fi
 fi
 
