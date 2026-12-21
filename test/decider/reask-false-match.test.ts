@@ -8,7 +8,7 @@ const OLD: AnsweredQuestion = {
   options: ["Enable after deploy + 1 manual tick check", "Keep OFF for now", "✏️ Other (type or dictate a reply)"],
   answer: ["Enable after deploy + 1 manual tick check"],
   channelId: "1450000000025165824",
-  messageId: "1450000000339738624",
+  messageId: "1450000000343932928",
   answeredAt: 1000,
 };
 
@@ -29,5 +29,5 @@ test("a new question that only shares topic words is posted", () => {
 
 test("the same question again with other wording is still held back", () => {
   const again = { question: "Vertex Autopilot (#65): turn on the 1-minute tick timer after the web deploy is live?", options: OLD.options };
-  expect(findAnswered(again, [OLD], 2000)?.earlier.messageId).toBe("1450000000339738624");
+  expect(findAnswered(again, [OLD], 2000)?.earlier.messageId).toBe("1450000000343932928");
 });

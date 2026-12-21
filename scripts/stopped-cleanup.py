@@ -10,9 +10,108 @@ from datetime import datetime
 
 HOME = os.path.expanduser("~")
 BOT_ID = "1450000000016777216"
+FIRSTMATE_CHANNEL_ID = "1450000000025165824"
+THREAD_ARCHIVED = 50083
 ALERTS_CHANNEL_NAME = "omp-alerts"
 STATE = f"{HOME}/.local/state/omp-discord/stopped-cleanup-state.json"
 OUTDIR = f"{HOME}/.local/state/omp-discord/deleted-stopped"
+
+
+class DiscordAPIError(RuntimeError):
+    """Discord REST error carrying HTTP status, parsed Discord JSON code/message, and request target."""
+
+    def __init__(self, status, method, path, discord_code=None, message="", body=""):
+        self.status = status
+        self.method = method
+        self.path = path
+        self.discord_code = discord_code
+        self.message = message
+        self.body = body
+        detail = (
+            f"Discord {discord_code}: {message}"
+            if discord_code is not None
+            else (message or body[:200] or "unknown error")
+        )
+        super().__init__(f"HTTP {status} ({detail}) on {method} {path}")
+
+
+def parse_discord_error(raw):
+    """Return (discord_code, message, text) from a Discord HTTP error response body."""
+    text = raw.decode("utf-8", "replace").strip() if isinstance(raw, (bytes, bytearray)) else str(raw or "").strip()
+    try:
+        data = json.loads(text) if text else {}
+    except Exception:
+        data = {}
+    if isinstance(data, dict):
+        code = data.get("code")
+        msg = str(data.get("message") or "")
+        return (code if isinstance(code, int) and not isinstance(code, bool) else None), msg, text
+    return None, "", text
+
+
+def make_api(token, urlopen=urllib.request.urlopen, sleep=time.sleep):
+    def api(path, method="GET", body=None):
+        for _ in range(8):
+            req = urllib.request.Request(
+                "https://discord.com/api/v10" + path,
+                method=method,
+                data=json.dumps(body).encode() if body is not None else None,
+                headers={
+                    "Authorization": "Bot " + token,
+                    "User-Agent": "DiscordBot (omp, 1)",
+                    "Content-Type": "application/json",
+                },
+            )
+            try:
+                with urlopen(req, timeout=30) as resp:
+                    b = resp.read()
+                return json.loads(b) if b else {}
+            except urllib.error.HTTPError as e:
+                try:
+                    raw = e.read()
+                finally:
+                    e.close()
+                if e.code == 429:
+                    try:
+                        retry_after = float(json.loads(raw or b"{}").get("retry_after", 2))
+                    except Exception:
+                        retry_after = 2.0
+                    sleep(retry_after + 0.2)
+                    continue
+                if e.code == 404 and method == "DELETE":
+                    return {}
+                dcode, dmsg, dtext = parse_discord_error(raw)
+                raise DiscordAPIError(e.code, method, path, discord_code=dcode, message=dmsg, body=dtext) from e
+        raise RuntimeError("rate limited: " + path)
+    return api
+
+
+def delete_pairs(todo, delete_fn, firstmate_id=FIRSTMATE_CHANNEL_ID):
+    """Delete planned (channel_id, ref_id_or_None, stopped_id) pairs.
+    Skips FIRSTMATE messages and threads archived mid-run (Discord HTTP 400 / code 50083).
+    Returns (deleted_pairs, skipped_archived_pairs, archived_channel_ids)."""
+    deleted = 0
+    skipped_archived = 0
+    archived_channels = set()
+    for cid, ref, sid in todo:
+        # Card fm-no-deletes-all (owner 2026-11-22): never delete a FIRSTMATE message.
+        if cid == firstmate_id:
+            continue
+        if cid in archived_channels:
+            skipped_archived += 1
+            continue
+        try:
+            if ref:
+                delete_fn(cid, ref)
+            delete_fn(cid, sid)
+            deleted += 1
+        except DiscordAPIError as e:
+            if e.status == 400 and e.discord_code == THREAD_ARCHIVED:
+                archived_channels.add(cid)
+                skipped_archived += 1
+                continue
+            raise
+    return deleted, skipped_archived, archived_channels
 
 
 def ts_ms(iso):
@@ -52,23 +151,7 @@ def main():
     guild = cfg["guildId"]
     arch = {x for x in [cfg.get("mirror", {}).get("categories", {}).get("archive")] + cfg.get("mirror", {}).get("archives", []) if x}
 
-    def api(path, method="GET", body=None):
-        for _ in range(8):
-            req = urllib.request.Request("https://discord.com/api/v10" + path, method=method,
-                                         data=json.dumps(body).encode() if body is not None else None,
-                                         headers={"Authorization": "Bot " + token, "User-Agent": "DiscordBot (omp, 1)",
-                                                  "Content-Type": "application/json"})
-            try:
-                b = urllib.request.urlopen(req, timeout=30).read()
-                return json.loads(b) if b else {}
-            except urllib.error.HTTPError as e:
-                if e.code == 429:
-                    time.sleep(float(json.loads(e.read() or b"{}").get("retry_after", 2)) + 0.2)
-                    continue
-                if e.code == 404 and method == "DELETE":
-                    return {}
-                raise
-        raise RuntimeError("rate limited: " + path)
+    api = make_api(token)
 
     try: state = json.load(open(STATE))
     except Exception: state = {"fails": 0, "alerted": False}
@@ -99,8 +182,8 @@ def main():
             for _ in range(pages):
                 try:
                     page = api(f"/channels/{c['id']}/messages?limit=100" + (f"&before={before}" if before else ""))
-                except urllib.error.HTTPError as e:
-                    if e.code in (403, 404): break  # 403: no read access; 404: channel/thread deleted during this run (e.g. by archive-purge)
+                except DiscordAPIError as e:
+                    if e.status in (403, 404): break  # 403: no read access; 404: channel/thread deleted during this run (e.g. by archive-purge)
                     raise
                 if not page: break
                 msgs += page
@@ -113,7 +196,7 @@ def main():
                 r = byid.get(ref) if ref else None
                 if ref and not r:
                     try: r = api(f"/channels/{c['id']}/messages/{ref}")
-                    except urllib.error.HTTPError: r = None
+                    except DiscordAPIError: r = None
                 if not safe_ref(r): r = None
                 for x in ([r] if r else []) + [m]:
                     saved.append({"channel": c.get("name"), "channel_id": c["id"], "id": x["id"], "ts": x["timestamp"],
@@ -128,12 +211,18 @@ def main():
             os.makedirs(OUTDIR, mode=0o700, exist_ok=True)
             out = f"{OUTDIR}/{time.strftime('%Y%m%dT%H%M%S')}.json"
             with open(out, "w") as f: json.dump(saved, f)
-            for cid, ref, sid in todo:
-                # Card fm-no-deletes-all (owner 2026-11-22): never delete a FIRSTMATE message.
-                if cid == (os.environ.get("FIRSTMATE_CHANNEL_ID") or "1450000000025165824"): continue
-                if ref: api(f"/channels/{cid}/messages/{ref}", "DELETE")
-                api(f"/channels/{cid}/messages/{sid}", "DELETE")
-            print(f"deleted {len(todo)} pairs; copy in {out}")
+            fm_id = os.environ.get("FIRSTMATE_CHANNEL_ID") or FIRSTMATE_CHANNEL_ID
+            deleted, skipped_archived, archived_cids = delete_pairs(
+                todo,
+                lambda cid, mid: api(f"/channels/{cid}/messages/{mid}", "DELETE"),
+                firstmate_id=fm_id,
+            )
+            if archived_cids:
+                print(
+                    f"skipped {skipped_archived} pairs in {len(archived_cids)} archived thread(s): "
+                    + ", ".join(sorted(archived_cids))
+                )
+            print(f"deleted {deleted} pairs; copy in {out}")
         if state.get("alerted"):
             alert("✅ stopped-cleanup recovered: the hourly 🛑 Stopped cleanup works again.")
         state = {"fails": 0, "alerted": False}
@@ -142,7 +231,7 @@ def main():
         print(f"error: {e}", file=sys.stderr)
         if state["fails"] >= 3 and not state.get("alerted"):
             try:
-                alert(f"⚠️ stopped-cleanup failed {state['fails']} times in a row: {str(e)[:300]}. Log: journalctl --user -u omp-stopped-cleanup")
+                alert(f"⚠️ stopped-cleanup failed {state['fails']} times in a row: {str(e)[:300]}. Log: journalctl --user -u omp-discord-cleanup")
                 state["alerted"] = True
             except Exception: pass
         os.makedirs(os.path.dirname(STATE), exist_ok=True)

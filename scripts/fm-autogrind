@@ -2,7 +2,7 @@
 """fm-autogrind: start the next planned, then backlog, card when a stack has a free job slot (card fm-autogrind).
 
 Owner 2026-11-07 picked "Yes: planned, then backlog"
-(https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000515899392): when a stack has a free
+(https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000520093696): when a stack has a free
 slot, start the next planned card (highest priority first); when no planned card is left, pull the next backlog card.
 
 Runs as the fm-tick step `autogrind` (every 2 min since 2026-11-25, stage 2: after fm-autoclear, in parallel with fm-audit and spawnq,
@@ -121,7 +121,7 @@ import fm_autogrind_unblock_notify  # noqa: E402  confirmed-start & deduped-skip
 
 HOME = os.path.expanduser("~")
 
-OWNER_RULE = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000515899392"
+OWNER_RULE = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000520093696"
 
 def _load_spawn():
     """fm-spawn as a module (its caps, queue, live_slots and card stack resolver are the single source of truth)."""
@@ -281,7 +281,7 @@ _APPROVED_CACHE = {}
 REMOTE_BUDGET_S = 40
 
 # ---------------------------------------------------------------- Neon lane (card autogrind-dual-model-throughput)
-# Owner 2026-11-22 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000985661440): use Claude
+# Owner 2026-11-22 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000989855744): use Claude
 # and the free Gemini 4 Neon promo model at the same time. Code/UI cards may run on Neon when the Claude lane is full;
 # review, research and trading-method work stays on Claude. A Neon quota error pauses only the Neon lane.
 NEON_PAUSE = os.path.join(STATE, "neon-lane.json")

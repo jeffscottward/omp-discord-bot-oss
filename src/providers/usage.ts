@@ -97,8 +97,8 @@ export function cutLines(text: string, max: number, note = "", allowMidLineSlice
 }
 
 /**
- * Owner 2026-11-22 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001035993088, FIRSTMATE
- * clarification 1450000001040187392): `omp usage` returns no Antigravity report, so /usage shows the antigravity CLI's
+ * Owner 2026-11-22 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001040187392, FIRSTMATE
+ * clarification 1450000001044381696): `omp usage` returns no Antigravity report, so /usage shows the antigravity CLI's
  * own "Models & Quota" numbers: per model group (Gemini; Claude and GPT) the weekly and 5-hour limit REMAINING, with
  * two decimals and "Refreshes in Xh Ym" exactly like the CLI screen, and a disabled limit with the CLI's own reason.
  * Every group is shown, also an empty one. The bar here shows what is left (the CLI's bar), not what is used.

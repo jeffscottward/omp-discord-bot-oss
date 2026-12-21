@@ -27,7 +27,7 @@ loader.exec_module(AG)
 
 GH = "git@github.com:owner/vertex-research-public.git"
 KW = dict(repo_remote=GH, off_flag="", env_map={"owner/vertex-research-public": "omp-public"})
-SRC = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001207959552"
+SRC = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001212153856"
 fails = []
 
 

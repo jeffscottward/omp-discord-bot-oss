@@ -174,7 +174,7 @@ def test():
     assert p == [], p  # bot already pushed this menu
     # Card needs-ntfy-live-step: the vertex-close case. An answered menu's plain "Got it" follow-up as q is no owner
     # step, so no push (dead link); an alert src on a waiting card never pushes either.
-    v = {"id": "vertex-close-live-recheck", "s": "waiting", "action": "Answer the open question menu (link)", "q": U + "1450000000541065216", "t": "V"}
+    v = {"id": "vertex-close-live-recheck", "s": "waiting", "action": "Answer the open question menu (link)", "q": U + "1450000000545259520", "t": "V"}
     w = {"id": "w", "s": "waiting", "action": "x", "src": U + "3", "t": "W"}
     p, st = plan([v, w], st, 600, ids=ids)
     assert p == [], p

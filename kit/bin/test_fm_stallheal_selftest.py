@@ -192,8 +192,8 @@ def run_selftest(mod, script_path=None):
            "FM_DASHBOARD_URL": "https://dash.test/reports/firstmate/",
            "FM_SPAWN_AGENTS": os.path.join(d, "agents.json")}
     json.dump([
-        {"machine": "rig", "paneId": "wB:p2CQ", "channelId": "1450000001220542464", "archived": False},
-        {"machine": "rig", "paneId": "wB:pIDLE", "channelId": "1450000001224736768", "archived": False},
+        {"machine": "rig", "paneId": "wB:p2CQ", "channelId": "1450000001224736768", "archived": False},
+        {"machine": "rig", "paneId": "wB:pIDLE", "channelId": "1450000001228931072", "archived": False},
     ], open(os.path.join(d, "agents.json"), "w"))
     def go(at, stale=False, extra_env=None):
         rj["jobsAt"] = rj["generated"] = iso(at - (3600 if stale else 30))
@@ -216,12 +216,12 @@ def run_selftest(mod, script_path=None):
     inc_post = next((p for p in posts_c1 if "vertex-merge-p1-4-technicals" in p), "")
     idle_post = next((p for p in posts_c1 if "idle-pane" in p), "")
     ok(inc_post.startswith("🔁 **Auto-resumed stalled job**\n")
-       and "- 💬 **Job:** <#1450000001220542464>" in inc_post
+       and "- 💬 **Job:** <#1450000001224736768>" in inc_post
        and "- **Card:** ⚓ [Card ↗](<https://dash.test/reports/firstmate/?item=vertex-merge-p1-4-technicals>)" in inc_post
        and f"- 🔀 **PR:** [PR #324 ↗](<{pr}>) (CI failed)" in inc_post
        and "⚓ item:" not in inc_post and "card vertex-merge-p1-4-technicals" not in inc_post,
        f"auto-resume post renders clean bullet list of clickable links: {inc_post}")
-    ok("- 💬 **Job:** <#1450000001224736768>" in idle_post
+    ok("- 💬 **Job:** <#1450000001228931072>" in idle_post
        and "- **Card:** ⚓ [Card ↗](<https://dash.test/reports/firstmate/?item=idle-pane>)" in idle_post
        and "🔀 **PR:**" not in idle_post and "no PR" in idle_post
        and "⚓ item:" not in idle_post,

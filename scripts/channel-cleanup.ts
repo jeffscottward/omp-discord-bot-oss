@@ -217,7 +217,7 @@ for (const r of results.sort((a, b) => b.idleH - a.idleH))
   log(`${r.v.kind.padEnd(9)} ${r.idleH.toFixed(1).padStart(6)} h  ${r.e.machine}  #${r.e.name}  (${r.v.reason})`);
 
 const archived: string[] = [];
-// Owner 2026-11-05 (msg 1450000000465567744): finished tabs close in any category; the 2026-11-01 40-channel gate is
+// Owner 2026-11-05 (msg 1450000000469762048): finished tabs close in any category; the 2026-11-01 40-channel gate is
 // superseded (card channel-purge-stuck). scripts/purge-archive.py deletes the channel once it is 7 days idle.
 const finished = results.filter((x) => x.v.kind === "finished");
 for (const r of finished) {

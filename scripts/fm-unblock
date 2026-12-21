@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """fm-unblock: why each card waits, what clears it, and heal jobs for bad states (card flow-unblock-engine, 2026-11-26).
 
-Owner 2026-11-26 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001103101952, addendum
-https://discord.com/channels/1450000000008388608/1450000000251658240/1450000001107296256): every blocked or blocking item
+Owner 2026-11-26 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001107296256, addendum
+https://discord.com/channels/1450000000008388608/1450000000255852544/1450000001111490560): every blocked or blocking item
 links to an explanation of what unblocks it (dependency tree: time, cards, CI, quota, owner step), the links sit in the
 Master queue per job, an LLM judge rates each trace, bad states become heal jobs.
 
@@ -71,7 +71,7 @@ BACKUP_DIR = os.environ.get("FM_GATE_BACKUP_DIR") or os.path.join(HOME, ".local/
 BOT_CONFIG = os.environ.get("OMP_BOT_CONFIG") or os.path.join(HOME, ".config/omp-discord/config.json")
 FM = os.environ.get("FM_BIN") or os.path.join(HOME, ".local/bin/fm")
 SYSTEMCTL = os.environ.get("FM_SYSTEMCTL") or "systemctl"
-SRC_URL = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001103101952"
+SRC_URL = "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001107296256"
 GATE_UNIT_RE = re.compile(r"^fm-gate-[a-z0-9][a-z0-9-]{0,119}$")
 CLEANUP_RUN_CAP = int(os.environ.get("FM_UNBLOCK_CLEANUP_RUN") or 3)
 CLEANUP_RETRY_MS = 60 * 60_000  # 1 h cooldown between retries on transient host cleanup errors
@@ -557,7 +557,7 @@ def build_traces(inp):
         gates = own[cid]
         waiting = [r for r in wf.get(cid, []) if _open_ref(r, inp)]
         blocked = [b for b in blocks.get(cid, []) if (inp["byId"].get(b) or {}).get("s") not in (None, "done")]
-        # Owner 2026-11-26 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001124073472):
+        # Owner 2026-11-26 (https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001128267776):
         # every partial/planned card is a Master queue row, so it always gets a trace, even with no hold found.
         if (not gates and not waiting and not blocked and c.get("s") not in ("partial", "planned")
                 and not (inp.get("autogrindOff") and c.get("s") == "backlog")):

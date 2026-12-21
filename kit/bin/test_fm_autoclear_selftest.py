@@ -739,7 +739,7 @@ def run_selftest(mod, script_path=None):
     ok(len(a20_w) == 1 and a20_w[0][0] == "decisions" and "R20" in a20_w[0][2], f"R20 waiting without q/action skips R7: {a20_w}")
     a20_b = mod.decide({"id": "og-3", "s": "blocked", "risk": "paid-cost", "n": "Waiting on owner decision for paid plan."}, r20_base)
     ok(len(a20_b) == 1 and a20_b[0][0] == "decisions", f"R20 blocked without q/action: {a20_b}")
-    # Card fm-menu-real-options (owner 2026-11-29, msg 1450000001195376640): the posted R20 menu shows the choices the
+    # Card fm-menu-real-options (owner 2026-11-29, msg 1450000001199570944): the posted R20 menu shows the choices the
     # note names, else options that name the gate and what a tap does; never "Accept as written". Marked as a gate.
     import tempfile
     mod.DECISION_LEDGER = os.path.join(tempfile.mkdtemp(), "l20.json")

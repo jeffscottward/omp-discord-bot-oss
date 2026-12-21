@@ -19,11 +19,11 @@ RISK_REASONS = ("trading orders/arming", "trading engine deploy", "needs secrets
                 "destructive/irreversible work")
 MUST_PASS = ("srl-indicators-vertex", "vertex-lens-jobs-ibkr-first", "vertex-merge-p1-6-payoff-lab",
              "vertex-gex-context-fixes", "vertex-fx-history", "vertex-smart-money-gaps")
-# Owner 2026-11-16 (https://discord.com/channels/1450000000008388608/1450000000843055104/1450000000851443712): non-engine
+# Owner 2026-11-16 (https://discord.com/channels/1450000000008388608/1450000000847249408/1450000000855638016): non-engine
 # RemoteVPS service deploys may auto-start outside market hours (risk service-deploy; this test runs at Mon 17:00 ET).
 # vertex-smart-money-gaps: its only arm/Nautilus text is a guard ("no order or arm buttons", "backtest on Nautilus on the
 # rig", "deploy (never during an IBKR order; Nautilus stays disarmed)"); the owner released it again on 2026-11-19
-# (https://discord.com/channels/1450000000008388608/1450000000901775360/1450000000922746880, card fm-stuck-states-forensic).
+# (https://discord.com/channels/1450000000008388608/1450000000905969664/1450000000926941184, card fm-stuck-states-forensic).
 PENDING_OWNER = ()
 MUST_SKIP = ("vertex-close-live-recheck",)
 REGEX_SKIP = ("vertex-close-live-recheck", "vertex-fx-history")  # without the field the text rules still skip  # must skip on the text rules alone (field removed)

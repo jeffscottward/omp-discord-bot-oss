@@ -1241,7 +1241,7 @@ def ensure_promise_card(fm_bin, items, source, phrases, summary, area, tasks_dir
 
 
 # ---- Open-PR sweep (card safo-pr-card-sweep, owner 2026-11-29,
-# https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001212153856): on 2026-11-29, 24 of 31
+# https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001216348160): on 2026-11-29, 24 of 31
 # open owner PRs were linked by no card, and fm-prwatch / fm-orphanheal act only on card-linked PRs. The sweep lists
 # every open PR/MR of the owner accounts (GitHub search + rig GitLab), treats a PR as owned when a non-done card names
 # its URL or its body has a "Card: <id>" line for a non-done card, and lists the rest on ONE digest card.

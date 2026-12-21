@@ -2,7 +2,7 @@
 """fm-stallheal: find cards whose job pane stopped working or died on a terminal 429 and heal them
 (card fm-stalled-job-autoresume; card fm-ratelimit-dead-panes).
 
-Incident 2026-11-19 (owner, https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000897581056):
+Incident 2026-11-19 (owner, https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000901775360):
 card vertex-merge-p1-4-technicals, pane wB:p2CQ. OMP ended its turn with "Stopped waiting · 2 background jobs still
 running"; the background results never woke it.
 

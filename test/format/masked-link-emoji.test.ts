@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-// Style rule (owner 2026-11-14, msg 1450000000742391808): an emoji goes before a masked link, never inside its
+// Style rule (owner 2026-11-14, msg 1450000000746586112): an emoji goes before a masked link, never inside its
 // text, as in the master queue: `🗂️ [Deleted messages](<url>)`. Whether an emoji inside the text stops Discord from
 // rendering the link is not confirmed.
 test("no masked-link text in src starts with an emoji", () => {

@@ -76,9 +76,9 @@ class TestFmJobwatch(unittest.TestCase):
             with open(os.path.join(p["receipts_dir"], "c-receipt.json"), "w", encoding="utf-8") as f:
                 json.dump({"tsMs": spawn_ts + 5000, "result": "failed"}, f)
             with open(p["agents_path"], "w", encoding="utf-8") as f:
-                json.dump([{"paneId": "wB:p1", "channelId": "1450000000964689920", "machine": "rig"}], f)
+                json.dump([{"paneId": "wB:p1", "channelId": "1450000000968884224", "machine": "rig"}], f)
             with open(p["spawn_log_path"], "w", encoding="utf-8") as f:
-                f.write("channel: wB:p1 (Stuck Boat) -> 1450000000964689920: posted ok\n")
+                f.write("channel: wB:p1 (Stuck Boat) -> 1450000000968884224: posted ok\n")
 
             cmds: list[list[str]] = []
 
@@ -177,9 +177,9 @@ class TestFmJobwatch(unittest.TestCase):
             def fake_http(method, url, body=None, timeout=15.0):
                 http_calls.append((method, url, body))
                 if url.endswith("/mirror/ensure"):
-                    return 200, {"ok": True, "channelId": "1450000000977272832", "threadOnly": False, "synced": True, "pausedUntil": 0}
+                    return 200, {"ok": True, "channelId": "1450000000981467136", "threadOnly": False, "synced": True, "pausedUntil": 0}
                 if url.endswith("/health"):
-                    return 200, {"stacks": [{"stack": "vertex", "threadId": "1450000000230686720"}]}
+                    return 200, {"stacks": [{"stack": "vertex", "threadId": "1450000000234881024"}]}
                 if url.endswith("/post"):
                     return 200, {"id": "999"}
                 return 404, {}
@@ -190,16 +190,16 @@ class TestFmJobwatch(unittest.TestCase):
             self.assertTrue(res1["actions"][1]["stackNotified"])
             post_calls = [b for _, u, b in http_calls if u.endswith("/post")]
             self.assertEqual(len(post_calls), 2)
-            self.assertEqual(post_calls[0]["channel"], "1450000000977272832")
+            self.assertEqual(post_calls[0]["channel"], "1450000000981467136")
             self.assertIn("healed channel", post_calls[0]["text"])
-            self.assertEqual(post_calls[1]["channel"], "1450000000230686720")
-            self.assertIn("- 💬 **Job:** <#1450000000977272832>", post_calls[1]["text"])
+            self.assertEqual(post_calls[1]["channel"], "1450000000234881024")
+            self.assertIn("- 💬 **Job:** <#1450000000981467136>", post_calls[1]["text"])
             self.assertIn("- **Card:** ⚓", post_calls[1]["text"])
             self.assertNotIn("⚓ item:", post_calls[1]["text"])
             self.assertNotIn("card `c-heal`", post_calls[1]["text"])
             # Second tick after agents.json now has the channel: NO duplicate posts
             with open(p["agents_path"], "w", encoding="utf-8") as f:
-                json.dump([{"paneId": "wB:p9", "channelId": "1450000000977272832", "machine": "rig"}], f)
+                json.dump([{"paneId": "wB:p9", "channelId": "1450000000981467136", "machine": "rig"}], f)
             http_calls.clear()
             res2 = jw.run_once(now_ms=now + 30_000, run_fn=fake_run, http_fn=fake_http, **p)
             self.assertEqual(res2["actions"], [])
@@ -435,8 +435,8 @@ class TestFmJobwatch(unittest.TestCase):
                 json.dump([{"id": "c-to", "s": "running", "job": "wB:p30"}, {"id": "c-500", "s": "running", "job": "wB:p31"}], f)
             with open(p["agents_path"], "w", encoding="utf-8") as f:
                 json.dump([
-                    {"paneId": "wB:p30", "channelId": "1450000000968884224", "machine": "rig"},
-                    {"paneId": "wB:p31", "channelId": "1450000000973078528", "machine": "rig"},
+                    {"paneId": "wB:p30", "channelId": "1450000000973078528", "machine": "rig"},
+                    {"paneId": "wB:p31", "channelId": "1450000000977272832", "machine": "rig"},
                 ], f)
 
             posts: list[str] = []
@@ -496,7 +496,7 @@ class TestFmJobwatch(unittest.TestCase):
             with open(p["items_path"], "w", encoding="utf-8") as f:
                 json.dump([{"id": "c-refused", "s": "running", "job": "wB:p40"}], f)
             with open(p["agents_path"], "w", encoding="utf-8") as f:
-                json.dump([{"paneId": "wB:p40", "channelId": "1450000000981467136", "machine": "rig"}], f)
+                json.dump([{"paneId": "wB:p40", "channelId": "1450000000985661440", "machine": "rig"}], f)
 
             calls = 0
 

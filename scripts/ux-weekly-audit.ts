@@ -24,7 +24,7 @@ const REPO = join(import.meta.dir, "..");
 const STATE = process.env.OMP_BOT_STATE_DIR ?? join(HOME, ".local/share/omp-discord-bot");
 const BOT = process.env.OMP_BOT_URL ?? "http://127.0.0.1:47821";
 export const FIRSTMATE_CHANNEL = "1450000000025165824";
-export const AUTH_DROPS_CHANNEL = "1450000001044381696";
+export const AUTH_DROPS_CHANNEL = "1450000001048576000";
 const NON_REPO_BASENAMES: Record<string, true> = {
   github: true,
   tools: true,

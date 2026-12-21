@@ -80,7 +80,7 @@ class TestUnblockNotifyUnit(unittest.TestCase):
         def fake_http(method, url, body, timeout):
             calls.append((method, url, body))
             if method == "GET" and url.endswith("/health"):
-                return 200, {"stacks": [{"stack": "fun", "threadId": "1450000000234881024"}]}
+                return 200, {"stacks": [{"stack": "fun", "threadId": "1450000000239075328"}]}
             return 200, {"ok": True}
 
         row = {
@@ -88,7 +88,7 @@ class TestUnblockNotifyUnit(unittest.TestCase):
             "stack": "fun",
             "lane": "claude",
             "result": "started",
-            "channel": "1450000001568669696",
+            "channel": "1450000001577058304",
             "unblockedFrom": ["game-eleanor-lighting-fix"],
         }
         cards_by_id = {
@@ -107,10 +107,10 @@ class TestUnblockNotifyUnit(unittest.TestCase):
         post_calls = [c for c in calls if c[0] == "POST"]
         self.assertEqual(len(post_calls), 1)
         payload = post_calls[0][2]
-        self.assertEqual(payload["channel"], "1450000000234881024")
+        self.assertEqual(payload["channel"], "1450000000239075328")
         self.assertTrue(payload["skipLinkCheck"])
         self.assertNotIn("card", payload)
-        self.assertIn("<#1450000001568669696>", payload["text"])
+        self.assertIn("<#1450000001577058304>", payload["text"])
         self.assertNotIn("https://example.com", payload["text"])
 
         # Second call with same confirmed start is deduped
@@ -124,7 +124,7 @@ class TestUnblockNotifyUnit(unittest.TestCase):
         # Held response is NOT latched as posted and enters 6h backoff
         def held_http(method, url, body, timeout):
             if method == "GET":
-                return 200, {"stacks": [{"stack": "fun", "threadId": "1450000000234881024"}]}
+                return 200, {"stacks": [{"stack": "fun", "threadId": "1450000000239075328"}]}
             return 200, {"ok": True, "held": True}
 
         led_held = {}
@@ -154,7 +154,7 @@ class TestUnblockNotifyUnit(unittest.TestCase):
 
         def fake_http(method, url, body, timeout):
             if method == "GET":
-                return 200, {"stacks": [{"stack": "fun", "threadId": "1450000000234881024"}]}
+                return 200, {"stacks": [{"stack": "fun", "threadId": "1450000000239075328"}]}
             posts.append(body)
             return 200, {"ok": True}
 
@@ -299,7 +299,7 @@ class TestIncidentE2E(unittest.TestCase):
 
             def fake_http(method, url, body, timeout):
                 if method == "GET":
-                    return 200, {"stacks": [{"stack": "fun", "threadId": "1450000000234881024"}]}
+                    return 200, {"stacks": [{"stack": "fun", "threadId": "1450000000239075328"}]}
                 posted.append(body)
                 return 200, {"ok": True}
 
@@ -313,7 +313,7 @@ class TestIncidentE2E(unittest.TestCase):
                 http_fn=fake_http,
             )
             self.assertEqual(len(res), 1)
-            self.assertEqual(posted[0]["channel"], "1450000000234881024")
+            self.assertEqual(posted[0]["channel"], "1450000000239075328")
             self.assertIn("game-eleanor-gloss-nyc-env", posted[0]["text"])
             self.assertIn("game-eleanor-lighting-fix", posted[0]["text"])
 
@@ -362,13 +362,13 @@ class TestIncidentE2E(unittest.TestCase):
 
         def http_fail(method, url, body, timeout):
             if method == "GET":
-                return 200, {"stacks": [{"stack": "fun", "threadId": "1450000000234881024"}]}
+                return 200, {"stacks": [{"stack": "fun", "threadId": "1450000000239075328"}]}
             calls.append(("fail", body))
             return 500, {"error": "bot restarting"}
 
         def http_ok(method, url, body, timeout):
             if method == "GET":
-                return 200, {"stacks": [{"stack": "fun", "threadId": "1450000000234881024"}]}
+                return 200, {"stacks": [{"stack": "fun", "threadId": "1450000000239075328"}]}
             calls.append(("ok", body))
             return 200, {"ok": True}
 
@@ -419,13 +419,13 @@ class TestIncidentE2E(unittest.TestCase):
         # 1. Start post fails with HTTP 500 -> same-tick notify_unblocked_holds pruning MUST preserve active backoff
         def http_500(method, url, body, timeout):
             if method == "GET":
-                return 200, {"stacks": [{"stack": "fun", "threadId": "1450000000234881024"}]}
+                return 200, {"stacks": [{"stack": "fun", "threadId": "1450000000239075328"}]}
             posts.append(("500", body))
             return 500, {"error": "restarting"}
 
         def http_ok(method, url, body, timeout):
             if method == "GET":
-                return 200, {"stacks": [{"stack": "fun", "threadId": "1450000000234881024"}]}
+                return 200, {"stacks": [{"stack": "fun", "threadId": "1450000000239075328"}]}
             posts.append(("ok", body))
             return 200, {"ok": True}
 
@@ -494,7 +494,7 @@ class TestIncidentE2E(unittest.TestCase):
         posts = []
         def ok_http(m, u, b, t):
             if m == "GET":
-                return 200, {"stacks": [{"stack": "fun", "threadId": "1450000000234881024"}]}
+                return 200, {"stacks": [{"stack": "fun", "threadId": "1450000000239075328"}]}
             posts.append(b)
             return 200, {"ok": True}
 
