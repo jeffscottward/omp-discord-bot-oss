@@ -102,9 +102,17 @@ export function snapshot(u: UsageJson): Snapshot {
   return { windows, banked, bankedExpires, fetchedAt: fetched.length ? Math.min(...fetched) : undefined };
 }
 
-const pct = (f: number) => `${Math.round(f * 100)}%`;
+function leftPctOf(raw: number, status?: string): number {
+  const used =
+    raw === Number.POSITIVE_INFINITY ? 1
+    : raw === Number.NEGATIVE_INFINITY ? 0
+    : Number.isFinite(raw) ? Math.max(0, Math.min(1, raw))
+    : status && status !== "ok" ? 1 : 0;
+  return Math.round((1 - used) * 100);
+}
 const t = (ms: number, style: "R" | "t" | "f" | "D") => `<t:${Math.floor(ms / 1000)}:${style}>`;
-const dot = (f: number, status?: string) => (status && status !== "ok" ? "🔴" : f >= 0.95 ? "🔴" : f >= 0.8 ? "🟠" : f >= 0.6 ? "🟡" : "🟢");
+// 4-tier alert-aligned dot scale matching #omp-alerts <=20% and <=5% left thresholds.
+const dotLeft = (leftPct: number, status?: string) => (status && status !== "ok" ? "🔴" : leftPct <= 5 ? "🔴" : leftPct <= 20 ? "🟠" : leftPct <= 40 ? "🟡" : "🟢");
 
 function bankedLine(s: Snapshot, autoRedeem: string): string {
   const exp = s.bankedExpires ? ` (expires ${t(s.bankedExpires, "D")})` : "";
@@ -132,20 +140,21 @@ export function evaluate(prev: WatchState, s: Snapshot, autoRedeem: string): Eva
   for (const w of s.windows) {
     const old = prev.windows[w.key];
     let alerted = old?.alerted ?? 0;
+    const leftPct = leftPctOf(w.fraction, w.status);
     if (old && isNewWindow(old, w)) {
       if (old.alerted > 0) {
         const next = w.resetsAt ? ` · next reset ${t(w.resetsAt, "R")}` : "";
-        alerts.push(`✅ **Claude ${w.label} reset** · now ${pct(w.fraction)} used${next}`);
+        alerts.push(`✅ **Claude ${w.label} reset** · now ${leftPct}% left${next}`);
       }
       alerted = 0;
     }
-    // Only the highest new threshold is posted (a jump from 70 % to 96 % gives one 95 % alert).
+    // Only the highest new threshold is posted (a jump from 70 % to 96 % gives one 95 % / <=5% left alert).
     const crossed = THRESHOLDS.filter((x) => w.fraction >= x && x > alerted);
     if (crossed.length) {
       const level = crossed[crossed.length - 1]!;
       const reset = w.resetsAt ? ` · resets ${t(w.resetsAt, "R")} (${t(w.resetsAt, "t")})` : "";
       const icon = level >= 0.95 ? "🔴" : "🟠";
-      alerts.push(`${icon} **Claude ${w.label} at ${pct(w.fraction)}** (${pct(level)} alert)${reset}\n${bankedLine(s, autoRedeem)}`);
+      alerts.push(`${icon} **Claude ${w.label} at ${leftPct}% left** (≤${Math.round((1 - level) * 100)}% left alert)${reset}\n${bankedLine(s, autoRedeem)}`);
       alerted = level;
     }
     windows[w.key] = { resetsAt: w.resetsAt, fraction: w.fraction, alerted };
@@ -158,12 +167,13 @@ export function pinnedText(s: Snapshot, autoRedeem: string, now = Date.now()): s
   // Owner 2026-11-14 (short ages): the clock time of the last edit, not Discord's long "7 minutes ago".
   const lines = [`📊 **Claude plan limits** · updated ${t(now, "t")}`];
   for (const w of s.windows) {
+    const leftPct = leftPctOf(w.fraction, w.status);
     const reset = w.resetsAt && w.resetsAt > now ? ` · resets ${t(w.resetsAt, "R")}` : "";
-    lines.push(`${dot(w.fraction, w.status)} ${bar(w.fraction * 100)} **${pct(w.fraction)}** ${w.label}${reset}`);
+    lines.push(`${dotLeft(leftPct, w.status)} \`${bar(leftPct)}\` **${leftPct}% left** ${w.label}${reset}`);
   }
   if (!s.windows.length) lines.push("⚠️ OMP returned no Anthropic usage.");
   lines.push(bankedLine(s, autoRedeem));
-  lines.push("🔔 One alert per window at 80% and 95%, and a notice when it resets. `/usage` shows all accounts.");
+  lines.push("🔔 One alert per window at ≤20% left and ≤5% left, and a notice when it resets. `/usage` shows all accounts.");
   return lines.join("\n");
 }
 

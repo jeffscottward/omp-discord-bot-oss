@@ -117,7 +117,7 @@ test("mirror sort keeps 📊-usage right after FIRSTMATE", () => {
 });
 
 test("clip cuts a too-long report on a line boundary, never inside a code span (card usage-markdown-broken)", () => {
-  const line = "🔴 `▰▰▰▰▰▰▰▰▰▰` **100%** Codex";
+  const line = "🔴 `▱▱▱▱▱▱▱▱▱▱` **0% left** Codex";
   const long = Array.from({ length: 100 }, () => line).join("\n");
   const c = clip(long);
   expect(c.length).toBeLessThanOrEqual(2000);

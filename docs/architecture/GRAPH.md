@@ -25,7 +25,7 @@
 | `src/mirror` | 12 | 3462 |
 | `src/ops` | 16 | 4004 |
 | `src/pfeed` | 10 | 1729 |
-| `src/providers` | 15 | 2772 |
+| `src/providers` | 15 | 2792 |
 | `src/router` | 10 | 3605 |
 | `src/runtime` | 5 | 2051 |
 | `src/security` | 12 | 2595 |
@@ -101,10 +101,10 @@ None (0 strongly connected components of size > 1).
 | `src/skilleval/loop.ts` | 803 |
 | `src/runtime/observability-http.ts` | 786 |
 | `src/ops/aar-queue.ts` | 756 |
+| `src/providers/usage.ts` | 752 |
 | `src/channels/fmclean.ts` | 750 |
 | `src/board/queued.ts` | 744 |
 | `src/core/effect-runtime.ts` | 743 |
-| `src/providers/usage.ts` | 742 |
 | `src/jobs/queue.ts` | 731 |
 | `src/board/masterqueue.ts` | 717 |
 | `src/http.ts` | 713 |

@@ -37,30 +37,32 @@ describe("evaluate", () => {
   test("no alert below 80%", () => {
     expect(evaluate(empty, snapshot(usage(0.79, 0.5)), "yes").alerts).toEqual([]);
   });
-  test("one alert at 80%, not repeated in the same window", () => {
+  test("one alert at 80% used (<=20% left), not repeated in the same window", () => {
     const a = evaluate(empty, snapshot(usage(0.81, 0.5)), "yes");
     expect(a.alerts).toHaveLength(1);
-    expect(a.alerts[0]).toContain("Claude 5 Hour at 81%");
-    expect(a.alerts[0]).toContain("(80% alert)");
+    expect(a.alerts[0]).toContain("Claude 5 Hour at 19% left");
+    expect(a.alerts[0]).toContain("(≤20% left alert)");
     expect(a.alerts[0]).toContain("1 banked reset");
     expect(a.alerts[0]).toContain("claudeResets.autoRedeem: yes");
     const b = evaluate(a.state, snapshot(usage(0.85, 0.5)), "yes");
     expect(b.alerts).toEqual([]);
   });
-  test("95% after 80% gives a second alert; a jump past both gives only the 95% one", () => {
+  test("95% used (<=5% left) after 80% gives a second alert; a jump past both gives only the <=5% left one", () => {
     const a = evaluate(empty, snapshot(usage(0.82, 0.5)), "yes");
     const b = evaluate(a.state, snapshot(usage(0.96, 0.5)), "yes");
     expect(b.alerts).toHaveLength(1);
-    expect(b.alerts[0]).toContain("(95% alert)");
+    expect(b.alerts[0]).toContain("Claude 5 Hour at 4% left");
+    expect(b.alerts[0]).toContain("(≤5% left alert)");
     const jump = evaluate(empty, snapshot(usage(0.1, 0.97)), "yes");
     expect(jump.alerts).toHaveLength(1);
-    expect(jump.alerts[0]).toContain("Claude 7 Day at 97% (95% alert)".replace(" (", "** ("));
+    expect(jump.alerts[0]).toContain("Claude 7 Day at 3% left** (≤5% left alert)");
   });
   test("reset notice when an alerted window resets; quiet reset when it never alerted", () => {
     const a = evaluate(empty, snapshot(usage(0.9, 0.3)), "yes");
     const b = evaluate(a.state, snapshot(usage(0.02, 0.3, now + 7 * H)), "yes");
     expect(b.alerts).toHaveLength(1);
     expect(b.alerts[0]).toContain("Claude 5 Hour reset");
+    expect(b.alerts[0]).toContain("now 98% left");
     expect(b.state.windows["acct-1|anthropic:5h"]!.alerted).toBe(0);
     // The 7 day window moved too but never alerted: no notice.
     const c = evaluate(b.state, snapshot(usage(0.03, 0.31, now + 7 * H, now + 200 * H)), "yes");
@@ -70,8 +72,15 @@ describe("evaluate", () => {
     const a = evaluate(empty, snapshot(usage(0.96, 0.3)), "yes");
     const b = evaluate(a.state, snapshot(usage(0.0, 0.3)), "yes");
     expect(b.alerts[0]).toContain("reset");
+    expect(b.alerts[0]).toContain("now 100% left");
     const c = evaluate(b.state, snapshot(usage(0.81, 0.3)), "yes");
-    expect(c.alerts[0]).toContain("(80% alert)");
+    expect(c.alerts[0]).toContain("(≤20% left alert)");
+  });
+  test("existing persisted WatchState (alerted: 0.8) stays backward compatible without re-firing", () => {
+    const persisted: WatchState = {
+      windows: { "acct-1|anthropic:5h": { resetsAt: now + 2 * H, fraction: 0.82, alerted: 0.8 } },
+    };
+    expect(evaluate(persisted, snapshot(usage(0.84, 0.3)), "yes").alerts).toEqual([]);
   });
 });
 
@@ -99,15 +108,37 @@ describe("partial reads", () => {
 });
 
 describe("pinned text and dashboard", () => {
-  test("pinned message has a countdown per window and the banked line", () => {
+  test("pinned message renders % left bars, countdown per window, and banked line", () => {
     const t = pinnedText(snapshot(usage(0.11, 0.52)), "yes", now);
-    expect(t).toContain("**11%** 5 Hour · resets <t:");
+    expect(t).toContain("🟢 `▰▰▰▰▰▰▰▰▰▱` **89% left** 5 Hour · resets <t:");
+    expect(t).toContain("🟢 `▰▰▰▰▰▱▱▱▱▱` **48% left** 7 Day · resets <t:");
     expect(t).toContain(":R>");
     expect(t).toContain("✦ 1 banked reset");
+    expect(t).toContain("≤20% left and ≤5% left");
     expect(t).not.toContain("acct-1");
     expect(t.length).toBeLessThan(2000);
   });
-  test("dashboard JSON has no account ids", () => {
+  test("pinnedText handles 0% used -> 100% left, 100% used -> 0% left, and non-finite fractions defensively", () => {
+    const t = pinnedText(
+      {
+        windows: [
+          { key: "a", label: "Full", fraction: 0, status: "ok" },
+          { key: "b", label: "Empty", fraction: 1, status: "exhausted" },
+          { key: "c", label: "Inf", fraction: Number.POSITIVE_INFINITY, status: "ok" },
+          { key: "d", label: "NanEx", fraction: Number.NaN, status: "exhausted" },
+        ],
+        banked: 0,
+      },
+      "no",
+      now,
+    );
+    expect(t).not.toContain("NaN");
+    expect(t).toContain("🟢 `▰▰▰▰▰▰▰▰▰▰` **100% left** Full");
+    expect(t).toContain("🔴 `▱▱▱▱▱▱▱▱▱▱` **0% left** Empty");
+    expect(t).toContain("🔴 `▱▱▱▱▱▱▱▱▱▱` **0% left** Inf");
+    expect(t).toContain("🔴 `▱▱▱▱▱▱▱▱▱▱` **0% left** NanEx");
+  });
+  test("dashboard JSON keeps % used wire schema and has no account ids", () => {
     const j = dashboardJson(snapshot(usage(0.11, 0.52)), "yes", now);
     expect(JSON.stringify(j)).not.toContain("acct-1");
     expect(j.windows[0]).toEqual({ label: "5 Hour", pct: 11, resetsAt: now + 2 * H, status: "ok" });

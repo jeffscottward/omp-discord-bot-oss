@@ -57,7 +57,7 @@ export interface AgAccount {
   groups: AgGroup[];
 }
 const AG_PROVIDERS: Record<string, true> = { "antigravity-cli": true, "google-antigravity": true };
-const AG_WINDOW: Record<string, string> = { weekly: "Weekly Limit Remaining", "5h": "Five Hour Limit Remaining" };
+const AG_WINDOW: Record<string, string> = { weekly: "Weekly Limit", "5h": "Five Hour Limit" };
 
 /**
  * Card usage-markdown-broken (owner 2026-11-26): text that comes from data (redacted account names such as
@@ -110,7 +110,8 @@ function formatAgGroups(groups: AgGroup[], now: number): string[] {
   for (const g of groups) {
     out.push(`**${md((g.name || "Models").toUpperCase())}**`);
     for (const b of g.buckets ?? []) {
-      const label = md(b.name || AG_WINDOW[b.window ?? ""] || b.window || "Limit");
+      const rawLabel = (b.name || AG_WINDOW[b.window ?? ""] || b.window || "Limit").trim();
+      const label = md(rawLabel.replace(/(?:^|\s+)remaining$/i, "").trim() || "Limit");
       if (b.disabled) {
         // The CLI prints "Disabled: <the bucket description>" (whole text; capped so the section stays short).
         const why = md((b.description ?? "").trim() || "this limit does not apply now.");
@@ -119,7 +120,8 @@ function formatAgGroups(groups: AgGroup[], now: number): string[] {
       }
       if (!isFiniteNum(b.remaining_fraction)) continue;
       const left = Math.max(0, Math.min(1, b.remaining_fraction));
-      out.push(`${dot(1 - left)} \`${bar(left * 100)}\` **${(left * 100).toFixed(2)}%** ${label}`);
+      const leftPct = Math.round(left * 10_000) / 100;
+      out.push(`${dotLeftPct(leftPct)} \`${bar(leftPct)}\` **${leftPct.toFixed(2)}% left** ${label}`);
       const reset = Date.parse(b.reset_time ?? "");
       if (reset > now) {
         const mins = Math.floor((reset - now) / 60_000);
@@ -220,7 +222,13 @@ export interface UsageMessage {
   content: string;
   embeds: UsageEmbed[];
 }
-const dot = (f: number, status?: string) => (status && status !== "ok" ? "🔴" : f >= 0.9 ? "🔴" : f >= 0.7 ? "🟡" : "🟢");
+const clampUsedFraction = (raw: unknown, status?: string): number => {
+  if (raw === Number.POSITIVE_INFINITY) return 1;
+  if (raw === Number.NEGATIVE_INFINITY) return 0;
+  if (isFiniteNum(raw)) return Math.max(0, Math.min(1, raw));
+  return status && status !== "ok" ? 1 : 0;
+};
+const dotLeftPct = (leftPct: number, status?: string) => (status && status !== "ok" ? "🔴" : leftPct <= 10 ? "🔴" : leftPct <= 30 ? "🟡" : "🟢");
 const ts = (ms: number, style: "R" | "T" | "f") => `<t:${Math.floor(ms / 1000)}:${style}>`;
 const WIN = /\b(\d+\s*(?:hours?|hrs?|h|days?|d|weeks?|w|months?))\b/i;
 export function splitLabel(label: string, fallback = "Limit"): { name: string; window: string } {
@@ -278,7 +286,7 @@ function normalizeAg(u: UsageJson): { agAccounts: AgAccount[]; ag: AgGroup[]; ha
 }
 
 function formatProviderBody(provider: string, reports: Report[], caps: Capacity[], now: number, billing?: BillingConfig | null): string[] {
-  const note = AG_PROVIDERS[provider] ? " · from OMP (% used; agy CLI unavailable)" : "";
+  const note = AG_PROVIDERS[provider] ? " · from OMP (agy CLI unavailable)" : "";
   const out: string[] = [`-# ${reports.length} account${reports.length === 1 ? "" : "s"}${note}`];
   for (const r of reports) {
     const m = r.metadata ?? {};
@@ -292,13 +300,15 @@ function formatProviderBody(provider: string, reports: Report[], caps: Capacity[
     if (badge) extra.push(badge);
     out.push(`👤 ${who}${extra.length ? ` · ${extra.join(" · ")}` : ""}`);
     for (const l of dedupeLimits(r.limits ?? [])) {
-      const f = Math.max(0, Math.min(1, l.amount?.usedFraction ?? 0));
+      const used = clampUsedFraction(l.amount?.usedFraction, l.status);
+      const leftPct = Math.round((1 - used) * 100);
       // Owner 2026-11-05: bar in inline code so every segment has the same width; window + reset on an
       // indented second line so nothing wraps. "Claude 7 Day (Fable)" -> name "Claude (Fable)", window "7 Day".
+      // Owner 2026-12-21 (card bot-unify-usage-left-pct): every provider displays 100% left down to 0% left.
       const { name, window } = splitLabel(l.label ?? "limit", provider === "anthropic" ? "Claude" : /codex/.test(provider) ? "Codex" : providerName(provider));
       const win = limitWindow(l, name, window);
       const reset = l.window?.resetsAt && l.window.resetsAt > now ? `resets ${ts(l.window.resetsAt, "R")}` : "";
-      out.push(`${dot(f, l.status)} \`${bar(f * 100)}\` **${Math.round(f * 100)}%** ${md(name)}`);
+      out.push(`${dotLeftPct(leftPct, l.status)} \`${bar(leftPct)}\` **${leftPct}% left** ${md(name)}`);
       const sub = [md(win), reset].filter(Boolean).join(" · ");
       if (sub) out.push(`\u2003↳ ${sub}`);
     }
@@ -695,7 +705,7 @@ export function dashboardProviders(u: UsageJson, paused: Record<string, unknown>
     reports.forEach((r, i) => {
       const account = (r.metadata?.email ? redactEmail(r.metadata.email) : "") || `Account ${i + 1}`;
       for (const l of dedupeLimits(r.limits ?? [])) {
-        const f = Math.max(0, Math.min(1, l.amount?.usedFraction ?? 0));
+        const f = clampUsedFraction(l.amount?.usedFraction, l.status);
         const { name, window } = splitLabel(l.label ?? "limit", provider === "anthropic" ? "Claude" : /codex/.test(provider) ? "Codex" : providerName(provider));
         rows.push({ account, name, window: limitWindow(l, name, window), pct: Math.round(f * 100), status: l.status ?? "ok", resetsAt: l.window?.resetsAt ?? null });
       }

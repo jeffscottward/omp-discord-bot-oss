@@ -89,6 +89,10 @@
       "lines": 756
     },
     {
+      "path": "src/providers/usage.ts",
+      "lines": 752
+    },
+    {
       "path": "src/channels/fmclean.ts",
       "lines": 750
     },
@@ -99,10 +103,6 @@
     {
       "path": "src/core/effect-runtime.ts",
       "lines": 743
-    },
-    {
-      "path": "src/providers/usage.ts",
-      "lines": 742
     },
     {
       "path": "src/jobs/queue.ts",
@@ -240,7 +240,7 @@
     },
     "src/providers": {
       "modules": 15,
-      "lines": 2772
+      "lines": 2792
     },
     "src/router": {
       "modules": 10,
@@ -2917,7 +2917,7 @@
     {
       "path": "src/providers/limitwatch.ts",
       "cluster": "src/providers",
-      "lines": 276,
+      "lines": 286,
       "imports": [
         "src/ops/rigstats.ts"
       ],
@@ -3027,7 +3027,7 @@
     {
       "path": "src/providers/usage.ts",
       "cluster": "src/providers",
-      "lines": 742,
+      "lines": 752,
       "imports": [
         "src/ops/rigstats.ts",
         "src/providers/billing.ts"

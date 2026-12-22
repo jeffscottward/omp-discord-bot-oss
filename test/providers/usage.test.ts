@@ -29,8 +29,9 @@ describe("formatUsage", () => {
     expect(t).toContain("### ⚪ OpenAI Codex\n-# 2 accounts");
   });
   test("bars, percent, colour dot and relative reset time", () => {
-    expect(t).toContain(`🟢 `+"`▰▰▰▱▱▱▱▱▱▱`"+` **27%** Claude\n\u2003↳ 5 Hour · resets <t:${(now + 3_600_000) / 1000}:R>`);
-    expect(t).toContain("🔴");
+    expect(t).toContain(`🟢 `+"`▰▰▰▰▰▰▰▱▱▱`"+` **73% left** Claude\n\u2003↳ 5 Hour · resets <t:${(now + 3_600_000) / 1000}:R>`);
+    expect(t).toContain(`🔴 `+"`▰▱▱▱▱▱▱▱▱▱`"+` **5% left** Claude\n\u2003↳ 7 Day · resets <t:${(now + 7_200_000) / 1000}:R>`);
+    expect(t).toContain(`🟢 `+"`▰▰▰▰▰▰▰▰▰▰`"+` **100% left** Codex`);
   });
   test("plan, saved resets and stale data age", () => {
     expect(t).toContain("👤 rc\\* · plan pro · ✦ 2 saved resets · data 4d old");
@@ -189,12 +190,12 @@ describe("Antigravity quota groups from the antigravity CLI (card usage-antigrav
   });
   const t = formatUsage({ ...sample, signedIn: [{ provider: "anthropic" }, { provider: "antigravity-cli" }], antigravity: groups }, now);
   const sec = (n: number) => Math.floor(n / 1000);
-  test("same numbers as the CLI Models & Quota screen: remaining %, two decimals, Refreshes in, Disabled reason", () => {
+  test("same numbers as the CLI Models & Quota screen: remaining % left, two decimals, Refreshes in, Disabled reason", () => {
     expect(t).toContain("### 🔵 Google Antigravity\n-# Models & Quota from the antigravity CLI · each model group has its own quota\n**GEMINI MODELS**");
-    expect(t).toContain(`🔴 \`▱▱▱▱▱▱▱▱▱▱\` **0.00%** Weekly Limit Remaining\n\u2003↳ Refreshes in 130h 1m · <t:${sec(Date.parse(reset))}:f>`);
-    expect(t).toContain("⏸️ Five Hour Limit Remaining\n\u2003↳ Disabled: You have hit your weekly limit, the 5-hour limit does not currently apply. Your weekly limit will fully refresh in 5 days.\n**CLAUDE AND GPT MODELS**");
-    expect(t).toContain(`🟢 \`▰▰▰▰▰▰▰▰▰▰\` **99.00%** Weekly Limit Remaining`);
-    expect(t).toContain(`**98.70%** Five Hour Limit Remaining\n\u2003↳ Refreshes in 4h 39m`);
+    expect(t).toContain(`🔴 \`▱▱▱▱▱▱▱▱▱▱\` **0.00% left** Weekly Limit\n\u2003↳ Refreshes in 130h 1m · <t:${sec(Date.parse(reset))}:f>`);
+    expect(t).toContain("⏸️ Five Hour Limit\n\u2003↳ Disabled: You have hit your weekly limit, the 5-hour limit does not currently apply. Your weekly limit will fully refresh in 5 days.\n**CLAUDE AND GPT MODELS**");
+    expect(t).toContain(`🟢 \`▰▰▰▰▰▰▰▰▰▰\` **99.00% left** Weekly Limit`);
+    expect(t).toContain(`**98.70% left** Five Hour Limit\n\u2003↳ Refreshes in 4h 39m`);
   });
   test("a signed-in Antigravity account is not listed again as 'no usage data'", () => {
     expect(t).not.toContain("quota not reported by OMP");
@@ -209,7 +210,7 @@ describe("Antigravity quota groups from the antigravity CLI (card usage-antigrav
     const many = Array.from({ length: 40 }, () => sample.reports[0]!);
     const t3 = formatUsage({ ...sample, reports: many, antigravity: groups }, now);
     expect(t3).toContain("… (shortened)");
-    expect(t3).toContain("**98.70%** Five Hour Limit Remaining");
+    expect(t3).toContain("**98.70% left** Five Hour Limit");
     expect(t3.length).toBeLessThanOrEqual(1990);
   });
   test("only Antigravity data: no 'No usage reports' line", () => {
@@ -255,9 +256,9 @@ describe("multiple Antigravity accounts (card discord-usage-both-antigravity)", 
     );
     expect(t).toContain("### 🔵 Google Antigravity\n-# 2 accounts · Models & Quota from the antigravity CLI");
     expect(t).toContain("👤 js\\*7@\\*");
-    expect(t).toContain("**84.62%** Weekly Limit Remaining");
+    expect(t).toContain("**84.62% left** Weekly Limit");
     expect(t).toContain("👤 rc\\*r@\\*");
-    expect(t).toContain("**74.88%** Weekly Limit Remaining");
+    expect(t).toContain("**74.88% left** Weekly Limit");
     expect(t).not.toContain("quota not reported by OMP");
     expect(t.length).toBeLessThanOrEqual(1990);
   });
@@ -412,7 +413,7 @@ describe("formatUsageMessage per-provider embeds (card usage-report-shortened-co
   });
 
   test("clipUsageMessage enforces 4096 per-embed description cap and 5900 total water-filling without breaking Markdown", () => {
-    const barLine = "🔴 `▰▰▰▰▰▰▰▰▰▰` **100%** Codex";
+    const barLine = "🔴 `▱▱▱▱▱▱▱▱▱▱` **0% left** Codex";
     const huge = Array.from({ length: 200 }, () => barLine).join("\n");
     const clipped = clipUsageMessage({
       content: "📊 **AI usage**",
@@ -462,8 +463,8 @@ describe("formatUsageMessage per-provider embeds (card usage-report-shortened-co
       {
         content: "ok",
         embeds: [
-          { title: "Provider Alpha", description: "🔴 `▰▰▰▰▰▰▰▰▰▰` **100%** Very Long First Line" },
-          { title: "Provider Beta", description: "🔴 `▰▰▰▰▰▰▰▰▰▰` **100%** Very Long First Line" },
+          { title: "Provider Alpha", description: "🔴 `▱▱▱▱▱▱▱▱▱▱` **0% left** Very Long First Line" },
+          { title: "Provider Beta", description: "🔴 `▱▱▱▱▱▱▱▱▱▱` **0% left** Very Long First Line" },
         ],
       },
       20,
@@ -482,7 +483,7 @@ describe("formatUsageMessage per-provider embeds (card usage-report-shortened-co
     expect(embedTotalChars(partialSingle.embeds)).toBeLessThanOrEqual(8);
 
     // maxTotal > 6000 is clamped to Discord's 6000 hard cap; NaN falls back to MAX_USAGE_EMBED_CHARS; 0 yields empty embeds
-    const barLine = "🔴 `▰▰▰▰▰▰▰▰▰▰` **100%** Codex";
+    const barLine = "🔴 `▱▱▱▱▱▱▱▱▱▱` **0% left** Codex";
     const twoHuge = {
       content: "ok",
       embeds: [
@@ -558,15 +559,15 @@ describe("Antigravity deduplication & fallback (card usage-antigravity-discrepan
     ]);
     const agEmbed = msg.embeds[2]!.description!;
     expect(agEmbed).toContain("Models & Quota from the antigravity CLI");
-    expect(agEmbed).toContain("**85.51%** Weekly Limit Remaining");
-    expect(agEmbed).toContain("**91.71%** Five Hour Limit Remaining");
-    expect(agEmbed).toContain("**0.00%** Weekly Limit Remaining");
+    expect(agEmbed).toContain("**85.51% left** Weekly Limit");
+    expect(agEmbed).toContain("**91.71% left** Five Hour Limit");
+    expect(agEmbed).toContain("**0.00% left** Weekly Limit");
     expect(agEmbed).not.toContain("Claude & GPT (shared)");
 
     // Plain-text formatUsage also emits exactly one Google Antigravity section
     const txt = formatUsage(u, now);
     expect(txt.match(/### 🔵 Google Antigravity/g)?.length).toBe(1);
-    expect(txt).toContain("**85.51%** Weekly Limit Remaining");
+    expect(txt).toContain("**85.51% left** Weekly Limit");
     expect(txt).not.toContain("Claude & GPT (shared)");
   });
 
@@ -576,7 +577,7 @@ describe("Antigravity deduplication & fallback (card usage-antigravity-discrepan
       now,
     );
     expect(msg.embeds.filter((e) => e.title === "🔵 Google Antigravity").length).toBe(1);
-    expect(msg.embeds.at(-1)!.description).toContain("**85.51%** Weekly Limit Remaining");
+    expect(msg.embeds.at(-1)!.description).toContain("**85.51% left** Weekly Limit");
   });
 
   test("falls back to OMP google-antigravity when agy CLI is unavailable, empty, or unrenderable, without duplicating quiet antigravity-cli", () => {
@@ -594,7 +595,9 @@ describe("Antigravity deduplication & fallback (card usage-antigravity-discrepan
     expect(agEmbeds.length).toBe(1);
     expect(msg.embeds.some((e) => e.title === "Signed in, no usage data")).toBe(false);
     const desc = agEmbeds[0]!.description!;
-    expect(desc).toContain("from OMP (% used; agy CLI unavailable)");
+    expect(desc).toContain("from OMP (agy CLI unavailable)");
+    expect(desc).not.toContain("% used");
+    expect(desc).toContain("🔴 `▱▱▱▱▱▱▱▱▱▱` **0% left** Claude & GPT (shared)");
     // Duplicate sharedGroup (anthropic + openai) collapsed into one line
     expect(desc.match(/Claude & GPT \(shared\)/g)?.length).toBe(1);
     expect(desc).toContain("\u2003↳ Weekly · resets ");
@@ -668,7 +671,8 @@ describe("Antigravity deduplication & fallback (card usage-antigravity-discrepan
       now,
     );
     expect(msg.embeds.length).toBe(1);
-    expect(msg.embeds[0]!.description).toContain("from OMP (% used; agy CLI unavailable)");
+    expect(msg.embeds[0]!.description).toContain("from OMP (agy CLI unavailable)");
+    expect(msg.embeds[0]!.description).toContain("🟢 `▰▰▰▰▰▰▰▰▱▱` **75% left** Claude & GPT");
     expect(msg.embeds[0]!.description).not.toContain("NaN");
   });
 
@@ -684,5 +688,184 @@ describe("Antigravity deduplication & fallback (card usage-antigravity-discrepan
     expect(msg.embeds.length).toBe(1);
     expect(msg.embeds[0]!.title).toBe("Signed in, no usage data");
     expect(msg.embeds[0]!.description).toBe("🔵 Google Antigravity · 2 accounts · quota not reported by OMP");
+  });
+});
+
+describe("unified 100% -> 0% left scale across all providers (card bot-unify-usage-left-pct)", () => {
+  test("mixed providers (Anthropic, Codex, Antigravity, Boat) all move in the same 100% -> 0% left direction", () => {
+    const msg = formatUsageMessage(
+      {
+        generatedAt: now,
+        reports: [
+          {
+            provider: "anthropic",
+            fetchedAt: now,
+            metadata: { email: "a*1@*" },
+            limits: [
+              { label: "Claude 7 Day", status: "ok", amount: { usedFraction: 0 } },
+              { label: "Claude 7 Day (Fable)", status: "exhausted", amount: { usedFraction: 1 } },
+            ],
+          },
+          {
+            provider: "openai-codex",
+            fetchedAt: now,
+            metadata: { email: "c*1@*" },
+            limits: [
+              { label: "30 days", status: "ok", amount: { usedFraction: 0 } },
+              { label: "7 days", status: "ok", amount: { usedFraction: 1 } },
+            ],
+          },
+          {
+            provider: "boat",
+            fetchedAt: now,
+            metadata: { email: "b*1@*" },
+            limits: [{ label: "Daily", status: "ok", amount: { usedFraction: 0.4 } }],
+          },
+        ],
+        antigravityAccounts: [
+          {
+            label: "ag*1@*",
+            groups: [
+              {
+                name: "Gemini Models",
+                buckets: [
+                  { name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: 1 },
+                  { name: "Five Hour Limit Remaining", window: "5h", remaining_fraction: 0 },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      now,
+    );
+    const byTitle = new Map(msg.embeds.map((e) => [e.title, e.description ?? ""]));
+    // 0% used -> 100% left (full bar, green dot); 100% used -> 0% left (empty bar, red dot)
+    expect(byTitle.get("🟠 Anthropic (Claude)")).toContain("🟢 `▰▰▰▰▰▰▰▰▰▰` **100% left** Claude");
+    expect(byTitle.get("🟠 Anthropic (Claude)")).toContain("🔴 `▱▱▱▱▱▱▱▱▱▱` **0% left** Claude (Fable)");
+    expect(byTitle.get("⚪ OpenAI Codex")).toContain("🟢 `▰▰▰▰▰▰▰▰▰▰` **100% left** Codex");
+    expect(byTitle.get("⚪ OpenAI Codex")).toContain("🔴 `▱▱▱▱▱▱▱▱▱▱` **0% left** Codex");
+    expect(byTitle.get("⚫ Boat")).toContain("🟢 `▰▰▰▰▰▰▱▱▱▱` **60% left** Daily");
+    expect(byTitle.get("🔵 Google Antigravity")).toContain("🟢 `▰▰▰▰▰▰▰▰▰▰` **100.00% left** Weekly Limit");
+    expect(byTitle.get("🔵 Google Antigravity")).toContain("🔴 `▱▱▱▱▱▱▱▱▱▱` **0.00% left** Five Hour Limit");
+    const allText = [msg.content, ...msg.embeds.flatMap((e) => [e.title ?? "", e.description ?? ""])].join("\n");
+    expect(allText).not.toContain("% used");
+    expect(balancedLines(allText)).toEqual([]);
+  });
+
+  test("dot color, bar, and rounded percentage agree at exact 10% and 30% left boundaries", () => {
+    const msg = formatUsageMessage(
+      {
+        generatedAt: now,
+        reports: [
+          {
+            provider: "anthropic",
+            fetchedAt: now,
+            metadata: { email: "b*1@*" },
+            limits: [
+              // used=0.7 -> 1-0.7=0.30000000000000004 (IEEE-754 drift) -> 30% left -> yellow
+              { label: "At 30", status: "ok", amount: { usedFraction: 0.7 } },
+              // used=0.696 -> rounds to 30% left -> must still be yellow (dot agrees with displayed 30%)
+              { label: "Round 30", status: "ok", amount: { usedFraction: 0.696 } },
+              // used=0.69 -> 31% left -> green
+              { label: "At 31", status: "ok", amount: { usedFraction: 0.69 } },
+              // used=0.9 -> 10% left -> red
+              { label: "At 10", status: "ok", amount: { usedFraction: 0.9 } },
+              // used=0.896 -> rounds to 10% left -> must still be red (dot agrees with displayed 10%)
+              { label: "Round 10", status: "ok", amount: { usedFraction: 0.896 } },
+              // used=0.89 -> 11% left -> yellow
+              { label: "At 11", status: "ok", amount: { usedFraction: 0.89 } },
+            ],
+          },
+        ],
+        antigravity: [
+          {
+            name: "Boundary",
+            buckets: [
+              { name: "Ag30", remaining_fraction: 0.3 },
+              { name: "Ag30Round", remaining_fraction: 0.30004 },
+              { name: "Ag3001", remaining_fraction: 0.3001 },
+              { name: "Ag10", remaining_fraction: 0.1 },
+              { name: "Ag10Round", remaining_fraction: 0.10004 },
+              { name: "Ag1001", remaining_fraction: 0.1001 },
+            ],
+          },
+        ],
+      },
+      now,
+    );
+    const ant = msg.embeds[0]!.description!;
+    expect(ant).toContain("🟡 `▰▰▰▱▱▱▱▱▱▱` **30% left** At 30");
+    expect(ant).toContain("🟡 `▰▰▰▱▱▱▱▱▱▱` **30% left** Round 30");
+    expect(ant).toContain("🟢 `▰▰▰▱▱▱▱▱▱▱` **31% left** At 31");
+    expect(ant).toContain("🔴 `▰▱▱▱▱▱▱▱▱▱` **10% left** At 10");
+    expect(ant).toContain("🔴 `▰▱▱▱▱▱▱▱▱▱` **10% left** Round 10");
+    expect(ant).toContain("🟡 `▰▱▱▱▱▱▱▱▱▱` **11% left** At 11");
+
+    const ag = msg.embeds[1]!.description!;
+    expect(ag).toContain("🟡 `▰▰▰▱▱▱▱▱▱▱` **30.00% left** Ag30");
+    expect(ag).toContain("🟡 `▰▰▰▱▱▱▱▱▱▱` **30.00% left** Ag30Round");
+    expect(ag).toContain("🟢 `▰▰▰▱▱▱▱▱▱▱` **30.01% left** Ag3001");
+    expect(ag).toContain("🔴 `▰▱▱▱▱▱▱▱▱▱` **10.00% left** Ag10");
+    expect(ag).toContain("🔴 `▰▱▱▱▱▱▱▱▱▱` **10.00% left** Ag10Round");
+    expect(ag).toContain("🟡 `▰▱▱▱▱▱▱▱▱▱` **10.01% left** Ag1001");
+  });
+
+  test("handles non-finite and out-of-range usedFraction safely without fail-open on exhausted rows", () => {
+    const msg = formatUsageMessage(
+      {
+        generatedAt: now,
+        reports: [
+          {
+            provider: "anthropic",
+            fetchedAt: now,
+            metadata: { email: "e*1@*" },
+            limits: [
+              { label: "PosInf", status: "ok", amount: { usedFraction: Number.POSITIVE_INFINITY } },
+              { label: "NegInf", status: "ok", amount: { usedFraction: Number.NEGATIVE_INFINITY } },
+              { label: "Over", status: "ok", amount: { usedFraction: 1.5 } },
+              { label: "Under", status: "ok", amount: { usedFraction: -0.5 } },
+              { label: "NanExhausted", status: "exhausted", amount: { usedFraction: Number.NaN } },
+              { label: "MissingExhausted", status: "exhausted" },
+              { label: "NanOk", status: "ok", amount: { usedFraction: Number.NaN } },
+            ],
+          },
+        ],
+      },
+      now,
+    );
+    const desc = msg.embeds[0]!.description!;
+    expect(desc).not.toContain("NaN");
+    expect(desc).toContain("🔴 `▱▱▱▱▱▱▱▱▱▱` **0% left** PosInf");
+    expect(desc).toContain("🟢 `▰▰▰▰▰▰▰▰▰▰` **100% left** NegInf");
+    expect(desc).toContain("🔴 `▱▱▱▱▱▱▱▱▱▱` **0% left** Over");
+    expect(desc).toContain("🟢 `▰▰▰▰▰▰▰▰▰▰` **100% left** Under");
+    expect(desc).toContain("🔴 `▱▱▱▱▱▱▱▱▱▱` **0% left** NanExhausted");
+    expect(desc).toContain("🔴 `▱▱▱▱▱▱▱▱▱▱` **0% left** MissingExhausted");
+    expect(desc).toContain("🟢 `▰▰▰▰▰▰▰▰▰▰` **100% left** NanOk");
+  });
+
+  test("normalizes Antigravity bucket labels before Markdown escaping (including bare Remaining and disabled rows)", () => {
+    const msg = formatUsageMessage(
+      {
+        generatedAt: now,
+        antigravity: [
+          {
+            name: "Models",
+            buckets: [
+              { name: "Remaining", remaining_fraction: 0.5 },
+              { name: "  Weekly_Quota Remaining  ", remaining_fraction: 0.8 },
+              { name: "Five Hour Limit Remaining", disabled: true, description: "Weekly hit" },
+            ],
+          },
+        ],
+      },
+      now,
+    );
+    const desc = msg.embeds[0]!.description!;
+    expect(desc).toContain("🟢 `▰▰▰▰▰▱▱▱▱▱` **50.00% left** Limit");
+    expect(desc).toContain("🟢 `▰▰▰▰▰▰▰▰▱▱` **80.00% left** Weekly\\_Quota");
+    expect(desc).toContain("⏸️ Five Hour Limit\n\u2003↳ Disabled: Weekly hit");
+    expect(balancedLines(desc)).toEqual([]);
   });
 });

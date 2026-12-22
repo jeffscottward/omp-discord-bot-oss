@@ -112,3 +112,23 @@ test("dashboardProviders: suppresses duplicate OMP google-antigravity when agy C
   });
   expect(quietOnly.providers.map((p) => [p.id, p.accounts])).toEqual([["antigravity-cli", 2]]);
 });
+
+test("dashboardProviders: guards non-finite usedFraction without emitting NaN while preserving % used schema", () => {
+  const d = dashboardProviders({
+    generatedAt: 20,
+    reports: [
+      {
+        provider: "anthropic",
+        metadata: { email: "ab@x.io" },
+        limits: [
+          { label: "Claude 7 Day", status: "exhausted", amount: { usedFraction: Number.NaN } },
+          { label: "Claude 5 Hour", status: "ok", amount: { usedFraction: Number.POSITIVE_INFINITY } },
+          { label: "Claude Extra", status: "ok", amount: { usedFraction: Number.NaN } },
+        ],
+      },
+    ],
+  });
+  const rows = d.providers[0]!.rows;
+  expect(rows.map((r) => r.pct)).toEqual([100, 100, 0]);
+  expect(Number.isFinite(d.providers[0]!.worstPct)).toBe(true);
+});
