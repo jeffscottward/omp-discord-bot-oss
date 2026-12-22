@@ -14,7 +14,7 @@ import { redactKnownSecrets, secretValues } from "../../src/security/secrets.ts"
 import { APPROVAL_TTL_MS, cancelEntry, createEntry, hashEntry, movePending, readEntry, readReceipt, type Entry } from "../../gate/queue.ts";
 import { gitSubcommand } from "../../gate/cli.ts";
 
-const BOT = "1450000000012582912";
+const BOT = "1450000000016777216";
 const owner = { authorId: OWNER_ID, isBot: false, isWebhook: false, isSystem: false, botUserId: BOT };
 describe("provenance", () => {
   test("only the owner's own non-bot, non-webhook, non-system message is owner", () => {

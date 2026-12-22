@@ -4,26 +4,26 @@
 
 ## Summary
 
-- **Source modules:** 227
-- **Internal dependency edges:** 637
+- **Source modules:** 228
+- **Internal dependency edges:** 643
 - **Circular dependency SCCs:** 0
-- **Files > 500 lines:** 46
+- **Files > 500 lines:** 47
 
 ## Domain Clusters
 
 | Cluster | Modules | Total Lines |
 |---|---:|---:|
-| `src` | 5 | 10663 |
+| `src` | 5 | 10664 |
 | `src/ask` | 21 | 6775 |
-| `src/board` | 25 | 9100 |
+| `src/board` | 25 | 9530 |
 | `src/channels` | 12 | 3100 |
 | `src/core` | 5 | 3902 |
-| `src/format` | 18 | 3939 |
+| `src/format` | 19 | 5475 |
 | `src/jobs` | 25 | 8013 |
 | `src/machines` | 9 | 4493 |
 | `src/main` | 8 | 2333 |
 | `src/mirror` | 12 | 3462 |
-| `src/ops` | 16 | 4004 |
+| `src/ops` | 16 | 4032 |
 | `src/pfeed` | 10 | 1729 |
 | `src/providers` | 15 | 2792 |
 | `src/router` | 10 | 3605 |
@@ -47,9 +47,9 @@ None (0 strongly connected components of size > 1).
 | `src/ask/ask.ts` | 15 | 5 | 1090 |
 | `src/router/router.ts` | 15 | 4 | 903 |
 | `src/board/masterqueue-types.ts` | 11 | 5 | 315 |
-| `src/core/redact.ts` | 9 | 1 | 679 |
+| `src/core/redact.ts` | 11 | 1 | 679 |
+| `src/security/secrets.ts` | 10 | 1 | 76 |
 | `src/mirror/hostlabel.ts` | 9 | 1 | 73 |
-| `src/security/secrets.ts` | 9 | 1 | 76 |
 | `src/board/needsyou.ts` | 8 | 5 | 957 |
 | `src/core/model-resolver.ts` | 8 | 0 | 632 |
 | `src/jobs/heartbeat.ts` | 8 | 6 | 659 |
@@ -60,11 +60,11 @@ None (0 strongly connected components of size > 1).
 
 | Module | Fan-Out | Fan-In | Lines |
 |---|---:|---:|---:|
-| `src/main.ts` | 149 | 0 | 9239 |
+| `src/main.ts` | 149 | 0 | 9240 |
 | `src/board/masterqueue-render.ts` | 20 | 1 | 818 |
 | `src/mirror/mirror.ts` | 17 | 2 | 1758 |
+| `src/format/outbound.ts` | 13 | 3 | 620 |
 | `src/http.ts` | 13 | 3 | 713 |
-| `src/format/outbound.ts` | 12 | 3 | 619 |
 | `src/jobs/omp.ts` | 12 | 3 | 1355 |
 | `src/board/stackqueue.ts` | 11 | 2 | 410 |
 | `src/main/menus.ts` | 11 | 1 | 367 |
@@ -80,12 +80,14 @@ None (0 strongly connected components of size > 1).
 
 | Module | Lines |
 |---|---:|
-| `src/main.ts` | 9239 |
+| `src/main.ts` | 9240 |
 | `src/mirror/mirror.ts` | 1758 |
+| `src/format/devicecodes.ts` | 1535 |
 | `src/jobs/omp.ts` | 1355 |
 | `src/jobs/jobqueue.ts` | 1165 |
 | `src/channels/cleanup.ts` | 1162 |
 | `src/ask/ask.ts` | 1090 |
+| `src/board/finishedjobs.ts` | 1089 |
 | `src/core/session-store.ts` | 1023 |
 | `src/board/needsyou.ts` | 957 |
 | `src/board/ownerprompts.ts` | 953 |
@@ -110,12 +112,11 @@ None (0 strongly connected components of size > 1).
 | `src/http.ts` | 713 |
 | `src/machines/router.machine.ts` | 694 |
 | `src/core/redact.ts` | 679 |
-| `src/board/finishedjobs.ts` | 659 |
 | `src/jobs/heartbeat.ts` | 659 |
 | `src/format/reportwidgets.ts` | 641 |
 | `src/skilleval/grader.ts` | 639 |
 | `src/core/model-resolver.ts` | 632 |
-| `src/format/outbound.ts` | 619 |
+| `src/format/outbound.ts` | 620 |
 | `src/machines/card-lifecycle.machine.ts` | 603 |
 | `src/board/mainblocker.ts` | 597 |
 | `src/config.ts` | 559 |
@@ -129,7 +130,7 @@ None (0 strongly connected components of size > 1).
 
 ## Python Control Plane (`scripts/` + `kit/bin/`)
 
-- **Python modules (deduped):** 77 (67569 lines)
+- **Python modules (deduped):** 77 (67704 lines)
 - **Internal import edges:** 163 (119 top-level, 44 lazy)
 - **Top-level circular dependency SCCs:** 0
 - **Function-local lazy cycle SCCs:** 1
@@ -157,4 +158,4 @@ None (0 strongly connected components of size > 1).
 | `scripts/fm_autogrind_text.py` | 1707 |
 | `scripts/fm_outcomes.py` | 1564 |
 | `scripts/fm-boat-worker` | 1543 |
-| `scripts/fm-spawn` | 1505 |
+| `scripts/fm-spawn` | 1509 |

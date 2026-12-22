@@ -198,6 +198,10 @@ FALLBACK_DELAYS = [float(x) for x in (os.environ.get("FM_SPAWN_FALLBACK_DELAYS")
 
 NOTIFY = os.environ.get("FM_SPAWN_NOTIFY") or os.path.join(HOME, ".local/bin/omp-notify")
 
+SYSTEMD_RUN = os.environ.get("FM_SPAWN_SYSTEMD_RUN") or ("/usr/bin/systemd-run" if os.path.exists("/usr/bin/systemd-run") else "systemd-run")
+
+SYSTEMCTL = os.environ.get("FM_SPAWN_SYSTEMCTL") or ("/usr/bin/systemctl" if os.path.exists("/usr/bin/systemctl") else "systemctl")
+
 # Card area -> stack. Same as DEFAULT_STACKS[].areas in src/router.ts (test/fm-spawn.test.ts checks they match).
 STACK_AREAS = {
     "trading": ["trading"],

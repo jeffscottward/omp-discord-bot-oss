@@ -146,7 +146,7 @@ export function isClarification(text: string): boolean {
   return /\?\s*$/.test(t) || /^(?:what|which|why|how|who|where|when|wait what)\b/i.test(t);
 }
 
-// Owner 2026-10-31 (FIRSTMATE live case, msg 1450000000327155712): a reply that puts the question off ("Remind me
+// Owner 2026-10-31 (FIRSTMATE live case, msg 1450000000331350016): a reply that puts the question off ("Remind me
 // to test this later after an idle restart", "not now", "ask me again Monday") is a deferral, not an answer. The
 // voice-call test menu was stopped 3 times by its own deferral. A deferral leaves the question open like asking back.
 const DEFER =
@@ -155,7 +155,7 @@ const DEFER =
 /** A button label that is itself a deferral ("⏳ Test later", "Not now"); "❌ Not yet fixed" is a result. */
 const DEFER_LABEL = /^\W*(?:(?:test|try|check|decide|answer|ask(?: me)?|remind me|maybe|do (?:it|this))\s+)?later\b|^\W*(?:not now|remind me\b|ask me (?:again|later)|snooze)/i;
 
-// Owner 2026-10-31 (card reask-retest-defer, msg 1450000000331350016): "Maybe it's been restarted now. I have to
+// Owner 2026-10-31 (card reask-retest-defer, msg 1450000000335544320): "Maybe it's been restarted now. I have to
 // test it again. I'm not sure" is an unsure retest, not an answer. These phrases count anywhere in the reply.
 const RETEST =
   /\b(?:(?:have|need|got) to (?:re-?test|test|try|check)(?: (?:it|this|that))?(?: (?:again|once more))|(?:re-?test|test|try|check) (?:it |this |that )?again|maybe (?:it'?s|it has|it) (?:been|was) restarted|i'?m not sure|not sure yet|i don'?t know yet|^\W*not sure\b|let me know (?:if|when|once|whether)|i would answer(?: (?:this|that|it))?,? but|i'?ll (?:answer|try|test)(?: (?:it|this|that))? (?:when|once|after|later))\b/i;
@@ -228,7 +228,7 @@ export function isGoBack(text: string): boolean {
   return GO_BACK.test(text.replace(/[\u2018\u2019]/g, "'").replace(/^\s*(?:✏️\s*)?other:\s*/i, "").trim());
 }
 
-// Card bot-reask-false-match (2026-11-02, msg 1450000000373293056): a new RSP-leg question matched the answered
+// Card bot-reask-false-match (2026-11-02, msg 1450000000377487360): a new RSP-leg question matched the answered
 // "short SPY" question twice. Both share the pair words (RSP, SPY, leg, copy, size). Two guards:
 // 1. A question that says it is new or separate ("New question (not the SPY short)", "separate from the approved …")
 //    is never a re-ask: the asking session already knows the earlier answer does not cover it.

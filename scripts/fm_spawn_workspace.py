@@ -2,6 +2,7 @@
 import contextlib
 import argparse
 import fcntl
+import itertools
 import json
 import os
 import re
@@ -444,18 +445,148 @@ def adopted_update(fn, *, deps):
         os.replace(deps.ADOPTED + ".tmp", deps.ADOPTED)
         return data
 
+_WAITER_UNIT_SEQ = itertools.count(1)
+
+_WAITER_ENV_KEYS = (
+    "HOME", "PATH",
+    "XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR",
+    "HERDR_SOCKET_PATH", "HERDR_BIN",
+    "OMP_BOT_HTTP_PORT", "OMP_BOT_STACKS", "OMP_BOT_STATE_DIR", "OMP_BOT_CONFIG",
+    "OMP_NOTIFY_TRANSPORT", "OMP_NOTIFY_CHANNEL",
+    "FM_SPAWN_STATE", "FM_SPAWN_AGENTS", "FM_SPAWN_POST_URL",
+    "FM_SPAWN_STACKJOB_URL", "FM_SPAWN_CHANNEL_WAIT_S",
+    "FM_SPAWN_FALLBACK_DELAYS", "FM_SPAWN_FAST",
+    "FM_SPAWN_HERDR", "FM_SPAWN_FM", "FM_SPAWN_NOTIFY",
+)
+
+def _seccomp_mode(status_path="/proc/self/status", *, deps):
+    """Read Linux /proc/self/status Seccomp mode (0=off, 1=strict, 2=filter). Returns 0 when unavailable."""
+    try:
+        with open(status_path, "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if line.startswith("Seccomp:"):
+                    val = int(line.split(":", 1)[1].strip())
+                    return val if val in (0, 1, 2) else 0
+    except (OSError, ValueError):
+        pass
+    return 0
+
+def _systemd_waiter_cmd(cmd, log_path, pane, *, env=None, deps):
+    """Build a `systemd-run --user` command so `--await-channel` runs at Seccomp=0 under `systemd --user`.
+    Returns None if `cmd` is empty or `log_path` is not a safe normalized file path."""
+    if not cmd or not isinstance(log_path, str) or not log_path.strip():
+        return None
+    if any(c in log_path for c in ("\x00", "\n", "\r")):
+        return None
+    try:
+        abs_log = re.sub(r"^/+", "/", os.path.normpath(os.path.abspath(log_path)))
+    except OSError:
+        return None
+    if any(c in abs_log for c in ("\x00", "\n", "\r")) or os.path.isdir(abs_log):
+        return None
+    safe_pane = re.sub(r"[^A-Za-z0-9_-]+", "-", str(pane or "")).strip("-")[:48] or "pane"
+    unit = f"fm-spawn-waiter-{safe_pane}-{os.getpid()}-{time.monotonic_ns()}-{next(_WAITER_UNIT_SEQ)}"
+    desc = f"fm-spawn channel waiter ({safe_pane})"
+    wait_s = getattr(deps, "CHANNEL_WAIT_S", 120) or 0
+    fb_s = sum(getattr(deps, "FALLBACK_DELAYS", ()) or ())
+    runtime_max = max(600, int(wait_s + fb_s + 600))
+    sd_bin = getattr(deps, "SYSTEMD_RUN", None) or ("/usr/bin/systemd-run" if os.path.exists("/usr/bin/systemd-run") else "systemd-run")
+    wd_args = []
+    try:
+        cwd = re.sub(r"^/+", "/", os.path.normpath(os.getcwd()))
+        if cwd and not any(c in cwd for c in ("\x00", "\n", "\r")) and os.path.isdir(cwd):
+            wd_args = [f"--working-directory={cwd}"]
+    except OSError:
+        pass
+    src_env = os.environ if env is None else env
+    env_args = ["--setenv=PYTHONUTF8=1"]
+    for k in _WAITER_ENV_KEYS:
+        v = src_env.get(k)
+        if not v or any(c in v for c in ("\x00", "\n", "\r")):
+            continue
+        if k == "HERDR_SOCKET_PATH" and ("/fm-spawn/isolated/" in v or "/fm-isolate" in v):
+            continue
+        env_args.append(f"--setenv={k}={v}")
+    return [
+        sd_bin,
+        "--user",
+        "--quiet",
+        "--collect",
+        "--expand-environment=no",
+        f"--unit={unit}",
+        f"--description={desc}",
+        "-p", "Type=exec",
+        "-p", "KillMode=control-group",
+        "-p", "StandardInput=null",
+        "-p", f"RuntimeMaxSec={runtime_max}",
+        "-p", f"StandardOutput=append:{abs_log}",
+        "-p", f"StandardError=append:{abs_log}",
+        *wd_args,
+        *env_args,
+        "--",
+        *cmd,
+    ]
+
 def start_waiter(pane, label, stack, card=None, task=None, rig_reason=None, *, deps):
     # FM_SPAWN_NO_WAITER=1: tests (test_fm_boat, test_fm_isolate) set it, but it was never read, so every test start
     # left a detached 120 s --await-channel process behind (found by card lane-auto-group-switch).
     if deps.CHANNEL_WAIT_S <= 0 or os.environ.get("FM_SPAWN_NO_WAITER") == "1":
         return
-    cmd = [sys.executable, deps.SELF, "--await-channel", pane, "--label", label, "--stack", stack]
-    cmd += (["--card", card] if card else []) + (["--task", task] if task else [])
+    cmd = [sys.executable, deps.SELF, "--await-channel", pane, f"--label={label}", "--stack", stack]
+    cmd += ([f"--card={card}"] if card else []) + ([f"--task={task}"] if task else [])
     rr = _call(deps, "_clean_rig_reason", _clean_rig_reason, rig_reason)
     cmd += ([f"--rig-reason={rr}"] if rr else [])
-    os.makedirs(deps.STATE, exist_ok=True)
-    with open(deps.LOG, "a") as lf:
-        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=lf, stderr=lf, start_new_session=True)
+    try:
+        os.makedirs(deps.STATE, exist_ok=True)
+    except OSError:
+        pass
+    # Card fm-spawn-await-channel-seccomp-enosys: when fm-spawn runs inside OMP bash (Seccomp=2 USER_NOTIF),
+    # a Popen child inherits the seccomp filter and hits ENOSYS once the parent OMP exits. Escape via systemd-run.
+    seccomp = _call(deps, "_seccomp_mode", _seccomp_mode)
+    if seccomp > 0:
+        if os.environ.get("DBUS_SESSION_BUS_ADDRESS") == "disabled:":
+            deps.log(f"channel: waiter systemd-run skipped for {pane} (seccomp={seccomp}): user bus disabled; falling back to Popen")
+        else:
+            sd_cmd = _call(deps, "_systemd_waiter_cmd", _systemd_waiter_cmd, cmd, deps.LOG, pane)
+            if sd_cmd is None:
+                deps.log(f"channel: waiter systemd-run skipped for {pane} (seccomp={seccomp}): unsafe log path; falling back to Popen")
+            else:
+                try:
+                    log_dir = os.path.dirname(os.path.abspath(deps.LOG))
+                    if log_dir:
+                        os.makedirs(log_dir, exist_ok=True)
+                except OSError:
+                    pass
+                try:
+                    r = subprocess.run(sd_cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
+                    if r.returncode == 0:
+                        return
+                    detail = " ".join((r.stderr or r.stdout or "").split())[:200]
+                    deps.log(f"channel: waiter systemd-run failed for {pane} (seccomp={seccomp}, rc={r.returncode}): {detail or 'no output'}; falling back to Popen")
+                except subprocess.TimeoutExpired:
+                    unit_arg = next((a.split("=", 1)[1] for a in sd_cmd if a.startswith("--unit=")), None)
+                    if unit_arg:
+                        sctl = getattr(deps, "SYSTEMCTL", None) or ("/usr/bin/systemctl" if os.path.exists("/usr/bin/systemctl") else "systemctl")
+                        try:
+                            subprocess.run([sctl, "--user", "stop", unit_arg], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=3)
+                        except (OSError, subprocess.SubprocessError):
+                            pass
+                    deps.log(f"channel: waiter systemd-run timed out for {pane} (seccomp={seccomp}) after 15s; falling back to Popen")
+                except (OSError, subprocess.SubprocessError) as e:
+                    deps.log(f"channel: waiter systemd-run failed for {pane} (seccomp={seccomp}): {e}; falling back to Popen")
+    lf = None
+    try:
+        log_dir = os.path.dirname(os.path.abspath(deps.LOG))
+        if log_dir:
+            os.makedirs(log_dir, exist_ok=True)
+        lf = open(deps.LOG, "a")
+    except OSError as e:
+        deps.log(f"channel: waiter log open failed for {pane}: {e}; starting detached without log redirect")
+    if lf is not None:
+        with lf:
+            subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=lf, stderr=lf, start_new_session=True)
+    else:
+        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 def adopt(pane, card, stack, label, dry_run=False, *, deps):
     """Give a live terminal job its stack (on the card) and post a note in its mirrored channel once it has one.
@@ -698,5 +829,5 @@ def close_finished(args, *, deps):
     print(f"tabs: {len(tabs)}; closed: {closed}{' (dry run)' if args.dry_run else ''}")
     return 0
 
-_PURE_EXPORTS = ('BRIEF_PARTS', 'HERDR_ID', 'SPINNER', 'OPEN_OK', 'KEEP_LABELS')
-_STATEFUL_EXPORTS = ('workspaces', 'ws_tabs', 'live_tab_count', 'has_room', 'family', 'fam_key', 'place', 'tab_cap', 'ws_lock', '_wall_alert_fallback_path', '_write_wall_alert_state', '_load_wall_alert_state', 'wall_alert', 'brief_gaps', 'pick_stack', 'pane_channel', 'ensure_job_channel', 'open_ask_channels', 'post', 'omp_pane_of', 'notify_owner', 'stack_fallback', '_clean_rig_reason', 'channel_text', 'await_channel', 'adopted_update', 'start_waiter', 'adopt', 'adopt_all', '_norm', '_job_refs', '_spawn_cards', 'pane_idle', 'plan_close', 'close_finished')
+_PURE_EXPORTS = ('BRIEF_PARTS', 'HERDR_ID', 'SPINNER', 'OPEN_OK', 'KEEP_LABELS', '_WAITER_ENV_KEYS')
+_STATEFUL_EXPORTS = ('workspaces', 'ws_tabs', 'live_tab_count', 'has_room', 'family', 'fam_key', 'place', 'tab_cap', 'ws_lock', '_wall_alert_fallback_path', '_write_wall_alert_state', '_load_wall_alert_state', 'wall_alert', 'brief_gaps', 'pick_stack', 'pane_channel', 'ensure_job_channel', 'open_ask_channels', 'post', 'omp_pane_of', 'notify_owner', 'stack_fallback', '_clean_rig_reason', 'channel_text', 'await_channel', 'adopted_update', '_seccomp_mode', '_systemd_waiter_cmd', 'start_waiter', 'adopt', 'adopt_all', '_norm', '_job_refs', '_spawn_cards', 'pane_idle', 'plan_close', 'close_finished')

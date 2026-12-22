@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { startHttp } from "../../src/http.ts";
 
 // Card bot-post-job-channel: /post accepts a guild channel id that is not mirrored (same rule as /messages).
-const GUILD_CH = "1450000000339738624";
+const GUILD_CH = "1450000000343932928";
 const sent: string[] = [];
 const srv = startHttp({
   post: async (id) => {

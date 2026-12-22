@@ -9,8 +9,8 @@ import json, os, re, sys, time, urllib.request, urllib.error
 from datetime import datetime
 
 HOME = os.path.expanduser("~")
-BOT_ID = "1450000000016777216"
-FIRSTMATE_CHANNEL_ID = "1450000000025165824"
+BOT_ID = "1450000000020971520"
+FIRSTMATE_CHANNEL_ID = "1450000000029360128"
 THREAD_ARCHIVED = 50083
 ALERTS_CHANNEL_NAME = "omp-alerts"
 STATE = f"{HOME}/.local/state/omp-discord/stopped-cleanup-state.json"

@@ -23,8 +23,8 @@ assert sc.parse_discord_error(b'{"message": "Thread is archived", "code": 50083}
     50083, "Thread is archived", '{"message": "Thread is archived", "code": 50083}'
 )
 assert sc.parse_discord_error(b"plain error") == (None, "", "plain error")
-err_50083 = sc.DiscordAPIError(400, "DELETE", "/channels/1450000000226492416/messages/1450000001530920960", 50083, "Thread is archived")
-assert "HTTP 400 (Discord 50083: Thread is archived) on DELETE /channels/1450000000226492416/messages/1450000001530920960" == str(err_50083)
+err_50083 = sc.DiscordAPIError(400, "DELETE", "/channels/1450000000230686720/messages/1450000001539309568", 50083, "Thread is archived")
+assert "HTTP 400 (Discord 50083: Thread is archived) on DELETE /channels/1450000000230686720/messages/1450000001539309568" == str(err_50083)
 
 # delete_pairs skips threads archived mid-run (HTTP 400 / Discord 50083) without aborting other channels,
 # skips duplicate pairs in the same archived thread, and still skips FIRSTMATE.

@@ -295,7 +295,7 @@ describe("needs-you action gate (owner 2026-10-25, card needs-you-action-gate)",
 
 import { actionBlock as _ab } from "../../src/board/needsyou";
 import { it as _it, expect as _ex } from "bun:test";
-_it("menu rows have no 👉 step line (owner 2026-10-25, msg 1450000000247463936)", () => {
+_it("menu rows have no 👉 step line (owner 2026-10-25, msg 1450000000251658240)", () => {
   const b = _ab("Q", [], "https://discord.com/channels/1/2/3");
   _ex(b).not.toContain("👉");
   _ex(b).toBe("🏃 Q\n🔗 [Open](<https://discord.com/channels/1/2/3>)");
@@ -350,7 +350,7 @@ describe("no dead links (owner 2026-11-07, card needsyou-no-dead-links)", () => 
 describe("every open menu with a live job is on Needs you (owner 2026-11-10, card open-question-needsyou)", () => {
   const H = 3600_000;
   const sets = [
-    { setId: "alert", channelId: "a", questions: [{ id: "q", question: "Bridge redaction?" }], createdAt: 0, messageIds: { "0": "1450000000528482304" } },
+    { setId: "alert", channelId: "a", questions: [{ id: "q", question: "Bridge redaction?" }], createdAt: 0, messageIds: { "0": "1450000000532676608" } },
     { setId: "run", channelId: "r", questions: [{ id: "q", question: "Running job ask" }], createdAt: 0, messageIds: { "0": "2" } },
     { setId: "live", channelId: "l", questions: [{ id: "q", question: "Live ask" }], createdAt: 0, messageIds: { "0": "3" } },
     { setId: "done", channelId: "d", questions: [{ id: "q", question: "Done job ask" }], createdAt: 0, messageIds: { "0": "4" } },
@@ -467,7 +467,7 @@ test("q must be a live owner step: open menu, pending Approve or waiting secret 
     setOwnerStepSource(() => new Set(["3"]));
     expect(needsYouGroup(card("https://discord.com/channels/1/2/3"))).toBe("waiting");
     // An instruction/progress message (no buttons, not in asks.json, approvals or drops) is no owner step.
-    expect(needsYouGroup(card("https://discord.com/channels/1/2/1450000000545259520"))).toBeNull();
+    expect(needsYouGroup(card("https://discord.com/channels/1/2/1450000000549453824"))).toBeNull();
     expect(needsYouGroup({ ...card("https://discord.com/channels/1/2/9"), s: "blocked" })).toBeNull();
   } finally {
     setOwnerStepSource(null);
@@ -481,21 +481,21 @@ test("q must be a live owner step: open menu, pending Approve or waiting secret 
 });
 
 test("vertex-close-live-recheck (FIRSTMATE 11-07): an answered menu's plain follow-up is no live q", async () => {
-  // Menu 1450000000541065216 was answered 20:47; the job then set s=waiting, q = its plain "Got it" follow-up message
-  // 1450000000545259520 (no buttons) and a stale action. The gate must leave it off Needs you.
+  // Menu 1450000000545259520 was answered 20:47; the job then set s=waiting, q = its plain "Got it" follow-up message
+  // 1450000000549453824 (no buttons) and a stale action. The gate must leave it off Needs you.
   const { setOwnerStepSource, openMenuMsgIds } = await import("../../src/board/needsyou.ts");
   const dir = mkdtempSync(join(tmpdir(), "ny-vc-"));
   const asks = join(dir, "asks.json");
   writeFileSync(asks, JSON.stringify({ sets: [
-    { setId: "vc", channelId: "1450000000536870912", questions: [{ id: "q1", question: "Test trade?" }], createdAt: 0,
-      messageIds: { "0": "1450000000541065216" }, answers: { q1: ["1"] }, answered: true },
+    { setId: "vc", channelId: "1450000000541065216", questions: [{ id: "q1", question: "Test trade?" }], createdAt: 0,
+      messageIds: { "0": "1450000000545259520" }, answers: { q1: ["1"] }, answered: true },
   ] }));
-  const G = "https://discord.com/channels/1450000000008388608/1450000000536870912";
-  const card: FmItem = { id: "vertex-close-live-recheck", s: "waiting", action: "Answer the open question menu (link)", q: `${G}/1450000000545259520` };
+  const G = "https://discord.com/channels/1450000000012582912/1450000000541065216";
+  const card: FmItem = { id: "vertex-close-live-recheck", s: "waiting", action: "Answer the open question menu (link)", q: `${G}/1450000000549453824` };
   try {
     setOwnerStepSource(() => openMenuMsgIds(asks));
     expect(needsYouGroup(card)).toBeNull();
-    expect(needsYouGroup({ ...card, q: `${G}/1450000000541065216` })).toBeNull(); // the answered menu itself
+    expect(needsYouGroup({ ...card, q: `${G}/1450000000545259520` })).toBeNull(); // the answered menu itself
     expect(renderNeedsYou([card], NOW, DASH)).not.toContain("vertex-close-live-recheck");
   } finally {
     setOwnerStepSource(null);

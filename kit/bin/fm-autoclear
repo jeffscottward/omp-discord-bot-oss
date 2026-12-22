@@ -126,7 +126,7 @@ RECEIPT_SLACK_S = 120  # R11: a receipt this close to the last real change still
 VERIFIED_TXT = {"live": "live run", "tests": "tests", "typecheck": "typecheck only", "none": "not verified"}  # receipt --verified
 QCACHE = os.path.join(HOME, ".cache/fm-autoclear/answers.json")
 FM = _FM_BIN
-# Owner 2026-10-31 (msg 1450000000306184192, card dashboard-autoflow): no area is exempt any more; trading/Vertex cards
+# Owner 2026-10-31 (msg 1450000000310378496, card dashboard-autoflow): no area is exempt any more; trading/Vertex cards
 # flow like every other card. FM_SKIP_AREAS (comma list) stays as an opt-in setting; default empty.
 SKIP_AREAS = {x.strip().lower() for x in (os.environ.get("FM_SKIP_AREAS") or "").split(",") if x.strip()}
 HOLD = os.path.join(HERE, "hold.json")  # owner holds: {"cards": {"<id>": "<reason>"}}; held cards are never auto-swept
@@ -519,7 +519,7 @@ def r20(it, acts):
     bullet = fm_decisions.whole_note(note, iid) + " → This card names an owner gate. How should it go on?"
     title = str(it.get("t") or "")
     head = f"🔐 Owner gate on card {iid}" + (f" ({title[:80]})" if title else "") + "."
-    # Card fm-menu-real-options (owner 2026-11-29, msg 1450000001199570944): options name the card's own choices, else
+    # Card fm-menu-real-options (owner 2026-11-29, msg 1450000001207959552): options name the card's own choices, else
     # the gate and what a tap does; the question is marked as an owner gate so the bot never auto-decides it.
     kind = _gate_kind(it, note) or "owner-fact"
     menu = {"options": fm_decisions.gate_options(note, fm_gates.GATE_LABEL.get(kind, "")), "gate": kind}

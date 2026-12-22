@@ -1,16 +1,20 @@
 {
   "root": "src",
-  "moduleCount": 227,
-  "edgeCount": 637,
+  "moduleCount": 228,
+  "edgeCount": 643,
   "cycles": [],
   "monolithsOver500": [
     {
       "path": "src/main.ts",
-      "lines": 9239
+      "lines": 9240
     },
     {
       "path": "src/mirror/mirror.ts",
       "lines": 1758
+    },
+    {
+      "path": "src/format/devicecodes.ts",
+      "lines": 1535
     },
     {
       "path": "src/jobs/omp.ts",
@@ -27,6 +31,10 @@
     {
       "path": "src/ask/ask.ts",
       "lines": 1090
+    },
+    {
+      "path": "src/board/finishedjobs.ts",
+      "lines": 1089
     },
     {
       "path": "src/core/session-store.ts",
@@ -125,10 +133,6 @@
       "lines": 679
     },
     {
-      "path": "src/board/finishedjobs.ts",
-      "lines": 659
-    },
-    {
       "path": "src/jobs/heartbeat.ts",
       "lines": 659
     },
@@ -146,7 +150,7 @@
     },
     {
       "path": "src/format/outbound.ts",
-      "lines": 619
+      "lines": 620
     },
     {
       "path": "src/machines/card-lifecycle.machine.ts",
@@ -192,7 +196,7 @@
   "clusters": {
     "src": {
       "modules": 5,
-      "lines": 10663
+      "lines": 10664
     },
     "src/ask": {
       "modules": 21,
@@ -200,7 +204,7 @@
     },
     "src/board": {
       "modules": 25,
-      "lines": 9100
+      "lines": 9530
     },
     "src/channels": {
       "modules": 12,
@@ -211,8 +215,8 @@
       "lines": 3902
     },
     "src/format": {
-      "modules": 18,
-      "lines": 3939
+      "modules": 19,
+      "lines": 5475
     },
     "src/jobs": {
       "modules": 25,
@@ -232,7 +236,7 @@
     },
     "src/ops": {
       "modules": 16,
-      "lines": 4004
+      "lines": 4032
     },
     "src/pfeed": {
       "modules": 10,
@@ -308,21 +312,21 @@
     },
     {
       "path": "src/core/redact.ts",
-      "fanIn": 9,
+      "fanIn": 11,
       "fanOut": 1,
       "lines": 679
+    },
+    {
+      "path": "src/security/secrets.ts",
+      "fanIn": 10,
+      "fanOut": 1,
+      "lines": 76
     },
     {
       "path": "src/mirror/hostlabel.ts",
       "fanIn": 9,
       "fanOut": 1,
       "lines": 73
-    },
-    {
-      "path": "src/security/secrets.ts",
-      "fanIn": 9,
-      "fanOut": 1,
-      "lines": 76
     },
     {
       "path": "src/board/needsyou.ts",
@@ -360,7 +364,7 @@
       "path": "src/main.ts",
       "fanOut": 149,
       "fanIn": 0,
-      "lines": 9239
+      "lines": 9240
     },
     {
       "path": "src/board/masterqueue-render.ts",
@@ -375,16 +379,16 @@
       "lines": 1758
     },
     {
+      "path": "src/format/outbound.ts",
+      "fanOut": 13,
+      "fanIn": 3,
+      "lines": 620
+    },
+    {
       "path": "src/http.ts",
       "fanOut": 13,
       "fanIn": 3,
       "lines": 713
-    },
-    {
-      "path": "src/format/outbound.ts",
-      "fanOut": 12,
-      "fanIn": 3,
-      "lines": 619
     },
     {
       "path": "src/jobs/omp.ts",
@@ -818,13 +822,14 @@
     {
       "path": "src/board/finishedjobs.ts",
       "cluster": "src/board",
-      "lines": 659,
+      "lines": 1089,
       "imports": [
         "src/board/jobstart.ts",
         "src/board/masterqueue-types.ts",
         "src/format/linkvalidate.ts",
         "src/format/mention.ts",
-        "src/format/reportimages.ts"
+        "src/format/reportimages.ts",
+        "src/ops/ownerntfy.ts"
       ],
       "importedBy": [
         "src/main.ts"
@@ -1334,10 +1339,12 @@
       ],
       "importedBy": [
         "src/core/turbo-log.ts",
+        "src/format/devicecodes.ts",
         "src/format/outbound.ts",
         "src/machines/registry.ts",
         "src/main.ts",
         "src/ops/aar-queue.ts",
+        "src/ops/ownerntfy.ts",
         "src/runtime/observability-http.ts",
         "src/runtime/pause-yield.ts",
         "src/runtime/working-chrome.ts",
@@ -1445,6 +1452,19 @@
       ]
     },
     {
+      "path": "src/format/devicecodes.ts",
+      "cluster": "src/format",
+      "lines": 1535,
+      "imports": [
+        "src/core/redact.ts",
+        "src/format/links.ts",
+        "src/security/secrets.ts"
+      ],
+      "importedBy": [
+        "src/format/outbound.ts"
+      ]
+    },
+    {
       "path": "src/format/earlier.ts",
       "cluster": "src/format",
       "lines": 166,
@@ -1464,6 +1484,7 @@
       ],
       "importedBy": [
         "src/format/blocks.ts",
+        "src/format/devicecodes.ts",
         "src/format/outbound.ts",
         "src/main.ts"
       ]
@@ -1521,7 +1542,7 @@
     {
       "path": "src/format/outbound.ts",
       "cluster": "src/format",
-      "lines": 619,
+      "lines": 620,
       "imports": [
         "src/channels/fmguard.ts",
         "src/config.ts",
@@ -1529,6 +1550,7 @@
         "src/core/redact.ts",
         "src/core/turbo-log.ts",
         "src/format/blocks.ts",
+        "src/format/devicecodes.ts",
         "src/format/links.ts",
         "src/format/split.ts",
         "src/format/tables.ts",
@@ -2112,7 +2134,7 @@
     {
       "path": "src/main.ts",
       "cluster": "src",
-      "lines": 9239,
+      "lines": 9240,
       "imports": [
         "src/ask/answershadow.ts",
         "src/ask/approvals.ts",
@@ -2638,10 +2660,13 @@
     {
       "path": "src/ops/ownerntfy.ts",
       "cluster": "src/ops",
-      "lines": 153,
-      "imports": [],
+      "lines": 181,
+      "imports": [
+        "src/core/redact.ts"
+      ],
       "importedBy": [
         "src/ask/approvals.ts",
+        "src/board/finishedjobs.ts",
         "src/main.ts",
         "src/providers/apifallback.ts"
       ]
@@ -3424,6 +3449,7 @@
         "src/board/ownerprompts.ts",
         "src/core/redact.ts",
         "src/format/chartrender.ts",
+        "src/format/devicecodes.ts",
         "src/format/outbound.ts",
         "src/format/tablerender.ts",
         "src/jobs/heartbeat.ts",
@@ -3983,6 +4009,11 @@
       "typeOnly": false
     },
     {
+      "from": "src/board/finishedjobs.ts",
+      "to": "src/ops/ownerntfy.ts",
+      "typeOnly": false
+    },
+    {
       "from": "src/board/jobstart.ts",
       "to": "src/board/dashlink.ts",
       "typeOnly": false
@@ -4498,6 +4529,21 @@
       "typeOnly": false
     },
     {
+      "from": "src/format/devicecodes.ts",
+      "to": "src/core/redact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/devicecodes.ts",
+      "to": "src/format/links.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/devicecodes.ts",
+      "to": "src/security/secrets.ts",
+      "typeOnly": false
+    },
+    {
       "from": "src/format/earlier.ts",
       "to": "src/ask/ask.ts",
       "typeOnly": false
@@ -4540,6 +4586,11 @@
     {
       "from": "src/format/outbound.ts",
       "to": "src/format/blocks.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/format/outbound.ts",
+      "to": "src/format/devicecodes.ts",
       "typeOnly": false
     },
     {
@@ -6193,6 +6244,11 @@
       "typeOnly": false
     },
     {
+      "from": "src/ops/ownerntfy.ts",
+      "to": "src/core/redact.ts",
+      "typeOnly": false
+    },
+    {
       "from": "src/ops/personalfeed.ts",
       "to": "src/config.ts",
       "typeOnly": true
@@ -6884,7 +6940,7 @@
       "kit/bin"
     ],
     "moduleCount": 77,
-    "totalLines": 67569,
+    "totalLines": 67704,
     "edgeCount": 163,
     "topLevelEdgeCount": 119,
     "lazyEdgeCount": 44,
@@ -6956,7 +7012,7 @@
       },
       {
         "path": "scripts/fm-spawn",
-        "lines": 1505
+        "lines": 1509
       },
       {
         "path": "scripts/fm-autogrind",
@@ -7003,6 +7059,10 @@
         "lines": 871
       },
       {
+        "path": "scripts/fm_spawn_workspace.py",
+        "lines": 833
+      },
+      {
         "path": "kit/bin/fm-jobwatch",
         "lines": 824
       },
@@ -7025,10 +7085,6 @@
       {
         "path": "scripts/fm_gates.py",
         "lines": 724
-      },
-      {
-        "path": "scripts/fm_spawn_workspace.py",
-        "lines": 702
       },
       {
         "path": "scripts/fm_autogrind_pickup.py",

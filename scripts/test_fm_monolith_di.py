@@ -159,6 +159,31 @@ class TestSpawnPureDI(unittest.TestCase):
         self.assertEqual(ids, ["w1", "w2"])
         self.assertTrue(fm_spawn_workspace.brief_gaps("", deps=fake_deps))
 
+    def test_workspace_seccomp_mode_and_systemd_waiter_cmd_with_fake_deps(self):
+        import tempfile
+        fake_deps = types.SimpleNamespace(CHANNEL_WAIT_S=120, FALLBACK_DELAYS=[30, 60], SYSTEMD_RUN="/usr/bin/systemd-run")
+        with tempfile.TemporaryDirectory() as td:
+            st = os.path.join(td, "status")
+            pathlib.Path(st).write_text("Name:\tpython3\nSeccomp:\t2\nSeccomp_filters:\t1\n", encoding="utf-8")
+            self.assertEqual(fm_spawn_workspace._seccomp_mode(st, deps=fake_deps), 2)
+            self.assertEqual(fm_spawn_workspace._seccomp_mode(os.path.join(td, "missing"), deps=fake_deps), 0)
+            log_file = os.path.join(td, "a%h.log")
+            sd = fm_spawn_workspace._systemd_waiter_cmd(
+                ["python3", "/s", "--await-channel", "w1:p2", "--label=fix $HOME"],
+                log_file,
+                "w1:p2",
+                env={"HOME": "/h", "SECRET_TOKEN": "nope", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/x", "BAD": "a\x00b"},
+                deps=fake_deps,
+            )
+            self.assertIsNotNone(sd)
+            self.assertEqual(sd[0], "/usr/bin/systemd-run")
+            self.assertIn("--expand-environment=no", sd)
+            self.assertIn(f"StandardOutput=append:{log_file}", sd)
+            self.assertIn("--setenv=PYTHONUTF8=1", sd)
+            self.assertIn("--setenv=HOME=/h", sd)
+            self.assertFalse(any("SECRET_TOKEN" in a or "DBUS_SESSION_BUS_ADDRESS" in a for a in sd))
+            self.assertEqual(sd[sd.index("--") + 1:], ["python3", "/s", "--await-channel", "w1:p2", "--label=fix $HOME"])
+
     def test_lanes_task_tags_and_lane_of_with_fake_deps(self):
         fake_deps = types.SimpleNamespace(
             is_neon=lambda m, conf=None: "neon" in str(m),

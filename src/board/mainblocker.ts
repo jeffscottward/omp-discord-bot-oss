@@ -334,7 +334,7 @@ export function blockerIcon(b: Blocker, c?: FmCard, now?: number, gate?: TimeGat
   return b.kind === "cap" ? "⏳" : GEAR; // a CI run or bot job that holds others works now; a full queue waits
 }
 /**
- * Owner 2026-11-14 (msg 1450000000809500672, card mq-blockers-rows): a 🚧 Blockers row has the Running-row shape:
+ * Owner 2026-11-14 (msg 1450000000817889280, card mq-blockers-rows): a 🚧 Blockers row has the Running-row shape:
  * icon (gear when live) + masked link to the blocking job (title cut to fit the line, src/mqrow.ts) · wait, then bullets "⛓️ [Blocks N](<blocks.html list>)" and "🔎 trace". Never the word "running".
  */
 /** A trailing "(status)" on a blocker name; the row shows the name without it. */

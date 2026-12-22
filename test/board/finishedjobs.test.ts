@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -8,9 +8,12 @@ import {
   FINISHED_JOBS_CHANNEL_NAME,
   FinishedJobsChannelResolver,
   FinishedJobsReporter,
+  formatFinishedJobNtfy,
   formatFinishedJobReport,
   saveFinishedJobsChannelId,
+  sendFinishedJobNtfy,
   type FinishedJobCardLike,
+  type FinishedJobNtfyPayload,
 } from "../../src/board/finishedjobs.ts";
 import { CHANNEL_GUIDE_HEAD, renderChannelGuide } from "../../src/board/channelguide.ts";
 import { RULE, SUB } from "../../src/board/masterqueue-render.ts";
@@ -129,13 +132,13 @@ describe("cleanReceiptSummary & formatFinishedJobReport", () => {
       ],
     };
     const msg = formatFinishedJobReport(card, {
-      jobChannelId: "1450000001417674752",
+      jobChannelId: "1450000001426063360",
       stackEmoji: "📊",
       stackName: "vertex",
       dashboardUrl: "https://omarchy-rig.example-tailnet.ts.net/reports/firstmate/",
     });
     expect(msg).toContain("✅ **Publish SPX box-spread report** · 📊 vertex");
-    expect(msg).toContain("💬 Job channel: <#1450000001417674752>");
+    expect(msg).toContain("💬 Job channel: <#1450000001426063360>");
     expect(msg).toContain("Published SPX box-spread report with 3 dark infographics.");
     expect(msg).toContain("📄 Report: https://omarchy-rig.example-tailnet.ts.net/reports/box-spread/");
     expect(msg).toContain("🔀 PR: https://github.com/owner/repo/pull/42");
@@ -184,15 +187,15 @@ describe("cleanReceiptSummary & formatFinishedJobReport", () => {
       id: "channel-mention-card",
       t: "Created comedy channel",
       s: "done",
-      n: "Created <#1450000001421869056> and updated <#1450000001438646272> from <#1450000001417674752>.",
+      n: "Created <#1450000001430257664> and updated <#1450000001447034880> from <#1450000001426063360>.",
     };
     const msg = formatFinishedJobReport(card, {
-      jobChannelId: "1450000001417674752",
-      excludeChannelId: "1450000001438646272",
+      jobChannelId: "1450000001426063360",
+      excludeChannelId: "1450000001447034880",
     });
-    expect(msg).toContain("💬 Job channel: <#1450000001417674752>");
-    expect(msg).toContain("💬 <#1450000001421869056>");
-    expect(msg).not.toContain("💬 <#1450000001438646272>");
+    expect(msg).toContain("💬 Job channel: <#1450000001426063360>");
+    expect(msg).toContain("💬 <#1450000001430257664>");
+    expect(msg).not.toContain("💬 <#1450000001447034880>");
   });
 
   test("falls back to card.src or dashboard card link when card has no report, PR, or job channel", () => {
@@ -201,10 +204,10 @@ describe("cleanReceiptSummary & formatFinishedJobReport", () => {
       t: "Quick config tweak",
       s: "done",
       n: "Updated setting.",
-      src: "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001442840576",
+      src: "https://discord.com/channels/1450000000012582912/1450000000029360128/1450000001451229184",
     };
     const msgSrc = formatFinishedJobReport(withSrc);
-    expect(msgSrc).toContain("📌 Source: https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001442840576");
+    expect(msgSrc).toContain("📌 Source: https://discord.com/channels/1450000000012582912/1450000000029360128/1450000001451229184");
     expect(msgSrc).not.toContain("🗂️ Card:");
 
     const bare: FinishedJobCardLike = {
@@ -336,7 +339,7 @@ describe("FinishedJobsReporter", () => {
 });
 
 describe("truncated URL prevention (card fix-finished-jobs-truncated-link)", () => {
-  test("repro 1450000001459617792: omits truncated https://omarch fragment from card.n", () => {
+  test("repro 1450000001468006400: omits truncated https://omarch fragment from card.n", () => {
     const fullUrl = "https://omarchy-rig.example-tailnet.ts.net:8446/owner/firstmate-dashboard/-/pipelines/2540";
     const card: FinishedJobCardLike = {
       id: "v4-isblockedpartial-parity",
@@ -354,7 +357,7 @@ describe("truncated URL prevention (card fix-finished-jobs-truncated-link)", () 
     expect(msg).not.toMatch(/🔗 https:\/\/omarch$/m);
   });
 
-  test("repro 1450000001455423488: omits truncated mid-segment prefix URL from card.n", () => {
+  test("repro 1450000001463812096: omits truncated mid-segment prefix URL from card.n", () => {
     const fullUrl = "https://omarchy-rig.example-tailnet.ts.net:8446/example-owner/omp-discord-bot/-/commit/9930609918490bf18759e43fcbbc705699a451f8";
     const card: FinishedJobCardLike = {
       id: "fix-masterqueue-dashboard-count-mismatch",
@@ -459,5 +462,723 @@ describe("truncated URL prevention (card fix-finished-jobs-truncated-link)", () 
     expect(msg.length).toBeLessThanOrEqual(1950);
     expect(msg).toContain("🗂️ Card: https://omarchy-rig.example-tailnet.ts.net/reports/firstmate/?item=giant-single-url");
     expect(msg.split("\n")[0]).toMatch(/^✅ \*\*.+\*\*$/);
+  });
+});
+
+describe("finished-job ntfy notifications (card ntfy-on-job-finish)", () => {
+  test("formatFinishedJobNtfy formats title, stack, sanitized preview, and clickable Discord post link", () => {
+    const card: FinishedJobCardLike = {
+      id: "ntfy-on-job-finish",
+      t: "Send **ntfy** push on job finish",
+      s: "done",
+      stack: "discord",
+      answers: [
+        {
+          summary:
+            "Dispatched `completion` push from <#1450000000608174080> with https://discord.com/channels/1450000000012582912/1450000000608174080/1450000001593835520 and token=superSecret123 sk-\u200bBoundarySecret9876543210.",
+        },
+      ],
+    };
+    const postUrl = "https://discord.com/channels/1450000000012582912/1450000001606418432/1450000001610612736";
+    const payload = formatFinishedJobNtfy(card, {
+      postUrl,
+      guildId: "1450000000012582912",
+      finishedJobsChannelId: "1450000001606418432",
+      jobChannelId: "1450000000608174080",
+      stackEmoji: "💬",
+      stackName: "discord",
+    });
+
+    expect(payload.workspace).toBe("FIRSTMATE");
+    expect(payload.tab).toBe("discord");
+    expect(payload.action).toBe(postUrl);
+    expect(payload.summary).toContain("Send ntfy push on job finish");
+    expect(payload.summary).toContain("- Stack: 💬 discord");
+    expect(payload.summary).toContain("- Result: Dispatched completion push from Discord channel");
+    expect(payload.summary).not.toContain("**");
+    expect(payload.summary).not.toContain("superSecret");
+    expect(payload.summary).not.toContain("BoundarySecret");
+    expect(payload.summary).not.toContain("<#");
+    expect(payload.summary).not.toContain("https://discord.com/channels/");
+  });
+
+  test("formatFinishedJobNtfy clickable link fallback order: postUrl > jobChannel > finishedJobsChannel > src > deliverable > dashboard", () => {
+    const base: FinishedJobCardLike = {
+      id: "link-order",
+      t: "Link order check",
+      s: "done",
+      l: "https://example.com/pr/42",
+      src: "https://discord.com/channels/111111111111111111/222222222222222222/333333333333333333",
+    };
+    expect(
+      formatFinishedJobNtfy(base, {
+        postUrl: "https://discord.com/channels/111111111111111111/999999999999999999/888888888888888888",
+        guildId: "111111111111111111",
+        jobChannelId: "444444444444444444",
+        finishedJobsChannelId: "999999999999999999",
+      }).action,
+    ).toBe("https://discord.com/channels/111111111111111111/999999999999999999/888888888888888888");
+
+    expect(
+      formatFinishedJobNtfy(base, {
+        guildId: "111111111111111111",
+        jobChannelId: "444444444444444444",
+        finishedJobsChannelId: "999999999999999999",
+      }).action,
+    ).toBe("https://discord.com/channels/111111111111111111/444444444444444444");
+
+    expect(
+      formatFinishedJobNtfy(base, {
+        guildId: "111111111111111111",
+        finishedJobsChannelId: "999999999999999999",
+      }).action,
+    ).toBe("https://discord.com/channels/111111111111111111/999999999999999999");
+
+    expect(formatFinishedJobNtfy(base).action).toBe(
+      "https://discord.com/channels/111111111111111111/222222222222222222/333333333333333333",
+    );
+    expect(formatFinishedJobNtfy({ ...base, src: undefined }).action).toBe("https://example.com/pr/42");
+    expect(formatFinishedJobNtfy({ id: "bare-card", t: "Bare", s: "done" }).action).toBe(
+      "https://omarchy-rig.example-tailnet.ts.net/reports/firstmate/?item=bare-card",
+    );
+  });
+
+  test("formatFinishedJobNtfy handles missing stack, empty prose with deliverable, and long title without dropping result", () => {
+    const prOnly = formatFinishedJobNtfy({
+      id: "pr-only",
+      t: "PR only card",
+      s: "done",
+      l: "https://example.com/org/repo/pull/7",
+    });
+    expect(prOnly.tab).toBe("Finished jobs");
+    expect(prOnly.summary).not.toContain("- Stack:");
+    expect(prOnly.summary).toContain("- Result: PR linked in Discord");
+
+    const verboseTitle = formatFinishedJobNtfy({
+      id: "long-title",
+      t: "Word ".repeat(80),
+      s: "done",
+      stack: "vertex",
+      n: "Deployed verified build cleanly.",
+    });
+    expect(verboseTitle.summary.length).toBeLessThanOrEqual(600);
+    expect(verboseTitle.summary).toContain("- Stack: vertex");
+    expect(verboseTitle.summary).toContain("- Result: Deployed verified build cleanly.");
+  });
+
+  test("sendFinishedJobNtfy enforces NODE_ENV=test guard and passes exact omp-notify completion flags & transport", () => {
+    const payload: FinishedJobNtfyPayload = {
+      cardId: "c1",
+      workspace: "FIRSTMATE",
+      tab: "discord",
+      summary: "Card title\n\n- Stack: discord\n- Result: Verified live.",
+      action: "https://discord.com/channels/1/2/3",
+    };
+
+    // Under bun test, no push without injected runner or explicit bin
+    expect(process.env.NODE_ENV).toBe("test");
+    expect(sendFinishedJobNtfy(payload)).toBe(false);
+
+    const calls: Array<{ bin: string; args: string[]; transport: string | undefined; timeoutMs: number }> = [];
+    const ok = sendFinishedJobNtfy(payload, {
+      timeoutMs: 8_000,
+      run: (bin, args, env, timeoutMs) => {
+        calls.push({ bin, args, transport: env.OMP_NOTIFY_TRANSPORT, timeoutMs });
+      },
+    });
+    expect(ok).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.transport).toBe("ntfy");
+    expect(calls[0]!.timeoutMs).toBe(8_000);
+    expect(calls[0]!.args).toEqual([
+      "--kind",
+      "completion",
+      "--workspace",
+      "FIRSTMATE",
+      "--tab",
+      "discord",
+      "--summary",
+      payload.summary,
+      "--action",
+      payload.action,
+    ]);
+  });
+  test("formatFinishedJobNtfy & sendFinishedJobNtfy neutralize flags, placeholders, Dual-Clean Markdown clutter, and unsafe/overlong URLs", () => {
+    const hostile = formatFinishedJobNtfy(
+      {
+        id: "hostile-1",
+        t: "--help ## Deploy\u202e Title",
+        s: "done",
+        stack: "No tab",
+        l: "https://example.com/cb?token=topsecret999",
+        answers: [
+          {
+            summary:
+              "Reviewed [PR #12](https://example.com/pr/12) (see https://discord.com/channels/111111111111111111/222222222222222222/333333333333333333).\n## Details\n---\nPassed cleanly.",
+          },
+        ],
+      },
+      { dashboardUrl: "https://omarchy-rig.example-tailnet.ts.net/reports/firstmate/" },
+    );
+    expect(hostile.tab).toBe("Finished jobs");
+    expect(hostile.summary).not.toMatch(/^--/);
+    expect(hostile.summary).not.toContain("##");
+    expect(hostile.summary).not.toContain("[PR #12](");
+    expect(hostile.summary).not.toContain("\u202e");
+    expect(hostile.summary).not.toContain("---");
+    expect(hostile.summary).toContain("Reviewed PR #12 (see ). Details Passed cleanly.");
+    // Credential URL in card.l is skipped in favor of safe deliverable URL from answers
+    expect(hostile.action).toBe("https://example.com/pr/12");
+
+    // When the ONLY deliverable URL is a credential URL, skip it and fall back to dashboard URL
+    const credOnly = formatFinishedJobNtfy({
+      id: "cred-only",
+      t: "Cred URL card",
+      s: "done",
+      l: "https://example.com/cb?token=topsecret999",
+    });
+    expect(credOnly.action).toBe("https://omarchy-rig.example-tailnet.ts.net/reports/firstmate/?item=cred-only");
+    const overlong = formatFinishedJobNtfy({
+      id: "overlong-url",
+      t: "Long URL card",
+      s: "done",
+      l: `https://example.com/${"a".repeat(450)}`,
+    });
+    expect(overlong.action).toBe("https://omarchy-rig.example-tailnet.ts.net/reports/firstmate/?item=overlong-url");
+
+    // Direct sendFinishedJobNtfy caller enforces CLI safety, placeholders, and FIELD_LIMITS
+    const captured: string[][] = [];
+    sendFinishedJobNtfy(
+      {
+        cardId: "direct-1",
+        workspace: "No workspace",
+        tab: "-- --dry-run",
+        summary: "-- --kind error\n\n[Link](https://example.com) ## Heading\nSecret sk-directCallerSecret1234567890",
+        action: "https://example.com/cb?token=secret123",
+      },
+      {
+        timeoutMs: Number.NaN,
+        run: (_b, args) => {
+          captured.push(args);
+        },
+      },
+    );
+    sendFinishedJobNtfy(
+      {
+        cardId: "direct-2",
+        workspace: "FIRSTMATE",
+        tab: "discord",
+        summary: "Overlong URL test",
+        action: `https://example.com/${"x".repeat(450)}`,
+      },
+      {
+        run: (_b, args) => {
+          captured.push(args);
+        },
+      },
+    );
+    expect(captured).toHaveLength(2);
+    const args = captured[0]!;
+    expect(args[args.indexOf("--workspace") + 1]).toBe("FIRSTMATE");
+    expect(args[args.indexOf("--tab") + 1]).toBe("dry-run");
+    expect(args[args.indexOf("--summary") + 1]).not.toMatch(/^--/);
+    expect(args[args.indexOf("--summary") + 1]).not.toContain("directCallerSecret");
+    expect(args[args.indexOf("--summary") + 1]).not.toContain("[Link](");
+    expect(args[args.indexOf("--summary") + 1]).not.toContain("##");
+    expect(args[args.indexOf("--action") + 1]).toBe("Open ✅-finished-jobs in Discord");
+    expect(captured[1]![captured[1]!.indexOf("--action") + 1]).toBe("Open ✅-finished-jobs in Discord");
+  });
+
+  test("redacts truncated PEM tails before collapsing newlines, preserves following non-secret lines, and guards default-ignorable-only fields", () => {
+    const pemBody = "MIIEpAIBAAKCAQEA7V5k9wExampleBase64PayloadLineOne";
+    const pemTail = `${pemBody}\n-----END RSA PRIVATE KEY-----`;
+
+    // 1. Truncated PEM tail in card.n must be redacted (never leak base64 payload)
+    const fromNote = formatFinishedJobNtfy({
+      id: "pem-note",
+      t: "PEM note card",
+      s: "done",
+      n: `🧾 Receipt done (12-22 00:50, pane wB:p4JP): rotated key\n${pemTail}\nVerified: tests`,
+    });
+    expect(fromNote.summary).not.toContain(pemBody);
+    expect(fromNote.summary).not.toContain("END RSA PRIVATE KEY");
+    expect(fromNote.summary).toContain("[REDACTED-PRIVATE-KEY]");
+
+    // 2. Truncated PEM tail in card.answers[].summary must also be redacted
+    const fromAnswer = formatFinishedJobNtfy({
+      id: "pem-answer",
+      t: "PEM answer card",
+      s: "done",
+      answers: [{ summary: `Dump:\n${pemTail}` }],
+    });
+    expect(fromAnswer.summary).not.toContain(pemBody);
+    expect(fromAnswer.summary).not.toContain("END RSA PRIVATE KEY");
+    expect(fromAnswer.summary).toContain("[REDACTED-PRIVATE-KEY]");
+
+    // 3. Multi-line card.n with a secret line followed by a normal result line redacts only the secret line
+    const multiLine = formatFinishedJobNtfy({
+      id: "multiline-secret",
+      t: "Multi-line secret card",
+      s: "done",
+      n: "API_KEY=supersecretvalue999\nAll 42 unit tests passed.",
+    });
+    expect(multiLine.summary).not.toContain("supersecretvalue");
+    expect(multiLine.summary).toContain("[redacted credential]");
+    expect(multiLine.summary).toContain("All 42 unit tests passed.");
+
+    // 4. Direct sendFinishedJobNtfy redacts multi-line PEM tails in both summary and action
+    const captured: string[][] = [];
+    const run = (_b: string, args: string[]) => {
+      captured.push(args);
+    };
+    sendFinishedJobNtfy(
+      {
+        cardId: "direct-pem",
+        workspace: "FIRSTMATE",
+        tab: "discord",
+        summary: `Rotated:\n${pemTail}`,
+        action: `Check:\n${pemTail}`,
+      },
+      { run },
+    );
+    expect(captured).toHaveLength(1);
+    const pemArgs = captured[0]!;
+    expect(pemArgs[pemArgs.indexOf("--summary") + 1]).not.toContain(pemBody);
+    expect(pemArgs[pemArgs.indexOf("--summary") + 1]).not.toContain("END RSA PRIVATE KEY");
+    expect(pemArgs[pemArgs.indexOf("--action") + 1]).toBe("Open ✅-finished-jobs in Discord");
+
+    // 5. Default-ignorable-only fields (Hangul Filler + Variation Selector) fall back to visible strings
+    const ignorable = "\u3164\uFE0F";
+    const ignorablePayload = formatFinishedJobNtfy({
+      id: ignorable,
+      t: ignorable,
+      s: "done",
+      stack: ignorable,
+      n: ignorable,
+    });
+    expect(ignorablePayload.tab).toBe("Finished jobs");
+    expect(ignorablePayload.summary).toContain("Job finished");
+    expect(ignorablePayload.summary).toContain("- Card: done");
+
+    sendFinishedJobNtfy(
+      {
+        cardId: "ignorable-direct",
+        workspace: ignorable,
+        tab: ignorable,
+        summary: ignorable,
+        action: ignorable,
+      },
+      { run },
+    );
+    expect(captured).toHaveLength(2);
+    const ignArgs = captured[1]!;
+    expect(ignArgs[ignArgs.indexOf("--workspace") + 1]).toBe("FIRSTMATE");
+    expect(ignArgs[ignArgs.indexOf("--tab") + 1]).toBe("Finished jobs");
+    expect(ignArgs[ignArgs.indexOf("--summary") + 1]).toBe("Job finished");
+    expect(ignArgs[ignArgs.indexOf("--action") + 1]).toBe("Open ✅-finished-jobs in Discord");
+  });
+
+  test("hardens against ZWSP action URL bypasses, single-dash flags, secret URLs, malformed snowflakes, and ReDoS", () => {
+    // 1. Secret URLs in card.l (webhooks, secret-drop, setup, ?pass=) are skipped to dashboard fallback
+    for (const secretUrl of [
+      "https://discord.com/api/webhooks/123456789012345678/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789",
+      "https://omarchy-rig.ts.net/secret-drop/AbCdEf1234567890",
+      "https://omarchy-rig.ts.net/firstmate/setup/AbCdEf1234567890",
+      "https://example.com/cb?pass=MySuperSecret99",
+    ]) {
+      const p = formatFinishedJobNtfy({ id: "sec-url", t: "Secret URL", s: "done", l: secretUrl });
+      expect(p.action).toBe("https://omarchy-rig.example-tailnet.ts.net/reports/firstmate/?item=sec-url");
+    }
+
+    // 2. Malformed non-snowflake guildId / channel IDs are rejected rather than creating broken Discord URLs
+    const badSnowflake = formatFinishedJobNtfy(
+      { id: "bad-sf", t: "Snowflake check", s: "done" },
+      { guildId: "../evil", jobChannelId: "not-a-snowflake", finishedJobsChannelId: "bad/path" },
+    );
+    expect(badSnowflake.action).toBe("https://omarchy-rig.example-tailnet.ts.net/reports/firstmate/?item=bad-sf");
+
+    // 3. Direct sendFinishedJobNtfy blocks ZWSP-prefixed credential/overlong URLs and single-dash CLI flags
+    const captured: string[][] = [];
+    const run = (_b: string, args: string[]) => {
+      captured.push(args);
+    };
+    sendFinishedJobNtfy(
+      { cardId: "zwsp-cred", workspace: "-w", tab: "-v", summary: "-h", action: "\u200bhttps://example.com/cb?token=secret123" },
+      { run },
+    );
+    sendFinishedJobNtfy(
+      { cardId: "zwsp-long", workspace: "FIRSTMATE", tab: "discord", summary: "-5% drawdown fix", action: `\u200bhttps://example.com/${"a".repeat(450)}` },
+      { run },
+    );
+    sendFinishedJobNtfy(
+      { cardId: "dash-action", workspace: "FIRSTMATE", tab: "discord", summary: "ok", action: "-a" },
+      { run },
+    );
+    expect(captured).toHaveLength(3);
+    const a0 = captured[0]!;
+    expect(a0[a0.indexOf("--workspace") + 1]).toBe("w");
+    expect(a0[a0.indexOf("--tab") + 1]).toBe("v");
+    expect(a0[a0.indexOf("--summary") + 1]).toBe("h");
+    expect(a0[a0.indexOf("--action") + 1]).toBe("Open ✅-finished-jobs in Discord");
+    const a1 = captured[1]!;
+    expect(a1[a1.indexOf("--summary") + 1]).toBe("−5% drawdown fix");
+    expect(a1[a1.indexOf("--summary") + 1]!.startsWith("-")).toBe(false);
+    expect(a1[a1.indexOf("--action") + 1]).toBe("Open ✅-finished-jobs in Discord");
+    const a2 = captured[2]!;
+    expect(a2[a2.indexOf("--action") + 1]).toBe("a");
+
+    // 4. O(N) ReDoS regression guard on adversarial inputs (previously O(N^3) on 30k spaces)
+    const t0 = performance.now();
+    formatFinishedJobNtfy({ id: "redos-1", t: "-".repeat(20_000) + "x", s: "done", n: "a" + " ".repeat(30_000) + "b" });
+    formatFinishedJobNtfy({ id: "redos-2", t: "t", s: "done", n: "[".repeat(20_000) + "](x" });
+    formatFinishedJobNtfy({ id: "redos-3", t: "t", s: "done", n: "Verified: ".repeat(5_000) + "x.y" });
+    expect(performance.now() - t0).toBeLessThan(1_000);
+  });
+  test("sendFinishedJobNtfy real subprocess enforces OMP_NOTIFY_TRANSPORT=ntfy, exact argv, non-zero exit, EACCES, SIGTERM & SIGKILL", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fj-ntfy-bin-"));
+    try {
+      const payload: FinishedJobNtfyPayload = {
+        cardId: "subproc-1",
+        workspace: "FIRSTMATE",
+        tab: "discord",
+        summary: "Subproc test\n\n- Result: All green.",
+        action: "https://discord.com/channels/1/2/3",
+      };
+
+      // 1. Missing binary returns false and logs cleanly
+      const missingLogs: string[] = [];
+      expect(sendFinishedJobNtfy(payload, { bin: join(dir, "nope"), log: (m) => missingLogs.push(m) })).toBe(false);
+      expect(missingLogs.some((m) => m.includes("missing"))).toBe(true);
+
+      // 2. Working fake omp-notify captures transport + exact per-element argv
+      const outFile = join(dir, "captured.json");
+      const okBin = join(dir, "omp-notify-ok");
+      writeFileSync(
+        okBin,
+        `#!/usr/bin/env bash\n{\n  printf 'TRANSPORT=%s\\n' "$OMP_NOTIFY_TRANSPORT"\n  for arg in "$@"; do\n    printf 'ARG:%s\\n' "$arg"\n  done\n} > "${outFile}"\necho "ok"\n`,
+      );
+      chmodSync(okBin, 0o755);
+      const okLogs: string[] = [];
+      const { promise: okDone, resolve: resolveOk } = Promise.withResolvers<void>();
+      expect(
+        sendFinishedJobNtfy(payload, {
+          bin: okBin,
+          log: (m) => {
+            okLogs.push(m);
+            resolveOk();
+          },
+        }),
+      ).toBe(true);
+      await okDone;
+      const captured = readFileSync(outFile, "utf8");
+      expect(captured).toContain("TRANSPORT=ntfy\n");
+      expect(captured).toContain("ARG:--kind\nARG:completion\n");
+      expect(captured).toContain("ARG:--workspace\nARG:FIRSTMATE\n");
+      expect(captured).toContain("ARG:--tab\nARG:discord\n");
+      expect(captured).toContain("ARG:--action\nARG:https://discord.com/channels/1/2/3\n");
+      expect(okLogs.some((m) => m.includes("sent"))).toBe(true);
+
+      // 3. Non-zero exit logs exit code + stderr without throwing
+      const failBin = join(dir, "omp-notify-fail");
+      writeFileSync(failBin, "#!/usr/bin/env bash\necho 'ntfy 502 bad gateway' >&2\nexit 2\n");
+      chmodSync(failBin, 0o755);
+      const failLogs: string[] = [];
+      const { promise: failDone, resolve: resolveFail } = Promise.withResolvers<void>();
+      expect(
+        sendFinishedJobNtfy(payload, {
+          bin: failBin,
+          log: (m) => {
+            failLogs.push(m);
+            resolveFail();
+          },
+        }),
+      ).toBe(true);
+      await failDone;
+      expect(failLogs).toHaveLength(1);
+      expect(failLogs[0]).toContain("exit 2");
+      expect(failLogs[0]).toContain("502 bad gateway");
+
+      // 4. Non-executable file (EACCES) logs spawn error once (no double-log on error+close)
+      const noExecBin = join(dir, "omp-notify-noexec");
+      writeFileSync(noExecBin, "#!/usr/bin/env bash\necho nope\n");
+      chmodSync(noExecBin, 0o644);
+      const errLogs: string[] = [];
+      const { promise: errDone, resolve: resolveErr } = Promise.withResolvers<void>();
+      expect(
+        sendFinishedJobNtfy(payload, {
+          bin: noExecBin,
+          log: (m) => {
+            errLogs.push(m);
+            resolveErr();
+          },
+        }),
+      ).toBe(true);
+      await errDone;
+      expect(errLogs).toHaveLength(1);
+      expect(errLogs[0]).toMatch(/EACCES|permission/i);
+
+      // 5. Hanging subprocess (with grandchild) is killed at bounded timeout (SIGTERM)
+      const hangBin = join(dir, "omp-notify-hang");
+      writeFileSync(hangBin, "#!/usr/bin/env bash\nsleep 30 &\nwait\n");
+      chmodSync(hangBin, 0o755);
+      const hangLogs: string[] = [];
+      const { promise: hangDone, resolve: resolveHang } = Promise.withResolvers<void>();
+      const t0 = Date.now();
+      expect(
+        sendFinishedJobNtfy(payload, {
+          bin: hangBin,
+          timeoutMs: 150,
+          log: (m) => {
+            hangLogs.push(m);
+            resolveHang();
+          },
+        }),
+      ).toBe(true);
+      await hangDone;
+      expect(Date.now() - t0).toBeLessThan(3_000);
+      expect(hangLogs).toHaveLength(1);
+      expect(hangLogs[0]).toContain("timed out after 150ms");
+
+      // 6. Subprocess ignoring SIGTERM is escalated to SIGKILL cleanly
+      const trapBin = join(dir, "omp-notify-trap");
+      writeFileSync(trapBin, "#!/usr/bin/env bash\ntrap '' TERM\nwhile true; do sleep 0.2; done\n");
+      chmodSync(trapBin, 0o755);
+      const trapLogs: string[] = [];
+      const { promise: trapDone, resolve: resolveTrap } = Promise.withResolvers<void>();
+      const t1 = Date.now();
+      expect(
+        sendFinishedJobNtfy(payload, {
+          bin: trapBin,
+          timeoutMs: 120,
+          log: (m) => {
+            trapLogs.push(m);
+            resolveTrap();
+          },
+        }),
+      ).toBe(true);
+      await trapDone;
+      expect(Date.now() - t1).toBeLessThan(3_000);
+      expect(trapLogs).toHaveLength(1);
+      expect(trapLogs[0]).toContain("timed out after 120ms");
+      // Re-assert EACCES logged strictly once even after subsequent event-loop turns.
+      expect(errLogs).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  test("FinishedJobsReporter sends one ntfy per newly-done card, skips cold-start backfill and restarts", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fj-ntfy-rep-"));
+    try {
+    const stateFile = join(dir, "finished-jobs-reported.json");
+    const ntfyCalls: FinishedJobNtfyPayload[] = [];
+    const sent: string[] = [];
+    const channel = {
+      id: "1450000001606418432",
+      send: async (p: { content: string }) => {
+        sent.push(p.content);
+        return {
+          id: "1450000001614807040",
+          url: "https://discord.com/channels/1450000000012582912/1450000001606418432/1450000001614807040",
+        };
+      },
+    };
+
+    const cards: FinishedJobCardLike[] = [
+      { id: "hist-1", t: "Historical job", s: "done", stack: "discord", n: "Already finished before startup." },
+      { id: "live-1", t: "Live job", s: "running", stack: "discord", job: "wB:p7" },
+    ];
+
+    const reporter = new FinishedJobsReporter(stateFile);
+    // Cold-start backfill must NOT send Discord posts or ntfy pushes
+    const seedRes = await reporter.sync({
+      cards: () => cards,
+      getChannel: async () => channel,
+      byJob: () => "1450000000608174080",
+      guildId: "1450000000012582912",
+      notifyFinishedJob: (p) => {
+        ntfyCalls.push(p);
+      },
+    });
+    expect(seedRes).toEqual({ posted: 0, seeded: 1 });
+    expect(sent).toHaveLength(0);
+    expect(ntfyCalls).toHaveLength(0);
+
+    // Transition live-1 -> done
+    cards[1] = {
+      id: "live-1",
+      t: "Live job",
+      s: "done",
+      stack: "discord",
+      job: "wB:p7",
+      answers: [{ summary: "Shipped clean ntfy alerts for finished jobs." }],
+    };
+
+    const res1 = await reporter.sync({
+      cards: () => cards,
+      getChannel: async () => channel,
+      byJob: (t) => (t === "wB:p7" ? "1450000000608174080" : undefined),
+      stackInfo: () => ({ name: "discord", emoji: "💬" }),
+      guildId: "1450000000012582912",
+      notifyFinishedJob: (p) => {
+        ntfyCalls.push(p);
+      },
+    });
+    expect(res1).toEqual({ posted: 1, seeded: 0 });
+    expect(sent).toHaveLength(1);
+    expect(ntfyCalls).toHaveLength(1);
+    expect(ntfyCalls[0]).toEqual({
+      cardId: "live-1",
+      workspace: "FIRSTMATE",
+      tab: "discord",
+      summary: "Live job\n\n- Stack: 💬 discord\n- Result: Shipped clean ntfy alerts for finished jobs.",
+      action: "https://discord.com/channels/1450000000012582912/1450000001606418432/1450000001614807040",
+    });
+
+    // Repeated poll + simulated bot restart must NOT re-notify
+    await reporter.sync({
+      cards: () => cards,
+      getChannel: async () => channel,
+      byJob: () => "1450000000608174080",
+      guildId: "1450000000012582912",
+      notifyFinishedJob: (p) => {
+        ntfyCalls.push(p);
+      },
+    });
+    const restarted = new FinishedJobsReporter(stateFile);
+    await restarted.sync({
+      cards: () => cards,
+      getChannel: async () => channel,
+      byJob: () => "1450000000608174080",
+      guildId: "1450000000012582912",
+      notifyFinishedJob: (p) => {
+        ntfyCalls.push(p);
+      },
+    });
+    expect(ntfyCalls).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("ntfy sync throw, async rejection, and timeout do NOT break ✅-finished-jobs posting, persistence, or next cards", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fj-ntfy-err-"));
+    try {
+    const stateFile = join(dir, "finished-jobs-reported.json");
+    const reporter = new FinishedJobsReporter(stateFile);
+    await reporter.sync({ cards: () => [], getChannel: async () => null, byJob: () => undefined });
+    const sent: string[] = [];
+    const onPosted: string[] = [];
+    const logs: string[] = [];
+    let callIdx = 0;
+    const cards: FinishedJobCardLike[] = [
+      { id: "c-sync-throw", t: "Sync throw card", s: "done", n: "Result A" },
+      { id: "c-async-rej", t: "Async reject card", s: "done", n: "Result B" },
+      { id: "c-hang", t: "Hang card", s: "done", n: "Result C" },
+      { id: "c-ok", t: "Healthy card", s: "done", n: "Result D" },
+    ];
+
+    const notified: string[] = [];
+    let rejectHang: ((err: Error) => void) | undefined;
+    const { promise: lateLogDone, resolve: resolveLateLog } = Promise.withResolvers<void>();
+    const res = await reporter.sync({
+      cards: () => cards,
+      getChannel: async () => ({
+        id: "1450000001606418432",
+        send: async (p) => {
+          sent.push(p.content);
+          return { id: `1450000000008388608${sent.length}` };
+        },
+      }),
+      byJob: () => undefined,
+      guildId: "1450000000012582912",
+      ntfyTimeoutMs: 80,
+      onPosted: (chId) => onPosted.push(chId),
+      log: (m) => {
+        logs.push(m);
+        if (m.includes("late error after timeout")) resolveLateLog();
+      },
+      notifyFinishedJob: (p) => {
+        callIdx++;
+        if (callIdx === 1) throw new Error("sync ntfy boom");
+        if (callIdx === 2) return Promise.reject(new Error("async ntfy outage"));
+        if (callIdx === 3) {
+          const { promise, reject } = Promise.withResolvers<void>();
+          rejectHang = reject;
+          return promise; // bounded by ntfyTimeoutMs; rejects late after timeout
+        }
+        notified.push(p.cardId);
+      },
+    });
+
+    // Trigger a late rejection after dispatch already timed out: must be caught & logged, never unhandledRejection
+    rejectHang?.(new Error("late socket reset"));
+    await lateLogDone;
+
+    expect(res).toEqual({ posted: 4, seeded: 0 });
+    expect(sent).toHaveLength(4);
+    expect(onPosted).toHaveLength(4);
+    expect(notified).toEqual(["c-ok"]);
+    for (const c of cards) {
+      expect(reporter.hasReported(c.id)).toBe(true);
+    }
+    // Reload persisted file to prove persistence succeeded despite ntfy errors
+    const reloaded = new FinishedJobsReporter(stateFile);
+    for (const c of cards) {
+      expect(reloaded.hasReported(c.id)).toBe(true);
+    }
+    expect(logs.some((m) => m.includes("sync ntfy boom"))).toBe(true);
+    expect(logs.some((m) => m.includes("async ntfy outage"))).toBe(true);
+    expect(logs.some((m) => m.includes("dispatch timed out"))).toBe(true);
+    expect(logs.some((m) => m.includes("late error after timeout: late socket reset"))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("does not dispatch ntfy when Discord ✅-finished-jobs post fails, then notifies once when retry succeeds", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fj-ntfy-discord-fail-"));
+    try {
+    const stateFile = join(dir, "finished-jobs-reported.json");
+    const reporter = new FinishedJobsReporter(stateFile);
+    await reporter.sync({ cards: () => [], getChannel: async () => null, byJob: () => undefined });
+    const cards: FinishedJobCardLike[] = [{ id: "retry-ntfy", t: "Retry test", s: "done", n: "Done after retry." }];
+    const ntfyCalls: FinishedJobNtfyPayload[] = [];
+
+    const r1 = await reporter.sync({
+      cards: () => cards,
+      getChannel: async () => ({
+        id: "1450000001606418432",
+        send: async () => {
+          throw new Error("Discord 503");
+        },
+      }),
+      byJob: () => undefined,
+      guildId: "1450000000012582912",
+      notifyFinishedJob: (p) => {
+        ntfyCalls.push(p);
+      },
+    });
+    expect(r1).toEqual({ posted: 0, seeded: 0 });
+    expect(ntfyCalls).toHaveLength(0);
+    expect(reporter.hasReported("retry-ntfy")).toBe(false);
+
+    const r2 = await reporter.sync({
+      cards: () => cards,
+      getChannel: async () => ({
+        id: "1450000001606418432",
+        send: async () => ({ id: "1450000001619001344" }),
+      }),
+      byJob: () => undefined,
+      guildId: "1450000000012582912",
+      notifyFinishedJob: (p) => {
+        ntfyCalls.push(p);
+      },
+    });
+    expect(r2).toEqual({ posted: 1, seeded: 0 });
+    expect(ntfyCalls).toHaveLength(1);
+    expect(ntfyCalls[0]!.action).toBe("https://discord.com/channels/1450000000012582912/1450000001606418432/1450000001619001344");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

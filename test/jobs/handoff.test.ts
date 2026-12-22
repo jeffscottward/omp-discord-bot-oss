@@ -23,7 +23,7 @@ test("excerpt drops bot status posts, keeps the last messages oldest first, reda
     { author: "owner", fromBot: false, content: "first" },
     { author: "bot", fromBot: true, content: "━━━━\n⏳ **Queue**" },
     { author: "bot", fromBot: true, content: "⚙️ **Running jobs**\n———————————" },
-    { author: "bot", fromBot: true, content: "<a:spin_gear:1450000000096468992> **Running** (2)\n———————————" },
+    { author: "bot", fromBot: true, content: "<a:spin_gear:1450000000100663296> **Running** (2)\n———————————" },
     { author: "bot", fromBot: true, content: "🩺 **Check** · now" },
     { author: "bot", fromBot: true, content: "Here is the plan" },
     { author: "owner", fromBot: false, content: "use ghp_abcdefghijklmnopqrstuvwxyz0123456789 please" },
@@ -36,8 +36,8 @@ test("excerpt drops bot status posts, keeps the last messages oldest first, reda
   expect(excerpt([{ author: "bot", fromBot: true, content: "⚙️ **Running jobs** · working" }], 3)).toEqual([
     "🤖 bot: ⚙️ **Running jobs** · working",
   ]);
-  expect(excerpt([{ author: "bot", fromBot: true, content: "<a:spin_gear:1450000000096468992> **Running** (2) looks wrong" }], 3)).toEqual([
-    "🤖 bot: <a:spin_gear:1450000000096468992> **Running** (2) looks wrong",
+  expect(excerpt([{ author: "bot", fromBot: true, content: "<a:spin_gear:1450000000100663296> **Running** (2) looks wrong" }], 3)).toEqual([
+    "🤖 bot: <a:spin_gear:1450000000100663296> **Running** (2) looks wrong",
   ]);
 });
 

@@ -2,7 +2,7 @@
 
 Owner: "This should never happen again where it gets stuck in a bad state. Make that a hard rule that you should always
 be watching pull requests through their entire life cycle and verify that that change has been made successfully."
-Source: https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001073741824
+Source: https://discord.com/channels/1450000000012582912/1450000000029360128/1450000001082130432
 
 Incidents: vertex-research-public PR #411 stayed open and CONFLICTING for 2+ days (its card was blocked, the blocker
 went done, nothing resumed it); orphan-pr-...-411 and -407 were set done while their PRs stayed open; PRs #410/#420/...
@@ -69,7 +69,7 @@ SPAWNLOG = os.environ.get("FM_PRGUARD_SPAWNLOG") or os.path.join(HOME, ".local/s
 CI_LEDGER = os.environ.get("FM_PRGUARD_CI_LEDGER") or os.path.join(HOME, ".local/state/fm-spawn/ci-wait.json")
 OUTCOMES = (os.environ.get("FM_PRGUARD_OUTCOMES") or os.environ.get("FM_OUTCOMES")
             or os.path.join(HOME, ".local/state/fm/outcomes.jsonl"))
-ASK_CHANNEL = os.environ.get("FM_PRGUARD_ASK_CHANNEL") or "1450000000025165824"
+ASK_CHANNEL = os.environ.get("FM_PRGUARD_ASK_CHANNEL") or "1450000000029360128"
 PANE_RE = re.compile(r"^w[A-Za-z0-9]+:p[A-Za-z0-9]+$")
 MSG_URL_RE = re.compile(r"^https://discord\.com/channels/\d+/\d+/\d+$")
 ANSWERED_RE = re.compile(r"📨\s*answered(?:\s+\d{1,2}:\d{2})?\s*:\s*([^\n|⏪]+)", re.I)

@@ -4,7 +4,7 @@
 Runs as a step of fm-tick.timer (after fm-autoclear). Finds cards in a bad state and fixes them, so the owner does
 not have to watch the dashboard. Usage: fm-audit [--dry-run] [--report] [--test]
 
-All cards flow the same way, trading/Vertex included (owner 2026-10-31, msg 1450000000306184192). Never touched: time gates
+All cards flow the same way, trading/Vertex included (owner 2026-10-31, msg 1450000000310378496). Never touched: time gates
 (`until`), cards without id, and cards on the owner hold list (firstmate/hold.json: cards the owner reviews himself).
 Hard limit for everything this starts: automatic flow never arms trading, places or changes live orders, or changes risk
 settings (sweep-task.md). Backlog cards may stay idle.

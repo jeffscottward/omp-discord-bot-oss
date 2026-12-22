@@ -6,6 +6,7 @@ import { DiscordDeliveryError, runBotEffect, runBotEffectExit, withRetryEffect }
 import { redactString } from "../core/redact.ts";
 import { turboError, turboHub, turboLog, turboState, turboWarn, type TurboLogHub } from "../core/turbo-log.ts";
 import { FirstmateDeleteBlocked } from "../channels/fmguard.ts";
+import { formatDeviceCodes } from "./devicecodes.ts";
 import { shortenLinks } from "./links.ts";
 import { outboundDeliveryMachine } from "../machines/outbound-delivery.machine.ts";
 import { redact } from "../security/redact.ts";
@@ -34,7 +35,7 @@ export interface Outbound {
 
 /** Prose only: split; very long prose becomes one preview message plus a .md attachment. */
 function proseMessages(raw: string): OutMsg[] {
-  const text = shortenLinks(raw);
+  const text = shortenLinks(formatDeviceCodes(raw));
   if (text.length <= ATTACH_THRESHOLD) return splitMessage(text).map((content) => ({ content }));
   const preview = splitMessage(text, 1800)[0] ?? "";
   return [{ content: `${preview}\n\n*(${text.length.toLocaleString()} chars — full answer attached)*`, file: { name: "answer.md", data: text } }];

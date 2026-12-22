@@ -9,6 +9,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { redactString } from "../core/redact.ts";
 
 export type OwnerKind = "input" | "approval" | "authentication";
 
@@ -21,18 +22,48 @@ const DEFAULT_TABS: Record<OwnerKind, string> = {
   authentication: "Auth drops",
 };
 
-/** Redact credential patterns before any truncation so partial secrets cannot leak across a slice. */
-function redactSecrets(value: string): string {
-  return value
+const CREDENTIAL_PARAM_RE =
+  /(?:token|secret|pass(?:word|wd)?|pwd|credential|sig(?:nature)?|key|auth|code|cookie|session|jwt)/i;
+const CREDENTIAL_PATH_RE =
+  /\/(?:secret-drop|firstmate\/setup)\/[A-Za-z0-9_-]+|\/api(?:\/v\d+)?\/webhooks\/\d+\/[\w.-]+/i;
+
+/** Linear-time credential URL check (userinfo, sensitive paths, or sensitive query/fragment keys). */
+function isCredentialUrl(url: string): boolean {
+  const schemeEnd = url.indexOf("://");
+  if (schemeEnd === -1) return false;
+  const rest = url.slice(schemeEnd + 3);
+  const pathStart = rest.search(/[/?#]/);
+  const authority = pathStart === -1 ? rest : rest.slice(0, pathStart);
+  if (authority.includes("@")) return true;
+  if (pathStart === -1) return false;
+  const tail = rest.slice(pathStart);
+  const qfStart = tail.search(/[?#]/);
+  const path = qfStart === -1 ? tail : tail.slice(0, qfStart);
+  if (CREDENTIAL_PATH_RE.test(path)) return true;
+  if (qfStart === -1) return false;
+  for (const part of tail.slice(qfStart + 1).split(/[?&#]/)) {
+    const eq = part.indexOf("=");
+    if (eq > 0 && CREDENTIAL_PARAM_RE.test(part.slice(0, eq))) return true;
+  }
+  return false;
+}
+
+const VISIBLE_TEXT_RE = /[^\p{White_Space}\p{Default_Ignorable_Code_Point}]/u;
+
+/** Redact credential patterns & known runtime secrets before any truncation so partial secrets cannot leak across a slice. */
+export function redactSecrets(value: string): string {
+  // Strip format/zero-width chars to "" BEFORE redacting so zero-width chars cannot evade secret regexes.
+  const normalized = value.replace(/\r\n?/g, "\n").replace(/\p{Cf}/gu, "");
+  const withLocalRules = normalized
     .replace(/-----BEGIN [^\n]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [^\n]*PRIVATE KEY(?: BLOCK)?-----|$)/gi, "[redacted private key]")
     .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s<>"`]+/gi, (url) =>
-      /:\/\/[^/?#\s]*@|[?&#](?:[^=&#]*(?:token|secret|password|passwd|credential|sig|key|auth|code)[^=&#]*)=/i.test(url)
-        ? "[redacted credential URL]" : url)
+      isCredentialUrl(url) ? "[redacted credential URL]" : url)
     .replace(/\b(?:authorization|proxy-authorization|cookie|set-cookie)\s*[:=][^\n]*/gi, "[redacted credential]")
     .replace(/\b(?:bearer|basic)\s+[`"']?[A-Za-z0-9+/=_~.-]+[`"']?/gi, "[redacted credential]")
-    .replace(/\b[A-Za-z_][A-Za-z0-9_-]*(?:key|token|secret|password|passwd)\b["'`]*\s*[:=][^\n]*/gi, "[redacted credential]")
-    .replace(/(?:["'`*_]*\b(?:password|passwd|passphrase|pwd|(?:api|private|access|secret)[ _-]?key|(?:access|refresh|id|auth)[ _-]?token|token|secret|client[ _-]?secret|otp|(?:verification|authentication|recovery|backup|security|login|sign[ -]?in|one[ -]?time)[ _-]?code)s?\b["'`*_]*\s*(?::|=|\bis\b)\s*)[^\n]*/gi, "[redacted credential]")
+    .replace(/\b[A-Za-z_][A-Za-z0-9_-]*(?:key|token|secret|password|passwd)\b["'`]{0,6}\s*[:=][^\n]*/gi, "[redacted credential]")
+    .replace(/(?:["'`*_]{0,6}\b(?:password|passwd|passphrase|pwd|(?:api|private|access|secret)[ _-]?key|(?:access|refresh|id|auth)[ _-]?token|token|secret|client[ _-]?secret|otp|(?:verification|authentication|recovery|backup|security|login|sign[ -]?in|one[ -]?time)[ _-]?code)s?\b["'`*_]{0,6}\s*(?::|=|\bis\b)\s*)[^\n]*/gi, "[redacted credential]")
     .replace(/\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]+|xox[baprs]-[A-Za-z0-9-]+|(?:AKIA|ASIA)[A-Z0-9]{16}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b/g, "[redacted credential]");
+  return redactString(withLocalRules);
 }
 
 /**
@@ -41,9 +72,7 @@ function redactSecrets(value: string): string {
  * masks 6+ digit account-like runs, and truncates cleanly at a word boundary.
  */
 export function cleanSummary(s: string, max = 600): string {
-  // Strip format/zero-width chars to "" BEFORE redacting so zero-width chars cannot evade secret regexes.
-  const noFmt = s.replace(/\r\n?/g, "\n").replace(/\p{Cf}/gu, "");
-  const safe = redactSecrets(noFmt)
+  const safe = redactSecrets(s)
     .replace(/(?!\n)[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/gu, " ");
   const lines = safe.split("\n").map((line) => {
     const cleaned = line
@@ -67,14 +96,13 @@ export function cleanSummary(s: string, max = 600): string {
 }
 
 /** Sanitize action text/URL before slicing (redacts credentials without masking Discord snowflake IDs). */
-export function cleanAction(s: string | undefined, max = 400): string {
-  const raw = s || "Open Discord and answer it";
-  const noFmt = raw.replace(/\r\n?/g, "\n").replace(/\p{Cf}/gu, "");
-  const safe = redactSecrets(noFmt)
+export function cleanAction(s: string | undefined, max = 400, fallback = "Open Discord and answer it"): string {
+  const raw = s || fallback;
+  const safe = redactSecrets(raw)
     .replace(/(?!\n)[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/gu, " ")
     .replace(/[ \t]+/g, " ")
     .trim();
-  if (!safe) return "Open Discord and answer it";
+  if (!safe || !VISIBLE_TEXT_RE.test(safe)) return fallback;
   const chars = Array.from(safe);
   return chars.length <= max ? safe : chars.slice(0, max).join("");
 }

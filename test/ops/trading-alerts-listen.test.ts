@@ -2,12 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { GUILD_ID, OWNER_ID } from "../../src/config.ts";
 import { alertListenRoute, alertReplyContext, route } from "../../src/security/policy.ts";
 
-const ALERTS = { "1450000000083886080": { name: "trading-alerts", listen: "trading" }, "1450000000088080384": { name: "omp-alerts" } };
+const ALERTS = { "1450000000088080384": { name: "trading-alerts", listen: "trading" }, "1450000000092274688": { name: "omp-alerts" } };
 const msg = (o: Partial<Parameters<typeof route>[0]> = {}) => ({
   authorId: OWNER_ID,
   authorIsBot: false,
   guildId: GUILD_ID,
-  channelId: "1450000000083886080",
+  channelId: "1450000000088080384",
   isDM: false,
   isThread: false,
   parentId: null,
@@ -26,9 +26,9 @@ describe("card trading-alerts-listen", () => {
     expect(alertListenRoute(msg({ authorId: "123" }), ALERTS)).toMatchObject({ kind: "ignore" });
   });
   test("non-listening alert channels and other channels fall through", () => {
-    expect(alertListenRoute(msg({ channelId: "1450000000088080384" }), ALERTS)).toBeNull();
+    expect(alertListenRoute(msg({ channelId: "1450000000092274688" }), ALERTS)).toBeNull();
     expect(alertListenRoute(msg({ channelId: "1" }), ALERTS)).toBeNull();
-    expect(alertListenRoute(msg({ isThread: true, parentId: "1450000000083886080", channelId: "9" }), ALERTS)).toBeNull();
+    expect(alertListenRoute(msg({ isThread: true, parentId: "1450000000088080384", channelId: "9" }), ALERTS)).toBeNull();
   });
   test("a reply carries the alert text", () => {
     const t = alertReplyContext("Portfolio? Huh?", { content: "NVDA stop hit\nPortfolio -2%", isBot: true }, "trading-alerts");

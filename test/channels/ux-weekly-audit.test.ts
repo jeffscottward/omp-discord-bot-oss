@@ -366,7 +366,7 @@ describe("ux-weekly-audit", () => {
     const msgs: Msg[] = [
       {
         id: "1",
-        url: "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001346371584",
+        url: "https://discord.com/channels/1450000000012582912/1450000000029360128/1450000001354760192",
         ts: "2026-12-06T04:22:42.083Z",
         author: "o",
         bot: false,
@@ -374,7 +374,7 @@ describe("ux-weekly-audit", () => {
       },
       {
         id: "2",
-        url: "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001371537408",
+        url: "https://discord.com/channels/1450000000012582912/1450000000029360128/1450000001379926016",
         ts: "2026-12-06T18:45:33.884Z",
         author: "o",
         bot: false,
@@ -385,7 +385,7 @@ describe("ux-weekly-audit", () => {
     const allMsgs: Msg[] = [
       {
         id: "0",
-        url: "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001367343104",
+        url: "https://discord.com/channels/1450000000012582912/1450000000029360128/1450000001375731712",
         ts: "2026-12-06T18:40:00.000Z",
         author: "b",
         bot: true,
@@ -444,16 +444,16 @@ describe("ux-weekly-audit", () => {
   });
 
   test("canonicalMsgKey normalizes Discord message URLs and preserves non-Discord URLs", () => {
-    expect(canonicalMsgKey("https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001379926016")).toBe(
-      "discord:1450000000025165824/1450000001379926016",
+    expect(canonicalMsgKey("https://discord.com/channels/1450000000012582912/1450000000029360128/1450000001388314624")).toBe(
+      "discord:1450000000029360128/1450000001388314624",
     );
-    expect(canonicalMsgKey("https://ptb.discord.com/channels/1450000000008388608/1450000000025165824/1450000001379926016/).")).toBe(
-      "discord:1450000000025165824/1450000001379926016",
+    expect(canonicalMsgKey("https://ptb.discord.com/channels/1450000000012582912/1450000000029360128/1450000001388314624/).")).toBe(
+      "discord:1450000000029360128/1450000001388314624",
     );
     expect(canonicalMsgKey("https://discordapp.com/channels/@me/111/222?foo=bar")).toBe("discord:111/222");
     // Channel-only URL does not match a message key
-    expect(canonicalMsgKey("https://discord.com/channels/1450000000008388608/1450000000025165824")).toBe(
-      "url:https://discord.com/channels/1450000000008388608/1450000000025165824",
+    expect(canonicalMsgKey("https://discord.com/channels/1450000000012582912/1450000000029360128")).toBe(
+      "url:https://discord.com/channels/1450000000012582912/1450000000029360128",
     );
     expect(canonicalMsgKey("https://x/1/")).toBe("url:https://x/1");
     expect(canonicalMsgKey("not a url")).toBeNull();
@@ -463,19 +463,19 @@ describe("ux-weekly-audit", () => {
   test("selectUxUpgradeCards excludes complaints already tracked by done/open cards (ux-audit-ch regression)", () => {
     const dMsg = (id: string): Msg => ({
       id,
-      url: `https://discord.com/channels/1450000000008388608/1450000000025165824/${id}`,
+      url: `https://discord.com/channels/1450000000012582912/1450000000029360128/${id}`,
       ts: "2026-12-06T22:46:40Z",
       author: "o",
       bot: false,
       content: "channel friction",
     });
     const groups = {
-      CH: [dMsg("1450000001325400064"), dMsg("1450000001342177280"), dMsg("1450000001379926016"), dMsg("1450000001384120320")],
+      CH: [dMsg("1450000001333788672"), dMsg("1450000001350565888"), dMsg("1450000001388314624"), dMsg("1450000001392508928")],
     };
     const items = [
-      { id: "secret-pickup-reusable-until-ttl", t: "", s: "done", src: "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001342177280" },
-      { id: "dedicated-master-queue-channel", t: "", s: "done", src: "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001379926016" },
-      { id: "master-queue-channel-top-order", t: "", s: "done", src: "https://ptb.discord.com/channels/1450000000008388608/1450000000025165824/1450000001384120320/" },
+      { id: "secret-pickup-reusable-until-ttl", t: "", s: "done", src: "https://discord.com/channels/1450000000012582912/1450000000029360128/1450000001350565888" },
+      { id: "dedicated-master-queue-channel", t: "", s: "done", src: "https://discord.com/channels/1450000000012582912/1450000000029360128/1450000001388314624" },
+      { id: "master-queue-channel-top-order", t: "", s: "done", src: "https://ptb.discord.com/channels/1450000000012582912/1450000000029360128/1450000001392508928/" },
     ];
     // 3 of 4 hits are already done -> only 1 untracked hit remains (< threshold 2)
     expect(selectUxUpgradeCards(groups, items, 2, Date.UTC(2026, 11, 7))).toEqual([]);

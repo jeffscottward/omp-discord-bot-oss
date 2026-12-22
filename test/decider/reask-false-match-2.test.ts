@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { findAnswered, saysNew, type AnsweredQuestion } from "../../src/ask/reask.ts";
 
-// Card reask-false-match-2 (2026-11-02): live case, bridge msg 1450000000377487360.
+// Card reask-false-match-2 (2026-11-02): live case, bridge msg 1450000000381681664.
 const earlier: AnsweredQuestion = {
   question: "New rule for Copytrade copies: cap the MAX LOSS per trade at $10k?",
   options: ["Yes, $10k max loss per trade", "Yes, but as % of account", "No, keep Copytrade size 1 = 10% NLV", "✏️ Other (type or dictate a reply)"],

@@ -451,14 +451,14 @@ describe("settings", () => {
       settle: "no" as unknown as boolean,
       editEveryMs: -1,
       lightModel: "anthropic/claude-x",
-      disabledChannelIds: ["1450000000083886080", "", 123 as unknown as string],
+      disabledChannelIds: ["1450000000088080384", "", 123 as unknown as string],
     });
     expect(s.lightTimeoutMs).toBe(FAST_ROUTER_DEFAULTS.lightTimeoutMs);
     expect(s.timeoutMs).toBe(1500);
     expect(s.settle).toBe(true);
     expect(s.editEveryMs).toBe(FAST_ROUTER_DEFAULTS.editEveryMs);
     expect(s.lightModel).toBe("anthropic/claude-x");
-    expect(s.disabledChannelIds).toEqual(["1450000000083886080"]);
+    expect(s.disabledChannelIds).toEqual(["1450000000088080384"]);
     expect(fastSettingsFrom(undefined)).toEqual(FAST_ROUTER_DEFAULTS);
   });
 });

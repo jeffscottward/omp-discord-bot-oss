@@ -24,7 +24,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     const norm = t => String(t).replace(/[\s;·|,]+/g, " ").trim(); // the live check compares with this (dash-structured-text splits at ; · | ,)
     const REC = {card: card.id, result: "blocked", summary: SUM, verified: "tests", ts: "2026-11-03T09:00:00-0500", tsMs: Date.parse("2026-11-03T14:00:00Z"),
       evidence: ["https://github.com/o/r/actions/runs/1", "/home/owner/Documents/reports/web/firstmate/flow.md", "commit abc1234 (CI)"],
-      blockedBy: [blocker.id, "not-a-card-ref"], q: "https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000419430400", pane: "wB:p0", by: "pane:wB:p0"};
+      blockedBy: [blocker.id, "not-a-card-ref"], q: "https://discord.com/channels/1450000000012582912/1450000000029360128/1450000000423624704", pane: "wB:p0", by: "pane:wB:p0"};
     let advItems = null;
     await p.setRequestInterception(true);
     p.on("request", r => {

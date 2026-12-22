@@ -8,14 +8,15 @@
  * - Posts one clean, mobile-friendly, itemized report whenever any card newly transitions
  *   to `done` in items.json, then triggers the sticky Channel Guide to stay at the bottom.
  */
-import { reportImageFiles } from "../format/reportimages.ts";
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
+import { reportImageFiles } from "../format/reportimages.ts";
 import { channelMention } from "../format/mention.ts";
 import { validateOutboundUrl, type BrokenLink } from "../format/linkvalidate.ts";
+import { cleanAction, cleanSummary, redactSecrets } from "../ops/ownerntfy.ts";
 import { cardJobTokens } from "./jobstart.ts";
 import type { FmCardAnswer } from "./masterqueue-types.ts";
-
 export const FINISHED_JOBS_CHANNEL_NAME = "✅-finished-jobs";
 
 const MAX_DISCORD_LEN = 1950;
@@ -105,19 +106,30 @@ export interface FormatFinishedJobOpts {
 
 /** Strip internal receipt boilerplate, pane IDs, and tab-closed suffixes from a card note. */
 export function cleanReceiptSummary(raw: string): string {
-  let s = raw.trim();
+  // Collapse whitespace first so subsequent trailing-tail checks are strictly O(N) with zero backtracking.
+  let s = raw.replace(/\s+/g, " ").trim();
   if (!s) return "";
   // Strip leading "🧾 Receipt done (12-09 09:07, pane wB:p41X): " or similar receipt headers.
-  s = s.replace(/^🧾\s*Receipt\s+\w+\s*\([^)]*\)\s*:\s*/i, "");
+  s = s.replace(/^🧾 ?Receipt \w+ \([^)]*\) ?: ?/i, "");
   // Strip trailing "🧹 tab closed (...)" (including stray leading "(" from truncated notes).
-  s = s.replace(/\s*\(?\s*🧹\s*tab closed\b.*$/i, "");
-  // Strip trailing "Verified: ..." and "Evidence: ..." metadata tails.
-  s = s.replace(/\s*\bVerified:\s*[^.]*\.?\s*$/i, "");
-  s = s.replace(/\s*\bEvidence:\s*.*$/i, "");
+  if (s.includes("🧹")) {
+    s = s.replace(/(?: ?\( ?| )?🧹 ?tab closed\b.*$/i, "");
+  }
+  // Strip trailing "Verified: ..." metadata tail in O(N) (avoids O(N^2) backtracking on repeated "Verified:").
+  const lastVerified = s.toLowerCase().lastIndexOf("verified:");
+  if (lastVerified !== -1 && (lastVerified === 0 || !/[a-z0-9_]/i.test(s[lastVerified - 1]!))) {
+    const tail = s.slice(lastVerified + "verified:".length);
+    const dotIdx = tail.indexOf(".");
+    if (dotIdx === -1 || dotIdx === tail.length - 1) {
+      s = s.slice(0, lastVerified).trimEnd();
+    }
+  }
+  // Strip trailing "Evidence: ..." metadata tail.
+  s = s.replace(/ ?\bEvidence:.*$/i, "");
   // Strip inline pane IDs like "(pane wB:p41X)" or "pane wB:p41X".
-  s = s.replace(/\(\s*pane\s+[A-Za-z0-9:_-]+\s*\)/gi, "");
-  s = s.replace(/\bpane\s+[A-Za-z0-9]+:[A-Za-z0-9_-]+\b/gi, "");
-  // Collapse whitespace.
+  s = s.replace(/\( ?pane [A-Za-z0-9:_-]+ ?\)/gi, "");
+  s = s.replace(/\bpane [A-Za-z0-9]+:[A-Za-z0-9_-]+\b/gi, "");
+  // Final whitespace collapse after removals.
   s = s.replace(/\s+/g, " ").trim();
   return s;
 }
@@ -329,20 +341,25 @@ function buildDashboardCardUrl(cardId: string, dashboardUrl?: string): string {
   return `${base}?item=${encodeURIComponent(cardId)}`;
 }
 
-/** Extract the best human-readable summary for a completed card. */
-export function extractFinishedSummary(card: FinishedJobCardLike): string {
+function extractRawFinishedSummary(card: FinishedJobCardLike): string {
   if (Array.isArray(card.answers)) {
     for (let i = card.answers.length - 1; i >= 0; i--) {
       const s = card.answers[i]?.summary;
       if (typeof s === "string" && s.trim()) {
-        return cleanReceiptSummary(s);
+        return s;
       }
     }
   }
   if (typeof card.n === "string" && card.n.trim()) {
-    return cleanReceiptSummary(card.n);
+    return card.n;
   }
   return "";
+}
+
+/** Extract the best human-readable summary for a completed card. */
+export function extractFinishedSummary(card: FinishedJobCardLike): string {
+  const raw = extractRawFinishedSummary(card);
+  return raw ? cleanReceiptSummary(raw) : "";
 }
 
 /**
@@ -478,6 +495,393 @@ export function formatFinishedJobReport(card: FinishedJobCardLike, opts: FormatF
   out = assemble(curHeader, keptMeta, "", fallbackLinks);
   return out.length <= MAX_DISCORD_LEN ? out : out.slice(0, MAX_DISCORD_LEN);
 }
+export const DEFAULT_FINISHED_JOB_NTFY_TIMEOUT_MS = 15_000;
+const FINISHED_JOB_NTFY_KILL_GRACE_MS = 2_000;
+const FINISHED_JOB_NTFY_ACTION_FALLBACK = "Open ✅-finished-jobs in Discord";
+const DISCORD_SNOWFLAKE_RE = /^\d{15,22}$/;
+const DISCORD_CHANNEL_URL_RE = /^https:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/channels\/\S+$/i;
+const DISCORD_CHANNEL_URL_INLINE_RE = /https?:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/channels\/\S+/gi;
+const MARKDOWN_LINK_RE = /\[([^\[\]\n]+)\]\((?:https?:\/\/[^\s)]+|[^)\s]+)\)/g;
+const PLACEHOLDER_LABEL_RE = /^no\s+(?:workspace|tab)$/i;
+const VISIBLE_TEXT_RE = /[^\p{White_Space}\p{Default_Ignorable_Code_Point}]/u;
+
+function hasVisibleText(value: string): boolean {
+  return VISIBLE_TEXT_RE.test(value);
+}
+export interface FinishedJobNtfyPayload {
+  cardId: string;
+  workspace: string;
+  tab: string;
+  summary: string;
+  action: string;
+}
+
+export interface FormatFinishedJobNtfyOpts {
+  postUrl?: string;
+  finishedJobsChannelId?: string;
+  jobChannelId?: string;
+  guildId?: string;
+  stackEmoji?: string;
+  stackName?: string;
+  dashboardUrl?: string;
+  reportsRoot?: string;
+}
+
+export interface SendFinishedJobNtfyOpts {
+  bin?: string;
+  timeoutMs?: number;
+  run?: (bin: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number) => void;
+  log?: (msg: string) => void;
+}
+
+function errMsg(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function finiteTimeout(raw: number | undefined, minMs: number, fallbackMs: number): number {
+  return typeof raw === "number" && Number.isFinite(raw) ? Math.max(minMs, raw) : fallbackMs;
+}
+
+function trimSnowflake(raw: string | undefined): string | undefined {
+  const s = raw?.trim();
+  return s && DISCORD_SNOWFLAKE_RE.test(s) ? s : undefined;
+}
+
+function neutralizeCliFlagPrefix(value: string): string {
+  // O(N) CLI flag guard: strip leading `--...`, single-dash letter flags (`-h`, `-v`), and standalone `-`;
+  // rewrite leading ASCII hyphen before digits (`-5%`) to Unicode minus (`−5%`) so no arg starts with `-`.
+  let s = value.trim();
+  while (s.length > 0) {
+    if (s.startsWith("--")) {
+      let i = 0;
+      while (i < s.length && (s[i] === "-" || /\s/.test(s[i]!))) i++;
+      s = s.slice(i);
+      continue;
+    }
+    if (/^-[A-Za-z]/.test(s)) {
+      s = s.slice(1).trimStart();
+      continue;
+    }
+    if (s === "-") return "";
+    if (s.startsWith("-")) {
+      return `−${s.slice(1)}`;
+    }
+    break;
+  }
+  return s.trim();
+}
+
+/** Strip Dual-Clean Markdown clutter (links, inline headings, Setext rules, raw Discord mentions/URLs) while preserving sentence punctuation. */
+function stripDualCleanProse(raw: string): string {
+  return raw
+    .replace(/\r\n?/g, "\n")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n{3,}/g, "\n\n")
+    .replace(MARKDOWN_LINK_RE, "$1")
+    .replace(/<#\d{15,22}>/g, "Discord channel")
+    .replace(DISCORD_CHANNEL_URL_INLINE_RE, (m) => {
+      const trimmed = trimTrailingUrlPunct(m);
+      return m.slice(trimmed.length);
+    })
+    .replace(/(?:^|[\n ])#{1,6} /g, " ")
+    .replace(/(?:^|[\n ])[-=]{3,}(?=$|[\n ])/g, " ")
+    .replace(/\( ?\)/g, "")
+    .replace(/[ \t]+([.,;:])/g, "$1")
+    .trim();
+}
+
+function sanitizeCliLabel(raw: string | undefined, max: number, fallback: string): string {
+  if (!raw) return fallback;
+  const cleaned = neutralizeCliFlagPrefix(
+    cleanSummary(stripDualCleanProse(redactSecrets(raw)), max).replace(/\s+/g, " ").trim(),
+  );
+  if (!cleaned || !hasVisibleText(cleaned) || PLACEHOLDER_LABEL_RE.test(cleaned)) return fallback;
+  return cleaned;
+}
+
+function sanitizeUrlCandidate(raw: string | undefined, max = 400): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.replace(/\p{Cf}/gu, "").trim();
+  if (!trimmed || !isValidHttpUrl(trimmed)) return undefined;
+  const cleaned = cleanAction(trimmed, max + 1, "");
+  if (!cleaned || /\[redacted/i.test(cleaned)) return undefined;
+  if (Array.from(cleaned).length > max) return undefined;
+  return isValidHttpUrl(cleaned) ? cleaned : undefined;
+}
+
+function resolvePostedMessageUrl(sentMsg: unknown, guildId: string | undefined, channelId: string): string | undefined {
+  if (!sentMsg || typeof sentMsg !== "object") return undefined;
+  const rec = sentMsg as { url?: unknown; id?: unknown };
+  if (typeof rec.url === "string") {
+    const valid = sanitizeUrlCandidate(rec.url);
+    if (valid) return valid;
+  }
+  const guild = trimSnowflake(guildId);
+  const chId = trimSnowflake(channelId);
+  if (typeof rec.id === "string" && DISCORD_SNOWFLAKE_RE.test(rec.id.trim()) && guild && chId) {
+    return sanitizeUrlCandidate(`https://discord.com/channels/${guild}/${chId}/${rec.id.trim()}`);
+  }
+  return undefined;
+}
+
+function resolveFinishedJobNtfyUrl(card: FinishedJobCardLike, opts: FormatFinishedJobNtfyOpts): string {
+  const post = sanitizeUrlCandidate(opts.postUrl);
+  if (post) return post;
+
+  const guild = trimSnowflake(opts.guildId);
+  const jobCh = trimSnowflake(opts.jobChannelId);
+  if (guild && jobCh) {
+    const jobUrl = sanitizeUrlCandidate(`https://discord.com/channels/${guild}/${jobCh}`);
+    if (jobUrl) return jobUrl;
+  }
+
+  const fjCh = trimSnowflake(opts.finishedJobsChannelId);
+  if (guild && fjCh) {
+    const fjUrl = sanitizeUrlCandidate(`https://discord.com/channels/${guild}/${fjCh}`);
+    if (fjUrl) return fjUrl;
+  }
+  if (card.src) {
+    const srcNorm = normalizeLink(card.src, opts.dashboardUrl);
+    if (srcNorm && DISCORD_CHANNEL_URL_RE.test(srcNorm) && !validateOutboundUrl(srcNorm, { reportsRoot: opts.reportsRoot })) {
+      const safeSrc = sanitizeUrlCandidate(srcNorm);
+      if (safeSrc) return safeSrc;
+    }
+  }
+
+  const deliverables = extractDeliverableLinks(card, opts.dashboardUrl, { reportsRoot: opts.reportsRoot });
+  for (const link of deliverables) {
+    const safe = sanitizeUrlCandidate(link);
+    if (safe) return safe;
+  }
+
+  const dash = sanitizeUrlCandidate(buildDashboardCardUrl(card.id, opts.dashboardUrl));
+  return dash ?? FINISHED_JOB_NTFY_ACTION_FALLBACK;
+}
+
+/**
+ * Format a Dual-Clean Markdown ntfy completion notification for a newly-finished card
+ * (owner 2026-12-21, card ntfy-on-job-finish): title, stack, concise sanitized result
+ * preview, and a clickable Discord/deliverable link.
+ */
+export function formatFinishedJobNtfy(card: FinishedJobCardLike, opts: FormatFinishedJobNtfyOpts = {}): FinishedJobNtfyPayload {
+  const rawTitle = card.t?.trim() || card.id;
+  const titleCand = neutralizeCliFlagPrefix(
+    cleanSummary(stripDualCleanProse(redactSecrets(rawTitle)), 160).replace(/\s+/g, " ").trim(),
+  );
+  const idCand = neutralizeCliFlagPrefix(cleanSummary(card.id, 80).replace(/\s+/g, " ").trim());
+  const safeTitle =
+    (hasVisibleText(titleCand) ? titleCand : "") ||
+    (hasVisibleText(idCand) ? idCand : "") ||
+    "Job finished";
+
+  const rawStack = opts.stackName?.trim() || card.stack?.trim() || card.area?.trim() || "";
+  const cleanStack = rawStack ? sanitizeCliLabel(rawStack, 40, "") : "";
+  const tab = cleanStack || "Finished jobs";
+
+  // Redact secrets BEFORE cleanReceiptSummary collapses newlines so line-anchored rules (e.g. truncated PEM tails
+  // and line-bounded secret assignments) match accurately without leaking or swallowing subsequent lines.
+  const rawSummary = extractRawFinishedSummary(card);
+  const redactedRaw = rawSummary ? redactSecrets(rawSummary) : "";
+  const cleanedSummary = redactedRaw ? cleanReceiptSummary(redactedRaw) : "";
+  const strippedSummary = cleanedSummary ? stripDualCleanProse(cleanedSummary) : "";
+  const previewCand = strippedSummary ? cleanSummary(strippedSummary, 360).replace(/\s+/g, " ").trim() : "";
+  let safePreview = hasVisibleText(previewCand) ? previewCand : "";
+  if (!safePreview) {
+    const deliverables = extractDeliverableLinks(card, opts.dashboardUrl, { reportsRoot: opts.reportsRoot });
+    if (deliverables.length > 0) {
+      const kind = classifyLink(deliverables[0]!);
+      safePreview =
+        kind === "report"
+          ? "Report ready in Discord"
+          : kind === "pr"
+            ? "PR linked in Discord"
+            : "Deliverable linked in Discord";
+    }
+  }
+
+  const bullets: string[] = [];
+  if (cleanStack) {
+    const emoji = opts.stackEmoji?.trim();
+    bullets.push(`- Stack: ${emoji ? `${emoji} ` : ""}${cleanStack}`);
+  }
+  if (safePreview) {
+    bullets.push(`- Result: ${safePreview}`);
+  } else {
+    bullets.push(`- Card: ${(hasVisibleText(idCand) ? idCand : "") || "done"}`);
+  }
+
+  const summaryCand = neutralizeCliFlagPrefix(cleanSummary(`${safeTitle}\n\n${bullets.join("\n")}`, 600));
+  const summary = hasVisibleText(summaryCand) ? summaryCand : safeTitle;
+  const actionUrl = resolveFinishedJobNtfyUrl(card, opts);
+  const actionCand = neutralizeCliFlagPrefix(cleanAction(actionUrl, 400, FINISHED_JOB_NTFY_ACTION_FALLBACK));
+  const action = hasVisibleText(actionCand) ? actionCand : FINISHED_JOB_NTFY_ACTION_FALLBACK;
+
+  return {
+    cardId: card.id,
+    workspace: "FIRSTMATE",
+    tab,
+    summary,
+    action,
+  };
+}
+
+/**
+ * Dispatch one finished-job ntfy push via `OMP_NOTIFY_TRANSPORT=ntfy ~/.local/bin/omp-notify --kind completion`.
+ * Non-fatal, non-blocking, and bounded-timeout so an ntfy outage never hangs or blocks Discord posting.
+ */
+export function sendFinishedJobNtfy(payload: FinishedJobNtfyPayload, opts: SendFinishedJobNtfyOpts = {}): boolean {
+  // Tests never reach the real host notifier unless an explicit runner or temp binary is injected.
+  if (process.env.NODE_ENV === "test" && !opts.run && !opts.bin) return false;
+  try {
+    // Enforce omp-notify FIELD_LIMITS & flag safety at the CLI boundary even for direct callers.
+    const workspace = sanitizeCliLabel(payload.workspace, 80, "FIRSTMATE");
+    const tab = sanitizeCliLabel(payload.tab, 80, "Finished jobs");
+    const summaryCand = neutralizeCliFlagPrefix(cleanSummary(stripDualCleanProse(redactSecrets(payload.summary)), 1200));
+    const summary = hasVisibleText(summaryCand) ? summaryCand : "Job finished";
+    // Preserve LF until after cleanAction -> redactSecrets so line-anchored PEM tails redact before collapsing.
+    const normalizedAction = payload.action
+      .replace(/\r\n?/g, "\n")
+      .replace(/\p{Cf}/gu, "")
+      .replace(/(?!\n)[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/gu, " ")
+      .trim();
+    let action: string;
+    if (/^https?:\/\//i.test(normalizedAction) && !normalizedAction.includes("\n")) {
+      action = sanitizeUrlCandidate(normalizedAction, 400) ?? FINISHED_JOB_NTFY_ACTION_FALLBACK;
+    } else {
+      const cleanedAction = cleanAction(normalizedAction, 400, FINISHED_JOB_NTFY_ACTION_FALLBACK)
+        .replace(/\n+/g, " ")
+        .replace(/[ \t]+/g, " ")
+        .trim();
+      const safeAction = neutralizeCliFlagPrefix(cleanedAction);
+      action =
+        /\[redacted/i.test(cleanedAction) || !hasVisibleText(safeAction)
+          ? FINISHED_JOB_NTFY_ACTION_FALLBACK
+          : safeAction;
+    }
+    const args = [
+      "--kind",
+      "completion",
+      "--workspace",
+      workspace,
+      "--tab",
+      tab,
+      "--summary",
+      summary,
+      "--action",
+      action,
+    ];
+    const bin = opts.bin ?? (process.env.OMP_NOTIFY || join(process.env.HOME ?? "", ".local", "bin", "omp-notify"));
+    const timeoutMs = finiteTimeout(opts.timeoutMs, 100, DEFAULT_FINISHED_JOB_NTFY_TIMEOUT_MS);
+    const env: NodeJS.ProcessEnv = { ...process.env, OMP_NOTIFY_TRANSPORT: "ntfy" };
+
+    if (!opts.run && !existsSync(bin)) {
+      opts.log?.(`finished jobs ntfy ${payload.cardId}: ${bin} missing`);
+      return false;
+    }
+    const run =
+      opts.run ??
+      ((b, a, e, ms) => {
+        // Spawn detached on POSIX so bounded timeout terminates the whole process group (dispatcher -> notify.mjs).
+        const useProcessGroup = process.platform !== "win32";
+        const child = spawn(b, a, { env: e, stdio: ["ignore", "pipe", "pipe"], detached: useProcessGroup });
+        let out = "";
+        let timedOut = false;
+        let settled = false;
+        let killTimer: NodeJS.Timeout | undefined;
+        const appendOut = (chunk: Buffer | string) => {
+          if (out.length < 512) out += String(chunk).slice(0, 512 - out.length);
+        };
+        child.stdout?.on("data", appendOut);
+        child.stderr?.on("data", appendOut);
+
+        const killTree = (sig: NodeJS.Signals) => {
+          if (useProcessGroup && typeof child.pid === "number" && child.pid > 0) {
+            try {
+              process.kill(-child.pid, sig);
+              return;
+            } catch {}
+          }
+          try {
+            child.kill(sig);
+          } catch {}
+        };
+
+        const settle = (): boolean => {
+          if (settled) return false;
+          settled = true;
+          clearTimeout(timer);
+          clearTimeout(killTimer);
+          return true;
+        };
+
+        const graceMs = Math.min(FINISHED_JOB_NTFY_KILL_GRACE_MS, Math.max(100, ms));
+        const timer: NodeJS.Timeout = setTimeout(() => {
+          if (settled) return;
+          timedOut = true;
+          killTree("SIGTERM");
+          killTimer = setTimeout(() => {
+            if (settled) return;
+            killTree("SIGKILL");
+          }, graceMs);
+          killTimer.unref?.();
+        }, ms);
+        timer.unref?.();
+
+        child.on("close", (code, signal) => {
+          if (!settle()) return;
+          const detail = out.replace(/\s+/g, " ").trim().slice(0, 160);
+          if (timedOut) {
+            opts.log?.(`finished jobs ntfy ${payload.cardId}: timed out after ${ms}ms${detail ? ` (${detail})` : ""}`);
+          } else if (code !== 0) {
+            opts.log?.(`finished jobs ntfy ${payload.cardId}: exit ${code ?? signal ?? "unknown"}${detail ? ` ${detail}` : ""}`);
+          } else {
+            opts.log?.(`finished jobs ntfy ${payload.cardId}: sent${detail ? ` ${detail}` : ""}`);
+          }
+        });
+        child.on("error", (err) => {
+          if (!settle()) return;
+          opts.log?.(`finished jobs ntfy ${payload.cardId}: ${errMsg(err)}`);
+        });
+      });
+    run(bin, args, env, timeoutMs);
+    return true;
+  } catch (err) {
+    opts.log?.(`finished jobs ntfy ${payload.cardId}: ${errMsg(err)}`);
+    return false;
+  }
+}
+
+async function dispatchFinishedJobNtfySafe(
+  payload: FinishedJobNtfyPayload,
+  notify: (payload: FinishedJobNtfyPayload) => void | Promise<void>,
+  timeoutMs: number,
+  log?: (msg: string) => void,
+): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const res = notify(payload);
+    if (res && typeof (res as Promise<void>).then === "function") {
+      const boundMs = finiteTimeout(timeoutMs, 50, DEFAULT_FINISHED_JOB_NTFY_TIMEOUT_MS);
+      let timedOut = false;
+      const promise = Promise.resolve(res).catch((err) => {
+        if (!timedOut) throw err;
+        log?.(`finished jobs ntfy ${payload.cardId}: late error after timeout: ${errMsg(err)}`);
+      });
+      const { promise: timeoutPromise, resolve: resolveTimeout } = Promise.withResolvers<void>();
+      timer = setTimeout(() => {
+        timedOut = true;
+        log?.(`finished jobs ntfy ${payload.cardId}: dispatch timed out after ${boundMs}ms`);
+        resolveTimeout();
+      }, boundMs);
+      timer.unref?.();
+      await Promise.race([promise, timeoutPromise]);
+    }
+  } catch (err) {
+    log?.(`finished jobs ntfy ${payload.cardId}: ${errMsg(err)}`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export interface FinishedJobsTarget {
   id: string;
@@ -490,14 +894,16 @@ export interface FinishedJobsSyncDeps {
   byJob: (token: string) => string | undefined;
   byCard?: (cardId: string) => string | undefined;
   stackInfo?: (card: FinishedJobCardLike) => { name?: string; emoji?: string } | undefined;
+  guildId?: string;
   dashboardUrl?: string;
   reportsRoot?: string;
   quietFlags?: number;
   onPosted?: (channelId: string) => void;
+  notifyFinishedJob?: (payload: FinishedJobNtfyPayload) => void | Promise<void>;
+  ntfyTimeoutMs?: number;
   now?: () => number;
   log?: (msg: string) => void;
 }
-
 export interface FinishedJobsSyncResult {
   posted: number;
   seeded: number;
@@ -588,10 +994,11 @@ export class FinishedJobsReporter {
           onOmittedLink: (b) =>
             deps.log?.(`finished jobs: omitted broken link for ${card.id} (${b.reason}): ${b.url}`),
         });
+        let sentMsg: unknown;
         try {
           // Card discord-report-image-inline: tailnet image links do not render in Discord; upload the files.
           const imgs = reportImageFiles(content, deps.reportsRoot ? { root: deps.reportsRoot } : {});
-          await ch.send({
+          sentMsg = await ch.send({
             content,
             ...(imgs.length ? { files: imgs.map((f) => ({ attachment: f.path, name: f.name })) } : {}),
             ...(deps.quietFlags !== undefined ? { flags: deps.quietFlags } : {}),
@@ -603,6 +1010,29 @@ export class FinishedJobsReporter {
           deps.onPosted?.(ch.id);
         } catch (e) {
           deps.log?.(`finished jobs: post failed for ${card.id}: ${(e as Error).message}`);
+          continue;
+        }
+        // Owner 2026-12-21 (card ntfy-on-job-finish): send one deduplicated, non-fatal, bounded-timeout ntfy push per newly-finished card.
+        try {
+          const postUrl = resolvePostedMessageUrl(sentMsg, deps.guildId, ch.id);
+          const ntfyPayload = formatFinishedJobNtfy(card, {
+            postUrl,
+            finishedJobsChannelId: ch.id,
+            jobChannelId,
+            guildId: deps.guildId,
+            stackEmoji: stack?.emoji,
+            stackName: stack?.name ?? card.stack,
+            dashboardUrl: deps.dashboardUrl,
+            reportsRoot: deps.reportsRoot,
+          });
+          await dispatchFinishedJobNtfySafe(
+            ntfyPayload,
+            deps.notifyFinishedJob ?? ((p) => { sendFinishedJobNtfy(p, { log: deps.log, timeoutMs: deps.ntfyTimeoutMs }); }),
+            deps.ntfyTimeoutMs ?? DEFAULT_FINISHED_JOB_NTFY_TIMEOUT_MS,
+            deps.log,
+          );
+        } catch (e) {
+          deps.log?.(`finished jobs ntfy ${card.id}: ${errMsg(e)}`);
         }
       }
 

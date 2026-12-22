@@ -23,8 +23,8 @@ const HOME = process.env.HOME ?? "";
 const REPO = join(import.meta.dir, "..");
 const STATE = process.env.OMP_BOT_STATE_DIR ?? join(HOME, ".local/share/omp-discord-bot");
 const BOT = process.env.OMP_BOT_URL ?? "http://127.0.0.1:47821";
-export const FIRSTMATE_CHANNEL = "1450000000025165824";
-export const AUTH_DROPS_CHANNEL = "1450000001048576000";
+export const FIRSTMATE_CHANNEL = "1450000000029360128";
+export const AUTH_DROPS_CHANNEL = "1450000001056964608";
 const NON_REPO_BASENAMES: Record<string, true> = {
   github: true,
   tools: true,
@@ -32,7 +32,7 @@ const NON_REPO_BASENAMES: Record<string, true> = {
   home: true,
   users: true,
 };
-const GUILD = "1450000000008388608";
+const GUILD = "1450000000012582912";
 const MAX_TASK_SAMPLES = 10;
 const MAX_NOTE_SAMPLES = 3;
 const PRIOR_BOT_WINDOW_MS = 30 * 60_000;

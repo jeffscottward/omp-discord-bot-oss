@@ -1,7 +1,7 @@
 # Task: Vertex statuses batch 4: research, chat, backtests, strategies show definite states
 Flow: full
 Tags: vertex, ui, status-language
-Card: vertex-status-b4-research (stack vertex). Follow-up of card vertex-no-unknown-status (owner 2026-11-11: "anything ambiguous in our dashboard should also be unacceptable"). https://discord.com/channels/1450000000008388608/1450000000025165824/1450000000633339904
+Card: vertex-status-b4-research (stack vertex). Follow-up of card vertex-no-unknown-status (owner 2026-11-11: "anything ambiguous in our dashboard should also be unacceptable"). https://discord.com/channels/1450000000012582912/1450000000029360128/1450000000641728512
 
 ## Rule
 - Every status shows a definite state, the reason, since when, and what happens next.

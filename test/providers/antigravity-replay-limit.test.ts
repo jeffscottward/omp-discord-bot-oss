@@ -138,7 +138,7 @@ describe("replayLimitRotationNotice", () => {
     const fmNotice = replayLimitRotationNotice("firstmate", { bytes: 210000, limit: 150000 });
     expect(fmNotice).toContain("`fm`");
 
-    const genericNotice = replayLimitRotationNotice("1450000000364904448", {});
+    const genericNotice = replayLimitRotationNotice("1450000000369098752", {});
     expect(genericNotice).toContain("150000-byte");
     expect(genericNotice).toContain("Prior session log is kept in session history.");
   });
@@ -159,7 +159,7 @@ describe("runOmp Antigravity replay-limit auto-rotation", () => {
       "stack-machines",
       dir,
       "Check rig status",
-      { channelId: "1450000000364904448", model: "antigravity-cli/gemini-4-neon" },
+      { channelId: "1450000000369098752", model: "antigravity-cli/gemini-4-neon" },
       {
         runAttempt: async (_key, _cwd, prompt, target): Promise<RunOmpAttemptOutcome> => {
           calls.push({ prompt, target });
@@ -247,7 +247,7 @@ describe("runOmp Antigravity replay-limit auto-rotation", () => {
       "stack-machines",
       "/tmp",
       "Check rig",
-      { channelId: "1450000000364904448", model: "antigravity-cli/gemini-4-neon" },
+      { channelId: "1450000000369098752", model: "antigravity-cli/gemini-4-neon" },
       {
         runAttempt: async (_k, _c, _p, target): Promise<RunOmpAttemptOutcome> => {
           calls.push(target);

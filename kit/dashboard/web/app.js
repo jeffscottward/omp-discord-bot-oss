@@ -1327,7 +1327,7 @@ function md(text, baseUrl) {
   }
   return out.join("\n");
 }
-// Owner 2026-11-09 (card dash-report-dark-bg, msg 1450000000583008256): nothing white behind a report page, e.g. on the
+// Owner 2026-11-09 (card dash-report-dark-bg, msg 1450000000587202560): nothing white behind a report page, e.g. on the
 // iOS pull-down. Dark dashboard: only the canvas around the report goes dark (viewer container, iframe, the report's
 // <html>); the report body keeps its own colours. A report with no background of its own keeps white on its body.
 function reportBg(fr, d) {

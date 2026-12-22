@@ -68,7 +68,7 @@ function makeMockMsg(opts: {
 }
 
 describe("src/runtime/pause-yield.ts", () => {
-  const FM = "1450000000025165824";
+  const FM = "1450000000029360128";
 
   it("isFirstmateJobKey matches bare, mirror-, voice-, and scoped keys while rejecting collisions", () => {
     expect(isFirstmateJobKey(FM, FM)).toBe(true);
@@ -256,7 +256,7 @@ describe("src/runtime/pause-yield.ts", () => {
 });
 
 describe("src/runtime/working-chrome.ts", () => {
-  const FM = "1450000000025165824";
+  const FM = "1450000000029360128";
   const OTHER = "100000000000000014";
 
   it("NEVER calls .delete() in FIRSTMATE across all 4 cleanup kinds and all 7 outcomes", async () => {
@@ -526,7 +526,7 @@ describe("src/runtime/auto-decider-runtime.ts", () => {
   it("breaks the live unit-firstmate-index-path 'Done, try again' 24h loop end-to-end", () => {
     const hub = createTestHub();
     const baseNow = 1_763_900_000_000;
-    const channelId = "1450000000025165824";
+    const channelId = "1450000000029360128";
     const cardId = "unit-firstmate-index-path";
     const questionKey = "index path failed retry?";
     const choice = "Done, try again";

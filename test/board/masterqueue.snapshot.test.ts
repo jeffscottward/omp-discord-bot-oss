@@ -1,6 +1,6 @@
 /**
  * 📋 Master queue golden snapshot (card ux-mq-spec-snapshot, owner 2026-11-12:
- * https://discord.com/channels/1450000000008388608/1450000000645922816/1450000000650117120).
+ * https://discord.com/channels/1450000000012582912/1450000000654311424/1450000000658505728).
  *
  * Fixed fixtures (cards, receipts, bot jobs, menus, blockers, notices) go through the same builders the live board
  * uses (botRows + cardRows + needsRows -> renderMasterPages, plus the notice/summary/button helpers). The text must

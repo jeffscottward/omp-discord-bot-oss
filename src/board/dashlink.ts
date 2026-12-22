@@ -199,7 +199,7 @@ export function cardTitle(id: string, file = ITEMS_FILE): string | undefined {
 /**
  * The Markdown line posted right above the spoken audio (or at the end without audio).
  * Owner 2026-10-19: main.ts adds one spacer line after it only above the audio player (tap safety).
- * Owner 2026-12-01 (msg 1450000001233125376): concise Card link (no full truncated title dump); omit if already linked.
+ * Owner 2026-12-01 (msg 1450000001241513984): concise Card link (no full truncated title dump); omit if already linked.
  */
 /**
  * Idempotently enrich an already-posted start message with the job's clickable Discord channel link

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { splitLongLine, splitMessage } from "../../src/format/split.ts";
 import { linkTickers } from "../../src/format/tickerlinks.ts";
 
-// Real #trading-alerts message 1450000000591396864 (2026-11-10): the long "Check stops" line was cut
+// Real #trading-alerts message 1450000000595591168 (2026-11-10): the long "Check stops" line was cut
 // at 1000 chars inside the LMND link, so LMND/TSEM showed as raw markdown.
 const BASE = "https://remotevps-vertex.example-tailnet.ts.net:3451";
 const SYMS = "AEHR, AMD, ANET, CIEN, COHR, DELL, GLW, INTC, LITE, LMND, LRCX, META, MOD, MRVL, NBIS, NFLX, NOK, NVDA, ORCL, SMCI, TSEM, TSM, VRT, VST".split(", ");

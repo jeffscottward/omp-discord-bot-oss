@@ -1,4 +1,4 @@
-// Owner 2026-10-31 (card voice-answer-closes-menu, msg 1450000000335544320): a spoken answer ("Yes, I heard it.")
+// Owner 2026-10-31 (card voice-answer-closes-menu, msg 1450000000339738624): a spoken answer ("Yes, I heard it.")
 // or a typed free-text message that is not a Discord reply can still answer an open menu in the same channel. The
 // judge maps the text to one option of one open question. A sure match records the pick (menu closed, Needs you
 // cleared, one answers turn to the asking session). An unsure match leaves the menu open and says so.
@@ -110,7 +110,7 @@ export function plainPick(text: string, options: string[]): number {
 export const CLOSED_MENU_WINDOW_MS = 6 * 3_600_000;
 
 /**
- * Card discord-closed-menu-reply (owner 2026-11-19, msg 1450000000922746880): the owner typed "1" under a menu that had
+ * Card discord-closed-menu-reply (owner 2026-11-19, msg 1450000000931135488): the owner typed "1" under a menu that had
  * just been closed (no buttons), and the run got only "1". A bare number or option label typed in a channel whose
  * recent menu is closed and unanswered goes to the run with that menu's question and the picked option. Several
  * recent menus fit: the run gets them all as context. Returns the new run text, or null (the text runs unchanged).

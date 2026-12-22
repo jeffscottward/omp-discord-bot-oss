@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // Card channel-purge-stuck (owner 2026-11-07): the daily idle purge deleted nothing (428 held). The 40-channel gate of
-// 2026-11-01 was still in the code although the 2026-11-05 rule (msg 1450000000469762048) superseded it, and every
+// 2026-11-01 was still in the code although the 2026-11-05 rule (msg 1450000000473956352) superseded it, and every
 // channel whose session daily-skill-bot's cost cap left unsampled waited forever for a marker. Empty stack categories
 // were not deleted either. These tests pin the new rule.
 
@@ -263,7 +263,7 @@ test("main: deletes an idle unsampled channel in a 5-channel category (no 40 gat
 test("--relink-saved: cards of earlier deleted channels get the saved copy; live channels, broken copies and dry runs change nothing", () => {
   const home = tempDir("relink-saved-");
   const py = (argv: string[]) => runPy(home, `
-G, GONE, LIVE, BROKEN, THREAD = "900000000000000000", "1450000000041943040", "1450000000054525952", "1450000000046137344", "1450000000050331648"
+G, GONE, LIVE, BROKEN, THREAD = "900000000000000000", "1450000000046137344", "1450000000058720256", "1450000000050331648", "1450000000054525952"
 calls = []
 class R:
     def __init__(self, b): self.b = b
@@ -277,14 +277,14 @@ if not os.path.exists(os.path.join(os.environ["HOME"], ".config/omp-discord/conf
     w(".config/omp-discord/bot.env", "DISCORD_TOKEN=x")
     w(".config/omp-discord/config.json", {"guildId": G, "dashboardUrl": "https://rig.example.ts.net/reports/firstmate/"})
     w("Documents/reports/web/firstmate/items.json", {"items": [
-        {"id": "a", "s": "done", "cts": 1, "src": link(GONE, "1450000000058720256")},
-        {"id": "b", "s": "done", "cts": 2, "l": "https://github.com/x/y/pull/3", "n": "shipped", "src": link(GONE, "1450000000062914560")},
-        {"id": "c", "s": "done", "cts": 3, "src": link(LIVE, "1450000000067108864")},
-        {"id": "d", "s": "done", "cts": 4, "q": link(THREAD, "1450000000071303168")},
-        {"id": "e", "s": "done", "cts": 5, "src": link(BROKEN, "1450000000075497472")},
-        {"id": "f", "s": "done", "cts": 6, "l": f"https://old-host.example.ts.net/reports/discord-archive/{GONE}.html#m1450000000079691776"}]})
+        {"id": "a", "s": "done", "cts": 1, "src": link(GONE, "1450000000062914560")},
+        {"id": "b", "s": "done", "cts": 2, "l": "https://github.com/x/y/pull/3", "n": "shipped", "src": link(GONE, "1450000000067108864")},
+        {"id": "c", "s": "done", "cts": 3, "src": link(LIVE, "1450000000071303168")},
+        {"id": "d", "s": "done", "cts": 4, "q": link(THREAD, "1450000000075497472")},
+        {"id": "e", "s": "done", "cts": 5, "src": link(BROKEN, "1450000000079691776")},
+        {"id": "f", "s": "done", "cts": 6, "l": f"https://old-host.example.ts.net/reports/discord-archive/{GONE}.html#m1450000000083886080"}]})
     for cid in (GONE, LIVE):
-        w(f".local/state/omp-discord/deleted-archive/20261101T000000/{cid}-x.json", {"id": cid, "channel": "x", "messages": [{"id": "1450000000058720256", "content": "hi"}], "threads": [{"id": THREAD, "name": "t", "messages": []}] if cid == GONE else []})
+        w(f".local/state/omp-discord/deleted-archive/20261101T000000/{cid}-x.json", {"id": cid, "channel": "x", "messages": [{"id": "1450000000062914560", "content": "hi"}], "threads": [{"id": THREAD, "name": "t", "messages": []}] if cid == GONE else []})
     w(f".local/state/omp-discord/deleted-archive/20261101T000000/{BROKEN}-x.json", "not json")
 pa.urllib.request.urlopen = urlopen
 buf = io.StringIO(); real = sys.stdout; sys.stdout = buf
@@ -294,30 +294,30 @@ print(json.dumps({"code": code, "out": buf.getvalue(), "calls": calls}))
 `, argv);
   type Run = { code: number; out: string; calls: string[] };
   const items = () => JSON.parse(readFileSync(join(home, "Documents/reports/web/firstmate/items.json"), "utf8")).items as Record<string, unknown>[];
-  const page = "https://rig.example.ts.net/reports/discord-archive/1450000000041943040.html";
+  const page = "https://rig.example.ts.net/reports/discord-archive/1450000000046137344.html";
   const dry = JSON.parse(py(["--relink-saved", "--dry-run"])) as Run;
-  expect(dry.out).toContain(`(dry run) a l -> ${page}#m1450000000058720256`);
-  expect(items().map((i) => [i.l, i.n])).toEqual([[undefined, undefined], ["https://github.com/x/y/pull/3", "shipped"], [undefined, undefined], [undefined, undefined], [undefined, undefined], ["https://old-host.example.ts.net/reports/discord-archive/1450000000041943040.html#m1450000000079691776", undefined]]); // the dry run wrote nothing
+  expect(dry.out).toContain(`(dry run) a l -> ${page}#m1450000000062914560`);
+  expect(items().map((i) => [i.l, i.n])).toEqual([[undefined, undefined], ["https://github.com/x/y/pull/3", "shipped"], [undefined, undefined], [undefined, undefined], [undefined, undefined], ["https://old-host.example.ts.net/reports/discord-archive/1450000000046137344.html#m1450000000083886080", undefined]]); // the dry run wrote nothing
   const run = JSON.parse(py(["--relink-saved"])) as Run;
   expect(run.calls).toEqual(["GET /guilds/900000000000000000/channels"]); // no delete, no message read
   const [a, b, c, d, e, f] = items();
-  expect(a).toMatchObject({ l: `${page}#m1450000000058720256`, cts: 1 });
-  expect(b).toMatchObject({ l: "https://github.com/x/y/pull/3", n: `shipped\n📦 Discord channel deleted; saved copy: ${page}#m1450000000062914560`, cts: 2 });
+  expect(a).toMatchObject({ l: `${page}#m1450000000062914560`, cts: 1 });
+  expect(b).toMatchObject({ l: "https://github.com/x/y/pull/3", n: `shipped\n📦 Discord channel deleted; saved copy: ${page}#m1450000000067108864`, cts: 2 });
   expect(c!.l).toBeUndefined(); // its channel still exists: the old copy is no reason to relink
-  expect(d).toMatchObject({ l: `${page}#m1450000000071303168` }); // a thread of the deleted channel
+  expect(d).toMatchObject({ l: `${page}#m1450000000075497472` }); // a thread of the deleted channel
   expect(e!.l).toBeUndefined(); // its copy did not render: skipped, retried next run, exit 1
-  expect(f).toMatchObject({ l: `${page}#m1450000000079691776`, cts: 6 }); // an old-host copy link (renamed tailnet) moves to the current host
-  expect(run.out).toContain("relink 1450000000046137344 failed: HTML copy did not render");
+  expect(f).toMatchObject({ l: `${page}#m1450000000083886080`, cts: 6 }); // an old-host copy link (renamed tailnet) moves to the current host
+  expect(run.out).toContain("relink 1450000000050331648 failed: HTML copy did not render");
   expect(run.code).toBe(1);
   const again = JSON.parse(py(["--relink-saved"])) as Run;
-  expect(again.out.trim()).toBe("relink 1450000000046137344 failed: HTML copy did not render (the next run tries again)");
+  expect(again.out.trim()).toBe("relink 1450000000050331648 failed: HTML copy did not render (the next run tries again)");
   const asJson = JSON.parse(py(["--relink-saved", "--json"])) as Run;
-  expect(JSON.parse(asJson.out)).toEqual({ relinked: ["relink 1450000000046137344 failed: HTML copy did not render (the next run tries again)"] });
+  expect(JSON.parse(asJson.out)).toEqual({ relinked: ["relink 1450000000050331648 failed: HTML copy did not render (the next run tries again)"] });
   // An empty guild channel list (wrong guild, no permission) would make every copy look deleted: nothing is relinked.
-  expect(runPy(home, `print(json.dumps(pa.relink_pass([{"id": "x", "src": "https://discord.com/channels/1/1450000000054525952/2"}], "", set())))`)).toContain("the guild channel list is empty");
+  expect(runPy(home, `print(json.dumps(pa.relink_pass([{"id": "x", "src": "https://discord.com/channels/1/1450000000058720256/2"}], "", set())))`)).toContain("the guild channel list is empty");
 }, 30_000);
 
-// Card vertex-discord-consolidate (owner 2026-11-15, msg 1450000000838860800): finished Vertex channels go after 2 idle
+// Card vertex-discord-consolidate (owner 2026-11-15, msg 1450000000847249408): finished Vertex channels go after 2 idle
 // days so the stack fits in one category; other stacks keep 7 days.
 test("stack idle days: config mirror.stackIdleDays shortens the idle rule for that stack's categories only", () => {
   const home = tempDir("idle-stack-");

@@ -42,7 +42,7 @@ DEFAULT_REMOTE_HOSTS = tuple(
     h.strip() for h in (os.environ.get("FM_MISSING_REPO_SSH_HOSTS", "omarchy-mac")).split(",") if h.strip()
 )
 DEFAULT_SSH_TIMEOUT_S = 8.0
-FIRSTMATE_ID = "1450000000025165824"
+FIRSTMATE_ID = "1450000000029360128"
 LEDGER_NAME = "autogrind-missing-repo.json"
 LEDGER_LOCK_NAME = "autogrind-missing-repo.lock"
 CATALOG_CACHE_NAME = "missing-repo-catalog.json"

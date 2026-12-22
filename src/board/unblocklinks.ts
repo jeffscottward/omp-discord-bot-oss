@@ -1,6 +1,6 @@
 /**
  * Master queue trace links (card flow-unblock-engine; owner 2026-11-26 addendum,
- * https://discord.com/channels/1450000000008388608/1450000000255852544/1450000001111490560): every 🚧 Blockers row,
+ * https://discord.com/channels/1450000000012582912/1450000000260046848/1450000001119879168): every 🚧 Blockers row,
  * every ⛔ Blocked row and every Running row that other cards wait for ("Blocking") links its full trace page (written by
  * scripts/fm-unblock to firstmate/unblock/<id>.html) with the trace bottom line and the JEV judge verdict as emoji.
  * Source: firstmate/unblock/index.json; older than INDEX_STALE_MS or unreadable = no links (the board stays as before).
@@ -9,7 +9,7 @@ import { readFileSync, statSync } from "node:fs";
 
 export const INDEX_STALE_MS = 10 * 60_000;
 export type TraceEntry = { url: string; verdict: string; judge?: string | null; blocks?: string[]; waitsFor?: string[]; holds?: number };
-/** At most ONE mark, only for unusual states (owner 2026-11-26, https://discord.com/channels/1450000000008388608/1450000000025165824/1450000001115684864):
+/** At most ONE mark, only for unusual states (owner 2026-11-26, https://discord.com/channels/1450000000012582912/1450000000029360128/1450000001124073472):
  * ⚠️ JEV disagrees with the trace, else 🩹 stuck, else ✍️ waits on the owner. Routine states (starts, agent, running,
  * JEV ok/unclear/not judged) show only 🔎. */
 function mark(e: TraceEntry): string {

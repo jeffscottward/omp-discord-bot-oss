@@ -3005,7 +3005,7 @@ class TestFmBridge(unittest.TestCase):
 
 
 class TestLaneAutoGroupSwitch(unittest.TestCase):
-    """Card lane-auto-group-switch (owner 2026-11-26, msg 1450000001098907648): subscription lanes pause only when
+    """Card lane-auto-group-switch (owner 2026-11-26, msg 1450000001107296256): subscription lanes pause only when
     every account is drained. The Antigravity lane switches quota group by itself; the Boat Claude lane re-reads
     usage and lifts a pause that no exhausted account supports."""
 
@@ -3970,13 +3970,16 @@ class TestBoatRoutingAuditAndReasons(unittest.TestCase):
             os.unlink(tpath)
         captured = []
         orig_popen = mod.subprocess.Popen
+        orig_seccomp = mod._seccomp_mode
         orig_no_waiter = os.environ.pop("FM_SPAWN_NO_WAITER", None)
         try:
+            mod._seccomp_mode = lambda *_a, **_kw: 0
             mod.subprocess.Popen = lambda cmd, **kw: captured.append(cmd)
             mod.start_waiter("w1:p1", "my-job", "meta-dev", card="my-card", task="/tmp/t.md", rig_reason="--boat-only\nnow")
             self.assertEqual(len(captured), 1)
             self.assertIn("--rig-reason=--boat-only now", captured[0])
         finally:
+            mod._seccomp_mode = orig_seccomp
             mod.subprocess.Popen = orig_popen
             if orig_no_waiter is not None:
                 os.environ["FM_SPAWN_NO_WAITER"] = orig_no_waiter
@@ -6351,9 +6354,10 @@ class TestBoatBillingDepletionAndAutoClear(unittest.TestCase):
             task_p = os.path.join(td, "task.md")
             ledger = os.path.join(td, "ledger.jsonl")
             open(task_p, "w").write("# Task\nFlow: short\n## Acceptance check\n- ok\n")
+            import time
             fm_calls = []
             alerts = []
-            dep = fm_boat.parse_boat_billing(self.DEPLETED_BILLING_JSON)
+            dep = {**fm_boat.parse_boat_billing(self.DEPLETED_BILLING_JSON), "periodEndMs": int(time.time() * 1000) + 3 * 86_400_000}
 
             def fake_run(cmd, *a, **kw):
                 return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="Error: cannot start sandbox: usage_depleted")

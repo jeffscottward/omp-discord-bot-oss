@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { shortenLinks } from "../../src/format/links.ts";
 import { setMentionCheck } from "../../src/format/mention.ts";
 
-const G = "1450000000008388608";
+const G = "1450000000012582912";
 test("channel link becomes mention", () => {
   expect(shortenLinks(`see https://discord.com/channels/${G}/123456789012345678 now`)).toBe("see <#123456789012345678> now");
 });

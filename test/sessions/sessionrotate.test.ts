@@ -60,9 +60,9 @@ describe("isAutoRotateKey", () => {
     expect(isAutoRotateKey("stack-vertex-qwen")).toBe(true);
     expect(isAutoRotateKey("stack-infra")).toBe(true);
 
-    expect(isAutoRotateKey("1450000001052770304")).toBe(false);
-    expect(isAutoRotateKey("side-1450000000964689920")).toBe(false);
-    expect(isAutoRotateKey("mirror-1450000000025165824")).toBe(false);
+    expect(isAutoRotateKey("1450000001061158912")).toBe(false);
+    expect(isAutoRotateKey("side-1450000000973078528")).toBe(false);
+    expect(isAutoRotateKey("mirror-1450000000029360128")).toBe(false);
     expect(isAutoRotateKey("firstmate.old-123")).toBe(false);
     expect(isAutoRotateKey("stack-")).toBe(false);
   });
