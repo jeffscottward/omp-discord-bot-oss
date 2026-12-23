@@ -38,12 +38,65 @@ HOME = os.path.expanduser("~")
 STATE = os.environ.get("FM_SPAWN_STATE") or os.path.join(HOME, ".local", "state", "fm-spawn")
 BOAT_OFF_FLAG = os.path.join(STATE, "boat.off")
 BOAT_BRIDGE_OFF_FLAG = os.path.join(STATE, "boat-bridge.off")
+BOAT_LEAST_SECRETS_OFF_FLAG = os.path.join(STATE, "boat-least-secrets.off")
 BOAT_LEDGER = os.path.join(STATE, "boat-sandboxes.jsonl")
+
+# Card boat-sandbox-least-secrets (owner approval 2026-12-22): research jobs (`Risk: research`) run with a reduced
+# credential profile (`--no-env`, no GitHub PAT, single active model provider only, read-only GitLab proxy, report-only
+# fm bridge). Code/PR jobs stay on `full`.
+CRED_PROFILE_FULL = "full"
+CRED_PROFILE_RESEARCH = "research"
+CRED_PROFILES = frozenset({CRED_PROFILE_FULL, CRED_PROFILE_RESEARCH})
+_KNOWN_RISKS = frozenset({
+    "code", "research", "service-deploy", "ingest-install", "kb-build",
+    "orders", "arming", "engine-deploy", "secrets", "destructive",
+    "risk-settings", "money", "paid-cost", "unknown",
+})
+
+# Shared fail-closed GitHub/third-party credential lockdown script run inside Boat VMs for rig-GitLab and research jobs.
+VM_GITHUB_LOCKDOWN = (
+    "set -uo pipefail\n"
+    'export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:/usr/local/bin:$PATH"\n'
+    "gh auth logout -h github.com >/dev/null 2>&1 </dev/null || true\n"
+    'rm -f "$HOME/.config/gh/hosts.yml" "$HOME/.git-credentials" "$HOME/.config/git/credentials" '
+    '"$HOME/.netrc" "$HOME/.aws/credentials" "$HOME/.npmrc" "$HOME/.docker/config.json" '
+    '"$HOME/.config/boat/credentials.json"\n'
+    "git config --global --unset-all credential.helper || true\n"
+    "for h in https://github.com https://gist.github.com; do "
+    "git config --global --unset-all credential.$h.helper || true; done\n"
+    'mkdir -p "$HOME/.config/fm-boat"\n'
+    "printf 'unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN\\n' "
+    '> "$HOME/.config/fm-boat/no-github.sh"\n'
+    'for rc in "$HOME/.bashrc" "$HOME/.profile"; do '
+    'grep -q fm-boat/no-github.sh "$rc" 2>/dev/null || '
+    'printf \'. "$HOME/.config/fm-boat/no-github.sh"\\n\' >> "$rc"; done\n'
+    'for rc in "$HOME/.bash_profile" "$HOME/.bash_login"; do '
+    'if [ -f "$rc" ] && ! grep -q fm-boat/no-github.sh "$rc" 2>/dev/null; then '
+    'printf \'. "$HOME/.config/fm-boat/no-github.sh"\\n\' >> "$rc"; fi; done\n'
+    "unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN\n"
+    'for f in "$HOME/.config/gh/hosts.yml" "$HOME/.git-credentials" "$HOME/.config/git/credentials" '
+    '"$HOME/.netrc" "$HOME/.aws/credentials" "$HOME/.npmrc" "$HOME/.docker/config.json" '
+    '"$HOME/.config/boat/credentials.json"; do '
+    'if [ -e "$f" ]; then echo "credential file still present: $f" >&2; exit 3; fi; done\n'
+    "if git config --global --list 2>/dev/null | grep -qiE '^credential\\..*helper='; then "
+    "echo 'git credential helper still configured' >&2; exit 3; fi\n"
+    "if bash -lc 'test -n \"${GH_TOKEN:-}${GITHUB_TOKEN:-}${GH_ENTERPRISE_TOKEN:-}${GITHUB_ENTERPRISE_TOKEN:-}\"'; then "
+    "echo 'GitHub token env var still set' >&2; exit 3; fi\n"
+    "if command -v gh >/dev/null 2>&1; then "
+    "if bash -lc 'export PATH=\"$HOME/.local/bin:$HOME/.local/share/mise/shims:/usr/local/bin:$PATH\"; gh auth status' "
+    ">/dev/null 2>&1; then echo 'gh still logged in' >&2; exit 3; fi; fi\n"
+    "# Test the real effect too: a private GitHub repo must not be readable, and GitHub SSH must refuse us.\n"
+    "if GIT_TERMINAL_PROMPT=0 timeout 15 bash -lc "
+    "'git ls-remote https://github.com/owner/omp-discord-bot.git' >/dev/null 2>&1; then "
+    "echo 'GitHub HTTPS still works' >&2; exit 3; fi\n"
+    "if timeout 10 ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -T git@github.com 2>&1 "
+    "| grep -q 'successfully authenticated'; then echo 'GitHub SSH still works' >&2; exit 3; fi\n"
+)
 BOAT_CLOUD_DIR = os.environ.get("FM_BOAT_CLOUD_DIR") or os.path.join(HOME, ".config", "boat-cloud")
 DEFAULT_AUTH_TAR = os.environ.get("FM_BOAT_AUTH_TAR") or os.path.join(
     BOAT_CLOUD_DIR, "boat-antigravity-auth.tar.gz"
 )
-BOAT_ANTIGRAVITY_MAX_RAW_SCHEMA = 8  # Boat snapshot omp/19.1.1 reads schema <= 8; v9+ is encrypted & must use `omp auth import -`
+BOAT_ANTIGRAVITY_MAX_RAW_SCHEMA = 8  # Schema > 8 uses machine-encrypted credentials and must transfer via `omp auth import -`
 BOAT_ENV_MAP_PATH = os.environ.get("FM_BOAT_ENV_MAP") or os.path.join(
     HOME, ".config", "omp-discord", "boat-envs.json"
 )
@@ -2283,6 +2336,89 @@ def sanitize_sandbox_name(label: str, card: str | None = None) -> str:
     return (cleaned or "fm-job")[:120]
 
 
+def least_secrets_disabled(
+    env: dict[str, str] | None = None,
+    flag_path: str | None = None,
+) -> tuple[bool, str]:
+    """Return (True, reason) when the research least-secrets profile is disabled by kill-switch file or env."""
+    fp = BOAT_LEAST_SECRETS_OFF_FLAG if flag_path is None else flag_path
+    if fp and os.path.exists(fp):
+        return True, f"kill switch present ({fp})"
+    src = os.environ if env is None else env
+    raw = str(src.get("FM_BOAT_RESEARCH_LEAST_SECRETS", "")).strip().lower()
+    if raw in FM_BRIDGE_FALSY:
+        return True, f"FM_BOAT_RESEARCH_LEAST_SECRETS={raw}"
+    return False, ""
+
+
+def _task_header_risks(task_text: str) -> list[str]:
+    """Extract valid `fm_gates.RISKS` values from task header lines, stopping at the first `## ` body heading."""
+    if not task_text:
+        return []
+    header = task_header_lines(task_text)
+    out: list[str] = []
+    for ln in header.splitlines():
+        if re.match(r"^\s*##\s+", ln):
+            break
+        m = _TASK_RISK_RE.match(ln)
+        if m:
+            rk = m.group(1).strip().lower()
+            if rk in _KNOWN_RISKS:
+                out.append(rk)
+    return out
+
+
+def resolve_cred_profile(
+    *,
+    card: dict | None = None,
+    risk: str | None = None,
+    task_text: str = "",
+    explicit: str | None = None,
+    env: dict[str, str] | None = None,
+    flag_path: str | None = None,
+) -> str:
+    """Resolve the Boat sandbox credential profile (`"research"` or `"full"`).
+
+    - Explicit `"research"` or `"full"` overrides automatic resolution (invalid non-empty values raise ValueError).
+    - Kill switch (`boat-least-secrets.off` or `FM_BOAT_RESEARCH_LEAST_SECRETS=0`) returns `"full"`.
+    - Structured `card.risk == "research"` (or `risk="research"`) is monotonic: task markdown cannot escalate it to `"full"`.
+    - Otherwise, valid `Risk:` header lines (before the first `## ` heading) select `"research"` iff every matched
+      header risk equals `"research"`.
+    """
+    exp = str(explicit or "").strip().lower()
+    if exp and exp != "auto":
+        if exp not in CRED_PROFILES:
+            raise ValueError(f"invalid Boat credential profile: {explicit!r}")
+        return exp
+    if least_secrets_disabled(env=env, flag_path=flag_path)[0]:
+        return CRED_PROFILE_FULL
+    c = card if isinstance(card, dict) else {}
+    card_rk = str(risk or c.get("risk") or "").strip().lower()
+    if card_rk == "research":
+        return CRED_PROFILE_RESEARCH
+    header_risks = _task_header_risks(task_text)
+    if header_risks:
+        return CRED_PROFILE_RESEARCH if all(r == "research" for r in header_risks) else CRED_PROFILE_FULL
+    return CRED_PROFILE_FULL
+
+
+def render_research_claude_overlay(model: str) -> str:
+    """YAML `--config` overlay for Claude-only research sandboxes so `omp-base-v1`'s Neon advisor is disabled."""
+    m = str(model or "").strip()
+    if not m or "\n" in m or "\r" in m:
+        raise ValueError(f"invalid model for research Claude overlay: {model!r}")
+    qm = json.dumps(m)
+    return (
+        "advisor:\n"
+        "  enabled: false\n"
+        "modelRoles:\n"
+        f"  default: {qm}\n"
+        f"  advisor: {qm}\n"
+        "retry:\n"
+        "  fallbackChains: {}\n"
+    )
+
+
 def build_boat_new_cmd(
     env_name: str,
     name: str,
@@ -2292,12 +2428,17 @@ def build_boat_new_cmd(
     ttl: int | None = None,
     task_file: str | None = None,
     boat_bin: str | None = None,
+    no_env: bool = False,
 ) -> list[str]:
     cmd = [
         boat_bin or BOAT_BIN,
         "new",
         "--json",
         "--no-update",
+    ]
+    if no_env:
+        cmd.append("--no-env")
+    cmd += [
         "--environment",
         env_name,
         "--name",
@@ -2333,7 +2474,14 @@ def build_worker_cmd(
     model: str | None = None,
     gitlab_project: str | None = None,
     boat_only: bool = False,
+    cred_profile: str | None = None,
 ) -> list[str]:
+    if cred_profile is not None:
+        cp = str(cred_profile).strip().lower()
+        if cp not in CRED_PROFILES:
+            raise ValueError(f"invalid Boat credential profile: {cred_profile!r}")
+    else:
+        cp = None
     cmd = [
         worker_bin or WORKER_BIN,
         "--env",
@@ -2367,6 +2515,8 @@ def build_worker_cmd(
         cmd += ["--gitlab-project", gitlab_project]
     if boat_only:
         cmd += ["--boat-only"]  # card boat-only-guard-and-watchdog: no rig fallback on a GitLab tunnel failure
+    if cp is not None:
+        cmd += ["--cred-profile", cp]
     return cmd
 
 
@@ -3505,15 +3655,44 @@ def _agent_db_needs_portable_export(db_path: str, max_raw_schema: int = BOAT_ANT
         con.close()
 
 
+def _agent_db_has_other_providers(db_path: str) -> bool:
+    """True when `db_path` has any credential row whose provider is not `antigravity-cli`."""
+    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        cur = con.cursor()
+        tables = {r[0] for r in cur.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if "auth_credentials" not in tables:
+            return False
+        cols = {r[1] for r in cur.execute("PRAGMA table_info(auth_credentials)")}
+        if "provider" not in cols:
+            return False
+        row = cur.execute(
+            "SELECT 1 FROM auth_credentials WHERE provider != 'antigravity-cli' LIMIT 1"
+        ).fetchone()
+        return row is not None
+    finally:
+        con.close()
+
+
+_STRICT_AG_TAR_ALLOWED = frozenset({
+    ".omp/agent/agent.db",
+    ".omp/agent/agent.db-wal",
+    ".omp/agent/agent.db-shm",
+    ".gemini/antigravity-cli/antigravity-oauth-token",
+})
+
+
 def prepare_antigravity_auth(
     auth_tar: str,
     *,
     omp_bin: str | None = None,
     run=subprocess.run,
     max_raw_schema: int = BOAT_ANTIGRAVITY_MAX_RAW_SCHEMA,
+    strict_provider_only: bool = False,
 ) -> tuple[str, bytes]:
     """Return `("tar", bytes)` for a Boat-compatible v8 tarball (or raw test bytes), or `("json", bytes)` for
-    portable `omp auth import -` JSON when `auth_tar` is JSON or carries a schema > 8 / encrypted `agent.db`."""
+    portable `omp auth import -` JSON when `auth_tar` is JSON, carries a schema > 8 / encrypted `agent.db`, or
+    (`strict_provider_only=True`) contains any non-`antigravity-cli` provider row or unexpected file."""
     if not os.path.isfile(auth_tar):
         raise RuntimeError(f"missing Boat Antigravity auth bundle: {auth_tar}")
     with open(auth_tar, "rb") as f:
@@ -3527,6 +3706,7 @@ def prepare_antigravity_auth(
     with tempfile.TemporaryDirectory(prefix="fm-boat-ag-") as td:
         agent_dir = os.path.join(td, ".omp", "agent")
         db_path = os.path.join(agent_dir, "agent.db")
+        has_extra_files = False
         try:
             with tarfile.open(auth_tar, "r:*") as tf:
                 wanted = {
@@ -3537,8 +3717,11 @@ def prepare_antigravity_auth(
                 members = {}
                 for m in tf.getmembers():
                     norm = os.path.normpath(m.name)
-                    if norm in wanted and m.isfile():
-                        members[norm] = m
+                    if m.isfile():
+                        if norm in wanted:
+                            members[norm] = m
+                        elif strict_provider_only and norm not in _STRICT_AG_TAR_ALLOWED:
+                            has_extra_files = True
                 if ".omp/agent/agent.db" not in members:
                     return "tar", raw
                 os.makedirs(agent_dir, mode=0o700, exist_ok=True)
@@ -3558,11 +3741,22 @@ def prepare_antigravity_auth(
         except (tarfile.TarError, EOFError):
             return "tar", raw
         try:
-            needs_export = _agent_db_needs_portable_export(db_path, max_raw_schema=max_raw_schema)
+            schema_needs_export = _agent_db_needs_portable_export(db_path, max_raw_schema=max_raw_schema)
+            strict_needs_export = (
+                (not schema_needs_export)
+                and strict_provider_only
+                and (has_extra_files or _agent_db_has_other_providers(db_path))
+            )
+            needs_export = schema_needs_export or strict_needs_export
         except sqlite3.Error as e:
             raise RuntimeError(f"failed inspecting Antigravity auth bundle ({type(e).__name__})") from None
         if not needs_export:
             return "tar", raw
+        export_why = (
+            f"uses schema > {max_raw_schema}"
+            if schema_needs_export
+            else "contains non-Antigravity credentials/files (strict_provider_only)"
+        )
         omp = omp_bin or os.environ.get("FM_BOAT_CLAUDE_OMP") or "omp"
         env = dict(os.environ)
         env["PI_CODING_AGENT_DIR"] = agent_dir
@@ -3570,11 +3764,11 @@ def prepare_antigravity_auth(
             p = run([omp, "auth", "export"], env=env, capture_output=True, text=True, timeout=60)
         except (OSError, subprocess.SubprocessError) as e:
             raise RuntimeError(
-                f"Antigravity auth bundle uses schema > {max_raw_schema} and `omp auth export` failed ({type(e).__name__})"
+                f"Antigravity auth bundle {export_why} and `omp auth export` failed ({type(e).__name__})"
             ) from None
         if p.returncode != 0:
             raise RuntimeError(
-                f"Antigravity auth bundle uses schema > {max_raw_schema} and `omp auth export` failed (rc={p.returncode})"
+                f"Antigravity auth bundle {export_why} and `omp auth export` failed (rc={p.returncode})"
             )
         return "json", _filter_antigravity_export_json(p.stdout)
 
@@ -3743,6 +3937,9 @@ FM_BRIDGE_READ_CMDS: frozenset[str] = frozenset(
 FM_BRIDGE_CARD_WRITE_CMDS: frozenset[str] = frozenset(
     {"beat", "status", "claim", "release", "receipt", "field"}
 )
+FM_BRIDGE_RESEARCH_WRITE_CMDS: frozenset[str] = frozenset(
+    {"beat", "status", "receipt"}
+)
 FM_BRIDGE_ALLOWED_FIELDS: frozenset[str] = frozenset({"l", "coord"})
 FM_BRIDGE_BLOCKED_CLAIM_PREFIXES: tuple[str, ...] = ("deploy:", "service:")
 FM_BRIDGE_ADD_FOUND_KINDS: tuple[str, ...] = (
@@ -3824,7 +4021,7 @@ def build_boat_forward_cmd(
     ]
 
 
-def validate_bridge_argv(argv: list[str], card_id: str) -> tuple[bool, str]:
+def validate_bridge_argv(argv: list[str], card_id: str, *, read_only: bool = False) -> tuple[bool, str]:
     """Validate an `fm` argv from a Boat sandbox against the bridge security allowlist."""
     if not isinstance(argv, list) or not argv:
         return False, "empty command"
@@ -3849,6 +4046,9 @@ def validate_bridge_argv(argv: list[str], card_id: str) -> tuple[bool, str]:
     cmd = argv[0]
     if cmd in FM_BRIDGE_READ_CMDS:
         return True, ""
+
+    if read_only and cmd not in FM_BRIDGE_RESEARCH_WRITE_CMDS:
+        return False, f"command '{cmd}' is not allowed from read-only research Boat sandbox"
 
     if cmd in FM_BRIDGE_CARD_WRITE_CMDS:
         if not card_id:
@@ -4569,6 +4769,7 @@ class FmBridgeServer:
         extra_env: dict[str, str] | None = None,
         max_adds: int = FM_BRIDGE_MAX_ADDS,
         max_concurrency: int = FM_BRIDGE_MAX_CONCURRENCY,
+        read_only: bool = False,
     ) -> None:
         self.fm_bin = fm_bin
         self.card_id = card_id
@@ -4580,6 +4781,7 @@ class FmBridgeServer:
         self.token = token or secrets.token_hex(32)
         self.extra_env = dict(extra_env or {})
         self.max_adds = max_adds
+        self.read_only = bool(read_only)
         self._sem = threading.BoundedSemaphore(max_concurrency)
         self._lock = threading.Lock()
         self._receipt_filed: dict[str, str] | None = None
@@ -4687,6 +4889,8 @@ class FmBridgeServer:
                             rec["summary"] = str(disk["summary"]).strip()
                         if disk.get("verified"):
                             rec["verified"] = str(disk["verified"]).strip()
+                        if any(disk.get(k) for k in ("q", "src", "blockedBy", "until", "window")):
+                            rec["linked"] = "1"  # fm-boat-worker must not replace this receipt
                         ev = disk.get("evidence")
                         if isinstance(ev, list):
                             rec["evidence"] = "; ".join(str(x) for x in ev if x)
@@ -4949,7 +5153,7 @@ class FmBridgeServer:
                 ):
                     self._send_json(400, {"error": "bad_request", "stderr": "fm bridge: invalid argv\n"})
                     return
-                ok, why = validate_bridge_argv(argv, bridge.card_id)
+                ok, why = validate_bridge_argv(argv, bridge.card_id, read_only=bridge.read_only)
                 if not ok:
                     sys.stderr.write(f"[fm-bridge] deny cmd={_clean(argv[0])} card={_clean(bridge.card_id or '-')} why={_clean(why)}\n")
                     sys.stderr.flush()
@@ -5007,3 +5211,133 @@ class FmBridgeServer:
         if exec_cwd:
             with contextlib.suppress(OSError):
                 shutil.rmtree(exec_cwd, ignore_errors=True)
+
+
+# Card boat-omp-version-drift: keep every Boat sandbox on the exact OMP version installed on omarchy-rig.
+OMP_VERSION_STR_RE = re.compile(r"\A[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9._-]+)?\Z")
+OMP_VERSION_RE = re.compile(r"\Aomp/([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9._-]+)?)\Z")
+OMP_RELEASE_BASE_URL = "https://github.com/can1357/oh-my-pi/releases/download"
+_OMP_MARKER_PREFIX = "BOAT_OMP_VERSION="
+
+
+class OmpVersionMismatchError(RuntimeError):
+    """Raised when the rig OMP version cannot be determined or a Boat sandbox fails to match it."""
+
+
+def parse_omp_version(raw: str | None) -> str | None:
+    """Extract the semver string from `omp --version` or a `BOAT_OMP_VERSION=omp/<ver>` probe output."""
+    cleaned = _clean(raw or "")
+    marker_vals: list[str] = []
+    first_nonempty: str | None = None
+    for line in cleaned.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if first_nonempty is None:
+            first_nonempty = stripped
+        if stripped.startswith(_OMP_MARKER_PREFIX):
+            marker_vals.append(stripped[len(_OMP_MARKER_PREFIX):].strip())
+    candidate = marker_vals[-1] if marker_vals else (first_nonempty or "")
+    m = OMP_VERSION_RE.match(candidate)
+    return m.group(1) if m else None
+
+
+def _is_exec_file(path: str) -> bool:
+    return bool(path) and os.path.isfile(path) and os.access(path, os.X_OK)
+
+
+def resolve_rig_omp_bin(omp_bin: str | None = None) -> str:
+    """Resolve the rig's `omp` executable. Explicit overrides fail closed if missing or non-executable."""
+    for label, explicit in (
+        ("omp_bin", omp_bin),
+        ("FM_BOAT_OMP_BIN", os.environ.get("FM_BOAT_OMP_BIN")),
+        ("FM_BOAT_CLAUDE_OMP", os.environ.get("FM_BOAT_CLAUDE_OMP")),
+    ):
+        val = (explicit or "").strip()
+        if not val:
+            continue
+        cand = os.path.expanduser(val)
+        if os.path.sep not in cand:
+            cand = shutil.which(cand) or ""
+        if _is_exec_file(cand):
+            return cand
+        raise OmpVersionMismatchError(f"rig omp binary from {label} is not executable: {val}")
+
+    defaults = [
+        shutil.which("omp") or "",
+        os.path.expanduser("~/.local/share/mise/shims/omp"),
+        os.path.expanduser("~/.local/bin/omp"),
+    ]
+    for cand in defaults:
+        if _is_exec_file(cand):
+            return cand
+    raise OmpVersionMismatchError("rig omp binary not found in PATH, mise shims, or ~/.local/bin/omp")
+
+
+def read_rig_omp_version(omp_bin: str | None = None, *, run=subprocess.run) -> str:
+    """Read and validate the rig's `omp --version` string (source of truth for Boat sandboxes)."""
+    resolved = resolve_rig_omp_bin(omp_bin)
+    try:
+        p = run([resolved, "--version"], capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise OmpVersionMismatchError(f"failed running rig omp --version ({type(e).__name__})") from None
+    if p.returncode != 0:
+        raise OmpVersionMismatchError(f"rig omp --version exited {p.returncode}")
+    ver = parse_omp_version(p.stdout)
+    if not ver:
+        raw = redact((p.stdout or "").strip()).replace("\n", " ")[:60]
+        raise OmpVersionMismatchError(f"unparseable rig omp --version output: {raw or 'empty'}")
+    return ver
+
+
+def build_omp_version_probe_script() -> str:
+    """Build the bash script that probes `omp --version` inside a Boat sandbox."""
+    return (
+        "set -euo pipefail\n"
+        'export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:/usr/local/bin:$PATH"\n'
+        'VER="$(omp --version 2>/dev/null | head -n 1 || true)"\n'
+        "printf 'BOAT_OMP_VERSION=%s\\n' \"$VER\"\n"
+    )
+
+
+def build_omp_install_script(target_version: str) -> str:
+    """Build a fail-closed bash script that downloads, SHA-256 verifies, and atomically installs `omp`."""
+    if not isinstance(target_version, str) or not OMP_VERSION_STR_RE.match(target_version):
+        raise ValueError(f"invalid target omp version: {target_version!r}")
+    q_ver = shlex.quote(target_version)
+    q_base = shlex.quote(f"{OMP_RELEASE_BASE_URL}/v{target_version}")
+    return (
+        "set -euo pipefail\n"
+        'export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:/usr/local/bin:$PATH"\n'
+        f"TARGET_VER={q_ver}\n"
+        f"BASE_URL={q_base}\n"
+        'case "$(uname -m)" in\n'
+        '  x86_64|amd64) ASSET="omp-linux-x64" ;;\n'
+        '  aarch64|arm64) ASSET="omp-linux-arm64" ;;\n'
+        '  *) echo "unsupported sandbox architecture: $(uname -m)" >&2; exit 1 ;;\n'
+        "esac\n"
+        'mkdir -p "$HOME/.local/bin"\n'
+        'TMPD="$(mktemp -d "${TMPDIR:-/tmp}/omp-sync.XXXXXX")"\n'
+        'STAGE="$HOME/.local/bin/.omp.new.$$"\n'
+        'trap \'rm -rf "$TMPD" "$STAGE"\' EXIT\n'
+        'curl -fsSL --retry 2 --connect-timeout 15 --max-time 120 "$BASE_URL/SHA256SUMS.txt" -o "$TMPD/SHA256SUMS.txt"\n'
+        'curl -fsSL --retry 2 --connect-timeout 15 --max-time 120 "$BASE_URL/$ASSET" -o "$TMPD/$ASSET"\n'
+        'EXPECTED_HASH="$(tr -d \'\\r\' < "$TMPD/SHA256SUMS.txt" | awk -v f="$ASSET" \'$2 == f || $2 == ("./" f) || $2 == ("*" f) { print $1; exit }\' | tr \'A-F\' \'a-f\')"\n'
+        'if [[ ! "$EXPECTED_HASH" =~ ^[0-9a-f]{64}$ ]]; then\n'
+        '  echo "missing or invalid SHA-256 entry for $ASSET in SHA256SUMS.txt" >&2\n'
+        "  exit 1\n"
+        "fi\n"
+        'ACTUAL_HASH="$(sha256sum "$TMPD/$ASSET" | awk \'{print $1}\' | tr \'A-F\' \'a-f\')"\n'
+        'if [ "$ACTUAL_HASH" != "$EXPECTED_HASH" ]; then\n'
+        '  echo "SHA-256 mismatch for $ASSET (expected $EXPECTED_HASH, got $ACTUAL_HASH)" >&2\n'
+        "  exit 1\n"
+        "fi\n"
+        'chmod 0755 "$TMPD/$ASSET"\n'
+        'GOT_VER="$("$TMPD/$ASSET" --version 2>/dev/null | head -n 1 | tr -d \'\\r\' || true)"\n'
+        'if [ "$GOT_VER" != "omp/${TARGET_VER}" ]; then\n'
+        '  echo "downloaded omp binary reported \'${GOT_VER:-empty}\', expected \'omp/${TARGET_VER}\'" >&2\n'
+        "  exit 1\n"
+        "fi\n"
+        'install -m 0755 "$TMPD/$ASSET" "$STAGE"\n'
+        'mv -f "$STAGE" "$HOME/.local/bin/omp"\n'
+    )

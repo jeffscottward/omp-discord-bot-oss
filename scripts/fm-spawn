@@ -808,7 +808,10 @@ def spawn(args):
     boat_branch_reused = False
     boat_task_file = task
     boat_fresh_task_pending = None
+    boat_cred_profile = None
     if boat_env:
+        boat_cred_profile = fm_boat.resolve_cred_profile(card=card_obj, task_text=full_task_text)
+        log(f"boat-creds: {boat_cred_profile} for {args.card or args.label}")
         boat_repo_slug = fm_boat.github_slug_from_remote(fm_boat.git_origin_url(repo_cwd))
         boat_base = (p.get("base") or getattr(args, "base", None) or "").removeprefix("origin/") or None
         if fresh_info:
@@ -844,6 +847,7 @@ def spawn(args):
             if "via rig GitLab tunnel" in (boat_why or "") else None,
             # Card boat-only-guard-and-watchdog: a boat-only job's GitLab tunnel failure never sets boat=off.
             boat_only=bool(getattr(args, "boat_only", False)),
+            cred_profile=boat_cred_profile,
         )
     else:
         boat_worker = None
@@ -896,7 +900,8 @@ def spawn(args):
            "stack": stack}
     if boat_env:
         out.update(mode="boat", boat_env=boat_env, boat_worker=boat_worker, boat_branch=boat_branch,
-                   boat_branch_reused=boat_branch_reused, cwd=repo_cwd, worktree=None, branch=None)
+                   boat_branch_reused=boat_branch_reused, boat_cred_profile=boat_cred_profile,
+                   cwd=repo_cwd, worktree=None, branch=None)
     elif mac_overflow:
         out.update(mode="mac", mac_host=mac_host, mac_worker=mac_worker, mac_branch=mac_branch,
                    mac_overflow_reason=mac_why, cwd=repo_cwd, worktree=None, branch=None)
@@ -981,6 +986,7 @@ def spawn(args):
                     gitlab_project=fm_boat.gitlab_rig_path_from_remote(fm_boat.git_origin_url(repo_cwd))
                     if "via rig GitLab tunnel" in (boat_why or "") else None,
                     boat_only=bool(getattr(args, "boat_only", False)),
+                    cred_profile=boat_cred_profile,
                 )
                 out.update(boat_worker=boat_worker, boat_branch=boat_branch)
             out["fresh_attempt"] = {
@@ -1139,7 +1145,8 @@ def spawn(args):
            "card": args.card, "cwd": tab_cwd, "worktree": None if (boat_env or mac_overflow) else p["worktree"],
            "workspace": where_ws, "home_workspace": ws, "stack": stack, "task": task}
     if boat_env:
-        row.update(mode="boat", boat_env=boat_env, boat_worker=boat_worker_cmd, boat_launcher=boat_launcher)
+        row.update(mode="boat", boat_env=boat_env, boat_worker=boat_worker_cmd, boat_launcher=boat_launcher,
+                   boat_cred_profile=boat_cred_profile)
     elif mac_overflow:
         row.update(mode="mac", mac_host=mac_host, mac_worker=mac_worker_cmd, mac_launcher=mac_launcher)
     if iso_profile != "off":

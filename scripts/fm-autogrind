@@ -196,10 +196,9 @@ try:
         UNIFIED_MODEL_PRIORITY as _CFG_UNIFIED_MODEL_PRIORITY,
     )
 except ImportError:
-    _CFG_DEFAULT_NEON_MODEL = "antigravity-cli/gemini-4-neon"
+    _CFG_DEFAULT_NEON_MODEL = "anthropic/claude-opus-5-6"
     _CFG_UNIFIED_MODEL_PRIORITY = (
-        "antigravity-cli/gemini-4-neon",
-        "antigravity-cli/claude-opus-5-5",
+        "anthropic/claude-opus-5-6",
         "anthropic/claude-opus-5-5",
     )
 

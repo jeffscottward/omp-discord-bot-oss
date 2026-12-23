@@ -1,4 +1,4 @@
-import { boardDelete, guardRest, ownerDelete } from "./channels/fmguard.ts";
+import { boardDelete, guardRest, handleAutoDeleteAppMessage, ownerDelete, sweepGuildAutoDeleteAppMessages } from "./channels/fmguard.ts";
 import { reportImageFiles } from "./format/reportimages.ts";
 import { tapFailed } from "./ask/tapfailed.ts";
 import { speakInPlace } from "./voice/speakedit.ts";
@@ -5698,6 +5698,14 @@ client.once(Events.ClientReady, (c) => {
   setInterval(() => { void refreshDiscovery(); void refreshSecretValues().finally(() => syncCoreSecrets()); }, 50_000);
   log(`READY as ${c.user.tag} (${c.user.id}); guilds=${c.guilds.cache.size}`);
   log(`mirror: ${mirror.entries.filter((e) => !e.archived).length} channels; messages never type into panes (quick-reply buttons do, guarded)`);
+  if (GUILD_ID && CONFIG.autoDeleteAppIds.length > 0) {
+    void sweepGuildAutoDeleteAppMessages({
+      rest: client.rest as never,
+      guildId: GUILD_ID,
+      appIds: CONFIG.autoDeleteAppIds,
+      log,
+    }).catch((e) => log(`auto-delete-app: startup sweep error: ${(e as Error).message}`));
+  }
   // Card ux-ask-or-bounce: a terminal reply that asks the owner without an ask block gets a menu (listed choices,
   // yes/no) or goes back to the job with a "use an ask block" notice (once per channel per BOUNCE_COOLDOWN_MS).
   const bouncedAt = new Map<string, number>();
@@ -7775,6 +7783,7 @@ client.on(Events.ThreadUpdate, (oldThread, newThread) => {
   }
 });
 client.on(Events.MessageCreate, (msg) => {
+  if (handleAutoDeleteAppMessage(msg, { appIds: CONFIG.autoDeleteAppIds, guildId: GUILD_ID, log })) return;
   if (needsYou && msg.channelId === FIRSTMATE_CHANNEL_ID) needsYou.onMessage(msg);
   // Cards master-queue-auto-forward-firstmate & forward-finished-jobs-usage-to-firstmate:
   // accidental owner messages in 📋-master-queue, ✅-finished-jobs, or 📊-usage move to FIRSTMATE and route normally.

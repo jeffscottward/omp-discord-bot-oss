@@ -235,11 +235,15 @@ def reservations(stack=None, skip_qid=None, *, deps):
     return [r for r in rs if (stack is None or (r.get("stack") == stack and not r.get("own")))
             and not (skip_qid and r.get("qid") == skip_qid)]
 
-NEON_DEFAULTS = {"neonModel": "antigravity-cli/gemini-4-neon", "neonCaps": {}, "neonDefaultCap": 0,
-                 # Owner 2026-12-01 (card boat-unified-model-priority): unified model priority across rig and Boat:
-                 # #1 Gemini 4 Neon, #2 Opus 5.5 from any available provider (Antigravity or Anthropic).
-                 "neonModels": ["antigravity-cli/gemini-4-neon", "antigravity-cli/claude-opus-5-5",
-                                "anthropic/claude-opus-5-5"],
+try:
+    from fm_model_priority import DEFAULT_NEON_MODEL as _LANE_DEFAULT_MODEL, UNIFIED_MODEL_PRIORITY as _LANE_PRIORITY
+except ImportError:
+    _LANE_DEFAULT_MODEL, _LANE_PRIORITY = "anthropic/claude-opus-5-6", ("anthropic/claude-opus-5-6", "anthropic/claude-opus-5-5")
+
+NEON_DEFAULTS = {"neonModel": _LANE_DEFAULT_MODEL, "neonCaps": {}, "neonDefaultCap": 0,
+                 # Owner 2026-12-23 (card boat-antigravity-accounts-unknown-model): unified lane priority comes from
+                 # config/model-priority.json (Opus 5.6 first; Google withdrew Gemini 4 Neon on 2026-12-20).
+                 "neonModels": list(_LANE_PRIORITY),
                  # Per-stack Boat fairness cap: 95% of Boat sandboxes, always leaving >= 2 sandboxes free.
                  "boatMaxSandboxes": 20, "boatStackShare": 0.95, "boatMinReserve": 2,
                  # Card fm-spawn-rig-default-mac-overflow: omarchy-mac SSH overflow cap & optional global rig threshold.

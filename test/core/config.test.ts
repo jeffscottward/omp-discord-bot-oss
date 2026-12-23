@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
-import { CONFIG, DEFAULT_CONFIG, STATE_DIR, commandEnabled, loadConfig } from "../../src/config.ts";
+import { CONFIG, DEFAULT_AUTO_DELETE_APP_IDS, DEFAULT_CONFIG, STATE_DIR, WORDLE_APP_ID, commandEnabled, loadConfig } from "../../src/config.ts";
 
 const ROOT = join(import.meta.dir, "..", "..");
 
@@ -48,5 +48,27 @@ describe("config", () => {
   test("optional owner-only slash commands are off unless listed", () => {
     expect(commandEnabled("cpu")).toBe(true);
     expect(commandEnabled("nest")).toBe(false);
+  });
+  test("autoDeleteAppIds defaults to Wordle only, preserves explicit empty array, and normalizes entries", () => {
+    const missing = loadConfig("/nonexistent/config.json");
+    expect(missing.autoDeleteAppIds).toEqual([WORDLE_APP_ID]);
+    expect(missing.autoDeleteAppIds).toEqual([...DEFAULT_AUTO_DELETE_APP_IDS]);
+
+    const example = loadConfig(join(ROOT, "config.example.json"));
+    expect(example.autoDeleteAppIds).toEqual([WORDLE_APP_ID]);
+
+    const dir = mkdtempSync(join(tmpdir(), "cfg-autodel-"));
+    const emptyFile = join(dir, "empty.json");
+    writeFileSync(emptyFile, JSON.stringify({ autoDeleteAppIds: [] }));
+    expect(loadConfig(emptyFile).autoDeleteAppIds).toEqual([]);
+
+    const customFile = join(dir, "custom.json");
+    writeFileSync(
+      customFile,
+      JSON.stringify({
+        autoDeleteAppIds: [` ${WORDLE_APP_ID} `, "111111111111111111", WORDLE_APP_ID, "not-a-snowflake", "", 12345],
+      }),
+    );
+    expect(loadConfig(customFile).autoDeleteAppIds).toEqual([WORDLE_APP_ID, "111111111111111111"]);
   });
 });

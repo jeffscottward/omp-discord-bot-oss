@@ -705,6 +705,7 @@ def launch_queued(r, *, deps):
                     f"--setenv={k}={os.environ[k]}"
                     for k in ("FM_SPAWN_MAX_TABS", "FM_MAC_OVERFLOW", "FM_MAC_HOST", "FM_MAC_MAX_JOBS",
                               "FM_RIG_OVERFLOW_CAP", "FM_SPAWN_STATE", "FM_CROSS_MODEL_REVIEW",
+                              "FM_BOAT_RESEARCH_LEAST_SECRETS",
                               "FM_PROVIDERS_JSON", "FM_NEON_LANE_JSON",
                               "FM_DISK_GUARD", "FM_DISK_PATH", "FM_DISK_MIN_FREE_GIB", "FM_DISK_WARN_FREE_GIB",
                               "FM_DISK_HARD_FLOOR_GIB", "FM_BTRFS_MIN_UNALLOC_GIB", "FM_BTRFS_WARN_UNALLOC_GIB",

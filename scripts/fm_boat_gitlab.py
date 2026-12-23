@@ -101,12 +101,16 @@ class GitLabAPI:
             raise RuntimeError(f"project lookup failed ({st})")
         return js
 
-    def create_token(self, project_id: int, name: str, *, today: _dt.date | None = None) -> tuple[int, str]:
+    def create_token(
+        self, project_id: int, name: str, *, today: _dt.date | None = None, read_only: bool = False
+    ) -> tuple[int, str]:
         # GitLab expires a token at 00:00 UTC ON expires_at (live e2e 2026-11-26: "tomorrow" died at midnight mid-job),
         # so +2 days gives a 24-48 h upper bound; the worker revoke and the sweep end it much sooner.
         exp = (today or _dt.datetime.now(_dt.timezone.utc).date()) + _dt.timedelta(days=2)
+        scopes = ["read_repository", "read_api"] if read_only else ["write_repository", "read_api"]
+        access_level = 20 if read_only else 30  # 20 = Reporter (read-only), 30 = Developer
         st, js = self._req("POST", f"/projects/{int(project_id)}/access_tokens", {
-            "name": name, "scopes": ["write_repository", "read_api"], "access_level": 30,
+            "name": name, "scopes": scopes, "access_level": access_level,
             "expires_at": exp.isoformat()})
         if st not in (200, 201) or not isinstance(js, dict) or not js.get("token"):
             raise RuntimeError(f"token create failed ({st})")
@@ -473,13 +477,15 @@ class GitLabProxy:
     real GitLab token upstream. Everything off the allowlist gets 403."""
 
     def __init__(self, *, project_path: str, project_id: int, card: str, gitlab_token: str,
-                 upstream: str = "http://127.0.0.1:8080", host: str = "127.0.0.1"):
+                 upstream: str = "http://127.0.0.1:8080", host: str = "127.0.0.1",
+                 read_only: bool = False):
         self.project_path = project_path.strip("/")
         self.project_id = int(project_id)
         self.card = card
         self._gl_token = gitlab_token
         self.upstream = upstream.rstrip("/")
         self.host = host
+        self.read_only = bool(read_only)
         self.secret = secrets.token_urlsafe(32)
         self.branch_prefix = f"refs/heads/fm-boat/{card}/"
         self.write_observed = False
@@ -506,13 +512,21 @@ class GitLabProxy:
         if m:
             what = m.group(1)
             if what == "info/refs":
-                svc = urllib.parse.parse_qs(u.query).get("service", [""])[0]
-                if method == "GET" and svc in ("git-upload-pack", "git-receive-pack"):
+                qs = urllib.parse.parse_qs(u.query, keep_blank_values=True)
+                svcs = qs.get("service") or []
+                if method != "GET" or set(qs.keys()) != {"service"} or len(svcs) != 1:
+                    return "bad info/refs request"
+                svc = svcs[0]
+                if svc == "git-receive-pack" and self.read_only:
+                    return "read-only research sandbox: git push disabled"
+                if svc in ("git-upload-pack", "git-receive-pack"):
                     return None
                 return "bad info/refs request"
             if method != "POST":
                 return "git rpc must be POST"
             if what == "git-receive-pack":
+                if self.read_only:
+                    return "read-only research sandbox: git push disabled"
                 try:
                     refs = receive_pack_refs(_decode_body(body, content_encoding))
                 except Exception:
@@ -668,29 +682,13 @@ VM_SECRET_FILE = "/home/user/.config/fm-boat/gitlab-bridge"
 VM_PORTS = tuple(range(18080, 18100))
 
 
-# Review finding 1 (design §6): a GitLab-tunnel job must not be able to push to a GitHub mirror and skip the proxy.
-# Remove every GitHub credential path in the VM, then fail closed if gh still reports a login.
-VM_GITHUB_LOCKDOWN = (
-    "set -uo pipefail\n"
-    "gh auth logout -h github.com >/dev/null 2>&1 </dev/null || true\n"
-    "rm -f \"$HOME/.config/gh/hosts.yml\" \"$HOME/.git-credentials\"\n"
-    "for h in https://github.com https://gist.github.com; do git config --global --unset-all credential.$h.helper || true; done\n"
-    "mkdir -p \"$HOME/.config/fm-boat\"\n"
-    "printf 'unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN\\n' > \"$HOME/.config/fm-boat/no-github.sh\"\n"
-    "grep -q fm-boat/no-github.sh \"$HOME/.bashrc\" 2>/dev/null || "
-    "printf '. \"$HOME/.config/fm-boat/no-github.sh\"\\n' >> \"$HOME/.bashrc\"\n"
-    "grep -q fm-boat/no-github.sh \"$HOME/.profile\" 2>/dev/null || "
-    "printf '. \"$HOME/.config/fm-boat/no-github.sh\"\\n' >> \"$HOME/.profile\"\n"
-    "unset GH_TOKEN GITHUB_TOKEN\n"
-    "[ -f \"$HOME/.bash_profile\" ] && ! grep -q fm-boat/no-github.sh \"$HOME/.bash_profile\" && "
-    "printf '. \"$HOME/.config/fm-boat/no-github.sh\"\\n' >> \"$HOME/.bash_profile\"\n"
-    "if bash -lc 'gh auth status' >/dev/null 2>&1; then echo 'gh still logged in' >&2; exit 3; fi\n"
-    "# Test the real effect too: a private GitHub repo must not be readable, and GitHub SSH must refuse us.\n"
-    "if GIT_TERMINAL_PROMPT=0 timeout 15 bash -lc 'git ls-remote https://github.com/owner/omp-discord-bot.git' "
-    ">/dev/null 2>&1; then echo 'GitHub HTTPS still works' >&2; exit 3; fi\n"
-    "if timeout 10 ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -T git@github.com 2>&1 | grep -q 'successfully authenticated'; "
-    "then echo 'GitHub SSH still works' >&2; exit 3; fi\n"
-)
+# Review finding 1 (design §6): shared hardened GitHub/third-party lockdown script defined once in fm_boat.
+import sys as _sys  # noqa: E402
+_HERE_GL = os.path.dirname(os.path.realpath(__file__))
+if _HERE_GL not in _sys.path:
+    _sys.path.insert(0, _HERE_GL)
+import fm_boat as _fm_boat_shared  # noqa: E402
+VM_GITHUB_LOCKDOWN = _fm_boat_shared.VM_GITHUB_LOCKDOWN
 
 
 class GitlabTunnelUnavailable(RuntimeError):
@@ -723,9 +721,13 @@ class GitLabSession:
       forward_cmd(local_port, remote_port) -> argv
       popen(argv) -> Popen-like (poll/pid/terminate/wait)"""
 
+    read_only: bool = False
+    skip_github_lockdown: bool = False
+
     def __init__(self, *, api: GitLabAPI, project_path: str, card: str, sandbox: str, job: str,
                  ssh, forward_cmd, popen=None, lease_dir: str = LEASE_DIR, audit_path: str = AUDIT_LOG,
-                 upstream: str = "http://127.0.0.1:8080", probe_timeout_s: float = 20.0, ports=VM_PORTS):
+                 upstream: str = "http://127.0.0.1:8080", probe_timeout_s: float = 20.0, ports=VM_PORTS,
+                 read_only: bool = False, skip_github_lockdown: bool = False):
         self.api = api
         self.project_path = project_path
         self.card = card
@@ -739,6 +741,8 @@ class GitLabSession:
         self.upstream = upstream
         self.probe_timeout_s = probe_timeout_s
         self.ports = ports
+        self.read_only = bool(read_only)
+        self.skip_github_lockdown = bool(skip_github_lockdown)
         self.project_id: int | None = None
         self.token_id: int | None = None
         self.token_name = f"{TOKEN_PREFIX}{card}-{sandbox}"[:255]
@@ -773,13 +777,15 @@ class GitLabSession:
                 raise GitlabTunnelUnavailable("CI boundary check failed: " + "; ".join(probs))
             self.lease = write_lease(self.job, card=self.card, sandbox=self.sandbox, project_id=self.project_id,
                                      token_name=self.token_name, lease_dir=self.lease_dir)
-            self.token_id, token = self.api.create_token(self.project_id, self.token_name)
+            self.token_id, token = self.api.create_token(
+                self.project_id, self.token_name, read_only=self.read_only
+            )
             self._scrub = redactor(token)
             update_lease(self.lease, token_id=self.token_id)
             audit("create", self.audit_path, project_id=self.project_id, token_id=self.token_id,
-                  name=self.token_name, card=self.card, sandbox=self.sandbox)
+                  name=self.token_name, card=self.card, sandbox=self.sandbox, read_only=self.read_only)
             self.proxy = GitLabProxy(project_path=self.project_path, project_id=self.project_id, card=self.card,
-                                     gitlab_token=token, upstream=self.upstream)
+                                     gitlab_token=token, upstream=self.upstream, read_only=self.read_only)
             del token
             self._scrub = redactor(self.proxy._gl_token, self.proxy.secret)
             last = "tunnel probe failed"
@@ -796,13 +802,16 @@ class GitLabSession:
                     self.proxy.secret.encode())
                 if rc != 0:
                     raise GitlabTunnelUnavailable("could not install the bridge secret in the VM")
+                if _attempt == 0 and not self.skip_github_lockdown:
+                    # Run lockdown BEFORE vm_git_config_script installs the loopback GitLab credential helper so
+                    # VM_GITHUB_LOCKDOWN's strict credential.*helper= check never trips on the tunnel helper.
+                    rc, _ = self.ssh(VM_GITHUB_LOCKDOWN, b"")
+                    if rc != 0:
+                        raise GitlabTunnelUnavailable("GitHub login still active in the VM (lockdown failed)")
                 rc, _ = self.ssh(vm_git_config_script(port, self.project_path, VM_SECRET_FILE), b"")
                 if rc != 0:
                     raise GitlabTunnelUnavailable("could not configure git in the VM")
                 if self._probe():
-                    rc, _ = self.ssh(VM_GITHUB_LOCKDOWN, b"")
-                    if rc != 0:
-                        raise GitlabTunnelUnavailable("GitHub login still active in the VM (lockdown failed)")
                     return self
                 last = f"tunnel probe failed on VM port {port}"
                 self._stop_forward()
@@ -908,6 +917,8 @@ class GitLabSession:
         safo-review-sha-ci-mr) finds it.
         existing_mr_url: current card.l value; if it holds any open or unverified PR/MR URL and no opened MR already
         exists on `src`, refuse to create a duplicate MR (fail closed)."""
+        if getattr(self, "read_only", False):
+            return None
         if self.project_id is None:
             return None
         st, branches = minter._req("GET", f"/projects/{self.project_id}/repository/branches?search="

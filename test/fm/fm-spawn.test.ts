@@ -306,9 +306,9 @@ describe("fm-spawn start", () => {
     expect(JSON.parse(spawn("--dry-run").out).omp_args).toEqual([]);
     expect(JSON.parse(spawn("--model", "antigravity-cli/gemini-4-neon", "--dry-run").out).omp_args)
       .toEqual(["--model", "antigravity-cli/gemini-4-neon"]);
-    // With unified-priority defaults (autogrind-config.json omits neonModel), default spawn uses Gemini 4 Neon.
+    // With unified-priority defaults (autogrind-config.json omits neonModel), default spawn uses Claude Opus 5.6 (config/model-priority.json).
     writeFileSync(env.FM_AUTOGRIND_CONFIG as string, JSON.stringify({}));
-    expect(JSON.parse(spawn("--dry-run").out).omp_args).toEqual(["--model", "antigravity-cli/gemini-4-neon"]);
+    expect(JSON.parse(spawn("--dry-run").out).omp_args).toEqual(["--model", "anthropic/claude-opus-5-6"]);
   });
 
   test("an OpenAI global default never reaches the job: roles overlay, explicit OpenAI --model dropped (card fm-spawn-no-openai-inherit)", () => {
@@ -324,12 +324,12 @@ describe("fm-spawn start", () => {
     // "default" keeps the job in the rig Claude lane (the safe model id is the Boat Claude lane's model)
     expect(c).toContain("fm field c1 model default");
     expect(readFileSync(ovl, "utf8")).toContain("modelRoles:\n  judge: openrouter/~typesafe/jev-latest\n  advisor: anthropic/claude-opus-5-5\n  default: anthropic/claude-opus-5-5\n");
-    // With unified-priority defaults, dropped OpenAI --model falls back to Gemini 4 Neon alongside the role overlay.
+    // With unified-priority defaults, dropped OpenAI --model falls back to Claude Opus 5.6 alongside the role overlay.
     writeFileSync(env.FM_AUTOGRIND_CONFIG as string, JSON.stringify({}));
     const r2 = spawn("--card", "c2", "--model", "openai-codex/gpt-6-luna");
     expect(r2.code).toBe(0);
-    expect(JSON.parse(r2.out).omp_args).toEqual(["--model", "antigravity-cli/gemini-4-neon", "--config", ovl]);
-    expect(calls()).toContain("fm field c2 model antigravity-cli/gemini-4-neon");
+    expect(JSON.parse(r2.out).omp_args).toEqual(["--model", "anthropic/claude-opus-5-6", "--config", ovl]);
+    expect(calls()).toContain("fm field c2 model anthropic/claude-opus-5-6");
   });
 
   test("every workspace of the family full (hard ceiling): refuses, lists closable tabs, one alert, card note (auth-loop-guard)", async () => {

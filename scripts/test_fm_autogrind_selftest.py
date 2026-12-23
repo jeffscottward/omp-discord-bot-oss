@@ -1285,7 +1285,7 @@ def run_selftest(mod, script_path=None):
     check("neon eligible: lane=claude field (no provider pinning)", mod.neon_eligible({"t": "Fix tool desc", "lane": "claude"}), True)
     check("neon cap vertex (95% fairness cap, reserve 2 of 20)", mod.neon_cap({"neonModel": "m", "boatMaxSandboxes": 20, "boatStackShare": 0.95, "boatMinReserve": 2}, "vertex"), 18)
     check("neon cap 95% of 100", mod.neon_cap({"neonModel": "m", "boatMaxSandboxes": 100, "boatStackShare": 0.95, "boatMinReserve": 2}, "vertex"), 95)
-    check("unified model priority order", mod.DEFAULTS["neonModels"], ["antigravity-cli/gemini-4-neon", "antigravity-cli/claude-opus-5-5", "anthropic/claude-opus-5-5"])
+    check("unified model priority order", mod.DEFAULTS["neonModels"], ["anthropic/claude-opus-5-6", "anthropic/claude-opus-5-5"])
     check("neon cap off", mod.neon_cap({"neonModel": "", "neonCaps": {"vertex": 6}}, "vertex"), 0)
     import tempfile as _tf_cfg
     _orig_cfg = vars(mod)["CONFIG"]

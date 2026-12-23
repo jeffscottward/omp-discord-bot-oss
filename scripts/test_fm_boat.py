@@ -15,6 +15,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
 from unittest import mock
@@ -32,12 +33,23 @@ os.environ["FM_BOAT_BILLING_CHECK"] = "0"  # isolated by default; billing tests 
 os.environ["FM_PRWATCH_PRSTATE"] = os.path.join(_STATE_TD, "prstate.json")
 os.environ.pop("FM_GITLAB_GATED_REPOS", None)
 os.environ.pop("FM_ORPHAN_GITLAB_PROJECTS", None)
+os.environ.pop("FM_BOAT_OMP_BIN", None)
+os.environ.pop("FM_BOAT_CLAUDE_OMP", None)
 # In an isolated (bwrap) job pane the git wrapper sends every push to the push broker, which refuses the temp
 # fixture repos (exit 126). Fixture pushes go to local bare repos, so run the suite without the broker
 # (card test-fm-boat-sandbox-push-shim).
 for _k in [k for k in os.environ if k.startswith("FM_PUSH_BROKER_")]:
     os.environ.pop(_k, None)
 import fm_boat  # noqa: E402
+import fm_gates  # noqa: E402
+
+
+def _write_fake_omp(td: str, version: str = "19.8.6", name: str = "fake-omp") -> str:
+    p = os.path.join(td, name)
+    with open(p, "w", encoding="utf-8") as f:
+        f.write(f"#!/usr/bin/env python3\nimport sys\nif '--version' in sys.argv: print('omp/{version}')\n")
+    os.chmod(p, 0o755)
+    return p
 
 
 def _load_script(name: str):
@@ -293,10 +305,13 @@ with open({calls_log!r}, "a", encoding="utf-8") as lf:
     lf.write(json.dumps(args) + "\\n")
 if args and args[0] == "new":
     print(json.dumps({{"id": "bx_test123", "state": "running"}}))
+elif args and args[0] == "ssh" and "BOAT_OMP_VERSION=" in args[-1]:
+    print("BOAT_OMP_VERSION=omp/19.8.6")
 sys.exit(0)
 """
                 )
             os.chmod(fake_boat, 0o755)
+            fake_omp = _write_fake_omp(td)
             r = subprocess.run(
                 [
                     sys.executable,
@@ -311,6 +326,7 @@ sys.exit(0)
                 ],
                 capture_output=True,
                 text=True,
+                env=dict(os.environ, FM_BOAT_OMP_BIN=fake_omp),
                 timeout=30,
             )
             self.assertEqual(r.returncode, 0, msg=r.stderr + r.stdout)
@@ -390,6 +406,8 @@ import json, sys
 args = sys.argv[1:]
 if args and args[0] == "new":
     print(json.dumps({"id": "bx_rcpt1", "state": "running"}))
+elif args and args[0] == "ssh" and "BOAT_OMP_VERSION=" in args[-1]:
+    print("BOAT_OMP_VERSION=omp/19.8.6")
 elif "fm-boat-receipt.json" in " ".join(args):
     print(json.dumps({"status": "done", "summary": "Shipped fix", "verified": "tests", "pr": "https://github.com/a/b/pull/9"}))
 sys.exit(0)
@@ -406,7 +424,8 @@ with open({fm_log!r}, "a", encoding="utf-8") as lf:
 """
                 )
             os.chmod(fake_fm, 0o755)
-            env = dict(os.environ, FM_SPAWN_FM=fake_fm, FM_SPAWN_POST_URL="http://127.0.0.1:1/noop", FM_BOAT_HEARTBEAT_S="0")
+            fake_omp = _write_fake_omp(td)
+            env = dict(os.environ, FM_SPAWN_FM=fake_fm, FM_SPAWN_POST_URL="http://127.0.0.1:1/noop", FM_BOAT_HEARTBEAT_S="0", FM_BOAT_OMP_BIN=fake_omp)
             r = subprocess.run(
                 [
                     sys.executable,
@@ -623,6 +642,8 @@ args = sys.argv[1:]
 open({calls_log!r}, "a").write(json.dumps(args) + "\\n")
 if args[0] == "new":
     print(json.dumps({{"id": "bx_q1"}}))
+elif args[0] == "ssh" and "BOAT_OMP_VERSION=" in args[-1]:
+    print("BOAT_OMP_VERSION=omp/19.8.6")
 elif "-t" in args:
     print("Working...")
     print("\\u26a0 Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 30m13s.")
@@ -633,7 +654,8 @@ sys.exit(0)
             with open(fake_fm, "w", encoding="utf-8") as f:
                 f.write(f"#!/usr/bin/env python3\nimport json, sys\nopen({fm_log!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n")
             os.chmod(fake_fm, 0o755)
-            env = dict(os.environ, FM_SPAWN_FM=fake_fm, FM_SPAWN_STATE=state, FM_BOAT_HEARTBEAT_S="0")
+            fake_omp = _write_fake_omp(td)
+            env = dict(os.environ, FM_SPAWN_FM=fake_fm, FM_SPAWN_STATE=state, FM_BOAT_HEARTBEAT_S="0", FM_BOAT_OMP_BIN=fake_omp)
             r = subprocess.run(
                 [sys.executable, fm_boat.WORKER_BIN, "--env", "omp-public", "--name", "q", "--task", task,
                  "--card", "card-q", "--auth-tar", auth_tar, "--gh-hosts", gh_hosts, "--boat-bin", fake_boat,
@@ -645,6 +667,8 @@ sys.exit(0)
             calls = [json.loads(x) for x in open(calls_log)]
             run = next(c for c in calls if "-t" in c)
             self.assertIn("exec omp --model antigravity-cli/gemini-4-neon -p", run[-1])
+            # Card boat-antigravity-accounts-unknown-model: the provider's model list is warmed before `omp -p`.
+            self.assertIn("timeout 120 omp models antigravity-cli >/dev/null 2>&1 || true; exec omp", run[-1])
             rc = [json.loads(x) for x in open(fm_log) if json.loads(x)[0] == "receipt"]
             self.assertEqual(rc[0][:3], ["receipt", "card-q", "failed"])
             self.assertIn("Antigravity quota reached", rc[0][3])
@@ -1019,6 +1043,8 @@ class TestBoatClaudeTwoAccounts(unittest.TestCase):
             with open(fake_omp, "w", encoding="utf-8") as f:
                 f.write(f"""#!/usr/bin/env python3
 import json, os, sys
+if '--version' in sys.argv:
+    print('omp/19.8.6'); sys.exit(0)
 if 'export' in sys.argv:
     print({exp!r}); sys.exit(0)
 if 'usage' in sys.argv:
@@ -1038,6 +1064,8 @@ import json, sys
 args = sys.argv[1:]
 if args[0] == "new":
     print(json.dumps({"id": "bx_c1"}))
+elif args[0] == "ssh" and "BOAT_OMP_VERSION=" in args[-1]:
+    print("BOAT_OMP_VERSION=omp/19.8.6")
 elif "-t" in args:
     print("Error: 429 rate_limit_error: usage limit reached")
 sys.exit(0)
@@ -1180,7 +1208,7 @@ class TestBoatClaudeLane(unittest.TestCase):
                 "type": "oauth", "access": "ACC", "refresh": "REFRESH-SECRET", "expires": 9_999_999_999_999}}]})
             fake_omp, fake_boat, fake_fm = (os.path.join(td, n) for n in ("omp", "boat", "fm"))
             with open(fake_omp, "w", encoding="utf-8") as f:
-                f.write(f"#!/usr/bin/env python3\nimport sys\nprint({exp!r}) if 'export' in sys.argv else print('T')\n")
+                f.write(f"#!/usr/bin/env python3\nimport sys\nprint('omp/19.8.6') if '--version' in sys.argv else (print({exp!r}) if 'export' in sys.argv else print('T'))\n")
             with open(fake_boat, "w", encoding="utf-8") as f:
                 f.write(f"""#!/usr/bin/env python3
 import json, sys
@@ -1189,6 +1217,8 @@ data = sys.stdin.buffer.read().decode("utf-8", "ignore") if "import" in " ".join
 open({calls_log!r}, "a").write(json.dumps([args, data]) + "\\n")
 if args[0] == "new":
     print(json.dumps({{"id": "bx_c1"}}))
+elif args[0] == "ssh" and "BOAT_OMP_VERSION=" in args[-1]:
+    print("BOAT_OMP_VERSION=omp/19.8.6")
 elif "-t" in args:
     print("Error: 429 rate_limit_error: usage limit reached")
 sys.exit(0)
@@ -1319,6 +1349,7 @@ sys.exit(0)
                         "sys.exit(0)\n")
             with open(fake_omp, "w", encoding="utf-8") as f:
                 f.write("#!/usr/bin/env python3\nimport json, sys, time\n"
+                        "if '--version' in sys.argv: print('omp/19.8.6'); sys.exit(0)\n"
                         "if 'export' in sys.argv:\n"
                         "  print(json.dumps({'version':1,'credentials':[{'provider':'anthropic','credential':{'type':'oauth','access':'ACC','refresh':'REF','expires':int(time.time()*1000)+60000}}]}))\n"
                         "sys.exit(0)\n")
@@ -1355,6 +1386,8 @@ sys.exit(0)
                         "if sys.argv[1] == 'new':\n"
                         f"  open({led!r}, 'a').write(json.dumps({{'event':'claude-token','sandbox':'bx_race','tsMs':int(time.time()*1000),'ttl':14400}}) + '\\n')\n"
                         "  print(json.dumps({'id': 'bx_new'}))\n"
+                        "elif sys.argv[1] == 'ssh' and 'BOAT_OMP_VERSION=' in sys.argv[-1]:\n"
+                        "  print('BOAT_OMP_VERSION=omp/19.8.6')\n"
                         "sys.exit(0)\n")
             os.chmod(fake_boat, 0o755)
             r2 = subprocess.run(
@@ -2591,7 +2624,9 @@ class TestFmBridge(unittest.TestCase):
                     "    if 'fm-bridge/config.json' in script or '.local/bin/fm' in script or '--bridge-health' in script:\n"
                     "        r = subprocess.run(['bash', '-lc', script], input=sys.stdin.buffer.read(), env=env)\n"
                     "        sys.exit(r.returncode)\n"
-                    "    if 'exec omp' in script:\n"
+                    "    if 'BOAT_OMP_VERSION=' in script:\n"
+                    "        print('BOAT_OMP_VERSION=omp/19.8.6')\n"
+                    "    elif 'exec omp' in script:\n"
                     "        shim = os.path.join(vm_home, '.local', 'bin', 'fm')\n"
                     "        assert subprocess.run([shim, 'field', 'card-br', 'l', 'https://github.com/o/r/pull/7'], env=env).returncode == 0\n"
                     "        assert subprocess.run([shim, 'receipt', 'card-br', 'done', 'bridge receipt ok', '--verified', 'tests', '--decisions-none'], env=env).returncode == 0\n"
@@ -2600,6 +2635,7 @@ class TestFmBridge(unittest.TestCase):
                     "        print('BOAT_REPO_READY=/tmp BRANCH=ws/card-br BOAT_REUSED=0 BOAT_BASE=main')\n"
                 )
             os.chmod(fake_boat, 0o755)
+            fake_omp = _write_fake_omp(td)
 
             task = os.path.join(td, "task.md")
             auth_tar = os.path.join(td, "auth.tar.gz")
@@ -2618,6 +2654,7 @@ class TestFmBridge(unittest.TestCase):
                 "FM_SPAWN_POST_URL": "http://127.0.0.1:1/nope",
                 "FM_BOAT_HEARTBEAT_S": "0",
                 "FM_SPAWN_STATE": td,
+                "FM_BOAT_OMP_BIN": fake_omp,
             }
             # Mutually exclusive flags -> exit 2
             r_bad = subprocess.run(
@@ -2749,12 +2786,14 @@ class TestFmBridge(unittest.TestCase):
             with open(gh_hosts, "w", encoding="utf-8") as f:
                 f.write("github.com:\n  oauth_token: x\n")
 
+            fake_omp = _write_fake_omp(td)
             base_env = {
                 **os.environ,
                 "FM_SPAWN_FM": fake_fm,
                 "FM_SPAWN_POST_URL": "http://127.0.0.1:1/nope",
                 "FM_BOAT_HEARTBEAT_S": "0",
                 "FM_SPAWN_STATE": td,
+                "FM_BOAT_OMP_BIN": fake_omp,
             }
 
             # Case 1: without --require-fm-bridge, forward failure degrades to /tmp/fm-boat-receipt.json fallback
@@ -2769,7 +2808,9 @@ class TestFmBridge(unittest.TestCase):
                     "elif cmd == 'stop': print('stopped')\n"
                     "elif cmd == 'ssh':\n"
                     "    script = sys.argv[-1]\n"
-                    "    if 'fm-boat-receipt.json' in script and 'cat ' in script:\n"
+                    "    if 'BOAT_OMP_VERSION=' in script:\n"
+                    "        print('BOAT_OMP_VERSION=omp/19.8.6')\n"
+                    "    elif 'fm-boat-receipt.json' in script and 'cat ' in script:\n"
                     "        print('{\"status\":\"done\",\"summary\":\"fallback receipt ok\",\"verified\":\"tests\"}')\n"
                     "    elif 'exec omp' in script: print('omp done')\n"
                     "    elif '--bridge-health' in script: sys.exit(1)\n"
@@ -2811,7 +2852,9 @@ class TestFmBridge(unittest.TestCase):
                     "elif cmd == 'ssh':\n"
                     "    script = sys.argv[-1]\n"
                     "    env = {**os.environ, 'HOME': vm_home}\n"
-                    "    if 'fm-bridge/config.json' in script or '.local/bin/fm' in script or '--bridge-health' in script:\n"
+                    "    if 'BOAT_OMP_VERSION=' in script:\n"
+                    "        print('BOAT_OMP_VERSION=omp/19.8.6')\n"
+                    "    elif 'fm-bridge/config.json' in script or '.local/bin/fm' in script or '--bridge-health' in script:\n"
                     "        sys.exit(subprocess.run(['bash', '-lc', script], input=sys.stdin.buffer.read(), env=env).returncode)\n"
                     "    elif 'exec omp' in script:\n"
                     f"        open({ready_flag!r}, 'w').write('1')\n"
@@ -2854,7 +2897,9 @@ class TestFmBridge(unittest.TestCase):
                     "elif cmd == 'ssh':\n"
                     "    script = sys.argv[-1]\n"
                     "    env = {**os.environ, 'HOME': vm_home}\n"
-                    "    if 'fm-bridge/config.json' in script or '.local/bin/fm' in script or '--bridge-health' in script:\n"
+                    "    if 'BOAT_OMP_VERSION=' in script:\n"
+                    "        print('BOAT_OMP_VERSION=omp/19.8.6')\n"
+                    "    elif 'fm-bridge/config.json' in script or '.local/bin/fm' in script or '--bridge-health' in script:\n"
                     "        sys.exit(subprocess.run(['bash', '-lc', script], input=sys.stdin.buffer.read(), env=env).returncode)\n"
                     "    elif 'exec omp' in script:\n"
                     "        shim = os.path.join(vm_home, '.local', 'bin', 'fm')\n"
@@ -4211,7 +4256,7 @@ class TestUnifiedModelPriorityAndFairnessCap(unittest.TestCase):
         self.assertEqual(fm_agquota.model_group("anthropic/claude-opus-5-5"), fm_agquota.ANTHROPIC)
         self.assertEqual(
             fm_agquota.UNIFIED_MODEL_PRIORITY,
-            ("antigravity-cli/gemini-4-neon", "antigravity-cli/claude-opus-5-5", "anthropic/claude-opus-5-5"),
+            ("anthropic/claude-opus-5-6", "anthropic/claude-opus-5-5"),
         )
 
     def test_boat_stack_fairness_cap_95_percent_and_reserve(self):
@@ -6368,6 +6413,7 @@ class TestBoatBillingDepletionAndAutoClear(unittest.TestCase):
 
             with mock.patch.object(fm_boat, "BOAT_OFF_FLAG", off), \
                     mock.patch.object(fm_boat, "fetch_boat_billing", return_value=dep), \
+                    mock.patch.object(bw.fm_boat, "read_rig_omp_version", return_value="19.8.6"), \
                     mock.patch.object(bw.subprocess, "run", side_effect=fake_run), \
                     mock.patch.object(bw, "_fm", side_effect=fake_fm), \
                     mock.patch.object(bw, "_alert", side_effect=alerts.append), \
@@ -6809,5 +6855,1212 @@ class TestRigOverflowToMac(unittest.TestCase):
             st_rb, _ = ag.pick([{"id": "c-rb", "s": "planned", "stack": "vertex", "t": "Rig bound"}], ctx_rb, {"vertex": 3})
         self.assertEqual([c["id"] for c, _ in st_rb], ["c-rb"])
         self.assertEqual(ctx_rb["laneOf"]["c-rb"], "claude")
+
+
+class TestBoatLeastSecrets(unittest.TestCase):
+    """Card boat-sandbox-least-secrets: unit and invariant tests for research vs full Boat credential profiles."""
+
+    def test_resolve_cred_profile_matrix_and_monotonic_card_risk(self):
+        with tempfile.TemporaryDirectory() as td:
+            off_flag = os.path.join(td, "boat-least-secrets.off")
+            # Task header Risk: research -> research
+            t_res = "# Study\nFlow: full\nRisk: research\n\n## Goal\n- **Risk**: low\n"
+            self.assertEqual(fm_boat.resolve_cred_profile(task_text=t_res, env={}, flag_path=off_flag), "research")
+            # Prose bullet after --- and ## Heading with unknown risk word must NOT escalate to full
+            t_res_prose = "# Study\n---\nRisk: research\n## Details\nRisk: code\n- **Risk**: high\n"
+            self.assertEqual(fm_boat.resolve_cred_profile(task_text=t_res_prose, env={}, flag_path=off_flag), "research")
+            # Header with Risk: code -> full
+            t_code = "# Fix\nFlow: full\nRisk: code\n\n## Goal\nFix bug\n"
+            self.assertEqual(fm_boat.resolve_cred_profile(task_text=t_code, env={}, flag_path=off_flag), "full")
+            # Unspecified -> full
+            self.assertEqual(fm_boat.resolve_cred_profile(task_text="# No risk header\n", env={}, flag_path=off_flag), "full")
+            # Monotonic card.risk == research cannot be escalated by task Risk: code
+            self.assertEqual(
+                fm_boat.resolve_cred_profile(card={"risk": "research"}, task_text=t_code, env={}, flag_path=off_flag),
+                "research",
+            )
+            # Explicit overrides normalize case/whitespace and override kill switches
+            self.assertEqual(
+                fm_boat.resolve_cred_profile(card={"risk": "research"}, explicit=" FULL ", env={}, flag_path=off_flag),
+                "full",
+            )
+            with self.assertRaises(ValueError):
+                fm_boat.resolve_cred_profile(explicit="bogus", env={}, flag_path=off_flag)
+            # Kill switch env values
+            for val in ("0", "false", "no", "off", "OFF"):
+                self.assertEqual(
+                    fm_boat.resolve_cred_profile(
+                        task_text=t_res, env={"FM_BOAT_RESEARCH_LEAST_SECRETS": val}, flag_path=off_flag
+                    ),
+                    "full",
+                )
+            # Explicit research overrides kill switch
+            self.assertEqual(
+                fm_boat.resolve_cred_profile(
+                    task_text=t_res, explicit="research", env={"FM_BOAT_RESEARCH_LEAST_SECRETS": "0"}, flag_path=off_flag
+                ),
+                "research",
+            )
+            # Kill switch flag file
+            open(off_flag, "w").close()
+            self.assertEqual(fm_boat.resolve_cred_profile(task_text=t_res, env={}, flag_path=off_flag), "full")
+            # flag_path="" never reads host flag
+            self.assertFalse(fm_boat.least_secrets_disabled(env={}, flag_path="")[0])
+
+    def test_build_boat_new_cmd_and_worker_cmd_cred_profile(self):
+        cmd_ro = fm_boat.build_boat_new_cmd("omp-public", "job-1", task_file="/tmp/t.md", no_env=True)
+        self.assertIn("--no-env", cmd_ro)
+        self.assertIn("--environment", cmd_ro)
+        self.assertIn("omp-public", cmd_ro)
+        cmd_full = fm_boat.build_boat_new_cmd("omp-public", "job-1", task_file="/tmp/t.md", no_env=False)
+        self.assertNotIn("--no-env", cmd_full)
+
+        w_res = fm_boat.build_worker_cmd("omp-public", label="r", task_file="/tmp/t.md", cred_profile="research")
+        self.assertEqual(fm_boat.worker_arg(w_res, "--cred-profile"), "research")
+        w_full = fm_boat.build_worker_cmd("omp-public", label="c", task_file="/tmp/t.md", cred_profile="full")
+        self.assertEqual(fm_boat.worker_arg(w_full, "--cred-profile"), "full")
+        w_none = fm_boat.build_worker_cmd("omp-public", label="l", task_file="/tmp/t.md")
+        self.assertIsNone(fm_boat.worker_arg(w_none, "--cred-profile"))
+        with self.assertRaises(ValueError):
+            fm_boat.build_worker_cmd("omp-public", label="x", task_file="/tmp/t.md", cred_profile="auto")
+
+    def test_prepare_antigravity_auth_strict_provider_only_filters_mixed_v8_tar(self):
+        import sqlite3
+        import tarfile
+
+        with tempfile.TemporaryDirectory() as td:
+            db = os.path.join(td, "agent.db")
+            con = sqlite3.connect(db)
+            con.execute("CREATE TABLE auth_schema_version (id INTEGER PRIMARY KEY, version INTEGER)")
+            con.execute("INSERT INTO auth_schema_version VALUES (1, 8)")
+            con.execute("CREATE TABLE auth_credentials (provider TEXT, data TEXT)")
+            con.execute("INSERT INTO auth_credentials VALUES ('antigravity-cli', '{\"access\":\"ag\"}')")
+            con.execute("INSERT INTO auth_credentials VALUES ('anthropic', '{\"access\":\"cl\"}')")
+            con.commit()
+            con.close()
+            tar_path = os.path.join(td, "mixed.tar.gz")
+            with tarfile.open(tar_path, "w:gz") as tf:
+                tf.add(db, arcname=".omp/agent/agent.db")
+
+            # Non-strict v8 tar stays raw tar
+            mode_ns, _ = fm_boat.prepare_antigravity_auth(tar_path, strict_provider_only=False)
+            self.assertEqual(mode_ns, "tar")
+
+            # Strict mode detects extra provider and exports filtered JSON with only antigravity-cli
+            exported = json.dumps({
+                "version": 1,
+                "credentials": [
+                    {"provider": "antigravity-cli", "access": "ag"},
+                    {"provider": "anthropic", "access": "cl"},
+                ],
+            })
+            fake_run = mock.Mock(return_value=subprocess.CompletedProcess(["omp"], 0, stdout=exported, stderr=""))
+            mode_s, payload = fm_boat.prepare_antigravity_auth(
+                tar_path, strict_provider_only=True, run=fake_run
+            )
+            self.assertEqual(mode_s, "json")
+            parsed = json.loads(payload.decode("utf-8"))
+            self.assertEqual([c["provider"] for c in parsed["credentials"]], ["antigravity-cli"])
+
+    def test_render_research_claude_overlay(self):
+        yml = fm_boat.render_research_claude_overlay("anthropic/claude-opus-5-5")
+        self.assertIn("enabled: false", yml)
+        self.assertIn('default: "anthropic/claude-opus-5-5"', yml)
+        self.assertIn("fallbackChains: {}", yml)
+        with self.assertRaises(ValueError):
+            fm_boat.render_research_claude_overlay("bad\nmodel")
+
+    def test_bridge_read_only_allows_reporting_and_denies_pr_card_writes(self):
+        for cmd in (["board"], ["get", "c1"], ["beat", "c1", "ok"], ["status", "c1", "working"],
+                    ["receipt", "c1", "done", "findings", "--verified", "tests", "--decisions-none"]):
+            ok, why = fm_boat.validate_bridge_argv(cmd, "c1", read_only=True)
+            self.assertTrue(ok, f"{cmd} should be allowed in read_only mode, got: {why}")
+        for cmd in (
+            ["field", "c1", "l", "https://github.com/o/r/pull/1"],
+            ["claim", "c1", "branch:r:ws/c1"],
+            ["release", "c1"],
+            ["add", "c2", "backlog", "sec", "follow up", "--why-not-fixed", "too-large: follow up details here"],
+        ):
+            ok, why = fm_boat.validate_bridge_argv(cmd, "c1", read_only=True)
+            self.assertFalse(ok, f"{cmd} must be denied in read_only mode")
+            self.assertIn("read-only research", why)
+
+    def test_worker_research_neon_cuts_github_passes_no_env_runs_lockdown_and_skips_pr_handoff(self):
+        wk = _load_script("fm-boat-worker")
+        with tempfile.TemporaryDirectory() as td:
+            task = os.path.join(td, "task.md")
+            with open(task, "w") as f:
+                f.write("# Research study\nFlow: full\nRisk: research\n\n## Goal\nAnalyze docs.\n")
+            auth_tar = os.path.join(td, "ag.tar.gz")
+            with open(auth_tar, "wb") as f:
+                f.write(b"dummy-ag-tar")
+            gh_hosts = os.path.join(td, "gh-hosts-omp-public.yml")
+            with open(gh_hosts, "w") as f:
+                f.write("github.com:\n  oauth_token: ghp_MUST_NEVER_BE_INJECTED\n")
+            ledger = os.path.join(td, "ledger.jsonl")
+
+            ssh_scripts: list[str] = []
+            new_cmds: list[list[str]] = []
+            fm_calls: list[tuple[str, ...]] = []
+            discord_posts: list[str] = []
+
+            def fake_run(cmd, *a, **kw):
+                if len(cmd) >= 2 and cmd[1] == "new":
+                    new_cmds.append(list(cmd))
+                    return subprocess.CompletedProcess(cmd, 0, stdout='{"id":"bx_resneon1"}\n', stderr="")
+                if len(cmd) >= 2 and cmd[1] == "stop":
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                if len(cmd) >= 2 and cmd[1] == "ssh":
+                    script = cmd[-1]
+                    ssh_scripts.append(script)
+                    inp = kw.get("input") or b""
+                    self.assertNotIn(b"ghp_MUST_NEVER_BE_INJECTED", inp)
+                    if "BOAT_OMP_VERSION=" in script:
+                        return subprocess.CompletedProcess(cmd, 0, stdout="BOAT_OMP_VERSION=omp/19.8.6\n", stderr="")
+                    if "BOAT_REPO_READY=" in script:
+                        return subprocess.CompletedProcess(
+                            cmd, 0, stdout="BOAT_REPO_READY=/home/user/work/vertex-research-public BRANCH=main BOAT_REUSED=0 BOAT_BASE=main\n", stderr=""
+                        )
+                    if "fm-boat-receipt.json" in script:
+                        return subprocess.CompletedProcess(
+                            cmd, 0,
+                            stdout=json.dumps({"status": "done", "summary": "study ok", "verified": "tests", "pr": "https://github.com/owner/vertex-research-public/pull/999"}),
+                            stderr="",
+                        )
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            def fake_tee(cmd, *a, **kw):
+                ssh_scripts.append(cmd[-1])
+                return 0, "done"
+
+            def fake_fm(*a):
+                fm_calls.append(a)
+                return subprocess.CompletedProcess(["fm", *a], 0, stdout="{}", stderr="")
+
+            with mock.patch.object(wk.fm_boat, "read_rig_omp_version", return_value="19.8.6"), \
+                 mock.patch.object(wk.subprocess, "run", side_effect=fake_run), \
+                 mock.patch.object(wk, "_run_tee", side_effect=fake_tee), \
+                 mock.patch.object(wk, "_fm", side_effect=fake_fm), \
+                 mock.patch.object(wk, "_post_discord", side_effect=lambda txt, **kw: discord_posts.append(txt)), \
+                 mock.patch.object(wk, "_post_hook"), \
+                 mock.patch.object(wk, "_inject_claude") as m_claude, \
+                 mock.patch.object(wk, "_inject_credentials") as m_full_inj:
+                rc = wk.main([
+                    "--env", "omp-public", "--name", "res-neon", "--task", task,
+                    "--card", "card-res-neon", "--repo-slug", "owner/vertex-research-public",
+                    "--auth-tar", auth_tar, "--gh-hosts", gh_hosts, "--ledger", ledger,
+                    "--model", "antigravity-cli/gemini-4-neon:high", "--no-fm-bridge",
+                    "--cred-profile", "research",
+                ])
+
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(new_cmds), 1)
+            self.assertIn("--no-env", new_cmds[0])
+            m_claude.assert_not_called()
+            m_full_inj.assert_not_called()
+            # Lockdown ran and no script wrote hosts.yml or gh pr create
+            self.assertTrue(any("gh auth logout" in s for s in ssh_scripts))
+            self.assertFalse(any("cat > \"$HOME/.config/gh/hosts.yml\"" in s for s in ssh_scripts))
+            repo_setup = [s for s in ssh_scripts if "BOAT_REPO_READY=" in s][0]
+            self.assertIn("GIT_TERMINAL_PROMPT=0", repo_setup)
+            self.assertIn("read-only research checkout; do not push or open a PR", repo_setup)
+            self.assertNotIn("open the PR against it: gh pr create", repo_setup)
+            omp_script = [s for s in ssh_scripts if "exec omp" in s][0]
+            self.assertIn("unset GH_TOKEN GITHUB_TOKEN", omp_script)
+            self.assertIn("read-only research sandbox", omp_script)
+            self.assertNotIn("open a PR", omp_script)
+            # Never set boatMrPending or write fallback pr to card.l
+            self.assertFalse(any(c[:3] == ("field", "card-res-neon", "boatMrPending") for c in fm_calls))
+            self.assertFalse(any(c[:3] == ("field", "card-res-neon", "l") for c in fm_calls))
+            # Ledger records credProfile=research
+            rows = [json.loads(ln) for ln in open(ledger)]
+            started = [r for r in rows if r.get("event") == "started"][0]
+            self.assertEqual(started.get("credProfile"), "research")
+            self.assertTrue(any("Profile: `research`" in d for d in discord_posts))
+
+    def test_worker_research_claude_injects_only_claude_and_overlay(self):
+        wk = _load_script("fm-boat-worker")
+        with tempfile.TemporaryDirectory() as td:
+            task = os.path.join(td, "task.md")
+            with open(task, "w") as f:
+                f.write("# Research Claude\nRisk: research\n")
+            auth_tar = os.path.join(td, "ag.tar.gz")
+            with open(auth_tar, "wb") as f:
+                f.write(b"dummy-ag-tar")
+            ledger = os.path.join(td, "ledger.jsonl")
+
+            ssh_scripts: list[str] = []
+            def fake_run(cmd, *a, **kw):
+                if len(cmd) >= 2 and cmd[1] == "new":
+                    return subprocess.CompletedProcess(cmd, 0, stdout='{"id":"bx_rescl1"}\n', stderr="")
+                if len(cmd) >= 2 and cmd[1] == "stop":
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                if len(cmd) >= 2 and cmd[1] == "ssh":
+                    script = cmd[-1]
+                    ssh_scripts.append(script)
+                    if "BOAT_OMP_VERSION=" in script:
+                        return subprocess.CompletedProcess(cmd, 0, stdout="BOAT_OMP_VERSION=omp/19.8.6\n", stderr="")
+                    if "BOAT_REPO_READY=" in script:
+                        return subprocess.CompletedProcess(
+                            cmd, 0, stdout="BOAT_REPO_READY=/home/user/work/r BRANCH=main BOAT_REUSED=0 BOAT_BASE=main\n", stderr=""
+                        )
+                    if "fm-boat-receipt.json" in script:
+                        return subprocess.CompletedProcess(
+                            cmd, 0, stdout=json.dumps({"status": "done", "summary": "claude ok"}), stderr=""
+                        )
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            def fake_tee(cmd, *a, **kw):
+                ssh_scripts.append(cmd[-1])
+                return 0, "done"
+
+            with mock.patch.object(wk.fm_boat, "read_rig_omp_version", return_value="19.8.6"), \
+                 mock.patch.object(wk.subprocess, "run", side_effect=fake_run), \
+                 mock.patch.object(wk, "_run_tee", side_effect=fake_tee), \
+                 mock.patch.object(wk, "_fm", return_value=subprocess.CompletedProcess(["fm"], 0, stdout="{}", stderr="")), \
+                 mock.patch.object(wk, "_post_discord"), \
+                 mock.patch.object(wk, "_post_hook"), \
+                 mock.patch.object(wk, "_inject_antigravity") as m_ag, \
+                 mock.patch.object(wk, "_inject_credentials") as m_full_inj, \
+                 mock.patch.object(fm_boat, "claude_refresh_blocked", return_value=None), \
+                 mock.patch.object(fm_boat, "build_claude_bundle", return_value=b'{"credentials":[{"provider":"anthropic"}]}'):
+                rc = wk.main([
+                    "--env", "omp-public", "--name", "res-cl", "--task", task,
+                    "--card", "card-res-cl", "--repo-slug", "owner/vertex-research-public",
+                    "--auth-tar", auth_tar, "--ledger", ledger,
+                    "--model", "anthropic/claude-opus-5-5", "--no-fm-bridge",
+                    "--cred-profile", "research",
+                ])
+
+            self.assertEqual(rc, 0)
+            m_ag.assert_not_called()
+            m_full_inj.assert_not_called()
+            # Claude import cleared prior agent.db and antigravity token
+            claude_cmd = [s for s in ssh_scripts if "omp auth import -" in s][0]
+            self.assertIn('rm -f "$HOME/.omp/agent/agent.db"', claude_cmd)
+            self.assertIn("antigravity-oauth-token", claude_cmd)
+            # Overlay written and passed via --config
+            self.assertTrue(any("/tmp/fm-boat-research-overlay.yml" in s for s in ssh_scripts))
+            omp_script = [s for s in ssh_scripts if "exec omp" in s][0]
+            self.assertIn("--config /tmp/fm-boat-research-overlay.yml", omp_script)
+
+    def test_worker_research_lockdown_failure_and_private_repo_no_rig_fallback(self):
+        wk = _load_script("fm-boat-worker")
+        # 1. Lockdown failure aborts before repo setup or OMP
+        with mock.patch.object(wk.subprocess, "run", return_value=subprocess.CompletedProcess(["boat"], 3, stdout="", stderr="gh still logged in")):
+            with self.assertRaises(RuntimeError) as ctx:
+                wk._lockdown_research_sandbox("boat", "bx_lockfail")
+            self.assertIn("lockdown failed", str(ctx.exception))
+
+        # 2. Private GitHub repo clone failure in research mode includes clear hint and NEVER triggers boat_fallback_local_reason
+        with mock.patch.object(
+            wk.subprocess, "run",
+            return_value=subprocess.CompletedProcess(["boat"], 128, stdout="", stderr="fatal: could not read Username for 'https://github.com': terminal prompts disabled"),
+        ):
+            with self.assertRaises(RuntimeError) as ctx2:
+                wk._setup_repo_and_context(
+                    "boat", "bx_priv1", env_name="omp-exampleorg", repo_slug="ExampleOrgAI/example-org-os",
+                    base_branch="main", branch="ws/c1", card="c1", stack="sec", read_only=True,
+                )
+        err_msg = str(ctx2.exception)
+        self.assertIn("research credential profile omits GitHub tokens", err_msg)
+        self.assertIsNone(
+            fm_boat.boat_fallback_local_reason(
+                card={"id": "c1"},
+                receipt={"card": "c1", "result": "failed", "summary": f"Boat worker error (bx_priv1): {err_msg}"},
+            )
+        )
+
+    def test_worker_research_gitlab_wiring_and_no_rig_fallback_on_tunnel_failure(self):
+        wk = _load_script("fm-boat-worker")
+        import fm_boat_gitlab
+        with tempfile.TemporaryDirectory() as td:
+            task = os.path.join(td, "task.md")
+            with open(task, "w") as f:
+                f.write("# GitLab research\nRisk: research\n")
+            auth_tar = os.path.join(td, "ag.tar.gz")
+            with open(auth_tar, "wb") as f:
+                f.write(b"dummy-ag-tar")
+            ledger = os.path.join(td, "ledger.jsonl")
+
+            gl_init_kwargs: list[dict] = []
+            rig_fb_calls: list[dict] = []
+
+            class FakeGlSession:
+                def __init__(self, **kw):
+                    gl_init_kwargs.append(kw)
+                def start(self):
+                    raise fm_boat_gitlab.GitlabTunnelUnavailable("tunnel down")
+                def scrub(self, t):
+                    return t
+                def close(self, **_kw):
+                    return []
+
+            def fake_run(cmd, *a, **kw):
+                if len(cmd) >= 2 and cmd[1] == "new":
+                    return subprocess.CompletedProcess(cmd, 0, stdout='{"id":"bx_glro1"}\n', stderr="")
+                if len(cmd) >= 2 and cmd[1] == "ssh" and "BOAT_OMP_VERSION=" in cmd[-1]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout="BOAT_OMP_VERSION=omp/19.8.6\n", stderr="")
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            with mock.patch.object(wk.fm_boat, "read_rig_omp_version", return_value="19.8.6"), \
+                 mock.patch.object(wk.subprocess, "run", side_effect=fake_run), \
+                 mock.patch.object(wk, "_fm", return_value=subprocess.CompletedProcess(["fm"], 0, stdout="{}", stderr="")), \
+                 mock.patch.object(wk, "_post_discord"), \
+                 mock.patch.object(wk, "_post_hook"), \
+                 mock.patch.object(fm_boat_gitlab, "read_minter_token", return_value="glpat-fake"), \
+                 mock.patch.object(fm_boat_gitlab, "GitLabSession", FakeGlSession), \
+                 mock.patch.object(fm_boat_gitlab, "rig_fallback", side_effect=lambda *a, **kw: rig_fb_calls.append(kw)):
+                rc = wk.main([
+                    "--env", "base", "--name", "gl-ro", "--task", task,
+                    "--card", "card-gl-ro", "--gitlab-project", "owner/omp-discord-bot",
+                    "--auth-tar", auth_tar, "--ledger", ledger, "--no-fm-bridge",
+                    "--cred-profile", "research",
+                ])
+
+            self.assertEqual(rc, fm_boat_gitlab.FALLBACK_EXIT)
+            self.assertEqual(len(gl_init_kwargs), 1)
+            self.assertTrue(gl_init_kwargs[0]["read_only"])
+            self.assertTrue(gl_init_kwargs[0]["skip_github_lockdown"])
+            self.assertEqual(len(rig_fb_calls), 1)
+            self.assertTrue(rig_fb_calls[0]["boat_only"])
+
+    def test_launch_queued_forwards_research_least_secrets_env(self):
+        import fm_spawn_queue as fsq
+        seen_cmds: list[list[str]] = []
+
+        class FakeDeps:
+            LAUNCHER = None
+            HOME = "/home/user"
+            def queued_cmd(self, r):
+                return ["fm-spawn", "--card", r["id"]]
+
+        def fake_run(cmd, *a, **kw):
+            seen_cmds.append(list(cmd))
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        with mock.patch.dict(os.environ, {"FM_BOAT_RESEARCH_LEAST_SECRETS": "0"}), \
+             mock.patch.object(fsq.subprocess, "run", side_effect=fake_run):
+            ok, _ = fsq.launch_queued({"id": "c-q1"}, deps=FakeDeps())
+        self.assertTrue(ok)
+        self.assertIn("--setenv=FM_BOAT_RESEARCH_LEAST_SECRETS=0", seen_cmds[0])
+
+    def test_worker_full_code_mode_keeps_github_pat_and_omits_no_env(self):
+        wk = _load_script("fm-boat-worker")
+        with tempfile.TemporaryDirectory() as td:
+            task = os.path.join(td, "task.md")
+            with open(task, "w") as f:
+                f.write("# Code fix\nFlow: full\nRisk: code\n")
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = wk.main([
+                    "--env", "omp-public", "--name", "code-job", "--task", task,
+                    "--card", "card-code-1", "--repo-slug", "owner/vertex-research-public",
+                    "--dry-run",
+                ])
+            self.assertEqual(rc, 0)
+            dry = json.loads(buf.getvalue())
+            self.assertEqual(dry["cred_profile"], "full")
+            self.assertFalse(dry["no_env"])
+            self.assertNotIn("--no-env", dry["new_cmd"])
+
+    def test_fm_spawn_dry_run_passes_explicit_cred_profile_and_honors_env_kill_switch(self):
+        spawn = os.path.join(HERE, "fm-spawn")
+        with tempfile.TemporaryDirectory() as td:
+            repo = os.path.join(td, "vertex-research-public")
+            os.makedirs(repo)
+            subprocess.run(["git", "init", "-q", repo], check=True)
+            subprocess.run(["git", "-C", repo, "remote", "add", "origin", "https://github.com/owner/vertex-research-public.git"], check=True)
+            t_res = os.path.join(td, "res.md")
+            with open(t_res, "w") as f:
+                f.write("# Research task\nFlow: full\nRisk: research\n\n## Acceptance check\n- [ ] done\n")
+            t_code = os.path.join(td, "code.md")
+            with open(t_code, "w") as f:
+                f.write("# Code task\nFlow: full\nRisk: code\n\n## Acceptance check\n- [ ] done\n")
+            fake_herdr = os.path.join(td, "herdr")
+            with open(fake_herdr, "w", encoding="utf-8") as f:
+                f.write('#!/usr/bin/env sh\necho \'{"result":{"panes":[]}}\'\n')
+            os.chmod(fake_herdr, 0o755)
+            base_env = {k: v for k, v in os.environ.items() if k != "FM_BOAT_RESEARCH_LEAST_SECRETS"}
+            base_env["FM_SPAWN_STATE"] = td
+            base_env["FM_SPAWN_HERDR"] = fake_herdr
+
+            r1 = subprocess.run(
+                [sys.executable, spawn, "--dry-run", "--boat", "auto", "--cwd", repo, "--label", "res", "--task", t_res, "--stack", "security"],
+                capture_output=True, text=True, env=base_env, timeout=30,
+            )
+            self.assertEqual(r1.returncode, 0, r1.stderr)
+            d1 = json.loads(r1.stdout)
+            self.assertEqual(d1.get("boat_cred_profile"), "research")
+            self.assertEqual(fm_boat.worker_arg(d1.get("boat_worker"), "--cred-profile"), "research")
+
+            # Kill switch env var in fm-spawn emits explicit --cred-profile full so Herdr pane cannot flip back to research
+            ks_env = {**base_env, "FM_BOAT_RESEARCH_LEAST_SECRETS": "0"}
+            r2 = subprocess.run(
+                [sys.executable, spawn, "--dry-run", "--boat", "auto", "--cwd", repo, "--label", "res-ks", "--task", t_res, "--stack", "security"],
+                capture_output=True, text=True, env=ks_env, timeout=30,
+            )
+            self.assertEqual(r2.returncode, 0, r2.stderr)
+            d2 = json.loads(r2.stdout)
+            self.assertEqual(d2.get("boat_cred_profile"), "full")
+            self.assertEqual(fm_boat.worker_arg(d2.get("boat_worker"), "--cred-profile"), "full")
+
+            # Code task gets explicit --cred-profile full
+            r3 = subprocess.run(
+                [sys.executable, spawn, "--dry-run", "--boat", "auto", "--cwd", repo, "--label", "code", "--task", t_code, "--stack", "security"],
+                capture_output=True, text=True, env=base_env, timeout=30,
+            )
+            self.assertEqual(r3.returncode, 0, r3.stderr)
+            d3 = json.loads(r3.stdout)
+            self.assertEqual(d3.get("boat_cred_profile"), "full")
+            self.assertEqual(fm_boat.worker_arg(d3.get("boat_worker"), "--cred-profile"), "full")
+
+
+class OmpVersionSyncTests(unittest.TestCase):
+    """Card boat-omp-version-drift: rig-truth OMP version parsing, verified install, and fail-closed enforcement."""
+
+    def test_parse_omp_version_edges(self):
+        self.assertEqual(fm_boat.parse_omp_version("omp/19.8.6\n"), "19.8.6")
+        self.assertEqual(fm_boat.parse_omp_version("\x1b[32momp/19.8.6-rc.1\x1b[0m\r\n"), "19.8.6-rc.1")
+        self.assertEqual(
+            fm_boat.parse_omp_version("Welcome banner\nBOAT_OMP_VERSION=omp/19.8.6\n"),
+            "19.8.6",
+        )
+        # Multiple markers: last wins
+        self.assertEqual(
+            fm_boat.parse_omp_version("BOAT_OMP_VERSION=omp/19.1.1\nBOAT_OMP_VERSION=omp/19.8.6\n"),
+            "19.8.6",
+        )
+        # Empty or malformed marker short-circuits to None (never falls back to earlier lines)
+        self.assertIsNone(fm_boat.parse_omp_version("omp/19.8.6\nBOAT_OMP_VERSION=\n"))
+        self.assertIsNone(fm_boat.parse_omp_version("omp/19.8.6\nBOAT_OMP_VERSION=not-a-version\n"))
+        # Noisy stdout without marker fails closed
+        self.assertIsNone(fm_boat.parse_omp_version("Welcome banner\nomp/19.8.6\n"))
+        self.assertIsNone(fm_boat.parse_omp_version(""))
+        self.assertIsNone(fm_boat.parse_omp_version(None))
+        self.assertIsNone(fm_boat.parse_omp_version("19.8.6"))
+        self.assertIsNone(fm_boat.OMP_VERSION_RE.match("omp/19.8.6\n"))
+
+    def test_resolve_and_read_rig_omp_version(self):
+        with tempfile.TemporaryDirectory() as td:
+            omp_a = _write_fake_omp(td, "19.8.6", "omp-a")
+            omp_b = _write_fake_omp(td, "19.9.0", "omp-b")
+            # Precedence: explicit arg > FM_BOAT_OMP_BIN > FM_BOAT_CLAUDE_OMP
+            with mock.patch.dict(os.environ, {"FM_BOAT_OMP_BIN": omp_a, "FM_BOAT_CLAUDE_OMP": omp_b}, clear=False):
+                self.assertEqual(fm_boat.read_rig_omp_version(), "19.8.6")
+                self.assertEqual(fm_boat.read_rig_omp_version(omp_b), "19.9.0")
+            with mock.patch.dict(os.environ, {"FM_BOAT_OMP_BIN": "", "FM_BOAT_CLAUDE_OMP": omp_b}, clear=False):
+                self.assertEqual(fm_boat.read_rig_omp_version(), "19.9.0")
+            # Explicit bad path and non-executable (0644) file fail closed (never fall through to PATH)
+            with mock.patch.dict(os.environ, {"FM_BOAT_OMP_BIN": os.path.join(td, "missing")}, clear=False):
+                with self.assertRaises(fm_boat.OmpVersionMismatchError):
+                    fm_boat.read_rig_omp_version()
+            non_exec = os.path.join(td, "non-exec-omp")
+            with open(non_exec, "w", encoding="utf-8") as f:
+                f.write("#!/bin/sh\necho omp/19.8.6\n")
+            os.chmod(non_exec, 0o644)
+            with mock.patch.dict(os.environ, {"FM_BOAT_OMP_BIN": non_exec}, clear=False):
+                with self.assertRaises(fm_boat.OmpVersionMismatchError):
+                    fm_boat.read_rig_omp_version()
+            # Default discovery: PATH -> ~/.local/share/mise/shims/omp -> ~/.local/bin/omp -> not found
+            fake_home = os.path.join(td, "fakehome")
+            mise_dir = os.path.join(fake_home, ".local", "share", "mise", "shims")
+            local_dir = os.path.join(fake_home, ".local", "bin")
+            os.makedirs(mise_dir)
+            os.makedirs(local_dir)
+            local_omp = _write_fake_omp(local_dir, "19.8.5", "omp")
+            with mock.patch.dict(os.environ, {"FM_BOAT_OMP_BIN": "", "FM_BOAT_CLAUDE_OMP": "", "HOME": fake_home, "PATH": ""}, clear=False):
+                self.assertEqual(fm_boat.resolve_rig_omp_bin(), local_omp)
+            mise_omp = _write_fake_omp(mise_dir, "19.8.6", "omp")
+            with mock.patch.dict(os.environ, {"FM_BOAT_OMP_BIN": "", "FM_BOAT_CLAUDE_OMP": "", "HOME": fake_home, "PATH": ""}, clear=False):
+                self.assertEqual(fm_boat.resolve_rig_omp_bin(), mise_omp)
+            empty_home = os.path.join(td, "emptyhome")
+            os.makedirs(empty_home)
+            with mock.patch.dict(os.environ, {"FM_BOAT_OMP_BIN": "", "FM_BOAT_CLAUDE_OMP": "", "HOME": empty_home, "PATH": ""}, clear=False):
+                with self.assertRaises(fm_boat.OmpVersionMismatchError):
+                    fm_boat.resolve_rig_omp_bin()
+            # Non-zero exit, malformed output, and subprocess timeout/OSError all raise OmpVersionMismatchError
+            with self.assertRaises(fm_boat.OmpVersionMismatchError):
+                fm_boat.read_rig_omp_version(
+                    omp_a, run=lambda *a, **kw: subprocess.CompletedProcess(a[0], 1, "", "boom")
+                )
+            with self.assertRaises(fm_boat.OmpVersionMismatchError):
+                fm_boat.read_rig_omp_version(
+                    omp_a, run=lambda *a, **kw: subprocess.CompletedProcess(a[0], 0, "garbage\n", "")
+                )
+            with self.assertRaises(fm_boat.OmpVersionMismatchError):
+                fm_boat.read_rig_omp_version(
+                    omp_a, run=mock.Mock(side_effect=subprocess.TimeoutExpired(["omp"], 15))
+                )
+            with self.assertRaises(fm_boat.OmpVersionMismatchError):
+                fm_boat.read_rig_omp_version(omp_a, run=mock.Mock(side_effect=OSError("no exec")))
+
+    def test_build_omp_install_script_validation_and_behavior(self):
+        import hashlib
+        import shlex
+
+        # Reject invalid or newline-injected versions (\A...\Z anchor)
+        for bad in ("", "19.8.6\n", "19.8.6;id", "omp/19.8.6", "../19.8.6", None):
+            with self.assertRaises(ValueError):
+                fm_boat.build_omp_install_script(bad)  # type: ignore[arg-type]
+
+        script = fm_boat.build_omp_install_script("19.8.6")
+        probe = fm_boat.build_omp_version_probe_script()
+        # Syntax check both scripts with bash -n
+        for label, s in (("probe", probe), ("install", script)):
+            p = subprocess.run(["bash", "-n"], input=s, capture_output=True, text=True, timeout=15)
+            self.assertEqual(p.returncode, 0, f"bash -n failed for {label}: {p.stderr}")
+
+        # Behavioral shell tests in an isolated HOME + mocked curl/uname
+        with tempfile.TemporaryDirectory() as td:
+            home = os.path.join(td, "home")
+            fake_bin = os.path.join(td, "bin")
+            srv_dir = os.path.join(td, "release")
+            os.makedirs(home)
+            os.makedirs(fake_bin)
+            os.makedirs(srv_dir)
+
+            good_bin = os.path.join(srv_dir, "omp-linux-x64")
+            with open(good_bin, "w", encoding="utf-8") as f:
+                f.write("#!/bin/sh\necho omp/19.8.6\n")
+            with open(good_bin, "rb") as bf:
+                good_hash = hashlib.sha256(bf.read()).hexdigest()
+            sums_path = os.path.join(srv_dir, "SHA256SUMS.txt")
+            with open(sums_path, "w", encoding="utf-8") as f:
+                f.write(f"0000000000000000000000000000000000000000000000000000000000000000  omp-linux-musl-x64\r\n")
+                f.write(f"{good_hash.upper()}  omp-linux-x64\r\n")
+
+            fake_curl = os.path.join(fake_bin, "curl")
+            with open(fake_curl, "w", encoding="utf-8") as f:
+                f.write(
+                    f"""#!/usr/bin/env python3
+import os, shutil, sys
+args = sys.argv[1:]
+out = args[args.index('-o') + 1]
+url = [a for a in args if a.startswith('http')][0]
+name = url.rsplit('/', 1)[-1]
+src = os.path.join({srv_dir!r}, name)
+if not os.path.isfile(src):
+    sys.exit(22)
+shutil.copyfile(src, out)
+"""
+                )
+            fake_uname = os.path.join(fake_bin, "uname")
+            arch_file = os.path.join(td, "arch")
+            with open(arch_file, "w", encoding="utf-8") as af:
+                af.write("x86_64\n")
+            with open(fake_uname, "w", encoding="utf-8") as f:
+                f.write(f"#!/bin/sh\ncat {shlex.quote(arch_file)}\n")
+            for p in (fake_curl, fake_uname):
+                os.chmod(p, 0o755)
+
+            env = {**os.environ, "HOME": home, "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"}
+            bash_cmd = ["bash", "--noprofile", "--norc", "-c"]
+            # 1) Verified install succeeds and probe reports omp/19.8.6
+            r_ok = subprocess.run([*bash_cmd, script], capture_output=True, text=True, env=env, timeout=30)
+            self.assertEqual(r_ok.returncode, 0, r_ok.stderr + r_ok.stdout)
+            r_pr = subprocess.run([*bash_cmd, probe], capture_output=True, text=True, env=env, timeout=15)
+            self.assertEqual(r_pr.returncode, 0, r_pr.stderr)
+            self.assertEqual(fm_boat.parse_omp_version(r_pr.stdout), "19.8.6")
+
+            # 2) SHA-256 mismatch fails closed and leaves existing installed binary untouched
+            with open(sums_path, "w", encoding="utf-8") as f:
+                f.write(f"{'a' * 64}  omp-linux-x64\n")
+            r_bad_hash = subprocess.run([*bash_cmd, script], capture_output=True, text=True, env=env, timeout=30)
+            self.assertNotEqual(r_bad_hash.returncode, 0)
+            self.assertIn("SHA-256 mismatch", r_bad_hash.stderr)
+            self.assertEqual(fm_boat.parse_omp_version(subprocess.run([*bash_cmd, probe], capture_output=True, text=True, env=env).stdout), "19.8.6")
+
+            # 3) Downloaded binary reporting wrong --version fails closed even if SHA-256 matches
+            with open(good_bin, "w", encoding="utf-8") as f:
+                f.write("#!/bin/sh\necho omp/19.1.1\n")
+            with open(good_bin, "rb") as bf:
+                wrong_hash = hashlib.sha256(bf.read()).hexdigest()
+            with open(sums_path, "w", encoding="utf-8") as f:
+                f.write(f"{wrong_hash}  omp-linux-x64\n")
+            r_bad_ver = subprocess.run([*bash_cmd, script], capture_output=True, text=True, env=env, timeout=30)
+            self.assertNotEqual(r_bad_ver.returncode, 0)
+            self.assertIn("expected 'omp/19.8.6'", r_bad_ver.stderr)
+
+            # 4) Unsupported architecture fails closed
+            with open(arch_file, "w", encoding="utf-8") as af:
+                af.write("riscv64\n")
+            r_arch = subprocess.run([*bash_cmd, script], capture_output=True, text=True, env=env, timeout=30)
+            self.assertNotEqual(r_arch.returncode, 0)
+            self.assertIn("unsupported sandbox architecture", r_arch.stderr)
+
+    def test_ensure_sandbox_omp_version_paths(self):
+        bw = _load_script("fm-boat-worker")
+
+        # 1) No-op fast path: 1 SSH call when sandbox already matches rig
+        calls = []
+
+        def run_match(cmd, *a, **kw):
+            calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, "BOAT_OMP_VERSION=omp/19.8.6\n", "")
+
+        with mock.patch.object(bw.subprocess, "run", side_effect=run_match):
+            got = bw._ensure_sandbox_omp_version("boat", "bx_ok", "19.8.6")
+        self.assertEqual(got, "19.8.6")
+        self.assertEqual(len(calls), 1)
+
+        # 2) Drift path: 3 SSH calls (probe -> install -> post-install verify)
+        calls.clear()
+        seq = [
+            subprocess.CompletedProcess(["boat"], 0, "BOAT_OMP_VERSION=omp/19.1.1\n", ""),
+            subprocess.CompletedProcess(["boat"], 0, "", ""),
+            subprocess.CompletedProcess(["boat"], 0, "BOAT_OMP_VERSION=omp/19.8.6\n", ""),
+        ]
+        with mock.patch.object(bw.subprocess, "run", side_effect=lambda cmd, *a, **kw: (calls.append(cmd) or seq.pop(0))):
+            got = bw._ensure_sandbox_omp_version("boat", "bx_drift", "19.8.6")
+        self.assertEqual(got, "19.8.6")
+        self.assertEqual(len(calls), 3)
+        self.assertIn("SHA256SUMS.txt", calls[1][-1])
+
+        # 3) Broken SSH probe fails immediately without attempting 240s install
+        calls.clear()
+        with mock.patch.object(
+            bw.subprocess,
+            "run",
+            side_effect=lambda cmd, *a, **kw: (calls.append(cmd) or subprocess.CompletedProcess(cmd, 255, "", "ssh refused")),
+        ):
+            with self.assertRaises(fm_boat.OmpVersionMismatchError) as ctx:
+                bw._ensure_sandbox_omp_version("boat", "bx_ssherr", "19.8.6")
+        self.assertEqual(len(calls), 1)
+        self.assertIn("probe failed", str(ctx.exception))
+
+        # 4) Install non-zero exit fails immediately without verify probe
+        calls.clear()
+        seq_fail_inst = [
+            subprocess.CompletedProcess(["boat"], 0, "BOAT_OMP_VERSION=omp/19.1.1\n", ""),
+            subprocess.CompletedProcess(["boat"], 1, "", "curl: (22) 404"),
+        ]
+        with mock.patch.object(bw.subprocess, "run", side_effect=lambda cmd, *a, **kw: (calls.append(cmd) or seq_fail_inst.pop(0))):
+            with self.assertRaises(fm_boat.OmpVersionMismatchError) as ctx:
+                bw._ensure_sandbox_omp_version("boat", "bx_insterr", "19.8.6")
+        self.assertEqual(len(calls), 2)
+        self.assertIn("sync failed", str(ctx.exception))
+
+        # 5) Version still differs after install -> OmpVersionMismatchError
+        calls.clear()
+        seq_still_old = [
+            subprocess.CompletedProcess(["boat"], 0, "BOAT_OMP_VERSION=omp/19.1.1\n", ""),
+            subprocess.CompletedProcess(["boat"], 0, "", ""),
+            subprocess.CompletedProcess(["boat"], 0, "BOAT_OMP_VERSION=omp/19.1.1\n", ""),
+        ]
+        with mock.patch.object(bw.subprocess, "run", side_effect=lambda cmd, *a, **kw: (calls.append(cmd) or seq_still_old.pop(0))):
+            with self.assertRaises(fm_boat.OmpVersionMismatchError) as ctx:
+                bw._ensure_sandbox_omp_version("boat", "bx_stillold", "19.8.6")
+        self.assertEqual(len(calls), 3)
+        self.assertIn("OMP version mismatch in bx_stillold: expected omp/19.8.6, got omp/19.1.1", str(ctx.exception))
+
+        # 6) _extract_raw_omp_version: stderr beats stdout banner on failure; empty marker returns "empty"
+        self.assertEqual(
+            bw._extract_raw_omp_version("Welcome banner\n", "SHA-256 mismatch for omp-linux-x64\n", prefer_stderr=True),
+            "SHA-256 mismatch for omp-linux-x64",
+        )
+        self.assertEqual(bw._extract_raw_omp_version("Welcome banner\nBOAT_OMP_VERSION=\n", ""), "empty")
+
+        # 7) Non-zero post-install probe reports probe failure (never "expected X, got X") and wraps timeouts/OSError
+        seq_verify_rc = [
+            subprocess.CompletedProcess(["boat"], 0, "BOAT_OMP_VERSION=omp/19.1.1\n", ""),
+            subprocess.CompletedProcess(["boat"], 0, "", ""),
+            subprocess.CompletedProcess(["boat"], 255, "BOAT_OMP_VERSION=omp/19.8.6\n", "ssh connection reset"),
+        ]
+        with mock.patch.object(bw.subprocess, "run", side_effect=lambda cmd, *a, **kw: seq_verify_rc.pop(0)):
+            with self.assertRaises(fm_boat.OmpVersionMismatchError) as ctx:
+                bw._ensure_sandbox_omp_version("boat", "bx_vrc", "19.8.6")
+        self.assertIn("post-install probe failed in bx_vrc (rc=255): ssh connection reset", str(ctx.exception))
+        with mock.patch.object(bw.subprocess, "run", side_effect=subprocess.TimeoutExpired(["boat"], 30)):
+            with self.assertRaises(fm_boat.OmpVersionMismatchError) as ctx:
+                bw._ensure_sandbox_omp_version("boat", "bx_tmo", "19.8.6")
+        self.assertIn("TimeoutExpired", str(ctx.exception))
+
+    def test_worker_omp_version_order_and_fail_closed(self):
+        with tempfile.TemporaryDirectory() as td:
+            calls_log = os.path.join(td, "boat.jsonl")
+            fm_log = os.path.join(td, "fm.jsonl")
+            ledger = os.path.join(td, "ledger.jsonl")
+            task = os.path.join(td, "task.md")
+            auth_tar = os.path.join(td, "auth.tar.gz")
+            gh_hosts = os.path.join(td, "gh.yml")
+            open(task, "w", encoding="utf-8").write("# Task\n")
+            open(auth_tar, "wb").write(b"fake-tar")
+            open(gh_hosts, "w", encoding="utf-8").write("github.com:\n  oauth_token: x\n")
+
+            fake_fm = os.path.join(td, "fake-fm")
+            with open(fake_fm, "w", encoding="utf-8") as f:
+                f.write(f"#!/usr/bin/env python3\nimport json, sys\nopen({fm_log!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n")
+            os.chmod(fake_fm, 0o755)
+
+            # Case 1: Broken rig omp fails BEFORE `boat new`
+            fake_boat_noop = os.path.join(td, "boat-noop")
+            with open(fake_boat_noop, "w", encoding="utf-8") as f:
+                f.write(f"#!/usr/bin/env python3\nimport json, sys\nopen({calls_log!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n")
+            os.chmod(fake_boat_noop, 0o755)
+            env_bad_rig = dict(
+                os.environ,
+                FM_SPAWN_FM=fake_fm,
+                FM_SPAWN_POST_URL="http://127.0.0.1:1/noop",
+                FM_BOAT_HEARTBEAT_S="0",
+                FM_BOAT_OMP_BIN=os.path.join(td, "no-such-omp"),
+            )
+            r_pre = subprocess.run(
+                [sys.executable, fm_boat.WORKER_BIN, "--env", "omp-public", "--name", "pre", "--task", task,
+                 "--card", "card-pre", "--auth-tar", auth_tar, "--gh-hosts", gh_hosts, "--boat-bin", fake_boat_noop,
+                 "--ledger", ledger, "--no-fm-bridge"],
+                capture_output=True, text=True, env=env_bad_rig, timeout=30,
+            )
+            self.assertEqual(r_pre.returncode, 1)
+            self.assertFalse(os.path.exists(calls_log), "boat new must not run when rig omp is invalid")
+            fm_pre = [json.loads(x) for x in open(fm_log, encoding="utf-8")]
+            self.assertTrue(any(c[:3] == ["receipt", "card-pre", "failed"] and "pre-boot" in c[3] for c in fm_pre), fm_pre)
+
+            # Case 2: Sandbox stays on 19.1.1 -> fails closed before credentials & exec omp, stops sandbox
+            fake_omp = _write_fake_omp(td, "19.8.6")
+            open(fm_log, "w", encoding="utf-8").write("")
+            fake_boat_mismatch = os.path.join(td, "boat-mismatch")
+            with open(fake_boat_mismatch, "w", encoding="utf-8") as f:
+                f.write(
+                    f"""#!/usr/bin/env python3
+import json, sys
+args = sys.argv[1:]
+open({calls_log!r}, "a").write(json.dumps(args) + "\\n")
+if args and args[0] == "new":
+    print(json.dumps({{"id": "bx_badver", "state": "running"}}))
+elif args and args[0] == "ssh" and "BOAT_OMP_VERSION=" in args[-1]:
+    print("BOAT_OMP_VERSION=omp/19.1.1")
+sys.exit(0)
+"""
+                )
+            os.chmod(fake_boat_mismatch, 0o755)
+            env_ok_rig = dict(
+                os.environ,
+                FM_SPAWN_FM=fake_fm,
+                FM_SPAWN_POST_URL="http://127.0.0.1:1/noop",
+                FM_BOAT_HEARTBEAT_S="0",
+                FM_BOAT_OMP_BIN=fake_omp,
+            )
+            r_mis = subprocess.run(
+                [sys.executable, fm_boat.WORKER_BIN, "--env", "omp-public", "--name", "mis", "--task", task,
+                 "--card", "card-mis", "--auth-tar", auth_tar, "--gh-hosts", gh_hosts, "--boat-bin", fake_boat_mismatch,
+                 "--ledger", ledger, "--no-fm-bridge"],
+                capture_output=True, text=True, env=env_ok_rig, timeout=30,
+            )
+            self.assertEqual(r_mis.returncode, 1)
+            self.assertIn("OMP version mismatch in bx_badver: expected omp/19.8.6, got omp/19.1.1", r_mis.stderr)
+            calls_mis = [json.loads(x) for x in open(calls_log, encoding="utf-8")]
+            self.assertEqual(calls_mis[0][0], "new")
+            self.assertEqual(calls_mis[-1][:2], ["stop", "bx_badver"])
+            # Neither credential injection nor exec omp ran
+            self.assertFalse(any("tar -xzf -" in " ".join(c) or "omp auth import" in " ".join(c) for c in calls_mis))
+            self.assertFalse(any("exec omp" in " ".join(c) for c in calls_mis))
+            fm_mis = [json.loads(x) for x in open(fm_log, encoding="utf-8")]
+            self.assertTrue(any(c[:3] == ["receipt", "card-mis", "failed"] and "OMP version mismatch" in c[3] for c in fm_mis), fm_mis)
+
+            # Case 3: Drift -> install -> verify -> credentials -> exec omp exact ordering
+            open(calls_log, "w", encoding="utf-8").write("")
+            state_file = os.path.join(td, "installed.flag")
+            fake_boat_order = os.path.join(td, "boat-order")
+            with open(fake_boat_order, "w", encoding="utf-8") as f:
+                f.write(
+                    f"""#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+open({calls_log!r}, "a").write(json.dumps(args) + "\\n")
+if args and args[0] == "new":
+    print(json.dumps({{"id": "bx_ord1", "state": "running"}}))
+elif args and args[0] == "ssh":
+    s = args[-1]
+    if "BOAT_OMP_VERSION=" in s:
+        print("BOAT_OMP_VERSION=omp/19.8.6" if os.path.exists({state_file!r}) else "BOAT_OMP_VERSION=omp/19.1.1")
+    elif "SHA256SUMS.txt" in s:
+        open({state_file!r}, "w").write("1")
+sys.exit(0)
+"""
+                )
+            os.chmod(fake_boat_order, 0o755)
+            r_ord = subprocess.run(
+                [sys.executable, fm_boat.WORKER_BIN, "--env", "omp-public", "--name", "ord", "--task", task,
+                 "--auth-tar", auth_tar, "--gh-hosts", gh_hosts, "--boat-bin", fake_boat_order,
+                 "--ledger", ledger, "--no-fm-bridge"],
+                capture_output=True, text=True, env=env_ok_rig, timeout=30,
+            )
+            self.assertEqual(r_ord.returncode, 0, r_ord.stderr + r_ord.stdout)
+            calls_ord = [json.loads(x) for x in open(calls_log, encoding="utf-8")]
+            idx_new = next(i for i, c in enumerate(calls_ord) if c[0] == "new")
+            idx_probe1 = next(i for i, c in enumerate(calls_ord) if c[0] == "ssh" and "BOAT_OMP_VERSION=" in c[-1])
+            idx_install = next(i for i, c in enumerate(calls_ord) if c[0] == "ssh" and "SHA256SUMS.txt" in c[-1])
+            idx_probe2 = next(i for i, c in enumerate(calls_ord) if i > idx_install and c[0] == "ssh" and "BOAT_OMP_VERSION=" in c[-1])
+            idx_auth = next(i for i, c in enumerate(calls_ord) if c[0] == "ssh" and "tar -xzf -" in c[-1])
+            idx_exec = next(i for i, c in enumerate(calls_ord) if c[0] == "ssh" and "exec omp" in c[-1])
+            self.assertLess(idx_new, idx_probe1)
+            self.assertLess(idx_probe1, idx_install)
+            self.assertLess(idx_install, idx_probe2)
+            self.assertLess(idx_probe2, idx_auth)
+            self.assertLess(idx_auth, idx_exec)
+            # Ledger records ompVersion on started event
+            with open(ledger, encoding="utf-8") as lf:
+                started_rows = [json.loads(line) for line in lf if json.loads(line).get("event") == "started"]
+            self.assertTrue(started_rows and started_rows[-1].get("ompVersion") == "19.8.6", started_rows)
+
+
+class TestBoatPendingPush(unittest.TestCase):
+    """Card boat-stranded-push-recovery: `omp -p` exits while the agent's `git push &` still runs, and the push dies
+    with it. The job must end with the commits on origin or with a blocked receipt that names them.
+    Real git and real bash; only `boat` (runs the script locally), `omp` and `fm` are fakes."""
+
+    CARD = "card-p"
+    BRANCH = "ws/card-p"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.td = td = tmp.name
+        self.bw = _load_script("fm-boat-worker")
+        self.origin, self.repo = os.path.join(td, "origin.git"), os.path.join(td, "work", "r")
+        self.fm_log, self.mode = os.path.join(td, "fm.log"), os.path.join(td, "mode")
+        home_bin = os.path.join(td, "home", ".local", "bin")
+        os.makedirs(home_bin)
+        with open(os.path.join(td, "gitconfig"), "w", encoding="utf-8") as f:
+            f.write(f"[user]\n\tname = t\n\temail = t@example.com\n[init]\n\tdefaultBranch = main\n"
+                    f'[url "{self.origin}"]\n\tinsteadOf = https://github.com/owner/r.git\n')
+        self.env = dict(os.environ, HOME=os.path.join(td, "home"), GIT_CONFIG_GLOBAL=os.path.join(td, "gitconfig"),
+                        GIT_CONFIG_NOSYSTEM="1")
+        for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):  # set when a git hook runs this test
+            self.env.pop(k, None)
+        seed = os.path.join(td, "seed")
+        self.git("init", "-q", "--bare", self.origin, cwd=td)
+        self.git("init", "-q", seed, cwd=td)
+        self.commit(seed, "base")
+        self.git("push", "-q", self.origin, "main", cwd=seed)
+
+        self.boat, self.fm = os.path.join(td, "boat"), os.path.join(td, "fm")
+        self._script(self.boat, f"""#!/usr/bin/env python3
+import json, subprocess, sys, time
+args = sys.argv[1:]
+if args[0] == "new":
+    print(json.dumps({{"id": "bx_push1"}}))
+elif args[0] == "forward":
+    time.sleep(60)
+elif args[0] == "ssh":
+    s = args[-1]
+    if "BOAT_OMP_VERSION=" in s:
+        print("BOAT_OMP_VERSION=omp/19.8.6")
+    elif "-t" in args or any(k in s for k in ("BOAT_REPO_READY=", "BOAT_PUSH=", "cat /tmp/fm-boat-receipt.json",
+                                             "fm-bridge/config.json", ".local/bin/fm", "--bridge-health")):
+        s = s.replace("/home/user/work", {td!r} + "/work").replace("/tmp/fm-boat", {td!r} + "/fm-boat")
+        s = s.replace("/tmp/.fm-boat", {td!r} + "/.fm-boat")
+        sys.exit(subprocess.run(["bash", "-c", s]).returncode)
+""")
+        self._script(self.fm, f"""#!/usr/bin/env python3
+import json, sys
+open({self.fm_log!r}, "a").write(json.dumps(sys.argv[1:]) + "\\n")
+""")
+        # The fake omp commits, starts the push in the background, says so and exits; like omp, it takes the push down.
+        self._script(os.path.join(home_bin, "omp"), f"""#!/usr/bin/env python3
+import json, os, signal, subprocess, sys
+if "-p" not in sys.argv:
+    print("omp/19.8.6"); sys.exit(0)
+mode = json.load(open({self.mode!r}))
+hook = ".git/hooks/pre-push"
+os.makedirs(os.path.dirname(hook), exist_ok=True)
+open(hook, "w").write("#!/bin/sh\\n" + mode["hook"] + "\\n")
+os.chmod(hook, 0o755)
+open("work.txt", "w").write("work")
+subprocess.run(["git", "add", "work.txt"], check=True)
+subprocess.run(["git", "commit", "-qm", "work"], check=True)
+rec = mode.get("receipt")
+if rec and mode["bridge"]:
+    subprocess.run([os.path.expanduser("~/.local/bin/fm"), "receipt", {self.CARD!r}, rec["status"], rec["summary"],
+                    "--verified", "tests", "--evidence", "pull/7", "--decisions-none"], check=True)
+elif rec:
+    open({td!r} + "/fm-boat-receipt.json", "w").write(json.dumps(mode["receipt"]))
+push = subprocess.Popen(["git", "push", "origin", "HEAD"], start_new_session=True,
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+print("waiting for git push")
+os.killpg(push.pid, signal.SIGKILL)
+push.wait()
+""")
+
+    def _script(self, path, text):
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.chmod(path, 0o755)
+
+    def git(self, *a, cwd=None, check=True):
+        r = subprocess.run(["git", *a], cwd=cwd or self.repo, env=self.env, capture_output=True, text=True)
+        if check:
+            self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip()
+
+    def commit(self, repo, name):
+        with open(os.path.join(repo, name), "w", encoding="utf-8") as f:
+            f.write(name)
+        self.git("add", name, cwd=repo)
+        self.git("commit", "-qm", name, cwd=repo)
+        return self.git("rev-parse", "HEAD", cwd=repo)
+
+    def on_origin(self, branch):
+        return self.git("rev-parse", "--verify", "-q", f"refs/heads/{branch}", cwd=self.origin, check=False)
+
+    def run_job(self, hook="exit 0", receipt=None, bridge=False):
+        """One worker run. Returns (receipts filed, HEAD sha in the sandbox, process)."""
+        with open(self.mode, "w", encoding="utf-8") as f:
+            json.dump({"hook": hook, "receipt": receipt, "bridge": bridge}, f)
+        files = {}
+        for n in ("task.md", "a.tgz", "gh.yml"):
+            files[n] = os.path.join(self.td, n)
+            with open(files[n], "w", encoding="utf-8") as f:
+                f.write("x\n")
+        env = dict(self.env, FM_SPAWN_FM=self.fm, FM_SPAWN_STATE=os.path.join(self.td, "state"),
+                   FM_BOAT_HEARTBEAT_S="0", FM_BOAT_BRIDGE_OFF="0" if bridge else "1", FM_BOAT_POST_URL="http://127.0.0.1:1/x",
+                   FM_SPAWN_POST_URL="http://127.0.0.1:1/x",
+                   PATH=os.path.join(self.td, "home", ".local", "bin") + os.pathsep + os.environ["PATH"])
+        r = subprocess.run(
+            [sys.executable, fm_boat.WORKER_BIN, "--env", "omp-public", "--name", "p", "--task", files["task.md"],
+             "--card", self.CARD, "--repo-slug", "owner/r", "--branch", self.BRANCH, "--auth-tar", files["a.tgz"],
+             "--gh-hosts", files["gh.yml"], "--boat-bin", self.boat, "--ledger", os.path.join(self.td, "l.jsonl"),
+             *(["--require-fm-bridge"] if bridge else [])],
+            capture_output=True, text=True, env=env, timeout=120)
+        self.assertIn("waiting for git push", r.stdout, msg=r.stderr)
+        with open(self.fm_log, encoding="utf-8") as f:
+            self.fm_calls = calls = [json.loads(ln) for ln in f]
+        return [c for c in calls if c[0] == "receipt"], self.git("rev-parse", "HEAD"), r
+
+    def test_worker_finishes_a_push_left_behind(self):
+        recs, sha, r = self.run_job()
+        self.assertEqual(self.on_origin(self.BRANCH), sha, msg=r.stderr)
+        self.assertEqual(len(recs), 1, recs)
+        self.assertIn(f"{self.BRANCH} at {sha} is on origin", recs[0][3])
+        self.assertFalse(fm_gates.NO_AUTO_RESUME.search(recs[0][3]))
+
+    def test_failed_push_is_a_blocked_receipt_that_names_the_commit(self):
+        # A long hook error with a time in it: fm keeps 600 characters and refuses a summary that names a time gate.
+        recs, sha, _ = self.run_job(hook="echo hook says no, retry after 13:15 ET; echo " + "x" * 700 + "; exit 1")
+        self.assertEqual(self.on_origin(self.BRANCH), "")
+        self.assertEqual([c[2] for c in recs], ["blocked"], recs)
+        kept = recs[0][3][:600]
+        for part in ("UNPUSHED", self.BRANCH, sha, "boat resume bx_push1", "Reason: git push rc=1"):
+            self.assertIn(part, kept)
+        # autogrind must not rebuild work that only has to be pushed
+        self.assertTrue(fm_gates.NO_AUTO_RESUME.search(kept))
+        self.assertIn("--no-time-gate", recs[0])
+
+    def test_done_receipt_with_a_failed_push_becomes_blocked(self):
+        recs, sha, _ = self.run_job(hook="exit 1", receipt={"status": "done", "summary": "all done"})
+        self.assertEqual([c[2] for c in recs], ["blocked"], recs)
+        self.assertIn(sha, recs[0][3])
+
+    def test_done_receipt_over_the_bridge_with_a_failed_push_reopens_the_card(self):
+        """fm-autoclear ignores receipts of a done card, so the worker sets it to partial before the blocked receipt."""
+        self.run_job(hook="exit 1", receipt={"status": "done", "summary": "all done"}, bridge=True)
+        got = [c[:3] for c in self.fm_calls if c[0] in ("receipt", "set")]
+        self.assertEqual(got, [["receipt", self.CARD, "done"], ["set", self.CARD, "partial"],
+                               ["receipt", self.CARD, "blocked"]], self.fm_calls)
+
+    def test_blocked_receipt_over_the_bridge_names_the_commit(self):
+        recs, sha, _ = self.run_job(receipt={"status": "blocked", "summary": "review found a leak"}, bridge=True)
+        self.assertEqual([c[2] for c in recs], ["blocked", "blocked"], recs)
+        self.assertIn(sha, recs[1][3])
+        self.assertIn("review found a leak", recs[1][3][:600])
+        self.assertIn("pull/7", recs[1])  # the evidence is kept
+        self.assertEqual(self.on_origin(self.BRANCH), "")
+
+    def test_ci_wait_receipt_means_the_commits_should_be_on_origin(self):
+        """fm-spawn ci_watch resumes a "waiting on CI" receipt in a new sandbox, which would not have the commits."""
+        rec = {"status": "blocked", "summary": "waiting on CI: PR #7"}
+        recs, sha, _ = self.run_job(receipt=rec, bridge=True)
+        self.assertEqual(self.on_origin(self.BRANCH), sha)
+        self.assertEqual([c[3] for c in recs], ["waiting on CI: PR #7"], recs)
+
+    def test_ci_wait_receipt_with_a_failed_push_is_replaced(self):
+        recs, sha, _ = self.run_job(hook="exit 1", receipt={"status": "blocked", "summary": "waiting on CI: PR #7"})
+        self.assertEqual([c[2] for c in recs], ["blocked"], recs)
+        self.assertIn(sha, recs[0][3])
+        self.assertNotIn("waiting on CI", recs[0][3])
+
+    def test_done_receipt_stays_done_after_the_push(self):
+        recs, sha, _ = self.run_job(receipt={"status": "done", "summary": "all done"})
+        self.assertEqual(self.on_origin(self.BRANCH), sha)
+        self.assertEqual([c[2] for c in recs], ["done"], recs)
+
+    def test_blocked_receipt_does_not_push(self):
+        recs, sha, _ = self.run_job(receipt={"status": "blocked", "summary": "review found a leak"})
+        self.assertEqual(self.on_origin(self.BRANCH), "")
+        self.assertEqual([c[2] for c in recs], ["blocked"], recs)
+        self.assertIn(f"UNPUSHED commits: {self.BRANCH} at {sha}", recs[0][3])
+        self.assertIn("review found a leak", recs[0][3][:600])
+        self.assertTrue(fm_gates.NO_AUTO_RESUME.search(recs[0][3][:600]))
+
+    def finish(self, push=True, boat=None, limit_s=60):
+        """The finisher alone, on a checkout like the one the setup script makes (single-branch clone)."""
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            state, rows = self.bw._finish_push(boat or self.boat, "bx_push1", "/home/user/work/r", branch=self.BRANCH,
+                                               base_branch="main", limit_s=limit_s, push=push)
+        self.why = "; ".join(r["why"] for r in rows)
+        return state
+
+    def clone(self):
+        self.git("clone", "-q", "--single-branch", "--branch", "main", self.origin, self.repo, cwd=self.td)
+        self.git("checkout", "-qb", self.BRANCH)
+
+    def hook(self, text, repo=None):
+        self._script(os.path.join(repo or self.repo, ".git" if not repo else "", "hooks",
+                                  "pre-push" if not repo else "post-receive"), "#!/bin/sh\n" + text + "\n")
+
+    def test_clean_when_origin_has_the_work(self):
+        self.clone()
+        self.assertEqual(self.finish(), "clean")  # no commits
+        self.commit(self.repo, "a")
+        self.assertEqual(self.finish(push=False), "pending")
+        self.git("push", "-q", "origin", f"{self.BRANCH}:refs/heads/feat/x")
+        self.assertEqual(self.finish(), "clean")  # pushed under another name
+        self.assertEqual(self.on_origin(self.BRANCH), "")
+        self.git("checkout", "-q", "--detach")
+        self.assertEqual(self.finish(), "clean")  # detached, but pushed
+
+    def test_clean_when_squash_merged_and_deleted(self):
+        self.clone()
+        self.commit(self.repo, "a")
+        seed = os.path.join(self.td, "seed")
+        self.commit(seed, "a")
+        self.commit(seed, "later")
+        self.git("push", "-q", self.origin, "main", cwd=seed)
+        self.assertEqual(self.finish(), "clean")
+        self.assertEqual(self.on_origin(self.BRANCH), "")
+
+    def test_clean_when_merged_and_the_same_line_changed_later(self):
+        """Two merged PRs of one job: the squash of the first is no longer the tip of main."""
+        self.clone()
+        self.commit(self.repo, "a")
+        seed = os.path.join(self.td, "seed")
+        self.commit(seed, "a")
+        with open(os.path.join(seed, "a"), "w", encoding="utf-8") as f:
+            f.write("second PR")
+        self.git("commit", "-qam", "second", cwd=seed)
+        self.git("push", "-q", self.origin, "main", cwd=seed)
+        self.assertEqual(self.finish(), "clean", self.why)
+        self.assertEqual(self.on_origin(self.BRANCH), "")
+
+    def test_clean_when_rewritten_on_another_branch(self):
+        self.clone()
+        self.commit(self.repo, "a")
+        self.commit(self.repo, "b")
+        self.git("checkout", "-qb", "ws/card-p-v2", "main")
+        self.git("merge", "-q", "--squash", self.BRANCH)
+        self.git("commit", "-qm", "squashed")
+        self.git("push", "-q", "origin", "ws/card-p-v2")
+        self.assertEqual(self.finish(), "clean", self.why)
+        self.assertEqual(self.on_origin(self.BRANCH), "")
+
+    def test_clean_when_rebased_on_origin(self):
+        self.clone()
+        old = self.commit(self.repo, "a")
+        seed = os.path.join(self.td, "seed")
+        self.commit(seed, "later")
+        self.git("push", "-q", self.origin, "main", cwd=seed)
+        self.git("fetch", "-q", self.repo, old, cwd=seed)
+        self.git("checkout", "-qb", "rebased", cwd=seed)
+        self.git("cherry-pick", old, cwd=seed)
+        self.git("push", "-q", self.origin, f"rebased:{self.BRANCH}", cwd=seed)
+        self.assertEqual(self.finish(), "clean")
+
+    def test_never_forces_and_never_pushes_the_base(self):
+        self.clone()
+        first = self.commit(self.repo, "a")
+        self.git("push", "-q", "origin", self.BRANCH)
+        with open(os.path.join(self.repo, "a"), "w", encoding="utf-8") as f:
+            f.write("changed")
+        self.git("commit", "-qa", "--amend", "-m", "other")
+        self.assertEqual(self.finish(), "failed", self.why)
+        self.assertEqual(self.on_origin(self.BRANCH), first)
+        self.assertIn("origin has other commits", self.why)
+        base = self.on_origin("main")
+        self.git("checkout", "-q", "main")
+        self.commit(self.repo, "b")
+        self.assertEqual(self.finish(), "failed", self.why)
+        self.assertEqual(self.on_origin("main"), base)
+
+    def test_job_branch_that_is_not_checked_out(self):
+        self.clone()
+        sha = self.commit(self.repo, "a")
+        self.git("checkout", "-q", "main")
+        self.assertEqual(self.finish(), "failed")
+        self.assertIn("not checked out", self.why)
+        self.git("worktree", "add", "-q", os.path.join(self.td, "wt"), self.BRANCH)
+        self.assertEqual(self.finish(), "pushed", self.why)
+        self.assertEqual(self.on_origin(self.BRANCH), sha)
+
+    def test_stacked_branch_brings_the_job_branch_to_origin(self):
+        self.clone()
+        self.commit(self.repo, "a")
+        self.git("checkout", "-qb", "ws/card-p-fix")
+        self.commit(self.repo, "b")
+        self.assertEqual(self.finish(), "pushed", self.why)
+
+    def test_detached_head_of_a_branch_in_another_worktree(self):
+        self.clone()
+        self.commit(self.repo, "a")
+        self.git("checkout", "-q", "--detach")
+        self.git("worktree", "add", "-q", os.path.join(self.td, "wt"), self.BRANCH)
+        self.assertEqual(self.finish(), "pushed", self.why)
+
+    def test_amended_merge_and_unpushed_revert_are_not_clean(self):
+        self.clone()
+        self.commit(self.repo, "a")
+        self.git("checkout", "-q", "main")
+        self.commit(self.repo, "m")
+        self.git("push", "-q", "origin", "main")
+        self.git("checkout", "-q", self.BRANCH)
+        self.git("merge", "-q", "--no-edit", "main")
+        self.git("push", "-q", "origin", self.BRANCH)
+        with open(os.path.join(self.repo, "m"), "w", encoding="utf-8") as f:
+            f.write("fixed in the merge")
+        self.git("commit", "-qa", "--amend", "--no-edit")
+        self.assertEqual(self.finish(push=False), "pending")
+        self.git("reset", "-q", "--hard", f"{self.BRANCH}@{{1}}")
+        self.assertEqual(self.finish(push=False), "clean")
+        self.git("rm", "-q", "a")
+        self.git("commit", "-qm", "revert a")
+        self.assertEqual(self.finish(), "pushed", self.why)
+
+    def test_resumed_branch_deleted_on_origin(self):
+        """Setup tracks a resumed branch; when origin deleted it, a plain `git fetch` fails."""
+        self.clone()
+        self.commit(self.repo, "a")
+        self.git("push", "-q", "origin", self.BRANCH)
+        self.git("remote", "set-branches", "--add", "origin", self.BRANCH)
+        self.git("push", "-q", "origin", f":{self.BRANCH}")
+        sha = self.commit(self.repo, "b")
+        self.assertEqual(self.finish(), "pushed", self.why)
+        self.assertEqual(self.on_origin(self.BRANCH), sha)
+
+    def test_push_that_landed_but_did_not_return(self):
+        self.clone()
+        self.commit(self.repo, "a")
+        self.hook("sleep 12", repo=self.origin)  # origin has the branch, git push still waits for its hook
+        self.assertEqual(self.finish(limit_s=8), "pushed", self.why)
+
+    def test_hook_that_leaves_a_process_behind_does_not_hold_the_job(self):
+        self.clone()
+        self.commit(self.repo, "a")
+        self.hook("sleep 40 &")
+        t0 = time.time()
+        self.assertEqual(self.finish(), "pushed", self.why)
+        self.assertLess(time.time() - t0, 30)
+
+    def test_connection_lost_during_the_push(self):
+        cut, line = os.path.join(self.td, "cut"), "BOAT_PUSH=%s BRANCH=ws/card-p SHA=abc DIRTY=0 WHY="
+        for second, want in (("pending", "failed"), ("clean", "pushed")):
+            self._script(cut, f"#!/bin/sh\ncase \"$*\" in *PUSH=1*) echo '{line % 'pending'}'; exit 255;; esac\n"
+                              f"echo '{line % second}'\n")
+            self.assertEqual(self.finish(boat=cut), want)
+        self._script(cut, "#!/bin/sh\nexit 255\n")
+        self.assertEqual(self.finish(boat=cut), "unknown")
+
+
 if __name__ == "__main__":
     unittest.main()

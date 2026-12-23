@@ -84,6 +84,10 @@
   "features": {
   },
   "timeLimitContinueChannelIds": [],
+  "//autoDeleteAppIds": "App/bot author ids whose guild messages are auto-deleted on arrival and swept on startup (DMs are never touched). Default: Discord Wordle Activity only.",
+  "autoDeleteAppIds": [
+    "1211781489931452447"
+  ],
   "//router": "FIRSTMATE fan-out router (src/router.ts): owner messages in the FIRSTMATE channel go to a domain stack thread (rules, then the JEV judge). channelIds: topic channels whose jobs carry that stack's tag. Omit the key for the defaults (on, 4 stacks in parallel).",
   "router": {
     "enabled": true,

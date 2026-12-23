@@ -38,8 +38,7 @@ try:
 except ImportError:
     _CFG_ANTHROPIC_FALLBACK_MODEL = "anthropic/claude-opus-5-5"
     _CFG_UNIFIED_MODEL_PRIORITY = (
-        "antigravity-cli/gemini-4-neon",
-        "antigravity-cli/claude-opus-5-5",
+        "anthropic/claude-opus-5-6",
         _CFG_ANTHROPIC_FALLBACK_MODEL,
     )
 

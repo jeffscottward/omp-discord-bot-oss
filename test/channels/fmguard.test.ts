@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { assertNotFirstmateDelete, boardDelete, fmDeleteBlocked, guardRest, ownerDelete } from "../../src/channels/fmguard.ts";
+import { appGuardDelete, assertNotFirstmateDelete, boardDelete, fmDeleteBlocked, guardRest, ownerDelete } from "../../src/channels/fmguard.ts";
 
 const FM = "1450000000029360128";
 const OTHER = "1111111111111111111";
@@ -97,5 +97,19 @@ describe("fm-remove-button-guard: owner Remove", () => {
     await ownerDelete(["111111111111111111"], async () => {});
     await expect(rest.request({ method: "DELETE", fullRoute: `/channels/${FM}/messages/111111111111111111` })).rejects.toThrow("blocked");
     expect(sent).toEqual([]);
+  });
+});
+
+describe("wordle-auto-delete-guard: appGuardDelete", () => {
+  test("appGuardDelete lets exactly the named ids through in FIRSTMATE, across awaits, and keeps bulk-delete blocked", async () => {
+    const { rest, sent } = fakeRest();
+    await appGuardDelete(["111111111111111111"], async () => {
+      await Promise.resolve();
+      await rest.request({ method: "DELETE", fullRoute: `/channels/${FM}/messages/111111111111111111` });
+      await expect(rest.request({ method: "DELETE", fullRoute: `/channels/${FM}/messages/222222222222222222` })).rejects.toThrow("blocked");
+      await expect(rest.request({ method: "POST", fullRoute: `/channels/${FM}/messages/bulk-delete` })).rejects.toThrow("blocked");
+    });
+    expect(sent).toEqual([`DELETE /channels/${FM}/messages/111111111111111111`]);
+    await expect(rest.request({ method: "DELETE", fullRoute: `/channels/${FM}/messages/111111111111111111` })).rejects.toThrow("blocked");
   });
 });

@@ -1206,15 +1206,16 @@ sys.exit(0)
                         mock.patch.object(bw, "_inject_credentials", lambda *a, **kw: None),
                         mock.patch.object(bw, "_ensure_orphan_and_retarget", _maybe_ensure),
                         mock.patch.object(bw.fm_boat, "record_fast_fail", lambda *a, **kw: None),
+                        mock.patch.object(bw.fm_boat, "read_rig_omp_version", return_value="19.8.6"),
+                        mock.patch.object(bw, "_ensure_sandbox_omp_version", return_value="19.8.6"),
                     ]
                     if bridge_done is not None:
                         patches.append(mock.patch.object(bw, "_start_fm_bridge", return_value=(_FakeBridge(), None)))
-                    with patches[0], patches[1], patches[2], patches[3], patches[4], patches[5], patches[6], patches[7]:
-                        if len(patches) > 8:
-                            with patches[8]:
-                                rc = bw.main(argv)
-                        else:
-                            rc = bw.main(argv)
+                    import contextlib
+                    with contextlib.ExitStack() as stack:
+                        for p in patches:
+                            stack.enter_context(p)
+                        rc = bw.main(argv)
             finally:
                 signal.signal(signal.SIGTERM, old_term)
                 signal.signal(signal.SIGINT, old_int)

@@ -733,7 +733,8 @@ def assign_cross_model_review(card_id: str, worker_model: str | None = None, env
     elif wf == "gemini":
         suggested = "anthropic/claude-opus-5-5"
     elif wf == "claude":
-        suggested = "antigravity-cli/gemini-4-neon"
+        # Gemini 4 Neon was withdrawn 2026-12-20; Gemini Helium is the Antigravity model still served.
+        suggested = "antigravity-cli/gemini-helium"
     else:
         suggested = "anthropic/claude-opus-5-5"
     return {"card": card_id, "enabled": True, "arm": "treatment" if cross else "control", "bucket": bucket,

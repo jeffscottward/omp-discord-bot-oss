@@ -6,7 +6,7 @@
   "monolithsOver500": [
     {
       "path": "src/main.ts",
-      "lines": 9240
+      "lines": 9249
     },
     {
       "path": "src/mirror/mirror.ts",
@@ -162,7 +162,7 @@
     },
     {
       "path": "src/config.ts",
-      "lines": 559
+      "lines": 578
     },
     {
       "path": "src/skilleval/suite.ts",
@@ -196,7 +196,7 @@
   "clusters": {
     "src": {
       "modules": 5,
-      "lines": 10664
+      "lines": 10692
     },
     "src/ask": {
       "modules": 21,
@@ -208,7 +208,7 @@
     },
     "src/channels": {
       "modules": 12,
-      "lines": 3100
+      "lines": 3327
     },
     "src/core": {
       "modules": 5,
@@ -272,7 +272,7 @@
       "path": "src/config.ts",
       "fanIn": 31,
       "fanOut": 3,
-      "lines": 559
+      "lines": 578
     },
     {
       "path": "src/core/turbo-log.ts",
@@ -364,7 +364,7 @@
       "path": "src/main.ts",
       "fanOut": 149,
       "fanIn": 0,
-      "lines": 9240
+      "lines": 9249
     },
     {
       "path": "src/board/masterqueue-render.ts",
@@ -1192,7 +1192,7 @@
     {
       "path": "src/channels/fmguard.ts",
       "cluster": "src/channels",
-      "lines": 58,
+      "lines": 285,
       "imports": [],
       "importedBy": [
         "src/board/channelguide.ts",
@@ -1257,7 +1257,7 @@
     {
       "path": "src/config.ts",
       "cluster": "src",
-      "lines": 559,
+      "lines": 578,
       "imports": [
         "src/jobs/ompsession.ts",
         "src/router/fastroute-types.ts",
@@ -2134,7 +2134,7 @@
     {
       "path": "src/main.ts",
       "cluster": "src",
-      "lines": 9240,
+      "lines": 9249,
       "imports": [
         "src/ask/answershadow.ts",
         "src/ask/approvals.ts",
@@ -6940,12 +6940,16 @@
       "kit/bin"
     ],
     "moduleCount": 77,
-    "totalLines": 67704,
-    "edgeCount": 163,
-    "topLevelEdgeCount": 119,
+    "totalLines": 68645,
+    "edgeCount": 165,
+    "topLevelEdgeCount": 121,
     "lazyEdgeCount": 44,
     "topLevelCycles": [],
     "lazyCycles": [
+      [
+        "scripts/fm_boat.py",
+        "scripts/fm_boat_gitlab.py"
+      ],
       [
         "scripts/fm_host_gate.py",
         "scripts/fm_isolate.py",
@@ -6956,7 +6960,7 @@
     "monolithsOver500": [
       {
         "path": "scripts/fm_boat.py",
-        "lines": 5009
+        "lines": 5343
       },
       {
         "path": "scripts/fm_isolate.py",
@@ -6977,6 +6981,10 @@
       {
         "path": "scripts/fm_missing_repo.py",
         "lines": 2173
+      },
+      {
+        "path": "scripts/fm-boat-worker",
+        "lines": 2127
       },
       {
         "path": "kit/bin/fm-stallheal",
@@ -7004,19 +7012,15 @@
       },
       {
         "path": "scripts/fm_outcomes.py",
-        "lines": 1564
-      },
-      {
-        "path": "scripts/fm-boat-worker",
-        "lines": 1543
+        "lines": 1565
       },
       {
         "path": "scripts/fm-spawn",
-        "lines": 1509
+        "lines": 1516
       },
       {
         "path": "scripts/fm-autogrind",
-        "lines": 1474
+        "lines": 1473
       },
       {
         "path": "scripts/fm-audit",
@@ -7032,7 +7036,7 @@
       },
       {
         "path": "scripts/fm_spawn_queue.py",
-        "lines": 1248
+        "lines": 1249
       },
       {
         "path": "scripts/fm_autogrind_repo.py",
@@ -7044,7 +7048,7 @@
       },
       {
         "path": "scripts/fm_boat_gitlab.py",
-        "lines": 1013
+        "lines": 1024
       },
       {
         "path": "scripts/fm_releasable.py",
@@ -7072,7 +7076,7 @@
       },
       {
         "path": "scripts/fm_spawn_lanes.py",
-        "lines": 797
+        "lines": 801
       },
       {
         "path": "scripts/purge-archive.py",
@@ -7108,7 +7112,7 @@
       },
       {
         "path": "scripts/fm_agquota.py",
-        "lines": 597
+        "lines": 596
       },
       {
         "path": "scripts/fm_autogrind_unblock_notify.py",

@@ -13,10 +13,10 @@
 
 | Cluster | Modules | Total Lines |
 |---|---:|---:|
-| `src` | 5 | 10664 |
+| `src` | 5 | 10692 |
 | `src/ask` | 21 | 6775 |
 | `src/board` | 25 | 9530 |
-| `src/channels` | 12 | 3100 |
+| `src/channels` | 12 | 3327 |
 | `src/core` | 5 | 3902 |
 | `src/format` | 19 | 5475 |
 | `src/jobs` | 25 | 8013 |
@@ -40,7 +40,7 @@ None (0 strongly connected components of size > 1).
 
 | Module | Fan-In | Fan-Out | Lines |
 |---|---:|---:|---:|
-| `src/config.ts` | 31 | 3 | 559 |
+| `src/config.ts` | 31 | 3 | 578 |
 | `src/core/turbo-log.ts` | 20 | 2 | 825 |
 | `src/format/mention.ts` | 19 | 0 | 57 |
 | `src/security/redact.ts` | 19 | 1 | 73 |
@@ -60,7 +60,7 @@ None (0 strongly connected components of size > 1).
 
 | Module | Fan-Out | Fan-In | Lines |
 |---|---:|---:|---:|
-| `src/main.ts` | 149 | 0 | 9240 |
+| `src/main.ts` | 149 | 0 | 9249 |
 | `src/board/masterqueue-render.ts` | 20 | 1 | 818 |
 | `src/mirror/mirror.ts` | 17 | 2 | 1758 |
 | `src/format/outbound.ts` | 13 | 3 | 620 |
@@ -80,7 +80,7 @@ None (0 strongly connected components of size > 1).
 
 | Module | Lines |
 |---|---:|
-| `src/main.ts` | 9240 |
+| `src/main.ts` | 9249 |
 | `src/mirror/mirror.ts` | 1758 |
 | `src/format/devicecodes.ts` | 1535 |
 | `src/jobs/omp.ts` | 1355 |
@@ -119,7 +119,7 @@ None (0 strongly connected components of size > 1).
 | `src/format/outbound.ts` | 620 |
 | `src/machines/card-lifecycle.machine.ts` | 603 |
 | `src/board/mainblocker.ts` | 597 |
-| `src/config.ts` | 559 |
+| `src/config.ts` | 578 |
 | `src/skilleval/suite.ts` | 557 |
 | `src/format/links.ts` | 546 |
 | `src/machines/run-turn.machine.ts` | 538 |
@@ -130,32 +130,33 @@ None (0 strongly connected components of size > 1).
 
 ## Python Control Plane (`scripts/` + `kit/bin/`)
 
-- **Python modules (deduped):** 77 (67704 lines)
-- **Internal import edges:** 163 (119 top-level, 44 lazy)
+- **Python modules (deduped):** 77 (68645 lines)
+- **Internal import edges:** 165 (121 top-level, 44 lazy)
 - **Top-level circular dependency SCCs:** 0
-- **Function-local lazy cycle SCCs:** 1
+- **Function-local lazy cycle SCCs:** 2
 - **Python files > 500 lines:** 43
 
 ### Python Lazy Cycles (Reported, Not Blocking)
 
+- `scripts/fm_boat.py` ↔ `scripts/fm_boat_gitlab.py`
 - `scripts/fm_host_gate.py` ↔ `scripts/fm_isolate.py` ↔ `scripts/fm_push_broker.py`
 
 ### Largest Python Modules (> 500 Lines)
 
 | Script | Lines |
 |---|---:|
-| `scripts/fm_boat.py` | 5009 |
+| `scripts/fm_boat.py` | 5343 |
 | `scripts/fm_isolate.py` | 3620 |
 | `scripts/fm_host_gate.py` | 3305 |
 | `kit/bin/fm` | 3060 |
 | `scripts/fm_push_broker.py` | 2184 |
 | `scripts/fm_missing_repo.py` | 2173 |
+| `scripts/fm-boat-worker` | 2127 |
 | `kit/bin/fm-stallheal` | 2078 |
 | `scripts/fm-unblock` | 1939 |
 | `scripts/fm-harness-evals` | 1809 |
 | `kit/bin/fm-autoclear` | 1741 |
 | `kit/bin/fm_prguard.py` | 1740 |
 | `scripts/fm_autogrind_text.py` | 1707 |
-| `scripts/fm_outcomes.py` | 1564 |
-| `scripts/fm-boat-worker` | 1543 |
-| `scripts/fm-spawn` | 1509 |
+| `scripts/fm_outcomes.py` | 1565 |
+| `scripts/fm-spawn` | 1516 |

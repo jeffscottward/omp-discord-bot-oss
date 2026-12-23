@@ -73,6 +73,8 @@ export type BotConfig = {
   uncensoredChannelIds: string[];
   /** Standing channels (owner 2026-10-22): never auto-archived by channel cleanup, their tabs never auto-closed. */
   keepChannelIds: string[];
+  /** App/bot author ids whose guild messages are auto-deleted on arrival and swept on startup (owner 2026-12-22, card wordle-auto-delete-guard). DMs are never touched. Default: Wordle only. */
+  autoDeleteAppIds: string[];
   /** 🔓-unrestricted-qwen channels (owner 2026-10-19): trusted OMP turns (no sandbox, cwd ~/Github) pinned to qwen3.8-27b-uncensored (policy.unrestrictedRoute). */
   unrestrictedChannelIds: string[];
   /** Owner 2026-10-19: channels (and their threads) where a turn stopped by the time limit gets an automatic
@@ -150,6 +152,21 @@ export interface AnswerShadowConfig {
 export const DEFAULT_AUTH_DROPS_CHANNEL_ID = "1450000001056964608";
 /** Card trading-alerts-high-thinking (owner 2026-12-03): #trading-alerts pins thinking=high (no auto) and disables fast-chat. */
 export const DEFAULT_TRADING_ALERTS_CHANNEL_ID = "1450000000088080384";
+/** Discord Wordle Activity application/author id (owner 2026-12-22, card wordle-auto-delete-guard). */
+export const WORDLE_APP_ID = "1211781489931452447";
+export const DEFAULT_AUTO_DELETE_APP_IDS: readonly string[] = [WORDLE_APP_ID];
+
+/** Normalize an optional array of Discord snowflake ids; omits invalid entries and deduplicates while preserving an explicit empty array. */
+export function normalizeSnowflakeIds(raw: unknown, fallback: readonly string[]): string[] {
+  if (raw === undefined || !Array.isArray(raw)) return [...fallback];
+  const out = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim();
+    if (/^\d{17,20}$/.test(trimmed)) out.add(trimmed);
+  }
+  return [...out];
+}
 
 const VALID_THINKING_LEVELS: ReadonlySet<string> = new Set<Effort>(["off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"]);
 
@@ -255,6 +272,7 @@ export const DEFAULT_CONFIG: BotConfig = {
   veniceChannelIds: [],
   uncensoredChannelIds: [],
   keepChannelIds: [],
+  autoDeleteAppIds: [...DEFAULT_AUTO_DELETE_APP_IDS],
   unrestrictedChannelIds: [],
   timeLimitContinueChannelIds: [],
   unrestrictedTools: "",
@@ -409,6 +427,7 @@ export function loadConfig(file = CONFIG_FILE): BotConfig {
   c.uncensoredChannelIds = [...new Set((c.uncensoredChannelIds ?? []).filter(Boolean))];
   c.authDropsChannelId = (c.authDropsChannelId || DEFAULT_AUTH_DROPS_CHANNEL_ID).trim() || DEFAULT_AUTH_DROPS_CHANNEL_ID;
   c.keepChannelIds = [...new Set([...(c.keepChannelIds ?? []), c.authDropsChannelId, DEFAULT_AUTH_DROPS_CHANNEL_ID].filter(Boolean))];
+  c.autoDeleteAppIds = normalizeSnowflakeIds(raw.autoDeleteAppIds, DEFAULT_CONFIG.autoDeleteAppIds);
   return c;
 }
 

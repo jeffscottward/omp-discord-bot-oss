@@ -623,5 +623,179 @@ class TestDuplicateMrGuards(unittest.TestCase):
         self.assertEqual(self.session().open_mr(m2, "t", existing_mr_url=url242), url242)
         self.assertFalse([c for c in m2.calls if c[0] == "POST"])
 
+
+class TestReadOnlyResearchGitLab(unittest.TestCase):
+    """Card boat-sandbox-least-secrets: read-only GitLab token, proxy, HPP rejection, and MR refusal."""
+
+    def test_create_token_read_only_uses_read_scopes_and_reporter_level(self):
+        gl = FakeGitLab()
+        try:
+            api = g.GitLabAPI(TOKEN, base=gl.url + "/api/v4")
+            pid = api.project("grp/box-e2e")["id"]
+            api.create_token(pid, "fm-boat-ro", today=dt.date(2026, 12, 22), read_only=True)
+            self.assertEqual(gl.created["scopes"], ["read_repository", "read_api"])
+            self.assertEqual(gl.created["access_level"], 20)
+
+            api.create_token(pid, "fm-boat-rw", today=dt.date(2026, 12, 22), read_only=False)
+            self.assertEqual(gl.created["scopes"], ["write_repository", "read_api"])
+            self.assertEqual(gl.created["access_level"], 30)
+        finally:
+            gl.close()
+
+    def test_proxy_read_only_denies_receive_pack_and_hpp_while_allowing_fetch_and_read_api(self):
+        px_ro = g.GitLabProxy(
+            project_path="grp/box-e2e", project_id=7, card="c1", gitlab_token="tok", read_only=True
+        )
+        # Allowed read operations
+        self.assertIsNone(px_ro.check("GET", "/grp/box-e2e.git/info/refs?service=git-upload-pack"))
+        self.assertIsNone(px_ro.check("POST", "/grp/box-e2e.git/git-upload-pack", b"want"))
+        self.assertIsNone(px_ro.check("GET", "/api/v4/projects/7/pipelines"))
+        # Denied write / push / HPP operations
+        self.assertIn("git push disabled", px_ro.check("GET", "/grp/box-e2e.git/info/refs?service=git-receive-pack") or "")
+        self.assertIn("bad info/refs", px_ro.check("GET", "/grp/box-e2e.git/info/refs?service=git-upload-pack&service=git-receive-pack") or "")
+        self.assertIn("bad info/refs", px_ro.check("GET", "/grp/box-e2e.git/info/refs?service=git-upload-pack&extra=1") or "")
+        push_body = pkt("0" * 40 + " " + "a" * 40 + " refs/heads/fm-boat/c1/work\x00report-status\n")
+        self.assertIn("git push disabled", px_ro.check("POST", "/grp/box-e2e.git/git-receive-pack", push_body) or "")
+
+        # Full-mode proxy also rejects HPP duplicate service param
+        px_rw = g.GitLabProxy(
+            project_path="grp/box-e2e", project_id=7, card="c1", gitlab_token="tok", read_only=False
+        )
+        self.assertIsNone(px_rw.check("GET", "/grp/box-e2e.git/info/refs?service=git-receive-pack"))
+        self.assertIn("bad info/refs", px_rw.check("GET", "/grp/box-e2e.git/info/refs?service=git-upload-pack&service=git-receive-pack") or "")
+
+    def test_session_read_only_open_mr_returns_none_with_zero_api_calls_and_skips_dup_lockdown(self):
+        gl = FakeGitLab()
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                ssh_calls: list[str] = []
+                def fake_ssh(script, _stdin):
+                    ssh_calls.append(script)
+                    return 0, ""
+
+                class FakeFwd:
+                    pid = 99999
+                    def poll(self): return None
+                    def terminate(self): pass
+                    def wait(self, timeout=None): return 0
+
+                audit_path = os.path.join(td, "audit.jsonl")
+                sess = g.GitLabSession(
+                    api=g.GitLabAPI(TOKEN, base=gl.url + "/api/v4"),
+                    project_path="grp/box-e2e",
+                    card="c-ro",
+                    sandbox="bx_ro1",
+                    job="job-ro",
+                    ssh=fake_ssh,
+                    forward_cmd=lambda lp, rp: ["true"],
+                    popen=lambda argv: FakeFwd(),
+                    lease_dir=td,
+                    audit_path=audit_path,
+                    upstream=gl.url,
+                    read_only=True,
+                    skip_github_lockdown=True,
+                )
+                sess.start()
+                try:
+                    # Token minted as read-only Reporter
+                    self.assertEqual(gl.created["scopes"], ["read_repository", "read_api"])
+                    self.assertEqual(gl.created["access_level"], 20)
+                    # Duplicate VM_GITHUB_LOCKDOWN skipped
+                    self.assertFalse(any("gh auth logout" in s for s in ssh_calls))
+                    # Audit logged read_only=True
+                    audit_rows = [json.loads(ln) for ln in open(audit_path)]
+                    self.assertTrue(any(r.get("event") == "create" and r.get("read_only") is True for r in audit_rows))
+                    # open_mr returns None with zero API calls
+                    from unittest import mock as _mock
+                    minter = _mock.Mock()
+                    self.assertIsNone(sess.open_mr(minter, "title"))
+                    minter._req.assert_not_called()
+                finally:
+                    sess.close()
+        finally:
+            gl.close()
+
+    def test_shared_vm_github_lockdown_hardening_and_full_mode_ordering(self):
+        import fm_boat
+        import subprocess
+
+        self.assertIs(g.VM_GITHUB_LOCKDOWN, fm_boat.VM_GITHUB_LOCKDOWN)
+        self.assertIn("$HOME/.local/share/mise/shims", g.VM_GITHUB_LOCKDOWN)
+        self.assertIn("command -v gh", g.VM_GITHUB_LOCKDOWN)
+        self.assertIn("git config --global --unset-all credential.helper", g.VM_GITHUB_LOCKDOWN)
+        self.assertIn("$HOME/.netrc", g.VM_GITHUB_LOCKDOWN)
+        self.assertIn("$HOME/.config/git/credentials", g.VM_GITHUB_LOCKDOWN)
+
+        # Regression for full-mode rig-GitLab code jobs: VM_GITHUB_LOCKDOWN MUST run BEFORE vm_git_config_script
+        # so its strict `credential.*helper=` check does not trip on the loopback GitLab helper.
+        gl = FakeGitLab()
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                ssh_calls: list[str] = []
+
+                def fake_ssh(script, _stdin):
+                    ssh_calls.append(script)
+                    return 0, ""
+
+                class FakeFwd:
+                    pid = 99998
+                    def poll(self): return None
+                    def terminate(self): pass
+                    def wait(self, timeout=None): return 0
+
+                sess = g.GitLabSession(
+                    api=g.GitLabAPI(TOKEN, base=gl.url + "/api/v4"),
+                    project_path="grp/box-e2e",
+                    card="c-full",
+                    sandbox="bx_full1",
+                    job="job-full",
+                    ssh=fake_ssh,
+                    forward_cmd=lambda lp, rp: ["true"],
+                    popen=lambda argv: FakeFwd(),
+                    lease_dir=td,
+                    audit_path=os.path.join(td, "audit.jsonl"),
+                    upstream=gl.url,
+                    read_only=False,
+                    skip_github_lockdown=False,
+                )
+                sess.start()
+                try:
+                    lock_idx = next(i for i, s in enumerate(ssh_calls) if "gh auth logout" in s)
+                    git_idx = next(i for i, s in enumerate(ssh_calls) if "credential.http://127.0.0.1:" in s)
+                    self.assertLess(lock_idx, git_idx)
+                finally:
+                    sess.close()
+        finally:
+            gl.close()
+
+        # Real bash execution in temp HOME: lockdown scrubs prior GitHub helper cleanly, then vm_git_config_script
+        # installs the loopback GitLab helper; running lockdown AFTER vm_git_config_script would fail (proves check is live).
+        with tempfile.TemporaryDirectory() as fake_home:
+            env = {
+                "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                "HOME": fake_home,
+                "USER": os.environ.get("USER", "user"),
+            }
+            # Pre-seed a GitHub credential helper + .netrc to prove lockdown scrubs both
+            subprocess.run(["git", "config", "--global", "credential.https://github.com.helper", "!gh"], env=env, check=True)
+            with open(os.path.join(fake_home, ".netrc"), "w") as f:
+                f.write("machine github.com login x password y\n")
+            # Strip only the two network probes for offline deterministic execution in CI
+            local_lockdown = "\n".join(
+                ln for ln in g.VM_GITHUB_LOCKDOWN.splitlines()
+                if "omp-discord-bot.git" not in ln and "ssh -o BatchMode=yes" not in ln
+            ) + "\n"
+            r1 = subprocess.run(["bash", "-lc", local_lockdown], env=env, capture_output=True, text=True)
+            self.assertEqual(r1.returncode, 0, r1.stderr)
+            self.assertFalse(os.path.exists(os.path.join(fake_home, ".netrc")))
+            r2 = subprocess.run(
+                ["bash", "-lc", g.vm_git_config_script(18081, "grp/box-e2e")], env=env, capture_output=True, text=True
+            )
+            self.assertEqual(r2.returncode, 0, r2.stderr)
+            cfg = subprocess.run(["git", "config", "--global", "--list"], env=env, capture_output=True, text=True, check=True).stdout
+            self.assertIn("credential.http://127.0.0.1:18081/.helper=", cfg)
+            self.assertNotIn("github.com", cfg)
+
+
 if __name__ == "__main__":
     unittest.main()
