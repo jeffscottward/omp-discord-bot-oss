@@ -15,7 +15,8 @@ no LLM. One tick:
   2. open_prs(): one `gh pr list --state open` per GitHub repo, one API call per rig GitLab project. A linked PR that is
      not in its repo's open list is merged or closed. A repo whose lookup fails is unknown this tick (no action).
   3. classify(): the first owner class that fits: held (hold.json), live (live job), question (owner question or owner
-     card), stopped (⏹️ Stopped/Paused), ci-wait (fm-spawn ci_watch still owns the CI wait), blocker (a blockedBy card
+     card), stopped (⏹️ Stopped/Paused), live again (a card that is not planned/backlog with a claim, beat or status of
+     the last 30 min: card_active), ci-wait (fm-spawn ci_watch still owns the CI wait), blocker (a blockedBy card
      that is itself worked on or waits on a person, or an outside wait), time-gate (`until` in the future), queued
      (planned/backlog), else none; tick() shows an episode in its run-cap hold as escalated.
   4. plan_action() for class none (and queued, for the run cap only): run cap (FM_PRGUARD_MAX_RUNS heal runs without a
@@ -305,6 +306,12 @@ def job_live(item, rj):
     return False
 
 
+def card_active(item, ctx):
+    """True when the card has a recent claim, beat or status: a Discord run without a `job` pane still owns its work."""
+    import fm_coord
+    return fm_coord.card_active(os.path.join(ctx["fmdir"], "items.json"), item, int(ctx["now"] * 1000))
+
+
 def _links(raw):
     return [str(x).strip() for x in (raw if isinstance(raw, list) else re.split(r"[,\s]+", str(raw or ""))) if str(x).strip()]
 
@@ -317,11 +324,11 @@ NONCARD = re.compile(r"(?i)^(ext|time|ci|job|unit|agent|pane):|\.(timer|service)
 
 
 def blocker_owned(b, ctx):
-    """True when a blockedBy card is itself worked on or waits on a person: live job, planned/backlog (autogrind starts
+    """True when a blockedBy card is itself worked on or waits on a person: live job, recent sign of life, planned/backlog (autogrind starts
     it), running, or an owner state with a question/action. A done, missing or ownerless partial blocker owns nothing."""
     if not b or b.get("s") in (None, "done"):
         return False
-    if job_live(b, ctx["rj"]) or b.get("s") in ("planned", "backlog", "running"):
+    if job_live(b, ctx["rj"]) or b.get("s") in ("planned", "backlog", "running") or card_active(b, ctx):
         return True
     return b.get("s") in ("waiting", "open", "blocked") and bool(b.get("q") or str(b.get("action") or "").strip())
 
@@ -355,6 +362,10 @@ def classify(cards, ctx):
     for c in nd:
         if STOPPED.search(str(c.get("n") or "")):
             return "stopped", c["id"]
+    for c in nd:  # after the owner states: a paused card or an open question keeps its own class
+        # A queued card stays "queued": its status can be from a crashed job, and "live" would skip the run cap.
+        if c.get("s") not in ("planned", "backlog") and card_active(c, ctx):
+            return "live", c["id"]
     for c in nd:
         rc = receipt_of(ctx["fmdir"], c["id"])
         ts = int(rc.get("tsMs") or 0)

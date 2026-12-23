@@ -988,6 +988,19 @@ def tidy(it):
         if s:
             it["stack"] = s
 
+ASKED_KEEP = 10
+
+def mark_asked(it, key, url):
+    """Card autogrind-release-link-cleared: remember the card's question links (q or src) after they are cleared. `qAt` =
+    epoch ms when the card last got another one; `asked` = message ids of the last ones. Autogrind uses both to see that
+    a later question, or a later answer on a menu that names no card, ended an owner Release."""
+    if it.get(key) == url:
+        return
+    it["qAt"] = int(time.time() * 1000)
+    ids = [m.group(1) for u in (it.get("q"), it.get("src"), url) if (m := re.search(r"/channels/[^/]+/\d+/(\d+)", str(u or "")))]
+    old = [x for x in it.get("asked") or [] if x not in ids]
+    it["asked"] = (old + list(dict.fromkeys(ids)))[-ASKED_KEEP:]
+
 # Card fm-prwatch-reopen-guard: normalized PR/MR identity (host/repo#num) and reopenedAt validation shared by set/field.
 # /pull/ requires strictly 2 segments (owner/repo) so deep /blob/.../pull/N paths never false-match; /merge_requests/ allows subgroups.
 _PR_KEY_RE = re.compile(
@@ -1986,6 +1999,7 @@ elif cmd == "q" and len(a) == 3:
             if it.get("s") not in OWNER_STATES and not fm_gates.is_owner_errand(it) and not it.get("queued"):
                 it.pop("action", None)
         else:
+            mark_asked(it, "q", a[2])
             it["q"] = a[2]
         tidy(it)
         stamp(it)
@@ -2156,6 +2170,8 @@ elif cmd == "field" and len([x for x in a if x != "--force"]) in (4, 6) and len(
                     it.pop("riskSrc", None)
             else:
                 it.pop("riskBy", None); it.pop("riskSrc", None)
+        if a[2] == "src" and a[3] != "-":
+            mark_asked(it, "src", a[3])
         if a[2] == "l" and a[3] != "-":
             new_pr = _pr_key(a[3])
             prev_pr = it.get("reopenedPr") or _pr_key(it.get("l"))

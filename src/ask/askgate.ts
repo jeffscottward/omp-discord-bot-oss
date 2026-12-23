@@ -66,9 +66,21 @@ const STEPS =
 const STEPS_STATUS =
   /\b(nothing|nobody|zero \w+|no (?:owner )?(?:action|decision|input|approval|answer|step|item|card)s?)\s+(?:(?:else|more|here|now|yet|left|today)\s+){0,2}(needs?|requires?)\s+your\b|\b(do|does|did|will|would)\s+not\s+(need|require)\s+your\b|n't\s+(need|require)\s+your\b|\b(stays|remains)\s+your call\b(?![^.!?\n]*\bor\b)(?!\s*:\s*(approve|confirm|pick|choose|decide|tell|let|say|reply|answer|sign)\b)/gi;
 /** A line with an owner step outside its status phrases (review r2: a status clause must not hide an ask in another clause). */
-const stepLine = (l: string): boolean => STEPS.test(unquoted(l).replace(STEPS_STATUS, " "));
+const stepLine = (l: string): boolean => {
+  const raw = unquoted(l);
+  // A lead of ordered steps ("**After you pick one:**") asks nothing itself; bold is stripped only to find it.
+  const s = STEP_LEAD.test(plain(raw)) ? plain(raw).replace(STEP_LEAD, " ") : raw;
+  return STEPS.test(s.replace(STEPS_STATUS, " "));
+};
 /** A line ending in ":" that introduces choices ("To unblock it, either:", "Options:", "Pick one:"). */
 const CHOICE_CUE = /\b(either|options|choices|pick|choose|which( one)?|one of these)\b[^:.\n]{0,25}:\s*$|\b(either|or)\s*:?\s*$/i;
+/**
+ * A lead that is only a time clause about an owner action ("After you pick that option:", "Once you approve:")
+ * introduces steps to do in order, not choices (owner 2026-12-23). A second clause ("Once you are ready, pick one:",
+ * "When you're back — choose:") or choice words ("When you pick one of these:") still offer choices.
+ */
+const STEP_LEAD =
+  /(?:^|[.!?]\s+)(?:and\s+|then\s+)?(?:after|once|when|as soon as)\s+you(?:['’]ve|\s+have)?\s+(?:pick(?:ed)?|choose|chose|chosen|select(?:ed)?|approved?|tap(?:ped)?|click(?:ed)?)\b(?![^.!?]*\b(?:either|or|options|choices|which|between|one of|please)\b|[^.!?]*\s--?\s)[^,;:.!?—–(]*:\s*$/i;
 /** Choices are short; a list of long sentences is an explanation. */
 const MAX_CHOICE_CHARS = 140;
 /** A question that introduces choices (not "How do you stop-loss a LEAP?" followed by the answer). */
@@ -121,8 +133,11 @@ function ownerQuestions(lines: string[]): Sentence[] {
   return out;
 }
 
-/** `ok`: short enough for buttons (else the job is asked for a menu). */
-type Choices = { lead: string; leadLine: number; items: string[]; end: number; ok: boolean };
+/**
+ * `ok`: short enough for buttons (else the job is asked for a menu). `stepsAsk`: the list is ordered steps, not
+ * choices, and this yes/no question follows it.
+ */
+type Choices = { lead: string; leadLine: number; items: string[]; end: number; ok: boolean; stepsAsk?: Sentence };
 
 /** Lists that offer the owner choices: introduced by a question or a cue ("either:", "options:"), or followed by a question. */
 function choiceLists(lines: string[], questions: Sentence[]): Choices[] {
@@ -151,10 +166,18 @@ function choiceLists(lines: string[], questions: Sentence[]): Choices[] {
     const leadIsCue = leadLine >= 0 && start - leadLine <= 2 && (questions.some((q) => q.line === leadLine && CHOICE_Q.test(q.text)) || CHOICE_CUE.test(plain(unquoted(lead))));
     let after = i;
     while (after < lines.length && !lines[after]!.trim()) after++;
-    const askedAfter = questions.some((q) => q.line === after && after - i <= 1 && CHOICE_Q.test(q.text));
+    const nextQ = questions.find((q) => q.line === after && after - i <= 1);
+    const askAfter = nextQ && CHOICE_Q.test(nextQ.text) ? nextQ : undefined;
     const short = items.every((x) => plain(x).length <= MAX_CHOICE_CHARS);
     const orJoined = items.length >= 2 && items.slice(0, -1).every((x) => /,?\s+or\s*$/i.test(plain(x)));
-    if (items.length >= 2 && (leadIsCue || askedAfter || orJoined))
+    // Steps stay text. A yes/no question after them gets its own Yes/No menu, never the steps as its options.
+    const isSteps = STEP_LEAD.test(plain(unquoted(lead))) && !orJoined && (!askAfter || yesNo(askAfter.text));
+    const stepsAsk = nextQ && yesNo(nextQ.text) ? nextQ : undefined;
+    if (isSteps) {
+      if (stepsAsk) out.push({ lead: "", leadLine, items, end: i, ok: false, stepsAsk });
+      continue;
+    }
+    if (items.length >= 2 && (leadIsCue || askAfter || orJoined))
       out.push({ lead: leadIsCue ? lead : "", leadLine, items, end: i, ok: short && items.length <= MAX_CHOICES });
   }
   return out;
@@ -192,7 +215,8 @@ export function gateOwnerQuestion(text: string): GateResult {
   // has no open choice: building a menu from the report text gave the owner a cut-off report as the question.
   if (LINKED_ASK.test(lines.join("\n"))) return { kind: "none" };
   const questions = ownerQuestions(lines);
-  const lists = choiceLists(lines, questions);
+  const allLists = choiceLists(lines, questions);
+  const lists = allLists.filter((c) => !c.stepsAsk);
   const choices = lists.filter((c) => c.ok);
   const steps = lines.some(stepLine);
   const nearQ = (c: Choices) =>
@@ -222,7 +246,8 @@ export function gateOwnerQuestion(text: string): GateResult {
   // and not a question the reply answers itself ("Is this a regression? No, ...").
   const filled = lines.flatMap((l, i) => (l.trim() ? [i] : []));
   const cutoff = filled[Math.min(Math.floor((filled.length * 2) / 3), Math.max(0, filled.length - 4))] ?? 0;
-  const last = questions.filter((q) => q.line >= cutoff && !answered(lines, q)).at(-1);
+  // A question right after ordered steps counts anywhere: it was asked, not restated.
+  const last = questions.filter((q) => (q.line >= cutoff || allLists.some((c) => c.stepsAsk === q)) && !answered(lines, q)).at(-1);
   if (last && yesNo(last.text)) {
     const options = [YES_OPTION, NO_OPTION, OTHER_OPTION];
     return { kind: "menu", text: `${text.trimEnd()}\n\n${askBlock(last.text, options)}`, question: last.text, options };

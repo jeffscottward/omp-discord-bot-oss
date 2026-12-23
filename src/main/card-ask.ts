@@ -221,6 +221,7 @@ export function buildCardAskPayload(
 
   if (RELEASE_WALLS[wall]) {
     const kindLbl = wall === "svc-release" ? "service deploy" : "rig ingest install";
+    // fm_autogrind_pickup.py (_release_menu_profile) reads the `da-` id and the "Blocked by" line to accept this Release.
     qText =
       `New dashboard request for \`${cid}\`: ${title}\n` +
       `Blocked by \`${wall}\`: ${cleanReason}${windowNote}.${hitLine}\n` +

@@ -22,6 +22,7 @@ import time
 from typing import Any
 
 ELEVATED_PROFILES = ("service-deploy", "ingest-install")
+RELEASE_STEP_ENV = "FM_RELEASE_STEP"  # "1": fm-autogrind runs this `fm field` as one step of an owner's Release pick
 _ON = ("1", "true", "yes", "on")
 _CARD_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$")
 
@@ -41,29 +42,41 @@ def in_sandbox() -> bool:
     return os.environ.get("FM_ISOLATE_ACTIVE") == "1"
 
 
-def is_released(card: str, profile: str, home: str | None = None) -> bool:
-    """True when a host-written record releases `profile` for `card`. A symlink, a file or dir owned by another
+def _record(card: str, profile: str, home: str | None = None) -> dict[str, Any] | None:
+    """The host-written record that releases `profile` for `card`, else None. A symlink, a file or dir owned by another
     user, a group/world-writable file or dir, or a record whose card/profile differ does not count."""
     p = _path(card, profile, home)
     if not p:
-        return False
+        return None
     uid = os.getuid()
     try:
         dst = os.lstat(os.path.dirname(p))
         if not stat.S_ISDIR(dst.st_mode) or dst.st_uid != uid or dst.st_mode & 0o022:
-            return False
+            return None
         st = os.lstat(p)
         if not stat.S_ISREG(st.st_mode) or st.st_uid != uid or st.st_mode & 0o022 or st.st_nlink != 1:
-            return False
+            return None
         fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW)
         with os.fdopen(fd) as f:
             fst = os.fstat(f.fileno())  # the opened file, not the name checked above
             if (fst.st_dev, fst.st_ino) != (st.st_dev, st.st_ino) or fst.st_nlink != 1:
-                return False
+                return None
             rec = json.load(f)
     except (OSError, ValueError):
-        return False
-    return isinstance(rec, dict) and rec.get("card") == card and rec.get("profile") == profile
+        return None
+    return rec if isinstance(rec, dict) and rec.get("card") == card and rec.get("profile") == profile else None
+
+
+def is_released(card: str, profile: str, home: str | None = None) -> bool:
+    """True when a trusted host-written record releases `profile` for `card` (see _record)."""
+    return _record(card, profile, home) is not None
+
+
+def granted_at(card: str, home: str | None = None) -> int:
+    """Epoch ms (end of the second) of the newest trusted release record of `card`, 0 when there is none. A Release pick
+    that is not newer was used by that release, also when a sandboxed job cleared `autostart` since."""
+    ats = [(_record(card, prof, home) or {}).get("at") for prof in ELEVATED_PROFILES]
+    return max((at * 1000 + 999 for at in ats if isinstance(at, int) and not isinstance(at, bool)), default=0)
 
 
 def card_profile_released(card: dict[str, Any] | None, profile: str, home: str | None = None) -> bool:
@@ -103,24 +116,36 @@ def revoke(card: str, home: str | None = None) -> int:
     return n
 
 
-def _marker(card: str, home: str | None = None) -> str | None:
-    return os.path.join(releases_dir(home), f"{card}.risk") if _CARD_RE.match(card or "") else None
+def _marker(card: str, home: str | None = None, kind: str = "risk") -> str | None:
+    return os.path.join(releases_dir(home), f"{card}.{kind}") if _CARD_RE.match(card or "") else None
+
+
+def _read_marker(p: str) -> str | None:
+    """The text of a host-written marker, or None when it is missing or not trusted."""
+    try:
+        st = os.lstat(p)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o022 or st.st_nlink != 1:
+            return None
+        fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd) as f:
+            return f.read(64).strip().lower()
+    except (OSError, ValueError):
+        return None
+
+
+def _write_marker(p: str, text: str) -> None:
+    os.makedirs(os.path.dirname(p), mode=0o700, exist_ok=True)
+    tmp = f"{p}.tmp{os.getpid()}"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    os.replace(tmp, p)
 
 
 def host_risk(card: str, home: str | None = None) -> str:
     """The risk a HOST `fm field <id> risk` last wrote (releases/<card>.risk). items.json alone is job-writable."""
     p = _marker(card, home)
-    if not p:
-        return ""
-    try:
-        st = os.lstat(p)
-        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o022 or st.st_nlink != 1:
-            return ""
-        fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW)
-        with os.fdopen(fd) as f:
-            return f.read(64).strip().lower()
-    except OSError:
-        return ""
+    return (_read_marker(p) or "") if p else ""
 
 
 def set_host_risk(card: str, risk: str, home: str | None = None) -> str:
@@ -135,33 +160,61 @@ def set_host_risk(card: str, risk: str, home: str | None = None) -> str:
             if os.path.lexists(p):
                 os.unlink(p)
             return ""
-        os.makedirs(os.path.dirname(p), mode=0o700, exist_ok=True)
-        tmp = f"{p}.tmp{os.getpid()}"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "w") as f:
-            f.write(risk)
-        os.replace(tmp, p)
+        _write_marker(p, risk)
         return ""
     except (OSError, ValueError) as e:
         return f"host risk marker NOT written ({e})"
 
 
+def hold(card: str, home: str | None = None, at: int | None = None) -> None:
+    """Record that the host took the release of `card` back now, or (epoch ms `at`) that picks up to that time are used.
+    `at` never moves a later or untrusted hold back (see held_at)."""
+    if in_sandbox():
+        raise PermissionError("release records are changed only on the host (FM_ISOLATE_ACTIVE=1)")
+    p = _marker(card, home, "held")
+    if p and (at is None or at > held_at(card, home)):
+        _write_marker(p, str(int(time.time() * 1000) if at is None else at))
+
+
+def held_at(card: str, home: str | None = None) -> float:
+    """Epoch ms of the last time the host took a release back (releases/<card>.held): `fm field <id> autostart -`, a risk
+    change that dropped a record, or `revoke`. It is the grant time of the dropped record when a risk change finds
+    autostart off already, or when autogrind applies a Release pick (RELEASE_STEP_ENV). 0 when there was none.
+    fm-autogrind ignores a Release pick that is not newer. A marker that cannot be trusted holds every pick (infinity)."""
+    p = _marker(card, home, "held")
+    if not p or not os.path.lexists(p):
+        return 0
+    text = _read_marker(p) or ""
+    return int(text) if text.isdecimal() else float("inf")
+
+
 def sync_card(card: dict[str, Any], by: str = "fm field", home: str | None = None, *, grant_ok: bool = True) -> str:
     """After a host `fm field` change of risk/autostart: revoke every record when autostart is off and every record of
-    another profile than the current risk; with grant_ok (the command set autostart) record the current elevated risk.
+    another profile than the current risk; with grant_ok (the command set autostart) record the current elevated risk,
+    or the time autostart was cleared (held_at).
     Returns a short note; never raises."""
     cid = str(card.get("id") or "")
     try:
         if str(card.get("autostart") or "").strip().lower() not in _ON:
+            if not grant_ok and any(p and os.path.lexists(p) for p in (_path(cid, x, home) for x in ELEVATED_PROFILES)):
+                # A risk change: the dropped release used the picks up to its grant time, a newer pick still counts. The
+                # hold comes first: without it the used pick would release again once the record is gone.
+                hold(cid, home, at=granted_at(cid, home) or None)
             n = revoke(cid, home)
+            if grant_ok:  # the command itself cleared autostart: no earlier Release pick counts
+                hold(cid, home)
             return f"release records revoked: {n}" if n else ""
         risk = str(card.get("risk") or "").strip().lower()
+        used = granted_at(cid, home)  # read before the loop drops a record
         stale = 0
         for p in ELEVATED_PROFILES:  # a risk change drops the release of the old profile
             path = _path(cid, p, home)
             if p != risk and path and os.path.lexists(path):
                 os.unlink(path)
                 stale += 1
+        if stale:  # the release is gone: only a newer Release pick or autostart 1 brings one back
+            # autogrind applies a Release pick with these commands: that pick must still count when a step fails.
+            hold(cid, home, at=(used or None) if os.environ.get(RELEASE_STEP_ENV) == "1" else None)
         # Only the host setting `autostart` itself grants (grant_ok). A risk change never grants: a job could have
         # written autostart into items.json first (diff review of card bwrap-elevated-profile-release-store).
         if risk in ELEVATED_PROFILES and grant_ok:
@@ -182,7 +235,9 @@ def main(argv: list[str]) -> int:
         print(grant(argv[1], argv[2], by=by))
         return 0
     if len(argv) == 2 and argv[0] == "revoke":
-        print(f"revoked {revoke(argv[1])}")
+        n = revoke(argv[1])
+        hold(argv[1])
+        print(f"revoked {n}")
         return 0
     if len(argv) == 2 and argv[0] == "show":
         for prof in ELEVATED_PROFILES:

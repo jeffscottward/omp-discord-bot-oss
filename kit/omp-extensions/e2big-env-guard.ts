@@ -42,6 +42,7 @@ export const PROTECTED_ENV_EXACT: ReadonlySet<string> = new Set([
   "NODE_EXTRA_CA_CERTS",
   "PLAYWRIGHT_BROWSERS_PATH",
   "HF_TOKEN_PATH",
+  "PNPM_HOME",
 ]);
 
 export const PROTECTED_ENV_PREFIXES = [

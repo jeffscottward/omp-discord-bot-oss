@@ -415,7 +415,8 @@ def cap_check(args, stack, ws, task_text="", repo_cwd=None, *, deps):
     nconf = deps.neon_conf()
     mac_mode = getattr(args, "mac_overflow", None)
     rig_thresh = fm_mac.rig_overflow_threshold(nconf)
-    cap = 0 if deps.lane_paused(deps.lane_of(model)) else deps.lane_cap(stack, model)  # card autogrind-dual-model-throughput: each lane has its own cap
+    wait = deps.boat_claude_wait(model)  # a Claude Boat start would exit at once: it queues, whatever its lane
+    cap = 0 if wait or deps.lane_paused(deps.lane_of(model)) else deps.lane_cap(stack, model)  # card autogrind-dual-model-throughput: each lane has its own cap
 
     def _try_mac_overflow(trigger, all_panes_now, res_all):
         if deps.lane_of(model) != "claude":
@@ -458,11 +459,11 @@ def cap_check(args, stack, ws, task_text="", repo_cwd=None, *, deps):
         deps.log(f"mac overflow skipped for {args.card or args.label}: {mac_why}")
         return False
 
-    if deps.lane_of(model) == "claude" and str(mac_mode or "").strip().lower() == "on":
+    if not wait and deps.lane_of(model) == "claude" and str(mac_mode or "").strip().lower() == "on":
         with _call(deps, "slots_lock", slots_lock):
             if _try_mac_overflow("explicit --mac-overflow on", deps.panes(), deps.reservations(skip_qid=args.queue_id)):
                 return None
-    if not cap and deps.lane_of(model) == "claude":
+    if not wait and not cap and deps.lane_of(model) == "claude":
         if rig_thresh > 0 and str(mac_mode or "").strip().lower() != "off":
             with _call(deps, "slots_lock", slots_lock):
                 all_p = deps.panes()
@@ -482,7 +483,7 @@ def cap_check(args, stack, ws, task_text="", repo_cwd=None, *, deps):
         ahead = deps.lane_rows([r for r in rows if deps.job_stack(r.get("stack")) == stack and r.get("id") != args.queue_id], model, by_id=by_id)
         used = len(set(held.values())) + len(res)
         live = sorted(held) + [f"starting: {r.get('label')}" for r in res]
-        if deps.own_ci_slot(args.card, why, cards, res_all):  # its own CI-wait slot
+        if not wait and deps.own_ci_slot(args.card, why, cards, res_all):  # its own CI-wait slot
             if not args.dry_run:
                 deps._write_reserved(res_all + [{"stack": stack, "pid": os.getpid(), "tsMs": deps._now_ms(), "label": args.label,
                                             "card": args.card, "own": True}])
@@ -497,7 +498,7 @@ def cap_check(args, stack, ws, task_text="", repo_cwd=None, *, deps):
                     "id": e.get("id"), "label": e.get("label"), "card": args.card, "workspace": e.get("workspace"),
                     "already": True, "ahead": same}
         total_rig = deps.live_lane_counts(all_p, cards, res=res_all, conf=nconf).get("claude", 0) if (rig_thresh > 0 and deps.lane_of(model) == "claude") else 0
-        if deps.lane_of(model) == "claude" and str(mac_mode or "").strip().lower() != "off":
+        if not wait and deps.lane_of(model) == "claude" and str(mac_mode or "").strip().lower() != "off":
             if used >= cap:
                 if _try_mac_overflow(f"stack {stack} rig cap {used}/{cap}", all_p, res_all):
                     return None
@@ -1058,11 +1059,11 @@ def drain_queue(dry_run=False, *, deps):
             # Card boat-only-guard-and-watchdog: a boat-only entry with no Boat route now, or one whose lane is the
             # rig Claude lane (Claude-only card, Boat Claude lane closed), waits in place; it takes no slot and is not
             # started just to be refused (fm-spawn's own gate stays the last word).
-            bo_why = _call(deps, "queued_boat_only_wait", queued_boat_only_wait, r, by_id, smodel)
+            bo_why = _call(deps, "queued_boat_only_wait", queued_boat_only_wait, r, by_id, smodel) or deps.boat_claude_wait(lmodel)
             if bo_why:
                 print(f"fm-spawn --drain-queue: {r.get('label')} waits: {bo_why}")
                 if deps._now_ms() - int(r.get("tsMs") or 0) > deps.QUEUE_ALERT_S * 1000 and not r.get("alerted"):
-                    alert.append({**r, "_waitWhy": bo_why})  # the alert names the boat-only cause, not a full stack
+                    alert.append({**r, "_waitWhy": bo_why})  # the alert names this cause, not a full stack
                 keep.append(r)
                 continue
             lk = lane_free(lmodel)

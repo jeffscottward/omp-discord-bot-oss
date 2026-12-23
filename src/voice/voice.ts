@@ -50,11 +50,10 @@ export async function transcribeFile(file: string): Promise<string> {
   });
 }
 
-const SOCK = join(process.env.XDG_RUNTIME_DIR ?? "/tmp", "omp-whisper.sock");
-
 function viaServer(file: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    const sock = connect(SOCK);
+    // Read on each call, so a test can point XDG_RUNTIME_DIR away from the live server's socket.
+    const sock = connect(join(process.env.XDG_RUNTIME_DIR ?? "/tmp", "omp-whisper.sock"));
     let buf = "";
     sock.setTimeout(120_000, () => sock.destroy(new Error("timeout")));
     sock.on("connect", () => sock.write(`${file}\n`));

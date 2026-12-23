@@ -107,7 +107,7 @@ case "$1 $2" in
   "workspace list") printf '{"result":{"workspaces":%s}}' "$(cat ${dir}/workspaces.json 2>/dev/null || echo '[{"workspace_id":"wT","label":"Github"}]')";;
   "workspace create") echo '{"result":{"workspace":{"workspace_id":"wN"},"tab":{"tab_id":"wN:t1"},"root_pane":{"pane_id":"wN:p1"}}}';;
   "tab create") echo '{"result":{"tab":{"tab_id":"wT:t9"},"root_pane":{"pane_id":"wT:p9"}}}';;
-  "pane process-info") echo '{"result":{"process_info":{"foreground_processes":[{"name":"omp"}]}}}';;
+  "pane process-info") cat ${dir}/process-info.json 2>/dev/null || echo '{"result":{"process_info":{"foreground_processes":[{"name":"omp"}]}}}';;
   "pane get") m=$(cat ${dir}/agent-mode 2>/dev/null || echo ok); st=working
     if [ "$m" = never ]; then st=idle; fi
     if [ "$m" = enter ] && ! grep -q "send-keys" ${dir}/calls.log; then st=idle; fi
@@ -1523,6 +1523,25 @@ describe("fm-spawn channel post and --adopt (owner 2026-10-24)", () => {
     expect(bot.posts[0]!.alert).toContain("x");
     expect(readFileSync(join(dir, "state", "fm-spawn.log"), "utf8")).toContain("posted in the infra stack thread with Stop");
   });
+
+  for (const [what, status, fg, alerts] of [
+    ["gave the card back and ended", "planned", "bash", 0],
+    ["left the card running in a bare shell", "running", "bash", 1],
+    ["has a planned card but still runs", "planned", "omp", 1],
+  ] as const) {
+    test(`no channel, job ${what}: ${alerts ? "alert" : "no alert"} (card fix-boat-refresh-wait-phantom-starts)`, async () => {
+      const bot = fakeBot();
+      env.FM_SPAWN_CHANNEL_WAIT_S = "1";
+      agents([]);
+      mkdirSync(join(dir, "cards"));
+      writeFileSync(join(dir, "cards", "c1.json"), JSON.stringify({ id: "c1", s: status }));
+      writeFileSync(join(dir, "process-info.json"), JSON.stringify({ result: { process_info: { foreground_processes: [{ name: fg }] } } }));
+      const r = await run("--await-channel", "wT:p9", "--task", join(dir, "task.md"), "--label", "x", "--stack", "infra", "--card", "c1");
+      bot.stop();
+      expect(r.code).toBe(0);
+      expect(bot.paths).toEqual(alerts ? ["/stack-job"] : []);
+    });
+  }
 
   test("a 4xx refusal is not retried: one post, then omp-notify", async () => {
     const bot = fakeBot(400);

@@ -338,6 +338,7 @@ HOME_RW_ENSURE_DIRS = (
     ".cache/fm-isolate/pnpm",
     ".cache/fm-isolate/pnpm/store",
     ".cache/fm-isolate/pnpm/state",
+    ".cache/fm-isolate/pnpm/home",
     ".local/state/fm",
 )
 # Profile-specific writable single files under $HOME (not whole directories).
@@ -398,18 +399,28 @@ HOME_RW_EXCEPT_TMPFS_RELS = (".omp/run", ".omp/ssh-control")
 # XDG_CACHE_HOME moves every other tool cache (go, pip, mise, matplotlib, gh, biome, pnpm) off the read-only host
 # ~/.cache; installed Playwright browsers and the Hugging Face token are still read from the host paths (Hugging Face
 # models download again into the sandbox cache).
+# PNPM_HOME: pnpm downloads the version that a repo pins into its home (default ~/.local/share/pnpm, read-only here) and
+# keeps one lockfile there for the pin it used last, so a pin differing from the host's last one failed with EROFS. One
+# home for all jobs (130-460 MB per version). It must stay outside the store dir (_is_pnpm_store_dir_mismatched).
 SANDBOX_CACHE_ENV = {"UV_CACHE_DIR": ".cache/fm-isolate/uv", "UV_LINK_MODE": "copy",
                      "BUN_INSTALL_CACHE_DIR": ".cache/fm-isolate/bun",
                      "XDG_CACHE_HOME": ".cache/fm-isolate/xdg",
                      "pnpm_config_store_dir": ".cache/fm-isolate/pnpm/store",
                      "pnpm_config_state_dir": ".cache/fm-isolate/pnpm/state",
+                     "PNPM_HOME": ".cache/fm-isolate/pnpm/home",
                      "pnpm_config_package_import_method": "copy",
                      "PLAYWRIGHT_BROWSERS_PATH": ".cache/ms-playwright",
                      "HF_TOKEN_PATH": ".cache/huggingface/token",
                      "HISTFILE": "/tmp/.fm_isolate_bash_history"}
+# pnpm 10 and older ignore pnpm_config_* and read npm_config_*. npm prints "Unknown env config" warnings for these
+# names on every call, so build_isolation_spec() sets them only for jobs with a worktree that pins pnpm 10 or older.
+PNPM10_CACHE_ENV = {"npm_config_store_dir": SANDBOX_CACHE_ENV["pnpm_config_store_dir"],
+                    "npm_config_package_import_method": SANDBOX_CACHE_ENV["pnpm_config_package_import_method"]}
+MAX_PACKAGE_JSON_BYTES = 1024 * 1024
 # Tool caches inside node_modules that dev servers and test runners write (kept writable over the read-only deps).
 NODE_MODULES_CACHE_DIRS = (".vite", ".cache", ".vite-temp", ".vitest-cache")
-# Dependency dirs in the job worktree are hard links into the shared stores (fm-spawn share_into): read-only.
+# Dependency dirs in the job worktree are hard links into the shared stores (fm-spawn share_into): read-only,
+# except node_modules verified free of outside hard links (see worktree_ro_dep_dirs).
 WORKTREE_DEP_DIRS = ("node_modules", ".venv")
 CODE_ROOT_RELS = ("Github",)
 # User unit dirs whose files (and symlink targets, Exec*= programs and scripts, EnvironmentFile=) run on the host.
@@ -1400,8 +1411,22 @@ def _is_pnpm_store_dir_mismatched(worktree_real: str, expected_store_dir: str | 
     return not _is_under(got_real, exp)
 
 
+def _pnpm_lock_main_document(data: bytes) -> bytes:
+    """Return the project document of a pnpm-lock.yaml.
+
+    pnpm 12 writes a leading `---` document (configDependencies/packageManagerDependencies) for repos with a pinned
+    packageManager; node_modules/.pnpm/lock.yaml only ever holds the project document that follows it.
+    Limit: a changed config dependency alone does not make the tree stale, so a push hook that must link it fails on the
+    read-only tree until the job runs `pnpm install`.
+    """
+    if not data.startswith(b"---\n"):
+        return data
+    sep = data.find(b"\n---\n", 3)
+    return data if sep < 0 else data[sep + 5:]
+
+
 def is_pnpm_worktree_stale(worktree: str, *, expected_store_dir: str | None = None) -> bool:
-    """True when `worktree` has a regular pnpm-lock.yaml whose bytes differ from node_modules/.pnpm/lock.yaml, or whose .modules.yaml storeDir mismatches `expected_store_dir`."""
+    """True when `worktree` has a regular pnpm-lock.yaml whose project document differs from node_modules/.pnpm/lock.yaml, or whose .modules.yaml storeDir mismatches `expected_store_dir`."""
     if not worktree or not os.path.isdir(worktree):
         return False
     w_real = os.path.realpath(worktree)
@@ -1411,13 +1436,39 @@ def is_pnpm_worktree_stale(worktree: str, *, expected_store_dir: str | None = No
     inst_status, installed_bytes = _read_rel_regular_nofollow(w_real, ("node_modules", ".pnpm", "lock.yaml"))
     if inst_status == "unsafe":
         return False
-    if inst_status == "missing" or installed_bytes is None or lock_bytes != installed_bytes:
+    if inst_status == "missing" or installed_bytes is None or (
+        lock_bytes != installed_bytes and _pnpm_lock_main_document(lock_bytes) != installed_bytes
+    ):
         return True
     return _is_pnpm_store_dir_mismatched(w_real, expected_store_dir)
 
 
-def _is_dir_without_hardlinks(path: str, *, root: str | None = None) -> bool:
-    """Fail-closed check: True only when `path` is a real non-symlink dir containing zero hard-linked files (st_nlink > 1)."""
+def _pins_pnpm10_or_older(worktree: str) -> bool:
+    """True when the root package.json of `worktree` has a `packageManager` pin on pnpm 10 or older."""
+    if not worktree or not os.path.isdir(worktree):
+        return False
+    status, raw = _read_rel_regular_nofollow(
+        os.path.realpath(worktree), ("package.json",), max_bytes=MAX_PACKAGE_JSON_BYTES
+    )
+    if status != "ok" or raw is None:
+        return False
+    try:
+        parsed = json.loads(raw.decode("utf-8-sig", errors="replace"))
+    except (ValueError, RecursionError):
+        return False
+    pin = parsed.get("packageManager") if isinstance(parsed, dict) else None
+    return isinstance(pin, str) and re.match(r"pnpm@(?:10|[1-9])(?![0-9])", pin) is not None
+
+
+def _is_dir_without_outside_hardlinks(path: str, *, root: str | None = None) -> bool:
+    """Fail-closed check: True only when `path` is a real non-symlink dir whose hard-linked files have ALL names inside it.
+
+    A link between two names inside `path` is fine (esbuild's install script links its own binary). Every name is counted
+    per inode; fewer names than st_nlink means a link elsewhere (host store, other checkout). A tree that changes during
+    the scan could show one name twice and hide an outside link, so a dir reached twice (dir move) or an inode whose
+    st_nlink or st_ctime_ns differs between two names (link, unlink, rename) also returns False. Not detected: a dir moved
+    into an already listed dir before it was reached, so its files are never seen.
+    """
     if not path:
         return False
     if root is not None:
@@ -1440,9 +1491,13 @@ def _is_dir_without_hardlinks(path: str, *, root: str | None = None) -> bool:
             os.close(top_fd)
             return False
 
+    # Inode numbers alone are safe keys: every accepted entry is on root_dev.
+    links: dict[int, tuple[int, int, int]] = {}  # st_ino -> (names seen, st_nlink, st_ctime_ns)
+    seen_dirs: set[int] = set()
     # Lazy DFS frame stack ([fd, pending_entries]) bounds peak open FDs to O(depth) even for wide pnpm .pnpm trees.
     stack: list[list[Any]] = [[top_fd, None]]
     try:
+        seen_dirs.add(os.fstat(top_fd).st_ino)
         while stack:
             frame = stack[-1]
             fd = frame[0]
@@ -1460,8 +1515,11 @@ def _is_dir_without_hardlinks(path: str, *, root: str | None = None) -> bool:
                 except OSError:
                     return False
                 if stat.S_ISREG(st.st_mode):
-                    if st.st_nlink > 1:
-                        return False
+                    if st.st_nlink > 1 or st.st_ino in links:
+                        names, nlink, ctime = links.get(st.st_ino, (0, st.st_nlink, st.st_ctime_ns))
+                        if st.st_dev != root_dev or (st.st_nlink, st.st_ctime_ns) != (nlink, ctime) or names >= nlink:
+                            return False
+                        links[st.st_ino] = (names + 1, nlink, ctime)
                 elif stat.S_ISDIR(st.st_mode):
                     if st.st_dev != root_dev:
                         return False
@@ -1470,12 +1528,14 @@ def _is_dir_without_hardlinks(path: str, *, root: str | None = None) -> bool:
                     except OSError:
                         return False
                     try:
-                        same_dev = os.fstat(child_fd).st_dev == root_dev
+                        child_st = os.fstat(child_fd)
+                        child_ok = child_st.st_dev == root_dev and child_st.st_ino not in seen_dirs
                     except OSError:
-                        same_dev = False
-                    if not same_dev:
+                        child_ok = False
+                    if not child_ok:
                         os.close(child_fd)
                         return False
+                    seen_dirs.add(child_st.st_ino)
                     stack.append([child_fd, None])
                     descended = True
                     break
@@ -1491,7 +1551,7 @@ def _is_dir_without_hardlinks(path: str, *, root: str | None = None) -> bool:
                 os.close(frame[0])
             except OSError:
                 pass
-    return True
+    return all(names == nlink for names, nlink, _ctime in links.values())
 
 
 def _sandbox_pnpm_store_dir(home: str | None) -> str | None:
@@ -1507,7 +1567,11 @@ def unlink_stale_pnpm_node_modules(
     home: str | None = None,
     only_if_hardlinked: bool = False,
 ) -> list[str]:
-    """Remove stale hard-linked node_modules in pnpm worktrees and recreate empty dirs using fd-anchored O_NOFOLLOW traversal."""
+    """Remove stale hard-linked node_modules in pnpm worktrees and recreate empty dirs using fd-anchored O_NOFOLLOW traversal.
+
+    `only_if_hardlinked` (each brokered push) keeps a tree without outside hard links unless both its lockfile and its
+    store differ: such a tree cannot write to the host store, and with an equal lockfile its packages still work.
+    """
     expected_store = _sandbox_pnpm_store_dir(home)
     unlinked: list[str] = []
     seen_worktrees: set[str] = set()
@@ -1550,9 +1614,9 @@ def unlink_stale_pnpm_node_modules(
         if not valid_candidates:
             continue
         if only_if_hardlinked:
-            store_mismatch = _is_pnpm_store_dir_mismatched(w_real, expected_store)
-            has_hardlinks = any(not _is_dir_without_hardlinks(cand, root=w_real) for cand, _ in valid_candidates)
-            if not store_mismatch and not has_hardlinks:
+            lock_and_store_differ = is_pnpm_worktree_stale(w_real) and _is_pnpm_store_dir_mismatched(w_real, expected_store)
+            has_hardlinks = any(not _is_dir_without_outside_hardlinks(cand, root=w_real) for cand, _ in valid_candidates)
+            if not lock_and_store_differ and not has_hardlinks:
                 continue
         for _cand, rel_parts in valid_candidates:
             if _unlink_and_recreate_dir_nofollow(w_real, rel_parts):
@@ -1560,15 +1624,41 @@ def unlink_stale_pnpm_node_modules(
     return unlinked
 
 
-def worktree_ro_dep_dirs(worktree: str, *, max_depth: int = 4, home: str | None = None) -> list[str]:
-    """Dependency dirs in `worktree` to bind read-only; omits a node_modules dir only when pnpm deps are stale AND verified free of hard links."""
+def _is_sandbox_pnpm_install(worktree_real: str, expected_store_dir: str | None) -> bool:
+    """True when `worktree_real` has a pnpm-lock.yaml and its .modules.yaml names the sandbox-only pnpm store.
+
+    A job can forge this file, and it describes only the root tree. The hard-link scan of each dir protects host files."""
+    return (
+        bool(expected_store_dir)
+        and _read_rel_regular_nofollow(worktree_real, ("pnpm-lock.yaml",))[0] == "ok"
+        and _pnpm_modules_store_dir(worktree_real) is not None
+        and not _is_pnpm_store_dir_mismatched(worktree_real, expected_store_dir)
+    )
+
+
+def worktree_ro_dep_dirs(
+    worktree: str, *, max_depth: int = 4, home: str | None = None, writable_job_installs: bool = False
+) -> list[str]:
+    """Dependency dirs in `worktree` to bind read-only.
+
+    A node_modules dir is omitted (left writable) only when it has no hard link to a name outside it AND one of these holds:
+    - pnpm deps are stale;
+    - the repo pins pnpm 10 or older (whose up-to-date `pnpm install` still writes .modules.yaml);
+    - `writable_job_installs` (job sandbox only, not push hooks) and the tree was installed from the sandbox store, so a
+      restarted job can still run `pnpm add`.
+    """
     w_real = os.path.realpath(worktree)
     deps = worktree_dep_dirs(w_real, max_depth=max_depth)
-    if not is_pnpm_worktree_stale(w_real, expected_store_dir=_sandbox_pnpm_store_dir(home)):
+    expected_store = _sandbox_pnpm_store_dir(home)
+    if (
+        not is_pnpm_worktree_stale(w_real, expected_store_dir=expected_store)
+        and not (_pnpm_modules_store_dir(w_real) and _pins_pnpm10_or_older(w_real))
+        and not (writable_job_installs and _is_sandbox_pnpm_install(w_real, expected_store))
+    ):
         return deps
     out: list[str] = []
     for d in deps:
-        if os.path.basename(d) == "node_modules" and _is_dir_without_hardlinks(d, root=w_real):
+        if os.path.basename(d) == "node_modules" and _is_dir_without_outside_hardlinks(d, root=w_real):
             continue
         out.append(d)
     return out
@@ -3158,7 +3248,8 @@ def build_isolation_spec(info: dict[str, Any], *, env: dict[str, str] | None = N
     }
     if info.get("tailscale_serve_ports_file"):
         base_set_env["FM_TAILSCALE_SERVE_PORTS_FILE"] = info["tailscale_serve_ports_file"]
-    for k, rel in SANDBOX_CACHE_ENV.items():
+    pnpm10_env = PNPM10_CACHE_ENV if any(_pins_pnpm10_or_older(w) for w in info.get("job_writable") or ()) else {}
+    for k, rel in {**SANDBOX_CACHE_ENV, **pnpm10_env}.items():
         base_set_env[k] = os.path.join(os.path.realpath(home_dir), rel) if "/" in rel else rel
     # Also scrub uppercase/mixed-case variants of pnpm_config_verify_deps_before_run (pnpm 12 lets
     # PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN override the lowercase key); kept out of STATIC_SCRUB_ENV_VARS
@@ -3167,7 +3258,7 @@ def build_isolation_spec(info: dict[str, Any], *, env: dict[str, str] | None = N
     for k in cur_env.keys():
         if is_blocked_env_var(k) or (
             k.lower() == "pnpm_config_verify_deps_before_run" and k != "pnpm_config_verify_deps_before_run"
-        ):
+        ) or (k.lower() in pnpm10_env and k not in pnpm10_env):  # pnpm 10 reads npm_config_* in any case
             unset_keys.add(k)
 
     return {
@@ -3395,7 +3486,7 @@ def build_bwrap_argv(
     nm_caches: list[str] = []
     for w in job_rw:
         if os.path.exists(os.path.join(w, ".git")):
-            deps = worktree_ro_dep_dirs(w, home=home_dir)
+            deps = worktree_ro_dep_dirs(w, home=home_dir, writable_job_installs=True)
             re_ro += deps
             nm_caches += node_modules_cache_dirs(w, deps)
     tmpfs_ex: list[str] = []

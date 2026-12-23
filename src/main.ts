@@ -1849,6 +1849,7 @@ async function handleAskCancel(i: ButtonInteraction): Promise<void> {
   const before = asks.openSets().find((x) => x.setId === setId);
   const c = asks.cancel(setId);
   if (!c) {
+    asks.touch([i.message.id]); // the owner still wants to stop it (card autogrind-release-link-cleared)
     await clearStaleButtonTap(i, { notice: "This question is no longer open.", line: JANITOR_LINES.ask, keepKept: true });
     return;
   }
@@ -1940,7 +1941,7 @@ async function sendQuestions(asked: SendableChannels, questions: AskQuestion[], 
   // a post for the same card meanwhile sees this menu.
   if (sink?.card) asks.setCard(set.setId, sink.card);
   asks.recordAnswers(set.setId, answerIds);
-  asks.markReposted(set.setId, questions.filter((q) => repostedAsks.has(q)).map((q) => q.id));
+  asks.markReposted(set.setId, questions.filter((q) => sink?.allowReask || repostedAsks.has(q)).map((q) => q.id));
   const reply = replyToId ? { reply: { messageReference: replyToId, failIfNotExists: false } } : {};
   const rec = sink ? { setId: set.setId, questions, menus: [] as Message[] } : null;
   if (rec) sink!.asks.push(rec);
@@ -2196,7 +2197,7 @@ async function autoDecide(home: { target: SendableChannels; replyToId?: string; 
   const line = await home.target.send({ content: redactLine(decidedLine(items)), components: [reverseRow(set.setId)], ...reply, ...QUIET }).catch((e: Error) => e);
   if (line instanceof Error) {
     log(`auto-decide: 🤖 line failed in ${home.target.id} (${line.message}); posting the menu instead`);
-    asks.cancel(set.setId);
+    asks.close([set.setId], "closed"); // not cancel(): that is the owner's button
     askActor.send({ type: "AUTO_DECIDE_ESCALATE" });
     return null;
   }
@@ -2409,6 +2410,11 @@ async function useLostTap(i: ButtonInteraction | ModalSubmitInteraction, pick: n
   const late = (m ? asks.lateKind(setId) : null) ?? { kind: "lost" as const };
   // Card noreask-clarify: the late tap's own input decides the clarify flag (the batched late turn carries no text).
   // A ✏️ text that asks back or defers keeps the question open; a pick ("2") or a real answer clears the flag.
+  // A double tap on the option just stored is no new decision (card autogrind-release-link-cleared).
+  const had = m ? asks.closedSet(setId) : null;
+  const hadQ = had?.questions[Number(m?.[2])];
+  const doubleTap = pick !== null && had && hadQ && Date.now() - had.closedAt < 60_000 && had.answers?.[hadQ.id]?.join() === hadQ.options[pick];
+  if (!doubleTap) asks.touch([i.message.id]);
   asks.markAnswered([i.message.id], "late", Date.now(), typed ?? String((pick ?? 0) + 1));
   lostTaps.add(setId, menuTotal(i.message.content), m?.[2] ?? i.message.id, line, { msg: i.message, authorId: i.user.id, kind: late.kind, ageMs: late.ageMs });
 }
@@ -2645,7 +2651,8 @@ async function handleAskAgain(i: ButtonInteraction): Promise<void> {
     if (m && hasLiveButtons(m)) await m.edit({ content: `${m.content.replace(/\n+⌛ Expired[^\n]*$/, "")}\n\n🔁 Asked again below.`.slice(0, 2000), components: [] }).catch(() => {});
   }
   log(`ask ${setId}: asked again by the owner`);
-  await sendQuestions(i.channel, c.questions, undefined, c.sourceId, [], c.relay); // a moved menu keeps its relay
+  const sink: SendSink = { messages: [], asks: [], allowReask: true, ...(c.card ? { card: c.card } : {}) }; // stays the card's menu
+  await sendQuestions(i.channel, c.questions, sink, c.sourceId, [], c.relay); // a moved menu keeps its relay
 }
 
 async function handleAskButton(i: ButtonInteraction): Promise<void> {
@@ -2675,6 +2682,7 @@ async function handleAskButton(i: ButtonInteraction): Promise<void> {
   const [, setId = "", qiStr = "0"] = qid.split(":");
   const q = asks.question(qid);
   if (!q) {
+    if (pick === "done") asks.touch([i.message.id]); // ✅ Done on a closed menu (card autogrind-release-link-cleared)
     if (pick === "done") await clearStaleButtonTap(i, { notice: expiredReply(i.message?.content), line: JANITOR_LINES.ask, keepKept: true });
     else await useLostTap(i, Number(pick));
     return;
@@ -7716,6 +7724,7 @@ async function noteOwnerAnswer(msg: Message, asOwner: { restored?: boolean; menu
     // Card voice-answer-closes-menu: a clarification, a question back, or a deferral is not an answer; the menu stays
     // open. A voice memo has no text yet: its transcript goes through answerByReply/answerByMatch later.
     if (!msg.content.trim() || leavesOpen(msg.content)) {
+      asks.touch([replyRef]); // no answer, but the owner's latest word on that menu (card autogrind-release-link-cleared)
       log(`ask: reply leaves the menu open (${msg.content.trim() ? "asks back or defers" : "no text yet"})`);
       return;
     }

@@ -55,6 +55,11 @@ export interface AskSet {
   sourceId?: string;
   /** Card needsyou-no-dead-links (owner 2026-11-07): the tracker card that posted the menu (/post body `card`). */
   card?: string;
+  /**
+   * Card autogrind-release-link-cleared: ms of the last owner action on this set, of any kind (pick, typed reply, ask-back,
+   * ✅, cancel). Kept when the set closes or expires; bot-made changes (copies, auto-answers) never set it.
+   */
+  ownerAt?: number;
   /** Owner 2026-10-25 (card answered-clears-needs): the owner responded (any way), so the boards hide this set at once. */
   answered?: boolean;
   answeredAt?: number;
@@ -389,6 +394,8 @@ export interface ClosedSet {
   cancelledAt?: number;
   /** 🗑️ Delete message: the menu messages were removed from Discord (the record stays). */
   deletedAt?: number;
+  /** See AskSet.ownerAt. */
+  ownerAt?: number;
   answered?: boolean;
   answeredAt?: number;
   answerVia?: AnswerVia;

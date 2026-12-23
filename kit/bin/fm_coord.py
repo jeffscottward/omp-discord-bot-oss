@@ -151,7 +151,7 @@ def receipt_ms(receipts_dir, card):
         with open(os.path.join(receipts_dir, card + ".json")) as f:
             r = json.load(f)
         return int(r.get("tsMs") or 0) or None
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, AttributeError, OverflowError):  # also a receipt that is no JSON object
         return None
 
 
@@ -227,6 +227,34 @@ def split_live(d, cards, receipt, live_panes, now, active=None):
         why = dead_reason(c, cards, d.get("status"), receipt, live_panes, now, active)
         (dead.append((c, why)) if why else live.append(c))
     return live, dead
+
+
+def _ms(v):
+    try:
+        return int(v or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def card_active(items_file, card, now):
+    """True when a card that is not done showed a sign of life (fm claim, fm beat, fm status) in the last TTL and after
+    its last receipt. For fm-orphanheal and fm_prguard: a Discord run that continues an ended pane job has no `job`
+    pane, but it still owns the card's PR (MR !306, 2026-12-23: a finish job started 13 s after the run opened it).
+    Statuses count too, because any `fm claim` deletes the claims of a closed pane and such a run's claim can name the
+    old pane. Bad rows count as no sign of life, so one bad row cannot stop the caller."""
+    cid = card.get("id")
+    if not cid or card.get("s") == "done":
+        return False
+    d = read(path_for(items_file))
+    claims, status = d.get("claims"), d.get("status")
+    st = status.get(cid) if isinstance(status, dict) else None
+    seen = [_ms(card.get("beat")), _ms(st.get("ts")) if isinstance(st, dict) else 0]
+    for c in claims if isinstance(claims, list) else []:
+        if isinstance(c, dict) and c.get("card") == cid:
+            seen += [_ms(c.get("ts")), _ms(c.get("renewed"))]
+    last = max(seen)
+    ended = receipt_ms(os.path.join(os.path.dirname(items_file), "receipts"), cid) or 0
+    return last > ended and now - last <= TTL_MS
 
 
 def conflicts(live, card, resources):

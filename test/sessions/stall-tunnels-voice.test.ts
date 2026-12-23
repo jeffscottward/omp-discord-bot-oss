@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -231,28 +232,58 @@ describe("src/voice.ts, src/stopsync.ts, src/sandbox-cli.ts, src/selftest.ts", (
   });
 
   test("voice.transcribeFile reads warm unix socket reply when whisper server is running", async () => {
-    const sockPath = join(process.env.XDG_RUNTIME_DIR ?? "/tmp", "omp-whisper.sock");
-    // Only spin up a local mock socket if no real whisper server is already bound there
-    let mockSrv: ReturnType<typeof createServer> | null = null;
+    // Own runtime dir: the real one holds the live server's socket (card whisper-test-deletes-live-socket).
+    const oldRuntimeDir = process.env.XDG_RUNTIME_DIR;
+    const runtimeDir = mkdtempSync(join(tmpdir(), "whisper-"));
+    const requests: string[] = [];
+    const mockSrv = createServer((s) => {
+      s.on("data", (d) => {
+        requests.push(d.toString());
+        s.end(JSON.stringify({ text: "hello from warm whisper" }));
+      });
+    });
     try {
-      mockSrv = createServer((s) => {
-        s.on("data", () => {
-          s.end(JSON.stringify({ text: "hello from warm whisper" }));
-        });
-      });
-      await new Promise<void>((resolve, reject) => {
-        mockSrv!.once("error", reject);
-        mockSrv!.listen(sockPath, () => resolve());
-      });
-      const text = await transcribeFile("/tmp/fake.ogg");
-      expect(text).toBe("hello from warm whisper");
+      process.env.XDG_RUNTIME_DIR = runtimeDir;
+      await once(mockSrv.listen(join(runtimeDir, "omp-whisper.sock")), "listening");
+      expect(await transcribeFile("/tmp/fake.ogg")).toBe("hello from warm whisper");
+      expect(requests).toEqual(["/tmp/fake.ogg\n"]);
     } finally {
-      if (mockSrv) {
-        mockSrv.close();
-        rmSync(sockPath, { force: true });
-      }
+      if (oldRuntimeDir === undefined) delete process.env.XDG_RUNTIME_DIR;
+      else process.env.XDG_RUNTIME_DIR = oldRuntimeDir;
+      mockSrv.close();
+      rmSync(runtimeDir, { recursive: true, force: true });
     }
   });
+
+  // The decoy stands in for the live server. It answers, so in a regression the child run fails on the text and does
+  // not start the `uv` fallback (a 2.5 GB environment).
+  test("the whisper mock test never touches a socket that already exists", async () => {
+    const runtimeDir = mkdtempSync(join(tmpdir(), "whisper-live-"));
+    const sockPath = join(runtimeDir, "omp-whisper.sock");
+    let connections = 0;
+    const decoy = createServer((s) => {
+      connections++;
+      s.on("data", () => s.end(JSON.stringify({ text: "decoy" })));
+    });
+    try {
+      await once(decoy.listen(sockPath), "listening");
+      const child = Bun.spawn([process.execPath, "test", "./test/sessions/stall-tunnels-voice.test.ts", "-t", "reads warm unix socket reply"], {
+        cwd: join(import.meta.dir, "..", ".."),
+        env: { ...process.env, XDG_RUNTIME_DIR: runtimeDir },
+        stdout: "ignore",
+        stderr: "pipe",
+        timeout: 20_000,
+      });
+      const [stderr, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+      expect(existsSync(sockPath)).toBe(true);
+      expect(connections).toBe(0);
+      expect(stderr).toContain("1 pass");
+      expect(code).toBe(0);
+    } finally {
+      decoy.close();
+      rmSync(runtimeDir, { recursive: true, force: true });
+    }
+  }, 30_000);
 
   test("stopsync cardsForPane, stopCardById, and stopCardsForPane validate ids and invoke fm stop", async () => {
     expect(cardsForPane([{ id: "c1", s: "running", job: "w1:p2" }, { id: "c2", s: "done", job: "w1:p2" }], [], "w1:p2")).toEqual(["c1"]);

@@ -474,6 +474,15 @@ def lane_paused(lane, now_ms=None, *, deps):
     import fm_boat
     return not fm_boat.boat_claude_open(now)[0]
 
+def boat_claude_wait(model, now_ms=None, *, deps):
+    """Why a Boat start with this lane model would exit at once, else None: a Claude model while the Boat Claude token
+    waits for its refresh (card fix-boat-refresh-wait-phantom-starts). `model` is the lane model: None = a rig start."""
+    import fm_boat
+    if not fm_boat.is_claude_model(model):
+        return None
+    wait = fm_boat.boat_claude_refresh_wait(deps._now_ms() if now_ms is None else now_ms)
+    return f"Boat Claude {wait}" if wait else None
+
 def row_lane_model(r, conf=None, by_id=None, *, deps):
     """The lane model of a queue or reservation row: its saved laneModel, else worked out from model/boat/cwd/card."""
     if "laneModel" in r:
@@ -798,4 +807,4 @@ def _abort_started_moved(args, tab, pane, p=None, wt_created=False, boat_launche
     print(why, file=sys.stderr)
 
 _PURE_EXPORTS = ('_STALE_PLANNED_QUIET_S', 'NEON_DEFAULTS', 'CLAUDE_ONLY_RE', 'EXIT_MOVED', 'EXIT_DUPLICATE', 'EXIT_CLAIMED', 'EXIT_ARCHIVED', 'EXIT_BOAT_ONLY', 'EXIT_FRESH_CAP', 'EXIT_DISK_LOW', 'FRESH_ATTEMPT_CAP', 'TAGS_LINE')
-_STATEFUL_EXPORTS = ('_job_ctx', 'panes_mod', 'disk_mod', 'pane_pi', 'pane_fg', 'plain_shell', 'dead_pane', 'pane_busy', 'pane_working', '_pane_last_active_ms', '_is_abandoned_planned_pane', 'dead_tab', 'live_slots', '_live_worker_panes', '_pid_alive', 'reservations', 'apply_neon_overrides', 'neon_conf', 'is_neon', 'is_boat_claude', 'lane_of', 'boat_stack_cap', 'neon_cap', 'boat_claude_cap', 'lane_cap', 'boat_tabs', 'mac_tabs', 'held_lane', 'lane_split', 'live_lane_counts', 'neon_eligible', 'spill_models', 'lane_model', 'lane_paused', 'row_lane_model', 'lane_rows', 'own_ci_slot', '_write_reserved', 'release_slot', '_card_is_done', '_drop_queued', '_cleanup_worktree', 'boat_only_gate', 'coord_mod', 'claim_holder', 'card_live_job', 'coord_guard', 'task_tags', '_release_claims', 'unclaim_if_not_started', '_abort_started_moved')
+_STATEFUL_EXPORTS = ('_job_ctx', 'panes_mod', 'disk_mod', 'pane_pi', 'pane_fg', 'plain_shell', 'dead_pane', 'pane_busy', 'pane_working', '_pane_last_active_ms', '_is_abandoned_planned_pane', 'dead_tab', 'live_slots', '_live_worker_panes', '_pid_alive', 'reservations', 'apply_neon_overrides', 'neon_conf', 'is_neon', 'is_boat_claude', 'lane_of', 'boat_stack_cap', 'neon_cap', 'boat_claude_cap', 'lane_cap', 'boat_tabs', 'mac_tabs', 'held_lane', 'lane_split', 'live_lane_counts', 'neon_eligible', 'spill_models', 'lane_model', 'lane_paused', 'boat_claude_wait', 'row_lane_model', 'lane_rows', 'own_ci_slot', '_write_reserved', 'release_slot', '_card_is_done', '_drop_queued', '_cleanup_worktree', 'boat_only_gate', 'coord_mod', 'claim_holder', 'card_live_job', 'coord_guard', 'task_tags', '_release_claims', 'unclaim_if_not_started', '_abort_started_moved')

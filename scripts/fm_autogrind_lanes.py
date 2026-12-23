@@ -357,8 +357,8 @@ def boat_claude_lane_open(conf, now_ms=None, dry_run=True, usage=None, *, deps):
     st = deps.SP._json(getattr(deps, "fm_boat", fm_boat).BOAT_CLAUDE_LANE, {}) or {}
     if ok or dry_run or now - int(st.get("recheckMs") or 0) < int(conf.get("neonProbeOkMin") or 15) * 60_000:
         return ok, why
-    if str(st.get("why") or "").startswith("login:"):
-        return ok, why  # a login failure pause (fm-boat-worker) is no quota question: usage would wrongly lift it
+    if str(st.get("why") or "").startswith(("login:", "refresh-wait:")):
+        return ok, why  # a login failure or token refresh pause (fm-boat-worker) is no quota question
     getattr(deps, "fm_boat", fm_boat).boat_claude_mark_recheck(now)
     try:
         got, uwhy = (usage or getattr(deps, "_boat_claude_live_usage", lambda *_a, **_kw: _boat_claude_live_usage(*_a, deps=deps, **_kw)))(conf["boatClaudeModel"])
@@ -545,6 +545,11 @@ def neon_lane_open(conf, dry_run=False, probe=None, now_ms=None, quota=None, ant
         return False, "no neonModel"
     group = getattr(deps, "fm_agquota", fm_agquota).model_group(model)
     now = now_ms if now_ms is not None else deps.SP._now_ms()
+    if group == getattr(deps, "fm_agquota", fm_agquota).ANTHROPIC:
+        # A Claude quota read cannot lift this: the token needs a refresh that live Boat sandboxes block.
+        wait = getattr(deps, "fm_boat", fm_boat).boat_claude_refresh_wait(now)
+        if wait:
+            return False, f"paused: {wait}"[:200]
     st = deps.SP._json(deps.NEON_PAUSE, {}) or {}
     if now < getattr(deps, "fm_agquota", fm_agquota).pause_until(st, group):
         why = f"paused: {getattr(deps, "fm_agquota", fm_agquota).pause_why(st, group)}"[:200]

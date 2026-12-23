@@ -2346,12 +2346,16 @@ class IngestInstallHardeningAndBrokerTests(Fixture):
         self.assertIn("not found in trusted origin mirror", err)
 
         # 3. Happy path (c2, enable=False): check env file (no pnpm_config_store_dir/PNPM_HOME/XDG_DATA_HOME), host files, systemctl.
+        # A writable worktree that pins pnpm 10 puts the npm_config_* store names in the job env; Phase 1 must drop them too.
+        pnpm10_wt = os.path.dirname(_touch(os.path.join(self.tmp, "pnpm10-wt", "package.json"), '{"packageManager": "pnpm@10.34.5"}'))
+        broker.info["job_writable"].append(pnpm10_wt)
+        self.assertIn("npm_config_store_dir", fm_push_broker.build_broker_env(broker.info, base_env=broker.base_env))
         rc, _o, err = self._run_op(broker, {"op": "ingest-install", "repo": clone, "sha": c2, "enable": False})
         self.assertEqual(rc, 0, err)
         self.assertEqual(len(captured_phase1), 1)
         b_env = captured_phase1[0]["broker_env"]
         assert isinstance(b_env, dict)
-        for absent in ("pnpm_config_store_dir", "pnpm_config_state_dir", "pnpm_config_package_import_method", "pnpm_config_manage_package_manager_versions", "PNPM_HOME", "XDG_DATA_HOME"):
+        for absent in ("pnpm_config_store_dir", "pnpm_config_state_dir", "pnpm_config_package_import_method", "pnpm_config_manage_package_manager_versions", *fm_isolate.PNPM10_CACHE_ENV, "PNPM_HOME", "XDG_DATA_HOME"):
             self.assertNotIn(absent, b_env)
         self.assertEqual(b_env.get("HUSKY"), "0")
         self.assertEqual(b_env.get("UV_LINK_MODE"), "copy")
@@ -2978,15 +2982,24 @@ class FirstmateDashboardHostOpTests(Fixture):
                 "service-deploy", [common],
                 npm_ci_runner=fake_npm, dashboard_deploy_runner=fake_deploy, systemctl_runner=fake_sc,
             )
+            # A pnpm 10 worktree in the job adds npm_config_* names that npm warns about; `npm ci` must not get them.
+            pnpm10_wt = os.path.dirname(_touch(os.path.join(self.tmp, "pnpm10-wt", "package.json"), '{"packageManager": "pnpm@10.34.5"}'))
+            broker.info["job_writable"] = [pnpm10_wt]
             rc, out, err = _send_broker_req(broker, {"op": "firstmate-dashboard-deploy", "repo": clone})
             self.assertEqual(rc, 0, out + err)
             self.assertIn("ActiveState=active", out)
             self.assertEqual(len(npm_calls), 1)
+            self.assertIn("npm_config_store_dir", fm_push_broker.build_broker_env(broker.info, base_env=broker.base_env))
+            # Host deploy: no pnpm home or store that jobs can write.
+            job_pnpm = {*fm_isolate.PNPM10_CACHE_ENV, "PNPM_HOME", "pnpm_config_store_dir", "pnpm_config_state_dir",
+                        "pnpm_config_package_import_method"}
+            self.assertFalse(job_pnpm & set(npm_calls[0]["broker_env"]))
             self.assertIn("--ignore-scripts", npm_calls[0]["cmd"])
             self.assertEqual(len(p1_calls), 1)
 
             # Assert Phase 1 confinement invariants.
             p1 = p1_calls[0]
+            self.assertFalse(job_pnpm & set(p1["broker_env"]))
             self.assertTrue(p1["private_network"])
             sd_argv = p1["sd_argv"]
             self.assertIn("PrivateNetwork=yes", sd_argv)

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Tests for the host-only release store (card bwrap-elevated-profile-release-store)."""
+import json
 import os
 import sys
 import tempfile
@@ -108,6 +109,85 @@ class ReleaseStoreTest(unittest.TestCase):
         rs.sync_card(self.card(autostart=None))
         self.assertFalse(rs.is_released("c1", "service-deploy"))
 
+    def test_clearing_autostart_records_the_hold_time(self):
+        self.assertEqual(rs.held_at("c1"), 0)
+        rs.sync_card(self.card(autostart=None), grant_ok=False)  # `fm field risk` on an unreleased card is no hold
+        self.assertEqual(rs.held_at("c1"), 0)
+        with mock.patch.object(rs.time, "time", return_value=5.5):
+            rs.sync_card(self.card(autostart=None))
+        self.assertEqual(rs.held_at("c1"), 5500)
+        with mock.patch.object(rs.time, "time", return_value=6), mock.patch("builtins.print"):
+            self.assertEqual(rs.main(["revoke", "c1"]), 0)
+        self.assertEqual(rs.held_at("c1"), 6000)
+        os.chmod(os.path.join(self.dir, "c1.held"), 0o666)  # not trusted: every pick is held
+        self.assertEqual(rs.held_at("c1"), float("inf"))
+        with mock.patch.dict(os.environ, {"FM_ISOLATE_ACTIVE": "1"}):
+            self.assertIn("NOT written", rs.sync_card(self.card(id="c2", autostart=None)))
+        self.assertEqual(rs.held_at("c2"), 0)
+
+    def test_granted_at_is_the_time_of_a_trusted_record(self):
+        self.assertEqual(rs.granted_at("c1"), 0)
+        with mock.patch.object(rs.time, "time", return_value=5.5):
+            p = rs.grant("c1", "service-deploy")
+        self.assertEqual(rs.granted_at("c1"), 5999)
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump({"card": "c1", "profile": "service-deploy", "at": "x"}, f)
+        self.assertEqual(rs.granted_at("c1"), 0)
+        self.assertTrue(rs.is_released("c1", "service-deploy"))
+        rs.revoke("c1")
+        self.assertEqual(rs.granted_at("c1"), 0)
+
+    def test_risk_change_that_drops_a_release_is_a_hold(self):
+        rs.set_host_risk("c1", "service-deploy")
+        rs.sync_card(self.card())
+        self.assertEqual(rs.held_at("c1"), 0)
+        with mock.patch.object(rs.time, "time", return_value=7):
+            rs.sync_card(self.card(risk="code"), grant_ok=False)
+        self.assertEqual(rs.held_at("c1"), 7000)
+
+    def test_risk_change_without_autostart_holds_the_used_pick(self):
+        # A sandboxed job cleared autostart, so the record is still there. A host `fm field risk` drops the record: picks
+        # up to its grant time stay used, and a newer pick (one that autogrind is applying or retries) still counts.
+        off = self.card(autostart=None)
+        with mock.patch.object(rs.time, "time", return_value=5.5):
+            rs.grant("c1", "service-deploy")
+        with mock.patch.object(rs.time, "time", return_value=9):
+            rs.sync_card(off, grant_ok=False)
+            self.assertFalse(rs.is_released("c1", "service-deploy"))
+            self.assertEqual(rs.held_at("c1"), 5999)
+            rs.sync_card(off, grant_ok=False)  # nothing left to drop: the time stays
+            self.assertEqual(rs.held_at("c1"), 5999)
+
+    def test_hold_at_the_grant_time_never_moves_a_later_hold_back(self):
+        with mock.patch.object(rs.time, "time", return_value=20):
+            rs.hold("c1")
+        with mock.patch.object(rs.time, "time", return_value=5):
+            rs.grant("c1", "service-deploy")
+        rs.sync_card(self.card(autostart=None), grant_ok=False)
+        self.assertEqual(rs.held_at("c1"), 20000)
+        os.chmod(os.path.join(self.dir, "c1.held"), 0o666)  # not trusted: every pick stays held
+        rs.grant("c1", "service-deploy")
+        rs.sync_card(self.card(autostart=None), grant_ok=False)
+        self.assertEqual(rs.held_at("c1"), float("inf"))
+
+    def test_record_stays_when_the_hold_cannot_be_written(self):
+        rs.grant("c1", "service-deploy")
+        off = self.card(autostart=None)
+        with mock.patch.object(rs, "_write_marker", side_effect=OSError("disk full")):
+            self.assertIn("NOT written", rs.sync_card(off, grant_ok=False))
+        self.assertGreater(rs.granted_at("c1"), 0)  # the used pick stays used, and the next run repairs it
+        rs.sync_card(off, grant_ok=False)
+        self.assertFalse(rs.is_released("c1", "service-deploy"))
+        self.assertGreater(rs.held_at("c1"), 0)
+
+    def test_dropped_record_without_a_grant_time_holds_from_now(self):
+        p = rs.grant("c1", "service-deploy")
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump({"card": "c1", "profile": "service-deploy", "at": "x"}, f)
+        with mock.patch.object(rs.time, "time", return_value=9):
+            rs.sync_card(self.card(autostart=None), grant_ok=False)
+        self.assertEqual(rs.held_at("c1"), 9000)
+
     def test_symlink_and_foreign_records_rejected(self):
         os.makedirs(self.dir, mode=0o700)
         real = os.path.join(self.tmp, "real.json")
@@ -203,6 +283,20 @@ class FmCliTest(unittest.TestCase):
         self.assertFalse(os.path.exists(rel.replace("c1.", "c2.")), "task-line risk granted")
         fm_run("field", "c2", "autostart", "1")
         self.assertFalse(os.path.exists(rel.replace("c1.", "c2.")), "task-line risk granted on a later autostart")
+        # A job clears autostart in items.json, then the host runs `fm field risk`: the hold is the grant time.
+        fm_run("field", "c1", "autostart", "1")
+        with open(rel, encoding="utf-8") as f:
+            granted = json.load(f)["at"]
+        d = json.load(open(items))
+        d["items"][0].pop("autostart")
+        json.dump(d, open(items, "w"))
+        held = os.path.join(os.path.dirname(rel), "c1.held")
+        os.unlink(held)  # written by the `autostart -` runs above
+        r = fm_run("field", "c1", "risk", "service-deploy")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(os.path.exists(rel))
+        with open(held, encoding="utf-8") as f:
+            self.assertEqual(int(f.read()), granted * 1000 + 999)
         env["FM_ISOLATE_ACTIVE"] = "1"
         r = fm_run("field", "c1", "autostart", "1")
         self.assertFalse(os.path.exists(rel), "the sandbox must not grant")

@@ -438,3 +438,40 @@ test("status lines that only mention owner steps are not asks", () => {
   ])
     expect(gateOwnerQuestion(t).kind).not.toBe("none");
 });
+
+// Owner 2026-12-23: "After you pick that option:" plus two ordered steps became a "which one?" menu.
+describe("ordered steps after a time clause stay text", () => {
+  test("the reported reply gets no menu", () => {
+    const reply = [
+      "When you have 5 free minutes, open the [Katamari retry menu](https://discord.com/channels/1/2/3) and pick **Send me the approval link now**.",
+      "",
+      "- 🗂️ **Card:** set to waiting, with the menu link and the exact retry command for the session that takes your answer.",
+      "",
+      "After you pick that option:",
+      "1. Open the npm link that arrives in <#1450000001056964608>. It lasts about 5 minutes.",
+      "2. Tick **Do not challenge for the next 5 minutes** and approve, so one tap should cover all 9.",
+    ].join("\n");
+    expect(gateOwnerQuestion(reply).kind).toBe("none");
+  });
+  test("other step leads get no menu", () => {
+    for (const lead of ["Once you pick it:", "When you've chosen an option:", "**After you choose that option:**", "The link is live. After you pick that option:", "After you pick one:", "**After you pick one:**", "Once you've approved the prompt:"])
+      expect(gateOwnerQuestion(`${lead}\n1. Open the page\n2. Tap Save`).kind).toBe("none");
+  });
+  test("real choices keep their menu", () => {
+    for (const lead of ["You can pick one of:", "Once you are ready, pick one:", "When you pick one of these options:", "After you approve, choose either:", "When you're back — pick a theme:", "When you're ready - choose:", "When you have a minute pick a theme:", "Once you've approved - pick a theme:", "When you approve (pick one):"])
+      expect(menuOf(`${lead}\n1. Ship today\n2. Wait until Monday`).g.options.slice(0, 2)).toEqual(["Ship today", "Wait until Monday"]);
+    expect(menuOf("After you pick that option:\n1. Ship today, or\n2. Wait until Monday\n\nWhich do you prefer?").g.options).toContain("Ship today");
+    expect(menuOf("After you pick that option:\n1. Ship today\n2. Wait until Monday\n\nWhich do you prefer?").g.options).toContain("Ship today");
+  });
+  test("a yes/no question after the steps gets Yes/No, not the steps", () => {
+    const { g } = menuOf("After you pick that option:\n1. Open the page\n2. Tap Save\n\nShould I send the link now?");
+    expect(g.options).toEqual([YES_OPTION, NO_OPTION, OTHER_OPTION]);
+  });
+  test("that yes/no question is kept when more text follows", () => {
+    for (const q of ["Should I send the link now?", "Can I start?"]) {
+      const { g } = menuOf(`After you pick that option:\n1. Open the page\n2. Tap Save\n\n${q}\n\nNotes:\n- a\n- b\n- c\n- d\n- e`);
+      expect(g.question).toBe(q);
+      expect(g.options).toEqual([YES_OPTION, NO_OPTION, OTHER_OPTION]);
+    }
+  });
+});

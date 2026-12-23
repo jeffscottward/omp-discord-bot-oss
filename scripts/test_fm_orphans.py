@@ -217,6 +217,58 @@ class E2E(unittest.TestCase):
         self.run_heal()
         self.assertNotIn("orphan-pr-vertex-research-public-220", self.ids())
 
+    def test_live_claim_owns_partial_card(self):
+        """MR !306 (2026-12-23): a Discord run took over an ended pane job, so `job` was empty while it held the branch claim."""
+        env_coord = os.path.join(self.d, "coord.json")
+        self.env["FM_COORD"] = env_coord
+        now = int(time.time() * 1000)
+        old = now - 31 * 60_000
+        d = json.load(open(self.items))
+        own = next(i for i in d["items"] if i["id"] == "e2e-own-open")
+        own["s"] = "partial"
+        json.dump(d, open(self.items, "w"))
+        rcpt = os.path.join(self.d, "receipts", "e2e-own-open.json")
+        orphan = "orphan-pr-omp-discord-bot-77"
+
+        def coord(card, ts, status_ts=None):
+            st = {card: {"line": "CI running", "ts": status_ts, "pane": ""}} if status_ts else {}
+            json.dump({"claims": [{"resource": "branch:omp-discord-bot:ws/x", "card": card, "pane": "wB:p1", "ts": ts, "renewed": ts}],
+                       "status": st, "waits": []}, open(env_coord, "w"))
+
+        json.dump({"card": "e2e-own-open", "result": "blocked", "tsMs": old - 1, "summary": "waits", "q": "x"}, open(rcpt, "w"))
+        coord("e2e-own-open", now)  # fresh claim, older blocked receipt
+        self.run_heal()
+        self.assertNotIn(orphan, self.ids())
+        coord("e2e-own-open", old, now)  # old claim, fresh board status
+        self.run_heal()
+        self.assertNotIn(orphan, self.ids())
+        coord("e2e-merged", old, None)  # the claim was deleted (its old pane closed), the status stays
+        c = json.load(open(env_coord)); c["status"] = {"e2e-own-open": {"line": "CI", "ts": now, "pane": ""}}
+        json.dump(c, open(env_coord, "w"))
+        self.run_heal()
+        self.assertNotIn(orphan, self.ids())
+        for case, setup in (("another card's claim", lambda: coord("e2e-merged", now)),
+                            ("expired claim", lambda: coord("e2e-own-open", old)),
+                            ("bad claim row", lambda: coord("e2e-own-open", "abc"))):
+            with self.subTest(case):
+                json.dump(d, open(self.items, "w"))
+                setup()
+                self.run_heal()
+                self.assertIn(orphan, self.ids())
+        with self.subTest("receipt after the claim"):
+            json.dump(d, open(self.items, "w"))
+            coord("e2e-own-open", now - 60_000)
+            json.dump({"card": "e2e-own-open", "result": "blocked", "tsMs": now, "summary": "waits", "q": "x"}, open(rcpt, "w"))
+            self.run_heal()
+            self.assertIn(orphan, self.ids())
+        with self.subTest("done card with a leftover claim"):
+            own["s"] = "done"
+            json.dump(d, open(self.items, "w"))
+            coord("e2e-own-open", now)
+            os.unlink(rcpt)
+            self.run_heal()
+            self.assertIn(orphan, self.ids())
+
     def fm(self, *args):
         return subprocess.run([os.path.join(KIT, "fm"), *args], env=self.env, capture_output=True, text=True, timeout=60)
 

@@ -3164,6 +3164,120 @@ class TestLaneAutoGroupSwitch(unittest.TestCase):
             self.assertFalse(sp.lane_paused("neon", now_ms=sp._now_ms() + 700_000))  # Gemini reset passed
             self.assertFalse(sp.lane_paused("claude"))
 
+    def test_refresh_wait_holds_claude_boat_starts_until_the_login_is_usable(self):
+        """Card fix-boat-refresh-wait-phantom-starts: after a worker recorded a refresh wait, no Claude Boat start
+        happens while the login still needs the refresh, also after the pause time, a limit pause or a lift."""
+        claude = "anthropic/claude-opus-5-6"
+        sp = _load_script("fm-spawn")
+        with tempfile.TemporaryDirectory() as td:
+            ag = self._ag(td)
+            ag.HOME = td
+            prof = os.path.join(td, ".omp", "profiles", fm_boat.BOAT_CLAUDE_PROFILE, "agent")
+            os.makedirs(prof)
+            open(os.path.join(prof, "agent.db"), "w").close()
+            with mock.patch.object(fm_boat, "BOAT_CLAUDE_LANE", os.path.join(td, "boat-claude-lane.json")):
+                now = sp._now_ms()
+                one = dict(ag.DEFAULTS, neonModel=claude, neonModels=None)
+                two = dict(ag.DEFAULTS, neonModel=claude, neonModels=[claude, self.GEM])
+                with mock.patch.object(fm_boat, "claude_refresh_blocked", side_effect=AssertionError("login read")):
+                    self.assertTrue(ag.neon_lane_pick(dict(one), True, now_ms=now)[0])  # no record: login untouched
+                    self.assertIsNone(sp.boat_claude_wait(claude))
+                # The worker's pause ran out a minute ago, but the login is still blocked.
+                fm_boat.pause_boat_claude(now - 60_000, "refresh-wait: busy", now - 16 * 60_000)
+                with mock.patch.object(fm_boat, "claude_refresh_blocked", return_value="token still in use"):
+                    ok, why, _ = ag.neon_lane_pick(dict(one), True, now_ms=now)
+                    self.assertFalse(ok)
+                    self.assertIn("refresh-wait: token still in use", why)
+                    self.assertIn("token still in use", sp.boat_claude_wait(claude))
+                    self.assertIsNone(sp.boat_claude_wait(self.GEM))  # a non-Claude model needs no token
+                    self.assertIsNone(sp.boat_claude_wait(None))  # a rig start
+                    ok, why, _ = ag.neon_lane_pick(two, True, now_ms=now)  # the other lane model still starts
+                    self.assertTrue(ok, why)
+                    self.assertEqual(two["neonModel"], self.GEM)
+                    # A running limit pause, a lift and a rejected refresh-wait write all keep the record.
+                    fm_boat.pause_boat_claude(now + 3600_000, "limit: 429", now)
+                    self.assertIsNotNone(sp.boat_claude_wait(claude))
+                    fm_boat.boat_claude_unpause(now + 1, "usage recheck")
+                    self.assertIsNotNone(sp.boat_claude_wait(claude))
+                    os.remove(fm_boat.BOAT_CLAUDE_LANE)
+                    fm_boat.pause_boat_claude(now + 3600_000, "limit: 429", now)
+                    self.assertFalse(fm_boat.pause_boat_claude(now + 900_000, "refresh-wait: busy", now))
+                    self.assertIsNotNone(sp.boat_claude_wait(claude))
+                    self.assertTrue(json.load(open(fm_boat.BOAT_CLAUDE_LANE))["why"].startswith("limit:"))
+                with mock.patch.object(fm_boat, "claude_refresh_blocked", return_value=None):
+                    self.assertTrue(ag.neon_lane_pick(dict(one), True, now_ms=now)[0])
+                    self.assertIsNone(sp.boat_claude_wait(claude))
+                # One sandbox lifetime later the record no longer reads the login.
+                with mock.patch.object(fm_boat, "claude_refresh_blocked", side_effect=AssertionError("login read")):
+                    self.assertIsNone(fm_boat.boat_claude_refresh_wait(now + 6 * 3600_000))
+                # A quota read with a usable account must not lift a running refresh-wait pause.
+                os.remove(fm_boat.BOAT_CLAUDE_LANE)
+                fm_boat.pause_boat_claude(now + 600_000, "refresh-wait: busy", now)
+                ok, why = ag.boat_claude_lane_open({"boatClaudeModel": claude}, now + 1, dry_run=False,
+                                                   usage=lambda _m: ((3, 3, None), "ok"))
+                self.assertFalse(ok, why)
+
+    def test_refresh_wait_queues_direct_and_queued_claude_boat_starts(self):
+        claude = "anthropic/claude-opus-5-6"
+        sp = _load_script("fm-spawn")
+        with tempfile.TemporaryDirectory() as td:
+            conf = {"neonModel": claude, "neonModels": [claude]}
+            tfile = os.path.join(td, "task.md")
+            with open(tfile, "w", encoding="utf-8") as f:
+                f.write("Flow: full\n\n## Acceptance check\n- ok\n")
+            row = {"id": "q1", "card": "c1", "stack": "vertex", "cwd": td, "task": tfile, "boat": "auto",
+                   "model": claude, "label": "c1", "workspace": "wB"}
+            sp.QUEUE = os.path.join(td, "queued.jsonl")
+            with open(sp.QUEUE, "w", encoding="utf-8") as f:
+                f.write(json.dumps(row) + "\n")
+            sp.neon_conf = lambda *a: conf
+            sp.lane_model = lambda *a, **k: (claude, claude)  # a Boat-routable card
+            sp.lane_paused = lambda lane: False
+            sp.stack_caps = lambda: {"vertex": 2}
+            sp.panes = lambda: []
+            sp.card_list = lambda: [{"id": "c1", "s": "planned", "stack": "vertex", "risk": "code"}]
+            sp.reservations = lambda stack=None, skip_qid=None: []
+            sp.live_slots = lambda stack, ps, cs, why=None: {}
+            sp.slots_lock = lambda: contextlib.nullcontext()
+            sp.tab_cap = lambda ws, ps=None: None
+            sp.queued_claims_held = lambda r, c, p: None
+            sp.maint_pause = lambda: None
+            sp.boat_tabs = lambda: set()
+
+            def run():
+                out = io.StringIO()
+                args = argparse.Namespace(card="c1", model=claude, boat="auto", cwd=td, label="c1", task=tfile, failure_note=None, fresh_attempt=False,
+                                          keep_tests=False, no_worktree=False, prior_branch=None, queue_alerted=False,
+                                          queue_spilled_from=None,
+                                          queue_id=None, queue_attempts=0, queue_ts=0, dry_run=True, stack="vertex", handoff=False,
+                                          slug=None, base=None, allow_low_disk=False, boat_only=False, rig_need=None, mac_overflow=None)
+                with contextlib.redirect_stdout(out):
+                    sp.read_jsonl = lambda p: []  # the direct start: nothing queued yet
+                    rc = sp.cap_check(args, "vertex", "wB", repo_cwd=td, task_text="Flow: full\n")
+                    sp.read_jsonl = lambda p: [row] if p == sp.QUEUE else []
+                    sp.drain_queue(dry_run=True)
+                return rc, out.getvalue()
+
+            with mock.patch.object(fm_boat, "BOAT_CLAUDE_LANE", os.path.join(td, "boat-claude-lane.json")):
+                fm_boat.pause_boat_claude(sp._now_ms() + 600_000, "refresh-wait: busy", sp._now_ms())
+                with mock.patch.object(fm_boat, "claude_refresh_blocked", return_value="token still in use"):
+                    rc, out = run()
+                self.assertIsNotNone(rc)  # queued, not started
+                self.assertIn("waits: Boat Claude refresh-wait: token still in use", out)
+                self.assertNotIn("DRY would start queued c1", out)
+                with mock.patch.object(fm_boat, "claude_refresh_blocked", return_value=None):
+                    rc, out = run()
+                self.assertIsNone(rc, out)
+                self.assertIn("DRY would start queued c1", out)
+                # A Claude model outside neonModels counts in the rig lane, and still waits (no "no cap" start).
+                other = "anthropic/claude-fable-5-2"
+                sp.lane_model = lambda *a, **k: (other, other)
+                sp.stack_caps = lambda: {}
+                sp.own_ci_slot = lambda *a, **k: True
+                with mock.patch.object(fm_boat, "claude_refresh_blocked", return_value="token still in use"):
+                    rc, out = run()
+                self.assertIsNotNone(rc, out)
+
     def test_boat_claude_lane_pauses_only_while_every_account_is_used_up(self):
         with tempfile.TemporaryDirectory() as td:
             ag = self._ag(td)

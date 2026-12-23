@@ -404,6 +404,19 @@ def channel_text(label, card, stack, task, full=True, pane=None, rig_reason=None
         body = body[:1500].rstrip() + "\n…"
     return head + (f"\n{body}\n\n" if body else "") + f"Task file: `{task}`"
 
+def gave_card_back(card, pane, *, deps):
+    """True when the job's own worker already gave the card back and ended (card planned and no longer linked to the
+    pane, pane back at its plain shell): e.g. fm-boat-worker exits at once while the Claude token waits for a refresh.
+    Such a job needs no channel and no alert. Any doubt is False, so the alert goes out."""
+    if not card or not deps.PANE_ID.match(pane or ""):
+        return False
+    try:
+        c = json.loads(deps.run([deps.FM, "get", card], check=False).stdout or "")
+        return (c.get("s") == "planned" and pane not in str(c.get("job") or "")
+                and deps.plain_shell(pane))
+    except Exception:
+        return False
+
 def await_channel(args, *, deps):
     """Wait until the mirror lists the pane with a channel, then post the task text there."""
     pane, deadline = args.await_channel, time.time() + deps.CHANNEL_WAIT_S
@@ -411,6 +424,9 @@ def await_channel(args, *, deps):
     while not ch and time.time() < deadline:
         time.sleep(5 * deps.PAUSE)
         ch = _call(deps, "pane_channel", pane_channel, pane)
+    if not ch and args.task and _call(deps, "gave_card_back", gave_card_back, args.card, pane):
+        deps.log(f"channel: {pane} ({args.label}) ended and gave card {args.card} back; no channel, no alert")
+        return 0
     if not ch:
         ok, detail = _call(deps, "stack_fallback", stack_fallback, args, pane)
         deps.log(f"channel: no mirrored channel for {pane} ({args.label}) within {deps.CHANNEL_WAIT_S} s; "
@@ -830,4 +846,4 @@ def close_finished(args, *, deps):
     return 0
 
 _PURE_EXPORTS = ('BRIEF_PARTS', 'HERDR_ID', 'SPINNER', 'OPEN_OK', 'KEEP_LABELS', '_WAITER_ENV_KEYS')
-_STATEFUL_EXPORTS = ('workspaces', 'ws_tabs', 'live_tab_count', 'has_room', 'family', 'fam_key', 'place', 'tab_cap', 'ws_lock', '_wall_alert_fallback_path', '_write_wall_alert_state', '_load_wall_alert_state', 'wall_alert', 'brief_gaps', 'pick_stack', 'pane_channel', 'ensure_job_channel', 'open_ask_channels', 'post', 'omp_pane_of', 'notify_owner', 'stack_fallback', '_clean_rig_reason', 'channel_text', 'await_channel', 'adopted_update', '_seccomp_mode', '_systemd_waiter_cmd', 'start_waiter', 'adopt', 'adopt_all', '_norm', '_job_refs', '_spawn_cards', 'pane_idle', 'plan_close', 'close_finished')
+_STATEFUL_EXPORTS = ('workspaces', 'ws_tabs', 'live_tab_count', 'has_room', 'family', 'fam_key', 'place', 'tab_cap', 'ws_lock', '_wall_alert_fallback_path', '_write_wall_alert_state', '_load_wall_alert_state', 'wall_alert', 'brief_gaps', 'pick_stack', 'pane_channel', 'ensure_job_channel', 'open_ask_channels', 'post', 'omp_pane_of', 'notify_owner', 'stack_fallback', '_clean_rig_reason', 'channel_text', 'gave_card_back', 'await_channel', 'adopted_update', '_seccomp_mode', '_systemd_waiter_cmd', 'start_waiter', 'adopt', 'adopt_all', '_norm', '_job_refs', '_spawn_cards', 'pane_idle', 'plan_close', 'close_finished')

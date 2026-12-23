@@ -15,6 +15,7 @@ if os.path.isdir(_KIT_BIN) and _KIT_BIN not in sys.path:
     sys.path.append(_KIT_BIN)
 
 import fm_gates
+import fm_releasable
 import fm_release_store
 import fm_retarget
 import fm_start_policy
@@ -393,10 +394,17 @@ def _discord_msg_id(url, *, deps):
 # Card ingest-release-answer-to-autostart (2026-11-27): an owner menu pick of "Release" on a risk ingest-install card
 # becomes `fm field <id> autostart 1` here on the host. Only a verified pick counts: the asks.json set is bound to the
 # card (set.card), answered by a button pick (answerVia "pick"), not cancelled, the question not asked back, every
-# chosen option starts with "Release" and has no decline word, and the menu message is the card's q or src link.
+# chosen option starts with "Release" and has no decline word, and the menu message is the card's q or src link. With
+# no q on the card, a release menu counts too while the pick is the owner's last action (unlinked_release_picks). A pick older than the last host
+# `fm field <id> autostart -` never counts (fm_release_store.held_at): the owner took the release back. A pick older than
+# the host release record never counts again either (granted_at): that release used it.
 # A ▶️ Start press is never a release (it writes no asks.json answer, and a "Start" option does not match).
 # "Release", "Release (…)", "Release: …", "Release and rerun", "Release it/now/the card"; never "Release build" (review).
 _RELEASE_ANSWER = re.compile(r"(?i)^release(?:\s*$|\s*[(:—–-]|\s+(?:it|now|and|the\s+(?:card|install|job))\b)")
+
+_RELEASE_MENU_RULES = {"service-deploy": "svc-release", "ingest-install": "ingest-release"}  # profile -> fm_releasable rule
+
+_DASH_RELEASE_WALL = re.compile(r"(?m)^Blocked by `(svc-release|ingest-release)`:")
 
 INGEST_RELEASE_LEDGER = "ingest-releases.json"  # {card id: [applied menu message ids]} in STATE
 
@@ -435,19 +443,125 @@ def release_pick_menu_ids(path=None, *, deps):
     except (OSError, ValueError):
         return {}
     out = {}
+    store = getattr(deps, "fm_release_store", fm_release_store)
     for s, qid, mid in _call(deps, "_answered_questions", _answered_questions, d if isinstance(d, dict) else {}):
         cid = str(s.get("card") or "").strip()
         if not cid or s.get("answerVia") != "pick":
+            continue
+        at = _call(deps, "_decided_ms", _decided_ms, s)
+        if at and at <= max(store.held_at(cid), store.granted_at(cid)):
             continue
         texts = _call(deps, "_answer_texts", _answer_texts, (s.get("answers") or {}).get(qid))
         if texts and all(_call(deps, "_is_release_answer", _is_release_answer, t) for t in texts):
             out.setdefault(cid, set()).add(mid)
     return out
 
-def elevated_release_due(c, rel_ids, applied=None, *, deps):
+def _ms(v):
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
+
+def _decided_ms(s, *, deps):
+    """Epoch ms of the owner's answer to an asks.json set, 0 when there was none. A ✅ or a reply sets answeredAt and
+    leaves the menu open; a later button pick keeps that time and closes the set, so closedAt is the pick time of a set
+    closed with answers (src/ask/ask.ts answer())."""
+    closed = s.get("closedAt") if s.get("reason") == "closed" and s.get("answers") else 0
+    return max(_ms(s.get("answeredAt")), _ms(s.get("cancelledAt")), _ms(closed))
+
+def _release_menu_profile(cid, q, *, deps):
+    """The elevated profile that a Release on question q of card cid grants without a q/src link, or "". Only the two
+    menus that ask for exactly that release count: autogrind's releasable-card menu (question id bound to card and
+    rule) and the dashboard's "Ask me in Discord" menu (src/main/card-ask.ts: id da-..., wall named in the text)."""
+    qid = str(q.get("id") or "")
+    wall = _DASH_RELEASE_WALL.search(str(q.get("question") or "")) if qid.startswith("da-") else None
+    for prof, rule in _RELEASE_MENU_RULES.items():
+        if qid == fm_releasable._ask_qid(cid, rule) or (wall and wall.group(1) == rule):
+            return prof
+    return ""
+
+def _owner_ms(s, *, deps):
+    """Epoch ms of the owner's last action of any kind on asks.json set s, 0 when there was none. The bot records it as
+    `ownerAt` (src/ask/ask.ts). A set from before that field falls back to its answer and cancel times."""
+    if _ms(s.get("ownerAt")):
+        return s["ownerAt"]
+    if s.get("answerVia") in ("auto", "copy"):
+        return 0  # the bot wrote this answer
+    responded = s.get("responded")
+    return max([_call(deps, "_decided_ms", _decided_ms, s), *(_ms(r.get("at")) for r in (responded.values() if isinstance(responded, dict) else ())
+                                                             if isinstance(r, dict))])
+
+def unlinked_release_picks(path=None, cards=(), *, deps):
+    """Release picks that count without a q/src link (card autogrind-release-link-cleared: the bot clears an answered q
+    before autogrind reads it). Returns (current, replaced): current = {card: {profile: menu id}}, replaced =
+    {card: {menu ids}} of picks that no longer stand. The rule reads times, never answer text:
+    - the menu must ask for that profile (_release_menu_profile). "Release: start it" on a menu for another hold only
+      clears that hold;
+    - the pick must be the owner's last action on any menu of the card. Any later one, whatever it says, undoes the pick;
+    - a newer release menu undoes it too, or only pauses it while the owner has not touched that menu;
+    - a job's menu often does not name its card. So a menu that the card links or linked before (`asked`, written by fm)
+      counts as the card's menu, and another question link that the card got after the pick (`qAt`) undoes the pick."""
+    path = path or deps.ASKS_FILE
+    try:
+        with getattr(deps, "open", open)(path, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return {}, {}
+    d = d if isinstance(d, dict) else {}
+    picks, acts, asked = {}, {}, {}  # card -> [(ms, set no, profile, menu id)] / [(ms, set no)] / ms of its open release menu
+    linked = {}  # menu message id -> cards that link it, or linked it before (`asked`, written by fm)
+    for c in cards or ():
+        ids = (c or {}).get("asked")
+        for mid in {*(x for x in (ids if isinstance(ids, list) else ()) if isinstance(x, str)), *(_call(deps, "_discord_msg_id", _discord_msg_id, (c or {}).get(k)) for k in ("q", "src"))}:
+            linked.setdefault(str(mid), set()).add(str((c or {}).get("id") or ""))
+    rows = [*((True, x) for x in d.get("sets") or []), *((False, x) for x in d.get("closed") or [])]
+    for n, (is_open, s) in enumerate(rows):
+        if not isinstance(s, dict) or not isinstance(s.get("questions"), list):
+            continue
+        cid = str(s.get("card") or "").strip()
+        owner = _call(deps, "_owner_ms", _owner_ms, s)
+        mids = [*(s["messageIds"].values() if isinstance(s.get("messageIds"), dict) else ()), *(s["partIds"] if isinstance(s.get("partIds"), list) else ())]
+        for other in {x for mid in mids for x in linked.get(str(mid), ())} - {cid}:
+            acts.setdefault(other, []).append((owner, n))
+        if not cid:
+            continue
+        qs = [q if isinstance(q, dict) else {} for q in s["questions"]]
+        # Both release menus that count have exactly one question.
+        profile = _call(deps, "_release_menu_profile", _release_menu_profile, cid, qs[0]) if len(qs) == 1 else ""
+        if profile:
+            for _s, qid, mid in _call(deps, "_answered_questions", _answered_questions, {"closed": [s]}):
+                texts = _call(deps, "_answer_texts", _answer_texts, (s.get("answers") or {}).get(qid))
+                if texts and all(_call(deps, "_is_release_answer", _is_release_answer, t) for t in texts):
+                    at = _call(deps, "_decided_ms", _decided_ms, s)
+                    if s.get("answerVia") == "pick" and at:
+                        picks.setdefault(cid, []).append((at, n, profile, mid))
+                    elif s.get("answerVia") == "copy" and not owner:
+                        profile = None  # the bot's copy of the same Release in another channel is no new decision
+        if profile is None:
+            continue
+        acts.setdefault(cid, []).append((owner, n))
+        options = [o for q in qs for o in _call(deps, "_answer_texts", _answer_texts, q.get("options"))]
+        if profile or any(_RELEASE_ANSWER.match(_ANSWER_PREFIX.sub("", o).strip()) for o in options):
+            made = _ms(s.get("createdAt"))
+            if is_open and not owner:
+                asked[cid] = max(asked.get(cid, 0), made)
+            else:
+                acts[cid].append((made, n))
+    asked_at = {str((c or {}).get("id") or ""): _ms((c or {}).get("qAt")) for c in cards or ()}
+    current, replaced = {}, {}
+    for cid, found in picks.items():
+        acts[cid].append((asked_at.get(cid, 0), None))
+        for at, n, prof, mid in found:
+            # The pick's own menu counts as touched again only after the pick; any other menu also at the same ms.
+            if any(ms > at or (ms == at and m != n) for ms, m in acts[cid]):
+                replaced.setdefault(cid, set()).add(mid)
+            elif at > asked.get(cid, 0):
+                current[cid] = {prof: mid}
+    return current, replaced
+
+def elevated_release_due(c, rel_ids, applied=None, unlinked=None, *, deps):
     """The menu id of a verified Release pick on card c (risk in ELEVATED_PROFILES: ingest-install or service-deploy,
     not released, not done, menu linked as its q/src, not applied before), else None. `applied` = {card: [menu ids]}
-    already turned into autostart 1: a pick applies once, so `fm field <id> autostart -` after it holds the card again (review: no silent re-release)."""
+    already turned into autostart 1: a pick applies once, so `fm field <id> autostart -` after it holds the card again (review: no silent re-release).
+    `unlinked` (the current picks of unlinked_release_picks) also counts when the card has no q: the answered link was
+    cleared. A q that names another menu is an open question and still holds the pick."""
     if not isinstance(c, dict) or c.get("s") == "done":
         return None
     risk = str(c.get("risk") or "").strip().lower()
@@ -462,9 +576,110 @@ def elevated_release_due(c, rel_ids, applied=None, *, deps):
         mid = _call(deps, "_discord_msg_id", _discord_msg_id, c.get(k))
         if mid and mid in ids and mid not in done:
             return mid
+    if not _call(deps, "links", links, c.get("q")):
+        mid = ((unlinked or {}).get(cid) or {}).get(risk)
+        if mid and mid in ids and mid not in done:
+            return mid
     return None
 
+def _write_release_ledger(ledger_path, applied, *, deps):
+    """Write the once-only ledger. False (logged) when it cannot be written: the tick goes on for the other cards."""
+    try:
+        os.makedirs(os.path.dirname(ledger_path), exist_ok=True)
+        tmp = ledger_path + ".tmp"
+        with getattr(deps, "open", open)(tmp, "w", encoding="utf-8") as f:
+            json.dump(applied, f)
+        os.replace(tmp, ledger_path)
+        return True
+    except OSError as e:
+        print(f"autogrind: release ledger not written: {e}", file=sys.stderr)
+        return False
+
+def _spend_replaced_picks(cards, rel, replaced, applied, *, deps):
+    """Record in `applied` each pick that a later owner decision undid, so it stays undone when the bot drops the later
+    menu from asks.json, and each unused pick of a done card, so it does not release the card when that is reopened.
+    The picks of a card that is released already (`fm field <id> autostart 1` on the host came first) are used too: a
+    sandboxed job that clears autostart cannot write the take-back time (held_at), so an unused pick would release again.
+    On any other card, a pick still linked as q/src keeps its own rule. Returns [(card id, menu id)] added."""
+    store = getattr(deps, "fm_release_store", fm_release_store)
+    out = []
+    for c in cards or ():
+        cid = str((c or {}).get("id") or "")
+        linked = {_call(deps, "_discord_msg_id", _discord_msg_id, (c or {}).get(k)) for k in ("q", "src")}
+        old = set(replaced.get(cid) or ()) - linked
+        if (c or {}).get("s") == "done" or store.card_profile_released(c, str((c or {}).get("risk") or "").strip().lower()):
+            old |= set(rel.get(cid) or ())
+        for mid in sorted(old - set(applied.get(cid) or ())):
+            applied.setdefault(cid, []).append(mid)
+            out.append((cid, mid))
+    return out
+
 ingest_release_due = elevated_release_due
+
+def _apply_release(c, mid, *, deps):
+    """Release card c after the owner's pick on menu mid: host risk, autostart 1, then planned. False when a step failed."""
+    cid = c["id"]
+    risk = str(c.get("risk") or "").strip().lower()
+    try:
+        # RELEASE_STEP_ENV: a record of an older profile that these commands drop must not hold this pick (held_at), or a
+        # failed step could never be tried again.
+        store = getattr(deps, "fm_release_store", fm_release_store)
+        env = {**os.environ, store.RELEASE_STEP_ENV: "1"}
+        if store.host_risk(cid) != risk:
+            r = subprocess.run([deps.SP.FM, "field", cid, "risk", risk, "--expect", risk], capture_output=True, text=True,
+                               timeout=30, env=env)
+            if r.returncode != 0:  # for example the owner changed the risk since this tick read the card
+                print(f"autogrind: {cid}: Release pick seen, but fm field risk {risk} failed: "
+                      f"{(r.stderr or r.stdout).strip()[:200]}", file=sys.stderr)
+                return False
+        p = subprocess.run([deps.SP.FM, "field", cid, "autostart", "1"], capture_output=True, text=True, timeout=30, env=env)
+    except Exception as e:
+        print(f"autogrind: {cid}: fm field autostart 1 failed: {e}", file=sys.stderr)
+        return False
+    if p.returncode != 0:
+        print(f"autogrind: {cid}: Release pick seen, but fm field autostart 1 failed: "
+              f"{(p.stderr or p.stdout).strip()[:200]}", file=sys.stderr)
+        return False
+    # fm exits 0 also when the release record could not be written: try again. Not when the host changed the risk since
+    # the step above: the pick stays used, so a job that writes the old risk back cannot release the card with it.
+    if store.host_risk(cid) == risk and not store.is_released(cid, risk):
+        print(f"autogrind: {cid}: Release pick seen, but no release record: {(p.stderr or p.stdout).strip()[:200]}", file=sys.stderr)
+        return False
+    c["autostart"] = "1"
+    # Card autogrind-releasable-auto-check: when a Release pick answers this card's active menu on a
+    # waiting/partial card (no live job, no different open q), clear the answered q/action and return
+    # it to planned so it launches on this tick. Never clobber an unrelated open owner question/action.
+    q_mid = _call(deps, "_discord_msg_id", _discord_msg_id, c.get("q"))
+    same_q = (q_mid == mid)
+    other_q = bool(c.get("q")) and not same_q
+    if c.get("s") in ("waiting", "partial") and not _call(deps, "links", links, c.get("job")) and not other_q:
+        try:
+            rs = subprocess.run(
+                [deps.SP.FM, "set", cid, "planned",
+                 ((str(c.get("n") or "").strip() + " [autogrind: owner Release pick -> planned]").strip()[-560:]),
+                 "--from", "waiting,partial"],
+                capture_output=True, text=True, timeout=30,
+            )
+            if rs.returncode != 0:
+                print(f"autogrind: {cid}: release transition to planned failed: {(rs.stderr or rs.stdout).strip()[:160]}", file=sys.stderr)
+                return False
+            c["s"] = "planned"
+            if same_q:
+                rq = subprocess.run([deps.SP.FM, "q", cid, "-"], capture_output=True, text=True, timeout=30)
+                if rq.returncode != 0:
+                    print(f"autogrind: {cid}: clearing answered q failed: {(rq.stderr or rq.stdout).strip()[:160]}", file=sys.stderr)
+                    return False
+                c.pop("q", None)
+            if c.get("action") and (same_q or "releasable-card menu" in str(c.get("action") or "")):
+                ra = subprocess.run([deps.SP.FM, "action", cid, "-"], capture_output=True, text=True, timeout=30)
+                if ra.returncode != 0:
+                    print(f"autogrind: {cid}: clearing answered action failed: {(ra.stderr or ra.stdout).strip()[:160]}", file=sys.stderr)
+                    return False
+                c.pop("action", None)
+        except Exception as e:  # noqa: BLE001
+            print(f"autogrind: {cid}: release transition to planned failed: {e}", file=sys.stderr)
+            return False
+    return True
 
 def apply_releases(cards, dry_run=False, path=None, ledger_path=None, *, deps):
     """Set `autostart 1` on every card with a due Release pick (elevated_release_due) and record the pick in the
@@ -475,65 +690,30 @@ def apply_releases(cards, dry_run=False, path=None, ledger_path=None, *, deps):
     ledger_path = ledger_path or os.path.join(deps.STATE, INGEST_RELEASE_LEDGER)
     applied = deps.SP._json(ledger_path, {}) or {}
     applied = applied if isinstance(applied, dict) else {}
+    unlinked, replaced = _call(deps, "unlinked_release_picks", unlinked_release_picks, path, cards)
+    spent = _call(deps, "_spend_replaced_picks", _spend_replaced_picks, cards, rel, replaced, applied)
+    for cid, mid in spent:
+        print(f"autogrind: {cid}: Release pick on menu {mid} not used: a later owner decision undid it, or the card is done or released already")
+    if spent and not dry_run:
+        _call(deps, "_write_release_ledger", _write_release_ledger, ledger_path, applied)
     done = []
     for c in cards or ():
-        mid = _call(deps, "elevated_release_due", elevated_release_due, c, rel, applied)
+        mid = _call(deps, "elevated_release_due", elevated_release_due, c, rel, applied, unlinked)
         if not mid:
             continue
         if not dry_run:
             cid = c["id"]
-            risk = str(c.get("risk") or "").strip().lower()
-            try:
-                if getattr(deps, "fm_release_store", fm_release_store).host_risk(cid) != risk:
-                    subprocess.run([deps.SP.FM, "field", cid, "risk", risk], capture_output=True, text=True, timeout=30)
-                p = subprocess.run([deps.SP.FM, "field", cid, "autostart", "1"], capture_output=True, text=True, timeout=30)
-            except Exception as e:
-                print(f"autogrind: {cid}: fm field autostart 1 failed: {e}", file=sys.stderr)
-                continue
-            if p.returncode != 0:
-                print(f"autogrind: {cid}: Release pick seen, but fm field autostart 1 failed: "
-                      f"{(p.stderr or p.stdout).strip()[:200]}", file=sys.stderr)
-                continue
-            c["autostart"] = "1"
-            # Card autogrind-releasable-auto-check: when a Release pick answers this card's active menu on a
-            # waiting/partial card (no live job, no different open q), clear the answered q/action and return
-            # it to planned so it launches on this tick. Never clobber an unrelated open owner question/action.
-            q_mid = _call(deps, "_discord_msg_id", _discord_msg_id, c.get("q"))
-            same_q = (q_mid == mid)
-            other_q = bool(c.get("q")) and not same_q
-            if c.get("s") in ("waiting", "partial") and not _call(deps, "links", links, c.get("job")) and not other_q:
-                try:
-                    rs = subprocess.run(
-                        [deps.SP.FM, "set", cid, "planned",
-                         ((str(c.get("n") or "").strip() + " [autogrind: owner Release pick -> planned]").strip()[-560:]),
-                         "--from", "waiting,partial"],
-                        capture_output=True, text=True, timeout=30,
-                    )
-                    if rs.returncode != 0:
-                        print(f"autogrind: {cid}: release transition to planned failed: {(rs.stderr or rs.stdout).strip()[:160]}", file=sys.stderr)
-                        continue
-                    c["s"] = "planned"
-                    if same_q:
-                        rq = subprocess.run([deps.SP.FM, "q", cid, "-"], capture_output=True, text=True, timeout=30)
-                        if rq.returncode != 0:
-                            print(f"autogrind: {cid}: clearing answered q failed: {(rq.stderr or rq.stdout).strip()[:160]}", file=sys.stderr)
-                            continue
-                        c.pop("q", None)
-                    if c.get("action") and (same_q or "releasable-card menu" in str(c.get("action") or "")):
-                        ra = subprocess.run([deps.SP.FM, "action", cid, "-"], capture_output=True, text=True, timeout=30)
-                        if ra.returncode != 0:
-                            print(f"autogrind: {cid}: clearing answered action failed: {(ra.stderr or ra.stdout).strip()[:160]}", file=sys.stderr)
-                            continue
-                        c.pop("action", None)
-                except Exception as e:  # noqa: BLE001
-                    print(f"autogrind: {cid}: release transition to planned failed: {e}", file=sys.stderr)
-                    continue
+            # The ledger comes first: a pick that cannot be recorded could release the card again later.
             applied.setdefault(cid, []).append(mid)
-            os.makedirs(os.path.dirname(ledger_path), exist_ok=True)
-            tmp = ledger_path + ".tmp"
-            with getattr(deps, "open", open)(tmp, "w", encoding="utf-8") as f:
-                json.dump(applied, f)
-            os.replace(tmp, ledger_path)
+            if not _call(deps, "_write_release_ledger", _write_release_ledger, ledger_path, applied):
+                applied[cid].remove(mid)
+                continue
+            if not _call(deps, "_apply_release", _apply_release, c, mid):
+                applied[cid].remove(mid)  # the next tick tries again
+                if not applied[cid]:
+                    del applied[cid]
+                _call(deps, "_write_release_ledger", _write_release_ledger, ledger_path, applied)
+                continue
         done.append(c["id"])
     return done
 
@@ -671,4 +851,4 @@ def flow_lint(text, *, deps):
     return fm_flow.task_lint(text)
 
 _PURE_EXPORTS = ('EXTERNAL_NOTE', 'CHECK_NOTE_RE', 'NO_AUTO_RESUME', '_APPROVE_ANSWER', '_DECLINE_ANSWER', '_OTHER_PREFIX', '_ANSWER_PREFIX', 'AGENT_STEP_START', 'AGENT_STEP_SANDBOX', 'AGENT_STEP_JOB_SANDBOX', '_RELEASE_ANSWER', 'INGEST_RELEASE_LEDGER', '_RELEASE_APPROVE_ANSWER')
-_STATEFUL_EXPORTS = ('migrate_tasks', 'log', 'cfg', 'tags', 'links', 'priority', 'created_ms', '_valid_ts_ms', 'receipt_ts_ms', '_read_receipt_file', 'receipts_map', 'is_ci_wait_blocked', 'is_structured_blocked', '_effective_time_card', 'is_transient_blocked', 'time_gate_blocked_candidate', 'transient_blocked_candidate', 'answered_menu_ids', '_answer_texts', '_is_approved_answer', '_is_agent_step_sandbox_receipt', 'approved_menu_ids', 'card_elevated_profile', '_discord_msg_id', '_is_release_answer', '_answered_questions', 'release_pick_menu_ids', 'elevated_release_due', 'ingest_release_due', 'apply_releases', 'apply_ingest_releases', 'approved_sandbox_profile_for', '_pending_done_blockers', 'pickup_reason', 'is_candidate', 'order_key', 'task_path', 'clear_enough', 'flow_lint')
+_STATEFUL_EXPORTS = ('migrate_tasks', 'log', 'cfg', 'tags', 'links', 'priority', 'created_ms', '_valid_ts_ms', 'receipt_ts_ms', '_read_receipt_file', 'receipts_map', 'is_ci_wait_blocked', 'is_structured_blocked', '_effective_time_card', 'is_transient_blocked', 'time_gate_blocked_candidate', 'transient_blocked_candidate', 'answered_menu_ids', '_answer_texts', '_is_approved_answer', '_is_agent_step_sandbox_receipt', 'approved_menu_ids', 'card_elevated_profile', '_discord_msg_id', '_is_release_answer', '_answered_questions', 'release_pick_menu_ids', '_decided_ms', '_release_menu_profile', '_owner_ms', 'unlinked_release_picks', 'elevated_release_due', '_write_release_ledger', '_spend_replaced_picks', '_apply_release', 'ingest_release_due', 'apply_releases', 'apply_ingest_releases', 'approved_sandbox_profile_for', '_pending_done_blockers', 'pickup_reason', 'is_candidate', 'order_key', 'task_path', 'clear_enough', 'flow_lint')

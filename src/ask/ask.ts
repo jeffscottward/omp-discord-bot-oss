@@ -194,6 +194,23 @@ export class AskStore {
     this.save();
   }
 
+  /** Card autogrind-release-link-cleared: the owner wrote to these menus without answering them (deferred, asked back). */
+  touch(messageIds: (string | null | undefined)[], now = Date.now()): void {
+    const mids = new Set(messageIds.filter((x): x is string => Boolean(x)));
+    let hit = false;
+    for (const s of [...this.sets.values(), ...this.closed.values()])
+      if (this.refersTo(s, mids)) {
+        s.ownerAt = now;
+        hit = true;
+      }
+    if (hit) this.save();
+  }
+
+  /** One of these messages is a menu of the set, a leading part of it, the bot answer it hangs on, or its request. */
+  private refersTo(s: AskSet | ClosedSet, mids: Set<string>): boolean {
+    return [...Object.values(s.messageIds ?? {}), ...(s.partIds ?? []), ...(s.answerIds ?? []), s.sourceId, s.relay?.messageId].some((m) => m !== undefined && mids.has(m));
+  }
+
   /** Card fm-asks-never-in-firstmate: the relay of an open or closed set (undefined: answer where the menu is). */
   relayOf(setId: string): AskRelay | undefined {
     return (this.sets.get(setId) ?? this.closed.get(setId))?.relay;
@@ -331,6 +348,7 @@ export class AskStore {
       reason: "cancelled",
       cancelled: true,
       cancelledAt: now,
+      ownerAt: now,
       edited: true,
     };
     delete c.answeredAt;
@@ -390,6 +408,7 @@ export class AskStore {
     const pend = (p.set.pending ??= {});
     if (picks?.size) pend[String(p.qi)] = [...picks];
     else delete pend[String(p.qi)];
+    if (picks) p.set.ownerAt = Date.now();
     this.save();
   }
 
@@ -406,6 +425,7 @@ export class AskStore {
     const t = text?.trim();
     if (t) notes[String(p.qi)] = t;
     else delete notes[String(p.qi)];
+    if (text !== null) p.set.ownerAt = Date.now();
     this.save();
   }
 
@@ -442,6 +462,7 @@ export class AskStore {
     // Card ux-answer-moves-card: was this question of an already answered set only asked back (clarify, or an "Other"
     // that asks back)? Then a real pick is the set's new answer time (its card moves on it).
     const wasBack = set.answered === true && askedBack(set, q);
+    set.ownerAt = now;
     set.answers[q.id] = picked;
     const real = !isOpenAnswer(picked);
     // A real answer ends an earlier ask-back on this question (a later stray comment is no new answer).
@@ -709,11 +730,21 @@ export class AskStore {
     this.prune(now);
     const mids = new Set(messageIds.filter((x): x is string => Boolean(x)));
     const marked: string[] = [];
+    let touched = false;
     const visit = (s: AskSet | ClosedSet, open: boolean) => {
       const qmids = Object.entries(s.messageIds ?? {});
       const src = s.sourceId ?? s.relay?.messageId; // card fm-asks-never-in-firstmate (review F6)
       const all = src !== undefined && mids.has(src);
       const hit = all ? qmids.map(([k]) => k) : qmids.filter(([, v]) => mids.has(v)).map(([k]) => k);
+      if (!hit.length && !all && !this.refersTo(s, mids)) return;
+      // The bot's own turn for an answer just recorded is no new owner action: main.ts sends those with via late, voice
+      // and text (a real late tap calls touch() itself), or right after the answer.
+      const answeredMs = Math.max(s.answeredAt ?? 0, "closedAt" in s ? s.closedAt : 0);
+      const echo = !open && s.answered === true && (via === "late" || via === "voice" || via === "text" || now - answeredMs <= ANSWER_ECHO_MS);
+      if (!echo && s.ownerAt !== now) {
+        s.ownerAt = now;
+        touched = true;
+      }
       if (!hit.length && !all) return;
       // Card voice-answer-closes-menu (owner 2026-10-31): one answer per set. A set already closed as answered is not
       // answered again by a later free-text comment or a later late tap; only the bot's own turn for that same answer
@@ -770,6 +801,7 @@ export class AskStore {
     };
     for (const s of this.sets.values()) visit(s, true);
     for (const c of this.closed.values()) visit(c, false);
+    if (touched && !marked.length) this.save();
     if (marked.length) {
       this.save();
       turboLog(

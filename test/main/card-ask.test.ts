@@ -317,6 +317,9 @@ describe("card-ask handler (card dash-ask-discord-and-force-start-ux)", () => {
     expect(svcInfo.wall).toBe("svc-release");
     const svcText = buildCardAskPayload({ id: "unlisted-svc", t: "Deploy web" }, svcInfo, 1_797_450_000_000).text;
     expect(svcText).toContain("Release: start it");
+    // Contract with scripts/fm_autogrind_pickup.py _release_menu_profile (card autogrind-release-link-cleared).
+    expect(svcText).toContain('"id":"da-');
+    expect(svcText).toContain("\\nBlocked by `svc-release`:");
     expect(svcText).not.toContain("autostart 1");
     expect(svcText).not.toContain("fm field");
     const ingInfo = inspectCardGate({ id: "unlisted-ing", t: "Install ingest", risk: "ingest-install" }, missing, missing);

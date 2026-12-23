@@ -359,6 +359,49 @@ class Units(unittest.TestCase):
         self.assertEqual(G.classify([{"id": "a", "s": "partial", "n": "⏹️ Stopped: by owner"}], ctx)[0], "stopped")
         self.assertEqual(G.classify([{"id": "a", "s": "backlog", "owner": "1"}], ctx)[0], "question")
 
+    def test_live_claim_owns_pr(self):
+        """MR !306 (2026-12-23): a Discord run took over an ended pane job; `job` was empty, its branch claim was live."""
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ):
+            os.environ.pop("FM_COORD", None)
+            os.makedirs(os.path.join(d, "receipts"))
+            now = time.time()
+            ctx = {"byId": {}, "held": set(), "rj": {"jobs": []}, "fmdir": d, "ci": {}, "now": now}
+            card = {"id": "a", "s": "partial"}
+
+            def claim(owner, age_min):
+                ts = int(now * 1000) - age_min * 60_000
+                json.dump({"claims": [{"resource": "branch:r:ws/a", "card": owner, "pane": "wB:p1", "ts": ts, "renewed": ts}]},
+                          open(os.path.join(d, "coord.json"), "w"))
+
+            self.assertEqual(G.classify([card], ctx)[0], "none")  # no coord.json
+            claim("a", 5)
+            self.assertEqual(G.classify([card], ctx), ("live", "a"))
+            dep = {"id": "z", "s": "blocked", "blockedBy": ["a"]}
+            zctx = {**ctx, "byId": {"a": card}}
+            self.assertEqual(G.classify([dep], zctx)[0], "blocker")  # the blocking card has a live run
+            # Owner states keep their own class while the claim is fresh.
+            self.assertEqual(G.classify([{**card, "n": "⏹️ Stopped: by owner"}], ctx)[0], "stopped")
+            self.assertEqual(G.classify([{**card, "q": "https://discord.com/x"}], ctx)[0], "question")
+            for state in ("planned", "backlog"):  # a crashed job's status must not skip the run cap of a queued card
+                self.assertEqual(G.classify([{**card, "s": state}], ctx)[0], "queued")
+            for bad in ("[]", "null", '"x"', '{"tsMs": Infinity}'):  # a bad receipt never stops the tick
+                open(os.path.join(d, "receipts", "bad.json"), "w").write(bad)
+                self.assertTrue(G.card_active({"id": "bad", "s": "partial", "beat": int(now * 1000)}, ctx), bad)
+            claim("a", 31)
+            self.assertEqual(G.classify([card], ctx)[0], "none")  # expired
+            self.assertEqual(G.classify([dep], zctx)[0], "none")
+            self.assertEqual(G.classify([{**card, "beat": int(now * 1000)}], ctx)[0], "live")  # a beat renews it
+            claim("b", 5)
+            self.assertEqual(G.classify([card], ctx)[0], "none")  # another card's claim
+            for bad in ({"claims": 5}, {"status": ["x"]}, {"status": {"a": "x"}}, {"status": {"a": {"ts": "abc"}}},
+                        {"claims": [None, {"card": "a", "ts": {"x": 1}, "renewed": "abc"}]}):
+                json.dump(bad, open(os.path.join(d, "coord.json"), "w"))
+                self.assertEqual(G.classify([card], ctx)[0], "none", bad)  # a bad row never stops the tick
+            claim("a", 5)
+            json.dump({"card": "a", "result": "blocked", "tsMs": int(now * 1000)}, open(os.path.join(d, "receipts", "a.json"), "w"))
+            self.assertEqual(G.classify([card], ctx)[0], "none")  # the receipt ended the claim
+
     def test_review_freshness_newest_run_wins(self):
         # Card safo-review-sha-ci-mr: a PR body edit starts a new review-freshness run on the same head.
         def run(wf, rid, concl):

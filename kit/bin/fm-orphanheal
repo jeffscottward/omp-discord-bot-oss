@@ -4,7 +4,8 @@
 Owner 2026-11-16 (https://discord.com/channels/1450000000012582912/1450000000645922816/1450000000868220928): card
 vertex-no-unknown-status ended "done" with "follow-up PR #220 open"; its pane closed and the PR sat 3 days. Runs as the
 fm-tick step `orphanheal` (every 10 min). Deterministic, no LLM. Finds:
-  (a) cards that are done or partial with no live job whose own PR link (`l`) is still OPEN;
+  (a) cards that are done or partial with no live job and no recent sign of life (fm claim, beat or status) whose
+      own PR link (`l`) is still OPEN;
   (b) done receipts (last FM_ORPHAN_DAYS days) whose text says a PR is still open/pending, while that PR is OPEN.
 A finding gets exactly one planned card `orphan-pr-<repo>-<n>` with a "finish PR #N" task file (dedupe by repo#PR;
 skipped when another non-done card already names the PR), so fm-autogrind restarts it. No owner ask.
@@ -18,6 +19,7 @@ Env (tests): FM_ITEMS, FM_BIN, FM_ORPHAN_LOG, FM_ORPHAN_STATE, FM_ORPHAN_DAYS, F
 import json, os, re, subprocess, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import fm_coord  # noqa: E402
 import fm_gates  # noqa: E402
 import fm_links  # noqa: E402
 import fm_orphans as O  # noqa: E402
@@ -88,8 +90,10 @@ def job_live(item):
 
 
 def ended(item):
-    """The card's job is over: done, or partial with no live job (a done card's old `job` value is ignored)."""
-    return item.get("s") == "done" or (item.get("s") == "partial" and not job_live(item))
+    """The card's job is over: done, or partial with no live job and no recent sign of life (fm_coord.card_active: a
+    Discord run has no `job` pane). A done card's old `job` value is ignored."""
+    return item.get("s") == "done" or (item.get("s") == "partial" and not job_live(item)
+                                       and not fm_coord.card_active(ITEMS, item, fm_coord.now_ms()))
 
 
 def followup_open(card, by_id):

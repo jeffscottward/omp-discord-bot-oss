@@ -221,6 +221,8 @@ t fm-unit env FM_BIN="$BIN/fm" python3 "$TESTS/fm-unit-test.py"
 t fm-autoclear "$BIN/fm-autoclear" --test
 # Card ux-live-proof-reply: timers run the installed commands; fail when one drifted from kit/bin.
 t kit-drift "$KIT/install.sh" --check
+# Card fm-autogrind-template-text-hold: autogrind ignores task-template text only when a shipped copy has the exact line.
+[ -f "$HERE/task-template.md" ] && [ -f "$RELEASE_ROOT/config/autogrind-task-template.md" ] && t template-drift python3 "$RELEASE_ROOT/scripts/fm_autogrind_template.py" --check "$HERE/task-template.md"
 # Card sweep-notify-test-in-kit: versioned with the kit so it cannot drift from kit/bin/firstmate-sweep.
 t sweep-notify env SWEEP_BIN="$BIN/firstmate-sweep" python3 "$TESTS/sweep-notify-test.py"
 # Card unit-firstmate-tests-fix: deterministic unit check for in-process port-0 fixture serving.

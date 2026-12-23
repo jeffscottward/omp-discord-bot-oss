@@ -3797,16 +3797,20 @@ def pause_boat_claude(until_ms: int, why: str, now_ms: int, path: str | None = N
             except Exception:
                 prev = {}
             old = int(prev.get("pausedUntilMs") or 0)
-            if until_ms <= old:
+            # recorded even when a longer pause wins (card fix-boat-refresh-wait-phantom-starts)
+            waited = {"refreshWaitAtMs": now_ms} if why.startswith("refresh-wait:") else {}
+            new = until_ms > old
+            if not new and not waited:
                 return False
             tmp = f"{path}.{os.getpid()}.tmp"
             # recheckMs (card lane-auto-group-switch) is kept: it throttles fm-autogrind's usage recheck
-            keep = {k: prev[k] for k in ("recheckMs", "liftedMs") if prev.get(k)}
+            keep = {k: prev[k] for k in ("recheckMs", "liftedMs", "refreshWaitAtMs") if prev.get(k)}
+            st = {"pausedUntilMs": int(until_ms), "why": redact(why)[:200], "atMs": now_ms, **keep} if new else prev
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump({"pausedUntilMs": int(until_ms), "why": redact(why)[:200], "atMs": now_ms, **keep}, f)
+                json.dump({**st, **waited}, f)
             os.replace(tmp, path)
             # A new pause soon after a usage lift (card lane-auto-group-switch) stays quiet: no alert every recheck.
-            return old <= now_ms and now_ms - int(prev.get("liftedMs") or 0) >= CLAUDE_PAUSE_MIN // 4 * 60_000
+            return new and old <= now_ms and now_ms - int(prev.get("liftedMs") or 0) >= CLAUDE_PAUSE_MIN // 4 * 60_000
     except OSError:
         return False
 
@@ -3819,6 +3823,23 @@ def boat_claude_open(now_ms: int, path: str | None = None) -> tuple[bool, str]:
     if now_ms < int(st.get("pausedUntilMs") or 0):
         return False, f"paused: {st.get('why', '')}"[:200]
     return True, "open"
+
+
+def boat_claude_refresh_wait(now_ms: int, path: str | None = None, blocked=None) -> str | None:
+    """Why no Boat job with a Claude model can start now because of a token refresh, else None (card
+    fix-boat-refresh-wait-phantom-starts). Only after fm-boat-worker recorded a refresh wait (`refreshWaitAtMs`, which
+    other pauses and lifts keep) does it ask the login again (the worker's own read-only pre-check), so a start never
+    exits at once for the same reason, also after the pause time ran out. The record counts for one sandbox lifetime:
+    by then every sandbox that blocked it ended."""
+    try:
+        st = json.load(open(path or BOAT_CLAUDE_LANE, encoding="utf-8")) or {}
+        at_ms = int(st.get("refreshWaitAtMs") or 0)
+    except Exception:
+        return None
+    if not at_ms or now_ms - at_ms > DEFAULT_TTL * 1000 + CLAUDE_MARGIN_MS:
+        return None
+    reason = (blocked or claude_refresh_blocked)(DEFAULT_TTL, now_ms=now_ms)
+    return f"refresh-wait: {reason}" if reason else None
 
 
 # Card lane-auto-group-switch (owner 2026-11-26, https://discord.com/channels/1450000000012582912/1450000000029360128/
@@ -3898,7 +3919,7 @@ def boat_claude_unpause(now_ms: int, why: str, path: str | None = None, seen: di
             if seen is not None and any(int(old.get(k) or 0) != int(seen.get(k) or 0)
                                         for k in ("pausedUntilMs", "atMs")):
                 return False
-            keep = {"recheckMs": old["recheckMs"]} if old.get("recheckMs") else {}
+            keep = {k: old[k] for k in ("recheckMs", "refreshWaitAtMs") if old.get(k)}
             tmp = f"{path}.{os.getpid()}.tmp"
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump({"pausedUntilMs": 0, "why": redact(why)[:200], "atMs": now_ms, "liftedMs": now_ms, **keep}, f)

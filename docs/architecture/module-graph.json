@@ -6,7 +6,7 @@
   "monolithsOver500": [
     {
       "path": "src/main.ts",
-      "lines": 9249
+      "lines": 9258
     },
     {
       "path": "src/mirror/mirror.ts",
@@ -30,7 +30,7 @@
     },
     {
       "path": "src/ask/ask.ts",
-      "lines": 1090
+      "lines": 1122
     },
     {
       "path": "src/board/finishedjobs.ts",
@@ -182,7 +182,7 @@
     },
     {
       "path": "src/main/card-ask.ts",
-      "lines": 526
+      "lines": 527
     },
     {
       "path": "src/router/stackroute.ts",
@@ -196,11 +196,11 @@
   "clusters": {
     "src": {
       "modules": 5,
-      "lines": 10692
+      "lines": 10701
     },
     "src/ask": {
       "modules": 21,
-      "lines": 6775
+      "lines": 6840
     },
     "src/board": {
       "modules": 25,
@@ -228,7 +228,7 @@
     },
     "src/main": {
       "modules": 8,
-      "lines": 2333
+      "lines": 2334
     },
     "src/mirror": {
       "modules": 12,
@@ -264,7 +264,7 @@
     },
     "src/voice": {
       "modules": 11,
-      "lines": 2116
+      "lines": 2115
     }
   },
   "topFanIn": [
@@ -296,7 +296,7 @@
       "path": "src/ask/ask.ts",
       "fanIn": 15,
       "fanOut": 5,
-      "lines": 1090
+      "lines": 1122
     },
     {
       "path": "src/router/router.ts",
@@ -364,7 +364,7 @@
       "path": "src/main.ts",
       "fanOut": 149,
       "fanIn": 0,
-      "lines": 9249
+      "lines": 9258
     },
     {
       "path": "src/board/masterqueue-render.ts",
@@ -484,7 +484,7 @@
     {
       "path": "src/ask/ask-parse.ts",
       "cluster": "src/ask",
-      "lines": 422,
+      "lines": 429,
       "imports": [
         "src/providers/shortage.ts"
       ],
@@ -497,7 +497,7 @@
     {
       "path": "src/ask/ask-repeat.ts",
       "cluster": "src/ask",
-      "lines": 95,
+      "lines": 96,
       "imports": [
         "src/ask/ask-parse.ts",
         "src/ask/reask.ts"
@@ -509,7 +509,7 @@
     {
       "path": "src/ask/ask.ts",
       "cluster": "src/ask",
-      "lines": 1090,
+      "lines": 1122,
       "imports": [
         "src/ask/ask-parse.ts",
         "src/ask/ask-repeat.ts",
@@ -538,7 +538,7 @@
     {
       "path": "src/ask/askgate.ts",
       "cluster": "src/ask",
-      "lines": 396,
+      "lines": 421,
       "imports": [
         "src/ask/ask.ts"
       ],
@@ -2134,7 +2134,7 @@
     {
       "path": "src/main.ts",
       "cluster": "src",
-      "lines": 9249,
+      "lines": 9258,
       "imports": [
         "src/ask/answershadow.ts",
         "src/ask/approvals.ts",
@@ -2331,7 +2331,7 @@
     {
       "path": "src/main/card-ask.ts",
       "cluster": "src/main",
-      "lines": 526,
+      "lines": 527,
       "imports": [
         "src/ask/ask.ts",
         "src/http.ts",
@@ -3663,7 +3663,7 @@
     {
       "path": "src/voice/voice.ts",
       "cluster": "src/voice",
-      "lines": 72,
+      "lines": 71,
       "imports": [],
       "importedBy": [
         "src/main.ts",
@@ -6939,11 +6939,11 @@
       "scripts",
       "kit/bin"
     ],
-    "moduleCount": 77,
-    "totalLines": 68645,
-    "edgeCount": 165,
-    "topLevelEdgeCount": 121,
-    "lazyEdgeCount": 44,
+    "moduleCount": 78,
+    "totalLines": 69162,
+    "edgeCount": 169,
+    "topLevelEdgeCount": 124,
+    "lazyEdgeCount": 45,
     "topLevelCycles": [],
     "lazyCycles": [
       [
@@ -6960,19 +6960,19 @@
     "monolithsOver500": [
       {
         "path": "scripts/fm_boat.py",
-        "lines": 5343
+        "lines": 5364
       },
       {
         "path": "scripts/fm_isolate.py",
-        "lines": 3620
+        "lines": 3711
       },
       {
         "path": "scripts/fm_host_gate.py",
-        "lines": 3305
+        "lines": 3307
       },
       {
         "path": "kit/bin/fm",
-        "lines": 3060
+        "lines": 3076
       },
       {
         "path": "scripts/fm_push_broker.py",
@@ -6999,12 +6999,12 @@
         "lines": 1809
       },
       {
-        "path": "kit/bin/fm-autoclear",
-        "lines": 1741
+        "path": "kit/bin/fm_prguard.py",
+        "lines": 1751
       },
       {
-        "path": "kit/bin/fm_prguard.py",
-        "lines": 1740
+        "path": "kit/bin/fm-autoclear",
+        "lines": 1741
       },
       {
         "path": "scripts/fm_autogrind_text.py",
@@ -7032,11 +7032,11 @@
       },
       {
         "path": "scripts/fm_autogrind_rules.py",
-        "lines": 1353
+        "lines": 1354
       },
       {
         "path": "scripts/fm_spawn_queue.py",
-        "lines": 1249
+        "lines": 1250
       },
       {
         "path": "scripts/fm_autogrind_repo.py",
@@ -7060,23 +7060,27 @@
       },
       {
         "path": "scripts/fm_autogrind_lanes.py",
-        "lines": 871
+        "lines": 876
+      },
+      {
+        "path": "scripts/fm_autogrind_pickup.py",
+        "lines": 854
       },
       {
         "path": "scripts/fm_spawn_workspace.py",
-        "lines": 833
+        "lines": 849
       },
       {
         "path": "kit/bin/fm-jobwatch",
         "lines": 824
       },
       {
-        "path": "kit/bin/fm_panes.py",
-        "lines": 809
+        "path": "scripts/fm_spawn_lanes.py",
+        "lines": 810
       },
       {
-        "path": "scripts/fm_spawn_lanes.py",
-        "lines": 801
+        "path": "kit/bin/fm_panes.py",
+        "lines": 809
       },
       {
         "path": "scripts/purge-archive.py",
@@ -7089,10 +7093,6 @@
       {
         "path": "scripts/fm_gates.py",
         "lines": 724
-      },
-      {
-        "path": "scripts/fm_autogrind_pickup.py",
-        "lines": 674
       },
       {
         "path": "scripts/fm_autogrind_stale.py",

@@ -630,7 +630,7 @@ class ReviewRegressionTests(unittest.TestCase):
                 calls.append(argv)
                 return mock.Mock(returncode=0, stdout="", stderr="")
 
-            with mock.patch.object(AG.subprocess, "run", side_effect=fake_run),                  mock.patch.object(fm_release_store, "card_profile_released", return_value=False),                  mock.patch.object(fm_release_store, "host_risk", return_value="service-deploy"):
+            with mock.patch.object(AG.subprocess, "run", side_effect=fake_run),                  mock.patch.object(fm_release_store, "card_profile_released", return_value=False),                  mock.patch.object(fm_release_store, "is_released", return_value=True), mock.patch.object(fm_release_store, "host_risk", return_value="service-deploy"):
                 released = AG.apply_releases([card], dry_run=False, path=asks_p, ledger_path=led_p)
             self.assertEqual(released, ["svc-rt"])
             self.assertEqual(card["autostart"], "1")
@@ -689,7 +689,7 @@ class ReviewRegressionTests(unittest.TestCase):
                     return mock.Mock(returncode=3, stdout="", stderr="CAS mismatch")
                 return mock.Mock(returncode=0, stdout="", stderr="")
 
-            with mock.patch.object(AG.subprocess, "run", side_effect=fake_run),                  mock.patch.object(fm_release_store, "card_profile_released", return_value=False),                  mock.patch.object(fm_release_store, "host_risk", return_value="service-deploy"):
+            with mock.patch.object(AG.subprocess, "run", side_effect=fake_run),                  mock.patch.object(fm_release_store, "card_profile_released", return_value=False),                  mock.patch.object(fm_release_store, "is_released", return_value=True), mock.patch.object(fm_release_store, "host_risk", return_value="service-deploy"):
                 released = AG.apply_releases([c_other, c_fail], dry_run=False, path=asks_p, ledger_path=led_p)
             self.assertEqual(released, ["svc-otherq"])
             self.assertEqual(c_other["s"], "waiting")

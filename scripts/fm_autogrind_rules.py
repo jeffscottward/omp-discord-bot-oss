@@ -14,6 +14,7 @@ if os.path.isdir(_KIT_BIN) and _KIT_BIN not in sys.path:
 import fm_boat
 import fm_disk
 import fm_flow
+from fm_autogrind_template import strip_template_text
 import fm_gates
 import fm_releasable
 import fm_release_store
@@ -553,7 +554,7 @@ def owner_gate_words(title, note, ctx, card_id=None, vertex=False, *, deps):
     "sizing", "armed pill") hold only when the text actually triggers live-arm / live-order / risk-cap rules; money,
     security, deletion and paid-cost gates still come straight from fm_gates.gate_in_text."""
     clean_note = strip_self_holds(note, is_note=True, card_id=card_id)
-    clean_task = strip_self_holds(ctx.get("taskText") or "", is_note=False)
+    clean_task = strip_self_holds(strip_template_text(ctx.get("taskText"), card_id), is_note=False)
     combined = cut_links(title + "\n" + clean_note) + "\n" + risk_text(affirmative(cut_links(clean_task)))
     if not vertex:
         return getattr(deps, "fm_gates", fm_gates).gate_in_text(combined)
@@ -824,7 +825,7 @@ def skip_reason(c, ctx, *, deps):
     # every risk rule below. A release does not expire: to hold a released card again use `fm stop`/`fm set <id>
     # paused`, hold.json or `fm field <id> autostart -`; new hold words in its note are not read.
     clean_note = strip_self_holds(note, is_note=True, card_id=cid or None)
-    clean_task = strip_self_holds(ctx.get("taskText") or "", is_note=False)
+    clean_task = strip_self_holds(strip_template_text(ctx.get("taskText"), cid), is_note=False)
     if (_hit(ctx, deps.STOPNOTE, note) or (not auto_ok and _hit(ctx, re.compile(r"(?<![\w-])paused(?![\w-])", re.I), clean_note[:200]))) and _gate(ctx, "paused"):
         return "paused/stopped by owner"
     if (any(MANUAL_TAGS.match(t) for t in tg) or _hit(ctx, MANUAL_TEXT, text + " " + clean_note) or re.match(r"owner-", cid)) and _gate(ctx, "owner-manual"):

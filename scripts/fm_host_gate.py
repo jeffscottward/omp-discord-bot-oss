@@ -1584,6 +1584,7 @@ def _op_ingest_install(broker: Any, conn: socket.socket, req: dict[str, Any], t0
             "pnpm_config_store_dir",
             "pnpm_config_state_dir",
             "pnpm_config_package_import_method",
+            *fm_isolate.PNPM10_CACHE_ENV,
             "pnpm_config_manage_package_manager_versions",
             "PNPM_HOME",
             "XDG_DATA_HOME",
@@ -2495,7 +2496,8 @@ def _op_firstmate_dashboard_deploy(
             "FM_DEPLOY_BUILD", "FM_DEPLOY_GATE", "FM_DEPLOY_RESTART", "FM_OUTDIR", "FM_DIST",
             "FM_DEFAULT_UI", "OMP_KIT_ENV", "FM_WEB_DIR", "CHROME_BIN", "PUPPETEER_CORE",
             "BOT_INSTALL_DIR", "BOT_INSTALL_LOCK", "NODE_OPTIONS", "PYTHONPATH", "PYTHONSTARTUP",
-            "npm_config_scripts_prepend_node_path", "XDG_DATA_HOME",
+            "npm_config_scripts_prepend_node_path", *fm_isolate.PNPM10_CACHE_ENV, "PNPM_HOME", "XDG_DATA_HOME",
+            "pnpm_config_store_dir", "pnpm_config_state_dir", "pnpm_config_package_import_method",
             "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
             "GIT_ALTERNATE_OBJECT_DIRECTORIES",
         )
