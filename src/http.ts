@@ -15,6 +15,7 @@ import {
   type ObservabilityHandlers,
   type ObservabilityHandlersDeps,
 } from "./runtime/observability-http.ts";
+import type { ReportPost } from "./router/reportstack.ts";
 import type { AarDecisionResult, AarProposal, AarProposalStatus, AarSyncResult } from "./ops/aar-queue.ts";
 /** Card autogrind-auto-decider: the /post `decided` body (a session decided a non-gate question itself). */
 export interface SessionDecision extends DecisionInput {
@@ -38,6 +39,8 @@ export interface PostResult {
   url: string;
   messages: { id: string; url: string }[];
   attachments: { name: string; url: string }[];
+  /** Messages that hold the posted text (no menu, pointer or re-ask line); not in the /post response. */
+  textIds?: string[];
   /** Menu messages of an ask block, one per question. */
   asks?: { setId: string; questions: { id: string; question: string; url: string }[] }[];
   /** Owner 2026-10-31 (card no-reask-answered): questions not posted because the owner already answered them. */
@@ -115,6 +118,11 @@ export interface HttpDeps {
    * the owner's replies in #🔐-auth-drops (text, screenshots) go back to that job (src/authdrops.ts).
    */
   notePoster?: (channelId: string, messageIds: string[], who: { pane?: string; card?: string; machine?: "rig" | "mac" }) => void;
+  /**
+   * Card fm-reply-to-report-stack-route: every sent /post tells which report it is (src/router/reportstack.ts), so an
+   * owner reply to it goes to its stack. Returns the recorded stack (also in the /post response), if any.
+   */
+  noteReport?: (channelId: string, messageIds: string[], o: ReportPost & { machine?: "rig" | "mac" }) => string | undefined;
   /**
    * Owner alert pause (src/alertpause.ts): returns the pause end when this post was held instead of sent, else null.
    * `urgent` posts (sign-in/password waits) are never held.
@@ -482,6 +490,9 @@ export function startHttp(deps: HttpDeps, port = HTTP_PORT, opts: { sandbox?: bo
         }
         return Response.json({ ok: true, channel: hName, held: Boolean(held), ...(held ? { until: held.until } : {}) });
       }
+      const stackErr = checkStackField(body);
+      if (stackErr) return Response.json({ error: stackErr }, { status: 400 });
+      const stack = "stack" in body && typeof body.stack === "string" && body.stack ? body.stack : undefined;
       const askErr = askBlockError(text);
       if (askErr) return Response.json({ error: askErr }, { status: 400 });
       const checked = checkPostFiles((body as { files?: unknown }).files);
@@ -601,13 +612,27 @@ export function startHttp(deps: HttpDeps, port = HTTP_PORT, opts: { sandbox?: bo
       }
       // Sandboxed jobs post through the restricted listener: they never become the auth-drops target (review F2).
       if (res && !opts.sandbox) deps.notePoster?.(landed, res.messages.map((m) => m.id), who);
+      const { textIds, ...sent } = res ?? {};
+      // Card fm-reply-to-report-stack-route: `text`, not `out`: a question the bot found itself does not
+      // make it an ask post, but then only its title can name the stack.
+      const tagged = res
+        ? deps.noteReport?.(landed, textIds ?? res.messages.map((m) => m.id), { text, ...(stack ? { stack } : {}), ...who, ask: /```ask\b/.test(text), answer: !!replyTo, question: gate !== null && gate.kind !== "none" })
+        : undefined;
       const hint = askMultiHint(out);
       // Not awaited: the caller (curl --max-time) must not time out on the second post and send the notice again.
-      if (toJob && !isAsk && moved && landed === id && res) void Promise.resolve(deps.post(asked, jobNoticeLine(id, out, res.url))).catch(() => undefined);
+      if (toJob && !isAsk && moved && landed === id && res) void Promise.resolve(deps.post(asked, jobNoticeLine(id, out, res.url)))
+          .then((n) => void (n && deps.noteReport?.(asked, n.messages.map((m) => m.id), { text: "", ...(stack ? { stack } : {}), ...who })))
+          .catch(() => undefined);
       const outName = landed === id ? chName : channelId ? (CHANNELS[channelId] ?? ALERT_CHANNELS[channelId])!.name : (extra?.name ?? asked);
-      return Response.json({ ok: true, channel: outName, ...(moved && landed === id ? { rerouted: id } : {}), ...(res ?? {}), ...(hint ? { hint } : {}), ...gateFields(gate, who) });
+      return Response.json({ ok: true, channel: outName, ...(moved && landed === id ? { rerouted: id } : {}), ...sent, ...(tagged ? { stack: tagged } : {}), ...(hint ? { hint } : {}), ...gateFields(gate, who) });
     },
   });
+}
+
+/** Optional `stack` of /post (card fm-reply-to-report-stack-route): the stack that owns the report. null and "" mean no stack; an unknown name is logged and ignored: a report is never lost for it. */
+export function checkStackField(body: object): string | null {
+  const v = "stack" in body ? body.stack : undefined;
+  return v === undefined || v === null || v === "" || (typeof v === "string" && /^[a-z0-9][a-z0-9-]{1,29}$/.test(v)) ? null : "stack must be a stack name";
 }
 
 /** Card ux-ask-or-bounce: what /post tells the job about its prose question (menu added, or post it again as a menu). */

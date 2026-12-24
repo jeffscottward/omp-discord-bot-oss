@@ -240,7 +240,7 @@ function fail(why: string): void {
   log(`could not connect: ${why}`);
   if (++failStreak === 3)
     Bun.spawn(["bun", `${import.meta.dir}/notify-owner.ts`,
-      "⚠️ **Lofi Radio cannot join 📻 Lofi Radio** (3 failed attempts; still retrying). Check that the bot can see the channel (View Channel, Connect, Speak)."], { stdout: "ignore", stderr: "ignore" });
+      "⚠️ **Lofi Radio cannot join 📻 Lofi Radio** (3 failed attempts; still retrying). Check that the bot can see the channel (View Channel, Connect, Speak).", "--stack", "infra"], { stdout: "ignore", stderr: "ignore" });
 }
 
 /** Stay connected all the time (owner 2026-10-15). */
@@ -295,7 +295,7 @@ async function ensureConnected(): Promise<VoiceBasedChannel | null> {
       playing = false;
     });
   });
-  if (failStreak >= 3) Bun.spawn(["bun", `${import.meta.dir}/notify-owner.ts`, "✅ **Lofi Radio is back in 📻 Lofi Radio.**"], { stdout: "ignore", stderr: "ignore" });
+  if (failStreak >= 3) Bun.spawn(["bun", `${import.meta.dir}/notify-owner.ts`, "✅ **Lofi Radio is back in 📻 Lofi Radio.**", "--stack", "infra"], { stdout: "ignore", stderr: "ignore" });
   failStreak = 0;
   log("connected (always on)");
   return ch;

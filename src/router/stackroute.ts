@@ -7,6 +7,7 @@
  */
 import { emojiKey } from "./stackemoji.ts";
 import { channelMention } from "../format/mention.ts";
+import { cardForPane } from "../jobs/runfeed.ts";
 import type { FinalJobState, JobState } from "../jobs/jobstate.ts";
 import { systemNoteKind } from "../channels/fmsystem.ts";
 import { ChannelType, MessageFlags, type Message, type TextChannel, type ThreadChannel } from "discord.js";
@@ -32,6 +33,7 @@ import {
   type RouterState,
   type StackDef,
 } from "./router.ts";
+import { type ReplyTarget, replyReportStack, type ReportPost, reportStack } from "./reportstack.ts";
 import { catalogMtime, parseCatalog, readCatalogEntries } from "./stackcatalog.ts";
 
 const QUIET = { flags: MessageFlags.SuppressNotifications as const, allowedMentions: { parse: [] as [] } };
@@ -207,8 +209,38 @@ export class StackRouter {
   resolveDeleted?: (id: string) => { stack?: string; copyId?: string } | undefined;
   remember(ids: (string | null | undefined)[], stack: string): void {
     const at = Date.now();
-    for (const id of ids) if (id) this.st.msgs[id] = { stack, at };
+    for (const id of ids) {
+      if (!id) continue;
+      this.st.msgs[id] = { stack, at };
+      delete this.st.kept?.[id];
+    }
     saveRouterState(this.opts.stateFile, this.st);
+  }
+  /** Texts FIRSTMATE itself posted (answers, run notices): a reply to one is never taken for a reply to a report. */
+  keep(ids: string[]): void {
+    if (!ids.length) return;
+    const at = Date.now();
+    const kept = (this.st.kept ??= {});
+    for (const id of ids) kept[id] = at;
+    saveRouterState(this.opts.stateFile, this.st);
+  }
+  /** Card fm-reply-to-report-stack-route: remember the stack of a report posted in FIRSTMATE; returns it. */
+  noteReport(ids: string[], o: ReportPost): string | undefined {
+    this.refresh();
+    if (o.stack && !this.cfg.stacks.some((s) => s.name === o.stack)) this.opts.log(`router: report names unknown stack ${o.stack}`);
+    const card = o.card ?? (o.pane ? cardForPane(this.opts.itemsFile, o.pane) : null);
+    if (o.stack === GENERAL) this.keep(ids); // the poster wants the replies in FIRSTMATE: no text fallback either
+    const stack = reportStack(o, card ? this.cardRoutes([card], []) : null, this.cfg);
+    if (!stack || !ids.length) return undefined;
+    this.remember(ids, stack);
+    this.opts.log(`router: report ${ids[0]} belongs to ${stack}`);
+    return stack;
+  }
+  /** Fallback for a reply to a bot message without a record: the stack its text names (src/router/reportstack.ts). */
+  replyStack(ref: ReplyTarget): string | undefined {
+    if (this.st.kept?.[ref.id]) return undefined;
+    this.refresh();
+    return replyReportStack(ref, this.cfg);
   }
 
   cardRoutes(itemIds: string[], messageIds: string[], fallbackText?: string): CardRouteInfo {

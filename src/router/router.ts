@@ -340,7 +340,7 @@ export function forcedStack(text: string, stacks: StackDef[]): { stack: string; 
   return s ? { stack: s.name, rest: text.slice(m[0].length).trim() } : null;
 }
 
-function matchCardRule(ctx: RouteContext, cfg: RouterConfig): RouteDecision | null {
+export function matchCardRule(ctx: Pick<RouteContext, "cardStacks" | "cardAreas" | "fromQuestions">, cfg: RouterConfig): RouteDecision | null {
   const cardStacks = [...new Set((ctx.cardStacks ?? []).map((s) => s.toLowerCase().trim()).filter(Boolean))];
   if (cardStacks.length) {
     let hit = cfg.stacks.filter((s) => cardStacks.includes(s.name.toLowerCase()));
@@ -361,12 +361,15 @@ function matchCardRule(ctx: RouteContext, cfg: RouterConfig): RouteDecision | nu
   return null;
 }
 
+/** Owner rule 2026-10-24: a text with the word "vertex" belongs to the vertex stack (when that stack exists). */
+export const namesVertex = (text: string, stacks: StackDef[]): boolean => /\bvertex\b/i.test(text) && stacks.some((s) => s.name === "vertex");
+
 /** Deterministic rules only. `decision` null = ambiguous (judge next); `candidates` = tied keyword stacks. */
 export function ruleRoute(text: string, ctx: RouteContext, cfg: RouterConfig): { decision: RouteDecision | null; candidates: string[] } {
   const f = forcedStack(text, cfg.stacks);
   if (f) return { decision: { stack: f.stack, by: "forced", confidence: 1, detail: `prefix ${f.stack}` }, candidates: [] };
   // Owner rule 2026-10-24: any message with the word "vertex" goes to the vertex stack (beats inherit, channel, card area and keyword ties; only a stack: prefix wins).
-  if (/\bvertex\b/i.test(text) && cfg.stacks.some((s) => s.name === "vertex")) {
+  if (namesVertex(text, cfg.stacks)) {
     return { decision: { stack: "vertex", by: "keyword", confidence: 0.95, detail: "word vertex (owner rule)" }, candidates: [] };
   }
   // Card fm-route-ask-answers-to-stack: for relayed #firstmate-questions turns, resolve card stack/area before any stale inherited message stack.
@@ -786,13 +789,14 @@ export class StackTracker {
 
 // ---------- persistence: stack threads and routed message ids ----------
 
-export type RouterState = { threads: Record<string, string>; msgs: Record<string, { stack: string; at: number }> };
+/** `kept`: FIRSTMATE's own answers and run notices (id -> time): a reply to one stays with FIRSTMATE (card fm-reply-to-report-stack-route). */
+export type RouterState = { threads: Record<string, string>; msgs: Record<string, { stack: string; at: number }>; kept?: Record<string, number> };
 
 export function loadRouterState(file: string): RouterState {
   try {
     if (existsSync(file)) {
       const d = JSON.parse(readFileSync(file, "utf8")) as Partial<RouterState>;
-      const st = { threads: d.threads ?? {}, msgs: d.msgs ?? {} };
+      const st: RouterState = { threads: d.threads ?? {}, msgs: d.msgs ?? {}, ...(d.kept ? { kept: d.kept } : {}) };
       applyReroute(file + ".reroute.json", st);
       return st;
     }
@@ -817,13 +821,14 @@ export function applyReroute(file: string, st: RouterState): number {
   return n;
 }
 
-/** Keep the newest 3000 routed message ids, at most 30 days old. */
+/** Keep the newest 3000 routed message ids and 3000 kept answer ids, at most 30 days old. */
 export function saveRouterState(file: string, st: RouterState, now = Date.now()): void {
   const keep = Object.entries(st.msgs)
     .filter(([, v]) => now - v.at < 30 * 86_400_000)
     .sort((a, b) => b[1].at - a[1].at)
     .slice(0, 3000);
   st.msgs = Object.fromEntries(keep);
+  if (st.kept) st.kept = Object.fromEntries(Object.entries(st.kept).filter(([, at]) => now - at < 30 * 86_400_000).sort((a, b) => b[1] - a[1]).slice(0, 3000));
   try {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(`${file}.tmp`, JSON.stringify(st));

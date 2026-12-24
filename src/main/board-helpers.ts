@@ -1,5 +1,5 @@
 /**
- * Pure Discord queue-board component builders, board budgeting, and live stack telemetry aggregation.
+ * Pure Discord queue-board component builders, board budgeting, live stack telemetry aggregation and reply-target reads.
  *
  * Extracted from `src/main.ts` so every branch is unit-testable in isolation.
  */
@@ -9,14 +9,19 @@ import {
   ButtonBuilder,
   ButtonStyle,
   StringSelectMenuBuilder,
+  type Message,
   type MessageActionRowComponentBuilder,
 } from "discord.js";
 import { num, RULE, SUB, type FmCard } from "../board/masterqueue-types.ts";
+import { buttonIds, inertButtons } from "../channels/fmsystem.ts";
 import type { MirrorEntry } from "../mirror/mirror-types.ts";
 import type { MasterButtonDef } from "../board/runningcollapse.ts";
 import { loadFeed, type FeedEntry } from "../jobs/runfeed.ts";
 import { fitLines } from "../jobs/pending.ts";
 import type { StackJobLive, StackSubQueueControls } from "../board/stackqueue.ts";
+import { isLightMessageText } from "../router/fastroute.ts";
+import type { ReplyTarget } from "../router/reportstack.ts";
+import { messageText } from "../security/policy.ts";
 
 export const BOARD_RULE = RULE;
 export const BOARD_SUB = SUB;
@@ -380,4 +385,27 @@ export function buildSubQueueRows(
         ),
     ),
   );
+}
+
+/** Card fm-reply-to-report-stack-route: the replied-to message for src/router/reportstack.ts. `answer`: the bot knows it as an answer (light reply, tracked quick answer). `menu`: part of an ask menu. */
+export function replyTargetOf(ref: Message, known: { botId: string | undefined; answer: boolean; menu: boolean }): ReplyTarget {
+  return {
+    id: ref.id,
+    content: messageText({ content: ref.content, embeds: ref.embeds, attachmentNames: [] }),
+    fromBot: ref.author.id === known.botId,
+    answer: known.answer || Boolean(ref.reference?.messageId) || isLightMessageText(ref.content),
+    menu: known.menu,
+    liveButtons: ref.components.length > 0 && !inertButtons(buttonIds(ref.components.map((r) => r.toJSON()))),
+  };
+}
+
+/** The card whose job is this Herdr pane or tab. */
+export function cardForMirroredPane(cards: FmCard[] | null, paneId?: string, tab?: string): FmCard | undefined {
+  return cards?.find((c) => {
+    const jobs = Array.isArray(c.job) ? c.job : typeof c.job === "string" ? c.job.split(",") : [];
+    return jobs.some((j) => {
+      const t = j.trim();
+      return (paneId && t === paneId) || (tab && t === tab);
+    });
+  });
 }

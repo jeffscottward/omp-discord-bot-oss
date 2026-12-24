@@ -4,8 +4,8 @@
 
 ## Summary
 
-- **Source modules:** 233
-- **Internal dependency edges:** 665
+- **Source modules:** 234
+- **Internal dependency edges:** 675
 - **Circular dependency SCCs:** 0
 - **Files > 500 lines:** 48
 
@@ -13,7 +13,7 @@
 
 | Cluster | Modules | Total Lines |
 |---|---:|---:|
-| `src` | 5 | 10753 |
+| `src` | 5 | 10778 |
 | `src/ask` | 24 | 7296 |
 | `src/board` | 26 | 9689 |
 | `src/channels` | 12 | 3327 |
@@ -21,12 +21,12 @@
 | `src/format` | 19 | 5475 |
 | `src/jobs` | 25 | 8013 |
 | `src/machines` | 9 | 4493 |
-| `src/main` | 9 | 2620 |
+| `src/main` | 9 | 2650 |
 | `src/mirror` | 12 | 3462 |
 | `src/ops` | 16 | 4142 |
 | `src/pfeed` | 10 | 1729 |
 | `src/providers` | 15 | 2792 |
-| `src/router` | 10 | 3605 |
+| `src/router` | 11 | 3724 |
 | `src/runtime` | 5 | 2051 |
 | `src/security` | 12 | 2606 |
 | `src/skilleval` | 8 | 3625 |
@@ -45,7 +45,7 @@ None (0 strongly connected components of size > 1).
 | `src/security/redact.ts` | 20 | 1 | 73 |
 | `src/format/mention.ts` | 19 | 0 | 57 |
 | `src/ask/ask.ts` | 18 | 5 | 1180 |
-| `src/router/router.ts` | 15 | 4 | 903 |
+| `src/router/router.ts` | 16 | 4 | 908 |
 | `src/board/needsyou.ts` | 12 | 7 | 1003 |
 | `src/board/masterqueue-types.ts` | 11 | 5 | 315 |
 | `src/core/redact.ts` | 11 | 1 | 679 |
@@ -63,18 +63,18 @@ None (0 strongly connected components of size > 1).
 | `src/main.ts` | 149 | 0 | 9300 |
 | `src/board/masterqueue-render.ts` | 20 | 1 | 818 |
 | `src/mirror/mirror.ts` | 17 | 2 | 1758 |
+| `src/http.ts` | 14 | 3 | 748 |
 | `src/format/outbound.ts` | 13 | 3 | 620 |
-| `src/http.ts` | 13 | 3 | 723 |
 | `src/jobs/omp.ts` | 12 | 3 | 1355 |
 | `src/board/stackqueue.ts` | 11 | 2 | 410 |
 | `src/main/menus.ts` | 11 | 1 | 367 |
 | `src/main/pane-inspect.ts` | 11 | 1 | 381 |
+| `src/main/board-helpers.ts` | 10 | 2 | 411 |
+| `src/router/stackroute.ts` | 10 | 1 | 558 |
 | `src/board/masterqueue.ts` | 9 | 6 | 717 |
 | `src/machines/registry.ts` | 9 | 2 | 871 |
 | `src/runtime/bot-machines.ts` | 9 | 1 | 285 |
 | `src/board/mainblocker.ts` | 8 | 1 | 597 |
-| `src/router/stackroute.ts` | 8 | 1 | 526 |
-| `src/board/needsyou.ts` | 7 | 12 | 1003 |
 
 ## Largest Modules (> 500 Lines)
 
@@ -92,7 +92,7 @@ None (0 strongly connected components of size > 1).
 | `src/board/needsyou.ts` | 1003 |
 | `src/board/ownerprompts.ts` | 953 |
 | `src/router/fastroute.ts` | 931 |
-| `src/router/router.ts` | 903 |
+| `src/router/router.ts` | 908 |
 | `src/jobs/sessioncmds.ts` | 897 |
 | `src/machines/registry.ts` | 871 |
 | `src/voice/voicechat.ts` | 868 |
@@ -105,10 +105,10 @@ None (0 strongly connected components of size > 1).
 | `src/ops/aar-queue.ts` | 756 |
 | `src/providers/usage.ts` | 752 |
 | `src/channels/fmclean.ts` | 750 |
+| `src/http.ts` | 748 |
 | `src/board/queued.ts` | 744 |
 | `src/core/effect-runtime.ts` | 743 |
 | `src/jobs/queue.ts` | 731 |
-| `src/http.ts` | 723 |
 | `src/board/masterqueue.ts` | 717 |
 | `src/machines/router.machine.ts` | 694 |
 | `src/core/redact.ts` | 679 |
@@ -120,13 +120,13 @@ None (0 strongly connected components of size > 1).
 | `src/machines/card-lifecycle.machine.ts` | 603 |
 | `src/board/mainblocker.ts` | 597 |
 | `src/config.ts` | 578 |
+| `src/router/stackroute.ts` | 558 |
 | `src/skilleval/suite.ts` | 557 |
 | `src/ask/decider.ts` | 548 |
 | `src/format/links.ts` | 546 |
 | `src/security/secretdrop.ts` | 542 |
 | `src/machines/run-turn.machine.ts` | 538 |
 | `src/main/card-ask.ts` | 530 |
-| `src/router/stackroute.ts` | 526 |
 | `src/ask/askgate.ts` | 523 |
 
 ## Python Control Plane (`scripts/` + `kit/bin/`)

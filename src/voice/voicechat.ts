@@ -198,14 +198,14 @@ export class VoiceChat {
       this.opts.log(`voice: could not connect (${(e as Error).message}); retrying in 30 s`);
       if (++this.failStreak === 3)
         Bun.spawn(["bun", `${import.meta.dir}/../../scripts/notify-owner.ts`,
-          "⚠️ **OMP 🤖 cannot join 🎧 OMP Voice** (3 failed attempts; still retrying). Check that the bot can see the channel (View Channel, Connect, Speak)."], { stdout: "ignore", stderr: "ignore" });
+          "⚠️ **OMP 🤖 cannot join 🎧 OMP Voice** (3 failed attempts; still retrying). Check that the bot can see the channel (View Channel, Connect, Speak).", "--stack", "infra"], { stdout: "ignore", stderr: "ignore" });
       this.disconnect();
       this.scheduleRejoin(30_000);
       return;
     }
     connection.subscribe(this.player);
     this.listen();
-    if (this.failStreak >= 3) Bun.spawn(["bun", `${import.meta.dir}/../../scripts/notify-owner.ts`, "✅ **OMP 🤖 is back in 🎧 OMP Voice.**"], { stdout: "ignore", stderr: "ignore" });
+    if (this.failStreak >= 3) Bun.spawn(["bun", `${import.meta.dir}/../../scripts/notify-owner.ts`, "✅ **OMP 🤖 is back in 🎧 OMP Voice.**", "--stack", "infra"], { stdout: "ignore", stderr: "ignore" });
     this.failStreak = 0;
     this.opts.log("voice: connected and waiting");
   }

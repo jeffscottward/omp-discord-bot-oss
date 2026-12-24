@@ -210,7 +210,10 @@ routed message, topic channel, card area, keywords), then the JEV judge for uncl
 ≥ 0.6), else FIRSTMATE general. Each stack has one thread under the FIRSTMATE channel, its own OMP session
 (`stack-<name>`) and a serial queue; stacks run in parallel, at most `router.maxParallelStacks` (default 4). A router
 note under the message shows the stack and its state. Replies and menu answers to FIRSTMATE, Undo and handoffs stay
-with FIRSTMATE. Messages with amounts, account ids or trading words never go to the judge. `!stacks` shows counts.
+with FIRSTMATE. A reply to a bot **report** goes to the report's stack (`src/router/reportstack.ts`): `/post` records it
+when it posts (body field `"stack"`, else the stack of `card`/`pane`, else the word "vertex" in the text; the response
+shows it as `stack`). A bot message without a record counts by its title line (word "vertex"). `"stack":"firstmate"` keeps the
+replies in FIRSTMATE. FIRSTMATE's own answers, ask posts, pointers, boards and run notices are no reports. Messages with amounts, account ids or trading words never go to the judge. `!stacks` shows counts.
 Status file: `<state>/router/stacks.json`; `/health` field `stacks`. Off: `"router": {"enabled": false}`.
 Stack list (owner 2026-10-28): the catalog `~/.config/omp-discord/stacks.json` (`OMP_BOT_STACKS`, `src/router/stackcatalog.ts`)
 overrides or adds to the code defaults; `scripts/stack-add.ts` and fm-spawn write it, the bot re-reads it within 10 s.
@@ -271,6 +274,9 @@ notices, tab pile-up alerts and sign-in alerts. Other services can post through 
 ```sh
 curl -s 127.0.0.1:47821/post -H 'content-type: application/json' -d '{"channel":"<CHANNEL_ID>","text":"hello"}'
 ```
+
+A scheduled report for the FIRSTMATE channel names its stack (`"stack":"vertex"`), so owner replies do not wait in the
+FIRSTMATE queue; `scripts/notify-owner.ts` takes `--stack <name>`.
 
 `POST /incident {key, detail, action}` starts one read-only triage run in a new thread under the alerts channel (at
 most one per key per 6 h). The owner can reply in the thread.

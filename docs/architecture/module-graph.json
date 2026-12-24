@@ -1,7 +1,7 @@
 {
   "root": "src",
-  "moduleCount": 233,
-  "edgeCount": 665,
+  "moduleCount": 234,
+  "edgeCount": 675,
   "cycles": [],
   "monolithsOver500": [
     {
@@ -54,7 +54,7 @@
     },
     {
       "path": "src/router/router.ts",
-      "lines": 903
+      "lines": 908
     },
     {
       "path": "src/jobs/sessioncmds.ts",
@@ -105,6 +105,10 @@
       "lines": 750
     },
     {
+      "path": "src/http.ts",
+      "lines": 748
+    },
+    {
       "path": "src/board/queued.ts",
       "lines": 744
     },
@@ -115,10 +119,6 @@
     {
       "path": "src/jobs/queue.ts",
       "lines": 731
-    },
-    {
-      "path": "src/http.ts",
-      "lines": 723
     },
     {
       "path": "src/board/masterqueue.ts",
@@ -165,6 +165,10 @@
       "lines": 578
     },
     {
+      "path": "src/router/stackroute.ts",
+      "lines": 558
+    },
+    {
       "path": "src/skilleval/suite.ts",
       "lines": 557
     },
@@ -189,10 +193,6 @@
       "lines": 530
     },
     {
-      "path": "src/router/stackroute.ts",
-      "lines": 526
-    },
-    {
       "path": "src/ask/askgate.ts",
       "lines": 523
     }
@@ -200,7 +200,7 @@
   "clusters": {
     "src": {
       "modules": 5,
-      "lines": 10753
+      "lines": 10778
     },
     "src/ask": {
       "modules": 24,
@@ -232,7 +232,7 @@
     },
     "src/main": {
       "modules": 9,
-      "lines": 2620
+      "lines": 2650
     },
     "src/mirror": {
       "modules": 12,
@@ -251,8 +251,8 @@
       "lines": 2792
     },
     "src/router": {
-      "modules": 10,
-      "lines": 3605
+      "modules": 11,
+      "lines": 3724
     },
     "src/runtime": {
       "modules": 5,
@@ -304,9 +304,9 @@
     },
     {
       "path": "src/router/router.ts",
-      "fanIn": 15,
+      "fanIn": 16,
       "fanOut": 4,
-      "lines": 903
+      "lines": 908
     },
     {
       "path": "src/board/needsyou.ts",
@@ -383,16 +383,16 @@
       "lines": 1758
     },
     {
+      "path": "src/http.ts",
+      "fanOut": 14,
+      "fanIn": 3,
+      "lines": 748
+    },
+    {
       "path": "src/format/outbound.ts",
       "fanOut": 13,
       "fanIn": 3,
       "lines": 620
-    },
-    {
-      "path": "src/http.ts",
-      "fanOut": 13,
-      "fanIn": 3,
-      "lines": 723
     },
     {
       "path": "src/jobs/omp.ts",
@@ -419,6 +419,18 @@
       "lines": 381
     },
     {
+      "path": "src/main/board-helpers.ts",
+      "fanOut": 10,
+      "fanIn": 2,
+      "lines": 411
+    },
+    {
+      "path": "src/router/stackroute.ts",
+      "fanOut": 10,
+      "fanIn": 1,
+      "lines": 558
+    },
+    {
       "path": "src/board/masterqueue.ts",
       "fanOut": 9,
       "fanIn": 6,
@@ -441,18 +453,6 @@
       "fanOut": 8,
       "fanIn": 1,
       "lines": 597
-    },
-    {
-      "path": "src/router/stackroute.ts",
-      "fanOut": 8,
-      "fanIn": 1,
-      "lines": 526
-    },
-    {
-      "path": "src/board/needsyou.ts",
-      "fanOut": 7,
-      "fanIn": 12,
-      "lines": 1003
     }
   ],
   "nodes": [
@@ -1220,7 +1220,8 @@
       ],
       "importedBy": [
         "src/http.ts",
-        "src/main.ts"
+        "src/main.ts",
+        "src/router/reportstack.ts"
       ]
     },
     {
@@ -1294,6 +1295,8 @@
       "importedBy": [
         "src/channels/fmhistory.ts",
         "src/main.ts",
+        "src/main/board-helpers.ts",
+        "src/router/reportstack.ts",
         "src/router/stackroute.ts"
       ]
     },
@@ -1738,7 +1741,7 @@
     {
       "path": "src/http.ts",
       "cluster": "src",
-      "lines": 723,
+      "lines": 748,
       "imports": [
         "src/ask/ask.ts",
         "src/ask/askgate.ts",
@@ -1752,6 +1755,7 @@
         "src/jobs/runfeed.ts",
         "src/ops/aar-queue.ts",
         "src/ops/triage.ts",
+        "src/router/reportstack.ts",
         "src/runtime/observability-http.ts"
       ],
       "importedBy": [
@@ -2051,7 +2055,8 @@
         "src/http.ts",
         "src/main/board-helpers.ts",
         "src/main/pane-inspect.ts",
-        "src/mirror/mirror.ts"
+        "src/mirror/mirror.ts",
+        "src/router/stackroute.ts"
       ]
     },
     {
@@ -2375,14 +2380,18 @@
     {
       "path": "src/main/board-helpers.ts",
       "cluster": "src/main",
-      "lines": 383,
+      "lines": 411,
       "imports": [
         "src/board/masterqueue-types.ts",
         "src/board/runningcollapse.ts",
         "src/board/stackqueue.ts",
+        "src/channels/fmsystem.ts",
         "src/jobs/pending.ts",
         "src/jobs/runfeed.ts",
-        "src/mirror/mirror-types.ts"
+        "src/mirror/mirror-types.ts",
+        "src/router/fastroute.ts",
+        "src/router/reportstack.ts",
+        "src/security/policy.ts"
       ],
       "importedBy": [
         "src/main.ts",
@@ -2475,7 +2484,7 @@
     {
       "path": "src/main/pickup-messages.ts",
       "cluster": "src/main",
-      "lines": 286,
+      "lines": 288,
       "imports": [
         "src/ask/ask.ts",
         "src/ask/buttonjanitor.ts",
@@ -3213,9 +3222,25 @@
       ],
       "importedBy": [
         "src/main.ts",
+        "src/main/board-helpers.ts",
         "src/pfeed/classify.ts",
         "src/router/warmlight.ts",
         "src/voice/callspeech.ts"
+      ]
+    },
+    {
+      "path": "src/router/reportstack.ts",
+      "cluster": "src/router",
+      "lines": 82,
+      "imports": [
+        "src/channels/declutter.ts",
+        "src/channels/fmsystem.ts",
+        "src/router/router.ts"
+      ],
+      "importedBy": [
+        "src/http.ts",
+        "src/main/board-helpers.ts",
+        "src/router/stackroute.ts"
       ]
     },
     {
@@ -3234,7 +3259,7 @@
     {
       "path": "src/router/router.ts",
       "cluster": "src/router",
-      "lines": 903,
+      "lines": 908,
       "imports": [
         "src/jobs/jobstate.ts",
         "src/router/claudejudge.ts",
@@ -3254,6 +3279,7 @@
         "src/main.ts",
         "src/mirror/mirror-overflow.ts",
         "src/mirror/mirror.ts",
+        "src/router/reportstack.ts",
         "src/router/stackcatalog.ts",
         "src/router/stackcats.ts",
         "src/router/stackroute.ts"
@@ -3304,13 +3330,15 @@
     {
       "path": "src/router/stackroute.ts",
       "cluster": "src/router",
-      "lines": 526,
+      "lines": 558,
       "imports": [
         "src/board/masterqueue.ts",
         "src/channels/fmsystem.ts",
         "src/channels/threadfollow.ts",
         "src/format/mention.ts",
         "src/jobs/jobstate.ts",
+        "src/jobs/runfeed.ts",
+        "src/router/reportstack.ts",
         "src/router/router.ts",
         "src/router/stackcatalog.ts",
         "src/router/stackemoji.ts"
@@ -3449,7 +3477,8 @@
         "src/config.ts"
       ],
       "importedBy": [
-        "src/main.ts"
+        "src/main.ts",
+        "src/main/board-helpers.ts"
       ]
     },
     {
@@ -4903,6 +4932,11 @@
     },
     {
       "from": "src/http.ts",
+      "to": "src/router/reportstack.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/http.ts",
       "to": "src/runtime/observability-http.ts",
       "typeOnly": false
     },
@@ -6008,6 +6042,11 @@
     },
     {
       "from": "src/main/board-helpers.ts",
+      "to": "src/channels/fmsystem.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main/board-helpers.ts",
       "to": "src/jobs/pending.ts",
       "typeOnly": false
     },
@@ -6020,6 +6059,21 @@
       "from": "src/main/board-helpers.ts",
       "to": "src/mirror/mirror-types.ts",
       "typeOnly": true
+    },
+    {
+      "from": "src/main/board-helpers.ts",
+      "to": "src/router/fastroute.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main/board-helpers.ts",
+      "to": "src/router/reportstack.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/main/board-helpers.ts",
+      "to": "src/security/policy.ts",
+      "typeOnly": false
     },
     {
       "from": "src/main/card-actions.ts",
@@ -6732,6 +6786,21 @@
       "typeOnly": false
     },
     {
+      "from": "src/router/reportstack.ts",
+      "to": "src/channels/declutter.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/router/reportstack.ts",
+      "to": "src/channels/fmsystem.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/router/reportstack.ts",
+      "to": "src/router/router.ts",
+      "typeOnly": false
+    },
+    {
       "from": "src/router/routedsummary.ts",
       "to": "src/router/claudejudge.ts",
       "typeOnly": false
@@ -6800,6 +6869,16 @@
       "from": "src/router/stackroute.ts",
       "to": "src/jobs/jobstate.ts",
       "typeOnly": true
+    },
+    {
+      "from": "src/router/stackroute.ts",
+      "to": "src/jobs/runfeed.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/router/stackroute.ts",
+      "to": "src/router/reportstack.ts",
+      "typeOnly": false
     },
     {
       "from": "src/router/stackroute.ts",

@@ -217,11 +217,13 @@ import {
   BOARD_SUB,
   buildStackLiveMap as buildStackLiveMapImpl,
   buildSubQueueRows,
+  cardForMirroredPane,
   collectChannelGuideTargets,
   findNewestNonGuide,
   fitBoardSections,
   isQueueBoardText,
   isRunningBoardHeader,
+  replyTargetOf,
   runningBoardHeader,
   selectQueueBoardHeader,
   stripBoardAges,
@@ -1010,6 +1012,7 @@ interface SendSink {
   decided?: { setId: string; id: string; question: string; choice: string; kind: "pick" | "delegate" | "owner"; url: string }[];
   /** Card answer-shadow-jev: the last answer-text message posted (distinct from menus, pointers, or overflow images). */
   lastText?: Message;
+  textIds?: string[]; // the answer text itself: no menu, pointer or re-ask line
   /** Card dash-ask-discord-and-force-start-ux: owner-triggered dashboard ask bypasses answered-repeat suppression (after open-set dedupe). */
   allowReask?: boolean;
 }
@@ -1216,6 +1219,7 @@ async function sendText(target: SendableChannels, text: string, links?: LinkButt
     sink?.messages.push(sent);
     posted++;
     answerIds.push(sent.id);
+    if (inFirstmate) stackRouter.keep([sent.id]); // a /post report is tagged with its stack right after (httpDeps.noteReport)
     last = sent;
     lastText = sent;
     if (dashHere) {
@@ -1386,7 +1390,7 @@ async function sendText(target: SendableChannels, text: string, links?: LinkButt
   const spoken = prepareOutbound(text).messages.filter((m) => !m.paste).map((m) => m.content).join("\n");
   const speakOn = lastText ?? last;
   if (speakOn && speakable(spoken)) void addSpeakButton(speakOn, spoken, audioFile);
-  if (sink) sink.lastText = lastText;
+  if (sink) Object.assign(sink, { lastText, textIds: answerIds });
   outActor.send({ type: "SEND_OK" });
   outActor.send(inFirstmate ? { type: "APPLY_FIRSTMATE_CHROME" } : { type: "APPLY_STANDARD_CHROME" });
   outActor.send({ type: "CHROME_DONE" });
@@ -1785,7 +1789,7 @@ async function onVoiceTranscript(text: string): Promise<void> {
     const voiceParentName = target.isThread() ? target.parent?.name : undefined;
     const voiceMirrored = mirror.resolve(target.id, voiceParentId).entry;
     const voiceJobCard = voiceMirrored && voiceMirrored.channelId !== FIRSTMATE_CHANNEL_ID
-      ? cardForMirroredPane(voiceMirrored.paneId, voiceMirrored.tab)
+      ? cardForMirroredPane(readCards(ITEMS_FILE), voiceMirrored.paneId, voiceMirrored.tab)
       : undefined;
     const voiceTrading =
       voiceStack?.name.toLowerCase() === "trading" ||
@@ -4569,7 +4573,7 @@ async function handleTurn(
   })) {
     const directStack = mirrored && threadId ? stackRouter.stackByThread(threadId) : alertListen?.stack ? stackRouter.stack(alertListen.stack) : undefined;
     const origin: OwnerPromptOrigin = isFmRoot ? "firstmate" : directStack ? "stack" : mirrored ? "job" : isDM ? "dm" : "channel";
-    const jobCard = mirrored && !directStack && !isFmRoot ? cardForMirroredPane(mirrored.paneId, mirrored.tab) : undefined;
+    const jobCard = mirrored && !directStack && !isFmRoot ? cardForMirroredPane(readCards(ITEMS_FILE), mirrored.paneId, mirrored.tab) : undefined;
     const chLabel = isDM ? "DM" : promptChannelName(origChannelId, mirrored?.name ?? (r && "channelName" in r ? r.channelName : undefined));
     const parentName = isThread && "parent" in msg.channel ? msg.channel.parent?.name : undefined;
     const isTradingCh =
@@ -6506,18 +6510,6 @@ function promptChannelName(channelId: string, fallback?: string): string | undef
   const cached = client.channels.cache.get(channelId) as { name?: string } | undefined;
   return cached?.name ? `#${cached.name}` : undefined;
 }
-function cardForMirroredPane(paneId?: string, tab?: string): FmCard | undefined {
-  if (!paneId && !tab) return undefined;
-  const cards = readCards(ITEMS_FILE);
-  if (!cards) return undefined;
-  return cards.find((c) => {
-    const jobs = Array.isArray(c.job) ? c.job : typeof c.job === "string" ? c.job.split(",") : [];
-    return jobs.some((j) => {
-      const t = j.trim();
-      return (paneId && t === paneId) || (tab && t === tab);
-    });
-  });
-}
 async function summarizeOwnerPrompt(primaryId: string, expectedText: string): Promise<boolean> {
   const existing = ownerPrompts.get(primaryId);
   if (!existing || existing.id !== primaryId || existing.private || existing.noSummarize || existing.origin === "auth-drops") return false;
@@ -7105,13 +7097,16 @@ async function routeFirstmate(
   // #❓-firstmate-questions turns still route out of FIRSTMATE.
   const ids = [msg.id, replyRef, msg.reference?.messageId, ...askRefs.inheritIds];
   let replyToMasterBoard = false;
+  let reported: string | undefined; // card fm-reply-to-report-stack-route: the stack the text of a replied-to bot report names
   if (replyRef) {
     const ref = (await msg.fetchReference().catch(() => null)) ?? (await msg.channel.messages.fetch(replyRef).catch(() => null));
     if (ref?.reference?.messageId) ids.push(ref.reference.messageId);
     else if (!ref) ids.push(fmCleaner?.resolve(replyRef)?.replyTo); // card fm-clean-channel: the reply target was deleted
     if (ref && isMasterBoard(ref.content)) replyToMasterBoard = true;
+    if (ref && !replyToMasterBoard && !fromQuestions)
+      reported = stackRouter.replyStack(replyTargetOf(ref, { botId: client.user?.id, answer: lightIds.has(ref.id) || fmCleaner?.d.ledger.get(ref.id)?.kind === "quick-answer", menu: asks.setForMessage(ref.id) !== null }));
   }
-  const inherited = stackRouter.inherited(ids);
+  const inherited = stackRouter.inherited(ids) ?? reported;
   const answering = Boolean(replyRef || asOwner?.menuIds?.length);
   const answeringFirstmate = answering && !replyToMasterBoard && !fromQuestions;
   if (shouldKeepReplyInFirstmate({ answering, replyToMasterBoard, inherited, forced: Boolean(forcedStack(routeText, stackRouter.cfg.stacks)), text: routeText, fromQuestions })) return false;
@@ -8277,7 +8272,7 @@ function trackerCards(): pauseall.Card[] {
 async function postFirstmate(text: string): Promise<void> {
   if (!FIRSTMATE_CHANNEL_ID) return;
   const ch = await privateChannel(FIRSTMATE_CHANNEL_ID).catch(() => null);
-  await ch?.send({ content: text, allowedMentions: { parse: [] } }).catch(() => undefined);
+  await ch?.send({ content: text, allowedMentions: { parse: [] } }).then((m) => stackRouter.keep([m.id])).catch(() => undefined);
 }
 /** After the flag is written: stop bot runs outside FIRSTMATE, Esc every working pane, pause running cards, report. */
 async function hardPause(why: string): Promise<void> {
@@ -9006,6 +9001,7 @@ const httpDeps: Parameters<typeof startHttp>[0] = {
       log(`stack-job: FIRSTMATE alert failed: ${e.message}`);
       return null;
     });
+    if (a) stackRouter.remember([a.id], s.name); // a reply to the alert goes to the job's stack
     if (o.pane) {
       const now = Date.now();
       const tracked: StackJobRecord[] = [{ channelId: t.id, messageId: m.id, machine: o.machine, paneId: o.pane, createdAt: now }];
@@ -9042,6 +9038,10 @@ const httpDeps: Parameters<typeof startHttp>[0] = {
     if (channelId !== AUTH_DROPS_CHANNEL_ID) return;
     const n = authPosters.record(messageIds, who);
     if (n) log(`auth-drops: poster of ${n} message(s): ${who.pane ?? "-"} ${who.card ?? "-"}`);
+  },
+  noteReport: (channelId, messageIds, { pane, machine, ...o }) => {
+    if (channelId !== FIRSTMATE_CHANNEL_ID) return undefined; // other channels have their own queue
+    return stackRouter.noteReport(messageIds, { ...o, ...(pane && machine !== "mac" ? { pane } : {}) }); // Mac pane ids repeat rig ids
   },
   closeAsks: async (setIds, reason, answeredBy) => {
     const { close, refused } = await ownerQuestions.closable(setIds, reason, answeredBy);

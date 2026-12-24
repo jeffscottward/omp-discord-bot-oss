@@ -188,6 +188,7 @@ export interface PostResultSink {
   already?: PostResult["alreadyAnswered"];
   stillOpen?: PostResult["stillOpen"];
   decided?: PostResult["decided"];
+  textIds?: string[];
 }
 
 /** `/post` reply body (owner 2026-10-23, Discord UX item 1). */
@@ -202,6 +203,7 @@ export function formatPostResult(sink: PostResultSink, stillOpenHint: string): P
     url: first.url,
     messages: sink.messages.map((m) => ({ id: m.id, url: m.url })),
     attachments: sink.messages.flatMap((m) => [...m.attachments.values()].map((a) => ({ name: a.name, url: a.url }))),
+    ...(sink.textIds ? { textIds: sink.textIds } : {}),
     ...(sink.already?.length ? { alreadyAnswered: sink.already } : {}),
     ...(sink.stillOpen?.length ? { stillOpen: sink.stillOpen, stillOpenHint } : {}),
     ...(sink.decided?.length ? { decided: sink.decided } : {}),
