@@ -237,7 +237,7 @@ DEFAULTS = {
     "refusedRetryMin": 5,  # zero-idle 2026-11-25: 30 -> 5 min (a refusal is a capacity wait, retried next run);  # a start fm-spawn refused (tab cap, live job, held claim, pause) waits this long instead
     "maxTries": 4,        # automatic starts per card, ever; then a person looks at it (zero-idle 2026-11-25: 2 -> 4)     # a card autogrind already started waits this long before a second automatic start
     # Stacks whose cards are the owner's own errands, not agent work (tax returns, doorbell, films ...).
-    "skipStacks": ["personal", "medical", "home", "fun"],
+    "skipStacks": list(fm_gates.ERRAND_STACKS),
     # Pause gates: while the gate card is not done, its stack and the cards it blocks never start, except `allow`.
     "pauseGates": {"vertex-ui-pause": {"stacks": ["vertex-ui"], "allow": ["vertex-portfolio-collapse"]}},
     # FIRSTMATE brief 2026-11-07: no unattended overnight work; nothing starts in these local hours (America/New_York).
@@ -1046,7 +1046,7 @@ def run(args):
 
 START_NOW_STATES = ("planned", "backlog", "waiting", "partial", "open", "blocked")
 
-START_NOW_EXIT = {6: ("queued", "fm-spawn queued it: its stack has no free job slot; it starts when one frees"),
+START_NOW_EXIT = {6: ("queued", "fm-spawn queued it"),  # the appended fm-spawn line names the cause
                   7: ("running", "the card already has a live job (one live job per card)"),
                   8: ("refused", "a resource on the task's Claims: line is held by another live job"),
                   9: ("refused", "the repo's GitHub origin is archived (fix the card's repo)"),

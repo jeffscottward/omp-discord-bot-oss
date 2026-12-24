@@ -480,3 +480,58 @@ test("fm-prwatch-reopen-guard: CLOSED unmerged PR, fail-closed unknown merge tim
   expect(fm("set", "cli", "done", "x", "--expect-pr", "github.com/o/r#1", "--expect-pr", "github.com/o/r#2").code).not.toBe(0);
   expect(fm("set", "cli", "done", "x", "--not-reopened-after", "1000", "--not-reopened-after", "2000").code).not.toBe(0);
 });
+
+// Card prwatch-post-merge-deploy-cards: a deploy card made after the merge, with the merged PR linked, was closed within
+// a minute, so the deploy never ran (vertex-deploy-macro-sentiment-pr642: merged 15:02:09Z, made 15:02:59Z, closed 15:03:27Z).
+test("fm-prwatch created guard: a real `fm add` + `fm field l` deploy card for a merged PR stays planned", () => {
+  items([]);
+  expect(fm("add", "deploy", "planned", "vertex", "Off-hours vertex-openbb install (PR #642)").code).toBe(0);
+  expect(fm("field", "deploy", "l", "https://github.com/owner/r/pull/642").code).toBe(0);
+  const gh = fakeGh({ state: "MERGED", mergedAt: "2026-01-01T00:00:00Z", mergeCommit: { oid: "0dbe970" } });
+  let r = runPrwatch(gh);
+  expect(r.code).toBe(0);
+  expect(r.log).toContain("deploy: card made after merge, not changed");
+  expect(card("deploy").s).toBe("planned");
+  // Logged once, not every minute.
+  r = runPrwatch(gh);
+  expect(r.log.split("deploy: card made after merge").length).toBe(2);
+});
+
+test("fm-prwatch created guard: only a card made in a later second than the merge/close is kept", () => {
+  const l = "https://github.com/owner/r/pull/480";
+  const at = Date.parse("2026-01-01T00:00:00Z");
+  const base = { t: "T", s: "planned", l };
+  items([
+    { ...base, id: "before", created: at - 60_000 },
+    { ...base, id: "same-sec", created: at + 999 },
+    { ...base, id: "after", created: at + 1000 },
+    { ...base, id: "no-created" },
+    { ...base, id: "bad-created", created: "9999999999999" },
+    { ...base, id: "orphan-pr-r-480", created: at + 5000 }, // its goal is the PR itself
+    { ...base, id: "finish-pr-480-r", created: at + 5000 }, // same goal, card made by hand
+  ]);
+  const merged = { state: "MERGED", mergedAt: "2026-01-01T00:00:00Z", mergeCommit: { oid: "abcdef1" } };
+  expect(runPrwatch(fakeGh(merged)).code).toBe(0);
+  expect(card("after").s).toBe("planned");
+  for (const id of ["before", "same-sec", "no-created", "bad-created", "orphan-pr-r-480", "finish-pr-480-r"]) expect(card(id).s).toBe("done");
+
+  // No valid merge time: as before, the card closes.
+  const lu = "https://github.com/owner/r/pull/483";
+  items([{ ...base, l: lu, id: "no-merge-time", created: at + 5000 }, { ...base, id: "after", created: at + 1000 }]);
+  expect(runPrwatch(fakeGh({ ...merged, mergedAt: null })).code).toBe(0);
+  expect(card("no-merge-time").s).toBe("done");
+  expect(card("after").s).toBe("planned"); // its merge time is cached from the first run
+
+  // Its own later PR still closes the card.
+  expect(fm("field", "after", "l", "https://github.com/owner/r/pull/481").code).toBe(0);
+  expect(runPrwatch(fakeGh({ ...merged, mergedAt: "2026-01-02T00:00:00Z" })).code).toBe(0);
+  expect(card("after").s).toBe("done");
+
+  // A PR closed without merge: a card made later is not set to partial, an older card is.
+  const lc = "https://github.com/owner/r/pull/482";
+  items([{ ...base, l: lc, id: "redo", created: at + 1000 }, { ...base, l: lc, id: "old", created: at - 1000 }]);
+  const r = runPrwatch(fakeGh({ state: "CLOSED", closedAt: "2026-01-01T00:00:00Z" }));
+  expect(r.log).toContain("redo: card made after close, not changed");
+  expect(card("redo").s).toBe("planned");
+  expect(card("old").s).toBe("partial");
+});

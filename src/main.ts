@@ -152,6 +152,7 @@ import { loadQueueState, restorePlan, saveQueueState, SavedQueue, type SavedJob 
 import { jobReaction } from "./jobs/jobstate.ts";
 import { redact } from "./security/redact.ts";
 import { AUTO_BURST, type BurndownCard, burndownLine, classifyDecision, classifySet, decidedLine, DELEGATE_NOTE, digestDue, digestText, questionKey, setApprovalIdCheck } from "./ask/decider.ts";
+import { CARD_GATE_HEADER, CARD_GATE_RULE, cardGateId, cardGateOf, reverseArgs, riskOf } from "./ask/card-gate.ts";
 import { DecisionLog, type DecisionEntry } from "./ask/decisionlog.ts";
 import { noteIsLate, showWorking } from "./jobs/working.ts";
 import { usageReportMessage } from "./providers/usage.ts";
@@ -2039,12 +2040,7 @@ function reverseRow(id: string, disabled = false): ActionRowBuilder<ButtonBuilde
 }
 
 /** The card's `risk` field, "" when it has none; null when items.json cannot be read (fail-closed). */
-function cardRisk(card: string): string | null {
-  const items = readItems(process.env.OMP_FM_ITEMS ?? join(FM_DIR, "items.json"));
-  if (!items) return null;
-  const it = items.find((x) => x.id === card) as (Record<string, unknown> | undefined);
-  return typeof it?.risk === "string" ? it.risk : "";
-}
+const cardRisk = (card: string): string | null => riskOf(readItems(ITEMS_FILE), card);
 
 /**
  * Classify the set; when it has no hard gate, post one 🤖 line (with ↩️ Reverse) where its menu would go, record the
@@ -2052,7 +2048,8 @@ function cardRisk(card: string): string | null {
  * set goes to the owner as a menu (or the line could not be posted: the menu path then runs as before).
  */
 async function autoDecide(home: { target: SendableChannels; replyToId?: string; relay?: AskRelay }, questions: AskQuestion[], prose: string, sink: SendSink | undefined, answerIds: string[]): Promise<Message | null> {
-  const card = sink?.card;
+  const { cardGate, cardText } = cardGateOf(questions, sink?.card, () => readItems(ITEMS_FILE)); // card gate-menu-auto-approve
+  const card = sink?.card ?? cardGate;
   const risk = card ? cardRisk(card) : "";
   const now = Date.now();
   const allDecisions = decisions.all();
@@ -2063,6 +2060,8 @@ async function autoDecide(home: { target: SendableChannels; replyToId?: string; 
     off: CONFIG.features.autoDecide !== true || decisions.off(),
     cardRisk: risk ?? undefined,
     cardUnknown: risk === null,
+    cardGate,
+    cardText,
     prose,
     burst: recent.filter((e) => e.channelId === home.target.id && now - e.at < 3600_000).length >= AUTO_BURST,
     delegatedBefore: (q) => recent.some((e) => e.kind === "delegate" && same(e, q)),
@@ -2187,7 +2186,7 @@ async function autoDecide(home: { target: SendableChannels; replyToId?: string; 
     if (sink) {
       sink.messages.push(again);
       (sink.already ??= []).push(...repeatChecks.map((c) => ({ question: c.q.question, answer: [`🤖 auto-decided (not an owner answer): ${c.priorEntry!.choice}`], url: urlOf(c.priorEntry!) })));
-      (sink.decided ??= []).push(...repeatChecks.map((c) => ({ setId: warnSetId, id: c.q.id, question: c.q.question, choice: c.priorEntry!.choice, kind: "pick" as const, url: again.url })));
+      (sink.decided ??= []).push(...repeatChecks.map((c) => ({ setId: warnSetId, id: c.q.id, question: c.q.question, choice: c.priorEntry!.choice, kind: "pick" as const, url: (cardGate && urlOf(c.priorEntry!)) || again.url }))); // R20 stores the approval itself
     }
     return again;
   }
@@ -2203,7 +2202,7 @@ async function autoDecide(home: { target: SendableChannels; replyToId?: string; 
     return { question: q.question, choice: pick ?? "🧭 back to the asker to decide", why };
   });
   const reply = home.replyToId ? { reply: { messageReference: home.replyToId, failIfNotExists: false } } : {};
-  const line = await home.target.send({ content: redactLine(decidedLine(items)), components: [reverseRow(set.setId)], ...reply, ...QUIET }).catch((e: Error) => e);
+  const line = await home.target.send({ content: redactLine(decidedLine(items, cardGate ? CARD_GATE_RULE : undefined)), components: [reverseRow(set.setId)], ...reply, ...QUIET }).catch((e: Error) => e);
   if (line instanceof Error) {
     log(`auto-decide: 🤖 line failed in ${home.target.id} (${line.message}); posting the menu instead`);
     asks.close([set.setId], "closed"); // not cancel(): that is the owner's button
@@ -2214,7 +2213,7 @@ async function autoDecide(home: { target: SendableChannels; replyToId?: string; 
   asks.recordPart(set.setId, line.id);
   questions.forEach((_q, qi) => asks.recordMessage(set.setId, qi, line.id));
   const closed = asks.answerAuto(set.setId, answers);
-  questions.forEach((q, qi) => decisions.append({ id: set.setId, at: now, channelId: home.target.id, ...(card ? { card } : {}), kind: v.verdicts[qi]!.kind === "pick" ? "pick" : "delegate", question: q.question, questionId: q.id, options: q.options, choice: items[qi]!.choice, why: items[qi]!.why, key: questionKey(q.question), messageId: line.id }));
+  questions.forEach((q, qi) => decisions.append({ id: set.setId, at: now, channelId: home.target.id, ...(card ? { card } : {}), kind: v.verdicts[qi]!.kind === "pick" ? "pick" : "delegate", question: q.question, questionId: q.id, options: q.options, choice: items[qi]!.choice, why: items[qi]!.why, key: questionKey(q.question), messageId: line.id, ...(cardGate ? { cardGate: true as const } : {}) }));
   askActor.send({ type: "AUTO_DECIDE_COMPLETE", choice: items[0]?.choice });
   if (askActor.getSnapshot().matches("repeatWarned")) {
     askActor.send({ type: "WARNED_ACCEPT_AUTO", choice: items[0]?.choice });
@@ -2243,7 +2242,7 @@ async function deliverAutoTurn(setId: string, line: Message): Promise<void> {
     if (resolved.anchor.id !== line.id) decisions.addMessage(setId, resolved.anchor.id);
     asks.markAutoTurnSent(setId);
     log(`auto-decide ${setId}: answer turn sent`);
-    await handle(resolved.anchor, { authorId: OWNER_ID, text: `${answersText({ questions: c.questions, answers: c.answers }, true)}\n(auto set ${setId})`, menuIds: [line.id], auto: true, ...relayedTurnMeta(resolved, c.card) });
+    await handle(resolved.anchor, { authorId: OWNER_ID, text: `${answersText({ questions: c.questions, answers: c.answers }, true, cardGateId(c.questions) ? CARD_GATE_HEADER : undefined)}\n(auto set ${setId})`, menuIds: [line.id], auto: true, noMarkQueued: !!cardGateId(c.questions), ...relayedTurnMeta(resolved, c.card) });
   } catch (e) {
     asks.markAutoTurnSent(setId, false); // resent at the next start
     log(`auto-decide ${setId}: answer turn failed: ${(e as Error).message}`);
@@ -2321,7 +2320,8 @@ async function handleAutoReverse(i: ButtonInteraction): Promise<void> {
   // refuses an owner action without a live menu link).
   const menuUrl = sink.asks[0]?.menus[0]?.url ?? sink.messages[0]?.url;
   if (card && menuUrl) {
-    for (const argv of [["q", card, menuUrl], ["set", card, "waiting", "↩️ owner reversed the auto-decision", "--action", "Pick in the reversed menu"]])
+    const undone = entries.some((e) => e.cardGate) ? readItems(ITEMS_FILE)?.find((x) => x.id === card) : undefined;
+    for (const argv of reverseArgs(card, menuUrl, undone))
       await execFileAsync(FM_BIN, argv, { timeout: 10_000 }).catch((e: Error) => log(`auto-decide ${id}: fm ${argv[0]} failed: ${e.message.slice(0, 200)}`));
     needsYou?.schedule(1_000);
   }

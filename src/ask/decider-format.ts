@@ -38,12 +38,12 @@ const short = (s: string, n: number) => {
 };
 
 /** The 🤖 line for decided questions (one entry per question, Discord markdown). Callers redact the result. */
-export function decidedLine(items: { question: string; choice: string; why: string; sources?: string[] }[]): string {
+export function decidedLine(items: { question: string; choice: string; why: string; sources?: string[] }[], rule = "Owner rule 2026-11-19: agents decide non-gate questions."): string {
   const rows = items.map((it) => {
     const src = it.sources?.length ? `; sources: ${it.sources.map((s) => short(s, 120)).join(", ")}` : "";
     return `🤖 decided: **${short(it.choice, 200)}**, because ${short(it.why, 300)}${src}\n   ↳ *${short(it.question.replace(/[*_`]/g, ""), 220)}*`;
   });
-  return `${rows.join("\n")}\n-# Owner rule 2026-11-19: agents decide non-gate questions. Tap ↩️ Reverse to answer it yourself.`.slice(0, 1990);
+  return `${rows.join("\n")}\n-# ${rule} Tap ↩️ Reverse to answer it yourself.`.slice(0, 1990);
 }
 
 /** The daily digest text for FIRSTMATE (decisions since `since`), or null when there were none. Callers redact it. */

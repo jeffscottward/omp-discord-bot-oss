@@ -846,7 +846,7 @@ def apply_plan(f, it, marks, fm_run=None, fm_get=None):
 
 def note_with(it, mark):
     n = str(it.get("n") or "")
-    return (n if mark in n else (n + " " + mark).strip())[-560:]
+    return fm_gates.cut_note(n if mark in n else n + " " + mark)
 
 
 def firstmate_channel():

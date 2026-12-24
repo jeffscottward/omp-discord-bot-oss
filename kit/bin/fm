@@ -366,6 +366,7 @@ FIELDS = {"job", "l", "auto", "src", "task", "owner", "blockedBy", "blocks", "qu
           "priority",  # priority: p0..p3 start order for fm-autogrind (card fm-autogrind)
           "triesFrom",  # triesFrom: epoch ms; fm-autogrind counts starts after it (post-review M2, card fm-stuck-states-post-review)
           "autostart",  # autostart: 1 = release (owner, or an agent decision with a 🤖 line); fm-autogrind ignores "paused" text and trading-stack holds (card autogrind-starve-1116; park notes hold only for owner gates since 2026-11-20)
+          "autoApproved",  # autoApproved: the bot's 🤖 line that approved this card's gate question (fm-autoclear R20, card gate-menu-auto-approve); fm_gates.gate_auto_approved checks it
           "ownerApproval",  # ownerApproval: "<time> owner via trace page: <gates>" = the owner's ▶️ Start anyway press (card trace-start-owner-gate); a record only, never a waiver
           "hostStep",  # hostStep: one step on the rig that a sandboxed job cannot do; host code checks and does it (scripts/fm_host_steps.py)
           "risk",  # risk: code|research|service-deploy|ingest-install|kb-build|orders|arming|engine-deploy|secrets|destructive|risk-settings|money|paid-cost|unknown
@@ -989,8 +990,17 @@ def tidy(it):
         s = auto_stack(it)
         if s:
             it["stack"] = s
+    keep_menus(it, it.get("q"))
+    fm_gates.keep_gates(it)
 
 ASKED_KEEP = 10
+
+def keep_menus(it, *urls):
+    """Card gate-menu-auto-approve: `askedQ` = ids of the card's menus. fm-autoclear approves nothing when the bot no longer
+    has the answer to one of them."""
+    ids = [m.group(1) for u in urls if (m := re.search(r"/channels/[^/]+/\d+/(\d+)", str(u or "")))]
+    if ids:
+        it["askedQ"] = [*(x for x in (it["askedQ"] if isinstance(it.get("askedQ"), list) else []) if x not in ids), *dict.fromkeys(ids)][-ASKED_KEEP:]
 
 def mark_asked(it, key, url):
     """Card autogrind-release-link-cleared: remember the card's question links (q or src) after they are cleared. `qAt` =
@@ -1002,6 +1012,8 @@ def mark_asked(it, key, url):
     ids = [m.group(1) for u in (it.get("q"), it.get("src"), url) if (m := re.search(r"/channels/[^/]+/\d+/(\d+)", str(u or "")))]
     old = [x for x in it.get("asked") or [] if x not in ids]
     it["asked"] = (old + list(dict.fromkeys(ids)))[-ASKED_KEEP:]
+    if key == "q":
+        keep_menus(it, it.get("q"), url)
 
 # Card fm-prwatch-reopen-guard: normalized PR/MR identity (host/repo#num) and reopenedAt validation shared by set/field.
 # /pull/ requires strictly 2 segments (owner/repo) so deep /blob/.../pull/N paths never false-match; /merge_requests/ allows subgroups.
@@ -1756,7 +1768,9 @@ elif cmd == "title" and len(a) >= 3:
             sys.exit(0)
         if old:
             it["tPrev"] = old
+        fm_gates.keep_gates(it)  # the old title counts too: a new one must not hide a trading control
         it["t"] = new
+        fm_gates.keep_gates(it)
         touch(it)  # bookkeeping only, like fm tag: `changed` stays the status time
         return True, it
     it = _mutate_items(_do_title)
@@ -1862,6 +1876,8 @@ elif cmd == "set" and len(a) >= 3 and a[2] in STATUSES:
         # Card autogrind-auto-decider (owner 2026-11-19) & ux-audit-c (2026-12-07): a card whose question was
         # auto-decided by the bot or already answered in asks.json has no owner step, so waiting/open becomes partial
         # and stale q/action are cleared atomically.
+        keep_menus(it, it.get("q"))  # some states below drop the link, and a new note can be a cut one
+        fm_gates.keep_gates(it)
         if a[2] in ("waiting", "open"):
             old_q = it.get("q")
             if auto_decision(old_q):
@@ -1945,6 +1961,8 @@ elif cmd == "set" and len(a) >= 3 and a[2] in STATUSES:
         it["s"] = a[2]
         if len(a) > 3:
             it["n"] = " ".join(a[3:])
+        if a[2] in ("backlog", "done") and it.get("autoApproved"):
+            it.pop("autostart", None)  # card gate-menu-auto-approve: parking or closing the card ends the bot's release
         if STOP_JOB:
             it.pop("job", None)
         if STOP_JOB or REOPEN or (old_s == "done" and a[2] != "done"):
@@ -2007,7 +2025,7 @@ elif cmd == "q" and len(a) == 3:
         if not it:
             sys.exit(f"no item {a[1]}")
         if a[2] == "-":
-            it.pop("q", None)
+            keep_menus(it, it.pop("q", None))
             if it.get("s") not in OWNER_STATES and not fm_gates.is_owner_errand(it) and not it.get("queued"):
                 it.pop("action", None)
         else:
@@ -2101,6 +2119,11 @@ elif cmd == "field" and len([x for x in a if x != "--force"]) in (4, 6) and len(
             sys.exit("triesFrom takes `now`, epoch ms no later than now, or -")
     if a[2] in ("riskBy", "riskSrc"):
         sys.exit(f"{a[2]} is written by fm together with risk (fm field <id> risk <value> [--owner-answer <url>])")
+    if a[2] == "autoApproved":
+        if os.environ.get("FM_ISOLATE_ACTIVE") == "1":
+            sys.exit("autoApproved is written by fm-autoclear: a sandboxed job cannot change it")
+        if a[3] not in ("-", "ended"):  # ended: fm-autoclear posts a menu instead, so the approval and its release end
+            need_discord("autoApproved", a[3])
     if a[2] == "until" and a[3] != "-" and not fm_gates.until_valid(a[3]):
         sys.exit("until takes an ISO date or date-time, e.g. 2026-11-20T16:05-05:00 (no zone = local time), or -")
     if a[2] == "window" and a[3] != "-":
@@ -2197,7 +2220,9 @@ elif cmd == "field" and len([x for x in a if x != "--force"]) in (4, 6) and len(
             if new_pr is not None and new_pr != prev_pr:
                 it.pop("reopenedAt", None)
                 it.pop("reopenedPr", None)
-        if a[3] == "-":
+        if a[2] == "autoApproved" and a[3] == "ended":
+            fm_gates.end_approval(it)
+        elif a[3] == "-":
             it.pop(a[2], None)
         elif a[2] in LISTS and "," in a[3]:
             it[a[2]] = [x.strip() for x in a[3].split(",") if x.strip()]
@@ -2205,6 +2230,8 @@ elif cmd == "field" and len([x for x in a if x != "--force"]) in (4, 6) and len(
             it[a[2]] = a[3].lower() in ("1", "true", "yes")
         else:
             it[a[2]] = a[3]
+        if a[2] == "autostart" and it.get("autostart") and os.environ.get("FM_AUTO") != fm_gates.AUTO_RELEASE and it.pop("autoApproved", None):
+            it["gateSeen"] = [*(it.get("gateSeen") or []), "approved"]  # a later release is no approval without a menu any more
         tidy(it)
         if a[2] not in ("auto", "boatMrPending"):
             touch(it)  # bookkeeping: only the ?since= stamp + by, so `changed` stays the status time (fm-autoclear R1)

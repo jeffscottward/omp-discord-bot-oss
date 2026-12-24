@@ -648,6 +648,7 @@ def _apply_release(c, mid, *, deps):
         print(f"autogrind: {cid}: Release pick seen, but no release record: {(p.stderr or p.stdout).strip()[:200]}", file=sys.stderr)
         return False
     c["autostart"] = "1"
+    c.pop("autoApproved", None)  # fm did the same: this release is his
     # Card autogrind-releasable-auto-check: when a Release pick answers this card's active menu on a
     # waiting/partial card (no live job, no different open q), clear the answered q/action and return
     # it to planned so it launches on this tick. Never clobber an unrelated open owner question/action.
@@ -658,7 +659,7 @@ def _apply_release(c, mid, *, deps):
         try:
             rs = subprocess.run(
                 [deps.SP.FM, "set", cid, "planned",
-                 ((str(c.get("n") or "").strip() + " [autogrind: owner Release pick -> planned]").strip()[-560:]),
+                 getattr(deps, "fm_gates", fm_gates).cut_note(str(c.get("n") or "").strip() + " [autogrind: owner Release pick -> planned]"),
                  "--from", "waiting,partial"],
                 capture_output=True, text=True, timeout=30,
             )

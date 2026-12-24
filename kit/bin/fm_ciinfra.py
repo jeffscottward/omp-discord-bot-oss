@@ -18,6 +18,8 @@ import re
 import subprocess
 import time
 
+import fm_gates
+
 HERE = os.path.dirname(os.path.realpath(__file__))
 SIGS = os.environ.get("FM_CIINFRA_SIGS") or os.path.join(HERE, "..", "..", "config", "ci-infra-signatures.json")
 MAX_LOGS = int(os.environ.get("FM_CIINFRA_MAX_LOGS") or 3)
@@ -155,7 +157,7 @@ def check(card, repo, num, pr, st, fm, tasks_dir, local_repo="", now=None, gh=No
             mark = f"[ci-infra {sig['id']} fixed on the base: resume, update the branch, rerun CI]"
             n = str(card.get("n") or "")
             if mark not in n and card.get("s") in ("blocked", "partial") and not card.get("q"):
-                fm(["set", cid, "planned", (n + " " + mark).strip()[-560:], "--from", card["s"]])
+                fm(["set", cid, "planned", fm_gates.cut_note(n + " " + mark), "--from", card["s"]])
                 return f"{cid}: CI infra {sig['id']} already fixed on the base -> planned (resume)"
             return f"{cid}: CI infra {sig['id']} already fixed on the base"
         gate = card_id(repo, sig)

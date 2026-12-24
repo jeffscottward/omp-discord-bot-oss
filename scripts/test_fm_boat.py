@@ -3278,6 +3278,107 @@ class TestLaneAutoGroupSwitch(unittest.TestCase):
                     rc, out = run()
                 self.assertIsNotNone(rc, out)
 
+    def test_queue_message_names_the_refresh_wait_not_a_cap_of_0(self):
+        """Card fm-spawn-queue-wait-reason: note "stack vertex is at its cap of 0 live jobs" during a refresh wait."""
+        claude = "anthropic/claude-opus-5-6"
+        sp = _load_script("fm-spawn")
+        fm_calls, logs = [], []
+        with tempfile.TemporaryDirectory() as td:
+            sp.QUEUE = os.path.join(td, "queued.jsonl")
+            sp.neon_conf = lambda *a: {"neonModel": claude, "neonModels": [claude]}
+            sp.lane_model = lambda *a, **k: (claude, claude)
+            sp.lane_paused = lambda lane: False
+            sp.panes = lambda: []
+            sp.card_list = lambda: [{"id": "c1", "s": "planned", "stack": "vertex"}]
+            sp.reservations = lambda stack=None, skip_qid=None: []
+            sp.live_slots = lambda stack, ps, cs, why=None: {}
+            sp.slots_lock = lambda: contextlib.nullcontext()
+            sp.boat_tabs = lambda: set()
+            sp.dev_freeze = lambda: None
+            sp.maint_pause = lambda: None
+            sp.queued_claims_held = lambda r, c, p: None
+            sp.log = logs.append
+            sp.run = lambda a, **k: fm_calls.append(a) or subprocess.CompletedProcess(a, 0, "", "")
+            args = argparse.Namespace(card="c1", model=claude, boat="auto", cwd=td, label="c1", task=os.path.join(td, "t.md"),
+                                      failure_note=None, fresh_attempt=False, keep_tests=False, no_worktree=False, prior_branch=None,
+                                      queue_alerted=False, queue_spilled_from=None, queue_id=None, queue_attempts=0, queue_ts=1,
+                                      dry_run=False, stack="vertex", handoff=False, slug=None, base=None, allow_low_disk=False,
+                                      boat_only=False, rig_need=None, mac_overflow=None)
+            out, err, drained = io.StringIO(), io.StringIO(), io.StringIO()
+            busy = "refresh needed but 2 Boat Claude sandbox(es) still use the token; waiting for them to end"
+            with mock.patch.object(fm_boat, "BOAT_CLAUDE_LANE", os.path.join(td, "boat-claude-lane.json")), \
+                    mock.patch.object(fm_boat, "claude_refresh_blocked", return_value=busy):
+                fm_boat.pause_boat_claude(sp._now_ms() + 600_000, "refresh-wait: busy", sp._now_ms())
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    self.assertEqual(sp.report_queued(args, sp.cap_check(args, "vertex", "wB", repo_cwd=td, task_text="x")), 6)
+                with contextlib.redirect_stdout(drained):
+                    sp.drain_queue(dry_run=True)
+        note = next(a[4] for a in fm_calls if a[1:4] == ["set", "c1", "planned"])
+        self.assertTrue(note.startswith("📥 Queued by fm-spawn: Boat Claude waits for its token refresh (running Boat Claude "
+                                        "jobs still use the old token); position 1. fm-tick starts it when that wait ends"), note)
+        self.assertIn(f"queued: Boat Claude refresh-wait: {busy}. Position 1", err.getvalue())
+        self.assertEqual(json.loads(out.getvalue())["hold"]["why"], f"Boat Claude refresh-wait: {busy}")
+        # queue_ts=1: the entry is old, so the drain alerts; the wait ends by itself (no "fix the Boat route" advice)
+        self.assertRegex(drained.getvalue(), r"`c1` has waited [\d.]+ h: Boat Claude refresh-wait: .*fm-tick starts it when that wait ends")
+        for text in (note, err.getvalue(), drained.getvalue(), *logs):
+            self.assertNotRegex(text, r"at its cap|cap of 0|Close finished|Fix the Boat route")
+
+    def test_lane_hold_names_every_paused_group_and_its_note_trips_no_autogrind_rule(self):
+        """Card fm-spawn-queue-wait-reason: raw pause reasons hold words that autogrind reads as a hold of the card."""
+        import datetime
+        import fm_agquota
+        sp, ag = _load_script("fm-spawn"), _load_script("fm-autogrind")
+        with tempfile.TemporaryDirectory() as td:
+            task = os.path.join(td, "t.md")
+            with open(task, "w", encoding="utf-8") as f:
+                f.write("Flow: full\n\n## Acceptance check\n- the footer shows the version\n")
+            now = sp._now_ms()
+            sp.NEON_LANE = os.path.join(td, "neon-lane.json")
+
+            def hold(pauses, conf=None):
+                conf = conf or {"neonModel": self.GEM, "neonModels": [self.CL, self.GEM]}
+                sp.neon_conf = lambda *a: conf
+                st = {}
+                for group, days, why in pauses:
+                    st = fm_agquota.with_pause(st, group, now + days * 86400_000, why, now)
+                with open(sp.NEON_LANE, "w", encoding="utf-8") as f:
+                    json.dump(st, f)
+                return sp.lane_hold("vertex", "neon", None, True)
+
+            def held(text):
+                c = {"id": "footer-version", "t": "Show the version in the footer", "s": "planned", "stack": "meta-dev",
+                     "task": task, "n": text}
+                return ag.skip_reason(c, {"byId": {c["id"]: c}, "holds": {}, "cfg": dict(ag.DEFAULTS), "now": now,
+                                          "today": datetime.date.today(), "stack": "meta-dev", "taskText": open(task).read()})
+
+            self.assertIsNone(held("a plain note"))  # the control card starts, so a hold below comes from the note
+            self.assertIn("paused", held("📥 Queued by fm-spawn: the Boat lane is paused until 14:05"))
+            limit, probe, off = "Antigravity 3p-weekly quota used up", "probe failed: login required, sign in with the API key", \
+                "ag-disabled: temporarily disabled for violation of terms of service"
+            cases = [
+                (hold([("3p", 3, limit), ("gemini", 5, limit)]), "is closed: usage limit reached; planned"),
+                (hold([("3p", 3, probe), ("gemini", 5, limit)]), "is closed: the last model check failed and usage limit reached; planned"),
+                (hold([("3p", 3, off), ("gemini", 3, off)]), "is closed: the Antigravity account is disabled; planned"),
+                (hold([("all", 3, "owner paused it until 2027-01-31")]), "is closed: the reason is in fm-spawn.log; planned"),
+                (hold([("anthropic", 3, "every Anthropic account used up (3)")], {"neonModel": "anthropic/claude-opus-5-6"}),
+                 "is closed: usage limit reached; planned"),
+                (sp.lane_hold("vertex", "neon", "Boat Claude refresh-wait: token still in use"), "waits for its token refresh"),
+                (sp.lane_hold("vertex", "neon"), "has no slots for stack vertex in the settings"),
+            ]
+            for h, want in cases:
+                with self.subTest(want):
+                    self.assertIn(want, h["note"])
+                    self.assertIsNone(held(f"📥 Queued by fm-spawn: {h['note']}; position 1. fm-tick starts it when {h['ends']} (queue /s/q.jsonl)."))
+            mixed = cases[1][0]["why"]
+            self.assertIn(f"3p: {probe}; gemini: {limit}", mixed)  # the log keeps every recorded reason
+            self.assertIn(datetime.datetime.fromtimestamp((now + 3 * 86400_000) / 1000).strftime("%m-%d %H:%M"), mixed)  # opens first
+            for far in (400, 10 ** 9, 10 ** 22):  # a typed "forever" value must not raise: it would stop the whole drain
+                h = hold([("all", far, limit)])
+                self.assertIn("planned opening more than a year away", h["note"])
+                self.assertIsNone(held(f"📥 Queued by fm-spawn: {h['note']}; position 1."))
+            secret = "sk-ant-" + "a" * 40
+            self.assertNotIn(secret, hold([("all", 1, f"api_key={secret}\nline two")])["why"])
+
     def test_boat_claude_lane_pauses_only_while_every_account_is_used_up(self):
         with tempfile.TemporaryDirectory() as td:
             ag = self._ag(td)

@@ -416,7 +416,8 @@ def cap_check(args, stack, ws, task_text="", repo_cwd=None, *, deps):
     mac_mode = getattr(args, "mac_overflow", None)
     rig_thresh = fm_mac.rig_overflow_threshold(nconf)
     wait = deps.boat_claude_wait(model)  # a Claude Boat start would exit at once: it queues, whatever its lane
-    cap = 0 if wait or deps.lane_paused(deps.lane_of(model)) else deps.lane_cap(stack, model)  # card autogrind-dual-model-throughput: each lane has its own cap
+    paused = not wait and deps.lane_paused(deps.lane_of(model))
+    cap = 0 if wait or paused else deps.lane_cap(stack, model)  # card autogrind-dual-model-throughput: each lane has its own cap
 
     def _try_mac_overflow(trigger, all_panes_now, res_all):
         if deps.lane_of(model) != "claude":
@@ -473,6 +474,8 @@ def cap_check(args, stack, ws, task_text="", repo_cwd=None, *, deps):
                     _try_mac_overflow(f"rig local jobs {total_rig}/{rig_thresh}", all_p, res_all)
         return None
     cap = cap or 0  # a Neon / Boat Claude cap of 0 = no such lane on this stack: the start queues
+    # card fm-spawn-queue-wait-reason: 0 slots is a wait, a lane pause or a setting, never a full stack: name the cause
+    hold = {} if cap else {"hold": deps.lane_hold(stack, deps.lane_of(model), wait, paused)}
     with _call(deps, "slots_lock", slots_lock):
         why = {}
         all_p = deps.panes()
@@ -496,7 +499,7 @@ def cap_check(args, stack, ws, task_text="", repo_cwd=None, *, deps):
             e = ahead[same]
             return {"queued": True, "position": same + 1, "stack": stack, "cap": cap, "used": used, "live": live,
                     "id": e.get("id"), "label": e.get("label"), "card": args.card, "workspace": e.get("workspace"),
-                    "already": True, "ahead": same}
+                    "already": True, "ahead": same, **hold}
         total_rig = deps.live_lane_counts(all_p, cards, res=res_all, conf=nconf).get("claude", 0) if (rig_thresh > 0 and deps.lane_of(model) == "claude") else 0
         if not wait and deps.lane_of(model) == "claude" and str(mac_mode or "").strip().lower() != "off":
             if used >= cap:
@@ -520,7 +523,7 @@ def cap_check(args, stack, ws, task_text="", repo_cwd=None, *, deps):
             if args.queue_id:
                 deps._write_reserved(res_all)
     return {"queued": True, "position": position, "stack": stack, "cap": cap, "used": used, "live": live,
-            "id": entry["id"], "label": args.label, "card": args.card, "workspace": ws, "ahead": len(ahead)}
+            "id": entry["id"], "label": args.label, "card": args.card, "workspace": ws, "ahead": len(ahead), **hold}
 
 PRI_RANK = {"p0": 0, "p1": 1, "p2": 2, "p3": 3}  # fm field <id> priority (card fm-autogrind); none = p2
 
@@ -576,7 +579,11 @@ def report_queued(args, q, *, deps):
         # spawn never jumps the queue). Then the message said "at its cap (0 live job tabs of 9)": name the real cause.
         capped = int(q.get("used") or 0) >= int(q.get("cap") or 0)
         live = ", ".join(q["live"]) or "none"
-        if capped:
+        hold = q.get("hold")  # card fm-spawn-queue-wait-reason
+        starts = f"when {hold['ends']}" if hold else "when a slot frees"
+        if hold:
+            why, why_note = hold["why"], hold["note"]
+        elif capped:
             why = f"stack {q['stack']} is at its cap ({q['used']} live job tabs of {q['cap']}: {live})"
             why_note = f"stack {q['stack']} is at its cap of {q['cap']} live jobs"
         else:
@@ -586,12 +593,12 @@ def report_queued(args, q, *, deps):
             why_note = f"{n} older queued job{'s' if n != 1 else ''} of stack {q['stack']} {'start' if n != 1 else 'starts'} first ({q['used']} of {q['cap']} slots used)"
         stderr_line = (f"fm-spawn: queued: {why}. Position {q['position']}"
                        + (" (this card was already queued; no second entry)" if q.get("already") else "")
-                       + "; fm-tick (spawnq) starts it " + ("when a slot frees" if capped else "on its next run (about 1 min) unless the older entries take the free slots first")
+                       + "; fm-tick (spawnq) starts it " + (starts if capped else "on its next run (about 1 min) unless the older entries take the free slots first")
                        + ". Nothing was created.")
         log_line = None if (args.dry_run or q.get("already")) else f"QUEUED {args.label}: {why}; position {q['position']}"
         writes_card = bool(args.card and not args.dry_run and not q.get("already") and not args.queue_id)
         card_note = (f"📥 Queued by fm-spawn: {why_note}; position {q['position']}. "
-                     f"fm-tick starts it " + ("when a slot frees" if capped else "on its next run while a slot is free") + f" (queue {deps.QUEUE}).")
+                     f"fm-tick starts it " + (starts if capped else "on its next run while a slot is free") + f" (queue {deps.QUEUE}).")
     if not args.dry_run and args.card:
         if writes_card:
             r_set = deps.run([deps.FM, "set", args.card, "planned", card_note, "--from", deps.OPEN_STATES], check=False)
@@ -1059,7 +1066,15 @@ def drain_queue(dry_run=False, *, deps):
             # Card boat-only-guard-and-watchdog: a boat-only entry with no Boat route now, or one whose lane is the
             # rig Claude lane (Claude-only card, Boat Claude lane closed), waits in place; it takes no slot and is not
             # started just to be refused (fm-spawn's own gate stays the last word).
-            bo_why = _call(deps, "queued_boat_only_wait", queued_boat_only_wait, r, by_id, smodel) or deps.boat_claude_wait(lmodel)
+            bo_why = _call(deps, "queued_boat_only_wait", queued_boat_only_wait, r, by_id, smodel)
+            cl_wait = None if bo_why else deps.boat_claude_wait(lmodel)
+            if cl_wait:  # card fm-spawn-queue-wait-reason: it ends by itself, so the alert asks for no Boat route fix
+                hold = deps.lane_hold(st, deps.lane_of(lmodel, nconf), cl_wait)
+                print(f"fm-spawn --drain-queue: {r.get('label')} waits: {hold['why']}")
+                if deps._now_ms() - int(r.get("tsMs") or 0) > deps.QUEUE_ALERT_S * 1000 and not r.get("alerted"):
+                    alert.append({**r, "_hold": hold})
+                keep.append(r)
+                continue
             if bo_why:
                 print(f"fm-spawn --drain-queue: {r.get('label')} waits: {bo_why}")
                 if deps._now_ms() - int(r.get("tsMs") or 0) > deps.QUEUE_ALERT_S * 1000 and not r.get("alerted"):
@@ -1183,8 +1198,13 @@ def drain_queue(dry_run=False, *, deps):
                     alert.append({**r, "_waitWhy": f"rig disk low ({local_disk_why})"})
                 keep.append(r)
                 continue
+            # card fm-spawn-queue-wait-reason: a closed lane is no full stack; the alert names the cause
+            paused = deps.lane_paused(lk[1])
+            hold = deps.lane_hold(st, lk[1], None, paused) if paused or (lk[1] == "neon" and not deps.neon_cap(st, nconf)) else None
+            if hold:
+                print(f"fm-spawn --drain-queue: {r.get('label')} waits: {hold['why']}")
             if deps._now_ms() - int(r.get("tsMs") or 0) > deps.QUEUE_ALERT_S * 1000 and not r.get("alerted"):
-                alert.append(r)
+                alert.append({**r, "_hold": hold} if hold else r)
             keep.append(r)
         if not dry_run and (start or drop):
             deps.write_jsonl(deps.QUEUE, keep)
@@ -1231,6 +1251,9 @@ def drain_queue(dry_run=False, *, deps):
             text = (f"📥 fm-spawn queue: `{r.get('card') or r.get('label')}` has waited {h} h: {r['_waitWhy']}. "
                     "Fix the Boat route (kill switch, repo env map, Boat Claude lane); only the owner lifts boatOnly. "
                     f"⚓ item:{r.get('card') or '-'}")
+        if r.get("_hold"):
+            text = (f"📥 fm-spawn queue: `{r.get('card') or r.get('label')}` has waited {h} h: {r['_hold']['why']}. "
+                    f"fm-tick starts it when {r['_hold']['ends']}. ⚓ item:{r.get('card') or '-'}")
         print(("DRY " if dry_run else "") + text)
         if not dry_run:
             ok, detail = deps.post("omp-alerts", text, timeout=5)

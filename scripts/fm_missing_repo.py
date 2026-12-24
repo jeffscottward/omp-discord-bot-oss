@@ -31,6 +31,7 @@ import urllib.request
 _KIT_BIN = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "kit", "bin")
 if os.path.isdir(_KIT_BIN) and _KIT_BIN not in sys.path:
     sys.path.append(_KIT_BIN)
+import fm_repo_answer  # noqa: E402  which repo a free-text answer means (card autogrind-repo-answer-docs-misread)
 import fm_stack_repos  # noqa: E402  default repo per stack (card fm-autogrind-stack-default-repo)
 import fm_steps  # noqa: E402  canonical /post menu-URL extraction (card ux-audit-c)
 
@@ -73,7 +74,9 @@ _OTHER_PREFIX_RE = re.compile(r"^\s*(?:[^\w]*\s*)?other\s*:\s*", re.I)
 _EXAMPLE_ORG_RE = re.compile(r"(?i)\bexample[- ]?org\b|\bexampleorgai\b")
 _REPOLESS_ANSWER_RE = re.compile(r"(?i)^(?:none|no\s+repo|repoless|repo\s*:\s*none|n/?a)(?:\s*$|[.,;!\s])")
 _CREATE_ANSWER_RE = re.compile(
-    r"(?i)^(?:create|new)(?:\s+(?:a|new|private))*\s+(?:private\s+)?repo(?:sitory)?(?:\s*[:=]\s*|\s+called\s+|\s+named\s+|\s+)(.+)$"
+    r"(?i)^(?:create|new)(?:\s+(?:a|new|private))*\s+(?:private\s+)?repo(?:sitory)?(?:\s*[:=]\s*|\s+called\s+|\s+named\s+"
+    # "create a repo like Example Org OS" and "a repo for the dialer" give no name for the new repo
+    r"|\s+(?!\s*(?:(?:just|exactly|much)\s+)?(?:like|similar|same|based|modell?ed|that|which|for)(?![\w./-])))(.+)$"
 )
 _OPEN_OR_DEFER_RE = re.compile(
     r"(?i)(?:\?\s*$|\b(?:later|not now|hold off|wait|idk|not sure|which|what|why|huh|defer|skip for now|ask later)\b)"
@@ -941,7 +944,7 @@ def build_missing_repo_ask(
     st = str(stack or card.get("stack") or card.get("area") or "").strip()
     root = os.path.expanduser(repo_root or DEFAULT_REPOS_ROOT)
     h = home or HOME
-    short_why = _truncate(str(reason or "no target repo found"), 160)
+    short_why = _truncate(str(reason or "no target repo found"), 260)
 
     options: list[object] = []
     options_meta: list[dict] = []
@@ -1432,7 +1435,7 @@ def ask_missing_repo(
                     except OSError:
                         task_text = ""
             prev_entry = led.get(cid) or {}
-            cands = rank_candidates(c, text=task_text, stack=st, catalog=offered, reason=why, limit=MAX_CANDIDATES)
+            cands = rank_candidates(c, text=task_text, stack=st, catalog=offered, reason=why.split(fm_stack_repos.DEFAULT_KEPT)[0], limit=MAX_CANDIDATES)
             text, ask_payload, options_meta = build_missing_repo_ask(
                 c, cands, stack=st, reason=why, attempt=attempt,
                 repo_root=repo_root, stacks_file=stacks_file, default_owner=default_owner,
@@ -1520,7 +1523,7 @@ def ask_missing_repo(
             c["q"] = url
             c["action"] = MISSING_REPO_ACTION
             c["n"] = wait_note
-            logger(f"missing-repo ask {cid} (attempt {led[cid]['attempt']}, {len(cands)} candidates): {url}")
+            logger(f"missing-repo ask {cid} (attempt {led[cid]['attempt']}, {len(cands)} candidates): {url}; {_truncate(why, 260)}")
             posted.append({"card": cid, "url": url, "menuId": mid, "attempt": led[cid]["attempt"], "candidates": len(cands)})
         except Exception as e:  # noqa: BLE001 — isolate per-card failures so batch continues (review C2)
             logger(f"missing-repo ask error for {cid}: {type(e).__name__}: {str(e)[:200]}")
@@ -1602,19 +1605,6 @@ def resolve_owner_answer(
         except ValueError as e:
             return {"kind": "unresolved", "why": f"unsafe new repo name: {e}"}
 
-    # Local path anywhere in reply (`~/Github/...` or `/...`)
-    m_path = _GITHUB_PATH_RE.search(other_body)
-    cand_path = m_path.group(1) if m_path else (other_body.split()[0] if other_body.startswith(("~/", "/")) else "")
-    if cand_path:
-        expanded = os.path.expanduser(cand_path.rstrip(".,);:`'\""))
-        top = top_fn(expanded)
-        if top:
-            return {"kind": "local", "path": top, "display_path": _short_path(top)}
-
-    # Scan all tokens for explicit `owner/repo` or unique catalog match (review M7: handles "use ExampleOrgAI/dnc-dialer")
-    raw_tokens = [t.strip("`'\".,;:()[]") for t in other_body.split() if t.strip("`'\".,;:()[]")]
-    slug_tokens = [t for t in raw_tokens if "/" in t and _SAFE_GITHUB_SLUG_RE.match(t)]
-
     def _item_to_choice(item: dict) -> dict | None:
         try:
             if item.get("source") == "local" and item.get("path"):
@@ -1642,32 +1632,39 @@ def resolve_owner_answer(
             return None
         return None
 
-    if catalog:
-        # 2a. Explicit slug match first
-        for tok in slug_tokens:
-            tok_l = tok.lower()
-            hits = [
-                item for item in catalog
-                if tok_l in (str(item.get("slug") or "").lower(), str(item.get("remote_slug") or "").lower())
-            ]
-            if len(hits) == 1:
-                ch = _item_to_choice(hits[0])
-                if ch:
-                    return ch
-
     def _is_plausible_uncataloged_slug(tok: str) -> bool:
         if tok.lower() in _TRIVIAL_SLASH_SLUGS:
             return False
         ow, nm = tok.split("/", 1)
-        if len(ow) < 2 or len(nm) < 2:
+        if len(ow) < 2 or len(nm) < 2 or fm_stack_repos.is_choice_pair(tok, other_body):
             return False
         if not any(ch.isalpha() for ch in ow):
             return False
         return True
 
-    plausible_slugs = [t for t in slug_tokens if _is_plausible_uncataloged_slug(t)]
-    if len(plausible_slugs) == 1 and not _OPEN_OR_DEFER_RE.search(other_body):
-        tok = plausible_slugs[0]
+    defaults = fm_stack_repos.load()
+    offered = fm_stack_repos.drop_duplicates(catalog or [], defaults)
+    default_paths = {os.path.expanduser(p) for k, p in defaults.get(st, {}).items() if k in ("code", "docs")}
+
+    def _explicit_choice(tok: str) -> dict | None:
+        """The repo of one path or `owner/repo` word; None when it is neither."""
+        m = _GITHUB_PATH_RE.search(tok)
+        if m or tok.startswith(("~/", "/")):
+            top = top_fn(os.path.expanduser((m.group(1) if m else tok).rstrip(".")))
+            if top:
+                return {"kind": "local", "path": top, "display_path": _short_path(top)}
+            return {"kind": "unresolved", "why": f"{tok[:100]} is not a git repo here"}
+        if not _SAFE_GITHUB_SLUG_RE.match(tok):
+            return None
+        hits = [
+            item for item in (catalog or ())
+            if tok.lower() in (str(item.get("slug") or "").lower(), str(item.get("remote_slug") or "").lower())
+        ]
+        ch = _item_to_choice(hits[0]) if len(hits) == 1 else None
+        if not ch and set(tok.lower().split("/")) <= {str(item.get("name") or "").lower() for item in offered}:
+            return {"kind": "unresolved", "why": f"{tok} names two repos"}
+        if ch or not _is_plausible_uncataloged_slug(tok) or _OPEN_OR_DEFER_RE.search(other_body):
+            return ch
         try:
             ow, nm = tok.split("/", 1)
             dest = destination_for_repo(nm, stack=st, owner=ow, repo_root=root, stacks_file=stacks_file)
@@ -1675,27 +1672,29 @@ def resolve_owner_answer(
         except ValueError as e:
             return {"kind": "unresolved", "why": f"unsafe repo slug: {e}"}
 
-    if catalog:
-        # 2b. Unambiguous bare repo-name match across reply tokens before deferral check (review M7 + R2 nit 4)
-        matched_items: list[dict] = []
-        seen_keys: set[str] = set()
-        min_len = 2 if len(raw_tokens) == 1 else 3
-        for tok in raw_tokens:
-            tok_l = tok.lower()
-            if len(tok_l) < min_len or tok_l in _STOPWORDS:
-                continue
-            for item in catalog:
-                if tok_l == str(item.get("name") or "").lower():
-                    k = str(item.get("path") or item.get("slug") or "").lower()
-                    if k not in seen_keys:
-                        seen_keys.add(k)
-                        matched_items.append(item)
-        if len(matched_items) == 1:
-            ch = _item_to_choice(matched_items[0])
-            if ch:
-                return ch
-        if len(matched_items) > 1:
-            return {"kind": "unresolved", "why": f"ambiguous repo name in reply ({len(matched_items)} matches)"}
+    def _read(part: str, exception: bool = False) -> tuple[dict | None, bool]:
+        """(choice, True when the part says something about a repo that is no plain answer)."""
+        explicit, items, ruled_out, doubt = fm_repo_answer.named_repos(
+            part, offered, strict=exception, stopwords=_STOPWORDS, generic=_GENERIC_NAME_TOKENS, defaults=default_paths)
+        exact = [ch for ch in map(_explicit_choice, explicit) if ch]
+        if doubt and (exception or not exact):
+            return None, True
+        found = exact + [ch for ch in map(_item_to_choice, items) if ch]
+        distinct = {str(ch.get("path") or ch.get("slug") or ch.get("remote_path") or ch): ch for ch in found}
+        if len(distinct) > 1:
+            return {"kind": "unresolved", "why": f"ambiguous repo name in reply ({len(distinct)} matches)"}, True
+        return next(iter(distinct.values()), None), ruled_out
+
+    # A repo in an exception or an example ("unless I say otherwise, like put this in docs repo") is not the answer (card
+    # autogrind-repo-answer-docs-misread). An example counts only when the reply says nothing else about a repo.
+    main_part, aside, exception, used = fm_repo_answer.split_asides(fm_repo_answer.clean(other_body))
+    if used or fm_repo_answer.asks_for_no_repo_yet(main_part):
+        return {"kind": "unresolved", "why": f"owner deferred, asked back or made an exception: {other_body[:100]}"}
+    choice, unclear = _read(main_part, exception)
+    if choice is None and not exception and not unclear and not _read(main_part, True)[1]:
+        choice, _ = _read(aside)
+    if choice is not None:
+        return choice
 
     if _OPEN_OR_DEFER_RE.search(other_body):
         return {"kind": "unresolved", "why": f"owner deferred or asked back: {other_body[:100]}"}

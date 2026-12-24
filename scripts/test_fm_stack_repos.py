@@ -254,6 +254,210 @@ class StackRepoTest(unittest.TestCase):
         self.assertNotIn("📁 ~/Github/example-org/example-org-os", text)
         self.assertNotIn("🦊 GitLab: ", text)
 
+    def answer(self, text, stack="example-org", extra=()):
+        """The repo that a free-text answer to the menu gives, or None when autogrind asks again."""
+        old = S.DEFAULTS_FILE
+        S.DEFAULTS_FILE = self.conf
+        try:
+            catalog = MR.discover_local_repos(self.root, self.home) + list(extra)
+            got = MR.resolve_owner_answer([text], {"stack": stack}, catalog=catalog, repo_root=self.root)
+        finally:
+            S.DEFAULTS_FILE = old
+        return os.path.relpath(got["path"], self.root) if got["kind"] == "local" else got.get("slug")
+
+    OWNER_TEXT = "ExampleOrg OS, everything is ExampleOrg OS unless I say otherwise, like you know, put this in docs repo"
+
+    def test_owner_answer_with_docs_as_an_example_is_the_os_repo(self):
+        """Card autogrind-repo-answer-docs-misread (2026-12-24): this exact answer started a job in example-org/docs."""
+        for text in (self.OWNER_TEXT, "✏️ Other: " + self.OWNER_TEXT, "Example Org OS ... like put this in docs repo",
+                     "Glenn Ross OS, for example not docs", "ExampleOrgOS", "example-org-os", "example org / os", "OS", "Put it in OS.",
+                     "Example Org OS except docs work", "Unless I say docs repo, use Example Org OS", "not docs, Example Org OS",
+                     "Example Org OS, not docs", "Example Org OS, not the docs or title-factory", "Don't put it in docs, use the OS repo", "Glenn Ross OS",
+                     "Don't ask me again it is Example Org OS", "~/Github/example-org/os, not ~/Github/example-org/docs",
+                     "not ~/Github/example-org/docs, use ~/Github/example-org/os", "not example-org/docs, use example-org/os",
+                     "Everything is Example Org OS unless I say otherwise like you know put this in docs repo",
+                     "Everything is Example Org OS unless I say otherwise. Like, you know, put this in docs repo.",
+                     "Example Org OS not docs", "not docs use Example Org OS", "No Problem, Example Org OS", "Example Org OS, ok?",
+                     "Example Org OS, I told you this already", "Example Org OS and stop asking me", "Example Org OS. Why do you ask?",
+                     "It's Example Org OS, okay?", "Put everything in Example Org OS please", "not a new repo, Example Org OS", "the OS repo", "I said Example Org OS"):
+            with self.subTest(text=text):
+                self.assertEqual(self.answer(text), "example-org/os")
+
+    def test_owner_answer_that_names_docs_is_the_docs_repo(self):
+        other = {"source": "github", "name": "docs", "slug": "VendorX/docs", "owner": "VendorX", "category": ""}
+        for text in ("docs", "put this in docs repo", "Docs.", "Example Org docs", "like, the docs repo", "Uh, like, docs repo",
+                     "Something like docs", "the docs repo, like I said", "...docs", "ExampleOrgAltAI/docs", "docs, not OS",
+                     "No put it in docs", "No this goes in docs", "docs, ok?", "This looks like docs", "Should be docs", "Should go in docs",
+                     "docs no rush", "Do not create a new repo, use docs", "docs because it is a runbook", "let's go with docs",
+                     "let’s use docs", "that's docs", "needs to go in docs", "move it to docs", "docs is fine", "docs works",
+                     "the existing docs repo", "Put the runbook in docs", "The runbook goes in docs"):
+            with self.subTest(text=text):
+                self.assertEqual(self.answer(text), "example-org/docs")
+        self.assertEqual(self.answer("Example Org docs", extra=[other]), "example-org/docs")
+        self.assertIsNone(self.answer("docs", extra=[other]))
+
+    def test_unclear_owner_answer_asks_again(self):
+        for text in ("not docs", "anywhere except docs", "unless I say docs", "Example Org OS and docs", "Example Org", "whatever you think",
+                     "Not ~/Github/example-org/docs", "not ExampleOrgAltAI/docs"):
+            with self.subTest(text=text):
+                self.assertIsNone(self.answer(text))
+
+    def test_owner_answer_that_is_not_plain_asks_again(self):
+        """Replies that the first diff review found: each of them must not start a job in a guessed repo."""
+        path = "~/Github/example-org/"
+        for text in (  # the exception is used
+                     "Everything is Example Org OS unless I say otherwise, this one is docs",
+                     "Everything is ExampleOrg OS unless I say otherwise, put this one in docs",
+                     "Everything is ExampleOrg OS unless I say otherwise this one is docs",
+                     "Everything is Example Org OS unless I say otherwise. This one is docs.",
+                     "Usually Example Org OS except docs, and this is docs", "Usually Example Org OS except docs and this is docs",
+                     "It's always Example Org OS unless I tell you otherwise, so for this one use title-factory",
+                     "Unless I say otherwise like ExampleOrgAltAI/docs, use ExampleOrgAltAI/example-org-os",
+                     # negative words
+                     "It needs its own repo, not part of Example Org OS", "This has nothing to do with Example Org OS",
+                     "anything but Example Org OS", "This is not really Example Org OS", "This doesn't look like Example Org OS",
+                     "It cannot go in Example Org OS", "It can't live in Example Org OS", "Example Org OS is the wrong repo",
+                     "Example Org OS is not the right repo for this", "Example Org OS isn’t right",
+                     # questions and delays
+                     "Should this go in Example Org OS?", "What is Example Org OS?", "What is Example Org OS", "docs?", "maybe docs?",
+                     "Hold off, Example Org OS is being rebuilt", "Not now, I am still changing Example Org OS",
+                     # two repos
+                     "title-factory? No put it in docs", "title-factory no use docs",
+                     "We talked about title-factory, like, just put this in docs", "example-org/os and example-org/docs",
+                     # a new repo
+                     "Make a new repo, like Example Org OS", "It should be a new private repo, like Example Org OS has",
+                     # paths and slugs
+                     f"{path}new-portal, copy the setup from {path}docs", "not example-org/docs or example-org/title-factory",
+                     f"not {path}docs or {path}title-factory", "This is for the Mac OS app", "Mac OS",
+                     # second review: the exception is used without a comma, or for a repo that the catalog does not have
+                     "Everything is Example Org OS except this one is docs", "It's all Example Org OS except this one goes in title-factory",
+                     "Everything is ExampleOrg OS unless I say docs and I'm saying docs", "Everything is Example Org OS except this one",
+                     "Everything is ExampleOrg OS unless I say otherwise, put this in the surplus repo",
+                     "Everything is ExampleOrg OS unless I say otherwise, this one is the discord bot",
+                     "Everything is ExampleOrg OS unless I say otherwise, the discord bot",
+                     "Everything is ExampleOrg OS unless I say otherwise, and I'm saying otherwise",
+                     "Everything is ExampleOrg OS but not this one", "Usually it's Example Org OS but this one is for the marketing site",
+                     "Usually it's Example Org OS but it belongs to marketing",
+                     # second review: words that no list of negative words has
+                     "Keep it out of Example Org OS", "Leave Example Org OS alone", "anywhere but Example Org OS", "anywhere but docs",
+                     "Keep this out of docs", "Quit putting stuff in docs", "Docs? No.", "Maybe docs? idk",
+                     "Not sure, maybe Example Org OS", "Hold on, I'm still changing Example Org OS",
+                     "Cancel this, Example Org OS already has it", "Make a repo for this, same setup as Example Org OS",
+                     "The title-factory thing, like just put it in docs", "Example Org OS is being rebuilt",
+                     "Example Org OS, the old code is in example-org/title-factory",
+                     # third review: a correction, a comparison or a delay
+                     "Example Org OS, I mean the dialer", "Example Org OS, sorry, I meant the county portal", "Example Org OS, no the dialer",
+                     "Example Org OS, or maybe the county portal", "The lead portal, like Example Org OS", "Example Org OS, the dialer",
+                     "The county portal repo, it's for Example Org OS", "The county portal repo, like the docs repo",
+                     "Example Org OS, don't start yet", "Example Org OS, on hold", "docs, don't start yet"):
+            with self.subTest(text=text):
+                self.assertIsNone(self.answer(text))
+
+    def test_loose_words_in_an_owner_answer_ask_again(self):
+        """Card autogrind-repo-answer-loose-words: the head review of 3568e9f7 found these replies."""
+        for text in (  # a word that can name another place
+                     "ExampleOrg OS unless I say otherwise, put it in the runbook repo", "This needs title factory", "Example Org OS, the runbook repo",
+                     "docs, the runbook repo", "It works with title factory", "Example Org OS already works", "Title factory is all set",
+                     "Everything is Example Org OS unless I say otherwise, this needs the runbooks", "Example Org OS needs it",
+                     # a refusal of more than one word
+                     "Docs? No way.", "docs? No thanks", "Docs? Absolutely not.", "docs, not really", "docs, no, no", "Docs? Of course not",
+                     "docs. I don't think so", "Docs? Hell no!", "docs, never", "docs no", "Example Org OS? Nope, not that", "Docs? Forget it.",
+                     # a repo as the model for another one
+                     "I want a repo like Example Org OS", "I'd like a repo like docs", "I want one like Example Org OS", "Give me a repo like docs",
+                     "I want a repository just like Example Org OS", "I want something like Example Org OS", "It should be like Example Org OS",
+                     "Create a repo like Example Org OS", "new repo just like Example Org OS", "Create a repo similar to docs",
+                     "Put it in a repo like docs", "I want one, like Example Org OS", "I'd like something like Example Org OS",
+                     "It should be like ExampleOrgAltAI/docs", "It needs its own repository, Example Org OS", "separate repository, docs",
+                     "Make a new repository based on ExampleOrgAltAI/docs",
+                     # the runbook has another place
+                     "Example Org OS, the runbook goes in the wiki", "Example Org OS, the runbook in the county portal",
+                     "Example Org OS. This runbook goes in the wiki.", "docs, this runbook goes in Notion",
+                     # more refusals, also after an exact slug or path
+                     "Docs? Hard no.", "Docs? That's a no.", "Docs? Yeah, no.", "Docs? Heck no", "Docs? I said no", "Docs? I think not",
+                     "Docs? I'd rather not", "Docs? It doesn't belong there", "Docs? By no means", 'Docs? "No way."', "Docs? **No way**",
+                     "Docs? It doesn’t belong there", "ExampleOrgAltAI/docs? No way.", "ExampleOrgAltAI/docs, absolutely not",
+                     "~/Github/example-org/docs? No way", "tif/png", "PNGs/JPGs", "frontend/backend",
+                     "Docs? Not even close.", "Docs? No sir.", "Docs? Not in a million years.", "Docs? Not what I want.", "Docs? Bad idea.",
+                     "Docs? It isn't docs.", "ExampleOrgAltAI/docs? Not even close.", "ExampleOrgAltAI/docs? That's wrong.",
+                     "ExampleOrgAltAI/docs, wrong repo", "ExampleOrgAltAI/docs. That's the wrong repo.", "ExampleOrgAltAI/docs, no that's the wrong repo",
+                     "~/Github/example-org/docs, wrong repo", "ExampleOrgAltAI/docs, never mind", "ExampleOrgAltAI/docs, not yet", "docs, not even close",
+                     "Example Org OS, add it to the runbooks", "Word/PDF",
+                     # an exact slug does not hide a second repo or a new one
+                     "ExampleOrgAltAI/docs, no let's use title factory", "ExampleOrgAltAI/docs. This needs title factory.", "docs or voice/agent",
+                     "ExampleOrgAltAI/docs or title factory works", "~/Github/example-org/docs, no let's use title factory",
+                     "Example Org OS. I don't want one like last time, create a new repo.", "Example Org OS, put it in the runbook",
+                     # two words for a choice
+                     "PNG/JPG", "Send the PNG/JPG logo", "png/jpg please", "inbound/outbound", "SMS/email", "docs/os", "docs/title-factory"):
+            with self.subTest(text=text):
+                self.assertIsNone(self.answer(text))
+
+    def test_clear_owner_answers_near_the_loose_words(self):
+        for text, repo in (("Example Org OS, send the PNG/JPG logo", "os"), ("I'd like docs", "docs"), ("I would like Example Org OS", "os"),
+                           ("docs, no new repo", "docs"), ("Put the runbook in docs", "docs"), ("docs works.", "docs"),
+                           ("It needs to go in Example Org OS", "os"), ("put it in like docs", "docs"), ("docs, no rush", "docs"),
+                           ("No, docs", "docs"), ("Example Org OS, no problem", "os"), ("docs, not a new repository", "docs"),
+                           ("docs, no hurry", "docs"), ("docs, not urgent", "docs"), ("docs, don't worry about it", "docs"),
+                           ("docs. Never ask me again.", "docs"), ("Example Org OS, don't break anything", "os"),
+                           ("Example Org OS. Do not deploy.", "os"), ("Example Org OS, not the dialer", "os"), ("this needs to go to docs", "docs"),
+                           ("it needs to be docs", "docs"), ("Put the runbooks in docs", "docs"), ("Add the runbook to docs", "docs"),
+                           ("The runbook is in docs", "docs"), ("docs works, thanks", "docs"), ("docs works for this", "docs"),
+                           ("set it to docs", "docs"), ("yeah like docs", "docs"), ("I think like docs", "docs"), ("Docs? Yes.", "docs"), ("ExampleOrgAltAI/docs, fix the wrong link", "docs"), ("set repo to docs", "docs"), ("Docs? Yeah that works", "docs"), ("no just docs", "docs"),
+                           ("~/Github/example-org/title-factory, update the docs too", "title-factory"), ("so like docs", "docs"),
+                           ("~/Github/example-org/os, it's a Example Org OS bug", "os"), ("ExampleOrgAltAI/docs, it's a docs change", "docs"), ("docs? yeah sure, it's a runbook", "docs"),
+                           ("ExampleOrgAltAI/docs, don't forget", "docs"), ("ExampleOrgAltAI/docs. Do not work on main", "docs"),
+                           ("I think docs works", "docs"), ("set the repo to docs", "docs"), ("no let's use docs", "docs"),
+                           ("seems like ExampleOrgAltAI/docs", "docs"), ("docs, not that hard", "docs")):
+            with self.subTest(text=text):
+                self.assertEqual(self.answer(text), "example-org/" + repo)
+
+        self.assertEqual(self.answer("clone voice/agent"), "voice/agent")
+        for text in ("create a repo named for-sale", "create a repo for-sale", "create repo: for-sale"):
+            self.assertTrue(self.answer(text).endswith("/for-sale"), text)
+
+    def test_the_reason_does_not_change_the_order_of_the_menu(self):
+        os.rename(self.path("example-org/title-factory"), self.path("example-org/example-org-title-factory"))
+        card = {"id": "c1", "t": "Fix login in the county portal repo", "stack": "example-org"}
+        why = f"no repo ({self.pick(card['t'])[1]})"
+        self.assertIn(S.DEFAULT_KEPT, why)
+        text = MR.ask_missing_repo([(card, "example-org", why, 1)], {}, dry_run=True, repo_root=self.root,
+                                   catalog=MR.discover_local_repos(self.root, self.home))[0]["text"]
+        options = json.loads(text.split("```ask\n")[1].split("\n```")[0])["questions"][0]["options"]
+        self.assertTrue(options[0]["label"].endswith("example-org/os"), options[0])
+
+    def test_other_owner_answers_stay_the_same(self):
+        self.assertEqual(self.answer("title-factory"), "example-org/title-factory")
+        self.assertEqual(self.answer("title factory"), "example-org/title-factory")
+        self.assertEqual(self.answer("use acme/unless-tool please"), "acme/unless-tool")
+        self.assertEqual(self.answer("vertex-one", stack="vertex"), "trading/vertex-one")
+        self.assertIsNone(self.answer("my OS is broken", stack="vertex"))  # a short name counts for its own stack only
+
+    def test_owner_answer_sets_the_os_repo_on_the_card(self):
+        asks = os.path.join(self.home, "asks.json")
+        led = {"c1": {"menuId": "900", "qid": "q1", "stack": "example-org", "options": []}}
+        card = {"id": "c1", "t": "Get the logo on calls", "s": "waiting", "stack": "example-org"}
+        ran = []
+
+        def run(cmd, **_kw):
+            ran.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, "c1 -> planned", "")
+        old, find = S.DEFAULTS_FILE, MR.find_menu_answer
+        S.DEFAULTS_FILE, MR.find_menu_answer = self.conf, lambda *_a, **_k: {"menuId": "900", "texts": [self.OWNER_TEXT]}
+        try:
+            got = MR.apply_missing_repo_answers([card], led, asks_path=asks, repo_root=self.root, run_fn=run,
+                                                catalog=MR.discover_local_repos(self.root, self.home))
+        finally:
+            S.DEFAULTS_FILE, MR.find_menu_answer = old, find
+        self.assertEqual([r["repo"] for r in got], [self.path("example-org/os")])
+        self.assertIn(["fm", "field", "c1", "repo", self.path("example-org/os")], ran)
+
+    def test_answer_reading_is_fast(self):
+        for text in ("not the " * 20000, "like " * 30000, ", like" * 20000, "unless " * 20000, "example org " * 10000, "or , " * 20000,
+                     " " * 100000 + "x", "docs or " * 5000, "/" * 4000, "./" * 2000, "e.g. " * 20000, ". " * 50000):
+            with self.subTest(text=text[:8]):
+                t0 = time.monotonic()
+                self.answer(text)
+                self.assertLess(time.monotonic() - t0, 8.0)
+
     def test_load_ignores_bad_files(self):
         self.assertEqual(S.load(os.path.join(self.home, "none.json")), {})
         for bad in ([], {"stacks": []}, {"stacks": {"a": {"docs": "x"}, "b": 1}}):
@@ -284,7 +488,8 @@ class StackRepoTest(unittest.TestCase):
             with self.subTest(title=title, note=note):
                 self.assertEqual(self.pick(title, note), ("example-org/os", "stack-default"))
         self.assertEqual(self.pick("example-org-os: the lead page does not load"),  # a negative word next to the name
-                         (None, "ambiguous: ~/Github/example-org/example-org-os, ~/Github/example-org/os"))
+                         (None, "ambiguous: ~/Github/example-org/example-org-os, ~/Github/example-org/os"
+                                + S.DEFAULT_KEPT + "the card text can rule it out"))
 
     def test_partial_word_outside_the_stack_folder_uses_the_default(self):
         subprocess.run(["git", "init", "-q", self.path("fun/browser-decomp-games")], check=True)
@@ -324,6 +529,36 @@ class StackRepoTest(unittest.TestCase):
             "example-org-os is the wrong place for this.", "Everything but example-org-os.", "example-org-os already has the fix.",
             "Port the lead form from example-org-os to the marketing app", "Same retry pattern as example-org-os.", "Don’t change example_org_os or example-org-os.")]
         self.assertAsks(cases)
+
+    def test_two_words_for_a_choice_are_no_repo(self):
+        """Card autogrind-repo-answer-docs-misread: the logo card got a repo menu although the stack has a default."""
+        title = "Retell: get the Example Org logo on outbound calls (waiting for Retell support reply)"
+        for note in ("", "Hold until the Retell human teammate replies about the logo. Do not cancel or resubmit the application. "
+                         "Ask Twilio only if Retell says no.",
+                     "Show it on inbound/outbound calls.", "Send the PNG/JPG logo.", "Files: png/jpg", "Ask by SMS/email.",
+                     "For buyers/sellers."):
+            with self.subTest(note=note):
+                self.assertEqual(self.pick(title, note), ("example-org/os", "stack-default"))
+        self.assertAsks([("Fix the login in calls/dialer",), ("Fix the login in acme/calls",), ("Fix the login in voice/agent",),
+                          ("Port the parser from email/import",), ("Fix login", "Code: voice/agent"),
+                          ("Fix login", "Clone voice/agent and fix it"), ("Fix login", "Push to voice/agent"),
+                          ("Fix login", "Open a PR on voice/agent")])
+        self.assertEqual(S.names_a_repo("Fix acme/dialer#12"), "acme/dialer#12")
+        self.assertTrue(S.names_a_repo("Fix the login in web/app", {"web"}))
+
+    def test_a_kept_ask_says_why_the_default_was_not_used(self):
+        for title, note, why in (("Fix the acme/dialer retries", "", 'the card text "acme/dialer" can mean another repo'),
+                                 ("Fix the lead page in the title factory style", "", "the card text has the name of repo title-factory"),
+                                 ("Fix lint in example-org-os", "Leave example-org-os alone.", "the card text can rule it out")):
+            with self.subTest(title=title):
+                repo, how = self.pick(title, note)
+                self.assertIsNone(repo)
+                self.assertTrue(how.endswith(S.DEFAULT_KEPT + why), how)
+        text = MR.build_missing_repo_ask({"id": "c1", "t": "x"}, [], stack="example-org", reason=f"no repo ({how}; add a line)",
+                                         repo_root=self.root)[0]
+        self.assertIn(why, text)
+        self.configure({"stacks": {"example-org": {"code": "~/Github/example-org/gone"}}})
+        self.assertIn("it is not a git repo on this machine", self.pick("Switch the county pull")[1])
 
     def test_named_clone_stays_the_answer(self):
         self.assertEqual(self.pick("County pull", "Work in ExampleOrgAI/example-org-os, not in ExampleOrgAltAI/example-org-os. "

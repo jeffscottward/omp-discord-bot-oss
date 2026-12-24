@@ -759,7 +759,7 @@ def stack_defaults(stack, *, deps):
     return out, checkouts
 
 def _names_other_repo(title, blob, stack, own, *, deps):
-    """True when the text has the name of a git repo that is not in `own`: a repo here or in the cached GitHub/GitLab catalog
+    """The name of a git repo in the text that is not in `own`, or "": a repo here or in the cached GitHub/GitLab catalog
     of the missing-repo ask. The words of a name can be joined in any way ("title factory", "title_factory.yml",
     "TitleFactory"). A tool command in the title names its repo too. repo_choice drops a name that a sentence excludes,
     and lists only the repos with the most mentions."""
@@ -788,45 +788,53 @@ def _names_other_repo(title, blob, stack, own, *, deps):
     home, idx = os.path.join(deps.REPO_ROOT, stack) + os.sep, _call(deps, "repo_index", repo_index)
     for top in {_call(deps, "repo_for_word", repo_for_word, w, idx) for w in tokens} - {None}:
         if top.startswith(home) and os.path.realpath(top) not in own:
-            return True
-    for name in names - own_names:
+            return os.path.basename(top)
+    for name in sorted(names - own_names, key=lambda n: (len(n), n)):  # a stable answer: the menu shows it
         if name in tokens and len(name) >= 3 and name not in GENERIC_REPO_NAMES:
-            return True
+            return name
         for part in fm_stack_repos.name_parts(name, mine):
             compact = part.replace(" ", "")
             if f" {part} " in spaced or (len(compact) >= 8 and compact in joined):
-                return True
+                return name
     cmds = _call(deps, "title_commands", title_commands, title, _call(deps, "command_index", command_index))
-    return any(os.path.realpath(p) not in own for p in cmds)
+    return next((os.path.basename(p) for p in cmds if os.path.realpath(p) not in own), "")
 
 def stack_default(c, text, stack, why, *, deps):
-    """The stack's default repo for a card that repo_choice would ask the owner about, or "" to keep the ask (owner rule
+    """(repo, kept): the stack's default repo for a card that repo_choice would ask the owner about, or "" to keep the ask;
+    `kept` then says why the default was not used, when the stack has one: the ask and the log show it (owner rule
     2026-12-19, cards fm-autogrind-stack-default-repo and autogrind-stack-default-redesign). It acts on two asks only: the
     card names no repo (or only a partial word), or it ties nothing but default repos of the stack and their clones. Any
     text that can name another repo, or a negative word next to a default's name, keeps the ask."""
     tied = {os.path.realpath(p) for p in getattr(why, "repos", ())}
     if not tied and why != NO_REPO and not str(why).startswith(PARTIAL_WORD):
-        return ""
+        return "", ""
     defaults, checkouts = _call(deps, "stack_defaults", stack_defaults, stack)
-    if not defaults or not tied <= set(checkouts):
-        return ""
+    if not defaults:
+        listed = stack in fm_stack_repos.load(getattr(deps, "STACK_REPOS_FILE", None))
+        return "", "it is not a git repo on this machine" if listed else ""
+    if not tied <= set(checkouts):
+        return "", ""
     # The links are in the task file that write_task_from_card makes: read them here too, so the answer is the same
     # before and after that file exists.
     title, body, _ = _call(deps, "_dedup_card_body", _dedup_card_body, c, text)
     blob = "\n\n".join([text or "", title, body, "## Links", *_call(deps, "link_lines", link_lines, c)])
     blob = OWN_TASK_TEXT.sub("", blob).replace(f"(card {c.get('id')})", "")
     remotes = _call(deps, "remote_index", remote_index)
-    if fm_stack_repos.names_a_repo(blob, {str(r[1]).lower() for r in remotes.values()} | {stack}):
-        return ""
+    hit = fm_stack_repos.names_a_repo(blob, {str(r[1]).lower() for r in remotes.values()} | {stack})
+    if hit:
+        return "", f"the card text \"{hit[:60]}\" can mean another repo"
     names = {os.path.basename(p) for p in checkouts} | {r[2] for p, r in remotes.items() if os.path.realpath(p) in checkouts}
     if tied and not fm_stack_repos.is_target(title, blob, names):
-        return ""
-    if fm_stack_repos.rules_out(blob, names) or _call(deps, "_names_other_repo", _names_other_repo, title, blob, stack, checkouts):
-        return ""
+        return "", "the card text does not say that the work is in it"
+    if fm_stack_repos.rules_out(blob, names):
+        return "", "the card text can rule it out"
+    other = _call(deps, "_names_other_repo", _names_other_repo, title, blob, stack, checkouts)
+    if other:
+        return "", f"the card text has the name of repo {other[:60]}"
     projects = {checkouts[p] for p in tied}
     if len(projects) == 1:
-        return projects.pop()  # "Write the runbook for example-org-os" names the code repo
-    return defaults.get("docs" if fm_stack_repos.docs_only(c) else "code", "")
+        return projects.pop(), ""  # "Write the runbook for example-org-os" names the code repo
+    return defaults.get("docs" if fm_stack_repos.docs_only(c) else "code", ""), ""
 
 REPO_REQUIRED_RE = re.compile(r"(?i)\b(?:kb|knowledge[- ]base|example[- ]?org|vertex)\b")
 
@@ -848,9 +856,11 @@ def resolve_run_cwd(c, text, stack, repo_fn=None, *, deps):
     cwd, how = (repo_fn or getattr(deps, "repo_choice", lambda *_a, **_kw: repo_choice(*_a, deps=deps, **_kw)))(c, text, stack)
     if cwd:
         return cwd, how
-    default = _call(deps, "stack_default", stack_default, c, text, stack, how)
+    default, kept = _call(deps, "stack_default", stack_default, c, text, stack, how)
     if default:
         return default, "stack-default"
+    if kept:
+        how = f"{how}{fm_stack_repos.DEFAULT_KEPT}{kept}"
     if how == "explicit Repo: none" or str(how or "").startswith("target rig-only GitLab repo "):
         return deps.DEFAULT_REPOLESS_CWD, "repoless"
     if (
@@ -1050,6 +1060,11 @@ def write_brief(c, stack, task, text, boat_fallback=None, pickup=None, open_bloc
                   f"(`fm get {c['id']}`), then continue the work." if pickup == "time gate passed" else
                   "▶️ Restarting: blockers done. Every card this job waited for is done. Read the last receipt "
                   f"(`fm get {c['id']}`), check the blockers' results, then continue the work."), ""]
+    if getattr(deps, "fm_gates", fm_gates).gate_auto_approved(c):
+        # Card gate-menu-auto-approve: what the approval covers (no gate words here: the risk rules read the brief too).
+        head += [f"🤖 Approved without a menu (owner rule 2026-12-23): {c['autoApproved']}. This covers the work the card "
+                 "names, not a gated step inside it. Before such a step, and when the card names alternatives and not the "
+                 "one to take, post one ask with the cost or target and the real options, and wait for the answer.", ""]
     if open_blockers:
         # Card omp-bot-post-hard-gate-contracts-false-positive: a Start press on a card that waits for other cards.
         head += [f"⚠️ Open blockers: {', '.join(open_blockers)} (not done yet). Run `fm board --stack {stack}` and "

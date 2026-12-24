@@ -25,6 +25,8 @@ export interface DecisionEntry {
   /** "owner": the gate kind and the words that hit it. */
   gate?: string;
   hit?: string;
+  /** Card gate-menu-auto-approve: this pick approved `card` (scripts/fm_gates.py gate_auto_approved reads it). */
+  cardGate?: true;
   /** Normalised question (delegation repeat check). */
   key?: string;
   /** The 🤖 line with the Reverse button. */

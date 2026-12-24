@@ -29,6 +29,8 @@ export interface AskQuestion {
    * any marked question keeps its owner menu.
    */
   gate?: string;
+  /** Card gate-menu-auto-approve: fm-autoclear R20's question with no real choice (src/ask/card-gate.ts checks it). */
+  cardGate?: true;
 }
 /** A bot message that points at an ask set's menu (channel + message id). */
 export interface AskPointer {
@@ -248,7 +250,7 @@ export function extractAsk(text: string): { text: string; questions: AskQuestion
     while (usedIds.has(id)) id += "_";
     usedIds.add(id);
     const gate = parseGateField(o.gate);
-    questions.push({ id, question, options, ...withDesc, multi: o.multi === true, ...(recommended !== undefined ? { recommended } : {}), ...(approval ? { approval: true } : {}), ...gate });
+    questions.push({ id, question, options, ...withDesc, multi: o.multi === true, ...(recommended !== undefined ? { recommended } : {}), ...(approval ? { approval: true } : {}), ...gate, ...(o.cardGate === true ? { cardGate: true as const } : {}) });
   }
   return { text: text.replace(m[0], "").replace(/\n{3,}/g, "\n\n").trim(), questions };
 }
@@ -283,9 +285,9 @@ export const denyIndex = (q: Pick<AskQuestion, "options" | "multi" | "approval">
 export const AUTO_ANSWER_HEADER =
   "[Auto-decided by the bot under the owner rule of 2026-11-19 (no hard gate). This is not an owner answer and never counts as owner approval. The owner can reverse it with ↩️ Reverse.]";
 
-export function answersText(set: Pick<AskSet, "questions" | "answers">, auto = false): string {
+export function answersText(set: Pick<AskSet, "questions" | "answers">, auto = false, header = AUTO_ANSWER_HEADER): string {
   const lines = set.questions.map((q) => `- ${q.question} → ${(set.answers[q.id] ?? []).join(", ")}`);
-  return [auto ? AUTO_ANSWER_HEADER : "[Answers to your questions, picked in Discord]", ...lines].join("\n");
+  return [auto ? header : "[Answers to your questions, picked in Discord]", ...lines].join("\n");
 }
 
 const KEYCAPS = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"];

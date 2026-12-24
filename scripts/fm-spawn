@@ -43,7 +43,7 @@ Start a side session:
     finished, posts one #omp-alerts line (once per 6 h per family, ~/.local/state/fm-spawn/wall-alerts.json) and writes
     the refusal into the card note (not for waiting/open/done cards). A failed `herdr tab/workspace create` alerts the
     same way.
-    Queues (exit 6, nothing created) when the job's stack is at its cap (owner 2026-11-01, card fm-job-cap-ci-wait):
+    Queues (exit 6, nothing created) when the job's stack is at its cap or its lane is closed (owner 2026-11-01, card fm-job-cap-ci-wait):
     vertex = 3 live jobs; other stacks no cap unless ~/.config/omp-discord/stack-caps.json names one ({"kb": 2};
     0/null removes a cap). Live job = a live Herdr pane working for a card of the stack (one tab = one slot): the
     running card's `job`, or the pane fm-spawn started for it while its agent works or is blocked, or while the card's

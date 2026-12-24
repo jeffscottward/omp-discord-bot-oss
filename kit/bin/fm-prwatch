@@ -16,7 +16,10 @@ next to items.json) says blocked/failed with tsMs after mergedAt; steps are left
 Card state `blocked` (owner step left) is kept on merge like waiting/open (2026-11-01).
 Reopen guard (2026-11-27, card fm-prwatch-reopen-guard): a card with an unread owner reply (`queued`) or a valid
 `reopenedAt` in a strictly later UTC second than `mergedAt`/`closedAt` (or with an unknown PR timestamp) is kept;
-`fm set` also enforces `--not-reopened-after` and `--expect-pr` atomically under `items.json.lock`."""
+`fm set` also enforces `--not-reopened-after` and `--expect-pr` atomically under `items.json.lock`.
+Created guard (2026-12-24, card prwatch-post-merge-deploy-cards): a card whose `created` is in a strictly later UTC second
+than `mergedAt`/`closedAt` is kept: it was made for the work left after the PR (deploy, install), so the merge is not its
+evidence. Exception: `orphan-pr-*` and `finish-pr-*` cards (their goal is the PR itself). No valid `created` or PR time: as before."""
 import json, math, os, re, subprocess, sys, time
 _T0 = time.monotonic()  # the fm-tick prwatch step is killed at 120 s: the PR guard uses only what is left
 _HERE = os.path.dirname(os.path.realpath(__file__))
@@ -215,7 +218,7 @@ def _iso_ms(ts):
     return ms if ms >= 0 else None
 
 
-def _valid_reopened_ms(val):
+def _valid_ms(val):
     if isinstance(val, bool) or not isinstance(val, (int, float)):
         return None
     return val if math.isfinite(val) and val > 0 else None
@@ -223,7 +226,7 @@ def _valid_reopened_ms(val):
 
 def reopened_after_event(item, event_ts, verb="merge"):
     """Reason string when the card's reopenedAt post-dates the PR merge/close (or timestamp is unknown), else None."""
-    reopened_ms = _valid_reopened_ms(item.get("reopenedAt"))
+    reopened_ms = _valid_ms(item.get("reopenedAt"))
     if reopened_ms is None:
         return None
     event_ms = _iso_ms(event_ts)
@@ -232,6 +235,17 @@ def reopened_after_event(item, event_ts, verb="merge"):
     if int(reopened_ms) // 1000 > int(event_ms) // 1000:
         return f"reopened after {verb}"
     return None
+
+
+def created_after_event(item, event_ts, verb="merge"):
+    """Reason string when the card was made after the PR merge/close (card prwatch-post-merge-deploy-cards), else None.
+    orphan-pr-* and finish-pr-* cards are exempt: "finish PR #N" is their goal, and the PR may merge just before the card is written."""
+    if str(item.get("id") or "").startswith(("orphan-pr-", "finish-pr-")):
+        return None
+    created_ms, event_ms = _valid_ms(item.get("created")), _iso_ms(event_ts)
+    if created_ms is None or event_ms is None:
+        return None
+    return f"card made after {verb}" if int(created_ms) // 1000 > int(event_ms) // 1000 else None
 
 
 def receipt_after_merge(iid, merged_at):
@@ -367,9 +381,10 @@ def _main(items, sta, cards=None, old=None):
                 log_once(sta, it["id"], f"receipt {res} after merge (steps left), not changed: {note}")
                 continue
         event_ts = d.get("mergedAt") if st == "MERGED" else d.get("closedAt")
-        reopen_why = reopened_after_event(it, event_ts, "merge" if st == "MERGED" else "close")
-        if reopen_why:
-            log_once(sta, it["id"], f"{reopen_why}, not changed: {note}")
+        verb = "merge" if st == "MERGED" else "close"
+        keep_why = reopened_after_event(it, event_ts, verb) or created_after_event(it, event_ts, verb)
+        if keep_why:
+            log_once(sta, it["id"], f"{keep_why}, not changed: {note}")
             continue
         # Do not rewrite the same result every minute.
         if str(it.get("n") or "").startswith(note.split(" (fm-prwatch)")[0]) or (target == "partial" and "closed without merge" in str(it.get("n") or "")):

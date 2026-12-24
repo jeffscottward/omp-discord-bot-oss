@@ -483,6 +483,46 @@ def boat_claude_wait(model, now_ms=None, *, deps):
     wait = fm_boat.boat_claude_refresh_wait(deps._now_ms() if now_ms is None else now_ms)
     return f"Boat Claude {wait}" if wait else None
 
+# Card fm-spawn-queue-wait-reason: a lane pause reason is free text ("login: ...", "paused until 2026-12-31"). In a card
+# note such words are an fm-autogrind hold (paused, date, secrets), so the note gets only the fixed text of its cause.
+LANE_PAUSE_NOTES = (  # first match wins; the writers are in fm_autogrind_lanes.py and fm_agquota.exhausted
+    (re.compile(r"^ag-disabled:", re.I), "the Antigravity account is disabled"),
+    (re.compile(r"^probe failed:", re.I), "the last model check failed"),
+    (re.compile(r"used up|\bquota\b|RESOURCE_EXHAUSTED|rate.?limit|\b429\b", re.I), "usage limit reached"),
+)
+LANE_PAUSE_OTHER = "the reason is in fm-spawn.log"
+
+def lane_hold(stack, lane, wait=None, paused=False, *, deps):
+    """Why a lane has 0 slots for `stack` (card fm-spawn-queue-wait-reason): {"why": the recorded reason, redacted, for
+    stderr, log and alerts; "note": fixed words for the card note; "ends": when the job can start}. The caller passes
+    what made the cap 0: `wait` = the text of boat_claude_wait() (it wins), `paused` = lane_paused(lane). Nothing is
+    checked again here, so a pause that ends meanwhile never turns into another cause."""
+    import fm_agquota
+    import fm_boat
+    line = lambda s: " ".join(fm_boat.redact(str(s or "")).split())[:200]
+    if wait:
+        return {"why": line(wait), "note": "Boat Claude waits for its token refresh (running Boat Claude jobs still use the old token)",
+                "ends": f"that wait ends and stack {stack} has a free slot"}
+    if paused:
+        now = deps._now_ms()
+        st = deps._json(deps.NEON_LANE, {}) or {}
+        models = fm_agquota.lane_models(_call(deps, "neon_conf", neon_conf, now))
+        # The lane closes only when every quota group is paused, and each group has its own reason: name them all.
+        raws = {g: fm_agquota.pause_why(st, g) for g in dict.fromkeys(map(fm_agquota.model_group, models))}
+        causes = dict.fromkeys(next((t for rx, t in LANE_PAUSE_NOTES if rx.search(w)), LANE_PAUSE_OTHER) for w in raws.values())
+        until = fm_agquota.lane_until(models, st)
+        # "12-26 14:05 EST" (rig time): no year and no "until", so the note never becomes a date gate. A far time (a typed
+        # "forever" value) is not formatted: a year above 9999 raises and would stop the whole queue drain.
+        at = "now" if until <= now else "more than a year away" if until - now > 365 * 86400_000 else \
+            datetime.datetime.fromtimestamp(until / 1000).astimezone().strftime("%m-%d %H:%M %Z")
+        return {"why": f"the Boat lane is paused, planned opening {at} ("
+                       + "; ".join(f"{g}: {line(w) or 'no reason recorded'}" for g, w in raws.items()) + ")",
+                "note": f"the Boat lane is closed: {' and '.join(causes)}; planned opening {at}",
+                "ends": f"the lane opens and stack {stack} has a free slot"}
+    name = "Boat" if lane == "neon" else lane
+    return {"why": f"the {name} lane has no slots for stack {stack} (its cap is 0 in the settings)",
+            "note": f"the {name} lane has no slots for stack {stack} in the settings", "ends": "the settings give the lane slots"}
+
 def row_lane_model(r, conf=None, by_id=None, *, deps):
     """The lane model of a queue or reservation row: its saved laneModel, else worked out from model/boat/cwd/card."""
     if "laneModel" in r:
@@ -806,5 +846,5 @@ def _abort_started_moved(args, tab, pane, p=None, wt_created=False, boat_launche
     deps.record_refusal(args, EXIT_MOVED, why)
     print(why, file=sys.stderr)
 
-_PURE_EXPORTS = ('_STALE_PLANNED_QUIET_S', 'NEON_DEFAULTS', 'CLAUDE_ONLY_RE', 'EXIT_MOVED', 'EXIT_DUPLICATE', 'EXIT_CLAIMED', 'EXIT_ARCHIVED', 'EXIT_BOAT_ONLY', 'EXIT_FRESH_CAP', 'EXIT_DISK_LOW', 'FRESH_ATTEMPT_CAP', 'TAGS_LINE')
-_STATEFUL_EXPORTS = ('_job_ctx', 'panes_mod', 'disk_mod', 'pane_pi', 'pane_fg', 'plain_shell', 'dead_pane', 'pane_busy', 'pane_working', '_pane_last_active_ms', '_is_abandoned_planned_pane', 'dead_tab', 'live_slots', '_live_worker_panes', '_pid_alive', 'reservations', 'apply_neon_overrides', 'neon_conf', 'is_neon', 'is_boat_claude', 'lane_of', 'boat_stack_cap', 'neon_cap', 'boat_claude_cap', 'lane_cap', 'boat_tabs', 'mac_tabs', 'held_lane', 'lane_split', 'live_lane_counts', 'neon_eligible', 'spill_models', 'lane_model', 'lane_paused', 'boat_claude_wait', 'row_lane_model', 'lane_rows', 'own_ci_slot', '_write_reserved', 'release_slot', '_card_is_done', '_drop_queued', '_cleanup_worktree', 'boat_only_gate', 'coord_mod', 'claim_holder', 'card_live_job', 'coord_guard', 'task_tags', '_release_claims', 'unclaim_if_not_started', '_abort_started_moved')
+_PURE_EXPORTS = ('LANE_PAUSE_NOTES', 'LANE_PAUSE_OTHER', '_STALE_PLANNED_QUIET_S', 'NEON_DEFAULTS', 'CLAUDE_ONLY_RE', 'EXIT_MOVED', 'EXIT_DUPLICATE', 'EXIT_CLAIMED', 'EXIT_ARCHIVED', 'EXIT_BOAT_ONLY', 'EXIT_FRESH_CAP', 'EXIT_DISK_LOW', 'FRESH_ATTEMPT_CAP', 'TAGS_LINE')
+_STATEFUL_EXPORTS = ('_job_ctx', 'panes_mod', 'disk_mod', 'pane_pi', 'pane_fg', 'plain_shell', 'dead_pane', 'pane_busy', 'pane_working', '_pane_last_active_ms', '_is_abandoned_planned_pane', 'dead_tab', 'live_slots', '_live_worker_panes', '_pid_alive', 'reservations', 'apply_neon_overrides', 'neon_conf', 'is_neon', 'is_boat_claude', 'lane_of', 'boat_stack_cap', 'neon_cap', 'boat_claude_cap', 'lane_cap', 'boat_tabs', 'mac_tabs', 'held_lane', 'lane_split', 'live_lane_counts', 'neon_eligible', 'spill_models', 'lane_model', 'lane_paused', 'boat_claude_wait', 'lane_hold', 'row_lane_model', 'lane_rows', 'own_ci_slot', '_write_reserved', 'release_slot', '_card_is_done', '_drop_queued', '_cleanup_worktree', 'boat_only_gate', 'coord_mod', 'claim_holder', 'card_live_job', 'coord_guard', 'task_tags', '_release_claims', 'unclaim_if_not_started', '_abort_started_moved')

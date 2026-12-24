@@ -897,6 +897,46 @@ describe("fm-spawn per-stack cap + queue (owner 2026-11-01, card fm-job-cap-ci-w
     expect(queue()[0].model).toBeUndefined();
   });
 
+  test("a closed Boat lane is no full stack: note, stderr, log and alert name the pause (card fm-spawn-queue-wait-reason)", () => {
+    const envMap = join(dir, "boat-envs.json");
+    writeFileSync(envMap, JSON.stringify({ [repo.split("/").pop() as string]: "omp-public" }));
+    env.FM_BOAT_MODE = "auto";
+    env.FM_BOAT_ENV_MAP = envMap;
+    writeFileSync(env.FM_AUTOGRIND_CONFIG as string, JSON.stringify({ neonModel: "antigravity-cli/gemini-4-neon" }));
+    mkdirSync(join(dir, "state"), { recursive: true });
+    const until = Date.now() + 3 * 3600_000;
+    writeFileSync(join(dir, "state", "neon-lane.json"), JSON.stringify({
+      groups: { gemini: { pausedUntilMs: until, why: "Antigravity Gemini gemini-5h quota used up (agy /usage)", atMs: 1 } },
+    }));
+    const r = spawn("--stack", "vertex", "--card", "v4");
+    expect(r.code).toBe(6);
+    expect(JSON.parse(r.out)).toMatchObject({ queued: true, cap: 0, position: 1 });
+    expect(r.err).toContain("fm-spawn: queued: the Boat lane is paused, planned opening ");
+    expect(r.err).toContain("(gemini: Antigravity Gemini gemini-5h quota used up (agy /usage)). Position 1; fm-tick (spawnq) starts it when the lane opens and stack vertex has a free slot.");
+    expect(calls()).toMatch(/fm set v4 planned 📥 Queued by fm-spawn: the Boat lane is closed: usage limit reached; planned opening \d\d-\d\d \d\d:\d\d \S+; position 1\. fm-tick starts it when the lane opens and stack vertex has a free slot \(queue /);
+    expect(readFileSync(join(dir, "state", "fm-spawn.log"), "utf8")).toContain("gemini-5h quota used up");
+    const again = spawn("--stack", "vertex", "--card", "v4");
+    expect(JSON.parse(again.out)).toMatchObject({ already: true });
+    expect(again.err).toContain("the Boat lane is paused");
+    env.FM_SPAWN_QUEUE_ALERT_S = "0";
+    const d = drain();
+    expect(d.out).toContain("waits: the Boat lane is paused");
+    expect(d.out).toMatch(/`v4` has waited [\d.]+ h: the Boat lane is paused.*fm-tick starts it when the lane opens/);
+    for (const t of [r.err, calls(), again.err, d.out]) expect(t).not.toMatch(/at its cap|cap of 0|Close finished|Fix the Boat route/);
+    expect(queue().map((q) => q.card)).toEqual(["v4"]);
+    // a "forever" pause (review of this card: year > 9999 raised) never stops the drain for the rig lane
+    writeFileSync(join(dir, "state", "neon-lane.json"), JSON.stringify({ groups: { gemini: { pausedUntilMs: 1e17, why: "x" } } }));
+    writeFileSync(join(dir, "state", "queued.jsonl"), [["v4", "auto"], ["v5", "off"]].map(([card, boat]) => JSON.stringify({
+      id: `q-${card}`, tsMs: Date.now(), stack: "vertex", label: card, cwd: repo, task: join(dir, "task.md"), card, boat,
+      ...(boat === "off" ? { rigNeed: "rig systemd unit" } : {}), workspace: "wT", attempts: 0,
+    })).join("\n") + "\n");
+    cards([...[0, 1].map((i) => ({ id: `v${i}`, s: "running", stack: "vertex", job: `wT:p${i}` })), { id: "v4", s: "planned" }, { id: "v5", s: "planned" }]);
+    const far = drain("--dry-run");
+    expect(far.code).toBe(0);
+    expect(far.out).toContain("v4 waits: the Boat lane is paused, planned opening more than a year away");
+    expect(far.out).toContain("DRY would start queued v5");
+  }, 20_000);
+
   test("the drain drops entries whose card is done, parked or running; a long wait gets one alert", async () => {
     expect(spawn("--stack", "vertex", "--card", "v4").code).toBe(6);
     expect(spawn("--stack", "vertex", "--card", "v5").code).toBe(6);

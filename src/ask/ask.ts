@@ -651,6 +651,7 @@ export class AskStore {
     const out: { setId: string; card: string; at: number; menuIds: string[]; applied?: number }[] = [];
     for (const s of [...this.sets.values(), ...this.closed.values()]) {
       if (!s.card || !s.answered || ("cancelled" in s && s.cancelled) || s.questions.some((q) => askedBack(s, q))) continue;
+      if (s.answerVia === "auto" && s.questions.some((q) => q.cardGate)) continue; // fm-autoclear R20 moves an approved card itself
       const menuIds = Object.values(s.messageIds ?? {});
       const src = s.sourceId ?? s.relay?.messageId; // card fm-asks-never-in-firstmate: a moved menu's request is its relay message
       if (ids && ![...menuIds, ...(s.partIds ?? []), ...(src ? [src] : [])].some((m) => ids.has(m))) continue;
@@ -1115,6 +1116,7 @@ export class AskStore {
     // Keep owner-answered sets within REASK_WINDOW_MS (7d) so no-reask-answered and answeredQuestions never drop recent answers.
     const isOwnerAnswered = Boolean(c.answered && !c.cancelled && c.answerVia !== "auto");
     if (isOwnerAnswered && now - (c.answeredAt ?? c.closedAt) < REASK_WINDOW_MS) return true;
+    if (c.cancelled && now - c.closedAt < REASK_WINDOW_MS) return true; // his no (card gate-menu-auto-approve)
     // Card needsyou-catch-all-questions: a question that ended without an answer stays traceable for 14 days.
     if (!c.answered && !c.cancelled && now - c.closedAt < UNANSWERED_KEEP_MS) return true;
     return false;
@@ -1162,8 +1164,9 @@ export class AskStore {
       for (const [k, c] of this.closed) {
         if (this.isProtectedClosed(c, now)) continue;
         const isOwnerAnswered = Boolean(c.answered && !c.cancelled && c.answerVia !== "auto");
-        // Tier 0: auto-answered, cancelled, superseded, or unanswered expired; Tier 1: owner-answered (>7d old).
-        evictable.push({ key: k, tier: isOwnerAnswered ? 1 : 0, closedAt: c.closedAt });
+        // Tier 0: auto-answered, superseded, or unanswered expired; Tier 1: owner-answered (>7d old) or cancelled by the
+        // owner (his no: fm-autoclear _refused reads both, card gate-menu-auto-approve).
+        evictable.push({ key: k, tier: isOwnerAnswered || c.cancelled ? 1 : 0, closedAt: c.closedAt });
       }
       evictable.sort((a, b) => a.tier - b.tier || a.closedAt - b.closedAt);
       const toDrop = Math.min(this.closed.size - this.maxClosedSets, evictable.length);

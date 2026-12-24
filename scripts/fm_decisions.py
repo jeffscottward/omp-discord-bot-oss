@@ -244,6 +244,62 @@ def fit(text, cap=560):
         return t[:sp].rstrip(" ,;:-") + "…"
     return t.rstrip(" ,;:-") + "…"
 
+CARD_GATE_QUESTION = "This card names an owner gate. How should it go on?"  # src/ask/card-gate.ts has the same text
+_PARK_CHOICE = re.compile(r"(?i)^(?:(?:keep|leave)\s+(?:(?:it|(?:the|this)\s+card)\s+)?parked|(?:park|hold)(?:\s+(?:it|(?:the|this)\s+card))?"
+                          r"|wait|later|decide\s+later|not(?:\s+(?:now|yet))?)$")
+_NOT_GO_AHEAD = re.compile(r"(?i)^(?:no|not|don['’]t|do\s+not|never|keep|leave|stop|cancel|drop|close|reject|deny|decline|skip|wait|hold|park|later)\b")
+
+
+def no_real_choice(text):
+    """Card gate-menu-auto-approve (owner 2026-12-23): True when the menu for this note (gate_options) would offer only
+    "go ahead" or one named action, "keep it parked" and Other. Two named choices, or one that is no go-ahead ("Drop
+    it"), are a real choice. Alternatives that choices_in cannot read would not be in the menu either: the job asks
+    about them, with the real options."""
+    left = [o for o in choices_in(text) if not _PARK_CHOICE.match(o)]
+    return not left or (len(left) == 1 and not _NOT_GO_AHEAD.match(left[0]))
+
+
+# Every way to say no, not now or stop, anywhere in the answer ("please don't", "I'd rather wait").
+_REFUSAL = re.compile(
+    r"(?i)\b(?:no|nope|nah|not|nothing|never\w*|none|cannot|donot|(?:do|does|did|is|are|was|wo|ca|should|would|could|must|need)n['’‘ʼ`´]?t"
+    r"|cancel\w*|stop\w*|skip\w*|clos(?:e|ed|ing)|hold(?:ing)?|later|wait\w*|park(?:ed|ing)?|drop\w*|den(?:y|ied)|reject\w*"
+    r"|declin\w*|refus\w*|postpon\w*|defer\w*|delay\w*|paus\w*|abort\w*|abandon\w*|scrap\w*|discard\w*|dismiss\w*|forget"
+    r"|n|no\W?go|wont\w*|avoid\w*|myself|nvm|backlog|on\s+ice|unnecessary|i['’]?ll|(?:remove|delete|archive)\s+(?:the|this)\s+card|kill\w*|ignor\w*|disagree\w*|halt\w*|undo|revert\w*|negative|against|shelv\w*|veto\w*|pass|maybe|until|tomorrow|next\s+(?:week|month|quarter|year)|too\s+(?:expensive|risky|much|early|soon)"
+    r"|turn(?:s|ed|ing)?\s+(?:(?:it|this|that|them|him)\s+)?down|withdr[ae]w\w*|revers(?:ed|al)|retract\w*|another\s+time|let\s+me|i\s+will|free\s+(?:plan|tier)"
+    r"|leav(?:e|es|ing)|keep\s+(?:it|this|that|them|things|everything|(?:(?:the|this|that)\s+)?card|as[-\s]+(?:it\s+)?is))\b|[❌👎🛑⛔🚫✖]")
+
+
+def is_refusal(answer):
+    """True when an owner answer to a menu keeps the card parked, drops it or says no. "Keep AWS" is a choice. Broad on
+    purpose: a wrong match costs one menu, never an approval."""
+    return bool(_REFUSAL.search(str(answer or "").replace("_", " ")))
+
+
+_GO_AHEAD = re.compile(r"(?i)^\W*(?:other\s*:\s*)?(?:y|yes|yep|yeah|ok|okay|sure|go|do|approve\w*|start|proceed|buy|use|take|pick|choose|build|keep)\b")
+
+
+# "Keep the current plan", "Go back to the old plan", "OK, after Christmas": a go word that changes nothing now.
+_NOT_NOW = re.compile(r"(?i)\b(?:current|old|older|existing|present|previous|same|today|after|before|later|when|once|if|but|unless|first|back|off|out|away"
+                      r"|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?"
+                      r"|\w+days?|weeks?|months?|quarters?|years?|holidays?|christmas|easter|\d{1,2}[-/]\d{1,2})\b")
+
+
+def is_go_ahead(answer):
+    """True when a stored owner answer clearly says go: it starts with a go-ahead word, and tells no refusal, no later time
+    and no old state. Every other answer ("After Christmas") counts as a no: that costs one menu, never an approval."""
+    s = str(answer or "").replace("_", " ")
+    return bool(_GO_AHEAD.match(s)) and not is_refusal(s) and not _NOT_NOW.search(s)
+
+
+def approve_options(gate_label=""):
+    """The options of a gate question with no real choice. The bot picks the first (src/ask/card-gate.ts)."""
+    gate = f" (owner gate: {gate_label})" if gate_label else ""
+    return [{"label": f"Approve: go ahead{gate}",
+             "description": "The job does the work the card names and asks again, with the cost or target, before a gated step."},
+            {"label": "Keep it parked", "description": "Nothing runs now; FIRSTMATE leaves the card parked."},
+            OTHER]
+
+
 def gate_options(text, gate_label=""):
     """R20 owner-gate menu (card fm-menu-real-options): the choices the card note names, else two options that name the
     gate and what a tap does (the note itself proposes nothing, so "go ahead as written" would say nothing)."""
@@ -257,13 +313,15 @@ def gate_options(text, gate_label=""):
             OTHER]
 
 
-def ask_text(card, bullets, title="", head=None, options=None, gate=None):
+def ask_text(card, bullets, title="", head=None, options=None, gate=None, card_gate=False):
     """One FIRSTMATE message with ONE ```ask block (max 5 questions; the rest are listed in the text).
     `options`: one option list for every question (else options_for per bullet); `gate`: marks each question as an
-    owner gate (src/ask.ts AskQuestion.gate), so the bot never auto-decides it."""
+    owner gate (src/ask.ts AskQuestion.gate), so the bot never auto-decides it; `card_gate` = the one exception, a card
+    gate with no real choice, which the bot approves (src/ask/card-gate.ts)."""
     # Card ask-question-truncation: never slice a question; the bot splits long questions across messages.
     qs = [{"id": f"d{i + 1}", "question": f"[{card}] {whole_note(b, card, 3000, stored_cut=False)}",
-           "options": list(options) if options else options_for(b), **({"gate": gate} if gate else {})}
+           "options": list(options) if options else options_for(b), **({"gate": gate} if gate else {}),
+           **({"cardGate": True} if card_gate else {})}
           for i, b in enumerate(bullets[:MAX_Q])]
     head = head or (f"🧾 Owner decisions from the receipt of card {card}" + (f" ({title[:80]})" if title else "") + ".")
     more = ""

@@ -765,6 +765,11 @@ def skip_reason(c, ctx, *, deps):
     pick_why = deps.pickup_reason(c, ctx.get("receipts"), ctx.get("byId"), now=ctx.get("now"))
     is_armed_card = getattr(deps, "fm_start_policy", fm_start_policy).is_armed(c)
     armed_approved = set(getattr(deps, "fm_start_policy", fm_start_policy).armed_info(c).get("approved") or []) if is_armed_card else set()
+    # Card gate-menu-auto-approve (owner 2026-12-23): the card's own gate question was approved, so the risk it declares
+    # and its secrets/destructive words do not hold it. Orders, arming, risk settings and engine deploys still do.
+    gate_approved = getattr(deps, "fm_gates", fm_gates).gate_auto_approved(c)
+    if gate_approved:
+        armed_approved |= {"secrets", "destructive"}
     answered = (pick_why in ("answered", "agent step")) or is_armed_card
     if c.get("action") and not answered and _gate(ctx, "owner-action"):
         return "owner action open"
@@ -826,6 +831,8 @@ def skip_reason(c, ctx, *, deps):
     # every risk rule below. A release does not expire: to hold a released card again use `fm stop`/`fm set <id>
     # paused`, hold.json or `fm field <id> autostart -`; new hold words in its note are not read.
     clean_note = strip_self_holds(note, is_note=True, card_id=cid or None)
+    if gate_approved:  # "needs the owner's approval ..." is answered; it is no owner errand
+        clean_note = getattr(deps, "fm_gates", fm_gates).OWNER_GATE_NOTE.sub(" ¦ ", clean_note)
     clean_task = strip_self_holds(strip_template_text(ctx.get("taskText"), cid), is_note=False)
     if (_hit(ctx, deps.STOPNOTE, note) or (not auto_ok and _hit(ctx, re.compile(r"(?<![\w-])paused(?![\w-])", re.I), clean_note[:200]))) and _gate(ctx, "paused"):
         return "paused/stopped by owner"
@@ -951,7 +958,25 @@ def skip_reason(c, ctx, *, deps):
     # engine target on the task's `Deploy:` line. Who set the risk is in riskBy (fm refuses to lower a dangerous value
     # without the owner's answer); the job itself still runs under the hard rails (no orders, arming, risk settings or
     # exec-engine deploys).
-    if declared in RISK_SKIP and _gate(ctx, "risk-declared"):
+    # Owner 2026-12-24 (card gate-menu-auto-approve): an approval without a menu starts no card that names a trading
+    # control or an unknown gate, also when the words came later or the approval has ended (`autostart` can still be on).
+    if c.get("autoApproved") and auto_ok and not gate_approved:
+        # The approval ended (his no, a Reverse, a new gate question), and the release it wrote is still on the card.
+        g_ = getattr(deps, "fm_gates", fm_gates)
+        if ("owner-no" in (c.get("gateSeen") or []) or g_.answer_is_no(note) or not g_.OWNER_ANSWERED.search(note)) and _gate(ctx, "owner-input"):
+            return "the approval without a menu has ended (waits for the owner)"
+    if c.get("autoApproved"):
+        g_ = getattr(deps, "fm_gates", fm_gates)  # a queued brief or resume text can be older than the task file: read both
+        blocks = (g_.approval_block(c, ctx.get("taskText") or ""), g_.card_approval_block(c, deps.FMDIR))
+        if any(b and b[0] == "harness" and not b[1].startswith(g_.HARNESS_MENTION) for b in blocks) and _gate(ctx, "owner-input"):
+            return "the approval without a menu has ended (waits for the owner)"
+        block = next((b for b in blocks if b and b[0] != "harness"), None)
+        if block and _gate(ctx, "arming"):
+            if isinstance(ctx.get("explain"), dict):
+                ctx["explain"]["hit"] = f"approved without a menu, but the card names «{block[1][:60]}»"
+            return "trading orders/arming"
+    if declared in RISK_SKIP and not (gate_approved and declared in getattr(deps, "fm_gates", fm_gates).APPROVED_RISKS) \
+            and _gate(ctx, "risk-declared"):
         return RISK_SKIP[declared]
     # Owner 2026-11-16 (https://discord.com/channels/1450000000012582912/1450000000855638016/1450000000864026624):
     # non-engine RemoteVPS service deploys (risk service-deploy, released) may auto-start, but never a restart or deploy

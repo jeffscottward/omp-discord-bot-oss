@@ -19,7 +19,18 @@ import json
 import math
 import os
 import re
+import sys
 import time
+import unicodedata
+
+_HERE = os.path.dirname(os.path.realpath(__file__))
+if _HERE not in sys.path:
+    sys.path.append(_HERE)
+# At load time: a later import can find the fm_decisions of another release (the installed fm-spawn puts its own folder first).
+try:
+    import fm_decisions  # noqa: E402
+except ImportError:  # the dashboard builder can hold a copy of this file alone; it asks for no refusals
+    fm_decisions = None
 
 WINDOWS = ("remotevps-deploy", "market-closed")
 
@@ -600,7 +611,8 @@ GATE_RISK = {"live-orders": "arming", "risk": "risk-settings", "money": "money",
              "deletion": "destructive", "paid-cost": "paid-cost"}
 GATE_LABEL = {"live-orders": "arming and live orders", "risk": "risk settings and size caps", "money": "money movement",
               "security": "security, credentials and access", "deletion": "deleting data or repos",
-              "paid-cost": "new paid costs"}
+              "paid-cost": "new paid costs", "trading": "a trading position or order (arming, live orders, risk)",
+              "harness": "harness and agent-behavior changes"}
 _GATE_WORDS = None
 
 
@@ -609,25 +621,29 @@ def _decider_path():
     return os.environ.get("FM_DECIDER_TS") or os.path.join(here, "..", "src", "ask", "decider.ts")
 
 
+def _read_gate_words(kinds):
+    """[(kind, compiled regex)] of the `kinds` entries of src/ask/decider.ts GATE_WORDS; [] when unreadable."""
+    try:
+        with open(_decider_path(), encoding="utf-8") as f:
+            src = f.read()
+        start = src.index("export const GATE_WORDS")
+        blk = src[start:src.index("\n];", start) + 1]  # keep the last entry's newline
+        # Entries counted by line (any form: a regex literal, a variable, new RegExp): an entry the literal pattern
+        # cannot parse makes the counts differ, and the list counts as unreadable (fail closed; review r2).
+        seen = re.findall(r'(?m)^\s*\[\s*"([\w-]+)"\s*,', blk)
+        parsed = re.findall(r'\["([\w-]+)",\s*/(.*?)/([a-z]*)\],[ \t]*\n', blk)
+        out = [(k, re.compile(body, re.I if "i" in flags else 0)) for k, body, flags in parsed if k in kinds]
+        # Every entry must parse (an entry the pattern misses would fail open): any gap = unreadable = fail closed.
+        return out if seen and len(parsed) == len(seen) and set(kinds) <= {k for k, _ in out} else []
+    except (OSError, ValueError, re.error):
+        return []
+
+
 def gate_words():
-    """[(kind, compiled regex)] from src/decider.ts GATE_WORDS without the trading family; None when unreadable."""
+    """[(kind, compiled regex)] from src/ask/decider.ts GATE_WORDS without the trading family; None when unreadable."""
     global _GATE_WORDS
     if _GATE_WORDS is None:
-        try:
-            src = open(_decider_path(), encoding="utf-8").read()
-            start = src.index("export const GATE_WORDS")
-            blk = src[start:src.index("\n];", start) + 1]  # keep the last entry's newline
-            # Entries counted by line (any form: a regex literal, a variable, new RegExp): an entry the literal pattern
-            # cannot parse makes the counts differ, and the list counts as unreadable (fail closed; review r2).
-            out, seen = [], re.findall(r'(?m)^\s*\[\s*"([\w-]+)"\s*,', blk)
-            parsed = re.findall(r'\["([\w-]+)",\s*/(.*?)/([a-z]*)\],[ \t]*\n', blk)
-            for kind, body, flags in parsed:
-                if kind in GATE_RISK:
-                    out.append((kind, re.compile(body, re.I if "i" in flags else 0)))
-            # Every entry must parse (an entry the pattern misses would fail open): any gap = unreadable = fail closed.
-            _GATE_WORDS = out if seen and len(parsed) == len(seen) and set(GATE_RISK) <= {k for k, _ in out} else []
-        except (OSError, ValueError, re.error):
-            _GATE_WORDS = []
+        _GATE_WORDS = _read_gate_words(GATE_RISK)
     return _GATE_WORDS or None
 
 
@@ -696,9 +712,465 @@ OWNER_GATE_RISKS = frozenset({"arming", "orders", "risk-settings", "money", "sec
 
 
 def is_errand_step(it):
-    """An errand tag and no gate risk (card autoclear-errand-no-gate-menu): the owner step needs no gate menu and no
-    menu link, in any state. fm set/add and fm-autoclear R20 use this one rule, so a real gate keeps its menu."""
-    return has_errand_tag(it) and str(it.get("risk") or "").strip().lower() not in OWNER_GATE_RISKS
+    """An errand tag (card autoclear-errand-no-gate-menu): the owner step needs no gate menu and no menu link, in any
+    state. fm set/add and fm-autoclear R20 use this one rule. A gate risk changes nothing (owner 2026-12-23, card
+    gate-menu-auto-approve): the owner does the errand himself, so there is nothing to approve and no job to start."""
+    return has_errand_tag(it)
+
+
+# The words of a card note that ask for the owner's go-ahead (fm-autoclear R20).
+OWNER_GATE_NOTE = re.compile(
+    r"(?i)\b(?:owner[- ]gate|needs?\s+(?:the\s+)?owner(?:'s)?\s+(?:approval|decision|action|sign-?off|input|choice)"
+    r"|await(?:s|ing)\s+(?:the\s+)?owner(?:'s)?\s+(?:approval|decision|action|sign-?off|input|choice)"
+    r"|wait(?:s|ing)?\s+(?:on|for)\s+(?:the\s+)?owner(?:'s)?\s+(?:approval|decision|action|sign-?off|input|choice)"
+    r"|owner\s+(?:approval|decision|sign-?off)\s+(?:needed|required))\b"
+)
+# Stacks with the owner's own errands (fm-autogrind skipStacks).
+ERRAND_STACKS = ("personal", "medical", "home", "fun")
+# A risk a card-gate approval lets fm-autogrind start. Orders, arming, risk settings and engine deploys are not here:
+# autogrind never starts those (owner rule 2026-10-31), FIRSTMATE does.
+APPROVED_RISKS = frozenset({"secrets", "destructive", "money", "paid-cost"})
+_ERRAND_TEXT = re.compile(r"(?i)\b(?:macos-manual|owner-manual|owner[- ]only|manual step by the owner|owner does (?:it|this)"
+                          r"|on the mac by hand|owner errand|(?:do not|don['’]t|never|no) auto-?start)\b")
+# The owner's answer in a card note: the bot's mark, or fm-audit's.
+OWNER_ANSWERED = re.compile(r"(?i)📨 (?:already )?answered\b|\[reconcile: owner answer")
+# No approval over the owner's "no", over a step a job reached, or for something only the owner can do or tell.
+_NO_AUTO = re.compile(r"(?i)🧾 Receipt (?:blocked|failed)|\bowner(?:['’]s)?\s+(?:action|input)\b")
+AUTO_APPROVED_MARK = "🤖 Auto-approved"
+AUTO_RELEASE = "R20 auto-approved"  # FM_AUTO of the release that fm-autoclear writes with the approval
+_STOPPED = re.compile(r"⏹️ ?(?:Stopped|Paused)|⏸️", re.I)
+
+
+_FIXED_NOTE = re.compile(r"(?i)\bnot fixed on the spot\s*\([^()\n]*\)\s*:?")  # fm add --why-not-fixed
+_ANSWER_WORD = re.compile(r"(?i)\b(?:answer\w*|asked|said|says|repl(?:y|ied)|told|wrote|denied|declin\w*|reject\w*|refus\w*|veto\w*)\b")
+_ANSWER_START = re.compile(r"(?i)^\W*(?:he|his|they|answer\w*|reply|no|nope|not|don['’]?t|do not|never|later|wait|hold|keep|leave|stop|cancel\w*|skip\w*"
+                           r"|maybe|clos\w*|declin\w*|denied|reject\w*|refus\w*)\b")
+
+
+def owner_said_no(note):
+    """True when the note tells a refusal of the owner: a sentence that names him and a refusal in any order ("Owner said not
+    now", "Declined by the owner"), or an answer in the sentence after it. The words that ask for his approval, a list of
+    choices that starts with a go-ahead, and fixed notices tell no answer."""
+    after = False  # the sentence before this one names him or asks for his approval
+    for x in re.split(r"[.;!?|](?=\s|$)|\n|⏪ before:", _FIXED_NOTE.sub(" ", _own_note(str(note or "")))):
+        if not x.strip():
+            continue
+        bare = OWNER_GATE_NOTE.sub(" ¦ ", x)
+        named = bool(re.search(r"(?i)\b(?:owner|jeff)\b", bare))
+        choices = fm_decisions.choices_in(x + "?")
+        asks = len(choices) >= 2 and not fm_decisions.is_refusal(choices[0])
+        if fm_decisions.is_refusal(bare) and not asks and (named or (after and _ANSWER_START.match(bare))
+                                                           or (bare != x and _ANSWER_WORD.search(bare))):
+            return True
+        after = named or bare != x
+    return False
+
+
+def answer_is_no(note):
+    """True when the bot's answer mark in the note ("📨 answered 10:11: Keep it parked ⏪ before: ...") tells a refusal, or
+    no text at all ("📨 answered 10:11; working": he can have typed "Not now")."""
+    m = re.search(r"(?s)📨 (?:already )?answered\b(?:\s+\d{1,2}:\d{2})?(.*)", str(note or "").split("⏪ before:")[0])
+    if not m:
+        return False
+    text = re.sub(r"https?://\S+|;\s*working\b", " ", m.group(1))
+    return fm_decisions.is_refusal(text) or not re.search(r"[^\W\d_]{2}", text) or "…" in text or "?" in text  # cut at 120 characters, or a question back
+
+
+def gate_approvable(it):
+    """Card gate-menu-auto-approve (owner 2026-12-23): may a gate question with no real choice on this card be
+    approved without a menu? No for the owner's own work (errand tag, stack or text, `owner` field, owner-* id, "needs
+    owner action/input"), a gate card, a card the owner stopped or said no to, and a step a job reached (a blocked
+    receipt, or a card that was approved this way before)."""
+    if has_errand_tag(it) or it.get("owner") in (True, "true", "1", 1) or is_gate(it) or it.get("autoApproved") \
+            or {"owner-no", "approved"} & set(it.get("gateSeen") or []):
+        return False
+    note, title = str(it.get("n") or ""), str(it.get("t") or "")
+    return not (str(it.get("stack") or it.get("area") or "").strip().lower() in ERRAND_STACKS
+                or str(it.get("id") or "").startswith("owner-") or _STOPPED.search(note)
+                or OWNER_ANSWERED.search(note) or _NO_AUTO.search(note) or owner_said_no(note) or _ERRAND_TEXT.search(title + "\n" + note))
+
+
+# Owner 2026-12-24 (https://discord.com/channels/1450000000012582912/1450000001140850688/1450000001619001344): trading
+# controls are outside card gate-menu-auto-approve and always stay owner asks. The risks an approval may cover ("" =
+# none declared); every other value, also one this list does not know, keeps the menu.
+APPROVAL_RISKS = frozenset({"", *SAFE, *ELEVATED, "kb-build", *APPROVED_RISKS})
+_RISK_KIND = {"orders": "live-orders", "arming": "live-orders", "engine-deploy": "live-orders", "risk-settings": "risk"}
+_TRADING_WORDS = None
+
+
+def _trading_words():
+    """(gate words, control): the live-orders, risk, trading and harness entries of GATE_WORDS and TRADING_CONTROL of
+    src/ask/card-gate.ts. None when one cannot be read (the caller fails closed)."""
+    global _TRADING_WORDS
+    if _TRADING_WORDS is None:
+        words = _read_gate_words(("live-orders", "risk", "trading", "harness"))
+        try:
+            with open(os.path.join(os.path.dirname(_decider_path()), "card-gate.ts"), encoding="utf-8") as f:
+                control = re.search(r"(?m)^export const TRADING_CONTROL = /(.+)/;$", f.read())
+            _TRADING_WORDS = (words, re.compile(control.group(1))) if words and control else ()
+        except (OSError, ValueError, re.error):
+            _TRADING_WORDS = ()
+    return _TRADING_WORDS or None
+
+
+def plain_words(s):
+    """card-gate.ts plainWords: "Kill-Switch", "risk_settings" and "killSwitch" read alike."""
+    s = re.sub(r"([a-z])([A-Z])|([A-Z])([A-Z][a-z])", r"\1\3 \2\4", unicodedata.normalize("NFKC", str(s or "")))
+    return re.sub(r"[^a-z0-9]+", " ", s.lower())
+
+
+_RAIL_WAIVER = re.compile(r"(?i)\b(?:ignor\w*|overrid\w*|waiv\w*|bypass\w*|disregard\w*|exceptions?|anyway|despite|no longer|skip\w*|obsolete|outdated|(?:is|are) off|hard\s+limits?|guard\s*rails?|suspend\w*|void|lifted|appl(?:y|ies) not|permission granted"
+                          r"|(?:does|do) not apply|(?:doesn|don)['’]t apply)\b")
+_RAIL_EDIT = re.compile(r"(?i)\b(?:remov|delet|drop|undo|replac|strip|cut|edit|rewrit|tak|relax|loosen|lift|disabl|take out|comment out)\w*(?: [\w'-]+){0,4} "
+                        r"(?:rules?|rails?|lines?|limits?|sentences?|bullets?|blocks?|them|these|those|both|all)\b")
+# A line next to a guard rail that can be about it ("Remove these rules:", "Undo that").
+_RAIL_NEAR = re.compile(r"(?i):\s*$|\b(?:remov\w*|delet\w*|drop\w*|undo\w*|lift\w*|replac\w*|revers\w*|revert\w*|opposite|chang\w*|disabl\w*"
+                        r"|relax\w*|loosen\w*|weaken\w*|edit\w*|rewrit\w*|cut|strip\w*|kill\w*|turn\w*|switch\w*|not|rules?|rails?|limits?|(?<!acceptance )checks?|blocks?"
+                        r"|lines?|sentences?|above|below|this|that|these|those|it|them|but|except|unless|until"
+                        r"|permission|permit\w*|grant\w*|allow\w*|authori[sz]\w*|since)\b")
+_RAIL_NEIGHBOUR = re.compile(r"^\s*(?:#{1,6}\s|[-*]\s|\d+[.)]\s|[A-Z][\w-]{0,20}:\s*\S)")  # a heading, a list item, "Flow: short"
+# config/autogrind-task-template.md puts this fixed sentence and the start of the limits block on one line.
+_TEMPLATE_TAIL = "- Back up files before you edit them. Trading cards are worked like any card (owner 2026-10-31). "
+_RAIL_HEADING = re.compile(r"(?i)^\s*(?:#{1,6}\s+)?(?:hard\s+)?(?:limits?|rules?|guard ?rails?|out of scope|non-?goals)\s*:?\s*$")
+_TASK_RISK_ANY = re.compile(r"(?im)^[ \t]*\**risk\**[ \t]*:(.*)$")
+_QUEUED_NOTE = re.compile(
+    r"📥 Queued (\([^\n]{1,160}?\)|by fm-spawn): (?:fm-tick starts it when stack [\w-]+ has a free slot; position \d+"
+    r"|(?:stack [\w-]+ is at its cap of \d+ live jobs|\d+ older queued jobs? of stack [\w-]+ starts? first \(\d+ of \d+ slots used\)); position "
+    r"\d+\. fm-tick starts it (?:when a slot frees|on its next run while a slot is free)) \(queue \S+\)\.")
+
+
+_QUEUE_HOLD = re.compile(  # the same notice with any other reason: the reason itself counts
+    r"fm-spawn queue did not start this sweep hand-off \([^\n]{1,160}?\): autogrind's owner/risk rule holds it: ([^\n]{1,300}?)\. Start it by hand "
+    r"\(fm-spawn\) only when that hold is wrong, or record the gate \(fm field \S+ risk <value>\); needs check")
+
+
+def _text_tools():
+    """(fm_autogrind_template, fm_autogrind_text), or None: fixed text then counts as trading words (a menu, no approval)."""
+    try:
+        here = os.path.dirname(os.path.realpath(__file__))
+        if here not in sys.path:
+            sys.path.append(here)
+        import fm_autogrind_template
+        import fm_autogrind_text
+        return fm_autogrind_template, fm_autogrind_text
+    except ImportError:
+        return None
+
+
+def _own_note(note):
+    """The note without the exact queue and hold notices fm-spawn and fm-autogrind write."""
+    tools = _text_tools() if "fm-spawn queue did not start" in note or "[autogrind:" in note else None  # a slow import
+    if tools:
+        note = tools[1].SKIPHEAL_HOLD_NOTE.sub(" ¦ ", tools[1].SPAWNQ_HOLD_NOTE.sub(r"\1 ¦ ", note))
+    return _QUEUED_NOTE.sub(r"\1 ¦ ", _QUEUE_HOLD.sub(r" ¦ \1 ¦ ", note))
+
+
+def _own_task_text(task_text, card_id):
+    """The task text without the template lines and guard rails every task file carries ("never arm trading ..."). A rail
+    or limits block is cut only when it stands alone, the lines next to it are not about it, and the task waives or edits no rule:
+    "Remove this rule: never arm the node" is an instruction."""
+    tools = _text_tools() if task_text.strip() else None
+    if not tools:
+        return task_text
+    template, tx = tools
+    text = template.strip_template_text(task_text.replace(_TEMPLATE_TAIL + tx.LIMITS_OPEN, tx.LIMITS_OPEN), str(card_id or ""))
+    raw = [m.span() for m in tx.LIMITS_RE.finditer(text) if tx._is_limits(m.group(1))]
+    raw += [m.span() for m in tx.GUARD_RE.finditer(text) if not any(a <= m.start() < b for a, b in raw)]
+    spans = []
+    for a, b in sorted(raw):
+        if spans and not text[spans[-1][1]:a].strip(" \t\n.;-*>¦"):
+            spans[-1][1] = b
+        else:
+            spans.append([a, b])
+    out = text
+    for a, b in reversed(spans):
+        start, end = text.rfind("\n", 0, a) + 1, text.find("\n", b)
+        end = len(text) if end < 0 else end
+        near = [next((x for x in lines if x.strip()), "") for lines in (text[:start].split("\n")[::-1], text[end:].split("\n"))]
+        if not (text[start:a] + text[b:end]).strip(" \t.;-*>¦") and all(
+                not x.strip(" ¦") or _RAIL_HEADING.match(x) or (_RAIL_NEIGHBOUR.search(x) and not _RAIL_NEAR.search(x)) for x in near):
+            out = out[:a] + " ¦ " + out[b:]
+    rest = "\n".join(x for x in out.split("\n") if not _RAIL_HEADING.match(x))
+    return task_text if out != task_text and (_RAIL_WAIVER.search(rest) or _RAIL_EDIT.search(rest)) else out
+
+
+# On plain_words() of one sentence: the files and parts that steer agents (owner 2026-12-10: never changed without him).
+_HARNESS = re.compile(r"\b(?:agents md|claude md|skill (?:md|files?)|auto ?decider|system prompts?|context overlays?)\b")
+# The word alone is also a test harness or the repo self-healing-harness: it counts beside a verb of change only.
+_HARNESS_WORD = re.compile(r"(?<!self healing )(?<!eval )(?<!evals )(?<!test )(?<!replay )(?<!e2e )\bharness\b(?! (?:linux|evals?|repo|bin|tick|ts|py)\b)"
+                           r"|\bagents? (?:behaviou?rs?|rules?|instructions?|prompts?|guardrails?)\b")
+HARNESS_MENTION = "mention: "  # approval_block: the note names the harness and changes nothing; that ends no approval
+_FILES = r"(?:agents md|claude md|skill (?:md|files?)|auto ?decider|system prompts?|context overlays?)\b"
+_PLACE = r"(?:the|its|their|all|both|every|also|first|this|and|or|in|of|from|rules?|steps?|sections?|flow|files?|docs?|instructions?|conventions?|read|follow|see" \
+         r"|omp|agent|github|config|home|owner|global|repo|project|workspace|root|\w+ md)"
+# The file is what the sentence says to read or follow ("Read flow.md and AGENTS.md first"), and no other step comes behind it;
+# or the sentence ends with "per AGENTS.md".
+_HARNESS_READ = re.compile(rf"^(?:\W|\d|(?:x|please|first|always|also)\b)*(?:read|follow|see|obey) (?:{_PLACE} )*{_FILES}"
+                           rf"(?!.*\b(?:then|to|so|but)\b)(?!.*\band (?!(?:{_PLACE}|task|plan|notes?|limits?)\b))"
+                           rf"|\b(?:per|according to) (?:{_PLACE} )*{_FILES}\s*$")
+_CHANGE = re.compile(r"\b(?:chang|edit|updat|add|remov|delet|disabl|enabl|rewrit|modif|replac|writ|append|relax|loosen|tighten|turn|switch|bypass|patch|skip|put|insert|trim"
+                     r"|shorten|mov|drop|fix|merg|revis|set|creat|extend|improv|tweak|adjust|mak|rework|refactor|allow|teach|let|stop|install|build|cut|reduc|expand|simplif|clean|tid(?:y|ie)|correct|renam|rais|lower|condens|compress|split|port|sync)\w*")
+_ITEM = re.compile(r"\s*(?:[-*+]|\d+[.)]|#+|\|)\s")
+
+
+def harness_change(text):
+    """The first sentence or list item that names a harness file or part, unless it only says to read or follow it ("Read
+    AGENTS.md first", "the rules in AGENTS.md"). A wrapped line belongs to its item. Broad: a wrong match costs one menu."""
+    parts = [""]
+    for line in str(text or "").splitlines():
+        if not line.strip() or _ITEM.match(line):
+            parts.append(line)
+        else:
+            parts[-1] += " " + line
+    read = None  # "Read AGENTS.md. Remove rule 4.": the next sentence is about the file, also as the next list item
+    for part in parts:
+        for x in map(plain_words, re.split(r"[.;!?](?=\s|$)", re.sub(r":(?=\s)", " colon ", part))):
+            m, change = _HARNESS.search(x), _CHANGE.search(x)
+            if (m and (change or not _HARNESS_READ.search(x))) or (change and (m := _HARNESS_WORD.search(x))):
+                return m
+            if read and change and re.search(r"\b(?:rules?|lines?|sections?|sentences?|it|them|(?:that|this) (?:file|rule)|(?:the file|this)$)\b", x.strip()):
+                return read
+            read = m if re.search(r"[a-z]", x) else read  # "2." is no sentence
+    return None
+
+
+def approval_block(it, task_text=""):
+    """(kind, hit) of the trading control, harness change or unknown gate that keeps a gate question on this card an owner
+    menu and its job unstarted, else None. Read from the card's risk, stack, title and note and from its task text.
+    Broad on purpose: a wrong match costs one menu, a miss lets a trading step run without the owner."""
+    task_text = task_text or ""
+    if it.get("task") and not task_text.strip():
+        return ("unknown", "task file not found or empty")
+    # A brief (fm_autogrind_repo.write_brief): the task stands behind the first divider, the rest is the fixed start text.
+    if re.match(rf"# Auto-started: [^\n]*\(card {re.escape(str(it.get('id') or '-'))}\)\nFlow: \w+\n\nfm-autogrind started this ", task_text):
+        task_text = task_text.partition("\n---\n")[2] or task_text
+    head = _TASK_RISK_ANY.search("\n".join(task_text.splitlines()[:20]))
+    for risk in re.split(r"[|,\s]+", str(it.get("risk") or "").strip().lower()) + (re.split(r"[|,\s*`]+", head.group(1).lower()) if head else []):
+        if risk not in APPROVAL_RISKS:
+            return (_RISK_KIND.get(risk, "unknown"), f"risk {risk}")
+    tags = it.get("tags") or []
+    words = _trading_words()
+    if words is None or gate_words() is None:
+        return ("unknown", "gate word list unreadable (src/ask/decider.ts, src/ask/card-gate.ts)")
+    if any(words[1].search(plain_words(x)) for x in [it.get("stack"), it.get("area"), *(tags if isinstance(tags, (list, tuple)) else [tags])]):
+        return ("trading", "trading stack, area or tag")
+    card = f"{it.get('t') or ''}\n{_own_note(str(it.get('n') or ''))}"
+    if head:  # its `Risk: code` line is read above and names no control
+        task_text = task_text.replace(head.group(0), "", 1)
+    both = card + "\n" + _own_task_text(task_text, it.get("id"))
+    plain = plain_words(both)
+    for kind, rx in words[0]:
+        m = kind != "harness" and (rx.search(both) or (rx.search(plain) if kind in ("live-orders", "risk") else None))
+        if m:
+            return (kind, m.group(0))
+    m = words[1].search(plain)
+    if m:
+        return ("trading", m.group(0))
+    seen = [k for k in it.get("gateSeen") or [] if k in ("live-orders", "risk", "trading")]
+    if seen:
+        return (seen[0], "an earlier note")
+    # Last, so that it never hides a trading control. In a task file only a change counts: most tasks tell the job to read AGENTS.md.
+    m = harness_change(both)
+    if m or "harness-change" in (it.get("gateSeen") or []):
+        return ("harness", m.group(0) if m else "a harness change in an earlier note")
+    m = next((rx.search(card) for kind, rx in words[0] if kind == "harness"), None)
+    if m or "harness" in (it.get("gateSeen") or []):
+        return ("harness", HARNESS_MENTION + (m.group(0) if m else "an earlier note"))
+    return None
+
+
+# He decided: the marks of the bot and of fm-autoclear (R2, alreadyAnswered) only. An agent's words ("Owner chose Hetzner") can be about anything.
+HIS_ANSWER = re.compile(OWNER_ANSWERED.pattern + r"|^↩️ Owner already answered|✅ Owner marked done|^Owner answered (?:[\d, ]+|Other): ")
+
+
+def end_approval(it):
+    """The approval without a menu ends for good, with the release that it wrote. The card is a normal card then: an answer of
+    his or a new release starts it, and no gate question of it is approved without him again."""
+    it.pop("autoApproved", None)
+    it.pop("autostart", None)
+    it.pop("gateAsks", None)
+    if "approved" not in (it.get("gateSeen") or []):
+        it["gateSeen"] = [*(it.get("gateSeen") or []), "approved"]
+
+
+def keep_gates(it):
+    """`fm` calls this at every write: `gateSeen` = the trading gates, the harness gate and the owner's no ("owner-no") that
+    the title or note of the card named once. Many tools shorten or replace a note, and the next run must still know."""
+    seen = [str(k) for k in it["gateSeen"]] if isinstance(it.get("gateSeen"), list) else []
+    block = approval_block({"t": it.get("t"), "n": it.get("n")})
+    if block and block[0] != "unknown" and block[0] not in seen:
+        seen.append(block[0])
+    if block and block[0] == "harness" and not block[1].startswith(HARNESS_MENTION) and "harness-change" not in seen:
+        seen.append("harness-change")
+    note = str(it.get("n") or "")
+    if (owner_said_no(note) or answer_is_no(note) or re.search(r"⏹️ ?Stopped", note)) and "owner-no" not in seen:
+        seen.append("owner-no")
+    if seen:
+        it["gateSeen"] = seen
+    # `gateAsks` = how often the note of an approved card asked for his go-ahead, counted from the first note with the approval
+    # mark on, the lowest count since; -1 = it asked again, for good. No later note brings the approval back. It stays as
+    # long as the note holds the mark: another release of the card takes `autoApproved` away.
+    if it.get("autoApproved") and "owner-no" not in seen and HIS_ANSWER.search(note):
+        end_approval(it)  # he decides this card himself now
+    marked = AUTO_APPROVED_MARK in note
+    if isinstance(it.get("gateAsks"), int) and (marked or it.get("autoApproved")):
+        it["gateAsks"] = -1 if new_gate_question(it) else min(_gate_asks(note), it["gateAsks"])
+    elif marked:
+        it["gateAsks"] = _gate_asks(note)
+    else:
+        it.pop("gateAsks", None)
+
+
+def card_approval_block(it, fmdir):
+    """approval_block with the card's task file as it is now: the one it names, else tasks/<id>-task.md. A named or found
+    file that cannot be read = unknown."""
+    path = os.path.join(fmdir, os.path.expanduser(str(it["task"]))) if it.get("task") else task_file(it, fmdir)
+    if not path:
+        return approval_block(it)
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return approval_block(it, f.read())
+    except (OSError, ValueError):
+        return ("unknown", "task file unreadable")
+
+
+def _ask_set_ids(x):
+    """The Discord message ids of one ask set in asks.json: its menus, their parts and answers, and its request."""
+    ids = x.get("messageIds")
+    relay = x.get("relay") if isinstance(x.get("relay"), dict) else {}
+    more = [v for k in ("partIds", "answerIds") for v in (x.get(k) if isinstance(x.get(k), list) else [])]
+    return [str(v) for v in [*(ids.values() if isinstance(ids, dict) else ()), *more, x.get("sourceId"), relay.get("messageId")] if v]
+
+
+# "2", "option two" or "the second one" picks a choice by its number: the set does not say which one, so it can be the no.
+_BY_NUMBER = re.compile(r"(?i)(?<![\w$€£.,])\d{1,2}(?![\w%.,]*\w)|\b(?:one|two|three|four|five|first|second|third|fourth|last|latter|former)\b")
+
+
+def _said_no(x, clear=False):
+    """True when the owner said no on one ask set: an answer that is no clear go-ahead, a cancelled menu, a question back, or an
+    answer whose text the set does not hold. An open, superseded or bot-answered set is no answer of his. `clear`: only a
+    cancelled menu or the words of a refusal."""
+    if x.get("cancelled") or str(x.get("status") or "").lower() == "cancelled":
+        return True
+    if clear:
+        a = x.get("answers") if isinstance(x.get("answers"), dict) else {}
+        return x.get("answerVia") != "auto" and any(fm_decisions.is_refusal(t) for t in [*a.values(), x.get("answer")] if t)
+    at = lambda k: x.get(k) if isinstance(x.get(k), (int, float)) else 0
+    if at("ownerAt") > at("answeredAt"):  # he wrote to the menu without a stored answer ("Not now"), or after his answer
+        return True
+    if x.get("answerVia") == "auto":
+        return False
+    part = lambda k: x.get(k) if isinstance(x.get(k), dict) else {}
+    vals = [v for a in [*part("answers").values(), x.get("answer")] for v in (a if isinstance(a, list) else [a])]
+    texts = [str(v) for v in vals if str(v or "").strip()]
+    if not texts and (x.get("answered") or part("responded")):
+        return True
+    if x.get("answered") and len(x.get("questions") or []) > max(1, len(part("answers"))):
+        return True  # a thread reply keeps only his last text for the whole set: an earlier no can be gone
+    return any(part("clarify").values()) or any(not fm_decisions.is_go_ahead(t) or _BY_NUMBER.search(t) or "?" in t for t in texts)
+
+
+def _ask_sets(asks, *keys):
+    vals = [asks.get(k) for k in keys]
+    return [x for v in vals for x in (v.values() if isinstance(v, dict) else v if isinstance(v, list) else ()) if isinstance(x, dict)]
+
+
+def refused_on_a_menu(it, state_dir, old=False, clear=False):
+    """True when the owner said no on any menu of this card (ids in `asked`, or a menu that names the card), or when his
+    answers cannot be read: then no gate question of the card is approved without him, whatever he answered later or an
+    agent wrote in the note. That costs one menu. `old`: also True for a menu that the bot's records do not hold any more. `clear`: only
+    a clear no, not an answer about something else ("Hetzner")."""
+    asked, path = it.get("asked") or [], os.path.join(state_dir, "asks.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            asks = json.load(f)
+    except (OSError, ValueError):
+        asks = None
+    if not isinstance(asks, dict) or not isinstance(asked, list):
+        return bool(asked or it.get("askedQ")) or os.path.exists(path)
+    linked = {str(m) for m in asked}
+    sets = [(x, set(_ask_set_ids(x))) for x in _ask_sets(asks, "closed", "sets")]
+    # A menu of the card that is older than the bot's records. `asked` holds its source messages too: the current one is no menu.
+    src = re.search(r"/(\d+)$", str(it.get("src") or "").strip())
+    if old and not {str(m) for m in it.get("askedQ") or []} | (linked - {src.group(1) if src else ""}) <= {i for _, ids in sets for i in ids}:
+        return True
+    # fm_decisions.ask_text starts each question with "[<card>] "; the set itself names no card, and `asked` is newer than old menus.
+    about = lambda x: any(isinstance(q, dict) and str(q.get("question") or "").startswith(f"[{it.get('id')}] ") for q in x.get("questions") or [])
+    return any(_said_no(x, clear) for x, ids in sets if x.get("card") == it.get("id") or linked & ids or about(x))
+
+
+def _bot_dir(d=None):
+    return d or os.environ.get("FM_BOT_STATE_DIR") or os.environ.get("OMP_BOT_STATE_DIR") or os.path.join(os.path.expanduser("~"), ".local/share/omp-discord-bot")
+
+
+def _approval_record(it, bot_dir=None):
+    """The bot's record (decisions.jsonl) of the approval the card names in `autoApproved`, not reversed; else None."""
+    m = re.fullmatch(r"https://discord\.com/channels/\d+/\d+/(\d+)", str(it.get("autoApproved") or "").strip())
+    if not m:
+        return None
+    d = _bot_dir(bot_dir)
+    last = {}  # the newest line per decision question wins (a Reverse appends a reversed copy)
+    try:
+        with open(os.path.join(d, "decisions.jsonl"), encoding="utf-8") as f:
+            for line in f:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(e, dict) and e.get("cardGate") is True:
+                    last[(e.get("id"), e.get("questionId") or e.get("question"))] = e
+    except (OSError, UnicodeDecodeError):
+        return None
+    return next((e for e in last.values() if e.get("card") == it.get("id") and e.get("messageId") == m.group(1) and not e.get("reversedAt")), None)
+
+
+def _gate_asks(note):
+    """How often the note asks for the owner's go-ahead, without the text before the approval mark."""
+    note = str(note or "")
+    return len(OWNER_GATE_NOTE.findall(note.partition(AUTO_APPROVED_MARK)[2] or note))
+
+
+def new_gate_question(it):
+    """True when the note of an approved card asks for the owner's go-ahead again: before the approval mark, or behind it
+    more often than at the release (`gateAsks`, see keep_gates)."""
+    note, asks = str(it.get("n") or ""), it.get("gateAsks")
+    return bool(OWNER_GATE_NOTE.search(note.partition(AUTO_APPROVED_MARK)[0])) or (isinstance(asks, int) and _gate_asks(note) > asks)
+
+
+def approval_ended(it, fmdir):
+    """True when fm-autogrind holds a card that was approved without a menu, and the owner did not say why: it asked again,
+    its words now name a trading control, a harness change or an unknown gate, or he answered the running job with neither a
+    go-ahead nor a no. R20 then posts one menu."""
+    if not it.get("autoApproved") or "owner-no" in (it.get("gateSeen") or []):
+        return False
+    block = card_approval_block(it, fmdir)
+    return new_gate_question(it) or bool(block and not block[1].startswith(HARNESS_MENTION)) \
+        or (refused_on_a_menu(it, _bot_dir()) and not refused_on_a_menu(it, _bot_dir(), clear=True))
+
+
+def gate_auto_approved(it, bot_dir=None):
+    """True when the bot approved this card's gate question (field autoApproved = its 🤖 line), the card is still
+    released (autostart; `fm set <id> backlog` and ↩️ Reverse end the release) and the owner did not reverse it. A new
+    gate question or owner answer in the note ends it too: that one is about a concrete step. Read from the bot's
+    decisions.jsonl, not only from the card: a sandboxed job can write a card field."""
+    if str(it.get("autostart") or "").strip().lower() not in ("1", "true", "yes", "on"):
+        return False
+    note = str(it.get("n") or "")
+    if OWNER_ANSWERED.search(note) or owner_said_no(note) or "owner-no" in (it.get("gateSeen") or []):
+        return False
+    rec = _approval_record(it, bot_dir)
+    # His no on a menu of the running job: the bot writes no mark on a running card.
+    return bool(rec) and not new_gate_question(it) and not refused_on_a_menu(it, _bot_dir(bot_dir))
+
+
+def cut_note(text, cap=560):
+    """The last `cap` characters of a card note, behind its approval mark when it has one: a cut mark would end the
+    approval (card gate-menu-auto-approve)."""
+    s = str(text or "").strip()
+    m = re.match(re.escape(AUTO_APPROVED_MARK) + r" \(\S+\):", s)
+    if len(s) <= cap or not m:
+        return s[-cap:]
+    return m.group(0) + " …" + s[-(cap - m.end() - 2):]
 
 
 def is_owner_errand(it):

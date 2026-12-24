@@ -460,7 +460,8 @@ def report_path(l):
 def decide(it, ctx):
     """Other rules first; R7 only when no other rule changes the card's status or note. R9 filters last."""
     acts = _decide(it, ctx)
-    acts = acts + r20(it, acts, ctx.get("now"))
+    if it.get("id") not in (ctx.get("holds") or {}):  # hold.json: the owner reviews this card himself
+        acts = acts + r20(it, acts, ctx.get("now"))
     if not any(x[0] in ("set", "decisions") for x in acts):
         acts = acts + r7(it)
     acts = acts + r19(it, ctx, acts)
@@ -470,12 +471,7 @@ def decide(it, ctx):
     return acts
 
 
-OWNER_GATE_NOTE = re.compile(
-    r"(?i)\b(?:owner[- ]gate|needs?\s+(?:the\s+)?owner(?:'s)?\s+(?:approval|decision|action|sign-?off|input|choice)"
-    r"|await(?:s|ing)\s+(?:the\s+)?owner(?:'s)?\s+(?:approval|decision|action|sign-?off|input|choice)"
-    r"|wait(?:s|ing)?\s+(?:on|for)\s+(?:the\s+)?owner(?:'s)?\s+(?:approval|decision|action|sign-?off|input|choice)"
-    r"|owner\s+(?:approval|decision|sign-?off)\s+(?:needed|required))\b"
-)
+OWNER_GATE_NOTE = fm_gates.OWNER_GATE_NOTE
 OWNER_GATE_CLEARED = re.compile(r"(?i)\bowner\s+(?:approved|answered|decided|chose)\b|↩️ Owner already answered|secret-drop form posted")
 
 
@@ -525,10 +521,6 @@ def _just_created(it, now=None):
     return 0 <= age < R20_GRACE_S
 
 
-# The bot's answer mark is at the start of the note; fm-audit note_with may cut it off, but it adds its own mark at the end.
-ERRAND_ANSWERED = re.compile(r"(?i)📨 (?:already )?answered\b|\[reconcile: owner answer")
-
-
 def _errand_step(note):
     """The whole note, or for a long one the sentence that names the owner step with the sentence before it (the step
     can stand in either), so the cap never cuts the step off."""
@@ -544,11 +536,21 @@ def _errand_step(note):
     return _fit(note[starts[i]:], cap)
 
 
+def _refused(it):
+    """fm_gates.refused_on_a_menu, also True when a menu of the card is older than the bot's records."""
+    import fm_steps
+    return fm_gates.refused_on_a_menu(it, fm_steps.bot_state_dir(), old=True)
+
+
+APPROVAL_KINDS = tuple(k for k, risk in fm_gates.GATE_RISK.items() if risk in fm_gates.APPROVED_RISKS)
+
+
 def r20(it, acts, now=None):
     """R20 (card needs-you-owner-gate-detector, 2026-11-27): an open card whose note names an owner gate AND matches
     one of the six owner gates (fm_gates.gate_in_text or risk in OWNER_GATE_RISKS) but has no owner action and no menu
     link (q) posts ONE ask menu via apply_decisions (deduped by DECISION_LEDGER) and sets q, waiting, and action.
-    A card with an errand tag and no gate risk (card autoclear-errand-no-gate-menu) gets no gate question: its note becomes the owner step, the
+    A card whose only choices are approve / keep parked is approved instead (card gate-menu-auto-approve).
+    A card with an errand tag (card autoclear-errand-no-gate-menu) gets no gate question and no approval: its note becomes the owner step, the
     card is waiting, and the bot posts the normal step menu. A card younger than R20_GRACE_S waits for its tags."""
     iid, s = it.get("id"), it.get("s")
     if not iid or s in ("done", "running") or it.get("queued"):
@@ -558,9 +560,14 @@ def r20(it, acts, now=None):
     if any(x[0] in ("set", "q", "action", "decisions") for x in acts):
         return []
     note = str(it.get("n") or "").strip()
-    if not note or not OWNER_GATE_NOTE.search(note) or OWNER_GATE_CLEARED.search(note):
+    if not note:
         return []
-    if not _has_six_gate(it, note):
+    if not fm_gates.approval_ended(it, HERE):  # an approved card that fm-autogrind holds gets one menu, whatever its note says
+        if not OWNER_GATE_NOTE.search(note) or OWNER_GATE_CLEARED.search(note) or not _has_six_gate(it, note):
+            return []
+        if fm_gates.AUTO_APPROVED_MARK in note and not fm_gates.new_gate_question(it):
+            return []
+    if fm_gates.OWNER_ANSWERED.search(note):  # the bot keeps the old text behind his answer: never ask or approve it again
         return []
     if skip_card(it):
         return [("log", [iid], "R20 owner-gate in note without action/menu (skipped area: log only, not edited)")]
@@ -568,8 +575,7 @@ def r20(it, acts, now=None):
         return []
     if fm_gates.is_errand_step(it):
         import fm_steps
-        # The owner answered this step (the bot keeps the old text in the note), or the step is for an agent.
-        if ERRAND_ANSWERED.search(note) or fm_steps.AGENT_STEP.search(note):
+        if fm_steps.AGENT_STEP.search(note):
             return []
         for flag in (NOLINK, NOQ, NOMENU):
             note = note.replace(flag, "")
@@ -581,14 +587,27 @@ def r20(it, acts, now=None):
     if here not in sys.path:
         sys.path.insert(0, here)
     import fm_decisions
-    bullet = fm_decisions.whole_note(note, iid) + " → This card names an owner gate. How should it go on?"
+    bullet = fm_decisions.whole_note(note, iid) + " → " + fm_decisions.CARD_GATE_QUESTION
     title = str(it.get("t") or "")
     head = f"🔐 Owner gate on card {iid}" + (f" ({title[:80]})" if title else "") + "."
     # Card fm-menu-real-options (owner 2026-11-29, msg 1450000001207959552): options name the card's own choices, else
     # the gate and what a tap does; the question is marked as an owner gate so the bot never auto-decides it.
     kind = _gate_kind(it, note) or "owner-fact"
-    menu = {"options": fm_decisions.gate_options(note, fm_gates.GATE_LABEL.get(kind, "")), "gate": kind}
-    return [("decisions", [iid, _fit(note), json.dumps([bullet]), head, json.dumps(menu, ensure_ascii=False)],
+    block = fm_gates.card_approval_block(it, HERE)
+    if block and block[0] != "unknown":
+        kind = block[0]  # the menu names the trading gate, not only the cost that comes with it
+    label = fm_gates.GATE_LABEL.get(kind, "")
+    # Card gate-menu-auto-approve (owner 2026-12-23): only approve / keep parked / Other is no question. The bot approves
+    # the card (🤖 line with Reverse) and apply_decisions releases it. When the bot does not (auto-decider off), its menu
+    # is posted as before.
+    # Owner 2026-12-24: a trading control or an unknown gate always stays his menu.
+    if kind in APPROVAL_KINDS and not block and fm_gates.gate_approvable(it) and fm_decisions.no_real_choice(note) and not _refused(it):
+        menu = {"options": fm_decisions.approve_options(label), "gate": kind, "approve": True}
+        return [("decisions", [iid, note, json.dumps([bullet]), head, json.dumps(menu, ensure_ascii=False)],
+                 "R20 owner gate with no real choice: approved")]
+    menu = {"options": fm_decisions.gate_options(note, label), "gate": kind}
+    # The whole note goes back on the card: a cut one can lose the trading control or his no, and the next run would approve it.
+    return [("decisions", [iid, note, json.dumps([bullet]), head, json.dumps(menu, ensure_ascii=False)],
              "R20 owner-gate in note without action/menu")]
 
 
@@ -1639,6 +1658,39 @@ MOVED = 3  # fm set --from: the card left the expected state; nothing was writte
 DECISION_STATE = [None]  # the state the last successful apply_decisions wrote, so the caller's --from stays current
 
 
+def _save_ledger(led, key, value):
+    """Set `key` (None = remove it) in the decision ledger."""
+    led.pop(key, None) if value is None else led.__setitem__(key, value)
+    os.makedirs(os.path.dirname(DECISION_LEDGER), exist_ok=True)
+    tmp = DECISION_LEDGER + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(led, f, indent=1)
+    os.replace(tmp, DECISION_LEDGER)
+
+
+def release_approved(it, iid, url, key, led, run=None, frm=None):
+    """Card gate-menu-auto-approve: the bot approved the card (`url` = its 🤖 line): release it to fm-autogrind. The note
+    stays behind the approval mark. An elevated risk (RemoteVPS or ingest access) gets no `autostart`: its release stays
+    its own step. A step that fails takes the fields back; the ledger entry stays, so the next run tries again."""
+    run = run or (lambda argv: subprocess.run([FM, *argv], env={**os.environ, "FM_AUTO": fm_gates.AUTO_RELEASE}, capture_output=True, text=True))
+    note = f"{fm_gates.AUTO_APPROVED_MARK} ({url}): the job does the work this card names and asks again before a gated step. {str(it.get('n') or '').strip()}"
+    fields = [("autoApproved", url)]
+    if str(it.get("risk") or "").strip().lower() not in fm_gates.ELEVATED and not it.get("autostart"):
+        fields.append(("autostart", "1"))
+    written = []
+    for argv in [*(["field", iid, k, v] for k, v in fields), ["set", iid, "planned", note]]:
+        r = run([*argv, *(["--from", frm] if frm else [])])
+        if r.returncode != 0:
+            for k in written:
+                run(["field", iid, k, "-"])
+            return (MOVED, r.stderr.strip()) if r.returncode == MOVED else (False, f"fm {argv[0]}: {r.stderr.strip()}")
+        if argv[0] == "field":
+            written.append(argv[2])
+    _save_ledger(led, key, None)
+    DECISION_STATE[0] = "planned"
+    return True, url
+
+
 def apply_decisions(it, iid, note, bullets_json, head=None, menu_json=None, post=None, run=None, frm=None):
     """Post ONE ask menu to FIRSTMATE (deduped by a hash of the bullets), then card q = menu, state waiting.
     `menu_json`: {"options": [...], "gate": kind} for every question (R20 owner-gate menus; card fm-menu-real-options)."""
@@ -1649,19 +1701,25 @@ def apply_decisions(it, iid, note, bullets_json, head=None, menu_json=None, post
     except Exception as e:
         return False, f"fm_decisions missing: {e}"
     bullets = json.loads(bullets_json)
+    menu = json.loads(menu_json) if menu_json else {}
     h = fm_decisions.bullets_hash(iid, bullets)
     try:
         led = json.load(open(DECISION_LEDGER))
     except Exception:
         led = {}
+    if menu.get("approve"):
+        import fm_steps
+        if led.get(h) and fm_steps.live_q(led[h], fm_steps.live_step_ids(union=True)):
+            menu = {**menu, "approve": False}  # its menu is open (posted while the auto-decider was off): link that one
+        else:
+            h = "approve:" + h  # its own ledger key: an old, closed menu for the same note is no approval
     url = led.get(h)
     if h not in led:  # an empty marker (the post had no menu) counts as posted: never reposted (MR !94 review)
         ch = firstmate_channel()
         if not ch:
             return False, "no firstmateChannelId in config.json"
-        menu = json.loads(menu_json) if menu_json else {}
         text = fm_decisions.ask_text(iid, bullets, str(it.get("t") or ""), head=head, options=menu.get("options"),
-                                     gate=menu.get("gate"))
+                                     gate=menu.get("gate"), card_gate=bool(menu.get("approve")))
         try:
             if post:
                 res = post(ch, text)
@@ -1675,6 +1733,12 @@ def apply_decisions(it, iid, note, bullets_json, head=None, menu_json=None, post
         menus = [u for a in (res.get("asks") or []) if isinstance(a, dict) for q in (a.get("questions") or []) if isinstance(q, dict) and (u := _msg_url(q.get("url")))]
         if not menus:
             menus = [u for s in (res.get("stillOpen") or []) if isinstance(s, dict) and (u := _msg_url(s.get("url")))]
+        # The bot lists a decided question under `asks` too, with its 🤖 line as the url: `decided` counts first.
+        done = next((u for d in (res.get("decided") or []) if isinstance(d, dict) and d.get("kind") == "pick"
+                     and (u := _msg_url(d.get("url")))), "") if menu.get("approve") else ""
+        if done:
+            _save_ledger(led, h, done)
+            return release_approved(it, iid, done, h, led, run=run, frm=frm)
         # Owner 2026-10-31 (card no-reask-answered): the bot posts no menu for a question the owner already answered.
         # The card then follows the earlier answer (partial) instead of waiting in Needs you again.
         already = [a for a in (res.get("alreadyAnswered") or []) if isinstance(a, dict)]
@@ -1705,26 +1769,31 @@ def apply_decisions(it, iid, note, bullets_json, head=None, menu_json=None, post
             DECISION_STATE[0] = "partial"
             return True, (decided[0].get("url") or res.get("url") or "")
         url = menus[0] if menus else ""  # card needs-you-state-e2e: a plain message (no menu) is never q
-        led[h] = url  # "" marks a post without a menu, so the next run does not post again
-        os.makedirs(os.path.dirname(DECISION_LEDGER), exist_ok=True)
-        tmp = DECISION_LEDGER + ".tmp"
-        json.dump(led, open(tmp, "w"), indent=1)
-        os.replace(tmp, DECISION_LEDGER)
+        # "" marks a post without a menu, so the next run does not post again. A menu posted instead of an approval
+        # (auto-decider off) is saved under the menu key: only a 🤖 line may release the card.
+        _save_ledger(led, h.removeprefix("approve:"), url)
+    elif menu.get("approve"):  # approved on an earlier run, but the card was not released: finish it, no second 🤖 line
+        return release_approved(it, iid, url, h, led, run=run, frm=frm)
     run = run or (lambda argv: subprocess.run([FM, *argv], env={**os.environ, "FM_AUTO": "R11 receipt decisions"}, capture_output=True, text=True))
+    # The owner decides this step now: the approval and its release end, so the card asks once. Last: when a step before it
+    # fails, the card stays held, and a missing link is tried again.
+    end = (lambda: run(["field", iid, "autoApproved", "ended"])) if it.get("autoApproved") else (lambda: None)
     if not url:  # no menu (or no URL): no q, no waiting; the card says it needs a check instead
         r = run(["set", iid, "partial", "🔧 needs a check (post had no menu)", *(["--from", frm] if frm else [])])
         if r.returncode == MOVED:
             return MOVED, r.stderr.strip()
         if r.returncode != 0:
             return False, f"fm set: {r.stderr.strip()}"
+        end()
         DECISION_STATE[0] = "partial"
         return True, ""
-    for argv in (["q", iid, url], ["set", iid, "waiting", _fit(note), "--action", "Answer the decision menu in FIRSTMATE", *(["--from", frm] if frm else [])]):
+    for argv in (["q", iid, url], ["set", iid, "waiting", note if menu.get("gate") else _fit(note), "--action", "Answer the decision menu in FIRSTMATE", *(["--from", frm] if frm else [])]):
         r = run(argv)
         if r.returncode == MOVED:
             return MOVED, r.stderr.strip()
         if r.returncode != 0:
             return False, f"fm {argv[0]}: {r.stderr.strip()}"
+    end()
     DECISION_STATE[0] = "waiting"
     return True, url
 

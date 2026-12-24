@@ -412,6 +412,9 @@ def releasable_menu_due(
             continue  # fail-closed: never assume empty gates when absent from gates_out
         if cid in skipheal_set or is_entry_latched(sh_led.get(cid)):
             continue
+        # Card gate-menu-auto-approve: FIRSTMATE has the approval turn of this card. No second question in the first 24 h.
+        if now_ms - int(c.get("cts") or 0) < 24 * 3600_000 and fm_gates.gate_auto_approved(c):
+            continue
         g_entry = g_map[cid] or {}
         res = classify_card(
             c,
@@ -914,7 +917,7 @@ def ask_releasable(
         rq = _safe_fm(fm_bin, ["q", cid, url], log_fn)
         mark = f"[autogrind: releasable-card menu open ({rule})]"
         old_note = str(card.get("n") or "").strip()
-        note = (old_note if mark in old_note else (old_note + " " + mark).strip())[-560:]
+        note = fm_gates.cut_note(old_note if mark in old_note else old_note + " " + mark)
         action = "Answer the autogrind releasable-card menu: release/start, park or drop"
         rs = (
             _safe_fm(fm_bin, ["set", cid, "waiting", note, "--action", action, "--from", "planned,backlog,partial"], log_fn)

@@ -4,8 +4,8 @@
 
 ## Summary
 
-- **Source modules:** 232
-- **Internal dependency edges:** 662
+- **Source modules:** 233
+- **Internal dependency edges:** 665
 - **Circular dependency SCCs:** 0
 - **Files > 500 lines:** 48
 
@@ -14,7 +14,7 @@
 | Cluster | Modules | Total Lines |
 |---|---:|---:|
 | `src` | 5 | 10753 |
-| `src/ask` | 23 | 7141 |
+| `src/ask` | 24 | 7296 |
 | `src/board` | 26 | 9689 |
 | `src/channels` | 12 | 3327 |
 | `src/core` | 5 | 3902 |
@@ -44,7 +44,7 @@ None (0 strongly connected components of size > 1).
 | `src/core/turbo-log.ts` | 20 | 2 | 825 |
 | `src/security/redact.ts` | 20 | 1 | 73 |
 | `src/format/mention.ts` | 19 | 0 | 57 |
-| `src/ask/ask.ts` | 18 | 5 | 1177 |
+| `src/ask/ask.ts` | 18 | 5 | 1180 |
 | `src/router/router.ts` | 15 | 4 | 903 |
 | `src/board/needsyou.ts` | 12 | 7 | 1003 |
 | `src/board/masterqueue-types.ts` | 11 | 5 | 315 |
@@ -60,7 +60,7 @@ None (0 strongly connected components of size > 1).
 
 | Module | Fan-Out | Fan-In | Lines |
 |---|---:|---:|---:|
-| `src/main.ts` | 148 | 0 | 9300 |
+| `src/main.ts` | 149 | 0 | 9300 |
 | `src/board/masterqueue-render.ts` | 20 | 1 | 818 |
 | `src/mirror/mirror.ts` | 17 | 2 | 1758 |
 | `src/format/outbound.ts` | 13 | 3 | 620 |
@@ -84,7 +84,7 @@ None (0 strongly connected components of size > 1).
 | `src/mirror/mirror.ts` | 1758 |
 | `src/format/devicecodes.ts` | 1535 |
 | `src/jobs/omp.ts` | 1355 |
-| `src/ask/ask.ts` | 1177 |
+| `src/ask/ask.ts` | 1180 |
 | `src/jobs/jobqueue.ts` | 1165 |
 | `src/channels/cleanup.ts` | 1162 |
 | `src/board/finishedjobs.ts` | 1089 |
@@ -121,24 +121,25 @@ None (0 strongly connected components of size > 1).
 | `src/board/mainblocker.ts` | 597 |
 | `src/config.ts` | 578 |
 | `src/skilleval/suite.ts` | 557 |
+| `src/ask/decider.ts` | 548 |
 | `src/format/links.ts` | 546 |
 | `src/security/secretdrop.ts` | 542 |
 | `src/machines/run-turn.machine.ts` | 538 |
 | `src/main/card-ask.ts` | 530 |
 | `src/router/stackroute.ts` | 526 |
 | `src/ask/askgate.ts` | 523 |
-| `src/ask/decider.ts` | 514 |
 
 ## Python Control Plane (`scripts/` + `kit/bin/`)
 
-- **Python modules (deduped):** 80 (71037 lines)
-- **Internal import edges:** 181 (130 top-level, 51 lazy)
+- **Python modules (deduped):** 81 (72025 lines)
+- **Internal import edges:** 187 (134 top-level, 53 lazy)
 - **Top-level circular dependency SCCs:** 0
-- **Function-local lazy cycle SCCs:** 2
+- **Function-local lazy cycle SCCs:** 3
 - **Python files > 500 lines:** 44
 
 ### Python Lazy Cycles (Reported, Not Blocking)
 
+- `scripts/fm_autogrind_text.py` ↔ `scripts/fm_gates.py` ↔ `scripts/fm_releasable.py`
 - `scripts/fm_boat.py` ↔ `scripts/fm_boat_gitlab.py`
 - `scripts/fm_host_gate.py` ↔ `scripts/fm_isolate.py` ↔ `scripts/fm_push_broker.py`
 
@@ -149,13 +150,13 @@ None (0 strongly connected components of size > 1).
 | `scripts/fm_boat.py` | 5364 |
 | `scripts/fm_isolate.py` | 3711 |
 | `scripts/fm_host_gate.py` | 3307 |
-| `kit/bin/fm` | 3109 |
+| `kit/bin/fm` | 3136 |
 | `scripts/fm_push_broker.py` | 2184 |
-| `scripts/fm_missing_repo.py` | 2177 |
+| `scripts/fm_missing_repo.py` | 2176 |
 | `scripts/fm-boat-worker` | 2127 |
 | `kit/bin/fm-stallheal` | 2078 |
 | `scripts/fm-unblock` | 1939 |
-| `kit/bin/fm-autoclear` | 1820 |
+| `kit/bin/fm-autoclear` | 1889 |
 | `scripts/fm-harness-evals` | 1809 |
 | `kit/bin/fm_prguard.py` | 1751 |
 | `scripts/fm_autogrind_text.py` | 1707 |

@@ -12,6 +12,7 @@ import {
   blankEqualDataContractRatios, blankReadOnlyHarnessCitations, CONTEXT_TRADING_RULES, contextTradingGateInText, CONTRACT_RULE_PAIR_TRIGGERS, CONTRACT_RULE_SINGLE_TRIGGER, findRuleSpansInText, stripNonAgentHarness, STRONG_TRADE_ACTION_PAIRS, STRONG_TRADE_ACTION_SINGLE, TICKER_POSITION_RX,
   type DecisionContext, type DecisionInput, type DecisionVerdict, type GateKind,
 } from "./decider-gates.ts";
+import { CARD_GATE_WHY, plainWords, TRADING_CONTROL } from "./card-gate.ts";
 import { DEFAULT_MAX_AUTO_REPEATS, evaluateAutoPickRepeat, type AutoDecideRepeatTracker, type AutoRepeatDecision } from "./decider-repeat.ts";
 import { proseTail, questionKey } from "./decider-format.ts";
 
@@ -110,6 +111,21 @@ export function gateInText(text: string): { gate: GateKind; hit: string } | null
     for (const m of text.matchAll(/\b(?:approve|deny|reject)\s+(?:request\s+|approval\s+)?`?([a-z2-9]{8})`?(?![a-z0-9])/gi))
       if (knownApprovalId(m[1]!.toLowerCase())) return { gate: "security", hit: m[0] };
   return null;
+}
+
+/**
+ * Card gate-menu-auto-approve (owner 2026-12-24): the trading or harness gate that keeps a card gate an owner menu, or
+ * null. Broader than gateInText: every such kind counts, not only the first hit, and any writing of the words.
+ */
+export function tradingGateInText(text: string): { gate: GateKind; hit: string } | null {
+  const plain = plainWords(text);
+  for (const [gate, rx] of GATE_WORDS) {
+    if (gate !== "live-orders" && gate !== "risk" && gate !== "trading" && gate !== "harness") continue;
+    const m = (gate === "harness" ? stripNonAgentHarness(text) : text).match(rx) ?? (gate === "live-orders" || gate === "risk" ? plain.match(rx) : null);
+    if (m) return { gate, hit: m[0] };
+  }
+  const m = plain.match(TRADING_CONTROL);
+  return m && { gate: "trading", hit: m[0] };
 }
 
 /** Index of the strict trading entry in GATE_WORDS (contains `\d+\s+contracts?`). */
@@ -228,6 +244,10 @@ export interface SetContext {
   cardRisk?: string;
   /** The card named but items.json could not be read: fail-closed. */
   cardUnknown?: boolean;
+  /** Card gate-menu-auto-approve: the card this set approves (card-gate.ts cardGateId + cardGateAllowed). */
+  cardGate?: string;
+  /** Its title and note (card-gate.ts cardGateOf): a trading control in them keeps the menu. */
+  cardText?: string;
   /** Prose around the ask block (sendText's text without the block). */
   prose?: string;
   /** True when the channel had AUTO_BURST or more auto-decisions in the last hour (a loop or a runaway asker). */
@@ -304,8 +324,22 @@ export function classifySet(questions: AskQuestion[], ctx: SetContext = {}): Set
     return v;
   };
 
-  const ctxGate = ownerContextGate(ctx);
+  // Card gate-menu-auto-approve: the gate (and so the card's risk) is what this question is about; the kill switch, an
+  // unreadable card and the burst limit still send it to the owner.
+  const ctxGate = ownerContextGate(ctx.cardGate ? { ...ctx, cardRisk: undefined } : ctx);
   if (ctxGate) return emitOwner(ctxGate.verdict, ctxGate.eventType);
+  const trading = ctx.cardGate ? tradingGateInText([questions[0]!.question, ...(questions[0]!.descriptions ?? []), ctx.cardText ?? "", ctx.prose ?? ""].join("\n")) : null;
+  if (trading) return emitOwner({ owner: true, why: `hard gate on the card: ${GATE_LABEL[trading.gate]} ("${trading.hit}")`, ...trading }, "HARD_GATE_OWNER");
+  if (ctx.cardGate) {
+    turboLog(
+      { file: FILE, fn: "classifySet", channelId: ctx.channelId, cardId: ctx.cardGate, label: "auto-decide-card-gate" },
+      "classifySet",
+      { owner: false, cardGate: ctx.cardGate },
+      undefined,
+      hub,
+    );
+    return { owner: false, verdicts: [{ kind: "pick", index: 0, why: CARD_GATE_WHY }] };
+  }
   const verdicts = questions.map(decide);
   const gi = verdicts.findIndex((v) => v.kind === "owner");
   if (gi >= 0) {

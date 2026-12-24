@@ -16,6 +16,8 @@ import re
 DEFAULTS_FILE = os.environ.get("FM_STACK_REPOS") or os.path.join(
     os.path.dirname(os.path.realpath(__file__)), "..", "config", "stack-default-repos.json")
 
+DEFAULT_KEPT = "; the default repo of the stack was not used: "  # in the reason of an owner ask
+
 _DOCS_NOUN = r"(?:docs|documentation|runbooks?|handbook|playbooks?|sops?|user guides?)"
 _LABEL = r"^\s*(?:[^:\n]{1,40}:\s+)?"
 _ONLY = r"(?:docs|documentation)[- ]only"
@@ -75,7 +77,7 @@ def docs_only(card):
 # (their own repo), a `cwd:` line, a worktree
 # or a path in the home folder (~/Documents and dot folders hold reports and settings).
 _REPO_TEXT = re.compile(
-    r"(?i)/Github/|github|gitlab|bitbucket|codeberg|gitea|git@|\bgit\.|\.git\b|:8446/|-wt-|\b(?:mono)?repos?\b|\brepositor(?:y|ies)\b|\bcode[- ]?base\b|\w#\d|\bkb\b|\bknowledge[- ]?bases?\b"
+    r"(?i)/Github/|github|gitlab|bitbucket|codeberg|gitea|git@|\bgit\.|\.git\b|:8446/|-wt-|\b(?:mono)?repos?\b|\brepositor(?:y|ies)\b|\bcode[- ]?base\b|[\w./-]{0,80}\w#\d+|\bkb\b|\bknowledge[- ]?bases?\b"
     r"|\b(?:cwd|folder|work ?dir|worktree|checkout|directory)[ \t]*:"
     r"|(?:~|\$HOME|\$\{HOME\}|/home/[\w.-]{1,40}|/Users/[\w.-]{1,40})/(?!Documents\b|\.)")
 _URL = re.compile(r"(?<![\w+.-])[A-Za-z][\w+.-]{0,20}://\S+")
@@ -99,9 +101,14 @@ def names_a_repo(text, orgs=()):
     prose = _URL.sub(" ", text)
     for m in _SLUG.finditer(prose):
         org, name = m.groups()
+        line = prose[max(0, m.start() - 60):m.start()].rpartition("\n")[2]
+        around = _AROUND_SLUG.match(line + "\0" + prose[m.end():m.end() + 12])
+        pair = {org.lower(), name.lower().rstrip(".")}
+        if org.lower() not in orgs and (pair <= _FILE_TYPES or (pair <= _CHOICE_WORDS and not around and not _IN_PLACE.search(line))):
+            continue
         if (org.lower() in orgs or "-" in name.strip("-.") or re.search(r"[a-z][A-Z]", org)
                 or (len(org) > 2 and org.isupper() and name.islower())
-                or _AROUND_SLUG.match(prose[max(0, m.start() - 60):m.start()].rpartition("\n")[2] + "\0" + prose[m.end():m.end() + 12])
+                or around
                 or _BEFORE_SLUG.search(prose[max(0, m.start() - 14):m.start()])):
             return m.group(0)
     return ""
@@ -115,6 +122,25 @@ _NEGATIVE = re.compile(
     r"|hands[- ]off|read[- ]only|other than|(?:stay|keep) (?:out|away|clear|off)|(?:do|does|did|is|are|was|wo|ca|should|have|has)nt)\b"
     r"|n['’]t\b")
 _POINTS_BACK = re.compile(r"(?i)\b(?:it|its|that|this|there|them|these|those)\b")
+def is_choice_pair(slug, text=""):
+    """True when "PNG/JPG" or "inbound/outbound" in the text is two words for a choice. "clone voice/agent" is a repo."""
+    pair = {w if w in _CHOICE_WORDS else w.removesuffix("s") for w in slug.lower().split("/")}
+    before, _, after = text.partition(slug)
+    in_place = (re.search(r"(?i)\bor\s+$", before[-60:])  # "docs or voice/agent" has two repos
+                or (_IN_PLACE.search(before[-60:]) and re.match(r"[`'\"]?\s*(?:$|[.,;:!?)\n]|(?:repo|please|now)\b)", after)))
+    return pair <= _FILE_TYPES or (pair <= _CHOICE_WORDS and not in_place)
+
+
+# "PNG/JPG" and "inbound/outbound calls" are two words for a choice, not an org and its repo. A pair that stands where a
+# repo stands ("in voice/agent", "Code: voice/agent") still counts, but two file types never do.
+_FILE_TYPES = frozenset("png jpg jpeg webm avif word excel powerpoint heic tif tiff gif svg webp pdf csv json xml yaml html css mp3 mp4 mov wav txt doc docx xlsx".split())
+_CHOICE_WORDS = _FILE_TYPES | frozenset("""inbound outbound incoming outgoing call calls text texts sms mms email emails mail
+    ipados macos frontend backend dev prod staging production phone phones voice voicemail chat fax web mobile desktop ios android buyer buyers seller sellers agent agents owner owners lead leads
+    deal deals name names logo logos id icon image images photo photos video audio file link yes no on off in out up down and or with
+    without before after start stop open close opened closed day night week month hour minute daily weekly monthly left right light
+    dark true false read write input output draft final accept approve approved reject rejected pass fail success failure add remove
+    create update delete edit import export upload download login logout""".split())
+_IN_PLACE = re.compile(r"(?i)\b(?:in|into|inside|from|clone|(?:push|commit|merge) to|pr (?:on|in|to|for))\s+(?:the\s+)?[`'\"(]?$")
 _BULLET = re.compile(r"\s*(?:[-*+•]|\d+[.)])\s")
 
 
@@ -156,7 +182,8 @@ def _sentences(text):
     return out
 
 
-def _name_pattern(names):
+def name_pattern(names):
+    """A regex for any of the repo names, their words joined in any way ("example org os", "ExampleOrgOS", "example-org/os")."""
     words = {tuple(w for w in re.split(r"[\W_]+", n.lower()) if w) for n in names} - {()}
     return r"(?<![\w-])(?:" + ("|".join(r"[\s/_.-]{0,3}".join(map(re.escape, w)) for w in sorted(words)) or r"(?!)") + r")(?![\w-])"
 
@@ -164,7 +191,7 @@ def _name_pattern(names):
 def rules_out(text, names):
     """True when a sentence that has one of the repo `names` also has a negative word ("Do not touch: example-org-os",
     "not in example-org/os"), or the next sentence has one and points back ("It is a stale copy")."""
-    name = re.compile("(?i)" + _name_pattern(names))
+    name = re.compile("(?i)" + name_pattern(names))
     found = _sentences(_URL.sub(" ", text))  # "docs" in docs.google.com is no repo
     return any(name.search(s) and (_NEGATIVE.search(s) or (_NEGATIVE.search(after) and _POINTS_BACK.search(after)))
                for s, after in zip(found, found[1:] + [""]))
@@ -173,7 +200,7 @@ def rules_out(text, names):
 def is_target(title, text, names):
     """True when the title has one of the repo `names`, or the text says that something is in it ("The page is in
     example-org-os"). Any other mention says too little ("⛔ example-org-os", "example-org-os must wait")."""
-    name = _name_pattern(names)
+    name = name_pattern(names)
     return bool(re.search("(?i)" + name, title)
                 or re.search(r"(?i)\b(?:in|inside|into|on|to|of|for)\s+(?:the\s+)?[`*'\"(]{0,3}" + name, _URL.sub(" ", text)))
 

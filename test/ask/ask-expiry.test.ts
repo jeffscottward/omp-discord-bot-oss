@@ -146,6 +146,26 @@ describe("store expiry", () => {
     expect(store.closedSet(olderOwner.setId)).not.toBeNull();
     expect(store.closedSet(recent.setId)).not.toBeNull();
   });
+
+  test("tier priority: a menu the owner cancelled is his no and stays longer than an auto answer", () => {
+    const DAY = 24 * 60 * 60_000;
+    const t0 = 1_700_000_000_000;
+    const store = new AskStore(mkdtempSync(join(tmpdir(), "asktier-")), t0, undefined, { maxClosedSets: 2 });
+    const no = store.create("c1", Q, t0);
+    store.cancel(no.setId, t0 + 1000);
+    const auto = store.create("c2", Q, t0 + DAY);
+    store.answerAuto(auto.setId, { a: ["Yes"], b: ["No"] }, t0 + DAY + 1000);
+    store.markAutoTurnSent(auto.setId, true);
+    const recent = store.create("c3", Q, t0 + 10 * DAY);
+    store.close([recent.setId], "closed", t0 + 10 * DAY + 1000);
+    expect(store.closedSet(auto.setId)).toBeNull();
+    expect(store.closedSet(no.setId)).not.toBeNull();
+    // Within 7 days it is never dropped, also when the cap is full.
+    const late = store.create("c4", Q, t0 + 10 * DAY);
+    store.cancel(late.setId, t0 + 10 * DAY + 2000);
+    for (let i = 0; i < 4; i++) store.close([store.create("c5", Q, t0 + 13 * DAY).setId], "closed", t0 + 13 * DAY + i);
+    expect(store.closedSet(late.setId)).not.toBeNull();
+  });
 });
 
 describe("TapBatcher", () => {
