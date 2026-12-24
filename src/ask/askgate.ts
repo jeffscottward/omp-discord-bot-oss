@@ -5,13 +5,17 @@
 // "use an ask block" notice. A menu lists in ✍️ Needs you like every other open menu.
 // Pure functions only; main.ts (terminal replies) and http.ts (/post from a job) do the wiring.
 
+import { createHash } from "node:crypto";
 import { isOtherOption, MAX_QUESTION_CHARS, shortLabel } from "./ask.ts";
 
 export const OTHER_OPTION = "✏️ Other (type or dictate a reply)";
 export const YES_OPTION = "✅ Yes";
 export const NO_OPTION = "❌ No";
-/** Question id of a menu the bot built from a prose question. */
-export const AUTO_QUESTION_ID = "auto";
+/**
+ * Question id of a menu the bot built from a prose question. Card needsyou-catch-all-questions: one id per question text; a
+ * shared id made two different questions of one card look like repeats, so one answer closed the other.
+ */
+export const autoQuestionId = (question: string): string => `auto-${createHash("sha256").update(question).digest("hex").slice(0, 10)}`;
 /** The job is not bounced again within this window (a job that keeps writing prose gets its text posted as is). */
 export const BOUNCE_COOLDOWN_MS = 20 * 60_000;
 
@@ -22,6 +26,10 @@ export type GateResult =
 
 const MAX_LABEL = 200;
 const MAX_CHOICES = 9; // + Other = 10 buttons
+/** Stands between a request and the standing rule in one menu question. */
+const RULE_LINE = "\n🛡️ ";
+/** Longest request part of that question: more loses its middle, never its start or end, so the rule after it always fits. */
+const MAX_REQUEST = 3000;
 
 /** Prose the owner reads: no code blocks, quotes, dashboard tail or mirror header. */
 function prose(text: string): string[] {
@@ -47,13 +55,21 @@ export function plain(s: string): string {
 }
 
 /** Text with quoted passages removed: a question inside quotes is something someone said, not a question to the owner. */
-const unquoted = (s: string): string => s.replace(/"[^"\n]*"|“[^”\n]*”/g, '""');
+const QUOTED = /"[^"\n]*"|“[^”\n]*”/g;
+const unquoted = (s: string): string => s.replace(QUOTED, '""');
+/** Quoted passages blanked out at the same length: a match position in the masked text is valid in the text itself. */
+const masked = (s: string): string => s.replace(QUOTED, (q) => '"'.repeat(q.length));
+/** The sentences and ";" clauses of a line, with their quotes. A quoted passage is never split. */
+function sentences(l: string): string[] {
+  const ends = [...masked(l).matchAll(/(?<=[.!?;][*_]{0,3})\s+/g)];
+  return [...ends, null].map((m, i) => l.slice(i ? ends[i - 1]!.index + ends[i - 1]![0].length : 0, m?.index));
+}
 
 /** A whole-line heading or bold title ("**Why?**", "## What changed?") is not a question to the owner. */
 const isTitle = (l: string): boolean => /^\s*#{1,6}\s/.test(l) || /^\s*\*\*[^*]+\*\*\s*:?\s*$/.test(l);
 
 const OWNER_Q =
-  /\b(you|your|should I|shall I|want me|do I|can I|may I|ok(ay)?( to| with| if)?|which|approve|confirm|go ahead|proceed|prefer|rather)\b/i;
+  /\b(you|your|should I|shall I|(?:what|who|where|when) should|want me|do I|can I|may I|ok(ay)?( to| with| if)?|which|approve|confirm|go ahead|proceed|prefer|rather)\b/i;
 const YES_NO = /^((i|we) (can|could|should|will|shall)|should|shall|do|does|can|could|would|will|is|are|want|ok(ay)?|may|ready|go ahead|proceed|good to|fine to|happy to|any objection)\b/i;
 /** Owner steps without a question mark ("what you need to do"). */
 const STEPS =
@@ -65,13 +81,107 @@ const STEPS =
  */
 const STEPS_STATUS =
   /\b(nothing|nobody|zero \w+|no (?:owner )?(?:action|decision|input|approval|answer|step|item|card)s?)\s+(?:(?:else|more|here|now|yet|left|today)\s+){0,2}(needs?|requires?)\s+your\b|\b(do|does|did|will|would)\s+not\s+(need|require)\s+your\b|n't\s+(need|require)\s+your\b|\b(stays|remains)\s+your call\b(?![^.!?\n]*\bor\b)(?!\s*:\s*(approve|confirm|pick|choose|decide|tell|let|say|reply|answer|sign)\b)/gi;
+/** "I need your API key", "Waiting for your decision": an owner step, unless the line links the message that asks for it. */
+const NEEDS_YOURS = /\b(i need your \w+|waiting (for|on) your (ok|okay|approval|answer|decision|pick|choice|input|go-ahead|reply))\b/i;
 /** A line with an owner step outside its status phrases (review r2: a status clause must not hide an ask in another clause). */
 const stepLine = (l: string): boolean => {
   const raw = unquoted(l);
+  if (NEEDS_YOURS.test(raw.replace(STEPS_STATUS, " ")) && !/discord(app)?\.com\/channels\//i.test(raw)) return true;
   // A lead of ordered steps ("**After you pick one:**") asks nothing itself; bold is stripped only to find it.
   const s = STEP_LEAD.test(plain(raw)) ? plain(raw).replace(STEP_LEAD, " ") : raw;
   return STEPS.test(s.replace(STEPS_STATUS, " "));
 };
+/**
+ * Card askgate-policy-statement-menu: "Safety: it tests with fake people only. Erasing a real person needs your
+ * approval." states a standing rule, nothing waits. A sentence is a rule only when all of these hold; anything else
+ * stays an ask, because a missed ask is worse than an extra menu:
+ * - it is only "<class of actions> needs your approval": no "before I continue", no second clause;
+ * - the class is general ("erasing a ...", "any ..."): no "the/this/#97/PR 12" that names one pending thing;
+ * - a "Safety:"-style label stands before it on the line;
+ * - the rest of the reply asks the owner nothing (OWNER_HINT);
+ * - the rest names no unfinished work (OPEN_WORK). Only this last check is skipped when the opening line says that the
+ *   owner has nothing to do now (NOTHING_TO_DO).
+ */
+const RULE_LABEL = /^[^\p{L}\d#]*(?:(?:safety|standing|ground|house)(?: (?:rules?|notes?|limits?))?|rules?|policy|guard-?rails?|limits?|boundar(?:y|ies))\s*:\s*/iu;
+const RULE_SENTENCE =
+  /^(?:(?!(?:any|every|no|some)thing\b|(?:pending|missing|existing|remaining|outstanding|following)\b)\p{L}+ing\s+(?:\S+\s+){0,3}?(?:an?|any|every|each)\s|any(?:thing)?\s)[^,;:()]*?\s(?:needs?|requires?)\s+your\s+(?:ok|okay|approval|go-ahead)(?:\s+(?:first|(?:every|each) time))?[.!;]?$/iu;
+/** Words that point at one concrete or waiting thing. */
+const POINTS_AT = /\b(the|this|that|these|those|it|its|my|our|both|next|now|still|also|and|but|so|because|them|called|named|second|third|another|last|final)\b|[\d#"]/i;
+/** A name inside the sentence ("sending an email to Bob"): one concrete thing. */
+const NAMES_ONE = /\s\p{Lu}.*\s(?:needs?|requires?)\s+your\b/u;
+/**
+ * Checked on the reply without its rules: words that ask the owner for something. They always keep the ask.
+ */
+const OWNER_HINT =
+  /\b(?:approv\w*|ok|okay|go-ahead|sign-off|await\w*|needed|before I|I need|want me to|do you want|waiting on your?|give me|let me know|tell me|confirm|a yes|yes or no|you (?:must )?decide|up to you|over to you|your (?:call|turn|action|decision)|say the word|open question|please|a decision|your answer)\b|\b(?:if|once|when|until|after|before|needs?|from|for) your?\b/i;
+/**
+ * "Reply yes", `Reply "go"`, "Reply with **erase**": the owner must answer with a word. A quoted or marked word counts
+ * whatever it is, because unquoted() has already emptied it (`Reply ""`). `The logs say "x"` matches too; that only
+ * keeps a menu next to a rule, and the menu shows every sentence that matched.
+ */
+const ANSWER_WITH =
+  /\b(?:reply|respond|answer|say|type|send|write|enter|tap|press)(?: (?:back|here|now|just|only|with|by typing|to this message|in this (?:thread|channel)|either|exactly|simply|below|me|single|an?|the|word)){0,5}(?:[:,] ?| )(?:(?:yes|go)\b|["“'‘`*_])/i;
+/** Work that stopped, waits, comes next or was only prepared: the rule may be about that work, so it stays an ask. */
+const OPEN_WORK =
+  /\b(?:wait(?:s|ing|ed)?|stop(?:s|ped)?|halt(?:s|ed)?|paus(?:e|es|ed|ing)|hold(?:ing)?|held|parked|stuck|block(?:s|ed|ers?|ing)?|unblock|pending|ready|remaining|left|skip(?:s|ped)?|cannot|still open|next|then|recommend\w*|suggest\w*|propos\w*|plan(?:s|ned|ning)?|must|should|to finish|dry[- ]run|drafts?|drafted|prepared|built and tested|as soon as|until then|open item|to do|I will|I['’]ll)\b|\b(?:can|could|did|have|has|won|do|does|is|was)n?['’]t\b|\b(?:can|could|did|have|has|will|do|does|is|was) not\b|\bnot (?:yet|started|deployed|live|run|done|dropped|continue|proceed|going)\b/i;
+/**
+ * The opening line tells the owner that nothing waits for them ("The job is started. You do not need to do anything
+ * now:"): open work in the reply belongs to a job. The reported reply also said "Next: wait for the job's report".
+ * A quoted passage before it counts as one mark, whatever its length (masked()).
+ * Only a whole sentence that ends in "now" counts: "nothing for you to do" about one item or a later time does not.
+ */
+const NOTHING_TO_DO =
+  /(?:^|[.!?])(?:"+(?!")|[^\p{L}\d.!?"]){0,12}(?:you (?:do not|don['’]t) (?:need|have) to do anything|(?:there is |there['’]s )?nothing (?:for you to do|(?:is )?(?:needed|required) from you))(?: right)? now[*_]{0,3}\s*(?:[.!:]|$)/iu;
+/**
+ * What the reply still asks without its rules: every line that may ask the owner ("The tests are ok." can stand before
+ * the real request), with the line or list around it, because that can name the action ("I will drop the old table." /
+ * "Reply "go" to start."). A part of a list would make the approval look smaller than it is. "" when it only names open
+ * work that may be the owner's, null when it asks nothing.
+ */
+function hintsAtAsk(unruled: string[]): string | null {
+  const rest = unruled.filter((l) => l.trim());
+  const nothingNow = !!rest[0] && !ITEM.test(rest[0]) && NOTHING_TO_DO.test(unquoted(rest[0]));
+  const lead = nothingNow ? NOTHING_TO_DO.exec(masked(rest[0]!)) : null;
+  if (lead) rest[0] = `${rest[0]!.slice(0, lead.index)}. ${rest[0]!.slice(lead.index + lead[0].length)}`;
+  // Also without markdown marks: "Reply **yes**", "a **yes** from you".
+  const asks = (l: string): boolean => [unquoted(l), plain(unquoted(l))].some((x) => OWNER_HINT.test(x) || ANSWER_WITH.test(x));
+  // Around a request: its whole line, the line before it (a list there with its lead line) and a list after its ":".
+  const under = (l: string | undefined): boolean => !!l && (ITEM.test(l) || /^\s{2,}\S/.test(l));
+  const whole = new Set<number>();
+  for (const [i, l] of rest.entries()) {
+    if (!asks(l)) continue;
+    let from = i - 1;
+    while (from > 0 && (under(rest[from]) || /^\s*#/.test(rest[from]!))) from--;
+    let to = i;
+    if (/:[*_\s]*$/.test(l)) while (under(rest[to + 1])) to++;
+    for (let k = Math.max(from, 0); k <= to; k++) whole.add(k);
+  }
+  if (whole.size) {
+    const show = (lines: string[]): string =>
+      [...new Set(lines.map((l) => plain(l.replace(ITEM, "$<body>")).replace(/^[^\p{L}\d"“(]+/u, "")).filter(Boolean))]
+        .map((x, i, all) => (i === all.length - 1 || /[.!?:;]$/.test(x) ? x : `${x}.`))
+        .join(" ");
+    let said = show(rest.filter((_, i) => whole.has(i)));
+    // Too long: the lines around the requests go first, so they cannot push a request out.
+    if (said.length > MAX_REQUEST) said = show(rest.filter(asks));
+    return said.length <= MAX_REQUEST ? said : `${said.slice(0, MAX_REQUEST / 2)} … ${said.slice(-MAX_REQUEST / 2)}`;
+  }
+  return !nothingNow && rest.some((l) => OPEN_WORK.test(unquoted(l))) ? "" : null;
+}
+/** The line without the sentences that only state a standing rule. */
+function withoutRules(l: string): string {
+  let ruled = false;
+  let cut = false;
+  const kept = sentences(l.replace(ITEM, "$<body>")).filter((piece) => {
+    const s = plain(unquoted(piece)).replace(/[*_]/g, "").trim();
+    if (RULE_LABEL.test(s)) ruled = true;
+    const body = s.replace(RULE_LABEL, "");
+    const isRule = ruled && RULE_SENTENCE.test(body) && !POINTS_AT.test(body) && !NAMES_ONE.test(body);
+    cut ||= isRule;
+    return !isRule;
+  });
+  return cut ? kept.join(" ") : l;
+}
 /** A line ending in ":" that introduces choices ("To unblock it, either:", "Options:", "Pick one:"). */
 const CHOICE_CUE = /\b(either|options|choices|pick|choose|which( one)?|one of these)\b[^:.\n]{0,25}:\s*$|\b(either|or)\s*:?\s*$/i;
 /**
@@ -196,7 +306,7 @@ function questionFromLead(lead: string): string {
 }
 
 function askBlock(question: string, options: string[]): string {
-  const q = { id: AUTO_QUESTION_ID, question: question.length > MAX_QUESTION_CHARS ? shortLabel(question, MAX_QUESTION_CHARS) : question, options, multi: false };
+  const q = { id: autoQuestionId(question), question: question.length > MAX_QUESTION_CHARS ? shortLabel(question, MAX_QUESTION_CHARS) : question, options, multi: false };
   return `\`\`\`ask\n${JSON.stringify({ questions: [q] })}\n\`\`\``;
 }
 
@@ -218,7 +328,12 @@ export function gateOwnerQuestion(text: string): GateResult {
   const allLists = choiceLists(lines, questions);
   const lists = allLists.filter((c) => !c.stepsAsk);
   const choices = lists.filter((c) => c.ok);
-  const steps = lines.some(stepLine);
+  const unruled = lines.map(withoutRules);
+  // The rule stays an ask when the rest hints at open work, unless the rest has its own ask (then that one is asked).
+  const hint = hintsAtAsk(unruled);
+  const ruleAsks = hint !== null && !unruled.some(stepLine);
+  const stepLines = ruleAsks ? lines : unruled;
+  const steps = stepLines.some(stepLine);
   const nearQ = (c: Choices) =>
     questions.find((q) => q.line === c.leadLine && CHOICE_Q.test(q.text)) ?? questions.find((q) => q.line >= c.end && q.line <= c.end + 2 && CHOICE_Q.test(q.text));
   if (choices.length) {
@@ -228,7 +343,8 @@ export function gateOwnerQuestion(text: string): GateResult {
     const c = choices.at(-1)!;
     const near = nearQ(c);
     const leadAsks = !!c.lead && /\b(you|your|pick|choose)\b/i.test(c.lead);
-    if (near || steps || leadAsks) {
+    // A rule still counts here: dropping it must not take the menu away from a separate choice list.
+    if (near || lines.some(stepLine) || leadAsks) {
       const question = near?.text ?? (c.lead ? questionFromLead(c.lead) : "Which one?");
       // The bot adds ✏️ Other itself; a listed "Other" would give two buttons with the same id.
       const options = [...new Set(c.items.map(label).filter((o) => o && !isOtherOption(o)))];
@@ -256,8 +372,11 @@ export function gateOwnerQuestion(text: string): GateResult {
   if (last && !after(lines[last.line]!, last.text).trim()) return { kind: "bounce", question: last.text, why: "open question" };
   // Owner steps that talk about a menu rely on a menu posted elsewhere ("waiting on your menu answer").
   if (steps && !/\bmenus?\b/i.test(lines.join("\n"))) {
-    const l = lines.find(stepLine)!;
-    return { kind: "bounce", question: stepSentence(plain(unquoted(l))), why: "owner steps" };
+    const l = stepLines.find(stepLine)!;
+    const step = stepSentence(plain(unquoted(l)));
+    // The menu names the request before the rule: "Yes" to the rule alone would approve more than the job asked. The rule
+    // stays, and stays last: the decider's owner-only words and the Yes / No buttons (fallbackOptions) come from it.
+    return { kind: "bounce", question: ruleAsks && hint ? `${hint}${RULE_LINE}${step}` : step, why: "owner steps" };
   }
   return { kind: "none" };
 }
@@ -268,7 +387,7 @@ const LINKED_ASK =
 
 /** Only the sentence that asks for the owner step, cut at a word (never mid-word) when it is still too long. */
 function stepSentence(line: string): string {
-  const s = line.split(/(?<=[.!?])\s+/).find((x) => STEPS.test(x))?.trim() ?? line;
+  const s = line.split(/(?<=[.!?])\s+/).find((x) => STEPS.test(x) || NEEDS_YOURS.test(x))?.trim() ?? line;
   if (s.length <= 200) return s;
   return `${s.slice(0, 199).replace(/\s+\S*$/, "")}…`;
 }
@@ -277,8 +396,8 @@ function stepSentence(line: string): string {
 export function bounceNotice(question: string, o: { pane?: string; card?: string } = {}): string {
   const who = [o.pane ? `"pane": "${o.pane}"` : "", o.card ? `"card": "${o.card}"` : ""].filter(Boolean).join(", ");
   return [
-    `[Bot notice, not from the owner] Your last reply asked the owner something without an ask block, so the owner got no buttons: "${question.slice(0, 200)}".`,
-    `Post that question again as ONE fenced \`\`\`ask JSON block through the bot /post${who ? ` (with ${who} in the body)` : ""}: short option labels, last option "${OTHER_OPTION}". Read the message back and check it has buttons. Do not repeat the rest of your reply.`,
+    `[Bot notice, not from the owner] Your last reply asked the owner something without an ask block: "${question.slice(0, 200)}". The bot added a basic menu for it.`,
+    `If you can offer better choices, post the same question again as ONE fenced \`\`\`ask JSON block through the bot /post${who ? ` (with ${who} in the body)` : ""}: short option labels, last option "${OTHER_OPTION}". It replaces the basic menu. Read the message back and check it has buttons. Do not repeat the rest of your reply.`,
   ].join("\n");
 }
 
@@ -328,9 +447,22 @@ export function fallbackMenu(question: string): string {
   const q = options.length === 2 ? `${question}\n✍️ Open question: press ✏️ Other and type or dictate your answer.` : question;
   return askBlock(q, options);
 }
+/**
+ * Card needsyou-catch-all-questions (owner 2026-12-23): the text to post, with a menu whenever it asks the owner in plain
+ * text. `ownerFact`: only the owner knows the answer (a chat channel), so the auto-decider must not answer it.
+ */
+export function withOwnerMenu(text: string, o: { ownerFact?: boolean } = {}): { text: string; gate: GateResult } {
+  const gate = gateOwnerQuestion(text);
+  const out = gate.kind === "menu" ? gate.text : gate.kind === "bounce" ? `${text.trimEnd()}\n\n${fallbackMenu(gate.question)}` : text;
+  return { gate, text: o.ownerFact && gate.kind !== "none" ? out.replace(/"multi":false\}\]\}\n```$/, '"multi":false,"gate":"owner-fact"}]}\n```') : out };
+}
+/** The question a bot-built menu asks, without the "press Other" line. */
+export const autoQuestionText = (question: string): string => question.split("\n✍️")[0]!;
 const ALT = /\(([^()]{2,60}?) or ([^()]{2,60}?)\)/i;
 const OPEN_Q = /^\W*(what|which|where|when|who|whom|whose|why|how)\b/i;
 export function fallbackOptions(question: string): string[] {
+  // Under a request the rule alone decides: "The tests are ok (unit or browser)." or "When you approve, ..." is no choice.
+  question = question.split(RULE_LINE).at(-1)!;
   const m = question.match(ALT);
   const cap = (s: string) => { const t = s.trim().replace(/^(an?|the)\s+/i, ""); return (t[0]?.toUpperCase() ?? "") + t.slice(1); };
   const alts = m ? [cap(m[1]!), cap(m[2]!)].filter((o) => o && !isOtherOption(o)) : [];
@@ -339,9 +471,6 @@ export function fallbackOptions(question: string): string[] {
   if (OPEN_Q.test(last)) return [NOT_NOW_OPTION, OTHER_OPTION];
   return [YES_OPTION, NO_OPTION, NOT_NOW_OPTION, OTHER_OPTION];
 }
-
-/** How long a gated question counts as already asked in its channel (owner 2026-11-14: "double question"). */
-export const REPEAT_WINDOW_MS = 24 * 3_600_000;
 
 const norm = (q: string): string => q.toLowerCase().replace(/[^a-z0-9.]+/g, " ").trim();
 const tokens = (q: string): string[] => norm(q).match(/[a-z0-9]+(?:\.[0-9]+)*/g) ?? [];
@@ -360,6 +489,8 @@ const numbersConflict = (a: string, b: string): boolean => {
  */
 export function sameQuestion(a: string, b: string): boolean {
   if (numbersConflict(a, b)) return false;
+  // The words of a shared rule make two different requests look alike, so "request + rule" must match exactly.
+  if (a.includes(RULE_LINE) || b.includes(RULE_LINE)) return [a, b].map((q) => q.toLowerCase().replace(/\s+/g, " ").trim()).every((q, _, all) => q === all[0]);
   const x = new Set(tokens(a));
   const y = new Set(tokens(b));
   if (x.size < 15 || y.size < 15) return tokens(a).join(" ") === tokens(b).join(" ");
@@ -368,37 +499,8 @@ export function sameQuestion(a: string, b: string): boolean {
   return common / Math.min(x.size, y.size) >= 0.8;
 }
 
-export type AskedQuestion = { question: string; at: number; pending?: boolean };
-
-/** True when `question` repeats one already bounced or menu-posted in this channel within REPEAT_WINDOW_MS. */
-export function isRepeatQuestion(question: string, recent: AskedQuestion[], now: number): boolean {
-  return recent.some((r) => now - r.at < REPEAT_WINDOW_MS && sameQuestion(r.question, question));
-}
-
-/**
- * Record a question once it was delivered (menu posted, or bounce queued = pending). A pending bounce that a newer
- * reply dropped from the job queue is forgotten (`dropPending`), so its repeat is asked again.
- */
-export function recordAsked(list: AskedQuestion[], question: string, now: number, pending = false): AskedQuestion[] {
-  return [...list.filter((r) => now - r.at < REPEAT_WINDOW_MS), { question, at: now, pending }];
-}
-export function dropPending(list: AskedQuestion[]): AskedQuestion[] {
-  return list.filter((r) => !r.pending);
-}
-
-export type BounceRoute = { route: "queue" | "menu" | "skip"; why: string };
-/** Where a bounce goes: to the job (queue), a fallback menu for the owner, or nowhere (a newer reply came, or the question was already asked). */
-export function bounceRoute(o: { stale: boolean; cooling: boolean; live: boolean; ownerWaiting: boolean; repeat?: boolean }): BounceRoute {
-  if (o.stale) return { route: "skip", why: "a newer reply came" };
-  if (o.repeat) return { route: "skip", why: "same question already asked in this channel" };
-  if (o.cooling) return { route: "menu", why: "bounced recently" };
-  if (!o.live) return { route: "menu", why: "no live job pane" };
-  if (o.ownerWaiting) return { route: "menu", why: "an owner message is waiting for the job" };
-  return { route: "queue", why: "job pane live" };
-}
-
 /** Channel line under a bounced reply (it becomes a link to the job's next reply once delivered). */
-export const BOUNCE_NOTE = "↩️ No menu in this reply: the job gets it back to ask with buttons.";
+export const BOUNCE_NOTE = "↩️ This reply had no choices: the job can post a better menu.";
 export const BOUNCE_DELIVERED = "↩️ Sent back to the job to ask with buttons";
 
 // Card egm-visuals-gate (owner rule 2026-11-14): a mirrored reply that names an EGM document but carries no picture

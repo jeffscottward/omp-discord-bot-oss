@@ -165,6 +165,13 @@ describe("sweepButtons", () => {
     expect(r.stripped.map((t) => t.messageId)).toEqual(["m1", "a1"]);
     expect(r.done).toEqual(["m1", "a1"]);
   });
+  test("a withdrawn approval keeps its reason when the janitor removes the buttons", async () => {
+    const targets = janitorTargets({ closedSets: [], openMessageIds: new Set(), isPending: () => false, secretForms: [], liveForms: new Set(), done: new Set(),
+      posted: [{ id: "aaaa2222", url: "https://discord.com/channels/1/2/3", line: "-# ⌛ Closed by the bot: over." }] });
+    const f = fakeIo({ 3: { content: "Approve?", components: [row(btn("approve:aaaa2222"))] } });
+    await sweepButtons(targets, f.io);
+    expect(f.edits).toEqual([{ id: "3", content: "Approve?\n-# ⌛ Closed by the bot: over.", components: [] }]);
+  });
   test("clean and deleted messages are done without an edit; failures are retried later and never stop the run", async () => {
     const f = fakeIo({ clean: { content: "x", components: [] }, gone: "gone", flaky: null, bad: "throw", last: { content: "y", components: [row(btn("deny:x"))] } });
     const r = await sweepButtons(["clean", "gone", "flaky", "bad", "last"].map((id) => target(id)), f.io);

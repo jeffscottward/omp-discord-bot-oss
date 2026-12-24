@@ -69,6 +69,11 @@ const HARD_OWNER_WALLS: Record<string, true> = {
   unknown: true,
 };
 const RELEASE_WALLS: Record<string, true> = { "svc-release": true, "ingest-release": true };
+/** What a release menu asks for, in plain words. scripts/fm_releasable.py PLAIN_WALL holds the same two sentences. */
+export const PLAIN_WALL: Record<string, string> = {
+  "svc-release": "It changes a running service, so it needs your yes.",
+  "ingest-release": "It installs a market data service on the rig, so it needs your yes.",
+};
 const SANDBOX_WALLS: Record<string, true> = { "host-ro-path": true, "isolate-off": true };
 
 export function discordMsgIdFromUrl(url: unknown): string | null {
@@ -220,38 +225,34 @@ export function buildCardAskPayload(
   let actionSummary: string;
 
   if (RELEASE_WALLS[wall]) {
-    const kindLbl = wall === "svc-release" ? "service deploy" : "rig ingest install";
-    // fm_autogrind_pickup.py (_release_menu_profile) reads the `da-` id and the "Blocked by" line to accept this Release.
-    qText =
-      `New dashboard request for \`${cid}\`: ${title}\n` +
-      `Blocked by \`${wall}\`: ${cleanReason}${windowNote}.${hitLine}\n` +
-      `Choose how to handle this ${kindLbl}:`;
+    // fm_autogrind_pickup.py (_release_menu_profile) reads the `da-` id and this PLAIN_WALL line to accept this Release.
+    const why = info.matched ? `\nWhy I ask: ${info.matched.slice(0, 220)}` : "";
+    qText = `🔓 May this job go ahead?\n**${title}**\n${PLAIN_WALL[wall]}${why}\nCard: \`${cid}\``;
     options = [
       {
         label: "Release: start it",
         description: info.eta
-          ? `Approve host release; autogrind starts it when the off-hours window opens (${info.eta}).`
-          : "Approve host release so autogrind starts this card automatically.",
+          ? `Yes. The job starts when the market is closed (${info.eta}).`
+          : "Yes. The job starts and does what the title says.",
       },
-      { label: "Keep it parked", description: "Leave the card parked until you want to release it later." },
-      { label: "Drop the card", description: "Close/destroy this card if the work is no longer needed." },
+      { label: "Keep it parked", description: "Not now. Nothing happens until you say so." },
+      { label: "Drop the card", description: "No. This work is not needed any more." },
       "✏️ Other (type or dictate a reply)",
     ];
     gate = "risk";
     actionSummary = `Answer the Discord release menu for ${wall}`;
   } else if (SANDBOX_WALLS[wall]) {
     qText =
-      `New dashboard request for \`${cid}\`: ${title}\n` +
-      `Blocked by \`${wall}\`: ${cleanReason}.${hitLine}\n` +
-      `The job sandbox cannot edit read-only host paths. How should FIRSTMATE handle it?`;
+      `🔓 May this job go ahead?\n**${title}**\n` +
+      `It has to change something on the rig itself, so it needs your yes.\nCard: \`${cid}\``;
     options = [
       {
-        label: "Start unsandboxed on rig (--isolate off)",
-        description: "Have FIRSTMATE start this card on the rig outside the bwrap sandbox.",
+        label: "Let it run on the rig",  // no "yes"/"allow" word: fm-autogrind reads those as a release of a service profile
+        description: "FIRSTMATE starts the job and it may change files on the rig.",
       },
       {
-        label: "Re-scope to avoid read-only paths",
-        description: "Adjust the task so it works cleanly inside the standard job sandbox.",
+        label: "Do only the safe part",
+        description: "The job does what it can without changing the rig itself.",
       },
       { label: "Keep it parked", description: "Leave the card parked for now." },
       { label: "Drop the card", description: "Close/destroy this card if no longer needed." },
@@ -308,7 +309,9 @@ export function buildCardAskPayload(
     ],
   };
   const headerIcon = info.hardGate ? "⛔" : "💬";
-  const head = `${headerIcon} Dashboard question requested for \`${cid}\` (\`${wall}\`).`;
+  const head = RELEASE_WALLS[wall] || SANDBOX_WALLS[wall]
+    ? `${headerIcon} You asked about \`${cid}\` on the dashboard.`
+    : `${headerIcon} Dashboard question requested for \`${cid}\` (\`${wall}\`).`;
   const text = `${head}\n\`\`\`ask\n${JSON.stringify(ask)}\n\`\`\``;
   return { text, qid, actionSummary };
 }

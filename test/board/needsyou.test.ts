@@ -24,20 +24,21 @@ describe("renderNeedsYou", () => {
   const text = renderNeedsYou(items, NOW, DASH);
   test("groups in order with counts", () => {
     expect(isNeedsYouBoard(text)).toBe(true);
-    const w = text.indexOf("Waiting on you** (2)");
+    const w = text.indexOf("Waiting on you** (3)");
     const o = text.indexOf("Open questions** (1)");
-    const b = text.indexOf("Blocked on you** (1)");
+    const b = text.indexOf("Blocked on you** (2)");
     expect(w).toBeGreaterThan(0);
     expect(o).toBeGreaterThan(w);
     expect(b).toBeGreaterThan(o);
     expect(text).not.toContain("Done");
-    expect(text).not.toContain("Blocked on another card");
+    expect(text).toContain("Blocked on another card"); // it names an owner step and no blocker card
   });
   test("rows link the Discord message, else the dashboard card", () => {
     expect(text).toContain(`🏃 Pick a domain · 3h\n👉 1. Do the step\n🔗 [Open](<${MSG}>)`);
     expect(text).toContain("🏃 Which model? · 5m");
     expect(text).toContain("🔗 [Open](<https://discord.com/channels/1/2/5>)");
-    expect(text).not.toContain("No link"); // card needsyou-no-dead-links: no menu link, no row
+    // Card needsyou-catch-all-questions (owner 2026-12-23): a step without a menu is a row too; it opens the dashboard card.
+    expect(text).toContain(`🏃 No link\n👉 1. Do the step\n🔗 [Open](<${DASH}?item=nolink>)`);
     expect(text).not.toContain("Owner bug report queued");
     expect(text).not.toContain("FYI no action");
     expect(text).not.toContain("📨");
@@ -166,10 +167,11 @@ describe("open menus (owner 2026-10-22)", () => {
   const items = [{ id: "c1", s: "waiting", action: "Pick one", q: "https://discord.com/channels/9/1/51" }, { id: "tv-setup", s: "partial" }];
   test("filters, newest first, trading hides text", () => {
     const rows = openMenus(sets, items, chans, "9");
-    expect(rows.map((r: { label: string }) => r.label)).toEqual(["Trading question: copytrade-triage", "What next for the TV?"]);
-    expect(rows[1].link).toBe("https://discord.com/channels/9/1/11");
+    expect(rows.map((r: { label: string }) => r.label)).toEqual(["Question from another channel", "archived", "Trading question: copytrade-triage", "What next for the TV?"]);
+    expect(rows[1].link).toBe(""); // archived channel: the bot posts the menu again
+    expect(rows[3].link).toBe("https://discord.com/channels/9/1/11");
     const text = render([], 10_000, "", 1900, rows);
-    expect(text).toContain("❓ **Open menus** (2)");
+    expect(text).toContain("❓ **Open menus** (4)");
     expect(text).not.toContain("AAPL");
   });
   test("trading card rows carry the id", () => {
@@ -318,7 +320,7 @@ _t("blocked card with q and no action is listed with a direct Answer link", () =
 });
 
 describe("no dead links (owner 2026-11-07, card needsyou-no-dead-links)", () => {
-  test("a waiting/open card without an open menu (q) is not listed, even with an alert src", async () => {
+  test("an action that only points at a menu is no row without that menu, even with an alert src", async () => {
     const { needsYouEntries } = await import("../../src/board/needsyou.ts");
     const stale: FmItem = { id: "bridge", t: "Bridge redaction", s: "waiting", action: "Answer the open question menu (link)", src: "https://discord.com/channels/1/2/99" };
     expect(needsYouGroup(stale)).toBeNull();
@@ -362,16 +364,9 @@ describe("every open menu with a live job is on Needs you (owner 2026-11-10, car
     ["d", { name: "🔧-old-job", archived: false, trading: false }],
   ]);
   const cards: FmItem[] = [{ id: "bridge-redact-exampleorg", s: "running" }, { id: "pick-route", s: "partial" }, { id: "old-job", s: "done" }];
-  test("a running job's menu shows; a young no-card menu shows; a done card's menu does not", () => {
-    expect(openMenus(sets, cards, chans, "g", new Set(), 1 * H).map((r: { key: string }) => r.key).sort()).toEqual(["alert/q", "live/q", "run/q"]);
-  });
-  test("audit: done-card menus and no-card menus older than 6 h are stale (the board closes them)", () => {
-    const stale: { key: string }[] = [];
-    openMenus(sets, cards, chans, "g", new Set(), 1 * H, stale as never);
-    expect(stale.map((r) => r.key)).toEqual(["done/q"]);
-    stale.length = 0;
-    openMenus(sets, cards, chans, "g", new Set(), 7 * H, stale as never);
-    expect(stale.map((r) => r.key).sort()).toEqual(["alert/q", "done/q"]);
+  test("age and a done card never hide an open menu (owner 2026-12-23)", () => {
+    for (const now of [1 * H, 7 * H, 30 * 24 * H])
+      expect(openMenus(sets, cards, chans, "g", new Set(), now).map((r: { key: string }) => r.key).sort()).toEqual(["alert/q", "done/q", "live/q", "run/q"]);
   });
   test("a card that links the menu but is not a Needs-you row (worker set it running) does not hide it", () => {
     const linker: FmItem[] = [...cards, { id: "x", s: "running", q: "https://discord.com/channels/9/8/2" }];
@@ -379,85 +374,6 @@ describe("every open menu with a live job is on Needs you (owner 2026-11-10, car
     const surfaced: FmItem[] = [...cards, { id: "x", s: "waiting", action: "Pick", q: "https://discord.com/channels/9/8/2" }];
     expect(openMenus(sets, surfaced, chans, "g", new Set(), 1 * H).map((r: { key: string }) => r.key)).not.toContain("run/q");
   });
-});
-
-test("a set that names its card uses that card, not the channel name (card needsyou-no-dead-links)", () => {
-  const sets = [{ setId: "s", channelId: "c", card: "auth-fix", questions: [{ id: "a", question: "Q?" }], createdAt: 0, messageIds: { "0": "m" } }];
-  const chans = new Map([["c", { name: "rig-omp-discord-bot-auth-fix", archived: false, trading: false }]]);
-  expect(openMenus(sets, [{ id: "omp-discord-bot", s: "partial" }, { id: "auth-fix", s: "done" }], chans, "g", new Set(), 0)).toEqual([]);
-  expect(openMenus(sets, [{ id: "omp-discord-bot", s: "partial" }, { id: "auth-fix", s: "partial" }], chans, "g", new Set(), 0).length).toBe(1);
-});
-
-test("a menu posted after its card went done is a new question, not a leftover (card bot-ask-closes-on-card)", () => {
-  const H = 3600_000;
-  const T = 100 * H; // the card's done time
-  const set = (createdAt: number): AskSetLite[] => [{ setId: "s", channelId: "c", card: "vxplan", questions: [{ id: "a", question: "Leveraged ETFs?" }], createdAt, messageIds: { "0": "m" } }];
-  const chans = new Map([["c", { name: "vxplan", archived: false, trading: false }]]);
-  const keys = (sets: AskSetLite[], items: FmItem[], now: number, stale: { key: string }[] = [], ch = chans) =>
-    openMenus(sets, items, ch, "g", new Set(), now, stale as never).map((r: { key: string }) => r.key);
-  // The 2026-11-11 case: done receipt first, then the worker posts a menu (it must, before fm q / fm set waiting).
-  const stale: { key: string }[] = [];
-  expect(keys(set(T + 5_000), [{ id: "vxplan", s: "done", doneAt: T, cts: T }], T + 7_000, stale)).toEqual(["s/a"]);
-  expect(stale).toEqual([]);
-  // A later touch of the done card (cts moves) does not close it: doneAt is the done time.
-  expect(keys(set(T + 5_000), [{ id: "vxplan", s: "done", doneAt: T, cts: T + 60_000 }], T + 70_000)).toEqual(["s/a"]);
-  // Old done cards without doneAt fall back to cts (their last change).
-  expect(keys(set(T + 5_000), [{ id: "vxplan", s: "done", cts: T }], T + 7_000)).toEqual(["s/a"]);
-  // A leftover menu (posted before the card went done) still closes at once.
-  const left: { key: string }[] = [];
-  expect(keys(set(T - 5_000), [{ id: "vxplan", s: "done", doneAt: T, cts: T }], T + 7_000, left)).toEqual([]);
-  expect(left.map((r) => r.key)).toEqual(["s/a"]);
-  // No done time at all: unchanged (stale).
-  expect(keys(set(T + 5_000), [{ id: "vxplan", s: "done" }], T + 7_000)).toEqual([]);
-  // Boundaries: posted in the same ms as the done time counts as after; exactly STALE_MENU_MS old is stale.
-  expect(keys(set(T), [{ id: "vxplan", s: "done", doneAt: T }], T + 1)).toEqual(["s/a"]);
-  expect(keys(set(T), [{ id: "vxplan", s: "done", doneAt: T }], T + 6 * H)).toEqual([]);
-  expect(keys(set(T), [{ id: "vxplan", s: "done", doneAt: T }], T + 6 * H - 1)).toEqual(["s/a"]);
-  // Unanswered past STALE_MENU_MS: stale, unless the channel's job pane still lives.
-  const old: { key: string }[] = [];
-  expect(keys(set(T + 5_000), [{ id: "vxplan", s: "done", doneAt: T }], T + 7 * H, old)).toEqual([]);
-  expect(old.map((r) => r.key)).toEqual(["s/a"]);
-  const liveCh = new Map([["c", { name: "vxplan", archived: false, trading: false, liveJob: true }]]);
-  expect(keys(set(T + 5_000), [{ id: "vxplan", s: "done", doneAt: T }], T + 7 * H, [], liveCh)).toEqual(["s/a"]);
-  // The channel-name card path follows the same rule (no card named by the /post).
-  const byName = [{ ...set(T + 5_000)[0]!, card: undefined }];
-  expect(keys(byName, [{ id: "vxplan", s: "done", doneAt: T }], T + 7_000)).toEqual(["s/a"]);
-});
-
-test("card of a set: q-linker (done = stale), job channel card, FIRSTMATE cardless (card open-question-needsyou)", () => {
-  const H = 3600_000;
-  const set = (id: string, ch: string, mid: string) => ({ setId: id, channelId: ch, questions: [{ id: "q", question: id }], createdAt: 0, messageIds: { "0": mid } });
-  // A done card links the menu while the channel-name card is partial: the q link wins, so the menu is stale.
-  const stale: { key: string }[] = [];
-  const chans = new Map([["c", { name: "rig-auth-fix", archived: false, trading: false }]]);
-  expect(openMenus([set("a", "c", "11")], [{ id: "auth-fix", s: "partial" }, { id: "old", s: "done", q: "https://discord.com/channels/9/8/11" }], chans, "g", new Set(), 1 * H, stale as never)).toEqual([]);
-  expect(stale.map((r) => r.key)).toEqual(["a/q"]);
-  // A cardless set in a channel whose live job card runs there stays past 6 h; FIRSTMATE's own cardless ask too.
-  const chans2 = new Map([["j", { name: "x", archived: false, trading: false, jobCards: ["router-fix"] }], ["f", { name: "firstmate", archived: false, trading: false, firstmate: true }], ["n", { name: "x", archived: false, trading: false }]]);
-  const rows = openMenus([set("j", "j", "1"), set("f", "f", "2"), set("n", "n", "3")], [{ id: "router-fix", s: "running" }], chans2, "g", new Set(), 7 * H);
-  expect(rows.map((r: { key: string }) => r.key).sort()).toEqual(["f/q", "j/q"]);
-});
-
-test("review round 1: done job cards keep no set live; a live linker keeps the whole set (card open-question-needsyou)", () => {
-  const H = 3600_000;
-  // FIRSTMATE channel whose job cards are all done: a cardless ask stays (FIRSTMATE asks never close as stale).
-  const s1 = [{ setId: "f", channelId: "f", questions: [{ id: "q", question: "F?" }], createdAt: 0, messageIds: { "0": "1" } }];
-  const stale: { key: string }[] = [];
-  const rows = openMenus(s1, [{ id: "old", s: "done" }], new Map([["f", { name: "firstmate", archived: false, trading: false, firstmate: true, jobCards: ["old"] }]]), "g", new Set(), 60_000, stale as never);
-  expect(rows.length).toBe(1);
-  // Stack channel with only done job cards: the 6 h age rule.
-  const s2 = [{ setId: "k", channelId: "k", questions: [{ id: "q", question: "K?" }], createdAt: 0, messageIds: { "0": "2" } }];
-  const k = new Map([["k", { name: "stack", archived: false, trading: false, jobCards: ["old"] }]]);
-  expect(openMenus(s2, [{ id: "old", s: "done" }], k, "g", new Set(), 60_000, stale as never).length).toBe(1);
-  openMenus(s2, [{ id: "old", s: "done" }], k, "g", new Set(), 7 * H, stale as never);
-  expect(stale.map((r) => r.key)).toEqual(["k/q"]);
-  // Two-question set: menu 6 linked by a waiting card, menu 7 by a done card listed first (and s.card done): not stale.
-  const s3 = [{ setId: "z", channelId: "z", card: "gone", questions: [{ id: "a", question: "A?" }, { id: "b", question: "B?" }], createdAt: 0, messageIds: { "0": "6", "1": "7" } }];
-  const items: FmItem[] = [{ id: "gone", s: "done" }, { id: "d", s: "done", q: "https://discord.com/channels/9/8/7" }, { id: "w", s: "waiting", action: "Pick", q: "https://discord.com/channels/9/8/6" }];
-  const st3: { key: string }[] = [];
-  const r3 = openMenus(s3, items, new Map([["z", { name: "x", archived: false, trading: false }]]), "g", new Set(), 7 * H, st3 as never);
-  expect(st3).toEqual([]);
-  expect(r3.map((r: { key: string }) => r.key)).toEqual(["z/b"]);
 });
 
 test("q must be a live owner step: open menu, pending Approve or waiting secret drop (card needsyou-no-dead-links)", async () => {
@@ -502,94 +418,26 @@ test("vertex-close-live-recheck (FIRSTMATE 11-07): an answered menu's plain foll
   }
 });
 
-test("refresh publishes live step ids; 🧹 flags are silent, once, and wait while paused (card needs-ntfy-live-step)", async () => {
+test("refresh publishes the live step ids and the full list, also during an alert pause (card needsyou-catch-all-questions)", async () => {
   const { setOwnerStepSource } = await import("../../src/board/needsyou.ts");
   const dir = mkdtempSync(join(tmpdir(), "ny-steps-"));
   const file = join(dir, "items.json");
-  writeFileSync(file, JSON.stringify({ items: [{ id: "v", s: "waiting", action: "Answer the open question menu", q: "https://discord.com/channels/1/2/99" }] }));
+  writeFileSync(file, JSON.stringify({ items: [{ id: "v", t: "Renew the domain", s: "waiting", action: "Pay the invoice", q: "https://discord.com/channels/1/2/99", cts: 5 }] }));
   writeFileSync(join(dir, "asks.json"), JSON.stringify({ sets: [] }));
-  const sent: { content: string; flags?: number }[] = [];
-  const ch = { send: async (o: { content: string; flags?: number }) => (sent.push(o), { id: String(sent.length), content: o.content, author: { id: "bot" }, edit: async () => {}, delete: async () => {} }), messages: { fetch: async () => new Map() } };
-  let paused = true;
+  const sent: { content: string }[] = [];
+  const ch = { send: async (o: { content: string }) => (sent.push(o), { id: String(sent.length), content: o.content, author: { id: "bot" }, edit: async () => {}, delete: async () => {} }), messages: { fetch: async () => new Map() } };
+  const posted: string[] = [];
   try {
     setOwnerStepSource(() => new Set(["777"]));
     const b = new NeedsYouBoard({ getChannel: async () => ch as never, botId: () => "bot", itemsFile: file, stateFile: join(dir, "s.json"), dash: DASH, log: () => {}, now: () => NOW,
-      alerts: false, alertsOnly: true, asksFile: join(dir, "asks.json"), chanInfo: async () => null, guildId: "g", paused: () => paused });
+      alerts: false, alertsOnly: true, asksFile: join(dir, "asks.json"), chanInfo: async () => null, guildId: "g", paused: () => true, postSteps: async (cards) => { posted.push(...cards.map((c) => c.id)); } });
     await b.refresh();
-    expect(JSON.parse(readFileSync(join(dir, "needs-you-steps.json"), "utf8"))).toEqual({ at: NOW, ids: ["777"] });
-    expect(sent.filter((m) => m.content.startsWith("🧹"))).toEqual([]); // paused: held
-    paused = false;
-    await b.refresh();
-    await b.refresh();
-    const flags = sent.filter((m) => m.content.startsWith("🧹"));
-    expect(flags.length).toBe(1);
-    expect(flags[0]!.content).toContain("Missing from Needs you: card v waits on you, but has no linked active menu, Approve button, or secret form");
-    expect(flags[0]!.content).not.toContain("Not on Needs you");
-    expect(flags[0]!.content).not.toContain("fm q");
-    expect(flags[0]!.content).not.toContain("q is no");
-    expect(flags[0]!.flags).toBe(4 | 4096);
+    expect(JSON.parse(readFileSync(join(dir, "needs-you-steps.json"), "utf8"))).toEqual({ at: NOW, ids: ["777"], done: [], rows: [{ key: "card:v", kind: "card", label: "Renew the domain", link: `${DASH}?item=v`, createdAt: 5, card: "v", group: "waiting" }] });
+    expect(posted).toEqual(["v"]);
+    expect(sent.filter((m) => m.content.startsWith("🧹"))).toEqual([]);
   } finally {
     setOwnerStepSource(null);
   }
-});
-
-test("audit closes stale menus (no 🧹 line), keeps card 🧹 lines, closes nothing on an empty card list (card open-question-needsyou)", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "ny-close-"));
-  const file = join(dir, "items.json");
-  const H = 3600_000;
-  const set = (id: string, ch: string, mid: string) => ({ setId: id, channelId: ch, questions: [{ id: "q", question: id }], createdAt: NOW - 7 * H, messageIds: { "0": mid } });
-  writeFileSync(join(dir, "asks.json"), JSON.stringify({ sets: [set("done-set", "d", "5"), set("gone-set", "n", "6"), set("job-set", "j", "7"), set("fm-set", "f", "8")] }));
-  const chans: Record<string, unknown> = { d: { name: "x-old-job", archived: false, trading: false }, n: { name: "x", archived: false, trading: false }, j: { name: "x", archived: false, trading: false, liveJob: true }, f: { name: "fm", archived: false, trading: false, firstmate: true } };
-  const sent: { content: string }[] = [];
-  const ch = { send: async (o: { content: string }) => (sent.push(o), { id: String(sent.length), content: o.content, author: { id: "bot" }, edit: async () => {}, delete: async () => {} }), messages: { fetch: async () => new Map() } };
-  const closed: string[][] = [];
-  const mk = () => new NeedsYouBoard({ getChannel: async () => ch as never, botId: () => "bot", itemsFile: file, stateFile: join(dir, "s.json"), dash: DASH, log: () => {}, now: () => NOW,
-    alerts: false, alertsOnly: true, asksFile: join(dir, "asks.json"), chanInfo: async (id: string) => chans[id] as never, guildId: "g", closeMenus: async (ids: string[]) => (closed.push(ids), ids) });
-  const { setOwnerStepSource } = await import("../../src/board/needsyou.ts");
-  setOwnerStepSource(() => new Set()); // card v's q is no live step: it gets a 🧹 card line
-  try {
-  writeFileSync(file, JSON.stringify({ items: [] }));
-  await mk().refresh();
-  expect(closed).toEqual([]); // empty card list: nothing closes
-  writeFileSync(file, JSON.stringify({ items: [{ id: "old-job", s: "done" }, { id: "v", s: "waiting", action: "Answer the open question menu", q: "https://discord.com/channels/1/2/99" }] }));
-  await mk().refresh();
-  expect(closed.flat().sort()).toEqual(["done-set", "gone-set"]); // live pane and FIRSTMATE asks stay
-  const flags = sent.filter((m) => m.content.startsWith("🧹"));
-  expect(flags.some((m) => m.content.includes("Missing from Needs you: card v"))).toBe(true);
-  expect(flags.some((m) => m.content.includes("Hidden from Needs you"))).toBe(false);
-  expect(flags.some((m) => m.content.includes("Not on Needs you"))).toBe(false);
-  } finally {
-    setOwnerStepSource(null);
-  }
-});
-
-test("unclosed stale menus emit truthful Hidden from Needs you copy without '(not on Needs you)'", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "ny-hidden-"));
-  const file = join(dir, "items.json");
-  const H = 3600_000;
-  const openSet = { setId: "old-set", channelId: "c1", card: "c-ans", questions: [{ id: "q", question: "Deploy worker now or keep worker parked?", options: ["Deploy worker now", "Keep worker parked"] }], createdAt: NOW - 7 * H, messageIds: { "0": "10" } };
-  const ansSet = { setId: "new-set", channelId: "c2", card: "c-ans", answered: true, questions: [{ id: "q", question: "Deploy worker now or keep worker parked?", options: ["Deploy worker now", "Keep worker parked"] }], createdAt: NOW - 1 * H, answeredAt: NOW - 30_000, answers: { q: ["Deploy worker now"] }, messageIds: { "0": "11" } };
-  const orphanSet = { setId: "gone-set", channelId: "c3", questions: [{ id: "q", question: "Orphan?" }], createdAt: NOW - 7 * H, messageIds: { "0": "12" } };
-  writeFileSync(join(dir, "asks.json"), JSON.stringify({ sets: [openSet, orphanSet], closed: [ansSet] }));
-  writeFileSync(file, JSON.stringify({ items: [{ id: "c-ans", s: "partial", t: "Answered card" }] }));
-  const chans: Record<string, unknown> = {
-    c1: { name: "x-c1", archived: false, trading: false },
-    c2: { name: "x-c2", archived: false, trading: false },
-    c3: { name: "x-c3", archived: false, trading: false },
-  };
-  const sent: { content: string }[] = [];
-  const ch = { send: async (o: { content: string }) => (sent.push(o), { id: String(sent.length), content: o.content, author: { id: "bot" }, edit: async () => {}, delete: async () => {} }), messages: { fetch: async () => new Map() } };
-  const b = new NeedsYouBoard({
-    getChannel: async () => ch as never, botId: () => "bot", itemsFile: file, stateFile: join(dir, "s.json"),
-    dash: DASH, log: () => {}, now: () => NOW, alerts: false, alertsOnly: true,
-    asksFile: join(dir, "asks.json"), chanInfo: async (id: string) => chans[id] as never, guildId: "g",
-    closeMenus: async () => [], // fail to close so fallback 🧹 lines post
-  });
-  await b.refresh();
-  const flags = sent.filter((m) => m.content.startsWith("🧹")).map((m) => m.content);
-  expect(flags.some((s) => s.includes("🧹 Hidden from Needs you (already answered elsewhere):"))).toBe(true);
-  expect(flags.some((s) => s.includes("🧹 Hidden from Needs you (no active card):"))).toBe(true);
-  expect(flags.every((s) => !s.toLowerCase().includes("not on needs you"))).toBe(true);
 });
 
 // Card needsyou-chained-blocked-menu: a chained blocked card's own menu must show somewhere (menu row or card row).
@@ -622,31 +470,9 @@ test("openMenus preserves AskSetLite.card on MenuRow (card mq-blocked-missing-ca
     { setId: "s-card", channelId: "c1", createdAt: NOW - 60_000, card: "my-card", questions: [{ id: "q1", question: "Approve?" }], messageIds: { "0": "m1" } },
     { setId: "s-none", channelId: "c1", createdAt: NOW - 60_000, questions: [{ id: "q2", question: "No card?" }], messageIds: { "0": "m2" } },
   ];
-  const chans = new Map([["c1", { name: "job", archived: false, trading: false, liveJob: true }]]);
+  const chans = new Map([["c1", { name: "job", archived: false, trading: false }]]);
   const menus = openMenus(sets, [{ id: "my-card", t: "My card", s: "running" }], chans, "9", new Set(), NOW);
   expect(menus.find((m) => m.key === "s-card/q1")?.card).toBe("my-card");
   expect(menus.find((m) => m.key === "s-none/q2")?.card).toBeUndefined();
 });
 
-// Card needsyou-close-done-trading-menus: trading channels must not keep menus alive once their explicit card is done.
-test("openMenus in trading channel closes done explicit card menu, keeps active explicit and cardless menus", () => {
-  const H = 3600_000;
-  const createdAt = NOW - 8 * H;
-  const doneAt = NOW - 6 * H; // doneAt > createdAt
-  const sets: AskSetLite[] = [
-    { setId: "done-trading", channelId: "ct", createdAt, card: "unit-market-watch-auction", questions: [{ id: "q1", question: "Restart auction unit?" }], messageIds: { "0": "m1" } },
-    { setId: "active-trading", channelId: "ct", createdAt, card: "active-trade-card", questions: [{ id: "q2", question: "Approve risk cap?" }], messageIds: { "0": "m2" } },
-    { setId: "cardless-trading", channelId: "ct", createdAt, questions: [{ id: "q3", question: "Arm live trading?" }], messageIds: { "0": "m3" } },
-  ];
-  const chans = new Map<string, ChanInfo>([
-    ["ct", { name: "📈-trading-alerts", archived: false, trading: true }],
-  ]);
-  const items: FmItem[] = [
-    { id: "unit-market-watch-auction", t: "unit-market-watch-auction", s: "done", doneAt },
-    { id: "active-trade-card", t: "Active trade card", s: "running" },
-  ];
-  const stale: { key: string }[] = [];
-  const live = openMenus(sets, items, chans, "9", new Set(), NOW, stale as never);
-  expect(live.map((m) => m.key).sort()).toEqual(["active-trading/q2", "cardless-trading/q3"]);
-  expect(stale.map((m) => m.key)).toEqual(["done-trading/q1"]);
-});

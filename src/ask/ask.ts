@@ -8,16 +8,20 @@ import { atomicWriteJsonEffect, readJsonSafeEffect } from "../core/effect-runtim
 import { turboError, turboHub, turboLog, turboState, turboWarn, type TurboLogHub } from "../core/turbo-log.ts";
 import { isOpenAnswer, leavesOpen, REASK_WINDOW_MS, saysNew, type AnsweredQuestion } from "./reask.ts";
 import {
-  ANSWER_ECHO_MS, ASK_PREFIX, ASK_TTL_MS, CLOSED_KEEP_MS, CLOSED_MAX_SETS, COPY_WINDOW_MS, OLD_ASK_TTL_MS, setIdTime,
+  ANSWER_ECHO_MS, ASK_PREFIX, ASK_TTL_MS, CLOSED_KEEP_MS, CLOSED_MAX_SETS, COPY_WINDOW_MS, isAutoQuestion, OLD_ASK_TTL_MS, setIdTime,
   type AnswerVia, type AskPointer, type AskQuestion, type AskRelay, type AskSet,
   type AskStatus, type ClosedSet, type LateKind,
 } from "./ask-parse.ts";
-import { askedBack, askSignature, closedFields, repeatKey } from "./ask-repeat.ts";
+import { askedBack, askSignature, closedFields, repeatKey, staleAuto } from "./ask-repeat.ts";
 
 export * from "./ask-parse.ts";
 export * from "./ask-repeat.ts";
 
 const FILE = "src/ask.ts";
+/** Unanswered closed sets stay in asks.json this long (card needsyou-catch-all-questions). */
+export const UNANSWERED_KEEP_MS = 14 * 24 * 3600_000;
+/** A menu the owner deletes by hand comes back at most this often; its row stays. */
+export const MAX_REPOSTS = 3;
 
 export class AskStore {
   private sets = new Map<string, AskSet>();
@@ -191,6 +195,14 @@ export class AskStore {
     const s = this.sets.get(setId);
     if (!s || s.card === card) return;
     s.card = card;
+    this.save();
+  }
+
+  /** Whether the set was asked in a trading channel: its text never moves to another kind of channel. */
+  setTrading(setId: string, trading: boolean): void {
+    const s = this.sets.get(setId);
+    if (!s || s.trading === trading) return;
+    s.trading = trading;
     this.save();
   }
 
@@ -850,6 +862,7 @@ export class AskStore {
     const out: ClosedSet[] = [];
     for (const s of [...this.sets.values()]) {
       if (s.setId === setId || Math.abs(s.createdAt - src.createdAt) > COPY_WINDOW_MS || askSignature(s.questions) !== sig) continue;
+      if (s.channelId !== src.channelId && !s.card && s.questions.every((q) => isAutoQuestion(q.id))) continue;
       this.sets.delete(s.setId);
       const copyAnswers = structuredClone(answers);
       const c: ClosedSet = { ...closedFields(s), answers: copyAnswers, closedAt: now, reason: "closed", edited: true };
@@ -881,7 +894,7 @@ export class AskStore {
     const given = new Map<string, string[]>();
     const ans = ("answers" in src ? src.answers : undefined) ?? {};
     // Card ux-reask-loop-break: an answer that only asks back, defers or complains answers no repeat either.
-    for (const q of src.questions) if (ans[q.id]?.length && !isOpenAnswer(ans[q.id]!)) given.set(repeatKey(q, src.card), ans[q.id]!);
+    for (const q of src.questions) if (ans[q.id]?.length && !isOpenAnswer(ans[q.id]!)) given.set(repeatKey(q, src.card, src.channelId), ans[q.id]!);
     if (!given.size) return { closed: [], filled: [] };
     const closed: ClosedSet[] = [];
     const filled: AskSet[] = [];
@@ -892,7 +905,8 @@ export class AskStore {
         // Card ux-reask-loop-break: a menu the loop breaker reposted, or a marked-new question reached only by the stable
         // id key, is a fresh decision; the earlier answer does not fill it.
         if (s.reposted?.includes(q.id) || (saysNew(q.question) && !src.questions.some((x) => x.question === q.question))) continue;
-        const a = given.get(repeatKey(q, s.card));
+        if (staleAuto(src, q, s.createdAt)) continue;
+        const a = given.get(repeatKey(q, s.card, s.channelId));
         if (a && !s.answers[q.id]?.length) {
           s.answers[q.id] = structuredClone(a);
           hit = true;
@@ -933,10 +947,12 @@ export class AskStore {
     for (const s of [...this.sets.values()]) if (Object.values(s.answers).some((a) => a?.length) && this.sets.has(s.setId)) record(this.answerRepeats(s.setId, now));
     const seen = new Map<string, string>();
     const duplicates: ClosedSet[] = [];
-    for (const s of [...this.sets.values()].sort((a, b) => a.createdAt - b.createdAt)) {
+    // A set without a posted menu (failed send, unread voice offer) never wins over one the owner can tap.
+    const posted = (s: AskSet) => (Object.keys(s.messageIds ?? {}).length ? 0 : 1);
+    for (const s of [...this.sets.values()].sort((a, b) => posted(a) - posted(b) || a.createdAt - b.createdAt)) {
       const open = s.questions.filter((q) => !s.answers[q.id]?.length);
-      if (!open.length) continue;
-      const key = open.map((q) => repeatKey(q, s.card)).sort().join("|");
+      if (!open.length || s.answered) continue; // answered by a reaction or reply: it holds no pick, but it is not open
+      const key = open.map((q) => repeatKey(q, s.card, s.channelId)).sort().join("|");
       if (!seen.has(key)) { seen.set(key, s.setId); continue; }
       this.sets.delete(s.setId);
       const c: ClosedSet = { ...closedFields(s), answered: false, closedAt: now, reason: "asked-again", edited: true };
@@ -950,6 +966,42 @@ export class AskStore {
     const closedIds = new Set([...closed, ...duplicates].map((c) => c.setId));
     const filled = [...filledById.values()].filter((f) => !closedIds.has(f.setId) && this.sets.has(f.setId));
     return { closed, duplicates, filled };
+  }
+
+  /**
+   * Card needsyou-catch-all-questions: the set's menus cannot be reached (channel gone, message deleted, send failed).
+   * The same set moves to `channelId`; the caller posts the returned questions and records them. In the same channel only
+   * questions without a message are posted again. Returns the question indexes and the old message ids, or null when the set is closed, answered or already posted again MAX_REPOSTS times.
+   */
+  rehome(setId: string, channelId: string): { set: AskSet; open: number[]; old: string[] } | null {
+    const s = this.sets.get(setId);
+    if (!s || s.answered || (s.reposts ?? 0) >= MAX_REPOSTS) return null;
+    const open = s.questions.flatMap((q, i) => (s.answers[q.id]?.length || s.responded?.[String(i)] || (s.channelId === channelId && s.messageIds?.[String(i)]) ? [] : [i]));
+    if (!open.length) return null;
+    const old = open.map((i) => s.messageIds?.[String(i)]).filter((x): x is string => !!x);
+    for (const i of open) delete s.messageIds?.[String(i)];
+    if (s.channelId !== channelId) { delete s.sourceId; delete s.relay; s.partIds = []; }
+    s.channelId = channelId;
+    this.save();
+    return { set: s, open, old };
+  }
+  /** The set's menus were posted again (a failed send does not count toward MAX_REPOSTS). */
+  countRepost(setId: string): void {
+    const s = this.sets.get(setId);
+    if (!s) return;
+    s.reposts = (s.reposts ?? 0) + 1;
+    this.save();
+  }
+
+  /** A menu message was deleted in Discord: the open question loses its message id, so the audit posts it again. */
+  dropMessage(messageId: string): string | null {
+    for (const s of this.sets.values())
+      for (const [qi, mid] of Object.entries(s.messageIds ?? {})) if (mid === messageId && !s.answered) {
+        delete s.messageIds![qi];
+        this.save();
+        return s.setId;
+      }
+    return null;
   }
 
   /** Expired sets whose menus still need the "⌛ Expired · 🔁 Ask again" edit. */
@@ -1063,16 +1115,19 @@ export class AskStore {
     // Keep owner-answered sets within REASK_WINDOW_MS (7d) so no-reask-answered and answeredQuestions never drop recent answers.
     const isOwnerAnswered = Boolean(c.answered && !c.cancelled && c.answerVia !== "auto");
     if (isOwnerAnswered && now - (c.answeredAt ?? c.closedAt) < REASK_WINDOW_MS) return true;
+    // Card needsyou-catch-all-questions: a question that ended without an answer stays traceable for 14 days.
+    if (!c.answered && !c.cancelled && now - c.closedAt < UNANSWERED_KEEP_MS) return true;
     return false;
   }
 
   private prune(now: number, saveOnChange = true): void {
     let changed = false;
     for (const [k, s] of this.sets)
-      if (now - s.createdAt > ASK_TTL_MS) {
+      // Card needsyou-catch-all-questions (owner 2026-12-23): an unanswered question never expires.
+      if (s.answered && now - (s.answeredAt ?? s.createdAt) > ASK_TTL_MS) {
         this.sets.delete(k);
         const status: AskStatus = s.answered ? (s.status ?? "answered") : "expired";
-        this.closed.set(k, { ...closedFields(s), status, closedAt: now, reason: "expired", edited: false });
+        this.closed.set(k, { ...closedFields(s), status, closedAt: now, reason: "closed", edited: true });
         changed = true;
         turboWarn(
           { file: FILE, line: 1061, fn: "AskStore.prune", channelId: s.channelId, cardId: s.card, label: "ask-expire" },

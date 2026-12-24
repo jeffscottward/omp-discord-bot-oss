@@ -51,6 +51,7 @@ SIDE = {"type": "model_usage", "provider": "openrouter", "model": "~typesafe/jev
 with tempfile.TemporaryDirectory() as d:
     root = os.path.join(d, "sessions")
     os.environ["FM_JOB_SESSIONS"] = root  # the job root (never the real ~/.omp/agent/sessions in tests)
+    O.DEFAULT_SPAWN_STATE = os.path.join(d, "spawn-state")  # never the live kill switches of this machine
     now_ms = int(time.time() * 1000)
     t0 = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(now_ms / 1000 - 3600))  # 60 min ago
     t1 = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(now_ms / 1000 - 600))

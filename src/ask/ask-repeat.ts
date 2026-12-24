@@ -4,9 +4,12 @@
  * Extracted from `src/ask.ts`. All public symbols remain re-exported from `src/ask.ts`.
  */
 import { GENERIC_QUESTION_ID, isOpenAnswer, leavesOpen, REASK_WINDOW_MS, saysNew, type AnsweredQuestion } from "./reask.ts";
-import type { AskQuestion, AskSet, ClosedSet } from "./ask-parse.ts";
+import { isAutoQuestion, type AskQuestion, type AskSet, type ClosedSet } from "./ask-parse.ts";
 
-export function repeatKey(q: AskQuestion, card?: string): string {
+export function repeatKey(q: AskQuestion, card?: string, channelId?: string): string {
+  // Card needsyou-catch-all-questions: a plain question without a card ("Should I go ahead?") means something else in each
+  // channel, so it repeats only within one.
+  if (!card && isAutoQuestion(q.id)) return `auto:${channelId ?? ""}:${q.id}`;
   // Card ask-answer-once: ids like "rebuild" repeat across unrelated cards, so an id is a key only within one card.
   if (card && q.id && !GENERIC_QUESTION_ID.test(q.id)) return `id:${card}:${q.id}`;
   return `q:${normQ(q.question)}`;
@@ -49,6 +52,11 @@ export function askedBack(c: Pick<ClosedSet, "answers" | "clarify">, q: AskQuest
   return a.length ? isOpenAnswer(a) : Boolean(c.clarify?.[q.id]);
 }
 
+/** An earlier answer to a plain question without a card ("Should I go ahead?") counts for a repeat only this long. */
+export const AUTO_ANSWER_MS = 10 * 60_000;
+export const staleAuto = (s: { card?: string; answeredAt?: number }, q: AskQuestion, at: number): boolean =>
+  !s.card && isAutoQuestion(q.id) && at - (s.answeredAt ?? 0) > AUTO_ANSWER_MS;
+
 /** Same question text, ignoring case, spaces and punctuation. */
 const normQ = (q: string) => q.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 /**
@@ -56,7 +64,7 @@ const normQ = (q: string) => q.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
  * Returns the questions to post and, for each dropped one, the open menu's message id (to link instead).
  */
 export type Repeated = { question: string; messageId?: string; channelId?: string; answered?: boolean; answer?: string[] };
-export function dropRepeatedQuestions(questions: AskQuestion[], open: AskSet[], answered: ClosedSet[] = [], card?: string): { keep: AskQuestion[]; repeated: Repeated[] } {
+export function dropRepeatedQuestions(questions: AskQuestion[], open: AskSet[], answered: ClosedSet[] = [], card?: string, channelId?: string, now = Date.now()): { keep: AskQuestion[]; repeated: Repeated[] } {
   type Hit = { messageId?: string; channelId: string; answer?: string[]; card?: string };
   const openQ = new Map<string, Hit[]>();
   const doneQ = new Map<string, Hit[]>();
@@ -70,21 +78,22 @@ export function dropRepeatedQuestions(questions: AskQuestion[], open: AskSet[], 
   // Owner 2026-11-10: match by stable card question id as well as by text (repeatKey), in any channel.
   // recordMessage keys messageIds by question index (card ux-one-menu-per-card review: the id key alone always missed).
   // Card ux-reask-loop-break: the "New question (not the earlier menu):" prefix stays in the text key (see repeatKey).
-  const keys = (q: AskQuestion, c?: string) => [normQ(q.question), repeatKey(q, c)];
+  const keys = (q: AskQuestion, c?: string, ch?: string) => (!c && isAutoQuestion(q.id) ? [repeatKey(q, c, ch)] : [normQ(q.question), repeatKey(q, c)]);
   // A question the owner only asked back about (card noreask-clarify) is still open: its follow-up menu posts.
-  for (const c of answered) for (const q of c.questions) if (!askedBack(c, q)) for (const k of keys(q, c.card)) add(doneQ, k, hit(c, q));
+  for (const c of answered) for (const q of c.questions) if (!askedBack(c, q) && !staleAuto(c, q, now)) for (const k of keys(q, c.card, c.channelId)) add(doneQ, k, hit(c, q));
   // Card ux-reask-loop-break: a question whose stored answer only asked back, deferred or complained posts fresh (its
   // menu holds an answer already, so a "⏳ Still waiting" link would point at nothing to tap).
   for (const s of open)
     for (const q of s.questions) {
       const a = s.answers[q.id];
       if (a?.length && isOpenAnswer(a)) continue;
-      for (const k of keys(q, s.card)) add(a?.length ? doneQ : openQ, k, hit(s, q));
+      if (s.answered && (askedBack(s, q) || staleAuto(s, q, now))) continue;
+      for (const k of keys(q, s.card, s.channelId)) add(a?.length || s.answered ? doneQ : openQ, k, hit(s, q));
     }
   const keep: AskQuestion[] = [];
   const repeated: Repeated[] = [];
   for (const q of questions) {
-    const ks = keys(q, card);
+    const ks = keys(q, card, channelId);
     const o = look(openQ, ks, card);
     // A marked-new question is never matched to an earlier answer (same rule as findAnswered); an open menu still links.
     const d = o || saysNew(q.question) ? undefined : look(doneQ, ks, card);

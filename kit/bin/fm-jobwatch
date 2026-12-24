@@ -729,6 +729,7 @@ def run_once(
                             {
                                 "channel": th_id,
                                 "text": healed_text,
+                                "status": True,
                             },
                         )
                         stack_notified = hc == 200

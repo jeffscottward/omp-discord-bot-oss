@@ -41,6 +41,8 @@ export interface Receipt {
   output?: string;
   detail: string;
   at: number;
+  /** The bot closed the request because its problem is over (card triage-approvals-close-when-over). */
+  withdrawn?: true;
 }
 
 const DIRS = ["pending", "claimed", "closed", "receipts", "posted"] as const;
@@ -176,8 +178,8 @@ export function listPosted(dir: string): Posted[] {
  * Cancel a pending entry (owner `!deny <id>`, the CLI, or expiry). Returns false when the entry was
  * already claimed by the approval tab (then it has started and cannot be cancelled).
  */
-export function cancelEntry(dir: string, id: string, status: "cancelled" | "expired" | "rejected" | "denied", detail: string): boolean {
+export function cancelEntry(dir: string, id: string, status: "cancelled" | "expired" | "rejected" | "denied", detail: string, withdrawn = false): boolean {
   if (!movePending(dir, id, "closed")) return false;
-  writeReceipt(dir, { id, status, detail, at: Date.now() });
+  writeReceipt(dir, { id, status, detail, at: Date.now(), ...(withdrawn ? { withdrawn } : {}) });
   return true;
 }

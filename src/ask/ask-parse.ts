@@ -8,6 +8,8 @@ import { shortAge } from "../providers/shortage.ts";
 export type AnswerVia = "pick" | "other" | "reply" | "text" | "reaction" | "stack-thread" | "late" | "voice" | "copy" | "auto";
 export const ANSWER_ECHO_MS = 5_000;
 export const COPY_WINDOW_MS = 30_000;
+/** A question the bot built from plain text (askgate.ts autoQuestionId). */
+export const isAutoQuestion = (id: string | undefined): boolean => !!id?.startsWith("auto-");
 
 export type AskStatus = "open" | "partial" | "answered" | "autoAnswered" | "cancelled" | "superseded" | "expired" | "closed";
 export interface AskQuestion {
@@ -60,6 +62,10 @@ export interface AskSet {
    * ✅, cancel). Kept when the set closes or expires; bot-made changes (copies, auto-answers) never set it.
    */
   ownerAt?: number;
+  /** Card needsyou-catch-all-questions: how often the bot posted this set again (AskStore.rehome). */
+  reposts?: number;
+  /** Asked in a trading channel (undefined: not known). */
+  trading?: boolean;
   /** Owner 2026-10-25 (card answered-clears-needs): the owner responded (any way), so the boards hide this set at once. */
   answered?: boolean;
   answeredAt?: number;

@@ -20,8 +20,10 @@ STATE = os.environ.get("FM_NEEDS_NTFY_STATE", os.path.join(HOME, ".local/state/o
 KEEP = 30 * 86400
 
 
-def needs_owner(i, ids):
-    return bool(fm_steps.needs_group(i, ids))
+def needs_owner(i, ids, pub=None):
+    """The bot's published list decides; a card that changed after it was written is checked with the same rule."""
+    listed = not pub or any(r.get("card") == i.get("id") and r.get("kind") == "card" for r in pub["rows"]) or (i.get("cts") or 0) > (pub.get("at") or 0)
+    return listed and bool(fm_steps.needs_group(i, ids))
 
 
 def key(i):
@@ -88,14 +90,18 @@ def format_card_summary(i):
 
 
 
-def plan(items, state, now, bot_sent=None, ids=None):
+def plan(items, state, now, bot_sent=None, ids=None, pub=None):
     """Returns (pushes, new_state). First run (no state) seeds without pushes. ids: live owner-step message ids."""
     ids = fm_steps.live_step_ids() if ids is None else ids
     seed = "seeded" not in state
     sent = {k: t for k, t in state.get("sent", {}).items() if now - t < KEEP}
     pushes = []
     for i in items:
-        if not needs_owner(i, ids):
+        if not needs_owner(i, ids, pub):
+            continue
+        # Card needsyou-catch-all-questions: the bot posts a menu for a step without one and pushes it itself. Push from here
+        # only when that did not happen within 15 min.
+        if not fm_steps.step_link(i, ids) and now - (i.get("cts") or 0) / 1000 < 900:
             continue
         k = key(i)
         if k in sent:
@@ -122,7 +128,7 @@ def main(dry):
             bot_sent = json.load(f)
     except Exception:
         bot_sent = {}
-    pushes, new = plan(items, state, now, bot_sent)
+    pushes, new = plan(items, state, now, bot_sent, pub=fm_steps.published())
     # Save before pushing: a slow or killed notifier never causes a repeat.
     if not dry:
         os.makedirs(os.path.dirname(STATE), exist_ok=True)

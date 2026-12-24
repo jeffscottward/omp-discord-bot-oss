@@ -112,11 +112,14 @@ else s "lib.serveFixture unit test" "node not installed"; fi
 echo "== smoke (scratch dashboard $FM)"
 t "fm find" sh -c "python3 '$KIT/bin/fm' find setup | grep -q finish-setup"
 t "fm get" sh -c "python3 '$KIT/bin/fm' get demo-job | grep -q '\"s\": \"running\"'"
-# Card needs-ntfy-live-step: fm needs applies the Needs-you gate (fm_steps.py). The fixture's blocked card links only a
-# plain src (no receipt mark), so it is left out; with q = an open asks.json menu it is listed. Uses a copy of the items.
+# Cards needs-ntfy-live-step + needsyou-catch-all-questions: fm needs applies the Needs-you gate (fm_steps.py). A blocked
+# card with a named owner step is listed; when the bot published that the step is done, it is left out. Uses a copy of the items.
 mkdir -p "$SCRATCH/bot"; cp "$FM/items.json" "$SCRATCH/needs-items.json"
 printf '{"sets":[{"setId":"s","channelId":"2","questions":[{"id":"x","question":"Q"}],"createdAt":0,"messageIds":{"0":"105"}}]}' > "$SCRATCH/bot/asks.json"
-t "fm needs leaves out a card without a live owner step" sh -c "! FM_ITEMS='$SCRATCH/needs-items.json' FM_BOT_STATE_DIR='$SCRATCH/bot' python3 '$KIT/bin/fm' needs | grep -q needs-your-step"
+t "fm needs lists a card with an owner step and no menu" sh -c "FM_ITEMS='$SCRATCH/needs-items.json' FM_BOT_STATE_DIR='$SCRATCH/bot' python3 '$KIT/bin/fm' needs | grep -q needs-your-step"
+printf '{"at":4102444800000,"ids":[],"done":["needs-your-step"],"rows":[]}' > "$SCRATCH/bot/needs-you-steps.json"
+t "fm needs leaves out a card whose owner step is done" sh -c "! FM_ITEMS='$SCRATCH/needs-items.json' FM_BOT_STATE_DIR='$SCRATCH/bot' python3 '$KIT/bin/fm' needs | grep -q needs-your-step"
+rm -f "$SCRATCH/bot/needs-you-steps.json"
 t "fm needs" sh -c "FM_ITEMS='$SCRATCH/needs-items.json' python3 '$KIT/bin/fm' q needs-your-step https://discord.com/channels/1/2/105 >/dev/null && FM_ITEMS='$SCRATCH/needs-items.json' FM_BOT_STATE_DIR='$SCRATCH/bot' python3 '$KIT/bin/fm' needs | grep -q needs-your-step"
 t "fm set" sh -c "FM_BY=kit-test python3 '$KIT/bin/fm' set plain-progress done 'smoke test' && python3 '$KIT/bin/fm' get plain-progress | grep -q '\"by\": \"kit-test\"'"
 mkdir -p "$SCRATCH/fakegh"; printf '#!/bin/sh\necho "{\\"state\\":\\"MERGED\\",\\"mergedAt\\":\\"t\\",\\"mergeCommit\\":{\\"oid\\":\\"abcdef1\\"}}"\n' > "$SCRATCH/fakegh/gh"; chmod +x "$SCRATCH/fakegh/gh"

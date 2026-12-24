@@ -162,6 +162,8 @@ beforeAll(async () => {
     if (p === "/consoleerr/") return send(200, v2Html({ consoleError: true }));
     if (p === "/bad-back-href/") return send(200, v2Html({ backHref: "/wrong/" }));
     if (p === "/bad-back-hidden/") return send(200, v2Html({ backHidden: true }));
+    // A real delay: Chrome's navigation limit runs in another process, so fake timers do not reach it.
+    if (p === "/slow/") return void setTimeout(() => send(200, v2Html()), 2000);
     if (p === "/offline/") return send(200, v2Html({ status: "Updated now · offline, retrying" }));
     if (p === "/empty/") return send(200, v2Html({ cardsMode: "empty" }));
     if (p === "/invalid-row/") return send(200, v2Html({ cardsMode: "invalid-row" }));
@@ -190,8 +192,9 @@ async function runSmoke(args: string[], extraEnv: Record<string, string> = {}) {
   const e: Record<string, string> = {
     ...(process.env as Record<string, string>),
     PUPPETEER_CORE,
-    FM_V2_WAIT_MS: "1500",
-    FM_V2_CARDS_MS: "1000",
+    // Long enough for a busy CI runner. A test whose page never gets ready passes a short wait itself.
+    FM_V2_WAIT_MS: "15000",
+    FM_V2_CARDS_MS: "10000",
     ...extraEnv,
   };
   if (!("BASE" in extraEnv)) delete e.BASE;
@@ -265,9 +268,15 @@ describe("kit/dashboard/tests/v2-smoke.cjs (card firstmate-tests-v2-smoke)", () 
     const t0 = Date.now();
     const r = await runSmoke([`${baseOrigin}/v1-revert/`], { FM_V2_WAIT_MS: "30000" });
     expect(r.code, r.out + r.err).toBe(1);
-    expect(Date.now() - t0).toBeLessThan(5000);
+    expect(Date.now() - t0).toBeLessThan(15000);
     expect(r.json?.pass).toBe(false);
     expect(r.json?.error).toContain("missing #back-v1");
+  });
+
+  test("a page that loads slower than the readiness wait still passes", async () => {
+    const r = await runSmoke([`${baseOrigin}/slow/`], { FM_V2_WAIT_MS: "1500" });
+    expect(r.code, r.out + r.err).toBe(0);
+    expect(r.json?.pass).toBe(true);
   });
 
   test("non-200 HTTP status fails fast with exit 1", async () => {
@@ -309,17 +318,17 @@ describe("kit/dashboard/tests/v2-smoke.cjs (card firstmate-tests-v2-smoke)", () 
   });
 
   test("offline status and non-v2 title fail", async () => {
-    const rOff = await runSmoke([`${baseOrigin}/offline/`]);
+    const rOff = await runSmoke([`${baseOrigin}/offline/`], { FM_V2_WAIT_MS: "1500" });
     expect(rOff.code, rOff.out + rOff.err).toBe(1);
     expect(rOff.json?.pass).toBe(false);
 
-    const rTitle = await runSmoke([`${baseOrigin}/bad-title/`]);
+    const rTitle = await runSmoke([`${baseOrigin}/bad-title/`], { FM_V2_WAIT_MS: "1500" });
     expect(rTitle.code, rTitle.out + rTitle.err).toBe(1);
     expect(rTitle.json?.pass).toBe(false);
   });
 
   test("empty board (0 cards) and invalid card row fail", async () => {
-    const rEmpty = await runSmoke([`${baseOrigin}/empty/`]);
+    const rEmpty = await runSmoke([`${baseOrigin}/empty/`], { FM_V2_CARDS_MS: "1000" });
     expect(rEmpty.code, rEmpty.out + rEmpty.err).toBe(1);
     expect(rEmpty.json?.pass).toBe(false);
     expect(rEmpty.json?.sections).toBe(0);

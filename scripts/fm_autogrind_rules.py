@@ -16,6 +16,7 @@ import fm_disk
 import fm_flow
 from fm_autogrind_template import strip_template_text
 import fm_gates
+import fm_host_steps
 import fm_releasable
 import fm_release_store
 import fm_start_policy
@@ -844,7 +845,22 @@ def skip_reason(c, ctx, *, deps):
     rec_iso_hit = (getattr(deps, "fm_gates", fm_gates).receipt_needs_isolate_off(active_iso_rec)
                    and bool(_hit(ctx, getattr(deps, "fm_gates", fm_gates).RECEIPT_ISOLATE_OFF_RE,
                                  getattr(deps, "fm_gates", fm_gates)._SINGLE_QUOTED_RE.sub(" ¦ ", str(active_iso_rec.get("summary") or ""))) or True))
-    if not ro and (_hit(ctx, ISOLATE_OFF_NOTE, iso_note)
+    # Card autodecide-routine-sandbox-release (owner 2026-12-23): host code decides and does a routine step (fm_host_steps).
+    # The job itself always starts in the plain sandbox, so a done step gives it no access; it only ends the hold that
+    # waited for that step. A receipt that is newer than the step asks for something else and holds the card again.
+    hs_state, hs_rec = getattr(deps, "fm_host_steps", fm_host_steps).step_state(c)
+    if hs_state == "pending" and not ro and not elevated and _gate(ctx, "host-step"):
+        return getattr(deps, "fm_host_steps", fm_host_steps).HOLD
+    hs_fresh = hs_state == "done" and (deps._valid_ts_ms(active_iso_rec) if active_iso_rec else 0) <= float(hs_rec.get("at") or 0) * 1000
+    hs_why = "" if hs_state not in ("owner", "failed", "undone", "invalid") or elevated else (
+        str(hs_rec.get("why") or "it is not routine") if hs_state == "owner"
+        else f"its step on the rig did not go through: {hs_rec.get('why') or hs_state}")
+    # A service-deploy or ingest-install card asks with its own release menu below (that pick is wired to its profile).
+    if hs_why and not ro and str(c.get("risk") or "").strip().lower() not in getattr(deps, "fm_gates", fm_gates).ELEVATED and _gate(ctx, "isolate-off"):
+        return f"needs your yes: {hs_why}"
+    # "Nothing to do" is no step, so it ends no hold; a release wait ends only with the deploy that the card names.
+    hs_done = hs_fresh and getattr(deps, "fm_host_steps", fm_host_steps).deploys_card(c, hs_rec)
+    if not ro and not (hs_fresh and not hs_rec.get("noop")) and (_hit(ctx, ISOLATE_OFF_NOTE, iso_note)
                    or (not elevated and _hit(ctx, HOST_ONLY_RIGNEED, str(c.get("rigNeed") or "")))
                    or _hit(ctx, HOST_ONLY_TITLE, str(c.get("t") or ""))
                    or (not elevated and _hit(ctx, deps.AGENT_STEP_JOB_SANDBOX, iso_note))
@@ -944,7 +960,9 @@ def skip_reason(c, ctx, *, deps):
     # Card bwrap-elevated-profile-release-store: a sandboxed job can write the card fields (items.json), so the release
     # also needs the host-only record (fm_release_store, written by host `fm field`); fields alone start nothing.
     svc_rec = getattr(deps, "fm_release_store", fm_release_store).card_profile_released(c, "service-deploy")  # the autostart FIELD + the record
-    if declared == "service-deploy" and not svc_rec and _gate(ctx, "svc-release"):
+    if declared == "service-deploy" and not svc_rec and not hs_done and _gate(ctx, "svc-release"):
+        if hs_why and isinstance(ctx.get("explain"), dict):
+            ctx["explain"]["hit"] = hs_why
         return "service deploy waits for the owner's release (autostart)" if not auto_ok else \
             "service deploy waits: autostart has no host release record (FIRSTMATE: fm field <id> autostart 1 on the host)"
     # Owner 2026-11-26 (card fm-isolate-rig-ingest-profile, https://discord.com/channels/1450000000012582912/1450000001098907648/1450000001103101952):
@@ -965,12 +983,12 @@ def skip_reason(c, ctx, *, deps):
     waived = ctx.get("waive") or ()
     service = declared == "service-deploy" and svc_rec
     ingest = declared == "ingest-install" and ingest_ok
-    service_peeled = declared == "service-deploy" and (svc_rec or "svc-release" in waived)
+    service_peeled = declared == "service-deploy" and (svc_rec or hs_done or "svc-release" in waived)
     ingest_peeled = declared == "ingest-install" and (ingest_ok or "ingest-release" in waived)
     svc_now = ctx.get("nowDt")
     if svc_now is None and ctx.get("now"):
         svc_now = ctx["now"] / 1000
-    if service_peeled and not deps.service_start_ok(svc_now) and _gate(ctx, "svc-window"):
+    if service_peeled and (svc_rec or not hs_done) and not deps.service_start_ok(svc_now) and _gate(ctx, "svc-window"):
         return "service deploy starts only after the close until 04:00 ET or on days the market is closed (owner 11-16: no deploy in market hours)"
     trusted = (declared in ("code", "research") or service or ingest) and auto_ok
     raw = text + " " + clean_note + "\n" + clean_task

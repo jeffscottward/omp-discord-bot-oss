@@ -197,7 +197,7 @@ export type LiveJob = { id: number; title: string; channelId: string; link?: str
 export type DoneJob = { id: number; title: string; channelId: string; link?: string; state: FinalJobState; at: number; stack?: string };
 
 export type FmCardAnswer = { ts?: string; tsMs?: number; summary?: string; links?: string[]; artifacts?: string[]; verified?: string; pane?: string };
-export type FmCard = { id: string; action?: string; t?: string; area?: string; s?: string; q?: string; src?: string; job?: string | string[]; cts?: number | string; stack?: string; blockedBy?: string | string[]; blocks?: string | string[]; ext?: string; until?: string; gate?: unknown; risk?: string; window?: string; owner?: unknown; queued?: unknown; l?: string; n?: string; beat?: unknown; beatNote?: string; answers?: FmCardAnswer[] };
+export type FmCard = { id: string; action?: string; t?: string; area?: string; s?: string; q?: string; src?: string; job?: string | string[]; cts?: number | string; doneAt?: number; stack?: string; blockedBy?: string | string[]; blocks?: string | string[]; ext?: string; until?: string; gate?: unknown; risk?: string; window?: string; owner?: unknown; queued?: unknown; l?: string; n?: string; beat?: unknown; beatNote?: string; answers?: FmCardAnswer[] };
 
 /**
  * Card job-title-follows-answer (owner 2026-10-29): the "now doing" line of a running card. The worker's latest

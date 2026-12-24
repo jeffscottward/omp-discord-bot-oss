@@ -33,12 +33,12 @@ t2("AskStore persists pending sets across a restart", () => {
     rm3(dir, { recursive: true, force: true });
   }
 });
-t2("AskStore drops expired sets on load", () => {
+t2("AskStore keeps old unanswered sets on load (card needsyou-catch-all-questions)", () => {
   const dir = mk3(j3(td3(), "asks-"));
   try {
     const old = Date.now() - TTL3 - 1000;
     const set = new AS3(dir, old).create("c", [{ id: "a", question: "A?", options: ["x", "y"], multi: false }], old);
-    e2(new AS3(dir).question(AS3.customId(set.setId, 0))).toBeNull();
+    e2(new AS3(dir).question(AS3.customId(set.setId, 0))).not.toBeNull();
   } finally {
     rm3(dir, { recursive: true, force: true });
   }

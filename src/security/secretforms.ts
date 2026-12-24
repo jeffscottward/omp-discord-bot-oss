@@ -7,7 +7,8 @@
  */
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 
-export type SecretForm = { channelId: string; messageId: string };
+/** `name`, `card`: secret forms only (not copy pages), so a form lost by a restart is asked again. */
+export type SecretForm = { channelId: string; messageId: string; name?: string; card?: string };
 
 /** The state file keeps only the newest entries. */
 export const SECRET_FORMS_CAP = 200;

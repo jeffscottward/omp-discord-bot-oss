@@ -131,7 +131,7 @@ runs the root package.json "prepare" script once and reports whether the hooks a
                                                         (FM_SPAWN_CACHE_FRESH_S); never the main checkout or a symlink.
 
 Env (tests): FM_SPAWN_HERDR, FM_SPAWN_FM, FM_SPAWN_TABWATCH (binaries), FM_SPAWN_STATE (state dir), FM_SPAWN_OMP_WAIT_S,
-FM_SPAWN_FAST, FM_SPAWN_MAX_TABS, FM_SPAWN_MAX_WORKSPACES, FM_SPAWN_WALL_ALERT_S, FM_SPAWN_AGENTS (bot agents.json), FM_SPAWN_POST_URL (bot /post),
+FM_SPAWN_AGENT_WAIT_S, FM_SPAWN_PROMPT_WAIT_S, FM_SPAWN_FAST, FM_SPAWN_MAX_TABS, FM_SPAWN_MAX_WORKSPACES, FM_SPAWN_WALL_ALERT_S, FM_SPAWN_AGENTS (bot agents.json), FM_SPAWN_POST_URL (bot /post),
 FM_SPAWN_CHANNEL_WAIT_S (channel wait; 0 = no waiter), FM_SPAWN_STACKJOB_URL (bot /stack-job),
 FM_SPAWN_FALLBACK_DELAYS (retry delays, s), FM_SPAWN_NOTIFY (omp-notify), OMP_BOT_STACKS (stack catalog).
 FM_SPAWN_CAPS (stack-caps.json), FM_SPAWN_RUNNING / FM_SPAWN_RECEIPTS (default: next to FM_SPAWN_ITEMS),
@@ -1182,6 +1182,8 @@ def spawn(args):
         if not ok:
             log(f"FAILED: OMP did not start in {pane} ({args.label}); tab {tab} left open")
             sys.exit(f"fm-spawn: OMP did not start in pane {pane} within {OMP_WAIT_S} s (tab {tab} left open)")
+        if not wait_agent(pane):
+            log(f"WARN: Herdr has no agent for {pane} after {AGENT_WAIT_S:g} s")
         time.sleep(3 * PAUSE)  # let the OMP editor take input
     msg = f"Read {task} and do the task."
     if fresh_info:
@@ -1224,6 +1226,9 @@ def spawn(args):
     msg += " For engineering work follow ~/Documents/reports/web/firstmate/flow.md."
     msg += (f" Time budget: 4 h wall-clock max; if stuck, file fm receipt {args.card} blocked before hitting it."
             if args.card else " Time budget: 4 h wall-clock max; file a blocked receipt before hitting it if stuck.")
+    if args.card and iso_profile != "off" and not boat_env and not mac_overflow:
+        import fm_host_steps
+        msg += fm_host_steps.job_hint(args.card)
     # Card backlog-burndown-autodecide (owner 2026-11-20; AGENTS.md "Fix on the spot"): fewer follow-up cards.
     msg += (" Fix bugs and gaps you find on the spot inside this job's scope (own commit, same gates); file a follow-up"
             " card only when the fix needs an owner gate, is destructive, touches files another job claimed, lives in"
@@ -1241,18 +1246,21 @@ def spawn(args):
         if args.card and _card_is_done(args.card):
             _abort_started_moved(args, tab, pane, p=p, wt_created=wt_created)
             return EXIT_MOVED
-        herdr("agent", "prompt", pane, msg)
-        if not prompt_started(pane, msg):
+        try:
+            why = send_prompt(pane, msg) or ("" if prompt_started(pane, msg) else "the agent did not start the prompt")
+        except subprocess.TimeoutExpired as e:  # it may have gone in: fm-autoclear or fm-audit moves the card on
+            why = f"herdr {' '.join(e.cmd[1:3])} timed out"
+        if why:
             if args.card:
                 r_set = run([FM, "set", args.card, "partial",
-                             f"[prompt not submitted; needs check] fm-spawn: tab {args.label} ({pane})",
+                             f"[prompt not submitted; needs check] fm-spawn: tab {args.label} ({pane}): {why}",
                              "--from", OPEN_STATES], check=False)
                 if r_set.returncode == EXIT_MOVED:
                     _abort_started_moved(args, tab, pane, p=p, wt_created=wt_created)
                     return EXIT_MOVED
                 run([FM, "field", args.card, "job", pane, "--from", OPEN_STATES], check=False)
-            log(f"FAILED: prompt not submitted in {pane} ({args.label}); tab {tab} left open")
-            sys.exit(f"fm-spawn: the agent in pane {pane} did not start the prompt (tab {tab} left open)")
+            log(f"FAILED: prompt not submitted in {pane} ({args.label}): {why}; tab {tab} left open")
+            sys.exit(f"fm-spawn: prompt not submitted in pane {pane}: {why} (tab {tab} left open)")
     if args.card:
         r_job = run([FM, "field", args.card, "job", pane, "--from", OPEN_STATES], check=False)
         if r_job.returncode == EXIT_MOVED:
@@ -1306,6 +1314,28 @@ def spawn(args):
 
 PROMPT_WAIT_S = float(os.environ.get("FM_SPAWN_PROMPT_WAIT_S") or 60)
 
+AGENT_WAIT_S = float(os.environ.get("FM_SPAWN_AGENT_WAIT_S") or 45)
+
+def wait_agent(pane):
+    """Card fm-spawn-prompt-agent-race: OMP's session_start hook registers the agent in Herdr, on a loaded rig long after
+    the omp process shows; a prompt sent before that fails with agent_not_found."""
+    deadline = time.time() + AGENT_WAIT_S
+    while time.time() < deadline:
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            if "result" in herdr("agent", "get", pane, check=False):
+                return True
+        time.sleep(PAUSE)
+    return False
+
+def send_prompt(pane, msg):
+    """Send the prompt once. Returns "" when Herdr took it, else Herdr's error code; the caller never repeats it."""
+    r = run([HERDR, "agent", "prompt", pane, msg], check=False)
+    if r.returncode == 0:
+        return ""
+    err = (r.stderr or r.stdout).strip()
+    code = re.search(r'"code":\s*"(\w+)"', err)
+    return code.group(1) if code else err[:200] or f"herdr exit {r.returncode}"
+
 def agent_started(pane):
     """The pane's agent took the prompt: Herdr shows it working/blocked (or the OMP spinner), or its OMP session
     .jsonl exists and is not empty (card fm-spawn-prompt-verify)."""
@@ -1318,26 +1348,25 @@ def agent_started(pane):
 def wait_started(pane):
     deadline = time.time() + PROMPT_WAIT_S
     while True:
-        if agent_started(pane):
-            return True
+        with contextlib.suppress(subprocess.TimeoutExpired):  # a hung `pane get` is no answer: ask again
+            if agent_started(pane):
+                return True
         if time.time() >= deadline:
             return False
         time.sleep(2 * PAUSE)
 
 def prompt_started(pane, msg):
-    """Poll until the agent works on the prompt; else retry once: Enter only when the text still sits in the
-    editor (the 2026-11-02 loss: text typed, Enter lost), else send the prompt again. Then poll again."""
+    """Poll until the agent works on the prompt. When the text still sits in the editor (the 2026-11-02 loss: text
+    typed, Enter lost), press Enter once and poll again. The prompt itself is never sent a second time."""
     if wait_started(pane):
         return True
     screen = run([HERDR, "pane", "read", pane, "--source", "recent-unwrapped"], check=False).stdout or ""
-    probe = msg[:40]
-    # OMP shows a long paste (>1000 chars / >10 lines) only as a "[Paste #N, X chars]" placeholder
-    if (probe and probe in screen.replace("\n", "")) or re.search(r"\[Paste #\d+", screen):
-        log(f"prompt text still in the editor of {pane}; sending Enter")
-        herdr("pane", "send-keys", pane, "enter", check=False)
-    else:
-        log(f"agent in {pane} did not start; sending the prompt again")
-        herdr("agent", "prompt", pane, msg, check=False)
+    screen, text = (re.sub(r"\s+", "", s) for s in (screen, msg))  # the editor wraps and indents the text
+    # The editor shows only the end of a long text, or a "[Paste #N, X chars]" placeholder (>1000 chars / >10 lines)
+    if not (text[:40] in screen or text[-40:] in screen or re.search(r"\[Paste#\d+", screen)):
+        return False
+    log(f"prompt text still in the editor of {pane}; sending Enter")
+    herdr("pane", "send-keys", pane, "enter", check=False)
     return wait_started(pane)
 
 ASKS = os.environ.get("FM_SPAWN_ASKS") or os.path.join(HOME, ".local/share/omp-discord-bot/asks.json")

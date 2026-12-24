@@ -1,4 +1,5 @@
 import { isUndatedGate, untilHolds } from "./blockers.ts";
+import { openCardStep } from "./needsyou.ts";
 // Card sweep (owner 2026-10-22: "do a sweep on the cards as well, not just the channels. Each time you do
 // the sweep on the channels"). Runs inside scripts/channel-cleanup.ts after the channel step.
 // 1. Discord question cards: a bot menu message (custom_id `ask:<set>:…`) whose set is no longer open in the
@@ -57,6 +58,7 @@ export function staleCards(cards: Card[], channelState: (id: string) => ChannelS
   for (const c of cards) {
     if (!SWEEP_STATES[c.s ?? ""] || untilHolds(c.until) || isUndatedGate(c) || held.has(c.id)) continue; // active time gates and undated gate cards stay untouched
     if (c.n?.startsWith("🧹")) continue; // already flagged once
+    if (openCardStep(c)) continue; // card needsyou-catch-all-questions: an open owner step stays; the bot posts its menu
     const q = discordLink(c.q);
     const src = discordLink(c.src);
     const chans = [q?.channel, src?.channel].filter((x): x is string => !!x);

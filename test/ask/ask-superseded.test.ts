@@ -143,12 +143,12 @@ describe("sameDecision guards", () => {
 });
 
 describe("Needs you: the superseded menu leaves the board and the audit closes it in one pass", () => {
-  test("openMenus puts it in stale with reason answered", () => {
-    const chans = new Map<string, ChanInfo>([[glen.open.channelId, { name: "🧑‍💻-example-org", archived: false, trading: false, liveJob: true }]]);
-    const stale: MenuRow[] = [];
-    const rows = openMenus([glen.open], [card("running")], chans, "1", new Set(), Date.now(), stale, new Set(["mwo9zb874"]));
+  test("openMenus reports it as answered", () => {
+    const chans = new Map<string, ChanInfo>([[glen.open.channelId, { name: "🧑‍💻-example-org", archived: false, trading: false }]]);
+    const found = { answered: new Set<string>(), unreachable: new Set<string>() };
+    const rows = openMenus([glen.open], [card("running")], chans, "1", new Set(), Date.now(), new Set(["mwo9zb874"]), found);
     expect(rows).toEqual([]);
-    expect(stale.map((m) => [m.key, m.reason])).toEqual([["mwo9zb874/dbaccess", "answered"]]);
+    expect([...found.answered]).toEqual(["mwo9zb874"]);
     // Without the superseded mark the running card keeps it live (owner 2026-11-10, card open-question-needsyou).
     expect(openMenus([glen.open], [card("running")], chans, "1").map((m) => m.key)).toEqual(["mwo9zb874/dbaccess"]);
   });
@@ -159,18 +159,18 @@ describe("Needs you: the superseded menu leaves the board and the audit closes i
     writeFileSync(asksFile, JSON.stringify({ sets: [glen.open, payoff.open], closed: [{ ...glen.answered, closedAt: glen.answered.answeredAt }, { ...payoff.answered, closedAt: payoff.answered.answeredAt }] }));
     const itemsFile = join(dir, "items.json");
     writeFileSync(itemsFile, JSON.stringify({ items: [card("running", { job: "wB:p1" }), { id: "vertex-merge-p1-6-payoff-lab", s: "running" }] }));
-    const live: ChanInfo = { name: "job", archived: false, trading: false, liveJob: true };
-    const stale: MenuRow[] = [];
-    const rows = await loadOpenMenus({ asksFile, chanInfo: async () => live, guildId: "1" }, JSON.parse(readFileSync(itemsFile, "utf8")).items, stale);
+    const live: ChanInfo = { name: "job", archived: false, trading: false };
+    const found = { answered: new Set<string>(), unreachable: new Set<string>() };
+    const rows = await loadOpenMenus({ asksFile, chanInfo: async () => live, guildId: "1" }, JSON.parse(readFileSync(itemsFile, "utf8")).items, found);
     expect(rows.map((m) => m.key)).toEqual([`mwn5k2gp4/${payoff.open.questions[0]!.id}`]);
-    expect(stale.map((m) => [m.key.split("/")[0], m.reason])).toEqual([["mwo9zb874", "answered"]]);
+    expect([...found.answered]).toEqual(["mwo9zb874"]);
 
-    const closed: [string[], string | undefined][] = [];
+    const closed: string[][] = [];
     const ch = { send: async (o: { content: string }) => ({ id: "1", content: o.content, author: { id: "bot" }, edit: async () => {}, delete: async () => {} }), messages: { fetch: async () => new Map() } };
     const board = new NeedsYouBoard({ getChannel: async () => ch as never, botId: () => "bot", itemsFile, stateFile: join(dir, "s.json"), dash: "https://dash", log: () => {}, now: () => Date.now(),
-      alerts: false, alertsOnly: true, asksFile, chanInfo: async () => live, guildId: "1", closeMenus: async (ids, reason) => (closed.push([ids, reason]), ids) });
+      alerts: false, alertsOnly: true, asksFile, chanInfo: async () => live, guildId: "1", closeMenus: async (ids) => (closed.push(ids), ids) });
     await board.refresh();
-    expect(closed).toEqual([[["mwo9zb874"], "answered"]]);
+    expect(closed).toEqual([["mwo9zb874"]]);
   });
 });
 

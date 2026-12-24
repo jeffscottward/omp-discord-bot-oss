@@ -77,9 +77,9 @@ def q_warning(url):
     m = MSG.match(url or "")
     if not m or m.group(1) in live_step_ids(union=True):
         return ""
-    return (f"⚠️ {url} is no live owner step (no open ask menu, Approve request or secret drop): the card does NOT "
-            "show in Needs you, and fm-autoclear moves a waiting/open card with it to 🔧 needs a check after 10 min. "
-            "Post the question as an ask block (bot /post) and fm q the menu message.")
+    return (f"⚠️ {url} is no live owner step (no open ask menu, Approve request or secret drop), so the card's row opens "
+            "no buttons. Post the question as an ask block (bot /post) and fm q the menu message; for a card with an --action "
+            "the bot posts a basic menu itself.")
 
 
 def live_q(q, ids):
@@ -255,16 +255,60 @@ def receipt_src(it, ids):
             and not any(re.match(r"(?i)(ext|time):", str(b)) for b in blockers))
 
 
+# The generated actions that only point at a menu or message name no step of their own (src/board/needsyou.ts MENU_ONLY_STEP).
+MENU_ONLY_STEP = re.compile(r"(?i)^\s*(?:answer the (?:open question|decision|discord(?: [\w-]+)?) menu(?: (?:\(link\)|in firstmate|for [\w-]+))?"
+                            r"|read the linked message and reply(?: in discord)?)\s*\.?\s*$")
+
+
+def _step_done(it):
+    """The bot found that the owner did or answered this step (needs-you-steps.json `done`), and the card did not change since."""
+    d = _load(os.path.join(bot_state_dir(), "needs-you-steps.json"))
+    return isinstance(d, dict) and it.get("id") in (d.get("done") or []) and (it.get("cts") or 0) <= (d.get("at") or 0)
+
+
+def open_card_step(it):
+    """Card needsyou-catch-all-questions (owner 2026-12-23): the card names a step only the owner can do and it is still
+    open, with or without a live menu. Same rule as src/board/needsyou.ts openCardStep. The bot posts the menu; no rule
+    or sweep may take such a card out of its owner state or drop its action."""
+    action, s = str(it.get("action") or "").strip(), it.get("s")
+    if not action or it.get("queued") or MENU_ONLY_STEP.search(action) or AGENT_STEP.search(it.get("n") or ""):
+        return False
+    blockers = it.get("blockedBy") or []
+    if s == "blocked":  # a card that waits on another open card is listed through that card
+        if it.get("ext") or any(re.match(r"(?i)(ext|time):", str(b)) for b in (blockers if isinstance(blockers, list) else [blockers])):
+            return False
+    elif s not in ("waiting", "open"):
+        return False
+    return not _step_done(it)
+
+
+def before_until(it, now=None):
+    """A future `until`: not the owner's turn yet."""
+    from datetime import datetime, timezone
+    try:
+        t = datetime.fromisoformat(str(it.get("until") or "").strip().replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
+    return t.timestamp() > (time.time() if now is None else now)
+
+
 def needs_group(it, ids):
-    """Mirror of needsYouGroup: waiting/open/blocked when the card has a live owner step, else None."""
-    s, queued = it.get("s"), it.get("queued")
-    if s == "blocked" and not queued and (live_q(it.get("q"), ids) or receipt_src(it, ids)):
-        return "blocked"
-    if not str(it.get("action") or "").strip() or queued:
+    """Mirror of needsYouGroup: waiting/open/blocked when the owner has an open step on the card, else None."""
+    s = it.get("s")
+    if s not in OWNER_STATES or it.get("queued"):
         return None
-    if s in ("waiting", "open"):
-        return s if live_q(it.get("q"), ids) else None
-    return None
+    if live_q(it.get("q"), ids) and (s == "blocked" or str(it.get("action") or "").strip()) or s == "blocked" and receipt_src(it, ids):
+        return s
+    return s if open_card_step(it) and not before_until(it) else None
+
+
+def published():
+    """The list the bot shows on Needs you: {"at": ms, "rows": [{key, kind, label, link, createdAt, card?, group?}]}, or None
+    when this bot never published one. An old list stays valid while the bot is down (no question is lost)."""
+    d = _load(os.path.join(bot_state_dir(), "needs-you-steps.json"))
+    return d if isinstance(d, dict) and isinstance(d.get("rows"), list) else None
 
 
 def step_link(it, ids):

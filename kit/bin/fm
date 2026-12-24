@@ -21,7 +21,8 @@
                                 more, so fm also removes <id> (or its title) from every other card's blockedBy and
                                 adds "[parked blocker removed: <id>]" to that card's note. A gate card (field gate or a
                                 title "Gate: …") keeps its links: cards wait behind it on purpose.
-  fm add <id> <status> <area> <title> [--q url|--src url] [--risk R] [-- note]  add a new item (R: see risk below)
+  fm add <id> <status> <area> <title> [--q url|--src url] [--risk R] [--tag T[,T]] [-- note]  add a new item (R: see risk below)
+                                --tag writes the tags with the card (owner errand: --tag owner-manual --action "<step>", no --q needed)
                                 From a job pane without --src: needs --why-not-fixed "<kind>: <why>" (kind owner-gate|
                                 destructive|claimed|too-large|other-repo; AGENTS.md "Fix on the spot"); fm writes foundBy,
                                 prints similar open cards and logs ~/.local/state/fm/found-by.jsonl. FM_FOUND_BY_GUARD=0 = off
@@ -366,6 +367,7 @@ FIELDS = {"job", "l", "auto", "src", "task", "owner", "blockedBy", "blocks", "qu
           "triesFrom",  # triesFrom: epoch ms; fm-autogrind counts starts after it (post-review M2, card fm-stuck-states-post-review)
           "autostart",  # autostart: 1 = release (owner, or an agent decision with a 🤖 line); fm-autogrind ignores "paused" text and trading-stack holds (card autogrind-starve-1116; park notes hold only for owner gates since 2026-11-20)
           "ownerApproval",  # ownerApproval: "<time> owner via trace page: <gates>" = the owner's ▶️ Start anyway press (card trace-start-owner-gate); a record only, never a waiver
+          "hostStep",  # hostStep: one step on the rig that a sandboxed job cannot do; host code checks and does it (scripts/fm_host_steps.py)
           "risk",  # risk: code|research|service-deploy|ingest-install|kb-build|orders|arming|engine-deploy|secrets|destructive|risk-settings|money|paid-cost|unknown
           "riskBy", "riskSrc",  # who set risk (fm writes them with risk; card fm-stuck-states-forensic)
           "until",  # until: ISO date/date-time; holds the card until then (fm_gates.until_active; card fm-stuck-states-forensic)
@@ -1794,9 +1796,16 @@ elif cmd == "needs":
     sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
     import fm_steps
     ids = fm_steps.live_step_ids()
+    pub = fm_steps.published() or {}
+    shown = {r.get("card") for r in pub.get("rows") or [] if r.get("kind") == "card"}
     for i in load()["items"]:
-        if fm_steps.needs_group(i, ids):
+        # The bot's list decides; a card that changed after the list was written is checked with the same rule here.
+        if fm_steps.needs_group(i, ids) and (not pub or i.get("id") in shown or (i.get("cts") or 0) > (pub.get("at") or 0)):
             print(f"{i.get('id', '?')} | {i['s']} | {i['t'][:80]}")
+    # Card needsyou-catch-all-questions: questions without a card (menus, Approve, secret forms, sign-ins, pane questions).
+    for r in pub.get("rows") or []:
+        if r.get("kind") != "card":
+            print(f"{r.get('card') or '-'} | {r.get('kind')} | {str(r.get('label') or '')[:80]} | {r.get('link') or ''}")
 elif cmd == "set" and len(a) >= 3 and a[2] in STATUSES:
     if REOPEN and a[2] == "done":
         sys.exit("--reopen cannot be used when setting a card to done")
@@ -1883,14 +1892,17 @@ elif cmd == "set" and len(a) >= 3 and a[2] in STATUSES:
         # Guards apply only to a real state change, so note rewrites (fm-autoclear R5-R7) still work.
         if a[2] == "open" and it.get("s") != "open" and not it.get("q"):
             sys.exit("open = an unanswered owner question: set its link first with fm q <id> <discord-url>")
-        if a[2] == "waiting" and it.get("s") != "waiting" and not it.get("q"):
+        # Card autoclear-errand-no-gate-menu: an owner errand needs no link; the bot posts its step menu and links it.
+        errand = fm_gates.is_errand_step(it)
+        if a[2] == "waiting" and it.get("s") != "waiting" and not it.get("q") and not errand:
             sys.exit("waiting = an owner action: it needs a menu or Approve button. Post an ask block (bot /post) and set fm q <id> <menu message url> first")
         if a[2] in ("waiting", "open") and not (action or str(it.get("action") or "").strip()):
             sys.exit(f"{a[2]} = the owner must act: give the concrete step(s) with --action \"<step>; <step>\" (owner 2026-10-25). Not for bug reports, FYIs or agent work")
         if action:
-            if not has_menu_link(it.get("q")):
+            if not has_menu_link(it.get("q")) and not errand:
                 sys.exit(ACTION_NEEDS_Q)
             it["action"] = action
+            if not os.environ.get("FM_AUTO"): it["actionAt"] = int(time.time() * 1000)  # a job asks for this step now
         if a[2] == "running" and it.get("s") != "running" and not it.get("job"):
             sys.exit("running = a live job works on it: set fm field <id> job <tab label|code|unit> first")
         if a[2] == "partial":
@@ -2032,6 +2044,7 @@ elif cmd == "action" and len(a) == 3:
             if not has_menu_link(it.get("q")) and not fm_gates.is_owner_errand(it):
                 sys.exit(ACTION_NEEDS_Q)
             it["action"] = a[2].strip()
+            if not os.environ.get("FM_AUTO"): it["actionAt"] = int(time.time() * 1000)  # a job asks for this step now
         tidy(it)
         touch(it)
         return True, None
@@ -2064,6 +2077,12 @@ elif cmd == "field" and len([x for x in a if x != "--force"]) in (4, 6) and len(
                 sys.exit(f"bootGate now: cannot read the boot id ({e})")
         if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", a[3]):
             sys.exit("bootGate takes `now` or a boot id (/proc/sys/kernel/random/boot_id)")
+    if a[2] == "hostStep" and a[3] != "-":
+        import fm_host_steps
+        try:
+            fm_host_steps.parse_step(a[3])
+        except ValueError as e:
+            sys.exit(str(e))
     if a[2] == "priority" and a[3] != "-":
         p = {"urgent": "p0", "high": "p1", "normal": "p2", "medium": "p2", "low": "p3"}.get(a[3].lower(), a[3].lower())
         if p not in ("p0", "p1", "p2", "p3"):
@@ -2210,6 +2229,18 @@ elif cmd == "field" and len([x for x in a if x != "--force"]) in (4, 6) and len(
     print(f"{a[1]} {a[2]} -> {a[3]}")
 elif cmd == "add" and len(a) >= 5 and a[2] in STATUSES:
     rest = a[4:]; note = ""; links = {}
+    tags = []  # card autoclear-errand-no-gate-menu: written with the card, so no rule reads it before its tags
+    while "--tag" in (rest[:rest.index("--")] if "--" in rest else rest):
+        k = rest.index("--tag")
+        if k + 1 >= len(rest) or rest[k + 1] == "--":
+            sys.exit("--tag needs a value")
+        for x in rest[k + 1].split(","):
+            t = norm_tag(x)
+            if not t:
+                sys.exit(f"--tag: {x!r} is no tag slug (a-z 0-9 -, max 32)")
+            if t not in tags:
+                tags.append(t)
+        rest = rest[:k] + rest[k + 2:]
     if "--action" in rest:
         k = rest.index("--action")
         if k + 1 >= len(rest) or not rest[k + 1].strip():
@@ -2236,11 +2267,12 @@ elif cmd == "add" and len(a) >= 5 and a[2] in STATUSES:
     for k, v in links.items():
         if k not in ("action", "risk", "riskBy"):
             need_discord(k, v)
+    errand = a[2] != "open" and fm_gates.is_errand_step({"tags": tags, "risk": links.get("risk")})
     if a[2] in ("waiting", "open") and "action" not in links:
         sys.exit(f"{a[2]} cards need --action \"<step>; <step>\": the concrete step(s) only the owner can do (owner 2026-10-25)")
-    if a[2] == "waiting" and "q" not in links:
+    if a[2] == "waiting" and "q" not in links and not errand:
         sys.exit("waiting cards need --q <menu message url> (an ask menu or Approve button; owner 2026-10-25)")
-    if "action" in links and "q" not in links:
+    if "action" in links and "q" not in links and not errand:
         sys.exit(ACTION_NEEDS_Q)
     if a[2] == "blocked" and not ({"q", "src"} & links.keys()):
         sys.exit("waiting/blocked cards need --q <question url> or --src <message url>")
@@ -2306,6 +2338,8 @@ elif cmd == "add" and len(a) >= 5 and a[2] in STATUSES:
                              "(and --host rig when it must run on the rig).\n")
         sim_local = similar_cards(d["items"], " ".join(rest), int(time.time() * 1000)) if job_pane else []
         new = {"id": a[1], "t": " ".join(rest), "area": a[3], "s": a[2], "n": note, "changed": time.strftime("%Y-%m-%d %H:%M"), "cts": int(time.time() * 1000), "by": who(), **links}
+        if tags:
+            new["tags"] = tags
         new["created"] = new["cts"]  # card backlog-burndown-autodecide: creation time; no other verb writes it
         if found_by:
             new["foundBy"] = found_by
@@ -2914,8 +2948,7 @@ elif cmd == "destroy" and len(a) >= 2:
                     method="POST",
                 )
                 with _ur.urlopen(req, timeout=2) as resp:
-                    resp.read()
-                cleaned["asksClosed"] = to_close
+                    cleaned["asksClosed"] = json.loads(resp.read().decode("utf-8", "replace")).get("closed") or []
         except Exception:
             pass
 

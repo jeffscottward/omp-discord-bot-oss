@@ -77,7 +77,12 @@ const liveQ = i => { const m = MSGQ.exec(i.q || ""); return !!m && !!NS && (NS.h
 const AGENT_STEP = /🧾 Receipt blocked(?: \([^)\n]*\))?:\s*(?:Needs|For) FIRSTMATE\b(?![\s\S]*🧾 Receipt blocked)/i;
 const receiptSrc = i => { const b = [].concat(i.blockedBy || []), m = MSGQ.exec(i.src || ""); return !!m && !!NS && NS.has(m[1]) && String(i.n || "").includes("🧾 Receipt blocked") && !AGENT_STEP.test(String(i.n || "")) && !i.ext && !b.some(x => /^(ext|time):/i.test(String(x))); };
 // kit/dashboard/tests/state-semantics-e2e.cjs keeps a copy of the live-menu rule below (needsOwner with NS): change both.
-const needsOwner = i => !NS ? needsOwnerOld(i) : i.s === "blocked" ? !(+i.queued > 0) && (liveQ(i) || receiptSrc(i)) : (i.s === "waiting" || i.s === "open") && hasAction(i) && liveQ(i);
+// Card needsyou-catch-all-questions (owner 2026-12-23): NR = the list the bot shows on Needs you (needsteps.json rows). It wins
+// over the rule below, and it stays valid while the bot is down, so no question disappears. Rows without a card (menus,
+// Approve buttons, secret forms, sign-ins, pane questions) are drawn by stepStrip.
+let NR = null, NRC = new Set(), NRAT = 0;
+const stepRows = () => (NR || []).filter(r => r.kind !== "card" && (!r.link || /^https:\/\//.test(r.link)));
+const needsOwner = i => NR ? (NRC.has(i.id) || changedMs(i) > NRAT && hasAction(i)) && (i.s === "waiting" || i.s === "open" || i.s === "blocked") && !(+i.queued > 0) : !NS ? needsOwnerOld(i) : i.s === "blocked" ? !(+i.queued > 0) && (liveQ(i) || receiptSrc(i)) : (i.s === "waiting" || i.s === "open") && hasAction(i) && liveQ(i);
 // A waiting/open card that fails the gate claims the owner with a dead link: shown as 🔧 needs a check, never "Needs you".
 const deadAsk = i => !!NS && (i.s === "waiting" || i.s === "open") && !needsOwner(i);
 const actionSteps = a => String(a || "").split(/\r?\n/).flatMap(line => { // same rules as omp-discord-bot actionSteps
@@ -731,13 +736,20 @@ function emptyFold(F) { setKids(F.d, [], 1); F.filled = false; }
 // Hoisted at the very top of every view (owner rule): the owner's own actions, then cards changed in this reply.
 // needsFold: true when drawItems hoists the ✍️ Needs you fold (passed in waitFold) instead of drawing the strip.
 // out: an array to collect the nodes in (items view); without it they are appended to #l.
+const STEPE = {menu: "❓", approve: "🔐", secret: "🔑", copy: "📋", signin: "🔐", pane: "🖥️"};
 function topStrips(needsFold, out, waitFold) {
-  const l = $("l"), need = D ? D.items.filter(i => (i.s === "waiting" || i.s === "blocked") && needsOwner(i)) : [];
+  const l = $("l"), need = D ? D.items.filter(needsOwner) : [];
   const put = (slot, n) => { if (out) out.push(keepEq(slot, n)); else l.append(n); };
   if (waitFold) { if (out) out.push(waitFold); else l.append(waitFold); }
   else if (need.length && !needsFold) {
     const b = el("div", "strip needs"); b.append(el("b", null, "✍️ Needs you (" + need.length + ")"));
     const chips = el("div", "chips"); need.forEach(i => { const x = el("button", "chip needc", "✍️ " + i.t); x.type = "button"; x.dataset.jump = i._id; chips.append(x); }); b.append(chips); put("needs", b);
+  }
+  const sr = stepRows(), old = !!NR && Date.now() - NRAT > 600e3;
+  if (sr.length || old) { // open questions without a card row, each opens its Discord message
+    const b = el("div", "strip needs"); b.id = "stepq";
+    b.append(el("b", null, "❓ Open questions (" + sr.length + ")" + (old ? " · list from " + new Date(NRAT).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}) + ", the bot is down" : "")));
+    const chips = el("div", "chips"); sr.forEach(r => { const x = el(r.link ? "a" : "span", "chip needc", (STEPE[r.kind] || "❓") + " " + r.label); if (r.link) { x.href = r.link; x.target = "_blank"; x.rel = "noopener"; } chips.append(x); }); b.append(chips); put("stepq", b);
   }
   if (STARTN > 0 || FORCEN > 0) { // card start-queue-page + fm-start-split-force-start: right below ✍️ Needs you, still hoisted above the Group-by bar
     const b = el("div", STARTN > 0 ? "strip needs" : "strip since");
@@ -1103,7 +1115,7 @@ function draw() {
   setText($("t-running"), "⚙️ Running" + (wk ? " " + wk : "") + (fl ? " ·❌" + fl : "")); const rt = wk + " working jobs, " + fl + " failed services"; if ($("t-running").title !== rt) $("t-running").title = rt;
   setText($("t-items"), "📋 Items" + (D ? " " + D.items.length : "")); setText($("t-reports"), "📚 Reports " + R.length);
   if (D) {
-    const need = D.items.filter(i => (i.s === "waiting" || i.s === "blocked") && needsOwner(i)).length, nb = $("need");
+    const need = D.items.filter(needsOwner).length + stepRows().length, nb = $("need");
     nb.hidden = !need; setText(nb, "✍️ " + need + " need you"); const dt = (need ? "(" + need + ") " : "") + "FIRSTMATE"; if (document.title !== dt) document.title = dt;
     if (need !== badgeN) { badgeN = need; try { const p = navigator.setAppBadge ? (need ? navigator.setAppBadge(need) : navigator.clearAppBadge()) : null; if (p && p.catch) p.catch(() => {}); } catch (e) { /* badge needs permission */ } }
   }
@@ -1679,7 +1691,8 @@ setInterval(() => { if (!document.hidden) loadOverseer(); }, 60000);
 
 let nsText = "";
 const loadNeedSteps = () => get("needsteps.json").then(m => m, () => null).then(m => {
-  const ids = m && Array.isArray(m.ids) ? m.ids.map(String) : null, t = JSON.stringify(ids);
+  const ids = m && Array.isArray(m.ids) ? m.ids.map(String) : null, t = JSON.stringify([ids, m && m.rows, !!m && Date.now() - (+m.at || 0) > 600e3]);
+  if (m && Array.isArray(m.rows)) { NR = m.rows; NRC = new Set(NR.map(r => r.kind === "card" && r.card).filter(Boolean)); NRAT = +m.at || 0; } // a failed load keeps the last list
   NS = ids && Date.now() - (+m.at || 0) < 600e3 ? new Set(ids) : null; // older than 10 min: the bot is down, unknown (fm_steps FRESH_S)
   if (t !== nsText) { nsText = t; if (D) requestDraw(); }
 });

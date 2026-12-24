@@ -19,9 +19,9 @@ const srv = startHttp(
     asks: (ch) => (ch && ch !== "1450000000025165824" ? [] : [askView]),
     secretDrop: async (o) => (o.dest.startsWith("/home/") ? { id: "x".repeat(32), url: "https://rig.ts.net/secret-drop/xxx", expiresAt: 1 } : { error: "dest must be under home" }),
     secretDropStatus: (id) => (id === "x".repeat(32) ? { state: "waiting" } : null),
-    closeAsks: (ids) => {
+    closeAsks: async (ids) => {
       closed.push(ids);
-      return ids.filter((x) => x === "abc");
+      return { closed: ids.filter((x) => x === "abc"), refused: ids.filter((x) => x !== "abc").map((setId) => ({ setId, why: "still unanswered" })) };
     },
   },
   0, // OS-assigned: a fixed or random port in the ephemeral range can be taken (port clash 2026-10-23)
@@ -78,8 +78,9 @@ describe("GET /messages and /asks", () => {
   });
   test("POST /asks/close validates ids and returns the closed ones", async () => {
     expect((await post("/asks/close", { setIds: ["../x"] })).status).toBe(400);
-    const r = (await (await post("/asks/close", { setIds: ["abc", "zzz"], reason: "asked-again" })).json()) as { closed: string[] };
+    const r = (await (await post("/asks/close", { setIds: ["abc", "zzz"], reason: "asked-again" })).json()) as { closed: string[]; refused: { setId: string }[] };
     expect(r.closed).toEqual(["abc"]);
+    expect(r.refused.map((x) => x.setId)).toEqual(["zzz"]);
   });
   test("still refuses a browser origin", async () => {
     const r = await globalThis.fetch(`${base}/messages?channel=debates`, { headers: { origin: "https://evil.example" } });

@@ -280,7 +280,7 @@ def resolve_stack_thread(stack, *, post_url, cache, http_fn=None, timeout=5):
 def post_stack_message(thread_id, text, *, post_url, http_fn=None, timeout=10):
     """Post a plain status update via POST /post (omits `card`, sets `skipLinkCheck: True`)."""
     fn = http_fn or _default_http
-    payload = {"channel": str(thread_id), "text": text, "skipLinkCheck": True}
+    payload = {"channel": str(thread_id), "text": text, "skipLinkCheck": True, "status": True}
     code, data = fn("POST", post_url, payload, timeout)
     if 200 <= code < 300:
         if isinstance(data, dict) and data.get("held"):

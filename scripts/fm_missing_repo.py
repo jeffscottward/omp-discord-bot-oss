@@ -31,6 +31,7 @@ import urllib.request
 _KIT_BIN = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "kit", "bin")
 if os.path.isdir(_KIT_BIN) and _KIT_BIN not in sys.path:
     sys.path.append(_KIT_BIN)
+import fm_stack_repos  # noqa: E402  default repo per stack (card fm-autogrind-stack-default-repo)
 import fm_steps  # noqa: E402  canonical /post menu-URL extraction (card ux-audit-c)
 
 HOME = os.path.expanduser("~")
@@ -1412,6 +1413,9 @@ def ask_missing_repo(
     if catalog is None:
         catalog = (catalog_fn or (lambda: load_repo_catalog(repo_root=repo_root, state_dir=state_dir)))()
 
+    # A second clone of a stack's default repo is never an option (card fm-autogrind-stack-default-repo).
+    offered = fm_stack_repos.drop_duplicates(catalog, fm_stack_repos.load())
+
     posted: list[dict] = []
     for c, st, why, attempt in due[:limit]:
         if budget_s > 0 and (time.monotonic() - t_start) >= budget_s:
@@ -1428,7 +1432,7 @@ def ask_missing_repo(
                     except OSError:
                         task_text = ""
             prev_entry = led.get(cid) or {}
-            cands = rank_candidates(c, text=task_text, stack=st, catalog=catalog, reason=why, limit=MAX_CANDIDATES)
+            cands = rank_candidates(c, text=task_text, stack=st, catalog=offered, reason=why, limit=MAX_CANDIDATES)
             text, ask_payload, options_meta = build_missing_repo_ask(
                 c, cands, stack=st, reason=why, attempt=attempt,
                 repo_root=repo_root, stacks_file=stacks_file, default_owner=default_owner,

@@ -1,5 +1,8 @@
 import { boardDelete } from "../channels/fmguard.ts";
 import { safeSubject } from "../router/router.ts";
+import { redact } from "../security/redact.ts";
+import { redactKnownSecrets } from "../security/secrets.ts";
+import { createHash } from "node:crypto";
 /**
  * 🔔-needs-you (owner 2026-10-22, card needs-you-channel): one live "✍️ Needs you" board that stays the
  * LAST message of a post-only channel and lists every FIRSTMATE card that waits on the owner.
@@ -35,7 +38,16 @@ export type FmItem = {
   n?: string;
   /** Owner 2026-10-25 (card needs-you-action-gate): the concrete step(s) only the owner can do. */
   action?: string;
+  /** When a job (not an automatic writer) last wrote the action (epoch ms, kit/bin/fm). */
+  actionAt?: number;
 };
+
+/**
+ * Card needsyou-catch-all-questions (owner 2026-12-23): one message the owner can act on now. `kind` "menu" steps come
+ * from asks.json; the other kinds from src/board/ownersteps.ts (Approve buttons, secret forms, copy pages, sign-ins,
+ * questions that wait in a Herdr pane).
+ */
+export type OwnerStep = { id: string; kind: "approve" | "secret" | "copy" | "signin" | "pane"; label: string; link: string; createdAt: number };
 
 export const BOARD_HEAD = "✍️ **Needs you**";
 /** Owner 2026-10-23: same style as the FIRSTMATE master board (━ bars around it, ——— under each section title). */
@@ -62,21 +74,28 @@ export const hasOwnerAction = (it: { action?: unknown; queued?: unknown }): bool
   typeof it.action === "string" && it.action.trim() !== "" && !it.queued;
 
 /**
- * Card needsyou-no-dead-links (owner 2026-11-07): the live owner-step messages (open ask menus, pending Approve
- * buttons, waiting secret drops). main.ts installs the provider; both boards then admit a card only when its q is one
- * of these. Without a provider (tests, tools) any Discord message link counts, as before.
+ * The live owner-step message ids (open ask menus, pending Approve buttons, waiting secret forms, sign-ins, pane
+ * questions). main.ts installs the provider. Without a provider (tests, tools) any Discord message link counts.
+ * `answered`: message id (menus, Approve buttons, copy pages, pane questions) or step id -> time of the owner's answer
+ * (0 = unknown, negative = "remind me later", for a day), so a card whose step is done is no row.
  */
 let ownerSteps: (() => Set<string>) | null = null;
-let stepCache: { at: number; ids: Set<string> } | null = null;
-export function setOwnerStepSource(fn: (() => Set<string>) | null): void { ownerSteps = fn; stepCache = null; }
+let answeredSteps: (() => Map<string, number>) | null = null;
+let stepCache: { at: number; ids: Set<string>; answered: Map<string, number> } | null = null;
+export function setOwnerStepSource(fn: (() => Set<string>) | null, answered: (() => Map<string, number>) | null = null): void { ownerSteps = fn; answeredSteps = answered; stepCache = null; }
 /** Card mq-links-uniform-and-stats-audit (2026-12-09): clear the 5 s owner-step cache immediately after an answer/approval. */
 export function invalidateOwnerStepCache(): void { stepCache = null; }
+/** One read of asks.json/approvals/drops per 5 s, not one per card. */
+function steps(): { ids: Set<string>; answered: Map<string, number> } {
+  const now = Date.now();
+  if (!stepCache || now - stepCache.at > 5_000) stepCache = { at: now, ids: ownerSteps?.() ?? new Set(), answered: answeredSteps?.() ?? new Map() };
+  return stepCache;
+}
+const msgId = (url?: string): string => (url && DISCORD_MSG.test(url) ? (/\/(\d+)\/?$/.exec(url)?.[1] ?? "") : "");
 export function liveQ(q?: string): boolean {
-  if (!q || !DISCORD_MSG.test(q)) return false;
-  if (!ownerSteps) return true;
-  const now = Date.now(); // one read of asks.json/approvals/drops per 5 s, not one per card
-  if (!stepCache || now - stepCache.at > 5_000) stepCache = { at: now, ids: ownerSteps() };
-  return stepCache.ids.has(/\/(\d+)\/?$/.exec(q)?.[1] ?? "");
+  const id = msgId(q);
+  if (!id) return false;
+  return !ownerSteps || steps().ids.has(id);
 }
 
 /** Open ask-menu message ids in asks.json (unanswered questions of open sets). */
@@ -93,22 +112,55 @@ export function openMenuMsgIds(file: string): Set<string> {
  * answer is already recorded, is an agent step and never a Needs-you row. Same regex: kit/bin/fm_steps.py, dashboards. */
 export const AGENT_STEP = /🧾 Receipt blocked(?: \([^)\n]*\))?:\s*(?:Needs|For) FIRSTMATE\b(?![\s\S]*🧾 Receipt blocked)/i;
 
+/** The generated actions that only point at a menu or message ("Answer the open question menu (link)"): no step of their own. */
+export const MENU_ONLY_STEP = /^\s*(?:answer the (?:open question|decision|discord(?: [\w-]+)?) menu(?: (?:\(link\)|in firstmate|for [\w-]+))?|read the linked message and reply(?: in discord)?)\s*\.?\s*$/i;
+/** Id of the question the bot asks for this step (src/ask/stepmenu.ts). */
+export const stepId = (it: Pick<FmItem, "id" | "action">): string => `step-${createHash("sha256").update(`${it.id}|${(it.action ?? "").trim()}`).digest("hex").slice(0, 10)}`;
+
+/**
+ * Card needsyou-catch-all-questions (owner 2026-12-23): the card names a step only the owner can do, and it is still
+ * open, with or without a live menu. Same rule: kit/bin/fm_steps.py open_card_step. Trackers and sweeps never take such
+ * a card out of its owner state.
+ */
+export function openCardStep(it: FmItem): boolean {
+  if (!hasOwnerAction(it) || MENU_ONLY_STEP.test(it.action ?? "") || AGENT_STEP.test(it.n ?? "")) return false;
+  // A blocked card that waits on another open card is listed through that card (shownAsNeedsYouRow).
+  if (it.s === "blocked" ? !!it.ext || [it.blockedBy ?? []].flat().some((b) => /^(ext|time):/i.test(String(b))) : it.s !== "waiting" && it.s !== "open") return false;
+  const step = steps().answered.get(stepId(it)), menu = steps().answered.get(msgId(it.q));
+  if (step === undefined && menu === undefined) return true;
+  const last = Math.max(Math.abs(step ?? 0), Math.abs(menu ?? 0));
+  if (last && (it.actionAt ?? 0) > last) return true; // a job asked for a step after the answer, also with the same words
+  return step === undefined && menu! > 0 && menu! < (it.cts ?? 0); // < 0: put off
+}
+
+/** The card names a step, and the only reason it is not open is that the owner did or answered it (published for fm_steps.py). */
+const stepIsDone = (it: FmItem): boolean => !openCardStep(it) && openCardStep({ ...it, id: "", q: "" });
+
+/** Step ids the owner finished through the message their card links. Remembered, so a later card note never reopens them. */
+export const finishedSteps = (items: FmItem[]): string[] => items.filter((it) => {
+  const at = steps().answered.get(msgId(it.q)) ?? -1, had = steps().answered.get(stepId(it));
+  return at >= 0 && (had === undefined || Math.abs(had) < at) && stepIsDone(it);
+}).map(stepId);
+
+/** `until` in the future: not the owner's turn yet. */
+const beforeUntil = (it: FmItem, now: number): boolean => { const t = Date.parse(String(it.until ?? "")); return Number.isFinite(t) && t > now; };
+
+/** The live message a card links: its q, else the question message of a worker's blocked receipt (src). */
+export function liveLink(it: FmItem): string | null {
+  if (liveQ(it.q)) return it.q!;
+  // Card needsyou-no-dead-links (owner 2026-11-07): src counts only when a worker's blocked receipt set it (R11 mark) and
+  // the card waits on no external/time; any other src may be an alert or progress post.
+  return it.s === "blocked" && liveQ(it.src) && /🧾 Receipt blocked/.test(it.n ?? "") && !AGENT_STEP.test(it.n ?? "") && !it.ext
+    && ![it.blockedBy ?? []].flat().some((b) => /^(ext|time):/i.test(String(b))) ? it.src! : null;
+}
+
 /** Which group a card belongs to, or null when it does not need the owner. */
-export function needsYouGroup(it: FmItem): Group | null {
-  // Card blocked-question-surfacing (owner 2026-11-05): a blocked card that links the owner's question message is
-  // an owner action even when no `action` was written (a receipt --q used to leave it off both boards).
-  // Card needsyou-no-dead-links (owner 2026-11-07): src counts only when a worker's blocked receipt set it (R11 mark,
-  // its question message) and the card waits on no external/time; any other src may be an alert or progress post.
-  // Card ux-owner-row-action (owner 2026-11-13): the src must be a live owner step (open menu with buttons), too.
-  const receiptSrc = !!it.src && liveQ(it.src) && /🧾 Receipt blocked/.test(it.n ?? "") && !AGENT_STEP.test(it.n ?? "") && !it.ext
-    && ![it.blockedBy ?? []].flat().some((b) => /^(ext|time):/i.test(String(b)));
-  if (it.s === "blocked" && !it.queued && (liveQ(it.q) || receiptSrc)) return "blocked";
-  if (!hasOwnerAction(it)) return null;
-  // Card needsyou-no-dead-links (owner 2026-11-07): a waiting/open row needs a LIVE owner step, i.e. its open menu or
-  // Approve message (q). Never fall back to src (an alert/progress/receipt message): no q, no row.
-  if (it.s === "waiting" || it.s === "open") return liveQ(it.q) ? it.s : null;
-  if (it.s === "blocked" && (liveQ(it.q) || receiptSrc)) return "blocked";
-  return null;
+export function needsYouGroup(it: FmItem, now = Date.now()): Group | null {
+  if (it.queued || (it.s !== "waiting" && it.s !== "open" && it.s !== "blocked")) return null;
+  // Card blocked-question-surfacing (owner 2026-11-05): a blocked card that links the owner's open question needs no action.
+  if (liveLink(it) && (it.s === "blocked" || hasOwnerAction(it))) return it.s;
+  // Card needsyou-catch-all-questions: a card step without a live menu is a row too (the row opens the dashboard card).
+  return openCardStep(it) && !beforeUntil(it, now) ? it.s : null;
 }
 
 /**
@@ -154,11 +206,9 @@ export function actionBlock(title: string, steps: string[], link: string): strin
   return [`🏃 ${title}`, ...(s ? [`👉 ${s}`] : []), ...(link ? [`🔗 [Open](<${link}>)`] : [])].join("\n");
 }
 
-/** The row link: the open question (q), then the source message (src), then the dashboard card. */
-export function itemLink(it: Pick<FmItem, "id" | "q" | "src">, dash: string): string {
-  if (it.q && DISCORD_MSG.test(it.q)) return it.q;
-  if (it.src && DISCORD_MSG.test(it.src)) return it.src;
-  return dash ? `${dash}?item=${encodeURIComponent(it.id)}` : "";
+/** The row link: the live question message, else the dashboard card, else any message link the card has. */
+export function itemLink(it: FmItem, dash: string): string {
+  return liveLink(it) ?? (dash ? `${dash}?item=${encodeURIComponent(it.id)}` : [it.q, it.src].find((u) => !!msgId(u)) ?? "");
 }
 
 export function age(ms: number): string {
@@ -202,6 +252,9 @@ export function linkLabel(raw: string): string {
   return t.length > 70 ? `${t.slice(0, 69).trimEnd()}…` : t || "card";
 }
 
+/** A label from raw question text or an approval reason: secrets go before the markdown (the list is a file too). */
+const cleanLabel = (raw: string): string => linkLabel(redactKnownSecrets(redact(raw).text).text);
+
 /** asks.json subset (src/ask.ts AskSet). */
 export type AskSetLite = {
   setId: string;
@@ -226,19 +279,13 @@ export type AskSetLite = {
   notes?: Record<string, string>;
   /** Closed sets only: 🚫 Cancel (not an answer). */
   cancelled?: boolean;
+  /** Asked in a trading channel (undefined: not known). */
+  trading?: boolean;
 };
-/**
- * Channel lookup: null = deleted/unknown. `jobCards`: ids of cards whose job (pane) runs in this channel (the bot fills
- * it from mirror.byJob), so a set the /post did not tie to a card still finds its job's card. `firstmate`: FIRSTMATE's
- * own channel (its cardless asks stay until answered or expired, never closed as stale). `liveJob`: the channel's
- * pane session (mirror entry) is live, so its cardless asks stay too.
- */
-export type ChanInfo = { name: string; archived: boolean; trading: boolean; jobCards?: string[]; firstmate?: boolean; liveJob?: boolean } | null;
-/**
- * `source`: link to the owner's request the menu answers (owner 2026-10-23). `reason` "answered": the owner answered
- * the same decision in another menu of the same card (supersededSets; card fm-ask-close-and-stale-host).
- */
-export type MenuRow = { key: string; label: string; link: string; createdAt: number; card?: string; source?: string; reason?: "answered" };
+/** Channel lookup. `gone`: Discord says it does not exist (10003). null: the lookup failed, so nothing is known. */
+export type ChanInfo = { name: string; archived: boolean; trading: boolean; gone?: boolean } | null;
+/** `source`: link to the owner's request the menu answers (owner 2026-10-23). `kind`: a live step that is no menu. */
+export type MenuRow = { key: string; label: string; link: string; createdAt: number; card?: string; source?: string; kind?: OwnerStep["kind"] };
 
 /**
  * Card fm-ask-close-and-stale-host (owner 2026-11-19): ids of open sets whose decision the owner already answered in a
@@ -298,57 +345,51 @@ export function supersededSets(open: AskSetLite[], all: AskSetLite[], items: FmI
   return out;
 }
 
-/**
- * Owner 2026-10-22: open question menus without a tracker card. One row per unanswered question that has a
- * posted menu; newest set first; skips menus a Needs-you card links (q/src), and archived or deleted channels.
- * Card open-question-needsyou (owner 2026-11-10): every open owner menu of a live job shows (jobs ask while running).
- * The set's card is, in order: the card the /post named; a card whose q/src links one of its menus (owner evidence);
- * the job channel's card (jobCards); a channel named after exactly one card. A done card's menu, or a menu with no card
- * and no live job in its channel past STALE_MENU_MS, goes to `stale` (the board closes those).
- * Card bot-ask-closes-on-card (2026-11-11): a menu posted AFTER its card went done is a new owner question about that
- * card (a worker must post the menu before `fm q`/`fm set waiting` can link it), not a leftover: it stays live while
- * younger than STALE_MENU_MS or while its channel's job pane is live. Done time: `doneAt`, else `cts` (last change).
- */
-export const STALE_MENU_MS = 6 * 3600_000;
-export function openMenus(sets: AskSetLite[], items: FmItem[], chans: Map<string, ChanInfo>, guildId: string, dismissed: Set<string> = new Set(), now = Date.now(), stale: MenuRow[] = [], superseded: Set<string> = new Set()): MenuRow[] {
-  const linked = new Set<string>(dismissed); // owner 2026-10-22: menus the owner cleared stay off the board
+/** A set without a posted menu for this long (failed send, deleted message, unread voice offer) is posted again. */
+export const UNPOSTED_GRACE_MS = 2 * 60_000;
+
+/** Message ids shown through a card row, plus the ones the owner dismissed. */
+function shownIds(items: FmItem[], dismissed: Set<string>): Set<string> {
+  const out = new Set<string>(dismissed);
   // Card open-question-needsyou (owner 2026-11-10): a menu hides behind a card only when that card itself is a
   // Needs-you row. A worker that sets its card back to running/partial must not take the open menu off the board.
   const shown = shownAsNeedsYouRow(items);
-  for (const it of items) if (shown(it)) for (const u of [it.q, it.src]) if (u) { const m = /\/(\d+)\/?$/.exec(u); if (m?.[1]) linked.add(m[1]); }
+  for (const it of items) if (shown(it)) { const m = msgId(liveLink(it) ?? undefined); if (m) out.add(m); }
+  return out;
+}
+
+/** What openMenus found besides the rows: sets answered in another menu, and sets that need a new post. */
+export type MenuFindings = { answered: Set<string>; unreachable: Set<string> };
+
+/**
+ * One row per unanswered question of every open set, newest set first. Card needsyou-catch-all-questions (owner
+ * 2026-12-23: "Nothing should ever be missing from needs you"): age, a done card, a deleted channel or a failed lookup never
+ * hide a question. Left out: menus a Needs-you card row links, menus the owner dismissed, and sets the owner answered
+ * in another menu (`superseded`, reported in `found.answered`; the audit closes them).
+ */
+export function openMenus(sets: AskSetLite[], items: FmItem[], chans: Map<string, ChanInfo>, guildId: string, dismissed: Set<string> = new Set(), now = Date.now(), superseded: Set<string> = new Set(), found?: MenuFindings): MenuRow[] {
+  const linked = shownIds(items, dismissed);
   const rows: MenuRow[] = [];
   for (const s of [...sets].sort((a, b) => b.createdAt - a.createdAt)) {
-    const ch = chans.get(s.channelId);
-    if (!ch || ch.archived || s.answered) continue; // owner 2026-10-25: any owner response hides the menu at once
-    const name = ch.name.replace(/^[^\w]+-?/u, "").toLowerCase();
-    const mids = new Set(Object.values(s.messageIds ?? {}));
-    // Explicit evidence first: the card the /post named and every card whose q/src links one of this set's menus. Any
-    // such card not done keeps the WHOLE set live (closing is per set), so a done linker never closes a live card's menu.
-    const explicit = items.filter((it) => it.id === s.card || [it.q, it.src].some((u) => u && mids.has(/\/(\d+)\/?$/.exec(u)?.[1] ?? "")));
-    const notDone = (it: FmItem) => it.s !== "done";
-    // A done card keeps a menu posted after its done time (doneAt, else cts) while young or while the job pane lives.
-    const keeps = (it: FmItem) => notDone(it)
-      || ((typeof it.doneAt === "number" ? it.doneAt : it.cts ?? Infinity) <= s.createdAt && (!!ch.liveJob || now - s.createdAt < STALE_MENU_MS));
-    const byName = items.filter((it) => it.id.length >= 4 && (name === it.id.toLowerCase() || name.endsWith(`-${it.id.toLowerCase()}`)));
-    // A job asks while it runs, so a running card's menu needs the owner. Live when: a named/linking card is not done,
-    // or a job card in the channel is not done; without named/linking cards also a channel named after exactly one
-    // card that is not done; with no card at all, trading-channel prompts, FIRSTMATE's own asks, a channel whose pane
-    // session is still live (liveJob), or a menu younger than STALE_MENU_MS. Everything else (done cards, old menus
-    // of gone jobs) is stale — including done explicit cards in trading channels (card needsyou-close-done-trading-menus).
-    const live = explicit.some(keeps) || items.some((it) => notDone(it) && ch.jobCards?.includes(it.id))
-      || (!explicit.length && (byName.length === 1 ? keeps(byName[0]!)
-        : !!ch.trading || !!ch.firstmate || !!ch.liveJob || now - s.createdAt < STALE_MENU_MS));
+    if (s.answered) continue; // owner 2026-10-25: any owner response hides the menu at once
+    if (superseded.has(s.setId)) { found?.answered.add(s.setId); continue; }
+    const ch = chans.get(s.channelId) ?? null;
+    const gone = !!ch && (!!ch.gone || ch.archived);
+    const card = s.card ? items.find((it) => it.id === s.card) : undefined;
+    const trading = !!ch?.trading || !!s.trading || (!!card && isTrading(card));
     s.questions.forEach((q, i) => {
       const mid = s.messageIds?.[String(i)];
-      if (!mid || s.answers?.[q.id]?.length || s.responded?.[String(i)] || linked.has(mid)) return;
-      const label = ch.trading ? `Trading question: ${linkLabel(ch.name.replace(/^[^\w]+-?/u, ""))}` : linkLabel(q.question);
+      if (s.answers?.[q.id]?.length || s.responded?.[String(i)] || (mid && dismissed.has(mid))) return;
+      if (!mid && now - s.createdAt < UNPOSTED_GRACE_MS) return; // being posted now
+      if (!mid || gone) found?.unreachable.add(s.setId); // also when a card row links it: that link is dead
+      if (mid && linked.has(mid)) return;
+      // A channel that could not be read may be a trading channel: its question text stays off the board.
+      const label = !ch || ch.gone ? `Question ${s.card ? `of card ${linkLabel(s.card)}` : "from another channel"}`
+        : trading ? `Trading question: ${linkLabel(ch.name.replace(/^[^\w]+-?/u, ""))}` : cleanLabel(q.question);
       const src = s.sourceId ? { ch: s.channelId, id: s.sourceId } : s.relay?.messageId ? { ch: s.relay.channelId, id: s.relay.messageId } : null;
       const source = src ? { source: `https://discord.com/channels/${guildId}/${src.ch}/${src.id}` } : {};
-      const row = { key: `${s.setId}/${q.id}`, label, link: `https://discord.com/channels/${guildId}/${s.channelId}/${mid}`, createdAt: s.createdAt, ...(s.card ? { card: s.card } : {}), ...source };
-      // Card fm-ask-close-and-stale-host: an owner answer moved the set's card after it was posted (supersededSets).
-      if (superseded.has(s.setId)) stale.push({ ...row, reason: "answered" });
-      else if (live) rows.push(row);
-      else stale.push(row); // done card, or no card past STALE_MENU_MS
+      const link = mid && !gone ? `https://discord.com/channels/${guildId}/${s.channelId}/${mid}` : "";
+      rows.push({ key: `${s.setId}/${q.id}`, label, link, createdAt: s.createdAt, ...(s.card ? { card: s.card } : {}), ...source });
     });
   }
   return rows;
@@ -389,39 +430,58 @@ export function readAskSets(file: string, closed = false): AskSetLite[] {
   }
 }
 
-/**
- * Where open menus come from: asks.json, a channel lookup, and the owner's dismissed list next to asks.json.
- * `jobChannel`: a job (pane) token's channel id (mirror.byJob), so cardless sets find the job card of their channel.
- */
-export type MenuSource = { asksFile: string; chanInfo: (id: string) => Promise<ChanInfo>; guildId: string; jobChannel?: (token: string) => string | undefined; log?: (s: string) => void };
+/** Message id or step id -> time of the owner's answer (0 = unknown, negative = put off), for openCardStep. */
+const LATER_MS = 24 * 3600_000;
+export function answeredAtByMenu(file: string, now = Date.now()): Map<string, number> {
+  const at = new Map<string, number>();
+  const ids = answeredMenuIds(file);
+  for (const s of [...readAskSets(file), ...readAskSets(file, true)]) s.questions.forEach((q, i) => {
+    const m = String(s.messageIds?.[String(i)] ?? "");
+    if (!ids.has(m)) return;
+    // "Remind me later" ends the step for a day only.
+    const later = isOpenAnswer(s.answers?.[q.id] ?? []);
+    if (later && now - (s.answeredAt ?? 0) > LATER_MS) return;
+    const when = (later ? -1 : 1) * (s.answeredAt ?? 0);
+    at.set(m, when);
+    if (q.id.startsWith("step-")) at.set(q.id, when);
+  });
+  return at;
+}
 
-/** Channels already logged as skipped (one line per channel per process; the boards poll every minute). */
+/**
+ * Where open questions come from: asks.json, a channel lookup, the owner's dismissed list next to asks.json, and `steps`
+ * (live owner steps that are no menu: Approve buttons, secret forms, sign-ins, pane questions).
+ */
+export type MenuSource = { asksFile: string; chanInfo: (id: string) => Promise<ChanInfo>; guildId: string; steps?: () => OwnerStep[] | Promise<OwnerStep[]>; log?: (s: string) => void };
+
+/** Channels already logged as unreadable (one line per channel per process; the boards poll every minute). */
 const skipLogged = new Set<string>();
-/** Open question menus for `items` (both boards call this, owner 2026-10-24, card mq-needs-menus). */
-export async function loadOpenMenus(src: MenuSource, items: FmItem[], stale?: MenuRow[], now = Date.now()): Promise<MenuRow[]> {
+/** Open owner questions for `items` that no card row shows (both boards call this, owner 2026-10-24, card mq-needs-menus). */
+export async function loadOpenMenus(src: MenuSource, items: FmItem[], found?: MenuFindings, now = Date.now()): Promise<MenuRow[]> {
   const sets = readAskSets(src.asksFile);
   const chans = new Map<string, ChanInfo>();
-  // Card open-question-needsyou: channel -> ids of cards whose job runs there, from the items the caller already read.
-  const jobCards = new Map<string, string[]>();
-  if (src.jobChannel) for (const it of items) for (const t of String(it.job ?? "").split(",").map((x) => x.trim()).filter(Boolean)) {
-    const id = src.jobChannel(t);
-    if (id) jobCards.set(id, [...(jobCards.get(id) ?? []), it.id]);
-  }
   for (const id of new Set(sets.map((s) => s.channelId))) {
-    // Card needsyou-stack-thread-menus: a failed or empty lookup drops every menu of that channel, so say so.
     const info = await src.chanInfo(id).catch((e: Error) => (src.log?.(`open menus: chanInfo ${id} failed: ${e.message}`), null));
-    if (!info && !skipLogged.has(id)) { skipLogged.add(id); src.log?.(`open menus: channel ${id} not found; its ${sets.filter((s) => s.channelId === id).length} menu set(s) are skipped`); }
-    chans.set(id, info && jobCards.has(id) ? { ...info, jobCards: jobCards.get(id) } : info);
+    if (!info && !skipLogged.has(id)) { skipLogged.add(id); src.log?.(`open menus: channel ${id} could not be read; its menus keep a row without the question text`); }
+    chans.set(id, info);
   }
   let dismissed = new Set<string>();
   try { dismissed = new Set((JSON.parse(readFileSync(join(dirname(src.asksFile), "needsyou-dismissed.json"), "utf8")) as string[]).map(String)); } catch { /* none */ }
-  // Card fm-ask-close-and-stale-host: an open set whose decision the owner answered in another menu of its card goes
-  // to `stale` with reason "answered" (the Needs-you audit closes it).
+  // Card fm-ask-close-and-stale-host: an open set whose decision the owner answered in another menu of its card.
   const superseded = supersededSets(sets, [...sets, ...readAskSets(src.asksFile, true)], items);
-  return openMenus(sets, items, chans, src.guildId, dismissed, now, stale, superseded);
+  const linked = shownIds(items, dismissed);
+  const steps = ((await src.steps?.()) ?? []).filter((x) => !linked.has(x.id)).map((x): MenuRow => ({ key: `${x.kind}:${x.id}`, label: cleanLabel(x.label), link: x.link, createdAt: x.createdAt, kind: x.kind }));
+  return [...openMenus(sets, items, chans, src.guildId, dismissed, now, superseded, found), ...steps];
 }
 
-const DISCORD_MSG_URL = /^https:\/\/discord\.com\/channels\/\d+\/\d+\/\d+$/;
+/** Card needsyou-catch-all-questions: the one published list (dashboard, fm needs). Trading titles as on the board (shortTitle). */
+export type PublishedRow = { key: string; kind: "menu" | "card" | OwnerStep["kind"]; label: string; link: string; createdAt: number; card?: string; group?: Group };
+export function publishedRows(items: FmItem[], menus: MenuRow[], dash: string): PublishedRow[] {
+  return needsYouEntries(items, menus).map((e): PublishedRow => e.kind === "menu"
+    ? { key: e.menu.key, kind: e.menu.kind ?? "menu", label: e.menu.label, link: e.menu.link, createdAt: e.menu.createdAt, ...(e.menu.card ? { card: e.menu.card } : {}) }
+    : { key: `card:${e.item.id}`, kind: "card", label: shortTitle(e.item), link: itemLink(e.item, dash), createdAt: e.item.cts ?? 0, card: e.item.id, group: e.group });
+}
+
 export type NeedsEntry = { kind: "menu"; menu: MenuRow } | { kind: "card"; group: Group; item: FmItem; unblocks: number };
 
 /**
@@ -597,13 +657,16 @@ export type NeedsYouOpts = {
   /** asks.json path plus channel lookup for the ❓ Open menus group. */
   asksFile?: string;
   chanInfo?: (id: string) => Promise<ChanInfo>;
-  /**
-   * Card open-question-needsyou (owner 2026-11-10): close stale menus (done card, or no card past STALE_MENU_MS) instead
-   * of flagging them: the bot closes the sets, edits the menus to "closed" and drops their pointers. Returns ids closed.
-   */
-  closeMenus?: (setIds: string[], reason?: "answered") => Promise<string[]>;
-  /** Card open-question-needsyou: job token -> channel id (mirror.byJob) for the audit's menu source. */
-  jobChannel?: (token: string) => string | undefined;
+  /** Close sets the owner answered in another menu (supersededSets). Returns the ids closed. */
+  closeMenus?: (setIds: string[]) => Promise<string[]>;
+  /** Card needsyou-catch-all-questions: post these sets again (channel gone, message deleted, send failed). */
+  repost?: (setIds: string[]) => Promise<void>;
+  /** Card needsyou-catch-all-questions: post a menu for card steps that have no live menu. */
+  postSteps?: (cards: FmItem[]) => Promise<void>;
+  /** Step ids the owner finished (remember them). */
+  finished?: (stepIds: string[]) => void;
+  /** Live owner steps that are no menu. */
+  steps?: () => OwnerStep[] | Promise<OwnerStep[]>;
   guildId?: string;
   /** Owner user id: an owner message or reaction in the channel marks earlier alerts as seen. */
   ownerId?: string;
@@ -749,6 +812,46 @@ export class NeedsYouBoard {
     }
   }
 
+  /**
+   * Card needsyou-catch-all-questions (owner 2026-12-23): make every open question answerable and publish the list.
+   * Runs during an alert pause too (menus are silent; only the 🔔 lines wait). An empty card list (reset, half-written
+   * file) proves nothing: nothing is closed or posted then.
+   */
+  private async audit(items: FmItem[], now: number): Promise<void> {
+    if (!this.o.asksFile || !this.o.chanInfo) return this.publish(items, [], now);
+    const src: MenuSource = { asksFile: this.o.asksFile, chanInfo: this.o.chanInfo, guildId: this.o.guildId ?? "", steps: this.o.steps };
+    const found: MenuFindings = { answered: new Set(), unreachable: new Set() };
+    let menus = await loadOpenMenus(src, items, found, now);
+    this.publish(items, menus, now); // first, so a slow Discord post never delays the list
+    if (!items.length) return;
+    this.o.finished?.(finishedSteps(items));
+    const closing = [...found.answered].slice(-20);
+    const closed = closing.length && this.o.closeMenus ? await this.o.closeMenus(closing).catch((e: Error) => (this.o.log(`needs-you close answered: ${e.message}`), [] as string[])) : [];
+    if (closed.length) this.o.log(`needs-you: closed ${closed.length} menu set(s) answered elsewhere: ${closed.join(", ")}`);
+    if (found.unreachable.size) await this.o.repost?.([...found.unreachable]).catch((e: Error) => this.o.log(`needs-you repost: ${e.message}`));
+    const shown = shownAsNeedsYouRow(items);
+    const steps = items.filter((it) => shown(it) && !liveLink(it));
+    await this.o.postSteps?.(steps).catch((e: Error) => this.o.log(`needs-you step menus: ${e.message}`));
+    if (!closed.length && !found.unreachable.size && !steps.length) return;
+    invalidateOwnerStepCache();
+    const after = readItems(this.o.itemsFile) ?? items;
+    menus = await loadOpenMenus(src, after, undefined, now);
+    this.publish(after, menus, (this.o.now ?? Date.now)());
+  }
+
+  /** needs-you-steps.json (kit/bin/fm_steps.py) and needsteps.json (dashboard): live step ids and the full list. */
+  private publish(items: FmItem[], menus: MenuRow[], at: number): void {
+    if (!ownerSteps) return;
+    const body = JSON.stringify({ at, ids: [...ownerSteps()], done: items.filter(stepIsDone).map((it) => it.id), rows: publishedRows(items, menus, this.o.dash) });
+    for (const file of [join(dirname(this.o.stateFile), "needs-you-steps.json"), this.o.stepsCopy]) {
+      if (!file) continue;
+      try {
+        writeFileSync(`${file}.tmp`, body);
+        renameSync(`${file}.tmp`, file);
+      } catch (e) { this.o.log(`needs-you steps file: ${(e as Error).message}`); }
+    }
+  }
+
   async refresh(force = false): Promise<void> {
     const items = readItems(this.o.itemsFile);
     if (!items) return;
@@ -773,64 +876,7 @@ export class NeedsYouBoard {
       // Record new alerts at once, so a failed board post below cannot leave them untracked (then deleted).
       if (newAlerts.length) writeFileSync(this.alertsFile, JSON.stringify([...this.loadAlerts(), ...newAlerts]));
     }
-    // Card needsyou-no-dead-links (owner 2026-11-07): audit. An open menu older than STALE_MENU_MS with no live card
-    // (non-job channel, or its card is running/done) is flagged ONCE here (FIRSTMATE), never to the owner board.
-    // Card needs-ntfy-live-step: publish the live owner-step ids, so fm needs and fm-needs-ntfy (kit/bin/fm_steps.py)
-    // apply the same gate, secret drops included (only the bot knows them).
-    const writeOwnerSteps = (ts: number) => {
-      if (!ownerSteps) return;
-      const file = join(dirname(this.o.stateFile), "needs-you-steps.json");
-      try {
-        const body = JSON.stringify({ at: ts, ids: [...ownerSteps()] }); // one set for both copies
-        writeFileSync(`${file}.tmp`, body);
-        renameSync(`${file}.tmp`, file);
-        // Owner 2026-11-08 (card needs-you-state-e2e): the dashboard applies the same gate (fmdb-sync doc "needsteps").
-        if (this.o.stepsCopy) {
-          writeFileSync(`${this.o.stepsCopy}.tmp`, body);
-          renameSync(`${this.o.stepsCopy}.tmp`, this.o.stepsCopy);
-        }
-      } catch (e) { this.o.log(`needs-you steps file: ${(e as Error).message}`); }
-    };
-    writeOwnerSteps(now);
-    // Paused: the 🧹 lines wait (no post, no ledger entry), like the 🔔 alerts; they post after the resume.
-    if (this.o.asksFile && this.o.chanInfo && !this.o.paused?.()) {
-      const stale: MenuRow[] = [];
-      await loadOpenMenus({ asksFile: this.o.asksFile, chanInfo: this.o.chanInfo, guildId: this.o.guildId ?? "", jobChannel: this.o.jobChannel }, items, stale, now).catch(() => []);
-      const ledger = `${this.o.stateFile}.stale-menus.json`;
-      let seen: string[] = [];
-      try { seen = JSON.parse(readFileSync(ledger, "utf8")) as string[]; } catch { /* none */ }
-      // Cards that name an owner step but link no live menu/Approve/secret-drop message are left off too: flag once.
-      for (const it of items) if (["waiting", "open", "blocked"].includes(it.s ?? "") && hasOwnerAction(it) && !needsYouGroup(it))
-        stale.push({ key: `card:${it.id}:${it.q ?? it.src ?? ""}`, label: `card ${it.id} waits on you, but has no linked active menu, Approve button, or secret form`, link: [it.q, it.src].find((u) => !!u && DISCORD_MSG_URL.test(u)) ?? "", createdAt: 0 }); // only a real message link (link audit 2026-11-15)
-      const fresh = stale.filter((m) => !seen.includes(m.key));
-      // Stale menus: close them when the bot can (no 🧹 line); cards still get one 🧹 line.
-      // Already-flagged (seen) menus close too: the old 🧹 lines only warned.
-      // An empty card list (reset, half-written file) proves nothing: close nothing then. At most 20 sets per pass.
-      const menuStale = this.o.closeMenus && items.length ? stale.filter((m) => !m.key.startsWith("card:")) : [];
-      const closeIds = [...new Set(menuStale.map((m) => m.key.split("/")[0] ?? ""))].filter(Boolean).slice(-20); // oldest first
-      // Card fm-ask-close-and-stale-host: superseded sets (an owner answer moved their card) close with their own line.
-      const answered = new Set(menuStale.filter((m) => m.reason === "answered").map((m) => m.key.split("/")[0] ?? ""));
-      const closed: string[] = [];
-      for (const [ids, reason] of [[closeIds.filter((id) => answered.has(id)), "answered"], [closeIds.filter((id) => !answered.has(id)), undefined]] as const) {
-        if (!ids.length || !this.o.closeMenus) continue;
-        const done = await this.o.closeMenus(ids, reason).catch((e) => (this.o.log(`needs-you close stale: ${(e as Error).message}`), [] as string[]));
-        if (done.length) this.o.log(`needs-you: closed ${done.length} ${reason ? "superseded (answered elsewhere)" : "stale"} menu set(s): ${done.join(", ")}`);
-        closed.push(...done);
-      }
-      if (closed.length) {
-        invalidateOwnerStepCache();
-        writeOwnerSteps((this.o.now ?? Date.now)());
-      }
-      const flagged = fresh.filter((m) => m.key.startsWith("card:") || (items.length > 0 && !closed.includes(m.key.split("/")[0] ?? "")));
-      for (const m of flagged) {
-        const line = m.key.startsWith("card:") ? `🧹 Missing from Needs you: ${m.label}${m.link ? ` ([message](<${m.link}>))` : ""}. Agent fix: post a button menu and link it, or clear the owner step.`
-          : m.reason === "answered" ? `🧹 Hidden from Needs you (already answered elsewhere): [${m.label}](<${m.link}>). Close this old menu.`
-          : `🧹 Hidden from Needs you (no active card): [${m.label}](<${m.link}>). Close this menu or link it to a card.`;
-        // FIRSTMATE only, silent (no owner notification): SuppressEmbeds | SuppressNotifications.
-        await ch.send({ content: line, flags: FLAGS, allowedMentions: { parse: [] } }).catch((e) => this.o.log(`needs-you stale menu: ${(e as Error).message}`));
-      }
-      if (flagged.length) writeFileSync(ledger, JSON.stringify([...seen, ...flagged.map((m) => m.key)].slice(-500)));
-    }
+    await this.audit(items, now).catch((e: Error) => this.o.log(`needs-you audit: ${e.message}`));
     if (this.o.alertsOnly) {
       // Card fm-mark-answered-pointers (owner 2026-12-03): never delete FIRSTMATE alerts and never mark them resolved
       // on TTL or unrelated owner messages. Edit resolved alerts in place by exact message ID.
@@ -896,7 +942,7 @@ export class NeedsYouBoard {
       if (keep.length || existsSync(this.alertsFile)) writeFileSync(this.alertsFile, JSON.stringify(keep));
       return;
     }
-    const menus = this.o.asksFile && this.o.chanInfo ? await loadOpenMenus({ asksFile: this.o.asksFile, chanInfo: this.o.chanInfo, guildId: this.o.guildId ?? "", jobChannel: this.o.jobChannel }, items, undefined, now) : [];
+    const menus = this.o.asksFile && this.o.chanInfo ? await loadOpenMenus({ asksFile: this.o.asksFile, chanInfo: this.o.chanInfo, guildId: this.o.guildId ?? "", steps: this.o.steps }, items, undefined, now) : [];
     const text = renderNeedsYou(items, now, this.o.dash, 1900, menus, this.o.notice?.() ?? "");
     const sameRows = text.split("\n").slice(2).join("\n") === this.lastText.split("\n").slice(2).join("\n");
     const fetched = await ch.messages.fetch({ limit: 30 }).catch(() => null);

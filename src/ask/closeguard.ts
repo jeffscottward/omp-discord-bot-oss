@@ -1,0 +1,42 @@
+/**
+ * Card needsyou-catch-all-questions (owner 2026-12-23: "Nothing should ever be missing from needs you"): POST /asks/close
+ * may end an unanswered question only with evidence. Before this, any job could close any open menu with any reason
+ * text ("plan bought; only the DNS sign-in is left"), and the question left Needs you without an answer.
+ */
+import type { AskSet } from "./ask.ts";
+import { TEST_CLOSE_REASON } from "./buttonjanitor.ts";
+import { ONE_MENU_MIN_SIMILARITY, questionSimilarity, sameDecision } from "./onemenu.ts";
+
+/** A job may close its own test menu this long after posting it. */
+export const TEST_CLOSE_MS = 30 * 60_000;
+const TEST_TEXT = /\b(e2e|tests?|testing|drills?)\b/i;
+const DESTROYED = /^card (\S+) destroyed$/;
+
+export type CloseFacts = {
+  now: number;
+  /** True when fm recorded the card as destroyed. */
+  cardDestroyed: (id: string) => boolean;
+  /** True when an owner message the caller linked answers this set (author, time and text checked). */
+  ownerAnswered: (s: AskSet) => boolean;
+};
+
+const openQuestions = (s: AskSet) => s.questions.filter((q, i) => !s.answers?.[q.id]?.length && !s.responded?.[String(i)]);
+
+/** Another open menu, posted later for the same card or in the same channel, asks every open question of `s`. */
+export function replacedBy(s: AskSet, open: AskSet[]): AskSet | undefined {
+  const mine = openQuestions(s);
+  return open.find((o) => o.setId !== s.setId && !o.answered && o.createdAt >= s.createdAt && Object.keys(o.messageIds ?? {}).length > 0
+    && !(s.card && o.card && s.card !== o.card)
+    && (o.channelId === s.channelId || (!!s.card && o.card === s.card))
+    && mine.every((q) => openQuestions(o).some((p) => p.question === q.question
+      || (questionSimilarity(q.question, p.question) >= ONE_MENU_MIN_SIMILARITY && sameDecision({ ...s, questions: [q] }, { ...o, questions: [p] })))));
+}
+
+/** null: the set may close. Else why it stays open. Pure. */
+export function closeRefusal(s: AskSet, reason: string, open: AskSet[], f: CloseFacts): string | null {
+  if (s.answered || !openQuestions(s).length || f.ownerAnswered(s) || replacedBy(s, open)) return null;
+  const card = DESTROYED.exec(reason)?.[1];
+  if (card && f.cardDestroyed(card)) return null;
+  if (TEST_CLOSE_REASON.test(reason) && f.now - s.createdAt <= TEST_CLOSE_MS && s.questions.every((q) => TEST_TEXT.test(q.question))) return null;
+  return "still unanswered: it stays on Needs you until the owner answers or cancels it. Close it with answeredBy: <link to the owner's message that answers it>, or post the newer menu for the same question first";
+}

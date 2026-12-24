@@ -404,7 +404,7 @@ _RELEASE_ANSWER = re.compile(r"(?i)^release(?:\s*$|\s*[(:—–-]|\s+(?:it|now|a
 
 _RELEASE_MENU_RULES = {"service-deploy": "svc-release", "ingest-install": "ingest-release"}  # profile -> fm_releasable rule
 
-_DASH_RELEASE_WALL = re.compile(r"(?m)^Blocked by `(svc-release|ingest-release)`:")
+_DASH_RELEASE_WALL = re.compile(r"(?m)^Blocked by `(svc-release|ingest-release)`:")  # menus from before 2026-12-23
 
 INGEST_RELEASE_LEDGER = "ingest-releases.json"  # {card id: [applied menu message ids]} in STATE
 
@@ -471,9 +471,11 @@ def _release_menu_profile(cid, q, *, deps):
     menus that ask for exactly that release count: autogrind's releasable-card menu (question id bound to card and
     rule) and the dashboard's "Ask me in Discord" menu (src/main/card-ask.ts: id da-..., wall named in the text)."""
     qid = str(q.get("id") or "")
-    wall = _DASH_RELEASE_WALL.search(str(q.get("question") or "")) if qid.startswith("da-") else None
+    text = str(q.get("question") or "") if qid.startswith("da-") else ""
+    wall = _DASH_RELEASE_WALL.search(text)
     for prof, rule in _RELEASE_MENU_RULES.items():
-        if qid == fm_releasable._ask_qid(cid, rule) or (wall and wall.group(1) == rule):
+        if qid == fm_releasable._ask_qid(cid, rule) or (wall and wall.group(1) == rule) \
+                or fm_releasable.PLAIN_WALL[rule] in text.splitlines():
             return prof
     return ""
 

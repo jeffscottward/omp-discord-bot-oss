@@ -298,10 +298,10 @@ describe("Running-style blocker rows (card mq-blockers-rows)", () => {
   test("not-live blocker uses its state emoji", () => {
     const c2 = cards.map((c) => (c.id === "root" ? { ...c, s: "waiting", action: "Approve", q: "https://discord.com/channels/1/2/3" } : c));
     expect(blockerRow(b(["w1"]), NOW, { cards: c2, dash: DASH }).startsWith("✍️ ")).toBe(true);
-    // card mq-needsyou-only-actionable: owner-gated, no live button yet -> ⛔ owner gate later
+    // Card needsyou-catch-all-questions: an owner step without a button is on the owner too.
     const c2b = cards.map((c) => (c.id === "root" ? { ...c, s: "waiting", action: "Approve later" } : c));
     const later = blockerRow(b(["w1"]), NOW, { cards: c2b, dash: DASH });
-    expect(later.startsWith("⛔ ")).toBe(true);
+    expect(later.startsWith("✍️ ")).toBe(true);
     const c3 = cards.map((c) => (c.id === "root" ? { ...c, s: "blocked" } : c));
     expect(blockerRow(b(["w1"]), NOW, { cards: c3, dash: DASH }).startsWith("⛔ ")).toBe(true);
     const c4 = cards.map((c) => (c.id === "root" ? { ...c, s: "partial" } : c));

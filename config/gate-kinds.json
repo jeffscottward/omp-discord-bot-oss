@@ -79,6 +79,7 @@
     "paused": "owner",
     "owner-manual": "owner",
     "isolate-off": "fix",
+    "host-step": "external",
     "host-ro-path": "fix",
     "owner-input": "owner",
     "park-time": "fix",

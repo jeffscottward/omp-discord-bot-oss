@@ -1,6 +1,6 @@
 import { jobNoticeLine } from "./ask/asklink.ts";
 import { extractAsk, OPTION_FORMAT_HINT, parseGateField } from "./ask/ask.ts";
-import { bounceNotice, falseInteraction, gateOwnerQuestion, type GateResult } from "./ask/askgate.ts";
+import { bounceNotice, falseInteraction, type GateResult, withOwnerMenu } from "./ask/askgate.ts";
 import { parseHookEvent, type HookEvent } from "./jobs/runfeed.ts";
 import { checkPostFiles } from "./format/attach.ts";
 import { postFix } from "./format/picturegate.ts";
@@ -97,8 +97,13 @@ export interface HttpDeps {
   messages?: (channelId: string, limit: number, before?: string) => Promise<MessageView[] | null>;
   /** GET /asks: open menu sets. */
   asks?: (channelId?: string) => AskView[];
-  /** POST /asks/close (card sweep): close open sets by id; returns the ids closed. */
-  closeAsks?: (setIds: string[], reason: string) => string[];
+  /**
+   * POST /asks/close: close open sets by id. An unanswered set closes only with evidence (src/ask/closeguard.ts);
+   * `answeredBy` links the owner's message that answers it. The others come back in `refused` with the reason.
+   */
+  /** The channel is FIRSTMATE, a stack thread or a job channel: plain questions posted there get a menu. */
+  isJobTalk?: (channelId: string) => boolean;
+  closeAsks?: (setIds: string[], reason: string, answeredBy?: string) => Promise<{ closed: string[]; refused: { setId: string; why: string }[] }>;
   /** Owner 2026-11-08: turn a posted approval's Deny button green with a reason. */
   recommendDeny?: (id: string, reason: string) => Promise<"ok" | "unknown" | "closed" | "failed">;
   /** Card delete-answered-pointers: POST /asks/pointers/sweep {apply}: list (dry run) or delete stale pointer lines. */
@@ -299,10 +304,11 @@ export function startHttp(deps: HttpDeps, port = HTTP_PORT, opts: { sandbox?: bo
       if (req.method === "POST" && url.pathname === "/asks/close" && deps.closeAsks) {
         const r = await readJson(req);
         if (r instanceof Response) return r;
-        const b = r.body as { setIds?: unknown; reason?: unknown } | null;
+        const b = r.body as { setIds?: unknown; reason?: unknown; answeredBy?: unknown } | null;
         if (!b || !Array.isArray(b.setIds) || !b.setIds.every((x) => typeof x === "string" && /^[a-z0-9]{1,24}$/.test(x)))
-          return Response.json({ error: "expected {setIds: string[], reason?: string}" }, { status: 400 });
-        return Response.json({ ok: true, closed: deps.closeAsks(b.setIds as string[], typeof b.reason === "string" ? b.reason.slice(0, 80) : "closed") });
+          return Response.json({ error: "expected {setIds: string[], reason?: string, answeredBy?: string}" }, { status: 400 });
+        const res = await deps.closeAsks(b.setIds as string[], typeof b.reason === "string" ? b.reason.slice(0, 80) : "closed", typeof b.answeredBy === "string" ? b.answeredBy : undefined);
+        return Response.json({ ok: true, ...res });
       }
       // Card fm-ask-close-and-stale-host (FIRSTMATE 2026-11-19): the scan pages every ask channel (~60 s), so the POST
       // starts it in the background and answers at once (202). One sweep at a time: a POST while one runs starts
@@ -510,18 +516,22 @@ export function startHttp(deps: HttpDeps, port = HTTP_PORT, opts: { sandbox?: bo
         }
       }
       // Card ux-ask-or-bounce: a job's post (pane or card named) that asks the owner without an ask block gets a
-      // menu built from its choices or a yes/no question; otherwise it is posted as is and the job gets `askBounce`.
+      // menu built from its choices or a yes/no question; an open question gets a basic menu and the job gets `askBounce`.
+      // Card needsyou-catch-all-questions: posts without pane/card into FIRSTMATE, stack threads and job channels too.
+      // `status: true`: a script's status line, never a question to the owner.
       // Card ux-live-proof-reply: `toJob: true` moves a plain notice too (restart skipped etc.) to the job's channel;
       // the channel the caller named gets one link line (jobNoticeLine).
       const toJob = (body as { toJob?: unknown }).toJob;
       if (toJob !== undefined && typeof toJob !== "boolean") return Response.json({ error: "toJob must be a boolean" }, { status: 400 });
       // A toJob notice is a status line, never an owner question (no menu, no askBounce).
-      const gate = (who.pane || who.card) && (body as { copy?: unknown }).copy !== true && toJob !== true ? gateOwnerQuestion(text) : null;
-      const out = gate?.kind === "menu" ? gate.text : text;
+      const status = "status" in body ? body.status : undefined;
+      if (status !== undefined && typeof status !== "boolean") return Response.json({ error: "status must be a boolean" }, { status: 400 });
+      const taskEcho = "taskEcho" in body && body.taskEcho === true;
+      const asksOwner = (who.pane || who.card || deps.isJobTalk?.(asked)) && !("copy" in body && body.copy === true) && toJob !== true && !status && !taskEcho;
+      const { gate, text: out } = asksOwner ? withOwnerMenu(text) : { gate: null, text };
       // Card decided-line-reverse-button: refuse owner-facing text that names a click/reply with no control. Runs on
       // `out` (a gate-added menu is a real control); reply/tap lines count only on job posts (pane or card).
       // `taskEcho: true`: the job's own task text echoed by fm-jobwatch (written to the job, not the owner).
-      const taskEcho = "taskEcho" in body && body.taskEcho === true;
       const skipLinkCheck = "skipLinkCheck" in body ? body.skipLinkCheck : undefined;
       if (skipLinkCheck !== undefined && typeof skipLinkCheck !== "boolean")
         return Response.json({ error: "skipLinkCheck must be a boolean" }, { status: 400 });

@@ -22,6 +22,7 @@ def run_selftest(mod, script_path=None):
         script_path = os.path.realpath(getattr(mod, "__file__", _SCRIPT_PATH))
     pass  # global bound via mod
     mod.ASKS_FILE = "/nonexistent/fm-autogrind-selftest-asks.json"  # the live asks.json must not change self-test results
+    mod.STACK_REPOS_FILE = "/nonexistent/stack-default-repos.json"  # tested in test_fm_stack_repos.py
     fails = []
     # Card bwrap-elevated-profile-release-store: every self-test card has its host-only release record (the fields
     # decide); unreleased-record cases are in test_fm_release_store.py and the check below.

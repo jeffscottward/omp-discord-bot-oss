@@ -167,8 +167,16 @@ async function serveFixture(extra) {
 
 // A temp folder for one test process (Chrome profile, Chrome TMPDIR), removed when the process exits.
 // Card test-tmp-leak (2026-11-01): before, every run left its Chrome profile in /tmp (tmpfs inodes).
+// Chrome puts its lock socket at $TMPDIR/org.chromium.Chromium.XXXXXX/SingletonSocket (some builds: a dot first) and
+// aborts, with a core dump and a desktop crash alert, when that path is over the Unix limit. Nested runs (bun test >
+// firstmate-tests > this) exceeded it. So: the wanted name if it fits, else a short name in the same TMPDIR (the run's
+// own cleanup still covers it), else /tmp (card rig-desktop-neon-cleanup, docs/chrome-socket-path/plan.md).
+const CHROME_SOCKET = "/.org.chromium.Chromium.XXXXXX/SingletonSocket", SOCKET_PATH_MAX = process.platform === "linux" ? 107 : 103;
 function runTmp(prefix) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const base = os.tmpdir();
+  const starts = [path.join(base, prefix), path.join(base, "r-"), path.join("/tmp", prefix)];
+  const fits = start => Buffer.byteLength(start + "XXXXXX" + CHROME_SOCKET) <= SOCKET_PATH_MAX;
+  const dir = fs.mkdtempSync(starts.find(fits) || starts[2]);
   // Never throws: a throwing "exit" handler skips the later ones, such as Puppeteer's Chrome kill.
   process.on("exit", () => { try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }); } catch (e) { /* best effort */ } });
   return dir;

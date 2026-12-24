@@ -203,7 +203,7 @@ def safe(text, stack):
 
 def post(channel, text):
     try:
-        req = urllib.request.Request(POST_URL, data=json.dumps({"channel": channel, "text": text}).encode(),
+        req = urllib.request.Request(POST_URL, data=json.dumps({"channel": channel, "text": text, "status": True}).encode(),
                                      headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=20) as r:
             return True, (json.loads(r.read() or b"{}") or {}).get("url", "")

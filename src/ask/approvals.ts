@@ -10,6 +10,7 @@ import { join, resolve } from "node:path";
 import type { SendableChannels } from "discord.js";
 import { APPROVAL_WORKSPACE, HOST_LABEL, QUEUE_DIR, trusted } from "../config.ts";
 import { runFromButton } from "../../gate/run.ts";
+import { JANITOR_LINES } from "./buttonjanitor.ts";
 import type { LinkButton } from "../mirror/heeler.ts";
 import {
   cancelEntry,
@@ -38,8 +39,9 @@ export interface ApprovalDeps {
   /** Trusted mode: post the request with an Approve button (custom id `approve:<id>`). Returns the
    *  button message's URL, so menus that ask the owner to approve can link to it (owner 2026-10-23). */
   sendApproval?: (ch: SendableChannels, text: string, id: string) => Promise<string | void>;
-  /** Card ux-audit-f: called when a posted approval finishes (ran, denied, cancelled, expired) so its Discord buttons clear right away. */
-  onClosed?: (p: Posted, r: Receipt) => Promise<void> | void;
+  /** Card ux-audit-f: called when a posted approval finishes (ran, denied, cancelled, expired) so its Discord buttons clear right away.
+   *  For a withdrawn request (`r.withdrawn`): true = the request message now shows the reason, so the thread gets no extra line. */
+  onClosed?: (p: Posted, r: Receipt) => Promise<boolean | void> | boolean | void;
   log: (...a: unknown[]) => void;
   queueDir?: string;
   herdr?: (args: string[]) => { code: number; out: string };
@@ -117,6 +119,11 @@ export function approvalLinks(text: string, posted: Iterable<Posted>, isPending:
   const named = (id: string) => ID_RE.test(id) && new RegExp(`(?<![A-Za-z0-9])${id}(?![A-Za-z0-9])`).test(text);
   for (const p of posted) if (p.url && named(p.id) && isPending(p.id)) out.push({ id: p.id, url: p.url });
   return out;
+}
+
+/** The line a closed request message ends with: the reason when the bot withdrew it. */
+export function closedLine(r: Receipt | null): string {
+  return r?.withdrawn ? `-# ⌛ Closed by the bot: ${r.detail}. Nothing ran.` : JANITOR_LINES.approval;
 }
 
 export class Approvals {
@@ -245,6 +252,16 @@ export class Approvals {
       .map((p) => p.msgId ?? /\/(\d+)\/?$/.exec(p.url ?? "")?.[1] ?? "").filter(Boolean);
   }
 
+  /** Card needsyou-catch-all-questions: pending requests with a posted message, one Needs-you row each. */
+  pendingSteps(now = Date.now()): { id: string; channelId: string; messageId: string; reason?: string; createdAt: number }[] {
+    return [...this.known.values()].flatMap((p) => {
+      const e = p.resultPosted ? null : readEntry(this.dir, "pending", p.id);
+      const m = /\/(\d+)\/(\d+)\/?$/.exec(p.url ?? "");
+      const messageId = p.msgId ?? m?.[2];
+      return e && e.expiresAt >= now && messageId ? [{ id: p.id, channelId: m?.[1] ?? e.channelId, messageId, reason: e.reason, createdAt: e.createdAt }] : [];
+    });
+  }
+
   /** The request still waits for the owner (not approved, denied, cancelled or expired). */
   isPending(id: string): boolean {
     if (!ID_RE.test(id)) return false;
@@ -285,6 +302,14 @@ export class Approvals {
   }
 
   /**
+   * Card triage-approvals-close-when-over: the bot closes a request nobody needs any more. It never runs; the next
+   * tick shows `reason` to the owner. False when it is no longer pending (e.g. the owner tapped Approve first).
+   */
+  withdraw(id: string, reason: string): boolean {
+    return cancelEntry(this.dir, id, "cancelled", reason, true);
+  }
+
+  /**
    * A failed post is retried with backoff, and it never stops the tick: entries after it and the receipt loop still
    * run (review 2026-10-25: an uncaught throw here blocked every later approval and receipt for up to 30 min).
    */
@@ -319,14 +344,17 @@ export class Approvals {
       const e = readEntry(this.dir, "claimed", p.id) ?? readEntry(this.dir, "closed", p.id);
       if (r.status !== "ran") this.closeTab(p);
       const ch = e ? await this.deps.privateChannel(e.channelId) : null;
-      if (ch) await this.deps.send(ch, receiptText(r));
-      if (p.url && this.deps.onClosed) {
+      // A withdrawn request says why on its own message; a thread line would open an old archived thread again.
+      if (ch && !r.withdrawn) await this.deps.send(ch, receiptText(r));
+      let shown: boolean | void = false;
+      if (this.deps.onClosed) {
         try {
-          await this.deps.onClosed(p, r);
+          shown = await this.deps.onClosed(p, r);
         } catch (err) {
           this.deps.log(`approval ${p.id}: close-button cleanup failed: ${(err as Error).message}`);
         }
       }
+      if (ch && r.withdrawn && !shown) await this.deps.send(ch, receiptText(r));
       if (e) {
         const list = this.results.get(e.sessionKey) ?? [];
         list.push(`${p.id}: \`${e.command.slice(0, 300)}\` → ${r.status} (${r.detail})${r.output ? `\n${r.output.slice(0, 1500)}` : ""}`);

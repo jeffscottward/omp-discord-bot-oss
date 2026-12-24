@@ -227,7 +227,8 @@ if (require.main === module) {
         }
       });
       await p.setViewport({ width: 1440, height: 900 });
-      const resp = await p.goto(url, { waitUntil: "domcontentloaded", timeout: waitTimeoutMs });
+      // FM_V2_WAIT_MS limits the readiness wait only: a short value must not fail a slow page load on a busy host.
+      const resp = await p.goto(url, { waitUntil: "domcontentloaded", timeout: Math.max(waitTimeoutMs, 30000) });
       const res = await auditV2Page(p, {
         waitTimeoutMs,
         cardsTimeoutMs,

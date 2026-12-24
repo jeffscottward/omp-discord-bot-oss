@@ -111,9 +111,9 @@ case "$1 $2" in
   "pane get") m=$(cat ${dir}/agent-mode 2>/dev/null || echo ok); st=working
     if [ "$m" = never ]; then st=idle; fi
     if [ "$m" = enter ] && ! grep -q "send-keys" ${dir}/calls.log; then st=idle; fi
-    if [ "$m" = reprompt ] && [ "$(grep -c "agent prompt" ${dir}/calls.log)" -lt 2 ]; then st=idle; fi
     printf '{"result":{"pane":{"pane_id":"%s","agent_status":"%s"}}}' "$3" "$st";;
   "pane read") cat ${dir}/screen.txt 2>/dev/null;;
+  "agent get") echo '{"result":{"agent":{"agent":"omp"}}}';;
 esac
 `);
   // fake fm: logs every call; `fm get <id>` prints cards/<id>.json when present
@@ -188,6 +188,19 @@ describe("fm-spawn start", () => {
     expect(c).toMatch(/fm set c1 running/);
   });
 
+  test("prompt check: the editor shows only the wrapped end of the prompt -> one Enter retry, then running", () => {
+    setPanes(["/elsewhere"]);
+    writeFileSync(join(dir, "agent-mode"), "enter");
+    // real OMP screen of 2026-12-23: the start of the prompt had scrolled out of the editor
+    writeFileSync(join(dir, "screen.txt"), "   it and lists similar open cards: add to those\n   instead of a new card).\n● ADHD ON\n");
+    env.FM_SPAWN_PROMPT_WAIT_S = "0.3";
+    expect(spawn("--card", "c1").code).toBe(0);
+    const c = calls();
+    expect(c).toContain("pane send-keys wT:p9 enter");
+    expect(c.match(/agent prompt/g)!.length).toBe(1);
+    expect(c).toMatch(/fm set c1 running/);
+  });
+
   test("prompt check: long paste shown as an OMP placeholder -> Enter retry, no second prompt", () => {
     setPanes(["/elsewhere"]);
     writeFileSync(join(dir, "agent-mode"), "enter");
@@ -199,14 +212,16 @@ describe("fm-spawn start", () => {
     expect(c.match(/agent prompt/g)!.length).toBe(1);
   });
 
-  test("prompt check: empty editor -> prompt sent again, then running", () => {
+  test("prompt check: empty editor -> the prompt is never sent again, card partial", () => {
     setPanes(["/elsewhere"]);
-    writeFileSync(join(dir, "agent-mode"), "reprompt");
+    writeFileSync(join(dir, "agent-mode"), "never");
+    writeFileSync(join(dir, "screen.txt"), "> ");
     env.FM_SPAWN_PROMPT_WAIT_S = "0.3";
-    expect(spawn("--card", "c1").code).toBe(0);
+    expect(spawn("--card", "c1").code).not.toBe(0);
     const c = calls();
-    expect(c.match(/agent prompt/g)!.length).toBe(2);
-    expect(c).toMatch(/fm set c1 running/);
+    expect(c.match(/agent prompt/g)!.length).toBe(1);
+    expect(c).not.toContain("send-keys");
+    expect(c).toContain("fm set c1 partial [prompt not submitted; needs check]");
   });
 
   test("prompt check: never started -> exit nonzero, card partial (not running), tab left open", () => {
@@ -2762,6 +2777,7 @@ case "$1 $2" in
   "pane process-info")
     printf '%s' '${writeDoneItems("c-preprompt", { stack: "infra" })}' > ${dir}/items.json
     echo '{"result":{"process_info":{"foreground_processes":[{"name":"omp"}]}}}';;
+  "agent get") echo '{"result":{"agent":{"agent":"omp"}}}';;
 esac
 `,
     );
@@ -3001,6 +3017,7 @@ case "$1 $2" in
   "workspace list") printf '{"result":{"workspaces":[{"workspace_id":"wT","label":"Github"}]}}';;
   "tab create") echo '{"result":{"tab":{"tab_id":"wT:t9"},"root_pane":{"pane_id":"wT:p9"}}}';;
   "pane process-info") echo '{"result":{"process_info":{"foreground_processes":[{"name":"omp"}]}}}';;
+  "agent get") echo '{"result":{"agent":{"agent":"omp"}}}';;
   "agent prompt")
     python3 ${REAL_FM} set c-race done "closed by unitheal" >/dev/null
     echo '{"result":{"ok":true}}';;

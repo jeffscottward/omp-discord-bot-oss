@@ -199,7 +199,7 @@ def run_selftest(mod, script_path=None):
     ok(D(id="d1", s="done", q=q) == [])
     # R19 dead owner link (card needs-you-state-e2e)
     ctx19 = {**ctx, "live_ids": {"5"}, "deadq": {}, "now": 1000.0}
-    w19 = {**base, "id": "d1", "s": "waiting", "q": "https://discord.com/channels/1/2/9", "action": "Approve it", "n": "x"}
+    w19 = {**base, "id": "d1", "s": "waiting", "q": "https://discord.com/channels/1/2/9", "action": mod.ACT_Q, "n": "x"}
     ok(not [x for x in mod.decide(w19, ctx19) if "R19" in x[2]], "R19 grace: nothing in the first 10 min")
     ctx19["now"] = 1000.0 + mod.DEADQ_S + 1
     a19 = mod.decide(w19, ctx19)
@@ -207,9 +207,15 @@ def run_selftest(mod, script_path=None):
        and any(x[0] == "action" for x in a19), a19)
     ok(not [x for x in mod.decide({**w19, "id": "d2", "q": "https://discord.com/channels/1/2/5"}, {**ctx19, "deadq": {"d2|5": 0}}) if "R19" in x[2]], "R19: a live q stays")
     ok(not [x for x in mod.decide(w19, {**ctx19, "live_ids": None}) if "R19" in x[2]], "R19: unknown steps -> no change")
+    # Card needsyou-catch-all-questions: a named owner step stays in its owner state with its action (R18, R19).
+    for st in ("waiting", "open", "blocked"):
+        for qq in ("", "https://discord.com/channels/1/2/9"):
+            step = {**base, "id": "st1", "s": st, "q": qq, "action": "Pay the invoice", "n": "x"}
+            got = mod.decide(step, {**ctx19, "deadq": {"st1|9": 0}, "now": 9e9})
+            ok(not any(x[0] == "action" or (x[0] == "set" and x[1][1] != st) for x in got), f"owner step kept ({st}, q={qq!r}): {got}")
     # R19 blocked cards with dead q (alone -> partial; with real open blocker -> only dead q/menu action dropped)
     ctx19b = {**ctx, "live_ids": {"5"}, "deadq": {}, "now": 2000.0, "items": [{"id": "dep-open", "s": "running"}]}
-    b19_only = {**base, "id": "b19a", "s": "blocked", "q": "https://discord.com/channels/1/2/9", "action": "Pick option", "n": "x"}
+    b19_only = {**base, "id": "b19a", "s": "blocked", "q": "https://discord.com/channels/1/2/9", "action": mod.ACT_Q, "n": "x"}
     ok(not [x for x in mod.decide(b19_only, ctx19b) if "R19" in x[2]], "R19 blocked grace: nothing in first 10 min")
     ctx19b["now"] = 2000.0 + mod.DEADQ_S + 1
     a19b = mod.decide(b19_only, ctx19b)
@@ -223,7 +229,7 @@ def run_selftest(mod, script_path=None):
        and any(x[0] == "action" and x[1][1] == "-" for x in a19e), f"R19 drops only dead q on ext-blocked card: {a19e}")
     # R19 unit-down cards: respected for 60 min (unitheal window), then backstopped by R19 so they cannot stick forever
     ctx19u = {**ctx, "live_ids": {"5"}, "deadq": {}, "now": 3000.0}
-    u19 = {**base, "id": "u19a", "s": "waiting", "tags": ["unit-down"], "q": "https://discord.com/channels/1/2/9", "action": "Restart unit", "n": "unit down"}
+    u19 = {**base, "id": "u19a", "s": "waiting", "tags": ["unit-down"], "q": "https://discord.com/channels/1/2/9", "action": mod.ACT_Q, "n": "unit down"}
     ok(not [x for x in mod.decide(u19, ctx19u) if "R19" in x[2]], "R19 unit-down: records first seen")
     ctx19u["now"] = 3000.0 + mod.DEADQ_S + 60  # 11 min: inside unitheal's 60-min window
     ok(not [x for x in mod.decide(u19, ctx19u) if "R19" in x[2]], "R19 unit-down: yields to unitheal inside 60 min")
@@ -802,6 +808,27 @@ def run_selftest(mod, script_path=None):
     cr_demote = mod.decide({**base, "id": "cr-demote", "s": "running", "job": "pC2", "cts": ms(now - 400), "beat": ms(now - 350)}, c_ctx)
     ok(cr_demote and cr_demote[0][0] == "set" and cr_demote[0][1][1] == "partial" and mod.STOPPED_NR in cr_demote[0][1][2], f"crashed pane past 5m (even with 350s beat) demotes via R8: {cr_demote}")
     ok(mod.decide({**base, "id": "cr-newer", "s": "running", "job": "pNEW", "cts": ms(now - 5)}, c_ctx) == [], "R8 skips card changed after running.json snapshot (no early-spawn flap)")
+    # Owner 2026-12-23: a new job is not flagged in its first 10 min (false flag 26 s after an fm-spawn Boat start).
+    n_jobs = [{"id": "pN", "status": "idle", "active": None, "started": None},
+              {"id": "pS2", "status": "done", "turn": "exited", "active": None, "started": iso(now - 120)},
+              {"id": "pS11", "status": "done", "turn": "exited", "active": None, "started": iso(now - 660)}]
+    def new_job(age, job="pN", **k):
+        c = {**ctx, "now": now, "jobs": n_jobs, "item_jobs": {}, "run_ms": ms(now - 5), "spawned": {} if age is None else {"nj": now - age}}
+        return mod.decide({**base, "id": "nj", "s": "running", "job": job, "cts": ms(now - 20), **k}, c)
+    flagged = lambda a, mark: any(x[0] == "set" and x[1][1] == "partial" and mark in x[1][2] for x in a)
+    ok(new_job(26) == [] and new_job(599) == [], f"R8 waits 10 min after fm-spawn started the job: {new_job(26)}")
+    ok(flagged(new_job(601), mod.STOPPED_NR), "R8 flags a stopped job after 10 min")
+    ok(new_job(26, job="GONE") == [], "R5 waits 10 min for a new job whose pane is not listed yet")
+    ok(flagged(new_job(601, job="GONE"), mod.ENDED), "R5 flags a gone job after 10 min")
+    ok(new_job(None, job="pS2") == [], "R8 uses the pane start time without an fm-spawn record")
+    ok(flagged(new_job(None, job="pS11"), mod.STOPPED_NR), "R8 flags a hand-started pane after 10 min")
+    ok(flagged(new_job(None), mod.STOPPED_NR), "R8 flags a job with no known start time as before")
+    with tempfile.TemporaryDirectory() as d:
+        sp = os.path.join(d, "spawned.jsonl")
+        with open(sp, "w") as f:
+            f.write('{"card": "a", "tsMs": 2000}\nbroken\n[1]\n{"card": "a", "tsMs": 9000}\n{"card": null, "tsMs": 1}\n{"card": "b"}\n')
+        ok(mod.spawn_times(sp) == {"a": 9.0}, "spawn_times keeps the newest start per card and skips bad lines")
+        ok(mod.spawn_times(sp + ".missing") == {}, "spawn_times: missing file")
     print(f"all tests passed ({n})")
     return 0
 

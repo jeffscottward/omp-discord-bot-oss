@@ -1,10 +1,11 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AskSet } from "../../src/ask/ask.ts";
 import {
   buildCardAskPayload,
+  PLAIN_WALL,
   createCardAskHandler,
   displayReason,
   findOpenAskForCard,
@@ -308,8 +309,9 @@ describe("card-ask handler (card dash-ask-discord-and-force-start-ux)", () => {
     expect(info.wall).toBe("host-ro-path");
     expect(info.hardGate).toBe(false);
     const { text } = buildCardAskPayload({ id: "ro-card", t: "Remove timer" }, info, 1_797_450_000_000);
-    expect(text).toContain("Start unsandboxed on rig (--isolate off)");
-    expect(text).toContain("Re-scope to avoid read-only paths");
+    expect(text).toContain("Let it run on the rig");
+    expect(text).toContain("Do only the safe part");
+    expect(text).not.toMatch(/sandbox|isolate|host-ro-path/i);
 
     // Missing unblock/gates files: card.risk service-deploy & ingest-install map to release walls
     const missing = join(dir, "nope.json");
@@ -319,7 +321,10 @@ describe("card-ask handler (card dash-ask-discord-and-force-start-ux)", () => {
     expect(svcText).toContain("Release: start it");
     // Contract with scripts/fm_autogrind_pickup.py _release_menu_profile (card autogrind-release-link-cleared).
     expect(svcText).toContain('"id":"da-');
-    expect(svcText).toContain("\\nBlocked by `svc-release`:");
+    expect(svcText).toContain("It changes a running service, so it needs your yes.");
+    expect(svcText).not.toMatch(/sandbox|isolate|svc-release/i);
+    const py = readFileSync(join(import.meta.dir, "..", "..", "scripts", "fm_releasable.py"), "utf8");
+    for (const [wall, line] of Object.entries(PLAIN_WALL)) expect(py).toContain(`"${wall}": "${line}",`);
     expect(svcText).not.toContain("autostart 1");
     expect(svcText).not.toContain("fm field");
     const ingInfo = inspectCardGate({ id: "unlisted-ing", t: "Install ingest", risk: "ingest-install" }, missing, missing);
@@ -336,8 +341,8 @@ describe("card-ask handler (card dash-ask-discord-and-force-start-ux)", () => {
       },
       1_797_450_000_000,
     ).text;
-    expect(rawSvcText).toContain("service deploy waits for a verified host release");
-    expect(rawSvcText).toContain("Approve host release; autogrind starts it when the off-hours window opens (16:00 ET).");
+    expect(rawSvcText).toContain(PLAIN_WALL["svc-release"]!);
+    expect(rawSvcText).toContain("Yes. The job starts when the market is closed (16:00 ET).");
     expect(rawSvcText).not.toContain("autostart 1");
     expect(rawSvcText).not.toContain("fm field");
     expect(displayReason("ingest install waits: set the card fields risk ingest-install and autostart 1")).toBe("rig ingest install waits for your release");

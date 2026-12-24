@@ -4,14 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ActionRowBuilder, ButtonBuilder, type ButtonInteraction, ButtonStyle, MessageFlags } from "discord.js";
 import { AskStore } from "../../src/ask/ask.ts";
-import { Approvals } from "../../src/ask/approvals.ts";
+import { Approvals, closedLine } from "../../src/ask/approvals.ts";
 import { ASK_AGAIN_PREFIX, ASK_CANCEL_PREFIX, pickedUpdate } from "../../src/ask/askrows.ts";
 import { JANITOR_LINES, janitorTargets, THREAD_ARCHIVED } from "../../src/ask/buttonjanitor.ts";
 import { clearStaleButtonTap, clearStaleModalTap, filledRepeatMessageIds } from "../../src/ask/stalebutton.ts";
 import { CARD_DESTROY_OK_PREFIX, cardDestroyRow, handleCardDestroyButton } from "../../src/main/card-actions.ts";
 import { finishDropMessage, finishPickupMessage, updatePickupCopiedMessage, type PickupChannelLike, type PickupMessageDeps } from "../../src/main/pickup-messages.ts";
 import { SecretPickups } from "../../src/security/secretdrop.ts";
-import { createEntry, writePosted } from "../../gate/queue.ts";
+import { createEntry, movePending, readReceipt, writePosted } from "../../gate/queue.ts";
 
 const makeRow = (buttons: { id: string; disabled?: boolean }[]) => ({
   type: 1,
@@ -338,6 +338,52 @@ describe("ux-audit-f: stale forms & buttons fixes", () => {
 
       expect(sent).toHaveLength(1);
       expect(closedEvents).toEqual([{ id: e.id, url: "https://discord.com/channels/1/ch1/999", status: "cancelled" }]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a withdrawn request never runs; its reason shows once (card triage-approvals-close-when-over)", async () => {
+    for (const shown of [true, false]) {
+      const dir = mkdtempSync(join(tmpdir(), "approval-withdraw-"));
+      try {
+        const e = createEntry(dir, { command: "echo hi", cwd: "/tmp", reason: "test", channelId: "ch1", sessionKey: "s1", runId: "r1" });
+        writePosted(dir, { id: e.id, hash: "h1", url: "https://discord.com/channels/1/2/999" });
+        const sent: string[] = [];
+        const closed: unknown[] = [];
+        const mgr = new Approvals({
+          queueDir: dir,
+          log: () => {},
+          privateChannel: async () => ({}) as never,
+          send: async (_ch, text) => void sent.push(text),
+          onClosed: (_p, r) => (closed.push([r.status, r.detail, r.withdrawn]), shown),
+          herdr: () => ({ code: 0, out: "" }),
+        });
+        expect(mgr.withdraw(e.id, "card `unit-x` is done")).toBe(true);
+        expect([mgr.isPending(e.id), mgr.pendingSteps()]).toEqual([false, []]);
+        expect(mgr.withdraw(e.id, "again")).toBe(false);
+        await mgr.tick();
+        await mgr.tick();
+        expect(closed).toEqual([["cancelled", "card `unit-x` is done", true]]);
+        expect(closedLine(readReceipt(dir, e.id))).toBe("-# ⌛ Closed by the bot: card `unit-x` is done. Nothing ran.");
+        expect(closedLine(null)).toBe(JANITOR_LINES.approval);
+        // The request message could not be edited: the thread gets the reason instead.
+        expect(sent).toEqual(shown ? [] : [`🚫 Approval \`${e.id}\` cancelled: card \`unit-x\` is done. Nothing ran.`]);
+        expect(mgr.takeResults("s1").join()).toContain("cancelled (card `unit-x` is done)");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  test("a request the owner approved first is not withdrawn", () => {
+    const dir = mkdtempSync(join(tmpdir(), "approval-withdraw-late-"));
+    try {
+      const e = createEntry(dir, { command: "echo hi", cwd: "/tmp", reason: "test", channelId: "ch1", sessionKey: "s1", runId: "r1" });
+      movePending(dir, e.id, "claimed");
+      const mgr = new Approvals({ queueDir: dir, log: () => {}, privateChannel: async () => null, send: async () => {}, herdr: () => ({ code: 0, out: "" }) });
+      expect(mgr.withdraw(e.id, "over")).toBe(false);
+      expect(readReceipt(dir, e.id)).toBeNull();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

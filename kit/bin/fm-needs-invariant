@@ -10,6 +10,8 @@ request or secret drop, or a worker's blocked-receipt question). Checked every 5
   dash    the dashboard's copy needsteps.json must hold the same ids as the bot's needs-you-steps.json.
   status  a waiting/open card outside the set claims "needs you" with a dead link (fm-autoclear R19 moves it after
           10 min; here it is a mismatch after 15 min).
+  missing every open question in asks.json, live step and card step has a row in the bot's published list (open/shown/
+          missing counts; card needsyou-catch-all-questions).
   link    each card in the set: its q message has live components (Discord API) or is an open ask set.
 A mismatch is logged (~/.local/state/fm-needs-invariant/log.jsonl, one line per run) and fixed: a waiting/open card
 that is not in the set goes to partial "🔧 Needs a check: …". Usage: fm-needs-invariant [--dry-run] [--test]
@@ -84,13 +86,38 @@ def check(items, ids, steps, dash, down, link_ok, first_seen, now, known=True):
             if known and fixable(i):
                 fixes.append(iid)
     for iid in sorted(needs):
-        q = by_id[iid].get("q") or by_id[iid].get("src") or ""
+        q = fm_steps.step_link(by_id[iid], ids)
+        if not q:
+            continue  # a card step without a menu: the row opens the dashboard card until the bot posts one
         ok = link_ok(q)
         if ok is False:
             mm.append({"kind": "link", "card": iid, "detail": f"{q} has no live buttons/menu"})
         elif ok is None:  # could not read it: never counted as a pass
             mm.append({"kind": "link-unknown", "card": iid, "detail": f"{q}: buttons could not be read"})
     return needs, mm, fixes, seen
+
+
+def missing_rows(items, ids, asks, dismissed, published, now):
+    """Card needsyou-catch-all-questions: open owner questions read from the trackers themselves, compared with the list
+    the bot shows. Returns (open keys, missing keys). Questions younger than 3 min are not counted yet."""
+    rows = published.get("rows") or []
+    keys = {str(r.get("key")) for r in rows}
+    linked = {str(r.get("link") or "").rstrip("/").rsplit("/", 1)[-1] for r in rows} | {str(x) for x in dismissed}
+    old = lambda ms: now - (ms or 0) / 1000 >= 180
+    questions, sets = [], asks.get("sets") or []
+    for s in sets.values() if isinstance(sets, dict) else sets:
+        if s.get("answered") or not old(s.get("createdAt")):
+            continue
+        for i, q in enumerate(s.get("questions") or []):
+            if not (s.get("answers") or {}).get(q.get("id")) and not (s.get("responded") or {}).get(str(i)):
+                mid = str((s.get("messageIds") or {}).get(str(i)) or "")
+                questions.append((f"{s.get('setId')}/{q.get('id')}", mid))
+    known = {m for _, m in questions if m}
+    questions += [(f"step:{x}", str(x)) for x in ids if str(x) not in known]
+    # A blocked card that waits on another card is listed through that card.
+    questions += [(f"card:{i['id']}", "") for i in items if i.get("id") and old(i.get("cts")) and not i.get("blockedBy") and fm_steps.needs_group(i, ids)]
+    shown = lambda key, mid: key in keys or (mid and mid in linked)
+    return [k for k, _ in questions], [k for k, m in questions if not shown(k, m)]
 
 
 def token():
@@ -132,6 +159,14 @@ def main(dry):
     known = isinstance(steps, dict) and now - (steps.get("at") or 0) / 1000 < fm_steps.FRESH_S
     needs, mm, fixes, seen = check(items, fm_steps.live_step_ids(), steps, load(os.path.join(FM_DIR, "needsteps.json")),
                                    load(DOWN), real_link_ok, st.get("seen") or {}, now, known)
+    counts = {}
+    pub = fm_steps.published()
+    if known and pub:
+        asks = load(os.path.join(fm_steps.BOT_DIR, "asks.json")) or {}
+        dismissed = load(os.path.join(fm_steps.BOT_DIR, "needsyou-dismissed.json")) or []
+        opened, missing = missing_rows(items, fm_steps.live_step_ids(union=True), asks, dismissed, pub, now)
+        counts = {"open": len(opened), "shown": len(opened) - len(missing), "missing": missing}
+        mm += [{"kind": "missing", "card": k, "detail": "open owner question without a Needs-you row"} for k in missing]
     fixed = []
     for iid in fixes:
         it = next(i for i in items if i.get("id") == iid)
@@ -145,7 +180,7 @@ def main(dry):
             subprocess.run([FM, "q", iid, "-"], env={**os.environ, "FM_AUTO": "fm-needs-invariant"}, capture_output=True)
             subprocess.run([FM, "action", iid, "-"], env={**os.environ, "FM_AUTO": "fm-needs-invariant"}, capture_output=True)
             fixed.append(iid)
-    line = {"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "needs": sorted(needs), "mismatches": mm, "fixed": fixed}
+    line = {"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "needs": sorted(needs), **counts, "mismatches": mm, "fixed": fixed}
     print(json.dumps(line, ensure_ascii=False))
     if not dry:
         with open(os.path.join(LOGDIR, "log.jsonl"), "a") as f:
@@ -165,7 +200,7 @@ def test():
             print("FAIL", m)
     U = "https://discord.com/channels/1/2/"
     items = [{"id": "live", "s": "waiting", "q": U + "10", "action": "tap"},
-             {"id": "dead", "s": "waiting", "q": U + "11", "action": "tap"},
+             {"id": "dead", "s": "waiting", "q": U + "11", "action": "Answer the open question menu (link)"},
              {"id": "run", "s": "running"}]
     steps = {"at": 1000, "ids": ["10"]}
     n, mm, fx, seen = check(items, {"10"}, steps, {"at": 1000, "ids": ["10"]}, {"units": [{"card": "dead", "state": "needs you"}]},
@@ -186,6 +221,18 @@ def test():
     bl_dead = {"id": "bl-dead", "s": "blocked", "src": U + "99", "n": "🧾 Receipt blocked (12-07): pick"}
     n_bl, _, _, _ = check([bl_live, bl_dead], {"10"}, steps, {"at": 1000, "ids": ["10"]}, None, lambda q: True, {}, 100.0)
     ok(n_bl == {"bl-live"}, f"blocked receipt src parity: {n_bl}")
+    # Card needsyou-catch-all-questions: every open question of the trackers has a published row.
+    old = 0
+    asks = {"sets": [{"setId": "a", "createdAt": old, "questions": [{"id": "x"}, {"id": "y"}], "answers": {"y": ["1"]}, "messageIds": {"0": "50", "1": "51"}},
+                     {"setId": "b", "createdAt": old, "questions": [{"id": "x"}], "messageIds": {}},
+                     {"setId": "new", "createdAt": 999_000, "questions": [{"id": "x"}], "messageIds": {}},
+                     {"setId": "ans", "answered": True, "createdAt": old, "questions": [{"id": "x"}], "messageIds": {"0": "52"}}]}
+    cards = [{"id": "c", "s": "waiting", "action": "Pay the invoice", "cts": 1}]
+    o, m = missing_rows(cards, {"50", "77"}, asks, [], {"rows": []}, 1000.0)
+    ok(sorted(o) == ["a/x", "b/x", "card:c", "step:77"] and m == o, (o, m))
+    rows = [{"key": "card:c", "link": U + "50"}, {"key": "b/x", "link": ""}, {"key": "approve:77", "link": U + "77"}]
+    ok(missing_rows(cards, {"50", "77"}, asks, [], {"rows": rows}, 1000.0)[1] == [], "all shown")
+    ok(missing_rows(cards, {"50", "77"}, asks, ["77"], {"rows": rows[:2]}, 1000.0)[1] == [], "dismissed by the owner")
     print("all tests passed" if not fails else f"{fails} failed")
     return 1 if fails else 0
 

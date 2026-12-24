@@ -685,6 +685,17 @@ class TestReleaseLinkCleared(unittest.TestCase):
         self.assertEqual(self.run_apply([dash("task-lint")], self.card()), [])
         self.assertEqual(self.run_apply([dash("svc-release")], self.card()), [self.CID])
 
+    def test_release_on_the_plain_word_dashboard_menu(self):
+        def dash(line):
+            m = self.other_menu("501", self.RELEASE, options=[self.RELEASE, self.PARK], qid="da-vertex-valuation-scan-ins-abc123")
+            m["questions"][0]["question"] = f"🔓 May this job go ahead?\n**Install**\n{line}\nCard: `x`"
+            return m
+
+        walls = fm_releasable.PLAIN_WALL
+        self.assertEqual(self.run_apply([dash(walls["svc-release"])], self.card(risk="ingest-install")), [])
+        self.assertEqual(self.run_apply([dash("It has to change something on the rig itself, so it needs your yes.")], self.card()), [])
+        self.assertEqual(self.run_apply([dash(walls["svc-release"])], self.card()), [self.CID])
+
     def test_pick_time_is_the_button_pick_not_an_earlier_reaction(self):
         reacted_first = self.menu("501", self.RELEASE, answered=1010, closedAt=2000, reason="closed")
         self.take_back(1500)

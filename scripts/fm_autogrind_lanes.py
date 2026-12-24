@@ -403,8 +403,8 @@ def _boat_routable(c, stack, text, boat_mode, receipt=None, *, deps):
             deps._is_agent_step_sandbox_receipt(receipt) or getattr(deps, "fm_gates", fm_gates).receipt_needs_isolate_off(receipt)):
         return False  # a boat-only card retries on Boat instead (card boat-only-guard-and-watchdog; maxTries bounds it)
     try:
-        repo, _ = deps.repo_choice(c, text, stack)
-        return bool(repo and getattr(deps, "fm_boat", fm_boat).resolve_boat_env(
+        repo, how = deps.resolve_run_cwd(c, text, stack)  # not repo_choice: a stack-default repo runs on Boat too
+        return bool(repo and how != "repoless" and getattr(deps, "fm_boat", fm_boat).resolve_boat_env(
             _call(deps, "_boat_policy", _boat_policy, c, boat_mode)[0],  # card boat-override-guard / autogrind-boat-claude-fallback-guard
             repo,
             card=c,

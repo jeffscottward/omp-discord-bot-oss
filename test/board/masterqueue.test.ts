@@ -660,7 +660,7 @@ describe("plain-English job place (owner 2026-10-23)", () => {
     expect(rows.map((r) => r.where)).toEqual(["📈 vertex-phases", "📈 vertex-phases", "📈 vertex-phases", "closed tab", "closed tab"]);
     // A blocked card listed first must not own the session (review finding), while still appearing as a blocked row.
     const rows2 = cardRows([
-      { id: "b", t: "Blocked first", job: "wB:pPV", s: "blocked", action: "Do the step" },
+      { id: "b", t: "Blocked first", job: "wB:pPV", s: "blocked" },
       { id: "r", t: "Running", job: "wB:pPV", s: "running" },
     ], new Map(), NOW, DASH, res);
     expect(rows2.filter((r) => r.state === "running").map((r) => r.where)).toEqual(["📈 vertex-phases"]);

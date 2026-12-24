@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { extractAsk, isOtherOption } from "../../src/ask/ask.ts";
-import { bounceNotice, bounceRoute, falseInteraction, fallbackMenu, gateOwnerQuestion, dropPending, isRepeatQuestion, NO_OPTION, recordAsked, REPEAT_WINDOW_MS, sameQuestion, NOT_NOW_OPTION, OTHER_OPTION, YES_OPTION } from "../../src/ask/askgate.ts";
+import { bounceNotice, falseInteraction, fallbackMenu, gateOwnerQuestion, NO_OPTION, sameQuestion, NOT_NOW_OPTION, OTHER_OPTION, YES_OPTION, withOwnerMenu } from "../../src/ask/askgate.ts";
 import { startHttp } from "../../src/http.ts";
 
 const TAIL = "\n\n- ⚓ [FIRSTMATE dashboard ↗](<https://example.net/reports/firstmate/>)";
@@ -131,7 +131,8 @@ describe("POST /post from a job (pane or card named)", () => {
     {
       post: async (id, text) => void sent.push({ id, text }),
       health: () => ({}),
-      resolveExtra: (ref) => (ref === "job-x" ? { id: "900000000000000001", name: "job-x" } : null),
+      resolveExtra: (ref) => (ref === "job-x" ? { id: "900000000000000001", name: "job-x" } : ref === "stack-y" ? { id: "900000000000000002", name: "stack-y" } : null),
+      isJobTalk: (id) => id === "900000000000000002",
     },
     0,
   );
@@ -147,15 +148,26 @@ describe("POST /post from a job (pane or card named)", () => {
     const ask = extractAsk(sent.at(-1)!.text);
     expect(ask.questions?.[0]?.options).toEqual(["Restart now", "Wait for the drain", OTHER_OPTION]);
   });
-  test("open question: posted as is; the job gets the bounce notice", async () => {
+  test("open question: posted with a basic menu; the job is told to offer choices", async () => {
     const text = "Staged the branch.\n\nWhat name do you want for the database?";
     const r = await post({ card: "ux-ask-or-bounce", text });
     expect(r.status).toBe(200);
-    expect(sent.at(-1)!.text).toBe(text);
+    expect(sent.at(-1)!.text.startsWith(text)).toBe(true); // the text is never refused (card needsyou-catch-all-questions)
+    expect(extractAsk(sent.at(-1)!.text).questions?.[0]?.question).toContain("What name do you want for the database?");
     expect(r.json.askBounce).toContain("```ask");
     expect(r.json.askBounce).toContain('"card": "ux-ask-or-bounce"');
   });
-  test("no pane/card, or a plain report: untouched", async () => {
+  test("no pane/card in a stack thread: the question gets a menu; a status line does not", async () => {
+    const q = "What name do you want for the database?";
+    await post({ channel: "stack-y", text: q });
+    expect(extractAsk(sent.at(-1)!.text).questions).toHaveLength(1);
+    for (const flag of [{ status: true }, { taskEcho: true, pane: "wB:p232" }, { copy: true }]) {
+      await post({ channel: "stack-y", text: q, ...flag });
+      expect(sent.at(-1)!.text).toBe(q);
+    }
+    expect((await post({ channel: "stack-y", text: q, status: "yes" })).status).toBe(400);
+  });
+  test("no pane/card in another channel, or a plain report: untouched", async () => {
     const q = "What name do you want for the database?";
     const a = await post({ text: q });
     expect(sent.at(-1)!.text).toBe(q);
@@ -258,27 +270,11 @@ test("fallback menu offers real choices, never only Not now + Other for a decisi
   expect(q).toBe("Do you want X?");
 });
 
-test("bounce route: no live job pane, cooldown, or a waiting owner message -> fallback menu; newer reply -> skip", () => {
-  const base = { stale: false, cooling: false, live: true, ownerWaiting: false };
-  expect(bounceRoute(base).route).toBe("queue");
-  expect(bounceRoute({ ...base, live: false })).toEqual({ route: "menu", why: "no live job pane" }); // (a) Mac/ended/other folder
-  expect(bounceRoute({ ...base, cooling: true })).toEqual({ route: "menu", why: "bounced recently" }); // (b)
-  expect(bounceRoute({ ...base, ownerWaiting: true })).toEqual({ route: "menu", why: "an owner message is waiting for the job" }); // (c)
-  expect(bounceRoute({ ...base, stale: true, live: false }).route).toBe("skip");
-});
-
 test("ask gate: a repeated free-text question gets no second menu (owner 2026-11-14 double question)", () => {
   const a = "Still open: CI does not run a type-check or next build yet. Both need a Convex deploy key saved as the repo secret CONVEX_DEPLOY_KEY. No key is on the rig, so this needs your decision.";
   const b = "Still open: CI does not run a type-check or next build. Both need a Convex deploy key saved as the repo secret CONVEX_DEPLOY_KEY, and that needs your decision. PR #1 is green, but I left the merge to its own card.";
   expect(sameQuestion(a, b)).toBe(true);
   expect(sameQuestion(a, "Should I restart the Sunshine service now?")).toBe(false);
-  const now = 1_000_000_000;
-  expect(isRepeatQuestion(b, [{ question: a, at: now - 60_000 }], now)).toBe(true);
-  expect(isRepeatQuestion(b, [{ question: a, at: now - REPEAT_WINDOW_MS - 1 }], now)).toBe(false);
-  const base = { stale: false, cooling: true, live: true, ownerWaiting: false };
-  expect(bounceRoute({ ...base, repeat: true })).toEqual({ route: "skip", why: "same question already asked in this channel" });
-  expect(bounceRoute(base).route).toBe("menu");
-  expect(bounceRoute({ ...base, cooling: false, repeat: true }).route).toBe("skip");
 });
 
 test("ask gate: near-miss questions are not repeats", () => {
@@ -291,17 +287,6 @@ test("ask gate: near-miss questions are not repeats", () => {
   ];
   for (const [a, b] of pairs) expect(sameQuestion(a, b)).toBe(false);
   expect(sameQuestion("Should I merge PR #41?", "should i merge pr 41")).toBe(true);
-});
-
-test("ask gate: a dropped pending bounce is forgotten, a posted menu is kept", () => {
-  const now = 1_000_000_000;
-  const q = "Should I merge PR #41?";
-  let list = recordAsked([], q, now, true);
-  expect(isRepeatQuestion(q, list, now + 1)).toBe(true);
-  list = dropPending(list);
-  expect(isRepeatQuestion(q, list, now + 1)).toBe(false);
-  list = dropPending(recordAsked(list, q, now, false));
-  expect(isRepeatQuestion(q, list, now + 1)).toBe(true);
 });
 
 describe("STEPS third-person choose (card askgate-owner-steps-false-positive)", () => {
@@ -437,6 +422,272 @@ test("status lines that only mention owner steps are not asks", () => {
     "Turning it on stays your call, and I need your go-ahead before Friday.",
   ])
     expect(gateOwnerQuestion(t).kind).not.toBe("none");
+});
+
+// Card askgate-policy-statement-menu: a safety statement in a job-start reply became a Yes/No menu (decision o-1798076037262).
+describe("a standing rule is not an ask", () => {
+  const REPORTED = "Safety: it tests with fake people only. Erasing a real person needs your approval.";
+  test("the reported line gets no menu", () => {
+    for (const t of [REPORTED, `Started: the erase tool for example-org.\n\n- 🛡️ **Safety:** it tests with fake people only. Erasing a real person needs your approval.\n- 🧪 Tests run in CI.`]) {
+      expect(gateOwnerQuestion(t).kind).toBe("none");
+      expect(withOwnerMenu(t).text).toBe(t);
+    }
+  });
+  // The full reply behind the report (2026-12-23). A shortened copy hid that "waits", "not live yet" and "Next: wait" kept the menu.
+  const FULL = [
+    "✅ **The data erase job is started. You do not need to do anything now:** <#1450000001606418432>.",
+    "",
+    "- 📁 **Folder:** `~/Github/example-org/os`. Your pick, `example-org-os`, is an old copy.",
+    "- 🧹 **It builds:** the steps to erase one person from every place we store personal data. The do-not-contact record stays.",
+    "- 🧪 **Safety:** it tests with fake people only. Erasing a real person needs your approval.",
+    "- 📋 **Order:** the REsimpli tools and features job now waits for this job and the data shape job.",
+    "- ⏱️ About 1–2 hours (rough estimate).",
+    "",
+    "⚠️ You got this repo question again because the autogrind default-folder fix is not live yet. Another job is still working on it.",
+    "",
+    "👉 **Next:** wait for the job's report or its question.",
+    "",
+    "⚓ item:gr-erase-personal-data",
+  ].join("\n");
+  test("the full reported reply gets no menu", () => {
+    expect(gateOwnerQuestion(FULL).kind).toBe("none");
+    expect(withOwnerMenu(FULL).text).toBe(FULL);
+  });
+  test("\"nothing to do\" does not hide a request in the same reply", () => {
+    const lead = "You do not need to do anything now:";
+    for (const t of [
+      ...["Give me the OK and I erase.", "Waiting for your approval.", "Reply yes and I erase it.", "The deploy needs your approval.", "Once you approve, I erase the record."].map((x) => `${FULL}\n\n${x}`),
+      FULL.replace(lead, "You do not need to do anything else:"),
+      FULL.replace(lead, "You do not need to do anything until the build is done:"),
+      FULL.replace(lead, "Started:"),
+      FULL.replace(lead, "You do not need to do anything now, but the erase waits:"),
+      ...["Please check the list.", "The erase step needs a decision.", "Your answer decides it."].map((x) => `${FULL}\n\n${x}`),
+    ])
+      expect(withOwnerMenu(t).text).toContain("```ask");
+  });
+  test("\"nothing to do\" about one item or a later time does not hide open work", () => {
+    const rule = "Safety: deleting any production row needs your approval.";
+    for (const t of [
+      `The cleanup script is built and tested. It is ready to run on production.\n\n${rule} After that, you do not need to do anything.`,
+      `**Backup:** done, nothing for you to do.\n**Cleanup:** paused before the delete of 214 rows.\n\n${rule}`,
+      `1. Backup: finished. Nothing needed from you.\n2. Cleanup: blocked at the delete step.\n\n${rule}`,
+      `1. Backup: finished. Nothing needed from you now.\n2. Cleanup: blocked at the delete step.\n\n${rule}`,
+      `The cleanup is blocked at the delete step.\n\nBackup: finished. Nothing for you to do now.\n\n${rule}`,
+      `There is nothing for you to do on the tests. Next: delete the 214 duplicate rows. ${rule}`,
+      `You do not need to do anything for the backup. The cleanup is blocked at the delete step. ${rule}`,
+      `Please check the 214 rows in the report.\n\n${rule}`,
+      `The delete step needs a decision.\n\n${rule}`,
+      `You do not need to do anything now. Please check the list. ${rule}`,
+      `Your answer decides it. ${rule}`,
+      `Still to do: delete the 214 rows. ${rule}`,
+      `I will delete the 214 duplicate rows today. ${rule}`,
+    ])
+      expect(withOwnerMenu(t).text).toContain("```ask");
+  });
+  test("other wordings of a rule get no menu", () => {
+    for (const t of [
+      "Rule: dropping a table needs your approval first.",
+      "**Safety: only fake people. Erasing a real person needs your approval.**",
+      "The tool is live. Safety: erasing any real person needs your approval.",
+      "Limits: any live order always needs your approval.",
+      `Started: the erase tool.\n\n- You will get the PR link here.\n- ${REPORTED}\n- Nothing changes on the live site.`,
+      "Guardrails: fake data only; sending a real email requires your OK every time.",
+    ])
+      expect(gateOwnerQuestion(t).kind).toBe("none");
+  });
+  test("a pending request still gets a menu", () => {
+    for (const t of [
+      "Deleting the old table needs your approval before I continue",
+      "Deleting the old table needs your approval before I continue.",
+      "Safety: deleting the old table needs your approval.",
+      "Safety: erasing a real person needs your approval before I continue.",
+      "Safety: erasing a real person needs your approval, so I did not do it.",
+      "Safety: erasing a person (#97) needs your approval.",
+      "Safety: erasing a real person still needs your approval.",
+      "Erasing a real person needs your approval.",
+      "Safety: a deploy needs your approval.",
+      "Safety: something in a config needs your approval.",
+      `${REPORTED} I am paused until then.`,
+      `${REPORTED}\n\nI can't continue without it.`,
+      `${REPORTED}\nThe job is blocked.`,
+      `${REPORTED} The deploy needs your approval.`,
+      `${REPORTED}\nPlease approve the deploy.`,
+      // Fresh-context review, round 1.
+      `${REPORTED} The job is stopped.`,
+      `${REPORTED} The job waits.`,
+      `${REPORTED} Work stopped here.`,
+      `${REPORTED} I won't continue without it.`,
+      `${REPORTED} I will not proceed.`,
+      `${REPORTED}\nStatus: stopped`,
+      `${REPORTED}\n\nThe erase is waiting.`,
+      `${REPORTED} Erasing a second person needs your approval.`,
+      "The job stopped.\nAny deploy needs your approval.",
+      "The deploy waits for you.\nAny deploy needs your approval.",
+      "I will deploy after you approve.\nAny deploy needs your approval.",
+      "Say go and I deploy.\nAny deploy needs your approval.",
+      "Safety: dropping a table needs your approval. Reply yes and I drop it.",
+      "Rule: restarting a live bot needs your go-ahead. The restart is pending.",
+      "**Status**\n- Build: done\n- Deploy: waiting\n- Safety: deploying a build needs your approval.",
+      "Safety: erasing a person called Anna needs your approval.",
+      "Safety: sending an email to Bob needs your approval.",
+      "Deploying any of them needs your approval.",
+      "Sending any email needs your approval. The draft is ready.",
+      // Round 2.
+      ...["Awaiting your approval.", "I need a yes from you.", "Give me the OK and I erase.", "If you approve, I erase the record.", "Once approved, I erase the record.", "Still needed: your OK.", "Blocker: approval.", "Job halted.", "I skipped the erase step.", "Confirm and I erase it.", "Say the word and I erase it.", "Yes or no?", "You decide.", "Your call.", "The erase needs a yes."]
+        .flatMap((x) => [`${REPORTED} ${x}`, `${REPORTED}\n\n${x}`]),
+      ...["## Needs you", "What I need from you:", "Decision for you:", "Approval needed.", "Your turn:", "Open question:"].flatMap((x) => [`${x}\nSending any email to customers needs your approval.`, `${x}\n- ${REPORTED}`]),
+      "Done: the package is built.\nLeft: publish.\n- **Safety:** publishing any package needs your approval.",
+      "The tool is live. Erasing any real person needs your approval.",
+      "- Done: tests\n- Limits: publishing a package needs your approval\n- Remaining: publish",
+      // MR !321 review: the reply names the action that waits.
+      "Next: delete the 12 old backups.\n\nSafety: deleting any backup needs your approval.",
+      "**Done**\n- Wrote the cleanup script\n- Dry run: 214 duplicate rows found\n\n**Next**\n- Delete the duplicates on production\n\nSafety: deleting any production row needs your approval.",
+      "Next I will buy the domain. Policy: spending any money needs your approval.",
+      "I recommend deleting the 3 stale volumes. Safety: deleting a volume needs your approval.",
+      "To finish, the script must run on production. Safety: running a script on production needs your approval.",
+      "Dry run finished: 214 duplicate rows found, nothing deleted. Safety: deleting any real row needs your approval.",
+      "Built and tested. Policy: deploying a new version needs your approval.",
+      "The email draft is done.\n\nSafety: sending an email to customers needs your approval.",
+    ])
+      expect(withOwnerMenu(t).text).toContain("```ask");
+  });
+  test("a rule does not take the menu away from a choice list", () => {
+    for (const t of [
+      "Limits: spending any money needs your approval.\nOptions:\n- Buy the VPS\n- Keep the rig",
+      "Safety: spending a dollar needs your approval.\n\nOptions:\n1. Buy the VPS\n2. Keep the rig",
+    ])
+      expect(gateOwnerQuestion(t).kind).toBe("menu");
+  });
+  // Card askgate-quoted-reply-hint: the quoted or bold answer word was removed before the check, so the menu was lost.
+  test("a quoted or marked reply request next to a rule keeps its menu", () => {
+    const rule = "Safety: Erasing a real person needs your approval.";
+    const asks = [
+      'Reply "go" to erase the 3 test users.',
+      "Reply “go” to erase the 3 test users.",
+      'Reply "yes" and I erase it.',
+      "Reply **yes** to erase the 3 test users.",
+      "Reply go to erase the 3 test users.",
+      "Reply ‘yes’ to erase the 3 test users.",
+      "Reply `go` to erase the 3 test users.",
+      '**Reply "go"** to erase the 3 test users.',
+      'Reply **"go"** to erase the 3 test users.',
+      'Reply with "erase" to start.',
+      'Reply with a "yes" to start.',
+      'Reply: "yes"',
+      'Say "go" and I erase it.',
+      'Type "yes" to erase the 3 test users.',
+      'Send "go" to erase the 3 test users.',
+      'Reply with the word "go" to start.',
+      'Reply here with "go" to start.',
+      'Reply:"yes"',
+      "Reply **erase** to start.",
+      "Reply `erase` to start.",
+      'Reply to this message with "go" to start.',
+      'Reply exactly "go" to start.',
+      'Reply below with the single word "go".',
+      "Do you want the 3 test users erased today",
+      "Say when you want me to erase the 3 test users.",
+    ];
+    for (const ask of asks)
+      for (const t of [`${rule}\n${ask}`, `${rule} ${ask}`, `${FULL}\n\n${ask}`]) {
+        expect({ t, kind: gateOwnerQuestion(t).kind }).toEqual({ t, kind: "bounce" });
+        expect(withOwnerMenu(t).text).toContain("```ask");
+      }
+    // "waiting" alone already keeps the menu, except under "You do not need to do anything now".
+    for (const ask of ["The erase is waiting on you.", "The erase is waiting on your pick."]) expect(gateOwnerQuestion(`${FULL}\n\n${ask}`).kind).toBe("bounce");
+  });
+  const RULE = "Safety: Erasing a real person needs your approval.";
+  const question = (t: string) => { const g = gateOwnerQuestion(t); return g.kind === "bounce" ? g.question : g.kind; };
+  test("the menu names the request next to the rule", () => {
+    const menu = (request: string) => `${request}\n🛡️ ${RULE}`;
+    for (const [reply, request] of [
+      [`${RULE}\nReply "go" to erase the 3 test users.`, 'Reply "go" to erase the 3 test users.'],
+      [`${RULE} The tests pass. Reply "yes. do it" and I erase it.`, 'The tests pass. Reply "yes. do it" and I erase it.'],
+      // The action can stand before the request or in a list after it.
+      [`${RULE}\n\nNext I do this:\n1. Drop the old table\n2. Delete the backups\n   (all 12)\n3. Restart the bot\n\nReply "go" to start.`, 'Next I do this: Drop the old table. Delete the backups. (all 12). Restart the bot. Reply "go" to start.'],
+      [`${RULE}\n\nOnce you confirm, I will:\n- Drop the old table\n- Restart the bot (the tests are ok)`, "Once you confirm, I will: Drop the old table. Restart the bot (the tests are ok)"],
+      [`${RULE}\nReply "go" to:\n1. Drop the old table.\n   It has 3 rows.\n2. Delete the backups`, 'Reply "go" to: Drop the old table. It has 3 rows. Delete the backups'],
+      [`${RULE}\nI will drop the old table (approx. 3 GB). Reply "go" to start.`, 'I will drop the old table (approx. 3 GB). Reply "go" to start.'],
+      [`${RULE}\nI will drop the old table.\n## Next step\nReply "go" to start.`, 'I will drop the old table. Next step. Reply "go" to start.'],
+      [`${RULE}\n\nDone.\nI will now drop the old table. Reply "go" to start.`, 'Done. I will now drop the old table. Reply "go" to start.'],
+      [`${RULE}\nReply "go" to:\n- erase the 3 test users\n- drop the old table. It is empty.\n- restart the bot\n\nThe docs are done.`, 'Reply "go" to: erase the 3 test users. drop the old table. It is empty. restart the bot'],
+      [`1. ${RULE}\n2. 👉 Reply **yes** to erase it`, "Reply yes to erase it"],
+      // A status sentence that looks like a request does not hide the real one.
+      [`${RULE}\nThe tests are ok.\nReply "go" to erase the 3 test users.`, 'The tests are ok. Reply "go" to erase the 3 test users.'],
+      [`${RULE}\nPlease check the list. Reply "go" to erase it.`, 'Please check the list. Reply "go" to erase it.'],
+      [`${RULE}\n${"One more part is ok and saved.\n".repeat(20)}Reply "go" to erase it.`, 'One more part is ok and saved. Reply "go" to erase it.'],
+      [`You do not need to do anything now. Reply "go" to erase it.\n${RULE}`, 'Reply "go" to erase it.'],
+      // A quote before "nothing to do now" does not swallow the request after it.
+      [`"Start the cleanup." You do not need to do anything now. Please check the "demo" list.\n${RULE}`, 'Please check the "demo" list.'],
+    ] as const)
+      expect(question(reply)).toBe(menu(request));
+    // The rule part is the question the gate asked before, with quotes emptied: a quote changes neither buttons nor owner-only words.
+    expect(question('Safety: the note says "I need your approval. Stop"; erasing a real person needs your approval.\nReply go to start.')).toEndWith(' Reply go to start.\n🛡️ Safety: the note says ""; erasing a real person needs your approval.');
+    // Both clauses of a rule stay: the decider reads its owner-only words ("erasing") there.
+    expect(question("Safety: Sending any email needs your approval; erasing any real person needs your approval.\nReply yes to start.")).toBe(
+      "Reply yes to start.\n🛡️ Safety: Sending any email needs your approval; erasing any real person needs your approval.",
+    );
+    expect(question(`${RULE}\nReply "go" to delete the old logs; the backups are deleted too.`)).toBe(menu('Reply "go" to delete the old logs; the backups are deleted too.'));
+    // Hundreds of status lines cut neither the request (first or last) nor the rule.
+    expect(question(`Reply "go" to start.\n${Array.from({ length: 320 }, (_, i) => `ok ${i} - checks the thing`).join("\n")}\n${RULE}`)).toStartWith('Reply "go" to start. ok 0');
+    const long = question(`${RULE}\n${Array.from({ length: 320 }, (_, i) => `ok ${i} - checks the thing`).join("\n")}\nReply "go" to start.`);
+    expect(long.endsWith(`Reply "go" to start.\n🛡️ ${RULE}`) && long.length < 3200).toBe(true);
+    // Only open work, no request: the rule is the question, as before.
+    expect(question(`${RULE}\nThe job is blocked.`)).toBe(RULE);
+  });
+  test("every clause of the rule stays in the question", () => {
+    // "deletion" and "passwords" send the question to the owner, not to the auto-decider.
+    for (const rule of [
+      "Safety: deletion is permanent; changing any label needs your approval.",
+      "Safety: changing any label needs your approval; passwords stay in the vault.",
+      "Policy: no deletion without a backup; changing any label needs your approval.",
+    ])
+      expect(question(`${rule}\n${"The labels match the list.\n".repeat(40)}Reply go to start.`)).toBe(`The labels match the list. Reply go to start.\n🛡️ ${rule}`);
+  });
+  test("a very long sentence keeps its request", () => {
+    const asked = (end: string) => question(`${RULE}\nI checked ${Array.from({ length: 90 }, (_, i) => `table${i} rows`).join(", ")}, so reply go to ${end}`);
+    expect(asked("erase the 3 test users")).toContain("so reply go to erase the 3 test users\n🛡️");
+    expect(question(`${RULE}\nI checked ${"the next table, ".repeat(300)}so reply **erase** to start the cleanup`)).toContain("so reply erase to start the cleanup\n🛡️");
+    expect(sameQuestion(asked("erase the 3 test users"), asked("drop the old table"))).toBe(false);
+  });
+  test("a long quote before \"nothing to do now\" adds no menu", () => {
+    expect(gateOwnerQuestion(`"Import of the test people" - nothing is needed from you now.\n${RULE}`).kind).toBe("none");
+  });
+  test("long lists around a request do not push it out of the question", () => {
+    const list = (x: string) => Array.from({ length: 15 }, (_, i) => `- ${x} ${i}: ${"some more words ".repeat(7)}`).join("\n");
+    for (const ask of ["Once you confirm, I erase the 3 test users.", 'Reply "go" to erase the 3 test users.'])
+      expect(question(`${RULE}\n\nWhat I checked:\n${list("table")}\n\n${ask}\n\nWhat changed:\n${list("file")}\n\nAll tests are ok.`)).toBe(`${ask} All tests are ok.\n🛡️ ${RULE}`);
+  });
+  test("a request next to a rule gets Yes / No buttons", () => {
+    for (const rule of [RULE, REPORTED])
+      for (const x of ["When you approve, I erase it.", "When you approve, I erase it", "What I need from you", 'The tests are ok (unit or browser).\nReply "go" to erase it.', "What I need from you:"])
+        expect(extractAsk(withOwnerMenu(`${rule}\n${x}`).text).questions![0]!.options).toEqual([YES_OPTION, NO_OPTION, NOT_NOW_OPTION, OTHER_OPTION]);
+  });
+  test("two requests under one rule are two questions", () => {
+    // The words of the shared rule made them look like a repeat, and the second menu was dropped.
+    const asked = (x: string, rule = RULE) => question(`${rule}\nReply "go" to ${x}.`);
+    for (const [a, b] of [
+      ["erase the 3 test users", "restart the bot"],
+      ["erase the 3 test users", "erase the 3 demo users"],
+      ["delete the old branch on the server", "keep the old branch on the server"],
+      ["erase the test users on staging", "erase the test users on production"],
+      ["erase the old test users on the server after the backup of all files is done today", "restore the old test users on the server after the backup of all files is done today"],
+    ] as const)
+      for (const rule of [RULE, `1) ${RULE}`]) {
+        expect({ a, b, same: sameQuestion(asked(a, rule), asked(b, rule)) }).toEqual({ a, b, same: false });
+        expect(sameQuestion(asked(a, rule), asked(a, rule))).toBe(true);
+      }
+    for (const [a, b] of [["Reply “да” to start.", "Reply “нет” to start."], ["Reply go to set it to -5.", "Reply go to set it to 5."]] as const)
+      expect(sameQuestion(question(`${RULE}\n${a}`), question(`${RULE}\n${b}`))).toBe(false);
+    expect(sameQuestion(asked("start"), asked("start", "Safety: erasing a real account needs your approval."))).toBe(false);
+  });
+  test("a quoted word that asks nothing does not bring the menu back", () => {
+    for (const x of ['He wrote "reply go" in the log.', 'The log says "timeout".', "The replies are saved."]) expect(gateOwnerQuestion(`${REPORTED}\n${x}`).kind).toBe("none");
+  });
+  test("the menu asks the pending request, not the rule", () => {
+    const g = gateOwnerQuestion(`${REPORTED} The deploy needs your approval.`);
+    expect(g.kind === "bounce" && g.question).toBe("The deploy needs your approval.");
+  });
 });
 
 // Owner 2026-12-23: "After you pick that option:" plus two ordered steps became a "which one?" menu.

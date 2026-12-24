@@ -915,7 +915,20 @@ class UxAuditQRegressionTests(unittest.TestCase):
         gen_txt, _ = fm_releasable.releasable_ask_payload({"id": "c-gen-copy", "t": "Gen"}, "isolate-off", "held by automatic hold")
         self.assertNotIn("non-required guard", gen_txt)
         self.assertNotIn("non-required hold", gen_txt)
-        self.assertIn("automatic hold", gen_txt)
+        self.assertIn("May this job go ahead?", gen_txt)
+        for wall in ("isolate-off", "host-ro-path", "svc-release", "ingest-release"):
+            txt, ask = fm_releasable.releasable_ask_payload(
+                {"id": "c-plain", "t": "Install the page"}, wall,
+                "needs unsandboxed host run (FIRSTMATE: fm-spawn --isolate off)", "fm-spawn «--isolate off»" if wall in ("isolate-off", "host-ro-path") else "")
+            svg = fm_releasable.build_releasable_svg({"id": "c-plain", "t": "Install the page"}, wall, "needs unsandboxed host run (FIRSTMATE: fm-spawn --isolate off)")
+            for word in ("sandbox", "isolate", "autogrind", "bwrap", "host release", "eligible"):
+                self.assertNotIn(word, txt.lower())
+                if word != "autogrind":
+                    self.assertNotIn(word, svg.lower())
+            self.assertEqual(ask["questions"][0]["options"][0]["label"], "Release: start it")
+        why_txt, _ = fm_releasable.releasable_ask_payload(
+            {"id": "c-plain", "t": "Install the page"}, "isolate-off", "needs your yes: it touches keys or a sign-in (x)")
+        self.assertIn("Why I ask: it touches keys or a sign-in (x)", why_txt)
 
         repo_txt, _ = fm_releasable.releasable_ask_payload({"id": "c-repo-copy", "t": "Multi"}, "repo", "multiple repos match")
         self.assertNotIn("Repo: none", repo_txt)

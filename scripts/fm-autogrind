@@ -107,10 +107,13 @@ import fm_release_store  # noqa: E402  host-only release records (card bwrap-ele
 
 import fm_repo_route  # noqa: E402  shared multi-repo routing (card fix-overseer-card-repo-routing)
 
+import fm_stack_repos  # noqa: E402  default repo per stack (card fm-autogrind-stack-default-repo)
+
 import fm_vertex_gate  # noqa: E402  default-block + explicit safe allowlist Vertex gate (shared with src/vertex-gate.ts)
 
 import fm_missing_repo  # noqa: E402  auto-search repos + keep asking on missing target repo (card autogrind-missing-repo-ask)
 
+import fm_host_steps  # noqa: E402  routine host steps decided by facts (card autodecide-routine-sandbox-release)
 import fm_releasable  # noqa: E402  releasable-card auto-check & dark-infographic owner menu (card autogrind-releasable-auto-check)
 
 import fm_retarget  # noqa: E402  hold blockedBy unblock on active orphan-pr-* and pending Boat MR (card autoclear-boat-mr-retarget-race)
@@ -301,6 +304,8 @@ _REMOTES = None
 
 _NESTED = None
 
+STACK_REPOS_FILE = fm_stack_repos.DEFAULTS_FILE  # config/stack-default-repos.json (card fm-autogrind-stack-default-repo)
+
 BIN_DIR = os.environ.get("FM_AUTOGRIND_BIN") or os.path.join(HOME, ".local", "bin")
 
 _COMMANDS = None
@@ -345,6 +350,18 @@ for _ag_mod in (_ag_text, _ag_rules, _ag_pickup, _ag_stale, _ag_lanes, _ag_repo)
     _bind_deps(_ag_mod, _ag_mod._STATEFUL_EXPORTS, _DEPS, globals())
 
 
+def kick_host_steps(cards, dry_run):
+    """Card autodecide-routine-sandbox-release: routine host steps run in their own unit, outside this tick. Only for the
+    live state folder: a test or a copy never starts one."""
+    try:
+        if os.path.realpath(STATE) != os.path.realpath(fm_host_steps.Host().state):
+            return
+        for sid in fm_host_steps.kick(cards, dry_run=dry_run):
+            print(f"autogrind: {sid}: host step" + (" (dry-run)" if dry_run else " check started"))
+    except Exception as e:  # noqa: BLE001
+        log(f"host steps not started: {type(e).__name__}: {str(e)[:200]}")
+
+
 def run(args):
     conf = cfg()
     os.makedirs(STATE, exist_ok=True)
@@ -356,6 +373,7 @@ def run(args):
         print("autogrind: another run is active")
         return 0
     rows = confirm_started(ledger())
+    kick_host_steps([], args.dry_run)  # the owner's "Undo it" and the rest of a killed run do not wait for a pause to end
     if os.path.exists(OFF_FLAG):
         why = open(OFF_FLAG, encoding="utf-8", errors="replace").read().strip()[:200]
         write_status(False, rows, [], f"off: {why or 'kill switch'}")
@@ -556,6 +574,12 @@ def run(args):
             os.replace(SKIPHEAL + ".tmp", SKIPHEAL)
         except OSError as e:
             log(f"skip-heal ledger not saved: {e}")
+    # Host steps only for a live job's card, or a card whose first hold is the step itself: every owner hold, wait and
+    # blocker comes first.
+    ready = {cid for cid, why in (skipped or ()) if why == fm_host_steps.HOLD and not (
+        ctx.get("freeze") and stack_fn(by_id[cid]) not in SP.FREEZE_ALLOWED)}
+    ready |= {c["id"] for c in cards if c.get("s") == "running" and not STOPNOTE.search(str(c.get("n") or ""))}
+    kick_host_steps([c for c in cards if c["id"] in ready], args.dry_run)
     # Card autogrind-missing-repo-ask (owner 2026-12-04): never leave a missing-repo card floating.
     # Search local + GitHub (user + ExampleOrgAI) + local GitLab, post an owner ask menu with create-new private repo,
     # link q + waiting so it surfaces in Needs you, and keep re-prompting whenever the menu closes/expires unresolved.
@@ -929,7 +953,7 @@ def run(args):
             log(f"not started {c['id']}: {out}")
             skipped.append((c["id"], "no repo (" + out[len("refused: "):] + ")"))
             continue
-        if ok and how in ("named", "stack") and os.path.isfile(tp):
+        if ok and how in ("named", "stack", "stack-default") and os.path.isfile(tp):
             # unambiguous and started: the task now names the repo it runs in (a partial-word guess is never written)
             try:
                 if write_repo_line(tp, cwd)[1]:

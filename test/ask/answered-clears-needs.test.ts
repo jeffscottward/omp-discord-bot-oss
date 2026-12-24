@@ -87,7 +87,7 @@ describe("answered menus leave the Needs-you lists", () => {
     expect(s.markAnswered(["m0"], "late", T + 1)).toEqual([set.setId]);
     expect(s.closedSet(set.setId)?.answered).toBe(true);
     const e = store(T - ASK_TTL_MS - 5);
-    e.s.openSets(undefined, T); // prune → expired
+    e.s.close([e.set.setId], "expired", T); // sets expired before 2026-12-23
     e.s.markAnswered(["m1"], "late", T);
     expect(e.s.closedSet(e.set.setId)?.answerVia).toBe("late");
   });

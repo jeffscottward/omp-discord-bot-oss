@@ -19,6 +19,8 @@ flow like all others; automatic flow never arms trading, places/changes live ord
     no status file -> note "job ended without a report; needs check" (once); a running card goes back to partial.
  R8 stopped job: a running card whose job still exists but has not worked for 10 min (pane idle/done,
     unit not running, e.g. a timer waiting for its next run) -> partial "[job stopped; queued]".
+    R5/R8 new job (owner 2026-12-23): a running card is not flagged as ended or stopped in the first 10 min after its
+    job started (fm-spawn's spawned.jsonl record of the card, or the pane's own start time).
  R7 owner link: a waiting/blocked/owner card with neither q nor src, or an open card without q, gets a ⚠️ flag
     in its note (FM_SKIP_AREAS cards: log line only, never edited).
  R6 units: a card that names a *.service / *.timer gets the marker ⟨unit X: failed⟩ while the
@@ -152,6 +154,7 @@ MARKS = re.compile(
 )
 WORKING = r"^working: .*?\.(?:\s+|$)"  # lead written by R2/R3; labels may contain dots (unit.service)
 RECENT_S = 600  # a pane that worked in the last 10 min still counts as its job (no flapping between turns)
+NEW_JOB_GRACE_S = 10 * 60  # R5/R8: a job this young may not show its pane or first activity yet (owner 2026-12-23)
 STALL_GRACE_S = 40 * 60  # R8: keep a live non-exited pane `running` past fm-stallheal (30 min) & quota_watch (2x5 min)
 CRASH_GRACE_S = 5 * 60  # R8: shorter grace for panes confirmed crashed-to-shell (fm-stallheal runs every 2 min)
 # Card dead-channel-e2big-error-guard: non-shell stopReason=="error" panes keep a 12-min grace so fm-stallheal
@@ -165,6 +168,7 @@ MB_FLAG = "[🚧 main blocker: no owner action link and no live job; needs check
 BOOT_GRACE_S = 30 * 60  # R14: a new boot this young keeps the gate (the boot check may still write its receipt)
 QUEUED_KEEP_OUT = ("waiting", "open", "blocked")  # R9
 SPAWN_QUEUE = os.path.join(os.environ.get("FM_SPAWN_STATE") or os.path.join(HOME, ".local/state/fm-spawn"), "queued.jsonl")  # R10
+SPAWNED = os.path.join(os.path.dirname(SPAWN_QUEUE), "spawned.jsonl")  # R5/R8: when fm-spawn started a card's job
 
 
 def ts(s):
@@ -225,7 +229,8 @@ def mb_ok(it):
     link = bool(it.get("q") or msg_link(it.get("src")))
     if str(it.get("action") or "").strip() and not it.get("queued") and msg_link(it.get("q")):  # owner step = menu (q)
         return True
-    if str(it.get("action") or "").strip() and _owner_errand(it):  # an owner errand: the owner's own step, no menu
+    # An owner errand: the owner's own step, no menu (is_errand_step: also `waiting`, before the bot links its step menu).
+    if str(it.get("action") or "").strip() and (_owner_errand(it) or fm_gates.is_errand_step(it)):
         return True
     if it.get("job") or it.get("s") == "running":
         return True
@@ -429,6 +434,24 @@ def spawn_queue(path=None):
     return out
 
 
+def spawn_times(path=None):
+    """R5/R8: {card: epoch seconds of its newest fm-spawn start}. Missing or unreadable file = {}."""
+    out = {}
+    try:
+        with open(path or SPAWNED, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                    card, t = str(r["card"] or ""), float(r["tsMs"]) / 1000
+                except (ValueError, RecursionError, KeyError, TypeError):
+                    continue
+                if card:
+                    out[card] = max(out.get(card, 0.0), t)
+    except OSError:
+        pass
+    return out
+
+
 def report_path(l):
     m = re.match(r"^/reports/(.+\.md)$", str(l or ""))
     return os.path.join(WEB, m.group(1)) if m else None
@@ -437,7 +460,7 @@ def report_path(l):
 def decide(it, ctx):
     """Other rules first; R7 only when no other rule changes the card's status or note. R9 filters last."""
     acts = _decide(it, ctx)
-    acts = acts + r20(it, acts)
+    acts = acts + r20(it, acts, ctx.get("now"))
     if not any(x[0] in ("set", "decisions") for x in acts):
         acts = acts + r7(it)
     acts = acts + r19(it, ctx, acts)
@@ -456,7 +479,7 @@ OWNER_GATE_NOTE = re.compile(
 OWNER_GATE_CLEARED = re.compile(r"(?i)\bowner\s+(?:approved|answered|decided|chose)\b|↩️ Owner already answered|secret-drop form posted")
 
 
-OWNER_GATE_RISKS = frozenset({"arming", "orders", "risk-settings", "money", "secrets", "destructive", "paid-cost"})
+OWNER_GATE_RISKS = fm_gates.OWNER_GATE_RISKS
 
 
 def _gate_kind(it, note):
@@ -491,10 +514,42 @@ def _fit(text, cap=560):
     return fm_decisions.fit(text, cap)
 
 
-def r20(it, acts):
+R20_GRACE_S = 120  # a new card gets its tags and risk in later fm calls (card autoclear-errand-no-gate-menu)
+
+
+def _just_created(it, now=None):
+    try:
+        age = (time.time() if now is None else now) - float(it["created"]) / 1000
+    except (KeyError, TypeError, ValueError):
+        return False
+    return 0 <= age < R20_GRACE_S
+
+
+# The bot's answer mark is at the start of the note; fm-audit note_with may cut it off, but it adds its own mark at the end.
+ERRAND_ANSWERED = re.compile(r"(?i)📨 (?:already )?answered\b|\[reconcile: owner answer")
+
+
+def _errand_step(note):
+    """The whole note, or for a long one the sentence that names the owner step with the sentence before it (the step
+    can stand in either), so the cap never cuts the step off."""
+    cap = 300
+    m = OWNER_GATE_NOTE.search(note)
+    if len(note) <= cap or not m:
+        return _fit(note, cap)
+    starts = [0] + [x.end() for x in re.finditer(r"[.!?;]\s+|\n+", note)]
+    i = max(k for k, x in enumerate(starts) if x <= m.start())
+    end = starts[i + 1] if i + 1 < len(starts) else len(note)
+    if i and end - starts[i - 1] <= cap:
+        i -= 1
+    return _fit(note[starts[i]:], cap)
+
+
+def r20(it, acts, now=None):
     """R20 (card needs-you-owner-gate-detector, 2026-11-27): an open card whose note names an owner gate AND matches
     one of the six owner gates (fm_gates.gate_in_text or risk in OWNER_GATE_RISKS) but has no owner action and no menu
-    link (q) posts ONE ask menu via apply_decisions (deduped by DECISION_LEDGER) and sets q, waiting, and action."""
+    link (q) posts ONE ask menu via apply_decisions (deduped by DECISION_LEDGER) and sets q, waiting, and action.
+    A card with an errand tag and no gate risk (card autoclear-errand-no-gate-menu) gets no gate question: its note becomes the owner step, the
+    card is waiting, and the bot posts the normal step menu. A card younger than R20_GRACE_S waits for its tags."""
     iid, s = it.get("id"), it.get("s")
     if not iid or s in ("done", "running") or it.get("queued"):
         return []
@@ -509,13 +564,23 @@ def r20(it, acts):
         return []
     if skip_card(it):
         return [("log", [iid], "R20 owner-gate in note without action/menu (skipped area: log only, not edited)")]
+    if _just_created(it, now):
+        return []
+    if fm_gates.is_errand_step(it):
+        import fm_steps
+        # The owner answered this step (the bot keeps the old text in the note), or the step is for an agent.
+        if ERRAND_ANSWERED.search(note) or fm_steps.AGENT_STEP.search(note):
+            return []
+        for flag in (NOLINK, NOQ, NOMENU):
+            note = note.replace(flag, "")
+        note = note.strip()
+        return [("set", [iid, "waiting", note, "--action", _errand_step(note)], "R20 owner errand: step shown, no gate menu")]
     # Card ask-question-truncation (owner 2026-11-27): the full note plus a complete question; never a sliced note
     # (a [:280] cut showed the owner "any local process can s").
     here = os.path.dirname(os.path.realpath(__file__))
     if here not in sys.path:
         sys.path.insert(0, here)
     import fm_decisions
-    import fm_gates
     bullet = fm_decisions.whole_note(note, iid) + " → This card names an owner gate. How should it go on?"
     title = str(it.get("t") or "")
     head = f"🔐 Owner gate on card {iid}" + (f" ({title[:80]})" if title else "") + "."
@@ -548,6 +613,10 @@ def r18(it, acts):
         return [("action", [iid, "-"], "R18 stale owner action (no open menu)")]
     # Card fm-needsyou-dead-link-audit (owner 2026-11-25): an owner action needs a menu link (q). A blocked/parked card
     # with an action but no q (src only, or nothing) loses the action; waiting/open keep it for R7/R19 (state change).
+    # Card needsyou-catch-all-questions (owner 2026-12-23): an open owner step stays; the bot posts its menu.
+    import fm_steps
+    if fm_steps.open_card_step({**it, "s": new}):
+        return []
     if not msg_link(it.get("q")) and not answered and new not in ("waiting", "open") and not it.get("queued") \
             and not _owner_errand(it) \
             and not any(x[0] == "q" for x in acts) and not any(x[0] == "set" and "--action" in x[1] for x in acts):
@@ -579,6 +648,9 @@ def r19(it, ctx, acts):
     key = f"{iid}|{m.group(1)}"
     if m.group(1) in ids:
         seen.pop(key, None)
+        return []
+    import fm_steps
+    if fm_steps.open_card_step(it):  # card needsyou-catch-all-questions: the bot posts a new menu and sets q
         return []
     now = ctx.get("now") or time.time()
     first = seen.setdefault(key, now)
@@ -688,7 +760,7 @@ def unit_key(name):
 def job_state(it, ctx):
     """Which jobs belong to the card: Herdr panes (tag match or build-running's task-file link) and units.
     Returns dict(exists, live=[names working now], recent=bool, label=name to put in the job field,
-    units=bool (a tagged unit exists), silent=bool (R12: a working pane, no running unit, and no pane activity
+    units=bool (a tagged unit exists), new=bool (started less than NEW_JOB_GRACE_S ago), silent=bool (R12: a working pane, no running unit, and no pane activity
     and no `fm beat` for SILENT_S))."""
     tags = as_list(it.get("job"))
     by = {j["id"]: j for j in ctx["jobs"]}
@@ -708,11 +780,13 @@ def job_state(it, ctx):
     live_p = [j for j in panes if j.get("status") == "working" and j not in crashed_p]
     live_u = [s["unit"] for s in units if s.get("state") == "running"]
     live = [j.get("tabLabel") or j["id"] for j in live_p] + live_u
-    def act(j):
+    def epoch(v):
         try:
-            return datetime.fromisoformat(j.get("active")).timestamp()
+            return datetime.fromisoformat(v).timestamp()
         except Exception:
             return 0.0
+    def act(j):
+        return epoch(j.get("active"))
     def crash_grace(j):
         if j in shell_crashed_p:
             return CRASH_GRACE_S
@@ -744,6 +818,7 @@ def job_state(it, ctx):
     acts = [act(j) for j in live_p]
     silent = bool(live_p) and not live_u and all(acts) and now - max(acts + [act(j) for j in panes] + [beat]) > SILENT_S
     label = live_p[0]["id"] if live_p else None
+    job_start = max([ctx.get("spawned", {}).get(it.get("id"), 0.0)] + [epoch(j.get("started")) for j in panes])
     ended_p = bool(panes) and not live_p and all(
         j.get("status") in ("done", "exited", "crashed") or j.get("turn") in ("exited", "crashed") or j.get("crashedToShell")
         for j in panes
@@ -752,6 +827,7 @@ def job_state(it, ctx):
     return {
         "exists": bool(panes or units), "live": live, "recent": recent, "label": label, "units": bool(units),
         "silent": silent, "stall_wait": stall_wait, "crashed": bool(crashed_p), "ended": ended_p, "error": crash_err,
+        "new": now - job_start < NEW_JOB_GRACE_S,
     }
 
 
@@ -1156,7 +1232,9 @@ def _decide(it, ctx):
     # R4
     if s == "waiting":
         lm = REPORT_LINK.search(note)
-        if READY.search(note) and lm:
+        # An errand with an open owner step is not done because its note links a report (card autoclear-errand-no-gate-menu).
+        open_errand = fm_gates.is_errand_step(it) and str(it.get("action") or "").strip()
+        if READY.search(note) and lm and not open_errand:
             return acts + [("set", [iid, "done", f"Report ready: {lm.group(1)}"], "R4 report ready"), ("field", [iid, "l", lm.group(1)], "R4 link")]
     tags = as_list(it.get("job"))
     pane_tags, unit_tags = fm_gates.split_job_tags(tags)
@@ -1166,7 +1244,8 @@ def _decide(it, ctx):
         ended = ENDED in note or ENDED_OLD in note
         # A card changed after the running.json snapshot (e.g. fm-spawn just set its job) cannot be judged yet.
         newer = int(it.get("cts") or 0) > int(ctx.get("run_ms") or 0) > 0
-        if tags and not js["exists"] and not newer and s in ("open", "partial", "running") and (not ended or s == "running"):
+        new_job = s == "running" and js.get("new")
+        if tags and not js["exists"] and not newer and not new_job and s in ("open", "partial", "running") and (not ended or s == "running"):
             note = (re.sub(WORKING, "", MARKS.sub("", note).strip()) + f" [{ENDED}]").strip()
             acts.append(("set", [iid, "partial" if s == "running" else s, note], "R5 job gone"))
             if pane_tags and not (stopped and s == "partial"):
@@ -1181,7 +1260,7 @@ def _decide(it, ctx):
                 acts.append(("field", [iid, "job", unlinked_job_val], "R5 stale job on planned card unlinked"))
             elif not js["live"] and (not js["recent"] or js.get("ended")):
                 acts.append(("field", [iid, "job", unlinked_job_val], "R8 stale stopped job on planned card unlinked"))
-        elif s == "running" and js["exists"] and not js["live"] and not js["recent"] and not js.get("stall_wait") and not newer:
+        elif s == "running" and js["exists"] and not js["live"] and not js["recent"] and not js.get("stall_wait") and not newer and not new_job:
             # R8: a unit waiting for its timer is queued; a pane session that stopped without fm receipt needs a check.
             mk = STOPPED if js.get("units") else STOPPED_NR
             err_tag = ""
@@ -1419,7 +1498,7 @@ def main(dry):
            "item_jobs": run.get("itemJobs") or {}, "services": run.get("services") or [], "file": real_file, "holds": holds(),
            "l_count": __import__("collections").Counter(i.get("l") for i in items if i.get("l")), "answer": make_answer(), "unit": real_unit,
            "receipt": real_receipt, "decisions": real_decisions, "boot_id": boot_id(), "boot_age": boot_age(), "items": items,
-           "spawnq": spawn_queue()}
+           "spawnq": spawn_queue(), "spawned": spawn_times()}
     ctx["run_ms"] = snapshot_ms(run)
     ctx["orphan_map"] = fm_retarget.active_orphan_map(items, receipt_fn=real_receipt)
     ctx["boat_mr_pending"] = fm_retarget.boat_mr_pending_blockers(

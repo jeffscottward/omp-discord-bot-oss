@@ -685,13 +685,28 @@ def gate_kind(rule_id, table=None):
     return (k, t["kinds"][k]["clears"]) if k else ("stuck", "heal")
 
 
+def has_errand_tag(it):
+    """An owner-manual/macos-manual tag, in any state. Not the `owner` field: fm_orphans and fm_prguard also set that on
+    cards that wait for an owner decision (card autoclear-errand-no-gate-menu)."""
+    return any(str(t).lower() in ("owner-manual", "macos-manual") for t in (it.get("tags") or []))
+
+
+# A `risk` that names a real owner decision (AGENTS.md owner gates). Used by fm and fm-autoclear R20.
+OWNER_GATE_RISKS = frozenset({"arming", "orders", "risk-settings", "money", "secrets", "destructive", "paid-cost"})
+
+
+def is_errand_step(it):
+    """An errand tag and no gate risk (card autoclear-errand-no-gate-menu): the owner step needs no gate menu and no
+    menu link, in any state. fm set/add and fm-autoclear R20 use this one rule, so a real gate keeps its menu."""
+    return has_errand_tag(it) and str(it.get("risk") or "").strip().lower() not in OWNER_GATE_RISKS
+
+
 def is_owner_errand(it):
     """Card owner-gate-false-positives-1127: a parked card the owner does himself (`owner` field set, or an
     owner-manual/macos-manual tag). Its `action` is the owner's own step, not a decision, so it needs no menu link:
     fm action accepts it without q and fm-autoclear R18 keeps it. The dashboard shows it as "👤 your errand"."""
-    tags = [str(t).lower() for t in (it.get("tags") or [])]
     return it.get("s") in ("backlog", "planned", "partial", "blocked") and (
-        it.get("owner") in (True, "true", "1", 1) or any(t in ("owner-manual", "macos-manual") for t in tags))
+        it.get("owner") in (True, "true", "1", 1) or has_errand_tag(it))
 
 
 def is_unit_tag(tag):

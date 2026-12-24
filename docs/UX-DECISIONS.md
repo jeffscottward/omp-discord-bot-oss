@@ -180,6 +180,13 @@ decision, and record the new date.
 
 - `POST /incident` starts one read-only triage run in a new #omp-alerts thread with a fixed procedure. Fixes go
   through `omp-approve`. At most one run per key per 6 h and one at a time. The owner can reply in the thread.
+- 2026-12-23 (card triage-approvals-close-when-over): 49 old Approve requests were open and 48 were obsolete. The bot now
+  closes a request when a newer one for the same key exists in another triage thread, or when the unit's card went to done
+  after the triage started (and the unit is not in the down list). It edits the request message ("Closed by the bot: <reason>.
+  Nothing ran.") and posts no extra line, because a new line would reopen an archived thread. A request that
+  the owner's reply in the thread led to stays open after the recovery: he asked for it. Only a newer request he also asked
+  for replaces it (card triage-approvals-asked-not-replaced). Keys that are no unit (`disk:root`) close only on a newer request.
+- Needs-you rows of Approve requests in archived threads show the reason. Trading and unreadable channels still hide it.
 
 ## Questions to the owner (2026-10-17, 2026-10-18)
 

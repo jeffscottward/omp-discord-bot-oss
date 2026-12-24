@@ -188,7 +188,12 @@ export class SecretDrops {
 
   /** Card needsyou-no-dead-links: message ids of drops still waiting for the owner's paste (live owner steps). */
   waitingMessageIds(now = Date.now()): string[] {
-    return [...this.drops.values()].filter((d) => d.state === "waiting" && d.expiresAt > now && d.messageId).map((d) => d.messageId!);
+    return this.waiting(now).map((d) => d.messageId!);
+  }
+
+  /** Card needsyou-catch-all-questions: forms still waiting for the owner, one Needs-you row each. */
+  waiting(now = Date.now()): Drop[] {
+    return [...this.drops.values()].filter((d) => d.state === "waiting" && d.expiresAt > now && d.messageId);
   }
 
   /** Record the Discord message that holds the form link. */
@@ -362,7 +367,12 @@ export class SecretPickups {
 
   /** Card ux-audit-f: message ids of pickups still live and waiting (button janitor + Needs-you live steps). */
   waitingMessageIds(now = Date.now()): string[] {
-    return [...this.pickups.values()].filter((p) => p.state === "waiting" && p.expiresAt > now && p.messageId).map((p) => p.messageId!);
+    return this.waiting(now).map((p) => p.messageId!);
+  }
+
+  /** Copy pages still open, without the secret value. */
+  waiting(now = Date.now()): Omit<Pickup, "value">[] {
+    return [...this.pickups.values()].filter((p) => p.state === "waiting" && p.expiresAt > now && p.messageId).map(({ value: _value, ...p }) => p);
   }
 
   setMessage(id: string, messageId: string): void {

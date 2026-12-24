@@ -1,4 +1,5 @@
 """Repo routing, command index, brief/task writer, launch, and confirmation for fm-autogrind (P0-3)."""
+import glob
 import json
 import os
 import re
@@ -9,6 +10,7 @@ import time
 import fm_boat
 import fm_gates
 import fm_repo_route
+import fm_stack_repos
 
 from fm_autogrind_text import (
     limits_block,
@@ -26,12 +28,20 @@ GENERIC_REPO_NAMES = {"docs", "web", "app", "api", "site", "tools", "scripts", "
                       "lib", "infra", "research", "reports", "trading", "dev", "bot", "server", "client", "core",
                       "config", "home", "work", "skills", "plugins", "templates", "examples", "backup", "archive"}
 
+NO_REPO = "the card and task name no git repo"
+
+PARTIAL_WORD = "only a partial word"
+
+FIND_REPO_STEP = "Find the repo, the current state"
+
+# Lines of write_task_from_card that say nothing about the repo of the work.
+OWN_TASK_TEXT = re.compile(r"(?m)^1\. " + FIND_REPO_STEP + r".*|^fm receipt .*|^Written by fm-autogrind from the card .*")
+
 def repo_index(*, deps):
     """{folder name: repo path} for git repos (a .git FOLDER, so no worktrees) at ~/Github/<x> and ~/Github/<x>/<y>;
     names >= 3 chars, generic names (docs, web ...) left out."""
     pass  # bound via deps
     if deps._REPOS is None:
-        import glob
         deps._REPOS = {}
         for pat in ("*", "*/*"):
             for d in sorted(glob.glob(os.path.join(deps.REPO_ROOT, pat, ".git"))):
@@ -139,7 +149,6 @@ def nested_index(*, deps):
     a card names those as a phrase ("Example Org OS" = example-org/os, card example-org-phone-dnc-gap 2026-11-08)."""
     pass  # bound via deps
     if deps._NESTED is None:
-        import glob
         deps._NESTED = {}
         for d in glob.glob(os.path.join(deps.REPO_ROOT, "*", "*", ".git")):
             top = os.path.dirname(d)
@@ -262,6 +271,16 @@ def stack_repo(stack, root_only=False, *, deps):
                 return ""
             return top
     return ""
+
+class AmbiguousRepos(str):
+    """The "ambiguous: ..." answer of repo_choice. The text shows three repos, `repos` has all of them."""
+    repos = ()
+
+def _ambiguous(paths, *, deps):
+    paths = sorted(paths)
+    why = AmbiguousRepos("ambiguous: " + ", ".join(p.replace(deps.HOME, "~") for p in paths[:3]))
+    why.repos = tuple(paths)
+    return why
 
 def repo_choice(c, text, stack, idx=None, nested=None, cmds=None, remotes=None, *, deps):
     """(repo, how) for the job's worktree: how = "task" (a Repo: line, else a cwd:/folder: line or a ~/Github repo
@@ -405,7 +424,7 @@ def repo_choice(c, text, stack, idx=None, nested=None, cmds=None, remotes=None, 
         if len(inline_hits) == 1:
             return inline_hits.pop(), "named"
         if len(inline_hits) > 1:
-            return None, "ambiguous: " + ", ".join(t.replace(deps.HOME, "~") for t in sorted(inline_hits)[:3])
+            return None, _ambiguous(inline_hits, deps=deps)
 
     # Card autogrind-route-ci-config-to-rig: a card targeting ci-config or a boat-gitlab.allow-excluded GitLab
     # project routes to that repo (if cloned under ~/Github) rather than a passing ~/Github path, downstream repo,
@@ -452,7 +471,7 @@ def repo_choice(c, text, stack, idx=None, nested=None, cmds=None, remotes=None, 
         cand_excl_norms = {getattr(deps, "fm_repo_route", fm_repo_route)._norm(x) for x in cand_excluded}
         rem_cands = [p for p in cand_tops if p not in cand_excluded and getattr(deps, "fm_repo_route", fm_repo_route)._norm(p) not in cand_excl_norms]
         if len(rem_cands) > 1:
-            return None, "ambiguous: " + ", ".join(t.replace(deps.HOME, "~") for t in sorted(rem_cands)[:3])
+            return None, _ambiguous(rem_cands, deps=deps)
 
     # A stack bound to one repo (its catalog cwd is that repo's top folder: vertex and vertex-ui ->
     # ~/Github/trading/vertex-research-public, discord -> omp-discord-bot) runs its cards in that repo, before any
@@ -690,7 +709,7 @@ def repo_choice(c, text, stack, idx=None, nested=None, cmds=None, remotes=None, 
             how = "named" if (not folders or named in folders) else "command"
             return named, how
         if conflicted:
-            return None, "ambiguous: " + ", ".join(t.replace(deps.HOME, "~") for t in sorted(exact)[:3])
+            return None, _ambiguous(exact, deps=deps)
 
     if remote_conflicts and not exact:
         return None, f"ambiguous: {remote_conflicts[0]} matches multiple local checkouts"
@@ -701,7 +720,7 @@ def repo_choice(c, text, stack, idx=None, nested=None, cmds=None, remotes=None, 
     if hits:
         tied = winners(hits)
         if len(tied) > 1:
-            return None, "ambiguous: " + ", ".join(t.replace(deps.HOME, "~") for t in tied[:3])
+            return None, _ambiguous(tied, deps=deps)
         # "named" = folder names and phrases alone pick this repo; "command" = tool command names in the title decide
         # (alone, or by breaking a tie or outvoting another folder name); "guessed" = partial words only. "command"
         # and "guessed" are not written into the task, so a passing mention or a weak guess is never locked in as a
@@ -715,8 +734,99 @@ def repo_choice(c, text, stack, idx=None, nested=None, cmds=None, remotes=None, 
     if partial:
         word_repo = max(partial, key=lambda t: (partial[t], t)).replace(deps.HOME, "~")
         where = (os.path.join(deps.REPO_ROOT, stack).replace(deps.HOME, "~") + "/") if stack else "a stack folder"
-        return None, f"only a partial word points at {word_repo}, which is outside {where}; a guess there is not used"
-    return None, "the card and task name no git repo"
+        return None, f"{PARTIAL_WORD} points at {word_repo}, which is outside {where}; a guess there is not used"
+    return None, NO_REPO
+
+def stack_defaults(stack, *, deps):
+    """({"code": repo, "docs": repo}, {every checkout of them}) from config/stack-default-repos.json. Only a git repo under
+    REPO_ROOT counts, so a wrong path in the config keeps the owner ask. The checkouts include the clones of a default:
+    the same org/repo on any host, or a slug in the config's `copies`."""
+    row = fm_stack_repos.load(getattr(deps, "STACK_REPOS_FILE", None)).get(stack or "", {})
+    root, out = os.path.realpath(deps.REPO_ROOT) + os.sep, {}
+    for kind in ("code", "docs"):
+        raw = row.get(kind) or ""
+        p = os.path.realpath(os.path.join(deps.HOME, raw[2:]) if raw.startswith("~/") else raw)
+        if raw and p.startswith(root) and os.path.realpath(_call(deps, "_git_top", _git_top, p) or "/") == p:
+            out[kind] = p
+    if not out:
+        return {}, {}
+    slugs = {os.path.realpath(p): f"{r[1]}/{r[2]}" for p, r in _call(deps, "remote_index", remote_index).items()}
+    checkouts = {d: d for d in out.values()}
+    for d in out.values():
+        for p, slug in slugs.items():
+            if fm_stack_repos.same_project(slug, slugs.get(d), row["copies"]):
+                checkouts.setdefault(p, d)
+    return out, checkouts
+
+def _names_other_repo(title, blob, stack, own, *, deps):
+    """True when the text has the name of a git repo that is not in `own`: a repo here or in the cached GitHub/GitLab catalog
+    of the missing-repo ask. The words of a name can be joined in any way ("title factory", "title_factory.yml",
+    "TitleFactory"). A tool command in the title names its repo too. repo_choice drops a name that a sentence excludes,
+    and lists only the repos with the most mentions."""
+    names, own_names = set(), {" "}  # (name, True when a part of it counts too)
+    entries = [(p, n) for n, p in _call(deps, "repo_index", repo_index).items()]
+    entries += [(p, r[2]) for p, r in _call(deps, "remote_index", remote_index).items()]
+    for path, (parent, name) in _call(deps, "nested_index", nested_index).items():
+        entries += [(path, name)] + ([(path, f"{parent} {name}")] if parent not in GENERIC_REPO_NAMES else [])
+    # The indexes above stop at ~/Github/<x>/<y>; the stack folder also has repos one level deeper (example-org/tools/*).
+    deeper = glob.glob(os.path.join(glob.escape(os.path.join(deps.REPO_ROOT, stack)), "*", "*", ".git"))
+    entries += [(d, os.path.basename(d)) for d in map(os.path.dirname, deeper) if "-wt-" not in d]
+    for path, name in entries:
+        mine = os.path.realpath(path) in own
+        (own_names if mine else names).add(name.lower())
+    try:
+        with open(os.path.join(deps.STATE, "missing-repo-catalog.json"), encoding="utf-8") as f:
+            cached = json.load(f)
+        names |= {str(e["name"]).lower() for k in ("github", "gitlab", "remote_local") for e in cached.get(k) or []}
+    except (AttributeError, KeyError, OSError, TypeError, ValueError):
+        pass  # no catalog yet: the repos here still count
+    words = re.findall(r"[a-z0-9]+", blob.lower())
+    spaced, joined = f" {' '.join(words)} ", "".join(words)
+    mine = "".join(f" {' '.join(re.findall(r'[a-z0-9]+', n))} " for n in own_names)
+    tokens = set(words)
+    # One long word is enough for a repo in the stack folder ("surplus"): repo_choice starts such a card in that repo.
+    home, idx = os.path.join(deps.REPO_ROOT, stack) + os.sep, _call(deps, "repo_index", repo_index)
+    for top in {_call(deps, "repo_for_word", repo_for_word, w, idx) for w in tokens} - {None}:
+        if top.startswith(home) and os.path.realpath(top) not in own:
+            return True
+    for name in names - own_names:
+        if name in tokens and len(name) >= 3 and name not in GENERIC_REPO_NAMES:
+            return True
+        for part in fm_stack_repos.name_parts(name, mine):
+            compact = part.replace(" ", "")
+            if f" {part} " in spaced or (len(compact) >= 8 and compact in joined):
+                return True
+    cmds = _call(deps, "title_commands", title_commands, title, _call(deps, "command_index", command_index))
+    return any(os.path.realpath(p) not in own for p in cmds)
+
+def stack_default(c, text, stack, why, *, deps):
+    """The stack's default repo for a card that repo_choice would ask the owner about, or "" to keep the ask (owner rule
+    2026-12-19, cards fm-autogrind-stack-default-repo and autogrind-stack-default-redesign). It acts on two asks only: the
+    card names no repo (or only a partial word), or it ties nothing but default repos of the stack and their clones. Any
+    text that can name another repo, or a negative word next to a default's name, keeps the ask."""
+    tied = {os.path.realpath(p) for p in getattr(why, "repos", ())}
+    if not tied and why != NO_REPO and not str(why).startswith(PARTIAL_WORD):
+        return ""
+    defaults, checkouts = _call(deps, "stack_defaults", stack_defaults, stack)
+    if not defaults or not tied <= set(checkouts):
+        return ""
+    # The links are in the task file that write_task_from_card makes: read them here too, so the answer is the same
+    # before and after that file exists.
+    title, body, _ = _call(deps, "_dedup_card_body", _dedup_card_body, c, text)
+    blob = "\n\n".join([text or "", title, body, "## Links", *_call(deps, "link_lines", link_lines, c)])
+    blob = OWN_TASK_TEXT.sub("", blob).replace(f"(card {c.get('id')})", "")
+    remotes = _call(deps, "remote_index", remote_index)
+    if fm_stack_repos.names_a_repo(blob, {str(r[1]).lower() for r in remotes.values()} | {stack}):
+        return ""
+    names = {os.path.basename(p) for p in checkouts} | {r[2] for p, r in remotes.items() if os.path.realpath(p) in checkouts}
+    if tied and not fm_stack_repos.is_target(title, blob, names):
+        return ""
+    if fm_stack_repos.rules_out(blob, names) or _call(deps, "_names_other_repo", _names_other_repo, title, blob, stack, checkouts):
+        return ""
+    projects = {checkouts[p] for p in tied}
+    if len(projects) == 1:
+        return projects.pop()  # "Write the runbook for example-org-os" names the code repo
+    return defaults.get("docs" if fm_stack_repos.docs_only(c) else "code", "")
 
 REPO_REQUIRED_RE = re.compile(r"(?i)\b(?:kb|knowledge[- ]base|example[- ]?org|vertex)\b")
 
@@ -731,12 +841,16 @@ def card_needs_repo(c, text="", stack=None, *, deps):
     return bool(REPO_REQUIRED_RE.search(blob))
 
 def resolve_run_cwd(c, text, stack, repo_fn=None, *, deps):
-    """(cwd, how) for starting a card. Uses repo_choice when a git repo is found; falls back to
+    """(cwd, how) for starting a card. Uses repo_choice when a git repo is found, else the stack's default repo when
+    the card names no other repo (how = "stack-default", see stack_default); falls back to
     (DEFAULT_REPOLESS_CWD, 'repoless') when the task declares `Repo: none`, or when no repo is found
     and the card neither names a broken/unresolved/ambiguous repo nor matches a repo-required keyword/stack."""
     cwd, how = (repo_fn or getattr(deps, "repo_choice", lambda *_a, **_kw: repo_choice(*_a, deps=deps, **_kw)))(c, text, stack)
     if cwd:
         return cwd, how
+    default = _call(deps, "stack_default", stack_default, c, text, stack, how)
+    if default:
+        return default, "stack-default"
     if how == "explicit Repo: none" or str(how or "").startswith("target rig-only GitLab repo "):
         return deps.DEFAULT_REPOLESS_CWD, "repoless"
     if (
@@ -899,7 +1013,7 @@ def write_task_from_card(c, *, deps):
                  "channel and a blocked receipt with --q.", ""]
     else:
         body += ["## Steps",
-                 "1. Find the repo, the current state and whether the card is still needed (it may be done already: "
+                 f"1. {FIND_REPO_STEP} and whether the card is still needed (it may be done already: "
                  "then say so with evidence).",
                  "2. Do the work in a worktree, with tests; follow ~/Documents/reports/web/firstmate/flow.md.",
                  "3. Anything that needs an owner decision or access the rig lacks: one ```ask block in this job's "
@@ -1147,4 +1261,4 @@ def confirm_started(rows, *, deps):
     return rows
 
 _PURE_EXPORTS = ('GENERIC_REPO_NAMES', '_WORD', 'FM_OWN_TEXT', 'REPO_REQUIRED_RE', 'REPO_REQUIRED_STACKS', 'RIG_CARD_PATH', 'DOCS_CARD_PATH', 'CODE_WORDS', '_TEXT_APPEND', '_TEXT_TARGET', '_HOST_RIG_WORDS')
-_STATEFUL_EXPORTS = ('repo_index', 'remote_index', 'repo_for_word', 'explicit_repo_phrase', '_dedup_card_body', 'base_for', 'nested_index', 'command_index', 'title_commands', '_phrase', '_git_top', 'stack_repo', 'repo_choice', 'card_needs_repo', 'resolve_run_cwd', 'cwd_for', 'write_repo_line', 'link_lines', '_card_text', 'card_rig_only', 'card_rig_host', 'card_flow', 'task_preview', 'card_rig_files_only', 'write_task_from_card', 'write_brief', 'label_for', 'resume_worktree_for', 'launch', 'write_status', 'history', 'progress_ms', 'refusal_for', 'confirm_started')
+_STATEFUL_EXPORTS = ('repo_index', 'remote_index', 'repo_for_word', 'explicit_repo_phrase', '_dedup_card_body', 'base_for', 'nested_index', 'command_index', 'title_commands', '_phrase', '_git_top', 'stack_repo', 'repo_choice', 'stack_defaults', '_names_other_repo', 'stack_default', 'card_needs_repo', 'resolve_run_cwd', 'cwd_for', 'write_repo_line', 'link_lines', '_card_text', 'card_rig_only', 'card_rig_host', 'card_flow', 'task_preview', 'card_rig_files_only', 'write_task_from_card', 'write_brief', 'label_for', 'resume_worktree_for', 'launch', 'write_status', 'history', 'progress_ms', 'refusal_for', 'confirm_started')

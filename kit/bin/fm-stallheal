@@ -664,7 +664,7 @@ def post(text):
     try:
         ch = str(load(os.path.join(HOME, ".config/omp-discord/config.json"), {}).get("firstmateChannelId") or "")
         if ch:
-            req = urllib.request.Request(POST_URL, data=json.dumps({"channel": ch, "text": text}).encode(),
+            req = urllib.request.Request(POST_URL, data=json.dumps({"channel": ch, "text": text, "status": True}).encode(),
                                          headers={"Content-Type": "application/json"})
             urllib.request.urlopen(req, timeout=30).read()
     except Exception as e:

@@ -29,6 +29,8 @@ export interface JanitorTarget {
   ref: string;
   /** Ask menu of an expired set: it gets the 🔁 Ask again row instead of a bare strip. */
   expired?: boolean;
+  /** Line to add instead of JANITOR_LINES (a withdrawn approval names its reason). */
+  line?: string;
 }
 
 /** Custom-id prefixes of buttons a closed message keeps on purpose. */
@@ -118,7 +120,7 @@ export interface JanitorRecords {
   /** Messages of open sets: never touched (a message id shared with an open set stays live). */
   openMessageIds: Set<string>;
   /** Approval records (approvals/posted/*.json). */
-  posted: { id: string; url?: string }[];
+  posted: { id: string; url?: string; line?: string }[];
   isPending: (id: string) => boolean;
   /** secret-forms.json. */
   secretForms: { channelId: string; messageId: string }[];
@@ -158,7 +160,7 @@ export function janitorTargets(r: JanitorRecords): JanitorTarget[] {
   for (const p of r.posted) {
     const m = messageRef(p.url);
     if (!m || r.isPending(p.id)) continue;
-    add({ kind: "approval", ...m, ref: p.id });
+    add({ kind: "approval", ...m, ref: p.id, ...(p.line ? { line: p.line } : {}) });
   }
   for (const f of r.secretForms) {
     if (r.liveForms.has(f.messageId)) continue;
@@ -277,7 +279,7 @@ export async function sweepButtons(targets: JanitorTarget[], io: JanitorIo): Pro
         res.skipped++;
         continue;
       }
-      let line = JANITOR_LINES[t.kind];
+      let line = t.line ?? JANITOR_LINES[t.kind];
       if (t.expired) {
         line = EXPIRED_LINE;
         if (!rows.some((r) => (r.components ?? [r]).some((c) => c.custom_id?.startsWith(ASK_AGAIN_PREFIX)))) rows = [...rows, askAgainRow(t.ref)];

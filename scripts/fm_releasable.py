@@ -214,6 +214,7 @@ TEMP_OR_ACTIVE_RULES = frozenset({
     "lane",
     "freeze",
     "cooldown",
+    "host-step",  # card autodecide-routine-sandbox-release: host code checks or does the card's step now
     "refused",
     "recent",
     "boot",
@@ -489,6 +490,11 @@ def _visual_dir(out_dir: str | None = None, *, dry_run: bool = False) -> str:
     return tmp_dir
 
 
+# Card autodecide-routine-sandbox-release (owner 2026-12-23): menus say what the job does, never how it is held.
+_PLAIN_RULE = {"isolate-off": "Needs the rig", "host-ro-path": "Needs the rig", "svc-release": "Service change",
+               "ingest-release": "Data install"}
+
+
 def _display_reason(reason: str) -> str:
     """Strip internal CLI/flag hints from gate reasons before rendering Discord menu copy or PNGs."""
     s = str(reason or "").strip()
@@ -502,6 +508,8 @@ def _display_reason(reason: str) -> str:
         return "rig ingest install waits for your release"
     if re.match(r"(?i)^ingest install waits for a release \(autostart\)$", s):
         return "rig ingest install waits for your release"
+    if re.match(r"(?i)^needs (?:an )?unsandboxed host run|^edits a read-only host path|^needs host run:", s):
+        return "it has to change something on the rig itself"
     s = re.sub(r"\s*\((?:`?autostart(?:\s+1)?`?|FIRSTMATE:\s*fm field [^)]+)\)", "", s, flags=re.I).strip()
     return s or str(reason or "").strip()
 
@@ -519,7 +527,7 @@ def build_releasable_svg(
     cid = html.escape(_clip(str(card.get("id") or "card"), 46))
     title = html.escape(_clip(str(card.get("t") or ""), 74))
     stack = html.escape(_clip(str(card.get("stack") or card.get("area") or "general"), 24))
-    rule_s = html.escape(_clip(rule, 22))
+    rule_s = html.escape(_clip(_PLAIN_RULE.get(rule, rule), 22))
     reason_s = html.escape(_clip(_display_reason(reason), 86))
     hit_s = html.escape(_clip(matched, 86)) if matched else ""
     if hard_gate:
@@ -713,6 +721,29 @@ def _extract_ambiguous_repos(reason: str) -> list[str]:
     return out[:3]
 
 
+# The sentence that names a release menu. fm_autogrind_pickup reads the same two sentences in dashboard menus
+# (src/main/card-ask.ts) to know which release the owner's pick grants, so both files change together.
+PLAIN_WALL = {
+    "svc-release": "It changes a running service, so it needs your yes.",
+    "ingest-release": "It installs a market data service on the rig, so it needs your yes.",
+}
+
+
+def _plain_question(card: dict[str, Any], need: str, why: str = "") -> str:
+    cid = str(card.get("id") or "")
+    why_line = f"\nWhy I ask: {fm_decisions.whole_note(why, cid, 240)}" if why else ""
+    return f"🔓 May this job go ahead?\n**{str(card.get('t') or cid).strip()}**\n{need}{why_line}\nCard: `{cid}`"
+
+
+def _plain_options(start: str = "The job starts and does what the title says.") -> list[Any]:
+    return [
+        {"label": "Release: start it", "description": f"Yes. {start}"},
+        {"label": "Keep it parked", "description": "Not now. Nothing happens until you say so."},
+        {"label": "Drop the card", "description": "No. This work is not needed any more."},
+        "✏️ Other (type or dictate a reply)",
+    ]
+
+
 def releasable_ask_payload(
     card: dict[str, Any],
     rule: str,
@@ -728,27 +759,15 @@ def releasable_ask_payload(
     clean_reason = _display_reason(reason)
 
     if rule in ("svc-release", "ingest-release"):
-        kind_lbl = "RemoteVPS service deploy (off-hours window is open)" if rule == "svc-release" else "rig ingest install"
-        extra = ""
-        if "no host release record" in str(reason or ""):
-            extra = " (needs a verified host release record)"
-        elif not str(card.get("risk") or "").strip():
-            extra = " (also requires host risk confirmation)"
-        q_text = (
-            f"🔓 `{cid}`: {title}\n"
-            f"Card is unblocked and eligible now ({kind_lbl}), waiting only for your release{extra}.{hit_part}\n"
-            "Pick one: release and start it now, keep parked, or drop it?"
-        )
-        options: list[Any] = [
-            {"label": "Release: start it",
-             "description": "Approve host release so autogrind starts this card automatically on the next tick."},
-            {"label": "Keep it parked",
-             "description": "Leave the card parked until you decide to release it later."},
-            {"label": "Drop the card",
-             "description": "Close the card if this work is no longer needed."},
-            "✏️ Other (type or dictate a reply)",
-        ]
+        q_text = _plain_question(card, PLAIN_WALL[rule], matched)
+        options: list[Any] = _plain_options()
         gate = "risk"
+    elif rule in ("isolate-off", "host-ro-path"):
+        # The raw hit ("--isolate off", a path) stays in the picture; a host step's own reason is plain already.
+        m = re.match(r"^needs your yes: (.+)$", str(reason or ""), re.S)
+        q_text = _plain_question(card, "It has to change something on the rig itself, so it needs your yes.", m.group(1) if m else "")
+        options = _plain_options("FIRSTMATE starts the job and it may change files on the rig.")
+        gate = "owner-fact"
     elif rule == "repo":
         cands = _extract_ambiguous_repos(reason)
         q_text = (
@@ -801,7 +820,8 @@ def releasable_ask_payload(
             "gate": gate,
         }]
     }
-    head = f"🔓 Releasable card ready (`{cid}`): held only by automatic hold `{rule}`."
+    head = (f"🔓 A job is ready and waits only for your yes (`{cid}`)." if rule in _PLAIN_RULE
+            else f"🔓 Releasable card ready (`{cid}`): held only by automatic hold `{rule}`.")
     text = f"{head}\n```ask\n{json.dumps(ask, ensure_ascii=False)}\n```"
     return text, ask
 

@@ -40,14 +40,16 @@ describe("late-tap labels", () => {
 });
 
 describe("store expiry", () => {
-  test("sets stay open 7 days, then wait for the Ask again edit", () => {
+  test("an unanswered set never expires; an old expired set waits for the Ask again edit", () => {
     const t0 = Date.now();
     const s = new AskStore(undefined, t0);
     const set = s.create("c", Q, t0);
     s.recordMessage(set.setId, 0, "m0");
     expect(s.question(AskStore.customId(set.setId, 0), t0 + 3 * 24 * H)).not.toBeNull();
-    const later = t0 + ASK_TTL_MS + 1;
-    expect(s.question(AskStore.customId(set.setId, 0), later)).toBeNull();
+    const later = t0 + 30 * 24 * H;
+    expect(s.question(AskStore.customId(set.setId, 0), later)).not.toBeNull(); // card needsyou-catch-all-questions
+    s.close([set.setId], "expired", later);
+    s.closedSet(set.setId)!.edited = false;
     expect(s.unedited(later).map((c) => c.setId)).toEqual([set.setId]);
     expect(s.lateKind(set.setId, later)!.kind).toBe("expired");
     s.markEdited(set.setId);

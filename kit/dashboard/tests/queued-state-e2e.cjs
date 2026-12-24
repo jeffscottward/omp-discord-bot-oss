@@ -58,7 +58,7 @@ const needSteps = () => ({ at: Date.now(), ids: ["101", "104"] });
       // The v4 front (window.fmGet) counts waiting + open + blocked cards in the header (firstmate-dashboard
       // docs/plans/ux-v2/phase1-plan.md, needsYou); the legacy app counts waiting + blocked. Neither counts a queued card.
       const v4 = await p.evaluate(() => typeof window.fmGet === "function");
-      ok("hoisted Needs-you count and strip skip queued cards", s.need === "✍️ " + (v4 ? 2 : 1) + " need you" && !s.strips.some((x) => x.includes("Queued from")), { need: s.need, v4, strips: s.strips });
+      ok("hoisted Needs-you count and strip skip queued cards", s.need === "✍️ " + 2 + " need you" && !s.strips.some((x) => x.includes("Queued from")), { need: s.need, v4, strips: s.strips });
       ok("filter buttons: Needs you 1 and Open 1, no '+N 📨' (owner 2026-10-25)", s.stats.includes("✍️ Needs you 1") && s.stats.includes("⚠️ Open 1") && !s.stats.some((x) => x.includes("📨")), s.stats);
       await go("?tab=needs"); s = await st();
       ok("Needs you filter: only the waiting card with an open menu (the answered card and the closed-menu card are left out)", JSON.stringify(s.cards.map((x) => x.id)) === '["need-a"]', s.cards);

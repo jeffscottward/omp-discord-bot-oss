@@ -359,6 +359,10 @@ describe("main.ts XState + Effect + Turbo wiring contracts", () => {
     expect(src).toContain("hasFirstmateActiveJobs(");
     expect(src).toContain("onRegistered: (regId");
     expect(src).toContain("triage.release(i.key)");
+    expect(src).toContain("triage.closeOver(approvals, ITEMS_FILE, log); void approvals.tick()");
+    expect(src).toContain("triage.ownerReplied(msg.channelId, asOwner)");
+    expect(src).toContain("triage.ownerReplied(resolved.anchor.channelId);");
+    expect(src).toContain("ownerQuestions.shownSteps(stepSources(), async (id) => { const ch = await client.channels.fetch(id)");
     expect(src).toContain("finalizeStatusChrome(");
     expect(src).toContain("finalizeStatusChromeBatch(");
     expect(src).toContain("mirror.attachJobQueue(jobQueue);");

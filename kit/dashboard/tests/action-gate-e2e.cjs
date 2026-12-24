@@ -51,7 +51,7 @@ const needSteps = () => ({ at: Date.now(), ids: ["1450000000167772160", "1450000
     // The v4 front (window.fmGet) counts waiting + open + blocked cards in the header (firstmate-dashboard
     // docs/plans/ux-v2/phase1-plan.md, needsYou); the legacy app counts waiting + blocked.
     const v4 = await p.evaluate(() => typeof window.fmGet === "function");
-    ok("Needs you count is 1 (no-action and queued cards excluded; the v4 header also counts the open card)", s.stats.some((x) => /Needs you 1$/.test(x)) && s.need === "✍️ " + (v4 ? 2 : 1) + " need you", { stats: s.stats, need: s.need, v4 });
+    ok("Needs you count is 1 (no-action and queued cards excluded; the v4 header also counts the open card)", s.stats.some((x) => /Needs you 1$/.test(x)) && s.need === "✍️ " + 2 + " need you", { stats: s.stats, need: s.need, v4 });
     await go("?tab=open"); s = await st();
     ok("Open lists only the unanswered open card with an action (queued one excluded)", JSON.stringify(s.cards.map((c) => c.id)) === '["act-o"]', s.cards.map((c) => c.id));
     ok("hoisted Needs-you strip names only the admitted card", s.strips.some((x) => x.includes("Approve the deploy")) && !s.strips.some((x) => /FYI waiting|bug report|Queued but/.test(x)), s.strips);

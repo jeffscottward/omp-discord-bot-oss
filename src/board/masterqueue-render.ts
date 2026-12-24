@@ -120,7 +120,7 @@ export function cardRows(cards: FmCard[], receipts: Map<string, Receipt>, now: n
     const edgesGone = namedCards.length > 0 && blockers.length === 0 && parkedIds.length === 0;
     const hasBlockedReceipt = r?.result === "blocked" && !edgesGone;
     // Exclude s: "blocked" cards already surfaced in ✍️ Needs you so a card never duplicates across Needs you and Blocked.
-    const inNeedsYou = c.s === "blocked" && (needsYouGroup(item) !== null || Boolean(needsCardIds?.has(c.id)));
+    const inNeedsYou = c.s === "blocked" && (needsCardIds ? needsCardIds.has(c.id) : needsYouGroup(item) !== null);
     // Card master-queue-calendar-emoji: detect active future-date holds across card.until, receipt.until, [waits until ...], and note/title dates.
     const dateGate = cardFutureDateGate(c, now, hasBlockedReceipt ? { receiptUntil: r?.until, receiptSummary: r?.summary } : undefined);
     // Active blocked cards never expire after KEEP_FINISHED_MS (12 h is strictly for finished done/failed rows).

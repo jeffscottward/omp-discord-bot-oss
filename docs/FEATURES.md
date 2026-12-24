@@ -275,6 +275,11 @@ curl -s 127.0.0.1:47821/post -H 'content-type: application/json' -d '{"channel":
 `POST /incident {key, detail, action}` starts one read-only triage run in a new thread under the alerts channel (at
 most one per key per 6 h). The owner can reply in the thread.
 
+An open Approve request of a triage thread closes by itself, and never runs, when its problem is over: another triage
+thread has a newer request for the same key, or the unit's tracker card (`unit:x` -> `unit-x`, `unit:remotevps:x` ->
+`unit-remotevps-x`) went to done after the triage started (after the request, when the owner's reply in the thread led to
+it). A newer automatic request never replaces one the owner's reply led to. The request message then says why.
+
 **Needs.** `config.json` `alertsChannelId`, `alertChannels`; `OMP_BOT_HTTP_PORT` (default 47821).
 
 ## 11. Reminders — OPTIONAL

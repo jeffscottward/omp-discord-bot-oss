@@ -254,6 +254,14 @@ def main(dry):
             log(f"RUN {run_id} FAILED: OMP did not start in pane {pane}; closing tab")
             herdr("tab", "close", tab_id, check=False)
             return 1
+        until = time.time() + 45  # Herdr knows the agent only after OMP's session_start hook (card fm-spawn-prompt-agent-race)
+        while time.time() < until:
+            try:
+                if "result" in herdr("agent", "get", pane, check=False):
+                    break
+            except subprocess.TimeoutExpired:
+                pass
+            time.sleep(1)
         time.sleep(3)
         herdr("agent", "prompt", pane, sweep_prompt)
         seen_work, quiet = False, 0

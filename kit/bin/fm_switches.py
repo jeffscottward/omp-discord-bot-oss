@@ -78,7 +78,7 @@ RULES = [
     ("Bot restart only on a green-CI commit", "scripts/restart-gate.sh + scripts/restart-when-idle.sh"),
     ("Job running 4 h sends a blocked receipt", "~/.local/bin/fm-jobguard (tick step; see switches)"),
     ("Deploy only when CI is green", None),
-    ("Max three review/fix rounds per change", None),
+    ("About three review/fix rounds per change (guideline, no cap)", None),
     ("Fresh-context review before PR", None),
     ("Step 6 cross-model review wired on rig full-flow jobs",
      "scripts/fm-spawn + scripts/fm_outcomes.py: auto-wires Step 6 assignment and warns on missing reviewerModel when both labs have quota"),

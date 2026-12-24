@@ -1040,7 +1040,7 @@ class TestUnblockNotifyEdgeCases(unittest.TestCase):
         self.assertEqual(captured[0][1], "http://127.0.0.1:47821/post")
         self.assertEqual(
             captured[0][2],
-            {"channel": "1450000000243269632", "text": "status text", "skipLinkCheck": True},
+            {"channel": "1450000000243269632", "text": "status text", "skipLinkCheck": True, "status": True},
         )
         self.assertNotIn("card", captured[0][2])
 

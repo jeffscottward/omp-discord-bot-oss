@@ -26,7 +26,7 @@ function asksFile(): string {
 }
 
 // A stack thread under FIRSTMATE: not archived, no card named after it, no live job pane, not FIRSTMATE itself.
-const threadInfo = async () => ({ name: "💬 discord stack", archived: false, trading: false, firstmate: false, liveJob: false });
+const threadInfo = async () => ({ name: "💬 discord stack", archived: false, trading: false });
 const doneCard = { id: "ntfy-tap-discord", s: "done", t: "done card whose id ends like the thread name", cts: now - 3600_000 };
 
 test("cardless stack-thread menu (<6 h) is listed under Needs you on the master queue", async () => {
@@ -38,10 +38,10 @@ test("cardless stack-thread menu (<6 h) is listed under Needs you on the master 
   expect(text).toContain(`/${THREAD}/1450000000742391808`);
 });
 
-test("a failed channel lookup is logged instead of silently dropping the menu", async () => {
+test("a failed channel lookup is logged and keeps the row without the question text", async () => {
   const logs: string[] = [];
   const menus = await loadOpenMenus({ asksFile: asksFile(), guildId: "g", chanInfo: async () => { throw new Error("boom"); }, log: (s) => logs.push(s) }, [], undefined, now);
-  expect(menus).toEqual([]);
+  expect(menus.map((m) => [m.key, m.label])).toEqual([["mwgzznwt1/autostart", "Question from another channel"]]);
   expect(logs.join("\n")).toContain(`chanInfo ${THREAD} failed: boom`);
-  expect(logs.join("\n")).toContain("1 menu set(s) are skipped");
+  expect(logs.join("\n")).toContain("could not be read");
 });

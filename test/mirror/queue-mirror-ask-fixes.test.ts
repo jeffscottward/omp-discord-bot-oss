@@ -596,7 +596,10 @@ describe("AskStore (src/ask.ts): unified markAnswered/answer state transition & 
 
       // Expiry + pointer sweep emit turboLog entries.
       const sExp = reloaded.create("ch-1", [q1], 2_700);
-      reloaded.openSets("ch-1", 2_700 + ASK_TTL_MS + 1000);
+      const sOld = reloaded.create("ch-1", [{ ...q1, id: "old", question: "An answered one?" }], 2_700);
+      reloaded.setById(sOld.setId)!.answered = true;
+      reloaded.openSets("ch-1", 2_700 + ASK_TTL_MS + 1000); // an answered set still leaves after 7 days
+      reloaded.close([sExp.setId], "expired", 2_700 + ASK_TTL_MS + 1000);
       expect(reloaded.closedSet(sExp.setId)?.status).toBe("expired");
       reloaded.dropPointers(sPick.setId, ["ptr-pick"]);
 

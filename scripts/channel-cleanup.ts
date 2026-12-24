@@ -44,7 +44,8 @@ const TRACKER = join(FM_DIR, "items.json");
 const trackerItems: TrackerCard[] = existsSync(TRACKER) ? JSON.parse(readFileSync(TRACKER, "utf8")).items ?? [] : [];
 const ASK_TTL = Number(process.env.CARDSWEEP_TTL_H ?? 0) > 0 ? Number(process.env.CARDSWEEP_TTL_H) * 3_600_000 : ASK_TTL_MS;
 const askSets = existsSync(join(STATE_DIR, "asks.json")) ? ((JSON.parse(readFileSync(join(STATE_DIR, "asks.json"), "utf8")) as { sets?: { setId: string; channelId?: string; createdAt: number }[] }).sets ?? []) : [];
-const openAskSets = askSets.filter((s) => now - s.createdAt < ASK_TTL);
+// Card needsyou-catch-all-questions: an unanswered menu has no age limit.
+const openAskSets = askSets;
 const openSets = new Set<string>(openAskSets.map((s) => s.setId));
 const openAskChannels = new Set<string>(openAskSets.map((s) => s.channelId).filter((x): x is string => !!x));
 const token = loadToken();

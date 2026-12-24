@@ -24,6 +24,14 @@ const SCRIPT = join(REPO, "scripts/bot-install");
 const work = mkdtempSync(join(tmpdir(), "bot-install-"));
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 
+/**
+ * The environment without the installer's own settings: firstmate-tests exports the live kit.env, and a set variable wins
+ * over the test's kit.env, so kit/install.sh could relink the live report.css (card triage-approvals-close-when-over).
+ */
+const shellEnv = Object.fromEntries(
+  Object.entries(process.env).filter(([k]) => !/^(REPORTS_WEB_DIR|FM_DIR|OMP_KIT_ENV|OMP_BOT_REPO|OMP_EXTENSIONS_DIR|KIT_SKIP_UNITS|PREFIX|BOT_INSTALL_.*)$/.test(k)),
+);
+
 const gitEnv = {
   ...process.env,
   GIT_AUTHOR_NAME: "t",
@@ -87,7 +95,7 @@ function makeCiStub(name: string, exitCode: number, msg: string) {
 function runInstall(repo: string, root: string, bin: string, units: string, args: string[], env: Record<string, string> = {}) {
   return Bun.spawnSync(["bash", SCRIPT, ...args], {
     env: {
-      ...process.env,
+      ...shellEnv,
       BOT_INSTALL_REPO: repo,
       BOT_INSTALL_DIR: root,
       BOT_INSTALL_BIN_DIR: bin,
@@ -251,7 +259,7 @@ describe("scripts/bot-install", () => {
 
     const r = Bun.spawnSync(["bash", join(isolated, "scripts/bot-install"), "--ref", "HEAD"], {
       env: {
-        ...process.env,
+        ...shellEnv,
         BOT_INSTALL_REPO: repo,
         BOT_INSTALL_DIR: root,
         BOT_INSTALL_BIN_DIR: bin,
@@ -326,7 +334,7 @@ describe("scripts/bot-install", () => {
     const kitEnv = join(scratchHome, "kit.env");
     writeFileSync(kitEnv, `OMP_BOT_REPO="${repo}"\n`);
     const r = Bun.spawnSync(["bash", join(REPO, "kit/install.sh"), "--force", "--prefix", bin], {
-      env: { ...process.env, HOME: scratchHome, OMP_KIT_ENV: kitEnv, BOT_INSTALL_DIR: root },
+      env: { ...shellEnv, HOME: scratchHome, OMP_KIT_ENV: kitEnv, BOT_INSTALL_DIR: root },
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -427,7 +435,7 @@ describe("scripts/bot-install", () => {
     // Copy kit/dashboard/web/index.html verbatim -> --check passes.
     writeFileSync(join(fmDir, "index.html"), readFileSync(join(REPO, "kit/dashboard/web/index.html")));
     const ok = Bun.spawnSync(["bash", join(REPO, "kit/install.sh"), "--check", "--prefix", binDir], {
-      env: { ...process.env, HOME: scratchHome, FM_DIR: fmDir },
+      env: { ...shellEnv, HOME: scratchHome, FM_DIR: fmDir },
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -436,7 +444,7 @@ describe("scripts/bot-install", () => {
     // Mutate FM_DIR/index.html -> --check fails with DRIFT on stderr.
     writeFileSync(join(fmDir, "index.html"), "<html>drifted</html>\n");
     const bad = Bun.spawnSync(["bash", join(REPO, "kit/install.sh"), "--check", "--prefix", binDir], {
-      env: { ...process.env, HOME: scratchHome, FM_DIR: fmDir },
+      env: { ...shellEnv, HOME: scratchHome, FM_DIR: fmDir },
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -481,7 +489,7 @@ describe("scripts/bot-install", () => {
     const kitEnv = join(scratchHome, "kit.env");
     writeFileSync(kitEnv, `OMP_BOT_REPO="${repo}"\nREPORTS_WEB_DIR="${reportsWeb}"\nFM_DIR="${web}"\n`);
     const r = Bun.spawnSync(["bash", join(repo, "kit/install.sh"), "--force", "--prefix", bin], {
-      env: { ...process.env, HOME: scratchHome, OMP_KIT_ENV: kitEnv, BOT_INSTALL_DIR: root },
+      env: { ...shellEnv, HOME: scratchHome, OMP_KIT_ENV: kitEnv, BOT_INSTALL_DIR: root },
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -493,7 +501,7 @@ describe("scripts/bot-install", () => {
 
     // Live release --check stays clean (zero drift).
     const chk = Bun.spawnSync(["bash", join(root, "current/kit/install.sh"), "--check", "--prefix", bin], {
-      env: { ...process.env, HOME: scratchHome, OMP_KIT_ENV: kitEnv, BOT_INSTALL_DIR: root },
+      env: { ...shellEnv, HOME: scratchHome, OMP_KIT_ENV: kitEnv, BOT_INSTALL_DIR: root },
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -502,13 +510,29 @@ describe("scripts/bot-install", () => {
     // Hand-drifted FM_DIR/app.js is repaired back to the CI-gated live release (v1), never checkout v2.
     writeFileSync(join(web, "app.js"), "console.log('hand-edit');\n");
     const repair = Bun.spawnSync(["bash", join(repo, "kit/install.sh"), "--force", "--prefix", bin], {
-      env: { ...process.env, HOME: scratchHome, OMP_KIT_ENV: kitEnv, BOT_INSTALL_DIR: root },
+      env: { ...shellEnv, HOME: scratchHome, OMP_KIT_ENV: kitEnv, BOT_INSTALL_DIR: root },
       stdout: "pipe",
       stderr: "pipe",
     });
     expect(repair.exitCode).toBe(0);
     expect(readFileSync(join(web, "app.js"), "utf8")).toBe("console.log('v1');\n");
   });
+
+  test("card triage-approvals-close-when-over: these tests never touch the live web folder that the shell exports", () => {
+    const live = join(work, "live-web");
+    const css = join(live, "assets/report.css");
+    mkdirSync(join(live, "assets"), { recursive: true });
+    mkdirSync(join(live, "firstmate"));
+    writeFileSync(css, "live\n");
+    const r = Bun.spawnSync([process.execPath, "test", "--timeout", "20000", import.meta.path, "-t", "never overwrites FM_DIR dashboard assets"], {
+      env: { ...process.env, REPORTS_WEB_DIR: live, FM_DIR: join(live, "firstmate") },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(r.stderr.toString()).toContain("1 pass");
+    expect(r.exitCode).toBe(0);
+    expect([lstatSync(css).isSymbolicLink(), readFileSync(css, "utf8"), readdirSync(join(live, "firstmate"))]).toEqual([false, "live\n", []]);
+  }, 30_000);
 
   test("card unit-firstmate-tests-fix: kit/install.sh --check from an immutable release serializes on .install.lock and re-resolves current after concurrent bot-install", async () => {
     const repo = makeFakeRepo("kitdriftlock");
@@ -549,7 +573,7 @@ describe("scripts/bot-install", () => {
     ).toBe(0);
 
     // Invoking the superseded v1 release's --check (without BOT_INSTALL_DIR set) re-resolves current (v2) and passes.
-    const cleanEnv: Record<string, string | undefined> = { ...process.env, HOME: scratchHome, FM_DIR: web };
+    const cleanEnv: Record<string, string | undefined> = { ...shellEnv, HOME: scratchHome, FM_DIR: web };
     delete cleanEnv.BOT_INSTALL_DIR;
     delete cleanEnv.BOT_INSTALL_LOCK;
     const upgraded = Bun.spawnSync(["bash", oldCheck, "--check", "--prefix", bin], {
@@ -730,7 +754,7 @@ describe("scripts/bot-install", () => {
 
     const kitEnv = join(scratchHome, "kit.env");
     writeFileSync(kitEnv, `OMP_BOT_REPO="${repo}"\nFM_DIR="${web}"\n`);
-    const baseEnv = { ...process.env, HOME: scratchHome, OMP_KIT_ENV: kitEnv, BOT_INSTALL_DIR: root };
+    const baseEnv = { ...shellEnv, HOME: scratchHome, OMP_KIT_ENV: kitEnv, BOT_INSTALL_DIR: root };
 
     // 1. Live release --check passes when symlinks point into current release.
     const liveCheck = join(root, "current/kit/install.sh");
@@ -1203,7 +1227,7 @@ describe("scripts/bot-install", () => {
     const rel1 = join(root, "releases", sha1.slice(0, 12));
     const runner = Bun.spawn([join(bin, "firstmate-tests")], {
       env: {
-        ...process.env,
+        ...shellEnv,
         HOME: fakeHome,
         BOT_INSTALL_DIR: root,
         FM_TEST_SYNC_DIR: syncDir,
@@ -1298,7 +1322,7 @@ describe("scripts/bot-install", () => {
     symlinkSync("releases/222222222222", join(root, "current"));
 
     const r = Bun.spawnSync([join(oldRel, "kit/bin/firstmate-tests"), "--live"], {
-      env: { ...process.env, HOME: fakeHome, BOT_INSTALL_DIR: root },
+      env: { ...shellEnv, HOME: fakeHome, BOT_INSTALL_DIR: root },
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -1307,7 +1331,7 @@ describe("scripts/bot-install", () => {
 
     // Guard against infinite re-exec loop when FM_TESTS_REEXEC=1 is already set.
     const rLoop = Bun.spawnSync([join(oldRel, "kit/bin/firstmate-tests")], {
-      env: { ...process.env, HOME: fakeHome, BOT_INSTALL_DIR: root, FM_TESTS_REEXEC: "1" },
+      env: { ...shellEnv, HOME: fakeHome, BOT_INSTALL_DIR: root, FM_TESTS_REEXEC: "1" },
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -1317,7 +1341,7 @@ describe("scripts/bot-install", () => {
     rmSync(join(oldRel, "INSTALLED_FROM"));
     mkdirSync(join(oldRel, "kit/dashboard/tests"), { recursive: true });
     const rHalf = Bun.spawnSync([join(oldRel, "kit/bin/firstmate-tests"), "--alert"], {
-      env: { ...process.env, HOME: fakeHome, BOT_INSTALL_DIR: root },
+      env: { ...shellEnv, HOME: fakeHome, BOT_INSTALL_DIR: root },
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -1581,7 +1605,7 @@ describe("scripts/bot-install", () => {
 
     const installer = Bun.spawn(["bash", SCRIPT, "--ref", "HEAD", "--ci-wait", "30"], {
       env: {
-        ...process.env,
+        ...shellEnv,
         BOT_INSTALL_REPO: repo,
         BOT_INSTALL_DIR: root,
         BOT_INSTALL_BIN_DIR: bin,
@@ -1603,7 +1627,7 @@ describe("scripts/bot-install", () => {
       // While bot-install is waiting inside ci-green.sh, kit/install.sh --check must acquire shared .install.lock immediately.
       const v1Check = join(root, "releases", sha1.slice(0, 12), "kit/install.sh");
       const cleanEnv: Record<string, string | undefined> = {
-        ...process.env,
+        ...shellEnv,
         HOME: scratchHome,
         FM_DIR: web,
         BOT_INSTALL_LOCK_WAIT: "1",
@@ -1679,7 +1703,7 @@ describe("scripts/bot-install", () => {
     );
 
     const installEnv: Record<string, string | undefined> = {
-      ...process.env,
+      ...shellEnv,
       PATH: `${fakeBin}:${process.env.PATH ?? ""}`,
       BOT_INSTALL_REPO: repo,
       BOT_INSTALL_DIR: root,
@@ -1706,7 +1730,7 @@ describe("scripts/bot-install", () => {
       // While fake bun install is running, kit/install.sh --check must not block on .install.lock.
       const v1Check = join(root, "releases", sha1.slice(0, 12), "kit/install.sh");
       const cleanEnv: Record<string, string | undefined> = {
-        ...process.env,
+        ...shellEnv,
         HOME: scratchHome,
         FM_DIR: web,
         BOT_INSTALL_LOCK_WAIT: "1",
