@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import urllib.request
 from typing import Any
 
@@ -732,18 +733,54 @@ PLAIN_WALL = {
 }
 
 
+def _visible(text: str) -> str:
+    """One line of card text without characters or Discord markup (spoiler, strikethrough) that can hide the rest of the
+    question from the owner. src/main/card-ask.ts visible() does the same."""
+    s = "".join(ch for ch in str(text or "") if ch == "\u200d" or unicodedata.category(ch) != "Cf")
+    return re.sub(r"\|{2,}", "|", re.sub(r"~{2,}", "~", re.sub(r"\s+", " ", s))).strip()
+
+
 def _plain_question(card: dict[str, Any], need: str, why: str = "") -> str:
     cid = str(card.get("id") or "")
-    why_line = f"\nWhy I ask: {fm_decisions.whole_note(why, cid, 240)}" if why else ""
-    return f"🔓 May this job go ahead?\n**{str(card.get('t') or cid).strip()}**\n{need}{why_line}\nCard: `{cid}`"
+    why_line = f"\nWhy I ask: {_visible(fm_decisions.whole_note(why, cid, 240))}" if why else ""
+    return f"🔓 May this job go ahead?\n**{_visible(card.get('t') or '') or cid}**\n{need}{why_line}\nCard: `{cid}`"
+
+
+RELEASE_LABEL = "Release: start it"
+OTHER_LABEL = "✏️ Other (type or dictate a reply)"
+# What that button says below its label (_plain_options, and src/main/card-ask.ts with the market window).
+RELEASE_DESCRIPTION = re.compile(r"Yes\. The job starts (?:and does what the title says|when the market is closed \([^()|~\n]{1,80}\))\.")
+
+
+def plain_question_rule(text: str, cid: str) -> str:
+    """The PLAIN_WALL rule that question `text` asks card `cid` for, or "". The whole text must be the release question of
+    _plain_question (or src/main/card-ask.ts). A job can post its own menu with any id, so only what the owner read counts."""
+    for rule, need in PLAIN_WALL.items():
+        m = re.fullmatch(r"🔓 May this job go ahead\?\n\*\*([^\n]+)\*\*\n" + re.escape(need)
+                         + r"(?:\nWhy I ask: ([^\n]{0,500}))?\nCard: `" + re.escape(cid) + "`", str(text or "").strip())
+        if m and all(x == _visible(x) for x in (m.group(1), (m.group(2) or "").strip())):
+            return rule
+    return ""
+
+
+PARK, DROP = ("Keep it parked", "Not now. Nothing happens until you say so."), ("Drop the card", "No. This work is not needed any more.")
+
+
+def release_question_rule(q: dict[str, Any], cid: str) -> str:
+    """plain_question_rule of a stored menu question, or "" when its buttons are not exactly those of a release menu."""
+    said = q.get("descriptions")
+    if q.get("options") != [RELEASE_LABEL, PARK[0], DROP[0], OTHER_LABEL] or not isinstance(said, list) or len(said) != 4 \
+            or not RELEASE_DESCRIPTION.fullmatch(str(said[0])) or said[1:] != [PARK[1], DROP[1], ""]:
+        return ""
+    return plain_question_rule(q.get("question"), cid)
 
 
 def _plain_options(start: str = "The job starts and does what the title says.") -> list[Any]:
     return [
-        {"label": "Release: start it", "description": f"Yes. {start}"},
-        {"label": "Keep it parked", "description": "Not now. Nothing happens until you say so."},
-        {"label": "Drop the card", "description": "No. This work is not needed any more."},
-        "✏️ Other (type or dictate a reply)",
+        {"label": RELEASE_LABEL, "description": f"Yes. {start}"},
+        {"label": PARK[0], "description": PARK[1]},
+        {"label": DROP[0], "description": DROP[1]},
+        OTHER_LABEL,
     ]
 
 

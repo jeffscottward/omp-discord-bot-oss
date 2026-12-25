@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
 """Tests for the host-only release store (card bwrap-elevated-profile-release-store)."""
+import fcntl
+import itertools
 import json
 import os
+import shutil
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -180,6 +185,63 @@ class ReleaseStoreTest(unittest.TestCase):
         self.assertFalse(rs.is_released("c1", "service-deploy"))
         self.assertGreater(rs.held_at("c1"), 0)
 
+    def test_lowered_risk_holds_from_now(self):
+        """Card autogrind-risk-lowering-holds-pick: the owner lowers the risk; with or without a record and autostart."""
+        for rec, autostart, new, was in itertools.product((True, False), ("1", None), ("code", "", "ingest-install"),
+                                                          (("service-deploy", ""), ("code", "service-deploy"))):
+            with self.subTest(rec=rec, autostart=autostart, new=new, was=was):
+                shutil.rmtree(self.dir, ignore_errors=True)
+                if rec:
+                    with mock.patch.object(rs.time, "time", return_value=5):
+                        rs.grant("c1", "service-deploy")
+                with mock.patch.object(rs.time, "time", return_value=9):
+                    rs.sync_card(self.card(risk=new, autostart=autostart), grant_ok=False, was=was)
+                self.assertEqual(rs.held_at("c1"), 9000)
+                self.assertFalse(rs.is_released("c1", "service-deploy"))
+
+    def test_raised_or_unchanged_risk_is_no_hold(self):
+        for was in (("code", ""), ("code", "code"), ("service-deploy", ""), ("service-deploy", "service-deploy"), ("", "")):
+            rs.sync_card(self.card(autostart=None), grant_ok=False, was=was)
+            self.assertEqual(rs.held_at("c1"), 0, was)
+
+    def test_step_of_a_release_pick_is_no_new_hold(self):
+        with mock.patch.dict(os.environ, {rs.RELEASE_STEP_ENV: "1"}):
+            rs.sync_card(self.card(autostart=None), grant_ok=False, was=("service-deploy", "ingest-install"))
+        self.assertEqual(rs.held_at("c1"), 0)
+
+    def test_failed_hold_still_drops_the_records_of_other_profiles(self):
+        for autostart, grant_ok in (("1", False), (None, False), (None, True)):
+            with self.subTest(autostart=autostart, grant_ok=grant_ok):
+                rs.grant("c1", "service-deploy")
+                with mock.patch.object(rs, "_write_marker", side_effect=OSError("disk full")):
+                    note = rs.sync_card(self.card(risk="code", autostart=autostart), grant_ok=grant_ok, was=("service-deploy", ""))
+                self.assertIn("hold NOT written (disk full)", note)
+                self.assertFalse(rs.is_released("c1", "service-deploy"))
+        rs.grant("c1", "service-deploy")
+        with mock.patch.object(rs, "_write_marker", side_effect=OSError("disk full")):
+            rs.sync_card(self.card(autostart=None))  # `autostart -`: the release ends in any case
+        self.assertFalse(rs.is_released("c1", "service-deploy"))
+
+    def test_pick_held(self):
+        for held, at, want in ((0, "5", False), (0, "0", False), (7, "", False), (7, "7", True), (7, "8", False), (7, "x", True)):
+            with self.subTest(held=held, at=at), mock.patch.object(rs, "held_at", return_value=held), \
+                    mock.patch.dict(os.environ, {rs.PICK_AT_ENV: at}):
+                self.assertIs(rs.pick_held("c1"), want)
+
+    def test_revoke_command_waits_for_the_tracker_lock(self):
+        d = os.path.join(self.tmp, "Documents", "reports", "web", "firstmate")
+        os.makedirs(d)
+        with mock.patch.dict(os.environ, {"HOME": self.tmp}), open(os.path.join(d, "items.json.lock"), "a+") as lk:
+            fcntl.flock(lk, fcntl.LOCK_EX)
+            with mock.patch.object(rs, "revoke") as revoke:
+                t = threading.Thread(target=rs.main, args=(["revoke", "c1"],))
+                t.start()
+                t.join(0.3)
+                self.assertFalse(revoke.called)
+                fcntl.flock(lk, fcntl.LOCK_UN)
+                t.join(5)
+                self.assertTrue(revoke.called)
+
     def test_dropped_record_without_a_grant_time_holds_from_now(self):
         p = rs.grant("c1", "service-deploy")
         with open(p, "w", encoding="utf-8") as f:
@@ -297,6 +359,13 @@ class FmCliTest(unittest.TestCase):
         self.assertFalse(os.path.exists(rel))
         with open(held, encoding="utf-8") as f:
             self.assertEqual(int(f.read()), granted * 1000 + 999)
+        # Card autogrind-risk-lowering-holds-pick: the owner lowers the risk, no record exists: the hold is the current time.
+        os.unlink(held)
+        before = int(time.time() * 1000)
+        r = fm_run("field", "c1", "risk", "code", "--owner-answer", "https://discord.com/channels/1/2/3")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(held, encoding="utf-8") as f:
+            self.assertGreaterEqual(int(f.read()), before)
         env["FM_ISOLATE_ACTIVE"] = "1"
         r = fm_run("field", "c1", "autostart", "1")
         self.assertFalse(os.path.exists(rel), "the sandbox must not grant")

@@ -21,7 +21,7 @@
 | `src/format` | 19 | 5475 |
 | `src/jobs` | 25 | 8013 |
 | `src/machines` | 9 | 4493 |
-| `src/main` | 9 | 2650 |
+| `src/main` | 9 | 2654 |
 | `src/mirror` | 12 | 3462 |
 | `src/ops` | 16 | 4142 |
 | `src/pfeed` | 10 | 1729 |
@@ -126,12 +126,12 @@ None (0 strongly connected components of size > 1).
 | `src/format/links.ts` | 546 |
 | `src/security/secretdrop.ts` | 542 |
 | `src/machines/run-turn.machine.ts` | 538 |
-| `src/main/card-ask.ts` | 530 |
+| `src/main/card-ask.ts` | 534 |
 | `src/ask/askgate.ts` | 523 |
 
 ## Python Control Plane (`scripts/` + `kit/bin/`)
 
-- **Python modules (deduped):** 81 (72025 lines)
+- **Python modules (deduped):** 81 (72208 lines)
 - **Internal import edges:** 187 (134 top-level, 53 lazy)
 - **Top-level circular dependency SCCs:** 0
 - **Function-local lazy cycle SCCs:** 3
@@ -150,7 +150,7 @@ None (0 strongly connected components of size > 1).
 | `scripts/fm_boat.py` | 5364 |
 | `scripts/fm_isolate.py` | 3711 |
 | `scripts/fm_host_gate.py` | 3307 |
-| `kit/bin/fm` | 3136 |
+| `kit/bin/fm` | 3163 |
 | `scripts/fm_push_broker.py` | 2184 |
 | `scripts/fm_missing_repo.py` | 2176 |
 | `scripts/fm-boat-worker` | 2127 |
@@ -159,6 +159,6 @@ None (0 strongly connected components of size > 1).
 | `kit/bin/fm-autoclear` | 1889 |
 | `scripts/fm-harness-evals` | 1809 |
 | `kit/bin/fm_prguard.py` | 1751 |
-| `scripts/fm_autogrind_text.py` | 1707 |
+| `scripts/fm_autogrind_text.py` | 1713 |
 | `scripts/fm_outcomes.py` | 1565 |
 | `scripts/fm-spawn` | 1545 |

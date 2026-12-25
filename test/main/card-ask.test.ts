@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AskSet } from "../../src/ask/ask.ts";
+import { extractAsk } from "../../src/ask/ask-parse.ts";
 import {
   buildCardAskPayload,
   PLAIN_WALL,
@@ -347,4 +348,28 @@ describe("card-ask handler (card dash-ask-discord-and-force-start-ux)", () => {
     expect(rawSvcText).not.toContain("fm field");
     expect(displayReason("ingest install waits: set the card fields risk ingest-install and autostart 1")).toBe("rig ingest install waits for your release");
   });
+});
+
+describe("card autogrind-linked-pick-profile-check: autogrind reads the release menu as the bot stores it", () => {
+  test("the real menus name their release; text that could hide the question is cleaned", () => {
+    const py = `
+import json, sys
+sys.path.insert(0, ${JSON.stringify(join(import.meta.dir, "..", "..", "scripts"))})
+import fm_releasable as R
+q = json.load(sys.stdin)
+print(json.dumps(R.release_question_rule(q, "svc-card")))`;
+    const titles = ["Deploy web tab", "Fix ||it|| ~~now~~\n\u202eabc 👷\u200d♂️", "||", "x".repeat(300)];
+    for (const wall of Object.keys(PLAIN_WALL)) {
+      for (const t of titles) {
+        for (const matched of ["", "line one ||\nline two ~~", "y".repeat(400)]) {
+          for (const eta of [null, "2026-12-16T16:00:00-05:00"]) {
+            const { text } = buildCardAskPayload({ id: "svc-card", t }, { wall, reason: "r", matched, eta } as CardGateInfo);
+            const q = extractAsk(text).questions![0]!;
+            const r = Bun.spawnSync(["python3", "-c", py], { stdin: Buffer.from(JSON.stringify(q)) });
+            expect(JSON.parse(r.stdout.toString() || "null")).toBe(wall);
+          }
+        }
+      }
+    }
+  }, 60_000);
 });

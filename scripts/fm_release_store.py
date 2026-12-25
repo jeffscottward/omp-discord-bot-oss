@@ -13,16 +13,20 @@ CLI (host): fm_release_store.py grant <card> <profile> [--by WHO] | revoke <card
 """
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import os
 import re
 import stat
 import sys
 import time
+from collections.abc import Iterator
 from typing import Any
 
 ELEVATED_PROFILES = ("service-deploy", "ingest-install")
 RELEASE_STEP_ENV = "FM_RELEASE_STEP"  # "1": fm-autogrind runs this `fm field` as one step of an owner's Release pick
+PICK_AT_ENV = "FM_RELEASE_PICK_AT"  # epoch ms of that pick: `fm field` refuses the step when a hold is not older
 _ON = ("1", "true", "yes", "on")
 _CARD_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$")
 
@@ -148,6 +152,13 @@ def host_risk(card: str, home: str | None = None) -> str:
     return (_read_marker(p) or "") if p else ""
 
 
+def pick_held(card: str, home: str | None = None) -> bool:
+    """True when this command is a step of a Release pick (PICK_AT_ENV) that the host took back since."""
+    at = os.environ.get(PICK_AT_ENV, "")
+    held = held_at(card, home)
+    return bool(at and held) and (not at.isdecimal() or int(at) <= held)
+
+
 def set_host_risk(card: str, risk: str, home: str | None = None) -> str:
     """Record the risk a host `fm field risk` wrote. Returns a note; never raises."""
     try:
@@ -178,7 +189,7 @@ def hold(card: str, home: str | None = None, at: int | None = None) -> None:
 
 def held_at(card: str, home: str | None = None) -> float:
     """Epoch ms of the last time the host took a release back (releases/<card>.held): `fm field <id> autostart -`, a risk
-    change that dropped a record, or `revoke`. It is the grant time of the dropped record when a risk change finds
+    change that lowered the card or dropped a record, or `revoke`. It is the grant time of the dropped record when a risk change finds
     autostart off already, or when autogrind applies a Release pick (RELEASE_STEP_ENV). 0 when there was none.
     fm-autogrind ignores a Release pick that is not newer. A marker that cannot be trusted holds every pick (infinity)."""
     p = _marker(card, home, "held")
@@ -188,45 +199,65 @@ def held_at(card: str, home: str | None = None) -> float:
     return int(text) if text.isdecimal() else float("inf")
 
 
-def sync_card(card: dict[str, Any], by: str = "fm field", home: str | None = None, *, grant_ok: bool = True) -> str:
+def sync_card(card: dict[str, Any], by: str = "fm field", home: str | None = None, *, grant_ok: bool = True,
+              was: tuple[str, ...] = ()) -> str:
     """After a host `fm field` change of risk/autostart: revoke every record when autostart is off and every record of
     another profile than the current risk; with grant_ok (the command set autostart) record the current elevated risk,
-    or the time autostart was cleared (held_at).
+    or the time autostart was cleared (held_at). `was` = the risks before a risk change (card field and host marker): a
+    change away from an elevated one, or to a risk that is not elevated, holds every pick made so far.
     Returns a short note; never raises."""
     cid = str(card.get("id") or "")
     try:
-        if str(card.get("autostart") or "").strip().lower() not in _ON:
-            if not grant_ok and any(p and os.path.lexists(p) for p in (_path(cid, x, home) for x in ELEVATED_PROFILES)):
-                # A risk change: the dropped release used the picks up to its grant time, a newer pick still counts. The
-                # hold comes first: without it the used pick would release again once the record is gone.
-                hold(cid, home, at=granted_at(cid, home) or None)
-            n = revoke(cid, home)
-            if grant_ok:  # the command itself cleared autostart: no earlier Release pick counts
-                hold(cid, home)
-            return f"release records revoked: {n}" if n else ""
+        on = str(card.get("autostart") or "").strip().lower() in _ON
         risk = str(card.get("risk") or "").strip().lower()
-        used = granted_at(cid, home)  # read before the loop drops a record
-        stale = 0
-        for p in ELEVATED_PROFILES:  # a risk change drops the release of the old profile
-            path = _path(cid, p, home)
-            if p != risk and path and os.path.lexists(path):
-                os.unlink(path)
-                stale += 1
-        if stale:  # the release is gone: only a newer Release pick or autostart 1 brings one back
-            # autogrind applies a Release pick with these commands: that pick must still count when a step fails.
-            hold(cid, home, at=(used or None) if os.environ.get(RELEASE_STEP_ENV) == "1" else None)
+        # autogrind applies a Release pick with these commands: that pick must still count when a step fails.
+        step = os.environ.get(RELEASE_STEP_ENV) == "1"
+        paths = {p: _path(cid, p, home) for p in ELEVATED_PROFILES}
+        drop = [p for p, path in paths.items() if path and os.path.lexists(path) and (not on or p != risk)]
+        lowered = not grant_ok and not step and (risk not in ELEVATED_PROFILES or any(w in ELEVATED_PROFILES and w != risk for w in was))
+        taken_back = grant_ok and not on
+        failed = None
+        # The hold comes first: without it the used pick would release again once the record is gone.
+        try:
+            if taken_back or (lowered and not in_sandbox()) or (drop and on and not step):
+                hold(cid, home)
+            elif drop:  # the dropped release used the picks up to its grant time, a newer pick still counts
+                hold(cid, home, at=granted_at(cid, home) or None)
+        except (OSError, ValueError) as e:
+            failed = e
+        if in_sandbox() and not on:
+            raise failed or PermissionError("release records are changed only on the host (FM_ISOLATE_ACTIVE=1)")
+        if failed and not taken_back:
+            drop = [p for p in drop if p != risk]  # the record of this risk stays: it keeps the used pick used
+        for p in drop:
+            os.unlink(str(paths[p]))
+        n = f"release records revoked: {len(drop)}" if drop else ""
+        if failed:
+            return f"hold NOT written ({failed}): an earlier Release pick can still count" + (f"; {n}" if n else "")
         # Only the host setting `autostart` itself grants (grant_ok). A risk change never grants: a job could have
         # written autostart into items.json first (diff review of card bwrap-elevated-profile-release-store).
-        if risk in ELEVATED_PROFILES and grant_ok:
+        if on and risk in ELEVATED_PROFILES and grant_ok:
             # The risk must come from a host `fm field risk` (marker), not from a job's write to items.json.
             if host_risk(cid, home) != risk:
                 return (f"release NOT recorded: risk {risk} was not set on the host; run `fm field {cid} risk {risk}` "
                         f"on the host first, then `fm field {cid} autostart 1`")
             grant(cid, risk, by=by, home=home)
             return f"release recorded: {risk} (host-only store)"
-        return f"release records revoked: {stale}" if stale else ""
+        return n
     except (OSError, ValueError) as e:
         return f"release record NOT written ({e}); a sandboxed job cannot release its own card"
+
+
+@contextlib.contextmanager
+def _tracker_lock() -> Iterator[None]:
+    """The lock of the live tracker, which `fm field` holds while it checks the hold and writes a release."""
+    p = os.path.expanduser("~/Documents/reports/web/firstmate/items.json.lock")
+    if not os.path.isdir(os.path.dirname(p)):
+        yield
+        return
+    with open(p, "a+") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        yield
 
 
 def main(argv: list[str]) -> int:
@@ -235,8 +266,9 @@ def main(argv: list[str]) -> int:
         print(grant(argv[1], argv[2], by=by))
         return 0
     if len(argv) == 2 and argv[0] == "revoke":
-        n = revoke(argv[1])
-        hold(argv[1])
+        with _tracker_lock():
+            n = revoke(argv[1])
+            hold(argv[1])
         print(f"revoked {n}")
         return 0
     if len(argv) == 2 and argv[0] == "show":

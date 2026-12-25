@@ -87,6 +87,13 @@ def _ctx(cards=None, *, now_ms=OFF_HOURS_MS, stack="infra", task_text="", **extr
     }
 
 
+def _release_question(cid, qid, rule="svc-release", **card):
+    """The release menu question as the bot stores it (src/ask/ask-parse.ts)."""
+    q = fm_releasable.releasable_ask_payload({"id": cid, "t": "Deploy", **card}, rule, "waits")[1]["questions"][0]
+    opts = [o if isinstance(o, dict) else {"label": o, "description": ""} for o in q["options"]]
+    return {"id": qid, "question": q["question"], "options": [o["label"] for o in opts], "descriptions": [o["description"] for o in opts]}
+
+
 class ExpiredTimeGateTests(unittest.TestCase):
     def test_expired_until_bypasses_text_time_park_time_and_time_cond_wait(self):
         c = {
@@ -486,7 +493,7 @@ class ReviewRegressionTests(unittest.TestCase):
         c = {"id": "svc-no-rec", "s": "planned", "risk": "service-deploy", "autostart": "1",
              "q": "https://discord.com/channels/1/2/555"}
         with mock.patch.object(fm_release_store, "card_profile_released", return_value=False):
-            self.assertEqual(AG.elevated_release_due(c, {"svc-no-rec": {"555"}}, {}), "555")
+            self.assertEqual(AG.elevated_release_due(c, {"svc-no-rec": {"555"}}, {}, {"svc-no-rec": {"service-deploy": ("555", 1)}}), ("555", 1))
 
     def test_major11_missing_gates_out_skipped_and_state_bounce_resurfaces(self):
         c = {"id": "c-missing", "s": "planned", "t": "Test missing from gates_out"}
@@ -610,7 +617,8 @@ class ReviewRegressionTests(unittest.TestCase):
                 json.dump({"sets": [], "closed": [{
                     "card": "svc-rt",
                     "answerVia": "pick",
-                    "questions": [{"id": "rel-svc-rt"}],
+                    "answeredAt": 5,
+                    "questions": [_release_question("svc-rt", "rel-svc-rt")],
                     "messageIds": {"0": "901"},
                     "answers": {"rel-svc-rt": ["Release: start it"]},
                     "answered": True,
@@ -652,19 +660,21 @@ class ReviewRegressionTests(unittest.TestCase):
                 json.dump({"sets": [], "closed": [{
                     "card": "svc-otherq",
                     "answerVia": "pick",
-                    "questions": [{"id": "rel-1"}],
+                    "answeredAt": 5,
+                    "questions": [_release_question("svc-otherq", "rel-1")],
                     "messageIds": {"0": "901"},
                     "answers": {"rel-1": ["Release: start it"]},
                     "answered": True,
                 }, {
                     "card": "svc-failset",
                     "answerVia": "pick",
-                    "questions": [{"id": "rel-2"}],
+                    "answeredAt": 5,
+                    "questions": [_release_question("svc-failset", "rel-2")],
                     "messageIds": {"0": "902"},
                     "answers": {"rel-2": ["Release: start it"]},
                     "answered": True,
                 }]}, f)
-            # Card 1: Release pick is on `src` (901), but `q` points to a DIFFERENT open question (999) + manual action
+            # Card 1: Release pick is on `src` (901), but `q` points to a DIFFERENT open question (999): the pick waits
             c_other = {
                 "id": "svc-otherq",
                 "s": "waiting",
@@ -674,7 +684,7 @@ class ReviewRegressionTests(unittest.TestCase):
                 "q": "https://discord.com/channels/1/2/999",
                 "action": "Manual owner confirmation needed for firewall rule",
             }
-            # Card 2: `fm set` returns rc=3 -> must NOT mutate s/q/action or record 902 in ledger
+            # Card 2: released, but `fm set` returns rc=3 -> s/q/action stay, and the move is tried again next tick
             c_fail = {
                 "id": "svc-failset",
                 "s": "partial",
@@ -691,7 +701,7 @@ class ReviewRegressionTests(unittest.TestCase):
 
             with mock.patch.object(AG.subprocess, "run", side_effect=fake_run),                  mock.patch.object(fm_release_store, "card_profile_released", return_value=False),                  mock.patch.object(fm_release_store, "is_released", return_value=True), mock.patch.object(fm_release_store, "host_risk", return_value="service-deploy"):
                 released = AG.apply_releases([c_other, c_fail], dry_run=False, path=asks_p, ledger_path=led_p)
-            self.assertEqual(released, ["svc-otherq"])
+            self.assertEqual(released, ["svc-failset"])
             self.assertEqual(c_other["s"], "waiting")
             self.assertEqual(c_other["q"], "https://discord.com/channels/1/2/999")
             self.assertEqual(c_other["action"], "Manual owner confirmation needed for firewall rule")
@@ -700,7 +710,27 @@ class ReviewRegressionTests(unittest.TestCase):
             self.assertIn("action", c_fail)
             with open(led_p, encoding="utf-8") as lf:
                 led_data = json.load(lf)
-            self.assertNotIn("svc-failset", led_data)
+            self.assertEqual(led_data, {"svc-failset": ["902"]})
+            with open(os.path.join(td, "release-moves.json"), encoding="utf-8") as mf:
+                self.assertEqual(json.load(mf), {"svc-failset": {"menu": "902", "s": "partial"}})
+
+
+class ReleaseQuestionTests(unittest.TestCase):
+    """Card autogrind-linked-pick-profile-check: only the whole fixed release question names a release."""
+
+    def test_release_questions_round_trip(self):
+        for rule in fm_releasable.PLAIN_WALL:
+            for why in ("", "Deploy the web unit. Restart it.", "a || b ~~c~~\nd.", "x" * 900):
+                _, ask = fm_releasable.releasable_ask_payload({"id": "c.1", "t": "Deploy **it** ||now|| ~~x~~\n\u202eok 👷\u200d♂️"}, rule, "waits", why)
+                q = ask["questions"][0]
+                self.assertEqual(fm_releasable.plain_question_rule(q["question"], "c.1"), rule)
+                self.assertEqual(fm_releasable.plain_question_rule(q["question"], "cx1"), "")
+                self.assertEqual(q["options"][0]["label"], fm_releasable.RELEASE_LABEL)
+                self.assertRegex(q["options"][0]["description"], fm_releasable.RELEASE_DESCRIPTION)
+        for rule in ("isolate-off", "task-lint", "repo"):
+            _, ask = fm_releasable.releasable_ask_payload({"id": "c.1", "t": "T"}, rule, "waits")
+            self.assertEqual(fm_releasable.plain_question_rule(ask["questions"][0]["question"], "c.1"), "")
+        self.assertEqual(fm_releasable.plain_question_rule(None, "c.1"), "")
 
 
 class UxAuditQRegressionTests(unittest.TestCase):

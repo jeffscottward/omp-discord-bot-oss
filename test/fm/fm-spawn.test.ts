@@ -3014,38 +3014,42 @@ esac
     expect(Object.keys(seen).some((k) => k.endsWith("|note|c-wall"))).toBe(false);
   });
 
-  test("real kit/bin/fm integration: all 7 non-done states succeed, and mid-flight close to done leaves s=done and original job untouched", () => {
+  const useRealFm = () => {
     setPanes(["/elsewhere"]);
     env.FM_SPAWN_FM = REAL_FM;
     env.OMP_KIT_ENV = "/nonexistent";
     env.FM_DIR = dir;
     env.FM_ITEMS = join(dir, "items.json");
     env.FM_RUNNING = join(dir, "running.json");
+  };
 
-    // (a) All 7 non-done states transition cleanly to running with real kit/bin/fm
-    const openStates = ["backlog", "planned", "partial", "blocked", "open", "waiting", "running"];
-    cards(
-      openStates.map((s, i) => ({
-        id: `c-${s}`,
-        s,
-        t: `card ${s}`,
-        stack: "infra",
-        ...(s === "open" || s === "waiting" ? { q: "https://discord.com/channels/1/2/3", action: "check" } : {}),
-        ...(s === "running" ? { job: `wT:dead${i}` } : {}),
-      })),
-    );
-    for (const s of openStates) {
-      const r = spawn("--card", `c-${s}`, "--stack", "infra");
-      expect(r.code).toBe(0);
-      const cur = JSON.parse(readFileSync(join(dir, "items.json"), "utf8")).items.find((x: { id: string }) => x.id === `c-${s}`);
-      expect(cur.s).toBe("running");
-      expect(cur.job).toBe("wT:p9");
-    }
+  // One test per state (card unit-omp-discord-bot-oss-sync-fix, 2026-12-24): each real-fm spawn takes about 1.2 s alone.
+  // All 7 states plus the race in one test took 10 s alone and exceeded the 20 s budget in a loaded oss-sync run.
+  const openStates = ["backlog", "planned", "partial", "blocked", "open", "waiting", "running"];
+  test.each(openStates)("real kit/bin/fm integration: a %s card goes to running with the new pane as its job", (state) => {
+    useRealFm();
+    const before = openStates.map((s, i) => ({
+      id: `c-${s}`,
+      s,
+      t: `card ${s}`,
+      stack: "infra",
+      ...(s === "open" || s === "waiting" ? { q: "https://discord.com/channels/1/2/3", action: "check" } : {}),
+      ...(s === "running" ? { job: `wT:dead${i}` } : {}),
+    }));
+    cards(before);
+    const r = spawn("--card", `c-${state}`, "--stack", "infra");
+    expect(r.code).toBe(0);
+    const after = JSON.parse(readFileSync(join(dir, "items.json"), "utf8")).items as { id: string; s: string; job?: string }[];
+    const cur = after.find((x) => x.id === `c-${state}`)!;
+    expect(cur.s).toBe("running");
+    expect(cur.job).toBe("wT:p9");
+    // the other cards on the board keep their state
+    for (const o of before.filter((x) => x.s !== state)) expect(after.find((x) => x.id === o.id)!.s).toBe(o.s);
+  });
 
-    // (b) Mid-flight close to done during `herdr agent prompt` -> real kit/bin/fm exits 3 on `fm field job --from`
-    rmSync(join(dir, "calls.log"), { force: true });
-    rmSync(join(dir, "state", "spawned.jsonl"), { force: true });
-    rmSync(join(dir, "state", "refused.jsonl"), { force: true });
+  test("real kit/bin/fm integration: mid-flight close to done leaves s=done and original job untouched", () => {
+    useRealFm();
+    // (a) Mid-flight close to done during `herdr agent prompt` -> real kit/bin/fm exits 3 on `fm field job --from`
     cards([{ id: "c-race", s: "planned", t: "unit fix card", stack: "infra", job: "wT:p0" }]);
     writeFileSync(
       join(dir, "herdr"),
@@ -3077,7 +3081,7 @@ esac
     expect(calls()).toContain("herdr tab close wT:t9");
     expect(spawned()).toHaveLength(0);
     expect(refusals()).toEqual([{ card: "c-race", label: "🧪 test job", rc: 3, why: expect.stringContaining("tab wT:t9 closed") }]);
-    // (c) Direct real kit/bin/fm tag --from CAS guard rejects done card (exit 3) without mutating tags
+    // (b) Direct real kit/bin/fm tag --from CAS guard rejects done card (exit 3) without mutating tags
     const rTag = sh(["python3", REAL_FM, "tag", "c-race", "+cas", "--from", "backlog,planned,partial,blocked,open,waiting,running"]);
     expect(rTag.code).toBe(3);
     const afterTag = JSON.parse(readFileSync(join(dir, "items.json"), "utf8")).items.find((x: { id: string }) => x.id === "c-race");

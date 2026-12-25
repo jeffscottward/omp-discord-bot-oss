@@ -111,6 +111,8 @@ a = decide({"id": "p", "s": "partial", "tags": ["owner-manual"], "n": REP})
 check(kinds(a) == ["set"] and a[0][1][1] == "waiting", f"an errand with a report link gets its step: {a}")
 w = {"id": "p", "s": "waiting", "tags": ["owner-manual"], "n": a[0][1][2], "action": a[0][1][-1]}
 check(not any(x[0] == "set" and x[1][1] == "done" for x in decide(w)), "R4 does not close an errand with an open step")
+for tag in ("owner-manual", "macos-manual"):  # card fm-action-errand-gate-risk: also when the card has no action
+    check(not any(x[0] == "set" and x[1][1] == "done" for x in decide({**w, "tags": [tag], "action": ""})), f"R4 does not close a #{tag} card without an action")
 check(any(x[0] == "set" and x[1][1] == "done" for x in decide({**w, "tags": ["questions"]})), "R4 still closes a non-errand report card")
 check(mod.mb_ok(w), "R17: a waiting errand with its step is no blocker without an action")
 check(not mod.mb_ok({**w, "tags": ["questions"], "risk": "money"}), "R17: a gate risk without a menu is still flagged")
@@ -145,6 +147,10 @@ for risk in RISKS:
         check(r.returncode == 0 and card(f"g-{risk}-{st}")["action"] == "Pay it", f"fm add {st}: errand step with risk {risk}: {r.stderr}")
         r = fm("add", f"h-{risk}-{st}", st, "example-org", "Pay", "--risk", risk, "--action", "Approve", "--", NOTE)
         check(r.returncode != 0 and card(f"h-{risk}-{st}") is None, f"fm add {st}: risk {risk} without the tag still needs its menu")
+    # fm action follows the same rule (owner 2026-12-23, card gate-menu-auto-approve; asked by card fm-action-errand-gate-risk).
+    check(fm("action", f"g-{risk}-backlog", "Pay it now").returncode == 0 and card(f"g-{risk}-backlog")["action"] == "Pay it now", f"fm action: errand step with risk {risk}")
+    fm("add", f"i-{risk}", "backlog", "example-org", "Pay", "--risk", risk)
+    check(fm("action", f"i-{risk}", "Approve").returncode != 0 and not card(f"i-{risk}").get("action"), f"fm action: risk {risk} without the tag still needs its menu")
 fm("add", "g1", "backlog", "example-org", "Pay", "--risk", "money")
 check(fm("set", "g1", "waiting", "n", "--action", "Approve").returncode != 0 and card("g1")["s"] == "backlog", "fm set: risk money still needs its menu")
 r = fm("add", "e3", "waiting", "example-org", "Ask John", "--tag", "owner-manual", "--tag", "questions", "--action", "Ask John")

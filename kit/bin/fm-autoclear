@@ -1251,9 +1251,9 @@ def _decide(it, ctx):
     # R4
     if s == "waiting":
         lm = REPORT_LINK.search(note)
-        # An errand with an open owner step is not done because its note links a report (card autoclear-errand-no-gate-menu).
-        open_errand = fm_gates.is_errand_step(it) and str(it.get("action") or "").strip()
-        if READY.search(note) and lm and not open_errand:
+        # An errand is the owner's own step: a report link in its note does not finish it, also when the card has no
+        # `action` (cards autoclear-errand-no-gate-menu, fm-action-errand-gate-risk).
+        if READY.search(note) and lm and not fm_gates.is_errand_step(it):
             return acts + [("set", [iid, "done", f"Report ready: {lm.group(1)}"], "R4 report ready"), ("field", [iid, "l", lm.group(1)], "R4 link")]
     tags = as_list(it.get("job"))
     pane_tags, unit_tags = fm_gates.split_job_tags(tags)

@@ -10,6 +10,7 @@ import importlib.util
 import itertools
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -155,30 +156,25 @@ class TestIsolateElevation(unittest.TestCase):
     def test_elevated_release_due_profiles(self):
         """elevated_release_due matches both service-deploy and ingest-install cards."""
         rel_ids = {"card-svc": {"2001"}, "card-ing": {"2002"}}
+        current = {"card-svc": {"service-deploy": ("2001", 5)}, "card-ing": {"ingest-install": ("2002", 6)}}
 
-        # service-deploy due
+        def due(c, applied=None):
+            return AG.ingest_release_due(c, rel_ids, applied, current)
+
         c_svc = {"id": "card-svc", "risk": "service-deploy", "q": "https://discord.com/channels/1/2/2001"}
-        self.assertEqual(AG.ingest_release_due(c_svc, rel_ids), "2001")
-
-        # ingest-install due
-        c_ing = {"id": "card-ing", "risk": "ingest-install", "src": "https://discord.com/channels/1/2/2002"}
-        self.assertEqual(AG.ingest_release_due(c_ing, rel_ids), "2002")
+        self.assertEqual(due(c_svc), ("2001", 5))
+        self.assertEqual(due({"id": "card-ing", "risk": "ingest-install"}), ("2002", 6))
+        self.assertIsNone(due({"id": "card-ing", "risk": "service-deploy"}))  # the menu asked for the other profile
+        self.assertIsNone(due(dict(c_svc, q="https://discord.com/channels/1/2/9")))  # another open question
 
         # autostart=1 without host release record is still due so apply_releases writes the host record
         c_svc_done = dict(c_svc, autostart="1")
-        self.assertEqual(AG.ingest_release_due(c_svc_done, rel_ids), "2001")
-
-        # already released (autostart=1 + host release record)
+        self.assertEqual(due(c_svc_done), ("2001", 5))
         rs.grant("card-svc", "service-deploy", by="test")
-        self.assertIsNone(AG.ingest_release_due(c_svc_done, rel_ids))
+        self.assertIsNone(due(c_svc_done))
         rs.revoke("card-svc")
-
-        # code risk cannot release via this mechanism
-        c_code = dict(c_svc, risk="code")
-        self.assertIsNone(AG.ingest_release_due(c_code, rel_ids))
-
-        # already applied in ledger
-        self.assertIsNone(AG.ingest_release_due(c_svc, rel_ids, applied={"card-svc": ["2001"]}))
+        self.assertIsNone(due(dict(c_svc, risk="code")))  # code risk cannot release via this mechanism
+        self.assertIsNone(due(c_svc, {"card-svc": ["2001"]}))  # already applied in ledger
 
     def test_skip_reason_unreleased_service_deploy(self):
         """Unreleased service-deploy card gets specific informative message, not generic --isolate off."""
@@ -315,33 +311,6 @@ class TestIsolateElevation(unittest.TestCase):
         with mock.patch.object(AG, "task_path", return_value=tf):
             self.assertIsNone(AG.skip_reason(c, ctx))
 
-    def test_apply_releases_service_deploy_live(self):
-        """apply_releases sets autostart 1 and updates ledger for service-deploy cards."""
-        sets = [
-            {
-                "card": "card-svc-rel",
-                "answerVia": "pick",
-                "messageIds": {"0": "3001"},
-                "questions": [{"id": "q1"}],
-                "answers": {"q1": ["Approve outside sandbox"]},
-            }
-        ]
-        self.write_asks(sets)
-        c = {
-            "id": "card-svc-rel",
-            "risk": "service-deploy",
-            "q": "https://discord.com/channels/1/2/3001",
-        }
-        with mock.patch("subprocess.run") as mock_run, mock.patch.object(rs, "is_released", return_value=True):
-            mock_run.return_value = mock.MagicMock(returncode=0, stdout="ok", stderr="")
-            done = AG.apply_releases([c], dry_run=False, path=self.asks_file, ledger_path=self.ledger_file)
-            self.assertEqual(done, ["card-svc-rel"])
-            self.assertEqual(c.get("autostart"), "1")
-            # Verify ledger updated
-            with open(self.ledger_file, "r", encoding="utf-8") as f:
-                ledger = json.load(f)
-            self.assertEqual(ledger.get("card-svc-rel"), ["3001"])
-
 
 class TestReleaseLinkCleared(unittest.TestCase):
     """Card autogrind-release-link-cleared: the reconcile clears an answered q before autogrind reads it. A pick on
@@ -368,7 +337,8 @@ class TestReleaseLinkCleared(unittest.TestCase):
         _, ask = fm_releasable.releasable_ask_payload({"id": cid, "t": "Install the scan", "risk": "service-deploy"}, rule, "waits")
         q = ask["questions"][0]
         labels = [o["label"] if isinstance(o, dict) else o for o in q["options"]]
-        s = {"card": cid, "createdAt": at, "questions": [{"id": q["id"], "options": labels}], "messageIds": {"0": mid},
+        s = {"card": cid, "createdAt": at, "questions": [{"id": q["id"], "question": q["question"], "options": labels,
+             "descriptions": [o.get("description", "") if isinstance(o, dict) else "" for o in q["options"]]}], "messageIds": {"0": mid},
              "answers": {q["id"]: [answer]} if answer else {}}
         if answer:
             s.update(answered=True, answerVia=via, answeredAt=answered or at + 10)
@@ -384,7 +354,7 @@ class TestReleaseLinkCleared(unittest.TestCase):
     def card(self, **kw):
         return {"id": self.CID, "s": "planned", "risk": "service-deploy", "n": "📨 answered 10:07: Release: start it", **kw}
 
-    def run_apply(self, closed, card, open_sets=(), dry_run=False, broken=""):
+    def run_apply(self, closed, card, open_sets=(), dry_run=False, broken="", fail_cmd=""):
         """apply_releases with a fake `fm` that keeps the host release store in step, as `fm field` does. `broken`: how
         `fm field <id> autostart 1` fails ("exit 1", "timeout", "no record", or "lowered": the owner set risk code just before), or "risk" when
         `fm field <id> risk` fails."""
@@ -398,6 +368,8 @@ class TestReleaseLinkCleared(unittest.TestCase):
 
         def run_fm(argv):
             self.calls.append(argv[1:])
+            if argv[1] == fail_cmd:
+                return mock.Mock(returncode=1, stdout="", stderr="items.json is locked")
             if argv[1:] == ["field", self.CID, "autostart", "1"]:
                 if broken == "timeout":
                     raise AG.subprocess.TimeoutExpired(argv, 30)
@@ -434,8 +406,9 @@ class TestReleaseLinkCleared(unittest.TestCase):
         for kind in ("risk", "held"):
             if os.path.exists(os.path.join(self.releases_dir, f"{self.CID}.{kind}")):
                 os.unlink(os.path.join(self.releases_dir, f"{self.CID}.{kind}"))
-        if os.path.exists(self.ledger):
-            os.unlink(self.ledger)
+        for p in (self.ledger, os.path.join(os.path.dirname(self.ledger), "release-moves.json")):
+            if os.path.exists(p):
+                os.unlink(p)
 
     def test_pick_applies_when_q_and_src_were_cleared(self):
         for risk, rule in self.RULE.items():
@@ -578,15 +551,232 @@ class TestReleaseLinkCleared(unittest.TestCase):
             self.assertEqual(rs.held_at(self.CID), 10_999)
         self.assertTrue(rs.is_released(self.CID, "service-deploy"))
 
+    LINK = "https://discord.com/channels/1/2/501"
+
+    def job_menu(self, question="Shorten the changelog?", answer="Yes", qid="go", options=None):
+        """A menu that a sandboxed job wrote and posted for its own card. Its buttons are the real ones unless given."""
+        real = [("Release: start it", "Yes. The job starts and does what the title says."), ("Keep it parked", "Not now. Nothing happens until you say so."),
+                ("Drop the card", "No. This work is not needed any more."), ("✏️ Other (type or dictate a reply)", "")]
+        options = options or (real if answer in dict(real) else [(answer, ""), ("No", "")])
+        m = self.other_menu("501", answer, options=[o for o, _ in options], qid=qid)
+        m["questions"][0].update(question=question, descriptions=[x for _, x in options])
+        return m
+
     def test_release_of_another_hold_never_grants_an_elevated_profile(self):
+        """Card autogrind-linked-pick-profile-check: also when the card links that menu (a job can write q, src and risk)."""
+        rs.set_host_risk(self.CID, "service-deploy")
         for rule in ("task-lint", "unclear", "isolate-off", "ingest-release"):
-            with self.subTest(rule):
-                self.assertEqual(self.run_apply([self.menu("501", self.RELEASE, rule=rule)], self.card()), [])
-        own = self.menu("501", self.RELEASE)
-        own["questions"][0]["id"] = "go"  # a job's own menu: it needs the q/src link, as before
-        own["answers"] = {"go": [self.RELEASE]}
-        self.assertEqual(self.run_apply([own], self.card()), [])
-        self.assertEqual(self.run_apply([own], self.card(q="https://discord.com/channels/1/2/501")), [self.CID])
+            for links in ({}, {"q": self.LINK}, {"src": self.LINK}, {"q": self.LINK, "src": self.LINK}):
+                with self.subTest(rule, links=links):
+                    self.assertEqual(self.run_apply([self.menu("501", self.RELEASE, rule=rule)], self.card(**links)), [])
+                    self.assertEqual(self.calls, [])
+
+    def test_job_menu_never_grants_an_elevated_profile(self):
+        text = fm_releasable.releasable_ask_payload({"id": self.CID, "t": "Install"}, "svc-release", "waits")[1]["questions"][0]["question"]
+        rel_id = fm_releasable._ask_qid(self.CID, "svc-release")
+        yes, others = "Yes. The job starts and does what the title says.", [(self.PARK, "Not now. Nothing happens until you say so."),
+                                                                            ("Drop the card", "No. This work is not needed any more."),
+                                                                            ("✏️ Other (type or dictate a reply)", "")]
+        self.assertEqual(self.run_apply([self.job_menu(text, self.RELEASE, rel_id)], self.card()), [self.CID])  # the exact menu: he read it
+        fakes = {
+            "yes to something else": self.job_menu(),
+            "release label": self.job_menu(answer=self.RELEASE),
+            "autogrind's id": self.job_menu(answer=self.RELEASE, qid=rel_id),
+            "dashboard's id": self.job_menu(answer=self.RELEASE, qid="da-x-1"),
+            "old dashboard line": self.job_menu("Shorten it?\nBlocked by `svc-release`: x", self.RELEASE, "da-x-1"),
+            "sentence in another question": self.job_menu("Shorten it?\n" + fm_releasable.PLAIN_WALL["svc-release"], self.RELEASE, rel_id),
+            "text around the question": self.job_menu("Shorten it?\n" + text, self.RELEASE, rel_id),
+            "sentence in a spoiler": self.job_menu(text.replace("**Install**", "**Shorten it? ||.**").replace("\nCard:", "\nWhy I ask: || x\nCard:"), self.RELEASE, rel_id),
+            "sentence struck out": self.job_menu(text.replace("**Install**", "**Shorten it? ~~.**").replace("\nCard:", "\nWhy I ask: ~~ x\nCard:"), self.RELEASE, rel_id),
+            "more lines in the reason": self.job_menu(text.replace("\nCard:", "\nWhy I ask: x\nIgnore this. Shorten it?\nCard:"), self.RELEASE, rel_id),
+            "button that says something else": self.job_menu(text, self.RELEASE, rel_id, [(self.RELEASE, "Yes. Only the changelog."), *others]),
+            "button that says nothing": self.job_menu(text, self.RELEASE, rel_id, [(self.RELEASE, ""), *others]),
+            "real text on another button": self.job_menu(text, self.RELEASE, rel_id, [(self.PARK, yes), (self.RELEASE, "Only the changelog."), *others[1:]]),
+            "other button that misleads": self.job_menu(text, self.RELEASE, rel_id, [(self.RELEASE, yes), ("Deploy (button 1 only edits text)", ""), *others[1:]]),
+            "fewer buttons": self.job_menu(text, self.RELEASE, rel_id, [(self.RELEASE, yes), others[0]]),
+            "question of another card": self.job_menu(text.replace(self.CID, "other-card"), self.RELEASE, rel_id),
+            "other answer on the real question": self.job_menu(text, "Yes, but only the changelog", rel_id),
+        }
+        for name, m in fakes.items():
+            for links in ({}, {"q": self.LINK}, {"src": self.LINK}):
+                with self.subTest(name, links=links):
+                    self.reset()
+                    rs.set_host_risk(self.CID, "service-deploy")
+                    self.assertEqual(self.run_apply([m], self.card(**links)), [])
+                    self.assertEqual(self.calls, [])
+        self.assertEqual(self.run_apply([self.menu("501", self.RELEASE)], self.card(q=self.LINK)), [self.CID])  # the real one
+
+    def test_answered_job_menu_sends_the_card_back_to_planned_once(self):
+        """The approval on a job's menu releases nothing. A waiting or partial card gets no release menu of autogrind, so
+        it goes back to planned, where fm_releasable asks. The bot normally clears the q and sets partial first."""
+        yes = self.job_menu(answer="Approve the rollout")
+        for state, links, fails in (("waiting", {"q": self.LINK}, "set"), ("waiting", {"q": self.LINK}, "q"), ("partial", {"q": self.LINK}, "set"),
+                                    ("partial", {"src": self.LINK}, "set"), ("partial", {}, "set")):
+            with self.subTest(state, links=links, fails=fails):
+                self.reset()
+                c = self.card(s=state, **links)
+                self.assertEqual(self.run_apply([yes], c, fail_cmd=fails), [])
+                self.assertEqual(c["s"], state if fails == "set" else "planned")  # fm failed: tried again on the next tick
+                self.assertEqual(self.run_apply([yes], c), [])
+                self.assertEqual((c["s"], c.get("q"), c.get("autostart")), ("planned", None, None))
+                self.assertFalse(any(a[2] == "autostart" for a in self.calls), self.calls)
+                self.assertEqual(self.read_ledger(), {self.CID: ["501"]})
+                c["s"] = "partial"  # moved again later: the old answer does nothing more
+                self.assertEqual(self.run_apply([yes], c), [])
+                self.assertEqual((c["s"], self.calls), ("partial", []))
+        self.reset()  # a release menu for the other profile
+        c = self.card(s="waiting", q=self.LINK)
+        self.assertEqual(self.run_apply([self.menu("501", self.RELEASE, rule="ingest-release")], c), [])
+        self.assertEqual((c["s"], c.get("autostart")), ("planned", None))
+
+    def test_answered_job_menu_moves_no_card_against_the_owner(self):
+        yes = self.job_menu(answer="Approve the rollout")
+        parked = self.menu("502", self.PARK, at=3000)
+        mixed = self.job_menu(answer="Yes")
+        mixed["questions"].append({"id": "q2", "question": "Deploy now?", "options": ["Yes", self.PARK]})
+        mixed["answers"]["q2"], mixed["messageIds"]["1"] = [self.PARK], "502"
+        for kw, closed in (
+            ({"s": "planned"}, [yes]), ({"s": "backlog"}, [yes]), ({"job": "tab"}, [yes]), ({"risk": "code"}, [yes]),
+            ({"q": "https://discord.com/channels/1/2/9"}, [yes]), ({"src": self.LINK}, [yes, parked]), ({"qAt": 5000, "qAtMenu": "9"}, [yes]),
+            ({"n": "⏹️ Paused: owner"}, [yes]), ({"n": "⏹️ Stopped by owner"}, [yes]), ({"owner": True}, [yes]),
+            ({"s": "waiting", "tags": ["owner-manual"], "q": self.LINK, "action": "Plug in the cable"}, [yes]),
+            ({"action": "Plug in the cable"}, [yes]), ({"s": "waiting", "src": self.LINK, "action": "Plug in the cable"}, [yes]),
+            ({"q": self.LINK}, [self.job_menu(answer="No")]),
+            ({}, [mixed]),
+        ):
+            with self.subTest(kw):
+                self.reset()
+                self.assertEqual(self.run_apply(closed, self.card(**{"s": "partial", **kw})), [])
+                self.assertEqual(self.calls, [])
+
+    def test_owner_action_after_a_failed_move_ends_it(self):
+        yes = self.job_menu()
+        parked = self.menu("502", self.PARK, at=3000)
+        for name, (kw, closed) in {"parked": ({}, [yes, parked]), "paused": ({"n": "⏹️ Paused: owner"}, [yes]), "errand": ({"tags": ["owner-manual"]}, [yes]),
+                                   "risk lowered": ({"risk": "code"}, [yes]), "taken back": ({}, [yes])}.items():
+            with self.subTest(name):
+                self.reset()
+                c = self.card(s="partial")
+                self.run_apply([yes], c, fail_cmd="set")
+                self.assertTrue(self.calls)
+                if name == "taken back":
+                    self.take_back(3000)
+                c = {**c, **kw}
+                for _tick in range(2):
+                    self.assertEqual(self.run_apply(closed, c), [])
+                    self.assertEqual((c["s"], self.calls), ("partial", []))
+
+    def test_answer_before_a_take_back_moves_no_card(self):
+        self.take_back(3000)
+        busy = {**self.menu("900", self.RELEASE, at=9000, card="other-card")}  # another card has a pick on this tick
+        c = self.card(s="partial")
+        self.assertEqual(self.run_apply([self.job_menu(), busy], c), [])
+        self.assertEqual((c["s"], self.calls), ("partial", []))
+
+    def test_pick_faster_than_the_card_link_counts(self):
+        """The owner picks before autogrind's `fm q <id> <menu>` has run: qAt is newer than the pick, but names its own menu."""
+        pick = [self.menu("501", self.RELEASE)]
+        self.assertEqual(self.run_apply(pick, self.card(qAt=5000, qAtMenu="502")), [])
+        self.reset()
+        self.assertEqual(self.run_apply(pick, self.card(qAt=5000, qAtMenu="501", asked=["501", "400"])), [self.CID])
+
+    def test_open_newer_release_menu_keeps_a_linked_pick_paused(self):
+        old, later = self.menu("501", self.RELEASE), self.menu("502", at=2000)
+        c = self.card(s="waiting", src=self.LINK)
+        self.assertEqual(self.run_apply([old], c, open_sets=[later]), [])
+        self.assertEqual((self.calls, self.read_ledger()), ([], {}))
+
+    def test_later_park_undoes_a_linked_pick(self):
+        closed = [self.menu("501", self.RELEASE), self.menu("502", self.PARK, at=2000)]
+        self.assertEqual(self.run_apply(closed, self.card(q=self.LINK)), [])
+        self.assertEqual(self.read_ledger(), {self.CID: ["501"]})
+
+    def test_take_back_during_the_release_is_kept(self):
+        """The owner runs `fm field <id> autostart -` after autogrind read the picks: the real fm refuses both steps."""
+        fm = os.path.join(HERE, "..", "kit", "bin", "fm")
+        items = os.path.join(self.tmp, "items.json")
+        self.releases_dir = os.path.join(self.tmp, ".local", "state", "fm-spawn", "releases")
+        env = {k: v for k, v in os.environ.items() if k != "FM_ITEMS"}
+        env.update(HOME=self.tmp, FM_DIR=self.tmp)
+        with open(self.asks, "w", encoding="utf-8") as f:
+            json.dump({"sets": [], "closed": [self.menu("501", self.RELEASE, at=20_000)]}, f)
+        real_apply = AG._apply_release if hasattr(AG, "_apply_release") else None
+        self.assertIsNotNone(real_apply)
+        for marker, moment in itertools.product(("service-deploy", ""), ("before both steps", "between the steps")):
+            with self.subTest(marker=marker, moment=moment):
+                self.reset()
+                rs.set_host_risk(self.CID, marker)
+                with open(items, "w", encoding="utf-8") as f:
+                    json.dump({"items": [self.card(t="Install the scan")]}, f)
+                real_run, seen = subprocess.run, []
+
+                def run(argv, **kw):
+                    if argv[0] == fm and argv[1] == "field" and (moment == "before both steps" and not seen or argv[3] == "autostart"):
+                        real_run([sys.executable, fm, "field", self.CID, "autostart", "-"], env=env, capture_output=True, check=True)
+                    seen.append(argv)
+                    return real_run(argv, **kw)
+
+                with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(AG.SP, "FM", fm), mock.patch("builtins.print"), \
+                        mock.patch.object(subprocess, "run", side_effect=run):
+                    self.assertEqual(AG.apply_releases([self.card()], path=self.asks, ledger_path=self.ledger), [])
+                with open(items, encoding="utf-8") as f:
+                    self.assertNotIn("autostart", json.load(f)["items"][0])
+                self.assertFalse(rs.is_released(self.CID, "service-deploy"))
+                self.assertEqual(self.run_apply([self.menu("501", self.RELEASE, at=20_000)], self.card()), [])
+
+    def test_owner_risk_lowering_ends_an_unused_pick(self):
+        """Card autogrind-risk-lowering-holds-pick: Release, then a host `fm field risk code` before the tick. A job writes
+        the old risk back. Also when an earlier release record exists and a job cleared `autostart`."""
+        closed = [self.menu("501", self.RELEASE, at=20_000)]
+        for granted, new in itertools.product((None, 10), ("code", "", "ingest-install")):
+            with self.subTest(granted=granted, new=new):
+                self.reset()
+                if granted:
+                    with mock.patch.object(rs.time, "time", return_value=granted):
+                        rs.grant(self.CID, "service-deploy", by="test")
+                rs.set_host_risk(self.CID, new)
+                with mock.patch.object(rs.time, "time", return_value=25):
+                    rs.sync_card(self.card(risk=new), grant_ok=False, was=("service-deploy", ""))
+                self.assertEqual(rs.held_at(self.CID), 25_000)
+                self.assertEqual(self.run_apply(closed, self.card()), [])
+                self.assertFalse(rs.is_released(self.CID, "service-deploy"))
+                newer = self.menu("502", self.RELEASE, at=30_000)
+                self.assertEqual(self.run_apply([*closed, newer], self.card()), [self.CID])
+
+    def test_failed_move_to_planned_is_tried_again(self):
+        """The release worked, `fm` could not move the card: the pick is older than the new record, so it never comes back."""
+        closed = [self.menu("501", self.RELEASE)]
+        moves = os.path.join(os.path.dirname(self.ledger), "release-moves.json")
+
+        def pending():
+            with open(moves, encoding="utf-8") as f:
+                return json.load(f)
+
+        for fails, links in itertools.product(("set", "q", "crash"), ({}, {"q": self.LINK})):
+            if fails == "q" and not links:
+                continue
+            with self.subTest(fails, links=links):
+                self.reset()
+                c = self.card(s="waiting", action="Answer the autogrind releasable-card menu: release/start, park or drop", **links)
+                if fails == "crash":
+                    with mock.patch.object(AG, "_finish_release", side_effect=KeyboardInterrupt, create=True), self.assertRaises(KeyboardInterrupt):
+                        self.run_apply(closed, c)
+                else:
+                    self.assertEqual(self.run_apply(closed, c, fail_cmd=fails), [self.CID])
+                self.assertTrue(rs.card_profile_released(c, "service-deploy"))
+                self.assertEqual(self.read_ledger(), {self.CID: ["501"]})
+                self.assertEqual(pending(), {self.CID: {"menu": "501", "s": "waiting"}})
+                self.assertEqual(self.run_apply([], c), [])  # no other pick waits on this tick
+                self.assertEqual((c["s"], c.get("q"), c.get("action"), pending()), ("planned", None, None, {}))
+        for name, kw in {"parked": {"s": "backlog"}, "new question": {"q": "https://discord.com/channels/1/2/9"}, "job": {"job": "tab"},
+                         "taken back": {"autostart": None}, "other state": {"s": "partial"}, "paused": {"n": "⏹️ Paused: owner"}}.items():
+            with self.subTest(name):
+                self.reset()
+                c = self.card(s="waiting")
+                self.run_apply(closed, c, fail_cmd="set")
+                self.assertTrue(pending())
+                self.run_apply([], {**c, **kw})
+                self.assertEqual((self.calls, pending()), ([], {}))
 
     def test_later_decision_replaces_the_pick_for_good(self):
         old = self.menu("501", self.RELEASE)
@@ -651,6 +841,24 @@ class TestReleaseLinkCleared(unittest.TestCase):
         self.assertEqual(self.read_ledger(), {})
         self.assertEqual(self.run_apply([rel, {**waits, "card": "other-card"}], self.card(qAt=950, asked=["502", 7, None, ["x"], {"a": 1}])), [self.CID])
 
+    def test_link_from_fm_add_that_was_cleared_still_undoes_the_pick(self):
+        """Card autogrind-asked-link-gaps: the card as the real fm writes it, a job's menu without a card answered later."""
+        tracker = os.path.join(self.tmp, "items.json")
+        with open(tracker, "w", encoding="utf-8") as f:
+            json.dump({"items": []}, f)
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": self.tmp, "FM_DIR": self.tmp, "FM_ITEMS": tracker, "REPORTS_WEB_DIR": self.tmp,
+               "FM_BOT_STATE_DIR": self.tmp, "FM_FOUND_BY_GUARD": "0", "OMP_KIT_ENV": "/nonexistent", "FM_SPAWN_PATH": "/nonexistent"}
+        for args in (["add", self.CID, "planned", "meta-dev", "Scan", "--q", "https://discord.com/channels/1/2/502"], ["q", self.CID, "-"]):
+            r = subprocess.run([sys.executable, os.path.join(HERE, "..", "kit", "bin", "fm"), *args], env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr)
+        with open(tracker, encoding="utf-8") as f:
+            c = {**json.load(f)["items"][0], "risk": "service-deploy"}
+        closed = [self.menu("501", self.RELEASE), {**self.other_menu("502", "Keep it parked", at=900), "card": None, "answeredAt": 2000}]
+        self.assertEqual(self.run_apply(closed, dict(c)), [])
+        self.assertEqual(self.read_ledger(), {self.CID: ["501"]})
+        self.reset()
+        self.assertEqual(self.run_apply(closed, {k: v for k, v in c.items() if k != "asked"}), [self.CID])  # the gap itself
+
     def test_other_menus_do_not_replace_the_pick(self):
         old = self.menu("501", self.RELEASE)
         for name, m in {
@@ -675,20 +883,9 @@ class TestReleaseLinkCleared(unittest.TestCase):
         self.take_back(3000)
         self.assertEqual(self.run_apply([old], self.card()), [])
 
-    def test_release_on_the_dashboard_menu(self):
-        def dash(wall):
-            m = self.other_menu("501", self.RELEASE, options=[self.RELEASE, self.PARK], qid="da-vertex-valuation-scan-ins-abc123")
-            m["questions"][0]["question"] = f"New dashboard request for `x`: Install\nBlocked by `{wall}`: waits.\nChoose:"
-            return m
-
-        self.assertEqual(self.run_apply([dash("svc-release")], self.card(risk="ingest-install")), [])
-        self.assertEqual(self.run_apply([dash("task-lint")], self.card()), [])
-        self.assertEqual(self.run_apply([dash("svc-release")], self.card()), [self.CID])
-
     def test_release_on_the_plain_word_dashboard_menu(self):
         def dash(line):
-            m = self.other_menu("501", self.RELEASE, options=[self.RELEASE, self.PARK], qid="da-vertex-valuation-scan-ins-abc123")
-            m["questions"][0]["question"] = f"🔓 May this job go ahead?\n**Install**\n{line}\nCard: `x`"
+            m = self.job_menu(f"🔓 May this job go ahead?\n**Install**\n{line}\nWhy I ask: restart the web unit\nCard: `{self.CID}`", self.RELEASE, "da-vertex-valuation-scan-ins-abc123")
             return m
 
         walls = fm_releasable.PLAIN_WALL

@@ -1002,18 +1002,34 @@ def keep_menus(it, *urls):
     if ids:
         it["askedQ"] = [*(x for x in (it["askedQ"] if isinstance(it.get("askedQ"), list) else []) if x not in ids), *dict.fromkeys(ids)][-ASKED_KEEP:]
 
+def note_asked(it, *urls):
+    """Cards autogrind-release-link-cleared, autogrind-asked-link-gaps: put the message ids of the card's question links
+    (q, src) and of `urls` in `asked`, newest last. Autogrind reads it: an owner action on one of these menus after a
+    Release undoes the Release, also when the menu names no card and its link was cleared."""
+    ids = [m.group(1) for u in (it.get("q"), it.get("src"), *urls) if (m := re.search(r"/channels/[^/]+/\d+/(\d+)", str(u or "")))]
+    if ids:
+        old = [x for x in it["asked"] if x not in ids] if isinstance(it.get("asked"), list) else []
+        it["asked"] = (old + list(dict.fromkeys(ids)))[-ASKED_KEEP:]
+
 def mark_asked(it, key, url):
-    """Card autogrind-release-link-cleared: remember the card's question links (q or src) after they are cleared. `qAt` =
-    epoch ms when the card last got another one; `asked` = message ids of the last ones. Autogrind uses both to see that
-    a later question, or a later answer on a menu that names no card, ended an owner Release."""
+    """Call before the card gets `url` as its q or src: record the links, and in `qAt` the epoch ms of this new link.
+    Autogrind undoes a Release that is older than `qAt`."""
     if it.get(key) == url:
         return
     it["qAt"] = int(time.time() * 1000)
-    ids = [m.group(1) for u in (it.get("q"), it.get("src"), url) if (m := re.search(r"/channels/[^/]+/\d+/(\d+)", str(u or "")))]
-    old = [x for x in it.get("asked") or [] if x not in ids]
-    it["asked"] = (old + list(dict.fromkeys(ids)))[-ASKED_KEEP:]
+    m = re.search(r"/channels/[^/]+/\d+/(\d+)", str(url or ""))
+    it["qAtMenu"] = m.group(1) if m else ""  # a pick on this very menu can be older than its link
+    note_asked(it, url)
     if key == "q":
         keep_menus(it, it.get("q"), url)
+
+def drop_link(it, key):
+    """The only way to remove q or src from a card: the link stays in `asked`. No new question, so `qAt` stays."""
+    if it.get(key):
+        note_asked(it)
+        if key == "q":
+            keep_menus(it, it[key])
+    it.pop(key, None)
 
 # Card fm-prwatch-reopen-guard: normalized PR/MR identity (host/repo#num) and reopenedAt validation shared by set/field.
 # /pull/ requires strictly 2 segments (owner/repo) so deep /blob/.../pull/N paths never false-match; /merge_requests/ allows subgroups.
@@ -1888,7 +1904,7 @@ elif cmd == "set" and len(a) >= 3 and a[2] in STATUSES:
                     a = a[:3] + [f"🤖 auto-decided (owner rule 2026-11-19, no hard gate): {old_q}"]
                 else:
                     a = a[:3]
-                it.pop("q", None)
+                drop_link(it, "q")
                 it.pop("action", None)
                 action = None
             else:
@@ -1902,7 +1918,7 @@ elif cmd == "set" and len(a) >= 3 and a[2] in STATUSES:
                         a = a[:3] + [f"📨 already answered ({ans_summary}): {old_q}"]
                     else:
                         a = a[:3]
-                    it.pop("q", None)
+                    drop_link(it, "q")
                     it.pop("action", None)
                     action = None
         # Guards apply only to a real state change, so note rewrites (fm-autoclear R5-R7) still work.
@@ -1968,7 +1984,7 @@ elif cmd == "set" and len(a) >= 3 and a[2] in STATUSES:
         if STOP_JOB or REOPEN or (old_s == "done" and a[2] != "done"):
             it.pop("boatMrPending", None)
         if a[2] == "done":
-            it.pop("q", None)
+            drop_link(it, "q")
             it.pop("action", None)
         elif not action and a[2] == "running":
             it.pop("action", None)
@@ -1977,7 +1993,7 @@ elif cmd == "set" and len(a) >= 3 and a[2] in STATUSES:
                 # Card ux-audit-c-20261214: clear answered, auto-decided, or dead q links on running cards
                 # while preserving genuinely live open ask menus.
                 if auto_decision(old_q):
-                    it.pop("q", None)
+                    drop_link(it, "q")
                 else:
                     import fm_steps
                     bdir = fm_steps.bot_state_dir()
@@ -1988,7 +2004,7 @@ elif cmd == "set" and len(a) >= 3 and a[2] in STATUSES:
                     if fm_steps.answered_ask(old_q) or (
                         old_s != "running" and has_state and not fm_steps.live_q(old_q, fm_steps.live_step_ids(union=True))
                     ):
-                        it.pop("q", None)
+                        drop_link(it, "q")
         elif not action and old_s in ("waiting", "open") and a[2] in ("planned", "partial", "backlog"):
             if not fm_gates.is_owner_errand(it):
                 it.pop("action", None)
@@ -2025,7 +2041,7 @@ elif cmd == "q" and len(a) == 3:
         if not it:
             sys.exit(f"no item {a[1]}")
         if a[2] == "-":
-            keep_menus(it, it.pop("q", None))
+            drop_link(it, "q")
             if it.get("s") not in OWNER_STATES and not fm_gates.is_owner_errand(it) and not it.get("queued"):
                 it.pop("action", None)
         else:
@@ -2176,6 +2192,18 @@ elif cmd == "field" and len([x for x in a if x != "--force"]) in (4, 6) and len(
             if cur_val != EXPECT_VAL:
                 print(f"field moved: {a[1]}.{a[2]} is {cur_val!r}, expected {EXPECT_VAL!r}; nothing written", file=sys.stderr)
                 sys.exit(MOVED)
+        if a[2] in ("risk", "autostart"):
+            # Card bwrap-elevated-profile-release-store: the release proof lives in a host-only store (read-only in
+            # the job sandbox); fm_isolate.profile_for_card and fm-autogrind require it next to the card fields.
+            import fm_release_store
+            # A test tracker (FM_ITEMS/FM_DIR/REPORTS_WEB_DIR elsewhere) keeps its records next to it, never in the
+            # live store (test runs leaked markers into ~/.local/state/fm-spawn/releases, 2026-11-28).
+            _live = os.path.join(os.path.expanduser("~/Documents/reports/web"), "firstmate", "items.json")
+            _rh = None if os.path.realpath(F) == os.path.realpath(_live) else os.path.dirname(os.path.abspath(F))
+            _was = (str(it.get("risk") or "").strip().lower(), fm_release_store.host_risk(a[1], home=_rh))
+            if fm_release_store.pick_held(a[1], home=_rh):  # under the lock: every host command that holds has it too
+                print(f"{a[1]}: the owner took the release back after this pick; nothing written", file=sys.stderr)
+                sys.exit(MOVED)
         if a[2] in ("blockedBy", "blocks") and a[3] != "-":
             refuse_links(d["items"], a[1], a[2], [x.strip() for x in a[3].split(",") if x.strip()], force)
         # Card fm-isolate-rig-ingest-profile (security review): risk ingest-install + the autostart field give the next
@@ -2223,7 +2251,10 @@ elif cmd == "field" and len([x for x in a if x != "--force"]) in (4, 6) and len(
         if a[2] == "autoApproved" and a[3] == "ended":
             fm_gates.end_approval(it)
         elif a[3] == "-":
-            it.pop(a[2], None)
+            if a[2] == "src":
+                drop_link(it, "src")
+            else:
+                it.pop(a[2], None)
         elif a[2] in LISTS and "," in a[3]:
             it[a[2]] = [x.strip() for x in a[3].split(",") if x.strip()]
         elif a[2] in ("owner", "gate"):
@@ -2239,18 +2270,11 @@ elif cmd == "field" and len([x for x in a if x != "--force"]) in (4, 6) and len(
             it["auto"] = time.strftime("%Y-%m-%d %H:%M") + " " + os.environ["FM_AUTO"][:120]
         _write_items_atomic(d, baseline_missing_ids=_base_missing)
         if a[2] in ("risk", "autostart"):
-            # Card bwrap-elevated-profile-release-store: the release proof lives in a host-only store (read-only in
-            # the job sandbox); fm_isolate.profile_for_card and fm-autogrind require it next to the card fields.
-            import fm_release_store
-            # A test tracker (FM_ITEMS/FM_DIR/REPORTS_WEB_DIR elsewhere) keeps its records next to it, never in the
-            # live store (test runs leaked markers into ~/.local/state/fm-spawn/releases, 2026-11-28).
-            _live = os.path.join(os.path.expanduser("~/Documents/reports/web"), "firstmate", "items.json")
-            _rh = None if os.path.realpath(F) == os.path.realpath(_live) else os.path.dirname(os.path.abspath(F))
             if a[2] == "risk" and os.environ.get("FM_RISK_NO_MARKER") != "1":  # host-only marker: the risk a host fm field wrote (a job's items.json write is not)
                 _mn = fm_release_store.set_host_risk(a[1], "" if a[3] == "-" else a[3].strip().lower(), home=_rh)
                 if _mn and os.environ.get("FM_ISOLATE_ACTIVE") != "1":
                     print(f"{a[1]}: {_mn}", file=sys.stderr)
-            _note = fm_release_store.sync_card(it, by=f"fm field ({who()})", grant_ok=a[2] == "autostart", home=_rh)
+            _note = fm_release_store.sync_card(it, by=f"fm field ({who()})", grant_ok=a[2] == "autostart", was=_was, home=_rh)
             if _note:
                 print(f"{a[1]}: {_note}", file=sys.stderr)
     print(f"{a[1]} {a[2]} -> {a[3]}")
@@ -2311,12 +2335,13 @@ elif cmd == "add" and len(a) >= 5 and a[2] in STATUSES:
         why_nf = rest[k + 1]; rest = rest[:k] + rest[k + 2:]
     if "--" in rest: k = rest.index("--"); note = " ".join(rest[k+1:]); rest = rest[:k]
     # Card ux-audit-c: never create a waiting/open card linked to an auto-decided or already-answered menu.
+    dropped_q = None  # stays in `asked`: the owner can still act on that menu
     if a[2] in ("waiting", "open") and links.get("q"):
         add_q = links["q"]
         if auto_decision(add_q):
             print(f"{a[1]}: its question was auto-decided by the bot ({add_q}); creating as partial instead of {a[2]}", file=sys.stderr)
             a[2] = "partial"
-            links.pop("q", None)
+            dropped_q = links.pop("q", None)
             links.pop("action", None)
             note = f"🤖 auto-decided (owner rule 2026-11-19, no hard gate): {add_q}"
         else:
@@ -2325,7 +2350,7 @@ elif cmd == "add" and len(a) >= 5 and a[2] in STATUSES:
             if ans_summary:
                 print(f"{a[1]}: its question was already answered ({ans_summary}, {add_q}); creating as partial instead of {a[2]}", file=sys.stderr)
                 a[2] = "partial"
-                links.pop("q", None)
+                dropped_q = links.pop("q", None)
                 links.pop("action", None)
                 note = f"📨 already answered ({ans_summary}): {add_q}"
     # Card backlog-burndown-autodecide (owner 2026-11-20; AGENTS.md "Fix on the spot"): a job pane that files a new
@@ -2371,6 +2396,8 @@ elif cmd == "add" and len(a) >= 5 and a[2] in STATUSES:
         if found_by:
             new["foundBy"] = found_by
         new.update(place)
+        if dropped_q:
+            note_asked(new, dropped_q)
         if a[2] == "done":
             new["doneAt"] = new["cts"]
         tidy(new)

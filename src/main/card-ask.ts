@@ -74,6 +74,10 @@ export const PLAIN_WALL: Record<string, string> = {
   "svc-release": "It changes a running service, so it needs your yes.",
   "ingest-release": "It installs a market data service on the rig, so it needs your yes.",
 };
+/** One line of card text without characters or Discord markup (spoiler, strikethrough) that can hide the rest of the
+ *  question from the owner. scripts/fm_releasable.py _visible does the same. */
+export const visible = (s: string): string =>
+  s.replace(/(?!\u200d)\p{Cf}/gu, "").replace(/\s+/g, " ").replace(/~{2,}/g, "~").replace(/\|{2,}/g, "|").trim();
 const SANDBOX_WALLS: Record<string, true> = { "host-ro-path": true, "isolate-off": true };
 
 export function discordMsgIdFromUrl(url: unknown): string | null {
@@ -225,9 +229,9 @@ export function buildCardAskPayload(
   let actionSummary: string;
 
   if (RELEASE_WALLS[wall]) {
-    // fm_autogrind_pickup.py (_release_menu_profile) reads the `da-` id and this PLAIN_WALL line to accept this Release.
-    const why = info.matched ? `\nWhy I ask: ${info.matched.slice(0, 220)}` : "";
-    qText = `🔓 May this job go ahead?\n**${title}**\n${PLAIN_WALL[wall]}${why}\nCard: \`${cid}\``;
+    // scripts/fm_releasable.py release_question_rule accepts a Release only on exactly this text and these four options.
+    const why = info.matched ? `\nWhy I ask: ${visible(info.matched.slice(0, 220))}` : "";
+    qText = `🔓 May this job go ahead?\n**${visible(title) || cid}**\n${PLAIN_WALL[wall]}${why}\nCard: \`${cid}\``;
     options = [
       {
         label: "Release: start it",

@@ -1416,7 +1416,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.card:
             r_set = _fm(
                 "set", args.card, "planned",
-                f"⏳ Boat Claude token refresh waiting on active sandbox(es); paused {fm_boat.CLAUDE_REFRESH_WAIT_MIN} min, will retry",
+                "⏳ Boat Claude token refresh waits for active sandbox(es); will retry when the lane opens",
                 "--from", "running",
             )
             if r_set.returncode == 0:

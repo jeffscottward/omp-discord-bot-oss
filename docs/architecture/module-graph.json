@@ -190,7 +190,7 @@
     },
     {
       "path": "src/main/card-ask.ts",
-      "lines": 530
+      "lines": 534
     },
     {
       "path": "src/ask/askgate.ts",
@@ -232,7 +232,7 @@
     },
     "src/main": {
       "modules": 9,
-      "lines": 2650
+      "lines": 2654
     },
     "src/mirror": {
       "modules": 12,
@@ -2412,7 +2412,7 @@
     {
       "path": "src/main/card-ask.ts",
       "cluster": "src/main",
-      "lines": 530,
+      "lines": 534,
       "imports": [
         "src/ask/ask.ts",
         "src/http.ts",
@@ -7222,7 +7222,7 @@
       "kit/bin"
     ],
     "moduleCount": 81,
-    "totalLines": 72025,
+    "totalLines": 72208,
     "edgeCount": 187,
     "topLevelEdgeCount": 134,
     "lazyEdgeCount": 53,
@@ -7259,7 +7259,7 @@
       },
       {
         "path": "kit/bin/fm",
-        "lines": 3136
+        "lines": 3163
       },
       {
         "path": "scripts/fm_push_broker.py",
@@ -7295,7 +7295,7 @@
       },
       {
         "path": "scripts/fm_autogrind_text.py",
-        "lines": 1707
+        "lines": 1713
       },
       {
         "path": "scripts/fm_outcomes.py",
@@ -7347,7 +7347,11 @@
       },
       {
         "path": "scripts/fm_releasable.py",
-        "lines": 936
+        "lines": 973
+      },
+      {
+        "path": "scripts/fm_autogrind_pickup.py",
+        "lines": 938
       },
       {
         "path": "scripts/tmp-scratch-sweep",
@@ -7356,10 +7360,6 @@
       {
         "path": "scripts/fm_autogrind_lanes.py",
         "lines": 876
-      },
-      {
-        "path": "scripts/fm_autogrind_pickup.py",
-        "lines": 857
       },
       {
         "path": "scripts/fm_spawn_lanes.py",

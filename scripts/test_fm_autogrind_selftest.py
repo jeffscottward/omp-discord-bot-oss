@@ -375,14 +375,19 @@ def run_selftest(mod, script_path=None):
     check("ingest install orders still skip", why_at(ing_task + "Then place live orders on IBKR.\n", eve, autostart="1",
                                                      risk="ingest-install"), "trading orders/arming")
     # Card ingest-release-answer-to-autostart: a verified, card-bound Release pick sets autostart 1; a Start press does not.
+    import fm_releasable
     import tempfile as _tf
     _rel_dir = _tf.mkdtemp(prefix="fm-autogrind-rel-")
     _rel_path = os.path.join(_rel_dir, "asks.json")
     _q = "https://discord.com/channels/1/2/{}"
     with open(_rel_path, "w", encoding="utf-8") as _f:
         json.dump({"sets": [], "closed": [
-            {"card": "rel-a", "answerVia": "pick", "questions": [{"id": "r"}], "messageIds": {"0": "101"},
-             "answers": {"r": ["✅ Release and rerun"]}, "answered": True},
+            {"card": "rel-a", "answerVia": "pick", "questions": [{"id": "r", "question": "🔓 May this job go ahead?\n**T**\n"
+              + fm_releasable.PLAIN_WALL["ingest-release"] + "\nCard: `rel-a`",
+              "options": ["Release: start it", "Keep it parked", "Drop the card", "✏️ Other (type or dictate a reply)"],
+              "descriptions": ["Yes. The job starts and does what the title says.", "Not now. Nothing happens until you say so.",
+                               "No. This work is not needed any more.", ""]}], "messageIds": {"0": "101"},
+             "answers": {"r": ["✅ Release: start it"]}, "answered": True, "answeredAt": 5},
             {"card": "rel-start", "answerVia": "pick", "questions": [{"id": "r"}], "messageIds": {"0": "102"},
              "answers": {"r": ["Start now"]}, "answered": True},
             {"card": "rel-other", "answerVia": "other", "questions": [{"id": "r"}], "messageIds": {"0": "103"},
@@ -395,15 +400,17 @@ def run_selftest(mod, script_path=None):
     check("release pick: verified pick counts", _rel.get("rel-a"), {"101"})
     check("release pick: Start/other/decline/cancelled ignored", sorted(_rel), ["rel-a"])
     _ing = {"id": "rel-a", "s": "planned", "risk": "ingest-install", "q": _q.format(101)}
-    check("release due: ingest card with q link", mod.ingest_release_due(_ing, _rel), "101")
-    check("release due: src link counts too", mod.ingest_release_due(dict(_ing, q="", src=_q.format(101)), _rel), "101")
-    check("release due: menu of another card", mod.ingest_release_due(dict(_ing, id="rel-b"), _rel), None)
-    check("release due: menu not linked", mod.ingest_release_due(dict(_ing, q=_q.format(999)), _rel), None)
-    check("release due: risk code card", mod.ingest_release_due(dict(_ing, risk="code"), _rel), None)
-    check("release due: already released", mod.ingest_release_due(dict(_ing, autostart="1"), _rel), None)
-    check("release due: pick applied before (owner un-released)", mod.ingest_release_due(_ing, _rel, {"rel-a": ["101"]}), None)
-    check("release due: Start press card", mod.ingest_release_due({"id": "rel-start", "s": "planned", "risk": "ingest-install",
-                                                              "q": _q.format(102)}, _rel), None)
+    _cur = mod.current_release_picks(_rel_path, [_ing])[0]
+    _due = lambda c, applied=None: mod.ingest_release_due(c, _rel, applied, _cur)
+    check("release due: ingest card with q link", _due(_ing), ("101", 5))
+    check("release due: no link", _due(dict(_ing, q="")), ("101", 5))
+    check("release due: menu of another card", _due(dict(_ing, id="rel-b")), None)
+    check("release due: another question is open", _due(dict(_ing, q=_q.format(999))), None)
+    check("release due: risk code card", _due(dict(_ing, risk="code")), None)
+    check("release due: other profile", _due(dict(_ing, risk="service-deploy")), None)
+    check("release due: already released", _due(dict(_ing, autostart="1")), None)
+    check("release due: pick applied before (owner un-released)", _due(_ing, {"rel-a": ["101"]}), None)
+    check("release due: Start press card", _due({"id": "rel-start", "s": "planned", "risk": "ingest-install", "q": _q.format(102)}), None)
     check("release answer: 'Release build' is no release", mod._is_release_answer("Release build"), False)
     check("release answer: 'Release (set autostart 1)'", mod._is_release_answer("Release (set autostart 1)"), True)
     _cards = [dict(_ing)]
