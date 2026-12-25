@@ -9,6 +9,14 @@ import { createBotMachinesRuntime } from "../../src/runtime/bot-machines.ts";
 import { selectYieldableJobs } from "../../src/runtime/pause-yield.ts";
 
 describe("main.ts XState + Effect + Turbo wiring contracts", () => {
+  test("a stack dropdown pick bumps the menu ids and goes through the ordered board refresh", () => {
+    const src = readFileSync(join(import.meta.dir, "../../src/main.ts"), "utf8");
+    expect(src).toContain("onMenuPicked: redrawStackMenus,");
+    expect(src).toContain("menuGen: stackMenuGen.get(stackName),");
+    const redraw = src.slice(src.indexOf("function redrawStackMenus("));
+    expect(redraw.slice(0, redraw.indexOf("\n}\n"))).toMatch(/stackMenuGen\.bump\(stackName\);\s+refreshStackSubQueueInPlace\(stackName, channelId\);/);
+  });
+
   test("TurboLogHub.configure updates diskPath (0600) and suppressConsole avoids double stdout", () => {
     const dir = mkdtempSync(join(tmpdir(), "turbo-cfg-"));
     try {

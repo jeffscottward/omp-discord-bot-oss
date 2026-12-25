@@ -109,7 +109,7 @@ import { canRouteFirstmateMessage, collectAskRouteRefs, ensureStackMemory, first
 import { autoRotateThreshold, isContinuationText, planSessionRotation, recordSessionRotation } from "./jobs/sessionrotate.ts";
 import { jevJobJudge, JOBROUTE_PREFIX, jobRouteClickAllowed, jobRouteId, matchExactCardJob, matchJob, openJobs, parseJobRouteId, type JobMatch, type OpenJob } from "./jobs/jobmatch.ts";
 import { pageButtons, readCards } from "./board/masterqueue.ts";
-import { renderStackSubQueue, STACK_SUBQUEUE_INSPECT_SELECT_PREFIX, STACK_SUBQUEUE_STOP_SELECT_PREFIX, type StackJobLive, type StackSubQueueControls } from "./board/stackqueue.ts";
+import { MenuGeneration, renderStackSubQueue, STACK_SUBQUEUE_INSPECT_SELECT_PREFIX, STACK_SUBQUEUE_STOP_SELECT_PREFIX, type StackJobLive, type StackSubQueueControls } from "./board/stackqueue.ts";
 import { formatJobInspect, JOB_INSPECT_PREFIX, jobInspectId, parseJobInspectId } from "./jobs/jobinspect.ts";
 import { COLLAPSED_META, isMasterToggleId, parseMasterToggle, type MasterButtonDef, type MasterToggleMeta, type ToggleSection } from "./board/runningcollapse.ts";
 import { parseStatusAction, renderStatusReply, STATUS_RUN_PREFIX } from "./mirror/statusreply.ts";
@@ -3051,6 +3051,7 @@ const paneInspectDeps = () => ({
   boatStopper,
   log,
   readCards,
+  onMenuPicked: redrawStackMenus,
 });
 
 /** Orca #4: the pane's last 40 lines, private to the owner, redacted and code-fenced. */
@@ -3525,10 +3526,6 @@ function renderBoardWithComponents(channelId: string, recent: string[]): Rendere
   };
 }
 
-function renderBoard(channelId: string, recent: string[]): string {
-  return renderBoardWithComponents(channelId, recent).text;
-}
-
 /** Build live per-card telemetry map (mirror + runfeed) for a stack's Stack Sub-Queue. */
 function buildStackLiveMap(cards: FmCard[] | null): Record<string, StackJobLive> {
   return buildStackLiveMapImpl(cards, { fmDir: FM_DIR, entries: mirror.entries, herdrSnapshot });
@@ -3550,13 +3547,16 @@ function buildStackSubQueue(stackName: string) {
     dash: DASHBOARD_BASE_URL,
     gear: WORKING,
     live: buildStackLiveMap(cards),
+    menuGen: stackMenuGen.get(stackName),
   });
 }
-
-/** Build the full component array for a queue board (Check row + Stack Sub-Queue controls, always <= 5 rows). */
-function boardComponents(channelId: string): { rows: ActionRowBuilder<MessageActionRowComponentBuilder>[]; controlSig: string } {
-  const { rows, controlSig } = renderBoardWithComponents(channelId, []);
-  return { rows, controlSig };
+const stackMenuGen = new MenuGeneration();
+/** After a pick: new menu ids, written by the ordered board refresh (never a direct edit that could undo a newer board). */
+function redrawStackMenus(channelId: string): void {
+  const stackName = Object.entries(stackRouter.tracker.threads).find(([, id]) => id === channelId)?.[0];
+  if (!stackName) return;
+  stackMenuGen.bump(stackName);
+  refreshStackSubQueueInPlace(stackName, channelId);
 }
 
 /** UX item 6: while draining, the running jobs that hold the restart (linked to their Working… message). */

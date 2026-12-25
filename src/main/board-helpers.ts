@@ -345,32 +345,11 @@ export function buildStackLiveMap(
   return out;
 }
 
-/** Build Discord ActionRows for Stack Sub-Queue inspect/stop controls (buttons or select menus). */
+/** Build Discord ActionRows for Stack Sub-Queue inspect/stop controls (at most two select menus). */
 export function buildSubQueueRows(
   controls: StackSubQueueControls,
 ): ActionRowBuilder<MessageActionRowComponentBuilder>[] {
   if (controls.mode === "none") return [];
-  if (controls.mode === "buttons") {
-    return controls.rows.slice(0, 4).map((r) => {
-      const btns: ButtonBuilder[] = [
-        new ButtonBuilder()
-          .setCustomId(r.inspectCustomId)
-          .setLabel(r.inspectLabel)
-          .setEmoji("🔍")
-          .setStyle(ButtonStyle.Secondary),
-      ];
-      if (r.stopCustomId && r.stopLabel) {
-        btns.push(
-          new ButtonBuilder()
-            .setCustomId(r.stopCustomId)
-            .setLabel(r.stopLabel)
-            .setEmoji("❌")
-            .setStyle(ButtonStyle.Danger),
-        );
-      }
-      return new ActionRowBuilder<MessageActionRowComponentBuilder>().addComponents(...btns);
-    });
-  }
   return controls.rows.slice(0, 2).map((r) =>
     new ActionRowBuilder<MessageActionRowComponentBuilder>().addComponents(
       new StringSelectMenuBuilder()

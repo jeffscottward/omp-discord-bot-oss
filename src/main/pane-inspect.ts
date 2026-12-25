@@ -72,6 +72,8 @@ export interface PaneInspectDeps {
   log: (msg: string) => void;
   readCards: (file: string) => FmCard[] | null;
   loadFeedFn?: (path: string) => { cards: Record<string, FeedEntry> };
+  /** A stack board dropdown was used: redraw it with new menu ids, so the same job can be picked again. */
+  onMenuPicked?: (channelId: string) => void;
   stopPaneFn?: typeof stopPane;
   stopCardsForPaneFn?: typeof stopCardsForPane;
   stopCardByIdFn?: typeof stopCardById;
@@ -215,6 +217,15 @@ export async function handleScrollback(i: ButtonInteraction, deps: PaneInspectDe
   for (const m of msgs.slice(1)) await i.followUp({ content: m, flags: MessageFlags.Ephemeral, ...deps.noPings });
 }
 
+/** Acknowledge a tap first (Discord allows 3 s), then redraw a used dropdown, also when Discord refused the acknowledgement. */
+async function ackAndRedraw(i: ButtonInteraction | StringSelectMenuInteraction, deps: PaneInspectDeps): Promise<void> {
+  try {
+    await i.deferReply({ flags: MessageFlags.Ephemeral });
+  } finally {
+    if (!i.isButton()) deps.onMenuPicked?.(i.channelId);
+  }
+}
+
 /** 🔍 Inspect ephemeral detail view for a job channel or Stack Sub-Queue item (owner-only). */
 export async function handleJobInspect(
   i: ButtonInteraction | StringSelectMenuInteraction,
@@ -230,7 +241,7 @@ export async function handleJobInspect(
     await i.reply({ content: "Unknown job target.", flags: MessageFlags.Ephemeral });
     return;
   }
-  await i.deferReply({ flags: MessageFlags.Ephemeral });
+  await ackAndRedraw(i, deps);
   const loadFeedImpl = deps.loadFeedFn ?? loadFeed;
   const feed = loadFeedImpl(join(deps.fmDir, "runfeed.json")).cards;
   const cards = deps.readCards(deps.itemsFile) ?? [];
@@ -320,7 +331,7 @@ export async function handlePaneStop(
     await i.reply({ content: "Unknown pane.", flags: MessageFlags.Ephemeral });
     return;
   }
-  await i.deferReply({ flags: MessageFlags.Ephemeral });
+  await ackAndRedraw(i, deps);
   const stopPaneImpl = deps.stopPaneFn ?? stopPane;
   const stopCardsForPaneImpl = deps.stopCardsForPaneFn ?? stopCardsForPane;
   const stopCardByIdImpl = deps.stopCardByIdFn ?? stopCardById;

@@ -476,6 +476,68 @@ describe("src/main/pane-inspect.ts", () => {
     expect(failEdit.calls.editReply).toHaveLength(1);
     expect(logs.some((l) => l.includes("pane-stop button strip: Unknown Message"))).toBe(true);
   });
+
+  test("a pick in a stack dropdown asks for a board redraw and never edits the board message itself; an old button does neither", async () => {
+    const redraws: string[] = [];
+    let edits = 0;
+    const mirror = fakeMirror([]);
+    const deps: PaneInspectDeps = {
+      mirror,
+      fmDir: "/tmp/none",
+      itemsFile: "/tmp/none/items.json",
+      noPings: { allowedMentions: { parse: [] } },
+      quickReplyAllowed: () => true,
+      herdrOn: async () => ({ code: 0, out: "" }),
+      boatStopper: createBoatStopper({
+        mirror,
+        fmDir: "/tmp/none",
+        boatBin: "boat",
+        readBoatLedgerText: () => "",
+        execFileAsync: async () => ({ stdout: "" }),
+      }),
+      log: () => {},
+      readCards: () => [{ id: "c1", t: "C1", s: "running", job: "wB:p1" }],
+      loadFeedFn: () => ({ cards: {} }),
+      onMenuPicked: (ch) => void redraws.push(ch),
+      stopPaneFn: async () => ({ ok: false, text: "ssh failed" }),
+      stopCardsForPaneFn: async () => [],
+    };
+    const tap = (customId: string, button: boolean) =>
+      fakeButtonInteraction({
+        customId,
+        channelId: "thread-1",
+        isButton: () => button,
+        isStringSelectMenu: () => !button,
+        message: { author: { id: "bot-1" }, content: "board", components: [], edit: async () => void edits++ },
+      });
+
+    const inspect = tap("sqi:meta-dev~abc", false);
+    await handleJobInspect(inspect.i, "ji:card:c1", deps);
+    expect(redraws).toEqual(["thread-1"]);
+    expect(inspect.calls.editReply).toHaveLength(1);
+    // A failed Stop can be tried again: the redraw does not depend on the result.
+    await handlePaneStop(tap("sqs:meta-dev~abc", false).i, deps, "ps:rig:wB:p1#c1");
+    expect(redraws).toEqual(["thread-1", "thread-1"]);
+
+    // Discord refused the acknowledgement: the menu is redrawn all the same, so the owner can retry.
+    const refused = tap("sqi:meta-dev~abc", false);
+    refused.i.deferReply = async () => {
+      throw new Error("Unknown interaction");
+    };
+    await expect(handleJobInspect(refused.i, "ji:card:c1", deps)).rejects.toThrow("Unknown interaction");
+    await expect(handlePaneStop(refused.i, deps, "ps:rig:wB:p1#c1")).rejects.toThrow("Unknown interaction");
+    expect(redraws.splice(2)).toEqual(["thread-1", "thread-1"]);
+
+    // Per-job buttons on boards posted before the dropdowns still answer, without a redraw.
+    const oldInspect = tap("ji:card:c1", true);
+    await handleJobInspect(oldInspect.i, "ji:card:c1", deps);
+    expect(oldInspect.calls.editReply).toHaveLength(1);
+    const oldStop = tap("ps:rig:wB:p1#c1", true);
+    await handlePaneStop(oldStop.i, deps);
+    expect(oldStop.calls.editReply).toHaveLength(1);
+    expect(redraws).toHaveLength(2);
+    expect(edits).toBe(0);
+  });
 });
 
 describe("src/main/card-actions.ts", () => {
@@ -719,7 +781,7 @@ describe("src/main/pickup-messages.ts & src/main/board-helpers.ts", () => {
     expect(full.asks?.[0]?.questions[0]?.url).toBe("https://discord.com/channels/1/2/m2");
   });
 
-  test("toActionRows, buildStackLiveMap, and buildSubQueueRows cover empty, buttons, and select modes", () => {
+  test("toActionRows, buildStackLiveMap, and buildSubQueueRows cover empty and select modes", () => {
     const rows = toActionRows(
       Array.from({ length: 6 }, (_, i) => ({
         customId: `b:${i}`,
@@ -751,13 +813,6 @@ describe("src/main/pickup-messages.ts & src/main/board-helpers.ts", () => {
     expect(live.c3?.model).toBe("gemini-4-neon");
 
     expect(buildSubQueueRows({ mode: "none", rows: [] })).toEqual([]);
-    const btnRows = buildSubQueueRows({
-      mode: "buttons",
-      rows: [
-        { cardId: "c1", inspectCustomId: "ji:card:c1", inspectLabel: "Inspect c1", stopCustomId: "ps:rig:w1:p2", stopLabel: "Stop c1" },
-      ],
-    });
-    expect(btnRows).toHaveLength(1);
     const selRows = buildSubQueueRows({
       mode: "select",
       rows: [

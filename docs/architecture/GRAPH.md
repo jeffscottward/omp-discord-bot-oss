@@ -15,13 +15,13 @@
 |---|---:|---:|
 | `src` | 5 | 10778 |
 | `src/ask` | 24 | 7296 |
-| `src/board` | 26 | 9689 |
+| `src/board` | 26 | 9687 |
 | `src/channels` | 12 | 3327 |
 | `src/core` | 5 | 3902 |
 | `src/format` | 19 | 5475 |
 | `src/jobs` | 25 | 8013 |
 | `src/machines` | 9 | 4493 |
-| `src/main` | 9 | 2654 |
+| `src/main` | 9 | 2644 |
 | `src/mirror` | 12 | 3462 |
 | `src/ops` | 16 | 4142 |
 | `src/pfeed` | 10 | 1729 |
@@ -66,10 +66,10 @@ None (0 strongly connected components of size > 1).
 | `src/http.ts` | 14 | 3 | 748 |
 | `src/format/outbound.ts` | 13 | 3 | 620 |
 | `src/jobs/omp.ts` | 12 | 3 | 1355 |
-| `src/board/stackqueue.ts` | 11 | 2 | 410 |
+| `src/board/stackqueue.ts` | 11 | 2 | 408 |
 | `src/main/menus.ts` | 11 | 1 | 367 |
-| `src/main/pane-inspect.ts` | 11 | 1 | 381 |
-| `src/main/board-helpers.ts` | 10 | 2 | 411 |
+| `src/main/pane-inspect.ts` | 11 | 1 | 392 |
+| `src/main/board-helpers.ts` | 10 | 2 | 390 |
 | `src/router/stackroute.ts` | 10 | 1 | 558 |
 | `src/board/masterqueue.ts` | 9 | 6 | 717 |
 | `src/machines/registry.ts` | 9 | 2 | 871 |

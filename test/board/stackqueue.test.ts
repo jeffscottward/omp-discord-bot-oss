@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { renderStackRunningLines, renderStackSubQueue } from "../../src/board/stackqueue.ts";
+import { ComponentType, type APIStringSelectComponent } from "discord.js";
+import { buildSubQueueRows } from "../../src/main/board-helpers.ts";
+import { MenuGeneration, renderStackRunningLines, renderStackSubQueue } from "../../src/board/stackqueue.ts";
 import type { FmCard, Resolvers } from "../../src/board/masterqueue.ts";
 
 describe("renderStackRunningLines", () => {
@@ -59,8 +61,8 @@ describe("renderStackRunningLines", () => {
     expect(renderStackRunningLines({ stack: "discord", cards, res })).toEqual([]);
   });
 });
-describe("renderStackSubQueue (live Stack Sub-Queue + 5-row component cap)", () => {
-  test("renders host/Boat indicator, model, elapsed timestamp, tool + step count and <= 5 component rows for 1-4 jobs", () => {
+describe("renderStackSubQueue (live Stack Sub-Queue + two dropdown controls)", () => {
+  test("renders host/Boat indicator, model, elapsed timestamp, tool + step count and the two dropdowns for 2 jobs", () => {
     const T0 = 1_796_333_580_000;
     const cards: FmCard[] = [
       { id: "card-boat", t: "Boat live status card", s: "running", stack: "meta-dev", job: "wB:p1" },
@@ -115,31 +117,63 @@ describe("renderStackSubQueue (live Stack Sub-Queue + 5-row component cap)", () 
     expect(sub.lines[1]).toContain("`claude-opus-5-5`");
     expect(sub.lines[1]).toContain("7 steps");
 
-    expect(sub.controls.mode).toBe("buttons");
-    expect(sub.controls.rows.length).toBe(2);
-    expect(sub.controls.rows.length + 1).toBeLessThanOrEqual(5);
+    expect(sub.controls.mode).toBe("select");
+    expect(sub.controls.rows.map((r) => r.kind)).toEqual(["inspect", "stop"]);
   });
 
-  test("switches to 2 select menus when >4 active jobs so total rows stay <= 5 (including Check row)", () => {
-    const cards: FmCard[] = Array.from({ length: 6 }, (_, i) => ({
-      id: `card-${i + 1}`,
-      t: `Active Job ${i + 1}`,
-      s: "running",
-      stack: "meta-dev",
-      job: `wB:p${i + 1}`,
-    }));
-    const res: Resolvers = {
-      job: (j) => ({ channelId: `1450000000004194304${j.slice(-1)}`, tab: j, host: "boat" }),
-    };
-    const sub = renderStackSubQueue({ stack: "meta-dev", cards, res });
-    expect(sub.jobs.length).toBe(6);
-    expect(sub.controls.mode).toBe("select");
-    expect(sub.controls.rows.length).toBe(2);
-    expect(sub.controls.rows.length + 1).toBeLessThanOrEqual(5);
-    if (sub.controls.mode === "select") {
-      expect(sub.controls.rows[0]!.options.length).toBe(6);
-      expect(sub.controls.rows[1]!.options.length).toBe(6);
+  const nJobs = (n: number): FmCard[] =>
+    Array.from({ length: n }, (_, i) => ({ id: `card-${i + 1}`, t: `Active Job ${i + 1}`, s: "running", stack: "meta-dev", job: `wB:p${i + 1}` }));
+  const rigRes: Resolvers = { job: (j) => ({ tab: j, host: "rig" }) };
+
+  test("0 jobs: no controls", () => {
+    const sub = renderStackSubQueue({ stack: "meta-dev", cards: [], res: rigRes });
+    expect(sub.controls).toEqual({ mode: "none", rows: [] });
+    expect(buildSubQueueRows(sub.controls)).toEqual([]);
+  });
+
+  for (const n of [1, 4, 5, 30]) {
+    test(`${n} job(s): exactly one Inspect and one Stop dropdown, never per-job buttons`, () => {
+      const sub = renderStackSubQueue({ stack: "meta-dev", cards: nJobs(n), res: rigRes });
+      const shown = Math.min(n, 25);
+      expect(sub.jobs.length).toBe(n);
+      const rows = buildSubQueueRows(sub.controls).map((r) => r.toJSON().components);
+      expect(rows.map((r) => r.map((c) => c.type))).toEqual([[ComponentType.StringSelect], [ComponentType.StringSelect]]);
+      const [inspect, stop] = rows.map((r) => r[0] as APIStringSelectComponent);
+      expect(inspect!.placeholder).toBe(`🔍 Inspect a running job (${n} active)…`);
+      expect(stop!.placeholder).toBe(`❌ Stop a running job (${n} active)…`);
+      // Values are the same ids the retired per-job buttons used, so both routes reach the same handlers.
+      expect(inspect!.options.map((o) => o.value)).toEqual(Array.from({ length: shown }, (_, i) => `ji:card:card-${i + 1}`));
+      expect(stop!.options.map((o) => o.value)).toEqual(Array.from({ length: shown }, (_, i) => `ps:rig:wB:p${i + 1}#card-${i + 1}`));
+    });
+  }
+
+  test("menu ids carry the board's generation: a pick gives new ids, and no later render or restart reuses an old one", () => {
+    let clock = 1_000;
+    const gen = new MenuGeneration(() => clock);
+    const ids = (g: MenuGeneration) =>
+      renderStackSubQueue({ stack: "meta-dev", cards: nJobs(1), res: rigRes, menuGen: g.get("meta-dev") }).controls.rows.map((r) => r.customId);
+    const seen = [ids(gen)];
+    expect(seen[0]!.map((id) => id.slice(0, 13))).toEqual(["sqi:meta-dev~", "sqs:meta-dev~"]);
+    expect(ids(gen)).toEqual(seen[0]!); // stable without a pick: no extra board edits
+    gen.bump("other-stack");
+    expect(ids(gen)).toEqual(seen[0]!);
+    for (let n = 0; n < 3; n++) {
+      gen.bump("meta-dev"); // same millisecond: still a new id
+      seen.push(ids(gen));
     }
+    clock = 2_000;
+    seen.push(ids(new MenuGeneration(() => clock))); // after a restart
+    expect(new Set(seen.flat()).size).toBe(seen.length * 2);
+  });
+
+  test("no Stop dropdown when no job is stoppable; a stoppable job past the first 25 still gets one", () => {
+    const cards = nJobs(30).map((c) => ({ ...c, job: `tab-${c.id}` }));
+    const none = renderStackSubQueue({ stack: "meta-dev", cards: cards.slice(0, 1), res: rigRes });
+    expect(none.controls.rows.map((r) => r.kind)).toEqual(["inspect"]);
+    cards[29]!.job = "wB:p30";
+    const late = renderStackSubQueue({ stack: "meta-dev", cards, res: rigRes });
+    expect(late.controls.rows[1]!.placeholder).toBe("❌ Stop a running job (1 active)…");
+    expect(late.controls.rows[1]!.options.map((o) => o.value)).toEqual(["ps:rig:wB:p30#card-30"]);
   });
 
   test("generates unique per-card custom_ids even when two running cards share the same paneId", () => {
@@ -151,12 +185,10 @@ describe("renderStackSubQueue (live Stack Sub-Queue + 5-row component cap)", () 
       job: () => ({ channelId: "1450000000612368384", tab: "shared", host: "rig" }),
     };
     const sub = renderStackSubQueue({ stack: "meta-dev", cards, res });
-    expect(sub.controls.mode).toBe("buttons");
-    if (sub.controls.mode === "buttons") {
-      const ids = sub.controls.rows.flatMap((r) => [r.inspectCustomId, ...(r.stopCustomId ? [r.stopCustomId] : [])]);
-      expect(new Set(ids).size).toBe(ids.length);
-      for (const id of ids) expect(id.length).toBeLessThanOrEqual(100);
-    }
+    const ids = sub.controls.rows.flatMap((r) => [r.customId, ...r.options.map((o) => o.value)]);
+    expect(ids.length).toBe(6);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const id of ids) expect(id.length).toBeLessThanOrEqual(100);
   });
 
   test("P2 review guard: non-Boat cards without a resolved paneId never fall back to ps:boat:<cardId>", () => {
@@ -177,14 +209,8 @@ describe("renderStackSubQueue (live Stack Sub-Queue + 5-row component cap)", () 
     expect(sub.jobs[0]!.stopCustomId).toBeUndefined();
     expect(sub.jobs[1]!.stopCustomId).toBeUndefined();
     expect(sub.jobs[2]!.stopCustomId).toBe("ps:boat:card-boat-nopane");
-    expect(sub.controls.mode).toBe("buttons");
-    if (sub.controls.mode === "buttons") {
-      expect(sub.controls.rows[0]!.stopCustomId).toBeUndefined();
-      expect(sub.controls.rows[1]!.stopCustomId).toBeUndefined();
-      expect(sub.controls.rows[2]!.stopCustomId).toBe("ps:boat:card-boat-nopane");
-    }
 
-    // In select mode (>4 jobs), unresolved non-Boat jobs appear in Inspect but not Stop
+    // Unresolved non-Boat jobs appear in Inspect but not Stop
     const many: FmCard[] = [
       ...cards,
       { id: "card-rig-4", t: "Rig 4", s: "running", stack: "meta-dev", job: "tab-4" },
@@ -334,12 +360,8 @@ describe("renderStackSubQueue (live Stack Sub-Queue + 5-row component cap)", () 
     expect(line0).not.toContain("💬 [job channel]");
     expect(line0).toContain("\u2003\u2003↳ 🤖 `gemini-4-neon` · 🛠️ `edit` (running) · 9 steps");
 
-    // Buttons preserved
-    expect(sub.controls.mode).toBe("buttons");
-    if (sub.controls.mode === "buttons") {
-      expect(sub.controls.rows[0]!.inspectCustomId).toBe("ji:card:run-1");
-      expect(sub.controls.rows[0]!.stopCustomId).toBe("ps:rig:wB:p1#run-1");
-    }
+    // Controls preserved
+    expect(sub.controls.rows.map((r) => r.options.map((o) => o.value))).toEqual([["ji:card:run-1"], ["ps:rig:wB:p1#run-1"]]);
 
     // Scoped Stats matches Master Queue semantics (paused detected, blocked excludes needs-you)
     expect(sub.statsLines).toEqual([

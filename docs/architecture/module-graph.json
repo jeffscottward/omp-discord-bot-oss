@@ -208,7 +208,7 @@
     },
     "src/board": {
       "modules": 26,
-      "lines": 9689
+      "lines": 9687
     },
     "src/channels": {
       "modules": 12,
@@ -232,7 +232,7 @@
     },
     "src/main": {
       "modules": 9,
-      "lines": 2654
+      "lines": 2644
     },
     "src/mirror": {
       "modules": 12,
@@ -404,7 +404,7 @@
       "path": "src/board/stackqueue.ts",
       "fanOut": 11,
       "fanIn": 2,
-      "lines": 410
+      "lines": 408
     },
     {
       "path": "src/main/menus.ts",
@@ -416,13 +416,13 @@
       "path": "src/main/pane-inspect.ts",
       "fanOut": 11,
       "fanIn": 1,
-      "lines": 381
+      "lines": 392
     },
     {
       "path": "src/main/board-helpers.ts",
       "fanOut": 10,
       "fanIn": 2,
-      "lines": 411
+      "lines": 390
     },
     {
       "path": "src/router/stackroute.ts",
@@ -1152,7 +1152,7 @@
     {
       "path": "src/board/stackqueue.ts",
       "cluster": "src/board",
-      "lines": 410,
+      "lines": 408,
       "imports": [
         "src/board/masterqueue-types.ts",
         "src/board/mqrow.ts",
@@ -2380,7 +2380,7 @@
     {
       "path": "src/main/board-helpers.ts",
       "cluster": "src/main",
-      "lines": 411,
+      "lines": 390,
       "imports": [
         "src/board/masterqueue-types.ts",
         "src/board/runningcollapse.ts",
@@ -2463,7 +2463,7 @@
     {
       "path": "src/main/pane-inspect.ts",
       "cluster": "src/main",
-      "lines": 381,
+      "lines": 392,
       "imports": [
         "src/ask/buttonjanitor.ts",
         "src/board/masterqueue-types.ts",

@@ -6,7 +6,6 @@ import {
   asItems,
   cardItemUrl,
   cardStack,
-  cutWords,
   DISCORD_MSG,
   jobPlace,
   num,
@@ -24,10 +23,27 @@ import { safeSubject } from "../router/router.ts";
 
 export const STACK_SUBQUEUE_INSPECT_SELECT_PREFIX = "sqi:";
 export const STACK_SUBQUEUE_STOP_SELECT_PREFIX = "sqs:";
-/** Row 1 of a stack thread board is always the Check button, leaving at most 4 rows for Sub-Queue controls (Discord max 5). */
-export const STACK_SUBQUEUE_MAX_BUTTON_ROWS = 4;
 export const STACK_SUBQUEUE_MAX_SELECT_OPTIONS = 25;
 export const STACK_SCOPED_MAX_NEEDS = 3;
+
+/**
+ * Suffix for the Inspect/Stop menu ids of one board. A Discord client can keep the picked option and send nothing when it
+ * is picked again; a menu id it has never seen makes it draw the menu empty. The suffix only increases, also after a bot
+ * restart (it starts at the clock), so a board render never brings back an id that was already picked.
+ */
+export class MenuGeneration {
+  private readonly gens = new Map<string, number>();
+  private readonly start: number;
+  constructor(private readonly now: () => number = Date.now) {
+    this.start = now();
+  }
+  get(board: string): string {
+    return (this.gens.get(board) ?? this.start).toString(36);
+  }
+  bump(board: string): void {
+    this.gens.set(board, Math.max(this.now(), (this.gens.get(board) ?? this.start) + 1));
+  }
+}
 
 export interface StackJobLive {
   host?: JobHost | string | null;
@@ -61,6 +77,8 @@ export interface StackRunningOpts {
   maxNeeds?: number;
   /** Optional live telemetry keyed by card id (from mirror.ts + runfeed.json). */
   live?: Record<string, StackJobLive>;
+  /** Optional `MenuGeneration.get()` value, added to the menu ids as `~<gen>` (handlers match the ids by prefix). */
+  menuGen?: string;
 }
 
 export interface StackSubQueueJob {
@@ -81,14 +99,6 @@ export interface StackSubQueueJob {
   line: string;
 }
 
-export interface StackButtonRowSpec {
-  cardId: string;
-  inspectCustomId: string;
-  inspectLabel: string;
-  stopCustomId?: string;
-  stopLabel?: string;
-}
-
 export interface StackSelectOptionSpec {
   label: string;
   value: string;
@@ -104,7 +114,6 @@ export interface StackSelectRowSpec {
 
 export type StackSubQueueControls =
   | { mode: "none"; rows: [] }
-  | { mode: "buttons"; rows: StackButtonRowSpec[] }
   | { mode: "select"; rows: StackSelectRowSpec[] };
 
 export interface StackSubQueueRender {
@@ -143,7 +152,7 @@ function buildStopCustomId(cardId: string, paneId: string | undefined, host: Job
  * Render currently running Herdr/Boat jobs and scoped Master Queue sections for a single stack.
  * Matches Master Queue visual conventions (animated spinning gear, icon cluster, `itemRow` iPhone layout,
  * short age, `SUB` separators, scoped `📊 Stats` and `✍️ Needs you`), while keeping interactive
- * Inspect/Stop controls strictly capped within Discord's 5-row component limit (Row 1 = Check button, Rows 2..5 = controls).
+ * Inspect/Stop controls to two dropdown rows for any number of jobs (Row 1 = Check button, Row 2 = Inspect, Row 3 = Stop).
  */
 export function renderStackSubQueue(opts: StackRunningOpts): StackSubQueueRender {
   const {
@@ -232,7 +241,7 @@ export function renderStackSubQueue(opts: StackRunningOpts): StackSubQueueRender
       bullets: [placeBullet, telemetryBullet],
     });
 
-    // Unique per card (Finding #6): prevents Discord HTTP 400 COMPONENT_CUSTOM_ID_DUPLICATED when two cards share a pane.
+    // Unique per card (Finding #6): Discord refuses a menu with duplicate option values, also when two cards share a pane.
     const inspectCustomId = jobInspectId({ kind: "card", id: c.id });
     const stopCustomId = buildStopCustomId(c.id, paneId, host);
 
@@ -331,19 +340,6 @@ export function renderStackSubQueue(opts: StackRunningOpts): StackSubQueueRender
   let controls: StackSubQueueControls;
   if (jobs.length === 0) {
     controls = { mode: "none", rows: [] };
-  } else if (jobs.length <= STACK_SUBQUEUE_MAX_BUTTON_ROWS) {
-    controls = {
-      mode: "buttons",
-      rows: jobs.map((j) => {
-        const short = cleanInline(cutWords(j.title, 24), 24) || j.cardId.slice(0, 24);
-        return {
-          cardId: j.cardId,
-          inspectCustomId: j.inspectCustomId,
-          inspectLabel: `Inspect · ${short}`.slice(0, 80),
-          ...(j.stopCustomId ? { stopCustomId: j.stopCustomId, stopLabel: `Stop · ${short}`.slice(0, 80) } : {}),
-        };
-      }),
-    };
   } else {
     const capped = jobs.slice(0, STACK_SUBQUEUE_MAX_SELECT_OPTIONS);
     const makeDesc = (j: StackSubQueueJob): string => {
@@ -361,11 +357,13 @@ export function renderStackSubQueue(opts: StackRunningOpts): StackSubQueueRender
       return (parts.join(" · ") || j.cardId).slice(0, 100);
     };
     const safeStack = stack.replace(/[^a-zA-Z0-9._-]/g, "").slice(0, 40) || "stack";
-    const stoppable = capped.filter((j): j is StackSubQueueJob & { stopCustomId: string } => Boolean(j.stopCustomId));
+    const menuKey = opts.menuGen ? `${safeStack}~${opts.menuGen}` : safeStack;
+    // Filter before the option cap, so a stoppable job past the first 25 is still offered.
+    const stoppable = jobs.filter((j): j is StackSubQueueJob & { stopCustomId: string } => Boolean(j.stopCustomId));
     const selectRows: StackSelectRowSpec[] = [
       {
         kind: "inspect",
-        customId: `${STACK_SUBQUEUE_INSPECT_SELECT_PREFIX}${safeStack}`,
+        customId: `${STACK_SUBQUEUE_INSPECT_SELECT_PREFIX}${menuKey}`,
         placeholder: `🔍 Inspect a running job (${jobs.length} active)…`,
         options: capped.map((j) => {
           const titleText = cleanInline(j.title, 80) || j.cardId.slice(0, 80);
@@ -380,9 +378,9 @@ export function renderStackSubQueue(opts: StackRunningOpts): StackSubQueueRender
     if (stoppable.length > 0) {
       selectRows.push({
         kind: "stop",
-        customId: `${STACK_SUBQUEUE_STOP_SELECT_PREFIX}${safeStack}`,
+        customId: `${STACK_SUBQUEUE_STOP_SELECT_PREFIX}${menuKey}`,
         placeholder: `❌ Stop a running job (${stoppable.length} active)…`,
-        options: stoppable.map((j) => {
+        options: stoppable.slice(0, STACK_SUBQUEUE_MAX_SELECT_OPTIONS).map((j) => {
           const titleText = cleanInline(j.title, 80) || j.cardId.slice(0, 80);
           return {
             label: `${j.host ? `${HOST_EMOJI[j.host]} ` : ""}${titleText}`.slice(0, 100),
