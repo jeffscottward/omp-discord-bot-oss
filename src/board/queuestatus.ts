@@ -429,7 +429,7 @@ export function queueStatus(
     return { icon: "🛣️", label: "waiting on free slot" };
   }
   if (/read-only host path|FIRSTMATE starts/i.test(reason)) {
-    return { icon: "🙏👷‍♂️", label: "needs FIRSTMATE (read-only path)" };
+    return { icon: "🙏👷‍♂️", label: "needs Chief (read-only path)" };
   }
   if (/secrets|sign-in|sign in|credentials/i.test(reason) || String(c.risk ?? "").toLowerCase() === "secrets") {
     return { icon: "🙏🔐", label: "needs secrets or sign-in" };

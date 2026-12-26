@@ -55,7 +55,7 @@ async function auditV2Page(
           const uText = (document.getElementById("u")?.textContent || "").trim();
           const liveOk = /Updated/.test(uText) && !/offline|loading older cards|Could not load/i.test(uText);
           return (
-            document.title.includes("FIRSTMATE v2") &&
+            /(?:FIRSTMATE|Chief) v2/.test(document.title) &&
             liveOk &&
             document.querySelectorAll("#l .v-tile").length === 4
           );
@@ -92,7 +92,7 @@ async function auditV2Page(
     };
     return {
       title,
-      titleOk: title.includes("FIRSTMATE v2"),
+      titleOk: /(?:FIRSTMATE|Chief) v2/.test(title),
       status,
       liveStatusOk: /Updated/.test(status) && !/offline|loading older cards|Could not load/i.test(status),
       tiles,

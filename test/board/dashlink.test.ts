@@ -50,7 +50,7 @@ describe("reply dashboard deep link", () => {
 
   test("the line keeps Discord's no-embed link form with concise Card label", () => {
     expect(dashboardLine("⚓ item:abc", START, undefined, "/nonexistent.json")).toBe(`⚓ [Card ↗](<${DASHBOARD_URL}?item=abc>)`);
-    expect(dashboardLine("ok", START, undefined, "/nonexistent.json")).toBe(`⚓ [FIRSTMATE dashboard ↗](<${DASHBOARD_URL}>)`);
+    expect(dashboardLine("ok", START, undefined, "/nonexistent.json")).toBe(`⚓ [Chief dashboard ↗](<${DASHBOARD_URL}>)`);
   });
 
   test("run replies pass the run start into sendText (normal, late-audio, timeout, auto-continue, cyber reset, failure)", () => {

@@ -77,7 +77,7 @@ def clean(s, n=600, single_line=False):
 
 
 def format_card_summary(i):
-    title = clean(i.get("t") or i.get("id") or "FIRSTMATE card", 180, single_line=True) or "FIRSTMATE card"
+    title = clean(i.get("t") or i.get("id") or "Chief card", 180, single_line=True) or "Chief card"
     card_id = clean(i.get("id") or "", 80, single_line=True)
     act = clean(i.get("action") or "", 300, single_line=True)
     bullets = []
@@ -137,12 +137,12 @@ def main(dry):
             json.dump(new, f)
         os.replace(tmp, STATE)
     for kind, summary, link in pushes:
-        action_val = _CTRL_RE.sub(" ", _redact(link or "")).strip()[:400] or "Open FIRSTMATE in Discord"
+        action_val = _CTRL_RE.sub(" ", _redact(link or "")).strip()[:400] or "Open Chief in Discord"
 
         argv = [
             os.path.join(HOME, ".local/bin/omp-notify"),
             "--kind", kind,
-            "--workspace", "FIRSTMATE",
+            "--workspace", "Chief",
             "--tab", "Needs you",
             "--summary", summary,
             "--action", action_val,
@@ -197,7 +197,7 @@ def test():
     assert "\t" not in clean("a\tb\u202ec\x85\u2028\n- item", 100)
     assert "\x85" not in clean("a\x85b", 100) and "\u2028" not in clean("a\u2028b", 100)
     assert "---" not in clean("heading\n---\nbody", 100)
-    assert format_card_summary({"id": "", "t": "***", "action": "\x00\u200b"}) == "FIRSTMATE card"
+    assert format_card_summary({"id": "", "t": "***", "action": "\x00\u200b"}) == "Chief card"
 
 
     print("all tests passed")

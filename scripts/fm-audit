@@ -731,7 +731,7 @@ def audit(items, ctx):
     return found
 
 
-DECIDED = re.compile(r"FIRSTMATE order|Intentionally deferred|Owner answered|FIRSTMATE decided", re.I)
+DECIDED = re.compile(r"(?:FIRSTMATE|\bChief) (?:order\b|decided)|Intentionally deferred|Owner answered", re.I)
 
 
 def group_key(f):

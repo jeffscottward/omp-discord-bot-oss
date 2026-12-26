@@ -346,7 +346,7 @@ export class StackRouter {
     const body = text.length > 1800 ? `${text.slice(0, 1800)}…` : text;
     // The copy posts first so the FIRSTMATE note links the exact routed message, not the thread top.
     // Card fm-clean-channel: `post` writes a complete copy (src/copypost.ts) so the FIRSTMATE original can be deleted.
-    const copy = post ? await post(t) : await t.send({ content: `📨 **From FIRSTMATE** · [source](<${msg.url}>)\n${body || "(attachment)"}`, ...QUIET });
+    const copy = post ? await post(t) : await t.send({ content: `📨 **From Chief** · [source](<${msg.url}>)\n${body || "(attachment)"}`, ...QUIET });
     const copyUrl = messageLink(this.opts.guildId, t.id, copy.id);
     const note = await msg.reply({ content: routeNote(s, d, "queued", copyUrl), ...QUIET }).catch(() => null);
     this.remember([msg.id, note?.id, copy.id], s.name);

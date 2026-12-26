@@ -371,7 +371,7 @@ def approved_menu_ids(path=None, *, deps):
 
 # Card needsyou-agent-step-autostart: blocked receipts asking FIRSTMATE to start a card (e.g. outside the job sandbox)
 # after an owner approval. Never trust the text alone: pickup_reason() also requires a verified answered menu in asks.json.
-AGENT_STEP_START = re.compile(r"(?i)^\s*(?:Needs|For)\s+FIRSTMATE\s*:\s*start\b")
+AGENT_STEP_START = re.compile(r"(?i)^\s*(?:Needs|For)\s+(?:FIRSTMATE|Chief)\s*:\s*start\b")
 
 AGENT_STEP_SANDBOX = re.compile(r"(?i)\boutside\s+(?:the\s+)?(?:job\s+|boat(?:\.dev)?\s+|cloud\s+)?sandbox\b")
 

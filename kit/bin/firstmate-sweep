@@ -69,6 +69,8 @@ LABEL = os.environ.get("FIRSTMATE_SWEEP_LABEL") or "🧹 FIRSTMATE sweep"
 DEADLINE_S = int(os.environ.get("FIRSTMATE_SWEEP_DEADLINE_S") or 45 * 60)
 HERDR = _herdr_bin()
 HOME_TAB = os.environ.get("FM_SWEEP_HOME_TAB") or "FIRSTMATE"  # the new tab goes into this tab's workspace
+# Card chief-rename-phases-1-2: the main tab is called FIRSTMATE or CHIEF; either setting finds either name.
+HOME_TABS = {"firstmate", "chief"} if HOME_TAB.strip().lower() in ("firstmate", "chief") else {HOME_TAB.strip().lower()}
 
 
 def log(msg):
@@ -214,7 +216,7 @@ def main(dry):
             log(f"{'DRY ' if dry else ''}closed stale sweep tab {t['tab_id']} (last start {int(age / 60)} min ago)")
     ids = [i["id"] for i in items]
     fids = {f["id"] for f in flow}
-    ws = next((t["workspace_id"] for t in all_tabs if t.get("label") == HOME_TAB), None) or \
+    ws = next((t["workspace_id"] for t in all_tabs if str(t.get("label") or "").strip().lower() in HOME_TABS), None) or \
         (all_tabs[0]["workspace_id"] if all_tabs else None)
     if not ws:
         log("skip: no Herdr workspace found")

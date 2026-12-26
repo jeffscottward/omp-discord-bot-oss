@@ -43,7 +43,7 @@ describe("queueStatus legend", () => {
       queueStatus({ id: "e" }, "edits a read-only host path in the job sandbox (~/.omp/agent/lessons; FIRSTMATE starts it)", NOW),
     ).toEqual({
       icon: "🙏👷‍♂️",
-      label: "needs FIRSTMATE (read-only path)",
+      label: "needs Chief (read-only path)",
     });
     expect(queueStatus({ id: "f" }, "owner's own errand (personal stack)", NOW)).toEqual({
       icon: "🙏👑",

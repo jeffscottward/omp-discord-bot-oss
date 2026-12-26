@@ -135,7 +135,7 @@ def is_redirect_stub(path, size=None):
     for m in META_TAG_RE.finditer(head):
         tag = m.group(0)
         if META_REFRESH_RE.search(tag):
-            if size < 1024 or "/reports/firstmate/" in tag.lower():
+            if size < 1024 or re.search(r"/reports/(?:firstmate|chief)/", tag.lower()):
                 return True
     return False
 

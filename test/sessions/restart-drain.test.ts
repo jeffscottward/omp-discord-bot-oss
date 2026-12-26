@@ -624,6 +624,7 @@ describe("restart-when-idle.sh", () => {
     const calls = readFileSync(sudoLog, "utf8").trim().split("\n");
     expect(calls).toEqual([
       `-n ${tsBin} serve --bg --set-path /firstmate unix:${sockDir}/shortcut.sock`,
+      `-n ${tsBin} serve --bg --set-path /chief unix:${sockDir}/shortcut.sock`,
       `-n ${tsBin} serve --bg --set-path /secret-drop unix:${sockDir}/secret-drop.sock`,
     ]);
     expect(r.out).toContain(`tailscale serve synced: /firstmate -> unix:${sockDir}/shortcut.sock`);
@@ -640,6 +641,7 @@ describe("restart-when-idle.sh", () => {
         "rig.ts.net:443": {
           Handlers: {
             "/firstmate": { Proxy: `unix:${sockDir}/shortcut.sock` },
+            "/chief": { Proxy: `unix:${sockDir}/shortcut.sock` },
             "/secret-drop": { Proxy: `http+unix://${sockDir}/secret-drop.sock` },
           },
         },
@@ -709,7 +711,7 @@ describe("restart-when-idle.sh", () => {
     });
     expect(r.code).toBe(0);
     const calls = readFileSync(sudoLog, "utf8").trim().split("\n");
-    expect(calls).toEqual([`-n ${tsBin} serve --bg --set-path /firstmate unix:${sockDir}/shortcut.sock`]);
+    expect(calls).toEqual(["/firstmate", "/chief"].map((m) => `-n ${tsBin} serve --bg --set-path ${m} unix:${sockDir}/shortcut.sock`));
     rmSync(dir, { recursive: true, force: true });
   });
 

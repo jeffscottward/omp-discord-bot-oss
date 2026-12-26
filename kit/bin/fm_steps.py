@@ -88,7 +88,7 @@ def live_q(q, ids):
 
 
 # Card needsyou-stale-answered (2026-11-26): agent-directed or already-answered receipts are no owner step.
-AGENT_STEP = re.compile(r"(?i)🧾 Receipt blocked(?: \([^)\n]*\))?:\s*(?:Needs|For) FIRSTMATE\b(?![\s\S]*🧾 Receipt blocked)")
+AGENT_STEP = re.compile(r"(?i)🧾 Receipt blocked(?: \([^)\n]*\))?:\s*(?:Needs|For) (?:FIRSTMATE\b|Chief(?=\s*(?:[:.,;(\[]|to\b|$)|[^\S\n]*\n|\s+[-–—]\s|\s+review\b))(?![\s\S]*🧾 Receipt blocked)")
 
 
 def _iter_ask_sets(val):
@@ -256,7 +256,7 @@ def receipt_src(it, ids):
 
 
 # The generated actions that only point at a menu or message name no step of their own (src/board/needsyou.ts MENU_ONLY_STEP).
-MENU_ONLY_STEP = re.compile(r"(?i)^\s*(?:answer the (?:open question|decision|discord(?: [\w-]+)?) menu(?: (?:\(link\)|in firstmate|for [\w-]+))?"
+MENU_ONLY_STEP = re.compile(r"(?i)^\s*(?:answer the (?:open question|decision|discord(?: [\w-]+)?) menu(?: (?:\(link\)|in (?:firstmate|chief)|for [\w-]+))?"
                             r"|read the linked message and reply(?: in discord)?)\s*\.?\s*$")
 
 

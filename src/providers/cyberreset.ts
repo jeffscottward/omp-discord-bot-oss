@@ -4,7 +4,7 @@
  * 2026-11-19), the bridge does the same reset the owner used to ask for by hand: archive the Discord side-session
  * folder (rename, never delete) and give the Herdr FIRSTMATE pane a fresh omp. The refused message is NOT resent;
  * the owner decides whether and how to send it again.
- * Guards: at most one reset per 10 minutes; no reset while a FIRSTMATE side-session omp still runs; the pane omp is
+ * Guards: at most one reset per 10 minutes; no reset while a Chief side-session omp still runs; the pane omp is
  * only restarted when its input box is empty (the owner may be typing there).
  */
 import { spawnSync } from "node:child_process";
@@ -154,7 +154,7 @@ export async function resetFirstmate(d: ResetDeps): Promise<ResetResult> {
     const last = Number(JSON.parse(readFileSync(d.stateFile, "utf8")).at);
     if (now() - last < MIN_GAP_MS) return { ok: false, pane: "skipped", reason: "another automatic reset ran less than 10 minutes ago" };
   } catch {}
-  if ((d.sideRuns ?? (() => procSideRuns(d.sessionsDir, d.sideKey)))().length) return { ok: false, pane: "skipped", reason: "a FIRSTMATE side-session run is still active" };
+  if ((d.sideRuns ?? (() => procSideRuns(d.sessionsDir, d.sideKey)))().length) return { ok: false, pane: "skipped", reason: "a Chief side-session run is still active" };
 
   const src = join(d.sessionsDir, d.sideKey);
   let archived: string | undefined;
@@ -202,10 +202,10 @@ export async function resetFirstmate(d: ResetDeps): Promise<ResetResult> {
 
 /** The Discord notice after an automatic reset. */
 export function resetNotice(r: ResetResult): string {
-  if (!r.ok) return `⚠️ Model refusal detected, but the automatic FIRSTMATE reset did not run: ${r.reason}.`;
+  if (!r.ok) return `⚠️ Model refusal detected, but the automatic Chief reset did not run: ${r.reason}.`;
   const pane = r.pane === "restarted" ? "fresh omp in the Herdr FIRSTMATE tab" : `Herdr pane not restarted (${r.reason})`;
   return [
-    "🔄 **Model refusal detected → FIRSTMATE reset automatically.**",
+    "🔄 **Model refusal detected → Chief reset automatically.**",
     `• Discord session archived (nothing deleted); ${pane}.`,
     "• Your last message was **not** resent. Rephrase it before sending again, or it will likely be refused again.",
   ].join("\n");

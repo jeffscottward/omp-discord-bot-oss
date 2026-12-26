@@ -293,9 +293,9 @@ echo "$(date -Is) pass=$pass fail=$n ${fail[*]:-}" >>"$STATE/history.log"
 if [ $ALERT = 1 ]; then
   if [ -n "${OMP_NOTIFY:-}" ]; then read -r -a N <<<"$OMP_NOTIFY"; else N=("$BIN/fm-notify"); fi
   if [ "$n" -gt 0 ] && [ "$fails" -ge 3 ] && [ ! -e "$STATE/alerted" ]; then
-    "${N[@]}" --kind error --summary "FIRSTMATE dashboard tests failed 3 runs in a row: ${fail[*]}" --action "See $LOG on $(hostname -s); run firstmate-tests" 8>&- 9>&- && touch "$STATE/alerted"
+    "${N[@]}" --kind error --summary "Chief dashboard tests failed 3 runs in a row: ${fail[*]}" --action "See $LOG on $(hostname -s); run firstmate-tests" 8>&- 9>&- && touch "$STATE/alerted"
   elif [ "$n" -eq 0 ] && [ -e "$STATE/alerted" ]; then
-    "${N[@]}" --kind completion --summary "FIRSTMATE dashboard tests pass again ($pass suites)" 8>&- 9>&- && rm -f "$STATE/alerted"
+    "${N[@]}" --kind completion --summary "Chief dashboard tests pass again ($pass suites)" 8>&- 9>&- && rm -f "$STATE/alerted"
   fi
 fi
 echo "$([ "$n" = 0 ] && echo PASS || echo FAIL): $pass passed, $n failed${fail[*]:+ (${fail[*]})}; log $LOG"

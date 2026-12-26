@@ -1238,7 +1238,7 @@ def _decide(it, ctx):
         # src may be an alert or progress post, which must never become a Needs-you row.
         # Card fm-needsyou-dead-link-audit: and only when that src is a live menu/Approve message; it then becomes the q.
         if live_step(it.get("src"), ctx.get("live_ids")) and not ext and "🧾 Receipt blocked" in note \
-                and not re.search(r"(?i)🧾 Receipt blocked(?: \([^)\n]*\))?:\s*(?:Needs|For) FIRSTMATE\b(?![\s\S]*🧾 Receipt blocked)", note):  # card needsyou-stale-answered: agent step
+                and not re.search(r"(?i)🧾 Receipt blocked(?: \([^)\n]*\))?:\s*(?:Needs|For) (?:FIRSTMATE\b|Chief(?=\s*(?:[:.,;(\[]|to\b|$)|[^\S\n]*\n|\s+[-–—]\s|\s+review\b))(?![\s\S]*🧾 Receipt blocked)", note):  # card needsyou-stale-answered: agent step
             return acts + [("q", [iid, it["src"]], "R16 live src menu"),
                            ("set", [iid, "waiting", note, "--action", ACT_Q], "R16 owner-blocked card to Needs you")]
     # R3
@@ -1787,7 +1787,7 @@ def apply_decisions(it, iid, note, bullets_json, head=None, menu_json=None, post
         end()
         DECISION_STATE[0] = "partial"
         return True, ""
-    for argv in (["q", iid, url], ["set", iid, "waiting", note if menu.get("gate") else _fit(note), "--action", "Answer the decision menu in FIRSTMATE", *(["--from", frm] if frm else [])]):
+    for argv in (["q", iid, url], ["set", iid, "waiting", note if menu.get("gate") else _fit(note), "--action", "Answer the decision menu in Chief", *(["--from", frm] if frm else [])]):
         r = run(argv)
         if r.returncode == MOVED:
             return MOVED, r.stderr.strip()

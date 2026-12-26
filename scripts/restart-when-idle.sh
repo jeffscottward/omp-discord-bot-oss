@@ -124,7 +124,7 @@ sync_tailscale_serve() {
     serve_json="$("$SUDO_BIN" -n "$TAILSCALE_BIN" serve status --json 2>/dev/null || true)"
   fi
   local errs=() pairs=() item path sock err
-  [ "$sc_on" = "true" ] && pairs+=("/firstmate:${SOCK_DIR}/shortcut.sock")
+  [ "$sc_on" = "true" ] && pairs+=("/firstmate:${SOCK_DIR}/shortcut.sock" "/chief:${SOCK_DIR}/shortcut.sock")
   [ "$sd_on" = "true" ] && pairs+=("/secret-drop:${SOCK_DIR}/secret-drop.sock")
   for item in "${pairs[@]}"; do
     path="${item%%:*}"

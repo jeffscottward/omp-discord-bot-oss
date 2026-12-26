@@ -40,7 +40,7 @@ const ok = (name, cond, info) => { results.push({name, pass: !!cond, info}); };
   // to the older rule (firstmate-dashboard 2a10d76): a stale list showed "?" counts and an empty Needs you / Open.
   // Same rule as app.js needsOwner / v4 filters.mjs needsOwner (needs-you-state-e2e, needsyou-stale-answered): keep in sync.
   const MSGQ = /^https:\/\/discord\.com\/channels\/\d+\/\d+\/(\d+)$/;
-  const AGENT_STEP = /🧾 Receipt blocked(?: \([^)\n]*\))?:\s*(?:Needs|For) FIRSTMATE\b(?![\s\S]*🧾 Receipt blocked)/i;
+  const AGENT_STEP = /🧾 Receipt blocked(?: \([^)\n]*\))?:\s*(?:Needs|For) (?:FIRSTMATE\b|Chief(?=\s*(?:[:.,;(\[]|to\b|$)|[^\S\n]*\n|\s+[-–—]\s|\s+review\b))(?![\s\S]*🧾 Receipt blocked)/i;
   const msgId = u => { const m = MSGQ.exec(u || ""); return m ? m[1] : ""; };
   let NS = new Set();
   const hasAction = i => String(i.action || "").trim() !== "" && !(+i.queued > 0);

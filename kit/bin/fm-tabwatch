@@ -337,7 +337,7 @@ def evaluate(ws, tabs, panes, items):
 def looks_finished(tab, tab_panes, ws_active):
     if tab.get("focused") or tab["tab_id"] == ws_active or any(p.get("focused") for p in tab_panes):
         return False
-    if norm(tab.get("label")) == "firstmate":
+    if norm(tab.get("label")) in ("firstmate", "chief"):
         return False
     if any((p.get("agent_status") in ("working", "blocked") or SPINNER.search(p.get("terminal_title") or ""))
            and not dead_pane(p) for p in tab_panes):

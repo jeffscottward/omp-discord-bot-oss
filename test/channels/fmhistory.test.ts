@@ -84,7 +84,7 @@ describe("archiveParts", () => {
     for (const p of parts) expect(p.length).toBeLessThanOrEqual(1900);
     expect(parts.join("\n").split("line").length - 1).toBe(900);
   });
-  test("bot message header", () => expect(archiveParts(msg("8", ME), OWNER)[0]!.startsWith("🤖 **FIRSTMATE**")).toBe(true));
+  test("bot message header", () => expect(archiveParts(msg("8", ME), OWNER)[0]!.startsWith("🤖 **Chief**")).toBe(true));
 });
 
 describe("planSweep: system notes (card fm-history-sweep-2)", () => {

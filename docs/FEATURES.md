@@ -248,7 +248,7 @@ Speak; intent Guild Voice States.
 ## 8. iPhone Shortcut to FIRSTMATE — OPTIONAL
 
 **What it does.** The owner sends a prompt to FIRSTMATE from the iPhone (home screen, widget, Action Button, Siri)
-without opening Discord (`src/security/shortcut.ts`). Text or a voice recording goes to `POST /firstmate`. The bot posts a
+without opening Discord (`src/security/shortcut.ts`). Text or a voice recording goes to `POST /chief` (or the older `/firstmate`). The bot posts a
 `📱 from Shortcut` note in the FIRSTMATE channel and runs it like an owner message. The answer arrives in Discord.
 
 **Safety.** A mode-`0600` Unix-socket server at `/run/user/<uid>/omp-discord-bot/shortcut.sock` (override:

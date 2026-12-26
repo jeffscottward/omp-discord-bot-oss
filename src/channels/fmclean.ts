@@ -159,7 +159,7 @@ const nyHm = (at: number) => new Date(at).toLocaleTimeString("en-US", { hour: "2
 /**
  * Pure: the Routed-row title of an owner prompt kept in FIRSTMATE. "" = no row: a menu answer, a short follow-up
  * (≤ 3 words), a reply under 60 characters, or no text. Private text (router.ts privateText: money, sizes, account
- * data; `o.private` = the caller also found a trading keyword) gets the neutral `FIRSTMATE · HH:MM` title and
+ * data; `o.private` = the caller also found a trading keyword) gets the neutral `Chief · HH:MM` title and
  * `private: true`: the owner's words are not stored and never go to the summarizer.
  */
 export function localPromptTitle(text: string, o: { reply: boolean; menu: boolean; at: number; private?: boolean }): { title: string; private: boolean } {
@@ -181,7 +181,7 @@ export function routedRowShown(e: Entry): boolean {
 /** Fallback link text when no owner text is known: `<stack> thread · HH:MM` (New York time of the route). */
 export function routedFallback(e: { stack?: string; at: number }): string {
   // A FIRSTMATE-kept prompt has no stack (card mq-routed-list-gaps).
-  return e.stack ? `${e.stack} thread · ${nyHm(e.at)}` : `FIRSTMATE · ${nyHm(e.at)}`;
+  return e.stack ? `${e.stack} thread · ${nyHm(e.at)}` : `Chief · ${nyHm(e.at)}`;
 }
 
 /** Pure: the Master queue block (G11). Newest last 5 routed copies. Owner 2026-11-14 (msgs 1450000000780140544,
@@ -241,9 +241,9 @@ export function renderDeletedPage(entries: Entry[], now = Date.now()): string {
       const link = e.copyUrl && /^https:\/\//.test(e.copyUrl) ? `<a href="${esc(e.copyUrl)}">copy</a>` : "—";
       return `<tr><td>${esc(t)}Z</td><td>${esc(e.kind)}</td><td>${esc(e.stack ?? "")}</td><td>${link}</td><td>${esc(e.id)}</td></tr>`;
     });
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>🗂️ FIRSTMATE deleted messages</title>
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>🗂️ Chief deleted messages</title>
 <style>body{background:#111418;color:#c9d1d9;font:15px system-ui,sans-serif;margin:12px}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #30363d;padding:6px;text-align:left}a{color:#58a6ff}</style></head>
-<body><h1>🗂️ FIRSTMATE deleted messages</h1><p>Updated ${esc(new Date(now).toISOString().slice(0, 16))}Z · ${rows.length} rows · links only, no message text.</p>
+<body><h1>🗂️ Chief deleted messages</h1><p>Updated ${esc(new Date(now).toISOString().slice(0, 16))}Z · ${rows.length} rows · links only, no message text.</p>
 <p>Old messages removed by the one-time cleanup on 2026-11-14: <a href="history-sweep.html">history sweep list</a>.</p>
 <table><tr><th>Deleted (UTC)</th><th>Kind</th><th>Stack</th><th>Copy</th><th>Message id</th></tr>${rows.join("")}</table></body></html>`;
 }
@@ -283,7 +283,7 @@ export class FmCleaner {
       return true;
     } catch (err) {
       this.d.log(`fm-clean: ledger write failed id=${e.id}: ${(err as Error).message}`);
-      this.alertOnce("ledger", `🔔 FIRSTMATE clean-up stopped: the ledger could not be written (${(err as Error).message}). Nothing is deleted until it works.`);
+      this.alertOnce("ledger", `🔔 Chief clean-up stopped: the ledger could not be written (${(err as Error).message}). Nothing is deleted until it works.`);
       return false;
     }
   }
@@ -476,7 +476,7 @@ export class FmCleaner {
               }
               for (const g of group) this.update(g.id, { state: "held", held: "archive-failed" });
               this.d.log(`fm-clean: archive failed pair=${e.pairId ?? e.id}; held`);
-              this.alertOnce("archive", `🔔 A FIRSTMATE message could not be archived completely, so it stays here (id ${e.pairId ?? e.id}; later ones are logged only).`);
+              this.alertOnce("archive", `🔔 A Chief message could not be archived completely, so it stays here (id ${e.pairId ?? e.id}; later ones are logged only).`);
               continue;
             }
             for (const g of missing) if (!this.update(g.id, { copyUrl: copy.copyUrl, copyId: copy.copyId, copyOk: true })) return n;

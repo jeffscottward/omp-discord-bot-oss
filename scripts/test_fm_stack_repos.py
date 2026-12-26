@@ -123,6 +123,20 @@ class StackRepoTest(unittest.TestCase):
             with self.subTest(title=title):
                 self.assertEqual(self.pick(title, note), ("example-org/os", "stack-default"))
 
+    def test_meta_dev_card_without_a_repo_uses_the_bot_repo(self):
+        """Card chief-rename-phases-1-2: the shipped config gives meta-dev its repo, so autogrind does not ask the owner."""
+        with open(S.DEFAULTS_FILE, encoding="utf-8") as f:
+            self.configure(json.load(f))
+        for rel, url in (("tools/omp-discord-bot", "gitlab-rig:owner/omp-discord-bot.git"),
+                         ("tools/self-healing-harness", "gitlab-rig:owner/self-healing-harness.git")):
+            subprocess.run(["git", "init", "-q", self.path(rel)], check=True)
+            subprocess.run(["git", "-C", self.path(rel), "remote", "add", "origin", url], check=True)
+        bot = ("tools/omp-discord-bot", "stack-default")
+        self.assertEqual(self.pick("Show the new name on the board", stack="meta-dev"), bot)
+        self.assertEqual(self.pick("Write the runbook for the job flow", stack="meta-dev"), bot)
+        self.assertEqual(self.pick("Fix the tick", "Work in ~/Github/tools/self-healing-harness.", stack="meta-dev")[0],
+                         "tools/self-healing-harness")
+
     def test_stack_without_a_default_still_asks(self):
         repo, how = self.pick("Improve the chart", stack="vertex")
         self.assertEqual((repo, how), (None, "the card and task name no git repo"))

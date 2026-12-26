@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#0d1117">
-<title>Owner Prompts · FIRSTMATE</title>
+<title>Owner Prompts · Chief</title>
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
 <style>
 :root{
@@ -176,7 +176,7 @@ main{padding:12px 14px 36px}
   <ul id="list"></ul>
   <div class="empty" id="empty" hidden>
     <strong id="empty-title">No prompts yet</strong>
-    <span id="empty-sub">Your prompts from FIRSTMATE, forwarded channels, stack threads, job channels, and voice notes will appear here.</span>
+    <span id="empty-sub">Your prompts from Chief, forwarded channels, stack threads, job channels, and voice notes will appear here.</span>
   </div>
 </main>
 
@@ -189,7 +189,7 @@ main{padding:12px 14px 36px}
 
   const ORIGIN_FILTERS = [
     { key: "all", label: "All" },
-    { key: "firstmate", label: "📋 FIRSTMATE" },
+    { key: "firstmate", label: "📋 Chief" },
     { key: "forwarded", label: "↪️ Forwarded" },
     { key: "stack", label: "🧭 Stack" },
     { key: "job", label: "🧵 Job" },
@@ -210,7 +210,7 @@ main{padding:12px 14px 36px}
   };
 
   const ORIGIN_NAME = {
-    firstmate: "FIRSTMATE",
+    firstmate: "Chief",
     forwarded: "Forwarded",
     stack: "Stack thread",
     job: "Job channel",
@@ -508,7 +508,7 @@ main{padding:12px 14px 36px}
       shownUrls.add(destUrl);
     }
     if (movedUrl && !shownUrls.has(movedUrl)) {
-      links.appendChild(makeJumpLink(movedUrl, "📋 FIRSTMATE copy ↗"));
+      links.appendChild(makeJumpLink(movedUrl, "📋 Chief copy ↗"));
       shownUrls.add(movedUrl);
     }
     if (sourceUrl && !shownUrls.has(sourceUrl) && !p.sourceDeleted) {
@@ -549,7 +549,7 @@ main{padding:12px 14px 36px}
         elEmptySub.textContent = "Try clearing the search query or switching filter chips.";
       } else {
         elEmptyTitle.textContent = "No prompts recorded yet";
-        elEmptySub.textContent = "Your prompts from FIRSTMATE, forwarded channels, stack threads, job channels, and voice notes will appear here.";
+        elEmptySub.textContent = "Your prompts from Chief, forwarded channels, stack threads, job channels, and voice notes will appear here.";
       }
       return;
     }

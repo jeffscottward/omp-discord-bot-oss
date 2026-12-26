@@ -110,10 +110,10 @@ export function openMenuMsgIds(file: string): Set<string> {
 
 /** Card needsyou-stale-answered (2026-11-26): a blocked receipt whose step is for FIRSTMATE/agents, or whose owner
  * answer is already recorded, is an agent step and never a Needs-you row. Same regex: kit/bin/fm_steps.py, dashboards. */
-export const AGENT_STEP = /🧾 Receipt blocked(?: \([^)\n]*\))?:\s*(?:Needs|For) FIRSTMATE\b(?![\s\S]*🧾 Receipt blocked)/i;
+export const AGENT_STEP = /🧾 Receipt blocked(?: \([^)\n]*\))?:\s*(?:Needs|For) (?:FIRSTMATE\b|Chief(?=\s*(?:[:.,;(\[]|to\b|$)|[^\S\n]*\n|\s+[-–—]\s|\s+review\b))(?![\s\S]*🧾 Receipt blocked)/i;
 
 /** The generated actions that only point at a menu or message ("Answer the open question menu (link)"): no step of their own. */
-export const MENU_ONLY_STEP = /^\s*(?:answer the (?:open question|decision|discord(?: [\w-]+)?) menu(?: (?:\(link\)|in firstmate|for [\w-]+))?|read the linked message and reply(?: in discord)?)\s*\.?\s*$/i;
+export const MENU_ONLY_STEP = /^\s*(?:answer the (?:open question|decision|discord(?: [\w-]+)?) menu(?: (?:\(link\)|in (?:firstmate|chief)|for [\w-]+))?|read the linked message and reply(?: in discord)?)\s*\.?\s*$/i;
 /** Id of the question the bot asks for this step (src/ask/stepmenu.ts). */
 export const stepId = (it: Pick<FmItem, "id" | "action">): string => `step-${createHash("sha256").update(`${it.id}|${(it.action ?? "").trim()}`).digest("hex").slice(0, 10)}`;
 

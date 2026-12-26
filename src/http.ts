@@ -1,11 +1,12 @@
 import { jobNoticeLine } from "./ask/asklink.ts";
+import { isMainChannelName, stackKey } from "./core/chief.ts";
 import { extractAsk, OPTION_FORMAT_HINT, parseGateField } from "./ask/ask.ts";
 import { bounceNotice, falseInteraction, type GateResult, withOwnerMenu } from "./ask/askgate.ts";
 import { parseHookEvent, type HookEvent } from "./jobs/runfeed.ts";
 import { checkPostFiles } from "./format/attach.ts";
 import { postFix } from "./format/picturegate.ts";
 import { validateOutboundLinks } from "./format/linkvalidate.ts";
-import { ALERT_CHANNELS, CHANNELS, HTTP_HOST, HTTP_PORT } from "./config.ts";
+import { ALERT_CHANNELS, CHANNELS, FIRSTMATE_CHANNEL_ID, HTTP_HOST, HTTP_PORT } from "./config.ts";
 import { parseIncident, type Incident } from "./ops/triage.ts";
 import { GATE_LABEL, gateOfDecision, type DecisionInput } from "./ask/decider.ts";
 import { routeFirstmate } from "./channels/declutter.ts";
@@ -492,7 +493,7 @@ export function startHttp(deps: HttpDeps, port = HTTP_PORT, opts: { sandbox?: bo
       }
       const stackErr = checkStackField(body);
       if (stackErr) return Response.json({ error: stackErr }, { status: 400 });
-      const stack = "stack" in body && typeof body.stack === "string" && body.stack ? body.stack : undefined;
+      const stack = "stack" in body && typeof body.stack === "string" && body.stack ? stackKey(body.stack) : undefined;
       const askErr = askBlockError(text);
       if (askErr) return Response.json({ error: askErr }, { status: 400 });
       const checked = checkPostFiles((body as { files?: unknown }).files);
@@ -709,7 +710,8 @@ export function parseReplyTo(v: unknown, channelId: string): { id: string } | { 
 /** A configured, alert or mirrored channel by name/id, or a raw snowflake (a thread; the dep checks its parent). */
 function resolveAny(ref: string, deps: HttpDeps): { id: string } | null {
   const r = ref.trim().replace(/^#/, "");
-  const id = resolveChannel(r) ?? deps.resolveExtra?.(r)?.id ?? (/^\d{17,20}$/.test(r) ? r : null);
+  // Card chief-rename-phases-1-2: scripts post to the main channel by name ("rig-github-firstmate", "chief").
+  const id = resolveChannel(r) ?? (isMainChannelName(r) && FIRSTMATE_CHANNEL_ID ? FIRSTMATE_CHANNEL_ID : null) ?? deps.resolveExtra?.(r)?.id ?? (/^\d{17,20}$/.test(r) ? r : null);
   return id ? { id } : null;
 }
 

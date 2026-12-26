@@ -56,7 +56,7 @@ export type OwnerPromptEntry = {
   origin: OwnerPromptOrigin;
   /** Original Discord channel ID where the owner entered the prompt. */
   sourceChannelId: string;
-  /** Human-readable source channel label (e.g. "#👷-firstmate", "#📋-master-queue", "DM"). */
+  /** Human-readable source channel label (e.g. "#👷-chief", "#📋-master-queue", "DM"). */
   sourceChannelName?: string;
   /** Clickable Discord jump URL for the source message (or moved FIRSTMATE URL if original was deleted). */
   sourceUrl: string;
@@ -194,8 +194,8 @@ const ORIGIN_EMOJI: Record<OwnerPromptOrigin, string> = {
 };
 
 const ORIGIN_LABEL: Record<OwnerPromptOrigin, string> = {
-  firstmate: "FIRSTMATE",
-  forwarded: "FIRSTMATE",
+  firstmate: "Chief",
+  forwarded: "Chief",
   stack: "Stack",
   job: "Job",
   channel: "Channel",
@@ -557,7 +557,7 @@ export class OwnerPromptsStore {
         at: e.at,
         origin,
         sourceChannelId: e.channelId,
-        sourceChannelName: "#👷-firstmate",
+        sourceChannelName: "#👷-chief",
         sourceUrl,
         text: sanitized.text,
         ...(sanitized.private ? { private: true } : {}),

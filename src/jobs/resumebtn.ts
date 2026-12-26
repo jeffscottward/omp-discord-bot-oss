@@ -20,7 +20,7 @@ export function resumeDecision<J>(jobs: Map<string, J>, customId: string, userId
 
 /** The pause notice text plus its ▶️ Resume button (same id as the master-board button, so the same maintAction path runs). */
 export function pauseNotice(why: string): { content: string; button: { customId: string; label: string; emoji: string } } {
-  return { content: `⏸️ Paused: ${why}. Running jobs get Esc and their cards are set paused; background and saved jobs wait; your messages still run. A count follows in FIRSTMATE. Tap ▶️ Resume or use /resume-work.`, button: maintButton(true) };
+  return { content: `⏸️ Paused: ${why}. Running jobs get Esc and their cards are set paused; background and saved jobs wait; your messages still run. A count follows in #chief. Tap ▶️ Resume or use /resume-work.`, button: maintButton(true) };
 }
 
 export const STOPPED_BUTTON_PREFIXES = [RESUME_PREFIX, "undo:", "dump:", "dumpok:", "dumpno:"] as const;

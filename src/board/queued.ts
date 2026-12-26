@@ -93,7 +93,7 @@ export interface ResponseRefs {
 const ID = "[A-Za-z0-9][A-Za-z0-9._-]*";
 const MSG_IN_LINK = /discord(?:app)?\.com\/channels\/(?:\d+|@me)\/\d+\/(\d{5,25})/g;
 const ITEM_TOKEN = new RegExp(`⚓\\s*item:\\s*\`?(${ID})`, "gu");
-const ITEM_LINK = new RegExp(`/reports/firstmate/?\\?(?:[^\\s<>)\\]#]*&)?item=(${ID})`, "g");
+const ITEM_LINK = new RegExp(`/reports/(?:firstmate|chief)/?\\?(?:[^\\s<>)\\]#]*&)?item=(${ID})`, "g");
 
 /** Message id at the end of a Discord message link; undefined for a channel link or any other URL. */
 export function messageIdOf(url: string | undefined): string | undefined {

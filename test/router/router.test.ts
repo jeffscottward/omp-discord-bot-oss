@@ -274,7 +274,7 @@ describe("status reporting", () => {
     const copy2 = await r.forward(msg("o2") as never, parent as never, r.stack("trading")!, d, "second");
     expect(created).toEqual(["💹 trading stack"]);
     expect(r.stackByThread("T1")?.name).toBe("trading");
-    expect(threads.get("T1")!.sent[0]).toContain("📨 **From FIRSTMATE**");
+    expect(threads.get("T1")!.sent[0]).toContain("📨 **From Chief**");
     expect(notes[0]).toContain("🧭 → stack: 💹 **trading** (keyword)\n⏳ queued");
     // Owner 2026-11-02: the note links the exact routed copy in the thread, not the thread top.
     expect(notes[0]).toContain(`https://discord.com/channels/G/T1/${copy1.id}`);

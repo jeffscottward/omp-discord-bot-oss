@@ -15,7 +15,7 @@ export const DASHBOARD_URL = DASHBOARD_BASE_URL;
 
 const ID = "[A-Za-z0-9][A-Za-z0-9._-]*";
 // A dashboard URL with an item parameter, e.g. …/reports/firstmate/?tab=all&item=foo or …/firstmate?item=foo.
-const ITEM_LINK = new RegExp(`/reports/firstmate/?\\?(?:[^\\s<>)\\]#]*&)?item=(${ID})`, "g");
+const ITEM_LINK = new RegExp(`/reports/(?:firstmate|chief)/?\\?(?:[^\\s<>)\\]#]*&)?item=(${ID})`, "g");
 const ITEM_TOKEN = new RegExp(`⚓\\s*item:\\s*\`?(${ID})`, "gu");
 const REPORT_TOKEN = /⚓\s*report:\s*`?([\w./-]+?)`?(?=\s|$)/u;
 /**
@@ -52,7 +52,7 @@ export function hasMarkdownItemLink(text: string, id: string): boolean {
   let m: RegExpExecArray | null;
   while ((m = MD_LINK.exec(text)) !== null) {
     const rawUrl = m[1];
-    if (!rawUrl || !/\/reports\/firstmate\/?\?/.test(rawUrl)) continue;
+    if (!rawUrl || !/\/reports\/(?:firstmate|chief)\/?\?/.test(rawUrl)) continue;
     try {
       const u = new URL(rawUrl, "https://local.invalid");
       if (u.searchParams.get("item") === id) return true;
@@ -70,7 +70,7 @@ export function hasMarkdownReportLink(text: string, rep: string): boolean {
   let m: RegExpExecArray | null;
   while ((m = MD_LINK.exec(text)) !== null) {
     const rawUrl = m[1];
-    if (!rawUrl || !/\/reports\/firstmate\/?\?/.test(rawUrl)) continue;
+    if (!rawUrl || !/\/reports\/(?:firstmate|chief)\/?\?/.test(rawUrl)) continue;
     try {
       const u = new URL(rawUrl, "https://local.invalid");
       const got = u.searchParams.get("report")?.replace(/^\/?reports\//, "");
@@ -268,7 +268,7 @@ export function dashboardLine(
     if (!dupCard && !dupRep) {
       // Owner 2026-10-21: short labels with the ↗ arrow (same style as Discord message links), no "Open …" wording.
       const more = changed.length > 1 ? ` (1 of ${changed.length})` : "";
-      const raw = named ? "Card" : id ? `Card changed${more}` : rep ? `Report: ${rep}` : "FIRSTMATE dashboard";
+      const raw = named ? "Card" : id ? `Card changed${more}` : rep ? `Report: ${rep}` : "Chief dashboard";
       const label = raw.replace(/[^\p{L}\p{N} :.,+&'()/-]/gu, "").replace(/\s+/g, " ").trim().slice(0, 90);
       cardPart = `⚓ [${label} ↗](<${url}>)`;
     }

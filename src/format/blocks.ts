@@ -11,8 +11,10 @@ export type Segment =
   | { kind: "block"; info: string; body: string; fenced: string };
 
 const OPEN_RE = /^ {0,3}(`{3,}|~{3,})([^`]*)$/;
-const PASTE_INFO: Record<string, true> = { text: true, txt: true, plaintext: true, plain: true, prompt: true, firstmate: true };
+const PASTE_INFO: Record<string, true> = { text: true, txt: true, plaintext: true, plain: true, prompt: true, firstmate: true, chief: true };
 const LABEL_RE = /firstmate/i;
+/** "Paste into Chief:", "Send Chief this:". The word is common ("Chief risk officer", chief.ts), so it counts only as the receiver. */
+const CHIEF_LABEL_RE = /(?:\b(?:paste|send|copy|give|forward|relay)\b.*\b(?:to|into|for)|^[\s*_`>#-]*(?:\d+[.)]\s+)?(?:(?:prompt|message|text)\s+for|send|give|tell|for))\s+[*_`]*chief\b(?![*_`]*\.\w|[-\/@]\w|\s+(?!this\b|the following\b)[a-z])/i;
 const PASTE_LABEL_RE = /\b(paste|send|copy|give|tell|forward|relay)\b|\bfor firstmate\b|firstmate\s*:\s*$/i;
 
 export function isPasteInfo(info: string): boolean {
@@ -50,7 +52,7 @@ export function splitPasteBlocks(text: string): Segment[] {
     // Owner 2026-10-15: a label must ask to paste/send into FIRSTMATE. A line that only mentions
     // FIRSTMATE ("Replaying FIRSTMATE's wait shows this:") got a Send button by mistake.
     const label = prose.join("\n").replace(/\s+$/, "").split("\n").pop() ?? "";
-    const labelled = LABEL_RE.test(label) && PASTE_LABEL_RE.test(label);
+    const labelled = (LABEL_RE.test(label) && PASTE_LABEL_RE.test(label)) || CHIEF_LABEL_RE.test(label);
     // Owner rule 2026-12-04: a fenced block containing only a single http(s):// URL stays in prose
     // so shortenLinks() formats it as a clickable link instead of a non-clickable paste block.
     const singleFenceUrl = singleHttpUrl(body) ?? (body.trim() === "" ? singleHttpUrl(info) : null);

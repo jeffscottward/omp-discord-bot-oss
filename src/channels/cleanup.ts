@@ -78,8 +78,11 @@ export function percentile(values: number[], q: number): number {
   return s[Math.min(s.length - 1, Math.max(0, Math.ceil((q / 100) * s.length) - 1))]!;
 }
 
-/** Channels that are never touched (owner list 2026-10-18). Matched on the channel slug. */
-export const PROTECTED = /firstmate|dashboard|alert|p2b|links|youtube|bake-?off|ibkr/i;
+/**
+ * Channels that are never touched (owner list 2026-10-18). Matched on the channel slug. "chief" counts only as the last
+ * part ("👷‍♂️-chief") or in "chief-uncensored": a job channel such as "chief-rename" still closes when it is done.
+ */
+export const PROTECTED = /firstmate|(?:^|[^a-z0-9])chief(?:-uncensored)?$|dashboard|alert|p2b|links|youtube|bake-?off|ibkr/i;
 
 /** Long-lived helpers every idle omp keeps as children; anything else below omp is real work. */
 const HELPER = [

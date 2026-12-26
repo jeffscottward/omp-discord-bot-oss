@@ -5,6 +5,7 @@
  * a missing category (one at a time, with backoff) and moves channels. This file holds the pure parts.
  */
 import { homedir } from "node:os";
+import { isChiefName, stackLabel } from "../core/chief.ts";
 import { keywordScores, type StackDef } from "./router.ts";
 import { pickUniqueEmoji } from "./stackemoji.ts";
 
@@ -38,7 +39,7 @@ export function paneStack(p: StackPane, cards: StackCard[], stacks: StackDef[], 
   const known = new Set(stacks.map((s) => s.name));
   const text = `${p.tab} ${p.short ?? ""}`.replace(/-/g, " ");
   if (/\bvertex\b/i.test(text) && known.has("vertex")) return "vertex";
-  if (p.tab.trim().toLowerCase() === "firstmate" && known.has(fallback)) return fallback;
+  if (isChiefName(p.tab) && known.has(fallback)) return fallback;
   // Card jobs name a Herdr pane id, tab id or tab label (fm-autoclear job_state matches the same set).
   const names = new Set([p.paneId, p.tabId ?? "", p.tab, p.short ?? ""].map((x) => x.trim().toLowerCase()).filter(Boolean));
   const mine = cards
@@ -60,7 +61,7 @@ export function paneStack(p: StackPane, cards: StackCard[], stacks: StackDef[], 
 
 /** Category name for a stack: "💹 trading" for the first, "💹 trading 2" for the next overflow category. */
 export function stackCategoryName(s: Pick<StackDef, "emoji" | "name">, existing: number): string {
-  const base = `${s.emoji || pickUniqueEmoji({ name: s.name }, [])} ${s.name}`;
+  const base = `${s.emoji || pickUniqueEmoji({ name: s.name }, [])} ${stackLabel(s.name)}`;
   return (existing > 0 ? `${base} ${existing + 1}` : base).slice(0, 100);
 }
 

@@ -256,7 +256,7 @@ const execFileAsync = promisify(execFile);
 import { autoRetryDelay, classifyFailure, failureText, RetryLedger } from "./jobs/failcause.ts";
 import { backLink, excerpt, logExcerpt, HANDOFF_MENU_NAME, HANDOFF_PREFIX, handoffCard, handoffPrompt, sourceLogs } from "./jobs/handoff.ts";
 import { autoCheckQuietMs, CHECK_PREFIX, childProcs, formatCheck, waitReason } from "./jobs/diagnose.ts";
-import { CARD_ID_RE, defaultShortcutListen, SHORTCUT_PATH, shortcutConfigured, startShortcutServer, type CardDestroyResult } from "./security/shortcut.ts";
+import { CARD_ID_RE, defaultShortcutListen, SHORTCUT_ALIAS_PATH, SHORTCUT_PATH, shortcutConfigured, startShortcutServer, type CardDestroyResult } from "./security/shortcut.ts";
 import {
   reportServeBindState,
   runTailscaleServeStartupCheck,
@@ -959,7 +959,7 @@ const firstmate = new FirstmateSender({ log });
 
 /**
  * Outbound: privacy filter + split. Paste blocks go out as their own messages (only the fenced
- * block) with "Send to FIRSTMATE" + "Open FIRSTMATE in HEELER". `links` go on the last message.
+ * block) with "Send to Chief" + "Open FIRSTMATE in HEELER". `links` go on the last message.
  */
 /** 🔊 On-demand speech (owner 2026-10-31): answer text per message id, kept for the latest answers only. */
 const SPEAK_PREFIX = "speak:";
@@ -1203,7 +1203,7 @@ async function sendText(target: SendableChannels, text: string, links?: LinkButt
     for (const f of here) files.push(new AttachmentBuilder(f.path, { name: f.name }));
     const links = i === out.messages.length - 1 ? tail : [];
     const buttons = links.map((l) => new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel(l.label).setURL(l.url));
-    if (m.paste) buttons.unshift(new ButtonBuilder().setCustomId(SEND_BUTTON_ID).setStyle(ButtonStyle.Primary).setLabel("Send to FIRSTMATE"));
+    if (m.paste) buttons.unshift(new ButtonBuilder().setCustomId(SEND_BUTTON_ID).setStyle(ButtonStyle.Primary).setLabel("Send to Chief"));
     const components = buttons.length ? [new ActionRowBuilder<ButtonBuilder>().addComponents(buttons)] : [];
     if (i === out.messages.length - 1) for (const f of att.files.slice(0, Math.max(0, 10 - files.length - (audio && i === 0 ? 1 : 0)))) files.push(new AttachmentBuilder(f.path, { name: f.name }));
     const reply = i === 0 && replyTo ? { reply: { messageReference: replyTo.id, failIfNotExists: false } } : {};
@@ -1544,12 +1544,12 @@ async function authDropsTurn(msg: Message, text: string, authorId: string, reply
   }
   if (!note) {
     log(`auth-drops: message ${msg.id} lost (target ${to.channelId} unreachable)`);
-    await msg.reply({ content: "⚠️ I could not pass this on. Please write it in FIRSTMATE.", ...NO_PINGS }).catch(() => undefined);
+    await msg.reply({ content: "⚠️ I could not pass this on. Please write it in #chief.", ...NO_PINGS }).catch(() => undefined);
     return;
   }
   log(`auth-drops: owner message ${msg.id} (${attachments.length} attachment(s), voice ${voice.length}) → ${to.kind} ${to.channelId} via ${pick?.why ?? "no poster"}${pick?.poster.pane ? ` pane ${pick.poster.pane}` : ""}${pick?.poster.card ? ` card ${pick.poster.card}` : ""} (note ${note.id})`);
   void msg.react("📨").catch(() => undefined);
-  const ack = await msg.reply({ content: `📨 Sent to ${to.kind === "job" ? "the job that posted this sign-in" : "FIRSTMATE"}: ${channelMention(to.channelId)}`, ...QUIET }).catch(() => undefined);
+  const ack = await msg.reply({ content: `📨 Sent to ${to.kind === "job" ? "the job that posted this sign-in" : "Chief"}: ${channelMention(to.channelId)}`, ...QUIET }).catch(() => undefined);
   // The conversation stays with this poster: a reply to the owner's message or to the 📨 line goes the same way (review F4).
   authPosters.record([msg.id, ack?.id], to.kind === "job" ? (pick?.poster ?? {}) : {});
   if (shouldRecordOwnerPrompt({ authorId, ownerId: OWNER_ID, relayedOwner: true, text: safe.text, attachmentCount: attachments.length + (voice.length > 0 ? 1 : 0) })) {
@@ -1928,7 +1928,7 @@ async function handleAskDelete(i: ButtonInteraction): Promise<void> {
     return;
   }
   if (i.channelId === FIRSTMATE_CHANNEL_ID) {
-    await i.reply({ content: "FIRSTMATE keeps every message (owner 2026-11-22); nothing was deleted.", flags: MessageFlags.Ephemeral });
+    await i.reply({ content: "Chief keeps every message (owner 2026-11-22); nothing was deleted.", flags: MessageFlags.Ephemeral });
     return;
   }
   await i.deferUpdate();
@@ -2863,7 +2863,7 @@ async function attachmentText(url: string): Promise<string | null> {
   return t.length <= 60_000 ? t : null;
 }
 
-/** "Send to FIRSTMATE": owner only; delivered only when FIRSTMATE is idle and its input box is empty. */
+/** "Send to Chief": owner only; delivered only when FIRSTMATE is idle and its input box is empty. */
 async function handleSendButton(i: ButtonInteraction): Promise<void> {
   const ok = buttonAllowed({
     userId: i.user.id,
@@ -2893,7 +2893,7 @@ async function handleSendButton(i: ButtonInteraction): Promise<void> {
     return;
   }
   const r = firstmate.deliver(block, i.message.id); // re-checks idle + empty input right before sending
-  await i.editReply(r.ok ? `✅ Sent to FIRSTMATE (\`${r.id}\`).` : `${BUSY_TEXT}\n-# ${r.reason}`);
+  await i.editReply(r.ok ? `✅ Sent to Chief (\`${r.id}\`).` : `${BUSY_TEXT}\n-# ${r.reason}`);
 }
 
 /** Run herdr on a pane's host (rig: local; Mac: over SSH). Arguments are shell-quoted. */
@@ -6672,8 +6672,8 @@ queue.onFinished = finishHooks.done;
 // ─── FIRSTMATE clean channel (owner 2026-11-14, card fm-clean-channel; docs/designs/fm-clean-channel.md) ───
 const FM_CLEAN_DIR = join(STATE_DIR, "fm-clean");
 const FM_DELETED_PAGE = join(FM_DIR, "deleted", "index.html");
-const FM_DELETED_URL = DASHBOARD_BASE_URL ? `${DASHBOARD_BASE_URL.replace(/\/firstmate\/?$/, "").replace(/\/$/, "")}/firstmate/deleted/` : "";
-const FM_COPY_HEADER = `📨 **From FIRSTMATE**${FM_DELETED_URL ? ` · 🗂️ [Deleted messages](<${FM_DELETED_URL}>)` : ""}`;
+const FM_DELETED_URL = DASHBOARD_BASE_URL ? `${DASHBOARD_BASE_URL.replace(/\/(?:firstmate|chief)\/?$/, "").replace(/\/$/, "")}/firstmate/deleted/` : "";
+const FM_COPY_HEADER = `📨 **From Chief**${FM_DELETED_URL ? ` · 🗂️ [Deleted messages](<${FM_DELETED_URL}>)` : ""}`;
 const FM_REROUTE = "fmclean:reroute:";
 const FM_REROUTE_PICK = "fmclean:rr:";
 /** Owner messages whose routing failed (judge outage): never tracked, never deleted. */
@@ -6708,7 +6708,7 @@ async function fmJudgeFailed(msg: Message, why: string): Promise<void> {
   fmCleaner?.track({ id: msg.id, kind: "owner-local", state: "held", held: "judge-failed", channelId: msg.channelId, pairId: msg.id });
   const now = Date.now();
   // Card router-judge-timeout: worded as the action taken, not as a failure.
-  const text = (n: number) => `🔔 Kept ${n === 1 ? "in FIRSTMATE" : `${n} messages in FIRSTMATE`}; answering here (router ${why.slice(0, 120)}). Nothing is deleted.`;
+  const text = (n: number) => `🔔 Kept ${n === 1 ? "in #chief" : `${n} messages in #chief`}; answering here (router ${why.slice(0, 120)}). Nothing is deleted.`;
   if (fmJudgeAlert && now - fmJudgeAlert.at < 30 * 60_000) {
     fmJudgeAlert.count++;
     fmJudgeAlert.at = now;
@@ -6734,7 +6734,7 @@ async function fmSetCard(card: CardRef, url: string): Promise<boolean> {
     (e: Error) => (log(`fm-clean: fm ${args.join(" ")}: ${e.message.slice(0, 200)}`), false),
   );
 }
-/** The 📁 FIRSTMATE archive thread (find or create; id kept in fm-clean/archive-thread.txt). */
+/** The 📁 Chief archive thread (find or create; id kept in fm-clean/archive-thread.txt). */
 async function fmArchiveThread(): Promise<ThreadChannel | null> {
   const ch = FIRSTMATE_CHANNEL_ID ? await client.channels.fetch(FIRSTMATE_CHANNEL_ID).catch(() => null) : null;
   if (!ch || ch.type !== ChannelType.GuildText) return null;
@@ -6747,7 +6747,7 @@ async function fmArchiveThread(): Promise<ThreadChannel | null> {
       return t;
     }
   }
-  const t = await ch.threads.create({ name: "📁 FIRSTMATE archive", autoArchiveDuration: 10080, reason: "FIRSTMATE clean channel (card fm-clean-channel)" }).catch((e: Error) => (log(`fm-clean: archive thread: ${e.message}`), null));
+  const t = await ch.threads.create({ name: "📁 Chief archive", autoArchiveDuration: 10080, reason: "FIRSTMATE clean channel (card fm-clean-channel)" }).catch((e: Error) => (log(`fm-clean: archive thread: ${e.message}`), null));
   if (t) {
     mkdirSync(FM_CLEAN_DIR, { recursive: true, mode: 0o700 });
     writeFileSync(file, t.id);
@@ -6772,7 +6772,7 @@ async function fmArchive(group: FmEntry[]): Promise<{ copyUrl: string; copyId: s
       log(`fm-clean: archive: message ${e.id} has content a copy cannot carry; pair kept`);
       return null;
     }
-    const who = m.author.id === client.user?.id ? "FIRSTMATE" : "Owner";
+    const who = m.author.id === client.user?.id ? "Chief" : "Owner";
     const header = `${who === "Owner" ? "🗣️" : "💡"} **${who}** · <t:${Math.floor(m.createdTimestamp / 1000)}:f>`;
     const r = await postCopy(t, { header, body: m.content, files: fmFiles(m), extras: fmExtras(m), storeDir: join(FM_CLEAN_DIR, "files", m.id) }).catch((err: Error) => (log(`fm-clean: archive copy ${m.id}: ${err.message}`), null));
     if (!r || !r.check.ok) {
@@ -6888,7 +6888,7 @@ function fmTrackRouted(msg: Message, s: StackDef, copy: Message, copyUrl: string
   if (!fmCleaner || msg.channelId !== FIRSTMATE_CHANNEL_ID || !check || msg.createdTimestamp < FM_SINCE) return;
   fmCleaner.track({ id: msg.id, kind: "owner-routed", channelId: msg.channelId, stack: s.name, title: routedTitle(body ?? msg.content, 300), copyUrl, copyId: copy.id, copyOk: check.ok, ...(noteId ? { noteId } : {}), ...(copyPartIds?.length ? { copyPartIds } : {}), replyTo: msg.reference?.messageId, ...(received ? { jobState: "running" as const } : {}), ...(check.ok ? {} : { state: "held" as const, held: check.reason }) });
   if (noteId) fmCleaner.track({ id: noteId, kind: "route-note", channelId: msg.channelId, stack: s.name, copyId: copy.id, copyUrl, ...(received ? { jobState: "done" as const } : {}) });
-  if (!check.ok) fmAlert(`Your message stays in FIRSTMATE: its copy is incomplete (${check.reason}). Copy: ${copyUrl}`);
+  if (!check.ok) fmAlert(`Your message stays in #chief: its copy is incomplete (${check.reason}). Copy: ${copyUrl}`);
 }
 /**
  * "↩️ wrong stack" (owner rule 8, G12): owner picks another stack; a waiting job is cancelled, a running new job must
@@ -7309,7 +7309,7 @@ async function forwardToJob(msg: Message, s: StackDef, job: OpenJob, by: string,
     if (clean) {
       made = await postCopy(ch, { header: FM_COPY_HEADER, body, files: fmFiles(msg), extras: fmExtras(msg), storeDir: join(FM_CLEAN_DIR, "files", msg.id) });
       copy = own(made.canonical);
-    } else copy = own(await ch.send({ content: `📨 **From FIRSTMATE** · [source](<${msg.url}>)\n${(body.length > 1800 ? `${body.slice(0, 1800)}…` : body) || "(attachment)"}`, ...QUIET }));
+    } else copy = own(await ch.send({ content: `📨 **From Chief** · [source](<${msg.url}>)\n${(body.length > 1800 ? `${body.slice(0, 1800)}…` : body) || "(attachment)"}`, ...QUIET }));
   } catch (e) {
     log(`router: forward to job ${job.id} failed: ${(e as Error).message}`);
     return false;
@@ -7883,7 +7883,7 @@ client.on(Events.MessageCreate, (msg) => {
               attachments: ev.attachments.map((a) => a.name),
               ...(isolatedTag(models.resolveOverride(modelOverrides, FIRSTMATE_CHANNEL_ID, null)) ? { noSummarize: true } : {}),
               destChannelId: FIRSTMATE_CHANNEL_ID,
-              destChannelName: promptChannelName(FIRSTMATE_CHANNEL_ID, "👷-firstmate"),
+              destChannelName: promptChannelName(FIRSTMATE_CHANNEL_ID, "👷-chief"),
               destUrl: ev.movedMsg.url,
             },
             true,
@@ -7900,7 +7900,7 @@ client.on(Events.MessageCreate, (msg) => {
       },
     ).catch((e) => {
       log(`master-queue-forward error: ${(e as Error).message}`);
-      void msg.reply({ content: `⚠️ I hit an error moving this message to FIRSTMATE: ${(e as Error).message.slice(0, 300)}. Please send it in FIRSTMATE.`, ...NO_PINGS }).catch(() => {});
+      void msg.reply({ content: `⚠️ I hit an error moving this message to #chief: ${(e as Error).message.slice(0, 300)}. Please send it in #chief.`, ...NO_PINGS }).catch(() => {});
     });
     return;
   }
@@ -8128,7 +8128,7 @@ function sessionCtxFor(channel: Interaction["channel"], channelId: string): Sess
     // Mirrored Herdr channels: turns may continue the pane's own session file, and FIRSTMATE must never be
     // compacted/cleared/branched from here. Only read-only views work (WRITE_ACTIONS are refused).
     const c = ctx(sideSessionKey(m, threadId), m.cwd && existsSync(m.cwd) ? m.cwd : join(homedir(), "Github"));
-    return { ...c, protectedReason: `#${m.name} mirrors a Herdr pane${c.key === FIRSTMATE_SESSION.key ? " (FIRSTMATE)" : ""}. Only read-only views work here; change that session in the pane itself.` };
+    return { ...c, protectedReason: `#${m.name} mirrors a Herdr pane${c.key === FIRSTMATE_SESSION.key ? " (Chief)" : ""}. Only read-only views work here; change that session in the pane itself.` };
   }
   const isDM = channel.type === ChannelType.DM;
   const info = { authorId: OWNER_ID, authorIsBot: false, guildId: isDM ? null : GUILD_ID, channelId, isDM, isThread, parentId };
@@ -8288,7 +8288,7 @@ async function hardPause(why: string): Promise<void> {
     const r = await pauseall.pause({ reason: why, kind: "all", herdr: rigHerdr, fm: fmRun, tracker: trackerCards, stateFile: PAUSE_STATE });
     log(`pause-all: ${JSON.stringify(r)}`);
     const left = trackerCards().filter((c) => c.s === "running").length;
-    await postFirstmate(`⏸️ ${pauseall.pauseSummary(r, "Pause all")} Bot jobs stopped: ${botStopped}. Cards still running: ${left}${left ? " (FIRSTMATE's own)" : ""}. ▶️ Resume all restarts them.`);
+    await postFirstmate(`⏸️ ${pauseall.pauseSummary(r, "Pause all")} Bot jobs stopped: ${botStopped}. Cards still running: ${left}${left ? " (Chief's own)" : ""}. ▶️ Resume all restarts them.`);
   } catch (e) {
     log(`pause-all failed: ${(e as Error).message}`);
     await postFirstmate(`❌ Pause all: the flag is set (no new jobs), but interrupting panes failed: ${(e as Error).message.slice(0, 300)}`);
@@ -8347,7 +8347,7 @@ async function ibkrYield(text: string): Promise<void> {
     const r = await pauseall.pause({ reason: "yield to owner IBKR request", kind: "yield", herdr: rigHerdr, fm: fmRun, tracker: trackerCards, stateFile: YIELD_STATE, cards: (c) => !pauseall.isTradingCard(c), dryRun, verifyMs: dryRun ? 0 : 60_000 });
     log(`ibkr-yield${dryRun ? " (dry run)" : ""}: ${JSON.stringify({ ...r, botYielded, yieldableBotJobs: yieldSel.yieldable.length })}`);
     if (dryRun) await postFirstmate(`🧪 IBKR priority (dry run): would pause ${r.cards.length} non-trading card(s) (${r.cards.join(", ") || "none"}), Esc ${r.panes.length} pane(s), and yield ${yieldSel.yieldable.length} bot job(s). Nothing was changed; no order is placed.`);
-    else if (r.cards.length || r.panes.length || botYielded) await postFirstmate(`🚦 IBKR priority: ${pauseall.pauseSummary(r, "non-trading jobs yielded")}${botYielded ? ` Bot jobs yielded: ${botYielded}.` : ""} They continue a few minutes after FIRSTMATE is idle.`);
+    else if (r.cards.length || r.panes.length || botYielded) await postFirstmate(`🚦 IBKR priority: ${pauseall.pauseSummary(r, "non-trading jobs yielded")}${botYielded ? ` Bot jobs yielded: ${botYielded}.` : ""} They continue a few minutes after Chief is idle.`);
   } catch (e) {
     log(`ibkr-yield failed: ${(e as Error).message}`);
   } finally {
@@ -9202,7 +9202,7 @@ if (shortcutConfigured()) {
               at: note.createdTimestamp || Date.now(),
               origin: "shortcut",
               sourceChannelId: target.id,
-              sourceChannelName: promptChannelName(target.id, "👷-firstmate"),
+              sourceChannelName: promptChannelName(target.id, "👷-chief"),
               sourceUrl: note.url,
               text,
               voice: Boolean(voice),
@@ -9217,10 +9217,10 @@ if (shortcutConfigured()) {
         return { position: busy ? waitingFor(target.id).length + 1 : 1 };
       },
     }, scListen);
-    expectedServeMounts.push({ mount: SHORTCUT_PATH, socketPath: scListen.unix });
+    for (const mount of [SHORTCUT_PATH, SHORTCUT_ALIAS_PATH]) expectedServeMounts.push({ mount, socketPath: scListen.unix });
     log(`shortcut listening on ${serveEndpointLabel(scListen, scServer)}`);
   } catch (e) {
-    serveBindFailures.push(SHORTCUT_PATH);
+    serveBindFailures.push(SHORTCUT_PATH, SHORTCUT_ALIAS_PATH);
     log(`shortcut server not started: ${(e as Error).message}`); // the bot keeps running without it
   }
 }

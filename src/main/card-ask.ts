@@ -252,7 +252,7 @@ export function buildCardAskPayload(
     options = [
       {
         label: "Let it run on the rig",  // no "yes"/"allow" word: fm-autogrind reads those as a release of a service profile
-        description: "FIRSTMATE starts the job and it may change files on the rig.",
+        description: "Chief starts the job and it may change files on the rig.",
       },
       {
         label: "Do only the safe part",
@@ -272,7 +272,7 @@ export function buildCardAskPayload(
     options = [
       {
         label: "Approve & unblock in Discord",
-        description: "Record owner approval and tell FIRSTMATE how to proceed.",
+        description: "Record owner approval and tell Chief how to proceed.",
       },
       {
         label: "Re-scope to remove gate",
@@ -290,7 +290,7 @@ export function buildCardAskPayload(
       `Current hold (\`${wall}\`): ${cleanReason}${windowNote}.${hitLine}\n` +
       `Choose the next step:`;
     options = [
-      { label: "Unblock & start it", description: "Clear the hold and let FIRSTMATE start this card." },
+      { label: "Unblock & start it", description: "Clear the hold and let Chief start this card." },
       { label: "Re-scope / adjust task", description: "Update the card scope or task before starting." },
       { label: "Keep it parked", description: "Leave the card parked for later." },
       { label: "Drop the card", description: "Close/destroy this card if no longer needed." },

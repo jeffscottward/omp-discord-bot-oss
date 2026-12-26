@@ -1,7 +1,7 @@
 {
-  "name": "FIRSTMATE",
-  "short_name": "FIRSTMATE",
-  "description": "FIRSTMATE tracker: requests, jobs, open questions, decisions and reports.",
+  "name": "Chief",
+  "short_name": "Chief",
+  "description": "Chief tracker: requests, jobs, open questions, decisions and reports.",
   "id": "./",
   "start_url": "./",
   "scope": "./",

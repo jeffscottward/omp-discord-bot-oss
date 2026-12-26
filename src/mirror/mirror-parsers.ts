@@ -4,6 +4,7 @@
  * Extracted from `src/mirror.ts`. All public symbols remain re-exported from `src/mirror.ts`.
  */
 import { spawn } from "node:child_process";
+import { isChiefName } from "../core/chief.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { FIRSTMATE_SESSION } from "../config.ts";
@@ -44,7 +45,7 @@ export function sh(ssh: string | null, script: string, timeoutMs = 15_000): Prom
  * First keyword match wins; the machine emoji is the fallback. Display only: entries keep the plain slug.
  */
 const TOPIC_EMOJI: [RegExp, string][] = [
-  [/firstmate/, "👷‍♂️"], [/fxplex/, "🛠️"], [/reel|insta/, "📱"], [/kb-|knowledge/, "📚"], [/vertex|roboquant|backtest|quant/, "📊"],
+  [/firstmate|(?:^|-)chief$/, "👷‍♂️"], [/fxplex/, "🛠️"], [/reel|insta/, "📱"], [/kb-|knowledge/, "📚"], [/vertex|roboquant|backtest|quant/, "📊"],
   [/reentry|ibkr|leaps|rally|trading|kobeissi|market/, "💹"], [/example-org|real-estate|student-loan/, "🏠"],
   [/inception|film|movie|debate/, "🎬"], [/local-omp|local-model/, "🧠"], [/self-healing|harness|bot|omp/, "🧰"], [/game|halo|goldeneye/, "🎮"],
 ];
@@ -483,5 +484,5 @@ const GITHUB = join(homedir(), "Github");
 /** Side session for a mirrored channel: FIRSTMATE keeps its dedicated session; threads get their own. */
 export function sideSessionKey(e: MirrorEntry, threadId: string | null): string {
   if (threadId) return threadId;
-  return e.machine === "rig" && e.tab === "FIRSTMATE" ? FIRSTMATE_SESSION.key : `side-${e.channelId}`;
+  return e.machine === "rig" && isChiefName(e.tab) ? FIRSTMATE_SESSION.key : `side-${e.channelId}`;
 }

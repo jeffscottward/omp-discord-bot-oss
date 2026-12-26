@@ -681,7 +681,7 @@ SPINNER = re.compile("[\u2801-\u28ff]")  # OMP's braille spinner in the terminal
 
 OPEN_OK = {"done", "backlog"}  # card states that do not hold a tab
 
-KEEP_LABELS = {"firstmate"}
+KEEP_LABELS = {"firstmate", "chief"}
 
 def _norm(s, *, deps):
     return (s or "").strip().lower()

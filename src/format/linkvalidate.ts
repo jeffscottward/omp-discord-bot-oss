@@ -148,9 +148,9 @@ export function resolveLocalReportPath(url: string, reportsRoot?: string): Resol
   }
 
   // Dynamic routes served by firstmate-front.service (front.mjs:8791), checked after containment.
-  const firstmateRoot = resolve(root, "firstmate");
-  if (target === firstmateRoot || target.startsWith(`${firstmateRoot}${sep}`)) {
-    return { kind: "dynamic" };
+  for (const name of ["firstmate", "chief"]) {
+    const app = resolve(root, name);
+    if (target === app || target.startsWith(`${app}${sep}`)) return { kind: "dynamic" };
   }
   return { kind: "file", path: target };
 }

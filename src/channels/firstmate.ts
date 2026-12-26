@@ -7,17 +7,17 @@
 //      only: status bar + editor), checked in memory, never logged or posted. Anything that does
 //      not match the known empty-editor layout is refused.
 // Both are checked when the button is pressed and again immediately before `herdr agent prompt`.
-// Only the configured FIRSTMATE pane (tab label FIRSTMATE, omp agent) is ever a target.
+// Only the configured FIRSTMATE pane (tab label CHIEF or FIRSTMATE, omp agent) is ever a target.
 import { spawnSync } from "node:child_process";
+import { isChiefName } from "../core/chief.ts";
 import { appendFileSync, closeSync, fstatSync, mkdirSync, openSync, readSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { STATE_DIR } from "../config.ts";
 
 export const FIRSTMATE_PANE = process.env.OMP_BOT_FIRSTMATE_PANE ?? "wB:p3D";
-export const FIRSTMATE_TAB_LABEL = "FIRSTMATE";
 export const SEND_BUTTON_ID = "fm-send";
-export const BUSY_TEXT = "FIRSTMATE is busy or you are typing — try again";
+export const BUSY_TEXT = "Chief is busy or you are typing — try again";
 export const SENT_LABEL = "[Sent from Discord by the owner via button]";
 const DELIVERY_LOG = join(STATE_DIR, "firstmate-deliveries.jsonl");
 const SESSIONS_ROOT = join(homedir(), ".omp", "agent", "sessions");
@@ -34,9 +34,9 @@ export function parseAgentPane(raw: string, pane: string): { ok: true; sessionFi
   try {
     a = JSON.parse(raw).result.agent;
   } catch {
-    return { ok: false, reason: "FIRSTMATE pane not found" };
+    return { ok: false, reason: "Chief pane not found" };
   }
-  if (a?.pane_id !== pane || a.agent !== "omp") return { ok: false, reason: "FIRSTMATE pane is not an omp agent" };
+  if (a?.pane_id !== pane || a.agent !== "omp") return { ok: false, reason: "Chief pane is not an omp agent" };
   const s = a.agent_session as { kind?: string; value?: unknown } | undefined;
   if (s?.kind !== "path" || typeof s.value !== "string" || !s.value.endsWith(".jsonl") || !s.value.startsWith(`${SESSIONS_ROOT}/`))
     return { ok: false, reason: "no session file" };
@@ -51,10 +51,10 @@ export function agentState(raw: string, pane: string): { ok: true; sessionFile: 
   return { ok: true, sessionFile: p.sessionFile, tabId: p.tabId };
 }
 
-/** `herdr tab get <tab>` → true when it is the FIRSTMATE tab. */
+/** `herdr tab get <tab>` → true when it is the main tab ("CHIEF", or the older "FIRSTMATE"). */
 export function isFirstmateTab(raw: string): boolean {
   try {
-    return JSON.parse(raw).result.tab.label === FIRSTMATE_TAB_LABEL;
+    return isChiefName(JSON.parse(raw).result.tab.label);
   } catch {
     return false;
   }
@@ -299,7 +299,7 @@ export class FirstmateSender {
   check(): Check {
     const st = agentState(this.herdr(["agent", "get", this.pane]).out, this.pane);
     if (!st.ok) return st;
-    if (!isFirstmateTab(this.herdr(["tab", "get", st.tabId]).out)) return { ok: false, reason: "pane is not in the FIRSTMATE tab" };
+    if (!isFirstmateTab(this.herdr(["tab", "get", st.tabId]).out)) return { ok: false, reason: "pane is not in the Chief tab" };
     const tail = this.tail(st.sessionFile);
     if (tail === null) return { ok: false, reason: "session unreadable" };
     const idle = sessionIdle(tail);

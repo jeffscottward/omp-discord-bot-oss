@@ -261,14 +261,14 @@ is public.
    ```sh
    sudo tailscale set --operator=$USER   # once, so non-unix serve routes work without sudo
    tailscale serve --bg --set-path /reports   http://127.0.0.1:8790
-   sudo tailscale serve --bg --set-path /firstmate unix:/run/user/$(id -u)/omp-discord-bot/shortcut.sock
+   sudo tailscale serve --bg --set-path /chief unix:/run/user/$(id -u)/omp-discord-bot/shortcut.sock
    sudo tailscale serve --bg --set-path /secret-drop unix:/run/user/$(id -u)/omp-discord-bot/secret-drop.sock
    tailscale serve --bg --set-path /reminders-inbox http://127.0.0.1:47830   # only with the reminders inbox
    tailscale serve status
    ```
 
    - `/reports` → report pages and the dashboard (`REPORTS_PORT`, default 8790; folder `REPORTS_WEB_DIR`).
-   - `/firstmate` → the Shortcut and trace-page card-start endpoint in the bot (mode `0600` Unix socket under `/run/user/$(id -u)/omp-discord-bot/shortcut.sock`, hidden from `bwrap` sandboxes; `unix:` targets require root in `tailscale serve`).
+   - `/chief` (and the older `/firstmate`) → the Shortcut and trace-page card-start endpoint in the bot (mode `0600` Unix socket under `/run/user/$(id -u)/omp-discord-bot/shortcut.sock`, hidden from `bwrap` sandboxes; `unix:` targets require root in `tailscale serve`).
    - `/secret-drop` → one-time secret paste forms (`unix:/run/user/$(id -u)/omp-discord-bot/secret-drop.sock`).
 4. Set `kit.env` `FM_DASHBOARD_URL=https://<YOUR_TAILNET_HOST>/reports/firstmate/` and `config.json`
    `dashboardUrl` to the same URL. Restart through `scripts/restart-when-idle.sh`.
@@ -301,18 +301,18 @@ starts a run.
    The second line writes your own tailnet login. The endpoint refuses every other login, and it refuses all
    requests when this file is missing. On first setup (when `shortcut-key` did not exist at boot), restart the bot
    with `scripts/restart-when-idle.sh` so `startShortcutServer` binds its Unix socket.
-2. On the iPhone, open the printed setup link (`https://<YOUR_TAILNET_HOST>/firstmate/setup/<NONCE>`) within 12 h. The page works **once**.
+2. On the iPhone, open the printed setup link (`https://<YOUR_TAILNET_HOST>/chief/setup/<NONCE>`) within 12 h. The page works **once**.
    Tap **Copy key**.
 3. Shortcuts app → **+** → build these actions:
    1. **Dictate Text** (or **Ask for Input** → Text). Optional: Stop Listening **After Pause**.
    2. **Get Contents of URL**
-      - URL: `https://<YOUR_TAILNET_HOST>/firstmate`
+      - URL: `https://<YOUR_TAILNET_HOST>/chief`
       - Method: **POST**
       - Headers: `Authorization` = `Bearer <KEY>` (one space after `Bearer`)
       - Request Body: **JSON**, key `text` = **Dictated Text**
    3. **Get Dictionary Value**: key `message` from **Contents of URL**.
    4. **Show Notification** with the **Dictionary Value**.
-4. Name it **Firstmate**. Add it to the home screen, a widget or the Action Button, or say "Hey Siri, Firstmate".
+4. Name it **Chief**. Add it to the home screen, a widget or the Action Button, or say "Hey Siri, Chief".
 5. **Voice note instead of dictation** (better transcription, needs §10): replace action 1 with **Record Audio**
    (Audio Quality **Normal**, Start Recording **Immediately**, Finish Recording **On Tap**). In action 2, set
    Request Body to **File** and pick **Recorded Audio**.

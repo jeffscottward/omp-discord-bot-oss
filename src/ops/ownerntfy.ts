@@ -25,7 +25,7 @@ const DEFAULT_TABS: Record<OwnerKind, string> = {
 const CREDENTIAL_PARAM_RE =
   /(?:token|secret|pass(?:word|wd)?|pwd|credential|sig(?:nature)?|key|auth|code|cookie|session|jwt)/i;
 const CREDENTIAL_PATH_RE =
-  /\/(?:secret-drop|firstmate\/setup)\/[A-Za-z0-9_-]+|\/api(?:\/v\d+)?\/webhooks\/\d+\/[\w.-]+/i;
+  /\/(?:secret-drop|(?:firstmate|chief)\/setup)\/[A-Za-z0-9_-]+|\/api(?:\/v\d+)?\/webhooks\/\d+\/[\w.-]+/i;
 
 const LABEL_END = "[\"'`*_]{0,6}\\s*(?::|=|is\\b)";
 /** A label after an auth word (`Bearer token: x`, `basic verification code = x`). */
@@ -343,7 +343,7 @@ export function ownerNtfy(key: string, kind: OwnerKind, summary: string, action:
     if (!claimKey(key, deps.file)) return false;
     // fm-needs-ntfy skips a card whose q is a message the bot already pushed (one push per item).
     if (action) claimKey(`url:${action}`, deps.file);
-    const workspace = deps.workspace ?? "FIRSTMATE";
+    const workspace = deps.workspace ?? "Chief";
     const tab = deps.tab ?? DEFAULT_TABS[kind];
     const args = [
       "--kind",

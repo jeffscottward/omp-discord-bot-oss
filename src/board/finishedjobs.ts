@@ -267,7 +267,7 @@ function classifyLink(url: string): DeliverableKind {
   const lower = url.toLowerCase();
   if (/\/pull\/\d+|\/-\/merge_requests\/\d+|\/pr\/\d+/i.test(lower)) return "pr";
   if (
-    (/\/reports\//i.test(lower) && !/\/reports\/firstmate(?:\/?(?:[?#]|$))/i.test(lower)) ||
+    (/\/reports\//i.test(lower) && !/\/reports\/(?:firstmate|chief)(?:\/?(?:[?#]|$))/i.test(lower)) ||
     /\.(?:pdf|html)(?:[?#]|$)/i.test(lower)
   ) {
     return "report";
@@ -812,7 +812,7 @@ export function formatFinishedJobNtfy(card: FinishedJobCardLike, opts: FormatFin
 
   return {
     cardId: card.id,
-    workspace: "FIRSTMATE",
+    workspace: "Chief",
     tab,
     summary,
     action,
@@ -828,7 +828,7 @@ export function sendFinishedJobNtfy(payload: FinishedJobNtfyPayload, opts: SendF
   if (process.env.NODE_ENV === "test" && !opts.run && !opts.bin) return false;
   try {
     // Enforce omp-notify FIELD_LIMITS & flag safety at the CLI boundary even for direct callers.
-    const workspace = sanitizeCliLabel(payload.workspace, 80, "FIRSTMATE");
+    const workspace = sanitizeCliLabel(payload.workspace, 80, "Chief");
     const tab = sanitizeCliLabel(payload.tab, 80, "Finished jobs");
     const summaryCand = neutralizeCliFlagPrefix(cleanSummary(stripDualCleanProse(redactSecrets(payload.summary)), 1200));
     const summary = hasVisibleText(summaryCand) ? summaryCand : "Job finished";

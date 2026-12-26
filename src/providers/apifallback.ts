@@ -60,7 +60,7 @@ export async function checkApiFallback(c: FallbackCheck): Promise<boolean> {
       "input",
       "Claude limit reached: switched to OpenRouter API\n\n- Model: Opus 5.5 (billed per token)\n- Action: Watch spend until subscription resets",
       "Check usage and spend in Discord.",
-      { file: c.stateFile, log: c.log, workspace: "FIRSTMATE", tab: "API fallback" },
+      { file: c.stateFile, log: c.log, workspace: "Chief", tab: "API fallback" },
     );
 
     return true;

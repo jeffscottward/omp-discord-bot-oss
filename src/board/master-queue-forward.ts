@@ -185,7 +185,7 @@ export async function forwardMasterQueueMessage(
   if (!fm) {
     await msg
       .reply({
-        content: "⚠️ Could not move your message to FIRSTMATE (channel unreachable). Your original message was kept here.",
+        content: "⚠️ Could not move your message to #chief (channel unreachable). Your original message was kept here.",
         allowedMentions: { parse: [] },
       })
       .catch(() => undefined);
@@ -210,7 +210,7 @@ export async function forwardMasterQueueMessage(
     deps.log(`master-queue-forward: repost failed for ${msg.id}: ${errMsg}`);
     await msg
       .reply({
-        content: `⚠️ Could not move your message to FIRSTMATE (${errMsg.slice(0, 150)}). Your original message was kept here.`,
+        content: `⚠️ Could not move your message to #chief (${errMsg.slice(0, 150)}). Your original message was kept here.`,
         allowedMentions: { parse: [] },
       })
       .catch(() => undefined);
@@ -291,7 +291,7 @@ export async function forwardMasterQueueMessage(
     deps.log(`master-queue-forward: route failed for ${movedMsg.id}: ${errMsg}`);
     await movedMsg
       .reply({
-        content: `⚠️ I moved this message to FIRSTMATE, but hit an error handling it: ${errMsg.slice(0, 300)}. Please send it again.`,
+        content: `⚠️ I moved this message to #chief, but hit an error handling it: ${errMsg.slice(0, 300)}. Please send it again.`,
         allowedMentions: { parse: [] },
       })
       .catch(() => undefined);

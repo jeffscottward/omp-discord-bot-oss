@@ -489,7 +489,7 @@ describe("finished-job ntfy notifications (card ntfy-on-job-finish)", () => {
       stackName: "discord",
     });
 
-    expect(payload.workspace).toBe("FIRSTMATE");
+    expect(payload.workspace).toBe("Chief");
     expect(payload.tab).toBe("discord");
     expect(payload.action).toBe(postUrl);
     expect(payload.summary).toContain("Send ntfy push on job finish");
@@ -679,7 +679,7 @@ describe("finished-job ntfy notifications (card ntfy-on-job-finish)", () => {
     );
     expect(captured).toHaveLength(2);
     const args = captured[0]!;
-    expect(args[args.indexOf("--workspace") + 1]).toBe("FIRSTMATE");
+    expect(args[args.indexOf("--workspace") + 1]).toBe("Chief");
     expect(args[args.indexOf("--tab") + 1]).toBe("dry-run");
     expect(args[args.indexOf("--summary") + 1]).not.toMatch(/^--/);
     expect(args[args.indexOf("--summary") + 1]).not.toContain("directCallerSecret");
@@ -772,7 +772,7 @@ describe("finished-job ntfy notifications (card ntfy-on-job-finish)", () => {
     );
     expect(captured).toHaveLength(2);
     const ignArgs = captured[1]!;
-    expect(ignArgs[ignArgs.indexOf("--workspace") + 1]).toBe("FIRSTMATE");
+    expect(ignArgs[ignArgs.indexOf("--workspace") + 1]).toBe("Chief");
     expect(ignArgs[ignArgs.indexOf("--tab") + 1]).toBe("Finished jobs");
     expect(ignArgs[ignArgs.indexOf("--summary") + 1]).toBe("Job finished");
     expect(ignArgs[ignArgs.indexOf("--action") + 1]).toBe("Open ✅-finished-jobs in Discord");
@@ -1028,7 +1028,7 @@ describe("finished-job ntfy notifications (card ntfy-on-job-finish)", () => {
     expect(ntfyCalls).toHaveLength(1);
     expect(ntfyCalls[0]).toEqual({
       cardId: "live-1",
-      workspace: "FIRSTMATE",
+      workspace: "Chief",
       tab: "discord",
       summary: "Live job\n\n- Stack: 💬 discord\n- Result: Shipped clean ntfy alerts for finished jobs.",
       action: "https://discord.com/channels/1450000000012582912/1450000001648361472/1450000001656750080",

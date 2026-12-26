@@ -8,7 +8,7 @@ const TAB2F = {needs:"waiting", open:"open", progress:"partial", scheduled:"sche
 const F2TAB = Object.fromEntries(Object.entries(TAB2F).map(([k, v]) => [v, k]));
 const KIND = {html:"🌐 Page", pdf:"📕 PDF", audio:"🎧 Audio", video:"🎬 Video", md:"📝 Notes"};
 const $ = id => document.getElementById(id);
-const m0 = location.pathname.match(/^(.*)\/firstmate\//);
+const m0 = location.pathname.match(/^(.*)\/(?:firstmate|chief)\//);
 const BASE = m0 ? m0[1] : "";               // "/reports" through tailscale serve, "" on 127.0.0.1:8790
 const ROOT = location.origin + BASE + "/";
 let STARTN = 0, FORCEN = 0, D = null, R = [], C = {}, RUN = null, PRS = {}, AUD = {flow: {}, owner: {}}, raw = "", tab = "items", f = "all", rk = "all", rf = "all", openDone = false, openIdle = false;
@@ -37,7 +37,7 @@ function hrefOf(p) {
   if (/^[a-z][a-z0-9+.-]*:/i.test(p) || p.startsWith("/")) return p;
   return BASE + "/" + p;
 }
-function internal(p) { const h = hrefOf(p); if (!h) return false; try { const u = new URL(h, location.href); return u.origin === location.origin && (u.pathname + "/").startsWith(BASE + "/") && !/\/firstmate\/(index\.html)?$/.test(u.pathname); } catch (e) { return false; } }
+function internal(p) { const h = hrefOf(p); if (!h) return false; try { const u = new URL(h, location.href); return u.origin === location.origin && (u.pathname + "/").startsWith(BASE + "/") && !/\/(?:firstmate|chief)\/(index\.html)?$/.test(u.pathname); } catch (e) { return false; } }
 function kindOf(p) { const x = (p.split(/[?#]/)[0].match(/\.([a-z0-9]+)$/i) || [])[1]; return x ? ({pdf:"pdf", mp3:"audio", m4a:"audio", wav:"audio", ogg:"audio", mp4:"video", webm:"video", md:"md", txt:"md", html:"html", png:"img", jpg:"img", jpeg:"img", gif:"img", webp:"img", svg:"img"}[x.toLowerCase()] || "html") : "html"; }
 function relKey(p) { const h = hrefOf(p); try { return new URL(h, location.href).pathname.slice(BASE.length + 1).replace(/index\.html$/, ""); } catch (e) { return p; } }
 
@@ -74,7 +74,7 @@ const MSGQ = /^https:\/\/discord\.com\/channels\/\d+\/\d+\/(\d+)$/;
 const liveQ = i => { const m = MSGQ.exec(i.q || ""); return !!m && !!NS && (NS.has(m[1]) || Date.now() - changedMs(i) < 180e3); }; // 3 min: a new menu reaches the list on the bot's next refresh
 // Card needsyou-stale-answered (2026-11-26): the receipt src must be a live owner step (like liveQ), and a receipt whose
 // step is for FIRSTMATE/agents or whose owner answer is already recorded is an agent step, never "Needs you".
-const AGENT_STEP = /🧾 Receipt blocked(?: \([^)\n]*\))?:\s*(?:Needs|For) FIRSTMATE\b(?![\s\S]*🧾 Receipt blocked)/i;
+const AGENT_STEP = /🧾 Receipt blocked(?: \([^)\n]*\))?:\s*(?:Needs|For) (?:FIRSTMATE\b|Chief(?=\s*(?:[:.,;(\[]|to\b|$)|[^\S\n]*\n|\s+[-–—]\s|\s+review\b))(?![\s\S]*🧾 Receipt blocked)/i;
 const receiptSrc = i => { const b = [].concat(i.blockedBy || []), m = MSGQ.exec(i.src || ""); return !!m && !!NS && NS.has(m[1]) && String(i.n || "").includes("🧾 Receipt blocked") && !AGENT_STEP.test(String(i.n || "")) && !i.ext && !b.some(x => /^(ext|time):/i.test(String(x))); };
 // kit/dashboard/tests/state-semantics-e2e.cjs keeps a copy of the live-menu rule below (needsOwner with NS): change both.
 // Card needsyou-catch-all-questions (owner 2026-12-23): NR = the list the bot shows on Needs you (needsteps.json rows). It wins
@@ -1116,7 +1116,7 @@ function draw() {
   setText($("t-items"), "📋 Items" + (D ? " " + D.items.length : "")); setText($("t-reports"), "📚 Reports " + R.length);
   if (D) {
     const need = D.items.filter(needsOwner).length + stepRows().length, nb = $("need");
-    nb.hidden = !need; setText(nb, "✍️ " + need + " need you"); const dt = (need ? "(" + need + ") " : "") + "FIRSTMATE"; if (document.title !== dt) document.title = dt;
+    nb.hidden = !need; setText(nb, "✍️ " + need + " need you"); const dt = (need ? "(" + need + ") " : "") + "Chief"; if (document.title !== dt) document.title = dt;
     if (need !== badgeN) { badgeN = need; try { const p = navigator.setAppBadge ? (need ? navigator.setAppBadge(need) : navigator.clearAppBadge()) : null; if (p && p.catch) p.catch(() => {}); } catch (e) { /* badge needs permission */ } }
   }
   foldForce = !!q || (tab === "items" && tagF.length > 0); if (tab !== "items") { const otb = $("tagbar"); if (otb) otb.remove(); }
@@ -1859,7 +1859,7 @@ function drawMap(q) {
 // ---------- Bot observability API gate (zero 404 console errors in static fixture mode) ----------
 const hasBotApiParam = () => new URLSearchParams(location.search).get("botApi") === "1" || new URLSearchParams(INIT.search).get("botApi") === "1";
 function botApiEnabled() {
-  return location.pathname.startsWith("/reports/firstmate") || hasBotApiParam() || window.__FM_BOT_API === true;
+  return location.pathname.match(/^\/reports\/(?:firstmate|chief)(?:\/|$)/) || hasBotApiParam() || window.__FM_BOT_API === true;
 }
 function fmtStateVal(v) {
   if (v == null) return "";

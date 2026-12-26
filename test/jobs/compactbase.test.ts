@@ -19,7 +19,7 @@ const fixture = real.flatMap(([id, before, u]) => [use(2, before - 2000, 2000), 
 test("baseline line for each compaction", () => {
   const b = baselines(fixture);
   expect(b.map((x) => Math.round(x.total / 1000))).toEqual([99, 97, 101, 59, 78]);
-  expect(baselineLine(b[4]!)).toBe("🧠 FIRSTMATE compacted: baseline 78k (8% of 1M) — fixed 27k + summary 51k; before compaction 847k");
+  expect(baselineLine(b[4]!)).toBe("🧠 Chief compacted: baseline 78k (8% of 1M) — fixed 27k + summary 51k; before compaction 847k");
 });
 
 test("tail watch: seeds, posts a new compaction once, retries until done", () => {
@@ -32,7 +32,7 @@ test("tail watch: seeds, posts a new compaction once, retries until done", () =>
   appendFileSync(f, lines.slice(22).join("\n"));
   const w = new BaselineWatch(st); // restart keeps the offset and seen ids
   const a = w.poll(f);
-  expect(a.map((b) => baselineLine(b))).toEqual(["🧠 FIRSTMATE compacted: baseline 78k (8% of 1M) — fixed 27k + summary 51k; before compaction 847k"]);
+  expect(a.map((b) => baselineLine(b))).toEqual(["🧠 Chief compacted: baseline 78k (8% of 1M) — fixed 27k + summary 51k; before compaction 847k"]);
   expect(w.poll(f).length).toBe(1); // not posted yet: still offered
   expect(new BaselineWatch(st).poll(f).length).toBe(1); // and after a restart
   w.done(a[0]!.id);

@@ -255,7 +255,7 @@ describe("forwardMasterQueueMessage", () => {
     expect(res.routed).toBe("none");
     expect(res.error).toBe("Missing Permissions");
     expect(calls.deleted).toBe(0);
-    expect(calls.replies[0]).toContain("Could not move your message to FIRSTMATE");
+    expect(calls.replies[0]).toContain("Could not move your message to #chief");
     expect(routed).toHaveLength(0);
   });
 

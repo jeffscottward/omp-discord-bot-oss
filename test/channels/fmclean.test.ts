@@ -391,9 +391,9 @@ describe("Routed rows for owner prompts kept in FIRSTMATE (card mq-routed-list-g
   test("localPromptTitle: financial, account or trading text gets a neutral title and private (no owner words, no summarizer)", () => {
     const at = Date.parse("2026-11-29T19:05:00Z"); // 14:05 in New York
     for (const t of ["sell 100 shares of AAPL tomorrow morning", "what is my IBKR account balance today", "move $5,000 to savings please"])
-      expect(localPromptTitle(t, { reply: false, menu: false, at })).toEqual({ title: "FIRSTMATE · 14:05", private: true });
+      expect(localPromptTitle(t, { reply: false, menu: false, at })).toEqual({ title: "Chief · 14:05", private: true });
     // A trading keyword (found by the caller with the stack config) makes the row private too.
-    expect(localPromptTitle("close my NVDA puts before earnings", { reply: false, menu: false, at, private: true })).toEqual({ title: "FIRSTMATE · 14:05", private: true });
+    expect(localPromptTitle("close my NVDA puts before earnings", { reply: false, menu: false, at, private: true })).toEqual({ title: "Chief · 14:05", private: true });
     expect(localPromptTitle("close my NVDA puts before earnings", { reply: false, menu: false, at }).private).toBe(false);
   });
   test("links: a local row with an archive copy links the copy; linkOf undefined skips the row; no-text fallback names FIRSTMATE", () => {

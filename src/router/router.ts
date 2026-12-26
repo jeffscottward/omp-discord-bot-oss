@@ -18,6 +18,7 @@
  * This file holds the pure parts (rules, judge, status) so they can be tested without Discord.
  */
 import type { ClaudeCallOpts, JudgeInit } from "./claudejudge.ts";
+import { stackKey } from "../core/chief.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
@@ -339,7 +340,7 @@ const FORCED = /^\s*(?:stack:\s*|@)([a-z][a-z0-9-]*)\b[\s:,-]*/i;
 /** Strip a leading `stack:<name>` / `@<name>` prefix when it names a stack. */
 export function forcedStack(text: string, stacks: StackDef[]): { stack: string; rest: string } | null {
   const m = FORCED.exec(text);
-  const name = m?.[1]?.toLowerCase();
+  const name = stackKey(m?.[1]?.toLowerCase() ?? "");
   if (!m || !name) return null;
   const s = stacks.find((x) => x.name === name || (name === "general" && x.name === GENERAL));
   return s ? { stack: s.name, rest: text.slice(m[0].length).trim() } : null;

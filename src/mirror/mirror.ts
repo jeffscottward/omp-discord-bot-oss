@@ -5,6 +5,7 @@
 // - `src/mirror-parsers.ts`: Herdr/ps/JSONL parsers, channel naming/sorting, `sh`, transcript helpers
 // - `src/mirror-progress.ts`: live progress reducer, subagent scan, and progress text renderer
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { CHIEF, isChiefName, isMainChannelName, stackLabel } from "../core/chief.ts";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { ChannelType, ThreadAutoArchiveDuration, type Client, type Guild, type SendableChannels, type TextChannel, type ThreadChannel } from "discord.js";
@@ -380,7 +381,7 @@ export class Mirror {
       if (!stack) continue;
       for (const id of ids) {
         const cat = guild.channels.cache.get(id);
-        const m = cat?.name.match(new RegExp(`^(.*?) (${name.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&")}(?: \\d+)?)$`));
+        const m = cat?.name.match(new RegExp(`^(.*?) ((?:${[...new Set([name, stackLabel(name)])].map((n) => n.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&")).join("|")})(?: \\d+)?)$`));
         if (!cat || !m || emojiKey(m[1]!) === emojiKey(stack.emoji ?? "")) continue;
         const want = `${stack.emoji} ${m[2]}`.slice(0, 100);
         // Not awaited: a channel rename rate limit (2 per 10 min) must not stall startup or the reorder below.
@@ -665,10 +666,11 @@ export class Mirror {
   }
 
   #topic(p: LivePane): string {
+    const tab = isChiefName(p.tab) ? CHIEF : p.tab;
     if (p.boat) {
-      return `Mirrors Herdr ${p.machine}:${p.paneId} (tab ${p.tab}, ⛵ Boat sandbox). Worker notices are posted here. Messages here never type into the pane: while the Boat worker runs they wait in the channel queue, otherwise a linked rig side session runs.`;
+      return `Mirrors Herdr ${p.machine}:${p.paneId} (tab ${tab}, ⛵ Boat sandbox). Worker notices are posted here. Messages here never type into the pane: while the Boat worker runs they wait in the channel queue, otherwise a linked rig side session runs.`;
     }
-    return `Mirrors Herdr ${p.machine}:${p.paneId} (tab ${p.tab}). Terminal replies are posted here. Messages here never type into the pane: they continue its session only when no omp process holds it, otherwise a linked side session runs.`;
+    return `Mirrors Herdr ${p.machine}:${p.paneId} (tab ${tab}). Terminal replies are posted here. Messages here never type into the pane: they continue its session only when no omp process holds it, otherwise a linked side session runs.`;
   }
 
   /**
@@ -997,7 +999,8 @@ export class Mirror {
         // A rename blocked by Discord's limit (2 per 10 min) must not stall every later sync.
         // Card mq-emoji-cleanup (owner 2026-11-26): no provider mark in channel names (the board row shows the
         // logo); a channel that still has one loses it on this rename pass.
-        const title = channelTitle(p.name, machine, p.short);
+        // Card chief-rename-phases-1-2: the main channel keeps "chief" or "firstmate"; it does not follow the tab name.
+        const title = ch.id === this.firstmateId && isMainChannelName(ch.name) ? ch.name : channelTitle(p.name, machine, p.short);
         const same = ch.name.replace(/\uFE0F/g, "") === title.replace(/\uFE0F/g, "");
         if (same) this.#renames.delete(ch.id); // a later want starts its settle time fresh
         else if (renameDue(this.#renames, ch.id, title, Date.now())) {
@@ -1700,7 +1703,7 @@ export class Mirror {
     }
     const [info = "", ps = ""] = r.out.toString("utf8").split("\n@@\n");
     const live = paneHasLiveOmp(info, ps);
-    const busy = liveJobBusy({ machine: e.machine, cwd: e.cwd!, github: GITHUB, firstmate: e.channelId === firstmateId || e.tab === "FIRSTMATE", live });
+    const busy = liveJobBusy({ machine: e.machine, cwd: e.cwd!, github: GITHUB, firstmate: e.channelId === firstmateId || isChiefName(e.tab), live });
     return busy ? "live" : "gone";
   }
 
@@ -1724,7 +1727,7 @@ export class Mirror {
       );
       return { mode: "side", entry: e, key: sideKey, cwd, reason, context: await this.#excerpt(e) };
     };
-    if (cwdOk && !e.archived && liveJobBusy({ machine: e.machine, cwd, github: GITHUB, firstmate: e.channelId === firstmateId || e.tab === "FIRSTMATE", live: await this.#confirmedLiveOmp(e) })) {
+    if (cwdOk && !e.archived && liveJobBusy({ machine: e.machine, cwd, github: GITHUB, firstmate: e.channelId === firstmateId || isChiefName(e.tab), live: await this.#confirmedLiveOmp(e) })) {
       turboLog(
         { file: FILE, line: 2016, fn: "Mirror.decide", channelId, label: "mirror-decide-busy" },
         "decideBusy",

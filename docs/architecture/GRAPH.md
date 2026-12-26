@@ -4,8 +4,8 @@
 
 ## Summary
 
-- **Source modules:** 236
-- **Internal dependency edges:** 681
+- **Source modules:** 237
+- **Internal dependency edges:** 688
 - **Circular dependency SCCs:** 0
 - **Files > 500 lines:** 48
 
@@ -13,22 +13,22 @@
 
 | Cluster | Modules | Total Lines |
 |---|---:|---:|
-| `src` | 5 | 10777 |
+| `src` | 5 | 10779 |
 | `src/ask` | 24 | 7296 |
 | `src/board` | 26 | 9789 |
-| `src/channels` | 13 | 3525 |
-| `src/core` | 5 | 3956 |
-| `src/format` | 19 | 5475 |
+| `src/channels` | 13 | 3528 |
+| `src/core` | 6 | 3984 |
+| `src/format` | 19 | 5477 |
 | `src/jobs` | 25 | 8013 |
 | `src/machines` | 9 | 4493 |
 | `src/main` | 10 | 2750 |
-| `src/mirror` | 12 | 3462 |
-| `src/ops` | 16 | 4337 |
+| `src/mirror` | 12 | 3466 |
+| `src/ops` | 16 | 4338 |
 | `src/pfeed` | 10 | 1729 |
 | `src/providers` | 15 | 2792 |
-| `src/router` | 11 | 3729 |
+| `src/router` | 11 | 3731 |
 | `src/runtime` | 5 | 2051 |
-| `src/security` | 12 | 2606 |
+| `src/security` | 12 | 2608 |
 | `src/skilleval` | 8 | 3625 |
 | `src/voice` | 11 | 2115 |
 
@@ -45,7 +45,7 @@ None (0 strongly connected components of size > 1).
 | `src/format/mention.ts` | 20 | 0 | 57 |
 | `src/security/redact.ts` | 20 | 1 | 73 |
 | `src/ask/ask.ts` | 19 | 5 | 1180 |
-| `src/router/router.ts` | 16 | 4 | 913 |
+| `src/router/router.ts` | 16 | 5 | 914 |
 | `src/board/needsyou.ts` | 12 | 7 | 1003 |
 | `src/board/masterqueue-types.ts` | 11 | 5 | 315 |
 | `src/core/redact.ts` | 11 | 1 | 733 |
@@ -62,8 +62,8 @@ None (0 strongly connected components of size > 1).
 |---|---:|---:|---:|
 | `src/main.ts` | 149 | 0 | 9299 |
 | `src/board/masterqueue-render.ts` | 20 | 1 | 818 |
-| `src/mirror/mirror.ts` | 17 | 2 | 1758 |
-| `src/http.ts` | 14 | 3 | 748 |
+| `src/mirror/mirror.ts` | 18 | 2 | 1761 |
+| `src/http.ts` | 15 | 3 | 750 |
 | `src/format/outbound.ts` | 13 | 3 | 620 |
 | `src/jobs/omp.ts` | 12 | 3 | 1355 |
 | `src/board/stackqueue.ts` | 11 | 2 | 408 |
@@ -81,10 +81,10 @@ None (0 strongly connected components of size > 1).
 | Module | Lines |
 |---|---:|
 | `src/main.ts` | 9299 |
-| `src/mirror/mirror.ts` | 1758 |
+| `src/mirror/mirror.ts` | 1761 |
 | `src/format/devicecodes.ts` | 1535 |
 | `src/jobs/omp.ts` | 1355 |
-| `src/channels/cleanup.ts` | 1201 |
+| `src/channels/cleanup.ts` | 1204 |
 | `src/board/finishedjobs.ts` | 1191 |
 | `src/ask/ask.ts` | 1180 |
 | `src/jobs/jobqueue.ts` | 1165 |
@@ -92,7 +92,7 @@ None (0 strongly connected components of size > 1).
 | `src/board/needsyou.ts` | 1003 |
 | `src/board/ownerprompts.ts` | 953 |
 | `src/router/fastroute.ts` | 931 |
-| `src/router/router.ts` | 913 |
+| `src/router/router.ts` | 914 |
 | `src/jobs/sessioncmds.ts` | 897 |
 | `src/machines/registry.ts` | 871 |
 | `src/voice/voicechat.ts` | 868 |
@@ -105,7 +105,7 @@ None (0 strongly connected components of size > 1).
 | `src/ops/aar-queue.ts` | 756 |
 | `src/providers/usage.ts` | 752 |
 | `src/channels/fmclean.ts` | 750 |
-| `src/http.ts` | 748 |
+| `src/http.ts` | 750 |
 | `src/board/queued.ts` | 744 |
 | `src/core/effect-runtime.ts` | 743 |
 | `src/core/redact.ts` | 733 |
@@ -131,7 +131,7 @@ None (0 strongly connected components of size > 1).
 
 ## Python Control Plane (`scripts/` + `kit/bin/`)
 
-- **Python modules (deduped):** 81 (72241 lines)
+- **Python modules (deduped):** 81 (72243 lines)
 - **Internal import edges:** 187 (134 top-level, 53 lazy)
 - **Top-level circular dependency SCCs:** 0
 - **Function-local lazy cycle SCCs:** 3

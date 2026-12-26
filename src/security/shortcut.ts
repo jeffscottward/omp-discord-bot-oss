@@ -25,6 +25,8 @@ import {
 } from "../ops/tailscale-serve.ts";
 export { LOGIN_FILE };
 export const SHORTCUT_PATH = "/firstmate";
+/** Second mount of the same socket (card chief-rename-phases-1-2). Same checks; the old address stays. */
+export const SHORTCUT_ALIAS_PATH = "/chief";
 export function defaultShortcutListen(env: NodeJS.ProcessEnv = process.env, uid?: number): { unix: string } {
   return defaultUnixListen("OMP_BOT_SHORTCUT_SOCKET", "shortcut.sock", env, uid);
 }
@@ -163,26 +165,26 @@ export function cardAskRefusal(req: Request): string | null {
 const escHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 const SETUP_PAGE = (key: string, base: string) => `<!doctype html><meta name=viewport content="width=device-width,initial-scale=1">
-<title>FIRSTMATE Shortcut setup</title>
+<title>Chief Shortcut setup</title>
 <style>body{font:17px -apple-system,system-ui;margin:20px;max-width:640px;background:#111;color:#eee}code,textarea{font:14px ui-monospace,monospace}
 textarea{width:100%;height:5em;background:#222;color:#eee;border:1px solid #555;border-radius:8px;padding:8px}button{font-size:17px;padding:10px 16px;border-radius:8px;margin:8px 0}
 li{margin:6px 0}.w{color:#fc6}</style>
-<h2>📱 FIRSTMATE Shortcut</h2>
+<h2>📱 Chief Shortcut</h2>
 <p class=w>⚠️ This page works once. Copy the key now. Anyone with it can command the rig from your tailnet.</p>
 <p><b>Key</b></p><textarea id=k readonly>${key}</textarea>
 <button onclick="k.select();document.execCommand('copy');this.textContent='Copied ✓'">Copy key</button>
 <h3>Build the Shortcut (Shortcuts app → +)</h3>
 <ol>
 <li><b>Dictate Text</b> (or <b>Ask for Input</b> → Text). Optional: Stop Listening <i>After Pause</i>.</li>
-<li><b>Get Contents of URL</b>: URL <code>${base}/firstmate</code><br>Method <b>POST</b>, Request Body <b>JSON</b>: key <code>text</code> = the dictated text<br>
+<li><b>Get Contents of URL</b>: URL <code>${base}${SHORTCUT_ALIAS_PATH}</code><br>Method <b>POST</b>, Request Body <b>JSON</b>: key <code>text</code> = the dictated text<br>
 Headers: <code>Authorization</code> = <code>Bearer </code> + the key (one space after Bearer).</li>
 <li><b>Get Dictionary Value</b> <code>message</code> from Contents of URL, then <b>Show Notification</b> with it.</li>
-<li>Name it <b>Firstmate</b>. Then: Add to Home Screen, add a Shortcuts widget, set the Action Button, or say "Hey Siri, Firstmate".</li>
+<li>Name it <b>Chief</b>. Then: Add to Home Screen, add a Shortcuts widget, set the Action Button, or say "Hey Siri, Chief".</li>
 </ol>
 <h3>🎙️ Voice instead of dictation (better transcription)</h3>
 <p>Replace step 1 with <b>Record Audio</b> (Audio Quality Normal, Start Recording <i>Immediately</i>, Finish Recording <i>On Tap</i>).
 In step 2 set Request Body to <b>File</b> and pick the <i>Recorded Audio</i>. The rig transcribes it like a Discord voice message.</p>
-<p>Tailscale must be on (the URL is tailnet-only). The answer arrives in Discord #rig-github-firstmate.</p>`;
+<p>Tailscale must be on (the URL is tailnet-only). The answer arrives in Discord #chief.</p>`;
 
 export function startShortcutServer(
   deps: ShortcutDeps,
@@ -208,7 +210,7 @@ export function startShortcutServer(
       const who = allowed;
       if (guard.locked()) return (deps.log(`shortcut: rejected "Locked for 15 min after bad keys." from ${who}`), Response.json({ ok: false, message: "Locked for 15 min after bad keys." }, { status: 429 }));
       const url = new URL(req.url);
-      const sub = stripMountPrefix(url.pathname, SHORTCUT_PATH);
+      const sub = stripMountPrefix(url.pathname, /^\/chief(?:\/|$)/.test(url.pathname) ? SHORTCUT_ALIAS_PATH : SHORTCUT_PATH);
       const setup = sub.match(/^\/setup\/([\w-]{16,64})$/);
       if (req.method === "GET" && setup) {
         let s: { nonce?: string; at?: number } = {};
@@ -374,7 +376,7 @@ export function startShortcutServer(
         const { position } = await deps.submit(text, who, voice);
         deps.log(`shortcut: ${voice ? "voice" : "prompt"} from ${who} (${text.length} chars), position ${position}`);
         const heard = voice ? ` Heard: “${text.length > 120 ? `${text.slice(0, 119)}…` : text}”` : "";
-        const message = `${position > 1 ? `📨 Sent to FIRSTMATE (#${position} in line).` : "📨 Sent to FIRSTMATE."}${heard}`;
+        const message = `${position > 1 ? `📨 Sent to Chief (#${position} in line).` : "📨 Sent to Chief."}${heard}`;
         return Response.json({ ok: true, message });
       } catch (e) {
         deps.log(`shortcut: submit failed: ${(e as Error).message}`);

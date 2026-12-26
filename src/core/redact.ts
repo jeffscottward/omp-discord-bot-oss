@@ -119,8 +119,8 @@ const RULES: RedactRule[] = [
   },
   {
     name: "firstmate-setup-url",
-    re: /\/firstmate\/setup\/(?!\[REDACTED-TOKEN\])[A-Za-z0-9_-]+/g,
-    replace: "/firstmate/setup/[REDACTED-TOKEN]",
+    re: /\/(firstmate|chief)\/setup\/(?!\[REDACTED-TOKEN\])[A-Za-z0-9_-]+/g,
+    replace: "/$1/setup/[REDACTED-TOKEN]",
   },
 
   // 3. URL-embedded credentials: https://user:pass@host -> https://[REDACTED-CRED]@host

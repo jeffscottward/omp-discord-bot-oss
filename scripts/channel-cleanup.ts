@@ -132,7 +132,7 @@ const results: { e: MirrorEntry; v: Verdict; idleH: number; tabPanes: Pane[]; ta
 const seen = new Set<string>();
 const paneCats = paneCategoryIds();
 for (const e of entries) {
-  if (e.archived || seen.has(e.channelId) || DETACHED_CHANNEL_IDS.has(e.channelId) || CONFIG.keepChannelIds.includes(e.channelId)) continue; // keep: standing channels (owner 2026-10-22)
+  if (e.archived || seen.has(e.channelId) || DETACHED_CHANNEL_IDS.has(e.channelId) || CONFIG.keepChannelIds.includes(e.channelId) || e.channelId === FIRSTMATE_CHANNEL_ID) continue; // keep: standing channels (owner 2026-10-22) and the main channel, whatever its name is
   seen.add(e.channelId);
   const ch = chanById.get(e.channelId);
   // Owner 2026-10-30: pane channels live in 🖥️ Rig, 💻 Mac, their overflow and the stack categories.

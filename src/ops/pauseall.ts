@@ -13,6 +13,7 @@
  * jobs yield at once (scoped pause of their panes and cards). `yieldResume` continues them later.
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { isChiefName } from "../core/chief.ts";
 import { dirname } from "node:path";
 
 export type Herdr = (args: string[]) => Promise<{ code: number; out: string }>;
@@ -54,10 +55,10 @@ export async function herdrState(herdr: Herdr): Promise<{ panes: Pane[]; tabs: T
   return { panes, tabs };
 }
 
-/** Tab ids labelled FIRSTMATE. Refuse to act when none exists: we must never interrupt the owner's FIRSTMATE pane. */
+/** Tab ids labelled CHIEF or FIRSTMATE. Refuse to act when none exists: we must never interrupt the owner's FIRSTMATE pane. */
 export function firstmateTabs(tabs: Tab[]): Set<string> {
-  const s = new Set(tabs.filter((t) => (t.label ?? "").trim().toUpperCase() === "FIRSTMATE").map((t) => t.tab_id));
-  if (!s.size) throw new Error("no tab labelled FIRSTMATE; refusing to guess which panes to skip");
+  const s = new Set(tabs.filter((t) => isChiefName(t.label)).map((t) => t.tab_id));
+  if (!s.size) throw new Error("no tab labelled CHIEF or FIRSTMATE; refusing to guess which panes to skip");
   return s;
 }
 

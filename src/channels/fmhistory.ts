@@ -125,7 +125,7 @@ export function planSweep(oldestFirst: HMsg[], c: HCtx): HRow[] {
 
 /** Archive post text (each part ≤ max chars): who, when, original id, then the text. */
 export function archiveParts(m: HMsg, ownerId: string, max = 1900): string[] {
-  const who = m.author?.id === ownerId ? "🗣️ **Jeff**" : "🤖 **FIRSTMATE**";
+  const who = m.author?.id === ownerId ? "🗣️ **Jeff**" : "🤖 **Chief**";
   const head = `${who} · <t:${Math.floor(Date.parse(m.timestamp) / 1000)}:f> · \`${m.id}\``;
   const embeds = (m.embeds ?? []).map((e) => [e.title, e.description, e.url].filter(Boolean).join("\n")).filter(Boolean);
   const body = [m.content ?? "", ...embeds].filter((s) => s.trim()).join("\n") || (m.attachments?.length ? "" : "(no text)");

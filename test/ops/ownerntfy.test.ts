@@ -15,7 +15,7 @@ test("one push per key, persisted across calls (restart)", () => {
   expect(calls.length).toBe(2);
   expect(calls[0]).toEqual([
     "--kind", "input",
-    "--workspace", "FIRSTMATE",
+    "--workspace", "Chief",
     "--tab", "Needs you",
     "--summary", "Pick a plan?",
     "--action", "https://discord.com/channels/1/2/3",
@@ -61,7 +61,7 @@ test("cleanSummary and cleanAction redact provider tokens, webhooks, one-time UR
 
     expect(cleanAction("https://discord.com/api/webhooks/123456789012345678/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789")).toBe("[redacted credential URL]");
     expect(cleanAction("https://omarchy-rig.ts.net/secret-drop/AbCdEf1234567890")).toBe("[redacted credential URL]");
-    expect(cleanAction("https://omarchy-rig.ts.net/firstmate/setup/AbCdEf1234567890")).toBe("[redacted credential URL]");
+    for (const n of ["firstmate", "chief"]) expect(cleanAction(`https://omarchy-rig.ts.net/${n}/setup/AbCdEf1234567890`)).toBe("[redacted credential URL]");
     expect(cleanAction("https://example.com/cb?pass=MySuperSecret99")).toBe("[redacted credential URL]");
     expect(cleanAction("https://example.com/cb?%74oken=SuperSecret99")).toBe("[redacted credential URL]");
     expect(cleanAction("https://example.com/cb?to\x00ken=MySecret123")).toBe("[redacted credential URL]");

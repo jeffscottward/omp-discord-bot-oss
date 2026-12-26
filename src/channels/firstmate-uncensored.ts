@@ -20,7 +20,7 @@ export const MODEL_ID = "venice-uncensored-1-2";
 const MODEL = `${PROVIDER}/${MODEL_ID}`;
 const KEY_FILE = join(homedir(), ".config", "venice", "api-key");
 const KEY_ENV = "VENICE_API_KEY";
-export const LABEL = "🔓 firstmate";
+export const LABEL = "🔓 chief";
 export const SYSTEM = [
   "You are FIRSTMATE (uncensored), the owner's coordinating assistant in Discord.",
   "You plan work, answer directly, and say what you did or could not do.",

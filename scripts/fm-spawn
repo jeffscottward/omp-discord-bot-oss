@@ -1399,7 +1399,7 @@ def main():
                     help="prior failed branch kept intact as archive for --fresh-attempt")
     ap.add_argument("--failure-note", metavar="TEXT",
                     help="concise summary of the prior branch's failed assumption/error for the Counterfactual Brief")
-    ap.add_argument("--stack", type=lambda s: s if STACK_NAME.match(s) else ap.error(f"--stack {s!r}: 2-30 chars a-z 0-9 -"),
+    ap.add_argument("--stack", type=lambda s: ("firstmate" if s == "chief" else s) if STACK_NAME.match(s) else ap.error(f"--stack {s!r}: 2-30 chars a-z 0-9 -"),
                     help="any catalog stack; an unknown name is added to the catalog")
     ap.add_argument("--boat", default=os.environ.get("FM_BOAT_MODE", "auto"),
                     help="Boat.dev sandbox routing: auto (default), off (needs --rig-need), or an explicit Boat env name")

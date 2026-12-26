@@ -53,9 +53,9 @@ export function scan(text: string): { found: Baseline[]; pending?: number } {
 
 export const baselines = (text: string): Baseline[] => scan(text).found;
 
-/** "🧠 FIRSTMATE compacted: baseline 78k (8% of 1M) — fixed 27k + summary 51k; before compaction 847k" */
+/** "🧠 Chief compacted: baseline 78k (8% of 1M) — fixed 27k + summary 51k; before compaction 847k" */
 export function baselineLine(b: Baseline, window = 1_000_000): string {
-  return `🧠 FIRSTMATE compacted: baseline ${tokens(b.total)} (${Math.round((b.total / window) * 100)}% of ${tokens(window)}) — fixed ${tokens(b.fixed)} + summary ${tokens(b.summary)}; before compaction ${tokens(b.before)}`;
+  return `🧠 Chief compacted: baseline ${tokens(b.total)} (${Math.round((b.total / window) * 100)}% of ${tokens(window)}) — fixed ${tokens(b.fixed)} + summary ${tokens(b.summary)}; before compaction ${tokens(b.before)}`;
 }
 
 type State = { seen: string[]; file?: string; offset?: number; pend?: Baseline[] };

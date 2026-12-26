@@ -70,13 +70,17 @@ describe("iOS Shortcut endpoint (owner 2026-10-15)", () => {
     expect((await post("Bearer nope", '{"text":"x"}')).status).toBe(401);
     const ok = await post(`Bearer ${key}`, '{"text":"close the blinds"}');
     expect(ok.status).toBe(200);
-    expect(((await ok.json()) as { message: string }).message).toContain("Sent to FIRSTMATE");
+    expect(((await ok.json()) as { message: string }).message).toContain("Sent to Chief");
     expect(got).toEqual(["close the blinds"]);
+    // Card chief-rename-phases-1-2: /chief is the same endpoint with the same checks.
+    const chief = (auth: string, login = "owner@example.com") => http(`${base}/chief`, { method: "POST", headers: { authorization: auth, "content-type": "application/json", "tailscale-user-login": login, "x-forwarded-for": REMOTE_XFF }, body: '{"text":"second name"}' });
+    expect([(await chief(`Bearer ${key}`, "someone@else")).status, (await chief("Bearer nope")).status, (await chief(`Bearer ${key}`)).status]).toEqual([403, 401, 200]);
+    expect(got).toEqual(["close the blinds", "second name"]);
     const owner = { headers: { "tailscale-user-login": "owner@example.com", "x-forwarded-for": REMOTE_XFF } };
     expect((await http(`${base}/health`, owner)).status).toBe(404); // nothing else is exposed
     expect((await http(`${base}/`, owner)).status).toBe(404); // GET / is not allowed
     expect((await http(`${base}/firstmate/setup/${nonce}`)).status).toBe(403); // no tailnet login
-    const page = await http(`${base}/firstmate/setup/${nonce}`, owner);
+    const page = await http(`${base}/chief/setup/${nonce}`, owner);
     expect(page.status).toBe(200);
     expect(page.headers.get("x-frame-options")).toBe("DENY");
     expect(page.headers.get("referrer-policy")).toBe("no-referrer");

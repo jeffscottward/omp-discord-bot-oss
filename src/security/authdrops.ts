@@ -151,7 +151,7 @@ export function authDropTurnText(o: {
   poster: Pick<AuthPoster, "pane" | "card"> | null;
   why: "reply" | "recent" | "none";
 }): string {
-  const by = o.poster ? [o.poster.card ? `card ${o.poster.card}` : "", o.poster.pane ? `pane ${o.poster.pane}` : ""].filter(Boolean).join(", ") || "FIRSTMATE (no job named)" : "";
+  const by = o.poster ? [o.poster.card ? `card ${o.poster.card}` : "", o.poster.pane ? `pane ${o.poster.pane}` : ""].filter(Boolean).join(", ") || "Chief (no job named)" : "";
   const how = o.why === "reply" ? `a reply to a message that ${by} posted` : o.why === "recent" ? `the newest auth-drops post was from ${by}` : "no poster is recorded for it";
   const pics = o.attachmentCount ? ` It has ${o.attachmentCount} attachment(s) (screenshots): open them.` : "";
   const hid = o.masked
