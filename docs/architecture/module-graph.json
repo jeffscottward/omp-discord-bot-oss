@@ -1,12 +1,12 @@
 {
   "root": "src",
-  "moduleCount": 234,
-  "edgeCount": 675,
+  "moduleCount": 236,
+  "edgeCount": 681,
   "cycles": [],
   "monolithsOver500": [
     {
       "path": "src/main.ts",
-      "lines": 9300
+      "lines": 9299
     },
     {
       "path": "src/mirror/mirror.ts",
@@ -21,6 +21,10 @@
       "lines": 1355
     },
     {
+      "path": "src/channels/cleanup.ts",
+      "lines": 1201
+    },
+    {
       "path": "src/board/finishedjobs.ts",
       "lines": 1191
     },
@@ -31,10 +35,6 @@
     {
       "path": "src/jobs/jobqueue.ts",
       "lines": 1165
-    },
-    {
-      "path": "src/channels/cleanup.ts",
-      "lines": 1162
     },
     {
       "path": "src/core/session-store.ts",
@@ -54,7 +54,7 @@
     },
     {
       "path": "src/router/router.ts",
-      "lines": 908
+      "lines": 913
     },
     {
       "path": "src/jobs/sessioncmds.ts",
@@ -200,7 +200,7 @@
   "clusters": {
     "src": {
       "modules": 5,
-      "lines": 10778
+      "lines": 10777
     },
     "src/ask": {
       "modules": 24,
@@ -211,8 +211,8 @@
       "lines": 9789
     },
     "src/channels": {
-      "modules": 12,
-      "lines": 3327
+      "modules": 13,
+      "lines": 3525
     },
     "src/core": {
       "modules": 5,
@@ -231,8 +231,8 @@
       "lines": 4493
     },
     "src/main": {
-      "modules": 9,
-      "lines": 2644
+      "modules": 10,
+      "lines": 2750
     },
     "src/mirror": {
       "modules": 12,
@@ -252,7 +252,7 @@
     },
     "src/router": {
       "modules": 11,
-      "lines": 3724
+      "lines": 3729
     },
     "src/runtime": {
       "modules": 5,
@@ -285,20 +285,20 @@
       "lines": 825
     },
     {
+      "path": "src/format/mention.ts",
+      "fanIn": 20,
+      "fanOut": 0,
+      "lines": 57
+    },
+    {
       "path": "src/security/redact.ts",
       "fanIn": 20,
       "fanOut": 1,
       "lines": 73
     },
     {
-      "path": "src/format/mention.ts",
-      "fanIn": 19,
-      "fanOut": 0,
-      "lines": 57
-    },
-    {
       "path": "src/ask/ask.ts",
-      "fanIn": 18,
+      "fanIn": 19,
       "fanOut": 5,
       "lines": 1180
     },
@@ -306,7 +306,7 @@
       "path": "src/router/router.ts",
       "fanIn": 16,
       "fanOut": 4,
-      "lines": 908
+      "lines": 913
     },
     {
       "path": "src/board/needsyou.ts",
@@ -368,7 +368,7 @@
       "path": "src/main.ts",
       "fanOut": 149,
       "fanIn": 0,
-      "lines": 9300
+      "lines": 9299
     },
     {
       "path": "src/board/masterqueue-render.ts",
@@ -410,7 +410,7 @@
       "path": "src/main/menus.ts",
       "fanOut": 11,
       "fanIn": 1,
-      "lines": 367
+      "lines": 368
     },
     {
       "path": "src/main/pane-inspect.ts",
@@ -539,6 +539,7 @@
         "src/main/card-ask.ts",
         "src/main/owner-questions.ts",
         "src/main/pickup-messages.ts",
+        "src/main/turn-context.ts",
         "src/main/voice-helpers.ts",
         "src/router/fastroute.ts",
         "src/voice/speakedit.ts"
@@ -1205,11 +1206,13 @@
     {
       "path": "src/channels/cleanup.ts",
       "cluster": "src/channels",
-      "lines": 1162,
+      "lines": 1201,
       "imports": [
         "src/format/mention.ts"
       ],
-      "importedBy": []
+      "importedBy": [
+        "src/channels/openitem.ts"
+      ]
     },
     {
       "path": "src/channels/declutter.ts",
@@ -1298,6 +1301,18 @@
         "src/main/board-helpers.ts",
         "src/router/reportstack.ts",
         "src/router/stackroute.ts"
+      ]
+    },
+    {
+      "path": "src/channels/openitem.ts",
+      "cluster": "src/channels",
+      "lines": 159,
+      "imports": [
+        "src/channels/cleanup.ts",
+        "src/format/mention.ts"
+      ],
+      "importedBy": [
+        "src/main/turn-context.ts"
       ]
     },
     {
@@ -1604,6 +1619,7 @@
         "src/board/masterqueue-types.ts",
         "src/board/stackqueue.ts",
         "src/channels/cleanup.ts",
+        "src/channels/openitem.ts",
         "src/format/links.ts",
         "src/jobs/jobqueue.ts",
         "src/jobs/sessioncmds.ts",
@@ -2211,7 +2227,7 @@
     {
       "path": "src/main.ts",
       "cluster": "src",
-      "lines": 9300,
+      "lines": 9299,
       "imports": [
         "src/ask/answershadow.ts",
         "src/ask/approvals.ts",
@@ -2295,7 +2311,6 @@
         "src/jobs/stall.ts",
         "src/jobs/working.ts",
         "src/machines/mirror-pane.machine.ts",
-        "src/main/blinds.ts",
         "src/main/board-helpers.ts",
         "src/main/card-actions.ts",
         "src/main/card-ask.ts",
@@ -2303,6 +2318,7 @@
         "src/main/owner-questions.ts",
         "src/main/pane-inspect.ts",
         "src/main/pickup-messages.ts",
+        "src/main/turn-context.ts",
         "src/main/voice-helpers.ts",
         "src/mirror/heeler.ts",
         "src/mirror/hostlabel.ts",
@@ -2373,7 +2389,6 @@
         "src/ops/rigcmds.ts"
       ],
       "importedBy": [
-        "src/main.ts",
         "src/main/menus.ts"
       ]
     },
@@ -2425,7 +2440,7 @@
     {
       "path": "src/main/menus.ts",
       "cluster": "src/main",
-      "lines": 367,
+      "lines": 368,
       "imports": [
         "src/core/turbo-log.ts",
         "src/format/mention.ts",
@@ -2493,6 +2508,20 @@
         "src/http.ts",
         "src/security/secretdrop.ts",
         "src/security/secretforms.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/main/turn-context.ts",
+      "cluster": "src/main",
+      "lines": 105,
+      "imports": [
+        "src/ask/ask.ts",
+        "src/channels/openitem.ts",
+        "src/router/fastroute.ts",
+        "src/security/policy.ts"
       ],
       "importedBy": [
         "src/main.ts"
@@ -3223,6 +3252,7 @@
       "importedBy": [
         "src/main.ts",
         "src/main/board-helpers.ts",
+        "src/main/turn-context.ts",
         "src/pfeed/classify.ts",
         "src/router/warmlight.ts",
         "src/voice/callspeech.ts"
@@ -3259,7 +3289,7 @@
     {
       "path": "src/router/router.ts",
       "cluster": "src/router",
-      "lines": 908,
+      "lines": 913,
       "imports": [
         "src/jobs/jobstate.ts",
         "src/router/claudejudge.ts",
@@ -3478,7 +3508,8 @@
       ],
       "importedBy": [
         "src/main.ts",
-        "src/main/board-helpers.ts"
+        "src/main/board-helpers.ts",
+        "src/main/turn-context.ts"
       ]
     },
     {
@@ -4631,6 +4662,16 @@
       "typeOnly": false
     },
     {
+      "from": "src/channels/openitem.ts",
+      "to": "src/channels/cleanup.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/channels/openitem.ts",
+      "to": "src/format/mention.ts",
+      "typeOnly": false
+    },
+    {
       "from": "src/channels/reactdone.ts",
       "to": "src/board/queued.ts",
       "typeOnly": false
@@ -5687,11 +5728,6 @@
     },
     {
       "from": "src/main.ts",
-      "to": "src/main/blinds.ts",
-      "typeOnly": false
-    },
-    {
-      "from": "src/main.ts",
       "to": "src/main/board-helpers.ts",
       "typeOnly": false
     },
@@ -5723,6 +5759,11 @@
     {
       "from": "src/main.ts",
       "to": "src/main/pickup-messages.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/main/turn-context.ts",
       "typeOnly": false
     },
     {
@@ -6273,6 +6314,26 @@
     {
       "from": "src/main/pickup-messages.ts",
       "to": "src/security/secretforms.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main/turn-context.ts",
+      "to": "src/ask/ask.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/main/turn-context.ts",
+      "to": "src/channels/openitem.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main/turn-context.ts",
+      "to": "src/router/fastroute.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main/turn-context.ts",
+      "to": "src/security/policy.ts",
       "typeOnly": false
     },
     {
@@ -7222,7 +7283,7 @@
       "kit/bin"
     ],
     "moduleCount": 81,
-    "totalLines": 72208,
+    "totalLines": 72241,
     "edgeCount": 187,
     "topLevelEdgeCount": 134,
     "lazyEdgeCount": 53,
@@ -7379,7 +7440,7 @@
       },
       {
         "path": "scripts/purge-archive.py",
-        "lines": 759
+        "lines": 792
       },
       {
         "path": "kit/bin/auth-pane",

@@ -790,7 +790,7 @@ def gate_approvable(it):
                 or OWNER_ANSWERED.search(note) or _NO_AUTO.search(note) or owner_said_no(note) or _ERRAND_TEXT.search(title + "\n" + note))
 
 
-# Owner 2026-12-24 (https://discord.com/channels/1450000000012582912/1450000001140850688/1450000001619001344): trading
+# Owner 2026-12-24 (https://discord.com/channels/1450000000012582912/1450000001140850688/1450000001631584256): trading
 # controls are outside card gate-menu-auto-approve and always stay owner asks. The risks an approval may cover ("" =
 # none declared); every other value, also one this list does not know, keeps the menu.
 APPROVAL_RISKS = frozenset({"", *SAFE, *ELEVATED, "kb-build", *APPROVED_RISKS})

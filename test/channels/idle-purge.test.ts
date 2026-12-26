@@ -158,11 +158,11 @@ function runMain(home: string, argv: string[]): { summary: Record<string, unknow
   const out = runPy(home, `
 G = "900000000000000000"
 cats = json.load(open(os.path.join(os.environ["HOME"], "cats.json")))
-idle_unsampled, recent, thread_busy, live, carded = sf(NOW - 10 * DAY), sf(NOW - DAY), sf(NOW - 9 * DAY), sf(NOW - 12 * DAY), sf(NOW - 10 * DAY + 5000)
+idle_unsampled, recent, thread_busy, live, carded, item = sf(NOW - 10 * DAY), sf(NOW - DAY), sf(NOW - 9 * DAY), sf(NOW - 12 * DAY), sf(NOW - 10 * DAY + 5000), sf(NOW - 10 * DAY + 9000)
 thread, thread_msg = sf(NOW - 9 * DAY + 1000), sf(NOW - DAY)
 card_thread = sf(NOW - 10 * DAY + 6000)  # an old thread of "carded" that an open FIRSTMATE card links
 chans = [{"id": cats["bot"], "type": 4, "name": "bot"}, {"id": cats["lookup"], "type": 4, "name": "lookup"}]
-chans += [{"id": i, "type": 0, "name": "ch-" + i[-5:], "parent_id": cats["bot"], "last_message_id": i} for i in (idle_unsampled, recent, thread_busy, live, carded)]
+chans += [{"id": i, "type": 0, "name": "ch-" + i[-5:], "parent_id": cats["bot"], "last_message_id": i} for i in (idle_unsampled, recent, thread_busy, live, carded, item)]
 deleted = []
 class R:
     def __init__(self, b): self.b = b
@@ -179,7 +179,7 @@ def urlopen(req, timeout=30):
     if "/messages" in p:
         cid = p.split("/")[2]
         mid = thread_msg if cid == thread else cid
-        return R(json.dumps([] if "before=" in p else [{"id": mid, "timestamp": "2026-10-01T00:00:00Z", "author": {"username": "u"}, "content": "hi", "attachments": []}]).encode())
+        return R(json.dumps([] if "before=" in p else [{"id": mid, "timestamp": "2026-10-01T00:00:00Z", "author": {"username": "u"}, "content": "Card: \`msg-card\`" if cid == item else "hi", "attachments": []}]).encode())
     raise SystemExit("unexpected " + m + " " + p)
 w = lambda p, v: (os.makedirs(os.path.dirname(os.path.join(os.environ["HOME"], p)), exist_ok=True), open(os.path.join(os.environ["HOME"], p), "w").write(v if isinstance(v, str) else json.dumps(v)))
 if not os.path.exists(os.path.join(os.environ["HOME"], ".config/omp-discord/config.json")):
@@ -187,15 +187,15 @@ if not os.path.exists(os.path.join(os.environ["HOME"], ".config/omp-discord/conf
     w(".config/omp-discord/config.json", {"guildId": G, "mirror": {"categories": {"local": "RIG"}, "stackCategories": {"bot": [cats["bot"]], "lookup": [cats["lookup"]]}}})
     # Card ux-stable-threads-links: done cards that link the channel deleted below, and a live channel that has an old
     # JSON copy (a copy is written before the delete; the channel can be held after it): only the first gets relinked.
-    w("Documents/reports/web/firstmate/items.json", {"items": [{"id": "c", "s": "running", "q": f"https://discord.com/channels/{G}/{card_thread}"},
+    w("Documents/reports/web/firstmate/items.json", {"items": [{"id": "msg-card", "s": "planned"}, {"id": "c", "s": "running", "q": f"https://discord.com/channels/{G}/{card_thread}"},
         {"id": "d-gone", "s": "done", "cts": 5, "src": f"https://discord.com/channels/{G}/{idle_unsampled}/{idle_unsampled}"},
         {"id": "d-live", "s": "done", "cts": 6, "src": f"https://discord.com/channels/{G}/{live}/{live}"}]})
     w(f".local/state/omp-discord/deleted-archive/20261101T000000/{live}-held.json", {"id": live, "channel": "held", "messages": [], "threads": []})
     w(".local/share/omp-discord-bot/asks.json", {"sets": []})
     w(".local/share/omp-discord-bot/queue.json", {"jobs": []})
-    w(".local/share/omp-discord-bot/agents.json", [{"channelId": i, "archived": True, "machine": "rig"} for i in (idle_unsampled, recent, thread_busy, carded)] + [{"channelId": live, "archived": False, "machine": "rig"}])
+    w(".local/share/omp-discord-bot/agents.json", [{"channelId": i, "archived": True, "machine": "rig"} for i in (idle_unsampled, recent, thread_busy, carded, item)] + [{"channelId": live, "archived": False, "machine": "rig"}])
     # each closed channel has an OMP log in the bot's side session folder, 10 days old and never sampled by the learner
-    for i in (idle_unsampled, recent, thread_busy, carded):
+    for i in (idle_unsampled, recent, thread_busy, carded, item):
         f = f".local/share/omp-discord-bot/sessions/{i}/s.jsonl"; w(f, "{}\\n")
         os.utime(os.path.join(os.environ["HOME"], f), (NOW / 1000 - 10 * 86400,) * 2)
     w(".local/state/daily-skill-bot/runs/2026-11-06/aggregate-input.json", {"window": time.strftime("%Y-%m-%d %H:%M", time.localtime(NOW / 1000 - 11 * 86400)) + " to " + time.strftime("%Y-%m-%d %H:%M", time.localtime(NOW / 1000 - 9 * 86400))})
@@ -205,7 +205,7 @@ buf = io.StringIO(); real = sys.stdout; sys.stdout = buf
 pa.main()
 sys.stdout = real
 s = buf.getvalue()
-print(json.dumps({"summary": json.loads(s[s.index("{"):]), "deleted": deleted, "ids": {"idle": idle_unsampled, "recent": recent, "thread": thread_busy, "live": live, "carded": carded}}))
+print(json.dumps({"summary": json.loads(s[s.index("{"):]), "deleted": deleted, "ids": {"idle": idle_unsampled, "recent": recent, "thread": thread_busy, "live": live, "carded": carded, "item": item}}))
 `, argv);
   return JSON.parse(out) as { summary: Record<string, unknown>; deleted: string[] };
 }
@@ -234,6 +234,8 @@ test("main: deletes an idle unsampled channel in a 5-channel category (no 40 gat
   expect(why[first.ids.recent!]).toStartWith("active 1.0 days ago");
   expect(why[first.ids.thread!]).toStartWith("channel or thread active 1.0 days ago");
   expect(why[first.ids.carded!]).toBe("a thread of it has open work (card, ask menu, queued job, keep list or --hold)");
+  // Card idle-ask-skip-open-items: an open card named only in the channel's messages holds it at delete time.
+  expect(why[first.ids.item!]).toBe("kept: open item `msg-card` (planned)");
   expect(why[first.ids.live!]).toBeUndefined(); // a live pane outside a legacy archive is not even a candidate
   // The empty stack category was seen empty for the first time: kept, remembered.
   expect(first.summary.droppedCategories).toEqual([]);
@@ -255,6 +257,19 @@ test("main: deletes an idle unsampled channel in a 5-channel category (no 40 gat
   expect(JSON.parse(readFileSync(state, "utf8"))).toEqual({});
   // Idempotent: d-gone names its copy already. (Each run makes new fake channel ids, so d-live's old id is gone now.)
   expect(second.summary.relinked.filter((x) => x.startsWith("d-gone"))).toEqual([]);
+}, 30_000);
+
+// Card idle-ask-skip-open-items: a dry run reads the messages, so it takes the same holds; --drop-oldest skips a held one.
+test("main: dry runs show the open-item hold and delete nothing", () => {
+  for (const extra of [[], ["--drop-oldest", "2"]]) {
+    const home = tempDir("idle-dry-");
+    writeFileSync(join(home, "cats.json"), JSON.stringify({ bot: "1", lookup: "2" }));
+    const dry = runMain(home, ["--json", "--dry-run", ...extra]) as unknown as { summary: { deletedIds: string[]; results: { id: string; reason: string }[] }; deleted: string[]; ids: Record<string, string> };
+    expect(dry.deleted).toEqual([]);
+    expect(dry.summary.deletedIds).toContain(dry.ids.idle!);
+    expect(dry.summary.deletedIds).not.toContain(dry.ids.item!);
+    expect(dry.summary.results.find((r) => r.id === dry.ids.item)?.reason).toBe("kept: open item `msg-card` (planned)");
+  }
 }, 30_000);
 
 // Card ux-stable-threads-links: --relink-saved repairs cards of channels deleted earlier (the live backfill of 38 cards):

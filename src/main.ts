@@ -105,7 +105,7 @@ import { decisionsFetch, ompAnthropicKey, ompToken } from "./router/claudejudge.
 import { summarizeRouted } from "./router/routedsummary.ts";
 import { botAsked, cachedKey, CALL_SYSTEM, decideRoute, DEFAULT_ACK, extractThinkingFlag, SentenceChunker, type LightResult, fastSettingsFrom, isLightMessageText, KeyGate, lightArgs, lightCommand, lightFiles, lightFinal, LightLog, lightModelLabel, lightPrompt, lightRender, promptEffort, REF_RE, resolveEffortArgs, routerSkipReason, runLight, Settle, speakEarlyBlock, StreamEditor, warmLightArgs, type ContextLine, type FastRouterSettings, type LightPaths } from "./router/fastroute.ts";
 import { WarmLight } from "./router/warmlight.ts";
-import { canRouteFirstmateMessage, collectAskRouteRefs, ensureStackMemory, firstmateNoWorkPreamble, forcedStack, GENERAL, jevJudge, privateText, routerConfig, shouldKeepReplyInFirstmate, stackMemoryFile, stackPreamble, stripSyntheticAskHeader, type AskRouteMeta, type RouteDecision, type StackDef } from "./router/router.ts";
+import { canRouteFirstmateMessage, collectAskRouteRefs, ensureStackMemory, firstmateNoWorkPreamble, forcedStack, GENERAL, jevJudge, privateText, routerConfig, shouldKeepReplyInFirstmate, stackMemoryFile, stackPreamble, stripHoldNote, stripSyntheticAskHeader, type AskRouteMeta, type RouteDecision, type StackDef } from "./router/router.ts";
 import { autoRotateThreshold, isContinuationText, planSessionRotation, recordSessionRotation } from "./jobs/sessionrotate.ts";
 import { jevJobJudge, JOBROUTE_PREFIX, jobRouteClickAllowed, jobRouteId, matchExactCardJob, matchJob, openJobs, parseJobRouteId, type JobMatch, type OpenJob } from "./jobs/jobmatch.ts";
 import { pageButtons, readCards } from "./board/masterqueue.ts";
@@ -139,7 +139,7 @@ import { ctxOfFile, ctxSuffix, newestSession, windowOf } from "./jobs/ctxmeter.t
 import { BaselineWatch, baselineLine } from "./jobs/compactbase.ts";
 import { attachTail, buildTail, isTradingChannel, lastThinking, modelWithThinking } from "./format/replytail.ts";
 import { linkTickers } from "./format/tickerlinks.ts";
-import { alertListenRoute, alertReplyContext, messageText, quoteReplyBlock, messageProvenance, route, speakerId, threadName, turnSource, timeLimitContinue, unrestrictedRoute, watchdogContinue } from "./security/policy.ts";
+import { alertListenRoute, alertReplyContext, quoteReplyBlock, messageProvenance, route, speakerId, threadName, turnSource, timeLimitContinue, unrestrictedRoute, watchdogContinue } from "./security/policy.ts";
 import { ASK_BLOCK_RULE, buildPrompt, setOwnerInVoiceProbe, type PromptInput } from "./providers/preamble.ts";
 import { isAfter, PaneJobQueue, QUEUED_NOTE, STEERING_NOTE } from "./jobs/jobqueue.ts";
 import { BOUNCE_COOLDOWN_MS, BOUNCE_DELIVERED, BOUNCE_NOTE, bounceNotice, withOwnerMenu, PICTURE_DELIVERED, pictureBounceRoute, pictureNote, pictureNotice } from "./ask/askgate.ts";
@@ -185,10 +185,12 @@ import {
 } from "./main/card-actions.ts";
 import { createCardAskHandler } from "./main/card-ask.ts";
 import { OwnerQuestions } from "./main/owner-questions.ts";
-import { BLINDS_PREFIX, handleBlindsButton } from "./main/blinds.ts";
+import { createTurnContext } from "./main/turn-context.ts";
 import {
+  BLINDS_PREFIX,
   buildHelpText,
   createModelsMenuController,
+  handleBlindsButton,
   handleRestartServiceButton,
   handleStatCommand as handleStatCommandImpl,
   RSVC_PREFIX,
@@ -1282,6 +1284,7 @@ async function sendText(target: SendableChannels, text: string, links?: LinkButt
   for (const d of tbl.tmpDirs ?? []) rmSync(d, { recursive: true, force: true });
   // In voice mode the owner is offered the choice first (see offerQuestionsInVoice).
   // Owner 2026-10-27: a question whose menu is still open is not asked again; link the open menu instead.
+  if (ask.questions) ask.questions = await offerableIdle(ask.questions, target); // card idle-ask-skip-open-items
   if (ask.questions && !sink?.allowReask) ask.questions = (await stopAnsweredQuestions(target, ask.questions, text, sink, () => posted++)) ?? null;
   let movedMenus: MenuMove[] = [];
   let replacedMenus: string[] = [];
@@ -2628,11 +2631,14 @@ async function handleAskAgain(i: ButtonInteraction): Promise<void> {
     await i.update({ content: `${done}\n\n⌛ Expired. This menu can no longer be asked again; reply in text.`.slice(0, 2000), components: [] });
     return;
   }
+  await i.deferUpdate(); // the open-item check can take longer than Discord's 3 s limit
+  const again = await offerableIdle(c.questions, i.channel);
+  if (!again || !asks.closedSet(setId)) return; // nothing left to offer, or a second tap during the check
   const oldPointers = c.pointers ?? [];
   asks.forgetClosed(setId);
   // Card delete-answered-pointers: the forgotten set's pointer lines go (the new menu posts its own).
   for (const p of oldPointers) void deletePointer(p, setId);
-  await i.update({ content: `${done}\n\n🔁 Asked again below.`.slice(0, 2000), components: [] });
+  await i.editReply({ content: `${done}\n\n🔁 Asked again below.`.slice(0, 2000), components: [] });
   // Other menus of the same set lose their Ask again button.
   for (const mid of Object.values(c.messageIds ?? {})) {
     if (mid === i.message.id) continue;
@@ -2641,7 +2647,7 @@ async function handleAskAgain(i: ButtonInteraction): Promise<void> {
   }
   log(`ask ${setId}: asked again by the owner`);
   const sink: SendSink = { messages: [], asks: [], allowReask: true, ...(c.card ? { card: c.card } : {}) }; // stays the card's menu
-  await sendQuestions(i.channel, c.questions, sink, c.sourceId, [], c.relay); // a moved menu keeps its relay
+  await sendQuestions(i.channel, again, sink, c.sourceId, [], c.relay); // a moved menu keeps its relay
 }
 
 async function handleAskButton(i: ButtonInteraction): Promise<void> {
@@ -4263,18 +4269,11 @@ async function fastTurn(o: FastInput): Promise<"done" | "heavy" | { text: string
 }
 /** An owner turn as handle() receives it (menus, voice, Undo, restored jobs, router copies). */
 type HandleTurnInput = { authorId: string; text: string; fromVoice?: boolean; fromQuestions?: boolean; fromMasterQueue?: boolean; askSetId?: string; askCardId?: string; askCardIds?: string[]; askMeta?: AskRouteMeta; noMarkQueued?: boolean; attachments?: { name: string; url: string }[]; restored?: boolean; live?: boolean; auto?: boolean; shadowNudge?: boolean; advisorReask?: boolean; dispatch?: { outcome: "enqueued" | "busy-pane" | "ignored" }; menuIds?: string[]; restarts?: number; replaces?: SavedJob ; callState?: CallState; quote?: string };
-/** Card discord-quote-reply-context: the replied-to message as quote input, fetched by id (works after a voice swap). */
-async function fetchQuoted(channelId: string, messageId: string): Promise<{ content: string; author: string; self: boolean; url: string } | null> {
-  const ch = await client.channels.fetch(channelId).catch(() => null);
-  const ref = ch?.isTextBased() ? await ch.messages.fetch(messageId).catch(() => null) : null;
-  if (!ref) return null;
-  const self = ref.author.id === client.user?.id || ref.author.id === OWNER_ID;
-  const isLight = ref.author.id === client.user?.id && (lightIds.has(ref.id) || isLightMessageText(ref.content));
-  const author = self
-    ? (ref.author.id === OWNER_ID ? "the owner" : isLight ? "the quick-chat responder (no tools, separate from main session)" : "the bot")
-    : `${ref.webhookId ? "webhook" : ref.author.bot ? "bot" : "user"} ${ref.author.username}`;
-  return { content: messageText({ content: ref.content, embeds: ref.embeds, attachmentNames: [...ref.attachments.values()].map((x) => x.name) }), author, self, url: ref.url };
-}
+/** The replied-to message as quote input, and the open-item hold on idle-archive menus (card idle-ask-skip-open-items). */
+const { fetchQuoted, offerableIdle, holdIdleAnswer } = createTurnContext({
+  client, ownerId: OWNER_ID, guildId: GUILD_ID, trackerFile: ITEMS_FILE, token: loadToken, asks, log,
+  isLight: (id) => lightIds.has(id), entries: () => mirror.entries,
+});
 
 /** Quote blocks of FIRSTMATE messages routed to a stack or job, by source message id (read once by the forward). */
 const routedQuotes = new Map<string, string>();
@@ -4286,7 +4285,7 @@ const routedQuotes = new Map<string, string>();
 async function handle(msg: Message, asOwner?: HandleTurnInput): Promise<void> {
   const gate: { release?: () => void } = {};
   try {
-    await handleTurn(msg, asOwner, gate);
+    await handleTurn(msg, await holdIdleAnswer(msg, asOwner), gate);
   } finally {
     gate.release?.();
   }
@@ -4555,7 +4554,7 @@ async function handleTurn(
     const ctx = closedMenuContext(text, asks.closedSets(), [msg.channelId, parentId], GUILD_ID);
     if (ctx) {
       log(`ask: typed pick "${text.trim().slice(0, 20)}" mapped to a closed menu (context added)`);
-      text = ctx;
+      text = (await holdIdleAnswer(msg, { text: ctx }))!.text;
       closedMenuPick = true;
     }
   }
@@ -7073,7 +7072,7 @@ async function routeFirstmate(
 ): Promise<boolean> {
   if (!canRouteFirstmateMessage({ enabled: stackRouter.cfg.enabled, isGuildText: msg.channel.type === ChannelType.GuildText, asOwner, text })) return false;
   const fromQuestions = Boolean(asOwner?.fromQuestions);
-  const routeText = fromQuestions ? stripSyntheticAskHeader(text) : text;
+  const routeText = fromQuestions ? stripSyntheticAskHeader(text) : stripHoldNote(text);
   const askSets: AskRouteMeta[] = [];
   if (fromQuestions) {
     const seenSets = new Set<string>();
@@ -7110,7 +7109,7 @@ async function routeFirstmate(
   const answering = Boolean(replyRef || asOwner?.menuIds?.length);
   const answeringFirstmate = answering && !replyToMasterBoard && !fromQuestions;
   if (shouldKeepReplyInFirstmate({ answering, replyToMasterBoard, inherited, forced: Boolean(forcedStack(routeText, stackRouter.cfg.stacks)), text: routeText, fromQuestions })) return false;
-  const refs = responseRefs([replyRef, ...askRefs.messageIds], [text, ...askRefs.questionTexts]);
+  const refs = responseRefs([replyRef, ...askRefs.messageIds], [stripHoldNote(text), ...askRefs.questionTexts]);
   const allItemIds = [...new Set([...askRefs.itemIds, ...refs.itemIds])];
   const allMsgIds = [...new Set([...askRefs.messageIds, ...refs.messageIds])];
   const cardRoutes = stackRouter.cardRoutes(allItemIds, allMsgIds, fromQuestions ? `${routeText}\n${askRefs.questionTexts.join("\n")}` : undefined);
@@ -7402,7 +7401,7 @@ async function handleJobRouteButton(i: ButtonInteraction): Promise<void> {
   fmTrackSystem(i.message, true); // the follow-up menu is answered: its buttons are gone
   if (alt) {
     // The owner's stack pick: a clear follow-up to an open job there still goes to that job; otherwise a new job.
-    const jm = await matchOpenJob(alt.name, p.body);
+    const jm = await matchOpenJob(alt.name, stripHoldNote(p.body));
     if (jm.kind === "match" && (await forwardToJob(p.msg, alt, jm.job, `owner pick ${alt.name}, ${jm.by}`, p.body, p.attachments, p.asOwner, p.replyRef))) return;
     await forwardToStack(p.msg, alt, { stack: alt.name, by: "forced", confidence: 1, detail: "owner pick in the job menu" }, p.body, p.attachments, p.asOwner, p.replyRef);
     return;

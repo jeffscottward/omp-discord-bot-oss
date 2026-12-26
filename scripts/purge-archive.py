@@ -26,6 +26,10 @@ A candidate is deleted only when ALL of these hold:
   (c) a JSON safety copy of the Discord messages, including every thread (active, archived public and private), is written first (a thread listing error holds the channel);
   and the channel is not protected: keepChannelIds or any configured *ChannelId(s) (FIRSTMATE, needs-you, alerts), linked by an open
   FIRSTMATE card (q/src/l), has an open ask menu (asks.json), or a queued bot job.
+  (d) it has no open item (owner 2026-12-26, card idle-ask-skip-open-items: never archive an idle channel with an open
+      item): the sweep's own card match (scripts/open-item-match.ts: channel and thread ids, channel name, pane, tab, card
+      ids in the messages) finds no not-done card. In every mode. A failed match holds the channel. The scan matches
+      without messages; the full match runs on the safety copy right before each delete, and in a dry run too.
 --drop-categories: afterwards, delete empty legacy archive categories and every stack category (mirror.stackCategories)
   that has had 0 channels for an hour (EMPTY_CAT_GRACE_MS, seen empty on two runs; state in empty-stack-cats.json); its id
   leaves config.json and the mirror makes the stack's category again on demand (owner 2026-11-07, card channel-purge-stuck).
@@ -45,7 +49,7 @@ Saved-copy links (card ux-stable-threads-links, owner 2026-11-12): after the del
   deleted channel or one of its threads (a JSON copy in deleted-archive/ and no longer in the guild) points at its saved
   copy: an HTML page under reports/web/discord-archive/ (rendered when missing), written via `fm relink`. Each run also
   repairs earlier deletes. --relink-saved: only this step (one channel-list read, no delete); --dry-run writes nothing."""
-import glob, json, os, re, subprocess, sys, time, urllib.parse, urllib.request, urllib.error
+import glob, json, os, re, shutil, subprocess, sys, time, urllib.parse, urllib.request, urllib.error
 
 HOME = os.path.expanduser("~")
 args = sys.argv[1:]
@@ -302,15 +306,36 @@ def live_again(cid, path=None):
     return any(e.get("channelId") == cid and not e.get("archived") for e in entries)
 
 
+def open_items(rows):
+    """{channel id: hold reason or None} from scripts/open-item-match.ts, the card match of the daily sweep. rows:
+    [{id, name, paneId, tabId, threadIds, texts}]. A failed run or a missing answer holds the channel."""
+    if not rows: return {}
+    try:
+        shim = f"{HOME}/.local/share/mise/shims/bun"  # the timers have no mise on PATH
+        r = subprocess.run([shim if os.path.exists(shim) else shutil.which("bun") or "bun",
+                            os.path.join(os.path.dirname(os.path.abspath(__file__)), "open-item-match.ts")],
+                           input=json.dumps({"tracker": ITEMS, "channels": rows}), capture_output=True, text=True, timeout=60)
+        if r.returncode != 0: raise RuntimeError((r.stderr or r.stdout).strip()[-200:])
+        got = json.loads(r.stdout)
+        return {x["id"]: ("kept: open item " + got[x["id"]]) if got[x["id"]] else None for x in rows}
+    except Exception as e:
+        print(f"open-item match failed: {e}", file=sys.stderr)
+        return {x["id"]: "kept: open items could not be checked" for x in rows}
+
+
+def match_row(c, entry, copy=None):
+    """One open_items row. With a safety copy: its threads, and the newest 100 and oldest 10 messages (the sweep's
+    range) of the channel and of each thread."""
+    ends = lambda ms: [m["content"] + "\n" + m.get("embedText", "") for m in (ms if len(ms) <= 110 else ms[:10] + ms[-100:])]
+    row = {"id": c["id"], "name": c["name"], **{k: entry[k] for k in ("paneId", "tabId") if (entry or {}).get(k)}}
+    if copy:
+        row["threadIds"] = [t["id"] for t in copy["threads"]]
+        row["texts"] = ends(copy["messages"]) + [x for t in copy["threads"] for x in ends(t["messages"])]
+    return row
+
+
 EMPTY_REASON = "empty channel of a closed pane, no OMP session log (nothing to learn)"
 DROP_REASON = "server full: one of the oldest idle closed-job channels (owner 2026-11-07); JSON + HTML copy kept"
-
-
-def pick_oldest(rows, n):
-    """Owner 2026-11-07 (card server-full-auto-drop): the ids of at most n (never more than DROP_MAX) deletable rows
-    with the oldest last activity. rows: [{id, delete, oldest}] where oldest is the last message (or channel) snowflake."""
-    ok = sorted((r for r in rows if r["delete"]), key=lambda r: int(r["oldest"]))
-    return [r["id"] for r in ok[: max(0, min(n, DROP_MAX))]]
 
 
 def stack_idle_days(mcfg):
@@ -417,7 +442,9 @@ def fetch_messages(api, cid):
             return None
         if not page: break
         msgs += [{"id": m["id"], "ts": m["timestamp"], "author": m["author"]["username"], "content": m["content"],
-                  "attachments": [a.get("url") for a in m.get("attachments", [])]} for m in page]
+                  "attachments": [a.get("url") for a in m.get("attachments", [])],
+                  # Only for the open-item match (bot posts carry card ids in embeds); absent when there is no embed.
+                  **({"embedText": "\n".join(f"{x.get('title') or ''} {x.get('description') or ''}" for x in m["embeds"])} if m.get("embeds") else {})} for m in page]
         before = page[-1]["id"]
         if len(page) < 100: break
     return msgs[::-1]
@@ -603,24 +630,26 @@ def main():
         results.append({"id": c["id"], "name": c["name"], "delete": ok, "reason": why, "category": c.get("parent_id") or "",
                         "idleDays": round((time.time() * 1000 - snowflake_ms(c.get("last_message_id") or c["id"])) / 86400000, 1)})
 
+    by_id = {c["id"]: c for c in cands}
+    # Owner 2026-12-26 (card idle-ask-skip-open-items): first pass on tracker data alone, one call for all channels.
+    held = open_items([match_row(by_id[r["id"]], by_ch.get(r["id"])) for r in results if r["delete"]])
+    for r in results:
+        if held.get(r["id"]): r["delete"], r["reason"] = False, held[r["id"]]
+
     # Owner 2026-11-05 (msg 1450000000473956352): the 2026-11-01 40-channel gate is superseded; every eligible candidate
     # goes, oldest first (decide() already applied the idle rule and the holds).
-    by_id = {c["id"]: c for c in cands}
     eligible = sorted((r for r in results if r["delete"]), key=lambda r: int(by_id[r["id"]].get("last_message_id") or r["id"]))
     not_oldest = f"not among the {DROP_OLDEST} oldest (server-full sweep)"
-    if DROP_OLDEST and DRY:
-        picked = set(pick_oldest([{"id": r["id"], "delete": r["delete"], "oldest": by_id[r["id"]].get("last_message_id") or r["id"]} for r in results], DROP_OLDEST))
-        for r in results:
-            if r["delete"] and r["id"] not in picked: r["delete"], r["reason"] = False, not_oldest
 
     deleted, deleted_ids, pages = [], [], []
-    if not DRY and any(r["delete"] for r in results):
-        os.makedirs(OUT, mode=0o700, exist_ok=True)
+    if any(r["delete"] for r in results):
+        if not DRY: os.makedirs(OUT, mode=0o700, exist_ok=True)
+        passed = 0  # dry run: channels that would go (a dry run takes the same holds from the same copies)
         active = api(f"/guilds/{guild}/threads/active").get("threads", [])
         fails = 0  # server-full sweep: give up after 2 x N failed channels or one rate limit (review 2026-11-07)
         for r in eligible:
             cat = by_id[r["id"]].get("parent_id") or ""
-            if DROP_OLDEST and len(deleted) >= DROP_OLDEST:
+            if DROP_OLDEST and max(len(deleted), passed) >= DROP_OLDEST:
                 r["delete"], r["reason"] = False, not_oldest; continue
             if DROP_OLDEST and fails >= 2 * DROP_OLDEST:
                 r["delete"], r["reason"] = False, "server-full sweep stopped after repeated failures"; continue
@@ -647,6 +676,10 @@ def main():
                     r["delete"], r["reason"] = False, "channel or thread " + why; continue
             if live_again(r["id"]):
                 r["delete"], r["reason"] = False, "pane is live again (agents.json re-read at delete time)"; continue
+            # Last check before the delete: the tracker as it is now, with the channel's messages and threads.
+            why = open_items([match_row(by_id[r["id"]], by_ch.get(r["id"]), copy)])[r["id"]]
+            if why: r["delete"], r["reason"] = False, why; continue
+            if DRY: passed += 1; continue
             path = f"{OUT}/{r['id']}-{re.sub(r'[^a-z0-9-]+', '', r['name'].lower())[:60]}.json"
             with open(path, "w") as f:
                 json.dump(copy, f)

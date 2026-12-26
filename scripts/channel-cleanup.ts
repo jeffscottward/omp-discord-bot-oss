@@ -9,7 +9,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { CONFIG, FIRSTMATE_CHANNEL_ID, FM_DIR, GUILD_ID, HTTP_PORT, OWNER_ID, STATE_DIR } from "../src/config.ts";
 import { ARCHIVE_IDS, DETACHED_CHANNEL_IDS, HOSTS, paneCategoryIds, pickArchive, sh, type MirrorEntry } from "../src/mirror/mirror.ts";
-import { buildIdleArchiveAskBlock, classify, crossCheckUnsure, discord, dueForAsk, fetchMessages, fetchOldestMessages, findPrMrByBranch, idleArchiveMenuSurfaced, loadToken, matchTrackerItems, MAX_IDLE_ARCHIVE_CHANNELS, paneBusy, prMrKey, PROTECTED, sessionEnded, verifyPrMrState, type PrMrCheck, type PrMrRef, type TrackerCard, type Verdict } from "../src/channels/cleanup.ts";
+import { buildIdleArchiveAskBlock, classify, crossCheckUnsure, discord, fetchMessages, fetchOldestMessages, findPrMrByBranch, idleArchiveMenuSurfaced, idleAskCandidates, keepOpenItem, loadToken, matchTrackerItems, paneBusy, prMrKey, PROTECTED, sessionEnded, verifyPrMrState, type MatchTarget, type PrMrCheck, type PrMrRef, type TrackerCard, type Verdict } from "../src/channels/cleanup.ts";
+import { linkedThreads, readTracker } from "../src/channels/openitem.ts";
 import { askedAgainOpen, askSetId, CLOSED_LINE, discordLink, menuQuestion, staleCards, staleMenus, type Card, type ChannelState, type MenuMsg } from "../src/board/cardsweep.ts";
 import { ASK_TTL_MS } from "../src/ask/ask.ts";
 import { spawnSync } from "node:child_process";
@@ -41,7 +42,11 @@ process.on("unhandledRejection", async (err) => {
 });
 
 const TRACKER = join(FM_DIR, "items.json");
-const trackerItems: TrackerCard[] = existsSync(TRACKER) ? JSON.parse(readFileSync(TRACKER, "utf8")).items ?? [] : [];
+/** The tracker as it is now; null = unreadable: every idle channel is kept (card idle-ask-skip-open-items). */
+const trackerNow = (): TrackerCard[] | null => {
+  try { return readTracker(TRACKER); } catch (e) { log(`tracker: ${(e as Error).message}; no channel is offered or closed`); return null; }
+};
+const trackerItems = trackerNow();
 const ASK_TTL = Number(process.env.CARDSWEEP_TTL_H ?? 0) > 0 ? Number(process.env.CARDSWEEP_TTL_H) * 3_600_000 : ASK_TTL_MS;
 const askSets = existsSync(join(STATE_DIR, "asks.json")) ? ((JSON.parse(readFileSync(join(STATE_DIR, "asks.json"), "utf8")) as { sets?: { setId: string; channelId?: string; createdAt: number }[] }).sets ?? []) : [];
 // Card needsyou-catch-all-questions: an unanswered menu has no age limit.
@@ -53,6 +58,7 @@ const entries: MirrorEntry[] = JSON.parse(readFileSync(join(STATE_DIR, "agents.j
 const chans = (await discord(token, `/guilds/${GUILD_ID}/channels`)) as { id: string; name: string; parent_id: string | null; type: number }[];
 setMentionCheck((id) => chans.some((c) => c.id === id));
 const chanById = new Map(chans.map((c) => [c.id, c]));
+const threadsByChannel = await linkedThreads(token, trackerItems ?? [], new Set(chanById.keys()));
 
 type Pane = { pane_id: string; tab_id: string; agent?: string | null; agent_status?: string };
 const panesByHost = new Map<string, Pane[] | null>();
@@ -122,7 +128,7 @@ const verifyPrMrCached = (ref: PrMrRef): Promise<PrMrCheck> => {
   return p;
 };
 
-const results: { e: MirrorEntry; v: Verdict; idleH: number; tabPanes: Pane[] }[] = [];
+const results: { e: MirrorEntry; v: Verdict; idleH: number; tabPanes: Pane[]; target: MatchTarget }[] = [];
 const seen = new Set<string>();
 const paneCats = paneCategoryIds();
 for (const e of entries) {
@@ -157,6 +163,7 @@ for (const e of entries) {
   const last = allMsgs.at(-1);
   const tabPanes = panes.filter((p) => p.tab_id === e.tabId);
   const pane = panes.find((p) => p.pane_id === e.paneId);
+  const target: MatchTarget = { slug: ch.name, channelId: e.channelId, paneId: e.paneId, tabId: e.tabId, texts, threadIds: threadsByChannel.get(e.channelId) };
   let v: Verdict;
   if (msgFetchFailed) {
     v = isProtected
@@ -174,7 +181,7 @@ for (const e of entries) {
     }
     const otherWorking = tabPanes.some((p) => p.pane_id !== e.paneId && (p.agent_status === "working" || p.agent_status === "blocked"));
     const agentStatus = otherWorking ? "working" : (pane?.agent_status ?? null);
-    const tracker = matchTrackerItems(trackerItems, { slug: ch.name, channelId: e.channelId, paneId: e.paneId, tabId: e.tabId, texts });
+    const tracker = matchTrackerItems(trackerItems ?? [], target);
     const rawVerdict = classify({
       name: ch.name, idleMs, thresholdMs,
       lastFromOwner: last?.authorId === OWNER_ID, lastText: [...allMsgs].reverse().find((m) => m.content.trim())?.content ?? "",
@@ -200,7 +207,7 @@ for (const e of entries) {
         agentStatus,
         busy,
         hasOpenAsk: openAskChannels.has(e.channelId),
-        trackerItems,
+        trackerItems: trackerItems ?? [],
         texts,
         remoteUrl: gitCtx.remoteUrl,
         gitlabWebBase,
@@ -210,7 +217,9 @@ for (const e of entries) {
       });
     }
   }
-  results.push({ e: { ...e, name: ch.name }, v, idleH: idleMs / 3_600_000, tabPanes });
+  // Owner 2026-12-26: an open item keeps an idle channel, whatever else the verdict says.
+  v = keepOpenItem(v, trackerItems, target);
+  results.push({ e: { ...e, name: ch.name }, v, idleH: idleMs / 3_600_000, tabPanes, target });
 }
 
 log(`${apply ? "APPLY" : "DRY RUN"} threshold ${thresholdH} h, ${results.length} live channels`);
@@ -235,6 +244,8 @@ for (const r of finished) {
   const crossChecked = r.v.reason.startsWith("cross-check:");
   const agentActive = tp.some((p) => !!p.agent && (crossChecked ? (p.agent_status === "working" || p.agent_status === "blocked") : p.agent_status !== "idle"));
   if (!tp.length || agentActive || (await tabBusy(r.e, tp))) { log(`skip #${r.e.name}: no longer idle`); continue; }
+  const still = keepOpenItem(r.v, trackerNow(), r.target);
+  if (still.kind === "kept") { r.v = still; log(`skip #${r.e.name}: ${still.reason}`); continue; }
   const c = await sh(host.ssh, `${host.herdr} tab close ${JSON.stringify(r.e.tabId)}`);
   if (c.code !== 0) { log(`skip #${r.e.name}: tab close failed`); continue; }
   // Owner 2026-10-23: no move. The bot sync marks the closed pane's channel archived; scripts/purge-archive.py
@@ -342,7 +353,14 @@ const linked = cards.filter((c) => discordLink(c.q) || discordLink(c.src));
 log(`CARDS channels_scanned=${scanned} fetch_errors=${fetchErrors} menus_with_buttons=${menusFound} open_sets=${openSets.size} menus_closed=${closedMenus.size} cards_linked=${linked.length} cards_live=${linked.filter((c) => [discordLink(c.q)?.channel, discordLink(c.src)?.channel].every((x) => !x || chanState(x) === "live")).length} cards_flagged=${flagged.length}`);
 
 const askState: Record<string, number> = existsSync(ASK_STATE) ? JSON.parse(readFileSync(ASK_STATE, "utf8")) : {};
-const toAsk = results.filter((x) => x.v.kind === "unsure" && x.v.reason !== "channel messages unreadable" && dueForAsk(askState[x.e.channelId], now)).slice(0, MAX_IDLE_ARCHIVE_CHANNELS);
+// The scan takes minutes: match against the tracker again right before the menu.
+const trackerAtAsk = trackerNow();
+for (const r of results) {
+  const was = r.v.kind;
+  r.v = keepOpenItem(r.v, trackerAtAsk, r.target);
+  if (r.v.kind !== was) log(`not offered #${r.e.name}: ${r.v.reason}`);
+}
+const toAsk = idleAskCandidates(results, askState, now);
 let askedCount = 0;
 if (toAsk.length && !noAsk) {
   // Owner 2026-11-03: show the channel name (mention) and the card title, never a bare "discord.com ↗" link.
@@ -375,7 +393,7 @@ if (toAsk.length && !noAsk) {
     }
   } else log(`would ask:\n${text}`);
 }
-log(`SUMMARY archived=${archived.length} asked=${askedCount} finished=${results.filter((x) => x.v.kind === "finished").length} unsure=${results.filter((x) => x.v.kind === "unsure").length}`);
+log(`SUMMARY archived=${archived.length} asked=${askedCount} finished=${results.filter((x) => x.v.kind === "finished").length} unsure=${results.filter((x) => x.v.kind === "unsure").length} kept=${results.filter((x) => x.v.kind === "kept").length}`);
 if (apply) {
   if (fails.alerted) await alert("✅ channel-cleanup.timer recovered.");
   writeFileSync(FAIL_STATE, JSON.stringify({ n: 0, alerted: false }));

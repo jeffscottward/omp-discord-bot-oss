@@ -334,10 +334,20 @@ export function extractCardTexts(card: TrackerCard): string[] {
   return out;
 }
 
-/** Match FIRSTMATE tracker cards linked to this channel, slug, pane, tab, or message-embedded card IDs. */
+export type MatchTarget = {
+  slug: string;
+  channelId: string;
+  paneId?: string;
+  tabId?: string;
+  texts?: string[];
+  /** Threads of the channel: a card that links only a thread belongs to its channel too. */
+  threadIds?: string[];
+};
+
+/** Match FIRSTMATE tracker cards linked to this channel, its threads, slug, pane, tab, or message-embedded card IDs. */
 export function matchTrackerItems(
   items: TrackerCard[],
-  target: { slug: string; channelId: string; paneId?: string; tabId?: string; texts?: string[] },
+  target: MatchTarget,
 ): { matched: TrackerCard[]; allDone: boolean; anyOpen: boolean } {
   const plain = target.slug.replace(/^[^a-z0-9]+-/i, "");
   const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -350,6 +360,7 @@ export function matchTrackerItems(
     if (i.id && msgCardIds.has(i.id.toLowerCase())) return true;
     const raw = JSON.stringify(i);
     if (target.channelId && raw.includes(target.channelId)) return true;
+    if (target.threadIds?.some((t) => raw.includes(t))) return true;
     if (plain && (i.id === plain || (plainRe && plainRe.test(raw)))) return true;
     return false;
   });
@@ -363,7 +374,35 @@ export function trackerOpen(items: TrackerCard[], slug: string, channelId: strin
   return matchTrackerItems(items, { slug, channelId, texts }).anyOpen;
 }
 
-export type Verdict = { kind: "finished" | "unsure" | "active" | "protected"; reason: string };
+/** `kept`: idle, but a matching tracker card is open. Never offered for archive, never closed (owner 2026-12-26). */
+export type Verdict = { kind: "finished" | "unsure" | "active" | "protected" | "kept"; reason: string };
+
+/** The not-done cards of a match, as "`id` (state)", at most `max` of them. */
+export function describeOpenCards(matched: TrackerCard[], max = 3): string {
+  const open = matched.filter((i) => !DONE_CARD_STATES[(i.s ?? "").toLowerCase()]);
+  const names = open.slice(0, max).map((i) => `\`${i.id ?? "?"}\` (${i.s || "no state"})`);
+  return names.join(", ") + (open.length > max ? ` +${open.length - max}` : "");
+}
+
+/**
+ * Owner 2026-12-26 (msg 1450000001644167168, card idle-ask-skip-open-items): "Never suggest destroying or archiving
+ * idle channels if there is a open item for it". Judges the card match itself: `classify` returns its first reason
+ * only, so a busy tab or an owner message hides the open item there. `items` null = tracker unreadable: also kept.
+ */
+export function keepOpenItem(v: Verdict, items: TrackerCard[] | null, target: MatchTarget): Verdict {
+  if (v.kind !== "unsure" && v.kind !== "finished") return v;
+  if (!items) return { kind: "kept", reason: "kept: tracker unreadable, open items unknown" };
+  const m = matchTrackerItems(items, target);
+  return m.anyOpen ? { kind: "kept", reason: `kept: open item ${describeOpenCards(m.matched)}` } : v;
+}
+
+/** The channels the owner menu may offer: unsure (never `kept`), readable, not asked about in the last week. */
+export function idleAskCandidates<T extends { v: Verdict; e: { channelId: string } }>(results: T[], askState: Record<string, number>, now: number): T[] {
+  return results
+    .filter((x) => x.v.kind === "unsure" && x.v.reason !== "channel messages unreadable" && dueForAsk(askState[x.e.channelId], now))
+    .slice(0, MAX_IDLE_ARCHIVE_CHANNELS);
+}
+
 
 export function classify(a: {
   name: string; idleMs: number; thresholdMs: number; lastFromOwner: boolean; lastText: string;

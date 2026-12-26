@@ -163,7 +163,8 @@ short provider error continues by itself (2 min, then 8 min; at most 2 per hour)
 category are sorted by emoji group, then by name. A channel the owner moves to a 📌 Pinned category stays there.
 
 **Channel cleanup.** `channel-cleanup.timer` (daily 10:00) archives channels that are quiet for 24 h and clearly
-finished, and closes their tab. Unsure channels go to the owner as one batched question.
+finished, and closes their tab. Unsure channels go to the owner as one batched question. A channel with an open
+tracker card is always kept: it is never offered, closed or deleted.
 
 **Needs.** Herdr; `config.json` `mirror.categories {local, peer, archive}`, optional `mirror.peers
 [{machine, ssh, herdr}]`; bot permission Manage Channels; `systemd/channel-cleanup.*`.

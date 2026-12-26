@@ -314,13 +314,18 @@ const SYNTHETIC_RE_LINK_RE = /^(Re:\s*"[\s\S]*?"[ \t]*)\(https:\/\/discord\.com\
 const SYNTHETIC_CANCEL_HEAD_RE = /^🚫\s*Owner cancelled question\s+/i;
 const SYNTHETIC_CANCEL_TAIL_RE = /\. It no longer applies\. This is not an answer; do not ask it again unless it becomes relevant\.(?:\s*\nAnswers already given in the same menu set:)?/i;
 
+const HOLD_NOTE_RE = /\n?\[Open-item check by the bot:[^\n]*/g;
+
+/** Text without the open-item note (channels/openitem.ts HOLD_MARK): the cards it names must not pick the stack or job. */
+export const stripHoldNote = (text: string): string => text.replace(HOLD_NOTE_RE, "");
+
 /**
  * Strip bot-generated ask-answer headers ("picked in Discord", "Auto-decided by the bot",
  * cancel boilerplate, synthetic "Re: ... (https://discord.com/...)") before keyword/judge stack routing so
  * boilerplate words like "Discord", "the bot", "ask", or "menu" never hijack cardless general ask turns.
  */
 export function stripSyntheticAskHeader(text: string): string {
-  return text
+  return stripHoldNote(text)
     .replace(SYNTHETIC_ASK_HEADER_RE, "")
     .replace(SYNTHETIC_AUTO_SET_RE, "")
     .replace(SYNTHETIC_RE_LINK_RE, "$1\n")

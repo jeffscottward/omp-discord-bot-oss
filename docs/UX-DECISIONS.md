@@ -237,7 +237,13 @@ decision, and record the new date.
   rename cannot break it); GitLab, other machines and note links keep host, port and path on the new suffix. A
   report missing under reports/web stays as it is and is listed. No cts change, so the Done order stays. A
   host-free -status.md link makes fm-autoclear R1 apply, as for any host-free report link (0 such cards on 11-13).
-- Open tracker cards, caveat phrases ("could not", "pending", "failed") and empty final messages count as unsure.
+- Open item = kept (owner 2026-12-26, msg 1450000001644167168, card idle-ask-skip-open-items): an idle channel that a
+  not-done tracker card matches (channel or thread id, name, pane, tab, card id in its messages) is never offered for
+  archive, closed or deleted. The sweep lists it as `kept: open item`. The bot takes such channels out of any
+  idle-archive menu before it posts it, and tells the owner which channels stay when he answers an older one.
+  `purge-archive.py` uses the same match (`scripts/open-item-match.ts`) and checks again before each delete. A check
+  that fails keeps the channel.
+- Caveat phrases ("could not", "pending", "failed") and empty final messages count as unsure.
   Unsure channels go to the owner as one batched question, at most once per channel per week.
 - FIRSTMATE, the dashboard channel, alert channels and running jobs are never touched.
 

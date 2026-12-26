@@ -26,6 +26,7 @@ import { redact } from "../security/redact.ts";
 import { handleBlindsCommand } from "./blinds.ts";
 import { voiceChangeMenu, voiceStatus } from "./voice-helpers.ts";
 
+export { BLINDS_PREFIX, handleBlindsButton } from "./blinds.ts"; // the /blinds buttons, with the other command handlers
 export const RSVC_PREFIX = "rsvc:";
 
 export const STAT_COMMANDS: (ApplicationCommandDataResolvable & { name: string })[] = [
