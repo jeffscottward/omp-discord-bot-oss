@@ -104,63 +104,88 @@ export interface FormatFinishedJobOpts {
   onOmittedLink?: (broken: BrokenLink) => void;
 }
 
-/** Strip internal receipt boilerplate, pane IDs, and tab-closed suffixes from a card note. */
-export function cleanReceiptSummary(raw: string): string {
-  // Collapse whitespace first so subsequent trailing-tail checks are strictly O(N) with zero backtracking.
-  let s = raw.replace(/\s+/g, " ").trim();
-  if (!s) return "";
-  // Strip leading "🧾 Receipt done (12-09 09:07, pane wB:p41X): " or similar receipt headers.
-  s = s.replace(/^🧾 ?Receipt \w+ \([^)]*\) ?: ?/i, "");
-  // Strip trailing "🧹 tab closed (...)" (including stray leading "(" from truncated notes).
-  if (s.includes("🧹")) {
-    s = s.replace(/(?: ?\( ?| )?🧹 ?tab closed\b.*$/i, "");
-  }
-  // Strip trailing "Verified: ..." metadata tail in O(N) (avoids O(N^2) backtracking on repeated "Verified:").
-  const lastVerified = s.toLowerCase().lastIndexOf("verified:");
-  if (lastVerified !== -1 && (lastVerified === 0 || !/[a-z0-9_]/i.test(s[lastVerified - 1]!))) {
-    const tail = s.slice(lastVerified + "verified:".length);
-    const dotIdx = tail.indexOf(".");
-    if (dotIdx === -1 || dotIdx === tail.length - 1) {
-      s = s.slice(0, lastVerified).trimEnd();
+/** O(N) ASCII case-insensitive lastIndexOf on UTF-16 indices (immune to `.toLowerCase()` length changes like İ). */
+function lastIndexOfAsciiCI(haystack: string, needleLower: string): number {
+  const nLen = needleLower.length;
+  if (nLen === 0 || haystack.length < nLen) return -1;
+  outer: for (let i = haystack.length - nLen; i >= 0; i--) {
+    for (let j = 0; j < nLen; j++) {
+      let c = haystack.charCodeAt(i + j);
+      if (c >= 65 && c <= 90) c |= 32;
+      if (c !== needleLower.charCodeAt(j)) continue outer;
     }
+    return i;
   }
-  // Strip trailing "Evidence: ..." metadata tail.
-  s = s.replace(/ ?\bEvidence:.*$/i, "");
-  // Strip inline pane IDs like "(pane wB:p41X)" or "pane wB:p41X".
-  s = s.replace(/\( ?pane [A-Za-z0-9:_-]+ ?\)/gi, "");
-  s = s.replace(/\bpane [A-Za-z0-9]+:[A-Za-z0-9_-]+\b/gi, "");
-  // Final whitespace collapse after removals.
-  s = s.replace(/\s+/g, " ").trim();
-  return s;
+  return -1;
+}
+
+/**
+ * Strip internal receipt boilerplate, pane IDs, and tab-closed suffixes from a card note.
+ * Everything from the metadata label to the end is cut, also on later lines: text below a label can hold an
+ * unlabelled secret, and no list of line shapes separates it from content (two reviews found leaks in such lists).
+ */
+export function cleanReceiptSummary(raw: string): string {
+  let s = raw
+    .replace(/\r\n?/g, "\n")
+    // Drop the list, bold or heading marks that start a metadata line; marks in the content stay (`0 3 * * *`).
+    .replace(/\n[ \t>#*_+•-]+(?=evidence:|verified:|\(? ?🧹 ?tab closed\b)/gi, "\n")
+    .replace(/\n[ \t]*#{1,6}[ \t]+/g, "\n")
+    .replace(/\s+/g, " ")
+    .trim();
+  // "🧾 Receipt done (12-09 09:07, pane wB:p41X): " or similar receipt headers.
+  s = s.replace(/^🧾 ?Receipt \w+ ?\([^)]*\) ?: ?/i, "");
+  // "🧹 tab closed (...)" (including a stray "(" before it from truncated notes).
+  if (s.includes("🧹")) s = s.replace(/(?: ?\( ?| )?🧹 ?tab closed\b.*$/i, "");
+  // "Verified: ..." at the end, in O(N) without `.toLowerCase()` index shifting.
+  const verified = lastIndexOfAsciiCI(s, "verified:");
+  if (verified !== -1 && (verified === 0 || !/[A-Za-z0-9_]/.test(s[verified - 1]!))) {
+    const after = s.slice(verified + "verified:".length);
+    const dotIdx = after.indexOf(".");
+    if (dotIdx === -1 || dotIdx === after.length - 1) s = s.slice(0, verified).trimEnd();
+  }
+  return s
+    .replace(/ ?\bEvidence:.*$/i, "")
+    // Inline pane IDs like "(pane wB:p41X)" or "pane wB:p41X".
+    .replace(/\( ?pane [A-Za-z0-9:_-]+ ?\)/gi, "")
+    .replace(/\bpane [A-Za-z0-9]+:[A-Za-z0-9_-]+\b/gi, "")
+    // Final whitespace collapse after removals.
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function trimTrailingUrlPunct(raw: string): string {
-  let s = raw.trim().replace(/^[<(`'"]+/, "");
-  while (s.length > 0) {
-    const last = s[s.length - 1];
+  const s = raw.trim().replace(/^[<(`'"]+/, "");
+  let openParens = 0;
+  let closeParens = 0;
+  let openBracks = 0;
+  let closeBracks = 0;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === "(") openParens++;
+    else if (ch === ")") closeParens++;
+    else if (ch === "[") openBracks++;
+    else if (ch === "]") closeBracks++;
+  }
+  let end = s.length;
+  while (end > 0) {
+    const last = s[end - 1];
     if (last === "." || last === "," || last === ";" || last === ":" || last === ">" || last === "`" || last === "'" || last === '"') {
-      s = s.slice(0, -1);
+      end--;
       continue;
     }
-    if (last === ")") {
-      const opens = (s.match(/\(/g) ?? []).length;
-      const closes = (s.match(/\)/g) ?? []).length;
-      if (closes > opens) {
-        s = s.slice(0, -1);
-        continue;
-      }
+    if (last === ")" && closeParens > openParens) {
+      closeParens--;
+      end--;
+      continue;
     }
-    if (last === "]") {
-      const opens = (s.match(/\[/g) ?? []).length;
-      const closes = (s.match(/\]/g) ?? []).length;
-      if (closes > opens) {
-        s = s.slice(0, -1);
-        continue;
-      }
+    if (last === "]" && closeBracks > openBracks) {
+      closeBracks--;
+      end--;
+      continue;
     }
     break;
   }
-  return s;
+  return end === s.length ? s : s.slice(0, end);
 }
 
 function localReportPathToUrl(raw: string, dashboardUrl?: string): string | null {
@@ -496,13 +521,15 @@ export function formatFinishedJobReport(card: FinishedJobCardLike, opts: FormatF
   return out.length <= MAX_DISCORD_LEN ? out : out.slice(0, MAX_DISCORD_LEN);
 }
 export const DEFAULT_FINISHED_JOB_NTFY_TIMEOUT_MS = 15_000;
+const MAX_FINISHED_JOB_NTFY_TIMEOUT_MS = 2_147_483_647;
 const FINISHED_JOB_NTFY_KILL_GRACE_MS = 2_000;
 const FINISHED_JOB_NTFY_ACTION_FALLBACK = "Open ✅-finished-jobs in Discord";
 const DISCORD_SNOWFLAKE_RE = /^\d{15,22}$/;
 const DISCORD_CHANNEL_URL_RE = /^https:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/channels\/\S+$/i;
 const DISCORD_CHANNEL_URL_INLINE_RE = /https?:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/channels\/\S+/gi;
-const MARKDOWN_LINK_RE = /\[([^\[\]\n]+)\]\((?:https?:\/\/[^\s)]+|[^)\s]+)\)/g;
+const DANGEROUS_URI_SCHEME_RE = /^(?:(?:javascript|vbscript|data|file|blob)\s*:|[a-z][a-z0-9+.-]{0,31}:\/\/|[a-z][a-z0-9+.-]{1,31}:\S)/i;
 const PLACEHOLDER_LABEL_RE = /^no\s+(?:workspace|tab)$/i;
+const MAX_MARKDOWN_LINK_TARGET_LEN = 2048;
 const VISIBLE_TEXT_RE = /[^\p{White_Space}\p{Default_Ignorable_Code_Point}]/u;
 
 function hasVisibleText(value: string): boolean {
@@ -530,6 +557,7 @@ export interface FormatFinishedJobNtfyOpts {
 export interface SendFinishedJobNtfyOpts {
   bin?: string;
   timeoutMs?: number;
+  reportsRoot?: string;
   run?: (bin: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number) => void;
   log?: (msg: string) => void;
 }
@@ -539,7 +567,9 @@ function errMsg(err: unknown): string {
 }
 
 function finiteTimeout(raw: number | undefined, minMs: number, fallbackMs: number): number {
-  return typeof raw === "number" && Number.isFinite(raw) ? Math.max(minMs, raw) : fallbackMs;
+  return typeof raw === "number" && Number.isFinite(raw)
+    ? Math.min(MAX_FINISHED_JOB_NTFY_TIMEOUT_MS, Math.max(minMs, raw))
+    : fallbackMs;
 }
 
 function trimSnowflake(raw: string | undefined): string | undefined {
@@ -571,22 +601,77 @@ function neutralizeCliFlagPrefix(value: string): string {
   return s.trim();
 }
 
-/** Strip Dual-Clean Markdown clutter (links, inline headings, Setext rules, raw Discord mentions/URLs) while preserving sentence punctuation. */
+/** O(N) Markdown link stripper (`[label](target)` -> `label`) with balanced parentheses in URLs; also reads redacted targets. */
+function stripMarkdownLinks(s: string): string {
+  if (!s.includes("](")) return s;
+  const lastClose = s.lastIndexOf(")");
+  let out = "";
+  let i = 0;
+  while (i < s.length) {
+    if (s[i] === "[") {
+      let j = i + 1;
+      while (j < s.length && s[j] !== "]" && s[j] !== "[" && s[j] !== "\n") j++;
+      if (j > i + 1 && s[j] === "]" && s[j + 1] === "(") {
+        const targetStart = j + 2;
+        // Redaction can take the closing ")" with the URL. Then the target ends at the mark, not at a later ")".
+        const mark =
+          s.slice(targetStart, targetStart + 240).match(/^\[redacted [a-z ]{1,30}\](?: "[^"\n]*"(?=\)))?/i)?.[0].length ?? 0;
+        const limit = j + 1 < lastClose ? Math.min(s.length, targetStart + MAX_MARKDOWN_LINK_TARGET_LEN) : 0;
+        let k = targetStart + mark;
+        let depth = 1;
+        let closed = false;
+        let firstClose = -1;
+        while (k < limit) {
+          const ch = s[k]!;
+          if (ch === "\n" || ch === " " || ch === "\t") break;
+          if (ch === "(") depth++;
+          else if (ch === ")") {
+            if (firstClose === -1 && k > targetStart) firstClose = k;
+            depth--;
+            if (depth === 0) {
+              closed = k > targetStart;
+              break;
+            }
+          }
+          k++;
+        }
+        if (!closed && mark === 0 && firstClose !== -1) {
+          // Unbalanced parentheses: the target ends at the first ")", so no label stays hidden in link syntax.
+          k = firstClose;
+          closed = true;
+        }
+        if (closed || mark > 0) {
+          out += s.slice(i + 1, j);
+          i = closed ? k + 1 : targetStart + mark;
+          continue;
+        }
+      }
+    }
+    out += s[i]!;
+    i++;
+  }
+  return out;
+}
+
+/** Strip Dual-Clean Markdown clutter (links, headings, Setext rules, raw Discord mentions/URLs) AFTER secret redaction. */
 function stripDualCleanProse(raw: string): string {
-  return raw
-    .replace(/\r\n?/g, "\n")
-    .replace(/[ \t]+/g, " ")
-    .replace(/\n{3,}/g, "\n\n")
-    .replace(MARKDOWN_LINK_RE, "$1")
+  const redacted = redactSecrets(raw);
+  return stripMarkdownLinks(
+    redacted
+      .replace(/[ \t]+/g, " ")
+      .replace(/\n{3,}/g, "\n\n"),
+  )
     .replace(/<#\d{15,22}>/g, "Discord channel")
     .replace(DISCORD_CHANNEL_URL_INLINE_RE, (m) => {
       const trimmed = trimTrailingUrlPunct(m);
       return m.slice(trimmed.length);
     })
+    // Also a single ` # ` inside a line: it (or the line break before it) can part a token word and its value.
     .replace(/(?:^|[\n ])#{1,6} /g, " ")
     .replace(/(?:^|[\n ])[-=]{3,}(?=$|[\n ])/g, " ")
     .replace(/\( ?\)/g, "")
-    .replace(/[ \t]+([.,;:])/g, "$1")
+    .replace(/[ \t]+/g, " ")
+    .replace(/ ([.,;:])/g, "$1")
     .trim();
 }
 
@@ -600,21 +685,27 @@ function sanitizeCliLabel(raw: string | undefined, max: number, fallback: string
 }
 
 function sanitizeUrlCandidate(raw: string | undefined, max = 400): string | undefined {
-  if (!raw) return undefined;
-  const trimmed = raw.replace(/\p{Cf}/gu, "").trim();
+  // Check before control chars are dropped: they are word boundaries for the token rules.
+  if (!raw || (/[\x00-\x1f\x7f-\x9f]/.test(raw) && /\[redacted/i.test(redactSecrets(raw)))) return undefined;
+  const trimmed = raw.replace(/[\p{Cf}\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/gu, "").trim();
   if (!trimmed || !isValidHttpUrl(trimmed)) return undefined;
-  const cleaned = cleanAction(trimmed, max + 1, "");
+  const cleaned = cleanAction(trimmed, max + 2, "");
   if (!cleaned || /\[redacted/i.test(cleaned)) return undefined;
-  if (Array.from(cleaned).length > max) return undefined;
+  if (cleaned.length > max) return undefined;
   return isValidHttpUrl(cleaned) ? cleaned : undefined;
 }
 
-function resolvePostedMessageUrl(sentMsg: unknown, guildId: string | undefined, channelId: string): string | undefined {
+function resolvePostedMessageUrl(
+  sentMsg: unknown,
+  guildId: string | undefined,
+  channelId: string,
+  reportsRoot?: string,
+): string | undefined {
   if (!sentMsg || typeof sentMsg !== "object") return undefined;
   const rec = sentMsg as { url?: unknown; id?: unknown };
   if (typeof rec.url === "string") {
     const valid = sanitizeUrlCandidate(rec.url);
-    if (valid) return valid;
+    if (valid && !validateOutboundUrl(valid, { reportsRoot })) return valid;
   }
   const guild = trimSnowflake(guildId);
   const chId = trimSnowflake(channelId);
@@ -626,7 +717,7 @@ function resolvePostedMessageUrl(sentMsg: unknown, guildId: string | undefined, 
 
 function resolveFinishedJobNtfyUrl(card: FinishedJobCardLike, opts: FormatFinishedJobNtfyOpts): string {
   const post = sanitizeUrlCandidate(opts.postUrl);
-  if (post) return post;
+  if (post && !validateOutboundUrl(post, { reportsRoot: opts.reportsRoot })) return post;
 
   const guild = trimSnowflake(opts.guildId);
   const jobCh = trimSnowflake(opts.jobChannelId);
@@ -681,15 +772,18 @@ export function formatFinishedJobNtfy(card: FinishedJobCardLike, opts: FormatFin
   // Redact secrets BEFORE cleanReceiptSummary collapses newlines so line-anchored rules (e.g. truncated PEM tails
   // and line-bounded secret assignments) match accurately without leaking or swallowing subsequent lines.
   const rawSummary = extractRawFinishedSummary(card);
-  const redactedRaw = rawSummary ? redactSecrets(rawSummary) : "";
-  const cleanedSummary = redactedRaw ? cleanReceiptSummary(redactedRaw) : "";
+  // Redact BEFORE the metadata cut, on the lines as they are: line-bounded rules (truncated PEM tails, assignments) need
+  // the newlines, and the redaction rules leave every metadata label in place.
+  const cleanedSummary = rawSummary ? cleanReceiptSummary(redactSecrets(rawSummary)) : "";
   const strippedSummary = cleanedSummary ? stripDualCleanProse(cleanedSummary) : "";
   const previewCand = strippedSummary ? cleanSummary(strippedSummary, 360).replace(/\s+/g, " ").trim() : "";
   let safePreview = hasVisibleText(previewCand) ? previewCand : "";
   if (!safePreview) {
-    const deliverables = extractDeliverableLinks(card, opts.dashboardUrl, { reportsRoot: opts.reportsRoot });
-    if (deliverables.length > 0) {
-      const kind = classifyLink(deliverables[0]!);
+    const safeDeliverables = extractDeliverableLinks(card, opts.dashboardUrl, { reportsRoot: opts.reportsRoot })
+      .map((link) => sanitizeUrlCandidate(link))
+      .filter((link): link is string => Boolean(link));
+    if (safeDeliverables.length > 0) {
+      const kind = classifyLink(safeDeliverables[0]!);
       safePreview =
         kind === "report"
           ? "Report ready in Discord"
@@ -739,14 +833,17 @@ export function sendFinishedJobNtfy(payload: FinishedJobNtfyPayload, opts: SendF
     const summaryCand = neutralizeCliFlagPrefix(cleanSummary(stripDualCleanProse(redactSecrets(payload.summary)), 1200));
     const summary = hasVisibleText(summaryCand) ? summaryCand : "Job finished";
     // Preserve LF until after cleanAction -> redactSecrets so line-anchored PEM tails redact before collapsing.
-    const normalizedAction = payload.action
-      .replace(/\r\n?/g, "\n")
-      .replace(/\p{Cf}/gu, "")
+    // Redact first: the control chars dropped below are word boundaries for the token rules.
+    const normalizedAction = redactSecrets(payload.action)
+      .replace(/[\p{Cf}\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/gu, "")
       .replace(/(?!\n)[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/gu, " ")
       .trim();
     let action: string;
     if (/^https?:\/\//i.test(normalizedAction) && !normalizedAction.includes("\n")) {
-      action = sanitizeUrlCandidate(normalizedAction, 400) ?? FINISHED_JOB_NTFY_ACTION_FALLBACK;
+      const candidate = sanitizeUrlCandidate(normalizedAction, 400);
+      action = candidate && !validateOutboundUrl(candidate, { reportsRoot: opts.reportsRoot }) ? candidate : FINISHED_JOB_NTFY_ACTION_FALLBACK;
+    } else if (DANGEROUS_URI_SCHEME_RE.test(normalizedAction) && !normalizedAction.includes("\n")) {
+      action = FINISHED_JOB_NTFY_ACTION_FALLBACK;
     } else {
       const cleanedAction = cleanAction(normalizedAction, 400, FINISHED_JOB_NTFY_ACTION_FALLBACK)
         .replace(/\n+/g, " ")
@@ -754,7 +851,7 @@ export function sendFinishedJobNtfy(payload: FinishedJobNtfyPayload, opts: SendF
         .trim();
       const safeAction = neutralizeCliFlagPrefix(cleanedAction);
       action =
-        /\[redacted/i.test(cleanedAction) || !hasVisibleText(safeAction)
+        /\[redacted/i.test(cleanedAction) || !hasVisibleText(safeAction) || DANGEROUS_URI_SCHEME_RE.test(safeAction)
           ? FINISHED_JOB_NTFY_ACTION_FALLBACK
           : safeAction;
     }
@@ -770,7 +867,7 @@ export function sendFinishedJobNtfy(payload: FinishedJobNtfyPayload, opts: SendF
       "--action",
       action,
     ];
-    const bin = opts.bin ?? (process.env.OMP_NOTIFY || join(process.env.HOME ?? "", ".local", "bin", "omp-notify"));
+    const bin = opts.bin ?? (process.env.OMP_NOTIFY?.trim() || join(process.env.HOME ?? "", ".local", "bin", "omp-notify"));
     const timeoutMs = finiteTimeout(opts.timeoutMs, 100, DEFAULT_FINISHED_JOB_NTFY_TIMEOUT_MS);
     const env: NodeJS.ProcessEnv = { ...process.env, OMP_NOTIFY_TRANSPORT: "ntfy" };
 
@@ -829,7 +926,7 @@ export function sendFinishedJobNtfy(payload: FinishedJobNtfyPayload, opts: SendF
 
         child.on("close", (code, signal) => {
           if (!settle()) return;
-          const detail = out.replace(/\s+/g, " ").trim().slice(0, 160);
+          const detail = cleanSummary(out, 160).replace(/\s+/g, " ").trim();
           if (timedOut) {
             opts.log?.(`finished jobs ntfy ${payload.cardId}: timed out after ${ms}ms${detail ? ` (${detail})` : ""}`);
           } else if (code !== 0) {
@@ -967,6 +1064,7 @@ export class FinishedJobsReporter {
 
       let posted = 0;
       for (const card of newlyDone) {
+        if (this.#reported.has(card.id)) continue;
         let jobChannelId: string | undefined;
         for (const tok of cardJobTokens(card.job)) {
           const found = deps.byJob(tok);
@@ -1007,14 +1105,18 @@ export class FinishedJobsReporter {
           this.#reported.set(card.id, now);
           this.#save();
           posted++;
-          deps.onPosted?.(ch.id);
         } catch (e) {
           deps.log?.(`finished jobs: post failed for ${card.id}: ${(e as Error).message}`);
           continue;
         }
+        try {
+          deps.onPosted?.(ch.id);
+        } catch (e) {
+          deps.log?.(`finished jobs: onPosted failed for ${card.id}: ${errMsg(e)}`);
+        }
         // Owner 2026-12-21 (card ntfy-on-job-finish): send one deduplicated, non-fatal, bounded-timeout ntfy push per newly-finished card.
         try {
-          const postUrl = resolvePostedMessageUrl(sentMsg, deps.guildId, ch.id);
+          const postUrl = resolvePostedMessageUrl(sentMsg, deps.guildId, ch.id, deps.reportsRoot);
           const ntfyPayload = formatFinishedJobNtfy(card, {
             postUrl,
             finishedJobsChannelId: ch.id,
@@ -1027,7 +1129,7 @@ export class FinishedJobsReporter {
           });
           await dispatchFinishedJobNtfySafe(
             ntfyPayload,
-            deps.notifyFinishedJob ?? ((p) => { sendFinishedJobNtfy(p, { log: deps.log, timeoutMs: deps.ntfyTimeoutMs }); }),
+            deps.notifyFinishedJob ?? ((p) => { sendFinishedJobNtfy(p, { log: deps.log, timeoutMs: deps.ntfyTimeoutMs, reportsRoot: deps.reportsRoot }); }),
             deps.ntfyTimeoutMs ?? DEFAULT_FINISHED_JOB_NTFY_TIMEOUT_MS,
             deps.log,
           );

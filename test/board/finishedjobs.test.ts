@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -572,7 +572,7 @@ describe("finished-job ntfy notifications (card ntfy-on-job-finish)", () => {
       workspace: "FIRSTMATE",
       tab: "discord",
       summary: "Card title\n\n- Stack: discord\n- Result: Verified live.",
-      action: "https://discord.com/channels/1/2/3",
+      action: "https://discord.com/channels/111111111111111111/222222222222222222/333333333333333333",
     };
 
     // Under bun test, no push without injected runner or explicit bin
@@ -842,7 +842,7 @@ describe("finished-job ntfy notifications (card ntfy-on-job-finish)", () => {
         workspace: "FIRSTMATE",
         tab: "discord",
         summary: "Subproc test\n\n- Result: All green.",
-        action: "https://discord.com/channels/1/2/3",
+        action: "https://discord.com/channels/111111111111111111/222222222222222222/333333333333333333",
       };
 
       // 1. Missing binary returns false and logs cleanly
@@ -875,7 +875,7 @@ describe("finished-job ntfy notifications (card ntfy-on-job-finish)", () => {
       expect(captured).toContain("ARG:--kind\nARG:completion\n");
       expect(captured).toContain("ARG:--workspace\nARG:FIRSTMATE\n");
       expect(captured).toContain("ARG:--tab\nARG:discord\n");
-      expect(captured).toContain("ARG:--action\nARG:https://discord.com/channels/1/2/3\n");
+      expect(captured).toContain("ARG:--action\nARG:https://discord.com/channels/111111111111111111/222222222222222222/333333333333333333\n");
       expect(okLogs.some((m) => m.includes("sent"))).toBe(true);
 
       // 3. Non-zero exit logs exit code + stderr without throwing
@@ -1181,4 +1181,348 @@ describe("finished-job ntfy notifications (card ntfy-on-job-finish)", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("cleanReceiptSummary cuts everything from the metadata label to the end, whatever the lines below look like", () => {
+    const cases: [string, string][] = [
+      ["🧾 Receipt done (12-09 09:07, pane wB:p1): Fixed login. Evidence: ran bun test\n12 pass 0 fail. Verified: tests.", "Fixed login."],
+      ["Fixed login.\nEvidence: /srv/x/run.log\nVerified: bun test ok.", "Fixed login."],
+      ["Fixed login. Evidence: /srv/x/run.log\n\nVerified: bun 1.5.0 ok. All green.", "Fixed login."],
+      ["Shipped the fix.\n\nEvidence: deploy value is zQ8vK3mPx7\n\nVerified: ok", "Shipped the fix."],
+      ["Fixed login. Verified: bun test\n🧹 tab closed (12-09)", "Fixed login."],
+      ["Fixed login. 🧹 tab closed (a, 10:22)\nzQ8vK3mPx7", "Fixed login."],
+      ["Fixed login. ( 🧹 tab closed (a, 10:22)\nzQ8vK3mPx7", "Fixed login."],
+      ["Evidence: high demand.\nShipped feature Y.\nVerified: ok", ""],
+      ["Done.\n# Results\nAll ok", "Done. Results All ok"],
+      ["Evidence: run.log\nVerified: ok", ""],
+      ["Fixed login.\n- Evidence: value is zQ8vK3mPx7\n- Verified: bun test ok", "Fixed login."],
+      ["Fixed login.\n**Evidence:** run.log\n**Verified:** ok", "Fixed login."],
+      ["Fixed login.\n## Evidence: run.log\n## Verified: ok", "Fixed login."],
+      ["Fixed login.\nEvidence: run.log\n---", "Fixed login."],
+      ["Done 🧹 tab closed (x)\u2028y\nmore", "Done"],
+      ["Moved the module to C++", "Moved the module to C++"],
+      ["Set CORS origin to *", "Set CORS origin to *"],
+      ["Done.\nCron is now 0 3 * * *\nVerified: ok", "Done. Cron is now 0 3 * * *"],
+      ["Grade raised from B to B +", "Grade raised from B to B +"],
+      ["Fixed login.\nEvidence:\n- deploy value zQ8vK3mPx7\n\n- run.log", "Fixed login."],
+      ["Fixed login.\nVerified:\n• deploy value zQ8vK3mPx7", "Fixed login."],
+      ["Fixed login. Evidence:\n1. deploy value zQ8vK3mPx7\n2. run.log", "Fixed login."],
+      ["Fixed.\nEvidence: run.log\n  12 pass 0 fail", "Fixed."],
+      ["Fixed login.\n1. Evidence: zQ8vK3mPx7\n2. Verified: ok", "Fixed login. 1."],
+      ["Fixed login.\n• Evidence: zQ8vK3mPx7\n• Verified: ok", "Fixed login."],
+      ["Done:\n- fixed login\n- fixed logout\nVerified: ok", "Done: - fixed login - fixed logout"],
+      ["Done:\n1. fixed login\n2. fixed logout", "Done: 1. fixed login 2. fixed logout"],
+      ["Fixed login.\nEvidence: zQ8vK3mPx7\nTests verified: ok", "Fixed login."],
+      ["Fixed login.\n✅ Evidence: zQ8vK3mPx7\n✅ Verified: ok", "Fixed login. ✅"],
+      ["Fixed login.\nEvidence:\n```\nzQ8vK3mPx7\n```", "Fixed login."],
+      ["Fixed login.\nEvidence:\n| a | zQ8vK3mPx7 |", "Fixed login."],
+      ["Fixed login.\nEvidence:\nzQ8vK3mPx7", "Fixed login."],
+      ["Upgraded Bun to\n1.2. Evidence: run.log", "Upgraded Bun to 1.2."],
+      ["🧾 Receipt done\n(12-09, pane wB:p1): Fixed.\nEvidence: zQ8vK3mPx7", "Fixed."],
+    ];
+    for (const [raw, want] of cases) expect(cleanReceiptSummary(raw)).toBe(want);
+  });
+
+  test("the push text hides what stands below a metadata label or after a mark (review 3 of ntfy-redaction-rig-merge)", () => {
+    const v = "Zq7vWx9Kp2Lm4Rt8";
+    const push = (n: string, t = "Card") => formatFinishedJobNtfy({ id: "r3", t, s: "done", n }).summary;
+    for (const n of [
+      `Turned on basic auth:\n- Evidence: run log\n- value ${v}`,
+      `Login fixed. Verified: signed in with ${v}\nNew token: abc123. Verified: tests pass`,
+      `Turned on basic auth: done. Verified: signed in at https://bot:x1@example.com\nadmin / ${v}`,
+      `Bearer token: rotated. Verified: opened https://app.example.com/cb?token=abc123\nadmin / ${v}`,
+      `Basic auth is on. Verified: login works\nPassword: Tr0ub4dor.3x\nOld one was ${v}`,
+      `Basic auth is on, credentials:\n${v}`,
+      `Bearer token: rotated. New credentials:\n${v}`,
+      `Staging basic auth: new credentials:\n${v}\nTests pass.`,
+      `Basic auth is on, use this token\n${v}`,
+      `Created API token # ${v} for the bot`,
+      `Set api_key # : ${v}`,
+      `Sent Bearer # ${v}`,
+      `See [password](https://x.io/a_(b): ${v}`,
+    ]) {
+      expect(push(n)).not.toContain(v);
+      if (!/Evidence|Verified/.test(n)) expect(push("ok", n)).not.toContain(v);
+    }
+    // Only the last "Verified:" is metadata; an earlier one belongs to the result.
+    expect(push("4 of 4 verified: main and staging pass. Verified: tests.")).toContain("4 of 4 verified: main and staging pass.");
+    expect(push(`Fixed. Evi\u200bdence: ${v}`)).not.toContain(v);
+    // The cut can take the closing quote that the quoted-value rule needs.
+    expect(push('Reset done, credentials: "short7pw Verified: login works"')).not.toContain("short7pw");
+    expect(push("The [report](https://x.io/files/a(1) is ready")).toContain("The report is ready");
+  });
+
+  test("a value below a credential label stays hidden after every auth sentence on the label's line", () => {
+    const heads = ["See https://u:p@example.com/,Bearer ", "Basic auth is on, ", "Bearer token: rotated. ", "Staging basic auth: ", "Basic smoke test key: ok; ", "Sent Bearer abc. "];
+    const labels = ["credentials", "new credentials", "credential", "auth", "TOKEN_VALUE", "cookie_header", "credentials_for_staging_environment"];
+    const shown: string[] = [];
+    for (const value of ["Tr0ub4dor.3x", "a8f3c91be07d4452"])
+      for (const head of heads)
+        for (const label of labels)
+          for (const sep of [":\n", " :\n", "=\n", ":\n\n", ": ", " = "]) {
+            const n = `${head}${label}${sep}${value}\nTests pass.`;
+            if (formatFinishedJobNtfy({ id: "labels", t: "Card", s: "done", n }).summary.includes(value)) shown.push(n);
+          }
+    for (const head of heads)
+      for (const open of ["**New credentials:**", "`credentials:`", "New [credentials](https://vault.example.com/x):", "credentials (pane wB:p41X):", "credentials: |"]) {
+        const n = `${head}\n${open}\nTr0ub4dor.3x`.replace(/, \n|\. \n/, ". ");
+        if (formatFinishedJobNtfy({ id: "labels", t: "Card", s: "done", n }).summary.includes("Tr0ub4dor.3x")) shown.push(n);
+      }
+    for (const n of [
+      "Basic auth is on for staging. **DB_PASSWORD**:\n- Tr0ub4dor.3x",
+      "Basic auth is on. **DB_PASSWORD**:\ncorrect horse Tr0ub4dor.3x staple",
+      "Basic auth is on. New password (pane wB:p41X):\n- Tr0ub4dor.3x",
+      "Basic auth is on. New [password](https://vault.example.com/x):\nadmin / Tr0ub4dor.3x",
+      "Basic auth is on. Use this [token](https://vault.example.com/x)\nTr0ub4dor.3x",
+      `Basic auth is on. New [credentials](https://vault.example.com/${"x".repeat(200)}):\nTr0ub4dor.3x`,
+      "Basic auth: user:token\nTr0ub4dor.3x",
+      "Basic auth: grant_type=token\nTr0ub4dor.3x",
+      "Bearer auth: type=bearer\n# Tr0ub4dor.3x",
+      ...['"', '" on the rig', '"). Tests pass.', '" (staging)', '"}'].flatMap((end) =>
+        ["Basic auth: bot:hunterseven9", "Bearer token: hunterseven9", "Basic auth=`hunterseven9`"].map(
+          (line) => `Staging credentials: "admin / Tr0ub4dor.3x\n${line}${end}`,
+        ),
+      ),
+      "Basic auth is on. New credentials for staging:\n**DB_PASSWORD**: Tr0ub4dor.3x",
+      "Basic auth is on with the new password.\n**AWS_CREDENTIALS**: Tr0ub4dor.3x",
+      "Basic auth is on with the new password.\nstaging_credentials:\nTr0ub4dor.3x",
+      "Basic auth is on. **DB_PASSWORD**: rotated. New value:\nTr0ub4dor.3x",
+      "Basic auth is on. **DB_PASSWORD**: rotated.\nNew value: Tr0ub4dor.3x",
+      "Login fixed, credentials: \"Tr0ub4dor.3x Verified: login works\"\nThe old account is removed.",
+    ])
+      if (formatFinishedJobNtfy({ id: "labels", t: "Card", s: "done", n }).summary.includes("Tr0ub4dor.3x")) shown.push(n);
+    expect(shown).toEqual([]);
+    // The word that stands in for the removed line is fixed: the end of the value does not come back.
+    const { summary } = formatFinishedJobNtfy({ id: "labels", t: "Card", s: "done", n: "Basic auth password: zq7xcredential" });
+    expect(summary).not.toMatch(/credential(?!\])/);
+  });
+
+  test("a redacted markdown link does not take the text after it", () => {
+    const summary = (n: string) => formatFinishedJobNtfy({ id: "md-redacted", t: "Links", s: "done", n }).summary;
+    expect(summary("See [doc](https://x.com/cb?token=abc) then: 1) fixed login 2) fixed logout")).toContain(
+      "See doc then: 1) fixed login 2) fixed logout",
+    );
+    expect(summary("See [doc](https://x.com/cb?token=abc) and more")).toContain("See doc and more");
+    expect(summary('See [doc](https://x.com/cb?token=abc "API docs") then')).toContain("See doc then");
+    expect(summary("See [doc](https://x.com/a) then: 1) fixed login")).toContain("See doc then: 1) fixed login");
+  });
+
+  test("round-2 hardening: markdown-link paren secrets, multi-line/Unicode cleanReceiptSummary, URL/scheme bounds, redacted stderr, dedupe, and O(N) ReDoS", async () => {
+    // 1. Markdown link with parentheses in URL before credential query param must never leak secret
+    const mdPass = formatFinishedJobNtfy({
+      id: "md-paren-1",
+      t: "Fix # 1 issue",
+      s: "done",
+      n: "See [doc](https://example.com/foo(bar)?pass=SuperSecret99) and [sig](https://example.com/a(b)?sig=TopSecret88).",
+    });
+    expect(mdPass.summary).toContain("Fix 1 issue");
+    expect(mdPass.summary).not.toContain("SuperSecret99");
+    expect(mdPass.summary).not.toContain("TopSecret88");
+    expect(mdPass.summary).not.toContain("?pass=");
+    expect(mdPass.summary).not.toContain("?sig=");
+
+    // 2. cleanReceiptSummary cuts from Evidence: to the end, handles Unicode İ before Verified:, and strips done(...)
+    expect(cleanReceiptSummary("Fixed bug A.\nEvidence: see logs.\nFixed bug B.")).toBe("Fixed bug A.");
+    expect(cleanReceiptSummary("Evidence: high demand.\nShipped feature Y.")).toBe("");
+    expect(cleanReceiptSummary("İ done. Verified: ok")).toBe("İ done.");
+    expect(cleanReceiptSummary("İ".repeat(9) + " done. Verified: ok")).toBe("İ".repeat(9) + " done.");
+    expect(cleanReceiptSummary("🧾 Receipt done(12-09 09:07): shipped fix")).toBe("shipped fix");
+
+    // 3. Credential-only card.l with empty prose does not claim "Deliverable linked in Discord"
+    const credOnlyEmpty = formatFinishedJobNtfy({
+      id: "cred-only-empty",
+      t: "Cred only",
+      s: "done",
+      l: "https://example.com/cb?%74oken=SuperSecret99",
+    });
+    expect(credOnlyEmpty.action).toBe("https://omarchy-rig.example-tailnet.ts.net/reports/firstmate/?item=cred-only-empty");
+    expect(credOnlyEmpty.summary).not.toContain("Deliverable linked in Discord");
+    expect(credOnlyEmpty.summary).toContain("- Card: cred-only-empty");
+
+    // 4. Truncated Discord URL in postUrl falls back to valid guildId/jobChannelId; non-HTTP(S) schemes rejected in sendFinishedJobNtfy
+    const truncPost = formatFinishedJobNtfy(
+      { id: "trunc-post", t: "Truncated postUrl", s: "done" },
+      {
+        postUrl: "https://discord.com/channels/111/222/333",
+        guildId: "1450000000012582912",
+        jobChannelId: "1450000000608174080",
+      },
+    );
+    expect(truncPost.action).toBe("https://discord.com/channels/1450000000012582912/1450000000608174080");
+
+    const schemeCaptured: string[] = [];
+    for (const badAction of [
+      "javascript:alert(1)",
+      "javascript: alert(1)",
+      "file:///etc/passwd",
+      "data:text/html,<h1>x</h1>",
+      "https://discord.com/channels/111/222/333",
+    ]) {
+      sendFinishedJobNtfy(
+        { cardId: "scheme-check", workspace: "FIRSTMATE", tab: "discord", summary: "ok", action: badAction },
+        {
+          run: (_b, args) => {
+            schemeCaptured.push(args[args.indexOf("--action") + 1]!);
+          },
+        },
+      );
+    }
+    expect(schemeCaptured).toEqual([
+      "Open ✅-finished-jobs in Discord",
+      "Open ✅-finished-jobs in Discord",
+      "Open ✅-finished-jobs in Discord",
+      "Open ✅-finished-jobs in Discord",
+      "Open ✅-finished-jobs in Discord",
+    ]);
+    // Legitimate prose with colon + space is still allowed as an action label
+    const proseCaptured: string[] = [];
+    sendFinishedJobNtfy(
+      { cardId: "prose-colon", workspace: "FIRSTMATE", tab: "discord", summary: "ok", action: "Check: open Discord" },
+      { run: (_b, args) => proseCaptured.push(args[args.indexOf("--action") + 1]!) },
+    );
+    expect(proseCaptured).toEqual(["Check: open Discord"]);
+
+    // 5. Subprocess stderr containing credentials is redacted before hitting opts.log
+    const dir = mkdtempSync(join(tmpdir(), "fj-ntfy-r2-"));
+    try {
+      const leakBin = join(dir, "omp-notify-leak");
+      writeFileSync(
+        leakBin,
+        "#!/usr/bin/env bash\necho 'failed posting to https://ntfy.sh/topic?token=SubprocSecret999 bearer sk-LeakToken123456789012345' >&2\nexit 1\n",
+      );
+      chmodSync(leakBin, 0o755);
+      const logs: string[] = [];
+      const { promise: doneLog, resolve: resolveLog } = Promise.withResolvers<void>();
+      sendFinishedJobNtfy(
+        {
+          cardId: "redact-stderr",
+          workspace: "FIRSTMATE",
+          tab: "discord",
+          summary: "ok",
+          action: "Open ✅-finished-jobs in Discord",
+        },
+        {
+          bin: leakBin,
+          log: (m) => {
+            logs.push(m);
+            resolveLog();
+          },
+        },
+      );
+      await doneLog;
+      expect(logs.join("\n")).not.toContain("SubprocSecret999");
+      expect(logs.join("\n")).not.toContain("sk-LeakToken");
+
+      // 6. Concurrent sync(), duplicate card IDs in one snapshot, and throwing onPosted still send strictly 1 Discord post + 1 ntfy push
+      const stateFile = join(dir, "finished-jobs-reported.json");
+      const reporter = new FinishedJobsReporter(stateFile);
+      await reporter.sync({ cards: () => [], getChannel: async () => null, byJob: () => undefined });
+      let sends = 0;
+      const ntfyCalls: FinishedJobNtfyPayload[] = [];
+      const syncLogs: string[] = [];
+      const dupCards: FinishedJobCardLike[] = [
+        { id: "dup-1", t: "Dup card", s: "done", n: "Done once." },
+        { id: "dup-1", t: "Dup card", s: "done", n: "Done once." },
+      ];
+      const sendEntered = Promise.withResolvers<void>();
+      const releaseSend = Promise.withResolvers<void>();
+      const syncOpts = {
+        cards: () => dupCards,
+        getChannel: async () => ({
+          id: "1450000001623195648",
+          send: async () => {
+            sends++;
+            sendEntered.resolve();
+            await releaseSend.promise;
+            return { url: "https://discord.com/channels/111/222/333", id: "1450000001639972864" };
+          },
+        }),
+        byJob: () => undefined,
+        guildId: "1450000000012582912",
+        onPosted: () => {
+          throw new Error("guide schedule boom");
+        },
+        notifyFinishedJob: (p: FinishedJobNtfyPayload) => {
+          ntfyCalls.push(p);
+        },
+        log: (m: string) => syncLogs.push(m),
+      };
+      const syncA = reporter.sync(syncOpts);
+      await sendEntered.promise;
+      const resB = await reporter.sync(syncOpts);
+      releaseSend.resolve();
+      const resA = await syncA;
+      expect(resA.posted + resB.posted).toBe(1);
+      expect(sends).toBe(1);
+      expect(ntfyCalls).toHaveLength(1);
+      // Truncated sentMsg.url was rejected in favor of valid guildId + channelId + sentMsg.id
+      expect(ntfyCalls[0]!.action).toBe("https://discord.com/channels/1450000000012582912/1450000001623195648/1450000001639972864");
+      expect(syncLogs.some((m) => m.includes("onPosted failed"))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+
+    // 7. Additional O(N) ReDoS bounds for stripDualCleanProse, stripMarkdownLinks, trimTrailingUrlPunct, redactString, and PEM rules
+    const t0 = performance.now();
+    formatFinishedJobNtfy({ id: "redos-r2-1", t: "t", s: "done", n: "--- ".repeat(10_000) + "." });
+    formatFinishedJobNtfy({ id: "redos-r2-2", t: "t", s: "done", n: "[a](".repeat(20_000) });
+    formatFinishedJobNtfy({ id: "redos-r2-3", t: "t", s: "done", n: "a".repeat(20_000) + "." + "b".repeat(20_000) });
+    formatFinishedJobNtfy({ id: "redos-r2-4", t: "t", s: "done", n: "-----BEGIN ".repeat(4_000) + "PRIVATE KEY" });
+    formatFinishedJobNtfy({
+      id: "redos-r3-1",
+      t: "t",
+      s: "done",
+      n: "https://discord.com/channels/123456789012345678/123456789012345678" + ")".repeat(20_000),
+    });
+    formatFinishedJobNtfy({ id: "redos-r3-2", t: "t", s: "done", n: "AAAAAAAAAAAAAAAA\n".repeat(4_000) });
+    expect(performance.now() - t0).toBeLessThan(1_000);
+
+    // 8. Surrogate pair straddling max URL length is rejected (never silently truncated), and 1-letter URI schemes are rejected
+    const straddleUrl = `https://example.com/${"a".repeat(380)}😀/more/path`;
+    expect(straddleUrl.length).toBeGreaterThan(400);
+    const straddlePayload = formatFinishedJobNtfy({ id: "straddle-1", t: "Straddle", s: "done" }, { postUrl: straddleUrl });
+    expect(straddlePayload.action).toBe("https://omarchy-rig.example-tailnet.ts.net/reports/firstmate/?item=straddle-1");
+    const extraCaptured: string[] = [];
+    for (const bad of [straddleUrl, "a://evil.com/x"]) {
+      sendFinishedJobNtfy(
+        { cardId: "edge-url", workspace: "FIRSTMATE", tab: "discord", summary: "ok", action: bad },
+        { run: (_b, args) => extraCaptured.push(args[args.indexOf("--action") + 1]!) },
+      );
+    }
+    expect(extraCaptured).toEqual(["Open ✅-finished-jobs in Discord", "Open ✅-finished-jobs in Discord"]);
+
+    // 9. Custom reportsRoot is threaded into sendFinishedJobNtfy so valid local reports under a custom root are preserved
+    const rootDir = mkdtempSync(join(tmpdir(), "fj-ntfy-reports-root-"));
+    try {
+      const reportDir = join(rootDir, "custom-report");
+      mkdirSync(reportDir, { recursive: true });
+      writeFileSync(join(reportDir, "index.html"), "<html>ok</html>");
+      const reportUrl = "https://omarchy-rig.example-tailnet.ts.net/reports/custom-report/";
+      const captured: string[] = [];
+      sendFinishedJobNtfy(
+        { cardId: "custom-root", workspace: "FIRSTMATE", tab: "discord", summary: "ok", action: reportUrl },
+        { reportsRoot: rootDir, run: (_b, args) => captured.push(args[args.indexOf("--action") + 1]!) },
+      );
+      expect(captured).toEqual([reportUrl]);
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true });
+    }
+  });
+});
+
+test("sendFinishedJobNtfy falls back when the action holds a credential behind a control char or an apostrophe", () => {
+  const secret = ["zQ8vK3mPx7Lw", "2Nc9RtYb4HsD"].join("");
+  for (const action of [
+    `https://app.io/O'Brien/reset?code=${secret}`,
+    `https://app.io/root\x00sk-ant-${secret}`,
+    `open /root\x00sk-ant-${secret}`,
+    `open sk-a\x00nt-${secret}`,
+  ]) {
+    let args: string[] = [];
+    sendFinishedJobNtfy(
+      { cardId: "c1", workspace: "FIRSTMATE", tab: "Discord", summary: `Done HOME=/root\x00sk-ant-${secret}`, action },
+      { run: (_bin, a) => { args = a; } },
+    );
+    expect(args[args.indexOf("--action") + 1]).toBe("Open ✅-finished-jobs in Discord");
+    expect(args.join(" ")).not.toContain(secret);
+  }
 });

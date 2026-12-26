@@ -21,6 +21,10 @@
       "lines": 1355
     },
     {
+      "path": "src/board/finishedjobs.ts",
+      "lines": 1191
+    },
+    {
       "path": "src/ask/ask.ts",
       "lines": 1180
     },
@@ -31,10 +35,6 @@
     {
       "path": "src/channels/cleanup.ts",
       "lines": 1162
-    },
-    {
-      "path": "src/board/finishedjobs.ts",
-      "lines": 1089
     },
     {
       "path": "src/core/session-store.ts",
@@ -117,6 +117,10 @@
       "lines": 743
     },
     {
+      "path": "src/core/redact.ts",
+      "lines": 733
+    },
+    {
       "path": "src/jobs/queue.ts",
       "lines": 731
     },
@@ -127,10 +131,6 @@
     {
       "path": "src/machines/router.machine.ts",
       "lines": 694
-    },
-    {
-      "path": "src/core/redact.ts",
-      "lines": 679
     },
     {
       "path": "src/jobs/heartbeat.ts",
@@ -208,7 +208,7 @@
     },
     "src/board": {
       "modules": 26,
-      "lines": 9687
+      "lines": 9789
     },
     "src/channels": {
       "modules": 12,
@@ -216,7 +216,7 @@
     },
     "src/core": {
       "modules": 5,
-      "lines": 3902
+      "lines": 3956
     },
     "src/format": {
       "modules": 19,
@@ -240,7 +240,7 @@
     },
     "src/ops": {
       "modules": 16,
-      "lines": 4142
+      "lines": 4337
     },
     "src/pfeed": {
       "modules": 10,
@@ -324,7 +324,7 @@
       "path": "src/core/redact.ts",
       "fanIn": 11,
       "fanOut": 1,
-      "lines": 679
+      "lines": 733
     },
     {
       "path": "src/security/secrets.ts",
@@ -877,7 +877,7 @@
     {
       "path": "src/board/finishedjobs.ts",
       "cluster": "src/board",
-      "lines": 1089,
+      "lines": 1191,
       "imports": [
         "src/board/jobstart.ts",
         "src/board/masterqueue-types.ts",
@@ -1409,7 +1409,7 @@
     {
       "path": "src/core/redact.ts",
       "cluster": "src/core",
-      "lines": 679,
+      "lines": 733,
       "imports": [
         "src/security/secrets.ts"
       ],
@@ -2758,7 +2758,7 @@
     {
       "path": "src/ops/ownerntfy.ts",
       "cluster": "src/ops",
-      "lines": 181,
+      "lines": 376,
       "imports": [
         "src/core/redact.ts"
       ],

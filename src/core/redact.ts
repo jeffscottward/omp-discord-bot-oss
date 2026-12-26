@@ -28,8 +28,10 @@ export interface RedactValueOptions {
 
 interface RedactRule {
   name: string;
-  re: RegExp;
-  replace: string | ((...args: string[]) => string);
+  re?: RegExp;
+  replace?: string | ((...args: string[]) => string);
+  apply?: (text: string) => string;
+  guard?: (text: string) => boolean;
 }
 
 const ID_VALUE = String.raw`((?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]{4,19})`;
@@ -55,6 +57,46 @@ const MAX_STRING_LEN = 4000;
 const MAX_ARRAY_LEN = 50;
 const MAX_OBJECT_KEYS = 200;
 const DEFAULT_MAX_DEPTH = 8;
+const PEM_BASE64_LINE_RE = /^[A-Za-z0-9+/=]{16,}$/;
+const PEM_END_PRIVATE_KEY_RE = /^-----END [A-Z0-9 ]*PRIVATE KEY-----/;
+
+/** O(N) truncated PEM private-key tail redactor (contiguous base64 lines before `-----END ... PRIVATE KEY-----`). */
+function redactPemPrivateKeyTails(text: string): string {
+  if (!text.includes("PRIVATE KEY-----") || !text.includes("-----END ")) return text;
+  const lines: string[] = [];
+  const seps: string[] = [];
+  let start = 0;
+  // Same line starts as a regex `^` with the m flag: LF, CR, U+2028 and U+2029.
+  for (const m of text.matchAll(/\r\n|[\n\r\u2028\u2029]/g)) {
+    lines.push(text.slice(start, m.index));
+    seps.push(m[0]);
+    start = m.index + m[0].length;
+  }
+  lines.push(text.slice(start));
+  seps.push("");
+
+  const drop = new Uint8Array(lines.length);
+  let changed = false;
+  for (let i = 1; i < lines.length; i++) {
+    const endMatch = lines[i]!.match(PEM_END_PRIVATE_KEY_RE);
+    if (!endMatch) continue;
+    let j = i - 1;
+    while (j >= 0 && !drop[j] && PEM_BASE64_LINE_RE.test(lines[j]!)) j--;
+    const firstBase64 = j + 1;
+    if (firstBase64 < i) {
+      for (let k = firstBase64; k < i; k++) drop[k] = 1;
+      lines[i] = `[REDACTED-PRIVATE-KEY]${lines[i]!.slice(endMatch[0].length)}`;
+      changed = true;
+    }
+  }
+  if (!changed) return text;
+  let out = "";
+  for (let i = 0; i < lines.length; i++) {
+    if (drop[i]) continue;
+    out += lines[i]! + seps[i]!;
+  }
+  return out;
+}
 
 const RULES: RedactRule[] = [
   // 1. PEM private keys (full, truncated start, or truncated end; real or escaped newlines)
@@ -62,11 +104,11 @@ const RULES: RedactRule[] = [
     name: "pem-private-key",
     re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:(?:\r?\n|\\n)(?:Proc-Type|DEK-Info):(?:(?!\\n)[^\r\n])*)*(?:(?:(?:\r?\n|\\n)[ \t]*)*(?:(?:\r?\n|\\n)[A-Za-z0-9+/=]+)+)?(?:(?:\r?\n|\\n)-----END [A-Z0-9 ]*PRIVATE KEY-----)?/g,
     replace: "[REDACTED-PRIVATE-KEY]",
+    guard: (text) => text.includes("-----BEGIN "),
   },
   {
     name: "pem-private-key",
-    re: /^(?:[A-Za-z0-9+/=]{16,}\r?\n)+-----END [A-Z0-9 ]*PRIVATE KEY-----/gm,
-    replace: "[REDACTED-PRIVATE-KEY]",
+    apply: redactPemPrivateKeyTails,
   },
 
   // 2. Bot one-time setup / secret-drop URLs
@@ -84,8 +126,10 @@ const RULES: RedactRule[] = [
   // 3. URL-embedded credentials: https://user:pass@host -> https://[REDACTED-CRED]@host
   {
     name: "url-credentials",
-    re: /([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)(?!\[REDACTED-CRED\]@)([^\s/@:?#]*:[^\s/@?#]+)@/g,
+    // The lookbehind tries each scheme run once (linear); the scheme stays in the text.
+    re: /(?<![a-zA-Z0-9+.-])([0-9+.-]*[a-zA-Z][a-zA-Z0-9+.-]*:\/\/)(?!\[REDACTED-CRED\]@)([^\s/@:?#]*:[^\s/@?#]+)@/g,
     replace: "$1[REDACTED-CRED]@",
+    guard: (text) => text.includes("://") && text.includes("@"),
   },
 
   // 4. Specific provider API keys & tokens (before generic sk-/rk-/pk- and KV rules)
@@ -470,6 +514,16 @@ export function redactText(input: string): RedactTextResult {
   }
 
   for (const rule of RULES) {
+    if (rule.guard && !rule.guard(text)) continue;
+    if (rule.apply) {
+      const next = rule.apply(text);
+      if (next !== text) {
+        text = next;
+        matched.add(rule.name);
+      }
+      continue;
+    }
+    if (!rule.re || rule.replace === undefined) continue;
     rule.re.lastIndex = 0;
     if (typeof rule.replace === "string") {
       const next = text.replace(rule.re, rule.replace);

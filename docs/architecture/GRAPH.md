@@ -15,15 +15,15 @@
 |---|---:|---:|
 | `src` | 5 | 10778 |
 | `src/ask` | 24 | 7296 |
-| `src/board` | 26 | 9687 |
+| `src/board` | 26 | 9789 |
 | `src/channels` | 12 | 3327 |
-| `src/core` | 5 | 3902 |
+| `src/core` | 5 | 3956 |
 | `src/format` | 19 | 5475 |
 | `src/jobs` | 25 | 8013 |
 | `src/machines` | 9 | 4493 |
 | `src/main` | 9 | 2644 |
 | `src/mirror` | 12 | 3462 |
-| `src/ops` | 16 | 4142 |
+| `src/ops` | 16 | 4337 |
 | `src/pfeed` | 10 | 1729 |
 | `src/providers` | 15 | 2792 |
 | `src/router` | 11 | 3724 |
@@ -48,7 +48,7 @@ None (0 strongly connected components of size > 1).
 | `src/router/router.ts` | 16 | 4 | 908 |
 | `src/board/needsyou.ts` | 12 | 7 | 1003 |
 | `src/board/masterqueue-types.ts` | 11 | 5 | 315 |
-| `src/core/redact.ts` | 11 | 1 | 679 |
+| `src/core/redact.ts` | 11 | 1 | 733 |
 | `src/security/secrets.ts` | 11 | 1 | 76 |
 | `src/mirror/hostlabel.ts` | 9 | 1 | 73 |
 | `src/core/model-resolver.ts` | 8 | 0 | 632 |
@@ -84,10 +84,10 @@ None (0 strongly connected components of size > 1).
 | `src/mirror/mirror.ts` | 1758 |
 | `src/format/devicecodes.ts` | 1535 |
 | `src/jobs/omp.ts` | 1355 |
+| `src/board/finishedjobs.ts` | 1191 |
 | `src/ask/ask.ts` | 1180 |
 | `src/jobs/jobqueue.ts` | 1165 |
 | `src/channels/cleanup.ts` | 1162 |
-| `src/board/finishedjobs.ts` | 1089 |
 | `src/core/session-store.ts` | 1023 |
 | `src/board/needsyou.ts` | 1003 |
 | `src/board/ownerprompts.ts` | 953 |
@@ -108,10 +108,10 @@ None (0 strongly connected components of size > 1).
 | `src/http.ts` | 748 |
 | `src/board/queued.ts` | 744 |
 | `src/core/effect-runtime.ts` | 743 |
+| `src/core/redact.ts` | 733 |
 | `src/jobs/queue.ts` | 731 |
 | `src/board/masterqueue.ts` | 717 |
 | `src/machines/router.machine.ts` | 694 |
-| `src/core/redact.ts` | 679 |
 | `src/jobs/heartbeat.ts` | 659 |
 | `src/format/reportwidgets.ts` | 641 |
 | `src/skilleval/grader.ts` | 639 |

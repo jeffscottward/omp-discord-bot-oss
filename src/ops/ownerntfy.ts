@@ -27,8 +27,61 @@ const CREDENTIAL_PARAM_RE =
 const CREDENTIAL_PATH_RE =
   /\/(?:secret-drop|firstmate\/setup)\/[A-Za-z0-9_-]+|\/api(?:\/v\d+)?\/webhooks\/\d+\/[\w.-]+/i;
 
-/** Linear-time credential URL check (userinfo, sensitive paths, or sensitive query/fragment keys). */
-function isCredentialUrl(url: string): boolean {
+const LABEL_END = "[\"'`*_]{0,6}\\s*(?::|=|is\\b)";
+/** A label after an auth word (`Bearer token: x`, `basic verification code = x`). */
+const LABEL_WORDS = "[\"'`*_]{0,6}(?:[a-z0-9]+[ _-]){0,3}[a-z0-9]*?(?:auth|token|secret|key|password|passwd|passphrase|pwd|otp|code)s?";
+const AUTH_LABEL = LABEL_WORDS + LABEL_END;
+const BEARER_VALUE = "[`\"']?[A-Za-z0-9+/=_~.-]+[`\"']?";
+const BEARER_RE = new RegExp("\\b(?:bearer|basic)\\s+(?=(" + AUTH_LABEL + ")?)" + BEARER_VALUE, "gi");
+const BEARER_LABEL_RE = new RegExp("\\b(?:bearer|basic)(\\s+" + LABEL_WORDS + ")(" + LABEL_END + ")(\\s*)([^\\n]*)", "gi");
+/** An auth word glued to a URL by a separator (`…/p,Bearer x`): it belongs to the value after the URL. */
+const URL_AUTH_WORD_RE = /[,;|)\]\x00-\x1f\x7f-\x9f](bearer|basic)$/i;
+
+/**
+ * Marks: single private-use characters that no other rule reads or splits. They keep what a basic rule took out of the
+ * text, and are resolved after all rules, so that they cannot take the label of a value that another rule redacts.
+ */
+const MARKS_RE = /[\uE000-\uE002]/g;
+/** After an auth word plus a label word (`Bearer token: x`): the value follows. */
+const LABEL_MARK = "\uE000";
+const LABEL_MARK_RE = new RegExp("\uE000((?: [a-z0-9]+){0,3}" + LABEL_END + ")?(\\s*)([^\\n\uE000-\uE002]*)", "gi");
+/** An auth word glued to a redacted URL. */
+const AUTH_MARK = "\uE001";
+const AUTH_MARK_LABEL_RE = new RegExp("\uE001(\\s+" + LABEL_WORDS + ")(" + LABEL_END + ")(\\s*)([^\\n\uE000-\uE002]*)", "gi");
+const AUTH_MARK_VALUE_RE = new RegExp("\uE001(\\s+)(?!" + LABEL_WORDS + "\\b)(" + BEARER_VALUE + ")", "gi");
+/** A closing quote after a redacted URL. */
+const QUOTE_MARK = "\uE002";
+
+const NON_WS_CTRL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g;
+const VISIBLE_TEXT_RE = /[^\p{White_Space}\p{Default_Ignorable_Code_Point}]/u;
+
+function safeDecodeUriPart(raw: string): string {
+  let cur = raw;
+  for (let pass = 0; pass < 2 && cur.includes("%"); pass++) {
+    let next: string;
+    try {
+      next = decodeURIComponent(cur);
+    } catch {
+      next = cur.replace(/%([0-9a-fA-F]{2})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
+    }
+    if (next === cur) break;
+    cur = next;
+  }
+  return cur;
+}
+
+/** Slice to at most `max` UTF-16 code units without splitting a surrogate pair. */
+function sliceUtf16Safe(s: string, max: number): string {
+  if (s.length <= max) return s;
+  if (max <= 0) return "";
+  let end = max;
+  const lastCode = s.charCodeAt(end - 1);
+  if (lastCode >= 0xd800 && lastCode <= 0xdbff) end--;
+  return s.slice(0, end);
+}
+
+/** Linear-time credential URL check (userinfo, sensitive paths, or sensitive query/fragment keys; `decode` also reads %xx). */
+function isCredentialUrl(url: string, decode = true): boolean {
   const schemeEnd = url.indexOf("://");
   if (schemeEnd === -1) return false;
   const rest = url.slice(schemeEnd + 3);
@@ -39,37 +92,181 @@ function isCredentialUrl(url: string): boolean {
   const tail = rest.slice(pathStart);
   const qfStart = tail.search(/[?#]/);
   const path = qfStart === -1 ? tail : tail.slice(0, qfStart);
-  if (CREDENTIAL_PATH_RE.test(path)) return true;
+  if (CREDENTIAL_PATH_RE.test(path) || (decode && path.includes("%") && CREDENTIAL_PATH_RE.test(safeDecodeUriPart(path)))) {
+    return true;
+  }
   if (qfStart === -1) return false;
   for (const part of tail.slice(qfStart + 1).split(/[?&#]/)) {
     const eq = part.indexOf("=");
-    if (eq > 0 && CREDENTIAL_PARAM_RE.test(part.slice(0, eq))) return true;
+    if (eq <= 0) continue;
+    const key = part.slice(0, eq);
+    if (CREDENTIAL_PARAM_RE.test(key) || (decode && key.includes("%") && CREDENTIAL_PARAM_RE.test(safeDecodeUriPart(key)))) {
+      return true;
+    }
   }
   return false;
 }
 
-const VISIBLE_TEXT_RE = /[^\p{White_Space}\p{Default_Ignorable_Code_Point}]/u;
+function trimUnbalancedCloseParens(rawUrl: string): { url: string; suffix: string } {
+  let opens = 0;
+  let closes = 0;
+  for (let i = 0; i < rawUrl.length; i++) {
+    if (rawUrl[i] === "(") opens++;
+    else if (rawUrl[i] === ")") closes++;
+  }
+  let end = rawUrl.length;
+  while (end > 0 && closes > opens && rawUrl[end - 1] === ")") {
+    end--;
+    closes--;
+  }
+  return end === rawUrl.length
+    ? { url: rawUrl, suffix: "" }
+    : { url: rawUrl.slice(0, end), suffix: rawUrl.slice(end) };
+}
 
-/** Redact credential patterns & known runtime secrets before any truncation so partial secrets cannot leak across a slice. */
+function redactUrlSpan(rawSpan: string): string {
+  const whole = trimUnbalancedCloseParens(rawSpan);
+  if (isCredentialUrl(whole.url)) {
+    return `[redacted credential URL]${whole.suffix}`;
+  }
+  // Check for adjacent/embedded URLs glued without whitespace (e.g. `u1,u2` or `[a](u1)[b](u2)`).
+  const firstScheme = rawSpan.indexOf("://");
+  if (firstScheme === -1 || rawSpan.indexOf("://", firstScheme + 3) === -1) {
+    return rawSpan;
+  }
+  const starts: number[] = [];
+  const schemeRe = /(?<![a-z0-9+.-])[0-9+.-]*([a-z][a-z0-9+.-]*:\/\/)/gi;
+  for (const m of rawSpan.matchAll(schemeRe)) {
+    const start = (m.index ?? 0) + (m[0].length - m[1]!.length);
+    if (starts.length === 0 || start > starts[starts.length - 1]!) {
+      starts.push(start);
+    }
+  }
+  if (starts.length <= 1) return rawSpan;
+  let out = rawSpan.slice(0, starts[0]!);
+  for (let i = 0; i < starts.length; i++) {
+    const segStart = starts[i]!;
+    const segEnd = i + 1 < starts.length ? starts[i + 1]! : rawSpan.length;
+    const rawSeg = rawSpan.slice(segStart, segEnd);
+    let trimEnd = rawSeg.length;
+    if (i + 1 < starts.length) {
+      while (trimEnd > 0 && /[,;'"\])([]/.test(rawSeg[trimEnd - 1]!)) trimEnd--;
+    }
+    const segBody = trimEnd === rawSeg.length ? rawSeg : rawSeg.slice(0, trimEnd);
+    const segSep = trimEnd === rawSeg.length ? "" : rawSeg.slice(trimEnd);
+    const trimmed = trimUnbalancedCloseParens(segBody);
+    out += isCredentialUrl(trimmed.url)
+      ? `[redacted credential URL]${trimmed.suffix}${segSep}`
+      : rawSeg;
+  }
+  return out;
+}
+
+/**
+ * Redact credential patterns & known runtime secrets before any truncation so partial secrets cannot leak across a slice.
+ * The basic rules see the text as it is. The extra passes only look at what these left readable, so they can never bring
+ * a secret back: first with control chars as word boundaries (`/root\x00sk-…`), then without them (`s\x00k-…`).
+ */
 export function redactSecrets(value: string): string {
   // Strip format/zero-width chars to "" BEFORE redacting so zero-width chars cannot evade secret regexes.
-  const normalized = value.replace(/\r\n?/g, "\n").replace(/\p{Cf}/gu, "");
-  const withLocalRules = normalized
-    .replace(/-----BEGIN [^\n]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [^\n]*PRIVATE KEY(?: BLOCK)?-----|$)/gi, "[redacted private key]")
-    .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s<>"`]+/gi, (url) =>
-      isCredentialUrl(url) ? "[redacted credential URL]" : url)
+  const basic = applySecretRules(value.replace(MARKS_RE, "\uFFFD").replace(/\r\n?/g, "\n").replace(/\p{Cf}/gu, ""), redactUrls);
+  if (!basic.includes("://") && basic.replace(NON_WS_CTRL_RE, "") === basic) return basic;
+  // A whole color or cursor code becomes one control char: the letter that ends it would hide the start of a token.
+  const first = applySecretRules(basic.replace(/\x1b\[[0-9;]*(?:m|(?<=[0-9])[A-KST])/g, "\x00"), redactNestedUrls);
+  const joined = first.replace(NON_WS_CTRL_RE, "");
+  return joined === first ? first : applySecretRules(joined, redactNestedUrls, first);
+}
+
+/** Every credential URL that starts at a word boundary. The prefix skips the parts of a scheme run that cannot start one (linear). */
+function redactUrls(text: string): string {
+  return text.replace(
+    /(?<![a-z0-9+.-])((?:(?:(?<=_)|\d)[a-z0-9]*)?(?:[+.-](?:\d[a-z0-9]*)?)*)\b([a-z][a-z0-9+.-]*:\/\/[^\s<>"`]+)/gi,
+    (m, prefix: string, url: string) => {
+      if (!isCredentialUrl(url, false)) return m;
+      const mark = URL_AUTH_WORD_RE.test(url.slice(-7)) ? AUTH_MARK : url.endsWith("'") ? QUOTE_MARK : "";
+      return `${prefix}[redacted credential URL]${mark}`;
+    },
+  );
+}
+
+/** Also URLs after `_` or a digit, and URLs glued to each other. */
+function redactNestedUrls(text: string): string {
+  return text.replace(
+    // The lookbehind tries each scheme run once (linear).
+    /(?<![a-z0-9+.-])([0-9+.-]*)([a-z][a-z0-9+.-]*:\/\/[^\s<>"`]+)/gi,
+    (_m, prefix: string, rawSpan: string) => {
+      // `'` is legal inside a URL, so it must not end the credential check; only closing quotes are punctuation.
+      let end = rawSpan.length;
+      while (end > 0 && rawSpan[end - 1] === "'") end--;
+      // After `=`, `&` or `/` (`token_type=bearer`) the auth word is part of the URL.
+      end -= rawSpan.slice(Math.max(0, end - 7), end).match(URL_AUTH_WORD_RE)?.[1]!.length ?? 0;
+      return prefix + redactUrlSpan(rawSpan.slice(0, end)) + rawSpan.slice(end);
+    },
+  );
+}
+
+/** Every word that another rule can read as the start of a label. */
+const LABEL_HINT_RE = /[:=🧹]|pass|pwd|secret|key|token|cred|cookie|auth|otp|code|bearer|basic|private|webhook|dsn|topic|evidence|verified/iu;
+/** One word with its own value (`user:password`, `a=b`). A pair that ends in a label word (`user:token`) is a label, a URL is no pair. */
+const PAIR_RE = /^(?!\S*:\/\/)(?!\W*(?:evidence|verified):)[^\s:=]+[:=]([^\s:=]*[a-z0-9][^\s:=]*)$/i;
+function canHoldLabel(value: string): boolean {
+  const pair = value.trim().match(PAIR_RE);
+  // Base64 padding (`abc…==`) is no label end.
+  return LABEL_HINT_RE.test(pair ? pair[1]! : value.replace(/(?<=[a-z0-9+/]{8})={1,2}["'`*_]*$/i, ""));
+}
+/**
+ * Hide the value after an auth label (`Bearer token: x`), and only that value. Text that can hold another label stays as
+ * it is: a later rule needs that label to find the value behind it, also on the next line.
+ */
+function hideAuthValue(label: string, space: string, line: string): string {
+  const value = line.match(/^.*?(?=[.,;!?]*(?:[.,;!?]\s|$))/)![0];
+  const prose = /\s/.test(value.trim()) && (space.includes("\n") || /is$/i.test(label));
+  const word = /is$/i.test(label) && !/\d/.test(value) && value.length < 16;
+  if (!/[\p{L}\p{N}]/u.test(value) || prose || word || canHoldLabel(value)) return label + space + line;
+  // Quotes stay: one of them can close or open a longer quoted value, and the rule for that value needs both.
+  let mark = "[redacted credential]";
+  const hidden = value.replace(/[^"']+/g, () => {
+    const out = mark;
+    mark = "";
+    return out;
+  });
+  return label + space + hidden + line.slice(value.length);
+}
+
+/** Returns `unchanged` when no rule matched. */
+function applySecretRules(text: string, urls: (text: string) => string, unchanged = text): string {
+  let out = text;
+  if (/private key/i.test(out)) {
+    out = out.replace(
+      /-----BEGIN [^\n]{0,2000}PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [^\n]{0,2000}PRIVATE KEY(?: BLOCK)?-----|$)/gi,
+      "[redacted private key]",
+    );
+  }
+  if (out.includes("://")) out = urls(out);
+  out = out
     .replace(/\b(?:authorization|proxy-authorization|cookie|set-cookie)\s*[:=][^\n]*/gi, "[redacted credential]")
-    .replace(/\b(?:bearer|basic)\s+[`"']?[A-Za-z0-9+/=_~.-]+[`"']?/gi, "[redacted credential]")
-    .replace(/\b[A-Za-z_][A-Za-z0-9_-]*(?:key|token|secret|password|passwd)\b["'`]{0,6}\s*[:=][^\n]*/gi, "[redacted credential]")
+    .replace(BEARER_RE, (_m, label?: string) => `[redacted credential]${label ? LABEL_MARK : ""}`)
+    // The prefix skips the parts of a word run that cannot start a name (`2-`), so each run is tried once (linear).
+    .replace(/(?<![A-Za-z0-9_-])((?:(?:\d[A-Za-z0-9_]*)?-)*)[A-Za-z_][A-Za-z0-9_-]*(?:key|token|secret|password|passwd)\b["'`]{0,6}\s*[:=][^\n]*/gi, "$1[redacted credential]")
     .replace(/(?:["'`*_]{0,6}\b(?:password|passwd|passphrase|pwd|(?:api|private|access|secret)[ _-]?key|(?:access|refresh|id|auth)[ _-]?token|token|secret|client[ _-]?secret|otp|(?:verification|authentication|recovery|backup|security|login|sign[ -]?in|one[ -]?time)[ _-]?code)s?\b["'`*_]{0,6}\s*(?::|=|\bis\b)\s*)[^\n]*/gi, "[redacted credential]")
     .replace(/\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]+|xox[baprs]-[A-Za-z0-9-]+|(?:AKIA|ASIA)[A-Z0-9]{16}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b/g, "[redacted credential]");
-  return redactString(withLocalRules);
+  out = redactString(out)
+    .replace(LABEL_MARK_RE, (_m, label: string | undefined, space: string, line: string) =>
+      // Another rule took the label: what is glued to it is the rest of the value.
+      label ? hideAuthValue(label, space, line) : space + (space ? line : line.replace(/^\S+/, (v) => (canHoldLabel(v) ? v : v.replace(/[^"']+/g, "")))),
+    )
+    .replace(AUTH_MARK_LABEL_RE, (_m, words: string, end: string, space: string, line: string) => words + hideAuthValue(end, space, line))
+    .replace(AUTH_MARK_VALUE_RE, (_m, space: string, value: string) => space + (canHoldLabel(value) ? value : "[redacted credential]"))
+    .replaceAll(AUTH_MARK, "")
+    .replaceAll(QUOTE_MARK, "'")
+    .replace(BEARER_LABEL_RE, (_m, words: string, end: string, space: string, line: string) => `[redacted credential]${words}${hideAuthValue(end, space, line)}`);
+  return out === text ? unchanged : out;
 }
 
 /**
  * Sanitize multi-line notification summary while preserving blank lines and `- ` bullets:
  * redacts credentials first, neutralizes non-LF control/bidi/tab chars (which omp-notify rejects),
- * masks 6+ digit account-like runs, and truncates cleanly at a word boundary.
+ * masks 6+ digit account-like runs, and truncates cleanly at a word boundary within UTF-16 `max`.
  */
 export function cleanSummary(s: string, max = 600): string {
   const safe = redactSecrets(s)
@@ -85,10 +282,9 @@ export function cleanSummary(s: string, max = 600): string {
     return /^[-=]{3,}$/.test(cleaned) ? "" : cleaned;
   });
   const t = lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
-  const chars = Array.from(t);
-  if (chars.length <= max) return t;
+  if (t.length <= max) return t;
   if (max <= 1) return "…";
-  let cut = chars.slice(0, max - 1).join("");
+  let cut = sliceUtf16Safe(t, max - 1);
   const lastWs = Math.max(cut.lastIndexOf(" "), cut.lastIndexOf("\n"));
   if (lastWs >= Math.floor(cut.length * 0.5)) cut = cut.slice(0, lastWs);
   cut = cut.replace(/(?:\n-\s*|\s+)$/u, "");
@@ -103,8 +299,7 @@ export function cleanAction(s: string | undefined, max = 400, fallback = "Open D
     .replace(/[ \t]+/g, " ")
     .trim();
   if (!safe || !VISIBLE_TEXT_RE.test(safe)) return fallback;
-  const chars = Array.from(safe);
-  return chars.length <= max ? safe : chars.slice(0, max).join("");
+  return sliceUtf16Safe(safe, max);
 }
 
 
