@@ -310,7 +310,7 @@ def _estimate_initial_prompt_bytes(task, args, p, stack, fresh_info=None, gaps=N
     msg += (" Owner questions: ONLY as a fenced ```ask JSON block posted via the bot /post (buttons), never as a numbered list;"
             " last option \"✏️ Other (type or dictate a reply)\"; put"
             + (f" \"pane\": \"{pane_ph}\"" + (f", \"card\": \"{args.card}\"" if args.card else ""))
-            + " in the /post body so the menu lands in this job's own channel and FIRSTMATE gets only a one-line link;"
+            + " in the /post body so the menu lands in this job's own channel and Chief gets only a one-line link;"
             " read the message back and confirm it has buttons.")
     if args.card:
         msg += (f" Card: {args.card} (update it with fm set/fm field)."

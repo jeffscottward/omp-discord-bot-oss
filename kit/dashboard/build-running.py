@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""FIRSTMATE dashboard: write running.json (agent jobs + background services). Read-only.
+"""Chief dashboard: write running.json (agent jobs + background services). Read-only.
 
 Sources (nothing is started, stopped or changed):
 - `herdr pane list` / `herdr tab list`: OMP panes, their label, cwd and agent_status.

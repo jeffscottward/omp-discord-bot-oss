@@ -428,7 +428,7 @@ export function queueStatus(
   if (/free slot|at capacity|stack cap|no free .*slot/i.test(reason)) {
     return { icon: "🛣️", label: "waiting on free slot" };
   }
-  if (/read-only host path|FIRSTMATE starts/i.test(reason)) {
+  if (/read-only host path|(?:FIRSTMATE|Chief) starts/i.test(reason)) {
     return { icon: "🙏👷‍♂️", label: "needs Chief (read-only path)" };
   }
   if (/secrets|sign-in|sign in|credentials/i.test(reason) || String(c.risk ?? "").toLowerCase() === "secrets") {

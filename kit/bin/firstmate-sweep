@@ -3,8 +3,8 @@
 Run by firstmate-sweep.timer every 2 h. Usage: firstmate-sweep [--dry-run]
 
 1. Reads idle.json (written every minute by fm-autoclear, rule R10). Nothing idle -> log and exit.
-2. A Herdr tab labeled "🧹 FIRSTMATE sweep" already exists -> log and exit (one sweep at a time).
-3. Creates that tab (no focus) in the workspace of the tab labeled $FM_SWEEP_HOME_TAB (default FIRSTMATE), checks that OMP started, and prompts it
+2. A Herdr tab labeled "🧹 Chief sweep" already exists -> log and exit (one sweep at a time).
+3. Creates that tab (no focus) in the workspace of the tab labeled $FM_SWEEP_HOME_TAB (default Chief), checks that OMP started, and prompts it
    with sweep-task.md plus a run id and receipt file.
 4. Waits for the receipt (sweep-runs/<run id>.done) or for the agent to finish, then closes ONLY its own tab.
    Deadline 45 min: closes the tab, logs it and alerts the owner once (alerts channel via $OMP_NOTIFY / fm-notify).
@@ -65,10 +65,11 @@ AUDIT = os.environ.get("FIRSTMATE_SWEEP_AUDIT") or os.path.join(HERE, "audit.jso
 STALE_IDLE_S = 600  # idle.json older than this means fm-autoclear is not running
 RUNS = os.path.join(HERE, "sweep-runs")
 TASK = os.environ.get("FIRSTMATE_SWEEP_TASK") or os.path.join(HERE, "sweep-task.md")
-LABEL = os.environ.get("FIRSTMATE_SWEEP_LABEL") or "🧹 FIRSTMATE sweep"
+LABEL = os.environ.get("FIRSTMATE_SWEEP_LABEL") or "🧹 Chief sweep"
+SWEEP_LABELS = (LABEL, "🧹 FIRSTMATE sweep")  # the old label: a sweep started before the rename still counts as open
 DEADLINE_S = int(os.environ.get("FIRSTMATE_SWEEP_DEADLINE_S") or 45 * 60)
 HERDR = _herdr_bin()
-HOME_TAB = os.environ.get("FM_SWEEP_HOME_TAB") or "FIRSTMATE"  # the new tab goes into this tab's workspace
+HOME_TAB = os.environ.get("FM_SWEEP_HOME_TAB") or "Chief"  # the new tab goes into this tab's workspace
 # Card chief-rename-phases-1-2: the main tab is called FIRSTMATE or CHIEF; either setting finds either name.
 HOME_TABS = {"firstmate", "chief"} if HOME_TAB.strip().lower() in ("firstmate", "chief") else {HOME_TAB.strip().lower()}
 
@@ -204,7 +205,7 @@ def main(dry):
         log("skip: no idle or auditor cards")
         return 0
     all_tabs = tabs()
-    old = [t for t in all_tabs if t.get("label") == LABEL]
+    old = [t for t in all_tabs if t.get("label") in SWEEP_LABELS]
     if old:
         age = time.time() - last_start()
         if age < DEADLINE_S + 300:
@@ -225,7 +226,7 @@ def main(dry):
     receipt = os.path.join(RUNS, f"{run_id}.done")
     sweep_prompt = (
         f"Read {TASK} and carry it out fully. Run id: {run_id}. Idle cards: {', '.join(i for i in ids if i not in fids) or 'none'}. "
-        f"Auditor cards (audit.json flow): {'; '.join(f['id'] + ' = ' + str(f.get('kind')) for f in flow) or 'none'}. "
+        f"Auditor cards (audit.json flow): {'; '.join(f['id'] + ' = ' + str(f.get('kind')) + (f" ({f.get('why')})" if f.get('kind') == 'rig-approved' else '') for f in flow) or 'none'}. "
         f"Receipt file: {receipt}. Deadline: 45 min."
     )
     env_args, _ = _e2big_preflight_env_args(HERE, sweep_prompt, dry=dry)
@@ -289,7 +290,7 @@ def main(dry):
                     log(f"RUN {run_id} ended without a receipt (agent {st} for 10 min); closing tab")
                     return 0
         log(f"RUN {run_id} DEADLINE: {DEADLINE_S // 60} min passed without a receipt; closing tab {tab_id}")
-        notify(f"FIRSTMATE sweep {run_id} hit its {DEADLINE_S // 60} min deadline without finishing (cards: {', '.join(ids)[:150]}). Tab closed; see sweep.log.")
+        notify(f"Chief sweep {run_id} hit its {DEADLINE_S // 60} min deadline without finishing (cards: {', '.join(ids)[:150]}). Tab closed; see sweep.log.")
         return 0
     except Exception as e:
         log(f"RUN {run_id} ERROR: {e}")

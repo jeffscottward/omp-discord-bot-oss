@@ -1,4 +1,4 @@
-# FIRSTMATE dashboard deep-link contract (owner 2026-10-18)
+# Chief dashboard deep-link contract (owner 2026-10-18)
 Base: `$FM_DASHBOARD_URL` from kit.env (example: http://127.0.0.1:8790/firstmate/, or https://<host>.<your-tailnet>/reports/firstmate/ through `tailscale serve`)
 Query params (read on load AND kept in sync with the address bar on every tab/filter/card change, history.replaceState; nuqs-style, plain JS is fine):
 - item=<id>        open the page scrolled to that card, expanded and highlighted

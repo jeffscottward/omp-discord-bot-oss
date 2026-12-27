@@ -2,7 +2,7 @@
 """Host-side helpers for the fm_isolate bwrap sandbox (card autogrind-bwrap-dbus-herdr-escape, owner 2026-11-26).
 
 The sandbox masks /run/user/<uid> (session D-Bus, systemd --user, keyring) and ~/.config/herdr, and makes ~/Github
-read-only except the job's own worktree and git dir (so main checkouts, which units and FIRSTMATE run code from, stay
+read-only except the job's own worktree and git dir (so main checkouts, which units and Chief run code from, stay
 read-only). Four narrow host routes replace what jobs still need:
 
 1. HerdrProxy: a per-session Unix socket bound at ~/.config/herdr/herdr.sock inside bwrap. It forwards only the OMP

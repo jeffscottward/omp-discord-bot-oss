@@ -1,5 +1,5 @@
 [Unit]
-Description=Check the FIRSTMATE needs-you invariant every 5 min
+Description=Check the Chief needs-you invariant every 5 min
 [Timer]
 OnBootSec=4min
 OnUnitActiveSec=5min

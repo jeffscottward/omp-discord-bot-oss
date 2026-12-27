@@ -6,7 +6,7 @@ The card fields `risk` and `autostart` live in items.json, which a sandboxed job
 give its own card `risk service-deploy|ingest-install` + `autostart 1` and get an elevated profile at its next start.
 The proof of a release now lives in RELEASES_DIR (~/.local/state/fm-spawn/releases/<card>.<profile>.json). The
 fm-isolate bwrap profile binds ~/.local/state/fm-spawn read-only (HOME_RW_EXCEPT_RO_RELS), so only a host process
-(FIRSTMATE `fm field`, fm-autogrind on the host) can write a record. fm_isolate.profile_for_card and fm-autogrind
+(Chief `fm field`, fm-autogrind on the host) can write a record. fm_isolate.profile_for_card and fm-autogrind
 grant an elevated profile only when the card fields AND a matching record agree.
 
 CLI (host): fm_release_store.py grant <card> <profile> [--by WHO] | revoke <card> | show <card>

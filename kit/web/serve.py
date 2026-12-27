@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Static report server for $REPORTS_WEB_DIR (omp-reports-web.service). The FIRSTMATE dashboard is $REPORTS_WEB_DIR/firstmate/.
+"""Static report server for $REPORTS_WEB_DIR (omp-reports-web.service). The Chief dashboard is $REPORTS_WEB_DIR/firstmate/.
 
 python -m http.server plus:
 - HTTP Range requests (206), which iOS Safari needs to play <audio>/<video>;

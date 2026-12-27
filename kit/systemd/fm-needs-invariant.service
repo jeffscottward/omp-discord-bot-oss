@@ -1,5 +1,5 @@
 [Unit]
-Description=FIRSTMATE needs-you invariant: every surface names the same owner steps (card needs-you-state-e2e)
+Description=Chief needs-you invariant: every surface names the same owner steps (card needs-you-state-e2e)
 [Service]
 Type=oneshot
 Nice=10

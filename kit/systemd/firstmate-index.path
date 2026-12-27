@@ -1,5 +1,5 @@
 [Unit]
-Description=Rebuild FIRSTMATE dashboard index when items.json changes
+Description=Rebuild Chief dashboard index when items.json changes
 [Path]
 PathChanged=@FM_DIR@/items.json
 Unit=firstmate-index.service

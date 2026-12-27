@@ -1326,7 +1326,7 @@ def render_bar_svg(title: str, items: list[dict[str, Any]]) -> str:
 
 
 CURVE_COLORS = {"routers": "#58a6ff", "panes": "#3fb950"}
-CURVE_LABELS = {"routers": "FIRSTMATE + stack routers", "panes": "Pane sessions"}
+CURVE_LABELS = {"routers": "Chief + stack routers", "panes": "Pane sessions"}
 
 
 def render_curve_svg(lc: dict[str, Any], view: str = "turn", rotate_threshold: int = DEFAULT_ROTATE_THRESHOLD) -> str:

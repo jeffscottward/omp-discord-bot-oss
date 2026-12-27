@@ -48,6 +48,7 @@ import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import fm_orphans as O  # noqa: E402
+import fm_pr_owners  # noqa: E402
 import fm_status_msg  # noqa: E402
 EVERY_S = float(os.environ.get("FM_PRGUARD_EVERY_S") or 600)
 DAYS = float(os.environ.get("FM_PRGUARD_DAYS") or os.environ.get("FM_ORPHAN_DAYS") or 21)  # receipt window (= fm-orphanheal)
@@ -56,9 +57,8 @@ MAX_RUNS = int(os.environ.get("FM_PRGUARD_MAX_RUNS") or 3)
 MAX_INFRA_RUNS = int(os.environ.get("FM_PRGUARD_MAX_INFRA_RUNS") or 5)
 INFRA_WINDOW_MS = int(os.environ.get("FM_PRGUARD_INFRA_WINDOW_MS") or 600_000)
 HOLD_S = float(os.environ.get("FM_PRGUARD_HOLD_S") or 86400)  # run cap: linked cards are held this long (field until)
-# Authors whose PRs a job may finish: the owner accounts (FM_PR_OWNERS) plus FM_PRGUARD_AUTHORS. Others need the owner.
-AUTHORS = {a.strip().lower() for a in ((os.environ.get("FM_PR_OWNERS") or "owner,ExampleOrgAI") + "," +
-                                       (os.environ.get("FM_PRGUARD_AUTHORS") or "")).split(",") if a.strip()}
+# Authors whose PRs a job may finish: the accounts in FM_PR_OWNERS plus FM_PRGUARD_AUTHORS. Others need the owner.
+AUTHORS = {a.strip().lower() for a in [*fm_pr_owners.authors(), *(os.environ.get("FM_PRGUARD_AUTHORS") or "").split(",")] if a.strip()}
 COOLDOWN_S = float(os.environ.get("FM_PRGUARD_COOLDOWN_S") or 1800)
 CI_MAX_AGE_S = 7 * 86400  # fm-spawn ci_watch ignores older CI-wait receipts (FM_SPAWN_CI_MAX_AGE_S)
 CI_GRACE_S = 1800  # a CI wait that ci_watch ended this recently still owns the PR (its resume is queued)

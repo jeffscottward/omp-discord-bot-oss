@@ -364,7 +364,7 @@ sys.exit(0)
         )
         self.assertEqual(
             fm_boat.repo_spec_for_env("omp-exampleorg"),
-            ("ExampleOrgAI/example-org-os", "main"),
+            ("ExampleOrgAltAI/example-org-os", "main"),
         )
         self.assertIsNone(fm_boat.repo_spec_for_env("unknown-env"))
         self.assertTrue(fm_boat.gh_hosts_path("omp-public", "/tmp/bc").endswith("/tmp/bc/gh-hosts-omp-public.yml"))
@@ -3584,6 +3584,54 @@ class TestBootGateAndThirdPartyUpstreamRouting(unittest.TestCase):
         self.assertIsNone(env)
         self.assertIn("third-party upstream GitHub repo", why)
 
+    def test_exampleorg_repos_route_to_github_under_the_new_org_name(self):
+        """Card boat-exampleorg-stale-gitlab: the org is ExampleOrgAltAI now; anyone can register the old name ExampleOrgAI."""
+        def route(mode, slug):
+            return fm_boat.explain_boat_route(mode, "/tmp/x", repo_remote=f"https://github.com/{slug}.git",
+                                              off_flag="", generic_env="base")
+
+        for slug in ("ExampleOrgAltAI/example-org-os", "ExampleOrgAltAI/docs", "exampleorgaltai/example-org-OS"):
+            self.assertEqual(route("auto", slug)[0], "omp-exampleorg", msg=slug)
+            self.assertEqual(route("omp-exampleorg", slug)[0], "omp-exampleorg", msg=slug)
+            for env_bad in ("base", "omp-public"):
+                self.assertIsNone(route(env_bad, slug)[0], msg=f"{env_bad} {slug}")
+        # The old name, and org repos without a map entry, get no Boat env, also not the org's own one.
+        for slug in ("ExampleOrgAI/example-org-os", "ExampleOrgAI/docs", "ExampleOrgAI/other", "ExampleOrgAltAI/other"):
+            for mode in ("auto", "base", "omp-public", "omp-exampleorg"):
+                env, why = route(mode, slug)
+                self.assertIsNone(env, msg=f"{mode} {slug}")
+                self.assertIn("private org", why)
+        # A repo named docs in another account never gets the Example Org env.
+        self.assertEqual(route("auto", "owner/docs")[0], "base")
+        self.assertIsNone(route("auto", "someone/docs")[0])
+        self.assertIsNone(route("omp-exampleorg", "owner/docs")[0])
+
+    def test_gitlab_copy_of_a_github_repo_never_routes_to_boat(self):
+        """Card boat-exampleorg-stale-gitlab: jobs cloned a GitLab copy that was 923 commits behind GitHub."""
+        with tempfile.TemporaryDirectory() as td:
+            flag = os.path.join(td, "boat-gitlab.on")
+            open(flag, "w").close()
+            with open(os.path.join(td, "boat-gitlab.allow"), "w") as f:
+                f.write("*\n")
+
+            def route(mode, remote, cwd=td):
+                return fm_boat.explain_boat_route(mode, cwd, repo_remote=remote, off_flag="", cloud_dir=td,
+                                                  generic_env="base", gitlab_flag=flag)
+
+            login = "u:p"  # not inside the address: the public export scan would read it as an email address
+            for path, github in (("ExampleOrgAI/example-org-os", "ExampleOrgAltAI/example-org-os"), ("ExampleOrgAI/docs", "ExampleOrgAltAI/docs")):
+                for remote in (f"gitlab-rig:{path}.git", f"gitlab-rig:{path.lower()}", f"http://127.0.0.1:8080/{path}.git",
+                               f"git@gitlab-rig:{path}.git", f"ssh://git@gitlab-rig/{path}.git",
+                               f"ssh://git@omarchy-rig:2222/{path}.git", f"http://u:p@127.0.0.1:8080/{path}.git",
+                               f"ssh://git@omarchy-rig.x.ts.net:2222/{path}.git",
+                               f"https://omarchy-rig.x.ts.net:8446/{path}.git", f"https://{login}@rig.x.ts.net:8446/{path}.git"):
+                    for mode in ("auto", "base", "omp-exampleorg", fm_boat.EXAMPLEORG_GITLAB_ENV):
+                        env, why = route(mode, remote, "/home/u/Github/example-org/os")
+                        self.assertIsNone(env, msg=f"{mode} {remote}")
+                        self.assertIn(f"GitHub {github}", why)
+            # Another Example Org GitLab repo keeps its own env.
+            self.assertEqual(route("auto", "gitlab-rig:ExampleOrgAI/private-app.git")[0], fm_boat.EXAMPLEORG_GITLAB_ENV)
+
     def test_owner_and_private_org_env_isolation_and_custom_map(self):
         env, why = fm_boat.explain_boat_route(
             "auto", "/tmp/x", repo_remote="https://github.com/owner/my-tool.git",
@@ -3598,11 +3646,6 @@ class TestBootGateAndThirdPartyUpstreamRouting(unittest.TestCase):
             )
             self.assertIsNone(env, msg=f"{mode} should refuse unmapped ExampleOrgAI repo")
             self.assertIn("private org", why)
-        env, _ = fm_boat.explain_boat_route(
-            "omp-exampleorg", "/tmp/x", repo_remote="git@github.com:ExampleOrgAI/other.git",
-            off_flag="", generic_env="base",
-        )
-        self.assertEqual(env, "omp-exampleorg")
         # Allowlisted owner repos must never run inside a private-org Boat env (symmetric credential isolation).
         env, why = fm_boat.explain_boat_route(
             "omp-exampleorg", "/tmp/x", repo_remote="https://github.com/owner/my-tool.git",
@@ -3678,10 +3721,19 @@ class TestBootGateAndThirdPartyUpstreamRouting(unittest.TestCase):
                 self.assertEqual(r_bad.returncode, 2)
             r_ok = subprocess.run(
                 [sys.executable, fm_boat.WORKER_BIN, "--env", "omp-exampleorg", "--name", "t", "--task", task,
-                 "--repo-slug", "ExampleOrgAI/other", "--boat-bin", fake_boat, "--dry-run"],
+                 "--repo-slug", "ExampleOrgAltAI/docs", "--boat-bin", fake_boat, "--dry-run"],
                 capture_output=True, text=True, env=env, timeout=20,
             )
             self.assertEqual(r_ok.returncode, 0, msg=r_ok.stderr)
+            self.assertEqual(json.loads(r_ok.stdout)["repo_slug"], "ExampleOrgAltAI/docs")
+            # Card boat-exampleorg-stale-gitlab: a saved start command cannot clone the GitLab copy.
+            r_copy = subprocess.run(
+                [sys.executable, fm_boat.WORKER_BIN, "--env", "omp-exampleorg-gl", "--name", "t", "--task", task,
+                 "--gitlab-project", "ExampleOrgAI/example-org-os", "--boat-bin", fake_boat, "--dry-run"],
+                capture_output=True, text=True, env=env, timeout=20,
+            )
+            self.assertEqual(r_copy.returncode, 2)
+            self.assertIn("GitHub ExampleOrgAltAI/example-org-os", r_copy.stderr)
             # Allowlisted owner repo refused on private-org env omp-exampleorg.
             r_cross = subprocess.run(
                 [sys.executable, fm_boat.WORKER_BIN, "--env", "omp-exampleorg", "--name", "t", "--task", task,
@@ -5438,12 +5490,13 @@ class TestOrphanGitLabGatedGitHubPrRouting(unittest.TestCase):
                         "ci_config_path": "",
                     },
                 }, f)
-            with mock.patch.dict(os.environ, {"FM_ORPHAN_GITLAB_PROJECTS": gl_fx, "FM_GITLAB_OWNER": "owner"}):
-                # (a) Cross-namespace mirror: ExampleOrgAI/example-org-title-factory -> matches owner/example-org-title-factory
+            with mock.patch.dict(os.environ, {"FM_ORPHAN_GITLAB_PROJECTS": gl_fx, "FM_GITLAB_OWNER": "owner",
+                                              "FM_PR_OWNERS": "owner,acme/example-org-title-factory"}):
+                # (a) Cross-namespace mirror: acme/example-org-title-factory -> matches owner/example-org-title-factory
                 env_cn, why_cn = fm_boat.explain_boat_route(
-                    "auto", None, repo_remote="git@github.com:ExampleOrgAI/example-org-title-factory.git",
+                    "auto", None, repo_remote="git@github.com:acme/example-org-title-factory.git",
                     off_flag="", generic_env="base",
-                    card={"id": "orphan-pr-example-org-title-factory-52", "l": "https://github.com/ExampleOrgAI/example-org-title-factory/pull/52"},
+                    card={"id": "orphan-pr-example-org-title-factory-52", "l": "https://github.com/acme/example-org-title-factory/pull/52"},
                 )
                 self.assertIsNone(env_cn)
                 self.assertEqual(why_cn, fm_boat.ORPHAN_GITLAB_GATED_GH_LOCAL_REASON)

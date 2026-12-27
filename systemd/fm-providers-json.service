@@ -1,5 +1,5 @@
 [Unit]
-Description=Write providers.json (every provider's quota) for the FIRSTMATE dashboard status modal (card dash-status-provider-quotas)
+Description=Write providers.json (every provider's quota) for the Chief dashboard status modal (card dash-status-provider-quotas)
 
 [Service]
 Type=oneshot

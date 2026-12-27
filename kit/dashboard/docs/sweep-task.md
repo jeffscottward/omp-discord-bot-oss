@@ -1,12 +1,13 @@
-# 🧹 FIRSTMATE sweep (automatic, started by firstmate-sweep.timer)
+# 🧹 Chief sweep (automatic, started by firstmate-sweep.timer)
 
 Owner rule 2026-10-18: nothing sits in In progress without moving. Clear or advance each idle card without asking.
-Input: `idle.json` in the FIRSTMATE folder (`$FM_DIR`, the folder of this file) → `items` (cards that are `partial`, have no job, have no unfinished blocker, and did not change for more than 2 h). Handle only those cards. Read each card with `fm get <id>`; never load items.json whole.
+Input: `idle.json` in the Chief folder (`$FM_DIR`, the folder of this file) → `items` (cards that are `partial`, have no job, have no unfinished blocker, and did not change for more than 2 h). Handle only those cards. Read each card with `fm get <id>`; never load items.json whole.
 
 Auditor cards (owner 2026-10-31, card dashboard-autoflow): the prompt also names cards from `audit.json` → `flow` (written every minute by `fm-audit`, a step of fm-tick.timer). Each has `kind` and `why`. Handle them the same way, first by kind:
 - `unblocked`: every blocker is done. Start the work now (step 3), unless the card note names a later date or an owner decision that is still open (then step 4 or 5).
 - `needs-check` / `no-job` / `daemon-job`: the job ended, or the card was "running" without a real job. Step 1 (check the real state), then step 2 (done) or step 3 (start a new side session from the card's task file; reuse `tasks/<id>-task.md` when it exists).
-- `answered`: the owner answered the card's question, but no job took the answer. Read the answer (the card's `queuedFrom`/note or the FIRSTMATE message), then step 2 or 3.
+- `answered`: the owner answered the card's question, but no job took the answer. Read the answer (the card's `queuedFrom`/note or the Chief message), then step 2 or 3.
+- `rig-approved`: the owner allowed one start outside the sandbox, on the menu that the prompt links. Read that answer first. Then start the job (step 3) with `fm-spawn --isolate off` and a label without 🤖, also when you hand it to the queue. The job does only the step that the answer names. If the card now needs something else, do not start it: post one ask with the new step (step 4).
 Planned cards in `flow` are cards whose blockers are done; they are not a plan for a later date.
 
 ## For each idle card
@@ -26,7 +27,7 @@ Planned cards in `flow` are cards whose blockers are done; they are not a plan f
 - Never focus tabs or type into panes you did not create. Never close other tabs.
 
 ## Finish (deadline 45 min from start; the launcher closes this tab at the deadline)
-- Append one line per card to `sweep.log` in the FIRSTMATE folder (`$FM_DIR`): `<time> RUN <run id> <card id>: <action>`.
+- Append one line per card to `sweep.log` in the Chief folder (`$FM_DIR`): `<time> RUN <run id> <card id>: <action>`.
 - Then write the receipt file named in the prompt (`sweep-runs/<run id>.done`) with one line: `Result: done, <n> cards handled`.
 - The launcher sees the receipt and closes this tab. Do not close it yourself.
 

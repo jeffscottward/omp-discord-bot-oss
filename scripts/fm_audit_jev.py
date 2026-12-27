@@ -296,7 +296,7 @@ def run(items, J, found, now, *, protected_fn, receipt_fn, apply_fn, log_fn, ale
             st["downUntil"] = now + BACKOFF_S
             if not st["downAlerted"]:  # once per incident; a good call clears it
                 st["downAlerted"] = day
-                alert_fn(f"FIRSTMATE JEV judge skipped ({e}); fixed rules still run. Retry in 30 min.")
+                alert_fn(f"Chief JEV judge skipped ({e}); fixed rules still run. Retry in 30 min.")
             log_fn({"at": now, "event": "down", "why": str(e)})
             break
         except Exception as e:  # key lookup etc.

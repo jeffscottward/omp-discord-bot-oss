@@ -1,5 +1,5 @@
 [Unit]
-Description=FIRSTMATE dashboard index (reports.json + changes.json)
+Description=Chief dashboard index (reports.json + changes.json)
 [Service]
 Type=oneshot
 Nice=10

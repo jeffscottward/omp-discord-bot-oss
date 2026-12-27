@@ -206,6 +206,39 @@ class ArchivedRefusal(Base):
         self.assertIsNone(m.gh_archived("o/old"))
 
 
+class GitLabCopyRefusal(Base):
+    """Card boat-exampleorg-stale-gitlab: a GitLab copy of a GitHub repo is no start point, on Boat or on the rig."""
+
+    def test_new_job_is_refused_and_names_the_github_repo(self):
+        for url in ("gitlab-rig:ExampleOrgAI/example-org-os.git", "http://127.0.0.1:8080/ExampleOrgAI/docs.git"):
+            with self.assertRaises(m.ArchivedOrigin, msg=url) as e:
+                self.plan(args(make_repo("r", url)))
+            self.assertRegex(str(e.exception), r"copy of GitHub ExampleOrgAltAI/(example-org-os|docs)")
+
+    def test_setting_moves_the_job(self):
+        live = make_repo("os", "https://github.com/ExampleOrgAltAI/example-org-os.git")
+        old = make_repo("old", "gitlab-rig:ExampleOrgAI/example-org-os.git")
+        sh(old, "git", "config", "fm.liveCheckout", live)
+        self.assertEqual(self.plan(args(old))[0]["repo"], live)
+
+    def test_setting_that_names_a_copy_is_refused(self):
+        old = make_repo("old", "gitlab-rig:ExampleOrgAI/docs.git")
+        sh(old, "git", "config", "fm.liveCheckout", make_repo("copy", "gitlab-rig:ExampleOrgAI/example-org-os.git"))
+        with self.assertRaises(m.ArchivedOrigin) as e:
+            self.plan(args(old))
+        self.assertIn("copy of GitHub ExampleOrgAltAI/example-org-os", str(e.exception))
+
+    def test_job_in_its_own_folder_stays_with_a_warning(self):
+        d = make_repo("r", "gitlab-rig:ExampleOrgAI/docs.git")
+        p, err = self.plan(args(d, no_worktree=True))
+        self.assertEqual(p["cwd"], d)
+        self.assertIn("copy of GitHub ExampleOrgAltAI/docs", err)
+
+    def test_other_gitlab_repo_starts(self):
+        d = make_repo("r", "gitlab-rig:ExampleOrgAI/private-app.git")
+        self.assertEqual(self.plan(args(d))[0]["repo"], d)
+
+
 class UnchangedPlans(Base):
     def check_old_behavior(self, url, warn=False):
         d = make_repo("r", url)

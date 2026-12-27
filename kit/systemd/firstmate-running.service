@@ -1,5 +1,5 @@
 [Unit]
-Description=FIRSTMATE dashboard running.json (agent jobs + services; read-only)
+Description=Chief dashboard running.json (agent jobs + services; read-only)
 [Service]
 Type=oneshot
 Nice=10

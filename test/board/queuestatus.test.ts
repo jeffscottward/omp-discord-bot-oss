@@ -39,12 +39,8 @@ describe("queueStatus legend", () => {
       icon: "🛣️",
       label: "waiting on free slot",
     });
-    expect(
-      queueStatus({ id: "e" }, "edits a read-only host path in the job sandbox (~/.omp/agent/lessons; FIRSTMATE starts it)", NOW),
-    ).toEqual({
-      icon: "🙏👷‍♂️",
-      label: "needs Chief (read-only path)",
-    });
+    for (const reason of ["edits a read-only host path in the job sandbox (~/.omp/agent/lessons; FIRSTMATE starts it)", "edits ~/.bashrc, which the job sandbox cannot write (FIRSTMATE starts it)", "edits ~/.bashrc, which the job sandbox cannot write (Chief starts it)"])
+      expect([reason, queueStatus({ id: "e" }, reason, NOW)]).toEqual([reason, { icon: "🙏👷‍♂️", label: "needs Chief (read-only path)" }]);
     expect(queueStatus({ id: "f" }, "owner's own errand (personal stack)", NOW)).toEqual({
       icon: "🙏👑",
       label: "owner / manual errand",

@@ -342,6 +342,8 @@ decision, and record the new date.
   `OMP_AUTO_START=0`, `env -u CI TERM=xterm-256color`), a 20 min lock per operation, and at most 2 attempts per
   operation per hour. A second call while the pane is open refuses and names that pane. After 2 attempts it
   refuses and says to ask the owner for a non-browser credential.
+- 2026-12-27 (card signin-notice-tab-name; owner: "I need the tab name, the ID doesn't help me"): the sign-in notice in
+  🔐-auth-drops and the auth-pane alert name the workspace, tab and pane label as Heeler shows them, never a Herdr pane id.
 - `fm-spawn`: the tab cap per Herdr workspace (`FM_SPAWN_MAX_TABS`, default 45 since 2026-11-20) is a soft cap (owner
   2026-11-20, card fm-spawn-workspace-overflow; the old refusal at 31 tabs stopped cards silently). Above it, the job starts in an overflow workspace with the same
   label plus `-N` (`Github-2`, `Github-3`), made when none has room; Herdr closes it when its last tab closes. It

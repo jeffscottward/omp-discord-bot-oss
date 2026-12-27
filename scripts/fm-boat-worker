@@ -1422,17 +1422,21 @@ def main(argv: list[str] | None = None) -> int:
     fallback_base = spec[1] if spec else ""
     base_label = base_branch or "repo default"
     branch = args.branch or (f"ws/{args.card}" if args.card else "")
+    refuse = None
     if args.gitlab_project:
         repo_slug = args.gitlab_project
+        source = fm_boat.GITLAB_COPIES.get(repo_slug.lower())
+        if source:  # a saved start command from before the route refused it
+            refuse = f"only a GitLab copy; start the job in a checkout whose origin is GitHub {source}"
         if not branch.startswith(f"fm-boat/{args.card or args.name}/"):
             branch = f"fm-boat/{args.card or args.name}/work"
     elif repo_slug:
         refuse = fm_boat.github_slug_refusal_reason(repo_slug, env_name=args.env)
-        if refuse:
-            print(f"[fm-boat-worker] REFUSED: {refuse}", file=sys.stderr, flush=True)
-            if args.card and not args.dry_run:
-                _fm("receipt", args.card, "blocked", f"Boat worker refused repo {repo_slug}: {refuse}")
-            return 2
+    if refuse:
+        print(f"[fm-boat-worker] REFUSED: {refuse}", file=sys.stderr, flush=True)
+        if args.card and not args.dry_run:
+            _fm("receipt", args.card, "blocked", f"Boat worker refused repo {repo_slug}: {refuse}")
+        return 2
 
     if args.cred_profile in fm_boat.CRED_PROFILES:
         cred_profile = args.cred_profile

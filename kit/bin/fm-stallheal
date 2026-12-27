@@ -668,7 +668,7 @@ def post(text):
                                          headers={"Content-Type": "application/json"})
             urllib.request.urlopen(req, timeout=30).read()
     except Exception as e:
-        log(f"FIRSTMATE post failed: {type(e).__name__}")
+        log(f"Chief post failed: {type(e).__name__}")
 
 
 def herdr_panes():

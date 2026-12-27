@@ -1,8 +1,8 @@
 // Card needsyou-catch-all-questions (owner 2026-12-23): "Nothing should ever be missing from needs you ... any question
 // from anywhere in any channel in any stack". One test per source: one Needs-you row and one Master queue row until answered.
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AskQuestion, AskStore, dropRepeatedQuestions, MAX_REPOSTS } from "../../src/ask/ask.ts";
 import { gateOwnerQuestion, withOwnerMenu } from "../../src/ask/askgate.ts";
@@ -11,7 +11,7 @@ import { closeRefusal } from "../../src/ask/closeguard.ts";
 import { ASK_AGAIN, expiredQuestion, PostLimiter, stepQuestion } from "../../src/ask/stepmenu.ts";
 import { cardRows, needsRows } from "../../src/board/masterqueue-render.ts";
 import { answeredAtByMenu, type ChanInfo, finishedSteps, type FmItem, loadOpenMenus, NeedsYouBoard, needsYouEntries, openCardStep, openMenuMsgIds, type OwnerStep, publishedRows, setOwnerStepSource } from "../../src/board/needsyou.ts";
-import { ownerStepRows, parseLocks, type SignInLock, SignInWatch } from "../../src/board/ownersteps.ts";
+import { LOCKS_CMD, ownerStepRows, parseLocks, type SignInLock, SignInWatch } from "../../src/board/ownersteps.ts";
 import { OwnerQuestions, type OwnerQuestionDeps } from "../../src/main/owner-questions.ts";
 
 const G = "9", FM = "100", JOB = "200", DASH = "https://dash/";
@@ -334,6 +334,76 @@ test("sign-ins: one line per attempt, survives a restart, ends with the lock; an
   expect(await w.sync()).toBe(false);
   writeFileSync(join(dir, "s.json"), "broken");
   expect(mk().steps()).toEqual([]);
+});
+
+describe("the sign-in notice names what the owner sees in Heeler (card signin-notice-tab-name)", () => {
+  const lock = JSON.stringify({ op: "gh", attempt: "a1", pane: "w1:p2", tsMs: 1000, expiresMs: 90_000 });
+  const snap = (tab: string) => JSON.stringify({ result: { snapshot: {
+    panes: [{ pane_id: "w1:p1", tab_id: "w1:t1", workspace_id: "w1", label: "OMP" }, { pane_id: "w1:p2", tab_id: "w1:t3", workspace_id: "w1", label: "🔐 GitHub login" }],
+    tabs: [{ tab_id: "w1:t1", workspace_id: "w1", label: "CHIEF" }, { tab_id: "w1:t3", workspace_id: "w1", label: tab }],
+    workspaces: [{ workspace_id: "w1", label: "Github" }],
+  } } });
+  /** Runs the real shell command with a home folder that holds one lock and a `herdr` that prints `herdrOut`. */
+  const notice = async (herdrOut: string) => {
+    const home = mkdtempSync(join(tmpdir(), "ny-home-"));
+    mkdirSync(join(home, ".local/state/auth-pane"), { recursive: true });
+    mkdirSync(join(home, ".local/bin"), { recursive: true });
+    writeFileSync(join(home, ".local/state/auth-pane/gh.lock"), lock);
+    writeFileSync(join(home, "out"), herdrOut);
+    writeFileSync(join(home, ".local/bin/herdr"), '#!/bin/sh\n[ "$1 $2" = "api snapshot" ] && cat "$HOME/out"\n', { mode: 0o755 });
+    const out = Bun.spawnSync(["bash", "-c", LOCKS_CMD], { env: { ...process.env, HOME: home } }).stdout.toString();
+    const lines: string[] = [];
+    const w = new SignInWatch({ file: join(home, "s.json"), read: async () => new Map([["rig", parseLocks("rig", out)]]), send: async (t) => (lines.push(t), { channelId: "300", messageId: "7", link: url("300", "7") }), edit: async () => {}, log: () => {}, now: () => 2_000 });
+    await w.sync();
+    expect(lines).toHaveLength(1);
+    return `${lines[0]}\n${w.steps()[0]!.label}`;
+  };
+  const HOST = hostname();
+  const ID = /\bw\w+:[pt]\w+/;
+
+  test("machine, workspace, tab and pane label; no Herdr id", async () => {
+    const t = await notice(snap("🤖 Finish PR #686"));
+    expect(t).toContain(`machine \`${HOST}\` → workspace \`Github\` → tab \`🤖 Finish PR #686\` → pane \`🔐 GitHub login\``);
+    expect(t).not.toMatch(ID);
+  });
+  test("a name that holds an id or a backtick is cleaned", async () => {
+    const t = await notice(snap("fix `w1:p2` login"));
+    expect(t).toContain("tab `fix login`");
+    expect(t).not.toMatch(ID);
+  });
+  test("Herdr does not answer: the notice still goes out, without an id", async () => {
+    const t = await notice("");
+    expect(t).toContain("the tab name could not be read");
+    expect(t).not.toMatch(ID);
+  });
+  test("names that come later are added to the posted line once", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ny-late-"));
+    let out = lock;
+    const lines: string[] = [], edits: string[] = [];
+    const w = new SignInWatch({ file: join(dir, "s.json"), read: async () => new Map([["rig", parseLocks("rig", out)]]), send: async (t) => (lines.push(t), { channelId: "300", messageId: "7", link: url("300", "7") }), edit: async (_r, t) => { edits.push(t); }, log: () => {}, now: () => 2_000 });
+    await w.sync();
+    out = `${lock}\n@@herdr-snapshot@@omarchy-rig\n${snap("CHIEF 2")}`;
+    await w.sync();
+    await w.sync();
+    out = lock; // Herdr is silent again: the names stay
+    await w.sync();
+    expect(lines).toHaveLength(1);
+    expect(edits).toHaveLength(1);
+    expect(edits[0]).toContain("machine `omarchy-rig` → workspace `Github` → tab `CHIEF 2`");
+  });
+  test("one unreadable lock file does not hide the names of the others", () => {
+    const home = mkdtempSync(join(tmpdir(), "ny-home-"));
+    mkdirSync(join(home, ".local/state/auth-pane"), { recursive: true });
+    writeFileSync(join(home, ".local/state/auth-pane/gh.lock"), lock);
+    symlinkSync("/nonexistent", join(home, ".local/state/auth-pane/gone.lock"));
+    const out = Bun.spawnSync(["bash", "-c", LOCKS_CMD], { env: { ...process.env, HOME: home } }).stdout.toString();
+    expect(parseLocks("rig", out)[0]!.where!.machine).toBe(HOST);
+  });
+  test("no open sign-in: Herdr is not asked", () => {
+    const home = mkdtempSync(join(tmpdir(), "ny-home-"));
+    const r = Bun.spawnSync(["bash", "-c", LOCKS_CMD], { env: { ...process.env, HOME: home } });
+    expect([r.exitCode, r.stdout.toString()]).toEqual([0, ""]);
+  });
 });
 
 describe("fresh-context review, round 1", () => {

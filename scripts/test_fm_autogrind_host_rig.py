@@ -70,7 +70,7 @@ lessons = card("lessons-calendar-checklist-job", LESSONS_T, LESSONS_N, host="rig
 check("lessons card: Mac need", fm_gates.card_needs_mac(lessons), True)
 check("lessons card: start policy sees an isolate-off need", fm_gates.card_needs_isolate_off(lessons), True)
 check("lessons card: skipped", skip(lessons),
-      "needs ssh to the Mac (no job sandbox reaches it; FIRSTMATE: fm-spawn --isolate off)")
+      "needs ssh to the Mac (no job sandbox reaches it; Chief: fm-spawn --isolate off)")
 now_note = card("lessons-calendar-checklist-job", LESSONS_T, "🤖 auto-decided (owner rule 2026-11-19, no hard gate): "
                 "https://discord.com/channels/1/2/3", host="rig")
 check("lessons card, current note: still skipped (title says both hosts)", skip(now_note).startswith("needs ssh to the Mac"),
@@ -199,7 +199,7 @@ check("blocked ssh is no Mac need",
 # 6. Edits of rig home paths the job sandbox cannot write are skipped; writable ones start.
 check("edit of a read-only config: skipped",
       skip(card("wb", "Update ~/.config/waybar/config.jsonc to show the clock")),
-      "edits ~/.config/waybar/config.jsonc, which the job sandbox cannot write (FIRSTMATE starts it)")
+      "edits ~/.config/waybar/config.jsonc, which the job sandbox cannot write (Chief starts it)")
 check("append to ~/Documents outside reports: skipped",
       (skip(card("dn", "Append the summary to ~/Documents/notes/x.md")) or "").startswith("edits ~/Documents/notes/x.md"),
       True)

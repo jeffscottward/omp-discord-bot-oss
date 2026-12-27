@@ -185,6 +185,10 @@ def card_gates(cards, ctx, starts, skipped, *, deps):
         except Exception as e:  # a trace error must never stop the run (the start path above is done)
             gs = [{"rule": "unknown", "kind": "stuck", "clears": "heal", "reason": f"trace error: {e}"[:200],
                    "matched": "", "eta": None}]
+        rel = getattr(deps, "fm_releasable", fm_releasable)
+        for g in gs:  # the dashboard menu (src/main/card-ask.ts) shows the step in the card's own words
+            if g["rule"] in rel.HOST_RULES:
+                g["step"], g["uses"] = rel.host_words(c, rel.host_reason(gs), g["matched"], text)
         why = skipped_why.get(cid) or ""
         if why.startswith("no repo"):
             kind, clears = getattr(deps, "fm_gates", fm_gates).gate_kind("repo", kinds)
@@ -874,10 +878,10 @@ def skip_reason(c, ctx, *, deps):
                    or rec_iso_hit) and _gate(ctx, "isolate-off"):
         c_risk = str(c.get("risk") or "").strip().lower()
         if c_risk == "ingest-install":  # never point an ingest card at --isolate off
-            return "needs host run: ingest install (FIRSTMATE: release first, then fm-spawn --isolate ingest-install)"
+            return "needs host run: ingest install (Chief: release first, then fm-spawn --isolate ingest-install)"
         if c_risk == "service-deploy":
-            return "needs host run: service deploy (FIRSTMATE: release first, then fm-spawn --isolate service-deploy)"
-        return "needs unsandboxed host run (FIRSTMATE: fm-spawn --isolate off)"
+            return "needs host run: service deploy (Chief: release first, then fm-spawn --isolate service-deploy)"
+        return "needs unsandboxed host run (Chief: fm-spawn --isolate off)"
     check_sandbox = (not ro) or bool(ctx.get("checkSandbox"))
     ro_text = _ADJ_HOST_RO_MOD.sub(
         " ¦ ",
@@ -886,7 +890,7 @@ def skip_reason(c, ctx, *, deps):
     ingest_released = str(c.get("risk") or "").strip().lower() == "ingest-install" and \
         str(c.get("autostart") or "").strip().lower() in ("1", "true", "yes", "on")
     if check_sandbox and not ingest_released and _hit(ctx, HOST_RO_EDIT, ro_text) and _gate(ctx, "host-ro-path"):
-        return "edits a read-only host path in the job sandbox (~/.omp/agent/lessons, AGENTS.md, ...; FIRSTMATE starts it)"
+        return "edits a read-only host path in the job sandbox (~/.omp/agent/lessons, AGENTS.md, ...; Chief starts it)"
     # Card autogrind-host-rig-taskwriter: work no job sandbox can do is checked LAST (sandbox_reach at the returns
     # below), so an owner, trading or secrets gate always names the hold first and never gets a FIRSTMATE
     # "start it outside the sandbox" hand-off.
@@ -989,7 +993,7 @@ def skip_reason(c, ctx, *, deps):
         if hs_why and isinstance(ctx.get("explain"), dict):
             ctx["explain"]["hit"] = hs_why
         return "service deploy waits for the owner's release (autostart)" if not auto_ok else \
-            "service deploy waits: autostart has no host release record (FIRSTMATE: fm field <id> autostart 1 on the host)"
+            "service deploy waits: autostart has no host release record (Chief: fm field <id> autostart 1 on the host)"
     # Owner 2026-11-26 (card fm-isolate-rig-ingest-profile, https://discord.com/channels/1450000000012582912/1450000001098907648/1450000001103101952):
     # a rig OpenBB ingest install (risk ingest-install) runs in the ingest-install sandbox (openbb.env, openbb-key,
     # ssh remotevps). Like a service deploy it needs a release (autostart: the owner, or an agent decision with a 🤖 line
@@ -1128,8 +1132,8 @@ def sandbox_reach(c, ctx, clean_note, clean_task, ingest_released=False, *, deps
     if _hit(ctx, getattr(deps, "fm_gates", fm_gates).MAC_NEED_RE, getattr(deps, "fm_gates", fm_gates).mac_need_text(seen)) and _gate(ctx, "isolate-off"):
         c_risk = str(c.get("risk") or "").strip().lower()
         if c_risk in ("ingest-install", "service-deploy"):  # never point an elevated-profile card at --isolate off
-            return f"needs ssh to the Mac (no job sandbox reaches it, also not the {c_risk} profile; FIRSTMATE decides)"
-        return "needs ssh to the Mac (no job sandbox reaches it; FIRSTMATE: fm-spawn --isolate off)"
+            return f"needs ssh to the Mac (no job sandbox reaches it, also not the {c_risk} profile; Chief decides)"
+        return "needs ssh to the Mac (no job sandbox reaches it; Chief: fm-spawn --isolate off)"
     # A released ingest-install card installs through the host broker; the Mac stays out of reach for it too.
     why = None if ingest_released else getattr(deps, "fm_gates", fm_gates).card_sandbox_write_ro(seen, clean_task)
     if why and _gate(ctx, "host-ro-path"):
@@ -1139,7 +1143,7 @@ def sandbox_reach(c, ctx, clean_note, clean_task, ingest_released=False, *, deps
     return None
 
 def queue_gate(c, task_text, stack, by_id, conf=None, now_ms=None, *, deps):
-    """Card fm-spawnq-risk-gate (FIRSTMATE 2026-11-20): the owner and risk gate reason that holds a QUEUED card, or None.
+    """Card fm-spawnq-risk-gate (Chief 2026-11-20): the owner and risk gate reason that holds a QUEUED card, or None.
     fm-spawn --drain-queue (fm-tick spawnq) calls it before it starts a queued entry, so a card that autogrind would
     never start (credentials, deletion, orders/arming, engine deploys, owner-manual, open owner question ...)
     cannot start from the queue either. Scheduling gates (time waits, blockers, retry budget) are not applied."""

@@ -13,9 +13,9 @@ finds:
   wait       a job waits on a resource (refused fm claim) that another live job holds
   free       a job waited on a resource that is free now (the wait is removed)
 Then, once per incident (ledger ~/.cache/fm-coord/ledger.json; a resolved incident is not raised again for 24 h):
-  (a) ONE line per stack per run in the stack's thread under FIRSTMATE (bot /post), listing the new incidents;
+  (a) ONE line per stack per run in the stack's thread under Chief (bot /post), listing the new incidents;
   (b) one prompt to each affected job pane, only through the safe path: a pane fm-spawn started (spawned.jsonl), an
-      OMP agent, not focused, not blocked on input, not the owner's FIRSTMATE pane (herdr agent prompt);
+      OMP agent, not focused, not blocked on input, not the owner's Chief pane (herdr agent prompt);
   (c) a split/merge proposal on the card (`fm field <card> coord "🤝 ..."`), removed when the incident ends.
 It never starts, stops or changes jobs, never touches trading, and does nothing while pause-all or the maintenance
 pause is on; cards paused/stopped by the owner or yielded to an IBKR request are never prompted or annotated.

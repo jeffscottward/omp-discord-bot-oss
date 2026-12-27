@@ -237,8 +237,8 @@ def endpoint_text(r, cid):
         return (f"{r['reason']}. A Start press waits for the deploy window too: press it again when the window opens"
                 + (f" ({r['eta']})" if r.get("eta") else ""))
     if r["class"] == "isolate-off":
-        return "needs unsandboxed host run: start it from FIRSTMATE after a check"
-    return f"{r['reason']}: start it from FIRSTMATE after a check"
+        return "needs unsandboxed host run: start it from Chief after a check"
+    return f"{r['reason']}: start it from Chief after a check"
 
 
 def page_text(r):
@@ -247,9 +247,9 @@ def page_text(r):
         return None
     if r["class"] == "release":
         return (f"🔐 Release first: {r['reason']}. A Start press is no release: answer the card's release question or "
-                "tell FIRSTMATE; an agent then sets autostart 1.")
+                "tell Chief; an agent then sets autostart 1.")
     if r["class"] == "window":
         return (f"⏳ {r['reason']}. Start is off until the window opens" + (f" ({r['eta']})." if r.get("eta") else "."))
     if r["class"] == "isolate-off":
-        return "⛔ needs unsandboxed host run: FIRSTMATE starts it after a check."
-    return f"⛔ {r['reason']}: FIRSTMATE starts it after a check."
+        return "⛔ needs unsandboxed host run: Chief starts it after a check."
+    return f"⛔ {r['reason']}: Chief starts it after a check."

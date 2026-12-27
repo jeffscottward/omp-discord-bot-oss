@@ -1,5 +1,5 @@
 [Unit]
-Description=FIRSTMATE dashboard contract tests
+Description=Chief dashboard contract tests
 
 [Service]
 Type=oneshot

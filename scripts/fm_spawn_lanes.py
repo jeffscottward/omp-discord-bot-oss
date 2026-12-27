@@ -701,7 +701,7 @@ def claim_holder(card, all_panes, cards, *, deps):
     not done) whose pane (or tab) still exists in Herdr, else None (card sweep-dup-live-job, 2026-11-05).
     Any existing pane counts, also an idle one: Herdr shows working OMP panes as idle, and the claim is already
     kept alive only by beats and pane activity. A wrong refusal delays a spawn with a clear message; a missed one
-    puts two jobs on one deploy. The caller's own pane is skipped (FIRSTMATE may claim for a card before it spawns
+    puts two jobs on one deploy. The caller's own pane is skipped (Chief may claim for a card before it spawns
     it). Bad coord.json data never breaks a spawn: then no claim counts."""
     alias = {}  # lowercase pane/tab id -> pane id (a claim may name a tab)
     for p in all_panes:

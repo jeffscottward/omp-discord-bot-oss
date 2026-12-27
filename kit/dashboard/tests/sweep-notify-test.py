@@ -54,8 +54,11 @@ with tempfile.TemporaryDirectory() as home:
     mod = importlib.util.module_from_spec(spec)
     loader.exec_module(mod)
 
+    # 0. An open sweep tab blocks a second sweep under the old and the new label (card chief-rename-leftover-wording)
+    assert {"🧹 Chief sweep", "🧹 FIRSTMATE sweep"} <= set(mod.SWEEP_LABELS), mod.SWEEP_LABELS
+
     # 1. Deadline alert passes --action
-    mod.notify("FIRSTMATE sweep test hit its deadline")
+    mod.notify("Chief sweep test hit its deadline")
     got = open(args).read().split("\n") if os.path.exists(args) else []
     log = open(mod.LOG).read() if os.path.exists(mod.LOG) else ""
     check("sweep deadline alert passes --action",

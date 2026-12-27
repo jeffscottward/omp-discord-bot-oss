@@ -21,7 +21,7 @@ AG = importlib.util.module_from_spec(_spec)
 _loader.exec_module(AG)
 
 DEFAULTS = {"stacks": {"example-org": {"code": "~/Github/example-org/os", "docs": "~/Github/example-org/docs",
-                                     "copies": ["ExampleOrgAI/example-org-os"]}}}
+                                     "copies": ["ExampleOrgAI/example-org-os", "ExampleOrgAI/docs"]}}}
 REPOS = {
     "example-org/os": "https://github.com/ExampleOrgAltAI/example-org-os.git",
     "example-org/example-org-os": "gitlab-rig:ExampleOrgAI/example-org-os.git",

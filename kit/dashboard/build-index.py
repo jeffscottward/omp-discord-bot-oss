@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""FIRSTMATE dashboard indexer (read-only on items.json).
+"""Chief dashboard indexer (read-only on items.json).
 
 Writes two files next to the dashboard:
   reports.json  every report under $REPORTS_WEB_DIR/* (index pages, other

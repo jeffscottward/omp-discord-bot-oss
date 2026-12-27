@@ -758,7 +758,7 @@ describe("ux-weekly-audit", () => {
       ],
     });
 
-    expect(ctx.get(FIRSTMATE_CHANNEL)).toBe("FIRSTMATE");
+    expect(ctx.get(FIRSTMATE_CHANNEL)).toBe("Chief");
     expect(ctx.get("1001")).toBe("stack: discord");
     expect(ctx.get("1002")).toBe("stack: trading");
     expect(ctx.has("1003")).toBe(false);
@@ -788,7 +788,7 @@ describe("ux-weekly-audit", () => {
 
   test("GROUP_RUBRIC.D scopes to omp-discord-bot/FIRSTMATE/fm kit and buildJudgePrompt embeds channel context preserving repo", () => {
     expect(GROUP_RUBRIC.D).toContain("omp-discord-bot");
-    expect(GROUP_RUBRIC.D).toContain("FIRSTMATE");
+    expect(GROUP_RUBRIC.D).toContain("Chief");
     expect(GROUP_RUBRIC.D).toContain("NEVER use D");
 
     const longTabCtx = buildChannelContext({

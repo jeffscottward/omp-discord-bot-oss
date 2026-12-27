@@ -91,20 +91,20 @@ RECEIPT_ISOLATE_OFF_RE = re.compile(
     r"|\boutside\s+(?:the\s+)?(?:job\s+sandbox|fm-isolate)\b)"
 )
 _NOTE_SANDBOX_TAG_RE = re.compile(r"\[waits\s+for\s+host\s+run\s+outside\s+sandbox\]", re.I)
-ISOLATE_OFF_TRACE_MSG = "FIRSTMATE starts it outside the sandbox: fm-spawn --isolate service-deploy|off"
+ISOLATE_OFF_TRACE_MSG = "Chief starts it outside the sandbox: fm-spawn --isolate service-deploy|off"
 # Card autogrind-skip-isolate-off (2026-11-27) + autogrind-skip-root-system-paths (2026-11-28): cards needing --isolate off,
 # unsandboxed execution, root execution, host system-level paths (/etc/tmpfiles.d, /etc/systemd/system), host write access,
 # or paths mounted read-only inside fm-isolate skip bwrap auto-start (card autogrind-skip-host-write-access-notes, 2026-12-01).
 ISOLATE_OFF_NOTE = re.compile(
     r"(?i)(?:--isolate(?:=|\s+)off(?![\w-])|\b(?:needs?|requires?|must\s+run)\s+(?:an?\s+)?(?:unsandboxed|unisolated)\b|"
-    r"(?:\b(?:run|runs?|running|ran)\s+(?:as\s+(?:the\s+)?)?root\b|\b(?:needs?|requires?|must\s+run\s+as)\s+(?:the\s+)?root\b|"
+    r"(?:\b(?:run|runs?|running|ran)\s+(?:as\s+(?:the\s+)?)?root\b|\b(?:needs?|requires?|must\s+run\s+as)\s+(?:the\s+)?root\b(?![\s-]+causes?\b)|"
     r"\b(?:as\s+the\s+root\s+user|requires?\s+root\s+(?:privileges?|access))\b)|"
     r"/etc/tmpfiles\.d|/etc/systemd/system|"
     r"(?<!\bno )(?<!\bwithout )\bhost\s+write\s+access\b|"
     r"\bread[-\s]only\s+(?:in|inside)\s+(?:the\s+)?(?:fm-isolate|job\s+sandbox)\b)"
 )
 HOST_ROOT_SYSTEM_RE = re.compile(
-    r"(?i)(?:\b(?:run|runs?|running|ran)\s+(?:as\s+(?:the\s+)?)?root\b|\b(?:needs?|requires?|must\s+run\s+as)\s+(?:the\s+)?root\b|"
+    r"(?i)(?:\b(?:run|runs?|running|ran)\s+(?:as\s+(?:the\s+)?)?root\b|\b(?:needs?|requires?|must\s+run\s+as)\s+(?:the\s+)?root\b(?![\s-]+causes?\b)|"
     r"\b(?:as\s+the\s+root\s+user|requires?\s+root\s+(?:privileges?|access))\b|"
     r"/etc/tmpfiles\.d|/etc/systemd/system|systemd\s+system\s+units?)"
 )
@@ -196,11 +196,11 @@ def card_sandbox_write_ro(c, task_text=""):
     text = card_text + "\n" + _SINGLE_QUOTED_RE.sub(" ¦ ", _ABOUT_CARDS_RE.sub(" ¦ ", task_text or ""))
     cut = _NO_EDIT_RE.sub(" ¦ ", text)
     if LESSONS_EDIT_RE.search(cut):
-        return "edits a read-only host path in the job sandbox (~/.omp/agent/lessons, AGENTS.md, ...; FIRSTMATE starts it)"
+        return "edits a read-only host path in the job sandbox (~/.omp/agent/lessons, AGENTS.md, ...; Chief starts it)"
     if CODE_WORDS_RE.search(mac_need_text(c, include_rigneed=False)):
         return None
     ro = home_edit_ro(text)
-    return f"edits {ro}, which the job sandbox cannot write (FIRSTMATE starts it)" if ro else None
+    return f"edits {ro}, which the job sandbox cannot write (Chief starts it)" if ro else None
 
 
 
@@ -1097,6 +1097,159 @@ def refused_on_a_menu(it, state_dir, old=False, clear=False):
     # fm_decisions.ask_text starts each question with "[<card>] "; the set itself names no card, and `asked` is newer than old menus.
     about = lambda x: any(isinstance(q, dict) and str(q.get("question") or "").startswith(f"[{it.get('id')}] ") for q in x.get("questions") or [])
     return any(_said_no(x, clear) for x, ids in sets if x.get("card") == it.get("id") or linked & ids or about(x))
+
+
+# Card gate-menu-rig-wording (owner 2026-12-27): an answered menu that allowed the rig step of a card ends that question.
+# The label of a job's own menu counts only in this plain form: "A session outside the sandbox does the check".
+_HOST_RUN_PICK = re.compile(r"(?i)^\W*(?:yes\W+)?(?:an?|one|the|run|start|use|let|approve|allow)\b.*(?:\boutside\s+(?:the\s+)?(?:job\s+)?sandbox\b"
+                            r"|\bunsandboxed\b|\bnormal\s+rig\s+session\b)")
+# "Ask me before a session outside the sandbox", "Only a dry run ...", "... instead of a session ...": no plain yes.
+_NO_PLAIN_YES = re.compile(r"(?i)\b(?:ask\w*|only|dry|test|tell|explain|show|plan|instead|rather|without|block\w*|another|other|you|yourself|i|me)\b")
+_HOST_YES = frozenset({"Release: start it", "Let it run on the rig"})  # the first button of our own rig access menus
+_HOST_MENU = re.compile(r"(?i)\bsandbox|\bunsandboxed\b|\bnormal\s+rig\s+session\b|\baccess\s+(?:on\s+the\s+rig|to\s+the\s+Mac)\b|\bchange\s+something\s+on\s+the\s+rig\b")
+_RIG_PATH = re.compile(r"(?<![\w/~.}$])(?:~(?=/)|\$\{?\w+\}?(?=/)|/(?:home/[\w.-]+|bin|boot|data|dev|etc|lib\w*|media|mnt|opt|proc|root|run|sbin|srv|sys|usr|var)"
+                       r"(?![\w-]|\.\w))(?:/[\w.@+*-]+)*")
+_FREE_PATH = re.compile(r"^~/(?:Github|Documents/reports)(?:/|$)")  # code and reports: no rig access of their own
+
+
+def rig_paths(text):
+    """The rig paths outside code and report folders that `text` names, with ~ for the home folder."""
+    out = []
+    for m in _RIG_PATH.finditer(_URL_RE.sub(" ", str(text or ""))):
+        p = re.sub(r"^(?:\$HOME|\$\{HOME\}|/home/[\w.-]+)(?=/|$)", "~", m.group(0)).rstrip(".")
+        n = os.path.normpath(p)
+        p = n if n[:1] in "~/$" else p  # "$X/../y" loses its start: keep it as written
+        if p != "~" and not _FREE_PATH.match(p) and p not in out:
+            out.append(p)
+    return out
+
+
+def _names_path(text, known, p):
+    """True when `text` (its rig_paths = `known`) names path `p`: itself, also in a form that rig_paths reads only before a
+    slash ("${OUT}"), or a parent folder that `p` does not leave again."""
+    return any(p == k or (p.startswith(k + "/") and "/../" not in p) for k in known) \
+        or bool(re.search(r"(?<![\w/~.}$-])" + re.escape(p) + r"(?![\w/-]|\.\w)", text))
+
+
+def last_host_run_ms(cid, spawn_dir=None):
+    """Epoch ms of the last start of card `cid` outside the sandbox on the rig (fm-spawn's spawned.jsonl), 0 = none.
+    fm-spawn writes `isolate` for each sandboxed start and `mode` for a start on another host."""
+    d = spawn_dir or os.environ.get("FM_SPAWN_STATE") or os.path.join(os.path.expanduser("~"), ".local/state/fm-spawn")
+    last = 0
+    try:
+        with open(os.path.join(d, "spawned.jsonl"), encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if f'"{cid}"' not in line:
+                    continue
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(r, dict) and r.get("card") == cid and not r.get("isolate") and not r.get("mode") \
+                        and isinstance(r.get("tsMs"), (int, float)):
+                    last = max(last, r["tsMs"])
+    except OSError:
+        pass
+    return last
+
+
+def _num(x, k):
+    return x[k] if isinstance(x.get(k), (int, float)) and not isinstance(x.get(k), bool) else 0
+
+
+def _pick_of(x):
+    """(question, picked label, epoch ms of the pick) of an ask set with one question that the owner answered with a button,
+    else None. He took it back, or asked back, when he wrote to the menu after the pick."""
+    qs, picks = x.get("questions"), x.get("answers")
+    if x.get("answerVia") != "pick" or x.get("cancelled") or x.get("clarify") or not isinstance(qs, list) or len(qs) != 1 \
+            or not isinstance(qs[0], dict) or not isinstance(picks, dict) or not isinstance(qs[0].get("options"), list):
+        return None
+    said = picks.get(str(qs[0].get("id")))
+    if not isinstance(said, list) or len(said) != 1 or not isinstance(said[0], str) or said[0] not in qs[0]["options"]:
+        return None
+    # A ✅ sets answeredAt and leaves the menu open; closedAt is then the time of the pick (src/ask/ask.ts answer()).
+    at = max(_num(x, "answeredAt"), _num(x, "closedAt") if x.get("reason") == "closed" else 0)
+    return (qs[0], said[0], at) if at and _num(x, "ownerAt") <= at else None
+
+
+def last_host_yes_ms(cid, need_lines, bot_dir=None):
+    """Epoch ms of the owner's last yes on one of our own rig access menus for card `cid`, 0 = none."""
+    try:
+        with open(os.path.join(_bot_dir(bot_dir), "asks.json"), encoding="utf-8") as f:
+            asks = json.load(f)
+    except (OSError, ValueError):
+        return 0
+    last = 0
+    for x in _ask_sets(asks, "closed", "sets") if isinstance(asks, dict) else ():
+        a, qs = x.get("answers"), x.get("questions")
+        if x.get("card") == cid and x.get("answerVia") == "pick" and isinstance(a, dict) and isinstance(qs, list) \
+                and any(isinstance(q, dict) and any(n in str(q.get("question") or "") for n in need_lines) for q in qs) \
+                and any(isinstance(v, list) and any(isinstance(t, str) and t in _HOST_YES for t in v) for v in a.values()):
+            last = max(last, _num(x, "closedAt"), _num(x, "answeredAt"))
+    return last
+
+
+def _plain_host_yes(label):
+    return bool(_HOST_RUN_PICK.search(label)) and not (_NO_PLAIN_YES.search(label) or fm_decisions._NOT_NOW.search(label)
+                                                       or fm_decisions.is_refusal(label))
+
+
+def host_run_approval(it, needs, step="", need_lines=(), held_ms=0, bot_dir=None):
+    """The link of the menu on which the owner allowed the rig step of card `it`, or "". `needs`: every text that says what the
+    step needs (hold, receipt, note, Host: line). Two menus count: one that the card links, whose picked label says that the
+    work runs outside the sandbox and which names a path the step needs; or our own menu (one of `need_lines`), with its first button.
+    A yes on our own menu covers the block it was asked for (the blocked receipt of `held_ms`, 0 = none); when a newer receipt
+    came after the menu, the menu must name the same `step`. A path or a kind of access that the menu did not name needs a new menu, except for that
+    same receipt. A later no, or a start outside the sandbox after the pick (one approval = one start), needs a new menu too.
+    Only a button pick counts, read from the bot's own asks.json, which a job sandbox cannot write. The result starts nothing:
+    Chief reads the answer and starts the job."""
+    cid = str(it.get("id") or "")
+    if not cid or answer_is_no(it.get("n")):
+        return ""
+    try:
+        with open(os.path.join(_bot_dir(bot_dir), "asks.json"), encoding="utf-8") as f:
+            asks = json.load(f)
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(asks, dict):
+        return ""
+    src = re.search(r"^https://discord\.com/channels/(\d+)/\d+/(\d+)$", str(it.get("src") or "").strip())
+    guild, linked = src.groups() if src else ("@me", "")  # a menu record names no server
+    asked = {str(m) for m in it["asked"]} if isinstance(it.get("asked"), list) else set()
+    needs, best = str(needs or ""), (0, "")
+    paths, used, sets = rig_paths(needs), last_host_run_ms(cid), _ask_sets(asks, "closed", "sets")
+    for x in sets:
+        got = _pick_of(x) if x.get("card") == cid else None
+        ids = x.get("messageIds") if isinstance(x.get("messageIds"), dict) else {}
+        if not got or not ids.get("0") or got[2] <= max(used, best[0]):
+            continue
+        (q, label, at), options = got, got[0]["options"]
+        text, more = str(q.get("question") or ""), q.get("descriptions")
+        i = options.index(label)
+        seen = "\n".join([text, label, str(more[i]) if isinstance(more, list) and i < len(more) else ""])
+        ours = i == 0 and label in _HOST_YES and any(n in text for n in need_lines)
+        same_block = ours and 0 < held_ms < _num(x, "createdAt")
+        ours = ours and (not held_ms or (bool(step) and f"The step: {step}.\n" in text))
+        theirs = bool(paths and linked) and linked in _ask_set_ids(x) and _plain_host_yes(label)
+        known = rig_paths(seen)
+        if not same_block and (not (ours or theirs) or any(not _names_path(seen, known, p) for p in paths) \
+                or (HOST_ROOT_SYSTEM_RE.search(needs) and not HOST_ROOT_SYSTEM_RE.search(seen)) \
+                or (MAC_NEED_RE.search(needs) and not re.search(r"(?i)\bmac\b", seen))):
+            continue
+        best = (at, f"https://discord.com/channels/{guild}/{x.get('channelId')}/{ids['0']}")
+    for x in sets if best[1] else ():  # his later word on the card
+        if max(_num(x, k) for k in ("ownerAt", "answeredAt", "cancelledAt")) <= best[0] or x.get("answerVia") == "auto" \
+                or not (x.get("card") == cid or asked & set(_ask_set_ids(x))):
+            continue
+        qs = x.get("questions") if isinstance(x.get("questions"), list) else []
+        if any(isinstance(q, dict) and _HOST_MENU.search(str(q.get("question") or "")) for q in qs):
+            got = _pick_of(x)
+            no = not got or not (got[1] in _HOST_YES or _plain_host_yes(got[1]))
+        else:
+            no = _said_no(x, clear=True)
+        if no:
+            return ""
+    return best[1]
 
 
 def _bot_dir(d=None):

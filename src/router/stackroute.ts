@@ -229,7 +229,7 @@ export class StackRouter {
     this.refresh();
     if (o.stack && !this.cfg.stacks.some((s) => s.name === o.stack)) this.opts.log(`router: report names unknown stack ${o.stack}`);
     const card = o.card ?? (o.pane ? cardForPane(this.opts.itemsFile, o.pane) : null);
-    if (o.stack === GENERAL) this.keep(ids); // the poster wants the replies in FIRSTMATE: no text fallback either
+    if (o.stack === GENERAL) this.keep(ids); // the poster wants the replies in Chief: no text fallback either
     const stack = reportStack(o, card ? this.cardRoutes([card], []) : null, this.cfg);
     if (!stack || !ids.length) return undefined;
     this.remember(ids, stack);
@@ -294,7 +294,7 @@ export class StackRouter {
         if (wasArchived && !old.archived) this.opts.onThreadReady?.(old.id);
         return old;
       }
-      const t = await parent.threads.create({ name: `${s.emoji} ${s.name} stack`, autoArchiveDuration: minutes, type: ChannelType.PublicThread, reason: "FIRSTMATE router stack" });
+      const t = await parent.threads.create({ name: `${s.emoji} ${s.name} stack`, autoArchiveDuration: minutes, type: ChannelType.PublicThread, reason: "Chief router stack" });
       this.st.threads[s.name] = t.id;
       this.live.set(s.name, t);
       this.tracker.threads = this.st.threads;

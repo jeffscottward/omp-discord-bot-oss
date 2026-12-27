@@ -237,7 +237,7 @@ def run_selftest(mod, script_path=None):
             fake["tab list"] = {"result": {"tabs": [{"tab_id": "wT:t1"}]}}
             check("snapshot: complete reads pass through", len(mod.snapshot()[1]) == 1)
             mod.herdr = real_herdr
-            check("looks_finished: done tab yes, idle no, FIRSTMATE no, working no",
+            check("looks_finished: done tab yes, idle no, Chief no, working no",
                   mod.looks_finished({"tab_id": "a", "agent_status": "done"}, [], "x")
                   and not mod.looks_finished({"tab_id": "d", "agent_status": "idle"}, [], "x")
                   and not mod.looks_finished({"tab_id": "b", "agent_status": "idle", "label": "FIRSTMATE"}, [], "x")

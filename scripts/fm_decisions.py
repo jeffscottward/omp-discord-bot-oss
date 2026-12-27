@@ -1,8 +1,8 @@
 """fm_decisions: find open owner-decision sections in worker receipts (card decisions-to-firstmate, owner 2026-10-28).
 
-Owner decisions go to FIRSTMATE as an ask menu; never only in a report. `fm receipt ... done` refuses a receipt whose
+Owner decisions go to Chief as an ask menu; never only in a report. `fm receipt ... done` refuses a receipt whose
 summary or .md/.html evidence file has an open-decision section, and fm-autoclear turns such a section (when a receipt
-still has one) into ONE ask menu in FIRSTMATE. Pure helpers only; no Discord calls here.
+still has one) into ONE ask menu in Chief. Pure helpers only; no Discord calls here.
 """
 import hashlib, html, json, os, re
 
@@ -296,7 +296,7 @@ def approve_options(gate_label=""):
     gate = f" (owner gate: {gate_label})" if gate_label else ""
     return [{"label": f"Approve: go ahead{gate}",
              "description": "The job does the work the card names and asks again, with the cost or target, before a gated step."},
-            {"label": "Keep it parked", "description": "Nothing runs now; FIRSTMATE leaves the card parked."},
+            {"label": "Keep it parked", "description": "Nothing runs now; Chief leaves the card parked."},
             OTHER]
 
 
@@ -308,13 +308,13 @@ def gate_options(text, gate_label=""):
         return opts + [LATER, OTHER]
     gate = f" (owner gate: {gate_label})" if gate_label else ""
     return [{"label": f"Approve: go ahead{gate}"[:200],
-             "description": "Your approval goes to FIRSTMATE; the card's job then does the step its note names."},
-            {"label": "Keep it parked", "description": "Nothing runs now; FIRSTMATE leaves the card parked."},
+             "description": "Your approval goes to Chief; the card's job then does the step its note names."},
+            {"label": "Keep it parked", "description": "Nothing runs now; Chief leaves the card parked."},
             OTHER]
 
 
 def ask_text(card, bullets, title="", head=None, options=None, gate=None, card_gate=False):
-    """One FIRSTMATE message with ONE ```ask block (max 5 questions; the rest are listed in the text).
+    """One Chief message with ONE ```ask block (max 5 questions; the rest are listed in the text).
     `options`: one option list for every question (else options_for per bullet); `gate`: marks each question as an
     owner gate (src/ask.ts AskQuestion.gate), so the bot never auto-decides it; `card_gate` = the one exception, a card
     gate with no real choice, which the bot approves (src/ask/card-gate.ts)."""
@@ -331,6 +331,6 @@ def ask_text(card, bullets, title="", head=None, options=None, gate=None, card_g
 
 
 REFUSE = ("receipt refused: an open owner-decision section was found ({where}). Owner decisions go to the owner as an "
-          "ask menu; never only in a report. Post ONE ```ask block in your own job channel (bot /post to FIRSTMATE with "
+          "ask menu; never only in a report. Post ONE ```ask block in your own job channel (bot /post to Chief with "
           "\"pane\": \"<your Herdr pane id>\" and \"card\": \"<card>\"; the bot moves the menu to your job channel and "
-          "FIRSTMATE gets a one-line link), then write the receipt with --q <menu message URL>; or pass --decisions-none when nothing is open.")
+          "Chief gets a one-line link), then write the receipt with --q <menu message URL>; or pass --decisions-none when nothing is open.")

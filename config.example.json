@@ -31,12 +31,12 @@
     }
   },
   "alertsChannelId": "<OMP_ALERTS_CHANNEL_ID>",
-  "//firstmateChannelId": "Channel of the main coordinating session (FIRSTMATE). Usually a mirrored Herdr channel; spoken turns and Shortcut prompts go here.",
+  "//firstmateChannelId": "Channel of the main coordinating session (Chief). Usually a mirrored Herdr channel; spoken turns and Shortcut prompts go here.",
   "firstmateChannelId": "<FIRSTMATE_CHANNEL_ID>",
   "voiceChannelId": "<VOICE_CHANNEL_ID>",
   "voiceTranscriptChannelId": "<VOICE_TRANSCRIPT_CHANNEL_ID>",
   "longJobsChannelId": "<LONG_RUNNING_JOBS_CHANNEL_ID>",
-  "//needsYouChannelId": "Optional post-only channel that keeps one live \u270d\ufe0f Needs you board (FIRSTMATE cards waiting on the owner) as its last message. Also list it in alertChannels. Empty: off.",
+  "//needsYouChannelId": "Optional post-only channel that keeps one live \u270d\ufe0f Needs you board (Chief cards waiting on the owner) as its last message. Also list it in alertChannels. Empty: off.",
   "needsYouChannelId": "",
   "radioChannelId": "",
   "//localModelChannelId": "Optional channel whose owner messages go only to a local llama.cpp model (src/localmodel.ts). Empty: off.",
@@ -61,7 +61,7 @@
     "stackCategories": {},
     "peers": []
   },
-  "//dashboardUrl": "FIRSTMATE dashboard base URL that your phone can open, e.g. https://<host>.<tailnet>.ts.net/reports/firstmate/ . Empty: replies carry no dashboard link.",
+  "//dashboardUrl": "Chief dashboard base URL that your phone can open, e.g. https://<host>.<tailnet>.ts.net/reports/firstmate/ . Empty: replies carry no dashboard link.",
   "dashboardUrl": "",
   "//fmDir": "Dashboard folder (items.json + web files). Must match FM_DIR in ~/.config/omp-discord/kit.env.",
   "fmDir": "~/.local/share/omp-discord/reports-web/firstmate",
@@ -72,7 +72,7 @@
     "host": "",
     "redirect": ""
   },
-  "//fmClean": "FIRSTMATE clean channel: tracked owner messages, quick answers and route notes are copied, then deleted. enabled=false stops deletes only.",
+  "//fmClean": "Chief clean channel: tracked owner messages, quick answers and route notes are copied, then deleted. enabled=false stops deletes only.",
   "fmClean": {
     "enabled": true,
     "quickAnswerMs": 1800000,
@@ -88,7 +88,7 @@
   "autoDeleteAppIds": [
     "1211781489931452447"
   ],
-  "//router": "FIRSTMATE fan-out router (src/router.ts): owner messages in the FIRSTMATE channel go to a domain stack thread (rules, then the JEV judge). channelIds: topic channels whose jobs carry that stack's tag. Omit the key for the defaults (on, 4 stacks in parallel).",
+  "//router": "Chief fan-out router (src/router.ts): owner messages in the Chief channel go to a domain stack thread (rules, then the JEV judge). channelIds: topic channels whose jobs carry that stack's tag. Omit the key for the defaults (on, 4 stacks in parallel).",
   "router": {
     "enabled": true,
     "maxParallelStacks": 4,

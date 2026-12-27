@@ -2,7 +2,7 @@
 
 Owner standing rule (2026-12-04): whenever `fm-autogrind` (or `fm-unblock` / heal) encounters a card with no target
 repo (`no repo`), never leave it floating:
-1. Search local repos (`~/Github/*` and `~/Github/*/*`), GitHub (`gh repo list` for signed-in user + `ExampleOrgAI`),
+1. Search local repos (`~/Github/*` and `~/Github/*/*`), GitHub (`gh repo list` for signed-in user + `ExampleOrgAltAI`),
    and local GitLab (`OMP_GITLAB_API`, if reachable) for the best matching repo candidates for the card's title/stack.
 2. Post an owner `ask` menu (with the best candidate repos + a "Create new private repo" option + Other) with
    `"gate": "owner-fact"` and `"card": cid`, link it on the card (`q`), and move the card to `waiting` with `--action`
@@ -31,6 +31,7 @@ import urllib.request
 _KIT_BIN = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "kit", "bin")
 if os.path.isdir(_KIT_BIN) and _KIT_BIN not in sys.path:
     sys.path.append(_KIT_BIN)
+import fm_pr_owners  # noqa: E402  the Example Org org name and its repos (card gr-org-rename-pr-tools)
 import fm_repo_answer  # noqa: E402  which repo a free-text answer means (card autogrind-repo-answer-docs-misread)
 import fm_stack_repos  # noqa: E402  default repo per stack (card fm-autogrind-stack-default-repo)
 import fm_steps  # noqa: E402  canonical /post menu-URL extraction (card ux-audit-c)
@@ -39,7 +40,7 @@ HOME = os.path.expanduser("~")
 DEFAULT_REPOS_ROOT = os.environ.get("FM_AUTOGRIND_REPOS") or os.path.join(HOME, "Github")
 DEFAULT_GITLAB_API = os.environ.get("OMP_GITLAB_API") or "http://127.0.0.1:8080/api/v4"
 DEFAULT_GITLAB_TOKEN_FILE = os.environ.get("OMP_GITLAB_TOKEN_FILE") or os.path.join(HOME, ".config/gitlab-rig/token")
-DEFAULT_GITHUB_ORGS = ("", "ExampleOrgAI")  # "" = authenticated user's own GitHub repos
+DEFAULT_GITHUB_ORGS = ("", fm_pr_owners.EXAMPLE_ORG_GITHUB_ORG)  # "" = authenticated user's own GitHub repos
 DEFAULT_REMOTE_HOSTS = tuple(
     h.strip() for h in (os.environ.get("FM_MISSING_REPO_SSH_HOSTS", "omarchy-mac")).split(",") if h.strip()
 )
@@ -71,7 +72,7 @@ _TRIVIAL_SLASH_SLUGS = frozenset({
 })
 _DISCORD_MSG_RE = re.compile(r"^https://discord\.com/channels/\d+/\d+/(\d+)$")
 _OTHER_PREFIX_RE = re.compile(r"^\s*(?:[^\w]*\s*)?other\s*:\s*", re.I)
-_EXAMPLE_ORG_RE = re.compile(r"(?i)\bexample[- ]?org\b|\bexampleorgai\b")
+_EXAMPLE_ORG_RE = re.compile(r"(?i)\bexample[- ]?org\b|\b(?:exampleorgaltai|exampleorgai)\b")  # whole names: the public export replaces them
 _REPOLESS_ANSWER_RE = re.compile(r"(?i)^(?:none|no\s+repo|repoless|repo\s*:\s*none|n/?a)(?:\s*$|[.,;!\s])")
 _CREATE_ANSWER_RE = re.compile(
     r"(?i)^(?:create|new)(?:\s+(?:a|new|private))*\s+(?:private\s+)?repo(?:sitory)?(?:\s*[:=]\s*|\s+called\s+|\s+named\s+"
@@ -414,7 +415,7 @@ def discover_github_repos(
     timeout: float = 15.0,
     run_fn=None,
 ) -> list[dict]:
-    """List non-archived GitHub repos for the authenticated user (`""`) and configured orgs (e.g. `ExampleOrgAI`)."""
+    """List non-archived GitHub repos for the authenticated user (`""`) and configured orgs (e.g. `ExampleOrgAltAI`)."""
     runner = run_fn or subprocess.run
     seen: set[str] = set()
     out: list[dict] = []
@@ -440,7 +441,7 @@ def discover_github_repos(
                 continue
             slug = str(row.get("nameWithOwner") or "").strip()
             name = str(row.get("name") or "").strip()
-            if (not slug or not name or ".." in slug or "-wt-" in name.lower()
+            if (not slug or not name or ".." in slug or fm_pr_owners.archived_example_org(slug) or "-wt-" in name.lower()
                     or not _SAFE_GITHUB_SLUG_RE.match(slug)):
                 continue
             key = slug.lower()
@@ -453,7 +454,7 @@ def discover_github_repos(
                 "sources": ["github"],
                 "name": name,
                 "owner": owner,
-                "category": "example-org" if owner.lower() == "exampleorgai" else "",
+                "category": "example-org" if fm_pr_owners.is_example_org_owner(owner) else "",
                 "path": "",
                 "display_path": "",
                 "slug": slug,
@@ -515,7 +516,7 @@ def discover_gitlab_repos(
                 continue
             slug = str(row.get("path_with_namespace") or "").strip()
             name = str(row.get("path") or row.get("name") or "").strip()
-            if (not slug or not name or ".." in slug or "-wt-" in name.lower()
+            if (not slug or not name or ".." in slug or fm_pr_owners.archived_example_org(slug) or "-wt-" in name.lower()
                     or not _SAFE_GITLAB_SLUG_RE.match(slug) or not _SAFE_REPO_NAME_RE.match(name)):
                 continue
             key = slug.lower()
@@ -528,7 +529,7 @@ def discover_gitlab_repos(
                 "sources": ["gitlab"],
                 "name": name,
                 "owner": owner,
-                "category": "example-org" if owner.lower() in ("exampleorgai", "example-org") else "",
+                "category": "example-org" if (fm_pr_owners.is_example_org_owner(owner) or owner.lower() == "example-org") else "",
                 "path": "",
                 "display_path": "",
                 "slug": slug,
@@ -573,7 +574,7 @@ def merge_repo_catalog(
             if len(same_name) == 1:
                 existing_rslug = str(same_name[0].get("remote_slug") or "").lower()
                 # Bare-name match ONLY when local has no remote_slug, or when matching a rig GitLab mirror of the same repo name.
-                # Never merge differing GitHub owners (e.g. local owner/os vs remote ExampleOrgAI/os).
+                # Never merge differing GitHub owners (e.g. local owner/os vs remote ExampleOrgAltAI/os).
                 if not existing_rslug or (src == "gitlab" and existing_rslug.split("/")[-1] == rname):
                     target = same_name[0]
         if target is not None:
@@ -802,9 +803,9 @@ def rank_candidates(
         if mapped_cat and cat_l == mapped_cat:
             score += 8
             reasons.append(f"stack:{st or mapped_cat}")
-        if mentions_example_org and (owner_l == "exampleorgai" or cat_l == "example-org"):
+        if mentions_example_org and (fm_pr_owners.is_example_org_owner(owner_l) or cat_l == "example-org"):
             score += 8
-            reasons.append("ExampleOrgAI")
+            reasons.append(fm_pr_owners.EXAMPLE_ORG_GITHUB_ORG)
         if st in ("vertex", "vertex-ui") and "vertex" in name_l:
             score += 10
             reasons.append("vertex")
@@ -837,7 +838,7 @@ def propose_repo_slug(card: dict, stack: str = "", default_owner: str = "") -> t
     """
     st = str(stack or card.get("stack") or card.get("area") or "").strip().lower()
     blob = f"{card.get('t') or ''}\n{card.get('n') or ''}"
-    owner = "ExampleOrgAI" if (st == "example-org" or _EXAMPLE_ORG_RE.search(blob)) else str(default_owner or "").strip()
+    owner = fm_pr_owners.EXAMPLE_ORG_GITHUB_ORG if (st == "example-org" or _EXAMPLE_ORG_RE.search(blob)) else str(default_owner or "").strip()
 
     raw = str(card.get("id") or "").strip().lower()
     if not raw or len(raw) < 3:
@@ -883,7 +884,7 @@ def destination_for_repo(
 
     parent = _stack_container_dir(st, root, stacks_file)
     if not parent:
-        if ow == "exampleorgai" or st == "example-org":
+        if fm_pr_owners.is_example_org_owner(ow) or st == "example-org":
             cat = "example-org"
         elif st in _STACK_CATEGORY_MAP:
             cat = _STACK_CATEGORY_MAP[st]
@@ -1077,9 +1078,9 @@ def build_missing_repo_ask(
     stack_bit = f" (stack: `{st}`)" if st else ""
     shown_cands = len([m for m in options_meta if m.get("action") != "create_private"])
     cand_bit = (
-        f"Top {shown_cands} match(es) from local ~/Github (rig + Mac), GitHub (user + ExampleOrgAI), and local GitLab:"
+        f"Top {shown_cands} match(es) from local ~/Github (rig + Mac), GitHub (user + ExampleOrgAltAI), and local GitLab:"
         if shown_cands else
-        "No matching repo found across local ~/Github (rig + Mac), GitHub (user + ExampleOrgAI), or local GitLab."
+        "No matching repo found across local ~/Github (rig + Mac), GitHub (user + ExampleOrgAltAI), or local GitLab."
     )
     err_bit = f"\nPrevious attempt failed: {_truncate(last_error, 180)}" if str(last_error or "").strip() else ""
     q_text = (
@@ -1567,7 +1568,7 @@ def resolve_owner_answer(
     ans = str(texts[0] or "").strip()
     opts = entry.get("options") or []
     st = str(entry.get("stack") or "")
-    eff_owner = str(entry.get("defaultOwner") or default_owner or ("ExampleOrgAI" if st == "example-org" else "")).strip()
+    eff_owner = str(entry.get("defaultOwner") or default_owner or (fm_pr_owners.EXAMPLE_ORG_GITHUB_ORG if st == "example-org" else "")).strip()
     root = os.path.expanduser(repo_root or DEFAULT_REPOS_ROOT)
     top_fn = git_top_fn or (lambda p: _git_top(p, repo_root=root))
 
@@ -1762,7 +1763,7 @@ def materialize_repo_choice(
         return "", f"unsafe destination path: {dest}"
 
     if kind == "clone_github":
-        slug = str(choice.get("slug") or "").strip()
+        slug = fm_pr_owners.github_slug(str(choice.get("slug") or "").strip())
         if not _SAFE_GITHUB_SLUG_RE.match(slug) or ".." in slug:
             return "", f"invalid GitHub slug: {slug}"
         if os.path.isdir(dest):
@@ -1813,7 +1814,7 @@ def materialize_repo_choice(
         return (top, "") if top else ("", f"cloned peer repo not valid git checkout: {dest}")
 
     if kind == "create_private":
-        slug = str(choice.get("slug") or "").strip()
+        slug = fm_pr_owners.github_slug(str(choice.get("slug") or "").strip())
         name = str(choice.get("name") or slug.split("/")[-1]).strip()
         if "/" in slug:
             if not _SAFE_GITHUB_SLUG_RE.match(slug) or ".." in slug:
@@ -1846,6 +1847,8 @@ def materialize_repo_choice(
         boot_err = _bootstrap_empty_repo(top, name, runner, log_fn=log_fn)
         if boot_err:
             return "", boot_err
+        if log_fn and fm_pr_owners.archived_example_org(slug):
+            log_fn(f"{slug} is new: add it to DEFAULT_OWNERS in kit/bin/fm_pr_owners.py, else its PRs do not update cards")
         return top, ""
 
     return "", f"unsupported choice kind: {kind}"

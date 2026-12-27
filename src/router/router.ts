@@ -101,9 +101,9 @@ export const DEFAULT_STACKS: StackDef[] = [
     name: "example-org",
     emoji: "🏛️",
     title: "Example Org",
-    description: "Example Org OS / ExampleOrgAI client work: its web app, PlanetScale, marketing email, Delaware company docs",
+    description: "Example Org OS / ExampleOrgAltAI client work: its web app, PlanetScale, marketing email, Delaware company docs",
     cwd: "~/Github/example-org",
-    keywords: ["example org", "exampleorg", "example-org", "exampleorg", "exampleorgai", "planetscale"],
+    keywords: ["example org", "exampleorg", "example-org", "exampleorg", "exampleorgaltai", "exampleorgai", "planetscale"],
     areas: ["example org"],
     channelIds: [],
   },
@@ -151,7 +151,7 @@ export const DEFAULT_STACKS: StackDef[] = [
     name: JOB_STACK,
     emoji: "🧬",
     title: "Orchestrator / meta-dev",
-    description: "Work on FIRSTMATE itself: the master queue board, orchestration, fm-spawn, fm-autogrind, fm tracker cards and receipts, stack routing, job flow",
+    description: "Work on Chief itself: the master queue board, orchestration, fm-spawn, fm-autogrind, fm tracker cards and receipts, stack routing, job flow",
     cwd: "~/Github/tools",
     keywords: ["master queue", "masterqueue", "orchestrator", "orchestration", "autogrind", "fm-autogrind", "fm receipt", "stack routing", "queued section", "job flow", "meta-dev"],
     areas: ["firstmate", "meta-dev", "orchestrator"],
@@ -160,8 +160,8 @@ export const DEFAULT_STACKS: StackDef[] = [
   {
     name: GENERAL,
     emoji: "👷",
-    title: "FIRSTMATE general",
-    description: "Everything else: coordination, status questions, priorities, follow-ups to FIRSTMATE's own questions",
+    title: "Chief general",
+    description: "Everything else: coordination, status questions, priorities, follow-ups to Chief's own questions",
     cwd: "~/Github",
     keywords: [],
     areas: ["questions"],
@@ -413,7 +413,7 @@ export function ruleRoute(text: string, ctx: RouteContext, cfg: RouterConfig): {
     return { decision: { stack: mq, by: "inherit", confidence: 0.9, detail: "reply to Master Queue board" }, candidates: [] };
   }
   if (inh === GENERAL && !scores.length && !ctx.fromQuestions) {
-    return { decision: { stack: GENERAL, by: "inherit", confidence: 1, detail: "reply to a FIRSTMATE message" }, candidates: [] };
+    return { decision: { stack: GENERAL, by: "inherit", confidence: 1, detail: "reply to a Chief message" }, candidates: [] };
   }
   return { decision: null, candidates: scores.filter((s) => s.score === top?.score).map((s) => s.stack) };
 }
@@ -893,7 +893,7 @@ export function ensureStackMemory(s: StackDef, file = stackMemoryFile(s.name)): 
 /** Guardrail header for non-stack turns that remain in FIRSTMATE (card router-never-run-mq-in-firstmate). */
 export function firstmateNoWorkPreamble(): string {
   return [
-    `[FIRSTMATE guardrail] FIRSTMATE is coordination-only and NEVER executes code, config, board, or investigation work directly.`,
+    `[Chief guardrail] Chief is coordination-only and NEVER executes code, config, board, or investigation work directly.`,
     `For any work item (including Master Queue, board, router, or bot changes), create a card and spawn it in its own stack/channel with \`fm-spawn --stack <stack>\` (\`${JOB_STACK}\` for Master Queue/board/orchestrator/routing, \`discord\` for Discord bot UX; never \`--stack ${GENERAL}\`).`,
     `Job-start replies: include \`⚓ item:<card>\` (and \`channel_mention\` when \`fm-spawn\` prints one); NEVER tell the owner to "watch the channel" — the bot links the job channel automatically and adds a 💯 reaction once the card is done.`,
     "",
@@ -902,11 +902,11 @@ export function firstmateNoWorkPreamble(): string {
 /** Header the stack's run gets in front of the owner's text. */
 export function stackPreamble(s: StackDef, d: RouteDecision, sourceUrl: string, memory = stackMemoryFile(s.name)): string {
   return [
-    `[FIRSTMATE router] You are the ${s.emoji} ${s.title} stack (sub-orchestrator "${s.name}") under FIRSTMATE.`,
-    `The router sent you this owner message from the FIRSTMATE channel (${d.by}: ${d.detail}). Source: ${sourceUrl}`,
+    `[Chief router] You are the ${s.emoji} ${s.title} stack (sub-orchestrator "${s.name}") under Chief.`,
+    `The router sent you this owner message from the Chief channel (${d.by}: ${d.detail}). Source: ${sourceUrl}`,
     `Stack memory: read ${memory} FIRST (decisions with message links, open cards, running jobs, standing rules such as "no spawn during freeze", last 10 owner requests). After this turn, update it: add this request (with its link) to "Last 10 owner requests" (keep 10), record new decisions and rules, refresh open cards and running jobs (\`fm board --stack ${s.name}\`). It survives compaction and session resets; Discord threads are only the UI.`,
-    "Work only on this domain; related work stays in this stack. Report up to FIRSTMATE: keep the FIRSTMATE tracker current (fm find/fm set; set `fm field <id> stack " + s.name + "` on cards you create or work), and end with a short result.",
-    "If the message belongs to another domain, never drop it (owner 2026-10-30): hand it off yourself. Create a card (fm add <id> running <area> <title> --src <owner message link>), write a task file from ~/Documents/reports/web/firstmate/task-template.md (it must have a `Flow: full|short` line and a `## Acceptance check` section, see flow.md; fm-spawn refuses it otherwise; add a `Tags: a, b` line with clear theme tags such as api-keys, macos, macos-manual, instagram, trading, vertex, security, reminders: fm-spawn puts them on the card), start it with `fm-spawn --label <tab> --cwd <folder> --task <file> --card <id> --stack <right stack>`, and reply in one line with the stack, card id, and `⚓ item:<id>`. Never use --stack firstmate and never run the job in this FIRSTMATE channel (owner 2026-11-26, card firstmate-stack-no-jobs): FIRSTMATE takes only owner input and indicators; work on FIRSTMATE itself, the master queue, orchestration, fm-spawn or autogrind uses --stack meta-dev.",
+    "Work only on this domain; related work stays in this stack. Report up to Chief: keep the Chief tracker current (fm find/fm set; set `fm field <id> stack " + s.name + "` on cards you create or work), and end with a short result.",
+    "If the message belongs to another domain, never drop it (owner 2026-10-30): hand it off yourself. Create a card (fm add <id> running <area> <title> --src <owner message link>), write a task file from ~/Documents/reports/web/firstmate/task-template.md (it must have a `Flow: full|short` line and a `## Acceptance check` section, see flow.md; fm-spawn refuses it otherwise; add a `Tags: a, b` line with clear theme tags such as api-keys, macos, macos-manual, instagram, trading, vertex, security, reminders: fm-spawn puts them on the card), start it with `fm-spawn --label <tab> --cwd <folder> --task <file> --card <id> --stack <right stack>`, and reply in one line with the stack, card id, and `⚓ item:<id>`. Never use --stack firstmate and never run the job in this Chief channel (owner 2026-11-26, card firstmate-stack-no-jobs): Chief takes only owner input and indicators; work on Chief itself, the master queue, orchestration, fm-spawn or autogrind uses --stack meta-dev.",
     `Job-start replies: include \`⚓ item:<card>\` (and \`channel_mention\` when \`fm-spawn\` prints one); NEVER tell the owner to "watch the channel" — the bot links the job channel automatically and adds a 💯 reaction once the card is done.`,
     `Coordination: before you start a job that touches a repo area, PR, branch, deploy or service, run \`fm board --stack ${s.name}\` and \`fm claims\`; never spawn a second job for a card that has a live job (fm-spawn refuses it).`,
     "",

@@ -930,17 +930,18 @@ class UxAuditQRegressionTests(unittest.TestCase):
         self.assertNotIn("Non-Required Hold", svg)
 
         # Copy hygiene: no raw CLI/flag jargon or double-negative "non-required guard" in menus or SVGs.
-        raw_svc_reason = "service deploy waits: autostart has no host release record (FIRSTMATE: fm field <id> autostart 1 on the host)"
-        svc_txt, _ = fm_releasable.releasable_ask_payload({"id": "c-svc-copy", "t": "Deploy web"}, "svc-release", raw_svc_reason)
-        self.assertIn("Release: start it", svc_txt)
-        self.assertNotIn("autostart 1", svc_txt)
-        self.assertNotIn("`autostart`", svc_txt)
-        self.assertNotIn("card field `risk`", svc_txt)
-        self.assertNotIn("non-required guard", svc_txt)
-        svc_svg = fm_releasable.build_releasable_svg({"id": "c-svc-copy", "t": "Deploy web"}, "svc-release", raw_svc_reason)
-        self.assertNotIn("autostart 1", svc_svg)
-        self.assertNotIn("fm field", svc_svg)
-        self.assertIn("service deploy waits for a verified host release", svc_svg)
+        for name in ("Chief", "FIRSTMATE"):  # a stored reason may hold the old name
+            raw_svc_reason = f"service deploy waits: autostart has no host release record ({name}: fm field <id> autostart 1 on the host)"
+            svc_txt, _ = fm_releasable.releasable_ask_payload({"id": "c-svc-copy", "t": "Deploy web"}, "svc-release", raw_svc_reason)
+            self.assertIn("Release: start it", svc_txt)
+            self.assertNotIn("autostart 1", svc_txt)
+            self.assertNotIn("`autostart`", svc_txt)
+            self.assertNotIn("card field `risk`", svc_txt)
+            self.assertNotIn("non-required guard", svc_txt)
+            svc_svg = fm_releasable.build_releasable_svg({"id": "c-svc-copy", "t": "Deploy web"}, "svc-release", raw_svc_reason)
+            self.assertNotIn("autostart 1", svc_svg)
+            self.assertNotIn("fm field", svc_svg)
+            self.assertIn("service deploy waits for a verified host release", svc_svg)
 
         gen_txt, _ = fm_releasable.releasable_ask_payload({"id": "c-gen-copy", "t": "Gen"}, "isolate-off", "held by automatic hold")
         self.assertNotIn("non-required guard", gen_txt)

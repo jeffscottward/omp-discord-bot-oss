@@ -329,7 +329,8 @@ def checked_base(repo, base, *, deps):
     raise RuntimeError(f"--base {base} does not exist in {repo}" + (f"; its default branch is {default}" if default else ""))
 
 class ArchivedOrigin(Exception):
-    """The repo's origin is archived on GitHub and no fm.liveCheckout names the live checkout (or it is bad)."""
+    """The repo's origin is archived on GitHub, or only a GitLab copy of a GitHub repo (fm_boat.GITLAB_COPIES), and no
+    fm.liveCheckout names the live checkout (or it is bad)."""
 
 def remote_slug(repo, remote="origin", *, deps):
     return _call(deps, "github_slug", github_slug, deps.git(repo, "remote", "get-url", remote, check=False).stdout.strip())
@@ -346,11 +347,17 @@ def gh_archived(slug, *, deps):
         return ans == "true"
     return cache.get(slug) if isinstance(cache.get(slug), bool) else None
 
+def _gitlab_copy_source(repo, *, deps):
+    """The GitHub owner/repo when origin of `repo` is only a GitLab copy of it (fm_boat.GITLAB_COPIES), else None."""
+    import fm_boat
+    return fm_boat.gitlab_copy_source(deps.git(repo, "remote", "get-url", "origin", check=False).stdout)
+
 def live_checkout(repo, *, deps):
     """None, or (live main checkout, why) for a main checkout `repo`. Raises ArchivedOrigin.
 
     1. `git config fm.liveCheckout <path>` in repo: that path, when it is the main checkout of a git repo (else refuse).
     2. Else, origin archived on GitHub: refuse. The text names repo's other GitHub remotes and the fix command.
+       Origin only a GitLab copy of a GitHub repo: refuse too (card boat-exampleorg-stale-gitlab).
     3. Else (live, not on GitHub, or GitHub state unknown: warning only): None, the old behavior."""
     if repo in deps._live_checkouts:
         return deps._live_checkouts[repo]
@@ -363,11 +370,19 @@ def live_checkout(repo, *, deps):
         tslug = None if bad else _call(deps, "remote_slug", remote_slug, path)
         if tslug and _call(deps, "gh_archived", gh_archived, tslug):  # a stale or chained setting must not send jobs to another dead repo
             bad = f"has an archived GitHub origin too ({tslug})"
+        if not bad and (source := _gitlab_copy_source(path, deps=deps)):
+            bad = f"is only a GitLab copy of GitHub {source}"
         if bad:
             raise ArchivedOrigin(f"fm-spawn: refused: git config fm.liveCheckout of {repo} is {cfg}, which {bad}. "
                                  f"Nothing was created. Fix or unset it (git -C {repo} config --unset fm.liveCheckout).")
         res = (path, f"{repo} has git config fm.liveCheckout={path}; the job uses that checkout")
     else:
+        source = _gitlab_copy_source(repo, deps=deps)
+        if source:
+            raise ArchivedOrigin(
+                f"fm-spawn: refused: origin of {repo} is only a GitLab copy of GitHub {source}, where the work merges. "
+                f"Nothing was created. Start the job with --cwd <a checkout whose origin is GitHub {source}>, or once: "
+                f"git -C {repo} config fm.liveCheckout <that checkout>.")
         slug = _call(deps, "remote_slug", remote_slug, repo)
         archived = _call(deps, "gh_archived", gh_archived, slug) if slug else False
         if archived is None:

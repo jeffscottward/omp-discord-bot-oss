@@ -304,7 +304,7 @@ export const routerMachine = setup({
   context: ({ input }) => createInitialRouterContext(input),
   initial: "idle",
   meta: {
-    description: "FIRSTMATE fan-out message router lifecycle from ingress validation through dispatch.",
+    description: "Chief fan-out message router lifecycle from ingress validation through dispatch.",
   },
   states: {
     idle: {
@@ -351,7 +351,7 @@ export const routerMachine = setup({
         },
         PROCEED_TO_OPEN_ANSWER: {
           target: "checkingOpenAnswer",
-          description: "Message passed ingress checks; inspect open FIRSTMATE question state.",
+          description: "Message passed ingress checks; inspect open Chief question state.",
         },
       },
     },
@@ -389,18 +389,18 @@ export const routerMachine = setup({
     checkingOpenAnswer: {
       tags: ["routing"],
       meta: {
-        description: "Checks whether the owner is answering an open FIRSTMATE question without an inherited stack.",
+        description: "Checks whether the owner is answering an open Chief question without an inherited stack.",
       },
       on: {
         ANSWER_FIRSTMATE: {
           target: "#router.dispatching.firstmateGeneral",
           guard: "isAnsweringFirstmateWithoutInherited",
           actions: "markFirstmateAnswer",
-          description: "Keep reply on FIRSTMATE general stack to answer its open prompt.",
+          description: "Keep reply on Chief general stack to answer its open prompt.",
         },
         CONTINUE_FAST_CHECK: {
           target: "checkingFastPath",
-          description: "Not an open FIRSTMATE answer; evaluate fast-light eligibility.",
+          description: "Not an open Chief answer; evaluate fast-light eligibility.",
         },
       },
     },
@@ -448,7 +448,7 @@ export const routerMachine = setup({
       initial: "ruleEval",
       tags: ["routing"],
       meta: {
-        description: "Multi-stage stack routing pipeline: rules, financial guard, open-job match, Claude judge, JEV backup judge, and FIRSTMATE fallback.",
+        description: "Multi-stage stack routing pipeline: rules, financial guard, open-job match, Claude judge, JEV backup judge, and Chief fallback.",
       },
       on: {
         DISPATCH_ERROR: {
@@ -475,7 +475,7 @@ export const routerMachine = setup({
                 target: "#router.dispatching.firstmateGeneral",
                 guard: "isGeneralTarget",
                 actions: ["recordRuleMatch", "markFirstmateGeneralDispatch"],
-                description: "Rule explicitly selected FIRSTMATE general stack.",
+                description: "Rule explicitly selected Chief general stack.",
               },
               {
                 target: "#router.dispatching.stackThread",
@@ -501,7 +501,7 @@ export const routerMachine = setup({
                 target: "#router.dispatching.firstmateGeneral",
                 guard: "isGeneralTarget",
                 actions: "recordFinancialStack",
-                description: "Financial guard routed safely to FIRSTMATE general.",
+                description: "Financial guard routed safely to Chief general.",
               },
               {
                 target: "#router.dispatching.stackThread",
@@ -543,7 +543,7 @@ export const routerMachine = setup({
                 target: "#router.dispatching.firstmateGeneral",
                 guard: "isGeneralTarget",
                 actions: "recordClaudeJudge",
-                description: "Claude judge confidently selected FIRSTMATE general.",
+                description: "Claude judge confidently selected Chief general.",
               },
               {
                 target: "#router.dispatching.stackThread",
@@ -569,7 +569,7 @@ export const routerMachine = setup({
                 target: "#router.dispatching.firstmateGeneral",
                 guard: "isGeneralTarget",
                 actions: "recordJevJudge",
-                description: "JEV backup judge confidently selected FIRSTMATE general.",
+                description: "JEV backup judge confidently selected Chief general.",
               },
               {
                 target: "#router.dispatching.stackThread",
@@ -580,20 +580,20 @@ export const routerMachine = setup({
             JEV_JUDGE_UNCERTAIN: {
               target: "fallbackFirstmate",
               actions: "recordJevJudge",
-              description: "JEV backup judge could not classify confidently; fall back to FIRSTMATE.",
+              description: "JEV backup judge could not classify confidently; fall back to Chief.",
             },
           },
         },
         fallbackFirstmate: {
           tags: ["routing", "fallback"],
           meta: {
-            description: "Fallback state assigning unroutable messages safely to FIRSTMATE general stack.",
+            description: "Fallback state assigning unroutable messages safely to Chief general stack.",
           },
           on: {
             FALLBACK_TO_FIRSTMATE: {
               target: "#router.dispatching.firstmateGeneral",
               actions: "recordFallbackFirstmate",
-              description: "Dispatch fallback message to FIRSTMATE general.",
+              description: "Dispatch fallback message to Chief general.",
             },
           },
         },
@@ -626,17 +626,17 @@ export const routerMachine = setup({
         firstmateGeneral: {
           tags: ["dispatch"],
           meta: {
-            description: "Dispatching message onto the FIRSTMATE general orchestrator lane.",
+            description: "Dispatching message onto the Chief general orchestrator lane.",
           },
           on: {
             DISPATCH_OK: {
               target: "#router.dispatched",
-              description: "FIRSTMATE general dispatch succeeded.",
+              description: "Chief general dispatch succeeded.",
             },
             DISPATCH_ERROR: {
               target: "#router.errored",
               actions: "recordError",
-              description: "FIRSTMATE general dispatch failed.",
+              description: "Chief general dispatch failed.",
             },
           },
         },

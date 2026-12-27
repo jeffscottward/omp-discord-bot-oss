@@ -88,7 +88,7 @@ def make_api(token, urlopen=urllib.request.urlopen, sleep=time.sleep):
 
 def delete_pairs(todo, delete_fn, firstmate_id=FIRSTMATE_CHANNEL_ID):
     """Delete planned (channel_id, ref_id_or_None, stopped_id) pairs.
-    Skips FIRSTMATE messages and threads archived mid-run (Discord HTTP 400 / code 50083).
+    Skips Chief messages and threads archived mid-run (Discord HTTP 400 / code 50083).
     Returns (deleted_pairs, skipped_archived_pairs, archived_channel_ids)."""
     deleted = 0
     skipped_archived = 0

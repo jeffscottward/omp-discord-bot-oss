@@ -24,8 +24,8 @@ A candidate is deleted only when ALL of these hold:
       Other scanners (failure-digest, firstmate-sweep, card sweep, fm-autoclear) read logs/journal or tracker
       cards, not channels; open cards are protected below.
   (c) a JSON safety copy of the Discord messages, including every thread (active, archived public and private), is written first (a thread listing error holds the channel);
-  and the channel is not protected: keepChannelIds or any configured *ChannelId(s) (FIRSTMATE, needs-you, alerts), linked by an open
-  FIRSTMATE card (q/src/l), has an open ask menu (asks.json), or a queued bot job.
+  and the channel is not protected: keepChannelIds or any configured *ChannelId(s) (Chief, needs-you, alerts), linked by an open
+  Chief card (q/src/l), has an open ask menu (asks.json), or a queued bot job.
   (d) it has no open item (owner 2026-12-26, card idle-ask-skip-open-items: never archive an idle channel with an open
       item): the sweep's own card match (scripts/open-item-match.ts: channel and thread ids, channel name, pane, tab, card
       ids in the messages) finds no not-done card. In every mode. A failed match holds the channel. The scan matches
@@ -623,7 +623,7 @@ def main():
     for c in cands:
         e = by_ch.get(c["id"])
         # Server-full sweep (review 2026-11-07): a live pane's channel is held in every category, a legacy 📦 one too.
-        prot = ("standing channel (config)" if c["id"] in keep else "linked by an open FIRSTMATE card" if c["id"] in linked else "open ask menu" if c["id"] in asks
+        prot = ("standing channel (config)" if c["id"] in keep else "linked by an open Chief card" if c["id"] in linked else "open ask menu" if c["id"] in asks
                 else "queued bot job" if c["id"] in queued else "pane is live again" if e and not e.get("archived") and (DROP_OLDEST or c.get("parent_id") not in arch)
                 else "in use by the bot (--hold)" if c["id"] in HOLD else "")
         ok, why = decide(c, e, marks, prot)

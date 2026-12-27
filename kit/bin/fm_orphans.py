@@ -12,6 +12,8 @@ import subprocess
 import sys
 import time
 
+import fm_pr_owners
+
 PR_URL = re.compile(r"https://(github\.com|gitlab\.com|omarchy-rig[\w.-]*(?::\d+)?)/([^/\s]+/[^/\s#?]+?)(?:/-)?/(pull|merge_requests)/(\d+)")
 # The rig GitLab's MRs as receipts write them: "ibkr-monitor MR 5", "ibkr-monitor MR !5" (owner owner).
 NAMED_MR = re.compile(r"\b(?!(?:follow-?up|the|an|opened|merged|draft|open|new|this|that|its|my|our|via|in|by|see|per|and|with|from|to|of|for|on)\s)([a-z0-9][\w.-]{2,60})\s+MR\s*!?(\d+)\b", re.I)
@@ -99,8 +101,7 @@ def _gitlab_state(path, num, timeout=20):
 
 def own_repo(repo):
     """Only repos the owner controls get follow-up cards (an upstream PR waits on its maintainers, not on us)."""
-    owners = {o.strip().lower() for o in (os.environ.get("FM_PR_OWNERS") or "owner,ExampleOrgAI").split(",") if o.strip()}
-    return repo.split(":")[-1].split("/")[0].lower() in owners
+    return fm_pr_owners.own_repo(repo)
 
 
 # A PR that only proposes something (ADR, RFC, proposal) waits on an owner decision: never a planned card (it would
@@ -1278,10 +1279,12 @@ def open_prs(timeout=60):
         with open(fx) as f:
             return json.load(f)
     out, seen = [], set()
-    owners = [o.strip() for o in (os.environ.get("FM_PR_OWNERS") or "owner,ExampleOrgAI").split(",") if o.strip()]
     # PRs the owner account opened (agents open them with its gh login); bot PRs (dependabot, renovate) are excluded:
     # nobody cards them, and on 2026-11-29 they were ~200 of 233 open PRs in owner repos.
-    for q in [["--author", o] for o in owners]:
+    authors = fm_pr_owners.authors()
+    if not authors:
+        raise RuntimeError("FM_PR_OWNERS names no account, so there is no PR author to search")
+    for q in [["--author", o] for o in authors]:
         for d in _gh_search(q, timeout):
             repo = (d.get("repository") or {}).get("nameWithOwner") or ""
             key = f"{repo}#{d.get('number')}"

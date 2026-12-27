@@ -783,7 +783,7 @@ export const DEFAULT_MACHINE_SPECS: ReadonlyArray<{
   {
     meta: {
       id: "router",
-      title: "FIRSTMATE Message Router",
+      title: "Chief Message Router",
       description:
         "Ingress validation, fast-light gate, deterministic rule evaluation, financial guard, open-job matching, Claude + JEV backup judge chain, and target lane dispatch.",
       category: "routing",
@@ -815,7 +815,7 @@ export const DEFAULT_MACHINE_SPECS: ReadonlyArray<{
       id: "askApproval",
       title: "Ask & Approval Lifecycle",
       description:
-        "Unified open/closed ask, approval, and secret-drop lifecycle with bounded auto-decide repeat escalation and FIRSTMATE edit-in-place chrome guard.",
+        "Unified open/closed ask, approval, and secret-drop lifecycle with bounded auto-decide repeat escalation and Chief edit-in-place chrome guard.",
       category: "interaction",
     },
     machine: askApprovalMachine,
@@ -825,7 +825,7 @@ export const DEFAULT_MACHINE_SPECS: ReadonlyArray<{
       id: "cardLifecycle",
       title: "Tracker Card Lifecycle",
       description:
-        "All 8 FIRSTMATE tracker card states with monotonic CAS rev, canonical Needs-You group derivation, and atomic menu answer/cancel resolution.",
+        "All 8 Chief tracker card states with monotonic CAS rev, canonical Needs-You group derivation, and atomic menu answer/cancel resolution.",
       category: "sync",
     },
     machine: cardLifecycleMachine,
@@ -855,7 +855,7 @@ export const DEFAULT_MACHINE_SPECS: ReadonlyArray<{
       id: "outboundDelivery",
       title: "Outbound Discord Delivery",
       description:
-        "Mandatory secret redaction, chart/table media rendering, markdown chunking, rate-limit backoff retries, FIRSTMATE chrome policy, and guaranteed temp-file cleanup.",
+        "Mandatory secret redaction, chart/table media rendering, markdown chunking, rate-limit backoff retries, Chief chrome policy, and guaranteed temp-file cleanup.",
       category: "delivery",
     },
     machine: outboundDeliveryMachine,

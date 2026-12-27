@@ -21,7 +21,7 @@ A1 alert once in #omp-alerts (omp-notify sender) when a Herdr workspace has more
 A2 alert once when more than 3 sign-in panes were opened within 15 min: auth-pane "opened" events plus panes
    this watcher sees running a `login` command or labeled 🔐/sign-in/login; re-armed when the count is <= 3.
 --list-closable: tabs T1 would close now, plus tabs that only look finished (Herdr status done, not focused;
-   not FIRSTMATE): those need a human or FIRSTMATE check. fm-spawn uses --list-closable --json when it refuses.
+   not Chief): those need a human or Chief check. fm-spawn uses --list-closable --json when it refuses.
 Log: ~/Documents/reports/web/firstmate/tabwatch.log. State: ~/.local/state/fm-tabwatch/state.json.
 Env (tests): FM_TABWATCH_HERDR, FM_TABWATCH_FM, FM_TABWATCH_NOTIFY_CMD (JSON argv), FM_TABWATCH_HERE (firstmate dir),
 FM_TABWATCH_SPAWN_STATE, FM_TABWATCH_AUTH_STATE, FM_TABWATCH_STATE, FM_TABWATCH_QUIET_S.

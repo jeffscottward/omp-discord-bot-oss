@@ -1,5 +1,5 @@
 [Unit]
-Description=Rebuild FIRSTMATE dashboard index every minute (new reports)
+Description=Rebuild Chief dashboard index every minute (new reports)
 [Timer]
 OnBootSec=1min
 OnUnitActiveSec=1min

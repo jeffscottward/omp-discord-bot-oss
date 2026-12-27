@@ -12,7 +12,7 @@ import { closeRefusal } from "../ask/closeguard.ts";
 import { ONE_MENU_MIN_SIMILARITY, questionSimilarity } from "../ask/onemenu.ts";
 import { expiredQuestion, PostLimiter, stepQuestion } from "../ask/stepmenu.ts";
 import { type ChanInfo, type FmItem, isTradingCard, type OwnerStep, stepId } from "../board/needsyou.ts";
-import { ownerStepRows, parseLocks, shownChannels, type SignInLock, SignInWatch, type StepSources } from "../board/ownersteps.ts";
+import { LOCKS_CMD, ownerStepRows, parseLocks, shownChannels, type SignInLock, SignInWatch, type StepSources } from "../board/ownersteps.ts";
 
 export type OwnerQuestionDeps = {
   asks: AskStore;
@@ -58,8 +58,6 @@ export type OwnerQuestionDeps = {
   now?: () => number;
 };
 
-const LOCKS = "cat ~/.local/state/auth-pane/*.lock 2>/dev/null; true";
-
 export class OwnerQuestions {
   private stepLimit = new PostLimiter(90_000);
   private repostLimit = new PostLimiter(0);
@@ -69,7 +67,7 @@ export class OwnerQuestions {
       file: join(d.stateDir, "signins.json"),
       read: async () => {
         const out = new Map<string, SignInLock[]>();
-        await Promise.all(d.hosts.map(async (h) => { const t = await h.run(LOCKS); if (t !== null) out.set(h.machine, parseLocks(h.machine, t)); }));
+        await Promise.all(d.hosts.map(async (h) => { const t = await h.run(LOCKS_CMD); if (t !== null) out.set(h.machine, parseLocks(h.machine, t)); }));
         return out;
       },
       send: (text) => d.say(d.authDropsId, text),

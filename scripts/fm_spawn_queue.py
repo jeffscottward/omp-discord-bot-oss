@@ -532,7 +532,7 @@ def card_rank(card, by_id, *, deps):
 
 def enqueue(args, stack, ws, *, deps):
     """--queue WHY (card sweep-cap-handoff, owner 2026-11-15): hand the job to the fm-spawn queue now and start nothing.
-    The FIRSTMATE sweep uses it when its cap of new sessions is reached: before, an unblocked card stayed partial with
+    The Chief sweep uses it when its cap of new sessions is reached: before, an unblocked card stayed partial with
     "sweep cap reached, next sweep" and waited 2 h for the next sweep. fm-tick (spawnq) starts the entry as soon as the
     stack has a free slot. The card's priority is kept: the entry goes in front of the first same-stack entry of a lower
     priority (FIFO inside one priority), but never in front of the stack's head entry: a CI-wait resume or a failed start

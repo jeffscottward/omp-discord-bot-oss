@@ -177,7 +177,7 @@ export const askApprovalMachine = setup({
   initial: "idle",
   meta: {
     description:
-      "Unified lifecycle for ask menus, approval gates, and secret drops with repeat-loop prevention and FIRSTMATE chrome guard.",
+      "Unified lifecycle for ask menus, approval gates, and secret drops with repeat-loop prevention and Chief chrome guard.",
   },
   states: {
     idle: {
@@ -339,7 +339,7 @@ export const askApprovalMachine = setup({
       entry: "applyChromePolicy",
       meta: {
         description:
-          "Finalizes Discord message chrome: in FIRSTMATE-protected channels edits in place to strip buttons instead of deleting.",
+          "Finalizes Discord message chrome: in Chief-protected channels edits in place to strip buttons instead of deleting.",
       },
       on: {
         CHROME_FINALIZED: [

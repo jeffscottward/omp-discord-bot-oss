@@ -247,7 +247,7 @@ class TestIsolateElevation(unittest.TestCase):
             "explain": explain,
         }
         res = AG.skip_reason(c, ctx)
-        self.assertEqual(res, "needs unsandboxed host run (FIRSTMATE: fm-spawn --isolate off)")
+        self.assertEqual(res, "needs unsandboxed host run (Chief: fm-spawn --isolate off)")
         self.assertIn("outside the job sandbox", explain.get("hit", ""))
 
     def test_skip_reason_released_service_deploy_not_skipped_by_active_isolate_off_receipt(self):

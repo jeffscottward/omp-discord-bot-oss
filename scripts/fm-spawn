@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fm-spawn: FIRSTMATE fan-out helper (Orca #7, owner pick 2026-10-19, rig). Installed as ~/.local/bin/fm-spawn.
+"""fm-spawn: Chief fan-out helper (Orca #7, owner pick 2026-10-19, rig). Installed as ~/.local/bin/fm-spawn.
 
 Start a side session:
   fm-spawn --label TEXT --cwd DIR --task FILE [--card ID] [--stack NAME] [--slug S] [--base REF] [--workspace WS] [--no-worktree] [--dry-run]
@@ -27,7 +27,7 @@ Start a side session:
        with a Discord channel in agents.json, then posts the task text there through the bot's loopback /post
        (AGENTS.md "Start side sessions from their Discord channel"). Log: ~/.local/state/fm-spawn/fm-spawn.log.
        No channel in time (category full, rate limit; owner 2026-10-28): it posts the job in its stack thread with a
-       ❌ Stop button for the pane and alerts FIRSTMATE (bot /stack-job). Never silent.
+       ❌ Stop button for the pane and alerts Chief (bot /stack-job). Never silent.
     Prints one JSON line: {label, tab, pane, cwd, worktree, branch, base, reason, stack}.
     Refuses (exit 5, nothing created) while agent work is paused (omp-maintenance pause; card omp-pause-button).
     Refuses (exit 9, nothing created) when DIR's origin is archived on GitHub and no fm.liveCheckout is set (above).
@@ -56,7 +56,7 @@ Start a side session:
     already queued keeps its place (no second entry). --dry-run reports the same and writes nothing.
     Queue: ~/.local/state/fm-spawn/queued.jsonl.
     --queue [WHY] (card sweep-cap-handoff, owner 2026-11-15): put the job in the queue now and start nothing (exit 6),
-    also when the stack has a free slot; the next fm-tick spawnq starts it. The FIRSTMATE sweep uses it for cards it
+    also when the stack has a free slot; the next fm-tick spawnq starts it. The Chief sweep uses it for cards it
     cannot start because its cap of new sessions is reached. The entry keeps the card's priority (in front of the first
     same-stack entry with a lower priority); the card goes to planned with a "📥 Queued (WHY)" note; log line
     "QUEUED <label>: card <id> handed to the queue (WHY)". The tab cap is checked by the drain, not here; a held claim
@@ -101,7 +101,7 @@ Close finished tabs safely (card tabclose-safe, owner 2026-10-31):
     done/failed receipt, or Herdr marks the tab done (the cap refusal's "[done]" test). A tab without an fm-spawn card
     closes only when Herdr marks it done. When fm-spawn hits the tab cap it runs this once, then checks the cap again.
     It covers every workspace of WS's family (home + overflow workspaces "<label>-N").
-    Focused and FIRSTMATE tabs are kept. Restore leftovers: several tabs with one label where only one tab's pane
+    Focused and Chief tabs are kept. Restore leftovers: several tabs with one label where only one tab's pane
     is a live card job -> the others close (same idle rule). A dead OMP pane (see the cap above) counts as idle,
     and a tab whose agent panes are all dead closes without the own-card/Herdr-done test (the job cannot go on; its
     session path goes to the log), unless a live card still names it in job. Prints every tab with close/keep and the reason.
@@ -221,7 +221,7 @@ STACK_AREAS = {
 STACK_KEYWORDS = {
     "trading": ["trade", "trades", "trading", "sell", "shares", "option", "options", "puts", "calls", "leaps", "copy trading", "ibkr", "broker", "brokerage", "portfolio", "position", "positions", "stop loss", "stops", "market-watch", "market watch", "nlv", "earnings", "ticker", "tickers", "spy", "qqq", "copy book", "desk note", "desk notes", "remotevps"],
     "vertex": ["vertex", "vertex research", "research app", "charts page", "chart", "charts", "candles", "backtest", "backtests", "screener", "quantlab", "strategy dsl", "lenses"],
-    "example-org": ["example org", "exampleorg", "example-org", "exampleorg", "exampleorgai", "planetscale"],
+    "example-org": ["example org", "exampleorg", "example-org", "exampleorg", "exampleorgaltai", "exampleorgai", "planetscale"],
     "infra": ["discord bot", "the bot", "omp", "herdr", "heeler", "pane", "panes", "rig", "omarchy", "hyprland", "systemd", "service", "services", "tailscale", "sunshine", "moonlight", "gitlab", "pipeline", "btrfs", "disk", "dashboard", "fm-autoclear", "fm-spawn", "worktree", "restart", "channel", "channels", "thread", "threads", "ssh", "gpu", "discord", "activity", "discord activity", "fxplex", "framevid", "fx-video", "video player", "player", "bots"],
     "kb": ["kb", "knowledge base", "knowledge bases", "transcribe", "transcription", "transcripts", "transcript", "youtube", "tiktok", "instagram", "podcast", "paper", "papers", "research", "summarize", "summary of", "scrape", "scraping", "x post", "tweet", "tweets"],
     "fun": ["pilotwings", "game", "games", "mod", "mods", "recomp", "emulator", "n64", "halo", "goldeneye", "rocket belt", "fxplex"],
@@ -1199,7 +1199,7 @@ def spawn(args):
     msg += (" Owner questions: ONLY as a fenced ```ask JSON block posted via the bot /post (buttons), never as a numbered list;"
             " last option \"✏️ Other (type or dictate a reply)\"; put"
             + (f" \"pane\": \"{pane}\"" + (f", \"card\": \"{args.card}\"" if args.card else ""))
-            + " in the /post body so the menu lands in this job's own channel and FIRSTMATE gets only a one-line link;"
+            + " in the /post body so the menu lands in this job's own channel and Chief gets only a one-line link;"
             " read the message back and confirm it has buttons.")
     if args.card:
         msg += (f" Card: {args.card} (update it with fm set/fm field)."
@@ -1436,7 +1436,7 @@ def main():
     ap.add_argument("--close-finished", action="store_true", help="close tabs that are idle and hold no live card job")
     ap.add_argument("--drain-queue", action="store_true", help="start queued spawns whose stack has a free slot (fm-tick)")
     ap.add_argument("--queue", nargs="?", const="handed off", metavar="WHY",
-                    help="put the job in the queue now and start nothing; fm-tick starts it when its stack has a slot (FIRSTMATE sweep cap)")
+                    help="put the job in the queue now and start nothing; fm-tick starts it when its stack has a slot (Chief sweep cap)")
     ap.add_argument("--queue-id", help=argparse.SUPPRESS)  # set by --drain-queue for a queued spawn
     ap.add_argument("--queue-attempts", type=int, default=0, help=argparse.SUPPRESS)
     ap.add_argument("--queue-ts", type=int, default=0, help=argparse.SUPPRESS)

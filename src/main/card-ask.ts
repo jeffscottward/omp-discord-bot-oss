@@ -31,6 +31,9 @@ export interface CardGateInfo {
   wall: string | null;
   reason: string;
   matched: string;
+  /** Host holds only (scripts/fm_releasable.py host_step): the step and what it uses, in the card's own words. */
+  step?: string;
+  uses?: string;
   eta: string | null;
   holds: string[];
   hardGate: boolean;
@@ -78,6 +81,9 @@ export const PLAIN_WALL: Record<string, string> = {
  *  question from the owner. scripts/fm_releasable.py _visible does the same. */
 export const visible = (s: string): string =>
   s.replace(/(?!\u200d)\p{Cf}/gu, "").replace(/\s+/g, " ").replace(/~{2,}/g, "~").replace(/\|{2,}/g, "|").trim();
+/** What a rig access menu says first; scripts/fm_releasable.py HOST_NEED is the same sentence. */
+export const HOST_NEED = "It needs access on the rig that a normal job does not have, so it needs your yes.";
+const HOST_NEED_MAC = "It needs access to the Mac that a normal job does not have, so it needs your yes.";
 const SANDBOX_WALLS: Record<string, true> = { "host-ro-path": true, "isolate-off": true };
 
 export function discordMsgIdFromUrl(url: unknown): string | null {
@@ -145,7 +151,7 @@ export function inspectCardGate(
 
   const gatesDoc = readJsonQuiet(gatesPath);
   const gatesCards = (gatesDoc?.cards && typeof gatesDoc.cards === "object" ? gatesDoc.cards : null) as
-    | Record<string, { gates?: Array<{ rule?: unknown; reason?: unknown; matched?: unknown; eta?: unknown }> }>
+    | Record<string, { gates?: Array<{ rule?: unknown; reason?: unknown; matched?: unknown; step?: unknown; uses?: unknown; eta?: unknown }> }>
     | null;
   const rawGates = Array.isArray(gatesCards?.[cid]?.gates) ? gatesCards![cid]!.gates! : [];
   const holds = rawGates
@@ -181,7 +187,9 @@ export function inspectCardGate(
       riskTokens.some((r) => HARD_OWNER_WALLS[r]) ||
       rawGates.some((g) => typeof g?.rule === "string" && HARD_OWNER_WALLS[g.rule]),
   );
-  return { wall, reason, matched, eta, holds, hardGate };
+  const host = rawGates.find((g) => typeof g?.rule === "string" && SANDBOX_WALLS[g.rule]);
+  const said = (v: unknown) => (typeof v === "string" ? visible(v) : "");
+  return { wall, reason, matched, step: said(host?.step), uses: said(host?.uses), eta, holds, hardGate };
 }
 
 /** Strip internal CLI/flag hints from gate reasons before showing them in Discord menus. */
@@ -200,7 +208,7 @@ export function displayReason(reason: string): string {
   if (/^ingest install waits for a release \(autostart\)$/i.test(s)) {
     return "rig ingest install waits for your release";
   }
-  s = s.replace(/\s*\((?:`?autostart(?:\s+1)?`?|FIRSTMATE:\s*fm field [^)]+)\)/gi, "").trim();
+  s = s.replace(/\s*\((?:`?autostart(?:\s+1)?`?|(?:FIRSTMATE|Chief):\s*fm field [^)]+)\)/gi, "").trim();
   return s || reason.trim();
 }
 
@@ -246,17 +254,23 @@ export function buildCardAskPayload(
     gate = "risk";
     actionSummary = `Answer the Discord release menu for ${wall}`;
   } else if (SANDBOX_WALLS[wall]) {
+    // fm_host_steps gave this one step to the owner: its reason says what the step is (fm_releasable.py _host_question).
+    const own = /^needs your yes: ([\s\S]+)$/.exec(info.reason)?.[1];
     qText =
       `🔓 May this job go ahead?\n**${title}**\n` +
-      `It has to change something on the rig itself, so it needs your yes.\nCard: \`${cid}\``;
+      (/^needs ssh to the Mac/i.test(info.reason) ? HOST_NEED_MAC : HOST_NEED) +
+      (own ? `\nWhy I ask: ${visible(own.slice(0, 220))}` : "") +
+      (!own && info.step ? `\nThe step: ${info.step}.` : "") +
+      (!own && info.uses ? `\nWhat it uses on the rig: ${info.uses}.` : "") +
+      `\nCard: \`${cid}\``;
     options = [
       {
         label: "Let it run on the rig",  // no "yes"/"allow" word: fm-autogrind reads those as a release of a service profile
-        description: "Chief starts the job and it may change files on the rig.",
+        description: "Chief starts the job with that access.",
       },
       {
         label: "Do only the safe part",
-        description: "The job does what it can without changing the rig itself.",
+        description: "The job does what it can without that access.",
       },
       { label: "Keep it parked", description: "Leave the card parked for now." },
       { label: "Drop the card", description: "Close/destroy this card if no longer needed." },

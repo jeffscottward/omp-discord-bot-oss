@@ -862,7 +862,7 @@ if (FIRSTMATE_CHANNEL_ID) {
         const line = baselineLine(b, (b.model && windowOf(b.model)) || 1_000_000);
         void privateChannel(FIRSTMATE_CHANNEL_ID)
           .then(async (ch) => {
-            if (!ch) throw new Error("FIRSTMATE channel not found");
+            if (!ch) throw new Error("Chief channel not found");
             await ch.send({ content: line, allowedMentions: { parse: [] } });
             watch.done(b.id); // mark only after a successful post; a failed post is retried next minute
             log(`compact-baseline: posted ${b.id} ${line}`);
@@ -1492,9 +1492,9 @@ async function answerAnchor(setId: string | undefined, menu: Message, question: 
     }
     const r = await relayWithFallback(authTarget, FIRSTMATE_CHANNEL_ID, (cid) => resolveAnswerAnchor({ channelId: cid }, menu, anchorDeps));
     if (r.via === "menu") {
-      log(`ask ${setId}: auth-drops answer relay failed (target ${authTarget.channelId} and FIRSTMATE unreachable); staying on menu ${menu.id}`);
+      log(`ask ${setId}: auth-drops answer relay failed (target ${authTarget.channelId} and Chief unreachable); staying on menu ${menu.id}`);
     } else {
-      log(`ask ${setId}: auth-drops answer relayed to ${r.channelId} via ${r.via}${r.fellBack ? " (FIRSTMATE fallback)" : ""}`);
+      log(`ask ${setId}: auth-drops answer relayed to ${r.channelId} via ${r.via}${r.fellBack ? " (Chief fallback)" : ""}`);
     }
     return { anchor: r.anchor, relayed: !authTarget.keepInFirstmate && (r.via !== "menu" || inFirstmate), ...(setId ? { askSetId: setId } : {}), ...(askCardId ? { askCardId } : {}), ...(askMeta ? { askMeta } : {}) };
   }
@@ -5161,7 +5161,7 @@ async function handleTurn(
         const sideDir = join(SESSIONS_DIR, FIRSTMATE_SESSION.key);
         const files = [newestJsonl(sideDir), mirror.byChannel(FIRSTMATE_CHANNEL_ID)?.sessionFile];
         if (isProviderRefusal({ output: `${res.stderrTail}\n${res.stdout}`, sinceMs: startedAt ?? Date.now() - RUN_TIMEOUT_MS, files })) {
-          log("cyber-reset: refusal detected in FIRSTMATE run");
+          log("cyber-reset: refusal detected in Chief run");
           const r = await resetFirstmate({ sessionsDir: SESSIONS_DIR, sideKey: FIRSTMATE_SESSION.key, pane: FIRSTMATE_PANE, stateFile: join(STATE_DIR, "cyber-reset.json"), log }).catch((e) => ({ ok: false, pane: "failed" as const, reason: (e as Error).message }));
           log(`cyber-reset: ok=${r.ok} pane=${r.pane}${r.reason ? ` (${r.reason})` : ""}`);
           answer = await sendText(target, resetNotice(r), undefined, undefined, false, undefined, undefined, [], startedAt, fmRun);
@@ -5508,7 +5508,7 @@ const sweepFirstmate = async (): Promise<void> => {
   }
   const msgs: SweepMsg[] = all.map((m) => ({ id: m.id, authorId: m.author.id, content: m.content, createdMs: m.createdTimestamp, components: m.components.length, interaction: null }));
   for (const d of pickDeletions(msgs, botId, Date.now())) {
-    await ch.messages.delete(d.id).then(() => log(`firstmate sweep: deleted ${d.id} (${d.kind})`)).catch((e: Error) => log(`firstmate sweep ${d.id}: ${e.message}`));
+    await ch.messages.delete(d.id).then(() => log(`Chief sweep: deleted ${d.id} (${d.kind})`)).catch((e: Error) => log(`Chief sweep ${d.id}: ${e.message}`));
   }
 };
 // Card fm-no-deletes-all (owner 2026-11-22): "No more deleting at FIRSTMATE." sweepFirstmate is no longer scheduled.
@@ -6735,7 +6735,7 @@ async function fmArchiveThread(): Promise<ThreadChannel | null> {
       return t;
     }
   }
-  const t = await ch.threads.create({ name: "📁 Chief archive", autoArchiveDuration: 10080, reason: "FIRSTMATE clean channel (card fm-clean-channel)" }).catch((e: Error) => (log(`fm-clean: archive thread: ${e.message}`), null));
+  const t = await ch.threads.create({ name: "📁 Chief archive", autoArchiveDuration: 10080, reason: "Chief clean channel (card fm-clean-channel)" }).catch((e: Error) => (log(`fm-clean: archive thread: ${e.message}`), null));
   if (t) {
     mkdirSync(FM_CLEAN_DIR, { recursive: true, mode: 0o700 });
     writeFileSync(file, t.id);
@@ -6774,7 +6774,7 @@ async function fmArchive(group: FmEntry[]): Promise<{ copyUrl: string; copyId: s
 const fmCleaner: FmCleaner | undefined = FIRSTMATE_CHANNEL_ID
   ? new FmCleaner({
       ledger: new Ledger(join(FM_CLEAN_DIR, "ledger.jsonl")),
-      enabled: () => false, // card fm-no-deletes-all (owner 2026-11-22): FIRSTMATE keeps every message; fm-clean stays off
+      enabled: () => false, // card fm-no-deletes-all (owner 2026-11-22): Chief keeps every message; fm-clean stays off
       world: () => ({
         voice: voicechat.ownerInCall || voicechat.active,
         menuOpen: (ids) => {
@@ -7229,7 +7229,7 @@ async function forwardToStack(msg: Message, s: StackDef, d: RouteDecision, body:
   try {
     copy = own(await stackRouter.forward(msg, msg.channel, s, d, body, complete));
   } catch (e) {
-    log(`router: forward to ${s.name} failed, FIRSTMATE keeps it: ${(e as Error).message}`);
+    log(`router: forward to ${s.name} failed, Chief keeps it: ${(e as Error).message}`);
     return false;
   }
   ownerPrompts.updateDestination(msg.id, {
@@ -7253,7 +7253,7 @@ async function forwardToStack(msg: Message, s: StackDef, d: RouteDecision, body:
   void handle(copy, { authorId: asOwner?.authorId ?? speakerId(msg.id, msg.author.id, relayAuthors), text: body, quote: routedQuotes.get(msg.id), fromVoice: asOwner?.fromVoice, attachments, restored: true, live: !asOwner?.restored, ...(asOwner?.auto ? { auto: true } : {}), restarts: asOwner?.restarts, ...call })
     .catch((e) => log(`router: stack ${s.name} handle: ${(e as Error).message}`))
     .finally(() => call.callState?.end());
-  if (!asOwner?.auto) lastOwnerChannelId = msg.channelId; // spoken turns keep going to FIRSTMATE (the router), not the stack thread
+  if (!asOwner?.auto) lastOwnerChannelId = msg.channelId; // spoken turns keep going to Chief (the router), not the stack thread
   return true;
 }
 
@@ -7634,7 +7634,7 @@ async function deletePointer(p: AskPointer, setId: string): Promise<"done" | "re
     const resolved = formatResolvedPointer(msg.content, res);
     if (!resolved || resolved === msg.content) return "done";
     return msg.edit({ content: resolved, flags: MessageFlags.SuppressEmbeds, allowedMentions: { parse: [] } }).then(
-      () => (log(`ask ${setId}: marked FIRSTMATE pointer ${p.messageId} as ${res}`), "done" as const),
+      () => (log(`ask ${setId}: marked Chief pointer ${p.messageId} as ${res}`), "done" as const),
       (e: { code?: number; message?: string }) => (GONE.has(e?.code ?? 0) ? "done" : (log(`pointer ${p.messageId}: edit failed: ${e.message}`), "retry")),
     );
   }
@@ -7695,7 +7695,7 @@ async function sweepPointerMessages(apply: boolean, perChannel = 500): Promise<{
   // Card fm-ask-close-and-stale-host: the sweep runs in the background (POST /asks/pointers/sweep answers at once), so
   // the bot logs every result, dry runs included.
   log(apply
-    ? `pointer sweep: ${out.edited} edited (FIRSTMATE), ${out.deleted} deleted, ${out.alertsEdited} alert(s) edited of ${out.stale.length} stale pointer(s), ${out.scanned} scanned`
+    ? `pointer sweep: ${out.edited} edited (Chief), ${out.deleted} deleted, ${out.alertsEdited} alert(s) edited of ${out.stale.length} stale pointer(s), ${out.scanned} scanned`
     : `pointer sweep (dry run): ${out.stale.length} stale pointer(s), ${out.scanned} scanned`);
   return out;
 }
@@ -8976,7 +8976,7 @@ const httpDeps: Parameters<typeof startHttp>[0] = {
     const s = stackRouter.stack(o.stack);
     if (!s) return { error: `unknown stack ${o.stack} (add it with scripts/stack-add.ts)` };
     const parent = FIRSTMATE_CHANNEL_ID ? await client.channels.fetch(FIRSTMATE_CHANNEL_ID).catch(() => null) : null;
-    if (!parent || parent.type !== ChannelType.GuildText) return { error: "FIRSTMATE channel not available" };
+    if (!parent || parent.type !== ChannelType.GuildText) return { error: "Chief channel not available" };
     const t = await stackRouter.thread(parent, s);
     const components = o.pane ? [new ActionRowBuilder<ButtonBuilder>().addComponents(new ButtonBuilder().setCustomId(paneStopId({ machine: o.machine, paneId: o.pane })).setLabel("Stop").setEmoji("❌").setStyle(ButtonStyle.Danger))] : [];
     const content = prepareOutbound(o.text).messages[0]?.content.slice(0, 2000) ?? "";
@@ -8985,7 +8985,7 @@ const httpDeps: Parameters<typeof startHttp>[0] = {
     const alert = `⚠️ ${o.alert || `A terminal job${o.pane ? ` (pane \`${o.pane}\`)` : ""} has no Discord channel.`} Posted in the ${s.emoji} ${s.name} stack: ${m.url}`;
     // The thread post already happened: an alert failure must not make fm-spawn retry (and post the job again).
     const a = await parent.send({ content: prepareOutbound(alert).messages[0]?.content.slice(0, 2000) ?? alert, components, ...NO_PINGS }).then(own, (e: Error) => {
-      log(`stack-job: FIRSTMATE alert failed: ${e.message}`);
+      log(`stack-job: Chief alert failed: ${e.message}`);
       return null;
     });
     if (a) stackRouter.remember([a.id], s.name); // a reply to the alert goes to the job's stack
@@ -8995,7 +8995,7 @@ const httpDeps: Parameters<typeof startHttp>[0] = {
       if (a) tracked.push({ channelId: parent.id, messageId: a.id, machine: o.machine, paneId: o.pane, createdAt: now });
       addStackJobs(STACK_JOBS_FILE, tracked, log);
     }
-    log(`stack-job: ${o.stack} pane ${o.pane ?? "-"} -> thread ${t.id} (${m.id}); FIRSTMATE alert ${a?.id ?? "FAILED"}`);
+    log(`stack-job: ${o.stack} pane ${o.pane ?? "-"} -> thread ${t.id} (${m.id}); Chief alert ${a?.id ?? "FAILED"}`);
     return { url: m.url, thread: t.id, ...(a ? { alert: a.url } : {}) };
   },
   mirrorEnsure: async (pane) => {
@@ -9177,7 +9177,7 @@ if (shortcutConfigured()) {
       submit: async (text, _via, voice) => {
         if (!client.isReady()) throw new Error("gateway not ready");
         const target = await privateChannel(VOICE_FALLBACK_CHANNEL_ID); // #rig-github-firstmate
-        if (!target) throw new Error("FIRSTMATE channel not sendable");
+        if (!target) throw new Error("Chief channel not sendable");
         const note = await target.send({ content: `${voice ? "📱🎙️" : "📱"} from **Shortcut**: ${text.replace(/[*_`]/g, "").slice(0, 1800)}`, ...QUIET });
         // The note carries the owner's own words: "Jeff" in recent context, and a 📋 Routed row (card mq-routed-list-gaps).
         relayAuthors.set(note.id, OWNER_ID);

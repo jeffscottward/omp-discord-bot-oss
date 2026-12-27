@@ -7,6 +7,7 @@ import { extractAsk } from "../../src/ask/ask-parse.ts";
 import {
   buildCardAskPayload,
   PLAIN_WALL,
+  HOST_NEED,
   createCardAskHandler,
   displayReason,
   findOpenAskForCard,
@@ -313,6 +314,18 @@ describe("card-ask handler (card dash-ask-discord-and-force-start-ux)", () => {
     expect(text).toContain("Let it run on the rig");
     expect(text).toContain("Do only the safe part");
     expect(text).not.toMatch(/sandbox|isolate|host-ro-path/i);
+    // Card gate-menu-rig-wording: the hold says which access is missing, never that a file changes, and names the step.
+    expect(text).toContain(HOST_NEED);
+    expect(text).not.toMatch(/\b(?:change|edit|write)/i);
+    const step = { ...info, step: "the signed-in live check", uses: "the mailbox tool" };
+    const named = buildCardAskPayload({ id: "ro-card", t: "Remove timer" }, step, 1_797_450_000_000).text;
+    expect(named).toContain("The step: the signed-in live check.");
+    expect(named).toContain("What it uses on the rig: the mailbox tool.");
+    const mac = buildCardAskPayload({ id: "m", t: "T" }, { ...info, reason: "needs ssh to the Mac (x)" }, 1_797_450_000_000).text;
+    expect(mac).toContain("It needs access to the Mac");
+    const own = buildCardAskPayload({ id: "o", t: "T" }, { ...step, reason: "needs your yes: it touches keys" }, 1_797_450_000_000).text;
+    expect(own).toContain("Why I ask: it touches keys");
+    expect(own).not.toContain("The step:");
 
     // Missing unblock/gates files: card.risk service-deploy & ingest-install map to release walls
     const missing = join(dir, "nope.json");
@@ -330,22 +343,26 @@ describe("card-ask handler (card dash-ask-discord-and-force-start-ux)", () => {
     expect(svcText).not.toContain("fm field");
     const ingInfo = inspectCardGate({ id: "unlisted-ing", t: "Install ingest", risk: "ingest-install" }, missing, missing);
     expect(ingInfo.wall).toBe("ingest-release");
-    const rawSvcText = buildCardAskPayload(
-      { id: "raw-svc", t: "Deploy web" },
-      {
-        wall: "svc-release",
-        reason: "service deploy waits: autostart has no host release record (FIRSTMATE: fm field <id> autostart 1 on the host)",
-        matched: "",
-        eta: "16:00 ET",
-        holds: [],
-        hardGate: false,
-      },
-      1_797_450_000_000,
-    ).text;
-    expect(rawSvcText).toContain(PLAIN_WALL["svc-release"]!);
-    expect(rawSvcText).toContain("Yes. The job starts when the market is closed (16:00 ET).");
-    expect(rawSvcText).not.toContain("autostart 1");
-    expect(rawSvcText).not.toContain("fm field");
+    for (const name of ["Chief", "FIRSTMATE"]) {
+      const rawSvcText = buildCardAskPayload(
+        { id: "raw-svc", t: "Deploy web" },
+        {
+          wall: "svc-release",
+          reason: `service deploy waits: autostart has no host release record (${name}: fm field <id> autostart 1 on the host)`,
+          matched: "",
+          eta: "16:00 ET",
+          holds: [],
+          hardGate: false,
+        },
+        1_797_450_000_000,
+      ).text;
+      expect(rawSvcText).toContain(PLAIN_WALL["svc-release"]!);
+      expect(rawSvcText).toContain("Yes. The job starts when the market is closed (16:00 ET).");
+      expect(rawSvcText).not.toContain("autostart 1");
+      expect(rawSvcText).not.toContain("fm field");
+    }
+    for (const name of ["Chief", "FIRSTMATE"])
+      expect(displayReason(`step waits (${name}: fm field x autostart 1 on the host)`)).toBe("step waits");
     expect(displayReason("ingest install waits: set the card fields risk ingest-install and autostart 1")).toBe("rig ingest install waits for your release");
   });
 });

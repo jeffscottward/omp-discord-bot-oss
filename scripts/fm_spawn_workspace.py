@@ -117,7 +117,7 @@ def tab_cap(ws, all_panes=None, *, deps):
         for x in c.get("look_finished") or []:
             lines.append(f"  looks finished, check then `herdr tab close {x['tab']}`: {x['label']} [{x['status']}]")
         if len(lines) == 2:
-            lines.append("  no tab looks finished; ask FIRSTMATE/the owner which tabs to close")
+            lines.append("  no tab looks finished; ask Chief/the owner which tabs to close")
     except Exception as e:
         lines.append(f"  (could not list closable tabs: {e}; run fm-tabwatch --list-closable)")
     return "\n".join(lines)
@@ -353,7 +353,7 @@ def notify_owner(summary, action, *, deps):
 
 def stack_fallback(args, pane, *, deps):
     """Owner 2026-10-28 (card stack-catalog): no mirrored channel in time (category full, rate limit). Post the job
-    in its stack thread with a ❌ Stop button for its OMP pane and alert FIRSTMATE (bot /stack-job). Retries with
+    in its stack thread with a ❌ Stop button for its OMP pane and alert Chief (bot /stack-job). Retries with
     backoff over ~15 min (a bot restart); if the bot never takes it, the owner gets omp-notify. Never silent."""
     stop_pane = _call(deps, "omp_pane_of", omp_pane_of, pane)
     rr = _call(deps, "_clean_rig_reason", _clean_rig_reason, getattr(args, "rig_reason", None))
@@ -756,7 +756,7 @@ def plan_close(tabs, all_panes, items, spawn_cards, *, deps):
             out.append((t, False, "focused tab"))
             continue
         if lab in KEEP_LABELS:
-            out.append((t, False, "FIRSTMATE tab"))
+            out.append((t, False, "Chief tab"))
             continue
         tab_done = t.get("agent_status") == "done"  # the cap refusal's "[done]" test (fm-tabwatch looks_finished)
         dead = dead_by_tab[tid]  # every agent pane stopped for good (card fm-dead-pane-slots / fm-ratelimit-dead-panes)

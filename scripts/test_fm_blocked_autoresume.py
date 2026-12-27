@@ -41,7 +41,7 @@ REC_DT = datetime.datetime(2026, 11, 27, 12, 30, 0, tzinfo=datetime.timezone(dat
 REC_MS = int(REC_DT.timestamp() * 1000)
 BEFORE_1315_MS = int(datetime.datetime(2026, 11, 27, 13, 0, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=-5))).timestamp() * 1000)
 AFTER_1315_MS = int(datetime.datetime(2026, 11, 27, 13, 55, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=-5))).timestamp() * 1000)
-ISO_MSG = "FIRSTMATE starts it outside the sandbox: fm-spawn --isolate service-deploy|off"
+ISO_MSG = "Chief starts it outside the sandbox: fm-spawn --isolate service-deploy|off"
 
 
 class ReceiptGatesTests(unittest.TestCase):
@@ -197,10 +197,10 @@ class AutoclearR11Tests(unittest.TestCase):
         elev = {"id": "c-iso", "s": "planned", "risk": "ingest-install", "autostart": "1", "n": set_iso[1][2]}
         ctx = {"byId": {}, "cfg": dict(AG.DEFAULTS), "stack": "vertex", "now": AFTER_1315_MS,
                "taskText": "Flow: short\nRisk: ingest-install\n## Acceptance check\n- ok\n"}
-        self.assertNotEqual(AG.skip_reason(elev, ctx), "needs unsandboxed host run (FIRSTMATE: fm-spawn --isolate off)")
+        self.assertNotEqual(AG.skip_reason(elev, ctx), "needs unsandboxed host run (Chief: fm-spawn --isolate off)")
         # Non-elevated card manually moved to planned with [waits for host run outside sandbox] STILL skips isolate-off!
         non_elev = {"id": "c-iso", "s": "planned", "risk": "code", "n": "🧾 Receipt blocked: host step [waits for host run outside sandbox]"}
-        self.assertEqual(AG.skip_reason(non_elev, ctx), "needs unsandboxed host run (FIRSTMATE: fm-spawn --isolate off)")
+        self.assertEqual(AG.skip_reason(non_elev, ctx), "needs unsandboxed host run (Chief: fm-spawn --isolate off)")
 
         # 6) External wait with non-live src stays blocked
         rec_ext = {"result": "blocked", "summary": "Part B waits on Blueprint API access", "src": src_url, "tsMs": REC_MS}

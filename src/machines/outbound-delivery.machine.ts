@@ -158,7 +158,7 @@ export const outboundDeliveryMachine = setup({
   initial: "idle",
   meta: {
     description:
-      "Outbound Discord delivery pipeline: secret redaction, chart/table media rendering, chunk splitting, rate-limit backoff, FIRSTMATE chrome policy, and guaranteed temp-file cleanup.",
+      "Outbound Discord delivery pipeline: secret redaction, chart/table media rendering, chunk splitting, rate-limit backoff, Chief chrome policy, and guaranteed temp-file cleanup.",
   },
   states: {
     idle: {
@@ -290,31 +290,31 @@ export const outboundDeliveryMachine = setup({
       tags: ["chrome"],
       meta: {
         description:
-          "Finalizes the temporary working notice: in FIRSTMATE edits in place to strip buttons, elsewhere deletes the working notice.",
+          "Finalizes the temporary working notice: in Chief edits in place to strip buttons, elsewhere deletes the working notice.",
       },
       states: {
         checkingPolicy: {
           tags: ["initial", "chrome"],
           meta: {
-            description: "Selects FIRSTMATE edit-in-place policy vs standard deleteWorkingNotice policy.",
+            description: "Selects Chief edit-in-place policy vs standard deleteWorkingNotice policy.",
           },
           on: {
             APPLY_FIRSTMATE_CHROME: {
               target: "editInPlaceStripButtons",
               guard: "isInFirstmate",
               actions: "markEditInPlaceChrome",
-              description: "Channel is FIRSTMATE-protected; edit working notice in place to strip buttons.",
+              description: "Channel is Chief-protected; edit working notice in place to strip buttons.",
             },
             APPLY_EDIT_IN_PLACE: {
               target: "editingInPlace",
               actions: "markEditInPlaceChrome",
-              description: "Edit working notice in place to strip buttons (allowed for both FIRSTMATE and non-FIRSTMATE channels).",
+              description: "Edit working notice in place to strip buttons (allowed for both Chief and non-Chief channels).",
             },
             APPLY_STANDARD_CHROME: {
               target: "deleteWorkingNotice",
               guard: "isNotInFirstmate",
               actions: "markDeleteNoticeChrome",
-              description: "Non-FIRSTMATE channel; delete temporary working notice.",
+              description: "Non-Chief channel; delete temporary working notice.",
             },
             DELIVERY_ERROR: {
               target: "#outboundDelivery.cleaningUpTemp",
@@ -326,24 +326,24 @@ export const outboundDeliveryMachine = setup({
         editInPlaceStripButtons: {
           tags: ["chrome", "firstmate-guard"],
           meta: {
-            description: "Editing FIRSTMATE working notice in place to strip Stop/Cancel buttons without deleting history.",
+            description: "Editing Chief working notice in place to strip Stop/Cancel buttons without deleting history.",
           },
           on: {
             CHROME_DONE: {
               target: "#outboundDelivery.cleaningUpTemp",
-              description: "FIRSTMATE chrome updated in place; clean up temp files.",
+              description: "Chief chrome updated in place; clean up temp files.",
             },
             DELIVERY_ERROR: {
               target: "#outboundDelivery.cleaningUpTemp",
               actions: "recordError",
-              description: "Failed to edit FIRSTMATE chrome; proceed to temp cleanup.",
+              description: "Failed to edit Chief chrome; proceed to temp cleanup.",
             },
           },
         },
         editingInPlace: {
           tags: ["chrome"],
           meta: {
-            description: "Editing working notice in place (FIRSTMATE or non-FIRSTMATE keepContent/finalText) to strip buttons.",
+            description: "Editing working notice in place (Chief or non-Chief keepContent/finalText) to strip buttons.",
           },
           on: {
             CHROME_DONE: {
@@ -360,7 +360,7 @@ export const outboundDeliveryMachine = setup({
         deleteWorkingNotice: {
           tags: ["chrome"],
           meta: {
-            description: "Deleting temporary working notice in non-FIRSTMATE channel.",
+            description: "Deleting temporary working notice in non-Chief channel.",
           },
           on: {
             CHROME_DONE: {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fm-autoclear: keep the FIRSTMATE tracker current with deterministic rules (no LLM calls).
+"""fm-autoclear: keep the Chief tracker current with deterministic rules (no LLM calls).
 Run every minute by fm-autoclear.timer (rig). Usage: fm-autoclear [--dry-run] [--test]
 
 States (owner 2026-10-18, final): waiting = owner action (hoisted); open = ONLY an unanswered owner question;
@@ -1146,7 +1146,7 @@ def _decide(it, ctx):
                 bl = ctx.get("decisions", lambda _r: [])(rec)
                 if bl:
                     summ = re.sub(r"\s+", " ", str(rec.get("summary") or "")).strip().rstrip(". ")[:300]
-                    note = f"🧾 Receipt done with {len(bl)} open owner decision(s); ask menu posted in FIRSTMATE: {summ}."
+                    note = f"🧾 Receipt done with {len(bl)} open owner decision(s); ask menu posted in Chief: {summ}."
                     return [("decisions", [iid, note, json.dumps(bl, ensure_ascii=False)], "R11 receipt decisions"),
                             ("field", [iid, "receipt", str(rms)], "R11 receipt applied")]
             return r11(it, rec, rms, ctx.get("items"), ctx.get("live_ids"), ctx.get("receipt"), ctx.get("orphan_map"))
@@ -1692,7 +1692,7 @@ def release_approved(it, iid, url, key, led, run=None, frm=None):
 
 
 def apply_decisions(it, iid, note, bullets_json, head=None, menu_json=None, post=None, run=None, frm=None):
-    """Post ONE ask menu to FIRSTMATE (deduped by a hash of the bullets), then card q = menu, state waiting.
+    """Post ONE ask menu to Chief (deduped by a hash of the bullets), then card q = menu, state waiting.
     `menu_json`: {"options": [...], "gate": kind} for every question (R20 owner-gate menus; card fm-menu-real-options)."""
     DECISION_STATE[0] = None
     try:

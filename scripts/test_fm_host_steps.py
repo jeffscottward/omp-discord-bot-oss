@@ -471,6 +471,8 @@ class Remove(Base):
                 ("page.service", self.OLD + "EnvironmentFile=/x\n", "keys"),
                 ("omp-procedura-broker.service", self.OLD, "trading"),
                 ("fm-autoclear.timer", GOOD_TIMER, "harness"),
+                ("old-name.service", self.OLD + "# Run the FIRSTMATE export\n", "harness"),
+                ("new-name.service", self.OLD + "# Run the Chief export\n", "harness"),
                 ("page2.service", self.OLD + "ExecStartPre=/usr/bin/psql -c 'drop table x'\n", "data"),
                 ("live.service", self.OLD.replace("tools/gone", "tools/live"), "trading"),  # a neutral name, a trading program
                 ("hidden.service", "[Service]\nWorkingDirectory=-%h/Github/tools/live\nExecStart=%h/.local/share/mise/shims/bun run\n", "trading"),

@@ -113,8 +113,8 @@ class Policy(unittest.TestCase):
             self.assertIn(f"window opens ({ETA})", text)
         self.assertIsNone(UB.start_refusal({"id": "g", "risk": "code"}, [], SAT))
         iso = P.press_refusal({"id": "iso", "n": "Needs an unsandboxed host run (--isolate off)"}, [], SAT)
-        self.assertEqual(P.page_text(iso), "⛔ needs unsandboxed host run: FIRSTMATE starts it after a check.")
-        self.assertEqual(P.endpoint_text(iso, "iso"), "needs unsandboxed host run: start it from FIRSTMATE after a check")
+        self.assertEqual(P.page_text(iso), "⛔ needs unsandboxed host run: Chief starts it after a check.")
+        self.assertEqual(P.endpoint_text(iso, "iso"), "needs unsandboxed host run: start it from Chief after a check")
 
     def test_page_start_block_refusal(self):
         c = {"id": "iso-card", "s": "planned", "n": "Needs an unsandboxed host run (--isolate off)"}
@@ -124,9 +124,9 @@ class Policy(unittest.TestCase):
         }
         traces = UB.build_traces(inp)
         t = traces["iso-card"]
-        self.assertEqual(t.get("startRefused"), "⛔ needs unsandboxed host run: FIRSTMATE starts it after a check.")
+        self.assertEqual(t.get("startRefused"), "⛔ needs unsandboxed host run: Chief starts it after a check.")
         self.assertFalse(UB.startable(t))
-        self.assertIn("⛔ needs unsandboxed host run: FIRSTMATE starts it after a check.", UB.start_block(t))
+        self.assertIn("⛔ needs unsandboxed host run: Chief starts it after a check.", UB.start_block(t))
         self.assertNotIn("▶️ Start it", UB.start_block(t))
 
     def test_same_tag_reading_as_autogrind(self):

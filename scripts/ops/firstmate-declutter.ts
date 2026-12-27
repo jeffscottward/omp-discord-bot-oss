@@ -10,7 +10,7 @@ import { pickDeletions, TTL_MS, type SweepMsg } from "../../src/channels/declutt
 const args = process.argv.slice(2);
 const opt = (k: string): string | undefined => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
 const apply = args.includes("--apply");
-if (apply) { console.error("firstmate-declutter: --apply refused: FIRSTMATE keeps every message (card fm-no-deletes-all)"); process.exit(2); }
+if (apply) { console.error("firstmate-declutter: --apply refused: Chief keeps every message (card fm-no-deletes-all)"); process.exit(2); }
 const pages = Number(opt("--pages") ?? 20);
 const ttl = opt("--ttl-hours") !== undefined ? Number(opt("--ttl-hours")) * 3600_000 : TTL_MS;
 const report = opt("--report");
@@ -43,8 +43,8 @@ const byId = new Map(msgs.map((m) => [m.id, m]));
 const lines = del.map((d) => `- ${d.id} · ${d.kind} · ${new Date(byId.get(d.id)!.createdMs).toISOString().slice(0, 16)} · ${JSON.stringify(byId.get(d.id)!.content.replace(/^[\u2063\u200b\s]+/u, "").slice(0, 60))}`);
 const counts: Record<string, number> = {};
 for (const d of del) counts[d.kind] = (counts[d.kind] ?? 0) + 1;
-const head = `${apply ? "Deleting" : "Dry run:"} ${del.length} of ${msgs.length} FIRSTMATE messages · ${JSON.stringify(counts)}`;
-if (report) writeFileSync(report, `# FIRSTMATE declutter ${apply ? "apply" : "dry run"} ${new Date().toISOString()}\n\n${head}\n\n${lines.join("\n")}\n`);
+const head = `${apply ? "Deleting" : "Dry run:"} ${del.length} of ${msgs.length} Chief messages · ${JSON.stringify(counts)}`;
+if (report) writeFileSync(report, `# Chief declutter ${apply ? "apply" : "dry run"} ${new Date().toISOString()}\n\n${head}\n\n${lines.join("\n")}\n`);
 console.log(head);
 if (!apply) process.exit(0);
 let ok = 0;

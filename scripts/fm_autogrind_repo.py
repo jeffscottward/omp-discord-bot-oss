@@ -935,7 +935,7 @@ def card_rig_host(c, *, deps):
     parts "rig files: <first 3 paths>" and "ssh to the Mac (both hosts)". A card whose only sign is host=rig gets bare
     `rig`: fm-spawn then reads the card's own rigNeed, or routes it to Boat with a warning (card boat-override-guard).
     A boat-only card (owner "Boat servers ONLY", card boat-only-guard-and-watchdog) never gets one. Cards with a Mac
-    need or a read-only edit are skipped before a task is written (skip_reason); their Host line serves a FIRSTMATE
+    need or a read-only edit are skipped before a task is written (skip_reason); their Host line serves a Chief
     start outside the sandbox."""
     if getattr(deps, "fm_boat", fm_boat).card_boat_only(c):
         return None
@@ -1017,7 +1017,7 @@ def write_task_from_card(c, *, deps):
                  "targets in place on omarchy-rig (files it only cites as sources stay as they are), with a backup next "
                  "to each changed file first (`<file>.bak-<YYYYMMDD>`). The folder the job starts in is only a start "
                  "folder: commit nothing there.",
-                 "3. When the card says both hosts or the Mac: that needs a run outside the job sandbox (FIRSTMATE: "
+                 "3. When the card says both hosts or the Mac: that needs a run outside the job sandbox (Chief: "
                  "fm-spawn --isolate off; a sandboxed job writes a blocked receipt instead). There: verify the host first "
                  "(`ssh omarchy-mac hostname`), back up and make the same change, adapted to that machine.",
                  "4. Anything that needs an owner decision or access the rig lacks: one ```ask block in this job's "

@@ -1,6 +1,6 @@
 """Shared bullet-list formatter for watcher and bot status notifications (card bot-status-msg-bullet-links).
 
-Owner decision 2026-12-01 (FIRSTMATE message 1450000001241513984): status messages must format
+Owner decision 2026-12-01 (Chief message 1450000001241513984): status messages must format
 as a clean bullet list of clickable links (Discord job channel, concise ⚓ [Card ↗](<url>) link,
 optional PR/MR link, and concise reason) with zero duplicate raw card slugs or `⚓ item:` tokens.
 """
@@ -36,7 +36,7 @@ def is_snowflake(val: Any) -> bool:
 
 
 def dashboard_base_url(cfg_path: str | None = None) -> str:
-    """Return normalized FIRSTMATE dashboard base URL (trailing '/'), or '' if unconfigured."""
+    """Return normalized Chief dashboard base URL (trailing '/'), or '' if unconfigured."""
     if cfg_path is None and "FM_DASHBOARD_URL" in os.environ:
         raw = str(os.environ.get("FM_DASHBOARD_URL") or "").strip()
     else:

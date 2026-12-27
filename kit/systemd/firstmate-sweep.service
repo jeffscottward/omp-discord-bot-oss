@@ -1,5 +1,5 @@
 [Unit]
-Description=FIRSTMATE in-progress sweep: one OMP session for idle tracker cards (idle.json from fm-autoclear R10)
+Description=Chief in-progress sweep: one OMP session for idle tracker cards (idle.json from fm-autoclear R10)
 
 [Service]
 Type=oneshot

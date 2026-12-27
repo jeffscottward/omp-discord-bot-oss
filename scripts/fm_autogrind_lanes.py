@@ -467,7 +467,7 @@ def sync_boat_billing_state(now, conf=None, *, dry_run=False, billing=None, deps
     return res
 
 def clear_auto_boat_off(now, conf=None, quota=None, probe=None, billing=None, *, deps):
-    """Remove boat.off after its until time, only when an auto pause wrote it (FIRSTMATE's own flags stay).
+    """Remove boat.off after its until time, only when an auto pause wrote it (Chief's own flags stay).
     The log names the token, so a fast-fail pause is not reported as a quota reset.
     Card agy-fleet-fallback (2026-11-25): a running auto-neon-quota flag is also cleared early when the Antigravity
     account pool (`quota`, default fm_agquota.fetch_pool) shows the neonModel group usable on some account; the

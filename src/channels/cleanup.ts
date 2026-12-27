@@ -82,7 +82,7 @@ export function percentile(values: number[], q: number): number {
  * Channels that are never touched (owner list 2026-10-18). Matched on the channel slug. "chief" counts only as the last
  * part ("👷‍♂️-chief") or in "chief-uncensored": a job channel such as "chief-rename" still closes when it is done.
  */
-export const PROTECTED = /firstmate|(?:^|[^a-z0-9])chief(?:-uncensored)?$|dashboard|alert|p2b|links|youtube|bake-?off|ibkr/i;
+export const PROTECTED = /firstmate|(?:^|[^a-z0-9])chief(?:-uncensored|-sweep)?$|dashboard|alert|p2b|links|youtube|bake-?off|ibkr/i;
 
 /** Long-lived helpers every idle omp keeps as children; anything else below omp is real work. */
 const HELPER = [
@@ -416,7 +416,7 @@ export function classify(a: {
   if (a.agentStatus === "working" || a.agentStatus === "blocked") return { kind: "unsure", reason: `agent is ${a.agentStatus}` };
   if (a.busy) return { kind: "unsure", reason: "a process still runs in the tab" };
   if (a.lastFromOwner) return { kind: "unsure", reason: "last message is from the owner (no reply)" };
-  if (a.openTrackerItem) return { kind: "unsure", reason: "FIRSTMATE tracker has an open item for it" };
+  if (a.openTrackerItem) return { kind: "unsure", reason: "Chief tracker has an open item for it" };
   if (!a.lastText.trim()) return { kind: "unsure", reason: "no readable final message" };
   if (asksOwner(a.lastText)) return { kind: "unsure", reason: "last message asks a question" };
   if (hasCaveat(a.lastText)) return { kind: "unsure", reason: "last message reports unfinished or unconfirmed work" };
@@ -1012,7 +1012,7 @@ export async function crossCheckUnsure(a: {
     tabId: a.tabId,
     texts: a.texts,
   });
-  if (tracker.anyOpen) return { kind: "unsure", reason: "FIRSTMATE tracker has an open item for it" };
+  if (tracker.anyOpen) return { kind: "unsure", reason: "Chief tracker has an open item for it" };
   if (a.branchLookupFailed) return { kind: "unsure", reason: "cross-check hold: branch PR/MR lookup failed" };
 
   const cardTexts = tracker.matched.flatMap(extractCardTexts);
@@ -1044,7 +1044,7 @@ export async function crossCheckUnsure(a: {
 
   if (a.verdict.kind === "finished") return a.verdict;
   if (tracker.allDone) {
-    return { kind: "finished", reason: "cross-check: all matching FIRSTMATE card(s) are done" };
+    return { kind: "finished", reason: "cross-check: all matching Chief card(s) are done" };
   }
 
   return a.verdict;

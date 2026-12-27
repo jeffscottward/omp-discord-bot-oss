@@ -179,7 +179,7 @@ export async function forwardMasterQueueMessage(
       : rawText || (spoken ? `🎙️ ${spoken}` : "");
 
   const fm = await deps.getFirstmateChannel().catch((e: Error) => {
-    deps.log(`master-queue-forward: fetch FIRSTMATE failed: ${e.message}`);
+    deps.log(`master-queue-forward: fetch Chief failed: ${e.message}`);
     return null;
   });
   if (!fm) {
@@ -226,7 +226,7 @@ export async function forwardMasterQueueMessage(
   }
 
   deps.log(
-    `master-queue-forward: moved ${msg.id} from ${msg.channelId} (${msg.attachments.length} attachment(s), voice ${voiceAttachments.length}) → FIRSTMATE ${movedMsg.id}`,
+    `master-queue-forward: moved ${msg.id} from ${msg.channelId} (${msg.attachments.length} attachment(s), voice ${voiceAttachments.length}) → Chief ${movedMsg.id}`,
   );
 
   const repostedNonVoice = movedMsg.attachments

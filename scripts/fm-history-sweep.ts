@@ -18,7 +18,7 @@ import { isMasterBoard } from "../src/board/masterqueue.ts";
 import { loadQueueState } from "../src/board/queuestate.ts";
 
 // Card fm-no-deletes-all (owner 2026-11-22): "No more deleting at FIRSTMATE." --apply deletes FIRSTMATE messages, so it refuses before any copy, relink or ledger write.
-if (process.argv.includes("--apply")) { console.error("fm-history-sweep: --apply refused: FIRSTMATE keeps every message (card fm-no-deletes-all)"); process.exit(2); }
+if (process.argv.includes("--apply")) { console.error("fm-history-sweep: --apply refused: Chief keeps every message (card fm-no-deletes-all)"); process.exit(2); }
 const env = readFileSync(`${process.env.HOME}/.config/omp-discord/bot.env`, "utf8");
 const tok = env.match(/DISCORD_BOT_TOKEN=(.+)/)?.[1]?.trim().replace(/^["']|["']$/g, "");
 const AUTH = `Bot ${tok}`;

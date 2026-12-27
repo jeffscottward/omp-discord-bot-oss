@@ -163,7 +163,7 @@ def _add_file(path: str, models: dict, budget: dict) -> dict:
 def _names_card(path: str, card: str) -> bool:
     """True when one of the first user messages of a transcript is a job prompt for the card: it holds
     `Card: <id>` (fm-spawn, Boat worker) or `fm receipt <id>` (every job prompt names its receipt). A passing mention
-    of the id (FIRSTMATE chat) does not count."""
+    of the id (Chief chat) does not count."""
     pat = re.compile(r"(?:Card:\s*|fm receipt\s+)" + re.escape(card) + ID_END)
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
@@ -206,7 +206,7 @@ def _top(path: str | None) -> str | None:
 
 def _roots(main: str | None) -> list:
     """Session roots to search: the root of `main` (when given; a subagent transcript counts as its top-level
-    transcript) and the job root. A FIRSTMATE bot run keeps its transcript under another root
+    transcript) and the job root. A Chief bot run keeps its transcript under another root
     (~/.local/share/omp-discord-bot/sessions), so the job root is always added."""
     main = _top(main)
     out = []
@@ -296,7 +296,7 @@ def usage_payload(main: str, card: str, now_ms: int | None = None, since_ms: int
 
 def job_payload(main: str, card: str, now_ms: int | None = None, since_ms: int | None = None):
     """(payload, note). Only a transcript whose first user messages are a job prompt for this card counts, so
-    FIRSTMATE writing a receipt for a card never books its own tokens on it. When the current transcript is no job
+    Chief writing a receipt for a card never books its own tokens on it. When the current transcript is no job
     prompt, the newest job transcript of the card (a run in another folder) becomes the main transcript."""
     budget = _new_budget()
     hint = main  # its root is searched even when the file is gone

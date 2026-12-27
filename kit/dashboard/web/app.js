@@ -439,7 +439,7 @@ function parkTrace(i) {
   else if (g && g.candidate !== false) start = "🤖 autogrind starts it when a slot is free";
   else if (by.length) start = "▶️ starts when " + by.join(", ") + " is done";
   else if (isGate(i)) start = "⏸️ gate card: cards wait behind it";
-  else if (isoOff) start = "FIRSTMATE starts it outside the sandbox: fm-spawn --isolate service-deploy|off";
+  else if (isoOff) start = "Chief starts it outside the sandbox: fm-spawn --isolate service-deploy|off";
   else if (idle) start = "🔧 no live job: fm set " + (i.id || i._id) + " planned lets autogrind restart it";
   else start = "❔ not an autogrind candidate";
   return {why, start, owner: !!owner, errand: !isMsgUrl(i.q) ? String(i.action || "").trim() : "", q: isMsgUrl(i.q) ? i.q : null, place: [i.repo ? "📁 " + String(i.repo).replace(/^\/home\/[^/]+/, "~") : "", i.host ? "🖥️ " + i.host : ""].filter(Boolean).join(" · ")};
@@ -589,7 +589,7 @@ function card(i) {
   if (i._roots && i._roots.length) {
     const tr = el("div", "chips track"); const T = {owner: "⛔ Blocked by you", bot: "⏳ Blocked by bot work", external: "🌐 Waiting on outside", unknown: "❔ Blocker unclear"};
     // Owner 2026-10-31 (card dashboard-autoflow): an "unclear" root says what fm-audit does about it.
-    const lbl = r => r.cls !== "unknown" ? T[r.cls] : r.item && AUD.flow[r.item._id] ? "▶️ Blocker restarted by the auditor" : r.item && r.item.s === "backlog" && isGate(r.item) ? "⏸️ Held by a gate card" : r.item && (r.item.s === "planned" || r.item.s === "backlog") ? "🗃️ Waits on a parked card" : AUD.owner[i._id] ? "❔ Blocker unclear (question for you in FIRSTMATE)" : T.unknown;
+    const lbl = r => r.cls !== "unknown" ? T[r.cls] : r.item && AUD.flow[r.item._id] ? "▶️ Blocker restarted by the auditor" : r.item && r.item.s === "backlog" && isGate(r.item) ? "⏸️ Held by a gate card" : r.item && (r.item.s === "planned" || r.item.s === "backlog") ? "🗃️ Waits on a parked card" : AUD.owner[i._id] ? "❔ Blocker unclear (question for you in Chief)" : T.unknown;
     i._roots.forEach(r => { const x = el(r.item ? "button" : "span", "chip" + (r.cls === "owner" ? " needc" : r.cls === "bot" || (r.item && AUD.flow[r.item._id]) ? " job" : ""), lbl(r) + ": " + r.chain.join(" ← ")); if (r.item) { x.type = "button"; x.dataset.jump = r.item._id; } x.title = "Root: " + r.name; tr.append(x); });
     c.append(tr);
   }

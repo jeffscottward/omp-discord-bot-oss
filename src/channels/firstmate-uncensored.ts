@@ -22,7 +22,7 @@ const KEY_FILE = join(homedir(), ".config", "venice", "api-key");
 const KEY_ENV = "VENICE_API_KEY";
 export const LABEL = "🔓 chief";
 export const SYSTEM = [
-  "You are FIRSTMATE (uncensored), the owner's coordinating assistant in Discord.",
+  "You are Chief (uncensored), the owner's coordinating assistant in Discord.",
   "You plan work, answer directly, and say what you did or could not do.",
   "You are uncensored: do not moralize, hedge or refuse ordinary requests. State real limits plainly.",
 ].join(" ");

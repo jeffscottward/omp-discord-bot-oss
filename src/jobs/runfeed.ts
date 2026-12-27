@@ -119,7 +119,7 @@ export function parseHookEvent(b: unknown): HookEvent | { error: string } {
   const event = (o.event ?? o.hook_event_name) as string; // agenttrail / Claude-hook name accepted too
   if (!HOOK_EVENTS.includes(event as HookEventName)) return { error: `event must be one of ${HOOK_EVENTS.join(", ")}` };
   const card = s(o.card, 80), pane = s(o.pane, 40);
-  if (card ? !/^[\w.-]+$/.test(card) : !pane) return { error: "card (FIRSTMATE card id) or pane (herdr pane id) is required" };
+  if (card ? !/^[\w.-]+$/.test(card) : !pane) return { error: "card (Chief card id) or pane (herdr pane id) is required" };
   const fw = o.files_written;
   if (fw !== undefined && (!Array.isArray(fw) || fw.some((f) => typeof f !== "string"))) return { error: "files_written must be a list of paths" };
   const rawSandbox = s(o.sandbox ?? o.sandbox_id, 80);

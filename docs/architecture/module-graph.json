@@ -177,6 +177,10 @@
       "lines": 548
     },
     {
+      "path": "src/main/card-ask.ts",
+      "lines": 548
+    },
+    {
       "path": "src/format/links.ts",
       "lines": 546
     },
@@ -187,10 +191,6 @@
     {
       "path": "src/machines/run-turn.machine.ts",
       "lines": 538
-    },
-    {
-      "path": "src/main/card-ask.ts",
-      "lines": 534
     },
     {
       "path": "src/ask/askgate.ts",
@@ -216,7 +216,7 @@
     },
     "src/board": {
       "modules": 26,
-      "lines": 9819
+      "lines": 9866
     },
     "src/channels": {
       "modules": 13,
@@ -240,7 +240,7 @@
     },
     "src/main": {
       "modules": 11,
-      "lines": 2824
+      "lines": 2836
     },
     "src/mirror": {
       "modules": 12,
@@ -1090,7 +1090,7 @@
     {
       "path": "src/board/ownersteps.ts",
       "cluster": "src/board",
-      "lines": 111,
+      "lines": 158,
       "imports": [
         "src/board/needsyou.ts"
       ],
@@ -2457,7 +2457,7 @@
     {
       "path": "src/main/card-ask.ts",
       "cluster": "src/main",
-      "lines": 534,
+      "lines": 548,
       "imports": [
         "src/ask/ask.ts",
         "src/http.ts",
@@ -2491,7 +2491,7 @@
     {
       "path": "src/main/owner-questions.ts",
       "cluster": "src/main",
-      "lines": 283,
+      "lines": 281,
       "imports": [
         "src/ask/ask.ts",
         "src/ask/askgate.ts",
@@ -7414,11 +7414,11 @@
       "scripts",
       "kit/bin"
     ],
-    "moduleCount": 83,
-    "totalLines": 73765,
-    "edgeCount": 192,
-    "topLevelEdgeCount": 138,
-    "lazyEdgeCount": 54,
+    "moduleCount": 84,
+    "totalLines": 74253,
+    "edgeCount": 199,
+    "topLevelEdgeCount": 143,
+    "lazyEdgeCount": 56,
     "topLevelCycles": [],
     "lazyCycles": [
       [
@@ -7440,7 +7440,7 @@
     "monolithsOver500": [
       {
         "path": "scripts/fm_boat.py",
-        "lines": 5452
+        "lines": 5470
       },
       {
         "path": "scripts/fm_isolate.py",
@@ -7456,7 +7456,7 @@
       },
       {
         "path": "scripts/fm-boat-worker",
-        "lines": 2215
+        "lines": 2219
       },
       {
         "path": "scripts/fm_push_broker.py",
@@ -7464,7 +7464,7 @@
       },
       {
         "path": "scripts/fm_missing_repo.py",
-        "lines": 2176
+        "lines": 2179
       },
       {
         "path": "kit/bin/fm-stallheal",
@@ -7504,15 +7504,19 @@
       },
       {
         "path": "scripts/fm-audit",
-        "lines": 1472
+        "lines": 1494
       },
       {
         "path": "scripts/fm_autogrind_rules.py",
-        "lines": 1397
+        "lines": 1401
       },
       {
         "path": "kit/bin/fm_orphans.py",
-        "lines": 1382
+        "lines": 1385
+      },
+      {
+        "path": "scripts/fm_gates.py",
+        "lines": 1364
       },
       {
         "path": "scripts/fm_autogrind_repo.py",
@@ -7527,20 +7531,16 @@
         "lines": 1218
       },
       {
-        "path": "scripts/fm_gates.py",
-        "lines": 1211
-      },
-      {
         "path": "scripts/fm_repo_route.py",
         "lines": 1137
       },
       {
-        "path": "scripts/fm_boat_gitlab.py",
-        "lines": 1024
+        "path": "scripts/fm_releasable.py",
+        "lines": 1129
       },
       {
-        "path": "scripts/fm_releasable.py",
-        "lines": 973
+        "path": "scripts/fm_boat_gitlab.py",
+        "lines": 1024
       },
       {
         "path": "scripts/fm_autogrind_pickup.py",
@@ -7575,12 +7575,12 @@
         "lines": 792
       },
       {
-        "path": "scripts/fm_spawn_git.py",
-        "lines": 759
+        "path": "kit/bin/auth-pane",
+        "lines": 776
       },
       {
-        "path": "kit/bin/auth-pane",
-        "lines": 750
+        "path": "scripts/fm_spawn_git.py",
+        "lines": 774
       },
       {
         "path": "scripts/fm_autogrind_stale.py",

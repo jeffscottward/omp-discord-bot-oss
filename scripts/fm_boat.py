@@ -109,18 +109,19 @@ DEFAULT_TTL = int(os.environ.get("FM_BOAT_TTL") or "14400")
 
 # Verified Boat environments (from `boat env list`):
 # - omp-public   -> owner/vertex-research-public
-# - omp-exampleorg -> ExampleOrgAI/example-org-os
+# - omp-exampleorg -> ExampleOrgAltAI/example-org-os and ExampleOrgAltAI/docs
 DEFAULT_ENV_MAP: dict[str, str] = {
     "owner/vertex-research-public": "omp-public",
     "vertex-research-public": "omp-public",
-    "ExampleOrgAI/example-org-os": "omp-exampleorg",
+    "ExampleOrgAltAI/example-org-os": "omp-exampleorg",
+    "ExampleOrgAltAI/docs": "omp-exampleorg",
     "example-org-os": "omp-exampleorg",
     "example-org/os": "omp-exampleorg",
 }
 
 DEFAULT_REPO_SPECS: dict[str, tuple[str, str]] = {
     "omp-public": ("owner/vertex-research-public", "vertex/rebuild-darkfactory-20260921"),
-    "omp-exampleorg": ("ExampleOrgAI/example-org-os", "main"),
+    "omp-exampleorg": ("ExampleOrgAltAI/example-org-os", "main"),
 }
 
 # Card boat-default-routing (owner 2026-11-25, https://discord.com/channels/1450000000012582912/1450000000029360128/1450000001094713344):
@@ -134,7 +135,9 @@ GENERIC_FALLBACK_GH_ENV = "omp-public"
 GENERIC_ENV_ALLOW_OWNERS = frozenset({"owner"})
 # Private-org repos never go to the generic env: they need their own scoped env (Example Org code is never public and
 # never shares a credential with other repos).
-GENERIC_ENV_DENY_OWNERS = frozenset({"exampleorgai"})
+# The GitHub org ExampleOrgAI is ExampleOrgAltAI since 2026-12-11. The old name is free for anyone to register, so no map
+# entry may use it (card boat-exampleorg-stale-gitlab).
+GENERIC_ENV_DENY_OWNERS = frozenset({"exampleorgaltai", "exampleorgai"})
 # Local parent/basename keys in DEFAULT_ENV_MAP that are not GitHub owner/repo slugs.
 NON_GITHUB_LOCAL_ENV_KEYS = frozenset({"example-org/os"})
 _GH_OWNER_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -185,9 +188,9 @@ _ORPHAN_PR_GH_HEADER_RE = re.compile(
 )
 ORPHAN_GITLAB_GATED_GH_LOCAL_REASON = "orphan-pr-* GitHub PR on GitLab-gated repo requires local rig"
 _RIG_GITLAB_REMOTE_EXTRA_RE = re.compile(
-    r"^(?:gitlab-rig:|ssh://git@(?:127\.0\.0\.1|localhost|gitlab-rig)(?::\d+)?/|"
-    r"https?://(?:127\.0\.0\.1|localhost):\d+/|"
-    r"https?://(?:omarchy-rig[\w.-]*(?::\d+)?|[A-Za-z0-9.-]+\.ts\.net:8446)/)"
+    r"^(?:(?:git@)?gitlab-rig:|ssh://git@(?:127\.0\.0\.1|localhost|gitlab-rig|omarchy-rig[\w.-]*)(?::\d+)?/|"
+    r"https?://(?:[^@/\s]+@)?(?:(?:127\.0\.0\.1|localhost):\d+|"
+    r"omarchy-rig[\w.-]*(?::\d+)?|[A-Za-z0-9.-]+\.ts\.net:8446)/)"
     r"([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+?)(?:\.git)?/?$",
     re.I,
 )
@@ -461,13 +464,12 @@ def _rig_gitlab_path_any(remote_url: str | None) -> str | None:
 
 
 def _is_own_github_slug(slug: str) -> bool:
-    """True when owner/repo belongs to a controlled GitHub owner (mirrors fm_orphans.own_repo)."""
-    owners = {
-        o.strip().lower()
-        for o in (os.environ.get("FM_PR_OWNERS") or "owner,ExampleOrgAI").split(",")
-        if o.strip()
-    }
-    return slug.split("/", 1)[0].lower() in owners
+    """True when owner/repo belongs to a controlled GitHub owner (same rule as fm_orphans.own_repo)."""
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import fm_pr_owners  # noqa: PLC0415  shared with the PR tools (card gr-org-rename-pr-tools)
+
+    return fm_pr_owners.own_repo(slug)
 
 
 def _norm_gh_pr_url(url: str | None) -> str | None:
@@ -1969,6 +1971,20 @@ GITLAB_TUNNEL_FLAG = os.path.join(STATE, "boat-gitlab.on")
 # Owner pick 2026-11-27 (https://discord.com/channels/1450000000012582912/1450000001161822208/1450000001166016512):
 # Example Org GitLab repos get their own Boat env (no GitHub, secrets or Boat CLI credentials injected), never `base`.
 EXAMPLEORG_GITLAB_ENV = os.environ.get("FM_BOAT_EXAMPLEORG_GITLAB_ENV", "omp-exampleorg-gl")
+# Card boat-exampleorg-stale-gitlab: rig GitLab projects that are only a copy of a GitHub repo (work merges on GitHub).
+# No job starts from them: one got code that was 923 commits old. scripts/gitlab-github-ff-sync keeps them current.
+# Keys: GitLab path in lowercase. The GitLab group keeps the old spelling.
+GITLAB_COPIES = {
+    "exampleorgai/example-org-os": "ExampleOrgAltAI/example-org-os",
+    "exampleorgai/docs": "ExampleOrgAltAI/docs",
+}
+
+
+def gitlab_copy_source(remote_url: str | None) -> str | None:
+    """GitHub owner/repo to use instead when a remote is one of GITLAB_COPIES (any rig GitLab address), else None."""
+    return GITLAB_COPIES.get((_rig_gitlab_path_any(remote_url) or "").lower())
+
+
 _EXAMPLEORG_RE = re.compile(r"example-?org|exampleorg", re.I)
 
 
@@ -2088,9 +2104,8 @@ def github_slug_refusal_reason(
     if owner in GENERIC_ENV_DENY_OWNERS:
         if env_name is None or env_name == g_env or env_name == "base":
             return f"{s}: private org needs its own Boat env"
-        if _env_dedicated_owners(env_name, exact_map) == {owner}:
-            return None
-        return f"{s}: private org cannot use Boat env {env_name}"
+        # Its own env is not enough: the org also has archived projects, so each repo needs a map entry.
+        return f"{s}: private org repo is not mapped to Boat env {env_name}"
     return f"{s}: third-party upstream GitHub repo (owner {owner_raw} not in Boat allowlist)"
 
 
@@ -2250,6 +2265,9 @@ def _explain_boat_route(m, cwd, *, repo_remote, env_map, off_flag, card, card_id
     )
     if why:
         return None, why
+    source = gitlab_copy_source(_remote())
+    if source:
+        return None, f"origin is only a GitLab copy; start the job in a checkout whose origin is GitHub {source}"
     # Example Org rig-GitLab repos: only their own env, before any name map or explicit env (review 2026-11-27).
     gr_remote = _remote()
     gr_gl = gitlab_rig_path_from_remote(gr_remote)

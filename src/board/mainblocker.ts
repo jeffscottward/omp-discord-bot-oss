@@ -198,7 +198,7 @@ export function findBlockers(d: BlockerData): Blocker[] {
     const id = q.card ?? `queue:${q.id ?? q.label ?? "?"}`;
     const at = num(q.tsMs) || now;
     queuedCards.add(id);
-    const stack = jobStack(q.stack); // card firstmate-stack-no-jobs: never a FIRSTMATE queue
+    const stack = jobStack(q.stack); // card firstmate-stack-no-jobs: never a Chief queue
     const ws = q.workspace ?? (v?.tabCapped.length === 1 ? v.tabCapped[0] : undefined);
     if (v?.paused) add("cap:paused", "Agent work paused (fm-spawn starts no queued job)", queueLink, id, at);
     else if (v?.claimWait.includes(q.label ?? "")) add("cap:claims", "Claims held by other jobs (queued jobs wait)", queueLink, id, at);

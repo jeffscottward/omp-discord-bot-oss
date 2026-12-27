@@ -581,7 +581,7 @@ def run(args):
     ready |= {c["id"] for c in cards if c.get("s") == "running" and not STOPNOTE.search(str(c.get("n") or ""))}
     kick_host_steps([c for c in cards if c["id"] in ready], args.dry_run)
     # Card autogrind-missing-repo-ask (owner 2026-12-04): never leave a missing-repo card floating.
-    # Search local + GitHub (user + ExampleOrgAI) + local GitLab, post an owner ask menu with create-new private repo,
+    # Search local + GitHub (user + ExampleOrgAltAI) + local GitLab, post an owner ask menu with create-new private repo,
     # link q + waiting so it surfaces in Needs you, and keep re-prompting whenever the menu closes/expires unresolved.
     mr_handled_ids = set()
     try:

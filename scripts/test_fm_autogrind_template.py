@@ -8,6 +8,7 @@ import tempfile
 import unittest
 
 import fm_autogrind_template as T
+from fm_autogrind_text import RELEASE_NOTE
 from test_fm_autogrind_matcher import AG, CLEAN_TASK, skip
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -47,6 +48,19 @@ class TemplateTextTests(unittest.TestCase):
         for line in sorted(T.TEMPLATE_LINES):
             for text in (line, line.replace("<card-id>", CID), line.replace("<card-id>", CID).replace("<card>", CID), line + "  "):
                 self.assertEqual(self.held(text), (None, ""), text)
+
+    def test_lines_from_before_the_chief_rename_are_still_cut(self):
+        if not RISK_LINE:
+            self.skipTest("public export: no reviewed copy")
+        risk = [s for s in T.TEMPLATE_LINES if s.startswith("- Risk (card fm-stuck-states-forensic):")]
+        self.assertEqual({n for n in ("FIRSTMATE sets", "Chief sets") for s in risk if n in s}, {"FIRSTMATE sets", "Chief sets"})
+        for old in (s for s in T.TEMPLATE_LINES if "FIRSTMATE" in s):
+            self.assertIn(old.replace("FIRSTMATE", "Chief"), T.TEMPLATE_LINES)
+            self.assertEqual(self.held(old), (None, ""), old)
+
+    def test_release_note_accepts_both_names(self):
+        for name, want in (("owner", True), ("FIRSTMATE", True), ("Chief", True), ("chiefly a bot", False)):
+            self.assertEqual(bool(RELEASE_NOTE.search(f"Released by {name} 12-27")), want, name)
 
     def test_whole_template_does_not_hold(self):
         for path in FILES:

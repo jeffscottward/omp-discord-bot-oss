@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fm-audit: every-minute FIRSTMATE dashboard auditor (owner 2026-10-31, card dashboard-autoflow).
+"""fm-audit: every-minute Chief dashboard auditor (owner 2026-10-31, card dashboard-autoflow).
 
 Runs as a step of fm-tick.timer (after fm-autoclear). Finds cards in a bad state and fixes them, so the owner does
 not have to watch the dashboard. Usage: fm-audit [--dry-run] [--report] [--test]
@@ -18,11 +18,13 @@ Findings:
  F4 needs-check   partial card flagged "needs check" (job ended/stopped/silent without a receipt) and no job -> flow
                   at once (fm-autoclear R10 would wait 2 h).
  F5 unclear       partial/blocked card whose blocker chain ends at a parked (planned/backlog) card, a missing card
-                  or a loop (a held card counts as the owner's step) -> ✍️ Needs you: ONE ask menu in FIRSTMATE for all new ones (max 5),
+                  or a loop (a held card counts as the owner's step) -> ✍️ Needs you: ONE ask menu in Chief for all new ones (max 5),
                   card q = its menu, state waiting with an action. fm-needs-ntfy sends the ntfy push.
  F7 retry-cap     F4 card whose receipt says failed: the same cause (receipt summary, digits dropped) flows at most
                   MAX_FAIL_TRIES (2) times (owner 2026-11-07, card heal-failed-finished); then -> ✍️ Needs you: state
                   waiting with an action naming the cause. Counter: state.json failTries {card: {cause: n}}.
+ F9 rig-approved  card held only for rig access that the owner already allowed (fm-autogrind's ledger
+                  autogrind-releasable.json: approvedUrl) -> flow; the sweep starts it outside the sandbox, once per yes.
  F6 answered      partial card the owner answered (📨 queued) more than 30 min ago and still no job -> flow.
 Boot gate (card fm-boot-gate, 2026-11-02): a card whose `bootGate` field equals the current boot id
 (/proc/sys/kernel/random/boot_id; `fm field <id> bootGate now`) waits for the next reboot: no finding, never in `flow`,
@@ -51,6 +53,7 @@ if os.path.isdir(_KIT_BIN) and _KIT_BIN not in sys.path:
     sys.path.append(_KIT_BIN)
 import fm_decisions  # noqa: E402  fit: note caps never cut mid-word (card ask-question-truncation)
 import fm_gates  # noqa: E402  one meaning for until/window (card fm-stuck-states-forensic)
+import fm_releasable  # noqa: E402  the owner's yes to a rig step (card gate-menu-rig-wording)
 import fm_retarget  # noqa: E402  hold blockedBy unblock for active orphan-pr-* / pending Boat MR (card autoclear-boat-mr-retarget-race)
 import fm_steps  # noqa: E402  canonical /post menu-URL extraction (card ux-audit-c)
 
@@ -76,6 +79,7 @@ AUTOGRIND_ASK = re.compile(r"\[autogrind: (retry cap|skip rule held it|releasabl
 AUTOGRIND_ACTION = re.compile(r"Answer the autogrind (?:(?:retry|skip|releasable-card) (?:question|menu)|safety check)")  # the ask's --action (fm-autogrind ask_skipheal / ask_releasable)
 AUTOGRIND_ANSWER = re.compile(r"📨 answered[^:]*(?::\d\d)?:\s*(Try once more|Park it in backlog|Drop the card|Clear check: start it|Mistake: start it|"
                               r"Real: keep it parked|Release: start it|Keep it parked|Start in |Start repoless)")  # skip-heal / releasable menu labels
+APPROVED_FRESH_S = 15 * 60  # an approved rig step in fm-autogrind's ledger, which writes it again on each run (5 min)
 RECENT_S = 10 * 60         # pane activity / beat this recent = a job works on it
 SWEEP_GAP_S = 20 * 60      # minimum time between two sweeps started by fm-audit
 RESWEEP_S = 6 * 3600       # a card is sent to a sweep again only after this
@@ -87,6 +91,12 @@ STALE_RUN_S = 300
 NEEDS_CHECK = re.compile(r"needs check", re.I)
 TRANS_CHECK_RE = re.compile(r"🔧\s*Needs a check:|\[(?:needs check|blocker done|job ended|job stopped)", re.I)
 CI_WAIT_RE = re.compile(r"waiting on CI", re.I)
+
+
+def approved_s(entry):
+    """Epoch seconds of `approvedMs` in a ledger entry of fm-autogrind, 0 when it is no number."""
+    ms = entry.get("approvedMs")
+    return ms / 1000 if isinstance(ms, (int, float)) else 0
 
 
 def is_transient_blocked_card(it, ctx):
@@ -638,6 +648,18 @@ def audit(items, ctx):
                 "fleet-auth-hold", cause=fa["sig"], fleet_key=fa["key"], fleet_scope=fa["scope"],
                 fleet_sig=fa["sig"], fleet_count=fa["count"], fleet_cards=list(fa["cards"]))
             continue
+        # Card gate-menu-rig-wording: the owner already allowed this rig step (fm-autogrind found his answer; read again here,
+        # so a later no counts at once), and no sandboxed start can do it. The sweep starts it; no second menu.
+        ok = (ctx.get("skipheal") or {}).get(iid) or {}
+        if ok.get("approvedUrl") and 0 <= now - approved_s(ok) < APPROVED_FRESH_S \
+                and s in ("partial", "planned", "backlog") and not all_open_bb and not rec_until_active and not working(iid) and quiet \
+                and not it.get("q") and not it.get("action"):
+            holds_ok = [g for g in ok["holds"] if isinstance(g, dict)] if isinstance(ok.get("holds"), list) else []
+            url = fm_releasable.host_approval(it, holds_ok) if holds_ok else ""
+            if url:
+                add(it, "rig-approved", f"the owner allowed one start outside the sandbox: {url}. Read that answer, do only the step it names, "
+                    "and start the job with `fm-spawn --isolate off` (also with --queue) and a label without 🤖", "flow")
+                continue
         if s in ("partial", "planned", "blocked") and refs and not all_open_bb and not rec_until_active and not working(iid) and quiet and not owner_step:
             if s != "planned" or fix == "flow":  # a planned card with a task file is fm-autogrind's already
                 eff_fix = "flow" if s == "planned" else fix
@@ -740,7 +762,7 @@ def group_key(f):
 
 
 def decided(fs, by):
-    """FIRSTMATE or the owner already decided this blocker: a card note marker, or the blocker sits in backlog."""
+    """Chief or the owner already decided this blocker: a card note marker, or the blocker sits in backlog."""
     root = by.get(fs[0].get("root") or "", {})
     if root.get("s") == "backlog":
         return True
@@ -791,7 +813,7 @@ def ask_text(fs):
 
 def ask_card(fs, by):
     """Card whose job channel (or stack thread) gets the menu: the first of [blocker, waiting cards] with a `job` or
-    `stack` field; the bot can route only those. None: no route, so the menu is not posted (never the full menu in FIRSTMATE)."""
+    `stack` field; the bot can route only those. None: no route, so the menu is not posted (never the full menu in Chief)."""
     for c in [fs[0].get("root"), *(f["id"] for f in fs)]:
         x = by.get(c) if c else None
         if x and (x.get("job") or x.get("stack")):
@@ -857,8 +879,8 @@ def firstmate_channel():
 
 
 def post(text, card=""):
-    """Target FIRSTMATE with `card`: the bot reroutes an ask to that card's job channel (or stack thread)
-    and leaves only a one-line link in FIRSTMATE (card fm-asks-in-job-channels)."""
+    """Target Chief with `card`: the bot reroutes an ask to that card's job channel (or stack thread)
+    and leaves only a one-line link in Chief (card fm-asks-in-job-channels)."""
     ch = firstmate_channel()
     if not ch:
         raise RuntimeError("no firstmateChannelId in ~/.config/omp-discord/config.json")
@@ -1043,7 +1065,7 @@ def report(found, items):
 
 
 def fleet_auth_ask(group, dry, post_fn=None, asked=None):
-    """Post ONE consolidated FIRSTMATE ask menu when the fleet-auth circuit breaker trips. Returns (ok, err)."""
+    """Post ONE consolidated Chief ask menu when the fleet-auth circuit breaker trips. Returns (ok, err)."""
     post_fn = post_fn or post
     key = group["key"]
     asked = {} if asked is None else asked
@@ -1141,7 +1163,7 @@ def post_asks(fs, st, asked, by, now, dry, post_fn=None, fm_fn=None):
     text, card, key = ask_text(fs), ask_card(fs, by), group_key(fs[0])
     ids = ", ".join(f["id"] for f in fs)
     if not card:
-        log(f"F5 {ids}: no card with a job or stack to route the question; not posted (FIRSTMATE decides)", dry)
+        log(f"F5 {ids}: no card with a job or stack to route the question; not posted (Chief decides)", dry)
         return []
     if dry:
         log(f"F5 would ask about blocker {fs[0].get('root') or '-'} for {ids} (card {card})", dry)
@@ -1403,9 +1425,9 @@ def main(dry, rep):
             write_json(OUT, out)
         if fresh_new and not first:
             fixes = {"flow": "sent to sweep", "partial+flow": "back to In progress + sweep", "unjob+flow": "job unlinked + sweep"}
-            txt = lambda f: fixes.get(f["fix"]) or ("asked you in FIRSTMATE" if f["id"] in got else "question queued")
+            txt = lambda f: fixes.get(f["fix"]) or ("asked you in Chief" if f["id"] in got else "question queued")
             summ = "Dashboard auditor: " + "; ".join(f"{f['id']} {f['kind']} -> {txt(f)}" for f in fresh_new[:6])
-            notify(summ, "Nothing to do unless a question is in FIRSTMATE; details: firstmate/audit.log on omarchy-rig", dry)
+            notify(summ, "Nothing to do unless a question is in Chief; details: firstmate/audit.log on omarchy-rig", dry)
         for f in new:
             st["alerted"][f["id"]] = now
         save_state(st)

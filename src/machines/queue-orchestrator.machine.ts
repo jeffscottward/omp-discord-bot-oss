@@ -285,7 +285,7 @@ export const queueOrchestratorMachine = setup({
               target: "ibkrYielding",
               guard: "isFirstmateMirrorKey",
               actions: "recordIbkrYield",
-              description: "Yield FIRSTMATE mirror queue while IBKR live session owns priority.",
+              description: "Yield Chief mirror queue while IBKR live session owns priority.",
             },
           },
         },
@@ -345,7 +345,7 @@ export const queueOrchestratorMachine = setup({
           tags: ["yielding"],
           meta: {
             description:
-              "Yielding non-FIRSTMATE non-trading queues while FIRSTMATE and trading turns retain priority for live IBKR automation.",
+              "Yielding non-Chief non-trading queues while Chief and trading turns retain priority for live IBKR automation.",
           },
           on: {
             IBKR_YIELD_END: {

@@ -32,7 +32,7 @@ export function appGuardDelete<T>(messageIds: Iterable<string>, fn: () => T): T 
 
 export class FirstmateDeleteBlocked extends Error {
   constructor(route: string) {
-    super(`fm-guard: FIRSTMATE delete blocked (${route})`);
+    super(`fm-guard: Chief delete blocked (${route})`);
   }
 }
 
@@ -55,7 +55,7 @@ export function guardRest(rest: { request: (o: { method: string; fullRoute: stri
   const orig = rest.request.bind(rest);
   rest.request = (o) => {
     if (fmDeleteBlocked(o.method, o.fullRoute, fmId)) {
-      log(`fm-guard: kept FIRSTMATE message (${o.method} ${o.fullRoute})`);
+      log(`fm-guard: kept Chief message (${o.method} ${o.fullRoute})`);
       return Promise.reject(new FirstmateDeleteBlocked(o.fullRoute));
     }
     return orig(o);

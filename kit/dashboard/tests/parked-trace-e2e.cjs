@@ -55,11 +55,11 @@ let fails = 0; const ok = (n, c, i) => { console.log((c ? "ok   " : "FAIL ") + n
     const t6 = await tr("nm");
     ok("owner gate with no menu and no action: warning stays", t6.includes("⚠️ owner step has no menu yet"), t6);
     const tIso = await tr("iso");
-    ok("isolate-off partial card: clear FIRSTMATE host-start trace (never not-a-candidate)",
-      tIso.includes("waits for host run outside sandbox") && tIso.includes("FIRSTMATE starts it outside the sandbox: fm-spawn --isolate service-deploy|off") && !tIso.includes("not an autogrind candidate"), tIso);
+    ok("isolate-off partial card: clear Chief host-start trace (never not-a-candidate)",
+      tIso.includes("waits for host run outside sandbox") && tIso.includes("Chief starts it outside the sandbox: fm-spawn --isolate service-deploy|off") && !tIso.includes("not an autogrind candidate"), tIso);
     const tIsoB = await tr("isob");
-    ok("isolate-off blocked card: clear FIRSTMATE host-start trace",
-      tIsoB.includes("FIRSTMATE starts it outside the sandbox: fm-spawn --isolate service-deploy|off") && !tIsoB.includes("not an autogrind candidate"), tIsoB);
+    ok("isolate-off blocked card: clear Chief host-start trace",
+      tIsoB.includes("Chief starts it outside the sandbox: fm-spawn --isolate service-deploy|off") && !tIsoB.includes("not an autogrind candidate"), tIsoB);
     const tTg = await tr("tg");
     ok("time-gated partial card: shows until gate + autogrind auto-resume",
       tTg.includes("waits until 2026-11-28T06:30:00-05:00") && tTg.includes("🤖 autogrind starts it when this clears") && !tTg.includes("not an autogrind candidate"), tTg);

@@ -1,5 +1,5 @@
 [Unit]
-Description=FIRSTMATE per-stack coordinator: claims, overlaps, waits (no LLM; card agent-coordination-protocol)
+Description=Chief per-stack coordinator: claims, overlaps, waits (no LLM; card agent-coordination-protocol)
 [Service]
 Type=oneshot
 Nice=10

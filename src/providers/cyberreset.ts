@@ -203,7 +203,7 @@ export async function resetFirstmate(d: ResetDeps): Promise<ResetResult> {
 /** The Discord notice after an automatic reset. */
 export function resetNotice(r: ResetResult): string {
   if (!r.ok) return `⚠️ Model refusal detected, but the automatic Chief reset did not run: ${r.reason}.`;
-  const pane = r.pane === "restarted" ? "fresh omp in the Herdr FIRSTMATE tab" : `Herdr pane not restarted (${r.reason})`;
+  const pane = r.pane === "restarted" ? "fresh omp in the Herdr Chief tab" : `Herdr pane not restarted (${r.reason})`;
   return [
     "🔄 **Model refusal detected → Chief reset automatically.**",
     `• Discord session archived (nothing deleted); ${pane}.`,

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""FIRSTMATE tracker CLI (rig). Small output so agents do not load the whole file.
+"""Chief tracker CLI (rig). Small output so agents do not load the whole file.
   fm find <keywords...> [--all] id | status | title for matching items (max 10; --all also searches items-archive-*.json)
   fm find [keywords...] --tag <tag> [--all]  only items with this theme tag (card fm-card-tags, owner 2026-11-05)
   fm tag <id> +x -y [z] [--from S[,S]]  add (+x or bare z) / remove (-y) theme tags: short slugs (a-z 0-9 -) that cut across
@@ -100,7 +100,7 @@ menu/Approve button (q) AND a non-empty `action` (concrete steps only the owner 
                                 safo-review-sha-gate; FM_REVIEW_GATE=0 = off). failed/blocked receipts may omit them.
                                 Owner 2026-10-28 (card decisions-to-firstmate): a done receipt is refused when its summary
                                 or an --evidence .md/.html file has an open "Decisions for you"/"Needs you"/"Owner decision"/
-                                "Open questions" section, unless --q links the ask menu (posted in the job channel; FIRSTMATE gets a link) or
+                                "Open questions" section, unless --q links the ask menu (posted in the job channel; Chief gets a link) or
                                 --decisions-none says nothing is open.
                                 worker-done receipt (Orca #3, 2026-10-19): writes receipts/<id>.json atomically
                                 {card, result, summary, evidence[], ts, pane, by[, verified, q, src, blockedBy]}. fm-autoclear applies
@@ -2152,7 +2152,7 @@ elif cmd == "field" and len([x for x in a if x != "--force"]) in (4, 6) and len(
         a[3] = "1"
     if a[2] == "boatOnly" and a[3] == "-" and os.environ.get("FM_ISOLATE_ACTIVE") == "1":
         # The owner's Boat-only rule: a sandboxed job (the job it holds back) never lifts it (review finding).
-        sys.exit("boatOnly is an owner rule: a sandboxed job cannot remove it; ask the owner (FIRSTMATE) instead")
+        sys.exit("boatOnly is an owner rule: a sandboxed job cannot remove it; ask the owner (Chief) instead")
     if a[2] == "boatMrPending":
         if os.environ.get("FM_ISOLATE_ACTIVE") == "1":
             sys.exit("boatMrPending is managed by fm-boat-worker: a sandboxed job cannot modify it")
@@ -2217,7 +2217,7 @@ elif cmd == "field" and len([x for x in a if x != "--force"]) in (4, 6) and len(
                 or (a[2] == "autostart" and a[3].strip().lower() in _yes
                     and str(it.get("risk") or "").strip().lower() == "ingest-install")):
             sys.exit(f"{a[1]}: a sandboxed job cannot release an ingest-install card (risk ingest-install + autostart); "
-                     "ask FIRSTMATE or the owner to set it (card fm-isolate-rig-ingest-profile)")
+                     "ask Chief or the owner to set it (card fm-isolate-rig-ingest-profile)")
         if a[2] == "risk":
             # Card fm-stuck-states-forensic: fm-autogrind trusts a declared risk, so an agent may not lower a dangerous
             # value (orders, arming, engine-deploy, ...) to a safe one; only an owner answer (--owner-answer) may.

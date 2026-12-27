@@ -87,11 +87,11 @@ function hierarchyDot(h: Hl): string {
     `  graph [bgcolor=${q(C.bg)}, rankdir=TB, ${FONT}, fontcolor=${q(C.text)}, label=${q(h.caption)}, labelloc=b, fontsize=20, pad=0.5, nodesep=0.25, ranksep=0.6, size="12.8,7.2!", ratio=fill];`,
     `  node [${FONT}, fontsize=13]; edge [${FONT}, fontsize=11, fontcolor=${q(C.dim)}];`,
     box("owner", "👤 Owner\n(one place to talk)", hot(1)),
-    box("fm", "👷 FIRSTMATE channel\n📋 Master queue board", hot(1)),
+    box("fm", "👷 Chief channel\n📋 Master queue board", hot(1)),
     `  subgraph cluster_router { label="🧭 Router (route filter)"; color=${q(hot(2))}; fontcolor=${q(C.text)}; style="rounded,dashed";`,
     box("rules", "rules\nprefix · reply · channel · card · keywords", hot(2)),
     box("judge", "JEV judge\n(ambiguous only, ≥ 0.6)", hot(2)),
-    box("fallback", "fallback\n→ FIRSTMATE general", hot(2)),
+    box("fallback", "fallback\n→ Chief general", hot(2)),
     "  }",
     `  owner -> fm [color=${q(hot(1))}, label="message"];`,
     `  fm -> rules [color=${q(hot(2))}, label="demux"];`,
@@ -133,20 +133,20 @@ const files = {
   stack: join(DOCS, "stack-chart.svg"),
   hierarchy: join(DOCS, "router-hierarchy.svg"),
 };
-dot(chartDot("router", routerMachine.config as Cfg, "FIRSTMATE Message Router (live XState v5: src/machines/router.machine.ts)"), files.chart, "svg");
+dot(chartDot("router", routerMachine.config as Cfg, "Chief Message Router (live XState v5: src/machines/router.machine.ts)"), files.chart, "svg");
 dot(chartDot("stack", stackMachine.config as Cfg, "One stack: serial queue"), files.stack, "svg");
-dot(hierarchyDot({ caption: "FIRSTMATE → router → stacks → jobs → reports up" }), files.hierarchy, "svg");
+dot(hierarchyDot({ caption: "Chief → router → stacks → jobs → reports up" }), files.hierarchy, "svg");
 
 if (video) {
   const frames = mkdtempSync(join(tmpdir(), "fmr-frames-"));
   const A = { color: C.hot, label: "⏳ queued" };
   const steps: Hl[] = [
-    { step: 1, caption: "1. The owner sends 3 messages to FIRSTMATE (the one place he talks)" },
+    { step: 1, caption: "1. The owner sends 3 messages to Chief (the one place he talks)" },
     { step: 2, caption: "2. The router checks rules first; only unclear messages go to the JEV judge" },
     { step: 3, caption: "3. Fan-out: copy trading check → trading, chart bug → vertex, podcast → kb", stacks: { trading: A, vertex: A, kb: A } },
     { step: 4, caption: "4. Three stacks run in parallel; each stack stays serial (one job at a time)", stacks: { trading: { color: C.accent, label: "⚙️ running" }, vertex: { color: C.accent, label: "⚙️ running" }, kb: { color: C.accent, label: "⚙️ running" } } },
     { step: 5, caption: "5. Fan-in: each stack reports up; router notes turn ✅ and the master queue board updates", stacks: { trading: { color: C.ok, label: "✅ done" }, vertex: { color: C.ok, label: "✅ done" }, kb: { color: C.bad, label: "❌ failed (isolated)" } } },
-    { step: 6, caption: "6. A failure stays in its stack: the other stacks and FIRSTMATE keep working", stacks: { trading: { color: C.ok, label: "✅ done" }, vertex: { color: C.ok, label: "✅ done" }, kb: { color: C.warn, label: "🔁 next job runs" } } },
+    { step: 6, caption: "6. A failure stays in its stack: the other stacks and Chief keep working", stacks: { trading: { color: C.ok, label: "✅ done" }, vertex: { color: C.ok, label: "✅ done" }, kb: { color: C.warn, label: "🔁 next job runs" } } },
   ];
   steps.forEach((h, i) => dot(hierarchyDot(h), join(frames, `f${i}.png`), "png"));
   // Same size for every frame (dot output can differ by a few pixels), then 2.2 s per frame with 0.5 s crossfades.

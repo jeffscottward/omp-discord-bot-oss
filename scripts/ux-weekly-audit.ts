@@ -51,10 +51,10 @@ export const GROUPS: Record<string, string> = {
 /** Explicit per-group judge rubric so ordinary owner domain/task questions stay "none". */
 export const GROUP_RUBRIC: Record<string, string> = {
   C: "Things not cleared: answered/finished cards, pointers, or alerts stayed stuck on Needs You, in the queue, or uncleared after the owner already acted.",
-  N: "Master-queue noise: unwanted spam, duplicate updates, excessive verbosity, wrong ordering, or clutter in the Master Queue / FIRSTMATE feed.",
+  N: "Master-queue noise: unwanted spam, duplicate updates, excessive verbosity, wrong ordering, or clutter in the Master Queue / Chief feed.",
   Q: "Questions not surfacing: the bot's own ask-menu, approval buttons, auth/OAuth prompt, secret-drop link, or Needs-You card failed to appear, got falsely dropped as 'Already answered', wrongly auto-decided a hard-gated owner question (such as a 🚨⚠️ agent-behavior-change/harness, trading, security, or deletion warning), or left the owner waiting for a bot prompt. NEVER use Q for ordinary questions the owner asks the bot (taxes, trading, code, reports, domains, tasks) or for prompts, confirmation popups, voice/TTS output, or login forms belonging to an external app or website being built or debugged.",
   CH: "Channels / threads: wrong Discord channel/thread lifecycle, missing job channel, unwanted archiving/deletion, or thread clutter.",
-  D: "Deploys that did not go live: a claimed fix, restart, or deploy of omp-discord-bot, the FIRSTMATE dashboard, or the installed fm/bot kit did not actually take effect on the live Discord bot/kit. NEVER use D for bugs, failed fixes, test failures, or model/config switches in another app or repo that a coding job is editing.",
+  D: "Deploys that did not go live: a claimed fix, restart, or deploy of omp-discord-bot, the Chief dashboard, or the installed fm/bot kit did not actually take effect on the live Discord bot/kit. NEVER use D for bugs, failed fixes, test failures, or model/config switches in another app or repo that a coding job is editing.",
   R: "Routing: a message or job was routed to the wrong stack, channel, repo, or machine.",
   F: "Stale forms / buttons: old/expired/broken buttons, secret-drop forms, or outdated ask menus that failed when clicked or remained live after superseding.",
 };
@@ -661,7 +661,7 @@ export function buildChannelContext(
   const pinned = new Set<string>();
   const fmId = (opts.firstmateChannel ?? FIRSTMATE_CHANNEL).trim();
   if (fmId) {
-    out.set(fmId, "FIRSTMATE");
+    out.set(fmId, "Chief");
     pinned.add(fmId);
   }
   for (const [stack, rawCh] of Object.entries(opts.routerThreads ?? {})) {
@@ -711,7 +711,7 @@ export function buildJudgePrompt(
   });
   return [
     'Each line is an owner message to a Discord bot that runs coding jobs. Answer JSON only: {"<id>": "<group>"} where <group> is one of the UX complaint groups below, or "none" when the message is NOT a complaint about the bot\'s own Discord UX.',
-    'When present, [channel: ...] names the channel or project repo context, NOT an exemption: still classify genuine live omp-discord-bot, FIRSTMATE, or fm-kit UX/deploy failures posted inside an external-repo job channel, and still return "none" for in-branch code, test, or model debugging even inside an omp-discord-bot job channel.',
+    'When present, [channel: ...] names the channel or project repo context, NOT an exemption: still classify genuine live omp-discord-bot, Chief, or fm-kit UX/deploy failures posted inside an external-repo job channel, and still return "none" for in-branch code, test, or model debugging even inside an omp-discord-bot job channel.',
     "",
     "Groups:",
     rubricLines,

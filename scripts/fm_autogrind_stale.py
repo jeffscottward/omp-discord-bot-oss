@@ -585,7 +585,7 @@ def _skipheal_from(why, *, deps):
     return "planned,backlog,partial,blocked" if deps.retry_cap(why) else "planned,backlog"
 
 def ask_skipheal(due, led, dry_run, *, deps):
-    """ONE FIRSTMATE ask for up to 5 held cards; each card goes to waiting with the skip reason (diagnosis) and q = its
+    """ONE Chief ask for up to 5 held cards; each card goes to waiting with the skip reason (diagnosis) and q = its
     menu, so the master queue shows an owner action link instead of a silent main blocker (R17 then passes)."""
     batch = list(due[:5])
     if not batch:

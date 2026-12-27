@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-command setup for your own copy of the OMP Discord bot (bot + FIRSTMATE dashboard kit + voice).
+# One-command setup for your own copy of the OMP Discord bot (bot + Chief dashboard kit + voice).
 # Idempotent: it never overwrites existing config files, data files or a different symlink target.
 # Linux with systemd --user first (Omarchy/Arch tested). Other distros: install the same packages
 # with your package manager. macOS: no systemd --user; run the services with launchd yourself
@@ -130,7 +130,7 @@ for u in "$REPO"/systemd/*.service "$REPO"/systemd/*.timer; do
   if [ "$DRY" = 1 ]; then say "  [dry-run] install $dest"; else printf '%s\n' "$rendered" > "$dest"; say "  installed $name"; fi
 done
 
-step "5. Kit: FIRSTMATE dashboard, fm tools, timers (kit/install.sh)"
+step "5. Kit: Chief dashboard, fm tools, timers (kit/install.sh)"
 if [ "$DRY" = 1 ]; then run_kit=(bash "$REPO/kit/install.sh" --dry-run); else run_kit=(bash "$REPO/kit/install.sh"); fi
 OMP_KIT_ENV="$CFG/kit.env" "${run_kit[@]}"
 

@@ -46,7 +46,7 @@ export function toolCalls(key: string): Call[] {
 async function run(name: string, content: string) {
   const key = `selftest-${name}-${Date.now()}`;
   const prompt = buildPrompt({
-    source: { kind: "bridge", reason: `${name} self-test requested by the owner via FIRSTMATE` },
+    source: { kind: "bridge", reason: `${name} self-test requested by the owner via Chief` },
     content,
     threadUrl: `https://discord.com/channels/@bridge/${DEV_CHANNEL_ID}`,
     where: "bridge self-test (#dev)",

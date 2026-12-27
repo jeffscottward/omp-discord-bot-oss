@@ -107,7 +107,7 @@ DESTRUCTIVE_RAILS = ("never force-push shared branches", "never force-push", "do
 DESTRUCTIVE_RAIL_RE = re.compile(r"(?<![\w-])(" + "|".join(r"\s+".join(map(re.escape, g.split()))
                                                           for g in DESTRUCTIVE_RAILS) + r")(?![\w-])", re.I)
 
-# The owner-release marker FIRSTMATE writes into a note ("Released by owner 11-16 (link)", "released by FIRSTMATE 11-15
+# The owner-release marker Chief (FIRSTMATE) writes into a note ("Released by owner 11-16 (link)", "released by FIRSTMATE 11-15
 # per owner pick"): "released" is not a deploy word there (card autogrind-starve-1116, vertex-lens-jobs-ibkr-first).
 # Machine-written paths and URLs (~/Documents/.../held-release-context-1116.md, https://discord.com/...) name a file or a
 # link, not an action: one class, cut before the risk checks (card autogrind-starve-1116, vertex-lens-jobs-ibkr-first).
@@ -119,7 +119,7 @@ def cut_links(s):
     s = REPORT_PATH.sub(lambda m: re.sub(r"(?i)releas\w*", " ", m.group(0)).replace("/", " "), s)
     return DISCORD_URL.sub(" ¦ ", s)
 
-RELEASE_NOTE = re.compile(r"\breleased by (the )?(owner|firstmate)\b", re.I)
+RELEASE_NOTE = re.compile(r"\breleased by (the )?(owner|firstmate|chief)\b", re.I)
 
 # Structured card risk (card autogrind-starve-1116): field `risk` -> skip reason; code/research start without regexes.
 RISK_SKIP = {"orders": "trading orders/arming", "arming": "trading orders/arming",

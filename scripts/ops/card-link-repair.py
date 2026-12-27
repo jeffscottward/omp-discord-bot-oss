@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Repair FIRSTMATE cards whose q/src is a Discord CHANNEL link (no message id) — pstack audit 2026-10-25.
+"""Repair Chief cards whose q/src is a Discord CHANNEL link (no message id) — pstack audit 2026-10-25.
 
 Contract C1 says a card opens a message. Agents used to copy the run's channel URL into `src`.
 For each card that is not done (done cards are only flagged by the dashboard; rewriting them would move

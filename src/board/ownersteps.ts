@@ -41,15 +41,55 @@ export async function shownChannels(s: Pick<StepSources, "approvals" | "panes">,
 }
 
 /** One open auth-pane sign-in (~/.local/state/auth-pane/<op>.lock). */
-export type SignInLock = { host: string; op: string; attempt: string; pane: string; tsMs: number; expiresMs: number };
+export type SignInLock = { host: string; op: string; attempt: string; pane: string; where?: SignInPlace; tsMs: number; expiresMs: number };
+/** The names the owner sees in the Heeler phone app (never Herdr ids). */
+export type SignInPlace = { machine?: string; workspace?: string; tab?: string; pane?: string };
 
-/** Lock files printed one after another (`cat *.lock`); each is one flat JSON object. */
-export function parseLocks(host: string, text: string): SignInLock[] {
+const SNAPSHOT_MARK = "@@herdr-snapshot@@";
+/** Shell command for `parseLocks`: the lock files; with a sign-in open also the host name (its name in Heeler) and the Herdr names. */
+export const LOCKS_CMD = `l=$(cat ~/.local/state/auth-pane/*.lock 2>/dev/null); [ -n "$l" ] && { printf '%s\\n${SNAPSHOT_MARK}%s\\n' "$l" "$(uname -n)"; PATH="$HOME/.local/bin:$PATH" timeout 5 herdr api snapshot 2>/dev/null; }; true`;
+
+/** One name for a Discord code span, without backticks, line breaks and Herdr ids (`wB:p40K`). */
+function shownName(v: unknown): string | undefined {
+  const t = typeof v === "string" ? v.replace(/\bw\w+:[pt]\w+/g, "").replace(/[`\s\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+/gu, " ").trim() : "";
+  return t ? [...t].slice(0, 80).join("") : undefined;
+}
+
+type Named = { pane_id?: string; tab_id?: string; workspace_id?: string; label?: string | null };
+/** Host name line and `herdr api snapshot` → the names of one pane; only the machine when Herdr did not answer or the pane is gone. */
+function placeOf(out: string): (pane: string) => SignInPlace {
+  const [host = "", snapshot = ""] = out.split("\n", 2);
+  const machine = shownName(host);
+  let s: { panes?: Named[]; tabs?: Named[]; workspaces?: Named[] } | undefined;
+  try { s = (JSON.parse(snapshot) as { result?: { snapshot?: typeof s } }).result?.snapshot; } catch { /* no names */ }
+  return (id) => {
+    const p = s?.panes?.find((x) => x.pane_id === id);
+    if (!p) return { machine };
+    return {
+      machine,
+      workspace: shownName(s?.workspaces?.find((x) => x.workspace_id === p.workspace_id)?.label),
+      tab: shownName(s?.tabs?.find((x) => x.tab_id === p.tab_id)?.label),
+      pane: shownName(p.label),
+    };
+  };
+}
+
+function signInText(l: SignInLock): string {
+  const w = l.where, machine = w?.machine ?? l.host;
+  const path = [`machine \`${machine}\``, w?.workspace && `workspace \`${w.workspace}\``, w?.tab && `tab \`${w.tab}\``, w?.pane && `pane \`${w.pane}\``].filter(Boolean).join(" → ");
+  const find = w?.tab ? "" : " (the tab name could not be read; look for the pane with 🔐 in its name)";
+  return `🔐 **Sign-in is open:** \`${l.op}\` on ${machine}. Finish it in Heeler: ${path}${find}. It closes by itself <t:${Math.floor(l.expiresMs / 1000)}:R>.`;
+}
+
+/** Output of `LOCKS_CMD`: lock files one after another (each is one flat JSON object), then the Herdr snapshot. */
+export function parseLocks(host: string, out: string): SignInLock[] {
+  const [text = "", snapshot = ""] = out.split(SNAPSHOT_MARK);
+  const place = placeOf(snapshot);
   return (text.match(/\{[^{}]*\}/g) ?? []).flatMap((t) => {
     try {
       const d = JSON.parse(t) as Partial<SignInLock>;
       return typeof d.op === "string" && typeof d.attempt === "string" && typeof d.tsMs === "number" && typeof d.expiresMs === "number"
-        ? [{ host, op: d.op, attempt: d.attempt, pane: String(d.pane ?? "?"), tsMs: d.tsMs, expiresMs: d.expiresMs }] : [];
+        ? [{ host, op: d.op, attempt: d.attempt, pane: String(d.pane ?? "?"), where: place(String(d.pane)), tsMs: d.tsMs, expiresMs: d.expiresMs }] : [];
     } catch { return []; }
   });
 }
@@ -88,8 +128,15 @@ export class SignInWatch {
       const now = this.now();
       const open = new Map([...got.values()].flat().filter((l) => l.expiresMs > now).map((l) => [this.key(l), l]));
       for (const [k, l] of open) {
-        if (this.recs.has(k)) continue;
-        const m = await this.d.send(`🔐 **Sign-in is open:** \`${l.op}\` on ${l.host}. Finish it in the 🔐 Herdr pane \`${l.pane}\`. It closes by itself <t:${Math.floor(l.expiresMs / 1000)}:R>.`);
+        const old = this.recs.get(k);
+        if (old && (old.where?.tab || !l.where?.tab)) continue;
+        if (old) { // Herdr did not answer when the line was posted; add the names now
+          this.recs.set(k, { ...old, where: l.where });
+          changed = true;
+          await this.d.edit(old, signInText(l)).catch((e: Error) => this.d.log(`sign-in line ${old.messageId}: ${e.message}`));
+          continue;
+        }
+        const m = await this.d.send(signInText(l));
         if (!m) continue; // tried again at the next sync
         this.recs.set(k, { ...l, ...m });
         changed = true;

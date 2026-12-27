@@ -241,6 +241,24 @@ SWEEP_HOURS = float(os.environ.get("FM_ORPHAN_SWEEP_HOURS") or 6)
 DIGEST = os.environ.get("FM_ORPHAN_DIGEST") or os.path.join(FMDIR, "pr-sweep.md")
 
 
+T0 = time.monotonic()
+# fm-tick kills this step at 200 s and the known PR states are saved only at the end. Without a limit, a large new group of
+# PRs (card gr-org-rename-pr-tools: all Example Org PRs at once) would start from zero in every run.
+LOOKUP_BUDGET_S = float(os.environ.get("FM_ORPHAN_LOOKUP_S") or 90)
+SWEEP_ALERT_FAILS = 3  # one try per hour after a failure
+
+
+def sweep_alert(text):
+    """One #omp-alerts message; True when it is sent (else the next sweep tries again)."""
+    log(f"sweep alert: {text}")
+    if DRY:
+        return False
+    if os.environ.get("FM_ORPHAN_POST_URL") == "off":
+        return True
+    import fm_prguard
+    return fm_prguard.post_alert(text, log)
+
+
 def sweep(st, items):
     """(c) every SWEEP_HOURS: list open owner PRs/MRs that no live card owns (card safo-pr-card-sweep); write the
     digest file and keep ONE backlog card `pr-sweep-unowned` on it (made, renoted when the list changes, reopened from
@@ -256,8 +274,16 @@ def sweep(st, items):
         prs = O.open_prs()
     except Exception as e:  # noqa: BLE001  a partial list must not look complete: keep the last digest
         st["sweepFailTs"] = now
+        st["sweepFails"] = int(st.get("sweepFails") or 0) + 1
         log(f"sweep: open PR list failed, digest unchanged: {str(e)[:200]}")
+        # Card gr-org-rename-pr-tools: this failed about 370 times (2026-12-11 to 12-27) and only the log showed it.
+        if st["sweepFails"] >= SWEEP_ALERT_FAILS and not st.get("sweepAlerted"):
+            st["sweepAlerted"] = sweep_alert(f"⚠️ The open-PR sweep (fm-orphanheal) failed {st['sweepFails']} times in a row. "
+                                             f"Open PRs without a card are not reported until it works again. Error: {str(e)[:300]}")
         return
+    st["sweepFails"] = 0
+    if st.get("sweepAlerted") and sweep_alert("✅ The open-PR sweep (fm-orphanheal) works again."):
+        st["sweepAlerted"] = False
     rows = O.unowned_prs(items, prs)
     if not DRY:  # a 'Card: <id>' line names a live card with no PR link: set it, so fm-prwatch watches the PR
         by_id = {i.get("id"): i for i in items}
@@ -389,13 +415,13 @@ def main():
         escalated = fm_prguard.escalated_keys(FMDIR)
     except Exception:  # noqa: BLE001  the heal goes on without the guard's list
         escalated = set()
-    made = 0
+    made = deferred = 0
     all_cands = candidates(items, time.time() * 1000)
     done_cands = [c for c in all_cands if not by_id.get(c[2]) or (by_id.get(c[2]) or {}).get("s") == "done"]
     other_cands = [c for c in all_cands if by_id.get(c[2]) and (by_id.get(c[2]) or {}).get("s") != "done"]
 
     def _process_cands(cands):
-        nonlocal made
+        nonlocal made, deferred
         links = []
         for repo, num, source, why, ctx in cands:
             src = by_id.get(source) or {}
@@ -417,6 +443,9 @@ def main():
                 continue
             if f"{repo}#{num}" in escalated:  # card pr-lifecycle-guard: the PR guard hit its run cap; no new heal loop
                 print(f"{O.card_id(repo, num)}: the PR guard owns {repo}#{num} (listed or escalated); no card made")
+                continue
+            if time.monotonic() - T0 > LOOKUP_BUDGET_S and not st["final"].get(f"{repo}#{num}"):
+                deferred += 1  # the next run goes on from the states saved by this one
                 continue
             s = O.pr_state(repo, num, st["final"])
             if s != "OPEN":
@@ -442,6 +471,8 @@ def main():
     p2_links = _process_cands(other_cands)
     if p2_links:
         retargeted += retarget_dependents(items, extra_links=p2_links, dry=DRY)
+    if deferred:
+        log(f"{deferred} PR lookup(s) left for the next run (over {LOOKUP_BUDGET_S:g} s)")
     sweep(st, items)
     st.setdefault("asked", {}).update(O.ASKED)  # asks posted this run (first post) count as asked
     for it in items:  # an owner-decision card whose ask post failed: ask again once it works (never a silent row)

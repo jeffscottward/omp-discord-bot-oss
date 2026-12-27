@@ -1,5 +1,5 @@
 [Unit]
-Description=FIRSTMATE tracker auto-clear (deterministic rules, fm-autoclear)
+Description=Chief tracker auto-clear (deterministic rules, fm-autoclear)
 
 [Service]
 Type=oneshot

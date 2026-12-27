@@ -6,7 +6,7 @@ import { buildPrompt } from "../../src/providers/preamble.ts";
 test("the run prompt names the message link to use for a card's q/src", () => {
   const msg = "https://discord.com/channels/1/2/3";
   const p = buildPrompt({ source: { kind: "owner", authorId: "9" }, content: "hi", threadUrl: "https://discord.com/channels/1/2", messageUrl: msg, where: "#x", followUp: false, ownerInVoice: false });
-  expect(p).toContain(`Link to this owner message (use it as a FIRSTMATE card's q/src; the channel link above is not a message link): ${msg}`);
+  expect(p).toContain(`Link to this owner message (use it as a Chief card's q/src; the channel link above is not a message link): ${msg}`);
   const none = buildPrompt({ source: { kind: "owner", authorId: "9" }, content: "hi", threadUrl: "u", where: "#x", followUp: false, ownerInVoice: false });
   expect(none).not.toContain("Link to this");
 });

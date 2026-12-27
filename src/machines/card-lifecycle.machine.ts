@@ -296,7 +296,7 @@ export const cardLifecycleMachine = setup({
   initial: "backlog",
   meta: {
     description:
-      "Canonical FIRSTMATE tracker card lifecycle across all 8 statuses with CAS rev and atomic Needs-You menu resolution.",
+      "Canonical Chief tracker card lifecycle across all 8 statuses with CAS rev and atomic Needs-You menu resolution.",
   },
   states: {
     backlog: {

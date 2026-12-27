@@ -93,17 +93,21 @@ class TestDiscoveryAndMerge(unittest.TestCase):
             self.assertEqual(by_name["solo-app"]["category"], "")
             self.assertEqual(by_name["solo-app"]["path"], r3)
 
-    def test_discover_github_repos_user_and_exampleorgai_filters_archived(self):
+    def test_discover_github_repos_user_and_example_org_org_filters_archived(self):
         calls = []
 
         def fake_run(cmd, **kw):
             calls.append(cmd)
-            if "ExampleOrgAI" in cmd:
+            self.assertNotIn("ExampleOrgAI", cmd)  # GitHub released the old org name; anyone can register it
+            if "ExampleOrgAltAI" in cmd:
                 return FakeProc(0, json.dumps([
-                    {"name": "os", "nameWithOwner": "ExampleOrgAI/os", "description": "Example Org OS",
-                     "isPrivate": True, "isArchived": False, "url": "https://github.com/ExampleOrgAI/os"},
-                    {"name": "old-crm", "nameWithOwner": "ExampleOrgAI/old-crm", "description": "Old",
-                     "isPrivate": True, "isArchived": True, "url": "https://github.com/ExampleOrgAI/old-crm"},
+                    {"name": "example-org-os", "nameWithOwner": "ExampleOrgAltAI/example-org-os", "description": "Example Org OS",
+                     "isPrivate": True, "isArchived": False, "url": "https://github.com/ExampleOrgAltAI/example-org-os"},
+                    {"name": "docs", "nameWithOwner": "ExampleOrgAltAI/docs", "description": "Docs",
+                     "isPrivate": True, "isArchived": True, "url": "https://github.com/ExampleOrgAltAI/docs"},
+                    # The owner archived the other projects of the org; GitHub still lists them as active.
+                    {"name": "browser-bot", "nameWithOwner": "ExampleOrgAltAI/browser-bot", "description": "Old",
+                     "isPrivate": True, "isArchived": False, "url": "https://github.com/ExampleOrgAltAI/browser-bot"},
                 ]))
             return FakeProc(0, json.dumps([
                 {"name": "omp-discord-bot", "nameWithOwner": "owner/omp-discord-bot",
@@ -113,7 +117,7 @@ class TestDiscoveryAndMerge(unittest.TestCase):
 
         repos = MR.discover_github_repos(run_fn=fake_run)
         self.assertEqual(len(calls), 2)
-        self.assertEqual([r["slug"] for r in repos], ["owner/omp-discord-bot", "ExampleOrgAI/os"])
+        self.assertEqual([r["slug"] for r in repos], ["owner/omp-discord-bot", "ExampleOrgAltAI/example-org-os"])
         self.assertEqual(repos[1]["category"], "example-org")
 
     def test_discover_gitlab_repos_reachable_and_unreachable(self):
@@ -288,7 +292,7 @@ class TestAskMenuGeneration(unittest.TestCase):
             self.assertEqual(labels[0], "📁 ~/Github/example-org/os")
             self.assertEqual(labels[1], "🐙 GitHub: ExampleOrgAI/dnc-dialer")
             self.assertEqual(labels[2], "🦊 GitLab: owner/lead-router")
-            self.assertTrue(labels[3].startswith("🆕 Create new private repo: ExampleOrgAI/"))
+            self.assertTrue(labels[3].startswith("🆕 Create new private repo: ExampleOrgAltAI/"))
             self.assertEqual(labels[4], "✏️ Other (type or dictate a reply)")
             self.assertEqual([m["action"] for m in meta], ["local", "clone_github", "clone_gitlab", "create_private"])
             self.assertTrue(meta[3]["private"])
@@ -487,7 +491,8 @@ class TestApplyOwnerAnswers(unittest.TestCase):
             res1 = MR.apply_missing_repo_answers([card1], led1, asks_path=asks_path, repo_root=root, run_fn=run_gh)
             self.assertEqual(len(res1), 1)
             self.assertEqual(card1["repo"], gh_dest)
-            self.assertIn(["gh", "repo", "clone", "ExampleOrgAI/dnc-dialer", gh_dest], gh_cmds)
+            # An old menu holds the released org name; the clone uses the current one.
+            self.assertIn(["gh", "repo", "clone", "ExampleOrgAltAI/dnc-dialer", gh_dest], gh_cmds)
 
             # 2. GitLab clone (uses gitlab-rig: SSH alias, never embeds token)
             gl_dest = os.path.join(root, "tools", "rig-lab-only")
@@ -541,7 +546,7 @@ class TestApplyOwnerAnswers(unittest.TestCase):
             self.assertEqual(len(res3), 1)
             self.assertEqual(card3["repo"], new_dest)
             self.assertTrue(os.path.exists(os.path.join(new_dest, "README.md")))
-            self.assertTrue(any(c[:3] == ["gh", "repo", "create"] and "--private" in c for c in new_cmds))
+            self.assertTrue(any(c[:4] == ["gh", "repo", "create", "ExampleOrgAltAI/lead-scorer"] and "--private" in c for c in new_cmds))
             self.assertTrue(any("commit" in c for c in new_cmds))
 
     def test_ignores_auto_decider_and_handles_other_replies(self):
@@ -632,7 +637,7 @@ class TestUnblockAndAutogrindIntegration(unittest.TestCase):
             self.assertEqual((applied, asked), (0, 1))
             self.assertEqual(card["s"], "waiting")
             self.assertEqual(card["q"], "https://discord.com/channels/1/2/8801")
-            self.assertIn("ExampleOrgAI", posted[0][1])
+            self.assertIn("ExampleOrgAltAI", posted[0][1])
 
             # Now owner answers the menu -> fm-unblock heal resolves it!
             led = MR.load_ledger(td)
@@ -673,7 +678,7 @@ class TestUnblockAndAutogrindIntegration(unittest.TestCase):
             fmdir = os.path.join(td, "firstmate")
             os.makedirs(fmdir, exist_ok=True)
             items_path = os.path.join(fmdir, "items.json")
-            menu_url = "https://discord.com/channels/1450000000012582912/1450000000029360128/1450000001686110208"
+            menu_url = "https://discord.com/channels/1450000000012582912/1450000000029360128/1450000001690304512"
             with open(items_path, "w", encoding="utf-8") as f:
                 json.dump({"items": [{
                     "id": "real-fm-wait",
@@ -692,14 +697,14 @@ class TestUnblockAndAutogrindIntegration(unittest.TestCase):
                     "setId": "s-real", "card": "real-fm-wait", "cancelled": False, "answered": True,
                     "answerVia": "pick", "answeredAt": 1_700_000_200_000,
                     "questions": [{"id": qid, "question": "Pick", "options": ["📁 ~/Github/tools/real-repo"], "multi": False}],
-                    "messageIds": {"0": "1450000001686110208"},
+                    "messageIds": {"0": "1450000001690304512"},
                     "answers": {qid: ["📁 ~/Github/tools/real-repo"]},
                 }]}, f)
             env = {**os.environ, "FM_DIR": fmdir, "FM_ASKS_FILE": asks_path, "OMP_BOT_STATE_DIR": td}
             with open(items_path, encoding="utf-8") as f:
                 card = json.load(f)["items"][0]
             led = {"real-fm-wait": {
-                "askedMs": 1_700_000_000_000, "menuId": "1450000001686110208", "qid": qid, "attempt": 1,
+                "askedMs": 1_700_000_000_000, "menuId": "1450000001690304512", "qid": qid, "attempt": 1,
                 "stack": "discord", "prevNote": "Real spec note",
                 "options": [{"label": "📁 ~/Github/tools/real-repo", "action": "local", "path": repo}],
             }}

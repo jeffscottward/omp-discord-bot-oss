@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# kit/install.sh: install the FIRSTMATE kit (bin links, dashboard files, systemd user units) for this user.
+# kit/install.sh: install the Chief kit (bin links, dashboard files, systemd user units) for this user.
 # Idempotent: run it again at any time. It never overwrites tracker data, and it keeps an existing file that differs
 # from the kit copy unless you give --force (then it saves the old file as <name>.bak-kit-<time> first).
 #

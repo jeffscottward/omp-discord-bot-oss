@@ -1,6 +1,6 @@
 # Task: <short name> (card <card-id>)
 
-Template for FIRSTMATE side-session task files (Orca #3, 2026-10-19). Copy it to `<card-id>-task.md` next to items.json and fill in each section. Keep the last section ("Finish: receipt") in every task file.
+Template for Chief side-session task files (Orca #3, 2026-10-19). Copy it to `<card-id>-task.md` next to items.json and fill in each section. Keep the last section ("Finish: receipt") in every task file.
 
 Flow: full|short
 (Required; keep one value. Process: ~/Documents/reports/web/firstmate/flow.md. short = config/text/one-file edit with no deploy; else full. fm-spawn refuses a task file without this line and the `## Acceptance check` section.)
@@ -43,7 +43,7 @@ Write the worker-done receipt. fm-autoclear applies it to the card within one mi
 - Done: `fm receipt <card-id> done "<one-line result>" --verified live|tests --evidence "<commit/file/unit/URL>" [--evidence ...]`
   (`--verified`: how you proved it. live = run on the real surface; tests = automated tests. fm refuses a done receipt with `none`/`typecheck` or without `--evidence`; Flow: full also needs one CI or review evidence item. Not verified yet: send failed or blocked, never done.)
 - Outcome log (card safo-outcome-log-routing): add `--review-rounds <N>` (fresh-context review/fix rounds, 0 when no review ran) and `--ci-first-pass yes|no|na` (CI green on the first pipeline of the shipped change; na = no CI) to every receipt. fm records them with the job's model and tokens in `~/.local/state/fm/outcomes.jsonl`; `fm outcomes` shows the report.
-- Owner decisions go to FIRSTMATE as an ask menu; never only in a report. Before a done receipt, post ONE ```ask block, with each open decision as one question, in YOUR OWN job channel: bot /post to channel `rig-github-firstmate` (id `1450000000029360128`) with `"pane": "<your Herdr pane id>"` and `"card": "<card>"` in the body; the bot moves the menu to your job channel and FIRSTMATE gets only a one-line link, and pass `--q <menu URL>`. `fm receipt ... done` refuses a summary or .md/.html evidence file with an open "Decisions for you"/"Needs you"/"Owner decision"/"Open questions" section; pass `--decisions-none` when nothing is open.
+- Owner decisions go to Chief as an ask menu; never only in a report. Before a done receipt, post ONE ```ask block, with each open decision as one question, in YOUR OWN job channel: bot /post to channel `rig-github-firstmate` (id `1450000000029360128`) with `"pane": "<your Herdr pane id>"` and `"card": "<card>"` in the body; the bot moves the menu to your job channel and Chief gets only a one-line link, and pass `--q <menu URL>`. `fm receipt ... done` refuses a summary or .md/.html evidence file with an open "Decisions for you"/"Needs you"/"Owner decision"/"Open questions" section; pass `--decisions-none` when nothing is open.
 - Failed: `fm receipt <card-id> failed "<what failed and where the log is>"`
 - Blocked on the owner (you posted an ask): `fm receipt <card-id> blocked "<what the owner must decide>" --q <Discord ask message link>` (or `--src <message link>`)
 - Blocked on another card: `fm receipt <card-id> blocked "<what it waits for>" --blocked-by <card-id>[,<card-id>]`

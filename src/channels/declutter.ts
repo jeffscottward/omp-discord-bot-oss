@@ -58,7 +58,7 @@ export function sweepKind(m: SweepMsg): SweepKind | null {
   if (m.components > 0) return null;
   if (/^🔐 Received\b/u.test(t)) return "secret-receipt";
   // Exact notice wordings only (review r1): restart-when-idle.sh and the FIRSTMATE restart helpers; never a normal answer.
-  if (/^(✅ \*\*Restart done\*\*|✅ Restart done\b|⚠️ \*\*Restart (failed|skipped)|❌ \*\*Restart failed|🕓 \*\*Bot restart|⚠️ FIRSTMATE restart did not finish|🔎 FIRSTMATE restart verification)/u.test(t)) return "restart-notice";
+  if (/^(✅ \*\*Restart done\*\*|✅ Restart done\b|⚠️ \*\*Restart (failed|skipped)|❌ \*\*Restart failed|🕓 \*\*Bot restart|⚠️ (?:FIRSTMATE|Chief) restart did not finish|🔎 (?:FIRSTMATE|Chief) restart verification)/u.test(t)) return "restart-notice";
   if (/^\S{0,3}\s*\**ALL Claude accounts (are )?exhausted/iu.test(t)) return "account-limit";
   return null;
 }

@@ -45,7 +45,7 @@ export function sh(ssh: string | null, script: string, timeoutMs = 15_000): Prom
  * First keyword match wins; the machine emoji is the fallback. Display only: entries keep the plain slug.
  */
 const TOPIC_EMOJI: [RegExp, string][] = [
-  [/firstmate|(?:^|-)chief$/, "👷‍♂️"], [/fxplex/, "🛠️"], [/reel|insta/, "📱"], [/kb-|knowledge/, "📚"], [/vertex|roboquant|backtest|quant/, "📊"],
+  [/firstmate|(?:^|-)chief(?:-sweep)?$/, "👷‍♂️"], [/fxplex/, "🛠️"], [/reel|insta/, "📱"], [/kb-|knowledge/, "📚"], [/vertex|roboquant|backtest|quant/, "📊"],
   [/reentry|ibkr|leaps|rally|trading|kobeissi|market/, "💹"], [/example-org|real-estate|student-loan/, "🏠"],
   [/inception|film|movie|debate/, "🎬"], [/local-omp|local-model/, "🧠"], [/self-healing|harness|bot|omp/, "🧰"], [/game|halo|goldeneye/, "🎮"],
 ];

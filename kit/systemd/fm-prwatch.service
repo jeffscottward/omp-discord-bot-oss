@@ -1,5 +1,5 @@
 [Unit]
-Description=FIRSTMATE: close cards whose GitHub PR merged (fm-prwatch)
+Description=Chief: close cards whose GitHub PR merged (fm-prwatch)
 
 [Service]
 Type=oneshot

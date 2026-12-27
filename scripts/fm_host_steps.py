@@ -97,7 +97,7 @@ KEYS_RE = re.compile(
 BARE_KEY_RE = re.compile(r"(?i)\bkeys?\b")  # unit files only: in a title "keys" are mostly keyboard keys
 MONEY_RE = re.compile(r"(?i)\bmoney\b|payment|invoice|\bbank|stripe|plaid|openrouter|venice|elevenlabs|openai|billing")
 HARNESS_RE = re.compile(
-    r"(?i)harness|(?<![a-z])omp(?![a-z])|(?<![a-z])fm-|firstmate|claude|agents\.md|skill|discord-bot|herdr|autogrind|"
+    r"(?i)harness|(?<![a-z])omp(?![a-z])|(?<![a-z])fm-|firstmate|\bchief\b|claude|agents\.md|skill|discord-bot|herdr|autogrind|"
     r"failover|\bagent\b")
 # A unit file installs without the owner only in this plain form (decide_install); every other key, value form or
 # character goes to the owner. An allowlist, because systemd syntax has too many ways to start or write something else.
@@ -843,7 +843,7 @@ def describe(v: Verdict) -> dict[str, Any]:
         why = f"nothing on the rig uses {'it' if len(f['units']) == 1 else 'them'}; a copy is kept in a backup folder"
         src = ["service state on the rig"]
     else:
-        q = f"Put version {f['sha'][:7]} of the FIRSTMATE dashboard live?"
+        q = f"Put version {f['sha'][:7]} of the Chief dashboard live?"
         choice = "Yes, put it live now"
         why = "this version is merged and its tests passed; the version before it is kept"
         src = [f"firstmate-dashboard {f['sha'][:12]}"]

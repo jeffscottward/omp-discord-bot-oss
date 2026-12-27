@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """e2e fixtures for orphaned follow-up PRs (card orphan-followup-pr-heal). Run: python3 scripts/test_fm_orphans.py"""
 import json, os, shutil, subprocess, sys, tempfile, time, unittest
+from unittest import mock
 
 KIT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "kit", "bin")
 sys.path.insert(0, KIT)
@@ -143,7 +144,7 @@ class E2E(unittest.TestCase):
             {"id": "e2e-owner-card", "t": "finish 78", "area": "fm", "s": "running", "n": "https://github.com/owner/omp-discord-bot/pull/78"},
             {"id": "e2e-merged", "t": "m", "area": "fm", "s": "done", "l": "https://github.com/owner/omp-discord-bot/pull/79"},
             {"id": "e2e-adr", "t": "Example Org OS: tool", "area": "example org", "s": "done", "n": "Proposed ADR in PR #16, CI green, not merged",
-             "l": "https://github.com/ExampleOrgAI/example-org-os/pull/16"},
+             "l": "https://github.com/ExampleOrgAltAI/example-org-os/pull/16"},
             {"id": "e2e-foreign", "t": "f", "area": "fm", "s": "done", "l": "https://github.com/can1357/oh-my-pi/pull/1"},
         ]
         json.dump({"items": items}, open(self.items, "w"))
@@ -152,7 +153,7 @@ class E2E(unittest.TestCase):
         self.gh = os.path.join(self.d, "gh.json")
         json.dump({f"{REPO}#220": "OPEN", "owner/omp-discord-bot#77": "OPEN", "owner/omp-discord-bot#78": "OPEN",
                    "owner/omp-discord-bot#79": "MERGED", "can1357/oh-my-pi#1": "OPEN",
-                   "ExampleOrgAI/example-org-os#16": {"state": "OPEN", "title": "docs: propose Langfuse for agent observability"}}, open(self.gh, "w"))
+                   "ExampleOrgAltAI/example-org-os#16": {"state": "OPEN", "title": "docs: propose Langfuse for agent observability"}}, open(self.gh, "w"))
         json.dump({"generated": "2026-11-19T00:00:00+00:00", "jobs": []}, open(os.path.join(self.d, "running.json"), "w"))
         self.env = {**os.environ, "FM_ITEMS": self.items, "FM_ORPHAN_GH": self.gh, "FM_ORPHAN_LOG": os.path.join(self.d, "log"),
                     "FM_ORPHAN_STATE": os.path.join(self.d, "state.json"), "FM_BIN": os.path.join(KIT, "fm"),
@@ -469,6 +470,32 @@ class E2E(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("open PR list failed", open(self.env["FM_ORPHAN_LOG"]).read())
         self.assertNotIn("pr-sweep-unowned", self.ids())
+
+    def test_lookup_budget_defers_and_saves(self):
+        self.env["FM_ORPHAN_LOOKUP_S"] = "0.000001"
+        r = self.run_heal()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("orphan-pr-vertex-research-public-220", self.ids())
+        self.assertIn("left for the next run", open(self.env["FM_ORPHAN_LOG"]).read())
+        self.assertTrue(os.path.exists(self.env["FM_ORPHAN_STATE"]))
+        del self.env["FM_ORPHAN_LOOKUP_S"]
+        self.run_heal()
+        self.assertIn("orphan-pr-vertex-research-public-220", self.ids())
+
+    def test_sweep_alerts_once_after_three_failures(self):
+        good = self.env["FM_ORPHAN_SWEEP"]
+        self.env["FM_ORPHAN_SWEEP_HOURS"] = "0"
+        alerts = lambda: [ln for ln in open(self.env["FM_ORPHAN_LOG"]) if "sweep alert:" in ln]  # noqa: E731
+        self.env["FM_ORPHAN_SWEEP"] = os.path.join(self.d, "missing.json")
+        for want in (0, 0, 1, 1):
+            self.run_heal()
+            self.assertEqual(len(alerts()), want)
+        self.assertIn("failed 3 times in a row", alerts()[0])
+        self.env["FM_ORPHAN_SWEEP"] = good
+        for _ in range(2):
+            self.run_heal()
+            self.assertEqual(len(alerts()), 2)
+        self.assertIn("works again", alerts()[1])
 
 
 class GitlabList(unittest.TestCase):
@@ -803,8 +830,9 @@ class GitLabGatedGithubPrRouting(unittest.TestCase):
             ok11, _ = O.is_gitlab_gated_github_repo("owner/custom-gated", checkout="")
             self.assertTrue(ok11)
 
-            # Cross-namespace mirror (ExampleOrgAI/<name> -> owner/<name> on rig GitLab)
-            ok_xns, _ = O.is_gitlab_gated_github_repo("ExampleOrgAI/example-org-title-factory", pr={"tier": "no-ci", "checkCount": 0}, checkout="")
+            # Cross-namespace mirror (acme/<name> -> owner/<name> on rig GitLab)
+            with mock.patch.dict(os.environ, {"FM_PR_OWNERS": "owner,acme/example-org-title-factory"}):
+                ok_xns, _ = O.is_gitlab_gated_github_repo("acme/example-org-title-factory", pr={"tier": "no-ci", "checkCount": 0}, checkout="")
             self.assertTrue(ok_xns)
 
             # Non-origin gitlab remote pointing to archived or no-ci.yml project must NOT false-positive (Finding #5)

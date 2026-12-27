@@ -339,7 +339,7 @@ def _is_approved_answer(txt, *, deps):
     return bool(_APPROVE_ANSWER.match(s))
 
 def _is_agent_step_sandbox_receipt(rec, *, deps):
-    """True when a blocked receipt asks FIRSTMATE to start outside the job/Boat sandbox."""
+    """True when a blocked receipt asks Chief to start outside the job/Boat sandbox."""
     if not isinstance(rec, dict) or rec.get("result") != "blocked":
         return False
     s = str(rec.get("summary") or "")
@@ -806,7 +806,7 @@ apply_ingest_releases = apply_releases
 def approved_sandbox_profile_for(c, text="", *, deps):
     """The fm-isolate profile an owner-approved start of card c gets. A risk ingest-install card always maps to
     ingest-install, never to off, even when `text` (receipt or note) has host-run words (systemctl --user, outside the
-    job sandbox, --isolate off): its broker op does the host install. "off" means FIRSTMATE starts it by hand;
+    job sandbox, --isolate off): its broker op does the host install. "off" means Chief starts it by hand;
     fm-autogrind never launches with it."""
     risk = str((c or {}).get("risk") or "").strip().lower()
     if risk == "ingest-install":
@@ -869,7 +869,7 @@ def pickup_reason(c, receipts, by_id=None, now=None, *, deps):
     summary = str(rec.get("summary") or "")
     if (getattr(deps, "fm_gates", fm_gates).receipt_needs_isolate_off(rec)
             or (AGENT_STEP_START.search(summary) and AGENT_STEP_JOB_SANDBOX.search(summary))) and not _call(deps, "card_elevated_profile", card_elevated_profile, c):
-        return None  # an autogrind restart is sandboxed again: FIRSTMATE starts it outside the sandbox
+        return None  # an autogrind restart is sandboxed again: Chief starts it outside the sandbox
     q = str(c.get("queued") or "")
     if q.isdigit() and int(q) > rec_ts:
         return "answered"

@@ -42,6 +42,10 @@ ASK_BACKOFF_H = 6
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 DISCORD_MSG_URL_RE = re.compile(r"^https://discord\.com/channels/\d+/\d+/\d+$")
 _LEDGER_STATE_KEYS = (
+    "approvedUrl",
+    "approvedMs",
+    "holds",
+    "qid",
     "askedMs",
     "url",
     "alreadyAnsweredMs",
@@ -269,6 +273,8 @@ NON_REQUIRED_HOLD_RULES = frozenset({
 })
 
 RISK_MENU_RULES = frozenset({"svc-release", "ingest-release", "risk-conflict", "qvps-in-code"})
+HOST_RULES = frozenset({"isolate-off", "host-ro-path"})  # the job needs rig access that a sandboxed job does not have
+_OWN_STEP = re.compile(r"^needs your yes: (.+)$", re.S)  # fm_host_steps gave this one step to the owner
 _ON = ("1", "true", "yes", "on")
 
 
@@ -294,6 +300,11 @@ def _is_releasable_state(card: dict[str, Any], now_s: float) -> bool:
     return False
 
 
+def _answered_block(card: dict[str, Any]) -> bool:
+    """A partial card whose note his answer replaced (the bot's "📨 answered"): checked for an approval, never for a menu."""
+    return card.get("s") == "partial" and bool(fm_gates.OWNER_ANSWERED.search(str(card.get("n") or "")))
+
+
 def classify_card(
     card: dict[str, Any],
     *,
@@ -313,9 +324,11 @@ def classify_card(
     if card.get("q") or card.get("action"):
         return {"id": cid, "verdict": "already-open", "rule": "owner-question" if card.get("q") else "owner-action",
                 "reason": "owner menu or action already open", "gates": list(gates or [])}
-    if not _is_releasable_state(card, now_s):
-        return {"id": cid, "verdict": "not-candidate", "rule": None,
-                "reason": f"state {card.get('s')!r} is not releasable without autostart or expired until", "gates": []}
+    no_menu = None if _is_releasable_state(card, now_s) else {
+        "id": cid, "verdict": "not-candidate", "rule": None,
+        "reason": f"state {card.get('s')!r} is not releasable without autostart or expired until", "gates": []}
+    if no_menu and not _answered_block(card):
+        return no_menu
 
     gs = [dict(g) for g in (gates or [])]
     seen_rules = {g.get("rule") for g in gs}
@@ -370,12 +383,22 @@ def classify_card(
             return {"id": cid, "verdict": "required-gate", "rule": r or "unknown", "reason": g.get("reason") or str(r or "unknown"), "gates": gs}
 
     primary = gs[0]
+    # Card gate-menu-rig-wording (owner 2026-12-27): his earlier yes to this rig step ends the question. Chief starts the job.
+    only_rig = all(g.get("rule") in HOST_RULES and not _OWN_STEP.match(str(g.get("reason") or "")) for g in gs)
+    if only_rig:
+        url = host_approval(card, gs)
+        if url:
+            return {"id": cid, "verdict": "owner-approved", "rule": str(primary.get("rule")), "approvedUrl": url,
+                    "reason": f"the owner already allowed this rig step ({url}); Chief starts it", "gates": gs}
+    if no_menu:
+        return no_menu  # his answer said something else: Chief reads it
     return {
         "id": cid,
         "verdict": "surface-menu",
         "rule": str(primary.get("rule") or "non-required"),
-        "reason": str(primary.get("reason") or why_str or primary.get("rule") or "held by automatic hold"),
+        "reason": str((primary.get("rule") in HOST_RULES and host_reason(gs)) or primary.get("reason") or why_str or primary.get("rule") or "held by automatic hold"),
         "matched": str(primary.get("matched") or ""),
+        "vainYes": fm_gates.last_host_yes_ms(cid, (HOST_NEED, HOST_NEED_MAC)) if only_rig else 0,
         "gates": gs,
     }
 
@@ -402,12 +425,15 @@ def releasable_menu_due(
     skipped_map = dict(skipped or [])
     skipheal_set = set(skipheal_ids or ())
     sh_led = skipheal_led or {}
+    for cid in [k for k, v in led.items() if not isinstance(v, dict)]:
+        led.pop(cid)  # a broken entry would stop this check on every run
     g_map = gates_out or {}
 
     due_map: dict[str, tuple[dict[str, Any], str, str, str]] = {}
+    approved: dict[str, dict[str, Any]] = {}
     for c in cards:
         cid = str(c.get("id") or "")
-        if not cid or not _is_releasable_state(c, now_s):
+        if not cid or not (_is_releasable_state(c, now_s) or _answered_block(c)):
             continue
         if cid not in g_map:
             continue  # fail-closed: never assume empty gates when absent from gates_out
@@ -427,16 +453,24 @@ def releasable_menu_due(
         )
         if res["verdict"] == "surface-menu":
             hit = res.get("matched") or (explained or {}).get(cid) or ""
-            due_map[cid] = (c, res["rule"], res["reason"], hit)
+            due_map[cid] = ({**c, "vainYes": res["vainYes"]} if res["vainYes"] else c, res["rule"], res["reason"], hit)
+        elif res["verdict"] == "owner-approved":
+            approved[cid] = {"sinceMs": (led.get(cid) or {}).get("sinceMs") or now_ms, "rule": res["rule"], "reason": res["reason"],
+                             "approvedUrl": res["approvedUrl"], "approvedMs": now_ms,
+                             "holds": [{k: g.get(k) for k in ("rule", "reason", "matched")} for g in res["gates"]]}
 
     # Prune cards no longer needing a releasable menu (keep active latches while card is not done/running/started).
     for cid in [k for k in led if k not in due_map]:
         c = by.get(cid) or {}
         if not is_entry_latched(led.get(cid)) or c.get("s") in (None, "done", "running") or cid in started_ids:
             led.pop(cid, None)
+    led.update(approved)  # no menu; fm-audit hands the card to Chief (kind "rig-approved")
 
     out: list[tuple[dict[str, Any], str, str, str]] = []
     for cid, (c, rule, reason, hit) in due_map.items():
+        was = led.get(cid) or {}
+        if was.get("approvedUrl") or (was.get("qid") and was["qid"] != _ask_qid(cid, rule, _host_key(c, rule, reason))):
+            led.pop(cid)  # his yes does not cover this hold any more, or the old menu asked for another rig step
         e0 = led.get(cid) or {}
         has_terminal_latch = bool(e0.get("alreadyAnsweredMs") or e0.get("decidedMs"))
         if has_terminal_latch:
@@ -513,8 +547,10 @@ def _display_reason(reason: str) -> str:
     if re.match(r"(?i)^ingest install waits for a release \(autostart\)$", s):
         return "rig ingest install waits for your release"
     if re.match(r"(?i)^needs (?:an )?unsandboxed host run|^edits a read-only host path|^needs host run:", s):
-        return "it has to change something on the rig itself"
-    s = re.sub(r"\s*\((?:`?autostart(?:\s+1)?`?|FIRSTMATE:\s*fm field [^)]+)\)", "", s, flags=re.I).strip()
+        return "it needs access on the rig that a normal job does not have"
+    if _MAC_REASON.match(s):
+        return "it needs access to the Mac that a normal job does not have"
+    s = re.sub(r"\s*\((?:`?autostart(?:\s+1)?`?|(?:FIRSTMATE|Chief):\s*fm field [^)]+)\)", "", s, flags=re.I).strip()
     return s or str(reason or "").strip()
 
 
@@ -705,9 +741,10 @@ def render_releasable_infographic(
 
 # ------------------------------------------------------------------ owner ask menu builder & poster
 
-def _ask_qid(cid: str, rule: str) -> str:
-    """Stable question ID strictly <= 40 chars so `src/ask/ask-parse.ts` (.slice(0, 40)) never truncates the hash."""
-    h = hashlib.sha1(f"rel:{cid}:{rule}".encode("utf-8")).hexdigest()[:8]
+def _ask_qid(cid: str, rule: str, key: str = "") -> str:
+    """Stable question ID strictly <= 40 chars so `src/ask/ask-parse.ts` (.slice(0, 40)) never truncates the hash. `key`: what a
+    rig access menu asks for (_host_key); src/ask/reask.ts gives an earlier answer back for the same id."""
+    h = hashlib.sha1((f"rel:{cid}:{rule}" + (f":{key}" if key else "")).encode("utf-8")).hexdigest()[:8]
     # "rel-" (4) + safe (<=27) + "-" (1) + h (8) <= 40
     max_safe = 40 - 4 - 1 - len(h)
     safe = re.sub(r"[^a-z0-9-]", "-", str(cid or "card").lower())[:max_safe].strip("-") or "card"
@@ -744,6 +781,124 @@ def _plain_question(card: dict[str, Any], need: str, why: str = "") -> str:
     cid = str(card.get("id") or "")
     why_line = f"\nWhy I ask: {_visible(fm_decisions.whole_note(why, cid, 240))}" if why else ""
     return f"🔓 May this job go ahead?\n**{_visible(card.get('t') or '') or cid}**\n{need}{why_line}\nCard: `{cid}`"
+
+
+# src/main/card-ask.ts HOST_NEED is the same sentence. A host hold says which access is missing, never that a file changes.
+HOST_NEED = "It needs access on the rig that a normal job does not have, so it needs your yes."
+HOST_NEED_MAC = "It needs access to the Mac that a normal job does not have, so it needs your yes."
+_MAC_REASON = re.compile(r"(?i)^needs ssh to the Mac")
+_JARGON = re.compile(r"(?i)sandbox|isolat|bwrap|autogrind|fm-spawn|broker|FIRSTMATE|(?-i:\bChief\b)")
+_NEEDS_HOST = re.compile("|".join(f"(?:{r.pattern.replace('(?i)', '')})" for r in (
+    fm_gates.RECEIPT_ISOLATE_OFF_RE, fm_gates.ISOLATE_OFF_NOTE, fm_gates.AGENT_STEP_JOB_SANDBOX)), re.I)
+_NO_SUBJECT = re.compile(r"(?i)^(?:it|this|that|they|these|the (?:job|card|step|rest))\b")
+_LEFT = re.compile(r"(?i)^(?:left|remaining|still open|open|to do|next)\s*:\s*")
+_HOST_LINE = re.compile(r"(?im)^Host:[ \t]*rig[ \t]*\((.+)\)[ \t]*$")
+
+
+def _fm_dir() -> str:
+    return os.environ.get("FM_DIR") or os.path.join(HOME, "Documents/reports/web/firstmate")
+
+
+def _task_text(card: dict[str, Any]) -> str:
+    path = fm_gates.task_file(card, _fm_dir())
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read(200_000)
+    except (OSError, TypeError):
+        return ""
+
+
+def _blocked_receipt(card: dict[str, Any]) -> tuple[str, int]:
+    """(summary, epoch ms) of the card's active blocked receipt, ("", 0) = none."""
+    try:
+        with open(os.path.join(_fm_dir(), "receipts", f"{card.get('id')}.json"), encoding="utf-8") as f:
+            rec = fm_gates.active_blocked_receipt(card, json.load(f))
+    except (OSError, ValueError):
+        return "", 0
+    return str((rec or {}).get("summary") or ""), int((fm_gates.receipt_ts_s(rec) or 0) * 1000)
+
+
+def host_step(card: dict[str, Any], matched: str = "", task_text: str | None = None) -> tuple[str, str]:
+    """(step, what it uses) of a host hold in the card's own words; "" for a part that the card does not say plainly.
+    Step: the sentence of the blocked receipt that needs the rig, or the one before it ("Left: <step>. It needs ..."),
+    else the sentence that holds the matched words. Uses: the task's `Host: rig (<what>)` line."""
+    task = _task_text(card) if task_text is None else task_text
+    note = re.sub(r"\[[^\]\n]*\]", " ", str(card.get("n") or ""))
+    in_note = re.sub(r"^[^:\n]{0,80}:\s*", "", note.rpartition("🧾 Receipt blocked")[2])
+    receipt = _blocked_receipt(card)[0] or in_note  # the note is cut, and his answer replaces it
+    cut = lambda t: [x.strip() for x in re.split(r"(?<=[.!?;])\s+|\n", t) if x.strip()]
+    step, parts = "", cut(receipt)
+    for i, x in enumerate(parts):
+        m = _NEEDS_HOST.search(x)
+        if m:
+            head = x[:m.start()].strip()
+            step = head if len(head.split()) >= 3 and not _NO_SUBJECT.match(head) else parts[i - 1] if i and _LEFT.match(parts[i - 1]) else ""
+            break
+    hit = re.search(r"«([^»]+)»", str(matched or ""))
+    if not step and hit:
+        step = next((x for t in (note, str(card.get("t") or ""), task) for x in cut(t) if hit.group(1) in x), "")
+    step = _LEFT.sub("", re.sub(r"^(?:[-*#>\s]+|\d+[.)]\s+)+", "", step)).rstrip(" .;:,")
+    m = _HOST_LINE.search("\n".join(task.splitlines()[:20]))
+    uses = re.sub(r"(?i)^rig (?:files?|need)\s*:\s*", "", m.group(1).strip()) if m else ""
+    plain = lambda t: "" if _JARGON.search(t) else _visible(fm_decisions.whole_note(t, "", 240))
+    return plain(step), plain(uses)
+
+
+def host_words(card: dict[str, Any], reason: str = "", matched: str = "", task_text: str | None = None) -> tuple[str, str]:
+    """host_step, with every rig path and kind of access that the step needs named in the second text: his yes covers only
+    what the menu names (fm_gates.host_run_approval)."""
+    task = _task_text(card) if task_text is None else task_text
+    step, uses = host_step(card, matched, task)
+    needs, said = _host_needs(card, str(reason or ""), matched, task), f"{step}\n{uses}"
+    more = [p for p in fm_gates.rig_paths(needs) if p not in fm_gates.rig_paths(said)]
+    if fm_gates.HOST_ROOT_SYSTEM_RE.search(needs) and not fm_gates.HOST_ROOT_SYSTEM_RE.search(said):
+        more.append("it needs root access")
+    if fm_gates.MAC_NEED_RE.search(needs) and not re.search(r"(?i)\bmac\b", said):
+        more.append("it needs the Mac")
+    return step, "; ".join(x for x in (uses, *more) if x)
+
+
+def host_need(card: dict[str, Any], reason: str = "", matched: str = "") -> str:
+    step, uses = host_words(card, reason, matched)
+    return (HOST_NEED_MAC if _MAC_REASON.match(reason) else HOST_NEED) + (f"\nThe step: {step}." if step else "") + (f"\nWhat it uses on the rig: {uses}." if uses else "")
+
+
+def _host_question(card: dict[str, Any], reason: str, matched: str = "") -> str:
+    m = _OWN_STEP.match(str(reason or ""))
+    return _plain_question(card, HOST_NEED if m else host_need(card, str(reason or ""), matched), m.group(1) if m else "")
+
+
+def host_reason(gates: list[dict[str, Any]]) -> str:
+    """The reasons of every host hold in one text: one menu asks for all of them. An owner step asks for itself only."""
+    if gates and _OWN_STEP.match(str(gates[0].get("reason") or "")):
+        return str(gates[0]["reason"])
+    return "\n".join(dict.fromkeys(str(g.get("reason") or "") for g in gates if g.get("rule") in HOST_RULES))
+
+
+def _host_needs(card: dict[str, Any], reason: str, matched: str, task: str) -> str:
+    """Every text that says what the step needs on the rig. Not in it: the queue notices of fm-spawn (they name its own files),
+    the fixed example paths of a host-ro-path reason, and `matched` (a cut snippet; host_step finds its whole sentence)."""
+    host = _HOST_LINE.search("\n".join(task.splitlines()[:20]))
+    return "\n".join([*(x for x in reason.splitlines() if not x.startswith("edits a read-only host path")), host_step(card, matched, task)[0],
+                      str(card.get("t") or ""), fm_gates._own_note(str(card.get("n") or "")), _blocked_receipt(card)[0], host.group(1) if host else ""])
+
+
+def host_approval(card: dict[str, Any], gates: list[dict[str, Any]]) -> str:
+    """The menu on which the owner allowed the step that holds `card`, or "" (fm_gates.host_run_approval)."""
+    reason, hit, task = host_reason(gates), str(gates[0].get("matched") or ""), _task_text(card)
+    return fm_gates.host_run_approval(card, _host_needs(card, reason, hit, task), host_step(card, hit, task)[0],
+                                      (HOST_NEED, HOST_NEED_MAC), _blocked_receipt(card)[1])
+
+
+def _host_key(card: dict[str, Any], rule: str, reason: str) -> str:
+    """Which block a rig access menu asks about: a newer blocked receipt, a start outside the sandbox since, a yes that did not
+    cover the need (`vainYes` of classify_card: else the bot gives that answer back and no menu goes out), or another host reason
+    is another question. A yes cannot end a card's other holds, so there it makes no new question. The words of the menu are no part of it: his answer changes the note they come from."""
+    if rule not in HOST_RULES:
+        return ""
+    own = _OWN_STEP.match(str(reason or ""))
+    cid = str(card.get("id") or "")
+    return f"{_blocked_receipt(card)[1]}|{fm_gates.last_host_run_ms(cid)}|{card.get('vainYes') or 0}|{own.group(1) if own else ''}"
 
 
 RELEASE_LABEL = "Release: start it"
@@ -793,7 +948,7 @@ def releasable_ask_payload(
     """Build (text, ask_dict) for ONE card-bound owner ask menu."""
     cid = str(card.get("id") or "")
     title = str(card.get("t") or "")
-    qid = _ask_qid(cid, rule)
+    qid = _ask_qid(cid, rule, _host_key(card, rule, reason))
     hit_part = f"\nMatched: {fm_decisions.whole_note(matched, cid, 240)}" if matched else ""
 
     clean_reason = _display_reason(reason)
@@ -802,11 +957,10 @@ def releasable_ask_payload(
         q_text = _plain_question(card, PLAIN_WALL[rule], matched)
         options: list[Any] = _plain_options()
         gate = "risk"
-    elif rule in ("isolate-off", "host-ro-path"):
+    elif rule in HOST_RULES:
         # The raw hit ("--isolate off", a path) stays in the picture; a host step's own reason is plain already.
-        m = re.match(r"^needs your yes: (.+)$", str(reason or ""), re.S)
-        q_text = _plain_question(card, "It has to change something on the rig itself, so it needs your yes.", m.group(1) if m else "")
-        options = _plain_options("FIRSTMATE starts the job and it may change files on the rig.")
+        q_text = _host_question(card, reason, matched)
+        options = _plain_options("Chief starts the job with that access.")
         gate = "owner-fact"
     elif rule == "repo":
         cands = _extract_ambiguous_repos(reason)
@@ -916,7 +1070,7 @@ def ask_releasable(
                 res = json.loads(resp.read())
         except Exception as e:  # noqa: BLE001
             log_fn(f"releasable ask post FAILED for {cid}: {str(e)[:200]}")
-            _set_ledger_state(led, cid, postFailedMs=int(now_ms_fn()), rule=rule, reason=reason)
+            _set_ledger_state(led, cid, postFailedMs=int(now_ms_fn()), rule=rule, reason=reason, qid=ask["questions"][0]["id"])
             continue
 
         qid = ask["questions"][0]["id"]
@@ -932,6 +1086,7 @@ def ask_releasable(
                 answeredUrl=_valid_msg_url(aa0.get("url")),
                 rule=rule,
                 reason=reason,
+                qid=ask["questions"][0]["id"],
             )
             log_fn(f"releasable ask {cid} [{rule}]: already answered; latched without setting waiting")
             continue
@@ -943,11 +1098,12 @@ def ask_releasable(
                 decidedRule=rule,
                 rule=rule,
                 reason=reason,
+                qid=ask["questions"][0]["id"],
             )
             log_fn(f"releasable ask {cid} [{rule}]: auto-decided by bot; latched without setting waiting")
             continue
         if not url:
-            _set_ledger_state(led, cid, postFailedMs=int(now_ms_fn()), rule=rule, reason=reason)
+            _set_ledger_state(led, cid, postFailedMs=int(now_ms_fn()), rule=rule, reason=reason, qid=ask["questions"][0]["id"])
             log_fn(f"releasable ask {cid} [{rule}]: /post returned no valid menu URL; card NOT set waiting")
             continue
 
@@ -964,10 +1120,10 @@ def ask_releasable(
         if rs is None or rs.returncode != 0:
             if rq is not None and rq.returncode == 0:
                 _safe_fm(fm_bin, ["q", cid, "-"], log_fn)
-            _set_ledger_state(led, cid, postFailedMs=int(now_ms_fn()), rule=rule, reason=reason)
+            _set_ledger_state(led, cid, postFailedMs=int(now_ms_fn()), rule=rule, reason=reason, qid=ask["questions"][0]["id"])
             log_fn(f"releasable ask {cid}: card NOT set waiting")
             continue
-        _set_ledger_state(led, cid, askedMs=int(now_ms_fn()), url=url, rule=rule, reason=reason, png=png)
+        _set_ledger_state(led, cid, askedMs=int(now_ms_fn()), url=url, rule=rule, reason=reason, png=png, qid=qid)
         log_fn(f"releasable ask {cid} [{rule}]: {reason} -> {url} ({kind})")
         results.append({"id": cid, "rule": rule, "reason": reason, "url": url, "png": png, "dryRun": False, "kind": kind})
     return results

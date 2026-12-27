@@ -291,7 +291,7 @@ def run_selftest(mod, script_path=None):
                                                           risk="ingest-install"),
           "risk conflict: card risk ingest-install, task Risk: service-deploy (the owner decides)")
     # Card autogrind-skip-isolate-off (2026-11-27): skip cards whose note requires an unsandboxed host run (--isolate off).
-    iso_msg = "needs unsandboxed host run (FIRSTMATE: fm-spawn --isolate off)"
+    iso_msg = "needs unsandboxed host run (Chief: fm-spawn --isolate off)"
     check("isolate-off: harness-tick-install note skips",
           why(n="Needs an unsandboxed host run outside the job sandbox (FIRSTMATE: fm-spawn --isolate off)"), iso_msg)
     check("isolate-off: --isolate=off skips even with autostart + risk code",
@@ -306,7 +306,7 @@ def run_selftest(mod, script_path=None):
     check("isolate-off: explicit --isolate off skips even with elevated profile",
           why_at(ing_task, mkt, autostart="1", risk="ingest-install",
                  n="Needs fm-spawn --isolate off on the host " + "x" * 20),
-          "needs host run: ingest install (FIRSTMATE: release first, then fm-spawn --isolate ingest-install)")
+          "needs host run: ingest install (Chief: release first, then fm-spawn --isolate ingest-install)")
     check("isolate-off: quoted example in meta-dev card does not skip",
           why(t="fm-autogrind: skip cards whose note requires unsandboxed host run (--isolate off)",
               n="Observed on harness-tick-install: card note said 'Needs an unsandboxed host run outside the job sandbox (FIRSTMATE: fm-spawn --isolate off)'. Detect isolate-off / unsandboxed host-run requirements."),
@@ -342,7 +342,7 @@ def run_selftest(mod, script_path=None):
     check("isolate-off: meta-dev title naming root system paths does not skip",
           why(t="fm-autogrind: skip cards whose rigNeed or note requires root, /etc/tmpfiles.d, or /etc/systemd/system"), None)
     # Card autogrind-skip-lessons-readonly (2026-11-27): edits of fm_isolate read-only host paths skip.
-    ro_msg = "edits a read-only host path in the job sandbox (~/.omp/agent/lessons, AGENTS.md, ...; FIRSTMATE starts it)"
+    ro_msg = "edits a read-only host path in the job sandbox (~/.omp/agent/lessons, AGENTS.md, ...; Chief starts it)"
     check("host-ro: lessons edit in note skips", why(n="Save the lesson: append it to ~/.omp/agent/lessons/browser.md " + "x" * 20), ro_msg)
     check("host-ro: AGENTS.md update in title skips", why(t="Update ~/.omp/agent/AGENTS.md with the new rule"), ro_msg)
     check("host-ro: ~/.local/bin install in task skips",
@@ -440,7 +440,7 @@ def run_selftest(mod, script_path=None):
     check("approved profile: plain code card", mod.approved_sandbox_profile_for({"risk": "code"}, "fix a test"), "autogrind")
     check("ingest card host-run note never says --isolate off",
           why(risk="ingest-install", autostart="1", n="Needs fm-spawn --isolate off on the host " + "x" * 20),
-          "needs host run: ingest install (FIRSTMATE: release first, then fm-spawn --isolate ingest-install)")
+          "needs host run: ingest install (Chief: release first, then fm-spawn --isolate ingest-install)")
     import shutil as _sh
     _sh.rmtree(_rel_dir, ignore_errors=True)
     import tempfile

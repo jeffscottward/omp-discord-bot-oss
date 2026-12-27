@@ -15,13 +15,13 @@
 |---|---:|---:|
 | `src` | 5 | 10773 |
 | `src/ask` | 24 | 7313 |
-| `src/board` | 26 | 9819 |
+| `src/board` | 26 | 9866 |
 | `src/channels` | 13 | 3528 |
 | `src/core` | 6 | 4123 |
 | `src/format` | 19 | 5477 |
 | `src/jobs` | 25 | 8016 |
 | `src/machines` | 9 | 4493 |
-| `src/main` | 11 | 2824 |
+| `src/main` | 11 | 2836 |
 | `src/mirror` | 12 | 3583 |
 | `src/ops` | 16 | 4465 |
 | `src/pfeed` | 10 | 1732 |
@@ -123,18 +123,18 @@ None (0 strongly connected components of size > 1).
 | `src/router/stackroute.ts` | 558 |
 | `src/skilleval/suite.ts` | 557 |
 | `src/ask/decider.ts` | 548 |
+| `src/main/card-ask.ts` | 548 |
 | `src/format/links.ts` | 546 |
 | `src/security/secretdrop.ts` | 544 |
 | `src/machines/run-turn.machine.ts` | 538 |
-| `src/main/card-ask.ts` | 534 |
 | `src/ask/askgate.ts` | 523 |
 | `src/ops/ownerntfy.ts` | 503 |
 | `src/jobs/quickreply.ts` | 501 |
 
 ## Python Control Plane (`scripts/` + `kit/bin/`)
 
-- **Python modules (deduped):** 83 (73765 lines)
-- **Internal import edges:** 192 (138 top-level, 54 lazy)
+- **Python modules (deduped):** 84 (74253 lines)
+- **Internal import edges:** 199 (143 top-level, 56 lazy)
 - **Top-level circular dependency SCCs:** 0
 - **Function-local lazy cycle SCCs:** 3
 - **Python files > 500 lines:** 46
@@ -149,13 +149,13 @@ None (0 strongly connected components of size > 1).
 
 | Script | Lines |
 |---|---:|
-| `scripts/fm_boat.py` | 5452 |
+| `scripts/fm_boat.py` | 5470 |
 | `scripts/fm_isolate.py` | 3812 |
 | `scripts/fm_host_gate.py` | 3307 |
 | `kit/bin/fm` | 3163 |
-| `scripts/fm-boat-worker` | 2215 |
+| `scripts/fm-boat-worker` | 2219 |
 | `scripts/fm_push_broker.py` | 2184 |
-| `scripts/fm_missing_repo.py` | 2176 |
+| `scripts/fm_missing_repo.py` | 2179 |
 | `kit/bin/fm-stallheal` | 2078 |
 | `scripts/fm-unblock` | 1939 |
 | `kit/bin/fm-autoclear` | 1889 |

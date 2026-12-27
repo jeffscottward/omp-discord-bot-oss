@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fm-needs-ntfy: one ntfy push for each FIRSTMATE card that newly needs the owner (owner 2026-10-30, card needs-you-ntfy).
+"""fm-needs-ntfy: one ntfy push for each Chief card that newly needs the owner (owner 2026-10-30, card needs-you-ntfy).
 
 A card needs the owner when it passes the Needs-you gate (fm_steps.py, same as `fm needs` and the board): its q is a live
 owner step (open ask menu, pending Approve, waiting secret drop) or a blocked receipt's question. Card
