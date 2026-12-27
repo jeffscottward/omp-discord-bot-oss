@@ -131,7 +131,7 @@ None (0 strongly connected components of size > 1).
 
 ## Python Control Plane (`scripts/` + `kit/bin/`)
 
-- **Python modules (deduped):** 82 (72804 lines)
+- **Python modules (deduped):** 82 (72905 lines)
 - **Internal import edges:** 191 (137 top-level, 54 lazy)
 - **Top-level circular dependency SCCs:** 0
 - **Function-local lazy cycle SCCs:** 3
@@ -161,4 +161,4 @@ None (0 strongly connected components of size > 1).
 | `kit/bin/fm_prguard.py` | 1751 |
 | `scripts/fm_autogrind_text.py` | 1713 |
 | `scripts/fm_outcomes.py` | 1565 |
-| `scripts/fm-spawn` | 1547 |
+| `scripts/fm-spawn` | 1548 |

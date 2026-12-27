@@ -7393,7 +7393,7 @@
       "kit/bin"
     ],
     "moduleCount": 82,
-    "totalLines": 72804,
+    "totalLines": 72905,
     "edgeCount": 191,
     "topLevelEdgeCount": 137,
     "lazyEdgeCount": 54,
@@ -7474,7 +7474,7 @@
       },
       {
         "path": "scripts/fm-spawn",
-        "lines": 1547
+        "lines": 1548
       },
       {
         "path": "scripts/fm-autogrind",
@@ -7553,16 +7553,16 @@
         "lines": 792
       },
       {
+        "path": "scripts/fm_spawn_git.py",
+        "lines": 759
+      },
+      {
         "path": "kit/bin/auth-pane",
         "lines": 750
       },
       {
         "path": "scripts/fm_autogrind_stale.py",
         "lines": 668
-      },
-      {
-        "path": "scripts/fm_spawn_git.py",
-        "lines": 659
       },
       {
         "path": "kit/bin/fm-tabwatch",

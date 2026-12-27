@@ -107,13 +107,14 @@ Close finished tabs safely (card tabclose-safe, owner 2026-10-31):
     session path goes to the log), unless a live card still names it in job. Prints every tab with close/keep and the reason.
 
 Clean up:
-  fm-spawn --cleanup [--dry-run]
-    Lists the worktrees fm-spawn made (registry ~/.local/state/fm-spawn/worktrees.json) plus other ws/*
-    worktrees of the same repos. Removes one only when ALL are true: no uncommitted or untracked files,
-    branch merged into its base, and no live Herdr pane works in it. Removal uses `git worktree remove`
-    (no --force) and `git branch -d` (refuses unmerged work). Never deletes unmerged work.
-    Shared links (node_modules/.venv/data symlinks) are unlinked first; their targets in the main
-    checkout are never touched.
+  fm-spawn --cleanup [--dry-run] [--min-age-h H] [--budget-s S]
+    Lists the worktrees fm-spawn made (registry ~/.local/state/fm-spawn/worktrees.json) plus other ws/* worktrees of
+    the same repos. Removes one only when ALL are true: no uncommitted or untracked files, branch merged into its base,
+    and no live Herdr pane works in it. It repeats the clean check right before the removal. `git branch -d` keeps an
+    unmerged branch. Shared links (node_modules/.venv/data symlinks) are unlinked first; their targets are never touched.
+    The daily timer (systemd/daily-cleanup.steps) uses --min-age-h, which also keeps a tree when: it is newer than
+    H hours, no done card names it, its checkout is not on its branch, it holds git-ignored files outside the rebuildable
+    list, or a process works in it. An empty Herdr pane list or tracker then removes nothing (exit 1).
 
 Shared dependencies (owner 2026-10-23, safety rule): every new worktree gets its OWN node_modules/.venv,
 installed with hard links from content-addressed shared stores (bun cache --backend=hardlink, pnpm store
@@ -1424,7 +1425,7 @@ def main():
     ap.add_argument("--adopt-all", action="store_true", help="adopt every live terminal job linked from an open card")
     ap.add_argument("--await-channel", metavar="PANE", help=argparse.SUPPRESS)
     ap.add_argument("--rig-reason", help=argparse.SUPPRESS)
-    ap.add_argument("--cleanup", action="store_true")
+    _sp_git.add_cleanup_args(ap)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--share")
     ap.add_argument("--share-existing", action="store_true")

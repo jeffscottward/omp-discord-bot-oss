@@ -1750,6 +1750,103 @@ describe("fm-spawn --cleanup", () => {
     expect(JSON.parse(readFileSync(join(dir, "state", "worktrees.json"), "utf8")).worktrees).toEqual([]);
   });
 
+  test("--min-age-h (daily run) keeps every tree that may still be in use or hold unsaved data", () => {
+    const wt = made();
+    const reg = join(dir, "state", "worktrees.json");
+    const cards = (s: string) => writeFileSync(join(dir, "items.json"), JSON.stringify({ items: [{ id: "daily-x", s }] }));
+    const w = JSON.parse(readFileSync(reg, "utf8"));
+    const card = (id: string | null) => {
+      w.worktrees[0].card = id;
+      writeFileSync(reg, JSON.stringify(w));
+    };
+    card("daily-x");
+    const daily = (...a: string[]) => sh(["python3", SCRIPT, "--cleanup", "--min-age-h", "6", ...a]);
+    const kept = (why: string, ...a: string[]) => {
+      expect(daily(...a).out).toContain(why);
+      expect(existsSync(wt)).toBe(true);
+    };
+    cards("done");
+    setPanes([repo]);
+    kept("newer than 6 h");
+    expect(daily("--min-age-h", "nan").code).toBe(2);
+    const old = new Date(Date.now() - 7 * 3600_000);
+    utimesSync(join(wt, ".git"), old, old);
+
+    setPanes([]); // an unreadable pane list is not "no live job"
+    expect(daily().code).toBe(1);
+    expect(existsSync(wt)).toBe(true);
+    setPanes([repo]);
+
+    cards("partial");
+    kept("card daily-x is partial");
+    cards("done");
+    card(null); // no card: nothing says the job is done
+    kept("no card says its job is done");
+    card("daily-old");
+    kept("card daily-old is not in the tracker");
+    const archive = (s: string) =>
+      writeFileSync(join(dir, "items-archive-2026-01.json"), JSON.stringify({ items: [{ id: "daily-old", s }, { id: "daily-x", s: "partial" }] }));
+    archive("dropped");
+    kept("card daily-old is dropped");
+    archive("done");
+    expect(daily("--dry-run").out).toContain("DRY would remove:");
+    card("daily-x"); // items.json wins over the archive
+
+    writeFileSync(join(repo, ".git", "info", "exclude"), ".photoreal/\nnode_modules/\n");
+    mkdirSync(join(wt, ".photoreal"));
+    writeFileSync(join(wt, ".photoreal", "model.bin"), "x");
+    kept("git-ignored files that may not be rebuildable: .photoreal/");
+    rmSync(join(wt, ".photoreal"), { recursive: true });
+
+    // a build folder is rebuildable only when a rule ignores the folder itself, not when a rule ignores a file in it
+    writeFileSync(join(repo, ".git", "info", "exclude"), "node_modules/\nbuild/\n");
+    mkdirSync(join(wt, "build"));
+    writeFileSync(join(wt, "build", "out.js"), "x");
+    expect(daily("--dry-run").out).toContain("DRY would remove:");
+    writeFileSync(join(repo, ".git", "info", "exclude"), "node_modules/\nprod.env\n");
+    rmSync(join(wt, "build", "out.js"));
+    writeFileSync(join(wt, "build", "prod.env"), "x");
+    kept("git-ignored files that may not be rebuildable: build/prod.env");
+    writeFileSync(join(wt, "build", ".gitkeep"), "");
+    sh(["git", "-C", wt, "add", "build/.gitkeep"]);
+    sh(["git", "-C", wt, "commit", "-qm", "keep"]);
+    sh(["git", "-C", repo, "merge", "-q", "--ff-only", "ws/test-job"]);
+    kept("git-ignored files that may not be rebuildable: build/prod.env");
+    rmSync(join(wt, "build", "prod.env"));
+
+    // the second pane list (right before a removal) finds a new pane, or uses the budget
+    const herdr = readFileSync(join(dir, "herdr"), "utf8");
+    const second = (cmd: string) => {
+      rmSync(join(dir, "listed"), { force: true });
+      writeFileSync(join(dir, "herdr"), herdr.replace("\n", `\nif [ "$1 $2" = "pane list" ]; then if [ -e ${dir}/listed ]; then ${cmd}; fi; touch ${dir}/listed; fi\n`));
+    };
+    second(`echo '{"result":{"panes":[]}}'; exit 0`);
+    kept("a live pane started in it, or the pane list is unreadable");
+    second("sleep 3");
+    kept("time budget used by its checks", "--budget-s", "2.5");
+    writeFileSync(join(dir, "herdr"), herdr);
+
+    writeFileSync(join(dir, "items.json"), JSON.stringify({ items: [] })); // an unreadable tracker removes nothing
+    expect(daily().code).toBe(1);
+    expect(existsSync(wt)).toBe(true);
+    cards("done");
+
+    const proc = Bun.spawn(["sleep", "60"], { cwd: wt });
+    kept("works in it");
+    proc.kill();
+    while (existsSync(`/proc/${proc.pid}/cwd`)) Bun.sleepSync(20);
+
+    sh(["git", "-C", wt, "checkout", "-q", "--detach"]);
+    kept("not on the job branch");
+    sh(["git", "-C", wt, "checkout", "-q", "ws/test-job"]);
+
+    kept("time budget used", "--budget-s", "0.000001");
+    mkdirSync(join(wt, "node_modules"), { recursive: true });
+    writeFileSync(join(wt, "node_modules", "a.js"), "x");
+    expect(daily("--budget-s", "600").out).toContain("removed:");
+    expect(existsSync(wt)).toBe(false);
+  });
+
   test("also checks hand-made ws/* worktrees of known repos, never other branches", () => {
     made();
     git("worktree", "add", "-q", "-b", "ws/manual", `${repo}-wt-manual`);

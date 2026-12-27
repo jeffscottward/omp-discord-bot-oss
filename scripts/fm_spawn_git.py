@@ -1,11 +1,13 @@
 """Git repo, worktree, merge-steps, base resolution, and safe cleanup helpers for fm-spawn (P0-3)."""
 import fcntl
+import glob
 import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 
 
@@ -523,7 +525,7 @@ def _copy_private(src, dst, cap, *, deps):
     finally:
         os.close(fd)
 
-def worktree_status(repo, path, *, deps):
+def worktree_status(repo, path, *extra, deps):
     """`git status --porcelain` of a job worktree, run with a host-private GIT_DIR: a fresh 0700 temp dir holding
     copies of the worktree's HEAD and index (O_NOFOLLOW, size cap) and a `commondir` file naming the trusted common
     dir. Git then reads no job-writable per-worktree file during the check: not the `.git` file, not `commondir`, and
@@ -562,7 +564,7 @@ def worktree_status(repo, path, *, deps):
         if any(l.startswith("160000 ") for l in ls.stdout.splitlines()):
             raise UntrustedWorktree("worktree has submodules (gitlink in the index); remove it by hand")
         r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", path, "status", "--porcelain",
-                            "--ignore-submodules=all"], capture_output=True, text=True, timeout=60, env=env)
+                            "--ignore-submodules=all", *extra], capture_output=True, text=True, timeout=60, env=env)
         if r.returncode != 0:
             raise RuntimeError(f"git status failed: {(r.stderr or r.stdout).strip()[:300]}")
         return r.stdout
@@ -596,7 +598,85 @@ def check_tree(w, all_panes, *, deps):
         return False, f"KEEP: live pane(s) {', '.join(x.get('pane_id', '?') for x in busy[:4])} work in it"
     return True, f"merged into {base}, clean, idle"
 
+# Git-ignored names an unattended cleanup may delete: rebuildable output and job notes. Any other ignored file (models,
+# media, .env, databases such as .wrangler state) keeps the tree: `git status` alone calls such a tree clean.
+REBUILDABLE = frozenset((
+    "node_modules", ".venv", "__pycache__", ".next", ".turbo", ".vite", ".vinext", ".vitest-cache", ".husky", ".ruff_cache", ".pytest_cache", ".mypy_cache", ".test-tmp",
+    ".omp-status.md", "next-env.d.ts", "uniwind-types.d.ts"))
+REBUILDABLE_SUFFIX = (".tsbuildinfo", ".pyc", ".egg-info")
+
+REBUILDABLE_WHOLE = frozenset(("dist", "build", "coverage"))  # only when all of the folder is ignored, not build/prod.env
+
+def _rebuildable(rel):
+    rel = rel.strip('"')
+    parts = rel.rstrip("/").split("/")
+    return (any(p in REBUILDABLE or p.endswith(REBUILDABLE_SUFFIX) for p in parts)
+            or (rel.endswith("/") and parts[-1] in REBUILDABLE_WHOLE))
+
+def _process_in(path):
+    """PID of a process whose working folder is inside path, else None. A process whose folder this user may not read
+    (some system daemons) is not seen; the pane check and the minimum age still apply."""
+    root = os.path.realpath(path)
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            cwd = os.readlink(f"/proc/{pid}/cwd")
+        except OSError:  # gone or not readable
+            continue
+        if cwd == root or cwd.startswith(root + "/"):
+            return pid
+    return None
+
+def _card_states(*, deps):
+    """Card id -> state from items.json and its monthly archives; items.json wins. Empty when items.json has no cards."""
+    live = {c["id"]: c.get("s") for c in deps.card_list()}
+    old = {}
+    for p in sorted(glob.glob(os.path.join(os.path.dirname(deps.ITEMS), "items-archive-*.json"))) if live else ():
+        d = deps._json(p, {})
+        items = d.get("items") if isinstance(d, dict) else None
+        old.update((c["id"], c.get("s")) for c in items or [] if isinstance(c, dict) and c.get("id"))
+    return {**old, **live}
+
+def unattended_keep(w, min_age, cards, *, deps):
+    """Why the scheduled cleanup keeps a tree that check_tree would remove, or None. Any error keeps it (caller)."""
+    path, repo = w["path"], w["repo"]
+    # The `.git` file is written once, at creation. A new job's tree is merged and clean, and has no pane until its
+    # installs are done.
+    if (time.time() - os.lstat(os.path.join(path, ".git")).st_mtime) / 3600 < min_age:
+        return f"newer than {min_age:g} h (its job may still be starting)"
+    card = w.get("card")  # a queued resume or CI wait has an unfinished card
+    if not card:
+        return "no card says its job is done"
+    if cards.get(card) != "done":
+        return f"card {card} is {cards.get(card) or 'not in the tracker'}"
+    cur = next((t for t in _call(deps, "worktrees", worktrees, repo) if t["path"] == deps.real(path)), None)
+    if not cur or cur["branch"] != w.get("branch"):
+        return "its checked-out commit is not on the job branch"
+    status = _call(deps, "worktree_status", worktree_status, repo, path, "--ignored=matching")  # not `build/` for build/prod.env
+    extra = [l[3:] for l in status.splitlines() if l.startswith("!! ") and not _rebuildable(l[3:])]
+    if extra:
+        return f"git-ignored files that may not be rebuildable: {', '.join(extra[:3])}"
+    pid = _process_in(path)
+    if pid:
+        return f"process {pid} works in it"
+    panes = deps.panes()  # again: earlier removals take minutes
+    if not panes or deps.panes_in(path, panes):
+        return "a live pane started in it, or the pane list is unreadable"
+    return None
+
+def _limit(text):
+    n = float(text)
+    if not 0 <= n < float("inf"):  # nan would switch the age rule off
+        raise ValueError(text)
+    return n
+
+def add_cleanup_args(ap):
+    ap.add_argument("--cleanup", action="store_true")
+    ap.add_argument("--min-age-h", type=_limit, default=0, help="--cleanup: keep worktrees newer than this many hours")
+    ap.add_argument("--budget-s", type=_limit, default=0, help="--cleanup: start no new check or removal after this many seconds")
+
 def cleanup(args, *, deps):
+    min_age = getattr(args, "min_age_h", 0) or 0
+    deadline = time.monotonic() + args.budget_s if getattr(args, "budget_s", 0) else None
     reg = _call(deps, "reg_read", reg_read)
     repos = sorted({w["repo"] for w in reg if os.path.isdir(w["repo"])})
     trees = {w["path"]: w for w in reg}
@@ -616,10 +696,27 @@ def cleanup(args, *, deps):
             except Exception as e:  # offline or slow: the stale ref only delays a removal
                 deps.log(f"cleanup: fetch in {repo} failed: {e}")
     all_panes = deps.panes()
+    cards = _card_states(deps=deps) if min_age else {}
+    if min_age and not (all_panes and cards):  # unattended: an unreadable list looks the same as "no live job"
+        print("fm-spawn --cleanup: Herdr lists no panes or the tracker no cards; nothing removed", file=sys.stderr)
+        return 1
     removed = []
+    def forget(path):  # at once: the step may be stopped later, and a new job may reuse the path
+        _call(deps, "reg_update", reg_update, lambda d: d.update(worktrees=[x for x in d["worktrees"] if x["path"] != path]))
+        removed.append(path)
+    def late():
+        return deadline is not None and time.monotonic() > deadline
     for path, w in sorted(trees.items()):
+        if late():
+            print("fm-spawn --cleanup: time budget used; the next run does the rest")
+            break
         try:
             ok, why = _call(deps, "check_tree", check_tree, w, all_panes)
+            keep = _call(deps, "unattended_keep", unattended_keep, w, min_age, cards) if ok and min_age else None
+            if keep:
+                ok, why = False, f"KEEP: {keep}"
+            elif ok and late():  # slow checks used the budget: a removal started now could outlive the step timeout
+                ok, why = False, "KEEP: time budget used by its checks"
         except Exception as e:
             ok, why = False, f"KEEP: check failed ({e})"
         if ok and not args.dry_run:
@@ -638,22 +735,25 @@ def cleanup(args, *, deps):
             if again is None or dirty_now:
                 r = subprocess.CompletedProcess([], 1, "", "not clean or not trusted at removal time")
             else:
-                r = deps.git(w["repo"], "-c", "core.fsmonitor=false", "worktree", "remove", "--force", path, check=False)
+                # Own limit (deps.git stops at 60 s): a stopped removal leaves a half-deleted tree that is kept as dirty.
+                try:
+                    r = subprocess.run(["git", "-C", w["repo"], "-c", "core.fsmonitor=false", "worktree", "remove",
+                                        "--force", path], capture_output=True, text=True, timeout=240)
+                except subprocess.TimeoutExpired:
+                    r = subprocess.CompletedProcess([], 1, "", "removal took more than 240 s; check this tree by hand")
             if r.returncode != 0:
                 ok, why = False, f"KEEP: git worktree remove refused: {r.stderr.strip()[:200]}"
             else:
                 b = deps.git(w["repo"], "branch", "-d", w["branch"], check=False)  # -d refuses unmerged branches
                 why += "; removed" + ("" if b.returncode == 0 else f" (branch kept: {b.stderr.strip()[:120]})")
-                removed.append(path)
+                forget(path)
                 deps.log(f"cleanup removed {path} ({w['branch']})")
         elif why.startswith("gone") and not args.dry_run:
             deps.git(w["repo"], "worktree", "prune", check=False)
-            removed.append(path)
+            forget(path)
         tag = "DRY would remove" if ok and args.dry_run else ("removed" if path in removed else "keep")
         print(f"{tag}: {path} [{w.get('branch')}] {why}")
-    if removed:
-        _call(deps, "reg_update", reg_update, lambda d: d.update(worktrees=[w for w in d["worktrees"] if w["path"] not in removed]))
     return 0
 
 _PURE_EXPORTS = ('GITHUB_URL', 'PR_CI_TEXT', 'MERGE_SCRIPT', 'DEFAULT_ALIASES', 'ArchivedOrigin', 'UntrustedWorktree', 'PRIVATE_GITDIR_MAX')
-_STATEFUL_EXPORTS = ('repo_info', 'worktrees', 'slugify', 'free_slug', 'reg_update', 'reg_read', 'merge_target', '_gh_answer', 'github_slug', '_cache_put', 'merge_mode', 'has_merge_script', 'deploy_rule', 'pr_merge_step', 'merge_steps', 'card_line_text', 'default_base', '_ref_ok', 'checked_base', 'remote_slug', 'gh_archived', 'live_checkout', 'resolve_cwd', 'plan', '_read_link_file', 'trusted_worktree_git', '_copy_private', 'worktree_status', 'check_tree', 'cleanup')
+_STATEFUL_EXPORTS = ('repo_info', 'worktrees', 'slugify', 'free_slug', 'reg_update', 'reg_read', 'merge_target', '_gh_answer', 'github_slug', '_cache_put', 'merge_mode', 'has_merge_script', 'deploy_rule', 'pr_merge_step', 'merge_steps', 'card_line_text', 'default_base', '_ref_ok', 'checked_base', 'remote_slug', 'gh_archived', 'live_checkout', 'resolve_cwd', 'plan', '_read_link_file', 'trusted_worktree_git', '_copy_private', 'worktree_status', 'check_tree', 'unattended_keep', 'cleanup')
