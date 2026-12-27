@@ -70,6 +70,8 @@ export type MirrorEntry = {
   wait?: PaneWait;
   /** Owner 2026-10-30: the entry maps a public thread in the 🧵 jobs channel (channel creates were blocked). */
   threadOnly?: boolean;
+  /** Card desktop-medic: the thread is the pane's permanent place (config mirror.tabThreads); it never moves to a channel. */
+  tabThread?: boolean;
   /** Card boat-auto-readiness: true while this pane wraps a live fm-boat-worker sandbox. */
   boat?: boolean;
   /** Card boat-auto-readiness: `--model` passed to fm-boat-worker (for channel maker mark). */

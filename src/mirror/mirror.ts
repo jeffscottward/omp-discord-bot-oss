@@ -192,6 +192,16 @@ export class Mirror {
   }
   /** Text channel that holds pane threads while creates are blocked (config mirror.threadHome). */
   threadHome: string = CONFIG.mirror.threadHome ?? "";
+  /** Card desktop-medic: tab name prefix -> channel that holds one thread per matching pane for good (config mirror.tabThreads). */
+  tabThreads: { prefix: string; channel: string }[] = CONFIG.mirror.tabThreads ?? [];
+  /** The channel whose threads hold the panes of this tab for good, else undefined. */
+  tabHome(tab: string): string | undefined {
+    return this.tabThreads.find((x) => tab.startsWith(x.prefix))?.channel;
+  }
+  /** The entry has its final place: a channel of its own, or its permanent tab thread. */
+  isPlaced(e: Pick<MirrorEntry, "threadOnly" | "tabThread">): boolean {
+    return !e.threadOnly || !!e.tabThread;
+  }
   /** Pane id -> last "no channel" reason logged, so a skipped create logs once, not every 15 s (4,062 lines in 36 h). */
   #skipLogged = new Map<string, string>();
   #skip(p: LivePane, why: string): null {
@@ -212,7 +222,7 @@ export class Mirror {
   /** Thread id -> its last refused move to a channel (every refusal that starts the #promoteFailedAt wait). */
   #promoteRefusedAt = new Map<string, number>();
   /** Thread creates refused (permission, thread cap, rate limit) until this time (ms). */
-  #threadBlockedUntil = 0;
+  #threadBlockedUntil = new Map<string, number>(); // per home channel: one refusing channel must not stop the others
   /** Owner 2026-10-30 (card mirror-create-loop): Herdr tab -> last refused channel create (ms). One try per pane per
    * OVERFLOW_RETRY_MS; rate limits (createPausedUntil) and full categories (#fullUntil) have their own gates.
    * Keyed by tab id: a Herdr restart changes pane ids, not tab ids. */
@@ -477,10 +487,11 @@ export class Mirror {
     );
     if (Exit.isSuccess(loadExit)) {
       this.entries = loadExit.value.map(
-        ({ machine, paneId, tabId, workspace, tab, name, channelId, archived, cwd, sessionFile, offset, progress, watch, wait, threadOnly, boat, boatModel, sandboxId, lastErrorKey }) =>
+        ({ machine, paneId, tabId, workspace, tab, name, channelId, archived, cwd, sessionFile, offset, progress, watch, wait, threadOnly, tabThread, boat, boatModel, sandboxId, lastErrorKey }) =>
           ({
             machine, paneId, tabId, workspace, tab, name, channelId, archived, cwd, sessionFile, offset, progress, watch, wait,
             ...(threadOnly ? { threadOnly } : {}),
+            ...(tabThread ? { tabThread } : {}),
             ...(boat ? { boat } : {}),
             ...(boatModel ? { boatModel } : {}),
             ...(sandboxId ? { sandboxId } : {}),
@@ -568,9 +579,10 @@ export class Mirror {
     return matchIn(archived) ?? undefined;
   }
 
-  /** Card stack-job-channel-update: id of the pane's own live channel; undefined for a thread, a closed pane or a deleted channel. */
+  /** Card stack-job-channel-update: id of the pane's own live channel (or its permanent tab thread); undefined for a
+   * fallback thread, a closed pane or a deleted channel. */
   ownChannel(machine: Machine, paneId: string, exists: (id: string) => boolean): string | undefined {
-    return this.entries.find((e) => e.machine === machine && e.paneId === paneId && !e.archived && !e.threadOnly && !this.detached.has(e.channelId) && exists(e.channelId))?.channelId;
+    return this.entries.find((e) => e.machine === machine && e.paneId === paneId && !e.archived && this.isPlaced(e) && !this.detached.has(e.channelId) && exists(e.channelId))?.channelId;
   }
 
   byChannel(channelId: string): MirrorEntry | undefined {
@@ -606,7 +618,8 @@ export class Mirror {
       const e =
         exact.get(p) ??
         this.entries.find((x) => free(x) && x.tabId === p.tabId && !liveIds.has(x.paneId)) ??
-        this.entries.find((x) => free(x) && x.name === p.name && !liveIds.has(x.paneId));
+        // Two jobs can have the same tab name (card desktop-medic): a tab with its own thread channel never matches by name.
+        (this.tabHome(p.tab) ? undefined : this.entries.find((x) => free(x) && !x.tabThread && x.name === p.name && !liveIds.has(x.paneId)));
       if (e) {
         claimed.add(e);
         update.push({ e, p });
@@ -629,22 +642,31 @@ export class Mirror {
   }
 
 
+  /** The existing text channel of tabHome(); undefined when it was deleted, so the pane gets a normal channel. */
+  #tabChannel(guild: Guild, p: LivePane): TextChannel | undefined {
+    const ch = guild.channels.cache.get(this.tabHome(p.tab) ?? "");
+    return ch?.type === ChannelType.GuildText ? (ch as TextChannel) : undefined;
+  }
+
   /** A public thread for the pane in the thread home (threadHomeChannel); its first message holds the topic text. */
-  async #thread(guild: Guild, p: LivePane, why: string): Promise<{ id: string; threadOnly: true } | null> {
-    // Only an existing home is used (no create call): mirror.threadHome, else #omp-alerts.
-    const home = await this.threadHomeChannel(guild);
-    if (!home) return this.#skip(p, `${why}; no thread home (mirror.threadHome or #omp-alerts)`);
+  async #thread(guild: Guild, p: LivePane, why: string, pinned?: TextChannel): Promise<{ id: string; threadOnly: true; tabThread?: true } | null> {
+    // A refused tab thread continues to a normal channel: its reason is logged under its own key, once.
+    const skip = (reason: string) => this.#skip(pinned ? { ...p, paneId: `${p.paneId} (tab channel)` } : p, reason);
+    // Only an existing home is used (no create call): the tab's own channel (`pinned`), else mirror.threadHome, else #omp-alerts.
+    const home = pinned ?? (await this.threadHomeChannel(guild));
+    if (!home) return skip(`${why}; no thread home (mirror.threadHome or #omp-alerts)`);
     // A refused thread create (permission, thread cap, rate limit) is retried only after the block ends.
-    if (Date.now() < this.#threadBlockedUntil) return this.#skip(p, `${why}; thread creates blocked until ${new Date(this.#threadBlockedUntil).toISOString()}`);
+    const blocked = this.#threadBlockedUntil.get(home.id) ?? 0;
+    if (Date.now() < blocked) return skip(`${why}; thread creates blocked until ${new Date(blocked).toISOString()}`);
     try {
       const t = await home.threads.create({ name: channelTitle(p.name, p.machine, p.short).slice(0, 100), type: ChannelType.PublicThread, autoArchiveDuration: ThreadAutoArchiveDuration.OneWeek, reason: why });
-      await t.send({ content: `🧵 ${this.#topic(p)}\nNo own channel yet: ${why}. This thread moves to a channel when Discord allows it.`, allowedMentions: { parse: [] } }).catch(() => {});
+      await t.send({ content: `🧵 ${this.#topic(p)}${pinned ? "" : `\nNo own channel yet: ${why}. This thread moves to a channel when Discord allows it.`}`, allowedMentions: { parse: [] } }).catch(() => {});
       this.#skipLogged.delete(p.paneId);
       log(`created thread ${t.id} for ${p.name} (${p.machine}:${p.paneId}): ${why}`);
-      return { id: t.id, threadOnly: true };
+      return { id: t.id, threadOnly: true, ...(pinned ? { tabThread: true as const } : {}) };
     } catch (err) {
-      this.#threadBlockedUntil = Date.now() + (rateLimitWait(err) ?? OVERFLOW_RETRY_MS);
-      return this.#skip(p, `${why}; thread create failed: ${(err as Error).message}`);
+      this.#threadBlockedUntil.set(home.id, Date.now() + (rateLimitWait(err) ?? OVERFLOW_RETRY_MS));
+      return skip(`${why}; thread create failed: ${(err as Error).message}`);
     }
   }
 
@@ -655,6 +677,7 @@ export class Mirror {
     log(`moved ${e.name} from thread ${oldChannelId} to channel ${channelId}`);
     e.channelId = channelId;
     delete e.threadOnly;
+    delete e.tabThread;
     e.progress = undefined; // the status message lives in the thread
     // An open card moves with the pane: tail() posts it again in the channel (msgId unset).
     e.wait = e.wait && !e.wait.sending ? { ...e.wait, msgId: undefined } : undefined;
@@ -859,9 +882,12 @@ export class Mirror {
     };
     // Owner 2026-10-30 (card discord-thread-fallback): when no channel can be made, the pane gets a public thread
     // in the 🧵 jobs channel, so the owner can still read replies, answer menus and type. allowThread=false: real channel only.
-    const make = async (p: LivePane, allowThread = true): Promise<{ id: string; threadOnly?: true } | null> => {
+    const make = async (p: LivePane, allowThread = true): Promise<{ id: string; threadOnly?: true; tabThread?: true } | null> => {
       const now = Date.now();
       const fallback = (why: string) => (allowThread ? this.#thread(guild, p, why) : this.#skip(p, why));
+      const tabChannel = allowThread ? this.#tabChannel(guild, p) : undefined;
+      const tabThread = tabChannel && (await this.#thread(guild, p, "this tab's jobs share one channel", tabChannel));
+      if (tabThread) return tabThread; // refused: the pane gets a normal channel
       if (now < this.createPausedUntil) return fallback(`Discord blocks channel creates until ${new Date(this.createPausedUntil).toISOString()}`);
       // Owner 2026-10-30 (card mirror-create-loop): after a refused create, one try per pane per hour.
       const failKey = p.tabId ? `${p.tabId}:${p.name}` : p.paneId;
@@ -956,7 +982,7 @@ export class Mirror {
     for (const p of create) {
       const ch = await make(p);
       if (ch) {
-        const created: MirrorEntry = { ...p, channelId: ch.id, archived: false, offset: undefined, ...(ch.threadOnly ? { threadOnly: true } : {}) };
+        const created: MirrorEntry = { ...p, channelId: ch.id, archived: false, offset: undefined, ...(ch.threadOnly ? { threadOnly: true } : {}), ...(ch.tabThread ? { tabThread: true } : {}) };
         this.entries.push(created);
         this.replayBufferedHooks(created);
         turboLog(
@@ -977,7 +1003,8 @@ export class Mirror {
       if (e.threadOnly) {
         // Creates allowed again: make the real channel, link it in the thread, remap, archive the thread.
         // At most one try per OVERFLOW_RETRY_MS: a refused create must not repeat every 15 s.
-        if (Date.now() >= this.createPausedUntil && Date.now() - (this.#promoteFailedAt.get(machine) ?? 0) >= OVERFLOW_RETRY_MS) {
+        // Card desktop-medic: a tab with a permanent thread channel is never moved to a channel of its own.
+        if (!e.tabThread && Date.now() >= this.createPausedUntil && Date.now() - (this.#promoteFailedAt.get(machine) ?? 0) >= OVERFLOW_RETRY_MS) {
           attempted = false;
           fullFail = false;
           const fresh = await make(p, false);
@@ -995,10 +1022,13 @@ export class Mirror {
             () => false,
             (err: unknown) => err !== null && typeof err === "object" && "code" in err && err.code === 10003,
           );
-          const again = gone ? await this.#thread(guild, p, "the pane thread was deleted") : null;
+          // A tab thread that cannot be made again gives a normal channel, as for a new pane.
+          const again = !gone ? null : e.tabThread ? await make(p) : await this.#thread(guild, p, "the pane thread was deleted");
           if (again) {
             const oldChannelId = e.channelId;
             e.channelId = again.id;
+            e.threadOnly = again.threadOnly;
+            e.tabThread = "tabThread" in again ? again.tabThread : undefined;
             this.#syncChannelId(e.paneId, oldChannelId, again.id, "recreate");
           }
         }
@@ -1009,6 +1039,7 @@ export class Mirror {
         const oldChannelId = e.channelId;
         e.channelId = fresh.id;
         if (fresh.threadOnly) e.threadOnly = true;
+        if (fresh.tabThread) e.tabThread = true;
         this.#syncChannelId(e.paneId, oldChannelId, fresh.id, "recreate");
       } else {
         const ch = guild.channels.cache.get(e.channelId) as TextChannel;

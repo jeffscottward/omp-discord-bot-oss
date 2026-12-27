@@ -9000,8 +9000,8 @@ const httpDeps: Parameters<typeof startHttp>[0] = {
   },
   mirrorEnsure: async (pane) => {
     const existing = mirror.byJob(pane);
-    if (existing && !existing.archived && !existing.threadOnly) {
-      return { ok: true, channelId: existing.channelId, threadOnly: false, synced: false, pausedUntil: mirror.createPausedUntil };
+    if (existing && !existing.archived && mirror.isPlaced(existing)) {
+      return { ok: true, channelId: existing.channelId, threadOnly: Boolean(existing.threadOnly), synced: false, pausedUntil: mirror.createPausedUntil };
     }
     let synced = false;
     if (Date.now() >= mirror.createPausedUntil) {
@@ -9012,7 +9012,7 @@ const httpDeps: Parameters<typeof startHttp>[0] = {
     const live = after && !after.archived ? after : undefined;
     if (live) void syncJobStarts().catch((e) => log(`jobstart sync: ${(e as Error).message}`));
     return {
-      ok: Boolean(live && !live.threadOnly),
+      ok: Boolean(live && mirror.isPlaced(live)),
       channelId: live?.channelId ?? null,
       threadOnly: Boolean(live?.threadOnly),
       synced,

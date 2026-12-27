@@ -33,6 +33,7 @@ Two layers work together:
 from __future__ import annotations
 
 import argparse
+import filecmp
 import glob
 import hashlib
 import json
@@ -428,6 +429,10 @@ UNIT_DIR_RELS = (".config/systemd/user", ".local/share/systemd/user")
 # Deployed app copies under these dirs are protected as a whole app dir (~/.local/share/<app>).
 APP_DIR_PARENTS = (".local/share", ".local/opt")
 HERDR_CONFIG_REL = ".config/herdr"
+
+# Card sandbox-systemd-user-guard: a job that starts its own systemd user manager would read the owner's real unit
+# folders and start the enabled services a second time. The sandbox mounts a guard script over this program.
+SYSTEMD_MANAGER_BIN = "/usr/lib/systemd/systemd"
 
 _BWRAP_OK_CACHE: bool | None = None
 
@@ -2400,6 +2405,87 @@ def _write_if_changed(path: str, content: str, mode: int) -> bool:
     return True
 
 
+def _copy_if_changed(src: str, dst: str, mode: int) -> bool:
+    """Copy `src` to `dst` atomically; leave `dst` alone when the bytes already match."""
+    try:
+        if filecmp.cmp(src, dst, shallow=False):
+            os.chmod(dst, mode)
+            return False
+    except OSError:
+        pass
+    fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=os.path.dirname(dst))
+    os.close(fd)
+    try:
+        shutil.copyfile(src, tmp)
+        os.chmod(tmp, mode)
+        os.replace(tmp, dst)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    return True
+
+
+def systemd_guard_script(real: str) -> str:
+    """The /bin/sh script mounted over SYSTEMD_MANAGER_BIN in the sandbox. `real` is the copy of the real program.
+
+    It prevents accidents, it is no security boundary: a job can still copy real units into /tmp or run `real` itself.
+    An empty SYSTEMD_UNIT_PATH entry makes systemd add its default folders, so it is refused like an unset variable.
+    An option with a separate value ("--unit x") counts as a start, because the value could be "--test".
+    """
+    return (
+        "#!/bin/sh\n"
+        f"real={shlex.quote(real)}\n"
+        + r"""refuse() {
+  printf 'fm-isolate: systemd user manager blocked: %s.\n' "$1" >&2
+  printf 'It would start the real services of this machine a second time.\n' >&2
+  printf 'For a test, put your own unit files in a folder below /tmp and run:\n' >&2
+  printf '  SYSTEMD_UNIT_PATH=/tmp/<folder> %s --user\n' "$0" >&2
+  printf 'Links to packaged targets, such as /usr/lib/systemd/user/basic.target, are allowed.\n' >&2
+  printf 'Do not copy real units there: their ExecStart runs the real program.\n' >&2
+  exit 126
+}
+info=0
+other=0
+for a in "$@"; do
+  case "$a" in
+    --version|--help|-h|--test|--dump-configuration-items|--dump-bus-properties) info=1 ;;
+    --user|--system|--no-pager|--*=*) ;;
+    *) other=1 ;;
+  esac
+done
+if [ "$info" = 1 ] && [ "$other" = 0 ]; then
+  exec "$real" "$@"
+fi
+units=${SYSTEMD_UNIT_PATH-}
+case ":$units:" in
+  *::*) refuse 'SYSTEMD_UNIT_PATH is not set or has an empty entry' ;;
+esac
+set -f
+IFS=:
+for d in $units; do
+  case "$d" in
+    /*) ;;
+    *) refuse "unit folder $d is not an absolute path" ;;
+  esac
+  r=$(realpath -e -- "$d" 2>/dev/null) && [ -d "$r" ] || refuse "unit folder $d does not exist"
+  case "$r" in
+    /tmp/?*) ;;
+    *) refuse "unit folder $d is not below /tmp" ;;
+  esac
+  links=$(find "$r" -type l -exec realpath -m -- {} +) || refuse "cannot check the links in $d"
+  bad=$(printf '%s\n' "$links" | grep -vE '^(/tmp/.*|/usr/lib/systemd/user/([^/]+\.target|systemd-exit\.service)|/dev/null|)$' | head -n 1)
+  [ -z "$bad" ] || refuse "a link in $d points to $bad"
+done
+unset IFS
+set +f
+exec "$real" "$@"
+"""
+    )
+
+
 def _ensure_blocked_empty(path: str) -> None:
     """Create a 0-byte mode-0000 file used as the bwrap bind source for masked credentials."""
     try:
@@ -2539,6 +2625,8 @@ def profile_paths(state_dir: str, profile: str) -> dict[str, str]:
         "blocked_empty": os.path.join(base, "blocked_empty"),
         "manifest": os.path.join(base, "manifest.json"),
         "launcher": os.path.join(base, "exec-isolated"),
+        "systemd_guard": os.path.join(base, "systemd-guard"),
+        "systemd_real": os.path.join(base, "systemd-real"),
         "tailscale_serve_ports": os.path.join(base, "tailscale-serve-ports.txt"),
     }
 
@@ -2595,6 +2683,7 @@ def prepare_profile(
         "blocked_empty": paths["blocked_empty"],
         "git_shim": os.path.join(paths["bin_dir"], "git"),
         "launcher": paths["launcher"],
+        "systemd_guard": paths["systemd_guard"],
         "tailscale_serve_ports": serve_ports,
         "tailscale_serve_ports_file": paths["tailscale_serve_ports"],
         "stripped_hosts": san["stripped_hosts"],
@@ -2724,6 +2813,12 @@ def prepare_profile(
             f"exec {shlex.quote(real_sdr)} \"$@\"\n"
         )
         _write_if_changed(os.path.join(paths["bin_dir"], "systemd-run"), sdr_shim_body, 0o700)
+
+    # Guard over the systemd manager program (bound in build_isolation_spec). The mount hides the original path, so the
+    # guard runs a copy: that works the same in bwrap and in brokered systemd-run units, without a second ordered mount.
+    if os.path.isfile(SYSTEMD_MANAGER_BIN):
+        _copy_if_changed(SYSTEMD_MANAGER_BIN, paths["systemd_real"], 0o700)
+        _write_if_changed(paths["systemd_guard"], systemd_guard_script(paths["systemd_real"]), 0o700)
 
     # OpenBB rig ingest install shim (ingest-install profile only): routes install.sh through the confined host broker.
     ii_shim = os.path.join(paths["bin_dir"], "vertex-openbb-install")
@@ -3207,6 +3302,12 @@ def build_isolation_spec(info: dict[str, Any], *, env: dict[str, str] | None = N
     # Make the profile directory read-only inside the namespace so isolated jobs cannot tamper with shims/hashes.
     if os.path.isdir(info["dir"]):
         add_ro(info["dir"], info["dir"])
+
+    # No second systemd user manager with the real units (card sandbox-systemd-user-guard). A host update of systemd
+    # replaces the program file and detaches this mount in open sandboxes; the next sandbox start restores it.
+    guard = info.get("systemd_guard")
+    if guard and os.path.isfile(guard):
+        add_ro(guard, SYSTEMD_MANAGER_BIN)
 
     for f in info.get("masked_files") or []:
         if os.path.isfile(f):

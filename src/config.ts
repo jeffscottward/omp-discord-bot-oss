@@ -98,6 +98,9 @@ export type BotConfig = {
     stackCategories?: Record<string, string[]>;
     /** Owner 2026-10-30: text channel that holds one thread per pane while channel creates are blocked. */
     threadHome?: string;
+    /** Card desktop-medic (owner 2026-12-26): a new pane whose tab name starts with `prefix` gets one thread in
+     * `channel` instead of a channel of its own (decided once, when its place is made). Keep that channel in keepChannelIds. */
+    tabThreads?: { prefix: string; channel: string }[];
     /** Extra machines whose Herdr panes are mirrored (over ssh). Empty: only this machine. */
     peers: { machine: string; ssh: string; herdr: string }[];
   };
@@ -384,6 +387,9 @@ export function loadConfig(file = CONFIG_FILE): BotConfig {
       overflow: raw.mirror?.overflow ?? [],
       overflowMac: raw.mirror?.overflowMac ?? [],
       threadHome: raw.mirror?.threadHome ?? "",
+      tabThreads: (Array.isArray(raw.mirror?.tabThreads) ? raw.mirror.tabThreads : []).filter(
+        (x) => typeof x?.prefix === "string" && x.prefix.trim() !== "" && typeof x.channel === "string" && /^\d{17,20}$/.test(x.channel),
+      ),
       ...(raw.mirror?.stackCategories && typeof raw.mirror.stackCategories === "object" ? { stackCategories: raw.mirror.stackCategories } : {}),
     },
     features: { ...DEFAULT_CONFIG.features, ...raw.features },

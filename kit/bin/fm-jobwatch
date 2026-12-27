@@ -258,7 +258,7 @@ def _dedicated_channel_for_pane(entries: list[dict[str, Any]], pane: str, tab: s
         if e.get("paneId") in targets or e.get("tabId") in targets:
             ch = e.get("channelId")
             if isinstance(ch, str) and ch:
-                return ch, bool(e.get("threadOnly"))
+                return ch, bool(e.get("threadOnly")) and not e.get("tabThread")  # tabThread: its permanent place
     return None, False
 
 
@@ -679,7 +679,7 @@ def run_once(
                         if pu > now_ms:
                             ensure_paused_until = pu
                             state["ensurePausedUntil"] = pu
-                        if data.get("ok") and isinstance(data.get("channelId"), str) and not data.get("threadOnly"):
+                        if data.get("ok") and isinstance(data.get("channelId"), str):  # ok = its final place (own channel or tab thread)
                             ch_id = data["channelId"]
                             thread_only = False
                             just_healed = True

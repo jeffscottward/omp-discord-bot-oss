@@ -10,7 +10,7 @@
     },
     {
       "path": "src/mirror/mirror.ts",
-      "lines": 1777
+      "lines": 1808
     },
     {
       "path": "src/format/devicecodes.ts",
@@ -162,7 +162,7 @@
     },
     {
       "path": "src/config.ts",
-      "lines": 578
+      "lines": 584
     },
     {
       "path": "src/router/stackroute.ts",
@@ -200,7 +200,7 @@
   "clusters": {
     "src": {
       "modules": 5,
-      "lines": 10767
+      "lines": 10773
     },
     "src/ask": {
       "modules": 24,
@@ -236,7 +236,7 @@
     },
     "src/mirror": {
       "modules": 12,
-      "lines": 3550
+      "lines": 3583
     },
     "src/ops": {
       "modules": 16,
@@ -276,7 +276,7 @@
       "path": "src/config.ts",
       "fanIn": 31,
       "fanOut": 3,
-      "lines": 578
+      "lines": 584
     },
     {
       "path": "src/format/mention.ts",
@@ -380,7 +380,7 @@
       "path": "src/mirror/mirror.ts",
       "fanOut": 18,
       "fanIn": 3,
-      "lines": 1777
+      "lines": 1808
     },
     {
       "path": "src/http.ts",
@@ -1350,7 +1350,7 @@
     {
       "path": "src/config.ts",
       "cluster": "src",
-      "lines": 578,
+      "lines": 584,
       "imports": [
         "src/jobs/ompsession.ts",
         "src/router/fastroute-types.ts",
@@ -2655,7 +2655,7 @@
     {
       "path": "src/mirror/mirror-types.ts",
       "cluster": "src/mirror",
-      "lines": 146,
+      "lines": 148,
       "imports": [
         "src/core/turbo-log.ts",
         "src/jobs/quickreply.ts"
@@ -2673,7 +2673,7 @@
     {
       "path": "src/mirror/mirror.ts",
       "cluster": "src/mirror",
-      "lines": 1777,
+      "lines": 1808,
       "imports": [
         "src/config.ts",
         "src/core/chief.ts",
@@ -7393,7 +7393,7 @@
       "kit/bin"
     ],
     "moduleCount": 82,
-    "totalLines": 72905,
+    "totalLines": 73006,
     "edgeCount": 191,
     "topLevelEdgeCount": 137,
     "lazyEdgeCount": 54,
@@ -7422,7 +7422,7 @@
       },
       {
         "path": "scripts/fm_isolate.py",
-        "lines": 3711
+        "lines": 3812
       },
       {
         "path": "scripts/fm_host_gate.py",

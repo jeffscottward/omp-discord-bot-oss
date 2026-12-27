@@ -17,12 +17,20 @@ if ! command -v -- "$1" >/dev/null 2>&1 && ! { [ -n "$use_uwsm" ] && [[ "$1" == 
 fi
 name=$(printf '%s' "$(basename -- "$1")" | tr -c 'A-Za-z0-9_.-' '_' | cut -c1-40)
 unit="app-omp-${name}-$(date +%s%N)-$$.service"
+# On stop, end the main process first and wait for it; systemd then stops what is left. A stop that signals the helpers
+# of an Electron/Chromium app at the same time makes its main process abort with SIGTRAP ("GPU process isn't usable.
+# Goodbye.") and leaves a crash report (OpenSky, 2026-12-26). TimeoutStopSec bounds the wait: the rig's default of 2 s is
+# too short, and its whole session gets 5 s at shutdown. FailureMode=kill then ends a hung app at once instead of
+# signalling all of it. MAINPID is unset when the main process has ended already. KillMode=mixed is no option: it sends
+# the helpers SIGKILL without a SIGTERM.
+stop=(-p TimeoutStopSec=4s -p TimeoutStopFailureMode=kill
+  -p "ExecStop=-/usr/bin/bash -c '[ -z \"\$MAINPID\" ] || { kill \"\$MAINPID\" && exec tail --pid=\"\$MAINPID\" -s 0.2 -f /dev/null; }'")
 if [ -n "$use_uwsm" ]; then
-  cmd=(uwsm app -t service -u "$unit" -- "$@")
+  cmd=(uwsm app -t service "${stop[@]}" -u "$unit" -- "$@")
 else
   slice=()
   systemctl --user cat app-graphical.slice >/dev/null 2>&1 && slice=(--slice=app-graphical.slice)
-  cmd=(systemd-run --user --collect --quiet -p Type=exec -p ExitType=cgroup "${slice[@]}" --unit "$unit" -- "$@")
+  cmd=(systemd-run --user --collect --quiet -p Type=exec -p ExitType=cgroup "${stop[@]}" "${slice[@]}" --unit "$unit" -- "$@")
 fi
 if [ -n "${LAUNCH_GUI_DRY:-}" ]; then printf '%q ' "${cmd[@]}"; echo; exit 0; fi
 if ! "${cmd[@]}" </dev/null; then

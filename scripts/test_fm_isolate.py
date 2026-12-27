@@ -4347,5 +4347,152 @@ echo "EDGE_BWRAP_OK"
             self.assertFalse(os.path.exists(os.path.join(info_o["bin_dir"], "systemctl")))
 
 
+class SystemdUserGuardTests(unittest.TestCase):
+    """Card sandbox-systemd-user-guard: a job sandbox starts no second systemd user manager with the real units.
+
+    A stand-in program replaces systemd, so no test starts a real manager."""
+
+    def setUp(self):
+        # The guard accepts only folders below /tmp, so TMPDIR must not move the fixture.
+        self.tmp = tempfile.mkdtemp(prefix="fm-sdguard-", dir="/tmp")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.home = _make_fake_home(self.tmp)
+        self.state = os.path.join(self.tmp, "state")
+        self.manager = os.path.join(self.tmp, "systemd")
+        self._write_manager("REAL")
+        patcher = mock.patch.object(fm_isolate, "SYSTEMD_MANAGER_BIN", self.manager)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.units = os.path.join(self.tmp, "units dir")
+        os.makedirs(self.units)
+
+    def _write_manager(self, tag: str) -> None:
+        with open(self.manager, "w", encoding="utf-8") as f:
+            f.write(f"#!/bin/sh\nprintf '{tag}:%s:%s' \"$SYSTEMD_UNIT_PATH\" \"$*\"\n")
+        os.chmod(self.manager, 0o755)
+
+    def _prepare(self, profile: str = "autogrind") -> dict:
+        return fm_isolate.prepare_profile(
+            profile, state_dir=self.state, home=self.home, ssh_config_src="/dev/null", tailscale_serve_ports=[]
+        )
+
+    def _guard(self, *args: str, units: str | None = None, cwd: str | None = None) -> subprocess.CompletedProcess[str]:
+        env = {"PATH": "/usr/bin:/bin"}
+        if units is not None:
+            env["SYSTEMD_UNIT_PATH"] = units
+        return subprocess.run([self._prepare()["systemd_guard"], *args], capture_output=True, text=True, env=env, cwd=cwd)
+
+    def test_refuses_a_manager_that_would_read_the_real_unit_folders(self):
+        real_units = os.path.join(self.home, ".config", "systemd", "user")
+        os.makedirs(real_units, exist_ok=True)
+        link_out = os.path.join(self.tmp, "link-out")
+        os.symlink("/etc", link_out)
+        for name, args, units in (
+            ("no unit path", ("--user",), None),
+            ("no arguments", (), None),
+            ("empty unit path", ("--user",), ""),
+            ("trailing colon adds the default folders", ("--user",), self.units + ":"),
+            ("leading colon", ("--user",), ":" + self.units),
+            ("empty middle entry", ("--user",), f"{self.units}::{self.units}"),
+            ("real folder", ("--user",), "/usr/lib/systemd/user"),
+            ("real folder after a test folder", ("--user",), f"{self.units}:/usr/lib/systemd/user"),
+            ("dot-dot out of /tmp", ("--user",), "/tmp/../usr/lib/systemd/user"),
+            ("link to a folder outside /tmp", ("--user",), link_out),
+            ("/tmp itself", ("--user",), "/tmp"),
+            ("missing folder", ("--user",), os.path.join(self.tmp, "missing")),
+            ("a file", ("--user",), self.manager),
+            ("relative folder", ("--user",), "units dir"),
+            ("info option next to a start option", ("--user", "--unit", "--test"), None),
+        ):
+            with self.subTest(name):
+                p = self._guard(*args, units=units, cwd=self.tmp)
+                self.assertEqual((p.returncode, p.stdout), (126, ""), p.stderr)
+                self.assertIn("systemd user manager blocked", p.stderr)
+                self.assertIn("SYSTEMD_UNIT_PATH=/tmp/<folder>", p.stderr)
+
+    def test_refuses_links_to_real_units_and_allows_packaged_targets_and_masks(self):
+        wants = os.path.join(self.units, "default.target.wants")
+        os.makedirs(wants)
+        open(os.path.join(self.units, "t.service"), "w", encoding="utf-8").close()
+        os.symlink("../t.service", os.path.join(wants, "t.service"))
+        os.symlink("/dev/null", os.path.join(self.units, "masked.service"))
+        os.symlink("/usr/lib/systemd/user/exit.target", os.path.join(self.units, "exit.target"))
+        p = self._guard("--user", units=self.units)
+        self.assertEqual((p.returncode, p.stdout), (0, f"REAL:{self.units}:--user"), p.stderr)
+
+        for target in (
+            "/etc/systemd/user/real.service",
+            "/usr/lib/systemd/user/real.service",
+            "/usr/lib/systemd/user/sockets.target.wants",
+        ):
+            with self.subTest(target):
+                link = os.path.join(wants, "real.service")
+                os.symlink(target, link)
+                p = self._guard("--user", units=self.units)
+                os.unlink(link)
+                self.assertEqual((p.returncode, p.stdout), (126, ""))
+                self.assertIn(f"points to {target}", p.stderr)
+
+    def test_runs_the_real_program_for_test_folders_and_information_options(self):
+        other = os.path.join(self.tmp, "more")
+        os.makedirs(other)
+        both = f"{self.units}:{other}"
+        p = self._guard("--user", "--unit=a b.target", units=both)
+        self.assertEqual((p.returncode, p.stdout), (0, f"REAL:{both}:--user --unit=a b.target"), p.stderr)
+        for args in (("--version",), ("--help",), ("-h",), ("--dump-bus-properties",), ("--dump-configuration-items",),
+                     ("--user", "--test"), ("--test", "--system", "--no-pager"),
+                     ("--user", "--test", "--unit=x.target", "--log-level=debug")):
+            with self.subTest(args):
+                p = self._guard(*args)
+                self.assertEqual((p.returncode, p.stdout), (0, f"REAL::{' '.join(args)}"), p.stderr)
+
+    def test_prepare_refreshes_the_copy_and_adds_no_guard_without_systemd(self):
+        dry = fm_isolate.prepare_profile("autogrind", state_dir=self.state, home=self.home, dry_run=True)
+        self.assertFalse(os.path.exists(dry["systemd_guard"]))
+        self._prepare()
+        real = fm_isolate.profile_paths(self.state, "autogrind")["systemd_real"]
+        ino = os.stat(real).st_ino
+        self._prepare()
+        self.assertEqual(os.stat(real).st_ino, ino, "an unchanged program must not be copied again")
+        self._write_manager("NEW")
+        self.assertEqual(self._guard("--version").stdout, "NEW::--version")
+        os.unlink(self.manager)
+        self.assertNotIn(self.manager, fm_isolate.build_bwrap_argv(self._prepare(), ["true"], env={"HOME": self.home}))
+
+    def test_guard_is_mounted_in_every_profile_and_in_brokered_host_ops(self):
+        for prof in ("autogrind", "service-deploy", "ingest-install"):
+            with self.subTest(prof):
+                info = self._prepare(prof)
+                argv = fm_isolate.build_bwrap_argv(info, ["true"], env={"HOME": self.home})
+                self.assertIn(
+                    ["--ro-bind", info["systemd_guard"], self.manager], [argv[i:i + 3] for i in range(len(argv))]
+                )
+                unit = fm_push_broker.build_systemd_push_argv(
+                    info, ["git", "push"], cwd=self.tmp, env_file=os.path.join(self.tmp, "env"), unit_name="fm-push-test",
+                    env={"HOME": self.home},
+                )
+                self.assertIn(f"BindReadOnlyPaths={info['systemd_guard']}:{self.manager}", unit)
+
+    def test_live_sandbox_replaces_the_program_file(self):
+        real_bin = "/usr/lib/systemd/systemd"
+        if not fm_isolate.bwrap_available() or not os.path.isfile(real_bin):
+            self.skipTest("bwrap or systemd unavailable in this environment")
+        # Two checks before the real path runs with --user, so a regression starts no real manager: the rules refuse with
+        # the stand-in program, and the guard text is at the mounted path.
+        self.assertEqual(self._guard("--user").returncode, 126)
+        with mock.patch.object(fm_isolate, "SYSTEMD_MANAGER_BIN", real_bin):
+            info = self._prepare()
+        env = _clean_host_env(HOME=self.home, FM_ISOLATE_ALLOWED_REPO=self.tmp)
+        env.pop("SYSTEMD_UNIT_PATH", None)
+        probe = f"grep -q 'user manager blocked' {real_bin} || exit 99; {real_bin} --version | head -n 1; exec {real_bin} --user"
+        p = subprocess.run(
+            [info["launcher"], "--", "sh", "-c", probe], capture_output=True, text=True, env=env, timeout=60
+        )
+        host = subprocess.run([real_bin, "--version"], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 126, p.stderr)
+        self.assertEqual(p.stdout.strip(), host.stdout.splitlines()[0])
+        self.assertIn("SYSTEMD_UNIT_PATH is not set", p.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

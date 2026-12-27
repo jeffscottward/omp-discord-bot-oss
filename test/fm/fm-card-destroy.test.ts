@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { cardDestroyRefusal, startShortcutServer } from "../../src/security/shortcut.ts";
 import { buildPrompt } from "../../src/providers/preamble.ts";
@@ -8,6 +8,11 @@ import { buildPrompt } from "../../src/providers/preamble.ts";
 const FM_BIN = join(import.meta.dir, "..", "..", "kit", "bin", "fm");
 
 describe("fm destroy CLI", () => {
+  test("tests never use the live fm-spawn state (its slots.lock can be held for minutes)", () => {
+    const state = process.env.FM_SPAWN_STATE ?? "";
+    expect(state.startsWith(tmpdir())).toBe(true);
+    expect(state).not.toBe(join(homedir(), ".local", "state", "fm-spawn"));
+  });
   test("refuses without --yes, supports --dry-run, and completely destroys card + artifacts + links", async () => {
     const dir = mkdtempSync(join(tmpdir(), "fm-destroy-test-"));
     try {

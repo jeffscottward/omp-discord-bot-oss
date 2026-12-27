@@ -13,7 +13,7 @@
 
 | Cluster | Modules | Total Lines |
 |---|---:|---:|
-| `src` | 5 | 10767 |
+| `src` | 5 | 10773 |
 | `src/ask` | 24 | 7311 |
 | `src/board` | 26 | 9789 |
 | `src/channels` | 13 | 3528 |
@@ -22,7 +22,7 @@
 | `src/jobs` | 25 | 8013 |
 | `src/machines` | 9 | 4493 |
 | `src/main` | 11 | 2824 |
-| `src/mirror` | 12 | 3550 |
+| `src/mirror` | 12 | 3583 |
 | `src/ops` | 16 | 4338 |
 | `src/pfeed` | 10 | 1729 |
 | `src/providers` | 15 | 2792 |
@@ -40,7 +40,7 @@ None (0 strongly connected components of size > 1).
 
 | Module | Fan-In | Fan-Out | Lines |
 |---|---:|---:|---:|
-| `src/config.ts` | 31 | 3 | 578 |
+| `src/config.ts` | 31 | 3 | 584 |
 | `src/format/mention.ts` | 21 | 0 | 57 |
 | `src/core/turbo-log.ts` | 20 | 2 | 825 |
 | `src/security/redact.ts` | 20 | 1 | 73 |
@@ -62,7 +62,7 @@ None (0 strongly connected components of size > 1).
 |---|---:|---:|---:|
 | `src/main.ts` | 149 | 0 | 9287 |
 | `src/board/masterqueue-render.ts` | 20 | 1 | 818 |
-| `src/mirror/mirror.ts` | 18 | 3 | 1777 |
+| `src/mirror/mirror.ts` | 18 | 3 | 1808 |
 | `src/http.ts` | 15 | 3 | 750 |
 | `src/format/outbound.ts` | 13 | 3 | 620 |
 | `src/jobs/omp.ts` | 12 | 3 | 1355 |
@@ -81,7 +81,7 @@ None (0 strongly connected components of size > 1).
 | Module | Lines |
 |---|---:|
 | `src/main.ts` | 9287 |
-| `src/mirror/mirror.ts` | 1777 |
+| `src/mirror/mirror.ts` | 1808 |
 | `src/format/devicecodes.ts` | 1535 |
 | `src/jobs/omp.ts` | 1355 |
 | `src/channels/cleanup.ts` | 1204 |
@@ -119,7 +119,7 @@ None (0 strongly connected components of size > 1).
 | `src/format/outbound.ts` | 620 |
 | `src/machines/card-lifecycle.machine.ts` | 603 |
 | `src/board/mainblocker.ts` | 597 |
-| `src/config.ts` | 578 |
+| `src/config.ts` | 584 |
 | `src/router/stackroute.ts` | 558 |
 | `src/skilleval/suite.ts` | 557 |
 | `src/ask/decider.ts` | 548 |
@@ -131,7 +131,7 @@ None (0 strongly connected components of size > 1).
 
 ## Python Control Plane (`scripts/` + `kit/bin/`)
 
-- **Python modules (deduped):** 82 (72905 lines)
+- **Python modules (deduped):** 82 (73006 lines)
 - **Internal import edges:** 191 (137 top-level, 54 lazy)
 - **Top-level circular dependency SCCs:** 0
 - **Function-local lazy cycle SCCs:** 3
@@ -148,7 +148,7 @@ None (0 strongly connected components of size > 1).
 | Script | Lines |
 |---|---:|
 | `scripts/fm_boat.py` | 5364 |
-| `scripts/fm_isolate.py` | 3711 |
+| `scripts/fm_isolate.py` | 3812 |
 | `scripts/fm_host_gate.py` | 3307 |
 | `kit/bin/fm` | 3163 |
 | `scripts/fm_push_broker.py` | 2184 |

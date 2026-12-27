@@ -44,6 +44,12 @@ class TestFmJobwatch(unittest.TestCase):
         os.makedirs(paths["receipts_dir"], exist_ok=True)
         return paths
 
+    def test_tab_thread_is_a_dedicated_channel(self):
+        """Card desktop-medic: a permanent tab thread needs no mirror sync; a fallback thread still does."""
+        row = {"machine": "rig", "paneId": "w1:p1", "tabId": "w1:t1", "channelId": "1450000000989855744", "threadOnly": True}
+        self.assertEqual(jw._dedicated_channel_for_pane([row], "w1:p1", None), ("1450000000989855744", True))
+        self.assertEqual(jw._dedicated_channel_for_pane([{**row, "tabThread": True}], "w1:p1", None), ("1450000000989855744", False))
+
     def test_paused_flag_skips_all_healing(self):
         with tempfile.TemporaryDirectory() as td:
             p = self._mk_env(td)

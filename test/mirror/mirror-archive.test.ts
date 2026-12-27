@@ -256,6 +256,85 @@ describe("owner 2026-10-30: thread fallback when channel creates are blocked", (
     expect(archived).toContain(threadId);
   });
 
+  test("card desktop-medic: a tab with its own thread channel gets one thread there for good", async () => {
+    const f = file();
+    const m = new Mirror(null, f, new Set());
+    m.threadHome = "";
+    m.tabThreads = [{ prefix: "🩹 ", channel: "H" }];
+    const { g, sent, archived } = threadGuild();
+    const medic = { ...pane("a"), tab: "🩹 rig opensky" };
+    await m.apply(g, "rig", [medic, pane("b")]);
+    const e = m.entries.find((x) => x.paneId === medic.paneId)!;
+    const threadId = e.channelId;
+    expect(g.channels.cache.get(threadId)).toMatchObject({ parentId: "H" });
+    expect(sent.find((s) => s.id === threadId)?.text).not.toContain("moves to a channel");
+    expect(m.entries.find((x) => x.paneId !== medic.paneId)!.channelId).toMatch(/^C/); // other tabs: a channel as before
+    await m.apply(g, "rig", [medic, pane("b")]); // creates are allowed: the thread still stays
+    expect(e.channelId).toBe(threadId);
+    expect(m.ownChannel("rig", medic.paneId, () => true)).toBe(threadId);
+    expect(m.isPlaced(e)).toBe(true);
+    expect(m.isPlaced({ threadOnly: true })).toBe(false); // a fallback thread still waits for its channel
+    writeFileSync(f, JSON.stringify(m.entries));
+    expect(new Mirror(null, f, new Set()).entries.find((x) => x.paneId === medic.paneId)?.tabThread).toBe(true); // survives a restart
+    await m.apply(g, "rig", [pane("b")]); // the job ended: its thread is archived
+    expect(archived).toEqual([threadId]);
+  });
+
+  test("card desktop-medic: the next job with the same tab name gets a thread of its own", async () => {
+    const m = new Mirror(null, file(), new Set());
+    m.tabThreads = [{ prefix: "🩹 ", channel: "H" }];
+    const { g } = threadGuild();
+    const job = (id: string) => ({ ...pane(id), tab: "🩹 rig opensky", name: "medic" });
+    await m.apply(g, "rig", [job("a")]);
+    await m.apply(g, "rig", []);
+    await m.apply(g, "rig", [job("b")]);
+    await m.apply(g, "rig", [job("c")]); // b ended and c started between two syncs
+    expect(new Set(m.entries.map((e) => e.channelId)).size).toBe(3);
+  });
+
+  test("card desktop-medic: a deleted tab thread is made again, or becomes a normal channel when refused", async () => {
+    const client = { channels: { fetch: async () => { throw Object.assign(new Error("Unknown Channel"), { code: 10003 }); } } };
+    const m = new Mirror(client as never, file(), new Set());
+    m.tabThreads = [{ prefix: "🩹 ", channel: "H" }];
+    const { g } = threadGuild();
+    const medic = { ...pane("a"), tab: "🩹 rig opensky" };
+    await m.apply(g, "rig", [medic]);
+    const e = m.entries[0]!;
+    const first = e.channelId;
+    g.channels.cache.delete(first);
+    await m.apply(g, "rig", [medic]);
+    expect(e.channelId).not.toBe(first);
+    expect(m.isPlaced(e) && e.tabThread).toBe(true);
+    g.channels.cache.delete(e.channelId);
+    (g.channels.cache.get("H") as unknown as { threads: { create: unknown } }).threads.create = async () => { throw new Error("Missing Permissions"); };
+    await m.apply(g, "rig", [medic]);
+    expect(e.channelId).toMatch(/^C/);
+    expect([e.threadOnly, e.tabThread]).toEqual([undefined, undefined]);
+  });
+
+  test("card desktop-medic: a refused thread gives a normal channel and does not block other thread homes", async () => {
+    const m = new Mirror(null, file(), new Set());
+    m.threadHome = "H";
+    m.tabThreads = [{ prefix: "🩹 ", channel: "M" }];
+    const { g } = threadGuild();
+    g.channels.cache.set("M", { id: "M", name: "🩹-desktop-medic", parentId: null, type: 0, rawPosition: 1, threads: { create: async () => { throw new Error("Missing Permissions"); } } } as never);
+    await m.apply(g, "rig", [{ ...pane("a"), tab: "🩹 rig opensky" }]);
+    expect(m.entries[0]!.channelId).toMatch(/^C/);
+    expect(m.entries[0]!.threadOnly).toBeUndefined();
+    m.createPausedUntil = Date.now() + 3_600_000;
+    await m.apply(g, "rig", [{ ...pane("a"), tab: "🩹 rig opensky" }, pane("b")]);
+    expect(g.channels.cache.get(m.entries[1]!.channelId)).toMatchObject({ parentId: "H" });
+  });
+
+  test("card desktop-medic: a deleted thread channel falls back to a normal pane channel", async () => {
+    const m = new Mirror(null, file(), new Set());
+    m.threadHome = "";
+    m.tabThreads = [{ prefix: "🩹 ", channel: "gone" }];
+    const { g } = threadGuild();
+    await m.apply(g, "rig", [{ ...pane("a"), tab: "🩹 rig opensky" }]);
+    expect(m.entries[0]!.channelId).toMatch(/^C/);
+  });
+
   test("a restart keeps the create pause and thread-only entries", async () => {
     const f = file();
     const m = new Mirror(null, f, new Set());
