@@ -4,6 +4,7 @@
  * Extracted from `src/main.ts` with explicit dependency injection so every branch is unit-testable
  * without live Discord, Herdr, or Boat sandboxes.
  */
+import { withoutWaitLine } from "../mirror/stackjobs.ts";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import {
@@ -383,7 +384,7 @@ export async function handlePaneStop(
         const line = r.ok ? "-# ⏹️ Stopped by owner." : "-# ✅ Ended: this job is no longer running.";
         const rows = nextRows as APIActionRowComponent<APIComponentInMessageActionRow>[];
         await i.message
-          .edit({ content: withLine(content, line), components: rows, ...deps.noPings })
+          .edit({ content: withLine(withoutWaitLine(content), line), components: rows, ...deps.noPings })
           .catch((e: Error) => deps.log(`pane-stop button strip: ${e.message}`));
       }
     }

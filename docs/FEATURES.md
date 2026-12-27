@@ -220,6 +220,8 @@ Stack list (owner 2026-10-28): the catalog `~/.config/omp-discord/stacks.json` (
 overrides or adds to the code defaults; `scripts/stack-add.ts` and fm-spawn write it, the bot re-reads it within 10 s.
 POST `/stack-job` {stack, text, pane?, machine?, alert?} posts a terminal job into its stack thread with a ❌ Stop
 button (`ps:<machine>:<pane>`, Esc into that OMP pane) and alerts FIRSTMATE; fm-spawn uses it when a pane gets no channel.
+When the pane gets its channel later, the bot edits both messages: Stop goes, ⚠️ becomes ✅ and a line links the channel.
+When the job ends without a channel (also when its shell stays open), Stop goes and an "Ended" line is added.
 
 **Needs.** Herdr; `config.json` `firstmateChannelId`, `dashboardUrl`; `kit.env` `FM_DIR`, `FM_DASHBOARD_URL`,
 `FM_CHANNEL`, `FM_ALERTS_CHANNEL`; the kit timers; a web server for the dashboard (§13).

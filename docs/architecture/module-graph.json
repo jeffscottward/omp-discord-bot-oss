@@ -1,16 +1,16 @@
 {
   "root": "src",
-  "moduleCount": 237,
-  "edgeCount": 688,
+  "moduleCount": 238,
+  "edgeCount": 694,
   "cycles": [],
   "monolithsOver500": [
     {
       "path": "src/main.ts",
-      "lines": 9299
+      "lines": 9287
     },
     {
       "path": "src/mirror/mirror.ts",
-      "lines": 1761
+      "lines": 1777
     },
     {
       "path": "src/format/devicecodes.ts",
@@ -200,11 +200,11 @@
   "clusters": {
     "src": {
       "modules": 5,
-      "lines": 10779
+      "lines": 10767
     },
     "src/ask": {
       "modules": 24,
-      "lines": 7296
+      "lines": 7311
     },
     "src/board": {
       "modules": 26,
@@ -231,12 +231,12 @@
       "lines": 4493
     },
     "src/main": {
-      "modules": 10,
-      "lines": 2750
+      "modules": 11,
+      "lines": 2824
     },
     "src/mirror": {
       "modules": 12,
-      "lines": 3466
+      "lines": 3550
     },
     "src/ops": {
       "modules": 16,
@@ -279,16 +279,16 @@
       "lines": 578
     },
     {
+      "path": "src/format/mention.ts",
+      "fanIn": 21,
+      "fanOut": 0,
+      "lines": 57
+    },
+    {
       "path": "src/core/turbo-log.ts",
       "fanIn": 20,
       "fanOut": 2,
       "lines": 825
-    },
-    {
-      "path": "src/format/mention.ts",
-      "fanIn": 20,
-      "fanOut": 0,
-      "lines": 57
     },
     {
       "path": "src/security/redact.ts",
@@ -357,10 +357,10 @@
       "lines": 12
     },
     {
-      "path": "src/ask/reask.ts",
+      "path": "src/ask/buttonjanitor.ts",
       "fanIn": 7,
-      "fanOut": 0,
-      "lines": 428
+      "fanOut": 2,
+      "lines": 388
     }
   ],
   "topFanOut": [
@@ -368,7 +368,7 @@
       "path": "src/main.ts",
       "fanOut": 149,
       "fanIn": 0,
-      "lines": 9299
+      "lines": 9287
     },
     {
       "path": "src/board/masterqueue-render.ts",
@@ -379,8 +379,8 @@
     {
       "path": "src/mirror/mirror.ts",
       "fanOut": 18,
-      "fanIn": 2,
-      "lines": 1761
+      "fanIn": 3,
+      "lines": 1777
     },
     {
       "path": "src/http.ts",
@@ -401,6 +401,12 @@
       "lines": 1355
     },
     {
+      "path": "src/main/pane-inspect.ts",
+      "fanOut": 12,
+      "fanIn": 1,
+      "lines": 393
+    },
+    {
       "path": "src/board/stackqueue.ts",
       "fanOut": 11,
       "fanIn": 2,
@@ -411,12 +417,6 @@
       "fanOut": 11,
       "fanIn": 1,
       "lines": 368
-    },
-    {
-      "path": "src/main/pane-inspect.ts",
-      "fanOut": 11,
-      "fanIn": 1,
-      "lines": 392
     },
     {
       "path": "src/main/board-helpers.ts",
@@ -590,7 +590,7 @@
     {
       "path": "src/ask/buttonjanitor.ts",
       "cluster": "src/ask",
-      "lines": 373,
+      "lines": 388,
       "imports": [
         "src/ask/askrows.ts",
         "src/mirror/stackjobs.ts"
@@ -601,7 +601,8 @@
         "src/ask/stalebutton.ts",
         "src/main.ts",
         "src/main/pane-inspect.ts",
-        "src/main/pickup-messages.ts"
+        "src/main/pickup-messages.ts",
+        "src/main/stackjob-watch.ts"
       ]
     },
     {
@@ -1641,6 +1642,7 @@
         "src/jobs/sessioncmds.ts",
         "src/main.ts",
         "src/main/menus.ts",
+        "src/main/stackjob-watch.ts",
         "src/mirror/mirror.ts",
         "src/ops/personalfeed.ts",
         "src/router/stackroute.ts",
@@ -2244,7 +2246,7 @@
     {
       "path": "src/main.ts",
       "cluster": "src",
-      "lines": 9299,
+      "lines": 9287,
       "imports": [
         "src/ask/answershadow.ts",
         "src/ask/approvals.ts",
@@ -2335,13 +2337,13 @@
         "src/main/owner-questions.ts",
         "src/main/pane-inspect.ts",
         "src/main/pickup-messages.ts",
+        "src/main/stackjob-watch.ts",
         "src/main/turn-context.ts",
         "src/main/voice-helpers.ts",
         "src/mirror/heeler.ts",
         "src/mirror/hostlabel.ts",
         "src/mirror/mirror.ts",
         "src/mirror/panestop.ts",
-        "src/mirror/stackjobs.ts",
         "src/mirror/statuskeeper.ts",
         "src/mirror/statusreply.ts",
         "src/ops/aar-queue.ts",
@@ -2495,7 +2497,7 @@
     {
       "path": "src/main/pane-inspect.ts",
       "cluster": "src/main",
-      "lines": 392,
+      "lines": 393,
       "imports": [
         "src/ask/buttonjanitor.ts",
         "src/board/masterqueue-types.ts",
@@ -2505,6 +2507,7 @@
         "src/main/board-helpers.ts",
         "src/mirror/mirror-types.ts",
         "src/mirror/panestop.ts",
+        "src/mirror/stackjobs.ts",
         "src/mirror/stopsync.ts",
         "src/security/redact.ts",
         "src/security/secrets.ts"
@@ -2525,6 +2528,20 @@
         "src/http.ts",
         "src/security/secretdrop.ts",
         "src/security/secretforms.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/main/stackjob-watch.ts",
+      "cluster": "src/main",
+      "lines": 73,
+      "imports": [
+        "src/ask/buttonjanitor.ts",
+        "src/format/mention.ts",
+        "src/mirror/mirror.ts",
+        "src/mirror/stackjobs.ts"
       ],
       "importedBy": [
         "src/main.ts"
@@ -2618,6 +2635,7 @@
       ],
       "importedBy": [
         "src/mirror/mirror.ts",
+        "src/mirror/stackjobs.ts",
         "src/ops/triage.ts"
       ]
     },
@@ -2655,7 +2673,7 @@
     {
       "path": "src/mirror/mirror.ts",
       "cluster": "src/mirror",
-      "lines": 1761,
+      "lines": 1777,
       "imports": [
         "src/config.ts",
         "src/core/chief.ts",
@@ -2678,7 +2696,8 @@
       ],
       "importedBy": [
         "src/jobs/handoff.ts",
-        "src/main.ts"
+        "src/main.ts",
+        "src/main/stackjob-watch.ts"
       ]
     },
     {
@@ -2695,11 +2714,14 @@
     {
       "path": "src/mirror/stackjobs.ts",
       "cluster": "src/mirror",
-      "lines": 87,
-      "imports": [],
+      "lines": 155,
+      "imports": [
+        "src/mirror/mirror-parsers.ts"
+      ],
       "importedBy": [
         "src/ask/buttonjanitor.ts",
-        "src/main.ts"
+        "src/main/pane-inspect.ts",
+        "src/main/stackjob-watch.ts"
       ]
     },
     {
@@ -4017,7 +4039,7 @@
     {
       "from": "src/ask/buttonjanitor.ts",
       "to": "src/mirror/stackjobs.ts",
-      "typeOnly": true
+      "typeOnly": false
     },
     {
       "from": "src/ask/card-gate.ts",
@@ -5796,6 +5818,11 @@
     },
     {
       "from": "src/main.ts",
+      "to": "src/main/stackjob-watch.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
       "to": "src/main/turn-context.ts",
       "typeOnly": false
     },
@@ -5822,11 +5849,6 @@
     {
       "from": "src/main.ts",
       "to": "src/mirror/panestop.ts",
-      "typeOnly": false
-    },
-    {
-      "from": "src/main.ts",
-      "to": "src/mirror/stackjobs.ts",
       "typeOnly": false
     },
     {
@@ -6301,6 +6323,11 @@
     },
     {
       "from": "src/main/pane-inspect.ts",
+      "to": "src/mirror/stackjobs.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main/pane-inspect.ts",
       "to": "src/mirror/stopsync.ts",
       "typeOnly": false
     },
@@ -6347,6 +6374,26 @@
     {
       "from": "src/main/pickup-messages.ts",
       "to": "src/security/secretforms.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main/stackjob-watch.ts",
+      "to": "src/ask/buttonjanitor.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main/stackjob-watch.ts",
+      "to": "src/format/mention.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main/stackjob-watch.ts",
+      "to": "src/mirror/mirror.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/main/stackjob-watch.ts",
+      "to": "src/mirror/stackjobs.ts",
       "typeOnly": false
     },
     {
@@ -6562,6 +6609,11 @@
     {
       "from": "src/mirror/mirror.ts",
       "to": "src/router/stackemoji.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/mirror/stackjobs.ts",
+      "to": "src/mirror/mirror-parsers.ts",
       "typeOnly": false
     },
     {
@@ -7340,11 +7392,11 @@
       "scripts",
       "kit/bin"
     ],
-    "moduleCount": 81,
-    "totalLines": 72243,
-    "edgeCount": 187,
-    "topLevelEdgeCount": 134,
-    "lazyEdgeCount": 53,
+    "moduleCount": 82,
+    "totalLines": 72804,
+    "edgeCount": 191,
+    "topLevelEdgeCount": 137,
+    "lazyEdgeCount": 54,
     "topLevelCycles": [],
     "lazyCycles": [
       [
@@ -7422,7 +7474,7 @@
       },
       {
         "path": "scripts/fm-spawn",
-        "lines": 1545
+        "lines": 1547
       },
       {
         "path": "scripts/fm-autogrind",
@@ -7442,7 +7494,7 @@
       },
       {
         "path": "scripts/fm_autogrind_repo.py",
-        "lines": 1279
+        "lines": 1296
       },
       {
         "path": "scripts/fm_spawn_queue.py",
@@ -7482,7 +7534,7 @@
       },
       {
         "path": "scripts/fm_spawn_lanes.py",
-        "lines": 850
+        "lines": 862
       },
       {
         "path": "scripts/fm_spawn_workspace.py",
@@ -7521,6 +7573,10 @@
         "lines": 604
       },
       {
+        "path": "scripts/fm-mac-worker",
+        "lines": 596
+      },
+      {
         "path": "scripts/fm_agquota.py",
         "lines": 596
       },
@@ -7539,6 +7595,10 @@
       {
         "path": "kit/bin/fm-prwatch",
         "lines": 517
+      },
+      {
+        "path": "scripts/fm_mac.py",
+        "lines": 501
       }
     ]
   }

@@ -378,7 +378,7 @@ describe("src/main/pane-inspect.ts", () => {
       customId: "ps:rig:wB:p47G",
       message: {
         author: { id: "bot-1" },
-        content: "📝 **Terminal job** (fm-spawn): demo",
+        content: "📝 **Terminal job** (fm-spawn): demo\nIt has no Discord channel yet. The bot keeps trying and updates this message. ❌ Stop sends Esc to its OMP turn.",
         components: [{ type: 1, components: [{ type: 2, custom_id: "ps:rig:wB:p47G", label: "Stop" }] }],
         edit: async (p: unknown) => {
           stackJobBtn.calls.messageEdit.push(p);

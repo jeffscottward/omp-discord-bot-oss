@@ -9,6 +9,7 @@ import time
 
 import fm_boat
 import fm_gates
+import fm_mac
 import fm_repo_route
 import fm_stack_repos
 
@@ -1185,15 +1186,24 @@ def write_status(on, rows, skipped, note="", detail=None, *, deps):
     os.replace(tmp, deps.STATUS)
     return d
 
+NO_WORK_FREE = 2  # Mac runs without any work that do not count toward maxTries, per card
+
 def history(rows, progress=None, *, deps):
     """(recent, tries) from the ledger: recent[card] = (tsMs, result, detail, refusals in a row) of the card's last row;
     tries[card] counts its launched/started/failed/queued rows. A "refused" row (fm-spawn refused, nothing created) is
     no try (card autogrind-launch-refusal-unseen), except fm-spawn's archived-origin refusal (rc 9): it repeats until a
     person fixes the card's repo, so it counts as a try and maxTries stops it (card fm-spawn-archived-remote-worktree).
-    The 4th item counts the card's refused rows since its last other row."""
+    The 4th item counts the card's refused rows since its last other row.
+    A start whose Mac job went back to the rig (no usable model there: license or quota) counts for nothing: no
+    try and no retry wait (card mac-worker-antigravity-license). A Mac run that ended before its first tool call is no
+    try either, at most NO_WORK_FREE times per card, so a card that always fails still reaches the cap."""
     recent, tries = {}, {}
     progress = progress or {}
+    mac = getattr(deps, "fm_mac", fm_mac)
+    moved, no_work, free = mac.ledger_panes(), mac.ledger_panes(mac.NO_WORK), {}
     for r in rows:
+        if (r.get("card"), r.get("pane")) in moved:
+            continue
         streak = (recent.get(r.get("card")) or (0, None, "", 0))[3] + 1 if r.get("result") == "refused" else 0
         recent[r.get("card")] = (int(r.get("tsMs") or 0), r.get("result"), r.get("detail") or "", streak)
         # Card fm-stuck-states-forensic (c): only starts after the card's last progress count (a done/blocked receipt or
@@ -1202,6 +1212,9 @@ def history(rows, progress=None, *, deps):
             continue
         if r.get("result") in ("launched", "started", "failed", "queued") or (
                 r.get("result") == "refused" and r.get("rc") == deps.SP.EXIT_ARCHIVED):
+            if (r.get("card"), r.get("pane")) in no_work and free.get(r["card"], 0) < NO_WORK_FREE:
+                free[r["card"]] = free.get(r["card"], 0) + 1
+                continue
             tries[r.get("card")] = tries.get(r.get("card"), 0) + 1
     return recent, tries
 
@@ -1246,14 +1259,16 @@ def refusal_for(row, refused, *, deps):
 def confirm_started(rows, *, deps):
     """A launched start counts as started once spawned.jsonl records a pane for its card after the launch. When fm-spawn
     refused it instead (refused.jsonl, card autogrind-launch-refusal-unseen), the row becomes "refused" on the next run:
-    no try, no start for today, a short retry wait."""
+    no try, no start for today, a short retry wait. The first spawn after the launch is the row's own one: a Mac job that
+    moved to the rig has a second one (card mac-worker-antigravity-license). A row that waited in the queue gets its
+    pane when the queue starts it."""
     spawned = deps.SP.read_jsonl(deps.SP.SPAWNED)
     refused = deps.SP.read_jsonl(deps.SP.REFUSED)
     changed = False
     for r in rows:
-        if r.get("result") != "launched":
+        if r.get("result") not in ("launched", "queued") or r.get("pane"):
             continue
-        hit = next((e for e in reversed(spawned) if e.get("card") == r.get("card")
+        hit = next((e for e in spawned if e.get("card") == r.get("card")
                     and int(e.get("tsMs") or 0) >= int(r.get("tsMs") or 0)), None)
         no = None if hit else _call(deps, "refusal_for", refusal_for, r, refused)
         if hit:
@@ -1261,6 +1276,8 @@ def confirm_started(rows, *, deps):
                      **({"channel": hit.get("channel")} if hit.get("channel") else {}))
             changed = True
             deps.log(f"confirmed {r.get('card')}: pane {hit.get('pane')}")
+        elif r["result"] == "queued":
+            continue
         elif no:
             r.update(result="refused", rc=no.get("rc"), detail=str(no.get("why") or "")[:300])
             changed = True

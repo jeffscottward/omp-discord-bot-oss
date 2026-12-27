@@ -206,9 +206,11 @@ export class Mirror {
   /** Last overflow-category create attempt (ms); at most one try per OVERFLOW_RETRY_MS after a failure. */
   #overflowFailedAt = 0;
   /** Last failed 🧵 jobs channel create and last failed thread-to-channel move (ms); retried after OVERFLOW_RETRY_MS.
-   * One shared move time: a refused create stops every thread-only pane's move for the window, not one pane only. */
+   * One move time per host: a refused create stops the moves of all thread-only panes of that host for the window. */
   #homeFailedAt = 0;
-  #promoteFailedAt = 0;
+  #promoteFailedAt = new Map<Machine, number>();
+  /** Thread id -> its last refused move to a channel (every refusal that starts the #promoteFailedAt wait). */
+  #promoteRefusedAt = new Map<string, number>();
   /** Thread creates refused (permission, thread cap, rate limit) until this time (ms). */
   #threadBlockedUntil = 0;
   /** Owner 2026-10-30 (card mirror-create-loop): Herdr tab -> last refused channel create (ms). One try per pane per
@@ -564,6 +566,11 @@ export class Mirror {
     if (liveHit !== undefined || !includeArchived) return liveHit ?? undefined;
     const archived = this.entries.filter((e) => e.machine === "rig" && e.archived && !this.detached.has(e.channelId));
     return matchIn(archived) ?? undefined;
+  }
+
+  /** Card stack-job-channel-update: id of the pane's own live channel; undefined for a thread, a closed pane or a deleted channel. */
+  ownChannel(machine: Machine, paneId: string, exists: (id: string) => boolean): string | undefined {
+    return this.entries.find((e) => e.machine === machine && e.paneId === paneId && !e.archived && !e.threadOnly && !this.detached.has(e.channelId) && exists(e.channelId))?.channelId;
   }
 
   byChannel(channelId: string): MirrorEntry | undefined {
@@ -961,18 +968,27 @@ export class Mirror {
         );
       }
     }
+    // One refused move blocks all moves of this host for OVERFLOW_RETRY_MS (repeated refused creates made Discord block creates for
+    // 17 h). Oldest refusal first: else a pane that Discord always refuses takes every try, and the thread-only panes
+    // after it never get a channel.
+    const refusedAt = (e: MirrorEntry) => (e.threadOnly ? (this.#promoteRefusedAt.get(e.channelId) ?? 0) : 0);
+    update.sort((a, b) => refusedAt(a.e) - refusedAt(b.e));
     for (const { e, p } of update) {
       if (e.threadOnly) {
         // Creates allowed again: make the real channel, link it in the thread, remap, archive the thread.
         // At most one try per OVERFLOW_RETRY_MS: a refused create must not repeat every 15 s.
-        if (Date.now() >= this.createPausedUntil && Date.now() - this.#promoteFailedAt >= OVERFLOW_RETRY_MS) {
+        if (Date.now() >= this.createPausedUntil && Date.now() - (this.#promoteFailedAt.get(machine) ?? 0) >= OVERFLOW_RETRY_MS) {
           attempted = false;
           fullFail = false;
           const fresh = await make(p, false);
           if (fresh) {
-            this.#promoteFailedAt = 0;
+            this.#promoteFailedAt.delete(machine);
+            this.#promoteRefusedAt.delete(e.channelId);
             await this.#promote(guild, e, fresh.id);
-          } else if (attempted && !fullFail) this.#promoteFailedAt = Date.now();
+          } else if (attempted && !fullFail) {
+            this.#promoteFailedAt.set(machine, Date.now());
+            this.#promoteRefusedAt.set(e.channelId, Date.now());
+          }
         } else if (!guild.channels.cache.has(e.channelId) && this.client) {
           // Only Discord's "Unknown Channel" (10003) means the thread was deleted; other fetch errors keep it.
           const gone = await this.client.channels.fetch(e.channelId).then(

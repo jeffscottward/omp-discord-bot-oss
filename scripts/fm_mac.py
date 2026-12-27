@@ -12,6 +12,8 @@ Design rules:
   rig files, RemoteVPS, KB, rig-only GitLab, local-only risks), or browser/GPU rendering tests to the MacBook.
 - Bounded concurrency: default cap of 3 concurrent Mac overflow jobs (`FM_MAC_MAX_JOBS` / `macOverflowMax`).
 - Kill switch: `~/.local/state/fm-spawn/mac-overflow.off` or `FM_MAC_OVERFLOW=0|off|false|no`.
+- No usable model on the Mac (license or quota stop, card mac-worker-antigravity-license): fm-mac-worker moves the
+  job back to the rig and writes `mac-model-pause.json`; no job goes to the Mac until the pause ends.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ import sys
 import time
 from collections.abc import Callable, Iterable
 
+import fm_agquota
 import fm_boat
 
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -35,6 +38,11 @@ MAC_OFF_FLAG = os.path.join(STATE, "mac-overflow.off")
 MAC_HEALTH_STATE = os.path.join(STATE, "mac-health.json")
 MAC_LEDGER = os.path.join(STATE, "mac-jobs.jsonl")
 MAC_WORKER_BIN = os.path.join(HERE, "fm-mac-worker")
+
+MODEL_PAUSE_NAME = "mac-model-pause.json"  # next to MAC_OFF_FLAG
+MODEL_PAUSE_MAX_MS = 6 * 3600_000  # then one job tests the Mac again (a failed test costs about 10 s and no try)
+MOVED = "moved"  # ledger event: the job left the Mac because no model worked there
+NO_WORK = "no-work"  # ledger event: the run ended on something else before its first tool call
 
 DEFAULT_MAC_MAX_JOBS = 3
 HEALTH_OK_TTL_MS = 60_000
@@ -90,7 +98,76 @@ def mac_overflow_enabled(
     flag = MAC_OFF_FLAG if off_flag is None else off_flag
     if flag and os.path.exists(flag):
         return False, f"kill switch {flag}"
+    pause = model_pause(os.path.join(os.path.dirname(flag), MODEL_PAUSE_NAME)) if flag else None
+    if pause:
+        return False, (f"no usable model on the Mac until {time.strftime('%m-%d %H:%M', time.localtime(pause['untilMs'] / 1000))}"
+                       f" ({pause.get('why') or '?'})")
     return True, "enabled"
+
+
+def _pause_path() -> str:
+    return os.path.join(os.path.dirname(MAC_OFF_FLAG), MODEL_PAUSE_NAME)
+
+
+def model_pause(path: str | None = None, now_ms: int | None = None) -> dict | None:
+    """The active "no usable model on the Mac" pause, else None."""
+    d = _read_health_cache(path or _pause_path())
+    now = int(time.time() * 1000) if now_ms is None else now_ms
+    return d if isinstance(d.get("untilMs"), int) and d["untilMs"] > now else None
+
+
+def pause_models(why: str, until_ms: int, now_ms: int | None = None, path: str | None = None) -> dict:
+    """Send no job to the Mac until `until_ms` (at most MODEL_PAUSE_MAX_MS from now)."""
+    now = int(time.time() * 1000) if now_ms is None else now_ms
+    d = {"untilMs": min(until_ms, now + MODEL_PAUSE_MAX_MS), "sinceMs": now, "why": fm_boat.redact(why)[:300]}
+    _write_health_cache(path or _pause_path(), d)
+    return d
+
+
+# Subscription models only (owner: no per-token provider, no OpenAI). One model per quota group is enough: a stopped
+# model closes its whole group.
+MAC_BACKUP_MODELS = (*fm_agquota.UNIFIED_MODEL_PRIORITY, "antigravity-cli/gemini-helium", "antigravity-cli/claude-opus-5-5")
+
+
+def closed_groups(report: dict) -> set[str]:
+    """The quota groups that one Mac run proved unusable. OMP's own fallback proves the group it left; the license
+    message covers every Antigravity model."""
+    out = {fm_agquota.model_group(f["from"]) for f in report.get("fallbacks") or [] if f.get("from")}
+    if report.get("stop"):  # "license", "quota", or "error" (a backup model that failed at once)
+        model = report.get("model") or report.get("requested")
+        if fm_agquota.is_antigravity(model) and (
+                report["stop"] != "quota" or fm_agquota.model_group(model) == fm_agquota.ALL):
+            out |= {fm_agquota.GEMINI, fm_agquota.THIRD_PARTY}
+        elif model:
+            out.add(fm_agquota.model_group(model))
+    return out
+
+
+def next_model(closed: set[str], requested: str = "", models: Iterable[str] = MAC_BACKUP_MODELS) -> str | None:
+    """The first subscription model whose quota group is not closed, the requested model first."""
+    return next((m for m in (requested, *models)
+                 if (m.startswith("anthropic/") or fm_agquota.is_antigravity(m))
+                 and fm_agquota.model_group(m) not in closed), None)
+
+
+def ledger_panes(event: str = MOVED, ledger: str | None = None) -> set[tuple[str, str]]:
+    """{(card, pane)} of the ledger rows with this event. MOVED: the job went back to the rig because no model worked
+    on the Mac, so the pane holds no live job and its start is no autogrind try."""
+    out = set()
+    try:
+        with open(ledger or MAC_LEDGER, encoding="utf-8") as f:
+            for ln in f:
+                if f'"{event}"' not in ln:
+                    continue
+                try:
+                    r = json.loads(ln)
+                except ValueError:
+                    continue
+                if r.get("event") == event and r.get("card") and r.get("pane"):
+                    out.add((r["card"], r["pane"]))
+    except OSError:
+        pass
+    return out
 
 
 def mac_overflow_cap(conf: dict | None = None, env: dict[str, str] | None = None) -> int:
@@ -382,6 +459,8 @@ def build_mac_worker_cmd(
     stack: str | None = None,
     model: str | None = None,
     pane: str | None = None,
+    isolate: str | None = None,
+    no_worktree: bool = False,
     rig_host: str | None = None,
     worker_bin: str | None = None,
     nice_level: int = 10,
@@ -415,4 +494,8 @@ def build_mac_worker_cmd(
         cmd += ["--model", model]
     if pane:
         cmd += ["--pane", pane]
+    if isolate and isolate != "off":  # a job that moves back to the rig keeps its sandbox
+        cmd += ["--isolate", isolate]
+    if no_worktree:  # ... and its own folder (a resume runs in an existing worktree)
+        cmd += ["--no-worktree"]
     return cmd

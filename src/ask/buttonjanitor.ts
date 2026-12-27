@@ -17,7 +17,7 @@
  */
 import { chmodSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { ASK_AGAIN_PREFIX, ASK_DELETE_PREFIX, AUTODEC_PREFIX } from "./askrows.ts";
-import type { StackJobRecord } from "../mirror/stackjobs.ts";
+import { withoutWaitLine, type StackJobRecord } from "../mirror/stackjobs.ts";
 
 export type JanitorKind = "ask" | "approval" | "secret-form" | "stack-job";
 
@@ -31,6 +31,8 @@ export interface JanitorTarget {
   expired?: boolean;
   /** Line to add instead of JANITOR_LINES (a withdrawn approval names its reason). */
   line?: string;
+  /** Mention of the channel a stack-job pane got after its notice: the notice says so instead of "Ended". */
+  nowChannel?: string;
 }
 
 /** Custom-id prefixes of buttons a closed message keeps on purpose. */
@@ -130,6 +132,8 @@ export interface JanitorRecords {
   stackJobs?: readonly StackJobRecord[];
   /** Return true while the tracked `/stack-job` pane is still running (or inside its startup grace window). */
   isStackJobLive?: (job: StackJobRecord) => boolean;
+  /** Mention of the job's own channel, or null while it has none (a thread does not count). */
+  stackJobChannel?: (job: StackJobRecord) => string | null;
   /** Message ids already handled by an earlier sweep. */
   done: Set<string>;
   now?: number;
@@ -167,8 +171,9 @@ export function janitorTargets(r: JanitorRecords): JanitorTarget[] {
     add({ kind: "secret-form", channelId: f.channelId, messageId: f.messageId, ref: f.messageId });
   }
   for (const sj of r.stackJobs ?? []) {
-    if (!r.isStackJobLive || r.isStackJobLive(sj)) continue;
-    add({ kind: "stack-job", channelId: sj.channelId, messageId: sj.messageId, ref: `${sj.machine}:${sj.paneId}` });
+    const nowChannel = r.stackJobChannel?.(sj);
+    if (!nowChannel && (!r.isStackJobLive || r.isStackJobLive(sj))) continue;
+    add({ kind: "stack-job", channelId: sj.channelId, messageId: sj.messageId, ref: `${sj.machine}:${sj.paneId}`, ...(nowChannel ? { nowChannel } : {}) });
   }
   return [...out.values()];
 }
@@ -259,7 +264,9 @@ export async function sweepButtons(targets: JanitorTarget[], io: JanitorIo): Pro
         fail(t);
         continue;
       }
-      let rows = strippedRows(m.components);
+      // A notice whose Stop was tapped has no button left, but still gets the link to its channel.
+      const rowsOf = (c: readonly unknown[]) => strippedRows(c) ?? (t.nowChannel && !m.content.includes(`✅ Now has its channel: ${t.nowChannel}`) ? [] : null);
+      let rows = rowsOf(m.components);
       if (!rows) {
         res.done.push(t.messageId);
         continue;
@@ -275,7 +282,7 @@ export async function sweepButtons(targets: JanitorTarget[], io: JanitorIo): Pro
       const content = m.content;
       const rowsJson = JSON.stringify(rows);
       const again = await io.fetch(t);
-      if (!again || again === "gone" || again.content !== content || JSON.stringify(strippedRows(again.components)) !== rowsJson) {
+      if (!again || again === "gone" || again.content !== content || JSON.stringify(rowsOf(again.components)) !== rowsJson) {
         res.skipped++;
         continue;
       }
@@ -284,7 +291,15 @@ export async function sweepButtons(targets: JanitorTarget[], io: JanitorIo): Pro
         line = EXPIRED_LINE;
         if (!rows.some((r) => (r.components ?? [r]).some((c) => c.custom_id?.startsWith(ASK_AGAIN_PREFIX)))) rows = [...rows, askAgainRow(t.ref)];
       }
-      if (await io.edit(t, withLine(content, line), rows)) {
+      let text = content;
+      if (t.kind === "stack-job") {
+        text = withoutWaitLine(text);
+        if (t.nowChannel) {
+          text = text.replace(/^\u26a0\ufe0f?/u, "✅");
+          line = `✅ Now has its channel: ${t.nowChannel}`;
+        }
+      }
+      if (await io.edit(t, withLine(text, line), rows)) {
         res.stripped.push(t);
         res.done.push(t.messageId);
       } else fail(t);

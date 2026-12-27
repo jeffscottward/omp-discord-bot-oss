@@ -6803,7 +6803,7 @@ class TestRigOverflowToMac(unittest.TestCase):
         self.assertIn("nice -n 10 omp -p", script)
         self.assertIn("StrictHostKeyChecking=yes", script)
         self.assertIn("BatchMode=yes", script)
-        self.assertIn("git push origin HEAD:refs/heads/ws/c1-fix", script)
+        self.assertIn("push_work HEAD:refs/heads/ws/c1-fix", script)
         self.assertNotIn("--force", script)
         self.assertNotIn("hyprctl", script)
         with self.assertRaises(ValueError):

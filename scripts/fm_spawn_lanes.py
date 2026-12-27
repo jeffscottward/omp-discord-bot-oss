@@ -654,6 +654,7 @@ def claim_holder(card, all_panes, cards, *, deps):
         return None
     me = str(os.environ.get("HERDR_PANE_ID") or "").lower()
     try:
+        moved = _moved_panes()
         fc = _call(deps, "coord_mod", coord_mod)
         running = os.environ.get("FM_SPAWN_RUNNING") or os.path.join(os.path.dirname(deps.ITEMS), "running.json")
         receipts = os.environ.get("FM_SPAWN_RECEIPTS") or os.path.join(os.path.dirname(deps.ITEMS), "receipts")
@@ -671,12 +672,20 @@ def claim_holder(card, all_panes, cards, *, deps):
             pane = str(c.get("pane") or "").lower()
             if pane in alias and alias[pane].lower() != me:
                 holder = alias[pane]
+                if (card, holder) in moved:
+                    continue
                 if card_obj and card_obj.get("s") != "running" and _call(deps, "dead_tab", dead_tab, tab_of.get(holder, holder), all_panes):
                     continue
                 return holder
     except Exception as e:
         deps.log(f"claims: claim_holder({card}) failed: {e!r}")
     return None
+
+def _moved_panes():
+    """(card, pane) of Mac jobs that went back to the rig (card mac-worker-antigravity-license): their fm-mac-worker
+    starts the replacement itself, so the old pane must not refuse it."""
+    import fm_mac
+    return fm_mac.ledger_panes()
 
 def card_live_job(card, all_panes, cards, skip_qid=None, *, deps):
     """The live job of a card (pane/tab id or 'starting: <label>'), or None. Card agent-coordination-protocol: one
@@ -685,9 +694,11 @@ def card_live_job(card, all_panes, cards, skip_qid=None, *, deps):
     younger than LAUNCH_HOLD_S, with no done/failed receipt since (a blocked receipt does not end it while that pane
     is busy: the job got its answer and works on), (3) a live claim of the card names an existing pane
     (claim_holder; card sweep-dup-live-job), or (4) another fm-spawn for the card is between its checks and its
-    spawned.jsonl record (reservation). Caller holds slots_lock."""
+    spawned.jsonl record (reservation). The pane of a Mac job that went back to the rig is no live job.
+    Caller holds slots_lock."""
     if not card:
         return None
+    moved = _moved_panes()
     tab_of = {p.get("pane_id"): p.get("tab_id") or p.get("pane_id") for p in all_panes if p.get("pane_id")}
     live_tabs = set(tab_of.values())
     c = next((x for x in cards if x.get("id") == card), None)
@@ -696,7 +707,8 @@ def card_live_job(card, all_panes, cards, skip_qid=None, *, deps):
         item_jobs = (running.get("itemJobs") if isinstance(running, dict) else None) or {}
         hit = next((t for t in deps._tags(c["job"]) if t in tab_of or t in live_tabs), None) or \
             next((p for p in deps._tags(item_jobs.get(card)) if p in tab_of), None)
-        if hit and not _call(deps, "dead_tab", dead_tab, tab_of.get(hit, hit), all_panes):
+        if hit and not any((card, p) in moved for p, t in tab_of.items() if hit in (p, t)) \
+                and not _call(deps, "dead_tab", dead_tab, tab_of.get(hit, hit), all_panes):
             return hit
     pane_by_id = {p["pane_id"]: p for p in all_panes if p.get("pane_id")}
     running_snap = deps._json(os.environ.get("FM_SPAWN_RUNNING") or os.path.join(os.path.dirname(deps.ITEMS), "running.json"), {})
@@ -712,7 +724,7 @@ def card_live_job(card, all_panes, cards, skip_qid=None, *, deps):
     blocked = deps._receipt(card).get("result") == "blocked"
     for e in deps.read_jsonl(deps.SPAWNED):
         pane = e.get("pane")
-        if e.get("card") != card or pane not in tab_of:
+        if e.get("card") != card or pane not in tab_of or (card, pane) in moved:
             continue
         ts = int(e.get("tsMs") or 0)
         if _call(deps, "_is_abandoned_planned_pane", _is_abandoned_planned_pane, c, pane, ts, now, tab_of, working_tabs, worker_panes, pane_by_id, running_by_id):

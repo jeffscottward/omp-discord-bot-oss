@@ -360,8 +360,8 @@ def stack_fallback(args, pane, *, deps):
     rig_line = f"🖥️ **Host: omarchy-rig** (why not Boat: {rr})\n" if rr else ""
     text = (f"📝 **Terminal job** (fm-spawn): {args.label}\nCard: `{args.card or '-'}` · stack: {args.stack} · pane `{stop_pane or pane}`\n"
             + rig_line
-            + "It has no Discord channel of its own (pane categories full or a Discord rate limit)."
-            + (" ❌ Stop sends Esc to its OMP turn." if stop_pane else "")
+            + "It has no Discord channel yet."  # line start is matched by withoutWaitLine (src/mirror/stackjobs.ts)
+            + (" The bot keeps trying and updates this message. ❌ Stop sends Esc to its OMP turn." if stop_pane else "")
             + (f"\nTask file: `{args.task}`" if args.task else ""))
     body = {"stack": args.stack, "text": text,
             "alert": f"Terminal job **{args.label}** got no Discord channel within {deps.CHANNEL_WAIT_S} s"

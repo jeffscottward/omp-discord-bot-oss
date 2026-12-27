@@ -875,6 +875,8 @@ def spawn(args):
             card=args.card,
             stack=stack,
             model=getattr(args, "model", None),
+            isolate=iso_profile,
+            no_worktree=bool(getattr(args, "no_worktree", False)),
         )
     d_blocked, d_why, d_st = disk_mod().spawn_gate(
         card_obj,

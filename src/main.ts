@@ -62,7 +62,7 @@ import { approvalButtons, Approvals, APPROVE_PREFIX, closedLine, DENIED_LINE, DE
 import { activeButtonRuns } from "../gate/run.ts";
 import { listPosted, readReceipt } from "../gate/queue.ts";
 import { editReopening, goneOrRetry, JANITOR_LINES, messageRef, readJanitorState, runButtonJanitor, strippedRows, TEST_CLOSE_REASON, THREAD_ARCHIVED, withLine } from "./ask/buttonjanitor.ts";
-import { addStackJobs, isStackJobLive, readStackJobs, type StackJobRecord } from "./mirror/stackjobs.ts";
+import { addStackJobs, readStackJobs, StackJobWatch, type StackJobRecord } from "./main/stackjob-watch.ts";
 import { clearStaleButtonTap, clearStaleModalTap, filledRepeatMessageIds } from "./ask/stalebutton.ts";
 import { feedFetchGone, PersonalFeed, PFEED_BUTTON_PREFIX, PFEED_MODAL_PREFIX, type FeedChannel } from "./ops/personalfeed.ts";
 import { AAR_PREFIX, AarProposalQueue, DAILY_AAR_POST_RE, type AarChannel } from "./ops/aar-queue.ts";
@@ -2516,8 +2516,6 @@ async function buttonJanitor(): Promise<void> {
   buttonJanitorBusy = true;
   const openIds = () => new Set(asks.openSets().flatMap((s) => [...Object.values(s.messageIds ?? {}), ...(s.partIds ?? [])]));
   const stackJobs = readStackJobs(STACK_JOBS_FILE);
-  const stackJobsById = new Map<string, StackJobRecord>(stackJobs.map((j) => [j.messageId, j]));
-  const liveRigPanes = stackJobs.length ? liveRigPanesSnapshot() : null;
   try {
     await runButtonJanitor(
       BUTTON_JANITOR_FILE,
@@ -2529,7 +2527,8 @@ async function buttonJanitor(): Promise<void> {
         secretForms: readSecretForms(SECRET_FORMS_FILE),
         liveForms: new Set([...secretDrops.waitingMessageIds(), ...secretPickups.waitingMessageIds()]),
         stackJobs,
-        isStackJobLive: (j) => isStackJobLive(j, liveRigPanes),
+        isStackJobLive: stackJobWatch.isLive,
+        stackJobChannel: stackJobWatch.channel,
         done,
       }),
       {
@@ -2553,10 +2552,7 @@ async function buttonJanitor(): Promise<void> {
         stillStale: (t) => {
           if (t.kind === "ask") return !openIds().has(t.messageId);
           if (t.kind === "approval") return !approvals.isPending(t.ref);
-          if (t.kind === "stack-job") {
-            const sj = stackJobsById.get(t.messageId);
-            return sj ? !isStackJobLive(sj, liveRigPanesSnapshot()) : false;
-          }
+          if (t.kind === "stack-job") return stackJobWatch.stillFinal(stackJobs.find((j) => j.messageId === t.messageId), t.nowChannel);
           return !secretDrops.waitingMessageIds().includes(t.messageId) && !secretPickups.waitingMessageIds().includes(t.messageId);
         },
       },
@@ -2569,18 +2565,10 @@ async function buttonJanitor(): Promise<void> {
   }
 }
 
-/** Fast sweep triggered from mirror sync only when tracked `/stack-job` panes have exited (zero idle work). */
-async function sweepEndedStackJobs(): Promise<void> {
-  if (!client.isReady() || buttonJanitorBusy) return;
-  const jobs = readStackJobs(STACK_JOBS_FILE);
-  if (!jobs.length) return;
-  const state = readJanitorState(BUTTON_JANITOR_FILE);
-  const pending = jobs.filter((j) => !state.done.has(j.messageId) && (state.tries[j.messageId] ?? 0) === 0);
-  if (!pending.length) return;
-  const liveRigPanes = liveRigPanesSnapshot();
-  if (!pending.some((j) => !isStackJobLive(j, liveRigPanes))) return;
-  await buttonJanitor();
-}
+const stackJobWatch = new StackJobWatch({
+  jobsFile: STACK_JOBS_FILE, janitorFile: BUTTON_JANITOR_FILE, mirror, liveRigPanes: liveRigPanesSnapshot, janitor: buttonJanitor,
+  channelExists: (id) => client.channels.cache.has(id), sh: (script) => sh(null, script),
+});
 
 /** Edit the menus of expired sets to "⌛ Expired · 🔁 Ask again" (buttons replaced). Runs every 10 min. */
 async function editExpiredMenus(): Promise<void> {
@@ -5918,7 +5906,7 @@ client.once(Events.ClientReady, (c) => {
         }
         void syncJobStarts().catch((e) => log(`jobstart sync: ${(e as Error).message}`));
         void syncFinishedJobs().catch((e) => log(`finished jobs sync: ${(e as Error).message}`));
-        void sweepEndedStackJobs().catch((e) => log(`stack-job sweep: ${(e as Error).message}`));
+        if (client.isReady() && !buttonJanitorBusy) void stackJobWatch.sweep().catch((e) => log(`stack-job sweep: ${(e as Error).message}`));
       }),
     15_000,
   ); // new/closed tabs (was 60 s)

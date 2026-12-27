@@ -1,5 +1,6 @@
 // fm-spawn (scripts/fm-spawn, Orca #7): worktree decision, tab start, card update, safe cleanup.
 // Uses a scratch git repo under /tmp, a fake herdr and a fake fm, so no real tab or card changes.
+import { withoutWaitLine } from "../../src/mirror/stackjobs.ts";
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, chmodSync, realpathSync, utimesSync } from "node:fs";
 import { join } from "node:path";
@@ -1574,7 +1575,11 @@ describe("fm-spawn channel post and --adopt (owner 2026-10-24)", () => {
     expect(r.code).toBe(0);
     expect(bot.paths).toEqual(["/stack-job"]);
     expect(bot.posts[0]).toMatchObject({ stack: "infra", pane: "wT:p9" });
-    expect(bot.posts[0]!.text).toContain("no Discord channel of its own");
+    expect(bot.posts[0]!.text).toContain("It has no Discord channel yet. The bot keeps trying and updates this message.");
+    expect(bot.posts[0]!.text).not.toContain("rate limit"); // no cause that nobody checked
+    // The bot must find the line that this script writes, or a finished notice still promises more tries.
+    expect(withoutWaitLine(bot.posts[0]!.text!)).not.toMatch(/no Discord channel|keeps trying|Stop/);
+    expect(withoutWaitLine(bot.posts[0]!.text!)).toContain("Task file:");
     expect(bot.posts[0]!.alert).toContain("x");
     expect(readFileSync(join(dir, "state", "fm-spawn.log"), "utf8")).toContain("posted in the infra stack thread with Stop");
   });
