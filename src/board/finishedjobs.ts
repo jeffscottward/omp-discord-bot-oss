@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 import { reportImageFiles } from "../format/reportimages.ts";
 import { channelMention } from "../format/mention.ts";
 import { validateOutboundUrl, type BrokenLink } from "../format/linkvalidate.ts";
-import { cleanAction, cleanSummary, redactSecrets } from "../ops/ownerntfy.ts";
+import { cleanAction, cleanSummary, isCredentialLink, redactSecrets, redactSecretsPass, truncateAtWord } from "../ops/ownerntfy.ts";
 import { cardJobTokens } from "./jobstart.ts";
 import type { FmCardAnswer } from "./masterqueue-types.ts";
 export const FINISHED_JOBS_CHANNEL_NAME = "✅-finished-jobs";
@@ -119,6 +119,23 @@ function lastIndexOfAsciiCI(haystack: string, needleLower: string): number {
   return -1;
 }
 
+/** Cut from the first metadata label to the end, in text with or without line breaks. */
+function cutReceiptMetadata(raw: string): string {
+  let s = raw;
+  // "🧹 tab closed (...)" (including a stray "(" before it from truncated notes).
+  if (s.includes("🧹")) s = s.replace(/(?:\s?\(\s?|\s)?🧹\s*tab\s+closed\b[\s\S]*$/i, "");
+  // A line break behind the last dot must not keep the "Verified:" part.
+  s = s.trim();
+  // "Verified: ..." at the end, in O(N) without `.toLowerCase()` index shifting.
+  const verified = lastIndexOfAsciiCI(s, "verified:");
+  if (verified !== -1 && (verified === 0 || !/[A-Za-z0-9_]/.test(s[verified - 1]!))) {
+    const after = s.slice(verified + "verified:".length);
+    const dotIdx = after.indexOf(".");
+    if (dotIdx === -1 || dotIdx === after.length - 1) s = s.slice(0, verified).trimEnd();
+  }
+  return s.replace(/\s?\bEvidence:[\s\S]*$/i, "");
+}
+
 /**
  * Strip internal receipt boilerplate, pane IDs, and tab-closed suffixes from a card note.
  * Everything from the metadata label to the end is cut, also on later lines: text below a label can hold an
@@ -134,17 +151,7 @@ export function cleanReceiptSummary(raw: string): string {
     .trim();
   // "🧾 Receipt done (12-09 09:07, pane wB:p41X): " or similar receipt headers.
   s = s.replace(/^🧾 ?Receipt \w+ ?\([^)]*\) ?: ?/i, "");
-  // "🧹 tab closed (...)" (including a stray "(" before it from truncated notes).
-  if (s.includes("🧹")) s = s.replace(/(?: ?\( ?| )?🧹 ?tab closed\b.*$/i, "");
-  // "Verified: ..." at the end, in O(N) without `.toLowerCase()` index shifting.
-  const verified = lastIndexOfAsciiCI(s, "verified:");
-  if (verified !== -1 && (verified === 0 || !/[A-Za-z0-9_]/.test(s[verified - 1]!))) {
-    const after = s.slice(verified + "verified:".length);
-    const dotIdx = after.indexOf(".");
-    if (dotIdx === -1 || dotIdx === after.length - 1) s = s.slice(0, verified).trimEnd();
-  }
-  return s
-    .replace(/ ?\bEvidence:.*$/i, "")
+  return cutReceiptMetadata(s)
     // Inline pane IDs like "(pane wB:p41X)" or "pane wB:p41X".
     .replace(/\( ?pane [A-Za-z0-9:_-]+ ?\)/gi, "")
     .replace(/\bpane [A-Za-z0-9]+:[A-Za-z0-9_-]+\b/gi, "")
@@ -261,6 +268,9 @@ function extractUrlsFromText(text: string, dashboardUrl?: string): string[] {
   return out;
 }
 
+/** For the log: a dropped link, without its text. */
+const CREDENTIAL_LINK: BrokenLink = { url: "[redacted credential URL]", reason: "credential-in-link" };
+
 type DeliverableKind = "report" | "pr" | "generic";
 
 function classifyLink(url: string): DeliverableKind {
@@ -313,8 +323,14 @@ export function extractDeliverableLinks(
   if (typeof card.n === "string" && card.n.trim()) {
     for (const u of extractUrlsFromText(card.n, dashboardUrl)) add(u);
   }
-  const filtered = rawOut
-    .filter((u) => !rawOut.some((other) => isTruncatedPrefixOf(u, other)))
+  // First, so that no other check logs the credential or hides a good link behind a dropped one.
+  const safe = rawOut.filter((u) => {
+    if (!isCredentialLink(u)) return true;
+    opts?.onOmittedLink?.(CREDENTIAL_LINK);
+    return false;
+  });
+  const filtered = safe
+    .filter((u) => !safe.some((other) => isTruncatedPrefixOf(u, other)))
     .filter((u) => {
       const err = validateOutboundUrl(u, { reportsRoot: opts?.reportsRoot });
       if (err) {
@@ -384,7 +400,14 @@ function extractRawFinishedSummary(card: FinishedJobCardLike): string {
 /** Extract the best human-readable summary for a completed card. */
 export function extractFinishedSummary(card: FinishedJobCardLike): string {
   const raw = extractRawFinishedSummary(card);
-  return raw ? cleanReceiptSummary(raw) : "";
+  // Redact before the line breaks go: the line-bounded rules must not take the lines below a secret.
+  if (!raw) return "";
+  let text = redactSecretsPass(raw);
+  // A rule that takes the rest of a line can take a metadata label. Then cut the text there first, not behind the lines below.
+  const label = /\bevidence:|\bverified:|🧹\s*tab\s+closed\b/gi;
+  if (text.match(label)?.length !== raw.match(label)?.length) text = redactSecretsPass(cutReceiptMetadata(raw));
+  // And again on the result: a removed pane ID or line break can stand between a label and its value.
+  return redactSecrets(cleanReceiptSummary(text));
 }
 
 /**
@@ -392,8 +415,9 @@ export function extractFinishedSummary(card: FinishedJobCardLike): string {
  * Guaranteed <= 2000 chars, never backticks URLs, and ALWAYS includes at least one clickable target.
  */
 export function formatFinishedJobReport(card: FinishedJobCardLike, opts: FormatFinishedJobOpts = {}): string {
-  const title = (card.t?.trim() || card.id).replace(/\s+/g, " ");
-  const stackLabel = opts.stackName?.trim() || card.stack?.trim() || "";
+  // Again on one line: a quoted value can go over a line break.
+  const title = redactSecrets(redactSecretsPass(card.t?.trim() || card.id).replace(/\s+/g, " "));
+  const stackLabel = redactSecrets(opts.stackName?.trim() || card.stack?.trim() || "");
   const stackTag = stackLabel
     ? ` · ${opts.stackEmoji ? `${opts.stackEmoji} ` : ""}${stackLabel}`
     : "";
@@ -427,7 +451,9 @@ export function formatFinishedJobReport(card: FinishedJobCardLike, opts: FormatF
   const rawSrcUrl = card.src ? normalizeLink(card.src, opts.dashboardUrl) : null;
   let srcUrl = rawSrcUrl;
   if (rawSrcUrl) {
-    const srcErr = validateOutboundUrl(rawSrcUrl, { reportsRoot: opts.reportsRoot });
+    const srcErr = isCredentialLink(rawSrcUrl)
+      ? CREDENTIAL_LINK
+      : validateOutboundUrl(rawSrcUrl, { reportsRoot: opts.reportsRoot });
     if (srcErr) {
       opts.onOmittedLink?.(srcErr);
       srcUrl = null;
@@ -655,7 +681,7 @@ function stripMarkdownLinks(s: string): string {
 
 /** Strip Dual-Clean Markdown clutter (links, headings, Setext rules, raw Discord mentions/URLs) AFTER secret redaction. */
 function stripDualCleanProse(raw: string): string {
-  const redacted = redactSecrets(raw);
+  const redacted = redactSecretsPass(raw);
   return stripMarkdownLinks(
     redacted
       .replace(/[ \t]+/g, " ")
@@ -678,7 +704,7 @@ function stripDualCleanProse(raw: string): string {
 function sanitizeCliLabel(raw: string | undefined, max: number, fallback: string): string {
   if (!raw) return fallback;
   const cleaned = neutralizeCliFlagPrefix(
-    cleanSummary(stripDualCleanProse(redactSecrets(raw)), max).replace(/\s+/g, " ").trim(),
+    cleanSummary(stripDualCleanProse(redactSecretsPass(raw)), max).replace(/\s+/g, " ").trim(),
   );
   if (!cleaned || !hasVisibleText(cleaned) || PLACEHOLDER_LABEL_RE.test(cleaned)) return fallback;
   return cleaned;
@@ -757,7 +783,7 @@ function resolveFinishedJobNtfyUrl(card: FinishedJobCardLike, opts: FormatFinish
 export function formatFinishedJobNtfy(card: FinishedJobCardLike, opts: FormatFinishedJobNtfyOpts = {}): FinishedJobNtfyPayload {
   const rawTitle = card.t?.trim() || card.id;
   const titleCand = neutralizeCliFlagPrefix(
-    cleanSummary(stripDualCleanProse(redactSecrets(rawTitle)), 160).replace(/\s+/g, " ").trim(),
+    cleanSummary(stripDualCleanProse(redactSecretsPass(rawTitle)), Infinity, redactSecretsPass).replace(/\s+/g, " ").trim(),
   );
   const idCand = neutralizeCliFlagPrefix(cleanSummary(card.id, 80).replace(/\s+/g, " ").trim());
   const safeTitle =
@@ -774,9 +800,9 @@ export function formatFinishedJobNtfy(card: FinishedJobCardLike, opts: FormatFin
   const rawSummary = extractRawFinishedSummary(card);
   // Redact BEFORE the metadata cut, on the lines as they are: line-bounded rules (truncated PEM tails, assignments) need
   // the newlines, and the redaction rules leave every metadata label in place.
-  const cleanedSummary = rawSummary ? cleanReceiptSummary(redactSecrets(rawSummary)) : "";
+  const cleanedSummary = rawSummary ? cleanReceiptSummary(redactSecretsPass(rawSummary)) : "";
   const strippedSummary = cleanedSummary ? stripDualCleanProse(cleanedSummary) : "";
-  const previewCand = strippedSummary ? cleanSummary(strippedSummary, 360).replace(/\s+/g, " ").trim() : "";
+  const previewCand = strippedSummary ? cleanSummary(strippedSummary, Infinity, redactSecretsPass).replace(/\s+/g, " ").trim() : "";
   let safePreview = hasVisibleText(previewCand) ? previewCand : "";
   if (!safePreview) {
     const safeDeliverables = extractDeliverableLinks(card, opts.dashboardUrl, { reportsRoot: opts.reportsRoot })
@@ -804,8 +830,12 @@ export function formatFinishedJobNtfy(card: FinishedJobCardLike, opts: FormatFin
     bullets.push(`- Card: ${(hasVisibleText(idCand) ? idCand : "") || "done"}`);
   }
 
-  const summaryCand = neutralizeCliFlagPrefix(cleanSummary(`${safeTitle}\n\n${bullets.join("\n")}`, 600));
-  const summary = hasVisibleText(summaryCand) ? summaryCand : safeTitle;
+  // Cut after the last redaction: a rule can need the closing quote at the end of a long title or result.
+  const safeLines = cleanSummary(`${safeTitle}\n\n${bullets.join("\n")}`, Infinity)
+    .split("\n")
+    .map((line, i) => (i === 0 ? truncateAtWord(line, 160) : line.startsWith("- Result: ") ? truncateAtWord(line, 370) : line));
+  const summaryCand = neutralizeCliFlagPrefix(truncateAtWord(safeLines.join("\n"), 600));
+  const summary = hasVisibleText(summaryCand) ? summaryCand : "Job finished";
   const actionUrl = resolveFinishedJobNtfyUrl(card, opts);
   const actionCand = neutralizeCliFlagPrefix(cleanAction(actionUrl, 400, FINISHED_JOB_NTFY_ACTION_FALLBACK));
   const action = hasVisibleText(actionCand) ? actionCand : FINISHED_JOB_NTFY_ACTION_FALLBACK;
@@ -830,7 +860,7 @@ export function sendFinishedJobNtfy(payload: FinishedJobNtfyPayload, opts: SendF
     // Enforce omp-notify FIELD_LIMITS & flag safety at the CLI boundary even for direct callers.
     const workspace = sanitizeCliLabel(payload.workspace, 80, "Chief");
     const tab = sanitizeCliLabel(payload.tab, 80, "Finished jobs");
-    const summaryCand = neutralizeCliFlagPrefix(cleanSummary(stripDualCleanProse(redactSecrets(payload.summary)), 1200));
+    const summaryCand = neutralizeCliFlagPrefix(cleanSummary(stripDualCleanProse(redactSecretsPass(payload.summary)), 1200));
     const summary = hasVisibleText(summaryCand) ? summaryCand : "Job finished";
     // Preserve LF until after cleanAction -> redactSecrets so line-anchored PEM tails redact before collapsing.
     // Redact first: the control chars dropped below are word boundaries for the token rules.

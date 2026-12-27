@@ -1,0 +1,8 @@
+[Unit]
+Description=Ask the owner to renew a Claude login (rig and Boat) before it ends (card boat-claude-login-zero-credentials)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/.local/share/omp-discord-bot-live/current/scripts/claude-login-watch tick
+TimeoutStartSec=300
+Nice=5

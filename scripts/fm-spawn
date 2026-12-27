@@ -779,6 +779,7 @@ def spawn(args):
         )
     except ValueError as e:
         sys.exit(f"fm-spawn: {e}")
+    boat_env, boat_why = fm_boat.rig_without_login(boat_env, boat_why, args.model)
     log(f"boat: {'Boat env ' + boat_env if boat_env else 'local'} for {args.card or args.label} ({boat_why})")
     if boat_env and "via rig GitLab tunnel" in (boat_why or "") \
             and not getattr(fm_boat, "GITLAB_WORKER_READY", False):
@@ -1149,7 +1150,7 @@ def spawn(args):
            "workspace": where_ws, "home_workspace": ws, "stack": stack, "task": task}
     if boat_env:
         row.update(mode="boat", boat_env=boat_env, boat_worker=boat_worker_cmd, boat_launcher=boat_launcher,
-                   boat_cred_profile=boat_cred_profile)
+                   boat_cred_profile=boat_cred_profile, isolateProfile=iso_profile, noWorktree=bool(args.no_worktree))
     elif mac_overflow:
         row.update(mode="mac", mac_host=mac_host, mac_worker=mac_worker_cmd, mac_launcher=mac_launcher)
     if iso_profile != "off":

@@ -3197,6 +3197,10 @@ CLAUDE_PAUSE_MIN = 60
 CLAUDE_REFRESH_WAIT_MIN = 15
 
 
+class ClaudeLoginError(RuntimeError):
+    """The profile has no login that can give a Claude bundle (none stored, expired, or its refresh failed)."""
+
+
 class ClaudeRefreshBusyError(RuntimeError):
     """Raised when a Claude token refresh is needed while another Boat Claude sandbox still uses the active token."""
 # Claude limit text as OMP prints it (only on a fast exit, like the Antigravity banner).
@@ -3568,7 +3572,7 @@ def build_claude_bundle(ttl_s: int, omp_bin: str | None = None, profile: str | N
         for _ in range(6):  # bounded: one export per plan step, one refresh per login
             p = run([omp_bin, "--profile", prof, "auth", "export"], capture_output=True, text=True, timeout=60)
             if p.returncode != 0:
-                raise RuntimeError(f"omp auth export failed for profile {prof} (rc={p.returncode})")
+                raise ClaudeLoginError(f"omp auth export failed for profile {prof} (rc={p.returncode})")
             now = int(time.time() * 1000) if now_ms is None else now_ms
             accounts, why = claude_accounts_from_export(p.stdout)
             if accounts is None:
@@ -3582,7 +3586,7 @@ def build_claude_bundle(ttl_s: int, omp_bin: str | None = None, profile: str | N
                     _append_claude_token_event(ledger or BOAT_LEDGER, record_sandbox, now, int(ttl_s), acct["key"])
                 return _claude_bundle_bytes(acct)
             if kind == "limited" and failed:  # a login whose refresh failed is a login problem, not a used-up pool
-                raise RuntimeError(f"no Claude bundle from profile {prof}: {'; '.join(failed.values())}")
+                raise ClaudeLoginError(f"no Claude bundle from profile {prof}: {'; '.join(failed.values())}")
             if kind == "limited":
                 raise ClaudeAccountsLimitedError(f"no Claude bundle from profile {prof}: {why}", until)
             # Verified live 2026-11-22: a refresh REVOKES the old access token ("OAuth access token has been revoked"),
@@ -3605,7 +3609,7 @@ def build_claude_bundle(ttl_s: int, omp_bin: str | None = None, profile: str | N
             except (RuntimeError, subprocess.SubprocessError, OSError) as e:  # type name only: no command line
                 failed[acct["key"]] = (str(e) if type(e) is RuntimeError  # our own reasons: label only, no email
                                        else f"Claude token refresh failed for account {acct['label']} ({type(e).__name__})")
-        raise RuntimeError(f"no Claude bundle from profile {prof}: {'; '.join(failed.values()) or why}")
+        raise ClaudeLoginError(f"no Claude bundle from profile {prof}: {'; '.join(failed.values()) or why}")
 
 
 def _filter_antigravity_export_json(raw_text: str) -> bytes:
@@ -3840,6 +3844,90 @@ def boat_claude_refresh_wait(now_ms: int, path: str | None = None, blocked=None)
         return None
     reason = (blocked or claude_refresh_blocked)(DEFAULT_TTL, now_ms=now_ms)
     return f"refresh-wait: {reason}" if reason else None
+
+
+# Card boat-claude-login-zero-credentials (2026-12-27): both logins of the profile had expired, but the lane check read the
+# rig's own Claude usage, so jobs still went to Boat, failed there and used up their retries.
+LOGIN_MOVED = "login-moved"  # ledger event: the job left Boat because the profile has no working Claude login
+# {"untilMs", "why", "noLogin"}: its own file, because a longer quota pause in BOAT_CLAUDE_LANE would hide a login failure.
+BOAT_LOGIN_FAILED = os.path.join(STATE, "boat-claude-login-failed.json")
+
+
+def claude_login_rows(db: str) -> list[dict] | None:
+    """[{"who": identity key, "ok": enabled, "expired": disabled by a failed refresh, "updated": epoch s}] of the
+    Anthropic OAuth logins in an OMP agent.db. Metadata only: the `data` column is never read. None = no file or not
+    readable."""
+    if not os.path.isfile(db):
+        return None
+    try:
+        con = sqlite3.connect(f"file:{urllib.parse.quote(db)}?mode=ro", uri=True, timeout=5)
+        try:
+            rows = con.execute("SELECT identity_key, disabled_cause, updated_at FROM auth_credentials "
+                               "WHERE provider = 'anthropic' AND credential_type = 'oauth' ORDER BY id").fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
+    return [{"who": str(who or ""), "ok": not cause, "updated": int(upd or 0),
+             "expired": bool(re.search(r"refresh failed|invalid_grant|expired", str(cause or ""), re.I))}
+            for who, cause, upd in rows]
+
+
+def boat_claude_db() -> str:
+    return os.path.join(HOME, ".omp", "profiles", BOAT_CLAUDE_PROFILE, "agent", "agent.db")
+
+
+def _no_enabled_login() -> str | None:
+    rows = claude_login_rows(boat_claude_db())
+    if rows is None or any(r["ok"] for r in rows):
+        return None
+    return f"login: no working Claude login in profile {BOAT_CLAUDE_PROFILE} ({len(rows)} expired or disabled)"
+
+
+def _login_failed(now_ms: int) -> dict:
+    try:
+        with open(BOAT_LOGIN_FAILED, encoding="utf-8") as f:
+            st = json.load(f)
+        return st if now_ms < int(st["untilMs"]) else {}
+    except (OSError, ValueError, TypeError, KeyError):
+        return {}
+
+
+def boat_claude_login_down(now_ms: int | None = None) -> str | None:
+    """Why a Boat job cannot get a Claude login now, else None: the profile holds no enabled login (this ends by itself
+    after a sign-in), or every login failed in fm-boat-worker less than CLAUDE_PAUSE_MIN ago (mark_boat_login_failed).
+    A profile that cannot be read is no proof: the start goes on and fm-boat-worker decides."""
+    why = _no_enabled_login()
+    if why:
+        return why
+    st = _login_failed(int(time.time() * 1000) if now_ms is None else now_ms)
+    return None if not st or st.get("noLogin") else str(st.get("why") or "login: failed")
+
+
+def rig_without_login(env: str | None, why: str, model: str | None) -> tuple[str | None, str]:
+    """fm-spawn's route with the login checked: no Boat env for a Claude job that would find no login there. (The lane
+    pick already moved the job to another open model when there is one.)"""
+    down = boat_claude_login_down() if env and is_claude_model(model) else None
+    return (None, f"{why}; Boat has no Claude login ({down}) -> rig") if down else (env, why)
+
+
+def mark_boat_login_failed(why: str, now_ms: int) -> bool:
+    """Record a login failure of a Boat start. True when none was on record (alert once). A record for a profile
+    without an enabled login (`noLogin`) ends with the next sign-in; any other one holds for CLAUDE_PAUSE_MIN."""
+    new = not _login_failed(now_ms)
+    os.makedirs(os.path.dirname(BOAT_LOGIN_FAILED), exist_ok=True)
+    tmp = f"{BOAT_LOGIN_FAILED}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"untilMs": now_ms + CLAUDE_PAUSE_MIN * 60_000, "why": redact(why)[:200], "noLogin": bool(_no_enabled_login())}, f)
+    os.replace(tmp, BOAT_LOGIN_FAILED)
+    return new
+
+
+def clear_boat_login_failed() -> None:
+    try:
+        os.unlink(BOAT_LOGIN_FAILED)
+    except FileNotFoundError:
+        pass
 
 
 # Card lane-auto-group-switch (owner 2026-11-26, https://discord.com/channels/1450000000012582912/1450000000029360128/

@@ -36,6 +36,7 @@ import fm_boat  # noqa: E402
 import fm_boat_gitlab  # noqa: E402
 import fm_orphans  # noqa: E402
 import fm_retarget  # noqa: E402
+FM_SPAWN_BIN = os.environ.get("FM_SPAWN_BIN") or os.path.join(HERE, "fm-spawn")
 FM_BIN = os.environ.get("FM_SPAWN_FM") or shutil.which("fm") or os.path.expanduser("~/.local/bin/fm")
 POST_URL = os.environ.get("FM_SPAWN_POST_URL") or "http://127.0.0.1:47821/post"
 HOOK_URL = fm_boat.default_hook_url(POST_URL)
@@ -149,6 +150,82 @@ def _card_boat_only(card: str | None, flag: bool) -> bool:
         except (OSError, ValueError, subprocess.SubprocessError):
             pass
     return bool(flag)
+
+
+def _spawn_row(pane: str, card: str, wait_s: float = 30) -> dict:
+    """fm-spawn's own record of this Boat start. fm-spawn writes it just after the pane starts, so wait for it."""
+    path = os.path.join(fm_boat.STATE, "spawned.jsonl")
+    end = time.time() + wait_s
+    while pane:
+        try:
+            with open(path, encoding="utf-8") as f:
+                for ln in reversed(f.readlines()):
+                    try:
+                        r = json.loads(ln)
+                    except ValueError:
+                        continue
+                    if isinstance(r, dict) and r.get("pane") == pane and (r.get("card") or "") == (card or "") \
+                            and r.get("mode") == "boat":
+                        return r
+        except OSError:
+            pass
+        if time.time() >= end:
+            break
+        time.sleep(1)
+    return {}
+
+
+MOVED_OK = (0, 3, 6, 7)  # fm-spawn: started, card closed, queued, another live job of the card
+
+
+def _leave_boat_no_claude_login(args: argparse.Namespace, why: str) -> int:
+    """Card boat-claude-login-zero-credentials: Boat has no working Claude login, which is no fault of the job. Record
+    the login failure (new Claude jobs then leave Boat), report the cause once, and start this job again on the rig (a
+    boat-only job goes to the fm-spawn queue and waits for Boat). No failed receipt. The ledger row comes first: it tells fm-spawn that
+    this pane is no live job any more and tells autogrind that this start is no try."""
+    now = int(time.time() * 1000)
+    if fm_boat.mark_boat_login_failed(why, now):
+        _alert("Boat has no working Claude sign-in, so Claude jobs run on the rig until you sign in again. The sign-in "
+               f"request is in <#1450000001056964608>. Cause: {fm_boat.redact(why)[:200]}")
+    print(f"[fm-boat-worker] no Claude login on Boat ({fm_boat.redact(why)[:200]}); starting the job again elsewhere",
+          file=sys.stderr, flush=True)
+    _record(args.ledger, {"tsMs": now, "event": fm_boat.LOGIN_MOVED, "card": args.card or None, "pane": args.pane or None})
+    row = _spawn_row(args.pane, args.card)
+    rc = 1
+    if row.get("cwd") and row.get("label"):
+        cmd = [sys.executable, FM_SPAWN_BIN, "--label", row["label"], "--cwd", row["cwd"], "--task", args.task,
+               "--model", args.model]
+        for flag, val in (("--card", args.card), ("--stack", args.stack or row.get("stack")),
+                          ("--base", args.base_branch and f"origin/{args.base_branch}")):
+            if val:
+                cmd += [flag, val]
+        # The rig is named, never left to the route: a job must not come back to Boat for the same reason.
+        cmd += ["--boat-only"] if _card_boat_only(args.card, args.boat_only) else \
+            ["--boat", "off", "--rig-need", "Boat fallback: no Claude login on Boat"]
+        if row.get("isolateProfile"):  # an unattended start stays isolated on the rig
+            cmd += ["--isolate", row["isolateProfile"]]
+        if row.get("noWorktree"):
+            cmd += ["--no-worktree"]
+        for more in ([], ["--queue", "Boat fallback"]):  # refused (tab cap, held claim, low disk): the queue starts it later
+            try:
+                p = subprocess.run(cmd + more, capture_output=True, text=True, timeout=900)
+                rc = p.returncode
+                print(fm_boat.redact((p.stderr or p.stdout or "").strip())[-1500:], file=sys.stderr, flush=True)
+            except (OSError, subprocess.SubprocessError) as e:
+                print(f"[fm-boat-worker] WARN: restart failed ({type(e).__name__})", file=sys.stderr, flush=True)
+                break  # its result is unknown: a second start could make a second job
+            if rc not in (4, 8, 12):  # only these refusals prove that no tab exists; else a second start could run twice
+                break
+    if rc not in MOVED_OK:
+        _alert(f"The job {args.card or args.name} left Boat and could not start again on the rig (fm-spawn exit {rc}). "
+               "Check for an open tab of this job, then start it again with fm-spawn.")
+        if args.card:
+            # No "login" or "sign-in" here: such words in a card note are an fm-autogrind hold.
+            r = _fm("set", args.card, "planned", f"⚠️ Boat could not run this job and its restart on the rig was refused (exit {rc})",
+                    "--from", "running")
+            if r.returncode == 0:
+                _fm("field", args.card, "job", "-")
+    return fm_boat_gitlab.FALLBACK_EXIT
 
 
 def _card_field_l(card: str | None) -> str | None:
@@ -1440,6 +1517,9 @@ def main(argv: list[str] | None = None) -> int:
         return fm_boat_gitlab.FALLBACK_EXIT
 
     if fm_boat.is_claude_model(args.model):
+        down = fm_boat.boat_claude_login_down()
+        if down:
+            return _leave_boat_no_claude_login(args, down)
         busy = fm_boat.claude_refresh_blocked(args.ttl, ledger=args.ledger)
         if busy:
             return _defer_claude_refresh_wait(busy)
@@ -1612,6 +1692,10 @@ def main(argv: list[str] | None = None) -> int:
                     stop_reason = "claude-used-up"
                     rc = _defer_claude_used_up(str(e), e.until_ms)
                     return rc
+                except fm_boat.ClaudeLoginError as e:
+                    stop_reason = "claude-login"
+                    rc = _leave_boat_no_claude_login(args, f"login: {e}")
+                    return rc
                 except (RuntimeError, subprocess.SubprocessError, OSError) as e:
                     now = int(time.time() * 1000)
                     if fm_boat.pause_boat_claude(now + fm_boat.CLAUDE_PAUSE_MIN * 60_000, f"login: {e}", now):
@@ -1643,6 +1727,10 @@ def main(argv: list[str] | None = None) -> int:
                 except fm_boat.ClaudeAccountsLimitedError as e:  # before RuntimeError: no sticky `login:` pause
                     stop_reason = "claude-used-up"
                     rc = _defer_claude_used_up(str(e), e.until_ms)
+                    return rc
+                except fm_boat.ClaudeLoginError as e:
+                    stop_reason = "claude-login"
+                    rc = _leave_boat_no_claude_login(args, f"login: {e}")
                     return rc
                 except (RuntimeError, subprocess.SubprocessError, OSError) as e:  # review: a broken login pauses the lane once instead of failing card after card
                     now = int(time.time() * 1000)

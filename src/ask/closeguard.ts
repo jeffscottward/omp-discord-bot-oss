@@ -37,6 +37,8 @@ export function closeRefusal(s: AskSet, reason: string, open: AskSet[], f: Close
   if (s.answered || !openQuestions(s).length || f.ownerAnswered(s) || replacedBy(s, open)) return null;
   const card = DESTROYED.exec(reason)?.[1];
   if (card && f.cardDestroyed(card)) return null;
+  // Card boat-claude-login-zero-credentials: scripts/claude-login-watch closes its own sign-in menu after a renewal.
+  if (reason === "Claude sign-in done" && s.questions.every((q) => q.id.startsWith("claude-login-"))) return null;
   if (TEST_CLOSE_REASON.test(reason) && f.now - s.createdAt <= TEST_CLOSE_MS && s.questions.every((q) => TEST_TEXT.test(q.question))) return null;
   return "still unanswered: it stays on Needs you until the owner answers or cancels it. Close it with answeredBy: <link to the owner's message that answers it>, or post the newer menu for the same question first";
 }

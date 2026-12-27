@@ -69,7 +69,8 @@ describe("omp-approve process", () => {
     let connections = 0;
     const server = createServer((c) => {
       connections++;
-      c.end(JSON.stringify({ id: "SHOULDNOT", expiresAt: 0 }));
+      // Reply after the request: a close before it is sent makes the client fail with EPIPE now and then.
+      c.once("data", () => c.end(JSON.stringify({ id: "SHOULDNOT", expiresAt: 0 })));
     });
     await new Promise<void>((r) => server.listen(sock, r));
     try {

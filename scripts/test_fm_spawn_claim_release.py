@@ -6,7 +6,7 @@ handler that read __file__ raised NameError and the claims of a failed start sta
 07:36:45, vertex-portal-shell-auth-timer-flake). fm-spawn now reads its path once at import (SELF/HERE).
 
 Run: python3 scripts/test_fm_spawn_claim_release.py"""
-import ast, atexit, glob, json, os, shutil, subprocess, sys, tempfile, unittest
+import ast, atexit, datetime, glob, json, os, shutil, subprocess, sys, tempfile, unittest
 from unittest import mock
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
@@ -155,6 +155,17 @@ class ClaimRelease(unittest.TestCase):
                 self.assertIn("pl-working", held_slots)
                 self.assertIn("pl-fresh", held_slots)
                 self.assertIn("part-blocked", held_slots)
+                # running.json's last activity counts (card fm-spawn-drain-ps-lock: a wrong datetime call hid it): a
+                # quiet pane of a planned card stays live for 600 s after it, whatever the older data says
+                for age_s, live in ((60, True), (601, False)):
+                    ms = now_ms - age_s * 1000
+                    iso = datetime.datetime.fromtimestamp(ms / 1000, datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+                    jobs = {"jobs": [{"id": "wB:p46Q", "active": iso}]}
+                    self.assertEqual(m._pane_last_active_ms({}, panes[2], {"wB:p46Q": jobs["jobs"][0]}), ms)
+                    with open(os.path.join(d, "running.json"), "w") as f:
+                        json.dump(jobs, f)
+                    self.assertEqual(m.card_live_job("pl-linked-stale", panes, cards), "wB:p46Q" if live else None)
+                    self.assertEqual("pl-linked-stale" in m.live_slots("vertex", panes, cards), live)
 
 
 if __name__ == "__main__":

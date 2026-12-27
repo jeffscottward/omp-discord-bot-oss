@@ -113,7 +113,7 @@ export interface HttpDeps {
   /** Card delete-answered-pointers: POST /asks/pointers/sweep {apply}: list (dry run) or delete stale pointer lines. */
   sweepPointers?: (apply: boolean) => Promise<PointerSweepResult>;
   /** Owner 2026-10-23 (item 2): POST /secret-drop creates a one-time tailnet form and posts its button. */
-  secretDrop?: (o: { name: string; dest: string; overwrite: boolean; ttlMs?: number; fields?: unknown; channelId?: string; pane?: string; card?: string; machine?: "rig" | "mac" }) => Promise<{ id: string; url: string; expiresAt: number; message?: string } | { error: string }>;
+  secretDrop?: (o: { name: string; dest: string; overwrite: boolean; ttlMs?: number; fields?: unknown; ownRetry?: boolean; channelId?: string; pane?: string; card?: string; machine?: "rig" | "mac" }) => Promise<{ id: string; url: string; expiresAt: number; message?: string } | { error: string }>;
   /**
    * Card fm-12h-triage (owner 2026-11-29): every trusted /post records its poster (pane/card, or none = FIRSTMATE), so
    * the owner's replies in #🔐-auth-drops (text, screenshots) go back to that job (src/authdrops.ts).
@@ -340,7 +340,7 @@ export function startHttp(deps: HttpDeps, port = HTTP_PORT, opts: { sandbox?: bo
       if (req.method === "POST" && url.pathname === "/secret-drop" && deps.secretDrop) {
         const r = await readJson(req);
         if (r instanceof Response) return r;
-        const b = r.body as { name?: unknown; dest?: unknown; overwrite?: unknown; ttlMin?: unknown; channel?: unknown; fields?: unknown } | null;
+        const b = r.body as { name?: unknown; dest?: unknown; overwrite?: unknown; ttlMin?: unknown; channel?: unknown; fields?: unknown; ownRetry?: unknown } | null;
         if (!b || typeof b.name !== "string" || typeof b.dest !== "string") return Response.json({ error: "expected {name, dest, channel?, overwrite?, ttlMin?, fields?, pane?, card?}" }, { status: 400 });
         if (b.overwrite !== undefined && typeof b.overwrite !== "boolean") return Response.json({ error: "overwrite must be a boolean" }, { status: 400 });
         if (b.ttlMin !== undefined && (typeof b.ttlMin !== "number" || !(b.ttlMin > 0))) return Response.json({ error: "ttlMin must be a positive number" }, { status: 400 });
@@ -348,7 +348,7 @@ export function startHttp(deps: HttpDeps, port = HTTP_PORT, opts: { sandbox?: bo
         if (typeof b.channel === "string" && !ch) return Response.json({ error: "unknown channel" }, { status: 400 });
         const sdWho = askCaller(b);
         if ("error" in sdWho) return Response.json(sdWho, { status: 400 });
-        const res = await deps.secretDrop({ name: b.name, dest: b.dest, overwrite: b.overwrite === true, ttlMs: typeof b.ttlMin === "number" ? b.ttlMin * 60_000 : undefined, ...(b.fields !== undefined ? { fields: b.fields } : {}), ...(ch ? { channelId: ch.id } : {}), ...sdWho }).catch((e: Error) => ({ error: `post failed: ${e.message}` }));
+        const res = await deps.secretDrop({ name: b.name, dest: b.dest, overwrite: b.overwrite === true, ttlMs: typeof b.ttlMin === "number" ? b.ttlMin * 60_000 : undefined, ...(b.fields !== undefined ? { fields: b.fields } : {}), ...(b.ownRetry === true ? { ownRetry: true } : {}), ...(ch ? { channelId: ch.id } : {}), ...sdWho }).catch((e: Error) => ({ error: `post failed: ${e.message}` }));
         return "error" in res ? Response.json(res, { status: 400 }) : Response.json({ ok: true, ...res });
       }
       if (req.method === "POST" && url.pathname === "/secret-pickup" && deps.secretPickup) {

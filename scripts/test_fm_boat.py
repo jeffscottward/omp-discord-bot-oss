@@ -28,6 +28,7 @@ os.environ["FM_SPAWN_STATE"] = _STATE_TD
 os.environ["FM_SPAWN_POST_URL"] = "http://127.0.0.1:1/noop"
 os.environ["FM_GITLAB_GATED_API"] = "off"
 os.environ["FM_GITLAB_GATED_FILE"] = "off"
+os.environ["FM_BOAT_CLAUDE_PROFILE"] = "fm-boat-test-none"  # never the live profile: its sign-in can be gone
 os.environ["FM_MAC_OVERFLOW"] = "0"  # isolated by default; TestRigOverflowToMac enables explicitly
 os.environ["FM_BOAT_BILLING_CHECK"] = "0"  # isolated by default; billing tests inject mock fetchers
 os.environ["FM_PRWATCH_PRSTATE"] = os.path.join(_STATE_TD, "prstate.json")

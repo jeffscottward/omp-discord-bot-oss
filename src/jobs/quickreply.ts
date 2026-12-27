@@ -24,6 +24,7 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { STATE_DIR } from "../config.ts";
+import { redactEscapedText, replaceJwts } from "../core/redact.ts";
 import { editorEmpty, type Check } from "../channels/firstmate.ts";
 
 export const QR_PREFIX = "qr:";
@@ -263,14 +264,16 @@ export function customAnswerLine(screen: string): string | null {
  * show env dumps, curl headers and key files, which the shared filter does not cover.
  */
 export function redactTerminal(text: string): string {
-  return text
+  const noKeys = text
     // Private key blocks: BEGIN + base64 lines (+ END), also when the 40 lines cut off either end.
     .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----(?:\n[A-Za-z0-9+/=]+)*(?:\n-----END [A-Z ]*PRIVATE KEY-----)?/g, "[REDACTED-PRIVATE-KEY]")
-    .replace(/^(?:[A-Za-z0-9+/=]{16,}\n)+-----END [A-Z ]*PRIVATE KEY-----/gm, "[REDACTED-PRIVATE-KEY]")
-    .replace(/\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/g, "[REDACTED-SECRET]") // JWT
+    .replace(/^(?:[A-Za-z0-9+/=]{16,}\n)+-----END [A-Z ]*PRIVATE KEY-----/gm, "[REDACTED-PRIVATE-KEY]");
+  const out = replaceJwts(noKeys)
     .replace(/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g, "[REDACTED-SECRET]") // AWS access key id
     .replace(/\b(Bearer|Basic|Token)(\s+)[A-Za-z0-9._~+/=-]{12,}/g, "$1$2[REDACTED-SECRET]")
-    .replace(/\b([A-Za-z_.-]*(?:password|passwd|secret|token|api[_-]?key|apikey|auth|credential|cookie)[A-Za-z_.-]*)(\s*[=:]\s*)(["']?)[^\s"']{6,}\3/gi, "$1$2$3[REDACTED-SECRET]$3");
+    // The lookbehind and the prefix try each run of name chars at its first word boundary only (linear).
+    .replace(/(?<![A-Za-z_.-])((?:[A-Za-z_]+|[.-]+)??)\b([A-Za-z_.-]*(?:password|passwd|secret|token|api[_-]?key|apikey|auth|credential|cookie)[A-Za-z_.-]*)(\s*[=:]\s*)(["']?)[^\s"']{6,}\4/gi, "$1$2$3$4[REDACTED-SECRET]$4");
+  return redactEscapedText(out);
 }
 
 /** Strip ANSI and icon glyphs, trim line ends (pure). */

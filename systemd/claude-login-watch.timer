@@ -1,0 +1,9 @@
+[Unit]
+Description=Claude login watch, every minute (it reads the usage every 6 hours; the rest is a local file check)
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+
+[Install]
+WantedBy=timers.target

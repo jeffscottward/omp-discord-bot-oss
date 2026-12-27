@@ -3,6 +3,7 @@
  * every field rendered to Discord. Pattern-based and fixture-tested (test/pfeed-units.test.ts): it is a
  * best-effort rule, not a proof for every format.
  */
+import { redactEscapedText } from "../core/redact.ts";
 import { redact } from "../security/redact";
 
 export interface MailRedaction {
@@ -28,7 +29,7 @@ function bump(h: Record<string, number>, k: string, n = 1): void {
 }
 
 export function redactMail(input: string): MailRedaction {
-  const base = redact(input);
+  const base = redact(input, { plain: true });
   const hits: Record<string, number> = { ...base.hits };
   let text = base.text;
   for (const r of RULES) {
@@ -50,7 +51,9 @@ export function redactMail(input: string): MailRedaction {
     bump(hits, "number");
     return "‹NUM›";
   });
-  return { text, hits };
+  const safe = redactEscapedText(text);
+  if (safe !== text) hits["kv-secret"] ??= 1;
+  return { text: safe, hits };
 }
 
 export interface MailParts {

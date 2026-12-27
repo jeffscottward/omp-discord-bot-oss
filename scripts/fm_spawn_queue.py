@@ -404,7 +404,7 @@ def cap_check(args, stack, ws, task_text="", repo_cwd=None, *, deps):
         orig_model, getattr(args, "boat", None), repo_cwd or args.cwd,
         card=card_obj, card_id=args.card, task_text=txt, label=getattr(args, "label", "") or "",
         receipt=_call(deps, "_receipt", _receipt, args.card) if args.card else None,
-        stack=stack,
+        stack=stack, boat_only=bool(getattr(args, "boat_only", False)),
     )
     if deps.lane_of(model) in ("claude", "neon") or deps.is_boat_claude(model):
         # a Boat Claude model without a Boat route starts on the rig's own model; an Antigravity lane job starts on
@@ -997,13 +997,21 @@ def drain_queue(dry_run=False, *, deps):
     cards, caps, nconf = deps.card_list(), _call(deps, "stack_caps", stack_caps), deps.neon_conf()
     disk_st = deps.disk_mod().check_disk_headroom()
     state = {c["id"]: c.get("s") for c in cards}
-    by_id, btabs = {c["id"]: c for c in cards}, deps.boat_tabs()
+    by_id = {c["id"]: c for c in cards}
     # stop-sync (card dev-freeze-gate): a card stopped while its start was in flight must not come back from the queue
     stopped = {c["id"] for c in cards if deps.STOPNOTE.search(str(c.get("n") or ""))}
     tabs_ok, start, drop, alert, holds, gated, walls = {}, [], [], [], {}, [], []
     hfree, hstarts, hhold = {}, 0, False  # sweep hand-offs (card sweep-cap-handoff); hhold: False = not read yet
-    with _call(deps, "slots_lock", slots_lock):
+    lanes = {}
+    def lane_count(lane):
+        # Live jobs of a lane over all stacks, counted once per run: under the lock the panes, cards and reservations it
+        # reads do not change, and one count reads the slots of every stack (card fm-spawn-drain-ps-lock).
+        if not lanes:
+            lanes.update(deps.live_lane_counts(all_panes, cards, res=res_all, conf=nconf))
+        return lanes.get(lane, 0)
+    with _call(deps, "slots_lock", slots_lock), deps.slot_snapshot():
         all_panes = deps.panes()  # under the lock: a start from the last tick that just made its tab counts
+        btabs = deps.boat_tabs()  # same rows as the slot counts: a Boat job recorded meanwhile is no rig job
         rows, keep, free = (sim if sim is not None else deps.read_jsonl(deps.QUEUE)), [], {}
         res_all = deps.reservations()
         fz = deps.dev_freeze()
@@ -1057,7 +1065,7 @@ def drain_queue(dry_run=False, *, deps):
                 card=_call(deps, "_card_for_boat", _card_for_boat, r.get("card"), by_id), card_id=r.get("card"),
                 task_text=_call(deps, "_read_task_with_orig", _read_task_with_orig, r.get("task")), label=r.get("label") or "",
                 receipt=_call(deps, "_receipt", _receipt, r["card"]) if r.get("card") else None,
-                stack=st,
+                stack=st, boat_only=bool(r.get("boatOnly")),
             )
             rs = r if smodel == r.get("model") else (
                 {**r, "model": smodel, "spilledFrom": r.get("model") or ""} if smodel else
@@ -1133,7 +1141,7 @@ def drain_queue(dry_run=False, *, deps):
                 import fm_mac as _fm_mac_dq
                 rig_thresh = _fm_mac_dq.rig_overflow_threshold(nconf)
                 if rig_thresh > 0:
-                    rig_now = deps.live_lane_counts(all_panes, cards, res=res_all, conf=nconf).get("claude", 0) + sum(
+                    rig_now = lane_count("claude") + sum(
                         1 for s_row in start if deps.lane_of(s_row.get("laneModel"), nconf) == "claude"
                     )
                     rig_at_thresh = rig_now >= rig_thresh
@@ -1152,7 +1160,7 @@ def drain_queue(dry_run=False, *, deps):
                 if deps.HERE not in sys.path:
                     sys.path.insert(0, deps.HERE)
                 import fm_mac
-                mac_active = deps.live_lane_counts(all_panes, cards, res=res_all, conf=nconf).get("mac", 0) + sum(
+                mac_active = lane_count("mac") + sum(
                     1 for s_row in start if s_row.get("laneModel") == fm_mac.MAC_LANE_SENTINEL
                 )
                 use_mac, mac_why = fm_mac.decide_mac_overflow(

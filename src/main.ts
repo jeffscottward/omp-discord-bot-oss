@@ -8775,7 +8775,7 @@ async function finishPickupMessage(p: PickupMessageRef, outcome: "cleared" | "ex
 secretDrops.onExpired = (d) => {
   onOwnerStepChanged();
   const card = (readItems(ITEMS_FILE) ?? []).find((it) => d.messageId && it.q?.endsWith(`/${d.messageId}`))?.id;
-  void clearDropCards(d, "expired").then(() => ownerQuestions.formExpired(d.name, d.channelId ?? AUTH_DROPS_CHANNEL_ID, card)).catch((e: Error) => log(`expired form menu: ${e.message}`));
+  void clearDropCards(d, "expired").then(() => d.ownRetry ? undefined : ownerQuestions.formExpired(d.name, d.channelId ?? AUTH_DROPS_CHANNEL_ID, card)).catch((e: Error) => log(`expired form menu: ${e.message}`));
   void finishDropMessage(d, "expired");
 };
 secretPickups.onExpired = (p) => {
@@ -8918,7 +8918,7 @@ const httpDeps: Parameters<typeof startHttp>[0] = {
     const m = own(await ch.send({ content: `🔐 **Secret needed: ${d.name}.** Tap the button and paste it there (tailnet only, works once). It is saved on the rig as a 0600 file; do not paste it in Discord.`, components: [row], ...NO_PINGS }));
     secretDrops.setMessage(d.id, m.id);
     if (channelId === AUTH_DROPS_CHANNEL_ID && authPosters.record([m.id], { pane, card, machine })) log(`auth-drops: poster of form ${m.id}: ${pane ?? "-"} ${card ?? "-"}`);
-    addSecretForm(SECRET_FORMS_FILE, { channelId, messageId: m.id, name: d.name, ...(card ? { card } : {}) }, log);
+    addSecretForm(SECRET_FORMS_FILE, { channelId, messageId: m.id, ...(d.ownRetry ? {} : { name: d.name }), ...(card ? { card } : {}) }, log);
     void ownerQuestions.formPosted(d.name);
     for (const old of secretDrops.supersede(d.name, channelId, d.id)) {
       void clearDropCards(old, "expired");

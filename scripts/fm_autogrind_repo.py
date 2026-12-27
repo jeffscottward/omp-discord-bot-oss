@@ -1195,14 +1195,19 @@ def history(rows, progress=None, *, deps):
     person fixes the card's repo, so it counts as a try and maxTries stops it (card fm-spawn-archived-remote-worktree).
     The 4th item counts the card's refused rows since its last other row.
     A start whose Mac job went back to the rig (no usable model there: license or quota) counts for nothing: no
-    try and no retry wait (card mac-worker-antigravity-license). A Mac run that ended before its first tool call is no
+    try and no retry wait (card mac-worker-antigravity-license); the same for a Boat start that found no Claude login
+    there, at most NO_WORK_FREE times per card (card boat-claude-login-zero-credentials). A Mac run that ended before its first tool call is no
     try either, at most NO_WORK_FREE times per card, so a card that always fails still reaches the cap."""
     recent, tries = {}, {}
     progress = progress or {}
     mac = getattr(deps, "fm_mac", fm_mac)
     moved, no_work, free = mac.ledger_panes(), mac.ledger_panes(mac.NO_WORK), {}
+    no_login, left_boat = mac.ledger_panes(fm_boat.LOGIN_MOVED, fm_boat.BOAT_LEDGER), {}
     for r in rows:
         if (r.get("card"), r.get("pane")) in moved:
+            continue
+        if (r.get("card"), r.get("pane")) in no_login and left_boat.get(r["card"], 0) < NO_WORK_FREE:
+            left_boat[r["card"]] = left_boat.get(r["card"], 0) + 1
             continue
         streak = (recent.get(r.get("card")) or (0, None, "", 0))[3] + 1 if r.get("result") == "refused" else 0
         recent[r.get("card")] = (int(r.get("tsMs") or 0), r.get("result"), r.get("detail") or "", streak)

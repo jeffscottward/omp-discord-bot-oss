@@ -547,7 +547,9 @@ def neon_lane_open(conf, dry_run=False, probe=None, now_ms=None, quota=None, ant
     now = now_ms if now_ms is not None else deps.SP._now_ms()
     if group == getattr(deps, "fm_agquota", fm_agquota).ANTHROPIC:
         # A Claude quota read cannot lift this: the token needs a refresh that live Boat sandboxes block.
-        wait = getattr(deps, "fm_boat", fm_boat).boat_claude_refresh_wait(now)
+        # The usage read below is the rig's own login, so it says nothing about a missing login of the Boat profile.
+        wait = getattr(deps, "fm_boat", fm_boat).boat_claude_login_down(now) or \
+            getattr(deps, "fm_boat", fm_boat).boat_claude_refresh_wait(now)
         if wait:
             return False, f"paused: {wait}"[:200]
     st = deps.SP._json(deps.NEON_PAUSE, {}) or {}

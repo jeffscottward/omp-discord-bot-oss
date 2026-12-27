@@ -457,3 +457,5 @@ Run it automatically: **Automation** → **+** → **Time of Day** → for examp
 
 **Restart does not happen.** `scripts/restart-when-idle.sh` waits for an idle bot and never restarts while you are in
 the voice call. After 2 h it gives up and posts an alert. Leave the call or let the runs finish, then `/restart`.
+A request that arrives during another restart is saved; the active waiter starts the newest saved one at its end, unless the
+bot already runs that commit. To reload configuration only, make the request after the active restart ends.

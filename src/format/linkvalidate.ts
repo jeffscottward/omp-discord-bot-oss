@@ -12,7 +12,7 @@ import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { tailnetSuffix } from "../ops/tailnet.ts";
 
-export type BrokenLinkReason = "truncated-discord-url" | "missing-local-report" | "invalid-report-path";
+export type BrokenLinkReason = "truncated-discord-url" | "missing-local-report" | "invalid-report-path" | "credential-in-link";
 
 export interface BrokenLink {
   url: string;

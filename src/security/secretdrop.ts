@@ -54,6 +54,8 @@ export interface Drop {
   messageId?: string;
   /** Card secret-drop-typed-forms: the form fields (default: one masked value, the old form). */
   fields: Field[];
+  /** The poster asks again by itself (claude-login-watch), so the bot posts no "still want to give this secret?" menu. */
+  ownRetry?: boolean;
 }
 
 /** Status view (no secret, ever). */
@@ -122,7 +124,7 @@ export class SecretDrops {
   onExpired?: (d: Drop) => void;
   constructor(private home = homedir()) {}
 
-  create(o: { name: string; dest: string; overwrite?: boolean; ttlMs?: number; channelId?: string; fields?: unknown }, now = Date.now()): Drop | { error: string } {
+  create(o: { name: string; dest: string; overwrite?: boolean; ttlMs?: number; channelId?: string; fields?: unknown; ownRetry?: boolean }, now = Date.now()): Drop | { error: string } {
     this.prune(now);
     const name = o.name.trim();
     if (!/^[\w .:@+-]{1,60}$/.test(name)) return { error: "name: 1-60 letters, digits, space or . _ - : @ +" };
@@ -138,7 +140,7 @@ export class SecretDrops {
     if ("error" in fields) return fields;
     if ([...this.drops.values()].filter((d) => d.state === "waiting").length >= MAX_OPEN) return { error: "too many open drops" };
     const ttl = Math.min(Math.max(o.ttlMs ?? DEFAULT_TTL_MS, 60_000), MAX_TTL_MS);
-    const d: Drop = { id: randomBytes(24).toString("base64url"), name, dest: o.dest, overwrite: !!o.overwrite, createdAt: now, expiresAt: now + ttl, state: "waiting", fields, ...(o.channelId ? { channelId: o.channelId } : {}) };
+    const d: Drop = { id: randomBytes(24).toString("base64url"), name, dest: o.dest, overwrite: !!o.overwrite, createdAt: now, expiresAt: now + ttl, state: "waiting", fields, ...(o.channelId ? { channelId: o.channelId } : {}), ...(o.ownRetry ? { ownRetry: true } : {}) };
     this.drops.set(d.id, d);
     return d;
   }

@@ -7,10 +7,12 @@
 import {
   containsSecret,
   redactPayload,
+  redactPlainText,
   redactString,
   redactText,
   redactValue,
   refreshSecretValues,
+  replaceJwts,
   type RedactTextResult,
   type RedactValueOptions,
   type RefreshSecretOptions,
@@ -52,16 +54,24 @@ const RULE_COUNT_RE: Record<string, RegExp> = {
   "openrouter-key": /\bsk-or-[A-Za-z0-9_-]{16,}\b/g,
   "api-key": /\b(?:sk|rk|pk)[-_][A-Za-z0-9_-]{20,}\b/g,
   "github-token": /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})\b/g,
-  jwt: /\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/g,
   "aws-access-key": /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g,
 };
 
-export function redact(input: string): RedactResult {
-  const res = redactText(input);
+/** Linear, unlike a global regex for `eyJ…`. */
+function countJwts(input: string): number {
+  const mark = "\n[JWT]\n";
+  return replaceJwts(input, mark).split(mark).length - input.split(mark).length;
+}
+
+/** `plain`: without the escaped-JSON rule, for a caller that runs more rules and then `redactEscapedText`. */
+export function redact(input: string, opts: { plain?: boolean } = {}): RedactResult {
+  const res = opts.plain ? redactPlainText(input) : redactText(input);
   const hits: Record<string, number> = {};
   for (const name of res.redacted) {
     const re = RULE_COUNT_RE[name];
-    if (re) {
+    if (name === "jwt") {
+      hits[name] = Math.max(1, countJwts(input));
+    } else if (re) {
       re.lastIndex = 0;
       const matches = input.match(re);
       hits[name] = Math.max(1, matches ? matches.length : 1);

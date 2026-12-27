@@ -1,7 +1,7 @@
 {
   "root": "src",
   "moduleCount": 238,
-  "edgeCount": 694,
+  "edgeCount": 696,
   "cycles": [],
   "monolithsOver500": [
     {
@@ -21,12 +21,12 @@
       "lines": 1355
     },
     {
-      "path": "src/channels/cleanup.ts",
-      "lines": 1204
+      "path": "src/board/finishedjobs.ts",
+      "lines": 1221
     },
     {
-      "path": "src/board/finishedjobs.ts",
-      "lines": 1191
+      "path": "src/channels/cleanup.ts",
+      "lines": 1204
     },
     {
       "path": "src/ask/ask.ts",
@@ -59,6 +59,10 @@
     {
       "path": "src/jobs/sessioncmds.ts",
       "lines": 897
+    },
+    {
+      "path": "src/core/redact.ts",
+      "lines": 872
     },
     {
       "path": "src/machines/registry.ts",
@@ -115,10 +119,6 @@
     {
       "path": "src/core/effect-runtime.ts",
       "lines": 743
-    },
-    {
-      "path": "src/core/redact.ts",
-      "lines": 733
     },
     {
       "path": "src/jobs/queue.ts",
@@ -182,7 +182,7 @@
     },
     {
       "path": "src/security/secretdrop.ts",
-      "lines": 542
+      "lines": 544
     },
     {
       "path": "src/machines/run-turn.machine.ts",
@@ -195,6 +195,14 @@
     {
       "path": "src/ask/askgate.ts",
       "lines": 523
+    },
+    {
+      "path": "src/ops/ownerntfy.ts",
+      "lines": 503
+    },
+    {
+      "path": "src/jobs/quickreply.ts",
+      "lines": 501
     }
   ],
   "clusters": {
@@ -204,11 +212,11 @@
     },
     "src/ask": {
       "modules": 24,
-      "lines": 7311
+      "lines": 7313
     },
     "src/board": {
       "modules": 26,
-      "lines": 9789
+      "lines": 9819
     },
     "src/channels": {
       "modules": 13,
@@ -216,7 +224,7 @@
     },
     "src/core": {
       "modules": 6,
-      "lines": 3984
+      "lines": 4123
     },
     "src/format": {
       "modules": 19,
@@ -224,7 +232,7 @@
     },
     "src/jobs": {
       "modules": 25,
-      "lines": 8013
+      "lines": 8016
     },
     "src/machines": {
       "modules": 9,
@@ -240,11 +248,11 @@
     },
     "src/ops": {
       "modules": 16,
-      "lines": 4338
+      "lines": 4465
     },
     "src/pfeed": {
       "modules": 10,
-      "lines": 1729
+      "lines": 1732
     },
     "src/providers": {
       "modules": 15,
@@ -260,7 +268,7 @@
     },
     "src/security": {
       "modules": 12,
-      "lines": 2608
+      "lines": 2620
     },
     "src/skilleval": {
       "modules": 8,
@@ -294,7 +302,7 @@
       "path": "src/security/redact.ts",
       "fanIn": 20,
       "fanOut": 1,
-      "lines": 73
+      "lines": 83
     },
     {
       "path": "src/ask/ask.ts",
@@ -309,6 +317,12 @@
       "lines": 914
     },
     {
+      "path": "src/core/redact.ts",
+      "fanIn": 13,
+      "fanOut": 1,
+      "lines": 872
+    },
+    {
       "path": "src/board/needsyou.ts",
       "fanIn": 12,
       "fanOut": 7,
@@ -319,12 +333,6 @@
       "fanIn": 11,
       "fanOut": 5,
       "lines": 315
-    },
-    {
-      "path": "src/core/redact.ts",
-      "fanIn": 11,
-      "fanOut": 1,
-      "lines": 733
     },
     {
       "path": "src/security/secrets.ts",
@@ -620,7 +628,7 @@
     {
       "path": "src/ask/closeguard.ts",
       "cluster": "src/ask",
-      "lines": 42,
+      "lines": 44,
       "imports": [
         "src/ask/ask.ts",
         "src/ask/buttonjanitor.ts",
@@ -879,7 +887,7 @@
     {
       "path": "src/board/finishedjobs.ts",
       "cluster": "src/board",
-      "lines": 1191,
+      "lines": 1221,
       "imports": [
         "src/board/jobstart.ts",
         "src/board/masterqueue-types.ts",
@@ -1441,7 +1449,7 @@
     {
       "path": "src/core/redact.ts",
       "cluster": "src/core",
-      "lines": 733,
+      "lines": 872,
       "imports": [
         "src/security/secrets.ts"
       ],
@@ -1449,10 +1457,12 @@
         "src/core/turbo-log.ts",
         "src/format/devicecodes.ts",
         "src/format/outbound.ts",
+        "src/jobs/quickreply.ts",
         "src/machines/registry.ts",
         "src/main.ts",
         "src/ops/aar-queue.ts",
         "src/ops/ownerntfy.ts",
+        "src/pfeed/mailredact.ts",
         "src/runtime/observability-http.ts",
         "src/runtime/pause-yield.ts",
         "src/runtime/working-chrome.ts",
@@ -2036,10 +2046,11 @@
     {
       "path": "src/jobs/quickreply.ts",
       "cluster": "src/jobs",
-      "lines": 498,
+      "lines": 501,
       "imports": [
         "src/channels/firstmate.ts",
-        "src/config.ts"
+        "src/config.ts",
+        "src/core/redact.ts"
       ],
       "importedBy": [
         "src/jobs/jobinspect.ts",
@@ -2828,7 +2839,7 @@
     {
       "path": "src/ops/ownerntfy.ts",
       "cluster": "src/ops",
-      "lines": 376,
+      "lines": 503,
       "imports": [
         "src/core/redact.ts"
       ],
@@ -3017,8 +3028,9 @@
     {
       "path": "src/pfeed/mailredact.ts",
       "cluster": "src/pfeed",
-      "lines": 92,
+      "lines": 95,
       "imports": [
+        "src/core/redact.ts",
         "src/security/redact.ts"
       ],
       "importedBy": [
@@ -3560,7 +3572,7 @@
     {
       "path": "src/security/redact.ts",
       "cluster": "src/security",
-      "lines": 73,
+      "lines": 83,
       "imports": [
         "src/core/redact.ts"
       ],
@@ -3606,7 +3618,7 @@
     {
       "path": "src/security/secretdrop.ts",
       "cluster": "src/security",
-      "lines": 542,
+      "lines": 544,
       "imports": [
         "src/ops/tailscale-serve.ts",
         "src/security/secretfields.ts"
@@ -5297,6 +5309,11 @@
       "typeOnly": false
     },
     {
+      "from": "src/jobs/quickreply.ts",
+      "to": "src/core/redact.ts",
+      "typeOnly": false
+    },
+    {
       "from": "src/jobs/resumebtn.ts",
       "to": "src/ops/maintpause.ts",
       "typeOnly": false
@@ -6803,6 +6820,11 @@
     },
     {
       "from": "src/pfeed/mailredact.ts",
+      "to": "src/core/redact.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/pfeed/mailredact.ts",
       "to": "src/security/redact.ts",
       "typeOnly": false
     },
@@ -7392,10 +7414,10 @@
       "scripts",
       "kit/bin"
     ],
-    "moduleCount": 82,
-    "totalLines": 73006,
-    "edgeCount": 191,
-    "topLevelEdgeCount": 137,
+    "moduleCount": 83,
+    "totalLines": 73765,
+    "edgeCount": 192,
+    "topLevelEdgeCount": 138,
     "lazyEdgeCount": 54,
     "topLevelCycles": [],
     "lazyCycles": [
@@ -7418,7 +7440,7 @@
     "monolithsOver500": [
       {
         "path": "scripts/fm_boat.py",
-        "lines": 5364
+        "lines": 5452
       },
       {
         "path": "scripts/fm_isolate.py",
@@ -7433,16 +7455,16 @@
         "lines": 3163
       },
       {
+        "path": "scripts/fm-boat-worker",
+        "lines": 2215
+      },
+      {
         "path": "scripts/fm_push_broker.py",
         "lines": 2184
       },
       {
         "path": "scripts/fm_missing_repo.py",
         "lines": 2176
-      },
-      {
-        "path": "scripts/fm-boat-worker",
-        "lines": 2127
       },
       {
         "path": "kit/bin/fm-stallheal",
@@ -7474,7 +7496,7 @@
       },
       {
         "path": "scripts/fm-spawn",
-        "lines": 1548
+        "lines": 1549
       },
       {
         "path": "scripts/fm-autogrind",
@@ -7494,11 +7516,11 @@
       },
       {
         "path": "scripts/fm_autogrind_repo.py",
-        "lines": 1296
+        "lines": 1301
       },
       {
         "path": "scripts/fm_spawn_queue.py",
-        "lines": 1273
+        "lines": 1281
       },
       {
         "path": "scripts/fm_host_steps.py",
@@ -7525,16 +7547,16 @@
         "lines": 938
       },
       {
+        "path": "scripts/fm_spawn_lanes.py",
+        "lines": 923
+      },
+      {
         "path": "scripts/tmp-scratch-sweep",
         "lines": 909
       },
       {
         "path": "scripts/fm_autogrind_lanes.py",
-        "lines": 876
-      },
-      {
-        "path": "scripts/fm_spawn_lanes.py",
-        "lines": 862
+        "lines": 878
       },
       {
         "path": "scripts/fm_spawn_workspace.py",

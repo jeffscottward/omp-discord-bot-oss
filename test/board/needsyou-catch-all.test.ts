@@ -238,6 +238,9 @@ describe("close guard (POST /asks/close)", () => {
     expect(closeRefusal(mk("Which plan?"), "card gone-card destroyed", [], facts)).toBeNull();
     expect(closeRefusal(mk("e2e test: which plan?"), "test menu", [], facts)).toBeNull();
     expect(closeRefusal(mk("e2e test: which plan?"), "test menu", [], { ...facts, now: 31 * MIN })).not.toBeNull();
+    const login = "Sign in to Claude for Boat?";
+    expect(closeRefusal(mk(login, { questions: [Q("claude-login-boat", login)] }), "Claude sign-in done", [], facts)).toBeNull();
+    expect(closeRefusal(mk(login), "Claude sign-in done", [], facts)).not.toBeNull();
     const newer = mk("Which plan?", { setId: "n", createdAt: 5 });
     expect(closeRefusal(mk("Which plan?"), "asked-again", [newer], facts)).toBeNull();
     expect(closeRefusal(mk("Which plan?"), "asked-again", [mk("Which plan?", { setId: "n", createdAt: 5, channelId: "else" })], facts)).not.toBeNull();

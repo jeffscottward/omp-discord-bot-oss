@@ -1,0 +1,462 @@
+#!/usr/bin/env python3
+"""Ask the owner to renew a Claude login before it ends (card boat-claude-login-zero-credentials).
+
+Anthropic ends an OAuth login about 30 days after the sign-in; a refresh does not extend it. Nothing warned before, so
+both logins of the Boat profile ended and Boat jobs failed. This watch covers the rig's own Anthropic logins and the
+Boat profile:
+- `tick` (claude-login-watch.timer, every minute): posts ONE menu per login in #auth-drops, WARN_DAYS before the end or
+  at once when the login is gone (09:00-21:00 New York time). After the owner's button press it starts `run`.
+- `run <key>`: starts `omp login anthropic` in a private terminal, posts the sign-in link and a secret form for the code,
+  gives the code to OMP and checks the login. OMP itself stops a sign-in after 5 minutes, so the link is made only
+  after the button press.
+Only the owner authorizes. The code goes from the form's 0600 file to OMP's terminal and is never printed, logged or
+passed as an argument. The `data` column of agent.db is never read, and no login is logged out, disabled or copied."""
+import datetime
+import fcntl
+import json
+import os
+import pty
+import re
+import select
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from zoneinfo import ZoneInfo
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, HERE)
+import fm_boat  # noqa: E402
+
+HOME = os.path.expanduser("~")
+STATE_DIR = os.environ.get("CLAUDE_LOGIN_WATCH_STATE") or os.path.join(HOME, ".local", "state", "claude-login-watch")
+ASKS = os.environ.get("OMP_ASKS_FILE") or os.path.join(HOME, ".local", "share", "omp-discord-bot", "asks.json")
+BOT = os.environ.get("OMP_BOT_URL") or "http://127.0.0.1:47821"
+OMP = os.environ.get("OMP_BIN") or os.path.join(HOME, ".local", "bin", "omp")
+CHANNEL = "1450000001056964608"  # auth-drops
+CODE_DIR = os.path.join(HOME, ".config", "boat-cloud")
+NY = ZoneInfo("America/New_York")
+WARN_DAYS = 4  # the owner needs at least 3 days; the extra day covers the quiet hours and one "tomorrow"
+READ_S = 6 * 3600  # `omp usage` read; the agent.db check for a gone login runs on every tick
+SNOOZE_S = 24 * 3600
+MISSING_S = 600  # wait this long for the bot to record a posted menu before the next try
+CLOSE_REASON = "Claude sign-in done"  # src/ask/closeguard.ts accepts it for this watch's own menus only
+LOGIN_S = 300  # OMP's own fixed limit for one sign-in
+START, LATER = "🔐 Send me the sign-in now", "⏰ Ask me again tomorrow"
+OTHER = "✏️ Other (type or dictate a reply)"
+NAMES = {"boat": "Boat", "rig": "the rig"}
+URL_RE = re.compile(r"https://claude\.ai/oauth/authorize\?[^\s\x1b]+code=true")
+RELOGIN_RE = re.compile(r"([\w.+-]+@[\w.-]+).*re-login (?:within ((?:\d+[dhms]\s?)+)|(now))")
+UNIT_S = {"d": 86400, "h": 3600, "m": 60, "s": 1}
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+def now_s():
+    return time.time()
+
+
+# ---------- read the logins ----------
+def db_of(target):
+    return fm_boat.boat_claude_db() if target == "boat" else os.path.join(HOME, ".omp", "agent", "agent.db")
+
+
+def email_of(who):
+    m = re.search(r"email:([^|]+)", who)
+    return m.group(1).lower() if m else ""
+
+
+def parse_relogin(text):
+    """{email: seconds left} from the "re-login within 2d11h" / "re-login now" lines of `omp usage` (7 days ahead)."""
+    out = {}
+    for ln in (text or "").splitlines():
+        m = RELOGIN_RE.search(ln)
+        if m:
+            left = sum(int(n) * UNIT_S[u] for n, u in re.findall(r"(\d+)([dhms])", m.group(2) or ""))
+            out[m.group(1).lower()] = min(left, out.get(m.group(1).lower(), left))
+    return out
+
+
+def usage_text(target):
+    """`omp usage` text, or None. A usage read can refresh the Boat profile's token, which revokes the token of a
+    running sandbox, so it takes the refresh lock and the same check as fm_boat.boat_claude_usage()."""
+    def read(*profile):
+        r = subprocess.run([OMP, *profile, "usage", "-p", "anthropic"], capture_output=True, text=True, timeout=60, cwd="/tmp")
+        return r.stdout if r.returncode == 0 else None
+    try:
+        if target != "boat":
+            return read()
+        prof = ("--profile", fm_boat.BOAT_CLAUDE_PROFILE)
+        os.makedirs(fm_boat.STATE, exist_ok=True)
+        with open(os.path.join(fm_boat.STATE, "boat-claude-refresh.lock"), "w") as lk:
+            fcntl.flock(lk, fcntl.LOCK_EX)
+            p = subprocess.run([OMP, *prof, "auth", "export"], capture_output=True, text=True, timeout=60)
+            accounts, _ = fm_boat.claude_accounts_from_export(p.stdout) if p.returncode == 0 else (None, "")
+            now = int(now_s() * 1000)
+            if accounts is None or fm_boat.claude_usage_read_unsafe(accounts, now, fm_boat.live_claude_by_account(now)):
+                return None
+            return read(*prof)
+    except (OSError, subprocess.SubprocessError, RuntimeError) as e:
+        log(f"{target}: usage read failed ({type(e).__name__})")
+        return None
+
+
+def due_logins(ends, now):
+    """({key: {target, email, end}} of the logins that need the owner: gone (end 0) or ending within WARN_DAYS, the
+    targets whose login store could not be read). `ends` = {key: end time} from the last `omp usage` read."""
+    out, unread = {}, set()
+    for target in NAMES:
+        rows = fm_boat.claude_login_rows(db_of(target))
+        if rows is None:
+            unread.add(target)
+            continue
+        good = {email_of(r["who"]) for r in rows if r["ok"]}
+        for r in rows:
+            email = email_of(r["who"])
+            if not email:
+                continue
+            key = f"{target}:{email}"
+            if email not in good:
+                if r["expired"]:  # a login that somebody disabled on purpose is no request
+                    out[key] = {"target": target, "email": email, "end": 0}
+            elif ends.get(key) and ends[key] - now <= WARN_DAYS * 86400:
+                out[key] = {"target": target, "email": email, "end": ends[key]}
+    return out, unread
+
+
+# ---------- the bot ----------
+def bot(path, body):
+    req = urllib.request.Request(BOT + path, json.dumps(body).encode(), {"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            res = json.load(r)
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"the bot refused {path}: {e.read().decode()[:300]}") from None
+    if not res.get("ok"):
+        raise RuntimeError(f"the bot refused {path}: {str(res)[:300]}")
+    return res
+
+
+def say(text, **kw):
+    return bot("/post", {"channel": CHANNEL, "text": text, "status": True, **kw})
+
+
+def load_asks():
+    with open(ASKS, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def own_menu(s, target, email):
+    return any(q.get("id") == f"claude-login-{target}" and f" {email}?" in str(q.get("question")) for q in s.get("questions") or [])
+
+
+def open_menu(asks, target, email):
+    """setId of this watch's open menu for a login, or None. The bot's record counts, not the reply to the post: a lost
+    reply or a crash after the post never leads to a second menu."""
+    return next((s.get("setId") for s in asks.get("sets") or [] if not s.get("answered") and own_menu(s, target, email)), None)
+
+
+def closed_menu(asks, d, e):
+    """("answered" | "cancelled" | "missing", picked options) of a menu that is not open any more. A menu that the owner
+    answered before the next tick has no setId in the state yet: it is found by its text and time. A menu answered with
+    a reaction stays in `sets` with `answered`."""
+    for s in [*(x for x in asks.get("sets") or [] if x.get("answered")), *reversed(asks.get("closed") or [])]:
+        if s.get("setId") == e["setId"] if e.get("setId") else \
+                own_menu(s, d["target"], d["email"]) and (s.get("createdAt") or 0) >= (e["postedAt"] - 5) * 1000:
+            picked = [p for v in (s.get("answers") or {}).values() for p in v]
+            return ("answered" if s.get("answered") and not s.get("cancelled") else "cancelled"), picked
+    return "missing", []
+
+
+def asked_elsewhere(asks, d, now):
+    """True when another menu asks for the same sign-in (open, or answered in the last 2 hours): one request per login."""
+    recent = [s for s in asks.get("closed") or [] if s.get("answered") and now * 1000 - (s.get("closedAt") or 0) < 2 * 3600_000]
+    for s in [*(asks.get("sets") or []), *recent]:
+        for q in s.get("questions") or []:
+            t = str(q.get("question") or "").lower()
+            if str(q.get("id") or "").startswith(("claude-login-", "expired-")) or "claude" not in t or d["email"].split("@")[0] not in t:
+                continue
+            place = re.search(r"\b(boat|rig)\b", t)
+            if place and place.group(1) == d["target"] and re.search(r"log-?in|sign-?in|expire", t):
+                return True
+    return False
+
+
+def at(ts):
+    return datetime.datetime.fromtimestamp(ts, NY)
+
+
+def clock(ts):
+    return at(ts).strftime("%-I:%M %p ET")
+
+
+def menu_text(d, now):
+    name, gone = NAMES[d["target"]], not d["end"] or d["end"] <= now
+    ends = f"ends {at(d['end']).strftime('%a %b %-d')}, about {clock(d['end'])}" if not gone else "has expired"
+    effect = "Claude jobs for Boat run on the rig until you sign in." if d["target"] == "boat" else \
+        "Without it, Claude on the rig has one account less."
+    # The time makes each question a new one: the bot drops a question that looks like one answered in the last days.
+    q = {"questions": [{"id": f"claude-login-{d['target']}", "gate": "security", "recommended": 0,
+                        "question": f"New question ({at(now).strftime('%b %-d, %-I:%M %p')}): Sign in to Claude for {name} "
+                                    f"with {d['email']}?", "options": [START, LATER, OTHER]}]}
+    return (f"🔐 **Claude sign-in for {name}: {d['email']}**\n"
+            f"- ⏳ This sign-in {ends}. {effect}\n"
+            "- 📲 Press the first button when you have 2 minutes. The link and the form come here within about 1 minute.\n"
+            "- ⏱️ You then have 5 minutes. If you miss it, you get a new button.\n"
+            "-# The claude-login-watch timer on the rig does this. An agent that receives this answer has nothing to do.\n"
+            "```ask\n" + json.dumps(q, ensure_ascii=False) + "\n```")
+
+
+# ---------- tick ----------
+def read_json(path, default):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def write_json(path, data):
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=1)
+    os.replace(tmp, path)
+
+
+def result_file(key):
+    return os.path.join(STATE_DIR, "result-" + re.sub(r"[^\w.-]", "_", key) + ".json")
+
+
+def start_run(key):
+    """Start `run` in its own unit, so the timer's service can end. Returns an error or None."""
+    p = subprocess.run(["systemd-run", "--user", "--collect", "--quiet", f"--unit=claude-login-run-{int(now_s())}",
+                        "--property=RuntimeMaxSec=600", sys.executable, os.path.realpath(__file__), "run", key],
+                       capture_output=True, text=True, timeout=30)
+    return None if p.returncode == 0 else (p.stderr.strip()[:200] or f"exit {p.returncode}")
+
+
+def refresh_ends(st, now):
+    """Read `omp usage` of both login stores. A failed read keeps the old end times."""
+    st["readAt"] = now
+    ends = st.setdefault("ends", {})
+    for target in NAMES:
+        rows = fm_boat.claude_login_rows(db_of(target)) or []
+        if not any(r["ok"] for r in rows):
+            continue  # nothing left to read; due_logins() reports it from the metadata
+        text = usage_text(target)
+        if text is None:
+            continue
+        left = parse_relogin(text)
+        for k in [k for k in ends if k.startswith(target + ":")]:
+            del ends[k]
+        ends.update({f"{target}:{e}": now + s for e, s in left.items()})
+
+
+def tick(force=False):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    with open(os.path.join(STATE_DIR, "tick.lock"), "w") as lk:
+        try:
+            fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return
+        path = os.path.join(STATE_DIR, "state.json")
+        st = read_json(path, {})
+        try:
+            _tick(st, now_s(), force, lambda: write_json(path, st))
+        finally:
+            write_json(path, st)
+
+
+def _tick(st, now, force, save):
+    logins = st.setdefault("logins", {})
+    if now - (st.get("readAt") or 0) >= READ_S:
+        refresh_ends(st, now)
+    for key, e in logins.items():  # a finished sign-in first: a good one needs a new usage read
+        if e.get("running"):
+            res = read_json(result_file(key), None)
+            if res is None and now - e["running"] < 600:
+                continue
+            for k in ("running", "setId", "postedAt"):
+                e.pop(k, None)
+            if res and res.get("ok"):
+                st.get("ends", {}).pop(key, None)
+                refresh_ends(st, now)
+    due, unread = due_logins(st.get("ends") or {}, now)
+    asks = load_asks()
+    for key in [k for k in logins if k not in due and not logins[k].get("running")]:
+        target, email = key.split(":", 1)
+        if target in unread:  # a failed read is no proof of a new sign-in
+            continue
+        menu = open_menu(asks, target, email)
+        if menu:  # renewed another way: the menu has no purpose now
+            res = bot("/asks/close", {"setIds": [menu], "reason": CLOSE_REASON})
+            if res.get("refused"):
+                log(f"{key}: the bot kept the old menu open ({str(res['refused'])[:200]})")
+        logins.pop(key)
+        log(f"{key}: no sign-in needed any more")
+    for key, d in due.items():
+        e = logins.setdefault(key, {})
+        if e.get("running"):
+            continue
+        menu = open_menu(asks, d["target"], d["email"])
+        if menu:
+            e["setId"] = menu
+            continue
+        if e.get("setId") or e.get("postedAt"):
+            state, picked = closed_menu(asks, d, e)
+            if picked == [START]:
+                if any(x.get("running") for x in logins.values()):
+                    continue  # OMP's sign-in uses one fixed local port: one at a time; the answer stays
+                if os.path.exists(result_file(key)):
+                    os.unlink(result_file(key))
+                e["running"] = now
+                save()  # before the start: a crash here can lose the start, never repeat it
+                err = start_run(key)
+                if err:
+                    for k in ("running", "setId", "postedAt"):
+                        e.pop(k, None)
+                    e["snoozeUntil"] = now + 3600
+                    say(f"❌ The Claude sign-in for {NAMES[d['target']]} could not start: {err}. I ask again in 1 hour.")
+                continue
+            e.pop("setId", None)
+            if state != "missing":  # "tomorrow", a typed answer or a cancelled menu: not again today
+                left = [s["setId"] for s in asks.get("sets") or [] if s.get("answered") and own_menu(s, d["target"], d["email"])]
+                if left:  # answered with a reaction: its buttons still show, but nobody reads them any more
+                    bot("/asks/close", {"setIds": left, "reason": CLOSE_REASON})
+                e.pop("postedAt", None)
+                e["snoozeUntil"] = now + SNOOZE_S
+        if now < (e.get("snoozeUntil") or 0) or now - (e.get("postedAt") or 0) < MISSING_S or asked_elsewhere(asks, d, now):
+            continue
+        if not force and not 9 <= at(now).hour < 21:
+            continue
+        e["postedAt"] = now
+        save()  # before the post: a crash or a lost reply waits for the bot's record instead of posting again
+        r = bot("/post", {"channel": CHANNEL, "text": menu_text(d, now)})
+        log(f"{key}: asked the owner ({r.get('url')})")
+
+
+# ---------- run ----------
+def form_picture(url):
+    """Screenshot of the form for the sign-in message, or None. The link message never waits long for it."""
+    out = os.path.join(tempfile.gettempdir(), "claude-login-form.png")
+    try:
+        if os.path.exists(out):
+            os.unlink(out)
+        with tempfile.TemporaryDirectory(prefix="claude-login-shot-", ignore_cleanup_errors=True) as profile:
+            subprocess.run(["google-chrome-stable", "--headless=new", "--force-dark-mode", "--hide-scrollbars",
+                            "--window-size=430,760", f"--user-data-dir={profile}", f"--screenshot={out}", url],
+                           capture_output=True, timeout=12, check=True)
+        return out if os.path.getsize(out) > 1000 else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def login_cmd(target):
+    return [OMP, *(("--profile", fm_boat.BOAT_CLAUDE_PROFILE) if target == "boat" else ()), "login", "anthropic"]
+
+
+def run(key, limit_s=LOGIN_S + 30):
+    """One sign-in. Writes result-<key>.json for the next tick and returns the exit code."""
+    target, email = key.split(":", 1)
+    if target not in NAMES or not re.fullmatch(r"[\w.+-]+@[\w.-]+", email):
+        raise SystemExit(f"claude-login-watch: bad login key {key!r}")
+    os.makedirs(STATE_DIR, exist_ok=True)
+    with open(os.path.join(STATE_DIR, "run.lock"), "w") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            ok, text = sign_in(target, email, limit_s)
+        except Exception as e:  # noqa: BLE001  the owner always gets a result; the type name holds no secret
+            ok, text = False, f"the sign-in stopped with an error ({type(e).__name__})"
+        write_json(result_file(key), {"ok": ok, "at": now_s()})
+    name = NAMES[target]
+    say(f"✅ **Claude for {name} is signed in again** ({email}). Nothing more to do." if ok else
+        f"⌛ **The Claude sign-in for {name} did not finish** ({email}): {text}. Nothing was changed. You get a new button here.")
+    return 0 if ok else 1
+
+
+def sign_in(target, email, limit_s):
+    code = os.path.join(CODE_DIR, f"claude-login-code-{target}")
+    os.makedirs(CODE_DIR, mode=0o700, exist_ok=True)
+    if os.path.exists(code):
+        os.unlink(code)
+    env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "HERDR_PANE_ID")}
+    env.update(BROWSER="true", TERM="xterm")  # the owner opens the link on his own device, not on the rig's desktop
+    start = now_s()
+    pid_out, tty = pty.openpty()
+    p = subprocess.Popen(login_cmd(target), stdin=tty, stdout=tty, stderr=tty, env=env, cwd="/tmp", start_new_session=True)
+    os.close(tty)
+    seen, url, sent = "", None, False
+    try:
+        while p.poll() is None and now_s() - start < limit_s:
+            if select.select([pid_out], [], [], 1)[0]:
+                try:
+                    chunk = os.read(pid_out, 65536).decode("utf-8", "replace")
+                except OSError:  # OMP closed the terminal
+                    break
+                if not sent:  # the terminal echoes the code: nothing is kept from then on
+                    seen += re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", chunk).replace("\r", "")
+            if url is None and (m := URL_RE.search(seen)):
+                url = m.group(0)
+                post_sign_in(target, email, url, code, start)
+            if url and not sent and os.path.exists(code) and os.path.getsize(code):
+                with open(code, encoding="utf-8") as f:
+                    value = "".join(f.read().split())
+                os.unlink(code)
+                os.write(pid_out, value.encode() + b"\r")
+                sent = True
+                del value
+        try:
+            rc = p.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            rc = None
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+        os.close(pid_out)
+        if os.path.exists(code):
+            os.unlink(code)
+    if url is None:
+        return False, "OMP gave no sign-in link"
+    if not sent and rc != 0:
+        return False, "no code came within 5 minutes"
+    if rc != 0:
+        return False, "Claude did not accept the code"
+    fresh = [email_of(r["who"]) for r in fm_boat.claude_login_rows(db_of(target)) or [] if r["ok"] and r["updated"] >= start - 5]
+    if email not in fresh:
+        return False, f"you signed in with {fresh[0]}, but {email} is the account that ends" if fresh else "OMP stored no new login"
+    if target == "boat":
+        fm_boat.clear_boat_login_failed()
+    return True, ""
+
+
+def post_sign_in(target, email, url, code, start):
+    name = NAMES[target]
+    form = bot("/secret-drop", {"name": f"Claude code for {name} - {email}", "dest": code, "overwrite": True, "ttlMin": 6,
+                                "ownRetry": True, "channel": CHANNEL})
+    pic = form_picture(form["url"]) if form.get("url") else None
+    say(f"🔐 **Claude sign-in for {name}: account {email}**\n"
+        f"1. [Open the Claude sign-in page](<{url}>). Check that the account is **{email}**.\n"
+        "2. Tap **Authorize**. Copy the code the page shows. If the page does not load, copy the full address from the "
+        "address bar.\n"
+        "3. Tap the 🔐 button just above this message, paste it, and save.\n"
+        f"⏱️ Finish by {clock(start + LOGIN_S - 15)}." + (" Picture: the form in step 3." if pic else ""),
+        **({"files": [pic]} if pic else {}))
+
+
+def main(argv):
+    if argv[:1] == ["tick"]:
+        tick(force="--now" in argv)
+        return 0
+    if argv[:1] == ["run"] and len(argv) == 2:
+        return run(argv[1])
+    print("usage: claude-login-watch tick [--now] | run <boat|rig>:<email>", file=sys.stderr)
+    return 64
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

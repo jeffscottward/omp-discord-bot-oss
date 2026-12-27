@@ -33,25 +33,69 @@ def key(i):
 
 _FMT_STRIP_RE = re.compile(r"[\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
 _CTRL_RE = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f\u2028\u2029]")
-_CRED_URL_RE = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s<>\"`]+", re.I)
+# The lookbehinds here and in the key-name rule try each run of name chars once (linear). The first URL rule matches where a
+# word starts. The second one also matches after `_` or a digit; it runs after the label rules, which can need the text of a URL.
+_CRED_URL_RE = re.compile(r"(?<![a-z0-9+.-])((?:(?:(?<=_)|\d)[a-z0-9]*)?(?:[+.-](?:\d[a-z0-9]*)?)*)(?a:\b)([a-z][a-z0-9+.-]*://[^\s<>\"`]+)", re.I)
+_NESTED_URL_RE = re.compile(r"(?<![a-z0-9+.-])([0-9+.-]*)([a-z][a-z0-9+.-]*://[^\s<>\"`]+)", re.I)
 _CRED_URL_CHECK_RE = re.compile(r"://[^/?#\s]*@|[?&#](?:[^=&#]*(?:token|secret|password|passwd|credential|sig|key|auth|code)[^=&#]*)=", re.I)
 _SECRET_RES = (
     (re.compile(r"-----BEGIN [^\n]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [^\n]*PRIVATE KEY(?: BLOCK)?-----|$)", re.I), "[redacted private key]"),
-    (re.compile(r"\b(?:authorization|proxy-authorization|cookie|set-cookie)\s*[:=][^\n]*", re.I), "[redacted credential]"),
+    (re.compile(r"\b(?:authorization|proxy-authorization|cookie|set-cookie)\s*[:=]([^\n]*)", re.I), lambda m: _hide_line(m.group(1))),
     (re.compile(r"\b(?:bearer|basic)\s+[`\"']?[A-Za-z0-9+/=_~.-]+[`\"']?", re.I), "[redacted credential]"),
-    (re.compile(r"\b[A-Za-z_][A-Za-z0-9_-]*(?:key|token|secret|password|passwd)\b[\"'`]*\s*[:=][^\n]*", re.I), "[redacted credential]"),
-    (re.compile(r"(?:[\"'`*_]*\b(?:password|passwd|passphrase|pwd|(?:api|private|access|secret)[ _-]?key|(?:access|refresh|id|auth)[ _-]?token|token|secret|client[ _-]?secret|otp|(?:verification|authentication|recovery|backup|security|login|sign[ -]?in|one[ -]?time)[ _-]?code)s?\b[\"'`*_]*\s*(?::|=|\bis\b)\s*)[^\n]*", re.I), "[redacted credential]"),
-    (re.compile(r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]+|xox[baprs]-[A-Za-z0-9-]+|(?:AKIA|ASIA)[A-Z0-9]{16}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b"), "[redacted credential]"),
+    (re.compile(r"(?<![A-Za-z0-9_-])((?:(?:\d[A-Za-z0-9_]*)?-)*)[A-Za-z_][A-Za-z0-9_-]*(?:key|token|secret|password|passwd)\b[\"'`]*\s*[:=]([^\n]*)", re.I), lambda m: m.group(1) + _hide_line(m.group(2))),
+    (re.compile(r"(?:[\"'`*_]{0,6}\b(?:password|passwd|passphrase|pwd|(?:api|private|access|secret)[ _-]?key|(?:access|refresh|id|auth)[ _-]?token|token|secret|client[ _-]?secret|otp|(?:verification|authentication|recovery|backup|security|login|sign[ -]?in|one[ -]?time)[ _-]?code)s?\b[\"'`*_]*\s*(?::|=|\bis\b)\s*)([^\n]*)", re.I), lambda m: _hide_line(m.group(1))),
 )
+_TOKEN = r"sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]+|xox[baprs]-[A-Za-z0-9-]+|(?:AKIA|ASIA)[A-Z0-9]{16}"
+_TOKEN_RE = re.compile(rf"\b(?:{_TOKEN})\b")
+# Also a JWT, or an eyJ run that is none: the run is then read once (linear). Same as TOKEN_OR_JWT_RE in src/ops/ownerntfy.ts.
+_TOKEN_OR_JWT_RE = re.compile(rf"\b(?:{_TOKEN}|eyJ[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)?)\b")
+# Labels in JSON, also escaped (`{\\"secret\\": \\"x\\"}`): the rest of the line goes, as for a plain label. Runs last, so that it
+# takes no label or quote from the other rules.
+_JSON_LABEL_RE = re.compile(r"(?:\[redacted credential\]|(?:key|token|secret|password|passwd|passphrase|pwd|credential|cookie|authorization)[\w.-]{0,40}|\bauth(?:[_-]?header)?|\botp|(?:verification|authentication|recovery|backup|security|login|sign[ -]?in|one[ -]?time)[ _-]?code)s?(?:\\*[\"']\s*[:=]|\s*[:=]\s*\\+[\"'])[^\n]*", re.I)
+# After a redacted label with nothing behind it on its line (`api_key:`): the next line starts with the value.
+_NEXT_LINE_MARK = "\ufdd0"
+_NEXT_LINE_RE = re.compile(r"\ufdd0(?:([^\S\n]*\n\s*(?:```[a-z]{0,12}[^\S\n]*\n\s*)?(?:(?:[-*+>•]|\d+[.)])\s+)?)([^\s\ufdd0]+))?", re.I)
+_REST_RE = re.compile(r"[^\S\n]*(?:\n|$)")
+_MIXED_WORD_RE = re.compile(r"(?=.{8})(?:.*?(?:[a-z]\d|\d[a-z])){2}", re.I)
+
+
+# A value that is left behind a redacted auth word (`Basic auth: x1y2z3`).
+_KEPT_VALUE_RE = re.compile(r"(\[redacted credential\][\"'`*_]{0,6}\s*[:=]\s*)(?=\S*[a-z])(?=\S*\d)(?!\S*://)(?:(?!\[redacted)\S){6,}", re.I)
+
+
+def _hide_next_line(m):
+    """Same as NEXT_LINE_RE in src/ops/ownerntfy.ts: a word that is alone on its line, or that changes between letters and digits."""
+    space, word = m.group(1) or "", m.group(2) or ""
+    alone = re.search(r"[^\W_]", word) and _REST_RE.match(m.string, m.end())
+    return space + ("[redacted credential]" if not word.startswith("[redacted") and (alone or _MIXED_WORD_RE.match(word)) else word)
+
+
+def _hide_line(rest):
+    return "[redacted credential]" + ("" if re.search(r"[^\W_]", rest) else _NEXT_LINE_MARK)
+
+
+def _hide_token(m):
+    t = m.group(0)
+    return _TOKEN_RE.sub("[redacted credential]", t) if t.startswith("eyJ") and "." not in t else "[redacted credential]"
+
+
+def _hide_url(m):
+    return m.group(1) + "[redacted credential URL]" if _CRED_URL_CHECK_RE.search(m.group(2)) else m.group(0)
 
 
 def _redact(s):
     # Strip zero-width/format chars to "" BEFORE redacting so zero-width chars cannot bypass secret regexes.
-    out = _FMT_STRIP_RE.sub("", str(s).replace("\r\n", "\n").replace("\r", "\n"))
-    out = _CRED_URL_RE.sub(lambda m: "[redacted credential URL]" if _CRED_URL_CHECK_RE.search(m.group(0)) else m.group(0), out)
+    out = _FMT_STRIP_RE.sub("", str(s).replace(_NEXT_LINE_MARK, "\ufffd").replace("\r\n", "\n").replace("\r", "\n"))
+    out = _CRED_URL_RE.sub(_hide_url, out)
     for rx, rep in _SECRET_RES:
         out = rx.sub(rep, out)
-    return out
+    out = _TOKEN_OR_JWT_RE.sub(_hide_token, out)
+    out = _NESTED_URL_RE.sub(_hide_url, out)
+    # Before and after the next-line rule: that one can take a label. Its mark at the end of the line stays.
+    out = _JSON_LABEL_RE.sub(lambda m: "[redacted credential]" + (_NEXT_LINE_MARK if m.group(0).endswith(_NEXT_LINE_MARK) else ""), out)
+    out = _NEXT_LINE_RE.sub(_hide_next_line, out)
+    out = _KEPT_VALUE_RE.sub(r"\1[redacted credential]", out)
+    return _JSON_LABEL_RE.sub("[redacted credential]", out)
 
 
 def clean(s, n=600, single_line=False):

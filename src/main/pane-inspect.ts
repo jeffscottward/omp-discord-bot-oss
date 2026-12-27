@@ -211,7 +211,7 @@ export async function handleScrollback(i: ButtonInteraction, deps: PaneInspectDe
     return;
   }
   const msgs = scrollbackMessages(`📜 **${e.tab}** · last ${SCROLLBACK_LINES} lines`, r.out, (s) =>
-    redactKnownSecrets(redactTerminal(redact(s).text)).text,
+    redactKnownSecrets(redactTerminal(redact(s, { plain: true }).text)).text,
   );
   deps.log(`scrollback: ${e.machine}:${e.paneId} for the owner (${msgs.length} message(s))`);
   await i.editReply({ content: msgs[0]!, ...deps.noPings });

@@ -138,7 +138,7 @@ export function formatJobInspect(d: JobInspectData, now = Date.now()): string {
   const head = lines.join("\n");
   if (!d.logExcerpt?.trim()) return head.slice(0, JOB_INSPECT_MAX_CHARS);
 
-  const safeLog = redactKnownSecrets(redactTerminal(redact(d.logExcerpt).text)).text
+  const safeLog = redactKnownSecrets(redactTerminal(redact(d.logExcerpt, { plain: true }).text)).text
     .replace(/```/g, "'''")
     .trim();
   if (!safeLog) return head.slice(0, JOB_INSPECT_MAX_CHARS);

@@ -32,6 +32,12 @@ describe("drop outcome clears cards", () => {
 
 describe("fake drop lifecycle", () => {
   const home = mkdtempSync(join(tmpdir(), "drop-"));
+  test("a poster that asks again by itself is marked, so the bot posts no expired-form menu", () => {
+    const s = new SecretDrops(home);
+    const dest = join(home, ".config", "x", "own");
+    expect((s.create({ name: "own", dest, ownRetry: true }) as Drop).ownRetry).toBe(true);
+    expect((s.create({ name: "plain", dest }) as Drop).ownRetry).toBeUndefined();
+  });
   test("receive records the message id; expiry fires onExpired once", () => {
     const s = new SecretDrops(home);
     const expired: Drop[] = [];

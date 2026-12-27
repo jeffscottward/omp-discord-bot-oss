@@ -51,7 +51,7 @@ const ENV_SECRET_KEY_RE =
   /^(?:DISCORD_.*(?:TOKEN|SECRET|KEY|WEBHOOK).*|.*TOKEN.*|.*SECRET.*|.*API_KEY.*|.*APIKEY.*|.*PASSWORD.*|.*PASSWD.*|.*PRIVATE_KEY.*|.*CREDENTIAL.*|.*COOKIE.*|.*WEBHOOK.*)$/i;
 const IGNORED_SECRET_VALUE_RE = /^(?:true|false|null|none|undefined|\d+)$/i;
 const TOKEN_SHAPED_VALUE_RE = /(?:[0-9._~+/=-]|[a-z][A-Z]|[A-Z]{2})/;
-const KV_SECRET_KEY = String.raw`(?:[A-Za-z0-9_.-]{0,40}(?:password|passwd|passphrase|secret(?!ary)|(?:api|private|access|signing|shortcut|encrypt(?:ion)?|client|auth)[_-]?key|apikey|credentials?|cookie)[A-Za-z0-9_.-]{0,40}|(?:[A-Za-z0-9_.-]{0,40}[_.-])?[A-Za-z0-9]{0,20}token(?:[_.-]?(?:val(?:ue)?|str(?:ing)?|secret|key|data))?|(?:[A-Za-z0-9_.-]{0,40}[_.-])?auth(?:[_.-]?header)?)`;
+export const KV_SECRET_KEY = String.raw`(?:[A-Za-z0-9_.-]{0,40}(?:password|passwd|passphrase|secret(?!ary)|(?:api|private|access|signing|shortcut|encrypt(?:ion)?|client|auth)[_-]?key|apikey|credentials?|cookie)[A-Za-z0-9_.-]{0,40}|(?:[A-Za-z0-9_.-]{0,40}[_.-])?[A-Za-z0-9]{0,20}token(?:[_.-]?(?:val(?:ue)?|str(?:ing)?|secret|key|data))?|(?:[A-Za-z0-9_.-]{0,40}[_.-])?auth(?:[_.-]?header)?)`;
 
 const MAX_STRING_LEN = 4000;
 const MAX_ARRAY_LEN = 50;
@@ -96,6 +96,131 @@ function redactPemPrivateKeyTails(text: string): string {
     out += lines[i]! + seps[i]!;
   }
   return out;
+}
+
+/** Only a mark, also with the metadata labels that a filter keeps behind it. */
+const ALREADY_REDACTED_RE = /^\[redacted[a-z -]{0,30}\](?: (?:(?:evidence|verified):|🧹 ?tab closed))*$/iu;
+const REDACTED_MARK_RE = /^\[(?:REDACTED(?:-[A-Z-]+)?|SENSITIVE-REDACTED)\]$/;
+
+/**
+ * Replaces every JWT (`eyJ…` plus two more dot-separated base64url parts). A run that starts no JWT is matched as a whole
+ * and stays: the later `eyJ` in it start none either, and to try each of them again is quadratic (`eyJ-eyJ-…`).
+ */
+export function replaceJwts(text: string, mark = "[REDACTED-SECRET]"): string {
+  return text.replace(/\beyJ(?:[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}|[\w-]*)/g, (m) => (m.includes(".") ? mark : m));
+}
+
+/** Shorter values are no secrets (same as the `{6,}` in the kv-secret regexes). */
+const MIN_KV_VALUE = 6;
+
+/**
+ * The pattern of a label and its separator, up to the value: `\"secret\":`, `"secret":` or `secret=`.
+ * Groups 1 and 2 are the backslashes and the quote before the label. The quote behind it can have more backslashes, when
+ * another rule took the ones before the label.
+ */
+export function escapedLabelRe(quotedKey: string, plainKey = quotedKey): RegExp {
+  return new RegExp(String.raw`(?:(?<!\\)(\\*)(["'])(?:${quotedKey})\\*\2|\b(?:${plainKey}))[ \t]*[=:][ \t]*`, "gi");
+}
+
+const ESCAPED_KV_KEY_RE = escapedLabelRe(`${KV_SECRET_KEY}|(?:proxy-)?authorization`);
+
+/**
+ * End of a quoted value whose opening quote has `level` backslashes, or the end of the line (or of the string around it) when it is cut off.
+ * JSON in a JSON string doubles the backslashes: at level 1, `\"` and `\\\\\"` close the value, `\\\"` is a quote inside it.
+ */
+function escapedValueEnd(text: string, from: number, quote: string, level: number): number {
+  let run = 0;
+  let i = from;
+  for (; i < text.length; i++) {
+    const ch = text[i]!;
+    if (ch === "\n" || ch === "\r") break;
+    if (ch === "\\") {
+      run++;
+      continue;
+    }
+    if (ch === quote && run >= level && run % (2 * (level + 1)) === level) return i - level;
+    // The quote of the string around it: the value was cut off, and the text after that string stays. With almost no
+    // value before it, the value can stand in the next string of the line (streamed parts), so the scan goes on.
+    if (ch === quote && run < level && i - run - from >= MIN_KV_VALUE && /^[ \t]*(?:[,}\]\r\n]|$)/.test(text.slice(i + 1, i + 20))) return i - run;
+    run = 0;
+  }
+  return i;
+}
+
+/** End of a list or object value: after its closing bracket, or the end of the line when it is cut off. */
+function escapedGroupEnd(text: string, from: number): number {
+  let depth = 0;
+  let quote = "";
+  let level = 0;
+  let run = 0;
+  let i = from;
+  for (; i < text.length; i++) {
+    const ch = text[i]!;
+    if (ch === "\n" || ch === "\r") break;
+    if (ch === "\\") {
+      run++;
+      continue;
+    }
+    if (quote) {
+      if (ch === quote && run >= level && run % (2 * (level + 1)) === level) quote = "";
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      level = run;
+    } else if (ch === "[" || ch === "{") depth++;
+    else if ((ch === "]" || ch === "}") && --depth === 0) return i + 1;
+    run = 0;
+  }
+  return i;
+}
+
+export interface EscapedSecretOptions {
+  /** From `escapedLabelRe`. */
+  label: RegExp;
+  /** Shorter values stay. */
+  min: number;
+  /** Also hide a list or object as a whole. */
+  groups?: boolean;
+  mark: (value: string) => string;
+}
+
+/**
+ * Hides the values in JSON that is itself inside a string (`{\"secret\":\"…\"}`, any depth). Labels and quotes stay.
+ * Run it on the finished text, AFTER every other rule and every other pass: a hidden value can hold a label that one of
+ * them needs. Only then it can never show a value that they hide.
+ */
+export function hideEscapedSecrets(text: string, opts: EscapedSecretOptions): string {
+  if (!text.includes("\\")) return text;
+  const label = new RegExp(opts.label);
+  const opener = /(\\*)(["'])/y;
+  const bare = /[^\s"',;}{]+/y;
+  let out = "";
+  let copied = 0;
+  for (let m = label.exec(text); m; m = label.exec(text)) {
+    const at = m.index + m[0].length;
+    opener.lastIndex = at;
+    const open = opener.exec(text);
+    const level = open?.[1]!.length ?? 0;
+    // Plain quotes belong to the kv-secret regexes.
+    if (level === 0 && !m[0].includes("\\")) continue;
+    let from = at;
+    let end: number;
+    if (open) {
+      from = opener.lastIndex;
+      end = escapedValueEnd(text, from, open[2]!, level);
+    } else if (opts.groups && (text[at] === "[" || text[at] === "{")) {
+      end = escapedGroupEnd(text, at);
+    } else {
+      bare.lastIndex = at;
+      end = bare.test(text) ? bare.lastIndex : at;
+    }
+    if (end - from < opts.min) continue;
+    label.lastIndex = end;
+    const value = text.slice(from, end);
+    if (ALREADY_REDACTED_RE.test(value)) continue;
+    out += text.slice(copied, from) + opts.mark(value);
+    copied = end;
+  }
+  return copied === 0 ? text : out + text.slice(copied);
 }
 
 const RULES: RedactRule[] = [
@@ -185,8 +310,8 @@ const RULES: RedactRule[] = [
   },
   {
     name: "jwt",
-    re: /\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/g,
-    replace: "[REDACTED-SECRET]",
+    guard: (text) => text.includes("eyJ"),
+    apply: (text) => replaceJwts(text),
   },
   {
     name: "aws-access-key",
@@ -359,7 +484,7 @@ function addCandidateSecret(set: Set<string>, raw: unknown): void {
   const trimmed = raw.trim();
   if (trimmed.length < 8) return;
   if (IGNORED_SECRET_VALUE_RE.test(trimmed)) return;
-  if (/^\[(?:REDACTED(?:-[A-Z-]+)?|SENSITIVE-REDACTED)\]$/.test(trimmed)) return;
+  if (REDACTED_MARK_RE.test(trimmed)) return;
   set.add(trimmed);
 }
 
@@ -500,6 +625,20 @@ function getActiveSecretValues(): string[] {
  * Returns the redacted text and the deduplicated list of matched rule names.
  */
 export function redactText(input: string): RedactTextResult {
+  const res = redactPlainText(input);
+  if (!res.text) return res;
+  const text = redactEscapedText(res.text);
+  if (text === res.text) return res;
+  return { text, redacted: [...new Set([...res.redacted, "kv-secret"])] };
+}
+
+/** The last rule of `redactText`: secrets in escaped JSON. */
+export function redactEscapedText(text: string): string {
+  return hideEscapedSecrets(text, { label: ESCAPED_KV_KEY_RE, min: MIN_KV_VALUE, mark: () => "[REDACTED-SECRET]" });
+}
+
+/** `redactText` without its last rule, for a filter that has more rules. Such a filter runs the last rule after its own. */
+export function redactPlainText(input: string): RedactTextResult {
   if (!input) return { text: input, redacted: [] };
 
   let text = input;

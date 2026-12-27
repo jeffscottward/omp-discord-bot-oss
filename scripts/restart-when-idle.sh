@@ -12,6 +12,9 @@
 # renewed, so a lost waiter cannot stop the queue. Never restarts during a voice call.
 # Give-up: after GIVE_UP_AFTER seconds (default 7200 = 2 h) of a busy bot (time in the voice call does not count),
 # the waiter abandons this restart (exit 4).
+# One waiter at a time (card restart-request-lost-when-busy): a request that finds another waiter active saves its
+# commit, timeout, card and pane in "<lock file>.d/" and exits 0 (exit 7 when it cannot save them). The active waiter
+# starts the newest saved request at its end, when the bot does not run that commit yet. "<lock file>.pid" names it.
 # Usage: ~/.local/share/omp-discord-bot-live/current/scripts/restart-when-idle.sh [rev] [timeout]
 # Test hooks: OMP_RESTART_SLEEP, OMP_RESTART_SAFE, OMP_RESTART_GATE (optional post-CI hook; empty by default),
 # OMP_RESTART_NOTIFY, OMP_RESTART_LOCK, OMP_RESTART_ALERT, OMP_RESTART_GIVE_UP_AFTER, OMP_RESTART_HEAD,
@@ -42,9 +45,10 @@ else
   REV_ARG="HEAD"
 fi
 
-# Single flight: a newer waiter replaces nothing; extra waiters exit at once.
-exec 9>"${OMP_RESTART_LOCK:-${XDG_RUNTIME_DIR:-/tmp}/omp-discord-restart.lock}"
-flock -n 9 || { echo "another restart waiter is active; exiting"; exit 0; }
+# Sandboxed jobs cannot write here: their /run/user/<uid> is private.
+LOCK="${OMP_RESTART_LOCK:-${XDG_RUNTIME_DIR:-/tmp}/omp-discord-restart.lock}"
+REQ_DIR="$LOCK.d"
+exec 9>"$LOCK"
 
 PORT="${OMP_BOT_HTTP_PORT:-47821}"
 BOT_DIR="${BOT_INSTALL_DIR:-$HOME/.local/share/omp-discord-bot-live}"
@@ -59,7 +63,9 @@ GATE="${OMP_RESTART_GATE:-}"
 NOTIFY="${OMP_RESTART_NOTIFY:-}"
 head_rev() { if [ -n "${OMP_RESTART_HEAD:-}" ]; then $OMP_RESTART_HEAD; else git -C "$GIT_REPO" rev-parse --verify "${REV_ARG}^{commit}" 2>/dev/null; fi; }
 notify_cmd() { if [ -n "$NOTIFY" ]; then $NOTIFY "$@"; else bun "$SELF_DIR/notify-owner.ts" "$@"; fi; }
-ci_cmd() { if [ -n "${OMP_RESTART_CI:-}" ]; then $OMP_RESTART_CI "$@"; else "$SELF_DIR/ci-green.sh" "$@"; fi; }
+# The CI check and the sleeps close the lock (9>&-), so they do not keep it when their waiter is stopped; safe-restart.sh
+# keeps it, so two installs never overlap. ci_cmd is always called in $( ).
+ci_cmd() { exec 9>&-; if [ -n "${OMP_RESTART_CI:-}" ]; then $OMP_RESTART_CI "$@"; else "$SELF_DIR/ci-green.sh" "$@"; fi; }
 MAINREF="${OMP_RESTART_MAIN_REF:-origin/main}"
 CI_WAIT="${OMP_RESTART_CI_WAIT:-1800}"
 DRAIN_AFTER="${OMP_RESTART_DRAIN_AFTER:-0}"
@@ -87,7 +93,7 @@ post_job() {
   # A test that swaps the notice command (OMP_RESTART_NOTIFY) never reaches the live bot unless it sets OMP_RESTART_JOBPOST.
   [ -z "${OMP_RESTART_NOTIFY:-}" ] || [ -n "${OMP_RESTART_JOBPOST:-}" ] || return 1
   [ -n "$JOB_CARD$JOB_PANE" ] && [ -n "$FM_CHAN" ] || return 1
-  if [ -n "${OMP_RESTART_JOBPOST:-}" ]; then $OMP_RESTART_JOBPOST "$1"; return; fi
+  if [ -n "${OMP_RESTART_JOBPOST:-}" ]; then OMP_RESTART_CARD="$JOB_CARD" OMP_RESTART_PANE="$JOB_PANE" $OMP_RESTART_JOBPOST "$1"; return; fi
   local body; body="$(jq -nc --arg c "$FM_CHAN" --arg t "$1" --arg card "$JOB_CARD" --arg pane "$JOB_PANE" \
     '{channel:$c,text:$t,toJob:true,urgent:true} + (if $card != "" then {card:$card} else {} end) + (if $pane != "" then {pane:$pane} else {} end)')" || return 1
   curl -fsS --max-time 5 -H 'content-type: application/json' -d "$body" "http://127.0.0.1:$PORT/post" 2>/dev/null | jq -e ".ok" >/dev/null 2>&1
@@ -240,7 +246,84 @@ open_fix() {
   $FIXCMD field "$id" priority p1 >/dev/null 2>&1 || true
   $FIXCMD get "$id" >/dev/null 2>&1 && echo "$id"
 }
-trap 'undrain; clear_state' EXIT
+save_request() {
+  local f; f="$REQ_DIR/$(date +%s%N)-$$.json"
+  mkdir -p -m 700 "$REQ_DIR" \
+    && jq -nc --arg sha "$GATED" --arg timeout "$1" --arg card "$JOB_CARD" --arg pane "$JOB_PANE" \
+      '{sha:$sha,timeout:$timeout,card:$card,pane:$pane}' >"$f.tmp" \
+    && mv "$f.tmp" "$f"
+}
+# Take a saved request: its card and pane become the ones of this run. Fails when another waiter took it first.
+take_request() {
+  JOB_CARD="$(jq -r '.card // empty' "$1" 2>/dev/null)"
+  JOB_PANE="$(jq -r '.pane // empty' "$1" 2>/dev/null)"
+  REQ_TIMEOUT="$(jq -r '.timeout // empty | select(test("^[0-9]+$"))' "$1" 2>/dev/null)"
+  rm "$1" 2>/dev/null
+}
+in_commit() { git -C "$GIT_REPO" merge-base --is-ancestor "$1" "$2" 2>/dev/null; } # $2 is $1 or contains it
+# Start the newest saved request that the bot does not run yet. Each start uses one file; the next waiter handles the rest.
+# $1 = exit code of the waiter that ends, or "late": this run's own request found the lock free at its second try.
+# Call it without the lock.
+start_next() {
+  local rc=$1 live="" f sha pick="" pick_sha="" why="" reload=0 drop script="$SELF_PATH"
+  if [ "$rc" = 0 ]; then live="$GATED"
+  elif [ -r "$BOT_DIR/current/INSTALLED_FROM" ]; then live="$(tr -d '\r\n' <"$BOT_DIR/current/INSTALLED_FROM")"; fi
+  case $rc in
+    0 | late) ;;
+    1) why="failed its health check and was rolled back" ;;
+    2) why="failed and the bot is down" ;;
+    3) why="was refused by the restart checks" reload=1 ;;
+    4) why="was dropped because the bot stayed busy" reload=1 ;;
+    5) reload=1 ;; # the checkout moved: this commit was not tried
+    6) why="found no green GitLab pipeline" reload=1 ;;
+    *) why="ended with exit code $rc" ;;
+  esac # reload=1: the bot did not restart, so a saved reload of the live commit still has to run
+  for f in "$REQ_DIR"/*.json; do
+    [ -e "$f" ] || continue
+    sha="$(jq -r '.sha // empty' "$f" 2>/dev/null)"
+    if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+      echo "dropped a saved restart request without a full commit hash: $f"
+      rm -f "$f"
+      continue
+    fi
+    drop="" # why this request never starts; its job gets a notice
+    if ! git -C "$GIT_REPO" cat-file -e "$sha^{commit}" 2>/dev/null; then
+      drop="git does not know that commit in \`$GIT_REPO\`"
+    elif [ -n "$why" ] && { [ "$sha" = "$GATED" ] || { [ "$rc" = 2 ] && in_commit "$sha" "$GATED"; }; }; then
+      drop="it waited behind the restart of \`${GATED:0:7}\`, and that restart $why"
+    elif [ -n "$live" ] && in_commit "$sha" "$live" && ! { [ "$sha" = "$live" ] && [ "$reload" = 1 ]; }; then
+      echo "dropped the saved restart request for ${sha:0:7}: the bot runs ${live:0:7}, which contains it"
+      rm -f "$f"
+    elif [ "$rc" = 4 ] && in_commit "$sha" "$GATED"; then
+      drop="it waited behind the restart of the newer commit \`${GATED:0:7}\`, and that restart $why"
+    elif [ -n "$live" ] && ! in_commit "$live" "$sha" && ! in_commit "$sha" "$MAINREF"; then
+      drop="it is not on main and does not contain \`${live:0:7}\`, which the bot runs now"
+    elif [ -z "$pick" ] || in_commit "$pick_sha" "$sha"; then
+      pick="$f" pick_sha="$sha"
+    fi
+    if [ -n "$drop" ] && take_request "$f"; then
+      echo "dropped the saved restart request for ${sha:0:7}: $drop"
+      notify "⚠️ **Restart skipped:** your request for \`${sha:0:7}\` was saved during another restart, but it does not run: $drop."
+    fi
+  done
+  [ -n "$pick" ] && take_request "$pick" || return 0
+  # The restart may have changed the release: use the script of the live one.
+  if [[ "$SELF_ROOT" == "$(readlink -f "$BOT_DIR")/releases/"* ]] && [ -x "$BOT_DIR/current/scripts/restart-when-idle.sh" ]; then
+    script="$BOT_DIR/current/scripts/restart-when-idle.sh"
+  fi
+  echo "starting the saved restart request for ${pick_sha:0:7} (card ${JOB_CARD:-none})"
+  exec env -u HERDR_PANE_ID -u OMP_RESTART_HEAD OMP_RESTART_SAVED=1 OMP_RESTART_CARD="$JOB_CARD" OMP_RESTART_PANE="$JOB_PANE" OMP_RESTART_REGATE=0 OMP_RESTART_DIRTY=0 \
+    "$script" "$pick_sha" ${REQ_TIMEOUT:+"$REQ_TIMEOUT"}
+}
+# Every normal end of a waiter. The lock is freed BEFORE the saved requests are read: a request that found the lock taken
+# is already on disk then, so none is lost. A signal skips this: an operator who stops the waiter gets no new restart.
+finish() {
+  trap - EXIT
+  undrain; clear_state
+  exec 9>&-
+  start_next "$1"
+  exit "$1"
+}
 
 regate_if_moved() {
   local now why=$1 n=${OMP_RESTART_REGATE:-0}
@@ -283,6 +366,39 @@ if [ -z "$GATED" ]; then
   echo "restart-when-idle: cannot resolve commit for ${REV_ARG} in ${GIT_REPO}" >&2
   exit 1
 fi
+if ! flock -n 9; then
+  if ! save_request "${2:-}"; then
+    echo "another restart waiter is active, and the request for ${GATED:0:7} could not be saved in $REQ_DIR" >&2
+    notify "⚠️ **Restart skipped:** another restart is active, and your request for \`${GATED:0:7}\` could not be saved in \`$REQ_DIR\`. Queue it again when that restart ends."
+    exit 7
+  fi
+  # A live waiter reads the saved requests after it frees the lock. Without one (safe-restart.sh of a stopped waiter still
+  # runs, or a waiter of an older release), wait for the lock and handle them here, by the same rules.
+  tries=0
+  until flock -n 9; do
+    pid="$(cat "$LOCK.pid" 2>/dev/null)" # "$$": this run is a saved request, started by exec from that waiter
+    if [ "$pid" != "$$" ] && kill -0 "$pid" 2>/dev/null; then
+      echo "another restart waiter is active; it starts the restart of ${GATED:0:7} at its end if the bot does not run that commit yet"
+      exit 0
+    fi
+    tries=$((tries + 1))
+    [ "$tries" = 1 ] && echo "the restart lock is taken, but no waiter is alive; waiting up to 10 min for it"
+    if [ "$tries" -gt 120 ]; then
+      echo "the restart lock $LOCK stayed taken for 10 min without a live waiter" >&2
+      notify "⚠️ **Restart skipped:** your request for \`${GATED:0:7}\` waited 10 min for a restart that has no live waiter. The next restart handles it, or queue it again."
+      exit 7
+    fi
+    $SLEEP 5 9>&-
+  done
+  exec 9>&-
+  start_next late
+  exit 0
+fi
+echo "$$" >"$LOCK.pid"
+# A signal stops a run of a saved request: save the request again, its job did not stop it.
+resave() { [ -z "${OMP_RESTART_SAVED:-}" ] || save_request "$REQ_ARG"; }
+REQ_ARG="${2:-}"
+trap 'undrain; clear_state; resave' EXIT
 anc_rc=0
 git -C "$GIT_REPO" merge-base --is-ancestor "$GATED" "$MAINREF" 2>/dev/null || anc_rc=$?
 ci_rc=0
@@ -309,7 +425,7 @@ if [ "$ci_rc" -ne 0 ]; then
   fix="$(open_fix "no green GitLab pipeline: $why")"
   if [ -n "$fix" ]; then keep_state=1; state fix "no green CI at \`${GATED:0:7}\`" "" "$fix"; fi
   notify "⚠️ **Restart skipped:** no green GitLab pipeline for \`${GATED:0:7}\`, so the bot keeps its current code. $why. $(fix_words "$fix")"
-  exit 6
+  finish 6
 fi
 echo "$(tail -n 1 <<<"$ci")"
 
@@ -324,7 +440,7 @@ if [ -n "$GATE" ]; then
     fix="$(open_fix "checks failed: $why")"
     if [ -n "$fix" ]; then keep_state=1; state fix "checks failed at \`${GATED:0:7}\`" "" "$fix"; fi
     notify "⚠️ **Restart skipped:** the checks failed, so the bot keeps its current code. $why. $(fix_words "$fix")"
-    exit 3
+    finish 3
   fi
   echo "$(tail -n 1 <<<"$gate")"
 fi
@@ -335,7 +451,7 @@ if [ "$DRAIN_AFTER" -le 0 ]; then
     drain on 120 && draining=1
   fi
 fi
-$SLEEP 20
+$SLEEP 20 9>&-
 waited=0; told=0; down=0; stuck=0; pz=false
 while :; do
   if h="$(health)"; then
@@ -366,7 +482,7 @@ while :; do
         alert "$(printf "%s\n🤖 **Bot restart abandoned**\n———————————\nThe bot stayed busy for %s min, so the pending restart (new code \`%s\`) was dropped instead of killing work. Still busy: %s. New jobs run again. The bot keeps its current code; the next merge queues a new restart.\n%s" \
           "$RULE" "$((GIVE_UP_AFTER / 60))" "${GATED:0:7}" "$(busy_summary "$h" "$pz")" "$RULE")"
         echo "gave up after ${GIVE_UP_AFTER}s busy"
-        exit 4
+        finish 4
       fi
     fi
     if [ "$voice" = 1 ]; then
@@ -382,7 +498,7 @@ while :; do
     down=$((down + 1))
     [ "$down" -ge 18 ] && break
   fi
-  $SLEEP 10; waited=$((waited + 10))
+  $SLEEP 10 9>&-; waited=$((waited + 10))
 done
 [ "$draining" = 1 ] && drain on 1800
 NOW="$(head_rev)"
@@ -398,7 +514,7 @@ if [ "$NOW" != "$GATED" ]; then
   alert "$(printf "%s\n🤖 **Bot restart abandoned**\n———————————\nThe checks passed at \`%s\`, but the checkout moved to \`%s\` during the wait. The bot keeps its current code; it never loads an unchecked commit.%s The next merge on main queues a new restart.\n%s" \
     "$RULE" "${GATED:0:7}" "${NOW:0:7}" "$onmain" "$RULE")"
   echo "HEAD moved from ${GATED:0:7} to ${NOW:0:7} after the gate; restart abandoned"
-  exit 5
+  finish 5
 fi
 OLD="${GATED:0:7}"
 PAUSED_RUNS="Work is ⏸️ paused: your waiting message runs after ▶️ Resume"
@@ -413,6 +529,7 @@ done
 state restarting "restarting now"
 START=$(date +%s)
 out="$(OMP_RESTART_REPO="$GIT_REPO" "$SAFE" "$GATED" "${2:-60}" 2>&1)"; rc=$?
+case $rc in 0 | 1 | 2) unset OMP_RESTART_SAVED ;; esac # this commit had its restart: a signal does not save it again
 echo "$out"
 secs=$(( $(date +%s) - START ))
 [ "$rc" = 3 ] && regate_if_moved "a merge landed during the restart checks" "$@"
@@ -422,7 +539,7 @@ if [ "$rc" = 3 ] && [[ "$skipwhy" == *"uncommitted changes"* ]] && [ "${OMP_REST
   for o in ${opened[@]+"${opened[@]}"}; do [ -n "${o#*:}" ] && notify_to "${o%%:*}" --delete "${o#*:}" >/dev/null; done
   state wait "checkout has another job's uncommitted edit" "$(( $(date +%s) + 60 ))" "" check
   echo "uncommitted changes in the checkout could not be stashed; checking again in 60 s (one retry)"
-  $SLEEP 60
+  $SLEEP 60 9>&-
   exec env OMP_RESTART_DIRTY=1 "$SELF_PATH" "$@"
 fi
 stashnote="$(grep -m1 -E '^STASH (RESTORED|KEPT)' <<<"$out")"
@@ -458,4 +575,4 @@ fi
 if [[ "$stashnote" == "STASH KEPT"* ]]; then
   notify "⚠️ **Uncommitted edit parked:** ${stashnote#STASH KEPT: }. $(fix_words "$(open_fix "restart stash not restored: ${stashnote#STASH KEPT: }")")"
 fi
-exit $rc
+finish $rc

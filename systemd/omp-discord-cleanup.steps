@@ -3,3 +3,5 @@
 # name          timeout every stage command
 archive-purge   900     0     1     /usr/bin/python3 ~/.local/share/omp-discord-bot-live/current/scripts/purge-archive.py --drop-categories --empty-dupes
 stopped-cleanup 1200    0     1     /usr/bin/python3 ~/.local/share/omp-discord-bot-live/current/scripts/stopped-cleanup.py --min-age-hours 24
+# Card ci-config-sync-omp-discord-bot-8-tests: fails when live GitLab CI (ci-config) and .gitlab-ci.yml have different jobs.
+ci-list-check   60      0     1     cd ~/.local/share/omp-discord-bot-live/current && exec ~/.local/share/mise/shims/bun scripts/ci-list-check.ts

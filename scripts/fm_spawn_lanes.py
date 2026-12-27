@@ -1,5 +1,6 @@
 """Pane liveness, live_slots, reservations, lane routing, boat_only_gate, and coord_guard for fm-spawn (P0-3)."""
 import atexit
+import contextlib
 import datetime
 import json
 import os
@@ -92,7 +93,7 @@ def _pane_last_active_ms(c, pane_obj, running_by_id, *, deps):
     rj = running_by_id.get(pane_obj.get("pane_id")) if isinstance(pane_obj, dict) else None
     if isinstance(rj, dict) and rj.get("active"):
         try:
-            best = max(best, int(datetime.fromisoformat(str(rj["active"]).replace("Z", "+00:00")).timestamp() * 1000))
+            best = max(best, int(datetime.datetime.fromisoformat(str(rj["active"]).replace("Z", "+00:00")).timestamp() * 1000))
         except Exception:
             pass
     sp = _call(deps, "panes_mod", panes_mod).session_path(pane_obj) if isinstance(pane_obj, dict) else None
@@ -136,6 +137,39 @@ def dead_tab(tab, all_panes, *, deps):
     whys = [_call(deps, "dead_pane", dead_pane, p) for p in agents]
     return whys[0] if whys and all(whys) else None
 
+@contextlib.contextmanager
+def slot_snapshot(*, deps):
+    """Inside this block every slot count shares one `ps` read and one spawned.jsonl read; an inner block shares the
+    outer one, and nothing is kept after the block. Use it only around counts that need no newer data: under
+    slots_lock (spawned.jsonl is written only under that lock), or for one count (live_lane_counts). Card
+    fm-spawn-drain-ps-lock, 2026-12-27: a drain with 8 waiting rows read both 233 times and held slots.lock 22-39 s of
+    every minute, so each other start waited."""
+    if getattr(deps, "_SNAP", None) is not None:
+        yield
+        return
+    deps._SNAP = {}
+    try:
+        yield
+    finally:
+        deps._SNAP = None
+
+def _snap(key, read, *, deps):
+    """read(), kept for the rest of the open slot_snapshot block; outside a block it reads each time."""
+    snap = getattr(deps, "_SNAP", None)
+    if snap is None:
+        return read()
+    if key not in snap:
+        snap[key] = read()
+    return snap[key]
+
+def spawned_rows(*, deps):
+    """Rows of spawned.jsonl for a slot count (shared inside slot_snapshot: callers must not change them)."""
+    return _snap("spawned", lambda: deps.read_jsonl(deps.SPAWNED), deps=deps)
+
+def slot_worker_panes(*, deps):
+    """_live_worker_panes for a slot count (shared inside slot_snapshot)."""
+    return _snap("workers", lambda: _call(deps, "_live_worker_panes", _live_worker_panes), deps=deps)
+
 def live_slots(stack, all_panes, cards, why=None, *, deps):
     """{card id (or pane id): tab id} for the jobs that hold a slot of `stack` now. One Herdr tab = one job session =
     one slot, also when several cards name it (count with len(set(held.values()))).
@@ -164,7 +198,7 @@ def live_slots(stack, all_panes, cards, why=None, *, deps):
                 why[c["id"]] = "running"
     pane_by_id = {p["pane_id"]: p for p in all_panes if p.get("pane_id")}
     running_by_id = {j.get("id"): j for j in (running.get("jobs") if isinstance(running, dict) else []) or [] if isinstance(j, dict) and j.get("id")}
-    worker_panes = _call(deps, "_live_worker_panes", _live_worker_panes)
+    worker_panes = _call(deps, "slot_worker_panes", slot_worker_panes)
     working_tabs = {tab_of[p["pane_id"]] for p in all_panes if p.get("pane_id") and _call(deps, "pane_working", pane_working, p)}
     busy_tabs = {
         tab_of[p["pane_id"]]
@@ -172,7 +206,7 @@ def live_slots(stack, all_panes, cards, why=None, *, deps):
         if p.get("pane_id") and (_call(deps, "pane_busy", pane_busy, p) or p["pane_id"] in worker_panes)
     }
     now, ledger = deps._now_ms(), deps.ci_ledger()
-    for e in deps.read_jsonl(deps.SPAWNED):  # panes fm-spawn started: a CI wait keeps the slot after R11 unlinks the job
+    for e in _call(deps, "spawned_rows", spawned_rows):  # panes fm-spawn started: a CI wait keeps the slot after R11 unlinks the job
         pane, cid = e.get("pane"), e.get("card")
         if pane not in tab_of or (cid or pane) in held:
             continue
@@ -196,22 +230,26 @@ def live_slots(stack, all_panes, cards, why=None, *, deps):
     return held
 
 def _live_worker_panes(*, deps):
-    """Pane ids currently running a live fm-boat-worker or fm-mac-worker (`ps -eo args`). Never raises."""
+    """Pane ids currently running a live fm-boat-worker or fm-mac-worker (`ps -eo args`). Never raises. A failed `ps`
+    is tried once more: it shows no worker, and one read now serves each slot count of a drain (slot_snapshot)."""
     out = set()
-    try:
-        r = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True, timeout=5)
-        if r.returncode != 0:
-            return out
-        for line in r.stdout.splitlines():
-            if not re.search(r"(^|[\s/])fm-(?:boat|mac)-worker(\s|$)", line):
-                continue
-            m = re.search(r"\s--pane[=\s]+(\S+)", line)
-            if m:
-                pane = m.group(1).strip("'\"")
-                if pane:
-                    out.add(pane)
-    except Exception:
-        pass
+    for _ in range(2):
+        try:
+            r = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True, timeout=5)
+        except Exception:
+            continue
+        if r.returncode == 0:
+            break
+    else:
+        return out
+    for line in r.stdout.splitlines():
+        if not re.search(r"(^|[\s/])fm-(?:boat|mac)-worker(\s|$)", line):
+            continue
+        m = re.search(r"\s--pane[=\s]+(\S+)", line)
+        if m:
+            pane = m.group(1).strip("'\"")
+            if pane:
+                out.add(pane)
     return out
 
 def _pid_alive(pid, *, deps):
@@ -334,7 +372,7 @@ def boat_tabs(*, deps):
     without a Boat Claude model runs on Antigravity, not on the rig's Claude login, so it never fills the rig Claude
     lane ("vertex 24/9" counted Boat jobs as rig Claude jobs and blocked every queued start)."""
     out = set()
-    for e in deps.read_jsonl(deps.SPAWNED):
+    for e in _call(deps, "spawned_rows", spawned_rows):
         if e.get("mode") == "boat":
             out.update(x for x in (e.get("tab"), e.get("pane")) if x)
     return out
@@ -342,7 +380,7 @@ def boat_tabs(*, deps):
 def mac_tabs(*, deps):
     """Tabs and panes of omarchy-mac overflow jobs (spawned.jsonl mode mac)."""
     out = set()
-    for e in deps.read_jsonl(deps.SPAWNED):
+    for e in _call(deps, "spawned_rows", spawned_rows):
         if e.get("mode") == "mac":
             out.update(x for x in (e.get("tab"), e.get("pane")) if x)
     return out
@@ -367,15 +405,16 @@ def lane_split(held, cards, model, conf=None, btabs=None, mtabs=None, *, deps):
 def live_lane_counts(all_panes, cards, res=None, conf=None, *, deps):
     """Global active job counts across all stacks by lane: {"claude": rig_local, "neon": boat, "mac": mac_overflow}."""
     conf = conf or _call(deps, "neon_conf", neon_conf)
-    btabs, mtabs = _call(deps, "boat_tabs", boat_tabs), _call(deps, "mac_tabs", mac_tabs)
-    mod = {c["id"]: c.get("model") for c in cards}
-    stacks = {deps.card_stack(c) for c in cards if c.get("s") == "running"} | {
-        deps.job_stack(e.get("stack")) for e in deps.read_jsonl(deps.SPAWNED) if e.get("stack")
-    }
     tabs_by_lane = {"claude": set(), "neon": set(), "mac": set()}
-    for st in stacks:
-        for k, tab in _call(deps, "live_slots", live_slots, st, all_panes, cards).items():
-            tabs_by_lane[_call(deps, "held_lane", held_lane, k, tab, mod, conf, btabs, mtabs)].add(tab)
+    with _call(deps, "slot_snapshot", slot_snapshot):  # one count for each stack, all from the same reads
+        btabs, mtabs = _call(deps, "boat_tabs", boat_tabs), _call(deps, "mac_tabs", mac_tabs)
+        mod = {c["id"]: c.get("model") for c in cards}
+        stacks = {deps.card_stack(c) for c in cards if c.get("s") == "running"} | {
+            deps.job_stack(e.get("stack")) for e in _call(deps, "spawned_rows", spawned_rows) if e.get("stack")
+        }
+        for st in stacks:
+            for k, tab in _call(deps, "live_slots", live_slots, st, all_panes, cards).items():
+                tabs_by_lane[_call(deps, "held_lane", held_lane, k, tab, mod, conf, btabs, mtabs)].add(tab)
     rs = _call(deps, "reservations", reservations) if res is None else res
     by_id = {c["id"]: c for c in cards}
     counts = {ln: len(tabs_by_lane[ln]) for ln in tabs_by_lane}
@@ -426,11 +465,13 @@ def spill_models(r, by_id, conf, now_ms=None, *, deps):
             pass
     return out
 
-def lane_model(model, boat, cwd, conf=None, *, card=None, card_id=None, task_text="", label="", receipt=None, stack=None, deps):
+def lane_model(model, boat, cwd, conf=None, *, card=None, card_id=None, task_text="", label="", receipt=None, stack=None, boat_only=False, deps):
     """(lane model, start model) for a job (review of card boat-claude-login-bundle). A job counts in the lane it really
     uses: a Boat job without a lane model runs on the sandbox's Antigravity default, so it counts as Neon; a Boat Claude
     model without a Boat route (Boat off, no env, or local-only card) starts on the rig's own model (None, rig Claude
-    lane). A paused Boat Claude lane keeps the model: the lane then has 0 free slots and the job waits (lane_paused)."""
+    lane). A paused Boat Claude lane keeps the model: the lane then has 0 free slots and the job waits (lane_paused).
+    Without a working Claude login on Boat (card boat-claude-login-zero-credentials) a Claude job takes the next open
+    lane model of another provider, else it starts on the rig; a boat-only job keeps the lane and waits."""
     import fm_boat
     conf = conf or _call(deps, "neon_conf", neon_conf)
     # Evaluate local-only rules BEFORE _ENV_CACHE so per-card/task attributes never poison repo->env cache entries.
@@ -449,16 +490,28 @@ def lane_model(model, boat, cwd, conf=None, *, card=None, card_id=None, task_tex
             except ValueError:
                 deps._ENV_CACHE[key] = None
         env = deps._ENV_CACHE[key]
+    def route(m):
+        if not (env and fm_boat.is_claude_model(m) and fm_boat.boat_claude_login_down(deps._now_ms())):
+            return (m if env else None), m
+        import fm_agquota
+        st, now = deps._json(deps.NEON_LANE, {}) or {}, deps._now_ms()
+        models = fm_agquota.lane_models(conf)
+        # A Claude model outside the lane list is an explicit choice: it keeps its model and starts on the rig.
+        other = next((x for x in models if not fm_boat.is_claude_model(x)
+                      and now >= fm_agquota.pause_until(st, fm_agquota.model_group(x))), None) if m in models else None
+        if other:
+            return other, other
+        return (m if boat_only or fm_boat.card_boat_only(card) else None), m
     if _call(deps, "is_neon", is_neon, model, conf):
         # Unified priority: a model whose quota group is paused moves to the active priority model.
         import fm_agquota
         model = fm_agquota.start_model(model, fm_agquota.lane_models(conf), deps._json(deps.NEON_LANE, {}) or {}, deps._now_ms())
-        return (model if env else None), model
+        return route(model)
     if not model and conf.get("neonModel"):
         # Unified model priority across BOTH rig and Boat: Gemini 4 Neon first, then Opus 5.5 (any provider).
         # First element is the lane slot (Boat vs rig); second element is the start model.
-        return (conf["neonModel"] if env else None), conf["neonModel"]
-    return (model if env else None), model
+        return route(conf["neonModel"])
+    return route(model)
 
 def lane_paused(lane, now_ms=None, *, deps):
     """True while the Boat Claude lane is paused by a Claude limit or a login failure, or while every quota group of
@@ -476,11 +529,13 @@ def lane_paused(lane, now_ms=None, *, deps):
 
 def boat_claude_wait(model, now_ms=None, *, deps):
     """Why a Boat start with this lane model would exit at once, else None: a Claude model while the Boat Claude token
-    waits for its refresh (card fix-boat-refresh-wait-phantom-starts). `model` is the lane model: None = a rig start."""
+    waits for its refresh (card fix-boat-refresh-wait-phantom-starts), or Boat has no working Claude login (only a
+    boat-only job still has a Claude lane model then, see lane_model). `model` is the lane model: None = a rig start."""
     import fm_boat
     if not fm_boat.is_claude_model(model):
         return None
-    wait = fm_boat.boat_claude_refresh_wait(deps._now_ms() if now_ms is None else now_ms)
+    now = deps._now_ms() if now_ms is None else now_ms
+    wait = fm_boat.boat_claude_login_down(now) or fm_boat.boat_claude_refresh_wait(now)
     return f"Boat Claude {wait}" if wait else None
 
 # Card fm-spawn-queue-wait-reason: a lane pause reason is free text ("login: ...", "paused until 2026-12-31"). In a card
@@ -500,6 +555,10 @@ def lane_hold(stack, lane, wait=None, paused=False, *, deps):
     import fm_agquota
     import fm_boat
     line = lambda s: " ".join(fm_boat.redact(str(s or "")).split())[:200]
+    if str(wait or "").startswith("Boat Claude login:"):
+        # "login" or "sign-in" in a card note is an fm-autogrind hold (secrets), so the note names no cause.
+        return {"why": line(wait), "note": f"Boat cannot run Claude now; {LANE_PAUSE_OTHER}",
+                "ends": f"Boat can run Claude again and stack {stack} has a free slot"}
     if wait:
         return {"why": line(wait), "note": "Boat Claude waits for its token refresh (running Boat Claude jobs still use the old token)",
                 "ends": f"that wait ends and stack {stack} has a free slot"}
@@ -536,7 +595,7 @@ def row_lane_model(r, conf=None, by_id=None, *, deps):
         r.get("model"), r.get("boat"), r.get("cwd"), conf,
         card=c, card_id=cid, task_text=txt, label=r.get("label") or "",
         receipt=deps._receipt(cid) if cid else None,
-        stack=deps.job_stack(r.get("stack")) if r.get("stack") else None,
+        stack=deps.job_stack(r.get("stack")) if r.get("stack") else None, boat_only=bool(r.get("boatOnly")),
     )[0]
 
 def lane_rows(rows, model, conf=None, by_id=None, *, deps):
@@ -682,10 +741,12 @@ def claim_holder(card, all_panes, cards, *, deps):
     return None
 
 def _moved_panes():
-    """(card, pane) of Mac jobs that went back to the rig (card mac-worker-antigravity-license): their fm-mac-worker
-    starts the replacement itself, so the old pane must not refuse it."""
+    """(card, pane) of Mac jobs that went back to the rig (card mac-worker-antigravity-license) and of Boat jobs that
+    found no Claude login (card boat-claude-login-zero-credentials): their worker starts the replacement itself, so the
+    old pane must not refuse it."""
+    import fm_boat
     import fm_mac
-    return fm_mac.ledger_panes()
+    return fm_mac.ledger_panes() | fm_mac.ledger_panes(fm_boat.LOGIN_MOVED, fm_boat.BOAT_LEDGER)
 
 def card_live_job(card, all_panes, cards, skip_qid=None, *, deps):
     """The live job of a card (pane/tab id or 'starting: <label>'), or None. Card agent-coordination-protocol: one
@@ -859,4 +920,4 @@ def _abort_started_moved(args, tab, pane, p=None, wt_created=False, boat_launche
     print(why, file=sys.stderr)
 
 _PURE_EXPORTS = ('LANE_PAUSE_NOTES', 'LANE_PAUSE_OTHER', '_STALE_PLANNED_QUIET_S', 'NEON_DEFAULTS', 'CLAUDE_ONLY_RE', 'EXIT_MOVED', 'EXIT_DUPLICATE', 'EXIT_CLAIMED', 'EXIT_ARCHIVED', 'EXIT_BOAT_ONLY', 'EXIT_FRESH_CAP', 'EXIT_DISK_LOW', 'FRESH_ATTEMPT_CAP', 'TAGS_LINE')
-_STATEFUL_EXPORTS = ('_job_ctx', 'panes_mod', 'disk_mod', 'pane_pi', 'pane_fg', 'plain_shell', 'dead_pane', 'pane_busy', 'pane_working', '_pane_last_active_ms', '_is_abandoned_planned_pane', 'dead_tab', 'live_slots', '_live_worker_panes', '_pid_alive', 'reservations', 'apply_neon_overrides', 'neon_conf', 'is_neon', 'is_boat_claude', 'lane_of', 'boat_stack_cap', 'neon_cap', 'boat_claude_cap', 'lane_cap', 'boat_tabs', 'mac_tabs', 'held_lane', 'lane_split', 'live_lane_counts', 'neon_eligible', 'spill_models', 'lane_model', 'lane_paused', 'boat_claude_wait', 'lane_hold', 'row_lane_model', 'lane_rows', 'own_ci_slot', '_write_reserved', 'release_slot', '_card_is_done', '_drop_queued', '_cleanup_worktree', 'boat_only_gate', 'coord_mod', 'claim_holder', 'card_live_job', 'coord_guard', 'task_tags', '_release_claims', 'unclaim_if_not_started', '_abort_started_moved')
+_STATEFUL_EXPORTS = ('_job_ctx', 'panes_mod', 'disk_mod', 'pane_pi', 'pane_fg', 'plain_shell', 'dead_pane', 'pane_busy', 'pane_working', '_pane_last_active_ms', '_is_abandoned_planned_pane', 'dead_tab', 'slot_snapshot', 'spawned_rows', 'slot_worker_panes', 'live_slots', '_live_worker_panes', '_pid_alive', 'reservations', 'apply_neon_overrides', 'neon_conf', 'is_neon', 'is_boat_claude', 'lane_of', 'boat_stack_cap', 'neon_cap', 'boat_claude_cap', 'lane_cap', 'boat_tabs', 'mac_tabs', 'held_lane', 'lane_split', 'live_lane_counts', 'neon_eligible', 'spill_models', 'lane_model', 'lane_paused', 'boat_claude_wait', 'lane_hold', 'row_lane_model', 'lane_rows', 'own_ci_slot', '_write_reserved', 'release_slot', '_card_is_done', '_drop_queued', '_cleanup_worktree', 'boat_only_gate', 'coord_mod', 'claim_holder', 'card_live_job', 'coord_guard', 'task_tags', '_release_claims', 'unclaim_if_not_started', '_abort_started_moved')

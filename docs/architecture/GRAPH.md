@@ -5,30 +5,30 @@
 ## Summary
 
 - **Source modules:** 238
-- **Internal dependency edges:** 694
+- **Internal dependency edges:** 696
 - **Circular dependency SCCs:** 0
-- **Files > 500 lines:** 48
+- **Files > 500 lines:** 50
 
 ## Domain Clusters
 
 | Cluster | Modules | Total Lines |
 |---|---:|---:|
 | `src` | 5 | 10773 |
-| `src/ask` | 24 | 7311 |
-| `src/board` | 26 | 9789 |
+| `src/ask` | 24 | 7313 |
+| `src/board` | 26 | 9819 |
 | `src/channels` | 13 | 3528 |
-| `src/core` | 6 | 3984 |
+| `src/core` | 6 | 4123 |
 | `src/format` | 19 | 5477 |
-| `src/jobs` | 25 | 8013 |
+| `src/jobs` | 25 | 8016 |
 | `src/machines` | 9 | 4493 |
 | `src/main` | 11 | 2824 |
 | `src/mirror` | 12 | 3583 |
-| `src/ops` | 16 | 4338 |
-| `src/pfeed` | 10 | 1729 |
+| `src/ops` | 16 | 4465 |
+| `src/pfeed` | 10 | 1732 |
 | `src/providers` | 15 | 2792 |
 | `src/router` | 11 | 3731 |
 | `src/runtime` | 5 | 2051 |
-| `src/security` | 12 | 2608 |
+| `src/security` | 12 | 2620 |
 | `src/skilleval` | 8 | 3625 |
 | `src/voice` | 11 | 2115 |
 
@@ -43,12 +43,12 @@ None (0 strongly connected components of size > 1).
 | `src/config.ts` | 31 | 3 | 584 |
 | `src/format/mention.ts` | 21 | 0 | 57 |
 | `src/core/turbo-log.ts` | 20 | 2 | 825 |
-| `src/security/redact.ts` | 20 | 1 | 73 |
+| `src/security/redact.ts` | 20 | 1 | 83 |
 | `src/ask/ask.ts` | 19 | 5 | 1180 |
 | `src/router/router.ts` | 16 | 5 | 914 |
+| `src/core/redact.ts` | 13 | 1 | 872 |
 | `src/board/needsyou.ts` | 12 | 7 | 1003 |
 | `src/board/masterqueue-types.ts` | 11 | 5 | 315 |
-| `src/core/redact.ts` | 11 | 1 | 733 |
 | `src/security/secrets.ts` | 11 | 1 | 76 |
 | `src/mirror/hostlabel.ts` | 9 | 1 | 73 |
 | `src/core/model-resolver.ts` | 8 | 0 | 632 |
@@ -84,8 +84,8 @@ None (0 strongly connected components of size > 1).
 | `src/mirror/mirror.ts` | 1808 |
 | `src/format/devicecodes.ts` | 1535 |
 | `src/jobs/omp.ts` | 1355 |
+| `src/board/finishedjobs.ts` | 1221 |
 | `src/channels/cleanup.ts` | 1204 |
-| `src/board/finishedjobs.ts` | 1191 |
 | `src/ask/ask.ts` | 1180 |
 | `src/jobs/jobqueue.ts` | 1165 |
 | `src/core/session-store.ts` | 1023 |
@@ -94,6 +94,7 @@ None (0 strongly connected components of size > 1).
 | `src/router/fastroute.ts` | 931 |
 | `src/router/router.ts` | 914 |
 | `src/jobs/sessioncmds.ts` | 897 |
+| `src/core/redact.ts` | 872 |
 | `src/machines/registry.ts` | 871 |
 | `src/voice/voicechat.ts` | 868 |
 | `src/ask/answershadow.ts` | 861 |
@@ -108,7 +109,6 @@ None (0 strongly connected components of size > 1).
 | `src/http.ts` | 750 |
 | `src/board/queued.ts` | 744 |
 | `src/core/effect-runtime.ts` | 743 |
-| `src/core/redact.ts` | 733 |
 | `src/jobs/queue.ts` | 731 |
 | `src/board/masterqueue.ts` | 717 |
 | `src/machines/router.machine.ts` | 694 |
@@ -124,15 +124,17 @@ None (0 strongly connected components of size > 1).
 | `src/skilleval/suite.ts` | 557 |
 | `src/ask/decider.ts` | 548 |
 | `src/format/links.ts` | 546 |
-| `src/security/secretdrop.ts` | 542 |
+| `src/security/secretdrop.ts` | 544 |
 | `src/machines/run-turn.machine.ts` | 538 |
 | `src/main/card-ask.ts` | 534 |
 | `src/ask/askgate.ts` | 523 |
+| `src/ops/ownerntfy.ts` | 503 |
+| `src/jobs/quickreply.ts` | 501 |
 
 ## Python Control Plane (`scripts/` + `kit/bin/`)
 
-- **Python modules (deduped):** 82 (73006 lines)
-- **Internal import edges:** 191 (137 top-level, 54 lazy)
+- **Python modules (deduped):** 83 (73765 lines)
+- **Internal import edges:** 192 (138 top-level, 54 lazy)
 - **Top-level circular dependency SCCs:** 0
 - **Function-local lazy cycle SCCs:** 3
 - **Python files > 500 lines:** 46
@@ -147,13 +149,13 @@ None (0 strongly connected components of size > 1).
 
 | Script | Lines |
 |---|---:|
-| `scripts/fm_boat.py` | 5364 |
+| `scripts/fm_boat.py` | 5452 |
 | `scripts/fm_isolate.py` | 3812 |
 | `scripts/fm_host_gate.py` | 3307 |
 | `kit/bin/fm` | 3163 |
+| `scripts/fm-boat-worker` | 2215 |
 | `scripts/fm_push_broker.py` | 2184 |
 | `scripts/fm_missing_repo.py` | 2176 |
-| `scripts/fm-boat-worker` | 2127 |
 | `kit/bin/fm-stallheal` | 2078 |
 | `scripts/fm-unblock` | 1939 |
 | `kit/bin/fm-autoclear` | 1889 |
@@ -161,4 +163,4 @@ None (0 strongly connected components of size > 1).
 | `kit/bin/fm_prguard.py` | 1751 |
 | `scripts/fm_autogrind_text.py` | 1713 |
 | `scripts/fm_outcomes.py` | 1565 |
-| `scripts/fm-spawn` | 1548 |
+| `scripts/fm-spawn` | 1549 |
