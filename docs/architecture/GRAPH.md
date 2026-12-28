@@ -13,8 +13,8 @@
 
 | Cluster | Modules | Total Lines |
 |---|---:|---:|
-| `src` | 5 | 10759 |
-| `src/ask` | 25 | 7953 |
+| `src` | 5 | 10761 |
+| `src/ask` | 25 | 8033 |
 | `src/board` | 27 | 10170 |
 | `src/channels` | 13 | 3533 |
 | `src/core` | 8 | 4163 |
@@ -42,7 +42,7 @@ None (0 strongly connected components of size > 1).
 |---|---:|---:|---:|
 | `src/config.ts` | 31 | 4 | 589 |
 | `src/format/mention.ts` | 21 | 0 | 57 |
-| `src/ask/ask.ts` | 20 | 7 | 1392 |
+| `src/ask/ask.ts` | 20 | 7 | 1438 |
 | `src/core/turbo-log.ts` | 20 | 2 | 825 |
 | `src/security/redact.ts` | 20 | 1 | 83 |
 | `src/router/router.ts` | 16 | 5 | 917 |
@@ -60,7 +60,7 @@ None (0 strongly connected components of size > 1).
 
 | Module | Fan-Out | Fan-In | Lines |
 |---|---:|---:|---:|
-| `src/main.ts` | 149 | 0 | 9268 |
+| `src/main.ts` | 149 | 0 | 9270 |
 | `src/board/masterqueue-render.ts` | 20 | 1 | 822 |
 | `src/mirror/mirror.ts` | 18 | 3 | 1835 |
 | `src/http.ts` | 15 | 3 | 750 |
@@ -80,10 +80,10 @@ None (0 strongly connected components of size > 1).
 
 | Module | Lines |
 |---|---:|
-| `src/main.ts` | 9268 |
+| `src/main.ts` | 9270 |
 | `src/mirror/mirror.ts` | 1835 |
 | `src/format/devicecodes.ts` | 1535 |
-| `src/ask/ask.ts` | 1392 |
+| `src/ask/ask.ts` | 1438 |
 | `src/jobs/omp.ts` | 1355 |
 | `src/board/finishedjobs.ts` | 1221 |
 | `src/channels/cleanup.ts` | 1204 |
@@ -133,7 +133,7 @@ None (0 strongly connected components of size > 1).
 
 ## Python Control Plane (`scripts/` + `kit/bin/`)
 
-- **Python modules (deduped):** 94 (80882 lines)
+- **Python modules (deduped):** 95 (81322 lines)
 - **Internal import edges:** 268 (200 top-level, 68 lazy)
 - **Top-level circular dependency SCCs:** 0
 - **Function-local lazy cycle SCCs:** 4
@@ -158,10 +158,10 @@ None (0 strongly connected components of size > 1).
 | `scripts/mc_missing_repo.py` | 2292 |
 | `scripts/mc_push_broker.py` | 2187 |
 | `kit/bin/mc-stallheal` | 2108 |
-| `kit/bin/mc-autoclear` | 2032 |
+| `kit/bin/mc-autoclear` | 2037 |
 | `scripts/mc-unblock` | 1941 |
 | `scripts/mc-harness-evals` | 1809 |
 | `scripts/mc_autogrind_text.py` | 1783 |
 | `kit/bin/mc_prguard.py` | 1782 |
+| `scripts/mc_gates.py` | 1648 |
 | `scripts/mc_outcomes.py` | 1568 |
-| `scripts/mc-autogrind` | 1560 |

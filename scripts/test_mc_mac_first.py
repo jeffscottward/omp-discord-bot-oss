@@ -165,7 +165,7 @@ class MacFirst(unittest.TestCase):
         for extra in ((), ("--boat", "off", "--rig-need", "rig files: ~/x")):
             self.cards({"boat": "off", "rigNeed": "rig files"})
             self.assertEqual(self.lane(*extra), "mac")
-        for fields in ({"rigNeed": "GPU", "host": "rig"}, {"rigNeed": "rig files + Playwright tests"},
+        for fields in ({"host": "rig (Cohere Transcribe server)"}, {"rigNeed": "speech-to-text model"}, {"rigNeed": "GPU", "host": "rig"}, {"rigNeed": "rig files + Playwright tests"},
                        {"rigNeed": "rig files", "host": "rig (needs the RTX 4090)"}, {"rigNeed": "rig files: ~/x; both GPUs"}):
             self.cards(fields)
             self.assertNotEqual(self.lane(), "mac", fields)

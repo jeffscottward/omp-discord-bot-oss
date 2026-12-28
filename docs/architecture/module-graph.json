@@ -6,7 +6,7 @@
   "monolithsOver500": [
     {
       "path": "src/main.ts",
-      "lines": 9268
+      "lines": 9270
     },
     {
       "path": "src/mirror/mirror.ts",
@@ -18,7 +18,7 @@
     },
     {
       "path": "src/ask/ask.ts",
-      "lines": 1392
+      "lines": 1438
     },
     {
       "path": "src/jobs/omp.ts",
@@ -208,11 +208,11 @@
   "clusters": {
     "src": {
       "modules": 5,
-      "lines": 10759
+      "lines": 10761
     },
     "src/ask": {
       "modules": 25,
-      "lines": 7953
+      "lines": 8033
     },
     "src/board": {
       "modules": 27,
@@ -296,7 +296,7 @@
       "path": "src/ask/ask.ts",
       "fanIn": 20,
       "fanOut": 7,
-      "lines": 1392
+      "lines": 1438
     },
     {
       "path": "src/core/turbo-log.ts",
@@ -376,7 +376,7 @@
       "path": "src/main.ts",
       "fanOut": 149,
       "fanIn": 0,
-      "lines": 9268
+      "lines": 9270
     },
     {
       "path": "src/board/masterqueue-render.ts",
@@ -497,7 +497,7 @@
     {
       "path": "src/ask/ask-parse.ts",
       "cluster": "src/ask",
-      "lines": 484,
+      "lines": 498,
       "imports": [
         "src/providers/shortage.ts"
       ],
@@ -513,7 +513,7 @@
     {
       "path": "src/ask/ask-repeat.ts",
       "cluster": "src/ask",
-      "lines": 159,
+      "lines": 179,
       "imports": [
         "src/ask/ask-parse.ts",
         "src/ask/card-gate.ts",
@@ -531,7 +531,7 @@
     {
       "path": "src/ask/ask.ts",
       "cluster": "src/ask",
-      "lines": 1392,
+      "lines": 1438,
       "imports": [
         "src/ask/ask-parse.ts",
         "src/ask/ask-repeat.ts",
@@ -2347,7 +2347,7 @@
     {
       "path": "src/main.ts",
       "cluster": "src",
-      "lines": 9268,
+      "lines": 9270,
       "imports": [
         "src/ask/answershadow.ts",
         "src/ask/approvals.ts",
@@ -7684,8 +7684,8 @@
       "scripts",
       "kit/bin"
     ],
-    "moduleCount": 94,
-    "totalLines": 80882,
+    "moduleCount": 95,
+    "totalLines": 81322,
     "edgeCount": 268,
     "topLevelEdgeCount": 200,
     "lazyEdgeCount": 68,
@@ -7749,7 +7749,7 @@
       },
       {
         "path": "kit/bin/mc-autoclear",
-        "lines": 2032
+        "lines": 2037
       },
       {
         "path": "scripts/mc-unblock",
@@ -7766,6 +7766,10 @@
       {
         "path": "kit/bin/mc_prguard.py",
         "lines": 1782
+      },
+      {
+        "path": "scripts/mc_gates.py",
+        "lines": 1648
       },
       {
         "path": "scripts/mc_outcomes.py",
@@ -7786,10 +7790,6 @@
       {
         "path": "scripts/mc-spawn",
         "lines": 1545
-      },
-      {
-        "path": "scripts/mc_gates.py",
-        "lines": 1512
       },
       {
         "path": "kit/bin/mc_orphans.py",
@@ -7832,16 +7832,16 @@
         "lines": 938
       },
       {
+        "path": "scripts/mc_spawn_git.py",
+        "lines": 924
+      },
+      {
         "path": "scripts/tmp-scratch-sweep",
         "lines": 909
       },
       {
         "path": "scripts/mc_autogrind_lanes.py",
         "lines": 907
-      },
-      {
-        "path": "scripts/mc_spawn_git.py",
-        "lines": 900
       },
       {
         "path": "scripts/mc_spawn_workspace.py",
@@ -7865,7 +7865,7 @@
       },
       {
         "path": "scripts/mc_mac_files.py",
-        "lines": 709
+        "lines": 723
       },
       {
         "path": "scripts/mc_mac.py",

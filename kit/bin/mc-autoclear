@@ -593,6 +593,11 @@ def r20(it, acts, now=None, started_s=0.0):
             return []
     if mc_gates.OWNER_ANSWERED.search(note):  # the bot keeps the old text behind his answer: never ask or approve it again
         return []
+    # He parked a card that was in backlog already: only `mc set backlog` writes parkedBy (card menu-park-answer-times).
+    if s == "backlog" and not it.get("parkedBy") and mc_gates.parked_on_a_menu(it):
+        his = {**it, "parkedBy": mc_gates.MENU_PARK}
+        if is_parked(his) and not mc_gates.ran_after_menu_park(his, started_s):
+            return []
     if skip_card(it):
         return [("log", [iid], "R20 owner-gate in note without action/menu (skipped area: log only, not edited)")]
     if _just_created(it, now):

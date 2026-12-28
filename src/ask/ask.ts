@@ -6,13 +6,13 @@ import { join } from "node:path";
 import { Cause, Effect, Exit } from "effect";
 import { atomicWriteJsonEffect, readJsonSafeEffect } from "../core/effect-runtime.ts";
 import { turboError, turboHub, turboLog, turboState, turboWarn, type TurboLogHub } from "../core/turbo-log.ts";
-import { isOpenAnswer, leavesOpen, normQ, REASK_WINDOW_MS, saysNew, type AnsweredQuestion } from "./reask.ts";
+import { isClarification, isOpenAnswer, leavesOpen, normQ, REASK_WINDOW_MS, saysNew, type AnsweredQuestion } from "./reask.ts";
 import {
   ANSWER_ECHO_MS, ASK_PREFIX, ASK_TTL_MS, CLOSED_KEEP_MS, CLOSED_MAX_SETS, COPY_WINDOW_MS, isAutoQuestion, OLD_ASK_TTL_MS, setIdTime,
   type AnswerVia, type AskPointer, type AskQuestion, type AskRelay, type AskSet,
-  type AskStatus, type ClosedSet, type LateKind,
+  type AskStatus, type ClosedSet, type LateKind, type OwnerWord,
 } from "./ask-parse.ts";
-import { answerCard, askedBack, askSignature, cardsOn, closedFields, coversStood, repeatKey, sameAsk, setAnswerCard, staleAuto, type Repeated } from "./ask-repeat.ts";
+import { addWord, answerCard, answerWord, askedBack, askSignature, cardsOn, closedFields, coversStood, repeatKey, sameAsk, setAnswerCard, staleAuto, type Repeated } from "./ask-repeat.ts";
 import { isCardGateQuestion } from "./card-gate.ts";
 import { askedBackSince, hasOwnAnswer, keepsResponses, mayRepeat, respondedHere, responseTime } from "./foldstate.ts";
 
@@ -343,16 +343,58 @@ export class AskStore {
     this.save();
   }
 
-  /** Card autogrind-release-link-cleared: the owner wrote to these menus without answering them (deferred, asked back). */
-  touch(messageIds: (string | null | undefined)[], now = Date.now()): void {
+  /**
+   * Card autogrind-release-link-cleared: the owner wrote to these menus without answering them (deferred, asked back).
+   * `text`: his words, kept in `ownerSaid` ("Park it" leaves a menu open).
+   */
+  touch(messageIds: (string | null | undefined)[], now = Date.now(), text?: string): void {
     const mids = new Set(messageIds.filter((x): x is string => Boolean(x)));
     let hit = false;
     for (const s of [...this.sets.values(), ...this.closed.values()])
       if (this.refersTo(s, mids)) {
         s.ownerAt = now;
+        this.noteWords(s, mids, text, now);
         hit = true;
       }
     if (hit) this.save();
+  }
+
+  /** Index of the question that menu message `messageId` (or a leading part of a long question) belongs to. */
+  private questionAt(s: AskSet | ClosedSet, messageId: string): number | undefined {
+    const byQ = Object.entries(s.messageIds ?? {}).map(([k, v]) => [Number(k), v] as const).sort((a, b) => a[0] - b[0]);
+    const qi = byQ.find(([, v]) => v === messageId)?.[0];
+    if (qi !== undefined || !s.partIds?.includes(messageId)) return qi;
+    // Parts are recorded in order; the question's own id is its last part.
+    const pi = s.partIds.indexOf(messageId);
+    return byQ.find(([, v]) => s.partIds!.indexOf(v) >= pi)?.[0];
+  }
+
+  /**
+   * Card menu-park-answer-times: keep the owner's words `text` when they point at one question: its menu, or the request
+   * of a set with one question. Words about several questions at once are not kept: nobody can tell which card he meant.
+   * A question back ("why is this parked") is no word on the question either. A late tap comes as the number of its option:
+   * its label is kept. `answer`: these words answer the question. True when the words were kept.
+   */
+  private noteWords(s: AskSet | ClosedSet, mids: Set<string>, text: string | undefined, at: number, via?: AnswerVia, answer = false): boolean {
+    if (!text?.trim() || isClarification(text)) return false;
+    const src = s.sourceId ?? s.relay?.messageId;
+    // A menu is a reply to the request or to the menu before it, so main.ts passes both messages: the first menu decides.
+    const menu = [...mids].find((m) => this.everySet().some((x) => this.questionAt(x, m) !== undefined));
+    if (menu !== undefined && this.questionAt(s, menu) === undefined) return false;
+    let qis = [...new Set([...mids].map((m) => this.questionAt(s, m)).filter((i) => i !== undefined))];
+    if (!qis.length && src !== undefined && mids.has(src)) qis = s.questions.map((_q, i) => i);
+    const q = qis.length === 1 ? s.questions[qis[0]!] : undefined;
+    const label = via === "late" && /^\d+$/.test(text) ? q?.options[Number(text) - 1] : undefined;
+    // Words on a question that has its answer already are a comment, also while another question of the set is open.
+    const answers = answer && !(q && s.answers?.[q.id]?.length);
+    const open = isOpenAnswer([label ?? `Other: ${text}`]);
+    if (q) addWord(s, q.id, { at, text: label ?? text, ...(answers ? { answer: true, ...(open ? { open: true } : {}) } : {}) });
+    return Boolean(q);
+  }
+  /** Card menu-park-answer-times: the owner's reply to a menu (also a spoken one, and on a closed menu), words only. */
+  heard(messageId: string, text: string, now = Date.now()): void {
+    const mids = new Set([messageId]);
+    if ([...this.everySet()].map((s) => this.noteWords(s, mids, text, now)).some(Boolean)) this.save();
   }
 
   /** One of these messages is a menu of the set, a leading part of it, the bot answer it hangs on, or its request. */
@@ -503,6 +545,8 @@ export class AskStore {
     delete c.answeredAt;
     delete c.answerVia;
     delete c.answer;
+    // He took his answers back. A reply that was no answer ("Park it") stays his word.
+    if (c.ownerSaid) c.ownerSaid = Object.fromEntries(Object.entries(c.ownerSaid).map(([k, ws]) => [k, ws.filter((w) => !w.answer)]));
     this.closed.set(setId, c);
     this.prune(now, false);
     this.save();
@@ -613,6 +657,7 @@ export class AskStore {
     const wasBack = set.answered === true && askedBack(set, q);
     set.ownerAt = now;
     set.answers[q.id] = picked;
+    addWord(set, q.id, { at: now, text: picked.join("; "), answer: true, ...(isOpenAnswer(picked) ? { open: true } : {}) });
     setAnswerCard(set, q);
     const real = !isOpenAnswer(picked);
     // A real answer ends an earlier ask-back on this question (a later stray comment is no new answer).
@@ -701,13 +746,7 @@ export class AskStore {
   questionForReply(messageId: string, now = Date.now()): string | null {
     this.prune(now);
     for (const s of this.sets.values()) {
-      const byQ = Object.entries(s.messageIds ?? {}).map(([k, v]) => [Number(k), v] as const).sort((a, b) => a[0] - b[0]);
-      let qi = byQ.find(([, v]) => v === messageId)?.[0];
-      if (qi === undefined && s.partIds?.includes(messageId)) {
-        // Parts are recorded in order; the question's own id is its last part.
-        const pi = s.partIds.indexOf(messageId);
-        qi = byQ.find(([, v]) => s.partIds!.indexOf(v) >= pi)?.[0];
-      }
+      const qi = this.questionAt(s, messageId);
       if (qi === undefined) continue;
       const q = s.questions[qi];
       if (!q || s.answers[q.id]?.length) return null;
@@ -883,10 +922,10 @@ export class AskStore {
   /**
    * Owner 2026-10-25 (card answered-clears-needs): ANY owner response to a menu closes it for the boards at once, even
    * when the work is not done: a Discord reply to the menu or to the request it answers (`messageIds`), a ✅ reaction,
-   * a late tap. Closed/expired sets count too (late answers). Only messages that point at the menu count; unrelated
+   * a late tap. Closed/expired sets count too (late answers). `saidAt`: when he wrote it, if that was before now. Only messages that point at the menu count; unrelated
    * text in the same channel does not (one channel holds menus of many topics). Returns the set ids marked.
    */
-  markAnswered(messageIds: (string | null | undefined)[], via: AnswerVia, now = Date.now(), text?: string, reanswered?: string[]): string[] {
+  markAnswered(messageIds: (string | null | undefined)[], via: AnswerVia, now = Date.now(), text?: string, reanswered?: string[], saidAt = now): string[] {
     // Card noreask-clarify: a reply that asks back or defers still clears the boards (Chief owes the next step), but its
     // questions are not "answered" for the no-re-ask filters: the follow-up menu that asks them again must post.
     const asksBack = text !== undefined && leavesOpen(text);
@@ -897,6 +936,8 @@ export class AskStore {
     const visit = (s: AskSet | ClosedSet, open: boolean) => {
       const qmids = Object.entries(s.messageIds ?? {});
       const src = s.sourceId ?? s.relay?.messageId; // card fm-asks-never-in-firstmate (review F6)
+      // A spoken or typed text that the judge matched to an option: answer() stored the option he meant.
+      if (via !== "voice" && via !== "text" && this.noteWords(s, mids, text, saidAt, via, !asksBack && (open || !s.answered))) touched = true;
       const all = src !== undefined && mids.has(src);
       const hit = all ? qmids.map(([k]) => k) : qmids.filter(([, v]) => mids.has(v)).map(([k]) => k);
       if (!hit.length && !all && !this.refersTo(s, mids)) return;
@@ -1031,12 +1072,16 @@ export class AskStore {
       const copyAnswers = structuredClone(answers);
       const c: ClosedSet = { ...closedFields(s), answers: copyAnswers, closedAt: now, reason: "closed", edited: true };
       s.questions.forEach((q, i) => {
-        setAnswerCard(c, q, answerCard(src, src.questions[i]!.id));
+        const from = src.questions[i]!, word = src.ownerSaid?.[from.id]?.some((w) => w.answer) ? null : answerWord(src, from);
+        setAnswerCard(c, q, answerCard(src, from.id));
+        for (const w of [...(word ? [word] : []), ...(src.ownerSaid?.[from.id] ?? [])]) addWord(c, q.id, w);
         const time = responseTime(src, i);
         if (time && copyAnswers[q.id]?.length) (c.responseTimes ??= {})[String(i)] = { at: time.at, copy: true };
       });
+      const auto = "answerVia" in src && src.answerVia === "auto"; // the copy of the bot's answer is no answer of his
       this.applyAnswerTransition(c, {
-        via: "copy",
+        via: auto ? "auto" : "copy",
+        auto,
         now,
         answerText: Object.keys(copyAnswers).length ? undefined : srcAnswerText,
         complete: true,
@@ -1061,11 +1106,11 @@ export class AskStore {
     const src = this.sets.get(setId) ?? this.closed.get(setId);
     // Card autogrind-auto-decider (review): a bot auto-answer never fills another (maybe owner-gated) menu.
     if (!src || ("answerVia" in src && src.answerVia === "auto")) return { closed: [], filled: [], unsent: [] };
-    const given = new Map<string, { answer: string[]; card?: string; at: number }>();
+    const given = new Map<string, { answer: string[]; card?: string; at: number; word: OwnerWord | null }>();
     const ans = ("answers" in src ? src.answers : undefined) ?? {};
     // Card ux-reask-loop-break: an answer that only asks back, defers or complains answers no repeat either.
     for (const [i, q] of src.questions.entries())
-      if (ans[q.id]?.length && !isOpenAnswer(ans[q.id]!)) given.set(repeatKey(q, src.card, src.channelId), { answer: ans[q.id]!, card: answerCard(src, q.id), at: responseTime(src, i)?.at ?? src.answeredAt ?? src.createdAt });
+      if (ans[q.id]?.length && !isOpenAnswer(ans[q.id]!)) given.set(repeatKey(q, src.card, src.channelId), { answer: ans[q.id]!, card: answerCard(src, q.id), at: responseTime(src, i)?.at ?? src.answeredAt ?? src.createdAt, word: answerWord(src, q) });
     if (!given.size) return { closed: [], filled: [], unsent: [] };
     const closed: ClosedSet[] = [];
     const filled: AskSet[] = [];
@@ -1084,6 +1129,7 @@ export class AskStore {
         // Card ask-menu-stands-for-cards: the owner answered for one card; this menu also waits for another.
         if (a && sameAsk(key, a.card, s.card) && coversStood(a.card, s, q.id) && !s.answers[q.id]?.length) {
           s.answers[q.id] = structuredClone(a.answer);
+          if (a.word) addWord(s, q.id, a.word);
           setAnswerCard(s, q, a.card);
           (s.responseTimes ??= {})[String(qi)] = { at: a.at, copy: true };
           hit = true;
@@ -1328,7 +1374,7 @@ export class AskStore {
     // Keep owner-answered sets within REASK_WINDOW_MS (7d) so no-reask-answered and answeredQuestions never drop recent answers.
     const isOwnerAnswered = Boolean(c.answered && !c.cancelled && c.answerVia !== "auto");
     if (isOwnerAnswered && now - (c.answeredAt ?? c.closedAt) < REASK_WINDOW_MS) return true;
-    if (c.cancelled && now - c.closedAt < REASK_WINDOW_MS) return true; // his no (card gate-menu-auto-approve)
+    if ((c.cancelled || c.ownerSaid) && now - c.closedAt < REASK_WINDOW_MS) return true; // his no (card gate-menu-auto-approve)
     // Card needsyou-catch-all-questions: a question that ended without an answer stays traceable for 14 days.
     if (!c.answered && !c.cancelled && now - c.closedAt < UNANSWERED_KEEP_MS) return true;
     return false;

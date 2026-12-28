@@ -90,6 +90,12 @@ export interface AskSet {
   /** Per question index: the owner responded to that question's menu (reply, ✅, text), even without a pick. */
   responded?: Record<string, { at: number; via: AnswerVia }>;
   /**
+   * Card menu-park-answer-times: by question id, the owner's own words on that question (picked labels, typed answers,
+   * replies, late taps) with the time of each, oldest first. A copied answer keeps the time of his answer; the bot's own
+   * answers are never in here. scripts/mc_gates.py reads his park answers from it.
+   */
+  ownerSaid?: Record<string, OwnerWord[]>;
+  /**
    * Card ask-fold-newer-answer-wins: per question index, when the owner gave a response that `responded` does not date: an
    * answer filled from another menu, or a reply that starts or ends an ask-back. Only for comparing two menus: other
    * programs read `responded` as an owner action on this menu. See responseTime (foldstate.ts).
@@ -413,6 +419,12 @@ export class TapBatcher<T> {
   }
 }
 
+/**
+ * One entry of AskSet.ownerSaid. `answer`: it answered the question (else a deferral or a later comment). `open`: that answer
+ * only asks back or defers (isOpenAnswer), so it takes back none of his earlier words.
+ */
+export type OwnerWord = { at: number; text: string; answer?: true; open?: true };
+
 /** A set that is no longer open: kept CLOSED_KEEP_MS for the late-tap label and 🔁 Ask again. */
 export interface ClosedSet {
   setId: string;
@@ -449,6 +461,8 @@ export interface ClosedSet {
   deletedAt?: number;
   /** See AskSet.ownerAt. */
   ownerAt?: number;
+  /** See AskSet.ownerSaid. */
+  ownerSaid?: Record<string, OwnerWord[]>;
   answered?: boolean;
   answeredAt?: number;
   answerVia?: AnswerVia;

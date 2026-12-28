@@ -249,7 +249,7 @@ _ACTIVE_GH_CI_STATES = frozenset({"ready", "ci-pending", "ci-failing"})
 RIG_NEEDS: tuple[tuple[str, re.Pattern], ...] = (
     ("GPU", re.compile(r"\b(?:gpu|cuda|nvidia|vram)\b", re.I)),
     ("desktop", re.compile(r"\b(?:desktop|hyprland|hyprctl|waybar|wayland|omarchy menu|screenshots? of the rig)\b", re.I)),
-    ("audio", re.compile(r"\b(?:audio|pipewire|tts|asr|whisper)\b", re.I)),
+    ("audio", re.compile(r"\b(?:audio|pipewire|tts|asr|whisper|cohere[- ]transcribe|speech[- ]to[- ]text|transcri(?:be|ption) (?:server|model|socket))\b", re.I)),
     ("Herdr", re.compile(r"\bherdr\b", re.I)),
     ("rig systemd units", re.compile(r"\b(?:systemd|systemctl|journalctl)\b|(?<![\w@-])\w[\w@-]*\.(?:service|timer)\b|\b(?:systemd |user |rig )(?:units?|timers?)\b", re.I)),
     ("rig files", re.compile(

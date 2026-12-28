@@ -184,7 +184,10 @@ def task_secret(text: str, negated: re.Pattern | None = None) -> str | None:
                 if _SECRET_DIR.search(path + "/"):
                     return f"{path.replace(HOME, '~', 1)}: a login or browser folder"
                 in_config = os.path.dirname(path) == os.path.join(HOME, ".config")
-                files = [e.path for e in list(os.scandir(path))[:200]] if in_config else []
+                try:
+                    files = [e.path for e in list(os.scandir(path))[:200]] if in_config else []
+                except OSError:  # nobody can tell what is in it
+                    return f"{path.replace(HOME, '~', 1)}: a folder that cannot be read"
             for p in files:
                 try:
                     why = path_reason(p) if os.path.isfile(p) and os.path.getsize(p) > MAX_CONFIG else file_reason(p) if os.path.isfile(p) else None
@@ -439,6 +442,11 @@ def wip_commit(repo: str, worktree: str) -> tuple[str, list[str]]:
         return "", [f"all uncommitted files ({str(getattr(e, 'stderr', '') or e).strip()[:300]})"]
 
 
+def name_list(left: list[str]) -> str:
+    """The first 20 entries for the job's prompt. A line break or bytes that are no UTF-8 in a file name are escaped."""
+    return ", ".join(x if x.isprintable() else ascii(x) for x in left[:20]) + (f" and {len(left) - 20} more" if len(left) > 20 else "")
+
+
 def _wip_commit(worktree: str, base_env: dict) -> tuple[str, list[str]]:
     def git(*a: str, data: str | None = None, env: dict | None = None) -> str:
         return subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", worktree, *a], input=data, capture_output=True, text=True, errors="surrogateescape",
@@ -446,11 +454,16 @@ def _wip_commit(worktree: str, base_env: dict) -> tuple[str, list[str]]:
 
     rows = git("status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames").split("\0")
     paths, left = [], []
+    package = lambda p: os.path.basename(p.rstrip("/")) in SKIP_DIRS  # noqa: E731  the job installs or links these itself
+    ignored = [r[3:] for r in git("status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignored=traditional").split("\0") if r[:2] == "!!"]
     for row in filter(None, rows):
         p, full = row[3:], os.path.join(worktree, row[3:])
-        if row[:2] == "??" and os.path.islink(full):  # links to the packages of the main checkout
+        if row[:2] == "??" and os.path.islink(full):
+            if not package(p):
+                left.append(f"{p} (a new link)")
             continue
-        if not os.path.lexists(full) and row[0] == "A":  # added, then deleted: it is nowhere
+        if not os.path.lexists(full) and row[0] == "A":
+            left.append(f"{p} (added to the index, then deleted)")
             continue
         why = None
         if os.path.isdir(full) and not os.path.islink(full):
@@ -462,8 +475,9 @@ def _wip_commit(worktree: str, base_env: dict) -> tuple[str, list[str]]:
             left.append(f"{p} ({why})")
         else:
             paths.append(p)
+    skipped = [f"{p} (git ignores it)" for p in ignored if not package(p)]
     if not paths:
-        return "", left
+        return "", left + skipped
     with tempfile.TemporaryDirectory() as d:
         env = {"GIT_INDEX_FILE": os.path.join(d, "index"), "GIT_LITERAL_PATHSPECS": "1"}
         git("read-tree", "HEAD", env=env)
@@ -475,8 +489,8 @@ def _wip_commit(worktree: str, base_env: dict) -> tuple[str, list[str]]:
                 left.append(f"{p} ({why})")
         tree = git("write-tree", env=env).strip()
     if tree == git("rev-parse", "HEAD^{tree}").strip():
-        return "", left
-    return git("-c", "user.name=mc-mac-worker", "-c", "user.email=mc-mac-worker@localhost", "commit-tree", tree, "-p", "HEAD", "-m", f"wip: uncommitted files of {worktree}").strip(), left
+        return "", left + skipped
+    return git("-c", "user.name=mc-mac-worker", "-c", "user.email=mc-mac-worker@localhost", "commit-tree", tree, "-p", "HEAD", "-m", f"wip: uncommitted files of {worktree}").strip(), left + skipped
 
 
 # --- the Mac --------------------------------------------------------------------------------------------------------

@@ -5,7 +5,7 @@
  */
 import { isCardGateQuestion } from "./card-gate.ts";
 import { gateText, GENERIC_QUESTION_ID, isOpenAnswer, leavesOpen, normQ, REASK_WINDOW_MS, saysNew, type AnsweredQuestion } from "./reask.ts";
-import { isAutoQuestion, type AskQuestion, type AskSet, type ClosedSet } from "./ask-parse.ts";
+import { isAutoQuestion, type AskQuestion, type AskSet, type ClosedSet, type OwnerWord } from "./ask-parse.ts";
 
 export function repeatKey(q: AskQuestion, card?: string, channelId?: string): string {
   // Card reask-card-gate-cross-card: every owner-gate menu has the id d1, and one job can post them for several cards. Its
@@ -49,7 +49,7 @@ export function askSignature(questions: AskQuestion[]): string {
 }
 
 export function closedFields(s: AskSet): Omit<ClosedSet, "closedAt" | "reason"> {
-  const { setId, channelId, questions, messageIds, createdAt, sourceId, answered, answeredAt, answerVia, answer, status, partIds, answerIds, clarify, pointers, card, answerCards, standsFor, appliedCards, folded, relinked, dropped, applied, relay, ownerAt, responded, responseTimes } = s;
+  const { setId, channelId, questions, messageIds, createdAt, sourceId, answered, answeredAt, answerVia, answer, status, partIds, answerIds, clarify, pointers, card, answerCards, standsFor, appliedCards, folded, relinked, dropped, applied, relay, ownerAt, ownerSaid, responded, responseTimes } = s;
   return {
     setId,
     channelId,
@@ -74,9 +74,29 @@ export function closedFields(s: AskSet): Omit<ClosedSet, "closedAt" | "reason"> 
     ...(applied ? { applied } : {}),
     ...(relay ? { relay } : {}),
     ...(ownerAt ? { ownerAt } : {}),
+    ...(ownerSaid ? { ownerSaid } : {}),
     // `responded` itself stays out: readers of asks.json take it for an answer, also on a menu that closed unanswered.
     ...(responded || responseTimes ? { responseTimes: { ...Object.fromEntries(Object.entries(responded ?? {}).map(([k, r]) => [k, { at: r.at }])), ...responseTimes } } : {}),
   };
+}
+
+const MAX_WORDS = 10;
+const bare = (text: string) => text.trim().replace(/^Other: /, "").trim().slice(0, 4000);
+/** Card menu-park-answer-times: add the owner's words on question `qid`. The same text again only moves its time. */
+export function addWord(s: Pick<AskSet, "ownerSaid">, qid: string, w: OwnerWord): void {
+  const text = bare(w.text); // a reply is noted as it is, and once more as the answer "Other: <text>"
+  if (!text) return;
+  const had = s.ownerSaid?.[qid] ?? [], old = had.find((x) => x.text === text);
+  const next: OwnerWord = { at: Math.max(w.at, old?.at ?? 0), text, ...(w.answer || old?.answer ? { answer: true } : {}), ...(w.open || old?.open ? { open: true } : {}) };
+  s.ownerSaid = { ...s.ownerSaid, [qid]: [...had.filter((x) => x !== old), next].sort((a, b) => a.at - b.at).slice(-MAX_WORDS) };
+}
+/** The owner's words behind the stored answer to `q`, with their own time (a set from before `ownerSaid`: its answer time). */
+export function answerWord(s: AskSet | ClosedSet, q: AskQuestion): OwnerWord | null {
+  const text = bare((s.answers?.[q.id] ?? []).join("; "));
+  if (!text || s.answerVia === "auto") return null;
+  const i = String(s.questions.indexOf(q)); // a closed set keeps only `responseTimes`
+  const responded = s.responseTimes?.[i]?.at ?? ("responded" in s ? s.responded?.[i]?.at : undefined);
+  return s.ownerSaid?.[q.id]?.find((w) => w.text === text) ?? { at: responded ?? s.answeredAt ?? s.ownerAt ?? s.createdAt, text, answer: true, ...(isOpenAnswer(s.answers![q.id]!) ? { open: true } : {}) };
 }
 
 /**

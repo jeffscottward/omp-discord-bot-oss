@@ -278,10 +278,13 @@ class Files(unittest.TestCase):
         self.write(repo + "/tmp.txt", "x")
         git("add", "tmp.txt")
         os.unlink(repo + "/tmp.txt")
+        os.symlink("a.txt", repo + "/link")
+        os.symlink(self.home, repo + "/node_modules")
         before = git("status", "--porcelain")
         sha, left = wip()
         self.assertEqual(git("show", "--format=%s", "--name-status", sha).split("\n")[2:-1], ["M\ta.txt", 'A\t"caf\\351.txt"', "D\tgone.txt", "A\tnew file.txt"])
-        self.assertEqual(sorted(x.split(" ")[0] for x in left), [".env", "notes.txt"])
+        self.assertEqual(sorted(x.split(" ")[0] for x in left), [".env", "link", "notes.txt", "tmp.txt", "x.log"])
+        self.assertEqual(left[-1], "x.log (git ignores it)")
         self.assertEqual(git("status", "--porcelain"), before)
         # a job can point its worktree at its own git settings, which run commands: then no git runs there
         subprocess.run(["git", "init", "-q", self.home + "/evil"], check=True, env=self.env)
@@ -291,6 +294,14 @@ class Files(unittest.TestCase):
 
 
 class TaskText(unittest.TestCase):
+    def test_names_in_the_prompt(self):
+        sys.path.insert(0, HERE)
+        import mc_mac_files as m
+        odd = os.fsdecode(b"caf\xe9.log")
+        self.assertEqual(m.name_list(["é a.log (git ignores it)", odd, "a\nb"]), "é a.log (git ignores it), 'caf\\udce9.log', 'a\\nb'")
+        m.name_list([odd]).encode()
+        self.assertTrue(m.name_list([f"f{i}" for i in range(23)]).endswith("f18, f19 and 3 more"))
+
     def test_rig_commands_that_change_units(self):
         sys.path.insert(0, HERE)
         import mc_mac_files as m
@@ -317,6 +328,20 @@ class TaskText(unittest.TestCase):
             out = subprocess.run([sys.executable, "-c", code, *texts], capture_output=True, text=True, check=True, env={**os.environ, "HOME": td}).stdout
             self.assertEqual(out.splitlines(), ["~/.config/app/a.json: a setting with a key or password"] * 3
                              + ["~/.ssh: a login or browser folder"] + ["None"] * 2)
+
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads every folder")
+    def test_a_config_folder_that_cannot_be_read_stops_no_start(self):
+        with tempfile.TemporaryDirectory() as td:
+            shut = td + "/.config/shut"
+            os.makedirs(shut)
+            os.chmod(shut, 0)
+            code = f"import sys; sys.path.insert(0, {HERE!r}); import mc_mac_files as m; print(m.task_secret('Read ~/.config/shut/'))"
+            try:
+                out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env={**os.environ, "HOME": td})
+            finally:
+                os.chmod(shut, 0o700)
+            self.assertEqual(out.stdout.strip(), "~/.config/shut: a folder that cannot be read", out.stderr[-300:])
 
 
 if __name__ == "__main__":

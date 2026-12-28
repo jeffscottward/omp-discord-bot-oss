@@ -2,8 +2,8 @@
 // Uses a scratch git repo under /tmp, a fake herdr and a fake mc, so no real tab or card changes.
 import { withoutWaitLine } from "../../src/mirror/stackjobs.ts";
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, chmodSync, realpathSync, utimesSync } from "node:fs";
-import { join } from "node:path";
+import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync, readFileSync, existsSync, rmSync, chmodSync, realpathSync, utimesSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { DEFAULT_STACKS } from "../../src/router/router.ts";
 
@@ -2125,6 +2125,28 @@ describe("mc-spawn --cleanup", () => {
     writeFileSync(join(wt, ".photoreal", "model.bin"), "x");
     kept("git-ignored files that may not be rebuildable: .photoreal/");
     rmSync(join(wt, ".photoreal"), { recursive: true });
+
+    // .wrangler: a tree with only the cache store and build files goes, a tree with a local database stays
+    writeFileSync(join(repo, ".git", "info", "exclude"), ".wrangler/\n.open-next/\nnode_modules/\n");
+    const wrangler = join(wt, "web", ".wrangler");
+    for (const f of ["state/v3/cache/miniflare-CacheObject/metadata.sqlite", "tmp/build/x.js", "deploy/config.json"]) {
+      mkdirSync(dirname(join(wrangler, f)), { recursive: true });
+      writeFileSync(join(wrangler, f), "x");
+    }
+    mkdirSync(join(wt, "web", ".open-next"));
+    writeFileSync(join(wt, "web", ".open-next", "worker.js"), "x");
+    expect(daily("--dry-run").out).toContain("DRY would remove:");
+    mkdirSync(join(wt, "web", ".open-next", ".wrangler", "state/v3/d1"), { recursive: true }); // wrangler ran in the build folder
+    writeFileSync(join(wt, "web", ".open-next", ".wrangler", "state/v3/d1/db.sqlite"), "x");
+    kept("git-ignored files that may not be rebuildable: web/.open-next/");
+    rmSync(join(wt, "web", ".open-next"), { recursive: true });
+    mkdirSync(join(wrangler, "state/v3/d1"));
+    writeFileSync(join(wrangler, "state/v3/d1/db.sqlite"), "x");
+    kept("git-ignored files that may not be rebuildable: web/.wrangler/");
+    rmSync(join(wrangler, "state/v3/d1"), { recursive: true });
+    symlinkSync(dir, join(wrangler, "state/v3/r2")); // a link can point at data
+    kept("git-ignored files that may not be rebuildable: web/.wrangler/");
+    rmSync(join(wt, "web"), { recursive: true });
 
     // a build folder is rebuildable only when a rule ignores the folder itself, not when a rule ignores a file in it
     writeFileSync(join(repo, ".git", "info", "exclude"), "node_modules/\nbuild/\n");

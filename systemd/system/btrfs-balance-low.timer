@@ -1,0 +1,9 @@
+# System unit of omarchy-rig (not a user unit: bot-install reads only the parent folder). Card rig-disk-headroom-1228b.
+[Unit]
+Description=Check btrfs unallocated space on / every 3 hours
+
+[Timer]
+OnCalendar=*-*-* 00/3:15:00
+
+[Install]
+WantedBy=timers.target

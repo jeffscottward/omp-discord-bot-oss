@@ -16,6 +16,10 @@ class NamedNeed(unittest.TestCase):
         self.assertEqual(mc_boat.named_rig_need("hyprland keybinds"), "desktop")
         self.assertEqual(mc_boat.named_rig_need("Herdr panes"), "Herdr")
         self.assertEqual(mc_boat.named_rig_need("ssh remotevps"), "RemoteVPS ssh")
+        for t in ("Cohere Transcribe server", "speech-to-text model", "transcription server"):
+            self.assertEqual(mc_boat.named_rig_need(t), "audio", t)
+        for t in ("fix the transcript page", "OpenAI transcription service page"):
+            self.assertIsNone(mc_boat.named_rig_need(t), t)
         self.assertEqual(mc_boat.named_rig_need("Boat fallback: lanes full"), "Boat fallback")
         self.assertEqual(mc_boat.named_rig_need("rig GitLab MR merge/close"), "rig GitLab MR")
         self.assertEqual(mc_boat.named_rig_need("rig GitLab CI: GitHub PR on GitLab-gated repo requires local rig for GitLab CI and merge"), "rig GitLab CI")

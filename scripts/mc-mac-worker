@@ -633,7 +633,7 @@ def add_uncommitted(args: argparse.Namespace, sha: str, branch: str) -> tuple[st
     if not folder or not os.path.isdir(folder):
         return sha, ""
     wip, left = mc_mac_files.wip_commit(args.rig_repo, folder)
-    note = f"Not copied from {folder} on omarchy-rig: {', '.join(left[:20])}." if left else ""
+    note = f"Not copied from {folder} on omarchy-rig: {mc_mac_files.name_list(left)}." if left else ""
     if not wip:
         return sha, note
     args.uncommitted = True

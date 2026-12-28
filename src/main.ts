@@ -2765,6 +2765,8 @@ async function handleAskModal(i: ModalSubmitInteraction): Promise<void> {
 /** Reply to an open menu → answer that question as "✏️ Other" (same effects as the modal). True when consumed. */
 async function answerByReply(msg: Message, target: SendableChannels, replyRef: string, text: string, authorId: string): Promise<boolean> {
   const qid = asks.questionForReply(replyRef);
+  // Card menu-park-answer-times: noteOwnerAnswer saw a spoken reply before its words were known.
+  if (!qid || leavesOpen(text)) asks.heard(replyRef, text, msg.createdTimestamp);
   if (!qid) return false;
   if (leavesOpen(text)) {
     log(`ask: reply to ${qid} asks back or defers; the menu stays open`);
@@ -7742,7 +7744,7 @@ async function noteOwnerAnswer(msg: Message, asOwner: { restored?: boolean; menu
     // Card voice-answer-closes-menu: a clarification, a question back, or a deferral is not an answer; the menu stays
     // open. A voice memo has no text yet: its transcript goes through answerByReply/answerByMatch later.
     if (!msg.content.trim() || leavesOpen(msg.content)) {
-      asks.touch([replyRef]); // no answer, but the owner's latest word on that menu (card autogrind-release-link-cleared)
+      asks.touch([replyRef], Date.now(), msg.content); // no answer, but the owner's latest word on that menu (card autogrind-release-link-cleared)
       log(`ask: reply leaves the menu open (${msg.content.trim() ? "asks back or defers" : "no text yet"})`);
       return;
     }

@@ -44,6 +44,7 @@ beforeEach(() => {
     MC_AUTOGRIND_LAUNCHER: join(dir, "launch"), MC_AUTOGRIND_USAGE: join(dir, "usage.json"),
     MC_SPAWN_MAX_TABS: "30", MC_AUTOGRIND_CONFIG: join(dir, "autogrind.json"), MC_AUTOGRIND_POST_URL: "http://127.0.0.1:9/post",
     MC_AUTOGRIND_REPOS: join(dir, "repos"),
+    MC_DISK_GUARD: "0", // as in mc-spawn.test.ts: the free space of the host decides no test (card menu-park-answer-times)
   };
   writeFileSync(join(dir, "tasks", "a-task.md"),
     "# Task: fix the retry test\nFlow: full\n\n## Goal\nFix it.\n\n## Acceptance check\n- tests pass\n");

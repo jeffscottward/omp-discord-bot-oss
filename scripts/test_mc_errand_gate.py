@@ -290,6 +290,19 @@ answer({"closedAt": T0 * 1000})
 check(at(c, T0 + 60) == ["decisions"], "only the close time is known: it counts")
 answer(OLD, {})
 check(at(c, T0 + 60) == [], "an answer without a time counts as his last word, also next to an older one")
+# Card menu-park-answer-times: each question has its own time, and R20 reads his reply on a card that was in backlog already.
+word = lambda text, s: [{"text": text, "at": s * 1000}]
+two = {"questions": [{"id": "d1", "question": "`txt1`: go on?"}, {"id": "d2", "question": "`other-card`: go on?"}], "answers": {"d1": ["Keep it parked"], "d2": ["Yes"]}}
+answer({**OLD, **two, "ownerAt": (T0 + 900) * 1000, "ownerSaid": {"d1": word("Keep it parked", T0), "d2": word("Yes", T0 + 900)}})
+check(at(c, T0 + 60) == ["decisions"], "a later tap for another card hides no new gate question of this card")
+reply = {"answered": False, "answers": {}, "ownerSaid": {"d1": word("Park it", T0)}}
+bare = {k: v for k, v in c.items() if k != "parkedBy"}
+answer(reply)
+check(at(bare, 0) == at(bare, T0 - 60) == [], "his reply parks a card that was in backlog already: no question")
+check(at(bare, T0 + 60) == ["decisions"], "a job ran after his reply: its gate question is asked")
+check(at({**bare, "autostart": "1"}, 0) == ["decisions"], "a released card gets its question")
+answer({**reply, "ownerSaid": {"d1": word("Park the-other-card", T0)}})
+check(at(bare, 0) == ["decisions"], "he parked another card: this one is asked")
 os.remove(os.path.join(d, "asks.json"))
 check(at(c, T0 + 60) == [], "the bot forgot the menu: the park stays")
 

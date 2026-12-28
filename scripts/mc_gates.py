@@ -1391,18 +1391,43 @@ _PARK_NOTE = re.compile(r"(?i)\bparked\W+(?:(?:by|per|at|for|on|as)\s+)?(?:the\s
                         r"(?:(?:keep|leave|put|move)\s+)?(?:(?:it|this|that|(?:the|this)\s+card)\s+)?" + _PARK_WORD.pattern[4:])
 
 
-def says_park(text):
-    """True when one clause of `text` orders a park or tells of one ("Not now, park it", "Park it, do not retry"). A question,
-    a negation before the park word, a mistake, or a bot decision is none."""
+_ASKS = re.compile(r"(?i)\s*(?:did|do|does|should)\s+(?:i|we|you)\b")  # "Should I park this", without a question mark
+_CARD_ID = r"[a-z0-9]+(?:-[a-z0-9]+)+"
+# "Park it until card-c is done": card-c is not the card to park.
+_PARK_REASON = re.compile(r"(?i)\b(?:until|till|after|before|because|since|while|when|once|if|unless|for|like|as)\b")
+
+
+def _park_clauses(text):
+    """The clauses of `text` that order a park or tell of one ("Not now, park it", "Park it, do not retry"). A question,
+    a negation before the park word, a mistake, or a bot decision is none. A card id is a name: "Start menu-park-times" orders
+    no park, "card-b: park it" is one clause, and "Park card-a and card-b" gives one for each card. What follows the park
+    word as a reason or a time ("until card-c is done") is cut off."""
     if "auto-decided" in str(text) or "🤖" in str(text):
-        return False
+        return []
+    text = re.sub(rf"(?i)(^\s*|[.,;!?|\n]\s*)((?:card\s+)?[`\[]?{_CARD_ID}[`\]]?)(?::|\s+[-–—])\s", r"\1\2 ", str(text or ""))
     # "Do not retry just park it" has two clauses, "Don't just park it" has one.
-    parts = re.split(r"(?i)([.,;:!?|\n]|\s[-–—]+\s|\b(?:and|but|then|so|please)\b|(?<!not )(?<!n't )(?<!n’t )(?<!dont )(?<!never )\bjust\b)", str(text or ""))
+    parts = re.split(r"(?i)([.,;:!?|\n]|\s[-–—]+\s|\b(?:and|but|then|so|please)\b|(?<!not )(?<!n't )(?<!n’t )(?<!dont )(?<!never )\bjust\b)", text)
+    out, more, sep = [], None, ""
     for x, end in zip(parts[::2], [*parts[1::2], ""]):
-        m = _PARK_WORD.search(x)
-        if m and end != "?" and not _NO_PARK.search(x[:m.start()]) and not re.search(r"(?i)\bmistake|\bwrong", x):
-            return True
-    return False
+        # Ids become x of the same length: a park word in a card id is no order.
+        bare = re.sub(rf"(?i)(?<![\w-])(?!re-park(?:ed)?(?![\w-])){_CARD_ID}(?![\w-])", lambda m: "x" * len(m.group(0)), x)
+        m = _PARK_WORD.search(bare)
+        if m and end != "?" and not _ASKS.match(x) and not _NO_PARK.search(bare[:m.start()]) and not re.search(r"(?i)\bmistake|\bwrong", x):
+            out.append(x[:m.end()] + _PARK_REASON.split(x[m.end():])[0])
+            # "Park this and card-b" goes on. "Park it, then card-b" and "Park it until card-b and card-c" do not.
+            card = _PARKS_A_CARD.search(out[-1])
+            more = None if re.search(rf"(?i){_CARD_ID}", x[(card or m).end():]) else bool(card)
+        elif (more or (more is False and sep.lower() == "and")) and end != "?" and re.fullmatch(rf"(?i)\s*(?:card\s+)?[`\[]?{_CARD_ID}[`\]]?\s*", x):
+            out.append(f"park {x.strip()}")
+        elif x.strip():
+            more = None
+        sep = end or ""
+    return out
+
+
+def says_park(text):
+    """True when `text` orders a park or tells of one (_park_clauses)."""
+    return bool(_park_clauses(text))
 
 
 def asks_unreadable(bot_dir=None):
@@ -1418,24 +1443,136 @@ def asks_unreadable(bot_dir=None):
 MENU_PARK = "the owner's answer on a menu of this card"
 
 
+# A question about a card names it so: "[card-id] ...", "🧱 `card-id`: ...", "Card card-id: ...".
+_NAMES_A_CARD = re.compile(rf"^\W*\[[\w-]+\]|`{_CARD_ID}`|\b[Cc]ard\s+{_CARD_ID}")
+# The card that a clause parks: "Park card-b", "keep `card-b` parked", "card-b park it". Any other id in it is a reason or a
+# part of a name: "Park card-a instead of card-b", "Keep parked behind `card-b`", "Park the `card-b` change".
+_PARKS_A_CARD = re.compile(rf"(?i)(?:\b(?:park|keep|leave|put|move)\s+(?:parked\s+)?(?:the\s+)?|^\s*)(?:card\s+)?(?:[`\[]([\w-]+)[`\]]|({_CARD_ID}))(?![\w-])"
+                           r"(?=\W*$|\W*[&+/]|\s+(?:park(?:ed)?|on|in|into|to|now|instead|again|too|also|today|should|must|can|stays?|is|be|not)\b)")
+
+
+def _parks(clause, cid, about, known):
+    """True when park clause `clause` parks card `cid`. `about`: the question is about that card, so words that name no card
+    park it. `known`: lower case card ids of the bot's records. An unknown word is a card when it has two hyphens and is
+    not the start of `cid`: "Park the roll-out" names no card."""
+    m = _PARKS_A_CARD.search(clause)
+    name = (m.group(1) or m.group(2)).lower() if m else ""
+    if name == cid.lower():
+        return True
+    return about and not (name and (m.group(1) or name in known or (
+        name.count("-") > 1 and not cid.lower().startswith(name))))
+
+
+def _sub(x, k, kind=dict):
+    return x[k] if isinstance(x.get(k), kind) else kind()
+
+
+def _bare(text):
+    return text.strip().removeprefix("Other: ").strip()[:4000]  # as addWord in src/ask/ask-repeat.ts stores it
+
+
+def _words(x, q):
+    """[(text, epoch ms or 0 = unknown, kind)] of the owner on question `q` of ask set `x`. `ownerSaid` holds each with its own
+    time (src/ask/ask.ts, card menu-park-answer-times); an answer from before that field has the time of the set. Kinds:
+    "answer" = it answered the question; "open" = that answer only asks back or defers; "reply" = a deferral ("Not now") or a
+    later comment; "replaced" = he answered the question after it."""
+    qid = str(q.get("id"))
+    said = [w for w in _sub(_sub(x, "ownerSaid"), qid, list) if isinstance(w, dict) and w.get("text")]
+    last = max([_num(w, "at") for w in said if w.get("answer") and not w.get("open")], default=0)
+    out = [(str(w["text"]), _num(w, "at"), "replaced" if _num(w, "at") < last
+            else "open" if w.get("open") else "answer" if w.get("answer") else "reply") for w in said]
+    if x.get("answerVia") == "auto" or x.get("cancelled"):
+        return out
+    given = _sub(x, "answers").get(qid)
+    given = [str(v) for v in (given if isinstance(given, list) else [given]) if v]
+    # A tap after a ✅ or a reply on the same menu moves only `ownerAt`; `closedAt` can be hours after the answer.
+    owner, closed = _num(x, "ownerAt"), _num(x, "closedAt")
+    if x.get("ownerSaid") and closed:
+        owner = min(owner, closed)  # an old answer in a set that got new words after it closed
+    old = max(_num(x, "answeredAt"), owner) or closed
+    # The bot dates each picked answer on its own (responseTime in src/ask/foldstate.ts); a later tap on another question moved `ownerAt`.
+    i = next((str(n) for n, z in enumerate(_sub(x, "questions", list)) if z is q), "")
+    picked = next((t for k in ("responseTimes", "responded") if (t := _num(_sub(_sub(x, k), i), "at"))), old)
+    whole = str(x.get("answer") or "") if len(_sub(x, "questions", list)) < 2 else ""
+    known, answer = {w for w, _, _ in out}, _bare("; ".join(given))
+    return [*out, *([(v, picked, "answer") for v in given] if answer not in known else []),
+            *([(whole, old, "answer")] if whole.strip() and _bare(whole) not in known | {answer} else [])]
+
+
+def _norm_question(q):
+    return re.sub(r"[^a-z0-9]+", " ", str(q.get("question") or "").lower()).strip()  # normQ in src/ask/reask.ts
+
+
+def _answered_on(sets, x, q, cid, since, reply=False):
+    """True when the owner answered question `q` of set `x` at `since` or later on a menu of card `cid`. A park is no such answer.
+    The bot can copy an answer later: his own time counts. `reply`: his words on `x` left it open, so these answers count too:
+    without a card in the same channel, on the menu that took over `x` (`folded`) or this question (`standsFor`), and on a menu
+    with other questions still open."""
+    mine, stands = {str(m) for m in _sub(x, "messageIds").values()}, lambda y, z: cid in _sub(_sub(y, "standsFor"), str(z.get("id")), list)
+    for y in sets:
+        if y is x or not (reply or y.get("answered")) or y.get("cancelled") or y.get("answerVia") == "auto":
+            continue
+        took = reply and bool(mine & {str(m) for m in _sub(y, "folded", list)})
+        own, card = y.get("card") == cid, y.get("card")
+        if not own and (not reply or (card and not (took and not x.get("card")))):
+            continue
+        near = own or took or y.get("channelId") == x.get("channelId")
+        asked = [z for z in _sub(y, "questions", list) if isinstance(z, dict)]
+        # The job can replace a menu with a reworded one (closable in src/main/owner-questions.ts): the one question of `x` went
+        # into the only question of `y`, or into the only one that stands for the card.
+        into = [z for z in asked if stands(y, z)] or asked if took and len(_sub(x, "questions", list)) == 1 else []
+        for z in asked:
+            if _sub(y, "clarify").get(str(z.get("id"))):
+                continue
+            # The bot also folds a reworded question with the same id within one card (repeatKey in src/ask/ask-repeat.ts).
+            same = _norm_question(z) == _norm_question(q) or into == [z] or (took and card == x.get("card") and z.get("id") == q.get("id")
+                                                              and not re.fullmatch(r"q\d+_*", str(q.get("id"))))
+            if same and (near or stands(y, z)) \
+                    and any(k == "answer" and at >= since and not says_park(w) for w, at, k in _words(y, z)):
+                return True
+    return False
+
+
 def _menu_parks(it, bot_dir=None):
-    """The answered menus (asks.json sets) of this card on which the owner parked it."""
+    """Epoch ms (0 = unknown) of each park answer or reply of the owner for this card in the bot's records (asks.json)."""
     try:
         with open(os.path.join(_bot_dir(bot_dir), "asks.json"), encoding="utf-8") as f:
             asks = json.load(f)
     except (OSError, ValueError):
         return
-    linked = {str(m) for k in ("asked", "askedQ") for m in (it.get(k) if isinstance(it.get(k), list) else [])}
-    for x in _ask_sets(asks if isinstance(asks, dict) else {}, "closed", "sets"):
-        if x.get("answerVia") == "auto" or not (x.get("card") == it.get("id") or linked & set(_ask_set_ids(x))):
-            continue
-        a = x.get("answers") if isinstance(x.get("answers"), dict) else {}
-        qs = [q for q in x.get("questions") or [] if isinstance(q, dict)]
-        if len(qs) > 1:  # one menu message can ask about five cards: read only the answer about this one
-            whole = re.compile(rf"(?<![\w-]){re.escape(str(it.get('id')))}(?![\w-])")  # "vertex-ui" is not "vertex-ui-pause"
-            a = {q.get("id"): a.get(q.get("id")) for q in qs if whole.search(str(q.get("question")))}
-        if any(says_park(t) for v in [*a.values(), x.get("answer") if len(qs) < 2 else None] for t in (v if isinstance(v, list) else [v]) if t):
-            yield x
+    cid = str(it.get("id"))
+    whole = re.compile(rf"(?i)(?<![\w-]){re.escape(cid)}(?![\w-])")  # "vertex-ui" is not "vertex-ui-pause"
+    linked = {str(m) for k in ("asked", "askedQ") for m in _sub(it, k, list)}
+    sets = _ask_sets(asks if isinstance(asks, dict) else {}, "closed", "sets")
+    stands = lambda x, q: _sub(_sub(x, "standsFor"), str(q.get("id")), list)
+    known = {str(c).lower() for x in sets for c in (x.get("card"), *(c for q in _sub(x, "standsFor") for c in stands(x, {"id": q}))) if c}
+    for x in sets:
+        qs = [q for q in _sub(x, "questions", list) if isinstance(q, dict)]
+        own = x.get("card") == cid
+        # Another card's menu counts by its own messages only: two cards can come from one message of the owner.
+        ids = _ask_set_ids(x) if not x.get("card") else [*_sub(x, "messageIds").values(), *_sub(x, "partIds", list)]
+        link = not own and bool(linked & {str(m) for m in [*ids, *_sub(x, "folded", list)]})
+        for q in qs:
+            text = str(q.get("question") or "")
+            if own:
+                about = len(qs) < 2 or bool(whole.search(text)) or not _NAMES_A_CARD.search(text)
+            elif cid in stands(x, q):  # his answer on the card's own menu wins (ownAnswer in src/ask/ask.ts)
+                about = not _answered_on(sets, x, q, cid, _num(x, "createdAt"))
+            else:
+                about = link and (len(qs) < 2 or bool(whole.search(text))) or text.startswith(f"[{cid}] ")
+            for said, at, kind in _words(x, q):
+                named = cid.lower() in said.lower()
+                if not (named or about) or not (parks := _park_clauses(said)):
+                    continue
+                if about and (kind == "replaced" or (kind == "reply" and at and _answered_on(sets, x, q, cid, at + 1, reply=True))):
+                    continue  # "Not now", then he answered the question, here or when the job asked it again
+                if any(_parks(c, cid, about, known) for c in parks):
+                    yield at
+
+
+def parked_on_a_menu(it, bot_dir=None):
+    """True when the owner parked this card with an answer or a reply on a menu."""
+    return any(True for _ in _menu_parks(it, bot_dir))
 
 
 def ran_after_menu_park(it, started_s, bot_dir=None):
@@ -1444,8 +1581,7 @@ def ran_after_menu_park(it, started_s, bot_dir=None):
     than his answer. An answer without a known time counts as his last word."""
     if it.get("parkedBy") != MENU_PARK or not started_s:
         return False
-    # A tap after a ✅ or a reply on the same menu moves only `ownerAt`; `closedAt` can be hours after the answer.
-    at = [max(_num(x, "answeredAt"), _num(x, "ownerAt")) or _num(x, "closedAt") for x in _menu_parks(it, bot_dir)]
+    at = list(_menu_parks(it, bot_dir))
     return bool(at) and all(0 < t < started_s * 1000 for t in at)
 
 
@@ -1464,7 +1600,7 @@ def owner_parked(it, bot_dir=None):
             return "the note says that the owner parked it"
     # Any park answer holds the card. No later answer ends it here: "Start bar now" or "Retry with backoff" can be about
     # something else. A release moves the card out of backlog, or sets autostart.
-    return MENU_PARK if any(True for _ in _menu_parks(it, bot_dir)) else ""
+    return MENU_PARK if parked_on_a_menu(it, bot_dir) else ""
 
 
 def owner_park(it, bot_dir=None):

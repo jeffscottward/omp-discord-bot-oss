@@ -1,0 +1,12 @@
+# System unit of omarchy-rig (not a user unit: bot-install reads only the parent folder). Card rig-disk-headroom-1228b.
+[Unit]
+Description=Give back root disk space when btrfs unallocated space is low
+ConditionPathIsMountPoint=/
+
+[Service]
+Type=oneshot
+Nice=10
+IOSchedulingClass=idle
+# 6 GiB is the "warn" level of kit/bin/mc_disk.py; it refuses job starts below 3 GiB.
+Environment=BALANCE_ONLY_BELOW_GIB=6
+ExecStart=/usr/local/bin/btrfs-root-balance.sh

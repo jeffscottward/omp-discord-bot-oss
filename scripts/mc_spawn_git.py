@@ -740,7 +740,7 @@ def check_tree(w, all_panes, *, deps):
     return True, f"merged into {base}, clean, idle"
 
 # Git-ignored names an unattended cleanup may delete: rebuildable output and job notes. Any other ignored file (models,
-# media, .env, databases such as .wrangler state) keeps the tree: `git status` alone calls such a tree clean.
+# media, .env, databases such as .wrangler D1 state) keeps the tree: `git status` alone calls such a tree clean.
 REBUILDABLE = frozenset((
     "node_modules", ".venv", "__pycache__", ".next", ".turbo", ".vite", ".vinext", ".vitest-cache", ".husky", ".ruff_cache", ".pytest_cache", ".mypy_cache", ".test-tmp",
     ".omp-status.md", "next-env.d.ts", "uniwind-types.d.ts"))
@@ -748,9 +748,33 @@ REBUILDABLE_SUFFIX = (".tsbuildinfo", ".pyc", ".egg-info")
 
 REBUILDABLE_WHOLE = frozenset(("dist", "build", "coverage"))  # only when all of the folder is ignored, not build/prod.env
 
-def _rebuildable(rel):
+# Parts of a .wrangler folder that Cloudflare's local tools make again: the Cache API store, build files, deploy pointer.
+# Local databases (state/v3/d1, kv, r2, do) are not in the list. An empty cache store alone kept 11 merged trees on
+# 2026-12-28 (card rig-disk-headroom-1228b).
+WRANGLER_CACHE = ("state/v3/cache/", "tmp/", "deploy/")
+
+def _fail(e):
+    raise e
+
+def _wrangler_cache_only(folder):
+    """True when every file of a .wrangler folder is in WRANGLER_CACHE. An unreadable folder raises, which keeps the tree."""
+    if os.path.islink(folder):
+        return False
+    for cur, dirs, files in os.walk(folder, onerror=_fail):
+        links = [d for d in dirs if os.path.islink(os.path.join(cur, d))]
+        for name in files + links:
+            if not os.path.relpath(os.path.join(cur, name), folder).startswith(WRANGLER_CACHE):
+                return False
+    return True
+
+def _rebuildable(rel, tree):
     rel = rel.strip('"')
     parts = rel.rstrip("/").split("/")
+    if rel.endswith("/") and parts[-1] == ".wrangler":
+        return _wrangler_cache_only(os.path.join(tree, rel))
+    if rel.endswith("/") and parts[-1] == ".open-next":  # build output, unless wrangler ran in it
+        return all(_wrangler_cache_only(os.path.join(cur, ".wrangler"))
+                   for cur, dirs, _ in os.walk(os.path.join(tree, rel), onerror=_fail) if ".wrangler" in dirs)
     return (any(p in REBUILDABLE or p.endswith(REBUILDABLE_SUFFIX) for p in parts)
             or (rel.endswith("/") and parts[-1] in REBUILDABLE_WHOLE))
 
@@ -793,7 +817,7 @@ def unattended_keep(w, min_age, cards, *, deps):
     if not cur or cur["branch"] != w.get("branch"):
         return "its checked-out commit is not on the job branch"
     status = _call(deps, "worktree_status", worktree_status, repo, path, "--ignored=matching")  # not `build/` for build/prod.env
-    extra = [l[3:] for l in status.splitlines() if l.startswith("!! ") and not _rebuildable(l[3:])]
+    extra = [l[3:] for l in status.splitlines() if l.startswith("!! ") and not _rebuildable(l[3:], path)]
     if extra:
         return f"git-ignored files that may not be rebuildable: {', '.join(extra[:3])}"
     pid = _process_in(path)

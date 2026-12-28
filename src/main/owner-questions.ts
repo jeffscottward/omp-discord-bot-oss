@@ -307,7 +307,7 @@ export class OwnerQuestions {
     const msg = answeredBy ? await this.d.ownerMessage(answeredBy) : null;
     if (msg) for (const s of asks.openSets().filter((x) => setIds.includes(x.setId))) {
       if (msg.at <= s.createdAt || !(await this.d.answers(msg.text, s))) continue;
-      asks.markAnswered(Object.values(s.messageIds ?? {}), "reply", this.now(), msg.text);
+      asks.markAnswered(Object.values(s.messageIds ?? {}), "reply", this.now(), msg.text, undefined, msg.at);
       answered.add(s.setId);
     }
     const facts = { now: this.now(), cardDestroyed: (id: string) => this.cardDestroyed(id), linkedBy: (s: AskSet) => this.linkedBy(s), ownerAnswered: (s: AskSet) => answered.has(s.setId) };
