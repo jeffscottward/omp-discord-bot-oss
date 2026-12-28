@@ -30,7 +30,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -291,6 +291,25 @@ def named_rig_need(text: str | None) -> str | None:
         if rx.search(t):
             return name
     return None
+
+
+def named_rig_needs(text: str | None) -> list[str]:
+    """Every rig need named in `text` (named_rig_need gives only the first)."""
+    t = _KB_SIZE_UNIT_RE.sub(" ", str(text or ""))
+    return [name for name, rx in RIG_NEEDS if rx.search(t)]
+
+
+def declared_rig_needs(card: dict | None = None, task_text: str = "", rig_need: str | None = None) -> list[str]:
+    """Every text in which the job declares a rig need: the card fields rigNeed, boat ("off (...)") and host ("rig (...)"), the
+    task header `Host: rig (...)`, and `rig_need` (mc-spawn --rig-need)."""
+    c = card if isinstance(card, dict) else {}
+    texts = [rig_need, c.get("rigNeed")]
+    boat, host = str(c.get("boat") or "").strip(), str(c.get("host") or "").strip()
+    texts += [boat[3:]] if boat.lower().startswith("off") else []
+    for val in (host, *(m.group(1).strip().strip("*`") for m in _TASK_HOST_RE.finditer(task_header_lines(task_text)))):
+        texts += [_HOST_RIG_RE.sub("", val, count=1)] if _HOST_RIG_RE.match(val) else []
+    return [t for t in (str(t or "").strip(" ()[].,;:-") for t in texts) if t]
+
 
 def is_boat_fallback_need(text: str | None) -> bool:
     """True for the rig need an automatic rig fallback writes ("Boat fallback: ..."; mc-autogrind, mc-spawn)."""
@@ -1889,7 +1908,7 @@ def rig_kb_need(reason: str | None = None) -> str:
     return r if r and named_rig_need(r) else f"{KB_LOCAL_REASON_PREFIX}"
 
 
-def local_only_reason(
+def local_only_reasons(
     *,
     card: dict | None = None,
     card_id: str | None = None,
@@ -1907,8 +1926,9 @@ def local_only_reason(
     prstate_path: str | None = None,
     gitlab_flag: str | None = None,
     allow_file: str | None = None,
-) -> str | None:
-    """Return a short reason why this job must stay local on the rig (never Boat), or None if Boat-eligible."""
+) -> Iterator[tuple[str, str]]:
+    """Every (kind, short reason) why this job must stay local on the rig (never Boat), the first one first. The kind is for
+    mc_mac: the Mac has ssh access to the rig, so most kinds do not hold there (card mac-takes-file-jobs)."""
     c = card if isinstance(card, dict) else {}
     # Card boat-override-guard: card boat=off / host=rig hold only with a named rig need (card field rigNeed, or text
     # in the boat/host value such as "rig (GPU)"); a bare override is ignored with a warning.
@@ -1970,7 +1990,7 @@ def local_only_reason(
             or ("knowledge-base" if _kb_reason() else None)
         )
         if need:
-            return f"card boat=off (rig need: {need})"
+            yield "need", f"card boat=off (rig need: {need})"
         if warnings is not None:
             warnings.append("card boat=off names no rig need")
     # Card parked-card-trace-autostart (2026-11-26): a follow-up card filed for another host (mc add --host rig, or
@@ -1979,7 +1999,7 @@ def local_only_reason(
     if host and host not in ("boat", "any"):
         hname = host.split()[0].split("(")[0]
         if hname not in ("rig", "omarchy-rig", "local"):
-            return f"card host={hname}"  # another machine (mac, ...): never Boat
+            yield "host", f"card host={hname}"  # another machine (mac, ...): never Boat
         need = (
             card_need
             or named_rig_need(host[len(hname):])
@@ -1990,18 +2010,18 @@ def local_only_reason(
             or ("knowledge-base" if _kb_reason() else None)
         )
         if need:
-            return f"card host={hname} (rig need: {need})"
+            yield "need", f"card host={hname} (rig need: {need})"
         if warnings is not None:
             warnings.append(f"card host={hname} names no rig need")
     # Card boat-skip-bootgate-upstream: bootGate cards wait for an omarchy-rig reboot and verify rig state locally.
     bg = c.get("bootGate")
     if bg is not False and str(bg or "").strip():
-        return "card bootGate"
+        yield "boot", "card bootGate"
     orphan_gl = orphan_gitlab_mr_local_reason(
         card=c, card_id=card_id, task_text=task_text, repo_remote=repo_remote, cwd=cwd
     )
     if orphan_gl:
-        return orphan_gl
+        yield "gitlab", orphan_gl
     orphan_gl_gated = orphan_gitlab_gated_github_pr_local_reason(
         card=c,
         card_id=card_id,
@@ -2014,66 +2034,71 @@ def local_only_reason(
         prstate_path=prstate_path,
     )
     if orphan_gl_gated:
-        return orphan_gl_gated
+        yield "gitlab", orphan_gl_gated
     excl_gl = _excl_gl()
     if excl_gl:
-        return _format_rig_gitlab_excluded_reason(excl_gl)
+        yield "gitlab", _format_rig_gitlab_excluded_reason(excl_gl)
     second_gl = _second_gl()
     if second_gl:
-        return f"GitLab repo {second_gl}: the Boat tunnel serves only the job's own repo (rig need: second rig GitLab repo)"
+        yield "gitlab", f"GitLab repo {second_gl}: the Boat tunnel serves only the job's own repo (rig need: second rig GitLab repo)"
     mc_sync = _mc_sync()
     if mc_sync:
-        return _format_rig_chief_sync_reason(mc_sync)
+        yield "files", _format_rig_chief_sync_reason(mc_sync)
     kb_local = _kb_reason()
     if kb_local:
-        return kb_local
+        yield "kb", kb_local
     # Card boat-only-guard-and-watchdog: the sandbox-limit receipt only picks the rig, which a boat-only card never
     # uses; keeping it would hold the card forever with no new receipt (EGM design review). It retries on Boat instead
     # (mc-autogrind's maxTries bounds the retries).
     fb = None if card_boat_only(c) else boat_fallback_local_reason(card=c, receipt=receipt)
     if fb:
-        return fb
+        yield "boat-limit", fb
     rk = str(risk or c.get("risk") or "").strip().lower()
     if rk in LOCAL_ONLY_RISKS:
-        return f"risk={rk}"
+        yield "risk", f"risk={rk}"
     header = task_header_lines(task_text)
     if header:
         for m in _TASK_RISK_RE.finditer(header):
             trk = m.group(1).strip().lower()
             if trk in LOCAL_ONLY_RISKS:
-                return f"task Risk: {trk}"
+                yield "risk", f"task Risk: {trk}"
     if REMOTEVPS_RE.search(str(c.get("window") or "")):
-        return "card window mentions RemoteVPS"
+        yield "remotevps", "card window mentions RemoteVPS"
     if REMOTEVPS_RE.search(str(card_id or c.get("id") or "")):
-        return "card id mentions RemoteVPS"
+        yield "remotevps", "card id mentions RemoteVPS"
     if REMOTEVPS_RE.search(str(c.get("t") or "")):
-        return "card title mentions RemoteVPS"
+        yield "remotevps", "card title mentions RemoteVPS"
     if REMOTEVPS_RE.search(str(c.get("area") or "")) or REMOTEVPS_RE.search(str(c.get("stack") or "")):
-        return "card area/stack mentions RemoteVPS"
+        yield "remotevps", "card area/stack mentions RemoteVPS"
     if any(REMOTEVPS_RE.search(t) for t in _iter_card_tags(c)):
-        return "card tag mentions RemoteVPS"
+        yield "remotevps", "card tag mentions RemoteVPS"
     if REMOTEVPS_RE.search(str(label or "")):
-        return "label mentions RemoteVPS"
+        yield "remotevps", "label mentions RemoteVPS"
     if header:
         for m in _TASK_DEPLOY_RE.finditer(header):
             val = m.group(1).strip().strip("*`")
             if val and not NO_DEPLOY_RE.match(val) and (REMOTEVPS_RE.search(val) or _DEPLOY_QVPS_SVC_RE.search(val)):
-                return "task Deploy targets RemoteVPS"
+                yield "remotevps", "task Deploy targets RemoteVPS"
         for m in _TASK_HOST_RE.finditer(header):
             if REMOTEVPS_RE.search(m.group(1)):
-                return "task Host targets RemoteVPS"
+                yield "remotevps", "task Host targets RemoteVPS"
         for m in _TASK_TAGS_RE.finditer(header):
             if REMOTEVPS_RE.search(m.group(1)):
-                return "task Tags mentions RemoteVPS"
+                yield "remotevps", "task Tags mentions RemoteVPS"
         for m in _TASK_H1_RE.finditer(header):
             if REMOTEVPS_RE.search(m.group(1)):
-                return "task heading mentions RemoteVPS"
+                yield "remotevps", "task heading mentions RemoteVPS"
     for line in (task_text or "").splitlines():
         if _NEGATED_LINE_RE.match(line):
             continue
         if SSH_REMOTEVPS_RE.search(line):
-            return "task runs ssh to RemoteVPS"
-    return None
+            yield "remotevps", "task runs ssh to RemoteVPS"
+
+
+def local_only_reason(**kw) -> str | None:
+    """Return a short reason why this job must stay local on the rig (never Boat), or None if Boat-eligible.
+    Arguments: local_only_reasons."""
+    return next((why for _, why in local_only_reasons(**kw)), None)
 
 
 def load_env_map(path: str | None = None) -> dict[str, str]:

@@ -259,14 +259,6 @@ with tempfile.TemporaryDirectory() as d:
     edited = commit(repo, "mr.txt", "unreviewed\n", "MR merge (hand edit)")
     ok(git(repo, "rev-parse", edited + "^2") == mr_rev and not R.freshness(repo, mr_rev, edited)[0], "hand-edited MR merge")
 
-    # git cannot read the trees (a treeless clone without its remote): stale
-    _tree = R._tree
-    R._tree = lambda *_: None
-    try:
-        ok(not R.freshness(repo, mr_rev, edited)[0], "unreadable trees")
-    finally:
-        R._tree = _tree
-
     # a side branch on the reviewed work that adds and reverts a commit: equal trees, unreviewed commits: stale
     mr_branch("mr/back", mr_rev)
     commit(repo, "back.txt", "unreviewed\n", "side add")
@@ -389,6 +381,82 @@ with tempfile.TemporaryDirectory() as d:
     finally:
         R.CAP = _cap
 
+    # card review-gate-git-failure-fails-closed: whichever git call fails, there is no fresh answer
+    git(repo, "checkout", "-q", "-b", "gf/rebased", "main")
+    git(repo, "cherry-pick", ext_rev)
+    gf_rebased = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "-b", "gf/squashed", "main")
+    git(repo, "merge", "-q", "--squash", reviewed); git(repo, "commit", "-q", "-m", "squashed job")
+    gf_squashed = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "main"); commit(repo, "m6.txt", "main 6\n", "main work 6")
+    git(repo, "checkout", "-q", "gf/squashed"); git(repo, "merge", "-q", "--no-edit", "main")
+    gf_squashed_merged = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "ws/side"); git(repo, "checkout", "-q", "-b", "gf/side", rv)
+    git(repo, "merge", "-q", "--no-ff", "--no-edit", "ws/side")
+    gf_side = git(repo, "rev-parse", "HEAD")
+
+    _run, _cap, seen = subprocess.run, R.CAP, set()
+
+    def fail_call(at, rev, head, code=128):
+        """freshness() with git call number `at` ending with `code` (0 = none): (answer or GitError, the subcommands it ran)."""
+        ran = []
+
+        def run(cmd, **kw):
+            ran.append(" ".join(cmd[3:5]))
+            if len(ran) == at:
+                return subprocess.CompletedProcess(cmd, code, "", "fatal: simulated")
+            return _run(cmd, **kw)
+        subprocess.run = run
+        try:
+            return R.freshness(repo, rev, head), ran
+        except R.GitError as e:
+            return e, ran
+        finally:
+            subprocess.run = _run
+
+    R.CAP = 3  # keeps the number of calls small
+    try:
+        for label, rev, head, want in (("unreviewed commit", ext_rev, ext_head, False),
+                                       ("side branch merge", rv, gf_side, False),
+                                       ("MR merge", mr_rev, mr_head, True), ("rebase", ext_rev, gf_rebased, True),
+                                       ("squash and merge of main", reviewed, gf_squashed_merged, True)):
+            res, ran = fail_call(0, rev, head)
+            ok(isinstance(res, tuple) and res[0] == want, (label, "git works", res))
+            seen.update(c.split()[0] for c in ran)
+            for at, sub in enumerate(ran, 1):
+                has_no = sub.split()[0] in ("merge-base", "merge-tree")  # exit 1 is their "no"
+                for code in (128, -11 if has_no else 1):  # -11: git crashed
+                    res, _ = fail_call(at, rev, head, code)
+                    ok(isinstance(res, R.GitError) and f"git {sub}" in str(res)
+                       and f"exit {code}: fatal: simulated" in str(res), (label, at, sub, code, res))
+    finally:
+        R.CAP = _cap
+    ok(seen == {"rev-parse", "rev-list", "merge-base", "merge-tree", "diff-tree", "patch-id"}, ("all kinds", seen))
+
+    # the same with real damage: a checkout that lost the tree objects of both commits
+    hurt = os.path.join(d, "hurt")
+    subprocess.run(["git", "init", "-q", "-b", "main", hurt], check=True, env=ENV)
+    hurt_rev = commit(hurt, "a.txt", "reviewed\n")
+    hurt_head = commit(hurt, "a.txt", "unreviewed\n")
+    for t in (git(hurt, "rev-parse", c + "^{tree}") for c in (hurt_rev, hurt_head)):
+        os.unlink(os.path.join(hurt, ".git", "objects", t[:2], t[2:]))
+    try:
+        ok(False, ("lost tree objects", R.freshness(hurt, hurt_rev, hurt_head)))
+    except R.GitError as e:
+        ok(hurt_head in str(e), ("the text names the unread commit", str(e)))
+
+    # exit code 1 is git's normal "no", not a failure: unrelated histories, and a merge with a conflict fix
+    git(repo, "checkout", "-q", "--orphan", "gf/orphan"); git(repo, "commit", "-q", "-m", "unrelated")
+    f, why = R.freshness(repo, ext_rev, git(repo, "rev-parse", "HEAD"))
+    ok(not f and "share no history" in why, ("unrelated histories", why))
+    git(repo, "checkout", "-q", "-b", "gf/theirs", "main"); commit(repo, "clash.txt", "theirs\n")
+    git(repo, "checkout", "-q", "-b", "gf/ours", "main"); clash_rev = commit(repo, "clash.txt", "ours\n")
+    subprocess.run(["git", "-C", repo, "merge", "-q", "gf/theirs"], capture_output=True, env=ENV)  # conflict
+    open(os.path.join(repo, "clash.txt"), "w").write("both\n")
+    git(repo, "commit", "-qam", "merge with a conflict fix")
+    f, why = R.freshness(repo, clash_rev, git(repo, "rev-parse", "HEAD"))
+    ok(not f and "changes of its own" in why, ("conflict fix", why))
+
     # ---------- receipt_gate ----------
     git(repo, "checkout", "-q", "ws/job")  # HEAD = `after` (one unreviewed commit)
     ref, w = R.receipt_gate(["commit x", "CI green"], repo)
@@ -419,11 +487,11 @@ with tempfile.TemporaryDirectory() as d:
             "OMP_BOT_HEALTH_URL": "http://127.0.0.1:1/health"}
     fenv.pop("MC_REVIEW_GATE", None)
 
-    def receipt(card, *ev, env=None):
+    def receipt(card, *ev, env=None, cwd=repo):
         args = [sys.executable, mc, "receipt", card, "done", "work done", "--verified", "tests", "--decisions-none"]
         for e in ev:
             args += ["--evidence", e]
-        return subprocess.run(args, capture_output=True, text=True, cwd=repo, env=env or fenv, timeout=60)
+        return subprocess.run(args, capture_output=True, text=True, cwd=cwd, env=env or fenv, timeout=60)
 
     def written(card):
         return os.path.exists(os.path.join(mcdir, "receipts", f"{card}.json"))
@@ -443,6 +511,41 @@ with tempfile.TemporaryDirectory() as d:
     os.symlink(sys.executable, os.path.join(nogit, "python3"))
     r = receipt("full-card", "CI green", f"Agent review: {after}", env={**fenv, "PATH": nogit})
     ok(r.returncode != 0 and "MC_REVIEW_GATE=0" in r.stderr, ("checker error refuses", r.stderr[-300:]))
+    os.unlink(os.path.join(mcdir, "receipts", "full-card.json"))
+    # card review-gate-git-failure-fails-closed: a damaged checkout refuses, and the text names the git command
+    r = receipt("full-card", "CI green", f"Agent review: {hurt_rev}", cwd=hurt)
+    ok(r.returncode != 0 and "git rev-parse" in r.stderr and "differs" not in r.stderr, ("lost trees", r.stderr))
+    os.unlink(os.path.join(hurt, ".git", "objects", hurt_head[:2], hurt_head[2:]))
+    r = receipt("full-card", "CI green", f"Agent review: {hurt_rev}", cwd=hurt)
+    ok(r.returncode != 0 and "HEAD^{commit}` exit 128" in r.stderr, ("lost HEAD commit", r.stderr))
+    open(os.path.join(hurt, ".git", "HEAD"), "w").close()  # git now says "not a git repository"
+    os.makedirs(os.path.join(hurt, "sub"))
+    r = receipt("full-card", "CI green", f"Agent review: {hurt_rev}", cwd=os.path.join(hurt, "sub"))
+    ok(r.returncode != 0 and "--show-toplevel" in r.stderr, ("damaged .git", r.stderr))
+    crash = os.path.join(d, "crash")
+    os.makedirs(crash)
+    open(os.path.join(crash, "git"), "w").write("#!/bin/sh\nkill -KILL $$\n")  # no core file
+    os.chmod(os.path.join(crash, "git"), 0o755)
+    r = receipt("full-card", "CI green", f"Agent review: {reviewed}",
+                env={**fenv, "PATH": crash + os.pathsep + os.environ["PATH"]})
+    ok(r.returncode != 0 and "--show-toplevel" in r.stderr, ("git crashes", r.stderr))
+    ok(not written("full-card"), "no receipt from a damaged checkout")
+    r = receipt("full-card", "CI green", f"Agent review: {hurt_rev}", cwd=mcdir,
+                env={**fenv, "GIT_DIR": os.path.join(hurt, ".git")})
+    ok(r.returncode != 0 and "--show-toplevel" in r.stderr, ("damaged GIT_DIR", r.stderr))
+    _lstat = os.lstat
+
+    def no_access(path, *a, **kw):
+        if str(path).endswith(".git"):
+            raise PermissionError(13, "Permission denied", path)
+        return _lstat(path, *a, **kw)
+    os.lstat = no_access
+    try:
+        ok(False, ("a folder that cannot be searched", R._has_git_entry(mcdir)))
+    except PermissionError:
+        ok(True)
+    finally:
+        os.lstat = _lstat
     r = receipt("short-card", "grep ok")
     ok(r.returncode == 0 and written("short-card"), ("short flow untouched", r.stderr))
 

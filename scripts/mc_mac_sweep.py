@@ -8,8 +8,8 @@ the broker token) and the clone stay in /tmp, which is memory there.
 Each folder of a job has a file `owner`: "<pid> <start time> <work folder> <card>".
 - Owner or omp alive: a live job. Nothing of it is touched. (omp can work on after its script was killed.)
 - Both gone: its left-over processes stop and its folders go away. Work that is not on the rig (open files, commits of
-  each branch, stashes) is first pushed to the branch <branch>-rescue-<time>; when that fails, the clone stays for the
-  next try. It also stays when the sweeping run has no broker token (MC_MAC_SCRUB): then nothing can look for the token in it.
+  each branch, stashes) is first pushed to the branch <branch>-rescue-<time>, and changed copies of rig files that were
+  not sent (`rig-get`, mc_mac_files.py) go to a folder on the rig; when that fails, the clone stays for the next try. It also stays when the sweeping run has no broker token (MC_MAC_SCRUB): then nothing can look for the token in it.
   A new run of the same card reads in its task file where that work is.
 - A folder with a file `kept`: the job left it on purpose, because it could not push its work. It stays.
 Anything without `owner` (stray files; folders of an older worker) goes away when no process uses it, it did not
@@ -35,6 +35,7 @@ import time
 
 GRACE_S = 600
 GIT_TIMEOUT_S = 120
+FILES_TIMEOUT_S = 240  # the whole sweep gets 300 s
 GOING = ".swept-"  # a folder gets this prefix before it is removed, so a removal that breaks off is only finished later
 LOCK = ".sweep.lock"
 REPORT = os.path.join(os.path.dirname(os.path.realpath(__file__)), "report.py")  # mc_mac_report.py, sent with this file
@@ -202,6 +203,8 @@ def save_work(work: str, card: str) -> bool:
             git("commit", "-q", "-m", "wip: unfinished files of a killed Mac run")
 
     try:
+        if os.path.exists(os.path.join(work, "empty")):
+            return save_start_folder(work, card)
         for lock in (n for pat in ("*.lock", "refs/**/*.lock") for n in glob.glob(os.path.join(repo, ".git", pat), recursive=True)):
             os.remove(lock)  # of a git that was killed too
         # Same rules as at the end of a run: with an accepted receipt the left-over files are unimportant.
@@ -249,10 +252,51 @@ def save_work(work: str, card: str) -> bool:
         say(f"WARN: {work} stays: its work could not be saved ({' '.join(str(why).split())[-200:]})")
         return False
     if saved:
-        tell_own_job(card, saved)
+        tell_own_job(card, saved_note(saved))
     if lost:
         say(f"WARN: {work} stays: {lost[0]} has work that is not on the rig")
     return not lost
+
+
+def save_start_folder(work: str, card: str) -> bool:
+    """`save_work` for a job without a repo: its origin was a repo for the time of the run, so its files go with the rig files."""
+    repo = os.path.join(work, "repo")
+    if os.path.exists(os.path.join(work, "receipt")):
+        return True
+    names = subprocess.run(["git", "-C", repo, "ls-files", "-z", "--cached", "--others"], check=True, capture_output=True,
+                           timeout=GIT_TIMEOUT_S).stdout
+    subprocess.run([sys.executable, REPORT, "--scrub-files"], cwd=repo, input=names, check=True, timeout=GIT_TIMEOUT_S)
+    if not save_rig_files(work, card, "--start", repo):
+        return False
+    if lost := next((c for c in checkouts_in(repo) if c != repo and unsaved(c)), None):
+        say(f"WARN: {work} stays: {lost} has work that is not on the rig")
+        return False
+    if subprocess.run(["git", "-C", repo, "rev-list", "-1", "--all", "--not", "HEAD", "--remotes", "--glob=refs/mc-mac/*"], check=True,
+                      capture_output=True, timeout=GIT_TIMEOUT_S).stdout:
+        say(f"WARN: {work} stays: a stash or another branch in it has work that is not on the rig")
+        return False
+    return True
+
+
+def save_rig_files(work: str, card: str, *start: str) -> bool:
+    """Send changed copies of rig files, as the end of a run does. True: nothing is lost when the folder goes away."""
+    copies = os.path.join(work, "rig")
+    if not start and not os.path.isdir(copies):
+        return True
+    try:
+        env = {**os.environ, "TMPDIR": "/dev/shm"} if os.access("/dev/shm", os.W_OK) else None  # /tmp can be full
+        to = subprocess.run(["bash", os.path.join(work, "save-rig-files"), *start], check=True, stdin=subprocess.DEVNULL, env=env,
+                            capture_output=True, text=True, errors="replace", timeout=FILES_TIMEOUT_S).stdout.strip()
+        shutil.rmtree(copies)  # when the clone stays, the next sweep does not send them again
+    except (OSError, subprocess.SubprocessError) as e:
+        why = getattr(e, "stderr", None) or repr(e)
+        say(f"WARN: {work} stays: its changed rig files could not be saved ({' '.join(str(why).split())[-200:]})")
+        return False
+    if to:
+        say(f"saved files={to} card={card}")  # mc-mac-worker puts this on the card and in its ledger
+        tell_own_job(card, f"\n\n## Rig files of a killed run\nAn earlier run of this job was killed. The rig files that it changed "
+                           f"and did not send are below {to} on omarchy-rig, with their full paths. Compare before you use them.\n")
+    return True
 
 
 def saved_note(refs: list[str]) -> str:
@@ -262,13 +306,13 @@ def saved_note(refs: list[str]) -> str:
             + "".join(f"- `git fetch origin {r}`, then `git log -p -m refs/mc-mac/start..FETCH_HEAD`\n" for r in refs))
 
 
-def tell_own_job(card: str, refs: list[str]) -> None:
+def tell_own_job(card: str, text: str) -> None:
     """The run that sweeps can be the next try of the same card: its agent then goes on from the saved work."""
     here = os.path.dirname(os.path.realpath(__file__))
     own = owner_of(here)
     if own and own.card == card != "-":
         with contextlib.suppress(OSError), open(os.path.join(here, "task.md"), "a", encoding="utf-8") as f:
-            f.write(saved_note(refs))
+            f.write(text)
 
 
 def remove(path: str) -> None:
@@ -315,7 +359,8 @@ def sweep(root: str) -> list[str]:
                     return
                 # The end of a run also takes the token out of its session log; a killed run did not get there.
                 subprocess.run([sys.executable, REPORT, "--scrub-session", os.path.basename(path)], timeout=GIT_TIMEOUT_S)
-            if not clone or save_work(path, card):
+            # Both are tried: a problem with one does not hold back the other.
+            if not clone or all([save_rig_files(path, card), save_work(path, card)]):
                 remove(path)
                 gone.append(os.path.basename(path))
         except (OSError, subprocess.SubprocessError) as e:

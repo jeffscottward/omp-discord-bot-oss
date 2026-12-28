@@ -6,6 +6,7 @@ Sources (nothing is started, stopped or changed):
 - OMP session files: only the title line and the task-file paths named in the first
   user message (the prompt text itself is not copied).
 - `systemctl --user show/list-timers` on this machine (host label MC_HOST_LABEL).
+- `systemctl [--user] show` for the units that cards name in `job`, also when no group lists them (tagged_units).
 - Optional peer host (MC_PEER_HOST, MC_PEER_SSH): `ssh <peer> systemctl show/list-timers` (system units), cached 2 min.
 Settings: ~/.config/omp-discord/kit.env (see kit/kit.env.example).
 Run by mc-running.timer every 30 s. No secrets, no account data, no log lines.
@@ -237,7 +238,7 @@ LINKS = {
     **dict(_pairs(os.environ.get("MC_SERVICE_LINKS"))),
 }
 VPS_LINK = os.environ.get("MC_PEER_LINK") or None  # link for every peer host row
-PROPS = "Id,Description,ActiveState,SubState,Result,LoadState,UnitFileState,ExecMainStartTimestamp,ExecMainExitTimestamp,ExecMainStatus,TriggeredBy,Triggers,ActiveEnterTimestamp"
+PROPS = "Id,Description,ActiveState,SubState,Result,LoadState,UnitFileState,ExecMainStartTimestamp,ExecMainExitTimestamp,ExecMainStatus,TriggeredBy,Triggers,ActiveEnterTimestamp,Type"
 GLYPH = re.compile(r"[\u2800-\u28ff\ue000-\uf8ff\U000f0000-\U000ffffd\U00100000-\U0010fffd]")
 
 
@@ -1022,7 +1023,7 @@ def services(prefix_cmd, listing_globs, pattern, host, groups=None):
             "unit": unit, "host": host, "desc": safe_desc(s.get("Description") or row.get("desc") or unit, unit),
             "state": classify(s, has_timer) if s else "unknown",
             "active": s.get("ActiveState"), "sub": s.get("SubState"), "result": s.get("Result"),
-            "enabled": s.get("UnitFileState") or None,
+            "enabled": s.get("UnitFileState") or None, "type": s.get("Type") or None,
             "lastStart": ts_iso(s.get("ExecMainStartTimestamp")) or row.get("lastTrigger"),
             "lastExit": ts_iso(s.get("ExecMainExitTimestamp")), "exitStatus": s.get("ExecMainStatus"),
             "since": ts_iso(s.get("ActiveEnterTimestamp")),
@@ -1039,6 +1040,114 @@ def services(prefix_cmd, listing_globs, pattern, host, groups=None):
         out_rows.append(r)
     out_rows.sort(key=lambda r: (r["group"], r["unit"]))
     return out_rows
+
+
+# Names that systemctl accepts: one refused name (a template "x@.service", more than 255 characters) fails the whole call.
+UNIT_TAG = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_@.:\\-]{0,200}(?<!@)\.(?:service|timer)")
+UNIT_RANK = {"running": 2, "off": 0, "missing": 0, "unknown": 0}  # any other known state ranks 1; the higher row stays
+UNIT_KEEP_S = 600  # how long the last row of a unit stays when systemctl does not answer
+
+
+def tagged_unit_names(items):
+    """Unit names (no suffix, case kept) in the `job` tags of cards that are not finished; tags of the peer host are left out."""
+    out = set()
+    for it in items:
+        if it.get("s") in ("done", "destroyed", "dropped"):
+            continue
+        for t in mc_gates.split_job_tags(it.get("job"))[1]:
+            host = unit_base(t)[0]
+            name = t.split(":", 1)[1] if host else t
+            if host in (None, LOCAL_HOST.lower()) and UNIT_TAG.fullmatch(name):
+                out.add(re.sub(r"\.(service|timer)$", "", name))
+    return sorted(out)
+
+
+def live_units(names, scope):
+    """{lower-case name: row} for the units that run now or wait for their timer. scope: "user" or "system" manager.
+    None = systemctl gave no usable answer (not the same as "no such unit is live")."""
+    units = [n + ext for n in names for ext in (".service", ".timer")]
+    rc, out = run(["systemctl"] + (["--user"] if scope == "user" else []) +
+                  ["show", "--timestamp=unix", "-p", PROPS + ",NextElapseUSecRealtime", "--"] + units, 10)
+    shows = parse_show(out)
+    if rc or len(shows) != len(units) or not all(s.get("ActiveState") for s in shows):
+        return None
+    rows = {}
+    for i, name in enumerate(names):
+        s, t = shows[2 * i], shows[2 * i + 1]  # systemctl answers in the order of the names, also for an alias
+        timer_on = t.get("ActiveState") == "active" and t.get("SubState") != "elapsed"  # elapsed: it never starts again
+        # Starting, stopping and auto-restart are still work, also after a failed run ("failed" is an ActiveState of its own).
+        a = s.get("ActiveState")
+        runs = a in ("activating", "deactivating", "reloading", "refreshing") or (a == "active" and s.get("SubState") != "exited")
+        # SubState "running" of a timer: the unit that it starts (maybe with another name) runs now.
+        state = "running" if runs or (timer_on and t.get("SubState") == "running") else "waiting" if timer_on else None
+        if not state:
+            continue
+        unit = name + ".service"
+        rows[name.lower()] = {
+            "unit": unit, "host": LOCAL_HOST, "desc": safe_desc(s.get("Description") or unit, unit), "state": state,
+            "active": s.get("ActiveState"), "sub": s.get("SubState"), "result": s.get("Result"),
+            "enabled": s.get("UnitFileState") or None, "type": s.get("Type") or None,
+            "lastStart": ts_iso(s.get("ExecMainStartTimestamp")), "lastExit": ts_iso(s.get("ExecMainExitTimestamp")),
+            "exitStatus": s.get("ExecMainStatus"), "since": ts_iso(s.get("ActiveEnterTimestamp")),
+            "timer": name + ".timer" if timer_on else None, "timerEnabled": t.get("UnitFileState") if timer_on else None,
+            "next": ts_iso(t.get("NextElapseUSecRealtime")) if timer_on else None,
+            "logs": ("journalctl --user -u " if scope == "user" else "journalctl -u ") + name, "link": LINKS.get(unit),
+            "group": next((g for g, rx in RIG_GROUPS if re.search(rx, unit)), "Other"), "scope": scope, "seen": now_iso(),
+        }
+    return rows
+
+
+def dicts(obj, key):
+    """The dict entries of the list obj[key]; [] for any other shape. A damaged file must not stop running.json."""
+    v = obj.get(key) if isinstance(obj, dict) else None
+    return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
+
+
+def tagged_units(rows, items, prev):
+    """Card autoclear-sees-system-units: `services` lists only grouped units of the user manager, but a card's job can be
+    any unit of either manager, and mc-autoclear R5 reads a missing row as "job ended". Add the live row of each unit
+    that a card names (user manager first, then system). The normal list stays the source for its user units: a user unit fills only a
+    row without a known state. A running system unit also replaces a user row that does not run. A unit that has ended gets no new row.
+    When a manager does not answer, its last live row (`prev` = the last running.json) stays for UNIT_KEEP_S."""
+    def rank(r):
+        return UNIT_RANK.get(str(r.get("state")), 1) if r else 0
+
+    def better(r, old):
+        return rank(r) > rank(old) and (r["scope"] == "system" or rank(old) == 0)
+
+    def local(rs):
+        out = {}
+        for r in rs:
+            k = unit_base(r.get("unit", ""))[1]
+            if r.get("host") == LOCAL_HOST and (k not in out or rank(r) > rank(out[k])):
+                out[k] = r
+        return out
+
+    have = local(rows)
+    names = tagged_unit_names(items)
+    silent = set()  # the managers that did not answer
+    for scope in ("user", "system"):
+        todo = [n for n in names if rank(have.get(n.lower())) < 2]
+        if not todo:
+            break
+        got = live_units(todo, scope)
+        if got is None:
+            silent.add(scope)
+        have.update({k: r for k, r in (got or {}).items() if better(r, have.get(k))})
+    if silent:
+        for k, r in local(dicts(prev, "services")).items():
+            seen = r.get("seen") or prev.get("generated")
+            try:
+                fresh = time.time() - datetime.fromisoformat(seen).timestamp() < UNIT_KEEP_S
+            except (TypeError, ValueError):
+                fresh = False
+            # Only text fields, without the times that main() parses: a damaged old file must not stop this run.
+            r = {"scope": "user", "group": "Other", "seen": seen,
+                 **{x: v for x, v in r.items() if isinstance(v, str) and x not in ("lastStart", "lastExit", "since", "items")}}
+            if fresh and r.get("state") in ("running", "waiting") and r["scope"] in silent and k in {n.lower() for n in names} and better(r, have.get(k)):
+                have[k] = r
+    new = {k: have[k] for k in (n.lower() for n in names) if k in have and not any(have[k] is r for r in rows)}
+    return [r for r in rows if not (r.get("host") == LOCAL_HOST and unit_base(r.get("unit", ""))[1] in new)] + list(new.values())
 
 
 def vps_services():
@@ -1158,6 +1267,7 @@ def autogrind_gates(path=os.path.expanduser("~/.local/state/mc-spawn/gates.json"
 
 
 def main():
+    started = now_iso()  # before the panes and cards are read: readers do not judge a card that changed after it
     j = jobs()
     item_jobs = link_items(j) if j else {}
     rig = services([], [], "|".join(rx for _, rx in RIG_GROUPS), LOCAL_HOST, RIG_GROUPS) or []
@@ -1165,11 +1275,12 @@ def main():
     for unit, group, desc in EXPECTED:
         if unit not in have:
             rig.append({"unit": unit, "host": LOCAL_HOST, "group": group, "desc": desc, "state": "off", "note": "no unit installed"})
+    rig = tagged_units(rig, dicts(bi.read_json(os.path.join(HERE, "items.json")), "items"), bi.read_json(OUT))
     rig.sort(key=lambda r: ([g for g, _ in RIG_GROUPS].index(r["group"]) if r["group"] in [g for g, _ in RIG_GROUPS] else 99, r["unit"]))
     vps = vps_services()
     item_units = link_units(rig + (vps.get("rows") or []))
     data = {
-        "generated": now_iso(), "host": os.environ.get("MC_HOST_NAME") or socket.gethostname(), "hostLabel": LOCAL_HOST,
+        "generated": now_iso(), "jobsAt": started, "host": os.environ.get("MC_HOST_NAME") or socket.gethostname(), "hostLabel": LOCAL_HOST,
         "jobs": j or [], "jobsOk": j is not None, "itemJobs": item_jobs, "itemUnits": item_units,
         "itemHeartbeats": collect_heartbeats(),
         "services": rig + (vps.get("rows") or []),

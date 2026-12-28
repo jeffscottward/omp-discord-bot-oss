@@ -11,8 +11,9 @@ Design rules:
 - Non-disruptive: headless execution over `ssh -o BatchMode=yes -o StrictHostKeyChecking=yes omarchy-mac`
   under `/tmp/mc-mac-worker/` with `nice -n 10`. Never opens GUI/Herdr windows, steals focus, or writes
   into `omarchy-mac` top-level `~` or user folders.
-- Strict eligibility: never routes `boatOnly` cards, rig-bound tasks (systemd, Herdr, GPU/audio/desktop,
-  rig files, RemoteVPS, KB, rig-only GitLab, local-only risks), or browser/GPU rendering tests to the MacBook.
+- Only hardware and safety keep a job off the Mac (owner 2026-12-28, card mac-takes-file-jobs): GPU, audio, desktop,
+  Herdr, browser tests; trading, RemoteVPS, `boatOnly`, owner-gated risks; a login or key that the task needs. Rig files,
+  earlier branches, KB repos and rig services go over ssh (mc_mac_files, mc-mac-worker).
 - The Mac's memory sets how many jobs run there, not a fixed number (owner 2026-12-28, card mac-ram-gate): a start needs
   free memory and free space in /tmp for itself and for every job that is still growing (`_space_problem`). The number
   (`MC_MAC_MAX_JOBS` / `macOverflowMax`) only stops a runaway; 0 = no Mac jobs.
@@ -37,6 +38,7 @@ from collections.abc import Callable, Iterable
 import mc_env  # noqa: E402,F401  (first: it moves the old FM_ names; old-name-ok)
 import mc_agquota
 import mc_boat
+import mc_mac_files
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 HOME = os.path.expanduser("~")
@@ -63,7 +65,7 @@ MIN_MEM_GB = 8
 GROW_TMP_GB = 5
 GROW_MEM_GB = 7
 GROW_MS = 10 * 60_000
-MAC_NEVER_STACKS = frozenset({"vertex", "vertex-ui"})  # trading stays on the rig and Boat
+MAC_NEVER_STACK_RE = re.compile(r"vertex|trading$", re.I)  # trading stays on the rig and Boat
 HEALTH_OK_TTL_MS = 60_000
 HEALTH_FAIL_TTL_MS = 120_000
 SWEEP_UNIT = "mc-mac-sweep"
@@ -79,24 +81,19 @@ _ELEVATED_ISO_PROFILES = frozenset({"service-deploy", "ingest-install"})
 
 # AGENTS.md (owner 2026-10-07): no rendering/GPU/browser-performance tests on the MacBook;
 # keep headless Chrome / Puppeteer / Playwright / GPU rendering workloads on omarchy-rig.
-_MAC_UNSAFE_PATTERNS: tuple[tuple[str, re.Pattern], ...] = (
-    (
-        "browser/GPU rendering tests",
-        re.compile(
-            r"\b(?:puppeteer(?:-core)?|playwright|headless\s+chrome|chrome\s+e2e|browser[- ]performance"
-            r"|gpu[- ]?render(?:ing)?|webgl|vulkan|cuda|nvidia)\b",
-            re.I,
-        ),
-    ),
-    (
-        "rig home config edits",
-        re.compile(
-            r"\b(?:edit|modify|update|write|patch|change|delete|remove)\b[^.\n]{0,40}"
-            r"(?:~|\$HOME|\$\{HOME\}|/home/[^/\s]+)/\.(?:config|omp|local)/",
-            re.I,
-        ),
-    ),
+_BROWSER_TEST_RE = re.compile(
+    r"\b(?:puppeteer(?:-core)?|playwright|headless\s+chrome|chrome\s+e2e|browser[- ]performance"
+    r"|gpu[- ]?render(?:ing)?|webgl|vulkan|cuda|nvidia)\b",
+    re.I,
 )
+# Needs of mc_boat.RIG_NEEDS and patterns of mc_boat._RIG_BOUND_PATTERNS that ssh cannot give a job on the Mac.
+_KEPT_NEEDS = ("GPU", "desktop", "audio", "Herdr", "local models", "RemoteVPS ssh")
+# The same in free words of a declared need ("needs the RTX 4090", "signed-in Chrome on the rig").
+_RIG_ITSELF_RE = re.compile(r"\b(?:gpus|rtx|gtx|geforce|[2-9]0[5-9]0 ?(?:ti|super)|graphics|monitors?|display|screens?|microphone|speakers?|bluetooth|usb|webcam|printer|chrome|browser|iphone"
+                            r"|sunshine|moonlight|sign(?:ed)?[- ]?in|log(?:ged)?[- ]?in|(?:api|signing|ssh|secret) keys?|credentials?|passwords?|cookies?)\b", re.I)
+_KEPT_PATTERNS = frozenset({"Herdr panes", "rig desktop/GPU/audio", "rig boot/autostart check"})
+# Kinds of mc_boat.local_only_reasons that only say "Boat cannot reach the rig". A `need` is judged by its own words.
+_OVER_SSH_KINDS = frozenset({"need", "gitlab", "files", "kb", "boat-limit"})
 _NEGATED_LINE_RE = re.compile(r"^\s*(?:[-*]\s+)?(?:\*\*)?(?:out of scope|non-?goals?|never\b|no\b)", re.I)
 
 
@@ -243,42 +240,28 @@ def rig_overflow_threshold(conf: dict | None = None, env: dict[str, str] | None 
     return 0
 
 
-def _is_pure_boat_unavailable_need(rig_need: str | None) -> bool:
-    """True when `rig_need` only reflects Boat being full/closed/depleted rather than a real rig hardware/network need."""
-    raw = str(rig_need or "").strip().lower()
-    if not raw or not mc_boat.is_boat_fallback_need(raw):
-        return False
-    return bool(
-        re.search(r"\b(?:lanes?\s+(?:full|closed)|usage_depleted|billing|depleted|boat\s+off|boat\.off)\b", raw)
-        and not re.search(r"\b(?:sandbox|local-network|tailscale|remotevps|rig\s+files|gitlab)\b", raw)
-    )
-
-
-def _mac_unsafe_reason(task_text: str) -> str | None:
-    for why, rx in _MAC_UNSAFE_PATTERNS:
-        for line in (task_text or "").splitlines():
-            if _NEGATED_LINE_RE.match(line):
-                continue
-            if rx.search(line):
-                return f"task needs {why} (rig-only per AGENTS.md)"
+def _hardware_reason(task_text: str, card: dict | None, rig_need: str | None, kb: bool, limit: str = "") -> str | None:
+    """Why the job needs the rig's own hardware or a trading host, else None. A KB job runs its browser or GPU steps
+    with `rig <command>`, so only a declared need or a desktop/Herdr step keeps it on the rig. `limit`: the receipt of a
+    Boat run that says what Boat could not do."""
+    for text in (*mc_boat.declared_rig_needs(card, task_text, rig_need), limit):
+        kept = [n for n in mc_boat.named_rig_needs(text) if n in _KEPT_NEEDS] or (["browser/GPU rendering tests"] if _BROWSER_TEST_RE.search(text) else [])
+        if kept:
+            return f"declared rig need: {kept[0]}"
+        if text is not limit and (m := _RIG_ITSELF_RE.search(re.sub(r"[~/$]\S*", " ", text))):
+            return f"declared rig need: {m.group(0)}"
+    lines = [ln for ln in (task_text or "").splitlines() if not _NEGATED_LINE_RE.match(ln)]
+    for why, rx in mc_boat._RIG_BOUND_PATTERNS:
+        if why in _KEPT_PATTERNS and any(rx.search(ln) for ln in lines):
+            return f"task needs {why}"
+    if not kb and any(_BROWSER_TEST_RE.search(ln) for ln in lines):
+        return "task needs browser/GPU rendering tests (rig-only per AGENTS.md)"
     return None
 
 
-def _is_git_repo(cwd: str | None) -> bool:
-    if not cwd or not os.path.isdir(cwd):
-        return False
-    if os.path.exists(os.path.join(cwd, ".git")):
-        return True
-    try:
-        r = subprocess.run(
-            ["git", "-C", cwd, "rev-parse", "--git-dir"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-        )
-        return r.returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        return False
+def is_kb_repo(folder: str | None) -> bool:
+    """True for a checkout of a knowledge-base repo: its results land in the rig's own copy (mc-mac-worker `land`)."""
+    return bool(folder) and bool(mc_boat._kb_repo_segment(folder) or mc_boat._kb_repo_segment(mc_boat.git_origin_url(folder)))
 
 
 def _is_linked_worktree(cwd: str | None) -> bool:
@@ -292,6 +275,15 @@ def _is_linked_worktree(cwd: str | None) -> bool:
         return False
     dirs = p.stdout.split("\n")
     return p.returncode == 0 and os.path.realpath(dirs[0]) != os.path.realpath(os.path.join(cwd, dirs[1]))
+
+
+def folder_branch(cwd: str) -> str | None:
+    """The branch that is checked out in `cwd`, else None (a detached HEAD)."""
+    try:
+        p = subprocess.run(["git", "-C", cwd, "symbolic-ref", "--short", "-q", "HEAD"], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return p.stdout.strip() or None
 
 
 def mac_ineligible_reason(
@@ -311,40 +303,37 @@ def mac_ineligible_reason(
     keep_tests: bool = False,
     fresh_attempt: bool = False,
     repo_remote: str | None = None,
-    check_git: bool = False,
-    no_worktree: bool = False,
-    other_branches: Iterable[str] = (),
     model: str | None = None,
     gitlab_gated_repos: Iterable[str] | str | None = None,
     gitlab_gated_file: str | None = None,
     prstate_path: str | None = None,
     gitlab_flag: str | None = None,
+    no_worktree: bool = False,
 ) -> str | None:
-    """Return why a job must NOT overflow to omarchy-mac, or None when eligible."""
+    """Return why a job must NOT run on omarchy-mac, or None when eligible: hardware, a safety rule, a secret, or a start
+    that the worker cannot make. A missing file, branch or rig service is no reason (card mac-takes-file-jobs)."""
     if boat_only or mc_boat.card_boat_only(card):
         return "boat-only job never overflows to omarchy-mac"
-    if stack in MAC_NEVER_STACKS:
+    if MAC_NEVER_STACK_RE.match(stack or ""):
         return f"stack {stack} never runs on omarchy-mac (trading)"
-    if no_worktree:
-        return "the job continues in an existing folder on the rig"
-    if other := list(other_branches):
-        return f"the card continues its branch {other[0]} from an earlier Boat or rig run"
+    if not cwd or not os.path.isdir(cwd):
+        return "the job has no start folder on the rig"
+    c = card if isinstance(card, dict) else {}
+    if re.match(r"unit-.*(?:ibkr|vertex|market-?watch|nautilus|order)", str(card_id or c.get("id") or ""), re.I):
+        return "a trading unit never runs on omarchy-mac"
+    if not is_kb_repo(cwd) and ("/Github/trading/" in os.path.realpath(cwd) + "/" or any(
+            MAC_NEVER_STACK_RE.match(t.lstrip("#")) for t in (str(c.get("area") or ""), str(c.get("stack") or ""), *mc_boat._iter_card_tags(c)))):
+        return "trading work never runs on omarchy-mac (repo, area or tag)"
     m = str(model or "").strip()
     if m and not m.startswith("anthropic/") and not mc_agquota.is_antigravity(m):
         return f"model {m} is not on the Mac"
     if keep_tests or fresh_attempt:
         return "--fresh-attempt requires a local rig or Boat counterfactual branch setup"
     if str(iso_profile or "").strip().lower() in _ELEVATED_ISO_PROFILES:
-        return f"elevated rig isolation profile ({iso_profile})"
-    if str(boat_mode or "").strip().lower() == "off" and rig_need:
-        if not _is_pure_boat_unavailable_need(rig_need):
-            return f"explicit rig need ({str(rig_need).strip()[:100]})"
-    rig_why = mc_boat.rig_bound_reason(task_text, boat_only=False)
-    if rig_why and not (
-        "rig need: Boat fallback" in rig_why and _is_pure_boat_unavailable_need(rig_need)
-    ):
-        return rig_why
-    local_why = mc_boat.local_only_reason(
+        return f"elevated rig isolation profile ({iso_profile}): its deploy runs only through the rig sandbox's host broker"
+    kb = is_kb_repo(cwd) or any(map(mc_boat._is_kb_stack, (stack, c.get("stack"), c.get("area")))) or "kb-build" in (risk, c.get("risk"))
+    limit = ""
+    for kind, why in mc_boat.local_only_reasons(
         card=card,
         card_id=card_id,
         risk=risk,
@@ -359,23 +348,22 @@ def mac_ineligible_reason(
         gitlab_gated_file=gitlab_gated_file,
         prstate_path=prstate_path,
         gitlab_flag=gitlab_flag,
-    )
-    if local_why:
-        # A card explicitly targeting mac is eligible; a card with a pure Boat-full fallback note is eligible.
-        c = card if isinstance(card, dict) else {}
-        if local_why in ("card host=mac", "card host=omarchy-mac"):
-            pass
-        elif local_why == "card boat=off (rig need: Boat fallback)" and _is_pure_boat_unavailable_need(c.get("rigNeed")):
-            pass
-        else:
-            return local_why
-    unsafe = _mac_unsafe_reason(task_text)
-    if unsafe:
-        return unsafe
+    ):
+        if kind == "boat-limit":
+            limit = str((receipt or {}).get("summary") or (card or {}).get("n") or "")
+        if kind in _OVER_SSH_KINDS or why in ("card host=mac", "card host=omarchy-mac", "risk=kb-build", "task Risk: kb-build"):
+            continue
+        return why
+    hardware = _hardware_reason(task_text, card, rig_need if str(boat_mode or "").strip().lower() == "off" else None, kb, limit)
+    if hardware:
+        return hardware
+    if secret := mc_mac_files.task_secret(task_text, _NEGATED_LINE_RE):
+        return f"the task needs a login or key: {secret}"
     if _is_linked_worktree(cwd):
-        return "the job's folder is a worktree with its own branch on the rig"
-    if check_git and not _is_git_repo(cwd):
-        return "no local git repo available for SSH sync to omarchy-mac"
+        if not folder_branch(cwd):
+            return "the job's folder is a worktree without a branch"
+    elif no_worktree and subprocess.run(["git", "-C", cwd, "rev-parse", "--git-dir"], capture_output=True).returncode == 0:
+        return "the job works in the rig's shared checkout itself (--no-worktree)"
     return None
 
 
@@ -402,7 +390,7 @@ def earlier_branch(rows: Iterable[dict] | None, card: str | None, ledger: str | 
     try:
         with open(ledger or MAC_LEDGER, encoding="utf-8") as f:
             for ln in f:
-                if '"stopped"' in ln and f'"{card}"' in ln:
+                if ('"stopped"' in ln or f'"{MOVED}"' in ln) and f'"{card}"' in ln:
                     r = json.loads(ln)
                     if r.get("card") == card and r.get("pane") == last.get("pane") and r.get("ref"):
                         branch = r["ref"]

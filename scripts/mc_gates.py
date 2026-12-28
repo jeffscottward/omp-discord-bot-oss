@@ -800,8 +800,8 @@ def owner_said_no(note):
         bare = OWNER_GATE_NOTE.sub(" ¦ ", x)
         named = bool(re.search(r"(?i)\b(?:owner|jeff)\b", bare))
         choices = mc_decisions.choices_in(x + "?")
-        asks = len(choices) >= 2 and not mc_decisions.is_refusal(choices[0])
-        if mc_decisions.is_refusal(bare) and not asks and (named or (after and _ANSWER_START.match(bare))
+        asks = len(choices) >= 2 and not mc_decisions.refusal_words(choices[0])
+        if mc_decisions.refusal_words(bare) and not asks and (named or (after and _ANSWER_START.match(bare))
                                                            or (bare != x and _ANSWER_WORD.search(bare))):
             return True
         after = named or bare != x
@@ -1233,6 +1233,7 @@ def last_host_yes_ms(cid, need_lines, bot_dir=None):
 
 
 def _plain_host_yes(label):
+    label = mc_decisions.plain_step(label)
     return bool(_HOST_RUN_PICK.search(label)) and not (_NO_PLAIN_YES.search(label) or mc_decisions._NOT_NOW.search(label)
                                                        or mc_decisions.is_refusal(label))
 

@@ -14,6 +14,7 @@ import {
 } from "./ask-parse.ts";
 import { answerCard, askedBack, askSignature, cardsOn, closedFields, coversStood, repeatKey, sameAsk, setAnswerCard, staleAuto, type Repeated } from "./ask-repeat.ts";
 import { isCardGateQuestion } from "./card-gate.ts";
+import { askedBackSince, hasOwnAnswer, keepsResponses, mayRepeat, respondedHere, responseTime } from "./foldstate.ts";
 
 export * from "./ask-parse.ts";
 export * from "./ask-repeat.ts";
@@ -620,6 +621,7 @@ export class AskStore {
     if (refreshed) set.answeredAt = now;
     const via: AnswerVia = freeText?.trim() ? "other" : "pick";
     (set.responded ??= {})[qiKey] = { at: now, via };
+    if (set.responseTimes) delete set.responseTimes[qiKey];
 
     const complete = set.questions.every((x) => set.answers[x.id]?.length);
     this.applyAnswerTransition(set, {
@@ -914,18 +916,24 @@ export class AskStore {
       if (!open && s.answered && !Object.keys(s.clarify ?? {}).length && !((via === "late" || via === "voice" || via === "text") && now - (s.answeredAt ?? 0) <= ANSWER_ECHO_MS)) return;
       // Asked back: flag the questions without a stored answer. Any later response that does not ask back clears it.
       let cleared = false;
+      const turned: string[] = []; // an ask-back starts or ends: the response has a new time (card ask-fold-newer-answer-wins)
       for (const k of hit) {
         const q = s.questions[Number(k)];
         if (!q) continue;
         const stored = open ? (s as AskSet).answers[q.id] : (s as ClosedSet).answers?.[q.id];
-        if (asksBack && !stored?.length) (s.clarify ??= {})[q.id] = text!.trim().slice(0, 500);
+        if (asksBack && !stored?.length) {
+          (s.clarify ??= {})[q.id] = text!.trim().slice(0, 500);
+          turned.push(k);
+        }
         // A late batch carries no text (its ✏️ text was checked in useLostTap); it does not clear the flag.
         else if (!asksBack && !(via === "late" && text === undefined) && s.clarify?.[q.id]) {
           delete s.clarify[q.id];
           if (!stored?.length) setAnswerCard(s, q); // a copied pick stays stored, and so does its source card
           cleared = true;
+          turned.push(k);
         }
       }
+      for (const k of turned) (s.responseTimes ??= {})[k] = { at: now };
       if (open) {
         const o = s as AskSet;
         for (const k of hit) (o.responded ??= {})[k] ??= { at: now, via };
@@ -1005,7 +1013,7 @@ export class AskStore {
    */
   closeCopies(setId: string, now = Date.now()): ClosedSet[] {
     const src = this.sets.get(setId) ?? this.closed.get(setId);
-    if (!src) return [];
+    if (!src?.answered) return []; // half open: answerRepeats fills its answers, the rest is still a question
     const sig = askSignature(src.questions);
     const answers = "answers" in src ? structuredClone(src.answers ?? {}) : {};
     const srcAnswerText = src.answer;
@@ -1017,10 +1025,16 @@ export class AskStore {
       if (s.card && src.questions.some((q) => !isCardGateQuestion(q.question) && (answerCard(src, q.id) ?? s.card) !== s.card)) continue;
       // Card ask-menu-stands-for-cards: this copy also waits for another card.
       if (s.questions.some((q, i) => !coversStood(answerCard(src, src.questions[i]!.id), s, q.id))) continue;
+      // Card ask-fold-newer-answer-wins: the owner answered differently on this copy; answerRepeats fills only its open questions.
+      if (hasOwnAnswer(s, src) || s.questions.some((_q, i) => askedBackSince(s, i, responseTime(src, i)?.at ?? src.answeredAt ?? now))) continue;
       this.sets.delete(s.setId);
       const copyAnswers = structuredClone(answers);
       const c: ClosedSet = { ...closedFields(s), answers: copyAnswers, closedAt: now, reason: "closed", edited: true };
-      s.questions.forEach((q, i) => setAnswerCard(c, q, answerCard(src, src.questions[i]!.id)));
+      s.questions.forEach((q, i) => {
+        setAnswerCard(c, q, answerCard(src, src.questions[i]!.id));
+        const time = responseTime(src, i);
+        if (time && copyAnswers[q.id]?.length) (c.responseTimes ??= {})[String(i)] = { at: time.at, copy: true };
+      });
       this.applyAnswerTransition(c, {
         via: "copy",
         now,
@@ -1040,33 +1054,38 @@ export class AskStore {
   /**
    * Owner 2026-11-10: one answer covers every open repeat of the same question (repeatKey), whenever it was asked.
    * Open sets get the answer filled in; a set whose questions are then all answered closes as answered ("copy").
-   * Returns the sets closed (their menus need the edit) and the sets only filled in.
+   * Returns the sets closed (their menus need the edit) and the sets only filled in. `unsent`: the closed ones with an
+   * answer of their own (hasOwnAnswer), which the job that asked has not seen: a half-open menu sends no turn.
    */
-  answerRepeats(setId: string, now = Date.now()): { closed: ClosedSet[]; filled: AskSet[] } {
+  answerRepeats(setId: string, now = Date.now()): { closed: ClosedSet[]; filled: AskSet[]; unsent: ClosedSet[] } {
     const src = this.sets.get(setId) ?? this.closed.get(setId);
     // Card autogrind-auto-decider (review): a bot auto-answer never fills another (maybe owner-gated) menu.
-    if (!src || ("answerVia" in src && src.answerVia === "auto")) return { closed: [], filled: [] };
-    const given = new Map<string, { answer: string[]; card?: string }>();
+    if (!src || ("answerVia" in src && src.answerVia === "auto")) return { closed: [], filled: [], unsent: [] };
+    const given = new Map<string, { answer: string[]; card?: string; at: number }>();
     const ans = ("answers" in src ? src.answers : undefined) ?? {};
     // Card ux-reask-loop-break: an answer that only asks back, defers or complains answers no repeat either.
-    for (const q of src.questions) if (ans[q.id]?.length && !isOpenAnswer(ans[q.id]!)) given.set(repeatKey(q, src.card, src.channelId), { answer: ans[q.id]!, card: answerCard(src, q.id) });
-    if (!given.size) return { closed: [], filled: [] };
+    for (const [i, q] of src.questions.entries())
+      if (ans[q.id]?.length && !isOpenAnswer(ans[q.id]!)) given.set(repeatKey(q, src.card, src.channelId), { answer: ans[q.id]!, card: answerCard(src, q.id), at: responseTime(src, i)?.at ?? src.answeredAt ?? src.createdAt });
+    if (!given.size) return { closed: [], filled: [], unsent: [] };
     const closed: ClosedSet[] = [];
     const filled: AskSet[] = [];
     for (const s of [...this.sets.values()]) {
       if (s.setId === setId) continue;
       let hit = false;
-      for (const q of s.questions) {
+      for (const [qi, q] of s.questions.entries()) {
         // Card ux-reask-loop-break: a menu the loop breaker reposted, or a marked-new question reached only by the stable
         // id key, is a fresh decision; the earlier answer does not fill it.
         if (s.reposted?.includes(q.id) || (saysNew(q.question) && !src.questions.some((x) => x.question === q.question))) continue;
         if (staleAuto(src, q, s.createdAt)) continue;
         const key = repeatKey(q, s.card, s.channelId);
         const a = given.get(key);
+        // Card ask-fold-newer-answer-wins: the owner asked back here after that answer, so the question stays open.
+        if (a && askedBackSince(s, qi, a.at)) continue;
         // Card ask-menu-stands-for-cards: the owner answered for one card; this menu also waits for another.
         if (a && sameAsk(key, a.card, s.card) && coversStood(a.card, s, q.id) && !s.answers[q.id]?.length) {
           s.answers[q.id] = structuredClone(a.answer);
           setAnswerCard(s, q, a.card);
+          (s.responseTimes ??= {})[String(qi)] = { at: a.at, copy: true };
           hit = true;
         }
       }
@@ -1081,7 +1100,7 @@ export class AskStore {
     }
     if (closed.length) this.prune(now, false);
     if (closed.length || filled.length) this.save();
-    return { closed, filled };
+    return { closed, filled, unsent: closed.filter((c) => hasOwnAnswer(c, src)) };
   }
 
   /** Owner 2026-11-10: every answered set (any channel, any age), for the never-re-ask check. */
@@ -1093,36 +1112,54 @@ export class AskStore {
   /**
    * Owner 2026-11-10 (card ask-answer-once): close duplicate open copies already in the store. Answered questions fill
    * their open repeats (answerRepeats); open sets that ask the very same questions keep the oldest, the rest close.
+   * Card ask-fold-newer-answer-wins: a later one stays instead when only it holds the owner's newest responses. When both
+   * hold a response the other one lacks, both stay (keepsResponses).
    */
-  sweepRepeats(now = Date.now()): { closed: ClosedSet[]; duplicates: ClosedSet[]; filled: AskSet[] } {
+  sweepRepeats(now = Date.now()): { closed: ClosedSet[]; duplicates: ClosedSet[]; filled: AskSet[]; unsent: ClosedSet[] } {
     const closed: ClosedSet[] = [];
+    const unsent: ClosedSet[] = [];
     const filledById = new Map<string, AskSet>();
-    const record = (r: { closed: ClosedSet[]; filled: AskSet[] }) => {
+    const record = (r: { closed: ClosedSet[]; filled: AskSet[]; unsent: ClosedSet[] }) => {
       closed.push(...r.closed);
+      unsent.push(...r.unsent);
       for (const f of r.filled) filledById.set(f.setId, f);
     };
     for (const c of [...this.closed.values()]) if (c.answered && !c.cancelled) record(this.answerRepeats(c.setId, now));
     for (const s of [...this.sets.values()]) if (Object.values(s.answers).some((a) => a?.length) && this.sets.has(s.setId)) record(this.answerRepeats(s.setId, now));
-    const seen = new Map<string, AskSet[]>(); // key → the sets kept
+    const seen: { set: AskSet; keys: string[] }[] = []; // the sets kept
     const duplicates: ClosedSet[] = [];
     // A set without a posted menu (failed send, unread voice offer) never wins over one the owner can tap.
     const posted = (s: AskSet) => (Object.keys(s.messageIds ?? {}).length ? 0 : 1);
-    for (const s of [...this.sets.values()].sort((a, b) => posted(a) - posted(b) || a.createdAt - b.createdAt)) {
-      const open = s.questions.filter((q) => !s.answers[q.id]?.length);
-      if (!open.length || s.answered) continue; // answered by a reaction or reply: it holds no pick, but it is not open
-      const keyOf = (x: AskSet, q: AskQuestion) => repeatKey(q, x.card, x.channelId);
-      const key = open.map((q) => keyOf(s, q)).sort().join("|");
-      const kept = seen.get(key) ?? [];
-      // Card ask-menu-stands-for-cards: a menu that also waits for another card is no duplicate of one card's menu.
-      const keep = kept.find((k) => open.every((q) => sameAsk(keyOf(s, q), k.card, s.card) && coversStood(k.card, s, q.id)));
-      if (!keep) { seen.set(key, [...kept, s]); continue; }
-      for (const q of open)
-        for (const x of keep.questions) if (keyOf(keep, x) === keyOf(s, q)) this.standFor(keep.setId, x.id, cardsOn(s, q.id));
+    const openOf = (s: AskSet) => s.questions.filter((q) => !s.answers[q.id]?.length);
+    const keyOf = (s: AskSet, q: AskQuestion) => repeatKey(q, s.card, s.channelId);
+    const foldInto = (s: AskSet, keep: AskSet) => {
+      for (const q of s.questions)
+        for (const x of keep.questions) if (keyOf(keep, x) === keyOf(s, q)) this.standFor(keep.setId, x.id, cardsOn(s, q.id).filter((c) => !this.ownAnswer(s, q, c)));
       this.fold(s.setId, keep.setId);
       this.sets.delete(s.setId);
       const c: ClosedSet = { ...closedFields(s), answered: false, closedAt: now, reason: "asked-again", edited: true };
       this.closed.set(s.setId, c);
       duplicates.push(c);
+    };
+    const sameIn = (s: AskSet, keep: AskSet) => (q: AskQuestion, p: AskQuestion) => keyOf(s, q) === keyOf(keep, p) && mayRepeat(q, p);
+    const repeats = (s: AskSet, keep: AskSet) => {
+      const same = sameIn(s, keep);
+      // Card ask-menu-stands-for-cards: a menu that also waits for another card is no duplicate of one card's menu.
+      return s.questions.every((q) => coversStood(keep.card, s, q.id)) && openOf(s).every((q) => sameAsk(keyOf(s, q), keep.card, s.card) && keep.questions.some((p) => same(q, p)))
+        && openOf(keep).every((p) => s.questions.some((q) => same(q, p)));
+    };
+    // The menu the owner works on goes before a copy that only got its answers from there.
+    const inUse = (s: AskSet) => (respondedHere(s) ? 0 : 1);
+    for (const s of [...this.sets.values()].sort((a, b) => posted(a) - posted(b) || inUse(a) - inUse(b) || a.createdAt - b.createdAt)) {
+      const open = openOf(s);
+      if (!open.length || s.answered) continue; // answered by a reaction or reply: it holds no pick, but it is not open
+      // A question with a typed ask-back holds no answer, but the other menu can hold one: also match without it.
+      const keys = [open, open.filter((q) => !s.clarify?.[q.id])].filter((qs) => qs.length).map((qs) => qs.map((q) => keyOf(s, q)).sort().join("|"));
+      const kept = seen.filter((k) => k.keys.some((x) => keys.includes(x)) && repeats(s, k.set));
+      const keep = kept.find((k) => keepsResponses(s, k.set, sameIn(s, k.set)));
+      if (keep) { foldInto(s, keep.set); continue; }
+      for (const k of posted(s) ? [] : kept) if (repeats(k.set, s) && keepsResponses(k.set, s, sameIn(k.set, s))) { foldInto(k.set, s); seen.splice(seen.indexOf(k), 1); }
+      seen.push({ set: s, keys });
     }
     if (duplicates.length) {
       this.prune(now, false);
@@ -1130,7 +1167,7 @@ export class AskStore {
     }
     const closedIds = new Set([...closed, ...duplicates].map((c) => c.setId));
     const filled = [...filledById.values()].filter((f) => !closedIds.has(f.setId) && this.sets.has(f.setId));
-    return { closed, duplicates, filled };
+    return { closed, duplicates, filled, unsent };
   }
 
   /**

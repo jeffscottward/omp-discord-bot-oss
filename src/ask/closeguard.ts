@@ -5,6 +5,7 @@
  */
 import type { AskQuestion, AskSet } from "./ask.ts";
 import { cardsOn, coversStood } from "./ask-repeat.ts";
+import { keepsResponses } from "./foldstate.ts";
 import { TEST_CLOSE_REASON } from "./buttonjanitor.ts";
 import { ONE_MENU_MIN_SIMILARITY, questionSimilarity, sameDecision } from "./onemenu.ts";
 
@@ -30,14 +31,16 @@ const sameQuestion = (s: AskSet, q: AskQuestion, o: AskSet, p: AskQuestion): boo
 
 /**
  * Another open menu, posted later for the same card or in the same channel, asks every open question of `s`. A menu of
- * another card than one `s` stands for does not count (card ask-menu-stands-for-cards).
+ * another card than one `s` stands for does not count (card ask-menu-stands-for-cards), and neither does one without a
+ * response the owner gave on `s` (card ask-fold-newer-answer-wins; `lossy` leaves this rule out).
  */
-export function replacedBy(s: AskSet, open: AskSet[]): AskSet | undefined {
+export function replacedBy(s: AskSet, open: AskSet[], lossy = false): AskSet | undefined {
   const mine = openQuestions(s);
   return open.find((o) => o.setId !== s.setId && !o.answered && o.createdAt >= s.createdAt && Object.keys(o.messageIds ?? {}).length > 0
     && !(s.card && o.card && s.card !== o.card)
     && (o.channelId === s.channelId || (!!s.card && o.card === s.card))
-    && mine.every((q) => coversStood(o.card, s, q.id) && openQuestions(o).some((p) => sameQuestion(s, q, o, p))));
+    && mine.every((q) => coversStood(o.card, s, q.id) && openQuestions(o).some((p) => sameQuestion(s, q, o, p)))
+    && (lossy || keepsResponses(s, o, (q, p) => sameQuestion(s, q, o, p), true)));
 }
 
 /** Card ask-menu-stands-for-cards: `s` closes in favor of `o`: the cards each question of `o` takes over. */
@@ -55,5 +58,6 @@ export function closeRefusal(s: AskSet, reason: string, open: AskSet[], f: Close
   // Card boat-claude-login-zero-credentials: scripts/claude-login-watch closes its own sign-in menu after a renewal.
   if (reason === "Claude sign-in done" && s.questions.every((q) => q.id.startsWith("claude-login-"))) return null;
   if (TEST_CLOSE_REASON.test(reason) && f.now - s.createdAt <= TEST_CLOSE_MS && s.questions.every((q) => TEST_TEXT.test(q.question))) return null;
+  if (replacedBy(s, open, true)) return "the owner responded on this menu, and the newer menu does not have that response: both stay open until the owner answers the open question. Do not post it again";
   return "still unanswered: it stays on Needs you until the owner answers or cancels it. Close it with answeredBy: <link to the owner's message that answers it>, or post the newer menu for the same question first";
 }

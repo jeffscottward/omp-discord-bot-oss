@@ -1,4 +1,5 @@
 """Git repo, worktree, merge-steps, base resolution, and safe cleanup helpers for mc-spawn (P0-3)."""
+import contextlib
 import fcntl
 import glob
 import json
@@ -218,7 +219,9 @@ def pr_merge_step(wt, target, lock, card=None, script=False, *, deps):
             "branch from --cleanup, so use them only when the repo allows nothing else and then remove the "
             "worktree by hand once merged) only after its checks and the flow's review passed, " + tail)
 
-def merge_steps(repo, wt, branch, base, mode=None, card=None, *, deps):
+def merge_steps(repo, wt, branch, base, mode=None, card=None, push=None, *, deps):
+    push = push or branch  # the branch on origin (and of the PR) when the local one has another name
+    spec, fill = (branch, "--fill") if push == branch else (f"{branch}:{push}", '--title "<title>" --body-file <file>')  # --fill reads the local {push}
     lock = f"/tmp/{os.path.basename(repo)}-integrate.lock"
     # Card integrate-lock-serializes-prepush (2026-11-20): a PR push runs the repo's pre-push gate
     # (15+ minutes at rig load 40), so it takes its own lock; merges no longer wait behind it. Deploys never take the
@@ -234,15 +237,15 @@ def merge_steps(repo, wt, branch, base, mode=None, card=None, *, deps):
                 f"that change {repo}'s checked-out branch. Merge back when the work is done and tested: "
                 f"1) commit everything on {branch}; "
                 f"2) git -C {wt} fetch origin, then bring {branch} up to date with origin/{target} (NOT the local "
-                f"{target}): before the first push run git -C {wt} rebase origin/{target}; once {branch} is on origin, "
+                f"{target}): before the first push run git -C {wt} rebase origin/{target}; once {push} is on origin, "
                 f"run git -C {wt} merge origin/{target} instead (no rebase of pushed commits); fix conflicts and run "
                 f"the tests again; "
-                f"3) push: flock {gate} git -C {wt} push -u origin {branch} (the pre-push gate runs inside this "
+                f"3) push: flock {gate} git -C {wt} push -u origin {spec} (the pre-push gate runs inside this "
                 f"lock, one gate of this repo at a time; {lock} is for merges and is not held here; "
-                f"if the push is rejected, fetch, merge origin/{branch} and retry with the same lock; never "
+                f"if the push is rejected, fetch, merge origin/{push} and retry with the same lock; never "
                 f"force-push, never rewrite other commits); "
-                f"4) PR against {target}: if `gh pr view {branch}` shows no open PR, open one as a draft "
-                f"(`gh pr create --draft --fill --base {target} --head {branch}`), otherwise keep using that PR; "
+                f"4) PR against {target}: if `gh pr view {push}` shows no open PR, open one as a draft "
+                f"(`gh pr create --draft {fill} --base {target} --head {push}`), otherwise keep using that PR; "
                 + _call(deps, "card_line_text", card_line_text, card) + "run "
                 f"`gh pr ready <PR>` only when the work is finished (the full CI lane runs then; PRs: owner "
                 f"2026-11-01, card fm-job-cap-ci-wait); " + PR_CI_TEXT + " "
@@ -338,6 +341,20 @@ def earlier_rig_branches(repo, card, *, deps):
             out.append(b)
     return out
 
+def unmerged_branches(repo, names, *, deps):
+    """The branches of `names` that exist here or on origin and are not in the default branch (on origin or here), the
+    newest first."""
+    merged = lambda r: any(deps.git(repo, "merge-base", "--is-ancestor", r, d, check=False).returncode == 0  # noqa: E731
+                           for d in ("refs/remotes/origin/HEAD", "refs/heads/main", "refs/heads/master"))
+    found = {}
+    for b in dict.fromkeys(names):
+        if not _call(deps, "_ref_ok", _ref_ok, repo, f"refs/heads/{b}"):  # a Boat branch: only on origin
+            deps.git(repo, "fetch", "--quiet", "--no-tags", "origin", f"+refs/heads/{b}:refs/remotes/origin/{b}", check=False)
+        refs = [r for r in (f"refs/heads/{b}", f"refs/remotes/origin/{b}") if _call(deps, "_ref_ok", _ref_ok, repo, r)]
+        if refs and not all(map(merged, refs)):
+            found[b] = max(int(deps.git(repo, "log", "-1", "--format=%ct", r, check=False).stdout.strip() or 0) for r in refs)
+    return sorted(found, key=found.get, reverse=True)
+
 def saved_base(repo, base, *, deps):
     """origin/<base>, the local <base> when origin does not have it, or None."""
     return next((r for r in (f"origin/{base}", base) if base and _call(deps, "_ref_ok", _ref_ok, repo, r)), None)
@@ -351,14 +368,55 @@ def add_worktree(p, *, deps):
     deps.git(p["from"], "fetch", "--quiet", "origin", f"+refs/heads/{b}:{there}", check=False)
     if deps.git(p["from"], "merge-base", "--is-ancestor", f"refs/heads/{b}", there, check=False).returncode == 0:
         deps.git(p["from"], "branch", "-f", b, there, check=False)
+    trees = deps.git(p["from"], "worktree", "list", "--porcelain", check=False).stdout.splitlines()
+    if f"branch refs/heads/{b}" in trees:  # an older folder has it checked out: a new branch from its newest copy
+        newest = there if deps.git(p["from"], "merge-base", "--is-ancestor", f"refs/heads/{b}", there, check=False).returncode == 0 else b
+        p["branch"] = f"ws/{_call(deps, 'free_slug', free_slug, p['from'], mc_branch_name(b).removeprefix('ws/'))}"
+        return deps.git(p["from"], "worktree", "add", "--no-track", "-b", p["branch"], p["worktree"], newest)
     return deps.git(p["from"], "worktree", "add", p["worktree"], b)
 
+def mc_branch_name(branch):
+    """The name on origin of a branch: the rig keeps Mac work as mac/<branch> when a worktree has <branch> checked out."""
+    return re.sub(r"^mac(?:-\d+)?/", "", branch or "")
+
+def origin_branch(branch, *, deps):
+    """The branch on origin (and of an open PR) that gets the commits of this local branch, or None without a branch."""
+    if not branch:
+        return None
+    return next((w["push"] for w in deps.reg_read() if w.get("branch") == branch and w.get("push")), mc_branch_name(branch))
+
+def mac_work_note(cwd, *, deps):
+    """For a rig job in an existing folder: the commits that a Mac run of this folder's branch left on mac/<branch>, or ""."""
+    b = deps.git(cwd, "symbolic-ref", "--short", "-q", "HEAD", check=False).stdout.strip()
+    names = dict.fromkeys(f"mac/{n}" for n in (b, _call(deps, "origin_branch", origin_branch, b)) if n)
+    m = next((n for n in names if _call(deps, "_ref_ok", _ref_ok, cwd, f"refs/heads/{n}")
+              and deps.git(cwd, "merge-base", "--is-ancestor", f"refs/heads/{n}", "HEAD", check=False).returncode), None)
+    if not m:
+        return ""
+    return (f" A run of this job on omarchy-mac left commits on the local branch {m}: read them and take them in first"
+            f" (`git merge {m}`; commit or stash the unfinished files here before that, some of them are in these commits).")
+
 def mac_branch_plan(repo, args, p, *, deps):
-    """(work branch, base branch, branch to go on from or None) of a job on omarchy-mac."""
-    base = (p.get("base") or getattr(args, "base", None) or _call(deps, "default_base", default_base, repo)).removeprefix("origin/")
+    """(work branch, base branch, branch to go on from or None) of a job on omarchy-mac. The rig keeps the work of a
+    branch that a worktree has checked out as mac/<branch> (mc-mac-worker); on origin it is always <branch>."""
+    import mc_mac
+    if deps.git(repo, "rev-parse", "--git-dir", check=False).returncode:  # a folder without a repo: an empty start
+        return f"ws/{_call(deps, 'slugify', slugify, args.slug or args.card or args.label)}", "main", None
+    try:
+        base = p.get("base") or getattr(args, "base", None) or _call(deps, "default_base", default_base, repo)
+    except RuntimeError:  # a repo with neither main nor master
+        base = mc_mac.folder_branch(repo) or "main"
+    base = base.removeprefix("origin/")
     prev = getattr(args, "mac_prev", None)
+    if not prev and not p.get("worktree") and mc_mac._is_linked_worktree(repo):  # else: a new job, not this folder's
+        prev = mc_mac.folder_branch(repo)
+        newer = f"mac/{prev}"  # an earlier Mac run from this folder: it holds the folder's files too
+        if _call(deps, "_ref_ok", _ref_ok, repo, f"refs/heads/{newer}") and deps.git(
+                repo, "merge-base", "--is-ancestor", f"refs/heads/{newer}", f"refs/heads/{prev}", check=False).returncode:
+            prev = newer
+    prev = prev or next(iter(getattr(args, "mac_others", None) or []), None)
     if prev:
-        return prev, base, prev
+        return _call(deps, "origin_branch", origin_branch, prev), base, prev
     slug = _call(deps, "slugify", slugify, args.slug or args.card or args.label)
     return f"ws/{_call(deps, 'free_slug', free_slug, repo, slug)}", base, None
 
@@ -526,10 +584,11 @@ def plan(args, all_panes, resolved=..., *, deps):
     why = (f"--fresh-attempt {args.fresh_attempt} (clean branch from {base})"
            if getattr(args, "fresh_attempt", None)
            else (f"{len(busy)} live pane(s) in {top}: {ids}" if busy else f"goes on from {prev}" if prev else f"--base {args.base} given (no live pane works in {top})"))
+    push = _call(deps, "origin_branch", origin_branch, prev)
     return {"cwd": os.path.normpath(os.path.join(wt, rel)), "repo": repo, "from": top, "worktree": wt,
-            "branch": prev or f"ws/{slug}", "base": base, "start": prev,
-            "note": f" This job goes on from {prev}, the branch of its last run on omarchy-mac: read `git log` first and push to the "
-                    f"same branch, so an open PR gets the commits. A `wip:` commit holds unfinished files: finish or undo them."
+            "branch": prev or f"ws/{slug}", "base": base, "start": prev, "push": push,
+            "note": f" This job goes on from {prev}, the branch of its last run on omarchy-mac: read `git log` first and push with "
+                    f"`git push origin HEAD:{push}`, so an open PR gets the commits. A `wip:` commit holds unfinished files: finish or undo them."
             if prev else "", "reason": why + note, "moved": moved}
 
 def _read_link_file(p, *, deps):
@@ -601,8 +660,9 @@ def _copy_private(src, dst, cap, *, deps):
     finally:
         os.close(fd)
 
-def worktree_status(repo, path, *extra, deps):
-    """`git status --porcelain` of a job worktree, run with a host-private GIT_DIR: a fresh 0700 temp dir holding
+@contextlib.contextmanager
+def private_gitdir(repo, path, *, deps):
+    """The environment for host git commands in a job worktree, with a host-private GIT_DIR: a fresh 0700 temp dir holding
     copies of the worktree's HEAD and index (O_NOFOLLOW, size cap) and a `commondir` file naming the trusted common
     dir. Git then reads no job-writable per-worktree file during the check: not the `.git` file, not `commondir`, and
     not `worktrees/<id>/config.worktree` (with extensions.worktreeConfig git reads `<GIT_DIR>/config.worktree`, which
@@ -639,6 +699,11 @@ def worktree_status(repo, path, *extra, deps):
             raise RuntimeError(f"git ls-files failed: {(ls.stderr or ls.stdout).strip()[:300]}")
         if any(l.startswith("160000 ") for l in ls.stdout.splitlines()):
             raise UntrustedWorktree("worktree has submodules (gitlink in the index); remove it by hand")
+        yield env
+
+def worktree_status(repo, path, *extra, deps):
+    """`git status --porcelain` of a job worktree, run with a private_gitdir."""
+    with private_gitdir(repo, path, deps=deps) as env:
         r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", path, "status", "--porcelain",
                             "--ignore-submodules=all", *extra], capture_output=True, text=True, timeout=60, env=env)
         if r.returncode != 0:
@@ -832,4 +897,4 @@ def cleanup(args, *, deps):
     return 0
 
 _PURE_EXPORTS = ('GITHUB_URL', 'PR_CI_TEXT', 'MERGE_SCRIPT', 'DEFAULT_ALIASES', 'ArchivedOrigin', 'UntrustedWorktree', 'PRIVATE_GITDIR_MAX')
-_STATEFUL_EXPORTS = ('repo_info', 'worktrees', 'slugify', 'free_slug', 'reg_update', 'reg_read', 'merge_target', '_gh_answer', 'github_slug', '_cache_put', 'merge_mode', 'has_merge_script', 'deploy_rule', 'pr_merge_step', 'merge_steps', 'card_line_text', 'default_base', 'earlier_mac_branch', 'earlier_rig_branches', 'saved_base', 'add_worktree', 'mac_branch_plan', '_ref_ok', 'checked_base', 'remote_slug', 'gh_archived', 'live_checkout', 'resolve_cwd', 'plan', '_read_link_file', 'trusted_worktree_git', '_copy_private', 'worktree_status', 'check_tree', 'unattended_keep', 'cleanup')
+_STATEFUL_EXPORTS = ('repo_info', 'worktrees', 'slugify', 'free_slug', 'reg_update', 'reg_read', 'merge_target', '_gh_answer', 'github_slug', '_cache_put', 'merge_mode', 'has_merge_script', 'deploy_rule', 'pr_merge_step', 'merge_steps', 'card_line_text', 'default_base', 'earlier_mac_branch', 'earlier_rig_branches', 'unmerged_branches', 'saved_base', 'add_worktree', 'mac_branch_plan', 'mac_work_note', 'origin_branch', '_ref_ok', 'checked_base', 'remote_slug', 'gh_archived', 'live_checkout', 'resolve_cwd', 'plan', '_read_link_file', 'trusted_worktree_git', '_copy_private', 'worktree_status', 'check_tree', 'unattended_keep', 'cleanup')

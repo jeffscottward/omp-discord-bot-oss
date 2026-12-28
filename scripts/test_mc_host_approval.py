@@ -318,6 +318,55 @@ class HostApproval(unittest.TestCase):
         os.unlink(os.path.join(self.tmp.name, "asks.json"))
         self.assertEqual(len(self.due()[0]), 1)
 
+    def test_the_owner_answer_stops_old_processes_is_no_refusal(self):
+        """Card gate-answer-stops-misread: "stops the 5 old processes" tells the job's step; every other "stop" stays a no."""
+        stops = "A session outside the sandbox stops the 5 old processes"
+        low, gates = stops.lower(), rel.mc_gates
+        for ans, no in [(a, False) for a in (
+            stops, stops.replace("stops", "ends"), stops.replace("stops", "kills"), f"Yes, {low}.", "One normal rig session stops the leftover Hyprland processes on the rig")] + [(a, True) for a in (
+            "Stop", "Stop the 5 old processes", "The job stops", "The job stops here", "A session stops the job", "The job stops the old processes", "The script kills the server",
+            "The job stops, keep the old processes", f"No, {low}", f"Other: ask me before {low}", f"{stops} after Christmas", f"{stops}. Not now", f"{stops}?", f"{stops}...", f"{stops}…", f"Not yet: {low}",
+            f'"{stops}" after Christmas', f"{stops} ❌", f"{stops}, but first ask me", "The owner stops the 5 old processes", "Leave them running",
+            *(f"A session outside the sandbox {x}" for x in ("stops", "stops the job", "stops the work on the 5 old processes", "stops only the old processes", "stops Only Test processes",
+              "stops to ask about the service", "stops on Monday the 5 old processes", "stops restarting the service", "stops as soon as he restarts the server", "kills the wrong processes",
+              "stops at the window", "stops the server", "kills the hyprland service", "kills all services on the rig", "stops the server's deploy", "stops the old January processes")),
+            "THE AGENT stops RESTARTING THE SERVICE", "A Session Outside The Sandbox Stops Restarting The Service", "The job auto-stops", "Yes, but only if it auto-stops on human reply")]:
+            for mark in (f"📨 answered 10:11: {ans}", f"📨 answered 10:11: {ans} ⏪ before: Stop 5 old test windows?", f"📨 already answered ({ans}): https://discord.com/channels/1/2/9"):
+                with self.subTest(mark):
+                    card = {"id": "x", "t": "T", "n": mark}
+                    gates.keep_gates(card)
+                    self.assertEqual((gates.answer_is_no(mark), "owner-no" in card.get("gateSeen", [])), (no, no))
+        # A note can hold only a part of his answer: it keeps every stop word.
+        for said in ("Owner answered 1: Stop this card. Queued.", f"Owner answered 1: {stops}. Queued.", f'Owner picked "{stops}". Then he said no.', f'Owner picked "{stops}"; only after the release.',
+                     f'Owner picked "{stops}" after Christmas.', f"Owner answered: {stops}? Why?", f"Owner declined (button: {stops}).", f'Owner pressed the wrong button ("{stops}").',
+                     "Owner told the job to stop.", f"Owner said no: {low} or restarts the host.", "Owner said no: not_now or later_on.", "Owner answered: keep_parked or drop_it."):
+            with self.subTest(said):
+                self.assertTrue(gates.owner_said_no(said))
+
+    def test_a_pick_that_stops_old_processes_is_a_yes(self):
+        """Card gate-answer-stops-misread: the menu of card odv-e2e-orphan-hyprland got a second menu after the owner's yes."""
+        q = copy.deepcopy(MENU["questions"][0])
+        for label, menus in (("A session outside the sandbox stops the 5 old processes", 0), ("A session outside the sandbox kills the old test processes", 0),
+                             ("A session outside the sandbox stops the job", 1), ("A session outside the sandbox stops the old plan", 1),
+                             ("Ask me before a session outside the sandbox stops the 5 old processes", 1),
+                             ("A session outside the sandbox stops restarting the service", 1), ("A Session Outside The Sandbox Stops Restarting The Service", 1),
+                             ("A session outside the sandbox stops the 5 old processes?", 1),
+                             ("A session outside the sandbox stops the 5 old processes after Christmas", 1)):
+            for note in ("", f"📨 answered 10:11: {label} ⏪ before: "):
+                with self.subTest(label, note=note):
+                    self.asks(self.menu(questions=[{**q, "options": [label, "Leave them running"]}], answers={q["id"]: [label]}))
+                    self.assertEqual(len(self.due({**CARD, "n": note + CARD["n"]})[0]), menus)
+        for text in ("Only if it auto-stops on a reply", "THE AGENT STOPS RESTARTING THE SERVICE", "The job stops the old processes?", "Yes\n\nAfter Christmas", f'"{label}"'):
+            with self.subTest(later=text):  # a later no on another menu still ends the approval
+                self.asks(MENU, {**NO, "answers": {"q": [text]}})
+                self.assertEqual(len(self.due()[0]), 1)
+        # The same pick on a later menu ends nothing; beside a real no in the same list it still does.
+        stops = "A session outside the sandbox stops the 5 old processes"
+        for picks, menus in (([stops], 0), ([stops, "Not now"], 1), ([stops, "Stop"], 1), ([f"{stops}\n\nAfter Christmas"], 1)):
+            with self.subTest(picks=picks):
+                self.asks(MENU, {**NO, "answers": {"q": picks}})
+                self.assertEqual(len(self.due()[0]), menus)
+
     def test_another_path_or_kind_of_access_is_a_new_question(self):
         for extra in ("It also reads ~/.config/gws-other/token.", "It reads ${HOME}/.ssh/id_ed25519.", "It reads /etc/ssl/private/key.", "It needs /dev/uinput.", "It reads $XDG_CONFIG_HOME/gws-other.",
                       "It reads ~/Github/../.ssh/id.", "It must run as root.",

@@ -243,7 +243,7 @@ audio is received.
 The idle restart and the queue drain never start while the owner is in the call.
 
 **Needs.** `config.json` `voiceChannelId`, `voiceTranscriptChannelId`; `ffmpeg`; services `omp-whisper.service`
-(faster-whisper model `small`: CUDA float16 on an NVIDIA GPU, else CPU int8) and `omp-tts.service` (Kokoro
+(Cohere Transcribe 2.0 Q4_K_M: Vulkan GPU, else CPU; faster-whisper `small` as backup) and `omp-tts.service` (Kokoro
 `kokoro-v1.0.onnx` + `voices-v1.0.bin`, voice `af_heart`; CUDA when present, else CPU). Bot permissions Connect and
 Speak; intent Guild Voice States.
 

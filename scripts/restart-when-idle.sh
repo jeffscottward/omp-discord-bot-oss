@@ -261,13 +261,23 @@ take_request() {
   rm "$1" 2>/dev/null
 }
 in_commit() { git -C "$GIT_REPO" merge-base --is-ancestor "$1" "$2" 2>/dev/null; } # $2 is $1 or contains it
+live_sha() { [ ! -r "$BOT_DIR/current/INSTALLED_FROM" ] || tr -d '\r\n' <"$BOT_DIR/current/INSTALLED_FROM"; }
 # Start the newest saved request that the bot does not run yet. Each start uses one file; the next waiter handles the rest.
 # $1 = exit code of the waiter that ends, or "late": this run's own request found the lock free at its second try.
 # Call it without the lock.
 start_next() {
-  local rc=$1 live="" f sha pick="" pick_sha="" why="" reload=0 drop script="$SELF_PATH"
-  if [ "$rc" = 0 ]; then live="$GATED"
-  elif [ -r "$BOT_DIR/current/INSTALLED_FROM" ]; then live="$(tr -d '\r\n' <"$BOT_DIR/current/INSTALLED_FROM")"; fi
+  local rc=$1 live="" f sha pick="" pick_sha="" why="" reload=0 drop fetched="" script="$SELF_PATH"
+  # The MR of a saved commit can be merged a moment ago, and the local origin/main is old: fetch once. This can take
+  # 100 s, and another waiter can restart the bot in that time, so the live commit is read after it.
+  for f in "$REQ_DIR"/*.json; do
+    sha="$(jq -r '.sha // empty' "$f" 2>/dev/null)"
+    [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && git -C "$GIT_REPO" cat-file -e "$sha^{commit}" 2>/dev/null || continue
+    in_commit "$sha" "$MAINREF" && continue
+    fetch_main && fetched=yes || fetched=failed
+    break
+  done
+  live="$(live_sha)"
+  [ -n "$live" ] || { [ "$rc" = 0 ] && live="$GATED"; }
   case $rc in
     0 | late) ;;
     1) why="failed its health check and was rolled back" ;;
@@ -298,6 +308,7 @@ start_next() {
       drop="it waited behind the restart of the newer commit \`${GATED:0:7}\`, and that restart $why"
     elif [ -n "$live" ] && ! in_commit "$live" "$sha" && ! in_commit "$sha" "$MAINREF"; then
       drop="it is not on main and does not contain \`${live:0:7}\`, which the bot runs now"
+      [ "$fetched" != failed ] || drop="$drop; origin/main could not be read, so a merge a moment ago is not known"
     elif [ -z "$pick" ] || in_commit "$pick_sha" "$sha"; then
       pick="$f" pick_sha="$sha"
     fi
@@ -320,6 +331,7 @@ start_next() {
 finish() {
   trap - EXIT
   undrain; clear_state
+  rm -f "$LOCK.pid" # from here on this run lists the saved requests once: a later request must not count on it
   exec 9>&-
   start_next "$1"
   exit "$1"
@@ -374,13 +386,34 @@ follow_main_if_no_own_result() {
     [ "$fetched" = 1 ] || why="$why; origin/main could not be read, so a newer main commit is not known"
     return 0
   fi
+  go_on_with_main "$now" "${GATED:0:7} has no CI result of its own (${why##*: })" "$told" "${2:-}"
+}
+go_on_with_main() { # $1 = main commit, $2 = reason for the log, $3 = reason for the notice, $4 = timeout of the request
+  local now=$1
   if grep -qxF "$now" "$BAD_FILE" 2>/dev/null; then
-    echo "${GATED:0:7} has no CI result of its own (${why##*: }), and the newer main commit ${now:0:7} broke the bot before; not trying it again"
-    notify "⚠️ **Restart skipped:** $told \`${now:0:7}\`, and the restart of \`${now:0:7}\` failed before, so it does not run again. The next good restart of main includes your commit."
+    echo "$2, and the newer main commit ${now:0:7} broke the bot before; not trying it again"
+    notify "⚠️ **Restart skipped:** $3 \`${now:0:7}\`, and the restart of \`${now:0:7}\` failed before, so it does not run again. The next good restart of main includes your commit."
     finish 6
   fi
-  echo "${GATED:0:7} has no CI result of its own (${why##*: }); going on with the newer main commit ${now:0:7}, which contains it"
-  exec env -u OMP_RESTART_HEAD "$SELF_PATH" "$now" ${2:+"$2"}
+  echo "$2; going on with the newer main commit ${now:0:7}, which contains it"
+  exec env -u OMP_RESTART_HEAD "$SELF_PATH" "$now" ${4:+"$4"}
+}
+# The head of a merged MR can have its own green pipeline and still lack main commits that the bot runs now. Its restart
+# would take the bot back: go on with the newest main commit, which contains that head and all main code of the bot.
+# A commit that the live one contains (a rollback by hand) and a branch commit that is not merged stay as requested.
+# To go back to a main commit that the live one does not contain, use bot-install --rollback.
+keep_live_code() {
+  local live now shared
+  live="$(live_sha)"
+  [ -n "$live" ] && ! in_commit "$live" "$GATED" && ! in_commit "$GATED" "$live" || return 0
+  fetch_main # when it fails, the local origin/main decides
+  in_commit "$GATED" "$MAINREF" || return 0
+  shared="" # main code that the bot runs and that this commit lacks (git can find more than one merge base)
+  for now in $(git -C "$GIT_REPO" merge-base --all "$live" "$MAINREF" 2>/dev/null); do in_commit "$now" "$GATED" || shared="$now"; done
+  [ -n "$shared" ] || return 0
+  now="$(git -C "$GIT_REPO" rev-parse --verify --quiet "$MAINREF^{commit}")" || return 0
+  go_on_with_main "$now" "${GATED:0:7} does not contain main commit ${shared:0:7}, which the bot runs now" \
+    "\`${GATED:0:7}\` does not contain main commit \`${shared:0:7}\`, which the bot runs now. Main contains both, and its newest commit is" "${2:-}"
 }
 opened=()
 
@@ -489,6 +522,7 @@ if [ "$ci_rc" -ne 0 ]; then
   finish 6
 fi
 echo "$(tail -n 1 <<<"$ci")"
+keep_live_code "$@"
 
 # 2. Optional post-CI gate hook (only when explicitly supplied via OMP_RESTART_GATE, e.g. in tests).
 if [ -n "$GATE" ]; then

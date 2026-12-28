@@ -708,7 +708,7 @@ def _cleanup_worktree(p, *, deps):
     """Remove a worktree, branch, and worktrees.json registry entry created for this start."""
     deps.unlink_shared(p["worktree"])
     deps.git(p["from"], "worktree", "remove", "--force", p["worktree"], check=False)
-    if not p.get("start"):  # a branch that existed before this start holds earlier work
+    if p.get("start") != p["branch"]:  # a branch that existed before this start holds earlier work
         deps.git(p["from"], "branch", "-D", p["branch"], check=False)
     deps.reg_update(lambda d: d.update(worktrees=[w for w in d["worktrees"] if w.get("path") != p["worktree"]]))
 

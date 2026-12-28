@@ -159,7 +159,7 @@ dry run first: it prints every step and writes nothing outside `/tmp`.
 cd ~/Github/tools/omp-discord-bot
 scripts/bootstrap.sh --dry-run          # preview
 scripts/bootstrap.sh                    # asks for the token, app id, your user id, server id, machine name
-scripts/bootstrap.sh --voice            # same, plus local speech (Whisper + Kokoro models, about 350 MB)
+scripts/bootstrap.sh --voice            # same, plus local speech (speech-to-text and Kokoro models, about 1.8 GB)
 ```
 
 What it does, in order (it is safe to run again; it never overwrites existing config or data files):
@@ -368,8 +368,9 @@ Run it automatically: **Automation** → **+** → **Time of Day** → for examp
 
 1. GPU: an NVIDIA GPU with CUDA makes speech fast. Without a GPU, both servers fall back to the CPU (slower: a
    few seconds per reply on a modern CPU).
-2. Speech to text: `omp-whisper.service` runs `scripts/whisper_server.py` with faster-whisper model **`small`**
-   (CUDA `float16`, else CPU `int8`). `uv` downloads the model at first start. Socket:
+2. Speech to text: `omp-whisper.service` runs `scripts/whisper_server.py` with **Cohere Transcribe 2.0**
+   (`Q4_K_M` GGUF on transcribe.cpp; Vulkan GPU, about 1.4 GB VRAM, else CPU). The service downloads the model
+   (1.4 GB) at first start. If it fails, the bot uses faster-whisper `small` once per file. Socket:
    `$XDG_RUNTIME_DIR/omp-whisper.sock`.
 3. Text to speech: `omp-tts.service` runs `scripts/tts_server.py` with **Kokoro** (`kokoro-v1.0.onnx`,
    `voices-v1.0.bin`, voice `af_heart`) on onnxruntime (CUDA provider first, CPU fallback). Socket:

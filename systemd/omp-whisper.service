@@ -1,5 +1,5 @@
 [Unit]
-Description=Local Whisper for omp-discord-bot voice messages (model kept loaded on the GPU)
+Description=Local speech-to-text (Cohere Transcribe 2.0) for omp-discord-bot voice messages (model kept loaded on the GPU)
 After=default.target
 
 [Service]

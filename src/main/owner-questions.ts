@@ -41,7 +41,7 @@ export type OwnerQuestionDeps = {
   /** `mc q <card> <url>`. */
   link: (card: string, url: string) => Promise<void>;
   /** Link the cards of folded duplicates to the kept menus (foldrelink.ts); the card ids written. */
-  relinkFolded: () => Promise<string[]>;
+  relinkFolded: (beforeMove?: boolean) => Promise<string[]>;
   /** An owner message by link: its text and time, or null when it is not the owner's. */
   ownerMessage: (url: string) => Promise<{ text: string; at: number } | null>;
   /** True when the text answers the set's question (textanswer.ts matchMenuAnswer). */
@@ -239,8 +239,8 @@ export class OwnerQuestions {
   }
 
   /** Card ask-fold-relinks-cards: the cards of a folded duplicate link the kept menu. */
-  async relinkFolded(): Promise<void> {
-    if ((await this.d.relinkFolded()).length) this.d.changed();
+  async relinkFolded(beforeMove = false): Promise<void> {
+    if ((await this.d.relinkFolded(beforeMove)).length) this.d.changed();
   }
 
   /** Post a menu for card steps that have none. A card that links a folded duplicate has one: the kept menu. */

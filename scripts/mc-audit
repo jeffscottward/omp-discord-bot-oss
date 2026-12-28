@@ -12,7 +12,7 @@ Findings:
  F1 unblocked     partial/planned card with blockedBy links that are all done, and no job -> flow (sweep starts it).
  F2 no-job        running card with no job at all (no job field, no Herdr pane, no unit) for 15 min
                   -> partial "[running with no job; needs check]" + flow.
- F3 daemon-job    running card whose only job is an always-on service (no timer, not one-shot), no pane, no beat and no
+ F3 daemon-job    running card whose only job is an always-on service (no timer, not transient or one-shot), no pane, no beat and no
                   real change for 6 h -> job removed (mc-autoclear R3 would raise it again), partial
                   "[job was the always-on <unit>; needs check]" + flow.
  F4 needs-check   partial card flagged "needs check" (job ended/stopped/silent without a receipt) and no job -> flow
@@ -465,7 +465,8 @@ def jobs_of(it, ctx):
         "live": any(j.get("status") == "working" for j in panes) or any(u.get("state") == "running" for u in units),
         "recent": any(now - iso_ts(j.get("active")) < RECENT_S for j in panes) or now - beat < RECENT_S,
         "timer": any(u.get("state") == "waiting" for u in units),
-        "daemon_only": bool(units) and not panes and all(not u.get("oneShot") and not u.get("timer") for u in units)
+        # A one-time job is no always-on service: a transient unit (systemd-run) or Type=oneshot (card autoclear-sees-system-units).
+        "daemon_only": bool(units) and not panes and all(u.get("enabled") != "transient" and u.get("type") != "oneshot" and not u.get("timer") for u in units)
                        and all(re.search(r"\.(service|timer)\b", t) for t in tags),
         "beat": beat,
     }

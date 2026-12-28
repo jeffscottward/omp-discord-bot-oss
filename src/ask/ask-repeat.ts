@@ -49,7 +49,7 @@ export function askSignature(questions: AskQuestion[]): string {
 }
 
 export function closedFields(s: AskSet): Omit<ClosedSet, "closedAt" | "reason"> {
-  const { setId, channelId, questions, messageIds, createdAt, sourceId, answered, answeredAt, answerVia, answer, status, partIds, answerIds, clarify, pointers, card, answerCards, standsFor, appliedCards, folded, relinked, dropped, applied, relay, ownerAt } = s;
+  const { setId, channelId, questions, messageIds, createdAt, sourceId, answered, answeredAt, answerVia, answer, status, partIds, answerIds, clarify, pointers, card, answerCards, standsFor, appliedCards, folded, relinked, dropped, applied, relay, ownerAt, responded, responseTimes } = s;
   return {
     setId,
     channelId,
@@ -74,6 +74,8 @@ export function closedFields(s: AskSet): Omit<ClosedSet, "closedAt" | "reason"> 
     ...(applied ? { applied } : {}),
     ...(relay ? { relay } : {}),
     ...(ownerAt ? { ownerAt } : {}),
+    // `responded` itself stays out: readers of asks.json take it for an answer, also on a menu that closed unanswered.
+    ...(responded || responseTimes ? { responseTimes: { ...Object.fromEntries(Object.entries(responded ?? {}).map(([k, r]) => [k, { at: r.at }])), ...responseTimes } } : {}),
   };
 }
 

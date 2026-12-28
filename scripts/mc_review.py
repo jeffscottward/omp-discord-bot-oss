@@ -9,7 +9,7 @@ A job without code to review writes `Agent review: none (<reason>)` instead.
 Users:
 - `mc receipt <card> done` (Flow: full): needs an `--evidence "Agent review: <sha>"` item; the SHA is checked against
   HEAD of the directory where mc runs (the job worktree). A SHA that is no commit there is refused; a directory
-  that is no git checkout gives a warning only.
+  that is no git checkout gives a warning only. A git command that fails there refuses the receipt.
   Kill switch: MC_REVIEW_GATE=0.
 - CI with a PR/MR body:
     python3 mc_review.py check-body --head "$HEAD_SHA" --body-file body.md [--draft]
@@ -71,23 +71,38 @@ def latest(texts):
 # Plumbing only (diff-tree, merge-tree, apply on a temporary index): porcelain `git diff` follows the user's
 # diff.external / textconv settings, which once made every change look empty (review round 2).
 
-def _git(repo, *args, inp=None):
+class GitError(Exception):
+    """A git command failed, so the question it was asked has no answer. `mc receipt` refuses the receipt."""
+
+
+def _git(repo, *args, inp=None, no=None):
+    """The output of git; None only for the exit code `no`, where the command uses it for a normal "no" answer.
+    Every other failure raises GitError: read as None it once looked like equal trees or an empty commit list."""
     # surrogateescape: any bytes in paths or messages pass through unchanged.
     r = subprocess.run(["git", "-C", repo, *args], input=inp, capture_output=True, encoding="utf-8",
                        errors="surrogateescape", timeout=60)
-    return r.stdout.strip() if r.returncode == 0 else None
+    if r.returncode == 0:
+        return r.stdout.strip()
+    if r.returncode == no:
+        return None
+    err = " ".join(r.stderr.split())[:400]
+    raise GitError(f"`git {' '.join(args)[:200]}` exit {r.returncode}" + (f": {err}" if err else ""))
 
 
 def resolve(repo, rev):
-    return _git(repo, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}")
+    """The full SHA of a commit, or None when it is unknown or git fails. Callers must not pass on None."""
+    try:
+        return _git(repo, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}")
+    except GitError:
+        return None
 
 
 def _tree(repo, c):
-    return _git(repo, "rev-parse", "--verify", "--quiet", f"{c}^{{tree}}")
+    return _git(repo, "rev-parse", "--verify", f"{c}^{{tree}}")
 
 
 def _parents(repo, c):
-    return (_git(repo, "rev-list", "--parents", "-n", "1", c) or "").split()[1:]
+    return _git(repo, "rev-list", "--parents", "-n", "1", c).split()[1:]
 
 
 def _empty(repo, c):
@@ -97,7 +112,7 @@ def _empty(repo, c):
 
 
 def _is_ancestor(repo, a, b):
-    return _git(repo, "merge-base", "--is-ancestor", a, b) is not None
+    return _git(repo, "merge-base", "--is-ancestor", a, b, no=1) is not None
 
 
 def _patch_id(repo, a, b):
@@ -105,8 +120,6 @@ def _patch_id(repo, a, b):
     is another patch, so a review of the old place does not cover the new one (review round 2)."""
     args = ["diff-tree", "-p", "--full-index", "--no-ext-diff", "--no-textconv", "--no-color"]
     diff = _git(repo, *args, "--root", b) if a is None else _git(repo, *args, a, b)
-    if diff is None:
-        return None
     if not diff.strip():
         return "empty"
     pid = _git(repo, "patch-id", "--verbatim", inp=diff + "\n")
@@ -126,14 +139,14 @@ def _own_merge(repo, m, reviewed):
     ps = _parents(repo, m)
     if len(ps) != 2:
         return True
-    auto = _git(repo, "merge-tree", "--write-tree", ps[0], ps[1])  # None on a conflict (exit 1)
+    auto = _git(repo, "merge-tree", "--write-tree", ps[0], ps[1], no=1)  # None on a conflict
     if not auto or auto.split()[0] != _tree(repo, m):
         return True
     return _is_ancestor(repo, reviewed, ps[1])
 
 
 def _merge_problem(repo, rng, reviewed):
-    merges = (_git(repo, "rev-list", "--first-parent", "--merges", f"--max-count={CAP + 1}", rng) or "").split()
+    merges = _git(repo, "rev-list", "--first-parent", "--merges", f"--max-count={CAP + 1}", rng).split()
     if len(merges) > CAP:
         return f"more than {CAP} merges after the review; review the shipped head"
     for m in merges:
@@ -144,7 +157,8 @@ def _merge_problem(repo, rng, reviewed):
 
 
 def freshness(repo, reviewed, head):
-    """(fresh, detail): does head hold exactly the changes that were reviewed at `reviewed`? Fails closed.
+    """(fresh, detail): does head hold exactly the changes that were reviewed at `reviewed`? Fails closed:
+    raises GitError when a git command fails.
 
     Fresh: the same SHA; only empty commits or automatic merges of other work after it; a clean rebase (the newest
     non-empty commits have the reviewed commits' patch-ids); or a squash (the newest commits together have the patch-id
@@ -157,14 +171,13 @@ def freshness(repo, reviewed, head):
     if reviewed == head:
         return True, "the reviewed SHA is HEAD"
     ps = _parents(repo, head)
-    tree = _tree(repo, head)  # None when git cannot read it: no answer from this rule
     if (len(ps) == 2 and ps[1] == reviewed and _is_ancestor(repo, ps[0], reviewed)
-            and tree and tree == _tree(repo, reviewed)):
+            and _tree(repo, head) == _tree(repo, reviewed)):
         return True, "HEAD is the merge of the reviewed SHA and changes no file"
-    base = _git(repo, "merge-base", reviewed, head)
+    base = _git(repo, "merge-base", reviewed, head, no=1)
     if base == reviewed:
-        line = (_git(repo, "rev-list", "--first-parent", "--no-merges", f"--max-count={CAP + 1}",
-                     f"{reviewed}..{head}") or "").split()
+        line = _git(repo, "rev-list", "--first-parent", "--no-merges", f"--max-count={CAP + 1}",
+                    f"{reviewed}..{head}").split()
         if len(line) > CAP:
             return False, f"more than {CAP} commits after the reviewed SHA; review the shipped head"
         later = [c for c in line if not _empty(repo, c)]
@@ -175,7 +188,7 @@ def freshness(repo, reviewed, head):
     if base is None:
         return False, "the reviewed SHA and HEAD share no history"
     cache = {}
-    raw = (_git(repo, "rev-list", "--no-merges", f"--max-count={CAP + 1}", f"{base}..{reviewed}") or "").split()
+    raw = _git(repo, "rev-list", "--no-merges", f"--max-count={CAP + 1}", f"{base}..{reviewed}").split()
     if len(raw) > CAP:
         return False, f"more than {CAP} reviewed commits; review the shipped head"
     own = [c for c in raw if not _empty(repo, c)]
@@ -183,8 +196,7 @@ def freshness(repo, reviewed, head):
         return False, "the reviewed SHA holds no own changes"
     if len(own) > CAP:
         return False, f"more than {CAP} reviewed commits; review the shipped head"
-    line = (_git(repo, "rev-list", "--first-parent", "--no-merges", f"--max-count={CAP + len(own)}", head)
-            or "").split()
+    line = _git(repo, "rev-list", "--first-parent", "--no-merges", f"--max-count={CAP + len(own)}", head).split()
     top = [c for c in line if not _empty(repo, c)][:len(own)]
     if not top:
         return False, "HEAD has no commits to compare"
@@ -207,6 +219,21 @@ def freshness(repo, reviewed, head):
 
 # ---------- mc receipt gate ----------
 
+def _has_git_entry(path):
+    """True when path or a parent holds `.git` (a folder, or the file of a worktree). Raises OSError when a folder
+    cannot be searched: that is no proof that there is none."""
+    path = os.path.realpath(path)
+    while True:
+        try:
+            os.lstat(os.path.join(path, ".git"))
+            return True
+        except (FileNotFoundError, NotADirectoryError):
+            pass
+        path, below = os.path.dirname(path), path
+        if path == below:
+            return False
+
+
 def receipt_gate(evidence, cwd):
     """(refusal or None, [warnings]) for a Flow: full done receipt."""
     entry = latest(evidence)
@@ -218,16 +245,17 @@ def receipt_gate(evidence, cwd):
                 f" (a reason has at least {MIN_REASON} characters).", [])
     if kind == "none":
         return None, [f"review not needed: {val}"]
-    repo = _git(cwd, "rev-parse", "--show-toplevel")
-    if not repo:
+    try:
+        repo = _git(cwd, "rev-parse", "--show-toplevel")
+    except GitError:
+        if os.environ.get("GIT_DIR") or _has_git_entry(cwd):
+            raise  # a checkout that git cannot open (damage, wrong owner, a git crash): mc refuses
         return None, [f"review freshness not checked: {cwd} is not a git checkout"]
     reviewed = resolve(repo, val)
     if not reviewed:
         return (f"full flow: `Agent review: {val}` is not a commit in {repo} (the checkout where mc runs). Run "
                 "`mc receipt` in the checkout that holds the reviewed head, or fix the SHA.", [])
-    head = resolve(repo, "HEAD")
-    if not head:
-        return None, [f"review freshness not checked: no HEAD in {repo}"]
+    head = _git(repo, "rev-parse", "--verify", "HEAD^{commit}")  # GitError when HEAD cannot be read: mc refuses
     ok, detail = freshness(repo, reviewed, head)
     if ok:
         return None, []

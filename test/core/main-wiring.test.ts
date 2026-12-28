@@ -407,7 +407,12 @@ describe("Phase A log-level and error-noise regression guards", () => {
     const send = src.slice(src.indexOf("const sendAnswerTurn ="));
     expect(send.slice(0, send.indexOf("\n});"))).toMatch(/\.\.\.relayedTurnMeta\(resolved, set\.card\), dispatch \}\);\s+\} catch \(e\) \{\s+if \(dispatch\.outcome === "ignored"\) throw e;/);
     // Every answer path sends through it, and a router copy counts as handed over when its run starts.
-    expect(src.match(/await sendAnswerTurn\(/g)).toHaveLength(4);
+    expect(src.match(/await sendAnswerTurn\(/g)).toHaveLength(5);
+    // Card ask-fold-newer-answer-wins: menus that another menu completed send their own answers, from both callers.
+    expect(src.match(/void sendOwnAnswers\(r\.unsent\);/g)).toHaveLength(2);
+    // A half-open menu is not finished: its last response still closes the copies in other channels.
+    expect(src).toContain("for (const id of ids) if (asks.setById(id)?.answered) answerLogged.add(id);");
+    expect(src.slice(src.indexOf("function markHalfAnswered("), src.indexOf("function onOwnerStepChanged("))).toContain("sweepAsks();");
     const copy = src.slice(src.indexOf("function runCopy("));
     expect(copy.indexOf('asOwner.dispatch.outcome = "handed-over"')).toBeLessThan(copy.indexOf("void handle(copy, "));
     expect(copy).toMatch(/if \(dispatch\.outcome !== "ignored" \|\| asOwner\?\.auto\) return;[^\n]*\n\s+void copy\.reply\(/);

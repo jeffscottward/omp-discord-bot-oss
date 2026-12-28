@@ -54,11 +54,11 @@ function world(list: Record<string, unknown>[]) {
     /** What a job writes. */
     write: (id: string, over: Record<string, unknown>) => writeFileSync(file, JSON.stringify({ items: read().map((c) => (c.id === id ? { ...c, ...over } : c)) })),
     card: (id = "card-b") => read().find((c) => c.id === id)!,
-    relink: () => relinkFolded(s, G, o),
+    relink: (beforeMove = false) => relinkFolded(s, G, { ...o, beforeMove }),
     /** main.ts noteMenuAnswer. */
-    answered: (set: AskSet, text: string, mid: string) => {
+    answered: (set: AskSet, text: string, mid: string, mc = o.mc) => {
       const folded = s.foldedAnswers([set.setId]);
-      return markQueued({ messageIds: [mid], folded: [...folded.keys()], itemIds: [] }, { ...o, answers: new Map([[mid, text], ...s.foldedAnswers()]) });
+      return markQueued({ messageIds: [mid], folded: [...folded.keys()], itemIds: [] }, { ...o, mc, answers: new Map([[mid, text], ...s.foldedAnswers()]) });
     },
     /** main.ts handleAskCancel. */
     cancel: (set: AskSet, at: number) => { const l = cancelLinks(s, s.cancel(set.setId, at)!); return clearCancelledCards(l.menuIds, { ...o, keep: l.keep }); },
@@ -104,6 +104,39 @@ describe.skipIf(!haveMc)("the cards of a folded menu (real mc and R19)", () => {
     expect(w.card().n).toMatch(/^📨 answered \d\d:\d\d: Merge it/);
     expect(w.card().q).toBeUndefined();
     expect(await w.repair()).toEqual([]);
+  });
+
+  test("the relink before the ✅ sends only a held card back to the duplicate; the answer moves the other one next", async () => {
+    const w = world([{ id: "card-b", s: "waiting", q: link(D), action: "Pick one" }, { id: "card-h", s: "waiting", q: link(D) }]);
+    const x = menu(w.s, X, undefined, T);
+    menu(w.s, D, "card-b", T + 1);
+    w.s.sweepRepeats(T + 5);
+    menu(w.s, Y, "card-h", T + 6, [region]);
+    await w.relink();
+    pick(w.s, x, Date.now());
+    expect(await w.relink(true)).toEqual(["card-h"]); // main.ts closeRepeatsOf
+    expect(w.card("card-h")).toMatchObject({ s: "waiting", q: link(D) });
+    expect(w.card()).toMatchObject({ s: "waiting", q: link(X) });
+    expect(await w.answered(x, "Merge it", X)).toEqual(["card-b"]);
+    expect(w.card().q).toBeUndefined();
+  });
+
+  test("the answer did not move the card: it gets its own link back, and the repair writes every answer", async () => {
+    const w = world([{ id: "card-b", s: "waiting", q: link(D) }]);
+    const x = menu(w.s, X, undefined, T, [q(), region]);
+    const d = menu(w.s, D, "card-b", T + 1);
+    w.s.fold(d.setId, x.setId);
+    w.s.close([d.setId], "asked-again", T + 5);
+    pick(w.s, x, T + 10);
+    await w.relink();
+    expect(w.card().q).toBe(link(`${X}1`));
+    pick(w.s, x, Date.now(), 1);
+    expect(await w.relink(true)).toEqual([]);
+    expect(await w.answered(x, "Merge it; Europe", `${X}1`, "/bin/false")).toEqual([]); // the write failed
+    expect(await w.relink()).toEqual(["card-b"]); // at once: main.ts runs this right after markQueued
+    expect(w.card()).toMatchObject({ s: "waiting", q: link(D) }); // R2 would write only the answer of the question it links
+    expect(await w.repair()).toEqual(["card-b"]);
+    expect(w.card().n).toMatch(/: Merge it; Europe/);
   });
 
   test("a held card stays after the relink; the last answer moves it and removes the link", async () => {

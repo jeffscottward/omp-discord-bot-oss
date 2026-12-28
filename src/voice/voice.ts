@@ -1,5 +1,5 @@
-// Voice messages → text (owner request 2026-10-13): transcribed locally with faster-whisper
-// (scripts/transcribe.py), shown in the thread, and used as the owner's typed message.
+// Voice messages → text (owner request 2026-10-13): transcribed locally with Cohere Transcribe 2.0
+// (scripts/whisper_server.py; faster-whisper in scripts/voice/transcribe.py is the backup), shown in the thread, and used as the owner's typed message.
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -33,7 +33,7 @@ export async function transcribe(url: string): Promise<string> {
  * it: no audio is kept after this returns. Returns "" when nothing was heard.
  */
 export async function transcribeFile(file: string): Promise<string> {
-  // Warm server (scripts/whisper_server.py, model kept loaded); one-shot script if it is down.
+  // Warm server (scripts/whisper_server.py, model kept loaded); one-shot Whisper if it is down or fails.
   const warm = await viaServer(file).catch(() => null);
   if (warm !== null) return warm;
   return await new Promise<string>((resolve, reject) => {

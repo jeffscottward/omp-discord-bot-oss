@@ -1,5 +1,4 @@
 """Per-stack cap, CI-wait watch/resume, queue persistence, and drain_queue for mc-spawn (P0-3)."""
-import argparse
 import contextlib
 import atexit
 import datetime
@@ -475,7 +474,7 @@ def resume_task(card, r, state, detail, pr, repo, ctx, *, deps):
               f"- CI did not pass: read the failed checks ({read_checks}), fix the cause or hand it to its owning card. "
               "Re-run CI at most once per commit."), ""]
     if not is_boat and wt.get("repo") and wt.get("path") and wt.get("branch") and wt.get("base"):
-        lines += ["## Merge back", deps.merge_steps(wt["repo"], wt["path"], wt["branch"], wt["base"], card=card), ""]
+        lines += ["## Merge back", deps.merge_steps(wt["repo"], wt["path"], wt["branch"], wt["base"], card=card, push=wt.get("push")), ""]
     if (is_boat or ctx.get("mac_branch")) and orig_body.strip():
         lines += ["## Original task", orig_body.strip()[:12_000], ""]
     lines += ["## Acceptance check", "- The acceptance check of the original task file applies.", ""]
@@ -500,24 +499,31 @@ def queue_entry(args, stack, ws, attempts=0, *, deps):
             **({"allowLowDisk": True} if getattr(args, "allow_low_disk", False) else {})}
 
 def _mac_first(boat, mode, cwd, conf):
-    """True when a job tries the Mac before Boat (card mac-lane-first): the settings allow it, and Boat could run a job
-    of this repo when it is open (so not a third-party repo)."""
+    """True when a job tries the Mac before Boat (card mac-lane-first): the settings allow it, and the repo is not one that
+    Boat refuses for its GitHub owner (a third-party or private-org repo). KB repos, rig GitLab repos and folders without
+    a GitHub origin have no Boat route and go to the Mac (card mac-takes-file-jobs)."""
     import mc_boat
     import mc_mac
     if mc_mac.mac_first_skip(conf, boat, mode):
         return False
     try:
-        return bool(mc_boat.resolve_boat_env("auto", cwd, off_flag=""))
+        return bool(mc_boat.resolve_boat_env("auto", cwd, off_flag="") or mc_mac.is_kb_repo(cwd)
+                    or not mc_boat.github_slug_from_remote(mc_boat.git_origin_url(cwd)))
     except ValueError:
         return False
 
 def _other_branches(card, repo, *, deps):
-    """Branches of earlier Boat or rig runs of the card: the next run continues them there, not on the Mac."""
+    """Unmerged branches of earlier Boat or rig runs of the card, the newest first: a Mac run goes on from the first."""
     if not card or (deps._receipt(card) or {}).get("result") == "done":
         return []
     import mc_boat
-    return mc_boat.saved_boat_branches([r for r in deps.spawned_rows() if r.get("mode") == "boat"], card) \
-        or deps.earlier_rig_branches(repo, card)
+    import mc_mac
+    rows = deps.spawned_rows()
+    names = [*mc_boat.saved_boat_branches([r for r in rows if r.get("mode") == "boat"], card), *deps.earlier_rig_branches(repo, card)]
+    # The branch of a last run on the Mac is a matter of earlier_mac_branch (another base asked for = other work).
+    # A name that the rig has no copy of is Boat work that a Mac run without commits started from.
+    mac = mc_mac.earlier_branch(rows, card, os.path.join(deps.STATE, "mac-jobs.jsonl"))
+    return deps.unmerged_branches(repo, [b for b in names if b != mac or not deps._ref_ok(repo, f"refs/heads/{b}")])
 
 def _row_wants_mac(r, conf):
     """A queue row may take the Mac while Boat cannot start it: Mac first, or an explicit --mac-overflow on."""
@@ -534,9 +540,7 @@ def _row_mac_kw(r, stack, by_id, *, deps):
         "boat_mode": r.get("boat"), "rig_need": r.get("rigNeed"), "boat_only": bool(r.get("boatOnly")),
         "iso_profile": r.get("isolate"), "keep_tests": bool(r.get("keepTests")),
         "fresh_attempt": bool(r.get("freshAttempt")), "no_worktree": bool(r.get("no_worktree")),
-        "other_branches": [] if deps.earlier_mac_branch(r.get("cwd"), argparse.Namespace(card=r.get("card"), base=str(r.get("base") or "")))[0]
-        else _other_branches(r.get("card"), r.get("cwd"), deps=deps),
-        "model": r.get("model"), "check_git": True,
+        "model": r.get("model"),
     }
 
 def _waits_for_mac(rows, card, stack, by_id, conf, rig, *, deps):
@@ -617,12 +621,11 @@ def cap_check(args, stack, ws, task_text="", repo_cwd=None, *, deps):
             iso_profile=getattr(args, "isolate", None),
             keep_tests=bool(getattr(args, "keep_tests", None)),
             fresh_attempt=bool(getattr(args, "fresh_attempt", None)),
-            no_worktree=bool(getattr(args, "no_worktree", False)),
-            other_branches=[] if args.mac_prev else _other_branches(args.card, repo_cwd or args.cwd, deps=deps),
             model=orig_model,
-            check_git=True,
+            no_worktree=bool(getattr(args, "no_worktree", False)),
         )
         if use_mac:
+            args.mac_others = [] if getattr(args, "no_worktree", False) else _other_branches(args.card, repo_cwd or args.cwd, deps=deps)
             args._mac_overflow = True
             args._mac_overflow_why = mac_why
             args._mac_host = mc_mac.mac_host()

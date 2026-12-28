@@ -51,6 +51,9 @@ def make_repo(url):
 
 class MergeSteps(unittest.TestCase):
     def test_pr_text_never_touches_local_default_branch(self):
+        t = m.merge_steps("/r/vrp", "/r/vrp-wt-x", "ws/x-2", "origin/main", mode=("pr", "test"), push="ws/x")
+        for part in ("push -u origin ws/x-2:ws/x (", "gh pr view ws/x`", "--draft --title", "--head ws/x`"):
+            self.assertIn(part, t)
         t = m.merge_steps("/r/vrp", "/r/vrp-wt-x", "ws/x", "origin/main", mode=("pr", "test"))
         self.assertIn("PR-ONLY REPO (test)", t)
         self.assertIn("rebase origin/main", t)

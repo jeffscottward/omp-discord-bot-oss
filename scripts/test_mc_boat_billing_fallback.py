@@ -192,7 +192,7 @@ elif a[0] == 'ssh' and 'mc-boat-receipt.json' in a[-1] and {receipt!r}:
         self.assertTrue(mc_boat.is_boat_fallback_need(cmd[cmd.index("--rig-need") + 1]))
         self.assertEqual(cmd[cmd.index("--rig-need") + 1], mc_boat.BILLING_RIG_NEED)
         self.assertIsNotNone(mc_boat.named_rig_need(cmd[cmd.index("--rig-need") + 1]))
-        self.assertTrue(mc_mac._is_pure_boat_unavailable_need(cmd[cmd.index("--rig-need") + 1]))  # a full rig may use the Mac
+        self.assertIsNone(mc_mac.mac_ineligible_reason(cwd=HERE, boat_mode="off", rig_need=cmd[cmd.index("--rig-need") + 1]))  # the Mac may run it
         self.assertIn("no paid time left", r.stderr)  # the log says why
         with open(self.path("boat.off"), encoding="utf-8") as f:  # the next jobs do not go to Boat
             self.assertEqual(f.read().split()[:2], [mc_boat.AUTO_BILLING_TOKEN, str(mc_boat.parse_iso_ms(PERIOD_END))])

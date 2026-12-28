@@ -43,6 +43,9 @@ export interface AskRelay {
   messageId?: string;
 }
 
+/** See AskSet.responseTimes. `copy`: the owner gave this answer on another menu. */
+export type ResponseTime = { at: number; copy?: true };
+
 /** See AskSet.relinked. */
 export type Relink = { from: string; to: string };
 
@@ -86,6 +89,12 @@ export interface AskSet {
   status?: AskStatus;
   /** Per question index: the owner responded to that question's menu (reply, ✅, text), even without a pick. */
   responded?: Record<string, { at: number; via: AnswerVia }>;
+  /**
+   * Card ask-fold-newer-answer-wins: per question index, when the owner gave a response that `responded` does not date: an
+   * answer filled from another menu, or a reply that starts or ends an ask-back. Only for comparing two menus: other
+   * programs read `responded` as an owner action on this menu. See responseTime (foldstate.ts).
+   */
+  responseTimes?: Record<string, ResponseTime>;
   /** Every message the menus use, including the leading parts of a split question (🗑️ Delete removes them all). */
   partIds?: string[];
   /** The bot answer message(s) the menus belong to (cards often link those as `q`). */
@@ -423,6 +432,8 @@ export interface ClosedSet {
   standsFor?: Record<string, string[]>;
   /** See AskSet.appliedCards. */
   appliedCards?: Record<string, number>;
+  /** See AskSet.responseTimes: here for each response of the closed menu. */
+  responseTimes?: Record<string, ResponseTime>;
   /** See AskSet.folded. */
   folded?: string[];
   /** See AskSet.relinked. */

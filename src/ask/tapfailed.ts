@@ -54,9 +54,13 @@ export class AnswerTurns {
         return turn();
       });
     } catch (e) {
-      this.started.delete(setId);
+      this.failed(setId);
       throw e;
     }
+  }
+  /** The turn was not sent: the owner's next tap sends the answer. */
+  failed(setId: string): void {
+    this.started.delete(setId);
   }
   /** False for a set closed by a copied answer: no turn went out from its own menu. */
   isDoubleTap(closed: Pick<ClosedSet, "setId" | "questions" | "answers" | "closedAt"> | null, qi: number, pick: number | null, now = Date.now()): boolean {

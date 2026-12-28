@@ -2845,7 +2845,7 @@ async function answerByMatch(msg: Message, target: SendableChannels, text: strin
   void statusReact.set(msg, "✅");
   if (cand.messageId) noteMenuAnswer([cand.messageId], byVoice ? "voice" : "text", text);
   if (r === "partial") {
-    void markQueued(responseRefs(cand.messageId ? [cand.messageId] : [], []), { log });
+    if (cand.messageId) markHalfAnswered(cand.messageId);
     await target.send({ content: `✅ Recorded as the answer to ${link(cand)} → ${cand.options[option]}. The other questions of that menu are still open.`, ...QUIET }).catch(() => {});
     return true;
   }
@@ -5655,23 +5655,8 @@ client.once(Events.ClientReady, () => {
   validate();
   setInterval(validate, 5 * 60_000);
   setInterval(() => void deleteStalePointers(), 60_000); // card delete-answered-pointers
-  // Card ask-answer-once (owner 2026-11-10): close open copies of a question that is answered or asked twice.
-  const sweep = () => {
-    const r = asks.sweepRepeats();
-    void ownerQuestions.relinkFolded();
-    for (const c of r.closed) { answerLogged.add(c.setId); void editCopyMenus(c); }
-    for (const c of r.duplicates) void editCopyMenus(c, "↪️ Duplicate of an earlier open copy of this question; answer that one.");
-    for (const f of r.filled) {
-      const mids = filledRepeatMessageIds(f);
-      if (mids.length) void editCopyMenuIds(f.channelId, mids);
-    }
-    if (r.closed.length || r.duplicates.length) {
-      log(`ask sweep: closed ${r.closed.length} answered repeat(s), ${r.duplicates.length} duplicate(s): ${[...r.closed, ...r.duplicates].map((c) => c.setId).join(",")}`);
-      setTimeout(() => void deleteStalePointers(), 1_500);
-    }
-  };
-  sweep();
-  setInterval(sweep, 60_000);
+  sweepAsks();
+  setInterval(sweepAsks, 60_000);
 });
 client.once(Events.ClientReady, () => {
   // Card discord-charts: run owner messages the bot missed (state/replay.json, see src/replay.ts), once.
@@ -6145,7 +6130,7 @@ const ownerQuestions = new OwnerQuestions({
   link: async (card, url) => {
     await execFileAsync(MC_BIN, ["q", card, url], { env: { ...process.env, MC_BY: "bot:needs-you" }, timeout: 15_000 }).catch((e: Error) => log(`needs-you: mc q ${card}: ${e.message.slice(0, 160)}`));
   },
-  relinkFolded: () => relinkFolded(asks, GUILD_ID, { log }),
+  relinkFolded: (beforeMove) => relinkFolded(asks, GUILD_ID, { log, beforeMove }),
   ownerMessage: async (url) => {
     const m = /^https:\/\/discord\.com\/channels\/\d+\/(\d+)\/(\d+)$/.exec(url);
     const ch = m ? await privateChannel(m[1]!) : null;
@@ -7513,10 +7498,45 @@ function closeRepeatsOfQid(customId: string): void {
   const m = customId.slice(ASK_PREFIX.length).match(/^([a-z0-9]+):/);
   if (m) closeRepeatsOf(m[1]!);
 }
+/** Card ask-answer-once (owner 2026-11-10): close open copies of a question that is answered or asked twice. Each minute too. */
+function sweepAsks(): void {
+  const r = asks.sweepRepeats();
+  void ownerQuestions.relinkFolded();
+  for (const c of r.closed) { answerLogged.add(c.setId); void editCopyMenus(c); }
+  void sendOwnAnswers(r.unsent);
+  for (const c of r.duplicates) void editCopyMenus(c, "↪️ Duplicate of another open copy of this question; answer that one.");
+  for (const f of r.filled) {
+    const mids = filledRepeatMessageIds(f);
+    if (mids.length) void editCopyMenuIds(f.channelId, mids);
+  }
+  if (r.closed.length || r.duplicates.length) {
+    log(`ask sweep: closed ${r.closed.length} answered repeat(s), ${r.duplicates.length} duplicate(s): ${[...r.closed, ...r.duplicates].map((c) => c.setId).join(",")}`);
+    setTimeout(() => void deleteStalePointers(), 1_500);
+  }
+}
+/**
+ * Card ask-fold-newer-answer-wins: the answer on another menu completed these menus, but they hold answers of their own.
+ * A half-open menu sends nothing, so the job that asked gets its answer turn now.
+ */
+async function sendOwnAnswers(sets: ReturnType<AskStore["answerRepeats"]>["unsent"]): Promise<void> {
+  for (const c of sets) {
+    answerTurns.start(c.setId); // before the lookups: a tap on its old buttons sends no second turn
+    try {
+      const mid = Object.values(c.messageIds ?? {})[0];
+      const ch = await client.channels.fetch(c.channelId);
+      if (!ch?.isSendable()) throw new Error("its channel can not be opened");
+      // A menu read out in a call has no message, and a message can be deleted: a note takes its place.
+      const old: Message | null = mid ? await ch.messages.fetch(mid).catch(() => null) : null;
+      const menu = old ?? own(await ch.send({ content: "✅ Your answers to an earlier menu go to the job that asked.", ...QUIET }));
+      await sendAnswerTurn({ ...c, answers: c.answers ?? {} }, menu, OWNER_ID);
+      log(`ask ${c.setId}: completed by another menu; sent its own answers`);
+    } catch (e) { answerTurns.failed(c.setId); log(`ask ${c.setId}: its own answers were not sent: ${(e as Error).message}`); }
+  }
+}
 /** One question of a menu got its answer; the rest is open. Cards the bot linked to it wait on an open question. */
 function markHalfAnswered(menuId: string): void {
   void markQueued(responseRefs([menuId], []), { log });
-  void ownerQuestions.relinkFolded();
+  sweepAsks(); // now, not in a minute: the owner can complete an older copy of this menu next (card ask-fold-newer-answer-wins)
 }
 /** Card mq-links-uniform-and-stats-audit (2026-12-09): drop stale owner-step cache and refresh Master Queue + Needs-you steps immediately. */
 function onOwnerStepChanged(): void {
@@ -7526,12 +7546,14 @@ function onOwnerStepChanged(): void {
 }
 /** Owner 2026-11-10: an answer to one menu also answers every open repeat of the same question. */
 function closeRepeatsOf(setId: string): void {
+  void ownerQuestions.relinkFolded(true); // before the ✅ edit: mc-autoclear R2 takes a card that links a menu with ✅
   const r = asks.answerRepeats(setId);
   for (const c of r.closed) {
     answerLogged.add(c.setId);
     log(`ask ${c.setId}: closed as a repeat of ${setId}`);
     void editCopyMenus(c);
   }
+  void sendOwnAnswers(r.unsent);
   for (const f of r.filled) {
     log(`ask ${f.setId}: repeat question(s) answered from ${setId}`);
     const mids = filledRepeatMessageIds(f);
@@ -7685,7 +7707,7 @@ function noteMenuAnswer(messageIds: (string | undefined)[], via: AnswerVia, text
   // Card ux-answer-moves-card: a set logged on an ask-back that now got its real answer still moves its cards.
   const again = reanswered.filter((id) => answerLogged.has(id));
   if (!ids.length && !again.length) return;
-  for (const id of ids) answerLogged.add(id);
+  for (const id of ids) if (asks.setById(id)?.answered) answerLogged.add(id); // a half-open one is not finished: its last answer closes the copies
   if (again.length) log(`ask: owner answered after asking back (${via}) ${again.join(", ")}`);
   if (ids.length) log(`ask: owner answered (${via}) ${ids.join(", ")}`);
   // Copies of the same ask in other channels close with it.

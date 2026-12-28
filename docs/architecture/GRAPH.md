@@ -4,8 +4,8 @@
 
 ## Summary
 
-- **Source modules:** 242
-- **Internal dependency edges:** 723
+- **Source modules:** 243
+- **Internal dependency edges:** 728
 - **Circular dependency SCCs:** 0
 - **Files > 500 lines:** 50
 
@@ -13,9 +13,9 @@
 
 | Cluster | Modules | Total Lines |
 |---|---:|---:|
-| `src` | 5 | 10737 |
-| `src/ask` | 24 | 7834 |
-| `src/board` | 27 | 10167 |
+| `src` | 5 | 10759 |
+| `src/ask` | 25 | 7953 |
+| `src/board` | 27 | 10170 |
 | `src/channels` | 13 | 3533 |
 | `src/core` | 8 | 4163 |
 | `src/format` | 19 | 5477 |
@@ -42,7 +42,7 @@ None (0 strongly connected components of size > 1).
 |---|---:|---:|---:|
 | `src/config.ts` | 31 | 4 | 589 |
 | `src/format/mention.ts` | 21 | 0 | 57 |
-| `src/ask/ask.ts` | 20 | 6 | 1355 |
+| `src/ask/ask.ts` | 20 | 7 | 1392 |
 | `src/core/turbo-log.ts` | 20 | 2 | 825 |
 | `src/security/redact.ts` | 20 | 1 | 83 |
 | `src/router/router.ts` | 16 | 5 | 917 |
@@ -51,16 +51,16 @@ None (0 strongly connected components of size > 1).
 | `src/board/masterqueue-types.ts` | 11 | 5 | 317 |
 | `src/security/secrets.ts` | 11 | 1 | 76 |
 | `src/core/chief.ts` | 10 | 0 | 27 |
+| `src/ask/reask.ts` | 9 | 1 | 463 |
 | `src/board/queued.ts` | 9 | 5 | 837 |
 | `src/mirror/hostlabel.ts` | 9 | 1 | 73 |
 | `src/ask/buttonjanitor.ts` | 8 | 2 | 388 |
-| `src/ask/reask.ts` | 8 | 1 | 463 |
 
 ## Top Orchestrators (Fan-Out)
 
 | Module | Fan-Out | Fan-In | Lines |
 |---|---:|---:|---:|
-| `src/main.ts` | 149 | 0 | 9246 |
+| `src/main.ts` | 149 | 0 | 9268 |
 | `src/board/masterqueue-render.ts` | 20 | 1 | 822 |
 | `src/mirror/mirror.ts` | 18 | 3 | 1835 |
 | `src/http.ts` | 15 | 3 | 750 |
@@ -80,10 +80,10 @@ None (0 strongly connected components of size > 1).
 
 | Module | Lines |
 |---|---:|
-| `src/main.ts` | 9246 |
+| `src/main.ts` | 9268 |
 | `src/mirror/mirror.ts` | 1835 |
 | `src/format/devicecodes.ts` | 1535 |
-| `src/ask/ask.ts` | 1355 |
+| `src/ask/ask.ts` | 1392 |
 | `src/jobs/omp.ts` | 1355 |
 | `src/board/finishedjobs.ts` | 1221 |
 | `src/channels/cleanup.ts` | 1204 |
@@ -133,24 +133,24 @@ None (0 strongly connected components of size > 1).
 
 ## Python Control Plane (`scripts/` + `kit/bin/`)
 
-- **Python modules (deduped):** 93 (79773 lines)
-- **Internal import edges:** 261 (197 top-level, 64 lazy)
+- **Python modules (deduped):** 94 (80882 lines)
+- **Internal import edges:** 268 (200 top-level, 68 lazy)
 - **Top-level circular dependency SCCs:** 0
 - **Function-local lazy cycle SCCs:** 4
-- **Python files > 500 lines:** 48
+- **Python files > 500 lines:** 49
 
 ### Python Lazy Cycles (Reported, Not Blocking)
 
 - `kit/bin/mc_orphans.py` ↔ `kit/bin/mc_pr_harness.py`
 - `scripts/mc_autogrind_text.py` ↔ `scripts/mc_gates.py` ↔ `scripts/mc_releasable.py`
-- `scripts/mc_boat.py` ↔ `scripts/mc_boat_gitlab.py` ↔ `scripts/mc_mac.py`
+- `scripts/mc_boat.py` ↔ `scripts/mc_boat_gitlab.py` ↔ `scripts/mc_mac.py` ↔ `scripts/mc_mac_files.py` ↔ `scripts/mc_spawn_git.py`
 - `scripts/mc_host_gate.py` ↔ `scripts/mc_isolate.py` ↔ `scripts/mc_push_broker.py`
 
 ### Largest Python Modules (> 500 Lines)
 
 | Script | Lines |
 |---|---:|
-| `scripts/mc_boat.py` | 5783 |
+| `scripts/mc_boat.py` | 5808 |
 | `scripts/mc_isolate.py` | 3859 |
 | `scripts/mc_host_gate.py` | 3317 |
 | `kit/bin/mc` | 3235 |
@@ -158,7 +158,7 @@ None (0 strongly connected components of size > 1).
 | `scripts/mc_missing_repo.py` | 2292 |
 | `scripts/mc_push_broker.py` | 2187 |
 | `kit/bin/mc-stallheal` | 2108 |
-| `kit/bin/mc-autoclear` | 2024 |
+| `kit/bin/mc-autoclear` | 2032 |
 | `scripts/mc-unblock` | 1941 |
 | `scripts/mc-harness-evals` | 1809 |
 | `scripts/mc_autogrind_text.py` | 1783 |

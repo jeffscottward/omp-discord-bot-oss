@@ -80,10 +80,12 @@ const answeredHere = (asks: AskStore, mid: string): boolean =>
  * link a job gave it (`from`). While the kept menu is open the card links it. After that the card gets its own link back:
  * an answer moves it through that link, and mc-autoclear R2 does not take a card that still waits for answered. The same
  * while the kept menu waits for a question that has no message. When the kept menu was cancelled, the card links the
- * other open menu that asks it.
+ * other open menu that asks it. `beforeMove`: an answer moves its cards next (markQueued), so only a card that another open
+ * question holds gets its link back; the others would look like a new owner step until then. The next pass takes any left over.
  */
-function nextLink(asks: AskStore, guildId: string, card: string, q: string, mid: string): { from: string; url: string; setId?: string } | undefined {
-  const from = asks.foldState().relinked.find((r) => r.card === card && r.to === mid)?.from;
+function nextLink(asks: AskStore, guildId: string, card: string, q: string, mid: string, beforeMove = false): { from: string; url: string; setId?: string } | undefined {
+  const { relinked, answers, stillAsked } = asks.foldState();
+  const from = relinked.find((r) => r.card === card && r.to === mid)?.from;
   const first = messageIdOf(from ?? q) ?? "";
   const targets = foldTargets(asks, guildId);
   const direct = targets.get(first);
@@ -94,6 +96,7 @@ function nextLink(asks: AskStore, guildId: string, card: string, q: string, mid:
   const other = openMenuOf(asks, guildId, card, mid);
   if (other && messageIdOf(other.url) === mid) return undefined;
   if (other && asks.lostFolds().includes(first)) return { from: from ?? q, setId: other.setId, url: other.url };
+  if (beforeMove && answers.has(first) && !stillAsked.has(card)) return undefined;
   return from && (!asks.openFolded().includes(first) || answeredHere(asks, mid)) ? { from, url: from } : undefined;
 }
 
@@ -101,7 +104,7 @@ function nextLink(asks: AskStore, guildId: string, card: string, q: string, mid:
  * Link every waiting/open/blocked card of a folded menu to the open question of the kept menu (nextLink). Never throws;
  * returns the card ids written.
  */
-export function relinkFolded(asks: AskStore, guildId: string, o: { file?: string; mc?: string; log?: (s: string) => void } = {}): Promise<string[]> {
+export function relinkFolded(asks: AskStore, guildId: string, o: { file?: string; mc?: string; log?: (s: string) => void; beforeMove?: boolean } = {}): Promise<string[]> {
   const log = o.log ?? (() => {});
   return inMarkChain(async () => {
     const done: string[] = [];
@@ -115,7 +118,7 @@ export function relinkFolded(asks: AskStore, guildId: string, o: { file?: string
       for (const c of cards) {
         const mid = messageIdOf(c.q);
         if (!c.id || !mid || !known.has(mid) || !OWNER_STATES[c.s ?? ""]) continue;
-        const to = nextLink(asks, guildId, c.id, c.q!, mid); // now: a menu can close while mc writes the card before
+        const to = nextLink(asks, guildId, c.id, c.q!, mid, o.beforeMove); // now: a menu can close while mc writes the card before
         const toId = messageIdOf(to?.url);
         if (!to || !toId || toId === mid) continue;
         // The note goes before the write: an answer that comes meanwhile finds it.

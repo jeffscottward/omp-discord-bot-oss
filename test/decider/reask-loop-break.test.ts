@@ -83,7 +83,7 @@ test("an Other reply that only complains or tells how to ask is not an answer", 
   const a = s.create("infra", [q], 1_000);
   const b = s.create("other", [q], 2_000);
   s.answer(`ask:${a.setId}:0`, [], 3_000, COMPLAINT.slice("Other: ".length));
-  expect(s.answerRepeats(a.setId, 3_000)).toEqual({ closed: [], filled: [] });
+  expect(s.answerRepeats(a.setId, 3_000)).toEqual({ closed: [], filled: [], unsent: [] });
   expect(s.openSets(undefined, 3_000).map((x) => x.setId)).toContain(b.setId);
 });
 

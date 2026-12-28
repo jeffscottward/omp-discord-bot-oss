@@ -342,7 +342,7 @@ def _estimate_initial_prompt_bytes(task, args, p, stack, fresh_info=None, gaps=N
                 f"commit and merge only in {p['cwd']}.")
     if p and p.get("worktree"):
         with contextlib.suppress(Exception):
-            msg += " " + deps.merge_steps(p["repo"], p["worktree"], p["branch"], p["base"], card=args.card)
+            msg += " " + deps.merge_steps(p["repo"], p["worktree"], p["branch"], p["base"], card=args.card, push=p.get("push"))
     return len(msg.encode("utf-8"))
 
 def e2big_preflight_model(stack, model, cwd, *, prompt_bytes=0, probe=True, now_ms=None, env=None, home=None, resolved_sargs=None, deps):

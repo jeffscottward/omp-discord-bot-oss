@@ -48,8 +48,8 @@ describe("path 1: the question of card-b is linked to a menu without a card", ()
   });
   test("the answer of card-a neither fills nor closes it, also not in the sweep", () => {
     const { s, a, x } = setup();
-    expect(tap(s, a, T + 10)).toEqual({ closed: [], filled: [] });
-    expect(s.sweepRepeats(T + 20)).toEqual({ closed: [], duplicates: [], filled: [] });
+    expect(tap(s, a, T + 10)).toEqual({ closed: [], filled: [], unsent: [] });
+    expect(s.sweepRepeats(T + 20)).toEqual({ closed: [], duplicates: [], filled: [], unsent: [] });
     expect(open(s, x)).toMatchObject({ answers: {}, status: "open" });
   });
   test("the owner's own answer on it covers every open repeat", () => {
@@ -131,7 +131,7 @@ describe("path 2: the sweep closes card-b's menu as a duplicate", () => {
     expect(s.sweepRepeats(T + 5).duplicates.map((c) => c.setId)).toEqual([b.setId]);
     expect(open(s, x)?.standsFor).toEqual({ q1: ["card-b"] });
     const a = menu(s, "a", "card-a", T + 6);
-    expect(tap(s, a, T + 10)).toEqual({ closed: [], filled: [] });
+    expect(tap(s, a, T + 10)).toEqual({ closed: [], filled: [], unsent: [] });
     expect(open(s, x)?.answers).toEqual({});
   });
   test("a menu that stands for card-b is no duplicate of card-a's menu", () => {

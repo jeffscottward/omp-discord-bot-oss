@@ -944,7 +944,7 @@ def spawn(args):
             out.update(workspace=pl.get("ws"), home_workspace=ws, **({"new_workspace": pl["new"]} if "new" in pl else {}))
         if p.get("worktree") and not mac_overflow:  # the merge-back text the job would get (card fm-spawn-pr-repo-merge-back)
             out["merge_mode"] = list(merge_mode(p["repo"], p["base"]))
-            out["merge_back"] = merge_steps(p["repo"], p["worktree"], p["branch"], p["base"], card=args.card)
+            out["merge_back"] = merge_steps(p["repo"], p["worktree"], p["branch"], p["base"], card=args.card, push=p.get("push"))
         # writes nothing. fable_probe "stale" = a real spawn probes first (card fable-429-spawn-fallback).
         out["omp_args"] = stack_omp_args(stack, probe=False, model=args.model, boat=bool(boat_env))
         cmr_dry = cross_model_review_plan(args.card, task_flow, out["omp_args"], boat_env=boat_env, mac_overflow=mac_overflow)
@@ -1028,7 +1028,7 @@ def spawn(args):
     if wt_created:
         add_worktree(p)
         reg_update(lambda d: d["worktrees"].append({
-            "repo": p["repo"], "path": p["worktree"], "branch": p["branch"], "base": p["base"],
+            "repo": p["repo"], "path": p["worktree"], "branch": p["branch"], "base": p["base"], "push": p.get("push"),
             "label": args.label, "card": args.card, "task": task, "created": time.strftime("%Y-%m-%d %H:%M:%S")}))
         log(f"worktree {p['worktree']} branch {p['branch']} base {p['base']} ({p['reason']})")
         if fresh_info and fresh_info["keep_tests"]:
@@ -1223,7 +1223,7 @@ def spawn(args):
                 " (refused = another job holds it: wait or talk to it).")
     if gaps:
         msg += f" The task file names no {', '.join(gaps)}: write your own before you start and report against it."
-    msg += " For engineering work follow ~/Documents/reports/web/chief/flow.md."
+    msg += ("" if boat_env or mac_overflow or not args.no_worktree else mac_work_note(p["cwd"])) + " For engineering work follow ~/Documents/reports/web/chief/flow.md."
     msg += (f" Time budget: 4 h wall-clock max; if stuck, file mc receipt {args.card} blocked before hitting it."
             if args.card else " Time budget: 4 h wall-clock max; file a blocked receipt before hitting it if stuck.")
     if args.card and iso_profile != "off" and not boat_env and not mac_overflow:
@@ -1238,7 +1238,7 @@ def spawn(args):
         msg += (f" REPO MOVED: {p['moved']}. The task text may name the old folder: read there if you must, but edit, "
                 f"commit and merge only in {p['cwd']}.")
     if p["worktree"]:
-        msg += p.get("note", "") + " " + merge_steps(p["repo"], p["worktree"], p["branch"], p["base"], card=args.card)
+        msg += p.get("note", "") + " " + merge_steps(p["repo"], p["worktree"], p["branch"], p["base"], card=args.card, push=p.get("push"))
     if setup_warn:  # card vertex-main-hooks-path: a failed install silently left git hooks off
         msg += (" SETUP WARNING: the worktree's dependency/hook setup failed (" + "; ".join(setup_warn)[:400]
                 + "). Install the dependencies yourself and check that the git hooks run before you commit or push.")

@@ -79,6 +79,7 @@ describe("AnswerTurns", () => {
     t.start("s1");
     return t;
   };
+  test("a turn that was not sent: the next tap is no double tap", () => { const t = started(); t.failed(closed.setId); expect(t.isDoubleTap(closed, 0, 0, 31_000)).toBe(false); });
   test("same option within 60 s of a started turn is a double tap", () => expect(started().isDoubleTap(closed, 0, 0, 31_000)).toBe(true));
   test("another option, a typed answer, a later tap and an unknown set are new answers", () => {
     const t = started();

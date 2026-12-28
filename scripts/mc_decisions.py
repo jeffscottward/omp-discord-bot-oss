@@ -272,10 +272,34 @@ _REFUSAL = re.compile(
     r"|leav(?:e|es|ing)|keep\s+(?:it|this|that|them|things|everything|(?:(?:the|this|that)\s+)?card|as[-\s]+(?:it\s+)?is))\b|[❌👎🛑⛔🚫✖]")
 
 
+# Card gate-answer-stops-misread: the button "A session outside the sandbox stops the 5 old processes" is a go-ahead: "stops"
+# and "old" tell the job's step. This is one closed sentence form that must be the whole answer, with or without "Yes" before
+# it. The things that stop must be old, left over or of a test; one more word, a "?" or "..." keeps the text as it is.
+_STOP_STEP = re.compile(
+    r"(?i)[\s:(\"“'‘]*(?:yes[\s,:]+)?"
+    r"(?:an?|one|the)\s+(?:(?:normal\s+|separate\s+)?(?:rig\s+)?(?:session|job)\s+outside\s+the\s+(?:job\s+)?sandbox|unsandboxed\s+session|normal\s+rig\s+session)"
+    r"\s+(?:stops|kills|closes)\s+(?:(?:the|all|these|those)\s+)?(?:\d+\s+)?(?:(?:old|stale|orphan(?:ed)?|left-?over|unused|test)\s+){1,3}(?:(?:hyprland|chrome)\s+)?(?:test\s+)?"
+    r"(?:process(?:es)?|windows?|servers?|services?|units?|timers?|daemons?|containers?)(?:\s+on\s+(?:the\s+rig|omarchy-rig))?\.?[\s:)\"”'’]*")
+
+
+def plain_step(answer):
+    """The answer, or "a session outside the sandbox does the work" when it says that such a session stops old processes.
+    asks.json stores picks as a list: each pick is read alone, and the rest of the list keeps its text."""
+    if isinstance(answer, list):
+        return [plain_step(a) for a in answer]
+    s = str(answer or "")
+    return "a session outside the sandbox does the work" if _STOP_STEP.fullmatch(s) else s
+
+
+def refusal_words(text):
+    """The first refusal word in `text`, else None: for notes that agents write, where the next sentence can take an answer back."""
+    return _REFUSAL.search(str(text or "").replace("_", " "))
+
+
 def is_refusal(answer):
     """True when an owner answer to a menu keeps the card parked, drops it or says no. "Keep AWS" is a choice. Broad on
-    purpose: a wrong match costs one menu, never an approval."""
-    return bool(_REFUSAL.search(str(answer or "").replace("_", " ")))
+    purpose: a wrong match costs one menu, never an approval. plain_step is the one exception."""
+    return bool(refusal_words(plain_step(answer)))
 
 
 _GO_AHEAD = re.compile(r"(?i)^\W*(?:other\s*:\s*)?(?:y|yes|yep|yeah|ok|okay|sure|go|do|approve\w*|start|proceed|buy|use|take|pick|choose|build|keep)\b")

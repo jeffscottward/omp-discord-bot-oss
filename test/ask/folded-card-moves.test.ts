@@ -450,7 +450,12 @@ test("main.ts wires the folded menus into the answer, the repair and the cancel"
   expect(src).toContain("...(c.folded ?? [])];");
   expect(src).toMatch(/const links = cancelLinks\(asks, c\);\n\s*void clearCancelledCards\(links\.menuIds, links\.keep\);/);
   expect(src).toMatch(/const r = asks\.sweepRepeats\(\);\n\s*void ownerQuestions\.relinkFolded\(\);/);
-  expect(src).toContain("relinkFolded: () => relinkFolded(asks, GUILD_ID, { log })");
+  expect(src).toContain("relinkFolded: (beforeMove) => relinkFolded(asks, GUILD_ID, { log, beforeMove })");
+  // Before the ✅ edit of the menu: mc-autoclear R2 takes a card that links a menu with ✅, also one that another menu holds.
+  expect(src).toMatch(/function closeRepeatsOf\(setId: string\): void \{\n\s*void ownerQuestions\.relinkFolded\(true\);/);
+  // After the card moves: the full answer and the cancel.
+  expect(src).toMatch(/askedBack \}\);\n\s*void ownerQuestions\.relinkFolded\(\);/);
+  expect(src).toMatch(/void clearCancelledCards\(links\.menuIds, links\.keep\);\n\s*void ownerQuestions\.relinkFolded\(\);/);
   expect(src).toContain("setFoldSource(() => asks.foldState())");
   expect(src).toContain("new Set([...openMenuMsgIds(ASKS_FILE), ...asks.openFolded()])");
   expect(src).toContain("setOpenMenuSource(openMenuIds)");

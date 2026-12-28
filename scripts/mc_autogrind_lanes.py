@@ -420,10 +420,10 @@ def _boat_routable(c, stack, text, boat_mode, receipt=None, *, deps):
         return False
 
 def _mac_routable(c, stack, text, receipt=None, *, deps):
-    """True when card `c` is eligible for Rig overflow to omarchy-mac over SSH (non-rig-bound, non-boat-only, git repo)."""
+    """True when card `c` can run on omarchy-mac (mc_mac.mac_ineligible_reason), also without a repo."""
     try:
         repo, how = deps.resolve_run_cwd(c, text, stack)
-        if not repo or how == "repoless":
+        if not repo:
             return False
         return getattr(deps, "mc_mac", mc_mac).mac_ineligible_reason(
             cwd=repo,
@@ -435,7 +435,6 @@ def _mac_routable(c, stack, text, receipt=None, *, deps):
             label=deps.label_for(c),
             receipt=receipt,
             boat_only=getattr(deps, "mc_boat", mc_boat).card_boat_only(c),
-            check_git=True,
         ) is None
     except Exception:
         return False

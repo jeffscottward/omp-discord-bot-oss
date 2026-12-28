@@ -7,6 +7,7 @@ arguments. No network, no real card, no real ledger."""
 
 import argparse
 import contextlib
+import glob
 import importlib.machinery
 import importlib.util
 import io
@@ -26,6 +27,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
 import mc_mac  # noqa: E402
+import mc_mac_files  # noqa: E402
 import mc_mac_report  # noqa: E402
 import mc_mac_sweep  # noqa: E402
 
@@ -173,6 +175,7 @@ class MacWorkerStops(unittest.TestCase):
         self.write("task.md", "# Task\nFlow: short\n## Acceptance check\n- ok\n")
         self.ledger = os.path.join(self.state, "mac-jobs.jsonl")
         for patch in (mock.patch.dict(os.environ, env),
+                      mock.patch.object(mc_mac_files, "STATE", os.path.join(env["HOME"], ".local/state/mc-spawn/mac-files")),
                       mock.patch.object(mc_mac, "MAC_LEDGER", self.ledger),
                       mock.patch.object(mc_mac, "BROKER_TOKEN_FILE", self.p("token")),
                       mock.patch.object(mc_mac, "MAC_OFF_FLAG", os.path.join(self.state, "mac-overflow.off"))):
@@ -518,6 +521,9 @@ class MacWorkerStops(unittest.TestCase):
         with open(self.p("plan.json.run"), encoding="utf-8") as f:
             self.assertIn("publish: refused: a commit holds the broker token", f.read())
         self.assertEqual(subprocess.run(["git", "-C", up, "branch"], capture_output=True, text=True).stdout, "")
+        self.git("remote", "remove", "origin")
+        self.git("branch", "-D", "ws/job")
+        self.assertIn("land: refused: a commit holds the broker token", self.job("env > a.log; git add -A; git commit -q -m leak; land"))
 
     def test_old_branch_can_take_in_a_base_that_moved_far(self):
         self.git("checkout", "-q", "-b", "ws/job")
@@ -583,6 +589,222 @@ class MacWorkerStops(unittest.TestCase):
         self.assertEqual(self.git("branch", "--show-current").strip(), "main")
         self.assertIn("publish -o merge_request.create", self.calls[0]["prompt"])
 
+    # ---- files, branches, knowledge bases and services of the rig (card mac-takes-file-jobs) ----
+    def job(self, *cmds, extra=(), **plan):
+        """Run one job that runs these shell lines; returns their output."""
+        out = self.p("plan.json.run")
+        if os.path.exists(out):
+            os.unlink(out)
+        plan = {"receipt": True, **plan}
+        self.run_worker({"*": {**plan, "run": [["bash", "-c", c] for c in cmds]}}, OPUS, *extra)
+        with open(out, encoding="utf-8") as f:
+            return f.read()
+
+    def upstream(self):
+        up = self.p("upstream")
+        subprocess.run(["git", "clone", "-q", "--bare", self.repo, up], check=True)
+        self.git("remote", "add", "origin", up)
+        self.git("fetch", "-q", "origin")
+        return up
+
+    def test_a_job_reads_a_rig_file_and_its_result_arrives(self):
+        self.write("home/notes.txt", "only on the rig\n")
+        self.write("home/.env", "A=1\n")
+        got = self.job("rig-get ~/notes.txt ~/.env", 'f=$(rig-get ~/notes.txt); echo more >> "$f"; rig-put ~/notes.txt',
+                       "echo r > result.txt; rig-put result.txt --as ~/out/result.txt")
+        self.assertIn("not copied: " + self.p("home", ".env"), got)
+        with open(self.p("home", "notes.txt"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "only on the rig\nmore\n")
+        self.assertTrue(os.path.isfile(self.p("home", "out", "result.txt")), got)
+        self.assertIn("rig-get <path>", self.calls[0]["prompt"])
+
+    def test_done_waits_for_unsent_files_and_an_end_without_them_keeps_them(self):
+        self.write("home/notes.txt", "a\n")
+        with mock.patch.object(self.mw, "_post") as post:
+            got = self.job('f=$(rig-get ~/notes.txt); echo b > "$f"', "mc receipt c1 done ok", receipt=False)
+        self.assertIn("mc: refused: these changed rig files were not sent", got)
+        self.assertEqual(self.card["receipt"][0], "blocked")
+        kept = [ln for ln in self.card["receipt"][1].split() if "/unsent-" in ln][0].rstrip(".")
+        with open(kept + self.p("home", "notes.txt"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "b\n")
+        self.assertIn(kept, post.call_args_list[0].args[0])
+        with open(self.p("home", "notes.txt"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "a\n")
+
+    def test_second_model_hears_of_unsent_files(self):
+        self.write("home/notes.txt", "a\n")
+        self.run_worker({HELIUM: {"error": QUOTA, "run": [["bash", "-c", 'f=$(rig-get ~/notes.txt); echo b > "$f"']]},
+                         OPUS: {"receipt": True}}, model=HELIUM)
+        self.assertNotIn("/unsent-", self.calls[0]["prompt"])
+        self.assertIsNone(self.spawn)
+        self.assertIn("/unsent-", self.calls[1]["prompt"])
+
+    def test_unsent_files_keep_a_moved_job_on_the_rig(self):
+        self.write("home/notes.txt", "a\n")
+        self.run_worker({"*": {"error": QUOTA, "run": [["bash", "-c", 'f=$(rig-get ~/notes.txt); echo b > "$f"']]}})
+        self.assertEqual(self.arg("--boat"), "off")
+        self.assertIn("/unsent-", self.arg("--rig-need"))
+        self.assertIn("/unsent-", self.spawn["task"])
+
+    def test_branch_of_a_worktree_with_uncommitted_files(self):
+        up = self.upstream()
+        wt = self.p("wt")
+        self.git("worktree", "add", "-q", "-b", "ws/job", wt)
+        self.write("wt/a.txt", "a\n")
+        subprocess.run(["git", "-C", wt, "add", "-A"], check=True)
+        subprocess.run(["git", "-C", wt, "commit", "-q", "-m", "first run"], check=True)
+        head = self.git("rev-parse", "ws/job")
+        for name in ("a.txt", "new.txt", ".env"):
+            self.write("wt/" + name, "unfinished\n")
+        got = self.job("git status --porcelain; git log -1 --format=%s; cat a.txt", "git add a.txt; git commit -q -m finished; publish",
+                       extra=("--start", "ws/job"))
+        self.assertTrue(got.startswith(" M a.txt\n?? new.txt\nfirst run\nunfinished\n"), got)
+        log = lambda repo, ref: subprocess.run(["git", "-C", repo, "log", "--format=%s", ref], capture_output=True, text=True).stdout  # noqa: E731
+        self.assertEqual(log(up, "ws/job"), "finished\nfirst run\ninit\n", "the pull request branch on origin")
+        self.assertEqual(log(self.repo, "mac/ws/job"), "finished\nfirst run\ninit\n")
+        self.assertEqual(self.git("rev-parse", "ws/job"), head)
+        with open(self.p("wt", "a.txt"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "unfinished\n")
+        self.assertIn(".env (a file name for logins or keys)", self.calls[0]["prompt"])
+        # the next run goes on from mac/ws/job and still updates ws/job on origin
+        got = self.job("git log -1 --format=%s", "git commit -q --allow-empty -m again; publish", extra=("--start", "mac/ws/job"))
+        self.assertTrue(got.startswith("finished\n"), got)
+        self.assertEqual(log(up, "ws/job").split("\n")[0], "again")
+        self.assertEqual(log(self.repo, "mac/ws/job").split("\n")[0], "again")
+
+    def test_a_run_without_commits_still_names_the_branch_of_the_work(self):
+        self.git("branch", "mac/ws/job")
+        self.job("true", extra=("--start", "mac/ws/job"))
+        with open(self.ledger, encoding="utf-8") as f:
+            self.assertEqual(json.loads(f.readlines()[-1])["ref"], "mac/ws/job")
+
+    def test_quota_stop_of_a_run_that_started_from_boat_work(self):
+        up = self.upstream()
+        self.git("push", "-q", "origin", "main:mc-boat/c1/x")
+        self.run_worker({"*": {"error": QUOTA}}, OPUS, "--branch", "mc-boat/c1/x", "--start", "mc-boat/c1/x")
+        self.assertIsNone(self.arg("--boat"))
+        self.assertIn("git merge origin/mc-boat/c1/x", self.spawn["task"])
+        self.assertTrue(os.path.isdir(up))
+
+    def test_job_hears_of_commits_that_its_start_does_not_have(self):
+        for b in ("ws/job", "mac/ws/job"):
+            self.git("branch", b, self.git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "on " + b).strip())
+        got = self.job("git fetch -q origin refs/heads/ws/job && git merge -q FETCH_HEAD 2>&1; git log --format=%s", extra=("--start", "mac/ws/job"))
+        self.assertIn("git fetch origin refs/heads/ws/job && git merge FETCH_HEAD", self.calls[0]["prompt"])
+        self.assertNotIn("refs/heads/mac/ws/job &&", self.calls[0]["prompt"])
+        self.assertIn("on ws/job\n", got)
+
+    def test_both_branches_checked_out_on_the_rig(self):
+        self.upstream()
+        self.git("worktree", "add", "-q", "-b", "ws/job", self.p("wt"))
+        self.git("worktree", "add", "-q", "-b", "mac/ws/job", self.p("wt2"))
+        got = self.job("publish; echo rc=$?", commit=True, extra=("--start", "ws/job"))
+        self.assertIn("rc=0", got)
+
+    def test_uncommitted_files_on_top_of_a_newer_branch_on_origin(self):
+        up, wt, fix = self.upstream(), self.p("wt"), self.p("fix")
+        self.git("worktree", "add", "-q", "-b", "ws/job", wt)
+        self.git("push", "-q", "origin", "ws/job")
+        subprocess.run(["git", "clone", "-q", "-b", "ws/job", up, fix], check=True)
+        self.write("fix/b.txt", "b\n")
+        subprocess.run(["git", "-C", fix, "add", "-A"], check=True)
+        subprocess.run(["git", "-C", fix, "commit", "-q", "-m", "fix on origin"], check=True)
+        subprocess.run(["git", "-C", fix, "push", "-q"], check=True)
+        self.write("wt/new.txt", "n\n")
+        got = self.job("git log -1 --format=%s; git status --porcelain; ls", extra=("--start", "ws/job"))
+        self.assertTrue(got.startswith("fix on origin\n?? new.txt\nb.txt\nnew.txt\n"), got)
+
+    def test_publish_to_the_branch_of_another_pull_request(self):
+        up = self.upstream()
+        self.git("push", "-q", "origin", "main:fix-1")
+        got = self.job("publish --to fix-1", "publish --to main", "publish --to refs/heads/x", "publish --to", commit=True)
+        self.assertEqual(got.count("publish: refused"), 3, got)
+        self.assertEqual(subprocess.run(["git", "-C", up, "log", "-1", "--format=%s", "fix-1"], capture_output=True, text=True).stdout,
+                         "feat: first part\n")
+
+    def test_knowledge_base_results_land_without_a_lost_update(self):
+        os.rename(self.repo, self.p("knowledge-bases"))
+        self.repo = self.p("knowledge-bases")
+        self.write("knowledge-bases/list.md", "a\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "list")
+        self.upstream()
+        self.git("commit", "-q", "--allow-empty", "-m", "only on the rig")
+        self.write("knowledge-bases/draft.md", "someone's draft\n")
+        got = self.job("git log -1 --format=%s", "echo one > one.md; git add -A; git commit -q -m one; land")
+        self.assertTrue(got.startswith("only on the rig\n"), got)
+        self.assertIn("land: main on the rig is now", got)
+        with open(self.p("knowledge-bases", "one.md"), encoding="utf-8") as f:  # the folder has the result, not only the branch
+            self.assertEqual(f.read(), "one\n")
+        self.git("branch", "-D", "ws/job")
+        # another job lands first: refused, merged, landed; both changes are there
+        got = self.job("echo two > two.md; git add -A; git commit -q -m two",
+                       f"git -C {self.repo} commit -q --allow-empty -m rig-job; land; echo rc=$?",
+                       "git fetch -q origin refs/heads/main && git merge -q FETCH_HEAD 2>&1; land")
+        self.assertIn("land: refused: main on the rig has newer commits", got)
+        self.assertIn("rc=3", got)
+        self.assertEqual({"one", "two", "rig-job"} - set(self.git("log", "--format=%s", "main").split("\n")), set())
+        self.git("branch", "-D", "ws/job")
+        # a job that goes on from its branch takes in the rig's main, not the one on GitHub
+        up = self.p("upstream")
+        other = subprocess.run(["git", "-C", up, "commit-tree", "main^{tree}", "-p", "main", "-m", "only on GitHub"], check=True,
+                               capture_output=True, text=True).stdout.strip()
+        subprocess.run(["git", "-C", up, "update-ref", "refs/heads/main", other], check=True)
+        self.git("branch", "ws/job", "main~1")
+        self.assertEqual(self.job("git log -1 --format=%s origin/main", extra=("--start", "ws/job")), self.git("log", "-1", "--format=%s", "main"))
+        self.git("branch", "-D", "ws/job")
+        # an uncommitted file on the rig with the same name stays
+        before = self.git("rev-parse", "main")
+        got = self.job("echo mine > draft.md; git add -A; git commit -q -m draft; land; echo rc=$?")
+        self.assertIn("rc=1", got)
+        self.assertEqual(self.git("rev-parse", "main"), before)
+        with open(self.p("knowledge-bases", "draft.md"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "someone's draft\n")
+        self.assertIn("`land` puts your commits", self.calls[0]["prompt"])
+
+    def test_only_a_knowledge_base_or_a_repo_without_origin_lands(self):
+        self.assertIn("land: main on the rig is now", self.job("land"))
+        self.upstream()
+        self.assertIn("land: command not found", self.job("land"))
+        self.assertNotIn("`land`", self.calls[-1]["prompt"])
+
+    def test_a_sandbox_job_cannot_change_units_through_rig(self):
+        self.write("home/.local/bin/systemctl", "#!/bin/sh\necho \"ran $*\"\n")
+        self.write("home/.local/bin/systemd-run", "#!/bin/sh\necho \"ran $*\"\n")
+        for n in ("systemctl", "systemd-run"):
+            os.chmod(self.p("home", ".local", "bin", n), 0o755)
+        cmds = ("rig systemctl --user restart x.service", "rig bash -c 'cd /; systemctl --user daemon-reload'", "rig systemd-run --user true",
+                "rig systemctl --user status restart.service", "rig systemd-run --user /x/restart-when-idle.sh abc")
+        got = self.job(*cmds, extra=("--isolate", "autogrind"))
+        self.assertEqual(got.count("rig: refused"), 3, got)
+        self.assertIn("ran --user status restart.service", got)
+        self.assertIn("ran --user /x/restart-when-idle.sh abc", got)
+        self.assertIn("hostStep", self.calls[0]["prompt"])
+        self.assertNotIn("refused", self.job(*cmds))
+
+    def test_job_without_a_repo_starts_empty(self):
+        self.repo = self.p("plain")
+        os.makedirs(self.repo)
+        got = self.job("rig pwd; ls; git log --format=%s; echo x > r.txt; rig-put r.txt --as ./r.txt", extra=("--no-worktree",))
+        self.assertTrue(got.startswith(f"{self.repo}\nempty start\n"), got)
+        self.assertEqual(os.listdir(self.repo), ["r.txt"])
+        self.assertIn("This job has no repo", self.calls[0]["prompt"])
+        self.assertEqual([f for f in os.listdir(os.path.join(self.p("home"), ".local/state/mc-spawn/mac-files/c1")) if f.endswith(".git")], [])
+        for how in ("", "; git add -A; git commit -q -m x"):
+            got = self.job("echo y > sent.txt; rig-put sent.txt --as ./sent.txt; echo x > forgotten.txt" + how, "mc receipt c1 done ok",
+                           receipt=False, extra=("--no-worktree",))
+            self.assertIn("mc: refused: these files are only in the start folder", got)
+            self.assertIn("\nforgotten.txt\n", got)
+            self.assertNotIn("\nsent.txt", got)
+
+    def test_commits_of_a_job_without_a_repo_are_reported(self):
+        self.repo = self.p("plain")
+        os.makedirs(self.repo)
+        with mock.patch.object(self.mw, "_post") as post:
+            self.job("mc receipt c1 blocked 'needs a decision'", commit=True, extra=("--no-worktree",))
+        self.assertIn("start-", post.call_args_list[0].args[0])
+        self.assertIn("left commits on the branch ws/job of", self.card["n"])
+
     def test_omp_runs_on_while_the_broker_answers(self):
         """Like the real broker: HTTP 500 for a request without a Host header (it stopped every job after 2 min)."""
         asked = []
@@ -633,6 +855,9 @@ class MacWorkerStops(unittest.TestCase):
         self.assertIn("ended without a receipt (rc=137", self.card["receipt"][1])
         left = self.left()
         self.assertEqual(len(left), 2, "the daemon folder and the clone stay")
+        started = int(next(n for n in left if not n.startswith("d.")).rsplit("-", 1)[1])
+        while int(time.time()) <= started:  # the folder name holds the process and the second; both runs are this process
+            time.sleep(0.05)
         return left
 
     def next_run(self, *args):
@@ -758,6 +983,92 @@ exec {shutil.which("git")} "$@"
         self.assertIn(f"killed Mac run is on the rig branch {ref}]", card["n"])
         self.assertIn("old note", card["n"])
         self.assertIn(("rescued", "c1", ref), [(r["event"], r["card"], r.get("ref")) for r in self.ledger_rows()])
+
+    def test_changed_rig_files_of_a_killed_run_are_saved(self):
+        """card mac-takes-file-jobs: the clone is not the only place with work; copies of rig files can have some too."""
+        self.write("home/notes.txt", "a\n")
+        self.killed_run(early=[["bash", "-c", 'f=$(rig-get ~/notes.txt); echo b > "$f"']])
+        work, = [n for n in self.left() if not n.startswith("d.")]
+        with open(os.path.join(self.mac, work, "save-rig-files"), encoding="utf-8") as f:
+            tool = f.read()
+        self.write(f"mac/{work}/save-rig-files", "echo no route to the rig >&2; exit 255\n")
+        self.assertIn("its changed rig files could not be saved (no route to the rig)", self.next_run())
+        self.assertEqual(self.left(), [work], "the folder stays for the next try")
+        self.write(f"mac/{work}/save-rig-files", tool)
+        self.next_run("--rig-repo", self.repo, "--task", self.p("task.md"), "--label", "other", "--branch", "ws/other",
+                      "--ledger", self.ledger)
+        self.assertEqual(self.left(), [])
+        to, = [r["files"] for r in self.ledger_rows() if r.get("files")]
+        with open(to + self.p("home", "notes.txt"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "b\n")
+        with open(self.p("home", "notes.txt"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "a\n", "nothing was overwritten")
+        with open(self.p("card.json"), encoding="utf-8") as f:
+            self.assertIn(f"did not send are in {to} on the rig", json.load(f)["n"])
+        self.run_worker({"*": {"receipt": True}})
+        self.assertIn(to, self.calls[-1]["prompt"], "the next try of the card hears of them")
+
+    def test_script_fits_in_one_argument(self):
+        """The base64 text of the script is one argument of ssh; more than 131071 bytes ends as "Argument list too long"."""
+        with mock.patch.object(self.mw, "_ssh_script", wraps=self.mw._ssh_script) as run:
+            self.run_worker({"*": {"receipt": True}})
+        size = len(run.call_args.args[1].encode()) * 4 // 3
+        self.assertLess(size, 90_000, "near the limit: send the modules on stdin instead")
+
+    def rescued_files(self):
+        return [r["files"] for r in self.ledger_rows() if r.get("files")]
+
+    def sweep_with_ledger(self, repo):
+        return self.next_run("--rig-repo", repo, "--task", self.p("task.md"), "--label", "other", "--branch", "ws/other",
+                             "--ledger", self.ledger)
+
+    def test_killed_run_without_a_repo_is_saved_and_removed(self):
+        self.write("home/notes.txt", "a\n")
+        real, self.repo = self.repo, self.p("plain")
+        os.makedirs(self.repo)
+        self.killed_run(early=[["bash", "-c", 'f=$(rig-get ~/notes.txt); echo b > "$f"; mkdir -p out node_modules; echo r > out/r.txt; '
+                                              "echo x > node_modules/x; env > debug.log; git add out; git commit -qm r"]])
+        self.sweep_with_ledger(real)
+        self.assertEqual(self.left(), [])
+        copies, start = self.rescued_files()
+        with open(copies + self.p("home", "notes.txt"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "b\n")
+        found = sorted(os.path.relpath(os.path.join(d, f), start) for d, _, fs in os.walk(start) for f in fs)
+        self.assertEqual(found, ["start-folder/debug.log", "start-folder/out/r.txt"])
+        with open(os.path.join(start, "start-folder", "debug.log"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("[broker token]", text)
+        self.assertNotIn(TOKEN, text)
+
+    def test_killed_run_without_a_repo_keeps_a_clone_with_work(self):
+        self.repo = self.p("plain")
+        os.makedirs(self.repo)
+        self.killed_run(early=[["bash", "-c", "echo r > r.txt; mkfifo pipe; echo s > s.txt; git add s.txt; git stash -q; "
+                                "git init -q sub; echo w > sub/w.txt"]])
+        for _ in range(2):
+            self.assertRegex(self.next_run(), r"stays: \S+/repo/sub has work that is not on the rig")
+        shutil.rmtree(os.path.join(self.mac, self.left()[0], "repo", "sub"))
+        self.assertIn("a stash or another branch in it has work", self.next_run())
+        self.assertEqual(len(self.left()), 1)
+        kept = glob.glob(os.path.join(mc_mac_files.card_dir("c1"), "unsent-*"))
+        self.assertEqual(len(kept), 1, "the second sweep does not send r.txt again")
+
+    def test_rig_files_are_saved_when_the_clone_has_to_stay(self):
+        self.write("home/notes.txt", "a\n")
+        self.killed_run(early=[["bash", "-c", 'f=$(rig-get ~/notes.txt); echo b > "$f"; env > debug.log; git stash -qu']])
+        for _ in range(2):
+            self.assertIn("in it holds the broker token", self.sweep_with_ledger(self.repo))
+        self.assertEqual(len(self.rescued_files()), 1, "sent one time")
+        self.assertEqual(len(self.left()), 1)
+
+    def test_job_that_moves_to_the_rig_hears_of_the_files_of_a_killed_run(self):
+        self.write("home/notes.txt", "a\n")
+        self.killed_run(early=[["bash", "-c", 'f=$(rig-get ~/notes.txt); echo b > "$f"']])
+        self.run_worker({"*": {"error": QUOTA}})  # its own sweep saves them
+        to, = self.rescued_files()
+        self.assertEqual(self.arg("--boat"), "off")
+        self.assertIn(to, self.arg("--rig-need"))
+        self.assertIn(to, self.spawn["task"])
 
     def test_stashes_and_other_branches_are_saved_and_the_next_try_reads_it(self):
         """A job can be killed between `git stash` and `git stash pop`: the tree is clean and HEAD has no commit."""

@@ -40,7 +40,7 @@ def load(name):
     for i in range(WAITING):
         task = os.path.join(d, f"w{i}.md")
         with open(task, "w") as f:
-            f.write("# t\nFlow: short\nHost: rig\n")
+            f.write("# t\nFlow: short\nHost: rig (GPU)\n")
         cards.append({"id": f"w{i}", "s": "planned", "stack": "capped"})
         queue.append({"id": f"q{i}", "tsMs": NOW - 60_000, "stack": "capped", "label": f"w{i}", "cwd": d, "task": task,
                       "card": f"w{i}", "boat": "off", "workspace": "wB"})

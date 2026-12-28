@@ -6949,32 +6949,43 @@ class TestRigOverflowToMac(unittest.TestCase):
                     cwd=td, card={"id": "c-ok", "risk": "code"}, stack="infra",
                     task_text="# Fix parser\nFlow: short\n## Acceptance check\n- tests pass\n",
                     repo_remote="https://github.com/owner/vertex-research-public.git",
-                    check_git=True,
                 )
             )
             # Boat-only cards never overflow to Mac.
             self.assertIsNotNone(mc_mac.mac_ineligible_reason(cwd=td, card={"id": "c-bo", "boatOnly": "1"}))
             self.assertIsNotNone(mc_mac.mac_ineligible_reason(cwd=td, boat_only=True))
-            # Rig-bound tasks (systemd, Herdr, GPU, rig files, RemoteVPS, KB) stay on rig.
+            # Hardware (Herdr, GPU, browser) and RemoteVPS stay on the rig, also next to a need that goes over ssh.
             for bad_task in (
-                "Run systemctl --user restart foo.service\n",
                 "Open a herdr tab for this\n",
-                "Edit ~/.config/omp-discord/config.json\n",
                 "Run nvidia-smi and check GPU load\n",
-                "Host: rig (rig files)\n",
+                "Run systemctl --user status foo\nthen hyprctl reload\n",
+                "Host: rig (rig files: ~/x; local models)\n",
+                "Host: rig (rig systemd units, Herdr)\n",
                 "Run puppeteer headless chrome e2e tests\n",
                 "Run ssh root@remotevps status\n",
             ):
                 self.assertIsNotNone(mc_mac.mac_ineligible_reason(cwd=td, task_text=bad_task), bad_task)
-            # Local-only risks (service-deploy, kb-build, secrets, orders) stay on rig.
-            for rk in ("service-deploy", "kb-build", "secrets", "orders"):
+            # Files, services and the tailnet go over ssh (card mac-takes-file-jobs).
+            for ok_task in (
+                "Run systemctl --user restart foo.service\n",
+                "Edit ~/.config/omp-discord/none.json\n",
+                "Host: rig (rig files)\n",
+                "Host: rig (rig GitLab MR; tailnet-only)\n",
+            ):
+                self.assertIsNone(mc_mac.mac_ineligible_reason(cwd=td, task_text=ok_task), ok_task)
+            self.assertIsNone(mc_mac.mac_ineligible_reason(cwd=td, risk="kb-build"))
+            # Other local-only risks stay on rig.
+            for rk in ("service-deploy", "secrets", "orders"):
                 self.assertIsNotNone(mc_mac.mac_ineligible_reason(cwd=td, risk=rk), rk)
             # Elevated isolation and --keep-tests stay on rig.
             self.assertIsNotNone(mc_mac.mac_ineligible_reason(cwd=td, iso_profile="service-deploy"))
             self.assertIsNotNone(mc_mac.mac_ineligible_reason(cwd=td, keep_tests=True))
-            # Non-git folder is ineligible when check_git=True.
+            # A folder without a repo gets an empty start; a shared checkout with --no-worktree stays on the rig.
             with tempfile.TemporaryDirectory() as non_git:
-                self.assertIsNotNone(mc_mac.mac_ineligible_reason(cwd=non_git, check_git=True))
+                self.assertIsNone(mc_mac.mac_ineligible_reason(cwd=non_git, no_worktree=True))
+            self.assertIsNotNone(mc_mac.mac_ineligible_reason(cwd=td, no_worktree=True))
+            self.assertIsNotNone(mc_mac.mac_ineligible_reason(cwd=None))
+
     def test_check_mac_reachable_caches_and_enforces_batch_and_host_keys(self):
         import mc_mac
         seen_cmds = []
@@ -7142,7 +7153,7 @@ class TestRigOverflowToMac(unittest.TestCase):
                     mock.patch.object(sp, "stack_caps", return_value={"infra": 1}), \
                     mock.patch.object(sp, "live_slots", return_value={"c-busy": "wT:t1"}), \
                     mock.patch.object(sp, "panes", return_value=[{"pane_id": "wT:p1", "tab_id": "wT:t1"}]):
-                q_res4 = sp.cap_check(args_rigbound, "infra", "wT", task_text="Flow: short\nRestart systemctl --user foo.service\n", repo_cwd=repo)
+                q_res4 = sp.cap_check(args_rigbound, "infra", "wT", task_text="Flow: short\nCheck the GPU with nvidia-smi\n", repo_cwd=repo)
             self.assertIsNotNone(q_res4)
             self.assertTrue(q_res4.get("queued"))
             self.assertFalse(getattr(args_rigbound, "_mac_overflow", False))

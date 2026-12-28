@@ -75,7 +75,7 @@ Main keys: `REPORTS_WEB_DIR`, `MC_DIR` (must be `$REPORTS_WEB_DIR/chief`), `MC_D
 | `scripts/mc-spawn` (repo) | Starts a side session for a card in a new Herdr tab. Not duplicated here; `install.sh` links it. | – | `~/.local/bin/mc-spawn` → repo (already the live copy) |
 | `dashboard/web/` | The Chief dashboard (index.html, app.js, manifest, icons). Reads `items.json`, `running.json`, `reports.json`, `changes.json`, `limits.json`. | served by `omp-reports-web` | `~/Documents/reports/web/chief/` |
 | `dashboard/build-index.py` | Writes `reports.json` (every report under `REPORTS_WEB_DIR`) and `changes.json`. | `mc-index.timer` (1 min) + `mc-index.path` (items.json changed) | same folder |
-| `dashboard/build-running.py` | Writes `running.json`: OMP jobs from Herdr, user units (grouped by `MC_SERVICE_GROUPS`), optional peer host over ssh. Read-only. | `mc-running.timer` (30 s) | same folder |
+| `dashboard/build-running.py` | Writes `running.json`: OMP jobs from Herdr, user units (grouped by `MC_SERVICE_GROUPS`), the user or system units that unfinished cards name in `job`, optional peer host over ssh. Read-only. | `mc-running.timer` (30 s) | same folder |
 | `dashboard/docs/` | `task-template.md`, `sweep-task.md` (agent instructions), `deeplink-contract.md` (URL + UI contracts). Copied into `MC_DIR`. | – | same folder |
 | `dashboard/tests/` | `mc-unit-test.py`, `sweep-notify-test.py`, legacy v1 browser tests (`*-e2e.cjs`), Dashboard v2 default-route smoke check (`v2-smoke.cjs`, puppeteer-core) with a shared `lib.cjs`. | via `mc-tests` | same folder |
 | `dashboard/fixtures/` | Example data (10 fake cards, running/reports/changes/limits) for tests and demos. | – | new |

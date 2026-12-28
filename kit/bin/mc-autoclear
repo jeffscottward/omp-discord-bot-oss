@@ -15,7 +15,7 @@ flow like all others; automatic flow never arms trading, places/changes live ord
  R3 live job: a partial card whose job works now (never a waiting card: that is an owner action) (Herdr pane working, or its unit is running)
     -> running "working: <tab|unit>" (the job field is filled in when it was only linked by task file).
  R4 ready report: a `waiting` card whose note says "proposal/report ready" with a /reports/ link -> done.
- R5 ended job: a card tagged with a `job` that matches no Herdr pane and no unit any more, and with
+ R5 ended job: a card tagged with a `job` that matches no Herdr pane and no user or system unit any more, and with
     no status file -> note "job ended without a report; needs check" (once); a running card goes back to partial.
  R8 stopped job: a running card whose job still exists but has not worked for 10 min (pane idle/done,
     unit not running, e.g. a timer waiting for its next run) -> partial "[job stopped; queued]".
@@ -27,7 +27,7 @@ flow like all others; automatic flow never arms trading, places/changes live ord
  R7 owner link: a waiting/blocked/owner card with neither q nor src, or an open card without q, gets a ⚠️ flag
     in its note (MC_SKIP_AREAS cards: log line only, never edited).
  R6 units: a card that names a *.service / *.timer gets the marker ⟨unit X: failed⟩ while the
-    --user unit is failed; the marker is removed when it is not failed.
+    unit is failed (user or system manager) and not active in the other one; the marker is removed when that ends.
  R9 queued (owner 2026-10-18): a card with `queued` (the owner responded; set by the Discord bot) is never
     moved back to waiting/open/blocked, also when this run read the card before the bot changed it (`mc` refuses too).
  R10 idle (owner 2026-10-18, "nothing sits in In progress without moving"): a partial card with no job, not blocked
@@ -1571,10 +1571,18 @@ def parse_answer(content):
 
 
 def real_unit(name):
-    try:
-        return subprocess.run(["systemctl", "--user", "is-active", name], capture_output=True, text=True, timeout=5).stdout.strip()
-    except Exception:
-        return "unknown"
+    """R6: unit state from the user manager; when it is not active there, the system manager is asked too (card
+    autoclear-sees-system-units). Active in either manager wins, then failed in either, then the user manager's answer."""
+    states = []
+    for scope in (["--user"], []):
+        try:
+            st = subprocess.run(["systemctl", *scope, "is-active", "--", name], capture_output=True, text=True, timeout=5).stdout.strip()
+        except Exception:
+            st = "unknown"
+        if st in ("active", "activating", "reloading"):
+            return st
+        states.append(st)
+    return "failed" if "failed" in states else states[0]
 
 
 def real_receipt(iid):

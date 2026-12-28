@@ -543,6 +543,141 @@ describe("the pipeline was canceled", () => {
     expect(lines("safe.log")).toEqual([`${c} 77 card=job-c pane=pane-job-c`]);
   });
 
+  /** GitLab merges `head` into main; the local origin/main stays old. Returns the merge commit. */
+  const mergeOnGitlab = (head: string) => {
+    git("merge", "-q", "--no-ff", "-m", "merge the MR", head);
+    git("-C", at("origin.git"), "fetch", "-q", repo, "main:main");
+    return Bun.spawnSync(["git", "-C", repo, "rev-parse", "main"]).stdout.toString().trim();
+  };
+
+  // The head of a merged MR can also have a green pipeline of its own (pushed before the MR was open).
+  for (const own of ["only an MR pipeline", "its own green pipeline"])
+    test(`card ci-one-test-run-per-mr: saved during another restart, merged a moment ago, ${own}: main restarts, not the older head`, async () => {
+      const head = unpushed();
+      if (own.startsWith("only")) writeFileSync(at(`mronly-${head}`), "");
+      git("clone", "-q", "--bare", repo, at("origin.git"));
+      git("remote", "add", "origin", at("origin.git"));
+      const first = await active(a, "job-a", "safe");
+      expect((await request(head, "job-x", fix()).done()).code).toBe(0);
+      const merged = mergeOnGitlab(head);
+      release("safe");
+      expect((await first.done()).code).toBe(0);
+      expect(lines("safe.log")).toEqual([`${a} 77 card=job-a pane=pane-job-a`, `${merged} 77 card=job-x pane=pane-job-x`]);
+      expect(lines("ci.log").at(-1)).toBe(merged); // the merge commit has its own CI check
+      expect(read("jobs") + read("notes") + read("fixes")).toBe("");
+      expect(saved()).toEqual([]);
+    });
+
+  test("card ci-one-test-run-per-mr: a direct request for a merged green head that lacks the live code: main restarts", async () => {
+    const head = unpushed();
+    git("clone", "-q", "--bare", repo, at("origin.git"));
+    git("remote", "add", "origin", at("origin.git"));
+    writeFileSync(at("bot/current/INSTALLED_FROM"), `${a}\n`);
+    const merged = mergeOnGitlab(head);
+    expect((await request(head, "job-x", fix()).done()).code).toBe(0);
+    expect(lines("safe.log")).toEqual([`${merged} 77 card=job-x pane=pane-job-x`]);
+    expect(read("jobs") + read("fixes")).toBe("");
+  });
+
+  test("card ci-one-test-run-per-mr: the bot runs an unmerged branch commit on newer main code: a merged green head does not take that code back", async () => {
+    const head = unpushed();
+    git("clone", "-q", "--bare", repo, at("origin.git"));
+    git("remote", "add", "origin", at("origin.git"));
+    const branch = Bun.spawnSync(["git", "-C", repo, "commit-tree", `${c}^{tree}`, "-p", c, "-m", "branch"], { env: { ...process.env, ...gitEnv } });
+    const live = branch.stdout.toString().trim();
+    writeFileSync(at("bot/current/INSTALLED_FROM"), `${live}\n`);
+    const merged = mergeOnGitlab(head);
+    expect((await request(head, "job-x", fix()).done()).code).toBe(0);
+    expect(lines("safe.log")).toEqual([`${merged} 77 card=job-x pane=pane-job-x`]);
+  });
+
+  // Two merge bases of the live commit and main: the head of the live branch, and m1. Git prints the newest one first.
+  for (const newest of ["the branch head", "main"])
+    test(`card ci-one-test-run-per-mr: live branch that took in main and was merged in part (${newest} is newer): no main code is lost`, async () => {
+      const tree = (parents: string[], day: number) => {
+        const date = `2026-01-0${day}T00:00:00Z`;
+        const args = parents.flatMap((p) => ["-p", p]);
+        const env = { ...process.env, ...gitEnv, GIT_COMMITTER_DATE: date, GIT_AUTHOR_DATE: date };
+        return Bun.spawnSync(["git", "-C", repo, "commit-tree", `${base}^{tree}`, ...args, "-m", crypto.randomUUID()], { env }).stdout.toString().trim();
+      };
+      const [h, m1] = newest === "main" ? [tree([base], 1), tree([base], 2)] : [tree([base], 2), tree([base], 1)];
+      const live = tree([h, m1], 3); // not on main
+      const x = tree([h], 4); // built on h, lacks m1
+      const main = tree([tree([m1, h], 5), x], 6);
+      git("update-ref", "refs/remotes/origin/main", main);
+      writeFileSync(at("bot/current/INSTALLED_FROM"), `${live}\n`);
+      expect((await request(x, "job-x", fix()).done()).code).toBe(0);
+      expect(lines("safe.log")).toEqual([`${main} 77 card=job-x pane=pane-job-x`]);
+    });
+
+  test("card ci-one-test-run-per-mr: a merged head that lacks the live code, and the newest main commit broke the bot before: skipped with a notice", async () => {
+    const head = unpushed();
+    git("clone", "-q", "--bare", repo, at("origin.git"));
+    git("remote", "add", "origin", at("origin.git"));
+    writeFileSync(at("bot/current/INSTALLED_FROM"), `${a}\n`);
+    const merged = mergeOnGitlab(head);
+    writeFileSync(at("lock.bad"), `${merged}\n`);
+    expect((await request(head, "job-x", fix()).done()).code).toBe(6);
+    expect(lines("safe.log")).toEqual([]);
+    expect(read("jobs")).toContain(`Main contains both, and its newest commit is \`${merged.slice(0, 7)}\``);
+  });
+
+  test("card ci-one-test-run-per-mr: a request for an older main commit (a rollback by hand) stays as requested", async () => {
+    writeFileSync(at("bot/current/INSTALLED_FROM"), `${c}\n`);
+    expect((await request(a, "job-a", fix()).done()).code).toBe(0);
+    expect(lines("safe.log")).toEqual([`${a} 77 card=job-a pane=pane-job-a`]);
+  });
+
+  test("card ci-one-test-run-per-mr: another waiter restarts a newer commit during the fetch: an older saved commit does not start", async () => {
+    git("clone", "-q", "--bare", repo, at("origin.git"));
+    git("remote", "add", "origin", at("origin.git"));
+    git("config", "remote.origin.uploadpack", `echo ${c} > ${dir}/bot/current/INSTALLED_FROM; git-upload-pack`);
+    const first = await active(a, "job-a", "safe");
+    await request(unpushed(), "job-x").done();
+    await request(b, "job-b").done();
+    release("safe");
+    await first.done();
+    expect(lines("safe.log")).toEqual([`${a} 77 card=job-a pane=pane-job-a`]);
+    expect(read("bot/current/INSTALLED_FROM").trim()).toBe(c);
+  });
+
+  test("card ci-one-test-run-per-mr: the lock file names no waiter while the last one lists the saved requests", async () => {
+    git("remote", "add", "origin", at("origin.git"));
+    git("config", "remote.origin.uploadpack", `ls ${dir} > ${dir}/during-fetch; false`);
+    const first = await active(a, "job-a", "safe");
+    expect(existsSync(at("lock.pid"))).toBe(true);
+    await request(unpushed(), "job-x").done();
+    release("safe");
+    await first.done();
+    expect(lines("during-fetch")).toContain("lock");
+    expect(lines("during-fetch")).not.toContain("lock.pid");
+  });
+
+  test("card ci-one-test-run-per-mr: a saved MR head that is not merged: dropped after one fetch for all requests", async () => {
+    const heads = [unpushed(), unpushed()];
+    git("clone", "-q", "--bare", repo, at("origin.git"));
+    git("remote", "add", "origin", at("origin.git"));
+    git("config", "remote.origin.uploadpack", `echo x >> ${dir}/fetches; git-upload-pack`);
+    const first = await active(a, "job-a", "safe");
+    for (const h of heads) await request(h, "job-x").done();
+    release("safe");
+    await first.done();
+    expect(lines("safe.log").length).toBe(1);
+    expect(lines("fetches").length).toBe(1);
+    expect(lines("jobs").length).toBe(2);
+    expect(read("jobs")).toContain(`it is not on main and does not contain \`${a.slice(0, 7)}\``);
+    expect(read("jobs")).not.toContain("could not be read");
+  });
+
+  test("card ci-one-test-run-per-mr: a saved MR head, and origin/main cannot be read: the notice says so", async () => {
+    const first = await active(a, "job-a", "safe");
+    await request(unpushed(), "job-x").done(); // the repo has no remote: each fetch fails
+    release("safe");
+    await first.done();
+    expect(lines("safe.log").length).toBe(1);
+    expect(read("jobs")).toContain("which the bot runs now; origin/main could not be read, so a merge a moment ago is not known");
+  });
+
   test("card ci-one-test-run-per-mr: the newest main commit has only an MR pipeline: skipped with a fix card, no word of a merge", async () => {
     writeFileSync(at(`mronly-${c}`), "");
     git("clone", "-q", "--bare", repo, at("origin.git"));

@@ -145,11 +145,49 @@ class MacFirst(unittest.TestCase):
         self.assertEqual(self.lane(), "boat")
 
     def test_rig_bound_job_never_uses_the_mac(self):
-        for text in ("Host: rig (GPU)\n" + TASK, TASK + "- run systemctl --user restart x.service\n",
-                     TASK + "- take a screenshot with headless Chrome\n"):
+        self.write("home/key.json", '{"api_key": "%s"}' % ("9f8e7d6c5b" * 2))
+        for text in ("Host: rig (GPU)\n" + TASK, "Host: rig (rig files: ~/x; audio)\n" + TASK, TASK + "- run herdr pane list\n",
+                     TASK + "- take a screenshot with headless Chrome\n", TASK + "- run ssh remotevps uptime\n",
+                     TASK + "- fix the knowledge base page\n- run the Playwright tests\n", TASK + "- read ~/key.json\n"):
             self.write("task.md", text)
             self.assertNotEqual(self.lane(), "mac", text)
             self.assertNotEqual(self.lane("--mac-overflow", "on"), "mac", text)
+
+    # ---- files, branches, knowledge bases and services of the rig (card mac-takes-file-jobs) ----
+    def test_jobs_that_need_files_or_services_of_the_rig_use_the_mac(self):
+        for text in ("Host: rig (rig files: ~/.config/x, ~/Documents)\n" + TASK, TASK + "- edit ~/.config/x/y.conf\n",
+                     "Host: rig (rig systemd units)\n" + TASK, TASK + "- run systemctl --user restart x.service\n",
+                     TASK + "- read https://omarchy-rig.x.ts.net/api and run tailscale status\n",
+                     "Host: rig (rig GitLab MR)\n" + TASK, "Risk: kb-build\n" + TASK, TASK + "- update the knowledge base\n"):
+            self.write("task.md", text)
+            self.assertEqual(self.lane(), "mac", text)
+        self.write("task.md", TASK)
+        for extra in ((), ("--boat", "off", "--rig-need", "rig files: ~/x")):
+            self.cards({"boat": "off", "rigNeed": "rig files"})
+            self.assertEqual(self.lane(*extra), "mac")
+        for fields in ({"rigNeed": "GPU", "host": "rig"}, {"rigNeed": "rig files + Playwright tests"},
+                       {"rigNeed": "rig files", "host": "rig (needs the RTX 4090)"}, {"rigNeed": "rig files: ~/x; both GPUs"}):
+            self.cards(fields)
+            self.assertNotEqual(self.lane(), "mac", fields)
+        self.cards({"rigNeed": "rig GitLab API (127.0.0.1:8080)"})
+        self.assertEqual(self.lane(), "mac")
+        rec = {"result": "blocked", "summary": "Boat sandbox: requires the local rig, it needs CUDA on the rig GPU"}
+        self.assertIn("GPU", mc_mac.mac_ineligible_reason(cwd=self.repo, receipt=rec))
+        self.assertIsNone(mc_mac.mac_ineligible_reason(cwd=self.repo, receipt={**rec, "summary": "Boat sandbox: cannot reach localhost"}))
+
+    def test_repo_without_a_boat_route_uses_the_mac(self):
+        for url in ("https://github.com/owner/knowledge-bases.git", "gitlab-rig:owner/thing", None):
+            self.git("remote", "remove", "origin")
+            if url:
+                self.git("remote", "add", "origin", url)
+                self.origin_default("main")
+            self.assertEqual(self.lane(), "mac", url)
+
+    def test_job_without_a_repo_uses_the_mac(self):
+        self.repo = self.p("plain")
+        os.makedirs(self.repo)
+        cmd = self.spawn("--dry-run", "--no-worktree")["mac_worker"]
+        self.assertEqual([cmd[cmd.index(k) + 1] for k in ("--rig-repo", "--branch", "--base")], [self.repo, "ws/c1", "main"])
 
     # ---- what keeps a job off the Mac ----
     def test_settings_and_explicit_choices_keep_the_old_order(self):
@@ -167,9 +205,13 @@ class MacFirst(unittest.TestCase):
             self.assertNotEqual(self.lane("--mac-overflow", "on", *extra, **kw), "mac", extra or kw)
         self.cards({"boatOnly": "1"})
         self.assertEqual(self.lane(), "boat")
-        self.cards({})
-        self.write("state/spawned.jsonl", json.dumps({"card": "c1", "mode": "boat", "boat_branch": "ws/c1", "tsMs": 1}) + "\n")
-        self.assertEqual(self.lane(), "boat")
+        roth = self.p("Github", "trading", "bot")
+        os.makedirs(roth)
+        for kw in ({"cwd": roth}, {"cwd": self.repo, "card": {"area": "trading"}}, {"cwd": self.repo, "card": {"tags": ["#vertex-web"]}}):
+            self.assertIn("trading work", mc_mac.mac_ineligible_reason(stack="infra", **kw))
+        self.assertIn("trading unit", mc_mac.mac_ineligible_reason(cwd=self.repo, card_id="unit-ibkr-cold-restart-drill-check"))
+        for stack in ("trading", "vertex-ui"):
+            self.assertIn("never runs", mc_mac.mac_ineligible_reason(cwd=self.repo, stack=stack))
 
     def test_waiting_job_of_the_stack_keeps_its_turn(self):
         q = {"id": "q1", "tsMs": 1, "stack": "infra", "label": "older", "cwd": self.repo, "task": self.p("task.md"), "card": "c0"}
@@ -284,22 +326,99 @@ class MacFirst(unittest.TestCase):
         self.assertEqual([cmd[cmd.index(k) + 1] for k in ("--start", "--base")], ["ws/c1", "release"])
         self.assertNotIn("--start", self.spawn("--dry-run", "--base", "origin/main").get("mac_worker") or [])
 
-    def test_earlier_rig_work_is_not_started_again_on_the_mac(self):
-        self.git("update-ref", "refs/remotes/origin/ws/c1", self.git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "rig work").strip())
+    def test_the_mac_goes_on_from_earlier_rig_or_boat_work(self):
+        def start():
+            cmd = self.spawn("--dry-run")["mac_worker"]
+            return [cmd[cmd.index(k) + 1] if k in cmd else None for k in ("--branch", "--start", "--base")]
+
+        commit = lambda msg: self.git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", msg).strip()  # noqa: E731
+        self.git("update-ref", "refs/remotes/origin/ws/c1", commit("rig work"))
+        self.assertEqual(start(), ["ws/c1", "ws/c1", "main"])
+        with mock.patch.dict(self.env, {"GIT_COMMITTER_DATE": "2099-01-01T00:00:00"}):
+            self.git("update-ref", "refs/remotes/origin/mc-boat/c1/x", commit("newer Boat work"))
+        boat = [{"card": "c1", "mode": "boat", "boat_branch": b, "tsMs": n} for n, b in enumerate(("mc-boat/c1/x", "mc-boat/c1/gone"))]
+        self.write("state/spawned.jsonl", "".join(json.dumps(r) + "\n" for r in boat))
+        self.assertEqual(start(), ["mc-boat/c1/x", "mc-boat/c1/x", "main"])
+        # a Mac run that started from the Boat branch and made no commit
+        self.write("state/spawned.jsonl", "".join(json.dumps(r) + "\n" for r in (*boat, {"card": "c1", "mode": "mac", "branch": "mc-boat/c1/x", "pane": "p"})))
+        self.write("state/mac-jobs.jsonl", json.dumps({"event": "stopped", "card": "c1", "pane": "p", "ref": "mc-boat/c1/x"}) + "\n")
+        self.assertEqual(start(), ["mc-boat/c1/x", "mc-boat/c1/x", "main"])
+        self.write("state/spawned.jsonl", "".join(json.dumps(r) + "\n" for r in boat))
+        self.fill_mac()  # the other lanes keep their own rules
         self.assertEqual(self.lane(), "boat")
-        self.git("update-ref", "refs/remotes/origin/ws/c1", "HEAD")  # merged: nothing unfinished
-        self.assertEqual(self.lane(), "mac")
+        self.fill_mac(0)
+        for b in ("ws/c1", "mc-boat/c1/x"):
+            self.git("update-ref", f"refs/remotes/origin/{b}", "HEAD")  # merged: nothing unfinished
+        self.assertIsNone(start()[1])
+
+    def test_rig_start_after_a_mac_run_beside_an_old_worktree(self):
+        """The old worktree still has ws/c1 checked out: the rig starts a new branch from it. Also after a move to the rig."""
+        self.git("worktree", "add", "-q", "-b", "ws/c1", self.p("old"))
+        subprocess.run(["git", "-C", self.p("old"), "commit", "-q", "--allow-empty", "-m", "rig work"], check=True, env=self.full_env())
+        self.write("fg", "omp")
+        self.fill_mac()
+        for event, ref in (("stopped", "ws/c1"), ("moved", "mac/ws/c1")):
+            if ref != "ws/c1":
+                self.git("branch", ref, self.git("commit-tree", "HEAD^{tree}", "-p", "ws/c1", "-m", "Mac work").strip())
+            self.write("state/spawned.jsonl", json.dumps({"card": "c1", "mode": "mac", "branch": "ws/c1", "stack": "infra", "tsMs": 1, "pane": "p"}) + "\n")
+            self.write("state/mac-jobs.jsonl", json.dumps({"event": event, "card": "c1", "pane": "p", "ref": ref}) + "\n")
+            out = self.spawn("--mac-overflow", "off", "--boat", "off", "--rig-need", "rig files: ~/x")
+            log = subprocess.run(["git", "-C", out["worktree"], "log", "-1", "--format=%s"], capture_output=True, text=True).stdout
+            self.assertEqual(log, "rig work\n" if ref == "ws/c1" else "Mac work\n")
+            with open(self.p("calls.log"), encoding="utf-8") as f:
+                self.assertIn("git push origin HEAD:ws/c1", f.read())
+            with open(self.p("state", "worktrees.json"), encoding="utf-8") as f:
+                reg = json.load(f)["worktrees"][-1]
+            self.assertEqual((reg["branch"], reg["push"]), ("ws/c1-2" if ref == "ws/c1" else ref, "ws/c1"))
+            # the work that this run leaves goes to the same pull request from the Mac
+            subprocess.run(["git", "-C", out["worktree"], "commit", "-q", "--allow-empty", "-m", "newest"], check=True,
+                           env={**self.full_env(), "GIT_COMMITTER_DATE": "2099-01-01T00:00:00"})
+            os.remove(self.p("state", "reserved.json"))
+            cmd = self.spawn("--dry-run")["mac_worker"]
+            self.assertEqual([cmd[cmd.index(k) + 1] for k in ("--branch", "--start")], ["ws/c1", reg["branch"]])
+            self.fill_mac()
+            self.git("worktree", "remove", "--force", out["worktree"])
+            self.write("state/worktrees.json", json.dumps({"worktrees": []}))
+
+    def test_pull_request_branch_stays_after_a_run_beside_a_worktree(self):
+        """The rig keeps such work as mac/<branch>; the next run still publishes to <branch>."""
+        self.git("branch", "mac/ws/c1", self.git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "mac work").strip())
+        self.write("state/spawned.jsonl", json.dumps({"card": "c1", "mode": "mac", "branch": "ws/c1", "stack": "infra", "tsMs": 1, "pane": "p"}) + "\n")
+        self.write("state/mac-jobs.jsonl", json.dumps({"event": "stopped", "card": "c1", "pane": "p", "ref": "mac/ws/c1"}) + "\n")
+        cmd = self.spawn("--dry-run")["mac_worker"]
+        self.assertEqual([cmd[cmd.index(k) + 1] for k in ("--branch", "--start")], ["ws/c1", "mac/ws/c1"])
+        self.fill_mac()  # on the rig: a worktree of mac/ws/c1 that pushes to ws/c1
+        self.write("fg", "omp")
+        self.spawn()
+        with open(self.p("calls.log"), encoding="utf-8") as f:
+            self.assertIn("git push origin HEAD:ws/c1", f.read())
 
     def test_branch_name_comes_from_the_card(self):
         self.write("panes.json", json.dumps([{"pane_id": "wT:p1", "workspace_id": "wT", "cwd": self.repo, "foreground_cwd": self.repo}]))
         names = {self.spawn("--dry-run", card=c)["mac_branch"] for c in ("c1", "c2")}
         self.assertEqual(names, {"ws/c1", "ws/c2"})
 
-    def test_worktree_folder_stays_on_the_rig_or_boat(self):
+    def test_worktree_folder_goes_on_from_its_branch(self):
         self.git("worktree", "add", "-q", "-b", "mine", self.p("wt"))
         os.makedirs(self.p("wt", "pkg"))
         for self.repo in (self.p("wt"), self.p("wt", "pkg")):
-            self.assertNotEqual(self.lane(), "mac")
+            for extra in ((), ("--no-worktree",)):
+                cmd = self.spawn("--dry-run", *extra)["mac_worker"]
+                self.assertEqual([cmd[cmd.index(k) + 1] for k in ("--branch", "--start", "--base")], ["mine", "mine", "main"])
+        cmd = self.spawn("--dry-run", "--base", "origin/main")["mac_worker"]  # a new job, not the work of this folder
+        self.assertEqual(cmd[cmd.index("--branch") + 1], "ws/c1")
+        self.assertNotIn("--start", cmd)
+        self.git("branch", "mac/mine", self.git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "Mac work").strip())
+        cmd = self.spawn("--dry-run", "--no-worktree")["mac_worker"]
+        self.assertEqual([cmd[cmd.index(k) + 1] for k in ("--branch", "--start")], ["mine", "mac/mine"])
+        self.fill_mac()
+        self.write("fg", "omp")
+        self.spawn("--no-worktree", "--boat", "off", "--rig-need", "rig files: ~/x")
+        with open(self.p("calls.log"), encoding="utf-8") as f:
+            self.assertIn("git merge mac/mine", f.read())
+        self.fill_mac(0)
+        self.git("checkout", "-q", "--detach")
+        self.assertNotEqual(self.lane(), "mac")
 
     def test_default_branch_that_is_not_main(self):
         self.git("branch", "-m", "main", "master")
@@ -489,8 +608,8 @@ class MacFirst(unittest.TestCase):
                                                       "tsMs": 1, "mac_worker": ["x", "--branch", "ws/c1", "--base", "release"]}) + "\n")
         self.queue({"card": "c1", "base": "origin/release"})
         self.assertIn("DRY would start queued c1", self.dry_drain())
-        self.queue({"card": "c1", "base": "origin/main"})  # other work: the start would refuse the Mac
-        self.assertNotIn("DRY would start", self.dry_drain())
+        self.queue({"card": "c1", "base": "origin/main"})  # other work: a new branch, also on the Mac
+        self.assertIn("DRY would start queued c1", self.dry_drain())
 
     def test_rig_threshold_starts_no_job_that_waits_for_the_token(self):
         self.token_wait()

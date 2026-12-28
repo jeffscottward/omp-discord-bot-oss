@@ -74,7 +74,7 @@ if shellcheck --version >/dev/null 2>&1; then t "shellcheck" shellcheck -S warni
 PY=("$KIT/bin/mc" "$KIT/bin/mc-autoclear" "$KIT/bin/mc-boatguard" "$KIT/bin/mc-stallheal" "$KIT/bin/mc-jobwatch" "$KIT/bin/mc-tabwatch" "$KIT/bin/mc-sweep" "$KIT/bin/auth-pane"
     "$KIT/bin/mc-notify" "$KIT/bin/mc-prwatch" "$KIT/bin/mc_disk.py" "$KIT/bin/mc_e2big.py" "$KIT/bin/mc_panes.py" "$KIT/bin/mc_status_msg.py" "$KIT/dashboard/build-index.py" "$KIT/dashboard/build-running.py" "$KIT/dashboard/tests/mc-unit-test.py"
     "$KIT/bin/test_mc_autoclear_selftest.py" "$KIT/bin/test_mc_stallheal_selftest.py" "$KIT/bin/test_mc_tabwatch_selftest.py"
-    "$KIT/dashboard/tests/build-running-boat-test.py" "$KIT/dashboard/tests/build-running-crash-test.py" "$KIT/dashboard/tests/build-running-mc-gates-test.py" "$KIT/dashboard/tests/build-running-link-items-test.py" "$KIT/dashboard/tests/test-build-index.py" "$KIT/dashboard/tests/sweep-notify-test.py" "$KIT/web/serve.py")
+    "$KIT/dashboard/tests/build-running-boat-test.py" "$KIT/dashboard/tests/build-running-crash-test.py" "$KIT/dashboard/tests/build-running-mc-gates-test.py" "$KIT/dashboard/tests/build-running-link-items-test.py" "$KIT/dashboard/tests/build-running-system-units-test.py" "$KIT/dashboard/tests/test-build-index.py" "$KIT/dashboard/tests/sweep-notify-test.py" "$KIT/web/serve.py")
 for f in "${PY[@]}"; do t "py_compile $(basename "$f")" python3 -m py_compile "$f"; done
 if has node; then
   for f in "$KIT"/dashboard/web/*.js "$KIT"/dashboard/tests/*.cjs; do t "node --check $(basename "$f")" node --check "$f"; done
@@ -92,6 +92,7 @@ t "build-running boat panes" python3 "$KIT/dashboard/tests/build-running-boat-te
 t "build-running mc_gates fallback" python3 "$KIT/dashboard/tests/build-running-mc-gates-test.py"
 t "build-running link_items & heartbeats" python3 "$KIT/dashboard/tests/build-running-link-items-test.py"
 t "build-running zombie crash cross-check" python3 "$KIT/dashboard/tests/build-running-crash-test.py"
+t "build-running system units" python3 -W ignore "$KIT/dashboard/tests/build-running-system-units-test.py"
 t "build-index reports cleanup tests" python3 "$KIT/dashboard/tests/test-build-index.py"
 [ -f "$KIT/../scripts/test_mc_autogrind_unblock_notify.py" ] && t "autogrind unblock-notify tests" python3 "$KIT/../scripts/test_mc_autogrind_unblock_notify.py"
 [ -f "$KIT/../scripts/test_mc_autogrind_unblock_edge_cases.py" ] && t "autogrind unblock edge-case tests" python3 "$KIT/../scripts/test_mc_autogrind_unblock_edge_cases.py"
