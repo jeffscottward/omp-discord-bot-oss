@@ -1,0 +1,379 @@
+#!/usr/bin/env python3
+"""Rebuild the saved Boat image that agent jobs start from (card mc-boat-image-old-git-bun).
+
+    boat-image-build build             make and check `omp-base-next`; `omp-base-v1` does not change
+    boat-image-build promote           check `omp-base-next`, keep the old image, replace `omp-base-v1`, check again
+    boat-image-build rollback <name>   make a kept image (`omp-base-v1-prev-<time>`) `omp-base-v1` again
+
+Run it on the rig. The image must hold no system package files: Boat updates its base system, and a stored
+`/var/lib/dpkg/status` then breaks every `apt-get install` in a job. So all tools go to `~/.local`, a VM that ran
+`apt-get` is never saved, and the check stops when the image stores the package database.
+Design: docs/plans/boat-image-toolchain.md.
+"""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import fnmatch
+import json
+import os
+import shlex
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+import mc_boat  # noqa: E402
+
+GIT_VERSION = "2.56.1"
+GIT_SHA256 = "f0b0bf89264b9bd2e1c640363e7529643989da76281600473c50745cd34a607f"
+BUN_VERSION = "1.5.0"
+BUN_SHA256 = "a88270d43012c3dd0bf41f1977af753851c383b179c889ae1dba822c43533b8e"  # bun-linux-x64.zip
+
+# Literal on purpose: mc_boat.DEFAULT_SNAPSHOT follows $MC_BOAT_SNAPSHOT, and this script replaces the image.
+TARGET = "omp-base-v1"
+NEXT = "omp-base-next"
+PREV_PREFIX = TARGET + "-prev-"
+VM_PREFIX = "boat-image-"
+VM_TTL_S = 3600  # Boat removes a VM that a killed run left behind
+LOCK_PATH = os.path.join(tempfile.gettempdir(), f"boat-image-build-{os.getuid()}.lock")
+
+# Home paths that come from the previous image. `.bashrc` and `.profile` hold a token of their own VM: never copy them.
+HOME_PATHS = (
+    ".agents", ".gitconfig", ".config/mise", ".local/share/mise", ".local/bin/herdr", ".local/bin/mise",
+    ".local/bin/op", ".omp/agent", ".omp/plugins",
+)
+HOME_EXCLUDES = (".local/share/mise/downloads", ".omp/agent/agent.db*", ".omp/agent/sessions")
+
+LOGIN_FILES = (
+    ".config/gh/hosts.yml", ".git-credentials", ".config/git/credentials", ".netrc", ".npmrc", ".aws/credentials",
+    ".docker/config.json", ".config/boat/credentials.json", ".gemini", ".config/mc-bridge",
+    ".config/fm-bridge",  # old-name-ok: login folder of images from before the rename
+    ".bash_history", ".omp/agent/agent.db", ".claude/.credentials.json", ".codex/auth.json",
+)
+
+JOB_PATH = 'export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:/usr/local/bin:$PATH"\n'
+FETCH = "curl -fsSL --retry 2 --connect-timeout 15 --max-time 300"
+
+SHELL_LINES = (
+    'export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"\n'
+    'export PI_AGY_PATH="$HOME/.local/share/mise/installs/antigravity-cli/latest/agy"\n'
+)
+
+
+class ImageError(RuntimeError):
+    """The run stops. The message says what to do."""
+
+
+def log(msg: str) -> None:
+    try:
+        print(f"[boat-image-build] {msg}", flush=True)
+    except OSError:
+        pass  # the terminal is closed; the restore and the deletes must still run
+
+
+STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+
+def ignore_stops() -> None:
+    """From here on a stop signal must not cut off the restore of the old image or the deletes."""
+    for sig in STOP_SIGNALS:
+        signal.signal(sig, signal.SIG_IGN)
+
+
+def compile_git_script() -> str:
+    """Compile git into ~/.local/opt/git. Runs in a VM that is never saved, because it uses apt-get.
+
+    libpcre2-dev, zlib1g-dev and libexpat1-dev are in the Boat base system. Do not name them for apt-get: it would take a
+    newer library than the base system has, and git then prints a warning on each call in the image."""
+    return f"""set -euo pipefail
+sudo apt-get update -qq >/dev/null
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libcurl4-openssl-dev >/dev/null
+cd "$(mktemp -d)"
+{FETCH} -o git.tar.xz https://www.kernel.org/pub/software/scm/git/git-{GIT_VERSION}.tar.xz
+echo "{GIT_SHA256}  git.tar.xz" | sha256sum -c --quiet -
+tar -xf git.tar.xz && cd git-{GIT_VERSION}
+for goal in all strip install; do
+  make -s -j"$(nproc)" prefix="$HOME/.local/opt/git" sysconfdir=/etc NO_GETTEXT=1 NO_TCLTK=1 USE_LIBPCRE=1 \\
+    INSTALL_SYMLINKS=1 "$goal" >make.log 2>&1 || {{ tail -n 20 make.log >&2; exit 1; }}
+done
+"""
+
+
+def install_tools_script() -> str:
+    """Install bun, link git and set the shell PATH. Writes only under $HOME."""
+    lines = SHELL_LINES.rstrip("\n")
+    return f"""set -euo pipefail
+B="$HOME/.local/bin"; mkdir -p "$B"
+for f in "$HOME"/.local/opt/git/bin/*; do ln -sfn "../opt/git/bin/$(basename "$f")" "$B/$(basename "$f")"; done
+T="$(mktemp -d)"
+{FETCH} -o "$T/bun.zip" https://github.com/oven-sh/bun/releases/download/bun-v{BUN_VERSION}/bun-linux-x64.zip
+echo "{BUN_SHA256}  $T/bun.zip" | sha256sum -c --quiet -
+python3 -m zipfile -e "$T/bun.zip" "$T"
+install -m 0755 "$T/bun-linux-x64/bun" "$B/bun"
+ln -sfn bun "$B/bunx"
+rm -rf "$T"
+for rc in "$HOME/.bashrc" "$HOME/.profile"; do cat >>"$rc" <<'LINES'
+
+{lines}
+LINES
+done
+"""
+
+
+def login_check_script() -> str:
+    names = " ".join(f'"$HOME/{p}"' for p in LOGIN_FILES)
+    return f"""set -euo pipefail
+for f in {names}; do
+  if [ -e "$f" ]; then echo "login file in the image: $f" >&2; exit 3; fi
+done
+"""
+
+
+def check_script(omp_version: str) -> str:
+    """Every check of the design doc. Uses apt-get, so this VM is never saved."""
+    return login_check_script() + JOB_PATH + f"""
+want() {{ if [ "$2" != "$3" ]; then echo "$1: expected '$3', got '$2'" >&2; exit 4; fi; }}
+want git "$(git --version 2>&1)" "git version {GIT_VERSION}"
+want bun "$(bun --version)" "{BUN_VERSION}"
+want bunx "$(bunx --version)" "{BUN_VERSION}"
+want omp "$(omp --version | head -n 1)" "omp/{omp_version}"
+login() {{ env -i HOME="$HOME" PATH=/usr/local/bin:/usr/bin:/bin bash -lc "$1"; }}
+want "login shell git" "$(login 'git --version')" "git version {GIT_VERSION}"
+want "login shell bun" "$(login 'bun --version')" "{BUN_VERSION}"
+want "git system config" "$(git config --system core.checkStat)" minimal
+R="$(mktemp -d)"; git init -q "$R"
+want "git ref format" "$(git -C "$R" rev-parse --show-ref-format)" files
+echo a1 >"$R/f"; git -C "$R" add f
+want "git grep -P" "$(git -C "$R" grep -hP 'a(?=\\d)')" a1
+want "git https messages" "$(git ls-remote https://github.com/oven-sh/bun HEAD 2>&1 >/dev/null)" ""
+git ls-remote https://github.com/oven-sh/bun HEAD | grep -q HEAD
+for t in gh tmux curl uv jq python3 herdr mise op agy; do
+  command -v "$t" >/dev/null || {{ echo "tool not found: $t" >&2; exit 4; }}
+done
+sudo apt-get check >/dev/null
+sudo apt-get update -qq >/dev/null
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq tree >/dev/null
+echo BOAT_IMAGE_OK
+"""
+
+
+def home_files(files: dict[str, int | None]) -> dict[str, int | None]:
+    """The part of a stored file list that `build` copies from image to image."""
+    def under(path: str, tops: tuple[str, ...]) -> bool:
+        parts = path.split("/")
+        return any(fnmatch.fnmatch("/".join(parts[:t.count("/") + 1]), t) for t in tops)
+
+    return {p: size for p, size in files.items() if under(p, HOME_PATHS) and not under(p, HOME_EXCLUDES)}
+
+
+class Boat:
+    """The `boat` commands this script uses. Deletes every VM it started when the `with` block ends."""
+
+    def __init__(self, boat_bin: str) -> None:
+        self.bin = boat_bin
+        self.vms: list[str] = []
+
+    def __enter__(self) -> "Boat":
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        ignore_stops()
+        for vm in self.vms:
+            try:
+                self._run("delete", "--yes", vm, timeout=60)
+            except ImageError as e:
+                log(f"WARNING: VM {vm} not deleted ({e}); Boat stops it after {VM_TTL_S} s")
+
+    def _run(self, *args: str, timeout: int, stdin=None, stdout=None, text_in: str | None = None) -> str:
+        what = " ".join(args[:2])
+        try:
+            p = subprocess.run(
+                [self.bin, *args],
+                input=text_in.encode() if text_in is not None else None,
+                stdin=(stdin or subprocess.DEVNULL) if text_in is None else None,
+                stdout=stdout or subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=timeout,
+            )
+        except (OSError, subprocess.SubprocessError) as e:
+            raise ImageError(f"boat {what}: {type(e).__name__}") from None
+        out = (p.stdout or b"").decode(errors="replace")
+        if p.returncode != 0:
+            detail = mc_boat.redact((p.stderr.decode(errors="replace") + out).strip())[-600:]
+            raise ImageError(f"boat {what} failed (exit {p.returncode}): {detail}")
+        return out
+
+    def _json(self, *args: str, timeout: int) -> dict:
+        out = self._run(*args, timeout=timeout)
+        for line in reversed(out.strip().splitlines()):
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(obj, dict):
+                return obj
+        raise ImageError(f"boat {args[0]}: no JSON in the answer")
+
+    def new(self, role: str, snapshot: str | None = None) -> str:
+        cmd = ["new", "--json", "--no-update", "--no-env", "--type", "small", "--ttl", str(VM_TTL_S),
+               "--name", VM_PREFIX + role]
+        if snapshot:
+            cmd += ["--from", snapshot]
+        vm = mc_boat.extract_sandbox_id(self._run(*cmd, timeout=300))
+        if not vm:
+            raise ImageError(f"boat new ({role}): no VM id in the answer")
+        self.vms.append(vm)
+        log(f"{role} VM {vm} started from {snapshot or 'the plain Boat base system'}")
+        return vm
+
+    def script(self, vm: str, script: str) -> str:
+        return self._run("ssh", vm, "--", "bash", "-s", timeout=900, text_in=script)
+
+    def read_tar(self, vm: str, paths: tuple[str, ...], excludes: tuple[str, ...], dest: str) -> None:
+        # Boat still loads files after the VM is ready, and tar then stops with "file changed as we read it".
+        # So pack inside the VM until tar has no complaint, and only then read the archive.
+        args = " ".join(shlex.quote(a) for a in (*(f"--exclude={e}" for e in excludes), *paths))
+        self.script(vm, f"""cd "$HOME"
+for i in $(seq 30); do
+  if tar -czf /tmp/image-part.tgz {args} 2>/tmp/tar.err; then exit 0; fi
+  sleep 5
+done
+tail -n 5 /tmp/tar.err >&2; exit 1
+""")
+        with open(dest, "wb") as f:
+            self._run("ssh", vm, "--", "cat", "/tmp/image-part.tgz", timeout=900, stdout=f)
+
+    def write_tar(self, vm: str, src: str) -> None:
+        with open(src, "rb") as f:
+            self._run("ssh", vm, "--", "tar", "-C", "/home/user", "-xzf", "-", timeout=900, stdin=f)
+
+    def saved(self) -> tuple[dict[str, str], int]:
+        """Saved images as name -> snapshot id, and how many are free."""
+        d = self._json("--json", "snapshots", timeout=60)
+        named = {n["name"]: n["snapshotId"] for n in d.get("named") or [] if n.get("status") == "ready"}
+        return named, int((d.get("namedAllowance") or {}).get("free") or 0)
+
+    def files(self, name: str) -> dict[str, int | None]:
+        """The files that a saved image stores, as path -> size."""
+        snap = self.saved()[0].get(name)
+        if not snap:
+            raise ImageError(f"saved image {name} not found")
+        entries = self._json("--json", "snapshot", "tree", snap, timeout=120).get("entries")
+        if not entries:
+            raise ImageError(f"{name}: Boat gave no file list")
+        return {str(e["path"]): e.get("size") for e in entries}
+
+    def compare(self, name: str, source: str, want: dict[str, int | None] | None = None) -> None:
+        """Stop when the image `name` has not all the copied home files of the image `source` they come from."""
+        want = home_files(self.files(source)) if want is None else want
+        got = home_files(self.files(name))
+        bad = sorted(p for p, size in want.items() if p not in got or got[p] != size)
+        if bad:
+            raise ImageError(f"{name}: {len(bad)} files are missing or differ from {source}, for example {bad[:3]}")
+
+    def save(self, vm: str, name: str, source: str) -> None:
+        """Save the VM as `name` and compare it with the image `source` that its home files come from."""
+        want = home_files(self.files(source))
+        named, free = self.saved()
+        if name not in named and len(named) >= free:
+            raise ImageError(f"{len(named)} saved images exist and {free} are free; remove one with "
+                             f"`boat snapshot rm <name>` first (kept images start with {PREV_PREFIX})")
+        self._run("snapshot", "--json", "--no-update", vm, name, timeout=900)
+        after = self.saved()[0].get(name)
+        if not after or after == named.get(name):
+            raise ImageError(f"boat snapshot: {name} is not the new image after the save")
+        self.compare(name, source, want)
+        log(f"saved {vm} as {name} ({after})")
+
+    def check(self, name: str, omp_version: str) -> None:
+        """Start a VM from the image, run all checks in it, and look at the files that the image stores."""
+        if any(p.endswith("/var/lib/dpkg/status") for p in self.files(name)):
+            raise ImageError(f"{name} stores the package database; a Boat update would break apt-get in jobs")
+        vm = self.new("check", name)
+        if "BOAT_IMAGE_OK" not in self.script(vm, check_script(omp_version)):
+            raise ImageError(f"{name}: the checks did not finish")
+        log(f"{name}: all checks passed")
+
+
+def build(boat: Boat, omp_version: str) -> None:
+    with tempfile.TemporaryDirectory(prefix="boat-image-") as tmp:
+        home_tar, git_tar = os.path.join(tmp, "home.tgz"), os.path.join(tmp, "git.tgz")
+        boat.read_tar(boat.new("source", TARGET), HOME_PATHS, HOME_EXCLUDES, home_tar)
+        compiler = boat.new("compile")
+        boat.script(compiler, compile_git_script())
+        boat.read_tar(compiler, (".local/opt/git",), (), git_tar)
+        vm = boat.new("new")
+        boat.write_tar(vm, home_tar)
+        boat.write_tar(vm, git_tar)
+    boat.script(vm, install_tools_script())
+    boat.script(vm, mc_boat.build_omp_install_script(omp_version))
+    boat.script(vm, login_check_script())
+    boat.save(vm, NEXT, TARGET)
+    boat.check(NEXT, omp_version)
+    log(f"{NEXT} is ready; {TARGET} did not change. Next: boat-image-build promote")
+
+
+def promote(boat: Boat, omp_version: str) -> None:
+    boat.compare(NEXT, TARGET)  # a failed `build` can leave an incomplete image, and an old one can miss newer files
+    boat.check(NEXT, omp_version)
+    old = boat.new("previous", TARGET)
+    kept = PREV_PREFIX + time.strftime("%Y%m%d-%H%M%S")
+    boat.save(old, kept, TARGET)
+    clean = boat.new("promote", NEXT)  # nothing runs in this VM
+    try:
+        boat.save(clean, TARGET, NEXT)
+        boat.check(TARGET, omp_version)
+    except BaseException as e:
+        ignore_stops()
+        log(f"{TARGET} is not good ({e}); restoring the previous image")
+        try:
+            boat.save(old, TARGET, kept)
+        except ImageError as e2:
+            raise ImageError(f"RESTORE FAILED ({e2}). Run now: boat-image-build rollback {kept}") from e
+        raise
+    log(f"{TARGET} replaced. Undo: boat-image-build rollback {kept}")
+
+
+def rollback(boat: Boat, name: str) -> None:
+    if name not in boat.saved()[0]:
+        raise ImageError(f"saved image {name} not found")
+    boat.save(boat.new("rollback", name), TARGET, name)
+    log(f"{TARGET} is {name} again")
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("build")
+    sub.add_parser("promote")
+    sub.add_parser("rollback").add_argument("name")
+    args = ap.parse_args(argv)
+    with open(LOCK_PATH, "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            print("boat-image-build: another run is active", file=sys.stderr)
+            return 1
+        # A closed SSH session or a stop must still restore the old image and delete the VMs.
+        for sig in STOP_SIGNALS:
+            signal.signal(sig, lambda num, _frame: sys.exit(128 + num))
+        try:
+            with Boat(mc_boat.BOAT_BIN) as boat:
+                if args.cmd == "rollback":
+                    rollback(boat, args.name)
+                else:
+                    (build if args.cmd == "build" else promote)(boat, mc_boat.read_rig_omp_version())
+        except (ImageError, mc_boat.OmpVersionMismatchError) as e:
+            print(f"boat-image-build: {e}", file=sys.stderr)
+            return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

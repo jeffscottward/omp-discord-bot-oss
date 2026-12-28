@@ -17,6 +17,8 @@ export type CloseFacts = {
   now: number;
   /** True when mc recorded the card as destroyed. */
   cardDestroyed: (id: string) => boolean;
+  /** Card ask-fold-relinks-cards: the unfinished cards that link this set or a menu folded into it. */
+  linkedBy: (s: AskSet) => string[];
   /** True when an owner message the caller linked answers this set (author, time and text checked). */
   ownerAnswered: (s: AskSet) => boolean;
 };
@@ -47,8 +49,9 @@ export function handedOver(s: AskSet, o: AskSet): { questionId: string; cards: s
 export function closeRefusal(s: AskSet, reason: string, open: AskSet[], f: CloseFacts): string | null {
   if (s.answered || !openQuestions(s).length || f.ownerAnswered(s) || replacedBy(s, open)) return null;
   const card = DESTROYED.exec(reason)?.[1];
-  // Card ask-menu-stands-for-cards: a menu that also waits for a live card stays.
-  if (card && f.cardDestroyed(card) && openQuestions(s).every((q) => (s.standsFor?.[q.id] ?? []).every(f.cardDestroyed))) return null;
+  // Cards ask-menu-stands-for-cards, ask-fold-relinks-cards: a menu that also waits for a live card stays.
+  // A linking card is in the tracker now, so it is live also when an older card with its id was destroyed.
+  if (card && f.cardDestroyed(card) && openQuestions(s).every((q) => cardsOn(s, q.id).every(f.cardDestroyed)) && f.linkedBy(s).every((c) => c === card)) return null;
   // Card boat-claude-login-zero-credentials: scripts/claude-login-watch closes its own sign-in menu after a renewal.
   if (reason === "Claude sign-in done" && s.questions.every((q) => q.id.startsWith("claude-login-"))) return null;
   if (TEST_CLOSE_REASON.test(reason) && f.now - s.createdAt <= TEST_CLOSE_MS && s.questions.every((q) => TEST_TEXT.test(q.question))) return null;

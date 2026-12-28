@@ -45,7 +45,8 @@ export type CiWait = { card: string; repo: string; ref: string; status: string; 
 /** Live state of one run (mc-overseer ci-cache.json entry, or RunStatus). */
 export type RunInfo = { status?: string; created?: number; url?: string; at?: number; /** Last lookup attempt (RunStatus). */ tried?: number };
 export type SpawnEntry = { id?: string; card?: string; stack?: string; tsMs?: number; label?: string; workspace?: string };
-/** What `mc-spawn --drain-queue --dry-run` says about its queue (parseDrainDry). */
+/** What `mc-spawn --drain-queue --dry-run` says about its queue (parseDrainDry). `willStart` = entries that wait for
+ *  nothing: the drain would start them now, or their own mc-spawn is still setting them up. */
 export type DrainVerdict = { paused: boolean; tabCapped: string[]; maxTabs: number; willStart: string[]; claimWait: string[] };
 export type BlockerData = {
   cards: McCard[];
@@ -334,7 +335,7 @@ export function blockerIcon(b: Blocker, c?: McCard, now?: number, gate?: TimeGat
   return b.kind === "cap" ? "⏳" : GEAR; // a CI run or bot job that holds others works now; a full queue waits
 }
 /**
- * Owner 2026-11-14 (msg 1450000000830472192, card mq-blockers-rows): a 🚧 Blockers row has the Running-row shape:
+ * Owner 2026-11-14 (msg 1450000000834666496, card mq-blockers-rows): a 🚧 Blockers row has the Running-row shape:
  * icon (gear when live) + masked link to the blocking job (title cut to fit the line, src/mqrow.ts) · wait, then bullets "⛓️ [Blocks N](<blocks.html list>)" and "🔎 trace". Never the word "running".
  */
 /** A trailing "(status)" on a blocker name; the row shows the name without it. */
@@ -545,8 +546,10 @@ export function parseDrainDry(out: string): DrainVerdict {
       const i = start[1]!.lastIndexOf(" (stack ");
       v.willStart.push(i >= 0 ? start[1]!.slice(0, i) : start[1]!);
     }
+    const held = /^(?:fm|mc)-spawn --drain-queue: (.+) stays queued: its mc-spawn still sets the card$/.exec(line);
     const claim = /^(?:fm|mc)-spawn --drain-queue: (.+?) waits: /.exec(line);
-    if (claim) v.claimWait.push(claim[1]!);
+    if (held) v.willStart.push(held[1]!); // first: the label itself can hold " waits: "
+    else if (claim) v.claimWait.push(claim[1]!);
   }
   return v;
 }

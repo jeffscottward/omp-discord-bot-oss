@@ -999,7 +999,8 @@ def resolve_run_cwd(c, text, stack, repo_fn=None, *, deps):
     the card names no other repo (how = "stack-default", see stack_default; always_default decides for a stack with
     "always": true); falls back to
     (DEFAULT_REPOLESS_CWD, 'repoless') when the task declares `Repo: none`, or when no repo is found
-    and the card neither names a broken/unresolved/ambiguous repo nor matches a repo-required keyword/stack."""
+    and the card neither names a broken/unresolved/ambiguous repo nor matches a repo-required keyword/stack.
+    Before that last fallback it takes the repo of the job that found the card (how = "found-by", see found_by_repo)."""
     cwd, how = (repo_fn or getattr(deps, "repo_choice", lambda *_a, **_kw: repo_choice(*_a, deps=deps, **_kw)))(c, text, stack)
     always = _call(deps, "always_default", always_default, c, text, stack, cwd, how)
     if always:
@@ -1028,7 +1029,93 @@ def resolve_run_cwd(c, text, stack, repo_fn=None, *, deps):
         or _call(deps, "card_needs_repo", card_needs_repo, c, text, stack)
     ):
         return None, how
+    inherited = _call(deps, "found_by_repo", found_by_repo, c, text)
+    if inherited:
+        return inherited, FOUND_BY
     return deps.DEFAULT_REPOLESS_CWD, "repoless"
+
+FOUND_BY = "found-by"  # `how` of a start in the repo of the card in the `foundBy` field
+
+# The note of `mc add --why-not-fixed "other-repo: ..."`: the work is NOT in the repo of the job that found it.
+_OTHER_REPO_NOTE = re.compile(r"(?i)\bnot fixed (?:on the spot )?\(other-repo\)")
+
+# `Repo: none` anywhere in the text (repo_choice reads it only at the start of a line, and without bold or quotes).
+_NO_REPO_NOTE = re.compile(r"(?im)\brepo[ \t*]*:[ \t*`\"']*(?:(?:none|n/a)\b(?! of\b)|-(?=[*`\"']*[ \t]*(?:$|[.,;()])))")
+_SLUG = r"([a-z0-9][\w-]*)/([a-z0-9](?:[\w.-]*\w)?)"
+_ORG_SLUG = re.compile(r"(?i)(?<![\w/~.@-])" + _SLUG)
+_HOST_SLUG = re.compile(r"(?i)(?<![\w.-])(?:www\.)?git(?:hub|lab)\.com/" + _SLUG)  # each page of a repo, also without https://
+
+def _names_unknown_repo(blob, *, deps):
+    """True when the text names a repo with no checkout here: by URL, or as <org>/<repo> with the org of a checkout. With
+    an org that is not known here, "acme/x" looks the same as a path."""
+    route = getattr(deps, "mc_repo_route", mc_repo_route)
+    here = {f"{r[1]}/{r[2]}".lower() for r in _call(deps, "remote_index", remote_index).values()}
+    orgs = {x.split("/")[0] for x in here}
+    slugs = [m.groups() for m in _ORG_SLUG.finditer(blob) if m.group(1).lower() in orgs]
+    slugs += [m.groups() for m in _HOST_SLUG.finditer(blob) if m.group(1).lower() not in route._GITHUB_RESERVED_OWNERS]
+    named = {"/".join(x).lower().removesuffix(".git") for x in slugs}
+    blob = re.sub(r"/-/[^\s`'\"<>()\[\],;]*", "/-/tree", blob)  # one form for each page of a GitLab link
+    named |= {f"{u[3]}/{u[4]}" for u in route.extract_remote_urls(blob)}  # also subgroups and the GitLab server on the rig
+    return any(x not in here and not any(h.startswith(x + "/") for h in here) for x in named)  # "grp/sub" of "grp/sub/tool"
+
+def found_by_repo(c, text, *, deps):
+    """The repo of the job that filed card `c` (its `foundBy` card), or "" (card autogrind-job-inherits-repo). Used only
+    in place of the start in /tmp, so when the card names no repo, or only a partial word of one. A job in /tmp cannot
+    push: its clone does not exist on the host and no repo is in the scope of the push broker (card
+    menu-park-answer-times, 2026-12-28).
+    The repo is the `repo` field of the foundBy card, else the newest start of that card in a git repo under ~/Github. The
+    first one that is a git repo there decides. "" when that is a trading repo (it needs its exact name in the card), when
+    the text rules it out, says `Repo: none` or names a repo that is not here, and for an other-repo follow-up."""
+    parent = str(c.get("foundBy") or "").strip()
+    if not parent or ":" in parent or parent == c.get("id"):  # "pane:..." = a job without a card
+        return ""
+    blob = _call(deps, "_dedup_card_body", _dedup_card_body, c, text)[2]
+    if _OTHER_REPO_NOTE.search(blob) or _NO_REPO_NOTE.search(blob) or _names_unknown_repo(blob, deps=deps):
+        return ""
+    folders = [x.get("repo") for x in deps.SP.card_list() if x.get("id") == parent]
+    folders += [r.get("worktree") or r.get("cwd") for r in reversed(deps.SP.read_jsonl(deps.SP.SPAWNED)) if r.get("card") == parent]
+    root = os.path.realpath(deps.REPO_ROOT) + os.sep
+    for raw in dict.fromkeys(str(x) for x in folders if x):
+        # mc-spawn makes a worktree next to its repo: <repo>-wt-<slug>. It can be gone already.
+        path = os.path.expanduser(re.sub(r"-wt-[^/]*(?:/.*)?$", "", raw))
+        top = os.path.realpath(_call(deps, "_git_top", _git_top, path) or "/") if os.path.isdir(path) else "/"
+        if not top.startswith(root):
+            continue
+        route = getattr(deps, "mc_repo_route", mc_repo_route)
+        excluded = route.find_excluded_repos(blob, {os.path.basename(top).lower(): top}, path_map={top: top},
+                                             remotes=route.remotes_for_paths([top]))
+        return "" if top.startswith(root + "trading" + os.sep) or excluded else top
+    return ""
+
+def start_folder_note(c, cwd, how, text, stack, *, deps):
+    """The brief lines for a job that starts without a repo, or in the repo of its foundBy card; else "". They say what
+    the job cannot do there, and how to get a start in the right repo: a receipt. mc-autoclear copies its summary into the
+    card note, and repo_choice reads `Repo: <org>/<repo>` there. A job without a repo runs on the rig and sets the `repo`
+    field first, because a `Repo: none` in its task wins over the note. A job on Boat cannot set that field.
+    No card id in the text: mc_boat reads an id such as "kb-refresh" in a brief as knowledge-base work."""
+    say = (f"`mc receipt {c['id']} blocked \"Wrong start folder. Repo: <org>/<repo>\" --until <ISO time 5 minutes from now>`. "
+           "mc-autogrind then starts the card again in a worktree of that repo.")
+    if how == FOUND_BY:
+        return ("The card names no repo. mc-autogrind used the repo of the job that filed the card (its `foundBy` field): "
+                f"`{cwd}`. This job can push only to that repo. When the work is in a different repo, do not write the change "
+                f"here. Write this receipt with the real repo name, and stop: {say}")
+    if how != "repoless":
+        return ""
+    why = _call(deps, "repo_choice", repo_choice, c, text, stack)[1]
+    always = _call(deps, "always_default", always_default, c, text, stack, None, why)  # it decides first, as in resolve_run_cwd
+    if str(always[1] if always else why).startswith(UNCLONED_GITLAB):
+        return ""  # a named rig GitLab repo with no checkout here: the job prepares that change without a worktree
+    no_push = ("⚠️ This job has no repo. It starts in a temporary folder without a worktree, and every push from this job is "
+               "refused. Work that needs no commit in a repo goes on as normal. When the work needs a commit in a repo, do not "
+               "write the change here. ")
+    field = str(c.get("repo") or "none").strip()
+    if _call(deps, "repo_choice", repo_choice, {"id": c["id"]}, f"Repo: {field}\n", stack)[1] != REPO_NONE:
+        # A new start would end here again, without end: `Repo: none` in a stack with "always": true.
+        return (f"{no_push}The `repo` field of the card is `{field}`, and that repo has no checkout on the rig. Ask the "
+                f"owner which repo is meant, then write `mc receipt {c['id']} blocked \"No checkout of the repo\" --q <link of "
+                "the question>`, and stop.")
+    return (f"{no_push}Run `mc field {c['id']} repo <org>/<repo>` with the real repo name, then write this "
+            f"receipt, and stop: {say}")
 
 def cwd_for(c, text, stack, idx=None, nested=None, cmds=None, remotes=None, *, deps):
     """The repo the job starts in (a worktree of it), or None: never a main checkout or ~/Github."""
@@ -1198,7 +1285,7 @@ def write_task_from_card(c, *, deps):
         f.write("\n".join(body))
     return path
 
-def write_brief(c, stack, task, text, boat_fallback=None, pickup=None, open_blockers=None, stale_rescope=None, *, deps):
+def write_brief(c, stack, task, text, boat_fallback=None, pickup=None, open_blockers=None, stale_rescope=None, folder_note="", *, deps):
     """The brief mc-spawn sends: autogrind header (why it started, the card's src/q/l links, hard limits) + the
     original task text. Path: tasks/<id>-autogrind.md."""
     flow = re.search(r"(?im)^\s*Flow:\s*(full|short)\b", text or "")
@@ -1210,6 +1297,8 @@ def write_brief(c, stack, task, text, boat_fallback=None, pickup=None, open_bloc
     if getattr(deps, "mc_boat", mc_boat).rig_gitlab_target(c.get("repo")):
         head += [f"Target repo (card repo field): `{c['repo']}` on the rig GitLab. When it has no checkout under ~/Github, "
                  "the job starts without a worktree.", ""]
+    if folder_note:  # card autogrind-job-inherits-repo: see start_folder_note
+        head += [folder_note, ""]
     if pickup:
         # Card zero-idle-pickup: a resumed blocked job says why it restarts and where the answer is.
         head += [("▶️ Restarting with your answer: the owner answered this card's question after its blocked receipt. "
@@ -1459,5 +1548,5 @@ def confirm_started(rows, *, deps):
         deps.SP.write_jsonl(deps.LEDGER, rows)
     return rows
 
-_PURE_EXPORTS = ('GENERIC_REPO_NAMES', '_WORD', 'MC_OWN_TEXT', 'REPO_REQUIRED_RE', 'REPO_REQUIRED_STACKS', 'RIG_CARD_PATH', 'DOCS_CARD_PATH', 'CODE_WORDS', '_TEXT_APPEND', '_TEXT_TARGET', '_HOST_RIG_WORDS')
-_STATEFUL_EXPORTS = ('repo_index', 'remote_index', 'repo_for_word', 'explicit_repo_phrase', '_dedup_card_body', 'base_for', 'nested_index', 'command_index', 'title_commands', '_phrase', '_git_top', 'stack_repo', 'repo_choice', 'stack_defaults', '_default_slugs', '_linked_defaults', '_names_other_repo', 'stack_default', '_declared_repo', 'always_default', 'card_needs_repo', 'resolve_run_cwd', 'cwd_for', 'write_repo_line', 'link_lines', '_card_text', 'card_rig_only', 'card_rig_host', 'card_flow', 'task_preview', 'card_rig_files_only', 'write_task_from_card', 'write_brief', 'label_for', 'resume_worktree_for', 'launch', 'write_status', 'history', 'progress_ms', 'refusal_for', 'confirm_started')
+_PURE_EXPORTS = ('GENERIC_REPO_NAMES', '_WORD', 'MC_OWN_TEXT', 'REPO_REQUIRED_RE', 'REPO_REQUIRED_STACKS', 'FOUND_BY', 'RIG_CARD_PATH', 'DOCS_CARD_PATH', 'CODE_WORDS', '_TEXT_APPEND', '_TEXT_TARGET', '_HOST_RIG_WORDS')
+_STATEFUL_EXPORTS = ('repo_index', 'remote_index', 'repo_for_word', 'explicit_repo_phrase', '_dedup_card_body', 'base_for', 'nested_index', 'command_index', 'title_commands', '_phrase', '_git_top', 'stack_repo', 'repo_choice', 'stack_defaults', '_default_slugs', '_linked_defaults', '_names_other_repo', 'stack_default', '_declared_repo', 'always_default', 'card_needs_repo', 'resolve_run_cwd', 'found_by_repo', 'start_folder_note', 'cwd_for', 'write_repo_line', 'link_lines', '_card_text', 'card_rig_only', 'card_rig_host', 'card_flow', 'task_preview', 'card_rig_files_only', 'write_task_from_card', 'write_brief', 'label_for', 'resume_worktree_for', 'launch', 'write_status', 'history', 'progress_ms', 'refusal_for', 'confirm_started')

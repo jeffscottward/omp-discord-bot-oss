@@ -2,7 +2,7 @@
 
 Owner: "This should never happen again where it gets stuck in a bad state. Make that a hard rule that you should always
 be watching pull requests through their entire life cycle and verify that that change has been made successfully."
-Source: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001094713344
+Source: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001098907648
 
 Incidents: vertex-research-public PR #411 stayed open and CONFLICTING for 2+ days (its card was blocked, the blocker
 went done, nothing resumed it); orphan-pr-...-411 and -407 were set done while their PRs stayed open; PRs #410/#420/...
@@ -49,8 +49,11 @@ import zlib
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import mc_gates  # noqa: E402
 import mc_orphans as O  # noqa: E402
+import mc_pr_harness  # noqa: E402
 import mc_pr_owners  # noqa: E402
+import mc_retarget  # noqa: E402
 import mc_status_msg  # noqa: E402
+import mc_steps  # noqa: E402
 EVERY_S = float(os.environ.get("MC_PRGUARD_EVERY_S") or 600)
 DAYS = float(os.environ.get("MC_PRGUARD_DAYS") or os.environ.get("MC_ORPHAN_DAYS") or 21)  # receipt window (= mc-orphanheal)
 MAX_ACTS = int(os.environ.get("MC_PRGUARD_MAX_ACTS") or 5)
@@ -351,8 +354,10 @@ def stale_action(c, ctx):
             and all((ctx["byId"].get(b) or {}).get("s") == "done" for b in bb))
 
 
-def classify(cards, ctx):
-    """(class, detail) for an open PR from its linked cards (dicts). ctx: byId, held, rj, mcdir, ci, now."""
+def classify(cards, ctx, menu=None):
+    """(class, detail) for an open PR from its linked cards (dicts). ctx: byId, held, rj, mcdir, ci, now.
+    menu (card prguard-harness-gate): the open owner menu for this PR in the bot's record. The PR is the owner's then, also when another
+    tool cleared the `q` of the card."""
     nd = [c for c in cards if c.get("s") != "done"]
     for c in cards:
         if c.get("id") in ctx["held"]:
@@ -365,6 +370,8 @@ def classify(cards, ctx):
         # whatever its state, and a resume would only park it as "queued" forever.
         if c.get("q") or (str(c.get("action") or "").strip() and not stale_action(c, ctx)) or _truthy(c.get("owner")):
             return "question", c["id"]
+    if menu:
+        return "question", f"menu {menu.get('setId')}" + (f" of {menu['card']}" if menu.get("card") else "")
     for c in nd:
         if STOPPED.search(str(c.get("n") or "")):
             return "stopped", c["id"]
@@ -639,6 +646,19 @@ def _mc(ctx, argv, auto=True):
         return 1, type(e).__name__
 
 
+HOLD_MARK_S = mc_retarget.DEFAULT_BOAT_MR_HOLD_S
+
+
+def _hold_dependents(cards, ctx, log):
+    """While an owner menu is open for an open PR, no follow-up card stands for the PR, so cards that wait for its done card would start.
+    The mark holds them for 15 min (mc_retarget.boat_mr_pending_blockers); each tick renews it until the menu ends or the PR is not open."""
+    for c in cards:
+        if c.get("s") == "done":
+            rc, out = _mc(ctx, ["field", c["id"], "boatMrPending", "now"])
+            if rc != 0:
+                log(f"{c['id']}: hold for the cards that wait for it FAILED ({rc}): {out[:160]}")
+
+
 def _post_url():
     return (os.environ.get("MC_PRGUARD_POST_URL") or os.environ.get("OMP_BOT_POST_URL")
             or f"http://127.0.0.1:{os.environ.get('OMP_BOT_HTTP_PORT') or 47821}/post")
@@ -646,41 +666,7 @@ def _post_url():
 
 def inject_conflict_guidance(task_path, url, num, repo, mcdir, log=print):
     """Idempotently insert/update preserving-work merge-conflict instructions in a card's task file under <mcdir>/tasks."""
-    if not task_path or not mcdir:
-        return False
-    tasks_root = os.path.realpath(os.path.join(mcdir, "tasks"))
-    cand = os.path.expanduser(str(task_path))
-    if not os.path.isabs(cand):
-        cand = os.path.join(mcdir, cand)
-    real = os.path.realpath(cand)
-    if not (real.startswith(tasks_root + os.sep) and os.path.isfile(real)):
-        log(f"conflict guidance skipped: task file not inside {tasks_root} ({cand})")
-        return False
-    try:
-        text = open(real, encoding="utf-8", errors="replace").read()
-    except OSError as e:
-        log(f"conflict guidance read FAILED ({real}): {e}")
-        return False
-    block = O.conflict_guidance_block(url, num, repo)
-    if O.CONFLICT_MARK_A in text and O.CONFLICT_MARK_B in text:
-        a = text.index(O.CONFLICT_MARK_A)
-        b = text.index(O.CONFLICT_MARK_B, a) + len(O.CONFLICT_MARK_B)
-        updated = text[:a] + block + text[b:]
-    elif "## Change" in text:
-        updated = text.replace("## Change", block + "\n\n## Change", 1)
-    else:
-        updated = text.rstrip() + "\n\n" + block + "\n"
-    if updated == text:
-        return True
-    tmp = f"{real}.tmp.{os.getpid()}"
-    try:
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(updated)
-        os.replace(tmp, real)
-        return True
-    except OSError as e:
-        log(f"conflict guidance write FAILED ({real}): {e}")
-        return False
+    return O.inject_task_block(task_path, O.conflict_guidance_block(url, num, repo), O.CONFLICT_MARK_A, O.CONFLICT_MARK_B, mcdir, log=log)
 
 
 def _plain_card_goal(card, pr, repo, num):
@@ -887,6 +873,9 @@ def _post_runcap_ask(cid, card, key, pr, ent, why, rule_text, matched_line, png_
     goal = _plain_card_goal(card, pr, key[0], key[1])
     qid = f"pg-{hashlib.sha1(f'{cid}:{esc_n}'.encode('utf-8')).hexdigest()[:12]}"
     prefix = "New question (not the earlier menu): " if esc_n > 1 else ""
+    harness = mc_pr_harness.reason(key[0], key[1])
+    if harness:
+        prefix += f"{mc_pr_harness.ALERT} This PR can change how the agents work: {harness}.\n"
     if tier == "conflicts":
         options = [
             {"label": "Resolve & merge (keep both)",
@@ -911,7 +900,9 @@ def _post_runcap_ask(cid, card, key, pr, ent, why, rule_text, matched_line, png_
               f"PR: {url} ({state})\n"
               f"Pick how to proceed:").replace("```", "` ` `")[:7500]
     q_obj = {"id": qid, "question": q_text, "options": options, "multi": False}
-    if os.environ.get("MC_PRGUARD_ALLOW_AUTODECIDE") != "1":
+    if harness:
+        q_obj["gate"] = "harness"
+    elif os.environ.get("MC_PRGUARD_ALLOW_AUTODECIDE") != "1":
         q_obj["gate"] = "owner-fact"
     else:
         q_obj["recommended"] = 0
@@ -1082,6 +1073,10 @@ def _apply_escalate(cid, why, key, pr, ent, ctx, items, ep, log):
 
     esc_n = int((ep or {}).get("escalateCount") or 0) + 1
     pending_url = str((ep or {}).get("pendingAskUrl") or "")
+    menu = None if pending_url else O.open_menu(key[0], key[1], ent["cards"])
+    if menu:  # posted by another tool since the start of this tick; the next tick sees it as the owner's question
+        log(f"{cid}: no run-cap menu: owner menu {menu.get('setId')} of card {menu.get('card')} is open")
+        return False
     res = {"asks": [{"questions": [{"url": pending_url}]}]} if pending_url else _post_runcap_ask(
         cid, card, key, pr, ent, why, rule_text, matched_line, png_path, esc_n, log,
     )
@@ -1204,6 +1199,11 @@ def apply(action, cid, why, key, pr, ent, ctx, items, log, ep=None):
     if action == "escalate":
         return _apply_escalate(cid, why, key, pr, ent, ctx, items, ep, log)
     if action == "reopen-owner":
+        # A menu that opened after this run read the menus: a card in backlog without a question would then stay silent.
+        menu = O.open_menu(key[0], key[1], (cid, *ent["cards"]))
+        if menu:
+            log(f"{cid}: not reopened: owner menu {menu.get('setId')} of card {menu.get('card')} is open for {url}")
+            return False
         rc, out = _mc(ctx, ["set", cid, "backlog", f"🛡️ PR guard: {url} is still open; owner decision needed again. | {old}"[:600],
                             "--from", "done"])
         if rc != 0:
@@ -1211,7 +1211,7 @@ def apply(action, cid, why, key, pr, ent, ctx, items, log, ep=None):
             return False
         O.TITLES[f"{key[0]}#{key[1]}"] = pr.get("title") or ""
         O.owner_ask(ctx["mc"], cid, key[0], key[1], "Its card was closed while the PR stayed open.",
-                    {**os.environ, "MC_BY": "mc-prguard"}, log)
+                    {**os.environ, "MC_BY": "mc-prguard"}, log, cards=tuple(ent["cards"]))
         return True
     def _is_gl_gated():
         return False if key[0].startswith("gitlab:") else O.is_gitlab_gated_github_repo(key[0], num=key[1], pr=pr)[0]
@@ -1237,13 +1237,14 @@ def apply(action, cid, why, key, pr, ent, ctx, items, log, ep=None):
         _mc(ctx, ["field", cid, "priority", "p0", "--from", "planned"])
         return True
     if action == "resume":
+        rule = O.harness_job_rule(key[0], key[1], card, os.path.join(ctx["mcdir"], "tasks"), log)
         if tier == "conflicts":
             note = (f"🛡️ PR guard: {url} is {state} and no job owns it; resumed ({why}). "
                     f"Resolve merge conflicts and merge without losing work from either side (unless context clearly shows "
-                    f"one change supersedes another, such as a correction); get CI green, review, merge. | {old}").strip(" |")[:600]
+                    f"one change supersedes another, such as a correction); get CI green, review, merge.{rule} | {old}").strip(" |")[:600]
         else:
             note = (f"🛡️ PR guard: {url} is {state} and no job owns it; resumed "
-                    f"({why}). Finish it: rebase, CI green, review, merge (or close it with a reason). | {old}").strip(" |")[:600]
+                    f"({why}). Finish it: rebase, CI green, review, merge (or close it with a reason).{rule} | {old}").strip(" |")[:600]
         rc, out = _mc(ctx, ["set", cid, "planned", note, "--from", card.get("s")])
         if rc != 0:
             log(f"{cid}: {action} FAILED ({rc}): {out[:160]}")
@@ -1356,6 +1357,7 @@ def tick(items, mcdir, mc_bin, running_path, held=(), dry=False, now=None, log=p
     by_id = {i.get("id"): i for i in items if i.get("id")}
     ctx = {"byId": by_id, "held": set(held), "rj": load_running(running_path), "mcdir": mcdir, "ci": ci, "now": now,
            "mc": mc_bin, "outcomes": load_infra_outcomes()}
+    menus = mc_steps.open_menus()
     inv = inventory(items, mcdir, now * 1000)
     repos = sorted({k[0] for k in inv}, key=lambda r: float((st.get("checked") or {}).get(r) or 0))
     lists, unknown, deadline = {}, [], time.monotonic() + budget_s
@@ -1374,7 +1376,10 @@ def tick(items, mcdir, mc_bin, running_path, held=(), dry=False, now=None, log=p
     for key in sorted(inv, key=lambda k: (k[0], int(k[1]))):
         ent, ks = inv[key], f"{key[0]}#{key[1]}"
         opl = lists.get(key[0])
-        if opl is None:  # repo unknown this tick: listed, no action
+        if opl is None:  # repo unknown this tick: listed, no action; a hold that is still on goes on
+            marked = [by_id[c] for c in ent["cards"] if c in by_id and now * 1000 - _parse_ts_ms(by_id[c].get("boatMrPending")) < HOLD_MARK_S * 1000]
+            if marked and not dry and O.open_menu(key[0], key[1], ent["cards"], menus):
+                _hold_dependents(marked, ctx, log)
             rows.append({"pr": ent["url"], "repo": key[0], "num": key[1], "tier": "unknown", "detail": "repo lookup failed",
                          "class": "unknown", "classDetail": "", "cards": list(ent["cards"]), "action": "-",
                          "actionCard": "", "why": ""})
@@ -1419,7 +1424,13 @@ def tick(items, mcdir, mc_bin, running_path, held=(), dry=False, now=None, log=p
                     eps.pop(ks, None)
             continue
         cards = [by_id[c] for c in ent["cards"] if c in by_id]
-        cls, cdetail = classify(cards, ctx)
+        menu = O.open_menu(key[0], key[1], ent["cards"], menus)
+        pending = str((ep or {}).get("pendingAskUrl") or "").rsplit("/", 1)[-1]
+        if menu and pending and pending in map(str, (menu.get("messageIds") or {}).values()):
+            menu = None  # the guard's own run-cap menu, posted but not linked yet (mc failed): the escalation below links it
+        if menu and not dry:
+            _hold_dependents(cards, ctx, log)
+        cls, cdetail = classify(cards, ctx, menu)
         # If the owner resumed a card that was previously parked via run-cap choice, re-enable PR guard (Blocker 2).
         if ep and ep.get("parkedByOwner") and not dry:
             park_cid = ep.get("askCard") or ep.get("card")
@@ -1437,7 +1448,9 @@ def tick(items, mcdir, mc_bin, running_path, held=(), dry=False, now=None, log=p
             ac = by_id.get(ask_cid) if ask_cid else None
             ans_ms = max(_parse_ts_ms((ac or {}).get("queued")), _parse_ts_ms((ac or {}).get("triesFrom")))
             esc_at = int(ep.get("escalatedAt") or 0)
-            q_cleared = bool(ask_url and ac and str(ac.get("q") or "") != ask_url)
+            # A cleared link is no answer while the menu itself is still open (card prguard-harness-gate).
+            q_cleared = bool(ask_url and ac and str(ac.get("q") or "") != ask_url
+                             and not any(ask_url.rsplit("/", 1)[-1] in map(str, (x.get("messageIds") or {}).values()) for x in menus))
             if ac and ((ans_ms > esc_at and not ac.get("q")) or q_cleared):
                 eff_ms = max(ans_ms, _parse_ts_ms(ac.get("cts")), int(now * 1000)) if ans_ms <= esc_at else ans_ms
 
@@ -1527,7 +1540,7 @@ def tick(items, mcdir, mc_bin, running_path, held=(), dry=False, now=None, log=p
                     ep["infraStarts"] = [x for x in (ep.get("infraStarts") or []) if isinstance(x, list) and len(x) >= 2 and int(x[1]) >= eff_ms]
                     ep.update({"escalated": False, "runsFrom": eff_ms, "cap": MAX_RUNS, "parkedByOwner": False})
                     _mc(ctx, ["field", ask_cid, "triesFrom", str(eff_ms)], auto=False)
-                    cls, cdetail = classify(cards, ctx)  # recompute after unholding secondary heldCards (Major 5)
+                    cls, cdetail = classify(cards, ctx, menu)  # recompute after unholding secondary heldCards (Major 5)
                     log(f"{ks}: owner answered ({choice_txt or 'retry'}); lifted run-cap escalation for {ask_cid}")
                     _write_json(STATE, st)
         if ep and ep.get("parkedByOwner"):
@@ -1552,7 +1565,7 @@ def tick(items, mcdir, mc_bin, running_path, held=(), dry=False, now=None, log=p
             ep.update({"escalated": False})
             ep.pop("until", None)
             ep.pop("lastAct", None)
-            cls, cdetail = classify(cards, ctx)
+            cls, cdetail = classify(cards, ctx, menu)
             log(f"{ks}: legacy silent run-cap hold (no askUrl) lifted for immediate re-evaluation")
             _write_json(STATE, st)
         if ep and ep.get("escalated") and not ep.get("askUrl") and now * 1000 - int(ep.get("escalatedAt") or 0) >= HOLD_S * 1000 and not dry:

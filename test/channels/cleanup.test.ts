@@ -680,12 +680,12 @@ describe("cleanup", () => {
 
   test("buildIdleArchiveAskBlock scopes daily batches, sets deletion gate, caps at 23, includes clickable <#channelId> links, and avoids answered drops while deduping identical open batches", () => {
     const now = Date.UTC(2026, 11, 14, 15, 5, 0);
-    const idA = "1450000001560281088";
-    const idB = "1450000001564475392";
-    const idC = "1450000001568669696";
-    const idD = "1450000001572864000";
+    const idA = "1450000001572864000";
+    const idB = "1450000001577058304";
+    const idC = "1450000001581252608";
+    const idD = "1450000001585446912";
     const many = Array.from({ length: 30 }, (_, i) => ({
-      channelId: String(1450000001577058304n + BigInt(i)),
+      channelId: String(1450000001589641216n + BigInt(i)),
       name: `rig-github-ch-${i}`,
       detail: `Long card title for channel ${i} explaining why cleanup is unsure · rig, 72h: no final report yet`,
     }));
@@ -755,8 +755,8 @@ describe("cleanup", () => {
 
   test("buildIdleArchiveAskBlock renders clickable <#channelId> links end-to-end with clean button labels, single-message budget, and working answer matching", () => {
     const now = Date.UTC(2026, 11, 21, 15, 0, 0);
-    const id1 = "1450000001581252608";
-    const id2 = "1450000001585446912";
+    const id1 = "1450000001593835520";
+    const id2 = "1450000001598029824";
     const block = buildIdleArchiveAskBlock(
       [
         { channelId: id1, name: "🤖-3", detail: "rig, 52h: agent idle" },
@@ -812,7 +812,7 @@ describe("cleanup", () => {
 
     // Max 23-channel batch with long details still fits inside ONE Discord message (<= 2000 chars).
     const maxBatch = Array.from({ length: MAX_IDLE_ARCHIVE_CHANNELS }, (_, i) => ({
-      channelId: String(1450000001610612736n + BigInt(i)),
+      channelId: String(1450000001623195648n + BigInt(i)),
       name: `🤖-ch-${i}`,
       detail: `Very long card title number ${i} about idle channel review · omarchy-rig, 120h: no final report yet`,
     }));
@@ -834,8 +834,8 @@ describe("cleanup", () => {
 
   test("buildIdleArchiveAskBlock falls back safely on invalid/dead IDs, disambiguates duplicate fallbacks, and sanitizes untrusted detail", () => {
     const now = Date.UTC(2026, 11, 21, 15, 0, 0);
-    const liveId = "1450000001589641216";
-    const deadId = "1450000001593835520";
+    const liveId = "1450000001602224128";
+    const deadId = "1450000001606418432";
     setMentionCheck((id) => id === liveId);
 
     const block = buildIdleArchiveAskBlock(
@@ -843,7 +843,7 @@ describe("cleanup", () => {
         {
           channelId: liveId,
           name: "live-ch",
-          detail: "Fix `code` *bold* <#1450000001614807040> https://discord.com/channels/1/2/3 (rec(recommended)ommended) (recommended)",
+          detail: "Fix `code` *bold* <#1450000001627389952> https://discord.com/channels/1/2/3 (rec(recommended)ommended) (recommended)",
         },
         { channelId: deadId, name: "##  🤖-3\nnext", detail: "   (recommended)  " },
         { channelId: "200", name: "🤖-3", detail: "https://omarchy-rig.example-tailnet.ts.net/reports/x" },

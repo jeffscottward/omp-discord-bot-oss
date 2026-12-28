@@ -259,14 +259,14 @@ function stackOf(stack: string | undefined, res?: Resolvers): Pick<Row, "stack" 
 const COMMIT_URL = /https?:\/\/[^\s<>()[\],;`"']+?\/(?:-\/)?commit\/[0-9a-f]{7,40}/;
 
 /**
- * The link of a "⏳ CI" chip (card mq-ci-chip-link, owner 2026-11-25 msg 1450000001086324736: the chip always opens
+ * The link of a "⏳ CI" chip (card mq-ci-chip-link, owner 2026-11-25 msg 1450000001090519040: the chip always opens
  * the CI process; plan docs/mq-ci-chip-link/plan.md). First match wins:
  *   1. a run/pipeline URL in the receipt summary, else in the card link (`texts` in that order);
  *   2. the PR checks page (GitHub) / MR pipelines page (GitLab): always the head commit's current CI;
  *   3. a commit's checks (GitHub) / pipelines (GitLab) page;
  *   4. the card's why page (undefined without a dashboard).
  * A bare "run <id>" in text is never joined to the PR's repo: the run can belong to another repo (an upstream run
- * named on a fork's card), and that guessed page is a 404 (decided 2026-11-25, job channel msg 1450000001098907648).
+ * named on a fork's card), and that guessed page is a 404 (decided 2026-11-25, job channel msg 1450000001103101952).
  */
 export function ciChipUrl(o: { texts: unknown[]; prUrl?: string; why?: string }): string | undefined {
   const texts = o.texts.map((t) => String(t ?? ""));
@@ -290,7 +290,7 @@ export function reasonChip(o: { texts?: unknown[]; prUrl?: string; open: string[
   if (o.open.length) {
     const b = o.byId.get(o.open[0]!);
     const more = o.open.length > 1 ? ` +${o.open.length - 1}` : "";
-    // Link audit 2026-11-15 (owner msg 1450000000838860800): a card-id label opens that card's page, not a message.
+    // Link audit 2026-11-15 (owner msg 1450000000843055104): a card-id label opens that card's page, not a message.
     return `⏳ ${ln(cutWords(o.open[0]!, 14), b ? cardItemUrl(b.id, o.dash) : undefined)}${more}`;
   }
   if (o.qUrl) return `🙋 ${ln("you", o.qUrl)}`;
@@ -318,7 +318,7 @@ export function withTraces(rows: Row[], traces: Map<string, TraceEntry>): Row[] 
   return rows.map((r) => {
     const e = traces.get(cardIdOf(r.card) ?? "");
     if (!e) return r;
-    // Owner 2026-11-26 (https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001140850688): a
+    // Owner 2026-11-26 (https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001145044992): a
     // 🧹 needs-check row links its trace too, so a "clears at <time>" line has its why one tap away.
     if (r.state === "blocked" || r.state === "check") return { ...r, trace: traceTag(e) };
     const n = e.blocks?.length ?? 0;
@@ -377,7 +377,7 @@ export function lead(s: string, emoji: string): string {
 }
 
 /** Card mq-unified-rows (owner 2026-11-26): every section renders through the shared itemRow (src/mqrow.ts). */
-/** Longest label of a channel link in a row bullet (owner 2026-11-26, msg 1450000001170210816). */
+/** Longest label of a channel link in a row bullet (owner 2026-11-26, msg 1450000001174405120). */
 export const CHANNEL_LABEL_MAX = 22;
 
 export function rowLine(r: Row, now: number, n?: number, gear = "⚙️", dash = ""): string {
@@ -391,7 +391,7 @@ export function rowLine(r: Row, now: number, n?: number, gear = "⚙️", dash =
   }
   const when = r.state === "bot" ? `on ${age(now - r.at)}` : r.state === "blocked" || r.state === "check" || r.state === "paused" ? age(now - r.at) /* owner 2026-11-07: waiting time, like Running */ : FINISHED[r.state] ? `<t:${Math.floor(r.at / 1000)}:t>` : r.state === "running" || (r.state === "queued" && r.queueIcon && r.queueIcon !== "⏳") ? age(now - r.at) : `⏳ ${age(now - r.at)}`; // owner 2026-10-24: emoji instead of the word "waiting"
   // A blocked row carries one why chip (card mq-blocked-compact) + trace; a check row its check text.
-  // Owner 2026-11-26 (msg 1450000001170210816): a native <#id> mention shows the full channel name and wraps on the
+  // Owner 2026-11-26 (msg 1450000001174405120): a native <#id> mention shows the full channel name and wraps on the
   // phone; with the guild known it becomes a short masked link (label ≤ CHANNEL_LABEL_MAX).
   const chan = (s: string, label: string) => (r.guild ? s.replace(/<#(\d+)>/g, (_m, id: string) => `[${label}](<https://discord.com/channels/${r.guild}/${id}>)`) : s);
   const fix = (s: string) => chan(s.replaceAll(GEAR_TOKEN, gear), "job channel");
@@ -452,7 +452,7 @@ export const MASTER_CONT = "\u2063";
  * Board pages (each ≤ limit chars). Owner 2026-10-24: every row is shown, no "+N more"; a long board continues in
  * more messages. Sections: Running, Queued, Blocked (receipt reason), Finished (12 h), then 🤖 Bots and scheduled jobs.
  */
-/** Owner 2026-11-13: how much work is left. Owner 2026-11-14 (msg 1450000000771751936): planned and backlog on
+/** Owner 2026-11-13: how much work is left. Owner 2026-11-14 (msg 1450000000775946240): planned and backlog on
  *  their own lines, in the same "**Name:**" format as the other summary lines. */
 export function leftLine(cards: McCard[], dash: string): string {
   const planned = cards.filter((c) => c.s === "planned").length;
@@ -504,7 +504,7 @@ export type MasterRenderResult = {
 };
 
 /**
- * Card master-queue-collapsible-sections (owner 2026-12-01, msg 1450000001270874112): every list section on the
+ * Card master-queue-collapsible-sections (owner 2026-12-01, msg 1450000001275068416): every list section on the
  * Master queue has its own independent Show all / Hide toggle directly underneath that section.
  */
 export function renderMasterView(rows: Row[], now: number, dash: string, limit = 1900, gear = "⚙️", notice = "", _top: string[] = [], summary = "", left = "", opts: RenderMasterOpts = {}): MasterRenderResult {
@@ -583,7 +583,7 @@ function layoutMaster(rows: Row[], now: number, dash: string, limit: number, gea
   // Owner 2026-11-03 (card mq-top-link): the dashboard link also sits near the top, right below the title.
   // Owner 2026-11-14 (short ages): the board is rewritten only when its rows change, so a bot-computed "updated 0s"
   // would never move; the clock time of the last write (<t:…:t>, "4:05 PM") replaces Discord's long "7 minutes ago".
-  // Owner 2026-11-14 (msg 1450000000817889280, card mq-bookends): a ━ rule under the title + dashboard link and one above
+  // Owner 2026-11-14 (msg 1450000000822083584, card mq-bookends): a ━ rule under the title + dashboard link and one above
   // the closing dashboard link, so the board content sits between two bookends.
   const stamp = `${MASTER_HEAD} · updated <t:${Math.floor(now / 1000)}:t>`;
   const head = [RULE, stamp, foot, foot && RULE].filter(Boolean).join("\n");
@@ -639,7 +639,7 @@ function layoutMaster(rows: Row[], now: number, dash: string, limit: number, gea
   section(`${gear} **Running** (${plan.runningCount})`, [...plan.runRows], "running");
   // Owner 2026-11-03 (card mq-needs-bottom): ✍️ Needs you sits at the BOTTOM, right above the dashboard link.
   section(`✍️ **Needs you** (${plan.needsCount})`, [...plan.needsRows]);
-  // Owner 2026-11-14 (msg 1450000000813694976, card mq-stats-reorder): the bottom repeats the title line with the
+  // Owner 2026-11-14 (msg 1450000000817889280, card mq-stats-reorder): the bottom repeats the title line with the
   // same updated time as the top, between the bookend rule and the dashboard link (last page only).
   lines.push("\u200b", RULE, stamp, ...(foot ? [foot] : [])); // owner 2026-10-24: blank line above; card mq-bookends: rule
   const pages: string[] = [];
@@ -678,7 +678,7 @@ function layoutMaster(rows: Row[], now: number, dash: string, limit: number, gea
     }
     // Owner 2026-11-03: the invisible page mark sits INSIDE the first line of a later page, never on its own line
     // (an own line showed as a blank gap between list items). A page never starts with a blank spacer line, except
-    // the spacer above 📊 Stats (owner 2026-11-14, msg 1450000000822083584: blank line between Blocked and Stats).
+    // the spacer above 📊 Stats (owner 2026-11-14, msg 1450000000826277888: blank line between Blocked and Stats).
     if (!cur.length) {
       if (l.replace(/[\u200b\s]/g, "") === "" && i !== statsAt && !(i === closeAt && sectionEnds.get(closeAt) !== "running")) continue;
       cur.push(`${MASTER_CONT}${l}`);

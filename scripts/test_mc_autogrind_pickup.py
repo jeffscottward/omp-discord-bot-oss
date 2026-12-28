@@ -119,10 +119,11 @@ class Pickup(unittest.TestCase):
     def test_start_now_pickup_kind(self):
         """Card trace-start-e2e-go: the Start button says "answered" only for a card with a blocked receipt."""
         from unittest import mock
-        seen = []
+        seen, notes = [], []
 
-        def brief(c, stack, tp, text, pickup=None, open_blockers=None, **kw):
+        def brief(c, stack, tp, text, pickup=None, open_blockers=None, folder_note="", **kw):
             seen.append((pickup, open_blockers))
+            notes.append(folder_note)
             raise RuntimeError("stop before mc-spawn")
 
         card = {"id": "c1", "t": "T", "s": "planned"}
@@ -158,6 +159,12 @@ class Pickup(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     AG.start_now("c1")
             self.assertEqual(seen[-1], ("start button", ["b2"]))
+            # Card autogrind-job-inherits-repo: the brief of a start without a repo says so.
+            self.assertEqual(set(notes), {""})
+            with mock.patch.object(AG, "receipts_map", lambda cards: {}), mock.patch.object(AG, "resolve_run_cwd", lambda *a: ("/tmp", "repoless")):
+                with self.assertRaises(RuntimeError):
+                    AG.start_now("c1")
+            self.assertIn("This job has no repo", notes[-1])
         finally:
             for p in patches:
                 p.stop()
@@ -750,7 +757,7 @@ class RetryCap(unittest.TestCase):
         AG.mc_retry_cause.resume([], mc_bin=self.MC, state_dir=self.state, log=AG.log)
         self.assertIn("c3", AG.mc_retry_cause.load(self.state)["cards"], "an unreadable tracker keeps the round count")
 
-    def run_ag(self, starts, skipped=(), at_launch=None):
+    def run_ag(self, starts, skipped=(), at_launch=None, where=("/tmp", "named")):
         """One real mc-autogrind run on the test tracker; returns the ids it launched. `at_launch` changes the tracker after
         the pick, before the re-check."""
         import argparse
@@ -769,7 +776,7 @@ class RetryCap(unittest.TestCase):
                                           cfg=lambda: {**AG.DEFAULTS, "neonModel": "", "boatClaudeModel": ""}, confirm_started=lambda *a, **k: [],
                                           holds=lambda: set(), usage_high=lambda *a, **k: (False, "ok"), probes=lambda *a, **k: {},
                                           stale_findings=lambda *a, **k: [], repo_choice=lambda *a, **k: ("/tmp/x", "named"),
-                                          resolve_run_cwd=lambda *a, **k: ("/tmp", "named"), free_slots=lambda *a, **k: ({"chief": 2}, {"chief": "0/2"}),
+                                          resolve_run_cwd=lambda *a, **k: where, free_slots=lambda *a, **k: ({"chief": 2}, {"chief": "0/2"}),
                                           ask_skipheal=lambda due, *a, **k: self.logs.append(("menu", [d[0]["id"] for d in due])),
                                           skipheal_due=lambda cards, sk, *a, **k: [(c, dict(sk)[c["id"]], "") for c in cards if c["id"] in dict(sk)],
                                           launch=lambda c, *a, **k: (launched.append(c["id"]), (True, "ok"))[1]),
@@ -802,6 +809,17 @@ class RetryCap(unittest.TestCase):
         by = self.cards()
         park = lambda: self.write({**by["c1"], "s": "backlog", "parkedBy": "https://discord.com/channels/1/2/3"}, by["c2"])
         self.assertEqual(self.run_ag(["c1", "c2"], at_launch=park), ["c2"], self.logs)
+
+    def test_run_says_where_the_job_starts(self):
+        """Card autogrind-job-inherits-repo: the note is in the brief, and the repo of the finder is not fixed in the task file."""
+        for where, words in ((("/tmp", "repoless"), "This job has no repo"), (("/tmp", "found-by"), "used the repo of the job that filed the card")):
+            c = self.good("c1", foundBy="c9")
+            self.write(c)
+            self.assertEqual(self.run_ag(["c1"], where=where), ["c1"], self.logs)
+            with open(os.path.join(AG.MCDIR, "tasks", "c1-autogrind.md"), encoding="utf-8") as f:
+                self.assertIn(words, f.read())
+            with open(c["task"], encoding="utf-8") as f:
+                self.assertNotIn("Repo:", f.read())
 
     def test_old_menu_holds_no_card(self):
         led = {"c1": {"reason": self.CAP, "askedMs": 5}, "c2": {"reason": "trading engine deploy", "askedMs": 5}}

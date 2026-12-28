@@ -12,7 +12,9 @@ import subprocess
 import sys
 import time
 
+import mc_pr_harness
 import mc_pr_owners
+import mc_steps
 
 PR_URL = re.compile(r"https://(github\.com|gitlab\.com|omarchy-rig[\w.-]*(?::\d+)?)/([^/\s]+/[^/\s#?]+?)(?:/-)?/(pull|merge_requests)/(\d+)")
 # The rig GitLab's MRs as receipts write them: "ibkr-monitor MR 5", "ibkr-monitor MR !5" (owner owner).
@@ -226,6 +228,66 @@ def conflict_guidance_block(url, num, repo):
             "- Never silently drop work or park the card on a conflict: if a semantic contradiction requires owner intent, "
             "post one owner ask menu (with a dark infographic) and link it.\n"
             f"{CONFLICT_MARK_B}")
+
+
+def inject_task_block(task_path, block, mark_a, mark_b, mcdir, log=print, folder="tasks"):
+    """Idempotently put a marked block (mark_a ... mark_b) into a card's task file under <mcdir>/<folder>, before "## Change"."""
+    if not task_path or not mcdir:
+        return False
+    tasks_root = os.path.realpath(os.path.join(mcdir, folder))
+    cand = os.path.expanduser(str(task_path))
+    if not os.path.isabs(cand):
+        cand = os.path.join(mcdir, cand)
+    real = os.path.realpath(cand)
+    if not (real.startswith(tasks_root + os.sep) and os.path.isfile(real)):
+        log(f"task text skipped: task file not inside {tasks_root} ({cand})")
+        return False
+    try:
+        text = open(real, encoding="utf-8", errors="replace").read()
+    except OSError as e:
+        log(f"task text read FAILED ({real}): {e}")
+        return False
+    if mark_a in text and mark_b in text:
+        a = text.index(mark_a)
+        b = text.index(mark_b, a) + len(mark_b)
+        updated = text[:a] + block + text[b:]
+    elif "## Change" in text:
+        updated = text.replace("## Change", block + "\n\n## Change", 1)
+    else:
+        updated = text.rstrip() + "\n\n" + block + "\n"
+    if updated == text:
+        return True
+    tmp = f"{real}.tmp.{os.getpid()}"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(updated)
+        os.replace(tmp, real)
+        return True
+    except OSError as e:
+        log(f"task text write FAILED ({real}): {e}")
+        return False
+
+
+HARNESS_MARK_A = "<!-- pr-harness-rule -->"
+HARNESS_MARK_B = "<!-- /pr-harness-rule -->"
+
+
+def harness_rule_block(why):
+    return f"{HARNESS_MARK_A}\n- {mc_pr_harness.job_rule(why)}\n{HARNESS_MARK_B}"
+
+
+def harness_job_rule(repo, num, card, tasks_dir, log=print):
+    """" 🚨⚠️ ..." for the note of a card whose job finishes a harness PR, else "". The rule also goes into the task file, because a
+    started job reads that file and not the note. Call it before the card becomes `planned`. A card without a task file has only the
+    note (mc-autogrind writes the task from it); a file outside the tracker folder is not changed."""
+    import mc_gates
+    why = mc_pr_harness.reason(repo, num)
+    if not why:
+        return ""
+    mcdir = os.path.dirname(tasks_dir)
+    path = mc_gates.task_file(card, mcdir)  # the file that mc-autogrind gives to the job
+    inject_task_block(path, harness_rule_block(why), HARNESS_MARK_A, HARNESS_MARK_B, mcdir, log=log, folder="")
+    return f" {mc_pr_harness.job_rule(why)}"
 
 
 GITLAB_RIG_NEED = "rig GitLab MR: Boat cannot push existing MR branch or merge/close GitLab MRs"
@@ -480,7 +542,7 @@ def should_set_rig_need(existing_need):
         return False
 
 
-def task_text(repo, num, source, why, tier="", gitlab_gated=False):
+def task_text(repo, num, source, why, tier="", gitlab_gated=False, harness=""):
     url = pr_url(repo, num)
     co = local_checkout(repo)
     conflict_sec = (conflict_guidance_block(url, num, repo) + "\n\n") if tier == "conflicts" else ""
@@ -500,7 +562,8 @@ def task_text(repo, num, source, why, tier="", gitlab_gated=False):
             f"Source: card {source}. {why}\n"
             f"Written by mc-orphanheal on {time.strftime('%Y-%m-%d')} (card orphan-followup-pr-heal).\n\n"
             f"PR: {url}\n\n"
-            + conflict_sec +
+            + conflict_sec
+            + (harness_rule_block(harness) + "\n\n" if harness else "") +
             "## Change\n"
             + gl_gated_note +
             "- Read the PR and its source card/receipt. Rebase or merge it with the current default branch and resolve conflicts **without losing work** from either side, unless context clearly shows one change supersedes another (such as a correction).\n"
@@ -971,6 +1034,7 @@ def ensure_card(mc_bin, items, repo, num, source, area, why, tasks_dir, stack=No
             note = f"🧩 Reopened (PR guard): {why} PR {pr_url(repo, num)} has merge conflicts; resolve and merge without losing work from either side (unless superseded by a correction), or close with a reason."
         else:
             note = f"🧩 Reopened (PR guard): {why} PR {pr_url(repo, num)} is still open; finish it: merge, or close it with a reason."
+        note += harness_job_rule(repo, num, fc, tasks_dir, log)
         renv = {**os.environ, "MC_BY": "mc-prguard", "MC_AUTO": "mc-prguard"}
         is_trading_fc = _is_trading_card(fc.get("area") or area, fc.get("stack") or stack, _card_tags(fc))
         eligible_auto = (
@@ -1031,6 +1095,12 @@ def ensure_card(mc_bin, items, repo, num, source, area, why, tasks_dir, stack=No
     if cid in dead or (source and str(source) in dead):
         log(f"{cid}: skipped (destroyed in destroyed.jsonl)")
         return None, False
+    # Card prguard-harness-gate: the owner already has the question; mc-orphanheal looks again on its next run. For a job card only a
+    # menu that names the PR counts: another question of the source card is no reason to leave the PR without a job.
+    menu = open_menu(repo, num, (source,) if owner else ())
+    if menu:
+        log(f"{cid}: no card made: owner menu {menu.get('setId')} of card {menu.get('card')} is open for {pr_url(repo, num)}")
+        return None, False
     if dry:
         log(f"[dry] would add {cid} ({'backlog, owner decision' if owner else 'planned'}) for {pr_url(repo, num)} ({why})")
         return cid, True
@@ -1040,6 +1110,10 @@ def ensure_card(mc_bin, items, repo, num, source, area, why, tasks_dir, stack=No
     note = f"🧩 Orphaned follow-up (mc-orphanheal): {why} PR {pr_url(repo, num)}"
     if owner:
         note += " Owner decision: the PR proposes a change (ADR/proposal) or waits on the owner; autogrind does not start it."
+    # Read before the card exists: a card is never `planned` without the rule, also when this process is killed during the read.
+    harness = "" if owner else mc_pr_harness.reason(repo, num)
+    if harness:
+        note += f" {mc_pr_harness.job_rule(harness)}"
     r = subprocess.run([mc_bin, "add", cid, "backlog" if owner else "planned", area or "general", title, "--", note[:600]], env=env,
                        capture_output=True, text=True, timeout=30)
     if r.returncode != 0:
@@ -1049,7 +1123,8 @@ def ensure_card(mc_bin, items, repo, num, source, area, why, tasks_dir, stack=No
     os.makedirs(tasks_dir, exist_ok=True)
     tpath = os.path.join(tasks_dir, cid + "-task.md")
     with open(tpath, "w") as f:
-        f.write(task_text(repo, num, source, why, tier=tier, gitlab_gated=gl_gated))
+        f.write(task_text(repo, num, source, why, tier=tier, gitlab_gated=gl_gated,
+                          harness=harness))
     eff_stack = stack or _created_card_stack(cid, tasks_dir)
     inherit_auto = inherit_autostart and should_inherit_autostart(
         items, source, area, stack=eff_stack, owner=owner, tasks_dir=tasks_dir
@@ -1090,7 +1165,7 @@ def ensure_card(mc_bin, items, repo, num, source, area, why, tasks_dir, stack=No
         elif k == "autostart" and rf.returncode != 0:
             log(f"{cid}: field autostart=1 FAILED: {(rf.stderr or rf.stdout).strip()[:160]}")
     if owner:
-        owner_ask(mc_bin, cid, repo, num, why, env, log)
+        owner_ask(mc_bin, cid, repo, num, why, env, log, cards=(source,))
     return cid, True
 
 
@@ -1142,20 +1217,64 @@ def _extract_owner_ask_url(res, qid):
     return "", "none"
 
 
-def owner_ask(mc_bin, cid, repo, num, why, env, log=print):
+def open_menu(repo, num, cards=(), menus=None):
+    """The open owner menu that already covers this PR: it belongs to one of `cards`, it stands for one of them (the bot folds equal
+    questions of several cards into one menu), or the text of an unanswered question holds the PR URL. Else None.
+    Read from the bot, not from the `q` of a card: another tool can clear that link while the menu is open (card
+    prguard-harness-gate, MR !375 on 2026-12-28). An unreadable record gives None: a second question costs one tap, a lost one
+    hides a PR."""
+    want, ids = (repo.lower(), str(num)), {str(c) for c in cards if c}
+    for x in mc_steps.open_menus() if menus is None else menus:
+        stood = [c for v in (x.get("standsFor") or {}).values() for c in v]
+        if ids & {str(x.get("card") or ""), *map(str, stood)}:
+            return x
+        text = json.dumps(x.get("questions") or [], ensure_ascii=False)
+        if any((_repo_key(m.group(1), m.group(2)).lower(), m.group(4)) == want for m in PR_URL.finditer(text)):
+            return x
+    return None
+
+
+def menu_url(menu):
+    """The Discord link of an open menu, or "" when the menu message or the server id is not known."""
+    import mc_coord
+    ids = menu.get("messageIds")
+    msg = next(iter(ids.values()), "") if isinstance(ids, dict) else ""
+    try:
+        with open(mc_coord.BOT_CONFIG, encoding="utf-8") as f:
+            guild = json.load(f).get("guildId")
+    except (OSError, ValueError, AttributeError):
+        guild = ""
+    url = f"https://discord.com/channels/{guild}/{menu.get('channelId')}/{msg}"
+    return url if _DISCORD_MSG_URL_RE.match(url) else ""
+
+
+def owner_ask(mc_bin, cid, repo, num, why, env, log=print, cards=()):
     """ONE ask menu (merge / close / keep open) for an owner-decision PR; the card goes waiting with q + action, so it
-    is never a silent row. MC_ORPHAN_POST_URL=off (tests) skips the post; the card then stays backlog + owner."""
+    is never a silent row. MC_ORPHAN_POST_URL=off (tests) skips the post; the card then stays backlog + owner.
+    `cards`: other cards of this PR. Card prguard-harness-gate: while an owner menu of one of them is open, nothing is posted
+    (mc-orphanheal looks again on its next run); a PR that changes the harness gets `gate: harness` and is never auto-decided."""
     post = os.environ.get("MC_ORPHAN_POST_URL") or f"http://127.0.0.1:{os.environ.get('OMP_BOT_HTTP_PORT') or 47821}/post"
     if post == "off":
         return None
+    menu = open_menu(repo, num, (cid,)) or open_menu(repo, num, cards)
+    if menu:
+        url = menu_url(menu) if menu.get("card") == cid else ""
+        if not url:
+            log(f"{cid}: no second question: owner menu {menu.get('setId')} of card {menu.get('card')} is open")
+            return None
+        return _wait_on_menu(mc_bin, cid, num, url, "already open", env, log)
     title = TITLES.get(f"{repo}#{num}", "")
     qid = _proposal_qid(cid)
-    q = {"id": qid, "question": (f"🧩 PR #{num} ({repo}){f': {title}' if title else ''} is open with no job. {why} "
-                                 f"It proposes a change, so only you can decide. Pick one: should I merge it, close it, or leave it open?\n{pr_url(repo, num)}")[:1500],
+    harness = mc_pr_harness.reason(repo, num)
+    alert = f"{mc_pr_harness.ALERT} This PR can change how the agents work: {harness}. An agent never decides that.\n" if harness else ""
+    url = pr_url(repo, num)
+    q = {"id": qid, "question": (f"{alert}🧩 PR #{num} ({repo}){f': {title}' if title else ''} is open with no job. {why} "
+                                 f"It proposes a change, so only you can decide. Pick one: should I merge it, close it, or leave it open?\n")[:1499 - len(url)].rstrip("\n") + f"\n{url}",
          "options": [{"label": "Merge the PR", "description": "Pick this if you want the change. I will rebase it, get CI green and merge it."},
                      {"label": "Close the PR", "description": "Pick this if you do not want the change. I will close it with a short reason."},
                      {"label": "Leave it open", "description": "Pick this to decide later. I do nothing and do not ask again."},
-                     "✏️ Other (type or dictate a reply)"], "recommended": 0, "multi": False}
+                     "✏️ Other (type or dictate a reply)"], "recommended": 0, "multi": False,
+         **({"gate": "harness"} if harness else {})}
     import urllib.request
     body = {"card": cid, "channel": os.environ.get("MC_ORPHAN_ASK_CHANNEL") or "1450000000037748736",
             "text": "```ask\n" + json.dumps({"questions": [q]}, ensure_ascii=False) + "\n```"}
@@ -1173,6 +1292,11 @@ def owner_ask(mc_bin, cid, repo, num, why, env, log=print):
     if not url:
         log(f"{cid}: owner ask posted but no valid menu url returned")
         return None
+    return _wait_on_menu(mc_bin, cid, num, url, kind, env, log)
+
+
+def _wait_on_menu(mc_bin, cid, num, url, kind, env, log):
+    """Link the menu on the card and set it waiting. Returns the url, or None when mc failed (the link is then taken back)."""
     q_ok = False
     try:
         rq = subprocess.run([mc_bin, "q", cid, url], env=env, capture_output=True, text=True, timeout=30)
@@ -1198,6 +1322,7 @@ def owner_ask(mc_bin, cid, repo, num, why, env, log=print):
     ASKED[cid] = url
     log(f"{cid}: owner ask {url} ({kind}, q rc {rq.returncode}, waiting rc {rs.returncode})")
     return url
+
 
 def promise_card_id(source):
     return ("orphan-promise-" + re.sub(r"[^a-z0-9-]+", "-", source.lower()))[:80]
@@ -1243,7 +1368,7 @@ def ensure_promise_card(mc_bin, items, source, phrases, summary, area, tasks_dir
 
 
 # ---- Open-PR sweep (card safo-pr-card-sweep, owner 2026-11-29,
-# https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001237319680): on 2026-11-29, 24 of 31
+# https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001241513984): on 2026-11-29, 24 of 31
 # open owner PRs were linked by no card, and mc-prwatch / mc-orphanheal act only on card-linked PRs. The sweep lists
 # every open PR/MR of the owner accounts (GitHub search + rig GitLab), treats a PR as owned when a non-done card names
 # its URL or its body has a "Card: <id>" line for a non-done card, and lists the rest on ONE digest card.

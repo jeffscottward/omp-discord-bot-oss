@@ -1,0 +1,358 @@
+#!/usr/bin/env python3
+"""Removes what ended or killed jobs left in the work folder of mc-mac-worker (card mac-worker-sweep-leftovers).
+
+mc-mac-worker sends this file to omarchy-mac and runs it at the start of each job and in `--check` and `--sweep`. A job removes
+its folders with an EXIT trap, and SIGKILL or the OOM killer skips that. Then the daemon folder (its database holds
+the broker token) and the clone stay in /tmp, which is memory there.
+
+Each folder of a job has a file `owner`: "<pid> <start time> <work folder> <card>".
+- Owner or omp alive: a live job. Nothing of it is touched. (omp can work on after its script was killed.)
+- Both gone: its left-over processes stop and its folders go away. Work that is not on the rig (open files, commits of
+  each branch, stashes) is first pushed to the branch <branch>-rescue-<time>; when that fails, the clone stays for the
+  next try. It also stays when the sweeping run has no broker token (MC_MAC_SCRUB): then nothing can look for the token in it.
+  A new run of the same card reads in its task file where that work is.
+- A folder with a file `kept`: the job left it on purpose, because it could not push its work. It stays.
+Anything without `owner` (stray files; folders of an older worker) goes away when no process uses it, it did not
+change for GRACE_S, and its last change is older than each live job (so no live job made it). A stray git checkout with
+work that is on no remote stays, and so does the clone of a killed job when an extra worktree or a nested repo has such work.
+
+Usage: mc_mac_sweep.py <root>. Python standard library only: the Mac has no repo copy.
+"""
+
+from __future__ import annotations
+
+import collections
+import contextlib
+import fcntl
+import glob
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+GRACE_S = 600
+GIT_TIMEOUT_S = 120
+GOING = ".swept-"  # a folder gets this prefix before it is removed, so a removal that breaks off is only finished later
+LOCK = ".sweep.lock"
+REPORT = os.path.join(os.path.dirname(os.path.realpath(__file__)), "report.py")  # mc_mac_report.py, sent with this file
+SSH = "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10"
+
+Proc = collections.namedtuple("Proc", "start epoch env cmd links")
+Owner = collections.namedtuple("Owner", "pid start work card")
+
+
+def say(text: str) -> None:
+    with contextlib.suppress(OSError):  # the ssh connection can be gone
+        text = text.encode("utf-8", "backslashreplace").decode()  # a file name can have bytes that are no UTF-8
+        print(f"[mc-mac-worker] sweep: {text}", flush=True)
+
+
+def read(path: str) -> bytes:
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except OSError:
+        return b""
+
+
+def processes() -> dict[int, Proc]:
+    """The running processes. Those of other users have no env and no links."""
+    boot = next((int(ln.split()[1]) for ln in read("/proc/stat").splitlines() if ln.startswith(b"btime ")), 0)
+    tick, out = os.sysconf("SC_CLK_TCK"), {}
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        d = f"/proc/{pid}"
+        stat = read(f"{d}/stat").rpartition(b")")[2].split()  # from field 3 (state); field 22 is the start time
+        if len(stat) < 20 or stat[0] in b"ZX":
+            continue
+        links = []
+        with contextlib.suppress(OSError):
+            for link in (f"{d}/cwd", f"{d}/exe", *(f"{d}/fd/{n}" for n in os.listdir(f"{d}/fd"))):
+                with contextlib.suppress(OSError):
+                    links.append(os.readlink(link))
+        out[int(pid)] = Proc(int(stat[19]), boot + int(stat[19]) / tick, read(f"{d}/environ"), read(f"{d}/cmdline"), links)
+    return out
+
+
+def owner_of(path: str) -> Owner | None:
+    f = read(os.path.join(path, "owner")).decode("utf-8", "replace").split()
+    return Owner(int(f[0]), int(f[1]), f[2], f[3]) if len(f) == 4 and f[0].isdigit() and f[1].isdigit() else None
+
+
+def alive(own: Owner, table: dict[int, Proc]) -> bool:
+    p = table.get(own.pid)
+    if p and p.start == own.start:
+        return True
+    omp = read(os.path.join(own.work, "omp.pid")).strip()
+    p = table.get(int(omp)) if omp.isdigit() else None
+    return bool(p and f"{own.work}/task.md".encode() in p.cmd)  # its prompt; so no other process with the same number
+
+
+def users(path: str, table: dict[int, Proc]) -> list[Proc]:
+    """Processes that name `path` in their arguments or environment, or have it (or something in it) open."""
+    raw = os.fsencode(path)
+    return [p for p in table.values() if raw in p.env or raw in p.cmd or any(ln.startswith(path) for ln in p.links)]
+
+
+def last_change(path: str) -> float:
+    """ctime: `cp -p`, tar and git can set an old mtime, but not an old ctime."""
+    newest = os.lstat(path).st_ctime
+    for folder, dirs, files in os.walk(path):  # does not follow links
+        for name in dirs + files:
+            with contextlib.suppress(OSError):
+                newest = max(newest, os.lstat(os.path.join(folder, name)).st_ctime)
+    return newest
+
+
+def stop_processes(daemon_dir: str) -> None:
+    """Stop what a dead job left running, like stop_daemon of mc-mac-worker: every process with its OMP_DAEMON_DIR."""
+    entry = os.fsencode(f"OMP_DAEMON_DIR={daemon_dir}")
+    for sig in (signal.SIGTERM, signal.SIGTERM, signal.SIGKILL):
+        left = [pid for pid, p in processes().items() if entry in p.env.split(b"\0")]
+        if not left:
+            return
+        for pid in left:
+            with contextlib.suppress(OSError):
+                os.kill(pid, sig)
+        time.sleep(0.5)
+
+
+def unsaved(checkout: str, refs: str = "--all", known: tuple[str, ...] = ()) -> bool:
+    """This git checkout has open files, or commits (of `refs`) that are on no remote. `known`: more commits that are on
+    the rig (a push makes no remote-tracking ref when the clone fetches only its base). When git cannot tell: yes."""
+    def git(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", "-C", checkout, "-c", "core.hooksPath=/dev/null", *args], stdin=subprocess.DEVNULL,
+                              env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"}, capture_output=True, timeout=GIT_TIMEOUT_S)
+
+    try:
+        if git("rev-parse", "--git-dir").returncode:  # an extra worktree (`.git` is a file) of a clone that is gone, or damaged
+            return os.path.isdir(os.path.join(checkout, ".git"))
+        answers = (git("status", "--porcelain"),  # tags: a clone of a release has its commit on no branch
+                   git("rev-list", "-1", refs, "--not", "--remotes", "--tags", "--glob=refs/mc-mac/*", *known))
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return any(r.returncode or r.stdout for r in answers)
+
+
+def checkouts_in(path: str) -> list[str]:
+    out = []
+    if os.path.islink(path):  # only the link goes away, not its target
+        return out
+    for folder, dirs, files in os.walk(path):
+        if ".git" in dirs or ".git" in files:
+            out.append(folder)
+        dirs[:] = [d for d in dirs if d != ".git"]
+    return out
+
+
+def save_work(work: str, card: str) -> bool:
+    """Push work that only the clone in `work` has to the rig. True: nothing is lost when the folder goes away."""
+    repo = os.path.join(work, "repo")
+    if not os.path.isdir(os.path.join(repo, ".git")) or not os.path.exists(os.path.join(work, "omp.pid")):
+        return True  # omp never started
+    env = {**os.environ, "GIT_SSH_COMMAND": SSH, "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"}
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-C", repo, "-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0", *args], check=True,
+                              env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="surrogateescape",
+                              timeout=GIT_TIMEOUT_S).stdout
+
+    def make_room(*cmds: tuple[str, ...]) -> None:
+        for cmd in cmds:
+            with contextlib.suppress(OSError, subprocess.SubprocessError):  # a read-only folder stays
+                git(*cmd)
+
+    def open_empty_repos() -> None:
+        """`git add -A` fails on a nested repo without a commit. Such a repo has no history to lose: without its `.git`
+        its files are plain files of the clone. It stays when something would then be nowhere: other content in its index,
+        repos of submodules or worktrees in its `.git`, files that the clone ignores, or work in a repo that it ignores."""
+        done = False
+        while not done:  # one more round shows the repos inside a repo
+            done = True
+            for name in git("ls-files", "-o", "--exclude-standard", "-z").split("\0"):  # only a nested repo ends with "/"
+                inner = os.path.join(repo, name, ".git")
+                if not name.endswith("/") or not os.path.isdir(inner) or os.path.islink(inner):
+                    continue
+                if any(os.path.lexists(os.path.join(inner, d)) for d in ("modules", "worktrees")):
+                    continue
+                with contextlib.suppress(OSError, subprocess.SubprocessError):  # then `git add` says why the clone stays
+                    if not git("-C", name, "rev-list", "-1", "--all", "--reflog"):
+                        git("-C", name, "diff", "--quiet")
+                        hidden = git("-C", name, "ls-files", "-oi", "--exclude-standard", "-z").split("\0")
+                        if any(d.endswith("/") and unsaved(os.path.join(repo, name, d)) for d in hidden):
+                            continue
+                        files = git("-C", name, "ls-files", "-co", "--exclude-standard", "-z").split("\0")[:-1]
+                        ignored = subprocess.run(["git", "-C", repo, "check-ignore", "-q", "-z", "--stdin"], env=env, timeout=GIT_TIMEOUT_S,
+                                                 input=b"".join(os.fsencode(name + f) + b"\0" for f in files), capture_output=True)
+                        if ignored.returncode == 1:  # 0: some are, 128: git cannot tell
+                            shutil.rmtree(inner)
+                            done = False
+
+    def commit_files() -> None:
+        if not git("status", "--porcelain"):
+            return
+        open_empty_repos()
+        git("add", "-A")
+        names = os.fsencode(git("diff", "--cached", "--name-only", "-z"))
+        subprocess.run([sys.executable, REPORT, "--scrub-files"], cwd=repo, input=names, check=True, timeout=GIT_TIMEOUT_S)
+        git("add", "-A")
+        if git("diff", "--cached", "--name-only"):  # empty: only a nested repo has changes
+            git("commit", "-q", "-m", "wip: unfinished files of a killed Mac run")
+
+    try:
+        for lock in (n for pat in ("*.lock", "refs/**/*.lock") for n in glob.glob(os.path.join(repo, ".git", pat), recursive=True)):
+            os.remove(lock)  # of a git that was killed too
+        # Same rules as at the end of a run: with an accepted receipt the left-over files are unimportant.
+        finished = os.path.exists(os.path.join(work, "receipt"))
+        if not finished:
+            try:
+                commit_files()
+            except (OSError, subprocess.SubprocessError):  # mostly a full /tmp
+                make_room(("clean", "-dfXq"), ("prune", "--expire=now"))  # packages; what the failed `git add` wrote
+                try:
+                    commit_files()
+                except (OSError, subprocess.SubprocessError):
+                    make_room(("prune", "--expire=now"))
+                    raise
+        on_rig = {ln.split()[0] for ln in git("ls-remote", "--heads", "origin").splitlines()}
+        tips = ["HEAD", *git("for-each-ref", "--format=%(refname)", "refs/heads").split(), *git("stash", "list", "--format=%H").split()]
+        branch = git("rev-parse", "--abbrev-ref", "HEAD").strip()
+        name = f"{branch if branch != 'HEAD' else 'ws/' + os.path.basename(work)}-rescue-{int(time.time())}"
+        known, saved = ["refs/mc-mac/start", "--remotes=origin"], []
+        for tip in tips:
+            sha = git("rev-parse", tip).strip()
+            if sha in on_rig:
+                known.append(sha)
+                continue
+            if git("rev-list", "--count", sha, "--not", *known).strip() == "0":
+                continue
+            secret = os.environ.get("MC_MAC_SCRUB")
+            if secret and secret in git("log", "-p", "-m", "--text", "--no-color", sha, "--not", *known):  # as in `publish`
+                say(f"WARN: {work} stays: commit {sha[:9]} in it holds the broker token")
+                return False
+            ref = name + (f"-{len(saved) + 1}" if saved else "")
+            git("push", "-q", "origin", f"{sha}:refs/heads/{ref}")
+            known.append(sha)
+            saved.append(ref)
+            say(f"saved ref={ref} card={card}")  # mc-mac-worker puts this on the card and in its ledger
+        # The pushes above do not hold the files of extra worktrees and of nested repos (git stores only a commit number).
+        trees = [ln.partition(" ")[2] for ln in git("worktree", "list", "--porcelain").splitlines() if ln.startswith("worktree ")]
+        nested = [os.path.join(repo, e.partition("\t")[2]) for e in git("ls-files", "-s", "-z").split("\0") if e.startswith("160000 ")]
+        # Of a worktree only HEAD: its other refs are those of the clone. The first worktree is the clone itself.
+        # A submodule that was never fetched is an empty folder without `.git`.
+        lost = [] if finished else [*(t for t in trees[1:] if unsaved(t, "HEAD", tuple(known))),
+                                    *(n for n in nested if os.path.lexists(os.path.join(n, ".git")) and unsaved(n))]
+    except (OSError, subprocess.SubprocessError) as e:
+        why = getattr(e, "stderr", None) or repr(e)
+        say(f"WARN: {work} stays: its work could not be saved ({' '.join(str(why).split())[-200:]})")
+        return False
+    if saved:
+        tell_own_job(card, saved)
+    if lost:
+        say(f"WARN: {work} stays: {lost[0]} has work that is not on the rig")
+    return not lost
+
+
+def saved_note(refs: list[str]) -> str:
+    """For a task file. `-m`: a stash is a merge commit, and git shows no diff for those."""
+    return ("\n\n## Work of a killed run\nAn earlier run of this job was killed. Its unfinished work is on the rig. Read it "
+            "before you start, and merge what is useful:\n"
+            + "".join(f"- `git fetch origin {r}`, then `git log -p -m refs/mc-mac/start..FETCH_HEAD`\n" for r in refs))
+
+
+def tell_own_job(card: str, refs: list[str]) -> None:
+    """The run that sweeps can be the next try of the same card: its agent then goes on from the saved work."""
+    here = os.path.dirname(os.path.realpath(__file__))
+    own = owner_of(here)
+    if own and own.card == card != "-":
+        with contextlib.suppress(OSError), open(os.path.join(here, "task.md"), "a", encoding="utf-8") as f:
+            f.write(saved_note(refs))
+
+
+def remove(path: str) -> None:
+    root, name = os.path.split(path)
+    if not name.startswith(GOING):
+        going = os.path.join(root, f"{GOING}{os.getpid()}-{name}")
+        os.rename(path, going)
+        path = going
+    if os.path.isdir(path) and not os.path.islink(path):
+        for folder, dirs, _files in os.walk(path):  # a read-only folder (Go's module cache) cannot be emptied
+            for d in (os.path.join(folder, n) for n in dirs):
+                if not os.path.islink(d):
+                    os.chmod(d, 0o700)
+        shutil.rmtree(path)
+    else:
+        os.remove(path)
+
+
+def sweep(root: str) -> list[str]:
+    """Remove the leftovers in `root` -> names of the removed entries."""
+    dead, loose, half, oldest = [], [], [], time.time()  # oldest: when the oldest live job began
+    paths = [os.path.join(root, n) for n in sorted(os.listdir(root)) if n != LOCK]
+    table = processes()  # after the list: a job that starts now is not in the list
+    for path in paths:
+        own = owner_of(path)
+        if os.path.basename(path).startswith(GOING):
+            half.append(path)
+        elif own and alive(own, table):
+            with contextlib.suppress(OSError):  # a job that ends now
+                oldest = min(oldest, os.stat(os.path.join(path, "owner")).st_ctime)
+        elif own:
+            dead.append((os.path.basename(path) == os.path.basename(own.work), path, own.card))  # daemon folders first: then nothing writes in the clone
+        elif used := users(path, table):
+            oldest = min(oldest, *(p.epoch for p in used))
+        else:
+            loose.append(path)
+    gone = []
+
+    def drop(path: str, card: str = "-", clone: bool = True) -> None:
+        try:
+            if clone and os.path.exists(os.path.join(path, "omp.pid")):
+                if not os.environ.get("MC_MAC_SCRUB"):  # its work and its session log can hold the token
+                    say(f"WARN: {path} stays: this run has no broker token to look for in it")
+                    return
+                # The end of a run also takes the token out of its session log; a killed run did not get there.
+                subprocess.run([sys.executable, REPORT, "--scrub-session", os.path.basename(path)], timeout=GIT_TIMEOUT_S)
+            if not clone or save_work(path, card):
+                remove(path)
+                gone.append(os.path.basename(path))
+        except (OSError, subprocess.SubprocessError) as e:
+            say(f"WARN: {path}: {e}")
+
+    for path in half:
+        drop(path, clone=False)
+    for clone, path, card in sorted(dead):
+        if not clone:
+            stop_processes(path)
+        elif os.path.exists(os.path.join(path, "kept")):
+            say(f"{path} stays: its job could not push the work in it")
+            continue
+        drop(path, card, clone)
+    for path in loose:
+        with contextlib.suppress(OSError):
+            if last_change(path) < min(oldest, time.time() - GRACE_S):
+                name = re.fullmatch(r"(.+)-\d+-\d{10}", os.path.basename(path))  # an older worker: <card>-<pid>-<time>
+                if not name and (own_work := next(filter(unsaved, checkouts_in(path)), None)):
+                    say(f"WARN: {path} stays: {own_work} has work that is on no remote")
+                    continue
+                drop(path, name.group(1) if name else "-")
+    return gone
+
+
+def main(argv: list[str]) -> int:
+    root = os.path.realpath(argv[0])
+    with open(os.path.join(root, LOCK), "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return 0  # another run sweeps now
+        gone = sweep(root)
+    if gone:
+        say(f"removed {len(gone)} left-over entries: {' '.join(gone)}"[:1500])
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

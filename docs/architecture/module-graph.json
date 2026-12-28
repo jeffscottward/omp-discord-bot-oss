@@ -1,12 +1,12 @@
 {
   "root": "src",
-  "moduleCount": 241,
-  "edgeCount": 716,
+  "moduleCount": 242,
+  "edgeCount": 723,
   "cycles": [],
   "monolithsOver500": [
     {
       "path": "src/main.ts",
-      "lines": 9236
+      "lines": 9246
     },
     {
       "path": "src/mirror/mirror.ts",
@@ -17,12 +17,12 @@
       "lines": 1535
     },
     {
-      "path": "src/jobs/omp.ts",
+      "path": "src/ask/ask.ts",
       "lines": 1355
     },
     {
-      "path": "src/ask/ask.ts",
-      "lines": 1306
+      "path": "src/jobs/omp.ts",
+      "lines": 1355
     },
     {
       "path": "src/board/finishedjobs.ts",
@@ -77,16 +77,16 @@
       "lines": 861
     },
     {
+      "path": "src/board/queued.ts",
+      "lines": 837
+    },
+    {
       "path": "src/core/turbo-log.ts",
       "lines": 825
     },
     {
       "path": "src/board/masterqueue-render.ts",
       "lines": 822
-    },
-    {
-      "path": "src/board/queued.ts",
-      "lines": 811
     },
     {
       "path": "src/ops/tailscale-serve.ts",
@@ -158,7 +158,7 @@
     },
     {
       "path": "src/board/mainblocker.ts",
-      "lines": 597
+      "lines": 600
     },
     {
       "path": "src/config.ts",
@@ -208,15 +208,15 @@
   "clusters": {
     "src": {
       "modules": 5,
-      "lines": 10727
+      "lines": 10737
     },
     "src/ask": {
       "modules": 24,
-      "lines": 7766
+      "lines": 7834
     },
     "src/board": {
-      "modules": 26,
-      "lines": 9984
+      "modules": 27,
+      "lines": 10167
     },
     "src/channels": {
       "modules": 13,
@@ -240,7 +240,7 @@
     },
     "src/main": {
       "modules": 12,
-      "lines": 2937
+      "lines": 2970
     },
     "src/mirror": {
       "modules": 12,
@@ -293,6 +293,12 @@
       "lines": 57
     },
     {
+      "path": "src/ask/ask.ts",
+      "fanIn": 20,
+      "fanOut": 6,
+      "lines": 1355
+    },
+    {
       "path": "src/core/turbo-log.ts",
       "fanIn": 20,
       "fanOut": 2,
@@ -303,12 +309,6 @@
       "fanIn": 20,
       "fanOut": 1,
       "lines": 83
-    },
-    {
-      "path": "src/ask/ask.ts",
-      "fanIn": 19,
-      "fanOut": 6,
-      "lines": 1306
     },
     {
       "path": "src/router/router.ts",
@@ -347,6 +347,12 @@
       "lines": 27
     },
     {
+      "path": "src/board/queued.ts",
+      "fanIn": 9,
+      "fanOut": 5,
+      "lines": 837
+    },
+    {
       "path": "src/mirror/hostlabel.ts",
       "fanIn": 9,
       "fanOut": 1,
@@ -363,12 +369,6 @@
       "fanIn": 8,
       "fanOut": 1,
       "lines": 463
-    },
-    {
-      "path": "src/core/model-resolver.ts",
-      "fanIn": 8,
-      "fanOut": 0,
-      "lines": 632
     }
   ],
   "topFanOut": [
@@ -376,7 +376,7 @@
       "path": "src/main.ts",
       "fanOut": 149,
       "fanIn": 0,
-      "lines": 9236
+      "lines": 9246
     },
     {
       "path": "src/board/masterqueue-render.ts",
@@ -439,6 +439,12 @@
       "lines": 390
     },
     {
+      "path": "src/main/owner-questions.ts",
+      "fanOut": 10,
+      "fanIn": 1,
+      "lines": 331
+    },
+    {
       "path": "src/router/stackroute.ts",
       "fanOut": 10,
       "fanIn": 1,
@@ -455,12 +461,6 @@
       "fanOut": 9,
       "fanIn": 2,
       "lines": 871
-    },
-    {
-      "path": "src/runtime/bot-machines.ts",
-      "fanOut": 9,
-      "fanIn": 1,
-      "lines": 285
     }
   ],
   "nodes": [
@@ -497,7 +497,7 @@
     {
       "path": "src/ask/ask-parse.ts",
       "cluster": "src/ask",
-      "lines": 459,
+      "lines": 473,
       "imports": [
         "src/providers/shortage.ts"
       ],
@@ -512,7 +512,7 @@
     {
       "path": "src/ask/ask-repeat.ts",
       "cluster": "src/ask",
-      "lines": 155,
+      "lines": 157,
       "imports": [
         "src/ask/ask-parse.ts",
         "src/ask/card-gate.ts",
@@ -521,13 +521,15 @@
       "importedBy": [
         "src/ask/ask.ts",
         "src/ask/closeguard.ts",
-        "src/board/needsyou.ts"
+        "src/board/foldrelink.ts",
+        "src/board/needsyou.ts",
+        "src/main/owner-questions.ts"
       ]
     },
     {
       "path": "src/ask/ask.ts",
       "cluster": "src/ask",
-      "lines": 1306,
+      "lines": 1355,
       "imports": [
         "src/ask/ask-parse.ts",
         "src/ask/ask-repeat.ts",
@@ -546,6 +548,7 @@
         "src/ask/stalebutton.ts",
         "src/ask/stepmenu.ts",
         "src/ask/textanswer.ts",
+        "src/board/foldrelink.ts",
         "src/format/earlier.ts",
         "src/http.ts",
         "src/main.ts",
@@ -638,7 +641,7 @@
     {
       "path": "src/ask/closeguard.ts",
       "cluster": "src/ask",
-      "lines": 56,
+      "lines": 59,
       "imports": [
         "src/ask/ask-repeat.ts",
         "src/ask/ask.ts",
@@ -646,6 +649,7 @@
         "src/ask/onemenu.ts"
       ],
       "importedBy": [
+        "src/board/foldrelink.ts",
         "src/main/owner-questions.ts"
       ]
     },
@@ -922,6 +926,20 @@
       ]
     },
     {
+      "path": "src/board/foldrelink.ts",
+      "cluster": "src/board",
+      "lines": 154,
+      "imports": [
+        "src/ask/ask-repeat.ts",
+        "src/ask/ask.ts",
+        "src/ask/closeguard.ts",
+        "src/board/queued.ts"
+      ],
+      "importedBy": [
+        "src/main/owner-questions.ts"
+      ]
+    },
+    {
       "path": "src/board/jobstart.ts",
       "cluster": "src/board",
       "lines": 376,
@@ -936,7 +954,7 @@
     {
       "path": "src/board/mainblocker.ts",
       "cluster": "src/board",
-      "lines": 597,
+      "lines": 600,
       "imports": [
         "src/board/blockers.ts",
         "src/board/masterqueue-types.ts",
@@ -1126,7 +1144,7 @@
     {
       "path": "src/board/queued.ts",
       "cluster": "src/board",
-      "lines": 811,
+      "lines": 837,
       "imports": [
         "src/board/blockers.ts",
         "src/board/masterqueue.ts",
@@ -1137,9 +1155,11 @@
       "importedBy": [
         "src/ask/answershadow.ts",
         "src/board/dropcards.ts",
+        "src/board/foldrelink.ts",
         "src/board/tagquery.ts",
         "src/channels/reactdone.ts",
         "src/main.ts",
+        "src/main/owner-questions.ts",
         "src/main/pickup-messages.ts",
         "src/mirror/stopsync.ts"
       ]
@@ -2308,7 +2328,7 @@
     {
       "path": "src/main.ts",
       "cluster": "src",
-      "lines": 9236,
+      "lines": 9246,
       "imports": [
         "src/ask/answershadow.ts",
         "src/ask/approvals.ts",
@@ -2556,15 +2576,18 @@
     {
       "path": "src/main/owner-questions.ts",
       "cluster": "src/main",
-      "lines": 298,
+      "lines": 331,
       "imports": [
+        "src/ask/ask-repeat.ts",
         "src/ask/ask.ts",
         "src/ask/askgate.ts",
         "src/ask/closeguard.ts",
         "src/ask/onemenu.ts",
         "src/ask/stepmenu.ts",
+        "src/board/foldrelink.ts",
         "src/board/needsyou.ts",
-        "src/board/ownersteps.ts"
+        "src/board/ownersteps.ts",
+        "src/board/queued.ts"
       ],
       "importedBy": [
         "src/main.ts"
@@ -4384,6 +4407,26 @@
     {
       "from": "src/board/finishedjobs.ts",
       "to": "src/ops/ownerntfy.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/foldrelink.ts",
+      "to": "src/ask/ask-repeat.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/foldrelink.ts",
+      "to": "src/ask/ask.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/foldrelink.ts",
+      "to": "src/ask/closeguard.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/foldrelink.ts",
+      "to": "src/board/queued.ts",
       "typeOnly": false
     },
     {
@@ -6428,6 +6471,11 @@
     },
     {
       "from": "src/main/owner-questions.ts",
+      "to": "src/ask/ask-repeat.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main/owner-questions.ts",
       "to": "src/ask/ask.ts",
       "typeOnly": false
     },
@@ -6453,12 +6501,22 @@
     },
     {
       "from": "src/main/owner-questions.ts",
+      "to": "src/board/foldrelink.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main/owner-questions.ts",
       "to": "src/board/needsyou.ts",
       "typeOnly": false
     },
     {
       "from": "src/main/owner-questions.ts",
       "to": "src/board/ownersteps.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main/owner-questions.ts",
+      "to": "src/board/queued.ts",
       "typeOnly": false
     },
     {
@@ -7582,13 +7640,17 @@
       "scripts",
       "kit/bin"
     ],
-    "moduleCount": 90,
-    "totalLines": 78432,
-    "edgeCount": 251,
-    "topLevelEdgeCount": 189,
-    "lazyEdgeCount": 62,
+    "moduleCount": 93,
+    "totalLines": 79773,
+    "edgeCount": 261,
+    "topLevelEdgeCount": 197,
+    "lazyEdgeCount": 64,
     "topLevelCycles": [],
     "lazyCycles": [
+      [
+        "kit/bin/mc_orphans.py",
+        "kit/bin/mc_pr_harness.py"
+      ],
       [
         "scripts/mc_autogrind_text.py",
         "scripts/mc_gates.py",
@@ -7609,7 +7671,7 @@
     "monolithsOver500": [
       {
         "path": "scripts/mc_boat.py",
-        "lines": 5701
+        "lines": 5783
       },
       {
         "path": "scripts/mc_isolate.py",
@@ -7621,15 +7683,15 @@
       },
       {
         "path": "kit/bin/mc",
-        "lines": 3233
+        "lines": 3235
+      },
+      {
+        "path": "scripts/mc-boat-worker",
+        "lines": 2311
       },
       {
         "path": "scripts/mc_missing_repo.py",
         "lines": 2292
-      },
-      {
-        "path": "scripts/mc-boat-worker",
-        "lines": 2283
       },
       {
         "path": "scripts/mc_push_broker.py",
@@ -7657,7 +7719,7 @@
       },
       {
         "path": "kit/bin/mc_prguard.py",
-        "lines": 1769
+        "lines": 1782
       },
       {
         "path": "scripts/mc_outcomes.py",
@@ -7665,7 +7727,11 @@
       },
       {
         "path": "scripts/mc-autogrind",
-        "lines": 1558
+        "lines": 1560
+      },
+      {
+        "path": "scripts/mc_autogrind_repo.py",
+        "lines": 1552
       },
       {
         "path": "scripts/mc_spawn_queue.py",
@@ -7676,6 +7742,10 @@
         "lines": 1545
       },
       {
+        "path": "kit/bin/mc_orphans.py",
+        "lines": 1511
+      },
+      {
         "path": "scripts/mc_gates.py",
         "lines": 1511
       },
@@ -7684,16 +7754,8 @@
         "lines": 1506
       },
       {
-        "path": "scripts/mc_autogrind_repo.py",
-        "lines": 1463
-      },
-      {
         "path": "scripts/mc_autogrind_rules.py",
-        "lines": 1447
-      },
-      {
-        "path": "kit/bin/mc_orphans.py",
-        "lines": 1386
+        "lines": 1448
       },
       {
         "path": "scripts/mc_host_steps.py",
@@ -7728,6 +7790,10 @@
         "lines": 908
       },
       {
+        "path": "scripts/mc-mac-worker",
+        "lines": 869
+      },
+      {
         "path": "scripts/mc_spawn_workspace.py",
         "lines": 850
       },
@@ -7744,20 +7810,16 @@
         "lines": 809
       },
       {
-        "path": "scripts/mc-mac-worker",
-        "lines": 796
-      },
-      {
         "path": "scripts/purge-archive.py",
         "lines": 794
       },
       {
         "path": "kit/bin/auth-pane",
-        "lines": 777
+        "lines": 780
       },
       {
         "path": "scripts/mc_mac.py",
-        "lines": 682
+        "lines": 716
       },
       {
         "path": "scripts/mc_autogrind_stale.py",
@@ -7797,7 +7859,7 @@
       },
       {
         "path": "kit/bin/mc-orphanheal",
-        "lines": 501
+        "lines": 503
       }
     ]
   }

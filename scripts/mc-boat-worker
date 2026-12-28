@@ -197,7 +197,7 @@ def _leave_boat_no_claude_login(args: argparse.Namespace, why: str) -> int:
     now = int(time.time() * 1000)
     if mc_boat.mark_boat_login_failed(why, now):
         _alert("Boat has no working Claude sign-in, so Claude jobs run on the rig until you sign in again. The sign-in "
-               f"request is in <#1450000001069547520>. Cause: {mc_boat.redact(why)[:200]}")
+               f"request is in <#1450000001073741824>. Cause: {mc_boat.redact(why)[:200]}")
     print(f"[mc-boat-worker] no Claude login on Boat ({mc_boat.redact(why)[:200]}); starting the job again elsewhere",
           file=sys.stderr, flush=True)
     _record(args.ledger, {"tsMs": now, "event": mc_boat.LOGIN_MOVED, "card": args.card or None, "pane": args.pane or None})
@@ -552,6 +552,33 @@ def _ensure_sandbox_omp_version(boat_bin: str, sandbox_id: str, expected_version
         )
     print(f"[mc-boat-worker] sandbox omp updated to omp/{actual_ver}", flush=True)
     return actual_ver
+
+
+def _ensure_sandbox_task_file(boat_bin: str, sandbox_id: str, task_path: str) -> None:
+    """Write the task file again over SSH and check its size.
+
+    `boat new --file` writes it one time while the disk is still being restored. When that write fails, Boat reports
+    `box_restoring` only in `boat info`, and the job starts without a task (card mc-boat-image-old-git-bun).
+    """
+    with open(task_path, "rb") as f:
+        body = f.read()
+    script = (
+        f'set -e; T=/tmp/mc-task.md; cat >"$T.new"; [ "$(wc -c <"$T.new")" -eq {len(body)} ]; mv -f "$T.new" "$T"'
+    )
+    detail = ""
+    for wait_s in (0, 5, 15):
+        time.sleep(wait_s)
+        try:
+            p = subprocess.run(
+                [boat_bin, "ssh", sandbox_id, "--", "bash", "-lc", script], input=body, capture_output=True, timeout=60,
+            )
+        except (OSError, subprocess.SubprocessError) as e:
+            detail = type(e).__name__
+            continue
+        if p.returncode == 0:
+            return
+        detail = mc_boat.redact(p.stderr.decode(errors="replace").strip())[-120:]
+    raise RuntimeError(f"task file not written to {sandbox_id}: {detail}")
 
 
 def _inject_antigravity(
@@ -1738,6 +1765,7 @@ def main(argv: list[str] | None = None) -> int:
     research_config_overlay = ""
     try:
         _ensure_sandbox_omp_version(args.boat_bin, sandbox_id, rig_omp_ver)
+        _ensure_sandbox_task_file(args.boat_bin, sandbox_id, args.task)
         if is_research:
             print(f"[mc-boat-worker] injecting least-secrets research credentials ({args.env}, --no-env)...", flush=True)
             if mc_boat.is_claude_model(args.model):

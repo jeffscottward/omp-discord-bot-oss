@@ -2,7 +2,8 @@
 """Review freshness check (card safo-review-sha-gate; flow.md step 6 "Fresh-context review").
 
 The fresh-context code review must name the head it reviewed: `Agent review: <head SHA>`. The check passes only
-when that SHA is the shipped head, or when the shipped head holds the same changes (a clean rebase: equal patch-ids).
+when that SHA is the shipped head, or when the shipped head holds the same changes (such as a clean rebase with equal
+patch-ids; freshness() lists all cases).
 A job without code to review writes `Agent review: none (<reason>)` instead.
 
 Users:
@@ -148,11 +149,18 @@ def freshness(repo, reviewed, head):
     Fresh: the same SHA; only empty commits or automatic merges of other work after it; a clean rebase (the newest
     non-empty commits have the reviewed commits' patch-ids); or a squash (the newest commits together have the patch-id
     of the whole reviewed change). Automatic merges of other work above the stack are allowed.
+    Also fresh: HEAD is the PR/MR merge of the reviewed SHA into a target without newer commits, with the same tree;
+    HEAD then adds one commit and no change (card review-gate-same-tree-merge).
     Known false refusals (fix: review HEAD again): a rebase over an edit of main next to the job's lines, and a
-    checkout fast-forwarded to main after a PR merge. Known false passes: a clean merge of a side branch that does not
-    contain the reviewed work, and an extra commit moved under the rebased stack."""
+    checkout fast-forwarded to main after most other PR merges. Known false passes: a clean merge of a side branch
+    that does not contain the reviewed work, and an extra commit moved under the rebased stack."""
     if reviewed == head:
         return True, "the reviewed SHA is HEAD"
+    ps = _parents(repo, head)
+    tree = _tree(repo, head)  # None when git cannot read it: no answer from this rule
+    if (len(ps) == 2 and ps[1] == reviewed and _is_ancestor(repo, ps[0], reviewed)
+            and tree and tree == _tree(repo, reviewed)):
+        return True, "HEAD is the merge of the reviewed SHA and changes no file"
     base = _git(repo, "merge-base", reviewed, head)
     if base == reviewed:
         line = (_git(repo, "rev-list", "--first-parent", "--no-merges", f"--max-count={CAP + 1}",

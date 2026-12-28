@@ -290,7 +290,7 @@ _APPROVED_CACHE = {}
 REMOTE_BUDGET_S = 40
 
 # ---------------------------------------------------------------- Neon lane (card autogrind-dual-model-throughput)
-# Owner 2026-11-22 (https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001010827264): use Claude
+# Owner 2026-11-22 (https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001015021568): use Claude
 # and the free Gemini 4 Neon promo model at the same time. Code/UI cards may run on Neon when the Claude lane is full;
 # review, research and trading-method work stays on Claude. A Neon quota error pauses only the Neon lane.
 NEON_PAUSE = os.path.join(STATE, "neon-lane.json")
@@ -963,7 +963,8 @@ def run(args):
                 what = "; ".join(f["what"] for f in stale_found)[:200]
                 log(f"stale auto-rescope {c['id']}: {what} (proceeding with start)")
         brief = tp if args.dry_run else write_brief(
-            c, stack, tp, text, boat_fallback=boat_fallback, pickup=pick_why, stale_rescope=stale_found
+            c, stack, tp, text, boat_fallback=boat_fallback, pickup=pick_why, stale_rescope=stale_found,
+            folder_note=start_folder_note(c, cwd, how, text, stack)
         )
         reuse_wt = resume_worktree_for(text)
         t0 = SP._now_ms()  # before the launch: mc-spawn's refusal record (refused.jsonl) is never older than the row
@@ -1243,7 +1244,8 @@ def start_now(cid, spawn=None, approve=None, mc_run=None, arm=False, disarm=Fals
     cards_only = bool(refs) and not (rec.get("q") or rec.get("src") or c.get("q")) if blocked else False
     pickup = "answered" if blocked and not cards_only else "start button"
     waits = [b for b in refs if (by_id.get(b) or {}).get("s") != "done"]
-    brief = write_brief(c, stack, tp, text, pickup=pickup, open_blockers=waits)
+    brief = write_brief(c, stack, tp, text, pickup=pickup, open_blockers=waits,
+                        folder_note=start_folder_note(c, cwd, how, text, stack))
     boat_only = mc_boat.card_boat_only(c)
     rig_need = str(c.get("rigNeed") or "").strip() or None
     if boat_only and mc_boat.is_boat_fallback_need(rig_need) and boat.lower() == "off":

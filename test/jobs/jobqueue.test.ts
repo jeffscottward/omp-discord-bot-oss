@@ -282,7 +282,7 @@ test("picture bounce: delivered to an idle job as a bot notice", async () => {
 
 import { isAfter } from "../../src/jobs/jobqueue.ts";
 test("isAfter compares Discord snowflakes numerically (card link-audit-followups)", () => {
-  expect(isAfter("1450000000838860800", "1450000000834666496")).toBe(true);
+  expect(isAfter("1450000000843055104", "1450000000838860800")).toBe(true);
   expect(isAfter("999", "1000")).toBe(false);
   expect(isAfter("x", "1")).toBe(false);
 });

@@ -5,6 +5,7 @@ The worker runs for real against a scratch rig repo. Only the ends are fakes: `s
 machine, `omp` writes a session log like the real one, `mc` keeps one card in a JSON file, and `mc-spawn` records its
 arguments. No network, no real card, no real ledger."""
 
+import argparse
 import contextlib
 import importlib.machinery
 import importlib.util
@@ -12,11 +13,13 @@ import io
 import http.server
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import signal
 import unittest
 from unittest import mock
 
@@ -24,6 +27,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
 import mc_mac  # noqa: E402
 import mc_mac_report  # noqa: E402
+import mc_mac_sweep  # noqa: E402
 
 LICENSE = ("\n⚠ You do not have a valid license of this product. Please contact your administrator to request a license. "
            "If you are not an enterprise user and believe you are receiving this message as an error, please try using "
@@ -79,6 +83,9 @@ if p.get("dirty"):
 open(os.environ["FAKE_PLAN"] + ".ready", "w").close()
 for cmd in p.get("early") or []:
     subprocess.run(cmd, capture_output=True)
+if p.get("kill"):  # SIGKILL for the script on the Mac, like the OOM killer; no trap runs
+    with open(os.environ["OMP_DAEMON_DIR"] + "/owner") as f:
+        os.kill(int(f.read().split()[0]), 9)
 time.sleep(p.get("sleep") or 0)
 prov, _, name = used.partition("/")
 if p.get("leak"):
@@ -171,9 +178,12 @@ class MacWorkerStops(unittest.TestCase):
                       mock.patch.object(mc_mac, "MAC_OFF_FLAG", os.path.join(self.state, "mac-overflow.off"))):
             patch.start()
             self.addCleanup(patch.stop)
+        for name in ("OMP_AUTH_BROKER_URL", "OMP_AUTH_BROKER_TOKEN"):  # set when the tests run in a job on omarchy-mac
+            os.environ.pop(name, None)  # patch.dict puts them back
         self.git("commit", "-q", "--allow-empty", "-m", "init")
         self.mw = load("mc-mac-worker")
-        for name, val in (("MC_BIN", self.p("bin", "mc")), ("MC_SPAWN_BIN", self.p("mc-spawn")),
+        self.mac = self.p("mac")  # never the real /tmp/mc-mac-worker: on omarchy-mac other jobs live there
+        for name, val in (("MAC_TMP", self.mac), ("MC_BIN", self.p("bin", "mc")), ("MC_SPAWN_BIN", self.p("mc-spawn")),
                           ("POST_URL", "http://127.0.0.1:1/post")):
             patch = mock.patch.object(self.mw, name, val, create=True)  # create: the old worker had none of them
             patch.start()
@@ -609,6 +619,349 @@ class MacWorkerStops(unittest.TestCase):
             self.write("plan.json", json.dumps(plan))
             self.assertEqual(self.mw.main(["--check"]), rc)
             self.assertEqual(os.path.exists(pause), bool(rc))
+
+
+    # ---- card mac-worker-sweep-leftovers ----
+    def left(self):
+        return sorted(n for n in os.listdir(self.mac) if n != mc_mac_sweep.LOCK)
+
+    def killed_run(self, **plan):
+        """A run whose script on the Mac gets SIGKILL -> the names that it leaves."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.run_worker({"*": {"kill": True, "text": "x", **plan}})
+        self.assertIn("ended without a receipt (rc=137", self.card["receipt"][1])
+        left = self.left()
+        self.assertEqual(len(left), 2, "the daemon folder and the clone stay")
+        return left
+
+    def next_run(self, *args):
+        self.write("plan.json", json.dumps({"*": {"text": "ok"}}))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(self.mw.main(list(args) or ["--check"]), 0)
+        return out.getvalue()
+
+    def sweep_here(self):
+        """mc_mac_sweep in this process has what the script on the Mac gives it."""
+        for patch in (mock.patch.object(mc_mac_sweep, "REPORT", mc_mac_report.__file__),
+                      mock.patch.dict(os.environ, MC_MAC_SCRUB=TOKEN)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def rescue_branches(self):
+        return self.git("branch", "--list", "--format=%(refname:short)", "*-rescue-*").split()
+
+    def test_check_removes_the_folders_of_a_killed_run(self):
+        left = self.killed_run()
+        daemon = next(n for n in left if n.startswith("d."))
+        with open(os.path.join(self.mac, daemon, "daemon.db"), encoding="utf-8") as f:
+            self.assertIn(TOKEN, f.read())
+        helper = self.calls[0]["helper"]
+        self.assertTrue(os.path.exists(f"/proc/{helper}"))
+        out = self.next_run()
+        self.assertEqual(self.left(), [])
+        self.assertIn("sweep: removed 2 left-over entries", out)
+        with contextlib.suppress(OSError), open(f"/proc/{helper}/environ", "rb") as f:
+            self.assertNotIn(TOKEN.encode(), f.read(), "its helper is stopped")
+        held = [p for p, body in self.every_file(self.p("home")) if TOKEN.encode() in body]
+        self.assertEqual(held, [], "the token leaves the session log of the killed run")
+        self.assertEqual(self.rescue_branches(), [], "a run without work gets no branch")
+
+    def test_sweep_only_needs_no_model_and_no_tmp(self):
+        """`--sweep` (card mac-sweep-when-tmp-full) comes when /tmp is full, so its own files are not there."""
+        self.killed_run(commit=True)
+        live = os.path.join(self.mac, "live-1-1")
+        os.makedirs(live)
+        me = mc_mac_sweep.processes()[os.getpid()]
+        self.write("mac/live-1-1/owner", f"{os.getpid()} {me.start} {live} c2\n")
+        runs = len(self.calls)
+        scripts = []
+
+        def ssh(host, script, stdin_text, tunnel_port=0, secret=""):
+            scripts.append((script, tunnel_port))
+            return real(host, script, stdin_text, tunnel_port, secret)
+        real = self.mw._ssh_script
+        before = set(os.listdir(self.mw.BOOT_DIR))
+        with mock.patch.object(self.mw, "_ssh_script", ssh):
+            out = self.next_run("--sweep")
+        self.assertEqual(self.left(), ["live-1-1"])
+        self.assertIn("sweep: removed 2 left-over entries", out)
+        self.assertRegex(out, r"sweep: exit code 0; free space in /tmp: \S+ before, \S+ after")
+        self.assertEqual(len(self.rescue_branches()), 1, "the unfinished work is on the rig")
+        (script, port), = scripts
+        self.assertEqual(port, 0, "no tunnel")
+        self.assertNotIn(TOKEN, script + out)
+        self.assertNotRegex(script, r"/tmp/(?!mc-mac-worker)\S*XXX", "nothing new in /tmp")
+        self.assertIn(f"mktemp -d {self.mw.BOOT_DIR}/", script)
+        self.assertEqual({n for n in set(os.listdir(self.mw.BOOT_DIR)) - before if n.startswith("mc-mac-sweep")}, set())
+        with open(self.p("plan.json.calls"), encoding="utf-8") as f:
+            self.assertEqual(len(f.readlines()), runs, "no omp starts")
+
+    def test_unfinished_work_is_saved_on_a_full_disk(self):
+        """The commit in the clone needs space there. The packages, which nobody saves, then go first; a read-only one stays."""
+        self.killed_run(early=[["bash", "-c", "echo node_modules > .gitignore; mkdir -p node_modules/ro; echo x > node_modules/big; "
+                                "echo x > node_modules/ro/f; chmod 555 node_modules/ro; echo 1 > new.txt"]])
+        git = self.p("bin", "git")  # stands in for the full disk: no `git add` while the packages, or parts of an earlier try, are there
+        self.write("bin/git", f"""#!/bin/bash
+case " $* " in " -C {self.mac}/"*" add "*) for f in "$2/node_modules/big" "$2/.git/objects/00/tmp_obj_x"; do [ -e "$f" ] && {{
+  mkdir -p "$2/.git/objects/00"; touch "$2/.git/objects/00/tmp_obj_x"; echo "No space left on device" >&2; exit 128; }}; done;; esac
+exec {shutil.which("git")} "$@"
+""")
+        os.chmod(git, 0o755)
+        self.next_run("--sweep")
+        self.assertEqual(self.left(), [])
+        ref, = self.rescue_branches()
+        self.assertEqual(self.git("show", f"{ref}:new.txt"), "1\n")
+
+    def test_nested_repo_without_a_commit_is_saved_as_files(self):
+        """`git add -A` fails on it, so the clone stayed for good."""
+        self.killed_run(early=[["bash", "-c", "git init -q a/n; echo 1 > a/n/f; git -C a/n add f; git init -q a/n/in; echo 2 > a/n/in/g; "
+                                              "git init -q empty"]])
+        self.next_run("--sweep")
+        self.assertEqual(self.left(), [])
+        ref, = self.rescue_branches()
+        self.assertEqual([self.git("show", f"{ref}:a/n/{f}") for f in ("f", "in/g")], ["1\n", "2\n"])
+        for name, cmd in {"index": "echo 1 > f; git add f; echo 2 > f",
+                          "submodule": "git -c protocol.file.allow=always submodule add -q $(git -C .. remote get-url origin) sub; cd sub; "
+                                       "git checkout -qb feat; echo w > w; git add w; git commit -qm w; git checkout -q -; cd ..; git add -A",
+                          "repo that it ignores": "echo vendor/ > .gitignore; git init -q vendor/x; cd vendor/x; echo w > w; git add w; git commit -qm w",
+                          "ignored by the clone": "echo dist/ > ../.gitignore; mkdir dist; echo 1 > dist/a; git add dist"}.items():
+            with self.subTest(name):
+                time.sleep(1.1)  # the folder name has the second
+                self.killed_run(early=[["bash", "-ec", "git init -q n; cd n; " + cmd]])
+                self.assertIn("its work could not be saved", self.next_run("--sweep"))
+                clone, = self.left()
+                self.assertTrue(os.path.isdir(os.path.join(self.mac, clone, "repo", "n", ".git")))
+                shutil.rmtree(os.path.join(self.mac, clone))
+
+    def test_sweep_only_reports_a_failure(self):
+        os.makedirs(self.mac)
+        with mock.patch.object(self.mw, "_send_file", lambda *_: "false"), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.mw.main(["--sweep"]), 1)
+        os.rmdir(self.mac)
+        self.assertIn("sweep: no ", self.next_run("--sweep"), "no job ever ran on this host")
+
+    def test_next_job_saves_the_work_of_a_killed_run(self):
+        self.killed_run(commit=True, dirty=True, leak=True, early=[["bash", "-c", "env > debug.log; touch .git/index.lock .git/HEAD.lock "
+                                                                "$(git rev-parse --git-path refs/heads/ws/job).lock"]])
+        self.next_run("--rig-repo", self.repo, "--task", self.p("task.md"), "--label", "other", "--branch", "ws/other",
+                      "--ledger", self.ledger)
+        self.assertEqual(self.left(), [])
+        ref, = self.rescue_branches()
+        self.assertTrue(ref.startswith("ws/job-rescue-"))
+        self.assertEqual(self.git("log", "--format=%s", ref).splitlines(),
+                         ["wip: unfinished files of a killed Mac run", "feat: first part", "init"])
+        self.assertIn("[broker token]", self.git("show", f"{ref}:debug.log"))
+        self.assertNotIn(TOKEN, self.git("log", "-p", "--text", "--all"))
+        card = json.load(open(self.p("card.json"), encoding="utf-8"))
+        self.assertIn(f"killed Mac run is on the rig branch {ref}]", card["n"])
+        self.assertIn("old note", card["n"])
+        self.assertIn(("rescued", "c1", ref), [(r["event"], r["card"], r.get("ref")) for r in self.ledger_rows()])
+
+    def test_stashes_and_other_branches_are_saved_and_the_next_try_reads_it(self):
+        """A job can be killed between `git stash` and `git stash pop`: the tree is clean and HEAD has no commit."""
+        self.killed_run(early=[["bash", "-c", "git checkout -qb side; echo 1 > side.txt; git add -A; git commit -qm side; "
+                                "git checkout -q ws/job; echo 2 > stashed.txt; git stash -qu; mkdir -p ro/x; chmod 555 ro"]])
+        time.sleep(1.1)  # both runs have the process number of this test, so their folder names differ only in the second
+        self.run_worker({"*": {"run": [["cat", "../task.md"]], "receipt": True}})
+        self.assertEqual(self.left(), [], "a read-only folder does not stop the removal")
+        first, second = self.rescue_branches()
+        self.assertEqual(self.git("show", f"{first}:side.txt"), "1\n")
+        self.assertEqual(self.git("show", f"{second}^3:stashed.txt"), "2\n")
+        with open(self.p("plan.json.run"), encoding="utf-8") as f:
+            task = f.read()
+        for ref in (first, second):
+            self.assertEqual(task.count(f"git fetch origin {ref}`"), 1)
+        os.remove(self.p("plan.json.run"))
+        self.run_worker({"*": {"run": [["cat", "../task.md"]], "receipt": True}})
+        with open(self.p("plan.json.run"), encoding="utf-8") as f:
+            self.assertIn(f"git fetch origin {second}`", f.read(), "also when another job did the sweep")
+        self.write("empty-ledger", "")
+        args = argparse.Namespace(rig_repo=self.repo, branch="ws/job", card="c1", ledger=self.p("empty-ledger"))
+        self.assertEqual(self.mw._rescued(args), [first, second], "also when the connection broke before the report")
+
+    def test_run_without_the_token_leaves_the_clone(self):
+        """It cannot see the token in the work or in the session log, so it must not push the one or keep the other."""
+        self.killed_run(early=[["bash", "-c", "env > debug.log"]])
+        with mock.patch.object(mc_mac, "BROKER_TOKEN_FILE", self.p("no-such-file")):
+            self.assertIn("this run has no broker token", self.next_run())
+        self.assertEqual([n[:3] for n in self.left()], ["c1-"], "only the daemon folder goes away")
+        self.assertEqual(self.rescue_branches(), [])
+        self.next_run()
+        self.assertEqual(self.left(), [])
+        self.assertIn("[broker token]", self.git("show", f"{self.rescue_branches()[0]}:debug.log"))
+        self.assertNotIn(TOKEN, self.git("log", "-p", "--text", "--all"))
+
+    def test_stash_with_the_token_never_reaches_the_rig(self):
+        self.killed_run(early=[["bash", "-c", "env > debug.log; git stash -qu"]])
+        out = self.next_run()
+        self.assertIn("in it holds the broker token", out)
+        self.assertNotIn(TOKEN, out)
+        self.assertEqual([n[:3] for n in self.left()], ["c1-"])
+        self.assertEqual(self.rescue_branches(), [])
+
+    def test_killed_run_of_an_older_worker(self):
+        for name in self.killed_run(commit=True):
+            os.remove(os.path.join(self.mac, name, "owner"))
+        self.sweep_here()
+        out = io.StringIO()
+        with mock.patch.object(mc_mac_sweep, "GRACE_S", 0), contextlib.redirect_stdout(out):
+            for pid, p in mc_mac_sweep.processes().items():  # the helper of omp and the watch loop end some time later
+                if any(ln.startswith(self.mac) for ln in p.links):
+                    with contextlib.suppress(ProcessLookupError):
+                        os.kill(pid, signal.SIGKILL)
+            time.sleep(0.5)
+            mc_mac_sweep.sweep(self.mac)
+        self.assertEqual(self.left(), [])
+        self.assertIn(f"saved ref={self.rescue_branches()[0]} card=c1", out.getvalue())
+
+    def test_clone_stays_when_its_work_cannot_be_saved(self):
+        self.killed_run(commit=True)
+        os.rename(self.repo, self.repo + "-away")
+        self.assertIn("its work could not be saved", self.next_run())
+        self.assertEqual([n[:3] for n in self.left()], ["c1-"], "the daemon folder with the token goes away anyway")
+        os.rename(self.repo + "-away", self.repo)
+        self.next_run()
+        self.assertEqual(self.left(), [])
+        self.assertEqual(self.git("log", "-1", "--format=%s", self.rescue_branches()[0]), "feat: first part\n")
+
+    def test_work_that_is_on_the_rig_gets_no_second_branch(self):
+        self.killed_run(commit=True, early=[["git", "push", "origin", "HEAD:refs/heads/ws/job"]])
+        self.next_run()
+        self.assertEqual((self.left(), self.rescue_branches()), ([], []))
+
+    def test_live_job_is_never_touched(self):
+        """Also not when only its script was killed: omp works on, and the rig still waits for it."""
+        self.sweep_here()
+        for plan in ({"sleep": 60}, {"sleep": 60, "kill": True}):
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(self.p("plan.json.ready"))
+            job = threading.Thread(target=self.run_worker, args=({"*": {"dirty": True, **plan}},))
+            job.start()
+            while not os.path.exists(self.p("plan.json.ready")):
+                time.sleep(0.1)
+            time.sleep(1)
+            before = self.left()
+            self.assertEqual(len(before), 2)
+            self.write("mac/stray", "")  # from the live job
+            with mock.patch.object(mc_mac_sweep, "GRACE_S", 0):
+                self.assertEqual(mc_mac_sweep.sweep(self.mac), [])
+            work = next(n for n in before if n.startswith("c1-"))
+            with open(os.path.join(self.mac, work, "omp.pid"), encoding="utf-8") as f:
+                omp = int(f.read())
+            os.kill(omp, signal.SIGTERM)
+            job.join(30)
+            with mock.patch.object(mc_mac_sweep, "GRACE_S", 0):
+                self.assertIn("stray", mc_mac_sweep.sweep(self.mac), "its job ended")
+            self.assertEqual(self.left(), [])
+
+    def test_folder_that_a_job_kept_stays(self):
+        os.makedirs(os.path.join(self.mac, "c1-1-1"))
+        self.write("mac/c1-1-1/owner", f"999999999 1 {self.mac}/c1-1-1 c1\n")
+        self.write("mac/c1-1-1/kept", "")
+        self.assertIn("c1-1-1 stays: its job could not push", self.next_run())
+        self.assertEqual(self.left(), ["c1-1-1"])
+
+    def test_things_without_an_owner(self):
+        """Stray files and the folders of an older worker: only when old, unused, and older than each live job."""
+        os.makedirs(os.path.join(self.mac, "tool-bin"))
+        os.makedirs(os.path.join(self.mac, "d.OLDone"))
+        os.makedirs(os.path.join(self.mac, mc_mac_sweep.GOING + "1-x"))
+        for name in ("shot.png", "tool-bin/x", "d.OLDone/daemon.db"):
+            self.write(f"mac/{name}", "x")
+        os.symlink(self.repo, os.path.join(self.mac, "link"))
+        self.assertEqual(mc_mac_sweep.sweep(self.mac), [mc_mac_sweep.GOING + "1-x"], "too young; a half removal is finished")
+        time.sleep(0.1)
+        user = subprocess.Popen(["sleep", "60"], env={**os.environ, "PATH": f"{self.mac}/tool-bin:{os.environ['PATH']}"})
+        self.addCleanup(user.wait)
+        self.addCleanup(user.kill)
+        with mock.patch.object(mc_mac_sweep, "GRACE_S", 0):
+            mc_mac_sweep.sweep(self.mac)
+            self.assertIn("tool-bin", self.left(), "a process uses it")
+            user.kill()
+            user.wait()
+            os.makedirs(os.path.join(self.mac, "job-1-1"))
+            mine = mc_mac_sweep.processes()[os.getpid()]
+            self.write("mac/job-1-1/owner", f"{os.getpid()} {mine.start} {self.mac}/job-1-1 c2\n")
+            time.sleep(0.1)
+            self.write("mac/new.txt", "x")
+            mc_mac_sweep.sweep(self.mac)
+        self.assertEqual(self.left(), ["job-1-1", "new.txt"])
+        self.assertTrue(os.path.isdir(self.repo), "a link goes away, not its target")
+
+    def test_work_in_other_checkouts_keeps_the_clone(self):
+        """Review round 5: `git push` does not hold the files of an extra worktree or of a nested repo."""
+        dirty = {"open file in a worktree": "git worktree add -q -b wt ../wt; echo x > ../wt/p.txt",
+                 "commit of a detached worktree": "git worktree add -q --detach ../wd; cd ../wd; echo c > c; git add c; git commit -qm detached",
+                 "nested repo": "git init -q n; cd n; echo x > p; git add p; git commit -qm nested",
+                 "change in a known nested repo": "git init -q n; cd n; echo a > p; git add p; git commit -qm nested; cd ..; "
+                                                  "git add n; git commit -qm link; echo b > n/p"}
+        commit = "git worktree add -q -b wt ../wt; cd ../wt; echo c > c; git add c; git commit -qm wt; "
+        clean = {"clean worktree": "git worktree add -q -b wt ../wt; git worktree add -q --detach ../wd",
+                 "worktree with a commit": commit,
+                 "worktree with a pushed commit": commit + "git push -q origin HEAD:refs/heads/wt-pushed",
+                 "submodule that was never fetched": "git update-index --add --cacheinfo 160000,$(git rev-parse HEAD),sub; mkdir sub; "
+                                                     "echo x > x; git add x; git commit -qm x",
+                 "nested repo with a remote": "git clone -q $(git remote get-url origin) n"}
+        # The rig repo has a remote, as in real use: then the clone fetches only its base, and a push makes no tracking ref.
+        subprocess.run(["git", "init", "-q", "--bare", self.p("upstream")], check=True)
+        self.git("remote", "add", "origin", self.p("upstream"))
+        self.git("push", "-q", "origin", "main")
+        self.git("fetch", "-q", "origin")
+        for name, cmd in {**dirty, **clean}.items():
+            with self.subTest(name):
+                self.killed_run(early=[["bash", "-c", cmd]])
+                out = self.next_run()
+                self.assertEqual([n[:3] for n in self.left()], ["c1-"] if name in dirty else [])
+                self.assertEqual("has work that is not on the rig" in out, name in dirty, out)
+                if "commit" in name and name in clean:
+                    heads = self.git("log", "--branches", "--format=%s").split()
+                    self.assertIn("wt", heads, "the commit is on the rig")
+                again = self.rescue_branches()
+                self.next_run()
+                self.assertEqual(self.rescue_branches(), again, "the next sweep does not save the same work again")
+                for n in self.left():
+                    shutil.rmtree(os.path.join(self.mac, n))
+                time.sleep(1.1)  # the folder name has the second
+
+    def test_stray_checkout_with_unsaved_work_stays(self):
+        for name in ("clean", "commit", "open", "in/deep"):
+            os.makedirs(os.path.dirname(os.path.join(self.mac, name)), exist_ok=True)
+            subprocess.run(["git", "clone", "-q", "--no-hardlinks", self.repo, os.path.join(self.mac, name)], check=True)
+            self.write(f"mac/{name}/new", "x" if name != "clean" else "")
+        os.remove(os.path.join(self.mac, "clean", "new"))
+        subprocess.run("git add new && git commit -qm stray", cwd=os.path.join(self.mac, "commit"), shell=True, check=True)
+        os.makedirs(os.path.join(self.mac, "orphan"))
+        self.write("mac/orphan/.git", f"gitdir: {self.mac}/gone/.git/worktrees/orphan\n")
+        os.makedirs(os.path.join(self.mac, "damaged", ".git"))
+        os.makedirs(os.path.join(os.fsencode(self.mac), b"name-\xff", b".git"))
+        time.sleep(0.1)
+        out = io.StringIO()
+        with mock.patch.object(mc_mac_sweep, "GRACE_S", 0), contextlib.redirect_stdout(out):
+            self.assertEqual(mc_mac_sweep.sweep(self.mac), ["clean", "orphan"])
+        self.assertEqual(self.left(), ["commit", "damaged", "in", "name-\udcff", "open"])
+        self.assertEqual(out.getvalue().count("has work that is on no remote"), 5, out.getvalue())
+        self.assertIn("name-\\udcff", out.getvalue())
+        with mock.patch.object(mc_mac_sweep.subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 1)):
+            self.assertTrue(mc_mac_sweep.unsaved(os.path.join(self.mac, "commit")), "git gave no answer")
+
+    def test_failed_sweep_never_stops_the_job(self):
+        call = self.mw._sweep_call()
+        for name, bad in (("crash", call.replace("sweep.py\" /", "none.py\" /")), ("no space", call.replace("base64 -d", "false"))):
+            with self.subTest(name), mock.patch.object(self.mw, "_sweep_call", lambda b=bad: b):
+                self.assertNotEqual(bad, call)
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.run_worker({"*": {"commit": True, "receipt": True}})
+                self.assertIn("WARN: the sweep of old folders failed", out.getvalue())
+                self.assertEqual(self.git("log", "-1", "--format=%s", "ws/job"), "feat: first part\n")
+                self.assertEqual(self.left(), [])
+
+    def test_reused_process_number_is_not_the_owner(self):
+        mine = mc_mac_sweep.processes()[os.getpid()]
+        for start, live in ((mine.start, True), (mine.start - 1, False)):
+            self.assertEqual(mc_mac_sweep.alive(mc_mac_sweep.Owner(os.getpid(), start, self.mac, "c1"), {os.getpid(): mine}), live)
 
 
 class Classify(unittest.TestCase):

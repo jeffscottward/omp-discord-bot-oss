@@ -37,6 +37,27 @@ def _load(path):
         return None
 
 
+def open_menus():
+    """The ask sets with a question that still waits for the owner, each cut to its waiting questions (`questions`, `messageIds`,
+    `standsFor`). [] when asks.json is missing or unreadable."""
+    asks = _load(os.path.join(bot_state_dir(), "asks.json"))
+    out = []
+    for s in _iter_ask_sets(asks.get("sets") if isinstance(asks, dict) else None):
+        if not isinstance(s, dict) or s.get("answered") or s.get("cancelled"):
+            continue
+        maps = [s.get(k) or {} for k in ("answers", "responded", "messageIds", "standsFor")]
+        if not all(isinstance(m, dict) for m in maps) or not isinstance(s.get("questions") or [], list):
+            continue  # a damaged record: no menu, and no crash of the tools that read all menus
+        done, responded, mids, stood = maps
+        waiting = {str(i): q for i, q in enumerate(s.get("questions") or [])
+                   if isinstance(q, dict) and not done.get(q.get("id")) and not responded.get(str(i))}
+        if waiting:
+            qids = {q.get("id") for q in waiting.values()}
+            out.append({**s, "questions": list(waiting.values()), "messageIds": {k: v for k, v in mids.items() if k in waiting},
+                        "standsFor": {k: v for k, v in stood.items() if k in qids and isinstance(v, list)}})
+    return out
+
+
 def live_step_ids(now=None, union=False):
     """Message ids of live owner steps (set). union=True adds the asks.json/approval fallback to a fresh steps file
     (a menu posted since the bot's last board refresh is live already: mc q right after /post)."""

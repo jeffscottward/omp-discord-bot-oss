@@ -233,6 +233,37 @@ export class AskStore {
     to.folded = [...new Set([...(to.folded ?? []), ...Object.values(s.messageIds ?? {}), ...(s.folded ?? [])])];
     this.save();
   }
+  /**
+   * Card ask-fold-relinks-cards: the bot links `card` to message `to` of the open set `setId` in place of `from`, the link
+   * a job gave it (foldrelink.ts). False when the set is no longer open.
+   */
+  noteRelinked(setId: string, card: string, from: string, to: string): boolean {
+    const s = this.sets.get(setId);
+    if (!s || s.answered) return false;
+    (s.relinked ??= {})[card] = { from, to };
+    this.save();
+    return true;
+  }
+  /** The write of a relink failed: the card still links `to`. The record comes back also when the set closed meanwhile. */
+  restoreRelink(setId: string, card: string, from: string, to: string): void {
+    const s = this.sets.get(setId) ?? this.closed.get(setId);
+    if (!s) return;
+    (s.relinked ??= {})[card] = { from, to };
+    this.save();
+  }
+  /** Forget the records of cards that no longer link `to` (`links`: card -> message id it links now): a job wrote a new link. */
+  dropStaleRelinks(links: Map<string, string | null | undefined>): void {
+    let dropped = false;
+    for (const s of this.everySet())
+      for (const [card, r] of Object.entries(s.relinked ?? {})) if (links.get(card) !== r.to) { delete s.relinked![card]; dropped = true; }
+    if (dropped) this.save();
+  }
+  /** `card` moved on: its next question link is a new one, also when it names the same menu. */
+  forgetRelinks(card: string): void {
+    const had = this.everySet().filter((s) => s.relinked?.[card]);
+    for (const s of had) delete s.relinked![card];
+    if (had.length) this.save();
+  }
 
   private everySet(): (AskSet | ClosedSet)[] {
     return [...this.sets.values(), ...this.closed.values()];
@@ -246,21 +277,21 @@ export class AskStore {
     return s.answerVia === "auto" && s.questions.some((q) => q.cardGate);
   }
   /** `card` got its own answer, in its own menu, to question `q` of a set that only stands for it. */
-  private ownAnswer(s: AskSet | ClosedSet, q: AskQuestion, card: string): boolean {
+  ownAnswer(s: AskSet | ClosedSet, q: AskQuestion, card: string): boolean {
     return card !== s.card && this.everySet().some((a) => a.card === card && a.answered && !("cancelled" in a && a.cancelled) && (a.answeredAt ?? 0) >= s.createdAt
       && a.questions.some((x) => !askedBack(a, x) && normQ(x.question) === normQ(q.question)));
   }
 
   /**
    * Card ask-folded-card-moves-on-answer: the cards an open question waits for. Two questions no longer wait for a card:
-   * one the owner only asked back about, after a later menu of the card got its answer (also through the menu it was
-   * folded into); and one of a menu that stands for the card, after the card got its own answer to it.
+   * one the owner only asked back about, after a later menu of the card, or one that stands for it, got its answer (also
+   * through the menu it was folded into); and one of a menu that stands for the card, after the card got its own answer to it.
    */
   stillAsked(): Set<string> {
     const isOpen = (s: AskSet, q: AskQuestion, i: number) => askedBack(s, q) || (!s.answered && !s.answers[q.id]?.length && !s.responded?.[String(i)]);
     const taken = this.foldedAnswerSets();
     const answeredAt = (a: AskSet | ClosedSet) => Math.max(this.fullyAnswered(a) ? (a.answeredAt ?? 0) : 0, ...Object.values(a.messageIds ?? {}).map((id) => taken.get(id)?.at ?? 0));
-    const followed = (s: AskSet, card: string) => s.answered === true && this.everySet().some((a) => a.card === card && a.createdAt > s.createdAt && answeredAt(a) > (s.answeredAt ?? 0));
+    const followed = (s: AskSet, card: string) => s.answered === true && this.everySet().some((a) => a.questions.some((q) => cardsOn(a, q.id).includes(card)) && a.createdAt > s.createdAt && answeredAt(a) > (s.answeredAt ?? 0));
     return new Set([...this.sets.values()].flatMap((s) => s.questions.flatMap((q, i) => (isOpen(s, q, i) ? cardsOn(s, q.id).filter((c) => !followed(s, c) && !this.ownAnswer(s, q, c)) : []))));
   }
 
@@ -290,10 +321,17 @@ export class AskStore {
     return [...this.sets.values()].flatMap((s) => (s.answered ? [] : (s.folded ?? []))).filter((id) => !self.has(id));
   }
   /** What queued.ts needs to move cards that link a folded duplicate (its FoldState). */
-  foldState(): { stillAsked: Set<string>; answers: Map<string, FoldedAnswer>; dead: Set<string> } {
+  foldState(): { stillAsked: Set<string>; answers: Map<string, FoldedAnswer>; dead: Set<string>; relinked: { card: string; from: string; to: string }[]; moved: (card: string) => void } {
     const open = new Set(this.openFolded());
     const dead = new Set(this.everySet().flatMap((s) => s.folded ?? []).filter((id) => !open.has(id)));
-    return { stillAsked: this.stillAsked(), answers: this.foldedAnswerSets(), dead };
+    const relinked = this.everySet().flatMap((s) => Object.entries(s.relinked ?? {}).map(([card, r]) => ({ card, ...r })));
+    return { stillAsked: this.stillAsked(), answers: this.foldedAnswerSets(), dead, relinked, moved: (card) => this.forgetRelinks(card) };
+  }
+  /** Card ask-fold-relinks-cards: folded duplicates no answer comes for: the kept menu was cancelled, or closed unanswered. */
+  lostFolds(): string[] {
+    const lost = (s: AskSet | ClosedSet) => this.closed.has(s.setId) && !s.answered;
+    const live = new Set(this.everySet().filter((s) => !lost(s)).flatMap((s) => [...Object.values(s.messageIds ?? {}), ...(s.folded ?? [])]));
+    return this.everySet().filter(lost).flatMap((s) => s.folded ?? []).filter((id) => !live.has(id));
   }
 
   /** Whether the set was asked in a trading channel: its text never moves to another kind of channel. */
@@ -1106,7 +1144,11 @@ export class AskStore {
     const open = s.questions.flatMap((q, i) => (s.answers[q.id]?.length || s.responded?.[String(i)] || (s.channelId === channelId && s.messageIds?.[String(i)]) ? [] : [i]));
     if (!open.length) return null;
     const old = open.map((i) => s.messageIds?.[String(i)]).filter((x): x is string => !!x);
-    for (const i of open) delete s.messageIds?.[String(i)];
+    for (const i of open) {
+      const mid = s.messageIds?.[String(i)];
+      if (mid) this.dropId(s, mid, s.questions[i]!);
+      delete s.messageIds?.[String(i)];
+    }
     if (s.channelId !== channelId) { delete s.sourceId; delete s.relay; s.partIds = []; }
     s.channelId = channelId;
     this.save();
@@ -1120,11 +1162,18 @@ export class AskStore {
     this.save();
   }
 
+  /** Card ask-fold-relinks-cards: the cards that link the lost message `mid` get the link of its next one (foldrelink.ts). */
+  private dropId(s: AskSet, mid: string, q: AskQuestion): void {
+    s.folded = [...new Set([...(s.folded ?? []), mid])];
+    (s.dropped ??= {})[mid] = q.id;
+  }
+
   /** A menu message was deleted in Discord: the open question loses its message id, so the audit posts it again. */
   dropMessage(messageId: string): string | null {
     for (const s of this.sets.values())
       for (const [qi, mid] of Object.entries(s.messageIds ?? {})) if (mid === messageId && !s.answered) {
         delete s.messageIds![qi];
+        this.dropId(s, mid, s.questions[Number(qi)]!);
         this.save();
         return s.setId;
       }

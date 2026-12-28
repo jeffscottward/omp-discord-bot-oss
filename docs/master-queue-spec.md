@@ -1,7 +1,7 @@
 # 📋 Master queue: layout spec
 
 Card ux-mq-spec-snapshot. Owner picked this fix in the UX audit menu on 2026-11-12:
-https://discord.com/channels/1450000000016777216/1450000000666894336/1450000000671088640
+https://discord.com/channels/1450000000016777216/1450000000671088640/1450000000675282944
 (report: https://omarchy-rig.example-tailnet.ts.net/reports/discord-ux-audit-1112/#g-N).
 
 This file is the written contract for every section and row of the Master queue board in Chief. The exact text
@@ -55,7 +55,7 @@ Jobs from other stacks: ask the owner (ask menu in your job channel) before step
   (plus the first and last message, so both `updated` times match); with no change nothing is written. It moves (new
   silent posts; the old messages removed in one bulk delete, one delete each as a fallback) only when another message
   sits below it, the number of messages changes, one of its messages is gone or an edit fails. Owner 2026-11-18 (card
-  master-queue-rate-limit-fix): https://discord.com/channels/1450000000016777216/1450000000759169024/1450000000889192448
+  master-queue-rate-limit-fix): https://discord.com/channels/1450000000016777216/1450000000763363328/1450000000893386752
 - It moves to the bottom once per burst: 8 s quiet, at most 45 s wait. Owner 2026-11-04:
   https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000461373440
 - Messages of at most 1900 characters. A long board continues in more messages: no `(continued)` title (an
@@ -77,9 +77,9 @@ Golden notation: `[zwsp]` = spacer line (U+200B), `[em]` = em space (U+2003, ind
 Empty sections are not shown.
 
 Order on the board (card mq-swap-running-and-stats, owner 2026-12-12:
-https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001488977920; card
+https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001501560832; card
 remove-main-blocker-sort-by-blocked-count, owner 2026-12-16:
-https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001547698176 removes the separate
+https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001560281088 removes the separate
 🚧 Blockers section). The owner reads from the
 bottom up. From the bottom: ✍️ Needs you (12), ⚙️ Running (10), ⛔ Blocked (7), `📊 **Stats**`
 (sections 3-5 under one title and rule), Needs Check (6), then Paused (9) and Queued (8). Top to bottom the board is:
@@ -96,26 +96,26 @@ lines (for example 🔁 Restart queued) stay at the very top: they are status, n
 ```
 - The 📊 Stats block stays together on one message: when it does not fit in the space left, Stats starts a new message.
 - When Stats starts a new message, that message opens with one blank line, so a blank line separates the section above
-  from 📊 Stats (owner 2026-11-14, msg 1450000000822083584).
+  from 📊 Stats (owner 2026-11-14, msg 1450000000826277888).
 - Holds the count lines of sections 3-5 (Bots, Scheduled jobs, Finished, Planned, Backlog, Autogrind, Routed), between
   Needs Check and ⛔ Blocked.
 
 ## Row format (all sections; owner 2026-11-26, card mq-unified-rows)
 
-Source: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001157627904.
+Source: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001161822208.
 Every row in every section renders through `itemRow` (`src/board/mqrow.ts`):
-- Top line: `[N. ]<state emoji(s)> [<title>](<card page>) · <time>[ · [Chat](<discord url>)]` (cardless items render a plain-text `<title>`). Numbered ranks use plain regular numbers in regular text (`1. `, `2. `, …; no markdown code spans or bold formatting, owner 2026-12-10, msg 1450000001468006400, card queue-plain-numbers, superseding 2026-12-01 monospace rank spans). The title is cut so the top
+- Top line: `[N. ]<state emoji(s)> [<title>](<card page>) · <time>[ · [Chat](<discord url>)]` (cardless items render a plain-text `<title>`). Numbered ranks use plain regular numbers in regular text (`1. `, `2. `, …; no markdown code spans or bold formatting, owner 2026-12-10, msg 1450000001480589312, card queue-plain-numbers, superseding 2026-12-01 monospace rank spans). The title is cut so the top
   line stays within 38 cells (375 px). An emoji counts 2 cells, so a Running row (gear, host, maker, …) gets a
   shorter title.
 - Sub-bullets: indented with `\u2003\u2003↳ `, each led by an emoji (🧭 stack, 💬 channel, 📝 note, ⛓️ Blocks N,
   🔎 trace, 👉 steps, 🔓 unblocks) so every sub-line emoji aligns vertically (owner 2026-12-01, msg
-  1450000001258291200, card master-queue-emoji-align-indent). Each sub-item is its own indented line, a vertical list
-  (owner 2026-11-26, msg 1450000001166016512, card mq-blocks-trace-stacked). No Status line: the top-line emoji is the
+  1450000001262485504, card master-queue-emoji-align-indent). Each sub-item is its own indented line, a vertical list
+  (owner 2026-11-26, msg 1450000001170210816, card mq-blocks-trace-stacked). No Status line: the top-line emoji is the
   state.
 - Needs you: the title opens the dashboard card when the row has a card (plain text for cardless menus), and the Discord
   menu/message link sits uniformly at ` · [Chat](<discord url>)` (no separate `🔗 Open` line).
 - Link rule (owner 2026-12-09, card mq-links-uniform-and-stats-audit,
-  https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001455423488; supersedes 2026-11-26 /
+  https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001468006400; supersedes 2026-11-26 /
   2026-12-01 Discord-on-title + ` · [Card]` rule): across every collapsible section, the item title ALWAYS links to the
   card's dashboard page (`?item=<id>`) when a card exists, and renders as plain text for cardless rows so item titles
   never switch target between dashboard cards and Discord messages. Any Discord message or channel link (job channel,
@@ -123,7 +123,7 @@ Every row in every section renders through `itemRow` (`src/board/mqrow.ts`):
   non-Discord link (CI run, queue page) that is not the card page moves to an `↗️ [Open]` bullet.
 - Channel links in bullets are short masked links, never native `<#id>` mentions (they show the full name and wrap):
   `💬 [job channel](<url>)`, `🧭 [<stack> stack](<url>)`, labels ≤ 22 characters (owner 2026-11-26,
-  https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001170210816).
+  https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001174405120).
 
 ### 1. Head
 ```
@@ -134,7 +134,7 @@ Every row in every section renders through `itemRow` (`src/board/mqrow.ts`):
 ```
 - A `━━━━━━━━━━━━━━━━━━━━` bookend rule sits under the title and dashboard link, and another sits above the closing dashboard link
   (card mq-bookends, owner 2026-11-14):
-  https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000817889280
+  https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000822083584
 - The dashboard link sits right below the title (card mq-top-link, owner 2026-11-03):
   https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000415236096
 - No context or stacks line under the head (owner 2026-11-03, card discord-mq-no-ctx):
@@ -143,7 +143,7 @@ Every row in every section renders through `itemRow` (`src/board/mqrow.ts`):
   ("7 minutes ago"): the board is rewritten only when its rows change, so a bot-computed age would always read
   `0s`. Every write rewrites both stamps (head and foot), so they show the same time (owner 2026-11-14, short time
   units everywhere):
-  https://discord.com/channels/1450000000016777216/1450000000725614592/1450000000729808896
+  https://discord.com/channels/1450000000016777216/1450000000729808896/1450000000734003200
 
 ### 2. Notice lines (only while paused)
 - `⏸️ **Paused**: <reason> (since 10m). Running jobs were interrupted; …` while maintenance Pause all holds
@@ -153,19 +153,19 @@ Every row in every section renders through `itemRow` (`src/board/mqrow.ts`):
 - Ages are one number and one letter (`45s`, `5m`, `3h`, `7d`), computed by the bot on each render, never Discord's
   long `<t:…:R>` ("10 minutes ago"); a change of these ages alone rewrites the board at most every 10 min, like the
   row ages (owner 2026-11-14:
-  https://discord.com/channels/1450000000016777216/1450000000725614592/1450000000729808896).
+  https://discord.com/channels/1450000000016777216/1450000000729808896/1450000000734003200).
 
 ### 3. `🤖 **Bots:**` and `⏰ **Scheduled jobs:**` (two count lines)
 `🤖 **Bots:** <R> running[ · ⚠️ <N> down (<breakdown>)] → [list](<dash?tab=services&kind=bot>)`
 `⏰ **Scheduled jobs:** <S> → [list](<dash?tab=services&kind=timer>)`
 - Count lines, not rows (owner 2026-10-24, pick "Count line + link"; card bots-list). Separate lines for bots and
-  scheduled jobs (owner 2026-11-14): https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000746586112
+  scheduled jobs (owner 2026-11-14): https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000750780416
   Without the bots-page counts file the Bots line says `<N> linked to cards` and there is no Scheduled jobs line.
 - The summary lines (Bots, Scheduled jobs, Finished, Planned, Backlog, Autogrind, Routed) sit together with no blank line between them
   (owner 2026-11-14, same message).
 - Every summary-line link opens its own filtered dashboard view (card mq-header-deeplinks): Bots `?tab=services&kind=bot`
   (units without a timer), Scheduled jobs `?tab=services&kind=timer`, Planned `?tab=planned`, Backlog `?tab=backlog`,
-  Autogrind `?tab=all&by=autogrind`: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000805306368
+  Autogrind `?tab=all&by=autogrind`: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000809500672
 - `⚠️ N down` names what the down units' cards do: `🩹 healing`, `✍️ needs you`, `⛔ blocked`, `🔧 needs a check`,
   linked to `?tag=unit-down` (the emojis move in front of the link: `(🩹✍️⛔🔧 [1 healing · …](…))`), plus
   `N without a card`; without a unit list newer than 10 min just `⚠️ N down` (card unit-down-triage):
@@ -178,7 +178,7 @@ Every row in every section renders through `itemRow` (`src/board/mqrow.ts`):
 - Finished jobs are a count line with a dashboard link, kept 12 h (owner 2026-10-24).
 - The `list` link opens the dashboard Done filter (`?tab=done`), which shows finished cards from the last 12 h (`app.js`
   `staleDone` 12 h cutoff; owner 2026-12-09, card mq-links-uniform-and-stats-audit,
-  https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001455423488; supersedes `?tab=running`,
+  https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001468006400; supersedes `?tab=running`,
   which only lists currently running cards and active agent panes). Note: the Master Queue count also includes finished
   and failed/stopped bot turns from the last 12 h.
 - An auto-retried attempt is not a failure; only the last try counts. A failed or stopped job that a later job in
@@ -188,9 +188,9 @@ Every row in every section renders through `itemRow` (`src/board/mqrow.ts`):
 
 ### 5. `🤖 **Autogrind:**` (one line)
 `🤖 **Autogrind:** <N> today[ · ⏸️ off] → [list](<dash?tab=all&by=autogrind>)`. No card list.
-- "<N> today", not "started <N> today"; the link lists today's autogrind cards (card mq-header-deeplinks): https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000805306368
-- Bullets, A-Z (superseded): https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000721420288
-- One line, "started" not "auto-started", no list: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000742391808
+- "<N> today", not "started <N> today"; the link lists today's autogrind cards (card mq-header-deeplinks): https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000809500672
+- Bullets, A-Z (superseded): https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000725614592
+- One line, "started" not "auto-started", no list: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000746586112
 
 ### 6. `✅ 🔧 🔍 **Needs Check**` (no count)
 ```
@@ -199,9 +199,9 @@ Every row in every section renders through `itemRow` (`src/board/mqrow.ts`):
 ```
 - Rows: blocked cards whose blockers are all done (`▶️ Restarting: blockers done`), or whose owner question was answered
   (`▶️ Restarting with your answer`). The sub-bullet shows that text instead of the stack. Owner 2026-11-13 (card
-  mq-check-row-text): https://discord.com/channels/1450000000016777216/1450000000675282944/1450000000679477248
-- Owner 2026-11-26 (card zero-idle-pickup, https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001124073472): both rows say what happens next; mc-autogrind starts these cards itself (pickup_reason), no person needed.
-- Section title `✅ 🔧 🔍 Needs Check`, no count; rows use ✅ (or `✅📅` when still held by an active future-date / `until` time gate, card master-queue-calendar-emoji: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001342177280), the title links the card page and any Discord link sits at ` · [Chat](…)`, no extra detail
+  mq-check-row-text): https://discord.com/channels/1450000000016777216/1450000000679477248/1450000000683671552
+- Owner 2026-11-26 (card zero-idle-pickup, https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001128267776): both rows say what happens next; mc-autogrind starts these cards itself (pickup_reason), no person needed.
+- Section title `✅ 🔧 🔍 Needs Check`, no count; rows use ✅ (or `✅📅` when still held by an active future-date / `until` time gate, card master-queue-calendar-emoji: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001354760192), the title links the card page and any Discord link sits at ` · [Chat](…)`, no extra detail
   line. Owner 2026-11-07: https://discord.com/channels/1450000000016777216/1450000000264241152/1450000000515899392
 - `✅ Needs check 🔍` replaced "blocker done; needs a check"; 474f604 renamed the SECTION by mistake: the section
   title stays as above, only rows changed. Owner 2026-11-07 (card mq-check-icons):
@@ -214,13 +214,13 @@ Every row in every section renders through `itemRow` (`src/board/mqrow.ts`):
 ⛔[📅] [<title>](<dash?item=id>) · <wait>[ · [Chat](<discord url>)]
 [em][em]🧭 <stack> · <chip>[ · ⛓️ Blocks <N>] · 🔎 [trace]   (one line when it fits 38 cells, else one line each)
 ```
-- Sorted by transitive unfinished blocked-card count descending (biggest blocker lowest = seen first from the bottom), tie-broken by oldest waiting first then card key (card remove-main-blocker-sort-by-blocked-count, owner 2026-12-16: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001547698176). When a blocked card blocks one or more other unfinished cards, its row shows `⛓️ Blocks <N>`.
-- Blocked jobs wait, they are not finished: own section (card fm-job-cap-ci-wait, owner 2026-11-01). Active blocked cards (`s: "blocked"` not already in `✍️ Needs you`, and `s: "partial"` cards with an active blocked receipt, open blocker, or future time gate) stay visible in `⛔ Blocked` without a 12 h expiry (the 12 h cutoff applies only to finished `done`/`failed` rows); `s: "blocked"` cards without a receipt fall back to their note and timestamp (card fix-masterqueue-dashboard-count-mismatch, owner 2026-12-11: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001472200704). A card whose `blockedBy` cards are done while an active future time gate still holds remains in `⛔ Blocked` (`⛔📅`) rather than `Needs Check`, matching the Dashboard `🔐 Blocked` pill.
+- Sorted by transitive unfinished blocked-card count descending (biggest blocker lowest = seen first from the bottom), tie-broken by oldest waiting first then card key (card remove-main-blocker-sort-by-blocked-count, owner 2026-12-16: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001560281088). When a blocked card blocks one or more other unfinished cards, its row shows `⛓️ Blocks <N>`.
+- Blocked jobs wait, they are not finished: own section (card fm-job-cap-ci-wait, owner 2026-11-01). Active blocked cards (`s: "blocked"` not already in `✍️ Needs you`, and `s: "partial"` cards with an active blocked receipt, open blocker, or future time gate) stay visible in `⛔ Blocked` without a 12 h expiry (the 12 h cutoff applies only to finished `done`/`failed` rows); `s: "blocked"` cards without a receipt fall back to their note and timestamp (card fix-masterqueue-dashboard-count-mismatch, owner 2026-12-11: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001484783616). A card whose `blockedBy` cards are done while an active future time gate still holds remains in `⛔ Blocked` (`⛔📅`) rather than `Needs Check`, matching the Dashboard `🔐 Blocked` pill.
 - Line 3 is ONLY one why-emoji + a ≤4-word chip linked to the blocker; no free-text note (card mq-blocked-compact):
   https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000524288000 (owner msg 1450000000528482304).
   Chips: `⏳ [<blocker card id, 14 chars max>](<its card>)[ +N]` (open blocker cards: the id, not the title, and ⏳,
   not a gear), `🙋 [you](<menu>)` (only with an open owner menu, card ux-owner-row-action; this is the only place a
-  blocked row links its question), `🗃️ parked` (backlog blocker), `📅 [until <MMM D[, YYYY]|HH:MM ET>](<why>)` (active future-date / time-gate hold without an open card/owner/parked blocker; line 1 also shows `⛔📅`, card master-queue-calendar-emoji: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001342177280), `⏳ [CI](<first URL>)`, `🔀 [PR](<PR/MR URL>)`,
+  blocked row links its question), `🗃️ parked` (backlog blocker), `📅 [until <MMM D[, YYYY]|HH:MM ET>](<why>)` (active future-date / time-gate hold without an open card/owner/parked blocker; line 1 also shows `⛔📅`, card master-queue-calendar-emoji: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001354760192), `⏳ [CI](<first URL>)`, `🔀 [PR](<PR/MR URL>)`,
   `🚀 deploy`, `⛔ blocked` (CI/PR unlinked when the receipt and card carry no URL). The longer place text that
   `cardRows` builds (`⛔ <blocker title> …`, `🗃️ parked: <id>`, `⛔ <reason>`, `· ❓ [question]`) never shows: the chip
   always wins. `<first URL>` is the receipt's first link without a sentence's final `.`, `:`, `!`, `?`, quote or
@@ -237,7 +237,7 @@ Every row in every section renders through `itemRow` (`src/board/mqrow.ts`):
 
 ### 8. `⏳ **Queued** (N)`
 Collapsed by default (owner 2026-12-01, card master-queue-show-hide-all:
-https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001262485504):
+https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001266679808):
 ```
 <stack tokens> → [list](<dash?tab=running>)
 ```
@@ -260,30 +260,30 @@ https://discord.com/channels/1450000000016777216/1450000000037748736/14500000012
 
 ### 10. `⚙️ **Running** (N)` (the live board shows the animated gear emoji)
 Collapsed by default (owner 2026-11-22, card discord-queue-collapse:
-https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001048576000):
+https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001052770304):
 ```
 <stack tokens> [· <host tokens>] → [list](<dash?tab=running>)
 ```
 - One summary line by default: stack counts sorted descending by count then name (`<stackEmoji> <stack> <n>`, or `<stack> <n>` without emoji; missing stack = `other`), then non-zero host counts in fixed order (`🖥️ <n> rig`, `⛵ <n> boat`, `💻 <n> mac`, `☁️ <n> vps`, omitted when no row has a host), joined by ` · `, ending with ` → [list](<dash?tab=running>)` when a dashboard URL is set. If stack tokens exceed the single-line safety budget, trailing stack tokens fold to `…` while keeping host counts and the list link.
-- When expanded (owner clicks `▶️ Show all running (N)`, owner 2026-12-01, card master-queue-show-hide-all: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001262485504), ALL running rows render at once (newest at top, oldest at bottom, no `· page P/K` suffix and no `⬅️ Prev` / `Next ➡️` paging on the Master queue), automatically chunked across consecutive Master Queue board messages (`<= 1,900` chars each). Clicking `◀️ Hide running` folds the section back to the 1-line summary cleanly (editing in place when the message count is unchanged, or removing only the bot's own previous board messages when the message count shrinks, never touching non-board Chief messages). Expanded state stays in memory across refreshes and resets to collapsed when running count reaches 0 or after a bot restart.
+- When expanded (owner clicks `▶️ Show all running (N)`, owner 2026-12-01, card master-queue-show-hide-all: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001266679808), ALL running rows render at once (newest at top, oldest at bottom, no `· page P/K` suffix and no `⬅️ Prev` / `Next ➡️` paging on the Master queue), automatically chunked across consecutive Master Queue board messages (`<= 1,900` chars each). Clicking `◀️ Hide running` folds the section back to the 1-line summary cleanly (editing in place when the message count is unchanged, or removing only the bot's own previous board messages when the message count shrinks, never touching non-board Chief messages). Expanded state stays in memory across refreshes and resets to collapsed when running count reaches 0 or after a bot restart.
 ```
 ⚙️[<host>]<maker logo><thinking>[⚡][🐝[<n>]] [<title, cut to fit>](<dash?item=id>) · <age>[ · [Chat](<discord url>)]
 [em][em]🧭 <stack thread or stack name> · 💬 <job place>[ · 🔎 [trace]]
 ```
 - Model maker logo right after the gear (owner 2026-11-22, card provider-logo-emoji):
-  https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001031798784
+  https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001035993088
   App emoji `prov_<maker>` from the job session's live model (newest assistant message, then model_change), by the
   model's maker (antigravity-cli/claude-* = Anthropic). Unknown or no model -> `🤖`. Blocker rows show no logo.
-  Then the thinking level (owner 2026-11-22, https://discord.com/channels/1450000000016777216/1450000000268435456/1450000001040187392):
+  Then the thinking level (owner 2026-11-22, https://discord.com/channels/1450000000016777216/1450000000268435456/1450000001044381696):
   max 🔥, xhigh 🛰️, high 🚀, medium 🔆, low 🔅, minimal ▫️; no auto-router mark; off or no thinking data: no mark
-  (owner 2026-11-22, card board-row-emoji-polish: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001056964608).
+  (owner 2026-11-22, card board-row-emoji-polish: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001061158912).
   Then ⚡ = fast mode (service tier priority/ultrafast for the job's provider, owner 2026-11-22,
-  https://discord.com/channels/1450000000016777216/1450000000268435456/1450000001044381696). The reply tail line uses
+  https://discord.com/channels/1450000000016777216/1450000000268435456/1450000001048576000). The reply tail line uses
   the same marks: `🧩 thinking 🔅 low`.
   Then exactly one `🐝` = live subagents of the working turn, with the count only for 2+ (`🐝3`), no space, no x,
-  absent when none (owner 2026-11-22: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001052770304).
+  absent when none (owner 2026-11-22: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001056964608).
 - Host emoji right after the gear, before the maker logo, one per row (owner 2026-11-22, cards mq-running-where, board-row-emoji-polish):
-  https://discord.com/channels/1450000000016777216/1450000000264241152/1450000001027604480
+  https://discord.com/channels/1450000000016777216/1450000000264241152/1450000001031798784
   `🖥️` = Herdr pane on omarchy-rig (bot runs too), `⛵` = rig pane that runs a live `mc-boat-worker` (Boat.dev
   sandbox), `💻` = omarchy-mac (reserved: no data names a Mac job today, so it never shows), `☁️` = RemoteVPS (bot rows only, so not shown in Running). No live
   data (closed pane, Herdr not reachable, unknown label) -> no emoji; never guessed.
@@ -295,7 +295,7 @@ https://discord.com/channels/1450000000016777216/1450000000037748736/14500000010
   Every stack name is a link (card firstmate-stack-no-jobs, owner 2026-11-26): an archived stack thread links as
   `🧭 [<stack> stack](<thread URL>)`; plain text stays only for a stack that never had a thread. No job row shows the
   `chief` stack: a card with stack `chief` or no stack shows `meta-dev`:
-  https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001145044992
+  https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001149239296
 - Job place in plain words, never raw Herdr ids: `<#channel>`, `💬 a closed channel`, `<tab>`, `terminal tab`,
   `terminal tab (Herdr not reachable)`, `closed tab` (only when Herdr confirms; no 💻 since 2026-11-22: 💻 means the Mac), `💬 no channel recorded`; a
   place longer than 60 characters is cut with `…`. A card `job` list shows its first place. Service (`.service`,
@@ -303,21 +303,21 @@ https://discord.com/channels/1450000000016777216/1450000000037748736/14500000010
   https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000234881024
 - Every row with a card links its title uniformly to the dashboard card page (`?item=<id>`), with any Discord job/source
   URL at ` · [Chat](…)` (owner 2026-12-09, card mq-links-uniform-and-stats-audit:
-  https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001455423488).
+  https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001468006400).
 - NO `💬 now:` line, no state text, no "waiting on owner" callout: a running job is a gear. Owner 2026-11-08:
   https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000566231040 ·
   https://discord.com/channels/1450000000016777216/1450000000264241152/1450000000574619648
 - Trading cards show their id when the title carries money, sizes or accounts (owner 2026-10-30).
-- Each non-empty list section (Queued, Paused, Needs Check, Blocked, Running) ends its own board message so its `▶️ Show all <section> (N)` / `◀️ Hide <section>` toggle attaches directly underneath that section (owner 2026-12-01, card master-queue-collapsible-sections: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001270874112). `⏸️ Pause all` / `▶️ Resume all` and 🤖 Autogrind attach to
+- Each non-empty list section (Queued, Paused, Needs Check, Blocked, Running) ends its own board message so its `▶️ Show all <section> (N)` / `◀️ Hide <section>` toggle attaches directly underneath that section (owner 2026-12-01, card master-queue-collapsible-sections: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001275068416). `⏸️ Pause all` / `▶️ Resume all` and 🤖 Autogrind attach to
   the Running message, so they show directly under Running. The next message opens with a `━━━━━━━━━━━━━━━━━━━━` rule (same
   as the bookends) above the next section (or closing bookend when Needs you is empty). Owner 2026-11-15 (card
-  mq-buttons-below-running): https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000847249408
+  mq-buttons-below-running): https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000851443712
 
 ### 11. Removed: `🚧 **Blockers** (N)`
-- Retired by owner 2026-12-16 (card remove-main-blocker-sort-by-blocked-count: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001547698176). Replaced by sorting `⛔ **Blocked**` by transitive unfinished blocked-card count descending with `⛓️ Blocks <N>`.
+- Retired by owner 2026-12-16 (card remove-main-blocker-sort-by-blocked-count: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001560281088). Replaced by sorting `⛔ **Blocked**` by transitive unfinished blocked-card count descending with `⛓️ Blocks <N>`.
 - Link rules kept for `⛔ **Blocked**` and all sections:
-  - Card titles always open the card page (`?item=<id>`), never a Discord message; Discord links sit at ` · [Chat](…)` (owner 2026-12-09, https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001455423488).
-  - `⏳ CI` links the CI process (card mq-ci-chip-link, owner 2026-11-25: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001086324736).
+  - Card titles always open the card page (`?item=<id>`), never a Discord message; Discord links sit at ` · [Chat](…)` (owner 2026-12-09, https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001468006400).
+  - `⏳ CI` links the CI process (card mq-ci-chip-link, owner 2026-11-25: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001090519040).
   - A parked backlog blocker holds nothing (card mainblocker-backlog: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000478150656).
 
 ### 12. `✍️ **Needs you** (N)` (lowest section)
@@ -345,7 +345,7 @@ https://discord.com/channels/1450000000016777216/1450000000037748736/14500000010
 - A blank line above the foot (owner 2026-10-24).
 - The foot repeats the head's title line with the same updated time, so the top and the bottom both show
   "updated + Dashboard"; last page only (owner 2026-11-14, card mq-stats-reorder:
-  https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000813694976).
+  https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000817889280).
 
 ### Empty board
 ```
@@ -365,11 +365,11 @@ No dashboard URL: no dashboard lines, no `→ [list]` / `→ [running]` links, a
 
 ## Buttons (message ending Running)
 
-- Per-section toggles (owner 2026-12-01, card master-queue-collapsible-sections: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001270874112): every non-empty list section gets its own `▶️ Show all <section> (N)` / `◀️ Hide <section>` button directly underneath that section:
+- Per-section toggles (owner 2026-12-01, card master-queue-collapsible-sections: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001275068416): every non-empty list section gets its own `▶️ Show all <section> (N)` / `◀️ Hide <section>` button directly underneath that section:
   - Queued (`mqqueued:show|hide`), Paused (`mqpaused:show|hide`), Needs Check (`mqcheck:show|hide`), Running (`mqrun:show|hide`), Blocked (`mqblocked:show|hide`) — all collapsed to 1 summary line by default. (Legacy `mqblockers:*` taps on older pre-deploy boards are recognized as stale board taps and cleared cleanly.)
   - Needs you (`mqneeds:show|hide`) — open by default so owner actions stay visible, with a `◀️ Hide needs you` button on the last page.
 - All section toggles are owner-only; clicks on an older moved board return an ephemeral notice. Master queue has no `⬅️ Prev` / `Next ➡️` buttons (`!status` keeps single-message pagination). Max 3 buttons per page (1 Discord ActionRow).
-  https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001262485504
+  https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001266679808
 - `⏸️ Pause all` only while work runs; `▶️ Resume all` while paused (cards discord-pause-all, discord-pause-hide-idle):
   https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000310378496 ·
   https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000373293056
@@ -378,7 +378,7 @@ No dashboard URL: no dashboard lines, no `→ [list]` / `→ [running]` links, a
 ## Names
 
 - Dashboard links use `/chief/` and command names use `mc-`. Owner 2026-12-27:
-  https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001690304512. Shorter links move one page break
+  https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001702887424. Shorter links move one page break
   in the full board.
 
 ## Known gaps (pinned as they render today; each has a follow-up card)

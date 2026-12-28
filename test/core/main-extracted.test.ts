@@ -977,7 +977,7 @@ describe("src/main/pickup-messages.ts & src/main/board-helpers.ts", () => {
   test("stack-board-mq-format: fitBoardSections reserves Stats, Needs you, notices, and Dashboard bookend under 1900 chars with no duplicate overflow", () => {
     const SPIN = "<a:spin_gear:1450000000109051904>";
     const stackRunning = Array.from({ length: 12 }, (_, i) =>
-      `${SPIN}🖥️<:prov_google:1450000001035993088>🚀 [Long Running Job Title ${i + 1}](<https://dash.example/chief/?item=job-${i + 1}>) · ${i + 1}m · [Chat](<https://discord.com/channels/1450000000016777216/15824993105144750${i}>)\n\u2003\u2003↳ 🤖 \`gemini-4-neon\` · 🛠️ \`bash\` (running) · ${i * 10 + 5} steps`,
+      `${SPIN}🖥️<:prov_google:1450000001040187392>🚀 [Long Running Job Title ${i + 1}](<https://dash.example/chief/?item=job-${i + 1}>) · ${i + 1}m · [Chat](<https://discord.com/channels/1450000000016777216/15824993105144750${i}>)\n\u2003\u2003↳ 🤖 \`gemini-4-neon\` · 🛠️ \`bash\` (running) · ${i * 10 + 5} steps`,
     );
     const out = fitBoardSections({
       head: [BOARD_RULE, runningBoardHeader(12, SPIN), BOARD_SUB],

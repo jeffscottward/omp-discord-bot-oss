@@ -574,7 +574,10 @@ with open(D + "/calls.log", "a") as f: f.write(" ".join(a) + "\n")
 def edit(fn):
     with open(D + "/panes.lock", "w") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
-        d = json.load(open(P)); out = fn(d); json.dump(d, open(P, "w")); return out
+        d = json.load(open(P)); out = fn(d)
+        with open(P + ".new", "w") as f: json.dump(d, f)
+        os.replace(P + ".new", P)  # get() reads without the lock: it must never see a half-written file (CI 3441)
+        return out
 def get(pid): return next((p for p in json.load(open(P))["panes"] if p["pane_id"] == pid), None)
 if a[:1] == ["_pane"]:  # simulated pane process: run the command, then the pane closes (like Herdr)
     pid, cmd = a[1], a[2]
@@ -706,7 +709,7 @@ def selftest():
         ap("--wait", "t-stale2", "--wait-s", "20")
         ap("--wait", "t-stale", "--wait-s", "20")
         before = splits()
-        procs = [subprocess.Popen([sys.executable, SELF, "--op", "t-race", "--no-notify", "--", *fake(2, 0, "f")],
+        procs = [subprocess.Popen([sys.executable, SELF, "--op", "t-race", "--no-notify", "--", *fake(6, 0, "f")],
                                   env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(3)]
         codes = sorted(p.wait(timeout=60) for p in procs)
         check("9 three parallel calls: exactly one opens", codes == [0, 3, 3] and splits() == before + 1, (codes, splits() - before))

@@ -1,7 +1,7 @@
 # Task: Vertex statuses batch 5: shell, admin, error pages and the rest show definite states
 Flow: full
 Tags: vertex, ui, status-language
-Card: vertex-status-b5-shell-admin (stack vertex). Follow-up of card vertex-no-unknown-status (owner 2026-11-11: "anything ambiguous in our dashboard should also be unacceptable"). https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000654311424
+Card: vertex-status-b5-shell-admin (stack vertex). Follow-up of card vertex-no-unknown-status (owner 2026-11-11: "anything ambiguous in our dashboard should also be unacceptable"). https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000658505728
 
 ## Rule
 - Every status shows a definite state, the reason, since when, and what happens next.

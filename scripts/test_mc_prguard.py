@@ -46,7 +46,8 @@ class Base(unittest.TestCase):
                     "MC_PRGUARD_OUTCOMES": os.path.join(self.d, "outcomes.jsonl"),
                     "OMP_KIT_ENV": os.path.join(self.d, "kit.env"), "HERDR_PANE_ID": "", "OMP_GATE_RUN": "", "MC_AUTO": "",
                     "MC_PRGUARD": "", "MC_ORPHAN_GITLAB_PROJECTS": "off", "MC_GITLAB_GATED_FILE": "off",
-                    "MC_GITLAB_GATED_REPOS": "", "MC_GITLAB_GATED_API": "off"}
+                    "MC_GITLAB_GATED_REPOS": "", "MC_GITLAB_GATED_API": "off",
+                    "MC_BOT_STATE_DIR": os.path.join(self.d, "bot"), "MC_COORD_BOT_CONFIG": os.path.join(self.d, "bot-config.json")}
         open(self.env["OMP_KIT_ENV"], "w").close()
 
     def set_running(self, jobs):
@@ -456,7 +457,7 @@ class Units(unittest.TestCase):
 class AlertFormat(Base):
     def test_prguard_alert_bullet_links_unowned_escalate_and_recovery(self):
         agents = os.path.join(self.d, "agents.json")
-        json.dump([{"machine": "rig", "paneId": "wB:p42", "channelId": "1450000001245708288", "archived": False}], open(agents, "w"))
+        json.dump([{"machine": "rig", "paneId": "wB:p42", "channelId": "1450000001249902592", "archived": False}], open(agents, "w"))
         self.env["MC_DASHBOARD_URL"] = "https://dash.test/reports/chief/"
         self.env["MC_SPAWN_AGENTS"] = agents
 
@@ -465,7 +466,7 @@ class AlertFormat(Base):
         self.write(items, {REPO: [gh_pr(9991)]})
         out_unowned = self.tick(dry=True)
         self.assertIn("🛡️ **PR guard — unowned PR**", out_unowned)
-        self.assertIn("- 💬 **Job:** <#1450000001245708288>", out_unowned)
+        self.assertIn("- 💬 **Job:** <#1450000001249902592>", out_unowned)
         self.assertIn("- **Card:** ⚓ [Card ↗](<https://dash.test/reports/chief/?item=c-unowned>)", out_unowned)
         self.assertIn(f"- 🔀 **PR:** [PR #9991 ↗](<{U(9991)}>) (conflicts)", out_unowned)
         self.assertNotIn("⚓ item:", out_unowned)
@@ -478,7 +479,7 @@ class AlertFormat(Base):
                   open(self.env["MC_PRGUARD_STATE"], "w"))
         out_esc = self.tick(dry=True)
         self.assertIn("🛡️⚠️ **PR guard — linked cards held**", out_esc)
-        self.assertIn("- 💬 **Job:** <#1450000001245708288>", out_esc)
+        self.assertIn("- 💬 **Job:** <#1450000001249902592>", out_esc)
         self.assertIn("- **Card:** ⚓ [Card ↗](<https://dash.test/reports/chief/?item=c-unowned>)", out_esc)
         self.assertIn(f"- 🔀 **PR:** [PR #9991 ↗](<{U(9991)}>) (conflicts)", out_esc)
 
@@ -486,7 +487,7 @@ class AlertFormat(Base):
         self.write(items, {REPO: []})
         out_rec = self.tick(dry=True)
         self.assertIn("✅ **PR guard — recovered**", out_rec)
-        self.assertIn("- 💬 **Job:** <#1450000001245708288>", out_rec)
+        self.assertIn("- 💬 **Job:** <#1450000001249902592>", out_rec)
         self.assertIn("- **Card:** ⚓ [Card ↗](<https://dash.test/reports/chief/?item=c-unowned>)", out_rec)
         self.assertIn(f"- 🔀 **PR:** [PR #9991 ↗](<{U(9991)}>)", out_rec)
         self.assertNotIn("card c-unowned", out_rec)
@@ -618,7 +619,7 @@ class ConflictAndNoSilentStopper(Base):
 
     def test_infra_overflow_cap_surfaces_infographic_ask_not_silent_hold(self):
         """When Boat setup crashes hit MAX_INFRA_RUNS (5), escalate with infographic + owner ask menu, never silent until."""
-        ask_url = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001275068416"
+        ask_url = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001279262720"
         post_url, calls = self._start_mock_post(
             lambda body, n: (200, {"ok": True, "asks": [{"questions": [{"id": "q1", "url": ask_url}]}]})
         )
@@ -649,9 +650,190 @@ class ConflictAndNoSilentStopper(Base):
         self.assertTrue(ask_posts[0].get("files"))
         self.assertTrue(os.path.isfile(ask_posts[0]["files"][0]))
 
-    def test_real_run_cap_posts_dark_infographic_full_note_and_owner_ask(self):
+    def test_run_cap_menu_of_a_harness_pr_is_a_harness_gate(self):
+        """Card prguard-harness-gate: the same menu for a PR that changes agent rules names the harness gate."""
+        self.test_real_run_cap_posts_dark_infographic_full_note_and_owner_ask(["AGENTS.md"], "harness")
+
+    def test_unlinked_run_cap_menu_is_linked_by_the_next_tick(self):
+        """Card prguard-harness-gate, review round 2: the menu is posted and open, but `mc set waiting` failed. The guard's own open menu
+        must not stop the retry that links it, and the retry posts nothing."""
+        ask_url = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001342177280"
+        cid = "orphan-pr-vertex-research-public-412"
+        os.makedirs(self.env["MC_BOT_STATE_DIR"])
+
+        def bot(body, n):
+            if "```ask" not in body["text"]:
+                return 200, {"ok": True}
+            json.dump({"sets": [{"setId": "s", "card": cid, "messageIds": {"0": ask_url.rsplit("/", 1)[-1]}, "questions": [{"id": "q1", "question": U(412)}]}]},
+                      open(os.path.join(self.env["MC_BOT_STATE_DIR"], "asks.json"), "w"))
+            return 200, {"ok": True, "asks": [{"questions": [{"id": "q1", "url": ask_url}]}]}
+        self.env["MC_PRGUARD_POST_URL"], calls = self._start_mock_post(bot)
+        flag, wrap = os.path.join(self.d, "failed-once"), os.path.join(self.d, "mc-wrap")
+        with open(wrap, "w") as f:
+            f.write(f'#!/bin/sh\nif [ "$1 $3" = "set waiting" ] && [ ! -e {flag} ]; then touch {flag}; exit 1; fi\nexec "{self.env["MC_BIN"]}" "$@"\n')
+        os.chmod(wrap, 0o755)
+        self.env["MC_BIN"] = wrap
+        self.write([{"id": cid, "s": "partial", "area": "vertex", "t": "Finish PR #412", "l": U(412)}], {REPO: [gh_pr(412)]})
+        with open(self.spawnlog, "w") as f:
+            for h in (1, 2, 3):
+                f.write(f"2026-11-2{h} 10:00:00 spawned x: tab wB:t{h} pane wB:p{h} cwd /x card {cid} stack vertex\n")
+        self.tick()
+        self.assertTrue(os.path.exists(flag))
+        self.assertFalse(self.ids()[cid].get("q"))
+        self.tick()
+        c = self.ids()[cid]
+        self.assertEqual((c["s"], c.get("q")), ("waiting", ask_url), self.tick_log())
+        self.assertEqual(len([b for b in calls if "```ask" in b["text"]]), 1)
+
+    def test_no_run_cap_menu_when_an_owner_menu_opened_during_the_tick(self):
+        from unittest import mock
+        key, card = (REPO, "413"), {"id": "c", "s": "partial", "t": "x"}
+        ctx = {"byId": {"c": card}, "mcdir": self.d, "now": time.time(), "mc": "false"}
+        with mock.patch.object(G, "render_runcap_infographic", return_value=("a.svg", "a.png")), mock.patch.object(G, "_post_url", return_value="http://x"), \
+                mock.patch.object(G, "_post_runcap_ask") as post, mock.patch.object(O, "open_menu", return_value={"setId": "s", "card": "c"}):
+            self.assertFalse(G._apply_escalate("c", "3 heal runs", key, {"tier": "conflicts"}, {"url": U(413), "cards": {"c": ["l"]}}, ctx, [card], {}, lambda *_: None))
+        post.assert_not_called()
+
+    def test_owner_card_is_not_reopened_when_a_menu_opened_during_the_tick(self):
+        """Review of 4c91c36a: the card would stay in backlog without a question."""
+        from unittest import mock
+        cid = "orphan-pr-vertex-research-public-414"
+        ctx, pr = {"byId": {cid: {"id": cid, "s": "done"}}, "mcdir": self.d, "now": time.time(), "mc": "false"}, {"tier": "green", "title": "ADR"}
+
+        def run(menu):
+            with mock.patch.object(O, "open_menu", return_value=menu) as seen, mock.patch.object(G, "_mc", return_value=(0, "")) as mc, \
+                    mock.patch.object(O, "owner_ask") as ask:
+                ok = G.apply("reopen-owner", cid, "why", (REPO, "414"), pr, {"url": U(414), "cards": {"src": ["l"]}}, ctx, [], lambda *_: None)
+            self.assertEqual(seen.call_args.args, (REPO, "414", (cid, "src")))
+            return ok, mc.call_count, [c.kwargs["cards"] for c in ask.call_args_list]
+        self.assertEqual(run({"setId": "s", "card": "src"}), (False, 0, []))
+        self.assertEqual(run(None), (True, 1, [("src",)]))
+
+    def test_resume_of_a_conflicting_harness_pr_keeps_the_rule(self):
+        self.write([{"id": "c", "s": "partial", "area": "meta-dev", "t": "x", "l": U(415)}], {REPO: [gh_pr(415)]},
+                   {f"{REPO}#415": {"state": "OPEN", "title": "x", "files": ["AGENTS.md"]}})
+        self.tick()
+        self.assertIn("merge conflicts", self.ids()["c"]["n"])
+        self.assertIn('"gate": "harness"', self.ids()["c"]["n"])
+
+    def test_open_menu_counts_after_a_lifted_hold(self):
+        """The class is computed again after an answered run-cap menu and after an old hold: a menu that is open keeps the PR."""
+        self.env["MC_PRGUARD_POST_URL"], calls = self._start_mock_post(lambda body, n: (200, {"ok": True}))
+        os.makedirs(self.env["MC_BOT_STATE_DIR"])
+        json.dump({"sets": [{"setId": "s1", "card": "c", "questions": [{"id": "q", "question": "Which way?"}]}]},
+                  open(os.path.join(self.env["MC_BOT_STATE_DIR"], "asks.json"), "w"))
+        now = int(time.time() * 1000)
+        old_ask = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001337982976"
+        for answered in (True, False):
+            card = {"id": "c", "s": "partial", "area": "vertex", "t": "x", "l": U(417)}
+            ep = {"since": now - 7200_000, "url": U(417), "card": "c", "escalated": True, "escalatedAt": now - 60_000, "runs": "3", "heldCards": {}}
+            if answered:
+                card.update(queued=now - 1000, n="📨 answered 19:40: Retry heal now")
+                ep.update(askUrl=old_ask, askCard="c")
+            self.write([card], {REPO: [gh_pr(417)]})
+            json.dump({"prs": {f"{REPO}#417": ep}}, open(self.env["MC_PRGUARD_STATE"], "w"))
+            out = self.tick()
+            self.assertIn("lifted run-cap escalation" if answered else "legacy silent run-cap hold", out)
+            self.assertIn("class=question:menu s1 of c ", self.tick_log())
+            self.assertEqual(self.ids()["c"]["s"], "partial")
+        self.assertFalse([b for b in calls if "```ask" in b["text"]])
+
+    def test_open_menu_keeps_cards_that_wait_for_the_done_card_on_hold(self):
+        """Review of 4c91c36a: without a follow-up card, `dep` must not start before the PR of `src` is merged. The hold ends with the menu."""
+        import mc_retarget as R
+        os.makedirs(self.env["MC_BOT_STATE_DIR"])
+        menu = {"setId": "s1", "card": "x", "questions": [{"id": "q", "question": f"Merge {U(418)}?"}]}
+
+        def held(link, menus, prs, late=0):
+            src = {"id": "src", "s": "done", "area": "meta-dev", "t": "x", "doneAt": 1764000000000, "cts": 1764000000000, **({"l": U(418)} if link else {})}
+            self.write([src, {"id": "dep", "s": "blocked", "area": "meta-dev", "t": "y", "blockedBy": ["src"]}], {REPO: prs})
+            self.receipt("src", "done", "Done." if link else f"Done. {U(418)} is still open.", host="rig")
+            json.dump({"sets": menus}, open(os.path.join(self.env["MC_BOT_STATE_DIR"], "asks.json"), "w"))
+            self.tick()
+            self.assertEqual(self.ids()["src"]["s"], "done")
+            return list(R.boat_mr_pending_blockers(list(self.ids().values()), receipt_fn=lambda c: G.receipt_of(self.d, c),
+                                                   now_ms=int((time.time() + late) * 1000)))
+        for link in (True, False):
+            self.assertEqual(held(link, [menu], [gh_pr(418)]), ["src"])
+            self.assertEqual(held(link, [menu], [gh_pr(418)], late=700), ["src"])  # the next tick (600 s) renews it in time
+            self.assertEqual(held(link, [menu], [gh_pr(418)], late=1000), [])  # not renewed: the menu ended, or the PR is merged
+            self.assertEqual(held(link, [menu], []), [])  # merged or closed: an open menu alone holds nothing
+        self.assertEqual(held(True, [{**menu, "questions": [{"id": "q", "question": "Other?"}]}], [gh_pr(418)]), [])
+        self.assertNotIn("boatMrPending", self.ids()["src"])
+        self.write([{"id": "src", "s": "done", "t": "x", "l": U(418)}, {"id": "live", "s": "partial", "t": "x", "l": U(418)}], {REPO: [gh_pr(418)]})
+        json.dump({"sets": [menu]}, open(os.path.join(self.env["MC_BOT_STATE_DIR"], "asks.json"), "w"))
+        self.tick(dry=True)
+        self.assertNotIn("boatMrPending", self.ids()["src"])
+        self.tick()
+        self.assertIn("boatMrPending", self.ids()["src"])
+        self.assertNotIn("boatMrPending", self.ids()["live"])
+
+    def test_hold_survives_a_failed_lookup_and_covers_a_done_followup_card(self):
+        """Review of cfc851ab: one failed PR list must not end the hold; a done follow-up card that is not reopened holds too."""
+        import mc_retarget as R
+        os.makedirs(self.env["MC_BOT_STATE_DIR"])
+        asks = os.path.join(self.env["MC_BOT_STATE_DIR"], "asks.json")
+        menu = {"sets": [{"setId": "s1", "card": "x", "questions": [{"id": "q", "question": f"Merge {U(419)}?"}]}]}
+
+        def tick(cid, prs, age_s=None, asked=True, dry=False):
+            """The mark of the done card after a tick; age_s: the age of its mark before the tick."""
+            now = int(time.time() * 1000)
+            card = {"id": cid, "s": "done", "area": "meta-dev", "t": "x", "l": U(419), "doneAt": 1764000000000}
+            if age_s is not None:
+                card["boatMrPending"] = str(now - age_s * 1000)
+            self.write([card, {"id": "dep", "s": "blocked", "area": "meta-dev", "t": "y", "blockedBy": [cid]}], {REPO: prs})
+            json.dump(menu if asked else {"sets": []}, open(asks, "w"))
+            self.tick(dry=dry)
+            return int(self.ids()[cid].get("boatMrPending") or 0) >= now, list(R.boat_mr_pending_blockers(list(self.ids().values())))
+        fu = O.card_id(REPO, "419")
+        for cid in ("src", fu):
+            self.assertEqual(tick(cid, [gh_pr(419)]), (True, [cid]))
+            self.assertEqual(tick(cid, "error", 600), (True, [cid]))
+            self.assertEqual(tick(cid, "error", 1000), (False, []))  # no hold was on: an unknown PR starts none
+            self.assertEqual(tick(cid, "error"), (False, []))
+            self.assertFalse(tick(cid, "error", 600, asked=False)[0])
+            self.assertFalse(tick(cid, "error", 600, dry=True)[0])
+        logs = []
+        G._hold_dependents([{"id": "src", "s": "done"}, {"id": "live", "s": "partial"}], {"mc": "false"}, logs.append)
+        self.assertEqual(len(logs), 1)
+        self.assertIn("FAILED", logs[0])
+
+    def test_open_menu_owns_the_pr_without_a_question_link(self):
+        """Card prguard-harness-gate, incident MR !375: a tool cleared `q` while the owner menu was open. The card stays the owner's:
+        no restart of the job, no follow-up card, no second question. Without the menu the guard acts as before."""
+        post_url, calls = self._start_mock_post(lambda body, n: (200, {"ok": True}))
+        self.env["MC_ORPHAN_POST_URL"] = post_url
+        third_party = {**gh_pr(375, mergeable="MERGEABLE"), "author": {"login": "someone-else"}}
+        os.makedirs(self.env["MC_BOT_STATE_DIR"])
+        asks = os.path.join(self.env["MC_BOT_STATE_DIR"], "asks.json")
+        for pr in (gh_pr(375, mergeable="MERGEABLE"), third_party):
+            q = {"id": "q", "question": "May the gate accept it?"}
+            by_url = {"setId": "my77lnc4c", "card": None, "questions": [{**q, "question": f"Merge {U(375)}?"}]}
+            for sets, cls in (([{"setId": "my77lnc4c", "card": "gate-card", "questions": [q]}], "question:menu my77lnc4c of gate-card"),
+                              ([by_url], "question:menu my77lnc4c"), ([], "none")):
+                self.write([{"id": "gate-card", "s": "partial", "area": "meta-dev", "t": "Review gate", "l": U(375)}], {REPO: [pr]})
+                os.makedirs(os.path.join(self.d, "tasks"), exist_ok=True)
+                task = os.path.join(self.d, "tasks", "gate-card-task.md")
+                open(task, "w").write("# Task\n\n## Change\n- merge it\n")
+                json.dump({"sets": sets, "closed": []}, open(asks, "w"))
+                json.dump({}, open(self.env["MC_PRGUARD_STATE"], "w"))
+                calls.clear()
+                self.tick()
+                self.assertIn(f"class={cls} ", self.tick_log())
+                asked = [b for b in calls if "```ask" in b["text"]]
+                if sets:
+                    self.assertEqual((asked, list(self.ids()), self.ids()["gate-card"]["s"]), ([], ["gate-card"], "partial"))
+                elif pr is third_party:
+                    self.assertEqual(len(asked), 1)
+                    self.assertIn('"gate": "harness"', asked[0]["text"])  # this fixture has no file list: unsure = gated
+                else:
+                    self.assertEqual(self.ids()["gate-card"]["s"], "planned")
+                    self.assertIn("ask the owner before you merge", self.ids()["gate-card"]["n"])
+                    self.assertIn("ask the owner before you merge", open(task).read())  # a job reads the task file, not the note
+
+    def test_real_run_cap_posts_dark_infographic_full_note_and_owner_ask(self, files_of_pr=("src/auth.ts",), gate="owner-fact"):
         """Hitting real heal run cap posts dark infographic (hashed filename, PNG magic bytes, full >450 char note) + ask menu."""
-        ask_url = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001279262720"
+        ask_url = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001283457024"
         post_url, calls = self._start_mock_post(
             lambda body, n: (200, {"ok": True, "asks": [{"questions": [{"id": "q1", "url": ask_url}]}]})
         )
@@ -664,7 +846,7 @@ class ConflictAndNoSilentStopper(Base):
             {"id": cid, "s": "planned", "area": "meta-dev", "t": "Sync secret drop validation", "n": long_note,
              "l": U(410), "job": "stale-tab-label"},
             {"id": "secondary-card", "s": "partial", "area": "meta-dev", "t": "Secondary link", "l": U(410)},
-        ], {REPO: [gh_pr(410, mergeable="CONFLICTING")]})
+        ], {REPO: [gh_pr(410, mergeable="CONFLICTING")]}, {f"{REPO}#410": {"state": "OPEN", "title": "PR 410", "files": list(files_of_pr)}})
         self.receipt(cid, "failed", "Merge conflict in src/auth.ts requires decision", [U(410)])
         json.dump({"prs": {f"{REPO}#410": {"since": 1, "firstHeal": 1700000000000, "url": U(410)}}},
                   open(self.env["MC_PRGUARD_STATE"], "w"))
@@ -684,7 +866,8 @@ class ConflictAndNoSilentStopper(Base):
         self.assertNotIn("pane", p)
         # Full untruncated card note must appear in ask prose (no 300-char cut).
         self.assertIn("END_MARKER_MUST_NOT_BE_TRUNCATED_410.", p["text"])
-        self.assertIn('"gate": "owner-fact"', p["text"])
+        self.assertIn(f'"gate": "{gate}"', p["text"])
+        self.assertEqual("🚨⚠️" in p["text"], gate == "harness")
         self.assertIn("Resolve & merge (keep both)", p["text"])
         self.assertIn("Close PR as superseded", p["text"])
         self.assertIn("Retry heal now", p["text"])
@@ -717,9 +900,25 @@ class ConflictAndNoSilentStopper(Base):
         self.tick()
         self.assertEqual(len([b for b in calls if b.get("channel") != "omp-alerts"]), 1)
 
+        # Card prguard-harness-gate: a tool clears `q` while the menu is open. That is no answer: the holds and the run cap stay.
+        raw = json.load(open(self.items))
+        for it in raw["items"]:
+            if it["id"] == cid:
+                it.pop("q")
+        json.dump(raw, open(self.items, "w"))
+        os.makedirs(self.env["MC_BOT_STATE_DIR"], exist_ok=True)
+        asks = os.path.join(self.env["MC_BOT_STATE_DIR"], "asks.json")
+        json.dump({"sets": [{"setId": "s", "card": cid, "messageIds": {"0": ask_url.rsplit("/", 1)[-1]}, "questions": [{"id": "q1"}]}]}, open(asks, "w"))
+        self.tick()
+        self.assertTrue(self.ids()["secondary-card"].get("until"))
+        self.assertTrue(json.load(open(self.env["MC_PRGUARD_STATE"]))["prs"][f"{REPO}#410"]["escalated"])
+        json.dump({"sets": []}, open(asks, "w"))  # the menu is gone: now a cleared link counts as before
+        self.tick()
+        self.assertFalse(self.ids()["secondary-card"].get("until"))
+
     def test_run_cap_decided_precedence_over_asks(self):
         """When /post returns BOTH asks and decided (src/main.ts auto-decide), decided takes precedence and retry proceeds."""
-        d_url = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001283457024"
+        d_url = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001287651328"
         post_url, calls = self._start_mock_post(
             lambda body, n: (200, {
                 "ok": True,
@@ -763,7 +962,7 @@ class ConflictAndNoSilentStopper(Base):
 
     def test_run_cap_transient_post_error_retries_without_silent_hold(self):
         """Transient HTTP 502 from /post must NOT silently park the card for 24h; next tick retries and succeeds."""
-        ask_url = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001287651328"
+        ask_url = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001291845632"
         post_url, calls = self._start_mock_post(
             lambda body, n: (502, {"error": "bot restarting"}) if n == 1 else
             (200, {"ok": True, "asks": [{"questions": [{"id": "q1", "url": ask_url}]}]})
@@ -791,7 +990,7 @@ class ConflictAndNoSilentStopper(Base):
 
     def test_owner_answer_dispatches_resolve_close_and_park(self):
         """Answering the run-cap ask menu honors the owner's actual pick: Resolve, Close, or Keep parked."""
-        ask_url = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001291845632"
+        ask_url = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001296039936"
         post_url, _calls = self._start_mock_post(
             lambda body, n: (200, {"ok": True, "asks": [{"questions": [{"id": "q1", "url": ask_url}]}]})
         )
@@ -843,7 +1042,7 @@ class ConflictAndNoSilentStopper(Base):
 
     def test_review_regressions_answered_before_suffix_secondary_unhold_and_park_resume(self):
         """Regression tests for diff-review Blockers 1-3, Majors 4-6, Nit 8-9."""
-        ask_url = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001296039936"
+        ask_url = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001300234240"
         post_url, calls = self._start_mock_post(
             lambda body, n: (200, {"ok": True, "asks": [{"questions": [{"id": "q1", "url": ask_url}]}]})
         )
@@ -939,9 +1138,9 @@ class ConflictAndNoSilentStopper(Base):
 
     def test_review_round2_extract_url_already_answered_inline_fence_and_timestamp_choice(self):
         """Regression tests for Round 2 review findings 1-5 and live legacy silent-hold migration."""
-        prose_url = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001300234240"
-        ans_url = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001304428544"
-        ask_url = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001308622848"
+        prose_url = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001304428544"
+        ans_url = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001308622848"
+        ask_url = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001312817152"
 
         # 1) Blocker 1: _extract_msg_url must ignore prose res["url"] so alreadyAnswered triggers cleanly,
         # and a prose-only response with no asks/stillOpen/alreadyAnswered returns False instead of linking prose as q.
@@ -1061,7 +1260,7 @@ class ConflictAndNoSilentStopper(Base):
 
     def test_legacy_silent_hold_without_ask_url_migrates_immediately_when_post_enabled(self):
         """Pre-existing state.json escalated holds without askUrl lift immediately when /post is enabled."""
-        ask_url = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001312817152"
+        ask_url = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001317011456"
         post_url, calls = self._start_mock_post(
             lambda body, n: (200, {"ok": True, "asks": [{"questions": [{"id": "q1", "url": ask_url}]}]})
         )
@@ -1395,8 +1594,8 @@ class TradingAutostartPrGuard(Base):
     def test_escalation_park_clears_autostart_and_close_stays_separate(self):
         """Diff-review B1 & B2: an owner's Keep parked stays backlog + clears autostart (never falls into close);
         an auto-decided one parks nothing (card autogrind-never-park); auto-decided Close PR enters close branch (never falls into retry); owner-answered Keep parked clears autostart."""
-        d_url = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001317011456"
-        ask_url = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001321205760"
+        d_url = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001321205760"
+        ask_url = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001325400064"
 
         # 1. The owner chose "Keep parked" before, on trading card with autostart=1 -> backlog, autostart cleared, NOT close/planned
         post_park, _ = ConflictAndNoSilentStopper._start_mock_post(
@@ -1496,8 +1695,8 @@ class TradingAutostartPrGuard(Base):
         self.assertTrue(G._pr_has_gated_owner(ent_arm, {"c-clean": clean, "c-arm": prose_arm}, self.d))
         self.assertTrue(G._pr_has_gated_owner(ent_dep, {"c-dep": prose_dep}, self.d))
 
-        d_url = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001325400064"
-        ask_url = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001329594368"
+        d_url = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001329594368"
+        ask_url = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001333788672"
         real_mc = os.path.join(KIT, "mc")
 
         def make_logging_mc(log_path, fail_clear=False):

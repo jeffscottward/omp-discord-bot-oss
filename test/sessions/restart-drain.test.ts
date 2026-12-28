@@ -1106,6 +1106,17 @@ describe("ci-green.sh", () => {
     expect(r.code).toBe(2);
     expect(r.seen.length).toBe(4);
   });
+  test("card ci-one-test-run-per-mr: only an MR pipeline ends the wait after 5 min; a branch pipeline that comes later counts", async () => {
+    const mr = ["success@merge_request_event"];
+    const only = await ci([mr], 3600);
+    expect(only.code).toBe(2);
+    expect(only.seen.length).toBe(31); // 300 s / 10 s, plus the first read
+    expect((await ci([mr, mr, ["pending", ...mr], ["success", ...mr]], 3600)).code).toBe(0);
+    // One read without an answer starts the 5 min again: 2 reads, 1 bad read, 31 reads.
+    expect((await ci([mr, mr, ["success@merge_request_event", "none"], mr], 3600)).seen.length).toBe(34);
+    // No pipeline at all: the full wait, as before.
+    expect((await ci([[]], 3600)).seen.length).toBe(361);
+  });
   test("card safo-review-sha-ci-mr: MR-only pipelines (review line check) never decide the SHA", async () => {
     // The tests failed; a newer MR pipeline passed: still failed (no false green for the restart gate).
     expect((await ci([["success@merge_request_event", "failed"]])).code).toBe(1);
@@ -1114,7 +1125,7 @@ describe("ci-green.sh", () => {
     expect(running.code).toBe(2);
     expect(running.out).toContain("pipeline running");
     // Only an MR pipeline exists: none.
-    expect((await ci([["success@merge_request_event"]])).out).toContain("pipeline none");
+    expect((await ci([["success@merge_request_event"]])).out).toContain("pipeline none (only an MR pipeline)");
     // A branch success next to a failed MR pipeline: green, as before.
     expect((await ci([["failed@merge_request_event", "success"]])).code).toBe(0);
     // Other sources (web, api, schedule) still count.

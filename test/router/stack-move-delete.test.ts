@@ -4,7 +4,7 @@ import { deleteOldStackCopy } from "../../src/channels/mcclean.ts";
 describe("deleteOldStackCopy", () => {
   const MC_ID = "1450000000037748736";
   const SOURCE_THREAD_ID = "1450000000247463936";
-  const OLD_MSG_ID = "1450000001077936128";
+  const OLD_MSG_ID = "1450000001082130432";
 
   test("deletes the old copy in the source stack thread", async () => {
     const calls: string[] = [];

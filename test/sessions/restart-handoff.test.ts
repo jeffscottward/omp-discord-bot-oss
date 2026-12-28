@@ -99,8 +99,8 @@ beforeEach(() => {
   [base, a, b, c] = ["base", "a", "b", "c"].map(commit) as [string, string, string, string];
   mkdirSync(at("bot/current"), { recursive: true });
   writeFileSync(at("bot/current/INSTALLED_FROM"), `${base}\n`);
-  // red-<sha>: CI is red. canceled-<sha>: GitLab canceled the pipeline. rc-<sha>: exit code of safe-restart. A good safe-restart changes the live commit.
-  exe("ci", `echo "$1" >> ${dir}/ci.log\nwhile [ -e ${dir}/hold-ci ]; do sleep 0.02; done\n[ -e "${dir}/red-$1" ] && { echo "CI FAILED at \${1:0:7}: pipeline failed"; exit 1; }\n[ -e "${dir}/canceled-$1" ] && { echo "CI FAILED at \${1:0:7}: pipeline canceled"; exit 1; }\necho "CI GREEN"`);
+  // red-<sha>: CI is red. canceled-<sha>: GitLab canceled the pipeline. mronly-<sha>: only an MR pipeline. rc-<sha>: exit code of safe-restart. A good safe-restart changes the live commit.
+  exe("ci", `echo "$1" >> ${dir}/ci.log\nwhile [ -e ${dir}/hold-ci ]; do sleep 0.02; done\n[ -e "${dir}/red-$1" ] && { echo "CI FAILED at \${1:0:7}: pipeline failed"; exit 1; }\n[ -e "${dir}/canceled-$1" ] && { echo "CI FAILED at \${1:0:7}: pipeline canceled"; exit 1; }\n[ -e "${dir}/mronly-$1" ] && { echo "CI NOT GREEN at \${1:0:7}: pipeline none (only an MR pipeline)"; exit 2; }\necho "CI GREEN"`);
   exe("safe", `echo "$1 $2 card=\${OMP_RESTART_CARD:-} pane=\${OMP_RESTART_PANE:-\${HERDR_PANE_ID:-}}" >> ${dir}/safe.log\nwhile [ -e ${dir}/hold-safe ]; do sleep 0.02; done\nrc=$(cat "${dir}/rc-$1" 2>/dev/null || echo 0)\n[ "$rc" = 0 ] && echo "$1" > ${dir}/bot/current/INSTALLED_FROM\nexit "$rc"`);
   exe("notify", `printf '%s\\n' "$*" >> ${dir}/notes`);
   exe("jobpost", `printf 'card=%s pane=%s %s\\n' "$OMP_RESTART_CARD" "$OMP_RESTART_PANE" "$(tr '\\n' ' ' <<<"$1")" >> ${dir}/jobs`);
@@ -500,6 +500,65 @@ describe("the pipeline was canceled", () => {
     expect(lines("safe.log")).toEqual([`${c} 77 card=job-a pane=pane-job-a`]);
     expect(read("jobs") + read("notes") + read("fixes")).toBe("");
     expect(read("state.json")).toBe("");
+  });
+
+  test("card ci-one-test-run-per-mr: the head of a merged MR has only an MR pipeline: the newest main commit restarts", async () => {
+    writeFileSync(at(`mronly-${a}`), "");
+    const r = await request(a, "job-a", fix()).done();
+    expect(r.code).toBe(0);
+    expect(lines("ci.log")).toEqual([a, c]);
+    expect(lines("safe.log")).toEqual([`${c} 77 card=job-a pane=pane-job-a`]);
+    expect(read("jobs") + read("notes") + read("fixes")).toBe("");
+  });
+
+  test("card ci-one-test-run-per-mr: the head of an MR that is not merged: skipped, and the notice says to merge it", async () => {
+    const sha = unpushed();
+    writeFileSync(at(`mronly-${sha}`), "");
+    git("clone", "-q", "--bare", repo, at("origin.git"));
+    git("remote", "add", "origin", at("origin.git"));
+    expect((await request(sha, "job-x", fix()).done()).code).toBe(6);
+    expect(lines("safe.log")).toEqual([]);
+    expect(read("jobs")).toContain("only an MR pipeline): merge the MR if it is still open, then queue the restart again");
+    expect(read("jobs")).not.toContain("never pushed");
+    expect(read("fixes")).toBe(""); // nothing to fix on main
+  });
+
+  test("card ci-one-test-run-per-mr: an MR head, and origin/main cannot be read: no word of a missing push, no fix card", async () => {
+    const sha = unpushed();
+    writeFileSync(at(`mronly-${sha}`), "");
+    expect((await request(sha, "job-x", fix()).done()).code).toBe(6); // the repo has no remote: each fetch fails
+    expect(lines("safe.log")).toEqual([]);
+    expect(read("jobs")).toContain("origin/main could not be read, so a newer main commit is not known: merge the MR if it is still open");
+    expect(read("jobs")).not.toContain("never pushed");
+    expect(read("fixes")).toBe("");
+  });
+
+  test("card ci-one-test-run-per-mr: merged a moment ago, the checkout does not know it yet: the CI check waits for the main pipeline", async () => {
+    git("clone", "-q", "--bare", repo, at("origin.git"));
+    git("remote", "add", "origin", at("origin.git"));
+    git("update-ref", "refs/remotes/origin/main", b);
+    exe("ci", `echo "$1 $2" >> ${dir}/ci.log\n[ "$2" = 0 ] && { echo "CI NOT GREEN: pipeline none (only an MR pipeline)"; exit 2; }\necho "CI GREEN"`);
+    expect((await request(c, "job-c", fix()).done()).code).toBe(0);
+    expect(lines("ci.log")).toEqual([`${c} 0`, `${c} 3600`]);
+    expect(lines("safe.log")).toEqual([`${c} 77 card=job-c pane=pane-job-c`]);
+  });
+
+  test("card ci-one-test-run-per-mr: the newest main commit has only an MR pipeline: skipped with a fix card, no word of a merge", async () => {
+    writeFileSync(at(`mronly-${c}`), "");
+    git("clone", "-q", "--bare", repo, at("origin.git"));
+    git("remote", "add", "origin", at("origin.git"));
+    expect((await request(c, "job-c", fix()).done()).code).toBe(6);
+    expect(read("jobs")).toContain("GitLab started no pipeline for main");
+    expect(read("jobs")).not.toContain("merge the MR");
+    expect(read("fixes")).toContain(`add restart-fix-${c.slice(0, 7)}`);
+  });
+
+  test("card ci-one-test-run-per-mr: the newer main commit broke the bot before: the notice names both commits", async () => {
+    writeFileSync(at(`mronly-${a}`), "");
+    writeFileSync(at("lock.bad"), `${c}\n`);
+    expect((await request(a, "job-a", fix()).done()).code).toBe(6);
+    expect(lines("safe.log")).toEqual([]);
+    expect(read("jobs")).toContain(`has only an MR pipeline, and the newer main commit is \`${c.slice(0, 7)}\`, and the restart of`);
   });
 
   test("the newer commit is canceled for a third one, which only the remote has: the waiter fetches and follows again", async () => {

@@ -8,10 +8,13 @@ task with the vertex stack repo as `Repo:` and no `Host: rig`, so mc-spawn sent 
 - a task written from a card that needs rig files gets `Host: rig (rig files: ...)`, which mc-spawn keeps on the rig;
   a rig-files-only card also gets `Repo: none (...)` (no stack-default Repo: line) and rig steps;
 - a normal repo card (also one citing a report under ~/Documents) keeps its route to Boat, its Repo: line and steps.
+Section 7 (card autogrind-job-inherits-repo): a card that names no repo starts in the repo of the job that found it.
 """
 import importlib.machinery
 import importlib.util
+import json
 import os
+import subprocess
 import sys
 import tempfile
 
@@ -27,7 +30,7 @@ loader.exec_module(AG)
 
 GH = "git@github.com:owner/vertex-research-public.git"
 KW = dict(repo_remote=GH, off_flag="", env_map={"owner/vertex-research-public": "omp-public"})
-SRC = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001233125376"
+SRC = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001237319680"
 fails = []
 
 
@@ -156,6 +159,24 @@ starts, skipped = AG.pick([gws_nofile], pctx, {"vertex": 2})
 check("pick: started", [c["id"] for c, _ in starts], ["gws-timeout-2"])
 check("pick: rig Claude lane", pctx.get("laneOf", {}).get("gws-timeout-2"), "claude")
 check("pick: boatOk saw the Host line", any("\nHost: rig (rig files: ~/.config/gws/settings.json)" in s for s in seen), True)
+
+# Card autogrind-rig-live-check-routing: only the note says Boat lacks the access. pick() must see that before the task
+# file exists, so the card takes the rig lane, as the written task does.
+lacks = card("vertex-speed-check", "Check the lead speed after the deploy",
+             "Needs the rig service and an admin login, which a Boat job does not have")
+lctx = {**pctx, "repo": None, "byId": {lacks["id"]: lacks}, "lanes": {"vertex": {"boatclaude": 1, "claude": 1}}, "laneOf": {}}
+AG.pick([lacks], lctx, {"vertex": 2})
+check("pick: a note that says Boat lacks access takes the rig lane", lctx["laneOf"].get(lacks["id"]), "claude")
+check("written task: same route", route(written(lacks), lacks)[0], None)
+unit = card("vertex-speed-unit", "Verify the new lead form live after the deploy", "Read MemoryPeak of web-front.service.")
+lctx = {**lctx, "byId": {unit["id"]: unit}, "lanes": {"vertex": {"boatclaude": 1, "claude": 1}}, "laneOf": {}}
+AG.pick([unit], lctx, {"vertex": 2})
+check("pick: a live check whose note names the unit takes the rig lane", lctx["laneOf"].get(unit["id"]), "claude")
+check("written live check: same route", route(written(unit), unit)[0], None)
+plain = card("vertex-speed-plain", "Check the lead speed after the deploy", "Read the chart code")
+lctx = {**lctx, "byId": {plain["id"]: plain}, "lanes": {"vertex": {"boatclaude": 1, "claude": 1}}, "laneOf": {}}
+AG.pick([plain], lctx, {"vertex": 2})
+check("pick: the same card without that note stays on Boat", lctx["laneOf"].get(plain["id"]), "boatclaude")
 
 # 3. A normal vertex code card citing a report under ~/Documents: no Host line, Repo line kept, Boat route.
 code = card("vertex-legend", "Fix the chart legend overlap on the lab page",
@@ -383,6 +404,142 @@ check("chief web deploy card: not skipped by isolate/ro gates", skip(mc_web_depl
 check("non-code chief web sync card: single rig files entry (no duplicate)",
       (AG.card_rig_host(mc_web_noncode) or "").count("rig files:"), 1)
 check("meta-dev card about legacy-sync: no Host", AG.card_rig_host(ls_meta), None)
+
+# 7. Card autogrind-job-inherits-repo (2026-12-28): card menu-park-answer-times was found by a job in omp-discord-bot. It
+# named no repo, so it started in /tmp, and the push broker refused its push. Such a card starts in the repo of its finder.
+GHUB = os.path.realpath(os.path.join(TMP, "Github"))
+for rel in ("tools/some-bot", "tools/other-tool", "tools/dashboard-kit", "trading/some-engine"):
+    subprocess.run(["git", "init", "-q", os.path.join(GHUB, rel)], check=True)
+    subprocess.run(["git", "-C", os.path.join(GHUB, rel), "remote", "add", "origin",
+                    f"git@github.com:acme/{os.path.basename(rel)}.git"], check=True)
+DEEP = os.path.join(GHUB, "tools/deep-tool")
+subprocess.run(["git", "init", "-q", DEEP], check=True)
+subprocess.run(["git", "-C", DEEP, "remote", "add", "origin", "git@gitlab.com:grp/sub/deep-tool.git"], check=True)
+subprocess.run(["git", "init", "-q", os.path.join(TMP, "outside")], check=True)
+BOT, OTHER = os.path.join(GHUB, "tools/some-bot"), os.path.join(GHUB, "tools/other-tool")
+AG.REPO_ROOT, AG.BIN_DIR = GHUB, os.path.join(TMP, "no-bin")
+AG._REPOS = AG._REMOTES = AG._NESTED = AG._COMMANDS = None
+AG.SP.STACKS_FILE = os.path.join(TMP, "no-stacks.json")
+AG.SP.SPAWNED = os.path.join(TMP, "spawned.jsonl")
+ITEMS = []
+AG.SP.card_list = lambda: ITEMS
+REPOLESS = (AG.DEFAULT_REPOLESS_CWD, "repoless")
+
+
+def found(cards=(), spawned=(), text="", stack="infra", n="It misses a park answer on a shared menu.", **kw):
+    """Where a card without a repo starts when the job of card `finder` filed it."""
+    ITEMS[:] = cards
+    with open(AG.SP.SPAWNED, "w", encoding="utf-8") as f:
+        f.writelines(json.dumps({"card": "finder", **r}) + "\n" for r in spawned)
+    return AG.resolve_run_cwd({"id": "child", "t": "Read the park answers per card", "n": n, "foundBy": "finder", **kw}, text, stack)
+
+
+FINDER = {"id": "finder", "repo": BOT}
+check("found-by: the repo field of the finder", found([FINDER]), (BOT, "found-by"))
+check("found-by: the start folder of the finder", found([{"id": "finder"}], [{"cwd": BOT}]), (BOT, "found-by"))
+check("found-by: the finder is in the archive", found([], [{"cwd": BOT}]), (BOT, "found-by"))
+check("found-by: a worktree that is gone", found([], [{"cwd": BOT, "worktree": BOT + "-wt-park-answers"}]), (BOT, "found-by"))
+check("found-by: a cwd in a worktree", found([], [{"cwd": BOT + "-wt-park-answers/scripts"}]), (BOT, "found-by"))
+check("found-by: the field wins over a start", found([FINDER], [{"cwd": OTHER}]), (BOT, "found-by"))
+check("found-by: a broken field falls back to the start", found([{"id": "finder", "repo": TMP + "/gone"}], [{"cwd": BOT}]), (BOT, "found-by"))
+check("found-by: the newest start in a repo", found([], [{"cwd": BOT}, {"cwd": OTHER}, {"cwd": "/tmp"}]), (OTHER, "found-by"))
+check("found-by: a task file with the note", found([FINDER], text="# Task: x\nFlow: full\n\n## Goal\nRead the answers\n"), (BOT, "found-by"))
+# The card itself decides first, and the old start in /tmp stays where the repo of the finder is not known or not meant.
+check("no foundBy: no repo", found([FINDER], foundBy=None), REPOLESS)
+check("foundBy is a pane: no repo", found([FINDER], foundBy="pane:wB:p538"), REPOLESS)
+check("foundBy is the card itself: no repo", found([{"id": "child", "repo": BOT}], foundBy="child"), REPOLESS)
+check("the finder had no repo: no repo", found([{"id": "finder"}], [{"cwd": "/tmp"}]), REPOLESS)
+check("the finder ran outside ~/Github: no repo", found([], [{"cwd": os.path.join(TMP, "outside")}]), REPOLESS)
+check("a start of a different card: no repo", found([], [{"card": "x", "cwd": BOT}]), REPOLESS)
+check("the card names its repo", found([FINDER], n="The bug is in other-tool."), (OTHER, "named"))
+check("the card has a repo field", found([FINDER], repo=OTHER), (OTHER, "card"))
+check("Repo: none", found([FINDER], text="# Task: x\nRepo: none (rig files only)\n"), REPOLESS)
+check("other-repo follow-up", found([FINDER], n="Not fixed on the spot (other-repo): the fix is in the mail tool."), REPOLESS)
+check("the text rules the repo out", found([FINDER], n="The fix is not in some-bot."), REPOLESS)
+OLD_TASK = "# Task: x\nFlow: full\n\n## Context (card note)\nChange the settings.\n"
+for n, text in (("Change the settings. Repo: none.", ""), ("Repo: none. Change the settings.", OLD_TASK),
+                ("📨 answered 12-28: go ⏪ before: Repo: none", OLD_TASK), ("Repo: -\nChange the settings.", OLD_TASK)):
+    check(f"Repo: none in the note: {n}", found([FINDER], n=n, text=text), REPOLESS)
+for n in ("Change it. **Repo:** none (settings only)", "Change it. Repo: **none**", 'Change it. Repo: "none"'):
+    check(f"Repo: none with marks: {n}", found([FINDER], n=n), REPOLESS)
+for n in ("Fix the parser in acme/new-tool.", "acme/new-tool: fix the parser", "Open a PR on `Acme/new-tool`", "acme/new-tool#12 is wrong",
+          "Work in the repo acme/new-tool.", "github.com/else/new-tool needs a fix", "See https://github.com/else/new-tool/pull/3.",
+          "See https://github.com/else/new-tool/blame/main/src/a.ts#L40.", "See https://github.com/acme/new-tool/milestone/3.",
+          "See https://gitlab.com/else/new-tool/-/boards.", "Fix www.github.com/else/new-tool.",
+          "See https://omarchy-rig.x.ts.net:8446/else/new-tool/-/boards.", "See https://gitlab.com/grp/sub/new-tool/-/boards.",
+          "See http://127.0.0.1:8080/else/new-tool/-/boards.", "See http://127.0.0.1:8080/else/new-tool/-/merge_requests/3."):
+    check(f"a repo with no checkout: {n}", found([FINDER], n=n), REPOLESS)
+for n in ("The bug is in src/ask/ask-repeat.ts.", "The work is in scripts/mc-spawn.", "A push/pull check on GitLab fails.",
+          "GitLab CI/CD fails.", "It does not work in dark/light mode.", "The log is /var/log/acme/x.log.",
+          "The cause is not in acme/other-tool.", "The cause is not in github.com/acme/other-tool.",
+          "The cause is not in https://gitlab.com/grp/sub/deep-tool.", "The cause is not in grp/sub/deep-tool.",
+          "Rotate the token at https://github.com/settings/tokens.", "See https://docs.github.com/en/actions.", "Steps in the repo:\n- read the code\n- add a test",
+          "Wrong state in the repo: - the answer is lost", "Tests in the repo: none of them reads a park answer."):
+    check(f"a path, a word pair or a ruled-out repo with a checkout: {n}", found([FINDER], n=n), (BOT, "found-by"))
+check("the title rules the repo out", found([FINDER], t="Fix the park answers, not in some-bot"), REPOLESS)
+check("a ruled-out repo is not replaced by an older start",
+      found([FINDER], [{"cwd": OTHER}], n="The fix is not in some-bot."), REPOLESS)
+PARTIAL = "The dashboard has a wrong label."
+check("a partial word points at a different repo", "dashboard-kit" in AG.repo_choice({"id": "child", "t": "x", "n": PARTIAL}, "", "infra")[1], True)
+check("the repo of the finder is stronger than a partial word", found([FINDER], n=PARTIAL), (BOT, "found-by"))
+check("a trading repo needs its name in the card", found([{"id": "finder", "repo": os.path.join(GHUB, "trading/some-engine")}]), REPOLESS)
+check("a broken Repo: line still asks", found([FINDER], text="Repo: ~/Github/gone/gone\n")[0], None)
+check("a clone URL with no checkout still asks", found([FINDER], n="Clone git@github.com:else/new-tool.git.")[0], None)
+check("a Example Org card still asks", found([FINDER], n="The Example Org page is wrong.")[0], None)
+
+# The brief says that a job without a repo cannot push, and how it gets a start in the right repo.
+child = {"id": "child", "t": "Read the park answers per card", "s": "backlog", "stack": "infra", "foundBy": "kb-refresh", "src": SRC}
+TASK = "# Task: x\nFlow: full\n"
+for how, cwd, words in (("repoless", "/tmp", "every push from this job is refused"), ("found-by", BOT, f"(its `foundBy` field): `{BOT}`")):
+    note = AG.start_folder_note(child, cwd, how, TASK, "infra")
+    with open(AG.write_brief(child, "infra", "t.md", TASK, folder_note=note), encoding="utf-8") as f:
+        text = f.read()
+    check(f"{how}: the brief has the note", words in text and 'Repo: <org>/<repo>" --until' in text, True)
+    check(f"{how}: only a job on the rig sets the field", "`mc field child repo <org>/<repo>`" in text, how == "repoless")
+    check(f"{how}: the note holds no start", skip(child, text), skip(child, text.replace(note, "")))
+    check(f"{how}: the note changes no Boat route", mc_boat.explain_boat_route("auto", None, card=child, task_text=text, **KW),
+          mc_boat.explain_boat_route("auto", None, card=child, task_text=text.replace(note, ""), **KW))
+for how in ("named", "card", "stack", "stack-default", "task"):
+    check(f"{how}: no note", AG.start_folder_note(child, BOT, how, TASK, "infra"), "")
+for name, c, text in (("field", {**child, "repo": "gitlab-rig:owner/ci-config"}, TASK),
+                      ("title", {**child, "t": "Wire the freshness job into some.yml in owner/ci-config"}, TASK),
+                      ("Repo: line", child, TASK + "Repo: gitlab-rig:owner/ci-config\n")):
+    check(f"a rig GitLab repo with no checkout ({name}): repoless", AG.resolve_run_cwd(c, text, "infra"), REPOLESS)
+    check(f"a rig GitLab repo with no checkout ({name}): no note", AG.start_folder_note(c, "/tmp", "repoless", text, "infra"), "")
+
+# A stack with "always": true (Example Org) never asks which repo: `Repo: none` wins over a `repo` field with no checkout. The
+# note then sends the job to the owner, because a new start would end in /tmp again, without end.
+defaults, AG.STACK_REPOS_FILE = AG.STACK_REPOS_FILE, os.path.join(TMP, "always.json")
+with open(AG.STACK_REPOS_FILE, "w", encoding="utf-8") as f:
+    json.dump({"stacks": {"example-org": {"always": True, "code": BOT}}}, f)
+NONE_TASK = TASK + "Repo: none (rig files only)\n"
+for name, c, text, words in (
+        ("no field", child, NONE_TASK, "Run `mc field child repo <org>/<repo>`"),
+        ("field none", {**child, "repo": "none"}, NONE_TASK, "Run `mc field child repo <org>/<repo>`"),
+        ("field with no checkout", {**child, "repo": "someorg/not-here"}, NONE_TASK, "Ask the owner which repo is meant")):
+    check(f"always stack, {name}: repoless", AG.resolve_run_cwd(c, text, "example-org"), REPOLESS)
+    note = AG.start_folder_note(c, "/tmp", "repoless", text, "example-org")
+    check(f"always stack, {name}: the note", words in note, True)
+    check(f"always stack, {name}: a new start only when it can help", "--until" in note, "Ask the owner" not in words)
+gone = TASK + "Repo: ~/Github/gone/gone\nRepo: gitlab-rig:owner/zz-not-cloned\n"
+check("always stack, rig GitLab repo in a second Repo: line: repoless", AG.resolve_run_cwd(child, gone, "example-org"), REPOLESS)
+check("always stack, rig GitLab repo in a second Repo: line: no note", AG.start_folder_note(child, "/tmp", "repoless", gone, "example-org"), "")
+AG.STACK_REPOS_FILE = defaults
+
+# The receipt in the note starts the card again, in the repo it names. A Boat job may write it (it may not set a card field).
+SAID = "Wrong start folder. Repo: acme/other-tool"
+UNTIL = "2026-12-28T01:05:00-05:00"
+check("Boat may write the receipt", mc_boat.validate_bridge_argv(
+    ["receipt", "child", "blocked", SAID, "--until", UNTIL], "child")[0], True)
+stopped = {**child, "foundBy": "finder", "s": "blocked", "n": f"🧾 Receipt blocked (12-28 01:00, pane wC:p1): {SAID}", "until": UNTIL}
+rec = {"card": "child", "result": "blocked", "summary": SAID, "until": UNTIL, "tsMs": 1798437600000}
+check("the receipt starts the card again", AG.pickup_reason(stopped, {"child": rec}, {"child": stopped}, now=1798438200000),
+      "time gate passed")
+ITEMS[:] = [FINDER]
+for text in ("", TASK + "\n## Context (card note)\nIt misses a park answer.\n"):
+    check("the start is in the repo of the receipt", AG.resolve_run_cwd(stopped, text, "infra"), (OTHER, "named"))
+check("the field moves a card with Repo: none", AG.resolve_run_cwd(
+    {**stopped, "repo": "acme/other-tool"}, TASK + "Repo: none (rig files only)\n", "infra"), (OTHER, "card"))
 
 import shutil  # noqa: E402
 shutil.rmtree(TMP, ignore_errors=True)

@@ -43,6 +43,9 @@ export interface AskRelay {
   messageId?: string;
 }
 
+/** See AskSet.relinked. */
+export type Relink = { from: string; to: string };
+
 export interface AskSet {
   setId: string;
   channelId: string;
@@ -110,6 +113,13 @@ export interface AskSet {
   appliedCards?: Record<string, number>;
   /** Card ask-folded-card-moves-on-answer: menu message ids of the sets closed in favor of this one (see AskStore.fold). */
   folded?: string[];
+  /**
+   * Card ask-fold-relinks-cards: card -> the question link a job gave it (`from`) and the message id in this set that the
+   * bot linked instead (`to`). The record counts only while the card links `to` (foldrelink.ts, queued.ts originalLinks).
+   */
+  relinked?: Record<string, Relink>;
+  /** Card ask-fold-relinks-cards: deleted or moved menu message id -> its question; the id is also in `folded`. */
+  dropped?: Record<string, string>;
   /**
    * Owner 2026-11-15 (card fm-asks-never-in-firstmate): a Chief menu posted in the questions channel. Its answer
    * turn runs in Chief (on this message when it still exists), so the session that asked gets the answer.
@@ -415,6 +425,10 @@ export interface ClosedSet {
   appliedCards?: Record<string, number>;
   /** See AskSet.folded. */
   folded?: string[];
+  /** See AskSet.relinked. */
+  relinked?: Record<string, Relink>;
+  /** See AskSet.dropped. */
+  dropped?: Record<string, string>;
   /** Card fm-asks-never-in-firstmate: see AskSet.relay. */
   relay?: AskRelay;
   /** Owner 2026-10-25 (card ask-cancel-button): 🚫 Cancel. Not an answer. */

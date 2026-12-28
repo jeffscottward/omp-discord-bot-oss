@@ -614,7 +614,7 @@ def r20(it, acts, now=None, started_s=0.0):
     bullet = mc_decisions.whole_note(note, iid, version=True) + " → " + mc_decisions.CARD_GATE_QUESTION
     title = str(it.get("t") or "")
     head = f"🔐 Owner gate on card {iid}" + (f" ({title[:80]})" if title else "") + "."
-    # Card fm-menu-real-options (owner 2026-11-29, msg 1450000001220542464): options name the card's own choices, else
+    # Card fm-menu-real-options (owner 2026-11-29, msg 1450000001224736768): options name the card's own choices, else
     # the gate and what a tap does; the question is marked as an owner gate so the bot never auto-decides it.
     kind = _gate_kind(it, note) or "owner-fact"
     block = mc_gates.card_approval_block(it, HERE)

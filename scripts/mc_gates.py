@@ -544,7 +544,7 @@ def close_min(d):
 
 
 def market_hours(now=None):
-    """The owner's market hours (owner 2026-11-16, https://discord.com/channels/1450000000016777216/1450000000868220928/1450000000876609536:
+    """The owner's market hours (owner 2026-11-16, https://discord.com/channels/1450000000016777216/1450000000872415232/1450000000880803840:
     no RemoteVPS restart or deploy in market hours, at least 1 h before the 09:30 open): 08:30 to the close ET (16:00,
     13:00 on early-close days) on an NYSE trading day. Weekends and NYSE holidays have none. No ET clock = market hours
     (fail closed). This is the one meaning of "market hours" and "market closed" in the mc tools."""
@@ -620,7 +620,7 @@ def next_window_open(name="remotevps-deploy", now=None):
 
 
 def until_why(it):
-    """Why the card's `until` hold exists (owner 2026-11-26, https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001140850688:
+    """Why the card's `until` hold exists (owner 2026-11-26, https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001145044992:
     a "clears tomorrow" row must say why): the `untilWhy` field, else the note segment that names the until time,
     without URLs, cut to 160 characters. Empty when nothing says why."""
     # Trading cards show no note text (notes may carry money or sizes).
@@ -832,7 +832,7 @@ def gate_approvable(it):
                 or OWNER_ANSWERED.search(note) or _NO_AUTO.search(note) or owner_said_no(note) or _ERRAND_TEXT.search(title + "\n" + note))
 
 
-# Owner 2026-12-24 (https://discord.com/channels/1450000000016777216/1450000001153433600/1450000001644167168): trading
+# Owner 2026-12-24 (https://discord.com/channels/1450000000016777216/1450000001157627904/1450000001656750080): trading
 # controls are outside card gate-menu-auto-approve and always stay owner asks. The risks an approval may cover ("" =
 # none declared); every other value, also one this list does not know, keeps the menu.
 APPROVAL_RISKS = frozenset({"", *SAFE, *ELEVATED, "kb-build", *APPROVED_RISKS})

@@ -1025,14 +1025,16 @@ def note_asked(it, *urls):
         old = [x for x in it["asked"] if x not in ids] if isinstance(it.get("asked"), list) else []
         it["asked"] = (old + list(dict.fromkeys(ids)))[-ASKED_KEEP:]
 
-def mark_asked(it, key, url):
+def mark_asked(it, key, url, moved=False):
     """Call before the card gets `url` as its q or src: record the links, and in `qAt` the epoch ms of this new link.
-    Autogrind undoes a Release that is older than `qAt`."""
+    Autogrind undoes a Release that is older than `qAt`. `moved`: the bot moved the link of an open question
+    (card ask-fold-relinks-cards), which is no new question: `qAt` stays."""
     if it.get(key) == url:
         return
-    it["qAt"] = int(time.time() * 1000)
-    m = re.search(r"/channels/[^/]+/\d+/(\d+)", str(url or ""))
-    it["qAtMenu"] = m.group(1) if m else ""  # a pick on this very menu can be older than its link
+    if not moved:
+        it["qAt"] = int(time.time() * 1000)
+        m = re.search(r"/channels/[^/]+/\d+/(\d+)", str(url or ""))
+        it["qAtMenu"] = m.group(1) if m else ""  # a pick on this very menu can be older than its link
     note_asked(it, url)
     if key == "q":
         keep_menus(it, it.get("q"), url)
@@ -2110,7 +2112,7 @@ elif cmd == "q" and len(a) == 3:
             if it.get("s") not in OWNER_STATES and not mc_gates.is_owner_errand(it) and not it.get("queued"):
                 it.pop("action", None)
         else:
-            mark_asked(it, "q", a[2])
+            mark_asked(it, "q", a[2], moved=os.environ.get("MC_BY") == "bot:fold-relink")
             it["q"] = a[2]
         tidy(it)
         stamp(it)

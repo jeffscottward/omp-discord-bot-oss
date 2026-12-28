@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """mc-orphanheal: find follow-up work that lost its owner and give it one card (card orphan-followup-pr-heal).
 
-Owner 2026-11-16 (https://discord.com/channels/1450000000016777216/1450000000658505728/1450000000880803840): card
+Owner 2026-11-16 (https://discord.com/channels/1450000000016777216/1450000000662700032/1450000000884998144): card
 vertex-no-unknown-status ended "done" with "follow-up PR #220 open"; its pane closed and the PR sat 3 days. Runs as the
 mc-tick step `orphanheal` (every 10 min). Deterministic, no LLM. Finds:
   (a) cards that are done or partial with no live job and no recent sign of life (mc claim, beat or status) whose
@@ -483,7 +483,9 @@ def main():
             if m:
                 rk = O._repo_key(m.group(1), m.group(2))
                 O.pr_state(rk, m.group(4))
-                u = O.owner_ask(MC_BIN, it["id"], rk, m.group(4), "Its card ended without an owner.", {**os.environ, "MC_BY": "mc-orphanheal"}, log)
+                parent = O._AFTER_CARD_RE.search(str(it.get("t") or ""))
+                u = O.owner_ask(MC_BIN, it["id"], rk, m.group(4), "Its card ended without an owner.", {**os.environ, "MC_BY": "mc-orphanheal"}, log,
+                                cards=[c.get("id") for c in O.owning_cards(items, rk, m.group(4))] + ([parent.group(1)] if parent else []))
                 val = u or O.ASKED.get(it["id"])
                 if val:
                     st["asked"][it["id"]] = val

@@ -133,6 +133,9 @@ def main(argv: list[str]) -> int:
     if argv == ["--scrub-files"]:  # NUL-separated paths on stdin
         scrub_files([p for p in sys.stdin.buffer.read().split(b"\0") if p], os.environ.get("MC_MAC_SCRUB") or "")
         return 0
+    if argv[:1] == ["--scrub-session"]:  # of a killed run (mc_mac_sweep.py)
+        scrub(argv[1], os.environ.get("MC_MAC_SCRUB") or "")
+        return 0
     key, requested, stop_file = argv
     scrub(key, os.environ.get("MC_MAC_SCRUB") or "")
     path = find_session(key)

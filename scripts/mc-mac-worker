@@ -8,7 +8,8 @@ headlessly on omarchy-mac over `ssh -o BatchMode=yes -o StrictHostKeyChecking=ye
 Non-disruption guarantees on omarchy-mac:
 - Never opens GUI apps, Herdr tabs/windows, or touches Hyprland focus/workspaces.
 - Works exclusively inside a temporary directory under `/tmp/mc-mac-worker/<slug>-<pid>`
-  and removes it on exit.
+  and removes it on exit. What a killed job leaves there, the next run, `--check` or `--sweep` removes (mc_mac_sweep.py).
+  mc_mac.check_mac_reachable starts `--sweep` when the Mac has no room for a job, because then no run comes.
 - Runs OMP at low CPU priority (`nice -n 10`).
 - Clones from `ssh://omarchy-rig<rig_repo>` and pushes finished work back to a feature
   branch on `omarchy-rig` (never force-pushes, never pushes directly to `main`).
@@ -28,6 +29,7 @@ from __future__ import annotations
 import argparse
 import base64
 import collections
+import contextlib
 import json
 import os
 import re
@@ -45,6 +47,7 @@ import mc_env  # noqa: E402,F401  (first: it moves the old FM_ names; old-name-o
 import mc_boat  # noqa: E402
 import mc_mac  # noqa: E402
 import mc_mac_report  # noqa: E402
+import mc_mac_sweep  # noqa: E402
 
 MC_BIN = os.environ.get("MC_SPAWN_MC") or shutil.which("mc") or os.path.expanduser("~/.local/bin/mc")
 OPEN_STATES = "backlog,planned,partial,blocked,open,waiting,running"  # same as mc-spawn: every state but done
@@ -56,6 +59,9 @@ BROKER_ADDR = "127.0.0.1:8765"  # omp-procedura-broker.service on the rig
 TUNNEL_PORTS = range(18765, 18965)  # on the Mac: one port for each running job
 TUNNEL_TRIES = 8
 PORT_BUSY = "remote port forwarding failed"  # ssh's own message; it ends before the remote command starts
+MAC_TMP = "/tmp/mc-mac-worker"  # on the Mac: the folders of all jobs
+BOOT_DIR = "/dev/shm"  # on the Mac: for the scripts themselves; it has room when /tmp is full
+SAVED_RE = re.compile(r"^\[mc-mac-worker\] sweep: saved ref=(\S+) card=(\S+)$")  # mc_mac_sweep.save_work
 WORK_RE = re.compile(r"^\[mc-mac-worker\] run-work commits=(\d+) ref=(\S*) kept=(\S*)$", re.M)
 
 
@@ -113,7 +119,10 @@ USE_BROKER = ('if [ -n "$BROKER_TOKEN" ]; then export OMP_AUTH_BROKER_URL="http:
               'export OMP_DAEMON_DIR="$DAEMON_DIR"')
 # OMP's background daemon saves the environment of the helpers it starts (with the token) in its database. So a run has its
 # own daemon folder (a short path: it holds a socket). At the end its processes stop and the folder goes away.
-OWN_DAEMON = """mkdir -p /tmp/mc-mac-worker && DAEMON_DIR="$(mktemp -d /tmp/mc-mac-worker/d.XXXXXX)"
+# The file `owner` in both folders tells mc_mac_sweep.py which job they belong to.
+OWN_DAEMON = """mkdir -p "$WORK_DIR" && DAEMON_DIR="$(mktemp -d @MAC_TMP@/d.XXXXXX)"
+read -r -a OWNER < "/proc/$$/stat"
+echo "$$ ${OWNER[21]} $WORK_DIR" @CARD@ | tee "$WORK_DIR/owner" > "$DAEMON_DIR/owner"
 stop_daemon() {
   local p all sig
   for sig in TERM TERM KILL; do
@@ -124,6 +133,12 @@ stop_daemon() {
   done
   rm -rf "$DAEMON_DIR" 2>/dev/null || true
 }"""
+
+
+def _own_daemon(card: str = "") -> str:
+    return OWN_DAEMON.replace("@MAC_TMP@", shlex.quote(MAC_TMP)).replace("@CARD@", shlex.quote(card or "-"))
+
+
 WATCH_S = 30  # the Mac asks the broker through the tunnel this often; 4 failed tries stop omp
 
 
@@ -210,12 +225,13 @@ REPO_DIR="$WORK_DIR/repo"
 BIN_DIR="$WORK_DIR/bin"
 TASK_FILE="$WORK_DIR/task.md"
 KEEP_WORKDIR=0
-{OWN_DAEMON}
+{_own_daemon(card)}
 cleanup() {{
   stop_daemon
   if [ "$KEEP_WORKDIR" -eq 0 ]; then
     rm -rf "$WORK_DIR" || true
   else
+    touch "$WORK_DIR/kept" || true
     say "WARN: preserving $WORK_DIR on $(hostname) because work could not be committed or pushed"
   fi
 }}
@@ -293,8 +309,9 @@ export GIT_TERMINAL_PROMPT=0
 
 {READ_BROKER}
 cat > "$TASK_FILE"
-{_report_file(q_dir)}
+{_send_file(mc_mac_report, "report.py")}
 say "cloning from {q_remote} into $REPO_DIR..."
+{_sweep_call()}
 git init -q "$REPO_DIR"
 cd "$REPO_DIR"
 git remote add origin {q_remote}
@@ -358,11 +375,41 @@ exit "$OMP_RC"
 """
 
 
-def _report_file(q_dir: str) -> str:
-    """Shell line that writes mc_mac_report.py into the Mac work folder."""
-    with open(mc_mac_report.__file__, "rb") as f:
+def _send_file(module, name: str) -> str:
+    """Shell line that writes the file of `module` into the Mac work folder as `name`."""
+    with open(module.__file__, "rb") as f:
         body = base64.b64encode(f.read()).decode("ascii")
-    return f"printf %s {body} | base64 -d > {q_dir}/report.py"
+    return f'printf %s {body} | base64 -d > "$WORK_DIR/{name}"'
+
+
+def _sweep_run() -> str:
+    return (f'{{ {_send_file(mc_mac_sweep, "sweep.py")} && '
+            f'MC_MAC_SCRUB="$BROKER_TOKEN" timeout 300 python3 "$WORK_DIR/sweep.py" {shlex.quote(MAC_TMP)} < /dev/null; }}')
+
+
+def _sweep_call() -> str:
+    """Shell lines that remove the leftovers of killed jobs. A failure never stops the run."""
+    return _sweep_run() + ' || say "WARN: the sweep of old folders failed"'
+
+
+def build_sweep_script() -> str:
+    """Only the sweep. Its files are not in /tmp, which can be full."""
+    root = shlex.quote(MAC_TMP)
+    return f"""set -uo pipefail
+say() {{ echo "[mc-mac-worker] $*"; }}
+free() {{ df -Ph {root} | awk 'NR==2{{print $4}}'; }}
+{READ_BROKER}
+[ -d {root} ] || {{ say "sweep: no {root} on this host"; exit 0; }}
+WORK_DIR="$(mktemp -d {BOOT_DIR}/mc-mac-sweep.XXXXXX)" || exit 1
+trap 'rm -rf "$WORK_DIR"' EXIT
+export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
+BEFORE="$(free)"
+{_send_file(mc_mac_report, "report.py")}
+{_sweep_run()}
+RC=$?
+say "sweep: exit code $RC; free space in /tmp: $BEFORE before, $(free) after"
+exit "$RC"
+"""
 
 
 def _report_call(work_dir: str, model: str) -> str:
@@ -373,15 +420,16 @@ def _report_call(work_dir: str, model: str) -> str:
 
 def build_check_script(work_dir: str, model: str) -> str:
     """One word from `model` on the Mac, through the same omp call and the same report as a job."""
-    q_dir = shlex.quote(work_dir)
     return f"""set -uo pipefail
-WORK_DIR={q_dir}
-{OWN_DAEMON}
+say() {{ echo "[mc-mac-worker] $*"; }}
+WORK_DIR={shlex.quote(work_dir)}
+{_own_daemon()}
 trap 'stop_daemon; rm -rf "$WORK_DIR"' EXIT
 {READ_BROKER}
 mkdir -p "$WORK_DIR/repo" && cd "$WORK_DIR/repo"
 export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
-{_report_file(q_dir)}
+{_send_file(mc_mac_report, "report.py")}
+{_sweep_call()}
 ( {USE_BROKER}; exec nice -n 10 timeout 120 omp -p --model {shlex.quote(model)} 'Reply with the single word ok. Use no tools.' < /dev/null )
 OMP_RC=$?
 {_report_call(work_dir, model)}
@@ -408,7 +456,7 @@ def _ssh_script(host: str, script: str, stdin_text: str, tunnel_port: int = 0, s
     """Run `script` on the Mac, show its output in the pane, and return (exit code, last 400 lines)."""
     script_b64 = base64.b64encode(script.encode("utf-8")).decode("ascii")
     bootstrap = (
-        "tmp=$(mktemp /tmp/mc-mac-boot.XXXXXX); trap 'rm -f \"$tmp\"' EXIT; "
+        f"tmp=$(mktemp {BOOT_DIR}/mc-mac-boot.XXXXXX); trap 'rm -f \"$tmp\"' EXIT; "
         f"printf %s {shlex.quote(script_b64)} | base64 -d > \"$tmp\"; bash \"$tmp\""
     )
     with tempfile.TemporaryFile() as stdin:
@@ -423,6 +471,10 @@ def _ssh_script(host: str, script: str, stdin_text: str, tunnel_port: int = 0, s
                 if secret:
                     ln = ln.replace(secret, "[broker token]")
                 keep.append(ln)
+                if m := SAVED_RE.match(ln):
+                    _record(mc_mac.MAC_LEDGER, {"tsMs": int(time.time() * 1000), "event": "rescued", "host": host,
+                                                "card": m.group(2), "ref": m.group(1)})
+                    _note(m.group(2), f"[Unfinished work of a killed Mac run is on the rig branch {m.group(1)}]")
                 if not ln.startswith(mc_mac_report.MARKER):
                     print(ln, end="", flush=True)
             return proc.wait(), "".join(keep)
@@ -575,6 +627,17 @@ def _has_receipt(card: str, since_ms: int) -> bool:
         return False
 
 
+def _rescued(args: argparse.Namespace) -> list[str]:
+    """Rig branches with the work of killed runs of this card. Another job can have saved it; the ledger misses it when
+    the connection of that job broke during its sweep."""
+    refs = _git(args.rig_repo, "for-each-ref", "--format=%(refname:lstrip=2)", f"refs/heads/{args.branch}-rescue-*").split()
+    with contextlib.suppress(OSError, ValueError), open(args.ledger, encoding="utf-8") as f:
+        for ln in f:
+            if args.card and '"rescued"' in ln and (r := json.loads(ln)).get("card") == args.card and r.get("ref"):
+                refs.append(r["ref"])
+    return [r for r in dict.fromkeys(refs) if _git(args.rig_repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{r}")]
+
+
 def _resume_task(args: argparse.Namespace, ref: str, kept: str, why: str) -> str:
     """The task file for the rig: the original text plus where the Mac work is."""
     with open(args.task, encoding="utf-8", errors="replace") as f:
@@ -662,13 +725,13 @@ def file_missing_receipt(args: argparse.Namespace, facts: dict, rc: int, t0: int
 
 
 def check(args: argparse.Namespace) -> int:
-    """Print which model a job would use on the Mac now. A model that answers ends the pause of Mac starts; nothing
-    else is written."""
+    """Print which model a job would use on the Mac now. A model that answers ends the pause of Mac starts. Leftovers
+    of killed jobs on the Mac are removed."""
     closed: set[str] = set()
     model = args.model or mc_mac.MAC_BACKUP_MODELS[0]
     while model:
         key = f"check-{os.getpid()}-{int(time.time() * 1000)}"
-        rc, output = _run_remote(args.host, build_check_script(f"/tmp/mc-mac-worker/{key}", model), "")
+        rc, output = _run_remote(args.host, build_check_script(f"{MAC_TMP}/{key}", model), "")
         facts = _run_facts(output, model, rc)
         if rc == 0 and not facts["stop"] and facts["turns"]:
             print(f"[mc-mac-worker] check: a job on {args.host} asks for {model} and uses {facts['model']}")
@@ -680,6 +743,12 @@ def check(args: argparse.Namespace) -> int:
         model = mc_mac.next_model(closed, args.model)
     print(f"[mc-mac-worker] check: no usable model on {args.host}; a job goes back to the rig")
     return 1
+
+
+def sweep(args: argparse.Namespace) -> int:
+    """Only remove the leftovers of killed jobs. No model runs, so there is no tunnel."""
+    token = _broker_token()
+    return _ssh_script(args.host, build_sweep_script(), f"0 {token}\n" if token else "\n", secret=token)[0]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -701,9 +770,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--nice", type=int, default=10)
     ap.add_argument("--ledger", default=mc_mac.MAC_LEDGER)
     ap.add_argument("--check", action="store_true", help="print which model a job would use on the Mac now, then exit")
+    ap.add_argument("--sweep", action="store_true", help="remove what killed jobs left on the Mac, then exit")
     args = ap.parse_args(argv)
     if args.check:
         return check(args)
+    if args.sweep:
+        return sweep(args)
     missing = [f"--{k.replace('_', '-')}" for k in ("rig_repo", "task", "label", "branch") if not getattr(args, k)]
     if missing:
         ap.error(f"required: {', '.join(missing)}")
@@ -735,7 +807,7 @@ def main(argv: list[str] | None = None) -> int:
     worked = False
     try:
         while True:
-            work_dir = f"/tmp/mc-mac-worker/{_slug(args.card or args.label)}-{os.getpid()}-{int(time.time())}"
+            work_dir = f"{MAC_TMP}/{_slug(args.card or args.label)}-{os.getpid()}-{int(time.time())}"
             start_ref, track_ref = prepare_start(args, ref or args.start)
             script = build_remote_script(
                 work_dir=work_dir, rig_host=args.rig_host, rig_repo=args.rig_repo, branch=args.branch,
@@ -743,7 +815,8 @@ def main(argv: list[str] | None = None) -> int:
                 pane=args.pane, resumed=resumed,
             )
             before = _tips(args)
-            rc, output = _run_remote(args.host, script, task_text)
+            rescued = _rescued(args)
+            rc, output = _run_remote(args.host, script, task_text + (mc_mac_sweep.saved_note(rescued) if rescued else ""))
             facts = _run_facts(output, model, rc)
             ref, kept = facts["ref"] or ref, facts["kept"] or kept
             if args.card and _has_receipt(args.card, t0):

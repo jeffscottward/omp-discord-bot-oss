@@ -99,7 +99,7 @@ SAVED_ROOT = f"{HOME}/.local/state/omp-discord/deleted-archive"
 OUT = f"{SAVED_ROOT}/{time.strftime('%Y%m%dT%H%M%S')}"
 HTML_DIR = f"{HOME}/Documents/reports/web/discord-archive"
 ITEMS = f"{HOME}/Documents/reports/web/chief/items.json"
-DEFAULT_AUTH_DROPS_CHANNEL_ID = "1450000001069547520"
+DEFAULT_AUTH_DROPS_CHANNEL_ID = "1450000001073741824"
 DISCORD_EPOCH = 1420070400000
 CAT_IDLE_DAYS = {}  # category id -> idle days of its stack (filled in main from config mirror.stackIdleDays)
 PANE_CATS = set()  # pane mirror categories (filled in main from config); empty = no channel is an empty duplicate
@@ -341,7 +341,7 @@ DROP_REASON = "server full: one of the oldest idle closed-job channels (owner 20
 
 
 def stack_idle_days(mcfg):
-    """Owner 2026-11-15 (card vertex-discord-consolidate, msg 1450000000859832320): finished channels of one stack may
+    """Owner 2026-11-15 (card vertex-discord-consolidate, msg 1450000000864026624): finished channels of one stack may
     go after fewer idle days, so the stack fits in one category. config mirror.stackIdleDays {stack: days} ->
     {category id: days} over mirror.stackCategories. Invalid values (not a number, <= 0) are ignored."""
     out = {}

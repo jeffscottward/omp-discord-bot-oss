@@ -227,14 +227,14 @@ def run_selftest(mod, script_path=None):
         mod.ITEMS, mod.RUNNING, mod.LOG = os.path.join(mcdir, "items.json"), os.path.join(mcdir, "no-running.json"), os.path.join(mcdir, "audit.log")
         d0 = json.load(open(mod.ITEMS))
         d0["items"].append({"id": "cts0", "t": "restored", "s": "done", "cts": 0, "by": "pre-sweep (restored)",
-                            "src": "https://discord.com/channels/1/2/1450000000977272832"})
+                            "src": "https://discord.com/channels/1/2/1450000000981467136"})
         json.dump(d0, open(mod.ITEMS, "w"))
         try:
             mod.main(False, False)
         finally:
             mod.ITEMS, mod.RUNNING, mod.LOG = it0, run0, log0
         c0 = next(i for i in json.load(open(os.path.join(mcdir, "items.json")))["items"] if i["id"] == "cts0")
-        ok(c0.get("cts") == 1765777339930 and c0.get("ctsSrc") == "src" and c0.get("doneAt") == c0["cts"]
+        ok(c0.get("cts") == 1765777339931 and c0.get("ctsSrc") == "src" and c0.get("doneAt") == c0["cts"]
            and c0.get("by") == "pre-sweep (restored)", f"cts 0 -> Discord time of src, by kept: {c0}")
         # Card autogrind-never-park: main() blocks a card that failed twice the same way on a cause card; no menu, no park.
         os.makedirs(os.path.join(mcdir, "receipts"))

@@ -1,6 +1,6 @@
 /**
  * One-time Chief history sweep (owner 2026-11-14, card mc-clean-channel; choice "📦 Archive first, then delete",
- * https://discord.com/channels/1450000000016777216/1450000000763363328/1450000000784334848).
+ * https://discord.com/channels/1450000000016777216/1450000000767557632/1450000000788529152).
  * Pure plan: which old Chief messages stay, which are deleted, and which are first copied to the archive channel.
  * scripts/mc-history-sweep.ts does the Discord calls.
  */
@@ -29,7 +29,7 @@ export type HCtx = {
   present?: Set<string>;
   /** A control whose target is gone (Stop of an ended job, a closed pane). */
   deadControl?: (customId: string, at: number, text: string) => boolean;
-  /** Owner 2026-11-15 (msg 1450000000851443712): Chief keeps only the live Master queue and still-open asks.
+  /** Owner 2026-11-15 (msg 1450000000855638016): Chief keeps only the live Master queue and still-open asks.
    *  Every other message is copied, then deleted, whatever it answers. Needs archive mode. */
   all?: { liveBoard: Set<string>; keepIds: Set<string>; keepAfter: number };
 };

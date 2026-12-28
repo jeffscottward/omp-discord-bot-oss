@@ -237,7 +237,7 @@ decision, and record the new date.
   rename cannot break it); GitLab, other machines and note links keep host, port and path on the new suffix. A
   report missing under reports/web stays as it is and is listed. No cts change, so the Done order stays. A
   host-free -status.md link makes mc-autoclear R1 apply, as for any host-free report link (0 such cards on 11-13).
-- Open item = kept (owner 2026-12-26, msg 1450000001656750080, card idle-ask-skip-open-items): an idle channel that a
+- Open item = kept (owner 2026-12-26, msg 1450000001669332992, card idle-ask-skip-open-items): an idle channel that a
   not-done tracker card matches (channel or thread id, name, pane, tab, card id in its messages) is never offered for
   archive, closed or deleted. The sweep lists it as `kept: open item`. The bot takes such channels out of any
   idle-archive menu before it posts it, and tells the owner which channels stay when he answers an older one.
@@ -425,7 +425,7 @@ Owner: "Whenever you don't want me to approve something and you're asking me to 
 
 ## 🧹 Chief clean channel (owner 2026-11-14, card mc-clean-channel)
 
-- Owner idea: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000734003200 · pick "Also clear Chief's quick answers": https://discord.com/channels/1450000000016777216/1450000000264241152/1450000000738197504 · design `docs/designs/mc-clean-channel.md`.
+- Owner idea: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000738197504 · pick "Also clear Chief's quick answers": https://discord.com/channels/1450000000016777216/1450000000264241152/1450000000742391808 · design `docs/designs/mc-clean-channel.md`.
 - Chief keeps the Master queue, open menus, 🔔 alerts and anything with unknown state. New owner messages are copied completely (all text in parts, files re-uploaded, checked), card `src`/`q` move to the copy, then the original is deleted (`src/mcclean.ts`, `src/copypost.ts`).
 - Routed messages: canonical copy in the stack thread (plus the job channel for an existing job). Messages Chief answers itself: copied with the answer to the 📁 Chief archive thread 30 min after the answer, or when the ✅ follow-up starts (the follow-up links the archive copy).
 - Judge failure (HTTP 402, timeout): the message stays, Chief answers it, one 🔔 notice per outage worded as the action ("🔔 Kept in Chief; answering here (router judge timeout)"). Card router-judge-timeout (owner 2026-11-15): Claude gets 8 s per attempt and one retry after a timeout, the JEV backup runs after it, 12 s hard cap; a single keyword lead (no tie) still routes when both judges fail; 🔄 shows on the owner message while the judge takes over 1.5 s; the `router: →` log line lists each attempt with its latency.

@@ -340,6 +340,39 @@ sys.exit(0)
                 events = [json.loads(line)["event"] for line in lf]
             self.assertEqual(events, ["started", "stopped"])
 
+    def test_task_file_is_written_again_over_ssh(self):
+        """`boat new --file` can fail while Boat restores the disk (card mc-boat-image-old-git-bun)."""
+        worker = _load_script("mc-boat-worker")
+        with tempfile.TemporaryDirectory() as td:
+            task, boat, vm_tmp = os.path.join(td, "t.md"), os.path.join(td, "boat"), os.path.join(td, "vm")
+            os.mkdir(vm_tmp)
+            with open(task, "w", encoding="utf-8") as f:
+                f.write("# Tâsk\n`x` $HOME\n")
+            # Runs the remote script here, with /tmp of the VM in a folder. The first `fail` calls stop with an error.
+            with open(boat, "w", encoding="utf-8") as f:
+                f.write(f"""#!/bin/bash
+echo x >>{td}/calls
+[ "$(wc -l <{td}/calls)" -le "$(cat {td}/fail)" ] && {{ echo box_restoring >&2; exit 1; }}
+exec bash -c "${{6//\\/tmp\\//{vm_tmp}/}}"
+""")
+            os.chmod(boat, 0o755)
+            slept = []
+            with unittest.mock.patch.object(worker.time, "sleep", slept.append):
+                for fail, ok in ((0, True), (2, True), (3, False)):
+                    with self.subTest(fail=fail):
+                        for name in ("calls", "vm/mc-task.md"):
+                            if os.path.exists(os.path.join(td, name)):
+                                os.remove(os.path.join(td, name))
+                        with open(os.path.join(td, "fail"), "w", encoding="utf-8") as f:
+                            f.write(str(fail))
+                        if not ok:
+                            with self.assertRaisesRegex(RuntimeError, "box_restoring"):
+                                worker._ensure_sandbox_task_file(boat, "bx_1", task)
+                            continue
+                        worker._ensure_sandbox_task_file(boat, "bx_1", task)
+                        with open(task, "rb") as a, open(os.path.join(vm_tmp, "mc-task.md"), "rb") as b:
+                            self.assertEqual(a.read(), b.read())
+
     def test_autogrind_launch_passes_boat_flag(self):
         ag = _load_script("mc-autogrind")
         ok, out = ag.launch(
@@ -3051,7 +3084,7 @@ class TestMcBridge(unittest.TestCase):
 
 
 class TestLaneAutoGroupSwitch(unittest.TestCase):
-    """Card lane-auto-group-switch (owner 2026-11-26, msg 1450000001119879168): subscription lanes pause only when
+    """Card lane-auto-group-switch (owner 2026-11-26, msg 1450000001124073472): subscription lanes pause only when
     every account is drained. The Antigravity lane switches quota group by itself; the Boat Claude lane re-reads
     usage and lifts a pause that no exhausted account supports."""
 
@@ -4203,6 +4236,112 @@ class TestBoatRoutingAuditAndReasons(unittest.TestCase):
             ),
             "task needs tailnet-only services",
         )
+
+    # Card autogrind-rig-live-check-routing: the text mc-autogrind wrote for card gr-lead-to-deal-speed-live-2 (2026-12-28).
+    LIVE_TITLE = (
+        "Check PR #231 live on the rig (mc-prwatch closed gr-lead-to-deal-speed-live on merge before the checks ran): "
+        "5 saves that make a deal under 3 s each; first admin chat message after 5 idle hours gets an answer; MemoryPeak of "
+        "example-org-agent-os.service well below 4 GB. Steps: docs/context/how/lead-to-deal/speed.md, section To check after "
+        "the deploy"
+    )
+    LIVE_NOTE = (
+        "Not fixed on the spot (too-large): needs 5 idle hours (the job limit is 4 h), and the rig service and an admin "
+        "login, which a Boat job does not have"
+    )
+
+    @staticmethod
+    def _written(title, note="(no note)", cid="c-1"):
+        return (
+            f"# Task: {title} (card {cid})\nFlow: full\n\n## Goal\n{title}\n\n## Context (card note)\n{note}\n\n## Steps\n"
+            "1. Find the repo.\n2. Do the work in a worktree, with tests.\n\n## Acceptance check\n"
+            "- The card's goal is met and verified (tests or a live check), with evidence.\n"
+        )
+
+    def test_live_check_card_routes_to_rig(self):
+        live = "task is a live check on the rig (rig systemd units)"
+        lacks = "task says Boat lacks the access (rig systemd units or ssh to the rig)"
+        task = self._written(self.LIVE_TITLE, self.LIVE_NOTE, "gr-lead-to-deal-speed-live-2")
+        self.assertEqual(mc_boat.rig_bound_reason(task), live)
+        self.assertEqual(mc_boat.rig_bound_reason("# Auto-started: x (card c)\nFlow: full\n\n---\n" + task), live)
+        # Each sign is enough alone.
+        self.assertEqual(mc_boat.rig_bound_reason(self._written(self.LIVE_TITLE)), live)
+        self.assertEqual(mc_boat.rig_bound_reason(self._written("Check the lead speed", self.LIVE_NOTE)), lacks)
+        self.assertTrue(mc_boat.named_rig_need(live) and mc_boat.named_rig_need(lacks))
+        env, why = mc_boat.explain_boat_route(
+            "auto", None, repo_remote="git@github.com:owner/omp-discord-bot.git", off_flag="", task_text=task
+        )
+        self.assertEqual((env, why), (None, live))
+
+    def test_live_check_titles(self):
+        for title, note in (
+            ("Verify the new lead form live", "Read MemoryPeak of example-org-agent-os.service."),
+            ("example-org-os: verify live that kb-chat.service answers", ""),
+            ("Live check: mail-fetch.timer ran twice", ""),
+            ("After the release of x: check the holds on the rig", ""),
+            ("Run the live check of web-front.service", ""),
+            ("Post-deploy live check of web-front.service", ""),
+            ("Live check web-front.service", ""),
+            ("Live check PR #231", "MemoryPeak of web-front.service"),
+            ("Live check (PR #231): MemoryPeak", "web-front.service"),
+            ("Live check - MemoryPeak", "web-front.service"),
+            ("Live check the new lead form", "MemoryPeak of web-front.service"),
+            ("Live checks: web-front.service and mail-fetch.timer", ""),
+            ("Rerun the live check of web-front.service", ""),
+            ("Measure MemoryPeak of web-front.service live on the rig", ""),
+            ("Test web-front.service live on the rig", ""),
+        ):
+            self.assertIn("live check", mc_boat.rig_bound_reason(self._written(title, note)) or "", title)
+        for title, note in (
+            ("Check the pricing page live", "Open the public page."),  # no unit
+            ("Verify live prices parser", "Change src/auth.service.ts and self.timer."),  # code, not units
+            ("Check the parser (closed by foo-live)", "It runs in kb-chat.service."),  # live only inside a card id
+            ("market-watch-fvg.timer: OnCalendar is rejected by systemd", "Fix it, then verify live."),
+            ("Check the quote budget; widen the live option tickers", "Used by vertex-flow.timer."),
+            ("Measure the quote budget, widen the live option tickers", "Used by vertex-flow.timer."),
+            ("Test coverage for the status panel shown on the rig page", "Change src/Panel.tsx"),
+            ("Test runner: skip specs that only pass on the rig", "Change scripts/x.py"),
+            ("Live check badge: add a tooltip", "src/Badge.tsx shows web-front.service."),
+            ("Verify the site live", "Out of scope: x\nNever restart kb-chat.service"),
+        ):
+            self.assertIsNone(mc_boat.rig_bound_reason(self._written(title, note)), title)
+
+    def test_note_says_boat_lacks_access(self):
+        for note in (
+            self.LIVE_NOTE,
+            "The Boat sandbox has no rig access.",
+            "Boat sandbox cannot reach the rig or the Mac",
+            "install needs RemoteVPS SSH from the rig; this Boat sandbox has no RemoteVPS access",
+            "needs the rig service and an admin login, which Boat jobs do not have",
+            "needs an admin login, which a Boat cloud sandbox does not have",
+            "Needs web-front.service, which a Boat job does not have",
+            "Boat cannot ssh to the rig",
+            "Boat cannot connect to omarchy-rig",
+            "Note that the Boat sandbox does not have example-org-agent-os.service or ssh to omarchy-rig",
+        ):
+            self.assertTrue(mc_boat.boat_lacks_access(note), note)
+            self.assertIn("Boat lacks", mc_boat.rig_bound_reason(self._written("Fix the speed", note)) or "", note)
+            # A boat-only card never uses the rig: the note must not hold it.
+            self.assertIsNone(mc_boat.rig_bound_reason(self._written("Fix the speed", note), boat_only=True), note)
+        for note in (
+            "The note says a Boat job does not have the rig service or an admin login",
+            "Use the tunnel when the Boat sandbox cannot reach the rig",
+            'Error text: "Boat sandbox has no rig access"',
+            "The Boat sandbox cannot reach rig GitLab CI",
+            "The Boat sandbox lacked RemoteVPS SSH access",
+            "Boat has no paid time. The rig takes the job.",
+            "## Change (repo-only; Boat cannot reach rig paths)",
+            "Never assume: Boat cannot reach the rig",
+        ):
+            self.assertIsNone(mc_boat.boat_lacks_access(note), note)
+        # A fix for a Boat limit names the limit in its title and goal; it stays Boat-eligible.
+        self.assertIsNone(mc_boat.rig_bound_reason(self._written("Boat jobs cannot reach the rig tracker: add a proxy")))
+
+    def test_live_check_rules_are_linear(self):
+        t0 = time.process_time()
+        for text in ("rig " * 20000, "boat has no " * 8000, "# Task: " + "check " * 15000, "a-" * 20000, "# T: " + "a b " * 20000,
+                     "# Task: a" + " " * 20000 + "b", "if boat has no rig " * 2000):
+            mc_boat.rig_bound_reason(text)
+        self.assertLess(time.process_time() - t0, 3.0)
 
     def test_tailnet_gitlab_readonly_urls_do_not_force_rig(self):
         base = "https://omarchy-rig.example-tailnet.ts.net:8446/owner/omp-discord-bot"

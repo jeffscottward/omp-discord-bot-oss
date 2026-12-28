@@ -59,7 +59,7 @@ export function needsAskLink(o: { channelId: string; chiefId: string; dm: boolea
 
 /**
  * Owner 2026-11-15 (card fm-asks-never-in-firstmate,
- * https://discord.com/channels/1450000000016777216/1450000000843055104/1450000000851443712): "I don't think that
+ * https://discord.com/channels/1450000000016777216/1450000000847249408/1450000000855638016): "I don't think that
  * there's any situation where like I say something and [Chief] and then like a question pops up in there. It
  * should be routed." A menu aimed at the Chief channel itself (not its threads) goes to the questions channel.
  * Pure.

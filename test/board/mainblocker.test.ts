@@ -193,6 +193,20 @@ describe("main blocker", () => {
     expect(fail.get("gh:o/r:9")).toBeUndefined();
   });
 
+  test("mc-spawn verdict: an entry whose own mc-spawn still sets the card is no 'stack full' blocker (card orphan-pr-omp-discord-bot-366)", () => {
+    // The line is the one drain_queue prints: a changed text there must fail here, not show a false reason on the board.
+    const src = readFileSync(join(import.meta.dir, "../../scripts/mc_spawn_queue.py"), "utf8");
+    const printed = /print\(f"(mc-spawn --drain-queue: \{r\.get\('label'\)\} stays queued: [^"]+)"\)/.exec(src)?.[1];
+    expect(printed).toBeDefined();
+    const drain = parseDrainDry(printed!.replace("{r.get('label')}", "🧪 job waits: (x)"));
+    expect(drain).toEqual({ paused: false, tabCapped: [], maxTabs: 30, willStart: ["🧪 job waits: (x)"], claimWait: [] });
+    const cards: McCard[] = [{ id: "h", t: "Held", s: "planned", stack: "kb" }];
+    const q = (label: string) => [{ id: "r1", card: "h", stack: "kb", label, tsMs: NOW - 2 * 60 * MIN }];
+    const find = (label: string) => findBlockers({ cards, receipts: new Map(), now: NOW, dash: "", spawnQueue: q(label), caps: { kb: 2 }, drain });
+    expect(find("🧪 job waits: (x)")).toEqual([]);
+    expect(find("other job").map((b) => b.name)).toEqual(["kb stack full, max 2 jobs"]); // control: a real full stack still shows
+  });
+
   test("mc-spawn verdict: tab cap names the blocker and absorbs the mc-tabcap-<ws> card; jobs it would start wait for nothing", () => {
     const out = [
       "DRY CI wait vertex-agent-viewer: PR #222 pending (13 of 16 checks not finished)",

@@ -1,6 +1,6 @@
 /**
  * Card ux-one-menu-per-card (owner 2026-11-12, UX audit fix Q:
- * https://discord.com/channels/1450000000016777216/1450000000666894336/1450000000671088640): "No second copy of the
+ * https://discord.com/channels/1450000000016777216/1450000000671088640/1450000000675282944): "No second copy of the
  * same card's menu in the stack thread and the job channel."
  *
  * The audit's cross-channel copies (income-sleeve-build: stack thread then job channel 1 min apart, 11-11;

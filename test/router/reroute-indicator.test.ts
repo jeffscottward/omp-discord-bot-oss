@@ -696,7 +696,7 @@ describe("reconcileStaleRouteNotes startup reconciliation", () => {
     const h = makeHarness();
     const trading = h.router.stack("trading")!;
 
-    // 1. Deleted owner (like historical 1450000001023410176)
+    // 1. Deleted owner (like historical 1450000001027604480)
     h.cleaner.track({ id: "note-del", kind: "route-note", channelId: "MC", stack: trading.name, copyId: "c-del", copyUrl: messageLink("G", "T1", "c-del"), at: 100 });
     h.cleaner.track({ id: "owner-del", kind: "owner-routed", channelId: "MC", stack: "infra", copyId: "c-del-2", copyUrl: messageLink("G", "T2", "c-del-2"), state: "deleted", at: 101 });
 

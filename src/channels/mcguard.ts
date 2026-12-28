@@ -1,6 +1,6 @@
 /**
  * Card fm-no-deletes-all (owner 2026-11-22,
- * https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001019215872): "No more deleting at
+ * https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001023410176): "No more deleting at
  * Chief. Keep all of them." One guard for every bot path: the REST layer refuses each message DELETE and
  * bulk-delete in the Chief channel. Only the bot's own board pages (master queue, Needs you, queue board) may
  * still replace themselves; that code runs inside boardDelete(). Other channels are unchanged.

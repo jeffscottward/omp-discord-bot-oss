@@ -337,9 +337,12 @@ regate_if_moved() {
 }
 # GitLab cancels the waiting pipeline of a main commit when a newer one is pushed (card restart-fix-e859253). The older
 # commit then never gets a green pipeline, although nothing is wrong with it: go on with the newest main commit, which
-# contains it and gets its own CI check. Returns when there is no newer main commit (canceled by hand) or for a branch
-# commit. $BAD_FILE holds the commits that broke the bot (rolled back, or down); a follow never installs one of them again.
+# contains it and gets its own CI check. The head of a merged MR can have an MR pipeline only (card
+# ci-one-test-run-per-mr); the same step goes on with main there. Returns when there is no newer main commit (canceled by
+# hand) or for a branch commit. $BAD_FILE holds the commits that broke the bot (rolled back, or down); a follow never
+# installs one of them again.
 BAD_FILE="$LOCK.bad"
+MR_ONLY="pipeline none (only an MR pipeline)" # text of ci-green.sh
 note_result() { # $1 = exit code of safe-restart.sh for $GATED; a good restart clears each bad commit that it contains
   local sha keep=""
   if [ "$1" = 0 ]; then
@@ -350,24 +353,33 @@ note_result() { # $1 = exit code of safe-restart.sh for $GATED; a good restart c
     grep -qxF "$GATED" "$BAD_FILE" 2>/dev/null || echo "$GATED" >>"$BAD_FILE"
   fi
 }
-follow_main_if_canceled() {
-  local now i fetched=0
-  [[ "$why" == *"pipeline canceled" ]] || return 0
+fetch_main() {
+  local i
   for i in 1 2 3; do
     [ "$i" = 1 ] || $SLEEP 5 9>&-
-    timeout 30 git -C "$GIT_REPO" fetch -q origin main </dev/null >/dev/null 2>&1 9>&- && { fetched=1; break; }
+    timeout 30 git -C "$GIT_REPO" fetch -q origin main </dev/null >/dev/null 2>&1 9>&- && return 0
   done
+  return 1
+}
+follow_main_if_no_own_result() {
+  local now fetched=0 told
+  case "$why" in
+    *"pipeline canceled") told="GitLab canceled the pipeline of \`${GATED:0:7}\` for the newer" ;;
+    *"$MR_ONLY") told="\`${GATED:0:7}\` has only an MR pipeline, and the newer main commit is" ;;
+    *) return 0 ;;
+  esac
+  fetch_main && fetched=1
   now="$(git -C "$GIT_REPO" rev-parse --verify --quiet "$MAINREF^{commit}")" || now="$GATED"
   if [ "$now" = "$GATED" ] || ! in_commit "$GATED" "$now"; then
     [ "$fetched" = 1 ] || why="$why; origin/main could not be read, so a newer main commit is not known"
     return 0
   fi
   if grep -qxF "$now" "$BAD_FILE" 2>/dev/null; then
-    echo "the pipeline of ${GATED:0:7} was canceled for ${now:0:7}, and that commit broke the bot before; not trying it again"
-    notify "⚠️ **Restart skipped:** GitLab canceled the pipeline of \`${GATED:0:7}\` for the newer \`${now:0:7}\`, and the restart of \`${now:0:7}\` failed before, so it does not run again. The next good restart of main includes your commit."
+    echo "${GATED:0:7} has no CI result of its own (${why##*: }), and the newer main commit ${now:0:7} broke the bot before; not trying it again"
+    notify "⚠️ **Restart skipped:** $told \`${now:0:7}\`, and the restart of \`${now:0:7}\` failed before, so it does not run again. The next good restart of main includes your commit."
     finish 6
   fi
-  echo "the pipeline of ${GATED:0:7} was canceled for a newer main commit; going on with ${now:0:7}, which contains it"
+  echo "${GATED:0:7} has no CI result of its own (${why##*: }); going on with the newer main commit ${now:0:7}, which contains it"
   exec env -u OMP_RESTART_HEAD "$SELF_PATH" "$now" ${2:+"$2"}
 }
 opened=()
@@ -444,8 +456,12 @@ if [ "$anc_rc" -eq 1 ]; then
     state ci "GitLab CI for \`${GATED:0:7}\` running" "$(( $(date +%s) + CI_WAIT ))"
     ci_rc=0
     ci="$(ci_cmd "$GATED" "$CI_WAIT" 2>&1)" || ci_rc=$?
+  elif [ "$ci_rc" -ne 0 ] && [[ "$probe_why" == *"$MR_ONLY" ]] && fetch_main && in_commit "$GATED" "$MAINREF"; then
+    anc_rc=0 # merged a moment ago: the local origin/main was old
+    ci_rc=0
   fi
-else
+fi
+if [ "$anc_rc" -ne 1 ]; then
   state ci "GitLab CI for \`${GATED:0:7}\` running" "$(( $(date +%s) + CI_WAIT ))"
   ci="$(ci_cmd "$GATED" "$CI_WAIT" 2>&1)" || ci_rc=$?
 fi
@@ -453,12 +469,21 @@ if [ "$ci_rc" -ne 0 ]; then
   echo "$ci"
   regate_if_moved "CI for the old commit did not pass" "$@"
   why="$(tail -n 1 <<<"$ci")"
-  follow_main_if_canceled "$@"
-  if [[ "$why" == *"pipeline none"* ]]; then
+  follow_main_if_no_own_result "$@"
+  mr_open=0
+  if [[ "$why" == *"$MR_ONLY"* ]]; then
+    if in_commit "$GATED" "$MAINREF"; then
+      why="$why: the commit is on main, but GitLab started no pipeline for main"
+    else
+      why="$why: merge the MR if it is still open, then queue the restart again"
+      mr_open=1 # nothing to fix on main
+    fi
+  elif [[ "$why" == *"pipeline none"* ]]; then
     git -C "$GIT_REPO" merge-base --is-ancestor "$GATED" "$MAINREF" 2>/dev/null
     [ $? -eq 1 ] && why="$why; \`${GATED:0:7}\` is not on origin/main (never pushed to GitLab, so no pipeline ran): push main, then queue the restart again"
   fi
-  fix="$(open_fix "no green GitLab pipeline: $why")"
+  fix=""
+  [ "$mr_open" = 1 ] || fix="$(open_fix "no green GitLab pipeline: $why")"
   if [ -n "$fix" ]; then keep_state=1; state fix "no green CI at \`${GATED:0:7}\`" "" "$fix"; fi
   notify "⚠️ **Restart skipped:** no green GitLab pipeline for \`${GATED:0:7}\`, so the bot keeps its current code. $why. $(fix_words "$fix")"
   finish 6

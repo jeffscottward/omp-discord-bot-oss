@@ -5,6 +5,9 @@ from unittest import mock
 
 KIT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "kit", "bin")
 sys.path.insert(0, KIT)
+# Card prguard-harness-gate: no test reads the live ask record of the bot or a live PR (a set MC_PRGUARD_GH turns the PR reads off).
+os.environ["MC_BOT_STATE_DIR"] = tempfile.mkdtemp(prefix="orphans-bot-state-")
+os.environ["MC_PRGUARD_GH"] = os.devnull
 import mc_orphans as O  # noqa: E402
 
 PR220 = {  # the incident receipt (vertex-no-unknown-status, 2026-11-13), shortened
@@ -1670,6 +1673,7 @@ class UxAuditQOwnerAskTests(unittest.TestCase):
                 rc = (mc_rc or {}).get(cmd[1], 0)
                 return subprocess.CompletedProcess(cmd, rc, "", "")
             with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps(payload).encode())), \
+                 mock.patch.object(O.mc_steps, "open_menus", return_value=[]), mock.patch.object(O.mc_pr_harness, "reason", return_value=""), \
                  mock.patch.object(O.subprocess, "run", side_effect=fake_sub):
                 url = O.owner_ask("mc", cid, "owner/omp-discord-bot", 273, "Proposal PR", env, log=lambda *a: None)
             return url, mc_calls
@@ -1734,6 +1738,7 @@ class UxAuditQOwnerAskTests(unittest.TestCase):
             return subprocess.CompletedProcess(cmd, 0, "", "")
         to_payload = {"asks": [{"questions": [{"id": O._proposal_qid("orphan-timeout"), "url": "https://discord.com/channels/1/2/302"}]}]}
         with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps(to_payload).encode())), \
+             mock.patch.object(O.mc_steps, "open_menus", return_value=[]), mock.patch.object(O.mc_pr_harness, "reason", return_value=""), \
              mock.patch.object(O.subprocess, "run", side_effect=fake_sub_timeout):
             u7 = O.owner_ask("mc", "orphan-timeout", "owner/omp-discord-bot", 273, "Proposal PR", env, log=lambda *a: None)
         self.assertIsNone(u7)
@@ -1769,7 +1774,7 @@ class UxAuditQOwnerAskTests(unittest.TestCase):
 
             H.O.ASKED.clear()
             ask_calls = []
-            def fake_owner_ask(mc_bin, cid, rk, num, why, env, log=print):
+            def fake_owner_ask(mc_bin, cid, rk, num, why, env, log=print, cards=()):
                 ask_calls.append(cid)
                 H.O.ASKED[cid] = "already-answered" if num == "273" else "decided"
                 return None
@@ -1793,6 +1798,321 @@ class UxAuditQOwnerAskTests(unittest.TestCase):
                 H.O.ASKED.clear()
                 H.main()
             self.assertEqual(ask_calls, ["orphan-pr-omp-discord-bot-273", "orphan-pr-omp-discord-bot-274"])
+
+
+class HarnessGateTests(unittest.TestCase):
+    """Card prguard-harness-gate: a PR that changes the harness is never auto-decided, and an open owner menu gets no second question.
+    Incident 2026-12-28: MR !375 (review gate) was auto-decided "Merge the PR" while the owner menu my77lnc4c was open."""
+
+    BOT = "gitlab:owner/omp-discord-bot"
+    APP = "owner/shop-app"
+    GUILD = "1450000000016777216"
+    ORDINARY = {"title": "Cart: show the tax", "body": "Adds a tax line. Tests are green.", "branch": "ws/cart-tax", "labels": [],
+                "files": ["src/cart.ts", "test/cart.test.ts"]}
+
+    def setUp(self):
+        from unittest import mock
+        self.d = tempfile.mkdtemp(prefix="harness-gate-")
+        self.config = os.path.join(self.d, "config.json")
+        with open(self.config, "w") as f:
+            json.dump({"guildId": self.GUILD}, f)
+        self.fx = os.path.join(self.d, "gh.json")
+        env = mock.patch.dict(os.environ, {"MC_BOT_STATE_DIR": self.d, "MC_ORPHAN_GH": self.fx, "MC_ITEMS": os.path.join(self.d, "items.json"),
+                                           "MC_ORPHAN_POST_URL": "http://127.0.0.1:1/post"})
+        env.start()
+        self.addCleanup(env.stop)
+        import mc_coord
+        cfg = mock.patch.object(mc_coord, "BOT_CONFIG", self.config)
+        cfg.start()
+        self.addCleanup(cfg.stop)
+        self.addCleanup(O.ASKED.clear)
+        self.addCleanup(O.TITLES.clear)
+
+    def menus(self, *sets, **kw):
+        with open(os.path.join(self.d, "asks.json"), "w") as f:
+            json.dump({"sets": list(sets), "closed": kw.get("closed", [])}, f)
+
+    def menu(self, card, text="May the gate accept it?", **kw):
+        return {"setId": "my77lnc4c", "channelId": "1450000001707081728", "status": "open", "card": card, "answers": {},
+                "messageIds": {"0": "1450000001711276032"}, "questions": [{"id": "q", "question": text, "options": ["Accept", "Close it"]}], **kw}
+
+    def run_with_fakes(self, fn):
+        """(result, posted bodies, mc calls) of fn() with a fake bot and a fake mc."""
+        import io
+        from unittest import mock
+        posts, calls = [], []
+
+        def fake_open(req, timeout=0):
+            body = json.loads(req.data)
+            posts.append(body)
+            qid = json.loads(body["text"][len("```ask\n"):-len("\n```")])["questions"][0]["id"]
+            return io.BytesIO(json.dumps({"asks": [{"questions": [{"id": qid, "url": f"https://discord.com/channels/{self.GUILD}/1/2"}]}]}).encode())
+
+        def fake_run(cmd, **kw):
+            calls.append(cmd[1:])
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        with mock.patch("urllib.request.urlopen", side_effect=fake_open), mock.patch.object(O.subprocess, "run", side_effect=fake_run):
+            res = fn()
+        return res, posts, calls
+
+    def ask(self, repo, num, facts, cards=()):
+        with open(self.fx, "w") as f:
+            json.dump({f"{repo}#{num}": facts} if facts else {}, f)
+        O.TITLES[f"{repo}#{num}"] = (facts or {}).get("title") or ""
+        return self.run_with_fakes(lambda: O.owner_ask("mc", O.card_id(repo, num), repo, num, "Its card ended.", {}, lambda *a: None, cards=cards))
+
+    def question(self, posts):
+        self.assertEqual(len(posts), 1, posts)
+        return json.loads(posts[0]["text"][len("```ask\n"):-len("\n```")])["questions"][0]
+
+    def test_review_gate_pr_gets_a_gated_question(self):
+        self.menus()
+        facts = {"title": "Review gate: accept the MR merge of the reviewed head when it changes no file", "body": "", "branch": "ws/x", "labels": [],
+                 "files": ["docs/review-gate-same-tree-merge/plan.md", "scripts/mc_review.py"]}
+        url, posts, calls = self.ask(self.BOT, "375", facts)
+        q = self.question(posts)
+        self.assertEqual(q["gate"], "harness")
+        self.assertTrue(q["question"].startswith("🚨⚠️"), q["question"])
+        self.assertIn("scripts/mc_review.py", q["question"])
+        self.assertIn("merge_requests/375", q["question"])
+        self.assertTrue(url)
+        self.assertEqual([c[0] for c in calls], ["q", "set"])
+
+    def test_unreadable_pr_gets_a_gated_question(self):
+        self.menus()
+        for facts in (None, {"title": "x", "files": []}):
+            _u, posts, _c = self.ask(self.APP, "8", facts)
+            q = self.question(posts)
+            self.assertEqual(q["gate"], "harness")
+            self.assertTrue(q["question"].startswith("🚨⚠️"))
+
+    def test_ordinary_pr_question_is_unchanged(self):
+        self.menus(self.menu("some-other-card"), closed=[self.menu("src")])  # neither an open menu of another card nor a closed one counts
+        url, posts, calls = self.ask(self.APP, "7", self.ORDINARY, cards=("src",))
+        cid = O.card_id(self.APP, "7")
+        want = {"id": O._proposal_qid(cid),
+                "question": "🧩 PR #7 (owner/shop-app): Cart: show the tax is open with no job. Its card ended. It proposes a change, so only "
+                            "you can decide. Pick one: should I merge it, close it, or leave it open?\nhttps://github.com/owner/shop-app/pull/7",
+                "options": [{"label": "Merge the PR", "description": "Pick this if you want the change. I will rebase it, get CI green and merge it."},
+                            {"label": "Close the PR", "description": "Pick this if you do not want the change. I will close it with a short reason."},
+                            {"label": "Leave it open", "description": "Pick this to decide later. I do nothing and do not ask again."},
+                            "✏️ Other (type or dictate a reply)"], "recommended": 0, "multi": False}
+        self.assertEqual(posts, [{"card": cid, "channel": "1450000000037748736",
+                                  "text": "```ask\n" + json.dumps({"questions": [want]}, ensure_ascii=False) + "\n```"}])
+        self.assertEqual(calls[0], ["q", cid, url])
+
+    def test_long_text_never_cuts_the_pr_link(self):
+        self.menus()
+        _u, posts, _c = self.ask(self.APP, "7", {**self.ORDINARY, "title": "x" * 3000})
+        text = self.question(posts)["question"]
+        self.assertLessEqual(len(text), 1500)
+        self.assertTrue(text.endswith("\nhttps://github.com/owner/shop-app/pull/7"))
+
+    def test_job_for_a_harness_pr_asks_before_the_merge(self):
+        """A PR of a known author gets a job, not a question: the task tells the job to ask the owner before the merge."""
+        self.menus()
+        for files, harness in ((["AGENTS.md"], True), (["src/cart.ts"], False)):
+            with open(self.fx, "w") as f:
+                json.dump({f"{self.APP}#7": {**self.ORDINARY, "files": files}}, f)
+            (cid, new), posts, _c = self.run_with_fakes(lambda: O.ensure_card(
+                "mc", [], self.APP, "7", "src", "shop", "why.", os.path.join(self.d, "tasks"), log=lambda *a: None, inherit_autostart=False))
+            self.assertEqual((new, posts), (True, []))
+            with open(os.path.join(self.d, "tasks", cid + "-task.md")) as f:
+                text = f.read()
+            self.assertEqual("ask the owner before you merge" in text, harness, files)
+            # The menu of the job itself needs the gate: the auto-decider reads the menu, not this card.
+            self.assertEqual('"gate": "harness"' in text, harness, files)
+            self.assertEqual("ask the owner before you merge" in _c[0][-1], harness, _c[0])  # the note of `mc add`, before the task file
+
+    def test_pr_is_read_before_the_card_exists(self):
+        """A kill during a slow read leaves no planned card without the rule."""
+        self.menus()
+
+        def slow(*_a):
+            raise KeyboardInterrupt
+        with mock.patch.object(O.mc_pr_harness, "reason", side_effect=slow):
+            def make():
+                with self.assertRaises(KeyboardInterrupt):
+                    O.ensure_card("mc", [], self.APP, "7", "src", "shop", "why.", os.path.join(self.d, "tasks"), log=lambda *a: None)
+            self.assertEqual(self.run_with_fakes(make), (None, [], []))
+
+    def test_the_rule_is_no_refusal_and_no_hold(self):
+        """The bot tools read notes: the rule must not look like the owner's no (`owner-no` stays on a card for good), and it must not hold the job."""
+        import mc_gates
+        rule = O.mc_pr_harness.job_rule("it changes `AGENTS.md`")
+        self.assertFalse(mc_gates.owner_said_no(rule))
+        it = {"id": "orphan-pr-shop-app-7", "s": "planned", "t": "Finish PR #7 (shop-app): left open after card src ended", "n": rule, "area": "meta-dev",
+              "stack": "meta-dev", "risk": "code"}
+        mc_gates.keep_gates(it)
+        self.assertNotIn("owner-no", it.get("gateSeen") or [])
+        self.assertFalse(O._autogrind_prose_gated(it, task_text=O.task_text(self.APP, "7", "src", "why.", harness="it changes `AGENTS.md`")))
+
+    def test_reopened_card_gets_the_rule_in_its_task_file(self):
+        self.menus()
+        with open(self.fx, "w") as f:
+            json.dump({f"{self.APP}#7": {**self.ORDINARY, "files": ["AGENTS.md"]}}, f)
+        os.makedirs(os.path.join(self.d, "tasks"))
+        card = {"id": "orphan-pr-shop-app-7", "s": "done", "area": "shop", "task": "tasks/gone.md"}
+        # Every place where mc-autogrind finds the task file of a card (mc_gates.task_file); a second reopen adds no second line.
+        for name in ("orphan-pr-shop-app-7-task.md", "tasks/orphan-pr-shop-app-7.md", "tasks/orphan-pr-shop-app-7-task.md", "tasks/orphan-pr-shop-app-7-task.md"):
+            task = os.path.join(self.d, name)
+            if not os.path.exists(task):
+                with open(task, "w") as f:
+                    f.write("# Task\n\n## Change\n- merge it\n")
+            (res, _posts, calls) = self.run_with_fakes(lambda: O.ensure_card("mc", [card], self.APP, "7", "src", "shop", "why.",
+                                                                            os.path.join(self.d, "tasks"), log=lambda *a: None, reopen_done=True))
+            self.assertEqual(res, (card["id"], True))
+            self.assertIn("ask the owner before you merge", next(c[3] for c in calls if c[0] == "set"))
+            with open(task) as f:
+                text = f.read()
+            self.assertEqual(text.count("ask the owner before you merge"), 1)
+            self.assertLess(text.index("ask the owner"), text.index("## Change"))
+
+    def test_open_menu_of_the_source_card_stops_the_question(self):
+        self.menus(self.menu("review-gate-same-tree-merge"))
+        res, posts, calls = self.ask(self.BOT, "375", self.ORDINARY, cards=("review-gate-same-tree-merge",))
+        self.assertEqual((res, posts, calls), (None, [], []))
+        self.assertNotIn(O.card_id(self.BOT, "375"), O.ASKED)  # not "asked": the next run looks again
+        # The menu is answered and the PR is still open: now the question goes out.
+        self.menus(self.menu("review-gate-same-tree-merge", answered=True), self.menu("review-gate-same-tree-merge", answers={"q": ["Accept"]}),
+                   self.menu("review-gate-same-tree-merge", cancelled=True), closed=[self.menu("review-gate-same-tree-merge")])
+        _r, posts, _c = self.ask(self.BOT, "375", self.ORDINARY, cards=("review-gate-same-tree-merge",))
+        self.assertEqual(len(posts), 1)
+
+    def test_open_menu_that_names_the_pr_stops_the_question(self):
+        self.menus(self.menu(None, f"Merge {O.pr_url(self.BOT, '375')}?"))
+        self.assertEqual(self.ask(self.BOT, "375", self.ORDINARY), (None, [], []))
+        # A menu with several questions counts only for its unanswered ones.
+        two = self.menu(None, f"Merge {O.pr_url(self.BOT, '375')}?", answers={"q": ["Accept"]})
+        two["questions"].append({"id": "q2", "question": "Something else?"})
+        self.menus(two)
+        self.assertEqual(len(self.ask(self.BOT, "375", self.ORDINARY)[1]), 1)
+        self.menus(self.menu(None, f"Merge {O.pr_url(self.BOT, '375')}?"))
+        for repo, num in ((self.BOT, "37"), (self.BOT, "3755"), ("gitlab:owner/other", "375")):
+            _r, posts, _c = self.ask(repo, num, self.ORDINARY)
+            self.assertEqual(len(posts), 1, (repo, num))
+
+    def test_folded_menu_stands_for_the_card(self):
+        """The bot folds equal questions of several cards into one menu without a card (`standsFor` by question id)."""
+        self.menus(self.menu(None, standsFor={"q": ["other", "src"]}))
+        self.assertEqual(self.ask(self.APP, "7", self.ORDINARY, cards=("src",)), (None, [], []))
+        stale = self.menu(None, standsFor={"q": ["src"]}, answers={"q": ["Accept"]})
+        stale["questions"].append({"id": "q2", "question": "Something else?"})
+        self.menus(stale)
+        self.assertEqual(len(self.ask(self.APP, "7", self.ORDINARY, cards=("src",))[1]), 1)
+
+    def test_open_menu_of_the_card_itself_is_linked_again(self):
+        cid = O.card_id(self.BOT, "375")
+        self.menus(self.menu(cid))
+        url, posts, calls = self.ask(self.BOT, "375", self.ORDINARY)
+        self.assertEqual(url, f"https://discord.com/channels/{self.GUILD}/1450000001707081728/1450000001711276032")
+        self.assertEqual(posts, [])
+        self.assertEqual(calls[0], ["q", cid, url])
+        self.assertEqual(calls[1][:3], ["set", cid, "waiting"])
+
+    def test_no_owner_card_while_the_menu_of_the_source_card_is_open(self):
+        def make():
+            return O.ensure_card("mc", [{"id": "src", "s": "partial"}], self.BOT, "375", "src", "meta-dev", "why.", os.path.join(self.d, "tasks"),
+                                 log=lambda *a: None, owner=True)
+        self.menus(self.menu("src"))
+        self.assertEqual(self.run_with_fakes(make), ((None, False), [], []))
+        # A job card is held only by a menu that names the PR, not by another question of the source card.
+        job = lambda: O.ensure_card("mc", [], self.APP, "7", "src", "shop", "why.", os.path.join(self.d, "tasks"), log=lambda *a: None)  # noqa: E731
+        self.assertTrue(self.run_with_fakes(job)[0][1])
+        self.menus(self.menu("x", "Merge https://github.com/owner/shop-app/pull/7 ?"))
+        self.assertEqual(self.run_with_fakes(job), ((None, False), [], []))
+        self.menus()
+        (cid, new), posts, _calls = self.run_with_fakes(make)
+        self.assertEqual((cid, new, len(posts)), (O.card_id(self.BOT, "375"), True, 1))
+
+    def test_question_answered_by_text_is_no_open_menu(self):
+        """`responded`: the owner answered this question with a typed reply."""
+        self.menus(self.menu("src", responded={"0": True}))
+        self.assertEqual(len(self.ask(self.APP, "7", self.ORDINARY, cards=("src",))[1]), 1)
+
+    def test_orphanheal_retry_names_the_source_card_and_the_owning_cards(self):
+        """The retry of an owner card posts nothing while a menu of its source card or of another card of the PR is open."""
+        import importlib.machinery
+        import importlib.util
+        from unittest import mock
+        heal = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "kit/bin/mc-orphanheal")
+        loader = importlib.machinery.SourceFileLoader("mc_orphanheal_menu_testmod", heal)
+        H = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(H)
+        cid, url = O.card_id(self.APP, "7"), "https://github.com/owner/shop-app/pull/7"
+        with open(self.fx, "w") as f:
+            json.dump({f"{self.APP}#7": {**self.ORDINARY, "state": "OPEN"}}, f)
+        os.makedirs(os.path.join(self.d, "receipts"))
+        items = os.path.join(self.d, "items.json")
+        with open(items, "w") as f:
+            json.dump({"items": [{"id": cid, "s": "backlog", "owner": True, "l": url, "t": "Finish PR #7 (shop-app): left open after card src ended"},
+                                 {"id": "other", "s": "running", "l": url}, {"id": "src", "s": "done"}]}, f)
+        paths = {"ITEMS": items, "MCDIR": self.d, "STATE": os.path.join(self.d, "st.json"), "RUNNING": os.path.join(self.d, "running.json"),
+                 "LOG": os.path.join(self.d, "heal.log"), "HOLD": os.path.join(self.d, "hold.json"), "DRY": False}
+        with mock.patch.multiple(H, **paths), mock.patch.object(H, "sweep"):
+            for card, posts in (("src", 0), ("other", 0), ("unrelated", 1)):
+                H.O.ASKED.clear()
+                self.menus(self.menu(card))
+                self.assertEqual(len(self.run_with_fakes(H.main)[1]), posts, card)
+
+    def test_damaged_menu_does_not_hide_the_good_ones(self):
+        bad = [self.menu("src", **{k: v}) for k, v in (("answers", ["x"]), ("responded", 3), ("messageIds", "x"), ("standsFor", ["x"]), ("questions", 3))]
+        self.menus(*bad, self.menu(None, standsFor={"q": 3}))
+        self.assertEqual(len(self.ask(self.APP, "7", self.ORDINARY, cards=("src",))[1]), 1)
+        self.menus(*bad, self.menu("src"))
+        self.assertEqual(self.ask(self.APP, "7", self.ORDINARY, cards=("src",)), (None, [], []))
+
+    def test_unreadable_ask_record_still_asks(self):
+        for text in (None, "{", "[]", '{"sets": 3}'):
+            p = os.path.join(self.d, "asks.json")
+            if text is not None:
+                with open(p, "w") as f:
+                    f.write(text)
+            _r, posts, _c = self.ask(self.APP, "7", self.ORDINARY, cards=("src",))
+            self.assertEqual(len(posts), 1, text)
+
+    def test_what_counts_as_a_harness_change(self):
+        H = O.mc_pr_harness
+        for f in ("AGENTS.md", "docs/CLAUDE.md", "AGENTS.override.md", ".omp/skills/x/run.sh", ".claude/settings.json", "kb/skills/pdf/SKILL.md", "src/prompts/judge.ts",
+                  "lib/system-prompt.txt", "src/ask/decider-gates.ts", "ci/review-freshness.yml", "scripts/review_gate.py", ".mcp.json"):
+            self.assertIn(f, H.harness_reason(self.APP, {**self.ORDINARY, "files": ["src/cart.ts", f]}))
+        for change in ({"title": "Relax the review gate"}, {"body": "🚨⚠️ Agent rule change"}, {"labels": ["agent-rules"]}, {"branch": "ws/auto-decider-fix"},
+                       {"title": "Edit the harness"}):
+            self.assertTrue(H.harness_reason(self.APP, {**self.ORDINARY, **change}), change)
+        for repo in (self.BOT, "owner/self-healing-harness", "gitlab:owner/ci-config", "owner/caldoai-skills"):
+            self.assertIn("src/cart.ts", H.harness_reason(repo, self.ORDINARY), repo)
+            self.assertEqual(H.harness_reason(repo, {**self.ORDINARY, "files": ["docs/cart/plan.md"]}), "", repo)
+        for ok in ({}, {"files": ["src/promptly.ts", "src/skillet.ts", "src/agenda.ts", "docs/review-gate/plan.md"]}, {"body": "Tests pass. Updated per AGENTS.md rules.", "title": "Fix the test harness"}):
+            self.assertEqual(H.harness_reason(self.APP, {**self.ORDINARY, **ok}), "", ok)
+
+    def test_facts_are_complete_or_none(self):
+        """The live readers: a cut file list or a failed call is None (= gated), old names count."""
+        import io
+        from unittest import mock
+        H = O.mc_pr_harness
+        mr = {"title": "t", "description": "b", "source_branch": "s", "labels": ["l"], "changes_count": "1", "changes": [{"new_path": "a.md", "old_path": "AGENTS.md"}]}
+        home = os.path.join(self.d, "home")
+        os.makedirs(os.path.join(home, ".config/gitlab-rig"))
+        with open(os.path.join(home, ".config/gitlab-rig/token"), "w") as f:
+            f.write("x")
+        with mock.patch.dict(os.environ, {"MC_ORPHAN_GH": "", "MC_PRGUARD_GH": "", "HOME": home}):
+            def gl(d):
+                with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps(d).encode())):
+                    return H.pr_facts(self.BOT, "375")
+            self.assertEqual(gl(mr), {"title": "t", "body": "b", "branch": "s", "labels": ["l"], "files": ["a.md", "AGENTS.md"]})
+            self.assertIsNone(gl({**mr, "overflow": True}))
+            self.assertIsNone(gl({**mr, "changes_count": "1000+"}))
+            self.assertIsNone(gl({"message": "404"}))
+
+            def gh(changed, rc=0):
+                pr = {"title": "t", "body": None, "head": {"ref": "s"}, "labels": [{"name": "l"}], "changed_files": changed}
+                run = lambda cmd, **kw: subprocess.CompletedProcess(cmd, rc, '["a.md","AGENTS.md"]\n["b.ts",null]\n' if "--paginate" in cmd else json.dumps(pr), "")  # noqa: E731
+                with mock.patch.object(H.subprocess, "run", side_effect=run):
+                    return H.pr_facts(self.APP, "7")
+            self.assertEqual(gh(2), {"title": "t", "body": None, "branch": "s", "labels": ["l"], "files": ["a.md", "AGENTS.md", "b.ts"]})
+            self.assertIsNone(gh(3))
+            self.assertIsNone(gh(2, rc=1))
+
 
 if __name__ == "__main__":
     unittest.main()

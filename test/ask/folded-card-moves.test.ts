@@ -195,7 +195,7 @@ describe("AskStore", () => {
     const s = new AskStore();
     const b = menu(s, B, "card-b", T, [q()], "c");
     const x = menu(s, X, undefined, T + 1, [q()], "c");
-    const oq = new OwnerQuestions({ asks: s, mcDir: tmp(), stateDir: tmp(), log: () => {} } as unknown as ConstructorParameters<typeof OwnerQuestions>[0]);
+    const oq = new OwnerQuestions({ asks: s, mcDir: tmp(), stateDir: tmp(), relinkFolded: async () => [], log: () => {} } as unknown as ConstructorParameters<typeof OwnerQuestions>[0]);
     expect(await oq.closable([b.setId], "asked-again")).toEqual({ close: [b.setId], refused: [] });
     s.close([b.setId], "asked-again", T + 5);
     pick(s, x, T + 10);
@@ -448,7 +448,9 @@ test("main.ts wires the folded menus into the answer, the repair and the cancel"
   expect(src).toContain("setAppliedSink((setId, at, card) => asks.markApplied(setId, at, card))");
   expect(src).toMatch(/folded = \[\.\.\.asks\.foldedAnswers\(setIds\)\.keys\(\)\];[^\n]*\n\s*void markQueued\(\{ \.\.\.responseRefs\(menuIds, \[\]\), folded \}/);
   expect(src).toContain("...(c.folded ?? [])];");
-  expect(src).toContain("(card, mid) => !!c.folded?.includes(mid) && stillAsked.has(card)");
+  expect(src).toMatch(/const links = cancelLinks\(asks, c\);\n\s*void clearCancelledCards\(links\.menuIds, links\.keep\);/);
+  expect(src).toMatch(/const r = asks\.sweepRepeats\(\);\n\s*void ownerQuestions\.relinkFolded\(\);/);
+  expect(src).toContain("relinkFolded: () => relinkFolded(asks, GUILD_ID, { log })");
   expect(src).toContain("setFoldSource(() => asks.foldState())");
   expect(src).toContain("new Set([...openMenuMsgIds(ASKS_FILE), ...asks.openFolded()])");
   expect(src).toContain("setOpenMenuSource(openMenuIds)");

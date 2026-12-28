@@ -332,7 +332,7 @@ print(json.dumps({"code": code, "out": buf.getvalue(), "calls": calls}))
   expect(runPy(home, `print(json.dumps(pa.relink_pass([{"id": "x", "src": "https://discord.com/channels/1/1450000000067108864/2"}], "", set())))`)).toContain("the guild channel list is empty");
 }, 30_000);
 
-// Card vertex-discord-consolidate (owner 2026-11-15, msg 1450000000859832320): finished Vertex channels go after 2 idle
+// Card vertex-discord-consolidate (owner 2026-11-15, msg 1450000000864026624): finished Vertex channels go after 2 idle
 // days so the stack fits in one category; other stacks keep 7 days.
 test("stack idle days: config mirror.stackIdleDays shortens the idle rule for that stack's categories only", () => {
   const home = tempDir("idle-stack-");

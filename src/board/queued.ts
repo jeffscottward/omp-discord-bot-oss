@@ -36,7 +36,9 @@ export const MC_BIN = process.env.OMP_MC_BIN ?? join(homedir(), ".local/bin/mc")
 export const QUEUED_BY = "owner:discord";
 /** `by` of markQueued's answer marks (card ux-answer-moves-card): lastWrite skips only these writes. */
 export const ANSWER_BY = "owner:discord:answer";
-const OWNER_STATES: Record<string, true> = { waiting: true, open: true, blocked: true };
+/** `by` of a question link moved from a folded duplicate to the kept menu (foldrelink.ts): no news, so lastWrite skips it. */
+export const RELINK_BY = "bot:fold-relink";
+export const OWNER_STATES: Record<string, true> = { waiting: true, open: true, blocked: true };
 
 export interface Card {
   id?: string;
@@ -315,8 +317,24 @@ export interface FoldState {
   answers: Map<string, { setId: string; at: number; applied: Record<string, number> }>;
   /** Folded menu message ids whose kept set no longer waits for the owner (answered, cancelled or closed). */
   dead: Set<string>;
+  /** Card ask-fold-relinks-cards: the bot changed the question link of `card` from `from` to message `to` of the kept menu. */
+  relinked: { card: string; from: string; to: string }[];
+  /** The card moved: its relinks are history. */
+  moved: (card: string) => void;
 }
-export const noFolds = (): FoldState => ({ stillAsked: new Set(), answers: new Map(), dead: new Set() });
+export const noFolds = (): FoldState => ({ stillAsked: new Set(), answers: new Map(), dead: new Set(), relinked: [], moved: () => {} });
+/**
+ * The cards with the duplicate they linked before the bot linked the kept menu. That link is what a job asked: a half
+ * answer or an ask-back on the kept menu moves no such card, and an answer on the duplicate itself still does.
+ */
+export function originalLinks(items: Card[], fold: FoldState): Card[] {
+  if (!fold.relinked.length) return items;
+  return items.map((c) => {
+    const mid = messageIdOf(c.q);
+    const r = mid && fold.relinked.find((x) => x.card === c.id && x.to === mid);
+    return r ? { ...c, q: r.from } : c;
+  });
+}
 let foldSource: () => FoldState = noFolds;
 export function setFoldSource(fn: () => FoldState): void {
   foldSource = fn;
@@ -333,7 +351,11 @@ export function setOpenMenuSource(fn: () => Set<string>): void {
  */
 let markChain: Promise<unknown> = Promise.resolve();
 export function markQueued(refs: ResponseRefs, o: MarkOptions = {}): Promise<string[]> {
-  const p = markChain.then(() => markQueuedNow(refs, o));
+  return inMarkChain(() => markQueuedNow(refs, o));
+}
+/** Run after every tracker write of this module that was asked for earlier. */
+export function inMarkChain<T>(fn: () => Promise<T>): Promise<T> {
+  const p = markChain.then(fn);
   markChain = p.catch(() => {});
   return p;
 }
@@ -344,9 +366,7 @@ export function markQueued(refs: ResponseRefs, o: MarkOptions = {}): Promise<str
  * clears stale `q`, `action`, `queued`, and `job` cleanly, and logs every non-zero `mc` CLI exit via `turboWarn`/`turboError`.
  */
 export function clearCancelledCards(menuIds: string[], o: ClearCancelledOptions = {}): Promise<string[]> {
-  const p = markChain.then(() => clearCancelledCardsNow(menuIds, o));
-  markChain = p.catch(() => {});
-  return p;
+  return inMarkChain(() => clearCancelledCardsNow(menuIds, o));
 }
 
 function mcExitCode(e: unknown): number | undefined {
@@ -433,6 +453,8 @@ async function clearCancelledCardsNow(menuIds: string[], o: ClearCancelledOption
     log(`ask cancel: cannot read the tracker: ${msg}`);
     return [];
   }
+  let fold = noFolds();
+  try { fold = foldSource(); items = originalLinks(items, fold); } catch (e) { log(`ask cancel: fold source failed: ${errText(e)}`); }
   const { MC_AUTO: _auto, ...base } = process.env;
   const env = { ...base, MC_BY: QUEUED_BY };
   const mc = o.mc ?? MC_BIN;
@@ -558,6 +580,7 @@ async function clearCancelledCardsNow(menuIds: string[], o: ClearCancelledOption
       hub,
     );
     log(`ask cancel: card ${cardId} → partial (q removed)`);
+    fold.moved(cardId);
     cleared.push(cardId);
   }
   return cleared;
@@ -581,6 +604,9 @@ async function markQueuedNow(refs: ResponseRefs, o: MarkOptions): Promise<string
     log(`queued: cannot read the tracker: ${errText(e)}`);
     return [];
   }
+  let fold = noFolds();
+  try { fold = foldSource(); } catch (e) { turboWarn({ file: FILE, line: 570, fn: "markQueuedNow", label: "queued-fold-source-failed" }, "error", e, undefined, hub); log(`queued: fold source failed: ${errText(e)}`); }
+  items = originalLinks(items, fold);
   const blockedAt = o.askedBack ? new Map<string, number>() : blockedReceipts(o.receipts ?? join(MC_DIR, "receipts"));
   // Card ux-answer-moves-card: the answered set's own card moves too (asked back = no answer, no set).
   let sets: AnsweredSet[] = [];
@@ -589,8 +615,6 @@ async function markQueuedNow(refs: ResponseRefs, o: MarkOptions): Promise<string
   if (sets.length) try { openMenus = openMenuSource(); } catch (e) { turboWarn({ file: FILE, line: 502, fn: "markQueuedNow", label: "queued-open-menus-failed" }, "error", e, undefined, hub); log(`queued: open menus failed: ${errText(e)}`); }
   const bySet = matchAnsweredSets(items, sets, blockedAt, { openMenus });
   const byId = new Map(items.map((c) => [c.id, c]));
-  let fold = noFolds();
-  try { fold = foldSource(); } catch (e) { turboWarn({ file: FILE, line: 570, fn: "markQueuedNow", label: "queued-fold-source-failed" }, "error", e, undefined, hub); log(`queued: fold source failed: ${errText(e)}`); }
   // Card ask-folded-card-moves-on-answer: a card that another open question waits for does not move through its link to a
   // folded duplicate either, also when the duplicate named no card.
   const held = (id: string) => !refs.itemIds.includes(id) && fold.stillAsked.has(id) && fold.answers.has(messageIdOf(byId.get(id)?.q) ?? "");
@@ -730,6 +754,7 @@ async function markQueuedNow(refs: ResponseRefs, o: MarkOptions): Promise<string
     // linked a folded duplicate.
     const used = new Set([...(set ? [set] : sets.filter((s) => s.held && s.card === id)).map((s) => s.setId), fold.answers.get(qMid ?? "")?.setId]);
     for (const setId of used) if (setId) try { appliedSink(setId, now, id); } catch (e) { turboWarn({ file: FILE, line: 636, fn: "markQueuedNow", cardId: id, label: "queued-applied-sink-failed" }, "error", e, undefined, hub); log(`queued: applied mark failed for ${id}: ${errText(e)}`); }
+    fold.moved(id);
     done.push(id);
   }
   if (done.length) log(`queued: owner responded; marked ${done.join(", ")}`);
@@ -766,7 +791,7 @@ export function parseCards(text: string): Card[] {
 }
 /**
  * Card ux-answer-moves-card: ms of the card's newest write that is not one of the bot's own answer marks
- * (ANSWER_BY; mc `hist` keeps the last 5 writers), else `cts`. A queued mark whose CAS set then failed must not hide
+ * (ANSWER_BY) or relinks (RELINK_BY; mc `hist` keeps the last 5 writers), else `cts`. A queued mark whose CAS set then failed must not hide
  * the answer from the repair; a successful mark is covered by `queued`.
  */
 function lastWrite(x: object): { cts?: number } {
@@ -774,7 +799,7 @@ function lastWrite(x: object): { cts?: number } {
   const hist: unknown[] = "hist" in x && Array.isArray(x.hist) ? x.hist : [];
   for (let i = hist.length - 1; i >= 0; i--) {
     const h = hist[i];
-    if (!h || typeof h !== "object" || ("by" in h && h.by === ANSWER_BY)) continue;
+    if (!h || typeof h !== "object" || ("by" in h && (h.by === ANSWER_BY || h.by === RELINK_BY))) continue;
     const at = "cts" in h ? Number(h.cts) : 0;
     if (at > 0) return { cts: at };
   }
@@ -782,7 +807,7 @@ function lastWrite(x: object): { cts?: number } {
 }
 
 /** stderr of a failed execFile (mc prints its refusal there), else the error message. */
-function errText(e: unknown): string {
+export function errText(e: unknown): string {
   if (e && typeof e === "object" && "stderr" in e && typeof e.stderr === "string" && e.stderr.trim()) return e.stderr.trim();
   return e instanceof Error ? e.message : String(e);
 }
@@ -801,7 +826,8 @@ export function answeredBlockedRefs(items: Card[], answers: Map<string, string>,
 }
 
 /** Everything the repair writes (main.ts repairAnswered). `answers`: only at bot start, for answeredBlockedRefs. */
-export function repairRefs(items: Card[], o: { sets: AnsweredSet[]; fold: FoldState; openMenus: Set<string>; answers?: Map<string, string> }, blockedAt: Map<string, number>): { messageIds: string[]; cards: string[] } {
+export function repairRefs(all: Card[], o: { sets: AnsweredSet[]; fold: FoldState; openMenus: Set<string>; answers?: Map<string, string> }, blockedAt: Map<string, number>): { messageIds: string[]; cards: string[] } {
+  const items = originalLinks(all, o.fold);
   // Links to a folded duplicate go through the two rules below: they know the applied marks and paused cards.
   const old = (o.answers ? answeredBlockedRefs(items, o.answers, blockedAt) : []).filter((id) => !o.fold.answers.has(id));
   const oldCards = items.filter((c) => c.id && old.includes(messageIdOf(c.q) ?? "")).map((c) => c.id!);

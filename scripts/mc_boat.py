@@ -127,7 +127,7 @@ DEFAULT_REPO_SPECS: dict[str, tuple[str, str]] = {
     "omp-exampleorg": ("ExampleOrgAltAI/example-org-os", "main"),
 }
 
-# Card boat-default-routing (owner 2026-11-25, https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001107296256):
+# Card boat-default-routing (owner 2026-11-25, https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001111490560):
 # "We should be defaulting to doing work on the boat servers." In auto mode an unmapped repo with a GitHub origin
 # goes to this generic Boat environment (the account default, `base`). It needs its own GitHub hosts file
 # (gh_hosts_path(env)); without it the job stays local and the reason names the missing file.
@@ -156,6 +156,47 @@ _RIG_BOUND_PATTERNS: tuple[tuple[str, re.Pattern], ...] = (
     # (flow.md, receipts, secret-drop --dest). Jobs that edit rig files declare `Host: rig`.
 )
 _HOST_RIG_RE = re.compile(r"^\s*(?:rig|omarchy-rig|local)\b", re.I)
+# Card autogrind-rig-live-check-routing: a card whose title orders a live check ("Check PR #231 live on the rig ...") needs
+# the rig when the title says so or the task names a systemd unit. Code cards that only name a unit, or that verify live
+# in a later step, stay Boat-eligible (Boat first).
+_UNIT_NAME = r"(?<![\w@.-])(?!(?:self|this)\.)\w[\w@-]{0,80}\.(?:service|timer)\b(?!\.\w|[(/=])"  # not auth.service.ts, self.timer
+_UNIT_NAME_RE = re.compile(_UNIT_NAME, re.I)
+_LIVE_CHECK_TITLE_RE = re.compile(
+    r"^(?:[^\s:]+(?:\s+[^\s:]+){0,5}:\s+)?(?:"
+    r"(?:(?:run|rerun|do|repeat|finish)\s+)?(?:(?:a|the)\s+)?(?:post-deploy\s+)?(?:live|rig)[- ]checks?"
+    rf"(?=\s*[:(,]|\s+-|$|\s+(?:of|that|for|on|whether|if|after|the|pr|mr)\b|\s+{_UNIT_NAME})"
+    r"|(?:re-?)?(?:check|verify|confirm)\b[^;\n]{0,120}?(?<![\w-])(?:live|on\s+(?:the\s+rig|omarchy-rig))(?![\w-])"
+    # These verbs need "live on the rig" ("Measure the budget, widen the live tickers" is code work).
+    r"|(?:measure|test|read)\b[^;\n]{0,120}?\blive\s+on\s+(?:the\s+rig|omarchy-rig)(?![\w-]))",
+    re.I,
+)
+_ON_RIG_RE = re.compile(r"\bon\s+(?:the\s+rig|omarchy-rig)(?![\w-])", re.I)
+_TASK_TITLE_LABEL_RE = re.compile(r"^(?:(?:auto-started|task):\s*)+", re.I)
+_TASK_TITLE_CARD_RE = re.compile(r"\s*\(card [^()\s]+\)\s*$", re.I)
+# The same card: a note that says a Boat job lacks the access ("needs the rig service and an admin login, which a Boat job
+# does not have"). Only the present tense counts, and not reported speech, a condition or quoted text: those describe
+# Boat itself or an older run. Rig GitLab is not a sign (Boat reaches it through the tunnel).
+_BOAT_SUBJECT = (
+    r"\bboat(?:\.dev)?(?:\s+cloud)?(?:\s+(?:jobs?|sandbox(?:es)?|workers?|sessions?|checkouts?))?"
+)
+_BOAT_NOT_STATED_RE = re.compile(
+    r"\b(?:(?:says?|said)(?:\s+that)?|if|when|whether)\s+(?:(?:a|an|the|this|every|any)\s+)?$", re.I
+)
+_BOAT_LACKS = (
+    r"(?:(?:has|have|with)\s+no|lacks?|(?:does|do)(?:\s+not|n['’]t)\s+have|(?:cannot|can\s+not|can['’]t)\s+(?:reach|access|open|see|read|use|connect\s+to|(?=ssh\b)))\b"
+)
+_RIG_ACCESS = (
+    r"\b(?:(?:omarchy-)?rig(?!\s+gitlab|[\w-])|tailnet|tailscale|remote-?vps|ssh|systemd|admin\s+login|viewer\s+login"
+    r"|omarchy-mac|the\s+mac)\b|" + _UNIT_NAME
+)
+_RIG_ACCESS = f"(?:{_RIG_ACCESS})"
+_CLAUSE = r"(?:[^.;\n]|\.\w)"
+_BOAT_LACKS_ACCESS_RE = re.compile(
+    rf"{_BOAT_SUBJECT}\s+{_BOAT_LACKS}{_CLAUSE}{{0,80}}?{_RIG_ACCESS}"
+    rf"|{_RIG_ACCESS}{_CLAUSE}{{0,80}}?,?\s+(?:which|that)\s+(?:(?:a|an|the|this|any|every)\s+)?{_BOAT_SUBJECT}\s+{_BOAT_LACKS}",
+    re.I,
+)
+_QUOTED_RE = re.compile(r"\"[^\"\n]*\"|“[^”\n]*”|`[^`\n]*`")
 # Read-only report links on the rig tailnet host appear in ordinary task files and do not require rig execution.
 _TAILNET_REPORT_URL_RE = re.compile(r"https?://[A-Za-z0-9.-]+\.ts\.net(?::\d+)?/reports/[^\s)>`\"]*", re.I)
 # Read-only rig GitLab :8446 MR/pipeline/issue/commit links (e.g. card `l` links injected by mc-autogrind)
@@ -266,8 +307,44 @@ def _task_host_rig_need(task_text: str) -> str | None:
                 return need
     return None
 
+def boat_lacks_access(text: str | None) -> str | None:
+    """Return the clause of a note that says a Boat job lacks rig access, else None.
+    Headings and the title (a written task repeats it as its goal) do not count: they name the work, for example a
+    fix for a Boat limit."""
+    lines = str(text or "").splitlines()
+    heads = [ln for ln in lines if ln.startswith("#")]
+    for line in lines:
+        if _NEGATED_LINE_RE.match(line) or any(line.strip() in h for h in heads):
+            continue
+        line = " ".join(_QUOTED_RE.sub(" ", line).split())
+        for m in _BOAT_LACKS_ACCESS_RE.finditer(line):
+            if not _BOAT_NOT_STATED_RE.search(line[max(0, m.start() - 40):m.start()]):
+                return m.group(0).strip()
+    return None
+
+
+def note_rig_signs(note: str | None) -> str:
+    """The parts of a card note that rig_bound_reason reads, one per line: the "Boat lacks access" clause and the systemd
+    units. mc-autogrind adds them to the header of a task that is not written yet, so its lane choice is the later route."""
+    units = [m.group(0) for ln in str(note or "").splitlines() if not _NEGATED_LINE_RE.match(ln)
+             for m in _UNIT_NAME_RE.finditer(ln)]
+    return "".join(f"{sign}\n" for sign in (boat_lacks_access(note), *dict.fromkeys(units)) if sign)
+
+
+def _rig_live_check(task_text: str) -> bool:
+    """True when the task title orders a live check on the rig, or a live check of a systemd unit the task names."""
+    for m in _TASK_H1_RE.finditer(task_header_lines(task_text)):
+        title = _TASK_TITLE_CARD_RE.sub("", _TASK_TITLE_LABEL_RE.sub("", " ".join(m.group(1).split())))
+        if _LIVE_CHECK_TITLE_RE.match(title):
+            return bool(_ON_RIG_RE.search(title)) or any(
+                _UNIT_NAME_RE.search(ln) for ln in task_text.splitlines() if not _NEGATED_LINE_RE.match(ln)
+            )
+    return False
+
+
 def rig_bound_reason(task_text: str = "", warnings: list | None = None, *, boat_only: bool = False) -> str | None:
-    """Return why a task needs the rig (`Host: rig` header naming a rig need, or rig-only resources), else None.
+    """Return why a task needs the rig (`Host: rig` header naming a rig need, rig-only resources, a live
+    check on the rig, or a note that says Boat lacks the access), else None.
     A bare `Host: rig` without a named need is ignored and noted in `warnings`."""
     header = task_header_lines(task_text)
     for m in _TASK_HOST_RE.finditer(header):
@@ -290,6 +367,11 @@ def rig_bound_reason(task_text: str = "", warnings: list | None = None, *, boat_
                 target = line
             if rx.search(target):
                 return f"task needs {why}"
+    if _rig_live_check(task_text):
+        return "task is a live check on the rig (rig systemd units)"
+    # A boat-only card never uses the rig, so a sandbox-limit note must not hold it (as in local_only_reason).
+    if not boat_only and boat_lacks_access(task_text):
+        return "task says Boat lacks the access (rig systemd units or ssh to the rig)"
     return None
 
 ENV_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -1607,7 +1689,7 @@ def rig_chief_sync_local_reason(
     kind = rig_chief_sync_kind(card=card, task_text=task_text)
     return _format_rig_chief_sync_reason(kind) if kind else None
 
-# Card fm-boat-kb-rig-only (owner standing rule 2026-12-07, msg 1450000001426063360):
+# Card fm-boat-kb-rig-only (owner standing rule 2026-12-07, msg 1450000001438646272):
 # "No, any knowledge-based stuff do on the rig."
 # Route all knowledge-base jobs to omarchy-rig (never Boat): KB stack/area, repo/cwd/remote under
 # knowledge-bases or named kb-*, KB card id/label/tags, or card/task text declaring KB work.
@@ -2111,7 +2193,7 @@ def git_remote_urls(cwd: str) -> dict[str, list[str]]:
 # Card boat-gitlab-tunnel: GitLab-origin repos may run on Boat through a reverse tunnel to the rig GitLab.
 # Default OFF until the owner approves the per-job token design and the live e2e passes (security gate).
 GITLAB_TUNNEL_FLAG = os.path.join(STATE, "boat-gitlab.on")
-# Owner pick 2026-11-27 (https://discord.com/channels/1450000000016777216/1450000001174405120/1450000001178599424):
+# Owner pick 2026-11-27 (https://discord.com/channels/1450000000016777216/1450000001178599424/1450000001182793728):
 # Example Org GitLab repos get their own Boat env (no GitHub, secrets or Boat CLI credentials injected), never `base`.
 EXAMPLEORG_GITLAB_ENV = os.environ.get("MC_BOAT_EXAMPLEORG_GITLAB_ENV", "omp-exampleorg-gl")
 # Card boat-exampleorg-stale-gitlab: rig GitLab projects that are only a copy of a GitHub repo (work merges on GitHub).
@@ -2303,7 +2385,7 @@ def guard_boat_off(mode: str | None, rig_need: str | None) -> tuple[str, str | N
     return "auto", f"WARNING --boat off names no rig need{extra}; routing as auto (Boat first)"
 
 
-# Card boat-only-guard-and-watchdog (owner 2026-11-28, https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001191182336:
+# Card boat-only-guard-and-watchdog (owner 2026-11-28, https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001195376640:
 # "Boat servers ONLY"): a boat-only job (card field boatOnly 1, or mc-spawn --boat-only) never falls back to the rig.
 # mc-spawn refuses it with EXIT_BOAT_ONLY when it has no Boat route, mc-autogrind waits for a Boat slot instead of
 # taking the rig Claude lane, and mc-boatguard (mc-tick, every minute) closes a boat-only job that runs on the rig.
@@ -3085,7 +3167,7 @@ def write_auto_boat_off(token: str, until_ms: int, why: str, path: str | None = 
       longer quota reset). True only when the old flag had ended, the token changed, or it is AUTO_EXTEND_MIN_MS later.
     A new flag is created with os.link, so a manual flag written meanwhile without the lock is never overwritten.
     Same lock as clear_auto_boat_off, so a clear never removes a flag that was just extended."""
-    # Owner 2026-11-25 (https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001090519040):
+    # Owner 2026-11-25 (https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001094713344):
     # Model-quota / fast-fail auto pauses no longer write boat.off unless MC_BOAT_AUTO_OFF=1; per-lane pauses apply.
     # Owner 2026-12-08 (card fm-spawn-rig-default-mac-overflow): Boat billing depletion (AUTO_BILLING_TOKEN) is a
     # platform-level credit exhaustion (`canStart: false`), so it always writes boat.off until the billing cycle resets.
@@ -3422,7 +3504,7 @@ def sync_boat_billing(
     return {"action": "blocked_other", "billing": info}
 
 # ---------------------------------------------------------------- Boat Claude lane (card boat-claude-login-bundle)
-# Owner 2026-11-22 (https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001015021568): Claude on
+# Owner 2026-11-22 (https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001019215872): Claude on
 # Boat with a SEPARATE Anthropic grant, the isolated OMP profile `boat-anthropic` (never the rig's main agent.db).
 # Refresh-token rotation: many sandboxes that each hold the refresh token would rotate it and log each other out. So the
 # rig is the only refresher: a sandbox gets the access token only (refresh = ""), and the rig refreshes the profile under
@@ -3451,7 +3533,7 @@ def is_claude_model(model: str | None) -> bool:
 
 
 # Card boat-claude-two-accounts (owner 2026-11-29, https://discord.com/channels/1450000000016777216/1450000000037748736/
-# 1450000001212153856): the profile may hold several Anthropic logins. Each sandbox gets ONE of them (access token
+# 1450000001216348160): the profile may hold several Anthropic logins. Each sandbox gets ONE of them (access token
 # only). Starts spread across the accounts (fewest live sandboxes first), an account the profile's usage report shows
 # as used up is skipped, and a refresh touches only an account no live sandbox uses. Reasons and logs name an account
 # only by its label "#N" (position in `omp auth export` order) or its key (hash of the account id), never by email.
@@ -4180,7 +4262,7 @@ def clear_boat_login_failed() -> None:
 
 
 # Card lane-auto-group-switch (owner 2026-11-26, https://discord.com/channels/1450000000016777216/1450000000037748736/
-# 1450000001119879168): the Boat Claude lane pauses only while every Anthropic account of its profile is used up. A
+# 1450000001124073472): the Boat Claude lane pauses only while every Anthropic account of its profile is used up. A
 # sandbox's fast limit exit (also a short 429) still pauses the lane at once; mc-autogrind then re-reads the profile's
 # real usage (`omp --profile boat-anthropic usage`) and lifts a pause that no exhausted account supports.
 def claude_pool_state(doc: dict | None, model: str = "") -> tuple[int, int, int | None] | None:

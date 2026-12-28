@@ -29,6 +29,9 @@ case "$1 $2" in
   *) echo '{"result":{}}';;
 esac
 """
+FAKE_SYSTEMD_RUN = """#!/bin/bash
+echo "systemd-run $*" >> "$T/calls.log"
+"""
 FAKE_SSH = """#!/bin/bash
 echo "ssh $*" >> "$T/calls.log"
 [ -e "$T/mac-down" ] && exit 255
@@ -44,7 +47,7 @@ class MacFirst(unittest.TestCase):
         self.td = os.path.realpath(tmp.name)
         for d in ("bin", "home", "state"):
             os.makedirs(self.p(d))
-        for name, body in (("herdr", FAKE_HERDR), ("ssh", FAKE_SSH), ("mc", "#!/bin/bash\nexit 0\n"),
+        for name, body in (("herdr", FAKE_HERDR), ("ssh", FAKE_SSH), ("systemd-run", FAKE_SYSTEMD_RUN), ("mc", "#!/bin/bash\nexit 0\n"),
                            ("gh", "#!/bin/bash\nexit 1\n"), ("mc-tabwatch", "#!/bin/bash\necho '{}'\n"), ("omp-notify", "#!/bin/bash\n")):
             self.write(f"bin/{name}", body)
             os.chmod(self.p("bin", name), 0o755)
@@ -56,7 +59,7 @@ class MacFirst(unittest.TestCase):
         self.env = {
             "PATH": self.p("bin") + os.pathsep + os.environ["PATH"], "HOME": self.p("home"), "T": self.td,
             "MC_SPAWN_HERDR": self.p("bin", "herdr"), "MC_SPAWN_MC": self.p("bin", "mc"), "MC_SPAWN_STATE": self.p("state"),
-            "MC_SPAWN_TABWATCH": self.p("bin", "mc-tabwatch"), "MC_SPAWN_NOTIFY": self.p("bin", "omp-notify"),
+            "MC_SPAWN_SYSTEMD_RUN": self.p("bin", "systemd-run"), "MC_SPAWN_TABWATCH": self.p("bin", "mc-tabwatch"), "MC_SPAWN_NOTIFY": self.p("bin", "omp-notify"),
             "MC_SPAWN_FAST": "1", "MC_SPAWN_OMP_WAIT_S": "1", "HERDR_PANE_ID": "", "MC_SPAWN_CHANNEL_WAIT_S": "0",
             "MC_SPAWN_AGENTS": self.p("agents.json"), "MC_SPAWN_POST_URL": "http://127.0.0.1:9/post",
             "MC_SPAWN_ITEMS": self.p("items.json"), "MC_SPAWN_RECEIPTS": self.p("receipts"),
@@ -200,6 +203,15 @@ class MacFirst(unittest.TestCase):
             for name in ("mac-down", "tmp-kb"):
                 if os.path.exists(self.p(name)):
                     os.remove(self.p(name))
+
+    def test_full_mac_starts_one_sweep(self):
+        """Card mac-sweep-when-tmp-full: no job starts on a full Mac, so mc-spawn itself starts the sweep."""
+        self.write("tmp-kb", "2000000")
+        self.assertEqual(self.spawn()["mode"], "boat")
+        with open(self.p("calls.log"), encoding="utf-8") as f:
+            run, = [ln.split() for ln in f if ln.startswith("systemd-run ") and "mc-mac-sweep" in ln]
+        self.assertIn(f"--setenv=MC_SPAWN_STATE={self.p('state')}", run)
+        self.assertEqual(run[-4:], [mc_mac.MAC_WORKER_BIN, "--sweep", "--host", "omarchy-mac"])
 
     def test_jobs_that_still_grow_keep_their_memory(self):
         self.write("tmp-kb", str((6 + 2 * mc_mac.GROW_TMP_GB) * 1024 * 1024))
@@ -522,6 +534,11 @@ class MacFirst(unittest.TestCase):
 
 
 class Rules(unittest.TestCase):
+    def setUp(self):
+        patch = mock.patch.object(mc_mac, "SYSTEMD_RUN", "/bin/false")  # never a real sweep
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def test_free_space(self):
         gb = 1024 * 1024
         self.assertIsNone(mc_mac._space_problem(f"mac-ready\ntmp-kb={6 * gb}\nmem-kb={8 * gb}\n"))
@@ -570,6 +587,63 @@ class Rules(unittest.TestCase):
             self.assertFalse(mc_mac.check_mac_reachable("m", now_ms=1001, **kw)[0])
             mc_mac._write_health_cache(path, {"host": "m", "ok": True, "why": "ok", "checkedMs": 1000, "space": 5})
             self.assertFalse(mc_mac.check_mac_reachable("m", now_ms=1001, **kw)[0])  # a wrong value is no reading
+
+    def test_sweep_starts_only_when_the_mac_has_no_room(self):
+        gb, now = 1024 * 1024, 10**12
+        full, low_mem, room = (f"mac-ready\ntmp-kb={t * gb}\nmem-kb={m * gb}\n" for t, m in ((5, 40), (20, 7), (7, 9)))
+        every = mc_mac.SWEEP_EVERY_MS
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(mc_mac, "_broker_problem", lambda: None), \
+                mock.patch.object(mc_mac, "SYSTEMD_RUN", os.path.join(td, "sd")):
+            ssh, starts, rc, err = [""], [], [0], [None]
+
+            def run(cmd, **_kw):
+                if cmd[0] == "ssh":
+                    return subprocess.CompletedProcess(cmd, 0 if ssh[0] else 255, ssh[0], "no route")
+                starts.append(cmd)
+                if err[0]:
+                    raise err[0]
+                return subprocess.CompletedProcess(cmd, rc[0], "", "Unit mc-mac-sweep.service\nalready exists")
+
+            def ask(state, out, at, **kw):
+                ssh[0] = out
+                starts.clear()
+                os.makedirs(os.path.join(td, state), exist_ok=True)
+                ok, why = mc_mac.check_mac_reachable("m", now_ms=at, state_path=os.path.join(td, state, "h"),
+                                                     off_flag=os.path.join(td, "off"), env={}, **kw)
+                return ok, len(starts), why
+
+            with mock.patch.object(mc_mac.subprocess, "run", run):
+                ok, n, why = ask("a", full, now)
+                self.assertEqual((ok, n), (False, 1))
+                self.assertIn("free space in /tmp is 5.0 GB", why)
+                self.assertIn("a sweep of killed jobs started", why)
+                self.assertNotIn("sweep", ask("a", full, now + 1)[2], "the saved answer has only the reason")
+                self.assertEqual(ask("a", full, now + every - 1)[:2], (False, 0))
+                self.assertEqual(ask("a", full, now + 2 * every)[:2], (False, 1))
+                self.assertEqual(mc_mac.start_sweep("m", os.path.join(td, "a"), now + 2 * every - 3000), "", "a slower caller took its time before")
+                self.assertEqual(ask("a", room, now + 3 * every)[:2], (True, 0), "jobs start again")
+                self.assertEqual(ask("b", low_mem, now)[:2], (False, 1), "/tmp is memory there")
+                ok, n, why = ask("c", room, now, growing=1)  # a dead slot can hold the reserve without an end
+                self.assertEqual((ok, n), (False, 1), "only the reserve is missing")
+                self.assertIn("a sweep of killed jobs started", why)
+                self.assertTrue(ask("c", "", now + 1)[0], "the saved answer is still yes for no growing job")
+                self.assertEqual(ask("d", "", now)[:2], (False, 0), "no answer")
+                self.assertEqual(ask("e", full, now, dry_run=True)[:2], (False, 0))
+                rc[0] = 1
+                ok, n, why = ask("f", full, now)
+                self.assertEqual((ok, n), (False, 1))
+                self.assertIn("did not start (Unit mc-mac-sweep.service already exists)", why)
+                with open(os.path.join(td, "f", "mac-sweep.json"), encoding="utf-8") as f:
+                    self.assertIn("did not start", json.load(f)["note"])
+                self.assertEqual(ask("f", full, now + mc_mac.HEALTH_FAIL_TTL_MS)[1], 0)
+                err[0] = subprocess.TimeoutExpired("systemd-run", 15)
+                self.assertEqual(ask("g", full, now)[:2], (False, 1))
+                with mock.patch.object(mc_mac, "_write_health_cache", lambda *_: None):  # as in a sandbox
+                    ok, n, why = ask("h", full, now)
+                self.assertEqual((ok, n), (False, 0))
+                self.assertIn("cannot be written", why)
+                open(os.path.join(td, "off"), "w").close()
+                self.assertEqual(ask("i", full, now)[:2], (False, 0), "kill switch")
 
     def test_room_needs_a_fresh_reading(self):
         with tempfile.TemporaryDirectory() as td:

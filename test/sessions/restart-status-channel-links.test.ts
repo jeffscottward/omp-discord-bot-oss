@@ -24,9 +24,9 @@ describe("restart-status-channel-links", () => {
     const { promise: gate, resolve: release } = Promise.withResolvers<void>();
     const q = new JobQueue<void>(1);
     q.enqueue({
-      key: "mirror-1450000001266679808",
+      key: "mirror-1450000001270874112",
       label: "#rig-github-2-reviewed-read-only",
-      channelId: "1450000001266679808",
+      channelId: "1450000001270874112",
       run: () => gate,
       onDone: () => {},
     });
@@ -38,7 +38,7 @@ describe("restart-status-channel-links", () => {
       onDone: () => {},
     });
     const st = q.status();
-    expect(st.running[0]?.channelId).toBe("1450000001266679808");
+    expect(st.running[0]?.channelId).toBe("1450000001270874112");
     expect(st.queued[0]?.channelId).toBe("1450000000037748736");
     release();
   });
@@ -46,14 +46,14 @@ describe("restart-status-channel-links", () => {
   test("busy_summary renders clickable <#channelId> links from channelId, numeric key, and mirror- key", () => {
     const out = runBusySummary({
       running: [
-        { id: 1, key: "mirror-1450000001266679808", channelId: "1450000001266679808", label: "#rig-github-2-reviewed-read-only" },
+        { id: 1, key: "mirror-1450000001270874112", channelId: "1450000001270874112", label: "#rig-github-2-reviewed-read-only" },
         { id: 2, key: "1450000000037748736", label: "#chief automatic continue" },
         { id: 3, key: "mirror-1450000000272629760", label: "#omp-alerts triage foo" },
       ],
       queued: [],
     });
     expect(out).toBe(
-      "3 running job(s) (running: <#1450000001266679808>, <#1450000000037748736> automatic continue, <#1450000000272629760> triage foo)",
+      "3 running job(s) (running: <#1450000001270874112>, <#1450000000037748736> automatic continue, <#1450000000272629760> triage foo)",
     );
   });
 

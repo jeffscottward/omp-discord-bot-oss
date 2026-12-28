@@ -1,6 +1,6 @@
 // One-time Chief history sweep (owner 2026-11-14, card mc-clean-channel,
-// https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000780140544; mode chosen:
-// "📦 Archive first, then delete", https://discord.com/channels/1450000000016777216/1450000000763363328/1450000000784334848).
+// https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000784334848; mode chosen:
+// "📦 Archive first, then delete", https://discord.com/channels/1450000000016777216/1450000000767557632/1450000000788529152).
 // The live cleaner only handles messages posted after mc-clean/since.txt; this handles the OLD ones. Rules: src/mchistory.ts
 // (menus, alerts, boards, pins, card links and other authors always stay).
 // --archive <channelId>: a message without a copy is first posted to that channel (silent, no pings, files re-uploaded),
@@ -124,7 +124,7 @@ async function main() {
   const mc = await history(MC); // newest first
   const ledger0 = new Ledger(join(CLEAN, "ledger.jsonl"));
   // Old messages, plus system notes posted after since that the live cleaner never tracked (card fm-history-sweep-2).
-  // --all (owner 2026-11-15, msg 1450000000851443712): every message is planned; only the live Master queue, open asks,
+  // --all (owner 2026-11-15, msg 1450000000855638016): every message is planned; only the live Master queue, open asks,
   // live controls, the archive thread starter and the last 30 min stay.
   const all = process.argv.includes("--all");
   if (all && !archiveCh) throw new Error("--all needs --archive");

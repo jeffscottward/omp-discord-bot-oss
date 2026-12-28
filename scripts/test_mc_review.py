@@ -209,6 +209,74 @@ with tempfile.TemporaryDirectory() as d:
     f, why = R.freshness(repo, rv, git(repo, "rev-parse", "HEAD"))
     ok(not f and "merge" in why, ("side branch on the reviewed work", why))
 
+    # card review-gate-same-tree-merge: HEAD is the MR merge of the reviewed SHA with the same tree: fresh
+    git(repo, "checkout", "-q", "-b", "mr/target", "main")
+    git(repo, "checkout", "-q", "-b", "mr/job")
+    mr_one = commit(repo, "mr.txt", "one\n", "mr job 1")
+    mr_rev = commit(repo, "mr.txt", "two\n", "mr job 2")
+    mr_target = git(repo, "rev-parse", "mr/target")
+
+    def mr_merge(ref, *opts):  # what GitLab does: HEAD is the target branch, the MR head is the second parent
+        git(repo, "merge", "-q", "--no-ff", "--no-edit", *opts, ref)
+        return git(repo, "rev-parse", "HEAD")
+
+    def mr_branch(name, start):
+        git(repo, "checkout", "-q", "-b", name, start)
+
+    git(repo, "checkout", "-q", "mr/target")
+    mr_head = mr_merge("mr/job")
+    ok(git(repo, "rev-parse", mr_head + "^2") == mr_rev and R._tree(repo, mr_head) == R._tree(repo, mr_rev), "MR shape")
+    f, why = R.freshness(repo, mr_rev, mr_head)
+    ok(f and "changes no file" in why, ("MR merge with the reviewed tree", why))
+    ok(R.receipt_gate(["Agent review: " + mr_rev[:9]], repo) == (None, []), "receipt from the merged target branch")
+    ok(not R.freshness(repo, mr_one, mr_head)[0], "MR merge: only an older commit was reviewed")
+
+    # work on top of the MR merge is stale: a commit, or another MR that was cut before the merge
+    after_mr = commit(repo, "mr.txt", "three\n", "after the MR merge")
+    ok(not R.freshness(repo, mr_rev, after_mr)[0], "new commit on top of the MR merge")
+    mr_branch("mr/other", mr_target)
+    commit(repo, "mr-other.txt", "other\n", "other MR")
+    mr_branch("mr/then-other", mr_head)
+    ok(not R.freshness(repo, mr_rev, mr_merge("mr/other"))[0], "another MR on top of the MR merge")
+
+    # the target has newer work: stale, also when that work cancels itself out and the trees are equal
+    mr_branch("mr/moved", mr_target)
+    mr_merge("mr/other")
+    ok(not R.freshness(repo, mr_rev, mr_merge(mr_rev))[0], "MR merge into a target that took another MR")
+    mr_branch("mr/cancel", mr_target)
+    mr_merge("mr/other")
+    mr_branch("mr/other-undo", "mr/cancel")
+    git(repo, "rm", "-q", "mr-other.txt"); git(repo, "commit", "-q", "-m", "undo the other MR")
+    git(repo, "checkout", "-q", "mr/cancel")
+    mr_merge("mr/other-undo")
+    cancel = mr_merge(mr_rev)
+    ok(R._tree(repo, cancel) == R._tree(repo, mr_rev), "equal trees after the target work cancels out")
+    ok(not R.freshness(repo, mr_rev, cancel)[0], "MR merge into a target with work that cancels out")
+
+    # a hand edit in the MR merge is stale
+    mr_branch("mr/edit", mr_target)
+    git(repo, "merge", "-q", "--no-ff", "--no-commit", mr_rev)
+    edited = commit(repo, "mr.txt", "unreviewed\n", "MR merge (hand edit)")
+    ok(git(repo, "rev-parse", edited + "^2") == mr_rev and not R.freshness(repo, mr_rev, edited)[0], "hand-edited MR merge")
+
+    # git cannot read the trees (a treeless clone without its remote): stale
+    _tree = R._tree
+    R._tree = lambda *_: None
+    try:
+        ok(not R.freshness(repo, mr_rev, edited)[0], "unreadable trees")
+    finally:
+        R._tree = _tree
+
+    # a side branch on the reviewed work that adds and reverts a commit: equal trees, unreviewed commits: stale
+    mr_branch("mr/back", mr_rev)
+    commit(repo, "back.txt", "unreviewed\n", "side add")
+    git(repo, "revert", "--no-edit", "HEAD")
+    mr_branch("mr/back-into", mr_rev)
+    back = mr_merge("mr/back")
+    ok(R._tree(repo, back) == R._tree(repo, mr_rev) and not R.freshness(repo, mr_rev, back)[0], "add and revert branch")
+    octopus = git(repo, "commit-tree", back + "^{tree}", "-p", mr_target, "-p", mr_rev, "-p", "mr/back", "-m", "octopus")
+    ok(not R.freshness(repo, mr_rev, octopus)[0], "a third parent with unreviewed commits")
+
     # review finding: non-UTF-8 file content does not crash the patch-id path
     git(repo, "checkout", "-q", "-b", "ws/latin", "main")
     with open(os.path.join(repo, "latin.txt"), "wb") as fh:

@@ -6,13 +6,18 @@
  */
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type AskQuestion, type AskSet, type AskStore, askedBack, type ClosedSet, isAutoQuestion } from "../ask/ask.ts";
+import { type AskQuestion, type AskSet, type AskStore, askedBack, type ClosedSet, isAutoQuestion, MAX_REPOSTS } from "../ask/ask.ts";
 import { autoQuestionText, sameQuestion, withOwnerMenu } from "../ask/askgate.ts";
+import { cardsOn } from "../ask/ask-repeat.ts";
 import { closeRefusal, handedOver, replacedBy } from "../ask/closeguard.ts";
 import { ONE_MENU_MIN_SIMILARITY, questionSimilarity } from "../ask/onemenu.ts";
 import { expiredQuestion, PostLimiter, stepQuestion } from "../ask/stepmenu.ts";
+import { messageIdOf, OWNER_STATES } from "../board/queued.ts";
 import { type ChanInfo, type McItem, isTradingCard, type OwnerStep, stepId } from "../board/needsyou.ts";
 import { LOCKS_CMD, ownerStepRows, parseLocks, shownChannels, type SignInLock, SignInWatch, type StepSources } from "../board/ownersteps.ts";
+import { foldTargets } from "../board/foldrelink.ts";
+
+export { cancelLinks, relinkFolded } from "../board/foldrelink.ts"; // main.ts is at its import limit
 
 export type OwnerQuestionDeps = {
   asks: AskStore;
@@ -35,6 +40,8 @@ export type OwnerQuestionDeps = {
   strip: (setIds: string[], line: string) => Promise<void>;
   /** `mc q <card> <url>`. */
   link: (card: string, url: string) => Promise<void>;
+  /** Link the cards of folded duplicates to the kept menus (foldrelink.ts); the card ids written. */
+  relinkFolded: () => Promise<string[]>;
   /** An owner message by link: its text and time, or null when it is not the owner's. */
   ownerMessage: (url: string) => Promise<{ text: string; at: number } | null>;
   /** True when the text answers the set's question (textanswer.ts matchMenuAnswer). */
@@ -206,7 +213,13 @@ export class OwnerQuestions {
       if (!first) continue; // nothing was sent: the limiter tries again later
       this.d.asks.countRepost(s.setId);
       this.d.log(`needs-you: menu ${s.setId} posted again in ${ch} (its message could not be opened)`);
-      for (const it of this.d.items()) if (moved.old.some((id) => it.q?.endsWith(`/${id}`))) await this.d.link(it.id, this.url(ch, first));
+      await this.relinkFolded(); // the cards that link the old messages
+      // A card in another state (partial with a blocked receipt) follows its lost message too: a half answer can move it.
+      const to = foldTargets(this.d.asks, this.d.guildId);
+      for (const it of this.d.items()) {
+        const url = OWNER_STATES[it.s ?? ""] ? undefined : to.get(moved.old.find((id) => it.q?.endsWith(`/${id}`)) ?? "")?.url;
+        if (url) await this.d.link(it.id, url);
+      }
       this.d.changed();
     }
   }
@@ -225,8 +238,22 @@ export class OwnerQuestions {
     this.d.changed();
   }
 
-  /** Post a menu for card steps that have none. */
-  async postSteps(cards: McItem[]): Promise<void> {
+  /** Card ask-fold-relinks-cards: the cards of a folded duplicate link the kept menu. */
+  async relinkFolded(): Promise<void> {
+    if ((await this.d.relinkFolded()).length) this.d.changed();
+  }
+
+  /** Post a menu for card steps that have none. A card that links a folded duplicate has one: the kept menu. */
+  async postSteps(all: McItem[]): Promise<void> {
+    await this.relinkFolded();
+    // A card whose kept menu is done can wait for another open question, which it does not link: its own, or one that stands for it.
+    // A menu without a message that can not be posted again keeps no step menu away.
+    const { dead } = this.d.asks.foldState(), canPost = (s: AskSet) => (s.reposts ?? 0) < MAX_REPOSTS;
+    const asked = new Set(this.d.asks.openSets().filter((s) => !s.answered).flatMap((s) => s.questions.flatMap((q, i) => (q.id.startsWith("step-") || s.answers[q.id]?.length || s.responded?.[String(i)] || !(s.messageIds?.[String(i)] || canPost(s)) ? [] : cardsOn(s, q.id).filter((c) => !this.d.asks.ownAnswer(s, q, c))))));
+    // `all` can be older than a relink: a card whose link changed since then is for the next audit.
+    const waits = new Set(this.d.asks.openSets().flatMap((s) => (canPost(s) ? (s.folded ?? []) : [])));
+    const folded = new Set([...foldTargets(this.d.asks, this.d.guildId).keys(), ...this.d.asks.openFolded().filter((id) => waits.has(id))]), fresh = new Map(this.d.items().map((it) => [it.id, it]));
+    const cards = all.filter((it) => !folded.has(messageIdOf(it.q) ?? "") && !(asked.has(it.id) && dead.has(messageIdOf(it.q) ?? "")) && (!fresh.has(it.id) || fresh.get(it.id)!.q === it.q));
     const key = (it: McItem) => `${it.id}|${it.action ?? ""}`;
     this.stepLimit.keep(cards.map(key));
     await this.closeOldSteps();
@@ -267,6 +294,12 @@ export class OwnerQuestions {
     } catch { return false; }
   }
 
+  /** Unfinished cards that wait on this set: an answer to it moves them (queued.ts matchCards). */
+  private linkedBy(s: AskSet): string[] {
+    const own = new Set(Object.values(s.messageIds ?? {})), all = new Set([...own, ...(s.folded ?? [])]);
+    return this.d.items().filter((c) => (c.s !== "done" && all.has(messageIdOf(c.q) ?? "")) || (OWNER_STATES[c.s ?? ""] && own.has(messageIdOf(c.src) ?? ""))).map((c) => c.id);
+  }
+
   /** POST /asks/close: which of these sets may close (src/ask/closeguard.ts). `answeredBy`: the owner's message. */
   async closable(setIds: string[], reason: string, answeredBy?: string): Promise<{ close: string[]; refused: { setId: string; why: string }[] }> {
     const asks = this.d.asks;
@@ -277,7 +310,7 @@ export class OwnerQuestions {
       asks.markAnswered(Object.values(s.messageIds ?? {}), "reply", this.now(), msg.text);
       answered.add(s.setId);
     }
-    const facts = { now: this.now(), cardDestroyed: (id: string) => this.cardDestroyed(id), ownerAnswered: (s: AskSet) => answered.has(s.setId) };
+    const facts = { now: this.now(), cardDestroyed: (id: string) => this.cardDestroyed(id), linkedBy: (s: AskSet) => this.linkedBy(s), ownerAnswered: (s: AskSet) => answered.has(s.setId) };
     const refused: { setId: string; why: string }[] = [];
     const closing = new Set<string>();
     // Oldest first: a menu that takes over a card here is then checked with that card. A menu that closes in this call

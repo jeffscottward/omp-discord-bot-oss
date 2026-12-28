@@ -66,6 +66,11 @@ GROW_MS = 10 * 60_000
 MAC_NEVER_STACKS = frozenset({"vertex", "vertex-ui"})  # trading stays on the rig and Boat
 HEALTH_OK_TTL_MS = 60_000
 HEALTH_FAIL_TTL_MS = 120_000
+SWEEP_UNIT = "mc-mac-sweep"
+SWEEP_EVERY_MS = 10 * 60_000  # a Mac full of live jobs is normal: not each "no room" needs a sweep
+SWEEP_ENV = ("PATH", "MC_SPAWN_STATE", "MC_SPAWN_MC", "MC_MAC_BROKER_TOKEN_FILE")  # a unit gets no environment of the caller
+SYSTEMD_RUN = os.environ.get("MC_SPAWN_SYSTEMD_RUN") or (  # as in mc-spawn
+    "/usr/bin/systemd-run" if os.path.exists("/usr/bin/systemd-run") else "systemd-run")
 SSH_TIMEOUT_S = 5
 MAC_LANE_SENTINEL = "__mac__"
 
@@ -485,6 +490,31 @@ def mac_room(growing: int, state_path: str | None = None, now_ms: int | None = N
     return next((n for n in range(DEFAULT_MAC_MAX_JOBS) if _space_problem(space, growing + n)), DEFAULT_MAC_MAX_JOBS)
 
 
+def start_sweep(host: str, state_dir: str, now_ms: int) -> str:
+    """Remove the leftovers of killed jobs on the Mac in the background (card mac-sweep-when-tmp-full): a job start does
+    it too, but no job starts while they fill the Mac. In its own unit, so it outlives the caller; the fixed name allows
+    one at a time. Returns a note for the log, "" when the last start is less than SWEEP_EVERY_MS ago. mac-sweep.json
+    keeps the note too: the queue drain logs none."""
+    path = os.path.join(state_dir, "mac-sweep.json")
+    last = _read_health_cache(path).get("startedMs")
+    if isinstance(last, int) and abs(now_ms - last) < SWEEP_EVERY_MS:  # another caller can take its time later and end first
+        return ""
+    _write_health_cache(path, {"startedMs": now_ms})
+    if _read_health_cache(path).get("startedMs") != now_ms:  # without the time, each probe would start one
+        return f"; no sweep of killed jobs: {path} cannot be written"
+    cmd = [SYSTEMD_RUN, "--user", "--collect", "--quiet", "--unit", SWEEP_UNIT, "-p", "RuntimeMaxSec=600",
+           *(f"--setenv={k}={os.environ[k]}" for k in SWEEP_ENV if os.environ.get(k)),
+           sys.executable, MAC_WORKER_BIN, "--sweep", "--host", host]
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=5)  # short: the queue drain holds the slots lock
+        err = " ".join(p.stderr.split())[-140:] if p.returncode else None
+    except (OSError, subprocess.SubprocessError) as e:
+        err = str(e)[:140]
+    note = f"a sweep of killed jobs started (unit {SWEEP_UNIT})" if err is None else f"the sweep of killed jobs did not start ({err})"
+    _write_health_cache(path, {"startedMs": now_ms, "note": note})
+    return f"; {note}"
+
+
 def _broker_problem() -> str | None:
     """Why the rig's credential broker cannot serve a Mac job now, else None."""
     if not os.path.isfile(BROKER_TOKEN_FILE):
@@ -498,7 +528,7 @@ def _broker_problem() -> str | None:
 
 def _ssh_probe_mac(host: str, timeout: int = SSH_TIMEOUT_S) -> tuple[bool, str] | tuple[bool, str, str]:
     """Read-only, non-disruptive SSH probe verifying omarchy-mac is reachable with omp and git, and has room for a job.
-    The third value holds the free-space lines for `_space_problem`."""
+    The third value holds the free-space lines for `_space_problem`. With "no" it is there only when room is missing."""
     down = _broker_problem()
     if down:
         return False, f"{down}: the Mac has no model without the broker on the rig"
@@ -530,7 +560,7 @@ def _ssh_probe_mac(host: str, timeout: int = SSH_TIMEOUT_S) -> tuple[bool, str] 
         return False, f"{host} missing omp or git"
     full = _space_problem(r.stdout)
     if full:
-        return False, full
+        return False, full, r.stdout
     return True, "reachable (omp + git ready)", r.stdout
 
 
@@ -549,7 +579,8 @@ def check_mac_reachable(
 ) -> tuple[bool, str]:
     """Check if omarchy-mac is reachable and ready for non-disruptive headless overflow jobs (cached).
     With dry_run=True (and no explicit probe), reads cache only without running SSH or writing to disk.
-    `growing`: live Mac jobs that do not use their full memory yet (growing_jobs)."""
+    `growing`: live Mac jobs that do not use their full memory yet (growing_jobs).
+    A new reading without room for this job also starts a sweep of what killed jobs left there."""
     enabled, ewhy = mac_overflow_enabled(off_flag=off_flag, env=env)
     if not enabled:
         return False, ewhy
@@ -575,6 +606,9 @@ def check_mac_reachable(
         _write_health_cache(cache_path, {"host": target, "ok": bool(ok), "why": why, "checkedMs": now,
                                          **({"space": space[0]} if space else {})})
     full = _space_problem(space[0], growing) if ok and space else None
+    if space and (full or not ok) and not dry_run:
+        note = start_sweep(target, os.path.dirname(cache_path), now)
+        full, why = full and full + note, why + note
     return (False, full) if full else (bool(ok), why)
 
 

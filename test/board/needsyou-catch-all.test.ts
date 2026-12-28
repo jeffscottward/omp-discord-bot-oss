@@ -12,6 +12,7 @@ import { ASK_AGAIN, expiredQuestion, PostLimiter, stepQuestion } from "../../src
 import { cardRows, needsRows } from "../../src/board/masterqueue-render.ts";
 import { answeredAtByMenu, type ChanInfo, finishedSteps, type McItem, loadOpenMenus, NeedsYouBoard, needsYouEntries, openCardStep, openMenuMsgIds, type OwnerStep, publishedRows, setOwnerStepSource } from "../../src/board/needsyou.ts";
 import { LOCKS_CMD, ownerStepRows, parseLocks, type SignInLock, SignInWatch } from "../../src/board/ownersteps.ts";
+import { foldTargets } from "../../src/board/foldrelink.ts";
 import { OwnerQuestions, type OwnerQuestionDeps } from "../../src/main/owner-questions.ts";
 
 const G = "9", MC = "100", JOB = "200", DASH = "https://dash/";
@@ -58,6 +59,11 @@ function world(o: { chans?: Record<string, ChanInfo>; items?: McItem[]; steps?: 
     resend: async (ch, set, qi) => { if (set.questions[qi]!.question.startsWith("unsendable") || w.fail-- > 0) throw new Error("discord down"); w.fail = 0; w.sent.push({ ch, q: set.questions[qi]!.question }); return String(w.n++); },
     strip: async (ids) => { w.stripped.push(...ids); },
     link: async (card, u) => { w.links.push([card, u]); const it = w.items.find((x) => x.id === card); if (it) it.q = u; },
+    relinkFolded: async () => {
+      const to = foldTargets(w.asks, G), hit = w.items.filter((it) => ["waiting", "open", "blocked"].includes(it.s ?? "") && to.has(it.q?.split("/").pop() ?? ""));
+      for (const it of hit) w.links.push([it.id, it.q = to.get(it.q!.split("/").pop()!)!.url]);
+      return hit.map((it) => it.id);
+    },
     ownerMessage: async (u) => (u.endsWith("/owner") ? { text: "yes", at: w.now } : null),
     answers: async (text) => text === "yes",
     voiceSet: () => undefined,
@@ -170,6 +176,15 @@ describe("unreachable menus are posted again as the same set", () => {
     expect(w.items[0]!.q).toBe(w.links[0]![1]);
     expect(await w.unreachable()).toEqual([]);
   });
+  test("a partial card follows its menu to the new channel too, to its own question", async () => {
+    const { w, oq } = world({ chans: { "400": { name: "", archived: false, trading: false, gone: true } }, items: [{ id: "c", t: "C", s: "partial" }, { id: "other", t: "O", s: "partial", q: url("400", "77") }] });
+    const m = w.menu("400", Q("a", "Which plan?"), "c");
+    w.asks.setTrading(m.setId, false);
+    w.items[0]!.q = url("400", m.id);
+    await oq.repost(await w.unreachable());
+    expect(w.items[0]!.q).toBe(url(JOB, w.asks.openSets()[0]!.messageIds!["0"]!));
+    expect(w.items[1]!.q).toBe(url("400", "77"));
+  });
   test("a failed lookup keeps the row and posts nothing", async () => {
     const { w } = world({ chans: { flaky: null } });
     w.menu("flaky", Q("a", "Secret trading text?"));
@@ -228,7 +243,7 @@ describe("limits", () => {
 });
 
 describe("close guard (POST /asks/close)", () => {
-  const facts = { now: 0, cardDestroyed: (id: string) => id === "gone-card", ownerAnswered: () => false };
+  const facts = { now: 0, cardDestroyed: (id: string) => id === "gone-card", linkedBy: () => [], ownerAnswered: () => false };
   const mk = (question: string, o = {}) => ({ setId: "s", channelId: JOB, questions: [Q("a", question)], answers: {}, createdAt: 0, messageIds: { "0": "1" }, ...o }) as never;
   test("any reason text without evidence is refused", () => {
     for (const reason of ["closed", "asked-again", "replaced: one login is enough", "plan bought", "test menu", "card other destroyed"])
@@ -640,7 +655,7 @@ describe("fresh-context review, round 2", () => {
   });
   test("another card's menu with the same words is no replacement", () => {
     const mk = (setId: string, card: string, createdAt: number) => ({ setId, card, channelId: MC, questions: [Q("a", "Should I go ahead?")], answers: {}, createdAt, messageIds: { "0": "1" } }) as never;
-    expect(closeRefusal(mk("a", "A", 0), "asked-again", [mk("b", "B", 1)], { now: 0, cardDestroyed: () => false, ownerAnswered: () => false })).not.toBeNull();
+    expect(closeRefusal(mk("a", "A", 0), "asked-again", [mk("b", "B", 1)], { now: 0, cardDestroyed: () => false, linkedBy: () => [], ownerAnswered: () => false })).not.toBeNull();
   });
   test("a trading card's menu in a neutral channel never moves to Chief; a failed lookup moves nothing", async () => {
     const { w, oq } = world({ chans: { "401": { name: "", archived: false, trading: false, gone: true }, "402": null }, items: [{ id: "nochan", t: "T", area: "trading", s: "running" }] });

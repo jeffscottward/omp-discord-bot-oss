@@ -49,7 +49,7 @@ export function askSignature(questions: AskQuestion[]): string {
 }
 
 export function closedFields(s: AskSet): Omit<ClosedSet, "closedAt" | "reason"> {
-  const { setId, channelId, questions, messageIds, createdAt, sourceId, answered, answeredAt, answerVia, answer, status, partIds, answerIds, clarify, pointers, card, answerCards, standsFor, appliedCards, folded, applied, relay, ownerAt } = s;
+  const { setId, channelId, questions, messageIds, createdAt, sourceId, answered, answeredAt, answerVia, answer, status, partIds, answerIds, clarify, pointers, card, answerCards, standsFor, appliedCards, folded, relinked, dropped, applied, relay, ownerAt } = s;
   return {
     setId,
     channelId,
@@ -69,6 +69,8 @@ export function closedFields(s: AskSet): Omit<ClosedSet, "closedAt" | "reason"> 
     ...(standsFor ? { standsFor } : {}),
     ...(appliedCards ? { appliedCards } : {}),
     ...(folded ? { folded } : {}),
+    ...(relinked ? { relinked } : {}),
+    ...(dropped ? { dropped } : {}),
     ...(applied ? { applied } : {}),
     ...(relay ? { relay } : {}),
     ...(ownerAt ? { ownerAt } : {}),

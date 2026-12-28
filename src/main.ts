@@ -184,7 +184,7 @@ import {
   runMcDestroy as runMcDestroyImpl,
 } from "./main/card-actions.ts";
 import { createCardAskHandler } from "./main/card-ask.ts";
-import { OwnerQuestions } from "./main/owner-questions.ts";
+import { cancelLinks, OwnerQuestions, relinkFolded } from "./main/owner-questions.ts";
 import { createTurnContext } from "./main/turn-context.ts";
 import {
   BLINDS_PREFIX,
@@ -1901,8 +1901,9 @@ async function handleAskCancel(i: ButtonInteraction): Promise<void> {
   const cancelMenuIds = [...Object.values(c.messageIds ?? {}), ...(c.partIds ?? []), ...(c.folded ?? [])];
   // Snapshot matched card ids before clearCancelledCards() wipes card.q asynchronously.
   const cancelCardIds = stackRouter.cardRoutes(c.card ? [c.card] : [], cancelMenuIds).cardIds;
-  const stillAsked = asks.stillAsked();
-  void clearCancelledCards(cancelMenuIds, (card, mid) => !!c.folded?.includes(mid) && stillAsked.has(card));
+  const links = cancelLinks(asks, c);
+  void clearCancelledCards(links.menuIds, links.keep);
+  void ownerQuestions.relinkFolded();
   const qs = c.questions.filter((_, qi) => !answered.has(String(qi))).map((q) => `"${q.question.slice(0, 200)}"`).join("; ");
   const given = c.questions.filter((_, qi) => answered.has(String(qi))).map((q) => `- ${q.question.slice(0, 200)} → ${before!.answers[q.id]!.join(", ")}`);
   const text = [`🚫 Owner cancelled question ${qs}. It no longer applies. This is not an answer; do not ask it again unless it becomes relevant.`, ...(given.length ? ["Answers already given in the same menu set:", ...given] : [])].join("\n");
@@ -2717,7 +2718,7 @@ async function handleAskButton(i: ButtonInteraction): Promise<void> {
   await sendPickedExtras(i.message, upd);
   if (denied) log(`ask ${qid}: denied by the owner (Deny button)`);
   if (r === "partial") {
-    void markQueued(responseRefs([i.message.id], []), { log }); // 📨 this question's card; the run waits for the rest
+    markHalfAnswered(i.message.id); // 📨 this question's card; the run waits for the rest
     return;
   }
   log(`ask ${r.setId}: all answered; sending as the owner's next turn`);
@@ -2754,7 +2755,7 @@ async function handleAskModal(i: ModalSubmitInteraction): Promise<void> {
   await showStored(i, i.message, { content: modalUpd.content, components: [] }, `ask ${qid} text`, log);
   await sendPickedExtras(i.message, modalUpd);
   if (r === "partial") {
-    void markQueued(responseRefs([i.message.id], []), { log });
+    markHalfAnswered(i.message.id);
     return;
   }
   log(`ask ${r.setId}: all answered (with Other); sending as the owner's next turn`);
@@ -2787,7 +2788,7 @@ async function answerByReply(msg: Message, target: SendableChannels, replyRef: s
   void statusReact.set(msg, "✅");
   if (menuId !== replyRef) noteMenuAnswer([menuId], "reply"); // reply hit a non-last part of a long question
   if (r === "partial") {
-    void markQueued(responseRefs([menuId], []), { log });
+    markHalfAnswered(menuId);
     log(`ask ${setId}: question ${qi} answered by a reply; waiting for the rest`);
     return true;
   }
@@ -5657,6 +5658,7 @@ client.once(Events.ClientReady, () => {
   // Card ask-answer-once (owner 2026-11-10): close open copies of a question that is answered or asked twice.
   const sweep = () => {
     const r = asks.sweepRepeats();
+    void ownerQuestions.relinkFolded();
     for (const c of r.closed) { answerLogged.add(c.setId); void editCopyMenus(c); }
     for (const c of r.duplicates) void editCopyMenus(c, "↪️ Duplicate of an earlier open copy of this question; answer that one.");
     for (const f of r.filled) {
@@ -6143,6 +6145,7 @@ const ownerQuestions = new OwnerQuestions({
   link: async (card, url) => {
     await execFileAsync(MC_BIN, ["q", card, url], { env: { ...process.env, MC_BY: "bot:needs-you" }, timeout: 15_000 }).catch((e: Error) => log(`needs-you: mc q ${card}: ${e.message.slice(0, 160)}`));
   },
+  relinkFolded: () => relinkFolded(asks, GUILD_ID, { log }),
   ownerMessage: async (url) => {
     const m = /^https:\/\/discord\.com\/channels\/\d+\/(\d+)\/(\d+)$/.exec(url);
     const ch = m ? await privateChannel(m[1]!) : null;
@@ -7379,7 +7382,7 @@ client.once(Events.ClientReady, () => {
       tick();
       setInterval(tick, CONFIG.mcClean.sweepMs);
     }, 15_000);
-    // Owner 2026-11-14 (msg 1450000000792723456): routed rows show the owner's text; routes recorded before the
+    // Owner 2026-11-14 (msg 1450000000796917760): routed rows show the owner's text; routes recorded before the
     // title field get it once from their copy (header line dropped).
     void (async () => {
       let filled = 0;
@@ -7509,6 +7512,11 @@ const answerLogged = new Set<string>();
 function closeRepeatsOfQid(customId: string): void {
   const m = customId.slice(ASK_PREFIX.length).match(/^([a-z0-9]+):/);
   if (m) closeRepeatsOf(m[1]!);
+}
+/** One question of a menu got its answer; the rest is open. Cards the bot linked to it wait on an open question. */
+function markHalfAnswered(menuId: string): void {
+  void markQueued(responseRefs([menuId], []), { log });
+  void ownerQuestions.relinkFolded();
 }
 /** Card mq-links-uniform-and-stats-audit (2026-12-09): drop stale owner-step cache and refresh Master Queue + Needs-you steps immediately. */
 function onOwnerStepChanged(): void {
@@ -7696,6 +7704,7 @@ function noteMenuAnswer(messageIds: (string | undefined)[], via: AnswerVia, text
   if (text?.trim() && !askedBack) for (const id of menuIds) if (!answers.get(id)) answers.set(id, text.trim());
   const folded = [...asks.foldedAnswers(setIds).keys()]; // card ask-folded-card-moves-on-answer
   void markQueued({ ...responseRefs(menuIds, []), folded }, { log, expand: true, answers, askedBack });
+  void ownerQuestions.relinkFolded(); // after markQueued: a card that another question holds gets its own link back
   setTimeout(() => void deleteStalePointers(), 1_500); // card delete-answered-pointers
   onOwnerStepChanged();
 }
@@ -8982,6 +8991,7 @@ const httpDeps: Parameters<typeof startHttp>[0] = {
   closeAsks: async (setIds, reason, answeredBy) => {
     const { close, refused } = await ownerQuestions.closable(setIds, reason, answeredBy);
     const done = asks.close(close, reason === "asked-again" ? "asked-again" : "closed");
+    void ownerQuestions.relinkFolded(); // after the close: nothing may run between that decision and the close. Not awaited: `mc destroy` waits 2 s for the reply
     if (done.length) {
       log(`asks closed by request (${reason}): ${done.join(", ")}`);
       onOwnerStepChanged();

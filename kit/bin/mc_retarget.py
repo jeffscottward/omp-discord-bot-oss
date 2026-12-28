@@ -431,7 +431,7 @@ def boat_mr_pending_blockers(
     out = {}
     for it in items:
         bid = str(it.get("id") or "").strip()
-        if not bid or it.get("s") != "done" or bid.startswith("orphan-pr-"):
+        if not bid or it.get("s") != "done" or (bid.startswith("orphan-pr-") and not it.get("boatMrPending")):
             continue
         if candidates != "all" and bid not in ref_set:
             continue
