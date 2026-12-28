@@ -2,10 +2,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import vm from "node:vm";
-import { cardRows, leftLine, needsRows, renderMasterView, type FmCard, type Receipt } from "../../src/board/masterqueue.ts";
+import { cardRows, leftLine, needsRows, renderMasterView, type McCard, type Receipt } from "../../src/board/masterqueue.ts";
 import { setOwnerStepSource } from "../../src/board/needsyou.ts";
 
-const DASH = "https://dash.example/reports/firstmate/";
+const DASH = "https://dash.example/reports/chief/";
 const NOW = Date.parse("2026-12-11T14:00:00Z");
 const HOUR = 3_600_000;
 
@@ -21,7 +21,7 @@ function loadDashboardModel(items: Record<string, unknown>[], liveStepIds: strin
   const stub = `
     const window = { localStorage: null, matchMedia: () => ({ matches: false }), fetch: () => Promise.reject(new Error("no fetch")) };
     const document = { getElementById: () => null, documentElement: { classList: { add() {}, remove() {} } } };
-    const location = { pathname: "/reports/firstmate/", origin: "https://dash.example", search: "", hash: "", href: "https://dash.example/reports/firstmate/" };
+    const location = { pathname: "/reports/chief/", origin: "https://dash.example", search: "", hash: "", href: "https://dash.example/reports/chief/" };
     const jobsFor = () => [];
     const unitsFor = () => [];
     const sched = () => false;
@@ -85,14 +85,14 @@ describe("Master Queue & Dashboard count parity (card fix-masterqueue-dashboard-
   test("exact 9-card live scenario (+ 1 running): Master Queue and Dashboard pill counts match 1:1", () => {
     // Live owner-step IDs do NOT contain plain job-channel src messages.
     setOwnerStepSource(() => new Set(["9999999999999999999"]));
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "fix-mq", t: "Align Master Queue and Dashboard counts", s: "running", job: "wB:p43D", stack: "meta-dev", cts: NOW - 60_000 },
       {
         id: "job-start-channel-link-done-emoji",
         t: "Discord UX: link job channel in start messages",
         s: "blocked",
         stack: "meta-dev",
-        src: "https://discord.com/channels/1450000000016777216/1450000000306184192/1450000001413480448",
+        src: "https://discord.com/channels/1450000000016777216/1450000000306184192/1450000001417674752",
         n: "🧾 Receipt blocked (12-07 21:24, pane wB:p307): MR !275 merged to main",
         cts: NOW - 84 * HOUR,
       },
@@ -101,7 +101,7 @@ describe("Master Queue & Dashboard count parity (card fix-masterqueue-dashboard-
         t: "Example Org OS: wire Playbook into AI",
         s: "blocked",
         stack: "example-org",
-        src: "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001379926016",
+        src: "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001384120320",
         n: "🧾 Receipt blocked (12-06 10:26, pane wB:p3V0): Source playbook files exist only locally",
         cts: NOW - 119 * HOUR,
       },
@@ -122,7 +122,7 @@ describe("Master Queue & Dashboard count parity (card fix-masterqueue-dashboard-
         s: "blocked",
         stack: "vertex",
         blockedBy: "vertex-leveraged-etf-gate-v2-session-review",
-        src: "https://discord.com/channels/1450000000016777216/1450000000784334848/1450000000968884224",
+        src: "https://discord.com/channels/1450000000016777216/1450000000788529152/1450000000973078528",
         n: "🧾 Receipt blocked (12-01 12:07, pane wB:p3G7): Blocked on stage 3 entry criteria",
         cts: NOW - 237 * HOUR,
       },
@@ -186,9 +186,9 @@ describe("Master Queue & Dashboard count parity (card fix-masterqueue-dashboard-
   });
 
   test("owner-blocked card with live ask menu appears ONLY in Needs you on both Master Queue and Dashboard (no double-counting)", () => {
-    const LIVE_MENU_ID = "1450000001434451968";
+    const LIVE_MENU_ID = "1450000001438646272";
     setOwnerStepSource(() => new Set([LIVE_MENU_ID]));
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       {
         id: "owner-blk",
         t: "Approve API spend",
@@ -226,7 +226,7 @@ describe("Master Queue & Dashboard count parity (card fix-masterqueue-dashboard-
   });
 
   test("partial cards without receipts: open blocker or future time gate -> Blocked; plain/queued/paused partial -> In progress", () => {
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "dep-open", t: "Open blocker", s: "running", job: "wB:p1", cts: NOW - HOUR },
       { id: "partial-open-dep", t: "Partial with open blocker", s: "partial", blockedBy: "dep-open", cts: NOW - 24 * HOUR },
       { id: "partial-future-until", t: "Partial with future until", s: "partial", until: "2026-12-20", cts: NOW - 24 * HOUR },
@@ -248,7 +248,7 @@ describe("Master Queue & Dashboard count parity (card fix-masterqueue-dashboard-
   });
 
   test("partial card whose blockers all finished (no future gate) is NOT blocked on Dashboard and is Needs Check on Master Queue", () => {
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "dep-done", t: "Done dep", s: "done", cts: NOW - 2 * HOUR },
       { id: "unblocked", t: "Unblocked card", s: "partial", blockedBy: "dep-done", n: "🧾 Receipt blocked (12-10): waiting on dep-done", cts: NOW - 20 * HOUR },
     ];
@@ -264,7 +264,7 @@ describe("Master Queue & Dashboard count parity (card fix-masterqueue-dashboard-
   });
 
   test("review parity cases: queued partial with open blocker, partial with job + stale receipt, prose date, and ET timezone until", () => {
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "dep-open", t: "Open dep", s: "running", job: "wB:p1", cts: NOW - HOUR },
       { id: "queued-open-dep", t: "Answered but still blocked", s: "partial", queued: NOW - 60_000, blockedBy: "dep-open", cts: NOW - 2 * HOUR },
       { id: "restarted-job", t: "Partial with live job + old blocked receipt", s: "partial", job: "wB:p2", n: "🧾 Receipt blocked (old)", cts: NOW - HOUR },

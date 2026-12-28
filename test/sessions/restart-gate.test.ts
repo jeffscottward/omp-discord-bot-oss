@@ -208,7 +208,7 @@ describe("restart-gate.sh", () => {
           OMP_RESTART_NOTIFY: join(dir, "notify"),
           OMP_RESTART_JOBPOST: join(dir, "jobpost"),
           OMP_RESTART_CARD: "ux-x",
-          OMP_RESTART_FM_CHANNEL: "100000000000000001",
+          OMP_RESTART_MC_CHANNEL: "100000000000000001",
           OMP_RESTART_LOCK: join(dir, "waiter.lock"),
           OMP_RESTART_HEAD: "echo aaaaaaaaaa",
           OMP_RESTART_SLEEP: "true",

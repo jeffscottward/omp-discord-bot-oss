@@ -14,7 +14,7 @@ import {
   type ButtonInteraction,
   type StringSelectMenuInteraction,
 } from "discord.js";
-import { isMasterBoard, type FmCard } from "../board/masterqueue-types.ts";
+import { isMasterBoard, type McCard } from "../board/masterqueue-types.ts";
 import { stripButtonById, withLine } from "../ask/buttonjanitor.ts";
 import { isQueueBoardText } from "./board-helpers.ts";
 import type { MirrorEntry } from "../mirror/mirror-types.ts";
@@ -49,7 +49,7 @@ export interface MirrorLookup {
 
 export interface BoatStopperDeps {
   mirror: MirrorLookup;
-  fmDir: string;
+  mcDir: string;
   boatBin: string;
   readBoatLedgerText: () => string;
   execFileAsync: (
@@ -64,14 +64,14 @@ export interface BoatStopperDeps {
 
 export interface PaneInspectDeps {
   mirror: MirrorLookup;
-  fmDir: string;
+  mcDir: string;
   itemsFile: string;
   noPings: { allowedMentions: { parse: never[]; repliedUser?: boolean } };
   quickReplyAllowed: (i: ButtonInteraction | StringSelectMenuInteraction) => boolean;
   herdrOn: HerdrRunner;
   boatStopper: BoatStopper;
   log: (msg: string) => void;
-  readCards: (file: string) => FmCard[] | null;
+  readCards: (file: string) => McCard[] | null;
   loadFeedFn?: (path: string) => { cards: Record<string, FeedEntry> };
   /** A stack board dropdown was used: redraw it with new menu ids, so the same job can be picked again. */
   onMenuPicked?: (channelId: string) => void;
@@ -130,7 +130,7 @@ export function createBoatStopper(deps: BoatStopperDeps): BoatStopper {
                 x.sandboxId === ref.paneId ||
                 (cardLow && (x.tab.toLowerCase() === cardLow || x.name.toLowerCase().endsWith(`-${cardLow}`)))))),
       );
-      const rawFeed = loadFeedImpl(join(deps.fmDir, "runfeed.json"))?.cards;
+      const rawFeed = loadFeedImpl(join(deps.mcDir, "runfeed.json"))?.cards;
       const feed: Record<string, FeedEntry> = rawFeed && typeof rawFeed === "object" ? rawFeed : {};
       const feedMatch: [string, FeedEntry] | undefined =
         ref.machine === "rig"
@@ -244,7 +244,7 @@ export async function handleJobInspect(
   }
   await ackAndRedraw(i, deps);
   const loadFeedImpl = deps.loadFeedFn ?? loadFeed;
-  const feed = loadFeedImpl(join(deps.fmDir, "runfeed.json")).cards;
+  const feed = loadFeedImpl(join(deps.mcDir, "runfeed.json")).cards;
   const cards = deps.readCards(deps.itemsFile) ?? [];
 
   let entry = ref.kind === "channel" ? deps.mirror.byChannel(ref.id) : undefined;

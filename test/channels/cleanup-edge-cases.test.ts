@@ -6,7 +6,7 @@ import {
   extractCardTexts,
   findPrMrByBranch,
   inferPrMrFromSlug,
-  isFmIsolateCommand,
+  isMcIsolateCommand,
   isPrMrVerifiedMerged,
   mapGitLabPipelineStatus,
   matchTrackerItems,
@@ -41,45 +41,45 @@ const MERGED_GREEN: PrMrCheck = { state: "merged", draft: false, ci: "green" };
 const UNSURE: Verdict = { kind: "unsure", reason: "needs cross-check" };
 const FINISHED: Verdict = { kind: "finished", reason: "idle > 24h" };
 
-describe("cleanup edge cases: isFmIsolateCommand (python3 flag & spoofing attacks)", () => {
-  test("accepts valid fm-isolate invocations and safe python3 flags", () => {
-    expect(isFmIsolateCommand(["fm-isolate"])).toBe(true);
-    expect(isFmIsolateCommand(["fm_isolate.py"])).toBe(true);
-    expect(isFmIsolateCommand(["/usr/local/bin/fm-isolate", "exec", "--", "omp"])).toBe(true);
-    expect(isFmIsolateCommand(["python3", "/opt/kit/bin/fm_isolate.py"])).toBe(true);
-    expect(isFmIsolateCommand(["/usr/bin/python3.12", "-u", "-B", "/opt/fm-isolate.py", "exec", "omp"])).toBe(true);
-    expect(isFmIsolateCommand(["python3", "-W", "ignore", "-X", "utf8", "/opt/fm_isolate.py", "--verbose"])).toBe(true);
-    expect(isFmIsolateCommand(["python3", "-Wignore", "/opt/fm_isolate.py"])).toBe(true);
+describe("cleanup edge cases: isMcIsolateCommand (python3 flag & spoofing attacks)", () => {
+  test("accepts valid mc-isolate invocations and safe python3 flags", () => {
+    expect(isMcIsolateCommand(["mc-isolate"])).toBe(true);
+    expect(isMcIsolateCommand(["mc_isolate.py"])).toBe(true);
+    expect(isMcIsolateCommand(["/usr/local/bin/mc-isolate", "exec", "--", "omp"])).toBe(true);
+    expect(isMcIsolateCommand(["python3", "/opt/kit/bin/mc_isolate.py"])).toBe(true);
+    expect(isMcIsolateCommand(["/usr/bin/python3.12", "-u", "-B", "/opt/mc-isolate.py", "exec", "omp"])).toBe(true);
+    expect(isMcIsolateCommand(["python3", "-W", "ignore", "-X", "utf8", "/opt/mc_isolate.py", "--verbose"])).toBe(true);
+    expect(isMcIsolateCommand(["python3", "-Wignore", "/opt/mc_isolate.py"])).toBe(true);
   });
 
   test("rejects empty, whitespace, and non-python3 interpreters", () => {
-    expect(isFmIsolateCommand([])).toBe(false);
-    expect(isFmIsolateCommand(["", "   "])).toBe(false);
-    expect(isFmIsolateCommand(["python2", "/opt/fm_isolate.py"])).toBe(false);
-    expect(isFmIsolateCommand(["python3.11.2", "/opt/fm_isolate.py"])).toBe(false);
-    expect(isFmIsolateCommand(["bash", "/opt/fm_isolate.py"])).toBe(false);
-    expect(isFmIsolateCommand(["node", "/opt/fm_isolate.py"])).toBe(false);
+    expect(isMcIsolateCommand([])).toBe(false);
+    expect(isMcIsolateCommand(["", "   "])).toBe(false);
+    expect(isMcIsolateCommand(["python2", "/opt/mc_isolate.py"])).toBe(false);
+    expect(isMcIsolateCommand(["python3.11.2", "/opt/mc_isolate.py"])).toBe(false);
+    expect(isMcIsolateCommand(["bash", "/opt/mc_isolate.py"])).toBe(false);
+    expect(isMcIsolateCommand(["node", "/opt/mc_isolate.py"])).toBe(false);
   });
 
   test("rejects python3 -c / -m / stdin / -- / flag-arg spoofing", () => {
-    expect(isFmIsolateCommand(["python3", "-c", "import fm_isolate; print('fm_isolate.py')"])).toBe(false);
-    expect(isFmIsolateCommand(["python3", "-uc", "fm_isolate.py"])).toBe(false);
-    expect(isFmIsolateCommand(["python3", "-m", "fm_isolate"])).toBe(false);
-    expect(isFmIsolateCommand(["python3", "-um", "fm_isolate.py"])).toBe(false);
-    expect(isFmIsolateCommand(["python3", "-", "/opt/fm_isolate.py"])).toBe(false);
-    expect(isFmIsolateCommand(["python3", "--", "/opt/fm_isolate.py"])).toBe(false);
-    expect(isFmIsolateCommand(["python3", "-W", "fm_isolate.py"])).toBe(false);
-    expect(isFmIsolateCommand(["python3", "-X", "fm_isolate.py"])).toBe(false);
-    expect(isFmIsolateCommand(["python3", "-W"])).toBe(false);
-    expect(isFmIsolateCommand(["python3", "-W", "ignore", "-c", "fm_isolate.py"])).toBe(false);
+    expect(isMcIsolateCommand(["python3", "-c", "import mc_isolate; print('mc_isolate.py')"])).toBe(false);
+    expect(isMcIsolateCommand(["python3", "-uc", "mc_isolate.py"])).toBe(false);
+    expect(isMcIsolateCommand(["python3", "-m", "mc_isolate"])).toBe(false);
+    expect(isMcIsolateCommand(["python3", "-um", "mc_isolate.py"])).toBe(false);
+    expect(isMcIsolateCommand(["python3", "-", "/opt/mc_isolate.py"])).toBe(false);
+    expect(isMcIsolateCommand(["python3", "--", "/opt/mc_isolate.py"])).toBe(false);
+    expect(isMcIsolateCommand(["python3", "-W", "mc_isolate.py"])).toBe(false);
+    expect(isMcIsolateCommand(["python3", "-X", "mc_isolate.py"])).toBe(false);
+    expect(isMcIsolateCommand(["python3", "-W"])).toBe(false);
+    expect(isMcIsolateCommand(["python3", "-W", "ignore", "-c", "mc_isolate.py"])).toBe(false);
   });
 
   test("rejects arbitrary scripts, lookalike filenames, and non-exec subcommands", () => {
-    expect(isFmIsolateCommand(["python3", "evil.py", "/opt/fm_isolate.py"])).toBe(false);
-    expect(isFmIsolateCommand(["python3", "/opt/not_fm_isolate.py"])).toBe(false);
-    expect(isFmIsolateCommand(["python3", "/opt/fm_isolate.py.bak"])).toBe(false);
-    expect(isFmIsolateCommand(["python3", "/opt/fm_isolate.py", "shell"])).toBe(false);
-    expect(isFmIsolateCommand(["fm-isolate.sh"])).toBe(false);
+    expect(isMcIsolateCommand(["python3", "evil.py", "/opt/mc_isolate.py"])).toBe(false);
+    expect(isMcIsolateCommand(["python3", "/opt/not_mc_isolate.py"])).toBe(false);
+    expect(isMcIsolateCommand(["python3", "/opt/mc_isolate.py.bak"])).toBe(false);
+    expect(isMcIsolateCommand(["python3", "/opt/mc_isolate.py", "shell"])).toBe(false);
+    expect(isMcIsolateCommand(["mc-isolate.sh"])).toBe(false);
   });
 });
 
@@ -94,14 +94,14 @@ describe("cleanup edge cases: paneBusy (malformed inputs, cycles, deep nesting, 
     expect(paneBusy(makeInfo(100, ["omp"]), "   \nheader pid ppid comm args")).toBe(true);
   });
 
-  test("detects cycles in ps under fm-isolate without infinite recursion", () => {
+  test("detects cycles in ps under mc-isolate without infinite recursion", () => {
     const raw = makeInfo(100, [
-      { name: "python3", argv: ["python3", "/kit/fm_isolate.py", "exec", "omp"] },
+      { name: "python3", argv: ["python3", "/kit/mc_isolate.py", "exec", "omp"] },
       { name: "bwrap", argv: ["bwrap", "--unshare-pid"] },
     ]);
     const selfCyclePs = [
       "100 1 bash bash",
-      "200 100 python3 python3 /kit/fm_isolate.py exec omp",
+      "200 100 python3 python3 /kit/mc_isolate.py exec omp",
       "201 200 bwrap bwrap --unshare-pid",
       "200 201 bwrap bwrap --loop",
     ].join("\n");
@@ -109,7 +109,7 @@ describe("cleanup edge cases: paneBusy (malformed inputs, cycles, deep nesting, 
 
     const mutualCyclePs = [
       "100 1 bash bash",
-      "200 100 python3 python3 /kit/fm_isolate.py exec omp",
+      "200 100 python3 python3 /kit/mc_isolate.py exec omp",
       "201 200 bwrap bwrap --outer",
       "202 201 bwrap bwrap --inner",
       "201 202 bwrap bwrap --cycle",
@@ -119,14 +119,14 @@ describe("cleanup edge cases: paneBusy (malformed inputs, cycles, deep nesting, 
 
   test("enforces max bwrap nesting depth (4 allowed, >4 fails closed)", () => {
     const raw = makeInfo(100, [
-      { name: "python3", argv: ["python3", "/kit/fm_isolate.py", "exec", "omp"] },
+      { name: "python3", argv: ["python3", "/kit/mc_isolate.py", "exec", "omp"] },
       { name: "bwrap", argv: ["/usr/bin/bwrap"] },
       "omp",
     ]);
     // depth 0: python3(200) -> 1: bwrap(201) -> 2: bwrap(202) -> 3: bwrap(203) -> 4: bwrap(204) -> omp(205)
     const depth4Ps = [
       "100 1 bash bash",
-      "200 100 python3 python3 /kit/fm_isolate.py exec omp",
+      "200 100 python3 python3 /kit/mc_isolate.py exec omp",
       "201 200 bwrap bwrap",
       "202 201 bwrap bwrap",
       "203 202 bwrap bwrap",
@@ -138,7 +138,7 @@ describe("cleanup edge cases: paneBusy (malformed inputs, cycles, deep nesting, 
     // depth 5: one more bwrap exceeds depth > 4 guard
     const depth5Ps = [
       "100 1 bash bash",
-      "200 100 python3 python3 /kit/fm_isolate.py exec omp",
+      "200 100 python3 python3 /kit/mc_isolate.py exec omp",
       "201 200 bwrap bwrap",
       "202 201 bwrap bwrap",
       "203 202 bwrap bwrap",
@@ -149,16 +149,16 @@ describe("cleanup edge cases: paneBusy (malformed inputs, cycles, deep nesting, 
     expect(paneBusy(raw, depth5Ps)).toBe(true);
   });
 
-  test("requires an actual omp process inside fm-isolate and rejects helpers outside bwrap", () => {
+  test("requires an actual omp process inside mc-isolate and rejects helpers outside bwrap", () => {
     const raw = makeInfo(100, [
-      { name: "python3", argv: ["python3", "/kit/fm_isolate.py", "exec", "omp"] },
+      { name: "python3", argv: ["python3", "/kit/mc_isolate.py", "exec", "omp"] },
       { name: "bwrap", argv: ["bwrap"] },
     ]);
 
     // Only a daemonized helper inside bwrap, no omp -> busy
     const helperOnlyPs = [
       "100 1 bash bash",
-      "200 100 python3 python3 /kit/fm_isolate.py exec omp",
+      "200 100 python3 python3 /kit/mc_isolate.py exec omp",
       "201 200 bwrap bwrap --unshare-pid",
       "202 201 node node __omp_worker_daemon",
     ].join("\n");
@@ -167,7 +167,7 @@ describe("cleanup edge cases: paneBusy (malformed inputs, cycles, deep nesting, 
     // Helper directly under python3 (before bwrap) -> busy
     const helperBeforeBwrapPs = [
       "100 1 bash bash",
-      "200 100 python3 python3 /kit/fm_isolate.py exec omp",
+      "200 100 python3 python3 /kit/mc_isolate.py exec omp",
       "201 200 node node __omp_worker_daemon",
       "202 200 bwrap bwrap --unshare-pid",
       "203 202 omp omp",
@@ -177,7 +177,7 @@ describe("cleanup edge cases: paneBusy (malformed inputs, cycles, deep nesting, 
     // Helper reparented to bwrap + idle omp inside bwrap -> idle
     const idleWithReparentedHelperPs = [
       "100 1 bash bash",
-      "200 100 python3 python3 /kit/fm_isolate.py exec omp",
+      "200 100 python3 python3 /kit/mc_isolate.py exec omp",
       "201 200 bwrap bwrap --unshare-pid",
       "202 201 node node __omp_worker_daemon",
       "203 201 omp omp",
@@ -189,12 +189,12 @@ describe("cleanup edge cases: paneBusy (malformed inputs, cycles, deep nesting, 
   test("blocks foreground python3/bwrap spoofing and real workloads inside bwrap", () => {
     const idleIsolatePs = [
       "100 1 bash bash",
-      "200 100 python3 python3 /kit/fm_isolate.py exec omp",
+      "200 100 python3 python3 /kit/mc_isolate.py exec omp",
       "201 200 bwrap bwrap --unshare-pid",
       "202 201 omp omp",
     ].join("\n");
 
-    // Foreground python3 running -c even though ps has verified fm-isolate -> busy
+    // Foreground python3 running -c even though ps has verified mc-isolate -> busy
     expect(
       paneBusy(
         makeInfo(100, [{ name: "python3", argv: ["python3", "-c", "import time; time.sleep(99)"] }]),
@@ -212,10 +212,10 @@ describe("cleanup edge cases: paneBusy (malformed inputs, cycles, deep nesting, 
     const directOmpPs = "100 1 bash bash\n200 100 omp omp";
     expect(paneBusy(makeInfo(100, [{ name: "bwrap", argv: ["bwrap"] }]), directOmpPs)).toBe(true);
 
-    // Foreground python3 fm_isolate when ps has NO fm-isolate (verifiedFmIsolate === false) -> busy
+    // Foreground python3 mc_isolate when ps has NO mc-isolate (verifiedMcIsolate === false) -> busy
     expect(
       paneBusy(
-        makeInfo(100, [{ name: "python3", argv: ["python3", "/kit/fm_isolate.py", "exec"] }]),
+        makeInfo(100, [{ name: "python3", argv: ["python3", "/kit/mc_isolate.py", "exec"] }]),
         directOmpPs,
       ),
     ).toBe(true);
@@ -224,7 +224,7 @@ describe("cleanup edge cases: paneBusy (malformed inputs, cycles, deep nesting, 
     const workloadPs = `${idleIsolatePs}\n203 202 bun bun test`;
     expect(
       paneBusy(
-        makeInfo(100, [{ name: "python3", argv: ["python3", "/kit/fm_isolate.py", "exec", "omp"] }]),
+        makeInfo(100, [{ name: "python3", argv: ["python3", "/kit/mc_isolate.py", "exec", "omp"] }]),
         workloadPs,
       ),
     ).toBe(true);
@@ -249,8 +249,8 @@ describe("cleanup edge cases: extractCardIds, extractCardTexts, matchTrackerItem
       "Card: a",
       "?item=none&other=1",
       "item:TBD",
-      "fm receipt unknown done",
-      "fm receipt x",
+      "mc receipt unknown done",
+      "mc receipt x",
     ];
     expect(extractCardIds(texts)).toEqual([]);
   });
@@ -259,7 +259,7 @@ describe("cleanup edge cases: extractCardIds, extractCardTexts, matchTrackerItem
     const texts = [
       "Done (Card: `Fix-Auth_123`).",
       "- Card: FIX-AUTH_123, see https://dash.local/?item=Fix-Auth_123#top",
-      "Ref: item:fix-auth_123; fm   receipt   FIX-AUTH_123.",
+      "Ref: item:fix-auth_123; mc   receipt   FIX-AUTH_123.",
       "Should NOT match myitem:bad-1 or x-item:bad-2 or =item:bad-3 or afm receipt bad-4",
       "Should match [Card: bracket-id] and Card: pipe-id|extra and Card: dot-id·more",
       "Should match ?item=query_id&tab=logs",
@@ -307,7 +307,7 @@ describe("cleanup edge cases: extractCardIds, extractCardTexts, matchTrackerItem
     const missingState = matchTrackerItems([{ id: "abc-12", s: undefined }], {
       slug: "unrelated",
       channelId: "ch-2",
-      texts: ["fm receipt ABC-12"],
+      texts: ["mc receipt ABC-12"],
     });
     expect(missingState.matched).toHaveLength(1);
     expect(missingState.anyOpen).toBe(true);
@@ -1010,7 +1010,7 @@ describe("cleanup edge cases: crossCheckUnsure", () => {
     }
 
     // Protected name upgrades finished -> protected
-    const prot = await crossCheckUnsure({ ...baseArgs, verdict: FINISHED, name: "rig-github-firstmate" });
+    const prot = await crossCheckUnsure({ ...baseArgs, verdict: FINISHED, name: "rig-github-chief" });
     expect(prot.kind).toBe("protected");
 
     // Active / protected verdicts short-circuit without calling verifier

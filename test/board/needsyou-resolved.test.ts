@@ -11,7 +11,7 @@ import {
   resolvedAlerts,
   type BoardChannel,
   type BoardMsg,
-  type FmItem,
+  type McItem,
 } from "../../src/board/needsyou.ts";
 
 test("needs-you board: master style bars, no empty header when no row fits", () => {
@@ -43,7 +43,7 @@ test("resolvedAlerts: ignores TTL and owner activity, only resolves when card le
     { id: "m1", card: "c1", group: "waiting", at: 1000 },
     { id: "m2", card: "c2", group: "open", at: 1000 },
   ];
-  const items: FmItem[] = [
+  const items: McItem[] = [
     { id: "c1", t: "Still waiting", s: "waiting", q: "https://discord.com/channels/1/2/3", action: "Do X" },
     { id: "c2", t: "Now running", s: "running" },
   ];

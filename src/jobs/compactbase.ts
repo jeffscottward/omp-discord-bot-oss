@@ -1,6 +1,6 @@
 /**
- * Post-compaction baseline (owner 2026-11-03, card compact-baseline): after each FIRSTMATE auto-compaction,
- * measure the first assistant call after the `type:"compaction"` entry and post one line to #rig-github-firstmate.
+ * Post-compaction baseline (owner 2026-11-03, card compact-baseline): after each Chief auto-compaction,
+ * measure the first assistant call after the `type:"compaction"` entry and post one line to #rig-github-chief.
  * total = finite positive contextTokens when reported, else input + cacheRead + cacheWrite; fixed = clamped cacheRead; summary = total - fixed.
  * The session file is large (50+ MB), so the watcher reads only new bytes after a stored offset.
  */

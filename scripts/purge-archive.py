@@ -21,7 +21,7 @@ A candidate is deleted only when ALL of these hold:
       No OMP session log on disk at all = nothing for the learners to process: deletable by (a) and (c) alone
       (a live pane never is). --empty-dupes: an empty closed pane channel in a pane mirror category goes without
       the idle wait (nothing to learn, nothing to copy; re-read at delete time).
-      Other scanners (failure-digest, firstmate-sweep, card sweep, fm-autoclear) read logs/journal or tracker
+      Other scanners (failure-digest, mc-sweep, card sweep, mc-autoclear) read logs/journal or tracker
       cards, not channels; open cards are protected below.
   (c) a JSON safety copy of the Discord messages, including every thread (active, archived public and private), is written first (a thread listing error holds the channel);
   and the channel is not protected: keepChannelIds or any configured *ChannelId(s) (Chief, needs-you, alerts), linked by an open
@@ -47,9 +47,11 @@ Usage: purge-archive.py [--dry-run] [--json] [--drop-categories] [--ignore-learn
   and holds the channel if any exist. The JSON record is written to deleted-archive/ like every other delete.
 Saved-copy links (card ux-stable-threads-links, owner 2026-11-12): after the deletes, every card whose l/src/q links a
   deleted channel or one of its threads (a JSON copy in deleted-archive/ and no longer in the guild) points at its saved
-  copy: an HTML page under reports/web/discord-archive/ (rendered when missing), written via `fm relink`. Each run also
+  copy: an HTML page under reports/web/discord-archive/ (rendered when missing), written via `mc relink`. Each run also
   repairs earlier deletes. --relink-saved: only this step (one channel-list read, no delete); --dry-run writes nothing."""
 import glob, json, os, re, shutil, subprocess, sys, time, urllib.parse, urllib.request, urllib.error
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import mc_env  # noqa: E402,F401  (first: it moves the old FM_ names; old-name-ok)
 
 HOME = os.path.expanduser("~")
 args = sys.argv[1:]
@@ -96,8 +98,8 @@ DSB_RUNS = f"{HOME}/.local/state/daily-skill-bot/runs"
 SAVED_ROOT = f"{HOME}/.local/state/omp-discord/deleted-archive"
 OUT = f"{SAVED_ROOT}/{time.strftime('%Y%m%dT%H%M%S')}"
 HTML_DIR = f"{HOME}/Documents/reports/web/discord-archive"
-ITEMS = f"{HOME}/Documents/reports/web/firstmate/items.json"
-DEFAULT_AUTH_DROPS_CHANNEL_ID = "1450000001065353216"
+ITEMS = f"{HOME}/Documents/reports/web/chief/items.json"
+DEFAULT_AUTH_DROPS_CHANNEL_ID = "1450000001069547520"
 DISCORD_EPOCH = 1420070400000
 CAT_IDLE_DAYS = {}  # category id -> idle days of its stack (filled in main from config mirror.stackIdleDays)
 PANE_CATS = set()  # pane mirror categories (filled in main from config); empty = no channel is an empty duplicate
@@ -339,7 +341,7 @@ DROP_REASON = "server full: one of the oldest idle closed-job channels (owner 20
 
 
 def stack_idle_days(mcfg):
-    """Owner 2026-11-15 (card vertex-discord-consolidate, msg 1450000000855638016): finished channels of one stack may
+    """Owner 2026-11-15 (card vertex-discord-consolidate, msg 1450000000859832320): finished channels of one stack may
     go after fewer idle days, so the stack fits in one category. config mirror.stackIdleDays {stack: days} ->
     {category id: days} over mirror.stackCategories. Invalid values (not a number, <= 0) are ignored."""
     out = {}
@@ -525,10 +527,10 @@ def deleted_copies(live):
 
 def relink_pass(items, dash, live, dry=False):
     """Card ux-stable-threads-links: point every card that links a deleted channel (or a thread of it, or an older
-    saved-copy link of it) at its saved copy. The links found here are a superset; `fm relink` (FM_BIN overrides the
-    repo's kit/bin/fm) decides what changes, in ONE call for all channels (one read, at most one write), so the rule
+    saved-copy link of it) at its saved copy. The links found here are a superset; `mc relink` (MC_BIN overrides the
+    repo's kit/bin/mc) decides what changes, in ONE call for all channels (one read, at most one write), so the rule
     lives in one place and settled cards change nothing. A channel whose HTML copy does not render is skipped and
-    tried again on the next run. Returns fm's change lines and one "... failed: ..." line per problem."""
+    tried again on the next run. Returns mc's change lines and one "... failed: ..." line per problem."""
     if not live:  # a wrong guild or a permission error: every copy would look deleted, held channels too
         return ["saved-copy relink failed: the guild channel list is empty"]
     copies, threads = deleted_copies(live)
@@ -546,11 +548,11 @@ def relink_pass(items, dash, live, dry=False):
             out.append(f"relink {cid} failed: HTML copy did not render (the next run tries again)"); continue
         pairs += [",".join(sorted(ids[cid])), saved_url(dash, cid)]
     if not pairs: return out
-    fm = os.environ.get("FM_BIN") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "kit", "bin", "fm")
-    try: r = subprocess.run([sys.executable, fm, "relink", *pairs] + (["--dry-run"] if dry else []), capture_output=True, text=True,
-                            timeout=300, env={**os.environ, "FM_ITEMS": ITEMS, "FM_BY": "purge-archive"})
-    except (OSError, subprocess.SubprocessError) as e: return out + [f"fm relink failed: {e}"]
-    if r.returncode != 0: return out + [f"fm relink failed: {(r.stderr or r.stdout).strip()[-300:]}"]
+    mc = os.environ.get("MC_BIN") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "kit", "bin", "mc")
+    try: r = subprocess.run([sys.executable, mc, "relink", *pairs] + (["--dry-run"] if dry else []), capture_output=True, text=True,
+                            timeout=300, env={**os.environ, "MC_ITEMS": ITEMS, "MC_BY": "purge-archive"})
+    except (OSError, subprocess.SubprocessError) as e: return out + [f"mc relink failed: {e}"]
+    if r.returncode != 0: return out + [f"mc relink failed: {(r.stderr or r.stdout).strip()[-300:]}"]
     return out + [x for x in r.stdout.strip().splitlines() if x != "nothing to relink"]
 
 
@@ -565,8 +567,8 @@ def main():
     # Owner 2026-10-30 (card bot-upgrades-1030): rig pane channels also live in one category per stack.
     PANE_CATS.update(x for ids in (mcfg.get("stackCategories") or {}).values() if isinstance(ids, list) for x in ids if isinstance(x, str) and x)
     CAT_IDLE_DAYS.update(stack_idle_days(mcfg))
-    # Standing channels: keepChannelIds plus every configured channel id (FIRSTMATE, needs-you, alerts, voice, ...).
-    # Names are not used: closed pane channels named like "...-firstmate-sweep" are ordinary side channels.
+    # Standing channels: keepChannelIds plus every configured channel id (Chief, needs-you, alerts, voice, ...).
+    # Names are not used: closed pane channels named like "...-mc-sweep" are ordinary side channels.
     keep = set(cfg.get("keepChannelIds", [])) | {DEFAULT_AUTH_DROPS_CHANNEL_ID}
     for k, v in cfg.items():
         if k.endswith("ChannelId") and isinstance(v, str): keep.add(v)

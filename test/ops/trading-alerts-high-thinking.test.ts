@@ -237,9 +237,9 @@ describe("card trading-alerts-high-thinking: quick-chat attribution UX", () => {
     expect(streamed).toContain(`- ${LIGHT_CHAT_TAG}`);
     expect(isLightMessageText(streamed)).toBe(true);
 
-    const fallbackTail = buildTail(lightModelLabel("anthropic/claude-haiku-4-5"), "⚓ [FIRSTMATE dashboard ↗](<https://x/>)");
+    const fallbackTail = buildTail(lightModelLabel("anthropic/claude-haiku-4-5"), "⚓ [Chief dashboard ↗](<https://x/>)");
     expect(fallbackTail).toBe(
-      `- 🧠 anthropic/claude-haiku-4-5\n- ${LIGHT_CHAT_TAG}\n- ⚓ [FIRSTMATE dashboard ↗](<https://x/>)`,
+      `- 🧠 anthropic/claude-haiku-4-5\n- ${LIGHT_CHAT_TAG}\n- ⚓ [Chief dashboard ↗](<https://x/>)`,
     );
     expect(isLightMessageText(`Long answer\n\n${fallbackTail}`)).toBe(true);
   });

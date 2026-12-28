@@ -49,7 +49,7 @@ describe("hostlabel: canonical host classification and formatting", () => {
   });
 
   test("classifies Boat host variants before Mac (boat-mac resolves to boat)", () => {
-    for (const raw of ["boat", "boat-mac", "boat-sandbox", "boat_sandbox", "fm-boat-worker", "boat.dev"]) {
+    for (const raw of ["boat", "boat-mac", "boat-sandbox", "boat_sandbox", "mc-boat-worker", "boat.dev"]) {
       expect(resolveMachine(raw)).toEqual({ kind: "boat", emoji: "⛵", name: "boat" });
       expect(formatMachineLine(raw)).toBe("⛵ Machine: boat");
     }

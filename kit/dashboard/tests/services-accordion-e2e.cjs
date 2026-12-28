@@ -11,7 +11,7 @@ const ok = (name, cond, info) => { results.push({name, pass: !!cond, info}); };
 (async () => {
   const tg = await lib.target(); const BASE = tg.base;
   // Own Chrome profile per run (card firstmate-tests-flaky-1114): the fixed OUT/chrome-prof crashed a run that overlapped another.
-  const b = await puppeteer.launch({executablePath: lib.chrome(), headless: "new", userDataDir: lib.runTmp("fm-sa-") + "/prof", args: ["--no-first-run", "--no-default-browser-check"]});
+  const b = await puppeteer.launch({executablePath: lib.chrome(), headless: "new", userDataDir: lib.runTmp("mc-sa-") + "/prof", args: ["--no-first-run", "--no-default-browser-check"]});
   const p = await b.newPage(); await p.setViewport({width: 390, height: 844, isMobile: true, hasTouch: true});
   const errs = []; p.on("pageerror", e => errs.push(String(e))); p.on("console", m => { if (m.type() === "error") errs.push(m.text()); });
   let mock = null; // when set, running.json is answered with this body
@@ -25,7 +25,7 @@ const ok = (name, cond, info) => { results.push({name, pass: !!cond, info}); };
     statRows: document.querySelectorAll("#s").length, stats: [...document.querySelectorAll("#s .st")].map(x => x.textContent),
     sw: document.documentElement.scrollWidth, bw: document.body.scrollWidth, headerZ: getComputedStyle(document.querySelector("header")).zIndex}));
   const click = async g => { await p.evaluate(g => document.querySelector(`details.svg[data-grp="${g}"] > summary`).click(), g); await new Promise(r => setTimeout(r, 250)); };
-  // Fixture (firstmate-tests, 2026-10-19): live running.json with every failure cleared, so live unit failures don't break the test.
+  // Fixture (mc-tests, 2026-10-19): live running.json with every failure cleared, so live unit failures don't break the test.
   const real = await (await fetch((process.env.DATA || BASE) + "running.json", {cache: "no-store"})).json();
   for (const u of real.services) if (u.state === "failed") { u.state = "inactive"; delete u.result; delete u.exitStatus; }
   const FIX = JSON.stringify(real); mock = JSON.parse(FIX);

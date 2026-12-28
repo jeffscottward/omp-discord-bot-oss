@@ -1,31 +1,31 @@
 /**
  * Owner 2026-11-04 (card fm-asks-in-job-channels,
  * https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000465567744):
- * "Any questions have to be pushed over to those channels directly; FIRSTMATE gets a notification with a link,
- * very terse. Never print the whole question and its context in FIRSTMATE."
+ * "Any questions have to be pushed over to those channels directly; Chief gets a notification with a link,
+ * very terse. Never print the whole question and its context in Chief."
  *
- * - A job's /post with an ask block aimed at FIRSTMATE goes to the job's own channel (its pane's mirrored channel,
- *   the card's job channel, else the card's stack thread). FIRSTMATE's own asks (no pane/card) stay in FIRSTMATE.
- * - Every menu posted in a job channel or stack thread sends ONE silent line to FIRSTMATE with the menu link.
+ * - A job's /post with an ask block aimed at Chief goes to the job's own channel (its pane's mirrored channel,
+ *   the card's job channel, else the card's stack thread). Chief's own asks (no pane/card) stay in Chief.
+ * - Every menu posted in a job channel or stack thread sends ONE silent line to Chief with the menu link.
  */
 import { channelMention } from "../format/mention.ts";
 import type { StackCard } from "../router/stackcats.ts";
 
 /**
- * Where a job's ask block goes instead of FIRSTMATE, or null (keep the caller's target). Pure.
+ * Where a job's ask block goes instead of Chief, or null (keep the caller's target). Pure.
  * `byJob` is the mirror's rig-only job lookup (mirror.byJob): Herdr pane ids repeat per machine, so a Mac caller's
  * pane is never looked up (its menu would land in a rig job's channel and the answer would reach the wrong job).
  */
 export function jobAskChannel(
   who: { pane?: string; card?: string; machine?: "rig" | "mac" },
-  d: { byJob: (token: string) => string | undefined; cards: StackCard[]; threads: Record<string, string>; firstmateId: string },
+  d: { byJob: (token: string) => string | undefined; cards: StackCard[]; threads: Record<string, string>; chiefId: string },
 ): string | null {
   const hit = (token: string) => {
     const id = d.byJob(token);
-    return id && id !== d.firstmateId ? id : null;
+    return id && id !== d.chiefId ? id : null;
   };
   if (who.pane) {
-    // A named pane that is a Mac pane or has no channel yet stays in FIRSTMATE (FIRSTMATE relays as before): the card
+    // A named pane that is a Mac pane or has no channel yet stays in Chief (Chief relays as before): the card
     // fallbacks below would put the menu in another session (a rig job or the stack's own session), and the answer
     // would not reach the job that asked.
     return who.machine === "mac" ? null : hit(who.pane);
@@ -33,7 +33,7 @@ export function jobAskChannel(
   if (!who.card) return null;
   const card = d.cards.find((c) => c.id === who.card);
   if (!card) return null;
-  // Card jobs are rig panes (fm-spawn). fm stores `job` as one token, a comma list or an array: the first token that
+  // Card jobs are rig panes (mc-spawn). mc stores `job` as one token, a comma list or an array: the first token that
   // resolves wins.
   const tokens = (Array.isArray(card.job) ? card.job : typeof card.job === "string" ? card.job.split(",") : [])
     .filter((t): t is string => typeof t === "string")
@@ -44,32 +44,32 @@ export function jobAskChannel(
     if (job) return job;
   }
   const t = typeof card.stack === "string" ? d.threads[card.stack] : undefined;
-  return t && t !== d.firstmateId ? t : null;
+  return t && t !== d.chiefId ? t : null;
 }
 
 /**
- * True when a menu in this channel needs the one-line FIRSTMATE link: a stack thread, a mirrored job channel (or a
- * thread in one), or the FIRSTMATE questions channel (card fm-asks-never-in-firstmate). Never FIRSTMATE or its other
+ * True when a menu in this channel needs the one-line Chief link: a stack thread, a mirrored job channel (or a
+ * thread in one), or the Chief questions channel (card fm-asks-never-in-firstmate). Never Chief or its other
  * threads, DMs, configured channels, or detached coordinator channels (local-omp, Venice, uncensored, unrestricted). Pure.
  */
-export function needsAskLink(o: { channelId: string; firstmateId: string; dm: boolean; detached: boolean; stackThread: boolean; mirrorChannelId: string | undefined; questionsId?: string }): boolean {
-  if (!o.firstmateId || o.channelId === o.firstmateId || o.dm || o.detached) return false;
-  return o.stackThread || (!!o.questionsId && o.channelId === o.questionsId) || (!!o.mirrorChannelId && o.mirrorChannelId !== o.firstmateId);
+export function needsAskLink(o: { channelId: string; chiefId: string; dm: boolean; detached: boolean; stackThread: boolean; mirrorChannelId: string | undefined; questionsId?: string }): boolean {
+  if (!o.chiefId || o.channelId === o.chiefId || o.dm || o.detached) return false;
+  return o.stackThread || (!!o.questionsId && o.channelId === o.questionsId) || (!!o.mirrorChannelId && o.mirrorChannelId !== o.chiefId);
 }
 
 /**
  * Owner 2026-11-15 (card fm-asks-never-in-firstmate,
- * https://discord.com/channels/1450000000016777216/1450000000838860800/1450000000847249408): "I don't think that
- * there's any situation where like I say something and [FIRSTMATE] and then like a question pops up in there. It
- * should be routed." A menu aimed at the FIRSTMATE channel itself (not its threads) goes to the questions channel.
+ * https://discord.com/channels/1450000000016777216/1450000000843055104/1450000000851443712): "I don't think that
+ * there's any situation where like I say something and [Chief] and then like a question pops up in there. It
+ * should be routed." A menu aimed at the Chief channel itself (not its threads) goes to the questions channel.
  * Pure.
  */
-export function movesToQuestions(targetId: string, firstmateId: string): boolean {
-  return !!firstmateId && targetId === firstmateId;
+export function movesToQuestions(targetId: string, chiefId: string): boolean {
+  return !!chiefId && targetId === chiefId;
 }
 
 /**
- * Card fm-asks-never-in-firstmate: where the answer turn of a set runs. "relay": the FIRSTMATE message the menu
+ * Card fm-asks-never-in-firstmate: where the answer turn of a set runs. "relay": the Chief message the menu
  * belongs to (it still exists); "note": post one line in the relay channel and run there (the message is gone or
  * there was none); "menu": no relay, the turn runs in the menu's channel as before. Pure.
  */
@@ -104,7 +104,7 @@ export function menuFallback(o: { stay: boolean; sentAny: boolean; relay: { chan
   return o.relay.channelId;
 }
 
-/** "📨 Answer from <#channel>: <title ≤ 60 chars> → <link>": the FIRSTMATE line an answer turn runs on. Pure. */
+/** "📨 Answer from <#channel>: <title ≤ 60 chars> → <link>": the Chief line an answer turn runs on. Pure. */
 export function answerNoteLine(channelId: string, question: string, url: string): string {
   const flat = question.replace(/[*_`~|>]/g, "").replace(/\s+/g, " ").trim();
   const title = flat.length > 60 ? `${flat.slice(0, 59).trimEnd()}…` : flat;
@@ -145,7 +145,7 @@ export function pointerIsStale(targets: string[], staleFor: (menuMessageId: stri
 export type PointerResolution = "answered" | "closed";
 
 /**
- * Card fm-mark-answered-pointers (owner 2026-12-03): FIRSTMATE messages are never deleted (`fm-no-deletes-all`), so
+ * Card fm-mark-answered-pointers (owner 2026-12-03): Chief messages are never deleted (`fm-no-deletes-all`), so
  * answered/closed pointer lines are edited in place to show they are done. Idempotent. Pure.
  */
 export function formatResolvedPointer(content: string, resolution: PointerResolution = "answered"): string | null {

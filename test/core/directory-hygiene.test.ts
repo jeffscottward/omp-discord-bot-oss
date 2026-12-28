@@ -16,8 +16,8 @@ describe("scripts/check-directory-hygiene.ts", () => {
     expect(normalizeDirName("remote-vps")).toBe("remotevp");
     expect(normalizeDirName("remote_vps")).toBe("remotevp");
     expect(normalizeDirName("RemoteVPS")).toBe("remotevp");
-    expect(normalizeDirName("firstmate-index.path.d")).toBe("firstmateindex.path.d");
-    expect(normalizeDirName("firstmate-index.service.d")).toBe("firstmateindex.service.d");
+    expect(normalizeDirName("mc-index.path.d")).toBe("mcindex.path.d");
+    expect(normalizeDirName("mc-index.service.d")).toBe("mcindex.service.d");
     expect(normalizeDirName("bin")).toBe("bin");
     expect(normalizeDirName("bin-trusted")).toBe("bintrusted");
     expect(normalizeDirName("ci")).toBe("ci");
@@ -56,16 +56,16 @@ describe("scripts/check-directory-hygiene.ts", () => {
 
   test("allows legitimate non-duplicate siblings and CI-pinned Python tests (Goldfish F6)", () => {
     const violations = checkDirectoryHygiene([
-      "kit/systemd/firstmate-index.path.d/trigger-limit.conf",
-      "kit/systemd/firstmate-index.service.d/no-start-limit.conf",
+      "kit/systemd/mc-index.path.d/trigger-limit.conf",
+      "kit/systemd/mc-index.service.d/no-start-limit.conf",
       "gate/bin/sudo",
       "gate/bin-trusted/omp-approve",
-      "kit/bin/fm",
+      "kit/bin/mc",
       "kit/ci/review-freshness.github.yml",
       "docs/router/router.machine.ts",
       "docs/router-never-run-mq-in-firstmate/plan.md",
-      "scripts/test_fm_flow.py",
-      "kit/bin/test_fm_jobwatch.py",
+      "scripts/test_mc_flow.py",
+      "kit/bin/test_mc_jobwatch.py",
     ]);
     expect(violations).toEqual([]);
   });

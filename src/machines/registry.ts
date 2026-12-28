@@ -1,5 +1,5 @@
 /**
- * Machine/Actor Registry & Graph Serializer for all canonical FIRSTMATE XState v5 statecharts.
+ * Machine/Actor Registry & Graph Serializer for all canonical Chief XState v5 statecharts.
  * - Projects `toDirectedGraph(machine)` + recursive `machine.config` traversal into a strict
  *   plain JSON-safe `SerializedMachineGraph` DTO (never retains or returns raw XState objects).
  * - Tracks live spawned actors with bounded O(1) memory: evicts completed/stopped/errored actors
@@ -835,7 +835,7 @@ export const DEFAULT_MACHINE_SPECS: ReadonlyArray<{
       id: "cardStart",
       title: "Card Start Gates",
       description:
-        "When fm-autogrind may start a card: holds are gate kinds from config/gate-kinds.json, each cleared only by its actor class (clock, data, CI, card, slot, owner, agent, heal); no start while a hold remains (card flow-unblock-engine).",
+        "When mc-autogrind may start a card: holds are gate kinds from config/gate-kinds.json, each cleared only by its actor class (clock, data, CI, card, slot, owner, agent, heal); no start while a hold remains (card flow-unblock-engine).",
       category: "orchestration",
     },
     machine: cardStartMachine,

@@ -47,6 +47,8 @@ export interface ApprovalDeps {
   herdr?: (args: string[]) => { code: number; out: string };
   /** Clock for the post retry backoff (tests). */
   now?: () => number;
+  /** Trusted mode, where the Approve button works (default: the flag file, config.ts). Tests set it. */
+  trusted?: () => boolean;
 }
 
 /** Wait before retry n (1-based) of a failed approval post: 10 s doubling, at most 5 min. */
@@ -72,6 +74,11 @@ export function requestText(e: Entry): string {
     `\`!deny ${e.id}\` here cancels. No expiry.`,
   ].join("\n");
 }
+
+/** Result of an Approve tap (Approvals.approveButton). */
+export type ApproveResult = "started" | "gone" | "changed" | "expired" | "unknown" | "off";
+/** Its receipt, "claimed" (approved, no result yet), or null (nothing on disk). */
+export type ApproveOutcome = Receipt | "claimed" | null;
 
 export const APPROVE_PREFIX = "approve:";
 /** Owner 2026-11-08: a Deny button sits next to Approve; recommend-deny turns it green. */
@@ -129,6 +136,7 @@ export function closedLine(r: Receipt | null): string {
 export class Approvals {
   readonly dir: string;
   private readonly herdr: (args: string[]) => { code: number; out: string };
+  private readonly trusted: () => boolean;
   private readonly known = new Map<string, Posted>();
   private readonly results = new Map<string, string[]>();
   private readonly inflight = new Set<string>();
@@ -138,6 +146,7 @@ export class Approvals {
   constructor(private readonly deps: ApprovalDeps) {
     this.dir = deps.queueDir ?? QUEUE_DIR;
     this.herdr = deps.herdr ?? defaultHerdr;
+    this.trusted = deps.trusted ?? trusted;
     ensureQueue(this.dir);
     for (const p of listPosted(this.dir)) if (!p.resultPosted) this.known.set(p.id, p);
   }
@@ -174,7 +183,7 @@ export class Approvals {
         rmSync(join(this.dir, "posted", `${e.id}.json`), { force: true });
         throw err;
       };
-      if (trusted() && this.deps.sendApproval) {
+      if (this.trusted() && this.deps.sendApproval) {
         const url = await this.deps.sendApproval(ch, trustedRequestText(e), e.id).catch(unpost);
         if (url) {
           posted.url = url;
@@ -274,8 +283,8 @@ export class Approvals {
   }
 
   /** Trusted mode: the owner tapped Approve. */
-  approveButton(id: string, by: string): "started" | "gone" | "changed" | "expired" | "unknown" | "off" {
-    if (!trusted()) return "off";
+  approveButton(id: string, by: string): ApproveResult {
+    if (!this.trusted()) return "off";
     if (!ID_RE.test(id)) return "unknown";
     const p = this.known.get(id);
     if (!p) return "unknown";
@@ -283,6 +292,11 @@ export class Approvals {
     if (r.state === "expired") cancelEntry(this.dir, id, "expired", "not approved");
     void r.done?.catch((err) => this.deps.log(`approval ${id}: run failed: ${(err as Error).message}`));
     return r.state;
+  }
+
+  /** What the queue files say about a request that is no longer pending; also after `known` forgot it. */
+  outcome(id: string): ApproveOutcome {
+    return readReceipt(this.dir, id) ?? (readEntry(this.dir, "claimed", id) ? "claimed" : null);
   }
 
   /** Posted message link of a pending request (for recommend-deny). */

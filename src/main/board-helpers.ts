@@ -12,8 +12,8 @@ import {
   type Message,
   type MessageActionRowComponentBuilder,
 } from "discord.js";
-import { num, RULE, SUB, type FmCard } from "../board/masterqueue-types.ts";
-import { buttonIds, inertButtons } from "../channels/fmsystem.ts";
+import { num, RULE, SUB, type McCard } from "../board/masterqueue-types.ts";
+import { buttonIds, inertButtons } from "../channels/mcsystem.ts";
 import type { MirrorEntry } from "../mirror/mirror-types.ts";
 import type { MasterButtonDef } from "../board/runningcollapse.ts";
 import { loadFeed, type FeedEntry } from "../jobs/runfeed.ts";
@@ -265,7 +265,7 @@ export interface HerdrSnapshotLike {
 }
 
 export interface StackLiveMapDeps {
-  fmDir: string;
+  mcDir: string;
   entries: readonly MirrorEntry[];
   herdrSnapshot: () => HerdrSnapshotLike | null | undefined;
   loadFeedFn?: (path: string) => { cards: Record<string, FeedEntry> };
@@ -293,13 +293,13 @@ export function toActionRows(defs: MasterButtonDef[]): ActionRowBuilder<ButtonBu
 
 /** Build live per-card telemetry map (mirror + runfeed + Herdr snapshot) for a stack's Stack Sub-Queue. */
 export function buildStackLiveMap(
-  cards: FmCard[] | null,
+  cards: McCard[] | null,
   deps: StackLiveMapDeps,
 ): Record<string, StackJobLive> {
   const out: Record<string, StackJobLive> = {};
   if (!cards?.length) return out;
   const loadFeedImpl = deps.loadFeedFn ?? loadFeed;
-  const feed = loadFeedImpl(join(deps.fmDir, "runfeed.json")).cards;
+  const feed = loadFeedImpl(join(deps.mcDir, "runfeed.json")).cards;
   const snap = deps.herdrSnapshot();
   for (const c of cards) {
     if (!c.id || c.s !== "running" || !c.job) continue;
@@ -379,7 +379,7 @@ export function replyTargetOf(ref: Message, known: { botId: string | undefined; 
 }
 
 /** The card whose job is this Herdr pane or tab. */
-export function cardForMirroredPane(cards: FmCard[] | null, paneId?: string, tab?: string): FmCard | undefined {
+export function cardForMirroredPane(cards: McCard[] | null, paneId?: string, tab?: string): McCard | undefined {
   return cards?.find((c) => {
     const jobs = Array.isArray(c.job) ? c.job : typeof c.job === "string" ? c.job.split(",") : [];
     return jobs.some((j) => {

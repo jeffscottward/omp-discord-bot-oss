@@ -3,7 +3,9 @@
  *
  * Extracted from `src/decider.ts`. All public symbols remain re-exported from `src/decider.ts`.
  */
+import { isCardGateQuestion } from "./card-gate.ts";
 import type { DecisionEntry } from "./decisionlog.ts";
+import { gateText } from "./reask.ts";
 
 export function proseTail(text: string): string {
   const t = text
@@ -14,8 +16,12 @@ export function proseTail(text: string): string {
   return t.slice(-600);
 }
 
-
+/**
+ * Key of a decided question for the 24 h repeat guard. An owner-gate menu keeps its whole text (card
+ * gate-menu-shortened-note-same-text): its version is at the end, and a repeat gets the approval of the first one.
+ */
 export function questionKey(question: string): string {
+  if (isCardGateQuestion(question)) return gateText(question);
   return question.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim().slice(0, 300);
 }
 
@@ -46,7 +52,7 @@ export function decidedLine(items: { question: string; choice: string; why: stri
   return `${rows.join("\n")}\n-# ${rule} Tap ↩️ Reverse to answer it yourself.`.slice(0, 1990);
 }
 
-/** The daily digest text for FIRSTMATE (decisions since `since`), or null when there were none. Callers redact it. */
+/** The daily digest text for Chief (decisions since `since`), or null when there were none. Callers redact it. */
 export function digestText(entries: DecisionEntry[], since: number, guildId: string): string | null {
   const recent = entries.filter((e) => e.at > since).sort((a, b) => a.at - b.at);
   if (!recent.length) return null;
@@ -83,14 +89,14 @@ export interface BurndownCard {
   foundBy?: string;
 }
 
-/** Creation time: the `created` field (fm add since 2026-11-20); 0 when unknown. `hist` is no creation record: fm add
+/** Creation time: the `created` field (mc add since 2026-11-20); 0 when unknown. `hist` is no creation record: mc add
  * writes no hist row, so its first row is the first later edit (review r1). */
 export function createdMs(c: BurndownCard): number {
   return typeof c.created === "number" && c.created > 0 ? c.created : 0;
 }
 
 /**
- * Daily burn-down line for FIRSTMATE (card backlog-burndown-autodecide, owner 2026-11-20): cards created and done in
+ * Daily burn-down line for Chief (card backlog-burndown-autodecide, owner 2026-11-20): cards created and done in
  * (since, now], the backlog + planned size and its change since the last line, and how many of them a six-gate risk
  * holds. Pure; `prevSize` undefined = first line.
  */

@@ -7,4 +7,4 @@ Acceptance check status:
 
 Required next steps:
 1. Capture a dark 390px mobile screenshot in headless Chrome, verify `scrollWidth <= clientWidth`, and save the PNG + check output to disk.
-2. Re-read the saved evidence against all 3 bullets, then submit `fm receipt`.
+2. Re-read the saved evidence against all 3 bullets, then submit `mc receipt`.

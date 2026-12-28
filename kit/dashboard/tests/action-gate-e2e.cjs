@@ -1,14 +1,14 @@
 // Headless check of the Needs-you admission gate (owner 2026-10-25, card needs-you-action-gate).
 // A card is listed under ✍️ Needs you / ⚠️ Open ONLY with a non-empty `action`, no `queued` (📨 answered) and an open menu.
-// Card unit-firstmate-tests-fix (2026-12-15): moved here from the rig-only copy in FM_DIR (that copy ran only against the
-// live page and served a stale menu list; the v4 front has no older-rule fallback since firstmate-dashboard 2a10d76, so it
+// Card unit-firstmate-tests-fix (2026-12-15): moved here from the rig-only copy in MC_DIR (that copy ran only against the
+// live page and served a stale menu list; the v4 front has no older-rule fallback since mc-dashboard 2a10d76, so it
 // showed "?" counts). The page now gets a FRESH menu list (needsteps.json) with the two open menus (act-w, act-o).
 // Serves a temp copy of the dashboard with a fixture items.json (live tracker untouched); BASE=<url> tests another app
 // (live page or v4 front) through request interception. Dark theme (default). Usage: node action-gate-e2e.cjs [--shot out.png]
 const lib = require("./lib.cjs");
 const puppeteer = lib.puppeteer();
 const path = require("path");
-const RUN = lib.runTmp("fm-actgate-run-"); // Chrome profile + Chrome temp files; removed at exit (card test-tmp-leak)
+const RUN = lib.runTmp("mc-actgate-run-"); // Chrome profile + Chrome temp files; removed at exit (card test-tmp-leak)
 const results = [];
 const ok = (name, cond, info) => results.push({ name, pass: !!cond, info });
 const L = (m) => `https://discord.com/channels/1/2/${m}`;
@@ -48,9 +48,9 @@ const needSteps = () => ({ at: Date.now(), ids: ["1450000000176160768", "1450000
     const blk = (s.cards[0] || {}).blk || "";
     ok("card renders the action block: dividers, YOUR ACTION, numbered 👉 steps", /━━━━/.test(blk) && /✍️ YOUR ACTION/.test(blk) && /👉 1\. Tap Approve on the menu/.test(blk) && /👉 2\. Type the 2FA code/.test(blk), blk);
     ok("no '+N 📨' on the Needs you / Open buttons", !s.stats.some((x) => /^(✍️|⚠️).*📨/.test(x)), s.stats);
-    // The v4 front (window.fmGet) counts waiting + open + blocked cards in the header (firstmate-dashboard
+    // The v4 front (window.mcGet) counts waiting + open + blocked cards in the header (mc-dashboard
     // docs/plans/ux-v2/phase1-plan.md, needsYou); the legacy app counts waiting + blocked.
-    const v4 = await p.evaluate(() => typeof window.fmGet === "function");
+    const v4 = await p.evaluate(() => typeof window.mcGet === "function");
     ok("Needs you count is 1 (no-action and queued cards excluded; the v4 header also counts the open card)", s.stats.some((x) => /Needs you 1$/.test(x)) && s.need === "✍️ " + 2 + " need you", { stats: s.stats, need: s.need, v4 });
     await go("?tab=open"); s = await st();
     ok("Open lists only the unanswered open card with an action (queued one excluded)", JSON.stringify(s.cards.map((c) => c.id)) === '["act-o"]', s.cards.map((c) => c.id));

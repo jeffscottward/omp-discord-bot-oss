@@ -1,9 +1,9 @@
 // Lightweight, read-only Dashboard v2 default-route smoke check (card firstmate-tests-v2-smoke).
 // Verifies HTTP 200 load, v2 shell & live data readiness, 4 Home summary tiles, visible Back to v1 link,
 // Cards screen rendering (expanding the first folded section on a quiet board), and 0 pageerror/console.error.
-// Intentionally NOT named *-e2e.cjs so legacy v1 loops (firstmate-tests live/v4, kit/test.sh, v4-parity.mjs) skip it.
-// Usage: node v2-smoke.cjs <http(s)://.../reports/firstmate/>   (or set BASE=...)
-// Env overrides: FM_V2_WAIT_MS (default 30000), FM_V2_CARDS_MS (default 10000).
+// Intentionally NOT named *-e2e.cjs so legacy v1 loops (mc-tests live/v4, kit/test.sh, v4-parity.mjs) skip it.
+// Usage: node v2-smoke.cjs <http(s)://.../reports/chief/>   (or set BASE=...)
+// Env overrides: MC_V2_WAIT_MS (default 30000), MC_V2_CARDS_MS (default 10000).
 // Exit: 0 pass, 1 smoke assertion failed (JSON printed to stdout), 2 usage or browser/runtime error.
 const lib = require("./lib.cjs");
 
@@ -85,7 +85,7 @@ async function auditV2Page(
         rect.height > 0,
     );
     const backV1 = {
-      ok: visible && href === "/reports/firstmate/v1/" && /Back to v1/i.test(text),
+      ok: visible && href === "/reports/chief/v1/" && /Back to v1/i.test(text),
       href,
       text,
       visible,
@@ -193,20 +193,20 @@ module.exports = { normalizeBase, parseTimeoutMs, auditV2Page };
 if (require.main === module) {
   const url = normalizeBase(process.argv[2] || process.env.BASE || "");
   if (!url) {
-    console.error("usage: node v2-smoke.cjs <http(s)://.../reports/firstmate/> (or set BASE)");
+    console.error("usage: node v2-smoke.cjs <http(s)://.../reports/chief/> (or set BASE)");
     process.exit(2);
   }
   let waitTimeoutMs, cardsTimeoutMs;
   try {
-    waitTimeoutMs = parseTimeoutMs(process.env.FM_V2_WAIT_MS, 30000, "FM_V2_WAIT_MS");
-    cardsTimeoutMs = parseTimeoutMs(process.env.FM_V2_CARDS_MS, 10000, "FM_V2_CARDS_MS");
+    waitTimeoutMs = parseTimeoutMs(process.env.MC_V2_WAIT_MS, 30000, "MC_V2_WAIT_MS");
+    cardsTimeoutMs = parseTimeoutMs(process.env.MC_V2_CARDS_MS, 10000, "MC_V2_CARDS_MS");
   } catch (e) {
     console.error(`v2-smoke: ${e.message}`);
     process.exit(2);
   }
 
   const puppeteer = lib.puppeteer();
-  const RUN = lib.runTmp("fm-v2-smoke-");
+  const RUN = lib.runTmp("mc-v2-smoke-");
   (async () => {
     let b;
     try {
@@ -227,7 +227,7 @@ if (require.main === module) {
         }
       });
       await p.setViewport({ width: 1440, height: 900 });
-      // FM_V2_WAIT_MS limits the readiness wait only: a short value must not fail a slow page load on a busy host.
+      // MC_V2_WAIT_MS limits the readiness wait only: a short value must not fail a slow page load on a busy host.
       const resp = await p.goto(url, { waitUntil: "domcontentloaded", timeout: Math.max(waitTimeoutMs, 30000) });
       const res = await auditV2Page(p, {
         waitTimeoutMs,

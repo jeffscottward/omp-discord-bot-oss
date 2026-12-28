@@ -1,7 +1,7 @@
 # Task: Vertex statuses batch 3: market data, flow, GEX, IV, charts, feeds show definite states
 Flow: full
 Tags: vertex, ui, status-language
-Card: vertex-status-b3-market-data (stack vertex). Follow-up of card vertex-no-unknown-status (owner 2026-11-11: "anything ambiguous in our dashboard should also be unacceptable"). https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000650117120
+Card: vertex-status-b3-market-data (stack vertex). Follow-up of card vertex-no-unknown-status (owner 2026-11-11: "anything ambiguous in our dashboard should also be unacceptable"). https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000654311424
 
 ## Rule
 - Every status shows a definite state, the reason, since when, and what happens next.
@@ -123,4 +123,4 @@ Card: vertex-status-b3-market-data (stack vertex). Follow-up of card vertex-no-u
 - Tests cover each new state; repo gate and CI green on the deploy SHA; fresh-context review has no open finding.
 - Live check after deploy: the changed pages render the new states in headless Chrome (dark, 375 px and desktop), no page errors.
 
-fm receipt vertex-status-b3-market-data done|partial "<rows replaced / rows left>" --verified live --evidence <PRs> --evidence <live check>
+mc receipt vertex-status-b3-market-data done|partial "<rows replaced / rows left>" --verified live --evidence <PRs> --evidence <live check>

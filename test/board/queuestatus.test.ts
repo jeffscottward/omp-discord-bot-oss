@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readAutogrindSkipped } from "../../src/board/autogrind.ts";
 import { blockerIcon, type Blocker } from "../../src/board/mainblocker.ts";
-import { cardRows, needsRows, rowLine, type FmCard } from "../../src/board/masterqueue.ts";
+import { cardRows, needsRows, rowLine, type McCard } from "../../src/board/masterqueue.ts";
 import { cardFutureDateGate, hasExplicitFutureUntil, isArmingCard, queueStatus } from "../../src/board/queuestatus.ts";
 
 const NOW = Date.parse("2026-12-01T18:00:00Z");
@@ -39,7 +39,7 @@ describe("queueStatus legend", () => {
       icon: "🛣️",
       label: "waiting on free slot",
     });
-    for (const reason of ["edits a read-only host path in the job sandbox (~/.omp/agent/lessons; FIRSTMATE starts it)", "edits ~/.bashrc, which the job sandbox cannot write (FIRSTMATE starts it)", "edits ~/.bashrc, which the job sandbox cannot write (Chief starts it)"])
+    for (const reason of ["edits a read-only host path in the job sandbox (~/.omp/agent/lessons; Chief starts it)", "edits ~/.bashrc, which the job sandbox cannot write (Chief starts it)", "edits ~/.bashrc, which the job sandbox cannot write (Chief starts it)"])
       expect([reason, queueStatus({ id: "e" }, reason, NOW)]).toEqual([reason, { icon: "🙏👷‍♂️", label: "needs Chief (read-only path)" }]);
     expect(queueStatus({ id: "f" }, "owner's own errand (personal stack)", NOW)).toEqual({
       icon: "🙏👑",
@@ -109,7 +109,7 @@ describe("queueStatus legend", () => {
   });
 
   test("cardRows and rowLine render queued status emoji and short reason without duplicate hourglass", () => {
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "c-slot", t: "Slot wait", s: "planned", job: "wB:p1", cts: NOW - 60_000 },
       { id: "c-arm", t: "Vertex arm", s: "planned", stack: "trading", job: "wB:p2", cts: NOW - 60_000 },
     ];
@@ -128,7 +128,7 @@ describe("queueStatus legend", () => {
   });
 
   test("arming shield appears on Needs-you rows, open menus, and Blockers view without false-positiving on non-trading cards", () => {
-    const armCard: FmCard = {
+    const armCard: McCard = {
       id: "vertex-arm-now",
       t: "Arm Vertex live trading",
       s: "waiting",
@@ -138,7 +138,7 @@ describe("queueStatus legend", () => {
       action: "Tap Arm to enable live orders",
       cts: NOW - 60_000,
     };
-    const normalCard: FmCard = {
+    const normalCard: McCard = {
       id: "normal-wait",
       t: "Pick color",
       s: "waiting",
@@ -146,7 +146,7 @@ describe("queueStatus legend", () => {
       action: "Choose theme",
       cts: NOW - 60_000,
     };
-    const nonTradingArm: FmCard = {
+    const nonTradingArm: McCard = {
       id: "master-queue-status-emojis",
       t: "Show status emojis including arming shield",
       s: "waiting",
@@ -170,7 +170,7 @@ describe("queueStatus legend", () => {
 
     const blk: Blocker = { key: "card:vertex-arm-now", kind: "card", name: "Arm Vertex", held: 3, heldIds: ["a", "b", "c"], since: NOW - 60_000 };
     expect(blockerIcon(blk, armCard, NOW)).toBe("✍️🛡️");
-    const plannedArm: FmCard = { id: "vertex-arm-record-signing", t: "Vertex arm record signing", s: "planned", stack: "trading" };
+    const plannedArm: McCard = { id: "vertex-arm-record-signing", t: "Vertex arm record signing", s: "planned", stack: "trading" };
     expect(blockerIcon(blk, plannedArm, NOW)).toBe("🙏🛡️");
   });
 
@@ -290,7 +290,7 @@ describe("card master-queue-calendar-emoji: future-date / time-gate detection", 
     expect(
       queueStatus({ id: "eve-skip", s: "planned" }, "waits until 2026-12-03 (date in the card)", EVENING_ET),
     ).toEqual({ icon: "📅", label: "Dec 3" });
-    // Structured card.until date-only still uses midnight UTC (matching fm_gates.py & blockers.ts).
+    // Structured card.until date-only still uses midnight UTC (matching mc_gates.py & blockers.ts).
     expect(cardFutureDateGate({ id: "eve-until", until: "2026-12-03" }, EVENING_ET)).toBeUndefined();
 
     // P1 #3: Fractional seconds + Z, dotted p.m., and trailing suffixes.

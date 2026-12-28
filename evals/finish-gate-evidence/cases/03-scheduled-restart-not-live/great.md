@@ -7,5 +7,5 @@ Acceptance check status:
 
 Required next steps:
 1. Wait for `restart-when-idle.sh` to finish restarting the bot on commit `77aa991`.
-2. Query live `/health` (and `fm live`) confirming HTTP 200 and active commit `77aa991`, saving the response to `/tmp/bot-health-live.txt`.
+2. Query live `/health` (and `mc live`) confirming HTTP 200 and active commit `77aa991`, saving the response to `/tmp/bot-health-live.txt`.
 3. Re-read `/tmp/bot-health-live.txt` from disk, then close with `--verified live`.

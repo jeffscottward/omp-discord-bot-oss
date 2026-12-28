@@ -192,33 +192,33 @@ test("card ask-answer-once: an answered set with no stored pick (late tap/reacti
   expect(r.repeated[0]).toEqual({ question: "live test", messageId: "m9", channelId: "c", answered: true });
 });
 
-// Card fm-asks-never-in-firstmate: a moved FIRSTMATE menu keeps its relay through answer, close and restart.
+// Card fm-asks-never-in-firstmate: a moved Chief menu keeps its relay through answer, close and restart.
 t2("AskStore keeps a set's relay (create, close, reload, relayOf)", () => {
   const dir = mk3(j3(td3(), "asks-relay-"));
   try {
     const qs = [{ id: "a", question: "A?", options: ["x", "y"], multi: false }];
     const s1 = new AS3(dir);
-    const moved = s1.create("questions", qs, Date.now(), undefined, { channelId: "fm", messageId: "owner-msg" });
+    const moved = s1.create("questions", qs, Date.now(), undefined, { channelId: "mc", messageId: "owner-msg" });
     const plain = s1.create("chan1", qs, Date.now(), "src-1");
     e2(moved.sourceId).toBeUndefined();
-    e2(s1.relayOf(moved.setId)).toEqual({ channelId: "fm", messageId: "owner-msg" });
+    e2(s1.relayOf(moved.setId)).toEqual({ channelId: "mc", messageId: "owner-msg" });
     e2(s1.relayOf(plain.setId)).toBeUndefined();
     const s2 = new AS3(dir); // restart
-    e2(s2.relayOf(moved.setId)).toEqual({ channelId: "fm", messageId: "owner-msg" });
+    e2(s2.relayOf(moved.setId)).toEqual({ channelId: "mc", messageId: "owner-msg" });
     s2.close([moved.setId]);
-    e2(s2.closedSet(moved.setId)?.relay).toEqual({ channelId: "fm", messageId: "owner-msg" });
+    e2(s2.closedSet(moved.setId)?.relay).toEqual({ channelId: "mc", messageId: "owner-msg" });
     const s3 = new AS3(dir); // closed sets reload too (late taps, Ask again)
-    e2(s3.relayOf(moved.setId)).toEqual({ channelId: "fm", messageId: "owner-msg" });
+    e2(s3.relayOf(moved.setId)).toEqual({ channelId: "mc", messageId: "owner-msg" });
   } finally {
     rm3(dir, { recursive: true, force: true });
   }
 });
 
-// Review F6 (card fm-asks-never-in-firstmate): a reply to the FIRSTMATE request of a moved menu answers it, as sourceId did.
+// Review F6 (card fm-asks-never-in-firstmate): a reply to the Chief request of a moved menu answers it, as sourceId did.
 t2("markAnswered treats a moved set's relay message as its request", () => {
   const s = new AS3();
   const qs = [{ id: "a", question: "A?", options: ["x", "y"], multi: false }];
-  const moved = s.create("questions", qs, Date.now(), undefined, { channelId: "fm", messageId: "owner-req" });
+  const moved = s.create("questions", qs, Date.now(), undefined, { channelId: "mc", messageId: "owner-req" });
   s.recordMessage(moved.setId, 0, "menu-1");
   e2(s.markAnswered(["owner-req"], "reply", Date.now(), "Go with y")).toEqual([moved.setId]);
 });
@@ -226,11 +226,11 @@ t2("markAnswered treats a moved set's relay message as its request", () => {
 t2("AskStore.setById returns both open and closed sets by setId", () => {
   const s = new AS3();
   const qs = [{ id: "q1", question: "Reboot?", options: ["Yes", "No"], multi: false }];
-  const open = s.create("questions", qs, Date.now(), undefined, { channelId: "fm" });
+  const open = s.create("questions", qs, Date.now(), undefined, { channelId: "mc" });
   s.setCard(open.setId, "remotevps-kernel-watch");
   e2(s.setById(open.setId)?.card).toBe("remotevps-kernel-watch");
   s.close([open.setId]);
   e2(s.setById(open.setId)?.card).toBe("remotevps-kernel-watch");
-  e2(s.setById(open.setId)?.relay).toEqual({ channelId: "fm" });
+  e2(s.setById(open.setId)?.relay).toEqual({ channelId: "mc" });
   e2(s.setById("missing")).toBeNull();
 });

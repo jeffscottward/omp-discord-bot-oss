@@ -28,7 +28,7 @@ import {
   handleRetryButton,
   handleStopButton,
   replaceDestroyRow,
-  runFmDestroy,
+  runMcDestroy,
 } from "../../src/main/card-actions.ts";
 import {
   createBoatStopper,
@@ -174,11 +174,11 @@ describe("src/main/pane-inspect.ts", () => {
     const stopped: string[] = [];
     const stopper = createBoatStopper({
       mirror: m,
-      fmDir: "/tmp/nonexistent-fm",
+      mcDir: "/tmp/nonexistent-mc",
       boatBin: "boat",
       readBoatLedgerText: () => "",
       loadFeedFn: () => ({ cards: {} }),
-      psOutput: () => " 4321 python3 scripts/fm-boat-worker --card card-a --pane w1:p1\n",
+      psOutput: () => " 4321 python3 scripts/mc-boat-worker --card card-a --pane w1:p1\n",
       killPid: (pid) => {
         killed.push(pid);
         return true;
@@ -219,14 +219,14 @@ describe("src/main/pane-inspect.ts", () => {
     const logs: string[] = [];
     const baseDeps: PaneInspectDeps = {
       mirror,
-      fmDir: "/tmp/none",
+      mcDir: "/tmp/none",
       itemsFile: "/tmp/none/items.json",
       noPings: { allowedMentions: { parse: [] } },
       quickReplyAllowed: () => true,
       herdrOn: async () => ({ code: 0, out: "hello\n".repeat(450) }),
       boatStopper: createBoatStopper({
         mirror,
-        fmDir: "/tmp/none",
+        mcDir: "/tmp/none",
         boatBin: "boat",
         readBoatLedgerText: () => "",
         execFileAsync: async () => ({ stdout: "" }),
@@ -278,14 +278,14 @@ describe("src/main/pane-inspect.ts", () => {
     const mirror = fakeMirror([entry]);
     const deps: PaneInspectDeps = {
       mirror,
-      fmDir: "/tmp/none",
+      mcDir: "/tmp/none",
       itemsFile: "/tmp/none/items.json",
       noPings: { allowedMentions: { parse: [] } },
       quickReplyAllowed: () => true,
       herdrOn: async () => ({ code: 0, out: "last pane line" }),
       boatStopper: createBoatStopper({
         mirror,
-        fmDir: "/tmp/none",
+        mcDir: "/tmp/none",
         boatBin: "boat",
         readBoatLedgerText: () => "",
         execFileAsync: async () => ({ stdout: "" }),
@@ -315,14 +315,14 @@ describe("src/main/pane-inspect.ts", () => {
     const mirror = fakeMirror([entry]);
     const deps: PaneInspectDeps = {
       mirror,
-      fmDir: "/tmp/none",
+      mcDir: "/tmp/none",
       itemsFile: "/tmp/none/items.json",
       noPings: { allowedMentions: { parse: [] } },
       quickReplyAllowed: () => true,
       herdrOn: async () => ({ code: 0, out: "" }),
       boatStopper: createBoatStopper({
         mirror,
-        fmDir: "/tmp/none",
+        mcDir: "/tmp/none",
         boatBin: "boat",
         readBoatLedgerText: () => "",
         execFileAsync: async () => ({ stdout: "" }),
@@ -354,14 +354,14 @@ describe("src/main/pane-inspect.ts", () => {
     const logs: string[] = [];
     const baseDeps = (text: string, ok: boolean): PaneInspectDeps => ({
       mirror,
-      fmDir: "/tmp/none",
+      mcDir: "/tmp/none",
       itemsFile: "/tmp/none/items.json",
       noPings: { allowedMentions: { parse: [] } },
       quickReplyAllowed: () => true,
       herdrOn: async () => ({ code: 0, out: "" }),
       boatStopper: createBoatStopper({
         mirror,
-        fmDir: "/tmp/none",
+        mcDir: "/tmp/none",
         boatBin: "boat",
         readBoatLedgerText: () => "",
         execFileAsync: async () => ({ stdout: "" }),
@@ -378,7 +378,7 @@ describe("src/main/pane-inspect.ts", () => {
       customId: "ps:rig:wB:p47G",
       message: {
         author: { id: "bot-1" },
-        content: "📝 **Terminal job** (fm-spawn): demo\nIt has no Discord channel yet. The bot keeps trying and updates this message. ❌ Stop sends Esc to its OMP turn.",
+        content: "📝 **Terminal job** (mc-spawn): demo\nIt has no Discord channel yet. The bot keeps trying and updates this message. ❌ Stop sends Esc to its OMP turn.",
         components: [{ type: 1, components: [{ type: 2, custom_id: "ps:rig:wB:p47G", label: "Stop" }] }],
         edit: async (p: unknown) => {
           stackJobBtn.calls.messageEdit.push(p);
@@ -388,7 +388,7 @@ describe("src/main/pane-inspect.ts", () => {
     await handlePaneStop(stackJobBtn.i, baseDeps("Pane `wB:p47G` is closed. Nothing to stop.", false));
     expect(stackJobBtn.calls.messageEdit).toHaveLength(1);
     expect(stackJobBtn.calls.messageEdit[0]).toMatchObject({
-      content: "📝 **Terminal job** (fm-spawn): demo\n-# ✅ Ended: this job is no longer running.",
+      content: "📝 **Terminal job** (mc-spawn): demo\n-# ✅ Ended: this job is no longer running.",
       components: [],
     });
 
@@ -465,7 +465,7 @@ describe("src/main/pane-inspect.ts", () => {
       customId: "ps:rig:wB:p12",
       message: {
         author: { id: "bot-1" },
-        content: "📝 **Terminal job** (fm-spawn): gone",
+        content: "📝 **Terminal job** (mc-spawn): gone",
         components: [{ type: 1, components: [{ type: 2, custom_id: "ps:rig:wB:p12", label: "Stop" }] }],
         edit: async () => {
           throw new Error("Unknown Message");
@@ -483,14 +483,14 @@ describe("src/main/pane-inspect.ts", () => {
     const mirror = fakeMirror([]);
     const deps: PaneInspectDeps = {
       mirror,
-      fmDir: "/tmp/none",
+      mcDir: "/tmp/none",
       itemsFile: "/tmp/none/items.json",
       noPings: { allowedMentions: { parse: [] } },
       quickReplyAllowed: () => true,
       herdrOn: async () => ({ code: 0, out: "" }),
       boatStopper: createBoatStopper({
         mirror,
-        fmDir: "/tmp/none",
+        mcDir: "/tmp/none",
         boatBin: "boat",
         readBoatLedgerText: () => "",
         execFileAsync: async () => ({ stdout: "" }),
@@ -541,11 +541,11 @@ describe("src/main/pane-inspect.ts", () => {
 });
 
 describe("src/main/card-actions.ts", () => {
-  test("runFmDestroy validates card id, handles success JSON, error JSON, and malformed output", async () => {
-    expect((await runFmDestroy("../bad", "x")).ok).toBe(false);
+  test("runMcDestroy validates card id, handles success JSON, error JSON, and malformed output", async () => {
+    expect((await runMcDestroy("../bad", "x")).ok).toBe(false);
 
     let scheduled = 0;
-    const ok = await runFmDestroy("demo-card", "cleanup", {
+    const ok = await runMcDestroy("demo-card", "cleanup", {
       onDestroyed: () => scheduled++,
       spawnCmd: async () => ({ exitCode: 0, out: '{"ok":true,"card":"demo-card","title":"Demo"}\n', err: "" }),
     });
@@ -553,12 +553,12 @@ describe("src/main/card-actions.ts", () => {
     expect(ok.message).toBe("Destroyed demo-card: Demo");
     expect(scheduled).toBe(1);
 
-    const errJson = await runFmDestroy("demo-card", "cleanup", {
+    const errJson = await runMcDestroy("demo-card", "cleanup", {
       spawnCmd: async () => ({ exitCode: 1, out: '{"ok":false,"error":"locked"}\n', err: "" }),
     });
     expect(errJson).toEqual({ ok: false, card: "demo-card", message: "locked" });
 
-    const badJson = await runFmDestroy("demo-card", "cleanup", {
+    const badJson = await runMcDestroy("demo-card", "cleanup", {
       spawnCmd: async () => ({ exitCode: 2, out: "oops", err: "stderr fail" }),
     });
     expect(badJson).toEqual({ ok: false, card: "demo-card", message: "stderr fail" });
@@ -801,7 +801,7 @@ describe("src/main/pickup-messages.ts & src/main/board-helpers.ts", () => {
         { id: "c3", s: "running", job: "bx_abc" },
       ],
       {
-        fmDir: "/tmp/none",
+        mcDir: "/tmp/none",
         entries: [sampleEntry({ paneId: "w1:p2", tab: "c1", channelId: "ch-1", boat: false })],
         herdrSnapshot: () => ({ boat: new Set(["bx_abc"]), boatModels: new Map([["bx_abc", "gemini-4-neon"]]) }),
         loadFeedFn: () => ({ cards: {} }),
@@ -864,7 +864,7 @@ describe("src/main/pickup-messages.ts & src/main/board-helpers.ts", () => {
         { id: "c-boat", s: "running", job: "bx_sub" },
       ],
       {
-        fmDir: "/tmp/none",
+        mcDir: "/tmp/none",
         entries: [
           sampleEntry({
             paneId: "w1:p2",
@@ -930,7 +930,7 @@ describe("src/main/pickup-messages.ts & src/main/board-helpers.ts", () => {
         { id: "c-boat-stopfe", s: "running", job: "bx_stop" },
       ],
       {
-        fmDir: "/tmp/none",
+        mcDir: "/tmp/none",
         entries: [
           sampleEntry({
             paneId: "w1:p4",
@@ -977,7 +977,7 @@ describe("src/main/pickup-messages.ts & src/main/board-helpers.ts", () => {
   test("stack-board-mq-format: fitBoardSections reserves Stats, Needs you, notices, and Dashboard bookend under 1900 chars with no duplicate overflow", () => {
     const SPIN = "<a:spin_gear:1450000000109051904>";
     const stackRunning = Array.from({ length: 12 }, (_, i) =>
-      `${SPIN}🖥️<:prov_google:1450000001031798784>🚀 [Long Running Job Title ${i + 1}](<https://dash.example/firstmate/?item=job-${i + 1}>) · ${i + 1}m · [Chat](<https://discord.com/channels/1450000000016777216/15824993105144750${i}>)\n\u2003\u2003↳ 🤖 \`gemini-4-neon\` · 🛠️ \`bash\` (running) · ${i * 10 + 5} steps`,
+      `${SPIN}🖥️<:prov_google:1450000001035993088>🚀 [Long Running Job Title ${i + 1}](<https://dash.example/chief/?item=job-${i + 1}>) · ${i + 1}m · [Chat](<https://discord.com/channels/1450000000016777216/15824993105144750${i}>)\n\u2003\u2003↳ 🤖 \`gemini-4-neon\` · 🛠️ \`bash\` (running) · ${i * 10 + 5} steps`,
     );
     const out = fitBoardSections({
       head: [BOARD_RULE, runningBoardHeader(12, SPIN), BOARD_SUB],
@@ -988,11 +988,11 @@ describe("src/main/pickup-messages.ts & src/main/board-helpers.ts", () => {
         "\u200b",
         "✍️ **Needs you** (2)",
         BOARD_SUB,
-        "✍️ [Approve config](<https://dash.example/firstmate/?item=n1>) · 10m\n\u2003\u2003↳ 👉 1. Tap approve",
-        "✍️ [Confirm target](<https://dash.example/firstmate/?item=n2>) · 5m\n\u2003\u2003↳ 👉 1. Confirm repo",
+        "✍️ [Approve config](<https://dash.example/chief/?item=n1>) · 10m\n\u2003\u2003↳ 👉 1. Tap approve",
+        "✍️ [Confirm target](<https://dash.example/chief/?item=n2>) · 5m\n\u2003\u2003↳ 👉 1. Confirm repo",
       ],
       notices: ["\u200b", "🔄 **Restart pending:** 1 update queued."],
-      footer: [BOARD_RULE, "🗂️ [Dashboard](<https://dash.example/firstmate/>)", BOARD_RULE],
+      footer: [BOARD_RULE, "🗂️ [Dashboard](<https://dash.example/chief/>)", BOARD_RULE],
     }, 1900);
 
     expect(out.length).toBeLessThanOrEqual(1900);
@@ -1002,7 +1002,7 @@ describe("src/main/pickup-messages.ts & src/main/board-helpers.ts", () => {
     expect(out).toContain("📊 **Stats**");
     expect(out).toContain("✍️ **Needs you** (2)");
     expect(out).toContain("Restart pending");
-    expect(out).toContain("🗂️ [Dashboard](<https://dash.example/firstmate/>)");
+    expect(out).toContain("🗂️ [Dashboard](<https://dash.example/chief/>)");
     expect(out.endsWith(BOARD_RULE)).toBe(true);
 
     // Long chatLines must never evict Restart pending or closing footer, and tight space must not emit an orphan stackHeader
@@ -1013,11 +1013,11 @@ describe("src/main/pickup-messages.ts & src/main/board-helpers.ts", () => {
       stackRunning: stackRunning.slice(0, 2),
       stackTotalJobs: 2,
       notices: ["\u200b", "🔄 **Restart pending:** waiting for empty queue."],
-      footer: [BOARD_RULE, "🗂️ [Dashboard](<https://dash.example/firstmate/>)", BOARD_RULE],
+      footer: [BOARD_RULE, "🗂️ [Dashboard](<https://dash.example/chief/>)", BOARD_RULE],
     }, 1900);
     expect(chatHeavy.length).toBeLessThanOrEqual(1900);
     expect(chatHeavy).toContain("Restart pending");
-    expect(chatHeavy).toContain("🗂️ [Dashboard](<https://dash.example/firstmate/>)");
+    expect(chatHeavy).toContain("🗂️ [Dashboard](<https://dash.example/chief/>)");
     expect(chatHeavy.endsWith(BOARD_RULE)).toBe(true);
 
     // Tight max clamp never exceeds max and never emits an orphan stackHeader without rows or overflow marker
@@ -1027,7 +1027,7 @@ describe("src/main/pickup-messages.ts & src/main/board-helpers.ts", () => {
       stackRunning: stackRunning.slice(0, 3),
       stackTotalJobs: 3,
       notices: ["\u200b", "🔄 **Restart pending:** soon."],
-      footer: [BOARD_RULE, "🗂️ [Dashboard](<https://dash.example/firstmate/>)", BOARD_RULE],
+      footer: [BOARD_RULE, "🗂️ [Dashboard](<https://dash.example/chief/>)", BOARD_RULE],
     }, 180);
     expect(tight.length).toBeLessThanOrEqual(180);
     expect(tight).not.toContain(runningBoardHeader(3, SPIN));

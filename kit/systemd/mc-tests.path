@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Chief dashboard tests after mc/app.js changes
+
+[Path]
+PathChanged=@KIT@/bin/mc
+PathChanged=@MC_DIR@/app.js
+PathChanged=@MC_DIR@/index.html
+Unit=mc-tests.service
+
+[Install]
+WantedBy=default.target

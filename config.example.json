@@ -31,8 +31,8 @@
     }
   },
   "alertsChannelId": "<OMP_ALERTS_CHANNEL_ID>",
-  "//firstmateChannelId": "Channel of the main coordinating session (Chief). Usually a mirrored Herdr channel; spoken turns and Shortcut prompts go here.",
-  "firstmateChannelId": "<FIRSTMATE_CHANNEL_ID>",
+  "//chiefChannelId": "Channel of the main coordinating session (Chief). Usually a mirrored Herdr channel; spoken turns and Shortcut prompts go here.",
+  "chiefChannelId": "<CHIEF_CHANNEL_ID>",
   "voiceChannelId": "<VOICE_CHANNEL_ID>",
   "voiceTranscriptChannelId": "<VOICE_TRANSCRIPT_CHANNEL_ID>",
   "longJobsChannelId": "<LONG_RUNNING_JOBS_CHANNEL_ID>",
@@ -61,10 +61,10 @@
     "stackCategories": {},
     "peers": []
   },
-  "//dashboardUrl": "Chief dashboard base URL that your phone can open, e.g. https://<host>.<tailnet>.ts.net/reports/firstmate/ . Empty: replies carry no dashboard link.",
+  "//dashboardUrl": "Chief dashboard base URL that your phone can open, e.g. https://<host>.<tailnet>.ts.net/reports/chief/ . Empty: replies carry no dashboard link.",
   "dashboardUrl": "",
-  "//fmDir": "Dashboard folder (items.json + web files). Must match FM_DIR in ~/.config/omp-discord/kit.env.",
-  "fmDir": "~/.local/share/omp-discord/reports-web/firstmate",
+  "//mcDir": "Dashboard folder (items.json + web files). Must match MC_DIR in ~/.config/omp-discord/kit.env.",
+  "mcDir": "~/.local/share/omp-discord/reports-web/chief",
   "hostLabel": "my-pc",
   "workingEmoji": "\u2699\ufe0f",
   "//heeler": "Optional: HEELER iOS app links. redirect = your deployed heeler-link worker (https://\u2026/open). Empty: no buttons.",
@@ -72,8 +72,8 @@
     "host": "",
     "redirect": ""
   },
-  "//fmClean": "Chief clean channel: tracked owner messages, quick answers and route notes are copied, then deleted. enabled=false stops deletes only.",
-  "fmClean": {
+  "//mcClean": "Chief clean channel: tracked owner messages, quick answers and route notes are copied, then deleted. enabled=false stops deletes only.",
+  "mcClean": {
     "enabled": true,
     "quickAnswerMs": 1800000,
     "sweepMs": 60000,
@@ -94,7 +94,7 @@
     "maxParallelStacks": 4,
     "judgeMinConfidence": 0.6,
     "judgeTimeoutMs": 8000,
-    "fallback": "firstmate",
+    "fallback": "chief",
     "stacks": [
       {
         "name": "trading",

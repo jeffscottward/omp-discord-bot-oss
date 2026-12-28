@@ -24,21 +24,21 @@ describe("restart-status-channel-links", () => {
     const { promise: gate, resolve: release } = Promise.withResolvers<void>();
     const q = new JobQueue<void>(1);
     q.enqueue({
-      key: "mirror-1450000001262485504",
+      key: "mirror-1450000001266679808",
       label: "#rig-github-2-reviewed-read-only",
-      channelId: "1450000001262485504",
+      channelId: "1450000001266679808",
       run: () => gate,
       onDone: () => {},
     });
     q.enqueue({
       key: "1450000000037748736",
-      label: "#firstmate",
+      label: "#chief",
       channelId: "1450000000037748736",
       run: async () => {},
       onDone: () => {},
     });
     const st = q.status();
-    expect(st.running[0]?.channelId).toBe("1450000001262485504");
+    expect(st.running[0]?.channelId).toBe("1450000001266679808");
     expect(st.queued[0]?.channelId).toBe("1450000000037748736");
     release();
   });
@@ -46,14 +46,14 @@ describe("restart-status-channel-links", () => {
   test("busy_summary renders clickable <#channelId> links from channelId, numeric key, and mirror- key", () => {
     const out = runBusySummary({
       running: [
-        { id: 1, key: "mirror-1450000001262485504", channelId: "1450000001262485504", label: "#rig-github-2-reviewed-read-only" },
-        { id: 2, key: "1450000000037748736", label: "#firstmate automatic continue" },
+        { id: 1, key: "mirror-1450000001266679808", channelId: "1450000001266679808", label: "#rig-github-2-reviewed-read-only" },
+        { id: 2, key: "1450000000037748736", label: "#chief automatic continue" },
         { id: 3, key: "mirror-1450000000272629760", label: "#omp-alerts triage foo" },
       ],
       queued: [],
     });
     expect(out).toBe(
-      "3 running job(s) (running: <#1450000001262485504>, <#1450000000037748736> automatic continue, <#1450000000272629760> triage foo)",
+      "3 running job(s) (running: <#1450000001266679808>, <#1450000000037748736> automatic continue, <#1450000000272629760> triage foo)",
     );
   });
 

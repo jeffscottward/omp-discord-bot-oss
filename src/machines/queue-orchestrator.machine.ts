@@ -1,7 +1,7 @@
 /**
  * Live XState v5 parallel statechart for the JobQueue + ServiceMode orchestrator.
  * - Region `serviceMode`: active <-> maintenancePaused (with bypassPause guard for allowlisted channels)
- *   <-> draining (bounded DRAIN_EXPIRED TTL recovery) <-> ibkrYielding (explicit isFirstmateMirrorKey guard).
+ *   <-> draining (bounded DRAIN_EXPIRED TTL recovery) <-> ibkrYielding (explicit isChiefMirrorKey guard).
  * - Region `scheduler`: idle <-> running <-> finalizingOnDone (enforces onDone completes BEFORE pumping
  *   the next same-key job, fixing BUG-05, and explicitly clears triageActive on BOTH JOB_DONE/ON_DONE_COMPLETE
  *   and JOB_CANCELLED, fixing permanent triage deadlock).
@@ -19,7 +19,7 @@ export interface QueueOrchestratorContext {
   drainTtlMs: number | null;
   drainExpiresAt: number | null;
   allowlistedChannels: string[];
-  firstmateChannelId: string | null;
+  chiefChannelId: string | null;
   ibkrYieldKey: string | null;
   completedCount: number;
   cancelledCount: number;
@@ -28,7 +28,7 @@ export interface QueueOrchestratorContext {
 
 export interface QueueOrchestratorInput {
   allowlistedChannels?: string[];
-  firstmateChannelId?: string | null;
+  chiefChannelId?: string | null;
   triageActive?: boolean;
 }
 
@@ -46,7 +46,7 @@ export type QueueOrchestratorEvent =
       channelId?: string;
       bypassPause?: boolean;
       isTriage?: boolean;
-      isFirstmateMirror?: boolean;
+      isChiefMirror?: boolean;
       isTrading?: boolean;
     }
   | { type: "JOB_RUN_FINISHED"; key?: string }
@@ -57,7 +57,7 @@ export type QueueOrchestratorEvent =
   | { type: "DRAIN_START"; reason?: string; ttlMs?: number; expiresAt?: number }
   | { type: "DRAIN_CLEAR" }
   | { type: "DRAIN_EXPIRED" }
-  | { type: "IBKR_YIELD_START"; key?: string; isFirstmateMirror?: boolean }
+  | { type: "IBKR_YIELD_START"; key?: string; isChiefMirror?: boolean }
   | { type: "IBKR_YIELD_END" }
   | { type: "HARD_PAUSE"; reason?: string };
 
@@ -65,27 +65,27 @@ function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-export function isFirstmateKeyValue(
+export function isChiefKeyValue(
   key: string | null | undefined,
-  firstmateChannelId?: string | null,
+  chiefChannelId?: string | null,
   explicitFlag?: boolean,
 ): boolean {
   if (explicitFlag === true) return true;
   if (!key) return false;
-  const fmId = firstmateChannelId?.trim();
-  if (fmId) {
-    const escaped = escapeRegExp(fmId);
+  const mcId = chiefChannelId?.trim();
+  if (mcId) {
+    const escaped = escapeRegExp(mcId);
     return new RegExp(`^(?:(?:mirror|voice|dm)-)?${escaped}(?:$|:)`, "i").test(key);
   }
-  return /^(?:(?:mirror|voice|dm)-firstmate|mirror:firstmate|firstmate:mirror|fm-mirror:)/i.test(key);
+  return /^(?:(?:mirror|voice|dm)-(?:firstmate|chief)|mirror:(?:firstmate|chief)|(?:firstmate|chief):mirror|(?:fm|mc)-mirror:)/i.test(key);
 }
 
-export function isFirstmateMirrorKeyValue(
+export function isChiefMirrorKeyValue(
   key: string | null | undefined,
   explicitFlag?: boolean,
-  firstmateChannelId?: string | null,
+  chiefChannelId?: string | null,
 ): boolean {
-  return isFirstmateKeyValue(key, firstmateChannelId, explicitFlag);
+  return isChiefKeyValue(key, chiefChannelId, explicitFlag);
 }
 
 export function isTradingKeyValue(
@@ -111,7 +111,7 @@ export function createInitialQueueOrchestratorContext(
     drainTtlMs: null,
     drainExpiresAt: null,
     allowlistedChannels: input?.allowlistedChannels ? [...input.allowlistedChannels] : [],
-    firstmateChannelId: input?.firstmateChannelId ?? null,
+    chiefChannelId: input?.chiefChannelId ?? null,
     ibkrYieldKey: null,
     completedCount: 0,
     cancelledCount: 0,
@@ -132,9 +132,9 @@ export const queueOrchestratorMachine = setup({
       if (event.channelId && context.allowlistedChannels.includes(event.channelId)) return true;
       return false;
     },
-    isFirstmateMirrorKey: ({ context, event }) => {
+    isChiefMirrorKey: ({ context, event }) => {
       if (event.type !== "IBKR_YIELD_START") return false;
-      return isFirstmateKeyValue(event.key, context.firstmateChannelId, event.isFirstmateMirror);
+      return isChiefKeyValue(event.key, context.chiefChannelId, event.isChiefMirror);
     },
     canStartNext: ({ context, event }) => {
       if (context.pendingOnDoneKey !== null) return false;
@@ -148,7 +148,7 @@ export const queueOrchestratorMachine = setup({
       }
       if (context.ibkrYieldKey !== null && event.type === "START_NEXT") {
         const allowedDuringYield =
-          isFirstmateKeyValue(event.key, context.firstmateChannelId, event.isFirstmateMirror) ||
+          isChiefKeyValue(event.key, context.chiefChannelId, event.isChiefMirror) ||
           isTradingKeyValue(event.key, event.isTrading);
         if (!allowedDuringYield) return false;
       }
@@ -236,8 +236,8 @@ export const queueOrchestratorMachine = setup({
       ...context,
       ibkrYieldKey:
         event.type === "IBKR_YIELD_START"
-          ? (event.key ?? (context.firstmateChannelId ? `mirror-${context.firstmateChannelId}` : "mirror-firstmate"))
-          : (context.firstmateChannelId ? `mirror-${context.firstmateChannelId}` : "mirror-firstmate"),
+          ? (event.key ?? (context.chiefChannelId ? `mirror-${context.chiefChannelId}` : "mirror-chief"))
+          : (context.chiefChannelId ? `mirror-${context.chiefChannelId}` : "mirror-chief"),
     })),
     clearIbkrYield: assign(({ context }) => ({
       ...context,
@@ -283,7 +283,7 @@ export const queueOrchestratorMachine = setup({
             },
             IBKR_YIELD_START: {
               target: "ibkrYielding",
-              guard: "isFirstmateMirrorKey",
+              guard: "isChiefMirrorKey",
               actions: "recordIbkrYield",
               description: "Yield Chief mirror queue while IBKR live session owns priority.",
             },

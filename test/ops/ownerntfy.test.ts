@@ -31,7 +31,7 @@ test("summary preserves bullets, neutralizes control/bidi chars, redacts before 
   expect(cleanSummary(boundarySecret, 600)).not.toContain("syntheticBoundary");
   expect(cleanSummary("Heading\n---\nBody\n===")).toBe("Heading\n\nBody");
   // cleanAction preserves Discord snowflake IDs, redacts credentials, and falls back when empty
-  const url = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001551892480";
+  const url = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001556086784";
   expect(cleanAction(url)).toBe(url);
   expect(cleanAction("https://example.test/cb?token=secret123")).toBe("[redacted credential URL]");
   expect(cleanAction("\u200b   \t")).toBe("Open Discord and answer it");
@@ -49,7 +49,7 @@ test("cleanSummary and cleanAction redact provider tokens, webhooks, one-time UR
     expect(cleanSummary(`GitLab ${fakeGlpat}`)).not.toContain("glpat-");
     expect(cleanSummary("Key unr_sk_AbCdEfGhIjKlMnOpQrStUvWxYz")).not.toContain("AbCdEfGhIjKl");
     expect(cleanSummary("Drop https://omarchy-rig.ts.net/secret-drop/AbCdEf1234567890")).toBe("Drop [redacted credential URL]");
-    expect(cleanSummary("Setup https://omarchy-rig.ts.net/firstmate/setup/AbCdEf1234567890")).toBe("Setup [redacted credential URL]");
+    expect(cleanSummary("Setup https://omarchy-rig.ts.net/chief/setup/AbCdEf1234567890")).toBe("Setup [redacted credential URL]");
     expect(cleanSummary("Link https://example.com/cb?pass=MySuperSecret99")).toBe("Link [redacted credential URL]");
     expect(cleanSummary(`SSN ${fakeSsn} and acct ${fakeAcct}`)).not.toMatch(new RegExp(`${fakeSsn}|DU123`));
     expect(cleanSummary("MIIEpAIBAAKCAQEA1234567890abcdef\n-----END RSA PRIVATE KEY-----")).not.toContain("MIIEpAIBAAK");

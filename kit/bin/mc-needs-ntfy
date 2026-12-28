@@ -1,0 +1,255 @@
+#!/usr/bin/env python3
+"""mc-needs-ntfy: one ntfy push for each Chief card that newly needs the owner (owner 2026-10-30, card needs-you-ntfy).
+
+A card needs the owner when it passes the Needs-you gate (mc_steps.py, same as `mc needs` and the board): its q is a live
+owner step (open ask menu, pending Approve, waiting secret drop) or a blocked receipt's question. Card
+needs-ntfy-live-step (2026-11-07): a plain follow-up/alert q never pushes a dead link to the phone.
+Key = card id + its q/src/action, so a card that needs the owner again for a new question pushes again.
+Sent keys: ~/.local/state/omp-notify/needs-you-cards.json (the first run only seeds, no pushes).
+Closed/answered cards never push. Run by mc-autoclear every minute. Usage: mc-needs-ntfy [--dry-run] [--test]
+"""
+import hashlib, json, os, re, subprocess, sys, time
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import mc_env  # noqa: E402,F401  (first: it moves the old FM_ names; old-name-ok)
+import mc_steps
+
+HOME = os.path.expanduser("~")
+ITEMS = os.path.join(HOME, "Documents/reports/web/chief/items.json")
+BOT_SENT = os.environ.get("MC_NEEDS_NTFY_BOT_SENT", os.path.join(HOME, ".local/state/omp-notify/needs-you-sent.json"))
+STATE = os.environ.get("MC_NEEDS_NTFY_STATE", os.path.join(HOME, ".local/state/omp-notify/needs-you-cards.json"))
+KEEP = 30 * 86400
+
+
+def needs_owner(i, ids, pub=None):
+    """The bot's published list decides; a card that changed after it was written is checked with the same rule."""
+    listed = not pub or any(r.get("card") == i.get("id") and r.get("kind") == "card" for r in pub["rows"]) or (i.get("cts") or 0) > (pub.get("at") or 0)
+    return listed and bool(mc_steps.needs_group(i, ids))
+
+
+def key(i):
+    h = hashlib.sha1(f"{i.get('q') or i.get('src') or ''}|{i.get('action')}".encode()).hexdigest()[:10]
+    return f"card:{i.get('id')}:{h}"
+
+
+_FMT_STRIP_RE = re.compile(r"[\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]")
+_CTRL_RE = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f\u2028\u2029]")
+# The lookbehinds here and in the key-name rule try each run of name chars once (linear). The first URL rule matches where a
+# word starts. The second one also matches after `_` or a digit; it runs after the label rules, which can need the text of a URL.
+_CRED_URL_RE = re.compile(r"(?<![a-z0-9+.-])((?:(?:(?<=_)|\d)[a-z0-9]*)?(?:[+.-](?:\d[a-z0-9]*)?)*)(?a:\b)([a-z][a-z0-9+.-]*://[^\s<>\"`]+)", re.I)
+_NESTED_URL_RE = re.compile(r"(?<![a-z0-9+.-])([0-9+.-]*)([a-z][a-z0-9+.-]*://[^\s<>\"`]+)", re.I)
+_CRED_URL_CHECK_RE = re.compile(r"://[^/?#\s]*@|[?&#](?:[^=&#]*(?:token|secret|password|passwd|credential|sig|key|auth|code)[^=&#]*)=", re.I)
+_SECRET_RES = (
+    (re.compile(r"-----BEGIN [^\n]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [^\n]*PRIVATE KEY(?: BLOCK)?-----|$)", re.I), "[redacted private key]"),
+    (re.compile(r"\b(?:authorization|proxy-authorization|cookie|set-cookie)\s*[:=]([^\n]*)", re.I), lambda m: _hide_line(m.group(1))),
+    (re.compile(r"\b(?:bearer|basic)\s+[`\"']?[A-Za-z0-9+/=_~.-]+[`\"']?", re.I), "[redacted credential]"),
+    (re.compile(r"(?<![A-Za-z0-9_-])((?:(?:\d[A-Za-z0-9_]*)?-)*)[A-Za-z_][A-Za-z0-9_-]*(?:key|token|secret|password|passwd)\b[\"'`]*\s*[:=]([^\n]*)", re.I), lambda m: m.group(1) + _hide_line(m.group(2))),
+    (re.compile(r"(?:[\"'`*_]{0,6}\b(?:password|passwd|passphrase|pwd|(?:api|private|access|secret)[ _-]?key|(?:access|refresh|id|auth)[ _-]?token|token|secret|client[ _-]?secret|otp|(?:verification|authentication|recovery|backup|security|login|sign[ -]?in|one[ -]?time)[ _-]?code)s?\b[\"'`*_]*\s*(?::|=|\bis\b)\s*)([^\n]*)", re.I), lambda m: _hide_line(m.group(1))),
+)
+_TOKEN = r"sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]+|xox[baprs]-[A-Za-z0-9-]+|(?:AKIA|ASIA)[A-Z0-9]{16}"
+_TOKEN_RE = re.compile(rf"\b(?:{_TOKEN})\b")
+# Also a JWT, or an eyJ run that is none: the run is then read once (linear). Same as TOKEN_OR_JWT_RE in src/ops/ownerntfy.ts.
+_TOKEN_OR_JWT_RE = re.compile(rf"\b(?:{_TOKEN}|eyJ[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)?)\b")
+# Labels in JSON, also escaped (`{\\"secret\\": \\"x\\"}`): the rest of the line goes, as for a plain label. Runs last, so that it
+# takes no label or quote from the other rules.
+_JSON_LABEL_RE = re.compile(r"(?:\[redacted credential\]|(?:key|token|secret|password|passwd|passphrase|pwd|credential|cookie|authorization)[\w.-]{0,40}|\bauth(?:[_-]?header)?|\botp|(?:verification|authentication|recovery|backup|security|login|sign[ -]?in|one[ -]?time)[ _-]?code)s?(?:\\*[\"']\s*[:=]|\s*[:=]\s*\\+[\"'])[^\n]*", re.I)
+# After a redacted label with nothing behind it on its line (`api_key:`): the next line starts with the value.
+_NEXT_LINE_MARK = "\ufdd0"
+_NEXT_LINE_RE = re.compile(r"\ufdd0(?:([^\S\n]*\n\s*(?:```[a-z]{0,12}[^\S\n]*\n\s*)?(?:(?:[-*+>•]|\d+[.)])\s+)?)([^\s\ufdd0]+))?", re.I)
+_REST_RE = re.compile(r"[^\S\n]*(?:\n|$)")
+_MIXED_WORD_RE = re.compile(r"(?=.{8})(?:.*?(?:[a-z]\d|\d[a-z])){2}", re.I)
+
+
+# A value that is left behind a redacted auth word (`Basic auth: x1y2z3`).
+_KEPT_VALUE_RE = re.compile(r"(\[redacted credential\][\"'`*_]{0,6}\s*[:=]\s*)(?=\S*[a-z])(?=\S*\d)(?!\S*://)(?:(?!\[redacted)\S){6,}", re.I)
+
+
+def _hide_next_line(m):
+    """Same as NEXT_LINE_RE in src/ops/ownerntfy.ts: a word that is alone on its line, or that changes between letters and digits."""
+    space, word = m.group(1) or "", m.group(2) or ""
+    alone = re.search(r"[^\W_]", word) and _REST_RE.match(m.string, m.end())
+    return space + ("[redacted credential]" if not word.startswith("[redacted") and (alone or _MIXED_WORD_RE.match(word)) else word)
+
+
+def _hide_line(rest):
+    return "[redacted credential]" + ("" if re.search(r"[^\W_]", rest) else _NEXT_LINE_MARK)
+
+
+def _hide_token(m):
+    t = m.group(0)
+    return _TOKEN_RE.sub("[redacted credential]", t) if t.startswith("eyJ") and "." not in t else "[redacted credential]"
+
+
+def _hide_url(m):
+    return m.group(1) + "[redacted credential URL]" if _CRED_URL_CHECK_RE.search(m.group(2)) else m.group(0)
+
+
+def _redact(s):
+    # Strip zero-width/format chars to "" BEFORE redacting so zero-width chars cannot bypass secret regexes.
+    out = _FMT_STRIP_RE.sub("", str(s).replace(_NEXT_LINE_MARK, "\ufffd").replace("\r\n", "\n").replace("\r", "\n"))
+    out = _CRED_URL_RE.sub(_hide_url, out)
+    for rx, rep in _SECRET_RES:
+        out = rx.sub(rep, out)
+    out = _TOKEN_OR_JWT_RE.sub(_hide_token, out)
+    out = _NESTED_URL_RE.sub(_hide_url, out)
+    # Before and after the next-line rule: that one can take a label. Its mark at the end of the line stays.
+    out = _JSON_LABEL_RE.sub(lambda m: "[redacted credential]" + (_NEXT_LINE_MARK if m.group(0).endswith(_NEXT_LINE_MARK) else ""), out)
+    out = _NEXT_LINE_RE.sub(_hide_next_line, out)
+    out = _KEPT_VALUE_RE.sub(r"\1[redacted credential]", out)
+    return _JSON_LABEL_RE.sub("[redacted credential]", out)
+
+
+def clean(s, n=600, single_line=False):
+    raw = _CTRL_RE.sub(" ", _redact(s))
+    lines = []
+    for ln in raw.split("\n"):
+        ln = re.sub(r"^\s*#{1,6}\s+", "", re.sub(r"[*_`~>|]", "", ln))
+        ln = re.sub(r"\d{6,}", "…", re.sub(r"[ \t]+", " ", ln)).strip()
+        if re.fullmatch(r"[-=]{3,}", ln):
+            ln = ""
+        lines.append(ln)
+    t = re.sub(r"\s+", " ", " ".join(lines)).strip() if single_line else re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    if len(t) <= n:
+        return t
+    if n <= 1:
+        return "…"
+    cut = t[: n - 1]
+    ws = max(cut.rfind(" "), cut.rfind("\n"))
+    if ws >= n // 2:
+        cut = cut[:ws]
+    cut = re.sub(r"(?:\n-\s*|\s+)$", "", cut)
+    return cut + "…"
+
+
+def format_card_summary(i):
+    title = clean(i.get("t") or i.get("id") or "Chief card", 180, single_line=True) or "Chief card"
+    card_id = clean(i.get("id") or "", 80, single_line=True)
+    act = clean(i.get("action") or "", 300, single_line=True)
+    bullets = []
+    if card_id:
+        bullets.append(f"- Card: {card_id}")
+    if act:
+        bullets.append(f"- Action: {act}")
+    return f"{title}\n\n" + "\n".join(bullets) if bullets else title
+
+
+
+
+def plan(items, state, now, bot_sent=None, ids=None, pub=None):
+    """Returns (pushes, new_state). First run (no state) seeds without pushes. ids: live owner-step message ids."""
+    ids = mc_steps.live_step_ids() if ids is None else ids
+    seed = "seeded" not in state
+    sent = {k: t for k, t in state.get("sent", {}).items() if now - t < KEEP}
+    pushes = []
+    for i in items:
+        if not needs_owner(i, ids, pub):
+            continue
+        # Card needsyou-catch-all-questions: the bot posts a menu for a step without one and pushes it itself. Push from here
+        # only when that did not happen within 15 min.
+        if not mc_steps.step_link(i, ids) and now - (i.get("cts") or 0) / 1000 < 900:
+            continue
+        k = key(i)
+        if k in sent:
+            continue
+        sent[k] = now
+        if not seed and f"url:{i.get('q') or ''}" not in (bot_sent or {}):
+            kind = "input" if i.get("s") == "open" or i.get("q") else "approval"
+            pushes.append((kind, format_card_summary(i), mc_steps.step_link(i, ids)))
+
+    return pushes, {"seeded": state.get("seeded", now), "sent": sent}
+
+
+def main(dry):
+    try:
+        with open(STATE) as f:
+            state = json.load(f)
+    except Exception:
+        state = {}
+    with open(ITEMS) as f:
+        items = json.load(f)["items"]
+    now = int(time.time())
+    try:
+        with open(BOT_SENT) as f:
+            bot_sent = json.load(f)
+    except Exception:
+        bot_sent = {}
+    pushes, new = plan(items, state, now, bot_sent, pub=mc_steps.published())
+    # Save before pushing: a slow or killed notifier never causes a repeat.
+    if not dry:
+        os.makedirs(os.path.dirname(STATE), exist_ok=True)
+        tmp = STATE + ".tmp"
+        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+            json.dump(new, f)
+        os.replace(tmp, STATE)
+    for kind, summary, link in pushes:
+        action_val = _CTRL_RE.sub(" ", _redact(link or "")).strip()[:400] or "Open Chief in Discord"
+
+        argv = [
+            os.path.join(HOME, ".local/bin/omp-notify"),
+            "--kind", kind,
+            "--workspace", "Chief",
+            "--tab", "Needs you",
+            "--summary", summary,
+            "--action", action_val,
+        ]
+
+        if dry:
+            print("would push:", kind, summary, link)
+            continue
+        try:
+            r = subprocess.run(argv, env={**os.environ, "OMP_NOTIFY_TRANSPORT": "ntfy"}, capture_output=True, text=True, timeout=60)
+            print(f"needs-you ntfy {summary[:60]!r}: exit {r.returncode} {r.stdout.strip()[:100]}")
+        except Exception as e:
+            print(f"needs-you ntfy {summary[:60]!r}: {e}")
+
+
+def test():
+    U = "https://discord.com/channels/1/2/"
+    ids = {"3", "4", "5", "6", "9"}  # live owner steps (open menus / Approve / secret drops)
+    a = {"id": "a", "s": "waiting", "action": "tap", "q": U + "3", "t": "Card A"}
+    b = {"id": "b", "s": "open", "action": "x", "queued": True, "q": U + "4", "t": "B"}
+    c = {"id": "c", "s": "done", "action": "x", "t": "C"}
+    p, st = plan([a], {}, 100, ids=ids)
+    assert p == [] and "seeded" in st, p  # first run seeds
+    d = {"id": "d", "s": "open", "action": "answer 12345678", "q": U + "4", "t": "D"}
+    p, st = plan([a, b, c, d], st, 200, ids=ids)
+    assert p == [("input", "D\n\n- Card: d\n- Action: answer …", U + "4")], p
+
+    p, st = plan([a, b, c, d], st, 300, ids=ids)
+    assert p == [], p  # no repeat
+    d2 = dict(d, q=U + "5")
+    p, st = plan([d2], st, 400, ids=ids)
+    assert len(p) == 1, p  # new question on the same card
+    e = {"id": "e", "s": "waiting", "action": "tap", "q": U + "6", "t": "E"}
+    p, st = plan([e], st, 500, {"url:" + U + "6": 1}, ids=ids)
+    assert p == [], p  # bot already pushed this menu
+    # Card needs-ntfy-live-step: the vertex-close case. An answered menu's plain "Got it" follow-up as q is no owner
+    # step, so no push (dead link); an alert src on a waiting card never pushes either.
+    v = {"id": "vertex-close-live-recheck", "s": "waiting", "action": "Answer the open question menu (link)", "q": U + "1450000000557842432", "t": "V"}
+    w = {"id": "w", "s": "waiting", "action": "x", "src": U + "3", "t": "W"}
+    p, st = plan([v, w], st, 600, ids=ids)
+    assert p == [], p
+    bl = {"id": "bl", "s": "blocked", "action": "Read and reply", "src": U + "9", "n": "🧾 Receipt blocked (11-07): pick", "t": "BL"}
+    bl_dead = {"id": "bl-dead", "s": "blocked", "action": "Read and reply", "src": U + "99", "n": "🧾 Receipt blocked (11-07): pick", "t": "BLD"}
+    p, st = plan([bl, dict(bl, id="bl2", n="working on MR"), bl_dead], st, 700, ids=ids)
+    assert p == [("approval", "BL\n\n- Card: bl\n- Action: Read and reply", U + "9")], p  # live blocked receipt pushes; progress or closed/dead src does not
+    # Regression: zero-width bypass, credential URLs, C1 controls, Setext lines, empty fallbacks
+    sec = "x" * 170 + " sk-\u200bsyntheticsecret1234567890"
+    assert "syntheticsecret" not in clean(sec, 180)
+    cred_url = "https://user:mySuperSecretPass@example.test/path?x=1"
+    assert "mySuperSecretPass" not in clean("x" * 150 + " " + cred_url, 170)
+    assert "api key: topsecret123" not in clean("api key: topsecret123", 100)
+    assert "\t" not in clean("a\tb\u202ec\x85\u2028\n- item", 100)
+    assert "\x85" not in clean("a\x85b", 100) and "\u2028" not in clean("a\u2028b", 100)
+    assert "---" not in clean("heading\n---\nbody", 100)
+    assert format_card_summary({"id": "", "t": "***", "action": "\x00\u200b"}) == "Chief card"
+
+
+    print("all tests passed")
+
+
+if __name__ == "__main__":
+    if "--test" in sys.argv:
+        test()
+    else:
+        main("--dry-run" in sys.argv)

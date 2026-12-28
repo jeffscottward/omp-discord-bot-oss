@@ -1,0 +1,1558 @@
+#!/usr/bin/env python3
+"""mc-autogrind: start the next planned, then backlog, card when a stack has a free job slot (card mc-autogrind).
+
+Owner 2026-11-07 picked "Yes: planned, then backlog"
+(https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000532676608): when a stack has a free
+slot, start the next planned card (highest priority first); when no planned card is left, pull the next backlog card.
+
+Runs as the mc-tick step `autogrind` (every 2 min since 2026-11-25, stage 2: after mc-autoclear, in parallel with mc-audit and spawnq,
+so it re-reads the card and its skip rules right before each launch; a run lock keeps one run at a time).
+Usage: mc-autogrind [--dry-run] [--report (dry run)] [--explain] [--test] | --on | --off [reason] | --status
+
+1. Kill switch: while ~/.local/state/mc-spawn/autogrind.off exists nothing starts (`mc-autogrind --off/--on`, or the
+   bot's toggle). Agent-work pause (omp-maintenance) also stops it; a dev freeze limits it to chief/infra.
+2. Free slots per stack = cap - live jobs - starting spawns - queued mc-spawn entries of the stack. Live jobs are
+   counted by mc-spawn's own live_slots() (the dead-slot fix of card fm-spawn-dead-slots: a done/idle pane frees its
+   slot). Cap = mc-spawn's cap (vertex 3, ~/.config/omp-discord/stack-caps.json), else autogrind's default cap (2) for
+   stacks mc-spawn does not cap, so an uncapped stack never gets a flood of automatic jobs.
+3. Candidates: planned cards first, then backlog; inside each: priority field (p0 urgent .. p3 low, missing = p2),
+   then age (oldest first). Each candidate passes skip_reason() (owner actions, open questions, blockers, owner-manual,
+   pause gates, KB builds, trading orders/arming, trading-engine deploys, secrets/sign-ins, owner holds, ...).
+   A card with no task file gets one written from the card when its title and note are clear enough; else it is
+   skipped and listed.
+4. Start: mc-spawn (same caps, same queue) with a brief that carries the card's src/q/l links and the original task
+   text, launched in its own transient --user unit (KillMode=process) like mc-spawn --drain-queue, so the spawn's
+   channel waiter survives the mc-tick oneshot. Limits: 2 starts per run, 20 per day, none while the TOTAL Claude
+   usage over all accounts (one shared plan, /usage capacity) is at or above usageMax (default 90%), and always at 100%, for the default model. No quiet hours by default
+   (owner 2026-11-16: run overnight); a config `quietHours: ["HH:MM", "HH:MM"]` adds them back.
+   Park and deferral notes ("nothing will be built now", "do not build yet", owner parking) hold a card only when they
+   name one of the six owner gates (gate words of src/decider.ts) or an input only the owner gives (owner 2026-11-20,
+   card backlog-burndown-autodecide); a kept card records its gate in `risk` (orders|arming, risk-settings, money,
+   secrets, destructive, paid-cost). Time gates ("review the 24 h dry-run log") still hold. Trading-stack cards start
+   only with `autostart`, except risk research (no orders, no arming)
+   (`mc field <id> autostart 1` or tag autostart). `autostart` is the owner's release (card autogrind-starve-1116): it
+   also lifts the parked/deferral/"paused" text rules on that card's old title and note; stop markers, hold.json, pause
+   gates, owner-manual, condition waits ("hold until ..."), time/date gates and every risk rule still apply.
+   Stale setup (owner standing rule 2026-12-01, card autogrind-stale-auto-rescope; supersedes 2026-11-07 ask menu):
+   a card or task that names a path, unit, card, ssh host or mc tool that is gone, or something a newer owner decision
+   changed, is never skipped or moved to waiting and never posts an owner ask menu. Right before launch (unless manual
+   staleOk=1 "Keep as is" is set), autogrind probes fresh findings, inserts an Auto-rescoped stale setup block into the
+   worker brief (tasks/<id>-autogrind.md), records staleRescoped in autogrind.jsonl, and starts the card in the same run.
+   Refusals (card autogrind-launch-refusal-unseen): systemd-run exits 0 before mc-spawn runs, so mc-spawn's own refusal
+   (tab cap, live job, held claim, pause) is read back from its ~/.local/state/mc-spawn/refused.jsonl on the next run:
+   the row becomes "refused", never counts as a try or as a start for today, and blocks the card only
+   refusedRetryMin (30 min) instead of retryHours. A run starts nothing while the workspace is over mc-spawn's tab cap.
+5. State: ~/.local/state/mc-spawn/autogrind.jsonl (one row per start), autogrind.json (on/off, today's starts, the
+   skipped list with reasons; the Master queue line "🤖 auto-started N" and the dashboard read it).
+   Log: ~/.local/state/mc-spawn/autogrind.log.
+6. Retry cap (card autogrind-never-park, owner 2026-12-26): a card with maxTries starts and no result is never parked. It
+   is blocked on a cause card (mc_retry_cause) and starts again when that card is done. `--parked` lists the backlog
+   cards and who parked them; with `--apply` the next run queues or blocks the ones that only software parked.
+"""
+
+import argparse
+
+import bisect
+
+import contextlib
+
+import datetime
+
+import glob
+
+import importlib.machinery
+
+import importlib.util
+
+import io
+
+import json
+
+import math
+
+import os
+
+import re
+
+import shutil
+
+import subprocess
+
+import sys
+
+import time
+
+SELF = os.path.realpath(__file__)
+
+HERE = os.path.dirname(SELF)
+
+KIT_BIN = os.path.join(os.path.dirname(HERE), "kit", "bin")
+
+if not sys.path or sys.path[0] != HERE:
+    sys.path.insert(0, HERE)
+
+if os.path.isdir(KIT_BIN) and KIT_BIN not in sys.path:
+    sys.path.append(KIT_BIN)
+
+import mc_env  # noqa: E402,F401  (first: it moves the old FM_ names; old-name-ok)
+import mc_gates  # noqa: E402  one meaning for until/window/risk words (card fm-stuck-states-forensic)
+
+import mc_boat  # noqa: E402  boat.off auto-pause writer/clearer shared with mc-boat-worker (card boat-autoflag-extend)
+
+import mc_mac  # noqa: E402  Rig overflow to omarchy-mac over SSH (card fm-spawn-rig-default-mac-overflow)
+
+import mc_decisions  # noqa: E402  whole_note: owner questions never end mid-sentence (card ask-question-truncation)
+
+import mc_agquota  # noqa: E402  Antigravity quota groups: one lane pause per group (card usage-antigravity-quota-groups)
+
+import mc_start_policy  # noqa: E402  holds a Start press never waives (card start-now-unreleased-ingest-profile)
+
+import mc_release_store  # noqa: E402  host-only release records (card bwrap-elevated-profile-release-store)
+
+import mc_repo_route  # noqa: E402  shared multi-repo routing (card fix-overseer-card-repo-routing)
+
+import mc_stack_repos  # noqa: E402  default repo per stack (card fm-autogrind-stack-default-repo)
+
+import mc_vertex_gate  # noqa: E402  default-block + explicit safe allowlist Vertex gate (shared with src/vertex-gate.ts)
+
+import mc_missing_repo  # noqa: E402  auto-search repos + keep asking on missing target repo (card autogrind-missing-repo-ask)
+
+import mc_host_steps  # noqa: E402  routine host steps decided by facts (card autodecide-routine-sandbox-release)
+import mc_ci_fallback  # noqa: E402  Example Org CI on the rig while the Boat wallet is empty (card gr-ci-boat-wallet-fallback)
+import mc_releasable  # noqa: E402  releasable-card auto-check & dark-infographic owner menu (card autogrind-releasable-auto-check)
+
+import mc_retarget  # noqa: E402  hold blockedBy unblock on active orphan-pr-* and pending Boat MR (card autoclear-boat-mr-retarget-race)
+
+import mc_retry_cause  # noqa: E402  a card at the retry cap waits for a cause card, never parked (card autogrind-never-park)
+
+import mc_disk  # noqa: E402  proactive rig root disk headroom guard (card job-stall-sigbus-zombie-pane-audit)
+
+import mc_autogrind_unblock_notify  # noqa: E402  confirmed-start & deduped-skip Discord UX (card autogrind-unblocked-card-stall)
+
+HOME = os.path.expanduser("~")
+
+OWNER_RULE = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000532676608"
+
+def _load_spawn():
+    """mc-spawn as a module (its caps, queue, live_slots and card stack resolver are the single source of truth)."""
+    path = os.environ.get("MC_AUTOGRIND_SPAWN") or os.path.join(HERE, "mc-spawn")
+    loader = importlib.machinery.SourceFileLoader("mc_spawn_mod", path)
+    spec = importlib.util.spec_from_loader("mc_spawn_mod", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+SP = _load_spawn()
+
+STATE = SP.STATE
+
+MCDIR = os.path.dirname(SP.ITEMS)
+
+OFF_FLAG = os.environ.get("MC_AUTOGRIND_OFF") or os.path.join(STATE, "autogrind.off")
+
+LEDGER = os.path.join(STATE, "autogrind.jsonl")
+
+STATUS = os.path.join(STATE, "autogrind.json")
+
+LOG = os.path.join(STATE, "autogrind.log")
+
+CHIEF_ID = "1450000000037748736"
+
+SKIPHEAL = os.path.join(STATE, "autogrind-skipheal.json")  # {card: {sinceMs, reason, askedMs?, url?}}: card orphan-followup-pr-heal
+
+RELEASABLE = os.path.join(STATE, "autogrind-releasable.json")  # {card: {sinceMs, rule, reason, askedMs?, url?}}: card autogrind-releasable-auto-check
+
+UNBLOCK_NOTIFY = os.path.join(STATE, "autogrind-unblock-notify.json")  # {card: {event, sig, blockers, tsMs, postFailedMs?}}: card autogrind-unblocked-card-stall
+
+# Skip reasons that come from a keyword risk rule: a planned card held by one of them for SKIPHEAL_H hours gets ONE owner
+# ask (release / keep holding / drop) instead of sitting as a silent main blocker. Never auto-released: a risk rule
+# hit is exactly the case the owner decides.
+SKIPHEAL_REASONS = ("trading orders/arming", "trading stack (never auto-started)", "trading engine deploy",
+                    "needs secrets/sign-in not on the rig", "destructive/irreversible work")  # plus retry_cap()
+
+SKIPHEAL_H = 24
+
+RETRY_CAP = re.compile(r"auto-started \d+ times already")  # the retry-cap reason (not the "auto-started X h ago" cooldown)
+
+def retry_cap(why):
+    """True for the retry-cap skip reason only (post-review n1: the cooldown reason shares the "auto-started" prefix)."""
+    return bool(RETRY_CAP.match(str(why)))
+
+ASK_BACKOFF_H = 6  # a skip-heal ask that failed (post or mc) is retried after this long
+
+CONFIRM_S = 15 * 60  # a launched start without a spawned.jsonl record after this long did not start
+
+RUN_LOCK = os.path.join(STATE, "autogrind.lock")
+
+STARVE = os.path.join(STATE, "autogrind-starve.json")  # {streak, alertedMs}: card autogrind-starve-alert
+
+NOTIFY = os.environ.get("MC_AUTOGRIND_NOTIFY") or os.path.join(os.path.expanduser("~"), ".local/bin/omp-notify")
+
+POST_URL = os.environ.get("MC_AUTOGRIND_POST_URL") or SP.POST_URL
+
+CONFIG = os.environ.get("MC_AUTOGRIND_CONFIG") or os.path.join(HOME, ".config/omp-discord/autogrind.json")
+
+LAUNCHER = os.environ.get("MC_AUTOGRIND_LAUNCHER")  # tests: run mc-spawn with this program, not systemd-run
+
+USAGE_CMD = os.environ.get("MC_AUTOGRIND_USAGE")  # tests: a file with `omp usage --json` output
+
+OMP_CONFIG = os.path.join(HOME, ".omp/agent/config.yml")
+
+HOLD = os.path.join(MCDIR, "hold.json")
+
+try:
+    from mc_model_priority import (
+        DEFAULT_NEON_MODEL as _CFG_DEFAULT_NEON_MODEL,
+        UNIFIED_MODEL_PRIORITY as _CFG_UNIFIED_MODEL_PRIORITY,
+    )
+except ImportError:
+    _CFG_DEFAULT_NEON_MODEL = "anthropic/claude-opus-5-6"
+    _CFG_UNIFIED_MODEL_PRIORITY = (
+        "anthropic/claude-opus-5-6",
+        "anthropic/claude-opus-5-5",
+    )
+
+DEFAULTS = {
+    "defaultCap": 4,      # stacks mc-spawn does not cap (zero-idle 2026-11-25: 2 -> 4, Boat carries the load)
+    "perRun": 2,          # starts per mc-tick run
+    # card autogrind-dual-model-throughput (owner 2026-11-22): a second lane per stack on the free Neon promo model.
+    # neonModel "" = no Neon lane. neonCaps {stack: slots}; other stacks get neonDefaultCap.
+    "neonModel": _CFG_DEFAULT_NEON_MODEL,
+    # Owner 2026-12-01 (card boat-unified-model-priority): unified model priority across rig and Boat:
+    # #1 Gemini 4 Neon, #2 Opus 5.5 from any available provider (Antigravity or Anthropic).
+    "neonModels": list(_CFG_UNIFIED_MODEL_PRIORITY),
+    "neonCaps": {},
+    "neonDefaultCap": 0,
+    "boatMaxSandboxes": 20,
+    "boatStackShare": 0.95,
+    "boatMinReserve": 2,
+    "macOverflowMax": 64,  # only stops a runaway: the Mac's free memory is the real limit (card mac-ram-gate)
+    "rigOverflowThreshold": 0,
+    "neonProbeOkMin": 15,  # a passed Neon probe is trusted this long
+    "neonPauseMin": 60,    # a Neon quota error pauses the Neon lane this long (one #omp-alerts line)
+    # Separate Boat Claude lane removed (owner 2026-12-01): Boat shares unified model priority & live OMP usage.
+    "boatClaudeModel": "",
+    "boatClaudeCaps": {},
+    "boatClaudeDefaultCap": 0,
+    # card autogrind-starve-alert: this many real runs in a row with free slots and 0 starts = one #omp-alerts note
+    # (6 ticks x 5 min = 30 min), grouped by skip reason with the --explain phrase. 0 = off.
+    "starveTicks": 6,
+    "perDay": 20,         # starts per local day
+    "usageMax": 0.9,      # skip when the default model's provider uses this share of its capacity or more
+    "retryHours": 1,      # zero-idle 2026-11-25 (owner: always restart a job after a failure): 24 h -> 1 h
+    "blockedRetryMin": 15,  # cooldown before auto-resuming a transient/Boat blocked receipt (card autogrind-auto-resume-blocked)
+    "refusedRetryMin": 5,  # zero-idle 2026-11-25: 30 -> 5 min (a refusal is a capacity wait, retried next run);  # a start mc-spawn refused (tab cap, live job, held claim, pause) waits this long instead
+    "maxTries": 4,        # automatic starts per card; then it waits for a card that fixes the cause (zero-idle 2026-11-25: 2 -> 4)     # a card autogrind already started waits this long before a second automatic start
+    # Stacks whose cards are the owner's own errands, not agent work (tax returns, doorbell, films ...).
+    "skipStacks": list(mc_gates.ERRAND_STACKS),
+    # Pause gates: while the gate card is not done, its stack and the cards it blocks never start, except `allow`.
+    "pauseGates": {"vertex-ui-pause": {"stacks": ["vertex-ui"], "allow": ["vertex-portfolio-collapse"]}},
+    # Chief brief 2026-11-07: no unattended overnight work; nothing starts in these local hours (America/New_York).
+    "quietHours": [],  # owner 2026-11-16: run overnight; no quiet hours unless the config sets two times
+    "tz": "America/New_York",
+    # Chief brief 2026-11-07: the usage gate reads the TOTAL Claude usage over all accounts (one shared plan).
+    "usageProvider": "anthropic",
+    # Card fm-ask-close-and-stale-host: hosts the stale-setup check may ask over ssh (read-only systemctl cat / test -e)
+    # for a unit or path that is missing on the rig. Explicit list only: never forced-command keys (remotevps-ibkrmon-*).
+    "staleProbeHosts": ["remotevps"],
+    # Newer owner decisions / AGENTS.md rules that make a card's assumption stale: [regex, what changed (evidence)].
+    "retired": [
+        [r"openrouter[^.\n]{0,40}fallback|paid fallback|api[- ]fallback",
+         "the OpenRouter Opus fallback was removed (owner 2026-11-02, AGENTS.md: Claude only, no paid fallback)"],
+        [r"40[- ]channel", "the 40-channel gate was superseded 2026-11-05: finished channels are deleted daily (AGENTS.md)"],
+        [r"\b(punktfunk|karabiner|hammerspoon|stop-stutter)\b",
+         "retired with the old remote-desktop/input stack (AGENTS.md: Retired)"],
+        [r"\blocalsend\b", "LocalSend is no longer the default transfer route (owner 2026-10-15, AGENTS.md File sharing)"],
+        [r"\bplaywriter\b", "Playwriter is retired forever (AGENTS.md)"],
+        [r"civet[- ]era darkfactory|darkfactory[^.\n]{0,40}\bcivet\b|\bcivet\b[^.\n]{0,40}darkfactory",
+         "Civet-era DarkFactory is retired (owner 2026-10-28, AGENTS.md)"],
+    ],
+}
+
+PRIORITY = {"p0": 0, "urgent": 0, "p1": 1, "high": 1, "p2": 2, "normal": 2, "medium": 2, "p3": 3, "low": 3}
+
+# Card autogrind-vertex-only-block-live-arm (owner 2026-12-02): Vertex cards are NOT blocked by default or by broad
+# keyword matches (bare "orders", passive "armed/disarmed" UI/docs/tests, research "position sizing"/"re-entry").
+# Delegated to the shared linear-time default-block + explicit safe allowlist module `scripts/mc_vertex_gate.py`
+# (paired with `src/vertex-gate.ts` and `config/vertex-arm-gate-corpus.json`).
+VERTEX_STACKS = frozenset(SP.VERTEX_STACKS)
+
+STOPNOTE = getattr(SP, "STOPNOTE", re.compile(r"⏹️ ?(Stopped|Paused)|⏸️", re.I))
+
+ASKS_FILE = os.environ.get("MC_ASKS_FILE") or os.path.join(os.environ.get("OMP_BOT_STATE_DIR") or os.path.expanduser("~/.local/share/omp-discord-bot"), "asks.json")  # = src/config.ts STATE_DIR
+
+_ANSWERED_CACHE = {}
+
+_APPROVED_CACHE = {}
+
+# Seconds all remote stale-setup probes of one run may take together (mc-tick gives mc-autogrind 120 s); after that
+# every remote answer is "unknown" (never "gone").
+REMOTE_BUDGET_S = 40
+
+# ---------------------------------------------------------------- Neon lane (card autogrind-dual-model-throughput)
+# Owner 2026-11-22 (https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001010827264): use Claude
+# and the free Gemini 4 Neon promo model at the same time. Code/UI cards may run on Neon when the Claude lane is full;
+# review, research and trading-method work stays on Claude. A Neon quota error pauses only the Neon lane.
+NEON_PAUSE = os.path.join(STATE, "neon-lane.json")
+
+AG_DISABLED_FALLBACK_MODEL = mc_agquota.ANTHROPIC_FALLBACK_MODEL
+
+BOAT_OFF = os.path.join(STATE, "boat.off")
+
+AUTO_BOAT_OFF = mc_boat.AUTO_QUOTA_TOKEN  # boat.off written by a quota pause; mc_boat.AUTO_TOKENS lists all auto tokens
+
+QUOTA_SEEN = os.path.join(STATE, "quota-seen.json")
+
+REPO_ROOT = os.environ.get("MC_AUTOGRIND_REPOS") or os.path.join(HOME, "Github")
+
+_REPOS = None
+
+_REMOTES = None
+
+_NESTED = None
+
+REPO_ANSWERED = frozenset()  # cards with an owner answer to a which-repo question that is not applied yet (read_repo_answers)
+STACK_REPOS_FILE = mc_stack_repos.DEFAULTS_FILE  # config/stack-default-repos.json (card fm-autogrind-stack-default-repo)
+
+BIN_DIR = os.environ.get("MC_AUTOGRIND_BIN") or os.path.join(HOME, ".local", "bin")
+
+_COMMANDS = None
+
+# Owner 2026-12-01 (card autogrind-allow-repoless-cards): assume a card does not need a git repo unless a
+# repo-required keyword matches (KB, Example Org, Vertex). Repo-less cards run in DEFAULT_REPOLESS_CWD (/tmp)
+# without a worktree instead of being skipped as "no repo".
+DEFAULT_REPOLESS_CWD = "/tmp"
+
+
+import functools as _functools
+
+
+class _LiveNS:
+    """Live view over this module's globals() without relying on sys.modules (SourceFileLoader-safe)."""
+    def __init__(self, ns):
+        object.__setattr__(self, "__dict__", ns)
+
+
+_DEPS = _LiveNS(globals())
+
+
+def _bind_deps(mod, names, deps, ns):
+    for _name in names:
+        _fn = getattr(mod, _name)
+        @_functools.wraps(_fn)
+        def _wrapped(*a, _f=_fn, _d=deps, **kw):
+            return _f(*a, deps=_d, **kw)
+        ns[_name] = _wrapped
+
+
+import mc_autogrind_text as _ag_text  # noqa: E402
+import mc_autogrind_rules as _ag_rules  # noqa: E402
+import mc_autogrind_pickup as _ag_pickup  # noqa: E402
+import mc_autogrind_stale as _ag_stale  # noqa: E402
+import mc_autogrind_lanes as _ag_lanes  # noqa: E402
+import mc_autogrind_repo as _ag_repo  # noqa: E402
+import mc_autogrind_park as _ag_park  # noqa: E402
+
+for _ag_mod in (_ag_text, _ag_rules, _ag_pickup, _ag_stale, _ag_lanes, _ag_repo, _ag_park):
+    for _k in _ag_mod._PURE_EXPORTS:
+        globals()[_k] = getattr(_ag_mod, _k)
+    _bind_deps(_ag_mod, _ag_mod._STATEFUL_EXPORTS, _DEPS, globals())
+
+
+def kick_host_steps(cards, dry_run):
+    """Card autodecide-routine-sandbox-release: routine host steps run in their own unit, outside this tick. Only for the
+    live state folder: a test or a copy never starts one."""
+    try:
+        if os.path.realpath(STATE) != os.path.realpath(mc_host_steps.Host().state):
+            return
+        for sid in mc_host_steps.kick(cards, dry_run=dry_run):
+            print(f"autogrind: {sid}: host step" + (" (dry-run)" if dry_run else " check started"))
+    except Exception as e:  # noqa: BLE001
+        log(f"host steps not started: {type(e).__name__}: {str(e)[:200]}")
+
+
+def read_repo_answers(led=None):
+    """Card gr-repo-always-os: set REPO_ANSWERED from the which-repo ledger, so a stack default never replaces an owner answer."""
+    global REPO_ANSWERED
+    led = mc_missing_repo.load_ledger(STATE) if led is None else led
+    REPO_ANSWERED = frozenset(cid for cid, e in led.items() if mc_missing_repo.owner_answered(ASKS_FILE, cid, e))
+
+
+def kick_ci_fallback(dry_run):
+    """Card gr-ci-boat-wallet-fallback: Example Org CI moves to the rig while Boat has no paid time, and back. Its own unit
+    and the live state folder only, as for the host steps."""
+    try:
+        if os.path.realpath(STATE) != os.path.realpath(mc_host_steps.Host().state):
+            return
+        if mc_ci_fallback.kick(STATE, dry_run=dry_run):
+            print("autogrind: CI runner switch" + (" (dry-run)" if dry_run else " check started"))
+    except Exception as e:  # noqa: BLE001
+        log(f"CI runner switch not started: {type(e).__name__}: {str(e)[:200]}")
+
+
+def run(args):
+    conf = cfg()
+    os.makedirs(STATE, exist_ok=True)
+    import fcntl
+    lock = open(RUN_LOCK, "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # review finding 5: one run at a time
+    except OSError:
+        print("autogrind: another run is active")
+        return 0
+    rows = confirm_started(ledger())
+    kick_host_steps([], args.dry_run)  # the owner's "Undo it" and the rest of a killed run do not wait for a pause to end
+    kick_ci_fallback(args.dry_run)  # also while autogrind is off: a pause of the agents is no pause of the CI
+    if os.path.exists(OFF_FLAG):
+        why = open(OFF_FLAG, encoding="utf-8", errors="replace").read().strip()[:200]
+        write_status(False, rows, [], f"off: {why or 'kill switch'}")
+        write_gates(None, {"stop": f"off: {why or 'kill switch'}"})
+        print(f"autogrind: off ({OFF_FLAG})")
+        return 0
+    if quiet_now(conf) and not args.dry_run:
+        write_status(True, rows, [], f"quiet hours {'-'.join(conf['quietHours'])} {conf['tz']}: no overnight starts")
+        write_gates(None, {"stop": "quiet hours"})
+        print("autogrind: quiet hours, nothing starts")
+        return 0
+    pause = SP.maint_pause()
+    if pause is not None:
+        write_status(True, rows, [], f"agent work paused ({pause})")
+        write_gates(None, {"stop": f"agent work paused ({pause})"})
+        print(f"autogrind: agent work paused ({pause})")
+        return 0
+    cards = SP.card_list()
+    for rid in apply_ingest_releases(cards, dry_run=args.dry_run):  # card ingest-release-answer-to-autostart
+        print(f"autogrind: {rid}: owner Release pick -> autostart 1" + (" (dry-run)" if args.dry_run else ""))
+    # Card autogrind-missing-repo-ask (owner 2026-12-04): apply answered missing-repo asks before pick() so the
+    # resolved card (with its new repo field and cleared hold) can start in this very run.
+    try:
+        with mc_missing_repo.ledger_lock(STATE):
+            mr_led = mc_missing_repo.load_ledger(STATE)
+            mr_snap = json.dumps(mr_led, sort_keys=True)
+            mr_applied = mc_missing_repo.apply_missing_repo_answers(
+                cards, mr_led,
+                dry_run=args.dry_run,
+                asks_path=ASKS_FILE,
+                mc_bin=SP.MC,
+                repo_root=REPO_ROOT,
+                state_dir=STATE,
+                stacks_file=SP.STACKS_FILE,
+                task_path_fn=task_path,
+                log_fn=log,
+            )
+            for row in mr_applied:
+                print(f"autogrind: {row['card']}: missing-repo resolved ({row.get('kind', 'ok')})"
+                      + (" (dry-run)" if args.dry_run else ""))
+            read_repo_answers(mr_led)
+            # Card gr-repo-always-os: withdraw the which-repo question of a stack that never asks (after the answers above).
+            for rid in mc_missing_repo.release_defaulted_asks(
+                    cards, mr_led, resolve_run_cwd, mc_stack_repos.always_stacks(STACK_REPOS_FILE), stack_of=SP.card_stack,
+                    holds=owner_holds(cards), asks_path=ASKS_FILE, dry_run=args.dry_run, mc_bin=SP.MC, task_path_fn=task_path, log_fn=log):
+                print(f"autogrind: {rid}: which-repo question withdrawn, the stack default is used" + (" (dry-run)" if args.dry_run else ""))
+            if not args.dry_run and json.dumps(mr_led, sort_keys=True) != mr_snap:
+                mc_missing_repo.save_ledger(STATE, mr_led)
+    except Exception as e:  # noqa: BLE001
+        log(f"missing-repo answer apply failed: {type(e).__name__}: {str(e)[:200]}")
+    try:  # before the retry counts below: a card whose cause is fixed can start in this very run
+        for rid in mc_retry_cause.resume(cards, mc_bin=SP.MC, state_dir=STATE, log=log, pending=_pending_done_blockers, dry=args.dry_run):
+            print(f"autogrind: {rid}: the cause of its failures is fixed -> it starts again" + (" (dry-run)" if args.dry_run else ""))
+    except Exception as e:  # noqa: BLE001
+        log(f"retry-cause resume failed: {type(e).__name__}: {str(e)[:200]}")
+    by_id = {c["id"]: c for c in cards}
+    now = SP._now_ms()
+    _unblock_http_cache = {}
+    _unblock_led = None
+    _unblock_led_snap = None
+    if not args.dry_run:
+        _recent_started = [
+            r for r in rows
+            if r.get("result") == "started" and r.get("unblockedFrom")
+            and (now - int(r.get("tsMs") or 0)) <= mc_autogrind_unblock_notify.START_NOTIFY_WINDOW_MS
+        ]
+        if _recent_started:
+            try:
+                _unblock_led = mc_autogrind_unblock_notify.load_ledger(UNBLOCK_NOTIFY)
+                _unblock_led_snap = json.dumps(_unblock_led, sort_keys=True)
+                mc_autogrind_unblock_notify.notify_confirmed_starts(
+                    _recent_started,
+                    by_id,
+                    post_url=POST_URL,
+                    cache=_unblock_http_cache,
+                    ledger=_unblock_led,
+                    now_ms=now,
+                    dry_run=False,
+                    log_fn=log,
+                )
+                _after_start_snap = json.dumps(_unblock_led, sort_keys=True)
+                if _after_start_snap != _unblock_led_snap:
+                    mc_autogrind_unblock_notify.save_ledger(UNBLOCK_NOTIFY, _unblock_led)
+                    _unblock_led_snap = _after_start_snap
+            except Exception as e:  # noqa: BLE001 - never stop autogrind on Discord UX errors
+                log(f"unblock-notify confirmed starts failed: {type(e).__name__}: {str(e)[:200]}")
+    receipts = receipts_map(cards)
+    progress = progress_ms(cards, receipts=receipts)
+    recent, tries = history(rows, progress)
+    done_today = len(today_starts(rows))
+    budget = max(0, min(int(conf["perRun"]), int(conf["perDay"]) - done_today))
+    stack_of = {}
+
+    def stack_fn(c):
+        if c["id"] not in stack_of:
+            stack_of[c["id"]] = SP.card_stack(c)
+        return stack_of[c["id"]]
+
+    ctx = {"byId": by_id, "holds": owner_holds(cards), "cfg": conf, "now": now, "recent": recent, "freeze": SP.dev_freeze(),
+           "queued": {q.get("card") for q in SP.read_jsonl(SP.QUEUE) if q.get("card")}, "budget": budget,
+           "stackOf": stack_fn, "tries": tries, "progress": progress, "receipts": receipts,
+           "repo": lambda c, stack, text: repo_choice(c, text, stack)}
+    panes_at_ms = SP._now_ms()
+    all_panes = SP.panes()
+    running_snap, run_ms = _read_running_snapshot(now_s=panes_at_ms / 1000.0)
+    ctx.update(
+        allPanes=all_panes,
+        panesOk=bool(all_panes),
+        panesAtMs=panes_at_ms,
+        running=running_snap,
+        runMs=run_ms,
+        workerPanes=SP._live_worker_panes(),
+        spawned=SP.read_jsonl(SP.SPAWNED),
+        reservations=SP.reservations(),
+    )
+    # mc-spawn's default workspace without HERDR_PANE_ID (the systemd user manager env has none): the first pane's
+    ws = next((p.get("workspace_id") for p in all_panes if p.get("workspace_id")), None)
+    lanes = {}
+    set_active_neon_model(conf)  # card lane-auto-group-switch: the boat.off clear and the quota watch see the active model
+    if not args.dry_run:
+        try:
+            clear_auto_boat_off(SP._now_ms(), conf)
+        except Exception as e:  # never stop the run
+            log(f"boat.off clear failed: {e!r}"[:300])
+        try:
+            if not os.path.exists(BOAT_OFF):
+                sync_boat_billing_state(SP._now_ms(), conf, dry_run=False)
+        except Exception as e:  # never stop the run
+            log(f"boat billing sync failed: {e!r}"[:300])
+        requeued = []
+        try:
+            requeued = requeue_billing_failures(cards, receipts, recent)
+        except Exception as e:  # never stop the run
+            log(f"requeue after a Boat billing refusal failed: {e!r}"[:300])
+        try:
+            if quota_watch(conf, cards, all_panes) or requeued:
+                cards = SP.card_list()  # requeued cards are planned again
+                by_id.clear()
+                by_id.update({c["id"]: c for c in cards})
+                receipts = receipts_map(cards)
+                progress = progress_ms(cards, receipts=receipts)
+                recent, tries = history(rows, progress)
+                ctx.update(receipts=receipts, progress=progress, recent=recent, tries=tries)
+        except Exception as e:  # the watch must never stop the run
+            log(f"quota watch failed: {e!r}"[:300])
+    # Lazy probe (review finding): pick with the cached Neon state; probe only when a card got a Neon slot.
+    # Card lane-auto-group-switch: the pick tries every lane model (neonModels) and sets conf["neonModel"].
+    nopen, nwhy, nflags = neon_lane_pick(conf, True) if mc_agquota.lane_models(conf) else (False, "off", set())
+    if not args.dry_run and "recheck" in nflags:
+        # Card agy-fleet-fallback: a paused lane re-reads the account pool (throttled) even when no card asks for it.
+        # Card lane-auto-group-switch: also while a later model runs, so the preferred model returns after its reset.
+        nopen, nwhy, nflags = neon_lane_pick(conf, True, real={f.split(":", 1)[1] for f in nflags
+                                                               if f.startswith("recheck:")})
+    bopen, bwhy = boat_claude_lane_open(conf, dry_run=args.dry_run)
+    free, detail = free_slots(cards, conf, all_panes, lanes, nopen, bopen, receipts=receipts)
+    # Card fm-spawn-rig-default-mac-overflow: when rig local slots are exhausted (or global rigOverflowThreshold can
+    # be hit during this tick) and Boat has no free slots, check if omarchy-mac is reachable for SSH overflow.
+    rig_thresh = mc_mac.rig_overflow_threshold(conf)
+    if rig_thresh > 0:
+        rig_used_now = SP.live_lane_counts(all_panes, cards, res=SP.reservations(), conf=conf).get("claude", 0)
+        rig_thresh_rem0 = max(0, rig_thresh - rig_used_now)
+    else:
+        rig_thresh_rem0 = None
+    ctx["rigThreshRem"] = rig_thresh_rem0
+    need_mac_probe = any(
+        isinstance(lv, dict) and lv.get("claude", 0) <= 0 and lv.get("neon", 0) <= 0 and lv.get("boatclaude", 0) <= 0
+        for lv in lanes.values()
+    ) or (rig_thresh > 0 and all(isinstance(lv, dict) and lv.get("neon", 0) <= 0 for lv in lanes.values()))
+    if need_mac_probe and mc_mac.mac_overflow_enabled()[0] and mc_mac.mac_overflow_cap(conf) > 0:
+        mac_grow = mc_mac.growing_jobs(SP.live_lane_counts(all_panes, cards, res=SP.reservations(), conf=conf).get("mac", 0))
+        mac_ok, mac_why = (
+            (bool(conf.get("_macOpen")), "dry-run")
+            if args.dry_run and "_macOpen" in conf
+            else mc_mac.check_mac_reachable(now_ms=SP._now_ms(), dry_run=bool(args.dry_run), growing=mac_grow)
+        )
+        if mac_ok:
+            conf = {**conf, "_macOpen": True, "_macRoom": mc_mac.mac_room(mac_grow, now_ms=SP._now_ms())}
+            lanes = {}
+            free, detail = free_slots(cards, conf, all_panes, lanes, nopen, bopen, receipts=receipts)
+        elif not args.dry_run:
+            log(f"mac overflow unavailable: {mac_why}")
+    default_boat = (
+        str(getattr(args, "boat", None) or "").strip()
+        or str(os.environ.get("MC_BOAT_MODE") or "").strip()
+        or "auto"
+    )
+    ctx["boatOk"] = lambda c, stack, text: _boat_routable(
+        c, stack, text, default_boat, receipt=(ctx.get("receipts") or {}).get(c.get("id"))
+    )
+    ctx["macOk"] = lambda c, stack, text: _mac_routable(
+        c, stack, text, receipt=(ctx.get("receipts") or {}).get(c.get("id"))
+    )
+    ctx["lanes"] = lanes
+    ctx["disk"] = mc_disk.check_disk_headroom()
+    starts, skipped = pick(cards, ctx, free)
+    neon_ids = {k for k, v in (ctx.get("laneOf") or {}).items() if v == "neon"}
+    if neon_ids and not args.dry_run and "stale" in nflags:
+        nopen, nwhy, nflags = neon_lane_pick(conf, False)
+        if not nopen:  # pick again without the Neon lane: those cards may still get a Claude slot
+            log(f"neon lane closed ({nwhy}); picking again on the Claude lane only")
+            lanes = {}
+            free, detail = free_slots(cards, conf, all_panes, lanes, False, bopen, receipts=receipts)
+            ctx.update(lanes=lanes, laneOf={}, explained={}, waits={}, rigThreshRem=rig_thresh_rem0)
+            starts, skipped = pick(cards, ctx, free)
+    note_b = f"; boat-claude lane {'open' if bopen else 'closed'} ({bwhy})"
+    unparked = []
+    if not args.dry_run:
+        try:
+            unparked = unpark_once(cards, by_id, starts, skipped, receipts)
+        except Exception as e:  # noqa: BLE001
+            log(f"unpark failed (tried again next run): {type(e).__name__}: {str(e)[:200]}")
+    # Card orphan-followup-pr-heal (owner 2026-11-19): planned cards a keyword risk rule held 24 h+ get one owner ask.
+    heal_led = SP._json(SKIPHEAL, {}) or {}
+    forget_old_cap_asks(skipped, heal_led)
+    due = skipheal_due(cards, skipped, ctx.get("explained"), heal_led, SP._now_ms())
+    due = block_retry_caps([d for d in due if d[0]["id"] not in unparked], by_id, receipts, recent, args.dry_run)
+    if due:
+        ask_skipheal(due[:5], heal_led, args.dry_run)
+    if not args.dry_run:
+        try:
+            with open(SKIPHEAL + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(heal_led, f, ensure_ascii=False, indent=1)
+            os.replace(SKIPHEAL + ".tmp", SKIPHEAL)
+        except OSError as e:
+            log(f"skip-heal ledger not saved: {e}")
+    # Host steps only for a live job's card, or a card whose first hold is the step itself: every owner hold, wait and
+    # blocker comes first.
+    ready = {cid for cid, why in (skipped or ()) if why == mc_host_steps.HOLD and not (
+        ctx.get("freeze") and stack_fn(by_id[cid]) not in SP.FREEZE_ALLOWED)}
+    ready |= {c["id"] for c in cards if c.get("s") == "running" and not STOPNOTE.search(str(c.get("n") or ""))}
+    kick_host_steps([c for c in cards if c["id"] in ready], args.dry_run)
+    # Card autogrind-missing-repo-ask (owner 2026-12-04): never leave a missing-repo card floating.
+    # Search local + GitHub (user + ExampleOrgAltAI) + local GitLab, post an owner ask menu with create-new private repo,
+    # link q + waiting so it surfaces in Needs you, and keep re-prompting whenever the menu closes/expires unresolved.
+    mr_handled_ids = set()
+    try:
+        with mc_missing_repo.ledger_lock(STATE):
+            mr_led = mc_missing_repo.load_ledger(STATE)
+            mr_snap = json.dumps(mr_led, sort_keys=True)
+            mr_due = mc_missing_repo.missing_repo_due(
+                cards, skipped, ctx, mr_led, SP._now_ms(),
+                asks_path=ASKS_FILE,
+                resolve_fn=lambda c_, t_, s_: resolve_run_cwd(c_, t_, s_, repo_fn=lambda cc, tt, ss: ctx["repo"](cc, ss, tt)),
+                task_path_fn=task_path,
+                keep_stacks=mc_stack_repos.always_stacks(STACK_REPOS_FILE),
+            )
+            mr_handled_ids.update(c["id"] for c, _st, _w, _a in (mr_due or ()) if c.get("id"))
+            _no_repo_ids = {cid for cid, why in (skipped or ()) if str(why or "").startswith("no repo")}
+            mr_handled_ids.update(
+                cid for cid, ent in (mr_led or {}).items()
+                if cid in _no_repo_ids and isinstance(ent, dict) and (ent.get("askedMs") or ent.get("postFailedMs"))
+            )
+            if mr_due:
+                mr_posted = mc_missing_repo.ask_missing_repo(
+                    mr_due, mr_led,
+                    dry_run=args.dry_run,
+                    limit=5,
+                    post_url=POST_URL,
+                    channel_id=CHIEF_ID,
+                    mc_bin=SP.MC,
+                    repo_root=REPO_ROOT,
+                    state_dir=STATE,
+                    stacks_file=SP.STACKS_FILE,
+                    now_ms_fn=SP._now_ms,
+                    log_fn=log,
+                    task_path_fn=task_path,
+                )
+                if args.dry_run:
+                    for item in mr_posted:
+                        print(f"missing-repo ask (dry run) for {item['card']} (attempt {item['attempt']}):\n{item['text']}")
+            if not args.dry_run and json.dumps(mr_led, sort_keys=True) != mr_snap:
+                mc_missing_repo.save_ledger(STATE, mr_led)
+    except Exception as e:  # noqa: BLE001
+        log(f"missing-repo ask failed: {type(e).__name__}: {str(e)[:200]}")
+    run_info = {"stop": None, "budget": budget, "slots": detail}
+    try:  # the trace must never stop this run's starts (they launch below; review r1 #3)
+        gates_out = card_gates(cards, ctx, starts, skipped)
+        if not args.dry_run:
+            write_gates(gates_out, run_info)
+        elif getattr(args, "gates_out", None):
+            write_gates(gates_out, {**run_info, "dryRun": True}, args.gates_out)
+    except Exception as e:  # noqa: BLE001
+        log(f"hold trace failed: {type(e).__name__}: {str(e)[:200]}")
+        gates_out = {}
+        if not args.dry_run:  # keep the last cards and mark the list as not current (mc-unblock pauses its actors)
+            write_gates(None, {**run_info, "stop": "hold trace failed"})
+    # Card autogrind-releasable-auto-check (owner hard rule 2026-12-04): any unblocked, non-calendar-blocked,
+    # non-required-gate planned card held by a non-required guard surfaces an owner menu (with dark infographic) now.
+    rel_asked_ids = set()
+    if gates_out:
+        try:
+            rel_led = SP._json(RELEASABLE, {}) or {}
+            rel_due = mc_releasable.releasable_menu_due(
+                cards,
+                starts,
+                skipped,
+                gates_out,
+                ctx.get("explained"),
+                rel_led,
+                SP._now_ms(),
+                skipheal_ids={c["id"] for c, _w, _h in due[:5]} | mr_handled_ids,
+                skipheal_led=heal_led,
+            )
+            if rel_due:
+                rel_posted = mc_releasable.ask_releasable(
+                    rel_due[:5],
+                    rel_led,
+                    dry_run=args.dry_run,
+                    post_url=POST_URL,
+                    channel_id=CHIEF_ID,
+                    mc_bin=SP.MC,
+                    now_ms_fn=SP._now_ms,
+                    log_fn=log,
+                )
+                rel_asked_ids.update(x["id"] for x in (rel_posted or ()) if isinstance(x, dict) and x.get("id"))
+            if not args.dry_run:
+                try:
+                    with open(RELEASABLE + ".tmp", "w", encoding="utf-8") as f:
+                        json.dump(rel_led, f, ensure_ascii=False, indent=1)
+                    os.replace(RELEASABLE + ".tmp", RELEASABLE)
+                except OSError as e:
+                    log(f"releasable ledger not saved: {e}")
+        except Exception as e:  # noqa: BLE001 - never stop this run's starts
+            log(f"releasable check failed: {type(e).__name__}: {str(e)[:200]}")
+    note = f"budget {budget} (today {done_today}/{conf['perDay']}); neon lane {'open' if nopen else 'closed'} ({nwhy})" + note_b
+    if starts:
+        high, why = usage_high(conf)
+        note += f"; usage {why}"
+        if high and args.dry_run:
+            note += " (usage high: a real run starts nothing)"  # --explain/--dry-run still list the skip phrases
+        elif high:
+            log(f"usage above {conf['usageMax']}: {why}; nothing started")
+            write_status(True, rows, skipped, f"usage high: {why}", detail)
+            write_gates(gates_out or None, {**run_info, "stop": f"usage high: {why}"})
+            save_starve({"streak": 0})  # an explained stop breaks the run-in-a-row count (review finding 2)
+            print(f"autogrind: usage high ({why}); nothing started")
+            return 0
+        if not args.dry_run:
+            # card autogrind-launch-refusal-unseen: mc-spawn would refuse every start while the workspace and all its
+            # overflow workspaces are full (card fm-spawn-workspace-overflow: a full workspace alone overflows, so
+            # tab_cap is None then). Same steps as mc-spawn: close finished tabs once, then check again; still full =
+            # no start, no ledger row (like the pause) and one #omp-alerts line. launch() passes this workspace.
+            cap = SP.tab_cap(ws)
+            if cap:
+                buf = io.StringIO()
+                try:
+                    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+                        SP.close_finished(argparse.Namespace(dry_run=False, workspace=ws))
+                except Exception as e:  # a failed close leaves the cap check below to decide
+                    buf.write(f"close-finished failed: {e}")
+                log(f"tab cap hit in {ws}; close-finished once: {(buf.getvalue().strip().splitlines() or [''])[-1][:200]}")
+                cap = SP.tab_cap(ws)
+            if cap:
+                log(f"no starts: {cap.splitlines()[0]}")
+                write_status(True, rows, skipped, "workspace over the tab cap", detail)
+                write_gates(gates_out or None, {**run_info, "stop": "workspace over the tab cap"})
+                save_starve({"streak": 0})  # an explained stop breaks the run-in-a-row count (review finding 2)
+                print("autogrind: workspace over the tab cap; nothing started")
+                SP.wall_alert(f"mc-autogrind starts nothing: {cap.splitlines()[0].removeprefix('mc-spawn: refused: ')}",
+                              f"cap:{SP.fam_key(ws)}", url=POST_URL)
+                return 0
+    if args.report or args.dry_run:
+        print(f"autogrind {'(dry run) ' if args.dry_run else ''}{note}; slots {json.dumps(detail, sort_keys=True)}")
+        for c, stack in starts:
+            print(f"START {c['id']} [{c.get('s')} {stack} p{priority(c)} {(ctx.get('laneOf') or {}).get(c['id'], 'claude')}] {c.get('t', '')[:70]}")
+        for cid, why in skipped:
+            print(f"skip  {cid}: {why}")
+            if args.explain and (ctx.get("explained") or {}).get(cid):
+                print(f"      matched: {ctx['explained'][cid]}")
+            also = (gates_out.get(cid) or {}).get("gates", [])[1:]
+            if args.explain and also:
+                print("      also: " + "; ".join(f"{g['rule']} ({g['kind']}): {g['reason'][:90]}" for g in also))
+        for cid, g in sorted(gates_out.items()):
+            if g.get("wait"):
+                print(f"wait  {cid}: {g['wait']['reason']}")
+    n_rows0 = len(rows)
+    pr = None  # lazy shared probe cache for launch-loop stale-setup enrichment (card autogrind-stale-auto-rescope)
+    for c, stack in starts:
+        launch_rec = (ctx.get("receipts") or {}).get(c["id"])
+        if not args.dry_run:
+            # Review finding 5/6: the kill switch, the card and the skip rules are read again right before each launch
+            # (mc-audit and spawnq run in the same stage and may have moved the card meanwhile).
+            if os.path.exists(OFF_FLAG):
+                log("kill switch set during the run; no more starts")
+                break
+            # Re-review finding 4: everything is read fresh (cards, gates, holds, queue, task file, receipt) and the
+            # launch uses the fresh card.
+            now_cards = {x["id"]: x for x in SP.card_list()}
+            fresh = now_cards.get(c["id"]) or {}
+            ftp = task_path(fresh) if fresh else None
+            fresh_receipts = {**(ctx.get("receipts") or {})}
+            fresh_rec = receipts_map([fresh]).get(c["id"]) if fresh else None
+            if fresh_rec is not None:
+                fresh_receipts[c["id"]] = fresh_rec
+            else:
+                fresh_receipts.pop(c["id"], None)
+            fresh_progress = {**(ctx.get("progress") or {})}
+            if fresh:
+                fp = progress_ms([fresh], receipts=fresh_receipts).get(c["id"])
+                if fp:
+                    fresh_progress[c["id"]] = fp
+                else:
+                    fresh_progress.pop(c["id"], None)
+            fctx = {**ctx, "stack": stack, "byId": now_cards, "holds": owner_holds(list(now_cards.values())),
+                    "receipts": fresh_receipts, "progress": fresh_progress,
+                    "queued": {q.get("card") for q in SP.read_jsonl(SP.QUEUE) if q.get("card")},
+                    "reservations": SP.reservations(),
+                    "spawned": SP.read_jsonl(SP.SPAWNED),
+                    "taskText": open(ftp, encoding="utf-8", errors="replace").read(200_000) if ftp else ""}
+            assert not fctx.get("waive"), "waive set in a start decision"  # card flow-unblock-engine: fail closed
+            again = skip_reason(fresh, fctx) if is_candidate(fresh, fresh_receipts, now_cards, now=ctx.get("now")) else \
+                f"card moved to {fresh.get('s') or 'nowhere'}"
+            if again:
+                log(f"not started {c['id']}: {again} (re-check before launch)")
+                continue
+            c = fresh
+            launch_rec = fresh_rec
+        tp = task_path(c)
+        if not tp:
+            tp = c["id"] + "-task.md (to write)" if args.dry_run else write_task_from_card(c)
+            if not args.dry_run:
+                subprocess.run([SP.MC, "field", c["id"], "task", tp],
+                               capture_output=True, text=True, timeout=30)
+                log(f"wrote task file {tp} from card {c['id']}")
+        text = "" if args.dry_run and not os.path.isfile(tp) else open(tp, encoding="utf-8", errors="replace").read(200_000)
+        cwd, how = resolve_run_cwd(c, text, stack)
+        if not cwd:
+            why = f"no repo ({how}; add a `Repo: ~/Github/<repo>` line to the task)"
+            log(f"not started {c['id']}: {why}")
+            skipped.append((c["id"], why))
+            continue
+        # Card autogrind-route-ci-config-to-rig / autogrind-route-legacy-sync-to-rig: detect rig-only GitLab or
+        # legacy-sync / ~/Documents/reports/web/chief sync/deploy targets before _boat_policy so a bare
+        # boat=off gets its rigNeed without a spurious override warning, and stale automatic "Boat fallback: ..."
+        # needs are upgraded to the real rig need.
+        boat_only = mc_boat.card_boat_only(c)
+        gitlab_need = mc_boat.rig_gitlab_need(card=c, task_text=text, cwd=cwd)
+        mc_sync_kind = None if gitlab_need else mc_boat.rig_chief_sync_kind(card=c, task_text=text)
+        kb_reason = (
+            None
+            if (gitlab_need or mc_sync_kind)
+            else mc_boat.rig_kb_local_reason(
+                card=c, card_id=c.get("id"), stack=stack, task_text=text, label=label_for(c), cwd=cwd
+            )
+        )
+        auto_rig_need = (
+            gitlab_need if gitlab_need
+            else mc_boat.rig_chief_sync_need(mc_sync_kind) if mc_sync_kind
+            else mc_boat.rig_kb_need(kb_reason) if kb_reason
+            else None
+        )
+        auto_rig_tag = "rig GitLab" if gitlab_need else "chief-sync" if mc_sync_kind else "knowledge-base"
+        c_policy = c
+        if auto_rig_need and not boat_only:
+            cur_rn = c.get("rigNeed")
+            if not mc_boat.named_rig_need(cur_rn) or mc_boat.is_boat_fallback_need(cur_rn):
+                c_policy = {**c, "rigNeed": auto_rig_need}
+        # card field `boat` (e.g. off for cards that need rig-only access: RemoteVPS ssh, bot loopback) wins
+        boat_mode, rig_need, boat_warn = _boat_policy(c_policy, getattr(args, "boat", None))
+        if boat_warn and not args.dry_run:
+            log(f"boat {c['id']}: {boat_warn}")
+        # Card boat-only-guard-and-watchdog: a boat-only card never gets a synthesized rig start (`--boat off`).
+        if boat_only and (boat_mode.lower() == "off" or (ctx.get("laneOf") or {}).get(c["id"]) == "claude"):
+            why = ("boat-only card has a rig override (boat=off from the card or --boat"
+                   + (f", rig need: {rig_need}" if rig_need else "") + "); remove it or remove boatOnly"
+                   if boat_mode.lower() == "off"
+                   else "boat-only card got the rig Claude lane; it waits for a Boat lane slot")
+            log(f"not started {c['id']}: {why}")
+            skipped.append((c["id"], why))
+            continue
+        if auto_rig_need and not boat_only:
+            if not mc_boat.named_rig_need(rig_need) or mc_boat.is_boat_fallback_need(rig_need):
+                rig_need = auto_rig_need
+            boat_mode = "off"
+            if not args.dry_run:
+                cur_rn = c.get("rigNeed")
+                if not mc_boat.named_rig_need(cur_rn) or mc_boat.is_boat_fallback_need(cur_rn):
+                    try:
+                        subprocess.run([SP.MC, "field", c["id"], "rigNeed", rig_need[:200]],
+                                       capture_output=True, text=True, timeout=30)
+                    except (OSError, subprocess.TimeoutExpired) as e:
+                        log(f"{auto_rig_tag} {c['id']}: WARNING could not persist rigNeed: {str(e)[:160]}")
+                log(f"{auto_rig_tag} {c['id']}: routing to rig ({rig_need})")
+        lane_fallback = False
+        lane = (ctx.get("laneOf") or {}).get(c["id"], "claude")
+        if lane in ("claude", "mac") and (ctx.get("laneOf") or {}).get(c["id"]) == lane:
+            # Owner 2026-11-26 (card boat-default-all-jobs): Boat first. pick_starts gives a Boat-routable card the rig
+            # Claude lane (or Mac overflow lane) only when both Boat lanes (Neon, Boat Claude) have no free slot or are
+            # closed. Forcing boat_mode="off" with a pure Boat-unavailable rig_need prevents mc-spawn from routing back
+            # to a full/closed Boat lane and allows Mac overflow to fire cleanly.
+            if _boat_routable(c, stack, text, boat_mode, receipt=launch_rec):
+                if lane == "mac":
+                    if not args.dry_run:
+                        log(f"mac overflow {c['id']}: Boat lanes full/closed and rig at cap; routing to omarchy-mac")
+                    boat_mode = "off"
+                    rig_need = "Boat fallback: Boat lanes full or closed; rig overflow to omarchy-mac"
+                else:
+                    if not args.dry_run:
+                        log(f"boat fallback {c['id']}: Boat lanes full or closed; rig Claude lane runs it locally")
+                    boat_mode = "off"
+                    rig_need = "Boat fallback: Boat lanes full or closed; rig Claude lane"
+                lane_fallback = True
+        boat_fallback = None
+        fresh_by_id = now_cards if not args.dry_run else ctx.get("byId")
+        pick_recs = {**(ctx.get("receipts") or {}), **({c["id"]: launch_rec} if launch_rec else {})}
+        pick_why = pickup_reason(c, pick_recs, fresh_by_id, now=ctx.get("now"))
+        if boat_mode.lower() != "off":
+            fb = mc_boat.boat_fallback_local_reason(card=c, receipt=launch_rec)
+            if not fb and _is_agent_step_sandbox_receipt(launch_rec):
+                fb = "agent-step blocked receipt requested running outside the job sandbox"
+            if fb and boat_only:
+                # Card boat-only-guard-and-watchdog: no rig fallback; it starts on Boat again (maxTries bounds the
+                # retries) instead of waiting forever for a receipt that only a new start can replace.
+                if not args.dry_run:
+                    log(f"boat-only {c['id']}: last receipt asks for the rig ({fb}); starting on Boat again (no rig fallback)")
+                fb = None
+            if fb:
+                try:
+                    repo_uses_boat = bool(mc_boat.resolve_boat_env(
+                        boat_mode, cwd, card=c, card_id=c.get("id"), stack=stack,
+                        task_text=text, label=label_for(c), receipt={"result": "done"}, off_flag="",
+                    ))
+                except ValueError:
+                    repo_uses_boat = False
+                if repo_uses_boat:
+                    if (lane == "boatclaude" or (lane == "neon" and not neon_eligible(c, text))) and not args.dry_run:
+                        log(f"not started {c['id']}: local fallback ({fb}) conflicts with {lane} lane; waiting for next tick")
+                        continue
+                    boat_mode = "off"
+                    boat_fallback = fb
+                    rig_need = f"Boat fallback: {fb}"
+                    if not args.dry_run:
+                        try:
+                            rf = subprocess.run([SP.MC, "field", c["id"], "boat", "off"],
+                                                capture_output=True, text=True, timeout=30)
+                            if rf.returncode == 0:  # card boat-override-guard: boat=off holds only with a named need
+                                subprocess.run([SP.MC, "field", c["id"], "rigNeed", rig_need[:200]],
+                                               capture_output=True, text=True, timeout=30)
+                            if rf.returncode == 0:
+                                log(f"boat fallback {c['id']}: set boat=off ({fb})")
+                            else:
+                                log(f"boat fallback {c['id']}: WARNING could not persist boat=off (rc={rf.returncode}): {(rf.stderr or rf.stdout).strip()[:160]}")
+                        except (OSError, subprocess.TimeoutExpired) as e:
+                            log(f"boat fallback {c['id']}: WARNING could not persist boat=off: {str(e)[:160]}")
+        if pick_why in ("answered", "agent step") and not args.dry_run:
+            for fld in ("q", "action"):  # stale after the answer (AGENTS.md auto-clear rule)
+                if c.get(fld):
+                    subprocess.run([SP.MC, fld, c["id"], "-"], capture_output=True, text=True, timeout=30)
+        seen_until, seen_window = c.get("until"), c.get("window")
+        # Owner standing rule 2026-12-01 (card autogrind-stale-auto-rescope): probe stale setup right before launch
+        # unless manual staleOk=1 ("Keep as is") is set; enrich the brief without holding the card or asking the owner.
+        stale_found = []
+        if str(c.get("staleOk") or "").strip().lower() not in mc_start_policy._ON:
+            if pr is None:
+                pr = probes()
+            stale_found = stale_findings(c, text, fresh_by_id, conf, pr)
+            if stale_found and not args.dry_run:
+                what = "; ".join(f["what"] for f in stale_found)[:200]
+                log(f"stale auto-rescope {c['id']}: {what} (proceeding with start)")
+        brief = tp if args.dry_run else write_brief(
+            c, stack, tp, text, boat_fallback=boat_fallback, pickup=pick_why, stale_rescope=stale_found
+        )
+        reuse_wt = resume_worktree_for(text)
+        t0 = SP._now_ms()  # before the launch: mc-spawn's refusal record (refused.jsonl) is never older than the row
+        launch_model = resolve_launch_model(c, conf, lane, nopen)
+        launch_kw = {"boat": boat_mode, "rig_need": rig_need, **({"boat_only": True} if boat_only else {}),
+                     **({"repoless": True} if how == "repoless" else {}),
+                     **({"mac_overflow": "on"} if lane == "mac" else {}),
+                     "model": launch_model}
+        if reuse_wt:
+            launch_kw["reuse_wt"] = reuse_wt
+        ok, out = launch(c, stack, cwd, brief, args.dry_run, ws, **launch_kw)
+        if args.dry_run:
+            boat_err = None
+            try:
+                benv = mc_boat.resolve_boat_env(
+                    boat_mode,
+                    cwd,
+                    card=c,
+                    card_id=c.get("id"),
+                    stack=stack,
+                    task_text=text,
+                    label=label_for(c),
+                    receipt=launch_rec,
+                )
+            except ValueError as e:
+                benv = None
+                boat_err = str(e)
+            btag = (
+                f" [mac-overflow:{mc_mac.mac_host()}]" if lane == "mac"
+                else f" [boat:{benv}]" if benv
+                else f" [local-fallback: {boat_fallback}]" if boat_fallback
+                else " [boat-lanes-full: rig Claude fallback]" if lane_fallback
+                else f" [invalid-boat: {boat_err}]" if boat_err
+                else ""
+            )
+            stag = f" [auto-rescope: {'; '.join(f['what'] for f in stale_found)[:120]}]" if stale_found else ""
+            print(f"  would run: mc-spawn --card {c['id']} --stack {stack} --cwd {cwd} --boat {boat_mode}"
+                  f"{' --boat-only' if boat_only else ''}{' --mac-overflow on' if lane == 'mac' else ''}  (repo: {how}){btag}{stag}")
+            continue
+        if not ok and out.startswith("refused:"):
+            # nothing started: no ledger row, so it does not count as a try (review finding 7)
+            log(f"not started {c['id']}: {out}")
+            skipped.append((c["id"], "no repo (" + out[len("refused: "):] + ")"))
+            continue
+        if ok and how in ("named", "stack", "stack-default") and os.path.isfile(tp):
+            # unambiguous and started: the task now names the repo it runs in (a partial-word guess is never written)
+            try:
+                if write_repo_line(tp, cwd)[1]:
+                    log(f"wrote Repo: {cwd} into {tp} ({how})")
+            except OSError as e:  # the job is started: the ledger row below must still be written
+                log(f"could not write Repo: {cwd} into {tp}: {e}")
+        if ok and mc_start_policy.is_armed(c):
+            try:
+                subprocess.run([SP.MC, "field", c["id"], "armed", "-"], capture_output=True, text=True, timeout=30)
+                log(f"cleared armed pre-approval on launch of {c['id']}")
+            except Exception as e:
+                log(f"could not clear armed field on {c['id']}: {e}")
+        expired_until_only = (pick_why not in ("time gate passed", "blockers done")) and mc_releasable.until_expired(c, SP._now_ms() / 1000)
+        if ok and ((pick_why in ("time gate passed", "blockers done") and (seen_until or seen_window)) or (expired_until_only and seen_until)):
+            # CAS post-launch clear: clear expired until/window only if still unchanged and expired.
+            # For planned cards launched on an expired until, keep recurring `window` (e.g. remotevps-deploy) intact.
+            try:
+                cur_c = next((x for x in SP.card_list() if x.get("id") == c["id"]), None)
+                if cur_c and not mc_gates.time_gate(cur_c, SP._now_ms() / 1000):
+                    if seen_until and cur_c.get("until") == seen_until:
+                        subprocess.run([SP.MC, "field", c["id"], "until", "-"], capture_output=True, text=True, timeout=30)
+                    if seen_window and not expired_until_only and cur_c.get("window") == seen_window:
+                        subprocess.run([SP.MC, "field", c["id"], "window", "-"], capture_output=True, text=True, timeout=30)
+            except Exception as e:
+                log(f"could not clear expired time gate on {c['id']}: {e}")
+        _pend_fn = lambda refs, bid: _pending_done_blockers(refs, bid, receipts=pick_recs, now=ctx.get("now"))  # noqa: E731
+        _unblocked_from = mc_autogrind_unblock_notify.extract_unblocked_blockers(
+            c, by_id=fresh_by_id, receipts=pick_recs, pick_why=pick_why, pending_done_fn=_pend_fn
+        ) if ok else []
+        if ok and c.get("blockedBy") and _unblocked_from:
+            # CAS post-launch clear: clear resolved all-done blockedBy only if unchanged since launch.
+            try:
+                cur_c = next((x for x in SP.card_list() if x.get("id") == c["id"]), None)
+                seen_bb = mc_autogrind_unblock_notify.expect_field_str(c.get("blockedBy"))
+                if cur_c and seen_bb and mc_autogrind_unblock_notify.expect_field_str(cur_c.get("blockedBy")) == seen_bb:
+                    subprocess.run(
+                        [SP.MC, "field", c["id"], "blockedBy", "-", "--expect", seen_bb],
+                        capture_output=True, text=True, timeout=30,
+                    )
+            except Exception as e:
+                log(f"could not clear resolved blockedBy on {c['id']}: {e}")
+        row = {"tsMs": t0, "card": c["id"], "stack": stack, "state": c.get("s"), "cwd": cwd, "label": label_for(c),
+               "task": tp, "brief": brief, "result": "launched" if ok else "failed", "detail": out, "repoHow": how,
+               "lane": lane,
+               **({"staleRescoped": [f["what"] for f in stale_found]} if stale_found else {}),
+               **({"unblockedFrom": _unblocked_from} if _unblocked_from else {})}
+        rows.append(row)
+        with open(LEDGER, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        # systemd-run exit 0 = the unit started, not mc-spawn's answer: a refusal shows as REFUSED on the next run
+        pending = " (mc-spawn result checked on the next run)" if ok else ""
+        log(f"{'launched' if ok else 'FAILED'} {c['id']} ({c.get('s')}, {stack}, lane {lane}, cwd {cwd}): {out}{pending}")
+        print(f"autogrind: {'launched' if ok else 'failed'} {c['id']} ({stack}) {out}{pending}")
+    if not args.dry_run:
+        launched_ids = {r["card"] for r in rows[n_rows0:] if r.get("result") == "launched" and r.get("card")}
+        try:
+            if _unblock_led is None:
+                _unblock_led = mc_autogrind_unblock_notify.load_ledger(UNBLOCK_NOTIFY)
+                _unblock_led_snap = json.dumps(_unblock_led, sort_keys=True)
+            _excl_ids = {c_["id"] for c_, _w, _h in due[:5]} | mr_handled_ids | rel_asked_ids
+            mc_autogrind_unblock_notify.notify_unblocked_holds(
+                cards,
+                launched_ids,
+                skipped,
+                gates_out,
+                ctx,
+                stack_of_fn=stack_fn,
+                post_url=POST_URL,
+                cache=_unblock_http_cache,
+                ledger=_unblock_led,
+                now_ms=SP._now_ms(),
+                exclude_ids=_excl_ids,
+                dry_run=False,
+                log_fn=log,
+                pending_done_fn=lambda refs, bid: _pending_done_blockers(refs, bid, receipts=receipts, now=ctx.get("now")),
+            )
+            if json.dumps(_unblock_led, sort_keys=True) != _unblock_led_snap:
+                mc_autogrind_unblock_notify.save_ledger(UNBLOCK_NOTIFY, _unblock_led)
+        except Exception as e:  # noqa: BLE001 - never break autogrind on Discord UX errors
+            log(f"unblock-notify holds failed: {type(e).__name__}: {str(e)[:200]}")
+        write_status(True, rows, skipped, note, detail)
+        nfree = sum(max(0, int(v)) for v in free.values())
+        launched = len(launched_ids)
+        st = SP._json(STARVE, {}) or {}
+        starve_check(nfree, launched, skipped, ctx.get("explained"), conf, st, starve_send, budget)
+        save_starve(st)
+        if not starts:
+            log(f"nothing to start ({note}; slots {json.dumps(detail, sort_keys=True)}; {len(skipped)} skipped)")
+    return 0
+
+START_NOW_STATES = ("planned", "backlog", "waiting", "partial", "open", "blocked")
+
+START_NOW_EXIT = {6: ("queued", "mc-spawn queued it"),  # the appended mc-spawn line names the cause
+                  7: ("running", "the card already has a live job (one live job per card)"),
+                  8: ("refused", "a resource on the task's Claims: line is held by another live job"),
+                  9: ("refused", "the repo's GitHub origin is archived (fix the card's repo)"),
+                  3: ("refused", "the card moved (closed) while mc-spawn ran"),
+                  5: ("refused", "the task file has a bad Claims: line"),
+                  # card boat-only-guard-and-watchdog: nothing was created, so it is no try (history counts no refusal)
+                  mc_boat.EXIT_BOAT_ONLY: ("refused", "boat-only card: no Boat route now; it waits for Boat and never runs on the rig"),
+                  mc_disk.EXIT_DISK_LOW: ("refused", "rig root disk headroom is critically low; free space or run a disk-cleanup job with --allow-low-disk")}
+
+def start_refusal(c, gates, now=None, task_text=""):
+    """Card start-now-unreleased-ingest-profile: why the owner's Start press must not start card c with hold list
+    `gates` (gates_of), or None. The rules are in scripts/mc_start_policy.py (shared with the mc-unblock trace page)."""
+    return mc_start_policy.endpoint_text(mc_start_policy.press_refusal(c, gates, now, task_text=task_text), (c or {}).get("id"))
+
+def start_now(cid, spawn=None, approve=None, mc_run=None, arm=False, disarm=False):
+    """Card trace-page-start-button (owner 2026-11-26): start one card on the owner's say-so (trace page Start button).
+    The press is the owner's answer, so owner-kind holds (open question, owner action, park note) do not hold it;
+    every `unsafe` hold (orders/arming, engine deploy, secrets, destructive, declared risk) still refuses, and
+    mc-spawn's one-live-job rule (exit 7) still applies. A hold in mc_start_policy.START_REFUSE_RULES (no release,
+    service-deploy window) or a cut hold list refuses too (start_refusal). Same task/brief/mc-spawn path as run().
+    approve = owner approval keys from the "▶️ Start anyway (I approve)" press (card trace-start-owner-gate): the
+    press starts the card only when the hard holds are exactly approvable ones (mc_start_policy.approvable) and all of
+    them are in `approve`; it records the approval (field ownerApproval + note) before mc-spawn. A paused/stopped card
+    loses its stop marker on the press (the press is the owner's restart).
+    -> {"result": started|queued|running|refused|failed, "why", "card", "job", "channel", "holds"}."""
+    mc_run = mc_run or (lambda args: subprocess.run([SP.MC] + args, capture_output=True, text=True, timeout=30))
+    approve = sorted({str(x).strip() for x in (approve or ()) if str(x).strip()})
+    cards = SP.card_list()
+    by_id = {c["id"]: c for c in cards}
+    c = by_id.get(cid)
+    out = {"card": cid, "job": None, "channel": None, "holds": []}
+    if not c:
+        return {**out, "result": "refused", "why": "no such card"}
+    st = str(c.get("s") or "")
+    live = SP.card_live_job(cid, SP.panes(), cards)
+    if live or st == "running":
+        return {**out, "result": "running", "why": f"the card already has a live job ({live or c.get('job') or 'running'})",
+                "job": str(live or c.get("job") or "") or None, "channel": SP.coord_mod().channel_link(live, c) or None}
+    if st not in START_NOW_STATES:
+        return {**out, "result": "refused", "why": f"the card is {st or 'in no state'}; only {', '.join(START_NOW_STATES)} cards start here"}
+    stack = SP.card_stack(c)
+    tp = task_path(c)
+    text = open(tp, encoding="utf-8", errors="replace").read(200_000) if tp else ""
+    ctx = {"byId": by_id, "holds": holds(), "cfg": cfg(), "now": SP._now_ms(), "today": datetime.date.today(),
+           "riskOnly": True, "checkSandbox": True, "stack": stack, "taskText": text}
+    gates = gates_of(c, ctx)
+    hard = mc_start_policy.hard_gates(gates)
+    out["holds"] = [g.get("reason") for g in gates]
+    stamp = time.strftime("%Y-%m-%d %H:%M %Z")
+
+    if disarm:
+        if mc_start_policy.is_armed(c):
+            r = mc_run(["field", cid, "armed", "-"])
+            note = str(c.get("n") or "").rstrip()
+            disarm_note = (note + "\n" if note else "") + f"🛑 Disarmed by owner (trace page) {stamp}: pre-approval revoked."
+            mc_run(["set", cid, st, disarm_note, "--from", st])
+            return {**out, "result": "refused", "why": f"Disarmed: pre-approval revoked for {cid}"}
+        return {**out, "result": "refused", "why": f"Card {cid} is not currently armed"}
+
+    if arm:
+        arm_keys = mc_start_policy.armable(gates, c, text)
+        if arm_keys is None:
+            return {**out, "result": "refused", "why": "card is not armable: no time hold, already armed, or has unapprovable hard gates"}
+        if hard and set(arm_keys) - set(approve):
+            return {**out, "result": "refused", "why": "arming requires approving every hard hold: " + ", ".join(arm_keys)}
+        # Pre-approve: record armed field and grant elevated release if service-deploy or ingest-install
+        time_holds = mc_start_policy.time_gate_holds(c, gates)
+        clock_str = time_holds[0].get("eta") or time_holds[0].get("reason") or "clock/window"
+        armed_rec = json.dumps({"owner": True, "at": stamp, "approved": approve, "clock": clock_str}, ensure_ascii=False)
+        r = mc_run(["field", cid, "armed", armed_rec])
+        if getattr(r, "returncode", 1) != 0:
+            return {**out, "result": "failed", "why": "could not record armed pre-approval on the card"}
+        # If card is service-deploy or ingest-install, also set autostart 1 and grant release record
+        risk_val = str(c.get("risk") or "").strip().lower()
+        if risk_val in ("service-deploy", "ingest-install"):
+            mc_run(["field", cid, "autostart", "1"])
+            mc_release_store.grant(cid, risk_val)
+        note = str(c.get("n") or "").rstrip()
+        arm_note = (note + "\n" if note else "") + f"🛡️ Armed by owner (trace page) {stamp}: pre-approved for {clock_str}."
+        if approve:
+            arm_note += f" (Approved: {', '.join(approve)})"
+        mc_run(["set", cid, st, arm_note, "--from", st])
+        return {**out, "result": "queued", "why": f"Armed: pre-approved by owner. Waiting for clock: {clock_str}"}
+    need = mc_start_policy.approvable(gates, c, text) if hard else []
+    if hard and (need is None or not approve):
+        why = "hard owner gate (use its approval flow): " + "; ".join(g["reason"] for g in hard)
+        if need:
+            why += f". The owner may approve it: press ▶️ Start anyway (I approve) ({', '.join(need)})"
+        return {**out, "result": "refused", "why": why}
+    if hard and set(need) - set(approve):
+        return {**out, "result": "refused", "why": "the approval does not cover every hold: approve " + ", ".join(need)
+                + " (the page was older than the card; reload it)"}
+    if approve and not hard:
+        approve = []  # nothing to approve: a plain start (no approval note)
+    wait = start_refusal(c, gates, task_text=text)
+    if wait:
+        return {**out, "result": "refused", "why": wait}
+    read_repo_answers()
+    if not tp:
+        tp = write_task_from_card(c)
+        mc_run(["field", cid, "task", tp])
+        text = open(tp, encoding="utf-8", errors="replace").read(200_000)
+    cwd, how = resolve_run_cwd(c, text, stack)
+    if not cwd:
+        return {**out, "result": "refused", "why": f"no repo ({how}; add a `Repo: ~/Github/<repo>` line to the task)"}
+    repoless = how == "repoless"
+    base = None if repoless else base_for(cwd)
+    if not repoless and not base:
+        return {**out, "result": "refused", "why": f"{cwd} is not a git repo with a default branch (no worktree = no start)"}
+    # Card trace-start-owner-gate: only now (no refusal left before mc-spawn) the press changes the card. A paused or
+    # stopped card loses its stop marker (the rest of the note stays); Start anyway records the approval of `need`.
+    stamp = time.strftime("%Y-%m-%d %H:%M %Z")
+    note = str(c.get("n") or "")
+    new_note = None
+    if any(g.get("rule") == "paused" for g in gates):
+        kept = re.sub(r"⏹️ ?(Stopped|Paused)?:? ?|⏸️ ?|(?<![\w-])paused(?![\w-])|\bstopped by (the )?owner\b", "", note, flags=re.I).strip()
+        new_note = f"▶️ Started by the owner (trace page) {stamp}: stop marker removed." + (f" Before: {kept}" if kept else "")
+    if approve and need:
+        rec = f"{stamp} owner via trace page: approved {', '.join(need)}"
+        r = mc_run(["field", cid, "ownerApproval", rec])
+        if getattr(r, "returncode", 1) != 0:
+            return {**out, "result": "failed", "why": "could not record the approval on the card: " + str(getattr(r, "stderr", ""))[-200:]}
+        base_note = note if new_note is None else new_note
+        new_note = base_note.rstrip() + ("\n" if base_note.strip() else "") + \
+            f"✅ Owner approval {rec} (▶️ Start anyway)"  # keys only: hold reason text would match its own rule again
+    if new_note is not None:
+        r = mc_run(["set", cid, st, new_note, "--from", st])
+        if getattr(r, "returncode", 1) != 0:
+            return {**out, "result": "refused", "why": "the card moved while the press ran (reload the page)"}
+    boat = str(c.get("boat") or os.environ.get("MC_BOAT_MODE") or "auto")
+    # The press is the owner's answer only when the card has a blocked receipt to answer (card trace-start-e2e-go:
+    # a fresh planned card was told "restarting with your answer" with no question and no receipt).
+    rec = receipts_map([c]).get(cid)
+    # A blocked receipt that names only blockedBy cards (no --q/--src, no question on the card) waits for those cards,
+    # not for the owner (card omp-bot-post-hard-gate-contracts-false-positive: such a press was told "the owner
+    # answered this card's question" with no question).
+    refs = list(dict.fromkeys(links(rec.get("blockedBy") if isinstance(rec, dict) else None) + links(c.get("blockedBy"))))
+    blocked = isinstance(rec, dict) and rec.get("result") == "blocked"
+    cards_only = bool(refs) and not (rec.get("q") or rec.get("src") or c.get("q")) if blocked else False
+    pickup = "answered" if blocked and not cards_only else "start button"
+    waits = [b for b in refs if (by_id.get(b) or {}).get("s") != "done"]
+    brief = write_brief(c, stack, tp, text, pickup=pickup, open_blockers=waits)
+    boat_only = mc_boat.card_boat_only(c)
+    rig_need = str(c.get("rigNeed") or "").strip() or None
+    if boat_only and mc_boat.is_boat_fallback_need(rig_need) and boat.lower() == "off":
+        boat = "auto"  # card boat-only-guard-and-watchdog: an automatic "Boat fallback" need never holds a boat-only card
+    gitlab_need = mc_boat.rig_gitlab_need(card=c, task_text=text, cwd=cwd)
+    mc_sync_kind = None if gitlab_need else mc_boat.rig_chief_sync_kind(card=c, task_text=text)
+    kb_reason = (
+        None
+        if (gitlab_need or mc_sync_kind)
+        else mc_boat.rig_kb_local_reason(
+            card=c, card_id=cid, stack=stack, task_text=text, label=label_for(c), cwd=cwd
+        )
+    )
+    auto_rig_need = (
+        gitlab_need if gitlab_need
+        else mc_boat.rig_chief_sync_need(mc_sync_kind) if mc_sync_kind
+        else mc_boat.rig_kb_need(kb_reason) if kb_reason
+        else None
+    )
+    if auto_rig_need and not boat_only:
+        if not mc_boat.named_rig_need(rig_need) or mc_boat.is_boat_fallback_need(rig_need):
+            rig_need = auto_rig_need
+            mc_run(["field", cid, "rigNeed", rig_need[:200]])
+        boat = "off"
+    cmd = [sys.executable, os.path.join(HERE, "mc-spawn"), "--label", label_for(c), "--cwd", cwd, "--task", brief,
+           "--card", cid, "--stack", stack, "--boat", boat]
+    cmd += ["--no-worktree"] if repoless else ["--base", base]
+    if boat.lower() == "off" and rig_need:  # card boat-override-guard
+        cmd += ["--rig-need", rig_need]
+    if boat_only:  # card boat-only-guard-and-watchdog: mc-spawn fails closed without a Boat route
+        cmd += ["--boat-only"]
+    if LAUNCHER:
+        cmd = [LAUNCHER] + cmd
+    else:  # its own unit: a bot restart never kills a half-made job; --wait returns mc-spawn's own exit code
+        unit = "mc-startnow-" + re.sub(r"[^A-Za-z0-9_.-]", "-", cid)[:60] + f"-{int(time.time())}"
+        cmd = ["systemd-run", "--user", "--collect", "--quiet", "--wait", "--pipe", "--unit", unit, "-p", "KillMode=process",
+               f"--setenv=PATH={os.environ.get('PATH', '')}", f"--setenv=HOME={HOME}"] + cmd
+    t0 = SP._now_ms()
+    try:
+        p = (spawn or (lambda a: subprocess.run(a, capture_output=True, text=True, timeout=240, stdin=subprocess.DEVNULL)))(cmd)
+        rc, msg = p.returncode, (p.stderr or p.stdout or "").strip()
+    except (OSError, subprocess.TimeoutExpired) as e:
+        rc, msg = -1, f"mc-spawn did not answer: {type(e).__name__}"
+    res, why = ("started", "mc-spawn started the job") if rc == 0 else START_NOW_EXIT.get(rc, ("failed", f"mc-spawn exit {rc}"))
+    row = {"tsMs": t0, "card": cid, "stack": stack, "state": st, "cwd": cwd, "label": label_for(c), "task": tp,
+           "brief": brief, "result": "launched" if rc == 0 else "failed" if res == "failed" else "refused",
+           "detail": msg[-300:], "repoHow": how, "lane": "owner", "by": "trace-page", "rc": rc}
+    with open(LEDGER, "a", encoding="utf-8") as f:
+        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    log(f"start-now {cid}: {res} (rc {rc}): {msg[-200:]}")
+    if res in ("started", "queued"):  # the press answered the card: stale owner fields go (review: only after a start)
+        for fld in ("q", "action"):
+            if c.get(fld):
+                mc_run([fld, cid, "-"])
+    now = next((x for x in SP.card_list() if x.get("id") == cid), c)
+    pane = SP.card_live_job(cid, SP.panes(), [now]) or now.get("job")
+    tail = msg.splitlines()[-1][:240] if msg else ""
+    return {**out, "result": res, "why": why + (f": {tail}" if tail and res != "started" else ""),
+            "job": str(pane) if pane else None, "channel": SP.coord_mod().channel_link(pane, now) or None}
+
+def set_flag(on, reason=""):
+    os.makedirs(STATE, exist_ok=True)
+    if on:
+        if os.path.exists(OFF_FLAG):
+            os.remove(OFF_FLAG)
+        log("kill switch cleared: on")
+    else:
+        with open(OFF_FLAG, "w", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M')} {reason or 'off'}\n")
+        log(f"kill switch set: off ({reason or 'no reason'})")
+    rows = ledger()
+    st = SP._json(STATUS, {}) or {}
+    write_status(on, rows, [(s.get("card"), s.get("reason")) for s in st.get("skipped") or []],
+                 "" if on else f"off: {reason or 'kill switch'}", st.get("slots"))
+    print(f"autogrind: {'on' if on else 'off'}")
+    return 0
+
+def selftest():
+    """Run the extracted self-test suite (test_mc_autogrind_selftest.py)."""
+    import importlib.util as _ilu
+    path = os.path.join(HERE, "test_mc_autogrind_selftest.py")
+    spec = _ilu.spec_from_file_location("test_mc_autogrind_selftest", path)
+    tmod = _ilu.module_from_spec(spec)
+    spec.loader.exec_module(tmod)
+    return tmod.run_selftest(_DEPS, SELF)
+
+def check_releasable_cli(card_id=None, dry_run=True, out=print):
+    """Evaluate one card (or all eligible planned cards) through the releasable-card auto-check.
+    Read-only by default; live posting requires --apply and acquires RUN_LOCK, checks OFF_FLAG,
+    respects skipheal/releasable dedupe, and caps live asks at 5 per call."""
+    lock = None
+    if not dry_run:
+        if os.path.exists(OFF_FLAG):
+            out(json.dumps({"error": f"autogrind is off ({OFF_FLAG})"}))
+            return 1
+        import fcntl
+        os.makedirs(STATE, exist_ok=True)
+        lock = open(RUN_LOCK, "w")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            lock.close()
+            out(json.dumps({"error": "another autogrind run is active"}))
+            return 1
+    try:
+        conf = cfg()
+        cards = SP.card_list()
+        if card_id and card_id != "all" and not any(x.get("id") == card_id for x in cards):
+            try:
+                raw = subprocess.check_output([SP.MC, "get", card_id], text=True, timeout=30)
+                one = json.loads(raw)
+                if isinstance(one, dict) and one.get("id"):
+                    cards = list(cards) + [one]
+            except Exception as e:  # noqa: BLE001
+                out(json.dumps({"error": f"could not load card {card_id}: {e}"}))
+                return 1
+        by_id = {c["id"]: c for c in cards if c.get("id")}
+        now_ms = SP._now_ms()
+        now_s = now_ms / 1000.0
+        receipts = receipts_map(cards)
+        progress = progress_ms(cards, receipts=receipts)
+        rows = confirm_started(ledger())
+        recent, tries = history(rows, progress)
+        targets = [by_id[card_id]] if (card_id and card_id != "all" and card_id in by_id) else [
+            c for c in cards if mc_releasable._is_releasable_state(c, now_s)
+        ]
+        rel_led = SP._json(RELEASABLE, {}) or {} if not dry_run else {}
+        heal_led = SP._json(SKIPHEAL, {}) or {} if not dry_run else {}
+        mr_led = mc_missing_repo.load_ledger(STATE) if not dry_run else {}
+        read_repo_answers()
+        results = []
+        posted_n = 0
+        for c in targets:
+            stack = SP.card_stack(c)
+            tp = task_path(c)
+            text = ""
+            if tp and os.path.isfile(tp):
+                with open(tp, encoding="utf-8", errors="replace") as tf:
+                    text = tf.read(200_000)
+            ctx = {
+                "byId": by_id,
+                "holds": owner_holds(cards),
+                "cfg": conf,
+                "now": now_ms,
+                "recent": recent,
+                "freeze": SP.dev_freeze(),
+                "queued": {q.get("card") for q in SP.read_jsonl(SP.QUEUE) if q.get("card")},
+                "tries": tries,
+                "progress": progress,
+                "receipts": receipts,
+                "stack": stack,
+                "taskText": text,
+            }
+            gs = gates_of(c, ctx)
+            skipped_why = ""
+            if not gs:
+                cwd, how = resolve_run_cwd(c, text, stack)
+                if not cwd:
+                    skipped_why = f"no repo ({how}; add a `Repo: ~/Github/<repo>` line to the task)"
+                else:
+                    host = str(c.get("host") or "").strip().lower()
+                    if host and host not in ("rig", "omarchy-rig", "boat", "any"):
+                        skipped_why = f"host {host}: runs on another machine, not auto-started"
+            verdict = mc_releasable.classify_card(
+                c, gates=gs, skipped_why=skipped_why, started=False, now_s=now_s
+            )
+            if verdict["verdict"] == "surface-menu":
+                verdict["png"] = mc_releasable.render_releasable_infographic(
+                    c, verdict["rule"], verdict["reason"], verdict.get("matched", ""), dry_run=dry_run
+                )
+                mr_ent = mr_led.get(c["id"]) or {}
+                mr_owned = (verdict["rule"] == "repo") and bool(mr_ent.get("askedMs") or mr_ent.get("postFailedMs"))
+                if (not dry_run and posted_n < 5
+                        and not mr_owned
+                        and not mc_releasable.is_entry_latched(rel_led.get(c["id"]), rule=verdict["rule"], now_ms=SP._now_ms(), include_failed=True)
+                        and not _skipheal_latched(heal_led.get(c["id"]))):
+                    posted = mc_releasable.ask_releasable(
+                        [(c, verdict["rule"], verdict["reason"], verdict.get("matched", ""))],
+                        rel_led,
+                        dry_run=False,
+                        post_url=POST_URL,
+                        channel_id=CHIEF_ID,
+                        mc_bin=SP.MC,
+                        now_ms_fn=SP._now_ms,
+                        log_fn=log,
+                        limit=1,
+                    )
+                    if posted:
+                        posted_n += 1
+                        verdict["menuUrl"] = posted[0].get("url")
+            results.append(verdict)
+        if not dry_run:
+            try:
+                with open(RELEASABLE + ".tmp", "w", encoding="utf-8") as f:
+                    json.dump(rel_led, f, ensure_ascii=False, indent=1)
+                os.replace(RELEASABLE + ".tmp", RELEASABLE)
+            except OSError as e:
+                log(f"releasable ledger not saved: {e}")
+        out(json.dumps(results[0] if (card_id and card_id != "all" and len(results) == 1) else results, indent=2, ensure_ascii=False))
+        return 0
+    finally:
+        if lock is not None:
+            lock.close()
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--report", action="store_true")
+    ap.add_argument("--explain", action="store_true", help="dry run that also prints the phrase each skip rule matched")
+    ap.add_argument("--gates-out", help="dry run: also write the full hold list (gates.json format) to this file")
+    ap.add_argument("--test", action="store_true")
+    ap.add_argument("--on", action="store_true")
+    ap.add_argument("--off", nargs="?", const="", default=None)
+    ap.add_argument("--status", action="store_true")
+    ap.add_argument("--start-now", metavar="CARD", help="start one card on the owner's say-so (trace page button); prints JSON")
+    ap.add_argument("--approve", default="", help="with --start-now: owner-approved hard holds (comma list: secrets,destructive,paid-cost)")
+    ap.add_argument("--arm", action="store_true", help="with --start-now: arm the card (pre-approve for clock/window)")
+    ap.add_argument("--disarm", action="store_true", help="with --start-now: disarm the card (revoke pre-approval)")
+    ap.add_argument("--stale-check", metavar="CARD", help="print the stale-setup checks of one card (starts nothing)")
+    ap.add_argument("--check-releasable", nargs="?", const="all", metavar="CARD",
+                    help="evaluate one card (or all eligible planned cards) for releasable auto-start vs owner menu (dry-run unless --apply)")
+    ap.add_argument("--apply", action="store_true", help="with --check-releasable: actually post owner menus and update cards; with --parked: see there")
+    ap.add_argument("--parked", action="store_true", help="list the backlog cards and who parked them (--apply: the next "
+                    "run moves the ones that only software parked to planned or blocked)")
+    ap.add_argument("--limits-block", action="store_true", help="print the canonical mc:limits block")
+    ap.add_argument("--migrate-limits", action="store_true", help="one-time: legacy hard-limit lines -> mc:limits block")
+    ap.add_argument("--boat", default=os.environ.get("MC_BOAT_MODE", "auto"),
+                    help="Boat.dev sandbox routing passed to mc-spawn: auto (default), off, or explicit env name")
+    a = ap.parse_args()
+    if a.limits_block:
+        print(limits_block())
+        return 0
+    if a.migrate_limits:
+        return migrate_tasks(a.dry_run)
+    force_dry(a)
+    if a.test:
+        return selftest()
+    if a.on:
+        return set_flag(True)
+    if a.off is not None:
+        return set_flag(False, a.off)
+    if a.start_now:
+        r = start_now(a.start_now, approve=[x for x in a.approve.split(",") if x], arm=a.arm, disarm=a.disarm)
+        print(json.dumps(r, ensure_ascii=False))
+        return 0 if r["result"] in ("started", "queued") else 1
+    if a.stale_check:
+        return stale_check_cli(a.stale_check)
+    if a.parked:
+        return parked_cli(a.apply and not a.dry_run)
+    if a.check_releasable is not None:
+        return check_releasable_cli(a.check_releasable, dry_run=(not a.apply) or a.dry_run or not os.path.exists(SP.ITEMS))
+    if a.status:
+        st = SP._json(STATUS, {}) or {}
+        print(json.dumps({"on": not os.path.exists(OFF_FLAG), "today": (st.get("today") or {}).get("started"),
+                          "note": st.get("note"), "skipped": len(st.get("skipped") or [])}))
+        return 0
+    rc = run(a)
+    if not a.dry_run:
+        daily_routing_log()
+        # mc-tick kills the autogrind step at 120 s: give mc-unblock only what is left (review: step budget)
+        left = 110 - (time.monotonic() - T_START)
+        if left >= 10:
+            run_unblock(timeout=int(left))
+        else:
+            log(f"mc-unblock skipped: only {left:.0f} s left in the autogrind step")
+    return rc
+
+T_START = time.monotonic()
+
+def daily_routing_log(now=None):
+    """Card boat-override-guard: once a day log Boat vs rig starts of the last 24 h with the rig reasons."""
+    stamp = os.path.join(STATE, "routing-count.day")
+    now = now or datetime.datetime.now()
+    day = now.strftime("%Y-%m-%d")
+    try:
+        if open(stamp).read().strip() == day:
+            return None
+    except OSError:
+        pass
+    try:
+        with open(os.path.join(STATE, "mc-spawn.log"), errors="replace") as f:
+            cnt = mc_boat.routing_counts(f, since=(now - datetime.timedelta(hours=24)).strftime("%Y-%m-%d %H:%M:%S"))
+        reasons = ", ".join(f"{k} {v}" for k, v in sorted(cnt["reasons"].items(), key=lambda kv: -kv[1]))
+        log(f"routing 24h: Boat {cnt['boat']}, rig {cnt['rig']} ({reasons or 'none'}); bare overrides ignored {cnt['warnings']}")
+        with open(stamp, "w") as f:
+            f.write(day)
+        return cnt
+    except OSError as e:
+        log(f"routing 24h: WARNING could not read mc-spawn.log: {e}")
+        return None
+
+def run_unblock(timeout=90):
+    """Card flow-unblock-engine: after each real run, scripts/mc-unblock renders the trace pages from gates.json and,
+    every 5 min, files heal cards, starts market-closed gate units and runs the capped JEV judge (`--all`). Its own
+    process with a timeout: a failure there never changes this run's starts (they are done) and is only logged."""
+    exe = os.path.join(HERE, "mc-unblock")
+    if not os.path.exists(exe) or os.environ.get("MC_UNBLOCK_OFF") == "1":
+        return
+    try:
+        args = [sys.executable, exe, "--all"] + (["--no-judge"] if timeout < 45 else [])
+        r = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        last = (r.stdout.strip().splitlines() or [""])[-1][:200]
+        if r.returncode != 0:
+            log(f"mc-unblock exit {r.returncode}: {(r.stderr or last).strip()[:200]}")
+        else:
+            print(last)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log(f"mc-unblock not finished: {type(e).__name__}")
+
+if __name__ == "__main__":
+    sys.exit(main())
+

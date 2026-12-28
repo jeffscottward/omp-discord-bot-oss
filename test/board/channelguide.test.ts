@@ -8,7 +8,7 @@ import {
   type ChannelGuideTarget,
 } from "../../src/board/channelguide.ts";
 import { RULE, SUB } from "../../src/board/masterqueue-render.ts";
-import { fmDeleteBlocked } from "../../src/channels/fmguard.ts";
+import { mcDeleteBlocked } from "../../src/channels/mcguard.ts";
 
 const CORE_IDS = ["1001", "1002", "1003", "1004"] as const;
 const BOT_ID = "9999";
@@ -21,7 +21,7 @@ interface FakeChannelState {
   sendCount: number;
 }
 
-function makeFakeChannel(channelId: string, fmId = "1002"): { target: ChannelGuideTarget; state: FakeChannelState } {
+function makeFakeChannel(channelId: string, mcId = "1002"): { target: ChannelGuideTarget; state: FakeChannelState } {
   const state: FakeChannelState = {
     messages: [],
     deletedIds: [],
@@ -35,9 +35,9 @@ function makeFakeChannel(channelId: string, fmId = "1002"): { target: ChannelGui
     content,
     author: { id: authorId },
     delete: async () => {
-      const blocked = fmDeleteBlocked("DELETE", `/channels/${channelId}/messages/${id}`, fmId);
+      const blocked = mcDeleteBlocked("DELETE", `/channels/${channelId}/messages/${id}`, mcId);
       state.deleteBlockedDuringCall.push(blocked);
-      if (blocked) throw new Error("fm-guard: FIRSTMATE delete blocked");
+      if (blocked) throw new Error("mc-guard: Chief delete blocked");
       state.deletedIds.push(id);
       state.messages = state.messages.filter((m) => m.id !== id);
     },
@@ -130,58 +130,58 @@ describe("ChannelGuideBoard", () => {
       maxWaitMs: 30,
     });
 
-    const fm = channels.get("1002")!;
-    pushUserMsg(fm.state, "80001", "Owner message 1");
+    const mc = channels.get("1002")!;
+    pushUserMsg(mc.state, "80001", "Owner message 1");
 
     // 1. Initial sync posts guide at bottom
     expect(await board.syncChannel("1002")).toBe("posted");
-    expect(fm.state.sendCount).toBe(1);
-    expect(fm.state.messages[0]!.content).toBe(renderChannelGuide(CORE_IDS));
-    expect(fm.state.deletedIds).toEqual([]);
+    expect(mc.state.sendCount).toBe(1);
+    expect(mc.state.messages[0]!.content).toBe(renderChannelGuide(CORE_IDS));
+    expect(mc.state.deletedIds).toEqual([]);
 
     // 2. Second sync is unchanged (no duplicate post)
     expect(await board.syncChannel("1002")).toBe("unchanged");
-    expect(fm.state.sendCount).toBe(1);
+    expect(mc.state.sendCount).toBe(1);
 
     // 3. New user message arrives below guide -> reposition deletes ONLY old guide, never user message
-    pushUserMsg(fm.state, "80002", "Owner message 2");
+    pushUserMsg(mc.state, "80002", "Owner message 2");
     expect(await board.syncChannel("1002")).toBe("posted");
-    expect(fm.state.sendCount).toBe(2);
-    expect(fm.state.messages[0]!.content).toBe(renderChannelGuide(CORE_IDS));
-    expect(fm.state.deletedIds).toEqual(["90101"]);
-    expect(fm.state.messages.some((m) => m.id === "80001")).toBe(true);
-    expect(fm.state.messages.some((m) => m.id === "80002")).toBe(true);
+    expect(mc.state.sendCount).toBe(2);
+    expect(mc.state.messages[0]!.content).toBe(renderChannelGuide(CORE_IDS));
+    expect(mc.state.deletedIds).toEqual(["90101"]);
+    expect(mc.state.messages.some((m) => m.id === "80001")).toBe(true);
+    expect(mc.state.messages.some((m) => m.id === "80002")).toBe(true);
 
     // 4. Verify fm-no-deletes-all guard exempted the guide replacement via boardDelete()
-    expect(fm.state.deleteBlockedDuringCall).toEqual([false]);
-    // Outside boardDelete(), deleting a FIRSTMATE message is still blocked
-    expect(fmDeleteBlocked("DELETE", "/channels/1002/messages/80001", "1002")).toBe(true);
+    expect(mc.state.deleteBlockedDuringCall).toEqual([false]);
+    // Outside boardDelete(), deleting a Chief message is still blocked
+    expect(mcDeleteBlocked("DELETE", "/channels/1002/messages/80001", "1002")).toBe(true);
 
     // 5. A normal bot reply mentioning Channel Guide mid-body is never deleted
-    pushUserMsg(fm.state, "80003", `Shipped ${CHANNEL_GUIDE_HEAD} to all channels.`, BOT_ID);
+    pushUserMsg(mc.state, "80003", `Shipped ${CHANNEL_GUIDE_HEAD} to all channels.`, BOT_ID);
     expect(await board.syncChannel("1002")).toBe("posted");
-    expect(fm.state.messages.some((m) => m.id === "80003")).toBe(true);
-    expect(fm.state.deletedIds).not.toContain("80003");
+    expect(mc.state.messages.some((m) => m.id === "80003")).toBe(true);
+    expect(mc.state.deletedIds).not.toContain("80003");
     board.stop();
   });
 
   test("cleans older duplicate guides without reposting when newest is already current", async () => {
-    const fm = makeFakeChannel("1002");
+    const mc = makeFakeChannel("1002");
     const text = renderChannelGuide(CORE_IDS);
-    pushUserMsg(fm.state, "old-guide", text, BOT_ID);
-    pushUserMsg(fm.state, "u1", "hi", USER_ID);
-    pushUserMsg(fm.state, "new-guide", text, BOT_ID);
+    pushUserMsg(mc.state, "old-guide", text, BOT_ID);
+    pushUserMsg(mc.state, "u1", "hi", USER_ID);
+    pushUserMsg(mc.state, "new-guide", text, BOT_ID);
 
     const board = new ChannelGuideBoard({
       getChannelIds: () => [...CORE_IDS],
-      getChannel: async () => fm.target,
+      getChannel: async () => mc.target,
       botId: () => BOT_ID,
     });
 
     expect(await board.syncChannel("1002")).toBe("cleaned");
-    expect(fm.state.sendCount).toBe(0);
-    expect(fm.state.deletedIds).toEqual(["old-guide"]);
-    expect(fm.state.messages.map((m) => m.id)).toEqual(["new-guide", "u1"]);
+    expect(mc.state.sendCount).toBe(0);
+    expect(mc.state.deletedIds).toEqual(["old-guide"]);
+    expect(mc.state.messages.map((m) => m.id)).toEqual(["new-guide", "u1"]);
     board.stop();
   });
 

@@ -1,6 +1,6 @@
 /**
  * Single source of truth loader for active model priority and fallback selectors (`config/model-priority.json`).
- * Mirrors `scripts/fm_model_priority.py` so TS and Python never drift on active model IDs (P1-3).
+ * Mirrors `scripts/mc_model_priority.py` so TS and Python never drift on active model IDs (P1-3).
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

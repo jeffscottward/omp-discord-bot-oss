@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { ComponentType, type APIStringSelectComponent } from "discord.js";
 import { buildSubQueueRows } from "../../src/main/board-helpers.ts";
 import { MenuGeneration, renderStackRunningLines, renderStackSubQueue } from "../../src/board/stackqueue.ts";
-import type { FmCard, Resolvers } from "../../src/board/masterqueue.ts";
+import type { McCard, Resolvers } from "../../src/board/masterqueue.ts";
 
 describe("renderStackRunningLines", () => {
   const res: Resolvers = {
@@ -16,7 +16,7 @@ describe("renderStackRunningLines", () => {
   };
 
   test("lists running jobs for the stack with clickable <#channelId> links and omits finished/other-stack jobs", () => {
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "c1", t: "Fix stack queue", s: "running", stack: "discord", job: "wB:p1" },
       { id: "c2", t: "Pending channel job", s: "running", area: "discord-bot", job: "wB:p2" },
       { id: "c3", t: "Finished job", s: "done", stack: "discord", job: "wB:p1" },
@@ -31,17 +31,17 @@ describe("renderStackRunningLines", () => {
       stack: "discord",
       cards,
       res,
-      dash: "https://dash.example/firstmate/",
+      dash: "https://dash.example/chief/",
     });
 
     expect(lines).toEqual([
-      "⚙️🤖 [Fix stack queue](<https://dash.example/firstmate/?item=c1>)\n\u2003\u2003↳ 💬 <#1450000000620756992>",
-      "⚙️🤖 [Pending channel job](<https://dash.example/firstmate/?item=c2>)\n\u2003\u2003↳ 📝 rig-no-channel-yet",
+      "⚙️🤖 [Fix stack queue](<https://dash.example/chief/?item=c1>)\n\u2003\u2003↳ 💬 <#1450000000620756992>",
+      "⚙️🤖 [Pending channel job](<https://dash.example/chief/?item=c2>)\n\u2003\u2003↳ 📝 rig-no-channel-yet",
     ]);
   });
 
   test("truncates when running jobs exceed maxItems", () => {
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "a", t: "Job A", s: "running", stack: "discord", job: "wB:p1" },
       { id: "b", t: "Job B", s: "running", stack: "discord", job: "wB:p1" },
       { id: "c", t: "Job C", s: "running", stack: "discord", job: "wB:p1" },
@@ -55,7 +55,7 @@ describe("renderStackRunningLines", () => {
   });
 
   test("returns empty array when no running jobs exist for the stack", () => {
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "c3", t: "Finished job", s: "done", stack: "discord", job: "wB:p1" },
     ];
     expect(renderStackRunningLines({ stack: "discord", cards, res })).toEqual([]);
@@ -64,7 +64,7 @@ describe("renderStackRunningLines", () => {
 describe("renderStackSubQueue (live Stack Sub-Queue + two dropdown controls)", () => {
   test("renders host/Boat indicator, model, elapsed timestamp, tool + step count and the two dropdowns for 2 jobs", () => {
     const T0 = 1_796_333_580_000;
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "card-boat", t: "Boat live status card", s: "running", stack: "meta-dev", job: "wB:p1" },
       { id: "card-rig", t: "Rig guardrails polish", s: "running", stack: "meta-dev", job: "wB:p2" },
     ];
@@ -121,7 +121,7 @@ describe("renderStackSubQueue (live Stack Sub-Queue + two dropdown controls)", (
     expect(sub.controls.rows.map((r) => r.kind)).toEqual(["inspect", "stop"]);
   });
 
-  const nJobs = (n: number): FmCard[] =>
+  const nJobs = (n: number): McCard[] =>
     Array.from({ length: n }, (_, i) => ({ id: `card-${i + 1}`, t: `Active Job ${i + 1}`, s: "running", stack: "meta-dev", job: `wB:p${i + 1}` }));
   const rigRes: Resolvers = { job: (j) => ({ tab: j, host: "rig" }) };
 
@@ -177,7 +177,7 @@ describe("renderStackSubQueue (live Stack Sub-Queue + two dropdown controls)", (
   });
 
   test("generates unique per-card custom_ids even when two running cards share the same paneId", () => {
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "card-alpha", t: "Alpha task", s: "running", stack: "meta-dev", job: "wB:p1" },
       { id: "card-beta", t: "Beta task", s: "running", stack: "meta-dev", job: "wB:p1" },
     ];
@@ -192,7 +192,7 @@ describe("renderStackSubQueue (live Stack Sub-Queue + two dropdown controls)", (
   });
 
   test("P2 review guard: non-Boat cards without a resolved paneId never fall back to ps:boat:<cardId>", () => {
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "card-rig-nopane", t: "Rig tab-only job", s: "running", stack: "meta-dev", job: "rig-tab-label" },
       { id: "card-mac-nopane", t: "Mac tab-only job", s: "running", stack: "meta-dev", job: "wA:t5" },
       { id: "card-boat-nopane", t: "Boat card-only job", s: "running", stack: "meta-dev", job: "boat-tab" },
@@ -211,7 +211,7 @@ describe("renderStackSubQueue (live Stack Sub-Queue + two dropdown controls)", (
     expect(sub.jobs[2]!.stopCustomId).toBe("ps:boat:card-boat-nopane");
 
     // Unresolved non-Boat jobs appear in Inspect but not Stop
-    const many: FmCard[] = [
+    const many: McCard[] = [
       ...cards,
       { id: "card-rig-4", t: "Rig 4", s: "running", stack: "meta-dev", job: "tab-4" },
       { id: "card-rig-5", t: "Rig 5", s: "running", stack: "meta-dev", job: "tab-5" },
@@ -227,7 +227,7 @@ describe("renderStackSubQueue (live Stack Sub-Queue + two dropdown controls)", (
   });
 
   test("B6: select menu option label never becomes empty when host is absent and title strips to empty", () => {
-    const cards: FmCard[] = Array.from({ length: 5 }, (_, i) => ({
+    const cards: McCard[] = Array.from({ length: 5 }, (_, i) => ({
       id: `card-empty-${i + 1}`,
       t: i === 0 ? "~|@" : `Job ${i + 1}`,
       s: "running",
@@ -249,7 +249,7 @@ describe("renderStackSubQueue (live Stack Sub-Queue + two dropdown controls)", (
 
   test("ux-audit-d-20261214: translates wait tool to active plain wording in rows and select descriptions", () => {
     const T0 = 1_796_333_580_000;
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "c-bg", t: "Daily Sweep", s: "running", stack: "vertex", job: "wB:p1" },
       { id: "c-sub1", t: "Sell the Double", s: "running", stack: "vertex", job: "wB:p2" },
       { id: "c-sub2", t: "Gann Reversal", s: "running", stack: "vertex", job: "wB:p3" },
@@ -294,7 +294,7 @@ describe("renderStackSubQueue (live Stack Sub-Queue + two dropdown controls)", (
   test("Step 6 review: redacts secrets in lastTool before slicing for both rows and select descriptions", () => {
     // built at runtime so the public-mirror secret scan (scripts/oss_scrub.py github-pat) does not flag this fixture
     const secret = "ghp" + "_1234567890abcdefghijklmnopqrstuvwxyz";
-    const cards: FmCard[] = Array.from({ length: 5 }, (_, i) => ({
+    const cards: McCard[] = Array.from({ length: 5 }, (_, i) => ({
       id: `c-sec-${i + 1}`,
       t: `Job ${i + 1}`,
       s: "running",
@@ -318,15 +318,15 @@ describe("renderStackSubQueue (live Stack Sub-Queue + two dropdown controls)", (
 
   test("Master Queue format: animated spinning gear, provider/think/fast/bees icons, [Chat] link, c.cts age fallback, and scoped Stats + Needs you", () => {
     const GEAR = "<a:spin_gear:1450000000109051904>";
-    const GOOGLE = "<:prov_google:1450000001031798784>";
+    const GOOGLE = "<:prov_google:1450000001035993088>";
     const NOW = 1_797_400_000_000;
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "run-1", t: "Match stack boards", s: "running", stack: "meta-dev", job: "wB:p1", cts: String(NOW - 180_000) },
       { id: "plan-1", t: "Planned item", s: "planned", stack: "meta-dev" },
       { id: "pause-1", t: "Paused item", s: "partial", stack: "meta-dev", n: "⏹️ Paused: maintenance" },
       { id: "blk-1", t: "Blocked item", s: "blocked", stack: "meta-dev" },
       { id: "back-1", t: "Backlog item", s: "backlog", stack: "meta-dev" },
-      { id: "need-1", t: "Approve stack config", s: "waiting", stack: "meta-dev", action: "Tap approve", q: "https://discord.com/channels/1450000000016777216/1450000001149239296/1450000001505755136", cts: NOW - 600_000 },
+      { id: "need-1", t: "Approve stack config", s: "waiting", stack: "meta-dev", action: "Tap approve", q: "https://discord.com/channels/1450000000016777216/1450000001153433600/1450000001509949440", cts: NOW - 600_000 },
       { id: "down-other", t: "Downstream in another stack", s: "blocked", stack: "vertex", blockedBy: ["need-1"] },
       { id: "other-stack-run", t: "Other stack running", s: "running", stack: "vertex", job: "wB:p9" },
     ];
@@ -334,15 +334,15 @@ describe("renderStackSubQueue (live Stack Sub-Queue + two dropdown controls)", (
       guild: "1450000000016777216",
       job: (j) =>
         j === "wB:p1"
-          ? { channelId: "1450000001497366528", tab: "stack-board", host: "rig", mark: GOOGLE, think: "🚀", fast: true, bees: 2 }
-          : { channelId: "1450000001501560832", tab: "other", host: "boat" },
+          ? { channelId: "1450000001501560832", tab: "stack-board", host: "rig", mark: GOOGLE, think: "🚀", fast: true, bees: 2 }
+          : { channelId: "1450000001505755136", tab: "other", host: "boat" },
     };
 
     const sub = renderStackSubQueue({
       stack: "meta-dev",
       cards,
       res,
-      dash: "https://dash.example/firstmate/",
+      dash: "https://dash.example/chief/",
       gear: GEAR,
       now: NOW,
       live: {
@@ -353,9 +353,9 @@ describe("renderStackSubQueue (live Stack Sub-Queue + two dropdown controls)", (
     expect(sub.jobs.length).toBe(1);
     const line0 = sub.lines[0]!;
     expect(line0).toStartWith(`${GEAR}🖥️${GOOGLE}🚀⚡🐝2 `);
-    expect(line0).toContain("https://dash.example/firstmate/?item=run-1");
+    expect(line0).toContain("https://dash.example/chief/?item=run-1");
     expect(line0).toContain(" · 3m");
-    expect(line0).toContain(" · [Chat](<https://discord.com/channels/1450000000016777216/1450000001497366528>)");
+    expect(line0).toContain(" · [Chat](<https://discord.com/channels/1450000000016777216/1450000001501560832>)");
     // No duplicate job-channel URL bullet when top line already has [Chat]
     expect(line0).not.toContain("💬 [job channel]");
     expect(line0).toContain("\u2003\u2003↳ 🤖 `gemini-4-neon` · 🛠️ `edit` (running) · 9 steps");
@@ -388,7 +388,7 @@ describe("renderStackSubQueue (live Stack Sub-Queue + two dropdown controls)", (
           s: "blocked",
           stack: "meta-dev",
           action: "Confirm step",
-          q: "https://discord.com/channels/1450000000016777216/1450000001149239296/1450000001509949440",
+          q: "https://discord.com/channels/1450000000016777216/1450000001153433600/1450000001514143744",
           cts: NOW - 90_000,
         },
       ],

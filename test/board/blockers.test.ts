@@ -51,7 +51,7 @@ test("an owner root is listed once, under Blocked on you", () => {
   expect(text).not.toContain("Waiting on you");
 });
 
-describe("parity rules with the dashboard and fm why", () => {
+describe("parity rules with the dashboard and mc why", () => {
   const its: BItem[] = [
     { id: "g", t: "Gate", s: "partial", until: "2099-01-01T00:00:00Z" },
     { id: "p", t: "Past", s: "partial", until: "2000-01-01T00:00:00Z" },
@@ -142,4 +142,17 @@ describe("blocksCounts (transitive unfinished downstream count)", () => {
     expect(c.get("b")).toBe(2); // a, c
     expect(c.get("c")).toBe(0);
   });
+});
+
+test("the board reads each card a fixed number of times, not once per blocked card (2026-12-27: bot froze for seconds)", () => {
+  const reads = (n: number) => {
+    let count = 0;
+    const its = Array.from({ length: n }, (_, k): BItem => ({
+      id: `c${k}`, t: `Card ${k}`, s: "partial",
+      get blockedBy() { count++; return k % 10 ? `c${k - (k % 10)}` : undefined; },
+    }));
+    expect(blockedTracks(its)).toHaveLength(n - n / 10);
+    return count;
+  };
+  expect(reads(400)).toBe(2 * reads(200));
 });

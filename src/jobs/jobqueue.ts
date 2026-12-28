@@ -3,14 +3,14 @@
 // bot restart. The mirror sync loop calls tick(): when the pane's omp is idle (herdr agent idle, finished
 // session turn, input box empty — and not focused for automated bot notices; explicit owner replies from
 // Discord deliver even when the pane is focused once idle with an empty editor box, matching
-// FirstmateSender, per owner 2026-11-21) all queued messages go to that pane as ONE prompt, in order
+// ChiefSender, per owner 2026-11-21) all queued messages go to that pane as ONE prompt, in order
 // (`herdr agent prompt`, this pane only). When the job ends before delivery, each message starts the
 // normal run instead.
 import { Cause, Effect, Exit } from "effect";
 import { createActor, type ActorRefFrom } from "xstate";
 import { atomicWriteJsonEffect, HerdrError, readJsonSafeEffect, runBotEffect, withRetryEffect } from "../core/effect-runtime.ts";
 import { turboError, turboHub, turboLog, turboState, turboWarn, type TurboLogHub } from "../core/turbo-log.ts";
-import { agentState, editorEmpty, parseAgentPane, sessionIdle, statusBarIdle } from "../channels/firstmate.ts";
+import { agentState, editorEmpty, parseAgentPane, sessionIdle, statusBarIdle } from "../channels/chief.ts";
 import { mirrorPaneMachine } from "../machines/mirror-pane.machine.ts";
 import { paneFacts } from "./quickreply.ts";
 import { channelMention } from "../format/mention.ts";

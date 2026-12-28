@@ -147,8 +147,8 @@ describe("restart-when-idle.sh", () => {
     // The fake notify logs the channel and args and answers like notify-owner.ts ("posted <id>").
     writeFileSync(join(dir, "notify"), `#!/bin/sh\nn=$(( $(cat ${dir}/cnt 2>/dev/null || echo 0) + 1 )); echo $n > ${dir}/cnt\nprintf 'ch=%s %s\\n---\\n' "\${OMP_NOTIFY_CHANNEL:-default}" "$*" >> ${notes}\necho "posted 90$n"\n`, { mode: 0o755 });
     writeFileSync(join(dir, "safe"), `#!/bin/sh\necho called >> ${safeLog}\ncp ${dir}/state.json ${dir}/state.atsafe 2>/dev/null\n${opts.resumeInSafe ? `rm -f ${pauseFile}\n` : ""}${opts.safeDirtyOnce ? `if [ ! -e ${dir}/dirty ]; then touch ${dir}/dirty; echo "NOT RESTARTED: the checkout has uncommitted changes"; exit 3; fi\n` : ""}echo "OK: healthy at abc"\n`, { mode: 0o755 });
-    // Fake fm (card restart-flow-queue-line): logs each call; "get" finds the card it added.
-    writeFileSync(join(dir, "fm"), `#!/bin/sh\necho "$*" >> ${dir}/fm.log\n`, { mode: 0o755 });
+    // Fake mc (card restart-flow-queue-line): logs each call; "get" finds the card it added.
+    writeFileSync(join(dir, "mc"), `#!/bin/sh\necho "$*" >> ${dir}/mc.log\n`, { mode: 0o755 });
     // gateFailsOnce: the first gate run fails (a merge landed during it), later runs pass.
     const gateFail = "echo 'GATE FAIL at abc: tests (bun test)'; exit 1";
     writeFileSync(join(dir, "gate"), opts.gateFails ? `#!/bin/sh\n${gateFail}\n` : opts.gateFailsOnce
@@ -202,7 +202,7 @@ describe("restart-when-idle.sh", () => {
         ...(opts.defaultDrain ? {} : { OMP_RESTART_DRAIN_AFTER: "30" }),
         OMP_RESTART_REGATE: "0", // a live waiter's round must not leak into these runs
         OMP_RESTART_STATE: join(dir, "state.json"),
-        OMP_RESTART_FIXCARD: join(dir, "fm"),
+        OMP_RESTART_FIXCARD: join(dir, "mc"),
         ...(opts.giveUpAfter ? { OMP_RESTART_GIVE_UP_AFTER: String(opts.giveUpAfter) } : {}),
         // CI clones have no origin/main ref: the re-check follows HEAD there (shas are HEAD~1 and HEAD).
         ...(opts.shas ? { OMP_RESTART_MAIN_REF: "HEAD" } : {}),
@@ -222,7 +222,7 @@ describe("restart-when-idle.sh", () => {
         return "";
       }
     };
-    return { code, drains, drainCalls, out: await out, posts, polls, notes: read(notes), safeCalls: read(safeLog).split("\n").filter(Boolean).length, ciLog: read(join(dir, "ci.log")), fmLog: read(join(dir, "fm.log")), stateAtSafe: read(join(dir, "state.atsafe")), stateAfter: read(join(dir, "state.json")) };
+    return { code, drains, drainCalls, out: await out, posts, polls, notes: read(notes), safeCalls: read(safeLog).split("\n").filter(Boolean).length, ciLog: read(join(dir, "ci.log")), mcLog: read(join(dir, "mc.log")), stateAtSafe: read(join(dir, "state.atsafe")), stateAfter: read(join(dir, "state.json")) };
   }
   const busy = { ready: true, voice: false, running: [{ id: 1 }], queued: [{ id: 2, key: "mirror-123" }], finishing: 0, boards: 0, approvals: 0 };
   const sha = (rev: string) => Bun.spawnSync(["git", "rev-parse", rev], { cwd: resolve(import.meta.dir, "..", "..") }).stdout.toString().trim();
@@ -282,7 +282,7 @@ describe("restart-when-idle.sh", () => {
   // Card restart-flow-queue-line (owner 2026-11-14): notices state the action; a failed check opens a fix card.
   test("gate failure: opens a fix card, keeps the queue line on it, and asks nothing", async () => {
     const r = await run({ gateFails: true, health: () => busy });
-    expect(r.fmLog).toContain("add restart-fix-aaaaaaa planned discord");
+    expect(r.mcLog).toContain("add restart-fix-aaaaaaa planned discord");
     expect(r.notes).toContain("Fixing it: fix card `restart-fix-aaaaaaa` opened");
     expect(r.notes).not.toMatch(/queue the restart again|Push it|needs a manual fix/i);
     const s = JSON.parse(r.stateAfter);
@@ -294,14 +294,14 @@ describe("restart-when-idle.sh", () => {
     expect(r.code).toBe(0);
     expect(JSON.parse(r.stateAtSafe)).toMatchObject({ phase: "restarting", sha: "aaaaaaaaaa" });
     expect(r.stateAfter).toBe("");
-    expect(r.fmLog).toBe("");
+    expect(r.mcLog).toBe("");
   });
 
   test("another job's uncommitted edit: waits and re-checks, no fix card", async () => {
     const r = await run({ safeDirtyOnce: true, health: () => ({ ...busy, running: [], queued: [] }) });
     expect(r.code).toBe(0);
     expect(r.safeCalls).toBe(2);
-    expect(r.fmLog).toBe("");
+    expect(r.mcLog).toBe("");
     expect(r.stateAfter).toBe("");
   });
 
@@ -513,7 +513,7 @@ describe("restart-when-idle.sh", () => {
     expect(r.code).toBe(6);
     expect(r.safeCalls).toBe(0);
     expect(r.drains).toEqual([]);
-    expect(r.ciLog).toBe("aaaaaaaaaa 1800\n");
+    expect(r.ciLog).toBe("aaaaaaaaaa 3600\n");
     expect(r.notes).toContain("no green GitLab pipeline");
     expect(r.notes).toContain("aaaaaaa");
   });
@@ -526,7 +526,7 @@ describe("restart-when-idle.sh", () => {
     expect(r.safeCalls).toBe(0);
     expect(r.ciLog).toBe(`${head} 0\n`);
     expect(r.notes).toContain(`\`${head.slice(0, 7)}\` is not on origin/main (never pushed to GitLab, so no pipeline ran): push main`);
-    expect(r.fmLog).toContain("is not on origin/main");
+    expect(r.mcLog).toContain("is not on origin/main");
   });
 
   test("CI not green for a pushed commit: no unpushed hint", async () => {
@@ -539,7 +539,7 @@ describe("restart-when-idle.sh", () => {
   test("green CI: the CI check runs on the gated SHA before the restart", async () => {
     const r = await run({ health: () => ({ ...busy, running: [], queued: [] }) });
     expect(r.code).toBe(0);
-    expect(r.ciLog).toBe("aaaaaaaaaa 1800\n");
+    expect(r.ciLog).toBe("aaaaaaaaaa 3600\n");
     expect(r.safeCalls).toBe(1);
   });
 
@@ -598,7 +598,7 @@ describe("restart-when-idle.sh", () => {
     expect(readFileSync(safeSeen, "utf8").trim()).toBe(`${sha("HEAD")} ${resolve(import.meta.dir, "..", "..")}`);
     rmSync(arch, { recursive: true, force: true });
   });
-  test("card card-start-loopback-header-forge: syncs /firstmate and /secret-drop to Unix sockets after restart when still on TCP", async () => {
+  test("card card-start-loopback-header-forge: syncs /chief and /secret-drop to Unix sockets after restart when still on TCP", async () => {
     const dir = mkdtempSync(join(tmpdir(), "rwi-ts-sync-"));
     const sudoLog = join(dir, "sudo.log");
     const sockDir = "/run/user/1000/omp-discord-bot";
@@ -606,7 +606,7 @@ describe("restart-when-idle.sh", () => {
       Web: {
         "rig.ts.net:443": {
           Handlers: {
-            "/firstmate": { Proxy: "http://127.0.0.1:47823/firstmate" },
+            "/chief": { Proxy: "http://127.0.0.1:47823/chief" },
             "/secret-drop": { Proxy: "http://127.0.0.1:47824/secret-drop" },
           },
         },
@@ -623,11 +623,11 @@ describe("restart-when-idle.sh", () => {
     expect(r.code).toBe(0);
     const calls = readFileSync(sudoLog, "utf8").trim().split("\n");
     expect(calls).toEqual([
-      `-n ${tsBin} serve --bg --set-path /firstmate unix:${sockDir}/shortcut.sock`,
+      `-n ${tsBin} serve --bg --set-path /firstmate unix:${sockDir}/shortcut.sock`, // old-name-ok: old mount
       `-n ${tsBin} serve --bg --set-path /chief unix:${sockDir}/shortcut.sock`,
       `-n ${tsBin} serve --bg --set-path /secret-drop unix:${sockDir}/secret-drop.sock`,
     ]);
-    expect(r.out).toContain(`tailscale serve synced: /firstmate -> unix:${sockDir}/shortcut.sock`);
+    expect(r.out).toContain(`tailscale serve synced: /chief -> unix:${sockDir}/shortcut.sock`);
     expect(r.out).toContain(`tailscale serve synced: /secret-drop -> unix:${sockDir}/secret-drop.sock`);
     rmSync(dir, { recursive: true, force: true });
   });
@@ -640,7 +640,7 @@ describe("restart-when-idle.sh", () => {
       Web: {
         "rig.ts.net:443": {
           Handlers: {
-            "/firstmate": { Proxy: `unix:${sockDir}/shortcut.sock` },
+            "/firstmate": { Proxy: `unix:${sockDir}/shortcut.sock` }, // old-name-ok: old mount
             "/chief": { Proxy: `unix:${sockDir}/shortcut.sock` },
             "/secret-drop": { Proxy: `http+unix://${sockDir}/secret-drop.sock` },
           },
@@ -657,7 +657,7 @@ describe("restart-when-idle.sh", () => {
     });
     expect(r.code).toBe(0);
     expect(() => readFileSync(sudoLog, "utf8")).toThrow();
-    expect(r.out).toContain(`tailscale serve already synced: /firstmate -> unix:${sockDir}/shortcut.sock`);
+    expect(r.out).toContain(`tailscale serve already synced: /chief -> unix:${sockDir}/shortcut.sock`);
     expect(r.out).toContain(`tailscale serve already synced: /secret-drop -> unix:${sockDir}/secret-drop.sock`);
     rmSync(dir, { recursive: true, force: true });
   });
@@ -675,7 +675,7 @@ describe("restart-when-idle.sh", () => {
     });
     expect(r.code).toBe(0);
     expect(r.notes).toContain("Tailscale serve sync failed after restart");
-    expect(r.notes).toContain("/firstmate");
+    expect(r.notes).toContain("/chief");
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -687,12 +687,12 @@ describe("restart-when-idle.sh", () => {
       Web: {
         "rig.ts.net:8443": {
           Handlers: {
-            "/firstmate": { Proxy: `unix:${sockDir}/shortcut.sock` },
+            "/chief": { Proxy: `unix:${sockDir}/shortcut.sock` },
           },
         },
         "rig.ts.net:443": {
           Handlers: {
-            "/firstmate": { Proxy: "http://127.0.0.1:47823/firstmate" },
+            "/chief": { Proxy: "http://127.0.0.1:47823/chief" },
           },
         },
       },
@@ -789,10 +789,10 @@ describe("restart-when-idle.sh", () => {
       const notes = join(dir, "notes");
       const safeSeen = join(dir, "safe.seen");
       const ciLog = join(dir, "ci.log");
-      const fmLog = join(dir, "fm.log");
+      const mcLog = join(dir, "mc.log");
       writeFileSync(join(dir, "notify"), `#!/bin/sh\nprintf '%s\\n---\\n' "$*" >> "${notes}"\necho "posted 1"\n`, { mode: 0o755 });
       writeFileSync(join(dir, "safe"), `#!/bin/sh\necho "$1" >> "${safeSeen}"\necho "OK: healthy at $1"\n`, { mode: 0o755 });
-      writeFileSync(join(dir, "fm"), `#!/bin/sh\necho "$*" >> "${fmLog}"\n`, { mode: 0o755 });
+      writeFileSync(join(dir, "mc"), `#!/bin/sh\necho "$*" >> "${mcLog}"\n`, { mode: 0o755 });
       writeFileSync(
         join(dir, "ci"),
         opts.ciScript ? opts.ciScript(dir, repo) : `#!/bin/sh\necho "$1 $2" >> "${ciLog}"\necho "CI GREEN at $(printf '%.7s' "$1")"\n`,
@@ -816,7 +816,7 @@ describe("restart-when-idle.sh", () => {
           OMP_RESTART_LOCK: join(dir, "lock"),
           OMP_RESTART_CI: join(dir, "ci"),
           OMP_RESTART_STATE: join(dir, "state.json"),
-          OMP_RESTART_FIXCARD: join(dir, "fm"),
+          OMP_RESTART_FIXCARD: join(dir, "mc"),
           OMP_MAINT_PAUSED: join(dir, "nope"),
           OMP_RESTART_REGATE: "0",
           OMP_RESTART_TAILSCALE: "",
@@ -840,7 +840,7 @@ describe("restart-when-idle.sh", () => {
         ciLog: read(ciLog),
         safeSeen: read(safeSeen).trim(),
         notes: read(notes),
-        fmLog: read(fmLog),
+        mcLog: read(mcLog),
       };
     } finally {
       srv?.stop(true);
@@ -865,7 +865,7 @@ describe("restart-when-idle.sh", () => {
       },
     });
     expect(r.code).toBe(0);
-    expect(r.ciLog).toBe(`${mainSha} 1800\n`);
+    expect(r.ciLog).toBe(`${mainSha} 3600\n`);
     expect(r.safeSeen).toBe(mainSha);
     expect(r.stderr).toContain(`checkout is on non-main branch 'ws/mq-title-card-link'; resolving 'main' (${mainSha.slice(0, 7)}) instead of HEAD (${featSha.slice(0, 7)})`);
   });
@@ -886,7 +886,7 @@ describe("restart-when-idle.sh", () => {
       },
     });
     expect(r.code).toBe(0);
-    expect(r.ciLog).toBe(`${mainSha} 1800\n`);
+    expect(r.ciLog).toBe(`${mainSha} 3600\n`);
     expect(r.safeSeen).toBe(mainSha);
     expect(r.stderr).toContain("checkout is on non-main branch 'ws/stale-merged'; resolving 'main'");
   });
@@ -907,12 +907,12 @@ describe("restart-when-idle.sh", () => {
       args: () => [mainSha],
     });
     expect(r.code).toBe(0);
-    expect(r.ciLog).toBe(`${mainSha} 1800\n`);
+    expect(r.ciLog).toBe(`${mainSha} 3600\n`);
     expect(r.safeSeen).toBe(mainSha);
     expect(r.stderr).not.toContain("checkout is on non-main branch");
   });
 
-  test("card restart-when-idle-default-main: explicit unpushed SHA arg fails fast with wait=0 probe (not 1800)", async () => {
+  test("card restart-when-idle-default-main: explicit unpushed SHA arg fails fast with wait=0 probe (not the full CI wait)", async () => {
     let featSha = "";
     const r = await runRealRepo({
       setup: (repo, git) => {
@@ -935,7 +935,7 @@ describe("restart-when-idle.sh", () => {
     expect(r.notes).toContain(`\`${featSha.slice(0, 7)}\` is not on origin/main`);
   });
 
-  test("card restart-when-idle-default-main: unpushed commit on main fails fast with wait=0 probe (not 1800)", async () => {
+  test("card restart-when-idle-default-main: unpushed commit on main fails fast with wait=0 probe (not the full CI wait)", async () => {
     let unpushedSha = "";
     const r = await runRealRepo({
       setup: (repo, git) => {
@@ -955,7 +955,7 @@ describe("restart-when-idle.sh", () => {
     expect(r.notes).toContain(`\`${unpushedSha.slice(0, 7)}\` is not on origin/main (never pushed to GitLab, so no pipeline ran): push main`);
   });
 
-  test("card restart-when-idle-default-main: unpushed non-main HEAD when main is also unpushed fails fast on HEAD without waiting 1800", async () => {
+  test("card restart-when-idle-default-main: unpushed non-main HEAD when main is also unpushed fails fast on HEAD without waiting", async () => {
     let featSha = "";
     const r = await runRealRepo({
       setup: (repo, git) => {
@@ -1001,7 +1001,7 @@ exit 0
 `,
     });
     expect(r.code).toBe(0);
-    expect(r.ciLog).toBe(`${pushedElsewhereSha} 0\n${pushedElsewhereSha} 1800\n`);
+    expect(r.ciLog).toBe(`${pushedElsewhereSha} 0\n${pushedElsewhereSha} 3600\n`);
     expect(r.safeSeen).toBe(pushedElsewhereSha);
   });
 
@@ -1036,7 +1036,7 @@ exit 0
 `,
     });
     expect(r.code).toBe(0);
-    expect(r.ciLog).toBe(`${mainV1} 1800\n${mainV2} 1800\n`);
+    expect(r.ciLog).toBe(`${mainV1} 3600\n${mainV2} 3600\n`);
     expect(r.safeSeen).toBe(mainV2);
   });
 
@@ -1052,7 +1052,7 @@ exit 0
       },
     });
     expect(r.code).toBe(0);
-    expect(r.ciLog).toBe(`${detachedSha} 1800\n`);
+    expect(r.ciLog).toBe(`${detachedSha} 3600\n`);
     expect(r.safeSeen).toBe(detachedSha);
     expect(r.stderr).toBe("");
   });

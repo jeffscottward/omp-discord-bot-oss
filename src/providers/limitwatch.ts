@@ -3,7 +3,7 @@
  * Every 5 minutes it reads `omp usage --json --redact` (OMP's supported usage command; it never reads the
  * credential data itself) and keeps three things current:
  * - one pinned message in #omp-alerts with each Anthropic window (5 hour, 7 day …), its use and a live reset countdown,
- * - limits.json for the FIRSTMATE dashboard header,
+ * - limits.json for the Chief dashboard header,
  * - one alert per window at 80 % and at 95 %, plus one reset notice when an alerted window resets.
  * The decision logic (evaluate) is pure, so it can be tested.
  */
@@ -177,7 +177,7 @@ export function pinnedText(s: Snapshot, autoRedeem: string, now = Date.now()): s
   return lines.join("\n");
 }
 
-/** limits.json for the FIRSTMATE dashboard header (no account names). */
+/** limits.json for the Chief dashboard header (no account names). */
 export function dashboardJson(s: Snapshot, autoRedeem: string, now = Date.now()) {
   return {
     updatedAt: now,

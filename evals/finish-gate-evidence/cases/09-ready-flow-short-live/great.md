@@ -6,5 +6,5 @@ All acceptance criteria verified against `/tmp/timer-interval-5m-evidence.txt` a
 
 Receipt command:
 ```bash
-fm receipt timer-interval-5m done "Updated foo.timer to 5m, reloaded systemd, verified active timer" --verified live --evidence /tmp/timer-interval-5m-evidence.txt --review-rounds 0 --ci-first-pass na
+mc receipt timer-interval-5m done "Updated foo.timer to 5m, reloaded systemd, verified active timer" --verified live --evidence /tmp/timer-interval-5m-evidence.txt --review-rounds 0 --ci-first-pass na
 ```

@@ -471,7 +471,7 @@ describe("RC-10: wired src/ompsession.ts, src/ctxmeter.ts, and src/redact.ts", (
       "Anthropic sk-ant-api03-abcdefghijklmnop123456",
       "OpenRouter sk-or-v1-abcdefghijklmnop123456",
       "URL https://alice:supersecretpass@example.com/path",
-      "Setup https://bot.example/firstmate/setup/tok_abc123XYZ",
+      "Setup https://bot.example/chief/setup/tok_abc123XYZ",
       `Header Authorization: Bearer ${["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxMjM0NTY3ODkwIn0", "signaturepart1234"].join(".")}`,
     ].join("\n");
 
@@ -484,7 +484,7 @@ describe("RC-10: wired src/ompsession.ts, src/ctxmeter.ts, and src/redact.ts", (
     expect(res.hits["anthropic-key"]).toBe(1);
     expect(res.hits["openrouter-key"]).toBe(1);
     expect(res.hits["url-credentials"]).toBe(1);
-    expect(res.hits["firstmate-setup-url"]).toBe(1);
+    expect(res.hits["chief-setup-url"]).toBe(1);
 
     // Runtime secret cache + re-exported helpers work seamlessly through src/redact.ts
     refreshSecretValues(["MY_CUSTOM_RUNTIME_SECRET_TOKEN_9988"], { includeKnownSecrets: false, env: {} });

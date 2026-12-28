@@ -2,7 +2,7 @@
  * Paid-API fallback notice (owner 2026-11-01). ~/.omp/agent/config.yml routes `anthropic/*` to
  * `openrouter/anthropic/claude-opus-5.5` when the Claude subscription hits a usage limit (retry.fallbackOn: usage-limit).
  * OpenRouter bills per token, so after a run the bridge checks the run's session log; when an assistant message came
- * from OpenRouter Claude, it posts one notice to FIRSTMATE and one ntfy push. At most one notice per 6 hours.
+ * from OpenRouter Claude, it posts one notice to Chief and one ntfy push. At most one notice per 6 hours.
  */
 import { tail } from "./cyberreset.ts";
 import { claimKey, ownerNtfy } from "../ops/ownerntfy.ts";

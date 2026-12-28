@@ -29,7 +29,7 @@ export interface AskQuestion {
    * any marked question keeps its owner menu.
    */
   gate?: string;
-  /** Card gate-menu-auto-approve: fm-autoclear R20's question with no real choice (src/ask/card-gate.ts checks it). */
+  /** Card gate-menu-auto-approve: mc-autoclear R20's question with no real choice (src/ask/card-gate.ts checks it). */
   cardGate?: true;
 }
 /** A bot message that points at an ask set's menu (channel + message id). */
@@ -48,6 +48,11 @@ export interface AskSet {
   channelId: string;
   questions: AskQuestion[];
   answers: Record<string, string[]>;
+  /**
+   * Card ask-copy-without-card-passes-answer: by question id, the card of the answer that filled this set as a copy. Only
+   * on a set without a card: it never passes that answer on to another card.
+   */
+  answerCards?: Record<string, string>;
   createdAt: number;
   /** Message ids of the posted menus, by question index. */
   messageIds?: Record<string, string>;
@@ -85,7 +90,7 @@ export interface AskSet {
   /** Card noreask-clarify: by question id, the owner's reply that asked back or put the question off (no answer). */
   clarify?: Record<string, string>;
   /**
-   * Owner 2026-11-05 (card delete-answered-pointers): bot messages elsewhere that point at these menus (FIRSTMATE
+   * Owner 2026-11-05 (card delete-answered-pointers): bot messages elsewhere that point at these menus (Chief
    * "❓ Open question in" lines, "⏳ Still waiting" lines). Deleted when the set is answered or closed.
    */
   pointers?: AskPointer[];
@@ -97,8 +102,17 @@ export interface AskSet {
    */
   reposted?: string[];
   /**
-   * Owner 2026-11-15 (card fm-asks-never-in-firstmate): a FIRSTMATE menu posted in the questions channel. Its answer
-   * turn runs in FIRSTMATE (on this message when it still exists), so the session that asked gets the answer.
+   * Card ask-menu-stands-for-cards: by question id, the cards whose same question was folded into this menu (linked
+   * instead of posted, or closed as its duplicate). Only on a set without a card. See coversStood.
+   */
+  standsFor?: Record<string, string[]>;
+  /** Card ask-folded-card-moves-on-answer: per card of standsFor, like `applied`: ms the bot moved it on this set's answer. */
+  appliedCards?: Record<string, number>;
+  /** Card ask-folded-card-moves-on-answer: menu message ids of the sets closed in favor of this one (see AskStore.fold). */
+  folded?: string[];
+  /**
+   * Owner 2026-11-15 (card fm-asks-never-in-firstmate): a Chief menu posted in the questions channel. Its answer
+   * turn runs in Chief (on this message when it still exists), so the session that asked gets the answer.
    */
   relay?: AskRelay;
 }
@@ -395,6 +409,12 @@ export interface ClosedSet {
   answerIds?: string[];
   /** Card reask-false-match-card: the tracker card that posted the menu, kept so the no-reask filter can tell cards apart. */
   card?: string;
+  /** See AskSet.standsFor. */
+  standsFor?: Record<string, string[]>;
+  /** See AskSet.appliedCards. */
+  appliedCards?: Record<string, number>;
+  /** See AskSet.folded. */
+  folded?: string[];
   /** Card fm-asks-never-in-firstmate: see AskSet.relay. */
   relay?: AskRelay;
   /** Owner 2026-10-25 (card ask-cancel-button): 🚫 Cancel. Not an answer. */
@@ -415,10 +435,12 @@ export interface ClosedSet {
   edited?: boolean;
   /** Owner 2026-10-31 (card no-reask-answered): the picks of a set answered with the menu, by question id. */
   answers?: Record<string, string[]>;
+  /** See AskSet.answerCards. */
+  answerCards?: Record<string, string>;
   /** Card noreask-clarify: by question id, the owner's reply that asked back or put the question off (no answer). */
   clarify?: Record<string, string>;
   /**
-   * Owner 2026-11-05 (card delete-answered-pointers): bot messages elsewhere that point at these menus (FIRSTMATE
+   * Owner 2026-11-05 (card delete-answered-pointers): bot messages elsewhere that point at these menus (Chief
    * "❓ Open question in" lines, "⏳ Still waiting" lines). Deleted when the set is answered or closed.
    */
   pointers?: AskPointer[];

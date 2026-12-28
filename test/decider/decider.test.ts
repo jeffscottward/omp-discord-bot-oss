@@ -140,7 +140,7 @@ describe("auto-decider (owner 2026-11-19, card autogrind-auto-decider)", () => {
     expect(classifySet([routine], { off: true }).owner).toBe(true);
     expect(classifySet([routine], { cardUnknown: true }).owner).toBe(true);
     for (const r of DANGEROUS_RISKS) expect(classifySet([routine], { cardRisk: r }).owner).toBe(true);
-    expect(classifySet([routine], { cardRisk: "unknown" }).owner).toBe(false); // like fm_gates: unknown is no danger
+    expect(classifySet([routine], { cardRisk: "unknown" }).owner).toBe(false); // like mc_gates: unknown is no danger
     expect(classifySet([routine], { cardRisk: "code" }).owner).toBe(false);
     expect(classifySet([routine], { prose: "Step 3 arms the exec engine for live orders." })).toMatchObject({ owner: true, gate: "live-orders" });
     // Gate words inside code fences or quote lines do not count; only the last 600 characters are read.
@@ -155,8 +155,8 @@ describe("auto-decider (owner 2026-11-19, card autogrind-auto-decider)", () => {
     expect(AUTO_BURST).toBeGreaterThan(5);
   });
 
-  test("card risk list matches scripts/fm_gates.py DANGEROUS (parity)", () => {
-    const py = readFileSync(join(import.meta.dir, "../../scripts/fm_gates.py"), "utf8");
+  test("card risk list matches scripts/mc_gates.py DANGEROUS (parity)", () => {
+    const py = readFileSync(join(import.meta.dir, "../../scripts/mc_gates.py"), "utf8");
     const m = py.match(/^DANGEROUS = \(([^)]*)\)/m);
     expect(m).not.toBeNull();
     const list = [...m![1]!.matchAll(/"([^"]+)"/g)].map((x) => x[1]!);
@@ -182,7 +182,7 @@ describe("auto-decider (owner 2026-11-19, card autogrind-auto-decider)", () => {
       "Rebase ws/foo on main and re-run CI?",
       "Restart the stopped job vertex-status-b5-shell-admin?",
       "Drop it (done: obsolete) or re-scope?",
-      "FIRSTMATE resends 827k tokens per message. What should I do?",
+      "Chief resends 827k tokens per message. What should I do?",
       "Fix the shell, admin and error pages first?",
       "Build arm64 images too?",
       "Deploy web with PR #318 after 16:00 ET?",
@@ -659,7 +659,7 @@ describe("auto-decider (owner 2026-11-19, card autogrind-auto-decider)", () => {
       "Update AGENTS.md with the new rule",
       "Edit CLAUDE.md in this repo",
       "Change SKILL.md trigger text",
-      "Modify the system prompt for FIRSTMATE",
+      "Modify the system prompt for Chief",
       "Add a context overlay for vertex",
       "Change auto-decider behavior",
       "Should auto-decide handle this?",

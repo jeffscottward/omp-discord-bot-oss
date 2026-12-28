@@ -179,7 +179,7 @@ describe("scrollback (Orca #4)", () => {
 type Call = string[];
 /**
  * Fake herdr + session: `pane list` and `agent read` answer from mutable state; every call is recorded.
- * Herdr's agent_status is always "idle" here: the guards must not depend on it (FIRSTMATE 2026-10-19).
+ * Herdr's agent_status is always "idle" here: the guards must not depend on it (Chief 2026-10-19).
  */
 function fakePane(init: { focused?: boolean; screen: string; tail: string }) {
   const st = { ...init, focused: init.focused ?? false };

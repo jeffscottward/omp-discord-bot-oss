@@ -1,7 +1,7 @@
 // Auto file-area claims (card agenttrail-file-claims): every path a worker writes (PostToolUse files_written on /hook)
-// is pinned to its card in <FM_DIR>/filewrites.json, cumulative per card. runfeed.json keeps only the last 8 paths for
-// display; this store keeps all of them. fm_coord.py reads it as auto claims: `fm board` / `fm claims` show them, and
-// fm-coord warns (stack thread, both job panes, card coord field) when two running cards wrote the same repo path.
+// is pinned to its card in <MC_DIR>/filewrites.json, cumulative per card. runfeed.json keeps only the last 8 paths for
+// display; this store keeps all of them. mc_coord.py reads it as auto claims: `mc board` / `mc claims` show them, and
+// mc-coord warns (stack thread, both job panes, card coord field) when two running cards wrote the same repo path.
 // A path is keyed by repo + repo-relative path, so two worktrees of one repo map to the same key.
 import { existsSync, readFileSync, renameSync, type Stats, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -61,11 +61,11 @@ export function absPath(p: string, cwd?: string, home = homedir()): string | nul
   return a;
 }
 
-/** fm_coord resource for an absolute path: file:<repo>:<repo path>; outside git file:home:<path under ~> or file:root:<path>. */
+/** mc_coord resource for an absolute path: file:<repo>:<repo path>; outside git file:home:<path under ~> or file:root:<path>. */
 export function resourceFor(abs: string, home = homedir(), repoOf = gitRepoOf): string {
   const g = repoOf(dirname(abs));
   if (g) return `file:${g.repo.toLowerCase()}:${relative(g.root, abs)}`;
-  // Boat VMs check out repos under /home/user/work/<repo>/<rel> (Finding #9): map directly so fm-coord detects collisions with rig checkouts.
+  // Boat VMs check out repos under /home/user/work/<repo>/<rel> (Finding #9): map directly so mc-coord detects collisions with rig checkouts.
   const boatWork = abs.match(/^\/home\/user\/work\/([^/]+)\/(.+)$/);
   if (boatWork) return `file:${boatWork[1]!.toLowerCase()}:${boatWork[2]!}`;
   const h = relative(home, abs);
@@ -117,12 +117,12 @@ export function recordWrites(file: string, card: string, e: { pane?: string; cwd
   return paths.map(p => resourceFor(p));
 }
 
-/** POST /hook: the run feed entry (<fmDir>/runfeed.json) plus, on PostToolUse, the card's written paths in
- * filewrites.json next to the items file (where fm_coord.writes_path reads it). Null = no open card for the pane. */
-export function onHook(fmDir: string, itemsFile: string, e: HookEvent, now = Date.now()): FeedEntry | null {
+/** POST /hook: the run feed entry (<mcDir>/runfeed.json) plus, on PostToolUse, the card's written paths in
+ * filewrites.json next to the items file (where mc_coord.writes_path reads it). Null = no open card for the pane. */
+export function onHook(mcDir: string, itemsFile: string, e: HookEvent, now = Date.now()): FeedEntry | null {
   const card = e.card ?? (e.pane ? cardForPane(itemsFile, e.pane) : null);
   if (!card) return null;
-  const entry = recordHook(join(fmDir, "runfeed.json"), itemsFile, { ...e, card }, now);
+  const entry = recordHook(join(mcDir, "runfeed.json"), itemsFile, { ...e, card }, now);
   if (e.event === "PostToolUse" && e.files_written?.length) recordWrites(join(dirname(itemsFile), "filewrites.json"), card, e, now);
   return entry;
 }

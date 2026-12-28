@@ -14,11 +14,11 @@ const dir = mkdtempSync(join(tmpdir(), "stackjob-notices-"));
 let seq = 0;
 const T0 = 1_800_000_000_000;
 const PANE = "wB:p1";
-const CHANNEL = "1450000001656750080";
-const GONE = "1450000001660944384";
-const THREAD = "📝 **Terminal job** (fm-spawn): demo\nCard: `c1` · stack: infra · pane `wB:p1`\nIt has no Discord channel yet. The bot keeps trying and updates this message. ❌ Stop sends Esc to its OMP turn.\nTask file: `/t.md`";
+const CHANNEL = "1450000001665138688";
+const GONE = "1450000001669332992";
+const THREAD = "📝 **Terminal job** (mc-spawn): demo\nCard: `c1` · stack: infra · pane `wB:p1`\nIt has no Discord channel yet. The bot keeps trying and updates this message. ❌ Stop sends Esc to its OMP turn.\nTask file: `/t.md`";
 /** The thread notice without the line that promises more tries and explains Stop. */
-const THREAD_REST = "📝 **Terminal job** (fm-spawn): demo\nCard: `c1` · stack: infra · pane `wB:p1`\nTask file: `/t.md`";
+const THREAD_REST = "📝 **Terminal job** (mc-spawn): demo\nCard: `c1` · stack: infra · pane `wB:p1`\nTask file: `/t.md`";
 const ALERT = "⚠️ Terminal job **demo** got no Discord channel within 120 s (card `c1`, pane `wB:p1`). Posted in the 🏗️ infra stack: https://discord.com/channels/1/2/3";
 const stop = [{ type: 1, components: [{ type: 2, style: 4, custom_id: `ps:rig:${PANE}`, label: "Stop" }] }];
 const jobs: StackJobRecord[] = ["thread", "alert"].map((messageId) => ({ channelId: "c", messageId, machine: "rig", paneId: PANE, createdAt: T0 }));
@@ -27,7 +27,7 @@ const info = (procs: { name: string; argv: string[] }[], pane = PANE) => JSON.st
 const SHELL = [{ name: "bash", argv: ["/usr/bin/bash"] }];
 const probe = (paneInfo: string, ps = "100 1 bash /usr/bin/bash") => `${paneInfo}\n\n@@\n${ps}\n`;
 const ENDED_PROBE = probe(info(SHELL));
-const LIVE_PROBE = probe(info(SHELL), "100 1 bash /usr/bin/bash\n101 100 python3 python3 /x/fm-mac-worker --pane wB:p1");
+const LIVE_PROBE = probe(info(SHELL), "100 1 bash /usr/bin/bash\n101 100 python3 python3 /x/mc-mac-worker --pane wB:p1");
 
 const live: LivePane = { machine: "rig", paneId: PANE, tabId: "t1", workspace: "w", tab: "demo", name: "demo", cwd: "/x", sessionFile: null };
 function mirrorWith(...entries: Partial<MirrorEntry>[]): Mirror {

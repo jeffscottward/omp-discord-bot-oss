@@ -13,7 +13,7 @@ const items = {
       t: "Multi-answer deliverable card",
       s: "done",
       cts: Date.now(),
-      area: "firstmate",
+      area: "chief",
       src: M(101),
       n: "🧾 Receipt done (12-01 20:55): Added addendum. Evidence: https://omarchy-rig.example-tailnet.ts.net/reports/demo/addendum.html. Verified: live.",
       answers: [
@@ -57,7 +57,7 @@ const ok = (name, cond, info) => {
   const b = await puppeteer.launch({
     executablePath: lib.chrome(),
     headless: "new",
-    userDataDir: lib.runTmp("fm-card-ans-"),
+    userDataDir: lib.runTmp("mc-card-ans-"),
     args: ["--no-first-run"],
   });
   try {

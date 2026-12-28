@@ -11,7 +11,7 @@
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { promisify } from "node:util";
-import { FM_BIN, hhmm, ITEMS_FILE, matchCards, parseCards, QUEUED_BY } from "../board/queued.ts";
+import { MC_BIN, hhmm, ITEMS_FILE, matchCards, parseCards, QUEUED_BY } from "../board/queued.ts";
 
 const run = promisify(execFile);
 
@@ -37,7 +37,7 @@ export const followUpText = (link: string) => `✅ (owner reaction) The step in 
 export interface MarkDoneOptions {
   now?: number;
   file?: string;
-  fm?: string;
+  mc?: string;
   log?: (s: string) => void;
 }
 
@@ -52,17 +52,17 @@ export async function markOwnerDone(messageId: string, o: MarkDoneOptions = {}):
     return [];
   }
   const now = o.now ?? Date.now();
-  const { FM_AUTO: _auto, ...base } = process.env;
-  const env = { ...base, FM_BY: QUEUED_BY };
-  const fm = o.fm ?? FM_BIN;
+  const { MC_AUTO: _auto, ...base } = process.env;
+  const env = { ...base, MC_BY: QUEUED_BY };
+  const mc = o.mc ?? MC_BIN;
   const done: string[] = [];
   for (const id of ids) {
     try {
-      await run(fm, ["q", id, "-"], { env, timeout: 10_000 });
-      await run(fm, ["set", id, "partial", doneNote(now)], { env, timeout: 10_000 });
+      await run(mc, ["q", id, "-"], { env, timeout: 10_000 });
+      await run(mc, ["set", id, "partial", doneNote(now)], { env, timeout: 10_000 });
       done.push(id);
     } catch (e) {
-      log(`react-done: fm failed for ${id}: ${String((e as Error).message).slice(0, 200)}`);
+      log(`react-done: mc failed for ${id}: ${String((e as Error).message).slice(0, 200)}`);
     }
   }
   if (done.length) log(`react-done: owner ✅; marked ${done.join(", ")}`);

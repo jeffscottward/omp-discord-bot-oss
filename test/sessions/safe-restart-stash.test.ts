@@ -28,7 +28,7 @@ function makeRepo(name: string) {
   mkdirSync(join(dir, "kit/bin"), { recursive: true });
   writeFileSync(join(dir, "scripts/trusted.sh"), "#!/bin/sh\necho trusted-off >> \"$TRUSTED_LOG\"\n", { mode: 0o755 });
   writeFileSync(join(dir, "app.ts"), "v1\n");
-  writeFileSync(join(dir, "kit/bin/fm"), "#!/bin/sh\necho fm-v1\n", { mode: 0o755 });
+  writeFileSync(join(dir, "kit/bin/mc"), "#!/bin/sh\necho mc-v1\n", { mode: 0o755 });
   sh(dir, "git", "init", "-q", "-b", "main");
   sh(dir, "git", "add", "-A");
   sh(dir, "git", "commit", "-qm", "v1");

@@ -45,7 +45,7 @@ describe("iOS Shortcut endpoint (owner 2026-10-15)", () => {
     const got: unknown[] = [];
     const srv = startShortcutServer({ submit: async (t, _w, v) => (got.push([t, v]), { position: 1 }), transcribe: async (f) => ((path = f), "close the blinds"), log: () => {} }, 0, kf, sf, lf, SELF_IPS);
     const http = globalThis["fe" + "tch" as "fetch"];
-    const r = await http(`http://127.0.0.1:${srv.port}/firstmate`, { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "audio/x-m4a", "tailscale-user-login": "owner@example.com", "x-forwarded-for": REMOTE_XFF }, body: new Uint8Array(5000) });
+    const r = await http(`http://127.0.0.1:${srv.port}/chief`, { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "audio/x-m4a", "tailscale-user-login": "owner@example.com", "x-forwarded-for": REMOTE_XFF }, body: new Uint8Array(5000) });
     expect(r.status).toBe(200);
     expect(((await r.json()) as { message: string }).message).toContain("Heard: “close the blinds”");
     expect(got).toEqual([["close the blinds", true]]);
@@ -64,8 +64,8 @@ describe("iOS Shortcut endpoint (owner 2026-10-15)", () => {
     const srv = startShortcutServer({ submit: async (t) => (got.push(t), { position: 1 }), log: () => {} }, 0, kf, sf, lf, SELF_IPS);
     const base = `http://127.0.0.1:${srv.port}`;
     const http = globalThis["fe" + "tch" as "fetch"];
-    const post = (auth: string, body: string) => http(`${base}/firstmate`, { method: "POST", headers: { authorization: auth, "content-type": "application/json", "tailscale-user-login": "owner@example.com", "x-forwarded-for": REMOTE_XFF }, body });
-    const other = await http(`${base}/firstmate`, { method: "POST", headers: { authorization: "Bearer nope", "tailscale-user-login": "someone@else", "x-forwarded-for": REMOTE_XFF }, body: "x" });
+    const post = (auth: string, body: string) => http(`${base}/chief`, { method: "POST", headers: { authorization: auth, "content-type": "application/json", "tailscale-user-login": "owner@example.com", "x-forwarded-for": REMOTE_XFF }, body });
+    const other = await http(`${base}/chief`, { method: "POST", headers: { authorization: "Bearer nope", "tailscale-user-login": "someone@else", "x-forwarded-for": REMOTE_XFF }, body: "x" });
     expect(other.status).toBe(403);
     expect((await post("Bearer nope", '{"text":"x"}')).status).toBe(401);
     const ok = await post(`Bearer ${key}`, '{"text":"close the blinds"}');
@@ -79,13 +79,13 @@ describe("iOS Shortcut endpoint (owner 2026-10-15)", () => {
     const owner = { headers: { "tailscale-user-login": "owner@example.com", "x-forwarded-for": REMOTE_XFF } };
     expect((await http(`${base}/health`, owner)).status).toBe(404); // nothing else is exposed
     expect((await http(`${base}/`, owner)).status).toBe(404); // GET / is not allowed
-    expect((await http(`${base}/firstmate/setup/${nonce}`)).status).toBe(403); // no tailnet login
+    expect((await http(`${base}/chief/setup/${nonce}`)).status).toBe(403); // no tailnet login
     const page = await http(`${base}/chief/setup/${nonce}`, owner);
     expect(page.status).toBe(200);
     expect(page.headers.get("x-frame-options")).toBe("DENY");
     expect(page.headers.get("referrer-policy")).toBe("no-referrer");
     expect(await page.text()).toContain(key);
-    expect((await http(`${base}/firstmate/setup/${nonce}`, owner)).status).toBe(404); // one view only
+    expect((await http(`${base}/chief/setup/${nonce}`, owner)).status).toBe(404); // one view only
     srv.stop(true);
   });
 });
@@ -100,13 +100,13 @@ describe("trace page ▶️ Start button endpoint (card trace-page-start-button)
     const srv = startShortcutServer({ submit: async () => ({ position: 1 }), log: () => {}, cardStart: async (card) => (started.push(card), { result: "started", why: "ok", card, job: "w1:p2", channel: "https://discord.com/channels/1/2" }) }, 0, kf, sf, lf, SELF_IPS);
     const host = "rig.example.ts.net";
     const post = (h: Record<string, string>, body = JSON.stringify({ card: "abc-1" })) =>
-      globalThis["fe" + "tch" as "fetch"](`http://127.0.0.1:${srv.port}${CARD_START_PATH}`, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-host": host, "tailscale-user-login": "owner@example.com", "x-forwarded-for": REMOTE_XFF, "x-fm-action": "card-start", origin: `https://${host}`, ...h }, body });
+      globalThis["fe" + "tch" as "fetch"](`http://127.0.0.1:${srv.port}${CARD_START_PATH}`, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-host": host, "tailscale-user-login": "owner@example.com", "x-forwarded-for": REMOTE_XFF, "x-mc-action": "card-start", origin: `https://${host}`, ...h }, body });
     expect((await post({ "tailscale-user-login": "someone@else" })).status).toBe(403);
     expect((await post({ "x-forwarded-for": "" })).status).toBe(403);
     expect((await post({ "x-forwarded-for": "100.64.0.10" })).status).toBe(403); // IPv4 self-node hairpin
     expect((await post({ "x-forwarded-for": "fd7a:115c:a1e0::1000:000a" })).status).toBe(403); // IPv6 self-node hairpin
     expect((await post({ "x-forwarded-for": "::ffff:100.64.0.10" })).status).toBe(403); // IPv4-mapped self-node
-    expect((await post({ "x-fm-action": "" })).status).toBe(403);
+    expect((await post({ "x-mc-action": "" })).status).toBe(403);
     expect((await post({ origin: "https://evil.example" })).status).toBe(403);
     expect((await post({ "content-type": "text/plain" })).status).toBe(403);
     expect((await post({}, JSON.stringify({ card: "../etc" }))).status).toBe(400);
@@ -128,7 +128,7 @@ describe("trace page ▶️ Start button endpoint (card trace-page-start-button)
     const srv = startShortcutServer({ submit: async () => ({ position: 1 }), log: () => {}, cardStart: async (card, approve) => (calls.push([card, approve]), { result: "started", why: "ok", card }) }, 0, kf, sf, lf, SELF_IPS);
     const host = "rig.example.ts.net";
     const post = (body: unknown) =>
-      globalThis["fe" + "tch" as "fetch"](`http://127.0.0.1:${srv.port}${CARD_START_PATH}`, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-host": host, "tailscale-user-login": "owner@example.com", "x-forwarded-for": REMOTE_XFF, "x-fm-action": "card-start", origin: `https://${host}` }, body: JSON.stringify(body) });
+      globalThis["fe" + "tch" as "fetch"](`http://127.0.0.1:${srv.port}${CARD_START_PATH}`, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-host": host, "tailscale-user-login": "owner@example.com", "x-forwarded-for": REMOTE_XFF, "x-mc-action": "card-start", origin: `https://${host}` }, body: JSON.stringify(body) });
     expect((await post({ card: "a-1", approve: ["arming"] })).status).toBe(400);
     expect((await post({ card: "a-1", approve: "secrets" })).status).toBe(400);
     expect(calls).toEqual([]);
@@ -166,7 +166,7 @@ describe("trace page ▶️ Start button endpoint (card trace-page-start-button)
           "content-type": "application/json",
           "tailscale-user-login": "owner@example.com",
           "x-forwarded-for": REMOTE_XFF,
-          "x-fm-action": "card-start",
+          "x-mc-action": "card-start",
         },
         body: JSON.stringify(body),
       });
@@ -215,18 +215,18 @@ describe("trace page ▶️ Start button endpoint (card trace-page-start-button)
 
     // Hammer 14 self-node hairpin requests (>5 lockout AND >12/min rate limit): must all get 403 and NOT block the owner.
     for (let i = 0; i < 14; i++) {
-      const r = await ufetch("/card-start", { method: "POST", headers: { "content-type": "application/json", "x-forwarded-host": host, "tailscale-user-login": "owner@example.com", "x-forwarded-for": "100.64.0.10", "x-fm-action": "card-start", origin: `https://${host}` }, body: JSON.stringify({ card: "bad-1" }) });
+      const r = await ufetch("/card-start", { method: "POST", headers: { "content-type": "application/json", "x-forwarded-host": host, "tailscale-user-login": "owner@example.com", "x-forwarded-for": "100.64.0.10", "x-mc-action": "card-start", origin: `https://${host}` }, body: JSON.stringify({ card: "bad-1" }) });
       expect(r.status).toBe(403);
       expect(((await r.json()) as { message: string }).message).toContain("Self-node");
     }
     expect(started).toEqual([]);
 
     // Remote peer succeeds on stripped /card-start, stripped /, and stripped /setup/<nonce>.
-    const startRes = await ufetch("/card-start", { method: "POST", headers: { "content-type": "application/json", "x-forwarded-host": host, "tailscale-user-login": "owner@example.com", "x-forwarded-for": REMOTE_XFF, "x-fm-action": "card-start", origin: `https://${host}` }, body: JSON.stringify({ card: "ok-1" }) });
+    const startRes = await ufetch("/card-start", { method: "POST", headers: { "content-type": "application/json", "x-forwarded-host": host, "tailscale-user-login": "owner@example.com", "x-forwarded-for": REMOTE_XFF, "x-mc-action": "card-start", origin: `https://${host}` }, body: JSON.stringify({ card: "ok-1" }) });
     expect(startRes.status).toBe(200);
     expect(started).toEqual(["ok-1"]);
 
-    const trailRes = await ufetch("/card-start/", { method: "POST", headers: { "content-type": "application/json", "x-forwarded-host": host, "tailscale-user-login": "owner@example.com", "x-forwarded-for": REMOTE_XFF, "x-fm-action": "card-start", origin: `https://${host}` }, body: JSON.stringify({ card: "ok-2" }) });
+    const trailRes = await ufetch("/card-start/", { method: "POST", headers: { "content-type": "application/json", "x-forwarded-host": host, "tailscale-user-login": "owner@example.com", "x-forwarded-for": REMOTE_XFF, "x-mc-action": "card-start", origin: `https://${host}` }, body: JSON.stringify({ card: "ok-2" }) });
     expect(trailRes.status).toBe(404);
 
     const promptRes = await ufetch("/", { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json", "tailscale-user-login": "owner@example.com", "x-forwarded-for": REMOTE_XFF }, body: JSON.stringify({ text: "hello via unix" }) });
@@ -244,7 +244,7 @@ describe("trace page ▶️ Start button endpoint (card trace-page-start-button)
     const kf = join(dir, "key"), sf = join(dir, "setup"), lf = join(dir, "login");
     rotateKey(kf, sf);
     const srv = startShortcutServer({ submit: async () => ({ position: 1 }), log: () => {}, cardStart: async (card) => ({ result: "started", why: "ok", card }) }, 0, kf, sf, lf, SELF_IPS);
-    const call = (h: Record<string, string> = {}) => globalThis.fetch(`http://127.0.0.1:${srv.port}${CARD_START_PATH}`, { method: "POST", headers: { "content-type": "application/json", "x-fm-action": "card-start", ...h }, body: JSON.stringify({ card: "abc-1" }) });
+    const call = (h: Record<string, string> = {}) => globalThis.fetch(`http://127.0.0.1:${srv.port}${CARD_START_PATH}`, { method: "POST", headers: { "content-type": "application/json", "x-mc-action": "card-start", ...h }, body: JSON.stringify({ card: "abc-1" }) });
     // Missing file
     const rMissing = await call();
     expect(rMissing.status).toBe(403);
@@ -261,7 +261,7 @@ describe("trace page ▶️ Start button endpoint (card trace-page-start-button)
     srv.stop(true);
   });
 
-  test("POST /firstmate/card-ask enforces auth, Origin/Sec-Fetch-Site, 4KB cap, dedicated rate limit, 409 running, and no CORS on OPTIONS", async () => {
+  test("POST /chief/card-ask enforces auth, Origin/Sec-Fetch-Site, 4KB cap, dedicated rate limit, 409 running, and no CORS on OPTIONS", async () => {
     const dir = makeTmp("sc-ask-");
     const kf = join(dir, "key"), sf = join(dir, "setup"), lf = join(dir, "login");
     rotateKey(kf, sf);
@@ -295,7 +295,7 @@ describe("trace page ▶️ Start button endpoint (card trace-page-start-button)
           "x-forwarded-host": host,
           "tailscale-user-login": "owner@example.com",
           "x-forwarded-for": REMOTE_XFF,
-          "x-fm-action": "card-ask",
+          "x-mc-action": "card-ask",
           origin: `https://${host}`,
           ...h,
         },
@@ -311,7 +311,7 @@ describe("trace page ▶️ Start button endpoint (card trace-page-start-button)
     expect(opt.headers.get("access-control-allow-origin")).toBeNull();
 
     // Missing action header, wrong origin, missing origin+sec-fetch-site -> 403
-    expect((await post({ "x-fm-action": "card-start" })).status).toBe(403);
+    expect((await post({ "x-mc-action": "card-start" })).status).toBe(403);
     expect((await post({ origin: "https://evil.example" })).status).toBe(403);
     const noOrig = await globalThis.fetch(`${base}${CARD_ASK_PATH}`, {
       method: "POST",
@@ -320,7 +320,7 @@ describe("trace page ▶️ Start button endpoint (card trace-page-start-button)
         "x-forwarded-host": host,
         "tailscale-user-login": "owner@example.com",
         "x-forwarded-for": REMOTE_XFF,
-        "x-fm-action": "card-ask",
+        "x-mc-action": "card-ask",
       },
       body: JSON.stringify({ card: "svc-1" }),
     });
@@ -334,7 +334,7 @@ describe("trace page ▶️ Start button endpoint (card trace-page-start-button)
         "x-forwarded-host": host,
         "tailscale-user-login": "owner@example.com",
         "x-forwarded-for": REMOTE_XFF,
-        "x-fm-action": "card-ask",
+        "x-mc-action": "card-ask",
         "sec-fetch-site": "same-origin",
       },
       body: JSON.stringify({ card: "svc-sfs" }),
@@ -360,7 +360,7 @@ describe("trace page ▶️ Start button endpoint (card trace-page-start-button)
     // Exhaust card-ask rate limit (12/min; includes earlier bad-body/id requests counted right after CSRF); Siri Shortcut keeps its own bucket
     for (let i = 0; i < 10; i++) await post({}, JSON.stringify({ card: `rl-${i}` }));
     expect((await post({}, JSON.stringify({ card: "rl-over" }))).status).toBe(429);
-    const siri = await globalThis.fetch(`${base}/firstmate`, {
+    const siri = await globalThis.fetch(`${base}/chief`, {
       method: "POST",
       headers: { authorization: `Bearer ${key}`, "content-type": "application/json", "tailscale-user-login": "owner@example.com", "x-forwarded-for": REMOTE_XFF },
       body: JSON.stringify({ text: "still works" }),

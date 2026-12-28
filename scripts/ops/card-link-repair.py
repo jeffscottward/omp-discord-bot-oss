@@ -11,9 +11,11 @@ spot checks pointed at a different request. No proof: the card is left as it is 
 Usage: card-link-repair.py [--dry-run] [--json]     Bot token from ~/.config/omp-discord/bot.env (never printed).
 """
 import json, os, re, subprocess, sys, time, urllib.error, urllib.request
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
+import mc_env  # noqa: E402,F401  (first: it moves the old FM_ names; old-name-ok)
 
 HOME = os.path.expanduser("~")
-ITEMS = os.environ.get("FM_ITEMS") or f"{HOME}/Documents/reports/web/firstmate/items.json"
+ITEMS = os.environ.get("MC_ITEMS") or f"{HOME}/Documents/reports/web/chief/items.json"
 CHANNEL_ONLY = re.compile(r"^https://discord\.com/channels/(\d+)/(\d+)/?$")
 SCAN_PAGES = 10  # newest 500 messages per channel
 
@@ -95,8 +97,8 @@ def main():
     for card, f, _old, new, _why in rows:
         if not new or dry:
             continue
-        cmd = ["fm", "q", card, new] if f == "q" else ["fm", "field", card, "src", new]
-        r = subprocess.run(cmd, capture_output=True, text=True, env={**os.environ, "FM_BY": "card-link-repair"})
+        cmd = ["mc", "q", card, new] if f == "q" else ["mc", "field", card, "src", new]
+        r = subprocess.run(cmd, capture_output=True, text=True, env={**os.environ, "MC_BY": "card-link-repair"})
         if r.returncode == 0:
             done.append(card)
     if as_json:

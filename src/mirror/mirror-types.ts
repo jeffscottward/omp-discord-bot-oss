@@ -72,9 +72,9 @@ export type MirrorEntry = {
   threadOnly?: boolean;
   /** Card desktop-medic: the thread is the pane's permanent place (config mirror.tabThreads); it never moves to a channel. */
   tabThread?: boolean;
-  /** Card boat-auto-readiness: true while this pane wraps a live fm-boat-worker sandbox. */
+  /** Card boat-auto-readiness: true while this pane wraps a live mc-boat-worker sandbox. */
   boat?: boolean;
-  /** Card boat-auto-readiness: `--model` passed to fm-boat-worker (for channel maker mark). */
+  /** Card boat-auto-readiness: `--model` passed to mc-boat-worker (for channel maker mark). */
   boatModel?: string;
   /** Card job-channel-live-status-and-stack-subqueue: live Boat sandbox id from /hook telemetry. */
   sandboxId?: string;
@@ -130,6 +130,8 @@ export type SessionEvent =
   /** Owner 2026-10-31: the thinking level from the last thinking_level_change entry. */
   | { kind: "thinking"; ts: number; level: string };
 
+/** What Herdr and `ps` said about the rig at time `at` (JobPlaces parses it). */
+export type RigHerdr = { at: number; panes: string; tabs: string; ps: string };
 export type LivePane = { machine: Machine; paneId: string; tabId: string; workspace: string; tab: string; name: string; short?: string; cwd: string; sessionFile: string | null; boat?: boolean; boatModel?: string };
 
 
@@ -144,5 +146,5 @@ export type Decision =
 /**
  * Card discord-side-run-duplicates-job-pane (2026-11-01): a live omp in the job pane already works in its repo
  * folder. A second `omp -p` there (side session or thread) writes the same files. Busy = rig pane, live omp,
- * cwd is a project folder (not the ~/Github root), and the channel is not FIRSTMATE (its side session is by design).
+ * cwd is a project folder (not the ~/Github root), and the channel is not Chief (its side session is by design).
  */

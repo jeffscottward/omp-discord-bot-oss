@@ -48,7 +48,7 @@ export function resolveMachine(raw?: string): MachineDisplay {
     .trim();
 
   if (!cleaned || cleaned.toLowerCase() === "unknown" || ONLY_REDACTED_POST_RE.test(cleaned)) return UNKNOWN_MACHINE;
-  if (/^(?:fm-)?boat(?:[-_.:/\s]|$)/i.test(cleaned)) {
+  if (/^(?:(?:fm|mc)-)?boat(?:[-_.:/\s]|$)/i.test(cleaned)) {
     return { kind: "boat", emoji: HOST_EMOJI.boat, name: "boat" };
   }
   if (/^(?:omarchy-)?rig(?:[-_.:/\s]|$)/i.test(cleaned)) {

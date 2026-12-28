@@ -1,7 +1,7 @@
 // Live run feed (card agenttrail-run-feed, owner 2026-11-08 "Build it now"): workers POST agenttrail-style tool events
 // (SessionStart / PreToolUse / PostToolUse{files_written} / Stop, plus Boat/worker telemetry events ModelChange /
 // ThinkingChange / SubagentUpdate / Note / Git) to the bot's /hook; the bot keeps one small record per card in
-// <FM_DIR>/runfeed.json, and the dashboard live board + Stack Sub-Queue + Inspect show current tool, model, steps,
+// <MC_DIR>/runfeed.json, and the dashboard live board + Stack Sub-Queue + Inspect show current tool, model, steps,
 // and files written.
 import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -264,7 +264,7 @@ function readJsonCached(file: string): unknown {
   return data;
 }
 
-/** The open card whose `job` field is this pane (fm field <id> job $HERDR_PANE_ID), newest first. Many cards name
+/** The open card whose `job` field is this pane (mc field <id> job $HERDR_PANE_ID), newest first. Many cards name
  * their job by tab label ("🗂️ file claims"), not pane id: then the pane's job in running.json (next to items.json,
  * Herdr's pane -> cards map) names the card (card agenttrail-file-claims). */
 export function cardForPane(itemsFile: string, pane: string, runningFile = join(dirname(itemsFile), "running.json")): string | null {
@@ -277,7 +277,7 @@ export function cardForPane(itemsFile: string, pane: string, runningFile = join(
     if (hit) return String(hit.id);
     let ids: unknown[] = [];
     try {
-      // same freshness rule as fm_coord.job_activity: jobsOk and generated less than 10 min ago
+      // same freshness rule as mc_coord.job_activity: jobsOk and generated less than 10 min ago
       const r = readJsonCached(runningFile) as { jobsOk?: boolean; generated?: string; jobs?: Record<string, unknown>[] };
       const fresh = r.jobsOk && Date.now() - Date.parse(String(r.generated)) < 10 * 60_000;
       const job = fresh && Array.isArray(r.jobs) ? r.jobs.find((j) => j && j.id === pane) : undefined;

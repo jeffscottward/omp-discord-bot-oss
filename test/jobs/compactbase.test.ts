@@ -6,7 +6,7 @@ import { BaselineWatch, baselineLine, baselines } from "../../src/jobs/compactba
 
 const use = (input: number, cacheRead: number, cacheWrite: number) => JSON.stringify({ type: "message", message: { role: "assistant", model: "claude-opus-5-5", usage: { input, output: 300, cacheRead, cacheWrite } } });
 const comp = (id: string, before: number) => JSON.stringify({ type: "compaction", id, timestamp: "2026-11-03T09:56:11.950Z", summary: "s", tokensBefore: before });
-// Verified FIRSTMATE values (10-23 .. 11-03): after = 99k, 97k, 101k, 59k, 78k; before 835k .. 847k.
+// Verified Chief values (10-23 .. 11-03): after = 99k, 97k, 101k, 59k, 78k; before 835k .. 847k.
 const real: [string, number, [number, number, number]][] = [
   ["6aa301a6", 834_986, [4, 14_805, 84_157]],
   ["bf99eae7", 842_965, [2, 14_864, 81_993]],

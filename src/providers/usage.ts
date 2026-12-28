@@ -97,8 +97,8 @@ export function cutLines(text: string, max: number, note = "", allowMidLineSlice
 }
 
 /**
- * Owner 2026-11-22 (https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001056964608, FIRSTMATE
- * clarification 1450000001061158912): `omp usage` returns no Antigravity report, so /usage shows the antigravity CLI's
+ * Owner 2026-11-22 (https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001061158912, Chief
+ * clarification 1450000001065353216): `omp usage` returns no Antigravity report, so /usage shows the antigravity CLI's
  * own "Models & Quota" numbers: per model group (Gemini; Claude and GPT) the weekly and 5-hour limit REMAINING, with
  * two decimals and "Refreshes in Xh Ym" exactly like the CLI screen, and a disabled limit with the CLI's own reason.
  * Every group is shown, also an empty one. The bar here shows what is left (the CLI's bar), not what is used.
@@ -610,7 +610,7 @@ export async function usageReportMessage(ompBin: string, agyBin = process.env.AG
 
 /**
  * True when at least one Anthropic account in `u` has usable quota for `targetModel`
- * (mirrors `parse_anthropic_pool` in `kit/bin/fm-stallheal` and `claude_pool_state` in `scripts/fm_boat.py`).
+ * (mirrors `parse_anthropic_pool` in `kit/bin/mc-stallheal` and `claude_pool_state` in `scripts/mc_boat.py`).
  * Limits whose label mentions "fable" only gate Fable models.
  */
 export function hasUsableAnthropicQuota(
@@ -624,7 +624,7 @@ export function hasUsableAnthropicQuota(
     if (r.metadata?.limitReached) continue;
     const limits = (r.limits ?? []).filter((l) => wantFable || !String(l.label ?? "").toLowerCase().includes("fable"));
     if (!limits.length) continue;
-    // Matches parse_anthropic_pool (fm-stallheal) and _claude_report_state (fm_boat.py): status === "exhausted" + metadata.limitReached.
+    // Matches parse_anthropic_pool (mc-stallheal) and _claude_report_state (mc_boat.py): status === "exhausted" + metadata.limitReached.
     const exhausted = limits.some((l) => l.status === "exhausted");
     if (!exhausted) return true;
   }
@@ -686,7 +686,7 @@ function finishProvider(p: Omit<DashProvider, "worstPct" | "nextReset" | "state"
 }
 
 /**
- * Pure projection of usageData for the FIRSTMATE dashboard providers.json: the same providers and accounts
+ * Pure projection of usageData for the Chief dashboard providers.json: the same providers and accounts
  * as /usage, with shortened (redacted) account names only. `paused` names Antigravity groups the neon lane paused.
  */
 export function dashboardProviders(u: UsageJson, paused: Record<string, unknown> = {}): { generatedAt: number; providers: DashProvider[] } {

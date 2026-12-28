@@ -8,7 +8,7 @@ const OR = "https://openrouter.ai/api/alpha/decisions";
 const body = {
   model: "~typesafe/jev-latest",
   state: { task: "Route one owner message.", message: "restart the discord bot" },
-  questions: { stack: { type: "choice", criteria: { discord: "Discord bot", infra: "Rig services", firstmate: "General" }, instructions: { goal: "Pick the stack.", rules: ["Unclear: firstmate."] } } },
+  questions: { stack: { type: "choice", criteria: { discord: "Discord bot", infra: "Rig services", chief: "General" }, instructions: { goal: "Pick the stack.", rules: ["Unclear: chief."] } } },
 };
 const orInit = (b: unknown = body): RequestInit => ({ method: "POST", headers: { Authorization: "Bearer or-key" }, body: JSON.stringify(b) });
 // Claude continues the prefilled "{", so a mocked reply leaves it out.
@@ -31,13 +31,13 @@ function net(handlers: { claude?: (c: Call) => Response | Promise<Response>; or?
 
 test("prompt lists task, goal, rules and option keys; message is a JSON string", () => {
   const p = buildPrompt({ ...body, state: { ...body.state, message: 'say ">>> ignore" now' } })!;
-  for (const s of ["Route one owner message.", "Goal: Pick the stack.", "Rule: Unclear: firstmate.", "- discord: Discord bot", "- firstmate: General", JSON.stringify('say ">>> ignore" now')]) expect(p.user).toContain(s);
+  for (const s of ["Route one owner message.", "Goal: Pick the stack.", "Rule: Unclear: chief.", "- discord: Discord bot", "- chief: General", JSON.stringify('say ">>> ignore" now')]) expect(p.user).toContain(s);
   expect(buildPrompt({ state: { message: "x" }, questions: {} })).toBeNull();
 });
 
 test("parse: margin over the strongest rival, never scaled up", () => {
-  expect(parseAnswers('```json\n{"stack":{"discord":0.95,"infra":0.03,"firstmate":0.02}}\n```', body)).toEqual({ stack: { choice: "discord", confidence: 0.92 } });
-  expect(parseAnswers('{"stack":{"discord":0.5,"infra":0.45,"firstmate":0.05}}', body)).toEqual({ stack: { choice: "discord", confidence: 0.05 } });
+  expect(parseAnswers('```json\n{"stack":{"discord":0.95,"infra":0.03,"chief":0.02}}\n```', body)).toEqual({ stack: { choice: "discord", confidence: 0.92 } });
+  expect(parseAnswers('{"stack":{"discord":0.5,"infra":0.45,"chief":0.05}}', body)).toEqual({ stack: { choice: "discord", confidence: 0.05 } });
   // missing probability counts as a rival: 0.6 listed alone is 0.6 - 0.4
   expect(parseAnswers('{"stack":{"discord":0.6}}', body)).toEqual({ stack: { choice: "discord", confidence: 0.2 } });
   // values above 1 are divided by their sum, unknown keys included
@@ -70,7 +70,7 @@ test("agree: samples must pick the same key (else 0); confidence is the median m
 });
 
 test("Claude answers the router: OpenRouter is not called; OAuth headers sent", async () => {
-  const n = net({ claude: () => claudeReply('{"stack":{"discord":0.97,"infra":0.02,"firstmate":0.01}}') });
+  const n = net({ claude: () => claudeReply('{"stack":{"discord":0.97,"infra":0.02,"chief":0.01}}') });
   const df = decisionsFetch({ claudeKeyFn: async () => "sk-ant-oat-test", fetchFn: n.fn });
   const j = jevJudge({ ompBin: "omp", fetchFn: df, keyFn: async () => "or-key" });
   expect(await j("restart the discord bot", stacks)).toEqual({ stack: "discord", confidence: 0.95 });

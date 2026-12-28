@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { routeMessage, routerConfig, type Judge } from "../../src/router/router.ts";
 
-// Card fm-clean-channel G3: a judge failure keeps the owner message (not tracked, not deleted) and alerts once.
+// Card mc-clean-channel G3: a judge failure keeps the owner message (not tracked, not deleted) and alerts once.
 const cfg = routerConfig({ judgeTimeoutMs: 50, stacks: [{ name: "discord", keywords: ["discordbot"] }, { name: "infra", keywords: ["serverthing"] }] });
 const text = "please look at the weekly plan for the garden project soon";
 

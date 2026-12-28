@@ -65,7 +65,7 @@ function mirror() {
   writeFileSync(m.configFile, "{}");
   const alerts: string[] = [];
   m.alert = (t) => void alerts.push(t);
-  m.alertFirstmate = (t) => void alerts.push(t);
+  m.alertChief = (t) => void alerts.push(t);
   let sweeps = 0;
   const holds: string[][] = [];
   const sweepWith = (fn: () => ServerSweepResult) => {
@@ -197,7 +197,7 @@ describe("owner 2026-11-07: a full server sweeps, then the job gets a real chann
 });
 
 describe("owner 2026-11-07: split mode (live config: stack categories), the job's stack category full", () => {
-  const STACKS = mergeStacks([{ name: "firstmate", emoji: "👷", keywords: [], areas: ["firstmate"], cwd: "~/Github" }]);
+  const STACKS = mergeStacks([{ name: "chief", emoji: "👷", keywords: [], areas: ["chief"], cwd: "~/Github" }]);
   const RIG = CATEGORY_IDS.rig!;
   /** 500 channels: 🖥️ Rig (50 inside), vertex category V1 (50 inside), thread home H, fillers. `refuseCat`: Discord 30013 on the first category create. */
   function splitGuild(refuseCat: boolean | "always" = false) {
@@ -422,7 +422,7 @@ describe("purge-archive.py --drop-oldest", () => {
     };
     w(".config/omp-discord/bot.env", "DISCORD_TOKEN=x\n");
     w(".config/omp-discord/config.json", { guildId: G, keepChannelIds: [keep], mirror: { categories: { archive: "ARCH" } } });
-    w("Documents/reports/web/firstmate/items.json", [{ id: "c", s: "running", q: `https://discord.com/channels/${G}/${card}` }]);
+    w("Documents/reports/web/chief/items.json", [{ id: "c", s: "running", q: `https://discord.com/channels/${G}/${card}` }]);
     w(".local/share/omp-discord-bot/asks.json", { sets: [{ channelId: ask }] });
     w(".local/share/omp-discord-bot/queue.json", { jobs: [{ id: 1, channelId: queued }] });
     w(".local/share/omp-discord-bot/agents.json", [...closed.map((channelId) => ({ channelId, archived: true, machine: "rig" })), { channelId: live, archived: false, machine: "rig" }]);

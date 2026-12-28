@@ -4,42 +4,42 @@
 ===== full board, message 1 of 6 =====
 ━━━━━━━━━━━━━━━━━━━━
 📋 **Master queue** · updated <t:1794582000:t>
-🗂️ [Dashboard](<https://dash.example/firstmate/>)
+🗂️ [Dashboard](<https://dash.example/chief/>)
 ━━━━━━━━━━━━━━━━━━━━
 ⏸️ **Paused**: Rig maintenance (since 10m). Running jobs were interrupted; background and saved jobs wait; your messages still run. Tap ▶️ Resume or use /resume-work.
 🔕 **Owner alerts paused** until <t:1794585600:t> (1h left) · Meeting · `/alerts resume` ends it
 [zwsp]
 ⏳ **Queued** (4)
 ———————————
-discord 2 · meta-dev 1 · other 1 → [list](<https://dash.example/firstmate/?tab=running>)
+discord 2 · meta-dev 1 · other 1 → [list](<https://dash.example/chief/?tab=running>)
 
 ===== full board, message 2 of 6 =====
 [cont]⏸️ **Paused** (1)
 ———————————
-discord 1 → [list](<https://dash.example/firstmate/?tab=running>)
+discord 1 → [list](<https://dash.example/chief/?tab=running>)
 
 ===== full board, message 3 of 6 =====
 [cont]✅ 🔧 🔍 **Needs Check**
 ———————————
-discord 1 · meta-dev 1 → [list](<https://dash.example/firstmate/?tab=running>)
+discord 1 · meta-dev 1 → [list](<https://dash.example/chief/?tab=running>)
 
 ===== full board, message 4 of 6 =====
 [cont][zwsp]
 📊 **Stats**
 ———————————
-🤖 **Bots:** 14 running · ⚠️ 6 down (🩹✍️⛔🔧 [1 healing · 1 needs you · 1 blocked · 2 needs a check](<https://dash.example/firstmate/?tag=unit-down>) · 1 without a card) → [list](<https://dash.example/firstmate/?tab=services&kind=bot>)
-⏰ **Scheduled jobs:** 9 → [list](<https://dash.example/firstmate/?tab=services&kind=timer>)
-🏁 **Finished, last 12 h:** 5 (⚠️ 2 failed or stopped) → [list](<https://dash.example/firstmate/?tab=done>)
-🤖 **Autogrind:** 2 today → [list](<https://dash.example/firstmate/?tab=all&by=autogrind>)
+🤖 **Bots:** 14 running · ⚠️ 6 down (🩹✍️⛔🔧 [1 healing · 1 needs you · 1 blocked · 2 needs a check](<https://dash.example/chief/?tag=unit-down>) · 1 without a card) → [list](<https://dash.example/chief/?tab=services&kind=bot>)
+⏰ **Scheduled jobs:** 9 → [list](<https://dash.example/chief/?tab=services&kind=timer>)
+🏁 **Finished, last 12 h:** 5 (⚠️ 2 failed or stopped) → [list](<https://dash.example/chief/?tab=done>)
+🤖 **Autogrind:** 2 today → [list](<https://dash.example/chief/?tab=all&by=autogrind>)
 [zwsp]
 ⛔ **Blocked** (12)
 ———————————
-meta-dev 9 · discord 3 → [list](<https://dash.example/firstmate/?tab=blocked>)
+meta-dev 9 · discord 3 → [list](<https://dash.example/chief/?tab=blocked>)
 
 ===== full board, message 5 of 6 =====
 [cont]<a:spin_gear:1> **Running** (8)
 ———————————
-discord 6 · infra 1 · meta-dev 1 · 🖥️ 2 rig → [list](<https://dash.example/firstmate/?tab=running>)
+discord 6 · infra 1 · meta-dev 1 · 🖥️ 2 rig → [list](<https://dash.example/chief/?tab=running>)
 
 ===== full board, message 6 of 6 =====
 [cont]━━━━━━━━━━━━━━━━━━━━
@@ -47,80 +47,80 @@ discord 6 · infra 1 · meta-dev 1 · 🖥️ 2 rig → [list](<https://dash.exa
 ✍️ **Needs you** (5)
 ———————————
 ✍️ Pick the board order · 18m · [Chat](<https://discord.com/channels/1000000000000000000/1300000000000000001/2200000000000000001>)
-✍️ [Open question card](<https://dash.example/firstmate/?item=need-open>) · 30m · [Chat](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000006>)
+✍️ [Open question card](<https://dash.example/chief/?item=need-open>) · 30m · [Chat](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000006>)
 [em][em]↳ 👉 1. Answer the question in the menu
-✍️ [need-trade](<https://dash.example/firstmate/?item=need-trade>) · 40m · [Chat](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000007>)
+✍️ [need-trade](<https://dash.example/chief/?item=need-trade>) · 40m · [Chat](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000007>)
 [em][em]↳ 👉 1. Open the card and do the step it names.
-✍️ [Approve the restart](<https://dash.example/firstmate/?item=need-wait>) · 50m · [Chat](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000004>)
+✍️ [Approve the restart](<https://dash.example/chief/?item=need-wait>) · 50m · [Chat](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000004>)
 [em][em]↳ 👉 1. Tap Approve on the restart message…
-✍️ [Pick the data route](<https://dash.example/firstmate/?item=need-root>) · 1h 10m · [Chat](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000005>)
+✍️ [Pick the data route](<https://dash.example/chief/?item=need-root>) · 1h 10m · [Chat](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000005>)
 [em][em]↳ 👉 1. Pick one route in the menu
 [em][em]↳ 🔓 unblocks 1 card
 [zwsp]
 ━━━━━━━━━━━━━━━━━━━━
 📋 **Master queue** · updated <t:1794582000:t>
-🗂️ [Dashboard](<https://dash.example/firstmate/>)
+🗂️ [Dashboard](<https://dash.example/chief/>)
 ━━━━━━━━━━━━━━━━━━━━
 
 ===== full board (running expanded), message 1 of 6 =====
 ━━━━━━━━━━━━━━━━━━━━
 📋 **Master queue** · updated <t:1794582000:t>
-🗂️ [Dashboard](<https://dash.example/firstmate/>)
+🗂️ [Dashboard](<https://dash.example/chief/>)
 ━━━━━━━━━━━━━━━━━━━━
 ⏸️ **Paused**: Rig maintenance (since 10m). Running jobs were interrupted; background and saved jobs wait; your messages still run. Tap ▶️ Resume or use /resume-work.
 🔕 **Owner alerts paused** until <t:1794585600:t> (1h left) · Meeting · `/alerts resume` ends it
 [zwsp]
 ⏳ **Queued** (4)
 ———————————
-discord 2 · meta-dev 1 · other 1 → [list](<https://dash.example/firstmate/?tab=running>)
+discord 2 · meta-dev 1 · other 1 → [list](<https://dash.example/chief/?tab=running>)
 
 ===== full board (running expanded), message 2 of 6 =====
 [cont]⏸️ **Paused** (1)
 ———————————
-discord 1 → [list](<https://dash.example/firstmate/?tab=running>)
+discord 1 → [list](<https://dash.example/chief/?tab=running>)
 
 ===== full board (running expanded), message 3 of 6 =====
 [cont]✅ 🔧 🔍 **Needs Check**
 ———————————
-discord 1 · meta-dev 1 → [list](<https://dash.example/firstmate/?tab=running>)
+discord 1 · meta-dev 1 → [list](<https://dash.example/chief/?tab=running>)
 
 ===== full board (running expanded), message 4 of 6 =====
 [cont][zwsp]
 📊 **Stats**
 ———————————
-🤖 **Bots:** 14 running · ⚠️ 6 down (🩹✍️⛔🔧 [1 healing · 1 needs you · 1 blocked · 2 needs a check](<https://dash.example/firstmate/?tag=unit-down>) · 1 without a card) → [list](<https://dash.example/firstmate/?tab=services&kind=bot>)
-⏰ **Scheduled jobs:** 9 → [list](<https://dash.example/firstmate/?tab=services&kind=timer>)
-🏁 **Finished, last 12 h:** 5 (⚠️ 2 failed or stopped) → [list](<https://dash.example/firstmate/?tab=done>)
-🤖 **Autogrind:** 2 today → [list](<https://dash.example/firstmate/?tab=all&by=autogrind>)
+🤖 **Bots:** 14 running · ⚠️ 6 down (🩹✍️⛔🔧 [1 healing · 1 needs you · 1 blocked · 2 needs a check](<https://dash.example/chief/?tag=unit-down>) · 1 without a card) → [list](<https://dash.example/chief/?tab=services&kind=bot>)
+⏰ **Scheduled jobs:** 9 → [list](<https://dash.example/chief/?tab=services&kind=timer>)
+🏁 **Finished, last 12 h:** 5 (⚠️ 2 failed or stopped) → [list](<https://dash.example/chief/?tab=done>)
+🤖 **Autogrind:** 2 today → [list](<https://dash.example/chief/?tab=all&by=autogrind>)
 [zwsp]
 ⛔ **Blocked** (12)
 ———————————
-meta-dev 9 · discord 3 → [list](<https://dash.example/firstmate/?tab=blocked>)
+meta-dev 9 · discord 3 → [list](<https://dash.example/chief/?tab=blocked>)
 
 ===== full board (running expanded), message 5 of 6 =====
 [cont]<a:spin_gear:1> **Running** (8)
 ———————————
-<a:spin_gear:1>🤖 [Fix bold @everyone title](<https://dash.example/firstmate/?item=run-herdr>) · 3m
+<a:spin_gear:1>🤖 [Fix bold @everyone title](<https://dash.example/chief/?item=run-herdr>) · 3m
 [em][em]↳ 🧭 infra stack
 [em][em]↳ 📝 terminal tab
-<a:spin_gear:1>🖥️🤖 [Card job in its ow…](<https://dash.example/firstmate/?item=run-chan>) · 6m · [Chat](<https://discord.com/channels/1000000000000000000/1300000000000000001/2100000000000000002>)
+<a:spin_gear:1>🖥️🤖 [Card job in its ow…](<https://dash.example/chief/?item=run-chan>) · 6m · [Chat](<https://discord.com/channels/1000000000000000000/1300000000000000001/2100000000000000002>)
 [em][em]↳ 🧭 <#1200000000000000001>
 [em][em]↳ 💬 <#1300000000000000001>
 <a:spin_gear:1>🖥️🤖 Explain the route… · 12m · [Chat](<https://discord.com/channels/1000000000000000000/1200000000000000001/2100000000000000001>)
 [em][em]↳ 💬 <#1200000000000000001>
-<a:spin_gear:1>🤖 [run-trade](<https://dash.example/firstmate/?item=run-trade>) · 15m
+<a:spin_gear:1>🤖 [run-trade](<https://dash.example/chief/?item=run-trade>) · 15m
 [em][em]↳ 🧭 meta-dev stack
 [em][em]↳ 📝 discord-ux
-<a:spin_gear:1>🤖 [Long tab](<https://dash.example/firstmate/?item=run-long>) · 27m
+<a:spin_gear:1>🤖 [Long tab](<https://dash.example/chief/?item=run-long>) · 27m
 [em][em]↳ 🧭 <#1200000000000000001>
 [em][em]↳ 📝 a-very-long-terminal-tab-name-that-runs-past-sixty-characte…
-<a:spin_gear:1>🤖 [Two places, first shown](<https://dash.example/firstmate/?item=run-array>) · 33m
+<a:spin_gear:1>🤖 [Two places, first shown](<https://dash.example/chief/?item=run-array>) · 33m
 [em][em]↳ 🧭 <#1200000000000000001>
 [em][em]↳ 📝 terminal tab (Herdr not reachable)
-<a:spin_gear:1>🤖 [Master queue spec](<https://dash.example/firstmate/?item=run-tab>) · 42m
+<a:spin_gear:1>🤖 [Master queue spec](<https://dash.example/chief/?item=run-tab>) · 42m
 [em][em]↳ 🧭 <#1200000000000000001>
 [em][em]↳ 📝 discord-ux
-<a:spin_gear:1>🤖 [Thread links stay stabl…](<https://dash.example/firstmate/?item=run-chan>) · 2h 10m
+<a:spin_gear:1>🤖 [Thread links stay stabl…](<https://dash.example/chief/?item=run-chan>) · 2h 10m
 [em][em]↳ 🧭 <#1200000000000000001>
 [em][em]↳ 💬 <#1300000000000000001>
 
@@ -130,25 +130,25 @@ meta-dev 9 · discord 3 → [list](<https://dash.example/firstmate/?tab=blocked>
 ✍️ **Needs you** (5)
 ———————————
 ✍️ Pick the board order · 18m · [Chat](<https://discord.com/channels/1000000000000000000/1300000000000000001/2200000000000000001>)
-✍️ [Open question card](<https://dash.example/firstmate/?item=need-open>) · 30m · [Chat](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000006>)
+✍️ [Open question card](<https://dash.example/chief/?item=need-open>) · 30m · [Chat](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000006>)
 [em][em]↳ 👉 1. Answer the question in the menu
-✍️ [need-trade](<https://dash.example/firstmate/?item=need-trade>) · 40m · [Chat](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000007>)
+✍️ [need-trade](<https://dash.example/chief/?item=need-trade>) · 40m · [Chat](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000007>)
 [em][em]↳ 👉 1. Open the card and do the step it names.
-✍️ [Approve the restart](<https://dash.example/firstmate/?item=need-wait>) · 50m · [Chat](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000004>)
+✍️ [Approve the restart](<https://dash.example/chief/?item=need-wait>) · 50m · [Chat](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000004>)
 [em][em]↳ 👉 1. Tap Approve on the restart message…
-✍️ [Pick the data route](<https://dash.example/firstmate/?item=need-root>) · 1h 10m · [Chat](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000005>)
+✍️ [Pick the data route](<https://dash.example/chief/?item=need-root>) · 1h 10m · [Chat](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000005>)
 [em][em]↳ 👉 1. Pick one route in the menu
 [em][em]↳ 🔓 unblocks 1 card
 [zwsp]
 ━━━━━━━━━━━━━━━━━━━━
 📋 **Master queue** · updated <t:1794582000:t>
-🗂️ [Dashboard](<https://dash.example/firstmate/>)
+🗂️ [Dashboard](<https://dash.example/chief/>)
 ━━━━━━━━━━━━━━━━━━━━
 
 ===== full board (queued expanded), message 1 of 6 =====
 ━━━━━━━━━━━━━━━━━━━━
 📋 **Master queue** · updated <t:1794582000:t>
-🗂️ [Dashboard](<https://dash.example/firstmate/>)
+🗂️ [Dashboard](<https://dash.example/chief/>)
 ━━━━━━━━━━━━━━━━━━━━
 ⏸️ **Paused**: Rig maintenance (since 10m). Running jobs were interrupted; background and saved jobs wait; your messages still run. Tap ▶️ Resume or use /resume-work.
 🔕 **Owner alerts paused** until <t:1794585600:t> (1h left) · Meeting · `/alerts resume` ends it
@@ -159,40 +159,40 @@ meta-dev 9 · discord 3 → [list](<https://dash.example/firstmate/?tab=blocked>
 [em][em]↳ 💬 no channel recorded
 3. ⏳ Next message wai… · ⏳ 2m · [Chat](<https://discord.com/channels/1000000000000000000/1200000000000000001/2100000000000000003>)
 [em][em]↳ 💬 <#1200000000000000001>
-2. ⏳ [Button janitor recheck](<https://dash.example/firstmate/?item=queued-2>) · ⏳ 8m
+2. ⏳ [Button janitor recheck](<https://dash.example/chief/?item=queued-2>) · ⏳ 8m
 [em][em]↳ 🧭 meta-dev stack
 [em][em]↳ 📝 closed tab
-1. ⏳ [Weekly UX audit](<https://dash.example/firstmate/?item=queued-1>) · ⏳ 20m
+1. ⏳ [Weekly UX audit](<https://dash.example/chief/?item=queued-1>) · ⏳ 20m
 [em][em]↳ 🧭 <#1200000000000000001>
 [em][em]↳ 📝 queued-tab
 
 ===== full board (queued expanded), message 2 of 6 =====
 [cont]⏸️ **Paused** (1)
 ———————————
-discord 1 → [list](<https://dash.example/firstmate/?tab=running>)
+discord 1 → [list](<https://dash.example/chief/?tab=running>)
 
 ===== full board (queued expanded), message 3 of 6 =====
 [cont]✅ 🔧 🔍 **Needs Check**
 ———————————
-discord 1 · meta-dev 1 → [list](<https://dash.example/firstmate/?tab=running>)
+discord 1 · meta-dev 1 → [list](<https://dash.example/chief/?tab=running>)
 
 ===== full board (queued expanded), message 4 of 6 =====
 [cont][zwsp]
 📊 **Stats**
 ———————————
-🤖 **Bots:** 14 running · ⚠️ 6 down (🩹✍️⛔🔧 [1 healing · 1 needs you · 1 blocked · 2 needs a check](<https://dash.example/firstmate/?tag=unit-down>) · 1 without a card) → [list](<https://dash.example/firstmate/?tab=services&kind=bot>)
-⏰ **Scheduled jobs:** 9 → [list](<https://dash.example/firstmate/?tab=services&kind=timer>)
-🏁 **Finished, last 12 h:** 5 (⚠️ 2 failed or stopped) → [list](<https://dash.example/firstmate/?tab=done>)
-🤖 **Autogrind:** 2 today → [list](<https://dash.example/firstmate/?tab=all&by=autogrind>)
+🤖 **Bots:** 14 running · ⚠️ 6 down (🩹✍️⛔🔧 [1 healing · 1 needs you · 1 blocked · 2 needs a check](<https://dash.example/chief/?tag=unit-down>) · 1 without a card) → [list](<https://dash.example/chief/?tab=services&kind=bot>)
+⏰ **Scheduled jobs:** 9 → [list](<https://dash.example/chief/?tab=services&kind=timer>)
+🏁 **Finished, last 12 h:** 5 (⚠️ 2 failed or stopped) → [list](<https://dash.example/chief/?tab=done>)
+🤖 **Autogrind:** 2 today → [list](<https://dash.example/chief/?tab=all&by=autogrind>)
 [zwsp]
 ⛔ **Blocked** (12)
 ———————————
-meta-dev 9 · discord 3 → [list](<https://dash.example/firstmate/?tab=blocked>)
+meta-dev 9 · discord 3 → [list](<https://dash.example/chief/?tab=blocked>)
 
 ===== full board (queued expanded), message 5 of 6 =====
 [cont]<a:spin_gear:1> **Running** (8)
 ———————————
-discord 6 · infra 1 · meta-dev 1 · 🖥️ 2 rig → [list](<https://dash.example/firstmate/?tab=running>)
+discord 6 · infra 1 · meta-dev 1 · 🖥️ 2 rig → [list](<https://dash.example/chief/?tab=running>)
 
 ===== full board (queued expanded), message 6 of 6 =====
 [cont]━━━━━━━━━━━━━━━━━━━━
@@ -200,90 +200,90 @@ discord 6 · infra 1 · meta-dev 1 · 🖥️ 2 rig → [list](<https://dash.exa
 ✍️ **Needs you** (5)
 ———————————
 ✍️ Pick the board order · 18m · [Chat](<https://discord.com/channels/1000000000000000000/1300000000000000001/2200000000000000001>)
-✍️ [Open question card](<https://dash.example/firstmate/?item=need-open>) · 30m · [Chat](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000006>)
+✍️ [Open question card](<https://dash.example/chief/?item=need-open>) · 30m · [Chat](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000006>)
 [em][em]↳ 👉 1. Answer the question in the menu
-✍️ [need-trade](<https://dash.example/firstmate/?item=need-trade>) · 40m · [Chat](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000007>)
+✍️ [need-trade](<https://dash.example/chief/?item=need-trade>) · 40m · [Chat](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000007>)
 [em][em]↳ 👉 1. Open the card and do the step it names.
-✍️ [Approve the restart](<https://dash.example/firstmate/?item=need-wait>) · 50m · [Chat](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000004>)
+✍️ [Approve the restart](<https://dash.example/chief/?item=need-wait>) · 50m · [Chat](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000004>)
 [em][em]↳ 👉 1. Tap Approve on the restart message…
-✍️ [Pick the data route](<https://dash.example/firstmate/?item=need-root>) · 1h 10m · [Chat](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000005>)
+✍️ [Pick the data route](<https://dash.example/chief/?item=need-root>) · 1h 10m · [Chat](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000005>)
 [em][em]↳ 👉 1. Pick one route in the menu
 [em][em]↳ 🔓 unblocks 1 card
 [zwsp]
 ━━━━━━━━━━━━━━━━━━━━
 📋 **Master queue** · updated <t:1794582000:t>
-🗂️ [Dashboard](<https://dash.example/firstmate/>)
+🗂️ [Dashboard](<https://dash.example/chief/>)
 ━━━━━━━━━━━━━━━━━━━━
 
 ===== full board (blocked expanded), message 1 of 7 =====
 ━━━━━━━━━━━━━━━━━━━━
 📋 **Master queue** · updated <t:1794582000:t>
-🗂️ [Dashboard](<https://dash.example/firstmate/>)
+🗂️ [Dashboard](<https://dash.example/chief/>)
 ━━━━━━━━━━━━━━━━━━━━
 ⏸️ **Paused**: Rig maintenance (since 10m). Running jobs were interrupted; background and saved jobs wait; your messages still run. Tap ▶️ Resume or use /resume-work.
 🔕 **Owner alerts paused** until <t:1794585600:t> (1h left) · Meeting · `/alerts resume` ends it
 [zwsp]
 ⏳ **Queued** (4)
 ———————————
-discord 2 · meta-dev 1 · other 1 → [list](<https://dash.example/firstmate/?tab=running>)
+discord 2 · meta-dev 1 · other 1 → [list](<https://dash.example/chief/?tab=running>)
 
 ===== full board (blocked expanded), message 2 of 7 =====
 [cont]⏸️ **Paused** (1)
 ———————————
-discord 1 → [list](<https://dash.example/firstmate/?tab=running>)
+discord 1 → [list](<https://dash.example/chief/?tab=running>)
 
 ===== full board (blocked expanded), message 3 of 7 =====
 [cont]✅ 🔧 🔍 **Needs Check**
 ———————————
-discord 1 · meta-dev 1 → [list](<https://dash.example/firstmate/?tab=running>)
+discord 1 · meta-dev 1 → [list](<https://dash.example/chief/?tab=running>)
 
 ===== full board (blocked expanded), message 4 of 7 =====
 [cont][zwsp]
 📊 **Stats**
 ———————————
-🤖 **Bots:** 14 running · ⚠️ 6 down (🩹✍️⛔🔧 [1 healing · 1 needs you · 1 blocked · 2 needs a check](<https://dash.example/firstmate/?tag=unit-down>) · 1 without a card) → [list](<https://dash.example/firstmate/?tab=services&kind=bot>)
-⏰ **Scheduled jobs:** 9 → [list](<https://dash.example/firstmate/?tab=services&kind=timer>)
-🏁 **Finished, last 12 h:** 5 (⚠️ 2 failed or stopped) → [list](<https://dash.example/firstmate/?tab=done>)
-🤖 **Autogrind:** 2 today → [list](<https://dash.example/firstmate/?tab=all&by=autogrind>)
+🤖 **Bots:** 14 running · ⚠️ 6 down (🩹✍️⛔🔧 [1 healing · 1 needs you · 1 blocked · 2 needs a check](<https://dash.example/chief/?tag=unit-down>) · 1 without a card) → [list](<https://dash.example/chief/?tab=services&kind=bot>)
+⏰ **Scheduled jobs:** 9 → [list](<https://dash.example/chief/?tab=services&kind=timer>)
+🏁 **Finished, last 12 h:** 5 (⚠️ 2 failed or stopped) → [list](<https://dash.example/chief/?tab=done>)
+🤖 **Autogrind:** 2 today → [list](<https://dash.example/chief/?tab=all&by=autogrind>)
 [zwsp]
 ⛔ **Blocked** (12)
 ———————————
-⛔ [Data route import](<https://dash.example/firstmate/?item=need-child>) · 0m
+⛔ [Data route import](<https://dash.example/chief/?item=need-child>) · 0m
 [em][em]↳ 🧭 meta-dev stack
-[em][em]↳ ⏳ [need-root](<https://dash.example/firstmate/?item=need-root>)
-⛔ [Gate rerun](<https://dash.example/firstmate/?item=blk-ci2>) · 37m
+[em][em]↳ ⏳ [need-root](<https://dash.example/chief/?item=need-root>)
+⛔ [Gate rerun](<https://dash.example/chief/?item=blk-ci2>) · 37m
 [em][em]↳ 🧭 meta-dev stack
-[em][em]↳ ⏳ [blk-ci](<https://dash.example/firstmate/?item=blk-ci>)
-⛔ [Public repo sync](<https://dash.example/firstmate/?item=blk-pr>) · 50m
+[em][em]↳ ⏳ [blk-ci](<https://dash.example/chief/?item=blk-ci>)
+⛔ [Public repo sync](<https://dash.example/chief/?item=blk-pr>) · 50m
 [em][em]↳ 🧭 meta-dev stack
 [em][em]↳ 🔀 [PR](<https://github.com/acme/omp-discord-bot/pull/42>)
-⛔ [Mirror push](<https://dash.example/firstmate/?item=blk-pr2>) · 52m
+⛔ [Mirror push](<https://dash.example/chief/?item=blk-pr2>) · 52m
 [em][em]↳ 🧭 meta-dev stack
 [em][em]↳ 🔀 PR
-⛔ [Voice reconnect](<https://dash.example/firstmate/?item=blk-deploy>) · 1h 5m
+⛔ [Voice reconnect](<https://dash.example/chief/?item=blk-deploy>) · 1h 5m
 [em][em]↳ 🧭 <#1200000000000000001>
-[em][em]↳ 🚀 [deploy](<https://dash.example/firstmate/?item=blk-deploy&why=1&receipt=blk-deploy.json>)
-⛔ [Archive near limit](<https://dash.example/firstmate/?item=blk-plain>) · 1h 20m
+[em][em]↳ 🚀 [deploy](<https://dash.example/chief/?item=blk-deploy&why=1&receipt=blk-deploy.json>)
+⛔ [Archive near limit](<https://dash.example/chief/?item=blk-plain>) · 1h 20m
 [em][em]↳ 🧭 meta-dev stack
-[em][em]↳ ⛔ [blocked](<https://dash.example/firstmate/?item=blk-plain&why=1&receipt=blk-plain.json>)
-⛔ [Answer moves card](<https://dash.example/firstmate/?item=blk-dep>) · 1h 30m
+[em][em]↳ ⛔ [blocked](<https://dash.example/chief/?item=blk-plain&why=1&receipt=blk-plain.json>)
+⛔ [Answer moves card](<https://dash.example/chief/?item=blk-dep>) · 1h 30m
 [em][em]↳ 🧭 <#1200000000000000001>
-[em][em]↳ ⏳ [run-chan](<https://dash.example/firstmate/?item=run-chan>)
+[em][em]↳ ⏳ [run-chan](<https://dash.example/chief/?item=run-chan>)
+⛔ [Two open blockers](<https://dash.example/chief/?item=blk-two>) · 1h 35m
+[em][em]↳ 🧭 meta-dev stack
+[em][em]↳ ⏳ [long-blocker-…](<https://dash.example/chief/?item=long-blocker-card-id-1>) +1
 
 ===== full board (blocked expanded), message 5 of 7 =====
-[cont]⛔ [Two open blockers](<https://dash.example/firstmate/?item=blk-two>) · 1h 35m
-[em][em]↳ 🧭 meta-dev stack
-[em][em]↳ ⏳ [long-blocker-…](<https://dash.example/firstmate/?item=long-blocker-card-id-1>) +1
-⛔ [One menu per card](<https://dash.example/firstmate/?item=blk-q>) · 1h 40m
+[cont]⛔ [One menu per card](<https://dash.example/chief/?item=blk-q>) · 1h 40m
 [em][em]↳ 🧭 meta-dev stack
 [em][em]↳ 🙋 [you](<https://discord.com/channels/1000000000000000000/1300000000000000002/2000000000000000002>)
-⛔ [Sidebar cleanup](<https://dash.example/firstmate/?item=blk-parked>) · 1h 50m
+⛔ [Sidebar cleanup](<https://dash.example/chief/?item=blk-parked>) · 1h 50m
 [em][em]↳ 🧭 meta-dev stack
 [em][em]↳ 🗃️ parked
-⛔ [Blocked 13 h ago](<https://dash.example/firstmate/?item=blk-old>) · 13h 0m
+⛔ [Blocked 13 h ago](<https://dash.example/chief/?item=blk-old>) · 13h 0m
 [em][em]↳ 🧭 meta-dev stack
-[em][em]↳ ⛔ [blocked](<https://dash.example/firstmate/?item=blk-old&why=1&receipt=blk-old.json>)
-⛔ [Restart gate flake](<https://dash.example/firstmate/?item=blk-ci>) · 35m
+[em][em]↳ ⛔ [blocked](<https://dash.example/chief/?item=blk-old&why=1&receipt=blk-old.json>)
+⛔ [Restart gate flake](<https://dash.example/chief/?item=blk-ci>) · 35m
 [em][em]↳ 🧭 <#1200000000000000001>
 [em][em]↳ ⏳ [CI](<https://gitlab.example/p/-/pipelines/9>)
 [em][em]↳ ⛓️ Blocks 1
@@ -291,7 +291,7 @@ discord 1 · meta-dev 1 → [list](<https://dash.example/firstmate/?tab=running>
 ===== full board (blocked expanded), message 6 of 7 =====
 [cont]<a:spin_gear:1> **Running** (8)
 ———————————
-discord 6 · infra 1 · meta-dev 1 · 🖥️ 2 rig → [list](<https://dash.example/firstmate/?tab=running>)
+discord 6 · infra 1 · meta-dev 1 · 🖥️ 2 rig → [list](<https://dash.example/chief/?tab=running>)
 
 ===== full board (blocked expanded), message 7 of 7 =====
 [cont]━━━━━━━━━━━━━━━━━━━━
@@ -299,37 +299,37 @@ discord 6 · infra 1 · meta-dev 1 · 🖥️ 2 rig → [list](<https://dash.exa
 ✍️ **Needs you** (5)
 ———————————
 ✍️ Pick the board order · 18m · [Chat](<https://discord.com/channels/1000000000000000000/1300000000000000001/2200000000000000001>)
-✍️ [Open question card](<https://dash.example/firstmate/?item=need-open>) · 30m · [Chat](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000006>)
+✍️ [Open question card](<https://dash.example/chief/?item=need-open>) · 30m · [Chat](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000006>)
 [em][em]↳ 👉 1. Answer the question in the menu
-✍️ [need-trade](<https://dash.example/firstmate/?item=need-trade>) · 40m · [Chat](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000007>)
+✍️ [need-trade](<https://dash.example/chief/?item=need-trade>) · 40m · [Chat](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000007>)
 [em][em]↳ 👉 1. Open the card and do the step it names.
-✍️ [Approve the restart](<https://dash.example/firstmate/?item=need-wait>) · 50m · [Chat](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000004>)
+✍️ [Approve the restart](<https://dash.example/chief/?item=need-wait>) · 50m · [Chat](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000004>)
 [em][em]↳ 👉 1. Tap Approve on the restart message…
-✍️ [Pick the data route](<https://dash.example/firstmate/?item=need-root>) · 1h 10m · [Chat](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000005>)
+✍️ [Pick the data route](<https://dash.example/chief/?item=need-root>) · 1h 10m · [Chat](<https://discord.com/channels/1000000000000000000/1100000000000000000/2000000000000000005>)
 [em][em]↳ 👉 1. Pick one route in the menu
 [em][em]↳ 🔓 unblocks 1 card
 [zwsp]
 ━━━━━━━━━━━━━━━━━━━━
 📋 **Master queue** · updated <t:1794582000:t>
-🗂️ [Dashboard](<https://dash.example/firstmate/>)
+🗂️ [Dashboard](<https://dash.example/chief/>)
 ━━━━━━━━━━━━━━━━━━━━
 
 ===== empty board, message 1 of 1 =====
 ━━━━━━━━━━━━━━━━━━━━
 📋 **Master queue** · updated <t:1794582000:t>
-🗂️ [Dashboard](<https://dash.example/firstmate/>)
+🗂️ [Dashboard](<https://dash.example/chief/>)
 ━━━━━━━━━━━━━━━━━━━━
 ———————————
 ✅ No jobs queued, running or finished in the last 12 h.
 ━━━━━━━━━━━━━━━━━━━━
 📋 **Master queue** · updated <t:1794582000:t>
-🗂️ [Dashboard](<https://dash.example/firstmate/>)
+🗂️ [Dashboard](<https://dash.example/chief/>)
 ━━━━━━━━━━━━━━━━━━━━
 
 ===== empty board with notice and autogrind, message 1 of 1 =====
 ━━━━━━━━━━━━━━━━━━━━
 📋 **Master queue** · updated <t:1794582000:t>
-🗂️ [Dashboard](<https://dash.example/firstmate/>)
+🗂️ [Dashboard](<https://dash.example/chief/>)
 ━━━━━━━━━━━━━━━━━━━━
 ⏸️ **Paused**: Rig maintenance (since 10m). Running jobs were interrupted; background and saved jobs wait; your messages still run. Tap ▶️ Resume or use /resume-work.
 🔕 **Owner alerts paused** until <t:1794585600:t> (1h left) · Meeting · `/alerts resume` ends it
@@ -337,7 +337,7 @@ discord 6 · infra 1 · meta-dev 1 · 🖥️ 2 rig → [list](<https://dash.exa
 ✅ No jobs queued, running or finished in the last 12 h.
 ━━━━━━━━━━━━━━━━━━━━
 📋 **Master queue** · updated <t:1794582000:t>
-🗂️ [Dashboard](<https://dash.example/firstmate/>)
+🗂️ [Dashboard](<https://dash.example/chief/>)
 ━━━━━━━━━━━━━━━━━━━━
 
 ===== edge board (no dashboard, deleted channels, no bots counts), message 1 of 3 =====
@@ -364,8 +364,8 @@ discord 1 · other 1 · 🖥️ 1 rig
 ━━━━━━━━━━━━━━━━━━━━
 
 ===== single lines =====
-autogrind off, none today: 🤖 **Autogrind:** 0 today · ⏸️ off → [list](<https://dash.example/firstmate/?tab=all&by=autogrind>)
-autogrind 8 today: 🤖 **Autogrind:** 8 today → [list](<https://dash.example/firstmate/?tab=all&by=autogrind>)
+autogrind off, none today: 🤖 **Autogrind:** 0 today · ⏸️ off → [list](<https://dash.example/chief/?tab=all&by=autogrind>)
+autogrind 8 today: 🤖 **Autogrind:** 8 today → [list](<https://dash.example/chief/?tab=all&by=autogrind>)
 autogrind, no dashboard: 🤖 **Autogrind:** 1 today
 bots, no counts file: 3 linked to cards
 bots, nothing down: 5 running · 2 scheduled

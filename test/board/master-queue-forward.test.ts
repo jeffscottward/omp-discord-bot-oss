@@ -10,11 +10,11 @@ import {
   type MasterQueueForwardConfig,
   type MasterQueueForwardDeps,
 } from "../../src/board/master-queue-forward.ts";
-import { canRouteFirstmateMessage } from "../../src/router/router.ts";
+import { canRouteChiefMessage } from "../../src/router/router.ts";
 
 const CFG = {
   masterQueueChannelId: "mq-chan-1",
-  firstmateChannelId: "fm-chan-1",
+  chiefChannelId: "mc-chan-1",
   ownerId: "owner-1",
 } satisfies MasterQueueForwardConfig;
 
@@ -50,20 +50,20 @@ function makeDeps(
   deps: MasterQueueForwardDeps;
   sent: Array<{ content: string; files?: { attachment: string; name: string }[] }>;
   movedReplies: string[];
-  routed: Array<{ movedMsg: ForwardTargetMessage; input: Parameters<MasterQueueForwardDeps["routeToFirstmate"]>[1] }>;
+  routed: Array<{ movedMsg: ForwardTargetMessage; input: Parameters<MasterQueueForwardDeps["routeToChief"]>[1] }>;
   ibkrCalls: string[];
   logs: string[];
 } {
   const sent: Array<{ content: string; files?: { attachment: string; name: string }[] }> = [];
   const movedReplies: string[] = [];
-  const routed: Array<{ movedMsg: ForwardTargetMessage; input: Parameters<MasterQueueForwardDeps["routeToFirstmate"]>[1] }> = [];
+  const routed: Array<{ movedMsg: ForwardTargetMessage; input: Parameters<MasterQueueForwardDeps["routeToChief"]>[1] }> = [];
   const ibkrCalls: string[] = [];
   const logs: string[] = [];
 
   const deps: MasterQueueForwardDeps = {
-    getFirstmateChannel: async () => ({
+    getChiefChannel: async () => ({
       send: async (payload) => {
-        order.push("fm-send");
+        order.push("mc-send");
         sent.push(payload);
         const repostedAttachments: ForwardAttachment[] = (payload.files ?? []).map((f, idx) => ({
           name: f.name,
@@ -71,13 +71,13 @@ function makeDeps(
           contentType: f.name.endsWith(".ogg") ? "audio/ogg" : "image/png",
         }));
         return {
-          id: `fm-msg-${sent.length}`,
-          channelId: CFG.firstmateChannelId,
-          url: `https://discord.com/channels/g/${CFG.firstmateChannelId}/fm-msg-${sent.length}`,
+          id: `mc-msg-${sent.length}`,
+          channelId: CFG.chiefChannelId,
+          url: `https://discord.com/channels/g/${CFG.chiefChannelId}/mc-msg-${sent.length}`,
           attachments: repostedAttachments,
           reply: async (p) => {
             movedReplies.push(p.content);
-            order.push("fm-reply");
+            order.push("mc-reply");
           },
         };
       },
@@ -90,7 +90,7 @@ function makeDeps(
       order.push("ibkr-yield");
     },
     resolveTagReply: () => undefined,
-    routeToFirstmate: async (movedMsg, input) => {
+    routeToChief: async (movedMsg, input) => {
       order.push("route");
       routed.push({ movedMsg, input });
     },
@@ -132,7 +132,7 @@ describe("shouldForwardMasterQueueMessage", () => {
     ).toBe(false);
     expect(
       shouldForwardMasterQueueMessage(
-        { channelId: CFG.firstmateChannelId, author: { id: CFG.ownerId, bot: false }, webhookId: null },
+        { channelId: CFG.chiefChannelId, author: { id: CFG.ownerId, bot: false }, webhookId: null },
         CFG,
       ),
     ).toBe(false);
@@ -141,21 +141,21 @@ describe("shouldForwardMasterQueueMessage", () => {
   test("guards against same-channel loop or empty channel ids", () => {
     expect(
       shouldForwardMasterQueueMessage(
-        { channelId: "fm-chan-1", author: { id: CFG.ownerId, bot: false }, webhookId: null },
-        { masterQueueChannelId: "fm-chan-1", firstmateChannelId: "fm-chan-1", ownerId: CFG.ownerId },
+        { channelId: "mc-chan-1", author: { id: CFG.ownerId, bot: false }, webhookId: null },
+        { masterQueueChannelId: "mc-chan-1", chiefChannelId: "mc-chan-1", ownerId: CFG.ownerId },
       ),
     ).toBe(false);
     expect(
       shouldForwardMasterQueueMessage(
         { channelId: "", author: { id: CFG.ownerId, bot: false }, webhookId: null },
-        { masterQueueChannelId: "", firstmateChannelId: "fm-chan-1", ownerId: CFG.ownerId },
+        { masterQueueChannelId: "", chiefChannelId: "mc-chan-1", ownerId: CFG.ownerId },
       ),
     ).toBe(false);
   });
 });
 
 describe("forwardMasterQueueMessage", () => {
-  test("moves owner text message to FIRSTMATE, deletes original after repost, and routes normally", async () => {
+  test("moves owner text message to Chief, deletes original after repost, and routes normally", async () => {
     const { msg, calls } = makeSource({ content: "deploy the dashboard fix" });
     const { deps, sent, routed } = makeDeps(calls.order);
 
@@ -163,16 +163,16 @@ describe("forwardMasterQueueMessage", () => {
 
     expect(res).toEqual({
       handled: true,
-      movedMessageId: "fm-msg-1",
+      movedMessageId: "mc-msg-1",
       deletedOriginal: true,
-      routed: "firstmate",
+      routed: "chief",
     });
     expect(sent).toHaveLength(1);
     expect(sent[0]!.content).toBe(`↪️ Moved from <#${CFG.masterQueueChannelId}>:\ndeploy the dashboard fix`);
     expect(calls.deleted).toBe(1);
-    expect(calls.order).toEqual(["fm-send", "delete", "route"]);
+    expect(calls.order).toEqual(["mc-send", "delete", "route"]);
     expect(routed).toHaveLength(1);
-    expect(routed[0]!.movedMsg.channelId).toBe(CFG.firstmateChannelId);
+    expect(routed[0]!.movedMsg.channelId).toBe(CFG.chiefChannelId);
     expect(routed[0]!.input).toEqual({
       authorId: CFG.ownerId,
       text: "deploy the dashboard fix",
@@ -182,7 +182,7 @@ describe("forwardMasterQueueMessage", () => {
     });
   });
 
-  test("preserves non-voice attachments and passes reposted URLs to FIRSTMATE router", async () => {
+  test("preserves non-voice attachments and passes reposted URLs to Chief router", async () => {
     const { msg, calls } = makeSource({
       content: "look at this screenshot",
       attachments: [{ name: "shot.png", url: "https://cdn.discord.test/orig/shot.png", contentType: "image/png" }],
@@ -199,7 +199,7 @@ describe("forwardMasterQueueMessage", () => {
     ]);
   });
 
-  test("transcribes voice note attachment, reposts to FIRSTMATE, and routes transcript", async () => {
+  test("transcribes voice note attachment, reposts to Chief, and routes transcript", async () => {
     const { msg, calls } = makeSource({
       content: "",
       attachments: [{ name: "voice-message.ogg", url: "https://cdn.discord.test/orig/voice-message.ogg", contentType: "audio/ogg" }],
@@ -210,7 +210,7 @@ describe("forwardMasterQueueMessage", () => {
 
     const res = await forwardMasterQueueMessage(msg, CFG, deps);
 
-    expect(res.routed).toBe("firstmate");
+    expect(res.routed).toBe("chief");
     expect(sent[0]!.content).toContain("🎙️ please check the nightly build");
     expect(sent[0]!.files).toEqual([
       { attachment: "https://cdn.discord.test/orig/voice-message.ogg", name: "voice-message.ogg" },
@@ -241,7 +241,7 @@ describe("forwardMasterQueueMessage", () => {
   test("does NOT delete original message when repost fails and surfaces error", async () => {
     const { msg, calls } = makeSource({ content: "important note" });
     const { deps, routed } = makeDeps(calls.order, {
-      getFirstmateChannel: async () => ({
+      getChiefChannel: async () => ({
         send: async () => {
           throw new Error("Missing Permissions");
         },
@@ -259,7 +259,7 @@ describe("forwardMasterQueueMessage", () => {
     expect(routed).toHaveLength(0);
   });
 
-  test("triggers ibkrYield and handles tagAsk replies in FIRSTMATE", async () => {
+  test("triggers ibkrYield and handles tagAsk replies in Chief", async () => {
     const { msg, calls } = makeSource({ content: "show tag ibkr" });
     const { deps, ibkrCalls, movedReplies, routed } = makeDeps(calls.order, {
       resolveTagReply: () => "🏷️ 2 cards tagged ibkr",
@@ -287,10 +287,10 @@ describe("forwardMasterQueueMessage", () => {
     expect(routed[0]!.input.text).toBe(longText);
   });
 
-  test("surfaces error on moved FIRSTMATE message when routeToFirstmate throws", async () => {
+  test("surfaces error on moved Chief message when routeToChief throws", async () => {
     const { msg, calls } = makeSource({ content: "run the deploy" });
     const { deps, movedReplies } = makeDeps(calls.order, {
-      routeToFirstmate: async () => {
+      routeToChief: async () => {
         throw new Error("router boom");
       },
     });
@@ -299,7 +299,7 @@ describe("forwardMasterQueueMessage", () => {
 
     expect(res).toEqual({
       handled: true,
-      movedMessageId: "fm-msg-1",
+      movedMessageId: "mc-msg-1",
       deletedOriginal: true,
       routed: "none",
       error: "router boom",
@@ -307,9 +307,9 @@ describe("forwardMasterQueueMessage", () => {
     expect(movedReplies[0]).toContain("hit an error handling it: router boom");
   });
 
-  test("canRouteFirstmateMessage allows fromMasterQueue turns into stack router", () => {
+  test("canRouteChiefMessage allows fromMasterQueue turns into stack router", () => {
     expect(
-      canRouteFirstmateMessage({
+      canRouteChiefMessage({
         enabled: true,
         isGuildText: true,
         asOwner: { fromMasterQueue: true },
@@ -317,7 +317,7 @@ describe("forwardMasterQueueMessage", () => {
       }),
     ).toBe(true);
     expect(
-      canRouteFirstmateMessage({
+      canRouteChiefMessage({
         enabled: true,
         isGuildText: true,
         asOwner: { fromMasterQueue: true, restored: true },
@@ -326,19 +326,19 @@ describe("forwardMasterQueueMessage", () => {
     ).toBe(false);
   });
 
-  test("resolveForwardSourceChannelIds deduplicates, skips empty strings, and excludes FIRSTMATE", () => {
+  test("resolveForwardSourceChannelIds deduplicates, skips empty strings, and excludes Chief", () => {
     expect(
       resolveForwardSourceChannelIds({
         masterQueueChannelId: "mq-chan-1",
-        sourceChannelIds: ["mq-chan-1", "fj-chan-1", "usage-chan-1", "", "fm-chan-1"],
-        firstmateChannelId: "fm-chan-1",
+        sourceChannelIds: ["mq-chan-1", "fj-chan-1", "usage-chan-1", "", "mc-chan-1"],
+        chiefChannelId: "mc-chan-1",
         ownerId: "owner-1",
       }),
     ).toEqual(["mq-chan-1", "fj-chan-1", "usage-chan-1"]);
     expect(
       resolveForwardSourceChannelIds({
         sourceChannelIds: ["fj-chan-1", "usage-chan-1"],
-        firstmateChannelId: "",
+        chiefChannelId: "",
         ownerId: "owner-1",
       }),
     ).toEqual([]);
@@ -347,7 +347,7 @@ describe("forwardMasterQueueMessage", () => {
   test("forwards owner messages from finished-jobs and usage channels with accurate source mentions", async () => {
     const multiCfg: MasterQueueForwardConfig = {
       sourceChannelIds: ["mq-chan-1", "fj-chan-1", "usage-chan-1"],
-      firstmateChannelId: CFG.firstmateChannelId,
+      chiefChannelId: CFG.chiefChannelId,
       ownerId: CFG.ownerId,
     };
 
@@ -364,13 +364,13 @@ describe("forwardMasterQueueMessage", () => {
 
       expect(res).toEqual({
         handled: true,
-        movedMessageId: "fm-msg-1",
+        movedMessageId: "mc-msg-1",
         deletedOriginal: true,
-        routed: "firstmate",
+        routed: "chief",
       });
       expect(sent[0]!.content).toBe(`↪️ Moved from <#${channelId}>:\n${text}`);
       expect(calls.deleted).toBe(1);
-      expect(calls.order).toEqual(["fm-send", "delete", "route"]);
+      expect(calls.order).toEqual(["mc-send", "delete", "route"]);
       expect(routed[0]!.input).toMatchObject({
         authorId: CFG.ownerId,
         text,
@@ -380,10 +380,10 @@ describe("forwardMasterQueueMessage", () => {
     }
   });
 
-  test("rejects bot, webhook, non-owner, and FIRSTMATE messages when using sourceChannelIds", () => {
+  test("rejects bot, webhook, non-owner, and Chief messages when using sourceChannelIds", () => {
     const multiCfg: MasterQueueForwardConfig = {
-      sourceChannelIds: ["mq-chan-1", "fj-chan-1", "usage-chan-1", "fm-chan-1", ""],
-      firstmateChannelId: "fm-chan-1",
+      sourceChannelIds: ["mq-chan-1", "fj-chan-1", "usage-chan-1", "mc-chan-1", ""],
+      chiefChannelId: "mc-chan-1",
       ownerId: "owner-1",
     };
     for (const channelId of ["fj-chan-1", "usage-chan-1"]) {
@@ -398,14 +398,14 @@ describe("forwardMasterQueueMessage", () => {
       ).toBe(false);
     }
     expect(
-      shouldForwardMasterQueueMessage({ channelId: "fm-chan-1", author: { id: "owner-1", bot: false }, webhookId: null }, multiCfg),
+      shouldForwardMasterQueueMessage({ channelId: "mc-chan-1", author: { id: "owner-1", bot: false }, webhookId: null }, multiCfg),
     ).toBe(false);
     expect(
       shouldForwardMasterQueueMessage({ channelId: "other-chan", author: { id: "owner-1", bot: false }, webhookId: null }, multiCfg),
     ).toBe(false);
   });
 
-  test("invokes onForwarded with original source metadata before tag-reply or FIRSTMATE routing and isolates errors", async () => {
+  test("invokes onForwarded with original source metadata before tag-reply or Chief routing and isolates errors", async () => {
     const { msg, calls } = makeSource({ channelId: "mq-chan-1", content: "show tag trading" });
     const { deps } = makeDeps(calls.order);
     const events: unknown[] = [];
@@ -417,7 +417,7 @@ describe("forwardMasterQueueMessage", () => {
     const res = await forwardMasterQueueMessage(msg, CFG, deps);
     expect(res).toEqual({
       handled: true,
-      movedMessageId: "fm-msg-1",
+      movedMessageId: "mc-msg-1",
       deletedOriginal: true,
       routed: "tag",
     });
@@ -438,7 +438,7 @@ describe("forwardMasterQueueMessage", () => {
       throw new Error("disk full");
     };
     const res2 = await forwardMasterQueueMessage(msg2, CFG, deps2);
-    expect(res2.routed).toBe("firstmate");
+    expect(res2.routed).toBe("chief");
     expect(routed2.length).toBe(1);
     expect(logs2.some((l) => l.includes("onForwarded") && l.includes("disk full"))).toBe(true);
   });

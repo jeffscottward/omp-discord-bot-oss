@@ -1,0 +1,1 @@
+../../scripts/mc_release_store.py

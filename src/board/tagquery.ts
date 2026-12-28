@@ -4,7 +4,7 @@ import { ITEMS_FILE } from "./queued.ts";
 /**
  * "show tag X" (card fm-card-tags, owner 2026-11-05): the owner asks for every card with a theme tag; the bot answers
  * at once from items.json (no Claude turn) with a card list and a dashboard link filtered by that tag (`?tag=`).
- * Cards keep theme tags in `tags` (fm tag <id> +x -y).
+ * Cards keep theme tags in `tags` (mc tag <id> +x -y).
  */
 const ASK = /^\s*(?:show|list|find)\s+(?:me\s+)?(?:(?:the|all)\s+)?(?:cards?\s+)?(?:with\s+)?(?:the\s+)?tag(?:ged)?(?:\s*[:=]\s*|\s+)#?([a-z0-9][a-z0-9_-]*(?:\s[a-z0-9][a-z0-9_-]*)?)(?:\s+cards?)?\s*[.?!]?\s*$/i;
 

@@ -17,7 +17,7 @@ import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { DEFAULT_AUTH_DROPS_CHANNEL_ID, DEFAULT_TRADING_ALERTS_CHANNEL_ID } from "../config.ts";
 import { isPooledProvider, parseModelSpec, readOmpAdvisorConfig, type OmpAdvisorConfig } from "../core/model-resolver.ts";
-import { FM_BIN, ITEMS_FILE } from "../board/queued.ts";
+import { MC_BIN, ITEMS_FILE } from "../board/queued.ts";
 import { redact } from "../security/redact.ts";
 import { cardsForPane, type RunJob, type StopCard } from "../mirror/stopsync.ts";
 
@@ -34,8 +34,8 @@ export const SHADOW_BY = "answer-shadow";
 export const SHADOW_NUDGE_PREFIX = "[Answer-shadow check]";
 export const SHADOW_ADVISOR_PREFIX = "[Answer-shadow advisor re-ask]";
 export const MAX_ADVISOR_EXCERPT_CHARS = 600;
-/** `kit/bin/fm` exit code for a refused compare-and-set (`--from`). */
-const FM_MOVED_EXIT = 3;
+/** `kit/bin/mc` exit code for a refused compare-and-set (`--from`). */
+const MC_MOVED_EXIT = 3;
 
 export const SHADOW_VERDICTS = ["answered", "partial", "unrelated", "ambiguous"] as const;
 export type ShadowVerdict = (typeof SHADOW_VERDICTS)[number];
@@ -499,7 +499,7 @@ export function formatShadowLine(result: ShadowResult): string {
   return `🙋 JEV: ${result.verdict} (${fmtConfidence(result.confidence)})`;
 }
 
-/** Compact card receipt/status line for FIRSTMATE tracking: `shadow: unrelated 0.8, nudged once`. */
+/** Compact card receipt/status line for Chief tracking: `shadow: unrelated 0.8, nudged once`. */
 export function formatShadowCardNote(result: ShadowResult, outcome: ShadowCardOutcome): string {
   return `shadow: ${result.verdict} ${fmtConfidence(result.confidence)}, ${outcome}`;
 }
@@ -661,8 +661,8 @@ export interface RecordShadowCardOpts {
   markNeedsCheck?: boolean;
   itemsFile?: string;
   runningFile?: string;
-  fmBin?: string;
-  execFm?: (bin: string, args: string[], env: Record<string, string | undefined>) => Promise<void>;
+  mcBin?: string;
+  execMc?: (bin: string, args: string[], env: Record<string, string | undefined>) => Promise<void>;
   log?: (s: string) => void;
 }
 
@@ -677,7 +677,7 @@ export function resolveShadowCardIds(opts: {
   runningFile?: string;
 }): { ids: string[]; statusById: Map<string, string> } {
   const itemsFile = opts.itemsFile ?? ITEMS_FILE;
-  const runningFile = opts.runningFile ?? process.env.OMP_FM_RUNNING ?? join(dirname(itemsFile), "running.json");
+  const runningFile = opts.runningFile ?? process.env.OMP_MC_RUNNING ?? join(dirname(itemsFile), "running.json");
   const statusById = new Map<string, string>();
   let cards: CardRow[] = [];
   try {
@@ -717,37 +717,37 @@ function exitCodeOf(e: unknown): number | undefined {
 }
 
 /**
- * Write the compact shadow status line to the matching unfinished card(s) via `fm status` (always on miss),
+ * Write the compact shadow status line to the matching unfinished card(s) via `mc status` (always on miss),
  * and optionally move the card to `partial "needs check · <note>"` when the run already ended.
  * Uses `--from` CAS protection and never overwrites `waiting`, `open`, `done`, or `blocked` cards; never throws.
  */
 export async function recordShadowCard(opts: RecordShadowCardOpts): Promise<string[]> {
   const log = opts.log ?? (() => {});
-  const fmBin = opts.fmBin ?? FM_BIN;
+  const mcBin = opts.mcBin ?? MC_BIN;
   const { ids, statusById } = resolveShadowCardIds(opts);
   if (!ids.length) return [];
-  const execFm =
-    opts.execFm ??
+  const execMc =
+    opts.execMc ??
     (async (bin: string, args: string[], env: Record<string, string | undefined>) => {
       await execFileAsync(bin, args, { env, timeout: 10_000 });
     });
-  const { FM_AUTO: _auto, ...base } = process.env;
-  const env = { ...base, FM_BY: SHADOW_BY };
+  const { MC_AUTO: _auto, ...base } = process.env;
+  const env = { ...base, MC_BY: SHADOW_BY };
   const touched: string[] = [];
   for (const id of ids) {
     try {
-      await execFm(fmBin, ["status", id, opts.note], env);
+      await execMc(mcBin, ["status", id, opts.note], env);
       const curStatus = statusById.get(id);
       if (opts.markNeedsCheck && curStatus && !(curStatus in PROTECTED_CARD_STATUSES)) {
         try {
-          await execFm(fmBin, ["set", id, "partial", "--from", CAS_FROM_STATUSES, `needs check · ${opts.note}`], env);
+          await execMc(mcBin, ["set", id, "partial", "--from", CAS_FROM_STATUSES, `needs check · ${opts.note}`], env);
         } catch (setErr) {
-          if (exitCodeOf(setErr) !== FM_MOVED_EXIT) throw setErr;
+          if (exitCodeOf(setErr) !== MC_MOVED_EXIT) throw setErr;
         }
       }
       touched.push(id);
     } catch (e) {
-      log(`answer-shadow: fm update ${id} failed: ${errMsg(e).slice(0, 160)}`);
+      log(`answer-shadow: mc update ${id} failed: ${errMsg(e).slice(0, 160)}`);
     }
   }
   return touched;

@@ -4,8 +4,8 @@
 
 ## Summary
 
-- **Source modules:** 238
-- **Internal dependency edges:** 699
+- **Source modules:** 241
+- **Internal dependency edges:** 716
 - **Circular dependency SCCs:** 0
 - **Files > 500 lines:** 50
 
@@ -13,22 +13,22 @@
 
 | Cluster | Modules | Total Lines |
 |---|---:|---:|
-| `src` | 5 | 10773 |
-| `src/ask` | 24 | 7363 |
-| `src/board` | 26 | 9866 |
-| `src/channels` | 13 | 3528 |
-| `src/core` | 6 | 4123 |
+| `src` | 5 | 10727 |
+| `src/ask` | 24 | 7766 |
+| `src/board` | 26 | 9984 |
+| `src/channels` | 13 | 3533 |
+| `src/core` | 8 | 4163 |
 | `src/format` | 19 | 5477 |
 | `src/jobs` | 25 | 8016 |
 | `src/machines` | 9 | 4493 |
-| `src/main` | 11 | 2836 |
-| `src/mirror` | 12 | 3583 |
+| `src/main` | 12 | 2937 |
+| `src/mirror` | 12 | 3619 |
 | `src/ops` | 16 | 4465 |
 | `src/pfeed` | 10 | 1732 |
 | `src/providers` | 15 | 2792 |
-| `src/router` | 11 | 3731 |
+| `src/router` | 11 | 3736 |
 | `src/runtime` | 5 | 2051 |
-| `src/security` | 12 | 2620 |
+| `src/security` | 12 | 2625 |
 | `src/skilleval` | 8 | 3625 |
 | `src/voice` | 11 | 2115 |
 
@@ -40,77 +40,77 @@ None (0 strongly connected components of size > 1).
 
 | Module | Fan-In | Fan-Out | Lines |
 |---|---:|---:|---:|
-| `src/config.ts` | 31 | 3 | 584 |
+| `src/config.ts` | 31 | 4 | 589 |
 | `src/format/mention.ts` | 21 | 0 | 57 |
 | `src/core/turbo-log.ts` | 20 | 2 | 825 |
 | `src/security/redact.ts` | 20 | 1 | 83 |
-| `src/ask/ask.ts` | 19 | 6 | 1186 |
-| `src/router/router.ts` | 16 | 5 | 914 |
+| `src/ask/ask.ts` | 19 | 6 | 1306 |
+| `src/router/router.ts` | 16 | 5 | 917 |
 | `src/core/redact.ts` | 13 | 1 | 872 |
-| `src/board/needsyou.ts` | 12 | 7 | 1003 |
-| `src/board/masterqueue-types.ts` | 11 | 5 | 315 |
+| `src/board/needsyou.ts` | 12 | 9 | 1032 |
+| `src/board/masterqueue-types.ts` | 11 | 5 | 317 |
 | `src/security/secrets.ts` | 11 | 1 | 76 |
+| `src/core/chief.ts` | 10 | 0 | 27 |
 | `src/mirror/hostlabel.ts` | 9 | 1 | 73 |
+| `src/ask/buttonjanitor.ts` | 8 | 2 | 388 |
+| `src/ask/reask.ts` | 8 | 1 | 463 |
 | `src/core/model-resolver.ts` | 8 | 0 | 632 |
-| `src/jobs/heartbeat.ts` | 8 | 6 | 659 |
-| `src/providers/shortage.ts` | 8 | 0 | 12 |
-| `src/ask/buttonjanitor.ts` | 7 | 2 | 388 |
 
 ## Top Orchestrators (Fan-Out)
 
 | Module | Fan-Out | Fan-In | Lines |
 |---|---:|---:|---:|
-| `src/main.ts` | 149 | 0 | 9287 |
-| `src/board/masterqueue-render.ts` | 20 | 1 | 818 |
-| `src/mirror/mirror.ts` | 18 | 3 | 1808 |
+| `src/main.ts` | 149 | 0 | 9236 |
+| `src/board/masterqueue-render.ts` | 20 | 1 | 822 |
+| `src/mirror/mirror.ts` | 18 | 3 | 1835 |
 | `src/http.ts` | 15 | 3 | 750 |
 | `src/format/outbound.ts` | 13 | 3 | 620 |
 | `src/jobs/omp.ts` | 12 | 3 | 1355 |
 | `src/main/pane-inspect.ts` | 12 | 1 | 393 |
 | `src/board/stackqueue.ts` | 11 | 2 | 408 |
 | `src/main/menus.ts` | 11 | 1 | 368 |
+| `src/board/masterqueue.ts` | 10 | 6 | 723 |
 | `src/main/board-helpers.ts` | 10 | 2 | 390 |
 | `src/router/stackroute.ts` | 10 | 1 | 558 |
-| `src/board/masterqueue.ts` | 9 | 6 | 717 |
+| `src/board/needsyou.ts` | 9 | 12 | 1032 |
 | `src/machines/registry.ts` | 9 | 2 | 871 |
 | `src/runtime/bot-machines.ts` | 9 | 1 | 285 |
-| `src/board/mainblocker.ts` | 8 | 1 | 597 |
 
 ## Largest Modules (> 500 Lines)
 
 | Module | Lines |
 |---|---:|
-| `src/main.ts` | 9287 |
-| `src/mirror/mirror.ts` | 1808 |
+| `src/main.ts` | 9236 |
+| `src/mirror/mirror.ts` | 1835 |
 | `src/format/devicecodes.ts` | 1535 |
 | `src/jobs/omp.ts` | 1355 |
+| `src/ask/ask.ts` | 1306 |
 | `src/board/finishedjobs.ts` | 1221 |
 | `src/channels/cleanup.ts` | 1204 |
-| `src/ask/ask.ts` | 1186 |
 | `src/jobs/jobqueue.ts` | 1165 |
+| `src/board/needsyou.ts` | 1032 |
 | `src/core/session-store.ts` | 1023 |
-| `src/board/needsyou.ts` | 1003 |
-| `src/board/ownerprompts.ts` | 953 |
+| `src/board/ownerprompts.ts` | 960 |
 | `src/router/fastroute.ts` | 931 |
-| `src/router/router.ts` | 914 |
+| `src/router/router.ts` | 917 |
 | `src/jobs/sessioncmds.ts` | 897 |
 | `src/core/redact.ts` | 872 |
 | `src/machines/registry.ts` | 871 |
 | `src/voice/voicechat.ts` | 868 |
 | `src/ask/answershadow.ts` | 861 |
 | `src/core/turbo-log.ts` | 825 |
-| `src/board/masterqueue-render.ts` | 818 |
+| `src/board/masterqueue-render.ts` | 822 |
+| `src/board/queued.ts` | 811 |
 | `src/ops/tailscale-serve.ts` | 808 |
 | `src/skilleval/loop.ts` | 803 |
 | `src/runtime/observability-http.ts` | 786 |
 | `src/ops/aar-queue.ts` | 756 |
 | `src/providers/usage.ts` | 752 |
-| `src/channels/fmclean.ts` | 750 |
+| `src/channels/mcclean.ts` | 750 |
 | `src/http.ts` | 750 |
-| `src/board/queued.ts` | 744 |
 | `src/core/effect-runtime.ts` | 743 |
 | `src/jobs/queue.ts` | 731 |
-| `src/board/masterqueue.ts` | 717 |
+| `src/board/masterqueue.ts` | 723 |
 | `src/machines/router.machine.ts` | 694 |
 | `src/jobs/heartbeat.ts` | 659 |
 | `src/format/reportwidgets.ts` | 641 |
@@ -119,7 +119,7 @@ None (0 strongly connected components of size > 1).
 | `src/format/outbound.ts` | 620 |
 | `src/machines/card-lifecycle.machine.ts` | 603 |
 | `src/board/mainblocker.ts` | 597 |
-| `src/config.ts` | 584 |
+| `src/config.ts` | 589 |
 | `src/router/stackroute.ts` | 558 |
 | `src/skilleval/suite.ts` | 557 |
 | `src/ask/decider.ts` | 548 |
@@ -133,34 +133,34 @@ None (0 strongly connected components of size > 1).
 
 ## Python Control Plane (`scripts/` + `kit/bin/`)
 
-- **Python modules (deduped):** 84 (74673 lines)
-- **Internal import edges:** 199 (143 top-level, 56 lazy)
+- **Python modules (deduped):** 90 (78432 lines)
+- **Internal import edges:** 251 (189 top-level, 62 lazy)
 - **Top-level circular dependency SCCs:** 0
 - **Function-local lazy cycle SCCs:** 3
-- **Python files > 500 lines:** 46
+- **Python files > 500 lines:** 48
 
 ### Python Lazy Cycles (Reported, Not Blocking)
 
-- `scripts/fm_autogrind_text.py` ↔ `scripts/fm_gates.py` ↔ `scripts/fm_releasable.py`
-- `scripts/fm_boat.py` ↔ `scripts/fm_boat_gitlab.py`
-- `scripts/fm_host_gate.py` ↔ `scripts/fm_isolate.py` ↔ `scripts/fm_push_broker.py`
+- `scripts/mc_autogrind_text.py` ↔ `scripts/mc_gates.py` ↔ `scripts/mc_releasable.py`
+- `scripts/mc_boat.py` ↔ `scripts/mc_boat_gitlab.py` ↔ `scripts/mc_mac.py`
+- `scripts/mc_host_gate.py` ↔ `scripts/mc_isolate.py` ↔ `scripts/mc_push_broker.py`
 
 ### Largest Python Modules (> 500 Lines)
 
 | Script | Lines |
 |---|---:|
-| `scripts/fm_boat.py` | 5618 |
-| `scripts/fm_isolate.py` | 3812 |
-| `scripts/fm_host_gate.py` | 3307 |
-| `kit/bin/fm` | 3174 |
-| `scripts/fm-boat-worker` | 2219 |
-| `scripts/fm_push_broker.py` | 2184 |
-| `scripts/fm_missing_repo.py` | 2179 |
-| `kit/bin/fm-stallheal` | 2078 |
-| `scripts/fm-unblock` | 1939 |
-| `kit/bin/fm-autoclear` | 1934 |
-| `scripts/fm-harness-evals` | 1809 |
-| `scripts/fm_autogrind_text.py` | 1768 |
-| `kit/bin/fm_prguard.py` | 1751 |
-| `scripts/fm_outcomes.py` | 1565 |
-| `scripts/fm-spawn` | 1549 |
+| `scripts/mc_boat.py` | 5701 |
+| `scripts/mc_isolate.py` | 3859 |
+| `scripts/mc_host_gate.py` | 3317 |
+| `kit/bin/mc` | 3233 |
+| `scripts/mc_missing_repo.py` | 2292 |
+| `scripts/mc-boat-worker` | 2283 |
+| `scripts/mc_push_broker.py` | 2187 |
+| `kit/bin/mc-stallheal` | 2108 |
+| `kit/bin/mc-autoclear` | 2024 |
+| `scripts/mc-unblock` | 1941 |
+| `scripts/mc-harness-evals` | 1809 |
+| `scripts/mc_autogrind_text.py` | 1783 |
+| `kit/bin/mc_prguard.py` | 1769 |
+| `scripts/mc_outcomes.py` | 1568 |
+| `scripts/mc-autogrind` | 1558 |

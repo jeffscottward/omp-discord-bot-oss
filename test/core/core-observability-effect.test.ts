@@ -8,7 +8,7 @@ import {
   CancelledError,
   ConfigError,
   DiscordDeliveryError,
-  FmCliError,
+  McCliError,
   HerdrError,
   JudgeError,
   OmpProcessError,
@@ -179,7 +179,7 @@ describe("src/core/redact.ts", () => {
       "Set-Cookie: sid=abc123; HttpOnly; Secure",
       "Proxy-Authorization: Basic Zm9vOmJhcg==",
       "drop=https://bot.example.com/secret-drop/oneTimeTok_Ab12-34",
-      "setup=https://bot.example.com/firstmate/setup/setupTok_Xy98-76",
+      "setup=https://bot.example.com/chief/setup/setupTok_Xy98-76",
     ].join("\n");
 
     const res = redactText(input);
@@ -195,7 +195,7 @@ describe("src/core/redact.ts", () => {
     expect(res.text).toContain("Set-Cookie: [REDACTED-SECRET]");
     expect(res.text).toContain("Proxy-Authorization: [REDACTED-SECRET]");
     expect(res.text).toContain("https://bot.example.com/secret-drop/[REDACTED-TOKEN]");
-    expect(res.text).toContain("https://bot.example.com/firstmate/setup/[REDACTED-TOKEN]");
+    expect(res.text).toContain("https://bot.example.com/chief/setup/[REDACTED-TOKEN]");
     expect(res.redacted).toEqual(
       expect.arrayContaining([
         "unrestricted-key",
@@ -204,7 +204,7 @@ describe("src/core/redact.ts", () => {
         "url-credentials",
         "http-header",
         "secret-drop-url",
-        "firstmate-setup-url",
+        "chief-setup-url",
       ]),
     );
     expect(containsSecret(res.text)).toBe(false);
@@ -936,7 +936,7 @@ describe("src/core/effect-runtime.ts", () => {
       new OmpProcessError({ message: "proc failed", code: 1 }),
       new DiscordDeliveryError({ message: "discord failed", channelId: "c1" }),
       new StateStoreError({ message: "store failed", path: "/tmp/a.json" }),
-      new FmCliError({ message: "fm failed", code: 2 }),
+      new McCliError({ message: "mc failed", code: 2 }),
       new HerdrError({ message: "herdr failed", workspace: "ws" }),
       new JudgeError({ message: "judge failed", model: "m" }),
       new ConfigError({ message: "cfg failed", key: "k" }),
@@ -949,7 +949,7 @@ describe("src/core/effect-runtime.ts", () => {
       "OmpProcessError",
       "DiscordDeliveryError",
       "StateStoreError",
-      "FmCliError",
+      "McCliError",
       "HerdrError",
       "JudgeError",
       "ConfigError",

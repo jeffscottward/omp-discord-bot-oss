@@ -24,7 +24,7 @@ jobs:
       - run: bun test test/ --timeout 20000
       - name: Python tracker & autogrind self-tests
         run: |
-          python3 -m py_compile scripts/fm-autogrind scripts/fm-spawn scripts/fm-audit kit/bin/fm kit/bin/fm-autoclear
-          python3 -B scripts/fm-autogrind --test
-          python3 -B scripts/fm-audit --test
-          python3 -B kit/bin/fm-autoclear --test
+          python3 -m py_compile scripts/mc-autogrind scripts/mc-spawn scripts/mc-audit kit/bin/mc kit/bin/mc-autoclear
+          python3 -B scripts/mc-autogrind --test
+          python3 -B scripts/mc-audit --test
+          python3 -B kit/bin/mc-autoclear --test

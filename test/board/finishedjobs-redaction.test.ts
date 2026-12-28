@@ -61,7 +61,7 @@ test("the Discord report drops only links with a credential", () => {
     "https://docs.google.com/document/d/1?resourcekey=0-abcdefgh", "https://e.com/reports/task-sk-implement-the-new-redaction-filter-2/",
     "https://e.com/docs/sk-learn-model-comparison-2026/", "https://e.com/?code=typescript&session=12",
     "https://e.com/?page_token=2&has_password=true&cookie=false", "https://e.com/?key=PROJ-1234&token_count=5000", "https://github.com/o/r/tree/main/services/Tokens/Billing/api",
-    "https://github.com/o/r/tree/main/firstmate/setup/README.md",
+    "https://github.com/o/r/tree/main/chief/setup/README.md",
   ]) expect(post(url)).toContain(url);
   for (const query of ["access_token=", "accessToken=", "X-Amz-Signature=", "api_key=", "key=", "code=", "a=1&sig=", "%74oken=", "login_code=", "passcode="]) expect(post(`https://e.com/r?${query}${V}`)).not.toContain("hunter2");
   for (const url of ["https://e.com/?login_code=482913", `https://u:${V}@e.com/`, `https://e.com/#id_token=${V}`, `https://e.com/secret-drop/${V}`, `https://hooks.slack.com/services/T0/B0/${V}`, `https://e.com/a;jsessionid=${V}`, `https://e.com/a?next=https%3A%2F%2Fu%3A${V}%40h.io`, `https://e.com/x/${"sk-" + "proj-" + V + V}`, `https://e.com/${"ghp_" + "a1".repeat(18)}`]) expect(post(url)).toContain("🗂️ Card: https://");

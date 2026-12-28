@@ -215,10 +215,10 @@ describe("auto-unwrap backticked URLs (owner 2026-12-04)", () => {
     expect(shortenLinks(inlineFence)).toBe(`Report:\n${REPORT_LINK}`);
     expect(prepareOutbound(inlineFence).messages).toEqual([{ content: `Report:\n${REPORT_LINK}` }]);
 
-    const labelledInlineFence = `Paste into FIRSTMATE:\n\`\`\`${REPORT_URL}\n\`\`\``;
+    const labelledInlineFence = `Paste into Chief:\n\`\`\`${REPORT_URL}\n\`\`\``;
     expect(splitPasteBlocks(labelledInlineFence).map((s) => s.kind)).toEqual(["prose"]);
     expect(prepareOutbound(labelledInlineFence).messages).toEqual([
-      { content: `Paste into FIRSTMATE:\n${REPORT_LINK}` },
+      { content: `Paste into Chief:\n${REPORT_LINK}` },
     ]);
 
     const withCodeBody = `\`\`\`${REPORT_URL}\necho hi\n\`\`\``;

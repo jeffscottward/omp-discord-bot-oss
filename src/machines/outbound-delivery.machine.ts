@@ -1,7 +1,7 @@
 /**
  * Live XState v5 statechart for outbound Discord delivery.
  * Pipeline: idle -> redacting -> renderingMedia -> splitting -> sending (with RATE_LIMITED -> backoffWait -> sending)
- * -> finalizingWorkingChrome (inFirstmate ? editInPlaceStripButtons : deleteWorkingNotice)
+ * -> finalizingWorkingChrome (inChief ? editInPlaceStripButtons : deleteWorkingNotice)
  * -> cleaningUpTemp -> delivered | failed.
  */
 import { assign, setup } from "xstate";
@@ -9,7 +9,7 @@ import { assign, setup } from "xstate";
 export interface OutboundDeliveryContext {
   deliveryId: string;
   channelId: string;
-  inFirstmate: boolean;
+  inChief: boolean;
   redacted: boolean;
   mediaAttachments: number;
   totalChunks: number;
@@ -25,7 +25,7 @@ export interface OutboundDeliveryContext {
 export interface OutboundDeliveryInput {
   deliveryId?: string;
   channelId?: string;
-  inFirstmate?: boolean;
+  inChief?: boolean;
   maxRateLimitRetries?: number;
 }
 
@@ -34,7 +34,7 @@ export type OutboundDeliveryEvent =
       type: "BEGIN_DELIVERY";
       deliveryId?: string;
       channelId?: string;
-      inFirstmate?: boolean;
+      inChief?: boolean;
     }
   | { type: "REDACTED" }
   | { type: "MEDIA_READY"; mediaAttachments?: number }
@@ -45,7 +45,7 @@ export type OutboundDeliveryEvent =
   | { type: "BACKOFF_ELAPSED" }
   | { type: "RATE_LIMIT_EXHAUSTED"; error?: string }
   | { type: "SEND_OK" }
-  | { type: "APPLY_FIRSTMATE_CHROME" }
+  | { type: "APPLY_CHIEF_CHROME" }
   | { type: "APPLY_EDIT_IN_PLACE" }
   | { type: "APPLY_STANDARD_CHROME" }
   | { type: "CHROME_DONE" }
@@ -58,7 +58,7 @@ export function createInitialOutboundDeliveryContext(
   return {
     deliveryId: input?.deliveryId ?? "",
     channelId: input?.channelId ?? "",
-    inFirstmate: input?.inFirstmate ?? false,
+    inChief: input?.inChief ?? false,
     redacted: false,
     mediaAttachments: 0,
     totalChunks: 1,
@@ -81,8 +81,8 @@ export const outboundDeliveryMachine = setup({
   guards: {
     hasMoreChunks: ({ context }) => context.sentChunks + 1 < context.totalChunks,
     canRetryRateLimit: ({ context }) => context.rateLimitRetries <= context.maxRateLimitRetries,
-    isInFirstmate: ({ context }) => context.inFirstmate,
-    isNotInFirstmate: ({ context }) => !context.inFirstmate,
+    isInChief: ({ context }) => context.inChief,
+    isNotInChief: ({ context }) => !context.inChief,
     hasNoError: ({ context }) => context.error === null,
     hasError: ({ context }) => context.error !== null,
   },
@@ -93,7 +93,7 @@ export const outboundDeliveryMachine = setup({
         ...context,
         deliveryId: event.deliveryId ?? context.deliveryId,
         channelId: event.channelId ?? context.channelId,
-        inFirstmate: event.inFirstmate ?? context.inFirstmate,
+        inChief: event.inChief ?? context.inChief,
         error: null,
         redacted: false,
         tempFilesCleaned: false,
@@ -299,9 +299,9 @@ export const outboundDeliveryMachine = setup({
             description: "Selects Chief edit-in-place policy vs standard deleteWorkingNotice policy.",
           },
           on: {
-            APPLY_FIRSTMATE_CHROME: {
+            APPLY_CHIEF_CHROME: {
               target: "editInPlaceStripButtons",
-              guard: "isInFirstmate",
+              guard: "isInChief",
               actions: "markEditInPlaceChrome",
               description: "Channel is Chief-protected; edit working notice in place to strip buttons.",
             },
@@ -312,7 +312,7 @@ export const outboundDeliveryMachine = setup({
             },
             APPLY_STANDARD_CHROME: {
               target: "deleteWorkingNotice",
-              guard: "isNotInFirstmate",
+              guard: "isNotInChief",
               actions: "markDeleteNoticeChrome",
               description: "Non-Chief channel; delete temporary working notice.",
             },
@@ -324,7 +324,7 @@ export const outboundDeliveryMachine = setup({
           },
         },
         editInPlaceStripButtons: {
-          tags: ["chrome", "firstmate-guard"],
+          tags: ["chrome", "chief-guard"],
           meta: {
             description: "Editing Chief working notice in place to strip Stop/Cancel buttons without deleting history.",
           },

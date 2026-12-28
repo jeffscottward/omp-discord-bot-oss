@@ -243,7 +243,7 @@ const RULES: RedactRule[] = [
     replace: "/secret-drop/[REDACTED-TOKEN]",
   },
   {
-    name: "firstmate-setup-url",
+    name: "chief-setup-url",
     re: /\/(firstmate|chief)\/setup\/(?!\[REDACTED-TOKEN\])[A-Za-z0-9_-]+/g,
     replace: "/$1/setup/[REDACTED-TOKEN]",
   },

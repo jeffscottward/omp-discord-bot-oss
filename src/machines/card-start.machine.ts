@@ -1,8 +1,8 @@
 /**
- * Card-start model (card flow-unblock-engine, owner 2026-11-26): when may fm-autogrind start a card?
+ * Card-start model (card flow-unblock-engine, owner 2026-11-26): when may mc-autogrind start a card?
  *
- * The holds of a card are gate kinds from config/gate-kinds.json, the same table that scripts/fm-autogrind (rule id ->
- * kind at each skip_reason return site) and scripts/fm-unblock (trace verdicts) read. Each kind names the one actor
+ * The holds of a card are gate kinds from config/gate-kinds.json, the same table that scripts/mc-autogrind (rule id ->
+ * kind at each skip_reason return site) and scripts/mc-unblock (trace verdicts) read. Each kind names the one actor
  * class that clears it (`by`): clock, data, ci, card, slot (auto), owner, agent or heal. An unknown kind clears only by
  * a heal job (fail closed). The machine starts a card only when no hold is left. test/mbt/card-start.mbt.test.ts
  * enumerates every set of holds and checks: no start while an owner hold remains (safety); from every set of auto
@@ -16,7 +16,7 @@ export type ClearActor = "clock" | "data" | "ci" | "card" | "slot" | "owner" | "
 export type GateKindSpec = { clears: "auto" | "owner" | "agent" | "heal"; by: ClearActor; label: string };
 export type GateKindTable = { kinds: Record<string, GateKindSpec>; rules: Record<string, string> };
 
-export const GATE_KINDS_FILE = process.env.FM_GATE_KINDS || join(import.meta.dir, "..", "..", "config", "gate-kinds.json");
+export const GATE_KINDS_FILE = process.env.MC_GATE_KINDS || join(import.meta.dir, "..", "..", "config", "gate-kinds.json");
 
 /** The kind table; empty when unreadable (every hold then clears only by heal). */
 export function readGateKinds(file = GATE_KINDS_FILE): GateKindTable {

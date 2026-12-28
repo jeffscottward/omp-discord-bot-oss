@@ -1,16 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { deleteOldStackCopy } from "../../src/channels/fmclean.ts";
+import { deleteOldStackCopy } from "../../src/channels/mcclean.ts";
 
 describe("deleteOldStackCopy", () => {
-  const FM_ID = "1450000000037748736";
+  const MC_ID = "1450000000037748736";
   const SOURCE_THREAD_ID = "1450000000247463936";
-  const OLD_MSG_ID = "1450000001073741824";
+  const OLD_MSG_ID = "1450000001077936128";
 
   test("deletes the old copy in the source stack thread", async () => {
     const calls: string[] = [];
     const deleted = await deleteOldStackCopy(
       `https://discord.com/channels/1450000000016777216/${SOURCE_THREAD_ID}/${OLD_MSG_ID}`,
-      FM_ID,
+      MC_ID,
       {
         fetchChannel: async (chId) => {
           calls.push(`ch:${chId}`);
@@ -32,11 +32,11 @@ describe("deleteOldStackCopy", () => {
     expect(calls).toEqual([`ch:${SOURCE_THREAD_ID}`, `msg:${OLD_MSG_ID}`, "delete"]);
   });
 
-  test("never deletes messages in FIRSTMATE", async () => {
+  test("never deletes messages in Chief", async () => {
     let fetched = false;
     const deleted = await deleteOldStackCopy(
-      `https://discord.com/channels/1450000000016777216/${FM_ID}/${OLD_MSG_ID}`,
-      FM_ID,
+      `https://discord.com/channels/1450000000016777216/${MC_ID}/${OLD_MSG_ID}`,
+      MC_ID,
       {
         fetchChannel: async () => {
           fetched = true;
@@ -52,7 +52,7 @@ describe("deleteOldStackCopy", () => {
   test("is non-fatal when the old copy is already deleted or missing", async () => {
     const missing = await deleteOldStackCopy(
       `https://discord.com/channels/1450000000016777216/${SOURCE_THREAD_ID}/${OLD_MSG_ID}`,
-      FM_ID,
+      MC_ID,
       {
         fetchChannel: async () => ({
           fetchMessage: async () => null,
@@ -63,7 +63,7 @@ describe("deleteOldStackCopy", () => {
 
     const threw = await deleteOldStackCopy(
       `https://discord.com/channels/1450000000016777216/${SOURCE_THREAD_ID}/${OLD_MSG_ID}`,
-      FM_ID,
+      MC_ID,
       {
         fetchChannel: async () => ({
           fetchMessage: async () => ({
@@ -76,14 +76,14 @@ describe("deleteOldStackCopy", () => {
     );
     expect(threw).toBe(false);
 
-    expect(await deleteOldStackCopy(undefined, FM_ID, { fetchChannel: async () => null })).toBe(false);
+    expect(await deleteOldStackCopy(undefined, MC_ID, { fetchChannel: async () => null })).toBe(false);
   });
 
   test("also deletes bot replies referencing the old copy (e.g. Stopped) and leaves other messages", async () => {
     const deletedIds: string[] = [];
     const deleted = await deleteOldStackCopy(
       `https://discord.com/channels/1450000000016777216/${SOURCE_THREAD_ID}/${OLD_MSG_ID}`,
-      FM_ID,
+      MC_ID,
       {
         fetchChannel: async () => ({
           fetchMessage: async () => ({

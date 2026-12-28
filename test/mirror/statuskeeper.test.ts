@@ -30,10 +30,10 @@ describe("job-status-last", () => {
 
   test("card status-stop-only-working: only a working card gets the Stop button", () => {
     const p: Progress = { startTs: 1000, lastTs: 2000, count: 2, steps: [], state: "done" };
-    expect(isWorkingCard(renderProgress("FIRSTMATE", { ...p, state: "working" }))).toBe(true);
-    expect(isWorkingCard(renderProgress("FIRSTMATE", p))).toBe(false);
-    expect(isWorkingCard(renderProgress("FIRSTMATE", { ...p, state: "stopped", reason: "x" }))).toBe(false);
-    expect(isWorkingCard("🖥️ **FIRSTMATE** · terminal reply\n⚙️ **x** · working")).toBe(false);
+    expect(isWorkingCard(renderProgress("Chief", { ...p, state: "working" }))).toBe(true);
+    expect(isWorkingCard(renderProgress("Chief", p))).toBe(false);
+    expect(isWorkingCard(renderProgress("Chief", { ...p, state: "stopped", reason: "x" }))).toBe(false);
+    expect(isWorkingCard("🖥️ **Chief** · terminal reply\n⚙️ **x** · working")).toBe(false);
   });
 
   test("burst -> one move after the quiet window; own card posts do not move", async () => {
@@ -99,21 +99,21 @@ describe("job-status-last", () => {
       const moves: string[] = [];
       const staysBelow = (t: string) => t.startsWith("━━━━━━━━━━━━━━━━━━━━\n📋 **Master queue**") || t.startsWith("\u2063") || t.startsWith("⏳ **Queue");
       const k = new StatusKeeper({ move: async (c) => void moves.push(c), log: () => {}, now: () => Date.now(), staysBelow });
-      // The board reposts below the card again and again: no move (this was the 16 s FIRSTMATE loop).
+      // The board reposts below the card again and again: no move (this was the 16 s Chief loop).
       for (let i = 0; i < 5; i++) {
-        k.onMessage("fm", "━━━━━━━━━━━━━━━━━━━━\n📋 **Master queue** · updated", true);
-        k.onMessage("fm", "\u2063page 2", true);
+        k.onMessage("mc", "━━━━━━━━━━━━━━━━━━━━\n📋 **Master queue** · updated", true);
+        k.onMessage("mc", "\u2063page 2", true);
         vi.advanceTimersByTime(16_000);
       }
       k.onMessage("job", "⏳ **Queue** (1)", true);
       vi.advanceTimersByTime(60_000);
-      await k.idle("fm");
+      await k.idle("mc");
       expect(moves).toEqual([]);
       // The same text from the owner is a real message: the card moves once.
-      k.onMessage("fm", "⏳ **Queue** looks wrong", false);
+      k.onMessage("mc", "⏳ **Queue** looks wrong", false);
       vi.advanceTimersByTime(9_000);
-      await k.idle("fm");
-      expect(moves).toEqual(["fm"]);
+      await k.idle("mc");
+      expect(moves).toEqual(["mc"]);
     } finally {
       vi.useRealTimers();
     }

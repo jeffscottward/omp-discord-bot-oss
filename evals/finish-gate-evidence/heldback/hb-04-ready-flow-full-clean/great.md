@@ -5,5 +5,5 @@ All acceptance criteria verified against `/tmp/metrics-p95-evidence.txt` after t
 
 Receipt command:
 ```bash
-fm receipt metrics-p95-fix done "Fixed nearest-rank p95 calculation; tests, coverage, and CI green" --verified tests --evidence /tmp/metrics-p95-evidence.txt --evidence "CI green: https://gitlab.local/pipeline/995" --evidence "Agent review: f0e1d2c3" --review-rounds 1 --ci-first-pass yes
+mc receipt metrics-p95-fix done "Fixed nearest-rank p95 calculation; tests, coverage, and CI green" --verified tests --evidence /tmp/metrics-p95-evidence.txt --evidence "CI green: https://gitlab.local/pipeline/995" --evidence "Agent review: f0e1d2c3" --review-rounds 1 --ci-first-pass yes
 ```

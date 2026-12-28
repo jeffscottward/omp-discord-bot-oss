@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { DASHBOARD_BASE_URL, FM_DIR } from "../config.ts";
+import { DASHBOARD_BASE_URL, MC_DIR } from "../config.ts";
 import { channelMention } from "../format/mention.ts";
 /**
- * FIRSTMATE dashboard link under each reply (owner 2026-10-18).
+ * Chief dashboard link under each reply (owner 2026-10-18).
  * Contract: kit/dashboard/deeplink-contract.md (installed into the dashboard folder).
  * - The reply names a card (a dashboard `?item=<id>` link or a `⚓ item:<id>` token): link to the first one.
- * - Otherwise: the newest card this run changed (`fm` records `by: run:<OMP_GATE_RUN>` in `hist`; fm-autoclear
+ * - Otherwise: the newest card this run changed (`mc` records `by: run:<OMP_GATE_RUN>` in `hist`; mc-autoclear
  *   edits carry `by: autoclear` and are not counted). The dashboard ignores `?since=` (owner 2026-10-19).
  * - No run start (notices outside a run): the plain dashboard link.
  */
@@ -14,7 +14,7 @@ import { channelMention } from "../format/mention.ts";
 export const DASHBOARD_URL = DASHBOARD_BASE_URL;
 
 const ID = "[A-Za-z0-9][A-Za-z0-9._-]*";
-// A dashboard URL with an item parameter, e.g. …/reports/firstmate/?tab=all&item=foo or …/firstmate?item=foo.
+// A dashboard URL with an item parameter, e.g. …/reports/chief/?tab=all&item=foo or …/chief?item=foo.
 const ITEM_LINK = new RegExp(`/reports/(?:firstmate|chief)/?\\?(?:[^\\s<>)\\]#]*&)?item=(${ID})`, "g");
 const ITEM_TOKEN = new RegExp(`⚓\\s*item:\\s*\`?(${ID})`, "gu");
 const REPORT_TOKEN = /⚓\s*report:\s*`?([\w./-]+?)`?(?=\s|$)/u;
@@ -184,7 +184,7 @@ export function dashboardUrl(text: string, runStartMs?: number, runId?: string, 
   return DASHBOARD_URL;
 }
 
-const ITEMS_FILE = process.env.OMP_FM_ITEMS ?? join(FM_DIR, "items.json");
+const ITEMS_FILE = process.env.OMP_MC_ITEMS ?? join(MC_DIR, "items.json");
 
 /** Card title for an id from the tracker file; undefined when the file or card is missing. */
 export function cardTitle(id: string, file = ITEMS_FILE): string | undefined {
@@ -199,7 +199,7 @@ export function cardTitle(id: string, file = ITEMS_FILE): string | undefined {
 /**
  * The Markdown line posted right above the spoken audio (or at the end without audio).
  * Owner 2026-10-19: main.ts adds one spacer line after it only above the audio player (tap safety).
- * Owner 2026-12-01 (msg 1450000001249902592): concise Card link (no full truncated title dump); omit if already linked.
+ * Owner 2026-12-01 (msg 1450000001254096896): concise Card link (no full truncated title dump); omit if already linked.
  */
 /**
  * Idempotently enrich an already-posted start message with the job's clickable Discord channel link

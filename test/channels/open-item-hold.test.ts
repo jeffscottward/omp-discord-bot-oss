@@ -10,12 +10,12 @@ import { answersText, lateHeader, recoverLine } from "../../src/ask/ask.ts";
 import { stripHoldNote, stripSyntheticAskHeader } from "../../src/router/router.ts";
 import { formatAskQuestion } from "../../src/ask/askrows.ts";
 
-// Card idle-ask-skip-open-items, owner 2026-12-26 (msg 1450000001652555776): "Never suggest destroying or archiving
+// Card idle-ask-skip-open-items, owner 2026-12-26 (msg 1450000001656750080): "Never suggest destroying or archiving
 // idle channels if there is a open item for it". Menu #ebc1a2 offered 3 channels with an open item, and a 4th for a
 // running process: that reason comes before the open-item check, so it can hide an open item.
 
 const H = 3_600_000;
-const OPEN = "1450000001648361472", DONE = "1450000001644167168", NONE = "1450000001619001344", THREAD = "1450000001623195648";
+const OPEN = "1450000001652555776", DONE = "1450000001648361472", NONE = "1450000001623195648", THREAD = "1450000001627389952";
 const items: TrackerCard[] = [
   { id: "open-card", s: "partial", q: `https://discord.com/channels/1450000000016777216/${OPEN}/1` },
   { id: "done-card", s: "done", q: `https://discord.com/channels/1450000000016777216/${DONE}/1` },
@@ -113,7 +113,7 @@ describe("checkOpenItems", () => {
 
   test("linkedThreads: only open cards' unknown ids; 404 and 403 are skipped, other errors throw", async () => {
     fakeDiscord({});
-    const t = [{ id: "a", s: "open", q: `https://discord.com/channels/1/${THREAD}/5` }, { id: "b", s: "done", q: "https://discord.com/channels/1/1450000001614807040/5" }];
+    const t = [{ id: "a", s: "open", q: `https://discord.com/channels/1/${THREAD}/5` }, { id: "b", s: "done", q: "https://discord.com/channels/1/1450000001619001344/5" }];
     expect(await linkedThreads("t", t, new Set())).toEqual(new Map([[NONE, [THREAD]]]));
     fakeDiscord({}, () => 403);
     expect((await linkedThreads("t", t, new Set())).size).toBe(0);

@@ -14,29 +14,29 @@ describe("MBT: routerMachine", () => {
       { type: "DISPATCH_SANDBOXED" },
       { type: "ROUTE_MIRROR" },
       { type: "PROCEED_TO_OPEN_ANSWER" },
-      { type: "ANSWER_FIRSTMATE" },
+      { type: "ANSWER_CHIEF" },
       { type: "CONTINUE_FAST_CHECK" },
       { type: "FAST_ELIGIBLE" },
       { type: "FAST_SKIPPED", reason: "multi-step" },
       { type: "FAST_FALLBACK_TO_ROUTER", reason: "tool-needed" },
       { type: "RULE_MATCHED", stack: "work", isFinancial: false },
-      { type: "RULE_MATCHED", stack: "firstmate", isFinancial: false },
+      { type: "RULE_MATCHED", stack: "chief", isFinancial: false },
       { type: "RULE_MATCHED", stack: "finance", isFinancial: true },
       { type: "RULE_NO_MATCH", isFinancial: false },
       { type: "FINANCIAL_BLOCKED_TO_STACK", stack: "finance" },
       { type: "FINANCIAL_BLOCKED_TO_STACK", stack: "general" },
-      { type: "FINANCIAL_BLOCKED_TO_STACK", stack: "firstmate" },
+      { type: "FINANCIAL_BLOCKED_TO_STACK", stack: "chief" },
       { type: "FINANCIAL_PASS" },
       { type: "OPEN_JOB_MATCHED", jobChannelId: "ch-job-1", stack: "work" },
       { type: "OPEN_JOB_NO_MATCH" },
       { type: "CLAUDE_JUDGE_CONFIDENT", stack: "work", confidence: 0.92 },
       { type: "CLAUDE_JUDGE_CONFIDENT", stack: "general", confidence: 0.91 },
-      { type: "CLAUDE_JUDGE_CONFIDENT", stack: "firstmate", confidence: 0.9 },
+      { type: "CLAUDE_JUDGE_CONFIDENT", stack: "chief", confidence: 0.9 },
       { type: "CLAUDE_JUDGE_UNCERTAIN", confidence: 0.45, reason: "timeout" },
       { type: "JEV_JUDGE_CONFIDENT", stack: "ops", confidence: 0.88 },
-      { type: "JEV_JUDGE_CONFIDENT", stack: "firstmate", confidence: 0.87 },
+      { type: "JEV_JUDGE_CONFIDENT", stack: "chief", confidence: 0.87 },
       { type: "JEV_JUDGE_UNCERTAIN", confidence: 0.3, reason: "below-threshold" },
-      { type: "FALLBACK_TO_FIRSTMATE" },
+      { type: "FALLBACK_TO_CHIEF" },
       { type: "DISPATCH_OK" },
       { type: "DISPATCH_ERROR", error: "dispatch-boom" },
     ];
@@ -52,14 +52,14 @@ describe("MBT: routerMachine", () => {
             {
               type: "MESSAGE_RECEIVED",
               messageId: "m-owner",
-              channelId: "ch-fm",
+              channelId: "ch-mc",
               text: "hello",
               isOwner: true,
               isBot: false,
               isCommand: false,
               isSandboxedChannel: false,
               isMirrorChannel: false,
-              answeringFirstmate: false,
+              answeringChief: false,
               hasInheritedStack: false,
               isFinancial: false,
             },
@@ -81,7 +81,7 @@ describe("MBT: routerMachine", () => {
             {
               type: "MESSAGE_RECEIVED",
               messageId: "m-cmd",
-              channelId: "ch-fm",
+              channelId: "ch-mc",
               text: "/status",
               isOwner: true,
               isBot: false,
@@ -148,7 +148,7 @@ describe("MBT: routerMachine", () => {
             {
               type: "MESSAGE_RECEIVED",
               messageId: "m-bot",
-              channelId: "ch-fm",
+              channelId: "ch-mc",
               text: "bot echo",
               isOwner: false,
               isBot: true,
@@ -165,7 +165,7 @@ describe("MBT: routerMachine", () => {
           maxSimplePaths: 50,
         },
         {
-          name: "inherited-stack-blocks-answer-firstmate",
+          name: "inherited-stack-blocks-answer-chief",
           input: {
             isOwner: true,
             isBot: false,
@@ -176,7 +176,7 @@ describe("MBT: routerMachine", () => {
             {
               type: "MESSAGE_RECEIVED",
               messageId: "m-inh",
-              channelId: "ch-fm",
+              channelId: "ch-mc",
               text: "voice transcript",
               isOwner: true,
               isBot: false,
@@ -184,7 +184,7 @@ describe("MBT: routerMachine", () => {
               isFinancial: true,
             },
             { type: "PROCEED_TO_OPEN_ANSWER" },
-            { type: "ANSWER_FIRSTMATE" },
+            { type: "ANSWER_CHIEF" },
             { type: "CONTINUE_FAST_CHECK" },
             { type: "FAST_SKIPPED", reason: "voice" },
             { type: "RULE_NO_MATCH", isFinancial: true },
@@ -203,8 +203,8 @@ describe("MBT: routerMachine", () => {
         },
       ],
       assertState: {
-        "dispatching.firstmateGeneral": (snap) => {
-          expect(snap.context.dispatchTarget).toBe("firstmateGeneral");
+        "dispatching.chiefGeneral": (snap) => {
+          expect(snap.context.dispatchTarget).toBe("chiefGeneral");
         },
         "dispatching.stackThread": (snap) => {
           expect(snap.context.dispatchTarget).toBe("stackThread");
@@ -240,9 +240,9 @@ describe("MBT: routerMachine", () => {
           expect(snap.value).not.toBe("sandboxedDispatch");
           expect(snap.value).not.toEqual({ dispatching: "mirrorPane" });
         }
-        // Guard invariant: when hasInheritedStack is true, ANSWER_FIRSTMATE must not jump directly to firstmateGeneral
+        // Guard invariant: when hasInheritedStack is true, ANSWER_CHIEF must not jump directly to chiefGeneral
         if (
-          ctx.event?.type === "ANSWER_FIRSTMATE" &&
+          ctx.event?.type === "ANSWER_CHIEF" &&
           snap.context.hasInheritedStack
         ) {
           expect(snap.value).toEqual("checkingOpenAnswer");
@@ -265,7 +265,7 @@ describe("MBT: routerMachine", () => {
     a.send({
       type: "MESSAGE_RECEIVED",
       messageId: "m1",
-      channelId: "ch-fm",
+      channelId: "ch-mc",
       text: "hi",
       isOwner: true,
       isBot: false,

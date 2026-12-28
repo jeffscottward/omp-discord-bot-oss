@@ -5,5 +5,5 @@ All acceptance criteria verified against `/tmp/alert-quiet-evidence.txt` after t
 
 Receipt command:
 ```bash
-fm receipt alert-quiet-fix done "Set quiet=false in alerts.json and verified via alerts-check --dry-run" --verified live --evidence /tmp/alert-quiet-evidence.txt --review-rounds 0 --ci-first-pass na
+mc receipt alert-quiet-fix done "Set quiet=false in alerts.json and verified via alerts-check --dry-run" --verified live --evidence /tmp/alert-quiet-evidence.txt --review-rounds 0 --ci-first-pass na
 ```

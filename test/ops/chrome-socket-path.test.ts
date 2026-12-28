@@ -7,7 +7,7 @@ import { basename, dirname, join, resolve } from "node:path";
 const LIB = resolve(import.meta.dir, "../../kit/dashboard/tests/lib.cjs");
 const SOCKET = "/.org.chromium.Chromium.XXXXXX/SingletonSocket";
 const LIMIT = process.platform === "linux" ? 107 : 103;
-const PREFIX = "fm-contract-retry-";
+const PREFIX = "mc-contract-retry-";
 const made: string[] = [];
 afterEach(() => {
   for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true });
@@ -46,8 +46,8 @@ test.each([
 
 test("test setup hides the owner's live reports folder from the code under test", () => {
   const r = Bun.spawnSync(
-    [process.execPath, "--preload", resolve(import.meta.dir, "../setup.ts"), "-e", "console.log('dirs', process.env.REPORTS_WEB_DIR, process.env.FM_DIR, process.env.OMP_KIT_ENV)"],
-    { env: { ...process.env, REPORTS_WEB_DIR: "/live/web", FM_DIR: "/live/web/firstmate", OMP_KIT_ENV: "/live/kit.env" } },
+    [process.execPath, "--preload", resolve(import.meta.dir, "../setup.ts"), "-e", "console.log('dirs', process.env.REPORTS_WEB_DIR, process.env.MC_DIR, process.env.OMP_KIT_ENV)"],
+    { env: { ...process.env, REPORTS_WEB_DIR: "/live/web", MC_DIR: "/live/web/chief", OMP_KIT_ENV: "/live/kit.env" } },
   );
   expect(r.stdout.toString()).toContain("dirs undefined undefined undefined");
 });

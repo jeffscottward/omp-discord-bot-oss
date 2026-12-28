@@ -146,7 +146,7 @@ describe("aar-queue pure helpers", () => {
   test("resolveProposalPlacement detects git repos, skips worktrees, and flags rig host paths", () => {
     const fakeHome = makeTmp("aar-home-");
     mkdirSync(join(fakeHome, ".omp", "agent", ".git"), { recursive: true });
-    mkdirSync(join(fakeHome, "Documents", "reports", "web", "firstmate"), { recursive: true });
+    mkdirSync(join(fakeHome, "Documents", "reports", "web", "chief"), { recursive: true });
     mkdirSync(join(fakeHome, "Github", "tools", "demo-repo", ".git"), { recursive: true });
     mkdirSync(join(fakeHome, "Github", "tools", "demo-repo", "src"), { recursive: true });
     mkdirSync(join(fakeHome, "Github", "tools", "demo-repo-wt-branch", ".git"), { recursive: true });
@@ -163,7 +163,7 @@ describe("aar-queue pure helpers", () => {
     expect(absAgentsPlacement.hostRig).toBe(true);
     expect(absAgentsPlacement.dualMachine).toBe(true);
 
-    const flowPlacement = resolveProposalPlacement("~/Documents/reports/web/firstmate/flow.md", fakeHome);
+    const flowPlacement = resolveProposalPlacement("~/Documents/reports/web/chief/flow.md", fakeHome);
     expect(flowPlacement.repo).toBeUndefined();
     expect(flowPlacement.hostRig).toBe(true);
     expect(flowPlacement.dualMachine).toBe(false);
@@ -197,12 +197,12 @@ describe("aar-queue pure helpers", () => {
     expect(doc).toContain("## Acceptance check");
 
     const nonRepoDoc = buildProposalTaskDoc(
-      { ...prop, target: "~/Documents/reports/web/firstmate/flow.md" },
-      { hostRig: true, dualMachine: false, rigNeed: "rig files: ~/Documents/reports/web/firstmate/flow.md" },
+      { ...prop, target: "~/Documents/reports/web/chief/flow.md" },
+      { hostRig: true, dualMachine: false, rigNeed: "rig files: ~/Documents/reports/web/chief/flow.md" },
     );
     expect(nonRepoDoc).toContain("Repo: none (rig files only)");
     expect(nonRepoDoc).not.toContain("## Dual-Machine Scope");
-    const pendingMsg = formatProposalMessage(prop, "https://rig.ts.net/reports/firstmate/");
+    const pendingMsg = formatProposalMessage(prop, "https://rig.ts.net/reports/chief/");
     expect(pendingMsg).toContain("AAR Fix Proposal");
     expect(pendingMsg).toContain("Approve & Queue");
     expect(pendingMsg).not.toContain("sk-ant-api03-1234567890");
@@ -210,10 +210,10 @@ describe("aar-queue pure helpers", () => {
 
     const approvedMsg = formatProposalMessage(
       { ...prop, status: "approved", cardId: "aar-20261209-abcdef" },
-      "https://rig.ts.net/reports/firstmate",
+      "https://rig.ts.net/reports/chief",
     );
     expect(approvedMsg).toContain("Approved & queued");
-    expect(approvedMsg).toContain("https://rig.ts.net/reports/firstmate/?item=aar-20261209-abcdef");
+    expect(approvedMsg).toContain("https://rig.ts.net/reports/chief/?item=aar-20261209-abcdef");
 
     const rejectedMsg = formatProposalMessage({ ...prop, status: "rejected", rejectNote: "already covered" });
     expect(rejectedMsg).toContain("Rejected");
@@ -250,7 +250,7 @@ describe("AarProposalQueue lifecycle & interactions", () => {
     const root = makeTmp("aar-q-");
     const runsDir = join(root, "runs");
     const stateFile = join(root, "state", "aar-proposals.json");
-    const fmDir = join(root, "fm");
+    const mcDir = join(root, "mc");
     const { channel, sent } = makeFakeChannel();
 
     writeDailyRun(runsDir, "2026-12-08", { fixPlans: [sampleFixPlan({ edit: "Older edit from Dec 08" })] });
@@ -264,9 +264,9 @@ describe("AarProposalQueue lifecycle & interactions", () => {
     const queue = new AarProposalQueue({
       runsDir,
       stateFile,
-      fmDir,
-      fmBin: "/bin/true",
-      dashboardUrl: "https://rig.ts.net/reports/firstmate/",
+      mcDir,
+      mcBin: "/bin/true",
+      dashboardUrl: "https://rig.ts.net/reports/chief/",
       ownerId: "owner-1",
       botUserId: () => "bot-1",
       getChannel: async () => channel,
@@ -285,9 +285,9 @@ describe("AarProposalQueue lifecycle & interactions", () => {
     const reloaded = new AarProposalQueue({
       runsDir,
       stateFile,
-      fmDir,
-      fmBin: "/bin/true",
-      dashboardUrl: "https://rig.ts.net/reports/firstmate/",
+      mcDir,
+      mcBin: "/bin/true",
+      dashboardUrl: "https://rig.ts.net/reports/chief/",
       ownerId: "owner-1",
       botUserId: () => "bot-1",
       getChannel: async () => channel,
@@ -319,8 +319,8 @@ describe("AarProposalQueue lifecycle & interactions", () => {
     const queue = new AarProposalQueue({
       runsDir,
       stateFile,
-      fmDir: join(root, "fm"),
-      fmBin: "/bin/true",
+      mcDir: join(root, "mc"),
+      mcBin: "/bin/true",
       dashboardUrl: "",
       ownerId: "owner-1",
       botUserId: () => "bot-1",
@@ -340,29 +340,29 @@ describe("AarProposalQueue lifecycle & interactions", () => {
     expect(sent.length).toBe(1);
   });
 
-  test("approve writes task file, calls fm add + field, updates message, and is idempotent", async () => {
+  test("approve writes task file, calls mc add + field, updates message, and is idempotent", async () => {
     const root = makeTmp("aar-approve-");
     const runsDir = join(root, "runs");
     const stateFile = join(root, "aar-proposals.json");
-    const fmDir = join(root, "fm");
+    const mcDir = join(root, "mc");
     const fakeHome = join(root, "home");
     mkdirSync(join(fakeHome, ".omp", "agent", ".git"), { recursive: true });
     writeDailyRun(runsDir, "2026-12-09", { fixPlans: [sampleFixPlan()] });
 
     const { channel, edited } = makeFakeChannel();
-    const fmCalls: string[][] = [];
+    const mcCalls: string[][] = [];
     const queue = new AarProposalQueue({
       runsDir,
       stateFile,
-      fmDir,
-      fmBin: "/usr/bin/fm",
-      dashboardUrl: "https://rig.ts.net/reports/firstmate/",
+      mcDir,
+      mcBin: "/usr/bin/mc",
+      dashboardUrl: "https://rig.ts.net/reports/chief/",
       ownerId: "owner-1",
       botUserId: () => "bot-1",
       getChannel: async () => channel,
       homeDir: fakeHome,
-      runFm: async (argv) => {
-        fmCalls.push(argv);
+      runMc: async (argv) => {
+        mcCalls.push(argv);
         return { exitCode: 0, out: "added", err: "" };
       },
       now: () => 1_700_000_000_000,
@@ -379,7 +379,7 @@ describe("AarProposalQueue lifecycle & interactions", () => {
     expect(res1.proposal.cardId).toBe(cardIdForProposal(prop!));
 
     // Task file created with Host: rig (<named need>) and Repo: none (no rogue worktree in ~/.omp/)
-    const taskPath = join(fmDir, "tasks", `${res1.proposal.cardId}-task.md`);
+    const taskPath = join(mcDir, "tasks", `${res1.proposal.cardId}-task.md`);
     expect(existsSync(taskPath)).toBe(true);
     const taskText = readFileSync(taskPath, "utf8");
     expect(taskText).toContain("Flow: short");
@@ -387,27 +387,27 @@ describe("AarProposalQueue lifecycle & interactions", () => {
     expect(taskText).toContain("Repo: none (rig files only)");
     expect(taskText).toContain("## Dual-Machine Scope");
 
-    // fm add + stack + priority invoked; host path omits --repo and includes explicit edit verb + Mac wording
-    expect(fmCalls.length).toBe(3);
-    expect(fmCalls[0]!.slice(0, 4)).toEqual(["add", res1.proposal.cardId!, "planned", "firstmate"]);
-    expect(fmCalls[0]![4]).toContain("AAR update (2026-12-09):");
-    expect(fmCalls[0]![4]).not.toMatch(/\bfix\b/i);
-    expect(fmCalls[0]).toContain("--src");
-    expect(fmCalls[0]).not.toContain("--repo");
-    expect(fmCalls[0]).toContain("--host");
-    expect(fmCalls[0]).toContain("--rig-need");
-    expect(fmCalls[0]![fmCalls[0]!.length - 1]).toContain("Update ~/.omp/agent/AGENTS.md on both omarchy-rig and omarchy-mac");
-    expect(fmCalls[1]).toEqual(["field", res1.proposal.cardId!, "stack", "meta-dev"]);
-    expect(fmCalls[2]).toEqual(["field", res1.proposal.cardId!, "priority", "p2"]);
+    // mc add + stack + priority invoked; host path omits --repo and includes explicit edit verb + Mac wording
+    expect(mcCalls.length).toBe(3);
+    expect(mcCalls[0]!.slice(0, 4)).toEqual(["add", res1.proposal.cardId!, "planned", "chief"]);
+    expect(mcCalls[0]![4]).toContain("AAR update (2026-12-09):");
+    expect(mcCalls[0]![4]).not.toMatch(/\bfix\b/i);
+    expect(mcCalls[0]).toContain("--src");
+    expect(mcCalls[0]).not.toContain("--repo");
+    expect(mcCalls[0]).toContain("--host");
+    expect(mcCalls[0]).toContain("--rig-need");
+    expect(mcCalls[0]![mcCalls[0]!.length - 1]).toContain("Update ~/.omp/agent/AGENTS.md on both omarchy-rig and omarchy-mac");
+    expect(mcCalls[1]).toEqual(["field", res1.proposal.cardId!, "stack", "meta-dev"]);
+    expect(mcCalls[2]).toEqual(["field", res1.proposal.cardId!, "priority", "p2"]);
     expect(edited.length).toBe(1);
     expect(edited[0]!.components).toEqual([]);
     expect(edited[0]!.content).toContain("Approved & queued");
 
-    // Idempotent second approve does not call fm again
+    // Idempotent second approve does not call mc again
     const res2 = await queue.approve(prop!.id, "owner-1");
     expect(res2.ok).toBe(true);
     if (res2.ok) expect(res2.alreadyDecided).toBe(true);
-    expect(fmCalls.length).toBe(3);
+    expect(mcCalls.length).toBe(3);
 
     // Reject after approve fails with 409
     const rej = await queue.reject(prop!.id, "owner-1");
@@ -427,8 +427,8 @@ describe("AarProposalQueue lifecycle & interactions", () => {
     const queue = new AarProposalQueue({
       runsDir,
       stateFile,
-      fmDir: join(root, "fm"),
-      fmBin: "/bin/true",
+      mcDir: join(root, "mc"),
+      mcBin: "/bin/true",
       dashboardUrl: "",
       ownerId: "owner-1",
       botUserId: () => "bot-1",
@@ -471,17 +471,17 @@ describe("AarProposalQueue lifecycle & interactions", () => {
       fixPlans: [sampleFixPlan({ edit: "Edit A" }), sampleFixPlan({ edit: "Edit B" })],
     });
 
-    let failFm = true;
+    let failMc = true;
     const queue = new AarProposalQueue({
       runsDir,
       stateFile,
-      fmDir: join(root, "fm"),
-      fmBin: "/bin/true",
-      dashboardUrl: "https://rig.ts.net/reports/firstmate/",
+      mcDir: join(root, "mc"),
+      mcBin: "/bin/true",
+      dashboardUrl: "https://rig.ts.net/reports/chief/",
       ownerId: "owner-1",
       botUserId: () => "bot-1",
       getChannel: async () => channel,
-      runFm: async () => (failFm ? { exitCode: 1, out: "", err: "disk busy" } : { exitCode: 0, out: "ok", err: "" }),
+      runMc: async () => (failMc ? { exitCode: 1, out: "", err: "disk busy" } : { exitCode: 0, out: "ok", err: "" }),
     });
 
     await queue.sync();
@@ -504,16 +504,16 @@ describe("AarProposalQueue lifecycle & interactions", () => {
     expect(missing.edits[0]!.components).toEqual([]);
     expect(missing.followUps[0]!.content).toContain("no longer in the queue");
 
-    // Failed fm add keeps proposal pending and reports error ephemerally
+    // Failed mc add keeps proposal pending and reports error ephemerally
     const failTap = makeFakeInteraction({ customId: `${AAR_APPROVE_PREFIX}${pA!.id}` });
     await queue.onButton(failTap.interaction);
     expect(failTap.isDeferred()).toBe(true);
     expect(failTap.edits.length).toBe(0);
-    expect(failTap.followUps[0]!.content).toContain("fm add failed: disk busy");
+    expect(failTap.followUps[0]!.content).toContain("mc add failed: disk busy");
     expect(queue.get(pA!.id)?.status).toBe("pending");
 
     // Retry succeeds
-    failFm = false;
+    failMc = false;
     const okTap = makeFakeInteraction({ customId: `${AAR_APPROVE_PREFIX}${pA!.id}` });
     await queue.onButton(okTap.interaction);
     expect(okTap.edits.length).toBe(1);
@@ -546,13 +546,13 @@ describe("AarProposalQueue lifecycle & interactions", () => {
     const queue = new AarProposalQueue({
       runsDir,
       stateFile,
-      fmDir: join(root, "fm"),
-      fmBin: "/bin/true",
-      dashboardUrl: "https://rig.ts.net/reports/firstmate/",
+      mcDir: join(root, "mc"),
+      mcBin: "/bin/true",
+      dashboardUrl: "https://rig.ts.net/reports/chief/",
       ownerId: "owner-1",
       botUserId: () => "bot-1",
       getChannel: async () => channel,
-      runFm: async () => ({ exitCode: 0, out: "ok", err: "" }),
+      runMc: async () => ({ exitCode: 0, out: "ok", err: "" }),
     });
 
     const aarDeps = {
@@ -620,26 +620,26 @@ describe("AarProposalQueue lifecycle & interactions", () => {
     }
   });
 
-  test("defaultRunFm strips HERDR_PANE_ID, sets FM_BY=aar-queue, and recovers from id-exists", async () => {
-    const root = makeTmp("aar-default-fm-");
+  test("defaultRunMc strips HERDR_PANE_ID, sets MC_BY=aar-queue, and recovers from id-exists", async () => {
+    const root = makeTmp("aar-default-mc-");
     const runsDir = join(root, "runs");
     const stateFile = join(root, "aar-proposals.json");
-    const fmDir = join(root, "fm");
-    const logFile = join(root, "fm-calls.log");
-    const fakeFm = join(root, "fake-fm.sh");
+    const mcDir = join(root, "mc");
+    const logFile = join(root, "mc-calls.log");
+    const fakeMc = join(root, "fake-mc.sh");
     writeFileSync(
-      fakeFm,
-      `#!/bin/sh\necho "FM_BY=$FM_BY PANE=$HERDR_PANE_ID ARGS=$*" >> "${logFile}"\nif [ "$1" = "add" ]; then echo "id exists: $2" >&2; exit 1; fi\nexit 0\n`,
+      fakeMc,
+      `#!/bin/sh\necho "MC_BY=$MC_BY PANE=$HERDR_PANE_ID ARGS=$*" >> "${logFile}"\nif [ "$1" = "add" ]; then echo "id exists: $2" >&2; exit 1; fi\nexit 0\n`,
     );
-    chmodSync(fakeFm, 0o755);
+    chmodSync(fakeMc, 0o755);
     writeDailyRun(runsDir, "2026-12-09", { fixPlans: [sampleFixPlan()] });
 
     const { channel } = makeFakeChannel();
     const queue = new AarProposalQueue({
       runsDir,
       stateFile,
-      fmDir,
-      fmBin: fakeFm,
+      mcDir,
+      mcBin: fakeMc,
       dashboardUrl: "",
       ownerId: "owner-1",
       botUserId: () => "bot-1",
@@ -651,7 +651,7 @@ describe("AarProposalQueue lifecycle & interactions", () => {
     const res = await queue.approve(prop!.id, "owner-1");
     expect(res.ok).toBe(true);
     const logged = readFileSync(logFile, "utf8");
-    expect(logged).toContain("FM_BY=aar-queue PANE= ARGS=add");
+    expect(logged).toContain("MC_BY=aar-queue PANE= ARGS=add");
     expect(logged).toContain("ARGS=field");
   });
 
@@ -683,8 +683,8 @@ describe("AarProposalQueue lifecycle & interactions", () => {
     const queue = new AarProposalQueue({
       runsDir,
       stateFile,
-      fmDir: join(root, "fm"),
-      fmBin: "/bin/true",
+      mcDir: join(root, "mc"),
+      mcBin: "/bin/true",
       dashboardUrl: "",
       ownerId: "owner-1",
       botUserId: () => "bot-1",
@@ -718,8 +718,8 @@ describe("AarProposalQueue lifecycle & interactions", () => {
     const queue = new AarProposalQueue({
       runsDir,
       stateFile,
-      fmDir: join(root, "fm"),
-      fmBin: "/bin/true",
+      mcDir: join(root, "mc"),
+      mcBin: "/bin/true",
       dashboardUrl: "",
       ownerId: "owner-1",
       botUserId: () => botId,

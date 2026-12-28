@@ -10,7 +10,7 @@ const path = require("path");
 const lib = require("./lib.cjs");
 const { auditPage } = require("./link-contract-e2e.cjs");
 const puppeteer = lib.puppeteer();
-const RUN = lib.runTmp("fm-contract-retry-");
+const RUN = lib.runTmp("mc-contract-retry-");
 
 async function withContext(b, fn) {
   const ctx = await b.createBrowserContext();

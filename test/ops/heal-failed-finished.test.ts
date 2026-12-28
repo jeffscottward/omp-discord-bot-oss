@@ -32,8 +32,8 @@ describe("failed/stopped jobs healed in Finished", () => {
 
 describe("stack thread names follow the stack emoji", () => {
   test("replaces only the leading emoji", () => {
-    expect(stackThreadName("🧭 firstmate stack", { name: "firstmate", emoji: "🛟" })).toBe("🛟 firstmate stack");
-    expect(stackThreadName("🛟 firstmate stack", { name: "firstmate", emoji: "🛟" })).toBe("🛟 firstmate stack");
+    expect(stackThreadName("🧭 chief stack", { name: "chief", emoji: "🛟" })).toBe("🛟 chief stack");
+    expect(stackThreadName("🛟 chief stack", { name: "chief", emoji: "🛟" })).toBe("🛟 chief stack");
     expect(stackThreadName("odd name", { name: "discord", emoji: "💬" })).toBe("💬 discord stack");
   });
 });

@@ -351,9 +351,9 @@ export async function runSkillLoop(suite: EvalSuite, opts: RunSkillLoopOptions):
     ...(opts.allowPaidProvider ? { allowPaidProvider: true } : {}),
   });
 
-  const baselineFm = validateSkillFrontmatter(opts.skillMarkdown);
-  if (!baselineFm.ok || !baselineFm.name) {
-    throw new Error(`Baseline SKILL.md invalid: ${baselineFm.error}`);
+  const baselineMc = validateSkillFrontmatter(opts.skillMarkdown);
+  if (!baselineMc.ok || !baselineMc.name) {
+    throw new Error(`Baseline SKILL.md invalid: ${baselineMc.error}`);
   }
 
   const lockManifest = computeSuiteLock(suite.dir);
@@ -587,15 +587,15 @@ export async function runSkillLoop(suite: EvalSuite, opts: RunSkillLoopOptions):
       continue;
     }
 
-    const fmCheck = validateSkillFrontmatter(proposal.skillMarkdown, baselineFm.name);
+    const mcCheck = validateSkillFrontmatter(proposal.skillMarkdown, baselineMc.name);
     const propLines = proposal.skillMarkdown.replace(/\r\n/g, "\n").split("\n").length;
     const leakErr = hasMetaEvalLeak(proposal.skillMarkdown, rubricIds);
     const unchanged = proposal.skillMarkdown.trim() === bestSkill.trim();
 
-    if (!fmCheck.ok || propLines > maxSkillLines || leakErr || unchanged) {
+    if (!mcCheck.ok || propLines > maxSkillLines || leakErr || unchanged) {
       noImproveCount++;
-      const reason = !fmCheck.ok
-        ? fmCheck.error ?? "invalid frontmatter"
+      const reason = !mcCheck.ok
+        ? mcCheck.error ?? "invalid frontmatter"
         : propLines > maxSkillLines
           ? `Proposed SKILL.md has ${propLines} lines (max ${maxSkillLines})`
           : leakErr ?? "Proposed SKILL.md is identical to current best";

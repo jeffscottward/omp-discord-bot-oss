@@ -125,14 +125,14 @@ describe("prepareUnixSocket & listenTailscaleServer", () => {
 
 describe("stripMountPrefix & readAllowedLogin", () => {
   test("strips exact mount prefix while leaving other paths untouched", () => {
-    expect(stripMountPrefix("/firstmate", "/firstmate")).toBe("/");
-    expect(stripMountPrefix("/firstmate/", "/firstmate")).toBe("/");
-    expect(stripMountPrefix("/firstmate/card-start", "/firstmate")).toBe("/card-start");
-    expect(stripMountPrefix("/firstmate/setup/abc", "/firstmate")).toBe("/setup/abc");
-    expect(stripMountPrefix("/", "/firstmate")).toBe("/");
-    expect(stripMountPrefix("/card-start", "/firstmate")).toBe("/card-start");
-    expect(stripMountPrefix("/firstmate2/card-start", "/firstmate")).toBe("/firstmate2/card-start");
-    expect(stripMountPrefix("/health", "/firstmate")).toBe("/health");
+    expect(stripMountPrefix("/chief", "/chief")).toBe("/");
+    expect(stripMountPrefix("/chief/", "/chief")).toBe("/");
+    expect(stripMountPrefix("/chief/card-start", "/chief")).toBe("/card-start");
+    expect(stripMountPrefix("/chief/setup/abc", "/chief")).toBe("/setup/abc");
+    expect(stripMountPrefix("/", "/chief")).toBe("/");
+    expect(stripMountPrefix("/card-start", "/chief")).toBe("/card-start");
+    expect(stripMountPrefix("/chief2/card-start", "/chief")).toBe("/chief2/card-start");
+    expect(stripMountPrefix("/health", "/chief")).toBe("/health");
     expect(stripMountPrefix("/secret-drop/abcdefghijklmnopqrst", "/secret-drop")).toBe("/abcdefghijklmnopqrst");
   });
 
@@ -225,7 +225,7 @@ const SC_SOCK = "/run/user/1000/omp-discord-bot/shortcut.sock";
 const SD_SOCK = "/run/user/1000/omp-discord-bot/secret-drop.sock";
 const BOTH_MOUNTS: ExpectedServeMount[] = [
   { mount: "/secret-drop", socketPath: SD_SOCK },
-  { mount: "/firstmate", socketPath: SC_SOCK },
+  { mount: "/chief", socketPath: SC_SOCK },
 ];
 
 const serveJson = (obj: unknown) => JSON.stringify(obj);
@@ -237,7 +237,7 @@ describe("evaluateTailscaleServeDrift", () => {
       Web: {
         "omarchy-rig.example.ts.net:443": {
           Handlers: {
-            "/firstmate": { Proxy: `unix:${SC_SOCK}` },
+            "/chief": { Proxy: `unix:${SC_SOCK}` },
             "/secret-drop": { Proxy: `http+unix://${SD_SOCK}` },
             "/reports": { Proxy: "http://127.0.0.1:8790" },
           },
@@ -246,7 +246,7 @@ describe("evaluateTailscaleServeDrift", () => {
       AllowFunnel: { "omarchy-rig.example.ts.net:10000": true },
     });
     const res = evaluateTailscaleServeDrift(raw, BOTH_MOUNTS, 1_700_000_000_000);
-    expect(res).toEqual({ status: "ok", checkedAt: 1_700_000_000_000, mounts: ["/secret-drop", "/firstmate"] });
+    expect(res).toEqual({ status: "ok", checkedAt: 1_700_000_000_000, mounts: ["/secret-drop", "/chief"] });
   });
 
   test("returns ok for a single active mount even if another unconfigured mount is missing or stale", () => {
@@ -256,7 +256,7 @@ describe("evaluateTailscaleServeDrift", () => {
         "rig.ts.net:443": {
           Handlers: {
             "/secret-drop": { Proxy: `unix:${SD_SOCK}` },
-            "/firstmate": { Proxy: "http://127.0.0.1:47823" },
+            "/chief": { Proxy: "http://127.0.0.1:47823" },
           },
         },
       },
@@ -271,7 +271,7 @@ describe("evaluateTailscaleServeDrift", () => {
       Web: {
         "rig.ts.net:443": {
           Handlers: {
-            "/firstmate": { Proxy: "http://127.0.0.1:47823" },
+            "/chief": { Proxy: "http://127.0.0.1:47823" },
             "/secret-drop": { Proxy: "http://127.0.0.1:47824/secret-drop" },
           },
         },
@@ -288,30 +288,30 @@ describe("evaluateTailscaleServeDrift", () => {
         fixCommand: `sudo tailscale serve --bg --set-path /secret-drop unix:${SD_SOCK}`,
       });
       expect(rTcp.drifted[1]).toEqual({
-        mount: "/firstmate",
+        mount: "/chief",
         expected: `unix:${SC_SOCK}`,
         actual: "http://127.0.0.1:47823/",
-        fixCommand: `sudo tailscale serve --bg --set-path /firstmate unix:${SC_SOCK}`,
+        fixCommand: `sudo tailscale serve --bg --set-path /chief unix:${SC_SOCK}`,
       });
     }
 
     const wrongSock = serveJson({
       TCP: { "443": { HTTPS: true } },
-      Web: { "rig.ts.net:443": { Handlers: { "/firstmate": { Proxy: "unix:/run/user/1000/omp-discord-bot/wrong.sock" } } } },
+      Web: { "rig.ts.net:443": { Handlers: { "/chief": { Proxy: "unix:/run/user/1000/omp-discord-bot/wrong.sock" } } } },
     });
-    const rWrong = evaluateTailscaleServeDrift(wrongSock, [{ mount: "/firstmate", socketPath: SC_SOCK }]);
+    const rWrong = evaluateTailscaleServeDrift(wrongSock, [{ mount: "/chief", socketPath: SC_SOCK }]);
     expect(rWrong.status).toBe("drifted");
     if (rWrong.status === "drifted") expect(rWrong.drifted[0]!.actual).toContain("wrong.sock");
 
     const only8443 = serveJson({
       TCP: { "443": { HTTPS: true }, "8443": { HTTPS: true } },
-      Web: { "rig.ts.net:8443": { Handlers: { "/firstmate": { Proxy: `unix:${SC_SOCK}` } } } },
+      Web: { "rig.ts.net:8443": { Handlers: { "/chief": { Proxy: `unix:${SC_SOCK}` } } } },
     });
-    const r8443 = evaluateTailscaleServeDrift(only8443, [{ mount: "/firstmate", socketPath: SC_SOCK }]);
+    const r8443 = evaluateTailscaleServeDrift(only8443, [{ mount: "/chief", socketPath: SC_SOCK }]);
     expect(r8443.status).toBe("drifted");
     if (r8443.status === "drifted") expect(r8443.drifted[0]!.actual).toBe("(missing)");
 
-    const emptyObj = evaluateTailscaleServeDrift("{}", [{ mount: "/firstmate", socketPath: SC_SOCK }]);
+    const emptyObj = evaluateTailscaleServeDrift("{}", [{ mount: "/chief", socketPath: SC_SOCK }]);
     expect(emptyObj.status).toBe("drifted");
     if (emptyObj.status === "drifted") {
       expect(emptyObj.drifted[0]!.actual).toContain("TCP :443 HTTPS disabled");
@@ -324,19 +324,19 @@ describe("evaluateTailscaleServeDrift", () => {
     for (const tcp443 of [{ TCPForward: "127.0.0.1:4430" }, { HTTPS: false }]) {
       const noTcpHttps = serveJson({
         TCP: { "443": tcp443 },
-        Web: { "rig.ts.net:443": { Handlers: { "/firstmate": { Proxy: `unix:${SC_SOCK}` } } } },
+        Web: { "rig.ts.net:443": { Handlers: { "/chief": { Proxy: `unix:${SC_SOCK}` } } } },
       });
-      const rNoHttps = evaluateTailscaleServeDrift(noTcpHttps, [{ mount: "/firstmate", socketPath: SC_SOCK }]);
+      const rNoHttps = evaluateTailscaleServeDrift(noTcpHttps, [{ mount: "/chief", socketPath: SC_SOCK }]);
       expect(rNoHttps.status).toBe("drifted");
       if (rNoHttps.status === "drifted") expect(rNoHttps.drifted[0]!.actual).toContain("TCP :443 HTTPS disabled");
     }
     // AllowFunnel enabled on :443
     const funnel443 = serveJson({
       TCP: { "443": { HTTPS: true } },
-      Web: { "rig.ts.net:443": { Handlers: { "/firstmate": { Proxy: `unix:${SC_SOCK}` } } } },
+      Web: { "rig.ts.net:443": { Handlers: { "/chief": { Proxy: `unix:${SC_SOCK}` } } } },
       AllowFunnel: { "rig.ts.net:443": true },
     });
-    const rFunnel = evaluateTailscaleServeDrift(funnel443, [{ mount: "/firstmate", socketPath: SC_SOCK }]);
+    const rFunnel = evaluateTailscaleServeDrift(funnel443, [{ mount: "/chief", socketPath: SC_SOCK }]);
     expect(rFunnel.status).toBe("drifted");
     if (rFunnel.status === "drifted") expect(rFunnel.drifted[0]!.actual).toContain("AllowFunnel enabled on :443");
 
@@ -344,29 +344,29 @@ describe("evaluateTailscaleServeDrift", () => {
     for (const handler of [{ Path: "/var/www" }, { Text: "hello" }, {}]) {
       const nonProxy = serveJson({
         TCP: { "443": { HTTPS: true } },
-        Web: { "rig.ts.net:443": { Handlers: { "/firstmate": handler } } },
+        Web: { "rig.ts.net:443": { Handlers: { "/chief": handler } } },
       });
-      const rNp = evaluateTailscaleServeDrift(nonProxy, [{ mount: "/firstmate", socketPath: SC_SOCK }]);
+      const rNp = evaluateTailscaleServeDrift(nonProxy, [{ mount: "/chief", socketPath: SC_SOCK }]);
       expect(rNp.status).toBe("drifted");
       if (rNp.status === "drifted") expect(rNp.drifted[0]!.actual).toBe("(non-proxy handler)");
     }
 
-    // Subpath shadowing (/firstmate/ or /firstmate/card-start pointing elsewhere)
+    // Subpath shadowing (/chief/ or /chief/card-start pointing elsewhere)
     const shadowed = serveJson({
       TCP: { "443": { HTTPS: true } },
       Web: {
         "rig.ts.net:443": {
           Handlers: {
-            "/firstmate": { Proxy: `unix:${SC_SOCK}` },
-            "/firstmate/card-start": { Proxy: "http://127.0.0.1:47823/card-start" },
+            "/chief": { Proxy: `unix:${SC_SOCK}` },
+            "/chief/card-start": { Proxy: "http://127.0.0.1:47823/card-start" },
           },
         },
       },
     });
-    const rShadow = evaluateTailscaleServeDrift(shadowed, [{ mount: "/firstmate", socketPath: SC_SOCK }]);
+    const rShadow = evaluateTailscaleServeDrift(shadowed, [{ mount: "/chief", socketPath: SC_SOCK }]);
     expect(rShadow.status).toBe("drifted");
     if (rShadow.status === "drifted") {
-      expect(rShadow.drifted[0]!.actual).toContain("subpath /firstmate/card-start -> http://127.0.0.1:47823/card-start");
+      expect(rShadow.drifted[0]!.actual).toContain("subpath /chief/card-start -> http://127.0.0.1:47823/card-start");
     }
 
     // Subpath pointing at the same valid Unix socket is allowed
@@ -375,66 +375,66 @@ describe("evaluateTailscaleServeDrift", () => {
       Web: {
         "rig.ts.net:443": {
           Handlers: {
-            "/firstmate": { Proxy: `unix:${SC_SOCK}` },
-            "/firstmate/": { Proxy: `http+unix://${SC_SOCK}` },
+            "/chief": { Proxy: `unix:${SC_SOCK}` },
+            "/chief/": { Proxy: `http+unix://${SC_SOCK}` },
           },
         },
       },
     });
-    expect(evaluateTailscaleServeDrift(validSubpath, [{ mount: "/firstmate", socketPath: SC_SOCK }]).status).toBe("ok");
+    expect(evaluateTailscaleServeDrift(validSubpath, [{ mount: "/chief", socketPath: SC_SOCK }]).status).toBe("ok");
 
     // Active :443 Web config with only unrelated handlers (or only a subpath without exact mount) returns "(missing)"
     const active443Missing = serveJson({
       TCP: { "443": { HTTPS: true } },
       Web: { "rig.ts.net:443": { Handlers: { "/reports": { Proxy: "http://127.0.0.1:8790" } } } },
     });
-    const rActiveMissing = evaluateTailscaleServeDrift(active443Missing, [{ mount: "/firstmate", socketPath: SC_SOCK }]);
+    const rActiveMissing = evaluateTailscaleServeDrift(active443Missing, [{ mount: "/chief", socketPath: SC_SOCK }]);
     expect(rActiveMissing.status).toBe("drifted");
     if (rActiveMissing.status === "drifted") expect(rActiveMissing.drifted[0]!.actual).toBe("(missing)");
 
     const subpathOnlyMissing = serveJson({
       TCP: { "443": { HTTPS: true } },
-      Web: { "rig.ts.net:443": { Handlers: { "/firstmate/card-start": { Proxy: `unix:${SC_SOCK}` } } } },
+      Web: { "rig.ts.net:443": { Handlers: { "/chief/card-start": { Proxy: `unix:${SC_SOCK}` } } } },
     });
-    const rSubOnly = evaluateTailscaleServeDrift(subpathOnlyMissing, [{ mount: "/firstmate", socketPath: SC_SOCK }]);
+    const rSubOnly = evaluateTailscaleServeDrift(subpathOnlyMissing, [{ mount: "/chief", socketPath: SC_SOCK }]);
     expect(rSubOnly.status).toBe("drifted");
     if (rSubOnly.status === "drifted") expect(rSubOnly.drifted[0]!.actual).toBe("(missing)");
 
-    // Multi-vhost :443: second vhost without /firstmate (even with Funnel) is NOT drift;
-    // a second vhost mapping /firstmate or a /firstmate/... subpath elsewhere, or enabling Funnel while touching it, IS drift.
+    // Multi-vhost :443: second vhost without /chief (even with Funnel) is NOT drift;
+    // a second vhost mapping /chief or a /chief/... subpath elsewhere, or enabling Funnel while touching it, IS drift.
     const multiVhostUnrelated = serveJson({
       TCP: { "443": { HTTPS: true } },
       Web: {
-        "rig-a.ts.net:443": { Handlers: { "/firstmate": { Proxy: `unix:${SC_SOCK}` } } },
+        "rig-a.ts.net:443": { Handlers: { "/chief": { Proxy: `unix:${SC_SOCK}` } } },
         "rig-b.ts.net:443": { Handlers: { "/public": { Proxy: "http://127.0.0.1:9999" } } },
       },
       AllowFunnel: { "rig-b.ts.net:443": true },
     });
-    expect(evaluateTailscaleServeDrift(multiVhostUnrelated, [{ mount: "/firstmate", socketPath: SC_SOCK }]).status).toBe("ok");
+    expect(evaluateTailscaleServeDrift(multiVhostUnrelated, [{ mount: "/chief", socketPath: SC_SOCK }]).status).toBe("ok");
 
     const multiVhostConflict = serveJson({
       TCP: { "443": { HTTPS: true } },
       Web: {
-        "rig-a.ts.net:443": { Handlers: { "/firstmate": { Proxy: `unix:${SC_SOCK}` } } },
-        "rig-b.ts.net:443": { Handlers: { "/firstmate": { Proxy: "http://127.0.0.1:47823" } } },
+        "rig-a.ts.net:443": { Handlers: { "/chief": { Proxy: `unix:${SC_SOCK}` } } },
+        "rig-b.ts.net:443": { Handlers: { "/chief": { Proxy: "http://127.0.0.1:47823" } } },
       },
     });
-    const rMulti = evaluateTailscaleServeDrift(multiVhostConflict, [{ mount: "/firstmate", socketPath: SC_SOCK }]);
+    const rMulti = evaluateTailscaleServeDrift(multiVhostConflict, [{ mount: "/chief", socketPath: SC_SOCK }]);
     expect(rMulti.status).toBe("drifted");
     if (rMulti.status === "drifted") expect(rMulti.drifted[0]!.actual).toBe("http://127.0.0.1:47823/");
 
     const multiVhostSubpathFunnel = serveJson({
       TCP: { "443": { HTTPS: true } },
       Web: {
-        "rig-a.ts.net:443": { Handlers: { "/firstmate": { Proxy: `unix:${SC_SOCK}` } } },
-        "rig-b.ts.net:443": { Handlers: { "/firstmate/card-start": { Proxy: "http://127.0.0.1:47823/card-start" } } },
+        "rig-a.ts.net:443": { Handlers: { "/chief": { Proxy: `unix:${SC_SOCK}` } } },
+        "rig-b.ts.net:443": { Handlers: { "/chief/card-start": { Proxy: "http://127.0.0.1:47823/card-start" } } },
       },
       AllowFunnel: { "rig-b.ts.net:443": true },
     });
-    const rMultiSub = evaluateTailscaleServeDrift(multiVhostSubpathFunnel, [{ mount: "/firstmate", socketPath: SC_SOCK }]);
+    const rMultiSub = evaluateTailscaleServeDrift(multiVhostSubpathFunnel, [{ mount: "/chief", socketPath: SC_SOCK }]);
     expect(rMultiSub.status).toBe("drifted");
     if (rMultiSub.status === "drifted") {
-      expect(rMultiSub.drifted[0]!.actual).toContain("subpath /firstmate/card-start -> http://127.0.0.1:47823/card-start");
+      expect(rMultiSub.drifted[0]!.actual).toContain("subpath /chief/card-start -> http://127.0.0.1:47823/card-start");
       expect(rMultiSub.drifted[0]!.actual).toContain("AllowFunnel enabled on :443");
     }
   });
@@ -454,8 +454,8 @@ describe("evaluateTailscaleServeDrift", () => {
       Web: {
         "rig.ts.net:443": {
           Handlers: {
-            "/firstmate": { Proxy: "HTTPS://user:secret-pass@127.0.0.1:47823/path?token=abc#frag" },
-            "/firstmate/alt": { Proxy: "https+insecure://admin:pw@127.0.0.1:8443/api?key=xyz#h" },
+            "/chief": { Proxy: "HTTPS://user:secret-pass@127.0.0.1:47823/path?token=abc#frag" },
+            "/chief/alt": { Proxy: "https+insecure://admin:pw@127.0.0.1:8443/api?key=xyz#h" },
             "/secret-drop": { Proxy: "https://bad host`with\ncontrol" },
           },
         },
@@ -466,7 +466,7 @@ describe("evaluateTailscaleServeDrift", () => {
     if (r.status === "drifted") {
       expect(r.drifted[0]!.actual).toBe("(malformed URL)");
       expect(r.drifted[1]!.actual).toContain("https://127.0.0.1:47823/path");
-      expect(r.drifted[1]!.actual).toContain("subpath /firstmate/alt -> https+insecure://127.0.0.1:8443/api");
+      expect(r.drifted[1]!.actual).toContain("subpath /chief/alt -> https+insecure://127.0.0.1:8443/api");
       expect(r.drifted[1]!.actual).not.toContain("secret-pass");
       expect(r.drifted[1]!.actual).not.toContain("token=abc");
       expect(r.drifted[1]!.actual).not.toContain("admin:pw");
@@ -478,9 +478,9 @@ describe("evaluateTailscaleServeDrift", () => {
     const trailing = evaluateTailscaleServeDrift(
       serveJson({
         TCP: { "443": { HTTPS: true } },
-        Web: { "rig.ts.net:443": { Handlers: { "/firstmate/": { Proxy: "http://127.0.0.1:47823" } } } },
+        Web: { "rig.ts.net:443": { Handlers: { "/chief/": { Proxy: "http://127.0.0.1:47823" } } } },
       }),
-      [{ mount: "/firstmate/", socketPath: SC_SOCK }],
+      [{ mount: "/chief/", socketPath: SC_SOCK }],
       51,
     );
     expect(trailing.status).toBe("drifted");
@@ -539,26 +539,26 @@ describe("formatTailscaleServeAlert, formatTailscaleServeRecovery, and toServeHe
     const driftedRes = evaluateTailscaleServeDrift(
       serveJson({
         TCP: { "443": { HTTPS: true } },
-        Web: { "rig.ts.net:443": { Handlers: { "/firstmate": { Proxy: "http://127.0.0.1:47823" } } } },
+        Web: { "rig.ts.net:443": { Handlers: { "/chief": { Proxy: "http://127.0.0.1:47823" } } } },
       }),
-      [{ mount: "/firstmate", socketPath: trickySock }],
+      [{ mount: "/chief", socketPath: trickySock }],
       1234,
     );
     expect(driftedRes.status).toBe("drifted");
     if (driftedRes.status === "drifted") {
       const msg = formatTailscaleServeAlert(driftedRes);
       expect(msg).toContain("Tailscale serve drift detected at bot startup");
-      expect(msg).toContain("/firstmate");
+      expect(msg).toContain("/chief");
       expect(msg).toContain("http://127.0.0.1:47823/");
-      expect(msg).toContain(`sudo tailscale serve --bg --set-path /firstmate 'unix:/run/user/1000/omp-discord-bot/my '\\''sock'\\'' $(id).sock'`);
+      expect(msg).toContain(`sudo tailscale serve --bg --set-path /chief 'unix:/run/user/1000/omp-discord-bot/my '\\''sock'\\'' $(id).sock'`);
       expect(msg.length).toBeLessThanOrEqual(1_800);
 
       const health = toServeHealthSummary(driftedRes);
       expect(health).toEqual({
         status: "drifted",
         checkedAt: 1234,
-        mounts: ["/firstmate"],
-        driftedMounts: ["/firstmate"],
+        mounts: ["/chief"],
+        driftedMounts: ["/chief"],
       });
       expect(JSON.stringify(health)).not.toContain("47823");
       expect(JSON.stringify(health)).not.toContain(trickySock);
@@ -585,7 +585,7 @@ describe("formatTailscaleServeAlert, formatTailscaleServeRecovery, and toServeHe
     const errRes = {
       status: "error" as const,
       checkedAt: 555,
-      mounts: ["/secret-drop", "/firstmate"],
+      mounts: ["/secret-drop", "/chief"],
       errorKind: "exit" as const,
       error: "secret-stderr-detail ".repeat(120),
     };
@@ -597,21 +597,21 @@ describe("formatTailscaleServeAlert, formatTailscaleServeRecovery, and toServeHe
     expect(errHealth).toEqual({
       status: "error",
       checkedAt: 555,
-      mounts: ["/secret-drop", "/firstmate"],
+      mounts: ["/secret-drop", "/chief"],
       driftedMounts: [],
       errorKind: "exit",
     });
     expect(JSON.stringify(errHealth)).not.toContain("secret-stderr-detail");
 
     // ok and skipped health summaries omit errorKind and report empty driftedMounts
-    const okHealth = toServeHealthSummary({ status: "ok", checkedAt: 777, mounts: ["/secret-drop", "/firstmate"] });
-    expect(okHealth).toEqual({ status: "ok", checkedAt: 777, mounts: ["/secret-drop", "/firstmate"], driftedMounts: [] });
+    const okHealth = toServeHealthSummary({ status: "ok", checkedAt: 777, mounts: ["/secret-drop", "/chief"] });
+    expect(okHealth).toEqual({ status: "ok", checkedAt: 777, mounts: ["/secret-drop", "/chief"], driftedMounts: [] });
     expect("errorKind" in okHealth).toBe(false);
     const skipHealth = toServeHealthSummary({ status: "skipped", checkedAt: 888, mounts: [] });
     expect(skipHealth).toEqual({ status: "skipped", checkedAt: 888, mounts: [], driftedMounts: [] });
     expect("errorKind" in skipHealth).toBe(false);
 
-    expect(formatTailscaleServeRecovery(["/secret-drop", "/firstmate"])).toContain("Tailscale serve recovered");
+    expect(formatTailscaleServeRecovery(["/secret-drop", "/chief"])).toContain("Tailscale serve recovered");
   });
 });
 
@@ -622,7 +622,7 @@ describe("runTailscaleServeStartupCheck and reportServeBindState", () => {
       "rig.ts.net:443": {
         Handlers: {
           "/secret-drop": { Proxy: `unix:${SD_SOCK}` },
-          "/firstmate": { Proxy: `unix:${SC_SOCK}` },
+          "/chief": { Proxy: `unix:${SC_SOCK}` },
         },
       },
     },
@@ -633,7 +633,7 @@ describe("runTailscaleServeStartupCheck and reportServeBindState", () => {
       "rig.ts.net:443": {
         Handlers: {
           "/secret-drop": { Proxy: "http://127.0.0.1:47824" },
-          "/firstmate": { Proxy: `unix:${SC_SOCK}` },
+          "/chief": { Proxy: `unix:${SC_SOCK}` },
         },
       },
     },
@@ -644,7 +644,7 @@ describe("runTailscaleServeStartupCheck and reportServeBindState", () => {
       "rig.ts.net:443": {
         Handlers: {
           "/secret-drop": { Proxy: "http://127.0.0.1:47824" },
-          "/firstmate": { Proxy: "http://127.0.0.1:47823" },
+          "/chief": { Proxy: "http://127.0.0.1:47823" },
         },
       },
     },
@@ -843,7 +843,7 @@ describe("runTailscaleServeStartupCheck and reportServeBindState", () => {
 
     // Seed serve slot via a drifted startup check
     await runTailscaleServeStartupCheck({
-      expected: [{ mount: "/firstmate", socketPath: SC_SOCK }],
+      expected: [{ mount: "/chief", socketPath: SC_SOCK }],
       readStatus: async () => ({ ok: true, stdout: driftJson2 }),
       alert: () => true,
       log: () => {},
@@ -853,21 +853,21 @@ describe("runTailscaleServeStartupCheck and reportServeBindState", () => {
     expect(JSON.parse(readFileSync(stateFile, "utf8")).serve).toBeDefined();
 
     // Bind failure alerts once
-    await reportServeBindState({ failedMounts: ["/secret-drop"], activeMounts: ["/firstmate"], stateFile, alert: (m) => (alerts.push(m), true), log: () => {} });
+    await reportServeBindState({ failedMounts: ["/secret-drop"], activeMounts: ["/chief"], stateFile, alert: (m) => (alerts.push(m), true), log: () => {} });
     expect(alerts).toHaveLength(1);
     expect(alerts[0]).toContain("failed to bind at startup");
     expect(alerts[0]).toContain("/secret-drop");
 
     // Duplicate bind failure suppressed
-    await reportServeBindState({ failedMounts: ["/secret-drop"], activeMounts: ["/firstmate"], stateFile, alert: (m) => (alerts.push(m), true), log: () => {} });
+    await reportServeBindState({ failedMounts: ["/secret-drop"], activeMounts: ["/chief"], stateFile, alert: (m) => (alerts.push(m), true), log: () => {} });
     expect(alerts).toHaveLength(1);
 
     // Changed bind failure set alerts again
-    await reportServeBindState({ failedMounts: ["/secret-drop", "/firstmate"], activeMounts: [], stateFile, alert: (m) => (alerts.push(m), true), log: () => {} });
+    await reportServeBindState({ failedMounts: ["/secret-drop", "/chief"], activeMounts: [], stateFile, alert: (m) => (alerts.push(m), true), log: () => {} });
     expect(alerts).toHaveLength(2);
 
     // Bind recovery posts 1 recovery line while preserving existing serve slot
-    await reportServeBindState({ failedMounts: [], activeMounts: ["/secret-drop", "/firstmate"], stateFile, alert: (m) => (alerts.push(m), true), log: () => {} });
+    await reportServeBindState({ failedMounts: [], activeMounts: ["/secret-drop", "/chief"], stateFile, alert: (m) => (alerts.push(m), true), log: () => {} });
     expect(alerts).toHaveLength(3);
     expect(alerts[2]).toContain("Tailscale Unix-socket listeners recovered");
     const remaining = JSON.parse(readFileSync(stateFile, "utf8"));

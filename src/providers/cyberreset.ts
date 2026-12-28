@@ -1,8 +1,8 @@
 /**
- * Automatic FIRSTMATE reset after a provider refusal (owner 2026-10-21). When a FIRSTMATE channel run fails and the
+ * Automatic Chief reset after a provider refusal (owner 2026-10-21). When a Chief channel run fails and the
  * run's output or session log shows an Anthropic "Refusal (<category>)" (cyber 2026-10-21, reasoning_extraction
  * 2026-11-19), the bridge does the same reset the owner used to ask for by hand: archive the Discord side-session
- * folder (rename, never delete) and give the Herdr FIRSTMATE pane a fresh omp. The refused message is NOT resent;
+ * folder (rename, never delete) and give the Herdr Chief pane a fresh omp. The refused message is NOT resent;
  * the owner decides whether and how to send it again.
  * Guards: at most one reset per 10 minutes; no reset while a Chief side-session omp still runs; the pane omp is
  * only restarted when its input box is empty (the owner may be typing there).
@@ -10,7 +10,7 @@
 import { spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { editorEmpty } from "../channels/firstmate.ts";
+import { editorEmpty } from "../channels/chief.ts";
 
 export const REFUSAL_MARK = "Refusal";
 export const MIN_GAP_MS = 10 * 60_000;
@@ -143,7 +143,7 @@ function procSideRuns(sessionsDir: string, sideKey: string): number[] {
   return out;
 }
 
-export async function resetFirstmate(d: ResetDeps): Promise<ResetResult> {
+export async function resetChief(d: ResetDeps): Promise<ResetResult> {
   const run = d.run ?? defaultRun;
   const now = d.now ?? Date.now;
   const sleep = d.sleep ?? ((ms: number) => Bun.sleep(ms));

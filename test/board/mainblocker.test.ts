@@ -3,16 +3,16 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { blockerHead, DrainCheck, parseDrainDry, RunStatus, blockerLines, findBlockers, mainBlockers, readCaps, readCiWaits, readSpawnQueue, receiptCi, receiptRuns, writeBlockersFile, type Blocker, type CiWait } from "../../src/board/mainblocker.ts";
-import { renderMasterPages, type FmCard, type Receipt, type Row } from "../../src/board/masterqueue.ts";
+import { renderMasterPages, type McCard, type Receipt, type Row } from "../../src/board/masterqueue.ts";
 
-const DASH = "https://dash.example/reports/firstmate/";
+const DASH = "https://dash.example/reports/chief/";
 const NOW = 1_800_000_000_000;
 const MIN = 60_000;
 const RUN = "https://github.com/o/vertex-research/actions/runs/41900402833";
 
 describe("main blocker", () => {
   test("one CI run blocking 5 cards renders the 🚧 line with count, oldest wait and run link", () => {
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "a", t: "Job A", s: "running", job: "wB:p1", cts: NOW - 30 * MIN },
       { id: "b", t: "Job B", s: "partial", cts: NOW - 5 * MIN },
       { id: "c", t: "Job C", s: "partial", blockedBy: "a", cts: NOW - 10 * MIN },
@@ -39,7 +39,7 @@ describe("main blocker", () => {
   });
 
   test("stack queue and card roots; up to 2 more as small lines; the slot holders on CI are named", () => {
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "s1", t: "Slot 1", s: "running", stack: "vertex", job: "wB:p1" },
       { id: "s2", t: "Slot 2, receipt waits on CI", s: "partial", stack: "vertex" },
       { id: "q1", t: "Queued 1", s: "planned", stack: "vertex", cts: NOW },
@@ -62,7 +62,7 @@ describe("main blocker", () => {
     const all = findBlockers({ cards, receipts: new Map(), now: NOW, dash: DASH, ci, spawnQueue, caps: { vertex: 3 }, drain });
     const shown = mainBlockers(all, NOW);
     expect(shown.map((b) => b.key)).toEqual(["cap:vertex", "card:root"]);
-    // Without fm-spawn's verdict the line claims no reason.
+    // Without mc-spawn's verdict the line claims no reason.
     expect(findBlockers({ cards, receipts: new Map(), now: NOW, dash: DASH, ci, spawnQueue, caps: { vertex: 3 } })[0]!.name).toBe("vertex spawn queue"); // ci:o/r (2 jobs, 10 min) and card:root2 (5 min) do not qualify
     const [main, also] = blockerLines(shown, NOW, { cards, dash: DASH });
     expect(main).toStartWith(`⏳ vertex stack full, max 3 j… · 7h 0m\n\u2003\u2003↳ ⛓️ [Blocks 3](<`);
@@ -74,7 +74,7 @@ describe("main blocker", () => {
   });
 
   test("nothing qualifies: no line; the board top stays as before", () => {
-    const cards: FmCard[] = [{ id: "r", t: "R", s: "running", job: "wB:p1" }, { id: "w", t: "W", s: "partial", blockedBy: "r", cts: NOW - 5 * MIN }];
+    const cards: McCard[] = [{ id: "r", t: "R", s: "running", job: "wB:p1" }, { id: "w", t: "W", s: "partial", blockedBy: "r", cts: NOW - 5 * MIN }];
     const shown = mainBlockers(findBlockers({ cards, receipts: new Map(), now: NOW, dash: DASH }), NOW);
     expect(shown).toEqual([]);
     expect(blockerLines(shown, NOW, { cards: [], dash: DASH })).toEqual([]);
@@ -121,7 +121,7 @@ describe("main blocker", () => {
   });
 
   test("each held card counts for one blocker only: CI first, then the stack queue", () => {
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "ci1", t: "On CI", s: "partial", cts: NOW },
       { id: "q1", t: "Queued, waits for ci1", s: "planned", blockedBy: "ci1", cts: NOW },
       { id: "q2", t: "Queued", s: "planned", cts: NOW },
@@ -193,23 +193,23 @@ describe("main blocker", () => {
     expect(fail.get("gh:o/r:9")).toBeUndefined();
   });
 
-  test("fm-spawn verdict: tab cap names the blocker and absorbs the fm-tabcap-<ws> card; jobs it would start wait for nothing", () => {
+  test("mc-spawn verdict: tab cap names the blocker and absorbs the mc-tabcap-<ws> card; jobs it would start wait for nothing", () => {
     const out = [
       "DRY CI wait vertex-agent-viewer: PR #222 pending (13 of 16 checks not finished)",
-      "fm-spawn --drain-queue: workspace wB is over 30 tabs; its queued jobs wait",
-      "fm-spawn --drain-queue: 🔒 claimed job waits: branch:r:x held by card y",
+      "mc-spawn --drain-queue: workspace wB is over 30 tabs; its queued jobs wait",
+      "mc-spawn --drain-queue: 🔒 claimed job waits: branch:r:x held by card y",
       "DRY would start queued 🧪 go now (x) (stack kb, card go)",
     ].join("\n");
     const v = parseDrainDry(out);
     expect(v).toEqual({ paused: false, tabCapped: ["wB"], maxTabs: 30, willStart: ["🧪 go now (x)"], claimWait: ["🔒 claimed job"] });
-    expect(parseDrainDry("fm-spawn --drain-queue: agent work is paused (x); queue kept").paused).toBe(true);
-    const cards: FmCard[] = [
+    expect(parseDrainDry("mc-spawn --drain-queue: agent work is paused (x); queue kept").paused).toBe(true);
+    const cards: McCard[] = [
       { id: "q1", t: "Q1", s: "planned", stack: "vertex" },
       { id: "q2", t: "Q2", s: "planned", stack: "vertex" },
       { id: "go", t: "Go", s: "planned", stack: "kb" },
       { id: "cl", t: "Claimed", s: "planned", stack: "kb" },
-      { id: "fm-tabcap-wB", t: "wB Herdr tab cap", s: "partial", src: "https://discord.com/channels/1/2/9" },
-      { id: "dep", t: "Dep", s: "partial", blockedBy: "fm-tabcap-wB", cts: NOW - 30 * MIN },
+      { id: "mc-tabcap-wB", t: "wB Herdr tab cap", s: "partial", src: "https://discord.com/channels/1/2/9" },
+      { id: "dep", t: "Dep", s: "partial", blockedBy: "mc-tabcap-wB", cts: NOW - 30 * MIN },
     ];
     const spawnQueue = [
       { card: "q1", stack: "vertex", label: "Q1", workspace: "wB", tsMs: NOW - 4 * 60 * MIN },
@@ -218,16 +218,16 @@ describe("main blocker", () => {
       { card: "cl", stack: "kb", label: "🔒 claimed job", workspace: "wB", tsMs: NOW - 2 * MIN },
     ];
     const all = findBlockers({ cards, receipts: new Map(), now: NOW, dash: DASH, spawnQueue, caps: { vertex: 3 }, drain: v });
-    expect(all[0]).toMatchObject({ key: "cap:tabs:wB", name: "Herdr workspace wB over 30 tabs (fm-spawn starts no queued job)", held: 3, link: `${DASH}?item=fm-tabcap-wB`, linkLabel: "Card", since: NOW - 4 * 60 * MIN });
+    expect(all[0]).toMatchObject({ key: "cap:tabs:wB", name: "Herdr workspace wB over 30 tabs (mc-spawn starts no queued job)", held: 3, link: `${DASH}?item=mc-tabcap-wB`, linkLabel: "Card", since: NOW - 4 * 60 * MIN });
     expect(new Set(all[0]!.heldIds)).toEqual(new Set(["q1", "q2", "dep"]));
-    expect(all.some((b) => b.key === "card:fm-tabcap-wB" || b.heldIds.includes("go"))).toBe(false);
+    expect(all.some((b) => b.key === "card:mc-tabcap-wB" || b.heldIds.includes("go"))).toBe(false);
     expect(all.find((b) => b.key === "cap:claims")?.heldIds).toEqual(["cl"]);
   });
 
   test("DrainCheck: runs at most every 5 min, keeps the last verdict on failure, drops it after 15 min", async () => {
     let t = NOW;
     let calls = 0;
-    let out: string | null = "fm-spawn --drain-queue: workspace wB is over 30 tabs; its queued jobs wait";
+    let out: string | null = "mc-spawn --drain-queue: workspace wB is over 30 tabs; its queued jobs wait";
     const dc = new DrainCheck(async () => (calls++, out), () => t);
     expect(await dc.update()).toBe(true);
     expect(dc.get()?.tabCapped).toEqual(["wB"]);
@@ -244,7 +244,7 @@ describe("main blocker", () => {
   // Card mainblocker-backlog (owner 2026-11-05): sec-pw-macdev was parked in backlog, yet the parent's blockedBy kept it
   // as "card:sec-pw-macdev (backlog)" in mainblocker.json. A backlog card that is not a gate holds nothing.
   test("a parked backlog card is never a Main blocker; a backlog gate card still is", () => {
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "sec-pw-macdev", t: "Check mac-dev (macOS) for Playwright Chromium", s: "backlog", job: "macdev-reach-watch.timer" },
       { id: "sec-playwright-chromium", t: "SECURITY: Playwright", s: "partial", blockedBy: ["sec-pw-macdev"], cts: NOW - 5 * 60 * MIN },
       { id: "w2", t: "W2", s: "planned", blockedBy: "Check mac-dev (macOS) for Playwright Chromium", cts: NOW - 5 * 60 * MIN }, // by title
@@ -253,7 +253,7 @@ describe("main blocker", () => {
       { id: "ui1", t: "UI 1", s: "partial", blockedBy: "vertex-ui-pause", cts: NOW - 5 * 60 * MIN },
       { id: "ui2", t: "UI 2", s: "partial", blockedBy: "vertex-ui-pause", cts: NOW - 5 * 60 * MIN },
       { id: "ui3", t: "UI 3", s: "partial", blockedBy: "vertex-ui-pause", cts: NOW - 5 * 60 * MIN },
-      { id: "flagged", t: "Field gate", s: "backlog", gate: true } as FmCard,
+      { id: "flagged", t: "Field gate", s: "backlog", gate: true } as McCard,
       { id: "fw", t: "FW", s: "partial", blockedBy: "flagged", cts: NOW - 5 * 60 * MIN },
     ];
     const all = findBlockers({ cards, receipts: new Map(), now: NOW, dash: DASH });
@@ -275,7 +275,7 @@ describe("Running-style blocker rows (card mq-blockers-rows)", () => {
   const { blockerRow } = require("../../src/board/mainblocker.ts");
   const { rowLine, GEAR_TOKEN } = require("../../src/board/masterqueue.ts");
   const SRC = "https://discord.com/channels/1/2/3";
-  const cards: FmCard[] = [
+  const cards: McCard[] = [
     { id: "root", t: "A very long blocking job title that is cut", s: "running", src: SRC },
     { id: "w1", t: "Waiter one", s: "blocked", src: "https://discord.com/channels/1/4/5" },
     { id: "w2", t: "Waiter two", s: "blocked" },
@@ -312,9 +312,9 @@ describe("Running-style blocker rows (card mq-blockers-rows)", () => {
 test("blocker row links the blocking job's channel when it has one; board swaps the gear (card mq-blockers-rows)", () => {
   const { blockerRow } = require("../../src/board/mainblocker.ts");
   const { GEAR_TOKEN } = require("../../src/board/masterqueue.ts");
-  const cards: FmCard[] = [{ id: "root", t: "Root job", s: "running", job: "wB:p1", src: "https://discord.com/channels/1/2/3" }, { id: "w1", t: "W1", s: "blocked" }];
+  const cards: McCard[] = [{ id: "root", t: "Root job", s: "running", job: "wB:p1", src: "https://discord.com/channels/1/2/3" }, { id: "w1", t: "W1", s: "blocked" }];
   const b = { key: "card:root", kind: "card", name: "Root job (running)", link: "https://discord.com/channels/1/2/3", held: 1, heldIds: ["w1"], since: NOW - 5 * MIN };
-  const jobUrl = (c: FmCard) => (c.job === "wB:p1" ? "https://discord.com/channels/9/77" : undefined);
+  const jobUrl = (c: McCard) => (c.job === "wB:p1" ? "https://discord.com/channels/9/77" : undefined);
   const line = blockerRow(b, NOW, { cards, dash: DASH, jobUrl });
   expect(line.startsWith(`${GEAR_TOKEN} [Root job](<${DASH}?item=root>) · 5m · [Chat](<https://discord.com/channels/9/77>)`)).toBe(true);
   expect(blockerRow(b, NOW, { cards, dash: DASH }).includes(" · [Chat](<https://discord.com/channels/1/2/3>)")).toBe(true);
@@ -335,7 +335,7 @@ describe("time-gated blocker icons and next trigger text (card mq-time-gated-blo
   });
 
   test("risk: service-deploy during market hours renders ⏰ and next 16:00 ET", () => {
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "root", t: "Deploy vertex web", s: "planned", risk: "service-deploy" },
       { id: "w1", t: "Waiter one", s: "blocked" },
     ];
@@ -345,7 +345,7 @@ describe("time-gated blocker icons and next trigger text (card mq-time-gated-blo
   });
 
   test("risk: service-deploy during off-hours or weekend falls back to 💤", () => {
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "root", t: "Deploy vertex web", s: "planned", risk: "service-deploy" },
       { id: "w1", t: "Waiter one", s: "blocked" },
     ];
@@ -359,7 +359,7 @@ describe("time-gated blocker icons and next trigger text (card mq-time-gated-blo
   });
 
   test("until future time today renders ⏰ and next HH:MM ET", () => {
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "root", t: "Run nightly check", s: "planned", until: "2026-11-25T18:30:00-05:00" },
       { id: "w1", t: "Waiter one", s: "blocked" },
     ];
@@ -369,7 +369,7 @@ describe("time-gated blocker icons and next trigger text (card mq-time-gated-blo
   });
 
   test("until future date renders 📅 and until MMM D", () => {
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "root", t: "Wait for release", s: "planned", until: "2026-11-28" },
       { id: "w1", t: "Waiter one", s: "blocked" },
     ];
@@ -377,7 +377,7 @@ describe("time-gated blocker icons and next trigger text (card mq-time-gated-blo
     expect(out.startsWith("📅 ")).toBe(true);
     expect(out).toContain(`](<${DASH}?item=root>) · 2h 0m · until Nov 28`);
 
-    const cardsTs: FmCard[] = [
+    const cardsTs: McCard[] = [
       { id: "root", t: "Wait for release", s: "planned", until: "2026-11-28T14:00:00-05:00" },
       { id: "w1", t: "Waiter one", s: "blocked" },
     ];
@@ -387,7 +387,7 @@ describe("time-gated blocker icons and next trigger text (card mq-time-gated-blo
   });
 
   test("normal idle blocker without time gate or with past until still renders 💤", () => {
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "root", t: "Normal idle card", s: "partial" },
       { id: "w1", t: "Waiter one", s: "blocked" },
     ];
@@ -396,7 +396,7 @@ describe("time-gated blocker icons and next trigger text (card mq-time-gated-blo
     expect(out).not.toContain("next ");
     expect(out).not.toContain("until ");
 
-    const pastCards: FmCard[] = [
+    const pastCards: McCard[] = [
       { id: "root", t: "Past until card", s: "planned", until: "2026-11-20" },
       { id: "w1", t: "Waiter one", s: "blocked" },
     ];
@@ -406,7 +406,7 @@ describe("time-gated blocker icons and next trigger text (card mq-time-gated-blo
 
   test("invalid until strings fall back to 💤 without malformed labels", () => {
     for (const bad of ["2026-13-45", "2026-02-30", "2026-12-00", "not-a-date"]) {
-      const cards: FmCard[] = [
+      const cards: McCard[] = [
         { id: "root", t: "Bad until card", s: "planned", until: bad },
         { id: "w1", t: "Waiter one", s: "blocked" },
       ];
@@ -425,7 +425,7 @@ describe("time-gated blocker icons and next trigger text (card mq-time-gated-blo
       ["blocked", "⛔"],
     ];
     for (const [state, icon] of cases) {
-      const cards: FmCard[] = [
+      const cards: McCard[] = [
         { id: "root", t: "Active card", s: state, risk: "service-deploy", until: "2026-11-28", ...(state === "waiting" ? { action: "Approve", q: "https://discord.com/channels/1/2/3" } : {}) },
         { id: "w1", t: "Waiter one", s: "blocked" },
       ];
@@ -437,7 +437,7 @@ describe("time-gated blocker icons and next trigger text (card mq-time-gated-blo
   });
 
   test("service-deploy boundary minutes and summer EDT", () => {
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "root", t: "Deploy vertex web", s: "planned", risk: "service-deploy" },
       { id: "w1", t: "Waiter one", s: "blocked" },
     ];
@@ -453,9 +453,9 @@ describe("time-gated blocker icons and next trigger text (card mq-time-gated-blo
     expect(blockerRow(mkBlocker(edtNoon), edtNoon, { cards, dash: DASH })).toContain(`](<${DASH}?item=root>) · 2h 0m · next 16:00 ET`);
   });
 
-  test("aligns with fm_gates.py: Mon 02:00 ET closed, window: remotevps-deploy, and date-only until midnight UTC", () => {
-    const mon0200 = Date.parse("2026-11-23T02:00:00-05:00"); // Mon 02:00 ET (closed in fm_gates.service_start_ok)
-    const monCards: FmCard[] = [
+  test("aligns with mc_gates.py: Mon 02:00 ET closed, window: remotevps-deploy, and date-only until midnight UTC", () => {
+    const mon0200 = Date.parse("2026-11-23T02:00:00-05:00"); // Mon 02:00 ET (closed in mc_gates.service_start_ok)
+    const monCards: McCard[] = [
       { id: "root", t: "Deploy vertex web", s: "planned", risk: "service-deploy" },
       { id: "w1", t: "Waiter one", s: "blocked" },
     ];
@@ -463,7 +463,7 @@ describe("time-gated blocker icons and next trigger text (card mq-time-gated-blo
     expect(monOut.startsWith("⏰ ")).toBe(true);
     expect(monOut).toContain(`](<${DASH}?item=root>) · 2h 0m · next 16:00 ET`);
 
-    const winCards: FmCard[] = [
+    const winCards: McCard[] = [
       { id: "root", t: "Windowed deploy", s: "planned", window: "remotevps-deploy" },
       { id: "w1", t: "Waiter one", s: "blocked" },
     ];
@@ -472,19 +472,19 @@ describe("time-gated blocker icons and next trigger text (card mq-time-gated-blo
     expect(winOut).toContain(`](<${DASH}?item=root>) · 2h 0m · next 16:00 ET`);
     // 2026-11-25T20:00:00-05:00 is 2026-11-26T01:00:00Z (past midnight UTC of 2026-11-26)
     const evePastUtcMidnight = Date.parse("2026-11-25T20:00:00-05:00");
-    const utcCards: FmCard[] = [
+    const utcCards: McCard[] = [
       { id: "root", t: "UTC date gate", s: "planned", until: "2026-11-26" },
       { id: "w1", t: "Waiter one", s: "blocked" },
     ];
     expect(blockerRow(mkBlocker(evePastUtcMidnight), evePastUtcMidnight, { cards: utcCards, dash: DASH }).startsWith("💤 ")).toBe(true);
   });
 
-  test("cap:tabs blockers resolve fm-tabcap-<ws> Card link without leaking queueLink or misclassifying CI ?item= URLs (card mq-blocked-missing-card-links)", () => {
-    const tabCard: FmCard = { id: "fm-tabcap-wB", t: "Close old wB tabs", s: "partial" };
+  test("cap:tabs blockers resolve mc-tabcap-<ws> Card link without leaking queueLink or misclassifying CI ?item= URLs (card mq-blocked-missing-card-links)", () => {
+    const tabCard: McCard = { id: "mc-tabcap-wB", t: "Close old wB tabs", s: "partial" };
     const tabBlocker: Blocker = {
       key: "cap:tabs:wB",
       kind: "cap",
-      name: "Herdr workspace wB over 20 tabs (fm-spawn starts no queued job)",
+      name: "Herdr workspace wB over 20 tabs (mc-spawn starts no queued job)",
       link: `${DASH}?tab=running`,
       held: 2,
       heldIds: ["a", "b"],
@@ -492,17 +492,17 @@ describe("time-gated blocker icons and next trigger text (card mq-time-gated-blo
     };
     const out = blockerRow(tabBlocker, MKT_NOW, { cards: [tabCard], dash: DASH });
     expect(out.startsWith("⏳ ")).toBe(true);
-    expect(out.split("\n")[0]).toContain(`](<${DASH}?item=fm-tabcap-wB>)`);
+    expect(out.split("\n")[0]).toContain(`](<${DASH}?item=mc-tabcap-wB>)`);
     expect(out).not.toContain("↗️ [Open]");
 
     const msgUrl = "https://discord.com/channels/1/2/3";
     const withSrc = blockerRow(tabBlocker, MKT_NOW, { cards: [{ ...tabCard, src: msgUrl }], dash: DASH });
-    expect(withSrc.split("\n")[0]).toContain(`](<${DASH}?item=fm-tabcap-wB>)`);
+    expect(withSrc.split("\n")[0]).toContain(`](<${DASH}?item=mc-tabcap-wB>)`);
     expect(withSrc.split("\n")[0]).toEndWith(` · [Chat](<${msgUrl}>)`);
 
     // Without card in ctx.cards, a dashboard ?item= link on cap:tabs:<ws> still links the title to the card page.
-    const fromLink = blockerRow({ ...tabBlocker, link: `${DASH}?item=fm-tabcap-wB` }, MKT_NOW, { cards: [], dash: DASH });
-    expect(fromLink.split("\n")[0]).toContain(`](<${DASH}?item=fm-tabcap-wB>)`);
+    const fromLink = blockerRow({ ...tabBlocker, link: `${DASH}?item=mc-tabcap-wB` }, MKT_NOW, { cards: [], dash: DASH });
+    expect(fromLink.split("\n")[0]).toContain(`](<${DASH}?item=mc-tabcap-wB>)`);
     // A non-dashboard CI URL that happens to contain ?item= must NOT be treated as a Card link.
     const ciWithItem: Blocker = {
       key: "ci:repo",
@@ -518,7 +518,7 @@ describe("time-gated blocker icons and next trigger text (card mq-time-gated-blo
     expect(ciOut).toContain("↗️ [Open](<https://ci.example/runs?item=9>)");
   });
   test("note [waits until ...] and prose future-date holds render 📅 in Blockers view (card master-queue-calendar-emoji)", () => {
-    const bracketCards: FmCard[] = [
+    const bracketCards: McCard[] = [
       { id: "root", t: "Flow agreement study", s: "partial", n: "Time-gated [waits until 2026-12-22T16:15:00-05:00]" },
       { id: "w1", t: "Waiter one", s: "blocked" },
     ];
@@ -526,7 +526,7 @@ describe("time-gated blocker icons and next trigger text (card mq-time-gated-blo
     expect(bracketOut.startsWith("📅 ")).toBe(true);
     expect(bracketOut).toContain(`](<${DASH}?item=root>) · 2h 0m · until Dec 22`);
 
-    const longHorizonCards: FmCard[] = [
+    const longHorizonCards: McCard[] = [
       { id: "root", t: "Order-flow filter after 2027-02-22", s: "backlog", n: "Waits until >=60 sessions after 2027-02-22" },
       { id: "w1", t: "Waiter one", s: "blocked" },
     ];
@@ -534,7 +534,7 @@ describe("time-gated blocker icons and next trigger text (card mq-time-gated-blo
     expect(longOut.startsWith("📅 ")).toBe(true);
     expect(longOut).toContain(`](<${DASH}?item=root>) · 2h 0m · until Feb 22 '27`);
     expect(longOut.split("\n")[0]!.length).toBeGreaterThan(0);
-    const sameDayBracket: FmCard[] = [
+    const sameDayBracket: McCard[] = [
       { id: "root", t: "Close check", s: "partial", n: "Receipt [waits until 2026-11-25T16:00:00-05:00]" },
       { id: "w1", t: "Waiter one", s: "blocked" },
     ];
@@ -542,7 +542,7 @@ describe("time-gated blocker icons and next trigger text (card mq-time-gated-blo
     expect(sameDayOut.startsWith("⏰ ")).toBe(true);
     expect(sameDayOut).toContain(`](<${DASH}?item=root>) · 2h 0m · next 16:00 ET`);
 
-    const pastProseCards: FmCard[] = [
+    const pastProseCards: McCard[] = [
       { id: "root", t: "Historical note", s: "partial", n: "Done after 2026-11-20; from Jan 5 to Nov 20" },
       { id: "w1", t: "Waiter one", s: "blocked" },
     ];
@@ -551,7 +551,7 @@ describe("time-gated blocker icons and next trigger text (card mq-time-gated-blo
 
   test("receiptRuns keeps active blocked receipts older than 12 h (no KEEP_FINISHED_MS expiry)", () => {
     const OLD = NOW - 48 * 3_600_000;
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "old-blocked", t: "Old blocked", s: "blocked", cts: OLD },
       { id: "old-partial", t: "Old partial", s: "partial", cts: OLD },
       { id: "done-card", t: "Done card", s: "done", cts: OLD },

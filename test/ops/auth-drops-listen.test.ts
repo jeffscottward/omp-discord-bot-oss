@@ -23,13 +23,13 @@ import { HTTP_PORT } from "../../src/config.ts";
 import { startHttp } from "../../src/http.ts";
 import { buildSecretDropBody } from "../../scripts/secret-drop.ts";
 
-const FM = "1450000000037748736";
-const AD = "1450000001065353216";
-const M1 = "1450000001191182336";
-const M2 = "1450000001195376640";
+const MC = "1450000000037748736";
+const AD = "1450000001069547520";
+const M1 = "1450000001195376640";
+const M2 = "1450000001199570944";
 
 describe("posterOf", () => {
-  test("keeps only valid pane, card and machine; no job named = empty (FIRSTMATE)", () => {
+  test("keeps only valid pane, card and machine; no job named = empty (Chief)", () => {
     expect(posterOf({ pane: "wB:p3CC", card: "fm-12h-triage", machine: "rig" })).toEqual({ pane: "wB:p3CC", card: "fm-12h-triage", machine: "rig" });
     expect(posterOf({ pane: "nope", card: "x y" })).toEqual({});
     expect(posterOf({})).toEqual({});
@@ -46,16 +46,16 @@ describe("pickPoster", () => {
   test("a reply goes to the replied-to message's poster, even an old one", () => {
     expect(pickPoster(posters, M1, now)).toEqual({ poster: posters[0]!, why: "reply" });
   });
-  test("a reply to a message with no recorded poster picks nobody (FIRSTMATE), never a guess", () => {
-    expect(pickPoster(posters, "1450000001203765248", now)).toBeNull();
+  test("a reply to a message with no recorded poster picks nobody (Chief), never a guess", () => {
+    expect(pickPoster(posters, "1450000001207959552", now)).toBeNull();
   });
   test("no reply: the newest poster of the recent window", () => {
     expect(pickPoster(posters, undefined, now)).toEqual({ poster: posters[1]!, why: "recent" });
     expect(pickPoster([posters[0]!], undefined, now)).toBeNull();
   });
-  test("review F1: a newer FIRSTMATE post (no job named) wins over an older job post", () => {
-    const fm: AuthPoster = { messageId: "1450000001203765248", at: now - 1000 };
-    expect(pickPoster([...posters, fm], undefined, now)).toEqual({ poster: fm, why: "recent" });
+  test("review F1: a newer Chief post (no job named) wins over an older job post", () => {
+    const mc: AuthPoster = { messageId: "1450000001207959552", at: now - 1000 };
+    expect(pickPoster([...posters, mc], undefined, now)).toEqual({ poster: mc, why: "recent" });
   });
 });
 
@@ -63,18 +63,18 @@ describe("authDropTarget", () => {
   const seen: unknown[] = [];
   const resolve = (who: { pane?: string; card?: string }) => {
     seen.push(who);
-    return who.pane === "wB:p2" ? "111" : who.card === "c3" ? "333" : who.pane === "wB:pF" ? FM : null;
+    return who.pane === "wB:p2" ? "111" : who.card === "c3" ? "333" : who.pane === "wB:pF" ? MC : null;
   };
   test("the poster's job channel, found by pane or by card", () => {
-    expect(authDropTarget({ pane: "wB:p2" }, resolve, FM)).toEqual({ channelId: "111", kind: "job" });
-    expect(authDropTarget({ card: "c3" }, resolve, FM)).toEqual({ channelId: "333", kind: "job" });
+    expect(authDropTarget({ pane: "wB:p2" }, resolve, MC)).toEqual({ channelId: "111", kind: "job" });
+    expect(authDropTarget({ card: "c3" }, resolve, MC)).toEqual({ channelId: "333", kind: "job" });
   });
-  test("FIRSTMATE when nothing resolves, the lookup says FIRSTMATE, or no job is named", () => {
-    expect(authDropTarget({ pane: "wB:p9" }, resolve, FM)).toEqual({ channelId: FM, kind: "firstmate" });
-    expect(authDropTarget({ pane: "wB:pF" }, resolve, FM)).toEqual({ channelId: FM, kind: "firstmate" });
+  test("Chief when nothing resolves, the lookup says Chief, or no job is named", () => {
+    expect(authDropTarget({ pane: "wB:p9" }, resolve, MC)).toEqual({ channelId: MC, kind: "chief" });
+    expect(authDropTarget({ pane: "wB:pF" }, resolve, MC)).toEqual({ channelId: MC, kind: "chief" });
     const before = seen.length;
-    expect(authDropTarget({}, resolve, FM)).toEqual({ channelId: FM, kind: "firstmate" });
-    expect(authDropTarget(null, resolve, FM)).toEqual({ channelId: FM, kind: "firstmate" });
+    expect(authDropTarget({}, resolve, MC)).toEqual({ channelId: MC, kind: "chief" });
+    expect(authDropTarget(null, resolve, MC)).toEqual({ channelId: MC, kind: "chief" });
     expect(seen.length).toBe(before);
   });
 });
@@ -128,7 +128,7 @@ describe("AuthDropPosters store", () => {
     const s = new AuthDropPosters(file, () => now);
     expect(s.record([M1], { pane: "wB:p1" })).toBe(1);
     expect(s.record(["not-an-id", undefined], { pane: "wB:p1" })).toBe(0);
-    // No job named (FIRSTMATE's own post): recorded too, with no pane or card (review F1).
+    // No job named (Chief's own post): recorded too, with no pane or card (review F1).
     expect(s.record([M2], {})).toBe(1);
     const t0 = now;
     now += 1000;
@@ -177,7 +177,7 @@ describe("loopback: /post and /secret-drop pass the poster on", () => {
     expect((await post(srv.port, "/post", { channel: "debates", text: "🔐 sign in here", pane: "wB:p3CC", card: "fm-12h-triage" })).status).toBe(200);
     expect(noted.at(-1)).toMatchObject({ ids: ["10", "11"], who: { pane: "wB:p3CC", card: "fm-12h-triage" } });
   });
-  test("a post with no pane or card is recorded with no job (FIRSTMATE's own post)", async () => {
+  test("a post with no pane or card is recorded with no job (Chief's own post)", async () => {
     expect((await post(srv.port, "/post", { channel: "debates", text: "plain" })).status).toBe(200);
     expect(noted.at(-1)).toMatchObject({ ids: ["10", "11"], who: {} });
   });
@@ -212,67 +212,67 @@ describe("authDropsAskTarget (card ux-audit-f-20261214)", () => {
     if (who.pane) return null; // dead pane
     if (who.card === "gr-sendblue") return "333";
     if (who.card === "card-self-loop") return AD;
-    if (who.card === "card-fm") return FM;
+    if (who.card === "card-mc") return MC;
     return null;
   };
 
   test("returns null outside #🔐-auth-drops or when IDs are missing/identical", () => {
-    expect(authDropsAskTarget({ channelId: "999", authDropsId: AD, firstmateId: FM, poster: null }, resolve)).toBeNull();
-    expect(authDropsAskTarget({ channelId: AD, authDropsId: "", firstmateId: FM, poster: null }, resolve)).toBeNull();
-    expect(authDropsAskTarget({ channelId: AD, authDropsId: AD, firstmateId: "", poster: null }, resolve)).toBeNull();
-    expect(authDropsAskTarget({ channelId: AD, authDropsId: AD, firstmateId: AD, poster: null }, resolve)).toBeNull();
+    expect(authDropsAskTarget({ channelId: "999", authDropsId: AD, chiefId: MC, poster: null }, resolve)).toBeNull();
+    expect(authDropsAskTarget({ channelId: AD, authDropsId: "", chiefId: MC, poster: null }, resolve)).toBeNull();
+    expect(authDropsAskTarget({ channelId: AD, authDropsId: AD, chiefId: "", poster: null }, resolve)).toBeNull();
+    expect(authDropsAskTarget({ channelId: AD, authDropsId: AD, chiefId: AD, poster: null }, resolve)).toBeNull();
   });
 
   test("routes live poster pane to its job channel", () => {
     expect(
-      authDropsAskTarget({ channelId: AD, authDropsId: AD, firstmateId: FM, poster: { pane: "wB:pLive", card: "gr-sendblue" } }, resolve),
+      authDropsAskTarget({ channelId: AD, authDropsId: AD, chiefId: MC, poster: { pane: "wB:pLive", card: "gr-sendblue" } }, resolve),
     ).toEqual({ channelId: "222", kind: "job" });
   });
 
   test("falls back to card (or poster.card) when poster pane is closed, unless poster is a Mac pane", () => {
     expect(
-      authDropsAskTarget({ channelId: AD, authDropsId: AD, firstmateId: FM, poster: { pane: "wB:pClosed" }, card: "gr-sendblue" }, resolve),
+      authDropsAskTarget({ channelId: AD, authDropsId: AD, chiefId: MC, poster: { pane: "wB:pClosed" }, card: "gr-sendblue" }, resolve),
     ).toEqual({ channelId: "333", kind: "job" });
     expect(
-      authDropsAskTarget({ channelId: AD, authDropsId: AD, firstmateId: FM, poster: { pane: "wB:pClosed", card: "gr-sendblue" } }, resolve),
+      authDropsAskTarget({ channelId: AD, authDropsId: AD, chiefId: MC, poster: { pane: "wB:pClosed", card: "gr-sendblue" } }, resolve),
     ).toEqual({ channelId: "333", kind: "job" });
-    // Mac pane isolation: never redirect a Mac-pane ask to a rig card channel, and keep the relayed turn in FIRSTMATE.
+    // Mac pane isolation: never redirect a Mac-pane ask to a rig card channel, and keep the relayed turn in Chief.
     expect(
-      authDropsAskTarget({ channelId: AD, authDropsId: AD, firstmateId: FM, poster: { pane: "wB:pMac", card: "gr-sendblue", machine: "mac" }, card: "gr-sendblue" }, resolve),
-    ).toEqual({ channelId: FM, kind: "firstmate", keepInFirstmate: true });
+      authDropsAskTarget({ channelId: AD, authDropsId: AD, chiefId: MC, poster: { pane: "wB:pMac", card: "gr-sendblue", machine: "mac" }, card: "gr-sendblue" }, resolve),
+    ).toEqual({ channelId: MC, kind: "chief", keepInChief: true });
   });
 
-  test("repro mxnes6aee: no poster and no card relays directly to FIRSTMATE", () => {
-    expect(authDropsAskTarget({ channelId: AD, authDropsId: AD, firstmateId: FM, poster: null }, resolve)).toEqual({
-      channelId: FM,
-      kind: "firstmate",
+  test("repro mxnes6aee: no poster and no card relays directly to Chief", () => {
+    expect(authDropsAskTarget({ channelId: AD, authDropsId: AD, chiefId: MC, poster: null }, resolve)).toEqual({
+      channelId: MC,
+      kind: "chief",
     });
-    expect(authDropsAskTarget({ channelId: AD, authDropsId: AD, firstmateId: FM, poster: {} }, resolve)).toEqual({
-      channelId: FM,
-      kind: "firstmate",
+    expect(authDropsAskTarget({ channelId: AD, authDropsId: AD, chiefId: MC, poster: {} }, resolve)).toEqual({
+      channelId: MC,
+      kind: "chief",
     });
   });
 
   test("relays menus in threads under #🔐-auth-drops via parentId", () => {
     expect(
-      authDropsAskTarget({ channelId: "thread-1", parentId: AD, authDropsId: AD, firstmateId: FM, poster: null, card: "gr-sendblue" }, resolve),
+      authDropsAskTarget({ channelId: "thread-1", parentId: AD, authDropsId: AD, chiefId: MC, poster: null, card: "gr-sendblue" }, resolve),
     ).toEqual({ channelId: "333", kind: "job" });
   });
 
   test("prevents self-loop when resolve returns #🔐-auth-drops itself", () => {
     expect(
-      authDropsAskTarget({ channelId: AD, authDropsId: AD, firstmateId: FM, poster: { pane: "wB:pSelfLoop" } }, resolve),
-    ).toEqual({ channelId: FM, kind: "firstmate" });
+      authDropsAskTarget({ channelId: AD, authDropsId: AD, chiefId: MC, poster: { pane: "wB:pSelfLoop" } }, resolve),
+    ).toEqual({ channelId: MC, kind: "chief" });
     expect(
-      authDropsAskTarget({ channelId: AD, authDropsId: AD, firstmateId: FM, poster: null, card: "card-self-loop" }, resolve),
-    ).toEqual({ channelId: FM, kind: "firstmate" });
+      authDropsAskTarget({ channelId: AD, authDropsId: AD, chiefId: MC, poster: null, card: "card-self-loop" }, resolve),
+    ).toEqual({ channelId: MC, kind: "chief" });
   });
 });
 
 describe("relayWithFallback (card ux-audit-f-20261214)", () => {
   test("returns job result directly when job delivery succeeds", async () => {
     const calls: string[] = [];
-    const r = await relayWithFallback({ channelId: "222", kind: "job" }, FM, async (cid) => {
+    const r = await relayWithFallback({ channelId: "222", kind: "job" }, MC, async (cid) => {
       calls.push(cid);
       return { anchor: `note-${cid}`, via: "note" };
     });
@@ -280,23 +280,23 @@ describe("relayWithFallback (card ux-audit-f-20261214)", () => {
     expect(r).toEqual({ anchor: "note-222", via: "note", channelId: "222", fellBack: false });
   });
 
-  test("falls back to FIRSTMATE when job channel delivery returns via='menu'", async () => {
+  test("falls back to Chief when job channel delivery returns via='menu'", async () => {
     const calls: string[] = [];
-    const r = await relayWithFallback({ channelId: "222", kind: "job" }, FM, async (cid) => {
+    const r = await relayWithFallback({ channelId: "222", kind: "job" }, MC, async (cid) => {
       calls.push(cid);
       return cid === "222" ? { anchor: "menu-orig", via: "menu" } : { anchor: `note-${cid}`, via: "note" };
     });
-    expect(calls).toEqual(["222", FM]);
-    expect(r).toEqual({ anchor: `note-${FM}`, via: "note", channelId: FM, fellBack: true });
+    expect(calls).toEqual(["222", MC]);
+    expect(r).toEqual({ anchor: `note-${MC}`, via: "note", channelId: MC, fellBack: true });
   });
 
-  test("does not retry twice when primary target is already FIRSTMATE", async () => {
+  test("does not retry twice when primary target is already Chief", async () => {
     const calls: string[] = [];
-    const r = await relayWithFallback({ channelId: FM, kind: "firstmate" }, FM, async (cid) => {
+    const r = await relayWithFallback({ channelId: MC, kind: "chief" }, MC, async (cid) => {
       calls.push(cid);
       return { anchor: "menu-orig", via: "menu" };
     });
-    expect(calls).toEqual([FM]);
-    expect(r).toEqual({ anchor: "menu-orig", via: "menu", channelId: FM, fellBack: false });
+    expect(calls).toEqual([MC]);
+    expect(r).toEqual({ anchor: "menu-orig", via: "menu", channelId: MC, fellBack: false });
   });
 });

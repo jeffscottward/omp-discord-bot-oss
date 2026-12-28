@@ -27,13 +27,13 @@ describe("panestop Boat vs rig parity", () => {
 
   test("boatWorkerPidForPane extracts exact worker PID from ps output without pgrep -f", () => {
     const ps = [
-      " 1234 python3 /home/user/scripts/fm-boat-worker --env base --pane wB:p3QH --card my-card",
-      " 5678 bash -lc echo fm-boat-worker --pane wB:pOTHER",
-      " 6789 grep fm-boat-worker --pane wB:pGREP",
-      " 7890 python3 -c print('fm-boat-worker --pane wB:pPYC')",
-      " 8901 ssh rig fm-boat-worker --pane wB:pSSH",
-      " 9012 /usr/bin/env python3 /home/user/scripts/fm-boat-worker --env base --pane=wB:p99 --card other",
-      " 9123 /usr/bin/python3 /home/user/scripts/fm-mac-worker --host omarchy-mac --pane wB:p48W --card mac-card",
+      " 1234 python3 /home/user/scripts/mc-boat-worker --env base --pane wB:p3QH --card my-card",
+      " 5678 bash -lc echo mc-boat-worker --pane wB:pOTHER",
+      " 6789 grep mc-boat-worker --pane wB:pGREP",
+      " 7890 python3 -c print('mc-boat-worker --pane wB:pPYC')",
+      " 8901 ssh rig mc-boat-worker --pane wB:pSSH",
+      " 9012 /usr/bin/env python3 /home/user/scripts/mc-boat-worker --env base --pane=wB:p99 --card other",
+      " 9123 /usr/bin/python3 /home/user/scripts/mc-mac-worker --host omarchy-mac --pane wB:p48W --card mac-card",
     ].join("\n");
     expect(boatWorkerPidForPane(ps, "wB:p3QH")).toBe(1234);
     expect(boatWorkerPidForPane(ps, "wB:p99")).toBe(9012);

@@ -9,14 +9,14 @@ import { cardIdOf, readUnblockIndex, traceTag } from "../../src/board/unblocklin
 // Card flow-unblock-engine (owner addendum 2026-11-26): trace links in the Master queue sections.
 const dir = mkdtempSync(join(tmpdir(), "unblock-"));
 const file = join(dir, "index.json");
-const url = (id: string) => `https://dash/firstmate/unblock/${id}.html`;
+const url = (id: string) => `https://dash/chief/unblock/${id}.html`;
 writeFileSync(file, JSON.stringify({ cards: {
   a: { url: url("a"), verdict: "owner", judge: "ok", blocks: [] },
   r: { url: url("r"), verdict: "running", judge: null, blocks: ["a", "b"] },
   q: { url: url("q"), verdict: "running", blocks: [] },
   bad: { url: "javascript:alert(1)", verdict: "owner" },
 } }));
-const dash = "https://dash/firstmate/";
+const dash = "https://dash/chief/";
 
 describe("unblock trace links", () => {
   test("index: fresh file is read, links must be http(s), stale or missing = no links", () => {

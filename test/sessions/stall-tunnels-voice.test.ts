@@ -285,7 +285,7 @@ describe("src/voice.ts, src/stopsync.ts, src/sandbox-cli.ts, src/selftest.ts", (
     }
   }, 30_000);
 
-  test("stopsync cardsForPane, stopCardById, and stopCardsForPane validate ids and invoke fm stop", async () => {
+  test("stopsync cardsForPane, stopCardById, and stopCardsForPane validate ids and invoke mc stop", async () => {
     expect(cardsForPane([{ id: "c1", s: "running", job: "w1:p2" }, { id: "c2", s: "done", job: "w1:p2" }], [], "w1:p2")).toEqual(["c1"]);
     expect(await stopCardById("../evil", "bad")).toEqual([]);
 

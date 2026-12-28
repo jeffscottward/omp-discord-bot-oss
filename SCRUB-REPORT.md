@@ -43,7 +43,7 @@ Kept on purpose:
 ## README validation
 The README was rewritten and checked against `src/`, `docs/FEATURES.md` and `docs/UX-DECISIONS.md`.
 
-Added (each checked against the named code): FIRSTMATE router and stacks with `scripts/stack-add.ts`
+Added (each checked against the named code): Chief router and stacks with `scripts/stack-add.ts`
 (`src/router.ts`); transient reply threads in alert channels (`src/main.ts`); master queue sections and count
 lines with no "+N more" (`src/masterqueue.ts`); the Needs-you admission rule (`src/needsyou.ts`); ask menus with
 ✏️ Other and the refusal of numbered-list questions (`src/ask.ts`, `src/http.ts`); two-tier `/models` with
@@ -63,7 +63,7 @@ Rules: the same replacement table as above. Also replaced or removed in the new 
 - Real Discord message and channel IDs in comments and test fixtures: synthetic IDs `1000000000000002NN`, or removed.
 - Symbol, position and order-engine examples in tests: neutral finance examples (invoices, bills, budgets).
 - Live-order hard-limit text in the sweep and task templates: a generic finance hard limit.
-- The fm-spawn stack keyword table: copied from `DEFAULT_STACKS` in `src/router.ts` (a test checks they match).
+- The mc-spawn stack keyword table: copied from `DEFAULT_STACKS` in `src/router.ts` (a test checks they match).
 - Missed by the first scrub and fixed now: broker domain names in `src/egress.ts` and in two tests are now
   `broker.example.com` / `broker.example.net`; the blocking behavior is unchanged.
 - `OMP_TRADING_CHANNEL_IDS` is now `OMP_FINANCE_CHANNEL_IDS`.
@@ -88,8 +88,8 @@ Replaced or removed in the new code and tests (same table as above):
 - A project name in stacks, caps, tests and a CI fixture: `webapp`; the fixture's GitHub owner is `example-org`.
 - The machine name in code and text: `main` / "the main host"; a remote server prefix: `remote:`.
 - Symbol, paired-order and copy-service examples in the re-ask tests: neutral order and invoice examples.
-- Finance-domain service names in `scripts/fm-freeze`: "finance services such as a budget monitor".
-- A fixed home path in `systemd/fm-freeze-check.service`: `%h`.
+- Finance-domain service names in `scripts/mc-freeze`: "finance services such as a budget monitor".
+- A fixed home path in `systemd/mc-freeze-check.service`: `%h`.
 - The symbol-link import (symbol-link module) that the first scrub removed stays removed.
 - Private client project code: none found (name grep over files and history).
 
@@ -108,17 +108,17 @@ was pushed. This repository gets one new commit.
 Replaced or removed in the new code and tests (same table as above):
 - Broker-specific "priority yield" names: `isFinanceInstruction`, `isFinanceCard`, `financeYield`; the match words
   are generic banking words.
-- Finance-domain, project and copy-service names in the `fm` kit and tests: `finance`, `webapp`, `budget`.
+- Finance-domain, project and copy-service names in the `mc` kit and tests: `finance`, `webapp`, `budget`.
 - A remote server name: `remote` (`remote:x.service` unit prefix). The machine name: `main` / "the main host".
 - The tailnet dashboard URL in a test: `my-host.example-tailnet.ts.net`.
 - Real Discord message IDs in comments and tests: removed or synthetic IDs `1000000000000004NN`.
-- `fm-prwatch` owner-repo check: `FM_OWNER_REPO_PREFIX` (default `owner/`) instead of a fixed account name.
+- `mc-prwatch` owner-repo check: `MC_OWNER_REPO_PREFIX` (default `owner/`) instead of a fixed account name.
 - The symbol-link import stays removed.
 
 New: README sections Architecture and Prerequisites, and a dashboard screenshot rendered from fake sample data.
 
-Review fixes (fresh-context review, 2026-11-03): a symbol and position in an fm-spawn test fixture and a video-to-trade
-hint in an fm-tabwatch fixture replaced; the finance yield trigger now needs "in/at/my/our bank" (plain "bank" no
+Review fixes (fresh-context review, 2026-11-03): a symbol and position in an mc-spawn test fixture and a video-to-trade
+hint in an mc-tabwatch fixture replaced; the finance yield trigger now needs "in/at/my/our bank" (plain "bank" no
 longer pauses work); `remote:` unit prefix length fix; remaining private gateway/broker project names replaced with
 `example-gateway` / `example-broker`.
 
@@ -131,7 +131,7 @@ Source: the private repository's changes since the 2026-11-03 sync (145 commits)
 repository's `main` (no private history). Left out: a private daily-cleanup step list. Replaced in the new code with
 the same rules as above: finance-domain stack and service names (`finance`, `webapp`, `remote`), the finance
 yield (kept under its public name `financeYield`), machine names (`main` / `second`), owner account names in
-`FM_PR_OWNERS` (`owner,example-org`), real Discord message IDs in comments and tests (synthetic
+`MC_PR_OWNERS` (`owner,example-org`), real Discord message IDs in comments and tests (synthetic
 `1000000000000000NN`), tailnet host names (`my-host.example-tailnet.ts.net`).
 
 Scan results (2026-11-07): gitleaks dir/git and trufflehog filesystem/git: **0 findings**. Pattern grep over files
@@ -141,7 +141,7 @@ and full history: **0 hits**. `bunx tsc --noEmit`, `bun test test/` (1234 pass),
 Review fixes (fresh-context review, 2026-11-07): a real streaming-server unit and a private gateway name in
 `src/rigcmds.ts` (back to `streamsrv` / "example gateway"; the stream command's unit key works again, new test
 `test/rigcmds-services.test.ts`), the status-monitor key, a private card name, a game name, a personal task title
-and a real session ID in test fixtures, and the JEV redaction fixture. `fm-audit`'s JEV step is now off by default.
+and a real session ID in test fixtures, and the JEV redaction fixture. `mc-audit`'s JEV step is now off by default.
 These strings remain in the history of commit 3e785a3 (removing them needs a history rewrite, owner's decision).
 
 ## Automated Sync & Hardening (2026-12-10)

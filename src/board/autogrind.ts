@@ -1,16 +1,16 @@
 /**
- * fm-autogrind (owner 2026-11-07, card fm-autogrind): the fm-tick step that starts the next planned, then backlog,
- * card when a stack has a free job slot (scripts/fm-autogrind). This module reads its status file for the 📋 Master
- * queue line ("🤖 auto-started N") and owns its kill switch (~/.local/state/fm-spawn/autogrind.off): the board's
- * 🤖 toggle button writes or removes the flag, the same file `fm-autogrind --off/--on` uses.
+ * mc-autogrind (owner 2026-11-07, card mc-autogrind): the mc-tick step that starts the next planned, then backlog,
+ * card when a stack has a free job slot (scripts/mc-autogrind). This module reads its status file for the 📋 Master
+ * queue line ("🤖 auto-started N") and owns its kill switch (~/.local/state/mc-spawn/autogrind.off): the board's
+ * 🤖 toggle button writes or removes the flag, the same file `mc-autogrind --off/--on` uses.
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 const HOME = process.env.HOME ?? "";
-const STATE = process.env.FM_SPAWN_STATE ?? join(HOME, ".local/state/fm-spawn");
+const STATE = process.env.MC_SPAWN_STATE ?? join(HOME, ".local/state/mc-spawn");
 export const AUTOGRIND_STATUS = join(STATE, "autogrind.json");
-export const AUTOGRIND_OFF = process.env.FM_AUTOGRIND_OFF ?? join(STATE, "autogrind.off");
+export const AUTOGRIND_OFF = process.env.MC_AUTOGRIND_OFF ?? join(STATE, "autogrind.off");
 export const AUTOGRIND_PREFIX = "autogrind:";
 
 export type AutogrindState = { on: boolean; started: number; cards: string[]; staleAsked: number };

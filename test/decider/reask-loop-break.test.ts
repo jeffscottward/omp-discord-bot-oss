@@ -1,4 +1,4 @@
-// Card ux-reask-loop-break (owner 2026-11-12): "FIRSTMATE dashboard contract tests" was held back 159 times in the infra
+// Card ux-reask-loop-break (owner 2026-11-12): "Chief dashboard contract tests" was held back 159 times in the infra
 // thread (11-08 to 11-13). unitheal re-asks a failed unit with "New question (not the earlier menu):", and that marked
 // question matched the marked "Vertex Research weekly janitor pass" menu, whose only answer was the owner's complaint.
 import { expect, test } from "bun:test";
@@ -14,7 +14,7 @@ const NEW = "New question (not the earlier menu): ";
 const body = (name: string, unit: string, since: string) =>
   `"${name}" (${unit}) has stopped working since ${since}. It keeps failing because of a bug, and the automatic triage found no fix to propose. What to do: If you know the cause, fix it and tap "Done, try again"; otherwise tap "Leave it off" and it stays on the board as blocked.`;
 const COMPLAINT = "Other: You've said this exact type of failure before without any context or error logs. Don't ever respond like this again. You need to give me more to work with.";
-const tests = (since: string, marked = true) => ({ question: (marked ? NEW : "") + body("FIRSTMATE dashboard contract tests", "firstmate-tests", since), options: OPTS, descriptions: DESC });
+const tests = (since: string, marked = true) => ({ question: (marked ? NEW : "") + body("Chief dashboard contract tests", "mc-tests", since), options: OPTS, descriptions: DESC });
 const JANITOR: AnsweredQuestion = {
   question: NEW + body("Vertex Research weekly janitor pass", "vertex-janitor", "06:00"),
   options: OPTS,
@@ -27,7 +27,7 @@ const JANITOR: AnsweredQuestion = {
 const closedSet = (id: string, question: string, answer: string[], card?: string) =>
   ({ setId: `s-${id}`, channelId: "infra", createdAt: 0, closedAt: 1, reason: "closed", answered: true, questions: [{ id, question, options: OPTS, multi: false }], answers: { [id]: answer }, messageIds: { "0": `m-${id}` }, ...(card ? { card } : {}) }) as never;
 
-test("the live loop: the marked firstmate-tests re-ask is never matched to an earlier answer", () => {
+test("the live loop: the marked mc-tests re-ask is never matched to an earlier answer", () => {
   expect(findAnswered(tests("01:39"), [JANITOR], 2_000)).toBeNull();
   // Not even when the earlier marked answer is a real pick.
   expect(findAnswered(tests("01:39"), [{ ...JANITOR, answer: ["Leave it off"] }], 2_000)).toBeNull();
@@ -39,12 +39,12 @@ test("the exact-repeat filter keeps the prefix: a marked question is not dropped
   const q = { id: "unit-firstmate-tests", ...tests("01:39"), multi: false };
   expect(repeatKey(q)).not.toBe(repeatKey({ ...q, question: q.question.slice(NEW.length) }));
   // Earlier pick for the same text, and for the same card + stable id: both are earlier answers, never a reason to drop.
-  const done = [closedSet("unit-firstmate-tests", q.question, ["Leave it off"], "unit-firstmate-tests"), closedSet("unit-firstmate-tests", body("FIRSTMATE dashboard contract tests", "firstmate-tests", "17:43"), ["Done, try again"], "unit-firstmate-tests")];
+  const done = [closedSet("unit-firstmate-tests", q.question, ["Leave it off"], "unit-firstmate-tests"), closedSet("unit-firstmate-tests", body("Chief dashboard contract tests", "mc-tests", "17:43"), ["Done, try again"], "unit-firstmate-tests")];
   const r = dropRepeatedQuestions([q] as never, [], done, "unit-firstmate-tests");
   expect(r.repeated).toEqual([]);
   expect(r.keep.length).toBe(1);
   // The unmarked question is still dropped by the same earlier pick.
-  const plain = { ...q, question: body("FIRSTMATE dashboard contract tests", "firstmate-tests", "17:43") };
+  const plain = { ...q, question: body("Chief dashboard contract tests", "mc-tests", "17:43") };
   expect(dropRepeatedQuestions([plain] as never, [], done, "unit-firstmate-tests").repeated[0]?.answered).toBe(true);
   // An open menu with the same marked text still links instead of posting twice.
   const s = new AskStore();

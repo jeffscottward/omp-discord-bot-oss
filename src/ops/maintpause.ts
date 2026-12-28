@@ -2,7 +2,7 @@
  * Maintenance pause (owner 2026-10-30, card omp-pause-button). `omp-maintenance pause` writes
  * ~/.local/state/omp-maintenance/paused.json; while it exists background and saved jobs stay queued (owner messages
  * still run, see bypassesPause; ⏸️ Pause all also sends Esc to running jobs),
- * the 📋 Master queue shows a ⏸️ line, and fm-spawn / firstmate-sweep start nothing. `omp-maintenance resume`
+ * the 📋 Master queue shows a ⏸️ line, and mc-spawn / mc-sweep start nothing. `omp-maintenance resume`
  * removes the flag and continues the saved sessions.
  */
 import { existsSync, readFileSync } from "node:fs";

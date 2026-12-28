@@ -1,5 +1,5 @@
 {
-  "about": "Card flow-unblock-engine (owner 2026-11-26): one table of hold kinds. scripts/fm-autogrind (gates_of, rule ids at each skip_reason return site), scripts/fm-unblock (trace verdicts) and src/machines/card-start.machine.ts (model-based tests) read it. clears: auto = clears without a person (clock, CI, another card, a free slot); owner = only the owner; agent = a card or task-file edit by an agent; heal = nothing clears it yet (a heal card is filed). An unknown rule id counts as kind stuck.",
+  "about": "Card flow-unblock-engine (owner 2026-11-26): one table of hold kinds. scripts/mc-autogrind (gates_of, rule ids at each skip_reason return site), scripts/mc-unblock (trace verdicts) and src/machines/card-start.machine.ts (model-based tests) read it. clears: auto = clears without a person (clock, CI, another card, a free slot); owner = only the owner; agent = a card or task-file edit by an agent; heal = nothing clears it yet (a heal card is filed). An unknown rule id counts as kind stuck.",
   "kinds": {
     "market-closed": {
       "clears": "auto",

@@ -27,7 +27,7 @@ import {
   CARD_DESTROY_PREFIX,
   handleCardDestroyButton,
   handleStopButton,
-  runFmDestroy,
+  runMcDestroy,
 } from "../../src/main/card-actions.ts";
 import {
   createBoatStopper,
@@ -265,7 +265,7 @@ describe("src/main/pane-inspect.ts BoatStopper edge cases", () => {
   function makeDeps(overrides: Partial<BoatStopperDeps> = {}): BoatStopperDeps {
     return {
       mirror: emptyMirror,
-      fmDir: "/tmp/nonexistent-fm",
+      mcDir: "/tmp/nonexistent-mc",
       boatBin: "boat",
       readBoatLedgerText: () => "",
       execFileAsync: async () => ({ stdout: "stopped", stderr: "" }),
@@ -378,9 +378,9 @@ describe("src/main/card-actions.ts edge cases", () => {
     return { interaction, calls };
   }
 
-  test("runFmDestroy rejects invalid card ids and handles malformed/null stdout", async () => {
+  test("runMcDestroy rejects invalid card ids and handles malformed/null stdout", async () => {
     let spawned = false;
-    const bad = await runFmDestroy("../evil", "test", {
+    const bad = await runMcDestroy("../evil", "test", {
       spawnCmd: async () => {
         spawned = true;
         return { exitCode: 0, out: "{}", err: "" };
@@ -389,7 +389,7 @@ describe("src/main/card-actions.ts edge cases", () => {
     expect(bad.ok).toBe(false);
     expect(spawned).toBe(false);
 
-    const nullJson = await runFmDestroy("card-1", "test", {
+    const nullJson = await runMcDestroy("card-1", "test", {
       spawnCmd: async () => ({ exitCode: 1, out: "null\n", err: "failed hard" }),
     });
     expect(nullJson.ok).toBe(false);

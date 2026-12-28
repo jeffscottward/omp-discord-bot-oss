@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test";
 import { AskStore, dropRepeatedQuestions, type AskQuestion } from "../../src/ask/ask.ts";
 import { findAnswered, isClarification, isDeferral, isOpenAnswer, REASK_WINDOW_MS } from "../../src/ask/reask.ts";
 
-// Real case: menu 1450000000322961408 (Question 1 of 5) and the follow-up FIRSTMATE posted after it explained the
+// Real case: menu 1450000000322961408 (Question 1 of 5) and the follow-up Chief posted after it explained the
 // context; the filter blocked it as "already answered" (msg 1450000000327155712).
 const OPTIONS = ["Build a value test now", "Backlog until re-entry is on again", "Remove the JEV gate", "✏️ Other (type or dictate a reply)"];
 const DESCRIPTIONS = ["Backtest re-entry with vs without the JEV gate; research only, no trading change", "Re-entry is disarmed, so nothing uses it today", "Simpler re-entry; no AI check", ""];

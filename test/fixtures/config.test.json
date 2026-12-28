@@ -34,7 +34,7 @@
     }
   },
   "alertsChannelId": "100000000000000021",
-  "firstmateChannelId": "100000000000000031",
+  "chiefChannelId": "100000000000000031",
   "voiceChannelId": "100000000000000032",
   "voiceTranscriptChannelId": "100000000000000022",
   "longJobsChannelId": "100000000000000023",
@@ -53,7 +53,7 @@
       }
     ]
   },
-  "dashboardUrl": "https://dashboard.example.ts.net/reports/firstmate/",
+  "dashboardUrl": "https://dashboard.example.ts.net/reports/chief/",
   "hostLabel": "test-host",
   "heeler": {
     "host": "test-host",

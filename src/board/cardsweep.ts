@@ -8,7 +8,7 @@ import { openCardStep } from "./needsyou.ts";
 // 2. Dashboard cards: an unfinished card (any area; owner 2026-10-31: trading cards flow like all others; time gates
 //    are skipped) whose q/src links a channel that is archived or gone,
 //    or whose q menu was closed in step 1, is set to partial "🧹 … needs check" once; the in-progress sweep
-//    (firstmate-sweep) then finishes, restarts or asks about it. Nothing is deleted.
+//    (mc-sweep) then finishes, restarts or asks about it. Nothing is deleted.
 
 export interface MenuMsg { id: string; ts: number; setId: string; question: string }
 export interface Card { id: string; s?: string; t?: string; area?: string; n?: string; q?: string; src?: string; until?: string; window?: string; gate?: unknown }
@@ -52,7 +52,7 @@ export function discordLink(url: string | undefined): { channel: string; message
 }
 
 /** Cards to flag, with the reason. Time gates and finished/parked/running cards are never touched. */
-/** `held`: the owner hold list (firstmate/hold.json): cards the owner reviews himself are never changed. */
+/** `held`: the owner hold list (chief/hold.json): cards the owner reviews himself are never changed. */
 export function staleCards(cards: Card[], channelState: (id: string) => ChannelState, closedMenus: Set<string>, held: Set<string> = new Set()): { id: string; reason: string }[] {
   const out: { id: string; reason: string }[] = [];
   for (const c of cards) {

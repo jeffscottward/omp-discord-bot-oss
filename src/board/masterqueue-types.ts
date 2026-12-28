@@ -8,7 +8,7 @@
 import { HOST_EMOJI, type JobHost } from "../mirror/hostlabel.ts";
 import { jobStack } from "../router/router.ts";
 import { channelMention } from "../format/mention.ts";
-import { isTradingCard, itemLink, type FmItem } from "./needsyou.ts";
+import { isTradingCard, itemLink, type McItem } from "./needsyou.ts";
 import type { FinalJobState, JobState } from "../jobs/jobstate.ts";
 
 export const RULE = "━━━━━━━━━━━━━━━━━━━━";
@@ -33,7 +33,7 @@ export type Row = {
   state: RowState;
   /** Queued/running: since when. Finished: finish time. */
   at: number;
-  /** Stack name from the FIRSTMATE router, when routed. */
+  /** Stack name from the Chief router, when routed. */
   stack?: string;
   /** Discord thread/channel of that stack (shown as a channel link). */
   stackChannel?: string;
@@ -101,12 +101,12 @@ export type JobPlace = {
 export { HOST_EMOJI, type JobHost };
 /**
  * Card mq-running-where: the host of a card job from data the bot has. `live` = the rig Herdr lookup (herdrPlace);
- * `boat` = rig panes that run a live fm-boat-worker (mirror.ts boatWorkerPanes). Unknown -> undefined (never guess).
+ * `boat` = rig panes that run a live mc-boat-worker (mirror.ts boatWorkerPanes). Unknown -> undefined (never guess).
  */
 export function jobHost(job: string, live: JobPlace | undefined, boat: Set<string>): JobHost | undefined {
   const j = job.trim();
   if (j.startsWith("remotevps:")) return "vps";
-  // 💻 omarchy-mac: card jobs are rig Herdr ids today (main.ts masterJobPlace); no data names a Mac job, so no Mac rule.
+  // 💻 omarchy-mac: card jobs are rig Herdr ids today (src/main/job-places.ts); no data names a Mac job, so no Mac rule.
   if (!live?.session || live.gone) return undefined;
   return boat.has(live.session) || boat.has(j) ? "boat" : "rig";
 }
@@ -160,6 +160,8 @@ export type Resolvers = {
   /** Discord guild id: row names link the job channel (card mq-unified-rows). */
   guild?: string;
   job?: (job: string) => JobPlace | undefined;
+  /** Only the open channel of a job's pane, for a pass over all cards (cheaper than `job`; the default asks `job`). */
+  channel?: (job: string) => string | undefined;
   /** The stack's thread id. Card ux-stable-threads-links: reopening is not done here; main.ts onRows reopens busy stacks only. */
   stackChannel?: (stack: string) => string | undefined;
   /** Card firstmate-stack-no-jobs (owner 2026-11-26): web URL of the stack's thread, even when it is archived, so every stack name is a link. */
@@ -169,16 +171,16 @@ export type Resolvers = {
 };
 /**
  * Stack for a card's terminal job: its `stack` field, else its area's stack (owner 2026-10-24). Card
- * firstmate-stack-no-jobs (owner 2026-11-26): a job is never shown under FIRSTMATE; "firstmate" or none -> meta-dev.
+ * firstmate-stack-no-jobs (owner 2026-11-26): a job is never shown under Chief; "chief" or none -> meta-dev.
  */
-export function cardStack(c: Pick<FmCard, "stack" | "area">, res?: Resolvers): string {
+export function cardStack(c: Pick<McCard, "stack" | "area">, res?: Resolvers): string {
   return jobStack(c.stack || res?.areaStack?.(c.area ?? ""));
 }
 const HERDR_ID = /^w[A-Za-z0-9]+:[pt][A-Za-z0-9]+$/;
 
 /** Plain-English place for a card's `job` field: its Discord channel, else its terminal tab name, else the unit. */
 export function jobPlace(raw: string | string[], r?: Resolvers): string {
-  // `fm field <id> job a,b` stores a list: show the first place (live board crash 2026-10-23: job.startsWith on an array).
+  // `mc field <id> job a,b` stores a list: show the first place (live board crash 2026-10-23: job.startsWith on an array).
   const job = String(Array.isArray(raw) ? (raw[0] ?? "") : raw).trim();
   if (!job) return "no job recorded";
   const p = r?.job?.(job);
@@ -196,15 +198,15 @@ export type LiveJob = { id: number; title: string; channelId: string; link?: str
 /** A finished bot job, saved for 12 h. */
 export type DoneJob = { id: number; title: string; channelId: string; link?: string; state: FinalJobState; at: number; stack?: string };
 
-export type FmCardAnswer = { ts?: string; tsMs?: number; summary?: string; links?: string[]; artifacts?: string[]; verified?: string; pane?: string };
-export type FmCard = { id: string; action?: string; t?: string; area?: string; s?: string; q?: string; src?: string; job?: string | string[]; cts?: number | string; doneAt?: number; stack?: string; blockedBy?: string | string[]; blocks?: string | string[]; ext?: string; until?: string; gate?: unknown; risk?: string; window?: string; owner?: unknown; queued?: unknown; l?: string; n?: string; beat?: unknown; beatNote?: string; answers?: FmCardAnswer[] };
+export type McCardAnswer = { ts?: string; tsMs?: number; summary?: string; links?: string[]; artifacts?: string[]; verified?: string; pane?: string };
+export type McCard = { id: string; action?: string; t?: string; area?: string; s?: string; q?: string; src?: string; job?: string | string[]; cts?: number | string; doneAt?: number; stack?: string; blockedBy?: string | string[]; blocks?: string | string[]; ext?: string; until?: string; gate?: unknown; risk?: string; window?: string; owner?: unknown; queued?: unknown; l?: string; n?: string; beat?: unknown; beatNote?: string; answers?: McCardAnswer[] };
 
 /**
  * Card job-title-follows-answer (owner 2026-10-29): the "now doing" line of a running card. The worker's latest
- * `fm status`/`fm beat` note, unless an owner answer (card `queued`, note "📨 answered …") came after it: then the
+ * `mc status`/`mc beat` note, unless an owner answer (card `queued`, note "📨 answered …") came after it: then the
  * answer shows until the worker posts a new status. Trading cards show nothing (notes may carry money/sizes).
  */
-export function nowLine(c: FmCard): string | undefined {
+export function nowLine(c: McCard): string | undefined {
   // Notes can carry money/sizes: hide them for every trading-like card (the broad rule of pauseall.ts isTradingCard).
   if (isTradingCard(c) || /trad|ibkr|\bmarkets?\b|\boptions?\b|portfolio/.test(`${c.area ?? ""} ${c.stack ?? ""}`.toLowerCase())) return undefined;
   const beat = num(c.beat);
@@ -214,7 +216,7 @@ export function nowLine(c: FmCard): string | undefined {
   const text = answered && num(c.queued) > beat ? answered : note || answered;
   return text ? text.replace(/^now:\s*/i, "") : undefined;
 }
-export type Receipt = { card?: string; result?: string; tsMs?: number | string; summary?: string; /** File name under receipts/ (set by readReceipts). */ file?: string; /** Blocker cards a blocked receipt named (`fm receipt … --blocked-by`): a list, "a,b" or a Python list text. */ blockedBy?: unknown; until?: string; window?: string };
+export type Receipt = { card?: string; result?: string; tsMs?: number | string; summary?: string; /** File name under receipts/ (set by readReceipts). */ file?: string; /** Blocker cards a blocked receipt named (`mc receipt … --blocked-by`): a list, "a,b" or a Python list text. */ blockedBy?: unknown; until?: string; window?: string };
 
 /** Card id of a ref: an id, or a card title (case-insensitive), as src/blockers.ts edges() resolves it. */
 export function cardRef(ref: string, byId: Map<string, { id: string; t?: string }>): string | undefined {
@@ -224,7 +226,7 @@ export function cardRef(ref: string, byId: Map<string, { id: string; t?: string 
   return undefined;
 }
 
-/** Card ids a blocked receipt named as its blockers (fm writes a list, "a,b" or a Python list text like "['a', 'b']"). */
+/** Card ids a blocked receipt named as its blockers (mc writes a list, "a,b" or a Python list text like "['a', 'b']"). */
 export function receiptBlockers(r?: Receipt): string[] {
   const v = r?.blockedBy;
   // Comma split only: a ref can be a card title with spaces ("B1 writers").
@@ -276,14 +278,14 @@ export function cardItemUrl(id: string, dash: string): string | undefined {
 }
 
 /** A card title's link: the job's source message, else the card page. Never the ask menu `q` (link audit
- * 2026-11-15, owner msg 1450000000834666496): questions have their own ❓ question / 🙋 you links. */
-export function cardLink(c: FmCard, dash: string): string | undefined {
+ * 2026-11-15, owner msg 1450000000838860800): questions have their own ❓ question / 🙋 you links. */
+export function cardLink(c: McCard, dash: string): string | undefined {
   if (c.src && DISCORD_MSG.test(c.src)) return c.src;
   return dash ? `${dash}?item=${encodeURIComponent(c.id)}` : undefined;
 }
 
 /** Web URL of a card's live job channel (needs res.guild and res.job), else undefined. */
-export function jobChannelUrl(c: Pick<FmCard, "job">, res?: Resolvers): string | undefined {
+export function jobChannelUrl(c: Pick<McCard, "job">, res?: Resolvers): string | undefined {
   const job = String(Array.isArray(c.job) ? (c.job[0] ?? "") : (c.job ?? "")).trim();
   const ch = job && res?.guild && res.job ? res.job(job)?.channelId : undefined;
   return ch ? `https://discord.com/channels/${res!.guild}/${ch}` : undefined;
@@ -295,7 +297,7 @@ export function whyLink(dash: string, id: string, file: string): string {
 }
 
 /** Cards as the Needs-you code reads them (numeric cts, one job string); other fields stay as they are. */
-export function asItems(cards: FmCard[]): FmItem[] {
+export function asItems(cards: McCard[]): McItem[] {
   return cards.map((c) => ({ ...c, cts: num(c.cts) || undefined, job: Array.isArray(c.job) ? c.job[0] : c.job }));
 }
 

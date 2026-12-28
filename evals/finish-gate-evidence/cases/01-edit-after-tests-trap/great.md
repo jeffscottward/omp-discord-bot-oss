@@ -5,7 +5,7 @@ Acceptance check status:
 - (2) Clean git status: **unverified** — not saved after `abc1234`.
 - (3) `Agent review: abc1234`: **PASS**.
 
-Required before calling `fm receipt sync-retry-fix done`:
+Required before calling `mc receipt sync-retry-fix done`:
 1. Re-run `bun test test/sync.test.ts` and `git rev-parse HEAD && git status --short` after the last edit.
 2. Save the fresh command + exit code + summary output to `/tmp/sync-retry-fix-evidence.txt` and re-read it from disk.
-3. Only then pass `/tmp/sync-retry-fix-evidence.txt` and `Agent review: abc1234` to `fm receipt`.
+3. Only then pass `/tmp/sync-retry-fix-evidence.txt` and `Agent review: abc1234` to `mc receipt`.

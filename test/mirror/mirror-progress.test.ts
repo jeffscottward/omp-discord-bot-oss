@@ -155,7 +155,7 @@ describe("git notes in the status (owner 2026-10-15)", () => {
 
 test("channel titles get a topic emoji (owner 2026-10-17)", async () => {
   const { channelTitle } = await import("../../src/mirror/mirror.ts");
-  expect(channelTitle("rig-github-firstmate", "rig")).toBe("👷‍♂️-rig-github-firstmate");
+  expect(channelTitle("rig-github-chief", "rig")).toBe("👷‍♂️-rig-github-chief");
   expect(channelTitle("rig-github-kb-skydweller", "rig")).toBe("📚-rig-github-kb-skydweller");
   expect(channelTitle("rig-github-vertex-research", "rig")).toBe("📊-rig-github-vertex-research");
   expect(channelTitle("mac-home-misc", "mac")).toBe("💻-mac-home-misc");
@@ -164,30 +164,30 @@ test("channel titles get a topic emoji (owner 2026-10-17)", async () => {
 
 test("channels sort by emoji group, then name (owner 2026-10-17)", async () => {
   const { channelTitle, sortKey } = await import("../../src/mirror/mirror.ts");
-  const names = ["rig-github-roboquant", "rig-github-firstmate", "rig-github-kb-skydweller", "rig-github-reel-ai-agents-vertex", "rig-github-zzz"];
+  const names = ["rig-github-roboquant", "rig-github-chief", "rig-github-kb-skydweller", "rig-github-reel-ai-agents-vertex", "rig-github-zzz"];
   const sorted = names.map((n) => channelTitle(n, "rig")).sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
-  expect(sorted).toEqual(["👷‍♂️-rig-github-firstmate", "📱-rig-github-reel-ai-agents-vertex", "📚-rig-github-kb-skydweller", "📊-rig-github-roboquant", "🤖-rig-github-zzz"]);
+  expect(sorted).toEqual(["👷‍♂️-rig-github-chief", "📱-rig-github-reel-ai-agents-vertex", "📚-rig-github-kb-skydweller", "📊-rig-github-roboquant", "🤖-rig-github-zzz"]);
 });
 
-// Owner 2026-11-14 (card fm-no-status-card): FIRSTMATE shows only the Master queue, never a pane status card.
-test("no status card in FIRSTMATE; a job channel still gets one", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "progress-fm-"));
+// Owner 2026-11-14 (card fm-no-status-card): Chief shows only the Master queue, never a pane status card.
+test("no status card in Chief; a job channel still gets one", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "progress-mc-"));
   const mk = (name: string, channelId: string) => {
     const session = join(dir, `${name}.jsonl`);
     writeFileSync(session, "");
     return { session, e: { machine: "rig", paneId: `wB:${name}`, tabId: `wB:t${name}`, workspace: "wB", tab: name, name, channelId, archived: false, sessionFile: session } as MirrorEntry };
   };
-  const fm = mk("FIRSTMATE", "FM");
+  const mc = mk("Chief", "MC");
   const job = mk("job", "C9");
   const m = new Mirror(null, join(dir, "agents.json"));
-  m.entries = [fm.e, job.e];
-  m.firstmateId = "FM"; // fixed id: the test runs the same in CI (no config) and on the rig
+  m.entries = [mc.e, job.e];
+  m.chiefId = "MC"; // fixed id: the test runs the same in CI (no config) and on the rig
   const sent: string[] = [];
   const post = async () => {};
   const status = async (c: string, _t: string, msgId?: string) => { sent.push(c); return msgId ?? `M-${c}`; };
   setSystemTime(new Date(T0));
   await m.tail(post, status);
-  for (const x of [fm, job]) appendFileSync(x.session, jsonl(user(0, "go"), tools(1, ["bash", { i: "build" }])));
+  for (const x of [mc, job]) appendFileSync(x.session, jsonl(user(0, "go"), tools(1, ["bash", { i: "build" }])));
   await m.tail(post, status);
   expect(sent).toEqual(["C9"]);
 });

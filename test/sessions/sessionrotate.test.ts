@@ -52,18 +52,18 @@ describe("autoRotateThreshold", () => {
 });
 
 describe("isAutoRotateKey", () => {
-  test("matches firstmate, stack-*, and symmetric isolated variants; rejects ad-hoc and pane keys", () => {
-    expect(isAutoRotateKey("firstmate")).toBe(true);
-    expect(isAutoRotateKey("firstmate-venice")).toBe(true);
-    expect(isAutoRotateKey("firstmate-qwen")).toBe(true);
+  test("matches chief, stack-*, and symmetric isolated variants; rejects ad-hoc and pane keys", () => {
+    expect(isAutoRotateKey("chief")).toBe(true);
+    expect(isAutoRotateKey("chief-venice")).toBe(true);
+    expect(isAutoRotateKey("chief-qwen")).toBe(true);
     expect(isAutoRotateKey("stack-discord")).toBe(true);
     expect(isAutoRotateKey("stack-vertex-qwen")).toBe(true);
     expect(isAutoRotateKey("stack-infra")).toBe(true);
 
-    expect(isAutoRotateKey("1450000001069547520")).toBe(false);
-    expect(isAutoRotateKey("side-1450000000981467136")).toBe(false);
+    expect(isAutoRotateKey("1450000001073741824")).toBe(false);
+    expect(isAutoRotateKey("side-1450000000985661440")).toBe(false);
     expect(isAutoRotateKey("mirror-1450000000037748736")).toBe(false);
-    expect(isAutoRotateKey("firstmate.old-123")).toBe(false);
+    expect(isAutoRotateKey("chief.old-123")).toBe(false);
     expect(isAutoRotateKey("stack-")).toBe(false);
   });
 });
@@ -92,36 +92,36 @@ describe("planSessionRotation", () => {
       maxTokens: 180_000,
       explicitFresh: false,
       stackName: "discord",
-      stackMemoryPath: "/tmp/fm-stacks/discord.md",
+      stackMemoryPath: "/tmp/mc-stacks/discord.md",
     });
     expect(plan.rotate).toBe(true);
     if (plan.rotate) {
       expect(plan.prevFile).toBe(prev);
       expect(plan.prevUsed).toBe(196_100);
       expect(plan.prevModel).toBe("anthropic/claude-opus-5-5");
-      expect(plan.notice).toContain("/tmp/fm-stacks/discord.md");
-      expect(plan.notice).toContain("fm board --stack discord");
+      expect(plan.notice).toContain("/tmp/mc-stacks/discord.md");
+      expect(plan.notice).toContain("mc board --stack discord");
     }
   });
 
-  test("rotates firstmate side session with fm tracker handoff notice", () => {
-    const dir = makeTempDir("rot-fm-");
-    writeSessionUsage(dir, "2026-11-24T10-00-00Z_fm.jsonl", {
+  test("rotates chief side session with mc tracker handoff notice", () => {
+    const dir = makeTempDir("rot-mc-");
+    writeSessionUsage(dir, "2026-11-24T10-00-00Z_mc.jsonl", {
       input: 10_000,
       output: 500,
       cacheRead: 220_000,
       cacheWrite: 0,
     });
     const plan = planSessionRotation({
-      key: "firstmate",
+      key: "chief",
       sessionDir: dir,
       maxTokens: 180_000,
       explicitFresh: false,
     });
     expect(plan.rotate).toBe(true);
     if (plan.rotate) {
-      expect(plan.notice).toContain("firstmate");
-      expect(plan.notice).toContain("`fm`");
+      expect(plan.notice).toContain("chief");
+      expect(plan.notice).toContain("`mc`");
     }
   });
 

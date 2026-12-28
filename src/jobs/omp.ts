@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
-import { CACHE_DIR, FM_DIR, HOST_LABEL, IDLE_TIMEOUT_MS, OMP_BIN, QUEUE_DIR, RUN_TIMEOUT_MS, SCRATCH_DIR, SESSIONS_DIR, STATE_DIR, trusted } from "../config.ts";
+import { CACHE_DIR, MC_DIR, HOST_LABEL, IDLE_TIMEOUT_MS, OMP_BIN, QUEUE_DIR, RUN_TIMEOUT_MS, SCRATCH_DIR, SESSIONS_DIR, STATE_DIR, trusted } from "../config.ts";
 import { startEgressProxy } from "../security/egress.ts";
 import { startHostExec, type RunContext } from "../security/hostexec.ts";
 import { discover, discoverAsync, OMP_RW_DIRS, runEnv, sandboxCommand, serviceRepos, SMTP_PORT, type Discovery, type SandboxSpec } from "../security/sandbox.ts";
@@ -44,7 +44,7 @@ import { checkAnthropicQuotaAvailable } from "../providers/usage.ts";
 export const ANTIGRAVITY_DISABLED_FALLBACK_MODEL = ANTHROPIC_FALLBACK_MODEL;
 /** Matches Antigravity account-disabled / Terms-of-Service errors. */
 export const ANTIGRAVITY_DISABLED_RE = /disabled in this account|temporarily disabled|violation of terms of service/i;
-/** Default combined context + prompt byte ceiling before antigravity-cli/* falls back to Opus (0 = disabled by default; matches scripts/fm_e2big.py). */
+/** Default combined context + prompt byte ceiling before antigravity-cli/* falls back to Opus (0 = disabled by default; matches scripts/mc_e2big.py). */
 export const E2BIG_CONTEXT_MAX_BYTES_DEFAULT = 0;
 /** Matches Linux posix_spawn E2BIG crashes when launching Antigravity CLI (`agy`), in either order. */
 export const ANTIGRAVITY_E2BIG_RE =
@@ -63,7 +63,7 @@ export function resetAnthropicQuotaCacheForTest(): void {
 
 /** Max combined context + prompt bytes before antigravity-cli/* falls back to Opus (<= 0 disables guard). */
 export function e2bigContextThreshold(env: Record<string, string | undefined> = process.env): number {
-  const raw = (env.FM_SPAWN_E2BIG_CONTEXT_MAX_BYTES ?? "").trim();
+  const raw = (env.MC_SPAWN_E2BIG_CONTEXT_MAX_BYTES ?? "").trim();
   if (!raw) return E2BIG_CONTEXT_MAX_BYTES_DEFAULT;
   const parsed = Number.parseInt(raw, 10);
   if (!Number.isFinite(parsed) || String(parsed) !== raw.replace(/^\+/, "")) return E2BIG_CONTEXT_MAX_BYTES_DEFAULT;
@@ -125,7 +125,7 @@ export function measureContextBytes(cwd: string, home: string = homedir()): numb
 }
 
 /**
- * Fast, zero-subprocess local Anthropic quota check from `providers.json` (mirrors scripts/fm_outcomes.py).
+ * Fast, zero-subprocess local Anthropic quota check from `providers.json` (mirrors scripts/mc_outcomes.py).
  * Returns `true` / `false` when the cache is fresh (<= 60 min), else `null`.
  */
 export function readFastLocalAnthropicQuota(providersPath: string, nowMs: number = Date.now()): boolean | null {
@@ -263,9 +263,9 @@ export function replayLimitRotationNotice(key: string, info: { bytes?: number; l
   const bytesText = info.bytes ? ` (${info.bytes} bytes)` : "";
   const stackMatch = /^stack-([a-z0-9-]+)$/i.exec(key);
   const stateRef = stackMatch
-    ? `Read ~/.local/state/fm-stacks/${stackMatch[1]}.md and run \`fm board --stack ${stackMatch[1]}\` before acting.`
-    : /^firstmate(?:-[a-z0-9-]+)?$/i.test(key)
-      ? "Check current card and queue state with `fm` before acting."
+    ? `Read ~/.local/state/mc-stacks/${stackMatch[1]}.md and run \`mc board --stack ${stackMatch[1]}\` before acting.`
+    : /^(?:firstmate|chief)(?:-[a-z0-9-]+)?$/i.test(key)
+      ? "Check current card and queue state with `mc` before acting."
       : "Prior session log is kept in session history.";
   return `[Session auto-rotated: previous ${key} session exceeded Antigravity CLI's ${limitText} conversation replay limit${bytesText}; prior log kept in session history.\n${stateRef}]\n\n`;
 }
@@ -569,7 +569,7 @@ export interface RunTarget {
   channelId: string;
   /** Mirrored pane session file to continue. */
   resumeFile?: string;
-  /** Run id chosen by the caller (OMP_GATE_RUN); `fm` records it as `by: run:<id>` for the dashboard's ?by= filter. */
+  /** Run id chosen by the caller (OMP_GATE_RUN); `mc` records it as `by: run:<id>` for the dashboard's ?by= filter. */
   runId?: string;
   /** Per-channel /models override (`provider/model`). */
   model?: string;
@@ -1043,7 +1043,7 @@ export async function runOmp(key: string, cwd: string, prompt: string, target: R
         const preStart = Date.now();
         let quotaOk: boolean | null = null;
         if (!deps?.checkAnthropicQuota) {
-          const provPath = deps?.providersJsonPath ?? effEnv.FM_PROVIDERS_JSON ?? join(FM_DIR, "providers.json");
+          const provPath = deps?.providersJsonPath ?? effEnv.MC_PROVIDERS_JSON ?? join(MC_DIR, "providers.json");
           quotaOk = readFastLocalAnthropicQuota(provPath);
           if (quotaOk === null && cachedAnthropicQuota && Date.now() - cachedAnthropicQuota.at < E2BIG_QUOTA_CACHE_TTL_MS) {
             quotaOk = cachedAnthropicQuota.ok;

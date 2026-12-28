@@ -10,7 +10,7 @@ from datetime import datetime
 
 HOME = os.path.expanduser("~")
 BOT_ID = "1450000000029360128"
-FIRSTMATE_CHANNEL_ID = "1450000000037748736"
+CHIEF_CHANNEL_ID = "1450000000037748736"
 THREAD_ARCHIVED = 50083
 ALERTS_CHANNEL_NAME = "omp-alerts"
 STATE = f"{HOME}/.local/state/omp-discord/stopped-cleanup-state.json"
@@ -86,7 +86,7 @@ def make_api(token, urlopen=urllib.request.urlopen, sleep=time.sleep):
     return api
 
 
-def delete_pairs(todo, delete_fn, firstmate_id=FIRSTMATE_CHANNEL_ID):
+def delete_pairs(todo, delete_fn, chief_id=CHIEF_CHANNEL_ID):
     """Delete planned (channel_id, ref_id_or_None, stopped_id) pairs.
     Skips Chief messages and threads archived mid-run (Discord HTTP 400 / code 50083).
     Returns (deleted_pairs, skipped_archived_pairs, archived_channel_ids)."""
@@ -94,8 +94,8 @@ def delete_pairs(todo, delete_fn, firstmate_id=FIRSTMATE_CHANNEL_ID):
     skipped_archived = 0
     archived_channels = set()
     for cid, ref, sid in todo:
-        # Card fm-no-deletes-all (owner 2026-11-22): never delete a FIRSTMATE message.
-        if cid == firstmate_id:
+        # Card fm-no-deletes-all (owner 2026-11-22): never delete a Chief message.
+        if cid == chief_id:
             continue
         if cid in archived_channels:
             skipped_archived += 1
@@ -167,9 +167,9 @@ def main():
         threads = [t for t in api(f"/guilds/{guild}/threads/active").get("threads", [])
                    if t.get("parent_id") in {c["id"] for c in texts}]
         now = time.time() * 1000
-        # Owner 2026-10-21: never delete a message that an open FIRSTMATE card links to (q/src/l).
+        # Owner 2026-10-21: never delete a message that an open Chief card links to (q/src/l).
         try:
-            _d = json.load(open(os.path.expanduser("~/Documents/reports/web/firstmate/items.json")))
+            _d = json.load(open(os.path.expanduser("~/Documents/reports/web/chief/items.json")))
             _its = _d.get("items", []) if isinstance(_d, dict) else _d
             linked = {x for it in _its if it.get("s") != "done" for f in ("q", "src", "l") if isinstance(it.get(f), str)
                       for pair in re.findall(r"discord\.com/channels/\d+/(\d+)(?:/(\d+))?", it[f]) for x in pair if x}
@@ -211,11 +211,11 @@ def main():
             os.makedirs(OUTDIR, mode=0o700, exist_ok=True)
             out = f"{OUTDIR}/{time.strftime('%Y%m%dT%H%M%S')}.json"
             with open(out, "w") as f: json.dump(saved, f)
-            fm_id = os.environ.get("FIRSTMATE_CHANNEL_ID") or FIRSTMATE_CHANNEL_ID
+            mc_id = os.environ.get("CHIEF_CHANNEL_ID") or CHIEF_CHANNEL_ID
             deleted, skipped_archived, archived_cids = delete_pairs(
                 todo,
                 lambda cid, mid: api(f"/channels/{cid}/messages/{mid}", "DELETE"),
-                firstmate_id=fm_id,
+                chief_id=mc_id,
             )
             if archived_cids:
                 print(

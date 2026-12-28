@@ -2,8 +2,8 @@
  * Pause all that really stops work (owner 2026-11-03, card pause-all-unreliable). Before, ⏸️ Pause all only wrote the
  * omp-maintenance flag: new jobs waited, but running OMP panes kept working and their cards stayed "running" on the
  * master queue. Now pause-all also:
- *   1. sends Esc to every working OMP pane (the same as the owner pressing Escape there), except the FIRSTMATE tab;
- *   2. sets every running card to paused (`fm set <id> paused <reason>`: partial, job unlinked, spawn queue entry
+ *   1. sends Esc to every working OMP pane (the same as the owner pressing Escape there), except the Chief tab;
+ *   2. sets every running card to paused (`mc set <id> paused <reason>`: partial, job unlinked, spawn queue entry
  *      removed) and saves {id, job} so resume can restore them;
  *   3. checks for up to `verifyMs` that the panes stopped (one more Esc to panes that still work) and returns counts.
  * Resume sets the saved cards back to running with their job. The continue prompts come from `omp-maintenance resume`
@@ -17,7 +17,7 @@ import { isChiefName } from "../core/chief.ts";
 import { dirname } from "node:path";
 
 export type Herdr = (args: string[]) => Promise<{ code: number; out: string }>;
-export type Fm = (args: string[]) => Promise<{ code: number; out: string }>;
+export type Mc = (args: string[]) => Promise<{ code: number; out: string }>;
 export type Pane = { pane_id: string; tab_id?: string; agent?: string; agent_status?: string; label?: string };
 export type Tab = { tab_id: string; label?: string };
 export type Card = { id?: string; s?: string; t?: string; area?: string; stack?: string; job?: string };
@@ -55,10 +55,10 @@ export async function herdrState(herdr: Herdr): Promise<{ panes: Pane[]; tabs: T
   return { panes, tabs };
 }
 
-/** Tab ids labelled CHIEF or FIRSTMATE. Refuse to act when none exists: we must never interrupt the owner's FIRSTMATE pane. */
-export function firstmateTabs(tabs: Tab[]): Set<string> {
+/** Tab ids labelled CHIEF or Chief. Refuse to act when none exists: we must never interrupt the owner's Chief pane. */
+export function chiefTabs(tabs: Tab[]): Set<string> {
   const s = new Set(tabs.filter((t) => isChiefName(t.label)).map((t) => t.tab_id));
-  if (!s.size) throw new Error("no tab labelled CHIEF or FIRSTMATE; refusing to guess which panes to skip");
+  if (!s.size) throw new Error("no tab labelled CHIEF or Chief; refusing to guess which panes to skip");
   return s;
 }
 
@@ -77,7 +77,7 @@ export function isTradingCard(c: Card): boolean {
   return /trad|ibkr|\bmarkets?\b|\boptions?\b|portfolio/.test(k);
 }
 
-/** Owner text that asks FIRSTMATE about IBKR positions/portfolio or an order. */
+/** Owner text that asks Chief about IBKR positions/portfolio or an order. */
 export function isIbkrInstruction(text: string): boolean {
   const t = text.toLowerCase();
   const verb = /\b(close|sell|buy|roll|hedge|trim|add|check|show|protect|order|exit|reduce)\b/.test(t);
@@ -153,7 +153,7 @@ type PauseOpts = {
   reason: string;
   kind: "all" | "yield";
   herdr: Herdr;
-  fm: Fm;
+  mc: Mc;
   tracker: () => Card[];
   stateFile: string;
   /** Scoped pause: only these cards (and their panes). Omitted = every running card and every working OMP pane. */
@@ -184,11 +184,11 @@ async function pauseNow(o: PauseOpts): Promise<PauseResult> {
   const sleep = o.sleep ?? Bun.sleep;
   const errors: string[] = [];
   const { panes, tabs } = await herdrState(o.herdr);
-  const fmTabs = firstmateTabs(tabs);
+  const mcTabs = chiefTabs(tabs);
   const skip = new Set(o.exclude ?? []);
   const only = o.onlyPanes ? new Set(o.onlyPanes) : null;
-  const allowed = (p: Pane) => (!only || only.has(p.pane_id)) && !skip.has(p.pane_id) && !(p.tab_id && fmTabs.has(p.tab_id));
-  // A running card always has a job (fm requires it); a card without one could not be restored, so it is left alone.
+  const allowed = (p: Pane) => (!only || only.has(p.pane_id)) && !skip.has(p.pane_id) && !(p.tab_id && mcTabs.has(p.tab_id));
+  // A running card always has a job (mc requires it); a card without one could not be restored, so it is left alone.
   const running = o.tracker().filter((c) => c.s === "running" && c.id && c.job && (!o.cards || o.cards(c)));
   let targets: Pane[];
   const quietSeen = new Set<string>();
@@ -203,7 +203,7 @@ async function pauseNow(o: PauseOpts): Promise<PauseResult> {
     targets = [...seen.values()];
   } else targets = panes.filter((p) => isWorkingOmp(p) && allowed(p));
   // Cards whose job names an excluded pane stay running (the caller is that job).
-  const cards = running.filter((c) => !panesForJob(c.job ?? "", panes, tabs).some((p) => skip.has(p.pane_id) || (p.tab_id && fmTabs.has(p.tab_id))));
+  const cards = running.filter((c) => !panesForJob(c.job ?? "", panes, tabs).some((p) => skip.has(p.pane_id) || (p.tab_id && mcTabs.has(p.tab_id))));
   const ids = targets.map((p) => p.pane_id);
   if (o.dryRun) return { panes: ids, stopped: [], stillWorking: [], cards: cards.map((c) => c.id!), errors };
   // Save first: a crash halfway still lets resume restore every card.
@@ -214,9 +214,9 @@ async function pauseNow(o: PauseOpts): Promise<PauseResult> {
   for (const id of ids) if ((await o.herdr(SEND(id))).code !== 0) errors.push(`esc to ${id} failed`);
   const paused: string[] = [];
   for (const c of cards) {
-    const r = await o.fm(["set", c.id!, "paused", o.reason]);
+    const r = await o.mc(["set", c.id!, "paused", o.reason]);
     if (r.code === 0) paused.push(c.id!);
-    else errors.push(`fm set ${c.id} paused failed`);
+    else errors.push(`mc set ${c.id} paused failed`);
   }
   // Verify the interrupt. OMP may need a few seconds to end a tool call; resend Esc once to panes that still work.
   const verifyMs = o.verifyMs ?? 90_000, pollMs = o.pollMs ?? 5_000;
@@ -240,15 +240,15 @@ export const CONTINUE_MSG = "Work was paused (pause-all or an IBKR priority requ
  * Only a card still in its pause state (partial, note "⏹️ Paused: ...") is restored. A card that moved on after the
  * pause (closed by unitheal, set done by a receipt, re-planned) is left alone and listed in `moved`
  * (card unit-personal-feed-fix: a resume put a closed unit card back to running with job harness-tick.service). */
-type ResumeOpts = { herdr: Herdr; fm: Fm; stateFile: string; prompt?: boolean };
+type ResumeOpts = { herdr: Herdr; mc: Mc; stateFile: string; prompt?: boolean };
 type ResumeResult = { cards: string[]; moved: string[]; prompted: string[]; errors: string[] };
 export function resume(o: ResumeOpts): Promise<ResumeResult> {
   return serial(o.stateFile, () => resumeNow(o));
 }
 
-/** State and note of a card from `fm get`, or null when fm gives no answer. */
-async function cardState(fm: Fm, id: string): Promise<{ s: string; n: string } | null> {
-  const r = await fm(["get", id]).catch(() => null);
+/** State and note of a card from `mc get`, or null when mc gives no answer. */
+async function cardState(mc: Mc, id: string): Promise<{ s: string; n: string } | null> {
+  const r = await mc(["get", id]).catch(() => null);
   if (!r || r.code !== 0) return null;
   let card: unknown;
   try {
@@ -260,9 +260,9 @@ async function cardState(fm: Fm, id: string): Promise<{ s: string; n: string } |
   return { s: card.s, n: "n" in card && typeof card.n === "string" ? card.n : "" };
 }
 
-/** True when `fm get` shows the card left its pause state; false when it is still paused or `fm get` gives no answer. */
-export async function movedSincePause(fm: Fm, id: string): Promise<boolean> {
-  const c = await cardState(fm, id);
+/** True when `mc get` shows the card left its pause state; false when it is still paused or `mc get` gives no answer. */
+export async function movedSincePause(mc: Mc, id: string): Promise<boolean> {
+  const c = await cardState(mc, id);
   return !!c && !(c.s === "partial" && c.n.startsWith("⏹️ Paused"));
 }
 
@@ -281,18 +281,18 @@ async function resumeNow(o: ResumeOpts): Promise<ResumeResult> {
   const failed: PauseState["cards"] = [];
   for (const c of s.cards) {
     // A card that moved on since the pause keeps its newer state (and gets no job back).
-    if (await movedSincePause(o.fm, c.id)) {
+    if (await movedSincePause(o.mc, c.id)) {
       moved.push(c.id);
       continue;
     }
-    // fm refuses "running" without a job, so the job comes first. A card without a saved job stays paused.
-    // `--from partial`: compare-and-set, so a state written between the check and this write is kept (fm exit 3).
-    const ok = !!c.job && (await o.fm(["field", c.id, "job", c.job, "--force"])).code === 0;
-    const set = ok ? (await o.fm(["set", c.id, "running", "▶️ resumed after pause", "--from", "partial"])).code : 1;
+    // mc refuses "running" without a job, so the job comes first. A card without a saved job stays paused.
+    // `--from partial`: compare-and-set, so a state written between the check and this write is kept (mc exit 3).
+    const ok = !!c.job && (await o.mc(["field", c.id, "job", c.job, "--force"])).code === 0;
+    const set = ok ? (await o.mc(["set", c.id, "running", "▶️ resumed after pause", "--from", "partial"])).code : 1;
     if (ok && set === 0) cards.push(c.id);
     else if (ok && set === 3) {
       // The card moved between the check and the write: take back the job this resume wrote, unless the card runs.
-      if ((await cardState(o.fm, c.id))?.s !== "running") await o.fm(["field", c.id, "job", "-"]);
+      if ((await cardState(o.mc, c.id))?.s !== "running") await o.mc(["field", c.id, "job", "-"]);
       moved.push(c.id);
     }
     else { errors.push(`card ${c.id} not set running`); failed.push(c); }

@@ -19,17 +19,17 @@ process.env.OMP_VOICE_DEBUG_FLAG = join(tmpdir(), `omp-bot-test-voice-debug-${pr
 // Bot state dir (src/config.ts STATE_DIR, incl. veniceOverlay in src/omp.ts and sessions; src/models.ts LIMITWATCH_STATE):
 // keep test state inside TMP_ROOT instead of live ~/.local/share/omp-discord-bot (card bwrap-venice-overlay-test-erofs).
 process.env.OMP_BOT_STATE_DIR = mkdtempSync(join(tmpdir(), "omp-bot-test-state-"));
-// fm-spawn state (queue, slots.lock, spawned.jsonl; read by kit/bin/fm, fm-spawn, fm-autogrind): never the live
-// ~/.local/state/fm-spawn. The live fm-tick holds slots.lock for 30-100 s at a time, so `fm destroy` in a test waited for
+// mc-spawn state (queue, slots.lock, spawned.jsonl; read by kit/bin/mc, mc-spawn, mc-autogrind): never the live
+// ~/.local/state/mc-spawn. The live mc-tick holds slots.lock for 30-100 s at a time, so `mc destroy` in a test waited for
 // it until the test timed out, and a matching card id would have been removed from the live queue
 // (card unit-omp-discord-bot-oss-sync-fix).
-process.env.FM_SPAWN_STATE = mkdtempSync(join(tmpdir(), "omp-bot-test-fm-spawn-"));
-delete process.env.FM_DIR;
-// Without this, `firstmate-tests` started by a test ran the owner's live browser suites in $REPORTS_WEB_DIR/firstmate,
+process.env.MC_SPAWN_STATE = mkdtempSync(join(tmpdir(), "omp-bot-test-mc-spawn-"));
+delete process.env.MC_DIR;
+// Without this, `mc-tests` started by a test ran the owner's live browser suites in $REPORTS_WEB_DIR/chief,
 // and Chrome dumped core there (card rig-desktop-neon-cleanup, docs/chrome-socket-path/plan.md).
 delete process.env.REPORTS_WEB_DIR;
 delete process.env.OMP_KIT_ENV; // names a kit.env file that sets the same folders
-delete process.env.OMP_FM_ITEMS;
+delete process.env.OMP_MC_ITEMS;
 
 // Copytrade master switch (card copytrade-all-off): tests run with Copytrade ON whatever the rig switch says.
 process.env.TEST_SWITCH_FILE ??= `${process.env.TMPDIR ?? "/tmp"}/copytrade-switch-absent-means-on`;

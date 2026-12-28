@@ -3,7 +3,7 @@
 # Idle = no running or queued job (while work is ⏸️ paused: no queued job that can start), no reply still being
 # posted, owner not in the voice call.
 # Card host-code-ci-gate: runs strictly from the immutable installed release ($SELF_DIR), uses the git checkout
-# ($GIT_REPO) ONLY as a read-only git object source (never executes checkout scripts or host-side bun test on un-CI'd
+# ($GIT_REPO) ONLY as a git object source (at most it fetches origin/main; never executes checkout scripts or host-side bun test on un-CI'd
 # commits). Checks GitLab CI (ci-green.sh) FIRST before any drain, optional test gate, or install.
 # Plan P1 (no starvation): owner 2026-11-14 (card restart-priority-yield): the restart goes first. Right after CI
 # passes (DRAIN_AFTER, default 0 s) the waiter turns on a drain through the loopback API (POST /drain). Then no new
@@ -67,7 +67,7 @@ notify_cmd() { if [ -n "$NOTIFY" ]; then $NOTIFY "$@"; else bun "$SELF_DIR/notif
 # keeps it, so two installs never overlap. ci_cmd is always called in $( ).
 ci_cmd() { exec 9>&-; if [ -n "${OMP_RESTART_CI:-}" ]; then $OMP_RESTART_CI "$@"; else "$SELF_DIR/ci-green.sh" "$@"; fi; }
 MAINREF="${OMP_RESTART_MAIN_REF:-origin/main}"
-CI_WAIT="${OMP_RESTART_CI_WAIT:-1800}"
+CI_WAIT="${OMP_RESTART_CI_WAIT:-3600}"  # a main pipeline took 28.5 to 32 min on 2026-12-28, so 1800 s gave up just before it was green
 DRAIN_AFTER="${OMP_RESTART_DRAIN_AFTER:-0}"
 GIVE_UP_AFTER_DEFAULT=7200  # 2 h of a busy bot, then the pending restart is abandoned
 GIVE_UP_AFTER="${OMP_RESTART_GIVE_UP_AFTER:-$GIVE_UP_AFTER_DEFAULT}"
@@ -79,7 +79,7 @@ TICK_DIR="${OMP_RESTART_TICK_DIR:-$HOME/.local/share/harness-tick}"
 RULE="━━━━━━━━━━━━━━━━━━━━"
 JOB_CARD="${OMP_RESTART_CARD:-}"
 JOB_PANE="${OMP_RESTART_PANE:-${HERDR_PANE_ID:-}}"
-FM_CHAN="${OMP_RESTART_FM_CHANNEL:-${FM_CHANNEL:-$(sed -n 's/^FM_CHANNEL="\{0,1\}\([0-9]*\).*/\1/p' "${OMP_KIT_ENV:-$HOME/.config/omp-discord/kit.env}" 2>/dev/null | tail -n 1)}}"
+MC_CHAN="${OMP_RESTART_MC_CHANNEL:-${MC_CHANNEL:-$(sed -n 's/^MC_CHANNEL="\{0,1\}\([0-9]*\).*/\1/p' "${OMP_KIT_ENV:-$HOME/.config/omp-discord/kit.env}" 2>/dev/null | tail -n 1)}}"
 
 live_short_sha() {
   if [ -r "$BOT_DIR/current/INSTALLED_FROM" ]; then
@@ -92,9 +92,9 @@ live_short_sha() {
 post_job() {
   # A test that swaps the notice command (OMP_RESTART_NOTIFY) never reaches the live bot unless it sets OMP_RESTART_JOBPOST.
   [ -z "${OMP_RESTART_NOTIFY:-}" ] || [ -n "${OMP_RESTART_JOBPOST:-}" ] || return 1
-  [ -n "$JOB_CARD$JOB_PANE" ] && [ -n "$FM_CHAN" ] || return 1
+  [ -n "$JOB_CARD$JOB_PANE" ] && [ -n "$MC_CHAN" ] || return 1
   if [ -n "${OMP_RESTART_JOBPOST:-}" ]; then OMP_RESTART_CARD="$JOB_CARD" OMP_RESTART_PANE="$JOB_PANE" $OMP_RESTART_JOBPOST "$1"; return; fi
-  local body; body="$(jq -nc --arg c "$FM_CHAN" --arg t "$1" --arg card "$JOB_CARD" --arg pane "$JOB_PANE" \
+  local body; body="$(jq -nc --arg c "$MC_CHAN" --arg t "$1" --arg card "$JOB_CARD" --arg pane "$JOB_PANE" \
     '{channel:$c,text:$t,toJob:true,urgent:true} + (if $card != "" then {card:$card} else {} end) + (if $pane != "" then {pane:$pane} else {} end)')" || return 1
   curl -fsS --max-time 5 -H 'content-type: application/json' -d "$body" "http://127.0.0.1:$PORT/post" 2>/dev/null | jq -e ".ok" >/dev/null 2>&1
 }
@@ -130,7 +130,7 @@ sync_tailscale_serve() {
     serve_json="$("$SUDO_BIN" -n "$TAILSCALE_BIN" serve status --json 2>/dev/null || true)"
   fi
   local errs=() pairs=() item path sock err
-  [ "$sc_on" = "true" ] && pairs+=("/firstmate:${SOCK_DIR}/shortcut.sock" "/chief:${SOCK_DIR}/shortcut.sock")
+  [ "$sc_on" = "true" ] && pairs+=("/firstmate:${SOCK_DIR}/shortcut.sock" "/chief:${SOCK_DIR}/shortcut.sock")  # old-name-ok: address of the iPhone Shortcut
   [ "$sd_on" = "true" ] && pairs+=("/secret-drop:${SOCK_DIR}/secret-drop.sock")
   for item in "${pairs[@]}"; do
     path="${item%%:*}"
@@ -168,7 +168,7 @@ check_harness_tick_sync() {
     return 0
   fi
   tick_label="${tick_sha:0:12}"
-  tick_warn="omp-discord-bot-live is at \`${live_sha:0:12}\`, but harness-tick bundle is at \`${tick_label:-missing}\` (fm-tick/autogrind will run stale code)"
+  tick_warn="omp-discord-bot-live is at \`${live_sha:0:12}\`, but harness-tick bundle is at \`${tick_label:-missing}\` (mc-tick/autogrind will run stale code)"
   echo "WARN: harness-tick bundle drift: $tick_warn" >&2
   return 1
 }
@@ -217,7 +217,7 @@ busy_summary() {
     || echo "unknown (/health was not readable)"
 }
 STATE="${OMP_RESTART_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/omp-discord/restart-pending.json}"
-FIXCMD="${OMP_RESTART_FIXCARD:-fm}"
+FIXCMD="${OMP_RESTART_FIXCARD:-mc}"
 if [ -n "${OMP_RESTART_NOTIFY:-}" ]; then
   [ -n "${OMP_RESTART_STATE:-}" ] || STATE=""
   [ -n "${OMP_RESTART_FIXCARD:-}" ] || FIXCMD=""
@@ -335,6 +335,41 @@ regate_if_moved() {
   echo "HEAD moved from ${GATED:0:7} to ${now:0:7} ($why); checking the new HEAD (round $((n + 1)) of 5)"
   exec env OMP_RESTART_REGATE=$((n + 1)) "$SELF_PATH" "$@"
 }
+# GitLab cancels the waiting pipeline of a main commit when a newer one is pushed (card restart-fix-e859253). The older
+# commit then never gets a green pipeline, although nothing is wrong with it: go on with the newest main commit, which
+# contains it and gets its own CI check. Returns when there is no newer main commit (canceled by hand) or for a branch
+# commit. $BAD_FILE holds the commits that broke the bot (rolled back, or down); a follow never installs one of them again.
+BAD_FILE="$LOCK.bad"
+note_result() { # $1 = exit code of safe-restart.sh for $GATED; a good restart clears each bad commit that it contains
+  local sha keep=""
+  if [ "$1" = 0 ]; then
+    [ -e "$BAD_FILE" ] || return 0
+    while read -r sha; do in_commit "$sha" "$GATED" || keep+="$sha"$'\n'; done <"$BAD_FILE"
+    printf '%s' "$keep" >"$BAD_FILE"
+  elif [ "$1" = 1 ] || [ "$1" = 2 ]; then
+    grep -qxF "$GATED" "$BAD_FILE" 2>/dev/null || echo "$GATED" >>"$BAD_FILE"
+  fi
+}
+follow_main_if_canceled() {
+  local now i fetched=0
+  [[ "$why" == *"pipeline canceled" ]] || return 0
+  for i in 1 2 3; do
+    [ "$i" = 1 ] || $SLEEP 5 9>&-
+    timeout 30 git -C "$GIT_REPO" fetch -q origin main </dev/null >/dev/null 2>&1 9>&- && { fetched=1; break; }
+  done
+  now="$(git -C "$GIT_REPO" rev-parse --verify --quiet "$MAINREF^{commit}")" || now="$GATED"
+  if [ "$now" = "$GATED" ] || ! in_commit "$GATED" "$now"; then
+    [ "$fetched" = 1 ] || why="$why; origin/main could not be read, so a newer main commit is not known"
+    return 0
+  fi
+  if grep -qxF "$now" "$BAD_FILE" 2>/dev/null; then
+    echo "the pipeline of ${GATED:0:7} was canceled for ${now:0:7}, and that commit broke the bot before; not trying it again"
+    notify "⚠️ **Restart skipped:** GitLab canceled the pipeline of \`${GATED:0:7}\` for the newer \`${now:0:7}\`, and the restart of \`${now:0:7}\` failed before, so it does not run again. The next good restart of main includes your commit."
+    finish 6
+  fi
+  echo "the pipeline of ${GATED:0:7} was canceled for a newer main commit; going on with ${now:0:7}, which contains it"
+  exec env -u OMP_RESTART_HEAD "$SELF_PATH" "$now" ${2:+"$2"}
+}
 opened=()
 
 # 1. CI FIRST (card host-code-ci-gate): verify exact commit has a green GitLab pipeline before running anything else.
@@ -418,6 +453,7 @@ if [ "$ci_rc" -ne 0 ]; then
   echo "$ci"
   regate_if_moved "CI for the old commit did not pass" "$@"
   why="$(tail -n 1 <<<"$ci")"
+  follow_main_if_canceled "$@"
   if [[ "$why" == *"pipeline none"* ]]; then
     git -C "$GIT_REPO" merge-base --is-ancestor "$GATED" "$MAINREF" 2>/dev/null
     [ $? -eq 1 ] && why="$why; \`${GATED:0:7}\` is not on origin/main (never pushed to GitLab, so no pipeline ran): push main, then queue the restart again"
@@ -529,6 +565,7 @@ done
 state restarting "restarting now"
 START=$(date +%s)
 out="$(OMP_RESTART_REPO="$GIT_REPO" "$SAFE" "$GATED" "${2:-60}" 2>&1)"; rc=$?
+note_result "$rc"
 case $rc in 0 | 1 | 2) unset OMP_RESTART_SAVED ;; esac # this commit had its restart: a signal does not save it again
 echo "$out"
 secs=$(( $(date +%s) - START ))

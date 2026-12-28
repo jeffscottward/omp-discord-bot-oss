@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Static report server for $REPORTS_WEB_DIR (omp-reports-web.service). The Chief dashboard is $REPORTS_WEB_DIR/firstmate/.
+"""Static report server for $REPORTS_WEB_DIR (omp-reports-web.service). The Chief dashboard is $REPORTS_WEB_DIR/chief/.
 
 python -m http.server plus:
 - HTTP Range requests (206), which iOS Safari needs to play <audio>/<video>;
@@ -30,6 +30,7 @@ def _kit_env():
             line = line[7:].strip()
         key, sep, val = line.partition("=")
         key, val = key.strip(), val.strip()
+        key = "MC_" + key[3:] if key.startswith("FM_") else key  # old-name-ok: a kit.env from before the rename
         if not sep or line.startswith("#") or not key.isidentifier() or key in os.environ:
             continue
         if len(val) >= 2 and val[0] == val[-1] == "'":

@@ -14,8 +14,8 @@ import {
   subscribeBotState,
 } from "../../src/runtime/bot-machines.ts";
 import {
-  hasFirstmateActiveJobs,
-  isFirstmateJobKey,
+  hasChiefActiveJobs,
+  isChiefJobKey,
   resolveStopChannelId,
   selectHardPauseTargets,
   selectYieldableJobs,
@@ -68,25 +68,25 @@ function makeMockMsg(opts: {
 }
 
 describe("src/runtime/pause-yield.ts", () => {
-  const FM = "1450000000037748736";
+  const MC = "1450000000037748736";
 
-  it("isFirstmateJobKey matches bare, mirror-, voice-, and scoped keys while rejecting collisions", () => {
-    expect(isFirstmateJobKey(FM, FM)).toBe(true);
-    expect(isFirstmateJobKey(`mirror-${FM}`, FM)).toBe(true);
-    expect(isFirstmateJobKey(`voice-${FM}`, FM)).toBe(true);
-    expect(isFirstmateJobKey(`${FM}:stack`, FM)).toBe(true);
-    expect(isFirstmateJobKey(`mirror-${FM}:stack`, FM)).toBe(true);
-    expect(isFirstmateJobKey(`voice-${FM}:call`, FM)).toBe(true);
+  it("isChiefJobKey matches bare, mirror-, voice-, and scoped keys while rejecting collisions", () => {
+    expect(isChiefJobKey(MC, MC)).toBe(true);
+    expect(isChiefJobKey(`mirror-${MC}`, MC)).toBe(true);
+    expect(isChiefJobKey(`voice-${MC}`, MC)).toBe(true);
+    expect(isChiefJobKey(`${MC}:stack`, MC)).toBe(true);
+    expect(isChiefJobKey(`mirror-${MC}:stack`, MC)).toBe(true);
+    expect(isChiefJobKey(`voice-${MC}:call`, MC)).toBe(true);
 
     // Must never false-match longer snowflakes sharing a prefix or other channels
-    expect(isFirstmateJobKey(`${FM}9`, FM)).toBe(false);
-    expect(isFirstmateJobKey(`mirror-${FM}9`, FM)).toBe(false);
-    expect(isFirstmateJobKey("mirror-100000000000000014", FM)).toBe(false);
-    expect(isFirstmateJobKey("dm-999999999", FM)).toBe(false);
-    expect(isFirstmateJobKey(`dm-${FM}`, FM)).toBe(false);
-    expect(isFirstmateJobKey("", FM)).toBe(false);
-    expect(isFirstmateJobKey(`mirror-${FM}`, "")).toBe(false);
-    expect(isFirstmateJobKey(`mirror-${FM}`, "   ")).toBe(false);
+    expect(isChiefJobKey(`${MC}9`, MC)).toBe(false);
+    expect(isChiefJobKey(`mirror-${MC}9`, MC)).toBe(false);
+    expect(isChiefJobKey("mirror-100000000000000014", MC)).toBe(false);
+    expect(isChiefJobKey("dm-999999999", MC)).toBe(false);
+    expect(isChiefJobKey(`dm-${MC}`, MC)).toBe(false);
+    expect(isChiefJobKey("", MC)).toBe(false);
+    expect(isChiefJobKey(`mirror-${MC}`, "")).toBe(false);
+    expect(isChiefJobKey(`mirror-${MC}`, "   ")).toBe(false);
   });
 
   it("resolveStopChannelId prefers jobKeys map and falls back to stripping mirror-/voice-/dm-", () => {
@@ -113,54 +113,54 @@ describe("src/runtime/pause-yield.ts", () => {
     );
   });
 
-  it("hasFirstmateActiveJobs detects active FIRSTMATE jobs across mirror/voice/bare keys", () => {
+  it("hasChiefActiveJobs detects active Chief jobs across mirror/voice/bare keys", () => {
     const hub = createTestHub();
     const otherJobs: PauseJobLike[] = [
       { id: 10, key: "mirror-100000000000000014", label: "#dev" },
       { id: 11, key: "dm-55555555", label: "DM" },
     ];
-    expect(hasFirstmateActiveJobs(otherJobs, FM, new Map(), hub)).toBe(false);
+    expect(hasChiefActiveJobs(otherJobs, MC, new Map(), hub)).toBe(false);
 
-    const fmMirror: PauseJobLike[] = [
+    const mcMirror: PauseJobLike[] = [
       ...otherJobs,
-      { id: 12, key: `mirror-${FM}`, label: "#firstmate" },
+      { id: 12, key: `mirror-${MC}`, label: "#chief" },
     ];
-    expect(hasFirstmateActiveJobs(fmMirror, FM, new Map(), hub)).toBe(true);
+    expect(hasChiefActiveJobs(mcMirror, MC, new Map(), hub)).toBe(true);
 
-    const fmVoice: PauseJobLike[] = [{ id: 13, key: `voice-${FM}`, label: "voice" }];
-    expect(hasFirstmateActiveJobs(fmVoice, FM, new Map(), hub)).toBe(true);
+    const mcVoice: PauseJobLike[] = [{ id: 13, key: `voice-${MC}`, label: "voice" }];
+    expect(hasChiefActiveJobs(mcVoice, MC, new Map(), hub)).toBe(true);
 
-    // Empty firstmateChannelId warns and returns false
-    expect(hasFirstmateActiveJobs(fmMirror, "", new Map(), hub)).toBe(false);
-    expect(hub.query({ level: "WARN", q: "no-firstmate-id" }).length).toBe(1);
-    expect(hub.query({ level: "INFO", q: "firstmate-busy" }).length).toBe(2);
+    // Empty chiefChannelId warns and returns false
+    expect(hasChiefActiveJobs(mcMirror, "", new Map(), hub)).toBe(false);
+    expect(hub.query({ level: "WARN", q: "no-chief-id" }).length).toBe(1);
+    expect(hub.query({ level: "INFO", q: "chief-busy" }).length).toBe(2);
   });
 
-  it("selectHardPauseTargets protects all FIRSTMATE jobs and resolves true stopChannelId", () => {
+  it("selectHardPauseTargets protects all Chief jobs and resolves true stopChannelId", () => {
     const hub = createTestHub();
     const running: PauseJobLike[] = [
-      { id: 1, key: `mirror-${FM}`, label: "FIRSTMATE mirror" },
-      { id: 2, key: `voice-${FM}`, label: "FIRSTMATE voice" },
-      { id: 3, key: FM, label: "FIRSTMATE bare" },
+      { id: 1, key: `mirror-${MC}`, label: "Chief mirror" },
+      { id: 2, key: `voice-${MC}`, label: "Chief voice" },
+      { id: 3, key: MC, label: "Chief bare" },
       { id: 4, key: "mirror-200000000000000001", label: "worker-a" },
       { id: 5, key: "mirror-200000000000000002", label: "worker-b (no jobKeys entry)" },
       { id: 6, key: "thread-300000000000000003", label: "thread-c" },
     ];
     const jobKeys = new Map<number, string>([
-      [1, FM],
+      [1, MC],
       [4, "200000000000000001"],
       [6, "thread-300000000000000003"],
     ]);
 
     const res = selectHardPauseTargets(running, {
-      firstmateChannelId: FM,
+      chiefChannelId: MC,
       jobKeys,
       reason: "owner pause sk-ant-secretvalue1234567890",
       hub,
     });
 
     expect(res.skipped.map((s) => s.jobId)).toEqual([1, 2, 3]);
-    expect(res.skipped.every((s) => s.reason === "firstmate-protected")).toBe(true);
+    expect(res.skipped.every((s) => s.reason === "chief-protected")).toBe(true);
 
     expect(res.targets).toEqual([
       {
@@ -185,7 +185,7 @@ describe("src/runtime/pause-yield.ts", () => {
 
     // Turbo logs recorded for every decision + fallback strip warning + secret redacted
     const logs = hub.query({ limit: 50 });
-    expect(logs.some((e) => e.label === "hard-pause:skip-firstmate")).toBe(true);
+    expect(logs.some((e) => e.label === "hard-pause:skip-chief")).toBe(true);
     expect(logs.some((e) => e.label === "hard-pause:select-target")).toBe(true);
     expect(logs.some((e) => e.label === "hard-pause:select-fallback-strip" && e.level === "WARN")).toBe(true);
     expect(logs.some((e) => e.label === "hard-pause:summary")).toBe(true);
@@ -194,30 +194,30 @@ describe("src/runtime/pause-yield.ts", () => {
     expect(serialized).toContain("mirror-200000000000000001");
   });
 
-  it("selectYieldableJobs protects FIRSTMATE and trading jobs while selecting non-trading jobs", () => {
+  it("selectYieldableJobs protects Chief and trading jobs while selecting non-trading jobs", () => {
     const hub = createTestHub();
     const jobs: PauseJobLike[] = [
-      { id: 10, key: `mirror-${FM}`, label: "firstmate" },
+      { id: 10, key: `mirror-${MC}`, label: "chief" },
       { id: 11, key: "mirror-trading-ch", label: "ibkr-positions", isTrading: true },
       { id: 12, key: "mirror-copytrade-ch", label: "copytrade-desk" },
       { id: 13, key: "mirror-dev-ch", label: "refactor-task" },
     ];
     const jobKeys = new Map<number, string>([
-      [10, FM],
+      [10, MC],
       [11, "trading-ch"],
       [12, "copytrade-ch"],
       [13, "dev-ch"],
     ]);
 
     const res = selectYieldableJobs(jobs, {
-      firstmateChannelId: FM,
+      chiefChannelId: MC,
       jobKeys,
       isTradingJob: (_job, ch) => ch === "copytrade-ch",
       dryRun: true,
       hub,
     });
 
-    expect(res.firstmateActive).toBe(true);
+    expect(res.chiefActive).toBe(true);
     expect(res.yieldable).toEqual([
       {
         jobId: 13,
@@ -229,9 +229,9 @@ describe("src/runtime/pause-yield.ts", () => {
     expect(res.skipped).toEqual([
       {
         jobId: 10,
-        queueKey: `mirror-${FM}`,
-        stopChannelId: FM,
-        reason: "firstmate-protected",
+        queueKey: `mirror-${MC}`,
+        stopChannelId: MC,
+        reason: "chief-protected",
       },
       {
         jobId: 11,
@@ -248,7 +248,7 @@ describe("src/runtime/pause-yield.ts", () => {
     ]);
 
     const logs = hub.query({ limit: 50 });
-    expect(logs.some((e) => e.label === "ibkr-yield:skip-firstmate")).toBe(true);
+    expect(logs.some((e) => e.label === "ibkr-yield:skip-chief")).toBe(true);
     expect(logs.some((e) => e.label === "ibkr-yield:skip-trading")).toBe(true);
     expect(logs.some((e) => e.label === "ibkr-yield:select-yieldable")).toBe(true);
     expect(logs.some((e) => e.label === "ibkr-yield:summary")).toBe(true);
@@ -256,10 +256,10 @@ describe("src/runtime/pause-yield.ts", () => {
 });
 
 describe("src/runtime/working-chrome.ts", () => {
-  const FM = "1450000000037748736";
+  const MC = "1450000000037748736";
   const OTHER = "100000000000000014";
 
-  it("NEVER calls .delete() in FIRSTMATE across all 4 cleanup kinds and all 7 outcomes", async () => {
+  it("NEVER calls .delete() in Chief across all 4 cleanup kinds and all 7 outcomes", async () => {
     const hub = createTestHub();
     const kinds: ChromeKind[] = ["working", "queued", "check"];
     const outcomes: ChromeOutcome[] = [
@@ -274,10 +274,10 @@ describe("src/runtime/working-chrome.ts", () => {
 
     for (const kind of kinds) {
       for (const outcome of outcomes) {
-        const msg = makeMockMsg({ id: `${kind}-${outcome}`, channelId: FM });
+        const msg = makeMockMsg({ id: `${kind}-${outcome}`, channelId: MC });
         const result = await finalizeStatusChrome(msg, {
-          channelId: FM,
-          firstmateChannelId: FM,
+          channelId: MC,
+          chiefChannelId: MC,
           outcome,
           kind,
           hub,
@@ -291,13 +291,13 @@ describe("src/runtime/working-chrome.ts", () => {
     }
   });
 
-  it("protects FIRSTMATE even if opts.channelId differs while msg.channelId matches FIRSTMATE", async () => {
+  it("protects Chief even if opts.channelId differs while msg.channelId matches Chief", async () => {
     const hub = createTestHub();
-    const msg = makeMockMsg({ id: "fm-late", channelId: FM });
+    const msg = makeMockMsg({ id: "mc-late", channelId: MC });
 
     const result = await finalizeStatusChrome(msg, {
       channelId: OTHER,
-      firstmateChannelId: FM,
+      chiefChannelId: MC,
       outcome: "done",
       kind: "working",
       summary: "late-landing finishedJobs",
@@ -311,17 +311,17 @@ describe("src/runtime/working-chrome.ts", () => {
     expect(msg.editCalls[0]!.content).toContain("late-landing finishedJobs");
   });
 
-  it("logs error via safeStepEffect and returns 'failed' when FIRSTMATE edit fails (never deletes)", async () => {
+  it("logs error via safeStepEffect and returns 'failed' when Chief edit fails (never deletes)", async () => {
     const hub = createTestHub();
     const msg = makeMockMsg({
-      id: "fm-err",
-      channelId: FM,
+      id: "mc-err",
+      channelId: MC,
       failEdit: new Error("Discord 50001 Missing Access sk-ant-secretvalue1234567890"),
     });
 
     const result = await finalizeStatusChrome(msg, {
-      channelId: FM,
-      firstmateChannelId: FM,
+      channelId: MC,
+      chiefChannelId: MC,
       outcome: "failed",
       kind: "working",
       jobId: 42,
@@ -335,10 +335,10 @@ describe("src/runtime/working-chrome.ts", () => {
     const errLogs = hub.query({ level: "ERROR", jobId: "42" });
     expect(errLogs.length).toBeGreaterThanOrEqual(1);
     expect(JSON.stringify(errLogs)).not.toContain("sk-ant-secretvalue1234567890");
-    expect(hub.query({ level: "WARN", q: "failed-firstmate" }).length).toBe(1);
+    expect(hub.query({ level: "WARN", q: "failed-chief" }).length).toBe(1);
   });
 
-  it("deletes status chrome outside FIRSTMATE and falls back to in-place edit if delete fails", async () => {
+  it("deletes status chrome outside Chief and falls back to in-place edit if delete fails", async () => {
     const hub = createTestHub();
 
     // Happy path: delete succeeds
@@ -346,7 +346,7 @@ describe("src/runtime/working-chrome.ts", () => {
     expect(
       await finalizeStatusChrome(okMsg, {
         channelId: OTHER,
-        firstmateChannelId: FM,
+        chiefChannelId: MC,
         outcome: "done",
         kind: "working",
         hub,
@@ -364,7 +364,7 @@ describe("src/runtime/working-chrome.ts", () => {
     expect(
       await finalizeStatusChrome(fallbackMsg, {
         channelId: OTHER,
-        firstmateChannelId: FM,
+        chiefChannelId: MC,
         outcome: "cancelled",
         kind: "queued",
         summary: "User tapped Cancel",
@@ -387,7 +387,7 @@ describe("src/runtime/working-chrome.ts", () => {
     expect(
       await finalizeStatusChrome(doubleFailMsg, {
         channelId: OTHER,
-        firstmateChannelId: FM,
+        chiefChannelId: MC,
         outcome: "timed_out",
         kind: "check",
         hub,
@@ -402,8 +402,8 @@ describe("src/runtime/working-chrome.ts", () => {
     const hub = createTestHub();
     expect(
       await finalizeStatusChrome(null, {
-        channelId: FM,
-        firstmateChannelId: FM,
+        channelId: MC,
+        chiefChannelId: MC,
         outcome: "done",
         kind: "working",
         hub,
@@ -412,7 +412,7 @@ describe("src/runtime/working-chrome.ts", () => {
     expect(
       await finalizeStatusChrome(undefined, {
         channelId: OTHER,
-        firstmateChannelId: FM,
+        chiefChannelId: MC,
         outcome: "done",
         kind: "queued",
         hub,
@@ -430,17 +430,17 @@ describe("src/runtime/working-chrome.ts", () => {
     expect(line).toContain("[REDACTED-SECRET]");
     expect(line.length).toBeLessThanOrEqual(1950);
 
-    const fmChecks = [makeMockMsg({ channelId: FM }), null, makeMockMsg({ channelId: FM })];
-    const batchResults = await finalizeStatusChromeBatch(fmChecks, {
-      channelId: FM,
-      firstmateChannelId: FM,
+    const mcChecks = [makeMockMsg({ channelId: MC }), null, makeMockMsg({ channelId: MC })];
+    const batchResults = await finalizeStatusChromeBatch(mcChecks, {
+      channelId: MC,
+      chiefChannelId: MC,
       outcome: "done",
       kind: "check",
       hub,
     });
     expect(batchResults).toEqual(["edited", "noop", "edited"]);
-    expect(fmChecks[0]!.deleteCalls).toBe(0);
-    expect(fmChecks[2]!.deleteCalls).toBe(0);
+    expect(mcChecks[0]!.deleteCalls).toBe(0);
+    expect(mcChecks[2]!.deleteCalls).toBe(0);
   });
 });
 
@@ -632,7 +632,7 @@ describe("src/runtime/bot-machines.ts", () => {
     const router = runtime.spawnRouter("router-msg-1", {
       input: {
         messageId: "m-1",
-        channelId: "ch-fm",
+        channelId: "ch-mc",
         text: "hello sk-ant-secretvalue1234567890",
         isOwner: true,
         isBot: false,
@@ -642,7 +642,7 @@ describe("src/runtime/bot-machines.ts", () => {
     router.send({
       type: "MESSAGE_RECEIVED",
       messageId: "m-1",
-      channelId: "ch-fm",
+      channelId: "ch-mc",
       text: "hello sk-ant-secretvalue1234567890",
       isOwner: true,
       isBot: false,

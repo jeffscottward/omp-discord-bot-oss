@@ -42,8 +42,8 @@ describe("one answer per set", () => {
 describe("copies of one ask close together", () => {
   function two() {
     const s = new AskStore(undefined, T);
-    const a = s.create("firstmate", [q], T);
-    s.recordMessage(a.setId, 0, "fm1");
+    const a = s.create("chief", [q], T);
+    s.recordMessage(a.setId, 0, "mc1");
     const b = s.create("side", [q], T + 2_000);
     s.recordMessage(b.setId, 0, "side1");
     const other = s.create("side", [{ ...q, question: "Other question?" }], T + 3_000);
@@ -64,14 +64,14 @@ describe("copies of one ask close together", () => {
 
   test("same text asked later by another session is not a copy", () => {
     const s = new AskStore(undefined, T);
-    const a = s.create("firstmate", [q], T);
+    const a = s.create("chief", [q], T);
     const late = s.create("side", [q], T + 5 * 60_000);
     s.answer(AskStore.customId(a.setId, 0), ["0"], T + 6 * 60_000);
     expect(s.closeCopies(a.setId, T + 6 * 60_000)).toEqual([]);
     expect(s.openSets().map((x) => x.setId)).toEqual([late.setId]);
   });
 
-  test("a reply/voice answer on the side copy closes the FIRSTMATE copy", () => {
+  test("a reply/voice answer on the side copy closes the Chief copy", () => {
     const { s, a, b } = two();
     s.answer(AskStore.customId(b.setId, 0), [], T + 5_000, "Yes it works");
     expect(s.closeCopies(b.setId, T + 5_000).map((c) => c.setId)).toEqual([a.setId]);
@@ -80,7 +80,7 @@ describe("copies of one ask close together", () => {
   test("a late answer on a copy that expired closes the open copy", () => {
     const { s, a, b } = two();
     s.close([a.setId], "expired", T + 4_000);
-    expect(s.markAnswered(["fm1"], "late", T + 5_000)).toEqual([a.setId]);
+    expect(s.markAnswered(["mc1"], "late", T + 5_000)).toEqual([a.setId]);
     expect(s.closeCopies(a.setId, T + 5_000).map((c) => c.setId)).toEqual([b.setId]);
   });
 });

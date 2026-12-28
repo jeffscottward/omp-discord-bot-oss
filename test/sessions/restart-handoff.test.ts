@@ -63,7 +63,7 @@ function request(sha: string, card: string, env: Record<string, string> = {}, sc
       OMP_RESTART_CI: at("ci"),
       OMP_RESTART_NOTIFY: at("notify"),
       OMP_RESTART_JOBPOST: at("jobpost"),
-      OMP_RESTART_FM_CHANNEL: "100000000000000001",
+      OMP_RESTART_MC_CHANNEL: "100000000000000001",
       OMP_RESTART_LOCK: at("lock"),
       OMP_RESTART_STATE: at("state.json"),
       OMP_RESTART_FIXCARD: "true",
@@ -99,8 +99,8 @@ beforeEach(() => {
   [base, a, b, c] = ["base", "a", "b", "c"].map(commit) as [string, string, string, string];
   mkdirSync(at("bot/current"), { recursive: true });
   writeFileSync(at("bot/current/INSTALLED_FROM"), `${base}\n`);
-  // red-<sha>: CI is red. rc-<sha>: exit code of safe-restart. A good safe-restart changes the live commit.
-  exe("ci", `echo "$1" >> ${dir}/ci.log\nwhile [ -e ${dir}/hold-ci ]; do sleep 0.02; done\n[ -e "${dir}/red-$1" ] && { echo "CI NOT GREEN: pipeline failed"; exit 2; }\necho "CI GREEN"`);
+  // red-<sha>: CI is red. canceled-<sha>: GitLab canceled the pipeline. rc-<sha>: exit code of safe-restart. A good safe-restart changes the live commit.
+  exe("ci", `echo "$1" >> ${dir}/ci.log\nwhile [ -e ${dir}/hold-ci ]; do sleep 0.02; done\n[ -e "${dir}/red-$1" ] && { echo "CI FAILED at \${1:0:7}: pipeline failed"; exit 1; }\n[ -e "${dir}/canceled-$1" ] && { echo "CI FAILED at \${1:0:7}: pipeline canceled"; exit 1; }\necho "CI GREEN"`);
   exe("safe", `echo "$1 $2 card=\${OMP_RESTART_CARD:-} pane=\${OMP_RESTART_PANE:-\${HERDR_PANE_ID:-}}" >> ${dir}/safe.log\nwhile [ -e ${dir}/hold-safe ]; do sleep 0.02; done\nrc=$(cat "${dir}/rc-$1" 2>/dev/null || echo 0)\n[ "$rc" = 0 ] && echo "$1" > ${dir}/bot/current/INSTALLED_FROM\nexit "$rc"`);
   exe("notify", `printf '%s\\n' "$*" >> ${dir}/notes`);
   exe("jobpost", `printf 'card=%s pane=%s %s\\n' "$OMP_RESTART_CARD" "$OMP_RESTART_PANE" "$(tr '\\n' ' ' <<<"$1")" >> ${dir}/jobs`);
@@ -477,5 +477,115 @@ describe("restart request during another restart", () => {
     writeFileSync(at("lock.d/1.json"), JSON.stringify({ sha: b, timeout: "77", card: "job-b" }));
     const r = await request(a, "job-a", {}, join(old, "restart-when-idle.sh")).done();
     expect(r.out).toContain(`new-release ${b} 77 job-b`);
+  });
+});
+
+// Card restart-fix-e859253: GitLab cancels the waiting pipeline of a main commit when a newer one is pushed.
+describe("the pipeline was canceled", () => {
+  const cancel = (sha: string) => writeFileSync(at(`canceled-${sha}`), "");
+  const git = (...args: string[]) => {
+    const r = Bun.spawnSync(["git", "-C", repo, ...args], { env: { ...process.env, ...gitEnv } });
+    if (r.exitCode !== 0) throw new Error(r.stderr.toString());
+  };
+  const fix = () => {
+    exe("mc", `echo "$*" >> ${dir}/fixes`);
+    return { OMP_RESTART_FIXCARD: at("mc") };
+  };
+
+  test("a newer main commit contains it: that commit restarts for the same job, without a notice or a fix card", async () => {
+    cancel(a);
+    const r = await request(a, "job-a", fix()).done();
+    expect(r.code).toBe(0);
+    expect(lines("ci.log")).toEqual([a, c]); // the newer commit has its own CI check
+    expect(lines("safe.log")).toEqual([`${c} 77 card=job-a pane=pane-job-a`]);
+    expect(read("jobs") + read("notes") + read("fixes")).toBe("");
+    expect(read("state.json")).toBe("");
+  });
+
+  test("the newer commit is canceled for a third one, which only the remote has: the waiter fetches and follows again", async () => {
+    git("clone", "-q", "--bare", repo, at("origin.git"));
+    git("remote", "add", "origin", at("origin.git"));
+    git("update-ref", "refs/remotes/origin/main", a); // the checkout knows neither b nor c on origin/main
+    const remoteMain = (sha: string) => `git -C ${at("origin.git")} update-ref refs/heads/main ${sha}`;
+    // b reaches the remote while the CI check of a runs, and c while the check of b runs.
+    exe("ci", `echo "$1" >> ${dir}/ci.log\ncase "$1" in\n${a}) ${remoteMain(b)} ;;\n${b}) ${remoteMain(c)} ;;\n*) echo "CI GREEN"; exit 0 ;;\nesac\necho "CI FAILED: pipeline canceled"; exit 1`);
+    expect((await request(a, "job-a", fix()).done()).code).toBe(0);
+    expect(lines("ci.log")).toEqual([a, b, c]);
+    expect(lines("safe.log")).toEqual([`${c} 77 card=job-a pane=pane-job-a`]);
+    expect(read("jobs") + read("notes") + read("fixes")).toBe("");
+  });
+
+  test("saved requests for the commits in between end with that restart", async () => {
+    for (const sha of [a, b]) cancel(sha);
+    const first = await active(b, "job-b", "ci", fix());
+    await request(a, "job-a").done();
+    release("ci");
+    expect((await first.done()).code).toBe(0);
+    expect(lines("safe.log")).toEqual([`${c} 77 card=job-b pane=pane-job-b`]);
+    expect(saved()).toEqual([]);
+    expect(read("jobs") + read("notes") + read("fixes")).toBe("");
+  });
+
+  test("the newer commit was rolled back: a saved request for a canceled commit does not install it again", async () => {
+    for (const sha of [a, b]) cancel(sha);
+    writeFileSync(at(`rc-${c}`), "1");
+    const first = await active(c, "job-c", "safe", fix());
+    await request(b, "job-b").done();
+    await request(a, "job-a").done();
+    release("safe");
+    expect((await first.done()).code).toBe(6);
+    expect(lines("safe.log")).toEqual([`${c} 77 card=job-c pane=pane-job-c`]);
+    expect(lines("ci.log")).toEqual([c, b, a]);
+    const jobs = lines("jobs");
+    expect(jobs.map((l) => l.split(" ")[0]!)).toEqual(["card=job-c", "card=job-b", "card=job-a"]);
+    for (const l of jobs.slice(1)) expect(l).toContain(`the restart of \`${c.slice(0, 7)}\` failed before`);
+    expect(lines("fixes").filter((l) => l.startsWith("add"))).toEqual([expect.stringContaining(`restart-fix-${c.slice(0, 7)} `)]); // only for the bad commit
+    expect(saved()).toEqual([]);
+  });
+
+  test("the newer commit failed, then an older green one failed too: the newer one still does not come back", async () => {
+    cancel(a);
+    for (const sha of [b, c]) writeFileSync(at(`rc-${sha}`), "1");
+    const first = await active(c, "job-c", "safe", fix());
+    await request(b, "job-b").done();
+    await request(a, "job-a").done();
+    release("safe");
+    expect((await first.done()).code).toBe(6);
+    expect(lines("safe.log").map((l) => l.split(" ")[0]!)).toEqual([c, b]);
+  });
+
+  test("a later request does not bring the rolled-back commit back, and a good restart of a newer commit clears it", async () => {
+    for (const sha of [a, b]) cancel(sha);
+    writeFileSync(at(`rc-${c}`), "1");
+    expect((await request(c, "job-c", fix()).done()).code).toBe(1);
+    expect((await request(b, "job-b", fix()).done()).code).toBe(6); // a new waiter: nothing is left in its environment
+    expect(lines("safe.log").length).toBe(1);
+    expect(lines("lock.bad")).toEqual([c]);
+    const d = commit("d");
+    expect((await request(b, "job-b", fix()).done()).code).toBe(0);
+    expect(lines("safe.log").at(-1)).toStartWith(`${d} `);
+    expect(lines("lock.bad")).toEqual([]);
+  });
+
+  test("origin/main cannot be read: the notice says so", async () => {
+    cancel(c);
+    const r = await request(c, "job-c", fix()).done();
+    expect(r.code).toBe(6);
+    expect(read("jobs")).toContain("origin/main could not be read");
+  });
+
+  test.each(["the newest main commit (canceled by hand)", "a branch commit", "a failed pipeline with a newer main commit"])("%s: skipped, with a notice and a fix card", async (what) => {
+    const sha = what.startsWith("the newest") ? c : what.startsWith("a branch") ? unpushed() : a;
+    if (sha === a) writeFileSync(at(`red-${a}`), "");
+    else cancel(sha);
+    git("clone", "-q", "--bare", repo, at("origin.git"));
+    git("remote", "add", "origin", at("origin.git"));
+    const r = await request(sha, "job-x", fix()).done();
+    expect(r.code).toBe(6);
+    expect(lines("ci.log")).toEqual([sha]);
+    expect(lines("safe.log")).toEqual([]);
+    expect(read("jobs")).toContain("no green GitLab pipeline");
+    expect(read("jobs")).not.toContain("could not be read");
+    expect(read("fixes")).toContain(`add restart-fix-${sha.slice(0, 7)}`);
   });
 });

@@ -3,7 +3,7 @@ import { COLLAPSED_META, paginateRunningRows, parseMasterToggle, queuedButtons, 
 import { formatQueued, parseStatusAction, renderStatusReply, STATUS_RUN_PREFIX, type StatusJobView } from "../../src/mirror/statusreply.ts";
 
 const emoji = (s: string) => ({ vertex: "📈", discord: "💬" })[s];
-const DASH = "https://example/reports/firstmate/";
+const DASH = "https://example/reports/chief/";
 
 describe("runningSummaryLine (card discord-queue-collapse)", () => {
   test("counts per stack (most first, then name), hosts in fixed order, dashboard link last", () => {

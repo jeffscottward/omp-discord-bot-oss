@@ -36,7 +36,7 @@ import type { BoardChannel, BoardMsg } from "../../src/board/needsyou.ts";
 import { parseStatusAction, renderStatusReply, STATUS_RUN_PREFIX } from "../../src/mirror/statusreply.ts";
 
 const NOW = 1_800_000_000_000;
-const DASH = "https://dash.example/reports/firstmate/";
+const DASH = "https://dash.example/reports/chief/";
 const MSG = "https://discord.com/channels/1/2/3";
 const EMOJI = (s: string) => ({ vertex: "📈", discord: "💬", trading: "📊" })[s];
 
@@ -264,9 +264,9 @@ describe("Master queue collapsed Running & Queued summaries (card master-queue-s
 
   test("runningSummaryLine, queuedSummaryLine and renderStatusReply respect tight limits without overflowing", () => {
     const many = Array.from({ length: 20 }, (_, i) => ({ stack: `long-stack-${i}`, host: "rig" as const }));
-    const tightRun = runningSummaryLine(many, "https://very-long-dashboard-host.example/reports/firstmate/", undefined, 30);
+    const tightRun = runningSummaryLine(many, "https://very-long-dashboard-host.example/reports/chief/", undefined, 30);
     expect(tightRun.length).toBeLessThanOrEqual(30);
-    const tightQ = queuedSummaryLine(many, "https://very-long-dashboard-host.example/reports/firstmate/", undefined, 30);
+    const tightQ = queuedSummaryLine(many, "https://very-long-dashboard-host.example/reports/chief/", undefined, 30);
     expect(tightQ.length).toBeLessThanOrEqual(30);
     const statusTight = renderStatusReply({
       running: [{ id: 1, label: "job one", since: NOW, place: "<#1>", group: "vertex" }],
@@ -295,8 +295,8 @@ describe("MasterQueueBoard Show All / Hide lifecycle, clean collapse, and safety
       const items = join(dir, "items.json");
       writeFileSync(items, JSON.stringify({ items: [] }));
       const f = fakeChannel("bot");
-      // Pre-existing non-board FIRSTMATE messages (owner + bot reply): must NEVER be deleted or edited.
-      const ownerMsg = f.post("Owner note in FIRSTMATE", "owner");
+      // Pre-existing non-board Chief messages (owner + bot reply): must NEVER be deleted or edited.
+      const ownerMsg = f.post("Owner note in Chief", "owner");
       const botNote = f.post("✅ Started job foo", "bot");
       let live: LiveJob[] = [
         ...Array.from({ length: 20 }, (_, i) => ({
@@ -631,7 +631,7 @@ describe("MasterQueueBoard Show All / Hide lifecycle, clean collapse, and safety
       const items = join(dir, "items.json");
       writeFileSync(items, JSON.stringify({ items: [] }));
       const f = fakeChannel("bot", { withBulkDelete: true, youngIds: true });
-      const ownerMsg = f.post("Owner note in FIRSTMATE", "owner");
+      const ownerMsg = f.post("Owner note in Chief", "owner");
       // Pre-populate 45 stale board pages (oldest first: page 0 has MASTER_HEAD, pages 1..44 start with \u2063).
       f.post("📋 **Master queue** · updated <t:1:t>\nold page 0", "bot");
       for (let i = 1; i < 45; i++) f.post(`\u2063old page ${i}`, "bot");

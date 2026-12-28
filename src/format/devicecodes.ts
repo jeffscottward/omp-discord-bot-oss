@@ -10,7 +10,7 @@
 //   ```
 //
 // renders a native tap-to-copy button on iOS Discord while staying inline in the same
-// message (a bare ``` fence is NOT treated as a FIRSTMATE paste block by src/format/blocks.ts).
+// message (a bare ``` fence is NOT treated as a Chief paste block by src/format/blocks.ts).
 //
 // Safety invariants:
 // - Never wraps URLs (http(s):// links and markdown links stay clickable outside backticks).

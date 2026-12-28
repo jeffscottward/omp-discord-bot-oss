@@ -376,7 +376,7 @@ describe("Boat telemetry -> runfeed + mirror live status card", () => {
     };
     m.entries = [rigEntry];
 
-    // Normal rig fm-runfeed.ts hooks must never touch rigEntry progress or double-count steps
+    // Normal rig mc-runfeed.ts hooks must never touch rigEntry progress or double-count steps
     expect(m.ingestHook({ event: "SessionStart", card: "rig-card", pane: "wB:pRIG1" }, T0)).toBe(false);
     expect(m.ingestHook({ event: "PreToolUse", card: "rig-card", pane: "wB:pRIG1", tool: "bash" }, T0 + 1000)).toBe(false);
     expect(m.ingestHook({ event: "Stop", card: "rig-card", pane: "wB:pRIG1" }, T0 + 2000)).toBe(false);

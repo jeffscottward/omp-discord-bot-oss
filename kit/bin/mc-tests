@@ -1,0 +1,304 @@
+#!/usr/bin/env bash
+# mc-tests (card dashboard-vike, owner 2026-10-19): run every Chief UI<->function contract test.
+# Contracts: kit/dashboard/docs/deeplink-contract.md (installed as $MC_DIR/deeplink-contract.md).
+# Never changes the live items.json: mc tests use MC_ITEMS fixtures; browser tests serve a temp copy of the app
+# with kit/dashboard/fixtures, or (live mode) read the live page and replace its data in the browser only.
+# Usage: mc-tests [--alert] [--live]
+#   --alert  after 3 consecutive failed runs, post once per incident to the alerts channel ($OMP_NOTIFY, default mc-notify) + a recovery notice.
+#   --live   browser tests read the live dashboard ($MC_DASHBOARD_URL; maps /reports/chief[/] to /v1/ for legacy v1 suites and runs v2-smoke / v4:v2-smoke on /reports/chief/ while mc-front.service is active; MC_V2_SMOKE=0 skips v2 smoke). Default: MC_TESTS_LIVE=1 in kit.env.
+# v4 mode (card bot-firstmate-tests-v4-runner, plan docs/mc-tests-v4-runner/plan.md): the shared runner for the
+# v4 browser suites. mc-dashboard scripts/v4-parity.mjs calls it, so the suite run rules live only here.
+#   mc-tests --v4 <front> <data> [--suites <dir>] [--only <a,b>] [--timeout <s>] [--out <dir>] [-- <before command...>]
+#   Runs only the *-e2e.cjs suites (v4_loop) against <front>/<data>: no other suites, no live fmdb-sync, no run.lock,
+#   no state files, no alerts. The before command runs (no shell, in the caller's folder) before each attempt; when it
+#   fails the run exits 2.
+#   Output: "ok   v4:<name>[ (flaky: passed on retry)]" or "FAIL v4:<name>" plus its last 40 log lines (4-space indent).
+#   Exit: 0 all pass, 1 a suite failed, 2 usage/setup error or a failed before command.
+#   --out <dir> keeps v4.log and the per-suite OUT/SHOT_DIR folders (shots/<suite>) there after the run.
+#   Callers detect this mode by reading the file (never by running an older release): marker line below.
+# mc-tests-v4-protocol: 1
+# Settings: ~/.config/omp-discord/kit.env (MC_DIR, MC_DASHBOARD_URL, MC_V4_URL, MC_TESTS_LIVE, MC_V2_SMOKE, OMP_NOTIFY, PUPPETEER_CORE, CHROME_BIN).
+set -u
+for _k in ${!FM_@}; do export "MC_${_k#FM_}=${!_k}"; unset -v "$_k"; done; unset -v _k  # old-name-ok: jobs from before the rename
+
+# Read kit.env (KEY=VALUE). A variable that is already set in the environment wins.
+kit_env() {
+  local f="${OMP_KIT_ENV:-$HOME/.config/omp-discord/kit.env}" line k
+  [ -r "$f" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line#"${line%%[![:space:]]*}"}"; line="${line#export }"
+    case "$line" in ''|'#'*) continue ;; esac
+    case "$line" in FM_*) line="MC_${line#FM_}" ;; esac  # old-name-ok: a kit.env from before the rename
+    k="${line%%=*}"
+    [[ "$k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    [ -n "${!k+x}" ] && continue
+    eval "export $line"
+  done < "$f"
+}
+kit_env
+
+USAGE="usage: mc-tests [--alert] [--live]
+       mc-tests --v4 <front> <data> [--suites <dir>] [--only <a,b>] [--timeout <s>] [--out <dir>] [-- <before command...>]"
+usage() { [ -n "${1:-}" ] && echo "mc-tests: $1" >&2; echo "$USAGE" >&2; exit 2; }
+# Arguments are read before the run lock, so --help and a --v4 run never wait for or skip on the timer's run.
+ARGS=("$@") # the parser shifts; a re-exec of the current release must get every argument
+CALLER_PWD=$PWD # the before command runs here, so its relative paths mean what the caller meant
+ALERT=0; LIVE="${MC_TESTS_LIVE:-0}"; MODE_FLAGS=0
+V4_ONLY=0; V4_FRONT=""; V4_DATA=""; V4_SUITES=""; V4_NAMES=""; V4_OUT=""; V4_OPTS=0; T_LIMIT=240; BEFORE=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --alert) ALERT=1; MODE_FLAGS=1 ;;
+    --live) LIVE=1; MODE_FLAGS=1 ;;
+    --v4) { [ $# -ge 3 ] && [ -n "$2" ] && [ -n "$3" ]; } || usage "--v4 needs <front> <data>"
+      V4_ONLY=1; V4_FRONT=$2; V4_DATA=$3; shift 2 ;;
+    --suites|--only|--timeout|--out) { [ $# -ge 2 ] && [ -n "$2" ]; } || usage "$1 needs a value"
+      case "$1" in --suites) V4_SUITES=$2 ;; --only) V4_NAMES=$2 ;; --timeout) T_LIMIT=$2 ;; --out) V4_OUT=$2 ;; esac
+      V4_OPTS=1; shift ;;
+    --) shift; BEFORE=("$@"); [ ${#BEFORE[@]} -gt 0 ] || usage "-- needs a before command"; V4_OPTS=1; break ;;
+    -h|--help) echo "$USAGE"; exit 0 ;;
+    *) usage "unknown argument: $1" ;;
+  esac
+  shift
+done
+[[ "$T_LIMIT" =~ ^[1-9][0-9]*$ ]] || usage "--timeout must be a positive number of seconds"
+[ "$V4_ONLY" = 1 ] && [ "$MODE_FLAGS" = 1 ] && usage "--alert and --live do not go with --v4"
+[ "$V4_ONLY" = 0 ] && [ "$V4_OPTS" = 1 ] && usage "--suites, --only, --timeout, --out and -- need --v4"
+
+SELF=$(readlink -m "$0" 2>/dev/null || readlink -f "$0" 2>/dev/null || printf '%s' "$0")
+BIN_DIR_RAW=$(dirname "$SELF")
+BIN=$(cd "$BIN_DIR_RAW" 2>/dev/null && pwd) || BIN="$BIN_DIR_RAW"
+[ -n "$BIN" ] || BIN="$BIN_DIR_RAW"
+KIT=$(dirname "$BIN")
+TESTS="$KIT/dashboard/tests"
+RELEASE_ROOT=$(dirname "$KIT")
+WEB_DIR="${REPORTS_WEB_DIR:-$HOME/.local/share/omp-discord/reports-web}"
+HERE="${MC_DIR:-$WEB_DIR/chief}"
+STATE="$HOME/.local/state/mc-tests"; mkdir -p "$STATE"
+# Single-flight (rig 11-07): a second run while one is active exits 0 without testing.
+# --v4 runs skip it: a gate run that exits 0 without testing would look like a pass.
+if [ "$V4_ONLY" = 0 ]; then
+  exec 9>"$STATE/run.lock"; flock -n 9 || { echo "mc-tests already running; skipped"; exit 0; }
+fi
+# Card unit-firstmate-tests-fix: pin an immutable release directory with a shared flock lease on fd 8
+# while briefly holding shared .install.lock so concurrent bot-install deploys cannot prune this release
+# mid-run. If this release was already pruned before we acquired .install.lock, re-exec current once.
+IS_RELEASE=0
+LIVE_ROOT=""
+if [ "$(basename "$(dirname "$RELEASE_ROOT")")" = "releases" ]; then
+  LIVE_ROOT="${BOT_INSTALL_DIR:-$(dirname "$(dirname "$RELEASE_ROOT")")}"
+  if [ -f "$RELEASE_ROOT/INSTALLED_FROM" ] || [ ! -d "$RELEASE_ROOT" ] || [ -L "$LIVE_ROOT/current" ] || [ -e "$LIVE_ROOT/.install.lock" ]; then
+    IS_RELEASE=1
+  fi
+fi
+if [ "$IS_RELEASE" = 1 ]; then
+  INSTALL_LOCK="${BOT_INSTALL_LOCK:-$LIVE_ROOT/.install.lock}"
+  LOCK_WAIT="${BOT_INSTALL_LOCK_WAIT:-60}"
+  case "$LOCK_WAIT" in ''|*[!0-9]*) LOCK_WAIT=60 ;; esac
+  HAVE_INSTALL_LOCK=0
+  if command -v flock >/dev/null 2>&1; then
+    if [ -r "$INSTALL_LOCK" ]; then
+      if exec 7<"$INSTALL_LOCK"; then
+        flock -s -w "$LOCK_WAIT" 7 || true
+        HAVE_INSTALL_LOCK=1
+      fi
+    elif [ -w "$(dirname "$INSTALL_LOCK")" ]; then
+      if exec 7>>"$INSTALL_LOCK"; then
+        flock -s -w "$LOCK_WAIT" 7 || true
+        HAVE_INSTALL_LOCK=1
+      fi
+    fi
+  fi
+  if { [ ! -d "$TESTS" ] || [ ! -f "$RELEASE_ROOT/INSTALLED_FROM" ]; } && [ -z "${MC_TESTS_REEXEC:-}" ] && [ -x "$LIVE_ROOT/current/kit/bin/mc-tests" ]; then
+    [ "$HAVE_INSTALL_LOCK" = 1 ] && exec 7>&-
+    exec 9>&-
+    exec env MC_TESTS_REEXEC=1 "$LIVE_ROOT/current/kit/bin/mc-tests" "${ARGS[@]}"
+  fi
+  if command -v flock >/dev/null 2>&1 && [ -d "$RELEASE_ROOT" ]; then
+    if exec 8<"$RELEASE_ROOT"; then
+      flock -s -w 5 8 || exec 8>&-
+    fi
+  fi
+  [ "$HAVE_INSTALL_LOCK" = 1 ] && exec 7>&-
+fi
+# --v4 runs keep their log in the run folder, so they never replace the timer's last.log.
+if [ "$V4_ONLY" = 0 ]; then LOG="$STATE/last.log"; : > "$LOG"; fi
+# Card test-tmp-leak (2026-11-01): each run left Chrome profiles and Chrome temp files in /tmp (tmpfs inodes).
+# All tests of a run now write temp files into one folder (TMPDIR) that is removed when the run ends.
+# A later run removes a folder left by a killed run after 6 hours.
+TMP_BASE="${TMPDIR:-/tmp}"
+find "$TMP_BASE" -maxdepth 1 -type d -name 'mc-tests.*' -mmin +360 -exec rm -rf {} + 2>/dev/null
+RUN_TMP=$(mktemp -d "$TMP_BASE/mc-tests.XXXXXX") || exit 2
+export TMPDIR="$RUN_TMP"
+trap 'rm -rf "$RUN_TMP"' EXIT
+# timeout(1) puts itself and the suite (and its Chrome) in a new process group, so a group kill of this script never
+# reaches them. Attempts run in the background (run_limited) so these traps fire at once; they send the signal to
+# timeout, which passes it to its whole group. Used by the timer and by --v4 runs (mc-dashboard v4-parity.mjs).
+CHILD=""
+stop_child() {
+  [ -n "$CHILD" ] || return 0
+  kill -TERM "$CHILD" 2>/dev/null # timeout passes TERM to its group
+  for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$CHILD" 2>/dev/null || break; sleep 0.5; done # max 5 s, then KILL
+  kill -KILL -- "-$CHILD" 2>/dev/null; wait "$CHILD" 2>/dev/null; CHILD=""; }
+trap 'stop_child; exit 143' TERM
+trap 'stop_child; exit 130' INT
+# --out <dir> keeps the v4 log and the screenshots after the run (the gate's --keep); else they go with RUN_TMP.
+if [ "$V4_ONLY" = 1 ]; then
+  V4_OUT_DIR="${V4_OUT:-$RUN_TMP}"
+  mkdir -p "$V4_OUT_DIR" 2>/dev/null && V4_OUT_DIR=$(cd "$V4_OUT_DIR" && pwd) || usage "cannot make --out folder: $V4_OUT"
+  LOG="$V4_OUT_DIR/v4.log"; : > "$LOG"
+fi
+# The browser tests copy the installed app (MC_DIR) when it is there, else the kit copy.
+if [ -z "${MC_WEB_DIR:-}" ] && [ -f "$HERE/app.js" ]; then export MC_WEB_DIR="$HERE"; fi
+fail=(); pass=0
+# One attempt: run "$@" under the time limit, output to LOG. 8>&- 9>&-: a child that outlives the run (Chrome) must not
+# keep the release lease or run lock.
+run_limited() {
+  local rc
+  timeout -k 10 "$T_LIMIT" "$@" >>"$LOG" 2>&1 8>&- 9>&- </dev/null &
+  CHILD=$!
+  wait "$CHILD"; rc=$?
+  # timeout(1) leads its own group (pgid = its pid): remove what the attempt left behind in that group, as the gate's
+  # runSuite did. A child that called setsid is out of reach: puppeteer starts Chrome that way, and Chrome closes when
+  # the suite gets TERM (lib.cjs exits on SIGTERM, puppeteer closes the browser on exit).
+  kill -KILL -- "-$CHILD" 2>/dev/null
+  CHILD=""
+  return "$rc"; }
+# The before command (--v4 ... -- <cmd>) runs before each attempt with its own time limit; a failure ends the run.
+before() {
+  [ ${#BEFORE[@]} -gt 0 ] || return 0
+  local start rc; start=$(wc -l <"$LOG")
+  echo "---- before: ${BEFORE[*]}" >>"$LOG"
+  run_limited env -C "$CALLER_PWD" "${BEFORE[@]}"; rc=$?
+  [ "$rc" = 0 ] && return 0
+  echo "SETUP ERROR: v4 before command failed (exit $rc); last lines:"
+  tail -n +"$((start + 2))" "$LOG" | tail -n 40 | sed 's/^/    /'
+  exit 2; }
+t() { local name=$1 start; shift
+  start=$(wc -l <"$LOG")
+  # One retry: e2e page loads time out under rig load (~20% of runs, random test).
+  if before && run_limited "$@"; then pass=$((pass+1)); echo "ok   $name"
+  elif echo "---- retry $name" >>"$LOG" && before && run_limited "$@"; then
+    pass=$((pass+1)); echo "ok   $name (flaky: passed on retry)"
+  else fail+=("$name"); echo "FAIL $name"
+    [ "$V4_ONLY" = 1 ] && tail -n +"$((start + 1))" "$LOG" | tail -n 40 | sed 's/^/    /'
+  fi
+  echo "---- end $name" >>"$LOG"; }
+# The v4 suite run rules (also used by mc-dashboard scripts/v4-parity.mjs through --v4): link-contract gets
+# "<front>?tab=all" as its argument and no BASE/DATA; every other suite gets BASE=<front> DATA=<data>.
+# Args: <front> <data> <dir> [suite names: run only these]. --v4 runs give each suite its own OUT/SHOT_DIR folder.
+v4_loop() {
+  local front=$1 data=$2 dir=$3 f b extra; shift 3
+  for f in "$dir"/*-e2e.cjs; do
+    [ -f "$f" ] || continue
+    b=$(basename "$f")
+    if [ $# -gt 0 ]; then case " $* " in *" $b "*) ;; *) continue ;; esac; fi
+    extra=()
+    if [ "$V4_ONLY" = 1 ]; then mkdir -p "$V4_OUT_DIR/shots/$b"; extra=(OUT="$V4_OUT_DIR/shots/$b" SHOT_DIR="$V4_OUT_DIR/shots/$b"); fi
+    if [ "$b" = link-contract-e2e.cjs ]; then t "v4:$b" env -u BASE -u DATA "${extra[@]}" node "$f" "${front}?tab=all"
+    else t "v4:$b" env "${extra[@]}" BASE="$front" DATA="$data" node "$f"; fi
+  done; }
+if [ "$V4_ONLY" = 1 ]; then
+  SUITES=$(cd "${V4_SUITES:-$TESTS}" 2>/dev/null && pwd) || usage "suites folder not found: ${V4_SUITES:-$TESTS}"
+  names=()
+  if [ -n "$V4_NAMES" ]; then
+    IFS=, read -r -a req <<<"$V4_NAMES"
+    for s in "${req[@]}"; do
+      s="${s//[[:space:]]/}"; [ -n "$s" ] || continue
+      case "$s" in */*) usage "suite name must be a file name: $s" ;; *-e2e.cjs) ;; *) s="$s-e2e.cjs" ;; esac
+      [ -f "$SUITES/$s" ] || usage "unknown suite: $s (not in $SUITES)"
+      names+=("$s")
+    done
+    [ ${#names[@]} -gt 0 ] || usage "--only names no suite"
+  fi
+  cd "$SUITES" || exit 2
+  v4_loop "$V4_FRONT" "$V4_DATA" "$SUITES" "${names[@]}"
+  n=${#fail[@]}
+  [ $((pass + n)) -gt 0 ] || { echo "SETUP ERROR: no *-e2e.cjs suites in $SUITES"; exit 2; }
+  echo "$([ "$n" = 0 ] && echo PASS || echo FAIL): $pass passed, $n failed${fail[*]:+ (${fail[*]})}"
+  [ "$n" = 0 ] && exit 0
+  exit 1
+fi
+cd "$TESTS" || exit 2
+t mc-unit env MC_BIN="$BIN/mc" python3 "$TESTS/mc-unit-test.py"
+t mc-autoclear "$BIN/mc-autoclear" --test
+# Card ux-live-proof-reply: timers run the installed commands; fail when one drifted from kit/bin.
+t kit-drift "$KIT/install.sh" --check
+# Card fm-autogrind-template-text-hold: autogrind ignores task-template text only when a shipped copy has the exact line.
+[ -f "$HERE/task-template.md" ] && [ -f "$RELEASE_ROOT/config/autogrind-task-template.md" ] && t template-drift python3 "$RELEASE_ROOT/scripts/mc_autogrind_template.py" --check "$HERE/task-template.md"
+# Card sweep-notify-test-in-kit: versioned with the kit so it cannot drift from kit/bin/mc-sweep.
+t sweep-notify env SWEEP_BIN="$BIN/mc-sweep" python3 "$TESTS/sweep-notify-test.py"
+# Card unit-firstmate-tests-fix: deterministic unit check for in-process port-0 fixture serving.
+t lib-serve-fixture node "$TESTS/lib-serve-fixture-test.cjs"
+# Host-only suites (rig): run when their files are installed in MC_DIR / FMDB_REPO.
+[ -f "$HERE/prwatch-test.py" ] && t mc-prwatch python3 "$HERE/prwatch-test.py"
+FMDB_REPO="${FMDB_REPO:-$HOME/Github/tools/mc-dashboard}"
+[ -f "$FMDB_REPO/scripts/fmdb-sync-test.py" ] && t fmdb-sync-unit python3 "$FMDB_REPO/scripts/fmdb-sync-test.py"
+# Card firstmate-tests-v2-default-route: /reports/chief/ serves Dashboard v2 by default on mc-front.service.
+# Point legacy v1 browser suites at /reports/chief/v1/ only while mc-front.service is active, keeping
+# MC_DASHBOARD_URL at /reports/chief/ for owner links and leaving static :8790 or static-only hosts unchanged.
+FRONT_ACTIVE=0
+systemctl --user -q is-active mc-front.service 2>/dev/null 8>&- 9>&- && FRONT_ACTIVE=1
+LIVE_BASE="${MC_DASHBOARD_URL:-http://127.0.0.1:${REPORTS_PORT:-8790}/chief/}"
+V2_LIVE_BASE=""
+if [ "$FRONT_ACTIVE" = 1 ]; then
+  _u="${LIVE_BASE%%[?#]*}"
+  while [ -n "$_u" ] && [ "${_u%/}" != "$_u" ]; do _u="${_u%/}"; done
+  _u="${_u%/index.html}"
+  while [ -n "$_u" ] && [ "${_u%/}" != "$_u" ]; do _u="${_u%/}"; done
+  case "$_u" in
+    */reports/chief|*/reports/chief/v2)
+      V2_LIVE_BASE="${_u%/v2}/"
+      LIVE_BASE="${_u%/v2}/v1/"
+      ;;
+    */reports/chief/v1) LIVE_BASE="${_u}/" ;;
+  esac
+fi
+for f in "$TESTS"/*-e2e.cjs; do
+  name=$(basename "$f")
+  # queued-state always uses its own fixture; the others read the live page in live mode.
+  if [ "$LIVE" = 1 ] && [ "$name" != queued-state-e2e.cjs ]; then
+    t "$name" env BASE="$LIVE_BASE" node "$f"
+  else
+    t "$name" env -u BASE node "$f"
+  fi
+done
+# Card firstmate-tests-v2-smoke: lightweight Dashboard v2 default-route smoke check while mc-front.service is active.
+if [ "$LIVE" = 1 ] && [ -n "$V2_LIVE_BASE" ] && [ "${MC_V2_SMOKE:-1}" != 0 ]; then
+  t v2-smoke env BASE="$V2_LIVE_BASE" node "$TESTS/v2-smoke.cjs"
+fi
+# Host-only browser suites (rig: installed in MC_DIR, not in kit/dashboard/tests yet): run against the live page,
+# as the host copy of this script did before card ux-live-proof-reply moved the timer to the kit copy.
+if [ "$HERE" != "$TESTS" ]; then
+  for f in "$HERE"/*-e2e.cjs; do
+    [ -f "$f" ] && [ ! -e "$TESTS/$(basename "$f")" ] || continue
+    t "host:$(basename "$f")" env BASE="$LIVE_BASE" node "$f"
+  done
+fi
+# v4 parity (Vike + TrailBase, FMDB_REPO): same browser suites against the loopback front; skipped while not running.
+V4="${MC_V4_URL:-http://127.0.0.1:8791/reports/chief/v1/}"
+V4="${V4%%[?#]*}"
+while [ -n "$V4" ] && [ "${V4%/}" != "$V4" ]; do V4="${V4%/}"; done
+V4="${V4}/"
+if [ -f "$FMDB_REPO/scripts/fmdb-sync.py" ] && [ "$FRONT_ACTIVE" = 1 ] && systemctl --user -q is-active mc-trailbase.service 2>/dev/null 8>&- 9>&-; then
+  t v4-dbsync python3 "$FMDB_REPO/scripts/fmdb-sync.py"
+  v4_loop "$V4" "http://127.0.0.1:${REPORTS_PORT:-8790}/chief/" "$TESTS"
+  V2_V4=""
+  case "$V4" in */reports/chief/v1/) V2_V4="${V4%/v1/}/" ;; esac
+  if [ -n "$V2_V4" ] && [ "${MC_V2_SMOKE:-1}" != 0 ]; then
+    t v4:v2-smoke env BASE="$V2_V4" node "$TESTS/v2-smoke.cjs"
+  fi
+fi
+n=${#fail[@]}
+fails=$(cat "$STATE/fails" 2>/dev/null); [[ "$fails" =~ ^[0-9]+$ ]] || fails=0
+if [ "$n" -gt 0 ]; then fails=$((fails + 1)); else fails=0; fi; echo "$fails" > "$STATE/fails"
+echo "$(date -Is) pass=$pass fail=$n ${fail[*]:-}" >>"$STATE/history.log"
+if [ $ALERT = 1 ]; then
+  if [ -n "${OMP_NOTIFY:-}" ]; then read -r -a N <<<"$OMP_NOTIFY"; else N=("$BIN/mc-notify"); fi
+  if [ "$n" -gt 0 ] && [ "$fails" -ge 3 ] && [ ! -e "$STATE/alerted" ]; then
+    "${N[@]}" --kind error --summary "Chief dashboard tests failed 3 runs in a row: ${fail[*]}" --action "See $LOG on $(hostname -s); run mc-tests" 8>&- 9>&- && touch "$STATE/alerted"
+  elif [ "$n" -eq 0 ] && [ -e "$STATE/alerted" ]; then
+    "${N[@]}" --kind completion --summary "Chief dashboard tests pass again ($pass suites)" 8>&- 9>&- && rm -f "$STATE/alerted"
+  fi
+fi
+echo "$([ "$n" = 0 ] && echo PASS || echo FAIL): $pass passed, $n failed${fail[*]:+ (${fail[*]})}; log $LOG"
+[ "$n" = 0 ]

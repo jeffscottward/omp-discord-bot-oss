@@ -1,6 +1,6 @@
 /**
  * Card gate-menu-auto-approve (owner 2026-12-23,
- * https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001635778560): fm-autoclear R20 asks how a
+ * https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001639972864): mc-autoclear R20 asks how a
  * card that names an owner gate should go on. When the only choices are approve, keep parked or Other, there is nothing
  * to choose: the bot approves the card (🤖 line with ↩️ Reverse) and posts no menu.
  *
@@ -22,10 +22,10 @@ export const CARD_GATE_HEADER =
   "posts one ask with the cost or target and the real options before such a step, and when the card names alternatives and not the one to take. The owner can reverse it with ↩️ Reverse.]";
 
 /**
- * Trading controls (owner 2026-12-24, https://discord.com/channels/1450000000016777216/1450000001149239296/1450000001639972864:
+ * Trading controls (owner 2026-12-24, https://discord.com/channels/1450000000016777216/1450000001153433600/1450000001644167168:
  * trading controls are outside this feature and always stay owner asks). It names the nouns, not each verb with them: a wrong match costs one menu, a miss lets a
  * trading step run without the owner. The trading system, its brokers and hosts, and common tickers count alone
- * ("Resume Vertex"): no list can name every verb. Matched on plainWords(). One line and one literal: scripts/fm_gates.py approval_block reads it from this file.
+ * ("Resume Vertex"): no list can name every verb. Matched on plainWords(). One line and one literal: scripts/mc_gates.py approval_block reads it from this file.
  */
 export const TRADING_CONTROL = /\b(?:(?:re ?|dis|un|auto ?)?arm(?:s|ed|ing|able)?|orders|(?:live|place|ib|ibkr) ?orders?|(?<!in )(?<!sort )order|in order(?! (?:to|that)\b)|(?:auto|copy)? ?trad(?:e(?! ?offs?\b)|es|ed|ing|ers?)|engines?\d*|execut(?:or|ors)|(?:vertex )?exec(?:ution)? ?(?:nodes?|services?)|vertex exec|(?:live|engine) nodes?|nautilus|(?:ib|ibkr|tws|quant ?vps) ?gateway|strateg(?:y|ies)|algos?|portfolios?|notional|exposures?|\w*leverag\w*|lever(?:s|ed|ing)? (?:up|down)|margins?|sizing|contracts|risk\w*|(?:kill\w*|panic) (?:the |all )?switch\w*|killswitch\w*|circuit ?breakers?|(?:safety|master|trip|emergency) (?:switch\w*|stops?)|(?<!data )loss(?:es)?|(?:max|daily|weekly)loss|\w*loss ?limits?|(?:enabl|unlock|activat)\w*(?: \w+){0,3} execution|(?:daily|weekly|trailing|hard) stops?|(?:widen|tighten|mov|rais|lower|remov)\w*(?: \w+){0,2} stops?|stop ?loss(?:es)?|stop ?outs?|draw ?downs?|los(?:e|es|ing) (?:more|less|up|money|at|the)|(?:limits?|caps?|thresholds?|stop|max|maximum|daily|weekly|monthly)(?: \w+){0,4} loss(?:es)?|go(?:es|ing|ne)?(?: \w+){0,2} ?live|went live|to live|paper live|live (?:1|true|on|enabled|cut ?over|launch\w*|roll ?out|deploy\w*|mode|now|money|cash|funds|capital|accounts?|execution)|real (?:accounts?|money|cash|funds|capital)|(?:launch|ship|get|activat|mak|put|tak|turn|switch|flip|set|bring|push|mov)\w*(?: \w+){0,4} live|(?:from|off|leav\w*|out of) paper|paper (?:to|off|false|0|mode|accounts?)|paper to real|(?:disabl|turn|switch|end|leav|remov|unset|without|no)\w*(?: \w+){0,3} dry ?run|dry ?run (?:off|false|0)|(?:paus|unpaus|resum|halt|unleash|unlock|activat|enabl|let|start|stop|turn|switch)\w*(?: \w+){0,3} bots?|(?:to|at|use|run|go) \d+ ?x|(?:position|contract|lot|bet) siz\w+|size (?:caps?|limits?)|max(?:imum)? (?:positions?|sizes?|legs?)|sell\w*|sold|go(?:es|ing)? (?:long|short)|hedg\w*|flatten\w*|gearing|var limits?|buy\w* the dip|liquidat\w*|buy(?:s|ing)? (?!(?:a|an|the|it|this|that|one|our|new|extra|another|now|access|credits?|plan|domain|paid|pro|team)\b)\w+|buy\w*(?: \w+){0,5} (?:calls?|puts?|shares?|stocks?|options?|contracts?|spreads?|leaps|etfs?|futures|crypto|bitcoin|btc|eth)|vertex|market ?watch\w*|broker\w*|ibkr|alpaca|schwab|tradier|robinhood|tastytrade|webull|fidelity|e ?trade|coinbase|binance|kraken|profit targets?|tak\w* profits?|(?:covered|naked) (?:calls?|puts?)|quant ?vps|copiers?|copy trad\w*|order bridge|(?:spy|spx|xsp|qqq|iwm|slv|gld|tlt|vix|tqqq|sqqq|soxl|tsla|nvda|aapl|amzn|msft|googl|pltr|mstr)|dry ?run(?: \w+){0,3} (?:off|false|0|no|disabled)|execution(?: \w+){0,2} (?:on|off|enabled|disabled|true|false|1|0)|(?:turn|switch|set|start|stop|allow|resum|paus|halt|disabl)\w*(?: \w+){0,3} execution|simulat\w*|sim mode|auto ?pilot|auto ?(?:entry|entries|exits?|buy|sell)|(?:allow|new|open|resum|paus|stop|block|halt)\w* (?:new )?entr(?:y|ies)|re ?entr(?:y|ies)|premiums?|breakers?|pre ?trade|va ?r (?:limits?|caps?)|value at risk|(?:delta|gamma|theta|vega) (?:caps?|limits?|targets?|bands?)|per ?(?:name|ticker|symbol|underlying|entry)|(?:daily|weekly|monthly) (?:max|maximum|caps?|limits?)|(?:max|maximum) (?:daily|weekly|monthly)|(?:submit|expir|assign|exercis|exit)\w*(?: \w+){0,3} (?:calls?|puts?|options?|leaps)|(?:get|got|getting) out of (?!(?:the|a|an|it|this|that|date|sync|scope|memory|disk|space|band)\b)\w+|(?:open|clos|roll|flatten|exit|enter|trim|unwind)\w*(?: \w+){0,3} (?:positions?|shares|contracts?|calls?|puts?|spreads?|legs?|leaps))\b/;
 
@@ -34,7 +34,7 @@ export const plainWords = (s: string): string =>
   s.normalize("NFKC").replace(/([a-z])([A-Z])|([A-Z])([A-Z][a-z])/g, "$1$3 $2$4").toLowerCase().replace(/[^a-z0-9]+/g, " ");
 
 /**
- * The gates a card approval may cover, with the only text the first option may name for each (scripts/fm_gates.py
+ * The gates a card approval may cover, with the only text the first option may name for each (scripts/mc_gates.py
  * GATE_LABEL; a test compares the two). Every other gate, also an unknown one, stays an owner menu.
  */
 export const APPROVABLE_GATES: Record<string, string> = {
@@ -46,9 +46,9 @@ export const APPROVABLE_GATES: Record<string, string> = {
 /** The card risks a card approval may cover ("" = none declared). */
 const APPROVABLE_RISKS = ["", "code", "research", "kb-build", "service-deploy", "ingest-install", "money", "secrets", "destructive", "paid-cost"];
 
-/** scripts/fm_decisions.py CARD_GATE_QUESTION (a test compares the two). */
+/** scripts/mc_decisions.py CARD_GATE_QUESTION (a test compares the two). */
 export const CARD_GATE_QUESTION = "This card names an owner gate. How should it go on?";
-/** The id in the leading "[card-id] " that scripts/fm_decisions.py ask_text puts before every question. */
+/** The id in the leading "[card-id] " that scripts/mc_decisions.py ask_text puts before every question. */
 export const leadCardId = (question: string): string | undefined => question.match(/^\[([\w.-]{1,80})\] /)?.[1];
 
 /** The question is the R20 owner-gate menu of the card it names ("[card] <its note> → CARD_GATE_QUESTION"), with any options. */
@@ -77,8 +77,8 @@ export function cardGateAllowed(it: Record<string, unknown> | undefined): boolea
   const on = (v: unknown) => v === true || v === 1 || ["1", "true", "yes"].includes(String(v ?? "").trim().toLowerCase());
   if (on(it.owner) || on(it.gate) || /^\s*gate:/i.test(String(it.t ?? ""))) return false;
   const tags = Array.isArray(it.tags) ? it.tags.map((t) => String(t).toLowerCase()) : [];
-  if (Array.isArray(it.gateSeen) && it.gateSeen.length) return false; // fm: an earlier note named a trading control or his no
-  if ([it.stack, it.area, ...tags].some((v) => TRADING_CONTROL.test(plainWords(String(v ?? ""))))) return false; // as fm_gates.py approval_block
+  if (Array.isArray(it.gateSeen) && it.gateSeen.length) return false; // mc: an earlier note named a trading control or his no
+  if ([it.stack, it.area, ...tags].some((v) => TRADING_CONTROL.test(plainWords(String(v ?? ""))))) return false; // as mc_gates.py approval_block
   if (!APPROVABLE_RISKS.includes(String(it.risk ?? "").trim().toLowerCase())) return false;
   return !tags.some((t) => t === "owner-manual" || t === "macos-manual");
 }
@@ -99,7 +99,7 @@ export function cardGateOf(questions: AskQuestion[], card: string | undefined, r
 }
 
 /**
- * The fm calls that put a card back to waiting on the reversed menu (q first: fm refuses an owner action without a live
+ * The mc calls that put a card back to waiting on the reversed menu (q first: mc refuses an owner action without a live
  * menu link). `approved` = the card when the decision was a card-gate approval: its release ends first and its note stays.
  */
 export function reverseArgs(card: string, menuUrl: string, approved?: { n?: unknown }): string[][] {

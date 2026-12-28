@@ -18,12 +18,12 @@ test("a pointer is stale once the menu is answered by a button pick, and survive
   try {
     const set = s.create("job", [q], 1000);
     s.recordMessage(set.setId, 0, "m1");
-    s.recordPointer(set.setId, "fm", "p1");
-    s.recordPointer(set.setId, "fm", "p1"); // no duplicate
+    s.recordPointer(set.setId, "mc", "p1");
+    s.recordPointer(set.setId, "mc", "p1"); // no duplicate
     expect(s.stalePointers()).toEqual([]);
     expect(s.setForMessage("m1")).toEqual({ setId: set.setId, open: true });
     s.answer(AskStore.customId(set.setId, 0), ["0"], 2000);
-    expect(s.stalePointers()).toEqual([{ setId: set.setId, pointers: [{ channelId: "fm", messageId: "p1" }] }]);
+    expect(s.stalePointers()).toEqual([{ setId: set.setId, pointers: [{ channelId: "mc", messageId: "p1" }] }]);
     s.dropPointers(set.setId, ["p1"]);
     expect(s.stalePointers()).toEqual([]);
   } finally {
@@ -36,13 +36,13 @@ test("typed reply, cancel and copies make pointers stale; an unanswered expired 
   try {
     const a = s.create("job", [q], 1000);
     s.recordMessage(a.setId, 0, "ma");
-    s.recordPointer(a.setId, "fm", "pa");
+    s.recordPointer(a.setId, "mc", "pa");
     const b = s.create("other", [q], 1001); // copy of the same ask
     s.recordMessage(b.setId, 0, "mb");
-    s.recordPointer(b.setId, "fm", "pb");
+    s.recordPointer(b.setId, "mc", "pb");
     const c = s.create("job", [{ ...q, id: "c", question: "Other?" }], 1002);
     s.recordMessage(c.setId, 0, "mc");
-    s.recordPointer(c.setId, "fm", "pc");
+    s.recordPointer(c.setId, "mc", "pc");
     s.markAnswered(["ma"], "text", 2000, "Yes please");
     s.closeCopies(a.setId, 2000);
     expect(s.pointerStale(a.setId)).toBe(true);

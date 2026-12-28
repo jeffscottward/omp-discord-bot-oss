@@ -9,7 +9,7 @@ import { CATEGORY_IDS, CATEGORY_LIMIT, MOVES_PER_PASS, Mirror, type LivePane, ty
 import { DEFAULT_STACKS, mergeStacks } from "../../src/router/router.ts";
 import { categoryOrder, paneStack, parseStackCategories, stackCategoryName } from "../../src/router/stackcats.ts";
 
-const STACKS = mergeStacks([{ name: "firstmate", emoji: "👷", keywords: [], areas: ["firstmate"], cwd: "~/Github" }]);
+const STACKS = mergeStacks([{ name: "chief", emoji: "👷", keywords: [], areas: ["chief"], cwd: "~/Github" }]);
 const RIG = CATEGORY_IDS.rig!;
 const file = () => join(mkdtempSync(join(tmpdir(), "stack-split-")), "agents.json");
 const cfgFile = (stackCategories: Record<string, string[]> = {}) => {
@@ -73,8 +73,8 @@ describe("paneStack", () => {
     ];
     expect(paneStack(p, cards, STACKS)).toBe("trading");
     expect(paneStack({ ...p, tab: "🛠️ Bot upgrades" }, [{ job: ["🛠️ bot upgrades"], stack: "infra" }], STACKS)).toBe("infra");
-    // The FIRSTMATE tab is the general stack even when a card names it as job; the word vertex beats a card.
-    expect(paneStack({ ...p, tab: "FIRSTMATE" }, [{ job: "firstmate", stack: "example-org", s: "running" }], STACKS)).toBe("firstmate");
+    // The Chief tab is the general stack even when a card names it as job; the word vertex beats a card.
+    expect(paneStack({ ...p, tab: "Chief" }, [{ job: "chief", stack: "example-org", s: "running" }], STACKS)).toBe("chief");
     expect(paneStack({ ...p, tab: "vertex prs 24" }, [{ job: "vertex prs 24", stack: "trading" }], STACKS)).toBe("vertex");
   });
   test("the word vertex, then a clear keyword winner in the tab", () => {
@@ -85,7 +85,7 @@ describe("paneStack", () => {
     const gh = join(homedir(), "Github");
     expect(paneStack({ ...p, cwd: `${gh}/trading/vertex-research-platform-wt-x` }, [], STACKS)).toBe("vertex");
     expect(paneStack({ ...p, cwd: `${gh}/example-org/web` }, [], STACKS)).toBe("example-org");
-    expect(paneStack({ ...p, cwd: gh }, [], STACKS)).toBe("firstmate");
+    expect(paneStack({ ...p, cwd: gh }, [], STACKS)).toBe("chief");
   });
   test("category names and config parsing", () => {
     expect(stackCategoryName({ emoji: "💹", name: "trading" }, 0)).toBe("💹 trading");
@@ -182,16 +182,16 @@ describe("stack categories", () => {
 });
 
 describe("card mirror-create-loop", () => {
-  test("a refused create is tried once per pane per hour and alerts FIRSTMATE once", async () => {
+  test("a refused create is tried once per pane per hour and alerts Chief once", async () => {
     const m = new Mirror(null, file(), new Set());
     m.threadHome = "";
-    const fm: string[] = [];
-    m.alertFirstmate = (t) => fm.push(t);
+    const mc: string[] = [];
+    m.alertChief = (t) => mc.push(t);
     const { g, calls } = guild(0, (o) => { if (o.type !== 4) throw new Error("Invalid Form Body: CHANNEL_PARENT_INVALID"); });
     for (let i = 0; i < 4; i++) await m.apply(g, "rig", [pane("a", "x one"), pane("b", "x two")]);
     expect(calls.length).toBe(2); // one try per pane
-    expect(fm.length).toBe(1);
-    expect(fm[0]).toContain("CHANNEL_PARENT_INVALID");
+    expect(mc.length).toBe(1);
+    expect(mc[0]).toContain("CHANNEL_PARENT_INVALID");
   });
 
   test("a deleted 🖥️ Rig category is never used as a parent", async () => {
@@ -218,14 +218,14 @@ describe("review fixes (881edcd)", () => {
     const t0 = Date.now();
     try {
       const m = splitMirror();
-      const fm: string[] = [];
-      m.alertFirstmate = (t) => fm.push(t);
+      const mc: string[] = [];
+      m.alertChief = (t) => mc.push(t);
       const { g, calls } = guild(0, (o) => { if (o.type === 4) throw new Error("Missing Permissions"); });
       await m.apply(g, "rig", [pane("a", "ibkr copy book")]);
       setSystemTime(new Date(t0 + 5 * 60_000));
       await m.apply(g, "rig", [pane("a", "ibkr copy book"), pane("b", "pilotwings game")]);
       expect(calls.filter((c) => c.type === 4).length).toBe(1);
-      expect(fm.length).toBe(1);
+      expect(mc.length).toBe(1);
       setSystemTime(new Date(t0 + 61 * 60_000));
       await m.apply(g, "rig", [pane("a", "ibkr copy book"), pane("b", "pilotwings game")]);
       expect(calls.filter((c) => c.type === 4).length).toBe(2);
@@ -236,14 +236,14 @@ describe("review fixes (881edcd)", () => {
 
   test("no category to copy permissions from: no category create, one alert", async () => {
     const m = splitMirror();
-    const fm: string[] = [];
-    m.alertFirstmate = (t) => fm.push(t);
+    const mc: string[] = [];
+    m.alertChief = (t) => mc.push(t);
     const { g, cache, calls } = guild(0);
     cache.delete(RIG);
     cache.set("other", { id: "other", name: "#general", parentId: null, type: 0, rawPosition: 0 } as never);
     await m.apply(g, "rig", [pane("a", "ibkr copy book")]);
     expect(calls.filter((c) => c.type === 4)).toEqual([]);
-    expect(fm.join("\n")).toContain("permissions");
+    expect(mc.join("\n")).toContain("permissions");
   });
 
   test("a failed move is not retried on the next pass", async () => {
@@ -272,7 +272,7 @@ describe("review fixes (881edcd)", () => {
 
 describe("category order and tab ids (review follow-up)", () => {
   test("categoryOrder keeps 🖥️ Rig and the stack categories together; others keep their order", () => {
-    // Live state 19:48Z: vertex 4, Archive 5, firstmate 5, Voice 6, kb 7 ...
+    // Live state 19:48Z: vertex 4, Archive 5, chief 5, Voice 6, kb 7 ...
     const cats = [
       { id: "10", position: 0 }, { id: "11", position: 1 }, { id: "12", position: 2 }, { id: "20", position: 3 },
       { id: "30", position: 4 }, { id: "13", position: 5 }, { id: "31", position: 5 }, { id: "14", position: 6 }, { id: "32", position: 7 },

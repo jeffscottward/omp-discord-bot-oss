@@ -74,10 +74,10 @@ function makeProvidersJson(pct: number, ageMs = 0): string {
 describe("E2BIG context measurement & error matcher", () => {
   test("e2bigContextThreshold parses env overrides and rejects invalid strings", () => {
     expect(e2bigContextThreshold({})).toBe(E2BIG_CONTEXT_MAX_BYTES_DEFAULT);
-    expect(e2bigContextThreshold({ FM_SPAWN_E2BIG_CONTEXT_MAX_BYTES: "0" })).toBe(0);
-    expect(e2bigContextThreshold({ FM_SPAWN_E2BIG_CONTEXT_MAX_BYTES: "65000" })).toBe(65_000);
-    expect(e2bigContextThreshold({ FM_SPAWN_E2BIG_CONTEXT_MAX_BYTES: "not-a-num" })).toBe(E2BIG_CONTEXT_MAX_BYTES_DEFAULT);
-    expect(e2bigContextThreshold({ FM_SPAWN_E2BIG_CONTEXT_MAX_BYTES: "80000kb" })).toBe(E2BIG_CONTEXT_MAX_BYTES_DEFAULT);
+    expect(e2bigContextThreshold({ MC_SPAWN_E2BIG_CONTEXT_MAX_BYTES: "0" })).toBe(0);
+    expect(e2bigContextThreshold({ MC_SPAWN_E2BIG_CONTEXT_MAX_BYTES: "65000" })).toBe(65_000);
+    expect(e2bigContextThreshold({ MC_SPAWN_E2BIG_CONTEXT_MAX_BYTES: "not-a-num" })).toBe(E2BIG_CONTEXT_MAX_BYTES_DEFAULT);
+    expect(e2bigContextThreshold({ MC_SPAWN_E2BIG_CONTEXT_MAX_BYTES: "80000kb" })).toBe(E2BIG_CONTEXT_MAX_BYTES_DEFAULT);
   });
 
   test("measureContextBytes counts global + ancestor + project dotdirs, deduplicates symlinks, and excludes $HOME/.claude/CLAUDE.md", () => {
@@ -210,7 +210,7 @@ describe("runOmp E2BIG pre-flight and runtime fallback", () => {
         makeTarget(),
         {
           homeDir: home,
-          env: { FM_SPAWN_E2BIG_CONTEXT_MAX_BYTES: "80000" },
+          env: { MC_SPAWN_E2BIG_CONTEXT_MAX_BYTES: "80000" },
           defaultModel: "antigravity-cli/gemini-4-neon",
           checkAnthropicQuota: async () => {
             quotaCalls++;
@@ -250,7 +250,7 @@ describe("runOmp E2BIG pre-flight and runtime fallback", () => {
 
       const res = await runOmp("ch-fast-1", repo, "hi", makeTarget(), {
         homeDir: home,
-        env: { FM_SPAWN_E2BIG_CONTEXT_MAX_BYTES: "80000" },
+        env: { MC_SPAWN_E2BIG_CONTEXT_MAX_BYTES: "80000" },
         providersJsonPath: provPath,
         defaultModel: "antigravity-cli/gemini-4-neon",
         runAttempt: async (_k, _cwd, _p, t): Promise<RunOmpAttemptOutcome> => {
@@ -280,7 +280,7 @@ describe("runOmp E2BIG pre-flight and runtime fallback", () => {
 
       const res = await runOmp("ch-deny-1", repo, "hi", makeTarget(), {
         homeDir: home,
-        env: { FM_SPAWN_E2BIG_CONTEXT_MAX_BYTES: "80000" },
+        env: { MC_SPAWN_E2BIG_CONTEXT_MAX_BYTES: "80000" },
         defaultModel: "antigravity-cli/gemini-4-neon",
         checkAnthropicQuota: async () => {
           quotaCalls++;
@@ -322,7 +322,7 @@ describe("runOmp E2BIG pre-flight and runtime fallback", () => {
 
       const res = await runOmp("ch-cancel-1", repo, "hi", target, {
         homeDir: home,
-        env: { FM_SPAWN_E2BIG_CONTEXT_MAX_BYTES: "80000" },
+        env: { MC_SPAWN_E2BIG_CONTEXT_MAX_BYTES: "80000" },
         defaultModel: "antigravity-cli/gemini-4-neon",
         checkAnthropicQuota: async (_m, signal) => {
           stopRun(target.channelId);
@@ -355,7 +355,7 @@ describe("runOmp E2BIG pre-flight and runtime fallback", () => {
 
       const res = await runOmp("ch-rt-1", repo, "hi", makeTarget(), {
         homeDir: home,
-        env: { FM_SPAWN_E2BIG_CONTEXT_MAX_BYTES: "0" },
+        env: { MC_SPAWN_E2BIG_CONTEXT_MAX_BYTES: "0" },
         defaultModel: "antigravity-cli/gemini-4-neon",
         checkAnthropicQuota: async () => true,
         rollbackSession: () => {
@@ -406,7 +406,7 @@ describe("runOmp E2BIG pre-flight and runtime fallback", () => {
 
       const res = await runOmp("ch-rot-1", repo, "hi", makeTarget(), {
         homeDir: home,
-        env: { FM_SPAWN_E2BIG_CONTEXT_MAX_BYTES: "0" },
+        env: { MC_SPAWN_E2BIG_CONTEXT_MAX_BYTES: "0" },
         defaultModel: "antigravity-cli/gemini-4-neon",
         checkAnthropicQuota: async () => true,
         rollbackSession: () => "truncated",

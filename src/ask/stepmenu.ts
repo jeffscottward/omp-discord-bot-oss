@@ -3,7 +3,7 @@
  * every Needs-you row opens buttons. The row never depends on the post (src/board/needsyou.ts openCardStep).
  */
 import { createHash } from "node:crypto";
-import { actionSteps, isTradingCard, stepId, type FmItem } from "../board/needsyou.ts";
+import { actionSteps, isTradingCard, stepId, type McItem } from "../board/needsyou.ts";
 import type { AskQuestion } from "./ask.ts";
 import { fallbackOptions, NOT_NOW_OPTION, OTHER_OPTION } from "./askgate.ts";
 
@@ -14,7 +14,7 @@ export const ASK_AGAIN = "🔁 Ask again";
 const short = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 10);
 
 /** The menu for a card's owner step. No "Not now": an unanswered menu simply stays on Needs you. */
-export function stepQuestion(it: FmItem): AskQuestion {
+export function stepQuestion(it: McItem): AskQuestion {
   const action = (it.action ?? "").trim();
   const trading = isTradingCard(it);
   // Trading cards: no title or steps in Discord (they can carry positions or account data).

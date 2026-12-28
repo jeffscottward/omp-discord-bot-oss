@@ -57,7 +57,7 @@ describe("mq-unified-rows: review fixes", () => {
 });
 
 describe("mq-links-uniform-and-stats-audit: uniform links across every collapsible section (owner 2026-12-09)", () => {
-  const DASH = "https://dash/firstmate/";
+  const DASH = "https://dash/chief/";
   const MSG = "https://discord.com/channels/1/2/3";
   const nameLink = (line: string) => first(line).replace(/^(`\s*\d+\.` )?\S+ /, "").match(/^\[[^\]]*\]\(<([^>]+)>\)/)?.[1];
   const chatLinkOf = (line: string) => first(line).match(/ · \[Chat\]\(<([^>]+)>\)/)?.[1];
@@ -129,7 +129,7 @@ describe("mq-links-uniform-and-stats-audit: uniform links across every collapsib
   });
 });
 
-describe("mq-unified-rows: channel lines never wrap (owner msg 1450000001166016512)", () => {
+describe("mq-unified-rows: channel lines never wrap (owner msg 1450000001170210816)", () => {
   const { CHANNEL_LABEL_MAX } = require("../../src/board/masterqueue.ts");
   const labels = (s: string) => [...s.matchAll(/\[([^\]]*)\]\(</g)].map((m) => m[1]!);
   for (const s of ["running", "queued", "paused", "check", "blocked", "bot", "done"] as const) {

@@ -85,7 +85,7 @@ export const STAT_COMMANDS: (ApplicationCommandDataResolvable & { name: string }
       { name: "updates", description: "Pending repo and AUR updates (list only)" },
       { name: "mac", description: "Is the Mac reachable, uptime and battery" },
       { name: "automations", description: "All timers (rig + RemoteVPS): next/last run, result; Run now / Pause / Resume" },
-      { name: "pause", description: "Pause all agent work: the queue starts nothing new; fm-spawn and sweeps wait", options: [{ type: ApplicationCommandOptionType.String as const, name: "reason", description: "Why (shown on the boards)", required: false, max_length: 200 }] },
+      { name: "pause", description: "Pause all agent work: the queue starts nothing new; mc-spawn and sweeps wait", options: [{ type: ApplicationCommandOptionType.String as const, name: "reason", description: "Why (shown on the boards)", required: false, max_length: 200 }] },
       { name: "resume-work", description: "Resume agent work after /pause and continue the saved sessions" },
     ];
   })(),
@@ -129,7 +129,7 @@ export function buildHelpText(
 
 export interface ModelsMenuDeps {
   ownerId: string;
-  firstmateChannelId: string;
+  chiefChannelId: string;
   unrestrictedChannelIds: readonly string[];
   hasLocalOmp: (channelId: string) => boolean;
   modelOverrides: Pick<models.ModelOverrides, "get" | "set" | "entries">;
@@ -221,11 +221,11 @@ export function createModelsMenuController(deps: ModelsMenuDeps) {
     deps.modelOverrides.set(ch, v === models.DEFAULT_VALUE ? null : v);
     deps.log(`/models ${ch}: ${v}`);
     const menu = buildMenu(ch);
-    // RC-7: when clearing a parent/FIRSTMATE channel back to __default__, surface any routed stack threads
+    // RC-7: when clearing a parent/Chief channel back to __default__, surface any routed stack threads
     // or child threads that still hold their own explicit model override so the owner is never surprised.
     if (v === models.DEFAULT_VALUE) {
       const stackThreadNames = new Map<string, string>();
-      if (ch === deps.firstmateChannelId) {
+      if (ch === deps.chiefChannelId) {
         for (const [stackName, threadId] of Object.entries(deps.stackThreads())) {
           if (threadId) stackThreadNames.set(threadId, `${stackName} stack`);
         }

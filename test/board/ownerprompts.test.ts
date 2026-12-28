@@ -19,7 +19,7 @@ import {
 } from "../../src/board/ownerprompts.ts";
 import { ageless, MasterQueueBoard } from "../../src/board/masterqueue.ts";
 import type { BoardChannel } from "../../src/board/needsyou.ts";
-import { LAST_ROUTED_PREFIX, ROUTED_ROW_PREFIX, type Entry as FmEntry } from "../../src/channels/fmclean.ts";
+import { LAST_ROUTED_PREFIX, ROUTED_ROW_PREFIX, type Entry as McEntry } from "../../src/channels/mcclean.ts";
 import { seedSecretValuesForTests } from "../../src/security/secrets.ts";
 
 seedSecretValuesForTests(["TEST_SUPER_SECRET_VALUE_999999"]);
@@ -30,7 +30,7 @@ const FAKE_BROKER_ACCT = "U" + "12345678";
 const FAKE_ANTHROPIC_KEY = "sk-ant" + "-api03-abcdefghijklmnopqrstuvwxyz123456";
 
 const OWNER = "owner-1";
-const DASH = "https://omarchy-rig.example-tailnet.ts.net/reports/firstmate/";
+const DASH = "https://omarchy-rig.example-tailnet.ts.net/reports/chief/";
 const BASE_AT = Date.parse("2026-12-15T22:00:00Z"); // 17:00 America/New_York
 
 function mkTmpDir(): string {
@@ -82,7 +82,7 @@ describe("sanitizePromptContent (privacy & redaction)", () => {
 
     // IBKR account ID must trigger privateText BEFORE redact replaces it.
     const ibkr = sanitizePromptContent(`Check balance on ${FAKE_BROKER_ACCT} right now`, [], {
-      origin: "firstmate",
+      origin: "chief",
       at: BASE_AT,
     });
     expect(ibkr.private).toBe(true);
@@ -91,7 +91,7 @@ describe("sanitizePromptContent (privacy & redaction)", () => {
 
     // API secret token & known secret value force private.
     const secret = sanitizePromptContent(`use key ${FAKE_ANTHROPIC_KEY}`, [], {
-      origin: "firstmate",
+      origin: "chief",
       at: BASE_AT,
     });
     expect(secret.private).toBe(true);
@@ -99,7 +99,7 @@ describe("sanitizePromptContent (privacy & redaction)", () => {
     expect(secret.needsSummary).toBe(false);
 
     const knownSec = sanitizePromptContent("paste TEST_SUPER_SECRET_VALUE_999999 here", [], {
-      origin: "firstmate",
+      origin: "chief",
       at: BASE_AT,
     });
     expect(knownSec.private).toBe(true);
@@ -126,7 +126,7 @@ describe("sanitizePromptContent (privacy & redaction)", () => {
 
     // Sensitive filename triggers privateText.
     const privFile = sanitizePromptContent("look at this", [`IBKR_${FAKE_BROKER_ACCT}_$50000.pdf`], {
-      origin: "firstmate",
+      origin: "chief",
       at: BASE_AT,
     });
     expect(privFile.private).toBe(true);
@@ -135,21 +135,21 @@ describe("sanitizePromptContent (privacy & redaction)", () => {
   });
 
   test("handles attachment-only prompts, caps long text, and skips Haiku for compact prompts", () => {
-    const single = sanitizePromptContent("", ["board-shot.png"], { origin: "firstmate", at: BASE_AT });
+    const single = sanitizePromptContent("", ["board-shot.png"], { origin: "chief", at: BASE_AT });
     expect(single.private).toBe(false);
     expect(single.title).toBe("Attachment: board-shot.png");
     expect(single.text).toBe("(attachment: board-shot.png)");
     expect(single.needsSummary).toBe(false);
 
-    const multi = sanitizePromptContent("", ["a.png", "b.png"], { origin: "firstmate", at: BASE_AT });
+    const multi = sanitizePromptContent("", ["a.png", "b.png"], { origin: "chief", at: BASE_AT });
     expect(multi.title).toBe("2 attachments");
     expect(multi.needsSummary).toBe(false);
 
-    const compact = sanitizePromptContent("fix the dashboard", [], { origin: "firstmate", at: BASE_AT });
+    const compact = sanitizePromptContent("fix the dashboard", [], { origin: "chief", at: BASE_AT });
     expect(compact.needsSummary).toBe(false);
 
     const longText = "x".repeat(MAX_TEXT_CHARS + 500);
-    const capped = sanitizePromptContent(longText, [], { origin: "firstmate", at: BASE_AT });
+    const capped = sanitizePromptContent(longText, [], { origin: "chief", at: BASE_AT });
     expect(capped.text.length).toBeLessThanOrEqual(MAX_TEXT_CHARS);
     expect(capped.text.endsWith("… [truncated]")).toBe(true);
     expect(capped.needsSummary).toBe(true);
@@ -157,37 +157,37 @@ describe("sanitizePromptContent (privacy & redaction)", () => {
 });
 
 describe("OwnerPromptsStore deduplication, destinations, and rendering", () => {
-  test("records prompts from FIRSTMATE, forwarded, stack, job, voice, and shortcut without duplicates", () => {
+  test("records prompts from Chief, forwarded, stack, job, voice, and shortcut without duplicates", () => {
     const store = new OwnerPromptsStore({ exportDebounceMs: 0 });
 
-    // 1. Forwarded from 📋-master-queue -> FIRSTMATE -> routed to meta-dev stack -> matched to job -> rerouted
+    // 1. Forwarded from 📋-master-queue -> Chief -> routed to meta-dev stack -> matched to job -> rerouted
     const fwd = store.record({
       id: "mq-msg-1",
-      aliases: ["mq-msg-1", "fm-moved-1"],
+      aliases: ["mq-msg-1", "mc-moved-1"],
       at: BASE_AT + 1000,
       origin: "forwarded",
       sourceChannelId: "ch-mq",
       sourceChannelName: "#📋-master-queue",
-      sourceUrl: "https://discord.com/channels/1/fm/fm-moved-1",
+      sourceUrl: "https://discord.com/channels/1/mc/mc-moved-1",
       sourceDeleted: true,
-      movedMessageId: "fm-moved-1",
-      movedUrl: "https://discord.com/channels/1/fm/fm-moved-1",
+      movedMessageId: "mc-moved-1",
+      movedUrl: "https://discord.com/channels/1/mc/mc-moved-1",
       text: "Always record every owner prompt in Master Queue last-5 list",
-      destChannelId: "ch-fm",
-      destChannelName: "#👷-firstmate",
-      destUrl: "https://discord.com/channels/1/fm/fm-moved-1",
+      destChannelId: "ch-mc",
+      destChannelName: "#👷-chief",
+      destUrl: "https://discord.com/channels/1/mc/mc-moved-1",
     });
     expect(fwd.created).toBe(true);
     expect(fwd.needsSummary).toBe(true);
     expect(store.size).toBe(1);
 
-    // Re-recording via moved FIRSTMATE ID must deduplicate (0 extra rows).
+    // Re-recording via moved Chief ID must deduplicate (0 extra rows).
     const dup = store.record({
-      id: "fm-moved-1",
+      id: "mc-moved-1",
       at: BASE_AT + 1200,
-      origin: "firstmate",
-      sourceChannelId: "ch-fm",
-      sourceUrl: "https://discord.com/channels/1/fm/fm-moved-1",
+      origin: "chief",
+      sourceChannelId: "ch-mc",
+      sourceUrl: "https://discord.com/channels/1/mc/mc-moved-1",
       text: "Always record every owner prompt in Master Queue last-5 list",
     });
     expect(dup.created).toBe(false);
@@ -197,7 +197,7 @@ describe("OwnerPromptsStore deduplication, destinations, and rendering", () => {
 
     // Enrich destination when routed to stack -> matched job -> rerouted to another stack.
     expect(
-      store.updateDestination("fm-moved-1", {
+      store.updateDestination("mc-moved-1", {
         aliases: ["stack-copy-1"],
         stack: "meta-dev",
         stackEmoji: "🛠️",
@@ -260,8 +260,8 @@ describe("OwnerPromptsStore deduplication, destinations, and rendering", () => {
       id: "vc-msg-4",
       at: BASE_AT + 4000,
       origin: "voice-call",
-      sourceChannelId: "ch-fm",
-      sourceUrl: "https://discord.com/channels/1/ch-fm/vc-msg-4",
+      sourceChannelId: "ch-mc",
+      sourceUrl: "https://discord.com/channels/1/ch-mc/vc-msg-4",
       text: "Deploy after CI turns green",
       voice: true,
     });
@@ -271,18 +271,18 @@ describe("OwnerPromptsStore deduplication, destinations, and rendering", () => {
       id: "sc-msg-5",
       at: BASE_AT + 5000,
       origin: "shortcut",
-      sourceChannelId: "ch-fm",
-      sourceUrl: "https://discord.com/channels/1/ch-fm/sc-msg-5",
+      sourceChannelId: "ch-mc",
+      sourceUrl: "https://discord.com/channels/1/ch-mc/sc-msg-5",
       text: "Check rig disk usage",
     });
 
-    // 6. Newer FIRSTMATE prompt pushes #1 out of last-5 (still kept in full log!)
+    // 6. Newer Chief prompt pushes #1 out of last-5 (still kept in full log!)
     store.record({
-      id: "fm-msg-6",
+      id: "mc-msg-6",
       at: BASE_AT + 6000,
-      origin: "firstmate",
-      sourceChannelId: "ch-fm",
-      sourceUrl: "https://discord.com/channels/1/ch-fm/fm-msg-6",
+      origin: "chief",
+      sourceChannelId: "ch-mc",
+      sourceUrl: "https://discord.com/channels/1/ch-mc/mc-msg-6",
       text: "Run full verify suite",
     });
 
@@ -292,23 +292,23 @@ describe("OwnerPromptsStore deduplication, destinations, and rendering", () => {
     const lines = rendered.split("\n");
     expect(lines[0]).toBe(`${LAST_ROUTED_PREFIX} → [all prompts ↗](<${DASH}prompts.html>)`);
     expect(lines.length).toBe(6); // header + 5 most recent
-    expect(lines[1]).toBe(`${ROUTED_ROW_PREFIX}📋 [Run full verify suite](<https://discord.com/channels/1/ch-fm/fm-msg-6>)`);
-    expect(lines[2]).toBe(`${ROUTED_ROW_PREFIX}📱 [Check rig disk usage](<https://discord.com/channels/1/ch-fm/sc-msg-5>)`);
-    expect(lines[3]).toBe(`${ROUTED_ROW_PREFIX}🎙️ [Deploy after CI turns green](<https://discord.com/channels/1/ch-fm/vc-msg-4>)`);
+    expect(lines[1]).toBe(`${ROUTED_ROW_PREFIX}📋 [Run full verify suite](<https://discord.com/channels/1/ch-mc/mc-msg-6>)`);
+    expect(lines[2]).toBe(`${ROUTED_ROW_PREFIX}📱 [Check rig disk usage](<https://discord.com/channels/1/ch-mc/sc-msg-5>)`);
+    expect(lines[3]).toBe(`${ROUTED_ROW_PREFIX}🎙️ [Deploy after CI turns green](<https://discord.com/channels/1/ch-mc/vc-msg-4>)`);
     expect(lines[4]).toBe(`${ROUTED_ROW_PREFIX}🧵 [Check mobile width](<https://discord.com/channels/1/ch-job-3/job-msg-3>)`);
     expect(lines[5]).toContain("🛠️");
     expect(lines[5]).toContain("st-msg-2");
     expect(rendered).not.toContain("stack-copy-2"); // 6th oldest stays in full log, not top 5
   });
 
-  test("retroactively neutralizes a FIRSTMATE prompt routed to trading and ignores late setSummary", () => {
+  test("retroactively neutralizes a Chief prompt routed to trading and ignores late setSummary", () => {
     const store = new OwnerPromptsStore();
     store.record({
       id: "m-trade",
       at: BASE_AT,
-      origin: "firstmate",
-      sourceChannelId: "ch-fm",
-      sourceUrl: "https://discord.com/channels/1/ch-fm/m-trade",
+      origin: "chief",
+      sourceChannelId: "ch-mc",
+      sourceUrl: "https://discord.com/channels/1/ch-mc/m-trade",
       text: "check the afternoon setup",
     });
     expect(store.get("m-trade")?.private).toBeUndefined();
@@ -334,9 +334,9 @@ describe("OwnerPromptsStore deduplication, destinations, and rendering", () => {
     store.record({
       id: "m-job-trade",
       at: BASE_AT,
-      origin: "firstmate",
-      sourceChannelId: "ch-fm",
-      sourceUrl: "https://discord.com/channels/1/ch-fm/m-job-trade",
+      origin: "chief",
+      sourceChannelId: "ch-mc",
+      sourceUrl: "https://discord.com/channels/1/ch-mc/m-job-trade",
       text: "check that job before 4pm",
     });
     store.updateDestination("m-job-trade", {
@@ -357,9 +357,9 @@ describe("OwnerPromptsStore deduplication, destinations, and rendering", () => {
     store.record({
       id: "p1",
       at: BASE_AT,
-      origin: "firstmate",
-      sourceChannelId: "ch-fm",
-      sourceUrl: "https://discord.com/channels/1/ch-fm/p1",
+      origin: "chief",
+      sourceChannelId: "ch-mc",
+      sourceUrl: "https://discord.com/channels/1/ch-mc/p1",
       text: "First part of a long multi-message prompt",
     });
     expect(store.setSummary("p1", "First part summary", "First part of a long multi-message prompt")).toBe(true);
@@ -368,9 +368,9 @@ describe("OwnerPromptsStore deduplication, destinations, and rendering", () => {
       id: "p2",
       aliases: ["p2", "p2-orig"],
       at: BASE_AT + 1000,
-      origin: "firstmate",
-      sourceChannelId: "ch-fm",
-      sourceUrl: "https://discord.com/channels/1/ch-fm/p2",
+      origin: "chief",
+      sourceChannelId: "ch-mc",
+      sourceUrl: "https://discord.com/channels/1/ch-mc/p2",
       text: "Second part of a long multi-message prompt",
       voice: true,
     });
@@ -401,9 +401,9 @@ describe("OwnerPromptsStore deduplication, destinations, and rendering", () => {
     store.record({
       id: "p3-priv",
       at: BASE_AT + 2000,
-      origin: "firstmate",
-      sourceChannelId: "ch-fm",
-      sourceUrl: "https://discord.com/channels/1/ch-fm/p3",
+      origin: "chief",
+      sourceChannelId: "ch-mc",
+      sourceUrl: "https://discord.com/channels/1/ch-mc/p3",
       text: "close it",
       forcePrivate: true,
     });
@@ -430,13 +430,13 @@ describe("OwnerPromptsStore deduplication, destinations, and rendering", () => {
   });
 
   test("normalizes promptsPageUrl, validates promptJumpUrl strictly, and formats origin emojis cleanly", () => {
-    expect(promptsPageUrl("https://host/reports/firstmate/")).toBe("https://host/reports/firstmate/prompts.html");
-    expect(promptsPageUrl("https://host/reports/firstmate")).toBe("https://host/reports/firstmate/prompts.html");
+    expect(promptsPageUrl("https://host/reports/chief/")).toBe("https://host/reports/chief/prompts.html");
+    expect(promptsPageUrl("https://host/reports/chief")).toBe("https://host/reports/chief/prompts.html");
     expect(promptsPageUrl("")).toBe("");
     expect(formatLastPromptsLine([], { dash: DASH })).toBe("");
     expect(promptRowEmoji({ origin: "auth-drops" })).toBe("🔐");
     expect(promptRowEmoji({ origin: "dm" })).toBe("✉️");
-    expect(promptRowEmoji({ origin: "firstmate", stack: "meta-dev" }, () => "🛠️")).toBe("🛠️");
+    expect(promptRowEmoji({ origin: "chief", stack: "meta-dev" }, () => "🛠️")).toBe("🛠️");
 
     // Invalid destUrl falls back to valid movedUrl; all-invalid returns "".
     expect(
@@ -475,9 +475,9 @@ describe("OwnerPromptsStore persistence, torn-line replay, compaction, and seedi
         store1.record({
           id: `msg-${i}`,
           at: BASE_AT + i * 1000,
-          origin: "firstmate",
-          sourceChannelId: "ch-fm",
-          sourceUrl: `https://discord.com/channels/1/ch-fm/msg-${i}`,
+          origin: "chief",
+          sourceChannelId: "ch-mc",
+          sourceUrl: `https://discord.com/channels/1/ch-mc/msg-${i}`,
           text: `Prompt number ${i} with enough words to summarize`,
         });
         store1.setSummary(`msg-${i}`, `Summary ${i}`);
@@ -514,9 +514,9 @@ describe("OwnerPromptsStore persistence, torn-line replay, compaction, and seedi
           id: `c-${idx % 12}`,
           aliases: [`c-${idx % 12}`],
           at: BASE_AT + idx * 100,
-          origin: "firstmate",
-          sourceChannelId: "ch-fm",
-          sourceUrl: `https://discord.com/channels/1/ch-fm/c-${idx % 12}`,
+          origin: "chief",
+          sourceChannelId: "ch-mc",
+          sourceUrl: `https://discord.com/channels/1/ch-mc/c-${idx % 12}`,
           text: `update ${idx}`,
           title: `update ${idx}`,
         } satisfies OwnerPromptEntry),
@@ -533,15 +533,15 @@ describe("OwnerPromptsStore persistence, torn-line replay, compaction, and seedi
     }
   });
 
-  test("seedFromFmCleaner imports deleted historical rows through privacy/redaction and is no-op when non-empty", () => {
+  test("seedFromMcCleaner imports deleted historical rows through privacy/redaction and is no-op when non-empty", () => {
     const store = new OwnerPromptsStore();
-    const fmEntries: FmEntry[] = [
+    const mcEntries: McEntry[] = [
       {
         v: 1,
         id: "old-1",
         kind: "owner-routed",
         state: "deleted",
-        channelId: "ch-fm",
+        channelId: "ch-mc",
         at: BASE_AT - 5000,
         stack: "meta-dev",
         title: "Fix master queue rows",
@@ -554,7 +554,7 @@ describe("OwnerPromptsStore persistence, torn-line replay, compaction, and seedi
         id: "old-priv",
         kind: "owner-routed",
         state: "deleted",
-        channelId: "ch-fm",
+        channelId: "ch-mc",
         at: BASE_AT - 4000,
         stack: "trading",
         title: `buy $50000 calls on ${FAKE_BROKER_ACCT}`,
@@ -566,7 +566,7 @@ describe("OwnerPromptsStore persistence, torn-line replay, compaction, and seedi
         id: "old-priv-sum",
         kind: "owner-local",
         state: "deleted",
-        channelId: "ch-fm",
+        channelId: "ch-mc",
         at: BASE_AT - 3500,
         title: "check status",
         summary: `${FAKE_BROKER_ACCT} balance check`,
@@ -576,12 +576,12 @@ describe("OwnerPromptsStore persistence, torn-line replay, compaction, and seedi
         id: "sys-1",
         kind: "system-note",
         state: "deleted",
-        channelId: "ch-fm",
+        channelId: "ch-mc",
         at: BASE_AT - 3000,
         title: "should be ignored",
       },
     ];
-    const seeded = store.seedFromFmCleaner(fmEntries, (ch, id) => `https://discord.com/channels/1/${ch}/${id}`);
+    const seeded = store.seedFromMcCleaner(mcEntries, (ch, id) => `https://discord.com/channels/1/${ch}/${id}`);
     expect(seeded).toBe(3);
     expect(store.get("copy-old-1")?.id).toBe("old-1");
     expect(store.get("old-priv")?.private).toBe(true);
@@ -591,7 +591,7 @@ describe("OwnerPromptsStore persistence, torn-line replay, compaction, and seedi
     expect(store.get("sys-1")).toBeUndefined();
 
     // Second call is a no-op because store is non-empty.
-    expect(store.seedFromFmCleaner(fmEntries, (ch, id) => `https://discord.com/channels/1/${ch}/${id}`)).toBe(0);
+    expect(store.seedFromMcCleaner(mcEntries, (ch, id) => `https://discord.com/channels/1/${ch}/${id}`)).toBe(0);
   });
 });
 
@@ -605,9 +605,9 @@ describe("MasterQueueBoard refreshes immediately when owner prompts change", () 
       prompts.record({
         id: "m1",
         at: BASE_AT,
-        origin: "firstmate",
-        sourceChannelId: "ch-fm",
-        sourceUrl: "https://discord.com/channels/1/ch-fm/m1",
+        origin: "chief",
+        sourceChannelId: "ch-mc",
+        sourceUrl: "https://discord.com/channels/1/ch-mc/m1",
         text: "First prompt",
       });
 
@@ -661,7 +661,7 @@ describe("MasterQueueBoard refreshes immediately when owner prompts change", () 
         at: BASE_AT + 5_000,
         origin: "forwarded",
         sourceChannelId: "ch-mq",
-        sourceUrl: "https://discord.com/channels/1/ch-fm/m2",
+        sourceUrl: "https://discord.com/channels/1/ch-mc/m2",
         text: "Second prompt from master queue",
       });
       await board.refresh(false);

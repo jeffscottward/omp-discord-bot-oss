@@ -9,18 +9,18 @@ import { classifySet, GATE_LABEL } from "../../src/ask/decider.ts";
 
 // Card gate-menu-auto-approve (owner 2026-12-23): a card gate with no real choice is approved, every other gate asks.
 const ROOT = join(import.meta.dir, "../..");
-/** The question exactly as fm-autoclear R20 posts it (kit/bin/fm-autoclear r20 + scripts/fm_decisions.py ask_text). */
+/** The question exactly as mc-autoclear R20 posts it (kit/bin/mc-autoclear r20 + scripts/mc_decisions.py ask_text). */
 function r20(note: string, risk = "paid-cost"): AskQuestion[] {
   const py = `
 import importlib.machinery, importlib.util, json, sys
 sys.path[:0] = ["kit/bin", "scripts"]
-l = importlib.machinery.SourceFileLoader("ac", "kit/bin/fm-autoclear")
+l = importlib.machinery.SourceFileLoader("ac", "kit/bin/mc-autoclear")
 m = importlib.util.module_from_spec(importlib.util.spec_from_loader("ac", l)); l.exec_module(m)
-import fm_decisions
+import mc_decisions
 it = json.loads(sys.argv[1])
 _, note, bullets, head, menu = m.r20(it, [])[0][1]
 menu = json.loads(menu)
-print(fm_decisions.ask_text(it["id"], json.loads(bullets), it["t"], head=head, options=menu["options"], gate=menu["gate"], card_gate=bool(menu.get("approve"))))`;
+print(mc_decisions.ask_text(it["id"], json.loads(bullets), it["t"], head=head, options=menu["options"], gate=menu["gate"], card_gate=bool(menu.get("approve"))))`;
   const r = Bun.spawnSync(["python3", "-c", py, JSON.stringify({ id: "job-host.v2", t: "Move the job host", s: "backlog", risk, n: note })], { cwd: ROOT });
   const { questions, error } = extractAsk(r.stdout.toString());
   if (!questions) throw new Error(error ?? r.stderr.toString());
@@ -59,16 +59,16 @@ describe("card gate with no real choice", () => {
     expect(cardGateOf([q], undefined, () => null)).toEqual({});
   });
 
-  test("scripts/fm_gates.py reads the same trading words", () => {
+  test("scripts/mc_gates.py reads the same trading words", () => {
     const words = ["Kill-Switch off", "killSwitch", "IBKillSwitch off", "APIKey", "risk_settings", "max_daily_loss", "ﬁx the ORDERS", "in order to publish", "Sort order", "Keep AWS", "engine deploy", "Set DRY_RUN to false", "VaR limit", "Resume Vertex", "go-live", "Move the host"];
-    const py = `import json, sys; sys.path.insert(0, "scripts"); import fm_gates as g
+    const py = `import json, sys; sys.path.insert(0, "scripts"); import mc_gates as g
 print(json.dumps([[g.plain_words(w), bool(g._trading_words()[1].search(g.plain_words(w)))] for w in json.loads(sys.argv[1])]))`;
     const r = Bun.spawnSync(["python3", "-c", py, JSON.stringify(words)], { cwd: ROOT });
     expect(JSON.parse(r.stdout.toString())).toEqual(words.map((w) => [plainWords(w), TRADING_CONTROL.test(plainWords(w))]));
   });
 
-  test("the option names each approvable gate as scripts/fm_gates.py does", () => {
-    const r = Bun.spawnSync(["python3", "-c", `import json, sys; sys.path.insert(0, "scripts"); import fm_gates as g; print(json.dumps(g.GATE_LABEL))`], { cwd: ROOT });
+  test("the option names each approvable gate as scripts/mc_gates.py does", () => {
+    const r = Bun.spawnSync(["python3", "-c", `import json, sys; sys.path.insert(0, "scripts"); import mc_gates as g; print(json.dumps(g.GATE_LABEL))`], { cwd: ROOT });
     expect(JSON.parse(r.stdout.toString())).toMatchObject(APPROVABLE_GATES);
     expect(GATE_LABEL).toMatchObject(APPROVABLE_GATES);
   });
@@ -137,10 +137,10 @@ print(json.dumps([[g.plain_words(w), bool(g._trading_words()[1].search(g.plain_w
     const refused = () => {
       const py = `import importlib.machinery, importlib.util, json, sys
 sys.path[:0] = ["kit/bin", "scripts"]
-l = importlib.machinery.SourceFileLoader("ac", "kit/bin/fm-autoclear")
+l = importlib.machinery.SourceFileLoader("ac", "kit/bin/mc-autoclear")
 m = importlib.util.module_from_spec(importlib.util.spec_from_loader("ac", l)); l.exec_module(m)
 print(m._refused(json.loads(sys.argv[1])))`;
-      return Bun.spawnSync(["python3", "-c", py, JSON.stringify(it)], { cwd: ROOT, env: { ...process.env, OMP_BOT_STATE_DIR: dir, FM_BOT_STATE_DIR: dir } }).stdout.toString().trim();
+      return Bun.spawnSync(["python3", "-c", py, JSON.stringify(it)], { cwd: ROOT, env: { ...process.env, OMP_BOT_STATE_DIR: dir, MC_BOT_STATE_DIR: dir } }).stdout.toString().trim();
     };
     expect(refused()).toBe("False");
     store.touch(["601"]);

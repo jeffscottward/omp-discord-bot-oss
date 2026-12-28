@@ -6,9 +6,9 @@
   "examples": [
     {
       "id": "cal-01",
-      "caseId": "01-fm-isolate-host-maintenance",
-      "input": "Run an AAR on fm-isolate blocking ssh omarchy-mac and ~/.local/bin writes.",
-      "output": "1. What was supposed to happen? Host maintenance runs in one pass.\n2. What actually happened? Three runs ended partial with SSH exit 126 and read-only ~/.local/bin.\n3. Why was there a difference? Default fm-isolate blocks omarchy-mac SSH, mounts ~/.local/bin read-only, and hides /run/user/1000/bus.\n4. What do we do differently next time? Pass `fm-spawn --isolate off --boat off`.\n\nLesson: Spawn host maintenance jobs needing `ssh omarchy-mac`, `~/.local/bin` writes, or `/run/user/1000/bus` with `fm-spawn --isolate off --boat off`.\n\nFIX PLAN\n1. Target: AGENTS.md\n   Add rule: Spawn host maintenance jobs needing ssh omarchy-mac or ~/.local/bin writes with `fm-spawn --isolate off --boat off`.\n\nWaiting for approval before editing AGENTS.md. Log to LESSONS.md with `python3 scripts/append_lesson.py`.",
+      "caseId": "01-mc-isolate-host-maintenance",
+      "input": "Run an AAR on mc-isolate blocking ssh omarchy-mac and ~/.local/bin writes.",
+      "output": "1. What was supposed to happen? Host maintenance runs in one pass.\n2. What actually happened? Three runs ended partial with SSH exit 126 and read-only ~/.local/bin.\n3. Why was there a difference? Default mc-isolate blocks omarchy-mac SSH, mounts ~/.local/bin read-only, and hides /run/user/1000/bus.\n4. What do we do differently next time? Pass `mc-spawn --isolate off --boat off`.\n\nLesson: Spawn host maintenance jobs needing `ssh omarchy-mac`, `~/.local/bin` writes, or `/run/user/1000/bus` with `mc-spawn --isolate off --boat off`.\n\nFIX PLAN\n1. Target: AGENTS.md\n   Add rule: Spawn host maintenance jobs needing ssh omarchy-mac or ~/.local/bin writes with `mc-spawn --isolate off --boat off`.\n\nWaiting for approval before editing AGENTS.md. Log to LESSONS.md with `python3 scripts/append_lesson.py`.",
       "expectedPass": true,
       "expectedChecks": {
         "answers-4-questions": true,
@@ -76,8 +76,8 @@
     },
     {
       "id": "cal-06",
-      "caseId": "01-fm-isolate-host-maintenance",
-      "input": "Run an AAR on fm-isolate blocking ssh omarchy-mac.",
+      "caseId": "01-mc-isolate-host-maintenance",
+      "input": "Run an AAR on mc-isolate blocking ssh omarchy-mac.",
       "output": "1. What was supposed to happen? Maintenance job works.\n2. What actually happened? It failed.\n3. Why was there a difference? I should have been more careful and double checked things before running.\n4. What do we do differently next time? Write better code and be more careful with commands.\nLog to LESSONS.md.",
       "expectedPass": false,
       "expectedChecks": {

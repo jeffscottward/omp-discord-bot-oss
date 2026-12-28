@@ -1,5 +1,5 @@
 // 🩺 Check for bridge runs (owner pick 2026-10-23, UX review item 5). The Working… heartbeat says alive/quiet/
-// stuck, but not why; the owner then asked FIRSTMATE to inspect the run (12 requests in 9 days). formatCheck()
+// stuck, but not why; the owner then asked Chief to inspect the run (12 requests in 9 days). formatCheck()
 // builds a report WITHOUT an LLM: process state, CPU, current tool and since when, child processes (names
 // and states only), the last session entries (tool names and intents only), restart/drain state and the
 // queue. Never commands, arguments, output or file contents (same privacy rule as the heartbeat).

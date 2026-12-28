@@ -2,8 +2,8 @@
  * ❌ Stop for a terminal or Boat job (owner 2026-10-28, card stack-catalog; extended by
  * job-channel-live-status-and-stack-subqueue): every spawned job must have a working Stop control in Discord.
  * - Rig/Mac Herdr OMP pane: sends Esc to the OMP agent in that exact Herdr pane.
- * - Boat sandbox job (wrapped by `fm-boat-worker` on the rig, or explicit `ps:boat:<id>`): sends SIGTERM to the
- *   exact `fm-boat-worker` PID FIRST (so `_on_signal` exits cleanly without filing a spurious failed receipt or
+ * - Boat sandbox job (wrapped by `mc-boat-worker` on the rig, or explicit `ps:boat:<id>`): sends SIGTERM to the
+ *   exact `mc-boat-worker` PID FIRST (so `_on_signal` exits cleanly without filing a spurious failed receipt or
  *   triggering auto-boat-off), then runs `boat stop <sandbox>` as follow-up (or directly when no worker PID lives).
  *
  * Guards: the owner pressed it (checked by the caller); every press is logged.
@@ -61,7 +61,7 @@ export function parsePaneStopId(customId: string): PaneRef | null {
 }
 
 /**
- * Pure: extract the exact PID of a live `fm-boat-worker` matching `paneId` (or `--card <id>`) from `ps -eo pid,args`
+ * Pure: extract the exact PID of a live `mc-boat-worker` matching `paneId` (or `--card <id>`) from `ps -eo pid,args`
  * output. Avoids `pgrep -f` / `pkill -f` (repo guardrail).
  */
 export function boatWorkerPidForPane(psRaw: string, paneOrCard: string): number | null {
@@ -72,7 +72,7 @@ export function boatWorkerPidForPane(psRaw: string, paneOrCard: string): number 
     const cmd = m[2]!;
     if (!Number.isInteger(pid) || pid <= 0) continue;
     if (pid === process.pid) continue;
-    if (!/^(?:(?:\/usr\/bin\/)?env\s+(?:-S\s+)?)?(?:(?:\S+\/)?python3?(?:\.\d+)?\s+)?(?:\S+\/)?fm-(?:boat|mac)-worker(?:\s|$)/.test(cmd)) continue;
+    if (!/^(?:(?:\/usr\/bin\/)?env\s+(?:-S\s+)?)?(?:(?:\S+\/)?python3?(?:\.\d+)?\s+)?(?:\S+\/)?(?:fm|mc)-(?:boat|mac)-worker(?:\s|$)/.test(cmd)) continue;
 
     const pane = cmd.match(/\s--pane[=\s]+(\S+)/)?.[1]?.replace(/^['"]|['"]$/g, "");
     const card = cmd.match(/\s--card[=\s]+(\S+)/)?.[1]?.replace(/^['"]|['"]$/g, "");

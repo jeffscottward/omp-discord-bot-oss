@@ -36,7 +36,7 @@ export interface ForwardTargetChannel {
 export interface MasterQueueForwardConfig {
   masterQueueChannelId?: string;
   sourceChannelIds?: readonly string[];
-  firstmateChannelId: string;
+  chiefChannelId: string;
   ownerId: string;
 }
 
@@ -52,14 +52,14 @@ export interface ForwardedPromptEvent {
 }
 
 export interface MasterQueueForwardDeps {
-  getFirstmateChannel: () => Promise<ForwardTargetChannel | null>;
+  getChiefChannel: () => Promise<ForwardTargetChannel | null>;
   isVoice: (a: ForwardAttachment) => boolean;
   transcribe: (url: string) => Promise<string>;
   isIbkrInstruction?: (text: string) => boolean;
   onIbkrYield?: (text: string) => Promise<unknown> | void;
   onForwarded?: (ev: ForwardedPromptEvent) => Promise<unknown> | void;
   resolveTagReply?: (text: string) => string | undefined;
-  routeToFirstmate: (
+  routeToChief: (
     movedMsg: ForwardTargetMessage,
     input: {
       authorId: string;
@@ -76,24 +76,24 @@ export interface MasterQueueForwardResult {
   handled: boolean;
   movedMessageId?: string;
   deletedOriginal?: boolean;
-  routed?: "tag" | "firstmate" | "none";
+  routed?: "tag" | "chief" | "none";
   error?: string;
 }
 
 const DISCORD_MAX_LEN = 1990;
 
 /**
- * Resolves all valid, non-empty source channel IDs distinct from FIRSTMATE.
+ * Resolves all valid, non-empty source channel IDs distinct from Chief.
  */
 export function resolveForwardSourceChannelIds(cfg: MasterQueueForwardConfig): string[] {
-  if (!cfg.firstmateChannelId) return [];
+  if (!cfg.chiefChannelId) return [];
   const raw = [
     ...(cfg.masterQueueChannelId ? [cfg.masterQueueChannelId] : []),
     ...(cfg.sourceChannelIds ?? []),
   ];
   const out: string[] = [];
   for (const id of raw) {
-    if (!id || id === cfg.firstmateChannelId) continue;
+    if (!id || id === cfg.chiefChannelId) continue;
     if (!out.includes(id)) out.push(id);
   }
   return out;
@@ -102,14 +102,14 @@ export function resolveForwardSourceChannelIds(cfg: MasterQueueForwardConfig): s
 /**
  * Pure guard: returns true ONLY for genuine owner messages in one of the
  * configured forward source channels (e.g. 📋-master-queue, ✅-finished-jobs,
- * 📊-usage) when distinct from FIRSTMATE.
+ * 📊-usage) when distinct from Chief.
  */
 export function shouldForwardMasterQueueMessage(
   msg: Pick<ForwardSourceMessage, "channelId" | "author" | "webhookId">,
   cfg: MasterQueueForwardConfig,
 ): boolean {
-  if (!cfg.firstmateChannelId || !msg.channelId) return false;
-  if (msg.channelId === cfg.firstmateChannelId) return false;
+  if (!cfg.chiefChannelId || !msg.channelId) return false;
+  if (msg.channelId === cfg.chiefChannelId) return false;
   if (!resolveForwardSourceChannelIds(cfg).includes(msg.channelId)) return false;
   if (msg.author.bot || Boolean(msg.webhookId)) return false;
   if (msg.author.id !== cfg.ownerId) return false;
@@ -117,7 +117,7 @@ export function shouldForwardMasterQueueMessage(
 }
 
 /**
- * Formats the reposted message content for FIRSTMATE, preserving the owner's
+ * Formats the reposted message content for Chief, preserving the owner's
  * exact text and splitting cleanly if it exceeds Discord's character limit.
  */
 export function formatMovedMessageParts(
@@ -145,8 +145,8 @@ export function formatMovedMessageParts(
 
 /**
  * Moves an accidental owner message from the dedicated Master Queue channel
- * into FIRSTMATE, deletes the original ONLY after repost succeeds, and feeds
- * the moved message into the normal FIRSTMATE handling/routing pipeline.
+ * into Chief, deletes the original ONLY after repost succeeds, and feeds
+ * the moved message into the normal Chief handling/routing pipeline.
  */
 export async function forwardMasterQueueMessage(
   msg: ForwardSourceMessage,
@@ -178,18 +178,18 @@ export async function forwardMasterQueueMessage(
       ? `${rawText}\n🎙️ ${spoken}`
       : rawText || (spoken ? `🎙️ ${spoken}` : "");
 
-  const fm = await deps.getFirstmateChannel().catch((e: Error) => {
+  const mc = await deps.getChiefChannel().catch((e: Error) => {
     deps.log(`master-queue-forward: fetch Chief failed: ${e.message}`);
     return null;
   });
-  if (!fm) {
+  if (!mc) {
     await msg
       .reply({
         content: "⚠️ Could not move your message to #chief (channel unreachable). Your original message was kept here.",
         allowedMentions: { parse: [] },
       })
       .catch(() => undefined);
-    return { handled: true, deletedOriginal: false, routed: "none", error: "firstmate_unreachable" };
+    return { handled: true, deletedOriginal: false, routed: "none", error: "chief_unreachable" };
   }
 
   const files = msg.attachments.map((a) => ({ attachment: a.url, name: a.name }));
@@ -197,13 +197,13 @@ export async function forwardMasterQueueMessage(
 
   let movedMsg: ForwardTargetMessage;
   try {
-    movedMsg = await fm.send({
+    movedMsg = await mc.send({
       content: parts[0]!,
       ...(files.length > 0 ? { files } : {}),
       allowedMentions: { parse: [] },
     });
     for (let i = 1; i < parts.length; i++) {
-      await fm.send({ content: parts[i]!, allowedMentions: { parse: [] } });
+      await mc.send({ content: parts[i]!, allowedMentions: { parse: [] } });
     }
   } catch (e) {
     const errMsg = (e as Error).message;
@@ -279,7 +279,7 @@ export async function forwardMasterQueueMessage(
   }
 
   try {
-    await deps.routeToFirstmate(movedMsg, {
+    await deps.routeToChief(movedMsg, {
       authorId: msg.author.id,
       text: combinedText,
       attachments: repostedNonVoice,
@@ -298,5 +298,5 @@ export async function forwardMasterQueueMessage(
     return { handled: true, movedMessageId: movedMsg.id, deletedOriginal, routed: "none", error: errMsg };
   }
 
-  return { handled: true, movedMessageId: movedMsg.id, deletedOriginal, routed: "firstmate" };
+  return { handled: true, movedMessageId: movedMsg.id, deletedOriginal, routed: "chief" };
 }

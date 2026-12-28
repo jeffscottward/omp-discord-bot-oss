@@ -14,7 +14,7 @@ test("percent from the last assistant usage of a fixture session", () => {
   const c = ctxOfFile(f, win)!;
   expect(c.used).toBe(826_516);
   expect(c.pct).toBe(83);
-  expect(ctxLine("FIRSTMATE", c)).toBe("⚠️ FIRSTMATE context: 83% (827k / 1M) · compacts at 85%");
+  expect(ctxLine("Chief", c)).toBe("⚠️ Chief context: 83% (827k / 1M) · compacts at 85%");
   expect(ctxSuffix(c)).toBe(" · ctx 83% ⚠️");
   expect(ctxSuffix({ ...c, pct: 40 })).toBe(" · ctx 40%");
   expect(ctxSuffix(undefined)).toBe("");

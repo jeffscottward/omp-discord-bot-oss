@@ -1,4 +1,4 @@
-// Card egm-visuals-gate: shared cases (same file as scripts/test_fm_flow.py) + /post route.
+// Card egm-visuals-gate: shared cases (same file as scripts/test_mc_flow.py) + /post route.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

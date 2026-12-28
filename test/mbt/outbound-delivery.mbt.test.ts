@@ -6,7 +6,7 @@ import {
 import { runMbtSuite } from "./mbt-harness.ts";
 
 describe("MBT: outboundDeliveryMachine", () => {
-  test("exhaustively verifies redaction, media, multi-chunk split, 429 retry, fm-guard chrome, and temp cleanup", () => {
+  test("exhaustively verifies redaction, media, multi-chunk split, 429 retry, mc-guard chrome, and temp cleanup", () => {
     const commonEvents: OutboundDeliveryEvent[] = [
       { type: "REDACTED" },
       { type: "MEDIA_READY", mediaAttachments: 2 },
@@ -17,7 +17,7 @@ describe("MBT: outboundDeliveryMachine", () => {
       { type: "BACKOFF_ELAPSED" },
       { type: "RATE_LIMIT_EXHAUSTED", error: "429-exhausted" },
       { type: "SEND_OK" },
-      { type: "APPLY_FIRSTMATE_CHROME" },
+      { type: "APPLY_CHIEF_CHROME" },
       { type: "APPLY_EDIT_IN_PLACE" },
       { type: "APPLY_STANDARD_CHROME" },
       { type: "CHROME_DONE" },
@@ -31,13 +31,13 @@ describe("MBT: outboundDeliveryMachine", () => {
       minEdgeCoverage: 0.95,
       scenarios: [
         {
-          name: "firstmate-protected-channel",
+          name: "chief-protected-channel",
           events: [
             {
               type: "BEGIN_DELIVERY",
-              deliveryId: "del-fm",
-              channelId: "ch-fm",
-              inFirstmate: true,
+              deliveryId: "del-mc",
+              channelId: "ch-mc",
+              inChief: true,
             },
             ...commonEvents,
           ],
@@ -47,19 +47,19 @@ describe("MBT: outboundDeliveryMachine", () => {
               sc: s.context.sentChunks,
               rl: s.context.rateLimitRetries,
               err: s.context.error !== null,
-              fm: s.context.inFirstmate,
+              mc: s.context.inChief,
             }),
           limit: 2500,
           maxSimplePaths: 250,
         },
         {
-          name: "standard-non-firstmate-channel",
+          name: "standard-non-chief-channel",
           events: [
             {
               type: "BEGIN_DELIVERY",
               deliveryId: "del-std",
               channelId: "ch-work",
-              inFirstmate: false,
+              inChief: false,
             },
             ...commonEvents,
           ],
@@ -69,7 +69,7 @@ describe("MBT: outboundDeliveryMachine", () => {
               sc: s.context.sentChunks,
               rl: s.context.rateLimitRetries,
               err: s.context.error !== null,
-              fm: s.context.inFirstmate,
+              mc: s.context.inChief,
             }),
           limit: 2500,
           maxSimplePaths: 250,
@@ -77,7 +77,7 @@ describe("MBT: outboundDeliveryMachine", () => {
       ],
       assertState: {
         "finalizingWorkingChrome.editInPlaceStripButtons": (snap) => {
-          expect(snap.context.inFirstmate).toBe(true);
+          expect(snap.context.inChief).toBe(true);
           expect(snap.context.chromeFinalizedMode).toBe(
             "editInPlaceStripButtons",
           );
@@ -88,7 +88,7 @@ describe("MBT: outboundDeliveryMachine", () => {
           );
         },
         "finalizingWorkingChrome.deleteWorkingNotice": (snap) => {
-          expect(snap.context.inFirstmate).toBe(false);
+          expect(snap.context.inChief).toBe(false);
           expect(snap.context.chromeFinalizedMode).toBe("deleteWorkingNotice");
         },
         delivered: (snap) => {
@@ -102,8 +102,8 @@ describe("MBT: outboundDeliveryMachine", () => {
         },
       },
       assertInvariants: (snap) => {
-        // fm-guard invariant: FIRSTMATE channels NEVER delete working notices
-        if (snap.context.inFirstmate) {
+        // mc-guard invariant: Chief channels NEVER delete working notices
+        if (snap.context.inChief) {
           expect(snap.context.chromeFinalizedMode).not.toBe(
             "deleteWorkingNotice",
           );

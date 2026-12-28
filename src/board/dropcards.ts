@@ -9,7 +9,7 @@ export const DROP_RECEIVED_NOTE = "🔐 key received";
 export const DROP_EXPIRED_NOTE = "🔐 drop expired; re-ask if still needed";
 const OWNER_STATES = new Set(["waiting", "open", "blocked"]);
 
-/** The fm argv lists to run for one drop outcome (pure; order matters: partial first, fm refuses waiting without q). */
+/** The mc argv lists to run for one drop outcome (pure; order matters: partial first, mc refuses waiting without q). */
 export function dropCardCommands(cards: Card[], dropMessageId: string, outcome: "received" | "expired"): string[][] {
   const note = outcome === "received" ? DROP_RECEIVED_NOTE : DROP_EXPIRED_NOTE;
   const out: string[][] = [];

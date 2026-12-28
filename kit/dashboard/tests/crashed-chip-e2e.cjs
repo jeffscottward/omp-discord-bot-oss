@@ -11,7 +11,7 @@ const ok = (name, cond, info) => { results.push({name, pass: !!cond, info}); };
   const b = await puppeteer.launch({
     executablePath: lib.chrome(),
     headless: "new",
-    userDataDir: lib.runTmp("fm-crash-e2e-") + "/prof",
+    userDataDir: lib.runTmp("mc-crash-e2e-") + "/prof",
     args: ["--no-first-run", "--no-default-browser-check"],
   });
   try {

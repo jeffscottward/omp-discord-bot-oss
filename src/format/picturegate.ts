@@ -1,8 +1,8 @@
 // Card egm-visuals-gate (owner rule 2026-11-14; design docs/designs/egm-visuals-gate.md): a job message that names
 // an EGM document (rule R1) must carry a picture (R2): an image file the bot uploads (PNG, JPEG, GIF, WebP magic
 // bytes) or a ```mermaid / ```flow / ```chart block that findCharts parses. /post refuses a miss (src/http.ts);
-// the mirror posts a note and sends the job a picture bounce (src/main.ts). scripts/fm_flow.py holds the same
-// rules for `fm receipt`. The checker fails open: an error is logged and counted, the message goes through.
+// the mirror posts a note and sends the job a picture bounce (src/main.ts). scripts/mc_flow.py holds the same
+// rules for `mc receipt`. The checker fails open: an error is logged and counted, the message goes through.
 import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";

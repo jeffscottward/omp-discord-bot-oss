@@ -147,10 +147,10 @@ export function validateSkillFrontmatter(
   skillMarkdown: string,
   expectedName?: string,
 ): { ok: boolean; name?: string; description?: string; error?: string } {
-  const fm = parseFrontmatter(skillMarkdown);
-  if (!fm) return { ok: false, error: "SKILL.md is missing YAML frontmatter (--- ... ---)." };
-  const name = typeof fm.fields.name === "string" ? fm.fields.name.trim() : "";
-  const description = typeof fm.fields.description === "string" ? fm.fields.description.trim() : "";
+  const mc = parseFrontmatter(skillMarkdown);
+  if (!mc) return { ok: false, error: "SKILL.md is missing YAML frontmatter (--- ... ---)." };
+  const name = typeof mc.fields.name === "string" ? mc.fields.name.trim() : "";
+  const description = typeof mc.fields.description === "string" ? mc.fields.description.trim() : "";
   if (!name) return { ok: false, error: "SKILL.md frontmatter is missing non-empty `name`." };
   if (!description) return { ok: false, error: "SKILL.md frontmatter is missing non-empty `description`." };
   if (expectedName && name !== expectedName) {
@@ -202,16 +202,16 @@ function loadCasesSplit(suiteDir: string, rootReal: string, split: CaseSplit): E
     const input = readFileSync(inputPath, "utf8");
     const great = readFileSync(greatPath, "utf8");
     const notes = readFileSync(notesPath, "utf8");
-    const fm = parseFrontmatter(notes);
-    const rawDiff = typeof fm?.fields.difficulty === "string" ? fm.fields.difficulty.trim().toLowerCase() : "";
+    const mc = parseFrontmatter(notes);
+    const rawDiff = typeof mc?.fields.difficulty === "string" ? mc.fields.difficulty.trim().toLowerCase() : "";
     const difficulty: CaseDifficulty = rawDiff === "hard" ? "hard" : "standard";
-    const rawTags = fm?.fields.tags;
+    const rawTags = mc?.fields.tags;
     const tags = Array.isArray(rawTags)
       ? rawTags.map((t) => t.trim()).filter(Boolean)
       : typeof rawTags === "string" && rawTags.trim()
         ? rawTags.split(",").map((t) => t.trim()).filter(Boolean)
         : [];
-    const provenance = typeof fm?.fields.provenance === "string" ? fm.fields.provenance.trim() : "";
+    const provenance = typeof mc?.fields.provenance === "string" ? mc.fields.provenance.trim() : "";
 
     out.push({ id: entry.name, split, difficulty, tags, provenance, input, great, notes });
   }
@@ -284,8 +284,8 @@ export function validateEvalSuite(
         if (!existsSync(resolved)) {
           err("config.json", `Target skillPath does not exist: ${resolved}`);
         } else {
-          const fmCheck = validateSkillFrontmatter(readFileSync(resolved, "utf8"));
-          if (!fmCheck.ok) err("config.json", `Target SKILL.md invalid: ${fmCheck.error}`);
+          const mcCheck = validateSkillFrontmatter(readFileSync(resolved, "utf8"));
+          if (!mcCheck.ok) err("config.json", `Target SKILL.md invalid: ${mcCheck.error}`);
         }
       }
     } catch (e) {
@@ -362,8 +362,8 @@ export function validateEvalSuite(
     }
   }
   for (const c of [...suite.cases, ...suite.heldback]) {
-    const fm = parseFrontmatter(c.notes);
-    const rawDiff = typeof fm?.fields.difficulty === "string" ? fm.fields.difficulty.trim().toLowerCase() : "";
+    const mc = parseFrontmatter(c.notes);
+    const rawDiff = typeof mc?.fields.difficulty === "string" ? mc.fields.difficulty.trim().toLowerCase() : "";
     if (rawDiff !== "hard" && rawDiff !== "standard") {
       err(`${c.split}/${c.id}/notes.md`, 'notes.md frontmatter must declare "difficulty: hard" or "difficulty: standard".');
     }

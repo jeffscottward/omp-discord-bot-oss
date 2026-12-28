@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install config/sysctl/zz-omp-sandbox-pasta.conf into /etc/sysctl.d and apply only its key (card
 # rig-sandbox-upload-stall). Idempotent. Needs sudo. `--check` only reports the live value: exit 0 ok, 1 when it is
-# below the tcp_wmem maximum (same rule as fm_netns.notsent_lowat_warning), 2 when the values cannot be read.
+# below the tcp_wmem maximum (same rule as mc_netns.notsent_lowat_warning), 2 when the values cannot be read.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 src="$here/config/sysctl/zz-omp-sandbox-pasta.conf"

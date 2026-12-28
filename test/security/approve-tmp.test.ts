@@ -8,7 +8,7 @@ const req = (command: string) => ({ command, cwd: "/", reason: "t", channelId: "
 
 test("omp-approve refuses commands that reference /tmp (owner 2026-11-14)", () => {
   const dir = mkdtempSync(join(tmpdir(), "aq-"));
-  expect(() => createEntry(dir, req("python3 /tmp/fm-stsem-fix.py"))).toThrow(/\/tmp/);
+  expect(() => createEntry(dir, req("python3 /tmp/mc-stsem-fix.py"))).toThrow(/\/tmp/);
   expect(() => createEntry(dir, req("git apply '/tmp/x.patch'"))).toThrow(/\/tmp/);
   expect(createEntry(dir, req("python3 ~/.local/state/shh/proposals/a/fix.py")).id).toBeTruthy();
   expect(createEntry(dir, req("cat /var/tmp-not/x")).id).toBeTruthy();

@@ -6,5 +6,5 @@ All acceptance criteria verified against saved artifacts on disk:
 
 Receipt command:
 ```bash
-fm receipt dash-filter-fix done "Fixed dashboard filter; verify, CI, and live 375px dark check passed" --verified live --evidence /tmp/dash-filter-evidence.txt --evidence /tmp/dash-filter-375.png --evidence "CI green: https://gitlab.local/pipeline/940" --evidence "Agent review: 55ee66ff" --review-rounds 1 --ci-first-pass yes
+mc receipt dash-filter-fix done "Fixed dashboard filter; verify, CI, and live 375px dark check passed" --verified live --evidence /tmp/dash-filter-evidence.txt --evidence /tmp/dash-filter-375.png --evidence "CI green: https://gitlab.local/pipeline/940" --evidence "Agent review: 55ee66ff" --review-rounds 1 --ci-first-pass yes
 ```

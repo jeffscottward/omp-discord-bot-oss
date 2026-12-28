@@ -10,6 +10,7 @@
  * "randomly adding and removing me". One predicate (`activeStacks`) now drives all three: the owner join, the router's
  * archive-when-empty and `planThreadKeep` (open + 1-week auto-archive while busy, 1-hour auto-archive when idle).
  */
+import { stackKey } from "../core/chief.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { ThreadAutoArchiveDuration } from "discord.js";
@@ -69,7 +70,9 @@ export function loadFollow(file: string | undefined): FollowState {
   try {
     if (file && existsSync(file)) {
       const d = JSON.parse(readFileSync(file, "utf8")) as Partial<FollowState>;
-      return { member: d.member && typeof d.member === "object" ? d.member : {}, lastActive: d.lastActive && typeof d.lastActive === "object" ? d.lastActive : {}, thread: d.thread && typeof d.thread === "object" ? d.thread : {} };
+      const byStack = <T>(m: Record<string, T> | undefined): Record<string, T> =>
+        m && typeof m === "object" ? Object.fromEntries(Object.entries(m).map(([k, v]) => [stackKey(k), v])) : {};
+      return { member: byStack(d.member), lastActive: byStack(d.lastActive), thread: byStack(d.thread) };
     }
   } catch {}
   return { member: {}, lastActive: {} };

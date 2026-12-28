@@ -5,10 +5,10 @@ Discord server (also from a phone). The bot starts OMP runs, posts the answers, 
 channels, talks in a voice channel and keeps live boards of the work.
 
 This is a public copy of a personal setup. It holds no personal values: Discord IDs, host names and paths come
-from your config. Some features expect the same companion tools (Herdr, the FIRSTMATE tracker `fm`, Tailscale).
+from your config. Some features expect the same companion tools (Herdr, the Chief tracker `mc`, Tailscale).
 Those features stay off or show nothing when the tools are missing.
 
-- **Full harness overview (start here):** [docs/harness-overview.md](docs/harness-overview.md) — how OMP, this Discord bot, Herdr, the FIRSTMATE (`fm`) tracker, and remote/local workers fit together.
+- **Full harness overview (start here):** [docs/harness-overview.md](docs/harness-overview.md) — how OMP, this Discord bot, Herdr, the Chief (`mc`) tracker, and remote/local workers fit together.
 - **Sanitized operating rules & style templates:** [docs/AGENTS.example.md](docs/AGENTS.example.md) · [docs/taste.example.md](docs/taste.example.md) · [docs/voice.example.md](docs/voice.example.md)
 - **Companion repositories:** [omp-firstmate-dashboard](https://github.com/jeffscottward/omp-firstmate-dashboard) (read-only tracker web dashboard) · [herdr-mobile-relay](https://github.com/jeffscottward/herdr-mobile-relay) (phone approvals & monitoring for Herdr agents).
 - Setup, step by step: [docs/SETUP.md](docs/SETUP.md) (manual steps are marked). One command: `scripts/bootstrap.sh --dry-run`, then without `--dry-run`.
@@ -16,7 +16,7 @@ Those features stay off or show nothing when the tools are missing.
 - Internals (sandbox, approval broker, loopback API, voice details): [docs/REFERENCE.md](docs/REFERENCE.md).
 - Dashboard and tracker kit: [kit/README.md](kit/README.md). OMP slash commands: [docs/omp-commands.md](docs/omp-commands.md).
 
-![FIRSTMATE dashboard with the fake sample data (dark)](docs/screenshots/dashboard.png)
+![Chief dashboard with the fake sample data (dark)](docs/screenshots/dashboard.png)
 
 The screenshot shows only fake sample data.
 
@@ -25,11 +25,11 @@ The screenshot shows only fake sample data.
 | Part | What it does | Where |
 |---|---|---|
 | Bot (this repository) | Discord gateway, OMP runs, Herdr pane mirror, voice, master queue, ask menus, loopback API on `127.0.0.1:47821` | `src/`, `systemd/omp-discord-bot.service` |
-| `fm` tracker | Cards in one JSON file (`$FM_DIR/items.json`) plus worker receipts (`$FM_DIR/receipts/`). Agents call `fm set`, `fm field`, `fm beat`, `fm receipt`. Timers (`fm-autoclear`, `fm-prwatch`, `fm-tabwatch`) apply receipts and rules. | `kit/bin/` (Python 3) |
+| `mc` tracker | Cards in one JSON file (`$MC_DIR/items.json`) plus worker receipts (`$MC_DIR/receipts/`). Agents call `mc set`, `mc field`, `mc beat`, `mc receipt`. Timers (`mc-autoclear`, `mc-prwatch`, `mc-tabwatch`) apply receipts and rules. | `kit/bin/` (Python 3) |
 | Dashboard | Reads the same tracker files and shows cards, reports, running jobs and a blocker map. Read-only. | [omp-firstmate-dashboard](https://github.com/jeffscottward/omp-firstmate-dashboard) (TrailBase + Vike), or the static page in `kit/dashboard/web/` |
 | Phone access | `tailscale serve` publishes the loopback dashboard and report pages to your tailnet only | §8 in docs/SETUP.md |
 
-Data flow: Discord message → bot → OMP run (or a Herdr pane) → agent updates cards with `fm` → the bot boards and
+Data flow: Discord message → bot → OMP run (or a Herdr pane) → agent updates cards with `mc` → the bot boards and
 the dashboard read the tracker files → answers go back to Discord.
 
 ## Directory Structure
@@ -44,7 +44,7 @@ omp-discord-bot-oss/
 │   ├── sandbox-cli.ts          # Standalone CLI wrapper to probe bwrap sandbox confinement
 │   ├── ask/                    # Interactive `ask` menus, auto-decider, approvals, re-ask dedupe, safety gates
 │   ├── board/                  # Master queue board, finished-jobs feed, stack queues, needs-you, blockers
-│   ├── channels/               # Discord channel lifecycle, cleanup, declutter, FIRSTMATE guards & reactions
+│   ├── channels/               # Discord channel lifecycle, cleanup, declutter, Chief guards & reactions
 │   ├── core/                   # Effect runtime, turbo NDJSON logger, redactor, model resolver, session store
 │   ├── format/                 # Outbound formatting, tables, charts, links, mentions, visual gate
 │   ├── jobs/                   # Job queues, OMP execution, sessions, heartbeats, stalls, restarts
@@ -61,7 +61,7 @@ omp-discord-bot-oss/
 │   └── voice/                  # Owner-only Discord voice channel, Kokoro TTS, Whisper ASR, Opus/Ogg segmentation
 ├── evals/                      # Seeded deterministic and rubric skill-eval suites
 ├── gate/                       # Host-side password-gated approval broker & wrapped privileged CLIs
-├── kit/                        # Portable FIRSTMATE CLI (`kit/bin/fm*`) and web dashboard (`kit/dashboard/`)
+├── kit/                        # Portable Chief CLI (`kit/bin/mc*`) and web dashboard (`kit/dashboard/`)
 ├── scripts/                    # Live CLIs, autogrind/spawn/Boat workers, CI gates, and Python tests
 │   ├── bench/                  # Fast-router, warm-light, concurrency, and router-chart benchmarks/tools
 │   ├── ops/                    # Maintenance & operational helpers (janitor, declutter, archive HTML, repair)
@@ -89,7 +89,7 @@ Every tool and login that the full setup assumes. Optional items only switch off
 | Linux with systemd user units (`systemctl --user`, `loginctl enable-linger`) | Omarchy (Arch) | bot, timers, sandbox | yes |
 | Bun | 1.4.0 | runs the bot and tests | yes |
 | Node.js | 24 or newer | dashboard build, some scripts | for the dashboard |
-| Python | 3.11 or newer (3.14 tested), `uv` | `fm` kit, voice servers | yes |
+| Python | 3.11 or newer (3.14 tested), `uv` | `mc` kit, voice servers | yes |
 | git, curl, jq, bubblewrap (`bwrap`) | distro packages | basics, run sandbox | yes |
 | OMP (`omp` binary) with your own Claude subscription sign-in (`omp` then `/login`) | 18.16.0 | the agent | yes |
 | Herdr | 0.9.5 | panes, mirror channels, approval tabs | yes for mirror and approvals |
@@ -99,12 +99,12 @@ Every tool and login that the full setup assumes. Optional items only switch off
 | ffmpeg | 9.0 | voice audio | for voice |
 | Google Chrome or Chromium (headless) | any current | table and chart images (`OMP_TABLES_CHROME`) | optional |
 | Graphviz (`dot`) | 16.1 | flow charts in answers (`OMP_DOT`) | optional |
-| gh (GitHub CLI), signed in; glab for GitLab | gh 2.103 | `fm-prwatch` PR badges, CI gates | optional |
+| gh (GitHub CLI), signed in; glab for GitLab | gh 2.103 | `mc-prwatch` PR badges, CI gates | optional |
 | ntfy topic and the `omp-notify` sender | — | one phone push per owner question | optional |
 | Discord application + bot token, Message Content and Server Members intents, invite with the permissions in docs/SETUP.md §2.4 | — | the bot | yes |
 | Secret drop (built in, `scripts/secret-drop.ts`, `OMP_BOT_SECRET_DROP_PORT`) | — | one-time secret forms | optional |
-| OpenRouter API key (`omp token openrouter`) | — | optional JEV judge step in `fm-audit` (`FM_JEV_MODE`: default `off`; `dry` calls JEV and only logs; `apply` applies allowed changes) | optional |
-| Your GitHub/GitLab account names in `FM_PR_OWNERS` (comma list) | — | `fm-prwatch` only changes PRs in your own repos | for PR badges |
+| OpenRouter API key (`omp token openrouter`) | — | optional JEV judge step in `mc-audit` (`MC_JEV_MODE`: default `off`; `dry` calls JEV and only logs; `apply` applies allowed changes) | optional |
+| Your GitHub/GitLab account names in `MC_PR_OWNERS` (comma list) | — | `mc-prwatch` only changes PRs in your own repos | for PR badges |
 
 Config and env files (examples in this repository):
 
@@ -112,13 +112,13 @@ Config and env files (examples in this repository):
 |---|---|---|
 | `~/.config/omp-discord/config.json` | [config.example.json](config.example.json) | IDs, channels, categories, stacks, peers |
 | `~/.config/omp-discord/bot.env` (mode 0600) | [.env.example](.env.example) | `DISCORD_BOT_TOKEN`, `DISCORD_APP_ID` |
-| `~/.config/omp-discord/kit.env` | [kit/kit.env.example](kit/kit.env.example) | `fm` kit settings (`FM_DIR` and others) |
+| `~/.config/omp-discord/kit.env` | [kit/kit.env.example](kit/kit.env.example) | `mc` kit settings (`MC_DIR` and others) |
 | `~/.config/omp-discord/stacks.json` | written by `scripts/stack-add.ts` | router stack catalog |
 | `~/.config/systemd/user/*.service`, `*.timer` | [systemd/](systemd/) | bot, voice, cleanup timers |
 
 Common env vars: `OMP_BOT_CONFIG`, `OMP_BOT_STATE_DIR`, `OMP_BOT_HTTP_PORT` (47821), `OMP_BOT_OMP_BIN`,
-`OMP_FM_BIN`, `FM_DIR`, `OMP_TABLES_CHROME`, `OMP_DOT`, `OMP_FINANCE_CHANNEL_IDS`, `OMP_MAINT_BIN`. New on
-2026-11-07: `FM_PR_OWNERS`, `FM_JEV_MODE`/`FM_JEV_DAY_CAP`/`FM_JEV_RUN_CAP`, `FM_COORD_*` (coordinator paths),
+`OMP_MC_BIN`, `MC_DIR`, `OMP_TABLES_CHROME`, `OMP_DOT`, `OMP_FINANCE_CHANNEL_IDS`, `OMP_MAINT_BIN`. New on
+2026-11-07: `MC_PR_OWNERS`, `MC_JEV_MODE`/`MC_JEV_DAY_CAP`/`MC_JEV_RUN_CAP`, `MC_COORD_*` (coordinator paths),
 `OMP_GATE_LOG_DIR`/`OMP_GATE_TEST_TIMEOUT_MS` (restart gate), `OMP_GITLAB_API`. The full list
 is in docs/REFERENCE.md and docs/SETUP.md §4. There is no separate master-queue package: the master queue is
 `src/masterqueue.ts` in this repository.
@@ -159,16 +159,16 @@ patterns, plus the exact values of secrets found in local `.env` files).
   limit, sign-in, or disk full. Transient provider errors get ONE automatic retry. Other failures get a
   🔁 **Retry** button.
 
-### FIRSTMATE router and stacks
-- FIRSTMATE is the one channel the owner writes in. Before each turn, the router sends the message to a domain
+### Chief router and stacks
+- Chief is the one channel the owner writes in. Before each turn, the router sends the message to a domain
   stack: deterministic rules first (a `stack:<name>` prefix, a reply to a routed message, a card area, keywords),
   then an optional judge model for unclear messages. Unclear or failed judgments go to the general stack.
-- Each stack has one persistent Discord thread under FIRSTMATE and one OMP session. Different stacks run in
+- Each stack has one persistent Discord thread under Chief and one OMP session. Different stacks run in
   parallel up to `maxParallelStacks`; one stack runs one job at a time.
 - Add a stack without a code change:
   `bun scripts/stack-add.ts --name 3d --emoji 🧊 --title "3D models" --keywords "blender,stl"`.
   It writes the stack catalog `~/.config/omp-discord/stacks.json` (`src/stackcatalog.ts`, backup first). The
-  router and fm-spawn both read it; the bot re-reads it within 10 s, with no restart. fm-spawn adds an unknown
+  router and mc-spawn both read it; the bot re-reads it within 10 s, with no restart. mc-spawn adds an unknown
   `--stack` name or a new card area as a new stack. The thread is created when the first message is routed to it.
 - A follow-up that clearly belongs to an open job of the stack goes to that job's channel (`src/jobmatch.ts`:
   card id, shared words, then the judge; finance text never reaches the judge). A keyword tie never picks the first
@@ -177,7 +177,7 @@ patterns, plus the exact values of secrets found in local `.env` files).
   that pane, `src/panestop.ts`).
 
 ### 📋 Master queue
-One live board at the bottom of the FIRSTMATE channel lists every job: bot runs in any channel and tracker cards
+One live board at the bottom of the Chief channel lists every job: bot runs in any channel and tracker cards
 that have a `job` field. Each new board is its own silent post; the old board is deleted (no edits), and a change of
 only a time stamp does not repost it within 10 min. Sections, in order:
 - ✍️ **Needs you**, ⚙️ **Running**, ⏳ **Queued**: every row is shown (no "+N more"); a long board continues in
@@ -186,7 +186,7 @@ only a time stamp does not repost it within 10 min. Sections, in order:
 - 🤖 **Bots and scheduled jobs**: one count line (running, scheduled, down) and a dashboard link.
 
 ⏸️ **Pause all** / ▶️ **Resume all** (buttons, or `/pause [reason]` and `/resume-work`) stop the queue from
-starting new work; fm-spawn and the sweeps wait too (`src/maintpause.ts`; the buttons call an `omp-maintenance`
+starting new work; mc-spawn and the sweeps wait too (`src/maintpause.ts`; the buttons call an `omp-maintenance`
 command that writes the pause flag, set with `OMP_MAINT_BIN`). A **Stopped** reply and the pause notice
 carry a ▶️ **Resume** button that continues the same session (`src/resumebtn.ts`). Finance cards show their subject,
 or only the card id when the title carries amounts, sizes or account data.
@@ -194,7 +194,7 @@ or only the card id when the title carries amounts, sizes or account data.
 ### ✍️ Needs-you board
 Needs-you items live in the master queue (there is no separate channel). An item appears only when it is an open,
 unanswered menu or Approve button, or a card with concrete owner steps. An answer removes it at once. 🔔 pings
-post in FIRSTMATE. Each new ask menu, Approve button and secret-drop form also sends ONE phone push through
+post in Chief. Each new ask menu, Approve button and secret-drop form also sends ONE phone push through
 `omp-notify` (ntfy), with the question and its Discord link (`src/ownerntfy.ts`; deduplicated, never for tests).
 
 ### Ask menus
@@ -243,7 +243,7 @@ full, the mirror makes the next one ("🖥️ Main 2", …) with the same permis
 the pane gets a thread in the alerts channel instead, and moves to a channel later. Rate errors retry by
 themselves after a cool-down. New final replies are posted from the pane's session file, with a live progress
 message per turn; the status line shows the model and its thinking level. Gone panes are archived. The mirror
-never types into a pane, except the guarded "Send to FIRSTMATE" button (only when the pane is idle and its input
+never types into a pane, except the guarded "Send to Chief" button (only when the pane is idle and its input
 box is empty) and the ❌ Stop button.
 
 ### 🎧 Voice
@@ -274,23 +274,23 @@ restart) while running jobs finish. After 2 h of a busy bot it gives up and post
   queue, the bot queue or a root card), with up to 2 more as smaller lines, and writes `mainblocker.json` for the
   dashboard (`src/mainblocker.ts`). Parked backlog cards are never a blocker. Blocked rows link the blocker card and
   the open owner question directly.
-- 🤝 Agent coordination: `fm claim`, `fm status`, `fm beat` and `fm board --stack`; a per-stack coordinator timer
-  (`kit/bin/fm-coord`, `kit/systemd/fm-coord.timer`) prompts idle jobs and keeps one live job per card.
-- Card tags: `fm tag`/`fm tags`, `fm find|board --tag`, `Tags:` in task files, and "show tag X" in the bot
+- 🤝 Agent coordination: `mc claim`, `mc status`, `mc beat` and `mc board --stack`; a per-stack coordinator timer
+  (`kit/bin/mc-coord`, `kit/systemd/mc-coord.timer`) prompts idle jobs and keeps one live job per card.
+- Card tags: `mc tag`/`mc tags`, `mc find|board --tag`, `Tags:` in task files, and "show tag X" in the bot
   (`src/tagquery.ts`). The dashboard gets an opt-in tag filter bar.
-- Ask menus from a job land in that job's own channel; FIRSTMATE gets a one-line link (`src/asklink.ts`). A
+- Ask menus from a job land in that job's own channel; Chief gets a one-line link (`src/asklink.ts`). A
   multi-select "Other" keeps an editable note that is sent with Done. Answered question pointers are deleted.
 - One job status card per channel, reused across turns and kept last (`src/statuskeeper.ts`).
 - The owner is kept in every stack thread that has work (`src/threadfollow.ts`); stack emojis are unique
   (`src/stackemoji.ts`).
 - Discord channel and message links show the channel name; closed channels get a labelled link (`src/maskedlinks.ts`).
-- `fm-audit` can ask an optional JEV judge for cards that the fixed rules cannot settle (`scripts/fm_audit_jev.py`,
+- `mc-audit` can ask an optional JEV judge for cards that the fixed rules cannot settle (`scripts/mc_audit_jev.py`,
   off by default; when on it sends only structured, redacted flags).
 - Restart gate: one log per run with the failed test names, one gate at a time, 20 s per-test budget.
 - Card table images: up to 60 cards (images in a follow-up message after the first 10). Mermaid charts get
   orthogonal edges and `classDef` colours. `/usage` shows bars with the window and reset on a second line.
-- `purge-archive --idle-days N` deletes learned finished channels idle for N days; `fm-prwatch` ignores PRs in
-  repos you do not own (`FM_PR_OWNERS`); the reminders inbox skips queue lines without a valid date.
+- `purge-archive --idle-days N` deletes learned finished channels idle for N days; `mc-prwatch` ignores PRs in
+  repos you do not own (`MC_PR_OWNERS`); the reminders inbox skips queue lines without a valid date.
 
 ### What is new (2026-11-03, second update)
 - The 📋 Master queue reads from the bottom up: ✍️ Needs you is last, just above the dashboard link
@@ -303,7 +303,7 @@ restart) while running jobs finish. After 2 h of a busy bot it gives up and post
 - Card tables: at most 3 cards per image, rendered in parallel.
 - ⏸️ Pause all sends Esc to every working OMP pane and pauses running cards; a test allowlist mode checks the real
   buttons safely (`src/pauseall.ts`, `scripts/pause-live-test.ts`). An owner finance request can make other jobs yield.
-- `config.json` channel map reloads on change. `fm set --from` is a compare-and-set for automated writers.
+- `config.json` channel map reloads on change. `mc set --from` is a compare-and-set for automated writers.
 - `restart-when-idle.sh` re-checks a moved HEAD (max 5 rounds) instead of giving up.
 
 ### What is new (2026-11-03)

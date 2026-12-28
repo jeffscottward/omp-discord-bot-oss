@@ -1,0 +1,24 @@
+# <path regex><TAB><text regex>: old names that stay in a live file (scripts/mc_rename.py). `.*` keeps the whole line.
+^test/core/chief-names\.test\.ts$	.*
+# Readers of old data, old messages, running jobs and addresses in use outside this repo
+^\.omp/skills/verify-omp-discord-bot/control\.sh$	\.firstmateChannelId
+^scripts/mc-boat-worker$	\bfm-boat/
+^scripts/mc-freeze$	\*ALLOWED, \"firstmate\"
+^scripts/mc_boat\.py$	firstmate-dashboard(?=\|mc-dashboard)
+^scripts/mc_env\.py$	.*
+^src/core/mc-env\.ts$	.*
+^src/core/chief\.ts$	\"firstmate\"
+^scripts/mc_host_gate\.py$	\"(?:gitlab-rig:|https://github\.com/)?(?:owner/)?firstmate-(?:dashboard|dashboard-deploy|front-systemctl)\"(?=, )
+^scripts/mc_host_steps\.py$	\(\?:firstmate\|mc\)-dashboard|\|firstmate\|
+^scripts/mc_isolate\.py$	\"firstmate-dashboard\"|\"Documents/reports/web/firstmate/items\.json\"
+^scripts/mc_releasable\.py$	\|FIRSTMATE\|
+^scripts/test_mc_host_approval\.py$	\"FIRSTMATE\"
+^src/channels/cleanup\.ts$	/firstmate\|
+^src/mirror/mirror-parsers\.ts$	/firstmate\|
+^src/format/blocks\.ts$	firstmate: true
+^scripts/test_mc_env\.py$	.*
+^test/mirror/mirror-mac-worker\.test\.ts$	/fm-mac-worker 
+^kit/dashboard/build-index\.py$	"firstmate(?:/index\.html)?"
+^test/core/old-stack-name\.test\.ts$	.*
+# Public-only docs (scripts/oss-sync.py): the archived GitHub repo that they link to keeps its name
+^(README\.md|docs/harness-overview\.md)$	omp-firstmate-dashboard

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { attachTail, buildTail, isTradingChannel } from "../../src/format/replytail.ts";
 import { renderTables } from "../../src/format/tablerender.ts";
 
-const dash = "⚓ [FIRSTMATE dashboard ↗](<https://x/reports/firstmate/>)";
+const dash = "⚓ [Chief dashboard ↗](<https://x/reports/chief/>)";
 const tail = buildTail("anthropic/claude-opus-5-5", dash);
 
 test("tail is a bullet list, model first", () => {
@@ -42,7 +42,7 @@ test("near 2000: tail moves to a follow-up, never dropped", () => {
 test("trading channel detection", () => {
   expect(isTradingChannel("1", ["trading-copy-book"], new Set())).toBe(true);
   expect(isTradingChannel("1", ["general", "📈 Trading"], new Set())).toBe(true);
-  expect(isTradingChannel("1", ["rig-github-firstmate", "Github"], new Set())).toBe(false);
+  expect(isTradingChannel("1", ["rig-github-chief", "Github"], new Set())).toBe(false);
   expect(isTradingChannel("42", ["general"], new Set(["42"]))).toBe(true);
 });
 

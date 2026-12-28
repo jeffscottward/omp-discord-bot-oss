@@ -202,8 +202,8 @@ describe("requests whose problem is over (card triage-approvals-close-when-over)
     expect([w.t.keyOf(th), w.closed]).toEqual(["unit:x", []]);
   });
   test("unit cards and the key in the first message of a thread", () => {
-    expect(["unit:fm-coord", "unit:fm-coord.service", "unit:remotevps:vertex-flow", "unit:Foo@a_b.timer", "svc:x", "unit:"].map(unitCard)).toEqual(["unit-fm-coord", "unit-fm-coord", "unit-remotevps-vertex-flow", "unit-foo-a-b", null, null]);
-    expect(keyFromHead(triageHead(inc("unit:fm_coord")))).toBe("unit:fm_coord");
+    expect(["unit:mc-coord", "unit:mc-coord.service", "unit:remotevps:vertex-flow", "unit:Foo@a_b.timer", "svc:x", "unit:"].map(unitCard)).toEqual(["unit-mc-coord", "unit-mc-coord", "unit-remotevps-vertex-flow", "unit-foo-a-b", null, null]);
+    expect(keyFromHead(triageHead(inc("unit:mc_coord")))).toBe("unit:mc_coord");
     expect(keyFromHead("see 🚨 **Incident triage:** `unit:x`")).toBeNull();
   });
 });

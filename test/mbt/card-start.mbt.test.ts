@@ -9,7 +9,7 @@ import { runMbtSuite } from "./mbt-harness.ts";
 
 // Card flow-unblock-engine (owner 2026-11-26): brute-force every set of holds a card can have and prove that cards move
 // whenever it is safe and never when it is not. The kinds and who clears them come from config/gate-kinds.json, the
-// table fm-autogrind and fm-unblock use (scripts/test_fm_gate_conformance.py checks the Python side of the same table).
+// table mc-autogrind and mc-unblock use (scripts/test_mc_gate_conformance.py checks the Python side of the same table).
 const TABLE = readGateKinds();
 const KINDS = Object.keys(TABLE.kinds).sort();
 const ACTORS: ClearActor[] = ["clock", "data", "ci", "card", "slot", "owner", "agent", "heal"];

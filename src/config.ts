@@ -1,3 +1,4 @@
+import "./core/mc-env.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -40,8 +41,8 @@ export type BotConfig = {
   alertsChannelId: string;
   /** Standing rule 2026-11-24: 🔐-auth-drops receives all API key inputs, secret-drop forms, OAuth login links, and auth prompts. */
   authDropsChannelId: string;
-  /** FIRSTMATE (mirrored channel of the main coordinating session). */
-  firstmateChannelId: string;
+  /** Chief (mirrored channel of the main coordinating session). */
+  chiefChannelId: string;
   /** Card usage-channel: 📊-usage channel with the live /usage message (src/usagechannel.ts). Set by the bot. */
   usageChannelId: string;
   /** Card dedicated-master-queue-channel: 📋-master-queue channel with the live Master Queue board (src/masterqueue.ts). Set by the bot. */
@@ -53,9 +54,9 @@ export type BotConfig = {
   longJobsChannelId: string;
   /** 🔔-needs-you (owner 2026-10-22): post-only channel with the live ✍️ Needs you board at the bottom (src/needsyou.ts). Empty: off. */
   needsYouChannelId: string;
-  /** Card firstmate-channel-declutter: ⏰-reminders gets reminder pings instead of FIRSTMATE. Empty: FIRSTMATE. */
+  /** Card firstmate-channel-declutter: ⏰-reminders gets reminder pings instead of Chief. Empty: Chief. */
   remindersChannelId: string;
-  /** Card firstmate-channel-declutter: 🚦-rate-limits gets rate-limit notices and rate-limited run failures. Empty: FIRSTMATE. */
+  /** Card firstmate-channel-declutter: 🚦-rate-limits gets rate-limit notices and rate-limited run failures. Empty: Chief. */
   rateLimitsChannelId: string;
   radioChannelId: string;
   /** 🧠-local-model (optional): owner messages there go only to a local llama.cpp model (src/localmodel.ts). */
@@ -68,8 +69,8 @@ export type BotConfig = {
   localOmpTools: string;
   /** 🔓-openrouter-venice channels (owner 2026-10-19): OMP turns with Venice Uncensored via OpenRouter only (src/venice.ts). */
   veniceChannelIds: string[];
-  /** 🔓 FIRSTMATE uncensored channels (owner 2026-10-22): a firstmate-style coordinator session on
-   *  Venice Uncensored 1.2, own history, advisor and auto thinking off (src/firstmate-uncensored.ts). */
+  /** 🔓 Chief uncensored channels (owner 2026-10-22): a chief-style coordinator session on
+   *  Venice Uncensored 1.2, own history, advisor and auto thinking off (src/chief-uncensored.ts). */
   uncensoredChannelIds: string[];
   /** Standing channels (owner 2026-10-22): never auto-archived by channel cleanup, their tabs never auto-closed. */
   keepChannelIds: string[];
@@ -104,7 +105,7 @@ export type BotConfig = {
     /** Extra machines whose Herdr panes are mirrored (over ssh). Empty: only this machine. */
     peers: { machine: string; ssh: string; herdr: string }[];
   };
-  /** FIRSTMATE dashboard base URL (ends with /). Empty: replies carry no dashboard link. */
+  /** Chief dashboard base URL (ends with /). Empty: replies carry no dashboard link. */
   dashboardUrl: string;
   /** Vertex Research web app base URL; trading alerts link tickers to `<url>/charts?symbol=X`. Empty: no ticker links. */
   vertexAppUrl: string;
@@ -112,12 +113,12 @@ export type BotConfig = {
   hostLabel: string;
   /** Working indicator; a custom animated emoji such as `<a:spin_gear:123…>` or a plain emoji. */
   workingEmoji: string;
-  /** FIRSTMATE dashboard folder (items.json, web files). `~/` allowed. */
-  fmDir: string;
+  /** Chief dashboard folder (items.json, web files). `~/` allowed. */
+  mcDir: string;
   /** HEELER (iOS Herdr app) deep links: host name saved in Heeler, and an https redirect page (empty: no buttons). */
   heeler: { host: string; redirect: string };
-  /** FIRSTMATE clean channel (card fm-clean-channel, docs/designs/fm-clean-channel.md). `enabled: false` stops deletes only. */
-  fmClean: { enabled: boolean; quickAnswerMs: number; sweepMs: number; keepFilesDays: number };
+  /** Chief clean channel (card mc-clean-channel, docs/designs/mc-clean-channel.md). `enabled: false` stops deletes only. */
+  mcClean: { enabled: boolean; quickAnswerMs: number; sweepMs: number; keepFilesDays: number };
   /** Personal email + calendar feeds (card personal-email-feed, docs/designs/personal-email-feed.md). Off when absent. */
   personalFeed?: PersonalFeedConfig;
   /** Optional slash commands that need owner-specific hardware or accounts (see docs/FEATURES.md). */
@@ -133,7 +134,7 @@ export type BotConfig = {
   fastRouter?: Partial<FastRouterSettings>;
   /** Sandboxed runs: extra public IPs the egress proxy refuses (for example a trading VPS). */
   sandbox: { denyIps: string[] };
-  /** FIRSTMATE fan-out router (src/router.ts): stacks, judge, parallel cap. Omitted: defaults (on). */
+  /** Chief fan-out router (src/router.ts): stacks, judge, parallel cap. Omitted: defaults (on). */
   router?: RouterConfigInput;
   /** JEV answer-shadow relevance check (card answer-shadow-jev, src/answershadow.ts). */
   answerShadow: AnswerShadowConfig;
@@ -152,7 +153,7 @@ export interface AnswerShadowConfig {
   timeoutMs: number;
 }
 /** Standing rule 2026-11-24: default 🔐-auth-drops channel ID. */
-export const DEFAULT_AUTH_DROPS_CHANNEL_ID = "1450000001065353216";
+export const DEFAULT_AUTH_DROPS_CHANNEL_ID = "1450000001069547520";
 /** Card trading-alerts-high-thinking (owner 2026-12-03): #trading-alerts pins thinking=high (no auto) and disables fast-chat. */
 export const DEFAULT_TRADING_ALERTS_CHANNEL_ID = "1450000000096468992";
 /** Discord Wordle Activity application/author id (owner 2026-12-22, card wordle-auto-delete-guard). */
@@ -257,7 +258,7 @@ export const DEFAULT_CONFIG: BotConfig = {
   alertChannels: {},
   alertsChannelId: "",
   authDropsChannelId: DEFAULT_AUTH_DROPS_CHANNEL_ID,
-  firstmateChannelId: "",
+  chiefChannelId: "",
   usageChannelId: "",
   masterQueueChannelId: "",
   finishedJobsChannelId: "",
@@ -284,9 +285,9 @@ export const DEFAULT_CONFIG: BotConfig = {
   vertexAppUrl: "",
   hostLabel: "this machine",
   workingEmoji: "⚙️",
-  fmDir: "~/.local/share/omp-discord/reports-web/firstmate",
+  mcDir: "~/.local/share/omp-discord/reports-web/chief",
   heeler: { host: "", redirect: "" },
-  fmClean: { enabled: true, quickAnswerMs: 30 * 60_000, sweepMs: 60_000, keepFilesDays: 90 },
+  mcClean: { enabled: true, quickAnswerMs: 30 * 60_000, sweepMs: 60_000, keepFilesDays: 90 },
   optionalCommands: [],
   features: { fastRouter: true, autoDecide: true },
   sandbox: { denyIps: [] },
@@ -377,6 +378,10 @@ export function loadConfig(file = CONFIG_FILE): BotConfig {
       throw new Error(`config: ${file} is not valid JSON: ${(e as Error).message}`);
     }
   }
+  const old = raw as Record<string, unknown>;
+  for (const [was, now] of [["firstmateChannelId", "chiefChannelId"], ["fmDir", "mcDir"], ["fmClean", "mcClean"]] as const) { // old-name-ok: a config.json from before the rename
+    if (old[was] !== undefined && old[now] === undefined) old[now] = old[was];
+  }
   const c: BotConfig = {
     ...DEFAULT_CONFIG,
     ...raw,
@@ -394,12 +399,12 @@ export function loadConfig(file = CONFIG_FILE): BotConfig {
     },
     features: { ...DEFAULT_CONFIG.features, ...raw.features },
     heeler: { ...DEFAULT_CONFIG.heeler, ...raw.heeler },
-    fmClean: { ...DEFAULT_CONFIG.fmClean, ...raw.fmClean },
+    mcClean: { ...DEFAULT_CONFIG.mcClean, ...raw.mcClean },
     sandbox: { denyIps: raw.sandbox?.denyIps ?? [] },
     personalFeed: personalFeedConfig(raw.personalFeed),
     answerShadow: answerShadowConfig(raw.answerShadow),
   };
-  c.fmDir = expandHome(c.fmDir);
+  c.mcDir = expandHome(c.mcDir);
   c.channels = Object.fromEntries(
     Object.entries(c.channels).map(([id, v]) => {
       const thinking = normalizeThinkingLevel(v.thinking);
@@ -508,11 +513,11 @@ export const VOICE_CHANNEL_ID = CONFIG.voiceChannelId;
 export const VOICE_TRANSCRIPT_CHANNEL_ID = CONFIG.voiceTranscriptChannelId;
 /** Where spoken turns run when the owner has not written anywhere since the bot started. Must be a channel
  * that starts runs (the transcript channel is post-only, so turns sent there were silently dropped). */
-export const VOICE_FALLBACK_CHANNEL_ID = CONFIG.firstmateChannelId;
+export const VOICE_FALLBACK_CHANNEL_ID = CONFIG.chiefChannelId;
 
 /** Self-tests and sandbox-cli approvals post to #omp-alerts. */
 export const DEV_CHANNEL_ID = CONFIG.alertsChannelId;
-export const FIRSTMATE_CHANNEL_ID = CONFIG.firstmateChannelId;
+export const CHIEF_CHANNEL_ID = CONFIG.chiefChannelId;
 
 export function resolveAuthDropsChannelId(env: Record<string, string | undefined> = process.env, cfg: Pick<BotConfig, "authDropsChannelId"> = CONFIG): string {
   return env.OMP_AUTH_DROPS_CHANNEL_ID?.trim() || cfg.authDropsChannelId?.trim() || DEFAULT_AUTH_DROPS_CHANNEL_ID;
@@ -526,7 +531,7 @@ export const LOCAL_OMP_CHANNEL_ID = CONFIG.localOmpChannelId;
 export const NEEDS_YOU_CHANNEL_ID = CONFIG.needsYouChannelId;
 export const DASHBOARD_BASE_URL = CONFIG.dashboardUrl;
 export const HOST_LABEL = CONFIG.hostLabel;
-export const FM_DIR = process.env.FM_DIR ?? CONFIG.fmDir;
+export const MC_DIR = process.env.MC_DIR ?? CONFIG.mcDir;
 export const WORKING_EMOJI = process.env.OMP_WORKING_EMOJI ?? CONFIG.workingEmoji;
 export function commandEnabled(name: string): boolean {
   return !(OPTIONAL_COMMANDS as readonly string[]).includes(name) || CONFIG.optionalCommands.includes(name);
@@ -555,10 +560,10 @@ export const QUEUE_DIR = join(STATE_DIR, "approvals");
 export const APPROVAL_WORKSPACE = process.env.OMP_BOT_APPROVAL_WORKSPACE ?? "Github";
 
 /**
- * #rig-github-firstmate: its own persistent headless session (cwd ~/Github). It never types
- * into the interactive FIRSTMATE Herdr pane.
+ * #rig-github-chief: its own persistent headless session (cwd ~/Github). It never types
+ * into the interactive Chief Herdr pane.
  */
-export const FIRSTMATE_SESSION = { key: "firstmate", cwd: join(HOME, "Github"), channelName: "rig-github-firstmate" };
+export const CHIEF_SESSION = { key: "chief", cwd: join(HOME, "Github"), channelName: "rig-github-chief" };
 
 export const OMP_BIN =
   process.env.OMP_BOT_OMP_BIN ?? join(HOME, ".local", "share", "mise", "shims", "omp");

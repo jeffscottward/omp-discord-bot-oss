@@ -1,5 +1,5 @@
 "use strict";
-// FIRSTMATE dashboard v3. Data: items.json (agents edit), changes.json + reports.json (build-index.py), running.json (build-running.py).
+// Chief dashboard v3. Data: items.json (agents edit), changes.json + reports.json (build-index.py), running.json (build-running.py).
 // States (owner 2026-10-18, final): waiting = owner action (hoisted everywhere), open = ONLY unanswered owner questions,
 // partial = in progress (answered/accepted, queued), running = a live job works on it now (field `job`).
 // Deep links (deeplink-contract.md): ?item= ?tab= ?since= ?q= ?report= ?svc= ?why= ?receipt=, kept in sync with the address bar.
@@ -12,7 +12,7 @@ const m0 = location.pathname.match(/^(.*)\/(?:firstmate|chief)\//);
 const BASE = m0 ? m0[1] : "";               // "/reports" through tailscale serve, "" on 127.0.0.1:8790
 const ROOT = location.origin + BASE + "/";
 let STARTN = 0, FORCEN = 0, D = null, R = [], C = {}, RUN = null, PRS = {}, AUD = {flow: {}, owner: {}}, raw = "", tab = "items", f = "all", rk = "all", rf = "all", openDone = false, openIdle = false;
-// PR state (pstack watch-pr tiers, 2026-10-25): prstate.json from fm-prwatch, keyed by card id. Read-only badge; it never changes a card.
+// PR state (pstack watch-pr tiers, 2026-10-25): prstate.json from mc-prwatch, keyed by card id. Read-only badge; it never changes a card.
 const PRT = {conflicts: "🟥 PR has merge conflicts", "ci-failing": "🟥 PR checks failing", "changes-requested": "🟧 PR changes requested", "review-required": "🟨 PR waits for review", draft: "📝 PR is a draft", "ci-pending": "⏳ PR checks running", "no-ci": "⚪ PR has no GitHub checks (CI may run on GitLab)", ready: "🟩 PR ready to merge"};
 function prText(p) { return (PRT[p.state] || ("PR " + p.state)) + (p.detail ? " (" + p.detail + ")" : ""); }
 let tagF = []; // theme tag filter (cards fm-card-tags, tag-filter-optin, owner 2026-11-06): ?tag=a,b, cards must have ALL chosen tags; works with every state filter and search
@@ -59,7 +59,7 @@ const cleared = i => i.s === "done" || (!!i.until && Date.parse(i.until) <= Date
 const isGate = i => i.gate === true || i.gate === 1 || (typeof i.gate === "string" && /^(1|true|yes)$/i.test(i.gate.trim())) || /^\s*gate\s*:/i.test(String(i.t || ""));
 const parked = i => i.s === "backlog" && !isGate(i);
 // 📨 Queued (owner 2026-10-18): the owner responded to a Needs-you / Open card; the Discord bot set `queued` (epoch ms)
-// and partial (fm records `queuedFrom`). fm removes both when the agent sets running/done or asks again.
+// and partial (mc records `queuedFrom`). mc removes both when the agent sets running/done or asks again.
 const isQueued = i => i.s === "partial" && +i.queued > 0;
 // Owner 2026-10-25 (card needs-you-action-gate): Needs you / Open list a card ONLY when it names a concrete owner
 // action (`action`) and is not answered/queued (📨). Same rule as omp-discord-bot src/needsyou.ts hasOwnerAction.
@@ -67,13 +67,13 @@ const hasAction = i => String(i.action || "").trim() !== "" && !(+i.queued > 0);
 const needsOwnerOld = i => (i.s === "waiting" || i.s === "open" || (i.s === "blocked" && /^https:\/\/discord\.com\/channels\/\d+\/\d+\/\d+$/.test(i.q || i.src || ""))) && hasAction(i); // blocked-question-surfacing: owner-blocked cards too
 // Owner 2026-11-08 (card needs-you-state-e2e): ONE needs-you truth. With the bot's live owner-step ids (needsteps.json:
 // open ask menus, unexpired Approve requests, secret drops) a card needs the owner only when its q is one of them (or a
-// worker's blocked receipt question) — the same gate as the board (src/needsyou.ts) and fm needs/ntfy (kit/bin/fm_steps.py).
+// worker's blocked receipt question) — the same gate as the board (src/needsyou.ts) and mc needs/ntfy (kit/bin/mc_steps.py).
 // Without the file (old fixture, bot never wrote it) the older rule applies.
 let NS = null; // Set of live owner-step message ids, or null = unknown
 const MSGQ = /^https:\/\/discord\.com\/channels\/\d+\/\d+\/(\d+)$/;
 const liveQ = i => { const m = MSGQ.exec(i.q || ""); return !!m && !!NS && (NS.has(m[1]) || Date.now() - changedMs(i) < 180e3); }; // 3 min: a new menu reaches the list on the bot's next refresh
 // Card needsyou-stale-answered (2026-11-26): the receipt src must be a live owner step (like liveQ), and a receipt whose
-// step is for FIRSTMATE/agents or whose owner answer is already recorded is an agent step, never "Needs you".
+// step is for Chief/agents or whose owner answer is already recorded is an agent step, never "Needs you".
 const AGENT_STEP = /🧾 Receipt blocked(?: \([^)\n]*\))?:\s*(?:Needs|For) (?:FIRSTMATE\b|Chief(?=\s*(?:[:.,;(\[]|to\b|$)|[^\S\n]*\n|\s+[-–—]\s|\s+review\b))(?![\s\S]*🧾 Receipt blocked)/i;
 const receiptSrc = i => { const b = [].concat(i.blockedBy || []), m = MSGQ.exec(i.src || ""); return !!m && !!NS && NS.has(m[1]) && String(i.n || "").includes("🧾 Receipt blocked") && !AGENT_STEP.test(String(i.n || "")) && !i.ext && !b.some(x => /^(ext|time):/i.test(String(x))); };
 // kit/dashboard/tests/state-semantics-e2e.cjs keeps a copy of the live-menu rule below (needsOwner with NS): change both.
@@ -211,7 +211,7 @@ function textNodes(s) {
 }
 const textTree = (s, cls, leaf) => tree(textNodes(s), cls, leaf);
 // Unslop audit (card unslop-fix-firstmate-dashboard, 2026-11-16): a card shows its note without pane IDs, home paths and the
-// fm-spawn line that repeats the title; the full note stays behind "🔎 Details" (data-more). Returns "" when nothing is left.
+// mc-spawn line that repeats the title; the full note stays behind "🔎 Details" (data-more). Returns "" when nothing is left.
 const PANE_ID = "w[A-Z0-9]{1,3}:[pt][0-9A-Z]{1,5}(?:/(?:w[A-Z0-9]{1,3}:)?[pt][0-9A-Z]{1,5})*"; // Herdr pane/tab IDs ("wB:p2BY", "wT:p9", "wB:tCY/tDR")
 const PANE_LBL = "(?:(?:pane|job|tab)[ =])?"; // "pane wB:p2BY", "pane=wB:p2BY"
 const PANE_RES = [ // each removes an ID together with its label and brackets
@@ -220,7 +220,7 @@ const PANE_RES = [ // each removes an ID together with its label and brackets
 // Home folder paths -> last name ("/home/u/Github/x/report.md" -> "report.md"); a bare home folder -> "~".
 const HOME_PATH = /(^|[\s(\["'`:=])(?:~|\/home\/[^/\s]+)\/(?:[^\s)\]"'`]*\/)?([^\s)\]"'`/]+)\/?(?=$|[\s)\]"'`,;:])/g;
 const HOME_BARE = /(^|[\s(\["'`:=])(?:~|\/home\/[^/\s]+)\/?(?=$|[\s)\]"'`,;:])/g;
-const SPAWN_RE = new RegExp("^fm-spawn: tab .*? \\(" + PANE_ID + "\\) in (?:worktree )?\\S+(?: \\((?:ws|wt)/[^)\\s]*\\))?(.*)$");
+const SPAWN_RE = new RegExp("^(?:fm|mc)-spawn: tab .*? \\(" + PANE_ID + "\\) in (?:worktree )?\\S+(?: \\((?:ws|wt)/[^)\\s]*\\))?(.*)$");
 function shortNote(n) {
   let s = String(n || "").trim(); const nl = s.indexOf("\n"), first = nl < 0 ? s : s.slice(0, nl), rest = nl < 0 ? "" : s.slice(nl);
   const sp = first.match(SPAWN_RE);
@@ -236,23 +236,23 @@ const MORE_N = new Set(); // cards whose full note is open ("🔎 Details")
 // toggles are saved; the default is open, except on a phone a group longer than FOLD_LONG starts folded.
 // Search, or a tag filter in Items, shows every group open (not saved). Jumps to a card or row open the folds around it
 // (reveal(), saved like a tap).
-const LS = (() => { try { const s = window.localStorage, k = "fm.t"; s.setItem(k, "1"); s.removeItem(k); return s; } catch (e) { return null; } })();
-const lsGet = (k, d) => { try { const v = LS && LS.getItem(k); return v == null ? d : JSON.parse(v) || d; } catch (e) { return d; } };
+const LS = (() => { try { const s = window.localStorage, k = "mc.t"; s.setItem(k, "1"); s.removeItem(k); return s; } catch (e) { return null; } })();
+const lsGet = (k, d) => { try { const v = LS && (LS.getItem(k) ?? LS.getItem(k.replace(/^mc\./, "fm."))); /* old-name-ok: settings saved before the rename */ return v == null ? d : JSON.parse(v) || d; } catch (e) { return d; } };
 const lsSet = (k, v) => { try { if (LS) LS.setItem(k, JSON.stringify(v)); } catch (e) { /* private mode / quota: state stays in memory */ } };
 // Unslop audit (card unslop-fix-firstmate-dashboard, 2026-11-16): new Items fold defaults. Folds are saved under a new key;
-// on the first load the old "fm.folds" moves over without its Items-view entries, so the new defaults show once everywhere.
-const FOLD_K = "fm.folds2";
+// on the first load the old "mc.folds" moves over without its Items-view entries, so the new defaults show once everywhere.
+const FOLD_K = "mc.folds2";
 const FOLD = (() => { let f = lsGet(FOLD_K, null); if (f) return f;
-  f = Object.fromEntries(Object.entries(lsGet("fm.folds", {})).filter(([k]) => !k.startsWith("items/"))); lsSet(FOLD_K, f);
-  try { if (LS) LS.removeItem("fm.folds"); } catch (e) { /* private mode */ } return f; })(), GBY = lsGet("fm.groupby", {});
+  f = Object.fromEntries(Object.entries(lsGet("mc.folds", {})).filter(([k]) => !k.startsWith("items/"))); lsSet(FOLD_K, f);
+  try { if (LS) LS.removeItem("mc.folds"); } catch (e) { /* private mode */ } return f; })(), GBY = lsGet("mc.groupby", {});
 // ---------- cached first paint (card dash-mobile-hang, 2026-11-05) ----------
 // When the page is hidden or left (and once after the first full load) the drawn view is saved in localStorage. The
 // next load of the SAME address paints it at once, before any data arrives, with "cached view" in the status line;
 // the first live draw replaces it. The copy is display-only (no handlers): card links work, buttons wait for live data.
-const SNAP_K = "fm.snap1", SNAP_MAX = 1.5e6, SNAP_AGE = 3 * 864e5;
+const SNAP_K = "mc.snap1", SNAP_MAX = 1.5e6, SNAP_AGE = 3 * 864e5;
 let snapOn = false;
 (function paintSnap() {
-  if (window.fmSnap) { snapOn = true; return; } // v4 painted it already, inline right after the markup (pages/index/snap-paint.js)
+  if (window.mcSnap) { snapOn = true; return; } // v4 painted it already, inline right after the markup (pages/index/snap-paint.js)
   const s = lsGet(SNAP_K, null);
   if (!s || s.v !== 1 || s.path !== location.pathname || s.search !== location.search || location.hash || !(Date.now() - s.at < SNAP_AGE)) return;
   try {
@@ -307,7 +307,7 @@ function foldBar(view, opts, cur, onPick) {
   return b;
 }
 const groupBy = (tab, def) => GBY[tab] || def;
-function setGroupBy(tab, v) { GBY[tab] = v; lsSet("fm.groupby", GBY); }
+function setGroupBy(tab, v) { GBY[tab] = v; lsSet("mc.groupby", GBY); }
 // Open every closed fold (and accordion) around a node; user-visible state, so it is saved like a tap.
 function reveal(c) { let d; while (c && (d = c.parentElement && c.parentElement.closest("details:not([open])"))) { if (d.dataset.fold) setFold(d.dataset.fold, true); d.open = true; } }
 
@@ -366,7 +366,7 @@ function changedMs(i) {
   const ch = C[i._id]; if (ch && ch.at && !ch.approx) { const t = Date.parse(ch.at); if (t) return t; }
   const t = Date.parse(String(i.changed || "").replace(" ", "T")); return t || 0;
 }
-// Card fix-dashboard-false-no-live-job-warning: 30-min active heartbeat window (matches fm-autoclear SILENT_S and fm_coord TTL).
+// Card fix-dashboard-false-no-live-job-warning: 30-min active heartbeat window (matches mc-autoclear SILENT_S and mc_coord TTL).
 const HEARTBEAT_MS = 30 * 60e3, HEARTBEAT_SKEW_MS = 5 * 60e3;
 function nonAutoChangedMs(i) {
   if (Array.isArray(i.hist) && i.hist.length) {
@@ -405,16 +405,16 @@ function runningHeartbeat(i, js, now) {
   ].filter(s => s.ts > 0 && ref - s.ts < HEARTBEAT_MS && s.note).sort((a, b) => b.ts - a.ts);
   return {ts, live, note: noteSrcs.length ? noteSrcs[0].note : ""};
 }
-// ?since= (+ ?by=run:<id>): cards this reply's run changed. Without by, fm-autoclear edits (by: autoclear) are left out.
+// ?since= (+ ?by=run:<id>): cards this reply's run changed. Without by, mc-autoclear edits (by: autoclear) are left out.
 function writes(i) { const h = Array.isArray(i.hist) && i.hist.length ? i.hist : [{by: i.by, cts: changedMs(i)}]; return h.filter(w => w && +w.cts > since); }
 const isNew = i => since != null && writes(i).some(w => byRun ? w.by === byRun : w.by !== "autoclear");
-const CODE_MAPS = {vertex: "vertex", "vertex-ui": "vertex", "example-org": "example-org-os", discord: "omp-discord-bot", firstmate: "omp-discord-bot", dashboard: "omp-discord-bot", infra: "omp-discord-bot"}; // stack -> folder under /reports/code-maps/ (written by scripts/code-maps/refresh.mjs)
+const CODE_MAPS = {vertex: "vertex", "vertex-ui": "vertex", "example-org": "example-org-os", discord: "omp-discord-bot", chief: "omp-discord-bot", dashboard: "omp-discord-bot", infra: "omp-discord-bot"}; // stack -> folder under /reports/code-maps/ (written by scripts/code-maps/refresh.mjs)
 // Card parked-card-trace-autostart (owner 2026-11-26): every parked (backlog), blocked or planned card shows a trace:
 // why it is parked, what starts it (autogrind / a job / the owner) and where it came from. The hold list comes from
-// fm-autogrind's gates.json (running.json autogrind.gates); an owner gate gets a real button to its menu.
+// mc-autogrind's gates.json (running.json autogrind.gates); an owner gate gets a real button to its menu.
 const isMsgUrl = u => typeof u === "string" && /^https:\/\/discord\.com\/channels\/(?:\d+|@me)\/\d+\/\d+/.test(u);
 const IDLE_RE = "needs check|⏹️ Stopped|Paused|no receipt|Receipt blocked|Turn crashed";
-const ISO_OFF_RE = /\[waits for host run outside sandbox\]|--isolate(?:=|\s+)off(?![\w-])|\b(?:needs?|requires?|must\s+run|start(?:ed)?|run(?:ning)?)\s+(?:an?\s+)?(?:unsandboxed|unisolated)\b|\boutside\s+(?:the\s+)?(?:job\s+sandbox|fm-isolate)\b/i;
+const ISO_OFF_RE = /\[waits for host run outside sandbox\]|--isolate(?:=|\s+)off(?![\w-])|\b(?:needs?|requires?|must\s+run|start(?:ed)?|run(?:ning)?)\s+(?:an?\s+)?(?:unsandboxed|unisolated)\b|\boutside\s+(?:the\s+)?(?:job\s+sandbox|(?:fm|mc)-isolate)\b/i;
 const idleWhy = n => { const m = String(n || "").match(new RegExp("\\[([^\\]]*(?:" + IDLE_RE + ")[^\\]]*)\\]", "i")) || String(n || "").match(new RegExp("([^.\\[]*(?:" + IDLE_RE + ")[^.\\]]*)", "i")); return m ? m[1].trim() : "job ended"; };
 function parkTrace(i) {
   const noteStr = String(i.n || "");
@@ -439,8 +439,8 @@ function parkTrace(i) {
   else if (g && g.candidate !== false) start = "🤖 autogrind starts it when a slot is free";
   else if (by.length) start = "▶️ starts when " + by.join(", ") + " is done";
   else if (isGate(i)) start = "⏸️ gate card: cards wait behind it";
-  else if (isoOff) start = "Chief starts it outside the sandbox: fm-spawn --isolate service-deploy|off";
-  else if (idle) start = "🔧 no live job: fm set " + (i.id || i._id) + " planned lets autogrind restart it";
+  else if (isoOff) start = "Chief starts it outside the sandbox: mc-spawn --isolate service-deploy|off";
+  else if (idle) start = "🔧 no live job: mc set " + (i.id || i._id) + " planned lets autogrind restart it";
   else start = "❔ not an autogrind candidate";
   return {why, start, owner: !!owner, errand: !isMsgUrl(i.q) ? String(i.action || "").trim() : "", q: isMsgUrl(i.q) ? i.q : null, place: [i.repo ? "📁 " + String(i.repo).replace(/^\/home\/[^/]+/, "~") : "", i.host ? "🖥️ " + i.host : ""].filter(Boolean).join(" · ")};
 }
@@ -576,7 +576,7 @@ function card(i) {
   if (ch && ch.at) { const pre = "🕒 " + (ch.new ? "added " : "changed ") + (ch.approx ? "~" : ""), t = el("span", null, pre + ago(ch.at)); t.dataset.ago = ch.at; t.dataset.pre = pre; meta.append(t); } // draw() keeps the text fresh ([data-ago])
   else if (ch && ch.before) meta.append(el("span", null, "🕒 unchanged since before " + fmtUpdated(ch.before)));
   if (AUD.flow[i._id]) { const a = el("span", "audtag", "🧭 Auditor: " + AUD.flow[i._id].why + " → sent to the sweep"); meta.append(a); }
-  if (i.auto) { const a = el("span", "auto", "🤖 auto-updated"); a.title = "Changed by fm-autoclear: " + i.auto; meta.append(a); }
+  if (i.auto) { const a = el("span", "auto", "🤖 auto-updated"); a.title = "Changed by mc-autoclear: " + i.auto; meta.append(a); }
   if (moreBtn) meta.append(moreBtn);
   if (meta.childNodes.length) c.append(meta);
   if (tagsOf(i).length) { const tg = el("div", "chips tags"); tagsOf(i).forEach(t => { const x = el("button", "chip tag", "#" + t); x.type = "button"; x.dataset.tag = t; const on = tagF.includes(t); if (on) x.className += " on"; x.setAttribute("aria-pressed", on ? "true" : "false"); x.title = on ? "Remove #" + t + " from the tag filter" : "Add #" + t + " to the tag filter"; tg.append(x); }); c.append(tg); }
@@ -588,7 +588,7 @@ function card(i) {
   }
   if (i._roots && i._roots.length) {
     const tr = el("div", "chips track"); const T = {owner: "⛔ Blocked by you", bot: "⏳ Blocked by bot work", external: "🌐 Waiting on outside", unknown: "❔ Blocker unclear"};
-    // Owner 2026-10-31 (card dashboard-autoflow): an "unclear" root says what fm-audit does about it.
+    // Owner 2026-10-31 (card dashboard-autoflow): an "unclear" root says what mc-audit does about it.
     const lbl = r => r.cls !== "unknown" ? T[r.cls] : r.item && AUD.flow[r.item._id] ? "▶️ Blocker restarted by the auditor" : r.item && r.item.s === "backlog" && isGate(r.item) ? "⏸️ Held by a gate card" : r.item && (r.item.s === "planned" || r.item.s === "backlog") ? "🗃️ Waits on a parked card" : AUD.owner[i._id] ? "❔ Blocker unclear (question for you in Chief)" : T.unknown;
     i._roots.forEach(r => { const x = el(r.item ? "button" : "span", "chip" + (r.cls === "owner" ? " needc" : r.cls === "bot" || (r.item && AUD.flow[r.item._id]) ? " job" : ""), lbl(r) + ": " + r.chain.join(" ← ")); if (r.item) { x.type = "button"; x.dataset.jump = r.item._id; } x.title = "Root: " + r.name; tr.append(x); });
     c.append(tr);
@@ -933,7 +933,7 @@ function unitsFor(i) {
   return ks.map(k => by.get(k)).filter(Boolean);
 }
 // A unit waiting for a future fire time (not running, not failed).
-// Only one-off (transient) timers count; recurring timers like fm-tabwatch stay ⏱️ Queued.
+// Only one-off (transient) timers count; recurring timers like mc-tabwatch stay ⏱️ Queued.
 const sched = u => u.state !== "running" && u.state !== "failed" && (u.timerEnabled === "transient" || u.enabled === "transient" || u.oneShot) && Date.parse(u.next) > Date.now();
 // Absolute date + time when > 24 h away ("Wed, Nov 11, 10:30 AM"), else "in N h/min".
 function whenAbs(iso) { const t = Date.parse(iso); if (!t) return ""; return t - Date.now() > 864e5 ? new Date(t).toLocaleString([], {weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit"}) : untilShort(iso); }
@@ -975,12 +975,12 @@ function svcRow(s) {
   if ((s.items || []).length) { const chips = el("div", "chips"); s.items.forEach(id => { const it = D && D._byId[id]; if (it) { const x = el("button", "chip un", "📋 Item → " + it.t); x.type = "button"; x.dataset.jump = id; chips.append(x); } }); c.append(chips); }
   return c;
 }
-// 🤝 Live board: every running job by stack: last status (fm status / fm beat note) and its age, claims with age,
+// 🤝 Live board: every running job by stack: last status (mc status / mc beat note) and its age, claims with age,
 // and the coordinator's split/merge proposal (card field coord). Read-only. A claim with no beat, status or claim
-// renewal for 30 min is shown as expired (fm drops it on the next write).
+// renewal for 30 min is shown as expired (mc drops it on the next write).
 function liveBoard(q, view) {
   const now = Date.now(), st = (CO && CO.status) || {};
-  // Same liveness as fm_coord.dead_reason (as far as the page can see): no done/unknown cards; pane activity from
+  // Same liveness as mc_coord.dead_reason (as far as the page can see): no done/unknown cards; pane activity from
   // running.json counts like a beat.
   const act = {}; ((RUN && RUN.jobsOk && RUN.jobs) || []).forEach(j => (j.items || []).forEach(id => { const t = Date.parse(j.active) || 0; if (t > (act[id] || 0)) act[id] = t; }));
   const claims = ((CO && CO.claims) || []).filter(c => D._byId[c.card] && D._byId[c.card].s !== "done");
@@ -988,12 +988,12 @@ function liveBoard(q, view) {
   const rows0 = D.items.filter(i => i.s === "running" || claims.some(c => c.card === i._id))
     .filter(i => !q || (i._id + " " + i.t + " " + ((st[i._id] || {}).line || "") + " " + claims.filter(c => c.card === i._id).map(c => c.resource).join(" ")).toLowerCase().includes(q));
   const byStack = {};
-  rows0.forEach(i => (byStack[i.stack || "firstmate"] = byStack[i.stack || "firstmate"] || []).push(i));
+  rows0.forEach(i => (byStack[i.stack || "chief"] = byStack[i.stack || "chief"] || []).push(i));
   const rows = [];
   const run = COR && COR.at ? mins(COR.at) : null;
   const incs = COR && COR.stacks ? Object.values(COR.stacks).reduce((n, x) => n + (x.incidents || []).length, 0) : 0;
   rows.push(el("div", "note", "🤝 Coordinator " + (run == null ? "has not run yet" : "ran " + (run < 1 ? "now" : fmt(run)) + (run > 15 ? " ⚠️" : "")) +
-    " · " + incs + " open incident" + (incs === 1 ? "" : "s") + ". Jobs: fm board --stack <s> before each step, fm status every 10–15 min, fm claim before shared work."));
+    " · " + incs + " open incident" + (incs === 1 ? "" : "s") + ". Jobs: mc board --stack <s> before each step, mc status every 10–15 min, mc claim before shared work."));
   if (!rows0.length) rows.push(el("div", "empty", "No running job on the board."));
   Object.keys(byStack).sort().forEach(sk => {
     const cs = byStack[sk].map(i => {
@@ -1003,7 +1003,7 @@ function liveBoard(q, view) {
       const lines = ["💬 " + (s.line || i.beatNote || "(no status yet)") + " · " + fmt(sAge) + (sAge != null && sAge > 15 ? " ⚠️ old" : "")];
       const rf = RF && RF.cards && RF.cards[i._id];
       if (rf) lines.push((rf.tool ? "🔧 " + rf.tool : rf.event === "Stop" ? "⏹️ stopped" : "💤 idle") + " · " + fmt(mins(rf.ts)) + (rf.files && rf.files.length ? " · 📝 " + rf.files.slice(0, 3).map(f => f.split("/").pop()).join(", ") + (rf.files.length > 3 ? " +" + (rf.files.length - 3) : "") : ""));
-      // auto file claims (card agenttrail-file-claims): every path the job wrote; fm-coord puts a collision on i.coord
+      // auto file claims (card agenttrail-file-claims): every path the job wrote; mc-coord puts a collision on i.coord
       const fw = FW && FW.cards && FW.cards[i._id] && FW.cards[i._id].files ? Object.keys(FW.cards[i._id].files) : [];
       if (fw.length) lines.push("🖊️ wrote " + fw.length + " file" + (fw.length === 1 ? "" : "s") + " (auto claims): " + [...new Set(fw.map(r => r.split(":")[1]))].join(", "));
       mine.forEach(x => { const seen = Math.max(x.renewed || 0, x.ts || 0, i.beat || 0, s.ts || 0, act[i._id] || 0); lines.push("🔒 " + x.resource + " · held " + fmt(mins(x.ts)) + (now - seen > 30 * 60000 ? " · expired" : "")); });
@@ -1034,7 +1034,7 @@ function drawRunning(q) {
   });
   const age = (Date.now() - Date.parse(RUN.generated)) / 1000;
   const info = el("div", "note", "⚙️ Read-only view from the rig (every 30 s), last update " + ago(RUN.generated) + ". Nothing here starts or stops anything.");
-  if (age > 180) info.textContent = "⚠️ running.json last written " + ago(RUN.generated) + ": the generator may be stopped (firstmate-running.timer).";
+  if (age > 180) info.textContent = "⚠️ running.json last written " + ago(RUN.generated) + ": the generator may be stopped (mc-running.timer).";
   l.append(info);
   // Owner 2026-11-02 (card dashboard-perf): every counted section folds (state per view); services Group by.
   const view = "running/" + rf, sgb = groupBy("running", "group");
@@ -1208,7 +1208,7 @@ function jump(id, fromEl) {
 }
 
 // ---------- why panel (card why-link-dashboard, owner 2026-11-03): ?item=<id>&why=1[&receipt=<file>] ----------
-// The master-queue "why" link opens the card with its latest receipt (receipts/<file>.json, the file fm receipt wrote)
+// The master-queue "why" link opens the card with its latest receipt (receipts/<file>.json, the file mc receipt wrote)
 // in a readable panel right under the card. ?receipt= is untrusted: a plain file name only (no folders), else <id>.json.
 let WHY = null; // {id, file, r: receipt object | null, err: text | null}
 const RFILE = /^[^/\\.][^/\\]{0,150}\.json$/;
@@ -1350,7 +1350,7 @@ function reportBg(fr, d) {
   // The report's own <html> background moves onto its body (the dark canvas replaces it); no background at all: the
   // body takes the page's own Canvas colour (white, or dark for a color-scheme:dark page), so text stays readable.
   const own = has(bd) ? "" : has(h) ? `body{background-color:${h.backgroundColor};background-image:${h.backgroundImage};background-repeat:${h.backgroundRepeat};background-size:${h.backgroundSize};background-position:${h.backgroundPosition}}` : "body{background-color:Canvas}";
-  const s = d.createElement("style"); s.dataset.fm = "darkbg";
+  const s = d.createElement("style"); s.dataset.mc = "darkbg";
   s.textContent = own + "html{background:" + (getComputedStyle(top).getPropertyValue("--bg").trim() || "#111") + "!important;overscroll-behavior-y:none}";
   d.head.append(s);
 }
@@ -1399,7 +1399,7 @@ function view(p, title, push) {
       const d = fr.contentDocument; if (!d || !d.head) return;
       const isArchify = !!(d.querySelector(".diagram-container") && fr.contentWindow && fr.contentWindow.Archify && fr.contentWindow.Archify.view);
       if (!isArchify) {
-        const s = d.createElement("style"); s.dataset.fm = "fit";
+        const s = d.createElement("style"); s.dataset.mc = "fit";
         s.textContent = "html,body{max-width:100%!important;overflow-x:hidden!important;box-sizing:border-box}body{overflow-wrap:anywhere}img:where(:not([data-pz-bound],[data-pz-bound] img)),video,canvas:where(:not([data-pz-bound],[data-pz-bound] canvas)),svg:where(:not([data-pz-bound],[data-pz-bound] svg)),iframe{max-width:100%;height:auto}pre{white-space:pre-wrap}table{display:block;max-width:100%;overflow-x:auto}";
         d.head.append(s);
       }
@@ -1464,9 +1464,9 @@ document.addEventListener("click", e => {
     const id = dstOk.dataset.destroyOk, title = dstOk.dataset.title || id;
     if (!wrap || !id) return;
     dstOk.disabled = true; dstOk.textContent = "Destroying…";
-    fetch("/firstmate/card-destroy", {
+    fetch("/chief/card-destroy", {
       method: "POST", credentials: "same-origin",
-      headers: { "Content-Type": "application/json", "X-FM-Action": "card-destroy" },
+      headers: { "Content-Type": "application/json", "X-MC-Action": "card-destroy" },
       body: JSON.stringify({ card: id, reason: "Destroyed from dashboard" })
     }).then(r => r.json().catch(() => ({ ok: false, message: "HTTP " + r.status }))).then(j => {
       if (j && j.ok) {
@@ -1529,7 +1529,7 @@ function setSub(live) {
 // object (304 by ETag; nothing parsed), so a poll compares objects; no JSON text is built or parsed again. The static
 // v3 page (plain fetch) still compares the text. The first v4 answer can be the short list (unfinished cards + done in
 // the last 12 h, D.partial); the full list follows right after the first draw.
-const V4 = !!window.fmGet;
+const V4 = !!window.mcGet;
 function loadItems(first) {
   const p = V4 ? get("items.json") : get("items.json", "text").then(t => { if (t === raw) return D; raw = t; return JSON.parse(t); });
   // A new list is indexed in its own task (after the parse task), so a phone never runs parse + index + draw as one long task.
@@ -1556,10 +1556,10 @@ const loadRunning = () => get("running.json").then(r => {
   if (RUN && r.generated === RUN.generated) return false;
   const s = JSON.stringify(Object.assign({}, r, {generated: 0})), ch = s !== runSig || tab === "running"; RUN = r; runSig = s; return ch;
 }).catch(() => false);
-// fm-audit (owner 2026-10-31, card dashboard-autoflow): audit.json lists stuck cards it sent to the sweep (flow) or asked about (owner).
+// mc-audit (owner 2026-10-31, card dashboard-autoflow): audit.json lists stuck cards it sent to the sweep (flow) or asked about (owner).
 const loadAudit = () => get("audit.json").then(r => { if (same("audit", r)) return false; const a = {flow: Object.fromEntries((r.flow || []).map(x => [x.id, x])), owner: Object.fromEntries((r.owner || []).map(x => [x.id, x]))}; if (JSON.stringify(a) === JSON.stringify(AUD)) return false; AUD = a; return true; }).catch(() => false);
-// 🤝 Live board (owner 2026-11-04, card agent-coordination-protocol): coord.json (fm claim/status/beat notes) and
-// coord-run.json (fm-coord, the per-stack coordinator, every 5 min). Only the Running tab shows them.
+// 🤝 Live board (owner 2026-11-04, card agent-coordination-protocol): coord.json (mc claim/status/beat notes) and
+// coord-run.json (mc-coord, the per-stack coordinator, every 5 min). Only the Running tab shows them.
 // runfeed.json (card agenttrail-run-feed): the bot's /hook record of each job's current tool and last files written.
 // filewrites.json (card agenttrail-file-claims): every path each job wrote (auto claims), cumulative per card.
 let CO = null, COR = null, RF = null, FW = null, coSig = "";
@@ -1636,7 +1636,7 @@ function drawLimits() {
   el.hidden = false;
 }
 // 📊 Every provider's quota (owner 2026-11-25, card dash-status-provider-quotas): providers.json from
-// fm-providers-json.timer (5 min; same data as Discord /usage, shortened account names). One collapsed
+// mc-providers-json.timer (5 min; same data as Discord /usage, shortened account names). One collapsed
 // <details> per provider; its <summary> = name, worst % used, next reset, state; open it for per-account rows.
 let PROV = null;
 function drawProviders(box, left) {
@@ -1673,7 +1673,7 @@ loadLimits();
 setInterval(() => { if (!document.hidden) loadLimits(); }, 60000);
 setInterval(() => { if (!document.hidden) drawLimits(); }, 30000);
 
-// ---------- 🧭 Overseer (owner 2026-11-02, card job-overseer): overseer.json from fm-overseer (fm-tick, 1 min) ----------
+// ---------- 🧭 Overseer (owner 2026-11-02, card job-overseer): overseer.json from mc-overseer (mc-tick, 1 min) ----------
 function drawOverseer(o) {
   const el = $("ovs");
   if (!el) return;
@@ -1693,7 +1693,7 @@ let nsText = "";
 const loadNeedSteps = () => get("needsteps.json").then(m => m, () => null).then(m => {
   const ids = m && Array.isArray(m.ids) ? m.ids.map(String) : null, t = JSON.stringify([ids, m && m.rows, !!m && Date.now() - (+m.at || 0) > 600e3]);
   if (m && Array.isArray(m.rows)) { NR = m.rows; NRC = new Set(NR.map(r => r.kind === "card" && r.card).filter(Boolean)); NRAT = +m.at || 0; } // a failed load keeps the last list
-  NS = ids && Date.now() - (+m.at || 0) < 600e3 ? new Set(ids) : null; // older than 10 min: the bot is down, unknown (fm_steps FRESH_S)
+  NS = ids && Date.now() - (+m.at || 0) < 600e3 ? new Set(ids) : null; // older than 10 min: the bot is down, unknown (mc_steps FRESH_S)
   if (t !== nsText) { nsText = t; if (D) requestDraw(); }
 });
 loadNeedSteps();
@@ -1859,7 +1859,7 @@ function drawMap(q) {
 // ---------- Bot observability API gate (zero 404 console errors in static fixture mode) ----------
 const hasBotApiParam = () => new URLSearchParams(location.search).get("botApi") === "1" || new URLSearchParams(INIT.search).get("botApi") === "1";
 function botApiEnabled() {
-  return location.pathname.match(/^\/reports\/(?:firstmate|chief)(?:\/|$)/) || hasBotApiParam() || window.__FM_BOT_API === true;
+  return location.pathname.match(/^\/reports\/(?:firstmate|chief)(?:\/|$)/) || hasBotApiParam() || window.__MC_BOT_API === true;
 }
 function fmtStateVal(v) {
   if (v == null) return "";
@@ -2298,7 +2298,7 @@ function renderLogsList() {
   }
   if (!ordered.length) {
     const msg = LOGS.status === "offline" && !LOGS.entries.length
-      ? "Connect via the live bot proxy (/reports/firstmate/ or ?botApi=1) to stream real-time Turbo Console Logs."
+      ? "Connect via the live bot proxy (/reports/chief/ or ?botApi=1) to stream real-time Turbo Console Logs."
       : LOGS.entries.length ? "No log entries match the current level/machine/search filter." : "Waiting for bot log entries…";
     list.replaceChildren(el("div", "empty", msg));
     return;

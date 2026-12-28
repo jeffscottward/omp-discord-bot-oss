@@ -9,7 +9,7 @@ async function strip(list, forceList) {
   const idx = {v: 1, updatedMs: 0, cards: {}, startable: list};
   if (forceList !== undefined) idx.forceStartable = forceList;
   const tg = await lib.serveFixture({"unblock/index.json": idx});
-  const b = await puppeteer.launch({executablePath: process.env.CHROME_BIN, args: ["--no-sandbox"], userDataDir: lib.runTmp("fm-start-strip-")});
+  const b = await puppeteer.launch({executablePath: process.env.CHROME_BIN, args: ["--no-sandbox"], userDataDir: lib.runTmp("mc-start-strip-")});
   try {
     const p = await b.newPage(); const errs = [];
     p.on("pageerror", e => errs.push(String(e)));

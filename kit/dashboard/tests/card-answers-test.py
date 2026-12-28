@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for card-append-answers: fm receipt done, append-answer, multiple answers, and fm-autoclear."""
+"""Unit tests for card-append-answers: mc receipt done, append-answer, multiple answers, and mc-autoclear."""
 import json
 import os
 import subprocess
@@ -9,12 +9,12 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-FM = str(ROOT / "bin" / "fm")
-AUTOCLEAR = str(ROOT / "bin" / "fm-autoclear")
+MC = str(ROOT / "bin" / "mc")
+AUTOCLEAR = str(ROOT / "bin" / "mc-autoclear")
 
 
-def run_fm(env, *args):
-    return subprocess.run([FM, *args], env=env, capture_output=True, text=True)
+def run_mc(env, *args):
+    return subprocess.run([MC, *args], env=env, capture_output=True, text=True)
 
 
 def make_env(tmp):
@@ -30,7 +30,7 @@ def make_env(tmp):
                 "n": "working on report",
                 "changed": "2026-12-01 19:00",
                 "cts": 1700000000000,
-                "by": "fm",
+                "by": "mc",
             },
             {
                 "id": "card-autoclear",
@@ -40,14 +40,14 @@ def make_env(tmp):
                 "n": "working",
                 "changed": "2026-12-01 19:00",
                 "cts": 1700000000000,
-                "by": "fm",
+                "by": "mc",
             },
         ],
     }))
     env = dict(os.environ)
-    env["FM_ITEMS"] = str(items_path)
-    env["FM_OUTCOME_LOG"] = "0"
-    env["FM_COORD_DISABLE"] = "1"
+    env["MC_ITEMS"] = str(items_path)
+    env["MC_OUTCOME_LOG"] = "0"
+    env["MC_COORD_DISABLE"] = "1"
     return env, items_path
 
 
@@ -60,7 +60,7 @@ def test_receipt_done_appends_and_preserves_history():
     with tempfile.TemporaryDirectory() as tmp:
         env, items_path = make_env(tmp)
         # First done receipt with report URL + PDF path
-        r1 = run_fm(
+        r1 = run_mc(
             env, "receipt", "card-report", "done",
             "3 answered, 3 partly, 4 not covered; thin deals fit",
             "--verified", "tests",
@@ -79,7 +79,7 @@ def test_receipt_done_appends_and_preserves_history():
 
         # Second done receipt appends without clobbering the first
         time.sleep(0.05)
-        r2 = run_fm(
+        r2 = run_mc(
             env, "receipt", "card-report", "done",
             "Added follow-up addendum with state fee table",
             "--verified", "live",
@@ -97,14 +97,14 @@ def test_receipt_done_appends_and_preserves_history():
         assert c2.get("l") == "https://omarchy-rig.example-tailnet.ts.net/reports/example-org-blueprint-double-close/"
 
         # Deduplication via append-answer with same tsMs
-        dup = run_fm(env, "append-answer", "card-report", json.dumps(ans2[0]))
+        dup = run_mc(env, "append-answer", "card-report", json.dumps(ans2[0]))
         assert dup.returncode == 0, dup.stderr
         assert "already recorded" in dup.stdout
         c3 = load_card(items_path, "card-report")
         assert len(c3.get("answers") or []) == 2
 
         # Unsafe URL schemes (javascript:, data:) and non-list links are sanitized
-        bad = run_fm(env, "append-answer", "card-autoclear", json.dumps({
+        bad = run_mc(env, "append-answer", "card-autoclear", json.dumps({
             "ts": "2026-12-01T21:10:00-0500",
             "tsMs": 1796177400000,
             "summary": "Sanitize test",
@@ -117,10 +117,10 @@ def test_receipt_done_appends_and_preserves_history():
 
 
 def test_autoclear_apply_receipt_emits_append_answer():
-    # Import apply_receipt from fm-autoclear and verify it emits append-answer once and skips when tsMs already present
+    # Import apply_receipt from mc-autoclear and verify it emits append-answer once and skips when tsMs already present
     import importlib.machinery
     import importlib.util
-    loader = importlib.machinery.SourceFileLoader("fm_autoclear_mod", AUTOCLEAR)
+    loader = importlib.machinery.SourceFileLoader("mc_autoclear_mod", AUTOCLEAR)
     spec = importlib.util.spec_from_loader(loader.name, loader)
     mod = importlib.util.module_from_spec(spec)
     loader.exec_module(mod)
@@ -145,7 +145,7 @@ def test_autoclear_apply_receipt_emits_append_answer():
     assert payload["links"] == ["https://omarchy-rig.example-tailnet.ts.net/reports/demo/"]
     assert payload["artifacts"] == ["/tmp/demo.pdf"]
 
-    # If answer with same tsMs is already on the card, fm-autoclear does not emit a duplicate append-answer
+    # If answer with same tsMs is already on the card, mc-autoclear does not emit a duplicate append-answer
     it_with = dict(it, answers=[payload])
     acts2 = mod.r11(it_with, rec, rms)
     assert not any(a[0] == "append-answer" for a in acts2), f"unexpected duplicate append-answer: {acts2}"
@@ -153,7 +153,7 @@ def test_autoclear_apply_receipt_emits_append_answer():
 
 if __name__ == "__main__":
     test_receipt_done_appends_and_preserves_history()
-    print("ok   fm receipt done appends structured answers + preserves multiple + dedupes")
+    print("ok   mc receipt done appends structured answers + preserves multiple + dedupes")
     test_autoclear_apply_receipt_emits_append_answer()
-    print("ok   fm-autoclear emits append-answer idempotently")
+    print("ok   mc-autoclear emits append-answer idempotently")
     print("PASS: card-answers unit tests, 0 failed")

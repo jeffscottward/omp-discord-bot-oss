@@ -108,12 +108,12 @@ test("saveUsageChannelId keeps other keys", () => {
   expect(JSON.parse(readFileSync(f, "utf8"))).toEqual({ guildId: "g", usageChannelId: "C9" });
 });
 
-test("mirror sort keeps 📊-usage right after FIRSTMATE", () => {
-  const chans = [{ id: "a", name: "📊-usage" }, { id: "fm", name: "👷‍♂️-rig-github-firstmate" }, { id: "b", name: "📚-kb-x" }, { id: "c", name: "👷‍♂️-zz" }];
-  const out = sortedChannelIds(chans, "fm", "a");
-  expect(out[out.indexOf("fm") + 1]).toBe("a");
+test("mirror sort keeps 📊-usage right after Chief", () => {
+  const chans = [{ id: "a", name: "📊-usage" }, { id: "mc", name: "👷‍♂️-rig-github-chief" }, { id: "b", name: "📚-kb-x" }, { id: "c", name: "👷‍♂️-zz" }];
+  const out = sortedChannelIds(chans, "mc", "a");
+  expect(out[out.indexOf("mc") + 1]).toBe("a");
   expect(out.length).toBe(4);
-  expect(sortedChannelIds(chans, "fm", "")).not.toContain(undefined);
+  expect(sortedChannelIds(chans, "mc", "")).not.toContain(undefined);
 });
 
 test("clip cuts a too-long report on a line boundary, never inside a code span (card usage-markdown-broken)", () => {

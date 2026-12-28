@@ -21,9 +21,9 @@ function v2Html(opts: {
   consoleError?: boolean;
 } = {}): string {
   const {
-    title = "FIRSTMATE v2",
+    title = "Chief v2",
     status = "Updated 2026-12-15 16:40 · live ✓",
-    backHref = "/reports/firstmate/v1/",
+    backHref = "/reports/chief/v1/",
     backHidden = false,
     backMissing = false,
     tiles = 4,
@@ -137,8 +137,8 @@ function v2Html(opts: {
 }
 
 const V1_REVERT_HTML = `<!doctype html>
-<html><head><title>FIRSTMATE</title></head>
-<body><header><a id="try-v2" href="/reports/firstmate/v2/">Try v2</a></header><main id="l"></main></body></html>`;
+<html><head><title>Chief</title></head>
+<body><header><a id="try-v2" href="/reports/chief/v2/">Try v2</a></header><main id="l"></main></body></html>`;
 
 let server: http.Server;
 let baseOrigin = "";
@@ -193,8 +193,8 @@ async function runSmoke(args: string[], extraEnv: Record<string, string> = {}) {
     ...(process.env as Record<string, string>),
     PUPPETEER_CORE,
     // Long enough for a busy CI runner. A test whose page never gets ready passes a short wait itself.
-    FM_V2_WAIT_MS: "15000",
-    FM_V2_CARDS_MS: "10000",
+    MC_V2_WAIT_MS: "15000",
+    MC_V2_CARDS_MS: "10000",
     ...extraEnv,
   };
   if (!("BASE" in extraEnv)) delete e.BASE;
@@ -233,9 +233,9 @@ describe("kit/dashboard/tests/v2-smoke.cjs (card firstmate-tests-v2-smoke)", () 
     expect(r2.code).toBe(2);
     expect(r2.err).toContain("usage: node v2-smoke.cjs");
 
-    const r3 = await runSmoke([`${baseOrigin}/ok/`], { FM_V2_WAIT_MS: "0" });
+    const r3 = await runSmoke([`${baseOrigin}/ok/`], { MC_V2_WAIT_MS: "0" });
     expect(r3.code).toBe(2);
-    expect(r3.err).toContain("FM_V2_WAIT_MS must be a positive integer");
+    expect(r3.err).toContain("MC_V2_WAIT_MS must be a positive integer");
   });
 
   test("happy path: default route v2 load, 4 tiles, open cards, visible Back to v1 link, 0 errors (and /index.html normalization)", async () => {
@@ -244,12 +244,12 @@ describe("kit/dashboard/tests/v2-smoke.cjs (card firstmate-tests-v2-smoke)", () 
     expect(r.json).toMatchObject({
       pass: true,
       httpStatus: 200,
-      title: "FIRSTMATE v2",
+      title: "Chief v2",
       tiles: 4,
       sections: 1,
       cards: 1,
       invalidRows: 0,
-      backV1: { ok: true, href: "/reports/firstmate/v1/", text: "Back to v1", visible: true },
+      backV1: { ok: true, href: "/reports/chief/v1/", text: "Back to v1", visible: true },
       pageErrors: [],
       consoleErrors: [],
       error: null,
@@ -266,7 +266,7 @@ describe("kit/dashboard/tests/v2-smoke.cjs (card firstmate-tests-v2-smoke)", () 
 
   test("legacy v1 HTML revert fails fast with exit 1 and structured JSON (no 30s hang)", async () => {
     const t0 = Date.now();
-    const r = await runSmoke([`${baseOrigin}/v1-revert/`], { FM_V2_WAIT_MS: "30000" });
+    const r = await runSmoke([`${baseOrigin}/v1-revert/`], { MC_V2_WAIT_MS: "30000" });
     expect(r.code, r.out + r.err).toBe(1);
     expect(Date.now() - t0).toBeLessThan(15000);
     expect(r.json?.pass).toBe(false);
@@ -274,7 +274,7 @@ describe("kit/dashboard/tests/v2-smoke.cjs (card firstmate-tests-v2-smoke)", () 
   });
 
   test("a page that loads slower than the readiness wait still passes", async () => {
-    const r = await runSmoke([`${baseOrigin}/slow/`], { FM_V2_WAIT_MS: "1500" });
+    const r = await runSmoke([`${baseOrigin}/slow/`], { MC_V2_WAIT_MS: "1500" });
     expect(r.code, r.out + r.err).toBe(0);
     expect(r.json?.pass).toBe(true);
   });
@@ -318,17 +318,17 @@ describe("kit/dashboard/tests/v2-smoke.cjs (card firstmate-tests-v2-smoke)", () 
   });
 
   test("offline status and non-v2 title fail", async () => {
-    const rOff = await runSmoke([`${baseOrigin}/offline/`], { FM_V2_WAIT_MS: "1500" });
+    const rOff = await runSmoke([`${baseOrigin}/offline/`], { MC_V2_WAIT_MS: "1500" });
     expect(rOff.code, rOff.out + rOff.err).toBe(1);
     expect(rOff.json?.pass).toBe(false);
 
-    const rTitle = await runSmoke([`${baseOrigin}/bad-title/`], { FM_V2_WAIT_MS: "1500" });
+    const rTitle = await runSmoke([`${baseOrigin}/bad-title/`], { MC_V2_WAIT_MS: "1500" });
     expect(rTitle.code, rTitle.out + rTitle.err).toBe(1);
     expect(rTitle.json?.pass).toBe(false);
   });
 
   test("empty board (0 cards) and invalid card row fail", async () => {
-    const rEmpty = await runSmoke([`${baseOrigin}/empty/`], { FM_V2_CARDS_MS: "1000" });
+    const rEmpty = await runSmoke([`${baseOrigin}/empty/`], { MC_V2_CARDS_MS: "1000" });
     expect(rEmpty.code, rEmpty.out + rEmpty.err).toBe(1);
     expect(rEmpty.json?.pass).toBe(false);
     expect(rEmpty.json?.sections).toBe(0);

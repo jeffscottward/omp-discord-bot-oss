@@ -1,6 +1,6 @@
 /**
- * Complete message copies (card fm-clean-channel, design docs/designs/fm-clean-channel.md G1/G2).
- * The FIRSTMATE original may only be deleted after its copy carries the whole body (split into parts, never cut) and
+ * Complete message copies (card mc-clean-channel, design docs/designs/mc-clean-channel.md G1/G2).
+ * The Chief original may only be deleted after its copy carries the whole body (split into parts, never cut) and
  * every file (downloaded to the local store, then uploaded again). `copyCheck` verifies what Discord stored.
  */
 import { createHash } from "node:crypto";

@@ -116,7 +116,7 @@ export interface SessionCtx {
    * configured default; a session file keeps a stale model otherwise (src/omp.ts runModel). [1] is the model.
    */
   modelArgs: (file?: string) => string[];
-  /** Set for sessions that only read-only views may touch (FIRSTMATE, mirrored Herdr panes): the reason shown. */
+  /** Set for sessions that only read-only views may touch (Chief, mirrored Herdr panes): the reason shown. */
   protectedReason?: string;
 }
 

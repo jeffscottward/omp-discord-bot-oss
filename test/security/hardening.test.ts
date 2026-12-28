@@ -5,7 +5,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { Approvals, receiptText, requestText } from "../../src/ask/approvals.ts";
 import { finalReplies, HOSTS, Mirror, paneHasLiveOmp, parseHerdr, sideSessionKey, slug, transcriptExcerpt } from "../../src/mirror/mirror.ts";
-import { FIRSTMATE_SESSION, OWNER_ID } from "../../src/config.ts";
+import { CHIEF_SESSION, OWNER_ID } from "../../src/config.ts";
 import { decide, isBlockedAddress, isBlockedHost } from "../../src/security/egress.ts";
 import { handleRequest, planExec, type RunContext } from "../../src/security/hostexec.ts";
 import { messageProvenance } from "../../src/security/policy.ts";
@@ -41,19 +41,19 @@ describe("Herdr ↔ Discord mirroring", () => {
       ],
     },
   });
-  const tabsRaw = JSON.stringify({ result: { tabs: [{ tab_id: "wB:t1N", label: "FIRSTMATE" }, { tab_id: "wC:t7", label: "halo3xiso-reclaimer+halo-ce" }] } });
+  const tabsRaw = JSON.stringify({ result: { tabs: [{ tab_id: "wB:t1N", label: "Chief" }, { tab_id: "wC:t7", label: "halo3xiso-reclaimer+halo-ce" }] } });
   test("only OMP panes; channel named after the tab title; extra panes in one tab get suffixes, the oldest keeps the plain name", () => {
     const live = parseHerdr("rig", agentsRaw, tabsRaw)!;
-    expect(live.map((p) => p.name)).toEqual(["rig-firstmate", "rig-halo3xiso-reclaimer-halo-ce", "rig-halo3xiso-reclaimer-halo-ce-pq"]);
+    expect(live.map((p) => p.name)).toEqual(["rig-chief", "rig-halo3xiso-reclaimer-halo-ce", "rig-halo3xiso-reclaimer-halo-ce-pq"]);
     expect(live[0]!.sessionFile).toBe("/home/u/.omp/agent/sessions/-Github/a.jsonl");
     expect(live[2]!.sessionFile).toBeNull();
     expect(parseHerdr("rig", "ssh: connect failed", "")).toBeNull();
     expect(slug("GOLDENEYE")).toBe("goldeneye");
     const ws = JSON.stringify({ result: { workspaces: [{ workspace_id: "wB", label: "Github" }, { workspace_id: "wC", label: "Games" }] } });
-    expect(parseHerdr("rig", agentsRaw, tabsRaw, ws)!.map((p) => p.name)).toEqual(["rig-github-firstmate", "rig-games-halo3xiso-reclaimer-halo-ce", "rig-games-halo3xiso-reclaimer-halo-ce-pq"]);
+    expect(parseHerdr("rig", agentsRaw, tabsRaw, ws)!.map((p) => p.name)).toEqual(["rig-github-chief", "rig-games-halo3xiso-reclaimer-halo-ce", "rig-games-halo3xiso-reclaimer-halo-ce-pq"]);
   });
-  test("a pane with a live fm-boat-worker counts as an OMP pane (card fm-boat-discord-channels)", () => {
-    const tabs = JSON.stringify({ result: { tabs: [{ tab_id: "wB:t1N", label: "FIRSTMATE" }, { tab_id: "wB:t26R", label: "🤖 Put/call OI tile" }, { tab_id: "wB:t9", label: "dead boat" }] } });
+  test("a pane with a live mc-boat-worker counts as an OMP pane (card fm-boat-discord-channels)", () => {
+    const tabs = JSON.stringify({ result: { tabs: [{ tab_id: "wB:t1N", label: "Chief" }, { tab_id: "wB:t26R", label: "🤖 Put/call OI tile" }, { tab_id: "wB:t9", label: "dead boat" }] } });
     const panes = JSON.stringify({
       result: {
         panes: [
@@ -63,7 +63,7 @@ describe("Herdr ↔ Discord mirroring", () => {
         ],
       },
     });
-    const ps = "python3 /rel/bot/scripts/fm-boat-worker --env omp-public --name x --card c --model 'antigravity-cli/gemini-4-neon' --pane 'wB:p2JT'\npython3 /rel/bot/scripts/fm-boat-worker --env omp-public --name y --pane wB:p3D\n";
+    const ps = "python3 /rel/bot/scripts/mc-boat-worker --env omp-public --name x --card c --model 'antigravity-cli/gemini-4-neon' --pane 'wB:p2JT'\npython3 /rel/bot/scripts/mc-boat-worker --env omp-public --name y --pane wB:p3D\n";
     const live = parseHerdr("rig", agentsRaw, tabs, "", panes, ps)!;
     const boat = live.find((p) => p.paneId === "wB:p2JT")!;
     expect(boat.name).toBe("rig-put-call-oi-tile");
@@ -76,7 +76,7 @@ describe("Herdr ↔ Discord mirroring", () => {
     expect(live.filter((p) => p.paneId === "wB:p3D")).toHaveLength(1); // already an OMP agent: no duplicate
     expect(live.some((p) => p.paneId === "wB:p9")).toBe(false); // no live worker: no channel
     expect(parseHerdr("rig", agentsRaw, tabs, "", panes, "")!.some((p) => p.paneId === "wB:p2JT")).toBe(false);
-    const info = JSON.stringify({ result: { process_info: { shell_pid: 10, foreground_processes: [{ name: "python3", argv: ["python3", "/r/fm-boat-worker", "--pane", "wB:p2JT"] }] } } });
+    const info = JSON.stringify({ result: { process_info: { shell_pid: 10, foreground_processes: [{ name: "python3", argv: ["python3", "/r/mc-boat-worker", "--pane", "wB:p2JT"] }] } } });
     expect(paneHasLiveOmp(info, "")).toBe(true);
   });
   test("Mirror.apply gives live Boat channels a Boat topic and no maker mark (card mq-emoji-cleanup) and clears stale Boat fields on reuse (card boat-auto-readiness)", async () => {
@@ -162,7 +162,7 @@ describe("Herdr ↔ Discord mirroring", () => {
     const fakeBin = join(dir, "fake-herdr-boat");
     writeFileSync(
       fakeBin,
-      `#!/bin/sh\necho '{"result":{"process_info":{"shell_pid":10,"foreground_processes":[{"name":"python3","argv":["python3","/r/fm-boat-worker","--pane","wB:pB1"]}]}}}'\n`,
+      `#!/bin/sh\necho '{"result":{"process_info":{"shell_pid":10,"foreground_processes":[{"name":"python3","argv":["python3","/r/mc-boat-worker","--pane","wB:pB1"]}]}}}'\n`,
     );
     chmodSync(fakeBin, 0o755);
     HOSTS[0]!.herdr = fakeBin;
@@ -197,7 +197,7 @@ describe("Herdr ↔ Discord mirroring", () => {
     expect(m.entries[0]!.boatModel).toBeUndefined();
     expect(topics.at(-1)).not.toContain("⛵ Boat sandbox");
   });
-  test("a split below FIRSTMATE (2026-10-19, wB:p3E) does not rename the FIRSTMATE channel", () => {
+  test("a split below Chief (2026-10-19, wB:p3E) does not rename the Chief channel", () => {
     const split = JSON.stringify({
       result: {
         agents: [
@@ -208,11 +208,11 @@ describe("Herdr ↔ Discord mirroring", () => {
         ],
       },
     });
-    const tabs = JSON.stringify({ result: { tabs: [{ tab_id: "wB:t1N", label: "FIRSTMATE" }, { tab_id: "wB:t9", label: "x" }] } });
+    const tabs = JSON.stringify({ result: { tabs: [{ tab_id: "wB:t1N", label: "Chief" }, { tab_id: "wB:t9", label: "x" }] } });
     const ws = JSON.stringify({ result: { workspaces: [{ workspace_id: "wB", label: "Github" }] } });
     expect(parseHerdr("rig", split, tabs, ws)!.map((p) => [p.paneId, p.name])).toEqual([
-      ["wB:p3E", "rig-github-firstmate-p3e"],
-      ["wB:p3D", "rig-github-firstmate"],
+      ["wB:p3E", "rig-github-chief-p3e"],
+      ["wB:p3D", "rig-github-chief"],
       ["wB:p10", "rig-github-x-p10"], // shorter id is older: pZ before p10
       ["wB:pZ", "rig-github-x"],
     ]);
@@ -223,7 +223,7 @@ describe("Herdr ↔ Discord mirroring", () => {
     writeFileSync(
       file,
       JSON.stringify([
-        { machine: "rig", paneId: "wB:p3D", tabId: "wB:t1N", workspace: "wB", tab: "FIRSTMATE", name: "rig-github-firstmate", channelId: "111", archived: false, webhookToken: "secret" },
+        { machine: "rig", paneId: "wB:p3D", tabId: "wB:t1N", workspace: "wB", tab: "Chief", name: "rig-github-chief", channelId: "111", archived: false, webhookToken: "secret" },
         { machine: "rig", paneId: "wZ:old", tabId: "wC:t7", workspace: "wC", tab: "halo", name: "halo", channelId: "222", archived: false },
         { machine: "rig", paneId: "wY:gone", tabId: "wY:t1", workspace: "wY", tab: "gone", name: "gone", channelId: "333", archived: false },
         { machine: "mac", paneId: "w8:p19", tabId: "w8:tN", workspace: "w8", tab: "misc", name: "misc", channelId: "444", archived: false },
@@ -236,9 +236,9 @@ describe("Herdr ↔ Discord mirroring", () => {
     expect(create.map((p) => p.paneId)).toEqual(["wC:pQ"]);
     expect(archive.map((e) => e.channelId)).toEqual(["333"]); // the Mac entry is untouched
   });
-  test("FIRSTMATE keeps its dedicated side session; others side-<channel>; threads their own", () => {
+  test("Chief keeps its dedicated side session; others side-<channel>; threads their own", () => {
     const base = { machine: "rig" as const, paneId: "p", workspace: "w", name: "n", archived: false };
-    expect(sideSessionKey({ ...base, tab: "FIRSTMATE", channelId: "111" }, null)).toBe(FIRSTMATE_SESSION.key);
+    expect(sideSessionKey({ ...base, tab: "Chief", channelId: "111" }, null)).toBe(CHIEF_SESSION.key);
     expect(sideSessionKey({ ...base, tab: "oil-v1", channelId: "222" }, null)).toBe("side-222");
     expect(sideSessionKey({ ...base, tab: "oil-v1", channelId: "222" }, "999")).toBe("999");
   });

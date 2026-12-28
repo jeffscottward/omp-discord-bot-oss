@@ -9,12 +9,12 @@ import {
   sweepGuildAutoDeleteAppMessages,
   type AutoDeleteMessageLike,
   type AutoDeleteSweepRest,
-} from "../../src/channels/fmguard.ts";
+} from "../../src/channels/mcguard.ts";
 import { WORDLE_APP_ID } from "../../src/config.ts";
 
 const GUILD = "100000000000000002";
 const OTHER_GUILD = "100000000000000099";
-const FM_CHANNEL = "100000000000000031";
+const MC_CHANNEL = "100000000000000031";
 const MQ_CHANNEL = "100000000000000044";
 const THREAD_CHANNEL = "100000000000000055";
 const DM_CHANNEL = "100000000000000066";
@@ -65,7 +65,7 @@ describe("wordle-auto-delete-guard: live MessageCreate handler", () => {
     ]);
   });
 
-  test("Wordle-authored message in FIRSTMATE is deleted through guardRest while non-Wordle FIRSTMATE deletes stay blocked", async () => {
+  test("Wordle-authored message in Chief is deleted through guardRest while non-Wordle Chief deletes stay blocked", async () => {
     const sent: string[] = [];
     const logs: string[] = [];
     const rest = {
@@ -73,36 +73,36 @@ describe("wordle-auto-delete-guard: live MessageCreate handler", () => {
         sent.push(`${o.method} ${o.fullRoute}`);
       },
     };
-    guardRest(rest, FM_CHANNEL, (line) => logs.push(line));
+    guardRest(rest, MC_CHANNEL, (line) => logs.push(line));
 
-    const wordleInFm: AutoDeleteMessageLike = {
+    const wordleInMc: AutoDeleteMessageLike = {
       id: "110000000000000010",
-      channelId: FM_CHANNEL,
+      channelId: MC_CHANNEL,
       guildId: GUILD,
       author: { id: WORDLE_APP_ID },
       channel: { isDMBased: () => false },
-      delete: () => rest.request({ method: "DELETE", fullRoute: `/channels/${FM_CHANNEL}/messages/110000000000000010` }),
+      delete: () => rest.request({ method: "DELETE", fullRoute: `/channels/${MC_CHANNEL}/messages/110000000000000010` }),
     };
-    const ownerInFm: AutoDeleteMessageLike = {
+    const ownerInMc: AutoDeleteMessageLike = {
       id: "110000000000000011",
-      channelId: FM_CHANNEL,
+      channelId: MC_CHANNEL,
       guildId: GUILD,
       author: { id: OWNER },
       channel: { isDMBased: () => false },
-      delete: () => rest.request({ method: "DELETE", fullRoute: `/channels/${FM_CHANNEL}/messages/110000000000000011` }),
+      delete: () => rest.request({ method: "DELETE", fullRoute: `/channels/${MC_CHANNEL}/messages/110000000000000011` }),
     };
 
-    const ok = await deleteAutoDeleteAppMessage(wordleInFm, {
+    const ok = await deleteAutoDeleteAppMessage(wordleInMc, {
       appIds: [WORDLE_APP_ID],
       guildId: GUILD,
       log: (line) => logs.push(line),
     });
     expect(ok).toBe(true);
-    expect(sent).toEqual([`DELETE /channels/${FM_CHANNEL}/messages/110000000000000010`]);
+    expect(sent).toEqual([`DELETE /channels/${MC_CHANNEL}/messages/110000000000000010`]);
 
-    // Non-Wordle message in FIRSTMATE is untouched by the guard AND direct delete remains blocked by fmguard.
-    expect(await deleteAutoDeleteAppMessage(ownerInFm, { appIds: [WORDLE_APP_ID], guildId: GUILD })).toBe(false);
-    await expect(ownerInFm.delete()).rejects.toThrow("blocked");
+    // Non-Wordle message in Chief is untouched by the guard AND direct delete remains blocked by mcguard.
+    expect(await deleteAutoDeleteAppMessage(ownerInMc, { appIds: [WORDLE_APP_ID], guildId: GUILD })).toBe(false);
+    await expect(ownerInMc.delete()).rejects.toThrow("blocked");
   });
 
   test("Wordle-authored message in a guild thread is deleted", async () => {
@@ -178,7 +178,7 @@ describe("wordle-auto-delete-guard: live MessageCreate handler", () => {
 });
 
 describe("wordle-auto-delete-guard: startup guild sweep", () => {
-  test("sweeps surviving Wordle messages across channels including FIRSTMATE, skipping context messages from other authors", async () => {
+  test("sweeps surviving Wordle messages across channels including Chief, skipping context messages from other authors", async () => {
     const sent: string[] = [];
     const queries: string[] = [];
     const logs: string[] = [];
@@ -187,7 +187,7 @@ describe("wordle-auto-delete-guard: startup guild sweep", () => {
         sent.push(`${o.method} ${o.fullRoute}`);
       },
     };
-    guardRest(rawRest, FM_CHANNEL, (line) => logs.push(line));
+    guardRest(rawRest, MC_CHANNEL, (line) => logs.push(line));
 
     const rest: AutoDeleteSweepRest = {
       get: async (route, opts) => {
@@ -196,8 +196,8 @@ describe("wordle-auto-delete-guard: startup guild sweep", () => {
           total_results: 2,
           messages: [
             [
-              { id: "110000000000000100", channel_id: FM_CHANNEL, author: { id: OWNER }, hit: false },
-              { id: "110000000000000101", channel_id: FM_CHANNEL, author: { id: WORDLE_APP_ID }, hit: true },
+              { id: "110000000000000100", channel_id: MC_CHANNEL, author: { id: OWNER }, hit: false },
+              { id: "110000000000000101", channel_id: MC_CHANNEL, author: { id: WORDLE_APP_ID }, hit: true },
             ],
             [
               { id: "110000000000000102", channel_id: MQ_CHANNEL, author: { id: WORDLE_APP_ID }, hit: true },
@@ -219,11 +219,11 @@ describe("wordle-auto-delete-guard: startup guild sweep", () => {
     expect(queries).toEqual([`/guilds/${GUILD}/messages/search?author_id=${WORDLE_APP_ID}&include_nsfw=true`]);
     expect(res).toEqual({ scannedApps: 1, matched: 2, deleted: 2, failed: 0, truncated: false });
     expect(sent).toEqual([
-      `DELETE /channels/${FM_CHANNEL}/messages/110000000000000101`,
+      `DELETE /channels/${MC_CHANNEL}/messages/110000000000000101`,
       `DELETE /channels/${MQ_CHANNEL}/messages/110000000000000102`,
     ]);
     expect(logs.filter((l) => l.includes("deleted msg"))).toEqual([
-      `auto-delete-app: deleted msg 110000000000000101 by app ${WORDLE_APP_ID} in channel ${FM_CHANNEL} (startup-sweep)`,
+      `auto-delete-app: deleted msg 110000000000000101 by app ${WORDLE_APP_ID} in channel ${MC_CHANNEL} (startup-sweep)`,
       `auto-delete-app: deleted msg 110000000000000102 by app ${WORDLE_APP_ID} in channel ${MQ_CHANNEL} (startup-sweep)`,
     ]);
   });

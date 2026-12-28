@@ -6,8 +6,8 @@
 import { HOST_EMOJI } from "../mirror/hostlabel.ts";
 import type { FinalJobState } from "../jobs/jobstate.ts";
 import { UNKNOWN_MARK } from "../providers/provider.ts";
-import { boardDelete } from "../channels/fmguard.ts";
-import { LAST_ROUTED_PREFIX, ROUTED_ROW_PREFIX } from "../channels/fmclean.ts";
+import { boardDelete } from "../channels/mcguard.ts";
+import { LAST_ROUTED_PREFIX, ROUTED_ROW_PREFIX } from "../channels/mcclean.ts";
 import { safeSubject } from "../router/router.ts";
 import { WORKING_EMOJI } from "../config.ts";
 import { channelMention, safeTitle } from "../format/mention.ts";
@@ -31,7 +31,7 @@ import {
   cutWords, DISCORD_MSG, firstSentence, GEAR_TOKEN, jobChannelUrl, jobHost,
   jobPlace, KEEP_FINISHED_MS, MASTER_HEAD, nowLine, num, prUrl, receiptBlockers,
   receiptReason, RULE, SUB, whyLink,
-  type DoneJob, type FinishedView, type FmCard, type LiveJob, type Receipt,
+  type DoneJob, type FinishedView, type McCard, type LiveJob, type Receipt,
   type Resolvers, type Row, type RowState,
 } from "./masterqueue-types.ts";
 import { botCounts, downUnits, type DownUnit } from "./masterqueue-store.ts";
@@ -39,7 +39,7 @@ import { botCounts, downUnits, type DownUnit } from "./masterqueue-store.ts";
 const NEEDS_WHERE = { waiting: "your action", open: "your answer to a question", blocked: "your step" } as const;
 const STOP_NOTE_RE = /⏹️ ?(?:Stopped|Paused)|⏸️ ?frozen|stopped by (?:the )?owner/i;
 const UNIT_JOB_RE = /\.(?:service|timer)$|^remotevps:/i;
-const RECEIPT_SLACK_MS = 120_000; // matches fm-autoclear RECEIPT_SLACK_S = 120
+const RECEIPT_SLACK_MS = 120_000; // matches mc-autoclear RECEIPT_SLACK_S = 120
 const RECEIPT_NOTE_RE = /^🧾 Receipt (?:done|failed|blocked)\b/i;
 
 /**
@@ -47,7 +47,7 @@ const RECEIPT_NOTE_RE = /^🧾 Receipt (?:done|failed|blocked)\b/i;
  * (src/needsyou.ts needsYouEntries): open question menus plus waiting/open/blocked-on-you cards. A card whose q is a
  * menu shows once. The "Waiting on bots / Blocker unclear" summaries stay off this board.
  */
-export function needsRows(cards: FmCard[], now: number, dash: string, menus: MenuRow[] = []): Row[] {
+export function needsRows(cards: McCard[], now: number, dash: string, menus: MenuRow[] = []): Row[] {
   const entries = needsYouEntries(asItems(cards), menus);
   return entries.map((e): Row => {
     if (e.kind === "menu") {
@@ -73,17 +73,17 @@ export function needsRows(cards: FmCard[], now: number, dash: string, menus: Men
  * Card mq-blocked-reason-full: the reason is its first sentence (≤ 100 chars, cut at a word) plus a "why" link to the
  * worker receipt (when a receipt exists; otherwise falls back to the card note / timestamp). A card blocked by other
  * cards (blockedBy) shows "waits for <title> (<state>)"; when every blocker card is done and no future time gate
- * holds, the row is 🔧 "blocker done; needs a check" (fm-autoclear R15 flags the card too).
+ * holds, the row is 🔧 "blocker done; needs a check" (mc-autoclear R15 flags the card too).
  */
 /**
  * Card answered-menu-clears-block (owner 2026-11-05): `answered` = menu message ids the owner already answered
  * (needsyou.ts answeredMenuIds). A blocked card whose question is answered, or that the owner answered after the
  * blocked receipt (`queued` newer than the receipt), is a 🔧 "▶️ Restarting with your answer" row without a question link.
  */
-export function cardRows(cards: FmCard[], receipts: Map<string, Receipt>, now: number, dash: string, res?: Resolvers, answered: Map<string, string> = new Map(), skipped?: Map<string, string>, needsCardIds?: Set<string>): Row[] {
+export function cardRows(cards: McCard[], receipts: Map<string, Receipt>, now: number, dash: string, res?: Resolvers, answered: Map<string, string> = new Map(), skipped?: Map<string, string>, needsCardIds?: Set<string>): Row[] {
   const rows: Row[] = [];
   const byId = new Map(cards.map((c) => [c.id, c]));
-  // Blockers resolve like the dashboard and fm-audit (src/blockers.ts): id or title, reverse `blocks` edges, a
+  // Blockers resolve like the dashboard and mc-audit (src/blockers.ts): id or title, reverse `blocks` edges, a
   // passed time gate counts as cleared.
   const items = asItems(cards);
   const itemById = new Map(items.map((i) => [i.id, i]));
@@ -93,11 +93,14 @@ export function cardRows(cards: FmCard[], receipts: Map<string, Receipt>, now: n
   const sessionOwner = new Map<string, string>();
   for (const c of cards) {
     if (!c.id) continue;
+    // No row, whatever the checks below find; most cards end here, before the date rules and the pane lookups.
+    if (!c.job && c.s !== "blocked" && c.s !== "partial") continue;
     const r = receipts.get(c.id);
     const rAt = num(r?.tsMs);
-    // partial only: fm-spawn's queue sets a re-queued card to planned, and an old reason must not show there.
+    if (c.s === "done" && now - (rAt || num(c.cts)) >= KEEP_FINISHED_MS) continue;
+    // partial only: mc-spawn's queue sets a re-queued card to planned, and an old reason must not show there.
     // Card pause-resume-emergency (owner 2026-11-07 21:43: "moved into a paused list in the master queue once they
-    // have been confirmed to be paused"): `fm set <id> paused` (Pause all) makes the card partial with a
+    // have been confirmed to be paused"): `mc set <id> paused` (Pause all) makes the card partial with a
     // "⏹️ Paused: …" note and removes its job. It gets a ⏸️ Paused row until ▶️ Resume all restores it. The pause note
     // is newer than any earlier receipt, so it wins over a blocked or failed receipt (review finding).
     const pausedCard = c.s === "partial" && /^⏹️ Paused:/.test(String(c.n ?? "").trim());
@@ -112,9 +115,9 @@ export function cardRows(cards: FmCard[], receipts: Map<string, Receipt>, now: n
     const item = itemById.get(c.id) ?? { id: c.id };
     const parkedIds = parkedRefs(item, itemById, blockEdges);
     const open = openRefs(item, itemById, now, blockEdges);
-    // Named blocker cards (id or title, as edges() resolves refs), minus refs fm-autoclear dropped when it copied the
+    // Named blocker cards (id or title, as edges() resolves refs), minus refs mc-autoclear dropped when it copied the
     // receipt (note mark "[dropped receipt blockedBy: …]"): those never became an edge, so no edge "was cleared".
-    // fm-autoclear writes "[dropped receipt blockedBy: <ref> (<reason>), …]", cut at 300 chars (the "]" may be gone).
+    // mc-autoclear writes "[dropped receipt blockedBy: <ref> (<reason>), …]", cut at 300 chars (the "]" may be gone).
     const dropMark = [...String(c.n ?? "").matchAll(/\[dropped receipt blockedBy: ([^\]]*)(?:\]|$)/g)].map((m) => `, ${m[1]!.toLowerCase()}`).join("");
     const namedCards = receiptBlockers(r).filter((ref) => !dropMark.includes(`, ${ref.toLowerCase()} (`)).map((ref) => cardRef(ref, itemById)).filter((id): id is string => !!id && id !== c.id);
     const edgesGone = namedCards.length > 0 && blockers.length === 0 && parkedIds.length === 0;
@@ -151,7 +154,7 @@ export function cardRows(cards: FmCard[], receipts: Map<string, Receipt>, now: n
     const qMid = /^https:\/\/discord\.com\/channels\/\d+\/\d+\/(\d+)$/.exec(qUrl)?.[1];
     // Card ux-owner-row-action (owner 2026-11-13): only an open menu (buttons) makes the row point at the owner.
     const qLive = qMid !== undefined && liveQ(qUrl);
-    // Card zero-idle-pickup: a card that still waits for an open blocker is not restarted (fm-autogrind skips it), so
+    // Card zero-idle-pickup: a card that still waits for an open blocker is not restarted (mc-autogrind skips it), so
     // its row keeps the ⛔ blocker text even after the owner answered. A card whose blockedBy is done while an active
     // future dateGate still holds remains ⛔ Blocked (aligning Master Queue and Dashboard counts).
     const pickup = blocked && !open.length && ((qMid !== undefined && answered.has(qMid)) || num(c.queued) > rAt);
@@ -169,7 +172,7 @@ export function cardRows(cards: FmCard[], receipts: Map<string, Receipt>, now: n
       ? r.summary
       : c.n ? String(c.n).replace(/^⛔\s*/, "") : undefined;
     const reason = firstSentence(receiptReason(rawReason));
-    // Card zero-idle-pickup: fm-autogrind restarts a cleared card on its next run, unless an `until` time gate holds it
+    // Card zero-idle-pickup: mc-autogrind restarts a cleared card on its next run, unless an `until` time gate holds it
     // (e.g. a PR guard run cap); then the row names that time instead of promising a restart now.
     const untilMs = dateGate?.ms ?? 0;
     const later = untilMs > now ? ` after <t:${Math.floor(untilMs / 1000)}:f>` : "";
@@ -208,7 +211,7 @@ export function cardRows(cards: FmCard[], receipts: Map<string, Receipt>, now: n
     }
     const cAt = num(c.cts);
     const stoppedCard = STOP_NOTE_RE.test(String(c.n ?? ""));
-    // Account for R11 stamping c.cts seconds after rAt (mirrors fm-autoclear RECEIPT_SLACK_S = 120).
+    // Account for R11 stamping c.cts seconds after rAt (mirrors mc-autoclear RECEIPT_SLACK_S = 120).
     const receiptEnded = Boolean(
       r && rAt > 0 && (rAt >= cAt - RECEIPT_SLACK_MS || RECEIPT_NOTE_RE.test(String(c.n ?? "").trim())),
     );
@@ -256,14 +259,14 @@ function stackOf(stack: string | undefined, res?: Resolvers): Pick<Row, "stack" 
 const COMMIT_URL = /https?:\/\/[^\s<>()[\],;`"']+?\/(?:-\/)?commit\/[0-9a-f]{7,40}/;
 
 /**
- * The link of a "⏳ CI" chip (card mq-ci-chip-link, owner 2026-11-25 msg 1450000001082130432: the chip always opens
+ * The link of a "⏳ CI" chip (card mq-ci-chip-link, owner 2026-11-25 msg 1450000001086324736: the chip always opens
  * the CI process; plan docs/mq-ci-chip-link/plan.md). First match wins:
  *   1. a run/pipeline URL in the receipt summary, else in the card link (`texts` in that order);
  *   2. the PR checks page (GitHub) / MR pipelines page (GitLab): always the head commit's current CI;
  *   3. a commit's checks (GitHub) / pipelines (GitLab) page;
  *   4. the card's why page (undefined without a dashboard).
  * A bare "run <id>" in text is never joined to the PR's repo: the run can belong to another repo (an upstream run
- * named on a fork's card), and that guessed page is a 404 (decided 2026-11-25, job channel msg 1450000001094713344).
+ * named on a fork's card), and that guessed page is a 404 (decided 2026-11-25, job channel msg 1450000001098907648).
  */
 export function ciChipUrl(o: { texts: unknown[]; prUrl?: string; why?: string }): string | undefined {
   const texts = o.texts.map((t) => String(t ?? ""));
@@ -282,12 +285,12 @@ export function ciChipUrl(o: { texts: unknown[]; prUrl?: string; why?: string })
  * One "why" emoji + a ≤4-word reason chip for a Blocked row, linked to the blocker (owner 2026-11-07, card
  * mq-blocked-compact: no free-text note in the queue; the full note stays on the card/dashboard).
  */
-export function reasonChip(o: { texts?: unknown[]; prUrl?: string; open: string[]; byId: Map<string, FmCard>; dash: string; parked: boolean; qUrl: string; why?: string; reason: string; untilLabel?: string }): string {
+export function reasonChip(o: { texts?: unknown[]; prUrl?: string; open: string[]; byId: Map<string, McCard>; dash: string; parked: boolean; qUrl: string; why?: string; reason: string; untilLabel?: string }): string {
   const ln = (label: string, url?: string) => (url ? `[${label}](<${url}>)` : label);
   if (o.open.length) {
     const b = o.byId.get(o.open[0]!);
     const more = o.open.length > 1 ? ` +${o.open.length - 1}` : "";
-    // Link audit 2026-11-15 (owner msg 1450000000834666496): a card-id label opens that card's page, not a message.
+    // Link audit 2026-11-15 (owner msg 1450000000838860800): a card-id label opens that card's page, not a message.
     return `⏳ ${ln(cutWords(o.open[0]!, 14), b ? cardItemUrl(b.id, o.dash) : undefined)}${more}`;
   }
   if (o.qUrl) return `🙋 ${ln("you", o.qUrl)}`;
@@ -315,7 +318,7 @@ export function withTraces(rows: Row[], traces: Map<string, TraceEntry>): Row[] 
   return rows.map((r) => {
     const e = traces.get(cardIdOf(r.card) ?? "");
     if (!e) return r;
-    // Owner 2026-11-26 (https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001136656384): a
+    // Owner 2026-11-26 (https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001140850688): a
     // 🧹 needs-check row links its trace too, so a "clears at <time>" line has its why one tap away.
     if (r.state === "blocked" || r.state === "check") return { ...r, trace: traceTag(e) };
     const n = e.blocks?.length ?? 0;
@@ -323,12 +326,13 @@ export function withTraces(rows: Row[], traces: Map<string, TraceEntry>): Row[] 
   });
 }
 
-export function botRows(live: LiveJob[], done: DoneJob[], now: number, res?: Resolvers, cards: FmCard[] = [], dash = ""): Row[] {
+export function botRows(live: LiveJob[], done: DoneJob[], now: number, res?: Resolvers, cards: McCard[] = [], dash = ""): Row[] {
   // Owner 2026-11-07 (card mq-card-link-all): a bot job whose channel is an open card's job pane links that card.
   // Open cards win; a Finished job may belong to a card that has just gone done, so done cards are the fallback.
   const byChannel = new Map<string, string>();
-  if (dash && res?.job) for (const c of [...cards.filter((c) => c.s !== "done"), ...cards.filter((c) => c.s === "done")]) {
-    for (const job of [c.job ?? []].flat()) { const ch = res.job(job)?.channelId; if (ch && !byChannel.has(ch)) byChannel.set(ch, c.id); }
+  const channel = res?.channel ?? (res?.job && ((job: string) => res.job!(job)?.channelId));
+  if (dash && channel) for (const c of [...cards.filter((c) => c.s !== "done"), ...cards.filter((c) => c.s === "done")]) {
+    for (const job of [c.job ?? []].flat()) { const ch = channel(job); if (ch && !byChannel.has(ch)) byChannel.set(ch, c.id); }
   }
   const cardOf = (j: { channelId: string }) => { const id = byChannel.get(j.channelId); return id ? { card: cardItemUrl(id, dash) } : {}; };
   // Bot runs execute inside this bot process, which runs on omarchy-rig (card mq-running-where).
@@ -373,7 +377,7 @@ export function lead(s: string, emoji: string): string {
 }
 
 /** Card mq-unified-rows (owner 2026-11-26): every section renders through the shared itemRow (src/mqrow.ts). */
-/** Longest label of a channel link in a row bullet (owner 2026-11-26, msg 1450000001166016512). */
+/** Longest label of a channel link in a row bullet (owner 2026-11-26, msg 1450000001170210816). */
 export const CHANNEL_LABEL_MAX = 22;
 
 export function rowLine(r: Row, now: number, n?: number, gear = "⚙️", dash = ""): string {
@@ -387,7 +391,7 @@ export function rowLine(r: Row, now: number, n?: number, gear = "⚙️", dash =
   }
   const when = r.state === "bot" ? `on ${age(now - r.at)}` : r.state === "blocked" || r.state === "check" || r.state === "paused" ? age(now - r.at) /* owner 2026-11-07: waiting time, like Running */ : FINISHED[r.state] ? `<t:${Math.floor(r.at / 1000)}:t>` : r.state === "running" || (r.state === "queued" && r.queueIcon && r.queueIcon !== "⏳") ? age(now - r.at) : `⏳ ${age(now - r.at)}`; // owner 2026-10-24: emoji instead of the word "waiting"
   // A blocked row carries one why chip (card mq-blocked-compact) + trace; a check row its check text.
-  // Owner 2026-11-26 (msg 1450000001166016512): a native <#id> mention shows the full channel name and wraps on the
+  // Owner 2026-11-26 (msg 1450000001170210816): a native <#id> mention shows the full channel name and wraps on the
   // phone; with the guild known it becomes a short masked link (label ≤ CHANNEL_LABEL_MAX).
   const chan = (s: string, label: string) => (r.guild ? s.replace(/<#(\d+)>/g, (_m, id: string) => `[${label}](<https://discord.com/channels/${r.guild}/${id}>)`) : s);
   const fix = (s: string) => chan(s.replaceAll(GEAR_TOKEN, gear), "job channel");
@@ -448,9 +452,9 @@ export const MASTER_CONT = "\u2063";
  * Board pages (each ≤ limit chars). Owner 2026-10-24: every row is shown, no "+N more"; a long board continues in
  * more messages. Sections: Running, Queued, Blocked (receipt reason), Finished (12 h), then 🤖 Bots and scheduled jobs.
  */
-/** Owner 2026-11-13: how much work is left. Owner 2026-11-14 (msg 1450000000767557632): planned and backlog on
+/** Owner 2026-11-13: how much work is left. Owner 2026-11-14 (msg 1450000000771751936): planned and backlog on
  *  their own lines, in the same "**Name:**" format as the other summary lines. */
-export function leftLine(cards: FmCard[], dash: string): string {
+export function leftLine(cards: McCard[], dash: string): string {
   const planned = cards.filter((c) => c.s === "planned").length;
   const backlog = cards.filter((c) => c.s === "backlog").length;
   // Card mq-header-deeplinks (owner 2026-11-14): each line opens its own filtered dashboard view.
@@ -500,7 +504,7 @@ export type MasterRenderResult = {
 };
 
 /**
- * Card master-queue-collapsible-sections (owner 2026-12-01, msg 1450000001266679808): every list section on the
+ * Card master-queue-collapsible-sections (owner 2026-12-01, msg 1450000001270874112): every list section on the
  * Master queue has its own independent Show all / Hide toggle directly underneath that section.
  */
 export function renderMasterView(rows: Row[], now: number, dash: string, limit = 1900, gear = "⚙️", notice = "", _top: string[] = [], summary = "", left = "", opts: RenderMasterOpts = {}): MasterRenderResult {
@@ -579,7 +583,7 @@ function layoutMaster(rows: Row[], now: number, dash: string, limit: number, gea
   // Owner 2026-11-03 (card mq-top-link): the dashboard link also sits near the top, right below the title.
   // Owner 2026-11-14 (short ages): the board is rewritten only when its rows change, so a bot-computed "updated 0s"
   // would never move; the clock time of the last write (<t:…:t>, "4:05 PM") replaces Discord's long "7 minutes ago".
-  // Owner 2026-11-14 (msg 1450000000813694976, card mq-bookends): a ━ rule under the title + dashboard link and one above
+  // Owner 2026-11-14 (msg 1450000000817889280, card mq-bookends): a ━ rule under the title + dashboard link and one above
   // the closing dashboard link, so the board content sits between two bookends.
   const stamp = `${MASTER_HEAD} · updated <t:${Math.floor(now / 1000)}:t>`;
   const head = [RULE, stamp, foot, foot && RULE].filter(Boolean).join("\n");
@@ -635,7 +639,7 @@ function layoutMaster(rows: Row[], now: number, dash: string, limit: number, gea
   section(`${gear} **Running** (${plan.runningCount})`, [...plan.runRows], "running");
   // Owner 2026-11-03 (card mq-needs-bottom): ✍️ Needs you sits at the BOTTOM, right above the dashboard link.
   section(`✍️ **Needs you** (${plan.needsCount})`, [...plan.needsRows]);
-  // Owner 2026-11-14 (msg 1450000000809500672, card mq-stats-reorder): the bottom repeats the title line with the
+  // Owner 2026-11-14 (msg 1450000000813694976, card mq-stats-reorder): the bottom repeats the title line with the
   // same updated time as the top, between the bookend rule and the dashboard link (last page only).
   lines.push("\u200b", RULE, stamp, ...(foot ? [foot] : [])); // owner 2026-10-24: blank line above; card mq-bookends: rule
   const pages: string[] = [];
@@ -674,7 +678,7 @@ function layoutMaster(rows: Row[], now: number, dash: string, limit: number, gea
     }
     // Owner 2026-11-03: the invisible page mark sits INSIDE the first line of a later page, never on its own line
     // (an own line showed as a blank gap between list items). A page never starts with a blank spacer line, except
-    // the spacer above 📊 Stats (owner 2026-11-14, msg 1450000000817889280: blank line between Blocked and Stats).
+    // the spacer above 📊 Stats (owner 2026-11-14, msg 1450000000822083584: blank line between Blocked and Stats).
     if (!cur.length) {
       if (l.replace(/[\u200b\s]/g, "") === "" && i !== statsAt && !(i === closeAt && sectionEnds.get(closeAt) !== "running")) continue;
       cur.push(`${MASTER_CONT}${l}`);
@@ -790,8 +794,8 @@ export async function dropMessages(ch: BoardChannel, msgs: BoardMsg[], now: numb
 export const SNAPSHOT_TTL_MS = 120_000;
 
 
-export function queueBoxAllowed(channelId: string, firstmateChannelId: string | undefined): boolean {
-  return !firstmateChannelId || channelId !== firstmateChannelId;
+export function queueBoxAllowed(channelId: string, chiefChannelId: string | undefined): boolean {
+  return !chiefChannelId || channelId !== chiefChannelId;
 }
 
 /** View written to a Finished row (what main.ts masterJobView returns). */

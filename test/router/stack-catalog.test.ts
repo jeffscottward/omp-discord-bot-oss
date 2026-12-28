@@ -1,4 +1,4 @@
-// Stack catalog (owner 2026-10-28, card stack-catalog): ONE file read by the router and fm-spawn; every request in a
+// Stack catalog (owner 2026-10-28, card stack-catalog): ONE file read by the router and mc-spawn; every request in a
 // stack; a terminal job without a channel still gets a Stop control.
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";

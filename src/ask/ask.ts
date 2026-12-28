@@ -6,13 +6,13 @@ import { join } from "node:path";
 import { Cause, Effect, Exit } from "effect";
 import { atomicWriteJsonEffect, readJsonSafeEffect } from "../core/effect-runtime.ts";
 import { turboError, turboHub, turboLog, turboState, turboWarn, type TurboLogHub } from "../core/turbo-log.ts";
-import { isOpenAnswer, leavesOpen, REASK_WINDOW_MS, saysNew, type AnsweredQuestion } from "./reask.ts";
+import { isOpenAnswer, leavesOpen, normQ, REASK_WINDOW_MS, saysNew, type AnsweredQuestion } from "./reask.ts";
 import {
   ANSWER_ECHO_MS, ASK_PREFIX, ASK_TTL_MS, CLOSED_KEEP_MS, CLOSED_MAX_SETS, COPY_WINDOW_MS, isAutoQuestion, OLD_ASK_TTL_MS, setIdTime,
   type AnswerVia, type AskPointer, type AskQuestion, type AskRelay, type AskSet,
   type AskStatus, type ClosedSet, type LateKind,
 } from "./ask-parse.ts";
-import { askedBack, askSignature, closedFields, repeatKey, sameAsk, staleAuto } from "./ask-repeat.ts";
+import { answerCard, askedBack, askSignature, cardsOn, closedFields, coversStood, repeatKey, sameAsk, setAnswerCard, staleAuto, type Repeated } from "./ask-repeat.ts";
 import { isCardGateQuestion } from "./card-gate.ts";
 
 export * from "./ask-parse.ts";
@@ -23,6 +23,11 @@ const FILE = "src/ask.ts";
 export const UNANSWERED_KEEP_MS = 14 * 24 * 3600_000;
 /** A menu the owner deletes by hand comes back at most this often; its row stays. */
 export const MAX_REPOSTS = 3;
+
+/** The answer of the set that took over a folded menu; `applied`: the cards it already moved (AskSet.appliedCards). */
+type FoldedAnswer = { setId: string; text: string; at: number; applied: Record<string, number> };
+/** One card an answered set moves (queued.ts AnsweredSet). */
+export type AnsweredCard = { setId: string; card: string; at: number; menuIds: string[]; folded?: string[]; held?: boolean; applied?: number };
 
 export class AskStore {
   private sets = new Map<string, AskSet>();
@@ -197,6 +202,98 @@ export class AskStore {
     if (!s || s.card === card) return;
     s.card = card;
     this.save();
+  }
+
+  /**
+   * Card ask-menu-stands-for-cards: question `qid` of the open set `setId` now also waits for these cards. A set with a
+   * card stands only for that card, and an owner-gate question names its card in its text.
+   */
+  standFor(setId: string, qid: string, cards: string[]): void {
+    const s = this.sets.get(setId);
+    if (!s || s.card || s.questions.some((q) => q.id === qid && isCardGateQuestion(q.question))) return;
+    const had = s.standsFor?.[qid] ?? [];
+    const all = [...new Set([...had, ...cards])];
+    if (all.length === had.length) return;
+    (s.standsFor ??= {})[qid] = all;
+    this.save();
+  }
+
+  /** Card ask-menu-stands-for-cards: `card` asked questions that were linked to open menus without a card. */
+  noteStandIns(repeated: Repeated[], card?: string): void {
+    if (card) for (const r of repeated) if (r.standIn) this.standFor(r.standIn.setId, r.standIn.questionId, [card]);
+  }
+
+  /**
+   * Card ask-folded-card-moves-on-answer: the open set `setId` closes next because set `into` asks its questions. `into`
+   * keeps its menu ids: a card can still link one of them, also after the closed record is forgotten.
+   */
+  fold(setId: string, into: string): void {
+    const s = this.sets.get(setId), to = this.sets.get(into);
+    if (!s || !to || s === to) return;
+    to.folded = [...new Set([...(to.folded ?? []), ...Object.values(s.messageIds ?? {}), ...(s.folded ?? [])])];
+    this.save();
+  }
+
+  private everySet(): (AskSet | ClosedSet)[] {
+    return [...this.sets.values(), ...this.closed.values()];
+  }
+  /** Card ask-folded-card-moves-on-answer: a set with a real answer to every question (not cancelled, not asked back). */
+  private fullyAnswered(s: AskSet | ClosedSet): boolean {
+    return Boolean(s.answered) && !("cancelled" in s && s.cancelled) && !s.questions.some((q) => askedBack(s, q));
+  }
+  /** The bot answered an owner-gate menu itself: mc-autoclear R20 moves an approved card. */
+  private autoGate(s: AskSet | ClosedSet): boolean {
+    return s.answerVia === "auto" && s.questions.some((q) => q.cardGate);
+  }
+  /** `card` got its own answer, in its own menu, to question `q` of a set that only stands for it. */
+  private ownAnswer(s: AskSet | ClosedSet, q: AskQuestion, card: string): boolean {
+    return card !== s.card && this.everySet().some((a) => a.card === card && a.answered && !("cancelled" in a && a.cancelled) && (a.answeredAt ?? 0) >= s.createdAt
+      && a.questions.some((x) => !askedBack(a, x) && normQ(x.question) === normQ(q.question)));
+  }
+
+  /**
+   * Card ask-folded-card-moves-on-answer: the cards an open question waits for. Two questions no longer wait for a card:
+   * one the owner only asked back about, after a later menu of the card got its answer (also through the menu it was
+   * folded into); and one of a menu that stands for the card, after the card got its own answer to it.
+   */
+  stillAsked(): Set<string> {
+    const isOpen = (s: AskSet, q: AskQuestion, i: number) => askedBack(s, q) || (!s.answered && !s.answers[q.id]?.length && !s.responded?.[String(i)]);
+    const taken = this.foldedAnswerSets();
+    const answeredAt = (a: AskSet | ClosedSet) => Math.max(this.fullyAnswered(a) ? (a.answeredAt ?? 0) : 0, ...Object.values(a.messageIds ?? {}).map((id) => taken.get(id)?.at ?? 0));
+    const followed = (s: AskSet, card: string) => s.answered === true && this.everySet().some((a) => a.card === card && a.createdAt > s.createdAt && answeredAt(a) > (s.answeredAt ?? 0));
+    return new Set([...this.sets.values()].flatMap((s) => s.questions.flatMap((q, i) => (isOpen(s, q, i) ? cardsOn(s, q.id).filter((c) => !followed(s, c) && !this.ownAnswer(s, q, c)) : []))));
+  }
+
+  /**
+   * Folded menu message id -> the completely answered set that took it over (`setIds`: only these). A duplicate the owner
+   * answered itself keeps its own answer, and mc-autoclear R20 moves the card of an auto-answered gate (answeredCards).
+   */
+  private foldedAnswerSets(setIds?: string[]): Map<string, FoldedAnswer> {
+    const out = new Map<string, FoldedAnswer>();
+    const self = this.answeredMenus();
+    for (const s of this.everySet())
+      if (s.folded && this.fullyAnswered(s) && !this.autoGate(s) && (!setIds || setIds.includes(s.setId)))
+        for (const id of s.folded) if (!self.has(id)) out.set(id, { setId: s.setId, text: s.answer ?? "", at: s.answeredAt ?? s.createdAt, applied: { ...s.appliedCards } });
+    return out;
+  }
+  /** Folded menu message id -> the answer of the set that took it over. */
+  foldedAnswers(setIds?: string[]): Map<string, string> {
+    return new Map([...this.foldedAnswerSets(setIds)].map(([id, a]) => [id, a.text]));
+  }
+  /** Menu message ids of the fully answered sets. */
+  private answeredMenus(): Set<string> {
+    return new Set(this.everySet().filter((s) => this.fullyAnswered(s)).flatMap((s) => Object.values(s.messageIds ?? {})));
+  }
+  /** Folded menu message ids that still wait for the owner's answer on their kept set: a card that links one waits. */
+  openFolded(): string[] {
+    const self = this.answeredMenus();
+    return [...this.sets.values()].flatMap((s) => (s.answered ? [] : (s.folded ?? []))).filter((id) => !self.has(id));
+  }
+  /** What queued.ts needs to move cards that link a folded duplicate (its FoldState). */
+  foldState(): { stillAsked: Set<string>; answers: Map<string, FoldedAnswer>; dead: Set<string> } {
+    const open = new Set(this.openFolded());
+    const dead = new Set(this.everySet().flatMap((s) => s.folded ?? []).filter((id) => !open.has(id)));
+    return { stillAsked: this.stillAsked(), answers: this.foldedAnswerSets(), dead };
   }
 
   /** Whether the set was asked in a trading channel: its text never moves to another kind of channel. */
@@ -477,6 +574,7 @@ export class AskStore {
     const wasBack = set.answered === true && askedBack(set, q);
     set.ownerAt = now;
     set.answers[q.id] = picked;
+    setAnswerCard(set, q);
     const real = !isOpenAnswer(picked);
     // A real answer ends an earlier ask-back on this question (a later stray comment is no new answer).
     if (real && set.clarify?.[q.id]) delete set.clarify[q.id];
@@ -599,7 +697,8 @@ export class AskStore {
     const add = (s: AskSet | ClosedSet, q: AskQuestion, qi: number, answer: string[], at: number) => {
       if (now - at > withinMs) return;
       const messageId = s.messageIds?.[String(qi)] ?? Object.values(s.messageIds ?? {})[0];
-      out.push({ id: q.id, question: q.question, options: q.options, ...(q.descriptions ? { descriptions: q.descriptions } : {}), answer, channelId: s.channelId, ...(messageId ? { messageId } : {}), answeredAt: at, ...(s.card ? { card: s.card } : {}) });
+      const card = answerCard(s, q.id);
+      out.push({ id: q.id, question: q.question, options: q.options, ...(q.descriptions ? { descriptions: q.descriptions } : {}), answer, channelId: s.channelId, ...(messageId ? { messageId } : {}), answeredAt: at, ...(card ? { card } : {}) });
     };
     for (const c of this.closed.values()) {
       // Card autogrind-auto-decider (review): a bot auto-answer is no owner answer; a re-ask goes through the decider.
@@ -645,29 +744,39 @@ export class AskStore {
    * Card ux-answer-moves-card (owner 2026-11-12): completely answered sets that name a tracker card, optionally only
    * those owning one of these message ids (menus, split parts, or the request they reply to). Cancelled sets and sets
    * with a question only asked back (clarify without a stored answer, or an "Other" that asks back) are not answers.
+   * Card ask-folded-card-moves-on-answer: one row per card, also for each card the set stands for (standsFor). `held`:
+   * another open question still waits for that card; it moves when the last of them is answered or closed.
    */
-  answeredCards(messageIds?: (string | null | undefined)[]): { setId: string; card: string; at: number; menuIds: string[]; applied?: number }[] {
+  answeredCards(messageIds?: (string | null | undefined)[]): AnsweredCard[] {
     const ids = messageIds ? new Set(messageIds.filter((x): x is string => Boolean(x))) : null;
     if (ids && !ids.size) return [];
-    const out: { setId: string; card: string; at: number; menuIds: string[]; applied?: number }[] = [];
+    const out: AnsweredCard[] = [];
+    const stillAsked = this.stillAsked();
     for (const s of [...this.sets.values(), ...this.closed.values()]) {
-      if (!s.card || !s.answered || ("cancelled" in s && s.cancelled) || s.questions.some((q) => askedBack(s, q))) continue;
-      if (s.answerVia === "auto" && s.questions.some((q) => q.cardGate)) continue; // fm-autoclear R20 moves an approved card itself
+      // A card that got its own answer to every question it stood on here does not take this answer.
+      const stood = [...new Set(s.questions.flatMap((q) => (s.standsFor?.[q.id] ?? []).filter((c) => !this.ownAnswer(s, q, c))))].filter((c) => c !== s.card);
+      if (!(s.card || stood.length) || !s.answered || ("cancelled" in s && s.cancelled) || s.questions.some((q) => askedBack(s, q))) continue;
+      if (this.autoGate(s)) continue;
       const menuIds = Object.values(s.messageIds ?? {});
       const src = s.sourceId ?? s.relay?.messageId; // card fm-asks-never-in-firstmate: a moved menu's request is its relay message
-      if (ids && ![...menuIds, ...(s.partIds ?? []), ...(src ? [src] : [])].some((m) => ids.has(m))) continue;
+      if (ids && ![...menuIds, ...(s.folded ?? []), ...(s.partIds ?? []), ...(src ? [src] : [])].some((m) => ids.has(m))) continue;
       const at = s.answeredAt ?? ("closedAt" in s ? s.closedAt : s.createdAt);
       // An applied mark older than the answer (a real answer after an ask-back) belongs to the earlier answer.
-      out.push({ setId: s.setId, card: s.card, at, menuIds, ...(s.applied && s.applied >= at ? { applied: s.applied } : {}) });
+      const row = (card: string, applied?: number, held = false) => out.push({ setId: s.setId, card, at, menuIds, ...(s.folded ? { folded: [...s.folded] } : {}), ...(held ? { held } : {}), ...(applied && applied >= at ? { applied } : {}) });
+      if (s.card) row(s.card, s.applied);
+      for (const c of stood) row(c, s.appliedCards?.[c], stillAsked.has(c));
     }
     return out;
   }
 
-  /** Card ux-answer-moves-card: the bot moved this set's card on its answer at `at`. */
-  markApplied(setId: string, at: number): void {
+  /** Card ux-answer-moves-card: the bot moved this set's card, or `card` it stands for, on its answer at `at`. */
+  markApplied(setId: string, at: number, card?: string): void {
     const s = this.sets.get(setId) ?? this.closed.get(setId);
-    if (!s || (s.applied ?? 0) >= at) return;
-    s.applied = at;
+    if (!s) return;
+    const stood = card !== undefined && card !== s.card;
+    if (((stood ? s.appliedCards?.[card] : s.applied) ?? 0) >= at) return;
+    if (stood) (s.appliedCards ??= {})[card] = at;
+    else s.applied = at;
     this.save();
   }
 
@@ -738,7 +847,7 @@ export class AskStore {
    * text in the same channel does not (one channel holds menus of many topics). Returns the set ids marked.
    */
   markAnswered(messageIds: (string | null | undefined)[], via: AnswerVia, now = Date.now(), text?: string, reanswered?: string[]): string[] {
-    // Card noreask-clarify: a reply that asks back or defers still clears the boards (FIRSTMATE owes the next step), but its
+    // Card noreask-clarify: a reply that asks back or defers still clears the boards (Chief owes the next step), but its
     // questions are not "answered" for the no-re-ask filters: the follow-up menu that asks them again must post.
     const asksBack = text !== undefined && leavesOpen(text);
     this.prune(now);
@@ -775,6 +884,7 @@ export class AskStore {
         // A late batch carries no text (its ✏️ text was checked in useLostTap); it does not clear the flag.
         else if (!asksBack && !(via === "late" && text === undefined) && s.clarify?.[q.id]) {
           delete s.clarify[q.id];
+          if (!stored?.length) setAnswerCard(s, q); // a copied pick stays stored, and so does its source card
           cleared = true;
         }
       }
@@ -866,10 +976,13 @@ export class AskStore {
       if (s.setId === setId || Math.abs(s.createdAt - src.createdAt) > COPY_WINDOW_MS || askSignature(s.questions) !== sig) continue;
       if (s.channelId !== src.channelId && !s.card && s.questions.every((q) => isAutoQuestion(q.id))) continue;
       // Card reask-card-gate-cross-card: the same text on two cards is two decisions; the text of an owner-gate menu names its card.
-      if (src.card && s.card && src.card !== s.card && !s.questions.every((q) => isCardGateQuestion(q.question))) continue;
+      if (s.card && src.questions.some((q) => !isCardGateQuestion(q.question) && (answerCard(src, q.id) ?? s.card) !== s.card)) continue;
+      // Card ask-menu-stands-for-cards: this copy also waits for another card.
+      if (s.questions.some((q, i) => !coversStood(answerCard(src, src.questions[i]!.id), s, q.id))) continue;
       this.sets.delete(s.setId);
       const copyAnswers = structuredClone(answers);
       const c: ClosedSet = { ...closedFields(s), answers: copyAnswers, closedAt: now, reason: "closed", edited: true };
+      s.questions.forEach((q, i) => setAnswerCard(c, q, answerCard(src, src.questions[i]!.id)));
       this.applyAnswerTransition(c, {
         via: "copy",
         now,
@@ -895,10 +1008,10 @@ export class AskStore {
     const src = this.sets.get(setId) ?? this.closed.get(setId);
     // Card autogrind-auto-decider (review): a bot auto-answer never fills another (maybe owner-gated) menu.
     if (!src || ("answerVia" in src && src.answerVia === "auto")) return { closed: [], filled: [] };
-    const given = new Map<string, string[]>();
+    const given = new Map<string, { answer: string[]; card?: string }>();
     const ans = ("answers" in src ? src.answers : undefined) ?? {};
     // Card ux-reask-loop-break: an answer that only asks back, defers or complains answers no repeat either.
-    for (const q of src.questions) if (ans[q.id]?.length && !isOpenAnswer(ans[q.id]!)) given.set(repeatKey(q, src.card, src.channelId), ans[q.id]!);
+    for (const q of src.questions) if (ans[q.id]?.length && !isOpenAnswer(ans[q.id]!)) given.set(repeatKey(q, src.card, src.channelId), { answer: ans[q.id]!, card: answerCard(src, q.id) });
     if (!given.size) return { closed: [], filled: [] };
     const closed: ClosedSet[] = [];
     const filled: AskSet[] = [];
@@ -911,9 +1024,11 @@ export class AskStore {
         if (s.reposted?.includes(q.id) || (saysNew(q.question) && !src.questions.some((x) => x.question === q.question))) continue;
         if (staleAuto(src, q, s.createdAt)) continue;
         const key = repeatKey(q, s.card, s.channelId);
-        const a = sameAsk(key, src.card, s.card) ? given.get(key) : undefined;
-        if (a && !s.answers[q.id]?.length) {
-          s.answers[q.id] = structuredClone(a);
+        const a = given.get(key);
+        // Card ask-menu-stands-for-cards: the owner answered for one card; this menu also waits for another.
+        if (a && sameAsk(key, a.card, s.card) && coversStood(a.card, s, q.id) && !s.answers[q.id]?.length) {
+          s.answers[q.id] = structuredClone(a.answer);
+          setAnswerCard(s, q, a.card);
           hit = true;
         }
       }
@@ -950,17 +1065,22 @@ export class AskStore {
     };
     for (const c of [...this.closed.values()]) if (c.answered && !c.cancelled) record(this.answerRepeats(c.setId, now));
     for (const s of [...this.sets.values()]) if (Object.values(s.answers).some((a) => a?.length) && this.sets.has(s.setId)) record(this.answerRepeats(s.setId, now));
-    const seen = new Map<string, (string | undefined)[]>(); // key → the /post cards of the sets kept
+    const seen = new Map<string, AskSet[]>(); // key → the sets kept
     const duplicates: ClosedSet[] = [];
     // A set without a posted menu (failed send, unread voice offer) never wins over one the owner can tap.
     const posted = (s: AskSet) => (Object.keys(s.messageIds ?? {}).length ? 0 : 1);
     for (const s of [...this.sets.values()].sort((a, b) => posted(a) - posted(b) || a.createdAt - b.createdAt)) {
       const open = s.questions.filter((q) => !s.answers[q.id]?.length);
       if (!open.length || s.answered) continue; // answered by a reaction or reply: it holds no pick, but it is not open
-      const keys = open.map((q) => repeatKey(q, s.card, s.channelId)).sort();
-      const key = keys.join("|");
+      const keyOf = (x: AskSet, q: AskQuestion) => repeatKey(q, x.card, x.channelId);
+      const key = open.map((q) => keyOf(s, q)).sort().join("|");
       const kept = seen.get(key) ?? [];
-      if (!kept.some((c) => keys.every((k) => sameAsk(k, c, s.card)))) { seen.set(key, [...kept, s.card]); continue; }
+      // Card ask-menu-stands-for-cards: a menu that also waits for another card is no duplicate of one card's menu.
+      const keep = kept.find((k) => open.every((q) => sameAsk(keyOf(s, q), k.card, s.card) && coversStood(k.card, s, q.id)));
+      if (!keep) { seen.set(key, [...kept, s]); continue; }
+      for (const q of open)
+        for (const x of keep.questions) if (keyOf(keep, x) === keyOf(s, q)) this.standFor(keep.setId, x.id, cardsOn(s, q.id));
+      this.fold(s.setId, keep.setId);
       this.sets.delete(s.setId);
       const c: ClosedSet = { ...closedFields(s), answered: false, closedAt: now, reason: "asked-again", edited: true };
       this.closed.set(s.setId, c);
@@ -1171,7 +1291,7 @@ export class AskStore {
         if (this.isProtectedClosed(c, now)) continue;
         const isOwnerAnswered = Boolean(c.answered && !c.cancelled && c.answerVia !== "auto");
         // Tier 0: auto-answered, superseded, or unanswered expired; Tier 1: owner-answered (>7d old) or cancelled by the
-        // owner (his no: fm-autoclear _refused reads both, card gate-menu-auto-approve).
+        // owner (his no: mc-autoclear _refused reads both, card gate-menu-auto-approve).
         evictable.push({ key: k, tier: isOwnerAnswered || c.cancelled ? 1 : 0, closedAt: c.closedAt });
       }
       evictable.sort((a, b) => a.tier - b.tier || a.closedAt - b.closedAt);

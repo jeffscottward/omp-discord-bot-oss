@@ -6,12 +6,12 @@ describe("isTestFile", () => {
   test("classifies TypeScript and Python test paths accurately", () => {
     expect(isTestFile("test/guardrails.test.ts")).toBe(true);
     expect(isTestFile("src/compactbase.test.ts")).toBe(true);
-    expect(isTestFile("scripts/test_fm_flow.py")).toBe(true);
-    expect(isTestFile("scripts/fm_audit_jev_test.py")).toBe(true);
+    expect(isTestFile("scripts/test_mc_flow.py")).toBe(true);
+    expect(isTestFile("scripts/mc_audit_jev_test.py")).toBe(true);
 
     expect(isTestFile("src/main.ts")).toBe(false);
-    expect(isTestFile("scripts/fm-autogrind")).toBe(false);
-    expect(isTestFile("kit/bin/fm-stallheal")).toBe(false);
+    expect(isTestFile("scripts/mc-autogrind")).toBe(false);
+    expect(isTestFile("kit/bin/mc-stallheal")).toBe(false);
   });
 });
 

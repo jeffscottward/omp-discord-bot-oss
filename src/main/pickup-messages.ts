@@ -229,11 +229,11 @@ export function resolveSecretDropOrigin(dashboardBaseUrl: string | undefined): s
 
 export interface ClearDropCardsDeps {
   itemsFile: string;
-  fmBin: string;
+  mcBin: string;
   queuedBy: string;
   log: (msg: string) => void;
   onCleared?: () => void;
-  execFmFn?: (argv: string[], env: NodeJS.ProcessEnv) => Promise<unknown>;
+  execMcFn?: (argv: string[], env: NodeJS.ProcessEnv) => Promise<unknown>;
 }
 
 /** A received or expired secret drop clears the tracker cards waiting on its form message. */
@@ -244,12 +244,12 @@ export async function clearDropCards(
 ): Promise<void> {
   if (!d.messageId) return;
   try {
-    const { FM_AUTO: _auto, ...base } = process.env;
-    const env = { ...base, FM_BY: deps.queuedBy };
+    const { MC_AUTO: _auto, ...base } = process.env;
+    const env = { ...base, MC_BY: deps.queuedBy };
     const cmds = dropCardCommands(parseCards(readFileSync(deps.itemsFile, "utf8")), d.messageId, outcome);
-    const runFm = deps.execFmFn ?? ((argv, runEnv) => execFileAsync(deps.fmBin, argv, { env: runEnv, timeout: 10_000 }));
+    const runMc = deps.execMcFn ?? ((argv, runEnv) => execFileAsync(deps.mcBin, argv, { env: runEnv, timeout: 10_000 }));
     for (const argv of cmds) {
-      await runFm(argv, env).catch((e: Error) => deps.log(`secret-drop card: fm ${argv.slice(0, 2).join(" ")} failed: ${e.message.slice(0, 200)}`));
+      await runMc(argv, env).catch((e: Error) => deps.log(`secret-drop card: mc ${argv.slice(0, 2).join(" ")} failed: ${e.message.slice(0, 200)}`));
     }
     if (cmds.length) {
       deps.log(`secret-drop: ${outcome} "${d.name}" → cleared ${new Set(cmds.map((c) => c[1])).size} card(s)`);

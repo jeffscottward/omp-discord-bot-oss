@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JobQueue } from "../../src/jobs/queue.ts";
-import { canRouteFirstmateMessage, cardIdsMentionedInText, cardRoutesFor, collectAskRouteRefs, DEFAULT_ROUTER, firstmateNoWorkPreamble, forcedStack, GENERAL, isMasterQueueText, jevJudge, JOB_STACK, masterQueueStack, privateText, routeMessage, routerConfig, ruleRoute, shouldKeepReplyInFirstmate, StackTracker, stripSyntheticAskHeader, type Judge } from "../../src/router/router.ts";
+import { canRouteChiefMessage, cardIdsMentionedInText, cardRoutesFor, collectAskRouteRefs, DEFAULT_ROUTER, chiefNoWorkPreamble, forcedStack, GENERAL, isMasterQueueText, jevJudge, JOB_STACK, masterQueueStack, privateText, routeMessage, routerConfig, ruleRoute, shouldKeepReplyInChief, StackTracker, stripSyntheticAskHeader, type Judge } from "../../src/router/router.ts";
 import { messageLink, StackRouter } from "../../src/router/stackroute.ts";
 
 const cfg = routerConfig({ stacks: [{ name: "trading", channelIds: ["T1"] }] });
@@ -42,7 +42,7 @@ describe("route filter rules", () => {
     expect(r.decision?.stack).toBe("vertex");
   });
   test("a format word alone ('chart') never picks a stack (card router-planned-backlog-misroute)", () => {
-    // Voice msg 1450000000641728512 (2026-11-11) went to vertex on the lone keyword "chart".
+    // Voice msg 1450000000645922816 (2026-11-11) went to vertex on the lone keyword "chart".
     const owner = "Can I get a chart printout of how many planned items and backlog items that are left still?";
     expect(ruleRoute(owner, {}, cfg)).toEqual({ decision: null, candidates: [] });
     expect(ruleRoute("graph of the open cards", {}, cfg)).toEqual({ decision: null, candidates: [] });
@@ -52,18 +52,18 @@ describe("route filter rules", () => {
     // A format-only stack is no competitor: "spy chart" is a trading keyword lead, not a trading/vertex tie.
     expect(ruleRoute("show the spy chart", {}, cfg).decision?.stack).toBe("trading");
   });
-  test("the board question goes to the judge or the FIRSTMATE fallback, never to vertex by keyword", async () => {
+  test("the board question goes to the judge or the Chief fallback, never to vertex by keyword", async () => {
     const owner = "Can I get a chart printout of how many planned items and backlog items that are left still?";
     // Copy of the ~/.config/omp-discord/stacks.json entries (2026-11-11) with board words as keywords (a fixture).
     const live = routerConfig(undefined, [
       { name: "discord", keywords: ["discord", "discord bot", "the bot", "queue message", "board", "boards", "menu", "menus", "button", "buttons", "channel", "channels", "thread", "threads", "master queue", "silent", "ping", "pings", "ask block", "stop button", "bots"] },
-      { name: "dashboard", keywords: ["dashboard", "card", "cards", "needs you", "needs-you", "tracker", "fm-autoclear", "sweep", "report page", "reports page", "deep link", "share link"] },
+      { name: "dashboard", keywords: ["dashboard", "card", "cards", "needs you", "needs-you", "tracker", "mc-autoclear", "sweep", "report page", "reports page", "deep link", "share link"] },
     ]);
     for (const c of [cfg, live]) {
       const general = judgeSays(GENERAL, 0.9);
       expect(await routeMessage(owner, {}, c, general)).toMatchObject({ stack: GENERAL, by: "judge" });
       expect(general.calls).toEqual([owner]);
-      // A judge below judgeMinConfidence falls back to FIRSTMATE.
+      // A judge below judgeMinConfidence falls back to Chief.
       expect(await routeMessage(owner, {}, c, judgeSays("vertex", 0.4))).toMatchObject({ stack: GENERAL, by: "fallback" });
       // A weak vote for another stack is no reason to take vertex: "chart" is no keyword lead.
       expect(await routeMessage(owner, {}, c, judgeSays("kb", 0.7))).toMatchObject({ stack: "kb", by: "judge" });
@@ -83,7 +83,7 @@ describe("judge fallback", () => {
     expect((await routeMessage("copytrade options", {}, cfg, j)).stack).toBe("trading");
     expect(j.calls.length).toBe(0);
   });
-  test("low confidence, unknown stack, error, timeout and no judge all fall back to FIRSTMATE", async () => {
+  test("low confidence, unknown stack, error, timeout and no judge all fall back to Chief", async () => {
     expect(await routeMessage("hmm what about that thing", {}, cfg, judgeSays("vertex", 0.4))).toMatchObject({ stack: GENERAL, by: "fallback" });
     expect((await routeMessage("hmm what about that thing", {}, cfg, judgeSays("nope", 0.99))).stack).toBe(GENERAL);
     expect(await routeMessage("hmm what about that thing", {}, cfg, async () => { throw new Error("boom"); })).toMatchObject({ stack: GENERAL, detail: expect.stringContaining("judge error") });
@@ -91,7 +91,7 @@ describe("judge fallback", () => {
     expect(await routeMessage("hmm what about that thing", {}, slow, () => new Promise((r) => setTimeout(() => r({ stack: "kb", confidence: 1 }), 500)))).toMatchObject({ stack: GENERAL, detail: expect.stringContaining("timeout") });
     expect((await routeMessage("hmm what about that thing", {}, cfg)).stack).toBe(GENERAL);
   });
-  test("short follow-ups stay with FIRSTMATE without the judge", async () => {
+  test("short follow-ups stay with Chief without the judge", async () => {
     const j = judgeSays("vertex", 1);
     for (const t of ["ok", "yes do it", "2", "continue"]) expect(await routeMessage(t, {}, cfg, j)).toMatchObject({ stack: GENERAL, by: "fallback" });
     expect(j.calls).toEqual([]);
@@ -133,11 +133,11 @@ describe("judge fallback", () => {
     expect(await routeMessage(text, {}, c, judgeSays("infra", 0.9))).toEqual({ stack: "infra", by: "judge", confidence: 0.9, detail: "judge infra 0.90 (keyword lead: discord)" });
     // A weak judge that agrees with the lead wins, and names the other evidenced stacks.
     expect(await routeMessage(text, {}, c, judgeSays("discord", 0.65))).toMatchObject({ stack: "discord", by: "judge", alternatives: ["infra", "ai"] });
-    // Tie (discord 1, infra 1) and a weak judge outside it: FIRSTMATE decides; inside it: judge wins with the other tied stack offered.
+    // Tie (discord 1, infra 1) and a weak judge outside it: Chief decides; inside it: judge wins with the other tied stack offered.
     const tied = "the bot dashboard looks odd today";
     expect(await routeMessage(tied, {}, c, judgeSays("ai", 0.7))).toMatchObject({ stack: GENERAL, by: "fallback", detail: "weak judge ai 0.70 outside (keyword tie: infra, discord)" });
     expect(await routeMessage(tied, {}, c, judgeSays("infra", 0.7))).toMatchObject({ stack: "infra", by: "judge", alternatives: ["discord"] });
-    // A weak judge vote for FIRSTMATE (the fallback) keeps the message there, as before (review finding).
+    // A weak judge vote for Chief (the fallback) keeps the message there, as before (review finding).
     expect(await routeMessage(text, {}, c, judgeSays(GENERAL, 0.65))).toMatchObject({ stack: GENERAL, by: "judge" });
     // No keyword evidence: the judge alone decides, no alternatives.
     expect(await routeMessage("why does that page stay empty now", {}, c, judgeSays("infra", 0.62))).toEqual({ stack: "infra", by: "judge", confidence: 0.62, detail: "judge infra 0.62" });
@@ -405,7 +405,7 @@ test("StackRouter.closeIfEmpty after a restart: the cached thread passed in is a
 });
 
 describe("stack-coverage: every direct-channel job gets a stack", () => {
-  test("mapped channel, then channel name keywords, then message keywords, else firstmate", () => {
+  test("mapped channel, then channel name keywords, then message keywords, else chief", () => {
     const dir = mkdtempSync(join(tmpdir(), "sc-"));
     writeFileSync(join(dir, "items.json"), JSON.stringify({ items: [] }));
     const r = new StackRouter(cfg, { stateFile: join(dir, "state.json"), statusFile: join(dir, "stacks.json"), itemsFile: join(dir, "items.json"), guildId: "G", log: () => {} });
@@ -427,7 +427,7 @@ describe("stack memory (owner 2026-11-04, card agent-coordination-protocol)", ()
     expect(file).toBe(join(dir, "vertex.md"));
     const pre = stackPreamble(s, { stack: "vertex", by: "inherit", confidence: 1, detail: "x" }, "https://discord.com/channels/1/2/3", file);
     expect(pre).toContain(`Stack memory: read ${file} FIRST`);
-    expect(pre).toContain("fm board --stack vertex");
+    expect(pre).toContain("mc board --stack vertex");
     expect(pre).toContain('NEVER tell the owner to "watch the channel"');
     expect(pre).toContain("💯");
     ensureStackMemory(s, file);
@@ -467,9 +467,9 @@ test("StackRouter.renameThreads: a name Discord stored without U+FE0F is not ren
 });
 
 describe("card firstmate-stack-no-jobs", () => {
-  test("a status question stays with firstmate; an orchestrator job goes to meta-dev", () => {
+  test("a status question stays with chief; an orchestrator job goes to meta-dev", () => {
     const c = routerConfig({});
-    expect(ruleRoute("firstmate, what is running right now?", {}, c).decision?.stack ?? GENERAL).toBe(GENERAL);
+    expect(ruleRoute("chief, what is running right now?", {}, c).decision?.stack ?? GENERAL).toBe(GENERAL);
     expect(ruleRoute("make autogrind skip held cards", {}, c).decision?.stack).toBe("meta-dev");
   });
 });
@@ -484,33 +484,33 @@ test("privateText: money, sizes, account data; trading keywords only with the st
 });
 
 describe("card router-never-run-mq-in-firstmate", () => {
-  // Live-shaped catalog fixture (including legacy duplicate "master queue" on discord and "firstmate" area on firstmate).
+  // Live-shaped catalog fixture (including legacy duplicate "master queue" on discord and "chief" area on chief).
   const liveCatalog = routerConfig(undefined, [
-    { name: "firstmate", areas: ["questions", "firstmate"] },
-    { name: "meta-dev", keywords: ["master queue", "master-queue", "masterqueue", "master queue board", "orchestrator", "orchestration", "autogrind", "fm-autogrind", "fm receipt", "stack router", "stack routing", "queued section", "job flow", "meta-dev"], areas: ["firstmate", "meta-dev", "orchestrator"] },
+    { name: "chief", areas: ["questions", "chief"] },
+    { name: "meta-dev", keywords: ["master queue", "master-queue", "masterqueue", "master queue board", "orchestrator", "orchestration", "autogrind", "mc-autogrind", "mc receipt", "stack router", "stack routing", "queued section", "job flow", "meta-dev"], areas: ["chief", "meta-dev", "orchestrator"] },
     { name: "discord", keywords: ["discord", "discord bot", "the bot", "queue message", "board", "boards", "menu", "menus", "button", "buttons", "channel", "channels", "thread", "threads", "master queue", "silent", "ping", "pings", "ask block", "stop button", "bots"], areas: ["discord", "discord bot", "omp-discord-bot"] },
-    { name: "dashboard", keywords: ["dashboard", "card", "cards", "needs you", "needs-you", "tracker", "fm-autoclear", "sweep", "report page", "reports page", "deep link", "share link"], areas: ["dashboard"] },
+    { name: "dashboard", keywords: ["dashboard", "card", "cards", "needs you", "needs-you", "tracker", "mc-autoclear", "sweep", "report page", "reports page", "deep link", "share link"], areas: ["dashboard"] },
   ]);
 
-  test("canRouteFirstmateMessage routes live owner and voice turns, keeps bot/command turns", () => {
-    expect(canRouteFirstmateMessage({ enabled: true, isGuildText: true, text: "Master queue: add toggles" })).toBe(true);
-    expect(canRouteFirstmateMessage({ enabled: true, isGuildText: true, asOwner: { fromVoice: true }, text: "fix the master queue board" })).toBe(true);
-    expect(canRouteFirstmateMessage({ enabled: false, isGuildText: true, text: "Master queue: add toggles" })).toBe(false);
-    expect(canRouteFirstmateMessage({ enabled: true, isGuildText: false, text: "Master queue: add toggles" })).toBe(false);
-    expect(canRouteFirstmateMessage({ enabled: true, isGuildText: true, asOwner: { restored: true }, text: "restored turn" })).toBe(false);
-    expect(canRouteFirstmateMessage({ enabled: true, isGuildText: true, asOwner: { fromVoice: true, menuIds: ["m1"] }, text: "1" })).toBe(false);
-    expect(canRouteFirstmateMessage({ enabled: true, isGuildText: true, text: "!stacks" })).toBe(false);
-    expect(canRouteFirstmateMessage({ enabled: true, isGuildText: true, text: "/models" })).toBe(false);
-    expect(canRouteFirstmateMessage({ enabled: true, isGuildText: true, text: "   " })).toBe(false);
+  test("canRouteChiefMessage routes live owner and voice turns, keeps bot/command turns", () => {
+    expect(canRouteChiefMessage({ enabled: true, isGuildText: true, text: "Master queue: add toggles" })).toBe(true);
+    expect(canRouteChiefMessage({ enabled: true, isGuildText: true, asOwner: { fromVoice: true }, text: "fix the master queue board" })).toBe(true);
+    expect(canRouteChiefMessage({ enabled: false, isGuildText: true, text: "Master queue: add toggles" })).toBe(false);
+    expect(canRouteChiefMessage({ enabled: true, isGuildText: false, text: "Master queue: add toggles" })).toBe(false);
+    expect(canRouteChiefMessage({ enabled: true, isGuildText: true, asOwner: { restored: true }, text: "restored turn" })).toBe(false);
+    expect(canRouteChiefMessage({ enabled: true, isGuildText: true, asOwner: { fromVoice: true, menuIds: ["m1"] }, text: "1" })).toBe(false);
+    expect(canRouteChiefMessage({ enabled: true, isGuildText: true, text: "!stacks" })).toBe(false);
+    expect(canRouteChiefMessage({ enabled: true, isGuildText: true, text: "/models" })).toBe(false);
+    expect(canRouteChiefMessage({ enabled: true, isGuildText: true, text: "   " })).toBe(false);
   });
 
-  test("shouldKeepReplyInFirstmate lets Master Queue board replies and MQ mentions route", () => {
-    expect(shouldKeepReplyInFirstmate({ answering: true, replyToMasterBoard: true, forced: false, text: "add collapsible buttons under every section" })).toBe(false);
-    expect(shouldKeepReplyInFirstmate({ answering: true, replyToMasterBoard: false, forced: false, text: "Master queue: fix blocked card links" })).toBe(false);
-    expect(shouldKeepReplyInFirstmate({ answering: true, replyToMasterBoard: false, inherited: "discord", forced: false, text: "sounds good" })).toBe(false);
-    expect(shouldKeepReplyInFirstmate({ answering: true, replyToMasterBoard: false, forced: true, text: "stack:meta-dev fix it" })).toBe(false);
-    expect(shouldKeepReplyInFirstmate({ answering: true, replyToMasterBoard: false, forced: false, text: "which one is open?" })).toBe(true);
-    expect(shouldKeepReplyInFirstmate({ answering: false, replyToMasterBoard: false, forced: false, text: "anything" })).toBe(false);
+  test("shouldKeepReplyInChief lets Master Queue board replies and MQ mentions route", () => {
+    expect(shouldKeepReplyInChief({ answering: true, replyToMasterBoard: true, forced: false, text: "add collapsible buttons under every section" })).toBe(false);
+    expect(shouldKeepReplyInChief({ answering: true, replyToMasterBoard: false, forced: false, text: "Master queue: fix blocked card links" })).toBe(false);
+    expect(shouldKeepReplyInChief({ answering: true, replyToMasterBoard: false, inherited: "discord", forced: false, text: "sounds good" })).toBe(false);
+    expect(shouldKeepReplyInChief({ answering: true, replyToMasterBoard: false, forced: true, text: "stack:meta-dev fix it" })).toBe(false);
+    expect(shouldKeepReplyInChief({ answering: true, replyToMasterBoard: false, forced: false, text: "which one is open?" })).toBe(true);
+    expect(shouldKeepReplyInChief({ answering: false, replyToMasterBoard: false, forced: false, text: "anything" })).toBe(false);
   });
 
   test("Master Queue prompts route deterministically to meta-dev even with discord/dashboard words", () => {
@@ -522,7 +522,7 @@ describe("card router-never-run-mq-in-firstmate", () => {
       "Align Master Queue emojis vertically and indent sub-items",
       "Fix the master queue board so blocked items have links",
       "Build a new button on the master queue",
-      "Master Queue jobs are not being routed to their own channel; nothing should actually run within FIRSTMATE",
+      "Master Queue jobs are not being routed to their own channel; nothing should actually run within Chief",
       "Add a pause button to the master queue board",
       "master-queue layout glitch",
       "masterqueue caching",
@@ -536,7 +536,7 @@ describe("card router-never-run-mq-in-firstmate", () => {
     expect(ruleRoute("Update the queue message layout", {}, liveCatalog).decision).toMatchObject({ stack: "discord", by: "keyword" });
     // Pure status questions stay unchanged.
     expect(ruleRoute("Can I get a chart printout of how many planned items and backlog items that are left still?", {}, liveCatalog)).toEqual({ decision: null, candidates: [] });
-    expect(ruleRoute("firstmate, what is running right now?", {}, liveCatalog).decision?.stack ?? GENERAL).toBe(GENERAL);
+    expect(ruleRoute("chief, what is running right now?", {}, liveCatalog).decision?.stack ?? GENERAL).toBe(GENERAL);
   });
 
   test("Master Queue rule never hijacks financial/trading messages or vertex/forced overrides", async () => {
@@ -565,23 +565,23 @@ describe("card router-never-run-mq-in-firstmate", () => {
     expect(ruleRoute("make the board show status emojis", { replyToMasterBoard: true }, liveCatalog).decision?.stack).toBe("discord");
   });
 
-  test("inherited firstmate does not trap Master Queue or domain keyword work, but keeps plain follow-ups", async () => {
+  test("inherited chief does not trap Master Queue or domain keyword work, but keeps plain follow-ups", async () => {
     expect(ruleRoute("Master queue: fix blocked links", { inherited: GENERAL }, liveCatalog).decision?.stack).toBe(JOB_STACK);
     expect(ruleRoute("make autogrind skip held items", { inherited: GENERAL }, liveCatalog).decision?.stack).toBe(JOB_STACK);
     expect((await routeMessage("make autogrind skip held cards", { inherited: GENERAL }, liveCatalog)).stack).toBe(JOB_STACK);
     expect(ruleRoute("ok", { inherited: GENERAL }, liveCatalog).decision).toMatchObject({ stack: GENERAL, by: "inherit" });
   });
 
-  test("cardAreas ignores GENERAL when meta-dev also claims area firstmate", () => {
-    expect(ruleRoute("check this card", { cardAreas: ["firstmate"] }, liveCatalog).decision).toMatchObject({ stack: JOB_STACK, by: "card" });
+  test("cardAreas ignores GENERAL when meta-dev also claims area chief", () => {
+    expect(ruleRoute("check this card", { cardAreas: ["chief"] }, liveCatalog).decision).toMatchObject({ stack: JOB_STACK, by: "card" });
   });
 
-  test("meta-dev keyword tie never falls back to firstmate on judge failure, timeout, low confidence, general vote, or no judge", async () => {
+  test("meta-dev keyword tie never falls back to chief on judge failure, timeout, low confidence, general vote, or no judge", async () => {
     const tieText = "Fix the board queued section"; // meta-dev (queued section) vs discord (board)
     expect(ruleRoute(tieText, {}, liveCatalog)).toEqual({ decision: null, candidates: expect.arrayContaining([JOB_STACK, "discord"]) });
     // Confident judge vote for discord is honored.
     expect((await routeMessage(tieText, {}, liveCatalog, judgeSays("discord", 0.85))).stack).toBe("discord");
-    // Judge picking firstmate, low confidence, null, error, timeout, or no judge all resolve to meta-dev (never firstmate).
+    // Judge picking chief, low confidence, null, error, timeout, or no judge all resolve to meta-dev (never chief).
     expect((await routeMessage(tieText, {}, liveCatalog, judgeSays(GENERAL, 0.9))).stack).toBe(JOB_STACK);
     expect((await routeMessage(tieText, {}, liveCatalog, judgeSays("discord", 0.3))).stack).toBe(JOB_STACK);
     expect((await routeMessage(tieText, {}, liveCatalog, async () => null)).stack).toBe(JOB_STACK);
@@ -597,13 +597,13 @@ describe("card router-never-run-mq-in-firstmate", () => {
 
   test("masterQueueStack falls back to discord when meta-dev is absent, else null", () => {
     expect(masterQueueStack([{ name: "discord" } as never])).toBe("discord");
-    expect(masterQueueStack([{ name: "firstmate" } as never])).toBeNull();
+    expect(masterQueueStack([{ name: "chief" } as never])).toBeNull();
   });
 
-  test("firstmateNoWorkPreamble forbids running work in FIRSTMATE and points to meta-dev / discord", () => {
-    const p = firstmateNoWorkPreamble();
+  test("chiefNoWorkPreamble forbids running work in Chief and points to meta-dev / discord", () => {
+    const p = chiefNoWorkPreamble();
     expect(p).toContain("NEVER");
-    expect(p).toContain("fm-spawn");
+    expect(p).toContain("mc-spawn");
     expect(p).toContain(JOB_STACK);
     expect(p).toContain("discord");
     expect(p).toContain(`--stack ${GENERAL}`);
@@ -619,27 +619,27 @@ describe("card fm-route-ask-answers-to-stack", () => {
     { name: "dashboard", keywords: ["dashboard", "tracker", "needs you"], areas: ["dashboard"] },
   ]);
 
-  test("canRouteFirstmateMessage admits relayed #firstmate-questions turns while blocking Undo, handoff, and restored turns", () => {
+  test("canRouteChiefMessage admits relayed #chief-questions turns while blocking Undo, handoff, and restored turns", () => {
     // Relayed menu answers (button/modal/reply/match) and questionsChannelTurn forwards enter the stack router.
-    expect(canRouteFirstmateMessage({ enabled: true, isGuildText: true, asOwner: { fromQuestions: true, menuIds: ["m1"] }, text: "[Answers to your questions, picked in Discord]\n- Reboot? → Yes" })).toBe(true);
-    expect(canRouteFirstmateMessage({ enabled: true, isGuildText: true, asOwner: { fromQuestions: true }, text: "check remotevps kernel watch" })).toBe(true);
-    expect(canRouteFirstmateMessage({ enabled: true, isGuildText: true, asOwner: { fromQuestions: true, menuIds: [] }, text: 'Re: "Reboot?"\nwait why?' })).toBe(true);
+    expect(canRouteChiefMessage({ enabled: true, isGuildText: true, asOwner: { fromQuestions: true, menuIds: ["m1"] }, text: "[Answers to your questions, picked in Discord]\n- Reboot? → Yes" })).toBe(true);
+    expect(canRouteChiefMessage({ enabled: true, isGuildText: true, asOwner: { fromQuestions: true }, text: "check remotevps kernel watch" })).toBe(true);
+    expect(canRouteChiefMessage({ enabled: true, isGuildText: true, asOwner: { fromQuestions: true, menuIds: [] }, text: 'Re: "Reboot?"\nwait why?' })).toBe(true);
     // Restored turns stay blocked even with fromQuestions.
-    expect(canRouteFirstmateMessage({ enabled: true, isGuildText: true, asOwner: { fromQuestions: true, restored: true, menuIds: ["m1"] }, text: "restored relayed answer" })).toBe(false);
-    // Undo, handoff, auth-drop forwards, and non-relayed bot-written turns stay in FIRSTMATE.
-    expect(canRouteFirstmateMessage({ enabled: true, isGuildText: true, asOwner: {}, text: "Undo: revert last edit" })).toBe(false);
-    expect(canRouteFirstmateMessage({ enabled: true, isGuildText: true, asOwner: { menuIds: [] }, text: "Handoff summary" })).toBe(false);
-    expect(canRouteFirstmateMessage({ enabled: true, isGuildText: true, asOwner: { menuIds: ["m1"] }, text: "non-relayed menu answer" })).toBe(false);
+    expect(canRouteChiefMessage({ enabled: true, isGuildText: true, asOwner: { fromQuestions: true, restored: true, menuIds: ["m1"] }, text: "restored relayed answer" })).toBe(false);
+    // Undo, handoff, auth-drop forwards, and non-relayed bot-written turns stay in Chief.
+    expect(canRouteChiefMessage({ enabled: true, isGuildText: true, asOwner: {}, text: "Undo: revert last edit" })).toBe(false);
+    expect(canRouteChiefMessage({ enabled: true, isGuildText: true, asOwner: { menuIds: [] }, text: "Handoff summary" })).toBe(false);
+    expect(canRouteChiefMessage({ enabled: true, isGuildText: true, asOwner: { menuIds: ["m1"] }, text: "non-relayed menu answer" })).toBe(false);
     // Commands and blank text stay blocked even with fromQuestions.
-    expect(canRouteFirstmateMessage({ enabled: true, isGuildText: true, asOwner: { fromQuestions: true }, text: "!stacks" })).toBe(false);
-    expect(canRouteFirstmateMessage({ enabled: true, isGuildText: true, asOwner: { fromQuestions: true }, text: "/models" })).toBe(false);
-    expect(canRouteFirstmateMessage({ enabled: true, isGuildText: true, asOwner: { fromQuestions: true }, text: "   " })).toBe(false);
+    expect(canRouteChiefMessage({ enabled: true, isGuildText: true, asOwner: { fromQuestions: true }, text: "!stacks" })).toBe(false);
+    expect(canRouteChiefMessage({ enabled: true, isGuildText: true, asOwner: { fromQuestions: true }, text: "/models" })).toBe(false);
+    expect(canRouteChiefMessage({ enabled: true, isGuildText: true, asOwner: { fromQuestions: true }, text: "   " })).toBe(false);
   });
 
-  test("shouldKeepReplyInFirstmate lets relayed #firstmate-questions turns route while keeping genuine FIRSTMATE replies", () => {
-    expect(shouldKeepReplyInFirstmate({ answering: true, replyToMasterBoard: false, forced: false, text: "- Reboot remotevps? → Yes", fromQuestions: true })).toBe(false);
-    expect(shouldKeepReplyInFirstmate({ answering: true, replyToMasterBoard: false, forced: false, text: "which one is open?", fromQuestions: false })).toBe(true);
-    expect(shouldKeepReplyInFirstmate({ answering: true, replyToMasterBoard: false, forced: false, text: "which one is open?" })).toBe(true);
+  test("shouldKeepReplyInChief lets relayed #chief-questions turns route while keeping genuine Chief replies", () => {
+    expect(shouldKeepReplyInChief({ answering: true, replyToMasterBoard: false, forced: false, text: "- Reboot remotevps? → Yes", fromQuestions: true })).toBe(false);
+    expect(shouldKeepReplyInChief({ answering: true, replyToMasterBoard: false, forced: false, text: "which one is open?", fromQuestions: false })).toBe(true);
+    expect(shouldKeepReplyInChief({ answering: true, replyToMasterBoard: false, forced: false, text: "which one is open?" })).toBe(true);
   });
 
   test("stripSyntheticAskHeader strips Discord/bot boilerplate without losing real question or answer content", () => {
@@ -660,10 +660,10 @@ describe("card fm-route-ask-answers-to-stack", () => {
       ),
     ).toBe("- Deploy now? → Yes");
     expect(
-      stripSyntheticAskHeader('Re: "Should we proceed?" (https://discord.com/channels/1450000000016777216/1450000000859832320/1450000001350565888)\nwait why?'),
+      stripSyntheticAskHeader('Re: "Should we proceed?" (https://discord.com/channels/1450000000016777216/1450000000864026624/1450000001354760192)\nwait why?'),
     ).toBe('Re: "Should we proceed?" \nwait why?');
     expect(
-      stripSyntheticAskHeader('Re: "Rename "foo" to "bar"?" (https://discord.com/channels/1450000000016777216/1450000000859832320/1450000001350565888)\nwait why?'),
+      stripSyntheticAskHeader('Re: "Rename "foo" to "bar"?" (https://discord.com/channels/1450000000016777216/1450000000864026624/1450000001354760192)\nwait why?'),
     ).toBe('Re: "Rename "foo" to "bar"?" \nwait why?');
     expect(
       stripSyntheticAskHeader('🚫 Owner cancelled question "Which tone should we use for the weekly brief?". It no longer applies. This is not an answer; do not ask it again unless it becomes relevant.'),
@@ -678,14 +678,14 @@ describe("card fm-route-ask-answers-to-stack", () => {
 
   test("relayed menu answer for domain card remotevps-kernel-watch routes to infra (beats remotevps trading keyword and stale inherited stack)", () => {
     const items = [
-      { id: "remotevps-kernel-watch", stack: "infra", area: "ops", q: "https://discord.com/channels/1450000000016777216/1450000000859832320/999000111" },
-      { id: "area-only-card", area: "ops", q: "https://discord.com/channels/1450000000016777216/1450000000859832320/999000222" },
+      { id: "remotevps-kernel-watch", stack: "infra", area: "ops", q: "https://discord.com/channels/1450000000016777216/1450000000864026624/999000111" },
+      { id: "area-only-card", area: "ops", q: "https://discord.com/channels/1450000000016777216/1450000000864026624/999000222" },
     ];
     const answer = "[Answers to your questions, picked in Discord]\n- Should we schedule the remotevps kernel reboot tonight? → Yes, after market close";
     const routeText = stripSyntheticAskHeader(answer);
 
-    // 1. Resolved via asks.json `card` field -> card.stack ("infra"), even when `inherited` was stale "discord" or "firstmate".
-    const refsByCard = collectAskRouteRefs([{ card: "remotevps-kernel-watch", messageIds: { "0": "888" }, relay: { channelId: "fm", messageId: "m-old" } }]);
+    // 1. Resolved via asks.json `card` field -> card.stack ("infra"), even when `inherited` was stale "discord" or "chief".
+    const refsByCard = collectAskRouteRefs([{ card: "remotevps-kernel-watch", messageIds: { "0": "888" }, relay: { channelId: "mc", messageId: "m-old" } }]);
     const crByCard = cardRoutesFor(items, refsByCard.itemIds, refsByCard.messageIds);
     expect(crByCard).toEqual({ cardIds: ["remotevps-kernel-watch"], stacks: ["infra"], areas: ["ops"] });
     expect(
@@ -718,7 +718,7 @@ describe("card fm-route-ask-answers-to-stack", () => {
     });
   });
 
-  test("relayed menu answer with no card id routes when keywords or judge match, and stays in firstmate for genuine general questions", async () => {
+  test("relayed menu answer with no card id routes when keywords or judge match, and stays in chief for genuine general questions", async () => {
     // Keyword match after stripping synthetic header:
     const mqAnswer = stripSyntheticAskHeader("[Answers to your questions, picked in Discord]\n- Should we update the Master Queue layout? → Yes");
     expect(ruleRoute(mqAnswer, { fromQuestions: true }, liveCatalog).decision).toMatchObject({ stack: JOB_STACK, by: "keyword" });
@@ -727,7 +727,7 @@ describe("card fm-route-ask-answers-to-stack", () => {
     expect(ruleRoute(infraAnswer, { fromQuestions: true }, liveCatalog).decision).toMatchObject({ stack: "infra", by: "keyword" });
 
     // Ambiguous cardless question: synthetic "picked in Discord" MUST NOT hijack to discord/infra; judge decides
-    // even when the relayed FIRSTMATE anchor was previously remembered as GENERAL (via: "relay").
+    // even when the relayed Chief anchor was previously remembered as GENERAL (via: "relay").
     const neutralAnswer = stripSyntheticAskHeader("[Answers to your questions, picked in Discord]\n- Which tone should we use for the weekly brief? → Concise");
     expect(ruleRoute(neutralAnswer, { fromQuestions: true }, liveCatalog)).toEqual({ decision: null, candidates: [] });
     expect(ruleRoute(neutralAnswer, { fromQuestions: true, inherited: GENERAL }, liveCatalog)).toEqual({ decision: null, candidates: [] });
@@ -735,12 +735,12 @@ describe("card fm-route-ask-answers-to-stack", () => {
     expect((await routeMessage(neutralAnswer, { fromQuestions: true, inherited: GENERAL }, liveCatalog, jKb)).stack).toBe("kb");
     expect(jKb.calls.length).toBe(1);
 
-    // Genuine general FIRSTMATE menu answer stays in GENERAL when judge picks GENERAL or no judge is configured.
-    const jFm = judgeSays(GENERAL, 0.9);
-    expect((await routeMessage(neutralAnswer, { fromQuestions: true, inherited: GENERAL }, liveCatalog, jFm)).stack).toBe(GENERAL);
+    // Genuine general Chief menu answer stays in GENERAL when judge picks GENERAL or no judge is configured.
+    const jMc = judgeSays(GENERAL, 0.9);
+    expect((await routeMessage(neutralAnswer, { fromQuestions: true, inherited: GENERAL }, liveCatalog, jMc)).stack).toBe(GENERAL);
     expect((await routeMessage(neutralAnswer, { fromQuestions: true, inherited: GENERAL }, liveCatalog)).stack).toBe(GENERAL);
     // Clarifying reply forwarded by questionsChannelTurn: synthetic discord.com link MUST NOT hijack to discord.
-    const clarify = stripSyntheticAskHeader('Re: "Which tone should we use?" (https://discord.com/channels/1450000000016777216/1450000000859832320/1450000001350565888)\nwait what are the choices?');
+    const clarify = stripSyntheticAskHeader('Re: "Which tone should we use?" (https://discord.com/channels/1450000000016777216/1450000000864026624/1450000001354760192)\nwait what are the choices?');
     expect(ruleRoute(clarify, { fromQuestions: true }, liveCatalog)).toEqual({ decision: null, candidates: [] });
     expect((await routeMessage(clarify, { fromQuestions: true }, liveCatalog)).stack).toBe(GENERAL);
     // Cancelled cardless ask: synthetic "do not ask it again" / "same menu set" MUST NOT hijack to discord.
@@ -767,7 +767,7 @@ describe("card fm-route-ask-answers-to-stack", () => {
     expect(ruleRoute("which should we keep?", { cardStacks: crNoArea.stacks, cardAreas: crNoArea.areas, fromQuestions: true }, liveCatalog).decision).toBeNull();
   });
 
-  test("StackRouter.cardRoutes + decide + forward routes remotevps-kernel-watch relayed answer to infra thread with quiet FIRSTMATE pointer", async () => {
+  test("StackRouter.cardRoutes + decide + forward routes remotevps-kernel-watch relayed answer to infra thread with quiet Chief pointer", async () => {
     const dir = mkdtempSync(join(tmpdir(), "sr-ask-"));
     const itemsFile = join(dir, "items.json");
     writeFileSync(
@@ -797,7 +797,7 @@ describe("card fm-route-ask-answers-to-stack", () => {
 
     const answerText = "[Answers to your questions, picked in Discord]\n- Reboot RemoteVPS after kernel update? → Yes";
     const d = await sr.decide(stripSyntheticAskHeader(answerText), {
-      channelId: "FM",
+      channelId: "MC",
       parentId: null,
       cardStacks: crDirect.stacks,
       cardAreas: crDirect.areas,
@@ -805,9 +805,9 @@ describe("card fm-route-ask-answers-to-stack", () => {
     });
     expect(d).toMatchObject({ stack: "infra", by: "card" });
 
-    // Forward posts copy into the infra stack thread and only a quiet routed note in FIRSTMATE.
+    // Forward posts copy into the infra stack thread and only a quiet routed note in Chief.
     const threadPosts: string[] = [];
-    const fmReplies: string[] = [];
+    const mcReplies: string[] = [];
     const fakeThread = {
       id: "T-infra",
       archived: false,
@@ -824,10 +824,10 @@ describe("card fm-route-ask-answers-to-stack", () => {
     };
     const fakeAnchor = {
       id: "note-1",
-      channelId: "FM",
-      url: "https://discord.com/channels/G/FM/note-1",
+      channelId: "MC",
+      url: "https://discord.com/channels/G/MC/note-1",
       reply: async (o: { content: string }) => {
-        fmReplies.push(o.content);
+        mcReplies.push(o.content);
         return { id: "ptr-1", edit: async () => {} };
       },
     };
@@ -835,8 +835,8 @@ describe("card fm-route-ask-answers-to-stack", () => {
     expect(copy.id).toBe("copy-1");
     expect(threadPosts[0]).toContain("[Answers to your questions, picked in Discord]");
     expect(threadPosts[0]).toContain("Reboot RemoteVPS after kernel update?");
-    expect(fmReplies.length).toBe(1);
-    expect(fmReplies[0]).toContain("infra");
-    expect(fmReplies[0]).toContain("/T-infra/copy-1");
+    expect(mcReplies.length).toBe(1);
+    expect(mcReplies[0]).toContain("infra");
+    expect(mcReplies[0]).toContain("/T-infra/copy-1");
   });
 });

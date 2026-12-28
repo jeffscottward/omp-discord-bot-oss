@@ -1,13 +1,13 @@
-// Card firstmate-channel-declutter (owner 2026-11-20): keep the FIRSTMATE channel short.
+// Card firstmate-channel-declutter (owner 2026-11-20): keep the Chief channel short.
 // - Reminders go to ⏰-reminders, rate-limit notices and rate-limited run failures go to 🚦-rate-limits.
 // - /usage history and mirrored pane "terminal reply" walls of text are removed.
 // - Restart notices, secure-password (secret drop) receipts and account-limit notices stay about 1 day, then go.
-// Pure helpers; main.ts (hourly sweep), http.ts (/post), notify-owner.ts and scripts/firstmate-declutter.ts use them.
-import { CONFIG, FIRSTMATE_CHANNEL_ID } from "../config.ts";
+// Pure helpers; main.ts (hourly sweep), http.ts (/post), notify-owner.ts and scripts/chief-declutter.ts use them.
+import { CONFIG, CHIEF_CHANNEL_ID } from "../config.ts";
 
 export type SideChannel = "reminders" | "rateLimits";
 
-/** Where a FIRSTMATE-bound text belongs instead, or null when it stays in FIRSTMATE. */
+/** Where a Chief-bound text belongs instead, or null when it stays in Chief. */
 export function sideChannelFor(text: string): SideChannel | null {
   const t = text.replace(/^[\u2063\u200b\s]+/u, "");
   if (/^⏰ Reminder\b/u.test(t)) return "reminders";
@@ -20,9 +20,9 @@ export function sideChannelId(kind: SideChannel, cfg: { remindersChannelId?: str
   return (kind === "reminders" ? cfg.remindersChannelId : cfg.rateLimitsChannelId) ?? "";
 }
 
-/** The channel a post should go to: a FIRSTMATE post that belongs in a side channel moves there (when configured). */
-export function routeFirstmate(channelId: string, text: string, cfg: { remindersChannelId?: string; rateLimitsChannelId?: string } = CONFIG, firstmateId = FIRSTMATE_CHANNEL_ID): string {
-  if (!firstmateId || channelId !== firstmateId || /```ask\b/.test(text)) return channelId;
+/** The channel a post should go to: a Chief post that belongs in a side channel moves there (when configured). */
+export function routeChief(channelId: string, text: string, cfg: { remindersChannelId?: string; rateLimitsChannelId?: string } = CONFIG, chiefId = CHIEF_CHANNEL_ID): string {
+  if (!chiefId || channelId !== chiefId || /```ask\b/.test(text)) return channelId;
   const kind = sideChannelFor(text);
   return (kind && sideChannelId(kind, cfg)) || channelId;
 }
@@ -42,7 +42,7 @@ export interface SweepMsg {
 
 export type SweepKind = "usage" | "terminal-reply" | "reminder" | "rate-limit" | "restart-notice" | "secret-receipt" | "account-limit";
 
-/** Kinds removed at once: they never belong in FIRSTMATE (owner 2026-11-20). */
+/** Kinds removed at once: they never belong in Chief (owner 2026-11-20). */
 export const NOW_KINDS: Partial<Record<SweepKind, true>> = { usage: true, "terminal-reply": true, reminder: true, "rate-limit": true };
 
 /** Classify one bot message; null = keep. Messages with buttons are kept unless they are a known no-question kind. */
@@ -57,7 +57,7 @@ export function sweepKind(m: SweepMsg): SweepKind | null {
   // Below: day-old notices. A message with buttons may still wait on the owner (secret drop, Approve): keep it.
   if (m.components > 0) return null;
   if (/^🔐 Received\b/u.test(t)) return "secret-receipt";
-  // Exact notice wordings only (review r1): restart-when-idle.sh and the FIRSTMATE restart helpers; never a normal answer.
+  // Exact notice wordings only (review r1): restart-when-idle.sh and the Chief restart helpers; never a normal answer.
   if (/^(✅ \*\*Restart done\*\*|✅ Restart done\b|⚠️ \*\*Restart (failed|skipped)|❌ \*\*Restart failed|🕓 \*\*Bot restart|⚠️ (?:FIRSTMATE|Chief) restart did not finish|🔎 (?:FIRSTMATE|Chief) restart verification)/u.test(t)) return "restart-notice";
   if (/^\S{0,3}\s*\**ALL Claude accounts (are )?exhausted/iu.test(t)) return "account-limit";
   return null;

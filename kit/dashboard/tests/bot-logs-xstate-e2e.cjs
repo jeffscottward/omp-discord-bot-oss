@@ -1,10 +1,10 @@
-// Headless browser E2E test for FIRSTMATE Live Bot Logs (#t-logs) & Interactive XState Statecharts (#t-machines).
+// Headless browser E2E test for Chief Live Bot Logs (#t-logs) & Interactive XState Statecharts (#t-machines).
 // Tests 1280x800 desktop, 1440x900 desktop, and 375x844 phone viewports in dark mode:
 //   1. Live mode (?botApi=1): initial logs + live SSE entry + level/search filters + expand raw JSON + Pause/Resume,
 //      interactive SVG statecharts + live active node highlight + node click inspector + machine switching + Bot Code Map link.
 //   2. Offline / fixture mode (no ?botApi=1, no /api/bot/* endpoints): clicking #t-logs and #t-machines renders clean
 //      offline banners with ZERO console.error, ZERO pageerror, and ZERO horizontal overflow.
-//   3. Reconciled CODE_MAPS card button for discord/firstmate/dashboard/infra stacks.
+//   3. Reconciled CODE_MAPS card button for discord/chief/dashboard/infra stacks.
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
@@ -16,6 +16,14 @@ fs.mkdirSync(OUT, { recursive: true });
 
 const results = [];
 const ok = (name, cond, info) => results.push({ name, pass: !!cond, info });
+const printResults = () => {
+  for (const r of results) console.log((r.pass ? "PASS " : "FAIL ") + r.name + (r.pass ? "" : " " + JSON.stringify(r.info)));
+};
+// Wait until the page shows a state (a fixed sleep is too short on a busy CI host). A timeout does not throw:
+// the ok() after it then fails and reports what the page really showed.
+const until = (p, fn, ...args) => p.waitForFunction(fn, { timeout: 15000 }, ...args).catch(e => {
+  if (e.name !== "TimeoutError") throw e;
+});
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -208,7 +216,7 @@ const STATECHARTS_PAYLOAD = {
       updatedAt: now - 38000,
       completedAt: now - 38000,
       lastEvent: "RULE_MATCHED",
-      contextSummary: { stack: "firstmate" },
+      contextSummary: { stack: "chief" },
       transitionCount: 3,
     },
   ],
@@ -244,7 +252,7 @@ function startStubServer() {
   let sseConnections = 0;
   let sseCloses = 0;
   const fixtureItems = JSON.parse(fs.readFileSync(path.join(lib.FIX, "items.json"), "utf8"));
-  for (const stack of ["discord", "firstmate", "dashboard", "infra"]) {
+  for (const stack of ["discord", "chief", "dashboard", "infra"]) {
     fixtureItems.items.unshift({
       id: `test-codemap-${stack}`,
       t: `${stack} code map smoke card`,
@@ -264,7 +272,7 @@ function startStubServer() {
   const server = http.createServer((req, res) => {
     const u = new URL(req.url, "http://127.0.0.1");
     const p = u.pathname;
-    if (p === "/firstmate/api/bot/logs" || p === "/reports/firstmate/api/bot/logs") {
+    if (p === "/chief/api/bot/logs" || p === "/reports/chief/api/bot/logs") {
       res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
       res.end(JSON.stringify({
         ok: true,
@@ -273,7 +281,7 @@ function startStubServer() {
       }));
       return;
     }
-    if (p === "/firstmate/api/bot/logs/stream" || p === "/reports/firstmate/api/bot/logs/stream") {
+    if (p === "/chief/api/bot/logs/stream" || p === "/reports/chief/api/bot/logs/stream") {
       sseConnections++;
       const afterSeq = Number(u.searchParams.get("afterSeq") || "0");
       streamAfterSeqs.push(afterSeq);
@@ -302,14 +310,14 @@ function startStubServer() {
       });
       return;
     }
-    if (p === "/firstmate/api/bot/statecharts" || p === "/reports/firstmate/api/bot/statecharts") {
+    if (p === "/chief/api/bot/statecharts" || p === "/reports/chief/api/bot/statecharts") {
       res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
       res.end(JSON.stringify(STATECHARTS_PAYLOAD));
       return;
     }
 
-    // Serve static web + fixtures under /firstmate/ and /reports/firstmate/
-    let rel = p.replace(/^\/(?:reports\/)?firstmate\/?/, "");
+    // Serve static web + fixtures under /chief/ and /reports/chief/
+    let rel = p.replace(/^\/(?:reports\/)?chief\/?/, "");
     if (!rel) rel = "index.html";
     if (rel === "items.json") {
       res.writeHead(200, { "Content-Type": "application/json" });
@@ -334,8 +342,8 @@ function startStubServer() {
     server.listen(0, "127.0.0.1", () => {
       const port = server.address().port;
       resolve({
-        base: `http://127.0.0.1:${port}/firstmate/`,
-        reportsBase: `http://127.0.0.1:${port}/reports/firstmate/`,
+        base: `http://127.0.0.1:${port}/chief/`,
+        reportsBase: `http://127.0.0.1:${port}/reports/chief/`,
         stats: () => ({ sseConnections, sseCloses, openClients: sseClients.size, streamAfterSeqs: [...streamAfterSeqs] }),
         simulateRestart: (opts = {}) => {
           restarted = true;
@@ -363,7 +371,7 @@ function startStubServer() {
   const browser = await puppeteer.launch({
     executablePath: lib.chrome(),
     headless: "new",
-    userDataDir: lib.runTmp("fm-blx-") + "/prof",
+    userDataDir: lib.runTmp("mc-blx-") + "/prof",
     args: ["--no-first-run", "--no-default-browser-check"],
   });
 
@@ -426,14 +434,14 @@ function startStubServer() {
       const pausedSt = await p.$eval("#log-status", el => el.textContent);
       ok(`${tag} logs: pause switches status to Paused`, /Paused/.test(pausedSt), pausedSt);
       await p.click("#log-pause");
-      await new Promise(r => setTimeout(r, 250));
+      await until(p, () => /Live/.test(document.getElementById("log-status").textContent));
       const resumedSt = await p.$eval("#log-status", el => el.textContent);
       ok(`${tag} logs: resume reconnects to Live`, /Live/.test(resumedSt), resumedSt);
 
       // 1b. Switch to Statecharts tab (#t-machines)
       await p.click("#t-machines");
       await p.waitForSelector("#p-machines #sc-svg .sc-node", { timeout: 8000 });
-      await new Promise(r => setTimeout(r, 250));
+      await until(p, () => document.querySelector('#sc-svg .sc-node[data-sc-node="router.routing.ruleEval"][data-active="1"]'));
       const scInit = await p.evaluate(() => ({
         tabOn: document.getElementById("t-machines").classList.contains("on"),
         tabLabel: document.getElementById("t-machines").textContent,
@@ -456,7 +464,7 @@ function startStubServer() {
         const node = document.querySelector('#sc-svg .sc-node[data-sc-node="router.routing.ruleEval"]');
         node.dispatchEvent(new MouseEvent("click", { bubbles: true }));
       });
-      await new Promise(r => setTimeout(r, 150));
+      // No wait: a click redraws at once. A wait would hide a dead click behind the 4 s statecharts poll.
       const inspText = await p.$eval("#sc-inspector", el => el.textContent);
       ok(`${tag} machines: clicking state node updates inspector with guard + live actor`,
         inspText.includes("ruleEval") && inspText.includes("router#1") && inspText.includes("hasStackRule"),
@@ -465,7 +473,6 @@ function startStubServer() {
 
       // Switch to parallel machine (queueOrchestrator)
       await p.click('#sc-machines .sc-mpill[data-machine="queueOrchestrator"]');
-      await new Promise(r => setTimeout(r, 200));
       const qState = await p.evaluate(() => ({
         containers: document.querySelectorAll("#sc-svg .sc-container").length,
         activeNodes: [...document.querySelectorAll('#sc-svg .sc-node[data-active="1"]')].map(n => n.getAttribute("data-sc-node")),
@@ -524,7 +531,7 @@ function startStubServer() {
       await p.close();
     }
 
-    // 3. Reconciled CODE_MAPS card button on /reports/firstmate/
+    // 3. Reconciled CODE_MAPS card button on /reports/chief/
     {
       const p = await browser.newPage();
       await p.setViewport({ width: 1280, height: 800 });
@@ -532,8 +539,9 @@ function startStubServer() {
       await p.goto(liveSrv.reportsBase + "?tab=progress", { waitUntil: "networkidle0" });
       await new Promise(r => setTimeout(r, 500));
       await lib.expandAll(p);
-      await new Promise(r => setTimeout(r, 300));
-      for (const stack of ["discord", "firstmate", "dashboard", "infra"]) {
+      await until(p, () => ["discord", "chief", "dashboard", "infra"].every(st =>
+        document.querySelector(`#card-test-codemap-${st} button.rep[data-view="/reports/code-maps/omp-discord-bot/index.html"]`)));
+      for (const stack of ["discord", "chief", "dashboard", "infra"]) {
         const cmBtn = await p.evaluate((st) => {
           const card = document.getElementById(`card-test-codemap-${st}`);
           const btn = card && card.querySelector('button.rep[data-view="/reports/code-maps/omp-discord-bot/index.html"]');
@@ -554,47 +562,44 @@ function startStubServer() {
       await p.waitForSelector("#t-items", { timeout: 5000 });
       await new Promise(r => setTimeout(r, 300));
       const snapOnItems = await p.evaluate(() => {
-        localStorage.removeItem("fm.snap1");
+        localStorage.removeItem("mc.snap1");
         window.dispatchEvent(new Event("pagehide"));
-        return localStorage.getItem("fm.snap1");
+        return localStorage.getItem("mc.snap1");
       });
-      ok("saveSnap: persists fm.snap1 on #t-items (positive control)", snapOnItems !== null && snapOnItems.length > 0, { snapLen: snapOnItems ? snapOnItems.length : 0 });
+      ok("saveSnap: persists mc.snap1 on #t-items (positive control)", snapOnItems !== null && snapOnItems.length > 0, { snapLen: snapOnItems ? snapOnItems.length : 0 });
 
       await p.click("#t-logs");
       await p.waitForSelector("#p-logs .log-row", { timeout: 5000 });
       await new Promise(r => setTimeout(r, 300));
       const snapOnLogs = await p.evaluate(() => {
-        localStorage.removeItem("fm.snap1");
+        localStorage.removeItem("mc.snap1");
         window.dispatchEvent(new Event("pagehide"));
-        return localStorage.getItem("fm.snap1");
+        return localStorage.getItem("mc.snap1");
       });
-      ok("saveSnap: does NOT persist fm.snap1 on #t-logs", snapOnLogs === null, { snapOnLogs });
+      ok("saveSnap: does NOT persist mc.snap1 on #t-logs", snapOnLogs === null, { snapOnLogs });
 
       await p.click("#t-machines");
       await p.waitForSelector("#p-machines #sc-svg", { timeout: 5000 });
       const snapOnMachines = await p.evaluate(() => {
-        localStorage.removeItem("fm.snap1");
+        localStorage.removeItem("mc.snap1");
         window.dispatchEvent(new Event("pagehide"));
-        return localStorage.getItem("fm.snap1");
+        return localStorage.getItem("mc.snap1");
       });
-      ok("saveSnap: does NOT persist fm.snap1 on #t-machines", snapOnMachines === null, { snapOnMachines });
+      ok("saveSnap: does NOT persist mc.snap1 on #t-machines", snapOnMachines === null, { snapOnMachines });
 
       await p.click("#t-logs");
       await p.waitForSelector("#p-logs .log-row", { timeout: 5000 });
-      await new Promise(r => setTimeout(r, 250));
+      // The restart notice reaches the page only on an open stream.
+      await until(p, () => /Live/.test(document.getElementById("log-status").textContent));
       liveSrv.simulateRestart({ emitRebootEntry: false });
-      await p.waitForFunction(
-        () => document.querySelectorAll("#p-logs .log-row").length === 0,
-        { timeout: 5000 }
-      );
+      await until(p, () => document.querySelectorAll("#p-logs .log-row").length === 0);
       const clearedRows = await p.evaluate(() => document.querySelectorAll("#p-logs .log-row").length);
       ok("bot restart (0 new entries): stale pre-restart log rows clear immediately", clearedRows === 0, { clearedRows });
 
       liveSrv.simulateRestart({ emitRebootEntry: true });
-      await p.waitForFunction(
-        () => Array.from(document.querySelectorAll("#p-logs .log-row")).some(el => /Bot restarted cleanly — seq 1/.test(el.textContent || "")),
-        { timeout: 5000 }
-      );
+      await until(p, () => Array.from(document.querySelectorAll("#p-logs .log-row")).some(el => /Bot restarted cleanly — seq 1/.test(el.textContent || "")));
+      const rebootRow = await p.evaluate(() => Array.from(document.querySelectorAll("#p-logs .log-row")).some(el => /Bot restarted cleanly — seq 1/.test(el.textContent || "")));
+      ok("bot restart: the first entry after the restart is shown", rebootRow);
       const afterSeqs = liveSrv.stats().streamAfterSeqs;
       ok("bot restart: startedAt change resets lastSeq and reconnects SSE from afterSeq=0",
         afterSeqs.includes(0) && afterSeqs[afterSeqs.length - 1] === 0,
@@ -607,8 +612,8 @@ function startStubServer() {
     offlineSrv.stop();
   }
 
-  for (const r of results) console.log((r.pass ? "PASS " : "FAIL ") + r.name + (r.pass ? "" : " " + JSON.stringify(r.info)));
+  printResults();
   const fail = results.filter(r => !r.pass).length;
   console.log(`${results.length - fail}/${results.length} passed; screenshots in ${OUT}`);
   process.exit(fail ? 1 : 0);
-})().catch(e => { console.error(e); process.exit(2); });
+})().catch(e => { printResults(); console.error(e); process.exit(2); });

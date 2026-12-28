@@ -2,11 +2,11 @@
  * Canonical status-message chrome finalizer for `Working…`, late-landing `Working…`,
  * `checkMsgs`, and `Queued ❌ Cancel` notices.
  *
- * Fixes `fm-guard` collateral damage across all 4 FIRSTMATE status-message cleanup
- * paths while strictly honoring the owner's 2026-11-22 FIRSTMATE no-delete rule:
- *   - In FIRSTMATE: ALWAYS edits in place with `components: []` (stripping live
+ * Fixes `mc-guard` collateral damage across all 4 Chief status-message cleanup
+ * paths while strictly honoring the owner's 2026-11-22 Chief no-delete rule:
+ *   - In Chief: ALWAYS edits in place with `components: []` (stripping live
  *     `❌ Stop` / `❌ Cancel` buttons without ever calling `.delete()`).
- *   - Outside FIRSTMATE: deletes cleanly, falling back to in-place edit (`components: []`)
+ *   - Outside Chief: deletes cleanly, falling back to in-place edit (`components: []`)
  *     if `.delete()` fails.
  *   - All Discord mutations run through `safeStepEffect` + `turboLog`/`turboWarn` so
  *     failures are never silently swallowed.
@@ -41,7 +41,7 @@ export interface StatusChromeMessage {
 
 export interface FinalizeStatusChromeOptions {
   channelId: string;
-  firstmateChannelId: string;
+  chiefChannelId: string;
   outcome: ChromeOutcome;
   summary?: string;
   kind: ChromeKind;
@@ -81,7 +81,7 @@ const OUTCOME_LINE: Record<ChromeKind, Record<ChromeOutcome, string>> = {
 
 /**
  * Formats the terminal status line written when editing a status message in place
- * (in FIRSTMATE or on non-FIRSTMATE delete fallback). Applies secret/PII redaction
+ * (in Chief or on non-Chief delete fallback). Applies secret/PII redaction
  * and enforces Discord's message length cap.
  */
 export function formatTerminalChromeLine(opts: {
@@ -103,10 +103,10 @@ export function formatTerminalChromeLine(opts: {
 /**
  * Finalizes a live status chrome message (`working`, `queued`, or `check`).
  *
- * - In FIRSTMATE (`channelId === firstmateChannelId` or `msg.channelId === firstmateChannelId`
- *   when `firstmateChannelId` is non-empty): edits in place with `{ content, components: [] }`
+ * - In Chief (`channelId === chiefChannelId` or `msg.channelId === chiefChannelId`
+ *   when `chiefChannelId` is non-empty): edits in place with `{ content, components: [] }`
  *   and NEVER calls `msg.delete()`.
- * - Outside FIRSTMATE: calls `msg.delete()`, falling back to `msg.edit({ content, components: [] })`
+ * - Outside Chief: calls `msg.delete()`, falling back to `msg.edit({ content, components: [] })`
  *   if deletion fails.
  */
 export async function finalizeStatusChrome(
@@ -114,7 +114,7 @@ export async function finalizeStatusChrome(
   opts: FinalizeStatusChromeOptions,
 ): Promise<ChromeFinalizeResult> {
   const hub = opts.hub ?? turboHub;
-  const fm = opts.firstmateChannelId.trim();
+  const mc = opts.chiefChannelId.trim();
   const effectiveChannelId = opts.channelId || msg?.channelId || "";
   const jobId = opts.jobId !== undefined ? String(opts.jobId) : undefined;
   const baseMeta = {
@@ -135,19 +135,19 @@ export async function finalizeStatusChrome(
     return "noop";
   }
 
-  const isFirstmate =
-    fm.length > 0 && (opts.channelId === fm || msg.channelId === fm);
+  const isChief =
+    mc.length > 0 && (opts.channelId === mc || msg.channelId === mc);
   const terminalLine = formatTerminalChromeLine({
     kind: opts.kind,
     outcome: opts.outcome,
     summary: opts.summary,
   });
 
-  if (isFirstmate) {
+  if (isChief) {
     const edited = await runBotEffect(
       safeStepEffect(
-        { ...baseMeta, label: `working-chrome:firstmate-edit:${opts.kind}` },
-        `working-chrome:firstmate-edit:${opts.kind}:${opts.outcome}`,
+        { ...baseMeta, label: `working-chrome:chief-edit:${opts.kind}` },
+        `working-chrome:chief-edit:${opts.kind}:${opts.outcome}`,
         async () => {
           await msg.edit({ content: terminalLine, components: [] });
           return true as const;
@@ -159,38 +159,38 @@ export async function finalizeStatusChrome(
 
     if (edited === true) {
       turboLog(
-        { ...baseMeta, label: "working-chrome:edited-firstmate" },
+        { ...baseMeta, label: "working-chrome:edited-chief" },
         "chromeResult",
         {
           action: "edited",
-          firstmateProtected: true,
+          chiefProtected: true,
           kind: opts.kind,
           outcome: opts.outcome,
           messageId: msg.id,
         },
-        "working-chrome:edited-firstmate",
+        "working-chrome:edited-chief",
         hub,
       );
       return "edited";
     }
 
     turboWarn(
-      { ...baseMeta, label: "working-chrome:failed-firstmate" },
+      { ...baseMeta, label: "working-chrome:failed-chief" },
       "chromeResult",
       {
         action: "failed",
-        firstmateProtected: true,
+        chiefProtected: true,
         kind: opts.kind,
         outcome: opts.outcome,
         messageId: msg.id,
       },
-      "working-chrome:failed-firstmate",
+      "working-chrome:failed-chief",
       hub,
     );
     return "failed";
   }
 
-  // Non-FIRSTMATE channel: delete first, fall back to in-place edit stripping buttons.
+  // Non-Chief channel: delete first, fall back to in-place edit stripping buttons.
   const deleted = await runBotEffect(
     safeStepEffect(
       { ...baseMeta, label: `working-chrome:delete:${opts.kind}` },
@@ -210,7 +210,7 @@ export async function finalizeStatusChrome(
       "chromeResult",
       {
         action: "deleted",
-        firstmateProtected: false,
+        chiefProtected: false,
         kind: opts.kind,
         outcome: opts.outcome,
         messageId: msg.id,
@@ -241,7 +241,7 @@ export async function finalizeStatusChrome(
       {
         action: "edited",
         fallbackFromDelete: true,
-        firstmateProtected: false,
+        chiefProtected: false,
         kind: opts.kind,
         outcome: opts.outcome,
         messageId: msg.id,
@@ -258,7 +258,7 @@ export async function finalizeStatusChrome(
     {
       action: "failed",
       fallbackFromDelete: true,
-      firstmateProtected: false,
+      chiefProtected: false,
       kind: opts.kind,
       outcome: opts.outcome,
       messageId: msg.id,

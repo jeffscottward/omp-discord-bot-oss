@@ -9,7 +9,7 @@
 <g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(28.8 821.8)">
 <title>router</title>
 <polygon fill="#0d1117" stroke="none" points="-28.8,28.8 -28.8,-821.8 3679.2,-821.8 3679.2,28.8 -28.8,28.8"/>
-<text xml:space="preserve" text-anchor="middle" x="1825.2" y="-771.9" font-family="DejaVu Sans" font-size="18.00" fill="#e6edf3">FIRSTMATE Message Router (live XState v5: src/machines/router.machine.ts)</text>
+<text xml:space="preserve" text-anchor="middle" x="1825.2" y="-771.9" font-family="DejaVu Sans" font-size="18.00" fill="#e6edf3">Chief Message Router (live XState v5: src/machines/router.machine.ts)</text>
 <g id="clust1" class="cluster">
 <title>cluster_routing</title>
 <path fill="#0d1117" stroke="#58a6ff" stroke-dasharray="5,2" d="M1423.88,-632C1423.88,-632 3403.51,-632 3403.51,-632 3409.51,-632 3415.51,-638 3415.51,-644 3415.51,-644 3415.51,-744 3415.51,-744 3415.51,-750 3409.51,-756 3403.51,-756 3403.51,-756 1423.88,-756 1423.88,-756 1417.88,-756 1411.88,-750 1411.88,-744 1411.88,-744 1411.88,-644 1411.88,-644 1411.88,-638 1417.88,-632 1423.88,-632"/>
@@ -158,18 +158,18 @@
 <polygon fill="#8b949e" stroke="#8b949e" points="867.98,-146.5 877.98,-143 867.98,-139.5 867.98,-146.5"/>
 <text xml:space="preserve" text-anchor="middle" x="797.38" y="-145.5" font-family="DejaVu Sans" font-size="10.00" fill="#8b949e">CONTINUE_FAST_CHECK</text>
 </g>
-<!-- dispatching.firstmateGeneral -->
+<!-- dispatching.chiefGeneral -->
 <g id="node17" class="node">
-<title>dispatching.firstmateGeneral</title>
+<title>dispatching.chiefGeneral</title>
 <path fill="#161b22" stroke="#30363d" d="M3394.01,-396C3394.01,-396 3314.26,-396 3314.26,-396 3308.26,-396 3302.26,-390 3302.26,-384 3302.26,-384 3302.26,-372 3302.26,-372 3302.26,-366 3308.26,-360 3314.26,-360 3314.26,-360 3394.01,-360 3394.01,-360 3400.01,-360 3406.01,-366 3406.01,-372 3406.01,-372 3406.01,-384 3406.01,-384 3406.01,-390 3400.01,-396 3394.01,-396"/>
-<text xml:space="preserve" text-anchor="middle" x="3354.13" y="-373.73" font-family="DejaVu Sans" font-size="12.00" fill="#e6edf3">firstmateGeneral</text>
+<text xml:space="preserve" text-anchor="middle" x="3354.13" y="-373.73" font-family="DejaVu Sans" font-size="12.00" fill="#e6edf3">chiefGeneral</text>
 </g>
-<!-- checkingOpenAnswer&#45;&gt;dispatching.firstmateGeneral -->
+<!-- checkingOpenAnswer&#45;&gt;dispatching.chiefGeneral -->
 <g id="edge10" class="edge">
-<title>checkingOpenAnswer&#45;&gt;dispatching.firstmateGeneral</title>
+<title>checkingOpenAnswer&#45;&gt;dispatching.chiefGeneral</title>
 <path fill="none" stroke="#8b949e" d="M703.64,-161.46C792.92,-186.09 960.07,-228.39 1105.88,-244 1275.94,-262.2 2474.59,-231.17 2645.13,-244 2926.51,-265.17 3003.41,-255.27 3272.88,-339 3276.76,-340.21 3290.96,-346.98 3306.36,-354.56"/>
 <polygon fill="#8b949e" stroke="#8b949e" points="3304.68,-357.64 3315.2,-358.93 3307.79,-351.36 3304.68,-357.64"/>
-<text xml:space="preserve" text-anchor="middle" x="1845.26" y="-250.31" font-family="DejaVu Sans" font-size="10.00" fill="#8b949e">ANSWER_FIRSTMATE [isAnsweringFirstmateWithoutInherited]</text>
+<text xml:space="preserve" text-anchor="middle" x="1845.26" y="-250.31" font-family="DejaVu Sans" font-size="10.00" fill="#8b949e">ANSWER_CHIEF [isAnsweringChiefWithoutInherited]</text>
 </g>
 <!-- dispatchingFastLight -->
 <g id="node9" class="node">
@@ -251,9 +251,9 @@
 <polygon fill="#8b949e" stroke="#8b949e" points="3300.82,-496.2 3311.2,-494.09 3301.76,-489.27 3300.82,-496.2"/>
 <text xml:space="preserve" text-anchor="middle" x="2304.88" y="-480.57" font-family="DejaVu Sans" font-size="10.00" fill="#8b949e">RULE_MATCHED</text>
 </g>
-<!-- routing.ruleEval&#45;&gt;dispatching.firstmateGeneral -->
+<!-- routing.ruleEval&#45;&gt;dispatching.chiefGeneral -->
 <g id="edge18" class="edge">
-<title>routing.ruleEval&#45;&gt;dispatching.firstmateGeneral</title>
+<title>routing.ruleEval&#45;&gt;dispatching.chiefGeneral</title>
 <path fill="none" stroke="#8b949e" d="M1460.12,-639.69C1468.57,-624.43 1482.49,-603.13 1500.13,-590 1577.32,-532.57 1613.35,-549.39 1704.63,-519 1935.11,-442.27 1985.39,-390.61 2225.38,-353 2482.03,-312.78 2550.1,-351.46 2809.88,-352 3015.68,-352.42 3068.81,-332.35 3272.88,-359 3278.83,-359.78 3284.97,-360.81 3291.1,-361.99"/>
 <polygon fill="#8b949e" stroke="#8b949e" points="3290.06,-365.35 3300.57,-363.95 3291.48,-358.49 3290.06,-365.35"/>
 <text xml:space="preserve" text-anchor="middle" x="2304.88" y="-355.5" font-family="DejaVu Sans" font-size="10.00" fill="#8b949e">RULE_MATCHED [isGeneralTarget]</text>
@@ -285,9 +285,9 @@
 <polygon fill="#8b949e" stroke="#8b949e" points="3301.71,-504.46 3311.55,-500.53 3301.41,-497.46 3301.71,-504.46"/>
 <text xml:space="preserve" text-anchor="middle" x="2524.76" y="-619.55" font-family="DejaVu Sans" font-size="10.00" fill="#8b949e">FINANCIAL_BLOCKED_TO_STACK</text>
 </g>
-<!-- routing.financialGuard&#45;&gt;dispatching.firstmateGeneral -->
+<!-- routing.financialGuard&#45;&gt;dispatching.chiefGeneral -->
 <g id="edge21" class="edge">
-<title>routing.financialGuard&#45;&gt;dispatching.firstmateGeneral</title>
+<title>routing.financialGuard&#45;&gt;dispatching.chiefGeneral</title>
 <path fill="none" stroke="#8b949e" d="M1863.75,-646.66C1914.02,-595.42 2065.61,-451.1 2225.38,-399 2425.46,-333.76 3084.54,-363.27 3290.83,-374.41"/>
 <polygon fill="#8b949e" stroke="#8b949e" points="3290.36,-377.89 3300.53,-374.94 3290.74,-370.9 3290.36,-377.89"/>
 <text xml:space="preserve" text-anchor="middle" x="2524.76" y="-371.24" font-family="DejaVu Sans" font-size="10.00" fill="#8b949e">FINANCIAL_BLOCKED_TO_STACK [isGeneralTarget]</text>
@@ -338,22 +338,22 @@
 <polygon fill="#8b949e" stroke="#8b949e" points="3338.96,-529.67 3341.61,-519.41 3333.14,-525.78 3338.96,-529.67"/>
 <text xml:space="preserve" text-anchor="middle" x="2941.26" y="-644.23" font-family="DejaVu Sans" font-size="10.00" fill="#8b949e">CLAUDE_JUDGE_CONFIDENT</text>
 </g>
-<!-- routing.claudeJudge&#45;&gt;dispatching.firstmateGeneral -->
+<!-- routing.claudeJudge&#45;&gt;dispatching.chiefGeneral -->
 <g id="edge26" class="edge">
-<title>routing.claudeJudge&#45;&gt;dispatching.firstmateGeneral</title>
+<title>routing.claudeJudge&#45;&gt;dispatching.chiefGeneral</title>
 <path fill="none" stroke="#8b949e" d="M2567.64,-647.62C2703.23,-601.08 3130.72,-454.35 3291.33,-399.21"/>
 <polygon fill="#8b949e" stroke="#8b949e" points="3292.22,-402.61 3300.54,-396.05 3289.94,-395.99 3292.22,-402.61"/>
 <text xml:space="preserve" text-anchor="middle" x="2941.26" y="-559.97" font-family="DejaVu Sans" font-size="10.00" fill="#8b949e">CLAUDE_JUDGE_CONFIDENT [isGeneralTarget]</text>
 </g>
-<!-- routing.fallbackFirstmate -->
+<!-- routing.fallbackChief -->
 <g id="node15" class="node">
-<title>routing.fallbackFirstmate</title>
+<title>routing.fallbackChief</title>
 <path fill="#161b22" stroke="#30363d" d="M3395.51,-696C3395.51,-696 3312.76,-696 3312.76,-696 3306.76,-696 3300.76,-690 3300.76,-684 3300.76,-684 3300.76,-672 3300.76,-672 3300.76,-666 3306.76,-660 3312.76,-660 3312.76,-660 3395.51,-660 3395.51,-660 3401.51,-660 3407.51,-666 3407.51,-672 3407.51,-672 3407.51,-684 3407.51,-684 3407.51,-690 3401.51,-696 3395.51,-696"/>
-<text xml:space="preserve" text-anchor="middle" x="3354.13" y="-673.73" font-family="DejaVu Sans" font-size="12.00" fill="#e6edf3">fallbackFirstmate</text>
+<text xml:space="preserve" text-anchor="middle" x="3354.13" y="-673.73" font-family="DejaVu Sans" font-size="12.00" fill="#e6edf3">fallbackChief</text>
 </g>
-<!-- routing.jevBackupJudge&#45;&gt;routing.fallbackFirstmate -->
+<!-- routing.jevBackupJudge&#45;&gt;routing.fallbackChief -->
 <g id="edge31" class="edge">
-<title>routing.jevBackupJudge&#45;&gt;routing.fallbackFirstmate</title>
+<title>routing.jevBackupJudge&#45;&gt;routing.fallbackChief</title>
 <path fill="none" stroke="#8b949e" d="M2994.29,-698.09C3069.47,-693.88 3208.31,-686.11 3289.49,-681.56"/>
 <polygon fill="#8b949e" stroke="#8b949e" points="3289.24,-685.08 3299.03,-681.03 3288.85,-678.09 3289.24,-685.08"/>
 <text xml:space="preserve" text-anchor="middle" x="3172.76" y="-696.06" font-family="DejaVu Sans" font-size="10.00" fill="#8b949e">JEV_JUDGE_UNCERTAIN</text>
@@ -365,19 +365,19 @@
 <polygon fill="#8b949e" stroke="#8b949e" points="3347.76,-530.12 3347.59,-519.53 3341.11,-527.91 3347.76,-530.12"/>
 <text xml:space="preserve" text-anchor="middle" x="3172.76" y="-667.5" font-family="DejaVu Sans" font-size="10.00" fill="#8b949e">JEV_JUDGE_CONFIDENT</text>
 </g>
-<!-- routing.jevBackupJudge&#45;&gt;dispatching.firstmateGeneral -->
+<!-- routing.jevBackupJudge&#45;&gt;dispatching.chiefGeneral -->
 <g id="edge29" class="edge">
-<title>routing.jevBackupJudge&#45;&gt;dispatching.firstmateGeneral</title>
+<title>routing.jevBackupJudge&#45;&gt;dispatching.chiefGeneral</title>
 <path fill="none" stroke="#8b949e" d="M2994.21,-693.79C3014.7,-688.57 3037.03,-679.55 3052.63,-664 3072.24,-644.45 3053.8,-625.29 3072.63,-605 3138.4,-534.13 3212.55,-595.55 3272.88,-520 3304.16,-480.83 3263.07,-449.3 3292.88,-409 3294.36,-407 3296,-405.12 3297.78,-403.36"/>
 <polygon fill="#8b949e" stroke="#8b949e" points="3299.64,-406.36 3305.1,-397.28 3295.17,-400.98 3299.64,-406.36"/>
 <text xml:space="preserve" text-anchor="middle" x="3172.76" y="-607.5" font-family="DejaVu Sans" font-size="10.00" fill="#8b949e">JEV_JUDGE_CONFIDENT [isGeneralTarget]</text>
 </g>
-<!-- routing.fallbackFirstmate&#45;&gt;dispatching.firstmateGeneral -->
+<!-- routing.fallbackChief&#45;&gt;dispatching.chiefGeneral -->
 <g id="edge32" class="edge">
-<title>routing.fallbackFirstmate&#45;&gt;dispatching.firstmateGeneral</title>
+<title>routing.fallbackChief&#45;&gt;dispatching.chiefGeneral</title>
 <path fill="none" stroke="#8b949e" d="M3300.63,-684.46C3250.02,-687.23 3176.24,-681.93 3137.71,-635 3060.41,-540.82 3200.16,-488.05 3292.88,-409 3295.65,-406.64 3298.62,-404.41 3301.72,-402.3"/>
 <polygon fill="#8b949e" stroke="#8b949e" points="3303.36,-405.4 3310,-397.15 3299.66,-399.45 3303.36,-405.4"/>
-<text xml:space="preserve" text-anchor="middle" x="3172.76" y="-625.5" font-family="DejaVu Sans" font-size="10.00" fill="#8b949e">FALLBACK_TO_FIRSTMATE</text>
+<text xml:space="preserve" text-anchor="middle" x="3172.76" y="-625.5" font-family="DejaVu Sans" font-size="10.00" fill="#8b949e">FALLBACK_TO_CHIEF</text>
 </g>
 <!-- dispatching.stackThread&#45;&gt;dispatched -->
 <g id="edge34" class="edge">
@@ -393,16 +393,16 @@
 <polygon fill="#8b949e" stroke="#8b949e" points="3578.15,-214.89 3579.37,-204.37 3571.86,-211.83 3578.15,-214.89"/>
 <text xml:space="preserve" text-anchor="middle" x="3481.51" y="-452.5" font-family="DejaVu Sans" font-size="10.00" fill="#8b949e">DISPATCH_ERROR</text>
 </g>
-<!-- dispatching.firstmateGeneral&#45;&gt;dispatched -->
+<!-- dispatching.chiefGeneral&#45;&gt;dispatched -->
 <g id="edge36" class="edge">
-<title>dispatching.firstmateGeneral&#45;&gt;dispatched</title>
+<title>dispatching.chiefGeneral&#45;&gt;dispatched</title>
 <path fill="none" stroke="#8b949e" d="M3406.49,-370.85C3416.09,-369.55 3426.04,-368.21 3435.38,-367 3468.78,-362.66 3506.06,-358.06 3536.5,-354.36"/>
 <polygon fill="#8b949e" stroke="#8b949e" points="3536.8,-357.85 3546.3,-353.17 3535.96,-350.9 3536.8,-357.85"/>
 <text xml:space="preserve" text-anchor="middle" x="3481.51" y="-369.5" font-family="DejaVu Sans" font-size="10.00" fill="#8b949e">DISPATCH_OK</text>
 </g>
-<!-- dispatching.firstmateGeneral&#45;&gt;errored -->
+<!-- dispatching.chiefGeneral&#45;&gt;errored -->
 <g id="edge37" class="edge">
-<title>dispatching.firstmateGeneral&#45;&gt;errored</title>
+<title>dispatching.chiefGeneral&#45;&gt;errored</title>
 <path fill="none" stroke="#8b949e" d="M3403.7,-359.57C3408.21,-356.29 3412.28,-352.46 3415.51,-348 3451.83,-297.8 3393.9,-256.03 3435.38,-210 3443.18,-201.35 3504.72,-187.5 3549.8,-178.33"/>
 <polygon fill="#8b949e" stroke="#8b949e" points="3550.27,-181.81 3559.38,-176.4 3548.89,-174.95 3550.27,-181.81"/>
 <text xml:space="preserve" text-anchor="middle" x="3481.51" y="-212.5" font-family="DejaVu Sans" font-size="10.00" fill="#8b949e">DISPATCH_ERROR</text>

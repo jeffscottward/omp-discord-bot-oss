@@ -1,5 +1,5 @@
 // Card backlog-burndown-autodecide (owner 2026-11-20): daily burn-down line, and the Python park-note gate words
-// (scripts/fm_gates.py gate_in_text) read the same GATE_WORDS as the bot (src/decider.ts gateInText).
+// (scripts/mc_gates.py gate_in_text) read the same GATE_WORDS as the bot (src/decider.ts gateInText).
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
@@ -55,10 +55,10 @@ describe("park-note gate words: Python matches the bot", () => {
     const code = [
       "import re, sys",
       `sys.path.insert(0, ${JSON.stringify(join(import.meta.dir, "../../scripts"))})`,
-      "import fm_gates",
-      "w = fm_gates.gate_words()",
-      "assert w is not None, 'fm_gates.gate_words() failed closed'",
-      "src = open(fm_gates._decider_path(), encoding='utf-8').read()",
+      "import mc_gates",
+      "w = mc_gates.gate_words()",
+      "assert w is not None, 'mc_gates.gate_words() failed closed'",
+      "src = open(mc_gates._decider_path(), encoding='utf-8').read()",
       "start = src.index('export const GATE_WORDS')",
       "blk = src[start:src.index('\\n];', start) + 1]",
       "seen = re.findall(r'(?m)^\\s*\\[\\s*\"([\\w-]+)\"\\s*,', blk)",
@@ -73,7 +73,7 @@ describe("park-note gate words: Python matches the bot", () => {
     expect(Number(r.stdout.trim())).toBe(want);
   });
   test("same gate (trading and harness families excluded) for every fixture", () => {
-    const code = `import sys, json\nsys.path.insert(0, ${JSON.stringify(join(import.meta.dir, "../../scripts"))})\nimport fm_gates\nprint(json.dumps([ (fm_gates.gate_in_text(t) or [None])[0] for t in json.load(sys.stdin)]))`;
+    const code = `import sys, json\nsys.path.insert(0, ${JSON.stringify(join(import.meta.dir, "../../scripts"))})\nimport mc_gates\nprint(json.dumps([ (mc_gates.gate_in_text(t) or [None])[0] for t in json.load(sys.stdin)]))`;
     const r = spawnSync("python3", ["-c", code], { input: JSON.stringify(texts), encoding: "utf8" });
     expect(r.status).toBe(0);
     const py = JSON.parse(r.stdout) as (string | null)[];

@@ -101,7 +101,7 @@ async function main() {
             id: "xss-1",
             aliases: ["xss-1"],
             at: 1765836999000,
-            origin: "firstmate",
+            origin: "chief",
             sourceChannelId: "1",
             sourceChannelName: "<script>window.__xss=1</script>",
             sourceUrl: "javascript:alert(1)",

@@ -95,7 +95,7 @@ decision, and record the new date.
 
 ## Side sessions (2026-10-15)
 
-- A new mirrored work session is started in its Herdr pane (`herdr agent prompt`, new unfocused pane only), and the same task text is posted in its channel through `/post`, so the channel reads like FIRSTMATE. A bot post alone never starts a run.
+- A new mirrored work session is started in its Herdr pane (`herdr agent prompt`, new unfocused pane only), and the same task text is posted in its channel through `/post`, so the channel reads like Chief. A bot post alone never starts a run.
 - The live progress box shows the task (owner words only), eval titles and the agent's short updates.
 
 ## Queue message links (2026-10-15)
@@ -104,8 +104,8 @@ decision, and record the new date.
   site) instead of the jump link. URLs become a short host label, also in the Finished, Stopped and Queued lines.
 - An empty queue reads `No messages waiting`. The old "all done" text was read as "the Herdr session finished".
 - The `Restart pending` line names the channels that are still busy. The restart waits for every channel.
-- Paste blocks: a **Send to FIRSTMATE** button appears only when the label line asks to paste or send into
-  FIRSTMATE. A line that only mentions FIRSTMATE gets no button.
+- Paste blocks: a **Send to Chief** button appears only when the label line asks to paste or send into
+  Chief. A line that only mentions Chief gets no button.
 
 ## Heartbeat detail (2026-10-15)
 
@@ -118,7 +118,7 @@ decision, and record the new date.
 - The mirrored progress box notes commits, pushes and opened PRs, taken from the call and its successful result.
   The notes stay after the turn ends. Heredoc text and plain mentions of `git push`/`git commit` are ignored.
 
-## iOS Shortcut to FIRSTMATE (2026-10-15)
+## iOS Shortcut to Chief (2026-10-15)
 
 - A tailnet-only endpoint on its own loopback port. Only the owner's tailnet login is accepted, checked before the
   key and the lockout; a missing login file fails closed. Bearer key, rate limit and lockout. The one-time setup
@@ -166,7 +166,7 @@ decision, and record the new date.
 ## Channel names and order (2026-10-17, 2026-10-18)
 
 - Every mirrored channel name starts with a topic emoji (display only; lookups use the plain slug or the ID).
-- Channels in a category are sorted by emoji group, then by name. The FIRSTMATE emoji is 👷‍♂️.
+- Channels in a category are sorted by emoji group, then by name. The Chief emoji is 👷‍♂️.
 - 2026-10-18: a channel the owner moved into the 📌 Pinned category stays there.
 
 ## Mirror stall notes and auto-continue (2026-10-17)
@@ -200,10 +200,10 @@ decision, and record the new date.
 
 ## Reply dashboard link (2026-10-18)
 
-- A reply gets one FIRSTMATE dashboard link, right above the spoken audio (or at the end without audio), after a
+- A reply gets one Chief dashboard link, right above the spoken audio (or at the end without audio), after a
   blank line.
 - The link opens the card the reply names (`?item=<id>`), a report (`?tab=reports&report=<path>`), or the cards
-  this run changed (`?since=<run start>&by=run:<id>`). The run id is the run's `OMP_GATE_RUN`, which `fm` records.
+  this run changed (`?since=<run start>&by=run:<id>`). The run id is the run's `OMP_GATE_RUN`, which `mc` records.
 - The label is plain text and names the target: `Open card: <title>`, `Open report: <path>`, `Open the cards
   changed in this reply`. The link has no `#fragment`.
 - Agents name the target with hint lines `⚓ item:<id>` or `⚓ report:<path>`. The bot removes these lines from
@@ -226,18 +226,18 @@ decision, and record the new date.
   msg 1450000000482344960; this replaces the earlier rule that kept every finished channel in 📦 Archive).
 - Card links to deleted channels (owner 2026-11-12, card ux-stable-threads-links): after its deletes, each
   purge-archive run (not the bot's server-full sweep; the next hourly run covers it) points every card whose `l`/`src`/`q` links a deleted channel at its saved copy
-  (reports/web/discord-archive/<id>.html, rendered from the JSON copy, at the linked message) via `fm relink`:
+  (reports/web/discord-archive/<id>.html, rendered from the JSON copy, at the linked message) via `mc relink`:
   an `l` that links it is replaced; `q`/`src` stay Discord links (contract C1) and the copy goes in `l` when it
   is empty, else in one "📦 Discord channel deleted; saved copy" note line. No cts change, so the Done order stays.
   An older saved-copy link in `l` on another host (the tailnet was renamed) moves to the current host, and the note
-  line goes once `l` holds the same link. One `fm relink` call per run for all channels (one read, at most one write).
-- Card links on the old tailnet host (card card-links-old-tailnet-host, 2026-11-13): `fm rehost` moves every
+  line goes once `l` holds the same link. One `mc relink` call per run for all channels (one read, at most one write).
+- Card links on the old tailnet host (card card-links-old-tailnet-host, 2026-11-13): `mc rehost` moves every
   `l`/note link on tail000000.ts.net (no longer answers) to the current tailnet (TAILNET_SUFFIX / tailnet-sync).
   A report link in `l` becomes the host-free /reports/... path (the dashboard maps it to its own host, so a later
   rename cannot break it); GitLab, other machines and note links keep host, port and path on the new suffix. A
   report missing under reports/web stays as it is and is listed. No cts change, so the Done order stays. A
-  host-free -status.md link makes fm-autoclear R1 apply, as for any host-free report link (0 such cards on 11-13).
-- Open item = kept (owner 2026-12-26, msg 1450000001652555776, card idle-ask-skip-open-items): an idle channel that a
+  host-free -status.md link makes mc-autoclear R1 apply, as for any host-free report link (0 such cards on 11-13).
+- Open item = kept (owner 2026-12-26, msg 1450000001656750080, card idle-ask-skip-open-items): an idle channel that a
   not-done tracker card matches (channel or thread id, name, pane, tab, card id in its messages) is never offered for
   archive, closed or deleted. The sweep lists it as `kept: open item`. The bot takes such channels out of any
   idle-archive menu before it posts it, and tells the owner which channels stay when he answers an older one.
@@ -245,17 +245,17 @@ decision, and record the new date.
   that fails keeps the channel.
 - Caveat phrases ("could not", "pending", "failed") and empty final messages count as unsure.
   Unsure channels go to the owner as one batched question, at most once per channel per week.
-- FIRSTMATE, the dashboard channel, alert channels and running jobs are never touched.
+- Chief, the dashboard channel, alert channels and running jobs are never touched.
 
 ## Dashboard channel (2026-10-18)
 
-- A read-only FIRSTMATE dashboard channel sits at the top of the server, outside the categories. Discord pinning
+- A read-only Chief dashboard channel sits at the top of the server, outside the categories. Discord pinning
   is per user, so the owner pins it; the bot cannot.
 
 ## 🌳 Side sessions get their own git worktree (2026-10-19, Orca #7)
 
-- FIRSTMATE starts side sessions with `fm-spawn --label <tab> --cwd <folder> --task <file> [--card <id>]`
-  (`scripts/fm-spawn`, linked as `~/.local/bin/fm-spawn`). The tab opens without focus, OMP gets the task file,
+- Chief starts side sessions with `mc-spawn --label <tab> --cwd <folder> --task <file> [--card <id>]`
+  (`scripts/mc-spawn`, linked as `~/.local/bin/mc-spawn`). The tab opens without focus, OMP gets the task file,
   and the card gets `job` = the new pane and state `running`.
 - When another live Herdr pane already works in the same repo, the session gets the worktree `<repo>-wt-<slug>`
   on branch `ws/<slug>`. Its prompt lists the merge-back steps: commit, rebase onto the base branch, then
@@ -265,27 +265,27 @@ decision, and record the new date.
   serializes with host sessions and other sandboxes. Every other `/tmp` path stays private. The broker's `merge-ff`
   then never waits for a bound integrate lock that the session's own `flock` holds (card
   fm-isolate-tmp-locks-not-shared, 2026-11-29).
-- `fm-spawn --cleanup [--dry-run]` removes a worktree only when it is merged into its base, has no uncommitted or
-  untracked files, and no live pane works in it. Unmerged work always stays. Log: `~/.local/state/fm-spawn/`.
+- `mc-spawn --cleanup [--dry-run]` removes a worktree only when it is merged into its base, has no uncommitted or
+  untracked files, and no live pane works in it. Unmerged work always stays. Log: `~/.local/state/mc-spawn/`.
 
 ## 🧾 Worker-done receipts and heartbeat (2026-10-19, Orca #3)
 
-- A side session closes its dashboard card by contract: its last step is `fm receipt <card> done|failed|blocked
-  "<summary>" --evidence <commit/file/URL>`. The receipt goes to `firstmate/receipts/<card>.json`, and
-  fm-autoclear applies it within a minute: done closes the card, failed puts it back in 🔧 In progress with
+- A side session closes its dashboard card by contract: its last step is `mc receipt <card> done|failed|blocked
+  "<summary>" --evidence <commit/file/URL>`. The receipt goes to `chief/receipts/<card>.json`, and
+  mc-autoclear applies it within a minute: done closes the card, failed puts it back in 🔧 In progress with
   "[needs check]". A blocked receipt with the owner's ask link (`--q`/`--src`) moves the card to blocked (owner step);
   a blocker on another card (`--blocked-by`) or on time keeps it in 🔧 In progress with the reason. The note starts with 🧾.
-- Heartbeat = the session's own activity, or `fm beat <card>` during long silent work. A ⚙️ Running card whose
+- Heartbeat = the session's own activity, or `mc beat <card>` during long silent work. A ⚙️ Running card whose
   job pane is gone, stopped, or silent for 30 min without a receipt gets "no receipt; needs check". One long
-  command runs a background `fm beat` loop (see the task template), because the pane is active only between tool calls.
-- A new receipt applies also while the card's `until` wait is active, and `fm set <card> running` (a resume) removes the
+  command runs a background `mc beat` loop (see the task template), because the pane is active only between tool calls.
+- A new receipt applies also while the card's `until` wait is active, and `mc set <card> running` (a resume) removes the
   old `until` (2026-12-27, card infra-autoclear-done-over-until). A done or failed receipt and a blocked receipt with an
   owner question remove it too; a question receipt that brings its own wait sets that wait. When the card changed after
   a failed receipt or a blocked receipt without a question, an active wait stays, because the change can be a new wait;
   if such a blocked receipt brings its own wait, the later of the two stays. A wait that was set while an automatic rule
   resumed the card stays too. Gate cards keep their `until` or `window`, unless a blocked receipt brings its own wait.
   The Resume button after a pause-all is a resume, so it ends the wait.
-- Task files start from `firstmate/task-template.md`, which ends with the receipt step; `fm-spawn --card` adds the
+- Task files start from `chief/task-template.md`, which ends with the receipt step; `mc-spawn --card` adds the
   same reminder to the prompt. Receipts update trading cards in the tracker only (owner 2026-10-22); they never touch
   orders, arming or risk settings.
 
@@ -294,7 +294,7 @@ decision, and record the new date.
 - Every 5 min the bot reads `omp usage --json --redact` (OMP's supported usage command; it never reads the
   credential data). One message in #omp-alerts shows each Anthropic window (5 hour, 7 day, tier meters) with a
   bar, the percent used and a live Discord countdown to its reset. The bot edits it in place and tries to pin it.
-- The FIRSTMATE dashboard header shows the same line from `limits.json` (written by the bot).
+- The Chief dashboard header shows the same line from `limits.json` (written by the bot).
 - One alert per window at 80% and one at 95% (a jump past both posts only the 95% alert). Alerts notify. When an
   alerted window resets (reset time moves, or use drops by 25 points after a banked reset), one silent notice.
 - Alerts name the banked resets (✦ count, expiry) and `claudeResets.autoRedeem`.
@@ -323,7 +323,7 @@ decision, and record the new date.
 - A press types into that exact pane only when all guards hold: the owner pressed it on the bot's card for the
   pane's current wait; `herdr pane list` shows the same omp agent and session, **not focused** (the owner may be
   using it); **OMP's own record is unchanged**: the session's last message entry is still the open `ask` call or
-  the final reply that opened the card (FIRSTMATE 2026-10-19: Herdr's agent state is not used, because it shows
+  the final reply that opened the card (Chief 2026-10-19: Herdr's agent state is not used, because it shows
   OMP panes idle while they work or while the owner types); and the screen agrees (ask: the same question's
   selector; question: an **empty input box**). The guards run on the press and again right before the key that
   sends. Otherwise nothing is sent and only the owner sees `⚠️ Not sent: …`.
@@ -352,14 +352,14 @@ decision, and record the new date.
   refuses and says to ask the owner for a non-browser credential.
 - 2026-12-27 (card signin-notice-tab-name; owner: "I need the tab name, the ID doesn't help me"): the sign-in notice in
   🔐-auth-drops and the auth-pane alert name the workspace, tab and pane label as Heeler shows them, never a Herdr pane id.
-- `fm-spawn`: the tab cap per Herdr workspace (`FM_SPAWN_MAX_TABS`, default 45 since 2026-11-20) is a soft cap (owner
+- `mc-spawn`: the tab cap per Herdr workspace (`MC_SPAWN_MAX_TABS`, default 45 since 2026-11-20) is a soft cap (owner
   2026-11-20, card fm-spawn-workspace-overflow; the old refusal at 31 tabs stopped cards silently). Above it, the job starts in an overflow workspace with the same
   label plus `-N` (`Github-2`, `Github-3`), made when none has room; Herdr closes it when its last tab closes. It
-  refuses only when all 4 workspaces of the family are full (`FM_SPAWN_MAX_WORKSPACES`): then it lists the tabs that
+  refuses only when all 4 workspaces of the family are full (`MC_SPAWN_MAX_WORKSPACES`): then it lists the tabs that
   close automatically and the tabs that only look finished, posts one ⛔ #omp-alerts line (once per 6 h) and writes
-  the refusal into the card note. Every spawn is recorded in `~/.local/state/fm-spawn/spawned.jsonl` (with the
+  the refusal into the card note. Every spawn is recorded in `~/.local/state/mc-spawn/spawned.jsonl` (with the
   workspace it used).
-- `fm-tabwatch` (timer, every 2 min) closes an fm-spawn tab after its card's done/failed receipt, only when the
+- `mc-tabwatch` (timer, every 2 min) closes an mc-spawn tab after its card's done/failed receipt, only when the
   OMP session ended with a final reply 3+ min ago, no pane is focused, no live card names the tab, and the only
   other pane is the idle Terminal pane. The card note gets "🧹 tab closed". It never closes other tabs.
   It alerts once in #omp-alerts when a workspace has more than 25 tabs or more than 3 sign-in panes open in 15 min.
@@ -390,31 +390,31 @@ decision, and record the new date.
   channel". The bot posts a card in the destination (source link, session log paths, note), a back-link in the
   source, and starts a run there that reads the end of the source log and posts a short summary first.
 
-## FIRSTMATE stacks, boards and transient threads (owner 2026-10-23)
+## Chief stacks, boards and transient threads (owner 2026-10-23)
 
-- 🧭 Router: a new owner message in FIRSTMATE goes to one domain stack (trading, vertex, example-org, infra, kb,
-  personal, or FIRSTMATE general). Each stack has one serial queue and one OMP session, and stacks run in parallel.
-  Short follow-ups (≤ 3 words, no keyword) stay with FIRSTMATE. Code: `src/router.ts`, `src/stackroute.ts`.
-- Stacks are threads under FIRSTMATE (owner choice A over real channels). A stack thread is transient: it is
+- 🧭 Router: a new owner message in Chief goes to one domain stack (trading, vertex, example-org, infra, kb,
+  personal, or Chief general). Each stack has one serial queue and one OMP session, and stacks run in parallel.
+  Short follow-ups (≤ 3 words, no keyword) stay with Chief. Code: `src/router.ts`, `src/stackroute.ts`.
+- Stacks are threads under Chief (owner choice A over real channels). A stack thread is transient: it is
   archived 90 s after its stack has no running, queued, blocked or paused job; the next routed message opens it again.
   A stack with a running, queued, blocked or paused card job on the 📋 Master queue (owner 2026-11-12, card
   ux-stable-threads-links: "Stop randomly adding and removing me") keeps its thread open with a 1-week auto-archive,
   and the owner stays in it. With no such job the thread goes back to Discord's 1 h auto-archive.
 - Reply threads in #needs-you and alert channels are transient too: archived 90 s after their last job ends.
-- 📋 Master queue board in FIRSTMATE: Running, Queued and Finished (24 h). Same style as the ⏳ Queue box (━ bars,
+- 📋 Master queue board in Chief: Running, Queued and Finished (24 h). Same style as the ⏳ Queue box (━ bars,
   ——— under section titles, animated gear). Each job is two lines: title and age, then an indented
   `↳ runs in <#channel> · stack: <#thread>` in plain words. Raw Herdr ids (like `wB:pMC`) never show; a job without
   a Discord channel shows its terminal tab name or background service. A card `job` may be a list (first one shown).
 - 🔔 Needs-you board: same bar style as the master board; no empty section header.
 - Ask menus: every menu has a ✏️ Other button even when the block omits it. Loopback `/post` refuses plain numbered
-  owner menus and asks for an ask block. fm-spawn side-session prompts require ask blocks with buttons.
+  owner menus and asks for an ask block. mc-spawn side-session prompts require ask blocks with buttons.
 - An owner ✅ reaction on a bot message marks its linked cards done and queues one follow-up turn, after a 60 s
   cancel window.
 - Restart gate: `scripts/restart-when-idle.sh` restarts only when typecheck and tests pass at HEAD. A failed gate
   keeps the old code running and posts the failure; check the journal before assuming a fix is live.
 
 - Stacks are not a fixed set (owner 2026-10-24): add one with `bun scripts/stack-add.ts --name <slug> --emoji <e> --title <t> --keywords "a,b" [--areas ...]` (writes the stack catalog `~/.config/omp-discord/stacks.json`; the bot re-reads it within 10 s, no restart). Create a new stack whenever a new domain of work appears; its thread is made on the first routed message. 🎮 fun covers games, modding, recomps, emulators and 3D models.
-- Every request goes to a stack (owner 2026-10-28, card stack-catalog): ONE catalog file (`src/stackcatalog.ts`, 19 stacks from a judge_batch scan of the owner's requests) is read by the router and fm-spawn. fm-spawn `--stack` takes any name and adds an unknown one; a card area with no stack makes a new stack. A job whose pane gets no channel within 2 min is posted in its stack thread with a ❌ Stop button (Esc into the pane, `src/panestop.ts`) and FIRSTMATE gets an alert; mirrored pane status messages carry the same Stop. When every rig pane category is full, the mirror creates the next "🖥️ Rig N" category with the same overwrites and saves it in `mirror.overflow`.
+- Every request goes to a stack (owner 2026-10-28, card stack-catalog): ONE catalog file (`src/stackcatalog.ts`, 19 stacks from a judge_batch scan of the owner's requests) is read by the router and mc-spawn. mc-spawn `--stack` takes any name and adds an unknown one; a card area with no stack makes a new stack. A job whose pane gets no channel within 2 min is posted in its stack thread with a ❌ Stop button (Esc into the pane, `src/panestop.ts`) and Chief gets an alert; mirrored pane status messages carry the same Stop. When every rig pane category is full, the mirror creates the next "🖥️ Rig N" category with the same overwrites and saves it in `mirror.overflow`.
 
 ## ⛔ Deny buttons on approvals (owner 2026-11-08, card deny-button)
 
@@ -423,11 +423,11 @@ Owner: "Whenever you don't want me to approve something and you're asking me to 
 - When we advise denying, the Deny button turns green and reads "⛔ Deny (Recommended)": `scripts/recommend-deny.ts <id> "<reason>"` for `omp-approve` (Approve turns grey), `"recommended": "deny"` (or the Deny option's index) in an ask block.
 - Pressing Deny records the denial (`omp-approve`: a "denied" receipt for the waiting command and the session's next prompt; ask menu: the answer "⛔ Deny" goes back to the run), ends the message with a "⛔ Denied" line and keeps the buttons visible but disabled. Buttons stay 5 per row; 🚫 Cancel question keeps its own row and behaviour.
 
-## 🧹 FIRSTMATE clean channel (owner 2026-11-14, card fm-clean-channel)
+## 🧹 Chief clean channel (owner 2026-11-14, card mc-clean-channel)
 
-- Owner idea: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000729808896 · pick "Also clear FIRSTMATE's quick answers": https://discord.com/channels/1450000000016777216/1450000000264241152/1450000000734003200 · design `docs/designs/fm-clean-channel.md`.
-- FIRSTMATE keeps the Master queue, open menus, 🔔 alerts and anything with unknown state. New owner messages are copied completely (all text in parts, files re-uploaded, checked), card `src`/`q` move to the copy, then the original is deleted (`src/fmclean.ts`, `src/copypost.ts`).
-- Routed messages: canonical copy in the stack thread (plus the job channel for an existing job). Messages FIRSTMATE answers itself: copied with the answer to the 📁 FIRSTMATE archive thread 30 min after the answer, or when the ✅ follow-up starts (the follow-up links the archive copy).
-- Judge failure (HTTP 402, timeout): the message stays, FIRSTMATE answers it, one 🔔 notice per outage worded as the action ("🔔 Kept in FIRSTMATE; answering here (router judge timeout)"). Card router-judge-timeout (owner 2026-11-15): Claude gets 8 s per attempt and one retry after a timeout, the JEV backup runs after it, 12 s hard cap; a single keyword lead (no tie) still routes when both judges fail; 🔄 shows on the owner message while the judge takes over 1.5 s; the `router: →` log line lists each attempt with its latency.
-- No deletes while the owner is in a voice call. Ledger: `$STATE_DIR/fm-clean/ledger.jsonl`; 🗂️ page `reports/web/firstmate/deleted/` (links only). "📨 Last 5 routed" line on the Master queue; "↩️ wrong stack" button on each copy.
-- Off switch: `fmClean.enabled: false` in config.json stops deletes only.
+- Owner idea: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000734003200 · pick "Also clear Chief's quick answers": https://discord.com/channels/1450000000016777216/1450000000264241152/1450000000738197504 · design `docs/designs/mc-clean-channel.md`.
+- Chief keeps the Master queue, open menus, 🔔 alerts and anything with unknown state. New owner messages are copied completely (all text in parts, files re-uploaded, checked), card `src`/`q` move to the copy, then the original is deleted (`src/mcclean.ts`, `src/copypost.ts`).
+- Routed messages: canonical copy in the stack thread (plus the job channel for an existing job). Messages Chief answers itself: copied with the answer to the 📁 Chief archive thread 30 min after the answer, or when the ✅ follow-up starts (the follow-up links the archive copy).
+- Judge failure (HTTP 402, timeout): the message stays, Chief answers it, one 🔔 notice per outage worded as the action ("🔔 Kept in Chief; answering here (router judge timeout)"). Card router-judge-timeout (owner 2026-11-15): Claude gets 8 s per attempt and one retry after a timeout, the JEV backup runs after it, 12 s hard cap; a single keyword lead (no tie) still routes when both judges fail; 🔄 shows on the owner message while the judge takes over 1.5 s; the `router: →` log line lists each attempt with its latency.
+- No deletes while the owner is in a voice call. Ledger: `$STATE_DIR/mc-clean/ledger.jsonl`; 🗂️ page `reports/web/chief/deleted/` (links only). "📨 Last 5 routed" line on the Master queue; "↩️ wrong stack" button on each copy.
+- Off switch: `mcClean.enabled: false` in config.json stops deletes only.

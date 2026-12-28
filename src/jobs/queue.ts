@@ -14,7 +14,7 @@ export interface Job<R> {
   channelId?: string;
   /** First words of the owner's message, for the queue stack display. */
   preview?: string;
-  /** Optional group with its own cap (JobQueue `groupLimits`), e.g. "stack" for FIRSTMATE router stacks. */
+  /** Optional group with its own cap (JobQueue `groupLimits`), e.g. "stack" for Chief router stacks. */
   group?: string;
   /**
    * Card pause-resume-emergency (owner 2026-11-07): a live owner message still starts while the maintenance pause

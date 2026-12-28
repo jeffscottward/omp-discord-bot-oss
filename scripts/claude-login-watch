@@ -28,14 +28,14 @@ from zoneinfo import ZoneInfo
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
-import fm_boat  # noqa: E402
+import mc_boat  # noqa: E402
 
 HOME = os.path.expanduser("~")
 STATE_DIR = os.environ.get("CLAUDE_LOGIN_WATCH_STATE") or os.path.join(HOME, ".local", "state", "claude-login-watch")
 ASKS = os.environ.get("OMP_ASKS_FILE") or os.path.join(HOME, ".local", "share", "omp-discord-bot", "asks.json")
 BOT = os.environ.get("OMP_BOT_URL") or "http://127.0.0.1:47821"
 OMP = os.environ.get("OMP_BIN") or os.path.join(HOME, ".local", "bin", "omp")
-CHANNEL = "1450000001065353216"  # auth-drops
+CHANNEL = "1450000001069547520"  # auth-drops
 CODE_DIR = os.path.join(HOME, ".config", "boat-cloud")
 NY = ZoneInfo("America/New_York")
 WARN_DAYS = 4  # the owner needs at least 3 days; the extra day covers the quiet hours and one "tomorrow"
@@ -62,7 +62,7 @@ def now_s():
 
 # ---------- read the logins ----------
 def db_of(target):
-    return fm_boat.boat_claude_db() if target == "boat" else os.path.join(HOME, ".omp", "agent", "agent.db")
+    return mc_boat.boat_claude_db() if target == "boat" else os.path.join(HOME, ".omp", "agent", "agent.db")
 
 
 def email_of(who):
@@ -83,21 +83,21 @@ def parse_relogin(text):
 
 def usage_text(target):
     """`omp usage` text, or None. A usage read can refresh the Boat profile's token, which revokes the token of a
-    running sandbox, so it takes the refresh lock and the same check as fm_boat.boat_claude_usage()."""
+    running sandbox, so it takes the refresh lock and the same check as mc_boat.boat_claude_usage()."""
     def read(*profile):
         r = subprocess.run([OMP, *profile, "usage", "-p", "anthropic"], capture_output=True, text=True, timeout=60, cwd="/tmp")
         return r.stdout if r.returncode == 0 else None
     try:
         if target != "boat":
             return read()
-        prof = ("--profile", fm_boat.BOAT_CLAUDE_PROFILE)
-        os.makedirs(fm_boat.STATE, exist_ok=True)
-        with open(os.path.join(fm_boat.STATE, "boat-claude-refresh.lock"), "w") as lk:
+        prof = ("--profile", mc_boat.BOAT_CLAUDE_PROFILE)
+        os.makedirs(mc_boat.STATE, exist_ok=True)
+        with open(os.path.join(mc_boat.STATE, "boat-claude-refresh.lock"), "w") as lk:
             fcntl.flock(lk, fcntl.LOCK_EX)
             p = subprocess.run([OMP, *prof, "auth", "export"], capture_output=True, text=True, timeout=60)
-            accounts, _ = fm_boat.claude_accounts_from_export(p.stdout) if p.returncode == 0 else (None, "")
+            accounts, _ = mc_boat.claude_accounts_from_export(p.stdout) if p.returncode == 0 else (None, "")
             now = int(now_s() * 1000)
-            if accounts is None or fm_boat.claude_usage_read_unsafe(accounts, now, fm_boat.live_claude_by_account(now)):
+            if accounts is None or mc_boat.claude_usage_read_unsafe(accounts, now, mc_boat.live_claude_by_account(now)):
                 return None
             return read(*prof)
     except (OSError, subprocess.SubprocessError, RuntimeError) as e:
@@ -110,7 +110,7 @@ def due_logins(ends, now):
     targets whose login store could not be read). `ends` = {key: end time} from the last `omp usage` read."""
     out, unread = {}, set()
     for target in NAMES:
-        rows = fm_boat.claude_login_rows(db_of(target))
+        rows = mc_boat.claude_login_rows(db_of(target))
         if rows is None:
             unread.add(target)
             continue
@@ -244,7 +244,7 @@ def refresh_ends(st, now):
     st["readAt"] = now
     ends = st.setdefault("ends", {})
     for target in NAMES:
-        rows = fm_boat.claude_login_rows(db_of(target)) or []
+        rows = mc_boat.claude_login_rows(db_of(target)) or []
         if not any(r["ok"] for r in rows):
             continue  # nothing left to read; due_logins() reports it from the metadata
         text = usage_text(target)
@@ -356,7 +356,7 @@ def form_picture(url):
 
 
 def login_cmd(target):
-    return [OMP, *(("--profile", fm_boat.BOAT_CLAUDE_PROFILE) if target == "boat" else ()), "login", "anthropic"]
+    return [OMP, *(("--profile", mc_boat.BOAT_CLAUDE_PROFILE) if target == "boat" else ()), "login", "anthropic"]
 
 
 def run(key, limit_s=LOGIN_S + 30):
@@ -426,11 +426,11 @@ def sign_in(target, email, limit_s):
         return False, "no code came within 5 minutes"
     if rc != 0:
         return False, "Claude did not accept the code"
-    fresh = [email_of(r["who"]) for r in fm_boat.claude_login_rows(db_of(target)) or [] if r["ok"] and r["updated"] >= start - 5]
+    fresh = [email_of(r["who"]) for r in mc_boat.claude_login_rows(db_of(target)) or [] if r["ok"] and r["updated"] >= start - 5]
     if email not in fresh:
         return False, f"you signed in with {fresh[0]}, but {email} is the account that ends" if fresh else "OMP stored no new login"
     if target == "boat":
-        fm_boat.clear_boat_login_failed()
+        mc_boat.clear_boat_login_failed()
     return True, ""
 
 

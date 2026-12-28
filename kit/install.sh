@@ -9,9 +9,9 @@
 #   --enable    also run `systemctl --user daemon-reload` and enable + start the kit timers, path units and
 #               services (skips the units named in KIT_SKIP_UNITS). Not done without --enable.
 #   --force     replace files that differ from the kit copy (old file saved as .bak-kit-<time>).
-#   --fixtures  when FM_DIR has no tracker data yet, start with the example cards (kit/dashboard/fixtures).
+#   --fixtures  when MC_DIR has no tracker data yet, start with the example cards (kit/dashboard/fixtures).
 #   --check     write nothing; exit 1 when an installed command differs from kit/bin, a dashboard web asset
-#               in FM_DIR differs from kit/dashboard/web, FM_DIR/build-running.py / build-index.py is not a
+#               in MC_DIR differs from kit/dashboard/web, MC_DIR/build-running.py / build-index.py is not a
 #               live symlink to kit/dashboard, or an OMP extension in EXT_DIR is missing/symlinked/drifted.
 # Settings: $OMP_KIT_ENV, else ~/.config/omp-discord/kit.env (created from kit/kit.env.example when missing).
 # Works with a scratch HOME (HOME=/tmp/x kit/install.sh): then it never calls systemctl.
@@ -73,7 +73,7 @@ if [ -r "$ENV_FILE" ]; then kit_env "$ENV_FILE"; else kit_env "$KIT/kit.env.exam
 
 OMP_BOT_REPO="${OMP_BOT_REPO:-$REPO_DEFAULT}"
 REPORTS_WEB_DIR="${REPORTS_WEB_DIR:-$HOME/.local/share/omp-discord/reports-web}"
-FM_DIR="${FM_DIR:-$REPORTS_WEB_DIR/firstmate}"
+MC_DIR="${MC_DIR:-$REPORTS_WEB_DIR/chief}"
 BIN_DIR="${PREFIX:-$HOME/.local/bin}"
 UNIT_DIR="$HOME/.config/systemd/user"
 EXT_DIR="${OMP_EXTENSIONS_DIR:-$HOME/.omp/agent/extensions}"
@@ -84,7 +84,7 @@ else BUN_BIN="$(command -v bun || echo "$HOME/.bun/bin/bun")"; fi
 KIT_SKIP_UNITS="${KIT_SKIP_UNITS:-}"
 
 # Card host-code-ci-gate & unit-firstmate-tests-fix: locate the CI-gated installed release when present so
-# installs never revert ~/.local/bin or FM_DIR dashboard assets to a mutable checkout, and --check from an
+# installs never revert ~/.local/bin or MC_DIR dashboard assets to a mutable checkout, and --check from an
 # immutable release serializes on .install.lock against concurrent bot-install runs.
 if [ -n "${BOT_INSTALL_DIR:-}" ]; then
   LIVE_ROOT="$BOT_INSTALL_DIR"
@@ -135,7 +135,7 @@ fi
 if [ $CHECK = 1 ]; then say "kit      $CHECK_KIT"; else say "kit      $KIT"; fi
 say "settings $ENV_FILE"
 say "bin      $BIN_DIR"
-say "FM_DIR   $FM_DIR"
+say "MC_DIR   $MC_DIR"
 say "web      $REPORTS_WEB_DIR"
 say "units    $UNIT_DIR"
 say "ext      $EXT_DIR"
@@ -182,7 +182,7 @@ link() {
   if [ -L "$dst" ] && [ "$(readlink -f "$dst" 2>/dev/null || true)" = "$(readlink -f "$src" 2>/dev/null || true)" ] && { [ -z "${LIVE_RELEASE:-}" ] || [[ "$src" != "$LIVE_RELEASE/"* ]] || [ "$dst_raw" = "$src" ]; }; then
     say "ok   $dst"
   elif [ "$CMD_KIT" != "$KIT" ] && [ -f "$dst" ] && [ ! -L "$dst" ] && cmp -s "$src" "$dst"; then
-    # Identical plain file in FM_DIR or BIN_DIR next to an installed release: plain install replaces it, so --check
+    # Identical plain file in MC_DIR or BIN_DIR next to an installed release: plain install replaces it, so --check
     # and install agree (PR #240 review). Only for CMD_KIT copies: installing from the kit source itself never
     # replaces its own files, so a plain file that names the kit only as a fallback stays a no-op.
     say "replace $dst (identical plain file) with a link to the kit"
@@ -213,7 +213,7 @@ if [ $CHECK = 1 ]; then
   done
   for f in "$CHECK_KIT"/dashboard/web/*; do
     [ -f "$f" ] || continue
-    dst="$FM_DIR/$(basename "$f")"
+    dst="$MC_DIR/$(basename "$f")"
     [ -e "$dst" ] || continue  # dashboard not installed on this host
     if ! cmp -s "$f" "$dst"; then
       echo "DRIFT $dst differs from $f (reconcile into kit/dashboard/web, then bot-install or kit/install.sh --force)" >&2; drift=1
@@ -222,8 +222,8 @@ if [ $CHECK = 1 ]; then
   for script in build-running.py build-index.py; do
     f="$CHECK_KIT/dashboard/$script"
     [ -f "$f" ] || continue
-    dst="$FM_DIR/$script"
-    [ -e "$dst" ] || [ -L "$dst" ] || continue  # dashboard runner not installed in FM_DIR
+    dst="$MC_DIR/$script"
+    [ -e "$dst" ] || [ -L "$dst" ] || continue  # dashboard runner not installed in MC_DIR
     if [ ! -L "$dst" ]; then
       echo "DRIFT $dst is a plain file instead of a symlink to $f (run bot-install or kit/install.sh --force)" >&2; drift=1
     elif [ ! -f "$dst" ]; then
@@ -272,7 +272,7 @@ if [ $CHECK = 1 ]; then
       fi
     fi
   fi
-  [ $drift = 0 ] && say "kit/bin, kit/dashboard/web, dashboard scripts, omp-extensions, $BIN_DIR, $FM_DIR and $EXT_DIR match"
+  [ $drift = 0 ] && say "kit/bin, kit/dashboard/web, dashboard scripts, omp-extensions, $BIN_DIR, $MC_DIR and $EXT_DIR match"
   exit $drift
 fi
 
@@ -283,47 +283,47 @@ for f in "$CMD_KIT"/bin/*; do
   case "$(basename "$f")" in test_*.py) continue ;; esac
   link "$f" "$BIN_DIR/$(basename "$f")"
 done
-[ -x "$CMD_SCRIPTS/scripts/fm-spawn" ] && link "$CMD_SCRIPTS/scripts/fm-spawn" "$BIN_DIR/fm-spawn"
-[ -x "$CMD_SCRIPTS/scripts/fm-audit" ] && link "$CMD_SCRIPTS/scripts/fm-audit" "$BIN_DIR/fm-audit"
-[ -x "$CMD_SCRIPTS/scripts/fm-autogrind" ] && link "$CMD_SCRIPTS/scripts/fm-autogrind" "$BIN_DIR/fm-autogrind"
+[ -x "$CMD_SCRIPTS/scripts/mc-spawn" ] && link "$CMD_SCRIPTS/scripts/mc-spawn" "$BIN_DIR/mc-spawn"
+[ -x "$CMD_SCRIPTS/scripts/mc-audit" ] && link "$CMD_SCRIPTS/scripts/mc-audit" "$BIN_DIR/mc-audit"
+[ -x "$CMD_SCRIPTS/scripts/mc-autogrind" ] && link "$CMD_SCRIPTS/scripts/mc-autogrind" "$BIN_DIR/mc-autogrind"
 
 # ---------- 2. dashboard files ----------
 say "== dashboard"
-if [ ! -d "$FM_DIR" ]; then act "mkdir $FM_DIR"; if writable "$FM_DIR"; then run mkdir -p "$FM_DIR"; fi; fi
+if [ ! -d "$MC_DIR" ]; then act "mkdir $MC_DIR"; if writable "$MC_DIR"; then run mkdir -p "$MC_DIR"; fi; fi
 for f in "$CMD_KIT"/dashboard/web/* "$CMD_KIT"/dashboard/docs/*; do
   [ -f "$f" ] || continue
-  place "$f" "$FM_DIR/$(basename "$f")"
+  place "$f" "$MC_DIR/$(basename "$f")"
 done
 for script in build-running.py build-index.py; do
   [ -f "$CMD_KIT/dashboard/$script" ] || continue
-  link "$CMD_KIT/dashboard/$script" "$FM_DIR/$script"
+  link "$CMD_KIT/dashboard/$script" "$MC_DIR/$script"
 done
 # Tracker data: create only when missing; never overwrite.
 for d in items.json running.json reports.json changes.json; do
-  if [ -e "$FM_DIR/$d" ]; then say "ok   $FM_DIR/$d (data; never changed by install)"; continue; fi
+  if [ -e "$MC_DIR/$d" ]; then say "ok   $MC_DIR/$d (data; never changed by install)"; continue; fi
   if [ $FIXTURES = 1 ]; then
     fx=""
     if [ -f "$CMD_KIT/dashboard/fixtures/$d" ]; then fx="$CMD_KIT/dashboard/fixtures/$d"
     elif [ -f "$KIT/dashboard/fixtures/$d" ]; then fx="$KIT/dashboard/fixtures/$d"
     fi
     [ -n "$fx" ] || continue
-    act "create $FM_DIR/$d from the example fixtures"
-    if writable "$FM_DIR/$d"; then run install -m 644 "$fx" "$FM_DIR/$d"; fi
+    act "create $MC_DIR/$d from the example fixtures"
+    if writable "$MC_DIR/$d"; then run install -m 644 "$fx" "$MC_DIR/$d"; fi
   elif [ "$d" = items.json ]; then
-    act "create an empty tracker $FM_DIR/items.json"
-    if writable "$FM_DIR/$d"; then run sh -c 'printf "%s\n" "{\"updated\": \"\", \"items\": []}" > "$1"' _ "$FM_DIR/$d"; fi
+    act "create an empty tracker $MC_DIR/items.json"
+    if writable "$MC_DIR/$d"; then run sh -c 'printf "%s\n" "{\"updated\": \"\", \"items\": []}" > "$1"' _ "$MC_DIR/$d"; fi
   fi
 done
 for d in receipts sweep-runs; do
-  [ -d "$FM_DIR/$d" ] || { act "mkdir $FM_DIR/$d"; if writable "$FM_DIR/$d"; then run mkdir -p "$FM_DIR/$d"; fi; }
+  [ -d "$MC_DIR/$d" ] || { act "mkdir $MC_DIR/$d"; if writable "$MC_DIR/$d"; then run mkdir -p "$MC_DIR/$d"; fi; }
 done
-# The report server publishes REPORTS_WEB_DIR; the dashboard must be REPORTS_WEB_DIR/firstmate.
-if [ "$(readlink -m "$FM_DIR")" != "$(readlink -m "$REPORTS_WEB_DIR/firstmate")" ]; then
-  if [ -e "$REPORTS_WEB_DIR/firstmate" ] || [ -L "$REPORTS_WEB_DIR/firstmate" ]; then
-    say "keep $REPORTS_WEB_DIR/firstmate (exists; FM_DIR is elsewhere, so the dashboard may not be served)"
+# The report server publishes REPORTS_WEB_DIR; the dashboard must be REPORTS_WEB_DIR/chief.
+if [ "$(readlink -m "$MC_DIR")" != "$(readlink -m "$REPORTS_WEB_DIR/chief")" ]; then
+  if [ -e "$REPORTS_WEB_DIR/chief" ] || [ -L "$REPORTS_WEB_DIR/chief" ]; then
+    say "keep $REPORTS_WEB_DIR/chief (exists; MC_DIR is elsewhere, so the dashboard may not be served)"
   else
-    act "link $REPORTS_WEB_DIR/firstmate -> $FM_DIR (so /reports/firstmate/ serves the dashboard)"
-    if writable "$REPORTS_WEB_DIR"; then run mkdir -p "$REPORTS_WEB_DIR"; run ln -s "$FM_DIR" "$REPORTS_WEB_DIR/firstmate"; fi
+    act "link $REPORTS_WEB_DIR/chief -> $MC_DIR (so /reports/chief/ serves the dashboard)"
+    if writable "$REPORTS_WEB_DIR"; then run mkdir -p "$REPORTS_WEB_DIR"; run ln -s "$MC_DIR" "$REPORTS_WEB_DIR/chief"; fi
   fi
 fi
 # Shared report stylesheet (card unslop-fix-report-pages & report-page-static-charts-foldable-json): /reports/assets/report.css.
@@ -349,7 +349,7 @@ UNITS=()
 while IFS= read -r src; do
   rel=${src#"$KIT/systemd/"}
   mkdir -p "$TMPD/$(dirname "$rel")"
-  sed -e "s|@KIT@|$(esc "$CMD_KIT")|g" -e "s|@FM_DIR@|$(esc "$FM_DIR")|g" -e "s|@BUN@|$(esc "$BUN_BIN")|g" "$src" > "$TMPD/$rel"
+  sed -e "s|@KIT@|$(esc "$CMD_KIT")|g" -e "s|@MC_DIR@|$(esc "$MC_DIR")|g" -e "s|@BUN@|$(esc "$BUN_BIN")|g" "$src" > "$TMPD/$rel"
   place "$TMPD/$rel" "$UNIT_DIR/$rel"
   case "$rel" in */*) ;; *) UNITS+=("$rel") ;; esac
 done < <(find "$KIT/systemd" -type f | sort)

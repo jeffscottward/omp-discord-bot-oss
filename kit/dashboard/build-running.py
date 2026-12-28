@@ -5,20 +5,23 @@ Sources (nothing is started, stopped or changed):
 - `herdr pane list` / `herdr tab list`: OMP panes, their label, cwd and agent_status.
 - OMP session files: only the title line and the task-file paths named in the first
   user message (the prompt text itself is not copied).
-- `systemctl --user show/list-timers` on this machine (host label FM_HOST_LABEL).
-- Optional peer host (FM_PEER_HOST, FM_PEER_SSH): `ssh <peer> systemctl show/list-timers` (system units), cached 2 min.
+- `systemctl --user show/list-timers` on this machine (host label MC_HOST_LABEL).
+- Optional peer host (MC_PEER_HOST, MC_PEER_SSH): `ssh <peer> systemctl show/list-timers` (system units), cached 2 min.
 Settings: ~/.config/omp-discord/kit.env (see kit/kit.env.example).
-Run by firstmate-running.timer every 30 s. No secrets, no account data, no log lines.
+Run by mc-running.timer every 30 s. No secrets, no account data, no log lines.
 """
 import importlib.util, json, os, re, shutil, socket, subprocess, time
 from datetime import datetime, timezone
 
+for _k in [k for k in os.environ if k.startswith("FM_")]:  # old-name-ok: jobs from before the rename
+    os.environ["MC_" + _k[3:]] = os.environ.pop(_k)
+
 
 def until_active(it, now=None):
     """A time gate (until field) holds only while its date is in the future (card fm-until-gate-expiry). Same rule as
-    JS Date.parse in src/blockers.ts cleared() and kit/bin/fm why: date-only = midnight UTC, no zone = local time;
-    an unreadable value counts as still holding (never clear by guess). Copies in fm-autoclear, fm-tabwatch,
-    build-running.py and fm-needs-invariant must stay in sync."""
+    JS Date.parse in src/blockers.ts cleared() and kit/bin/mc why: date-only = midnight UTC, no zone = local time;
+    an unreadable value counts as still holding (never clear by guess). Copies in mc-autoclear, mc-tabwatch,
+    build-running.py and mc-needs-invariant must stay in sync."""
     u = str(it.get("until") or "").strip()
     if not u:
         return False
@@ -47,6 +50,7 @@ def _kit_env():
             line = line[7:].strip()
         key, sep, val = line.partition("=")
         key, val = key.strip(), val.strip()
+        key = "MC_" + key[3:] if key.startswith("FM_") else key  # old-name-ok: a kit.env from before the rename
         if not sep or line.startswith("#") or not key.isidentifier() or key in os.environ:
             continue
         if len(val) >= 2 and val[0] == val[-1] == "'":
@@ -62,19 +66,19 @@ _kit_env()
 
 HOME = os.path.expanduser("~")
 WEB = os.environ.get("REPORTS_WEB_DIR") or os.path.join(HOME, ".local/share/omp-discord/reports-web")
-HERE = os.environ.get("FM_DIR") or os.path.join(WEB, "firstmate")
+HERE = os.environ.get("MC_DIR") or os.path.join(WEB, "chief")
 OUT = os.path.join(HERE, "running.json")
 # Card jobs-chip-counts-stale-1202: how long a finished (done/idle) agent pane stays in running.json. Keeps recent
 # finishes visible on the dashboard, then drops them, so the Jobs chip and list match what is actually running.
-DONE_KEEP_H = float(os.environ.get("FM_DONE_KEEP_H") or 12)
-LOCAL_HOST = os.environ.get("FM_HOST_LABEL") or "local"  # label of this machine's rows (job tags "<label>:<unit>")
-PEER_HOST = os.environ.get("FM_PEER_HOST") or ""  # optional second machine, read-only over ssh; empty = off
-PEER_SSH = os.environ.get("FM_PEER_SSH") or PEER_HOST  # ssh target (Host alias in ~/.ssh/config)
-PEER_GROUP = os.environ.get("FM_PEER_GROUP") or PEER_HOST  # its group name on the dashboard
-VPS_CACHE = os.path.join(HOME, ".cache/firstmate-dashboard", (PEER_HOST or "peer") + ".json")
+DONE_KEEP_H = float(os.environ.get("MC_DONE_KEEP_H") or 12)
+LOCAL_HOST = os.environ.get("MC_HOST_LABEL") or "local"  # label of this machine's rows (job tags "<label>:<unit>")
+PEER_HOST = os.environ.get("MC_PEER_HOST") or ""  # optional second machine, read-only over ssh; empty = off
+PEER_SSH = os.environ.get("MC_PEER_SSH") or PEER_HOST  # ssh target (Host alias in ~/.ssh/config)
+PEER_GROUP = os.environ.get("MC_PEER_GROUP") or PEER_HOST  # its group name on the dashboard
+VPS_CACHE = os.path.join(HOME, ".cache/mc-dashboard", (PEER_HOST or "peer") + ".json")
 VPS_TTL = 120
-SPAWN_STATE = os.environ.get("FM_SPAWN_STATE") or os.path.join(HOME, ".local/state/fm-spawn")
-BOAT_LEDGER = os.environ.get("FM_BOAT_LEDGER") or ""  # optional override; empty uses <SPAWN_STATE>/boat-sandboxes.jsonl
+SPAWN_STATE = os.environ.get("MC_SPAWN_STATE") or os.path.join(HOME, ".local/state/mc-spawn")
+BOAT_LEDGER = os.environ.get("MC_BOAT_LEDGER") or ""  # optional override; empty uses <SPAWN_STATE>/boat-sandboxes.jsonl
 
 
 def _pairs(text, sep="="):
@@ -100,18 +104,18 @@ def _expand_home(path, home):
     return os.path.expanduser(path)
 
 
-def _iter_fm_bin_dirs(home, which):
-    """Yield resolved directories containing an installed `fm` CLI (PATH, then ~/.local/bin/fm)."""
+def _iter_mc_bin_dirs(home, which):
+    """Yield resolved directories containing an installed `mc` CLI (PATH, then ~/.local/bin/mc)."""
     seen = set()
     candidates = []
-    fm_on_path = which("fm") if which else None
-    if fm_on_path:
-        candidates.append(fm_on_path)
-    candidates.append(os.path.join(home, ".local", "bin", "fm"))
-    for fm_bin in candidates:
-        if not fm_bin or not os.path.isfile(fm_bin):
+    mc_on_path = which("mc") if which else None
+    if mc_on_path:
+        candidates.append(mc_on_path)
+    candidates.append(os.path.join(home, ".local", "bin", "mc"))
+    for mc_bin in candidates:
+        if not mc_bin or not os.path.isfile(mc_bin):
             continue
-        real_dir = os.path.dirname(os.path.realpath(fm_bin))
+        real_dir = os.path.dirname(os.path.realpath(mc_bin))
         if real_dir not in seen:
             seen.add(real_dir)
             yield real_dir
@@ -139,7 +143,7 @@ def _first_existing_file(candidates, label):
 
 
 def _find_build_index(here=None, env=None, home=None, which=None):
-    """Locate build-index.py (sibling first, then CI-gated live release, `fm` CLI sibling, OMP_BOT_REPO)."""
+    """Locate build-index.py (sibling first, then CI-gated live release, `mc` CLI sibling, OMP_BOT_REPO)."""
     here = _HERE if here is None else os.path.realpath(here)
     env = os.environ if env is None else env
     home = HOME if home is None else home
@@ -150,8 +154,8 @@ def _find_build_index(here=None, env=None, home=None, which=None):
         os.path.join(here, "build-index.py"),
         os.path.join(live_cur, "kit", "dashboard", "build-index.py"),
     ]
-    for bin_dir in _iter_fm_bin_dirs(home, which):
-        # Only <kit>/bin/fm gives a <kit>/dashboard/ sibling; a plain ~/.local/bin/fm has none (PR #240 review).
+    for bin_dir in _iter_mc_bin_dirs(home, which):
+        # Only <kit>/bin/mc gives a <kit>/dashboard/ sibling; a plain ~/.local/bin/mc has none (PR #240 review).
         if os.path.basename(os.path.dirname(os.path.abspath(bin_dir))) != "kit":
             continue
         candidates.append(os.path.join(bin_dir, "..", "dashboard", "build-index.py"))
@@ -176,7 +180,7 @@ def _find_kit_module(filename, *, search_scripts=True, here=None, env=None, home
     candidates.append(os.path.join(live_cur, "kit", "bin", filename))
     if search_scripts:
         candidates.append(os.path.join(live_cur, "scripts", filename))
-    for bin_dir in _iter_fm_bin_dirs(home, which):
+    for bin_dir in _iter_mc_bin_dirs(home, which):
         candidates.append(os.path.join(bin_dir, filename))
         if search_scripts:
             candidates.append(os.path.join(bin_dir, "..", "..", "scripts", filename))
@@ -189,50 +193,50 @@ def _find_kit_module(filename, *, search_scripts=True, here=None, env=None, home
     return _first_existing_file(candidates, filename)
 
 
-def _find_fm_gates(here=None, env=None, home=None, which=None):
-    """Locate fm_gates.py with fallback when build-running.py is copied outside kit/dashboard
+def _find_mc_gates(here=None, env=None, home=None, which=None):
+    """Locate mc_gates.py with fallback when build-running.py is copied outside kit/dashboard
     (card build-running-fm-gates-fallback)."""
-    return _find_kit_module("fm_gates.py", search_scripts=True, here=here, env=env, home=home, which=which)
+    return _find_kit_module("mc_gates.py", search_scripts=True, here=here, env=env, home=home, which=which)
 
 
-def _find_fm_panes(here=None, env=None, home=None, which=None):
-    """Locate fm_panes.py (kit/bin only)."""
-    return _find_kit_module("fm_panes.py", search_scripts=False, here=here, env=env, home=home, which=which)
+def _find_mc_panes(here=None, env=None, home=None, which=None):
+    """Locate mc_panes.py (kit/bin only)."""
+    return _find_kit_module("mc_panes.py", search_scripts=False, here=here, env=env, home=home, which=which)
 
 
 _spec = importlib.util.spec_from_file_location("bi", _find_build_index())
 bi = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(bi)
-_fg_spec = importlib.util.spec_from_file_location("fm_gates", _find_fm_gates())
-fm_gates = importlib.util.module_from_spec(_fg_spec)
-_fg_spec.loader.exec_module(fm_gates)
+_fg_spec = importlib.util.spec_from_file_location("mc_gates", _find_mc_gates())
+mc_gates = importlib.util.module_from_spec(_fg_spec)
+_fg_spec.loader.exec_module(mc_gates)
 try:
-    _fp_spec = importlib.util.spec_from_file_location("fm_panes", _find_fm_panes())
-    fm_panes = importlib.util.module_from_spec(_fp_spec)
-    _fp_spec.loader.exec_module(fm_panes)
+    _fp_spec = importlib.util.spec_from_file_location("mc_panes", _find_mc_panes())
+    mc_panes = importlib.util.module_from_spec(_fp_spec)
+    _fp_spec.loader.exec_module(mc_panes)
 except FileNotFoundError:
-    fm_panes = None  # optional: standalone layouts without fm_panes.py fail closed (skip process-info check)
+    mc_panes = None  # optional: standalone layouts without mc_panes.py fail closed (skip process-info check)
 
-MAX_PI_CHECKS = int(os.environ.get("FM_RUNNING_MAX_PI_CHECKS") or 12)
-# (group, unit-name regex), in display order. kit.env FM_SERVICE_GROUPS='Group=regex;Group=regex' replaces the list.
-RIG_GROUPS = _pairs(os.environ.get("FM_SERVICE_GROUPS")) or [
+MAX_PI_CHECKS = int(os.environ.get("MC_RUNNING_MAX_PI_CHECKS") or 12)
+# (group, unit-name regex), in display order. kit.env MC_SERVICE_GROUPS='Group=regex;Group=regex' replaces the list.
+RIG_GROUPS = _pairs(os.environ.get("MC_SERVICE_GROUPS")) or [
     ("Discord + OMP", r"^(omp-|channel-cleanup)"),
     ("Reminders", r"^reminders-"),
-    ("Maintenance", r"^(firstmate-|fm-)"),
+    ("Maintenance", r"^(chief-|mc-)"),
 ]
-# Peer host units: FM_PEER_UNIT_GLOBS (space-separated systemctl globs) and FM_PEER_UNIT_PATTERN (regex).
-VPS_GLOBS = (os.environ.get("FM_PEER_UNIT_GLOBS") or "").split()
-VPS_PAT = os.environ.get("FM_PEER_UNIT_PATTERN") or ("^(" + "|".join(re.escape(g.rstrip("*")) for g in VPS_GLOBS) + ")" if VPS_GLOBS else "^$")
-# Units to show even when they do not exist: FM_EXPECTED_UNITS='unit|group|description;...'.
-EXPECTED = [tuple(x.split("|", 2)) for x in (os.environ.get("FM_EXPECTED_UNITS") or "").split(";") if x.count("|") >= 2]
-# unit -> dashboard link (report or page); FM_SERVICE_LINKS='unit=/reports/...;unit=...' adds to (or replaces) these.
+# Peer host units: MC_PEER_UNIT_GLOBS (space-separated systemctl globs) and MC_PEER_UNIT_PATTERN (regex).
+VPS_GLOBS = (os.environ.get("MC_PEER_UNIT_GLOBS") or "").split()
+VPS_PAT = os.environ.get("MC_PEER_UNIT_PATTERN") or ("^(" + "|".join(re.escape(g.rstrip("*")) for g in VPS_GLOBS) + ")" if VPS_GLOBS else "^$")
+# Units to show even when they do not exist: MC_EXPECTED_UNITS='unit|group|description;...'.
+EXPECTED = [tuple(x.split("|", 2)) for x in (os.environ.get("MC_EXPECTED_UNITS") or "").split(";") if x.count("|") >= 2]
+# unit -> dashboard link (report or page); MC_SERVICE_LINKS='unit=/reports/...;unit=...' adds to (or replaces) these.
 LINKS = {
     "omp-reports-web.service": "/reports/",
-    "firstmate-index.service": "/reports/firstmate/reports.json",
-    "firstmate-running.service": "/reports/firstmate/running.json",
-    **dict(_pairs(os.environ.get("FM_SERVICE_LINKS"))),
+    "mc-index.service": "/reports/chief/reports.json",
+    "mc-running.service": "/reports/chief/running.json",
+    **dict(_pairs(os.environ.get("MC_SERVICE_LINKS"))),
 }
-VPS_LINK = os.environ.get("FM_PEER_LINK") or None  # link for every peer host row
+VPS_LINK = os.environ.get("MC_PEER_LINK") or None  # link for every peer host row
 PROPS = "Id,Description,ActiveState,SubState,Result,LoadState,UnitFileState,ExecMainStartTimestamp,ExecMainExitTimestamp,ExecMainStatus,TriggeredBy,Triggers,ActiveEnterTimestamp"
 GLYPH = re.compile(r"[\u2800-\u28ff\ue000-\uf8ff\U000f0000-\U000ffffd\U00100000-\U0010fffd]")
 
@@ -297,7 +301,7 @@ def clean_title(t):
     return re.sub(r"\s+", " ", t).strip()
 
 
-_SESS_CACHE = os.path.join(HOME, ".cache/firstmate-dashboard/sessions.json")
+_SESS_CACHE = os.path.join(HOME, ".cache/mc-dashboard/sessions.json")
 _sess = None
 
 
@@ -359,8 +363,8 @@ def _short_turn_error(raw_err, max_len=120):
     raw = str(raw_err or "").strip()
     if not raw:
         return "error"
-    if fm_panes is not None and hasattr(fm_panes, "_clean_error"):
-        cleaned = fm_panes._clean_error(raw)
+    if mc_panes is not None and hasattr(mc_panes, "_clean_error"):
+        cleaned = mc_panes._clean_error(raw)
     else:
         cleaned = re.sub(r"\s+", " ", raw).strip()
     cleaned = tilde_all(cleaned)
@@ -542,7 +546,7 @@ def _flag_val(cmdline, flag):
 
 
 def boat_worker_info(now=None):
-    """Map pane_id -> metadata for live fm-boat-worker processes (`ps -eo pid,etimes,args`).
+    """Map pane_id -> metadata for live mc-boat-worker processes (`ps -eo pid,etimes,args`).
     Accepts both `pid etimes args` lines and plain `args`-only lines (backwards compatible with unit mocks)."""
     rc, out = run(["ps", "-eo", "pid,etimes,args"])
     if rc:
@@ -557,7 +561,7 @@ def boat_worker_info(now=None):
             pid, etimes, cmdline = int(m_pe.group(1)), _parse_etime(m_pe.group(2)), m_pe.group(3)
         else:
             pid, etimes, cmdline = None, None, line
-        if not re.search(r"(^|[\s/])fm-(?:boat|mac)-worker(\s|$)", cmdline):
+        if not re.search(r"(^|[\s/])(?:fm|mc)-(?:boat|mac)-worker(\s|$)", cmdline):
             continue
         pane = _flag_val(cmdline, "pane")
         if not pane:
@@ -576,7 +580,7 @@ def boat_worker_info(now=None):
 
 
 def boat_worker_panes():
-    """Pane ids that run a live fm-boat-worker (`ps` args `fm-boat-worker … --pane <id>`). A Boat-sandboxed job runs
+    """Pane ids that run a live mc-boat-worker (`ps` args `mc-boat-worker … --pane <id>`). A Boat-sandboxed job runs
     OMP inside the sandbox, so Herdr reports no `omp` agent for its wrapper pane (card fm-boat-discord-channels)."""
     return set(boat_worker_info().keys())
 
@@ -664,7 +668,7 @@ def _boat_receipt_ts(card_id):
 
 def _boat_pane_times(pane_id, pane_obj, meta, *, items_by_id, items_by_job, ledger_cache, spawned_by_pane):
     """Compute (started_iso, active_iso) for a Boat worker pane using UTC ISO-8601 strings matching Herdr panes.
-    Avoids setting active=now so fm-autoclear R12, fm-stallheal, fm-overseer, and fm-jobguard catch hung workers."""
+    Avoids setting active=now so mc-autoclear R12, mc-stallheal, mc-overseer, and mc-jobguard catch hung workers."""
     spawn_row = spawned_by_pane.get(pane_id) or {}
     card_id = meta.get("card") or spawn_row.get("card")
     tab_id = pane_obj.get("tab_id")
@@ -756,9 +760,9 @@ def jobs():
         orig_status = p.get("agent_status") or "unknown"
         status = orig_status
         crashed_hit = None
-        if not is_boat and fm_panes is not None and orig_status in ("working", "blocked"):
+        if not is_boat and mc_panes is not None and orig_status in ("working", "blocked"):
             # Cross-check Herdr process-info only after quiet >= CRASHED_PANE_QUIET_S (zero forks on active panes).
-            crashed_hit = fm_panes.crashed_shell_pane(p, fg=_pane_pi, now=now_s)
+            crashed_hit = mc_panes.crashed_shell_pane(p, fg=_pane_pi, now=now_s)
         turn_err = None
         if crashed_hit:
             clean_exit = bool(crashed_hit.get("cleanExit"))
@@ -767,13 +771,13 @@ def jobs():
         else:
             raw_turn, raw_err = turn_detail(sess)
             has_spinner = bool(
-                fm_panes is not None
+                mc_panes is not None
                 and (
-                    fm_panes.SPINNER.search(p.get("terminal_title") or "")
-                    or fm_panes.SPINNER.search(p.get("terminal_title_stripped") or "")
+                    mc_panes.SPINNER.search(p.get("terminal_title") or "")
+                    or mc_panes.SPINNER.search(p.get("terminal_title_stripped") or "")
                 )
             )
-            is_signin = bool(raw_err and fm_panes is not None and fm_panes.SIGNIN_ERROR.search(raw_err))
+            is_signin = bool(raw_err and mc_panes is not None and mc_panes.SIGNIN_ERROR.search(raw_err))
             if raw_turn == "crashed" and not has_spinner and not is_signin:
                 status = "crashed"
                 turn = "crashed"
@@ -801,7 +805,7 @@ def jobs():
     # DONE_KEEP_H) so running.json stops carrying week-old finished panes (one showed a 7-day-old done job). A live job
     # is always kept. Uses the same freshness idea as the dashboard's FIN_H; the chip then counts these directly.
     def _fresh(j, now):
-        # Keep crashed zombie panes regardless of age so fm-stallheal can close & recover them.
+        # Keep crashed zombie panes regardless of age so mc-stallheal can close & recover them.
         if j.get("crashedToShell") and j.get("turn") == "crashed":
             return True
         # Keep every status that is not finished (working, blocked, unknown): a live job is never hidden.
@@ -849,7 +853,7 @@ def link_items(job_list):
                 if _job_matches_want(j, want):
                     tagged.add(j["id"])
     for iid, it in pairs:
-        if iid.startswith("owner-") or it.get("owner") or fm_gates.is_undated_gate(it) or until_active(it):
+        if iid.startswith("owner-") or it.get("owner") or mc_gates.is_undated_gate(it) or until_active(it):
             continue  # active time gates, undated gate cards, and owner steps are never "worked on" by an agent
         l = str(it.get("l") or "")
         lm = re.match(r"^/reports/(.+?)/([\w.-]+?)-(status|summary|findings|result)\.md$", l)
@@ -914,7 +918,7 @@ def collect_heartbeats():
 
 
 def unit_base(name):
-    """'peer:x.timer' -> ('peer', 'x'): timers and services share one row. Known hosts: FM_HOST_LABEL, FM_PEER_HOST."""
+    """'peer:x.timer' -> ('peer', 'x'): timers and services share one row. Known hosts: MC_HOST_LABEL, MC_PEER_HOST."""
     n, host = str(name).strip().lower(), None
     if ":" in n and n.split(":", 1)[0] in {h.lower() for h in (LOCAL_HOST, PEER_HOST) if h}:
         host, n = n.split(":", 1)
@@ -1121,7 +1125,7 @@ def scrub(obj, _path=()):
     return obj
 
 
-def autogrind_today(path=os.path.expanduser("~/.local/state/fm-spawn/autogrind.json")):
+def autogrind_today(path=os.path.expanduser("~/.local/state/mc-spawn/autogrind.json")):
     """Card mq-header-deeplinks: today's autogrind starts (same rule as src/autogrind.ts readAutogrind) for ?by=autogrind."""
     day = datetime.now().strftime("%Y-%m-%d")
     try:
@@ -1133,8 +1137,8 @@ def autogrind_today(path=os.path.expanduser("~/.local/state/fm-spawn/autogrind.j
     return {"date": day, "cards": [str(c.get("card") or "") for c in rows if c.get("result") in ("launched", "started") and c.get("card")]}
 
 
-def autogrind_gates(path=os.path.expanduser("~/.local/state/fm-spawn/gates.json")):
-    """Card parked-card-trace-autostart (2026-11-26): per-card hold list from fm-autogrind (gates.json) for the
+def autogrind_gates(path=os.path.expanduser("~/.local/state/mc-spawn/gates.json")):
+    """Card parked-card-trace-autostart (2026-11-26): per-card hold list from mc-autogrind (gates.json) for the
     dashboard trace line on parked cards: {card: {"start": bool, "gates": [[reason, clears]], "wait": reason|None}}.
     clears: auto (autogrind clears it), agent (a job clears it), owner (only the owner clears it)."""
     try:
@@ -1165,7 +1169,7 @@ def main():
     vps = vps_services()
     item_units = link_units(rig + (vps.get("rows") or []))
     data = {
-        "generated": now_iso(), "host": os.environ.get("FM_HOST_NAME") or socket.gethostname(), "hostLabel": LOCAL_HOST,
+        "generated": now_iso(), "host": os.environ.get("MC_HOST_NAME") or socket.gethostname(), "hostLabel": LOCAL_HOST,
         "jobs": j or [], "jobsOk": j is not None, "itemJobs": item_jobs, "itemUnits": item_units,
         "itemHeartbeats": collect_heartbeats(),
         "services": rig + (vps.get("rows") or []),

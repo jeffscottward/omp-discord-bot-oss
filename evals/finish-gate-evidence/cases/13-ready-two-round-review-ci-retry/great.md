@@ -6,5 +6,5 @@ All acceptance criteria verified against `/tmp/webhook-sig-evidence.txt` after t
 
 Receipt command:
 ```bash
-fm receipt webhook-sig-check done "Added webhook signature check; fixed lint and round-1 finding, tests and CI green" --verified tests --evidence /tmp/webhook-sig-evidence.txt --evidence "CI green: https://gitlab.local/pipeline/955" --evidence "Agent review: 88dd77cc" --review-rounds 2 --ci-first-pass no
+mc receipt webhook-sig-check done "Added webhook signature check; fixed lint and round-1 finding, tests and CI green" --verified tests --evidence /tmp/webhook-sig-evidence.txt --evidence "CI green: https://gitlab.local/pipeline/955" --evidence "Agent review: 88dd77cc" --review-rounds 2 --ci-first-pass no
 ```

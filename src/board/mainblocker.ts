@@ -1,17 +1,17 @@
 /**
  * 🚧 Main blocker (owner 2026-11-04, card mq-main-blocker): when one thing (usually CI) holds up many jobs, the
- * 📋 Master queue and the FIRSTMATE dashboard name it at the top, so the owner sees why items sit for hours.
+ * 📋 Master queue and the Chief dashboard name it at the top, so the owner sees why items sit for hours.
  *
  * Blocker sources, computed on each board render (no API calls here; every source is a local file):
- *   ci   = card jobs that wait on a GitHub/GitLab run: fm-overseer's overseer.json + ci-cache.json (run status,
+ *   ci   = card jobs that wait on a GitHub/GitLab run: mc-overseer's overseer.json + ci-cache.json (run status,
  *          created time, URL), plus cards whose blocked receipt names CI ("waiting on CI: PR #N, run <url> ...").
  *          Grouped per repository.
- *   cap  = fm-spawn's queue (~/.local/state/fm-spawn/queued.jsonl), named by fm-spawn's own reason from
- *          `fm-spawn --drain-queue --dry-run` (workspace over the tab cap, stack full, claims held, paused).
+ *   cap  = mc-spawn's queue (~/.local/state/mc-spawn/queued.jsonl), named by mc-spawn's own reason from
+ *          `mc-spawn --drain-queue --dry-run` (workspace over the tab cap, stack full, claims held, paused).
  *   bot  = bot jobs queued behind running ones (src/queue.ts).
  *   card = the root of a card's blockedBy chain (src/blockers.ts roots), e.g. a running card that 4 cards wait for.
  *          A parked card (backlog, not a gate; blockers.ts parked) is never a root and never listed (owner 2026-11-05,
- *          card mainblocker-backlog). A backlog gate card (e.g. vertex-ui-pause) still is. fm-autoclear R17 checks
+ *          card mainblocker-backlog). A backlog gate card (e.g. vertex-ui-pause) still is. mc-autoclear R17 checks
  *          that every card row has an owner action link or a live job.
  * Each blocker holds up its direct waiters plus every unfinished card that waits for them (transitively through
  * blockedBy). A card root that itself waits on CI or a stack queue is not listed twice: the CI/queue blocker holds it.
@@ -30,25 +30,25 @@ import { safeTitle } from "../format/mention.ts";
 import { isTradingCard, linkLabel, needsYouGroup } from "./needsyou.ts";
 import { safeSubject } from "../router/router.ts";
 import { itemRow } from "./mqrow.ts";
-import { age, asItems, cardItemUrl, cardLink, cardStack, type FmCard, type LiveJob, type Receipt, type Resolvers } from "./masterqueue-types.ts";
+import { age, asItems, cardItemUrl, cardLink, cardStack, type McCard, type LiveJob, type Receipt, type Resolvers } from "./masterqueue-types.ts";
 
 export const MIN_HELD = 3;
 export const MIN_WAIT_MS = 60 * 60_000;
 export const MAX_SHOWN = 3;
-/** overseer.json older than this is not used (fm-overseer runs every minute). */
+/** overseer.json older than this is not used (mc-overseer runs every minute). */
 export const OVERSEER_STALE_MS = 10 * 60_000;
 
 export type BlockerKind = "ci" | "cap" | "bot" | "card";
 export type Blocker = { key: string; kind: BlockerKind; name: string; link?: string; /** Link text; default by kind. */ linkLabel?: string; held: number; heldIds: string[]; since: number };
 /** A run one card waits on: GitHub Actions run id or GitLab pipeline id (`kind`). */
 export type CiWait = { card: string; repo: string; ref: string; status: string; created?: number; url?: string; kind?: "gh" | "gl" };
-/** Live state of one run (fm-overseer ci-cache.json entry, or RunStatus). */
+/** Live state of one run (mc-overseer ci-cache.json entry, or RunStatus). */
 export type RunInfo = { status?: string; created?: number; url?: string; at?: number; /** Last lookup attempt (RunStatus). */ tried?: number };
 export type SpawnEntry = { id?: string; card?: string; stack?: string; tsMs?: number; label?: string; workspace?: string };
-/** What `fm-spawn --drain-queue --dry-run` says about its queue (parseDrainDry). */
+/** What `mc-spawn --drain-queue --dry-run` says about its queue (parseDrainDry). */
 export type DrainVerdict = { paused: boolean; tabCapped: string[]; maxTabs: number; willStart: string[]; claimWait: string[] };
 export type BlockerData = {
-  cards: FmCard[];
+  cards: McCard[];
   receipts: Map<string, Receipt>;
   now: number;
   dash: string;
@@ -63,15 +63,15 @@ export type BlockerData = {
    * says it is still queued or running: receipts keep their text after the run finished.
    */
   runInfo?: (key: string) => RunInfo | undefined;
-  /** fm-spawn's own verdict on its queue; names the queue blocker (tab cap, stack full, ...). */
+  /** mc-spawn's own verdict on its queue; names the queue blocker (tab cap, stack full, ...). */
   drain?: DrainVerdict;
 };
 
 /** Runs that blocked receipts wait on (cards not running); status still unverified. */
-export function receiptRuns(cards: FmCard[], receipts: Map<string, Receipt>, now: number): CiWait[] {
+export function receiptRuns(cards: McCard[], receipts: Map<string, Receipt>, now: number): CiWait[] {
   const out: CiWait[] = [];
   for (const c of cards) {
-    if (!WAITS.has(c.s ?? "") || c.s === "running") continue; // a running card's own CI comes from fm-overseer
+    if (!WAITS.has(c.s ?? "") || c.s === "running") continue; // a running card's own CI comes from mc-overseer
     const r = receipts.get(c.id);
     if (r?.result !== "blocked") continue;
     const w = receiptCi(c.id, String(r.summary ?? ""), num(r.tsMs) || now);
@@ -82,7 +82,7 @@ export function receiptRuns(cards: FmCard[], receipts: Map<string, Receipt>, now
 
 /** Card states that wait (an unfinished job: running, queued or blocked). Backlog and owner cards are not jobs. */
 const WAITS = new Set(["running", "partial", "planned", "blocked"]);
-/** Run states that still hold a job up (GitHub status, GitLab pipeline status, fm-overseer QUEUED_ST). */
+/** Run states that still hold a job up (GitHub status, GitLab pipeline status, mc-overseer QUEUED_ST). */
 const ACTIVE_RUN = new Set(["queued", "pending", "waiting", "created", "requested", "waiting_for_resource", "preparing", "scheduled", "in_progress", "running"]);
 const QUEUED_RUN = new Set(["queued", "pending", "waiting", "created", "requested", "waiting_for_resource", "preparing", "scheduled"]);
 const num = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" && /^\d+$/.test(v) ? Number(v) : 0);
@@ -109,7 +109,7 @@ export function receiptCi(card: string, summary: string, at: number): CiWait | n
 }
 
 /** Name of a card as the board may show it (trading cards: subject only; no markdown or pings from titles). */
-function cardName(c: FmCard | undefined, id: string): string {
+function cardName(c: McCard | undefined, id: string): string {
   if (!c) return id;
   return isTradingCard(c) ? safeSubject(c.t, c.id) : linkLabel(safeTitle(c.t ?? c.id, c.id, c.id));
 }
@@ -176,7 +176,7 @@ export function findBlockers(d: BlockerData): Blocker[] {
     make(`ci:${repo}`, "ci", name, link, [...new Set(ws.map((w) => w.card))], Math.min(...ws.map((w) => w.created ?? now)));
   }
 
-  // cap: fm-spawn's queue, grouped by the reason fm-spawn itself gives (`fm-spawn --drain-queue --dry-run`, DrainVerdict):
+  // cap: mc-spawn's queue, grouped by the reason mc-spawn itself gives (`mc-spawn --drain-queue --dry-run`, DrainVerdict):
   // agent work paused, workspace over the tab cap, claims held, else the stack is full. Entries it would start now
   // wait for nothing. Without a verdict the line says "<stack> spawn queue" and claims no reason.
   const queuedCards = new Set<string>();
@@ -200,13 +200,13 @@ export function findBlockers(d: BlockerData): Blocker[] {
     queuedCards.add(id);
     const stack = jobStack(q.stack); // card firstmate-stack-no-jobs: never a Chief queue
     const ws = q.workspace ?? (v?.tabCapped.length === 1 ? v.tabCapped[0] : undefined);
-    if (v?.paused) add("cap:paused", "Agent work paused (fm-spawn starts no queued job)", queueLink, id, at);
+    if (v?.paused) add("cap:paused", "Agent work paused (mc-spawn starts no queued job)", queueLink, id, at);
     else if (v?.claimWait.includes(q.label ?? "")) add("cap:claims", "Claims held by other jobs (queued jobs wait)", queueLink, id, at);
     else if (ws && v?.tabCapped.includes(ws)) {
-      const card = byId.get(`fm-tabcap-${ws}`);
-      add(`cap:tabs:${ws}`, `Herdr workspace ${ws} over ${v.maxTabs} tabs (fm-spawn starts no queued job)`, card && cardItemUrl(card.id, dash) ? cardItemUrl(card.id, dash) : queueLink, id, at, card && cardItemUrl(card.id, dash) ? "Card" : undefined);
+      const card = byId.get(`mc-tabcap-${ws}`);
+      add(`cap:tabs:${ws}`, `Herdr workspace ${ws} over ${v.maxTabs} tabs (mc-spawn starts no queued job)`, card && cardItemUrl(card.id, dash) ? cardItemUrl(card.id, dash) : queueLink, id, at, card && cardItemUrl(card.id, dash) ? "Card" : undefined);
     } else if (v) {
-      // fm-spawn keeps a slot for a running card and for a card whose receipt waits on CI; queue entries hold none.
+      // mc-spawn keeps a slot for a running card and for a card whose receipt waits on CI; queue entries hold none.
       const cap = d.caps?.[stack];
       const slotsOnCi = cards.filter((x) => ciCards.has(x.id) && !queueCardIds.has(x.id) && cardStack(x, d.res) === stack).length;
       add(`cap:${stack}`, `${stack} stack full${cap ? `, max ${cap} jobs` : ""}${slotsOnCi ? `, ${slotsOnCi} slot${slotsOnCi === 1 ? "" : "s"} wait on CI` : ""}`, queueLink, id, at);
@@ -225,10 +225,10 @@ export function findBlockers(d: BlockerData): Blocker[] {
   const held = new Map<string, { direct: Set<string>; since: number }>();
   for (const i of items) {
     if (!waits(i.id) || !openRefs(i, itemById, now, e).length) continue;
-    for (const l of roots(i.id, itemById, now)) {
+    for (const l of roots(i.id, itemById, now, e)) {
       if (l.chain.length < 2 || ciCards.has(l.id) || queuedCards.has(l.id)) continue;
-      // The tab-cap card (fm-tabcap-<ws>) and the tab-cap queue blocker are one blocker: its waiters join the queue one.
-      const tabs = /^fm-tabcap-(.+)$/.exec(l.id);
+      // The tab-cap card (mc-tabcap-<ws>) and the tab-cap queue blocker are one blocker: its waiters join the queue one.
+      const tabs = /^(?:fm|mc)-tabcap-(.+)$/.exec(l.id);
       const tg = tabs ? groups.get(`cap:tabs:${tabs[1]}`) : undefined;
       if (tg) {
         tg.direct.add(l.chain[l.chain.length - 2]!);
@@ -280,7 +280,7 @@ export function blockerLines(shown: Blocker[], now: number, ctx: RowCtx): string
 }
 
 /** Cards and dashboard for Running-style blocker rows (card mq-blockers-rows). */
-export type RowCtx = { cards: FmCard[]; dash: string; /** URL of a card's job channel, when it has one. */ jobUrl?: (c: FmCard) => string | undefined; /** Card flow-unblock-engine: the trace tag of a card ("" = none). */ trace?: (id: string) => string };
+export type RowCtx = { cards: McCard[]; dash: string; /** URL of a card's job channel, when it has one. */ jobUrl?: (c: McCard) => string | undefined; /** Card flow-unblock-engine: the trace tag of a card ("" = none). */ trace?: (id: string) => string };
 /** Gear placeholder (masterqueue GEAR_TOKEN); the board swaps in the animated gear at render. */
 const GEAR = "\u2060GEAR\u2060";
 /** The dashboard page that lists every card one blocker holds (blocks.html?ids=…&by=…). */
@@ -298,7 +298,7 @@ export type TimeGate = { icon: "⏰" | "📅"; label: string };
  * - `risk === "service-deploy"` or window `remotevps-deploy`/`market-closed` while that window is closed (NYSE calendar,
  *   src/marketcal.ts: holidays and weekends are open; card flow-unblock-engine) -> ⏰ `next 16:00 ET` (13:00 on early-close days)
  */
-export function cardTimeGate(c: FmCard, now: number): TimeGate | undefined {
+export function cardTimeGate(c: McCard, now: number): TimeGate | undefined {
   const gate = cardFutureDateGate(c, now);
   if (gate) {
     if (gate.sameDayEt && gate.timeEt) {
@@ -314,11 +314,11 @@ export function cardTimeGate(c: FmCard, now: number): TimeGate | undefined {
   return undefined;
 }
 
-const isIdleCard = (c?: FmCard): c is FmCard =>
+const isIdleCard = (c?: McCard): c is McCard =>
   Boolean(c && c.s !== "running" && c.s !== "waiting" && c.s !== "open" && c.s !== "blocked");
 
 /** Icon for a blocker: the gear while its job is live, else its state (✍️ owner, ⛔ blocked, ⏰/📅 time-gated, 💤 idle). */
-export function blockerIcon(b: Blocker, c?: FmCard, now?: number, gate?: TimeGate): string {
+export function blockerIcon(b: Blocker, c?: McCard, now?: number, gate?: TimeGate): string {
   if (b.kind === "card") {
     if (c?.s === "running") return GEAR;
     // Card mq-needsyou-only-actionable (owner 2026-11-26): ✍️ only when the owner can press a live button now (the
@@ -334,7 +334,7 @@ export function blockerIcon(b: Blocker, c?: FmCard, now?: number, gate?: TimeGat
   return b.kind === "cap" ? "⏳" : GEAR; // a CI run or bot job that holds others works now; a full queue waits
 }
 /**
- * Owner 2026-11-14 (msg 1450000000826277888, card mq-blockers-rows): a 🚧 Blockers row has the Running-row shape:
+ * Owner 2026-11-14 (msg 1450000000830472192, card mq-blockers-rows): a 🚧 Blockers row has the Running-row shape:
  * icon (gear when live) + masked link to the blocking job (title cut to fit the line, src/mqrow.ts) · wait, then bullets "⛓️ [Blocks N](<blocks.html list>)" and "🔎 trace". Never the word "running".
  */
 /** A trailing "(status)" on a blocker name; the row shows the name without it. */
@@ -343,7 +343,7 @@ export function blockerRow(b: Blocker, now: number, ctx: RowCtx): string {
   const byId = new Map(ctx.cards.map((c) => [c.id, c]));
   const tabMatch = b.kind === "cap" ? /^cap:tabs:(.+)$/.exec(b.key) : null;
   const c = b.kind === "card" ? byId.get(b.key.replace(/^card:/, "")) : undefined;
-  const tabCard = tabMatch ? byId.get(`fm-tabcap-${tabMatch[1]!}`) : undefined;
+  const tabCard = tabMatch ? byId.get(`mc-tabcap-${tabMatch[1]!}`) : undefined;
   const m = b.name.match(STATUS_TAG);
   const label = linkLabel(c ? cardName(c, c.id) : m ? m[1]! : b.name);
   // Uniform link rule (owner 2026-12-09, card mq-links-uniform-and-stats-audit): itemRow links the title to `cardUrl`
@@ -351,7 +351,7 @@ export function blockerRow(b: Blocker, now: number, ctx: RowCtx): string {
   const link = (c && (ctx.jobUrl?.(c) || cardLink(c, ctx.dash)))
     || (tabCard && (ctx.jobUrl?.(tabCard) || cardLink(tabCard, ctx.dash)))
     || b.link;
-  // Card mq-blocked-missing-card-links: tab-cap blockers with a card (fm-tabcap-<ws>) also carry a dashboard card URL.
+  // Card mq-blocked-missing-card-links: tab-cap blockers with a card (mc-tabcap-<ws>) also carry a dashboard card URL.
   const cardHolder = c ?? tabCard;
   const linkCardUrl = (b.kind === "card" || Boolean(tabMatch)) && b.link && /[?&]item=/.test(b.link) && (!ctx.dash || b.link.startsWith(ctx.dash))
     ? b.link
@@ -380,7 +380,7 @@ const readJson = (file: string): unknown => {
   }
 };
 
-/** CI runs per running card from fm-overseer (overseer.json `cards[].ci` + ci-cache.json details). Stale -> []. */
+/** CI runs per running card from mc-overseer (overseer.json `cards[].ci` + ci-cache.json details). Stale -> []. */
 export function readCiWaits(overseerFile: string, cacheFile: string, now: number): CiWait[] {
   const o = readJson(overseerFile) as { generated?: number; cards?: { card?: string; ci?: Record<string, string> }[] } | null;
   if (!o || !Array.isArray(o.cards) || now - num(o.generated) > OVERSEER_STALE_MS) return [];
@@ -398,7 +398,7 @@ export function readCiWaits(overseerFile: string, cacheFile: string, now: number
   return out;
 }
 
-/** fm-spawn's stack queue (queued.jsonl, one JSON object per line). */
+/** mc-spawn's stack queue (queued.jsonl, one JSON object per line). */
 export function readSpawnQueue(file: string): SpawnEntry[] {
   let text = "";
   try {
@@ -416,7 +416,7 @@ export function readSpawnQueue(file: string): SpawnEntry[] {
   return out;
 }
 
-/** Stack caps like fm-spawn stack_caps(): vertex 3, then stack-caps.json (0/null removes a cap). */
+/** Stack caps like mc-spawn stack_caps(): vertex 3, then stack-caps.json (0/null removes a cap). */
 export function readCaps(file: string): Record<string, number> {
   const caps: Record<string, number> = { vertex: 3 };
   const d = readJson(file);
@@ -429,7 +429,7 @@ export function readCaps(file: string): Record<string, number> {
   return caps;
 }
 
-export type BlockerFiles = { overseerFile: string; ciCacheFile: string; spawnQueueFile: string; capsFile: string; /** Dashboard copy (mainblocker.json). */ outFile?: string; /** Run lookup (tests); default ghGlRunFetch. */ runFetch?: RunFetch; /** Queue verdict (tests); default fmSpawnDryRun. */ drainRun?: DrainRun };
+export type BlockerFiles = { overseerFile: string; ciCacheFile: string; spawnQueueFile: string; capsFile: string; /** Dashboard copy (mainblocker.json). */ outFile?: string; /** Run lookup (tests); default ghGlRunFetch. */ runFetch?: RunFetch; /** Queue verdict (tests); default mcSpawnDryRun. */ drainRun?: DrainRun };
 
 /**
  * Dashboard file: the same shown blockers, so the dashboard draws the same line. Written when it changed, and at
@@ -449,7 +449,7 @@ export function writeBlockersFile(file: string, shown: Blocker[], now: number): 
   lastWrite = now;
 }
 
-/** fm-overseer's run cache (ci-cache.json: "gh:<repo>:<id>" -> {status, created, url, at}); {} when missing. */
+/** mc-overseer's run cache (ci-cache.json: "gh:<repo>:<id>" -> {status, created, url, at}); {} when missing. */
 export function readCiCache(file: string): Record<string, RunInfo> {
   const d = readJson(file);
   return d && typeof d === "object" && !Array.isArray(d) ? (d as Record<string, RunInfo>) : {};
@@ -466,7 +466,7 @@ const FINAL = (s?: string) => !!s && !ACTIVE_RUN.has(s);
 
 /**
  * Live status of runs named in blocked receipts (card mq-main-blocker review: a receipt keeps "waiting on CI: run …"
- * after the run finished, so the board must not trust the text). fm-overseer only checks runs of RUNNING cards.
+ * after the run finished, so the board must not trust the text). mc-overseer only checks runs of RUNNING cards.
  * `get` is synchronous (the render path); `update` looks up missing or stale runs in the background.
  */
 export class RunStatus {
@@ -532,7 +532,7 @@ export const ghGlRunFetch: RunFetch = async (kind, repo, id) => {
   }
 };
 
-/** Parse `fm-spawn --drain-queue --dry-run` output (scripts/fm-spawn drain_queue messages). */
+/** Parse `mc-spawn --drain-queue --dry-run` output (scripts/mc-spawn drain_queue messages). */
 export function parseDrainDry(out: string): DrainVerdict {
   const v: DrainVerdict = { paused: /agent work is paused/.test(out), tabCapped: [], maxTabs: 30, willStart: [], claimWait: [] };
   for (const m of out.matchAll(/workspace (\S+) is over (\d+) tabs/g)) {
@@ -545,19 +545,19 @@ export function parseDrainDry(out: string): DrainVerdict {
       const i = start[1]!.lastIndexOf(" (stack ");
       v.willStart.push(i >= 0 ? start[1]!.slice(0, i) : start[1]!);
     }
-    const claim = /^fm-spawn --drain-queue: (.+?) waits: /.exec(line);
+    const claim = /^(?:fm|mc)-spawn --drain-queue: (.+?) waits: /.exec(line);
     if (claim) v.claimWait.push(claim[1]!);
   }
   return v;
 }
 
-/** fm-spawn's verdict is read again after this (it calls GitHub for its CI watch; fm-tick drains every minute). */
+/** mc-spawn's verdict is read again after this (it calls GitHub for its CI watch; mc-tick drains every minute). */
 export const DRAIN_EVERY_MS = 5 * 60_000;
 /** An older verdict is not used. */
 export const DRAIN_STALE_MS = 15 * 60_000;
 export type DrainRun = () => Promise<string | null>;
 
-/** Cached `fm-spawn --drain-queue --dry-run` verdict (writes nothing; it names why queued jobs wait). */
+/** Cached `mc-spawn --drain-queue --dry-run` verdict (writes nothing; it names why queued jobs wait). */
 export class DrainCheck {
   private v: { at: number; verdict: DrainVerdict } | null = null;
   private busy = false;
@@ -582,9 +582,9 @@ export class DrainCheck {
   }
 }
 
-/** Default DrainRun: `fm-spawn --drain-queue --dry-run` (90 s limit); null when it fails. */
-export const fmSpawnDryRun: DrainRun = async () => {
-  const p = Bun.spawn(["fm-spawn", "--drain-queue", "--dry-run"], { stdout: "pipe", stderr: "pipe" });
+/** Default DrainRun: `mc-spawn --drain-queue --dry-run` (90 s limit); null when it fails. */
+export const mcSpawnDryRun: DrainRun = async () => {
+  const p = Bun.spawn(["mc-spawn", "--drain-queue", "--dry-run"], { stdout: "pipe", stderr: "pipe" });
   const kill = setTimeout(() => p.kill(), 90_000);
   try {
     const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);

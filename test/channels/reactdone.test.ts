@@ -37,10 +37,10 @@ describe("markOwnerDone", () => {
       { id: "d", s: "waiting", q: link("100000000000000999") },
     ] }));
     const calls = join(dir, "calls");
-    const fm = join(dir, "fm");
-    writeFileSync(fm, `#!/bin/sh\necho "$FM_BY $*" >> ${calls}\n`);
-    chmodSync(fm, 0o755);
-    const ids = await markOwnerDone("100000000000000101", { file: items, fm, now: new Date(2026, 9, 23, 9, 5).getTime() });
+    const mc = join(dir, "mc");
+    writeFileSync(mc, `#!/bin/sh\necho "$MC_BY $*" >> ${calls}\n`);
+    chmodSync(mc, 0o755);
+    const ids = await markOwnerDone("100000000000000101", { file: items, mc, now: new Date(2026, 9, 23, 9, 5).getTime() });
     expect(ids).toEqual(["a", "b"]);
     expect(readFileSync(calls, "utf8").trim().split("\n")).toEqual([
       "owner:discord q a -",

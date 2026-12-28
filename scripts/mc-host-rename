@@ -1,0 +1,417 @@
+#!/usr/bin/env python3
+"""Rename the host part of the tracker: folders, settings and user units (card chief-internal-rename).
+
+  mc-host-rename folders [--dry-run]    move each folder to its new name; the old path becomes a link to it
+  mc-host-rename settings [--dry-run]   add the new keys beside the old keys (config.json, kit.env, git config)
+  mc-host-rename units [--dry-run] [--skip-missing]
+                                        write each unit under its new name, stop and disable the old one; refuses
+                                        when a program is missing, or leaves that service with --skip-missing
+  mc-host-rename undo-units <backup>    put the old units back
+  mc-host-rename who                    who still uses an old name: units, processes, open sandboxes, scripts
+
+Each step can run again: a finished part is skipped. A folder move is one renameat2(RENAME_EXCHANGE), so a process
+finds a folder at the old path at every moment, and a lock file stays one inode for both names."""
+
+import ctypes
+import glob
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import mc_rename  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+HOME = os.environ.get("MC_RENAME_HOME") or os.path.expanduser("~")
+UNIT_DIR = os.path.join(HOME, ".config/systemd/user")
+BACKUPS = os.path.join(HOME, ".local/state/mc-rename")
+IDS = mc_rename.load_ids(ROOT)
+# Folders by parent. Task and report folders of finished jobs are history and stay. The deploy cache of the dashboard is
+# not here: the host gate refuses a symlink in its path, and the next deploy makes the new folder.
+FOLDERS = {  # old-name-ok: the folders to move
+    ".local/state": "fm fm-spawn fm-tabwatch fm-stacks fm-tasks firstmate-tests fm-audit fm-gate-backups fm-jobs "  # old-name-ok: old folders
+                    "fm-needs-invariant fm-unblock fm-table-sample fm-watch firstmate firstmate-land "  # old-name-ok: old folders
+                    "tick-runner/fm-tick tick-runner/firstmate-refresh",  # old-name-ok: old folders
+    ".cache": "fm-isolate fm-jobguard fm-autoclear fm-prwatch fm-overseer fm-coord fm-orphanheal fm-boatguard "  # old-name-ok: old folders
+              "fm-prguard fm-stallheal firstmate-dashboard",  # old-name-ok: old folders
+    ".config": "fm-boat",  # old-name-ok: old folder
+    ".local/share": "fm-scripts fm-tasks fm-watch omp-discord-bot/fm-clean omp-discord-bot/sessions/firstmate",  # old-name-ok: old folders
+    "Documents/reports": "firstmate",  # old-name-ok: old folder
+    "Documents/reports/web": "firstmate firstmate-map",  # old-name-ok: old folders
+}
+FILES = (  # single files inside the moved folders, and of the bot
+    ".local/state/fm-stacks/firstmate.md", ".local/state/fm-spawn/firstmate-dashboard-deployed-sha",  # old-name-ok: old files
+    ".local/share/omp-discord-bot/firstmate-deliveries.jsonl",  # old-name-ok: old file
+)
+CONFIG_KEYS = {"firstmateChannelId": "chiefChannelId", "fmDir": "mcDir", "fmClean": "mcClean"}  # old-name-ok: map
+# Units of the trading engines stay as they are (out of scope); the old paths they use are links.
+SKIP_UNITS = re.compile(r"^(?:iwm-|nbis-|vertex-|omp-discord-bot\.service)")
+RENAME_EXCHANGE = 2
+AT_FDCWD = -100
+
+
+def say(text):
+    print(text, flush=True)
+
+
+def new(text):
+    return mc_rename.rewrite(text, IDS)
+
+
+def exchange(a, b):
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.renameat2(AT_FDCWD, os.fsencode(a), AT_FDCWD, os.fsencode(b), RENAME_EXCHANGE) != 0:
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err), a)
+
+
+def move_folder(old, now, dry):
+    """Move the real folder `old` to `now` (same parent) and leave the link old -> now. Returns what it did."""
+    text = os.path.basename(now)
+    if os.path.islink(old):
+        return "done" if os.readlink(old) == text and os.path.isdir(now) else f"REFUSED: {old} is another link"
+    if not os.path.isdir(old):
+        return "missing"
+    if os.path.islink(now):
+        if os.readlink(now) != text:
+            return f"REFUSED: {now} is another link"
+        # an earlier run stopped before the exchange: the self link is ours
+    elif os.path.isdir(now):
+        if os.listdir(now):
+            return f"REFUSED: both {old} and {now} hold files"
+        if not dry:
+            os.rmdir(now)
+    elif os.path.lexists(now):
+        return f"REFUSED: {now} is a file"
+    if dry:
+        return "would move"
+    if not os.path.islink(now):
+        os.symlink(text, now)
+    exchange(old, now)
+    return "moved"
+
+
+def folders(dry):
+    """Checks every folder first: when one is refused, none is moved."""
+    if not dry and folders(True):
+        return 1
+    bad = 0
+    for parent, names in FOLDERS.items():
+        for name in names.split():
+            old = os.path.join(HOME, parent, name)
+            now = os.path.join(os.path.dirname(old), new(os.path.basename(old)))
+            res = move_folder(old, now, dry)
+            bad += res.startswith("REFUSED")
+            if res != "missing":
+                say(f"{res}: {old} -> {os.path.basename(now)}")
+    for rel in FILES:
+        old = os.path.join(HOME, rel)
+        now = os.path.join(os.path.dirname(old), new(os.path.basename(old)))
+        if os.path.isfile(old) and not os.path.islink(old) and not os.path.lexists(now):
+            say(f"{'would move' if dry else 'moved'}: {old} -> {os.path.basename(now)}")
+            if not dry:
+                os.symlink(os.path.basename(now), now)
+                exchange(old, now)
+    return 1 if bad else 0
+
+
+def write_file(path, text, dry):
+    if dry:
+        return
+    st = os.stat(path)
+    shutil.copy2(path, f"{path}.before-mc-rename-{int(time.time())}")
+    tmp = f"{path}.tmp.{os.getpid()}"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.chmod(tmp, st.st_mode & 0o777)
+    os.replace(tmp, path)
+
+
+def write_new(path, text):
+    tmp = f"{path}.tmp.{os.getpid()}"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def settings(dry):
+    """New keys beside the old keys: a release from before the rename still reads the old ones."""
+    cfg = os.path.join(HOME, ".config/omp-discord/config.json")
+    if os.path.isfile(cfg):
+        with open(cfg, encoding="utf-8") as f:
+            d = json.load(f)
+        add = {now: d[old] for old, now in CONFIG_KEYS.items() if old in d and now not in d}
+        if isinstance(add.get("mcDir"), str):
+            add["mcDir"] = new(add["mcDir"])
+        if add:
+            write_file(cfg, json.dumps({**d, **add}, indent=2, ensure_ascii=False) + "\n", dry)
+        say(f"config.json: {'would add' if dry else 'added'} {sorted(add) or 'nothing'}")
+    env = os.path.join(HOME, ".config/omp-discord/kit.env")
+    if os.path.isfile(env):
+        with open(env, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        have = {l.split("=", 1)[0].strip() for l in lines if "=" in l}
+        add, out = [], []
+        for l in lines:  # the new line stands before the old one: the readers keep the first value of a setting
+            key = l.split("=", 1)[0].strip()
+            if "=" in l and not l.lstrip().startswith("#") and new(key) != key and new(key) not in have:
+                add.append(new(key))
+                out.append(new(re.sub(r"\bfirstmate-(?![a-z0-9])", "mc-", l)))  # old-name-ok: a unit name prefix
+            out.append(l)
+        if add:
+            write_file(env, "\n".join(out) + "\n", dry)
+        say(f"kit.env: {'would add' if dry else 'added'} {len(add)} keys")
+    for conf in glob.glob(os.path.join(HOME, "Github/*/*/.git/config")) + glob.glob(os.path.join(HOME, "Github/*/.git/config")):
+        for key in ("mergeBack", "liveCheckout"):
+            old = subprocess.run(["git", "config", "-f", conf, "--get", f"fm.{key}"], capture_output=True, text=True).stdout.strip()  # old-name-ok: old key
+            if not old or subprocess.run(["git", "config", "-f", conf, "--get", f"mc.{key}"], capture_output=True).returncode == 0:
+                continue
+            say(f"{conf}: mc.{key} = {old}")
+            if not dry:
+                subprocess.run(["git", "config", "-f", conf, f"mc.{key}", old], check=True)
+    return 0
+
+
+def systemctl(*args, check=True):
+    r = subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True)
+    if check and r.returncode:
+        raise RuntimeError(f"systemctl {' '.join(args)}: {r.stderr.strip()[:300]}")
+    return r.stdout.strip()
+
+
+def unit_files():
+    """Unit files and drop-ins with an old name in the name or the text. Backup copies are left alone."""
+    out = []
+    for path in sorted(glob.glob(os.path.join(UNIT_DIR, "*")) + glob.glob(os.path.join(UNIT_DIR, "*.d/*"))):
+        rel = os.path.relpath(path, UNIT_DIR)
+        if os.path.isdir(path) or os.path.islink(path) or not re.search(r"\.(?:service|timer|path|conf)$", rel):
+            continue
+        if SKIP_UNITS.match(rel) or re.search(r"\.(?:bak|before|pre)\b", rel):
+            continue
+        text = open(path, encoding="utf-8").read()
+        if new(rel) != rel or new(text) != text:
+            out.append((rel, new(rel), text, new(text)))
+    return out
+
+
+def wait_inactive(unit, limit=2700):  # a test run of the dashboard takes up to 20 min
+    end = time.time() + limit
+    while systemctl("show", unit, "-p", "ActiveState", "--value", check=False) in ("active", "activating", "deactivating", "reloading"):
+        if time.time() > end:
+            raise RuntimeError(f"{unit} still runs after {limit} s")
+        time.sleep(2)
+
+
+def missing_paths(text):
+    """Absolute paths that the program lines of a unit name and that do not exist."""
+    out = []
+    for line in text.splitlines():
+        m = re.match(r"\s*(ExecStart|ExecStartPre|ExecCondition|WorkingDirectory|EnvironmentFile)=[-@:+!]*(.*)", line)
+        for tok in m.group(2).split() if m else []:
+            path = tok.strip("\"'").replace("%h", HOME)
+            if path.startswith("/") and new(path) == path and re.search(r"(?<![A-Za-z0-9])(?:mc|chief)(?![A-Za-z0-9])", path) \
+                    and not path.endswith(".lock") and not os.path.exists(path):
+                out.append(path)
+    return out
+
+
+def service_of(trigger):
+    return re.sub(r"\.(?:timer|path)$", ".service", trigger)
+
+
+def units(dry, skip=False):
+    files = unit_files()
+    if not files:
+        say("units: nothing to do")
+        return 0
+    renamed = [r for r in files if r[0] != r[1] and "/" not in r[0]]
+    state = {rel: {"new": now, "enabled": systemctl("is-enabled", rel, check=False), "active": systemctl("is-active", rel, check=False)}
+             for rel, now, _t, _n in renamed}
+    # A run that stopped early left the first state: a trigger it stopped is not "inactive" by choice.
+    pending = os.path.join(BACKUPS, "units-pending.json")
+    first = {}
+    if os.path.exists(pending):
+        with open(pending) as f:
+            first = json.load(f)
+        state = {rel: first["state"].get(rel, st) for rel, st in state.items()}
+    for rel, st in state.items():
+        say(f"{rel} ({st['enabled']}, {st['active']}) -> {st['new']}")
+    say(f"{len(files) - len(renamed)} files keep their name and get new text")
+    gone = {now: p for _rel, now, _t, text in files if (p := missing_paths(text))}
+    for now, paths in gone.items():
+        say(f"{'left' if skip else 'REFUSED'}: {now} needs {', '.join(paths)}")
+    if skip:  # leave a service whose program is not there yet, with its triggers and drop-ins
+        left = {service_of(now.split(".d/")[0]) for now in gone}
+        files = [f for f in files if service_of(f[1].split(".d/")[0]) not in left]
+        state = {rel: st for rel, st in state.items() if service_of(st["new"]) not in left}
+    elif gone:
+        return 1
+    if dry:
+        return 0
+    back = first.get("backup") or os.path.join(BACKUPS, "units-" + time.strftime("%Y%m%d%H%M%S"))
+    for rel, _now, _text, _new in files:
+        os.makedirs(os.path.dirname(os.path.join(back, rel)), exist_ok=True)
+        if not os.path.exists(os.path.join(back, rel)):  # a resumed run keeps the first copy
+            shutil.copy2(os.path.join(UNIT_DIR, rel), os.path.join(back, rel))
+    made = first.get("made", [])
+    made += [now for rel, now, _t, _n in files if rel != now and now not in made and not os.path.exists(os.path.join(UNIT_DIR, now))]
+    saved = {"backup": back, "made": made, "state": {**first.get("state", {}), **state}}
+    for path in (os.path.join(back, "state.json"), pending):  # before the first unit is written: a stopped run can go on
+        write_new(path, json.dumps(saved, indent=1))
+    for rel, now, _text, text in files:  # all new files first, so a unit finds the units it names
+        dst = os.path.join(UNIT_DIR, now)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        if rel == now or now in made:
+            write_new(dst, text)
+        else:
+            say(f"kept: {now} exists (its installer wrote it)")
+    say(f"backup: {back}")
+    systemctl("daemon-reload")
+    groups = {}
+    for rel in state:
+        groups.setdefault(service_of(rel), []).append(rel)
+    for service, members in groups.items():
+        triggers = [r for r in members if r != service]
+        # Stop every trigger of the service, wait for its run, then start the new ones: never two runs at once.
+        running = [r for r in triggers if state[r]["active"] == "active"]
+        try:
+            for rel in running:
+                systemctl("stop", rel)
+            if triggers:
+                wait_inactive(service)
+            elif state[service]["active"] == "active":  # a long-running service
+                systemctl("stop", service)
+        except RuntimeError:
+            for rel in running:
+                systemctl("start", rel, check=False)
+            raise
+        for rel in members:
+            st = state[rel]
+            if st["enabled"] == "enabled":
+                systemctl("disable", rel)
+                systemctl("enable", st["new"])
+        for rel in running if triggers else members:
+            if state[rel]["active"] == "active":
+                systemctl("start", state[rel]["new"])
+        for rel in members:
+            os.unlink(os.path.join(UNIT_DIR, rel))
+    for rel, now, _text, _new in files:
+        old = os.path.join(UNIT_DIR, rel)
+        if rel != now and os.path.exists(old):  # drop-ins
+            os.unlink(old)
+        parent = os.path.dirname(old)
+        if parent != UNIT_DIR and os.path.isdir(parent) and not os.listdir(parent):
+            os.rmdir(parent)
+    systemctl("daemon-reload")
+    bad = [f"{st['new']}: was active, is {got}" for rel, st in state.items()
+           if st["active"] == "active" and (rel != service_of(rel) or len(groups[rel]) == 1)
+           and (got := systemctl("is-active", st["new"], check=False)) not in ("active", "activating")]
+    for b in bad:
+        say(f"NOT OK {b}")
+    if not bad:
+        os.unlink(pending)
+    say(f"units: {len(state)} renamed; undo with: mc-host-rename undo-units {back}")
+    return 1 if bad else 0
+
+
+def undo_units(back):
+    """One service at a time: when a run does not end, its new triggers start again and the rest is unchanged."""
+    with open(os.path.join(back, "state.json")) as f:
+        saved = json.load(f)
+    state, made = saved["state"], set(saved["made"])
+    for root, _dirs, names in os.walk(back):  # the old files first; nothing starts them yet
+        for n in names:
+            src = os.path.join(root, n)
+            rel = os.path.relpath(src, back)
+            if rel != "state.json":
+                os.makedirs(os.path.dirname(os.path.join(UNIT_DIR, rel)), exist_ok=True)
+                shutil.copy2(src, os.path.join(UNIT_DIR, rel))
+    systemctl("daemon-reload")
+    groups = {}
+    for rel in state:
+        groups.setdefault(service_of(rel), []).append(rel)
+    for service, members in groups.items():
+        if not any(os.path.exists(os.path.join(UNIT_DIR, state[r]["new"])) for r in members):
+            continue  # an earlier undo did this one
+        triggers = [r for r in members if r != service]
+        running = [r for r in triggers or members if state[r]["active"] == "active"]
+        for rel in running:
+            systemctl("stop", state[rel]["new"], check=False)
+        try:
+            if triggers:
+                wait_inactive(new(service))
+        except RuntimeError:
+            for rel in running:
+                systemctl("start", state[rel]["new"], check=False)
+            raise
+        for rel in members:
+            if state[rel]["enabled"] == "enabled":
+                systemctl("disable", state[rel]["new"], check=False)
+                systemctl("enable", rel)
+        for rel in running:
+            systemctl("start", rel)
+        for rel in members:
+            path = os.path.join(UNIT_DIR, state[rel]["new"])
+            if os.path.exists(path):
+                os.unlink(path)
+    for now in made:  # drop-ins
+        path = os.path.join(UNIT_DIR, now)
+        if os.path.exists(path):
+            os.unlink(path)
+        parent = os.path.dirname(path)
+        if parent != UNIT_DIR and os.path.isdir(parent) and not os.listdir(parent):
+            os.rmdir(parent)
+    systemctl("daemon-reload")
+    pending = os.path.join(BACKUPS, "units-pending.json")
+    if os.path.exists(pending):
+        os.unlink(pending)
+    say("old units are back")
+    return 0
+
+
+def who():
+    """Old names in units, in the command line or environment of processes, and in ~/.local/bin."""
+    old = re.compile(r"(?<![A-Za-z0-9])(?:fm[-_][a-z]|FM_[A-Z]|firstmate)|/fm(?![\w-])")  # old-name-ok: the search itself
+    n = 0
+    for path in sorted(glob.glob(os.path.join(UNIT_DIR, "*.*")) + glob.glob(os.path.join(HOME, ".local/bin/*"))):
+        if os.path.islink(path) or not os.path.isfile(path) or re.search(r"\.(?:bak|before|pre)", path):
+            continue
+        try:
+            hits = sum(1 for l in open(path, encoding="utf-8") if old.search(l) and new(l) != l)
+        except (OSError, UnicodeDecodeError):
+            continue
+        if hits:
+            n += 1
+            say(f"file {path}: {hits} lines")
+    for d in glob.glob("/proc/[0-9]*"):
+        try:
+            cmd = open(f"{d}/cmdline", "rb").read().decode(errors="replace").replace("\0", " ")
+            env = open(f"{d}/environ", "rb").read().decode(errors="replace").split("\0")
+        except OSError:
+            continue
+        keys = sorted({e.split("=", 1)[0] for e in env if new(e.split("=", 1)[0]) != e.split("=", 1)[0]})
+        if int(os.path.basename(d)) != os.getpid() and (keys or old.search(cmd.split(" -- ")[0][:300])):
+            n += 1
+            say(f"pid {os.path.basename(d)}: {cmd[:80]!r} env {keys[:4]}")
+    say(f"{n} users of an old name")
+    return 0
+
+
+def main():
+    args = [a for a in sys.argv[1:] if a not in ("--dry-run", "--skip-missing")]
+    dry = "--dry-run" in sys.argv
+    if args[:1] == ["undo-units"] and len(args) == 2:
+        return undo_units(args[1])
+    todo = {"folders": lambda: folders(dry), "settings": lambda: settings(dry), "units": lambda: units(dry, "--skip-missing" in sys.argv), "who": who}
+    if len(args) != 1 or args[0] not in todo:
+        print(__doc__)
+        return 2
+    return todo[args[0]]()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

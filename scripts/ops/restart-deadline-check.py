@@ -19,5 +19,5 @@ try:
     urllib.request.urlopen(req, timeout=15)
 except Exception as e:
     print("post failed:", e)
-subprocess.run([f"/home/owner/.local/bin/fm", "set", card, "partial", f"restart for {rev} gave up; needs a restart"])
+subprocess.run([f"/home/owner/.local/bin/mc", "set", card, "partial", f"restart for {rev} gave up; needs a restart"])
 print("alerted")

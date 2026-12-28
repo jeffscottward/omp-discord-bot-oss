@@ -54,14 +54,14 @@ Copy this file to `~/.omp/agent/AGENTS.md` (or your project root) and customize 
 - **PR lifecycle:** The job that opens a PR owns it until it is merged (or intentionally closed) and verified on target. Resolve merge conflicts and red CI immediately without silently stalling; never abandon an open PR.
 - **Visuals:** Attach dark-mode before/after screenshots or visual-art diagrams (not text-box grids) to PR descriptions and owner-facing plans. Label any mock data clearly with `MOCK`.
 
-## 6. Discord, FIRSTMATE, and Tracker (`fm`)
+## 6. Discord, Chief, and Tracker (`mc`)
 
-- The owner talks to one main channel (`#firstmate`). Quick questions are answered inline; multi-step jobs are spawned in isolated worktrees via `fm-spawn` with their own mirrored channel.
+- The owner talks to one main channel (`#chief`). Quick questions are answered inline; multi-step jobs are spawned in isolated worktrees via `mc-spawn` with their own mirrored channel.
 - Every task file must include `Flow: full|short` and an `## Acceptance check` section.
 - **Coordination:**
-  - Run `fm board --stack <stack>` before each major step.
-  - Post `fm status <card> "<one line>"` or `fm beat <card> "<note>"` every 10–15 minutes during long work.
-  - Claim shared PRs, branches, files, or services with `fm claim <card> <resource>` before editing.
+  - Run `mc board --stack <stack>` before each major step.
+  - Post `mc status <card> "<one line>"` or `mc beat <card> "<note>"` every 10–15 minutes during long work.
+  - Claim shared PRs, branches, files, or services with `mc claim <card> <resource>` before editing.
 - **Auto-hygiene:**
   - Auto-clear stale question links and owner actions immediately when already answered or auto-decided.
   - Auto-rescope stale setup checks instead of parking cards on outdated paths or tools.
@@ -69,7 +69,7 @@ Copy this file to `~/.omp/agent/AGENTS.md` (or your project root) and customize 
   - Cross-check quiet idle channels against the tracker (`items.json`) and linked GitHub/GitLab PRs before asking about cleanup.
 - **Receipts:** End every job with:
   ```bash
-  fm receipt <card> done|failed|blocked "<summary>" --verified live|tests --evidence <commit/file/URL> --decisions-none
+  mc receipt <card> done|failed|blocked "<summary>" --verified live|tests --evidence <commit/file/URL> --decisions-none
   ```
 - **Owner questions:** Post structured ```` ```ask ```` JSON blocks through the bot `/post` endpoint so they render as clickable buttons in the job's channel. Never ask open-ended numbered lists in prose.
 

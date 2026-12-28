@@ -25,13 +25,13 @@ export interface DecisionEntry {
   /** "owner": the gate kind and the words that hit it. */
   gate?: string;
   hit?: string;
-  /** Card gate-menu-auto-approve: this pick approved `card` (scripts/fm_gates.py gate_auto_approved reads it). */
+  /** Card gate-menu-auto-approve: this pick approved `card` (scripts/mc_gates.py gate_auto_approved reads it). */
   cardGate?: true;
   /** Normalised question (delegation repeat check). */
   key?: string;
   /** The 🤖 line with the Reverse button. */
   messageId?: string;
-  /** Other messages the auto answer used (the answer turn's anchor: a relay note or the FIRSTMATE source). */
+  /** Other messages the auto answer used (the answer turn's anchor: a relay note or the Chief source). */
   otherIds?: string[];
   reversedAt?: number;
 }
@@ -87,7 +87,7 @@ export class DecisionLog {
   addMessage(id: string, messageId: string): void {
     for (const e of this.forSet(id)) this.append({ ...e, otherIds: [...new Set([...(e.otherIds ?? []), messageId])] });
   }
-  /** True when this message id belongs to an auto-decision (kit/bin/fm --owner-answer refuses those). */
+  /** True when this message id belongs to an auto-decision (kit/bin/mc --owner-answer refuses those). */
   isDecisionMessage(messageId: string): boolean {
     return this.all().some((e) => e.kind !== "owner" && (e.messageId === messageId || e.otherIds?.includes(messageId)));
   }

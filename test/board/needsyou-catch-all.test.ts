@@ -10,22 +10,22 @@ import { extractAsk } from "../../src/ask/ask.ts";
 import { closeRefusal } from "../../src/ask/closeguard.ts";
 import { ASK_AGAIN, expiredQuestion, PostLimiter, stepQuestion } from "../../src/ask/stepmenu.ts";
 import { cardRows, needsRows } from "../../src/board/masterqueue-render.ts";
-import { answeredAtByMenu, type ChanInfo, finishedSteps, type FmItem, loadOpenMenus, NeedsYouBoard, needsYouEntries, openCardStep, openMenuMsgIds, type OwnerStep, publishedRows, setOwnerStepSource } from "../../src/board/needsyou.ts";
+import { answeredAtByMenu, type ChanInfo, finishedSteps, type McItem, loadOpenMenus, NeedsYouBoard, needsYouEntries, openCardStep, openMenuMsgIds, type OwnerStep, publishedRows, setOwnerStepSource } from "../../src/board/needsyou.ts";
 import { LOCKS_CMD, ownerStepRows, parseLocks, type SignInLock, SignInWatch } from "../../src/board/ownersteps.ts";
 import { OwnerQuestions, type OwnerQuestionDeps } from "../../src/main/owner-questions.ts";
 
-const G = "9", FM = "100", JOB = "200", DASH = "https://dash/";
+const G = "9", MC = "100", JOB = "200", DASH = "https://dash/";
 const MIN = 60_000, DAY = 24 * 3600_000;
 const url = (ch: string, id: string) => `https://discord.com/channels/${G}/${ch}/${id}`;
 const Q = (id: string, question: string, options = ["Yes", "No"]): AskQuestion => ({ id, question, options, multi: false });
 const live: ChanInfo = { name: "job", archived: false, trading: false };
 
-function world(o: { chans?: Record<string, ChanInfo>; items?: FmItem[]; steps?: () => OwnerStep[]; t0?: number } = {}) {
+function world(o: { chans?: Record<string, ChanInfo>; items?: McItem[]; steps?: () => OwnerStep[]; t0?: number } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "ny-all-"));
   const w = {
     dir, now: o.t0 ?? 1_000 * DAY, items: o.items ?? [], sent: [] as { ch: string; q: string }[], links: [] as [string, string][], stripped: [] as string[], fail: 0, n: 1000,
     asks: new AskStore(dir, o.t0 ?? 1_000 * DAY),
-    chans: { [FM]: live, [JOB]: live, ...o.chans } as Record<string, ChanInfo>,
+    chans: { [MC]: live, [JOB]: live, ...o.chans } as Record<string, ChanInfo>,
     steps: o.steps ?? (() => []),
     resolved: (): Record<string, number> => ({}),
     async rows() {
@@ -50,7 +50,7 @@ function world(o: { chans?: Record<string, ChanInfo>; items?: FmItem[]; steps?: 
     },
   };
   const deps: OwnerQuestionDeps = {
-    asks: w.asks, guildId: G, firstmateId: FM, authDropsId: "300", tradingId: "500", fmDir: dir, stateDir: dir,
+    asks: w.asks, guildId: G, chiefId: MC, authDropsId: "300", tradingId: "500", mcDir: dir, stateDir: dir,
     items: () => w.items,
     chanInfo: async (id) => w.chans[id] ?? null,
     cardChannel: (c) => (c === "nochan" ? null : JOB),
@@ -62,7 +62,7 @@ function world(o: { chans?: Record<string, ChanInfo>; items?: FmItem[]; steps?: 
     answers: async (text) => text === "yes",
     voiceSet: () => undefined,
     hosts: [], say: async () => null, edit: async () => {}, changed: () => {}, closed: () => {}, messageGone: async (_ch, id) => id === "gone",
-    jobChannel: (id) => id === FM || id === JOB, chatOnly: (id) => id === "local", log: () => {}, now: () => w.now,
+    jobChannel: (id) => id === MC || id === JOB, chatOnly: (id) => id === "local", log: () => {}, now: () => w.now,
   };
   const oq = new OwnerQuestions(deps);
   w.resolved = () => oq.resolved();
@@ -87,9 +87,9 @@ describe("one row per source until it is answered", () => {
     expect(await w.rows()).toMatchObject([{ key: "card:dom" }]);
   });
   test("a blocked card with a step and no blocker shows; waiting on the outside, queued, an agent step or a future until it does not", () => {
-    const c = (o: Partial<FmItem>): FmItem => ({ id: "x", s: "blocked", action: "Log in", ...o });
+    const c = (o: Partial<McItem>): McItem => ({ id: "x", s: "blocked", action: "Log in", ...o });
     expect(openCardStep(c({}))).toBe(true);
-    expect([{ blockedBy: "ext:gitlab" }, { ext: "gitlab" }, { queued: 1 }, { n: "🧾 Receipt blocked (x): Needs FIRSTMATE: start it" }, { s: "partial" }, { action: "Answer the open question menu (link)" }].map((o) => openCardStep(c(o)))).toEqual([false, false, false, false, false, false]);
+    expect([{ blockedBy: "ext:gitlab" }, { ext: "gitlab" }, { queued: 1 }, { n: "🧾 Receipt blocked (x): Needs Chief: start it" }, { s: "partial" }, { action: "Answer the open question menu (link)" }].map((o) => openCardStep(c(o)))).toEqual([false, false, false, false, false, false]);
     expect(needsYouEntries([{ id: "u", s: "waiting", action: "Log in", until: "2999-01-01T00:00:00Z" }], [])).toEqual([]);
   });
   test("old menu without a card: still a row after 30 days and a restart", async () => {
@@ -112,9 +112,9 @@ describe("one row per source until it is answered", () => {
   });
   test("plain-text question in an answer", async () => {
     const { w, oq } = world();
-    const { questions } = extractAsk(oq.runAnswer([FM, null], "The build is ready.\n\nWhat should the new channel be called?"));
+    const { questions } = extractAsk(oq.runAnswer([MC, null], "The build is ready.\n\nWhat should the new channel be called?"));
     expect(questions).toHaveLength(1);
-    const m = w.menu(FM, questions![0]!);
+    const m = w.menu(MC, questions![0]!);
     expect((await w.rows()).map((r) => r.kind)).toEqual(["menu"]);
     w.asks.markAnswered([m.id], "reply", w.now, "ops");
     expect(await w.rows()).toEqual([]);
@@ -246,6 +246,31 @@ describe("close guard (POST /asks/close)", () => {
     expect(closeRefusal(mk("Which plan?"), "asked-again", [mk("Which plan?", { setId: "n", createdAt: 5, channelId: "else" })], facts)).not.toBeNull();
     expect(closeRefusal(mk("Which plan?"), "asked-again", [mk("Which plan?", { setId: "n", createdAt: 5, messageIds: {} })], facts)).not.toBeNull();
   });
+  test("card ask-menu-stands-for-cards: a replaced menu hands its cards to a menu without a card", async () => {
+    const { w, oq } = world();
+    const q = Q("a", "Should I merge the branch now?");
+    const b = w.menu(JOB, q, "card-b");
+    w.now += 1000;
+    const x = w.menu(JOB, q);
+    w.now += 1000;
+    const a = w.menu(JOB, q, "card-a");
+    // In one call: card-b goes to x, so x no longer closes in favor of card-a's menu.
+    const r = await oq.closable([x.setId, b.setId], "asked-again");
+    expect([r.close, r.refused.map((y) => y.setId)]).toEqual([[b.setId], [x.setId]]);
+    w.asks.close(r.close);
+    w.asks.answer(AskStore.customId(a.setId, 0), ["0"], w.now);
+    expect(w.asks.answerRepeats(a.setId, w.now).closed).toEqual([]);
+    expect(w.asks.openSets().map((s) => [s.setId, s.standsFor])).toEqual([[x.setId, { a: ["card-b"] }]]);
+  });
+  test("card ask-menu-stands-for-cards: a destroyed card closes a menu only when no live card waits on it", async () => {
+    const { w, oq } = world();
+    const x = w.menu(JOB, Q("a", "Should I merge the branch now?"));
+    w.asks.standFor(x.setId, "a", ["card-a", "card-b"]);
+    writeFileSync(join(w.dir, "destroyed.jsonl"), `${JSON.stringify({ id: "card-a" })}\n`);
+    expect((await oq.closable([x.setId], "card card-a destroyed")).close).toEqual([]);
+    writeFileSync(join(w.dir, "destroyed.jsonl"), `${JSON.stringify({ id: "card-a" })}\n${JSON.stringify({ id: "card-b" })}\n`);
+    expect((await oq.closable([x.setId], "card card-a destroyed")).close).toEqual([x.setId]);
+  });
   test("answeredBy: only an owner message that answers the question; the answer is recorded", async () => {
     const { w, oq } = world();
     const m = w.menu(JOB, Q("a", "Deploy?"));
@@ -294,6 +319,47 @@ describe("plain-text questions", () => {
     const basic = w.menu(JOB, extractAsk(withOwnerMenu("What should the new channel be called?").text).questions![0]!);
     expect(oq.basicMenusReplaced(JOB, [Q("name", "What should the new channel be called?", ["ops", "alerts"])])).toEqual([basic.setId]);
     expect(oq.basicMenusReplaced(JOB, [Q("db", "Delete the old database?")])).toEqual([]);
+  });
+  test("a basic menu that also waits for another card is not replaced (card ask-menu-stands-for-cards)", () => {
+    const { w, oq } = world();
+    const basic = w.menu(JOB, extractAsk(withOwnerMenu("What should the new channel be called?").text).questions![0]!);
+    const better = [Q("name", "What should the new channel be called?", ["ops", "alerts"])];
+    w.asks.standFor(basic.setId, w.asks.openSets(JOB)[0]!.questions[0]!.id, ["card-b"]);
+    expect(oq.basicMenusReplaced(JOB, better, "card-a")).toEqual([]);
+    expect(oq.basicMenusReplaced(JOB, better)).toEqual([]);
+    expect(oq.basicMenusReplaced(JOB, better, "card-b")).toEqual([basic.setId]);
+  });
+  test("a basic menu of another card is not replaced; the same or an unknown card still replaces it", () => {
+    const { w, oq } = world();
+    const basic = w.menu(JOB, extractAsk(withOwnerMenu("What should the new channel be called?").text).questions![0]!, "card-b");
+    const better = [Q("name", "What should the new channel be called?", ["ops", "alerts"])];
+    expect(oq.basicMenusReplaced(JOB, better, "card-a")).toEqual([]);
+    expect(oq.basicMenusReplaced(JOB, better, "card-b")).toEqual([basic.setId]);
+    expect(oq.basicMenusReplaced(JOB, better)).toEqual([basic.setId]);
+  });
+  test("/asks/close: two menus of the same millisecond do not close each other", async () => {
+    const { w, oq } = world();
+    const a = w.menu(JOB, Q("a", "Ship the new build?")), b = w.menu(JOB, Q("b", "Ship the new build?"));
+    const r = await oq.closable([a.setId, b.setId], "asked-again");
+    expect(r.close).toHaveLength(1);
+    expect(r.refused).toHaveLength(1);
+  });
+  test("a card folded into a menu during the channel lookups keeps the menu open", async () => {
+    const { w } = world();
+    const items: McItem[] = [{ id: "card-a", s: "partial" }];
+    const q = (id: string) => Q(id, "Should I merge the release branch now?", ["Merge the release branch", "Wait for the next build"]);
+    const x = w.menu(JOB, q("x"));
+    w.now += MIN;
+    const a = w.menu(JOB, q("a"), "card-a");
+    w.now += MIN;
+    w.asks.answer(AskStore.customId(a.setId, 0), ["0"], w.now);
+    const load = async (chanInfo: () => Promise<ChanInfo>) => {
+      const found = { answered: new Set<string>(), unreachable: new Set<string>() };
+      await loadOpenMenus({ asksFile: join(w.dir, "asks.json"), guildId: G, chanInfo }, items, found, w.now);
+      return [...found.answered];
+    };
+    expect(await load(async () => live)).toEqual([x.setId]);
+    expect(await load(async () => { w.asks.standFor(x.setId, "x", ["card-b"]); return live; })).toEqual([]);
   });
 });
 
@@ -416,7 +482,7 @@ describe("fresh-context review, round 1", () => {
     oq.stepDone("77");
     expect(await w.rows()).toEqual([]);
     oq.remember(finishedSteps(w.items)); // what the audit does
-    w.items[0]!.cts = w.now + 1; // fm-autoclear R7 adds a note
+    w.items[0]!.cts = w.now + 1; // mc-autoclear R7 adds a note
     expect(await w.rows()).toEqual([]);
     w.items[0]!.action = "Tap Approve for the second restart";
     expect(await w.rows()).toHaveLength(1);
@@ -464,7 +530,7 @@ describe("fresh-context review, round 1", () => {
     const q = () => extractAsk(withOwnerMenu("Should I go ahead?").text).questions![0]!;
     const a = w.menu(JOB, q());
     w.now += 1;
-    const b = w.menu(FM, q());
+    const b = w.menu(MC, q());
     w.asks.sweepRepeats(w.now);
     w.asks.markAnswered([a.id], "pick", w.now, "✅ Yes");
     w.asks.closeCopies(a.setId, w.now);
@@ -476,7 +542,7 @@ describe("fresh-context review, round 1", () => {
   test("real steps that mention a message or a menu are steps", () => {
     for (const action of ["Read the error message and decide whether to roll back", "Answer the supplier's message about the invoice", "Answer the PR #12 question: merge, close or keep open"])
       expect(openCardStep({ id: "x", s: "waiting", action })).toBe(true);
-    for (const action of ["Answer the open question menu (link)", "Read the linked message and reply in Discord", "Answer the decision menu in FIRSTMATE", "Answer the Discord owner-gate menu for risk-settings"])
+    for (const action of ["Answer the open question menu (link)", "Read the linked message and reply in Discord", "Answer the decision menu in Chief", "Answer the Discord owner-gate menu for risk-settings"])
       expect(openCardStep({ id: "x", s: "waiting", action })).toBe(false);
   });
   test("an old menu answered today stays answered for 7 days, not expired", () => {
@@ -491,7 +557,7 @@ describe("fresh-context review, round 1", () => {
     const { w, oq } = world();
     const m = w.menu(JOB, extractAsk(withOwnerMenu("What should the new channel be called?").text).questions![0]!);
     expect(oq.alreadyAsked(JOB, "What should the new channel be called?")).toBe(true);
-    expect(oq.alreadyAsked(FM, "What should the new channel be called?")).toBe(false);
+    expect(oq.alreadyAsked(MC, "What should the new channel be called?")).toBe(false);
     w.asks.markAnswered([m.id], "reply", w.now, "ops");
     expect(oq.alreadyAsked(JOB, "What should the new channel be called?")).toBe(true);
     const { w: w2, oq: oq2 } = world();
@@ -506,14 +572,14 @@ describe("fresh-context review, round 1", () => {
     oq.stepDone("8002");
     const step = w.menu(JOB, stepQuestion({ id: "c13", action: "Send it" }));
     w.asks.markAnswered([step.id], "pick", w.now, "Done");
-    const base = [{}, { q: url(JOB, m.id) }, { q: url(JOB, m.id), cts: w.now + 5 }, { q: url(JOB, back.id) }, { q: url(JOB, "8002") }, { s: "blocked", blockedBy: "y" }, { s: "blocked", blockedBy: ["ext:gitlab"] }, { s: "blocked", ext: "x" }, { s: "partial" }, { queued: 1 }, { action: "Answer the open question menu (link)" }, { action: "Read the error message and decide" }, { n: "🧾 Receipt blocked (x): Needs FIRSTMATE: go" }, { action: "Send it", cts: 9 }];
-    const cards = base.map((o, i): FmItem => ({ id: `c${i}`, s: "waiting", action: "Pay the invoice", cts: 1, ...o }));
+    const base = [{}, { q: url(JOB, m.id) }, { q: url(JOB, m.id), cts: w.now + 5 }, { q: url(JOB, back.id) }, { q: url(JOB, "8002") }, { s: "blocked", blockedBy: "y" }, { s: "blocked", blockedBy: ["ext:gitlab"] }, { s: "blocked", ext: "x" }, { s: "partial" }, { queued: 1 }, { action: "Answer the open question menu (link)" }, { action: "Read the error message and decide" }, { n: "🧾 Receipt blocked (x): Needs Chief: go" }, { action: "Send it", cts: 9 }];
+    const cards = base.map((o, i): McItem => ({ id: `c${i}`, s: "waiting", action: "Pay the invoice", cts: 1, ...o }));
     w.items = cards;
     await w.rows();
     writeFileSync(join(w.dir, "items.json"), JSON.stringify({ items: cards }));
     const ch = { send: async () => ({}), messages: { fetch: async () => new Map() } };
     await new NeedsYouBoard({ getChannel: async () => ch as never, botId: () => "bot", itemsFile: join(w.dir, "items.json"), stateFile: join(w.dir, "s.json"), dash: DASH, log: () => {}, now: () => w.now + 10, alerts: false, alertsOnly: true, asksFile: join(w.dir, "asks.json"), chanInfo: async () => live, guildId: G }).refresh();
-    const r = Bun.spawnSync(["python3", "-B", "-c", `import json,sys; sys.path.insert(0, ${JSON.stringify(join(import.meta.dir, "../../kit/bin"))}); import fm_steps; print(json.dumps([fm_steps.open_card_step(c) for c in json.load(open(${JSON.stringify(join(w.dir, "items.json"))}))["items"]]))`], { env: { ...process.env, FM_BOT_STATE_DIR: w.dir } });
+    const r = Bun.spawnSync(["python3", "-B", "-c", `import json,sys; sys.path.insert(0, ${JSON.stringify(join(import.meta.dir, "../../kit/bin"))}); import mc_steps; print(json.dumps([mc_steps.open_card_step(c) for c in json.load(open(${JSON.stringify(join(w.dir, "items.json"))}))["items"]]))`], { env: { ...process.env, MC_BOT_STATE_DIR: w.dir } });
     const want = [true, false, true, true, false, true, false, false, false, false, false, true, false, false];
     expect(cards.map((x) => openCardStep(x))).toEqual(want);
     expect(JSON.parse(r.stdout.toString())).toEqual(want);
@@ -547,11 +613,11 @@ describe("fresh-context review, round 2", () => {
     const m = w.menu(JOB, extractAsk(withOwnerMenu(text).text).questions![0]!);
     w.asks.answer(AskStore.customId(m.setId, 0), ["other"], w.now, "what do you mean?");
     expect(oq.alreadyAsked(JOB, text)).toBe(false);
-    const n = w.menu(FM, extractAsk(withOwnerMenu(text).text).questions![0]!);
+    const n = w.menu(MC, extractAsk(withOwnerMenu(text).text).questions![0]!);
     w.asks.markAnswered([n.id], "reply", w.now, "ops");
-    expect(oq.alreadyAsked(FM, text)).toBe(true);
+    expect(oq.alreadyAsked(MC, text)).toBe(true);
     w.now += 3 * DAY;
-    expect(oq.alreadyAsked(FM, text)).toBe(false);
+    expect(oq.alreadyAsked(MC, text)).toBe(false);
   });
   test("an old Yes never answers the same plain question days later", () => {
     const { w } = world();
@@ -567,16 +633,16 @@ describe("fresh-context review, round 2", () => {
     expect(w.asks.openSets().filter((s) => !s.answered).map((s) => s.setId)).toEqual([b.setId]);
   });
   test("a chained blocked card with its own step stays in the Blocked section of the Master queue", async () => {
-    const items = [{ id: "dep", t: "Dep", s: "running", job: "wB:p1", cts: 1 }, { id: "x", t: "X", s: "blocked", blockedBy: ["dep"], action: "Pay the invoice", cts: 1 }] as FmItem[];
+    const items = [{ id: "dep", t: "Dep", s: "running", job: "wB:p1", cts: 1 }, { id: "x", t: "X", s: "blocked", blockedBy: ["dep"], action: "Pay the invoice", cts: 1 }] as McItem[];
     const needs = new Set(needsRows(items as never, 10, DASH, []).map((r) => r.key.slice(5)));
     expect(needs.has("x")).toBe(false);
     expect(cardRows(items as never, new Map(), 10, DASH, undefined, new Map(), undefined, needs).find((r) => r.key === "card:x")?.state).toBe("blocked");
   });
   test("another card's menu with the same words is no replacement", () => {
-    const mk = (setId: string, card: string, createdAt: number) => ({ setId, card, channelId: FM, questions: [Q("a", "Should I go ahead?")], answers: {}, createdAt, messageIds: { "0": "1" } }) as never;
+    const mk = (setId: string, card: string, createdAt: number) => ({ setId, card, channelId: MC, questions: [Q("a", "Should I go ahead?")], answers: {}, createdAt, messageIds: { "0": "1" } }) as never;
     expect(closeRefusal(mk("a", "A", 0), "asked-again", [mk("b", "B", 1)], { now: 0, cardDestroyed: () => false, ownerAnswered: () => false })).not.toBeNull();
   });
-  test("a trading card's menu in a neutral channel never moves to FIRSTMATE; a failed lookup moves nothing", async () => {
+  test("a trading card's menu in a neutral channel never moves to Chief; a failed lookup moves nothing", async () => {
     const { w, oq } = world({ chans: { "401": { name: "", archived: false, trading: false, gone: true }, "402": null }, items: [{ id: "nochan", t: "T", area: "trading", s: "running" }] });
     const a = w.menu("401", Q("a", "Sell 500 NVDA at 182.50?"), "nochan");
     w.asks.setTrading(a.setId, false);
@@ -626,7 +692,7 @@ describe("fresh-context review, round 2", () => {
     w.now += MIN;
     Object.assign(w.items[0]!, { cts: w.now, q: "" });
     expect(await audit()).toBe(0);
-    Object.assign(w.items[0]!, { cts: w.now, actionAt: w.now }); // fm set c waiting --action "Unlock the phone"
+    Object.assign(w.items[0]!, { cts: w.now, actionAt: w.now }); // mc set c waiting --action "Unlock the phone"
     expect(await audit()).toBe(1);
     w.now += MIN;
     w.items[0]!.q = url(JOB, "8801"); // the second request, done too

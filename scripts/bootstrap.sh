@@ -130,7 +130,7 @@ for u in "$REPO"/systemd/*.service "$REPO"/systemd/*.timer; do
   if [ "$DRY" = 1 ]; then say "  [dry-run] install $dest"; else printf '%s\n' "$rendered" > "$dest"; say "  installed $name"; fi
 done
 
-step "5. Kit: Chief dashboard, fm tools, timers (kit/install.sh)"
+step "5. Kit: Chief dashboard, mc tools, timers (kit/install.sh)"
 if [ "$DRY" = 1 ]; then run_kit=(bash "$REPO/kit/install.sh" --dry-run); else run_kit=(bash "$REPO/kit/install.sh"); fi
 OMP_KIT_ENV="$CFG/kit.env" "${run_kit[@]}"
 

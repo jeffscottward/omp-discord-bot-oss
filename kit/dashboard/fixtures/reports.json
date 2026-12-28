@@ -2,8 +2,8 @@
  "generated": "2026-10-19T13:00:00+00:00",
  "reports": [
   {
-   "path": "firstmate/deeplink-contract.md",
-   "group": "firstmate",
+   "path": "chief/deeplink-contract.md",
+   "group": "chief",
    "kind": "md",
    "name": "deeplink-contract.md",
    "title": "Chief deep-link contract",

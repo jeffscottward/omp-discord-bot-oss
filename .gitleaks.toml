@@ -1,4 +1,6 @@
 # gitleaks config: default rules plus verified allowlist for synthetic tokens in redaction/fixture tests.
+# scripts/oss-sync.py exports this file; the public copy is not edited by hand. When a listed test file is renamed, keep
+# the old name too: gitleaks also reads the public git history.
 [extend]
 useDefault = true
 
@@ -12,7 +14,6 @@ paths = [
   '''test/jobs/jobinspect\.test\.ts''',
   '''test/security/secretdrop\.test\.ts''',
   '''test/security/hardening\.test\.ts''',
-  '''test/security/redact\.test\.ts''',
   '''test/channels/ux-weekly-audit\.test\.ts''',
   '''test/ops/pfeed-units\.test\.ts''',
   '''test/ops/aar-queue\.test\.ts''',
@@ -21,9 +22,9 @@ paths = [
   '''test/core/runtime-modules\.test\.ts''',
   '''test/core/core-observability-effect\.test\.ts''',
   '''test/mirror/queue-mirror-ask-fixes\.test\.ts''',
-  '''scripts/fm_audit_jev_test\.py''',
-  '''scripts/test_fm_boat_gitlab\.py''',
-  '''scripts/test_fm_boat\.py''',
-  '''scripts/test_fm_missing_repo\.py''',
-  '''scripts/test_fm_review_gitlab\.py''',
+  '''scripts/(?:fm|mc)_audit_jev_test\.py''',  # old-name-ok: gitleaks also reads the public history
+  '''scripts/test_(?:fm|mc)_boat_gitlab\.py''',  # old-name-ok: gitleaks also reads the public history
+  '''scripts/test_(?:fm|mc)_boat\.py''',  # old-name-ok: gitleaks also reads the public history
+  '''scripts/test_(?:fm|mc)_missing_repo\.py''',  # old-name-ok: gitleaks also reads the public history
+  '''scripts/test_(?:fm|mc)_review_gitlab\.py''',  # old-name-ok: gitleaks also reads the public history
 ]

@@ -116,7 +116,7 @@
    ]
   },
   {
-   "unit": "firstmate-index.service",
+   "unit": "mc-index.service",
    "host": "local",
    "group": "Maintenance",
    "desc": "Chief dashboard index",
@@ -129,14 +129,14 @@
    "lastExit": null,
    "exitStatus": "0",
    "since": "2026-10-19T13:00:00+00:00",
-   "timer": "firstmate-index.timer",
+   "timer": "mc-index.timer",
    "timerEnabled": "enabled",
    "next": "2026-10-19T14:00:00+00:00",
-   "logs": "journalctl --user -u firstmate-index",
+   "logs": "journalctl --user -u mc-index",
    "link": null
   },
   {
-   "unit": "fm-autoclear.service",
+   "unit": "mc-autoclear.service",
    "host": "local",
    "group": "Maintenance",
    "desc": "Chief tracker auto-clear",
@@ -149,10 +149,10 @@
    "lastExit": null,
    "exitStatus": "0",
    "since": "2026-10-19T13:00:00+00:00",
-   "timer": "fm-autoclear.timer",
+   "timer": "mc-autoclear.timer",
    "timerEnabled": "enabled",
    "next": "2026-10-19T14:00:00+00:00",
-   "logs": "journalctl --user -u fm-autoclear",
+   "logs": "journalctl --user -u mc-autoclear",
    "link": null
   },
   {

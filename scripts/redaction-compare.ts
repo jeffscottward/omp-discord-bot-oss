@@ -43,14 +43,14 @@ async function filters(root: string): Promise<Record<string, Filter>> {
   };
 }
 
-/** `clean` of kit/bin/fm-needs-ntfy for all texts in one process. */
+/** `clean` of kit/bin/mc-needs-ntfy for all texts in one process. */
 function pythonClean(root: string, texts: string[]): string[] {
   const code = `
 import importlib.machinery, importlib.util, json, sys
 l = importlib.machinery.SourceFileLoader("fnn", sys.argv[1])
 m = importlib.util.module_from_spec(importlib.util.spec_from_loader("fnn", l)); l.exec_module(m)
 print(json.dumps([m.clean(s) for s in json.loads(sys.stdin.read())]))`;
-  const p = Bun.spawnSync(["python3", "-B", "-c", code, join(root, "kit/bin/fm-needs-ntfy")], { stdin: Buffer.from(JSON.stringify(texts)) });
+  const p = Bun.spawnSync(["python3", "-B", "-c", code, join(root, "kit/bin/mc-needs-ntfy")], { stdin: Buffer.from(JSON.stringify(texts)) });
   if (p.exitCode !== 0) throw new Error(p.stderr.toString());
   return JSON.parse(p.stdout.toString());
 }
@@ -116,7 +116,7 @@ const compare = (name: string, text: string, was: string, is: string) => {
 };
 for (const text of texts) for (const name in head) compare(name, text, base[name]!(text), head[name]!(text));
 const [was, is] = [pythonClean(resolve(baseDir), texts), pythonClean(ROOT, texts)];
-texts.forEach((text, i) => compare("fm-needs-ntfy", text, was[i]!, is[i]!));
+texts.forEach((text, i) => compare("mc-needs-ntfy", text, was[i]!, is[i]!));
 
 const total = Object.values(leaks).reduce((n, l) => n + l.length, 0);
 console.log(`${texts.length} texts, ${Object.keys(head).length + 1} filters: ${total} show a secret that the base hides`);

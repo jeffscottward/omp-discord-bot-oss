@@ -22,7 +22,7 @@ test("state chart: keyword message → dispatch to its stack → queued → runn
   expect(a.getSnapshot().context.outcome).toBe("done");
 });
 
-test("state chart: ambiguous message → judge (confident) or fallback to FIRSTMATE; answers stay with FIRSTMATE", async () => {
+test("state chart: ambiguous message → judge (confident) or fallback to Chief; answers stay with Chief", async () => {
   const j = createActor(withJudge({ stack: "personal", confidence: 0.9 }), { input: {} }).start();
   j.send({ type: "OWNER_MESSAGE", text: "book a table for saturday" });
   await waitFor(j, (s) => s.matches("queued"));
@@ -31,11 +31,11 @@ test("state chart: ambiguous message → judge (confident) or fallback to FIRSTM
   const low = createActor(withJudge({ stack: "personal", confidence: 0.3 }), { input: {} }).start();
   low.send({ type: "OWNER_MESSAGE", text: "hmm" });
   await waitFor(low, (s) => s.matches("queued"));
-  expect(low.getSnapshot().context.decision).toMatchObject({ stack: "firstmate", by: "fallback" });
+  expect(low.getSnapshot().context.decision).toMatchObject({ stack: "chief", by: "fallback" });
 
   const ans = createActor(withJudge(null), { input: {} }).start();
   ans.send({ type: "OWNER_MESSAGE", text: "option 2", answering: true });
-  expect(ans.getSnapshot().context.decision?.stack).toBe("firstmate");
+  expect(ans.getSnapshot().context.decision?.stack).toBe("chief");
   ans.send({ type: "CANCEL" });
   expect(ans.getSnapshot().value).toBe("stopped");
 });
@@ -79,13 +79,13 @@ test("driveLiveRouter drives the live canonical routerMachine with real rules, j
     judge: async () => ({ stack: "personal", confidence: 0.2 }),
   });
   expect(fallback.finalState).toBe("dispatched");
-  expect(fallback.dispatchTarget).toBe("firstmateGeneral");
+  expect(fallback.dispatchTarget).toBe("chiefGeneral");
   expect(fallback.targetStack).toBe("general");
   expect(fallback.by).toBe("fallback");
 
   const ans = await driveLiveRouter({ text: "option 2", answering: true });
   expect(ans.finalState).toBe("dispatched");
-  expect(ans.dispatchTarget).toBe("firstmateGeneral");
+  expect(ans.dispatchTarget).toBe("chiefGeneral");
   expect(ans.targetStack).toBe("general");
 
   let judgeCalled = false;
@@ -100,7 +100,7 @@ test("driveLiveRouter drives the live canonical routerMachine with real rules, j
   expect(judgeCalled).toBe(false);
   expect(finNoMatch.finalState).toBe("dispatched");
   expect(finNoMatch.context.isFinancial).toBe(true);
-  expect(finNoMatch.dispatchTarget).toBe("firstmateGeneral");
-  expect(finNoMatch.targetStack).toBe("firstmate");
+  expect(finNoMatch.dispatchTarget).toBe("chiefGeneral");
+  expect(finNoMatch.targetStack).toBe("chief");
   expect(finNoMatch.by).toBe("fallback");
 });

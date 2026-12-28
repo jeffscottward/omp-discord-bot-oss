@@ -9,14 +9,14 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startHttp, type PointerSweepResult } from "../../src/http.ts";
-import { invalidateOwnerStepCache, liveQ, loadOpenMenus, NeedsYouBoard, openMenus, setOwnerStepSource, supersededSets, type AskSetLite, type ChanInfo, type FmItem, type MenuRow } from "../../src/board/needsyou.ts";
+import { invalidateOwnerStepCache, liveQ, loadOpenMenus, NeedsYouBoard, openMenus, setOwnerStepSource, supersededSets, type AskSetLite, type ChanInfo, type McItem, type MenuRow } from "../../src/board/needsyou.ts";
 import { sameDecision } from "../../src/ask/onemenu.ts";
 
 type Pair = { open: AskSetLite; answered: AskSetLite };
 const FX = JSON.parse(readFileSync(join(import.meta.dir, "..", "fixtures", "ask-superseded", "sets.json"), "utf8")) as { glen: Pair; payoff: Pair };
 const { glen, payoff } = FX;
 const GLEN = "example-org-db-url-access";
-const card = (s: string, extra: Partial<FmItem> = {}): FmItem => ({ id: GLEN, s, ...extra });
+const card = (s: string, extra: Partial<McItem> = {}): McItem => ({ id: GLEN, s, ...extra });
 const copy = <T>(x: T): T => structuredClone(x);
 
 describe("supersededSets: same card, same decision, answered after the menu was posted", () => {
@@ -181,7 +181,7 @@ describe("mq-links-uniform-and-stats-audit: same-channel retry superseding, slug
     setId: "mxg7gcwn0",
     channelId: CH,
     createdAt: T0,
-    messageIds: { "0": "1450000001442840576" },
+    messageIds: { "0": "1450000001447034880" },
     questions: [{
       id: "exampleorg-dkim-2fa",
       question: "Once you approve the Google prompt in #auth-drops, tap below so I copy the DKIM key into Cloudflare and click Start authentication.",
@@ -196,7 +196,7 @@ describe("mq-links-uniform-and-stats-audit: same-channel retry superseding, slug
     answered: true,
     answeredAt: T0 + 1_738_452,
     answerVia: "pick",
-    messageIds: { "0": "1450000001447034880" },
+    messageIds: { "0": "1450000001451229184" },
     questions: [{
       id: "exampleorg-dkim-2fa-2",
       question: "Once you approve the fresh Google prompt in #auth-drops, tap below and I will finish the DKIM TXT record in Cloudflare.",
@@ -254,7 +254,7 @@ describe("mq-links-uniform-and-stats-audit: same-channel retry superseding, slug
     const asksFile = join(dir, "asks.json");
     const itemsFile = join(dir, "items.json");
     const stepsCopy = join(dir, "needsteps.json");
-    const openIds = new Set(["1450000001442840576"]);
+    const openIds = new Set(["1450000001447034880"]);
     writeFileSync(asksFile, JSON.stringify({ sets: [mxgOld], closed: [{ ...mxgNew, closedAt: mxgNew.answeredAt }] }));
     writeFileSync(itemsFile, JSON.stringify({ items: [{ id: "exampleorg-dkim-dmarc-fix", s: "running" }] }));
     setOwnerStepSource(() => new Set(openIds));
@@ -275,7 +275,7 @@ describe("mq-links-uniform-and-stats-audit: same-channel retry superseding, slug
         chanInfo: async () => ({ name: "devops", archived: false, trading: false, liveJob: true }),
         guildId: "1",
         closeMenus: async (ids) => {
-          if (ids.includes("mxg7gcwn0")) openIds.delete("1450000001442840576");
+          if (ids.includes("mxg7gcwn0")) openIds.delete("1450000001447034880");
           return ids;
         },
       });

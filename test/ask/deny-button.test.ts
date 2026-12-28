@@ -10,6 +10,7 @@ import { askRows, hasLiveButtons, isDenyPick, pickedLine } from "../../src/ask/a
 import { approvalButtons, Approvals, DENIED_LINE } from "../../src/ask/approvals.ts";
 import { deniedContent, handleDenyPress } from "../../src/ask/denybutton.ts";
 import { createEntry, readReceipt } from "../../gate/queue.ts";
+import { fakePress } from "./approval-press.ts";
 
 const ask = (q: object) => extractAsk("Text\n```ask\n" + JSON.stringify({ questions: [{ id: "a", question: "Merge it?", ...q }] }) + "\n```").questions![0]!;
 const flat = (rows: ActionRowBuilder<ButtonBuilder>[]) => rows.map((r) => r.toJSON().components as { custom_id: string; label: string; style: number; disabled?: boolean }[]);
@@ -113,32 +114,23 @@ describe("Deny callback", () => {
     }
   });
 
-  const press = (customId: string, content = "🔐 Approval request") => {
-    const calls: { kind: string; arg: unknown }[] = [];
-    const i = {
-      customId,
-      message: { content },
-      reply: async (o: unknown) => void calls.push({ kind: "reply", arg: o }),
-      update: async (o: unknown) => void calls.push({ kind: "update", arg: o }),
-    };
-    return { i, calls };
-  };
+  const quiet = { flags: MessageFlags.SuppressNotifications as const, allowedMentions: { parse: [] as [] } };
   const row = (id: string, rec: boolean, disabled: boolean) => ({ id, rec, disabled });
 
   test("gate approval: Deny records a denied receipt, disables the buttons and shows the denial", async () => {
     const dir = mkdtempSync(join(tmpdir(), "denygate-"));
     try {
       const e = createEntry(dir, { command: "true", cwd: "/tmp", reason: "r", channelId: "c", sessionKey: "s", runId: "r" });
-      const mgr = new Approvals({ queueDir: dir, log: () => {}, send: async () => {}, privateChannel: async () => null, herdr: () => ({ code: 1, out: "" }) });
-      const deps = { allowed: true, deny: (id: string, by: string) => mgr.deny(id, by, "denied"), row, log: () => {} };
-      const { i, calls } = press(`deny:${e.id}`, "🔐 Approval request\n⛔ **Recommended: Deny** — patch is gone");
+      const mgr = new Approvals({ queueDir: dir, log: () => {}, send: async () => {}, privateChannel: async () => null, trusted: () => true, herdr: () => ({ code: 1, out: "" }) });
+      const deps = { allowed: true, deny: (id: string, by: string) => mgr.deny(id, by, "denied"), row, log: () => {}, quiet, changed: () => {} };
+      const { i, calls } = fakePress(`deny:${e.id}`, { content: "🔐 Approval request\n⛔ **Recommended: Deny** — patch is gone" });
       expect(await handleDenyPress(i, deps)).toBe("cancelled");
       expect(readReceipt(dir, e.id)).toMatchObject({ status: "denied", detail: "by the owner (⛔ Deny button)" });
-      expect(calls).toEqual([{ kind: "update", arg: { content: `🔐 Approval request\n⛔ **Recommended: Deny** — patch is gone\n\n${DENIED_LINE}`, components: [{ id: e.id, rec: true, disabled: true }] } }]);
+      expect(calls).toEqual([{ kind: "deferUpdate" }, { kind: "message.edit", arg: { content: `🔐 Approval request\n⛔ **Recommended: Deny** — patch is gone\n\n${DENIED_LINE}`, components: [{ id: e.id, rec: true, disabled: true }] } }]);
       // A second press: no longer pending; the denied message (disabled buttons) is left as it is.
-      const again = press(`deny:${e.id}`);
+      const again = fakePress(`deny:${e.id}`);
       expect(await handleDenyPress(again.i, deps)).toBe("unknown");
-      expect(again.calls.map((c) => c.kind)).toEqual(["reply"]);
+      expect(again.calls.map((c) => c.kind)).toEqual(["deferUpdate", "message.reply"]);
       // Approve after Deny: nothing runs.
       expect(mgr.approveButton(e.id, "the owner")).not.toBe("started");
       expect(readReceipt(dir, e.id)?.status).toBe("denied");
@@ -149,16 +141,16 @@ describe("Deny callback", () => {
 
   test("not allowed (another user, or not the bot's message): nothing is denied", async () => {
     let denied = 0;
-    const { i, calls } = press("deny:abcd1234");
-    expect(await handleDenyPress(i, { allowed: false, deny: () => (denied++, "cancelled"), row, log: () => {} })).toBe("not-owner");
+    const { i, calls } = fakePress("deny:abcd1234");
+    expect(await handleDenyPress(i, { allowed: false, deny: () => (denied++, "cancelled"), row, log: () => {}, quiet, changed: () => {} })).toBe("not-owner");
     expect(denied).toBe(0);
     expect(calls).toEqual([{ kind: "reply", arg: { content: "Only the owner can deny.", flags: MessageFlags.Ephemeral } }]);
   });
 
   test("a running request is not denied and its message is left alone", async () => {
-    const { i, calls } = press("deny:abcd1234");
-    expect(await handleDenyPress(i, { allowed: true, deny: () => "running", row, log: () => {} })).toBe("running");
-    expect(calls.map((c) => c.kind)).toEqual(["reply"]);
+    const { i, calls } = fakePress("deny:abcd1234");
+    expect(await handleDenyPress(i, { allowed: true, deny: () => "running", row, log: () => {}, quiet, changed: () => {} })).toBe("running");
+    expect(calls.map((c) => c.kind)).toEqual(["deferUpdate", "message.reply"]);
   });
 
   test("the denied line is added once, fits in 2000 characters and never lands inside a cut code block", () => {

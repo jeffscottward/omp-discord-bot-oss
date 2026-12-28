@@ -3,7 +3,8 @@
  * may end an unanswered question only with evidence. Before this, any job could close any open menu with any reason
  * text ("plan bought; only the DNS sign-in is left"), and the question left Needs you without an answer.
  */
-import type { AskSet } from "./ask.ts";
+import type { AskQuestion, AskSet } from "./ask.ts";
+import { cardsOn, coversStood } from "./ask-repeat.ts";
 import { TEST_CLOSE_REASON } from "./buttonjanitor.ts";
 import { ONE_MENU_MIN_SIMILARITY, questionSimilarity, sameDecision } from "./onemenu.ts";
 
@@ -14,7 +15,7 @@ const DESTROYED = /^card (\S+) destroyed$/;
 
 export type CloseFacts = {
   now: number;
-  /** True when fm recorded the card as destroyed. */
+  /** True when mc recorded the card as destroyed. */
   cardDestroyed: (id: string) => boolean;
   /** True when an owner message the caller linked answers this set (author, time and text checked). */
   ownerAnswered: (s: AskSet) => boolean;
@@ -22,21 +23,32 @@ export type CloseFacts = {
 
 const openQuestions = (s: AskSet) => s.questions.filter((q, i) => !s.answers?.[q.id]?.length && !s.responded?.[String(i)]);
 
-/** Another open menu, posted later for the same card or in the same channel, asks every open question of `s`. */
+const sameQuestion = (s: AskSet, q: AskQuestion, o: AskSet, p: AskQuestion): boolean => p.question === q.question
+  || (questionSimilarity(q.question, p.question) >= ONE_MENU_MIN_SIMILARITY && sameDecision({ ...s, questions: [q] }, { ...o, questions: [p] }));
+
+/**
+ * Another open menu, posted later for the same card or in the same channel, asks every open question of `s`. A menu of
+ * another card than one `s` stands for does not count (card ask-menu-stands-for-cards).
+ */
 export function replacedBy(s: AskSet, open: AskSet[]): AskSet | undefined {
   const mine = openQuestions(s);
   return open.find((o) => o.setId !== s.setId && !o.answered && o.createdAt >= s.createdAt && Object.keys(o.messageIds ?? {}).length > 0
     && !(s.card && o.card && s.card !== o.card)
     && (o.channelId === s.channelId || (!!s.card && o.card === s.card))
-    && mine.every((q) => openQuestions(o).some((p) => p.question === q.question
-      || (questionSimilarity(q.question, p.question) >= ONE_MENU_MIN_SIMILARITY && sameDecision({ ...s, questions: [q] }, { ...o, questions: [p] })))));
+    && mine.every((q) => coversStood(o.card, s, q.id) && openQuestions(o).some((p) => sameQuestion(s, q, o, p))));
+}
+
+/** Card ask-menu-stands-for-cards: `s` closes in favor of `o`: the cards each question of `o` takes over. */
+export function handedOver(s: AskSet, o: AskSet): { questionId: string; cards: string[] }[] {
+  return openQuestions(s).flatMap((q) => openQuestions(o).filter((p) => sameQuestion(s, q, o, p)).map((p) => ({ questionId: p.id, cards: cardsOn(s, q.id) })));
 }
 
 /** null: the set may close. Else why it stays open. Pure. */
 export function closeRefusal(s: AskSet, reason: string, open: AskSet[], f: CloseFacts): string | null {
   if (s.answered || !openQuestions(s).length || f.ownerAnswered(s) || replacedBy(s, open)) return null;
   const card = DESTROYED.exec(reason)?.[1];
-  if (card && f.cardDestroyed(card)) return null;
+  // Card ask-menu-stands-for-cards: a menu that also waits for a live card stays.
+  if (card && f.cardDestroyed(card) && openQuestions(s).every((q) => (s.standsFor?.[q.id] ?? []).every(f.cardDestroyed))) return null;
   // Card boat-claude-login-zero-credentials: scripts/claude-login-watch closes its own sign-in menu after a renewal.
   if (reason === "Claude sign-in done" && s.questions.every((q) => q.id.startsWith("claude-login-"))) return null;
   if (TEST_CLOSE_REASON.test(reason) && f.now - s.createdAt <= TEST_CLOSE_MS && s.questions.every((q) => TEST_TEXT.test(q.question))) return null;

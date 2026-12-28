@@ -12,16 +12,16 @@ import {
 describe("isTruncatedDiscordUrl", () => {
   test("accepts valid 3-segment and 2-segment Discord URLs including @me, ptb, canary, query/hash", () => {
     expect(
-      isTruncatedDiscordUrl("https://discord.com/channels/1450000000016777216/1450000000281018368/1450000001480589312"),
+      isTruncatedDiscordUrl("https://discord.com/channels/1450000000016777216/1450000000281018368/1450000001484783616"),
     ).toBe(false);
     expect(
       isTruncatedDiscordUrl("https://discord.com/channels/1450000000016777216/1450000000281018368"),
     ).toBe(false);
     expect(
-      isTruncatedDiscordUrl("https://discord.com/channels/@me/1450000000281018368/1450000001480589312"),
+      isTruncatedDiscordUrl("https://discord.com/channels/@me/1450000000281018368/1450000001484783616"),
     ).toBe(false);
     expect(
-      isTruncatedDiscordUrl("https://ptb.discord.com/channels/1450000000016777216/1450000000281018368/1450000001480589312?foo=1#bar"),
+      isTruncatedDiscordUrl("https://ptb.discord.com/channels/1450000000016777216/1450000000281018368/1450000001484783616?foo=1#bar"),
     ).toBe(false);
     expect(
       isTruncatedDiscordUrl("https://canary.discordapp.com/channels/1450000000016777216/1450000000281018368"),
@@ -63,10 +63,10 @@ describe("validateLocalReportUrl & validateOutboundLinks", () => {
     expect(bad.reason).toBe("missing-local-report");
   });
 
-  test("allows dynamic /reports/firstmate routes and ignores non-default ports", () => {
+  test("allows dynamic /reports/chief routes and ignores non-default ports", () => {
     expect(
       validateLocalReportUrl(
-        "https://omarchy-rig.example-tailnet.ts.net/reports/firstmate/?item=foo#top",
+        "https://omarchy-rig.example-tailnet.ts.net/reports/chief/?item=foo#top",
         { reportsRoot: root },
       ).ok,
     ).toBe(true);
@@ -116,7 +116,7 @@ describe("validateLocalReportUrl & validateOutboundLinks", () => {
   test("strips trailing ! and markdown bold/italic/strikethrough around valid URLs", () => {
     const text = [
       "Report ready: https://omarchy-rig.example-tailnet.ts.net/reports/yt-voice-zgUVAMLCWGk/!",
-      "**https://discord.com/channels/1450000000016777216/1450000000281018368/1450000001480589312**",
+      "**https://discord.com/channels/1450000000016777216/1450000000281018368/1450000001484783616**",
       "~~https://omarchy-rig.example-tailnet.ts.net/reports/yt-voice-zgUVAMLCWGk/~~",
     ].join("\n");
     const res = validateOutboundLinks(text, { reportsRoot: root });
@@ -124,16 +124,16 @@ describe("validateLocalReportUrl & validateOutboundLinks", () => {
     expect(res.broken).toEqual([]);
   });
 
-  test("rejects /reports/firstmate/%2e%2e traversal and escape attempts", () => {
+  test("rejects /reports/chief/%2e%2e traversal and escape attempts", () => {
     const esc = validateLocalReportUrl(
-      "https://omarchy-rig.example-tailnet.ts.net/reports/firstmate/%2e%2e/%2e%2e/etc/passwd",
+      "https://omarchy-rig.example-tailnet.ts.net/reports/chief/%2e%2e/%2e%2e/etc/passwd",
       { reportsRoot: root },
     );
     expect(esc.ok).toBe(false);
     expect(esc.reason).toBe("invalid-report-path");
 
     const sibling = validateLocalReportUrl(
-      "https://omarchy-rig.example-tailnet.ts.net/reports/firstmate/%2e%2e/yt-voic",
+      "https://omarchy-rig.example-tailnet.ts.net/reports/chief/%2e%2e/yt-voic",
       { reportsRoot: root },
     );
     expect(sibling.ok).toBe(false);

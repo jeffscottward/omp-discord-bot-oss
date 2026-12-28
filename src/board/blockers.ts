@@ -5,15 +5,15 @@
  *   bot      = an answered (queued) owner card, running, or a card with a job, or a ref naming a unit/CI/agent (".timer", ".service", "ci:", "job:", "unit:")
  *   external = a ref "ext:<what>" / "time:<when>", or a card with area/field ext
  *   unknown  = a missing card or a leaf with no link and no job (flag it)
- * Same rules as `fm why` (kit/bin/fm) and the dashboard (app.js rootsOf).
+ * Same rules as `mc why` (kit/bin/mc) and the dashboard (app.js rootsOf).
  *
  * Parked cards (owner 2026-11-05, card mainblocker-backlog): a card in `backlog` is parked by an owner choice. It is
  * NOT an open blocker: it holds no parent, it is no root, and it never shows as a 🚧 Main blocker. A parent only
- * shows "🗃️ parked: <id>" for it (parkedRefs). `fm set <id> backlog` also removes the id from other cards' blockedBy.
+ * shows "🗃️ parked: <id>" for it (parkedRefs). `mc set <id> backlog` also removes the id from other cards' blockedBy.
  * Exception: a gate card stays an open blocker in backlog (the owner parks work behind it on purpose, e.g.
- * vertex-ui-pause). A gate card has the field `gate` (true/1/yes; `fm field <id> gate 1`) or a title that starts
- * with "Gate:" (card fm-gate-prefix-id-collision removed bare `gate-` id prefix). Same rule in kit/bin/fm,
- * kit/bin/fm-autoclear and the dashboard (app.js). scripts/fm-audit needs no gate rule: it never asks about a
+ * vertex-ui-pause). A gate card has the field `gate` (true/1/yes; `mc field <id> gate 1`) or a title that starts
+ * with "Gate:" (card fm-gate-prefix-id-collision removed bare `gate-` id prefix). Same rule in kit/bin/mc,
+ * kit/bin/mc-autoclear and the dashboard (app.js). scripts/mc-audit needs no gate rule: it never asks about a
  * backlog root (decided()) and never auto-starts a card whose blocker is not done.
  */
 export type RootClass = "owner" | "bot" | "external" | "unknown";
@@ -32,14 +32,14 @@ const list = (v?: string | string[]) => (Array.isArray(v) ? v : v ? [v] : []).ma
 export const untilHolds = (until?: string | null, now = Date.now()) => !!until && !(Date.parse(until) <= now);
 /** Done, or a passed time gate (`until`), as in the dashboard's cleared(). */
 export const cleared = (it: BItem, now = Date.now()) => it.s === "done" || (!!it.until && Date.parse(it.until) <= now);
-/** Explicit `gate` flag set (true, 1, or trimmed "1"/"true"/"yes"; matches scripts/fm_gates.py is_gate_flag). */
+/** Explicit `gate` flag set (true, 1, or trimmed "1"/"true"/"yes"; matches scripts/mc_gates.py is_gate_flag). */
 export const isGateFlag = (it: Pick<BItem, "gate">) =>
   it.gate === true || it.gate === 1 || (typeof it.gate === "string" && /^(1|true|yes)$/i.test(it.gate.trim()));
-/** Title starts with "Gate:" (case-insensitive; matches scripts/fm_gates.py is_gate_title). */
+/** Title starts with "Gate:" (case-insensitive; matches scripts/mc_gates.py is_gate_title). */
 export const isGateTitle = (it: Pick<BItem, "t">) => typeof it.t === "string" && /^\s*gate\s*:/i.test(it.t);
 /** A gate card: explicit field `gate` set or a title "Gate: …" (card mainblocker-backlog, card fm-gate-prefix-id-collision). */
 export const isGate = (it: Pick<BItem, "t" | "gate">) => isGateFlag(it) || isGateTitle(it);
-/** Manual gate card without a time-gate (`until`/`window`) field (matches scripts/fm_gates.py is_undated_gate). */
+/** Manual gate card without a time-gate (`until`/`window`) field (matches scripts/mc_gates.py is_undated_gate). */
 export const isUndatedGate = (it: { t?: string; gate?: unknown; until?: string; window?: string }) =>
   isGate(it) && !String(it.until ?? "").trim() && !String(it.window ?? "").trim();
 /** Parked by an owner choice: a backlog card that is not a gate. It is no open blocker (card mainblocker-backlog). */
@@ -72,21 +72,24 @@ export function openRefs(it: BItem, byId: Map<string, BItem>, now = Date.now(), 
   return (e.get(it.id) ?? []).filter((r) => { const b = byId.get(r); return !b || (!cleared(b, now) && !parked(b)); });
 }
 
-/** `fm set <id> backlog` removes the link and writes this mark into the parent's note (kit/bin/fm drop_parked_links). */
+/** `mc set <id> backlog` removes the link and writes this mark into the parent's note (kit/bin/mc drop_parked_links). */
 const PARKED_MARK = /\[parked blocker removed: ([^\]\s]+)\]/g;
 /**
  * Parked backlog cards a card names (shown as "🗃️ parked: <id>", never as a wait): its blocker refs, plus the ids in
- * fm's "[parked blocker removed: <id>]" note marks while that card is still parked.
+ * mc's "[parked blocker removed: <id>]" note marks while that card is still parked.
  */
 export function parkedRefs(it: BItem, byId: Map<string, BItem>, e = edges([...byId.values()])): string[] {
   const marked = [...String(it.n ?? "").matchAll(PARKED_MARK)].map((m) => m[1]!);
   return [...new Set([...(e.get(it.id) ?? []), ...marked])].filter((r) => { const b = byId.get(r); return !!b && b.s !== "done" && parked(b); });
 }
 
-/** Every root leaf of `id`'s chain (deduplicated by leaf id). A card without open blockers is its own leaf. */
-export function roots(id: string, byId: Map<string, BItem>, now = Date.now()): Leaf[] {
+/**
+ * Every root leaf of `id`'s chain (deduplicated by leaf id). A card without open blockers is its own leaf.
+ * A caller that loops over cards passes its own `e`: the default reads every card, so one build per card froze the bot
+ * for seconds with 3,000 cards and Discord dropped the owner's taps (2026-12-27).
+ */
+export function roots(id: string, byId: Map<string, BItem>, now = Date.now(), e = edges([...byId.values()])): Leaf[] {
   const out = new Map<string, Leaf>();
-  const e = edges([...byId.values()]);
   const walk = (cur: string, chain: string[], seen: Set<string>) => {
     const it = byId.get(cur);
     if (!it) {
@@ -111,13 +114,13 @@ export function roots(id: string, byId: Map<string, BItem>, now = Date.now()): L
 export function blockedTracks(items: BItem[], now = Date.now()): { item: BItem; roots: Leaf[] }[] {
   const byId = new Map(items.map((i) => [i.id, i]));
   const e = edges(items);
-  return items.filter((i) => i.s !== "done" && openRefs(i, byId, now, e).length).map((i) => ({ item: i, roots: roots(i.id, byId, now).filter((l) => l.chain.length > 1) }));
+  return items.filter((i) => i.s !== "done" && openRefs(i, byId, now, e).length).map((i) => ({ item: i, roots: roots(i.id, byId, now, e).filter((l) => l.chain.length > 1) }));
 }
 
-/** Owner root → cards it unblocks (directly or through a chain). */
-export function ownerRoots(items: BItem[]): { root: BItem; unblocks: BItem[] }[] {
+/** Owner root → cards it unblocks (directly or through a chain). A caller that has the tracks of `items` passes them: one search takes about 20 ms. */
+export function ownerRoots(items: BItem[], tracks = blockedTracks(items)): { root: BItem; unblocks: BItem[] }[] {
   const m = new Map<string, { root: BItem; unblocks: BItem[] }>();
-  for (const t of blockedTracks(items)) for (const l of t.roots) if (l.cls === "owner" && l.item) {
+  for (const t of tracks) for (const l of t.roots) if (l.cls === "owner" && l.item) {
     const e = m.get(l.id) ?? { root: l.item, unblocks: [] };
     if (!e.unblocks.includes(t.item)) e.unblocks.push(t.item);
     m.set(l.id, e);

@@ -1,5 +1,5 @@
 // Card reask-card-gate-cross-card (2026-12-27 16:02): the owner-gate menu of gr-lead-files-migration-0024 was dropped as
-// "Already answered" with the approval of boat-antigravity-accounts-unknown-model. fm-autoclear posts these menus
+// "Already answered" with the approval of boat-antigravity-accounts-unknown-model. mc-autoclear posts these menus
 // without a /post card, so the only card id is the leading "[card-id]" of the question.
 import { describe, expect, test } from "bun:test";
 import { AskStore, dropRepeatedQuestions, type AskQuestion } from "../../src/ask/ask.ts";

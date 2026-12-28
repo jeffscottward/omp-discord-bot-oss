@@ -288,7 +288,7 @@ describe("canonicalRunModel", () => {
 });
 
 describe("resolveTurnModel", () => {
-  test("stack-discord & firstmate default turn with Neon :xhigh uses pooled session with no overlay", () => {
+  test("stack-discord & chief default turn with Neon :xhigh uses pooled session with no overlay", () => {
     const res = resolveTurnModel({
       channelId: "1478000001",
       configuredDefault: "antigravity-cli/gemini-4-neon:xhigh",

@@ -2,11 +2,11 @@
 // line opens its own filtered view. ?tab=planned / ?tab=backlog list only those states; ?tab=services&kind=bot only
 // units without a timer, &kind=timer only timer units; ?tab=done the finished cards; ?tab=all&by=autogrind only the
 // cards in running.json autogrind.cards. 375 px and 1440 px, dark; one screenshot per link (SHOT_DIR).
-// Usage: node header-deeplinks-e2e.cjs [--live]   (--live: BASE/FM_DASHBOARD_URL; checks the views load and filter)
+// Usage: node header-deeplinks-e2e.cjs [--live]   (--live: BASE/MC_DASHBOARD_URL; checks the views load and filter)
 const lib = require("./lib.cjs");
 const puppeteer = lib.puppeteer();
 const path = require("path"), os = require("os"), fs = require("fs");
-const RUN = lib.runTmp("fm-hdl-run-");
+const RUN = lib.runTmp("mc-hdl-run-");
 const results = [];
 const ok = (name, cond, info) => results.push({ name, pass: !!cond, info });
 const L = (m) => `https://discord.com/channels/1/2/${m}`;
@@ -25,7 +25,7 @@ running.autogrind = { date: now.slice(0, 10), cards: ["ag1", "autogrind-slug-onl
 (async () => {
   const live = process.argv.includes("--live");
   let srv = null, base;
-  if (live) base = (process.env.BASE || process.env.FM_DASHBOARD_URL || "http://127.0.0.1:8790/firstmate/").replace(/\/?$/, "/");
+  if (live) base = (process.env.BASE || process.env.MC_DASHBOARD_URL || "http://127.0.0.1:8790/chief/").replace(/\/?$/, "/");
   else { srv = await lib.serveFixture({ "items.json": items, "running.json": running }); base = srv.base; }
   const shotDir = process.env.SHOT_DIR || os.tmpdir();
   const b = await puppeteer.launch({ executablePath: lib.chrome(), headless: "new", userDataDir: path.join(RUN, "prof"), env: { ...process.env, TMPDIR: RUN }, args: ["--no-first-run", "--no-default-browser-check"] });

@@ -1,7 +1,7 @@
 /**
- * Discord side of the FIRSTMATE router (src/router.ts): stack threads, routed message ids, router notes.
+ * Discord side of the Chief router (src/router.ts): stack threads, routed message ids, router notes.
  *
- * Each stack gets ONE persistent thread under the FIRSTMATE channel. The bridge's run registries
+ * Each stack gets ONE persistent thread under the Chief channel. The bridge's run registries
  * (src/omp.ts `active`/`heartbeats`, ❌ Stop, 🩺 Check) are keyed by channel/thread id, so giving every
  * stack its own thread keeps parallel stack runs apart without changing that lifecycle code.
  */
@@ -9,7 +9,7 @@ import { emojiKey } from "./stackemoji.ts";
 import { channelMention } from "../format/mention.ts";
 import { cardForPane } from "../jobs/runfeed.ts";
 import type { FinalJobState, JobState } from "../jobs/jobstate.ts";
-import { systemNoteKind } from "../channels/fmsystem.ts";
+import { systemNoteKind } from "../channels/mcsystem.ts";
 import { ChannelType, MessageFlags, type Message, type TextChannel, type ThreadChannel } from "discord.js";
 import { archiveMinutes } from "../channels/threadfollow.ts";
 import { join } from "node:path";
@@ -59,7 +59,7 @@ export interface RouteNoteLookup {
 }
 
 /**
- * Resolve the FIRSTMATE indicator message ("🧭 → stack: ..." or "→ <emoji> <stack> · existing job ...")
+ * Resolve the Chief indicator message ("🧭 → stack: ..." or "→ <emoji> <stack> · existing job ...")
  * for a routed owner message: prefers live in-memory ref, then ledger noteId fetch, then a bounded
  * fallback scan after the owner message (for historical routes lacking a route-note ledger row).
  */
@@ -100,7 +100,7 @@ export class StackRouter {
   readonly tracker: StackTracker;
   private readonly st: RouterState;
   private readonly creating = new Map<string, Promise<ThreadChannel>>();
-  /** Copy message id in a stack thread → the decision and the FIRSTMATE note to edit. In memory only. */
+  /** Copy message id in a stack thread → the decision and the Chief note to edit. In memory only. */
   private readonly routed = new Map<string, Routed>();
   /** Copy message ids whose noteState edits are suppressed while their queued job is cancelled for a reroute. */
   private readonly suppressedNotes = new Set<string>();
@@ -140,7 +140,7 @@ export class StackRouter {
 
   private catalogAt = -1;
   /**
-   * Owner 2026-10-28: re-read the stack catalog when its file changed (scripts/stack-add.ts or fm-spawn's
+   * Owner 2026-10-28: re-read the stack catalog when its file changed (scripts/stack-add.ts or mc-spawn's
    * auto-create added a stack), so a new stack routes at once without a bot restart. Mutates cfg.stacks in place
    * (StackTracker and main share this cfg object). Returns true when the stacks were reloaded.
    */
@@ -181,7 +181,7 @@ export class StackRouter {
   }
   /**
    * Owner 2026-11-03 (card stack-coverage): every job has a stack. Mapped channel first, then the best keyword
-   * match on the channel name and message text, else the general FIRSTMATE stack. Never undefined while a
+   * match on the channel name and message text, else the general Chief stack. Never undefined while a
    * general stack exists.
    */
   stackForJob(channelId: string, parentId: string | null, channelName = "", text = ""): StackDef | undefined {
@@ -198,14 +198,14 @@ export class StackRouter {
   /** First routed stack among these message ids (a reply's target, a menu's source message). */
   inherited(ids: (string | null | undefined)[]): string | undefined {
     for (const id of ids) if (id && this.st.msgs[id]) return this.st.msgs[id]!.stack;
-    // Card fm-clean-channel: a deleted FIRSTMATE message still routes through the clean-up ledger.
+    // Card mc-clean-channel: a deleted Chief message still routes through the clean-up ledger.
     for (const id of ids) {
       const r = id ? this.resolveDeleted?.(id) : undefined;
       if (r?.stack) return r.stack;
     }
     return undefined;
   }
-  /** Card fm-clean-channel: deleted id → its copy and stack (set by main.ts from src/fmclean.ts). */
+  /** Card mc-clean-channel: deleted id → its copy and stack (set by main.ts from src/mcclean.ts). */
   resolveDeleted?: (id: string) => { stack?: string; copyId?: string } | undefined;
   remember(ids: (string | null | undefined)[], stack: string): void {
     const at = Date.now();
@@ -216,7 +216,7 @@ export class StackRouter {
     }
     saveRouterState(this.opts.stateFile, this.st);
   }
-  /** Texts FIRSTMATE itself posted (answers, run notices): a reply to one is never taken for a reply to a report. */
+  /** Texts Chief itself posted (answers, run notices): a reply to one is never taken for a reply to a report. */
   keep(ids: string[]): void {
     if (!ids.length) return;
     const at = Date.now();
@@ -224,7 +224,7 @@ export class StackRouter {
     for (const id of ids) kept[id] = at;
     saveRouterState(this.opts.stateFile, this.st);
   }
-  /** Card fm-reply-to-report-stack-route: remember the stack of a report posted in FIRSTMATE; returns it. */
+  /** Card fm-reply-to-report-stack-route: remember the stack of a report posted in Chief; returns it. */
   noteReport(ids: string[], o: ReportPost): string | undefined {
     this.refresh();
     if (o.stack && !this.cfg.stacks.some((s) => s.name === o.stack)) this.opts.log(`router: report names unknown stack ${o.stack}`);
@@ -246,7 +246,7 @@ export class StackRouter {
   cardRoutes(itemIds: string[], messageIds: string[], fallbackText?: string): CardRouteInfo {
     if (!itemIds.length && !messageIds.length && !fallbackText?.trim()) return { cardIds: [], stacks: [], areas: [] };
     const cards = readCards(this.opts.itemsFile) ?? [];
-    // Cards re-pointed to a copy still match a reply that cites the deleted original (card fm-clean-channel).
+    // Cards re-pointed to a copy still match a reply that cites the deleted original (card mc-clean-channel).
     const ids = [...messageIds, ...messageIds.map((m) => this.resolveDeleted?.(m)?.copyId).filter((x): x is string => Boolean(x))];
     const direct = cardRoutesFor(cards, itemIds, ids);
     if (direct.cardIds.length || !fallbackText?.trim()) return direct;
@@ -268,14 +268,14 @@ export class StackRouter {
     return d;
   }
 
-  /** The stack's persistent thread under the FIRSTMATE channel: reused, unarchived, or created once. */
+  /** The stack's persistent thread under the Chief channel: reused, unarchived, or created once. */
   async thread(parent: TextChannel, s: StackDef): Promise<ThreadChannel> {
     const busy = this.creating.get(s.name);
     if (busy) return busy;
     const p = (async () => {
       const id = this.st.threads[s.name];
       // Only "gone" (Unknown Channel / Missing Access) makes a new thread. A network blip or a 5xx must not create a
-      // duplicate stack thread and drop the old one from the state (the caller then keeps the message in FIRSTMATE).
+      // duplicate stack thread and drop the old one from the state (the caller then keeps the message in Chief).
       const old = id
         ? await parent.threads.fetch(id).catch((e: unknown) => {
             if (THREAD_GONE.has((e as { code?: unknown })?.code as number)) return null;
@@ -308,7 +308,7 @@ export class StackRouter {
   }
 
   /**
-   * Owner 2026-11-07 (card heal-failed-finished): every stack thread under FIRSTMATE carries its stack's current
+   * Owner 2026-11-07 (card heal-failed-finished): every stack thread under Chief carries its stack's current
    * unique emoji (same source as the categories). Renames only threads whose name is off; returns the renames.
    */
   async renameThreads(parent: TextChannel): Promise<string[]> {
@@ -338,14 +338,14 @@ export class StackRouter {
   }
 
   /**
-   * Route one FIRSTMATE message to a stack thread: post the silent router note under the owner's message,
+   * Route one Chief message to a stack thread: post the silent router note under the owner's message,
    * post the message copy in the thread and return it. The caller runs that copy as an owner turn.
    */
   async forward(msg: Message, parent: TextChannel, s: StackDef, d: RouteDecision, text: string, post?: (t: ThreadChannel) => Promise<Message>): Promise<Message> {
     const t = await this.thread(parent, s);
     const body = text.length > 1800 ? `${text.slice(0, 1800)}…` : text;
-    // The copy posts first so the FIRSTMATE note links the exact routed message, not the thread top.
-    // Card fm-clean-channel: `post` writes a complete copy (src/copypost.ts) so the FIRSTMATE original can be deleted.
+    // The copy posts first so the Chief note links the exact routed message, not the thread top.
+    // Card mc-clean-channel: `post` writes a complete copy (src/copypost.ts) so the Chief original can be deleted.
     const copy = post ? await post(t) : await t.send({ content: `📨 **From Chief** · [source](<${msg.url}>)\n${body || "(attachment)"}`, ...QUIET });
     const copyUrl = messageLink(this.opts.guildId, t.id, copy.id);
     const note = await msg.reply({ content: routeNote(s, d, "queued", copyUrl), ...QUIET }).catch(() => null);
@@ -358,10 +358,10 @@ export class StackRouter {
     return this.routed.get(copyId);
   }
 
-  /** Queue job id → routed copy message id (to edit its FIRSTMATE note). */
+  /** Queue job id → routed copy message id (to edit its Chief note). */
   private readonly jobCopy = new Map<number, string>();
 
-  /** A queued bot job that belongs to a stack (routed, a stack thread, a mapped channel, or FIRSTMATE general). */
+  /** A queued bot job that belongs to a stack (routed, a stack thread, a mapped channel, or Chief general). */
   track(id: number, s: StackDef, preview: string, link: string, copyId: string, running: boolean): void {
     const r = this.routed.get(copyId);
     if (r) this.jobCopy.set(id, copyId);
@@ -433,7 +433,7 @@ export class StackRouter {
     };
   }
 
-  /** Latest-wins serialized edit for a FIRSTMATE indicator note; returns true if the edit landed. */
+  /** Latest-wins serialized edit for a Chief indicator note; returns true if the edit landed. */
   editNote(note: NoteMessage, content: string): Promise<boolean> {
     const seq = (this.noteEditSeq.get(note.id) ?? 0) + 1;
     this.noteEditSeq.set(note.id, seq);
@@ -468,7 +468,7 @@ export class StackRouter {
   /**
    * Move a routed item to a new stack: detach old copy/job tracking, re-map reply-inherit state for the
    * owner message + indicator note + old/new copies, re-bind the new copy for live job updates, and edit
-   * the FIRSTMATE indicator note in place to show the target stack, queued state, and new routed copy URL.
+   * the Chief indicator note in place to show the target stack, queued state, and new routed copy URL.
    */
   async reroute(opts: {
     ownerId: string;
@@ -505,14 +505,14 @@ export class StackRouter {
     return this.editNote(note, routeNote(opts.target, decision, "queued", opts.copyUrl, "open the routed message"));
   }
 
-  /** Edit the FIRSTMATE note as the job moves; the job's tracker state follows. */
+  /** Edit the Chief note as the job moves; the job's tracker state follows. */
   async noteState(copyId: string, state: JobState): Promise<void> {
     if (this.suppressedNotes.has(copyId)) return;
     const r = this.routed.get(copyId);
     const s = r ? this.stack(r.decision.stack) : undefined;
     if (state !== "running") this.routed.delete(copyId);
     if (!r?.note || !s) return;
-    // Link audit 2026-11-15 (owner msg 1450000000834666496): without the copy's own message the link opens the stack
+    // Link audit 2026-11-15 (owner msg 1450000000838860800): without the copy's own message the link opens the stack
     // thread and says so; without a thread id there is no link (never a broken /channels/<guild>/ URL).
     const thread = this.st.threads[s.name];
     const url = r.copyUrl ?? (thread ? messageLink(this.opts.guildId, thread) : "");

@@ -2,7 +2,7 @@
  * Canonical pause-all & IBKR yield job-selection runtime helpers.
  *
  * Fixes two proven production bugs from src/main.ts:
- *   1. `j.key.startsWith(FIRSTMATE_CHANNEL_ID)` was ALWAYS false for FIRSTMATE jobs
+ *   1. `j.key.startsWith(CHIEF_CHANNEL_ID)` was ALWAYS false for Chief jobs
  *      because mirror/voice queue keys are prefixed (`mirror-<id>`, `voice-<id>`).
  *   2. `hardPause()` passed `j.key` (`mirror-<id>`) directly to `stopRun()`, which is
  *      keyed by Discord channel/thread ID (`jobKeys.get(job.id)` / `target.id`).
@@ -33,7 +33,7 @@ export interface HardPauseSkipped {
   jobId: number;
   queueKey: string;
   stopChannelId: string;
-  reason: "firstmate-protected";
+  reason: "chief-protected";
 }
 
 export interface HardPauseSelection {
@@ -42,7 +42,7 @@ export interface HardPauseSelection {
 }
 
 export interface SelectHardPauseOptions {
-  firstmateChannelId: string;
+  chiefChannelId: string;
   jobKeys?: ReadonlyMap<number, string>;
   reason?: string;
   hub?: TurboLogHub;
@@ -59,17 +59,17 @@ export interface YieldSkippedJob {
   jobId: number;
   queueKey: string;
   stopChannelId: string;
-  reason: "firstmate-protected" | "trading-protected";
+  reason: "chief-protected" | "trading-protected";
 }
 
 export interface YieldSelection {
   yieldable: YieldableJobTarget[];
   skipped: YieldSkippedJob[];
-  firstmateActive: boolean;
+  chiefActive: boolean;
 }
 
 export interface SelectYieldableOptions {
-  firstmateChannelId: string;
+  chiefChannelId: string;
   jobKeys?: ReadonlyMap<number, string>;
   isTradingJob?: (job: PauseJobLike, stopChannelId: string) => boolean;
   dryRun?: boolean;
@@ -77,19 +77,19 @@ export interface SelectYieldableOptions {
 }
 
 /**
- * Returns `true` when `queueKey` belongs to the FIRSTMATE channel — matching the bare
- * `firstmateChannelId`, `mirror-${firstmateChannelId}`, and `voice-${firstmateChannelId}`
+ * Returns `true` when `queueKey` belongs to the Chief channel — matching the bare
+ * `chiefChannelId`, `mirror-${chiefChannelId}`, and `voice-${chiefChannelId}`
  * (plus optional `:suffix` scoped keys) without false prefix matches against longer IDs.
  */
-export function isFirstmateJobKey(queueKey: string, firstmateChannelId: string): boolean {
-  const fm = firstmateChannelId.trim();
+export function isChiefJobKey(queueKey: string, chiefChannelId: string): boolean {
+  const mc = chiefChannelId.trim();
   const key = queueKey.trim();
-  if (!fm || !key) return false;
-  if (key === fm || key === `mirror-${fm}` || key === `voice-${fm}`) return true;
+  if (!mc || !key) return false;
+  if (key === mc || key === `mirror-${mc}` || key === `voice-${mc}`) return true;
   return (
-    key.startsWith(`${fm}:`) ||
-    key.startsWith(`mirror-${fm}:`) ||
-    key.startsWith(`voice-${fm}:`)
+    key.startsWith(`${mc}:`) ||
+    key.startsWith(`mirror-${mc}:`) ||
+    key.startsWith(`voice-${mc}:`)
   );
 }
 
@@ -110,36 +110,36 @@ export function resolveStopChannelId(
   return queueKey.replace(QUEUE_KEY_PREFIX_RE, "").split(":")[0] ?? "";
 }
 
-function isFirstmateJob(
+function isChiefJob(
   job: PauseJobLike,
   stopChannelId: string,
-  firstmateChannelId: string,
+  chiefChannelId: string,
 ): boolean {
-  const fm = firstmateChannelId.trim();
-  if (!fm) return false;
-  if (isFirstmateJobKey(job.key, fm)) return true;
-  if (stopChannelId === fm) return true;
-  if (job.channelId && job.channelId === fm) return true;
+  const mc = chiefChannelId.trim();
+  if (!mc) return false;
+  if (isChiefJobKey(job.key, mc)) return true;
+  if (stopChannelId === mc) return true;
+  if (job.channelId && job.channelId === mc) return true;
   return false;
 }
 
 /**
- * Checks whether any running or queued job belongs to FIRSTMATE (used by the IBKR yield
- * idle-resume timer so active FIRSTMATE turns prevent premature yield resume).
+ * Checks whether any running or queued job belongs to Chief (used by the IBKR yield
+ * idle-resume timer so active Chief turns prevent premature yield resume).
  */
-export function hasFirstmateActiveJobs(
+export function hasChiefActiveJobs(
   jobs: readonly PauseJobLike[],
-  firstmateChannelId: string,
+  chiefChannelId: string,
   jobKeys: ReadonlyMap<number, string> = new Map(),
   hub: TurboLogHub = turboHub,
 ): boolean {
-  const fm = firstmateChannelId.trim();
-  if (!fm) {
+  const mc = chiefChannelId.trim();
+  if (!mc) {
     turboWarn(
-      { file: FILE, fn: "hasFirstmateActiveJobs", label: "pause-yield:no-firstmate-id" },
-      "firstmateActive",
-      { active: false, jobCount: jobs.length, reason: "firstmateChannelId empty" },
-      "pause-yield:no-firstmate-id",
+      { file: FILE, fn: "hasChiefActiveJobs", label: "pause-yield:no-chief-id" },
+      "chiefActive",
+      { active: false, jobCount: jobs.length, reason: "chiefChannelId empty" },
+      "pause-yield:no-chief-id",
       hub,
     );
     return false;
@@ -147,18 +147,18 @@ export function hasFirstmateActiveJobs(
 
   for (const job of jobs) {
     const stopChannelId = resolveStopChannelId(job.id, job.key, jobKeys);
-    if (isFirstmateJob(job, stopChannelId, fm)) {
+    if (isChiefJob(job, stopChannelId, mc)) {
       turboLog(
         {
           file: FILE,
-          fn: "hasFirstmateActiveJobs",
+          fn: "hasChiefActiveJobs",
           jobId: String(job.id),
           channelId: stopChannelId,
-          label: "pause-yield:firstmate-busy",
+          label: "pause-yield:chief-busy",
         },
-        "firstmateActive",
+        "chiefActive",
         { active: true, jobId: job.id, queueRef: job.key, stopChannelId },
-        "pause-yield:firstmate-busy",
+        "pause-yield:chief-busy",
         hub,
       );
       return true;
@@ -169,8 +169,8 @@ export function hasFirstmateActiveJobs(
 }
 
 /**
- * Selects running bot jobs to stop during `hardPause()`, protecting FIRSTMATE's own
- * jobs (whether keyed as `<fm>`, `mirror-<fm>`, or `voice-<fm>`) and resolving every
+ * Selects running bot jobs to stop during `hardPause()`, protecting Chief's own
+ * jobs (whether keyed as `<mc>`, `mirror-<mc>`, or `voice-<mc>`) and resolving every
  * selected target's true channel ID for `stopRun()`.
  */
 export function selectHardPauseTargets(
@@ -179,15 +179,15 @@ export function selectHardPauseTargets(
 ): HardPauseSelection {
   const hub = opts.hub ?? turboHub;
   const jobKeys = opts.jobKeys ?? new Map<number, string>();
-  const fm = opts.firstmateChannelId.trim();
+  const mc = opts.chiefChannelId.trim();
   const reason = opts.reason ? redactString(opts.reason) : undefined;
 
-  if (!fm) {
+  if (!mc) {
     turboWarn(
-      { file: FILE, fn: "selectHardPauseTargets", label: "hard-pause:no-firstmate-id" },
+      { file: FILE, fn: "selectHardPauseTargets", label: "hard-pause:no-chief-id" },
       "hardPauseConfig",
-      { firstmateChannelId: "", runningCount: runningJobs.length, reason },
-      "hard-pause:no-firstmate-id",
+      { chiefChannelId: "", runningCount: runningJobs.length, reason },
+      "hard-pause:no-chief-id",
       hub,
     );
   }
@@ -199,12 +199,12 @@ export function selectHardPauseTargets(
     const stopChannelId = resolveStopChannelId(job.id, job.key, jobKeys);
     const label = redactString(job.label ?? job.preview ?? "");
 
-    if (isFirstmateJob(job, stopChannelId, fm)) {
+    if (isChiefJob(job, stopChannelId, mc)) {
       skipped.push({
         jobId: job.id,
         queueKey: job.key,
         stopChannelId,
-        reason: "firstmate-protected",
+        reason: "chief-protected",
       });
       turboLog(
         {
@@ -212,17 +212,17 @@ export function selectHardPauseTargets(
           fn: "selectHardPauseTargets",
           jobId: String(job.id),
           channelId: stopChannelId,
-          label: "hard-pause:skip-firstmate",
+          label: "hard-pause:skip-chief",
         },
         "hardPauseDecision",
         {
           decision: "skip",
-          reason: "firstmate-protected",
+          reason: "chief-protected",
           jobId: job.id,
           queueRef: job.key,
           stopChannelId,
         },
-        "hard-pause:skip-firstmate",
+        "hard-pause:skip-chief",
         hub,
       );
       continue;
@@ -283,7 +283,7 @@ export function selectHardPauseTargets(
     {
       file: FILE,
       fn: "selectHardPauseTargets",
-      channelId: fm || undefined,
+      channelId: mc || undefined,
       label: "hard-pause:summary",
     },
     "hardPauseSelection",
@@ -303,8 +303,8 @@ export function selectHardPauseTargets(
 }
 
 /**
- * Selects non-FIRSTMATE, non-trading jobs that should yield to an owner IBKR priority
- * request, while reporting whether FIRSTMATE itself currently has active work.
+ * Selects non-Chief, non-trading jobs that should yield to an owner IBKR priority
+ * request, while reporting whether Chief itself currently has active work.
  */
 export function selectYieldableJobs(
   jobs: readonly PauseJobLike[],
@@ -312,34 +312,34 @@ export function selectYieldableJobs(
 ): YieldSelection {
   const hub = opts.hub ?? turboHub;
   const jobKeys = opts.jobKeys ?? new Map<number, string>();
-  const fm = opts.firstmateChannelId.trim();
+  const mc = opts.chiefChannelId.trim();
   const dryRun = Boolean(opts.dryRun);
 
-  if (!fm) {
+  if (!mc) {
     turboWarn(
-      { file: FILE, fn: "selectYieldableJobs", label: "ibkr-yield:no-firstmate-id" },
+      { file: FILE, fn: "selectYieldableJobs", label: "ibkr-yield:no-chief-id" },
       "yieldConfig",
-      { firstmateChannelId: "", jobCount: jobs.length, dryRun },
-      "ibkr-yield:no-firstmate-id",
+      { chiefChannelId: "", jobCount: jobs.length, dryRun },
+      "ibkr-yield:no-chief-id",
       hub,
     );
   }
 
   const yieldable: YieldableJobTarget[] = [];
   const skipped: YieldSkippedJob[] = [];
-  let firstmateActive = false;
+  let chiefActive = false;
 
   for (const job of jobs) {
     const stopChannelId = resolveStopChannelId(job.id, job.key, jobKeys);
     const label = redactString(job.label ?? job.preview ?? "");
 
-    if (isFirstmateJob(job, stopChannelId, fm)) {
-      firstmateActive = true;
+    if (isChiefJob(job, stopChannelId, mc)) {
+      chiefActive = true;
       skipped.push({
         jobId: job.id,
         queueKey: job.key,
         stopChannelId,
-        reason: "firstmate-protected",
+        reason: "chief-protected",
       });
       turboLog(
         {
@@ -347,18 +347,18 @@ export function selectYieldableJobs(
           fn: "selectYieldableJobs",
           jobId: String(job.id),
           channelId: stopChannelId,
-          label: "ibkr-yield:skip-firstmate",
+          label: "ibkr-yield:skip-chief",
         },
         "yieldDecision",
         {
           decision: "skip",
-          reason: "firstmate-protected",
+          reason: "chief-protected",
           dryRun,
           jobId: job.id,
           queueRef: job.key,
           stopChannelId,
         },
-        "ibkr-yield:skip-firstmate",
+        "ibkr-yield:skip-chief",
         hub,
       );
       continue;
@@ -426,7 +426,7 @@ export function selectYieldableJobs(
     {
       file: FILE,
       fn: "selectYieldableJobs",
-      channelId: fm || undefined,
+      channelId: mc || undefined,
       label: "ibkr-yield:summary",
     },
     "yieldSelection",
@@ -435,7 +435,7 @@ export function selectYieldableJobs(
       totalJobs: jobs.length,
       yieldableCount: yieldable.length,
       skippedCount: skipped.length,
-      firstmateActive,
+      chiefActive,
       yieldableJobIds: yieldable.map((j) => j.jobId),
       skippedReasons: skipped.map((s) => ({ jobId: s.jobId, reason: s.reason })),
     },
@@ -443,5 +443,5 @@ export function selectYieldableJobs(
     hub,
   );
 
-  return { yieldable, skipped, firstmateActive };
+  return { yieldable, skipped, chiefActive };
 }

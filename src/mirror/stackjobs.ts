@@ -1,6 +1,6 @@
 /**
  * Card ux-audit-c-20261214 (UX audit Group C "Things not cleared"):
- * Track fallback `/stack-job` messages (stack thread + FIRSTMATE alert) that carry a live `❌ Stop`
+ * Track fallback `/stack-job` messages (stack thread + Chief alert) that carry a live `❌ Stop`
  * button (`ps:<machine>:<paneId>`), so `buttonJanitor` strips those buttons once the pane exits.
  *
  * Modeled on `src/security/secretforms.ts`: atomic 0600 JSON list, zero Discord dependencies.
@@ -117,7 +117,7 @@ export class EndedPanes {
 const PANE_ID = /^[A-Za-z0-9:_-]+$/;
 const PROBE_SEP = "\n@@\n";
 
-/** Shell script for `endedInProbe`: process info of each pane (3 s limit each: `sh` cannot end a hung child), then one process list. "" when no id is usable. */
+/** Shell script for `endedInProbe`: process info of each pane (3 s limit each, so one hung pane does not use up the 15 s limit of `sh` for all), then one process list. "" when no id is usable. */
 export function paneProbeScript(paneIds: readonly string[], herdr = "herdr"): string {
   const ids = paneIds.filter((p) => PANE_ID.test(p));
   if (!ids.length) return "";
@@ -125,7 +125,7 @@ export function paneProbeScript(paneIds: readonly string[], herdr = "herdr"): st
 }
 
 /**
- * Panes in the output of `paneProbeScript` that hold an open shell but no OMP, fm-boat-worker or fm-mac-worker process.
+ * Panes in the output of `paneProbeScript` that hold an open shell but no OMP, mc-boat-worker or mc-mac-worker process.
  * Anything unreadable (Herdr error, no shell pid, a process list without that shell) is not ended.
  */
 export function endedInProbe(out: string): Set<string> {
@@ -147,7 +147,7 @@ export function endedInProbe(out: string): Set<string> {
 }
 
 /**
- * Card stack-job-channel-update: a notice without its "It has no Discord channel…" line (fm_spawn_workspace.py). That
+ * Card stack-job-channel-update: a notice without its "It has no Discord channel…" line (mc_spawn_workspace.py). That
  * line promises more tries and explains the Stop button: both are over once the job has a channel or ended.
  */
 export function withoutWaitLine(content: string): string {

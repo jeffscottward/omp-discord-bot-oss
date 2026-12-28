@@ -1,4 +1,4 @@
-// Shared pinch-and-zoom + pan controller for FIRSTMATE dashboard flowcharts, maps, statecharts, and report diagrams.
+// Shared pinch-and-zoom + pan controller for Chief dashboard flowcharts, maps, statecharts, and report diagrams.
 // UMD: exports window.FMPinchZoom in browsers and module.exports in Node/Bun tests.
 (function (root, factory) {
   const api = factory();
@@ -611,15 +611,15 @@
     const minScale = Number.isFinite(o.minScale) ? o.minScale : 0.25;
 
     const frame = doc.createElement("div");
-    frame.className = "fm-pz-box";
-    if (o.fullHeight) frame.classList.add("fm-pz-full");
+    frame.className = "mc-pz-box";
+    if (o.fullHeight) frame.classList.add("mc-pz-full");
 
     const bar = doc.createElement("div");
-    bar.className = "fm-pz-bar";
+    bar.className = "mc-pz-bar";
     const mkBtn = (label, title, cls) => {
       const b = doc.createElement("button");
       b.type = "button";
-      b.className = "fm-pz-btn" + (cls ? " " + cls : "");
+      b.className = "mc-pz-btn" + (cls ? " " + cls : "");
       b.textContent = label;
       if (title) { b.title = title; b.setAttribute("aria-label", title); }
       return b;
@@ -627,20 +627,20 @@
     const zin = mkBtn("＋", "Zoom in");
     const zout = mkBtn("－", "Zoom out");
     const pct = doc.createElement("span");
-    pct.className = "fm-pz-pct";
+    pct.className = "mc-pz-pct";
     pct.textContent = "100%";
     const zfit = mkBtn("⊡ Fit", "Fit diagram to viewport");
     const z100 = mkBtn("1:1", "Reset to 100%");
     const hint = doc.createElement("span");
-    hint.className = "fm-pz-hint";
+    hint.className = "mc-pz-hint";
     hint.textContent = "Pinch or scroll to zoom · drag to pan · double-tap to fit";
     bar.append(zin, zout, pct, zfit, z100, hint);
 
     const canvas = doc.createElement("div");
-    canvas.className = "fm-pz-canvas";
+    canvas.className = "mc-pz-canvas";
     canvas.tabIndex = 0;
     const stage = doc.createElement("div");
-    stage.className = "fm-pz-stage";
+    stage.className = "mc-pz-stage";
 
     targetEl.parentNode.insertBefore(frame, targetEl);
     stage.appendChild(targetEl);

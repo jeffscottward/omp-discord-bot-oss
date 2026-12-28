@@ -93,7 +93,7 @@ export function tokens(n: number): string {
   return n >= 1e6 ? `${+(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M` : `${Math.round(n / 1e3)}k`;
 }
 
-/** Board line: "🧠 FIRSTMATE context: 83% (827k / 1M) · compacts at 85%". */
+/** Board line: "🧠 Chief context: 83% (827k / 1M) · compacts at 85%". */
 export function ctxLine(label: string, c: CtxUse): string {
   return `${ctxIcon(c.pct)} ${label} context: ${c.pct}% (${tokens(c.used)} / ${tokens(c.window)}) · compacts at ${COMPACT_PCT}%`;
 }

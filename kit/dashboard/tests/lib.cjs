@@ -1,11 +1,11 @@
-// Shared helper for the FIRSTMATE dashboard browser tests (kit/dashboard/tests/*-e2e.cjs).
-// Settings come from the environment (firstmate-tests reads ~/.config/omp-discord/kit.env and exports them):
+// Shared helper for the Chief dashboard browser tests (kit/dashboard/tests/*-e2e.cjs).
+// Settings come from the environment (mc-tests reads ~/.config/omp-discord/kit.env and exports them):
 //   PUPPETEER_CORE  require() path of puppeteer-core (default "puppeteer-core"; install: npm i -g puppeteer-core,
 //                   or set an absolute path to an existing node_modules/puppeteer-core)
 //   CHROME_BIN      Chrome/Chromium binary (default: the first that exists of the usual Linux/macOS paths)
-//   BASE            live dashboard URL (…/firstmate/). Not set: serve a temp copy of the app with the fixtures.
-//   FM_WEB_DIR      app files for the temp copy (default: kit/dashboard/web)
-//   FM_FIXTURES     fixture data for the temp copy (default: kit/dashboard/fixtures)
+//   BASE            live dashboard URL (…/chief/). Not set: serve a temp copy of the app with the fixtures.
+//   MC_WEB_DIR      app files for the temp copy (default: kit/dashboard/web)
+//   MC_FIXTURES     fixture data for the temp copy (default: kit/dashboard/fixtures)
 const fs = require("fs"), path = require("path"), os = require("os"), http = require("http");
 // A signal ends Node without "exit" handlers: SIGTERM (kit/test.sh `timeout 240`) at any time, and SIGINT (Ctrl-C)
 // before puppeteer.launch() adds its own SIGINT exit. Exit instead, so the cleanup in serveFixture() and runTmp() runs,
@@ -32,8 +32,8 @@ function chrome() {
 }
 
 const KIT_WEB = path.join(__dirname, "..", "web");
-const WEB = process.env.FM_WEB_DIR || KIT_WEB;
-const FIX = process.env.FM_FIXTURES || path.join(__dirname, "..", "fixtures");
+const WEB = process.env.MC_WEB_DIR || KIT_WEB;
+const FIX = process.env.MC_FIXTURES || path.join(__dirname, "..", "fixtures");
 const DOCS = path.join(__dirname, "..", "docs");
 const REQUIRED_WEB = new Set(["index.html", "app.js"]);
 const MIME = {
@@ -50,23 +50,23 @@ function isRegularFile(p) {
   try { return fs.statSync(p).isFile(); } catch (e) { return false; }
 }
 
-// Serve <tmp>/firstmate/ = app files + fixture data (+ docs) on an OS-allocated loopback port (in-process HTTP/1.1).
+// Serve <tmp>/chief/ = app files + fixture data (+ docs) on an OS-allocated loopback port (in-process HTTP/1.1).
 // Card unit-firstmate-tests-fix (2026-12-01): avoids random-port collisions, silent readiness polling, subprocess spawn
-// stalls, and copying unrelated live JSON/PNG files from FM_WEB_DIR. Live files are never changed.
+// stalls, and copying unrelated live JSON/PNG files from MC_WEB_DIR. Live files are never changed.
 async function serveFixture(extra) {
-  const webDir = process.env.FM_WEB_DIR || KIT_WEB;
-  const fixDir = process.env.FM_FIXTURES || FIX;
+  const webDir = process.env.MC_WEB_DIR || KIT_WEB;
+  const fixDir = process.env.MC_FIXTURES || FIX;
   let dir, server;
   try {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "fm-e2e-"));
-    const d = path.join(dir, "firstmate");
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "mc-e2e-"));
+    const d = path.join(dir, "chief");
     fs.mkdirSync(d);
     const kitWebFiles = fs.readdirSync(KIT_WEB, { withFileTypes: true }).filter((e) => e.isFile()).map((e) => e.name);
     for (const f of kitWebFiles) {
       const fromWeb = path.join(webDir, f);
       if (isRegularFile(fromWeb)) fs.copyFileSync(fromWeb, path.join(d, f));
       else if (REQUIRED_WEB.has(f) && path.resolve(webDir) !== path.resolve(KIT_WEB)) {
-        throw new Error(`serveFixture: missing required web file ${f} in FM_WEB_DIR (${webDir})`);
+        throw new Error(`serveFixture: missing required web file ${f} in MC_WEB_DIR (${webDir})`);
       } else {
         fs.copyFileSync(path.join(KIT_WEB, f), path.join(d, f));
       }
@@ -152,7 +152,7 @@ async function serveFixture(extra) {
       try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }); } catch (e) { /* best effort */ }
     };
     process.on("exit", stop);
-    return { base: `http://127.0.0.1:${port}/firstmate/`, dir: d, live: false, stop };
+    return { base: `http://127.0.0.1:${port}/chief/`, dir: d, live: false, stop };
   } catch (e) {
     if (server) {
       try { server.closeAllConnections?.(); } catch (_) { /* best effort */ }
@@ -169,7 +169,7 @@ async function serveFixture(extra) {
 // Card test-tmp-leak (2026-11-01): before, every run left its Chrome profile in /tmp (tmpfs inodes).
 // Chrome puts its lock socket at $TMPDIR/org.chromium.Chromium.XXXXXX/SingletonSocket (some builds: a dot first) and
 // aborts, with a core dump and a desktop crash alert, when that path is over the Unix limit. Nested runs (bun test >
-// firstmate-tests > this) exceeded it. So: the wanted name if it fits, else a short name in the same TMPDIR (the run's
+// mc-tests > this) exceeded it. So: the wanted name if it fits, else a short name in the same TMPDIR (the run's
 // own cleanup still covers it), else /tmp (card rig-desktop-neon-cleanup, docs/chrome-socket-path/plan.md).
 const CHROME_SOCKET = "/.org.chromium.Chromium.XXXXXX/SingletonSocket", SOCKET_PATH_MAX = process.platform === "linux" ? 107 : 103;
 function runTmp(prefix) {
@@ -202,15 +202,15 @@ async function expandAll(p) {
 // after that (reproduced with a 3 s wait, rig 2026-11-15). recordMarks(page) installs, before the page scripts run on
 // each new document, one MutationObserver for each mark: it records the id of each element that gets class "hl", and
 // the text #toast shows each time it gets class "on". In page.evaluate():
-//   window.__fmMarks.hl()     ids that have .hl now plus the recorded ids, without duplicates (array)
-//   window.__fmMarks.toast()  the text #toast shows now (class "on") plus the recorded texts, without duplicates, joined by " | "
+//   window.__mcMarks.hl()     ids that have .hl now plus the recorded ids, without duplicates (array)
+//   window.__mcMarks.toast()  the text #toast shows now (class "on") plus the recorded texts, without duplicates, joined by " | "
 // Each call clears its records. Limit: the text is read when the callback runs, so of two toasts in one script task
 // only the last is kept.
 async function recordMarks(page) {
   await page.evaluateOnNewDocument(() => {
     window.__hlSeen = new Set(); new MutationObserver(ms => ms.forEach(m => { if (m.target.id && m.target.classList.contains("hl")) window.__hlSeen.add(m.target.id); })).observe(document, {attributes: true, attributeFilter: ["class"], subtree: true});
     window.__toastSeen = []; new MutationObserver(ms => ms.forEach(m => { const t = m.target; if (t.id === "toast" && t.classList.contains("on")) window.__toastSeen.push(t.textContent); })).observe(document, {attributes: true, attributeFilter: ["class"], subtree: true});
-    window.__fmMarks = {
+    window.__mcMarks = {
       hl: () => { const h = [...document.querySelectorAll(".hl")].map(c => c.id), seen = [...window.__hlSeen]; window.__hlSeen.clear(); return [...new Set([...h, ...seen])]; },
       toast: () => { const t = document.getElementById("toast"), now = t.classList.contains("on") ? [t.textContent] : [], seen = window.__toastSeen.splice(0); return [...new Set([...now, ...seen])].join(" | "); },
     };

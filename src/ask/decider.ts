@@ -41,7 +41,7 @@ export const GATE_WORDS: [GateKind, RegExp][] = [
   // arming/live-order/risk question, even when it names no gate word ("SLV 55/60C: what do we do?").
   // Split into strict trading terms (index 1) and context-dependent broker/host/expiry/position keywords (index 2,
   // CONTEXT_TRADING_GATE_INDEX) so /post decided can require a trading action next to context-dependent keywords
-  // without duplicating GATE_WORDS or changing ask-menu matching or scripts/fm_gates.py literal parsing.
+  // without duplicating GATE_WORDS or changing ask-menu matching or scripts/mc_gates.py literal parsing.
   ["trading", /(?:\b\d+(?:\.\d+)?(?:\/\d+(?:\.\d+)?)?[CP]\b|\b(?:(?:debit|credit|calendar|vertical|diagonal|bull|bear|put|call|box)\s+spreads?|spreads?\s+(?:width|risk|size)|\d+\s+spreads?|(?:iron\s+)?condors?|tickers?|(?:this|that|the|a|each)\s+trade|copy[- ]trad\w*|(?:your|the|current|\d+)\s+(?:[a-z]{2,5}\s+)?shares|stops?\s+(?:at|to|levels?|prices?)|trailing\s+stops?|strangles?|straddles?|strikes?|\d+\s+contracts?|leaps|copy\s+book|copier|add[- ]back|\d+(?:\.\d+)?\s*%\s+rule|(?:share|stock|option|options)\s+(?:trades?|entr(?:y|ies)|positions?)|vertex\s+(?:engine|orders?|signals?)|(?:long|short)\s+(?:calls?|puts?|options?|shares?|stock)|cash[- ]secured|naked\s+(?:short|puts?|calls?)|roll(?:s|ed|ing)?\s+(?:the\s+)?(?:calls?|puts?|spreads?|options?|legs?))\b)/i],
   ["trading", /\b(?:ibkr|ib\s+gateway|interactive\s+brokers|tws|remotevps|positions?|expir(?:y|ies|ation))\b/i],
   // Verb in any case, ticker in capitals ("Sell TSLA", "BUY SLV"); common dev acronyms are no tickers ("Close PR #3").
@@ -207,7 +207,7 @@ export function gateOfDecision(d: DecisionInput): { gate: GateKind; hit: string 
 }
 
 /**
- * Card risk values that always keep the owner (same list as scripts/fm_gates.py DANGEROUS; a parity test reads that
+ * Card risk values that always keep the owner (same list as scripts/mc_gates.py DANGEROUS; a parity test reads that
  * file, so the two cannot drift).
  */
 

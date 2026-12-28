@@ -60,8 +60,8 @@ web_dir=""
 if [ -n "${BOT_INSTALL_WEB_DIR+x}" ]; then
   web_dir="$BOT_INSTALL_WEB_DIR"
 elif [ "$root" = "$default_root" ]; then
-  if [ -n "${FM_DIR:-}" ]; then
-    web_dir="$FM_DIR"
+  if [ -n "${MC_DIR:-}" ]; then
+    web_dir="$MC_DIR"
   else
     kit_env_file="${OMP_KIT_ENV:-$HOME/.config/omp-discord/kit.env}"
     if [ -r "$kit_env_file" ]; then
@@ -71,17 +71,17 @@ elif [ "$root" = "$default_root" ]; then
         while IFS= read -r line || [ -n "$line" ]; do
           line="${line#"${line%%[![:space:]]*}"}"; line="${line#export }"
           case "$line" in
-            REPORTS_WEB_DIR=*|FM_DIR=*)
+            REPORTS_WEB_DIR=*|MC_DIR=*)
               k="${line%%=*}"
               [ -n "${!k+x}" ] && continue
               eval "export $line"
               ;;
           esac
         done < "$f"
-        printf "%s" "${FM_DIR:-${REPORTS_WEB_DIR:+$REPORTS_WEB_DIR/firstmate}}"
+        printf "%s" "${MC_DIR:-${REPORTS_WEB_DIR:+$REPORTS_WEB_DIR/chief}}"
       ' _ "$kit_env_file" 2>/dev/null || true)
     fi
-    [ -n "$web_dir" ] || web_dir="${REPORTS_WEB_DIR:-$HOME/.local/share/omp-discord/reports-web}/firstmate"
+    [ -n "$web_dir" ] || web_dir="${REPORTS_WEB_DIR:-$HOME/.local/share/omp-discord/reports-web}/chief"
   fi
 fi
 ext_dir=""
@@ -104,7 +104,7 @@ esac
 
 # Card unit-firstmate-tests-fix: acquire .install.lock only around local release/symlink mutations
 # (never across git fetch, ci-green.sh --ci-wait, or network bun install) so concurrent kit/install.sh --check
-# and firstmate-tests runs do not time out waiting on a CI pipeline.
+# and mc-tests runs do not time out waiting on a CI pipeline.
 lock_held=0
 acquire_install_lock() {
   [ "$lock_held" = 1 ] && return 0
@@ -151,6 +151,22 @@ esc_sed() {
   printf '%s' "$1" | sed -e 's/[\/&|]/\\&/g'
 }
 
+# Card chief-internal-rename: other repos, units and running jobs still call the old command paths. The release lists
+# them in scripts/mc-old-names.txt ("<old path> <new path>" rows); each old path becomes a link beside its new file.
+link_old_names() { # link_old_names <release-dir>
+  local rel_dir=$1 old new
+  [ -r "$rel_dir/scripts/mc-old-names.txt" ] || return 0
+  while read -r old new _; do
+    case "$old" in ""|"#"*) continue ;; esac
+    if [ "$(dirname "$old")" != "$(dirname "$new")" ] || [[ "$old $new" == *..* ]]; then
+      echo "bot-install: bad row in mc-old-names.txt: $old $new" >&2
+      return 1
+    fi
+    [ -e "$rel_dir/$new" ] || { echo "bot-install: mc-old-names.txt names a missing file: $new" >&2; return 1; }
+    [ -e "$rel_dir/$old" ] || ln -sfn "$(basename "$new")" "$rel_dir/$old" || return 1
+  done <"$rel_dir/scripts/mc-old-names.txt"
+}
+
 sync_bin() {
   [ "$do_bin" = 1 ] || return 0
   local cur="$root/current"
@@ -168,7 +184,8 @@ sync_bin() {
   fi
 
   local s
-  for s in bot-install fm-audit fm-autogrind fm-freeze fm-spawn; do
+  for s in bot-install mc-audit mc-autogrind mc-freeze mc-spawn \
+    fm-audit fm-autogrind fm-freeze fm-spawn; do  # old-name-ok: links to the new files
     if [ -x "$cur/scripts/$s" ]; then
       swap_link "$bin_dir" "$s" "$cur/scripts/$s"
     fi
@@ -180,10 +197,10 @@ sync_bin() {
   # Update legacy helper symlinks only when they already exist pointing into omp-discord-bot or $root.
   local pair name rel existing
   for pair in \
-    "fm_decisions.py:scripts/fm_decisions.py" \
-    "fm_flow.py:scripts/fm_flow.py" \
-    "fm_links.py:kit/bin/fm_links.py" \
-    "fm_orphans.py:kit/bin/fm_orphans.py"; do
+    "mc_decisions.py:scripts/mc_decisions.py" \
+    "mc_flow.py:scripts/mc_flow.py" \
+    "mc_links.py:kit/bin/mc_links.py" \
+    "mc_orphans.py:kit/bin/mc_orphans.py"; do
     name="${pair%%:*}"
     rel="${pair#*:}"
     if [ -L "$bin_dir/$name" ] && [ -e "$cur/$rel" ]; then
@@ -242,7 +259,7 @@ sync_units() {
   local kit_unit_root="%h/.local/share/omp-discord-bot-live/current/kit"
   [ "$root" != "$default_root" ] && kit_unit_root="$root/current/kit"
   local ku src utmp
-  for ku in fm-coord.service fm-needs-invariant.service; do
+  for ku in mc-coord.service mc-needs-invariant.service; do
     src="$cur/kit/systemd/$ku"
     if [ -f "$src" ]; then
       utmp="$unit_dir/.${ku}.tmp.$$"
@@ -257,7 +274,7 @@ sync_units() {
   fi
 }
 
-# Sync kit/dashboard/web/* and dashboard runner symlinks (build-running.py, build-index.py) into FM_DIR atomically
+# Sync kit/dashboard/web/* and dashboard runner symlinks (build-running.py, build-index.py) into MC_DIR atomically
 # (never touches tracker data or subdirectories).
 # If an existing live file differs from the previous release's copy, back it up before replacing.
 # Card pm-240 tidy (PR #240 review): these two names are tool-owned here, so a dangling link is removed
@@ -303,7 +320,7 @@ sync_web() {
       mv -T "$wtmp" "$web_dir/$name"
     done
   fi
-  # Card build-running-fm-gates-fallback: maintain FM_DIR/build-running.py and FM_DIR/build-index.py symlinks into $cur/kit/dashboard/.
+  # Card build-running-fm-gates-fallback: maintain MC_DIR/build-running.py and MC_DIR/build-index.py symlinks into $cur/kit/dashboard/.
   local script target prev_script
   for script in build-running.py build-index.py; do
     target="$dash_dir/$script"
@@ -320,7 +337,7 @@ sync_web() {
     swap_link "$web_dir" "$script" "$target"
   done
   # Card report-page-static-charts-foldable-json: keep <reports-web>/assets/report.css synced to the live release.
-  if [ "$(basename "$web_dir")" = "firstmate" ] && [ -f "$report_css" ]; then
+  if [ "$(basename "$web_dir")" = "chief" ] && [ -f "$report_css" ]; then
     local assets_dir
     assets_dir="$(dirname "$web_dir")/assets"
     mkdir -p "$assets_dir"
@@ -391,7 +408,7 @@ release_in_use() {
   d_real=${d_real%/}
   [ -n "$d_real" ] && [ -d "$d_real" ] || return 1
 
-  # 1. Explicit shared flock lease held on the release directory (e.g. kit/bin/firstmate-tests).
+  # 1. Explicit shared flock lease held on the release directory (e.g. kit/bin/mc-tests).
   if command -v flock >/dev/null 2>&1; then
     if ! (exec 7<"$d_real" && flock -x -n 7) 2>/dev/null; then
       return 0
@@ -477,6 +494,7 @@ sync_tick() {
       cur_tick_bot_sha=$(tr -d '\r\n' <"$tick_dir/current/bot/INSTALLED_FROM") || exit 1
     fi
     if [ "$cur_tick_bot_sha" = "$b_sha" ]; then
+      link_old_names "$(readlink -f "$tick_dir/current/bot")" || exit 1  # tick-install fills bot/ from a plain git archive
       exit 0
     fi
 
@@ -544,6 +562,7 @@ sync_tick() {
     [ "$(tr -d '\r\n' <"$trel/bot/INSTALLED_FROM")" = "$b_sha" ] || exit 1
 
     old_tick=$(readlink "$tick_dir/current" 2>/dev/null || true)
+    link_old_names "$trel/bot" || exit 1  # a reused release from tick-install has no links
     swap_link "$tick_dir" "current" "releases/$tname" || exit 1
     if [ -n "$old_tick" ] && [ "$old_tick" != "releases/$tname" ]; then
       old_tick_abs=$(resolve_dir_target "$tick_dir" "$old_tick")
@@ -576,6 +595,8 @@ activate_release() { # activate_release <new-rel-target> <is-rollback:0|1>
   old_cur=$(readlink "$root/current" 2>/dev/null || true)
   old_prev=$(readlink "$root/previous" 2>/dev/null || true)
 
+  # Before every activation (new build, reuse, rollback): an older installer built this release without the links.
+  link_old_names "$(resolve_rel_target "$new_target")" || exit 1
   swap_link "$root" "current" "$new_target"
   if [ "$is_rb" = 1 ]; then
     if [ -n "$old_cur" ] && [ "$old_cur" != "$new_target" ] && [ -d "$(resolve_rel_target "$old_cur")" ]; then

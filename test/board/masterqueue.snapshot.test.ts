@@ -1,6 +1,6 @@
 /**
  * 📋 Master queue golden snapshot (card ux-mq-spec-snapshot, owner 2026-11-12:
- * https://discord.com/channels/1450000000016777216/1450000000662700032/1450000000666894336).
+ * https://discord.com/channels/1450000000016777216/1450000000666894336/1450000000671088640).
  *
  * Fixed fixtures (cards, receipts, bot jobs, menus, blockers, notices) go through the same builders the live board
  * uses (botRows + cardRows + needsRows -> renderMasterPages, plus the notice/summary/button helpers). The text must
@@ -23,7 +23,7 @@ import { join } from "node:path";
 import { autogrindButton, autogrindLine } from "../../src/board/autogrind.ts";
 import { pauseLine } from "../../src/ops/alertpause.ts";
 import { maintButton, maintLine } from "../../src/ops/maintpause.ts";
-import { botRows, botsLine, cardRows, needsRows, queuedButtons, renderMasterPages, runningButtons, type DoneJob, type FmCard, type LiveJob, type Receipt, type Resolvers } from "../../src/board/masterqueue.ts";
+import { botRows, botsLine, cardRows, needsRows, queuedButtons, renderMasterPages, runningButtons, type DoneJob, type McCard, type LiveJob, type Receipt, type Resolvers } from "../../src/board/masterqueue.ts";
 import { setMentionCheck } from "../../src/format/mention.ts";
 import { setOwnerStepSource, type MenuRow } from "../../src/board/needsyou.ts";
 
@@ -40,11 +40,11 @@ const STRICT = !!(process.env.GITLAB_CI || process.env.GITHUB_ACTIONS || process
 // ---------- fixed fixture ----------
 const NOW = Date.UTC(2026, 10, 13, 15, 0, 0); // 2026-11-13 15:00Z
 const MIN = 60_000;
-const DASH = "https://dash.example/firstmate/";
+const DASH = "https://dash.example/chief/";
 const GEAR = "<a:spin_gear:1>"; // the live board passes the animated gear (config workingEmoji)
 const GUILD = "1000000000000000000";
 const msg = (ch: string, id: string) => `https://discord.com/channels/${GUILD}/${ch}/${id}`;
-const FM = "1100000000000000000"; // FIRSTMATE channel
+const MC = "1100000000000000000"; // Chief channel
 const STACK_DISCORD = "1200000000000000001";
 const JOB_CH = "1300000000000000001";
 const JOB_CH2 = "1300000000000000002";
@@ -69,10 +69,10 @@ const ago = (m: number) => NOW - m * MIN;
 
 // No `until` fields: blockedTracks/ownerRoots (src/blockers.ts) read Date.now() for time gates, so a gated card
 // would make the golden depend on the real clock.
-const CARDS: FmCard[] = [
+const CARDS: McCard[] = [
   // Running cards: Herdr tab, own channel, Herdr id without tab, unreachable Herdr (job list), long tab name,
   // a long title, a markdown title, a trading title.
-  { id: "run-tab", t: "Master queue spec", s: "running", job: "wB:pRUN1", stack: "discord", cts: ago(42), beat: ago(5), beatNote: "now: writing the spec", q: msg(FM, "2000000000000000001") },
+  { id: "run-tab", t: "Master queue spec", s: "running", job: "wB:pRUN1", stack: "discord", cts: ago(42), beat: ago(5), beatNote: "now: writing the spec", q: msg(MC, "2000000000000000001") },
   { id: "run-chan", t: "Thread links stay stable after a restart", s: "running", job: "wB:pRUN2", area: "ux", cts: ago(130) },
   { id: "run-herdr", t: "Fix **bold** @everyone title", s: "running", job: "wB:pRUN3", stack: "infra", cts: ago(3) },
   { id: "run-array", t: "Two places, first shown", s: "running", job: ["wB:pNOPE", "wB:pRUN1"], stack: "discord", cts: ago(33) },
@@ -111,10 +111,10 @@ const CARDS: FmCard[] = [
   { id: "fin-old", t: "Done 13 h ago", s: "done", job: "wB:pRUN1" },
   // Needs you: waiting and open cards with an owner step, a trading card, a blocked owner question that unblocks
   // another card.
-  { id: "need-wait", t: "Approve the restart", s: "waiting", action: "Tap Approve on the restart message.\nThen check the board.", q: msg(FM, "2000000000000000004"), cts: ago(50) },
-  { id: "need-open", t: "Open question card", s: "open", action: "Answer the question in the menu", q: msg(FM, "2000000000000000006"), cts: ago(30) },
-  { id: "need-trade", t: "Size the SPY hedge $20,000", area: "trading", s: "waiting", action: "Set the size", q: msg(FM, "2000000000000000007"), cts: ago(40) },
-  { id: "need-root", t: "Pick the data route", s: "blocked", action: "Pick one route in the menu.", q: msg(FM, "2000000000000000005"), cts: ago(70) },
+  { id: "need-wait", t: "Approve the restart", s: "waiting", action: "Tap Approve on the restart message.\nThen check the board.", q: msg(MC, "2000000000000000004"), cts: ago(50) },
+  { id: "need-open", t: "Open question card", s: "open", action: "Answer the question in the menu", q: msg(MC, "2000000000000000006"), cts: ago(30) },
+  { id: "need-trade", t: "Size the SPY hedge $20,000", area: "trading", s: "waiting", action: "Set the size", q: msg(MC, "2000000000000000007"), cts: ago(40) },
+  { id: "need-root", t: "Pick the data route", s: "blocked", action: "Pick one route in the menu.", q: msg(MC, "2000000000000000005"), cts: ago(70) },
   { id: "need-child", t: "Data route import", s: "blocked", blockedBy: "need-root" },
 ];
 
@@ -159,7 +159,7 @@ const SUMMARY = () => autogrindLine({ on: true, started: 2, cards: ["ux-mq-spec-
 // Edge board: no dashboard URL, a deleted channel and a deleted stack thread, no bots counts file (the 🤖 line counts
 // rows linked to cards), a stale down.json (ignored) and one line longer than the 1900-char message limit allows.
 const EDGE_RES: Resolvers = { job: (j) => PLACES[j], stackChannel: (s) => (s === "discord" ? DEAD : undefined) };
-const EDGE_CARDS: FmCard[] = [
+const EDGE_CARDS: McCard[] = [
   { id: "edge-run", t: "Runs in a deleted channel", s: "running", job: "wB:pDEAD", stack: "discord", cts: ago(9) },
   { id: "edge-svc", t: "Lofi radio", s: "running", job: "omp-radio.service", cts: ago(600) },
   { id: "edge-qvps", t: "IB gateway", s: "running", job: "remotevps:ib-gateway", cts: ago(700) },

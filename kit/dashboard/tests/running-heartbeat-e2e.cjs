@@ -11,7 +11,7 @@ const ok = (name, cond, info) => { results.push({name, pass: !!cond, info}); };
   const b = await puppeteer.launch({
     executablePath: lib.chrome(),
     headless: "new",
-    userDataDir: lib.runTmp("fm-hb-") + "/prof",
+    userDataDir: lib.runTmp("mc-hb-") + "/prof",
     args: ["--no-first-run", "--no-default-browser-check"],
   });
   try {
@@ -27,7 +27,7 @@ const ok = (name, cond, info) => { results.push({name, pass: !!cond, info}); };
     const itemsPayload = {
       updated: new Date(now).toISOString(),
       items: [
-        // 1. Done pane + recent fm beat (5m ago) -> calm active chip, NO warning
+        // 1. Done pane + recent mc beat (5m ago) -> calm active chip, NO warning
         {
           id: "hb-recent-beat",
           t: "Whisper ASR background job",
@@ -232,10 +232,10 @@ const ok = (name, cond, info) => { results.push({name, pass: !!cond, info}); };
 
     ok("no JS page/console errors", errs.length === 0, errs);
 
-    // 1. Recent fm beat
+    // 1. Recent mc beat
     const c1 = hbChip("hb-recent-beat");
-    ok("recent fm beat (<30m): no false warning", !hasWarn("hb-recent-beat"), chipsByCard["hb-recent-beat"]);
-    ok("recent fm beat (<30m): calm active chip with ISO data-ago and age text", !!c1 && /\d+m|now/.test(c1.text) && /^\d{4}-\d{2}-\d{2}T/.test(c1.ago) && c1.title.includes("Whisper ASR 70/194 done"), c1);
+    ok("recent mc beat (<30m): no false warning", !hasWarn("hb-recent-beat"), chipsByCard["hb-recent-beat"]);
+    ok("recent mc beat (<30m): calm active chip with ISO data-ago and age text", !!c1 && /\d+m|now/.test(c1.text) && /^\d{4}-\d{2}-\d{2}T/.test(c1.ago) && c1.title.includes("Whisper ASR 70/194 done"), c1);
 
     // 2. Recent coord.json status only
     const c2 = hbChip("hb-recent-coord");

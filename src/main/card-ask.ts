@@ -3,7 +3,7 @@
  *
  * Extracted from `src/main.ts` with explicit dependency injection so every branch (open-ask dedupe,
  * in-flight coalescing, running/done refusals, wall-aware options, red vs amber infographic flag,
- * state-aware `fm q` / `fm set`, and rollback restoring prior `card.q`) is unit-testable.
+ * state-aware `mc q` / `mc set`, and rollback restoring prior `card.q`) is unit-testable.
  */
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -31,7 +31,7 @@ export interface CardGateInfo {
   wall: string | null;
   reason: string;
   matched: string;
-  /** Host holds only (scripts/fm_releasable.py host_step): the step and what it uses, in the card's own words. */
+  /** Host holds only (scripts/mc_releasable.py host_step): the step and what it uses, in the card's own words. */
   step?: string;
   uses?: string;
   eta: string | null;
@@ -41,13 +41,13 @@ export interface CardGateInfo {
 
 export interface CardAskDeps {
   guildId: string;
-  firstmateChannelId: string;
+  chiefChannelId: string;
   openAsks: () => AskSet[];
   resolveChannel: (card: string) => string | null;
   postAsk: (channelId: string, text: string, files: { path: string; name: string }[], card: string) => Promise<PostResult>;
   onOwnerStepChanged: () => void;
   log: (s: string) => void;
-  fmBin?: string;
+  mcBin?: string;
   scriptsDir?: string;
   unblockIndexPath?: string;
   gatesPath?: string;
@@ -72,16 +72,16 @@ const HARD_OWNER_WALLS: Record<string, true> = {
   unknown: true,
 };
 const RELEASE_WALLS: Record<string, true> = { "svc-release": true, "ingest-release": true };
-/** What a release menu asks for, in plain words. scripts/fm_releasable.py PLAIN_WALL holds the same two sentences. */
+/** What a release menu asks for, in plain words. scripts/mc_releasable.py PLAIN_WALL holds the same two sentences. */
 export const PLAIN_WALL: Record<string, string> = {
   "svc-release": "It changes a running service, so it needs your yes.",
   "ingest-release": "It installs a market data service on the rig, so it needs your yes.",
 };
 /** One line of card text without characters or Discord markup (spoiler, strikethrough) that can hide the rest of the
- *  question from the owner. scripts/fm_releasable.py _visible does the same. */
+ *  question from the owner. scripts/mc_releasable.py _visible does the same. */
 export const visible = (s: string): string =>
   s.replace(/(?!\u200d)\p{Cf}/gu, "").replace(/\s+/g, " ").replace(/~{2,}/g, "~").replace(/\|{2,}/g, "|").trim();
-/** What a rig access menu says first; scripts/fm_releasable.py HOST_NEED is the same sentence. */
+/** What a rig access menu says first; scripts/mc_releasable.py HOST_NEED is the same sentence. */
 export const HOST_NEED = "It needs access on the rig that a normal job does not have, so it needs your yes.";
 const HOST_NEED_MAC = "It needs access to the Mac that a normal job does not have, so it needs your yes.";
 const SANDBOX_WALLS: Record<string, true> = { "host-ro-path": true, "isolate-off": true };
@@ -137,8 +137,8 @@ function readJsonQuiet(path: string): Record<string, unknown> | null {
 
 export function inspectCardGate(
   card: CardRecord,
-  unblockIndexPath = join(homedir(), "Documents", "reports", "web", "firstmate", "unblock", "index.json"),
-  gatesPath = join(homedir(), ".local", "state", "fm-spawn", "gates.json"),
+  unblockIndexPath = join(homedir(), "Documents", "reports", "web", "chief", "unblock", "index.json"),
+  gatesPath = join(homedir(), ".local", "state", "mc-spawn", "gates.json"),
 ): CardGateInfo {
   const cid = card.id;
   const unblock = readJsonQuiet(unblockIndexPath);
@@ -208,7 +208,7 @@ export function displayReason(reason: string): string {
   if (/^ingest install waits for a release \(autostart\)$/i.test(s)) {
     return "rig ingest install waits for your release";
   }
-  s = s.replace(/\s*\((?:`?autostart(?:\s+1)?`?|(?:FIRSTMATE|Chief):\s*fm field [^)]+)\)/gi, "").trim();
+  s = s.replace(/\s*\((?:`?autostart(?:\s+1)?`?|(?:FIRSTMATE|Chief):\s*(?:fm|mc) field [^)]+)\)/gi, "").trim();
   return s || reason.trim();
 }
 
@@ -237,7 +237,7 @@ export function buildCardAskPayload(
   let actionSummary: string;
 
   if (RELEASE_WALLS[wall]) {
-    // scripts/fm_releasable.py release_question_rule accepts a Release only on exactly this text and these four options.
+    // scripts/mc_releasable.py release_question_rule accepts a Release only on exactly this text and these four options.
     const why = info.matched ? `\nWhy I ask: ${visible(info.matched.slice(0, 220))}` : "";
     qText = `🔓 May this job go ahead?\n**${visible(title) || cid}**\n${PLAIN_WALL[wall]}${why}\nCard: \`${cid}\``;
     options = [
@@ -254,7 +254,7 @@ export function buildCardAskPayload(
     gate = "risk";
     actionSummary = `Answer the Discord release menu for ${wall}`;
   } else if (SANDBOX_WALLS[wall]) {
-    // fm_host_steps gave this one step to the owner: its reason says what the step is (fm_releasable.py _host_question).
+    // mc_host_steps gave this one step to the owner: its reason says what the step is (mc_releasable.py _host_question).
     const own = /^needs your yes: ([\s\S]+)$/.exec(info.reason)?.[1];
     qText =
       `🔓 May this job go ahead?\n**${title}**\n` +
@@ -265,7 +265,7 @@ export function buildCardAskPayload(
       `\nCard: \`${cid}\``;
     options = [
       {
-        label: "Let it run on the rig",  // no "yes"/"allow" word: fm-autogrind reads those as a release of a service profile
+        label: "Let it run on the rig",  // no "yes"/"allow" word: mc-autogrind reads those as a release of a service profile
         description: "Chief starts the job with that access.",
       },
       {
@@ -359,9 +359,9 @@ async function defaultRenderInfographic(
   const py = [
     "import json, sys",
     `sys.path.insert(0, ${JSON.stringify(scriptsDir)})`,
-    "import fm_releasable",
+    "import mc_releasable",
     "d = json.loads(sys.argv[1])",
-    "p = fm_releasable.render_releasable_infographic(d['card'], d['rule'], d['reason'], d['matched'], hard_gate=bool(d['hard_gate']))",
+    "p = mc_releasable.render_releasable_infographic(d['card'], d['rule'], d['reason'], d['matched'], hard_gate=bool(d['hard_gate']))",
     "print(p or '')",
   ].join("; ");
   try {
@@ -375,18 +375,18 @@ async function defaultRenderInfographic(
 
 export function createCardAskHandler(deps: CardAskDeps): (card: string) => Promise<CardAskResult> {
   const inflight = new Map<string, Promise<CardAskResult>>();
-  const fmBin = deps.fmBin ?? join(import.meta.dir, "..", "..", "kit", "bin", "fm");
+  const mcBin = deps.mcBin ?? join(import.meta.dir, "..", "..", "kit", "bin", "mc");
   const scriptsDir = deps.scriptsDir ?? join(import.meta.dir, "..", "..", "scripts");
   const spawnCmd = deps.spawnCmd ?? defaultSpawn;
   const nowMs = deps.nowMs ?? (() => Date.now());
 
-  const runFm = (args: string[]) => spawnCmd([fmBin, ...args]);
+  const runMc = (args: string[]) => spawnCmd([mcBin, ...args]);
 
   const execute = async (cardId: string): Promise<CardAskResult> => {
     if (!CARD_ID_RE.test(cardId)) {
       return { ok: false, result: "refused", card: cardId, why: "Bad card id." };
     }
-    const got = await runFm(["get", cardId]);
+    const got = await runMc(["get", cardId]);
     if (got.exitCode !== 0 || !got.out.trim()) {
       return { ok: false, result: "refused", card: cardId, why: `Card not found: ${cardId}` };
     }
@@ -416,11 +416,11 @@ export function createCardAskHandler(deps: CardAskDeps): (card: string) => Promi
     const existing = findOpenAskForCard(deps.openAsks(), cardId, card.q, deps.guildId);
     if (existing) {
       if (card.q !== existing.url) {
-        const bf = await runFm(["q", cardId, existing.url]);
+        const bf = await runMc(["q", cardId, existing.url]);
         if (bf.exitCode === 0) {
           deps.onOwnerStepChanged();
         } else {
-          deps.log(`card-ask: ${cardId}: backfill fm q failed: ${(bf.err || bf.out).slice(0, 140)}`);
+          deps.log(`card-ask: ${cardId}: backfill mc q failed: ${(bf.err || bf.out).slice(0, 140)}`);
         }
       }
       return {
@@ -441,18 +441,18 @@ export function createCardAskHandler(deps: CardAskDeps): (card: string) => Promi
       : await defaultRenderInfographic(card, info, scriptsDir, spawnCmd);
     const files = pngPath ? [{ path: pngPath, name: "card-ask-gate.png" }] : [];
 
-    // 3. Resolve target channel (job channel / stack thread -> FIRSTMATE fallback).
+    // 3. Resolve target channel (job channel / stack thread -> Chief fallback).
     const routed = deps.resolveChannel(cardId);
-    const primaryChannel = routed || deps.firstmateChannelId;
+    const primaryChannel = routed || deps.chiefChannelId;
     let landedChannel = primaryChannel;
     let res: PostResult;
     try {
       res = await deps.postAsk(primaryChannel, text, files, cardId);
     } catch (e) {
       const notSendable = (e as Error).message === "channel not sendable";
-      if (notSendable && primaryChannel !== deps.firstmateChannelId) {
-        landedChannel = deps.firstmateChannelId;
-        res = await deps.postAsk(deps.firstmateChannelId, text, files, cardId);
+      if (notSendable && primaryChannel !== deps.chiefChannelId) {
+        landedChannel = deps.chiefChannelId;
+        res = await deps.postAsk(deps.chiefChannelId, text, files, cardId);
       } else {
         throw e;
       }
@@ -480,7 +480,7 @@ export function createCardAskHandler(deps: CardAskDeps): (card: string) => Promi
 
     // 4. Record card.q and update card state/action safely (snapshot & restore prior card.q on error).
     const priorQ = typeof card.q === "string" && card.q.trim() ? card.q.trim() : null;
-    const rq = await runFm(["q", cardId, menuUrl]);
+    const rq = await runMc(["q", cardId, menuUrl]);
     if (rq.exitCode !== 0) {
       return {
         ok: false,
@@ -489,7 +489,7 @@ export function createCardAskHandler(deps: CardAskDeps): (card: string) => Promi
         url: menuUrl,
         channel: landedChannel,
         wall: info.wall,
-        why: `Posted menu in Discord, but fm q failed: ${(rq.err || rq.out).trim().slice(0, 140)}`,
+        why: `Posted menu in Discord, but mc q failed: ${(rq.err || rq.out).trim().slice(0, 140)}`,
       };
     }
 
@@ -506,10 +506,10 @@ export function createCardAskHandler(deps: CardAskDeps): (card: string) => Promi
     }
 
     if (setArgs) {
-      const rs = await runFm(setArgs);
+      const rs = await runMc(setArgs);
       if (rs.exitCode !== 0) {
         // Restore prior card.q (never wipe a previously valid link) and surface the live menu URL.
-        await runFm(["q", cardId, priorQ || "-"]).catch(() => {});
+        await runMc(["q", cardId, priorQ || "-"]).catch(() => {});
         return {
           ok: false,
           result: "failed",

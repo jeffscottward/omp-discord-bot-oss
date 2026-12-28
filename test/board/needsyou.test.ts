@@ -2,12 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type AskSetLite, type BoardChannel, type BoardMsg, type ChanInfo, type FmItem, isNeedsYouBoard, linkLabel, openMenus, NeedsYouBoard, needsYouEntries, needsYouGroup, needsYouRow, newlyNeeding, renderNeedsYou, snapshot } from "../../src/board/needsyou.ts";
+import { type AskSetLite, type BoardChannel, type BoardMsg, type ChanInfo, type McItem, isNeedsYouBoard, linkLabel, openMenus, NeedsYouBoard, needsYouEntries, needsYouGroup, needsYouRow, newlyNeeding, renderNeedsYou, snapshot } from "../../src/board/needsyou.ts";
 
-const DASH = "https://dash.example/reports/firstmate/";
+const DASH = "https://dash.example/reports/chief/";
 const NOW = 1_800_000_000_000;
 const MSG = "https://discord.com/channels/1/2/3";
-const items: FmItem[] = [
+const items: McItem[] = [
   { id: "w1", t: "Pick a domain", s: "waiting", action: "Do the step", q: MSG, cts: NOW - 3 * 3600_000 },
   { id: "o1", t: "Which model?", s: "open", action: "Do the step", q: "https://discord.com/channels/1/2/4", cts: NOW - 5 * 60_000 },
   // Owner 2026-10-25 (needs-you-action-gate): queued (📨 answered) and no-action cards are never listed.
@@ -101,7 +101,7 @@ describe("NeedsYouBoard keep-last", () => {
   test("posts once, edits in place, moves below new messages, cleans old boards, alerts new cards", async () => {
     const dir = mkdtempSync(join(tmpdir(), "ny-"));
     const file = join(dir, "items.json");
-    const write = (its: FmItem[]) => writeFileSync(file, JSON.stringify({ items: its }));
+    const write = (its: McItem[]) => writeFileSync(file, JSON.stringify({ items: its }));
     write(items);
     const f = fakeChannel("bot");
     // A stale board from before a restart, plus an older duplicate.
@@ -144,7 +144,7 @@ test("labels never break masked links (owner 2026-10-22)", () => {
   }
   expect(linkLabel(long).length).toBeLessThanOrEqual(70);
   expect(linkLabel("See example.com/b now")).toBe("See example now");
-  const row = needsYouRow({ id: "a", s: "blocked", action: "Do the step", t: long, src: "https://discord.com/channels/1/2" } as FmItem, "⛔", 0, "https://d/");
+  const row = needsYouRow({ id: "a", s: "blocked", action: "Do the step", t: long, src: "https://discord.com/channels/1/2" } as McItem, "⛔", 0, "https://d/");
   expect(row).toContain("(<https://d/?item=a>)");
 });
 
@@ -199,7 +199,7 @@ test("dismissed menus stay off the board (owner 2026-10-22)", () => {
 
 test("link labels are plain text: no emoji or middle dot inside [..] (owner 2026-10-23)", () => {
   expect(linkLabel("🐘 Example Org · PlanetScale ✅")).toBe("Example Org - PlanetScale");
-  const row = needsYouRow({ id: "mwb-push-redeploy", s: "blocked", action: "Do the step", area: "Trading", t: "buy 10 x" } as FmItem, "⛔", 0, "https://d/");
+  const row = needsYouRow({ id: "mwb-push-redeploy", s: "blocked", action: "Do the step", area: "Trading", t: "buy 10 x" } as McItem, "⛔", 0, "https://d/");
   expect(row).toContain("🏃 💹 mwb-push-redeploy");
   expect(/\[[^\]]*\p{Extended_Pictographic}[^\]]*\]\(/u.test(row)).toBe(false);
 });
@@ -208,7 +208,7 @@ describe("needs-you alerts are removed once seen (owner 2026-10-23)", () => {
   const setup = () => {
     const dir = mkdtempSync(join(tmpdir(), "nya-"));
     const file = join(dir, "items.json");
-    const write = (its: FmItem[]) => writeFileSync(file, JSON.stringify({ items: its }));
+    const write = (its: McItem[]) => writeFileSync(file, JSON.stringify({ items: its }));
     write([]);
     const f = fakeChannel("bot");
     let now = NOW;
@@ -216,7 +216,7 @@ describe("needs-you alerts are removed once seen (owner 2026-10-23)", () => {
     const alerts = () => f.list.filter((m) => m.content.startsWith("🔔 "));
     return { f, b, write, alerts, tick: (ms: number) => void (now += ms) };
   };
-  const ask: FmItem = { id: "n", t: "New ask", s: "waiting", action: "Do the step", q: MSG };
+  const ask: McItem = { id: "n", t: "New ask", s: "waiting", action: "Do the step", q: MSG };
   test("old untracked alerts are deleted; a new alert stays until 30 min pass", async () => {
     const t = setup();
     t.f.post("🔔 Needs you: legacy", "bot");
@@ -267,15 +267,15 @@ test("trading cards: area trading, 'Trading: …' or stack trading hide the titl
 describe("needs-you action gate (owner 2026-10-25, card needs-you-action-gate)", () => {
   const { actionSteps, actionBlock, hasOwnerAction, STEP_MAX } = require("../../src/board/needsyou.ts");
   test("admission: action required, queued excluded", () => {
-    expect(needsYouGroup({ id: "a", s: "waiting", q: MSG } as FmItem)).toBe(null);
-    expect(needsYouGroup({ id: "a", s: "waiting", q: MSG, action: "  " } as FmItem)).toBe(null);
-    expect(needsYouGroup({ id: "a", s: "open", q: MSG, action: "Pick", queued: 1 } as FmItem)).toBe(null);
-    expect(needsYouGroup({ id: "a", s: "partial", action: "Pick" } as FmItem)).toBe(null);
-    expect(needsYouGroup({ id: "a", s: "waiting", q: MSG, action: "Tap Approve" } as FmItem)).toBe("waiting");
+    expect(needsYouGroup({ id: "a", s: "waiting", q: MSG } as McItem)).toBe(null);
+    expect(needsYouGroup({ id: "a", s: "waiting", q: MSG, action: "  " } as McItem)).toBe(null);
+    expect(needsYouGroup({ id: "a", s: "open", q: MSG, action: "Pick", queued: 1 } as McItem)).toBe(null);
+    expect(needsYouGroup({ id: "a", s: "partial", action: "Pick" } as McItem)).toBe(null);
+    expect(needsYouGroup({ id: "a", s: "waiting", q: MSG, action: "Tap Approve" } as McItem)).toBe("waiting");
     expect(hasOwnerAction({ action: "x", queued: "1792847920186" })).toBe(false);
   });
   test("the owner's own queued bug report (pw64 case) is not listed", () => {
-    const t = renderNeedsYou([{ id: "pw64-hd-fueltank-bleed", t: "Fuel tank bleed", s: "partial", queued: "1", src: MSG, action: "x" } as FmItem], NOW, DASH);
+    const t = renderNeedsYou([{ id: "pw64-hd-fueltank-bleed", t: "Fuel tank bleed", s: "partial", queued: "1", src: MSG, action: "x" } as McItem], NOW, DASH);
     expect(t).toContain("Nothing needs you");
   });
   test("steps: semicolons, numbered lists, sentences with numbers, code", () => {
@@ -289,7 +289,7 @@ describe("needs-you action gate (owner 2026-10-25, card needs-you-action-gate)",
   test("block shape: bars, YOUR ACTION, numbered steps, link; long action keeps the link", () => {
     const b = actionBlock("T", ["a", "b"], MSG);
     expect(b).toBe(`🏃 T\n👉 1. a 2. b\n🔗 [Open](<${MSG}>)`);
-    const row = needsYouRow({ id: "l", t: "L", s: "waiting", q: MSG, action: "y".repeat(5000) } as FmItem, "✍️", NOW, DASH);
+    const row = needsYouRow({ id: "l", t: "L", s: "waiting", q: MSG, action: "y".repeat(5000) } as McItem, "✍️", NOW, DASH);
     expect(row.length).toBeLessThan(500);
     expect(row).toContain("🔗 [Open]");
   });
@@ -322,14 +322,14 @@ _t("blocked card with q and no action is listed with a direct Answer link", () =
 describe("no dead links (owner 2026-11-07, card needsyou-no-dead-links)", () => {
   test("an action that only points at a menu is no row without that menu, even with an alert src", async () => {
     const { needsYouEntries } = await import("../../src/board/needsyou.ts");
-    const stale: FmItem = { id: "bridge", t: "Bridge redaction", s: "waiting", action: "Answer the open question menu (link)", src: "https://discord.com/channels/1/2/99" };
+    const stale: McItem = { id: "bridge", t: "Bridge redaction", s: "waiting", action: "Answer the open question menu (link)", src: "https://discord.com/channels/1/2/99" };
     expect(needsYouGroup(stale)).toBeNull();
     expect(needsYouGroup({ ...stale, s: "open" })).toBeNull();
     expect(needsYouEntries([stale], [])).toEqual([]);
     expect(renderNeedsYou([stale], NOW, DASH)).not.toContain("Bridge redaction");
   });
   test("a blocked card whose src is an alert/progress post is not listed; a blocked receipt src is", () => {
-    const alert: FmItem = { id: "b", s: "blocked", action: "Read the linked message and reply", src: "https://discord.com/channels/1/2/99", n: "working on MR !73" };
+    const alert: McItem = { id: "b", s: "blocked", action: "Read the linked message and reply", src: "https://discord.com/channels/1/2/99", n: "working on MR !73" };
     expect(needsYouGroup(alert)).toBeNull();
     expect(needsYouGroup({ ...alert, n: "🧾 Receipt blocked (11-07): needs owner pick" })).toBe("blocked");
     expect(needsYouGroup({ ...alert, n: "🧾 Receipt blocked (11-07): x", blockedBy: ["ext:gitlab"] })).toBeNull();
@@ -340,11 +340,11 @@ describe("no dead links (owner 2026-11-07, card needsyou-no-dead-links)", () => 
   test("each row names its step in at most 6 words", async () => {
     const { needsYouEntries, shortStep } = await import("../../src/board/needsyou.ts");
     expect(shortStep("Pick the data route in the linked menu, then wait for the job")).toBe("Pick the data route…");
-    expect(shortStep("Run `fm-spawn --stack trading wB:p3 --flow full` now")).toBe("Run fm-spawn --stack trading wB:p3 --flow…");
+    expect(shortStep("Run `mc-spawn --stack trading wB:p3 --flow full` now")).toBe("Run mc-spawn --stack trading wB:p3 --flow…");
     expect(shortStep("Open https://example.com/settings and turn off 2FA")).toBe("Open example.com and turn off 2FA");
     expect(shortStep("1. Log in 2. Click Settings")).toBe("Log in…");
     expect(shortStep("Approve deploy")).toBe("Approve deploy");
-    const [e] = needsYouEntries([{ id: "w", s: "waiting", q: MSG, action: "Paste key at https://x.example/drop then tell FIRSTMATE it is done" }], []);
+    const [e] = needsYouEntries([{ id: "w", s: "waiting", q: MSG, action: "Paste key at https://x.example/drop then tell Chief it is done" }], []);
     expect(e?.kind === "card" && e.item.action).toBe("Paste key at x.example then tell…");
   });
 });
@@ -363,22 +363,22 @@ describe("every open menu with a live job is on Needs you (owner 2026-11-10, car
     ["l", { name: "🔧-pick-route", archived: false, trading: false }],
     ["d", { name: "🔧-old-job", archived: false, trading: false }],
   ]);
-  const cards: FmItem[] = [{ id: "bridge-redact-exampleorg", s: "running" }, { id: "pick-route", s: "partial" }, { id: "old-job", s: "done" }];
+  const cards: McItem[] = [{ id: "bridge-redact-exampleorg", s: "running" }, { id: "pick-route", s: "partial" }, { id: "old-job", s: "done" }];
   test("age and a done card never hide an open menu (owner 2026-12-23)", () => {
     for (const now of [1 * H, 7 * H, 30 * 24 * H])
       expect(openMenus(sets, cards, chans, "g", new Set(), now).map((r: { key: string }) => r.key).sort()).toEqual(["alert/q", "done/q", "live/q", "run/q"]);
   });
   test("a card that links the menu but is not a Needs-you row (worker set it running) does not hide it", () => {
-    const linker: FmItem[] = [...cards, { id: "x", s: "running", q: "https://discord.com/channels/9/8/2" }];
+    const linker: McItem[] = [...cards, { id: "x", s: "running", q: "https://discord.com/channels/9/8/2" }];
     expect(openMenus(sets, linker, chans, "g", new Set(), 1 * H).map((r: { key: string }) => r.key)).toContain("run/q");
-    const surfaced: FmItem[] = [...cards, { id: "x", s: "waiting", action: "Pick", q: "https://discord.com/channels/9/8/2" }];
+    const surfaced: McItem[] = [...cards, { id: "x", s: "waiting", action: "Pick", q: "https://discord.com/channels/9/8/2" }];
     expect(openMenus(sets, surfaced, chans, "g", new Set(), 1 * H).map((r: { key: string }) => r.key)).not.toContain("run/q");
   });
 });
 
 test("q must be a live owner step: open menu, pending Approve or waiting secret drop (card needsyou-no-dead-links)", async () => {
   const { setOwnerStepSource, openMenuMsgIds } = await import("../../src/board/needsyou.ts");
-  const card = (q: string): FmItem => ({ id: "v", s: "waiting", action: "Answer the open question menu", q });
+  const card = (q: string): McItem => ({ id: "v", s: "waiting", action: "Answer the open question menu", q });
   try {
     setOwnerStepSource(() => new Set(["3"]));
     expect(needsYouGroup(card("https://discord.com/channels/1/2/3"))).toBe("waiting");
@@ -396,7 +396,7 @@ test("q must be a live owner step: open menu, pending Approve or waiting secret 
   expect([...openMenuMsgIds(join(dir, "asks.json"))]).toEqual(["m1"]);
 });
 
-test("vertex-close-live-recheck (FIRSTMATE 11-07): an answered menu's plain follow-up is no live q", async () => {
+test("vertex-close-live-recheck (Chief 11-07): an answered menu's plain follow-up is no live q", async () => {
   // Menu 1450000000553648128 was answered 20:47; the job then set s=waiting, q = its plain "Got it" follow-up message
   // 1450000000557842432 (no buttons) and a stale action. The gate must leave it off Needs you.
   const { setOwnerStepSource, openMenuMsgIds } = await import("../../src/board/needsyou.ts");
@@ -407,7 +407,7 @@ test("vertex-close-live-recheck (FIRSTMATE 11-07): an answered menu's plain foll
       messageIds: { "0": "1450000000553648128" }, answers: { q1: ["1"] }, answered: true },
   ] }));
   const G = "https://discord.com/channels/1450000000016777216/1450000000549453824";
-  const card: FmItem = { id: "vertex-close-live-recheck", s: "waiting", action: "Answer the open question menu (link)", q: `${G}/1450000000557842432` };
+  const card: McItem = { id: "vertex-close-live-recheck", s: "waiting", action: "Answer the open question menu (link)", q: `${G}/1450000000557842432` };
   try {
     setOwnerStepSource(() => openMenuMsgIds(asks));
     expect(needsYouGroup(card)).toBeNull();
@@ -444,9 +444,9 @@ test("refresh publishes the live step ids and the full list, also during an aler
 test("a chained blocked card's own question menu is not hidden when its card row is dropped", () => {
   const sets = [{ setId: "bq", channelId: "c", card: "chain-b", questions: [{ id: "q", question: "B's own question" }], createdAt: 0, messageIds: { "0": "77" } }];
   const chans = new Map([["c", { name: "🔧-chain-b", archived: false, trading: false }]]);
-  const items: FmItem[] = [
+  const items: McItem[] = [
     { id: "chain-a", t: "Root A", s: "waiting", action: "Pick A", q: "https://discord.com/channels/9/8/66", cts: 1 },
-    { id: "chain-b", t: "Blocked B", s: "blocked", action: "Pick B", blockedBy: "chain-a", q: "https://discord.com/channels/9/8/77", cts: 2 } as FmItem,
+    { id: "chain-b", t: "Blocked B", s: "blocked", action: "Pick B", blockedBy: "chain-a", q: "https://discord.com/channels/9/8/77", cts: 2 } as McItem,
   ];
   const menus = openMenus(sets as never, items, chans, "9");
   const entries = needsYouEntries(items, menus);
@@ -454,15 +454,15 @@ test("a chained blocked card's own question menu is not hidden when its card row
   expect(shown).toBe(true);
 });
 
-// Card needsyou-stale-answered (2026-11-26): a blocked receipt for FIRSTMATE/agents, or with the owner answer
+// Card needsyou-stale-answered (2026-11-26): a blocked receipt for Chief/agents, or with the owner answer
 // already recorded, is an agent step and never a Needs-you row.
 _t("agent-directed blocked receipt is not Needs you", () => {
   const src = "https://discord.com/channels/1/2/5";
   const base = { id: "ag", t: "x", s: "blocked", src, cts: 1 };
   _e(_nyg({ ...base, n: "🧾 Receipt blocked (x): login needed" } as never)).toBe("blocked");
-  _e(_nyg({ ...base, n: "🧾 Receipt blocked (11-26 19:20): Needs FIRSTMATE: start this card outside the job sandbox (owner approved, answer 2)" } as never)).toBe(null);
-  _e(_nyg({ ...base, n: "🧾 Receipt blocked (x): Needs FIRSTMATE: spawn it\n🧾 Receipt blocked (y): owner approved X, but now needs a login code" } as never)).toBe("blocked");
-  _e(_nyg({ ...base, n: "🧾 Receipt blocked (x): owner approved X, but now needs a login code (waiting for FIRSTMATE review)" } as never)).toBe("blocked");
+  _e(_nyg({ ...base, n: "🧾 Receipt blocked (11-26 19:20): Needs Chief: start this card outside the job sandbox (owner approved, answer 2)" } as never)).toBe(null);
+  _e(_nyg({ ...base, n: "🧾 Receipt blocked (x): Needs Chief: spawn it\n🧾 Receipt blocked (y): owner approved X, but now needs a login code" } as never)).toBe("blocked");
+  _e(_nyg({ ...base, n: "🧾 Receipt blocked (x): owner approved X, but now needs a login code (waiting for Chief review)" } as never)).toBe("blocked");
 });
 
 test("openMenus preserves AskSetLite.card on MenuRow (card mq-blocked-missing-card-links)", () => {

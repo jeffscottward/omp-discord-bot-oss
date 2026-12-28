@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""build-running.py: panes with a live fm-boat-worker are working OMP jobs (card fm-boat-discord-channels)."""
+"""build-running.py: panes with a live mc-boat-worker are working OMP jobs (card fm-boat-discord-channels)."""
 import importlib.util
 import json
 import os
@@ -13,8 +13,8 @@ br = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(br)
 
 PS = "\n".join([
-    "python3 /rel/bot/scripts/fm-boat-worker --env omp-public --name x --card c --pane wB:p2JT",
-    "python3 /rel/bot/scripts/fm-boat-worker-old --pane wB:p9",  # other program: ignored
+    "python3 /rel/bot/scripts/mc-boat-worker --env omp-public --name x --card c --pane wB:p2JT",
+    "python3 /rel/bot/scripts/mc-boat-worker-old --pane wB:p9",  # other program: ignored
     "omp",
 ])
 PANES = {"result": {"panes": [
@@ -47,11 +47,11 @@ assert br.boat_worker_panes() == set(), "ps failure: no Boat panes"
 
 # Regression tests: Boat pane entries populate real non-None ISO-8601 `started` and `active` timestamps
 # (from ledger started_at/tsMs, worker log mtime, ps etimes, card startedAt/beat, receipt) without
-# fabricating active=now so hung Boat workers are visible to fm-autoclear R12 and fm-stallheal.
+# fabricating active=now so hung Boat workers are visible to mc-autoclear R12 and mc-stallheal.
 with tempfile.TemporaryDirectory() as td:
     saved = (br.HERE, br.SPAWN_STATE, br.BOAT_LEDGER, br.run)
     try:
-        br.HERE = os.path.join(td, "fm")
+        br.HERE = os.path.join(td, "mc")
         br.SPAWN_STATE = os.path.join(td, "state")
         br.BOAT_LEDGER = ""
         os.makedirs(os.path.join(br.HERE, "receipts"), exist_ok=True)
@@ -94,10 +94,10 @@ with tempfile.TemporaryDirectory() as td:
 
         ps_rich = "\n".join([
             "  PID ELAPSED COMMAND",
-            " 1001 3610 python3 /rel/bot/scripts/fm-boat-worker --env omp-public --name sb-1 --card card-1 --pane wB:pB1",
-            " 1002 1800 python3 /rel/bot/scripts/fm-boat-worker --env omp-public --name sb-2 --card card-2 --pane wB:pB2",
-            "python3 /rel/bot/scripts/fm-boat-worker --env omp-public --name sb-3 --pane wB:pB3",
-            " 1004 1810 python3 /rel/bot/scripts/fm-boat-worker --env omp-public --name sb-4 --card card-4 --pane wB:pB4",
+            " 1001 3610 python3 /rel/bot/scripts/mc-boat-worker --env omp-public --name sb-1 --card card-1 --pane wB:pB1",
+            " 1002 1800 python3 /rel/bot/scripts/mc-boat-worker --env omp-public --name sb-2 --card card-2 --pane wB:pB2",
+            "python3 /rel/bot/scripts/mc-boat-worker --env omp-public --name sb-3 --pane wB:pB3",
+            " 1004 1810 python3 /rel/bot/scripts/mc-boat-worker --env omp-public --name sb-4 --card card-4 --pane wB:pB4",
         ])
         panes_rich = {"result": {"panes": [
             {"pane_id": "wB:pB1", "tab_id": "wB:tB1", "agent": None, "agent_status": "unknown", "cwd": "/x"},

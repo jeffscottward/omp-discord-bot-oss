@@ -5,11 +5,11 @@
 // - `src/mirror-parsers.ts`: Herdr/ps/JSONL parsers, channel naming/sorting, `sh`, transcript helpers
 // - `src/mirror-progress.ts`: live progress reducer, subagent scan, and progress text renderer
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync } from "node:fs";
-import { CHIEF, isChiefName, isMainChannelName, stackLabel } from "../core/chief.ts";
+import { CHIEF, isChiefName, isMainChannelName, stackNames } from "../core/chief.ts";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { ChannelType, ThreadAutoArchiveDuration, type Client, type Guild, type SendableChannels, type TextChannel, type ThreadChannel } from "discord.js";
-import { CONFIG, CONFIG_FILE, FIRSTMATE_CHANNEL_ID, FIRSTMATE_SESSION, GUILD_ID, STATE_DIR } from "../config.ts";
+import { CONFIG, CONFIG_FILE, CHIEF_CHANNEL_ID, CHIEF_SESSION, GUILD_ID, STATE_DIR } from "../config.ts";
 import { Cause, Effect, Exit } from "effect";
 import { atomicWriteJsonEffect, readJsonSafeEffect } from "../core/effect-runtime.ts";
 import { turboError, turboHub, turboLog, turboState, turboWarn, type TurboLogHub } from "../core/turbo-log.ts";
@@ -26,7 +26,7 @@ import { categoryOrder, paneStack, parseStackCategories, stackCategoryName, type
 
 import type {
   Decision, LivePane, Machine, MirrorEntry, MirrorOptions, PaneQueueChannelSync,
-  Progress, ProgressStep, ProgressSub, ServerSweepResult, SessionEvent, StatusPoster,
+  Progress, ProgressStep, ProgressSub, RigHerdr, ServerSweepResult, SessionEvent, StatusPoster,
   WaitHandler, WatchAction, WatchHandler, WatchState,
 } from "./mirror-types.ts";
 import {
@@ -81,9 +81,14 @@ export function sanitizeCrashError(error?: string, maxLen = 300): string {
 export class Mirror {
   entries: MirrorEntry[] = [];
   hostOk = new Map<Machine, boolean>();
+  /** Last raw answers for the rig (sync, every 15 s): `herdr pane list`, `herdr tab list` and the mc-*-worker processes. Null when Herdr did not answer. */
+  rigHerdr: RigHerdr | null = null;
   /** Channel ids with a pane-mode run in progress (tail skips them). */
   busy = new Set<string>();
   #syncing = false;
+  #askingHerdr = false;
+  #herdrAsks = 0;
+  #herdrKept = 0;
   #tailing = false;
   /** Channels whose status message has unsent changes, and when each was last edited. */
   #pending = new Set<string>();
@@ -209,8 +214,8 @@ export class Mirror {
     this.#skipLogged.set(p.paneId, why);
     return null;
   }
-  /** FIRSTMATE channel id: no pane status card there (tests set a fixed id). */
-  firstmateId: string = FIRSTMATE_CHANNEL_ID;
+  /** Chief channel id: no pane status card there (tests set a fixed id). */
+  chiefId: string = CHIEF_CHANNEL_ID;
   /** config.json that keeps `mirror.overflow` (tests point it at a scratch file). */
   configFile = CONFIG_FILE;
   /** Last overflow-category create attempt (ms); at most one try per OVERFLOW_RETRY_MS after a failure. */
@@ -229,18 +234,18 @@ export class Mirror {
   #paneCreateFailedAt = new Map<string, number>();
   /** Channel id -> last failed move into a stack category (ms); retried after OVERFLOW_RETRY_MS. */
   #moveFailedAt = new Map<string, number>();
-  /** Posts one line to FIRSTMATE (set by main); null: #omp-alerts (`alert`). */
-  alertFirstmate: ((text: string) => void) | null = null;
-  /** One FIRSTMATE alert per key in this bot run. */
+  /** Posts one line to Chief (set by main); null: #omp-alerts (`alert`). */
+  alertChief: ((text: string) => void) | null = null;
+  /** One Chief alert per key in this bot run. */
   #alertOnce(key: string, text: string): void {
     if (this.#fullAlerted.has(key)) return;
     this.#fullAlerted.add(key);
-    (this.alertFirstmate ?? this.alert)?.(text);
+    (this.alertChief ?? this.alert)?.(text);
   }
   /** Owner 2026-10-30 (card bot-upgrades-1030): stack name -> category ids (config mirror.stackCategories).
    * null: no split (rig panes use 🖥️ Rig + overflow). Tests set it. */
   stackCats: Record<string, string[]> | null = CONFIG.mirror.stackCategories ? parseStackCategories(CONFIG.mirror.stackCategories) : null;
-  /** Stacks and FIRSTMATE cards for paneStack() (tests replace them). */
+  /** Stacks and Chief cards for paneStack() (tests replace them). */
   stacks: () => StackDef[] = defaultStacks;
   cards: () => StackCard[] = defaultCards;
   /** Last category create of any kind (ms) and last failed stack-category create (ms, all stacks share it):
@@ -393,7 +398,7 @@ export class Mirror {
       if (!stack) continue;
       for (const id of ids) {
         const cat = guild.channels.cache.get(id);
-        const m = cat?.name.match(new RegExp(`^(.*?) ((?:${[...new Set([name, stackLabel(name)])].map((n) => n.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&")).join("|")})(?: \\d+)?)$`));
+        const m = cat?.name.match(new RegExp(`^(.*?) ((?:${stackNames(name).map((n) => n.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&")).join("|")})(?: \\d+)?)$`));
         if (!cat || !m || emojiKey(m[1]!) === emojiKey(stack.emoji ?? "")) continue;
         const want = `${stack.emoji} ${m[2]}`.slice(0, 100);
         // Not awaited: a channel rename rate limit (2 per 10 min) must not stall startup or the reorder below.
@@ -741,18 +746,40 @@ export class Mirror {
     return { tab: e.tab, result: "closed" };
   }
 
+  /** Keep a Herdr answer for the boards, unless a later question already has its answer. `asked`: number from #herdrAsks. */
+  #keepRigHerdr(asked: number, answer: RigHerdr | null): void {
+    if (asked < this.#herdrKept) return;
+    this.#herdrKept = asked;
+    this.rigHerdr = answer;
+  }
+
+  /** Only the Herdr answer for the boards (rigHerdr), for a moment when no sync pass runs. */
+  async askRigHerdr(): Promise<void> {
+    const host = HOSTS.find((h) => h.machine === "rig");
+    if (!host || this.#askingHerdr) return;
+    this.#askingHerdr = true;
+    const asked = ++this.#herdrAsks;
+    const r = await sh(host.ssh, `${host.herdr} pane list; printf '\\n@@\\n'; ${host.herdr} tab list; printf '\\n@@\\n'; ${host.psCmd ?? DEFAULT_BOAT_PS_CMD}`);
+    this.#askingHerdr = false;
+    const [panes = "", tabs = "", ps = ""] = r.out.toString("utf8").split("\n@@\n");
+    this.#keepRigHerdr(asked, r.code === 0 ? { at: Date.now(), panes, tabs, ps } : null);
+  }
+
   async sync(): Promise<void> {
-    if (this.#syncing || !this.client || !CATEGORY_IDS.rig) return; // no mirror categories configured: mirroring is off
+    // No pass now: one still waits (a Discord rate limit can hold it for minutes), or no mirror categories are configured.
+    if (this.#syncing || !this.client || !CATEGORY_IDS.rig) return this.askRigHerdr();
     this.#syncing = true;
     try {
       const guild = await this.client.guilds.fetch(GUILD_ID);
       await guild.channels.fetch();
       for (const host of HOSTS) {
         const psCmd = host.psCmd ?? DEFAULT_BOAT_PS_CMD;
+        const asked = ++this.#herdrAsks;
         const r = await sh(host.ssh, `${host.herdr} agent list; printf '\\n@@\\n'; ${host.herdr} tab list; printf '\\n@@\\n'; ${host.herdr} workspace list; printf '\\n@@\\n'; ${host.herdr} pane list; printf '\\n@@\\n'; ${psCmd}`);
         const [agentsRaw = "", tabsRaw = "", wsRaw = "", panesRaw = "", psRaw = ""] = r.out.toString("utf8").split("\n@@\n");
         const live = r.code === 0 ? parseHerdr(host.machine, agentsRaw, tabsRaw, wsRaw, panesRaw, psRaw) : null;
         this.hostOk.set(host.machine, live !== null);
+        if (host.machine === "rig") this.#keepRigHerdr(asked, live ? { at: Date.now(), panes: panesRaw, tabs: tabsRaw, ps: psRaw } : null);
         if (!live) {
           turboWarn(
             { file: FILE, line: 1359, fn: "Mirror.sync", label: "mirror-host-offline" },
@@ -972,7 +999,7 @@ export class Mirror {
         if (/maximum number of channels in category/i.test(msg)) this.#fullUntil.set(parent, Date.now() + OVERFLOW_RETRY_MS);
         if (n >= CATEGORY_LIMIT || /maximum number of channels/i.test(msg)) this.#categoryFull(parent, `${machine} pane category is full (${n}/${CATEGORY_LIMIT}); no channel for ${p.name}`);
         else {
-          // Not a full category (that one has its own gate): this pane waits an hour; FIRSTMATE hears once per error.
+          // Not a full category (that one has its own gate): this pane waits an hour; Chief hears once per error.
           this.#paneCreateFailedAt.set(failKey, Date.now());
           this.#alertOnce(`createfail:${msg.slice(0, 80)}`, `⚠️ Channel create for ${p.name} failed: ${msg}. Each pane tries again at most once per hour; it uses a 🧵 thread meanwhile.`);
         }
@@ -1046,8 +1073,8 @@ export class Mirror {
         // A rename blocked by Discord's limit (2 per 10 min) must not stall every later sync.
         // Card mq-emoji-cleanup (owner 2026-11-26): no provider mark in channel names (the board row shows the
         // logo); a channel that still has one loses it on this rename pass.
-        // Card chief-rename-phases-1-2: the main channel keeps "chief" or "firstmate"; it does not follow the tab name.
-        const title = ch.id === this.firstmateId && isMainChannelName(ch.name) ? ch.name : channelTitle(p.name, machine, p.short);
+        // Card chief-rename-phases-1-2: the main channel keeps "chief" or "chief"; it does not follow the tab name.
+        const title = ch.id === this.chiefId && isMainChannelName(ch.name) ? ch.name : channelTitle(p.name, machine, p.short);
         const same = ch.name.replace(/\uFE0F/g, "") === title.replace(/\uFE0F/g, "");
         if (same) this.#renames.delete(ch.id); // a later want starts its settle time fresh
         else if (renameDue(this.#renames, ch.id, title, Date.now())) {
@@ -1129,7 +1156,7 @@ export class Mirror {
     if (!parentId) return;
     const chans = [...guild.channels.cache.values()].filter((c) => c.parentId === parentId && c.type === ChannelType.GuildText) as TextChannel[];
     const now = [...chans].sort((a, b) => a.rawPosition - b.rawPosition).map((c) => c.id);
-    const want = sortedChannelIds(chans, this.firstmateId, CONFIG.usageChannelId, CONFIG.masterQueueChannelId, CONFIG.finishedJobsChannelId, CONFIG.authDropsChannelId);
+    const want = sortedChannelIds(chans, this.chiefId, CONFIG.usageChannelId, CONFIG.masterQueueChannelId, CONFIG.finishedJobsChannelId, CONFIG.authDropsChannelId);
     if (now.join() === want.join()) return;
     const base = Math.min(...chans.map((c) => c.rawPosition));
     log(`sort ${chans.length} channels in ${parentId}`);
@@ -1275,7 +1302,7 @@ export class Mirror {
   #applyHookToEntry(e: MirrorEntry, ev: HookEvent, now: number): void {
     // Restrict /hook progress ingestion strictly to Boat entries with no local JSONL session file.
     // Regular rig OMP panes already tail e.sessionFile via mirror.tail() and also post rig /hook events
-    // via fm-runfeed.ts; mixing both double-counts tools and turns finished rig turns into "stopped".
+    // via mc-runfeed.ts; mixing both double-counts tools and turns finished rig turns into "stopped".
     if (!e.boat || e.sessionFile) return;
     const ts = ev.ts ?? now;
     if (ev.sandbox) e.sandboxId = ev.sandbox;
@@ -1388,7 +1415,7 @@ export class Mirror {
   }
 
   /**
-   * Ingest one POST /hook telemetry event (e.g. from fm-boat-worker / FmBridgeServer) into live channel progress.
+   * Ingest one POST /hook telemetry event (e.g. from mc-boat-worker / McBridgeServer) into live channel progress.
    * Buffers early hooks briefly if mirror.sync() has not yet created the MirrorEntry.
    */
   ingestHook(ev: HookEvent, now = Date.now()): boolean {
@@ -1407,7 +1434,7 @@ export class Mirror {
     const key = ev.pane ?? ev.card;
     if (!key) return false;
     // Only buffer early hooks that belong to a Boat job (or continue an already-buffered Boat stream).
-    // Regular rig workers post /hook without host/sandbox via fm-runfeed.ts and must never fill the buffer.
+    // Regular rig workers post /hook without host/sandbox via mc-runfeed.ts and must never fill the buffer.
     if (ev.host !== "boat" && !ev.sandbox && !this.#hookBuffer.has(key)) return false;
     const cutoff = now - 5 * 60_000;
     for (const [k, list] of this.#hookBuffer) {
@@ -1473,9 +1500,9 @@ export class Mirror {
   async #flush(e: MirrorEntry, status: StatusPoster, urgent: boolean): Promise<boolean> {
     const p = e.progress;
     if (!p || !this.#pending.has(e.channelId)) return false;
-    // Owner 2026-11-14: FIRSTMATE shows only the 📋 Master queue; its pane status card ("turn finished 7 days ago")
-    // said nothing useful, since FIRSTMATE answers run in a side session, not in the pane.
-    if (this.firstmateId && e.channelId === this.firstmateId) {
+    // Owner 2026-11-14: Chief shows only the 📋 Master queue; its pane status card ("turn finished 7 days ago")
+    // said nothing useful, since Chief answers run in a side session, not in the pane.
+    if (this.chiefId && e.channelId === this.chiefId) {
       this.#pending.delete(e.channelId);
       this.#urgent.delete(e.channelId);
       return false;
@@ -1546,7 +1573,7 @@ export class Mirror {
           e.offset = r.size; // first sight or truncated: start mirroring from here
           if (onWatch) e.watch = { ...freshWatch(now()), size: r.size };
           // Card dead-channel-e2big-error-guard: if a brand-new session crashed on turn 1 before our first poll
-          // (e.g. 5s after fm-spawn), still post the visible error notice once (deduped by lastErrorKey).
+          // (e.g. 5s after mc-spawn), still post the visible error notice once (deduped by lastErrorKey).
           if (isFirstSight && r.size > 0 && r.size <= MAX_TAIL_BYTES && r.chunk.length) {
             const firstEvs = sessionEvents(r.chunk, now()).events;
             const lastLife = [...firstEvs].reverse().find((ev) => ev.kind === "turn" || ev.kind === "step" || ev.kind === "reply" || ev.kind === "stopped");
@@ -1588,9 +1615,9 @@ export class Mirror {
             e.progress = p;
             if (urgent) await this.#flush(e, status, true); // finish the status before the reply posts below it
           }
-          // Card firstmate-channel-declutter (owner 2026-11-20): FIRSTMATE answers run in side sessions; the pane's
-          // own replies were long duplicate walls of text there, so they are not mirrored into FIRSTMATE.
-          if (ev.kind === "reply" && ev.text && !(this.firstmateId && e.channelId === this.firstmateId)) {
+          // Card firstmate-channel-declutter (owner 2026-11-20): Chief answers run in side sessions; the pane's
+          // own replies were long duplicate walls of text there, so they are not mirrored into Chief.
+          if (ev.kind === "reply" && ev.text && !(this.chiefId && e.channelId === this.chiefId)) {
             await this.#toPane(e, () => post(e.channelId, `🖥️ **${e.tab}** · terminal reply\n${ev.text}`)).catch((err: Error) => log(`post failed: ${err.message}`));
           }
           // Card dead-channel-e2big-error-guard: always surface turn-crash errors visibly, even on turn-1 (p null / count === 0).
@@ -1617,7 +1644,7 @@ export class Mirror {
     ev: Extract<SessionEvent, { kind: "stopped" }>,
     post: (channelId: string, text: string) => Promise<void>,
   ): Promise<boolean> {
-    if (this.firstmateId && e.channelId === this.firstmateId) return false;
+    if (this.chiefId && e.channelId === this.chiefId) return false;
     const cleanErr = sanitizeCrashError(ev.error);
     const key = `${e.sessionFile ?? e.paneId}:${ev.entryId ?? `${ev.ts}:${cleanErr.slice(0, 80)}`}`;
     if (e.lastErrorKey === key) return false;
@@ -1725,7 +1752,7 @@ export class Mirror {
    * Tri-state pane health probe for PaneJobQueue: distinguishes confirmed `"gone"` from transient `"unknown"`
    * so temporary `herdr` / SSH errors retry with backoff instead of dropping queued work.
    */
-  async paneHealth(channelId: string, firstmateId = this.firstmateId): Promise<PaneHealthStatus> {
+  async paneHealth(channelId: string, chiefId = this.chiefId): Promise<PaneHealthStatus> {
     const e = this.byChannel(channelId);
     if (!e || e.archived) return "gone";
     const cwdOk = e.machine === "rig" && e.cwd && (e.cwd === GITHUB || e.cwd.startsWith(`${GITHUB}/`)) && existsSync(e.cwd);
@@ -1750,7 +1777,7 @@ export class Mirror {
     }
     const [info = "", ps = ""] = r.out.toString("utf8").split("\n@@\n");
     const live = paneHasLiveOmp(info, ps);
-    const busy = liveJobBusy({ machine: e.machine, cwd: e.cwd!, github: GITHUB, firstmate: e.channelId === firstmateId || isChiefName(e.tab), live });
+    const busy = liveJobBusy({ machine: e.machine, cwd: e.cwd!, github: GITHUB, chief: e.channelId === chiefId || isChiefName(e.tab), live });
     return busy ? "live" : "gone";
   }
 
@@ -1758,7 +1785,7 @@ export class Mirror {
    * Decide where a Discord message in a mirrored channel runs. threadId: messages in a thread
    * under the channel always get their own side session.
    */
-  async decide(channelId: string, threadId: string | null, firstmateId = ""): Promise<Decision | null> {
+  async decide(channelId: string, threadId: string | null, chiefId = ""): Promise<Decision | null> {
     const e = this.byChannel(channelId);
     if (!e) return null;
     const sideKey = sideSessionKey(e, threadId);
@@ -1774,7 +1801,7 @@ export class Mirror {
       );
       return { mode: "side", entry: e, key: sideKey, cwd, reason, context: await this.#excerpt(e) };
     };
-    if (cwdOk && !e.archived && liveJobBusy({ machine: e.machine, cwd, github: GITHUB, firstmate: e.channelId === firstmateId || isChiefName(e.tab), live: await this.#confirmedLiveOmp(e) })) {
+    if (cwdOk && !e.archived && liveJobBusy({ machine: e.machine, cwd, github: GITHUB, chief: e.channelId === chiefId || isChiefName(e.tab), live: await this.#confirmedLiveOmp(e) })) {
       turboLog(
         { file: FILE, line: 2016, fn: "Mirror.decide", channelId, label: "mirror-decide-busy" },
         "decideBusy",

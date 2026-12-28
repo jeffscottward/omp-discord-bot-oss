@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { cardRows, reasonChip, rowLine, type FmCard, type Receipt } from "../../src/board/masterqueue.ts";
-import { needsYouGroup, setOwnerStepSource, type FmItem } from "../../src/board/needsyou.ts";
+import { cardRows, reasonChip, rowLine, type McCard, type Receipt } from "../../src/board/masterqueue.ts";
+import { needsYouGroup, setOwnerStepSource, type McItem } from "../../src/board/needsyou.ts";
 
 const Q = "https://discord.com/channels/1/2/333";
 const base = { open: [], byId: new Map(), dash: "", parked: false, reason: "" };
@@ -16,7 +16,7 @@ test("ux-owner-row-action: 🙋 you only with an open menu", () => {
 });
 
 test("ux-owner-row-action: blocked receipt src without an open menu is no owner row", () => {
-  const it = { id: "x", s: "blocked", src: Q, n: "🧾 Receipt blocked: q" } as FmItem;
+  const it = { id: "x", s: "blocked", src: Q, n: "🧾 Receipt blocked: q" } as McItem;
   setOwnerStepSource(() => new Set(["333"]));
   expect(needsYouGroup(it)).toBe("blocked");
   setOwnerStepSource(() => new Set());
@@ -29,7 +29,7 @@ test("ux-owner-row-action: blocked receipt src without an open menu is no owner 
 // board as an owner-directed row when the card's q is no open menu. The rendered line shows only the neutral chip.
 test("ux-owner-row-action: blocked row with owner wording and no open menu renders neutral", () => {
   const now = Date.parse("2026-11-13T12:00:00Z");
-  const card: FmCard = { id: "x", t: "Some card", s: "partial", q: Q };
+  const card: McCard = { id: "x", t: "Some card", s: "partial", q: Q };
   const receipts = new Map<string, Receipt>([["x", { result: "blocked", tsMs: now - 60_000, summary: "Needs your approval for the deploy. Details follow." }]]);
   const line = (steps: Set<string>) => {
     setOwnerStepSource(() => steps);

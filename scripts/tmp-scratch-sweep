@@ -94,7 +94,7 @@ RECHECK_MAX_AGE_S = 2  # ... and right before a delete when older than this
 # Known test/build scratch prefixes (card tmp-inodes-full). They go after 24h.
 TEST_PREFIXES = [
     "stack-*", "stack-split-cfg*", "stack-catalog-*", "mirror-*", "mirror-cfg*", "qr-*", "market-*", "tbl-*",
-    "rwi-*", "fm-*", "cyber-*", "map-*", "mwb-*", "oc-test*", "models-*", "lm-*", "mq-*", "nya-*", "venice-*",
+    "rwi-*", "fm-*", "mc-*", "cyber-*", "map-*", "mwb-*", "oc-test*", "models-*", "lm-*", "mq-*", "nya-*", "venice-*",  # old-name-ok: scratch of older runs
     "unr-chat*", "lomp*", "reply-ans*", "vertex-deploy-*", "vr-build-*", "sec-pw-fork*", "rinbox-*",
     "com.google.Chrome.chrome_chrome_url_fetcher_*", "org.chromium.Chromium.chromium_chrome_url_fetcher_*",
 ]

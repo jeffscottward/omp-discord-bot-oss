@@ -1,4 +1,4 @@
-// Headless check of the FIRSTMATE dashboard states + deep links (state-semantics task, 2026-10-18).
+// Headless check of the Chief dashboard states + deep links (state-semantics task, 2026-10-18).
 // Target: BASE (live dashboard, read-only), else a temp copy of the app with kit/dashboard/fixtures (lib.cjs).
 const lib = require("./lib.cjs");
 const puppeteer = lib.puppeteer();
@@ -10,7 +10,7 @@ const ok = (name, cond, info) => { results.push({name, pass: !!cond, info}); };
   const tg = await lib.target(); const BASE = tg.base; fs.mkdirSync(SHOTS, {recursive: true});
   // Own Chrome profile per run (card firstmate-tests-flaky-1114): the shared SHOTS/chrome-prof made a second run at the same
   // time (timer + manual run, or an orphan Chrome) crash with "The browser is already running".
-  const b = await puppeteer.launch({executablePath: lib.chrome(), headless: "new", userDataDir: lib.runTmp("fm-ss-") + "/prof", args: ["--no-first-run", "--no-default-browser-check"]});
+  const b = await puppeteer.launch({executablePath: lib.chrome(), headless: "new", userDataDir: lib.runTmp("mc-ss-") + "/prof", args: ["--no-first-run", "--no-default-browser-check"]});
   const p = await b.newPage(); await p.setViewport({width: 390, height: 844, isMobile: true, hasTouch: true});
   const errs = []; p.on("pageerror", e => errs.push(String(e))); p.on("console", m => { if (m.type() === "error") errs.push(m.text()); });
   // Card firstmate-tests-recorders-to-lib: record the short-lived .hl and #toast marks (see lib.recordMarks).
@@ -25,19 +25,19 @@ const ok = (name, cond, info) => { results.push({name, pass: !!cond, info}); };
     return n;
   };
   const st = () => p.evaluate(() => ({url: location.search + location.hash,
-    toast: window.__fmMarks.toast(),
+    toast: window.__mcMarks.toast(),
     tabOn: [...document.querySelectorAll(".tab.on")].map(x => x.id), stOn: [...document.querySelectorAll(".st.on")].map(x => x.textContent),
     cards: [...document.querySelectorAll("#l .c[data-item]")].filter(c => !c.closest("details:not([open])")).map(c => c.dataset.item),
     top: [...document.querySelectorAll("#l > *")].slice(0, 3).map(x => ({id: x.id, cls: x.className, text: (x.textContent || "").slice(0, 60), href: (x.querySelector("a") && x.querySelector("a").getAttribute("href")) || ""})),
-    hl: window.__fmMarks.hl(), viewer: document.getElementById("v").classList.contains("on"), vt: document.getElementById("vt").textContent,
+    hl: window.__mcMarks.hl(), viewer: document.getElementById("v").classList.contains("on"), vt: document.getElementById("vt").textContent,
     q: document.getElementById("q").value, strips: [...document.querySelectorAll(".strip > b")].map(x => x.textContent),
     headerZ: getComputedStyle(document.querySelector("header")).zIndex, sw: document.documentElement.scrollWidth}));
-  // Fixture (firstmate-tests, 2026-10-19): live items.json plus one card per owner state, served to the page only (live file untouched).
+  // Fixture (mc-tests, 2026-10-19): live items.json plus one card per owner state, served to the page only (live file untouched).
   const items = await (await fetch((process.env.DATA || BASE) + "items.json", {cache: "no-store"})).json();
   const L = m => "https://discord.com/channels/1/2/" + m, now = Date.now();
   // Card unit-firstmate-tests-fix (2026-12-15): the page gets a FRESH menu list (needsteps.json) that holds the message id
   // of every card's q link, so the legacy app and the v4 front both use the live-menu rule. The v4 front has no fallback
-  // to the older rule (firstmate-dashboard 2a10d76): a stale list showed "?" counts and an empty Needs you / Open.
+  // to the older rule (mc-dashboard 2a10d76): a stale list showed "?" counts and an empty Needs you / Open.
   // Same rule as app.js needsOwner / v4 filters.mjs needsOwner (needs-you-state-e2e, needsyou-stale-answered): keep in sync.
   const MSGQ = /^https:\/\/discord\.com\/channels\/\d+\/\d+\/(\d+)$/;
   const AGENT_STEP = /🧾 Receipt blocked(?: \([^)\n]*\))?:\s*(?:Needs|For) (?:FIRSTMATE\b|Chief(?=\s*(?:[:.,;(\[]|to\b|$)|[^\S\n]*\n|\s+[-–—]\s|\s+review\b))(?![\s\S]*🧾 Receipt blocked)/i;
@@ -166,7 +166,7 @@ const ok = (name, cond, info) => { results.push({name, pass: !!cond, info}); };
   ok("tab=open&item=<open id> highlights within Open", s.hl.includes("card-" + openId) && s.url.includes("tab=open"), s);
 
   const cts = items.items.map(i => i.cts || 0).filter(Boolean).sort((a, b) => b - a);
-  // Same rule as app.js isNew(): any of the card's last writes (hist) after the cut by someone other than fm-autoclear.
+  // Same rule as app.js isNew(): any of the card's last writes (hist) after the cut by someone other than mc-autoclear.
   const writesAfter = i => (Array.isArray(i.hist) && i.hist.length ? i.hist : [{by: i.by, cts: i.cts || 0}]).filter(w => w && +w.cts > cut && w.by !== "autoclear");
   const cut = cts[2] - 1, want = items.items.filter(i => writesAfter(i).length).length;
   await go("?since=" + cut); s = await st();
@@ -178,8 +178,8 @@ const ok = (name, cond, info) => { results.push({name, pass: !!cond, info}); };
   await go("?q=" + word); s = await st();
   ok("q=<word> prefills search and filters", s.q === word && s.cards.length > 0 && s.url.includes("q=" + word), {q: s.q, n: s.cards.length});
 
-  // deeplink-contract.md is installed next to the app (kit/install.sh copies kit/dashboard/docs into FM_DIR).
-  await go("?report=" + encodeURIComponent("/reports/firstmate/deeplink-contract.md")); await new Promise(r => setTimeout(r, 600)); s = await st();
+  // deeplink-contract.md is installed next to the app (kit/install.sh copies kit/dashboard/docs into MC_DIR).
+  await go("?report=" + encodeURIComponent("/reports/chief/deeplink-contract.md")); await new Promise(r => setTimeout(r, 600)); s = await st();
   const mdText = await p.$eval("#vb", x => x.textContent.slice(0, 200));
   ok("report=<path> opens the viewer with the report", s.viewer && /contract/i.test(mdText) && s.url.includes("report="), {vt: s.vt, mdText});
   await p.click("#vx"); await new Promise(r => setTimeout(r, 300)); s = await st();

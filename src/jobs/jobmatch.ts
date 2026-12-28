@@ -1,10 +1,10 @@
 /**
  * Owner 2026-10-30 (card discord-stack-route-existing): a message routed to a stack first goes to an OPEN job of
- * that stack when it is a follow-up to it. Open job = FIRSTMATE card with this stack, status running/partial/
+ * that stack when it is a follow-up to it. Open job = Chief card with this stack, status running/partial/
  * waiting, and a `job` that maps to a mirrored pane channel. Match: card id named in the text, clear title
  * keyword overlap, or the JEV judge. Unsure: one menu (existing job / new job). No match: a new side job (old path).
  */
-import type { FmCard } from "../board/masterqueue.ts";
+import type { McCard } from "../board/masterqueue.ts";
 import { FINANCIAL_RE } from "../router/router.ts";
 import { redact } from "../security/redact.ts";
 import { isTradingCard } from "../board/needsyou.ts";
@@ -22,7 +22,7 @@ const STOP = new Set(
 );
 
 /** Open cards of one stack whose job resolves to a channel (`channelFor` maps one job token to a channel id). */
-export function openJobs(cards: FmCard[], stack: string, channelFor: (token: string) => string | undefined): OpenJob[] {
+export function openJobs(cards: McCard[], stack: string, channelFor: (token: string) => string | undefined): OpenJob[] {
   const out: OpenJob[] = [];
   for (const c of cards) {
     if ((c.stack ?? "").toLowerCase() !== stack.toLowerCase() || !OPEN.has(c.s ?? "")) continue;
@@ -47,7 +47,7 @@ export type ExactCardStackFilter = {
  * no conflicting stack/area) remain eligible while cards belonging to another stack are never hijacked.
  */
 export function matchExactCardJob(
-  cards: FmCard[],
+  cards: McCard[],
   cardIds: string[],
   channelFor: (token: string) => string | undefined,
   stackFilter?: ExactCardStackFilter,

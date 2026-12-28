@@ -1,16 +1,16 @@
 {
   "root": "src",
-  "moduleCount": 238,
-  "edgeCount": 699,
+  "moduleCount": 241,
+  "edgeCount": 716,
   "cycles": [],
   "monolithsOver500": [
     {
       "path": "src/main.ts",
-      "lines": 9287
+      "lines": 9236
     },
     {
       "path": "src/mirror/mirror.ts",
-      "lines": 1808
+      "lines": 1835
     },
     {
       "path": "src/format/devicecodes.ts",
@@ -21,6 +21,10 @@
       "lines": 1355
     },
     {
+      "path": "src/ask/ask.ts",
+      "lines": 1306
+    },
+    {
       "path": "src/board/finishedjobs.ts",
       "lines": 1221
     },
@@ -29,24 +33,20 @@
       "lines": 1204
     },
     {
-      "path": "src/ask/ask.ts",
-      "lines": 1186
-    },
-    {
       "path": "src/jobs/jobqueue.ts",
       "lines": 1165
+    },
+    {
+      "path": "src/board/needsyou.ts",
+      "lines": 1032
     },
     {
       "path": "src/core/session-store.ts",
       "lines": 1023
     },
     {
-      "path": "src/board/needsyou.ts",
-      "lines": 1003
-    },
-    {
       "path": "src/board/ownerprompts.ts",
-      "lines": 953
+      "lines": 960
     },
     {
       "path": "src/router/fastroute.ts",
@@ -54,7 +54,7 @@
     },
     {
       "path": "src/router/router.ts",
-      "lines": 914
+      "lines": 917
     },
     {
       "path": "src/jobs/sessioncmds.ts",
@@ -82,7 +82,11 @@
     },
     {
       "path": "src/board/masterqueue-render.ts",
-      "lines": 818
+      "lines": 822
+    },
+    {
+      "path": "src/board/queued.ts",
+      "lines": 811
     },
     {
       "path": "src/ops/tailscale-serve.ts",
@@ -105,16 +109,12 @@
       "lines": 752
     },
     {
-      "path": "src/channels/fmclean.ts",
+      "path": "src/channels/mcclean.ts",
       "lines": 750
     },
     {
       "path": "src/http.ts",
       "lines": 750
-    },
-    {
-      "path": "src/board/queued.ts",
-      "lines": 744
     },
     {
       "path": "src/core/effect-runtime.ts",
@@ -126,7 +126,7 @@
     },
     {
       "path": "src/board/masterqueue.ts",
-      "lines": 717
+      "lines": 723
     },
     {
       "path": "src/machines/router.machine.ts",
@@ -162,7 +162,7 @@
     },
     {
       "path": "src/config.ts",
-      "lines": 584
+      "lines": 589
     },
     {
       "path": "src/router/stackroute.ts",
@@ -208,23 +208,23 @@
   "clusters": {
     "src": {
       "modules": 5,
-      "lines": 10773
+      "lines": 10727
     },
     "src/ask": {
       "modules": 24,
-      "lines": 7363
+      "lines": 7766
     },
     "src/board": {
       "modules": 26,
-      "lines": 9866
+      "lines": 9984
     },
     "src/channels": {
       "modules": 13,
-      "lines": 3528
+      "lines": 3533
     },
     "src/core": {
-      "modules": 6,
-      "lines": 4123
+      "modules": 8,
+      "lines": 4163
     },
     "src/format": {
       "modules": 19,
@@ -239,12 +239,12 @@
       "lines": 4493
     },
     "src/main": {
-      "modules": 11,
-      "lines": 2836
+      "modules": 12,
+      "lines": 2937
     },
     "src/mirror": {
       "modules": 12,
-      "lines": 3583
+      "lines": 3619
     },
     "src/ops": {
       "modules": 16,
@@ -260,7 +260,7 @@
     },
     "src/router": {
       "modules": 11,
-      "lines": 3731
+      "lines": 3736
     },
     "src/runtime": {
       "modules": 5,
@@ -268,7 +268,7 @@
     },
     "src/security": {
       "modules": 12,
-      "lines": 2620
+      "lines": 2625
     },
     "src/skilleval": {
       "modules": 8,
@@ -283,8 +283,8 @@
     {
       "path": "src/config.ts",
       "fanIn": 31,
-      "fanOut": 3,
-      "lines": 584
+      "fanOut": 4,
+      "lines": 589
     },
     {
       "path": "src/format/mention.ts",
@@ -308,13 +308,13 @@
       "path": "src/ask/ask.ts",
       "fanIn": 19,
       "fanOut": 6,
-      "lines": 1186
+      "lines": 1306
     },
     {
       "path": "src/router/router.ts",
       "fanIn": 16,
       "fanOut": 5,
-      "lines": 914
+      "lines": 917
     },
     {
       "path": "src/core/redact.ts",
@@ -325,14 +325,14 @@
     {
       "path": "src/board/needsyou.ts",
       "fanIn": 12,
-      "fanOut": 7,
-      "lines": 1003
+      "fanOut": 9,
+      "lines": 1032
     },
     {
       "path": "src/board/masterqueue-types.ts",
       "fanIn": 11,
       "fanOut": 5,
-      "lines": 315
+      "lines": 317
     },
     {
       "path": "src/security/secrets.ts",
@@ -341,34 +341,34 @@
       "lines": 76
     },
     {
+      "path": "src/core/chief.ts",
+      "fanIn": 10,
+      "fanOut": 0,
+      "lines": 27
+    },
+    {
       "path": "src/mirror/hostlabel.ts",
       "fanIn": 9,
       "fanOut": 1,
       "lines": 73
     },
     {
+      "path": "src/ask/buttonjanitor.ts",
+      "fanIn": 8,
+      "fanOut": 2,
+      "lines": 388
+    },
+    {
+      "path": "src/ask/reask.ts",
+      "fanIn": 8,
+      "fanOut": 1,
+      "lines": 463
+    },
+    {
       "path": "src/core/model-resolver.ts",
       "fanIn": 8,
       "fanOut": 0,
       "lines": 632
-    },
-    {
-      "path": "src/jobs/heartbeat.ts",
-      "fanIn": 8,
-      "fanOut": 6,
-      "lines": 659
-    },
-    {
-      "path": "src/providers/shortage.ts",
-      "fanIn": 8,
-      "fanOut": 0,
-      "lines": 12
-    },
-    {
-      "path": "src/ask/buttonjanitor.ts",
-      "fanIn": 7,
-      "fanOut": 2,
-      "lines": 388
     }
   ],
   "topFanOut": [
@@ -376,19 +376,19 @@
       "path": "src/main.ts",
       "fanOut": 149,
       "fanIn": 0,
-      "lines": 9287
+      "lines": 9236
     },
     {
       "path": "src/board/masterqueue-render.ts",
       "fanOut": 20,
       "fanIn": 1,
-      "lines": 818
+      "lines": 822
     },
     {
       "path": "src/mirror/mirror.ts",
       "fanOut": 18,
       "fanIn": 3,
-      "lines": 1808
+      "lines": 1835
     },
     {
       "path": "src/http.ts",
@@ -427,6 +427,12 @@
       "lines": 368
     },
     {
+      "path": "src/board/masterqueue.ts",
+      "fanOut": 10,
+      "fanIn": 6,
+      "lines": 723
+    },
+    {
       "path": "src/main/board-helpers.ts",
       "fanOut": 10,
       "fanIn": 2,
@@ -439,10 +445,10 @@
       "lines": 558
     },
     {
-      "path": "src/board/masterqueue.ts",
+      "path": "src/board/needsyou.ts",
       "fanOut": 9,
-      "fanIn": 6,
-      "lines": 717
+      "fanIn": 12,
+      "lines": 1032
     },
     {
       "path": "src/machines/registry.ts",
@@ -455,12 +461,6 @@
       "fanOut": 9,
       "fanIn": 1,
       "lines": 285
-    },
-    {
-      "path": "src/board/mainblocker.ts",
-      "fanOut": 8,
-      "fanIn": 1,
-      "lines": 597
     }
   ],
   "nodes": [
@@ -482,7 +482,7 @@
     {
       "path": "src/ask/approvals.ts",
       "cluster": "src/ask",
-      "lines": 372,
+      "lines": 386,
       "imports": [
         "src/ask/buttonjanitor.ts",
         "src/config.ts",
@@ -497,7 +497,7 @@
     {
       "path": "src/ask/ask-parse.ts",
       "cluster": "src/ask",
-      "lines": 437,
+      "lines": 459,
       "imports": [
         "src/providers/shortage.ts"
       ],
@@ -505,26 +505,29 @@
         "src/ask/ask-repeat.ts",
         "src/ask/ask.ts",
         "src/ask/askrows.ts",
-        "src/ask/card-gate.ts"
+        "src/ask/card-gate.ts",
+        "src/ask/tapfailed.ts"
       ]
     },
     {
       "path": "src/ask/ask-repeat.ts",
       "cluster": "src/ask",
-      "lines": 109,
+      "lines": 155,
       "imports": [
         "src/ask/ask-parse.ts",
         "src/ask/card-gate.ts",
         "src/ask/reask.ts"
       ],
       "importedBy": [
-        "src/ask/ask.ts"
+        "src/ask/ask.ts",
+        "src/ask/closeguard.ts",
+        "src/board/needsyou.ts"
       ]
     },
     {
       "path": "src/ask/ask.ts",
       "cluster": "src/ask",
-      "lines": 1186,
+      "lines": 1306,
       "imports": [
         "src/ask/ask-parse.ts",
         "src/ask/ask-repeat.ts",
@@ -608,6 +611,7 @@
       "importedBy": [
         "src/ask/approvals.ts",
         "src/ask/closeguard.ts",
+        "src/ask/denybutton.ts",
         "src/ask/stalebutton.ts",
         "src/main.ts",
         "src/main/pane-inspect.ts",
@@ -625,6 +629,7 @@
       "importedBy": [
         "src/ask/ask-repeat.ts",
         "src/ask/ask.ts",
+        "src/ask/decider-format.ts",
         "src/ask/decider.ts",
         "src/ask/reask.ts",
         "src/main.ts"
@@ -633,8 +638,9 @@
     {
       "path": "src/ask/closeguard.ts",
       "cluster": "src/ask",
-      "lines": 44,
+      "lines": 56,
       "imports": [
+        "src/ask/ask-repeat.ts",
         "src/ask/ask.ts",
         "src/ask/buttonjanitor.ts",
         "src/ask/onemenu.ts"
@@ -646,9 +652,11 @@
     {
       "path": "src/ask/decider-format.ts",
       "cluster": "src/ask",
-      "lines": 112,
+      "lines": 118,
       "imports": [
-        "src/ask/decisionlog.ts"
+        "src/ask/card-gate.ts",
+        "src/ask/decisionlog.ts",
+        "src/ask/reask.ts"
       ],
       "importedBy": [
         "src/ask/decider-repeat.ts",
@@ -710,9 +718,11 @@
     {
       "path": "src/ask/denybutton.ts",
       "cluster": "src/ask",
-      "lines": 53,
+      "lines": 179,
       "imports": [
-        "src/ask/approvals.ts"
+        "src/ask/approvals.ts",
+        "src/ask/buttonjanitor.ts",
+        "src/ask/tapfailed.ts"
       ],
       "importedBy": [
         "src/main.ts"
@@ -743,6 +753,7 @@
       "importedBy": [
         "src/ask/ask-repeat.ts",
         "src/ask/ask.ts",
+        "src/ask/decider-format.ts",
         "src/ask/onemenu.ts",
         "src/ask/stalebutton.ts",
         "src/ask/textanswer.ts",
@@ -780,9 +791,12 @@
     {
       "path": "src/ask/tapfailed.ts",
       "cluster": "src/ask",
-      "lines": 19,
-      "imports": [],
+      "lines": 76,
+      "imports": [
+        "src/ask/ask-parse.ts"
+      ],
       "importedBy": [
+        "src/ask/denybutton.ts",
         "src/main.ts"
       ]
     },
@@ -822,7 +836,7 @@
     {
       "path": "src/board/blockers.ts",
       "cluster": "src/board",
-      "lines": 165,
+      "lines": 168,
       "imports": [],
       "importedBy": [
         "src/board/cardsweep.ts",
@@ -848,7 +862,7 @@
       "lines": 246,
       "imports": [
         "src/board/masterqueue-types.ts",
-        "src/channels/fmguard.ts",
+        "src/channels/mcguard.ts",
         "src/format/mention.ts"
       ],
       "importedBy": [
@@ -951,7 +965,7 @@
     {
       "path": "src/board/masterqueue-render.ts",
       "cluster": "src/board",
-      "lines": 818,
+      "lines": 822,
       "imports": [
         "src/board/autogrind.ts",
         "src/board/blockers.ts",
@@ -963,8 +977,8 @@
         "src/board/queuestatus.ts",
         "src/board/runningcollapse.ts",
         "src/board/unblocklinks.ts",
-        "src/channels/fmclean.ts",
-        "src/channels/fmguard.ts",
+        "src/channels/mcclean.ts",
+        "src/channels/mcguard.ts",
         "src/config.ts",
         "src/format/maskedlinks.ts",
         "src/format/mention.ts",
@@ -994,7 +1008,7 @@
     {
       "path": "src/board/masterqueue-types.ts",
       "cluster": "src/board",
-      "lines": 315,
+      "lines": 317,
       "imports": [
         "src/board/needsyou.ts",
         "src/format/mention.ts",
@@ -1011,15 +1025,15 @@
         "src/board/masterqueue.ts",
         "src/board/runningcollapse.ts",
         "src/board/stackqueue.ts",
-        "src/main.ts",
         "src/main/board-helpers.ts",
+        "src/main/job-places.ts",
         "src/main/pane-inspect.ts"
       ]
     },
     {
       "path": "src/board/masterqueue.ts",
       "cluster": "src/board",
-      "lines": 717,
+      "lines": 723,
       "imports": [
         "src/board/autogrind.ts",
         "src/board/masterqueue-render.ts",
@@ -1029,11 +1043,12 @@
         "src/board/runningcollapse.ts",
         "src/board/unblocklinks.ts",
         "src/config.ts",
+        "src/core/turns.ts",
         "src/jobs/restartline.ts"
       ],
       "importedBy": [
         "src/board/queued.ts",
-        "src/channels/fmhistory.ts",
+        "src/channels/mchistory.ts",
         "src/jobs/jobmatch.ts",
         "src/main.ts",
         "src/mirror/statuskeeper.ts",
@@ -1054,12 +1069,14 @@
     {
       "path": "src/board/needsyou.ts",
       "cluster": "src/board",
-      "lines": 1003,
+      "lines": 1032,
       "imports": [
+        "src/ask/ask-repeat.ts",
         "src/ask/onemenu.ts",
         "src/ask/reask.ts",
         "src/board/blockers.ts",
-        "src/channels/fmguard.ts",
+        "src/channels/mcguard.ts",
+        "src/core/turns.ts",
         "src/router/router.ts",
         "src/security/redact.ts",
         "src/security/secrets.ts"
@@ -1073,7 +1090,7 @@
         "src/board/masterqueue.ts",
         "src/board/ownersteps.ts",
         "src/board/stackqueue.ts",
-        "src/channels/fmhistory.ts",
+        "src/channels/mchistory.ts",
         "src/jobs/jobmatch.ts",
         "src/main.ts",
         "src/main/owner-questions.ts"
@@ -1082,9 +1099,10 @@
     {
       "path": "src/board/ownerprompts.ts",
       "cluster": "src/board",
-      "lines": 953,
+      "lines": 960,
       "imports": [
-        "src/channels/fmclean.ts",
+        "src/channels/mcclean.ts",
+        "src/core/chief.ts",
         "src/router/routedsummary.ts",
         "src/router/router.ts",
         "src/security/redact.ts",
@@ -1108,7 +1126,7 @@
     {
       "path": "src/board/queued.ts",
       "cluster": "src/board",
-      "lines": 744,
+      "lines": 811,
       "imports": [
         "src/board/blockers.ts",
         "src/board/masterqueue.ts",
@@ -1220,6 +1238,32 @@
       ]
     },
     {
+      "path": "src/channels/chief-uncensored.ts",
+      "cluster": "src/channels",
+      "lines": 100,
+      "imports": [
+        "src/jobs/localomp.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/channels/chief.ts",
+      "cluster": "src/channels",
+      "lines": 354,
+      "imports": [
+        "src/config.ts",
+        "src/core/chief.ts"
+      ],
+      "importedBy": [
+        "src/jobs/jobqueue.ts",
+        "src/jobs/quickreply.ts",
+        "src/main.ts",
+        "src/providers/cyberreset.ts"
+      ]
+    },
+    {
       "path": "src/channels/cleanup.ts",
       "cluster": "src/channels",
       "lines": 1204,
@@ -1244,33 +1288,7 @@
       ]
     },
     {
-      "path": "src/channels/firstmate-uncensored.ts",
-      "cluster": "src/channels",
-      "lines": 100,
-      "imports": [
-        "src/jobs/localomp.ts"
-      ],
-      "importedBy": [
-        "src/main.ts"
-      ]
-    },
-    {
-      "path": "src/channels/firstmate.ts",
-      "cluster": "src/channels",
-      "lines": 352,
-      "imports": [
-        "src/config.ts",
-        "src/core/chief.ts"
-      ],
-      "importedBy": [
-        "src/jobs/jobqueue.ts",
-        "src/jobs/quickreply.ts",
-        "src/main.ts",
-        "src/providers/cyberreset.ts"
-      ]
-    },
-    {
-      "path": "src/channels/fmclean.ts",
+      "path": "src/channels/mcclean.ts",
       "cluster": "src/channels",
       "lines": 750,
       "imports": [
@@ -1284,7 +1302,7 @@
       ]
     },
     {
-      "path": "src/channels/fmguard.ts",
+      "path": "src/channels/mcguard.ts",
       "cluster": "src/channels",
       "lines": 285,
       "imports": [],
@@ -1297,23 +1315,23 @@
       ]
     },
     {
-      "path": "src/channels/fmhistory.ts",
+      "path": "src/channels/mchistory.ts",
       "cluster": "src/channels",
       "lines": 166,
       "imports": [
         "src/board/masterqueue.ts",
         "src/board/needsyou.ts",
-        "src/channels/fmsystem.ts"
+        "src/channels/mcsystem.ts"
       ],
       "importedBy": []
     },
     {
-      "path": "src/channels/fmsystem.ts",
+      "path": "src/channels/mcsystem.ts",
       "cluster": "src/channels",
       "lines": 56,
       "imports": [],
       "importedBy": [
-        "src/channels/fmhistory.ts",
+        "src/channels/mchistory.ts",
         "src/main.ts",
         "src/main/board-helpers.ts",
         "src/router/reportstack.ts",
@@ -1355,8 +1373,10 @@
     {
       "path": "src/channels/threadfollow.ts",
       "cluster": "src/channels",
-      "lines": 187,
-      "imports": [],
+      "lines": 190,
+      "imports": [
+        "src/core/chief.ts"
+      ],
       "importedBy": [
         "src/main.ts",
         "src/router/stackroute.ts"
@@ -1365,8 +1385,9 @@
     {
       "path": "src/config.ts",
       "cluster": "src",
-      "lines": 584,
+      "lines": 589,
       "imports": [
+        "src/core/mc-env.ts",
         "src/jobs/ompsession.ts",
         "src/router/fastroute-types.ts",
         "src/router/router.ts"
@@ -1379,8 +1400,8 @@
         "src/board/masterqueue.ts",
         "src/board/queued.ts",
         "src/board/tagquery.ts",
+        "src/channels/chief.ts",
         "src/channels/declutter.ts",
-        "src/channels/firstmate.ts",
         "src/core/turbo-log.ts",
         "src/format/attach.ts",
         "src/format/outbound.ts",
@@ -1408,15 +1429,18 @@
     {
       "path": "src/core/chief.ts",
       "cluster": "src/core",
-      "lines": 28,
+      "lines": 27,
       "imports": [],
       "importedBy": [
-        "src/channels/firstmate.ts",
+        "src/board/ownerprompts.ts",
+        "src/channels/chief.ts",
+        "src/channels/threadfollow.ts",
         "src/http.ts",
         "src/mirror/mirror-parsers.ts",
         "src/mirror/mirror.ts",
         "src/ops/pauseall.ts",
         "src/router/router.ts",
+        "src/router/stackcatalog.ts",
         "src/router/stackcats.ts"
       ]
     },
@@ -1435,6 +1459,15 @@
         "src/mirror/mirror.ts",
         "src/providers/models.ts",
         "src/runtime/working-chrome.ts"
+      ]
+    },
+    {
+      "path": "src/core/mc-env.ts",
+      "cluster": "src/core",
+      "lines": 22,
+      "imports": [],
+      "importedBy": [
+        "src/config.ts"
       ]
     },
     {
@@ -1522,6 +1555,17 @@
         "src/runtime/observability-http.ts",
         "src/runtime/pause-yield.ts",
         "src/runtime/working-chrome.ts"
+      ]
+    },
+    {
+      "path": "src/core/turns.ts",
+      "cluster": "src/core",
+      "lines": 19,
+      "imports": [],
+      "importedBy": [
+        "src/board/masterqueue.ts",
+        "src/board/needsyou.ts",
+        "src/main.ts"
       ]
     },
     {
@@ -1671,7 +1715,7 @@
       "cluster": "src/format",
       "lines": 620,
       "imports": [
-        "src/channels/fmguard.ts",
+        "src/channels/mcguard.ts",
         "src/config.ts",
         "src/core/effect-runtime.ts",
         "src/core/redact.ts",
@@ -1944,7 +1988,7 @@
       "cluster": "src/jobs",
       "lines": 1165,
       "imports": [
-        "src/channels/firstmate.ts",
+        "src/channels/chief.ts",
         "src/core/effect-runtime.ts",
         "src/core/turbo-log.ts",
         "src/format/mention.ts",
@@ -1982,7 +2026,7 @@
         "src/mirror/hostlabel.ts"
       ],
       "importedBy": [
-        "src/channels/firstmate-uncensored.ts",
+        "src/channels/chief-uncensored.ts",
         "src/main.ts",
         "src/providers/venice.ts"
       ]
@@ -2055,7 +2099,7 @@
       "cluster": "src/jobs",
       "lines": 501,
       "imports": [
-        "src/channels/firstmate.ts",
+        "src/channels/chief.ts",
         "src/config.ts",
         "src/core/redact.ts"
       ],
@@ -2264,7 +2308,7 @@
     {
       "path": "src/main.ts",
       "cluster": "src",
-      "lines": 9287,
+      "lines": 9236,
       "imports": [
         "src/ask/answershadow.ts",
         "src/ask/approvals.ts",
@@ -2289,7 +2333,6 @@
         "src/board/finishedjobs.ts",
         "src/board/jobstart.ts",
         "src/board/master-queue-forward.ts",
-        "src/board/masterqueue-types.ts",
         "src/board/masterqueue.ts",
         "src/board/needsyou.ts",
         "src/board/ownerprompts.ts",
@@ -2298,12 +2341,12 @@
         "src/board/runningcollapse.ts",
         "src/board/stackqueue.ts",
         "src/board/tagquery.ts",
+        "src/channels/chief-uncensored.ts",
+        "src/channels/chief.ts",
         "src/channels/declutter.ts",
-        "src/channels/firstmate-uncensored.ts",
-        "src/channels/firstmate.ts",
-        "src/channels/fmclean.ts",
-        "src/channels/fmguard.ts",
-        "src/channels/fmsystem.ts",
+        "src/channels/mcclean.ts",
+        "src/channels/mcguard.ts",
+        "src/channels/mcsystem.ts",
         "src/channels/reactdone.ts",
         "src/channels/reactions.ts",
         "src/channels/threadfollow.ts",
@@ -2311,6 +2354,7 @@
         "src/core/model-resolver.ts",
         "src/core/redact.ts",
         "src/core/turbo-log.ts",
+        "src/core/turns.ts",
         "src/format/attach.ts",
         "src/format/blocks.ts",
         "src/format/chartrender.ts",
@@ -2351,6 +2395,7 @@
         "src/main/board-helpers.ts",
         "src/main/card-actions.ts",
         "src/main/card-ask.ts",
+        "src/main/job-places.ts",
         "src/main/menus.ts",
         "src/main/owner-questions.ts",
         "src/main/pane-inspect.ts",
@@ -2384,7 +2429,6 @@
         "src/providers/localmodel.ts",
         "src/providers/models.ts",
         "src/providers/preamble.ts",
-        "src/providers/provider.ts",
         "src/providers/ratelimit.ts",
         "src/providers/shortage.ts",
         "src/providers/usage.ts",
@@ -2437,7 +2481,7 @@
         "src/board/masterqueue-types.ts",
         "src/board/runningcollapse.ts",
         "src/board/stackqueue.ts",
-        "src/channels/fmsystem.ts",
+        "src/channels/mcsystem.ts",
         "src/jobs/pending.ts",
         "src/jobs/runfeed.ts",
         "src/mirror/mirror-types.ts",
@@ -2475,6 +2519,20 @@
       ]
     },
     {
+      "path": "src/main/job-places.ts",
+      "cluster": "src/main",
+      "lines": 84,
+      "imports": [
+        "src/board/masterqueue-types.ts",
+        "src/mirror/mirror-parsers.ts",
+        "src/mirror/mirror-types.ts",
+        "src/providers/provider.ts"
+      ],
+      "importedBy": [
+        "src/main.ts"
+      ]
+    },
+    {
       "path": "src/main/menus.ts",
       "cluster": "src/main",
       "lines": 368,
@@ -2498,7 +2556,7 @@
     {
       "path": "src/main/owner-questions.ts",
       "cluster": "src/main",
-      "lines": 281,
+      "lines": 298,
       "imports": [
         "src/ask/ask.ts",
         "src/ask/askgate.ts",
@@ -2643,7 +2701,7 @@
     {
       "path": "src/mirror/mirror-parsers.ts",
       "cluster": "src/mirror",
-      "lines": 488,
+      "lines": 495,
       "imports": [
         "src/config.ts",
         "src/core/chief.ts",
@@ -2652,6 +2710,7 @@
         "src/router/stackemoji.ts"
       ],
       "importedBy": [
+        "src/main/job-places.ts",
         "src/mirror/mirror.ts",
         "src/mirror/stackjobs.ts",
         "src/ops/triage.ts"
@@ -2673,7 +2732,7 @@
     {
       "path": "src/mirror/mirror-types.ts",
       "cluster": "src/mirror",
-      "lines": 148,
+      "lines": 150,
       "imports": [
         "src/core/turbo-log.ts",
         "src/jobs/quickreply.ts"
@@ -2681,6 +2740,7 @@
       "importedBy": [
         "src/jobs/stall.ts",
         "src/main/board-helpers.ts",
+        "src/main/job-places.ts",
         "src/main/pane-inspect.ts",
         "src/mirror/mirror-overflow.ts",
         "src/mirror/mirror-parsers.ts",
@@ -2691,7 +2751,7 @@
     {
       "path": "src/mirror/mirror.ts",
       "cluster": "src/mirror",
-      "lines": 1808,
+      "lines": 1835,
       "imports": [
         "src/config.ts",
         "src/core/chief.ts",
@@ -3123,7 +3183,7 @@
       "cluster": "src/providers",
       "lines": 212,
       "imports": [
-        "src/channels/firstmate.ts"
+        "src/channels/chief.ts"
       ],
       "importedBy": [
         "src/main.ts",
@@ -3202,7 +3262,7 @@
         "src/board/masterqueue-render.ts",
         "src/board/stackqueue.ts",
         "src/format/replytail.ts",
-        "src/main.ts"
+        "src/main/job-places.ts"
       ]
     },
     {
@@ -3326,7 +3386,7 @@
       "lines": 82,
       "imports": [
         "src/channels/declutter.ts",
-        "src/channels/fmsystem.ts",
+        "src/channels/mcsystem.ts",
         "src/router/router.ts"
       ],
       "importedBy": [
@@ -3344,14 +3404,14 @@
       ],
       "importedBy": [
         "src/board/ownerprompts.ts",
-        "src/channels/fmclean.ts",
+        "src/channels/mcclean.ts",
         "src/main.ts"
       ]
     },
     {
       "path": "src/router/router.ts",
       "cluster": "src/router",
-      "lines": 914,
+      "lines": 917,
       "imports": [
         "src/core/chief.ts",
         "src/jobs/jobstate.ts",
@@ -3366,7 +3426,7 @@
         "src/board/needsyou.ts",
         "src/board/ownerprompts.ts",
         "src/board/stackqueue.ts",
-        "src/channels/fmclean.ts",
+        "src/channels/mcclean.ts",
         "src/config.ts",
         "src/jobs/jobmatch.ts",
         "src/main.ts",
@@ -3381,8 +3441,9 @@
     {
       "path": "src/router/stackcatalog.ts",
       "cluster": "src/router",
-      "lines": 171,
+      "lines": 173,
       "imports": [
+        "src/core/chief.ts",
         "src/router/router.ts",
         "src/router/stackemoji.ts"
       ],
@@ -3427,7 +3488,7 @@
       "lines": 558,
       "imports": [
         "src/board/masterqueue.ts",
-        "src/channels/fmsystem.ts",
+        "src/channels/mcsystem.ts",
         "src/channels/threadfollow.ts",
         "src/format/mention.ts",
         "src/jobs/jobstate.ts",
@@ -3678,7 +3739,7 @@
     {
       "path": "src/security/shortcut.ts",
       "cluster": "src/security",
-      "lines": 392,
+      "lines": 397,
       "imports": [
         "src/ops/tailscale-serve.ts"
       ],
@@ -4077,6 +4138,11 @@
     },
     {
       "from": "src/ask/closeguard.ts",
+      "to": "src/ask/ask-repeat.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/closeguard.ts",
       "to": "src/ask/ask.ts",
       "typeOnly": true
     },
@@ -4092,8 +4158,18 @@
     },
     {
       "from": "src/ask/decider-format.ts",
+      "to": "src/ask/card-gate.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/decider-format.ts",
       "to": "src/ask/decisionlog.ts",
       "typeOnly": true
+    },
+    {
+      "from": "src/ask/decider-format.ts",
+      "to": "src/ask/reask.ts",
+      "typeOnly": false
     },
     {
       "from": "src/ask/decider-gates.ts",
@@ -4156,6 +4232,16 @@
       "typeOnly": false
     },
     {
+      "from": "src/ask/denybutton.ts",
+      "to": "src/ask/buttonjanitor.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/denybutton.ts",
+      "to": "src/ask/tapfailed.ts",
+      "typeOnly": false
+    },
+    {
       "from": "src/ask/onemenu.ts",
       "to": "src/ask/ask.ts",
       "typeOnly": true
@@ -4206,6 +4292,11 @@
       "typeOnly": false
     },
     {
+      "from": "src/ask/tapfailed.ts",
+      "to": "src/ask/ask-parse.ts",
+      "typeOnly": true
+    },
+    {
       "from": "src/ask/textanswer.ts",
       "to": "src/ask/ask.ts",
       "typeOnly": false
@@ -4237,7 +4328,7 @@
     },
     {
       "from": "src/board/channelguide.ts",
-      "to": "src/channels/fmguard.ts",
+      "to": "src/channels/mcguard.ts",
       "typeOnly": false
     },
     {
@@ -4397,12 +4488,12 @@
     },
     {
       "from": "src/board/masterqueue-render.ts",
-      "to": "src/channels/fmclean.ts",
+      "to": "src/channels/mcclean.ts",
       "typeOnly": false
     },
     {
       "from": "src/board/masterqueue-render.ts",
-      "to": "src/channels/fmguard.ts",
+      "to": "src/channels/mcguard.ts",
       "typeOnly": false
     },
     {
@@ -4517,7 +4608,17 @@
     },
     {
       "from": "src/board/masterqueue.ts",
+      "to": "src/core/turns.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/masterqueue.ts",
       "to": "src/jobs/restartline.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/needsyou.ts",
+      "to": "src/ask/ask-repeat.ts",
       "typeOnly": false
     },
     {
@@ -4537,7 +4638,12 @@
     },
     {
       "from": "src/board/needsyou.ts",
-      "to": "src/channels/fmguard.ts",
+      "to": "src/channels/mcguard.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/needsyou.ts",
+      "to": "src/core/turns.ts",
       "typeOnly": false
     },
     {
@@ -4557,7 +4663,12 @@
     },
     {
       "from": "src/board/ownerprompts.ts",
-      "to": "src/channels/fmclean.ts",
+      "to": "src/channels/mcclean.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/board/ownerprompts.ts",
+      "to": "src/core/chief.ts",
       "typeOnly": false
     },
     {
@@ -4696,6 +4807,21 @@
       "typeOnly": false
     },
     {
+      "from": "src/channels/chief-uncensored.ts",
+      "to": "src/jobs/localomp.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/channels/chief.ts",
+      "to": "src/config.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/channels/chief.ts",
+      "to": "src/core/chief.ts",
+      "typeOnly": false
+    },
+    {
       "from": "src/channels/cleanup.ts",
       "to": "src/format/mention.ts",
       "typeOnly": false
@@ -4706,43 +4832,28 @@
       "typeOnly": false
     },
     {
-      "from": "src/channels/firstmate-uncensored.ts",
-      "to": "src/jobs/localomp.ts",
-      "typeOnly": true
-    },
-    {
-      "from": "src/channels/firstmate.ts",
-      "to": "src/config.ts",
-      "typeOnly": false
-    },
-    {
-      "from": "src/channels/firstmate.ts",
-      "to": "src/core/chief.ts",
-      "typeOnly": false
-    },
-    {
-      "from": "src/channels/fmclean.ts",
+      "from": "src/channels/mcclean.ts",
       "to": "src/router/routedsummary.ts",
       "typeOnly": false
     },
     {
-      "from": "src/channels/fmclean.ts",
+      "from": "src/channels/mcclean.ts",
       "to": "src/router/router.ts",
       "typeOnly": false
     },
     {
-      "from": "src/channels/fmhistory.ts",
+      "from": "src/channels/mchistory.ts",
       "to": "src/board/masterqueue.ts",
       "typeOnly": false
     },
     {
-      "from": "src/channels/fmhistory.ts",
+      "from": "src/channels/mchistory.ts",
       "to": "src/board/needsyou.ts",
       "typeOnly": false
     },
     {
-      "from": "src/channels/fmhistory.ts",
-      "to": "src/channels/fmsystem.ts",
+      "from": "src/channels/mchistory.ts",
+      "to": "src/channels/mcsystem.ts",
       "typeOnly": false
     },
     {
@@ -4758,6 +4869,16 @@
     {
       "from": "src/channels/reactdone.ts",
       "to": "src/board/queued.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/channels/threadfollow.ts",
+      "to": "src/core/chief.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/config.ts",
+      "to": "src/core/mc-env.ts",
       "typeOnly": false
     },
     {
@@ -4872,7 +4993,7 @@
     },
     {
       "from": "src/format/outbound.ts",
-      "to": "src/channels/fmguard.ts",
+      "to": "src/channels/mcguard.ts",
       "typeOnly": false
     },
     {
@@ -5187,7 +5308,7 @@
     },
     {
       "from": "src/jobs/jobqueue.ts",
-      "to": "src/channels/firstmate.ts",
+      "to": "src/channels/chief.ts",
       "typeOnly": false
     },
     {
@@ -5322,7 +5443,7 @@
     },
     {
       "from": "src/jobs/quickreply.ts",
-      "to": "src/channels/firstmate.ts",
+      "to": "src/channels/chief.ts",
       "typeOnly": false
     },
     {
@@ -5527,11 +5648,6 @@
     },
     {
       "from": "src/main.ts",
-      "to": "src/board/masterqueue-types.ts",
-      "typeOnly": true
-    },
-    {
-      "from": "src/main.ts",
       "to": "src/board/masterqueue.ts",
       "typeOnly": false
     },
@@ -5572,32 +5688,32 @@
     },
     {
       "from": "src/main.ts",
+      "to": "src/channels/chief-uncensored.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/channels/chief.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
       "to": "src/channels/declutter.ts",
       "typeOnly": false
     },
     {
       "from": "src/main.ts",
-      "to": "src/channels/firstmate-uncensored.ts",
+      "to": "src/channels/mcclean.ts",
       "typeOnly": false
     },
     {
       "from": "src/main.ts",
-      "to": "src/channels/firstmate.ts",
+      "to": "src/channels/mcguard.ts",
       "typeOnly": false
     },
     {
       "from": "src/main.ts",
-      "to": "src/channels/fmclean.ts",
-      "typeOnly": false
-    },
-    {
-      "from": "src/main.ts",
-      "to": "src/channels/fmguard.ts",
-      "typeOnly": false
-    },
-    {
-      "from": "src/main.ts",
-      "to": "src/channels/fmsystem.ts",
+      "to": "src/channels/mcsystem.ts",
       "typeOnly": false
     },
     {
@@ -5633,6 +5749,11 @@
     {
       "from": "src/main.ts",
       "to": "src/core/turbo-log.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
+      "to": "src/core/turns.ts",
       "typeOnly": false
     },
     {
@@ -5837,6 +5958,11 @@
     },
     {
       "from": "src/main.ts",
+      "to": "src/main/job-places.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main.ts",
       "to": "src/main/menus.ts",
       "typeOnly": false
     },
@@ -5998,11 +6124,6 @@
     {
       "from": "src/main.ts",
       "to": "src/providers/preamble.ts",
-      "typeOnly": false
-    },
-    {
-      "from": "src/main.ts",
-      "to": "src/providers/provider.ts",
       "typeOnly": false
     },
     {
@@ -6177,7 +6298,7 @@
     },
     {
       "from": "src/main/board-helpers.ts",
-      "to": "src/channels/fmsystem.ts",
+      "to": "src/channels/mcsystem.ts",
       "typeOnly": false
     },
     {
@@ -6228,6 +6349,26 @@
     {
       "from": "src/main/card-ask.ts",
       "to": "src/security/shortcut.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main/job-places.ts",
+      "to": "src/board/masterqueue-types.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main/job-places.ts",
+      "to": "src/mirror/mirror-parsers.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/main/job-places.ts",
+      "to": "src/mirror/mirror-types.ts",
+      "typeOnly": true
+    },
+    {
+      "from": "src/main/job-places.ts",
+      "to": "src/providers/provider.ts",
       "typeOnly": false
     },
     {
@@ -6882,7 +7023,7 @@
     },
     {
       "from": "src/providers/cyberreset.ts",
-      "to": "src/channels/firstmate.ts",
+      "to": "src/channels/chief.ts",
       "typeOnly": false
     },
     {
@@ -6997,7 +7138,7 @@
     },
     {
       "from": "src/router/reportstack.ts",
-      "to": "src/channels/fmsystem.ts",
+      "to": "src/channels/mcsystem.ts",
       "typeOnly": false
     },
     {
@@ -7037,6 +7178,11 @@
     },
     {
       "from": "src/router/stackcatalog.ts",
+      "to": "src/core/chief.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/router/stackcatalog.ts",
       "to": "src/router/router.ts",
       "typeOnly": false
     },
@@ -7067,7 +7213,7 @@
     },
     {
       "from": "src/router/stackroute.ts",
-      "to": "src/channels/fmsystem.ts",
+      "to": "src/channels/mcsystem.ts",
       "typeOnly": false
     },
     {
@@ -7436,212 +7582,221 @@
       "scripts",
       "kit/bin"
     ],
-    "moduleCount": 84,
-    "totalLines": 74673,
-    "edgeCount": 199,
-    "topLevelEdgeCount": 143,
-    "lazyEdgeCount": 56,
+    "moduleCount": 90,
+    "totalLines": 78432,
+    "edgeCount": 251,
+    "topLevelEdgeCount": 189,
+    "lazyEdgeCount": 62,
     "topLevelCycles": [],
     "lazyCycles": [
       [
-        "scripts/fm_autogrind_text.py",
-        "scripts/fm_gates.py",
-        "scripts/fm_releasable.py"
+        "scripts/mc_autogrind_text.py",
+        "scripts/mc_gates.py",
+        "scripts/mc_releasable.py"
       ],
       [
-        "scripts/fm_boat.py",
-        "scripts/fm_boat_gitlab.py"
+        "scripts/mc_boat.py",
+        "scripts/mc_boat_gitlab.py",
+        "scripts/mc_mac.py"
       ],
       [
-        "scripts/fm_host_gate.py",
-        "scripts/fm_isolate.py",
-        "scripts/fm_push_broker.py"
+        "scripts/mc_host_gate.py",
+        "scripts/mc_isolate.py",
+        "scripts/mc_push_broker.py"
       ]
     ],
     "parseErrors": [],
     "monolithsOver500": [
       {
-        "path": "scripts/fm_boat.py",
-        "lines": 5618
+        "path": "scripts/mc_boat.py",
+        "lines": 5701
       },
       {
-        "path": "scripts/fm_isolate.py",
-        "lines": 3812
+        "path": "scripts/mc_isolate.py",
+        "lines": 3859
       },
       {
-        "path": "scripts/fm_host_gate.py",
-        "lines": 3307
+        "path": "scripts/mc_host_gate.py",
+        "lines": 3317
       },
       {
-        "path": "kit/bin/fm",
-        "lines": 3174
+        "path": "kit/bin/mc",
+        "lines": 3233
       },
       {
-        "path": "scripts/fm-boat-worker",
-        "lines": 2219
+        "path": "scripts/mc_missing_repo.py",
+        "lines": 2292
       },
       {
-        "path": "scripts/fm_push_broker.py",
-        "lines": 2184
+        "path": "scripts/mc-boat-worker",
+        "lines": 2283
       },
       {
-        "path": "scripts/fm_missing_repo.py",
-        "lines": 2179
+        "path": "scripts/mc_push_broker.py",
+        "lines": 2187
       },
       {
-        "path": "kit/bin/fm-stallheal",
-        "lines": 2078
+        "path": "kit/bin/mc-stallheal",
+        "lines": 2108
       },
       {
-        "path": "scripts/fm-unblock",
-        "lines": 1939
+        "path": "kit/bin/mc-autoclear",
+        "lines": 2024
       },
       {
-        "path": "kit/bin/fm-autoclear",
-        "lines": 1934
+        "path": "scripts/mc-unblock",
+        "lines": 1941
       },
       {
-        "path": "scripts/fm-harness-evals",
+        "path": "scripts/mc-harness-evals",
         "lines": 1809
       },
       {
-        "path": "scripts/fm_autogrind_text.py",
-        "lines": 1768
+        "path": "scripts/mc_autogrind_text.py",
+        "lines": 1783
       },
       {
-        "path": "kit/bin/fm_prguard.py",
-        "lines": 1751
+        "path": "kit/bin/mc_prguard.py",
+        "lines": 1769
       },
       {
-        "path": "scripts/fm_outcomes.py",
-        "lines": 1565
+        "path": "scripts/mc_outcomes.py",
+        "lines": 1568
       },
       {
-        "path": "scripts/fm-spawn",
-        "lines": 1549
+        "path": "scripts/mc-autogrind",
+        "lines": 1558
       },
       {
-        "path": "scripts/fm-autogrind",
-        "lines": 1497
+        "path": "scripts/mc_spawn_queue.py",
+        "lines": 1546
       },
       {
-        "path": "scripts/fm-audit",
-        "lines": 1494
+        "path": "scripts/mc-spawn",
+        "lines": 1545
       },
       {
-        "path": "scripts/fm_autogrind_rules.py",
-        "lines": 1419
+        "path": "scripts/mc_gates.py",
+        "lines": 1511
       },
       {
-        "path": "scripts/fm_spawn_queue.py",
-        "lines": 1387
+        "path": "scripts/mc-audit",
+        "lines": 1506
       },
       {
-        "path": "kit/bin/fm_orphans.py",
-        "lines": 1385
+        "path": "scripts/mc_autogrind_repo.py",
+        "lines": 1463
       },
       {
-        "path": "scripts/fm_gates.py",
-        "lines": 1364
+        "path": "scripts/mc_autogrind_rules.py",
+        "lines": 1447
       },
       {
-        "path": "scripts/fm_autogrind_repo.py",
-        "lines": 1338
+        "path": "kit/bin/mc_orphans.py",
+        "lines": 1386
       },
       {
-        "path": "scripts/fm_host_steps.py",
-        "lines": 1218
+        "path": "scripts/mc_host_steps.py",
+        "lines": 1222
       },
       {
-        "path": "scripts/fm_repo_route.py",
+        "path": "scripts/mc_repo_route.py",
         "lines": 1137
       },
       {
-        "path": "scripts/fm_releasable.py",
-        "lines": 1129
+        "path": "scripts/mc_releasable.py",
+        "lines": 1130
       },
       {
-        "path": "scripts/fm_boat_gitlab.py",
-        "lines": 1024
+        "path": "scripts/mc_spawn_lanes.py",
+        "lines": 1080
       },
       {
-        "path": "scripts/fm_autogrind_pickup.py",
+        "path": "scripts/mc_boat_gitlab.py",
+        "lines": 1031
+      },
+      {
+        "path": "scripts/mc_autogrind_pickup.py",
         "lines": 938
-      },
-      {
-        "path": "scripts/fm_spawn_lanes.py",
-        "lines": 923
       },
       {
         "path": "scripts/tmp-scratch-sweep",
         "lines": 909
       },
       {
-        "path": "scripts/fm_autogrind_lanes.py",
-        "lines": 878
+        "path": "scripts/mc_autogrind_lanes.py",
+        "lines": 908
       },
       {
-        "path": "scripts/fm_spawn_workspace.py",
-        "lines": 849
+        "path": "scripts/mc_spawn_workspace.py",
+        "lines": 850
       },
       {
-        "path": "kit/bin/fm-jobwatch",
-        "lines": 825
+        "path": "scripts/mc_spawn_git.py",
+        "lines": 835
       },
       {
-        "path": "kit/bin/fm_panes.py",
+        "path": "kit/bin/mc-jobwatch",
+        "lines": 826
+      },
+      {
+        "path": "kit/bin/mc_panes.py",
         "lines": 809
       },
       {
+        "path": "scripts/mc-mac-worker",
+        "lines": 796
+      },
+      {
         "path": "scripts/purge-archive.py",
-        "lines": 792
+        "lines": 794
       },
       {
         "path": "kit/bin/auth-pane",
-        "lines": 776
+        "lines": 777
       },
       {
-        "path": "scripts/fm_spawn_git.py",
-        "lines": 774
+        "path": "scripts/mc_mac.py",
+        "lines": 682
       },
       {
-        "path": "scripts/fm_autogrind_stale.py",
-        "lines": 668
+        "path": "scripts/mc_autogrind_stale.py",
+        "lines": 670
       },
       {
-        "path": "kit/bin/fm-tabwatch",
+        "path": "kit/bin/mc-tabwatch",
+        "lines": 612
+      },
+      {
+        "path": "scripts/mc_ci_fallback.py",
         "lines": 610
       },
       {
-        "path": "kit/bin/fm_retarget.py",
+        "path": "kit/bin/mc_retarget.py",
         "lines": 604
       },
       {
-        "path": "scripts/fm-mac-worker",
-        "lines": 596
+        "path": "scripts/mc_agquota.py",
+        "lines": 598
       },
       {
-        "path": "scripts/fm_agquota.py",
-        "lines": 596
-      },
-      {
-        "path": "scripts/fm_autogrind_unblock_notify.py",
+        "path": "scripts/mc_autogrind_unblock_notify.py",
         "lines": 580
       },
       {
-        "path": "scripts/fm_spawn_models.py",
-        "lines": 532
+        "path": "scripts/mc_spawn_models.py",
+        "lines": 534
       },
       {
-        "path": "scripts/fm_vertex_gate.py",
+        "path": "scripts/mc_vertex_gate.py",
         "lines": 529
       },
       {
-        "path": "kit/bin/fm-prwatch",
-        "lines": 517
+        "path": "kit/bin/mc-prwatch",
+        "lines": 521
       },
       {
-        "path": "scripts/fm_mac.py",
+        "path": "kit/bin/mc-orphanheal",
         "lines": 501
       }
     ]

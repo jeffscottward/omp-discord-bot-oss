@@ -5,7 +5,7 @@
  *     autoRepeatCount === 0 -> autoAnswered (via finalizingChrome)
  *     autoRepeatCount === 1 -> repeatWarned
  *     autoRepeatCount >= 2  -> escalates directly to awaitingOwner
- * - Enforces FIRSTMATE guard: in fmGuardProtected channels, finalizingChrome edits in place
+ * - Enforces Chief guard: in mcGuardProtected channels, finalizingChrome edits in place
  *   to strip buttons instead of forbidden message deletion.
  */
 import { assign, setup } from "xstate";
@@ -24,7 +24,7 @@ export interface AskApprovalContext {
   answeredVia: string | null;
   selectedChoice: string | null;
   escalatedToOwner: boolean;
-  fmGuardProtected: boolean;
+  mcGuardProtected: boolean;
   closed: boolean;
   pendingOutcome: AskFinalOutcome;
   chromeMode: ChromeFinalizationMode;
@@ -37,7 +37,7 @@ export interface AskApprovalInput {
   kind?: AskApprovalKind;
   isHardGate?: boolean;
   autoRepeatCount?: number;
-  fmGuardProtected?: boolean;
+  mcGuardProtected?: boolean;
 }
 
 export type AskApprovalEvent =
@@ -49,7 +49,7 @@ export type AskApprovalEvent =
       kind?: AskApprovalKind;
       isHardGate?: boolean;
       autoRepeatCount?: number;
-      fmGuardProtected?: boolean;
+      mcGuardProtected?: boolean;
     }
   | { type: "ROUTE_AUTO_DECIDE" }
   | { type: "ROUTE_AWAITING_OWNER" }
@@ -74,7 +74,7 @@ export function createInitialAskApprovalContext(input?: AskApprovalInput): AskAp
     answeredVia: null,
     selectedChoice: null,
     escalatedToOwner: false,
-    fmGuardProtected: input?.fmGuardProtected ?? true,
+    mcGuardProtected: input?.mcGuardProtected ?? true,
     closed: false,
     pendingOutcome: null,
     chromeMode: "none",
@@ -111,7 +111,7 @@ export const askApprovalMachine = setup({
         kind: event.kind ?? context.kind,
         isHardGate: event.isHardGate ?? context.isHardGate,
         autoRepeatCount: event.autoRepeatCount ?? context.autoRepeatCount,
-        fmGuardProtected: event.fmGuardProtected ?? context.fmGuardProtected,
+        mcGuardProtected: event.mcGuardProtected ?? context.mcGuardProtected,
         closed: false,
         pendingOutcome: null,
       };
@@ -166,7 +166,7 @@ export const askApprovalMachine = setup({
     })),
     applyChromePolicy: assign(({ context }) => ({
       ...context,
-      chromeMode: context.fmGuardProtected
+      chromeMode: context.mcGuardProtected
         ? ("editInPlaceStripButtons" as const)
         : ("deleteMessage" as const),
     })),

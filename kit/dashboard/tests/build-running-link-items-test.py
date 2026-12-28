@@ -36,7 +36,7 @@ none_job = {"id": "wB:p1", "tab": None, "tabLabel": None, "code": None, "tasks":
 assert not br._job_matches_want(none_job, "none"), "None fields must never stringify to 'none'"
 assert not br._job_matches_want(none_job, ""), "empty want must not match None fields"
 
-# 2. link_items & collect_heartbeats with temp FM_DIR
+# 2. link_items & collect_heartbeats with temp MC_DIR
 with tempfile.TemporaryDirectory() as td:
     saved_here = br.HERE
     try:
@@ -127,8 +127,8 @@ with tempfile.TemporaryDirectory() as td:
     try:
         br.HERE = td
         web_root = os.path.join(td, "web")
-        os.makedirs(os.path.join(web_root, "firstmate"), exist_ok=True)
-        in_web = os.path.join(web_root, "firstmate", "ux-audit-q-20261214-task.md")
+        os.makedirs(os.path.join(web_root, "chief"), exist_ok=True)
+        in_web = os.path.join(web_root, "chief", "ux-audit-q-20261214-task.md")
         outside_web = os.path.join(td, f"private-{ACCT}-task.md")
         with open(in_web, "w", encoding="utf-8") as f:
             f.write("# task\n")
@@ -138,7 +138,7 @@ with tempfile.TemporaryDirectory() as td:
 
         # task_ref resolves realpath and blocks .. traversal escaping WEB
         ok_ref = br.task_ref(in_web)
-        assert ok_ref["web"] == "firstmate/ux-audit-q-20261214-task.md" and ok_ref["exists"] is True, ok_ref
+        assert ok_ref["web"] == "chief/ux-audit-q-20261214-task.md" and ok_ref["exists"] is True, ok_ref
         trav_ref = br.task_ref(os.path.join(web_root, "..", f"private-{ACCT}-task.md"))
         assert trav_ref["web"] is None and trav_ref["exists"] is True, f"traversal must not set web: {trav_ref}"
         empty_ref = br.task_ref("")
@@ -168,17 +168,17 @@ with tempfile.TemporaryDirectory() as td:
                 "error": "broker F123456 failed code 87654321",
                 "tasks": [
                     {
-                        "path": "~/Documents/reports/web/firstmate/ux-audit-q-20261214-task.md",
-                        "web": "firstmate/ux-audit-q-20261214-task.md",
+                        "path": "~/Documents/reports/web/chief/ux-audit-q-20261214-task.md",
+                        "web": "chief/ux-audit-q-20261214-task.md",
                         "exists": True,
                     },
                     {
-                        "path": f"~/Documents/reports/web/firstmate/acct-{ACCT}-20261214-task.md",
-                        "web": f"firstmate/acct-{ACCT}-20261214-task.md",
+                        "path": f"~/Documents/reports/web/chief/acct-{ACCT}-20261214-task.md",
+                        "web": f"chief/acct-{ACCT}-20261214-task.md",
                         "exists": True,
                     },
                     {
-                        "path": "~/Documents/reports/web/firstmate/../../private/doc-20261214-task.md",
+                        "path": "~/Documents/reports/web/chief/../../private/doc-20261214-task.md",
                         "web": "../private/doc-20261214-task.md",
                         "exists": True,
                     },
@@ -188,13 +188,13 @@ with tempfile.TemporaryDirectory() as td:
                         "exists": True,
                     },
                     {
-                        "path": "~/Documents/reports/web/firstmate/truthy-20261214-task.md",
-                        "web": "firstmate/truthy-20261214-task.md",
+                        "path": "~/Documents/reports/web/chief/truthy-20261214-task.md",
+                        "web": "chief/truthy-20261214-task.md",
                         "exists": "yes",
                     },
                     {
-                        "path": f"~/Documents/reports/web/firstmate/fake-{ACCT}-20261214-task.md",
-                        "web": f"firstmate/fake-{ACCT}-20261214-task.md",
+                        "path": f"~/Documents/reports/web/chief/fake-{ACCT}-20261214-task.md",
+                        "web": f"chief/fake-{ACCT}-20261214-task.md",
                         "exists": False,
                     },
                 ],
@@ -220,7 +220,7 @@ with tempfile.TemporaryDirectory() as td:
                 "host": "rig-20261214",
                 "timer": "unit-20261214.timer",
                 "logs": "journalctl --user -u unit-20261214",
-                "link": "/reports/firstmate/audit-20261214.md",
+                "link": "/reports/chief/audit-20261214.md",
                 "desc": f"Run for account {ACCT} ref 99887766",
                 "note": "Check DU123456",
             },
@@ -301,7 +301,7 @@ with tempfile.TemporaryDirectory() as td:
         assert cleaned["services"][0]["unit"] == "unit-20261214.service"
         assert cleaned["services"][0]["timer"] == "unit-20261214.timer"
         assert cleaned["services"][0]["logs"] == "journalctl --user -u unit-20261214"
-        assert cleaned["services"][0]["link"] == "/reports/firstmate/audit-20261214.md"
+        assert cleaned["services"][0]["link"] == "/reports/chief/audit-20261214.md"
         assert cleaned["services"][0]["items"] == ["svc-card-20261214"]
         assert cleaned["services"][1]["link"] == "/reports/acct-[hidden]-20261214.md"
 
@@ -310,13 +310,13 @@ with tempfile.TemporaryDirectory() as td:
 
         # Tasks: safe existing web preserves dates but still scrubs broker IDs; path, traversal, web=None, non-bool/false exists stay scrubbed
         t0, t1, t2, t3, t4, t5 = cleaned["jobs"][0]["tasks"]
-        assert t0["web"] == "firstmate/ux-audit-q-20261214-task.md"
-        assert t0["path"] == "~/Documents/reports/web/firstmate/ux-audit-q-[hidden]-task.md"
-        assert t1["web"] == "firstmate/acct-[hidden]-20261214-task.md"
+        assert t0["web"] == "chief/ux-audit-q-20261214-task.md"
+        assert t0["path"] == "~/Documents/reports/web/chief/ux-audit-q-[hidden]-task.md"
+        assert t1["web"] == "chief/acct-[hidden]-20261214-task.md"
         assert t2["web"] == "../private/doc-[hidden]-task.md"
         assert t3["web"] is None and t3["path"] == "~/private/outside-[hidden]-task.md"
-        assert t4["web"] == "firstmate/truthy-[hidden]-task.md"
-        assert t5["web"] == "firstmate/fake-[hidden]-[hidden]-task.md"
+        assert t4["web"] == "chief/truthy-[hidden]-task.md"
+        assert t5["web"] == "chief/fake-[hidden]-[hidden]-task.md"
         assert "[hidden]" in t5["path"]
 
         # Free-text fields remain scrubbed

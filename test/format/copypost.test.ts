@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { copyCheck, copyParts, postCopy, UPLOAD_LIMIT } from "../../src/format/copypost.ts";
 
-const H = "📨 **From FIRSTMATE**";
+const H = "📨 **From Chief**";
 
 describe("copyParts / copyCheck", () => {
   test("long text is split, never cut", () => {

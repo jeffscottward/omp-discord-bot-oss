@@ -1,30 +1,30 @@
 import { describe, expect, test } from "bun:test";
-import { pickDeletions, routeFirstmate, sideChannelFor, sweepKind, type SweepMsg } from "../../src/channels/declutter.ts";
+import { pickDeletions, routeChief, sideChannelFor, sweepKind, type SweepMsg } from "../../src/channels/declutter.ts";
 
 const cfg = { remindersChannelId: "R", rateLimitsChannelId: "L" };
 const msg = (content: string, o: Partial<SweepMsg> = {}): SweepMsg => ({ id: "1", authorId: "bot", content, createdMs: 0, components: 0, interaction: null, ...o });
 
 describe("declutter routing", () => {
-  test("reminder and rate-limit texts leave FIRSTMATE", () => {
+  test("reminder and rate-limit texts leave Chief", () => {
     expect(sideChannelFor("⏰ Reminder: check df")).toBe("reminders");
     expect(sideChannelFor("⏳ Discord rate limit: channel creates limited")).toBe("rateLimits");
     expect(sideChannelFor("✅ Discord rate limit over: no line")).toBe("rateLimits");
     expect(sideChannelFor("❌ **Run failed.** 🚦 **The model provider rate-limited the run.**")).toBe("rateLimits");
     expect(sideChannelFor("❌ **Run failed.** 🌐 **temporary**")).toBeNull();
-    expect(routeFirstmate("FM", "⏰ Reminder: x", cfg, "FM")).toBe("R");
-    expect(routeFirstmate("FM", "⏳ Discord rate limit: x", cfg, "FM")).toBe("L");
-    expect(routeFirstmate("OTHER", "⏰ Reminder: x", cfg, "FM")).toBe("OTHER");
-    expect(routeFirstmate("FM", "hello", cfg, "FM")).toBe("FM");
-    expect(routeFirstmate("FM", "⏰ Reminder: x", { remindersChannelId: "", rateLimitsChannelId: "" }, "FM")).toBe("FM");
+    expect(routeChief("MC", "⏰ Reminder: x", cfg, "MC")).toBe("R");
+    expect(routeChief("MC", "⏳ Discord rate limit: x", cfg, "MC")).toBe("L");
+    expect(routeChief("OTHER", "⏰ Reminder: x", cfg, "MC")).toBe("OTHER");
+    expect(routeChief("MC", "hello", cfg, "MC")).toBe("MC");
+    expect(routeChief("MC", "⏰ Reminder: x", { remindersChannelId: "", rateLimitsChannelId: "" }, "MC")).toBe("MC");
   });
 });
 
 describe("declutter sweep", () => {
   test("kinds", () => {
     expect(sweepKind(msg("📊 **AI usage** · now"))).toBe("usage");
-    expect(sweepKind(msg("\u2063🖥️ **FIRSTMATE** · terminal reply\nlong text"))).toBe("terminal-reply");
+    expect(sweepKind(msg("\u2063🖥️ **Chief** · terminal reply\nlong text"))).toBe("terminal-reply");
     expect(sweepKind(msg("✅ **Restart done** in 12s."))).toBe("restart-notice");
-    expect(sweepKind(msg("⚠️ FIRSTMATE restart did not finish: x"))).toBe("restart-notice");
+    expect(sweepKind(msg("⚠️ Chief restart did not finish: x"))).toBe("restart-notice");
     expect(sweepKind(msg("🔐 Received **Key** (20 characters)."))).toBe("secret-receipt");
     expect(sweepKind(msg("⚠️ ALL Claude accounts exhausted: using promo model"))).toBe("account-limit");
     expect(sweepKind(msg("🔐 Secret drop: paste the key", { components: 1 }))).toBeNull();

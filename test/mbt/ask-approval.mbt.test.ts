@@ -7,7 +7,7 @@ import {
 import { runMbtSuite } from "./mbt-harness.ts";
 
 describe("MBT: askApprovalMachine", () => {
-  test("exhaustively verifies ask/approval/secret lifecycles, auto-decide repeat cap, atomic close, and fm-guard chrome", () => {
+  test("exhaustively verifies ask/approval/secret lifecycles, auto-decide repeat cap, atomic close, and mc-guard chrome", () => {
     const baseEvents: AskApprovalEvent[] = [
       { type: "ROUTE_AUTO_DECIDE" },
       { type: "ROUTE_AWAITING_OWNER" },
@@ -28,17 +28,17 @@ describe("MBT: askApprovalMachine", () => {
       minEdgeCoverage: 0.95,
       scenarios: [
         {
-          name: "first-auto-attempt-fm-protected",
+          name: "first-auto-attempt-mc-protected",
           events: [
             {
               type: "OPEN",
               setId: "ask-1",
-              channelId: "ch-fm",
+              channelId: "ch-mc",
               cardId: "card-1",
               kind: "ask",
               isHardGate: false,
               autoRepeatCount: 0,
-              fmGuardProtected: true,
+              mcGuardProtected: true,
             },
             ...baseEvents,
           ],
@@ -47,13 +47,13 @@ describe("MBT: askApprovalMachine", () => {
               v: s.value,
               out: s.context.pendingOutcome,
               rep: s.context.autoRepeatCount,
-              fm: s.context.fmGuardProtected,
+              mc: s.context.mcGuardProtected,
             }),
           limit: 2000,
           maxSimplePaths: 200,
         },
         {
-          name: "second-auto-attempt-repeat-warned-non-fm",
+          name: "second-auto-attempt-repeat-warned-non-mc",
           events: [
             {
               type: "OPEN",
@@ -63,7 +63,7 @@ describe("MBT: askApprovalMachine", () => {
               kind: "approval",
               isHardGate: false,
               autoRepeatCount: 1,
-              fmGuardProtected: false,
+              mcGuardProtected: false,
             },
             ...baseEvents,
           ],
@@ -72,7 +72,7 @@ describe("MBT: askApprovalMachine", () => {
               v: s.value,
               out: s.context.pendingOutcome,
               rep: s.context.autoRepeatCount,
-              fm: s.context.fmGuardProtected,
+              mc: s.context.mcGuardProtected,
             }),
           limit: 2000,
           maxSimplePaths: 200,
@@ -83,12 +83,12 @@ describe("MBT: askApprovalMachine", () => {
             {
               type: "OPEN",
               setId: "ask-secret",
-              channelId: "ch-fm",
+              channelId: "ch-mc",
               cardId: "card-3",
               kind: "secret",
               isHardGate: false,
               autoRepeatCount: 0,
-              fmGuardProtected: true,
+              mcGuardProtected: true,
             },
             ...baseEvents,
           ],
@@ -112,7 +112,7 @@ describe("MBT: askApprovalMachine", () => {
               kind: "approval",
               isHardGate: true,
               autoRepeatCount: 0,
-              fmGuardProtected: false,
+              mcGuardProtected: false,
             },
             ...baseEvents,
           ],
@@ -131,12 +131,12 @@ describe("MBT: askApprovalMachine", () => {
             {
               type: "OPEN",
               setId: "ask-repeat-cap",
-              channelId: "ch-fm",
+              channelId: "ch-mc",
               cardId: "card-5",
               kind: "ask",
               isHardGate: false,
               autoRepeatCount: 2,
-              fmGuardProtected: true,
+              mcGuardProtected: true,
             },
             ...baseEvents,
           ],
@@ -174,8 +174,8 @@ describe("MBT: askApprovalMachine", () => {
         },
       },
       assertInvariants: (snap, ctx) => {
-        // fm-guard invariant: protected channels NEVER use deleteMessage chrome
-        if (snap.context.fmGuardProtected) {
+        // mc-guard invariant: protected channels NEVER use deleteMessage chrome
+        if (snap.context.mcGuardProtected) {
           expect(snap.context.chromeMode).not.toBe("deleteMessage");
         }
         // Hard-gate, secret, or repeatCap asks NEVER enter autoDeciding

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { cardTimeGate } from "../../src/board/mainblocker.ts";
 import { closeMin, EARLY_CLOSE_MIN, marketHours, readCalendar, serviceStartOk, windowOpen } from "../../src/ops/marketcal.ts";
 
-// Card flow-unblock-engine (owner 2026-11-26): same cases as scripts/test_fm_gates_market.py, same table
+// Card flow-unblock-engine (owner 2026-11-26): same cases as scripts/test_mc_gates_market.py, same table
 // (config/nyse-calendar.json).
 /** Epoch ms of an ET wall time (offset -05:00 EST unless given). */
 const et = (s: string, off = "-05:00") => Date.parse(`${s}${off}`);

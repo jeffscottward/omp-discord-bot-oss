@@ -6,5 +6,5 @@ All acceptance criteria verified against `/tmp/agents-rule-sync-evidence.txt` af
 
 Receipt command:
 ```bash
-fm receipt agents-rule-sync done "Synced rule to AGENTS.md on both omarchy-rig and omarchy-mac" --verified live --evidence /tmp/agents-rule-sync-evidence.txt --review-rounds 0 --ci-first-pass na
+mc receipt agents-rule-sync done "Synced rule to AGENTS.md on both omarchy-rig and omarchy-mac" --verified live --evidence /tmp/agents-rule-sync-evidence.txt --review-rounds 0 --ci-first-pass na
 ```

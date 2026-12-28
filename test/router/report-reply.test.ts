@@ -1,4 +1,4 @@
-// Card fm-reply-to-report-stack-route (owner 2026-12-24): a reply in FIRSTMATE to a bot report goes to the report's stack.
+// Card fm-reply-to-report-stack-route (owner 2026-12-24): a reply in Chief to a bot report goes to the report's stack.
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { CONFIG } from "../../src/config.ts";
 import { cardForMirroredPane, replyTargetOf } from "../../src/main/board-helpers.ts";
 import { startHttp } from "../../src/http.ts";
-import { DEFAULT_ROUTER, GENERAL, shouldKeepReplyInFirstmate } from "../../src/router/router.ts";
+import { DEFAULT_ROUTER, GENERAL, shouldKeepReplyInChief } from "../../src/router/router.ts";
 import { StackRouter } from "../../src/router/stackroute.ts";
 
 const PLAN = "📈 **Daily Vertex Full Confirmed-Bottom Redeployment Plan**\n- Regime: neutral\n- Next check: tomorrow";
@@ -16,7 +16,7 @@ const CARDS = [
   { id: "area-only-card", area: "Vertex", s: "running" },
   { id: "old-pane-card", stack: "infra", area: "Tools", job: "wB:p3", s: "done" },
   { id: "new-pane-card", stack: "vertex", area: "Vertex", job: "wB:p3", s: "running" },
-  { id: "general-card", stack: "firstmate", area: "Questions", s: "running" },
+  { id: "general-card", stack: "chief", area: "Questions", s: "running" },
 ];
 
 function makeRouter(dir = mkdtempSync(join(tmpdir(), "report-reply-"))): { router: StackRouter; dir: string } {
@@ -26,10 +26,10 @@ function makeRouter(dir = mkdtempSync(join(tmpdir(), "report-reply-"))): { route
   return { router, dir };
 }
 
-/** The path of routeFirstmate (src/main.ts) for a plain owner reply: the gate, then the route decision. */
+/** The path of routeChief (src/main.ts) for a plain owner reply: the gate, then the route decision. */
 async function routeReply(router: StackRouter, text: string, refId: string, ref?: Partial<Parameters<StackRouter["replyStack"]>[0]>): Promise<string> {
   const inherited = router.inherited(["900", refId]) ?? (ref ? router.replyStack({ id: refId, content: "", fromBot: true, answer: false, menu: false, liveButtons: false, ...ref }) : undefined);
-  if (shouldKeepReplyInFirstmate({ answering: true, replyToMasterBoard: false, inherited, forced: false, text })) return "stays";
+  if (shouldKeepReplyInChief({ answering: true, replyToMasterBoard: false, inherited, forced: false, text })) return "stays";
   return (await router.decide(text, { inherited })).stack;
 }
 
@@ -39,7 +39,7 @@ describe("/post records the stack of a report", () => {
   const posted: string[] = [];
   const deps: Parameters<typeof startHttp>[0] = {
     health: () => ({}),
-    // Like main.ts: sendText keeps every FIRSTMATE text first; two chunks and, for an ask, its menu message.
+    // Like main.ts: sendText keeps every Chief text first; two chunks and, for an ask, its menu message.
     post: async (_id, text) => {
       const ids = [String(n++), String(n++)];
       router.keep(ids);
@@ -95,7 +95,7 @@ describe("/post records the stack of a report", () => {
     expect((await post({ text: "The Vertex worker is stuck. Should I restart it now?", card: "general-card" })).stack).toBeUndefined();
     expect((await post({ text: `${PLAN}\nShould I apply it now?`, card: "general-card" })).stack).toBe("vertex");
   });
-  test("a job's question is not tagged with its card's stack: a typed yes stays with FIRSTMATE", async () => {
+  test("a job's question is not tagged with its card's stack: a typed yes stays with Chief", async () => {
     const q = "The voice worker is stuck. Should I restart it now?";
     expect((await post({ text: q, card: "tts-voice-swap" })).stack).toBeUndefined();
     expect((await post({ text: q, card: "tts-voice-swap", stack: "infra" })).stack).toBe("infra");
@@ -103,17 +103,17 @@ describe("/post records the stack of a report", () => {
   test("a sandboxed job's report is recorded too", async () => {
     expect((await post({ text: PLAN }, sandbox.port)).stack).toBe("vertex");
   });
-  test("stack firstmate and an unknown stack: no tag from the name; firstmate also turns the word rule off", async () => {
-    const own = await post({ text: PLAN, stack: "firstmate" });
+  test("stack chief and an unknown stack: no tag from the name; chief also turns the word rule off", async () => {
+    const own = await post({ text: PLAN, stack: "chief" });
     expect(own.stack).toBeUndefined();
     expect(await routeReply(router, REPLY, own.messages[0]!.id, { content: PLAN })).toBe("stays");
     expect((await post({ text: "hello", stack: "no-such-stack" })).stack).toBeUndefined();
     expect((await post({ text: PLAN, stack: "no-such-stack" })).stack).toBe("vertex");
   });
-  test("the response hides the internal text ids; a copy post with stack firstmate stays", async () => {
+  test("the response hides the internal text ids; a copy post with stack chief stays", async () => {
     const r = await post({ text: PLAN });
     expect(r).not.toHaveProperty("textIds");
-    router.noteReport(["60"], { text: PLAN, stack: "firstmate" }); // a copy post: nothing kept it before
+    router.noteReport(["60"], { text: PLAN, stack: "chief" }); // a copy post: nothing kept it before
     expect(await routeReply(router, REPLY, "60", { content: PLAN })).toBe("stays");
   });
   test("a malformed stack is refused before anything is posted", async () => {
@@ -127,7 +127,7 @@ describe("/post records the stack of a report", () => {
       expect([r.status, r.stack]).toEqual([200, "infra"]);
     }
   });
-  test("an ask post keeps today's behavior: its text and its menu stay with FIRSTMATE", async () => {
+  test("an ask post keeps today's behavior: its text and its menu stay with Chief", async () => {
     const r = await post({ text: `Vertex question.${ASK}` });
     expect(r.stack).toBeUndefined();
     for (const m of r.messages) expect(await routeReply(router, "yes do it", m.id)).toBe("stays");
@@ -136,7 +136,7 @@ describe("/post records the stack of a report", () => {
     expect(await routeReply(router, REPLY, named.messages[0]!.id)).toBe("vertex");
     expect(await routeReply(router, REPLY, named.messages[2]!.id)).toBe("stays");
   });
-  test("a FIRSTMATE answer sent through /post (replyTo) is no report", async () => {
+  test("a Chief answer sent through /post (replyTo) is no report", async () => {
     const r = await post({ text: "Vertex is up.", replyTo: "1450000000201326592" });
     expect(r.stack).toBeUndefined();
     expect(await routeReply(router, REPLY, r.messages[0]!.id, { content: "Vertex is up.", answer: true })).toBe("stays");
@@ -168,7 +168,7 @@ describe("fallback: the text of the message the owner replied to", () => {
   test("an unrecorded report without the word stays", async () => {
     expect(await routeReply(router, REPLY, "2", { content: "📋 Report\n- nothing" })).toBe("stays");
   });
-  test("real FIRSTMATE answers stay, also when they talk about vertex", async () => {
+  test("real Chief answers stay, also when they talk about vertex", async () => {
     expect(await routeReply(router, REPLY, "3", { content: "The Vertex page is live.", answer: true })).toBe("stays");
     router.keep(["4"]); // an answer part or a run notice that is no Discord reply
     expect(await routeReply(router, REPLY, "4", { content: "The Vertex page is live." })).toBe("stays");
@@ -181,12 +181,12 @@ describe("fallback: the text of the message the owner replied to", () => {
     "✅ Answered in <#123>: Vertex: go? → https://discord.com/channels/1/2/3",
     "⏳ Still waiting: [Vertex: go?](<https://discord.com/channels/1/2/3>)",
     "⚙️ **Running** (1)\n- vertex job",
-    "🖥️ **FIRSTMATE** · terminal reply\nVertex is live.",
-    "🔁 **FIRSTMATE** · automatic continue\nVertex is live.",
+    "🖥️ **Chief** · terminal reply\nVertex is live.",
+    "🔁 **Chief** · automatic continue\nVertex is live.",
     "⏱️ The run hit the 30 min limit and was stopped. Partial output: vertex",
     "🤖 decided: **Merge**, because the vertex tests pass",
     "🧭 → stack: 📈 **vertex** (keyword)",
-    "🔔 Your message stays in FIRSTMATE: vertex copy incomplete",
+    "🔔 Your message stays in Chief: vertex copy incomplete",
     "📋 **Daily to-do check**\n- Vertex billing",
     "▶️ Resume all: 2 card(s) back to running (vertex-perf, infra-x)",
     "🔁 Held back 2× as already answered: vertex go",
@@ -223,7 +223,7 @@ async function runNotify(delayMs = 0): Promise<{ out: string; code: number; seen
   const home = mkdtempSync(join(tmpdir(), "notify-stack-"));
   mkdirSync(join(home, ".config", "omp-discord"), { recursive: true });
   writeFileSync(join(home, ".config", "omp-discord", "bot.env"), "DISCORD_BOT_TOKEN=x\n");
-  writeFileSync(join(home, "config.json"), JSON.stringify({ ...CONFIG, firstmateChannelId: "555555555555555555" }));
+  writeFileSync(join(home, "config.json"), JSON.stringify({ ...CONFIG, chiefChannelId: "555555555555555555" }));
   const p = Bun.spawn(["bun", "scripts/notify-owner.ts", "Radio is back", "--stack", "infra"], {
     env: { ...process.env, HOME: home, OMP_BOT_CONFIG: join(home, "config.json"), OMP_BOT_HTTP_PORT: String(bot.port), OMP_NOTIFY_CHANNEL: "", ...(delayMs ? { OMP_NOTIFY_WAIT_MS: "200" } : {}) },
     stdout: "pipe",

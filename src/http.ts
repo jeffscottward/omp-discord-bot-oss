@@ -6,10 +6,10 @@ import { parseHookEvent, type HookEvent } from "./jobs/runfeed.ts";
 import { checkPostFiles } from "./format/attach.ts";
 import { postFix } from "./format/picturegate.ts";
 import { validateOutboundLinks } from "./format/linkvalidate.ts";
-import { ALERT_CHANNELS, CHANNELS, FIRSTMATE_CHANNEL_ID, HTTP_HOST, HTTP_PORT } from "./config.ts";
+import { ALERT_CHANNELS, CHANNELS, CHIEF_CHANNEL_ID, HTTP_HOST, HTTP_PORT } from "./config.ts";
 import { parseIncident, type Incident } from "./ops/triage.ts";
 import { GATE_LABEL, gateOfDecision, type DecisionInput } from "./ask/decider.ts";
-import { routeFirstmate } from "./channels/declutter.ts";
+import { routeChief } from "./channels/declutter.ts";
 import {
   createObservabilityHandlers,
   isObservabilityHandlers,
@@ -105,7 +105,7 @@ export interface HttpDeps {
    * POST /asks/close: close open sets by id. An unanswered set closes only with evidence (src/ask/closeguard.ts);
    * `answeredBy` links the owner's message that answers it. The others come back in `refused` with the reason.
    */
-  /** The channel is FIRSTMATE, a stack thread or a job channel: plain questions posted there get a menu. */
+  /** The channel is Chief, a stack thread or a job channel: plain questions posted there get a menu. */
   isJobTalk?: (channelId: string) => boolean;
   closeAsks?: (setIds: string[], reason: string, answeredBy?: string) => Promise<{ closed: string[]; refused: { setId: string; why: string }[] }>;
   /** Owner 2026-11-08: turn a posted approval's Deny button green with a reason. */
@@ -115,7 +115,7 @@ export interface HttpDeps {
   /** Owner 2026-10-23 (item 2): POST /secret-drop creates a one-time tailnet form and posts its button. */
   secretDrop?: (o: { name: string; dest: string; overwrite: boolean; ttlMs?: number; fields?: unknown; ownRetry?: boolean; channelId?: string; pane?: string; card?: string; machine?: "rig" | "mac" }) => Promise<{ id: string; url: string; expiresAt: number; message?: string } | { error: string }>;
   /**
-   * Card fm-12h-triage (owner 2026-11-29): every trusted /post records its poster (pane/card, or none = FIRSTMATE), so
+   * Card fm-12h-triage (owner 2026-11-29): every trusted /post records its poster (pane/card, or none = Chief), so
    * the owner's replies in #🔐-auth-drops (text, screenshots) go back to that job (src/authdrops.ts).
    */
   notePoster?: (channelId: string, messageIds: string[], who: { pane?: string; card?: string; machine?: "rig" | "mac" }) => void;
@@ -136,8 +136,8 @@ export interface HttpDeps {
   /** GET /secret-pickup/<id>: state only (never the value). */
   secretPickupStatus?: (id: string) => unknown | null;
   /**
-   * POST /stack-job (owner 2026-10-28, fm-spawn): a terminal job that got no mirrored channel is posted into its
-   * stack thread with a ❌ Stop button for its pane, and FIRSTMATE gets an alert with the same button.
+   * POST /stack-job (owner 2026-10-28, mc-spawn): a terminal job that got no mirrored channel is posted into its
+   * stack thread with a ❌ Stop button for its pane, and Chief gets an alert with the same button.
    */
   /** POST /hook: one worker tool event (card agenttrail-run-feed). */
   hook?: (e: HookEvent) => unknown;
@@ -145,7 +145,7 @@ export interface HttpDeps {
   /** POST /mirror/ensure: trigger one coalesced mirror sync if a live pane lacks a dedicated channel. */
   mirrorEnsure?: (pane: string) => Promise<MirrorEnsureResult>;
   /**
-   * Owner 2026-11-04 (card fm-asks-in-job-channels): a job's ask block aimed at FIRSTMATE goes to the job's channel.
+   * Owner 2026-11-04 (card fm-asks-in-job-channels): a job's ask block aimed at Chief goes to the job's channel.
    * Returns that channel id, or null (keep the target). Only called for ask posts that name a `pane` or `card`.
    */
   askReroute?: (o: { targetId: string; pane?: string; card?: string; machine?: "rig" | "mac" }) => string | null;
@@ -319,7 +319,7 @@ export function startHttp(deps: HttpDeps, port = HTTP_PORT, opts: { sandbox?: bo
         const res = await deps.closeAsks(b.setIds as string[], typeof b.reason === "string" ? b.reason.slice(0, 80) : "closed", typeof b.answeredBy === "string" ? b.answeredBy : undefined);
         return Response.json({ ok: true, ...res });
       }
-      // Card fm-ask-close-and-stale-host (FIRSTMATE 2026-11-19): the scan pages every ask channel (~60 s), so the POST
+      // Card fm-ask-close-and-stale-host (Chief 2026-11-19): the scan pages every ask channel (~60 s), so the POST
       // starts it in the background and answers at once (202). One sweep at a time: a POST while one runs starts
       // nothing (`started: false`, `apply` names the running one). GET returns the running or last sweep and its result.
       if (url.pathname === "/asks/pointers/sweep" && deps.sweepPointers && (req.method === "POST" || req.method === "GET")) {
@@ -529,7 +529,7 @@ export function startHttp(deps: HttpDeps, port = HTTP_PORT, opts: { sandbox?: bo
       }
       // Card ux-ask-or-bounce: a job's post (pane or card named) that asks the owner without an ask block gets a
       // menu built from its choices or a yes/no question; an open question gets a basic menu and the job gets `askBounce`.
-      // Card needsyou-catch-all-questions: posts without pane/card into FIRSTMATE, stack threads and job channels too.
+      // Card needsyou-catch-all-questions: posts without pane/card into Chief, stack threads and job channels too.
       // `status: true`: a script's status line, never a question to the owner.
       // Card ux-live-proof-reply: `toJob: true` moves a plain notice too (restart skipped etc.) to the job's channel;
       // the channel the caller named gets one link line (jobNoticeLine).
@@ -543,7 +543,7 @@ export function startHttp(deps: HttpDeps, port = HTTP_PORT, opts: { sandbox?: bo
       const { gate, text: out } = asksOwner ? withOwnerMenu(text) : { gate: null, text };
       // Card decided-line-reverse-button: refuse owner-facing text that names a click/reply with no control. Runs on
       // `out` (a gate-added menu is a real control); reply/tap lines count only on job posts (pane or card).
-      // `taskEcho: true`: the job's own task text echoed by fm-jobwatch (written to the job, not the owner).
+      // `taskEcho: true`: the job's own task text echoed by mc-jobwatch (written to the job, not the owner).
       const skipLinkCheck = "skipLinkCheck" in body ? body.skipLinkCheck : undefined;
       if (skipLinkCheck !== undefined && typeof skipLinkCheck !== "boolean")
         return Response.json({ error: "skipLinkCheck must be a boolean" }, { status: 400 });
@@ -567,13 +567,13 @@ export function startHttp(deps: HttpDeps, port = HTTP_PORT, opts: { sandbox?: bo
       const isAsk = /```ask\b/.test(out);
       const to = (who.pane || who.card) && (isAsk || toJob) ? (deps.askReroute?.({ targetId: asked, ...who }) ?? null) : null;
       const moved = !!to && to !== asked;
-      // Card firstmate-channel-declutter: reminders and rate-limit notices for FIRSTMATE go to their own channels.
-      const id = moved ? to! : routeFirstmate(asked, out);
+      // Card firstmate-channel-declutter: reminders and rate-limit notices for Chief go to their own channels.
+      const id = moved ? to! : routeChief(asked, out);
       const copy = (body as { copy?: unknown }).copy;
       if (copy !== undefined && typeof copy !== "boolean") return Response.json({ error: "copy must be a boolean" }, { status: 400 });
       if (copy && checked.files.length) return Response.json({ error: "copy messages cannot carry files" }, { status: 400 });
-      // A moved menu cannot reply to a FIRSTMATE message (other channel): the reply target is dropped.
-      // A post rerouted to a side channel (declutter) cannot reply into FIRSTMATE either.
+      // A moved menu cannot reply to a Chief message (other channel): the reply target is dropped.
+      // A post rerouted to a side channel (declutter) cannot reply into Chief either.
       const routed = !moved && id !== asked;
       const replyTo = moved || routed ? undefined : parseReplyTo((body as { replyTo?: unknown }).replyTo, id);
       if (replyTo && "error" in replyTo) return Response.json({ error: replyTo.error }, { status: 400 });
@@ -711,7 +711,7 @@ export function parseReplyTo(v: unknown, channelId: string): { id: string } | { 
 function resolveAny(ref: string, deps: HttpDeps): { id: string } | null {
   const r = ref.trim().replace(/^#/, "");
   // Card chief-rename-phases-1-2: scripts post to the main channel by name ("rig-github-firstmate", "chief").
-  const id = resolveChannel(r) ?? (isMainChannelName(r) && FIRSTMATE_CHANNEL_ID ? FIRSTMATE_CHANNEL_ID : null) ?? deps.resolveExtra?.(r)?.id ?? (/^\d{17,20}$/.test(r) ? r : null);
+  const id = resolveChannel(r) ?? (isMainChannelName(r) && CHIEF_CHANNEL_ID ? CHIEF_CHANNEL_ID : null) ?? deps.resolveExtra?.(r)?.id ?? (/^\d{17,20}$/.test(r) ? r : null);
   return id ? { id } : null;
 }
 

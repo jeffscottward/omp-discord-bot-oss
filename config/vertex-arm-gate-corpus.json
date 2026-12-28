@@ -123,7 +123,7 @@
       "id": "safe-limits-block",
       "stack": "vertex",
       "t": "Vertex UI: polish chart",
-      "n": "<!-- fm:limits v1 -->\nNever arm trading, place orders, or change risk caps.\n<!-- /fm:limits -->",
+      "n": "<!-- mc:limits v1 -->\nNever arm trading, place orders, or change risk caps.\n<!-- /mc:limits -->",
       "expectBlocked": false
     },
     {

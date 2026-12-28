@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
 /**
- * Add or update a FIRSTMATE router stack in the stack catalog (owner 2026-10-24: stacks are as flexible as channels;
- * owner 2026-10-28: ONE catalog file, src/stackcatalog.ts, read by the router and fm-spawn).
+ * Add or update a Chief router stack in the stack catalog (owner 2026-10-24: stacks are as flexible as channels;
+ * owner 2026-10-28: ONE catalog file, src/stackcatalog.ts, read by the router and mc-spawn).
  * Usage: bun scripts/stack-add.ts --name 3d --emoji 🧊 --title "3D models" --keywords "blender,stl,3d print"
- *          [--areas "3d"] [--cwd ~/Github/fun] [--description "..."] [--only-if-missing] [--by "fm-spawn auto"]
+ *          [--areas "3d"] [--cwd ~/Github/fun] [--description "..."] [--only-if-missing] [--by "mc-spawn auto"]
  * Writes ~/.config/omp-discord/stacks.json (OMP_BOT_STACKS). The bot re-reads it within 10 s; no restart.
  * The stack's Discord thread is created when the first message or job is routed to it.
  * Prints one JSON line: {name, added, entry}.

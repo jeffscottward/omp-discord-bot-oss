@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { lastRoutedLine, type Entry } from "../../src/channels/fmclean.ts";
+import { lastRoutedLine, type Entry } from "../../src/channels/mcclean.ts";
 import { routedFallbackTitle, routedSource, safeLabel, summarizeRouted } from "../../src/router/routedsummary.ts";
 
 const routed = (p: Partial<Entry>): Entry => ({ id: "1", kind: "owner-routed", state: "tracked", channelId: "c", at: 1, stack: "discord", copyUrl: "https://discord.com/channels/1/2/3", ...p }) as Entry;

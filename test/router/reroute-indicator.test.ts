@@ -2,13 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FmCleaner, Ledger, reconcileStaleRouteNotes, staleRouteNotes, type ReconcileNoteMessage } from "../../src/channels/fmclean.ts";
+import { McCleaner, Ledger, reconcileStaleRouteNotes, staleRouteNotes, type ReconcileNoteMessage } from "../../src/channels/mcclean.ts";
 import { routeNote, routerConfig } from "../../src/router/router.ts";
 import { findRouteNote, messageLink, StackRouter, type NoteMessage } from "../../src/router/stackroute.ts";
 
 const makeCleaner = (dir: string) => {
   const ledger = new Ledger(join(dir, "ledger.jsonl"));
-  const cleaner = new FmCleaner({
+  const cleaner = new McCleaner({
     ledger,
     enabled: () => false,
     world: () => ({ voice: false, menuOpen: () => false, jobActive: () => false }),
@@ -51,10 +51,10 @@ const makeHarness = () => {
     },
   };
 
-  const fmMessages = new Map<string, { id: string; content: string; edits: string[]; edit: (o: { content: string }) => Promise<void> }>();
+  const mcMessages = new Map<string, { id: string; content: string; edits: string[]; edit: (o: { content: string }) => Promise<void> }>();
   const ownerMsg = (id: string) => ({
     id,
-    url: messageLink("G", "FM", id),
+    url: messageLink("G", "MC", id),
     reply: async (o: { content: string }) => {
       const noteId = `N${id}`;
       const rec = {
@@ -66,12 +66,12 @@ const makeHarness = () => {
           rec.edits.push(e.content);
         },
       };
-      fmMessages.set(noteId, rec);
+      mcMessages.set(noteId, rec);
       return rec;
     },
   });
 
-  return { dir, cfg, stateFile, statusFile, itemsFile, router, ledger, cleaner, parent, fmMessages, ownerMsg };
+  return { dir, cfg, stateFile, statusFile, itemsFile, router, ledger, cleaner, parent, mcMessages, ownerMsg };
 };
 
 describe("routeNote moved formatting", () => {
@@ -103,8 +103,8 @@ describe("stack reroute indicator & reply-inherit", () => {
     const oldCopyUrl = messageLink("G", tTrading, copy1.id);
     const noteId = h.router.routedFor(copy1.id)!.note!.id;
 
-    h.cleaner.track({ id: "o1", kind: "owner-routed", channelId: "FM", stack: "trading", copyId: copy1.id, copyUrl: oldCopyUrl, copyOk: true, noteId });
-    h.cleaner.track({ id: noteId, kind: "route-note", channelId: "FM", stack: "trading", copyId: copy1.id, copyUrl: oldCopyUrl });
+    h.cleaner.track({ id: "o1", kind: "owner-routed", channelId: "MC", stack: "trading", copyId: copy1.id, copyUrl: oldCopyUrl, copyOk: true, noteId });
+    h.cleaner.track({ id: noteId, kind: "route-note", channelId: "MC", stack: "trading", copyId: copy1.id, copyUrl: oldCopyUrl });
 
     // 2. Trading job runs, then owner stops it (evicting StackRouter.routed entry)
     h.cleaner.setJob(copy1.id, 10);
@@ -114,7 +114,7 @@ describe("stack reroute indicator & reply-inherit", () => {
     h.cleaner.jobSettled(10, "stopped");
     await Promise.resolve();
 
-    const noteRec = h.fmMessages.get(noteId)!;
+    const noteRec = h.mcMessages.get(noteId)!;
     expect(noteRec.content).toContain("💹 **trading** (judge 60%)");
     expect(noteRec.content).toContain("🛑 stopped");
     expect(noteRec.content).toContain(oldCopyUrl);
@@ -122,7 +122,7 @@ describe("stack reroute indicator & reply-inherit", () => {
 
     // 3. Owner moves o1 from trading -> infra
     const tInfra = await h.router.thread(h.parent as never, infra);
-    const copy2 = await tInfra.send({ content: "📨 **From FIRSTMATE** · ↩️ moved from trading\nfix server nginx" });
+    const copy2 = await tInfra.send({ content: "📨 **From Chief** · ↩️ moved from trading\nfix server nginx" });
     const newCopyUrl = messageLink("G", tInfra.id, copy2.id);
 
     const routeNoteEntry = h.cleaner.routeNoteFor("o1", copy1.id);
@@ -132,7 +132,7 @@ describe("stack reroute indicator & reply-inherit", () => {
       inMemory: h.router.routedFor(copy1.id)?.note,
       noteId: routeNoteEntry?.id,
       ownerId: "o1",
-      fetchMessage: async (id) => h.fmMessages.get(id) ?? null,
+      fetchMessage: async (id) => h.mcMessages.get(id) ?? null,
     });
     expect(found.noteId).toBe(noteId);
 
@@ -142,7 +142,7 @@ describe("stack reroute indicator & reply-inherit", () => {
       newCopyId: copy2.id,
       target: infra,
       fromStack: "trading",
-      sourceUrl: messageLink("G", "FM", "o1"),
+      sourceUrl: messageLink("G", "MC", "o1"),
       copyUrl: newCopyUrl,
       note: found.note,
       noteId: found.noteId,
@@ -167,7 +167,7 @@ describe("stack reroute indicator & reply-inherit", () => {
     expect(noteRec.content).toContain(`[open the routed message](<${newCopyUrl}>)`);
     expect(noteRec.content).not.toContain(oldCopyUrl);
 
-    // (c) Replying to the indicator message (noteId before ownerId, matching routeFirstmate) inherits infra
+    // (c) Replying to the indicator message (noteId before ownerId, matching routeChief) inherits infra
     expect(h.router.inherited(["reply-1", noteId, noteId, "o1"])).toBe("infra");
     expect(h.router.inherited(["o1"])).toBe("infra");
     expect(h.router.inherited([copy1.id])).toBe("infra");
@@ -176,7 +176,7 @@ describe("stack reroute indicator & reply-inherit", () => {
     expect(h.cleaner.resolve("o1")).toMatchObject({ stack: "infra", copyId: copy2.id, copyUrl: newCopyUrl });
 
     // (d) New job in infra drives live updates on the same indicator message
-    expect(h.router.routedFor(copy2.id)?.sourceUrl).toBe(messageLink("G", "FM", "o1"));
+    expect(h.router.routedFor(copy2.id)?.sourceUrl).toBe(messageLink("G", "MC", "o1"));
     h.cleaner.setJob(copy2.id, 20);
     h.router.track(20, infra, "fix server nginx", newCopyUrl, copy2.id, true);
     await Promise.resolve();
@@ -206,10 +206,10 @@ describe("stack reroute indicator & reply-inherit", () => {
       "queued task",
     );
     const noteId = h.router.routedFor(copy1.id)!.note!.id;
-    const noteRec = h.fmMessages.get(noteId)!;
+    const noteRec = h.mcMessages.get(noteId)!;
     h.router.track(30, trading, "queued task", "u", copy1.id, false);
 
-    // Simulate fmReroute cancelling queued job 30 under suppressNote
+    // Simulate mcReroute cancelling queued job 30 under suppressNote
     const unsuppress = h.router.suppressNote(copy1.id);
     h.router.sync([], []); // triggers ended(30, "stopped") synchronously
     const tInfra = await h.router.thread(h.parent as never, infra);
@@ -223,7 +223,7 @@ describe("stack reroute indicator & reply-inherit", () => {
         newCopyId: copy2.id,
         target: infra,
         fromStack: "trading",
-        sourceUrl: messageLink("G", "FM", "o2"),
+        sourceUrl: messageLink("G", "MC", "o2"),
         copyUrl: newCopyUrl,
         note: h.router.routedFor(copy1.id)?.note,
         noteId,
@@ -251,7 +251,7 @@ describe("stack reroute indicator & reply-inherit", () => {
       "trade check",
     );
     const noteId = h.router.routedFor(copy1.id)!.note!.id;
-    const noteRec = h.fmMessages.get(noteId)!;
+    const noteRec = h.mcMessages.get(noteId)!;
     h.router.track(40, trading, "trade check", "u", copy1.id, true);
     await Promise.resolve();
 
@@ -282,10 +282,10 @@ describe("stack reroute indicator & reply-inherit", () => {
     const noteId = h.router.routedFor(copy1.id)!.note!.id;
 
     // Legacy ledger: owner-routed has NO noteId, only route-note shares copyId
-    h.cleaner.track({ id: "o4", kind: "owner-routed", channelId: "FM", stack: "trading", copyId: copy1.id, copyUrl: oldCopyUrl, copyOk: true });
-    h.cleaner.track({ id: noteId, kind: "route-note", channelId: "FM", stack: "trading", copyId: copy1.id, copyUrl: oldCopyUrl });
+    h.cleaner.track({ id: "o4", kind: "owner-routed", channelId: "MC", stack: "trading", copyId: copy1.id, copyUrl: oldCopyUrl, copyOk: true });
+    h.cleaner.track({ id: noteId, kind: "route-note", channelId: "MC", stack: "trading", copyId: copy1.id, copyUrl: oldCopyUrl });
 
-    // Simulate restart #1: brand-new StackRouter and FmCleaner loaded from disk
+    // Simulate restart #1: brand-new StackRouter and McCleaner loaded from disk
     const r2 = new StackRouter(h.cfg, { stateFile: h.stateFile, statusFile: h.statusFile, itemsFile: h.itemsFile, guildId: "G", log: () => {} });
     const { cleaner: c2 } = makeCleaner(h.dir);
     r2.resolveDeleted = (id) => c2.resolve(id);
@@ -300,7 +300,7 @@ describe("stack reroute indicator & reply-inherit", () => {
       inMemory: r2.routedFor(copy1.id)?.note,
       noteId: noteEntry?.id,
       ownerId: "o4",
-      fetchMessage: async (id) => h.fmMessages.get(id) ?? null,
+      fetchMessage: async (id) => h.mcMessages.get(id) ?? null,
     });
     const tInfra = await r2.thread(h.parent as never, infra);
     const copy2 = await tInfra.send({ content: "moved after restart" });
@@ -312,15 +312,15 @@ describe("stack reroute indicator & reply-inherit", () => {
       newCopyId: copy2.id,
       target: infra,
       fromStack: "trading",
-      sourceUrl: messageLink("G", "FM", "o4"),
+      sourceUrl: messageLink("G", "MC", "o4"),
       copyUrl: newCopyUrl,
       note: found.note,
       noteId: found.noteId,
     });
     c2.rerouteEntry("o4", { state: "tracked", stack: "infra", copyId: copy2.id, copyUrl: newCopyUrl, copyOk: true, noteId: found.noteId, oldCopyId: copy1.id });
 
-    expect(h.fmMessages.get(noteId)!.content).toContain(`${infra.emoji} **infra** (moved from trading)`);
-    expect(h.fmMessages.get(noteId)!.content).toContain(newCopyUrl);
+    expect(h.mcMessages.get(noteId)!.content).toContain(`${infra.emoji} **infra** (moved from trading)`);
+    expect(h.mcMessages.get(noteId)!.content).toContain(newCopyUrl);
 
     // Simulate restart #2: reload from disk and verify reply-inherit persists
     const r3 = new StackRouter(h.cfg, { stateFile: h.stateFile, statusFile: h.statusFile, itemsFile: h.itemsFile, guildId: "G", log: () => {} });
@@ -348,16 +348,16 @@ describe("stack reroute indicator & reply-inherit", () => {
     );
     const noteId = h.router.routedFor(copy1.id)!.note!.id;
     const oldUrl1 = messageLink("G", h.router.tracker.threads.trading!, copy1.id);
-    h.cleaner.track({ id: "o5", kind: "owner-routed", channelId: "FM", stack: "trading", copyId: copy1.id, copyUrl: oldUrl1, copyOk: true, noteId });
-    h.cleaner.track({ id: noteId, kind: "route-note", channelId: "FM", stack: "trading", copyId: copy1.id, copyUrl: oldUrl1 });
+    h.cleaner.track({ id: "o5", kind: "owner-routed", channelId: "MC", stack: "trading", copyId: copy1.id, copyUrl: oldUrl1, copyOk: true, noteId });
+    h.cleaner.track({ id: noteId, kind: "route-note", channelId: "MC", stack: "trading", copyId: copy1.id, copyUrl: oldUrl1 });
 
     // Move 1: trading -> infra
     const tInfra = await h.router.thread(h.parent as never, infra);
     const copy2 = await tInfra.send({ content: "move 1" });
     const url2 = messageLink("G", tInfra.id, copy2.id);
-    await h.router.reroute({ ownerId: "o5", oldCopyId: copy1.id, newCopyId: copy2.id, target: infra, fromStack: "trading", sourceUrl: messageLink("G", "FM", "o5"), copyUrl: url2, note: h.fmMessages.get(noteId), noteId });
+    await h.router.reroute({ ownerId: "o5", oldCopyId: copy1.id, newCopyId: copy2.id, target: infra, fromStack: "trading", sourceUrl: messageLink("G", "MC", "o5"), copyUrl: url2, note: h.mcMessages.get(noteId), noteId });
     h.cleaner.rerouteEntry("o5", { state: "tracked", stack: "infra", copyId: copy2.id, copyUrl: url2, copyOk: true, noteId, oldCopyId: copy1.id });
-    expect(h.fmMessages.get(noteId)!.content).toContain(`${infra.emoji} **infra** (moved from trading)`);
+    expect(h.mcMessages.get(noteId)!.content).toContain(`${infra.emoji} **infra** (moved from trading)`);
     expect(h.router.inherited([noteId])).toBe("infra");
 
     // Move 2: infra -> meta-dev
@@ -366,17 +366,17 @@ describe("stack reroute indicator & reply-inherit", () => {
     const url3 = messageLink("G", tMeta.id, copy3.id);
     const entry2 = h.cleaner.routeNoteFor("o5", copy2.id);
     expect(entry2?.id).toBe(noteId);
-    await h.router.reroute({ ownerId: "o5", oldCopyId: copy2.id, newCopyId: copy3.id, target: meta, fromStack: "infra", sourceUrl: messageLink("G", "FM", "o5"), copyUrl: url3, note: h.fmMessages.get(noteId), noteId });
+    await h.router.reroute({ ownerId: "o5", oldCopyId: copy2.id, newCopyId: copy3.id, target: meta, fromStack: "infra", sourceUrl: messageLink("G", "MC", "o5"), copyUrl: url3, note: h.mcMessages.get(noteId), noteId });
     h.cleaner.rerouteEntry("o5", { state: "tracked", stack: "meta-dev", copyId: copy3.id, copyUrl: url3, copyOk: true, noteId, oldCopyId: copy2.id });
 
-    expect(h.fmMessages.get(noteId)!.content).toContain(`${meta.emoji} **meta-dev** (moved from infra)`);
-    expect(h.fmMessages.get(noteId)!.content).toContain(`[open the routed message](<${url3}>)`);
+    expect(h.mcMessages.get(noteId)!.content).toContain(`${meta.emoji} **meta-dev** (moved from infra)`);
+    expect(h.mcMessages.get(noteId)!.content).toContain(`[open the routed message](<${url3}>)`);
     expect(h.router.inherited([noteId])).toBe("meta-dev");
     expect(h.router.inherited(["o5"])).toBe("meta-dev");
     expect(h.cleaner.resolve(noteId)?.copyUrl).toBe(url3);
   });
 
-  test("findRouteNote fallback scans FIRSTMATE messages when ledger lacks route-note and enforces botUserId strictly", async () => {
+  test("findRouteNote fallback scans Chief messages when ledger lacks route-note and enforces botUserId strictly", async () => {
     const edits: string[] = [];
     const makeCand = (id: string, content: string, authorId: string | undefined, replyTo?: string) => ({
       id,
@@ -421,21 +421,21 @@ describe("stack reroute indicator & reply-inherit", () => {
     expect(foundJobPick.noteId).toBe("m5");
   });
 
-  test("FmCleaner.rerouteEntry handles deleted notes, system-note promotion, ownerId guard, and fresh fallback tracking", () => {
+  test("McCleaner.rerouteEntry handles deleted notes, system-note promotion, ownerId guard, and fresh fallback tracking", () => {
     const dir = mkdtempSync(join(tmpdir(), "reroute-ledger-"));
     const { ledger, cleaner } = makeCleaner(dir);
 
     // 1. Deleted route-note is never resurrected
-    cleaner.track({ id: "o-del", kind: "owner-routed", channelId: "FM", stack: "trading", copyId: "c1", copyUrl: "https://discord.com/channels/G/T1/c1", copyOk: true, noteId: "n-del" });
-    cleaner.track({ id: "n-del", kind: "route-note", channelId: "FM", stack: "trading", copyId: "c1", copyUrl: "https://discord.com/channels/G/T1/c1" });
+    cleaner.track({ id: "o-del", kind: "owner-routed", channelId: "MC", stack: "trading", copyId: "c1", copyUrl: "https://discord.com/channels/G/T1/c1", copyOk: true, noteId: "n-del" });
+    cleaner.track({ id: "n-del", kind: "route-note", channelId: "MC", stack: "trading", copyId: "c1", copyUrl: "https://discord.com/channels/G/T1/c1" });
     cleaner.update("n-del", { state: "deleted", deletedAt: Date.now() });
     cleaner.rerouteEntry("o-del", { state: "tracked", stack: "infra", copyId: "c2", copyUrl: "https://discord.com/channels/G/T2/c2", copyOk: true, noteId: "n-del", oldCopyId: "c1" });
     expect(ledger.get("n-del")?.state).toBe("deleted");
     expect(ledger.get("n-del")?.stack).toBe("trading");
 
     // 2. Existing system-note (e.g. job-pick) is promoted to route-note and cleared of system-note dueAt/pairId
-    cleaner.track({ id: "o-sys", kind: "owner-routed", channelId: "FM", stack: "trading", copyId: "c3", copyUrl: "https://discord.com/channels/G/T1/c3", copyOk: true });
-    cleaner.track({ id: "n-sys", kind: "system-note", channelId: "FM", pairId: "n-sys", dueAt: 12345 });
+    cleaner.track({ id: "o-sys", kind: "owner-routed", channelId: "MC", stack: "trading", copyId: "c3", copyUrl: "https://discord.com/channels/G/T1/c3", copyOk: true });
+    cleaner.track({ id: "n-sys", kind: "system-note", channelId: "MC", pairId: "n-sys", dueAt: 12345 });
     cleaner.rerouteEntry("o-sys", { state: "tracked", stack: "infra", copyId: "c4", copyUrl: "https://discord.com/channels/G/T2/c4", copyOk: true, noteId: "n-sys", oldCopyId: "c3" });
     expect(ledger.get("n-sys")).toMatchObject({ kind: "route-note", stack: "infra", copyId: "c4", copyUrl: "https://discord.com/channels/G/T2/c4" });
     expect(ledger.get("n-sys")?.dueAt).toBeUndefined();
@@ -443,13 +443,13 @@ describe("stack reroute indicator & reply-inherit", () => {
     expect(cleaner.routeNoteFor("o-sys", "c4")?.id).toBe("n-sys");
 
     // 3. noteId === ownerId is ignored (never overwrites owner-routed kind)
-    cleaner.track({ id: "o-self", kind: "owner-routed", channelId: "FM", stack: "trading", copyId: "c5", copyUrl: "https://discord.com/channels/G/T1/c5", copyOk: true });
+    cleaner.track({ id: "o-self", kind: "owner-routed", channelId: "MC", stack: "trading", copyId: "c5", copyUrl: "https://discord.com/channels/G/T1/c5", copyOk: true });
     const selfRes = cleaner.rerouteEntry("o-self", { state: "tracked", stack: "infra", copyId: "c6", copyUrl: "https://discord.com/channels/G/T2/c6", copyOk: true, noteId: "o-self", oldCopyId: "c5" });
     expect(selfRes.noteId).toBeUndefined();
     expect(ledger.get("o-self")?.kind).toBe("owner-routed");
 
     // 4. Absent route-note found via fallback is freshly tracked and bound by setJob / jobSettled
-    cleaner.track({ id: "o-fb", kind: "owner-routed", channelId: "FM", stack: "trading", copyId: "c7", copyUrl: "https://discord.com/channels/G/T1/c7", copyOk: true });
+    cleaner.track({ id: "o-fb", kind: "owner-routed", channelId: "MC", stack: "trading", copyId: "c7", copyUrl: "https://discord.com/channels/G/T1/c7", copyOk: true });
     cleaner.rerouteEntry("o-fb", { state: "tracked", stack: "infra", copyId: "c8", copyUrl: "https://discord.com/channels/G/T2/c8", copyOk: true, noteId: "n-fb", oldCopyId: "c7", copyPartIds: ["c8", "c8b"] });
     expect(ledger.get("n-fb")).toMatchObject({ kind: "route-note", stack: "infra", copyId: "c8" });
     expect(ledger.get("o-fb")?.copyPartIds).toEqual(["c8", "c8b"]);
@@ -472,10 +472,10 @@ describe("stack reroute indicator & reply-inherit", () => {
         jobPickNote.edits.push(o.content);
       },
     };
-    h.fmMessages.set("Njob", jobPickNote);
+    h.mcMessages.set("Njob", jobPickNote);
     h.router.remember(["o-job", "Njob", "c-canon", "c-part2"], "trading");
-    h.cleaner.track({ id: "o-job", kind: "owner-routed", channelId: "FM", stack: "trading", copyId: "c-canon", copyUrl: oldCopyUrl, copyOk: true, noteId: "Njob", copyPartIds: ["c-canon", "c-part2"], jobState: "running" });
-    h.cleaner.track({ id: "Njob", kind: "route-note", channelId: "FM", stack: "trading", copyId: "c-canon", copyUrl: oldCopyUrl, jobState: "done" });
+    h.cleaner.track({ id: "o-job", kind: "owner-routed", channelId: "MC", stack: "trading", copyId: "c-canon", copyUrl: oldCopyUrl, copyOk: true, noteId: "Njob", copyPartIds: ["c-canon", "c-part2"], jobState: "running" });
+    h.cleaner.track({ id: "Njob", kind: "route-note", channelId: "MC", stack: "trading", copyId: "c-canon", copyUrl: oldCopyUrl, jobState: "done" });
 
     const newCopyUrl = messageLink("G", "T-infra", "c-new");
     const edited = await h.router.reroute({
@@ -484,7 +484,7 @@ describe("stack reroute indicator & reply-inherit", () => {
       newCopyId: "c-new",
       target: infra,
       fromStack: "trading",
-      sourceUrl: messageLink("G", "FM", "o-job"),
+      sourceUrl: messageLink("G", "MC", "o-job"),
       copyUrl: newCopyUrl,
       note: jobPickNote,
       noteId: "Njob",
@@ -514,7 +514,7 @@ describe("stack reroute indicator & reply-inherit", () => {
       newCopyId: "c-new",
       target: infra,
       fromStack: "trading",
-      sourceUrl: messageLink("G", "FM", "o-miss"),
+      sourceUrl: messageLink("G", "MC", "o-miss"),
       copyUrl: newCopyUrl,
       note: undefined,
       noteId: "Nmiss",
@@ -550,7 +550,7 @@ describe("stack reroute indicator & reply-inherit", () => {
       newCopyId: "c1",
       target: infra,
       fromStack: "trading",
-      sourceUrl: messageLink("G", "FM", "o-flaky"),
+      sourceUrl: messageLink("G", "MC", "o-flaky"),
       copyUrl: messageLink("G", "T2", "c1"),
       note: flakyNote,
     });
@@ -585,7 +585,7 @@ describe("stack reroute indicator & reply-inherit", () => {
       newCopyId: "c-new",
       target: infra,
       fromStack: "trading",
-      sourceUrl: messageLink("G", "FM", "o6"),
+      sourceUrl: messageLink("G", "MC", "o6"),
       copyUrl: messageLink("G", "T2", "c-new"),
       note: slowNote,
     });
@@ -615,7 +615,7 @@ describe("reconcileStaleRouteNotes startup reconciliation", () => {
     h.cleaner.track({
       id: "note-1",
       kind: "route-note",
-      channelId: "FM",
+      channelId: "MC",
       stack: trading.name,
       copyId: "copy-old",
       copyUrl: oldCopyUrl,
@@ -626,7 +626,7 @@ describe("reconcileStaleRouteNotes startup reconciliation", () => {
     h.cleaner.track({
       id: "owner-1",
       kind: "owner-routed",
-      channelId: "FM",
+      channelId: "MC",
       stack: infra.name,
       copyId: "copy-new",
       copyUrl: newCopyUrl,
@@ -653,7 +653,7 @@ describe("reconcileStaleRouteNotes startup reconciliation", () => {
       cleaner: h.cleaner,
       stackRouter: h.router,
       botUserId: "BOT",
-      fetchMessage: async (ch, id) => (ch === "FM" && id === "note-1" ? msg : null),
+      fetchMessage: async (ch, id) => (ch === "MC" && id === "note-1" ? msg : null),
     });
 
     expect(res1).toEqual({ checked: 1, repaired: 1, skipped: 0, failed: 0 });
@@ -696,31 +696,31 @@ describe("reconcileStaleRouteNotes startup reconciliation", () => {
     const h = makeHarness();
     const trading = h.router.stack("trading")!;
 
-    // 1. Deleted owner (like historical 1450000001019215872)
-    h.cleaner.track({ id: "note-del", kind: "route-note", channelId: "FM", stack: trading.name, copyId: "c-del", copyUrl: messageLink("G", "T1", "c-del"), at: 100 });
-    h.cleaner.track({ id: "owner-del", kind: "owner-routed", channelId: "FM", stack: "infra", copyId: "c-del-2", copyUrl: messageLink("G", "T2", "c-del-2"), state: "deleted", at: 101 });
+    // 1. Deleted owner (like historical 1450000001023410176)
+    h.cleaner.track({ id: "note-del", kind: "route-note", channelId: "MC", stack: trading.name, copyId: "c-del", copyUrl: messageLink("G", "T1", "c-del"), at: 100 });
+    h.cleaner.track({ id: "owner-del", kind: "owner-routed", channelId: "MC", stack: "infra", copyId: "c-del-2", copyUrl: messageLink("G", "T2", "c-del-2"), state: "deleted", at: 101 });
 
     // 2. Missing Discord message
-    h.cleaner.track({ id: "note-missing", kind: "route-note", channelId: "FM", stack: trading.name, copyId: "c-miss", copyUrl: messageLink("G", "T1", "c-miss"), at: 200 });
+    h.cleaner.track({ id: "note-missing", kind: "route-note", channelId: "MC", stack: trading.name, copyId: "c-miss", copyUrl: messageLink("G", "T1", "c-miss"), at: 200 });
 
     // 3. Non-bot message & missing authorId when botUserId is set
-    h.cleaner.track({ id: "note-nonbot", kind: "route-note", channelId: "FM", stack: trading.name, copyId: "c-nb", copyUrl: messageLink("G", "T1", "c-nb"), at: 300 });
-    h.cleaner.track({ id: "owner-nb", kind: "owner-routed", channelId: "FM", stack: "infra", copyId: "c-nb-2", copyUrl: messageLink("G", "T2", "c-nb-2"), at: 301 });
-    h.cleaner.track({ id: "note-noauth", kind: "route-note", channelId: "FM", stack: trading.name, copyId: "c-na", copyUrl: messageLink("G", "T1", "c-na"), at: 305 });
-    h.cleaner.track({ id: "owner-na", kind: "owner-routed", channelId: "FM", stack: "infra", copyId: "c-na-2", copyUrl: messageLink("G", "T2", "c-na-2"), at: 306 });
+    h.cleaner.track({ id: "note-nonbot", kind: "route-note", channelId: "MC", stack: trading.name, copyId: "c-nb", copyUrl: messageLink("G", "T1", "c-nb"), at: 300 });
+    h.cleaner.track({ id: "owner-nb", kind: "owner-routed", channelId: "MC", stack: "infra", copyId: "c-nb-2", copyUrl: messageLink("G", "T2", "c-nb-2"), at: 301 });
+    h.cleaner.track({ id: "note-noauth", kind: "route-note", channelId: "MC", stack: trading.name, copyId: "c-na", copyUrl: messageLink("G", "T1", "c-na"), at: 305 });
+    h.cleaner.track({ id: "owner-na", kind: "owner-routed", channelId: "MC", stack: "infra", copyId: "c-na-2", copyUrl: messageLink("G", "T2", "c-na-2"), at: 306 });
 
     // 4. Unknown target stack
-    h.cleaner.track({ id: "note-unk", kind: "route-note", channelId: "FM", stack: trading.name, copyId: "c-unk", copyUrl: messageLink("G", "T1", "c-unk"), at: 400 });
-    h.cleaner.track({ id: "owner-unk", kind: "owner-routed", channelId: "FM", stack: "does-not-exist", copyId: "c-unk-2", copyUrl: messageLink("G", "T2", "c-unk-2"), at: 401 });
+    h.cleaner.track({ id: "note-unk", kind: "route-note", channelId: "MC", stack: trading.name, copyId: "c-unk", copyUrl: messageLink("G", "T1", "c-unk"), at: 400 });
+    h.cleaner.track({ id: "owner-unk", kind: "owner-routed", channelId: "MC", stack: "does-not-exist", copyId: "c-unk-2", copyUrl: messageLink("G", "T2", "c-unk-2"), at: 401 });
 
     // 5. reroute-pending owner
-    h.cleaner.track({ id: "note-pend", kind: "route-note", channelId: "FM", stack: trading.name, copyId: "c-p1", copyUrl: messageLink("G", "T1", "c-p1"), at: 500 });
-    h.cleaner.track({ id: "owner-pend", kind: "owner-routed", channelId: "FM", stack: "infra", copyId: "c-p2", copyUrl: messageLink("G", "T2", "c-p2"), state: "reroute-pending", at: 501 });
+    h.cleaner.track({ id: "note-pend", kind: "route-note", channelId: "MC", stack: trading.name, copyId: "c-p1", copyUrl: messageLink("G", "T1", "c-p1"), at: 500 });
+    h.cleaner.track({ id: "owner-pend", kind: "owner-routed", channelId: "MC", stack: "infra", copyId: "c-p2", copyUrl: messageLink("G", "T2", "c-p2"), state: "reroute-pending", at: 501 });
 
     // 6. Owner already has a valid synced noteId pointing elsewhere
-    h.cleaner.track({ id: "note-orphan", kind: "route-note", channelId: "FM", stack: trading.name, copyId: "c-orph", copyUrl: messageLink("G", "T1", "c-orph"), at: 600 });
-    h.cleaner.track({ id: "note-current", kind: "route-note", channelId: "FM", stack: "infra", copyId: "c-cur", copyUrl: messageLink("G", "T2", "c-cur"), at: 601 });
-    h.cleaner.track({ id: "owner-cur", kind: "owner-routed", channelId: "FM", stack: "infra", copyId: "c-cur", copyUrl: messageLink("G", "T2", "c-cur"), noteId: "note-current", at: 602 });
+    h.cleaner.track({ id: "note-orphan", kind: "route-note", channelId: "MC", stack: trading.name, copyId: "c-orph", copyUrl: messageLink("G", "T1", "c-orph"), at: 600 });
+    h.cleaner.track({ id: "note-current", kind: "route-note", channelId: "MC", stack: "infra", copyId: "c-cur", copyUrl: messageLink("G", "T2", "c-cur"), at: 601 });
+    h.cleaner.track({ id: "owner-cur", kind: "owner-routed", channelId: "MC", stack: "infra", copyId: "c-cur", copyUrl: messageLink("G", "T2", "c-cur"), noteId: "note-current", at: 602 });
 
     let editCalls = 0;
     const msgs: Record<string, ReconcileNoteMessage> = {
@@ -752,8 +752,8 @@ describe("reconcileStaleRouteNotes startup reconciliation", () => {
     const infra = h.router.stack("infra")!;
     const newCopyUrl = messageLink("G", "T2", "copy-v2");
 
-    h.cleaner.track({ id: "note-r", kind: "route-note", channelId: "FM", stack: infra.name, copyId: "copy-v1", copyUrl: messageLink("G", "T2", "copy-v1"), jobState: "stopped", at: 100 });
-    h.cleaner.track({ id: "owner-r", kind: "owner-routed", channelId: "FM", stack: infra.name, copyId: "copy-v2", copyUrl: newCopyUrl, copyOk: true, at: 101 });
+    h.cleaner.track({ id: "note-r", kind: "route-note", channelId: "MC", stack: infra.name, copyId: "copy-v1", copyUrl: messageLink("G", "T2", "copy-v1"), jobState: "stopped", at: 100 });
+    h.cleaner.track({ id: "owner-r", kind: "owner-routed", channelId: "MC", stack: infra.name, copyId: "copy-v2", copyUrl: newCopyUrl, copyOk: true, at: 101 });
 
     let shouldFail = true;
     const edits: string[] = [];
@@ -800,12 +800,12 @@ describe("reconcileStaleRouteNotes startup reconciliation", () => {
     const fun = h.router.stack("fun")!;
 
     // Older stale note
-    h.cleaner.track({ id: "note-old", kind: "route-note", channelId: "FM", stack: trading.name, copyId: "c-old-1", copyUrl: messageLink("G", "T1", "c-old-1"), at: 100 });
-    h.cleaner.track({ id: "owner-old", kind: "owner-routed", channelId: "FM", stack: infra.name, copyId: "c-old-2", copyUrl: messageLink("G", "T2", "c-old-2"), jobState: "done", at: 101 });
+    h.cleaner.track({ id: "note-old", kind: "route-note", channelId: "MC", stack: trading.name, copyId: "c-old-1", copyUrl: messageLink("G", "T1", "c-old-1"), at: 100 });
+    h.cleaner.track({ id: "owner-old", kind: "owner-routed", channelId: "MC", stack: infra.name, copyId: "c-old-2", copyUrl: messageLink("G", "T2", "c-old-2"), jobState: "done", at: 101 });
 
     // Newer stale note whose owner is concurrently rerouted to fun while editNote is in flight
-    h.cleaner.track({ id: "note-new", kind: "route-note", channelId: "FM", stack: trading.name, copyId: "c-new-1", copyUrl: messageLink("G", "T1", "c-new-1"), at: 200 });
-    h.cleaner.track({ id: "owner-new", kind: "owner-routed", channelId: "FM", stack: infra.name, copyId: "c-new-2", copyUrl: messageLink("G", "T2", "c-new-2"), jobState: "failed", at: 201 });
+    h.cleaner.track({ id: "note-new", kind: "route-note", channelId: "MC", stack: trading.name, copyId: "c-new-1", copyUrl: messageLink("G", "T1", "c-new-1"), at: 200 });
+    h.cleaner.track({ id: "owner-new", kind: "owner-routed", channelId: "MC", stack: infra.name, copyId: "c-new-2", copyUrl: messageLink("G", "T2", "c-new-2"), jobState: "failed", at: 201 });
 
     const fetched: string[] = [];
     const res = await reconcileStaleRouteNotes({
@@ -838,8 +838,8 @@ describe("reconcileStaleRouteNotes startup reconciliation", () => {
     const trading = h.router.stack("trading")!;
     const newCopyUrl = messageLink("G", "T2", "c-restore-2");
 
-    h.cleaner.track({ id: "note-res", kind: "route-note", channelId: "FM", stack: trading.name, copyId: "c-restore-1", copyUrl: messageLink("G", "T1", "c-restore-1"), jobId: 50, jobState: "stopped", at: 100 });
-    h.cleaner.track({ id: "owner-res", kind: "owner-routed", channelId: "FM", stack: infra.name, copyId: "c-restore-2", copyUrl: newCopyUrl, copyOk: true, jobId: 51, jobState: "done", at: 101 });
+    h.cleaner.track({ id: "note-res", kind: "route-note", channelId: "MC", stack: trading.name, copyId: "c-restore-1", copyUrl: messageLink("G", "T1", "c-restore-1"), jobId: 50, jobState: "stopped", at: 100 });
+    h.cleaner.track({ id: "owner-res", kind: "owner-routed", channelId: "MC", stack: infra.name, copyId: "c-restore-2", copyUrl: newCopyUrl, copyOk: true, jobId: 51, jobState: "done", at: 101 });
 
     const edits: string[] = [];
     let firstEdit = true;
@@ -877,8 +877,8 @@ describe("reconcileStaleRouteNotes startup reconciliation", () => {
     const trading = h.router.stack("trading")!;
     const copyUrl = messageLink("G", "T1", "c-same");
 
-    h.cleaner.track({ id: "note-same", kind: "route-note", channelId: "FM", stack: trading.name, copyId: "c-same", copyUrl, jobState: "done", at: 100 });
-    h.cleaner.track({ id: "owner-same", kind: "owner-routed", channelId: "FM", stack: trading.name, copyId: "c-same", copyUrl, state: "deleted", at: 101 });
+    h.cleaner.track({ id: "note-same", kind: "route-note", channelId: "MC", stack: trading.name, copyId: "c-same", copyUrl, jobState: "done", at: 100 });
+    h.cleaner.track({ id: "owner-same", kind: "owner-routed", channelId: "MC", stack: trading.name, copyId: "c-same", copyUrl, state: "deleted", at: 101 });
 
     expect(staleRouteNotes(h.cleaner.d.ledger.all())).toEqual([]);
 

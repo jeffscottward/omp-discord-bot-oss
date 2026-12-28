@@ -1,7 +1,7 @@
 // Headless check of the why panel (card why-link-dashboard, owner 2026-11-03; contract C13 in deeplink-contract.md):
 // ?item=<id>&why=1[&receipt=<file>] opens the card with its latest receipt as a readable panel (no raw JSON shown).
 // Live files are never changed: the fixture receipt is served to the page only. SHOT=<png> saves a 390 px screenshot.
-// Moved from the rig host folder (FM_DIR) into the kit 2026-11-15 (card unit-firstmate-tests-fix): BASE set = live page, else the fixture copy.
+// Moved from the rig host folder (MC_DIR) into the kit 2026-11-15 (card unit-firstmate-tests-fix): BASE set = live page, else the fixture copy.
 const lib = require("./lib.cjs");
 const puppeteer = lib.puppeteer();
 const results = [];
@@ -20,10 +20,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     const open = items.filter(i => i.id && i.s !== "done");
     const [card, blocker, deep] = open;
     // The second line names a report path: linkNode() (app.js) shows it as a viewer button labelled "📄 <path>" (card firstmate-tests-why-link-live-receipt-icon).
-    const FILE = "e2e-why-fixture.json", RP = "~/Documents/reports/web/firstmate/flow.md", SUM = "Waiting on CI for the fixture.\nSecond line names https://github.com/o/r/pull/7 and " + RP + " and stays in full.";
+    const FILE = "e2e-why-fixture.json", RP = "~/Documents/reports/web/chief/flow.md", SUM = "Waiting on CI for the fixture.\nSecond line names https://github.com/o/r/pull/7 and " + RP + " and stays in full.";
     const norm = t => String(t).replace(/[\s;·|,]+/g, " ").trim(); // the live check compares with this (dash-structured-text splits at ; · | ,)
     const REC = {card: card.id, result: "blocked", summary: SUM, verified: "tests", ts: "2026-11-03T09:00:00-0500", tsMs: Date.parse("2026-11-03T14:00:00Z"),
-      evidence: ["https://github.com/o/r/actions/runs/1", "/home/owner/Documents/reports/web/firstmate/flow.md", "commit abc1234 (CI)"],
+      evidence: ["https://github.com/o/r/actions/runs/1", "/home/owner/Documents/reports/web/chief/flow.md", "commit abc1234 (CI)"],
       blockedBy: [blocker.id, "not-a-card-ref"], q: "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000432013312", pane: "wB:p0", by: "pane:wB:p0"};
     let advItems = null;
     await p.setRequestInterception(true);
@@ -43,7 +43,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       // read a copy without that label so the text equals the receipt summary. Any other change still shows.
       // "📄 ".length is 3 (surrogate pair + space).
       const plain = x => { const c = x.cloneNode(true); c.querySelectorAll("button.wlink[data-view]").forEach(b => { if (b.textContent.startsWith("📄 ")) b.textContent = b.textContent.slice(3); }); return c.textContent; };
-      return {url: location.search, toast: window.__fmMarks.toast(),
+      return {url: location.search, toast: window.__mcMarks.toast(),
         why: !!w, top: w ? Math.round(w.getBoundingClientRect().top) : null, prev: w && w.previousElementSibling ? w.previousElementSibling.id : null, text: w ? w.innerText : "",
         sum: w && w.querySelector(".wsum") ? [...w.querySelectorAll(".wsum .slt")].map(plain).join("\n") : "",
         sumViews: w ? [...w.querySelectorAll(".wsum button.wlink[data-view]")].map(x => ({view: x.dataset.view, text: x.textContent})) : [],
@@ -55,7 +55,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
         cardTitle: w && w.querySelector(":scope > .wcard") ? w.querySelector(":scope > .wcard").textContent : "",
         rows: w ? [...w.querySelectorAll(":scope > .wrow")].map(r => ({k: ((r.querySelector(".wk") || {}).textContent || "").trim(), v: ((r.querySelector(".wv") || {}).textContent || "").trim()})) : [],
         nonTitleText: w ? [...w.children].filter(c => !c.classList.contains("wcard") && c.dataset.fold !== "why|blocked").map(c => c.innerText).join("\n") : "",
-        viewer: document.getElementById("v").classList.contains("on"), hl: window.__fmMarks.hl(),
+        viewer: document.getElementById("v").classList.contains("on"), hl: window.__mcMarks.hl(),
         sw: document.documentElement.scrollWidth};
     });
     const rowVal = (x, key) => (x.rows.find(r => r.k === key) || {}).v || "";
@@ -68,11 +68,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     ok("why=1 + receipt: panel right under the card", s.why && s.prev === "card-" + card.id, {prev: s.prev});
     ok("panel is in view under the sticky header", s.top >= 120 && s.top <= 520, s.top);
     ok("panel shows result, verified, time and the full summary text", hasValidRows(s) && s.sum === SUM, {rows: s.rows, sum: s.sum});
-    ok("summary report path is a viewer button labelled 📄 + path (the summary check above ignores only that label)", s.sumViews.some(v => v.view === "/reports/firstmate/flow.md" && v.text === "📄 " + RP), s.sumViews);
+    ok("summary report path is a viewer button labelled 📄 + path (the summary check above ignores only that label)", s.sumViews.some(v => v.view === "/reports/chief/flow.md" && v.text === "📄 " + RP), s.sumViews);
     ok("no raw JSON shown (raw fold closed)", s.why && s.rawOpen === false && !s.rawVisible && s.nonTitleText.includes("Result") && !/"card"\s*:/.test(s.nonTitleText), {why: s.why, rawOpen: s.rawOpen, rawVisible: s.rawVisible, hasResult: s.nonTitleText.includes("Result"), hasCardKey: /"card"\s*:/.test(s.nonTitleText)});
     ok("evidence and summary URLs are links in a new tab", ["https://github.com/o/r/actions/runs/1", "https://github.com/o/r/pull/7"].every(u => s.links.some(l => l.href === u && l.target === "_blank")), s.links);
     ok("q link opens the Discord message", s.links.some(l => l.href === REC.q), s.links);
-    ok("report path opens in the dashboard viewer", s.evViews.includes("/reports/firstmate/flow.md"), s.evViews);
+    ok("report path opens in the dashboard viewer", s.evViews.includes("/reports/chief/flow.md"), s.evViews);
     ok("blocker chain links each card", s.jumps[0] === blocker.id && /❔ not-a-card-ref/.test(s.text), s.jumps);
     ok("address keeps item, why and receipt", new URLSearchParams(s.url).get("why") === "1" && new URLSearchParams(s.url).get("receipt") === FILE && new URLSearchParams(s.url).get("item") === card.id, s.url);
     ok("no JS errors, no sideways scroll at 390 px", !errs.length && s.sw <= 390, {errs, sw: s.sw});
@@ -86,7 +86,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     ok("summary check still fails when summary text is missing", [cutTail, cutPath].every(x => x !== null && x !== SUM && norm(x) !== norm(SUM)) && s.sum === SUM, {cutTail, cutPath, after: s.sum});
     if (process.env.SHOT) { await p.evaluate(() => document.getElementById("card-" + new URLSearchParams(location.search).get("item")).scrollIntoView({block: "start"})); await sleep(300); await p.screenshot({path: process.env.SHOT}); }
 
-    await tap('#why .wev [data-view="/reports/firstmate/flow.md"]'); await sleep(700); s = await st();
+    await tap('#why .wev [data-view="/reports/chief/flow.md"]'); await sleep(700); s = await st();
     ok("tap on the report path opens the viewer", s.viewer, s.url);
     await p.click("#vx"); await sleep(400);
     await tap('#why [data-jump="' + blocker.id + '"]'); await sleep(1200); s = await st();

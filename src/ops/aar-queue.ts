@@ -4,7 +4,7 @@
  * Reads completed daily runs (`~/.local/state/daily-skill-bot/runs/YYYY-MM-DD/aggregate.aar.json` + `report.md`),
  * enforces the 2-counterfactual validation gate (`positiveTrigger` + distinct `nearMissNegative`), deduplicates
  * across restarts and recent rejections, posts interactive Approve & Queue / Reject cards to `#omp-alerts`, and
- * turns approved proposals into ready-to-run `planned` FIRSTMATE cards + task files for `fm-autogrind`.
+ * turns approved proposals into ready-to-run `planned` Chief cards + task files for `mc-autogrind`.
  */
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -95,14 +95,14 @@ export type AarDecisionResult =
 export interface AarQueueDeps {
   runsDir: string;
   stateFile: string;
-  fmDir: string;
-  fmBin: string;
+  mcDir: string;
+  mcBin: string;
   dashboardUrl: string;
   ownerId: string;
   botUserId: () => string | undefined;
   getChannel: () => Promise<AarChannel | null>;
   isAlertsPaused?: () => boolean;
-  runFm?: (argv: string[]) => Promise<{ exitCode: number | null; out: string; err: string }>;
+  runMc?: (argv: string[]) => Promise<{ exitCode: number | null; out: string; err: string }>;
   homeDir?: string;
   now?: () => number;
   log?: (msg: string) => void;
@@ -167,7 +167,7 @@ export function proposalId(day: string, target: string, edit: string): string {
     .slice(0, 10);
 }
 
-/** Deterministic `fm` card ID for an approved AAR proposal. */
+/** Deterministic `mc` card ID for an approved AAR proposal. */
 export function cardIdForProposal(p: Pick<AarProposal, "day" | "id">): string {
   const compactDay = p.day.replaceAll("-", "");
   return `aar-${compactDay}-${p.id.slice(0, 6)}`;
@@ -255,7 +255,7 @@ export function resolveProposalPlacement(target: string, homeDir = homedir()): P
   return { ...(repo ? { repo } : {}), hostRig, dualMachine, ...(rigNeed ? { rigNeed } : {}) };
 }
 
-/** Generate a ready-to-run `fm-spawn` task file for an approved AAR proposal. */
+/** Generate a ready-to-run `mc-spawn` task file for an approved AAR proposal. */
 export function buildProposalTaskDoc(p: AarProposal, placement: ProposalPlacement): string {
   const cardId = cardIdForProposal(p);
   const lines = [
@@ -289,7 +289,7 @@ export function buildProposalTaskDoc(p: AarProposal, placement: ProposalPlacemen
     "## Acceptance check",
     `- \`${p.target}\` contains the approved rule cleanly integrated without breaking surrounding structure or duplicating an existing rule.`,
     ...(placement.dualMachine ? ["- Verified updated on both `omarchy-rig` and `omarchy-mac` (or pending host explicitly reported)."] : []),
-    `- Run \`fm receipt ${cardId} done "<summary>" --verified live --evidence <commit/file> --review-rounds 0 --ci-first-pass na --decisions-none\`.`,
+    `- Run \`mc receipt ${cardId} done "<summary>" --verified live --evidence <commit/file> --review-rounds 0 --ci-first-pass na --decisions-none\`.`,
     "",
   ];
   return lines.join("\n");
@@ -391,10 +391,10 @@ export function extractVerifiedProposals(
   return { valid, skippedUnverified };
 }
 
-async function defaultRunFm(fmBin: string, argv: string[]): Promise<{ exitCode: number | null; out: string; err: string }> {
-  const { HERDR_PANE_ID: _pane, FM_AUTO: _auto, ...restEnv } = process.env;
-  const env = { ...restEnv, FM_BY: "aar-queue" };
-  const p = Bun.spawn([fmBin, ...argv], { stdout: "pipe", stderr: "pipe", stdin: "ignore", env });
+async function defaultRunMc(mcBin: string, argv: string[]): Promise<{ exitCode: number | null; out: string; err: string }> {
+  const { HERDR_PANE_ID: _pane, MC_AUTO: _auto, ...restEnv } = process.env;
+  const env = { ...restEnv, MC_BY: "aar-queue" };
+  const p = Bun.spawn([mcBin, ...argv], { stdout: "pipe", stderr: "pipe", stdin: "ignore", env });
   const kill = setTimeout(() => p.kill(), 30_000);
   const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]).finally(() =>
     clearTimeout(kill),
@@ -592,9 +592,9 @@ export class AarProposalQueue {
     return { added, posted, pending, skippedUnverified, skippedDuplicate };
   }
 
-  private async runFmCmd(argv: string[]): Promise<{ exitCode: number | null; out: string; err: string }> {
-    if (this.d.runFm) return this.d.runFm(argv);
-    return defaultRunFm(this.d.fmBin, argv);
+  private async runMcCmd(argv: string[]): Promise<{ exitCode: number | null; out: string; err: string }> {
+    if (this.d.runMc) return this.d.runMc(argv);
+    return defaultRunMc(this.d.mcBin, argv);
   }
 
   private async editPostedMessage(p: AarProposal): Promise<void> {
@@ -611,7 +611,7 @@ export class AarProposalQueue {
     }
   }
 
-  /** Approve a pending proposal: write task file, queue a `planned` card via `fm`, persist decision. */
+  /** Approve a pending proposal: write task file, queue a `planned` card via `mc`, persist decision. */
   async approve(id: string, by: string, opts: { skipDiscordEdit?: boolean } = {}): Promise<AarDecisionResult> {
     if (!AAR_ID_RE.test(id)) return { ok: false, error: "invalid proposal id", status: 400 };
     if (this.deciding.has(id)) return { ok: false, error: "proposal decision already in progress", status: 409 };
@@ -625,7 +625,7 @@ export class AarProposalQueue {
     try {
       const cardId = cardIdForProposal(p);
       const placement = resolveProposalPlacement(p.target, this.d.homeDir ?? homedir());
-      const tasksDir = join(this.d.fmDir, "tasks");
+      const tasksDir = join(this.d.mcDir, "tasks");
       mkdirSync(tasksDir, { recursive: true });
       const taskFile = join(tasksDir, `${cardId}-task.md`);
       writeFileSync(taskFile, buildProposalTaskDoc(p, placement), "utf8");
@@ -636,7 +636,7 @@ export class AarProposalQueue {
         `Update ${p.target}${dualSuffix} per approved daily-skill-bot AAR proposal ${p.id} (${p.day}). Edit: ${p.edit}`,
         380,
       );
-      const addArgs = ["add", cardId, "planned", "firstmate", title];
+      const addArgs = ["add", cardId, "planned", "chief", title];
       if (p.messageUrl && DISCORD_MSG_URL_RE.test(p.messageUrl)) {
         addArgs.push("--src", p.messageUrl);
       }
@@ -648,20 +648,20 @@ export class AarProposalQueue {
       }
       addArgs.push("--", note);
 
-      const addRes = await this.runFmCmd(addArgs);
+      const addRes = await this.runMcCmd(addArgs);
       const alreadyExists = addRes.exitCode !== 0 && /id exists/i.test(`${addRes.out}\n${addRes.err}`);
       if (addRes.exitCode !== 0 && !alreadyExists) {
-        const msg = (addRes.err || addRes.out || `fm add exit ${addRes.exitCode}`).trim().slice(0, 240);
-        return { ok: false, error: `fm add failed: ${msg}`, status: 500 };
+        const msg = (addRes.err || addRes.out || `mc add exit ${addRes.exitCode}`).trim().slice(0, 240);
+        return { ok: false, error: `mc add failed: ${msg}`, status: 500 };
       }
 
-      const stackRes = await this.runFmCmd(["field", cardId, "stack", "meta-dev"]);
+      const stackRes = await this.runMcCmd(["field", cardId, "stack", "meta-dev"]);
       if (stackRes.exitCode !== 0) {
-        this.log(`fm field ${cardId} stack meta-dev failed: ${(stackRes.err || stackRes.out).trim().slice(0, 160)}`);
+        this.log(`mc field ${cardId} stack meta-dev failed: ${(stackRes.err || stackRes.out).trim().slice(0, 160)}`);
       }
-      const prioRes = await this.runFmCmd(["field", cardId, "priority", "p2"]);
+      const prioRes = await this.runMcCmd(["field", cardId, "priority", "p2"]);
       if (prioRes.exitCode !== 0) {
-        this.log(`fm field ${cardId} priority p2 failed: ${(prioRes.err || prioRes.out).trim().slice(0, 160)}`);
+        this.log(`mc field ${cardId} priority p2 failed: ${(prioRes.err || prioRes.out).trim().slice(0, 160)}`);
       }
 
       p.status = "approved";

@@ -19,20 +19,20 @@ export const CARD_DESTROY_NO_PREFIX = "carddestroyno:";
 
 export const CARD_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
-export interface FmDestroyDeps {
-  fmBin?: string;
+export interface McDestroyDeps {
+  mcBin?: string;
   onDestroyed?: () => void;
   spawnCmd?: (argv: string[]) => Promise<{ exitCode: number | null; out: string; err: string }>;
 }
 
-export async function runFmDestroy(
+export async function runMcDestroy(
   card: string,
   reason: string,
-  deps: FmDestroyDeps = {},
+  deps: McDestroyDeps = {},
 ): Promise<CardDestroyResult> {
   if (!CARD_ID_RE.test(card)) return { ok: false, card, message: "Bad card id." };
-  const fmBin = deps.fmBin ?? join(import.meta.dir, "..", "..", "kit", "bin", "fm");
-  const argv = [fmBin, "destroy", card, "--yes", "--json", "--reason", reason.slice(0, 200)];
+  const mcBin = deps.mcBin ?? join(import.meta.dir, "..", "..", "kit", "bin", "mc");
+  const argv = [mcBin, "destroy", card, "--yes", "--json", "--reason", reason.slice(0, 200)];
   let exitCode: number | null;
   let out: string;
   let err: string;
@@ -59,9 +59,9 @@ export async function runFmDestroy(
         message: `Destroyed ${j.card || card}${j.title ? `: ${j.title}` : ""}`,
       };
     }
-    return { ok: false, card, message: j.error || err.trim() || `fm destroy exit ${exitCode}` };
+    return { ok: false, card, message: j.error || err.trim() || `mc destroy exit ${exitCode}` };
   } catch {
-    return { ok: false, card, message: (err.trim() || line || `fm destroy exit ${exitCode}`).slice(0, 200) };
+    return { ok: false, card, message: (err.trim() || line || `mc destroy exit ${exitCode}`).slice(0, 200) };
   }
 }
 

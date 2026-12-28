@@ -83,7 +83,7 @@ describe("src/main/* extracted domain modules (P0-2)", () => {
     expect(text).toContain("`/models`");
     expect(text).not.toContain("`/blinds");
 
-    expect(resolveSecretDropOrigin("https://omarchy-rig.example-tailnet.ts.net/firstmate/")).toBe(
+    expect(resolveSecretDropOrigin("https://omarchy-rig.example-tailnet.ts.net/chief/")).toBe(
       "https://omarchy-rig.example-tailnet.ts.net",
     );
     expect(resolveSecretDropOrigin("not-a-url")).toBe("");

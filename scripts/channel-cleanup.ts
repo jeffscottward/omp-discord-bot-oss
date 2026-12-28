@@ -4,10 +4,10 @@ import { channelMention, setMentionCheck } from "../src/format/mention.ts";
 // Finished channels (final report, no open question, agent idle, nothing running): close the Herdr
 // tab; the channel is not moved (owner 2026-10-23). scripts/purge-archive.py deletes it after 7 idle days with no
 // open work, once the learners processed its log (owner 2026-11-05). Unsure channels: ONE batched ask block in
-// #rig-github-firstmate via the bot's loopback /post, at most once per channel per week.
+// #rig-github-chief via the bot's loopback /post, at most once per channel per week.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { CONFIG, FIRSTMATE_CHANNEL_ID, FM_DIR, GUILD_ID, HTTP_PORT, OWNER_ID, STATE_DIR } from "../src/config.ts";
+import { CONFIG, CHIEF_CHANNEL_ID, MC_DIR, GUILD_ID, HTTP_PORT, OWNER_ID, STATE_DIR } from "../src/config.ts";
 import { ARCHIVE_IDS, DETACHED_CHANNEL_IDS, HOSTS, paneCategoryIds, pickArchive, sh, type MirrorEntry } from "../src/mirror/mirror.ts";
 import { buildIdleArchiveAskBlock, classify, crossCheckUnsure, discord, fetchMessages, fetchOldestMessages, findPrMrByBranch, idleArchiveMenuSurfaced, idleAskCandidates, keepOpenItem, loadToken, matchTrackerItems, paneBusy, prMrKey, PROTECTED, sessionEnded, verifyPrMrState, type MatchTarget, type PrMrCheck, type PrMrRef, type TrackerCard, type Verdict } from "../src/channels/cleanup.ts";
 import { linkedThreads, readTracker } from "../src/channels/openitem.ts";
@@ -41,7 +41,7 @@ process.on("unhandledRejection", async (err) => {
   process.exit(1);
 });
 
-const TRACKER = join(FM_DIR, "items.json");
+const TRACKER = join(MC_DIR, "items.json");
 /** The tracker as it is now; null = unreadable: every idle channel is kept (card idle-ask-skip-open-items). */
 const trackerNow = (): TrackerCard[] | null => {
   try { return readTracker(TRACKER); } catch (e) { log(`tracker: ${(e as Error).message}; no channel is offered or closed`); return null; }
@@ -132,7 +132,7 @@ const results: { e: MirrorEntry; v: Verdict; idleH: number; tabPanes: Pane[]; ta
 const seen = new Set<string>();
 const paneCats = paneCategoryIds();
 for (const e of entries) {
-  if (e.archived || seen.has(e.channelId) || DETACHED_CHANNEL_IDS.has(e.channelId) || CONFIG.keepChannelIds.includes(e.channelId) || e.channelId === FIRSTMATE_CHANNEL_ID) continue; // keep: standing channels (owner 2026-10-22) and the main channel, whatever its name is
+  if (e.archived || seen.has(e.channelId) || DETACHED_CHANNEL_IDS.has(e.channelId) || CONFIG.keepChannelIds.includes(e.channelId) || e.channelId === CHIEF_CHANNEL_ID) continue; // keep: standing channels (owner 2026-10-22) and the main channel, whatever its name is
   seen.add(e.channelId);
   const ch = chanById.get(e.channelId);
   // Owner 2026-10-30: pane channels live in 🖥️ Rig, 💻 Mac, their overflow and the stack categories.
@@ -346,7 +346,7 @@ for (const f of flagged) {
   const card = cards.find((c) => c.id === f.id)!;
   const note = `🧹 Card sweep: ${f.reason}; needs check.${card.n ? ` ${card.n}` : ""}`;
   if (!apply) { log(`would flag card ${f.id}: ${f.reason}`); continue; }
-  const r = spawnSync("fm", ["set", f.id, "partial", note], { env: { ...process.env, FM_BY: "cardsweep" }, encoding: "utf8" });
+  const r = spawnSync("mc", ["set", f.id, "partial", note], { env: { ...process.env, MC_BY: "cardsweep" }, encoding: "utf8" });
   log(r.status === 0 ? `flagged card ${f.id}: ${f.reason}` : `flag card ${f.id} failed: ${(r.stderr || r.stdout).trim().slice(0, 200)}`);
 }
 const linked = cards.filter((c) => discordLink(c.q) || discordLink(c.src));
@@ -379,7 +379,7 @@ if (toAsk.length && !noAsk) {
   );
   const text = `🧹 Idle channel cleanup: ${toAsk.length} channel(s) quiet over ${thresholdH} h, but not clearly finished.\n${lines.join("\n")}\n\n\`\`\`ask\n${JSON.stringify(block)}\n\`\`\``;
   if (apply) {
-    const r = await fetch(`http://127.0.0.1:${HTTP_PORT}/post`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ channel: FIRSTMATE_CHANNEL_ID, text }) });
+    const r = await fetch(`http://127.0.0.1:${HTTP_PORT}/post`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ channel: CHIEF_CHANNEL_ID, text }) });
     const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string; asks?: unknown[]; stillOpen?: unknown[]; alreadyAnswered?: unknown[]; decided?: unknown[] };
     if (r.ok && idleArchiveMenuSurfaced(j)) {
       for (const x of toAsk) askState[x.e.channelId] = now;

@@ -37,20 +37,20 @@ class TestBuildIndex(unittest.TestCase):
 
     def test_excludes_redirect_stubs_and_internal_probes(self):
         _write(self.root, "bots/index.html",
-               '<!doctype html><meta http-equiv="refresh" content="0;url=/reports/firstmate/?tab=services">')
+               '<!doctype html><meta http-equiv="refresh" content="0;url=/reports/chief/?tab=services">')
         _write(self.root, "tiny-redir/index.html",
                "<META CONTENT='0;url=/somewhere' HTTP-EQUIV='Refresh'>")
         _write(self.root, "big-dash-redir/index.html",
                ("<!-- " + "x" * 1500 + " -->\n")
-               + '<meta content="0;url=/reports/firstmate/?tab=running" http-equiv=refresh>')
-        _write(self.root, "firstmate/index.html", "<title>Dashboard</title>")
-        _write(self.root, "firstmate/darkbg-probe.html", "<title>white</title>")
-        _write(self.root, "firstmate/sub/theme-PROBE.html", "<title>probe</title>")
-        _write(self.root, "firstmate/reports/real.html", "<title>Real Report &amp; Notes</title>")
+               + '<meta content="0;url=/reports/chief/?tab=running" http-equiv=refresh>')
+        _write(self.root, "chief/index.html", "<title>Dashboard</title>")
+        _write(self.root, "chief/darkbg-probe.html", "<title>white</title>")
+        _write(self.root, "chief/sub/theme-PROBE.html", "<title>probe</title>")
+        _write(self.root, "chief/reports/real.html", "<title>Real Report &amp; Notes</title>")
 
         entries = self.mod.build_reports(self.root)
         paths = {e["path"] for e in entries}
-        self.assertEqual(paths, {"firstmate/reports/real.html"})
+        self.assertEqual(paths, {"chief/reports/real.html"})
         self.assertEqual(entries[0]["title"], "Real Report & Notes")
 
     def test_excludes_silent_video_only_when_non_silent_sibling_exists(self):
@@ -127,7 +127,7 @@ class TestBuildIndex(unittest.TestCase):
         _write(self.root, "talk-dir/transcript.md", "# Deep Dive on Volatility\nbody")
         # 5. redirect-stub index.html must be ignored so info.json wins
         _write(self.root, "stub-dir/index.html",
-               '<meta http-equiv="refresh" content="0;url=/reports/firstmate/">')
+               '<meta http-equiv="refresh" content="0;url=/reports/chief/">')
         _write(self.root, "stub-dir/reel.mp4", b"mp4")
         _write(self.root, "stub-dir/reel.info.json", json.dumps({"title": "Actual Reel Title"}))
 
@@ -193,6 +193,13 @@ class TestBuildIndex(unittest.TestCase):
         # title_of must not open binary files
         self.assertIsNone(self.mod.title_of("/nonexistent/binary.mp4", "video"))
         self.assertIsNone(self.mod.title_of("/nonexistent/doc.pdf", "pdf"))
+
+    def test_a_second_name_of_a_folder_is_listed_once(self):
+        """Card chief-internal-rename: `chief` is a link to `chief` after scripts/mc-host-rename."""
+        _write(self.root, "chief/archive/a.html", "<title>A</title>" + "x" * 2000)
+        _write(self.root, "chief/index.html", "<title>Dashboard</title>" + "x" * 2000)
+        os.symlink("chief", os.path.join(self.root, "firstmate"))  # old-name-ok: link
+        self.assertEqual([e["path"] for e in self.mod.build_reports(self.root)], ["chief/archive/a.html"])
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isProviderRefusal, MIN_GAP_MS, refusalSince, resetFirstmate, resetNotice, type ResetDeps } from "../../src/providers/cyberreset.ts";
+import { isProviderRefusal, MIN_GAP_MS, refusalSince, resetChief, resetNotice, type ResetDeps } from "../../src/providers/cyberreset.ts";
 
 const T = Date.parse("2026-10-22T02:09:00Z");
 const line = (ts: string, text: string) => JSON.stringify({ type: "message", timestamp: ts, message: { role: "toolResult", content: [{ type: "text", text }] } });
@@ -52,8 +52,8 @@ describe("refusal detection", () => {
     expect(out("Refusal (bio) was the cause of the last failure")).toBe(false);
     expect(out("Refusals are rare")).toBe(false);
   });
-  test("the real 2026-10-21 FIRSTMATE refusal is detected", () => {
-    const f = join(process.env.HOME!, ".local/share/omp-discord-bot/sessions/firstmate.old-20261021T221042/2026-10-19T19-20-45-690Z_01a1559b-f17a-73c3-9a8d-8e88698da64f.jsonl");
+  test("the real 2026-10-21 Chief refusal is detected", () => {
+    const f = join(process.env.HOME!, ".local/share/omp-discord-bot/sessions/chief.old-20261021T221042/2026-10-19T19-20-45-690Z_01a1559b-f17a-73c3-9a8d-8e88698da64f.jsonl");
     if (!existsSync(f)) return;
     expect(isProviderRefusal({ output: "", sinceMs: Date.parse("2026-10-22T02:09:30Z"), files: [f] })).toBe(true);
     expect(isProviderRefusal({ output: "", sinceMs: Date.parse("2026-10-22T02:10:00Z"), files: [f] })).toBe(false);
@@ -64,14 +64,14 @@ describe("reset", () => {
   const setup = (o: { box?: string; sideRuns?: number[]; stateAt?: number; fg?: string; noOmp?: boolean } = {}) => {
     const root = mkdtempSync(join(tmpdir(), "cyber-reset-"));
     const sessionsDir = join(root, "sessions");
-    mkdirSync(join(sessionsDir, "firstmate"), { recursive: true });
+    mkdirSync(join(sessionsDir, "chief"), { recursive: true });
     const stateFile = join(root, "cyber-reset.json");
     if (o.stateAt !== undefined) writeFileSync(stateFile, JSON.stringify({ at: o.stateAt }));
     let kids = o.noOmp ? [] : [100];
     const calls: string[][] = [];
     const killed: number[] = [];
     const deps: ResetDeps = {
-      sessionsDir, sideKey: "firstmate", pane: "wB:p3D", stateFile, log: () => {},
+      sessionsDir, sideKey: "chief", pane: "wB:p3D", stateFile, log: () => {},
       now: () => T, sleep: async () => {}, sideRuns: () => o.sideRuns ?? [],
       children: () => kids, comm: () => "omp",
       kill: (pid) => { killed.push(pid); kids = []; return true; },
@@ -87,9 +87,9 @@ describe("reset", () => {
   };
   test("archives the side session (rename) and restarts the pane omp", async () => {
     const s = setup();
-    const r = await resetFirstmate(s.deps);
+    const r = await resetChief(s.deps);
     expect(r).toMatchObject({ ok: true, pane: "restarted" });
-    expect(existsSync(join(s.sessionsDir, "firstmate"))).toBe(false);
+    expect(existsSync(join(s.sessionsDir, "chief"))).toBe(false);
     expect(existsSync(r.archived!)).toBe(true);
     expect(s.killed).toEqual([100]);
     expect(s.calls.some((c) => c.join(" ") === "herdr pane run wB:p3D omp")).toBe(true);
@@ -97,24 +97,24 @@ describe("reset", () => {
   });
   test("a typed draft in the pane: archive only, pane left alone", async () => {
     const s = setup({ box: fx("typed.txt") });
-    const r = await resetFirstmate(s.deps);
+    const r = await resetChief(s.deps);
     expect(r.pane).toBe("skipped");
     expect(s.killed).toEqual([]);
-    expect(existsSync(join(s.sessionsDir, "firstmate"))).toBe(false);
+    expect(existsSync(join(s.sessionsDir, "chief"))).toBe(false);
   });
   test("no omp: types into the pane only when the foreground is a shell", async () => {
     const a = setup({ noOmp: true, fg: "vim" });
-    expect((await resetFirstmate(a.deps)).pane).toBe("skipped");
+    expect((await resetChief(a.deps)).pane).toBe("skipped");
     expect(a.calls.some((c) => c.includes("run"))).toBe(false);
     const b = setup({ noOmp: true, fg: "bash" });
-    expect((await resetFirstmate(b.deps)).pane).toBe("restarted");
+    expect((await resetChief(b.deps)).pane).toBe("restarted");
   });
   test("rate limit and active side runs block the reset", async () => {
     const a = setup({ stateAt: T - MIN_GAP_MS / 2 });
-    expect((await resetFirstmate(a.deps)).ok).toBe(false);
-    expect(existsSync(join(a.sessionsDir, "firstmate"))).toBe(true);
+    expect((await resetChief(a.deps)).ok).toBe(false);
+    expect(existsSync(join(a.sessionsDir, "chief"))).toBe(true);
     const b = setup({ sideRuns: [42] });
-    expect((await resetFirstmate(b.deps)).ok).toBe(false);
-    expect(existsSync(join(b.sessionsDir, "firstmate"))).toBe(true);
+    expect((await resetChief(b.deps)).ok).toBe(false);
+    expect(existsSync(join(b.sessionsDir, "chief"))).toBe(true);
   });
 });

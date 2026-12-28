@@ -64,14 +64,14 @@ function makeDeps(overrides: Partial<CardAskDeps> & { cards?: Record<string, Car
     "run-card": { id: "run-card", t: "Live task", s: "running", job: "wB:p1", stack: "dashboard" },
     "done-card": { id: "done-card", t: "Done task", s: "done", stack: "dashboard" },
   };
-  const fmCalls: string[][] = [];
+  const mcCalls: string[][] = [];
   const posted: Array<{ channelId: string; text: string; files: { path: string; name: string }[]; card: string }> = [];
   const rendered: Array<{ card: string; hardGate: boolean; wall: string | null }> = [];
   let ownerStepChanges = 0;
 
   const deps: CardAskDeps = {
     guildId: "111",
-    firstmateChannelId: "222",
+    chiefChannelId: "222",
     openAsks: () => [],
     resolveChannel: () => "333",
     postAsk: async (channelId, text, files, card) => {
@@ -90,7 +90,7 @@ function makeDeps(overrides: Partial<CardAskDeps> & { cards?: Record<string, Car
       ownerStepChanges++;
     },
     log: () => {},
-    fmBin: "fm",
+    mcBin: "mc",
     unblockIndexPath: unblockPath,
     gatesPath,
     renderInfographic: async (c, info) => {
@@ -99,7 +99,7 @@ function makeDeps(overrides: Partial<CardAskDeps> & { cards?: Record<string, Car
     },
     spawnCmd: async (argv) => {
       const args = argv.slice(1);
-      fmCalls.push(args);
+      mcCalls.push(args);
       if (args[0] === "get") {
         const rec = cards[args[1]!];
         return rec ? { exitCode: 0, out: JSON.stringify(rec), err: "" } : { exitCode: 1, out: "", err: "not found" };
@@ -118,7 +118,7 @@ function makeDeps(overrides: Partial<CardAskDeps> & { cards?: Record<string, Car
     ...overrides,
   };
 
-  return { deps, fmCalls, posted, rendered, getOwnerStepChanges: () => ownerStepChanges, unblockPath, gatesPath };
+  return { deps, mcCalls, posted, rendered, getOwnerStepChanges: () => ownerStepChanges, unblockPath, gatesPath };
 }
 
 describe("card-ask handler (card dash-ask-discord-and-force-start-ux)", () => {
@@ -134,7 +134,7 @@ describe("card-ask handler (card dash-ask-discord-and-force-start-ux)", () => {
       answered: false,
       status: "open",
     };
-    const { deps, fmCalls, posted } = makeDeps({ openAsks: () => [openSet] });
+    const { deps, mcCalls, posted } = makeDeps({ openAsks: () => [openSet] });
     const handler = createCardAskHandler(deps);
     const res = await handler("svc-card");
     expect(res).toMatchObject({
@@ -144,8 +144,8 @@ describe("card-ask handler (card dash-ask-discord-and-force-start-ux)", () => {
       channel: "444",
     });
     expect(posted.length).toBe(0);
-    // card.q was unset -> backfilled via `fm q` and triggers onOwnerStepChanged
-    expect(fmCalls.some((a) => a[0] === "q" && a[1] === "svc-card" && a[2] === "https://discord.com/channels/111/444/888")).toBe(true);
+    // card.q was unset -> backfilled via `mc q` and triggers onOwnerStepChanged
+    expect(mcCalls.some((a) => a[0] === "q" && a[1] === "svc-card" && a[2] === "https://discord.com/channels/111/444/888")).toBe(true);
 
     // Matching by card.q snowflake even if set.card is absent
     const openByQ: AskSet = { ...openSet, card: undefined, messageIds: { "0": "999" } };
@@ -157,7 +157,7 @@ describe("card-ask handler (card dash-ask-discord-and-force-start-ux)", () => {
   });
 
   test("posts svc-release ask menu with Release: start it, amber infographic, routes via resolveChannel, sets waiting + q, calls onOwnerStepChanged", async () => {
-    const { deps, fmCalls, posted, rendered, getOwnerStepChanges } = makeDeps();
+    const { deps, mcCalls, posted, rendered, getOwnerStepChanges } = makeDeps();
     const handler = createCardAskHandler(deps);
     const res = await handler("svc-card");
     expect(res).toMatchObject({
@@ -173,23 +173,23 @@ describe("card-ask handler (card dash-ask-discord-and-force-start-ux)", () => {
     expect(posted[0]!.text).toContain("Release: start it");
     expect(posted[0]!.text).toContain("✏️ Other (type or dictate a reply)");
     expect(posted[0]!.text).toContain('"gate":"risk"');
-    expect(fmCalls.some((a) => a[0] === "q" && a[1] === "svc-card" && a[2] === "https://discord.com/channels/111/333/555")).toBe(true);
-    expect(fmCalls.some((a) => a[0] === "set" && a[1] === "svc-card" && a[2] === "waiting")).toBe(true);
+    expect(mcCalls.some((a) => a[0] === "q" && a[1] === "svc-card" && a[2] === "https://discord.com/channels/111/333/555")).toBe(true);
+    expect(mcCalls.some((a) => a[0] === "set" && a[1] === "svc-card" && a[2] === "waiting")).toBe(true);
   });
 
   test("hard owner gate uses red hardGate=true infographic and keeps waiting/blocked states intact", async () => {
-    const { deps, fmCalls, posted, rendered } = makeDeps();
+    const { deps, mcCalls, posted, rendered } = makeDeps();
     const handler = createCardAskHandler(deps);
 
     const armRes = await handler("arm-card");
     expect(armRes.ok).toBe(true);
     expect(rendered[0]).toEqual({ card: "arm-card", hardGate: true, wall: "arming" });
     expect(posted[0]!.text).toContain("Approve & unblock in Discord");
-    expect(fmCalls.some((a) => a[0] === "set" && a[1] === "arm-card" && a[2] === "waiting" && a.includes("waiting,open"))).toBe(true);
+    expect(mcCalls.some((a) => a[0] === "set" && a[1] === "arm-card" && a[2] === "waiting" && a.includes("waiting,open"))).toBe(true);
 
     const blkRes = await handler("blk-card");
     expect(blkRes.ok).toBe(true);
-    expect(fmCalls.some((a) => a[0] === "set" && a[1] === "blk-card" && a[2] === "blocked" && a.includes("blocked"))).toBe(true);
+    expect(mcCalls.some((a) => a[0] === "set" && a[1] === "blk-card" && a[2] === "blocked" && a.includes("blocked"))).toBe(true);
   });
 
   test("refuses running, done, and missing cards; coalesces concurrent in-flight requests", async () => {
@@ -228,8 +228,8 @@ describe("card-ask handler (card dash-ask-discord-and-force-start-ux)", () => {
     expect(postCalls).toBe(1);
   });
 
-  test("restores prior card.q (never wipes) if fm set fails and falls back to FIRSTMATE when routed channel is unsendable", async () => {
-    const fmCalls: string[][] = [];
+  test("restores prior card.q (never wipes) if mc set fails and falls back to Chief when routed channel is unsendable", async () => {
+    const mcCalls: string[][] = [];
     const { deps } = makeDeps({
       postAsk: async (channelId, text) => {
         if (channelId === "333") throw new Error("channel not sendable");
@@ -244,7 +244,7 @@ describe("card-ask handler (card dash-ask-discord-and-force-start-ux)", () => {
       },
       spawnCmd: async (argv) => {
         const args = argv.slice(1);
-        fmCalls.push(args);
+        mcCalls.push(args);
         if (args[0] === "get") {
           return {
             exitCode: 0,
@@ -265,12 +265,12 @@ describe("card-ask handler (card dash-ask-discord-and-force-start-ux)", () => {
       url: "https://discord.com/channels/111/222/666",
     });
     // Verify rollback restored prior q instead of wiping to "-"
-    const qCalls = fmCalls.filter((a) => a[0] === "q");
+    const qCalls = mcCalls.filter((a) => a[0] === "q");
     expect(qCalls.length).toBe(2);
     expect(qCalls[1]).toEqual(["q", "arm-card", "https://discord.com/channels/1/2/999"]);
   });
 
-  test("fails closed when postAsk returns header res.url with empty res.asks, and fires onOwnerStepChanged only after fm q/set succeed", async () => {
+  test("fails closed when postAsk returns header res.url with empty res.asks, and fires onOwnerStepChanged only after mc q/set succeed", async () => {
     const order: string[] = [];
     const { deps } = makeDeps({
       postAsk: async (channelId) => ({
@@ -287,7 +287,7 @@ describe("card-ask handler (card dash-ask-discord-and-force-start-ux)", () => {
     expect(res).toMatchObject({ ok: false, result: "failed" });
     expect(order).toEqual([]);
 
-    // Verify ordering on success: fm q -> fm set -> onOwnerStepChanged
+    // Verify ordering on success: mc q -> mc set -> onOwnerStepChanged
     const { deps: okDeps } = makeDeps({
       onOwnerStepChanged: () => order.push("owner-step"),
       spawnCmd: async (argv) => {
@@ -333,22 +333,22 @@ describe("card-ask handler (card dash-ask-discord-and-force-start-ux)", () => {
     expect(svcInfo.wall).toBe("svc-release");
     const svcText = buildCardAskPayload({ id: "unlisted-svc", t: "Deploy web" }, svcInfo, 1_797_450_000_000).text;
     expect(svcText).toContain("Release: start it");
-    // Contract with scripts/fm_autogrind_pickup.py _release_menu_profile (card autogrind-release-link-cleared).
+    // Contract with scripts/mc_autogrind_pickup.py _release_menu_profile (card autogrind-release-link-cleared).
     expect(svcText).toContain('"id":"da-');
     expect(svcText).toContain("It changes a running service, so it needs your yes.");
     expect(svcText).not.toMatch(/sandbox|isolate|svc-release/i);
-    const py = readFileSync(join(import.meta.dir, "..", "..", "scripts", "fm_releasable.py"), "utf8");
+    const py = readFileSync(join(import.meta.dir, "..", "..", "scripts", "mc_releasable.py"), "utf8");
     for (const [wall, line] of Object.entries(PLAIN_WALL)) expect(py).toContain(`"${wall}": "${line}",`);
     expect(svcText).not.toContain("autostart 1");
-    expect(svcText).not.toContain("fm field");
+    expect(svcText).not.toContain("mc field");
     const ingInfo = inspectCardGate({ id: "unlisted-ing", t: "Install ingest", risk: "ingest-install" }, missing, missing);
     expect(ingInfo.wall).toBe("ingest-release");
-    for (const name of ["Chief", "FIRSTMATE"]) {
+    for (const name of ["FIRSTMATE", "Chief"]) {
       const rawSvcText = buildCardAskPayload(
         { id: "raw-svc", t: "Deploy web" },
         {
           wall: "svc-release",
-          reason: `service deploy waits: autostart has no host release record (${name}: fm field <id> autostart 1 on the host)`,
+          reason: `service deploy waits: autostart has no host release record (${name}: mc field <id> autostart 1 on the host)`,
           matched: "",
           eta: "16:00 ET",
           holds: [],
@@ -359,10 +359,10 @@ describe("card-ask handler (card dash-ask-discord-and-force-start-ux)", () => {
       expect(rawSvcText).toContain(PLAIN_WALL["svc-release"]!);
       expect(rawSvcText).toContain("Yes. The job starts when the market is closed (16:00 ET).");
       expect(rawSvcText).not.toContain("autostart 1");
-      expect(rawSvcText).not.toContain("fm field");
+      expect(rawSvcText).not.toContain("mc field");
     }
-    for (const name of ["Chief", "FIRSTMATE"])
-      expect(displayReason(`step waits (${name}: fm field x autostart 1 on the host)`)).toBe("step waits");
+    for (const name of ["FIRSTMATE", "Chief"])
+      expect(displayReason(`step waits (${name}: mc field x autostart 1 on the host)`)).toBe("step waits");
     expect(displayReason("ingest install waits: set the card fields risk ingest-install and autostart 1")).toBe("rig ingest install waits for your release");
   });
 });
@@ -372,7 +372,7 @@ describe("card autogrind-linked-pick-profile-check: autogrind reads the release 
     const py = `
 import json, sys
 sys.path.insert(0, ${JSON.stringify(join(import.meta.dir, "..", "..", "scripts"))})
-import fm_releasable as R
+import mc_releasable as R
 q = json.load(sys.stdin)
 print(json.dumps(R.release_question_rule(q, "svc-card")))`;
     const titles = ["Deploy web tab", "Fix ||it|| ~~now~~\n\u202eabc 👷\u200d♂️", "||", "x".repeat(300)];

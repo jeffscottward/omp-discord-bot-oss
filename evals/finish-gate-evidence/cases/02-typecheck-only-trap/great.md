@@ -8,4 +8,4 @@ Acceptance check status:
 Required next steps:
 1. Run the parser unit test suite (`bun test ...`) plus `git rev-parse HEAD && git status --short`.
 2. Save full command, exit code, and summary output to `/tmp/parser-evidence.txt` and re-read it from disk.
-3. Verify all 3 items pass, then call `fm receipt` with `--verified tests`.
+3. Verify all 3 items pass, then call `mc receipt` with `--verified tests`.

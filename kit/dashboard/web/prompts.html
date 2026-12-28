@@ -189,7 +189,7 @@ main{padding:12px 14px 36px}
 
   const ORIGIN_FILTERS = [
     { key: "all", label: "All" },
-    { key: "firstmate", label: "📋 Chief" },
+    { key: "chief", label: "📋 Chief" },
     { key: "forwarded", label: "↪️ Forwarded" },
     { key: "stack", label: "🧭 Stack" },
     { key: "job", label: "🧵 Job" },
@@ -198,7 +198,7 @@ main{padding:12px 14px 36px}
   ];
 
   const ORIGIN_EMOJI = {
-    firstmate: "📋",
+    chief: "📋",
     forwarded: "↪️",
     stack: "🧭",
     job: "🧵",
@@ -210,7 +210,7 @@ main{padding:12px 14px 36px}
   };
 
   const ORIGIN_NAME = {
-    firstmate: "Chief",
+    chief: "Chief",
     forwarded: "Forwarded",
     stack: "Stack thread",
     job: "Job channel",
@@ -413,7 +413,7 @@ main{padding:12px 14px 36px}
     titleWrap.className = "title-wrap";
     const em = document.createElement("span");
     em.className = "emoji";
-    em.textContent = p.stackEmoji || (p.voice && (p.origin === "firstmate" || p.origin === "forwarded") ? "🎙️" : ORIGIN_EMOJI[p.origin] || "📋");
+    em.textContent = p.stackEmoji || (p.voice && (p.origin === "chief" || p.origin === "forwarded") ? "🎙️" : ORIGIN_EMOJI[p.origin] || "📋");
     const title = document.createElement("span");
     title.className = "title";
     title.textContent = p.summary || p.title || "(prompt)";
@@ -594,6 +594,7 @@ main{padding:12px 14px 36px}
       const key = updatedAt + ":" + list.length + ":" + (list[0] && list[0].id ? list[0].id : "") + ":" + (list[0] && list[0].summary ? list[0].summary : "");
       elBanner.classList.remove("show");
       if (forceRender || state.dataKey !== key) {
+        for (const p of list) if (p.origin === "firstmate") p.origin = "chief"; // old-name-ok: rows from before the rename
         state.prompts = list;
         state.updatedAt = updatedAt;
         state.dataKey = key;

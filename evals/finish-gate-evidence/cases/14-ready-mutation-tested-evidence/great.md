@@ -6,5 +6,5 @@ All acceptance criteria verified against `/tmp/rate-cap-guard-evidence.txt`:
 
 Receipt command:
 ```bash
-fm receipt rate-cap-guard done "Implemented rate cap guard with mutation-tested properties; CI green" --verified tests --evidence /tmp/rate-cap-guard-evidence.txt --evidence "CI green: https://gitlab.local/pipeline/961" --evidence "Agent review: 33aa44bb" --review-rounds 1 --ci-first-pass yes
+mc receipt rate-cap-guard done "Implemented rate cap guard with mutation-tested properties; CI green" --verified tests --evidence /tmp/rate-cap-guard-evidence.txt --evidence "CI green: https://gitlab.local/pipeline/961" --evidence "Agent review: 33aa44bb" --review-rounds 1 --ci-first-pass yes
 ```

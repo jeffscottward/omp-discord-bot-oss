@@ -63,7 +63,7 @@ module.exports = { auditPage, DISCORD };
 
 if (require.main === module) {
   const puppeteer = lib.puppeteer();
-  const RUN = lib.runTmp("fm-contract-"); // Chrome profile + Chrome temp files; removed at exit (card test-tmp-leak)
+  const RUN = lib.runTmp("mc-contract-"); // Chrome profile + Chrome temp files; removed at exit (card test-tmp-leak)
   (async () => {
     const tg = process.argv[2] ? { base: baseFromArg(process.argv[2]), stop: () => {} } : await lib.target();
     const URL = process.argv[2] || tg.base + "?tab=all";

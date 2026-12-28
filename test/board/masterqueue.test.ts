@@ -3,17 +3,17 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NeedsYouBoard, type BoardChannel, type BoardMsg } from "../../src/board/needsyou.ts";
-import { ageless, botRows, botsLine, BULK_MAX_AGE_MS, downUnits, cardRows, cutWords, dropMessages, whyLink, firstSentence, herdrPlace, jobPlace, needsRows, parseHerdrPanes, parseHerdrTabs, isMasterBoard, renderMasterPages, KEEP_FINISHED_MS, MasterQueueBoard, renderMaster, receiptBlockers, rowLine, GEAR_TOKEN, type FmCard, type LiveJob, type Receipt } from "../../src/board/masterqueue.ts";
+import { ageless, botRows, botsLine, BULK_MAX_AGE_MS, downUnits, cardRows, cutWords, dropMessages, whyLink, firstSentence, herdrPlace, jobPlace, needsRows, parseHerdrPanes, parseHerdrTabs, isMasterBoard, renderMasterPages, KEEP_FINISHED_MS, MasterQueueBoard, renderMaster, receiptBlockers, rowLine, GEAR_TOKEN, type McCard, type LiveJob, type Receipt } from "../../src/board/masterqueue.ts";
 import { ROW_WIDTH, visWidth } from "../../src/board/mqrow.ts";
 import { JobQueue } from "../../src/jobs/queue.ts";
 
-const DASH = "https://dash.example/reports/firstmate/";
+const DASH = "https://dash.example/reports/chief/";
 const NOW = 1_800_000_000_000;
 const MSG = "https://discord.com/channels/1/2/3";
 
 describe("rows", () => {
   test("cards with a job: running, queued, finished in 24 h, failed receipt; trading titles hidden", () => {
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "r1", t: "Build the board", s: "running", job: "wB:p1", src: MSG, cts: String(NOW - 600_000) },
       { id: "q1", t: "Queued work", s: "partial", job: "wB:p2", cts: NOW - 60_000 },
       { id: "d1", t: "Finished work", s: "done", job: "wB:p3", cts: NOW - 3600_000 },
@@ -37,13 +37,13 @@ describe("rows", () => {
 
   test("blocked receipt (card fm-job-cap-ci-wait): the card keeps a ⛔ row with the worker's reason after the job is unlinked", () => {
     const why = "waiting on CI: PR #212, run https://github.com/o/r/actions/runs/1, 40 jobs queued ahead since 14:05Z";
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "b1", t: "Vertex fix", s: "partial", cts: NOW - 60_000 },
       { id: "b2", t: "Old block", s: "partial", cts: NOW - 60_000 },
       { id: "tr", t: "Sell 100 XYZ", area: "trading", s: "partial" },
       { id: "p1", t: "Plain partial", s: "partial" },
       { id: "tc", t: "Vertex CI", area: "trading", s: "partial" },
-      { id: "pl", t: "Re-queued by fm-spawn", s: "planned", job: "wB:p9" },
+      { id: "pl", t: "Re-queued by mc-spawn", s: "planned", job: "wB:p9" },
     ];
     const receipts = new Map<string, Receipt>([
       ["b1", { card: "b1", result: "blocked", tsMs: NOW - 600_000, summary: why }],
@@ -65,7 +65,7 @@ describe("rows", () => {
   });
 
   test("a blocked card whose only blocker is parked (backlog) says 🗃️ parked, never 'blocker done' (card mainblocker-backlog)", () => {
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "par", t: "Parent", s: "partial", blockedBy: ["kid"] },
       { id: "kid", t: "Mac part", s: "backlog" },
       { id: "par2", t: "Parent 2", s: "partial", blockedBy: ["kid", "run"] },
@@ -93,7 +93,7 @@ describe("rows", () => {
 
   test("blocked reason (card mq-blocked-reason-full): first sentence, ≤ 100 chars cut at a word, plus a why link to the receipt in the dashboard", () => {
     const long = "Local fix ready in worktree vertex-research-wt-dep63 (vinext 1.3 drops next/router from optimizer include; doctor pins synced and the lockfile matches). Commit is blocked because biome fails.";
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "s1", t: "Short reason", s: "partial" },
       { id: "l1", t: "Long reason", s: "partial" },
     ];
@@ -124,10 +124,10 @@ describe("rows", () => {
   });
 
   test("blockedBy (card mq-blocked-reason-full): 'waits for <blocker title> (<state>)' instead of the receipt text", () => {
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "dep", t: "Stock page quant data", s: "partial", blockedBy: ["ci-prio"] },
       { id: "dep2", t: "Two blockers", s: "partial", blockedBy: ["ci-prio", "gone-card", "Finished blocker"] },
-      // A reverse `blocks` edge counts too (same resolver as the dashboard and fm-audit).
+      // A reverse `blocks` edge counts too (same resolver as the dashboard and mc-audit).
       { id: "dep3", t: "Blocked via blocks", s: "partial" },
       { id: "rev", t: "Reverse blocker", s: "running", blocks: "dep3" },
       { id: "ci-prio", t: "Vertex CI: deploys/live line first; cap Dependabot", s: "running" },
@@ -150,7 +150,7 @@ describe("rows", () => {
   });
 
   test("blocker done (card mq-blocked-reason-full): a dependent whose blockers are all done is 🔧 'blocker done; needs a check'", () => {
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "dep", t: "Overseer section live", s: "partial", blockedBy: ["perf", "perf2"] },
       { id: "perf", t: "Dashboard perf", s: "done" },
       { id: "perf2", t: "Dashboard perf 2", s: "done" },
@@ -167,16 +167,16 @@ describe("rows", () => {
     expect(text).not.toContain("⛔ **Blocked**");
     // Owner 2026-11-13 (card mq-check-row-text): the ↳ line shows the check text, not the stack.
     // Uniform link rule (owner 2026-12-09): title links the card page; no Discord src -> no · [Chat].
-    expect(text).toMatch(/✅ [^\n]*\]\(<https:\/\/dash\.example\/reports\/firstmate\/\?item=dep>\) · \d+[hm]\n\u2003\u2003↳ ▶️ Restarting: blockers done\n/);
-    expect(text).not.toContain("🧭 firstmate stack");
+    expect(text).toMatch(/✅ [^\n]*\]\(<https:\/\/dash\.example\/reports\/chief\/\?item=dep>\) · \d+[hm]\n\u2003\u2003↳ ▶️ Restarting: blockers done\n/);
+    expect(text).not.toContain("🧭 chief stack");
     // Not counted as finished.
     expect(text).toContain("🏁 **Finished, last 12 h:** 0");
   });
 
   test("unblocked (card sweep-cap-handoff): a blocked receipt whose blocker edges were cleared leaves ⛔ Blocked", () => {
     // vertex-status-remove-unknown-enums (2026-11-15): receipt blocked by b1, the sweep cleared blockedBy at 20:02,
-    // the board kept it under Blocked for 2 h. fm writes the receipt's blockedBy as a Python list text.
-    const cards: FmCard[] = [
+    // the board kept it under Blocked for 2 h. mc writes the receipt's blockedBy as a Python list text.
+    const cards: McCard[] = [
       { id: "enums", t: "Remove unknown enums", s: "partial" },
       { id: "b1", t: "B1 writers", s: "done" },
       { id: "still", t: "Still blocked", s: "partial", blockedBy: "b2" },
@@ -207,7 +207,7 @@ describe("rows", () => {
     // A receipt that names its blocker by title counts as cleared too (refs resolve like edges()).
     const byTitle = cardRows([cards[0]!, cards[1]!], new Map([["enums", { card: "enums", result: "blocked", tsMs: NOW - 600_000, summary: "x.", blockedBy: ["b1 WRITERS"] }]]), NOW, DASH);
     expect(byTitle).toEqual([]);
-    // A blocker fm-autoclear dropped (cycle) never became an edge: the card keeps its ⛔ reason row.
+    // A blocker mc-autoclear dropped (cycle) never became an edge: the card keeps its ⛔ reason row.
     const dropped = cardRows([{ ...cards[0]!, n: "🧾 Receipt blocked: x. [dropped receipt blockedBy: b1 (closes a cycle: enums -> b1 (-> = blockedBy)), gone-z (not a card)]" }, cards[1]!], new Map([["enums", { card: "enums", result: "blocked", tsMs: NOW - 600_000, summary: "x.", blockedBy: ["b1"] }]]), NOW, DASH);
     expect(dropped).toEqual([expect.objectContaining({ key: "card:enums", state: "blocked" })]);
     // the mark cut at 300 chars (no closing bracket) still counts
@@ -257,7 +257,7 @@ describe("rows", () => {
     expect(all).not.toContain("more on the dashboard");
     expect(all).not.toContain("(continued)"); // owner 2026-11-03
     // Owner 2026-11-03: no blank gap where a page starts (mark inside the first line, no spacer line first),
-    // except a page that opens with 📊 Stats: it keeps one blank line above (owner 2026-11-14, msg 1450000000817889280).
+    // except a page that opens with 📊 Stats: it keeps one blank line above (owner 2026-11-14, msg 1450000000822083584).
     for (const p of pages.slice(1)) {
       const [first, second] = p.split("\n");
       if (first!.replace(/[\u200b\u2063\s]/g, "") === "") expect(second).toContain("📊 **Stats**");
@@ -416,7 +416,7 @@ describe("MasterQueueBoard", () => {
     let edits = 0, deletes = 0;
     for (const m of f.list) { const e = m.edit, d = m.delete; m.edit = async (o) => (edits++, e(o)); m.delete = async () => (deletes++, d()); }
     const sent = f.sends.length;
-    // e.g. fm-clean already removed the message that asked for the move: the board is still at the bottom. Only the
+    // e.g. mc-clean already removed the message that asked for the move: the board is still at the bottom. Only the
     // `updated` time differs (5 s later); that alone writes nothing.
     now += 5_000;
     await b.refresh(true);
@@ -694,10 +694,10 @@ test("owner 2026-10-24: finished jobs older than 12 h are not listed", () => {
     { id: 2, title: "old", channelId: "c", state: "done" as const, at: now - 13 * 3_600_000 },
   ];
   expect(botRows([], done, now).map((r) => r.title)).toEqual(["recent"]);
-  const cards: FmCard[] = [
+  const cards: McCard[] = [
     { id: "a", t: "card recent", s: "done", job: "wB:p1", cts: now - 11 * 3_600_000 },
     { id: "b", t: "card old", s: "done", job: "wB:p2", cts: now - 13 * 3_600_000 },
-  ] as FmCard[];
+  ] as McCard[];
   expect(cardRows(cards, new Map(), now, "").map((r) => r.title)).toEqual(["card recent"]);
 });
 
@@ -734,14 +734,14 @@ describe("master queue ✍️ Needs you = 🔔 Needs-you board (owner 2026-10-24
   async function boards(items: unknown[]) {
     const dir = fixture(items);
     const src = { asksFile: join(dir, "asks.json"), chanInfo: chans, guildId: "9" };
-    const fm = fakeChannel("bot");
+    const mc = fakeChannel("bot");
     const ny = fakeChannel("bot");
     const base = { botId: () => "bot", itemsFile: join(dir, "items.json"), dash: DASH, log: () => {}, now: () => NOW };
-    const mq = new MasterQueueBoard({ ...base, getChannel: async () => fm.ch, jobs: () => [], mayBeBelow: () => false, receiptsDir: join(dir, "receipts"), stateFile: join(dir, "mq.json"), menus: src });
+    const mq = new MasterQueueBoard({ ...base, getChannel: async () => mc.ch, jobs: () => [], mayBeBelow: () => false, receiptsDir: join(dir, "receipts"), stateFile: join(dir, "mq.json"), menus: src });
     const nb = new NeedsYouBoard({ ...base, getChannel: async () => ny.ch, stateFile: join(dir, "ny.json"), alerts: false, ...src });
     await mq.refresh();
     await nb.refresh();
-    return { master: fm.list.map((m) => m.content).join("\n"), needs: ny.list.map((m) => m.content).join("\n") };
+    return { master: mc.list.map((m) => m.content).join("\n"), needs: ny.list.map((m) => m.content).join("\n") };
   }
   const links = (t: string) => [...t.matchAll(/\]\(<(https:[^>]+)>\)/g)].map((m) => m[1]!).filter((u) => !u.startsWith(DASH)).sort();
 
@@ -810,19 +810,19 @@ test("master queue needs rows are action blocks with the unblock count (owner 20
   expect(l).toContain("🔓 unblocks 2 cards");
 });
 
-test("needs-you alerts-only mode: no board in FIRSTMATE, one ping per new card (owner 2026-10-27)", async () => {
+test("needs-you alerts-only mode: no board in Chief, one ping per new card (owner 2026-10-27)", async () => {
   const { NeedsYouBoard } = await import("../../src/board/needsyou.ts");
   const dir = mkdtempSync(join(tmpdir(), "nyao-"));
   const items = join(dir, "items.json");
   writeFileSync(items, JSON.stringify({ items: [] }));
-  const fm = fakeChannel("bot");
-  const nb = new NeedsYouBoard({ getChannel: async () => fm.ch, botId: () => "bot", itemsFile: items, stateFile: join(dir, "s.json"), dash: DASH, log: () => {}, now: () => NOW, alertsOnly: true });
+  const mc = fakeChannel("bot");
+  const nb = new NeedsYouBoard({ getChannel: async () => mc.ch, botId: () => "bot", itemsFile: items, stateFile: join(dir, "s.json"), dash: DASH, log: () => {}, now: () => NOW, alertsOnly: true });
   await nb.refresh();
-  expect(fm.list.length).toBe(0);
+  expect(mc.list.length).toBe(0);
   writeFileSync(items, JSON.stringify({ items: [{ id: "w1", t: "Do it", s: "waiting", q: "https://discord.com/channels/1/2/3", action: "Tap it", cts: NOW }] }));
   await nb.refresh();
-  expect(fm.list.length).toBe(1);
-  expect(fm.list[0]!.content.startsWith("🔔")).toBe(true);
+  expect(mc.list.length).toBe(1);
+  expect(mc.list[0]!.content.startsWith("🔔")).toBe(true);
 });
 
 
@@ -848,7 +848,7 @@ test("multi-page board: ✍️ Needs you ends up on the last page (card mq-needs
 });
 
 test("why link (card why-link-dashboard): opens the dashboard 🧾 Why panel, never the raw receipt JSON", () => {
-  const dash = "https://omarchy-rig.tail000000.ts.net/reports/firstmate/";
+  const dash = "https://omarchy-rig.tail000000.ts.net/reports/chief/";
   const u = new URL(whyLink(dash, "a&b c", "old name.json"));
   // Same dashboard page as the card links, with the deep-link params the dashboard reads (deeplink-contract.md C13).
   expect(u.origin + u.pathname).toBe(dash);
@@ -899,7 +899,7 @@ import { answeredMenuIds as _answeredMenuIds } from "../../src/board/needsyou.ts
 describe("answered owner question leaves ⛔ Blocked (card answered-menu-clears-block)", () => {
   const T = Date.UTC(2026, 10, 5, 12);
   const Q = (m: string) => `https://discord.com/channels/1/2/${m}`;
-  const cards: FmCard[] = [
+  const cards: McCard[] = [
     { id: "open", t: "Open q", s: "partial", q: Q("111") },
     { id: "ans", t: "Answered q", s: "partial", q: Q("222") },
     { id: "late", t: "Answered after receipt", s: "partial", queued: T - 60_000 },
@@ -914,8 +914,8 @@ describe("answered owner question leaves ⛔ Blocked (card answered-menu-clears-
     expect(rowLine(by["card:open"]!, T)).toContain(`🙋 [you](<${Q("111")}>)`);
     expect(rowLine(by["card:ans"]!, T)).not.toContain("❓");
   });
-  test("an answered card that still waits for an open blocker keeps its ⛔ row (fm-autogrind does not restart it)", () => {
-    const both: FmCard[] = [
+  test("an answered card that still waits for an open blocker keeps its ⛔ row (mc-autogrind does not restart it)", () => {
+    const both: McCard[] = [
       { id: "dep", t: "Open blocker", s: "running", job: "w9:p9" },
       { id: "wait", t: "Answered but blocked", s: "partial", queued: T - 60_000, blockedBy: "dep" },
     ];
@@ -926,7 +926,7 @@ describe("answered owner question leaves ⛔ Blocked (card answered-menu-clears-
   });
   test("a pickup-cleared card held by an until time gate names the restart time; a non-pickup card with done blockedBy and future until stays blocked", () => {
     const until = new Date(T + 3600_000).toISOString();
-    const both: FmCard[] = [
+    const both: McCard[] = [
       { id: "dep", t: "Done blocker", s: "done" },
       { id: "held", t: "Held by run cap", s: "partial", blockedBy: "dep", until },
       { id: "ans-held", t: "Answered but held by run cap", s: "partial", queued: T - 60_000, blockedBy: "dep", until },
@@ -961,7 +961,7 @@ describe("answered owner question leaves ⛔ Blocked (card answered-menu-clears-
 });
 
 test("Blocked row: blocker title links like its Running row, gear for running, 🗃️ Card link (owner 2026-11-07)", () => {
-  const cards: FmCard[] = [{ id: "a", t: "A", s: "partial", blockedBy: ["b"] }, { id: "b", t: "Builder", s: "running", job: "wB:p9" }];
+  const cards: McCard[] = [{ id: "a", t: "A", s: "partial", blockedBy: ["b"] }, { id: "b", t: "Builder", s: "running", job: "wB:p9" }];
   const rows = cardRows(cards, new Map<string, Receipt>([["a", { card: "a", result: "blocked", tsMs: NOW - 1, summary: "x" }]]), NOW, DASH);
   const text = renderMasterPages(rows, NOW, DASH, 1900, "<a:spin_gear:1>", "", [], "", "", { blockedExpanded: true }).join("\n");
   expect(text).toMatch(/⛔ .*\]\(<[^>]*\?item=a>\) · \d+[hm]*\n/); // uniform link rule (owner 2026-12-09): title -> card, no duplicate · [Card]
@@ -976,8 +976,8 @@ test("Blocked row: blocker title links like its Running row, gear for running, �
 describe("bots line: down units with their cards (card unit-down-triage)", () => {
   const c = { running: 27, scheduled: 38, down: 2 };
   test("the unitheal list names what each down unit's card is doing and links the cards", () => {
-    const t = botsLine(c, [{ card: "unit-a", state: "healing" }, { card: "unit-b", state: "needs you" }, { card: "unit-c", state: "healing" }], "https://d.example/fm", 0);
-    expect(t).toBe("27 running · 38 scheduled · ⚠️ 3 down ([🩹 2 healing · ✍️ 1 needs you](<https://d.example/fm?tag=unit-down>))");
+    const t = botsLine(c, [{ card: "unit-a", state: "healing" }, { card: "unit-b", state: "needs you" }, { card: "unit-c", state: "healing" }], "https://d.example/mc", 0);
+    expect(t).toBe("27 running · 38 scheduled · ⚠️ 3 down ([🩹 2 healing · ✍️ 1 needs you](<https://d.example/mc?tag=unit-down>))");
   });
   test("needs you only when the card is in the board's Needs you list (owner 2026-11-08, card needs-you-state-e2e)", () => {
     const down = [{ card: "unit-a", state: "needs you" as const }, { card: "unit-b", state: "needs you" as const }];
@@ -986,8 +986,8 @@ describe("bots line: down units with their cards (card unit-down-triage)", () =>
     expect(botsLine({ ...c, down: 2 }, down, "", 0, new Set())).toBe("27 running · 38 scheduled · ⚠️ 2 down (🔧 2 needs a check)");
   });
   test("no unitheal list: the plain bots-page count; nothing down: no warning", () => {
-    expect(botsLine(c, null, "https://d.example/fm", 0)).toBe("27 running · 38 scheduled · ⚠️ 2 down");
-    expect(botsLine({ ...c, down: 0 }, [], "https://d.example/fm", 0)).toBe("27 running · 38 scheduled");
+    expect(botsLine(c, null, "https://d.example/mc", 0)).toBe("27 running · 38 scheduled · ⚠️ 2 down");
+    expect(botsLine({ ...c, down: 0 }, [], "https://d.example/mc", 0)).toBe("27 running · 38 scheduled");
     // the bots page counts more than unitheal tracks: the count stays, the gap is named
     expect(botsLine(c, [{ card: "unit-a", state: "healing" }], "", 0)).toBe("27 running · 38 scheduled · ⚠️ 2 down (🩹 1 healing · 1 without a card)");
     expect(botsLine(null, null, "", 4)).toBe("4 linked to cards");
@@ -1097,7 +1097,7 @@ describe("mq-links-uniform: every row with a card links its title uniformly to `
   test("Needs you", () => ends(rowLine(needsRows([{ id: "n1", t: "Approve", s: "waiting", action: "Do it", q: "https://discord.com/channels/1/2/3" }], NOW, DASH)[0]!, NOW), "n1"));
   test("Needs you (card-linked menu via MenuRow.card or q, guarded against empty link)", () => {
     const msgUrl = "https://discord.com/channels/1/2/333";
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "m1", t: "Menu card by id", s: "running" },
       { id: "m2", t: "Menu card by q", s: "partial", q: msgUrl },
       { id: "emptyq", t: "Empty q card", s: "partial", q: "" },
@@ -1126,7 +1126,7 @@ describe("running row: now line and pane state", () => {
     expect(herdrPlace("🤖 b", panes, tabs)?.agent).toBe("idle");
   });
   test("an owner answer newer than the last status is the now line; a newer status replaces it", () => {
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "a", t: "LEAPS paper-only (disarmed)", s: "running", job: "wB:p1", beat: NOW - 600_000, beatNote: "arming live", queued: NOW - 60_000, n: "📨 answered 10:00: keep it disarmed ⏪ before: long card description" },
       { id: "b", t: "Other", s: "running", job: "wB:p2", beat: NOW - 10_000, beatNote: "now: paper test run", queued: NOW - 60_000, n: "📨 answered 10:00: yes" },
     ];
@@ -1166,7 +1166,7 @@ describe("running row: now line and pane state", () => {
 
 describe("card pause-resume-emergency: ⏸️ Paused section", () => {
   test("Pause all cards (partial + '⏹️ Paused:' note, no job) get their own section; backlog and plain partial cards do not", () => {
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "p1", t: "Paused work", s: "partial", n: "⏹️ Paused: paused from Discord by owner", cts: NOW - 120_000 },
       { id: "st", t: "Stopped work", s: "partial", n: "⏹️ Stopped: by owner", cts: NOW - 120_000 },
       { id: "bk", t: "Parked for Monday", s: "backlog", n: "owner test trade Monday", cts: NOW - 120_000 },
@@ -1215,7 +1215,7 @@ describe("CI chip link punctuation (cards mq-render-small-bugs, mq-ci-chip-link)
 
 test("Planned and Backlog lines (owner 2026-11-13; split 2026-11-14); shown under Finished", () => {
   const { leftLine: ll, renderMasterPages: rp } = require("../../src/board/masterqueue.ts");
-  const cards: FmCard[] = [{ id: "a", s: "planned" }, { id: "b", s: "planned" }, { id: "c", s: "backlog" }, { id: "d", s: "done" }];
+  const cards: McCard[] = [{ id: "a", s: "planned" }, { id: "b", s: "planned" }, { id: "c", s: "backlog" }, { id: "d", s: "done" }];
   const line = ll(cards, DASH);
   expect(line).toBe(`📋 **Planned:** 2 → [list](<${DASH}?tab=planned>)\n🗃️ **Backlog:** 1 → [list](<${DASH}?tab=backlog>)`);
   const text = rp([], NOW, DASH, 1900, "⚙️", "", [], "", line).join("\n");
@@ -1242,8 +1242,8 @@ test("summary lines: Bots and Scheduled jobs apart, no blank lines between summa
 import { leftLine as _leftLine } from "../../src/board/masterqueue.ts";
 import { autogrindLine as _agLine } from "../../src/board/autogrind.ts";
 test("header links deep-link to filtered dashboard views", () => {
-  const D = "https://dash.example/firstmate/";
-  const left = _leftLine([{ id: "a", s: "planned" }, { id: "b", s: "backlog" }] as FmCard[], D);
+  const D = "https://dash.example/chief/";
+  const left = _leftLine([{ id: "a", s: "planned" }, { id: "b", s: "backlog" }] as McCard[], D);
   expect(left).toBe(`📋 **Planned:** 1 → [list](<${D}?tab=planned>)\n🗃️ **Backlog:** 1 → [list](<${D}?tab=backlog>)`);
   // Bots / Scheduled jobs / Finished links: pinned in the golden board (test/golden/master-queue.txt).
   const g = require("node:fs").readFileSync(join(import.meta.dir, "..", "golden/master-queue.txt"), "utf8") as string;
@@ -1389,7 +1389,7 @@ describe("pause/resume round trip on the Running page (card mq-buttons-below-run
   });
 });
 
-test("reason chips open what they say (link audit 2026-11-15, owner msg 1450000000834666496)", () => {
+test("reason chips open what they say (link audit 2026-11-15, owner msg 1450000000838860800)", () => {
   const { reasonChip, cardItemUrl } = require("../../src/board/masterqueue.ts");
   const D = "https://dash.example/";
   const base = { open: [] as string[], byId: new Map(), dash: D, parked: false, qUrl: "", why: `${D}?item=x&why=1` };
@@ -1402,7 +1402,7 @@ test("reason chips open what they say (link audit 2026-11-15, owner msg 14500000
   expect(reasonChip({ ...base, reason: "x", open: ["root"], byId: new Map([["root", b]]) })).toBe(`⏳ [root](<${cardItemUrl("root", D)}>)`);
 });
 
-describe("⏳ CI chip always links to CI (card mq-ci-chip-link, owner msg 1450000001082130432)", () => {
+describe("⏳ CI chip always links to CI (card mq-ci-chip-link, owner msg 1450000001086324736)", () => {
   const { reasonChip, cardRows } = require("../../src/board/masterqueue.ts");
   const D = "https://dash.example/";
   const WHY = `${D}?item=x&why=1`;
@@ -1463,27 +1463,27 @@ describe("card firstmate-stack-no-jobs (owner 2026-11-26)", () => {
   const threads: Record<string, string> = { discord: "1450000000264241152", "meta-dev": "1450000000276824064" };
   const res = { stackChannel: (s: string) => threads[s], stackUrl: (s: string) => (threads[s] ? `https://discord.com/channels/1/${threads[s]}` : undefined) };
   test("every queued row links its stack, also when the thread is archived (no <#id> resolve)", () => {
-    const cards: FmCard[] = [
-      { id: "q1", job: "wB:p91", t: "Fix board", s: "planned", stack: "discord", cts: String(T - 60_000) } as FmCard,
-      { id: "q2", job: "wB:p92", t: "Old firstmate job", s: "planned", stack: "firstmate", cts: String(T - 60_000) } as FmCard,
-      { id: "q3", job: "wB:p93", t: "No stack", s: "planned", cts: String(T - 60_000) } as FmCard,
+    const cards: McCard[] = [
+      { id: "q1", job: "wB:p91", t: "Fix board", s: "planned", stack: "discord", cts: String(T - 60_000) } as McCard,
+      { id: "q2", job: "wB:p92", t: "Old chief job", s: "planned", stack: "chief", cts: String(T - 60_000) } as McCard,
+      { id: "q3", job: "wB:p93", t: "No stack", s: "planned", cts: String(T - 60_000) } as McCard,
     ];
     const rows = crNJ(cards, new Map(), T, "", res);
     for (const r of rows) {
       expect(r.stack).not.toBe(G_NJ);
       const line = rlNJ(r, T);
       expect(line).toMatch(/<#\d+>|\]\(<https:\/\/discord\.com\/channels\//);
-      expect(line).not.toContain("firstmate stack");
+      expect(line).not.toContain("chief stack");
     }
     expect(rows.find((r) => r.key === "card:q2")!.stack).toBe(JS_NJ);
   });
-  test("orchestrator / master-queue / bot requests never route to firstmate", () => {
+  test("orchestrator / master-queue / bot requests never route to chief", () => {
     const cfg = rcNJ({});
     for (const t of [
       "the master queue Queued section shows plain stack names",
       "autogrind keeps starting the same card",
       "orchestrator should hand jobs to stacks",
-      "fix the fm receipt flow for blocked jobs",
+      "fix the mc receipt flow for blocked jobs",
       "restart the discord bot service on the rig",
     ]) {
       const d = rrNJ(t, {}, cfg).decision;
@@ -1498,7 +1498,7 @@ describe("card master-queue-calendar-emoji: 📅 on Blocked, Needs Check, Paused
   const BASE = Date.parse("2026-12-02T15:00:00Z"); // 2026-12-02 10:00 ET
 
   test("Blocked row with future until or [waits until ...] shows ⛔📅 and 📅 until chip (outranking PR links)", () => {
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       {
         id: "flow-study",
         t: "Flow control: agreement study re-run after 20 sessions",
@@ -1546,7 +1546,7 @@ describe("card master-queue-calendar-emoji: 📅 on Blocked, Needs Check, Paused
   });
 
   test("Blocked row with both open blockedBy and future until keeps blocker chip and shows ⛔📅 on top line", () => {
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "runner-bump", t: "Runner bump", s: "running", job: "wB:p1" },
       {
         id: "etf-review",
@@ -1568,7 +1568,7 @@ describe("card master-queue-calendar-emoji: 📅 on Blocked, Needs Check, Paused
   });
 
   test("Cleared Needs Check card (owner pickup) and Paused card with future time gate append 📅; non-pickup done-blocker card with future gate stays ⛔📅", () => {
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "dep", t: "Done blocker", s: "done" },
       { id: "check-cal", t: "Answered but time-gated", s: "partial", queued: BASE - 60_000, blockedBy: "dep", n: "Note [waits until 2026-12-09T16:00:00-05:00]" },
       { id: "still-gated", t: "Blocker done but still time-gated", s: "partial", blockedBy: "dep", n: "Note [waits until 2026-12-09T16:00:00-05:00]" },
@@ -1590,7 +1590,7 @@ describe("card master-queue-calendar-emoji: 📅 on Blocked, Needs Check, Paused
   });
 
   test("Queued rows with future-date holds show 📅 with plain regular numbers", () => {
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "q-ordinary", t: "Ordinary queued card", s: "planned", job: "wB:p1", cts: BASE - 120_000 },
       { id: "q-future", t: "Long-horizon study after 2027-02-22", s: "planned", job: "wB:p2", cts: BASE - 60_000, n: "Time gate: not before 2027-02-22" },
     ];
@@ -1605,7 +1605,7 @@ describe("card master-queue-calendar-emoji: 📅 on Blocked, Needs Check, Paused
   });
 
   test("Blocked row falls back to receipt.until and receipt.summary future-date prose when card.until is unset", () => {
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "rec-until", t: "Receipt until only", s: "partial", stack: "vertex" },
       { id: "rec-prose", t: "Receipt prose only", s: "partial", stack: "vertex" },
     ];
@@ -1623,7 +1623,7 @@ describe("card master-queue-calendar-emoji: 📅 on Blocked, Needs Check, Paused
   });
 
   test("Card fix-queued-already-running-limbo: live working planned/partial cards render in Running; stale/gone/done/blocked never render as already running in Queued", () => {
-    const cards: FmCard[] = [
+    const cards: McCard[] = [
       { id: "pl-live", t: "Planned with live working pane", s: "planned", job: "wB:pLIVE", cts: BASE - 60_000, n: "now running" },
       { id: "part-live", t: "Partial with live working pane", s: "partial", job: "wB:pLIVE2", cts: BASE - 60_000 },
       { id: "pl-stopped", t: "Stopped card with working agent", s: "planned", job: "wB:pSTOP", cts: BASE - 60_000, n: "⏹️ Stopped: owner" },

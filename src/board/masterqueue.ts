@@ -1,6 +1,6 @@
 /**
- * 📋 Master queue (owner 2026-10-23, "where is my master queue report"): one live board in the FIRSTMATE
- * channel that lists EVERY job: bot runs in any channel (src/queue.ts) plus FIRSTMATE cards that carry a
+ * 📋 Master queue (owner 2026-10-23, "where is my master queue report"): one live board in the Chief
+ * channel that lists EVERY job: bot runs in any channel (src/queue.ts) plus Chief cards that carry a
  * `job` field (Herdr side sessions, units) and their worker receipts.
  *
  * Submodules (all re-exported here for backwards compatibility):
@@ -14,6 +14,7 @@ import { cardIdOf, readUnblockIndex } from "./unblocklinks.ts";
 import { answeredMenuIds, loadOpenMenus, type BoardChannel, type BoardMsg, type MenuRow, type MenuSource } from "./needsyou.ts";
 import { readAutogrindSkipped } from "./autogrind.ts";
 import { WORKING_EMOJI } from "../config.ts";
+import { nextTurn } from "../core/turns.ts";
 import { readRestartState, restartLine, restartStateFile } from "../jobs/restartline.ts";
 import {
   blockedSummaryLine, checkSummaryLine, COLLAPSED_META,
@@ -27,7 +28,7 @@ import {
 } from "./runningcollapse.ts";
 import {
   asItems, cardItemUrl, isMasterBoard, KEEP_FINISHED_MS, MASTER_HEAD,
-  type DoneJob, type FmCard, type LiveJob, type Receipt, type Resolvers, type Row,
+  type DoneJob, type McCard, type LiveJob, type Receipt, type Resolvers, type Row,
 } from "./masterqueue-types.ts";
 import { botCounts, downUnits, readCards, readReceipts } from "./masterqueue-store.ts";
 import {
@@ -55,7 +56,7 @@ export type MasterOpts = {
   getChannel: () => Promise<BoardChannel | null>;
   /** Board notice line below the head ("" = none); owner alert pause. */
   notice?: () => string;
-  /** Daily summary line below 🏁 Finished ("" = none); card fm-autogrind "🤖 auto-started N". */
+  /** Daily summary line below 🏁 Finished ("" = none); card mc-autogrind "🤖 auto-started N". */
   summary?: () => string;
   botId: () => string | undefined;
   /** Button rows on the page that ends Running (Running/Queued Show all / Hide toggles, ⏸️ Pause / ▶️ Resume,
@@ -70,7 +71,7 @@ export type MasterOpts = {
   itemsFile: string;
   /** restart-pending state file (test hook; default ~/.local/state/omp-discord/restart-pending.json). */
   restartStateFile?: string;
-  /** autogrind.json status file (test hook; default ~/.local/state/fm-spawn/autogrind.json). */
+  /** autogrind.json status file (test hook; default ~/.local/state/mc-spawn/autogrind.json). */
   autogrindFile?: string;
   receiptsDir: string;
   stateFile: string;
@@ -292,9 +293,8 @@ export class MasterQueueBoard {
     return run;
   }
 
-  rows(menus: MenuRow[] = [], preloadedReceipts?: Map<string, Receipt>): Row[] {
+  rows(menus: MenuRow[] = [], preloadedReceipts?: Map<string, Receipt>, cards = readCards(this.o.itemsFile) ?? []): Row[] {
     const now = this.now();
-    const cards = readCards(this.o.itemsFile) ?? [];
     const receipts = preloadedReceipts ?? readReceipts(this.o.receiptsDir);
     const skipped = readAutogrindSkipped(this.o.autogrindFile);
     const nRows = needsRows(cards, now, this.o.dash, menus);
@@ -303,15 +303,15 @@ export class MasterQueueBoard {
     return withTraces(rows, readUnblockIndex(this.unblockIndexFile(), now));
   }
 
-  /** firstmate/unblock/index.json next to items.json (scripts/fm-unblock). */
+  /** chief/unblock/index.json next to items.json (scripts/mc-unblock). */
   unblockIndexFile(): string {
     return join(dirname(this.o.itemsFile), "unblock", "index.json");
   }
 
   /** Open menus for the ✍️ Needs you section (empty without a menu source). */
-  async openMenus(): Promise<MenuRow[]> {
+  async openMenus(cards = readCards(this.o.itemsFile) ?? []): Promise<MenuRow[]> {
     if (!this.o.menus) return [];
-    const rows = await loadOpenMenus(this.o.menus, asItems(readCards(this.o.itemsFile) ?? [])).catch((e) => (this.o.log(`master queue menus: ${(e as Error).message}`), [] as MenuRow[]));
+    const rows = await loadOpenMenus(this.o.menus, asItems(cards)).catch((e) => (this.o.log(`master queue menus: ${(e as Error).message}`), [] as MenuRow[]));
     // Card needsyou-stack-thread-menus: log the open-menu keys when they change, so a missing menu leaves evidence.
     const keys = rows.map((r) => r.key).join(",");
     if (keys !== this.lastMenuKeys) this.o.log(`master queue menus: ${rows.length} open [${keys}]`);
@@ -358,17 +358,23 @@ export class MasterQueueBoard {
       data = this.snapshot!;
       renderNow = this.snapshot!.renderAt;
     } else {
+      // Card bot-board-redraw-minute-stall: each step in its own turn of the event loop.
+      await nextTurn();
       const receipts = readReceipts(this.o.receiptsDir);
-      const allRows = this.rows(await this.openMenus(), receipts);
+      const cards = readCards(this.o.itemsFile) ?? []; // one version for the menus, the rows and the counts
+      const menus = await this.openMenus(cards);
+      await nextTurn();
+      const allRows = this.rows(menus, receipts, cards);
       try { this.o.onRows?.(allRows, now); } catch (e) { this.o.log(`master queue onRows: ${(e as Error).message}`); }
       data = {
         allRows,
         notice: [this.o.notice?.() ?? "", ...this.restartTop(now)].filter(Boolean).join("\n"),
         top: [],
         summary: this.o.summary?.() ?? "",
-        left: leftLine(readCards(this.o.itemsFile) ?? [], this.o.dash),
+        left: leftLine(cards, this.o.dash),
       };
       renderNow = now;
+      await nextTurn();
     }
 
     const want = target ?? this.expanded;
@@ -662,7 +668,7 @@ export class MasterQueueBoard {
 }
 
 /**
- * Owner 2026-10-24 (card mq-live-tab): the 📋 Master queue covers the FIRSTMATE channel, so the bridge posts
+ * Owner 2026-10-24 (card mq-live-tab): the 📋 Master queue covers the Chief channel, so the bridge posts
  * no per-message ⏳ Queue box there. Every other channel keeps it. `/queue` still prints one on request.
  */
 

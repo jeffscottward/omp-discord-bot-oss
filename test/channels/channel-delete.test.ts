@@ -65,17 +65,17 @@ test("tabHasBusyPane detects working, blocked, and live Boat panes", () => {
 test("live Boat pane (or sibling Boat pane in same tab) blocks tab close", async () => {
   // Boat pane itself reports agent_status: null in Herdr
   fakeHerdr([{ pane_id: "w:p1", tab_id: "w:t1", agent_status: null }]);
-  HOSTS[0]!.psCmd = "printf 'python3 /r/fm-boat-worker --env omp-public --pane w:p1\\n'";
+  HOSTS[0]!.psCmd = "printf 'python3 /r/mc-boat-worker --env omp-public --pane w:p1\\n'";
   const m1 = mirror();
   expect((await m1.closeDeleted("C1"))?.result).toBe("busy");
   expect(m1.entries.length).toBe(1);
 
-  // Deleted channel's pane is idle, but sibling pane in the same tab runs fm-boat-worker
+  // Deleted channel's pane is idle, but sibling pane in the same tab runs mc-boat-worker
   fakeHerdr([
     { pane_id: "w:p1", tab_id: "w:t1", agent_status: "idle" },
     { pane_id: "w:p2", tab_id: "w:t1", agent_status: null },
   ]);
-  HOSTS[0]!.psCmd = "printf 'python3 /r/fm-boat-worker --env omp-public --pane w:p2\\n'";
+  HOSTS[0]!.psCmd = "printf 'python3 /r/mc-boat-worker --env omp-public --pane w:p2\\n'";
   const m2 = mirror();
   expect((await m2.closeDeleted("C1"))?.result).toBe("busy");
   expect(m2.entries.length).toBe(1);

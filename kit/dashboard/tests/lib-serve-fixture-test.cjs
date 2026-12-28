@@ -1,7 +1,7 @@
 // Unit tests for lib.serveFixture() (card unit-firstmate-tests-fix, 2026-12-01).
 // Browser-free, runs in <2 s: verifies OS-allocated ephemeral port binding, concurrent isolation,
 // independence from occupied 18790..19289 ports, static MIME/index/400/403/404 handling,
-// FM_WEB_DIR asset isolation and fail-fast checks, extra-key escape rejection, and idempotent teardown.
+// MC_WEB_DIR asset isolation and fail-fast checks, extra-key escape rejection, and idempotent teardown.
 const assert = require("assert");
 const fs = require("fs");
 const http = require("http");
@@ -38,8 +38,8 @@ async function bindDummyInLegacyRange() {
   throw new Error("no free port in 18790..19289 for dummy occupant test");
 }
 
-function listFmTempDirs() {
-  return new Set(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith("fm-e2e-")));
+function listMcTempDirs() {
+  return new Set(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith("mc-e2e-")));
 }
 
 async function testStaticAndErrors() {
@@ -49,7 +49,7 @@ async function testStaticAndErrors() {
   });
   try {
     assert.strictEqual(tg.live, false);
-    assert.match(tg.base, /^http:\/\/127\.0\.0\.1:\d+\/firstmate\/$/);
+    assert.match(tg.base, /^http:\/\/127\.0\.0\.1:\d+\/chief\/$/);
     const port = Number(new URL(tg.base).port);
     assert(port > 0, "ephemeral port must be > 0");
     assert(fs.existsSync(path.join(tg.dir, "items.json")), "tg.dir must exist on disk");
@@ -84,13 +84,13 @@ async function testStaticAndErrors() {
     assert.strictEqual(rMissing.status, 404);
 
     // Encoded slashes bypass WHATWG URL normalization and exercise the path-escape guard directly.
-    const rEscape = await rawGet(port, "/firstmate/%2e%2e%2f%2e%2e%2fetc/hosts");
+    const rEscape = await rawGet(port, "/chief/%2e%2e%2f%2e%2e%2fetc/hosts");
     assert.strictEqual(rEscape.status, 403);
 
-    const rBadPct = await rawGet(port, "/firstmate/%E0%A4%A");
+    const rBadPct = await rawGet(port, "/chief/%E0%A4%A");
     assert.strictEqual(rBadPct.status, 400);
 
-    const rNul = await rawGet(port, "/firstmate/%00index.html");
+    const rNul = await rawGet(port, "/chief/%00index.html");
     assert.strictEqual(rNul.status, 400);
   } finally {
     tg.stop();
@@ -122,28 +122,28 @@ async function testConcurrencyAndOccupiedLegacyPort() {
 }
 
 async function testWebDirIsolationAndFailFast() {
-  const prevWeb = process.env.FM_WEB_DIR;
-  const tmpWeb = fs.mkdtempSync(path.join(os.tmpdir(), "fm-web-iso-"));
-  const emptyWeb = fs.mkdtempSync(path.join(os.tmpdir(), "fm-web-empty-"));
+  const prevWeb = process.env.MC_WEB_DIR;
+  const tmpWeb = fs.mkdtempSync(path.join(os.tmpdir(), "mc-web-iso-"));
+  const emptyWeb = fs.mkdtempSync(path.join(os.tmpdir(), "mc-web-empty-"));
   try {
     fs.writeFileSync(path.join(tmpWeb, "index.html"), "<!doctype html><title>MARKER-HTML</title><script src='app.js'></script>");
     fs.writeFileSync(path.join(tmpWeb, "app.js"), "// MARKER-JS\n");
     fs.writeFileSync(path.join(tmpWeb, "prguard.json"), '{"live":true}');
     fs.writeFileSync(path.join(tmpWeb, "shot.png"), "not-a-kit-asset");
 
-    process.env.FM_WEB_DIR = tmpWeb;
+    process.env.MC_WEB_DIR = tmpWeb;
     const tg = await lib.serveFixture();
     try {
       const rHtml = await fetch(tg.base);
       assert.strictEqual(rHtml.status, 200);
-      assert((await rHtml.text()).includes("MARKER-HTML"), "must serve index.html from FM_WEB_DIR");
+      assert((await rHtml.text()).includes("MARKER-HTML"), "must serve index.html from MC_WEB_DIR");
 
       const rJs = await fetch(tg.base + "app.js");
       assert.strictEqual(rJs.status, 200);
-      assert((await rJs.text()).includes("MARKER-JS"), "must serve app.js from FM_WEB_DIR");
+      assert((await rJs.text()).includes("MARKER-JS"), "must serve app.js from MC_WEB_DIR");
 
       const rOpt = await fetch(tg.base + "manifest.json");
-      assert.strictEqual(rOpt.status, 200, "optional asset absent from FM_WEB_DIR falls back to KIT_WEB");
+      assert.strictEqual(rOpt.status, 200, "optional asset absent from MC_WEB_DIR falls back to KIT_WEB");
 
       assert.strictEqual((await fetch(tg.base + "prguard.json")).status, 404, "unrelated live JSON must not be copied");
       assert.strictEqual((await fetch(tg.base + "shot.png")).status, 404, "unrelated live PNG must not be copied");
@@ -151,25 +151,25 @@ async function testWebDirIsolationAndFailFast() {
       tg.stop();
     }
 
-    const beforeEmpty = listFmTempDirs();
-    process.env.FM_WEB_DIR = emptyWeb;
+    const beforeEmpty = listMcTempDirs();
+    process.env.MC_WEB_DIR = emptyWeb;
     await assert.rejects(() => lib.serveFixture(), /missing required web file/);
-    const afterEmpty = listFmTempDirs();
+    const afterEmpty = listMcTempDirs();
     for (const d of afterEmpty) assert(beforeEmpty.has(d), `temp dir leaked on missing required web file: ${d}`);
   } finally {
-    if (prevWeb === undefined) delete process.env.FM_WEB_DIR; else process.env.FM_WEB_DIR = prevWeb;
+    if (prevWeb === undefined) delete process.env.MC_WEB_DIR; else process.env.MC_WEB_DIR = prevWeb;
     fs.rmSync(tmpWeb, { recursive: true, force: true });
     fs.rmSync(emptyWeb, { recursive: true, force: true });
   }
-  console.log("ok   FM_WEB_DIR isolation, optional fallback, and fail-fast without temp leak");
+  console.log("ok   MC_WEB_DIR isolation, optional fallback, and fail-fast without temp leak");
 }
 
 async function testExtraEscapeRejection() {
-  const before = listFmTempDirs();
+  const before = listMcTempDirs();
   await assert.rejects(() => lib.serveFixture({ "../escape.json": "x" }), /escapes fixture dir/);
   await assert.rejects(() => lib.serveFixture({ ".": "x" }), /escapes fixture dir/);
   await assert.rejects(() => lib.serveFixture({ "/tmp/escape.json": "x" }), /escapes fixture dir/);
-  const after = listFmTempDirs();
+  const after = listMcTempDirs();
   for (const d of after) assert(before.has(d), `temp dir leaked on extra escape: ${d}`);
   console.log("ok   extra key escape rejection + temp cleanup");
 }

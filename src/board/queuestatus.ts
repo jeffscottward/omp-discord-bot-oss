@@ -3,7 +3,7 @@
  * and shared future-date / time-gate parsing across Master Queue and Blockers views
  * (cards master-queue-status-emojis, master-queue-calendar-emoji).
  */
-// Keep in sync with VERTEX_STACKS in src/models.ts and scripts/fm-spawn (avoid importing effect via models.ts).
+// Keep in sync with VERTEX_STACKS in src/models.ts and scripts/mc-spawn (avoid importing effect via models.ts).
 const VERTEX_STACKS = new Set(["vertex", "vertex-ui"]);
 
 import { stripMetaClauseForNonVertex, vertexGateHit } from "../ask/vertex-gate.ts";
@@ -179,7 +179,7 @@ function wallWithTzToMs(
 
 /**
  * Strict ISO date (`YYYY-MM-DD`, midnight UTC by default or ET midnight when `dateOnlyTz === "America/New_York"`)
- * or ISO date-time parser matching scripts/fm_gates.py.
+ * or ISO date-time parser matching scripts/mc_gates.py.
  */
 export function parseIsoUntil(raw: string, dateOnlyTz: "UTC" | "America/New_York" = "UTC"): ParsedDate | null {
   const s = raw.trim();
@@ -239,7 +239,7 @@ function extractFutureDateFromText(text: string, now: number): ParsedDate | null
     if (p && p.ms > now && (!best || p.ms > best.ms)) best = p;
   };
 
-  // Pass 1: structured `[waits until <ISO>( (<window> window))?]` tags written by fm-autoclear
+  // Pass 1: structured `[waits until <ISO>( (<window> window))?]` tags written by mc-autoclear
   BRACKET_WAITS_UNTIL.lastIndex = 0;
   for (let m = BRACKET_WAITS_UNTIL.exec(text); m !== null; m = BRACKET_WAITS_UNTIL.exec(text)) {
     const inner = m[1]!.replace(/\s*\([^)]*window\)\s*$/i, "").trim();
@@ -247,7 +247,7 @@ function extractFutureDateFromText(text: string, now: number): ParsedDate | null
   }
   if (best) return best;
 
-  // Pass 2: prose future-date holds (aligned with scripts/fm-autogrind DATE_GATE: ET date-only midnight)
+  // Pass 2: prose future-date holds (aligned with scripts/mc-autogrind DATE_GATE: ET date-only midnight)
   const cleaned = text.replace(URL_RE, " ");
   const nowEt = etParts(now);
   PROSE_DATE_GATE.lastIndex = 0;
@@ -287,7 +287,7 @@ function extractFutureDateFromText(text: string, now: number): ParsedDate | null
     if (parsedTimeMs !== null) {
       consider({ ms: parsedTimeMs, dateOnly: false });
     } else {
-      // Align with scripts/fm-autogrind date_gate: prose date-only holds wait until ET midnight.
+      // Align with scripts/mc-autogrind date_gate: prose date-only holds wait until ET midnight.
       consider({ ms: ianaWallToUtcMs("America/New_York", y, mon, d, 0, 0, 0), dateOnly: true, y, m: mon, d });
     }
   }
@@ -363,7 +363,7 @@ export function isArmingCard(c?: QueueCardLike, skipReason?: string): boolean {
   const areaRoot = String(c.area ?? "").trim().toLowerCase().split(":", 1)[0]!.trim();
   const isTradingStack = stack === "trading" || (!VERTEX_STACKS.has(stack) && areaRoot === "trading");
   const isVertex = !isTradingStack && (VERTEX_STACKS.has(stack) || VERTEX_STACKS.has(areaRoot));
-  // Exclude card ID slug from prose fallback when a title/action/note is present (matching fm-autogrind).
+  // Exclude card ID slug from prose fallback when a title/action/note is present (matching mc-autogrind).
   const prose = [c.t ?? "", c.action ?? "", c.n ?? ""].filter(Boolean).join("\n") || String(c.id ?? "");
   if (isTradingStack) {
     return /\b(?:re-?|un-?|dis)?arm(?:s|ed|ing)?\b/i.test(prose);
@@ -388,7 +388,7 @@ export function isArmingCard(c?: QueueCardLike, skipReason?: string): boolean {
  * - ⛔📅        Blocked by another card AND held by a future date
  * - 🧊         Cooldown
  * - 🛣️         Waiting on a free slot
- * - 🙏👷‍♂️      Needs FIRSTMATE to start (read-only host path)
+ * - 🙏👷‍♂️      Needs Chief to start (read-only host path)
  * - 🙏👑       Owner / manual errand
  * - 🙏🔐       Needs secrets or sign-in
  * - 🙏🚀       Needs deploy release
@@ -412,8 +412,8 @@ export function queueStatus(
       ? c.job.some((x) => String(x ?? "").trim() !== "")
       : Boolean(String(c.job ?? "").trim());
     // Card fix-queued-already-running-limbo: never render "⚙️ already running" inside ⏳ Queued.
-    // If the pane is confirmed stale or the job field is absent/cleared (kit/bin/fm pops `job`), fall through to
-    // the real queue status; otherwise show a neutral transient label until fm-autoclear converges the card state.
+    // If the pane is confirmed stale or the job field is absent/cleared (kit/bin/mc pops `job`), fall through to
+    // the real queue status; otherwise show a neutral transient label until mc-autoclear converges the card state.
     if (!opts?.jobStale && hasJob) {
       return { icon: "🔄", label: "reconciling job" };
     }

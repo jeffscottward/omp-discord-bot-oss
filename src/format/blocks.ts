@@ -1,8 +1,8 @@
-// Paste blocks: fenced blocks meant to be pasted into FIRSTMATE. Each is posted as its own Discord
+// Paste blocks: fenced blocks meant to be pasted into Chief. Each is posted as its own Discord
 // message (only the fenced block), so iOS long-press → Copy Text copies just that block, and it
-// gets a "Send to FIRSTMATE" button. A paste block is a fenced block whose info string is a
-// plain-text language (```text, ```txt, ```plaintext, ```plain, ```prompt) or names FIRSTMATE
-// (```firstmate), or whose label line right before it mentions FIRSTMATE ("Paste into FIRSTMATE:").
+// gets a "Send to Chief" button. A paste block is a fenced block whose info string is a
+// plain-text language (```text, ```txt, ```plaintext, ```plain, ```prompt) or names Chief
+// (```chief), or whose label line right before it mentions Chief ("Paste into Chief:").
 // Other code blocks (```ts, bare ```) stay inline in the prose.
 import { singleHttpUrl } from "./links.ts";
 
@@ -12,10 +12,10 @@ export type Segment =
 
 const OPEN_RE = /^ {0,3}(`{3,}|~{3,})([^`]*)$/;
 const PASTE_INFO: Record<string, true> = { text: true, txt: true, plaintext: true, plain: true, prompt: true, firstmate: true, chief: true };
-const LABEL_RE = /firstmate/i;
+const LABEL_RE = /firstmate/i; // old-name-ok: "chief" alone is a common word, see CHIEF_LABEL_RE
 /** "Paste into Chief:", "Send Chief this:". The word is common ("Chief risk officer", chief.ts), so it counts only as the receiver. */
 const CHIEF_LABEL_RE = /(?:\b(?:paste|send|copy|give|forward|relay)\b.*\b(?:to|into|for)|^[\s*_`>#-]*(?:\d+[.)]\s+)?(?:(?:prompt|message|text)\s+for|send|give|tell|for))\s+[*_`]*chief\b(?![*_`]*\.\w|[-\/@]\w|\s+(?!this\b|the following\b)[a-z])/i;
-const PASTE_LABEL_RE = /\b(paste|send|copy|give|tell|forward|relay)\b|\bfor firstmate\b|firstmate\s*:\s*$/i;
+const PASTE_LABEL_RE = /\b(paste|send|copy|give|tell|forward|relay)\b|\bfor firstmate\b|firstmate\s*:\s*$/i; // old-name-ok: agents that still type the old name
 
 export function isPasteInfo(info: string): boolean {
   const lang = info.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
@@ -49,8 +49,8 @@ export function splitPasteBlocks(text: string): Segment[] {
       break;
     }
     const body = lines.slice(i + 1, j).join("\n");
-    // Owner 2026-10-15: a label must ask to paste/send into FIRSTMATE. A line that only mentions
-    // FIRSTMATE ("Replaying FIRSTMATE's wait shows this:") got a Send button by mistake.
+    // Owner 2026-10-15: a label must ask to paste/send into Chief. A line that only mentions
+    // Chief ("Replaying Chief's wait shows this:") got a Send button by mistake.
     const label = prose.join("\n").replace(/\s+$/, "").split("\n").pop() ?? "";
     const labelled = (LABEL_RE.test(label) && PASTE_LABEL_RE.test(label)) || CHIEF_LABEL_RE.test(label);
     // Owner rule 2026-12-04: a fenced block containing only a single http(s):// URL stays in prose

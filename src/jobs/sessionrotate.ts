@@ -1,8 +1,8 @@
 /**
  * Automatic context-threshold rotation for stateless router sessions (card x-0xg4tsby-system-improvements).
  *
- * Long-lived router sessions (`firstmate`, `stack-*`, and their isolated provider variants) persist durable
- * state on disk (`~/.local/state/fm-stacks/<stack>.md` and `items.json` via `fm`). Waiting for OMP's default
+ * Long-lived router sessions (`chief`, `stack-*`, and their isolated provider variants) persist durable
+ * state on disk (`~/.local/state/mc-stacks/<stack>.md` and `items.json` via `mc`). Waiting for OMP's default
  * 85% compaction threshold on a 1M window (850K tokens) causes 94%+ cache-read re-reads on routine routing
  * turns. Starting a fresh JSONL file in the same session folder once context crosses `OMP_AUTO_ROTATE_MAX_TOKENS`
  * (default 180,000) keeps previous JSONL history intact for `/sessions` and `/resume` while cutting per-turn
@@ -14,7 +14,7 @@ import { newestSessionFile, readSessionContextStats } from "../core/session-stor
 import { tokens } from "./ctxmeter.ts";
 
 export const DEFAULT_AUTO_ROTATE_MAX_TOKENS = 180_000;
-const ROUTER_KEY_RE = /^(?:firstmate(?:-[a-z0-9-]+)?|stack-[a-z0-9-]+)$/i;
+const ROUTER_KEY_RE = /^(?:(?:firstmate|chief)(?:-[a-z0-9-]+)?|stack-[a-z0-9-]+)$/i;
 const CONTINUATION_RE = /^continue\b/i;
 
 export interface RotationPlanInput {
@@ -57,7 +57,7 @@ export function autoRotateThreshold(env: Record<string, string | undefined> = pr
   return Math.max(1, Math.floor(n));
 }
 
-/** True only for stateless router sessions (`firstmate`, `firstmate-<tag>`, `stack-<name>`, `stack-<name>-<tag>`). */
+/** True only for stateless router sessions (`chief`, `chief-<tag>`, `stack-<name>`, `stack-<name>-<tag>`). */
 export function isAutoRotateKey(key: string): boolean {
   return ROUTER_KEY_RE.test(key);
 }
@@ -70,8 +70,8 @@ export function isContinuationText(text: string): boolean {
 /** Build the deterministic 2-line handoff header prepended to the first turn of a rotated session. */
 export function rotationNotice(opts: { key: string; prevUsed: number; maxTokens: number; stackName?: string; stackMemoryPath?: string }): string {
   const stateRef = opts.stackName
-    ? `Read ${opts.stackMemoryPath ?? `~/.local/state/fm-stacks/${opts.stackName}.md`} and run \`fm board --stack ${opts.stackName}\` before acting.`
-    : "Check current card and queue state with `fm` before acting.";
+    ? `Read ${opts.stackMemoryPath ?? `~/.local/state/mc-stacks/${opts.stackName}.md`} and run \`mc board --stack ${opts.stackName}\` before acting.`
+    : "Check current card and queue state with `mc` before acting.";
   return `[Session auto-rotated: previous ${opts.key} session reached ${tokens(opts.prevUsed)} tokens (limit ${tokens(opts.maxTokens)}); prior log kept in session history.\n${stateRef}]\n\n`;
 }
 

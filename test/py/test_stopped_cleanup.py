@@ -23,11 +23,11 @@ assert sc.parse_discord_error(b'{"message": "Thread is archived", "code": 50083}
     50083, "Thread is archived", '{"message": "Thread is archived", "code": 50083}'
 )
 assert sc.parse_discord_error(b"plain error") == (None, "", "plain error")
-err_50083 = sc.DiscordAPIError(400, "DELETE", "/channels/1450000000239075328/messages/1450000001547698176", 50083, "Thread is archived")
-assert "HTTP 400 (Discord 50083: Thread is archived) on DELETE /channels/1450000000239075328/messages/1450000001547698176" == str(err_50083)
+err_50083 = sc.DiscordAPIError(400, "DELETE", "/channels/1450000000239075328/messages/1450000001551892480", 50083, "Thread is archived")
+assert "HTTP 400 (Discord 50083: Thread is archived) on DELETE /channels/1450000000239075328/messages/1450000001551892480" == str(err_50083)
 
 # delete_pairs skips threads archived mid-run (HTTP 400 / Discord 50083) without aborting other channels,
-# skips duplicate pairs in the same archived thread, and still skips FIRSTMATE.
+# skips duplicate pairs in the same archived thread, and still skips Chief.
 calls = []
 def fake_delete(cid, mid):
     calls.append((cid, mid))
@@ -36,7 +36,7 @@ def fake_delete(cid, mid):
 
 deleted, skipped_arch, arch_cids = sc.delete_pairs(
     [
-        (sc.FIRSTMATE_CHANNEL_ID, "fm-ref", "fm-stop"),
+        (sc.CHIEF_CHANNEL_ID, "mc-ref", "mc-stop"),
         ("thread-archived", "ref-1", "stop-1"),
         ("thread-archived", None, "stop-2"),
         ("chan-ok", "ref-3", "stop-3"),

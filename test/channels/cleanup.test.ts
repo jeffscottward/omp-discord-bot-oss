@@ -14,7 +14,7 @@ import {
   hasCaveat,
   idleArchiveMenuSurfaced,
   inferPrMrFromSlug,
-  isFmIsolateCommand,
+  isMcIsolateCommand,
   isPrMrVerifiedMerged,
   mapGitLabPipelineStatus,
   matchTrackerItems,
@@ -58,7 +58,7 @@ describe("cleanup", () => {
 
   test("classify", () => {
     expect(classify(base).kind).toBe("finished");
-    expect(classify({ ...base, name: "rig-github-firstmate" }).kind).toBe("protected");
+    expect(classify({ ...base, name: "rig-github-chief" }).kind).toBe("protected");
     expect(classify({ ...base, name: "rig-github-vertex-p2b" }).kind).toBe("protected");
     expect(classify({ ...base, name: "rig-github-ibkr-auth-check" }).kind).toBe("protected");
     expect(classify({ ...base, idleMs: H }).kind).toBe("active");
@@ -87,7 +87,7 @@ describe("cleanup", () => {
     expect(trackerOpen(items, "rig-github-debates", "2")).toBe(false);
   });
 
-  test("paneBusy: standard omp and fm-isolate wrapper trees", () => {
+  test("paneBusy: standard omp and mc-isolate wrapper trees", () => {
     const ps = [
       "100 1 bash /usr/bin/bash",
       "200 100 omp omp",
@@ -100,17 +100,17 @@ describe("cleanup", () => {
     expect(paneBusy(info(["bash"]), "100 1 bash bash\n500 100 sleep sleep 100")).toBe(true);
     expect(paneBusy("not json", ps)).toBe(true);
 
-    // Real fm-isolate tree: bash -> python3 fm_isolate.py -> bwrap -> bwrap -> {omp, omp __omp_worker_daemon}
+    // Real mc-isolate tree: bash -> python3 mc_isolate.py -> bwrap -> bwrap -> {omp, omp __omp_worker_daemon}
     const isoFg = info([
       { name: "bash", argv: ["/usr/bin/bash"] },
-      { name: "python3", argv: ["/usr/bin/python3", "-sE", "/home/u/.local/share/harness-tick/current/bot/scripts/fm_isolate.py", "exec", "--profile"] },
+      { name: "python3", argv: ["/usr/bin/python3", "-sE", "/home/u/.local/share/harness-tick/current/bot/scripts/mc_isolate.py", "exec", "--profile"] },
       { name: "bwrap", argv: ["bwrap", "--unshare-pid", "--unshare-net"] },
       { name: "bwrap", argv: ["bwrap", "--unshare-pid", "--unshare-net"] },
       { name: "omp", argv: ["/home/u/.local/share/omp-integrations/shift-selection-19.6.0/packages/coding-agent/dist/omp", "--resume", "s.jsonl"] },
     ]);
     const isoPs = [
       "100 1 bash /usr/bin/bash",
-      "200 100 python3 /usr/bin/python3 -sE /home/u/.local/share/harness-tick/current/bot/scripts/fm_isolate.py exec --profile autogrind",
+      "200 100 python3 /usr/bin/python3 -sE /home/u/.local/share/harness-tick/current/bot/scripts/mc_isolate.py exec --profile autogrind",
       "201 200 bwrap bwrap --unshare-pid --unshare-net -- /home/u/dist/omp --resume s.jsonl",
       "202 201 bwrap bwrap --unshare-pid --unshare-net -- /home/u/dist/omp --resume s.jsonl",
       "203 202 omp /home/u/dist/omp --resume s.jsonl",
@@ -123,26 +123,26 @@ describe("cleanup", () => {
     expect(paneBusy(isoFg, `${isoPs}\n206 203 bun bun test`)).toBe(true);
     expect(paneBusy(isoFg, `${isoPs}\n207 202 bash /usr/bin/bash -c cargo build`)).toBe(true);
 
-    // fm-isolate without any omp inside yet -> busy
+    // mc-isolate without any omp inside yet -> busy
     const noOmpPs = [
       "100 1 bash /usr/bin/bash",
-      "200 100 python3 /usr/bin/python3 -sE /x/fm_isolate.py exec",
+      "200 100 python3 /usr/bin/python3 -sE /x/mc_isolate.py exec",
       "201 200 bwrap bwrap --unshare-pid",
     ].join("\n");
     expect(paneBusy(isoFg, noOmpPs)).toBe(true);
 
     // Spoofed python3 -c / -m, attached -c, combined -sW, or direct non-exec subcommand -> busy
-    expect(isFmIsolateCommand(["/usr/bin/python3", "-sE", "/x/fm_isolate.py", "exec"])).toBe(true);
-    expect(isFmIsolateCommand(["python3", "-c", "import os # fm_isolate.py"])).toBe(false);
-    expect(isFmIsolateCommand(["python3", "-cprint(1)#/fm_isolate.py"])).toBe(false);
-    expect(isFmIsolateCommand(["python3", "-sW", "/opt/fm_isolate.py", "-c", "import time"])).toBe(false);
-    expect(isFmIsolateCommand(["python3", "-m", "pytest", "fm_isolate.py"])).toBe(false);
-    expect(isFmIsolateCommand(["python3", "train.py", "fm_isolate.py"])).toBe(false);
-    expect(isFmIsolateCommand(["fm-isolate", "exec", "--profile", "autogrind"])).toBe(true);
-    expect(isFmIsolateCommand(["fm-isolate", "shell"])).toBe(false);
+    expect(isMcIsolateCommand(["/usr/bin/python3", "-sE", "/x/mc_isolate.py", "exec"])).toBe(true);
+    expect(isMcIsolateCommand(["python3", "-c", "import os # mc_isolate.py"])).toBe(false);
+    expect(isMcIsolateCommand(["python3", "-cprint(1)#/mc_isolate.py"])).toBe(false);
+    expect(isMcIsolateCommand(["python3", "-sW", "/opt/mc_isolate.py", "-c", "import time"])).toBe(false);
+    expect(isMcIsolateCommand(["python3", "-m", "pytest", "mc_isolate.py"])).toBe(false);
+    expect(isMcIsolateCommand(["python3", "train.py", "mc_isolate.py"])).toBe(false);
+    expect(isMcIsolateCommand(["mc-isolate", "exec", "--profile", "autogrind"])).toBe(true);
+    expect(isMcIsolateCommand(["mc-isolate", "shell"])).toBe(false);
     const spoofFg = info([
       { name: "bash", argv: ["/usr/bin/bash"] },
-      { name: "python3", argv: ["python3", "-c", "import time; # fm_isolate.py"] },
+      { name: "python3", argv: ["python3", "-c", "import time; # mc_isolate.py"] },
     ]);
     expect(paneBusy(spoofFg, isoPs)).toBe(true);
   });
@@ -164,11 +164,11 @@ describe("cleanup", () => {
   test("extractCardIds and matchTrackerItems for healed channels", () => {
     const ids = extractCardIds([
       "- Card: `no-real-fetch-in-jsdom-tests` · Repo: `vertex`",
-      "Dashboard: https://omarchy-rig.example-tailnet.ts.net/reports/firstmate/?tab=all&item=durable-postgres",
+      "Dashboard: https://omarchy-rig.example-tailnet.ts.net/reports/chief/?tab=all&item=durable-postgres",
       "**Card:** `bold-card-id`",
       "⚓ item:k-keyboard-map-animated",
-      "Run: fm receipt audio-to-decision-e2e-suite done \"merged\"",
-      "Card: none · Card: `TBD` · fm receipt --help",
+      "Run: mc receipt audio-to-decision-e2e-suite done \"merged\"",
+      "Card: none · Card: `TBD` · mc receipt --help",
     ]);
     expect(ids).toEqual([
       "no-real-fetch-in-jsdom-tests",
@@ -628,11 +628,11 @@ describe("cleanup", () => {
 
     const protectedChan = await crossCheckUnsure({
       verdict: unsure,
-      name: "rig-github-firstmate",
+      name: "rig-github-chief",
       channelId: "1006",
       agentStatus: "idle",
       hasOpenAsk: false,
-      trackerItems: [{ id: "fm", s: "done", q: "https://discord.com/channels/1/1006/1" }],
+      trackerItems: [{ id: "mc", s: "done", q: "https://discord.com/channels/1/1006/1" }],
       texts: [],
     });
     expect(protectedChan.kind).toBe("protected");
@@ -680,12 +680,12 @@ describe("cleanup", () => {
 
   test("buildIdleArchiveAskBlock scopes daily batches, sets deletion gate, caps at 23, includes clickable <#channelId> links, and avoids answered drops while deduping identical open batches", () => {
     const now = Date.UTC(2026, 11, 14, 15, 5, 0);
-    const idA = "1450000001556086784";
-    const idB = "1450000001560281088";
-    const idC = "1450000001564475392";
-    const idD = "1450000001568669696";
+    const idA = "1450000001560281088";
+    const idB = "1450000001564475392";
+    const idC = "1450000001568669696";
+    const idD = "1450000001572864000";
     const many = Array.from({ length: 30 }, (_, i) => ({
-      channelId: String(1450000001572864000n + BigInt(i)),
+      channelId: String(1450000001577058304n + BigInt(i)),
       name: `rig-github-ch-${i}`,
       detail: `Long card title for channel ${i} explaining why cleanup is unsure · rig, 72h: no final report yet`,
     }));
@@ -755,8 +755,8 @@ describe("cleanup", () => {
 
   test("buildIdleArchiveAskBlock renders clickable <#channelId> links end-to-end with clean button labels, single-message budget, and working answer matching", () => {
     const now = Date.UTC(2026, 11, 21, 15, 0, 0);
-    const id1 = "1450000001577058304";
-    const id2 = "1450000001581252608";
+    const id1 = "1450000001581252608";
+    const id2 = "1450000001585446912";
     const block = buildIdleArchiveAskBlock(
       [
         { channelId: id1, name: "🤖-3", detail: "rig, 52h: agent idle" },
@@ -812,7 +812,7 @@ describe("cleanup", () => {
 
     // Max 23-channel batch with long details still fits inside ONE Discord message (<= 2000 chars).
     const maxBatch = Array.from({ length: MAX_IDLE_ARCHIVE_CHANNELS }, (_, i) => ({
-      channelId: String(1450000001606418432n + BigInt(i)),
+      channelId: String(1450000001610612736n + BigInt(i)),
       name: `🤖-ch-${i}`,
       detail: `Very long card title number ${i} about idle channel review · omarchy-rig, 120h: no final report yet`,
     }));
@@ -834,8 +834,8 @@ describe("cleanup", () => {
 
   test("buildIdleArchiveAskBlock falls back safely on invalid/dead IDs, disambiguates duplicate fallbacks, and sanitizes untrusted detail", () => {
     const now = Date.UTC(2026, 11, 21, 15, 0, 0);
-    const liveId = "1450000001585446912";
-    const deadId = "1450000001589641216";
+    const liveId = "1450000001589641216";
+    const deadId = "1450000001593835520";
     setMentionCheck((id) => id === liveId);
 
     const block = buildIdleArchiveAskBlock(
@@ -843,7 +843,7 @@ describe("cleanup", () => {
         {
           channelId: liveId,
           name: "live-ch",
-          detail: "Fix `code` *bold* <#1450000001610612736> https://discord.com/channels/1/2/3 (rec(recommended)ommended) (recommended)",
+          detail: "Fix `code` *bold* <#1450000001614807040> https://discord.com/channels/1/2/3 (rec(recommended)ommended) (recommended)",
         },
         { channelId: deadId, name: "##  🤖-3\nnext", detail: "   (recommended)  " },
         { channelId: "200", name: "🤖-3", detail: "https://omarchy-rig.example-tailnet.ts.net/reports/x" },

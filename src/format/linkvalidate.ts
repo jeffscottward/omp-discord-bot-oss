@@ -4,7 +4,7 @@
  * - Catches truncated Discord channel/message URLs (snowflakes < 15 or > 22 digits; `@me` allowed for guild).
  * - Validates `/reports/...` URLs on the local tailnet/loopback host against `REPORTS_WEB_DIR`
  *   (default `~/Documents/reports/web`) without any external network calls.
- * - Allows dynamic `/reports/firstmate` routes served by `front.mjs` and existing directories
+ * - Allows dynamic `/reports/chief` routes served by `front.mjs` and existing directories
  *   (matching `serve.py` directory listings).
  */
 import { existsSync } from "node:fs";
@@ -147,7 +147,7 @@ export function resolveLocalReportPath(url: string, reportsRoot?: string): Resol
     return { kind: "invalid", detail: "path traversal outside reports root" };
   }
 
-  // Dynamic routes served by firstmate-front.service (front.mjs:8791), checked after containment.
+  // Dynamic routes served by mc-front.service (front.mjs:8791), checked after containment.
   for (const name of ["firstmate", "chief"]) {
     const app = resolve(root, name);
     if (target === app || target.startsWith(`${app}${sep}`)) return { kind: "dynamic" };

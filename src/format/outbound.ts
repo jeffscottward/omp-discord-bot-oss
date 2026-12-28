@@ -1,11 +1,11 @@
 import { Cause, Effect, Exit } from "effect";
 import { createActor } from "xstate";
 import { splitPasteBlocks } from "./blocks.ts";
-import { ATTACH_THRESHOLD, FIRSTMATE_CHANNEL_ID } from "../config.ts";
+import { ATTACH_THRESHOLD, CHIEF_CHANNEL_ID } from "../config.ts";
 import { DiscordDeliveryError, runBotEffect, runBotEffectExit, withRetryEffect } from "../core/effect-runtime.ts";
 import { redactString } from "../core/redact.ts";
 import { turboError, turboHub, turboLog, turboState, turboWarn, type TurboLogHub } from "../core/turbo-log.ts";
-import { FirstmateDeleteBlocked } from "../channels/fmguard.ts";
+import { ChiefDeleteBlocked } from "../channels/mcguard.ts";
 import { formatDeviceCodes } from "./devicecodes.ts";
 import { shortenLinks } from "./links.ts";
 import { outboundDeliveryMachine } from "../machines/outbound-delivery.machine.ts";
@@ -125,7 +125,7 @@ export function prepareCopy(text: string): { content: string; hits: Record<strin
   return { content: safe, hits };
 }
 
-/** Minimal Discord message interface for `fm-guard`-safe status chrome finalization. */
+/** Minimal Discord message interface for `mc-guard`-safe status chrome finalization. */
 export interface FinalizableMessage {
   id?: string;
   channelId?: string;
@@ -144,15 +144,15 @@ export interface StripComponentsOptions {
 
 export interface FinalizeStatusMessageOptions {
   channelId?: string;
-  /** Override FIRSTMATE channel id (defaults to `FIRSTMATE_CHANNEL_ID` from config). */
-  firstmateChannelId?: string;
-  /** Explicit FIRSTMATE protection flag (overrides channel id matching when true). */
-  inFirstmate?: boolean;
+  /** Override Chief channel id (defaults to `CHIEF_CHANNEL_ID` from config). */
+  chiefChannelId?: string;
+  /** Explicit Chief protection flag (overrides channel id matching when true). */
+  inChief?: boolean;
   /** Final message content when editing in place. */
   finalText?: string;
   /** Short terminal status line appended/used when `finalText` is omitted (default `"✅ Finished."`). */
   statusLabel?: string;
-  /** When true on a non-FIRSTMATE channel, edits in place instead of deleting. */
+  /** When true on a non-Chief channel, edits in place instead of deleting. */
   keepContent?: boolean;
   maxRetries?: number;
   baseDelayMs?: number;
@@ -162,7 +162,7 @@ export interface FinalizeStatusMessageOptions {
 export interface FinalizeStatusMessageResult {
   action: "edited" | "deleted" | "noop" | "failed";
   channelId: string;
-  inFirstmate: boolean;
+  inChief: boolean;
   content?: string;
   error?: string;
 }
@@ -176,14 +176,14 @@ function inspectDiscordError(
   retryable: boolean;
   retryAfterMs?: number;
   unknownMessage: boolean;
-  fmBlocked: boolean;
+  mcBlocked: boolean;
 } {
-  if (err instanceof FirstmateDeleteBlocked) {
-    return { retryable: false, unknownMessage: false, fmBlocked: true };
+  if (err instanceof ChiefDeleteBlocked) {
+    return { retryable: false, unknownMessage: false, mcBlocked: true };
   }
   const obj = err && typeof err === "object" ? (err as Record<string, unknown>) : null;
   if (obj) {
-    if (seen.has(obj)) return { retryable: false, unknownMessage: false, fmBlocked: false };
+    if (seen.has(obj)) return { retryable: false, unknownMessage: false, mcBlocked: false };
     seen.add(obj);
   }
   const nested = obj?.cause !== undefined && obj.cause !== err ? inspectDiscordError(obj.cause, seen) : null;
@@ -198,16 +198,16 @@ function inspectDiscordError(
   const retryAfterMs =
     retryAfterSec !== undefined ? Math.max(50, Math.round(retryAfterSec * 1000)) : nested?.retryAfterMs;
   const msg = err instanceof Error ? err.message : String(err);
-  const fmBlocked = Boolean(nested?.fmBlocked) || /fm-guard:.*delete blocked/i.test(msg);
+  const mcBlocked = Boolean(nested?.mcBlocked) || /(?:fm|mc)-guard:.*delete blocked/i.test(msg);
   const unknownMessage = Boolean(nested?.unknownMessage) || code === 10008 || /Unknown Message/i.test(msg);
   const retryable =
-    !fmBlocked &&
+    !mcBlocked &&
     !unknownMessage &&
     (Boolean(nested?.retryable) ||
       status === 429 ||
       (status !== undefined && status >= 500) ||
       /rate limit|429|ECONNRESET|ETIMEDOUT|fetch failed|502|503|504/i.test(msg));
-  return { status, code, retryable, retryAfterMs, unknownMessage, fmBlocked };
+  return { status, code, retryable, retryAfterMs, unknownMessage, mcBlocked };
 }
 
 function buildFinalContent(msg: FinalizableMessage, opts: FinalizeStatusMessageOptions): string {
@@ -301,11 +301,11 @@ export async function stripMessageComponents(
 }
 
 /**
- * Canonical `fm-guard`-safe message finalizer driven by `outboundDeliveryMachine`:
- * - In FIRSTMATE (`inFirstmate === true` or `channelId === firstmateChannelId`): NEVER attempts `DELETE`;
+ * Canonical `mc-guard`-safe message finalizer driven by `outboundDeliveryMachine`:
+ * - In Chief (`inChief === true` or `channelId === chiefChannelId`): NEVER attempts `DELETE`;
  *   edits in place with `components: []` to strip `❌ Stop` / `❌ Cancel` buttons and mark final status.
- * - Outside FIRSTMATE: deletes temporary status notices (or edits in place when `keepContent`/`finalText` is set),
- *   and falls back to edit-in-place if `FirstmateDeleteBlocked` is ever raised.
+ * - Outside Chief: deletes temporary status notices (or edits in place when `keepContent`/`finalText` is set),
+ *   and falls back to edit-in-place if `ChiefDeleteBlocked` is ever raised.
  */
 export async function finalizeStatusMessage(
   msg: FinalizableMessage | null | undefined,
@@ -313,12 +313,12 @@ export async function finalizeStatusMessage(
 ): Promise<FinalizeStatusMessageResult> {
   const hub = opts.hub ?? turboHub;
   const channelId = opts.channelId ?? msg?.channelId ?? "";
-  const fmId = opts.firstmateChannelId ?? FIRSTMATE_CHANNEL_ID;
-  const inFirstmate = opts.inFirstmate === true || Boolean(fmId && channelId && channelId === fmId);
-  if (!msg) return { action: "noop", channelId, inFirstmate };
+  const mcId = opts.chiefChannelId ?? CHIEF_CHANNEL_ID;
+  const inChief = opts.inChief === true || Boolean(mcId && channelId && channelId === mcId);
+  if (!msg) return { action: "noop", channelId, inChief };
 
   const emitChromeState = (
-    eventType: "APPLY_FIRSTMATE_CHROME" | "APPLY_EDIT_IN_PLACE" | "APPLY_STANDARD_CHROME",
+    eventType: "APPLY_CHIEF_CHROME" | "APPLY_EDIT_IN_PLACE" | "APPLY_STANDARD_CHROME",
     nextSubstate: "editInPlaceStripButtons" | "editingInPlace" | "deleteWorkingNotice",
     chromeFinalizedMode: "editInPlaceStripButtons" | "deleteWorkingNotice",
   ) => {
@@ -333,14 +333,14 @@ export async function finalizeStatusMessage(
         prevState: JSON.stringify({ finalizingWorkingChrome: "checkingPolicy" }),
         nextState: JSON.stringify({ finalizingWorkingChrome: nextSubstate }),
         eventType,
-        stateContext: { inFirstmate, messageId: msg.id, chromeFinalizedMode },
+        stateContext: { inChief, messageId: msg.id, chromeFinalizedMode },
       },
       hub,
     );
   };
 
-  if (inFirstmate || opts.keepContent || opts.finalText !== undefined) {
-    if (inFirstmate) emitChromeState("APPLY_FIRSTMATE_CHROME", "editInPlaceStripButtons", "editInPlaceStripButtons");
+  if (inChief || opts.keepContent || opts.finalText !== undefined) {
+    if (inChief) emitChromeState("APPLY_CHIEF_CHROME", "editInPlaceStripButtons", "editInPlaceStripButtons");
     else emitChromeState("APPLY_EDIT_IN_PLACE", "editingInPlace", "editInPlaceStripButtons");
     const content = buildFinalContent(msg, opts);
     const res = await stripMessageComponents(msg, {
@@ -349,11 +349,11 @@ export async function finalizeStatusMessage(
       baseDelayMs: opts.baseDelayMs,
       hub,
     });
-    if (res.ok) return { action: "edited", channelId, inFirstmate, content };
-    return { action: "failed", channelId, inFirstmate, error: res.error };
+    if (res.ok) return { action: "edited", channelId, inChief, content };
+    return { action: "failed", channelId, inChief, error: res.error };
   }
 
-  // Non-FIRSTMATE channel: delete temporary status notice with bounded retry on transient/429 errors.
+  // Non-Chief channel: delete temporary status notice with bounded retry on transient/429 errors.
   emitChromeState("APPLY_STANDARD_CHROME", "deleteWorkingNotice", "deleteWorkingNotice");
 
   const maxRetries = Math.max(0, opts.maxRetries ?? 2);
@@ -388,29 +388,29 @@ export async function finalizeStatusMessage(
     turboLog(
       { file: FILE, line: 413, fn: "finalizeStatusMessage", channelId, label: "outbound-chrome-deleted" },
       "chromeDeleted",
-      { messageId: msg.id, channelId, inFirstmate: false },
+      { messageId: msg.id, channelId, inChief: false },
       undefined,
       hub,
     );
-    return { action: "deleted", channelId, inFirstmate: false };
+    return { action: "deleted", channelId, inChief: false };
   }
   const err = Cause.squash(exit.cause);
   const info = inspectDiscordError(err);
-  if (info.unknownMessage) return { action: "deleted", channelId, inFirstmate: false };
-  if (info.fmBlocked) {
-    // Safety net: if fm-guard ever blocks delete even when inFirstmate was not passed, fall back to edit-in-place!
+  if (info.unknownMessage) return { action: "deleted", channelId, inChief: false };
+  if (info.mcBlocked) {
+    // Safety net: if mc-guard ever blocks delete even when inChief was not passed, fall back to edit-in-place!
     turboWarn(
-      { file: FILE, line: 432, fn: "finalizeStatusMessage", channelId, label: "outbound-fm-guard-fallback-edit" },
-      "fmGuardFallback",
+      { file: FILE, line: 432, fn: "finalizeStatusMessage", channelId, label: "outbound-mc-guard-fallback-edit" },
+      "mcGuardFallback",
       { messageId: msg.id, channelId },
-      "fm-guard blocked delete; falling back to edit-in-place strip buttons",
+      "mc-guard blocked delete; falling back to edit-in-place strip buttons",
       hub,
     );
     const content = buildFinalContent(msg, opts);
     const res = await stripMessageComponents(msg, { content, maxRetries, baseDelayMs, hub });
     return res.ok
-      ? { action: "edited", channelId, inFirstmate: true, content }
-      : { action: "failed", channelId, inFirstmate: true, error: res.error };
+      ? { action: "edited", channelId, inChief: true, content }
+      : { action: "failed", channelId, inChief: true, error: res.error };
   }
   const errMsg = err instanceof Error ? err.message : String(err);
   turboError(
@@ -420,14 +420,14 @@ export async function finalizeStatusMessage(
     undefined,
     hub,
   );
-  return { action: "failed", channelId, inFirstmate: false, error: errMsg };
+  return { action: "failed", channelId, inChief: false, error: errMsg };
 }
 
 export interface DeliverOutboundOptions<T = unknown> {
   deliveryId?: string;
   channelId: string;
-  firstmateChannelId?: string;
-  inFirstmate?: boolean;
+  chiefChannelId?: string;
+  inChief?: boolean;
   text: string;
   send: (chunk: OutMsg, index: number) => Promise<T>;
   workingMessage?: FinalizableMessage | null;
@@ -450,22 +450,22 @@ export interface DeliverOutboundResult<T = unknown> {
 
 /**
  * Full outbound delivery pipeline orchestrated by `outboundDeliveryMachine` + Effect `withRetryEffect` + `redact`:
- * redacts, splits, sends chunks with bounded 429/transient retry, finalizes working chrome (`fm-guard`-safe),
+ * redacts, splits, sends chunks with bounded 429/transient retry, finalizes working chrome (`mc-guard`-safe),
  * and guarantees `cleanupTemp()` runs on both success and failure.
  */
 export async function deliverOutboundMessages<T = unknown>(
   opts: DeliverOutboundOptions<T>,
 ): Promise<DeliverOutboundResult<T>> {
   const hub = opts.hub ?? turboHub;
-  const fmId = opts.firstmateChannelId ?? FIRSTMATE_CHANNEL_ID;
-  const inFirstmate = opts.inFirstmate === true || Boolean(fmId && opts.channelId && opts.channelId === fmId);
+  const mcId = opts.chiefChannelId ?? CHIEF_CHANNEL_ID;
+  const inChief = opts.inChief === true || Boolean(mcId && opts.channelId && opts.channelId === mcId);
   const deliveryId = opts.deliveryId ?? `del-${Date.now()}`;
   const maxRetries = Math.max(0, opts.maxRetries ?? 3);
   const baseDelayMs = Math.max(1, opts.baseDelayMs ?? 150);
 
   const actor = createActor(outboundDeliveryMachine, {
     id: `outbound:${deliveryId}`,
-    input: { deliveryId, channelId: opts.channelId, inFirstmate, maxRateLimitRetries: maxRetries },
+    input: { deliveryId, channelId: opts.channelId, inChief, maxRateLimitRetries: maxRetries },
   });
   actor.start();
 
@@ -488,7 +488,7 @@ export async function deliverOutboundMessages<T = unknown>(
           sentChunks: actor.getSnapshot().context.sentChunks,
           totalChunks: actor.getSnapshot().context.totalChunks,
           rateLimitRetries: actor.getSnapshot().context.rateLimitRetries,
-          inFirstmate,
+          inChief,
         },
       },
       hub,
@@ -504,7 +504,7 @@ export async function deliverOutboundMessages<T = unknown>(
 
   try {
     try {
-      transition({ type: "BEGIN_DELIVERY", deliveryId, channelId: opts.channelId, inFirstmate }, 547);
+      transition({ type: "BEGIN_DELIVERY", deliveryId, channelId: opts.channelId, inChief }, 547);
     const prepared = prepareOutbound(opts.text);
     hits = prepared.hits;
     transition({ type: "REDACTED" }, 550);
@@ -557,12 +557,12 @@ export async function deliverOutboundMessages<T = unknown>(
     }
 
     transition({ type: "SEND_OK" }, 598);
-    transition(inFirstmate ? { type: "APPLY_FIRSTMATE_CHROME" } : { type: "APPLY_STANDARD_CHROME" }, 599);
+    transition(inChief ? { type: "APPLY_CHIEF_CHROME" } : { type: "APPLY_STANDARD_CHROME" }, 599);
     if (opts.workingMessage) {
       chrome = await finalizeStatusMessage(opts.workingMessage, {
         channelId: opts.channelId,
-        firstmateChannelId: fmId,
-        inFirstmate,
+        chiefChannelId: mcId,
+        inChief,
         finalText: opts.finalStatusText,
         maxRetries,
         baseDelayMs,
@@ -604,7 +604,7 @@ export async function deliverOutboundMessages<T = unknown>(
   turboLog(
     { file: FILE, line: 644, fn: "deliverOutboundMessages", channelId: opts.channelId, label: "outbound-delivery-complete" },
     "deliveryComplete",
-    { deliveryId, channelId: opts.channelId, ok: errorMsg === undefined, sentCount: sent.length, inFirstmate, finalState },
+    { deliveryId, channelId: opts.channelId, ok: errorMsg === undefined, sentCount: sent.length, inChief, finalState },
     undefined,
     hub,
   );

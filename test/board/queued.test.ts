@@ -31,7 +31,7 @@ describe("queued: references", () => {
   test("responseRefs collects ids, message links, item tokens and dashboard item links", () => {
     const r = responseRefs(["100000000000000101", undefined, null, "not-an-id"], [
       `see ${link("100000000000000102")} and ⚓ item:blocked-card.`,
-      "⚓ [FIRSTMATE dashboard](<https://dashboard.example.ts.net/reports/firstmate/?item=src-card#src-card>)",
+      "⚓ [Chief dashboard](<https://dashboard.example.ts.net/reports/chief/?item=src-card#src-card>)",
     ]);
     expect(r.messageIds.sort()).toEqual(["100000000000000101", "100000000000000102"]);
     expect(r.itemIds.sort()).toEqual(["blocked-card", "src-card"]);
@@ -77,21 +77,21 @@ describe("queued: matching", () => {
   });
 });
 
-describe("queued: fm writes", () => {
-  test("fake fm: field queued first, then set partial, as owner:discord:answer without FM_AUTO", async () => {
+describe("queued: mc writes", () => {
+  test("fake mc: field queued first, then set partial, as owner:discord:answer without MC_AUTO", async () => {
     const dir = mkdtempSync(join(tmpdir(), "queued-"));
     try {
       const items = join(dir, "items.json");
       writeFileSync(items, JSON.stringify({ items: cards }));
-      const fm = join(dir, "fm");
+      const mc = join(dir, "mc");
       const calls = join(dir, "calls");
-      writeFileSync(fm, `#!/bin/sh\necho "$FM_BY|\${FM_AUTO:-none}|$*" >> ${calls}\n`);
-      chmodSync(fm, 0o755);
-      process.env.FM_AUTO = "leak";
+      writeFileSync(mc, `#!/bin/sh\necho "$MC_BY|\${MC_AUTO:-none}|$*" >> ${calls}\n`);
+      chmodSync(mc, 0o755);
+      process.env.MC_AUTO = "leak";
       const logs: string[] = [];
       const now = new Date(2026, 9, 18, 20, 5).getTime();
-      const got = await markQueued(responseRefs(["100000000000000101"], ["⚓ item:src-card"]), { file: items, fm, now, log: (s) => logs.push(s) });
-      delete process.env.FM_AUTO;
+      const got = await markQueued(responseRefs(["100000000000000101"], ["⚓ item:src-card"]), { file: items, mc, now, log: (s) => logs.push(s) });
+      delete process.env.MC_AUTO;
       expect(got.sort()).toEqual(["ask-card", "src-card"]);
       const lines = readFileSync(calls, "utf8").trim().split("\n");
       expect(lines).toEqual([
@@ -106,17 +106,17 @@ describe("queued: fm writes", () => {
     }
   });
 
-  test("missing tracker or failing fm never throws", async () => {
+  test("missing tracker or failing mc never throws", async () => {
     const dir = mkdtempSync(join(tmpdir(), "queued-"));
     try {
       expect(await markQueued(responseRefs(["100000000000000101"], []), { file: join(dir, "none.json") })).toEqual([]);
       const items = join(dir, "items.json");
       writeFileSync(items, JSON.stringify({ items: cards }));
-      const fm = join(dir, "fm");
-      writeFileSync(fm, "#!/bin/sh\necho refused >&2\nexit 1\n");
-      chmodSync(fm, 0o755);
+      const mc = join(dir, "mc");
+      writeFileSync(mc, "#!/bin/sh\necho refused >&2\nexit 1\n");
+      chmodSync(mc, 0o755);
       const logs: string[] = [];
-      expect(await markQueued(responseRefs(["100000000000000101"], []), { file: items, fm, log: (s) => logs.push(s) })).toEqual([]);
+      expect(await markQueued(responseRefs(["100000000000000101"], []), { file: items, mc, log: (s) => logs.push(s) })).toEqual([]);
       expect(logs[0]).toContain("refused");
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -124,36 +124,36 @@ describe("queued: fm writes", () => {
   });
 
   // Integration with the real tracker CLI, pointed at a temp copy of items.json.
-  const realFm = join(import.meta.dir, "..", "..", "kit", "bin", "fm");
-  test.skipIf(!existsSync(realFm))("real fm: card becomes partial + queued + queuedFrom; fm-autoclear may not move it back", async () => {
+  const realMc = join(import.meta.dir, "..", "..", "kit", "bin", "mc");
+  test.skipIf(!existsSync(realMc))("real mc: card becomes partial + queued + queuedFrom; mc-autoclear may not move it back", async () => {
     const dir = mkdtempSync(join(tmpdir(), "queued-"));
-    const prevItems = process.env.FM_ITEMS;
+    const prevItems = process.env.MC_ITEMS;
     try {
       const items = join(dir, "items.json");
       writeFileSync(items, JSON.stringify({ items: cards.map((c) => ({ ...c, t: c.id, area: "Tools", n: "old" })) }));
-      // The tracker CLI reads FM_ITEMS before kit.env, so the test never touches a real tracker.
-      process.env.FM_ITEMS = items;
-      const fm = realFm;
+      // The tracker CLI reads MC_ITEMS before kit.env, so the test never touches a real tracker.
+      process.env.MC_ITEMS = items;
+      const mc = realMc;
       const now = Date.now();
-      expect(await markQueued(responseRefs(["100000000000000102"], []), { file: items, fm, now })).toEqual(["src-card"]);
+      expect(await markQueued(responseRefs(["100000000000000102"], []), { file: items, mc, now })).toEqual(["src-card"]);
       const after = JSON.parse(readFileSync(items, "utf8")).items.find((c: Card) => c.id === "src-card");
       expect(after).toMatchObject({ s: "partial", queued: String(now), queuedFrom: "waiting", by: "owner:discord:answer" });
       expect(after.n).toStartWith("📨 answered ");
-      const r = Bun.spawnSync([fm, "set", "src-card", "waiting", "stale"], { env: { ...process.env, FM_AUTO: "R7 test" } });
+      const r = Bun.spawnSync([mc, "set", "src-card", "waiting", "stale"], { env: { ...process.env, MC_AUTO: "R7 test" } });
       expect(r.exitCode).not.toBe(0);
       expect(JSON.parse(readFileSync(items, "utf8")).items.find((c: Card) => c.id === "src-card").s).toBe("partial");
       // post-review M2 (card fm-stuck-states-post-review): back to planned ("Try once more") keeps the answer time as
-      // triesFrom, so fm-autogrind's retry count restarts there; the queued badge ends
-      expect(Bun.spawnSync([fm, "set", "src-card", "planned", "try once more"], { env: { ...process.env } }).exitCode).toBe(0);
+      // triesFrom, so mc-autogrind's retry count restarts there; the queued badge ends
+      expect(Bun.spawnSync([mc, "set", "src-card", "planned", "try once more"], { env: { ...process.env } }).exitCode).toBe(0);
       const planned = JSON.parse(readFileSync(items, "utf8")).items.find((c: Card) => c.id === "src-card");
       expect(planned).toMatchObject({ s: "planned", triesFrom: now });
       expect(planned.queued).toBeUndefined();
       // a later set (no queued badge any more) keeps it
-      expect(Bun.spawnSync([fm, "set", "src-card", "backlog", "parked"], { env: { ...process.env } }).exitCode).toBe(0);
+      expect(Bun.spawnSync([mc, "set", "src-card", "backlog", "parked", "--owner-answer", "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001681915904"], { env: { ...process.env } }).exitCode).toBe(0);
       expect((JSON.parse(readFileSync(items, "utf8")).items.find((c: Card) => c.id === "src-card"))).toMatchObject({ triesFrom: now });
     } finally {
-      if (prevItems === undefined) delete process.env.FM_ITEMS;
-      else process.env.FM_ITEMS = prevItems;
+      if (prevItems === undefined) delete process.env.MC_ITEMS;
+      else process.env.MC_ITEMS = prevItems;
       rmSync(dir, { recursive: true, force: true });
     }
   });
@@ -191,20 +191,20 @@ describe("queued: answered menu clears a blocked card (card answered-menu-clears
     expect(keepNote(a, "🧾 Receipt blocked (11-10 02:00): needs the owner's pick")).toBe(a);
     expect(keepNote(a, "desc [🚧 main blocker: no live job; needs check] more")).toBe(a + BEFORE_SEP + "desc more");
   });
-  test("fake fm: answer note, then q removed", async () => {
+  test("fake mc: answer note, then q removed", async () => {
     const dir = mkdtempSync(join(tmpdir(), "queued-"));
     try {
       const items = join(dir, "items.json");
       writeFileSync(items, JSON.stringify({ items: blocked }));
-      const fm = join(dir, "fm");
+      const mc = join(dir, "mc");
       const calls = join(dir, "calls");
-      writeFileSync(fm, `#!/bin/sh\necho "$*" >> ${calls}\n`);
-      chmodSync(fm, 0o755);
+      writeFileSync(mc, `#!/bin/sh\necho "$*" >> ${calls}\n`);
+      chmodSync(mc, 0o755);
       const receipts = join(dir, "receipts");
       mkdirSync(receipts);
       writeFileSync(join(receipts, "blk.json"), JSON.stringify({ card: "blk", result: "blocked", tsMs: 1000 }));
       const now = new Date(2026, 10, 5, 9, 7).getTime();
-      const got = await markQueued({ messageIds: ["1450000000394264576"], itemIds: [] }, { file: items, fm, now, receipts, answers: new Map([["1450000000394264576", "4 Hold"]]) });
+      const got = await markQueued({ messageIds: ["1450000000394264576"], itemIds: [] }, { file: items, mc, now, receipts, answers: new Map([["1450000000394264576", "4 Hold"]]) });
       expect(got).toEqual(["blk"]);
       expect(readFileSync(calls, "utf8").trim().split("\n")).toEqual([`field blk queued ${now}`, "set blk partial 📨 answered 09:07: 4 Hold --from blocked,waiting,open,partial", "q blk -"]);
     } finally {
@@ -221,11 +221,11 @@ test("asked back: a blocked card on the menu is not matched (card answered-menu-
     const receipts = join(dir, "receipts");
     mkdirSync(receipts);
     writeFileSync(join(receipts, "blk.json"), JSON.stringify({ card: "blk", result: "blocked", tsMs: 1000 }));
-    const fm = join(dir, "fm");
-    writeFileSync(fm, "#!/bin/sh\nexit 0\n");
-    chmodSync(fm, 0o755);
-    expect(await markQueued({ messageIds: ["1450000000394264576"], itemIds: [] }, { file: items, fm, receipts, askedBack: true })).toEqual([]);
-    expect(await markQueued({ messageIds: ["1450000000394264576"], itemIds: [] }, { file: items, fm, receipts })).toEqual(["blk"]);
+    const mc = join(dir, "mc");
+    writeFileSync(mc, "#!/bin/sh\nexit 0\n");
+    chmodSync(mc, 0o755);
+    expect(await markQueued({ messageIds: ["1450000000394264576"], itemIds: [] }, { file: items, mc, receipts, askedBack: true })).toEqual([]);
+    expect(await markQueued({ messageIds: ["1450000000394264576"], itemIds: [] }, { file: items, mc, receipts })).toEqual(["blk"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

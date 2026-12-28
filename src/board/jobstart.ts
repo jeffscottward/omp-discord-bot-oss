@@ -2,11 +2,11 @@
  * Job start-message tracking: clickable job channel backfill and automatic 💯 reaction on card completion.
  *
  * Owner 2026-12-08 (card job-start-channel-link-done-emoji):
- * - Start replies in FIRSTMATE / stack threads automatically include a clickable link to the job's Discord channel.
+ * - Start replies in Chief / stack threads automatically include a clickable link to the job's Discord channel.
  * - If the job channel was not created yet when the start reply posted, the tracker edits the message once the
  *   mirrored channel appears.
- * - When the referenced card transitions to `done` in items.json (via fm receipt + fm-autoclear, fm-prwatch, or
- *   fm set), the bot reacts with 💯 on the recorded start message(s).
+ * - When the referenced card transitions to `done` in items.json (via mc receipt + mc-autoclear, mc-prwatch, or
+ *   mc set), the bot reacts with 💯 on the recorded start message(s).
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -37,8 +37,8 @@ export interface StartTrackCandidate {
   jobChannelId?: string;
   /** True when the reply is posted inside a mirrored job channel (or its thread). */
   isMirroredJobChannel: boolean;
-  /** True when the reply is posted in FIRSTMATE or a stack thread. */
-  isFirstmateOrStack: boolean;
+  /** True when the reply is posted in Chief or a stack thread. */
+  isChiefOrStack: boolean;
 }
 
 export interface JobStartRecord {
@@ -112,7 +112,7 @@ export function shouldTrackStartMessage(c: StartTrackCandidate): boolean {
   if (!c.cardId || c.cardStatus === "done") return false;
   if (c.isMirroredJobChannel) return false;
   if (c.jobChannelId && c.jobChannelId === c.targetChannelId) return false;
-  if (c.isFirstmateOrStack) return c.cardStatus === "running" || c.cardHasJob || c.explicitRef;
+  if (c.isChiefOrStack) return c.cardStatus === "running" || c.cardHasJob || c.explicitRef;
   return c.explicitRef && (c.cardStatus === "running" || c.cardHasJob);
 }
 

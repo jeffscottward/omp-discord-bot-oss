@@ -13,7 +13,7 @@ Open a sign-in pane (below the caller's pane, never focused):
     The result goes to ~/.local/state/auth-pane/NAME.rc ({attempt, rc, reason, started, ended}).
     --host other than this machine: runs `ssh -t HOST env -u CI TERM=xterm-256color COMMAND` after checking
     that `ssh HOST hostname` prints HOST (strict host keys). Never put secrets in COMMAND.
-    Sends ONE authentication notice ($OMP_NOTIFY, default fm-notify) per opened pane unless --no-notify; callers must not
+    Sends ONE authentication notice ($OMP_NOTIFY, default mc-notify) per opened pane unless --no-notify; callers must not
     send another one for the same sign-in.
   auth-pane --wait NAME [--wait-s 1260]   wait (bounded) for the current attempt; exit status = its rc
                                           (124 = still open at the deadline, 1 = pane closed without a result)
@@ -26,7 +26,7 @@ Refusals (nothing opens, nothing is sent):
           alive), or a process with exactly the same COMMAND argv is alive. Prints the existing pane id.
   exit 4: 2 attempts for NAME in the last hour. Ask the owner for a non-browser credential instead.
 Other exits: 0 opened, 1 error, 2 usage.
-State: ~/.local/state/auth-pane/ (NAME.lock, NAME.attempts.json, NAME.rc, events.jsonl for fm-tabwatch).
+State: ~/.local/state/auth-pane/ (NAME.lock, NAME.attempts.json, NAME.rc, events.jsonl for mc-tabwatch).
 Env (tests): AUTH_PANE_STATE, AUTH_PANE_HERDR, AUTH_PANE_NOTIFY_CMD (JSON argv prefix), AUTH_PANE_TIMEOUT_S,
 AUTH_PANE_FAIL_HOLD_S, AUTH_PANE_SHELL_WAIT_S.
 """
@@ -48,6 +48,7 @@ def _kit_env():
             line = line[7:].strip()
         key, sep, val = line.partition("=")
         key, val = key.strip(), val.strip()
+        key = "MC_" + key[3:] if key.startswith("FM_") else key  # old-name-ok: a kit.env from before the rename
         if not sep or line.startswith("#") or not key.isidentifier() or key in os.environ:
             continue
         if len(val) >= 2 and val[0] == val[-1] == "'":
@@ -70,17 +71,17 @@ def _herdr_bin():
 
 
 def _notify_cmd():
-    """Alert sender argv (same arguments as fm-notify: --kind, --summary, --action): $OMP_NOTIFY (a command line),
-    else fm-notify next to this script (posts to $FM_ALERTS_CHANNEL through the bot's loopback /post)."""
+    """Alert sender argv (same arguments as mc-notify: --kind, --summary, --action): $OMP_NOTIFY (a command line),
+    else mc-notify next to this script (posts to $MC_ALERTS_CHANNEL through the bot's loopback /post)."""
     import shlex
     if os.environ.get("OMP_NOTIFY"):
         return shlex.split(os.environ["OMP_NOTIFY"])
-    return [os.path.join(os.path.dirname(os.path.realpath(__file__)), "fm-notify")]
+    return [os.path.join(os.path.dirname(os.path.realpath(__file__)), "mc-notify")]
 
 HOME = os.path.expanduser("~")
 STATE = os.environ.get("AUTH_PANE_STATE") or os.path.join(HOME, ".local/state/auth-pane")
 HERDR = os.environ.get("AUTH_PANE_HERDR") or _herdr_bin()
-# Sign-in waits notify through the alert sender ($OMP_NOTIFY, default fm-notify; same args and exit codes).
+# Sign-in waits notify through the alert sender ($OMP_NOTIFY, default mc-notify; same args and exit codes).
 NOTIFY_CMD = json.loads(os.environ["AUTH_PANE_NOTIFY_CMD"]) if os.environ.get("AUTH_PANE_NOTIFY_CMD") else _notify_cmd()
 LOCK_S = 20 * 60
 TIMEOUT_S = float(os.environ.get("AUTH_PANE_TIMEOUT_S") or LOCK_S)

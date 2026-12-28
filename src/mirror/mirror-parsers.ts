@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import { isChiefName } from "../core/chief.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { FIRSTMATE_SESSION } from "../config.ts";
+import { CHIEF_SESSION } from "../config.ts";
 import { askInfo } from "../jobs/quickreply.ts";
 import { emojiKey } from "../router/stackemoji.ts";
 import type { LivePane, Machine, MirrorEntry, SessionEvent } from "./mirror-types.ts";
@@ -22,12 +22,19 @@ export const SSH_OPTS = [
 
 export function sh(ssh: string | null, script: string, timeoutMs = 15_000): Promise<{ code: number; out: Buffer; err: Buffer }> {
   const { promise, resolve } = Promise.withResolvers<{ code: number; out: Buffer; err: Buffer }>();
-  const p = ssh ? spawn("ssh", [...SSH_OPTS, ssh, script]) : spawn("bash", ["-c", script]);
+  // Own process group: at the time limit the programs of the script end too. A program that hangs would keep the output
+  // open, and then `close` never comes.
+  const p = ssh ? spawn("ssh", [...SSH_OPTS, ssh, script]) : spawn("bash", ["-c", script], { detached: true });
   const chunks: Buffer[] = [];
   const errChunks: Buffer[] = [];
   p.stdout.on("data", (d: Buffer) => chunks.push(d));
   p.stderr.on("data", (d: Buffer) => errChunks.push(d));
-  const t = setTimeout(() => p.kill("SIGKILL"), timeoutMs);
+  const t = setTimeout(() => {
+    try {
+      if (ssh || !p.pid) p.kill("SIGKILL");
+      else process.kill(-p.pid, "SIGKILL");
+    } catch { /* it ended just now */ }
+  }, timeoutMs);
   p.on("close", (code) => {
     clearTimeout(t);
     resolve({ code: code ?? 1, out: Buffer.concat(chunks), err: Buffer.concat(errChunks) });
@@ -51,13 +58,13 @@ const TOPIC_EMOJI: [RegExp, string][] = [
 ];
 /** Owner 2026-10-17: sort channels in a category by emoji group (TOPIC_EMOJI order), then by name. */
 /**
- * Category order: pinned channels at the very top in exact order (📋-master-queue, FIRSTMATE, ✅-finished-jobs,
+ * Category order: pinned channels at the very top in exact order (📋-master-queue, Chief, ✅-finished-jobs,
  * 📊-usage, 🔐-auth-drops) when present in the category (owner 2026-12-09, card finished-jobs-channel), followed by
  * remaining channels sorted by emoji group, then name.
  */
 export function sortedChannelIds(
   chans: { id: string; name: string }[],
-  firstmateId: string,
+  chiefId: string,
   usageId: string,
   masterQueueId = "",
   finishedJobsId = "",
@@ -65,7 +72,7 @@ export function sortedChannelIds(
 ): string[] {
   const ids = [...chans].sort((a, b) => sortKey(a.name).localeCompare(sortKey(b.name))).map((c) => c.id);
   const pinned: string[] = [];
-  for (const id of [masterQueueId, firstmateId, finishedJobsId, usageId, authDropsId]) {
+  for (const id of [masterQueueId, chiefId, finishedJobsId, usageId, authDropsId]) {
     if (id && ids.includes(id) && !pinned.includes(id)) pinned.push(id);
   }
   if (!pinned.length) return ids;
@@ -122,13 +129,13 @@ function herdrList(raw: string, key: string): HerdrItem[] {
   }
 }
 
-/** Pane ids of live Boat workers: `ps -eo args` lines of `fm-boat-worker … --pane <id>` (pure; exported for tests). */
-/** Card provider-logo-emoji: pane id -> `--model` of its live fm-boat-worker (Boat sandboxes have no local session
+/** Pane ids of live Boat workers: `ps -eo args` lines of `mc-boat-worker … --pane <id>` (pure; exported for tests). */
+/** Card provider-logo-emoji: pane id -> `--model` of its live mc-boat-worker (Boat sandboxes have no local session
  *  file, so this is the only model source for ⛵ rows). Workers without --model use the sandbox default: absent. */
 export function boatWorkerModels(psRaw: string): Map<string, string> {
   const out = new Map<string, string>();
   for (const line of psRaw.split("\n")) {
-    if (!/(^|[\s/])fm-(?:boat|mac)-worker(\s|$)/.test(line)) continue;
+    if (!/(^|[\s/])(?:fm|mc)-(?:boat|mac)-worker(\s|$)/.test(line)) continue;
     const pane = line.match(/\s--pane[=\s]+(\S+)/)?.[1]?.replace(/^['"]|['"]$/g, "");
     const model = line.match(/\s--model[=\s]+(\S+)/)?.[1]?.replace(/^['"]|['"]$/g, "");
     if (pane && model) out.set(pane, model);
@@ -139,7 +146,7 @@ export function boatWorkerModels(psRaw: string): Map<string, string> {
 export function boatWorkerPanes(psRaw: string): Set<string> {
   const out = new Set<string>();
   for (const line of psRaw.split("\n")) {
-    if (!/(^|[\s/])fm-(?:boat|mac)-worker(\s|$)/.test(line)) continue;
+    if (!/(^|[\s/])(?:fm|mc)-(?:boat|mac)-worker(\s|$)/.test(line)) continue;
     const pane = line.match(/\s--pane[=\s]+(\S+)/)?.[1]?.replace(/^['"]|['"]$/g, "");
     if (pane) out.add(pane);
   }
@@ -160,7 +167,7 @@ export function tabHasBusyPane(
 /**
  * Parse `herdr agent list` + `herdr tab list` (pure; exported for tests). null = host unreadable.
  * Card fm-boat-discord-channels: a Boat-sandboxed job runs OMP inside the sandbox, so Herdr reports no `omp`
- * agent for its wrapper pane. Panes from `herdr pane list` (panesRaw) that run a live fm-boat-worker (psRaw)
+ * agent for its wrapper pane. Panes from `herdr pane list` (panesRaw) that run a live mc-boat-worker (psRaw)
  * count as OMP panes too, so they get a channel like any other job.
  */
 export function parseHerdr(
@@ -173,7 +180,7 @@ export function parseHerdr(
 ): LivePane[] | null {
   if (!agentsRaw.includes('"agents"')) return null;
   const tabLabel = new Map(herdrList(tabsRaw, "tabs").map((t) => [String(t.tab_id), String(t.label ?? t.tab_id)]));
-  // Owner 2026-10-14: channel names are namespaced by workspace ("games-goldeneye"). Owner 2026-10-14 later: machine prefix too ("rig-github-firstmate").
+  // Owner 2026-10-14: channel names are namespaced by workspace ("games-goldeneye"). Owner 2026-10-14 later: machine prefix too ("rig-github-chief").
   const wsLabel = new Map(herdrList(workspacesRaw, "workspaces").map((w) => [String(w.workspace_id), String(w.label ?? "")]));
   const omp = herdrList(agentsRaw, "agents").filter((a) => a.agent === "omp");
   const boat = boatWorkerPanes(psRaw);
@@ -189,7 +196,7 @@ export function parseHerdr(
       }
     }
   }
-  // Owner 2026-10-19: a second OMP pane in a tab (e.g. a Heeler split below FIRSTMATE) must not rename the
+  // Owner 2026-10-19: a second OMP pane in a tab (e.g. a Heeler split below Chief) must not rename the
   // existing channel. The oldest pane (lowest Herdr id: shorter first, then lexical) keeps the plain name;
   // only the extra panes get a "-<pane>" suffix.
   const firstInTab = new Map<string, { paneId: string; rank: string }>();
@@ -236,8 +243,8 @@ export function paneHasLiveOmp(processInfoRaw: string, ps: string): boolean {
     return true; // unknown → treat as held (never touch)
   }
   if (!info) return true;
-  // fm-boat-worker: a Boat-sandboxed job runs OMP in the sandbox (card fm-boat-discord-channels).
-  const isOmp = (name: string, args: string) => name === "omp" || /(^|\/)omp(\s|$)/.test(args) || /(^|[\s/])fm-(?:boat|mac)-worker(\s|$)/.test(args);
+  // mc-boat-worker: a Boat-sandboxed job runs OMP in the sandbox (card fm-boat-discord-channels).
+  const isOmp = (name: string, args: string) => name === "omp" || /(^|\/)omp(\s|$)/.test(args) || /(^|[\s/])(?:fm|mc)-(?:boat|mac)-worker(\s|$)/.test(args);
   if (info.foreground_processes?.some((p) => isOmp(p.name ?? "", (p.argv ?? []).join(" ")))) return true;
   if (!info.shell_pid) return true;
   const rows: { pid: number; ppid: number; name: string; args: string }[] = [];
@@ -475,14 +482,14 @@ export function busyReply(tab: string, paneId: string, cwd: string): string {
   return `⛔ Not started: the job pane **${tab}** (${paneId}) is live and works in \`${cwd.replace(/^.*\/Github\//, "~/Github/")}\`. A second omp run there would edit the same files. Wait until the job ends, then send the message again (or stop the job first).`;
 }
 
-export function liveJobBusy(o: { machine: string; cwd: string; github: string; live: boolean; firstmate: boolean; archived?: boolean }): boolean {
-  return o.live && !o.firstmate && !o.archived && o.machine === "rig" && o.cwd !== o.github && o.cwd.startsWith(`${o.github}/`);
+export function liveJobBusy(o: { machine: string; cwd: string; github: string; live: boolean; chief: boolean; archived?: boolean }): boolean {
+  return o.live && !o.chief && !o.archived && o.machine === "rig" && o.cwd !== o.github && o.cwd.startsWith(`${o.github}/`);
 }
 
 const GITHUB = join(homedir(), "Github");
 
-/** Side session for a mirrored channel: FIRSTMATE keeps its dedicated session; threads get their own. */
+/** Side session for a mirrored channel: Chief keeps its dedicated session; threads get their own. */
 export function sideSessionKey(e: MirrorEntry, threadId: string | null): string {
   if (threadId) return threadId;
-  return e.machine === "rig" && isChiefName(e.tab) ? FIRSTMATE_SESSION.key : `side-${e.channelId}`;
+  return e.machine === "rig" && isChiefName(e.tab) ? CHIEF_SESSION.key : `side-${e.channelId}`;
 }

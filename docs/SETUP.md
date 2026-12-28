@@ -1,6 +1,6 @@
 # Setup
 
-This guide installs your OWN copy of the bot, the FIRSTMATE dashboard, voice and reminders. The features are in
+This guide installs your OWN copy of the bot, the Chief dashboard, voice and reminders. The features are in
 [FEATURES.md](FEATURES.md).
 
 - Steps marked **🖐️ MANUAL** need you: a web page, the phone, or a choice. The bootstrap script cannot do them.
@@ -81,7 +81,7 @@ Channel names start with a topic emoji (owner rule). Use these names or your own
 | `🔔 Alerts` | `🎧 OMP Voice` | voice | `voiceChannelId` (optional) |
 | `🔔 Alerts` | `🎙️-voice-transcript` | text | `voiceTranscriptChannelId` (optional) |
 | `🔔 Alerts` | `📻 Lofi Radio` | voice | `radioChannelId` (optional) |
-| `🖥️ Local` | `👷‍♂️-firstmate` | text | `firstmateChannelId` |
+| `🖥️ Local` | `👷‍♂️-chief` | text | `chiefChannelId` |
 | `🖥️ Local` | — (the bot adds mirror channels here) | category | `mirror.categories.local` |
 | `💻 Peer` | — (only with a second machine) | category | `mirror.categories.peer` |
 | `📦 Archive` | — (finished channels move here) | category | `mirror.categories.archive` |
@@ -170,7 +170,7 @@ What it does, in order (it is safe to run again; it never overwrites existing co
    (from `kit/kit.env.example`), mode 600. Existing files are kept.
 4. Installs the bot's systemd user units from `systemd/` (paths point at your checkout). A unit that already
    exists with different content is kept; compare it by hand.
-5. Runs `kit/install.sh`: the `fm` tools in `~/.local/bin`, the dashboard files in `FM_DIR`, the kit timers.
+5. Runs `kit/install.sh`: the `mc` tools in `~/.local/bin`, the dashboard files in `MC_DIR`, the kit timers.
 6. With `--voice`: downloads the Kokoro model files to `KOKORO_DIR` (default `~/Github/tools/kokoro-tts`) and makes
    its Python venv (GPU build of onnxruntime when `nvidia-smi` exists). Whisper runs through `uv run`.
 7. Runs the self-tests: `bun test`, the typecheck and `kit/test.sh` (fixture data only). `--skip-tests` skips them.
@@ -194,11 +194,11 @@ What it does, in order (it is safe to run again; it never overwrites existing co
 | `~/.config/omp-discord/shortcut-key`, `shortcut-login` | made by the bot for the Shortcut (§9) | 600 |
 
 `config.json` keys (full list with comments: `config.example.json`): `ownerId`, `guildId`, `channels`,
-`alertChannels`, `alertsChannelId`, `firstmateChannelId`, `voiceChannelId`, `voiceTranscriptChannelId`,
+`alertChannels`, `alertsChannelId`, `chiefChannelId`, `voiceChannelId`, `voiceTranscriptChannelId`,
 `longJobsChannelId`, `radioChannelId`, `localModelChannelId`, `localOmpChannelId`, `localOmpTools`, `mirror {categories {local, peer, archive}, peers [{machine, ssh, herdr}]}`,
-`dashboardUrl`, `fmDir`, `hostLabel`, `workingEmoji`, `heeler {host, redirect}`, `optionalCommands`,
+`dashboardUrl`, `mcDir`, `hostLabel`, `workingEmoji`, `heeler {host, redirect}`, `optionalCommands`,
 `features {retiredLogin}`. Leave `optionalCommands` empty and `retiredLogin` false: those are the owner's own
-hardware and accounts (see docs/FEATURES.md, "Owner-only pieces"). `fmDir` must be the same folder as `FM_DIR`
+hardware and accounts (see docs/FEATURES.md, "Owner-only pieces"). `mcDir` must be the same folder as `MC_DIR`
 in `kit.env`.
 
 ### 🧠-local-omp channel (local model inside OMP)
@@ -231,8 +231,8 @@ Use only your own account. Never copy another person's `~/.omp` folder, tokens o
 ## 6. Herdr
 
 1. Install Herdr (follow the Herdr install guide). Check: `herdr agent list` prints JSON.
-2. 🖐️ **MANUAL:** start Herdr, make a workspace, and open one tab labelled `FIRSTMATE` that runs `omp`. This is the
-   FIRSTMATE session. Its mirror channel name starts with `👷‍♂️`.
+2. 🖐️ **MANUAL:** start Herdr, make a workspace, and open one tab labelled `Chief` that runs `omp`. This is the
+   Chief session. Its mirror channel name starts with `👷‍♂️`.
 3. Approval tabs open in the Herdr workspace `OMP_BOT_APPROVAL_WORKSPACE` (default `Github`). Make that workspace,
    or set the env var in the service.
 
@@ -268,11 +268,11 @@ is public.
    ```
 
    - `/reports` → report pages and the dashboard (`REPORTS_PORT`, default 8790; folder `REPORTS_WEB_DIR`).
-   - `/chief` (and the older `/firstmate`) → the Shortcut and trace-page card-start endpoint in the bot (mode `0600` Unix socket under `/run/user/$(id -u)/omp-discord-bot/shortcut.sock`, hidden from `bwrap` sandboxes; `unix:` targets require root in `tailscale serve`).
+   - `/chief` (and the older `/chief`) → the Shortcut and trace-page card-start endpoint in the bot (mode `0600` Unix socket under `/run/user/$(id -u)/omp-discord-bot/shortcut.sock`, hidden from `bwrap` sandboxes; `unix:` targets require root in `tailscale serve`).
    - `/secret-drop` → one-time secret paste forms (`unix:/run/user/$(id -u)/omp-discord-bot/secret-drop.sock`).
-4. Set `kit.env` `FM_DASHBOARD_URL=https://<YOUR_TAILNET_HOST>/reports/firstmate/` and `config.json`
+4. Set `kit.env` `MC_DASHBOARD_URL=https://<YOUR_TAILNET_HOST>/reports/chief/` and `config.json`
    `dashboardUrl` to the same URL. Restart through `scripts/restart-when-idle.sh`.
-5. 🖐️ **MANUAL:** open `https://<YOUR_TAILNET_HOST>/reports/firstmate/` on the phone (Tailscale on). Add it to the
+5. 🖐️ **MANUAL:** open `https://<YOUR_TAILNET_HOST>/reports/chief/` on the phone (Tailscale on). Add it to the
    home screen. Put the link in the `📊-dashboard` channel and pin that channel for yourself.
 
 Without Tailscale: keep the defaults (`http://127.0.0.1:8790/…`). The dashboard then works only on the server.
@@ -288,7 +288,7 @@ Tailscale must be ON on the phone for all Shortcuts.
 No Shortcut needed. In any app: **Share** → **Discord** → pick a run channel → **Send**. The bot opens a thread and
 starts a run.
 
-### 9.2 "Firstmate" Shortcut: send a prompt to FIRSTMATE
+### 9.2 "Chief" Shortcut: send a prompt to Chief
 
 1. On the server, in `<REPO>`, make a new key and a one-time setup link. The script prints the link, never the key:
 
@@ -317,7 +317,7 @@ starts a run.
    (Audio Quality **Normal**, Start Recording **Immediately**, Finish Recording **On Tap**). In action 2, set
    Request Body to **File** and pick **Recorded Audio**.
 6. Test: run it. The notification says the prompt was accepted; a `📱 from Shortcut` note and then the answer
-   appear in the FIRSTMATE channel.
+   appear in the Chief channel.
 
 ### 9.3 "Send Reminders to Rig" Shortcut: sync iPhone Reminders (optional)
 
@@ -431,9 +431,9 @@ Run it automatically: **Automation** → **+** → **Time of Day** → for examp
 
 **Dashboard 404.**
 
-- `tailscale serve status` must list `/reports`. `curl -I http://127.0.0.1:8790/firstmate/` must give 200.
-- The web files are missing in `FM_DIR` → run `kit/install.sh` again (it copies only missing files).
-- The URL needs the end slash: `…/reports/firstmate/`.
+- `tailscale serve status` must list `/reports`. `curl -I http://127.0.0.1:8790/chief/` must give 200.
+- The web files are missing in `MC_DIR` → run `kit/install.sh` again (it copies only missing files).
+- The URL needs the end slash: `…/reports/chief/`.
 - Tailscale is off on the phone.
 
 **Shortcut 401 / 403.**

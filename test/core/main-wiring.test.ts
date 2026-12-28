@@ -96,9 +96,9 @@ describe("main.ts XState + Effect + Turbo wiring contracts", () => {
 
   test("ibkrYield trading-job resolution skips trading threads/mirrors/stacks and yields non-trading jobs (BLOCKER #1)", () => {
     const hub = new TurboLogHub({ diskPath: null, console: false });
-    const fmId = "100000000000000001";
+    const mcId = "100000000000000001";
     const jobKeys = new Map<number, string>([
-      [1, fmId],
+      [1, mcId],
       [2, "200000000000000002"], // thread under trading parent
       [3, "300000000000000003"], // mirror with trading name
       [4, "400000000000000004"], // general non-trading channel
@@ -108,13 +108,13 @@ describe("main.ts XState + Effect + Turbo wiring contracts", () => {
 
     const sel = selectYieldableJobs(
       [
-        { id: 1, key: `mirror-${fmId}`, label: "firstmate" },
+        { id: 1, key: `mirror-${mcId}`, label: "chief" },
         { id: 2, key: "200000000000000002", label: "thread work" },
         { id: 3, key: "mirror-300000000000000003", label: "pane work" },
         { id: 4, key: "400000000000000004", label: "docs cleanup" },
       ],
       {
-        firstmateChannelId: fmId,
+        chiefChannelId: mcId,
         jobKeys,
         isTradingJob: (job, stopChId) =>
           isTradingChannel(stopChId, [
@@ -128,7 +128,7 @@ describe("main.ts XState + Effect + Turbo wiring contracts", () => {
 
     expect(sel.yieldable.map((y) => y.jobId)).toEqual([4]);
     expect(sel.skipped.map((s) => `${s.jobId}:${s.reason}`).sort()).toEqual([
-      "1:firstmate-protected",
+      "1:chief-protected",
       "2:trading-protected",
       "3:trading-protected",
     ]);
@@ -207,7 +207,7 @@ describe("main.ts XState + Effect + Turbo wiring contracts", () => {
   test("AskApproval autoRepeatCount=1 routes AUTO_DECIDE_COMPLETE -> repeatWarned -> WARNED_ACCEPT_AUTO -> autoAnswered (MAJOR #5)", () => {
     const rt = createBotMachinesRuntime({ hub: new TurboLogHub({ diskPath: null, console: false }) });
     const askActor = rt.spawnAskApproval("ask:auto:repeat-1", {
-      input: { setId: "ask:auto:repeat-1", channelId: "ch-1", isHardGate: false, autoRepeatCount: 1, fmGuardProtected: false },
+      input: { setId: "ask:auto:repeat-1", channelId: "ch-1", isHardGate: false, autoRepeatCount: 1, mcGuardProtected: false },
     });
     try {
       askActor.send({
@@ -216,7 +216,7 @@ describe("main.ts XState + Effect + Turbo wiring contracts", () => {
         channelId: "ch-1",
         isHardGate: false,
         autoRepeatCount: 1,
-        fmGuardProtected: false,
+        mcGuardProtected: false,
       });
       askActor.send({ type: "ROUTE_AUTO_DECIDE" });
       expect(askActor.getSnapshot().value).toBe("autoDeciding");
@@ -262,13 +262,13 @@ describe("main.ts XState + Effect + Turbo wiring contracts", () => {
   test("Router falls through failed open-job dispatch to stack dispatch with single DISPATCH_OK/ERROR (MINOR #7)", () => {
     const rt = createBotMachinesRuntime({ hub: new TurboLogHub({ diskPath: null, console: false }) });
     const r = rt.spawnRouter("router:fallback-1", {
-      input: { messageId: "m1", channelId: "fm", text: "test", isOwner: true, isMirrorChannel: true },
+      input: { messageId: "m1", channelId: "mc", text: "test", isOwner: true, isMirrorChannel: true },
     });
     try {
-      r.send({ type: "MESSAGE_RECEIVED", messageId: "m1", channelId: "fm", text: "test", isOwner: true, isMirrorChannel: true });
+      r.send({ type: "MESSAGE_RECEIVED", messageId: "m1", channelId: "mc", text: "test", isOwner: true, isMirrorChannel: true });
       r.send({ type: "PROCEED_TO_OPEN_ANSWER" });
       r.send({ type: "CONTINUE_FAST_CHECK" });
-      r.send({ type: "FAST_SKIPPED", reason: "firstmate-stack-router" });
+      r.send({ type: "FAST_SKIPPED", reason: "chief-stack-router" });
       r.send({ type: "RULE_NO_MATCH" });
       r.send({ type: "FINANCIAL_PASS" });
       r.send({ type: "OPEN_JOB_MATCHED", jobChannelId: "job-ch", stack: "trading" });
@@ -297,7 +297,7 @@ describe("main.ts XState + Effect + Turbo wiring contracts", () => {
 
     // 3. Live XState v5 actors wired via botMachines (synthetic runTurn/cardLifecycle replays replaced by direct turboState, P1-1)
     expect(src).toContain("botMachines.ensureQueueOrchestrator(");
-    expect(src).toContain("firstmateChannelId: FIRSTMATE_CHANNEL_ID");
+    expect(src).toContain("chiefChannelId: CHIEF_CHANNEL_ID");
     expect(src).toContain("botMachines.spawnRouter(");
     expect(src).not.toContain("botMachines.spawnRunTurn(");
     expect(src).toContain("botMachines.spawnOutboundDelivery(");
@@ -358,13 +358,13 @@ describe("main.ts XState + Effect + Turbo wiring contracts", () => {
     expect(src).toContain("finishedJobs.set(id, chromeOutcome)");
     expect(src).toContain("outcome: lateOutcome,");
 
-    // 13. RC-11 model/thinking, pause-yield, fm-guard, mirror, auto-decider, clearCancelledCards
+    // 13. RC-11 model/thinking, pause-yield, mc-guard, mirror, auto-decider, clearCancelledCards
     expect(src).toContain("harnessDeps(id, instanceFor(i).workDir, LOCAL_OMP_MODEL)");
     expect(src).toContain("`${VENICE_PROVIDER}/${VENICE_MODEL_ID}`");
     expect(src).toContain("`${UNCENSORED_PROVIDER}/${UNCENSORED_MODEL_ID}`");
     expect(src).toContain("selectHardPauseTargets(");
     expect(src).toContain("selectYieldableJobs(");
-    expect(src).toContain("hasFirstmateActiveJobs(");
+    expect(src).toContain("hasChiefActiveJobs(");
     expect(src).toContain("onRegistered: (regId");
     expect(src).toContain("triage.release(i.key)");
     expect(src).toContain("triage.closeOver(approvals, ITEMS_FILE, log); void approvals.tick()");
@@ -378,17 +378,40 @@ describe("main.ts XState + Effect + Turbo wiring contracts", () => {
     expect(src).toContain("countPriorAutoDecisions(");
     expect(src).toContain("evaluateAutoRepeat(");
     expect(src).toContain('kind: "repeat-warn"');
-    expect(src).toContain("clearCancelledTrackerCards(menuIds, { log, hub: turboHub })");
+    expect(src).toContain("clearCancelledTrackerCards(menuIds, { log, keep, hub: turboHub })");
   });
 });
 
 
 describe("Phase A log-level and error-noise regression guards", () => {
-  test("main.ts scrubs zero-count failed/error summaries, downgrades 429 warm-up to WARN, skips FIRSTMATE voice delete, and tags auto-decided jobQueue items as bot: true", () => {
+  test("main.ts scrubs zero-count failed/error summaries, downgrades 429 warm-up to WARN, skips Chief voice delete, and tags auto-decided jobQueue items as bot: true", () => {
     const src = readFileSync(join(import.meta.dir, "..", "..", "src", "main.ts"), "utf8");
     expect(src).toContain("429|rate[_ -]?limit");
     expect(src).toContain("failed|errors?");
-    expect(src).toContain("if (msg.channelId !== FIRSTMATE_CHANNEL_ID)");
+    expect(src).toContain("if (msg.channelId !== CHIEF_CHANNEL_ID)");
     expect(src).toContain("...(asOwner?.auto ? { bot: true } : {})");
+  });
+
+  test("each queue board that redraws in a loop waits for its own turn of the event loop before it reads or renders (card bot-board-redraw-minute-stall)", () => {
+    const src = readFileSync(join(import.meta.dir, "..", "..", "src", "main.ts"), "utf8");
+    for (const fn of ["function refreshStackSubQueueInPlace(", "function syncStackThreadBoard(", "async function editBoard(", "async function reprintBoard("]) {
+      const body = src.slice(src.indexOf(fn));
+      const turn = body.indexOf("await nextTurn();");
+      expect(turn).toBeGreaterThan(0);
+      expect(turn).toBeLessThan(body.indexOf("renderBoardWithComponents("));
+    }
+  });
+
+  test("an answer is sent again only while it is not handed over, and a failed copy or typed answer is shown (card bot-board-redraw-minute-stall)", () => {
+    const src = readFileSync(join(import.meta.dir, "..", "..", "src", "main.ts"), "utf8");
+    const send = src.slice(src.indexOf("const sendAnswerTurn ="));
+    expect(send.slice(0, send.indexOf("\n});"))).toMatch(/\.\.\.relayedTurnMeta\(resolved, set\.card\), dispatch \}\);\s+\} catch \(e\) \{\s+if \(dispatch\.outcome === "ignored"\) throw e;/);
+    // Every answer path sends through it, and a router copy counts as handed over when its run starts.
+    expect(src.match(/await sendAnswerTurn\(/g)).toHaveLength(4);
+    const copy = src.slice(src.indexOf("function runCopy("));
+    expect(copy.indexOf('asOwner.dispatch.outcome = "handed-over"')).toBeLessThan(copy.indexOf("void handle(copy, "));
+    expect(copy).toMatch(/if \(dispatch\.outcome !== "ignored" \|\| asOwner\?\.auto\) return;[^\n]*\n\s+void copy\.reply\(/);
+    expect(src.match(/^  runCopy\(msg, copy, /gm)).toHaveLength(2);
+    expect(src).toContain('handleAskModal(i).catch((e) => void tapFailed(i, "ask-modal", e, log));');
   });
 });

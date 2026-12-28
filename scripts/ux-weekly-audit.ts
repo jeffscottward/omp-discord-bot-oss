@@ -23,8 +23,8 @@ const HOME = process.env.HOME ?? "";
 const REPO = join(import.meta.dir, "..");
 const STATE = process.env.OMP_BOT_STATE_DIR ?? join(HOME, ".local/share/omp-discord-bot");
 const BOT = process.env.OMP_BOT_URL ?? "http://127.0.0.1:47821";
-export const FIRSTMATE_CHANNEL = "1450000000037748736";
-export const AUTH_DROPS_CHANNEL = "1450000001065353216";
+export const CHIEF_CHANNEL = "1450000000037748736";
+export const AUTH_DROPS_CHANNEL = "1450000001069547520";
 const NON_REPO_BASENAMES: Record<string, true> = {
   github: true,
   tools: true,
@@ -54,7 +54,7 @@ export const GROUP_RUBRIC: Record<string, string> = {
   N: "Master-queue noise: unwanted spam, duplicate updates, excessive verbosity, wrong ordering, or clutter in the Master Queue / Chief feed.",
   Q: "Questions not surfacing: the bot's own ask-menu, approval buttons, auth/OAuth prompt, secret-drop link, or Needs-You card failed to appear, got falsely dropped as 'Already answered', wrongly auto-decided a hard-gated owner question (such as a 🚨⚠️ agent-behavior-change/harness, trading, security, or deletion warning), or left the owner waiting for a bot prompt. NEVER use Q for ordinary questions the owner asks the bot (taxes, trading, code, reports, domains, tasks) or for prompts, confirmation popups, voice/TTS output, or login forms belonging to an external app or website being built or debugged.",
   CH: "Channels / threads: wrong Discord channel/thread lifecycle, missing job channel, unwanted archiving/deletion, or thread clutter.",
-  D: "Deploys that did not go live: a claimed fix, restart, or deploy of omp-discord-bot, the Chief dashboard, or the installed fm/bot kit did not actually take effect on the live Discord bot/kit. NEVER use D for bugs, failed fixes, test failures, or model/config switches in another app or repo that a coding job is editing.",
+  D: "Deploys that did not go live: a claimed fix, restart, or deploy of omp-discord-bot, the Chief dashboard, or the installed mc/bot kit did not actually take effect on the live Discord bot/kit. NEVER use D for bugs, failed fixes, test failures, or model/config switches in another app or repo that a coding job is editing.",
   R: "Routing: a message or job was routed to the wrong stack, channel, repo, or machine.",
   F: "Stale forms / buttons: old/expired/broken buttons, secret-drop forms, or outdated ask menus that failed when clicked or remained live after superseding.",
 };
@@ -225,8 +225,8 @@ export function redactSecrets(raw: string, maxLen = 0): string {
  * Sanitize a Discord message excerpt for embedding in tracker card notes and Boat task files:
  *  - removes control chars, collapses whitespace, replaces `"` and `` ` `` with `'`
  *  - redacts secrets, tokens, Bearer credentials, `op://` URIs, PEM keys, and secret-drop/userinfo URLs
- *  - neutralizes `fm_boat._RIG_BOUND_PATTERNS` terms so Boat-routable UX fixes do not bounce off Boat
- *  - neutralizes `fm-autogrind` false-positive skip triggers (`ARM_REF`, `DESTRUCTIVE`, `cond-wait`,
+ *  - neutralizes `mc_boat._RIG_BOUND_PATTERNS` terms so Boat-routable UX fixes do not bounce off Boat
+ *  - neutralizes `mc-autogrind` false-positive skip triggers (`ARM_REF`, `DESTRUCTIVE`, `cond-wait`,
  *    `engine_sentence`, and protected host config paths)
  */
 export function sanitizeExcerpt(raw: string, maxLen = 220): string {
@@ -234,7 +234,7 @@ export function sanitizeExcerpt(raw: string, maxLen = 220): string {
   let s = redactSecrets(raw, 0);
   if (!s) return "";
 
-  // 2. Boat routing safety (scripts/fm_boat.py _RIG_BOUND_PATTERNS)
+  // 2. Boat routing safety (scripts/mc_boat.py _RIG_BOUND_PATTERNS)
   s = s
     .replace(/https?:\/\/[A-Za-z0-9.-]+\.ts\.net(?::\d+)?\S*/gi, "[tailnet-url]")
     .replace(/\b[A-Za-z0-9.-]+\.ts\.net(?::\d+)?\b/gi, "[tailnet-host]")
@@ -247,7 +247,7 @@ export function sanitizeExcerpt(raw: string, maxLen = 220): string {
     .replace(/\b(?:(?:verify|check)\s+(?:at|after|on)\s+(?:the\s+)?|waits\s+for\s+the\s+)?next\s+(?:rig\s+)?(?:re)?boot\b/gi, "[rig-boot-ref]")
     .replace(/\bssh\s+(?:-\S+\s+)*(?:[a-z0-9._-]+@)?(?:omarchy-(?:rig|mac)|mac-dev)\b/gi, "[rig-ssh-cmd]");
 
-  // 3. fm-autogrind false-positive skip-rule safety
+  // 3. mc-autogrind false-positive skip-rule safety
   s = s
     .replace(
       /\b(?:post|put|patch|delete)\s+\/(?:[^\s]*\/)?(?:re-?|dis|un|(?:live|auto)[-_]?)?arm(?:ed|ing)?(?:[-_]?(?:live|switch|toggle|engine|state|mode|flag|status))?(?![\w-])/gi,
@@ -318,7 +318,7 @@ export function findPriorBotContext(
   return cleaned || undefined;
 }
 
-/** Return canonical path only when `candidate` resolves to a valid non-worktree git repo root (accepted by `fm add --repo`). */
+/** Return canonical path only when `candidate` resolves to a valid non-worktree git repo root (accepted by `mc add --repo`). */
 export function resolveValidRepoDir(candidate: string): string | undefined {
   const raw = String(candidate ?? "").trim();
   if (!raw) return undefined;
@@ -336,7 +336,7 @@ export function resolveValidRepoDir(candidate: string): string | undefined {
 
 /**
  * Cards stuck on a stale question link (`why === "q"`) in non-owner states (`partial`/`running`/`planned`/etc.)
- * that can be safely auto-healed via `fm q <card> -`. Skips `waiting`/`open`/`blocked` so we never leave an
+ * that can be safely auto-healed via `mc q <card> -`. Skips `waiting`/`open`/`blocked` so we never leave an
  * owner-link card without a question link.
  */
 export function selectHealableStuckCards(stuck: { card: string; state?: string; why?: string }[]): string[] {
@@ -403,7 +403,7 @@ export function trackedMessageKeys(items: Item[]): Set<string> {
  * Excludes complaint messages whose URL is already tracked by a card (`src`/`q`/`l` or a prior `ux-audit-*` note)
  * so already-fixed or already-tracked complaints do not file false-positive upgrade cards.
  * If the base ID already exists in `items` (e.g. a prior `done`/`closed` card), appends `-YYYYMMDD`
- * so `fm add` does not reject it as a duplicate ID.
+ * so `mc add` does not reject it as a duplicate ID.
  */
 export function selectUxUpgradeCards(
   groups: Record<string, Msg[]>,
@@ -466,8 +466,8 @@ export function selectUxUpgradeCards(
   return out;
 }
 
-/** Build the exact `fm add <id> <status> <area> <title> --risk code [--repo <dir>] -- <note>` argv for a UX upgrade card. */
-export function buildFmAddArgs(card: UxUpgradeCard, days: number, repoDir?: string): string[] {
+/** Build the exact `mc add <id> <status> <area> <title> --risk code [--repo <dir>] -- <note>` argv for a UX upgrade card. */
+export function buildMcAddArgs(card: UxUpgradeCard, days: number, repoDir?: string): string[] {
   const recent = (card.samples ?? []).slice(-MAX_NOTE_SAMPLES);
   const summary = recent.length
     ? recent
@@ -476,7 +476,7 @@ export function buildFmAddArgs(card: UxUpgradeCard, days: number, repoDir?: stri
     : card.urls.join(" ");
   const note = `Auto-filed by omp-ux-weekly-audit (${card.count} hits in last ${days}d): ${summary}`;
   return [
-    "fm",
+    "mc",
     "add",
     card.id,
     "planned",
@@ -544,12 +544,12 @@ export function buildUxTaskMarkdown(
     "",
     "## Steps",
     "1. Review the sanitized complaint excerpts above and check git log / codebase to see whether each complaint is already fixed on main.",
-    "2. Fix any remaining root causes in a worktree with unit tests; follow ~/Documents/reports/web/firstmate/flow.md.",
+    "2. Fix any remaining root causes in a worktree with unit tests; follow ~/Documents/reports/web/chief/flow.md.",
     "3. Only if a required owner decision or access is missing: post one ```ask block in this job's channel and write a blocked receipt with --q.",
     "",
     "## Acceptance check",
     "- Remaining root causes from the excerpts above are fixed and verified with automated tests (or confirmed already fixed on main with commit evidence).",
-    `fm receipt ${card.id} done|failed|blocked "<summary>" --verified live|tests --evidence <commit/file/URL> --review-rounds <N> --ci-first-pass yes|no|na`,
+    `mc receipt ${card.id} done|failed|blocked "<summary>" --verified live|tests --evidence <commit/file/URL> --review-rounds <N> --ci-first-pass yes|no|na`,
     "",
   );
   return lines.join("\n");
@@ -647,22 +647,22 @@ function extractRepoLabel(cwd: unknown, maxLen = 28): string {
 }
 
 /**
- * Build a privacy-safe channelId -> context label map for the UX judge from FIRSTMATE,
+ * Build a privacy-safe channelId -> context label map for the UX judge from Chief,
  * router stack threads, and agents.json entries (basename-only repo, no home paths or secrets).
  */
 export function buildChannelContext(
   opts: {
-    firstmateChannel?: string;
+    chiefChannel?: string;
     routerThreads?: Record<string, string>;
     agents?: Iterable<AgentChannelMeta>;
   } = {},
 ): Map<string, string> {
   const out = new Map<string, string>();
   const pinned = new Set<string>();
-  const fmId = (opts.firstmateChannel ?? FIRSTMATE_CHANNEL).trim();
-  if (fmId) {
-    out.set(fmId, "Chief");
-    pinned.add(fmId);
+  const mcId = (opts.chiefChannel ?? CHIEF_CHANNEL).trim();
+  if (mcId) {
+    out.set(mcId, "Chief");
+    pinned.add(mcId);
   }
   for (const [stack, rawCh] of Object.entries(opts.routerThreads ?? {})) {
     const ch = typeof rawCh === "string" ? rawCh.trim() : "";
@@ -711,7 +711,7 @@ export function buildJudgePrompt(
   });
   return [
     'Each line is an owner message to a Discord bot that runs coding jobs. Answer JSON only: {"<id>": "<group>"} where <group> is one of the UX complaint groups below, or "none" when the message is NOT a complaint about the bot\'s own Discord UX.',
-    'When present, [channel: ...] names the channel or project repo context, NOT an exemption: still classify genuine live omp-discord-bot, Chief, or fm-kit UX/deploy failures posted inside an external-repo job channel, and still return "none" for in-branch code, test, or model debugging even inside an omp-discord-bot job channel.',
+    'When present, [channel: ...] names the channel or project repo context, NOT an exemption: still classify genuine live omp-discord-bot, Chief, or mc-kit UX/deploy failures posted inside an external-repo job channel, and still return "none" for in-branch code, test, or model debugging even inside an omp-discord-bot job channel.',
     "",
     "Groups:",
     rubricLines,
@@ -781,9 +781,9 @@ async function main(): Promise<void> {
   const closed = asks.closed ?? [];
   const router = JSON.parse(readFileSync(join(STATE, "router/state.json"), "utf8")) as { threads: Record<string, string> };
 
-  // Channels: FIRSTMATE, every stack thread, and every channel with a menu in the window (job channels),
+  // Channels: Chief, every stack thread, and every channel with a menu in the window (job channels),
   // excluding #🔐-auth-drops so auth prompts and secret-drop links are never sampled.
-  const rawChans = new Set<string>([FIRSTMATE_CHANNEL, ...Object.values(router.threads)]);
+  const rawChans = new Set<string>([CHIEF_CHANNEL, ...Object.values(router.threads)]);
   for (const s of [...(asks.sets ?? []), ...closed]) if (s.createdAt >= since) rawChans.add(s.channelId);
   const chans = filterAuditedChannels(rawChans);
   const msgs: Msg[] = [];
@@ -830,25 +830,25 @@ async function main(): Promise<void> {
   } catch {}
 
   // Re-read items.json right before healing/filing so we never clear a newly posted unanswered question link.
-  const freshItems = (JSON.parse(readFileSync(join(HOME, "Documents/reports/web/firstmate/items.json"), "utf8")) as { items: Item[] }).items;
+  const freshItems = (JSON.parse(readFileSync(join(HOME, "Documents/reports/web/chief/items.json"), "utf8")) as { items: Item[] }).items;
   const stuck = stuckCards(closed, freshItems, since, Date.now());
   const drift = kitDrift(join(REPO, "kit/bin"), join(HOME, ".local/bin"));
   const healedStuck: string[] = [];
   const filedCards: string[] = [];
   if (!dry && !noHeal) {
-    const fmEnv = { ...process.env, FM_BY: "omp-ux-weekly-audit" };
+    const mcEnv = { ...process.env, MC_BY: "omp-ux-weekly-audit" };
     for (const card of selectHealableStuckCards(stuck)) {
-      const res = Bun.spawnSync(["fm", "q", card, "-"], { stdout: "pipe", stderr: "pipe", env: fmEnv });
+      const res = Bun.spawnSync(["mc", "q", card, "-"], { stdout: "pipe", stderr: "pipe", env: mcEnv });
       if (res.exitCode === 0) healedStuck.push(card);
-      else console.error(`ux-weekly-audit: fm q ${card} - failed (exit ${res.exitCode}): ${res.stderr.toString().trim()}`);
+      else console.error(`ux-weekly-audit: mc q ${card} - failed (exit ${res.exitCode}): ${res.stderr.toString().trim()}`);
     }
     if (verdict) {
-      const tasksDir = process.env.FM_TASKS_DIR ?? join(HOME, "Documents/reports/web/firstmate/tasks");
+      const tasksDir = process.env.MC_TASKS_DIR ?? join(HOME, "Documents/reports/web/chief/tasks");
       const defaultRepoPath = process.env.UXA_REPO_PATH ?? join(HOME, "Github/tools/omp-discord-bot");
       const validRepoDir = resolveValidRepoDir(defaultRepoPath);
       const auditSnapshot: AuditSnapshot = { stuck, reask, stale, drift };
       for (const c of selectUxUpgradeCards(groups, freshItems, cardThreshold, Date.now(), msgs)) {
-        const res = Bun.spawnSync(buildFmAddArgs(c, days, validRepoDir), { stdout: "pipe", stderr: "pipe", env: fmEnv });
+        const res = Bun.spawnSync(buildMcAddArgs(c, days, validRepoDir), { stdout: "pipe", stderr: "pipe", env: mcEnv });
         if (res.exitCode === 0) {
           filedCards.push(c.id);
           const taskPath = join(tasksDir, `${c.id}-task.md`);
@@ -857,9 +857,9 @@ async function main(): Promise<void> {
             mkdirSync(tasksDir, { recursive: true });
             writeFileSync(tmpPath, buildUxTaskMarkdown(c, { days, repoPath: validRepoDir ?? defaultRepoPath, audit: auditSnapshot }), "utf8");
             renameSync(tmpPath, taskPath);
-            const linkRes = Bun.spawnSync(["fm", "field", c.id, "task", taskPath], { stdout: "pipe", stderr: "pipe", env: fmEnv });
+            const linkRes = Bun.spawnSync(["mc", "field", c.id, "task", taskPath], { stdout: "pipe", stderr: "pipe", env: mcEnv });
             if (linkRes.exitCode !== 0) {
-              console.error(`ux-weekly-audit: fm field ${c.id} task failed (exit ${linkRes.exitCode}): ${linkRes.stderr.toString().trim()}`);
+              console.error(`ux-weekly-audit: mc field ${c.id} task failed (exit ${linkRes.exitCode}): ${linkRes.stderr.toString().trim()}`);
             }
           } catch (err) {
             try {
@@ -868,7 +868,7 @@ async function main(): Promise<void> {
             console.error(`ux-weekly-audit: task file write for ${c.id} failed: ${err instanceof Error ? err.message : String(err)}`);
           }
         } else {
-          console.error(`ux-weekly-audit: fm add ${c.id} failed (exit ${res.exitCode}): ${res.stderr.toString().trim()}`);
+          console.error(`ux-weekly-audit: mc add ${c.id} failed (exit ${res.exitCode}): ${res.stderr.toString().trim()}`);
         }
       }
     }

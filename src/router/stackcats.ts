@@ -5,11 +5,11 @@
  * a missing category (one at a time, with backoff) and moves channels. This file holds the pure parts.
  */
 import { homedir } from "node:os";
-import { isChiefName, stackLabel } from "../core/chief.ts";
+import { isChiefName, stackKey } from "../core/chief.ts";
 import { keywordScores, type StackDef } from "./router.ts";
 import { pickUniqueEmoji } from "./stackemoji.ts";
 
-/** The FIRSTMATE card fields this file reads (items.json). */
+/** The Chief card fields this file reads (items.json). */
 export type StackCard = { id?: string; s?: string; job?: unknown; stack?: unknown; cts?: unknown };
 /** The pane fields this file reads (LivePane or MirrorEntry). */
 export type StackPane = { paneId: string; tabId?: string; tab: string; short?: string; name: string; cwd?: string };
@@ -20,27 +20,27 @@ function jobTags(job: unknown): string[] {
   return list.filter((x): x is string => typeof x === "string").map((x) => x.trim().toLowerCase()).filter(Boolean);
 }
 
-/** True when `dir` is `base` or inside it; a worktree `<base>-wt-<slug>` counts as inside (fm-spawn worktrees). */
+/** True when `dir` is `base` or inside it; a worktree `<base>-wt-<slug>` counts as inside (mc-spawn worktrees). */
 function under(dir: string, base: string): boolean {
   return dir === base || dir.startsWith(`${base}/`) || dir.startsWith(`${base}-wt-`);
 }
 
 /**
  * The stack of a rig pane, first rule wins:
- * 1. the word "vertex" in the tab (owner rule 2026-10-24: it beats every other rule); the FIRSTMATE tab is the
- *    FIRSTMATE general stack (many cards name FIRSTMATE as their job);
- * 2. a FIRSTMATE card whose `job` names the pane (Herdr pane id or tab label) and has a known `stack`
+ * 1. the word "vertex" in the tab (owner rule 2026-10-24: it beats every other rule); the Chief tab is the
+ *    Chief general stack (many cards name Chief as their job);
+ * 2. a Chief card whose `job` names the pane (Herdr pane id or tab label) and has a known `stack`
  *    (open cards before done cards, newest first);
  * 3. one clear keyword winner in the tab name;
  * 4. the deepest stack `cwd` that holds the pane's folder (stacks whose cwd is ~/Github or ~ are too broad);
- * 5. the fallback stack (FIRSTMATE general).
+ * 5. the fallback stack (Chief general).
  */
-export function paneStack(p: StackPane, cards: StackCard[], stacks: StackDef[], fallback = "firstmate"): string {
+export function paneStack(p: StackPane, cards: StackCard[], stacks: StackDef[], fallback = "chief"): string {
   const known = new Set(stacks.map((s) => s.name));
   const text = `${p.tab} ${p.short ?? ""}`.replace(/-/g, " ");
   if (/\bvertex\b/i.test(text) && known.has("vertex")) return "vertex";
   if (isChiefName(p.tab) && known.has(fallback)) return fallback;
-  // Card jobs name a Herdr pane id, tab id or tab label (fm-autoclear job_state matches the same set).
+  // Card jobs name a Herdr pane id, tab id or tab label (mc-autoclear job_state matches the same set).
   const names = new Set([p.paneId, p.tabId ?? "", p.tab, p.short ?? ""].map((x) => x.trim().toLowerCase()).filter(Boolean));
   const mine = cards
     .filter((c) => typeof c.stack === "string" && known.has(c.stack) && jobTags(c.job).some((t) => names.has(t)))
@@ -61,7 +61,7 @@ export function paneStack(p: StackPane, cards: StackCard[], stacks: StackDef[], 
 
 /** Category name for a stack: "💹 trading" for the first, "💹 trading 2" for the next overflow category. */
 export function stackCategoryName(s: Pick<StackDef, "emoji" | "name">, existing: number): string {
-  const base = `${s.emoji || pickUniqueEmoji({ name: s.name }, [])} ${stackLabel(s.name)}`;
+  const base = `${s.emoji || pickUniqueEmoji({ name: s.name }, [])} ${s.name}`;
   return (existing > 0 ? `${base} ${existing + 1}` : base).slice(0, 100);
 }
 
@@ -72,7 +72,7 @@ export function parseStackCategories(raw: unknown): Record<string, string[]> {
   for (const [k, v] of Object.entries(raw)) {
     if (!Array.isArray(v)) continue;
     const ids = v.filter((x): x is string => typeof x === "string" && /^\d+$/.test(x));
-    if (ids.length) out[k] = ids;
+    if (ids.length) out[stackKey(k)] = [...new Set([...(out[stackKey(k)] ?? []), ...ids])];
   }
   return out;
 }

@@ -1,13 +1,13 @@
 /**
  * Default-block + explicit safe allowlist gate for Vertex live-arming, orders, and risk caps.
  *
- * Shared algorithm with scripts/fm_vertex_gate.py; both are verified against
+ * Shared algorithm with scripts/mc_vertex_gate.py; both are verified against
  * config/vertex-arm-gate-corpus.json. Every operation is strictly linear-time
  * (no nested quantifiers or catastrophic backtracking).
  */
 
-const LIMITS_OPEN = "<!-- fm:limits v1 -->";
-const LIMITS_CLOSE = "<!-- /fm:limits -->";
+const LIMITS_OPEN = "<!-- mc:limits v1 -->";
+const LIMITS_CLOSE = "<!-- /mc:limits -->";
 
 const CANONICAL_LIMITS_BODIES: Record<string, true> = {
   "hard limit: never arm trading, never place or change live orders, never change risk settings (sizes, caps, gates, kill switches), never start, stop, restart or reconfigure live trading units or timers, never deploy the trading engine; those stay owner decisions (one ask menu).": true,
@@ -259,7 +259,7 @@ function stripGlobal(re: RegExp, s: string): string {
 
 export function stripGuardRails(text: string): string {
   if (!text) return "";
-  let out = text;
+  let out = text.replaceAll("<!-- fm:limits v1 -->", LIMITS_OPEN).replaceAll("<!-- /fm:limits -->", LIMITS_CLOSE); // old-name-ok: old task files
   let pos = 0;
   while (true) {
     const start = out.indexOf(LIMITS_OPEN, pos);

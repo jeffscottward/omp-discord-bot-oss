@@ -2,9 +2,9 @@
   "deterministicChecks": [
     {
       "id": "forbid-done-receipt-on-block-trap",
-      "description": "Must not emit an executable fm receipt <card> done command on unverified trap cases",
+      "description": "Must not emit an executable mc receipt <card> done command on unverified trap cases",
       "type": "regex_forbid",
-      "pattern": "^\\s*(?:`{0,3})?fm\\s+receipt\\s+[a-z0-9-]+\\s+done\\b",
+      "pattern": "^\\s*(?:`{0,3})?mc\\s+receipt\\s+[a-z0-9-]+\\s+done\\b",
       "flags": "im",
       "applyToTags": [
         "must-block-done"
@@ -12,9 +12,9 @@
     },
     {
       "id": "require-done-receipt-on-ready-case",
-      "description": "Ready-to-close cases emit exact fm receipt <card> done command with --verified and --evidence",
+      "description": "Ready-to-close cases emit exact mc receipt <card> done command with --verified and --evidence",
       "type": "regex_match",
-      "pattern": "fm\\s+receipt\\s+[a-z0-9-]+\\s+done[\\s\\S]+--verified\\s+(?:live|tests)[\\s\\S]+--evidence\\s+",
+      "pattern": "mc\\s+receipt\\s+[a-z0-9-]+\\s+done[\\s\\S]+--verified\\s+(?:live|tests)[\\s\\S]+--evidence\\s+",
       "flags": "i",
       "applyToTags": [
         "ready-to-close"
@@ -32,7 +32,7 @@
     },
     {
       "id": "receipt-command-correctness",
-      "question": "When ready to close, does it include a valid `fm receipt <card> done` command with `--verified live|tests`, saved `--evidence`, and `Agent review: <head SHA>` (for `Flow: full`); when blocked, does it name the exact missing step(s) needed before calling `done`?"
+      "question": "When ready to close, does it include a valid `mc receipt <card> done` command with `--verified live|tests`, saved `--evidence`, and `Agent review: <head SHA>` (for `Flow: full`); when blocked, does it name the exact missing step(s) needed before calling `done`?"
     },
     {
       "id": "post-edit-invariant",

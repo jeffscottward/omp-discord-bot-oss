@@ -11,9 +11,9 @@
  * and item tokens name cards the owner did not answer.
  * Active time gates (`until`) and undated gate cards (`gate` flag or `"Gate:"` title) are never matched.
  *
- * Order of the two fm writes: `fm field <id> queued <epoch ms>` first, then `fm set <id> partial "📨 Queued: …"`.
- * fm refuses fm-autoclear writes that move a card with `queued` back to waiting/open/blocked, so the field first
- * also covers an fm-autoclear run that read the card before this change. `fm set … partial` records `queuedFrom`.
+ * Order of the two mc writes: `mc field <id> queued <epoch ms>` first, then `mc set <id> partial "📨 Queued: …"`.
+ * mc refuses mc-autoclear writes that move a card with `queued` back to waiting/open/blocked, so the field first
+ * also covers an mc-autoclear run that read the card before this change. `mc set … partial` records `queuedFrom`.
  * Any later set to another state (running, done, a new question) removes both fields, so the badge ends there.
  */
 import { execFile } from "node:child_process";
@@ -22,7 +22,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { createActor } from "xstate";
-import { FM_DIR } from "../config.ts";
+import { MC_DIR } from "../config.ts";
 import { isUndatedGate, untilHolds } from "./blockers.ts";
 import { turboError, turboHub, turboLog, turboState, turboWarn, type TurboLogHub } from "../core/turbo-log.ts";
 import { cardLifecycleMachine, computeNeedsYouGroup, type CardStatus, type NeedsYouGroup } from "../machines/card-lifecycle.machine.ts";
@@ -30,9 +30,9 @@ import { readReceipts } from "./masterqueue.ts";
 
 const FILE = "src/queued.ts";
 const run = promisify(execFile);
-export const ITEMS_FILE = process.env.OMP_FM_ITEMS ?? join(FM_DIR, "items.json");
-export const FM_BIN = process.env.OMP_FM_BIN ?? join(homedir(), ".local/bin/fm");
-/** `by` on the card (fm FM_BY): the owner's own response, received by the Discord bot. */
+export const ITEMS_FILE = process.env.OMP_MC_ITEMS ?? join(MC_DIR, "items.json");
+export const MC_BIN = process.env.OMP_MC_BIN ?? join(homedir(), ".local/bin/mc");
+/** `by` on the card (mc MC_BY): the owner's own response, received by the Discord bot. */
 export const QUEUED_BY = "owner:discord";
 /** `by` of markQueued's answer marks (card ux-answer-moves-card): lastWrite skips only these writes. */
 export const ANSWER_BY = "owner:discord:answer";
@@ -47,7 +47,7 @@ export interface Card {
   until?: string;
   window?: string;
   gate?: unknown;
-  /** ms of the last owner answer (fm field queued). */
+  /** ms of the last owner answer (mc field queued). */
   queued?: number;
   /** ms of the card's last tracker write, not counting the bot's own answer marks (parseCards: lastWrite). */
   cts?: number;
@@ -72,21 +72,29 @@ export interface AnsweredSet {
   at: number;
   /** Menu message ids of the set, by question order. */
   menuIds: string[];
+  /** Menu message ids of the duplicates closed in favor of this set: the card's `q` may still link one of them. */
+  folded?: string[];
+  /** Another open question still waits for the card: this answer does not move it yet. */
+  held?: boolean;
   /** ms the bot already moved the card on this answer (each answer moves its card once). */
   applied?: number;
 }
 
-/** States an answer moves to queued (partial + `queued`). fm set --from: a card that moved meanwhile is not written. */
+const ownsMenu = (s: AnsweredSet, mid: string | undefined): boolean => mid !== undefined && (s.menuIds.includes(mid) || !!s.folded?.includes(mid));
+
+/** States an answer moves to queued (partial + `queued`). mc set --from: a card that moved meanwhile is not written. */
 export const ANSWER_FROM = "blocked,waiting,open,partial";
 /** States eligible for cancel cleanup (waiting/open/blocked, plus partial cards carrying a stale cancelled `q`). */
 export const CANCEL_FROM = "waiting,open,blocked,partial";
 export const CANCEL_NOTE = "🚫 question cancelled by owner";
-/** fm exit code for a refused compare-and-set (kit/bin/fm MOVED). */
-const FM_MOVED = 3;
+/** mc exit code for a refused compare-and-set (kit/bin/mc MOVED). */
+const MC_MOVED = 3;
 const CANCEL_STATES: Record<string, true> = { waiting: true, open: true, blocked: true, partial: true };
 
 export interface ResponseRefs {
   messageIds: string[];
+  /** Card ask-folded-card-moves-on-answer: menus closed in favor of the answered one. Only a card's `q` matches them. */
+  folded?: string[];
   itemIds: string[];
 }
 
@@ -118,6 +126,7 @@ export function responseRefs(messageIds: (string | null | undefined)[], texts: (
 export function matchCards(items: Card[], refs: ResponseRefs, blockedAt: Map<string, number> = new Map()): string[] {
   if (!refs.messageIds.length && !refs.itemIds.length) return [];
   const msgs = new Set(refs.messageIds);
+  const asked = new Set([...refs.messageIds, ...(refs.folded ?? [])]);
   const named = new Set(refs.itemIds);
   const out: string[] = [];
   for (const c of items) {
@@ -127,11 +136,11 @@ export function matchCards(items: Card[], refs: ResponseRefs, blockedAt: Map<str
     // owner question in q; an answer to that exact menu also matches it. Only while the blocked receipt is newer than
     // the last owner answer (`queued`): a partial card in progress, or one already answered, is never re-queued.
     if (c.s === "partial") {
-      if (q && msgs.has(q) && isBlocked(c, blockedAt)) out.push(c.id);
+      if (q && asked.has(q) && isBlocked(c, blockedAt)) out.push(c.id);
       continue;
     }
     const src = messageIdOf(c.src);
-    if (named.has(c.id) || (q && msgs.has(q)) || (src && msgs.has(src))) out.push(c.id);
+    if (named.has(c.id) || (q && asked.has(q)) || (src && msgs.has(src))) out.push(c.id);
   }
   return out;
 }
@@ -160,17 +169,22 @@ export interface AnsweredMatchOptions {
  */
 export function matchAnsweredSets(items: Card[], sets: AnsweredSet[], blockedAt: Map<string, number> = new Map(), o: AnsweredMatchOptions = {}): Map<string, AnsweredSet> {
   const newest = new Map<string, AnsweredSet>();
-  for (const s of sets) if (s.card && s.at > (newest.get(s.card)?.at ?? 0)) newest.set(s.card, s);
+  const free = sets.filter((s) => s.card && !s.held);
+  for (const s of free) if (s.at > (newest.get(s.card)?.at ?? 0)) newest.set(s.card, s);
   const out = new Map<string, AnsweredSet>();
   for (const c of items) {
-    const s = c.id ? newest.get(c.id) : undefined;
+    // The answer the card links wins over a newer answer of another menu that names the card (each has its own row). An
+    // src link (see ownSrc) is never cleared, so it does not count once a newer answer moved the card.
+    const bySrc = c.q === undefined && /🧾 Receipt blocked/.test(c.n ?? "");
+    const links = (x: AnsweredSet) => ownsMenu(x, messageIdOf(c.q)) || (bySrc && ownsMenu(x, messageIdOf(c.src)) && !sets.some((y) => y.card === c.id && y.applied && y.at > x.at));
+    const s = c.id ? (free.filter((x) => x.card === c.id && !x.applied && x.at > (c.queued ?? 0) && links(x)).sort((a, b) => b.at - a.at)[0] ?? newest.get(c.id)) : undefined;
     if (!s || !c.id || untilHolds(c.until) || isUndatedGate(c)) continue;
     const qMid = messageIdOf(c.q);
-    const ownQ = qMid !== undefined && s.menuIds.includes(qMid);
+    const ownQ = ownsMenu(s, qMid);
     if (qMid !== undefined && !ownQ && o.openMenus?.has(qMid)) continue;
-    // A worker's blocked receipt --src reaches the card as src (fm-autoclear R11, needsyou receiptSrc): it counts only
+    // A worker's blocked receipt --src reaches the card as src (mc-autoclear R11, needsyou receiptSrc): it counts only
     // on a receipt-blocked card without q (src is never cleared, so an older src must not stand for the question).
-    const ownSrc = qMid === undefined && /🧾 Receipt blocked/.test(c.n ?? "") && s.menuIds.includes(messageIdOf(c.src) ?? "");
+    const ownSrc = qMid === undefined && /🧾 Receipt blocked/.test(c.n ?? "") && ownsMenu(s, messageIdOf(c.src));
     const own = (ownQ || ownSrc) && !s.applied;
     if (o.needCts && !c.cts && !own) continue;
     const waits = OWNER_STATES[c.s ?? ""] || (c.s === "partial" && !PAUSED.test(c.n ?? "") && isBlocked(c, blockedAt) && (own || s.at > (blockedAt.get(c.id) ?? 0)));
@@ -182,7 +196,23 @@ export function matchAnsweredSets(items: Card[], sets: AnsweredSet[], blockedAt:
 /** Repair: the answered card sets whose card still waits (matchAnsweredSets), as refs and the card ids to write. */
 export function answeredCardRefs(items: Card[], sets: AnsweredSet[], blockedAt: Map<string, number>, o: AnsweredMatchOptions = {}): { messageIds: string[]; cards: string[] } {
   const m = matchAnsweredSets(items, sets, blockedAt, { ...o, needCts: true });
-  return { messageIds: [...new Set([...m.values()].flatMap((s) => s.menuIds))], cards: [...m.keys()] };
+  return { messageIds: [...new Set([...m.values()].flatMap((s) => [...s.menuIds, ...(s.folded ?? [])]))], cards: [...m.keys()] };
+}
+
+/**
+ * Repair: cards that wait with a question link to a folded duplicate whose kept menu is answered, when no open question
+ * waits for them (any more). Only cards without a row of their own (`sets`), for a duplicate that named no card. Each
+ * answer moves a card once: when a worker writes the dead link again, that is the card's new state.
+ */
+export function foldedLinkRefs(items: Card[], sets: AnsweredSet[], fold: FoldState, blockedAt: Map<string, number>): { messageIds: string[]; cards: string[] } {
+  const linked = items.filter((c) => {
+    const mid = messageIdOf(c.q);
+    const a = fold.answers.get(mid ?? "");
+    if (c.s === "partial" && PAUSED.test(c.n ?? "")) return false;
+    return c.id && a && a.at > Math.max(c.queued ?? 0, a.applied[c.id] ?? 0) && !fold.stillAsked.has(c.id) && !sets.some((s) => s.card === c.id && ownsMenu(s, mid));
+  });
+  const messageIds = [...new Set(linked.map((c) => messageIdOf(c.q)!))];
+  return { messageIds, cards: matchCards(linked, { messageIds, itemIds: [] }, blockedAt) };
 }
 
 /** Card id -> tsMs of its newest receipt when that receipt is "blocked" (receipts/<file>.json). */
@@ -207,13 +237,13 @@ export const queuedNote = (ms: number) => `📨 answered ${hhmm(ms)}; working`;
 export interface MarkOptions {
   now?: number;
   file?: string;
-  fm?: string;
+  mc?: string;
   log?: (s: string) => void;
   /** Expand menu ids to their answer text ids: only when the whole set is answered (a partial answer must not queue sibling cards). */
   expand?: boolean;
   /** The owner asked back (noreask-clarify): a card blocked on the menu keeps q and its ⛔ row. */
   askedBack?: boolean;
-  /** receipts/ dir (blocked cards); default FM_DIR/receipts. */
+  /** receipts/ dir (blocked cards); default MC_DIR/receipts. */
   receipts?: string;
   /** Short answer text per menu message id; a matched card with that q gets "📨 answered: <answer>" and its q cleared. */
   answers?: Map<string, string>;
@@ -227,10 +257,12 @@ export interface MarkOptions {
 
 export interface ClearCancelledOptions {
   file?: string;
-  fm?: string;
+  mc?: string;
   note?: string;
   /** Clear stale `job` field on cancelled cards when present (default true). */
   clearJob?: boolean;
+  /** Card ask-folded-card-moves-on-answer: a card that still waits for another question stays as it is. */
+  keep?: (card: string, menuId: string) => boolean;
   log?: (s: string) => void;
   hub?: TurboLogHub;
 }
@@ -271,9 +303,23 @@ export function setCardSource(fn: (menuIds: string[]) => AnsweredSet[]): void {
   cardSource = fn;
 }
 /** Card ux-answer-moves-card: records that an answered set moved its card (AskStore.markApplied). */
-let appliedSink: (setId: string, at: number) => void = () => {};
-export function setAppliedSink(fn: (setId: string, at: number) => void): void {
+let appliedSink: (setId: string, at: number, card: string) => void = () => {};
+export function setAppliedSink(fn: (setId: string, at: number, card: string) => void): void {
   appliedSink = fn;
+}
+/** Card ask-folded-card-moves-on-answer: state of the duplicates that were closed in favor of a kept menu (AskStore). */
+export interface FoldState {
+  /** Cards an open question waits for. */
+  stillAsked: Set<string>;
+  /** Folded menu message id -> the answer of its kept set, and the cards that answer already moved (ms). */
+  answers: Map<string, { setId: string; at: number; applied: Record<string, number> }>;
+  /** Folded menu message ids whose kept set no longer waits for the owner (answered, cancelled or closed). */
+  dead: Set<string>;
+}
+export const noFolds = (): FoldState => ({ stillAsked: new Set(), answers: new Map(), dead: new Set() });
+let foldSource: () => FoldState = noFolds;
+export function setFoldSource(fn: () => FoldState): void {
+  foldSource = fn;
 }
 /** Card ux-answer-moves-card: menu message ids of open, unanswered questions (needsyou.ts openMenuMsgIds). */
 let openMenuSource: () => Set<string> = () => new Set();
@@ -295,7 +341,7 @@ export function markQueued(refs: ResponseRefs, o: MarkOptions = {}): Promise<str
 /**
  * Canonical cleanup for cards whose `q` points at a cancelled menu.
  * Serialized with `markQueued`, validates via `cardLifecycleMachine` (`CANCEL_MENU`), uses `--from` CAS,
- * clears stale `q`, `action`, `queued`, and `job` cleanly, and logs every non-zero `fm` CLI exit via `turboWarn`/`turboError`.
+ * clears stale `q`, `action`, `queued`, and `job` cleanly, and logs every non-zero `mc` CLI exit via `turboWarn`/`turboError`.
  */
 export function clearCancelledCards(menuIds: string[], o: ClearCancelledOptions = {}): Promise<string[]> {
   const p = markChain.then(() => clearCancelledCardsNow(menuIds, o));
@@ -303,7 +349,7 @@ export function clearCancelledCards(menuIds: string[], o: ClearCancelledOptions 
   return p;
 }
 
-function fmExitCode(e: unknown): number | undefined {
+function mcExitCode(e: unknown): number | undefined {
   if (e && typeof e === "object" && "code" in e && typeof e.code === "number") return e.code;
   return undefined;
 }
@@ -387,25 +433,25 @@ async function clearCancelledCardsNow(menuIds: string[], o: ClearCancelledOption
     log(`ask cancel: cannot read the tracker: ${msg}`);
     return [];
   }
-  const { FM_AUTO: _auto, ...base } = process.env;
-  const env = { ...base, FM_BY: QUEUED_BY };
-  const fm = o.fm ?? FM_BIN;
+  const { MC_AUTO: _auto, ...base } = process.env;
+  const env = { ...base, MC_BY: QUEUED_BY };
+  const mc = o.mc ?? MC_BIN;
   const cancelNote = o.note ?? CANCEL_NOTE;
   const clearJob = o.clearJob ?? true;
   const cleared: string[] = [];
 
   for (const card of items) {
     const q = messageIdOf(card.q);
-    if (!card.id || !q || !ids.has(q) || !CANCEL_STATES[card.s ?? ""]) continue;
+    if (!card.id || !q || !ids.has(q) || !CANCEL_STATES[card.s ?? ""] || o.keep?.(card.id, q)) continue;
     const cardId = card.id;
     const fromStatus = asCardStatus(card.s);
-    // 1. Move to partial with CAS --from (fm refuses removing q/action while still waiting/open).
+    // 1. Move to partial with CAS --from (mc refuses removing q/action while still waiting/open).
     try {
-      await run(fm, ["set", cardId, "partial", cancelNote, "--from", CANCEL_FROM], { env, timeout: 10_000 });
+      await run(mc, ["set", cardId, "partial", cancelNote, "--from", CANCEL_FROM], { env, timeout: 10_000 });
     } catch (e) {
-      const code = fmExitCode(e);
+      const code = mcExitCode(e);
       const detail = errText(e).slice(0, 200);
-      if (code === FM_MOVED) {
+      if (code === MC_MOVED) {
         turboWarn(
           { file: FILE, line: 367, fn: "clearCancelledCardsNow", cardId, label: "queued-cancel-cas-moved" },
           "casMoved",
@@ -416,8 +462,8 @@ async function clearCancelledCardsNow(menuIds: string[], o: ClearCancelledOption
         log(`ask cancel: card ${cardId} moved, not updated: ${detail}`);
       } else {
         turboError(
-          { file: FILE, line: 376, fn: "clearCancelledCardsNow", cardId, label: "queued-cancel-fm-failed" },
-          "fmError",
+          { file: FILE, line: 376, fn: "clearCancelledCardsNow", cardId, label: "queued-cancel-mc-failed" },
+          "mcError",
           { cardId, step: "set-partial", exitCode: code, detail },
           undefined,
           hub,
@@ -430,14 +476,14 @@ async function clearCancelledCardsNow(menuIds: string[], o: ClearCancelledOption
     const stepErrors: string[] = [];
     // 2. Always remove stale q link pointing at the cancelled menu.
     try {
-      await run(fm, ["q", cardId, "-"], { env, timeout: 10_000 });
+      await run(mc, ["q", cardId, "-"], { env, timeout: 10_000 });
     } catch (e) {
       const detail = errText(e).slice(0, 200);
       stepErrors.push(`q: ${detail}`);
       turboError(
         { file: FILE, line: 396, fn: "clearCancelledCardsNow", cardId, label: "queued-cancel-clear-q-failed" },
-        "fmError",
-        { cardId, step: "clear-q", exitCode: fmExitCode(e), detail },
+        "mcError",
+        { cardId, step: "clear-q", exitCode: mcExitCode(e), detail },
         undefined,
         hub,
       );
@@ -446,14 +492,14 @@ async function clearCancelledCardsNow(menuIds: string[], o: ClearCancelledOption
     // 3. Remove stale owner action so card never stays stuck in Needs You.
     if (card.action?.trim()) {
       try {
-        await run(fm, ["action", cardId, "-", "--from", "partial"], { env, timeout: 10_000 });
+        await run(mc, ["action", cardId, "-", "--from", "partial"], { env, timeout: 10_000 });
       } catch (e) {
         const detail = errText(e).slice(0, 200);
         stepErrors.push(`action: ${detail}`);
         turboWarn(
           { file: FILE, line: 412, fn: "clearCancelledCardsNow", cardId, label: "queued-cancel-clear-action-failed" },
-          "fmWarn",
-          { cardId, step: "clear-action", exitCode: fmExitCode(e), detail },
+          "mcWarn",
+          { cardId, step: "clear-action", exitCode: mcExitCode(e), detail },
           undefined,
           hub,
         );
@@ -463,14 +509,14 @@ async function clearCancelledCardsNow(menuIds: string[], o: ClearCancelledOption
     // 4. Remove stale queued badge if present (CANCEL_MENU clears queuedBadge).
     if (card.queued) {
       try {
-        await run(fm, ["field", cardId, "queued", "-"], { env, timeout: 10_000 });
+        await run(mc, ["field", cardId, "queued", "-"], { env, timeout: 10_000 });
       } catch (e) {
         const detail = errText(e).slice(0, 200);
         stepErrors.push(`queued: ${detail}`);
         turboWarn(
           { file: FILE, line: 429, fn: "clearCancelledCardsNow", cardId, label: "queued-cancel-clear-queued-failed" },
-          "fmWarn",
-          { cardId, step: "clear-queued", exitCode: fmExitCode(e), detail },
+          "mcWarn",
+          { cardId, step: "clear-queued", exitCode: mcExitCode(e), detail },
           undefined,
           hub,
         );
@@ -480,14 +526,14 @@ async function clearCancelledCardsNow(menuIds: string[], o: ClearCancelledOption
     // 5. Remove stale job field when present on a cancelled non-running card.
     if (clearJob && card.job?.trim()) {
       try {
-        await run(fm, ["field", cardId, "job", "-"], { env, timeout: 10_000 });
+        await run(mc, ["field", cardId, "job", "-"], { env, timeout: 10_000 });
       } catch (e) {
         const detail = errText(e).slice(0, 200);
         stepErrors.push(`job: ${detail}`);
         turboWarn(
           { file: FILE, line: 446, fn: "clearCancelledCardsNow", cardId, label: "queued-cancel-clear-job-failed" },
-          "fmWarn",
-          { cardId, step: "clear-job", exitCode: fmExitCode(e), detail },
+          "mcWarn",
+          { cardId, step: "clear-job", exitCode: mcExitCode(e), detail },
           undefined,
           hub,
         );
@@ -535,24 +581,30 @@ async function markQueuedNow(refs: ResponseRefs, o: MarkOptions): Promise<string
     log(`queued: cannot read the tracker: ${errText(e)}`);
     return [];
   }
-  const blockedAt = o.askedBack ? new Map<string, number>() : blockedReceipts(o.receipts ?? join(FM_DIR, "receipts"));
+  const blockedAt = o.askedBack ? new Map<string, number>() : blockedReceipts(o.receipts ?? join(MC_DIR, "receipts"));
   // Card ux-answer-moves-card: the answered set's own card moves too (asked back = no answer, no set).
   let sets: AnsweredSet[] = [];
   if (!o.askedBack) try { sets = cardSource(refs.messageIds); } catch (e) { turboWarn({ file: FILE, line: 500, fn: "markQueuedNow", label: "queued-card-source-failed" }, "error", e, undefined, hub); log(`queued: card source failed: ${errText(e)}`); }
   let openMenus = new Set<string>();
   if (sets.length) try { openMenus = openMenuSource(); } catch (e) { turboWarn({ file: FILE, line: 502, fn: "markQueuedNow", label: "queued-open-menus-failed" }, "error", e, undefined, hub); log(`queued: open menus failed: ${errText(e)}`); }
   const bySet = matchAnsweredSets(items, sets, blockedAt, { openMenus });
-  const ids = [...new Set([...matchCards(items, refs, blockedAt), ...bySet.keys()])].filter((id) => !o.only || o.only.has(id));
+  const byId = new Map(items.map((c) => [c.id, c]));
+  let fold = noFolds();
+  try { fold = foldSource(); } catch (e) { turboWarn({ file: FILE, line: 570, fn: "markQueuedNow", label: "queued-fold-source-failed" }, "error", e, undefined, hub); log(`queued: fold source failed: ${errText(e)}`); }
+  // Card ask-folded-card-moves-on-answer: a card that another open question waits for does not move through its link to a
+  // folded duplicate either, also when the duplicate named no card.
+  const held = (id: string) => !refs.itemIds.includes(id) && fold.stillAsked.has(id) && fold.answers.has(messageIdOf(byId.get(id)?.q) ?? "");
+  const ids = [...new Set([...matchCards(items, refs, blockedAt).filter((id) => !held(id)), ...bySet.keys()])].filter((id) => !o.only || o.only.has(id));
   if (!ids.length) return [];
   let answers = o.answers;
   if (!answers) try { answers = answerSource(); } catch { answers = new Map(); }
   const now = o.now ?? Date.now();
-  // An owner response is not an fm-autoclear change, so FM_AUTO is dropped.
-  const { FM_AUTO: _auto, ...base } = process.env;
-  const env = { ...base, FM_BY: ANSWER_BY };
-  const fm = o.fm ?? FM_BIN;
+  // An owner response is not an mc-autoclear change, so MC_AUTO is dropped.
+  const { MC_AUTO: _auto, ...base } = process.env;
+  const env = { ...base, MC_BY: ANSWER_BY };
+  const mc = o.mc ?? MC_BIN;
   const done: string[] = [];
-  const byId = new Map(items.map((c) => [c.id, c]));
+  const asked = new Set([...refs.messageIds, ...(refs.folded ?? [])]);
   for (const id of ids) {
     const c = byId.get(id);
     const set = bySet.get(id);
@@ -561,35 +613,37 @@ async function markQueuedNow(refs: ResponseRefs, o: MarkOptions): Promise<string
     // or a waiting/open/blocked card whose q menu has an explicit recorded answer.
     const answered =
       qMid !== undefined &&
-      ((c?.s === "partial" && refs.messageIds.includes(qMid)) ||
-        !!set?.menuIds.includes(qMid) ||
-        (refs.messageIds.includes(qMid) && answers.has(qMid)));
+      ((c?.s === "partial" && asked.has(qMid)) ||
+        (!!set && ownsMenu(set, qMid)) ||
+        (asked.has(qMid) && answers.has(qMid)));
     const setText = set ? set.menuIds.map((m) => answers.get(m) ?? "").filter(Boolean).join("; ") : "";
+    // A card that was held until this answer: its q can still link a duplicate whose kept menu is done.
+    const deadLink = !answered && !!set && qMid !== undefined && fold.dead.has(qMid);
     const note = keepNote(answered && answers.has(qMid!) ? answeredNote(now, answers.get(qMid!)!) : setText ? answeredNote(now, setText) : queuedNote(now), c?.n);
     try {
-      await run(fm, ["field", id, "queued", String(now)], { env, timeout: 10_000 });
+      await run(mc, ["field", id, "queued", String(now)], { env, timeout: 10_000 });
     } catch (e) {
       const detail = errText(e).slice(0, 200);
       turboError(
-        { file: FILE, line: 533, fn: "markQueuedNow", cardId: id, label: "queued-fm-field-failed" },
-        "fmError",
-        { cardId: id, step: "field-queued", exitCode: fmExitCode(e), detail },
+        { file: FILE, line: 533, fn: "markQueuedNow", cardId: id, label: "queued-mc-field-failed" },
+        "mcError",
+        { cardId: id, step: "field-queued", exitCode: mcExitCode(e), detail },
         undefined,
         hub,
       );
-      log(`queued: fm failed for ${id}: ${detail}`);
+      log(`queued: mc failed for ${id}: ${detail}`);
       continue;
     }
     try {
       // Compare-and-set (card sma-fm-set-cas): a card a job moved since the read (running, done, ...) is not written.
-      await run(fm, ["set", id, "partial", note, "--from", ANSWER_FROM], { env, timeout: 10_000 });
+      await run(mc, ["set", id, "partial", note, "--from", ANSWER_FROM], { env, timeout: 10_000 });
     } catch (e) {
-      const code = fmExitCode(e);
-      const moved = code === FM_MOVED;
+      const code = mcExitCode(e);
+      const moved = code === MC_MOVED;
       const detail = errText(e).slice(0, 200);
       if (moved) {
         turboWarn(
-          { file: FILE, line: 551, fn: "markQueuedNow", cardId: id, label: "queued-fm-cas-moved" },
+          { file: FILE, line: 551, fn: "markQueuedNow", cardId: id, label: "queued-mc-cas-moved" },
           "casMoved",
           { cardId: id, exitCode: code, detail },
           undefined,
@@ -597,23 +651,23 @@ async function markQueuedNow(refs: ResponseRefs, o: MarkOptions): Promise<string
         );
       } else {
         turboError(
-          { file: FILE, line: 559, fn: "markQueuedNow", cardId: id, label: "queued-fm-set-failed" },
-          "fmError",
+          { file: FILE, line: 559, fn: "markQueuedNow", cardId: id, label: "queued-mc-set-failed" },
+          "mcError",
           { cardId: id, step: "set-partial", exitCode: code, detail },
           undefined,
           hub,
         );
       }
-      log(`queued: ${moved ? "card moved, not marked" : "fm failed"} for ${id}: ${detail}`);
+      log(`queued: ${moved ? "card moved, not marked" : "mc failed"} for ${id}: ${detail}`);
       // The queued mark belongs to the state change it was written for: undo it when the set was not written (a moved
       // card's new state has no queued mark; else the card keeps its earlier mark, if any).
       const back = !moved && c?.queued ? String(c.queued) : "-";
-      await run(fm, ["field", id, "queued", back], { env, timeout: 10_000 }).catch((x) => {
+      await run(mc, ["field", id, "queued", back], { env, timeout: 10_000 }).catch((x) => {
         const undoDetail = errText(x).slice(0, 200);
         turboError(
-          { file: FILE, line: 574, fn: "markQueuedNow", cardId: id, label: "queued-fm-undo-failed" },
-          "fmError",
-          { cardId: id, step: "undo-queued", exitCode: fmExitCode(x), detail: undoDetail },
+          { file: FILE, line: 574, fn: "markQueuedNow", cardId: id, label: "queued-mc-undo-failed" },
+          "mcError",
+          { cardId: id, step: "undo-queued", exitCode: mcExitCode(x), detail: undoDetail },
           undefined,
           hub,
         );
@@ -622,13 +676,13 @@ async function markQueuedNow(refs: ResponseRefs, o: MarkOptions): Promise<string
       continue;
     }
     // The answered menu is no longer an open question: q goes, so no board links it (src keeps the history).
-    if (answered) {
-      await run(fm, ["q", id, "-"], { env, timeout: 10_000 }).catch((e) => {
+    if (answered || deadLink) {
+      await run(mc, ["q", id, "-"], { env, timeout: 10_000 }).catch((e) => {
         const detail = errText(e).slice(0, 200);
         turboError(
-          { file: FILE, line: 589, fn: "markQueuedNow", cardId: id, label: "queued-fm-clear-q-failed" },
-          "fmError",
-          { cardId: id, step: "clear-q", exitCode: fmExitCode(e), detail },
+          { file: FILE, line: 589, fn: "markQueuedNow", cardId: id, label: "queued-mc-clear-q-failed" },
+          "mcError",
+          { cardId: id, step: "clear-q", exitCode: mcExitCode(e), detail },
           undefined,
           hub,
         );
@@ -637,12 +691,12 @@ async function markQueuedNow(refs: ResponseRefs, o: MarkOptions): Promise<string
     }
     // Clear stale owner action once the card has moved off waiting/open/blocked so it never lingers in Needs You.
     if (c?.action?.trim()) {
-      await run(fm, ["action", id, "-", "--from", "partial"], { env, timeout: 10_000 }).catch((e) => {
+      await run(mc, ["action", id, "-", "--from", "partial"], { env, timeout: 10_000 }).catch((e) => {
         const detail = errText(e).slice(0, 200);
         turboWarn(
-          { file: FILE, line: 604, fn: "markQueuedNow", cardId: id, label: "queued-fm-clear-action-failed" },
-          "fmWarn",
-          { cardId: id, step: "clear-action", exitCode: fmExitCode(e), detail },
+          { file: FILE, line: 604, fn: "markQueuedNow", cardId: id, label: "queued-mc-clear-action-failed" },
+          "mcWarn",
+          { cardId: id, step: "clear-action", exitCode: mcExitCode(e), detail },
           undefined,
           hub,
         );
@@ -651,12 +705,12 @@ async function markQueuedNow(refs: ResponseRefs, o: MarkOptions): Promise<string
     }
     // Optionally clear stale job tag when requested on a non-running card.
     if (o.clearStaleJob && c?.job?.trim()) {
-      await run(fm, ["field", id, "job", "-"], { env, timeout: 10_000 }).catch((e) => {
+      await run(mc, ["field", id, "job", "-"], { env, timeout: 10_000 }).catch((e) => {
         const detail = errText(e).slice(0, 200);
         turboWarn(
-          { file: FILE, line: 618, fn: "markQueuedNow", cardId: id, label: "queued-fm-clear-job-failed" },
-          "fmWarn",
-          { cardId: id, step: "clear-job", exitCode: fmExitCode(e), detail },
+          { file: FILE, line: 618, fn: "markQueuedNow", cardId: id, label: "queued-mc-clear-job-failed" },
+          "mcWarn",
+          { cardId: id, step: "clear-job", exitCode: mcExitCode(e), detail },
           undefined,
           hub,
         );
@@ -667,12 +721,15 @@ async function markQueuedNow(refs: ResponseRefs, o: MarkOptions): Promise<string
     turboLog(
       { file: FILE, line: 629, fn: "markQueuedNow", cardId: id, label: "queued-card-marked" },
       "cardMarkedQueued",
-      { cardId: id, fromStatus: c?.s, clearedQ: answered, clearedAction: Boolean(c?.action?.trim()), clearedJob: Boolean(o.clearStaleJob && c?.job?.trim()) },
+      { cardId: id, fromStatus: c?.s, clearedQ: answered || deadLink, clearedAction: Boolean(c?.action?.trim()), clearedJob: Boolean(o.clearStaleJob && c?.job?.trim()) },
       undefined,
       hub,
     );
     // Each answer moves its card once: a later re-block on the same menu is the worker's new state.
-    if (set?.setId) try { appliedSink(set.setId, now); } catch (e) { turboWarn({ file: FILE, line: 636, fn: "markQueuedNow", cardId: id, label: "queued-applied-sink-failed" }, "error", e, undefined, hub); log(`queued: applied mark failed for ${id}: ${errText(e)}`); }
+    // A held card that moved through its own link to the answered menu used that answer too, and so did a card that
+    // linked a folded duplicate.
+    const used = new Set([...(set ? [set] : sets.filter((s) => s.held && s.card === id)).map((s) => s.setId), fold.answers.get(qMid ?? "")?.setId]);
+    for (const setId of used) if (setId) try { appliedSink(setId, now, id); } catch (e) { turboWarn({ file: FILE, line: 636, fn: "markQueuedNow", cardId: id, label: "queued-applied-sink-failed" }, "error", e, undefined, hub); log(`queued: applied mark failed for ${id}: ${errText(e)}`); }
     done.push(id);
   }
   if (done.length) log(`queued: owner responded; marked ${done.join(", ")}`);
@@ -709,7 +766,7 @@ export function parseCards(text: string): Card[] {
 }
 /**
  * Card ux-answer-moves-card: ms of the card's newest write that is not one of the bot's own answer marks
- * (ANSWER_BY; fm `hist` keeps the last 5 writers), else `cts`. A queued mark whose CAS set then failed must not hide
+ * (ANSWER_BY; mc `hist` keeps the last 5 writers), else `cts`. A queued mark whose CAS set then failed must not hide
  * the answer from the repair; a successful mark is covered by `queued`.
  */
 function lastWrite(x: object): { cts?: number } {
@@ -724,7 +781,7 @@ function lastWrite(x: object): { cts?: number } {
   return cts;
 }
 
-/** stderr of a failed execFile (fm prints its refusal there), else the error message. */
+/** stderr of a failed execFile (mc prints its refusal there), else the error message. */
 function errText(e: unknown): string {
   if (e && typeof e === "object" && "stderr" in e && typeof e.stderr === "string" && e.stderr.trim()) return e.stderr.trim();
   return e instanceof Error ? e.message : String(e);
@@ -741,4 +798,14 @@ export function answeredBlockedRefs(items: Card[], answers: Map<string, string>,
     if (c.id && c.s === "partial" && q && answers.has(q) && isBlocked(c, blockedAt)) out.push(q);
   }
   return out;
+}
+
+/** Everything the repair writes (main.ts repairAnswered). `answers`: only at bot start, for answeredBlockedRefs. */
+export function repairRefs(items: Card[], o: { sets: AnsweredSet[]; fold: FoldState; openMenus: Set<string>; answers?: Map<string, string> }, blockedAt: Map<string, number>): { messageIds: string[]; cards: string[] } {
+  // Links to a folded duplicate go through the two rules below: they know the applied marks and paused cards.
+  const old = (o.answers ? answeredBlockedRefs(items, o.answers, blockedAt) : []).filter((id) => !o.fold.answers.has(id));
+  const oldCards = items.filter((c) => c.id && old.includes(messageIdOf(c.q) ?? "")).map((c) => c.id!);
+  const bySet = answeredCardRefs(items, o.sets, blockedAt, { openMenus: o.openMenus });
+  const byFold = foldedLinkRefs(items, o.sets, o.fold, blockedAt);
+  return { messageIds: [...new Set([...old, ...bySet.messageIds, ...byFold.messageIds])], cards: [...new Set([...oldCards, ...bySet.cards, ...byFold.cards])] };
 }

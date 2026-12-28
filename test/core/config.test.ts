@@ -26,14 +26,14 @@ describe("config", () => {
     expect(c.ownerId).toBe("");
     expect(c.channels).toEqual({});
     expect(c.dashboardUrl).toBe("");
-    expect(c.fmDir).toBe(join(homedir(), ".local/share/omp-discord/reports-web/firstmate"));
+    expect(c.mcDir).toBe(join(homedir(), ".local/share/omp-discord/reports-web/chief"));
     expect(c.optionalCommands).toEqual(DEFAULT_CONFIG.optionalCommands);
   });
-  test("a partial fmClean block keeps the other defaults (card fm-clean-channel)", () => {
+  test("a partial mcClean block keeps the other defaults (card mc-clean-channel)", () => {
     const dir = mkdtempSync(join(tmpdir(), "cfg-"));
     const f = join(dir, "c.json");
-    writeFileSync(f, JSON.stringify({ fmClean: { enabled: false } }));
-    expect(loadConfig(f).fmClean).toEqual({ ...DEFAULT_CONFIG.fmClean, enabled: false });
+    writeFileSync(f, JSON.stringify({ mcClean: { enabled: false } }));
+    expect(loadConfig(f).mcClean).toEqual({ ...DEFAULT_CONFIG.mcClean, enabled: false });
   });
   test("unreadable file (for example masked in the sandbox) gives the defaults", () => {
     expect(loadConfig(import.meta.dir).ownerId).toBe("");
@@ -43,7 +43,7 @@ describe("config", () => {
     expect(Object.values(c.channels)[0]?.cwd).toBe(join(homedir(), "Github"));
     expect(c.mirror.peers).toEqual([]);
     expect(c.heeler).toEqual({ host: "", redirect: "" });
-    expect(c.fmClean).toEqual(DEFAULT_CONFIG.fmClean);
+    expect(c.mcClean).toEqual(DEFAULT_CONFIG.mcClean);
   });
   test("optional owner-only slash commands are off unless listed", () => {
     expect(commandEnabled("cpu")).toBe(true);

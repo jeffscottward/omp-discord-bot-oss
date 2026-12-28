@@ -128,7 +128,7 @@ describe("session lock", () => {
   });
 });
 
-describe("protected sessions (FIRSTMATE, mirrored panes)", () => {
+describe("protected sessions (Chief, mirrored panes)", () => {
   const { guardWrite, WRITE_ACTIONS } = require("../../src/jobs/sessioncmds.ts") as typeof import("../../src/jobs/sessioncmds.ts");
   test("every writing action is refused, read-only views pass", () => {
     const c = { protectedReason: "mirrors a Herdr pane" };

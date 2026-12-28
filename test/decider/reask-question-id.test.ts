@@ -8,7 +8,7 @@ import { findAnswered, planReask, ReaskBreaker, REASK_WINDOW_MS, type AnsweredQu
 
 const OTHER = "✏️ Other (type or dictate a reply)";
 const CALIBRAIN = "vertex-calibrain-eval";
-const CALIBRAIN_CHANNEL = "1450000000692060160";
+const CALIBRAIN_CHANNEL = "1450000000696254464";
 
 // Real menu, answered "Approve Overview & Goals and proceed to next section" on 2026-11-14.
 const OVERVIEW: AskQuestion = {
@@ -29,7 +29,7 @@ const PLAN = {
 function answered(q: AskQuestion, channelId: string, card?: string): AnsweredQuestion[] {
   const s = new AskStore();
   const set = s.create(channelId, [q], 1000);
-  s.recordMessage(set.setId, 0, "1450000000704643072");
+  s.recordMessage(set.setId, 0, "1450000000708837376");
   if (card) s.setCard(set.setId, card);
   expect(s.answer(AskStore.customId(set.setId, 0), ["0"], 2000)).not.toBe("unknown");
   return s.answeredQuestions(REASK_WINDOW_MS, 3000);
@@ -71,7 +71,7 @@ describe("no-reask filter and question ids", () => {
       question: "Do you approve the Alternatives Considered section in docs/egm-visuals-gate/design_draft.md? It lists 8 options that were not chosen: 5 rejected by you in earlier menus, 3 rejected by me for technical reasons.",
       options: ["Approve Alternatives Considered and proceed to Implementation", "Request revisions to Alternatives Considered (write what to change)", OTHER],
     };
-    const earlier = answered(sec3, "1450000000700448768", "vertex-library-list-vertex-verdict");
+    const earlier = answered(sec3, "1450000000704643072", "vertex-library-list-vertex-verdict");
     const { id: _, ...noId } = alternatives;
     expect(findAnswered(noId, earlier, 3000)).not.toBeNull();
     expect(findAnswered(alternatives, earlier, 3000)).toBeNull();
@@ -80,13 +80,13 @@ describe("no-reask filter and question ids", () => {
   test("the same stable id is still a repeat (unit menu asked again with new wording)", () => {
     const first: AskQuestion = {
       id: "unit-firstmate-tests",
-      question: "\"FIRSTMATE dashboard contract tests\" (firstmate-tests) has stopped working since 17:43. It keeps failing because of a bug. A fix was proposed automatically, and it needs your approval. What to do: Open the fix proposal in #omp-alerts and tap Approve (or Reject). Then tap \"Done, try again\" here.",
+      question: "\"Chief dashboard contract tests\" (mc-tests) has stopped working since 17:43. It keeps failing because of a bug. A fix was proposed automatically, and it needs your approval. What to do: Open the fix proposal in #omp-alerts and tap Approve (or Reject). Then tap \"Done, try again\" here.",
       options: ["Done, try again", "Leave it off", OTHER],
       descriptions: ["I did the step; start it once now", "it stays stopped and shows as blocked", ""],
       multi: false,
     };
     const again = { ...first, question: first.question.replace("17:43", "11:47").replace("in #omp-alerts", "in the linked message") };
-    const earlier = answered(first, "1450000000637534208");
+    const earlier = answered(first, "1450000000641728512");
     expect(findAnswered(again, earlier, 3000)?.earlier.id).toBe("unit-firstmate-tests");
   });
 

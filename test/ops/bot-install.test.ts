@@ -25,11 +25,11 @@ const work = mkdtempSync(join(tmpdir(), "bot-install-"));
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 
 /**
- * The environment without the installer's own settings: firstmate-tests exports the live kit.env, and a set variable wins
+ * The environment without the installer's own settings: mc-tests exports the live kit.env, and a set variable wins
  * over the test's kit.env, so kit/install.sh could relink the live report.css (card triage-approvals-close-when-over).
  */
 const shellEnv = Object.fromEntries(
-  Object.entries(process.env).filter(([k]) => !/^(REPORTS_WEB_DIR|FM_DIR|OMP_KIT_ENV|OMP_BOT_REPO|OMP_EXTENSIONS_DIR|KIT_SKIP_UNITS|PREFIX|BOT_INSTALL_.*)$/.test(k)),
+  Object.entries(process.env).filter(([k]) => !/^(REPORTS_WEB_DIR|MC_DIR|OMP_KIT_ENV|OMP_BOT_REPO|OMP_EXTENSIONS_DIR|KIT_SKIP_UNITS|PREFIX|BOT_INSTALL_.*)$/.test(k)),
 );
 
 const gitEnv = {
@@ -56,15 +56,15 @@ function makeFakeRepo(name: string) {
 
   writeFileSync(join(repo, "bun.lock"), "lock-v1\n");
   writeFileSync(join(repo, "node_modules/pkg/index.js"), "export const v = 1;\n");
-  writeFileSync(join(repo, "kit/bin/fm"), "#!/bin/sh\necho fm-v1\n", { mode: 0o755 });
-  writeFileSync(join(repo, "kit/bin/fm-jobwatch"), "#!/bin/sh\necho jw-v1\n", { mode: 0o755 });
-  writeFileSync(join(repo, "kit/bin/test_fm_jobwatch.py"), "#!/usr/bin/env python3\n", { mode: 0o755 });
-  writeFileSync(join(repo, "kit/bin/fm_links.py"), "X = 1\n");
-  writeFileSync(join(repo, "scripts/fm-spawn"), "#!/bin/sh\necho spawn-v1\n", { mode: 0o755 });
-  writeFileSync(join(repo, "scripts/fm-autogrind"), "#!/bin/sh\necho ag-v1\n", { mode: 0o755 });
-  writeFileSync(join(repo, "scripts/fm-audit"), "#!/bin/sh\necho audit-v1\n", { mode: 0o755 });
-  writeFileSync(join(repo, "scripts/fm-freeze"), "#!/bin/sh\necho freeze-v1\n", { mode: 0o755 });
-  writeFileSync(join(repo, "scripts/fm_decisions.py"), "D = 1\n");
+  writeFileSync(join(repo, "kit/bin/mc"), "#!/bin/sh\necho mc-v1\n", { mode: 0o755 });
+  writeFileSync(join(repo, "kit/bin/mc-jobwatch"), "#!/bin/sh\necho jw-v1\n", { mode: 0o755 });
+  writeFileSync(join(repo, "kit/bin/test_mc_jobwatch.py"), "#!/usr/bin/env python3\n", { mode: 0o755 });
+  writeFileSync(join(repo, "kit/bin/mc_links.py"), "X = 1\n");
+  writeFileSync(join(repo, "scripts/mc-spawn"), "#!/bin/sh\necho spawn-v1\n", { mode: 0o755 });
+  writeFileSync(join(repo, "scripts/mc-autogrind"), "#!/bin/sh\necho ag-v1\n", { mode: 0o755 });
+  writeFileSync(join(repo, "scripts/mc-audit"), "#!/bin/sh\necho audit-v1\n", { mode: 0o755 });
+  writeFileSync(join(repo, "scripts/mc-freeze"), "#!/bin/sh\necho freeze-v1\n", { mode: 0o755 });
+  writeFileSync(join(repo, "scripts/mc_decisions.py"), "D = 1\n");
   writeFileSync(join(repo, "scripts/restart-when-idle.sh"), "#!/bin/sh\necho restart-v1\n", { mode: 0o755 });
   writeFileSync(join(repo, "scripts/bot-install"), readFileSync(SCRIPT), { mode: 0o755 });
   writeFileSync(join(repo, "systemd/omp-lofi-radio.service"), "[Service]\nWorkingDirectory=%h/.local/share/omp-discord-bot-live/current\n");
@@ -76,8 +76,8 @@ function makeFakeRepo(name: string) {
     join(repo, "systemd/daily-cleanup.steps"),
     "idle 60 0 1 /usr/bin/python3 ~/.local/share/omp-discord-bot-live/current/scripts/purge-archive.py\n",
   );
-  writeFileSync(join(repo, "kit/systemd/fm-coord.service"), "[Service]\nExecStart=/usr/bin/env python3 @KIT@/bin/fm-coord\n");
-  writeFileSync(join(repo, "kit/systemd/fm-needs-invariant.service"), "[Service]\nExecStart=/usr/bin/env python3 @KIT@/bin/fm-needs-invariant\n");
+  writeFileSync(join(repo, "kit/systemd/mc-coord.service"), "[Service]\nExecStart=/usr/bin/env python3 @KIT@/bin/mc-coord\n");
+  writeFileSync(join(repo, "kit/systemd/mc-needs-invariant.service"), "[Service]\nExecStart=/usr/bin/env python3 @KIT@/bin/mc-needs-invariant\n");
   writeFileSync(join(repo, ".gitignore"), "node_modules/\n");
 
   git(repo, "init", "-q", "-b", "main");
@@ -125,6 +125,35 @@ describe("scripts/bot-install", () => {
     expect(existsSync(units)).toBe(false);
   });
 
+  // Card chief-internal-rename: a release with renamed commands still has the old paths, as links beside the new files.
+  test("links the old command paths of scripts/mc-old-names.txt, and refuses a row that leaves its folder or names no file", () => {
+    const repo = makeFakeRepo("oldnames");
+    writeFileSync(join(repo, "kit/bin/mc"), "#!/bin/sh\necho mc\n", { mode: 0o755 });
+    writeFileSync(join(repo, "scripts/mc-spawn"), "#!/bin/sh\necho mc-spawn\n", { mode: 0o755 });
+    writeFileSync(join(repo, "scripts/mc-old-names.txt"), "# old new\nkit/bin/fm kit/bin/mc\nscripts/fm-spawn scripts/mc-spawn\n"); // old-name-ok: rows
+    git(repo, "add", "-A");
+    git(repo, "commit", "-qm", "rename");
+    const [root, bin, units] = ["root", "bin", "units"].map((d) => join(work, `oldnames-${d}`)) as [string, string, string];
+    const env = { BOT_INSTALL_CI_GREEN: makeCiStub("ci-oldnames.sh", 0, "ok") };
+    const r = runInstall(repo, root, bin, units, ["--ref", "HEAD"], env);
+    expect(r.exitCode).toBe(0);
+    for (const [name, out] of [["fm", "mc"], ["mc", "mc"], ["fm-spawn", "mc-spawn"], ["mc-spawn", "mc-spawn"]] as const) { // old-name-ok: links
+      expect(Bun.spawnSync([join(bin, name)]).stdout.toString().trim()).toBe(out);
+    }
+    expect(readlinkSync(join(root, "current/kit/bin/fm"))).toBe("mc"); // old-name-ok: link
+    // A release that an older installer built has no links yet: the next activation of the same commit adds them.
+    rmSync(join(root, "current/kit/bin/fm")); // old-name-ok: link
+    expect(runInstall(repo, root, bin, units, ["--ref", "HEAD"], env).exitCode).toBe(0);
+    expect(readlinkSync(join(root, "current/kit/bin/fm"))).toBe("mc"); // old-name-ok: link
+    const before = readlinkSync(join(root, "current"));
+    for (const row of ["kit/bin/fm scripts/mc-spawn", "kit/bin/x kit/bin/none", "kit/bin/../../x kit/bin/../../mc"]) { // old-name-ok: rows
+      writeFileSync(join(repo, "scripts/mc-old-names.txt"), `${row}\n`);
+      git(repo, "commit", "-qam", row);
+      expect(runInstall(repo, root, bin, units, ["--ref", "HEAD"], env).exitCode).not.toBe(0);
+      expect(readlinkSync(join(root, "current"))).toBe(before);
+    }
+  }, 60_000);
+
   test("installs green release from committed tree (ignoring dirty edits), links bin & atomic units, prunes old releases, and rolls back", () => {
     const repo = makeFakeRepo("green");
     const root = join(work, "green-root");
@@ -135,12 +164,12 @@ describe("scripts/bot-install", () => {
     mkdirSync(units, { recursive: true });
 
     // Pre-existing legacy checkout symlinks + unit symlink to verify replacement.
-    symlinkSync("/home/owner/Github/tools/omp-discord-bot/scripts/fm_decisions.py", join(bin, "fm_decisions.py"));
-    symlinkSync("/some/unrelated/tool/fm_flow.py", join(bin, "fm_flow.py"));
+    symlinkSync("/home/owner/Github/tools/omp-discord-bot/scripts/mc_decisions.py", join(bin, "mc_decisions.py"));
+    symlinkSync("/some/unrelated/tool/mc_flow.py", join(bin, "mc_flow.py"));
     symlinkSync("/home/owner/Github/tools/omp-discord-bot/systemd/omp-discord-bot.service", join(units, "omp-discord-bot.service"));
 
     // Dirty edit in checkout must NEVER enter archived release.
-    writeFileSync(join(repo, "kit/bin/fm"), "#!/bin/sh\necho DIRTY-UNCOMMITTED\n", { mode: 0o755 });
+    writeFileSync(join(repo, "kit/bin/mc"), "#!/bin/sh\necho DIRTY-UNCOMMITTED\n", { mode: 0o755 });
 
     const sha1 = git(repo, "rev-parse", "HEAD");
     const r1 = runInstall(repo, root, bin, units, ["--ref", "HEAD"], { BOT_INSTALL_CI_GREEN: greenCi });
@@ -151,7 +180,7 @@ describe("scripts/bot-install", () => {
     expect(readFileSync(join(root, "current/INSTALLED_FROM"), "utf8").trim()).toBe(sha1);
     expect(readFileSync(join(root, "current/INSTALLED_REPO"), "utf8").trim()).toBe(repo);
     // Archive ran committed v1, ignoring dirty checkout edit.
-    expect(Bun.spawnSync([join(bin, "fm")]).stdout.toString().trim()).toBe("fm-v1");
+    expect(Bun.spawnSync([join(bin, "mc")]).stdout.toString().trim()).toBe("mc-v1");
     // Mutable checkout node_modules must NEVER be copied into a fresh release.
     expect(existsSync(join(root, "current/node_modules"))).toBe(false);
     // Seed verified node_modules in installed current; v2 with matching bun.lock reflinks from current (not checkout).
@@ -159,45 +188,45 @@ describe("scripts/bot-install", () => {
     writeFileSync(join(root, "current/node_modules/verified-pkg/index.js"), "export const ok = true;\n");
 
     // Bin symlinks point into $root/current/... and skip test_*.py.
-    expect(readlinkSync(join(bin, "fm"))).toBe(join(root, "current/kit/bin/fm"));
-    expect(readlinkSync(join(bin, "fm-jobwatch"))).toBe(join(root, "current/kit/bin/fm-jobwatch"));
-    expect(existsSync(join(bin, "test_fm_jobwatch.py"))).toBe(false);
-    expect(readlinkSync(join(bin, "fm-spawn"))).toBe(join(root, "current/scripts/fm-spawn"));
+    expect(readlinkSync(join(bin, "mc"))).toBe(join(root, "current/kit/bin/mc"));
+    expect(readlinkSync(join(bin, "mc-jobwatch"))).toBe(join(root, "current/kit/bin/mc-jobwatch"));
+    expect(existsSync(join(bin, "test_mc_jobwatch.py"))).toBe(false);
+    expect(readlinkSync(join(bin, "mc-spawn"))).toBe(join(root, "current/scripts/mc-spawn"));
     expect(readlinkSync(join(bin, "bot-install"))).toBe(join(root, "current/scripts/bot-install"));
     expect(readlinkSync(join(bin, "bot-restart"))).toBe(join(root, "current/scripts/restart-when-idle.sh"));
     // Legacy checkout link updated; unrelated link left untouched.
-    expect(readlinkSync(join(bin, "fm_decisions.py"))).toBe(join(root, "current/scripts/fm_decisions.py"));
-    expect(readlinkSync(join(bin, "fm_flow.py"))).toBe("/some/unrelated/tool/fm_flow.py");
+    expect(readlinkSync(join(bin, "mc_decisions.py"))).toBe(join(root, "current/scripts/mc_decisions.py"));
+    expect(readlinkSync(join(bin, "mc_flow.py"))).toBe("/some/unrelated/tool/mc_flow.py");
 
     // Unit symlink replaced with regular copy, custom BOT_INSTALL_DIR substituted in service & .steps.
     expect(lstatSync(join(units, "omp-discord-bot.service")).isSymbolicLink()).toBe(false);
     expect(readFileSync(join(units, "omp-discord-bot.service"), "utf8")).toContain(`WorkingDirectory=${root}/current`);
-    expect(readFileSync(join(units, "fm-coord.service"), "utf8")).toContain(`${root}/current/kit/bin/fm-coord`);
-    expect(readFileSync(join(units, "fm-needs-invariant.service"), "utf8")).toContain(`${root}/current/kit/bin/fm-needs-invariant`);
+    expect(readFileSync(join(units, "mc-coord.service"), "utf8")).toContain(`${root}/current/kit/bin/mc-coord`);
+    expect(readFileSync(join(units, "mc-needs-invariant.service"), "utf8")).toContain(`${root}/current/kit/bin/mc-needs-invariant`);
     expect(readFileSync(join(root, "current/systemd/daily-cleanup.steps"), "utf8")).toContain(`${root}/current/scripts/purge-archive.py`);
 
     // Rollback with no previous release fails exit 1.
     const rbFail = runInstall(repo, root, bin, units, ["--rollback"]);
     expect(rbFail.exitCode).toBe(1);
 
-    // Commit v2 (also removing fm-jobwatch to verify dangling symlink pruning) and install.
-    writeFileSync(join(repo, "kit/bin/fm"), "#!/bin/sh\necho fm-v2\n", { mode: 0o755 });
-    rmSync(join(repo, "kit/bin/fm-jobwatch"));
+    // Commit v2 (also removing mc-jobwatch to verify dangling symlink pruning) and install.
+    writeFileSync(join(repo, "kit/bin/mc"), "#!/bin/sh\necho mc-v2\n", { mode: 0o755 });
+    rmSync(join(repo, "kit/bin/mc-jobwatch"));
     git(repo, "add", "-A");
     git(repo, "commit", "-qm", "v2");
     const sha2 = git(repo, "rev-parse", "HEAD");
     const r2 = runInstall(repo, root, bin, units, ["--ref", "HEAD"], { BOT_INSTALL_CI_GREEN: greenCi });
     expect(r2.exitCode).toBe(0);
-    expect(Bun.spawnSync([join(bin, "fm")]).stdout.toString().trim()).toBe("fm-v2");
+    expect(Bun.spawnSync([join(bin, "mc")]).stdout.toString().trim()).toBe("mc-v2");
     expect(readlinkSync(join(root, "previous"))).toBe(`releases/${sha1.slice(0, 12)}`);
     // Dangling symlink pointing into $root/current/ was pruned.
-    expect(existsSync(join(bin, "fm-jobwatch"))).toBe(false);
+    expect(existsSync(join(bin, "mc-jobwatch"))).toBe(false);
     // Verified node_modules was reflinked from prior installed release (not mutable checkout).
     expect(existsSync(join(root, "current/node_modules/verified-pkg/index.js"))).toBe(true);
     expect(existsSync(join(root, "current/node_modules/pkg"))).toBe(false);
 
     // Commit v3 and install -> sha1 release must be pruned (only current=sha3 + previous=sha2 remain).
-    writeFileSync(join(repo, "kit/bin/fm"), "#!/bin/sh\necho fm-v3\n", { mode: 0o755 });
+    writeFileSync(join(repo, "kit/bin/mc"), "#!/bin/sh\necho mc-v3\n", { mode: 0o755 });
     git(repo, "add", "-A");
     git(repo, "commit", "-qm", "v3");
     const sha3 = git(repo, "rev-parse", "HEAD");
@@ -210,7 +239,7 @@ describe("scripts/bot-install", () => {
     const rb = runInstall(repo, root, bin, units, ["--rollback"]);
     expect(rb.exitCode).toBe(0);
     expect(rb.stdout.toString().trim().split("\n").at(-1)).toBe(`bot-install: rolled back to ${sha2.slice(0, 12)}`);
-    expect(Bun.spawnSync([join(bin, "fm")]).stdout.toString().trim()).toBe("fm-v2");
+    expect(Bun.spawnSync([join(bin, "mc")]).stdout.toString().trim()).toBe("mc-v2");
     expect(readlinkSync(join(root, "previous"))).toBe(`releases/${sha3.slice(0, 12)}`);
 
     // Rollback when current symlink is missing still restores previous cleanly.
@@ -239,11 +268,11 @@ describe("scripts/bot-install", () => {
     expect(existsSync(join(root, "current/junk"))).toBe(false);
 
     // Drift bin symlink and re-install same SHA -> repairs link idempotently.
-    rmSync(join(bin, "fm"));
-    symlinkSync("/wrong/target", join(bin, "fm"));
+    rmSync(join(bin, "mc"));
+    symlinkSync("/wrong/target", join(bin, "mc"));
     const r2 = runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"]);
     expect(r2.exitCode).toBe(0);
-    expect(readlinkSync(join(bin, "fm"))).toBe(join(root, "current/kit/bin/fm"));
+    expect(readlinkSync(join(bin, "mc"))).toBe(join(root, "current/kit/bin/mc"));
   });
 
   test("fails closed (exit 2) when sibling ci-green.sh is missing instead of running checkout ci-green.sh", () => {
@@ -288,7 +317,7 @@ describe("scripts/bot-install", () => {
     rmSync(join(root, "current"));
     symlinkSync("releases/nonexistent", join(root, "current"));
 
-    writeFileSync(join(repo, "kit/bin/fm"), "#!/bin/sh\necho fm-v2\n", { mode: 0o755 });
+    writeFileSync(join(repo, "kit/bin/mc"), "#!/bin/sh\necho mc-v2\n", { mode: 0o755 });
     git(repo, "add", "-A");
     git(repo, "commit", "-qm", "v2");
     expect(runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"]).exitCode).toBe(0);
@@ -340,12 +369,12 @@ describe("scripts/bot-install", () => {
     });
     expect(r.exitCode).toBe(0);
     // Links MUST remain pointed at $root/current/... and NEVER revert to mutable $repo.
-    expect(readlinkSync(join(bin, "fm"))).toBe(join(root, "current/kit/bin/fm"));
-    expect(readlinkSync(join(bin, "fm-spawn"))).toBe(join(root, "current/scripts/fm-spawn"));
-    expect(readlinkSync(join(bin, "fm-audit"))).toBe(join(root, "current/scripts/fm-audit"));
-    expect(readlinkSync(join(bin, "fm-autogrind"))).toBe(join(root, "current/scripts/fm-autogrind"));
-    const renderedUnit = readFileSync(join(scratchHome, ".config/systemd/user/fm-coord.service"), "utf8");
-    expect(renderedUnit).toContain(join(root, "current/kit/bin/fm-coord"));
+    expect(readlinkSync(join(bin, "mc"))).toBe(join(root, "current/kit/bin/mc"));
+    expect(readlinkSync(join(bin, "mc-spawn"))).toBe(join(root, "current/scripts/mc-spawn"));
+    expect(readlinkSync(join(bin, "mc-audit"))).toBe(join(root, "current/scripts/mc-audit"));
+    expect(readlinkSync(join(bin, "mc-autogrind"))).toBe(join(root, "current/scripts/mc-autogrind"));
+    const renderedUnit = readFileSync(join(scratchHome, ".config/systemd/user/mc-coord.service"), "utf8");
+    expect(renderedUnit).toContain(join(root, "current/kit/bin/mc-coord"));
     expect(renderedUnit).not.toContain(repo);
   });
 
@@ -425,26 +454,26 @@ describe("scripts/bot-install", () => {
     expect(readFileSync(join(web, "items.json"), "utf8")).toBe('{"updated":"keep","items":[]}\n');
   });
 
-  test("card dash-web-release-sync: kit/install.sh --check flags kit/dashboard/web/* drift in FM_DIR", () => {
+  test("card dash-web-release-sync: kit/install.sh --check flags kit/dashboard/web/* drift in MC_DIR", () => {
     const scratchHome = mkdtempSync(join(work, "webcheck-"));
-    const fmDir = join(scratchHome, "fm");
+    const mcDir = join(scratchHome, "mc");
     const binDir = join(scratchHome, "bin");
-    mkdirSync(fmDir, { recursive: true });
+    mkdirSync(mcDir, { recursive: true });
     mkdirSync(binDir, { recursive: true });
 
     // Copy kit/dashboard/web/index.html verbatim -> --check passes.
-    writeFileSync(join(fmDir, "index.html"), readFileSync(join(REPO, "kit/dashboard/web/index.html")));
+    writeFileSync(join(mcDir, "index.html"), readFileSync(join(REPO, "kit/dashboard/web/index.html")));
     const ok = Bun.spawnSync(["bash", join(REPO, "kit/install.sh"), "--check", "--prefix", binDir], {
-      env: { ...shellEnv, HOME: scratchHome, FM_DIR: fmDir },
+      env: { ...shellEnv, HOME: scratchHome, MC_DIR: mcDir },
       stdout: "pipe",
       stderr: "pipe",
     });
     expect(ok.exitCode).toBe(0);
 
-    // Mutate FM_DIR/index.html -> --check fails with DRIFT on stderr.
-    writeFileSync(join(fmDir, "index.html"), "<html>drifted</html>\n");
+    // Mutate MC_DIR/index.html -> --check fails with DRIFT on stderr.
+    writeFileSync(join(mcDir, "index.html"), "<html>drifted</html>\n");
     const bad = Bun.spawnSync(["bash", join(REPO, "kit/install.sh"), "--check", "--prefix", binDir], {
-      env: { ...shellEnv, HOME: scratchHome, FM_DIR: fmDir },
+      env: { ...shellEnv, HOME: scratchHome, MC_DIR: mcDir },
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -453,7 +482,7 @@ describe("scripts/bot-install", () => {
     expect(bad.stderr.toString()).toContain("index.html");
   });
 
-  test("card unit-firstmate-tests-fix: kit/install.sh --force never overwrites FM_DIR dashboard assets from a mutable checkout when a CI-gated release is installed", () => {
+  test("card unit-firstmate-tests-fix: kit/install.sh --force never overwrites MC_DIR dashboard assets from a mutable checkout when a CI-gated release is installed", () => {
     const repo = makeFakeRepo("kitwebguard");
     mkdirSync(join(repo, "kit/dashboard/web"), { recursive: true });
     mkdirSync(join(repo, "kit/dashboard/docs"), { recursive: true });
@@ -471,7 +500,7 @@ describe("scripts/bot-install", () => {
     const units = join(work, "kitwebguard-units");
     const scratchHome = mkdtempSync(join(work, "kitwebhome-"));
     const reportsWeb = join(scratchHome, "reports-web");
-    const web = join(reportsWeb, "firstmate");
+    const web = join(reportsWeb, "chief");
     mkdirSync(web, { recursive: true });
 
     expect(
@@ -487,7 +516,7 @@ describe("scripts/bot-install", () => {
     writeFileSync(join(repo, "kit/reports/report.css"), "body { color: red; }\n");
 
     const kitEnv = join(scratchHome, "kit.env");
-    writeFileSync(kitEnv, `OMP_BOT_REPO="${repo}"\nREPORTS_WEB_DIR="${reportsWeb}"\nFM_DIR="${web}"\n`);
+    writeFileSync(kitEnv, `OMP_BOT_REPO="${repo}"\nREPORTS_WEB_DIR="${reportsWeb}"\nMC_DIR="${web}"\n`);
     const r = Bun.spawnSync(["bash", join(repo, "kit/install.sh"), "--force", "--prefix", bin], {
       env: { ...shellEnv, HOME: scratchHome, OMP_KIT_ENV: kitEnv, BOT_INSTALL_DIR: root },
       stdout: "pipe",
@@ -507,7 +536,7 @@ describe("scripts/bot-install", () => {
     });
     expect(chk.exitCode).toBe(0);
 
-    // Hand-drifted FM_DIR/app.js is repaired back to the CI-gated live release (v1), never checkout v2.
+    // Hand-drifted MC_DIR/app.js is repaired back to the CI-gated live release (v1), never checkout v2.
     writeFileSync(join(web, "app.js"), "console.log('hand-edit');\n");
     const repair = Bun.spawnSync(["bash", join(repo, "kit/install.sh"), "--force", "--prefix", bin], {
       env: { ...shellEnv, HOME: scratchHome, OMP_KIT_ENV: kitEnv, BOT_INSTALL_DIR: root },
@@ -522,16 +551,16 @@ describe("scripts/bot-install", () => {
     const live = join(work, "live-web");
     const css = join(live, "assets/report.css");
     mkdirSync(join(live, "assets"), { recursive: true });
-    mkdirSync(join(live, "firstmate"));
+    mkdirSync(join(live, "chief"));
     writeFileSync(css, "live\n");
-    const r = Bun.spawnSync([process.execPath, "test", "--timeout", "20000", import.meta.path, "-t", "never overwrites FM_DIR dashboard assets"], {
-      env: { ...process.env, REPORTS_WEB_DIR: live, FM_DIR: join(live, "firstmate") },
+    const r = Bun.spawnSync([process.execPath, "test", "--timeout", "20000", import.meta.path, "-t", "never overwrites MC_DIR dashboard assets"], {
+      env: { ...process.env, REPORTS_WEB_DIR: live, MC_DIR: join(live, "chief") },
       stdout: "pipe",
       stderr: "pipe",
     });
     expect(r.stderr.toString()).toContain("1 pass");
     expect(r.exitCode).toBe(0);
-    expect([lstatSync(css).isSymbolicLink(), readFileSync(css, "utf8"), readdirSync(join(live, "firstmate"))]).toEqual([false, "live\n", []]);
+    expect([lstatSync(css).isSymbolicLink(), readFileSync(css, "utf8"), readdirSync(join(live, "chief"))]).toEqual([false, "live\n", []]);
   }, 30_000);
 
   test("card unit-firstmate-tests-fix: kit/install.sh --check from an immutable release serializes on .install.lock and re-resolves current after concurrent bot-install", async () => {
@@ -548,7 +577,7 @@ describe("scripts/bot-install", () => {
     const bin = join(work, "kitdriftlock-bin");
     const units = join(work, "kitdriftlock-units");
     const scratchHome = mkdtempSync(join(work, "kitdrifthome-"));
-    const web = join(scratchHome, "fm");
+    const web = join(scratchHome, "mc");
     mkdirSync(web, { recursive: true });
 
     expect(
@@ -559,7 +588,7 @@ describe("scripts/bot-install", () => {
     const oldCheck = join(root, "releases", sha1.slice(0, 12), "kit/install.sh");
 
     // Upgrade to v2 while a test process still holds the path to v1's kit/install.sh.
-    writeFileSync(join(repo, "kit/bin/fm"), "#!/bin/sh\necho fm-v2\n", { mode: 0o755 });
+    writeFileSync(join(repo, "kit/bin/mc"), "#!/bin/sh\necho mc-v2\n", { mode: 0o755 });
     writeFileSync(join(repo, "kit/dashboard/web/index.html"), "<html>v2</html>\n");
     writeFileSync(join(repo, "kit/dashboard/web/app.js"), "console.log('v2');\n");
     git(repo, "add", "kit");
@@ -573,7 +602,7 @@ describe("scripts/bot-install", () => {
     ).toBe(0);
 
     // Invoking the superseded v1 release's --check (without BOT_INSTALL_DIR set) re-resolves current (v2) and passes.
-    const cleanEnv: Record<string, string | undefined> = { ...shellEnv, HOME: scratchHome, FM_DIR: web };
+    const cleanEnv: Record<string, string | undefined> = { ...shellEnv, HOME: scratchHome, MC_DIR: web };
     delete cleanEnv.BOT_INSTALL_DIR;
     delete cleanEnv.BOT_INSTALL_LOCK;
     const upgraded = Bun.spawnSync(["bash", oldCheck, "--check", "--prefix", bin], {
@@ -584,7 +613,7 @@ describe("scripts/bot-install", () => {
     expect(upgraded.exitCode).toBe(0);
     expect(upgraded.stdout.toString()).toContain(`releases/${sha2.slice(0, 12)}/kit`);
 
-    // Genuine drift in FM_DIR is still flagged.
+    // Genuine drift in MC_DIR is still flagged.
     writeFileSync(join(web, "app.js"), "console.log('real-drift');\n");
     const drifted = Bun.spawnSync(["bash", oldCheck, "--check", "--prefix", bin], {
       env: cleanEnv,
@@ -595,7 +624,7 @@ describe("scripts/bot-install", () => {
     expect(drifted.stderr.toString()).toContain("DRIFT");
     expect(drifted.stderr.toString()).toContain("app.js");
 
-    // Mid-install serialization: while exclusive .install.lock is held and FM_DIR is transiently inconsistent,
+    // Mid-install serialization: while exclusive .install.lock is held and MC_DIR is transiently inconsistent,
     // --check blocks on shared flock until the lock holder finishes syncing and releases the lock.
     const lockPath = join(root, ".install.lock");
     const holder = Bun.spawn(["flock", lockPath, "sh", "-c", "echo locked; read _"], {
@@ -655,7 +684,7 @@ describe("scripts/bot-install", () => {
     }
   });
 
-  test("card build-running-fm-gates-fallback: bot-install maintains FM_DIR build-running.py and build-index.py symlinks on install, repair, rollback, and respects --no-web", () => {
+  test("card build-running-fm-gates-fallback: bot-install maintains MC_DIR build-running.py and build-index.py symlinks on install, repair, rollback, and respects --no-web", () => {
     const repo = makeFakeRepo("dashscripts");
     mkdirSync(join(repo, "kit/dashboard/web"), { recursive: true });
     writeFileSync(join(repo, "kit/dashboard/web/index.html"), "<html>v1</html>\n");
@@ -729,7 +758,7 @@ describe("scripts/bot-install", () => {
     expect(readdirSync(web).filter((f) => f.startsWith("build-index.py.bak-bot-install-")).length).toBe(0);
   });
 
-  test("card build-running-fm-gates-fallback: kit/install.sh installs and --check drift-checks FM_DIR dashboard runner symlinks", () => {
+  test("card build-running-fm-gates-fallback: kit/install.sh installs and --check drift-checks MC_DIR dashboard runner symlinks", () => {
     const repo = makeFakeRepo("dashcheck");
     mkdirSync(join(repo, "kit/dashboard/web"), { recursive: true });
     writeFileSync(join(repo, "kit/install.sh"), readFileSync(join(REPO, "kit/install.sh")), { mode: 0o755 });
@@ -743,7 +772,7 @@ describe("scripts/bot-install", () => {
     const bin = join(work, "dashcheck-bin");
     const units = join(work, "dashcheck-units");
     const scratchHome = mkdtempSync(join(work, "dashcheck-home-"));
-    const web = join(scratchHome, "fm");
+    const web = join(scratchHome, "mc");
     mkdirSync(web, { recursive: true });
 
     expect(
@@ -753,7 +782,7 @@ describe("scripts/bot-install", () => {
     ).toBe(0);
 
     const kitEnv = join(scratchHome, "kit.env");
-    writeFileSync(kitEnv, `OMP_BOT_REPO="${repo}"\nFM_DIR="${web}"\n`);
+    writeFileSync(kitEnv, `OMP_BOT_REPO="${repo}"\nMC_DIR="${web}"\n`);
     const baseEnv = { ...shellEnv, HOME: scratchHome, OMP_KIT_ENV: kitEnv, BOT_INSTALL_DIR: root };
 
     // 1. Live release --check passes when symlinks point into current release.
@@ -841,7 +870,7 @@ describe("scripts/bot-install", () => {
     expect(liveForce.exitCode).toBe(0);
     expect(readlinkSync(join(web, "build-running.py"))).toBe(join(root, "current/kit/dashboard/build-running.py"));
 
-    // 7. kit/install.sh --force from checkout repairs FM_DIR symlinks to the CI-gated live release (never checkout),
+    // 7. kit/install.sh --force from checkout repairs MC_DIR symlinks to the CI-gated live release (never checkout),
     //    and checkout --check reports a clear deploy hint when checkout has unreleased edits.
     rmSync(join(web, "build-running.py"));
     writeFileSync(join(web, "build-running.py"), "#!/usr/bin/python3\n# drifted-plain\n");
@@ -907,7 +936,7 @@ describe("scripts/bot-install", () => {
     expect(lstatSync(join(web, "build-running.py")).isSymbolicLink()).toBe(true);
     expect(lstatSync(join(web, "build-index.py")).isSymbolicLink()).toBe(true);
 
-    // Rollback to v1 prunes the now-dangling $root/current/kit/dashboard/* symlinks from FM_DIR.
+    // Rollback to v1 prunes the now-dangling $root/current/kit/dashboard/* symlinks from MC_DIR.
     expect(
       runInstall(repo, root, bin, units, ["--rollback"], {
         BOT_INSTALL_WEB_DIR: web,
@@ -935,10 +964,13 @@ describe("scripts/bot-install", () => {
     writeFileSync(join(oldTickRel, "harness/INSTALLED_FROM"), `${hSha}\n`);
     writeFileSync(join(oldTickRel, "harness/bin/tick-runner"), "#!/bin/sh\necho harness-v1\n");
     writeFileSync(join(oldTickRel, "bot/INSTALLED_FROM"), `${oldBotSha}\n`);
-    writeFileSync(join(oldTickRel, "bot/scripts/fm-spawn"), "#!/bin/sh\necho stale-bot\n");
+    writeFileSync(join(oldTickRel, "bot/scripts/mc-spawn"), "#!/bin/sh\necho stale-bot\n");
     symlinkSync(`releases/${oldTickName}`, join(tickDir, "current"));
 
     // 1. Install v1: harness-tick current moves to <h12>-<sha1_12>, keeping harness/ intact and previous -> old.
+    writeFileSync(join(repo, "scripts/mc-old-names.txt"), "scripts/fm-spawn scripts/mc-spawn\n"); // old-name-ok: row
+    git(repo, "add", "-A");
+    git(repo, "commit", "-qm", "second names");
     const sha1 = git(repo, "rev-parse", "HEAD");
     const r1 = runInstall(repo, root, bin, units, ["--ref", "HEAD"], {
       BOT_INSTALL_CI_GREEN: greenCi,
@@ -954,11 +986,11 @@ describe("scripts/bot-install", () => {
     expect(readFileSync(join(tickDir, "current/harness/bin/tick-runner"), "utf8")).toContain("harness-v1");
     expect(readFileSync(join(tickDir, "current/bot/INSTALLED_FROM"), "utf8").trim()).toBe(sha1);
     expect(lstatSync(join(tickDir, "current/bot")).isDirectory()).toBe(true);
-    expect(readFileSync(join(tickDir, "current/bot/scripts/fm-spawn"), "utf8")).toContain("v1");
+    expect(readFileSync(join(tickDir, "current/bot/scripts/mc-spawn"), "utf8")).toContain("v1");
 
     // 2. Commit v2 with --no-tick: bot updates to sha2, harness-tick stays at sha1.
-    writeFileSync(join(repo, "scripts/fm-spawn"), "#!/bin/sh\necho v2\n");
-    git(repo, "add", "scripts/fm-spawn");
+    writeFileSync(join(repo, "scripts/mc-spawn"), "#!/bin/sh\necho v2\n");
+    git(repo, "add", "scripts/mc-spawn");
     git(repo, "commit", "-qm", "v2");
     const sha2 = git(repo, "rev-parse", "HEAD");
     const r2NoTick = runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-tick"], {
@@ -976,21 +1008,24 @@ describe("scripts/bot-install", () => {
     expect(r2Repair.exitCode).toBe(0);
     expect(readlinkSync(join(tickDir, "current"))).toBe(`releases/${hSha.slice(0, 12)}-${sha2.slice(0, 12)}`);
     expect(readlinkSync(join(tickDir, "previous"))).toBe(`releases/${hSha.slice(0, 12)}-${sha1.slice(0, 12)}`);
-    expect(readFileSync(join(tickDir, "current/bot/scripts/fm-spawn"), "utf8")).toContain("v2");
+    expect(readFileSync(join(tickDir, "current/bot/scripts/mc-spawn"), "utf8")).toContain("v2");
     expect(existsSync(oldTickRel)).toBe(false);
 
     // 4. Rollback to sha1: harness-tick rolls back to sha1 too (reusing existing release dir).
+    // tick-install builds bot/ from a plain git archive: the reused release has no link yet (card chief-internal-rename).
+    rmSync(join(tickDir, "previous/bot/scripts/fm-spawn")); // old-name-ok: link
     const rb = runInstall(repo, root, bin, units, ["--rollback"], {
       BOT_INSTALL_TICK_DIR: tickDir,
     });
     expect(rb.exitCode).toBe(0);
     expect(rb.stdout.toString().trim().split("\n").at(-1)).toBe(`bot-install: rolled back to ${sha1.slice(0, 12)}`);
     expect(readlinkSync(join(tickDir, "current"))).toBe(`releases/${hSha.slice(0, 12)}-${sha1.slice(0, 12)}`);
-    expect(readFileSync(join(tickDir, "current/bot/scripts/fm-spawn"), "utf8")).toContain("spawn-v1");
+    expect(readFileSync(join(tickDir, "current/bot/scripts/mc-spawn"), "utf8")).toContain("spawn-v1");
+    expect(readFileSync(join(tickDir, "current/bot/scripts/fm-spawn"), "utf8")).toContain("spawn-v1"); // old-name-ok: link
 
     // 5. Failure in sync_tick aborts cleanly and rolls back bot-live without flipping harness-tick.
-    writeFileSync(join(repo, "scripts/fm-spawn"), "#!/bin/sh\necho v3\n");
-    git(repo, "add", "scripts/fm-spawn");
+    writeFileSync(join(repo, "scripts/mc-spawn"), "#!/bin/sh\necho v3\n");
+    git(repo, "add", "scripts/mc-spawn");
     git(repo, "commit", "-qm", "v3");
     const sha3 = git(repo, "rev-parse", "HEAD");
     // Deterministic even under uid 0: pre-point the target release name at the active release (collision guard).
@@ -1035,7 +1070,7 @@ describe("scripts/bot-install", () => {
     const sha1 = git(repo, "rev-parse", "HEAD");
     expect(runInstall(repo, root, bin, units, ["--ref", "HEAD"], { BOT_INSTALL_CI_GREEN: greenCi }).exitCode).toBe(0);
 
-    writeFileSync(join(repo, "kit/bin/fm"), "#!/bin/sh\necho fm-v2\n", { mode: 0o755 });
+    writeFileSync(join(repo, "kit/bin/mc"), "#!/bin/sh\necho mc-v2\n", { mode: 0o755 });
     git(repo, "add", "-A");
     git(repo, "commit", "-qm", "v2");
     const sha2 = git(repo, "rev-parse", "HEAD");
@@ -1052,7 +1087,7 @@ describe("scripts/bot-install", () => {
       const { value } = await reader.read();
       expect(new TextDecoder().decode(value)).toContain("leased");
 
-      writeFileSync(join(repo, "kit/bin/fm"), "#!/bin/sh\necho fm-v3\n", { mode: 0o755 });
+      writeFileSync(join(repo, "kit/bin/mc"), "#!/bin/sh\necho mc-v3\n", { mode: 0o755 });
       git(repo, "add", "-A");
       git(repo, "commit", "-qm", "v3");
       const sha3 = git(repo, "rev-parse", "HEAD");
@@ -1067,7 +1102,7 @@ describe("scripts/bot-install", () => {
       holder.kill();
       await holder.exited;
 
-      writeFileSync(join(repo, "kit/bin/fm"), "#!/bin/sh\necho fm-v4\n", { mode: 0o755 });
+      writeFileSync(join(repo, "kit/bin/mc"), "#!/bin/sh\necho mc-v4\n", { mode: 0o755 });
       git(repo, "add", "-A");
       git(repo, "commit", "-qm", "v4");
       const sha4 = git(repo, "rev-parse", "HEAD");
@@ -1106,7 +1141,7 @@ describe("scripts/bot-install", () => {
       }).exitCode,
     ).toBe(0);
 
-    writeFileSync(join(repo, "kit/bin/fm"), "#!/bin/sh\necho fm-v2\n", { mode: 0o755 });
+    writeFileSync(join(repo, "kit/bin/mc"), "#!/bin/sh\necho mc-v2\n", { mode: 0o755 });
     git(repo, "add", "-A");
     git(repo, "commit", "-qm", "v2");
     const sha2 = git(repo, "rev-parse", "HEAD");
@@ -1138,7 +1173,7 @@ describe("scripts/bot-install", () => {
       expect(new TextDecoder().decode((await cwdReader.read()).value)).toContain("cwd-ready");
       expect(new TextDecoder().decode((await tickReader.read()).value)).toContain("tick-leased");
 
-      writeFileSync(join(repo, "kit/bin/fm"), "#!/bin/sh\necho fm-v3\n", { mode: 0o755 });
+      writeFileSync(join(repo, "kit/bin/mc"), "#!/bin/sh\necho mc-v3\n", { mode: 0o755 });
       git(repo, "add", "-A");
       git(repo, "commit", "-qm", "v3");
       const sha3 = git(repo, "rev-parse", "HEAD");
@@ -1156,7 +1191,7 @@ describe("scripts/bot-install", () => {
       tickHolder.kill();
       await Promise.all([cwdHolder.exited, tickHolder.exited]);
 
-      writeFileSync(join(repo, "kit/bin/fm"), "#!/bin/sh\necho fm-v4\n", { mode: 0o755 });
+      writeFileSync(join(repo, "kit/bin/mc"), "#!/bin/sh\necho mc-v4\n", { mode: 0o755 });
       git(repo, "add", "-A");
       git(repo, "commit", "-qm", "v4");
       const sha4 = git(repo, "rev-parse", "HEAD");
@@ -1177,7 +1212,7 @@ describe("scripts/bot-install", () => {
     }
   });
 
-  test("card unit-firstmate-tests-fix: firstmate-tests pins its immutable release across concurrent deploys without leaking lease fd to stray children", async () => {
+  test("card unit-firstmate-tests-fix: mc-tests pins its immutable release across concurrent deploys without leaking lease fd to stray children", async () => {
     const repo = makeFakeRepo("fmtests-lease");
     const root = join(work, "fmtests-root");
     const bin = join(work, "fmtests-bin");
@@ -1189,11 +1224,11 @@ describe("scripts/bot-install", () => {
     mkdirSync(fakeHome, { recursive: true });
     mkdirSync(syncDir, { recursive: true });
 
-    writeFileSync(join(repo, "kit/bin/firstmate-tests"), readFileSync(join(REPO, "kit/bin/firstmate-tests")), { mode: 0o755 });
-    writeFileSync(join(repo, "kit/bin/fm-autoclear"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-    writeFileSync(join(repo, "kit/bin/firstmate-sweep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    writeFileSync(join(repo, "kit/bin/mc-tests"), readFileSync(join(REPO, "kit/bin/mc-tests")), { mode: 0o755 });
+    writeFileSync(join(repo, "kit/bin/mc-autoclear"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    writeFileSync(join(repo, "kit/bin/mc-sweep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     writeFileSync(join(repo, "kit/install.sh"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-    writeFileSync(join(repo, "kit/dashboard/tests/fm-unit-test.py"), "print('ok')\n");
+    writeFileSync(join(repo, "kit/dashboard/tests/mc-unit-test.py"), "print('ok')\n");
     writeFileSync(join(repo, "kit/dashboard/tests/sweep-notify-test.py"), "print('ok')\n");
     writeFileSync(join(repo, "kit/dashboard/tests/lib-serve-fixture-test.cjs"), "console.log('ok');\n");
     writeFileSync(
@@ -1202,7 +1237,7 @@ describe("scripts/bot-install", () => {
         'const fs = require("node:fs");',
         'const { spawn } = require("node:child_process");',
         'const os = require("node:os");',
-        "const syncDir = process.env.FM_TEST_SYNC_DIR;",
+        "const syncDir = process.env.MC_TEST_SYNC_DIR;",
         '// Spawn a detached stray child (like Chrome) outside the release cwd to verify fd 8/9 are not leaked.',
         'const stray = spawn("sleep", ["20"], { cwd: os.tmpdir(), detached: true, stdio: "ignore" });',
         'fs.writeFileSync(syncDir + "/stray.pid", String(stray.pid));',
@@ -1220,18 +1255,18 @@ describe("scripts/bot-install", () => {
       'const fs = require("node:fs"); if (!fs.existsSync(process.cwd())) process.exit(1); console.log("after-deploy-ok");\n',
     );
     git(repo, "add", "-A");
-    git(repo, "commit", "-qm", "add-firstmate-tests");
+    git(repo, "commit", "-qm", "add-mc-tests");
     const sha1 = git(repo, "rev-parse", "HEAD");
     expect(runInstall(repo, root, bin, units, ["--ref", "HEAD"], { BOT_INSTALL_CI_GREEN: greenCi }).exitCode).toBe(0);
 
     const rel1 = join(root, "releases", sha1.slice(0, 12));
-    const runner = Bun.spawn([join(bin, "firstmate-tests")], {
+    const runner = Bun.spawn([join(bin, "mc-tests")], {
       env: {
         ...shellEnv,
         HOME: fakeHome,
         BOT_INSTALL_DIR: root,
-        FM_TEST_SYNC_DIR: syncDir,
-        FM_TESTS_LIVE: "0",
+        MC_TEST_SYNC_DIR: syncDir,
+        MC_TESTS_LIVE: "0",
         FMDB_REPO: join(work, "no-fmdb-repo"),
       },
       stdin: "ignore",
@@ -1250,7 +1285,7 @@ describe("scripts/bot-install", () => {
           if (existsSync(startedFile)) startedGate.resolve();
         });
         if (existsSync(startedFile)) startedGate.resolve();
-        void runner.exited.then((code) => startedGate.reject(new Error(`firstmate-tests exited early with ${code}`)));
+        void runner.exited.then((code) => startedGate.reject(new Error(`mc-tests exited early with ${code}`)));
       }
       await startedGate.promise;
       watcher?.close();
@@ -1258,13 +1293,13 @@ describe("scripts/bot-install", () => {
       strayPid = Number(readFileSync(join(syncDir, "stray.pid"), "utf8").trim());
       expect(strayPid).toBeGreaterThan(0);
 
-      // Deploy v2 and v3 while firstmate-tests is mid-run out of rel1.
-      writeFileSync(join(repo, "kit/bin/fm"), "#!/bin/sh\necho fm-v2\n", { mode: 0o755 });
+      // Deploy v2 and v3 while mc-tests is mid-run out of rel1.
+      writeFileSync(join(repo, "kit/bin/mc"), "#!/bin/sh\necho mc-v2\n", { mode: 0o755 });
       git(repo, "add", "-A");
       git(repo, "commit", "-qm", "v2");
       expect(runInstall(repo, root, bin, units, ["--ref", "HEAD"], { BOT_INSTALL_CI_GREEN: greenCi }).exitCode).toBe(0);
 
-      writeFileSync(join(repo, "kit/bin/fm"), "#!/bin/sh\necho fm-v3\n", { mode: 0o755 });
+      writeFileSync(join(repo, "kit/bin/mc"), "#!/bin/sh\necho mc-v3\n", { mode: 0o755 });
       git(repo, "add", "-A");
       git(repo, "commit", "-qm", "v3");
       const sha3 = git(repo, "rev-parse", "HEAD");
@@ -1273,7 +1308,7 @@ describe("scripts/bot-install", () => {
       expect(r3.stderr.toString()).toContain(`deferring prune of release ${sha1.slice(0, 12)}`);
       expect(existsSync(rel1)).toBe(true);
 
-      // Unblock firstmate-tests so 02-after-deploy-e2e.cjs runs from rel1 and completes cleanly.
+      // Unblock mc-tests so 02-after-deploy-e2e.cjs runs from rel1 and completes cleanly.
       writeFileSync(join(syncDir, "go"), "1");
       const exitCode = await runner.exited;
       const out = await new Response(runner.stdout).text();
@@ -1284,7 +1319,7 @@ describe("scripts/bot-install", () => {
 
       // Stray detached child is still alive, yet rel1 must now prune because fd 8 was closed on children.
       expect(() => process.kill(strayPid, 0)).not.toThrow();
-      writeFileSync(join(repo, "kit/bin/fm"), "#!/bin/sh\necho fm-v4\n", { mode: 0o755 });
+      writeFileSync(join(repo, "kit/bin/mc"), "#!/bin/sh\necho mc-v4\n", { mode: 0o755 });
       git(repo, "add", "-A");
       git(repo, "commit", "-qm", "v4");
       const sha4 = git(repo, "rev-parse", "HEAD");
@@ -1305,7 +1340,7 @@ describe("scripts/bot-install", () => {
     }
   });
 
-  test("card unit-firstmate-tests-fix: firstmate-tests re-execs current once if its release tests dir vanished before lease acquisition", () => {
+  test("card unit-firstmate-tests-fix: mc-tests re-execs current once if its release tests dir vanished before lease acquisition", () => {
     const root = join(work, "reexec-root");
     const fakeHome = join(work, "reexec-home");
     const oldRel = join(root, "releases", "111111111111");
@@ -1315,13 +1350,13 @@ describe("scripts/bot-install", () => {
     mkdirSync(fakeHome, { recursive: true });
     writeFileSync(join(oldRel, "INSTALLED_FROM"), "1111111111111111111111111111111111111111\n");
     writeFileSync(join(curRel, "INSTALLED_FROM"), "2222222222222222222222222222222222222222\n");
-    writeFileSync(join(oldRel, "kit/bin/firstmate-tests"), readFileSync(join(REPO, "kit/bin/firstmate-tests")), { mode: 0o755 });
-    writeFileSync(join(curRel, "kit/bin/firstmate-tests"), '#!/bin/sh\necho "reexec-current:${FM_TESTS_REEXEC:-0}:$*"\n', {
+    writeFileSync(join(oldRel, "kit/bin/mc-tests"), readFileSync(join(REPO, "kit/bin/mc-tests")), { mode: 0o755 });
+    writeFileSync(join(curRel, "kit/bin/mc-tests"), '#!/bin/sh\necho "reexec-current:${MC_TESTS_REEXEC:-0}:$*"\n', {
       mode: 0o755,
     });
     symlinkSync("releases/222222222222", join(root, "current"));
 
-    const r = Bun.spawnSync([join(oldRel, "kit/bin/firstmate-tests"), "--live"], {
+    const r = Bun.spawnSync([join(oldRel, "kit/bin/mc-tests"), "--live"], {
       env: { ...shellEnv, HOME: fakeHome, BOT_INSTALL_DIR: root },
       stdout: "pipe",
       stderr: "pipe",
@@ -1329,9 +1364,9 @@ describe("scripts/bot-install", () => {
     expect(r.exitCode).toBe(0);
     expect(r.stdout.toString().trim()).toBe("reexec-current:1:--live");
 
-    // Guard against infinite re-exec loop when FM_TESTS_REEXEC=1 is already set.
-    const rLoop = Bun.spawnSync([join(oldRel, "kit/bin/firstmate-tests")], {
-      env: { ...shellEnv, HOME: fakeHome, BOT_INSTALL_DIR: root, FM_TESTS_REEXEC: "1" },
+    // Guard against infinite re-exec loop when MC_TESTS_REEXEC=1 is already set.
+    const rLoop = Bun.spawnSync([join(oldRel, "kit/bin/mc-tests")], {
+      env: { ...shellEnv, HOME: fakeHome, BOT_INSTALL_DIR: root, MC_TESTS_REEXEC: "1" },
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -1340,7 +1375,7 @@ describe("scripts/bot-install", () => {
     // Mid-prune half-deleted release: oldRel and kit/dashboard/tests still exist, but INSTALLED_FROM was unlinked.
     rmSync(join(oldRel, "INSTALLED_FROM"));
     mkdirSync(join(oldRel, "kit/dashboard/tests"), { recursive: true });
-    const rHalf = Bun.spawnSync([join(oldRel, "kit/bin/firstmate-tests"), "--alert"], {
+    const rHalf = Bun.spawnSync([join(oldRel, "kit/bin/mc-tests"), "--alert"], {
       env: { ...shellEnv, HOME: fakeHome, BOT_INSTALL_DIR: root },
       stdout: "pipe",
       stderr: "pipe",
@@ -1359,7 +1394,7 @@ describe("scripts/bot-install", () => {
       "src/providers/preamble.ts",
       "src/ops/rigcmds.ts",
       "src/ops/maintpause.ts",
-      "scripts/fm-spawn",
+      "scripts/mc-spawn",
       "kit/bin/longjob",
       "kit/install.sh",
       "kit/reminders-inbox/daily.ts",
@@ -1411,21 +1446,21 @@ describe("scripts/bot-install", () => {
     const units = join(work, "ext-sync-units");
     const ext = join(work, "ext-sync-dir");
     mkdirSync(join(repo, "kit/omp-extensions"), { recursive: true });
-    writeFileSync(join(repo, "kit/omp-extensions/fm-runfeed.ts"), "export default function () { /* v1 */ }\n");
+    writeFileSync(join(repo, "kit/omp-extensions/mc-runfeed.ts"), "export default function () { /* v1 */ }\n");
     git(repo, "add", "-A");
-    git(repo, "commit", "-qm", "v1 with fm-runfeed only");
+    git(repo, "commit", "-qm", "v1 with mc-runfeed only");
 
-    // Pre-existing unmanaged extension and a symlink at fm-runfeed.ts (must be replaced with regular file)
+    // Pre-existing unmanaged extension and a symlink at mc-runfeed.ts (must be replaced with regular file)
     mkdirSync(ext, { recursive: true });
     writeFileSync(join(ext, "safo-guard.ts"), "// unmanaged user extension\n");
-    symlinkSync(join(repo, "kit/omp-extensions/fm-runfeed.ts"), join(ext, "fm-runfeed.ts"));
+    symlinkSync(join(repo, "kit/omp-extensions/mc-runfeed.ts"), join(ext, "mc-runfeed.ts"));
 
     const r1 = runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"], {
       BOT_INSTALL_EXTENSIONS_DIR: ext,
     });
     expect(r1.exitCode).toBe(0);
-    expect(lstatSync(join(ext, "fm-runfeed.ts")).isSymbolicLink()).toBe(false);
-    expect(readFileSync(join(ext, "fm-runfeed.ts"), "utf8")).toContain("v1");
+    expect(lstatSync(join(ext, "mc-runfeed.ts")).isSymbolicLink()).toBe(false);
+    expect(readFileSync(join(ext, "mc-runfeed.ts"), "utf8")).toContain("v1");
     expect(readFileSync(join(ext, "safo-guard.ts"), "utf8")).toContain("unmanaged");
 
     // v2 adds e2big-env-guard.ts
@@ -1440,32 +1475,32 @@ describe("scripts/bot-install", () => {
     expect(lstatSync(join(ext, "e2big-env-guard.ts")).isSymbolicLink()).toBe(false);
     expect(readFileSync(join(ext, "e2big-env-guard.ts"), "utf8")).toContain("guard v2");
 
-    // Rollback to v1 removes dropped kit extension e2big-env-guard.ts while keeping fm-runfeed.ts and unmanaged safo-guard.ts
+    // Rollback to v1 removes dropped kit extension e2big-env-guard.ts while keeping mc-runfeed.ts and unmanaged safo-guard.ts
     const r3 = runInstall(repo, root, bin, units, ["--rollback"], {
       BOT_INSTALL_EXTENSIONS_DIR: ext,
     });
     expect(r3.exitCode).toBe(0);
     expect(existsSync(join(ext, "e2big-env-guard.ts"))).toBe(false);
-    expect(existsSync(join(ext, "fm-runfeed.ts"))).toBe(true);
+    expect(existsSync(join(ext, "mc-runfeed.ts"))).toBe(true);
     expect(readFileSync(join(ext, "safo-guard.ts"), "utf8")).toContain("unmanaged");
 
-    // Local drift in fm-runfeed.ts is backed up (.bak-bot-install-*) before replacement
-    writeFileSync(join(ext, "fm-runfeed.ts"), "// local hand edit\n");
+    // Local drift in mc-runfeed.ts is backed up (.bak-bot-install-*) before replacement
+    writeFileSync(join(ext, "mc-runfeed.ts"), "// local hand edit\n");
     const r4 = runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"], {
       BOT_INSTALL_EXTENSIONS_DIR: ext,
     });
     expect(r4.exitCode).toBe(0);
-    expect(readFileSync(join(ext, "fm-runfeed.ts"), "utf8")).toContain("v1");
-    const baks = readdirSync(ext).filter((f) => f.startsWith("fm-runfeed.ts.bak-bot-install-"));
+    expect(readFileSync(join(ext, "mc-runfeed.ts"), "utf8")).toContain("v1");
+    const baks = readdirSync(ext).filter((f) => f.startsWith("mc-runfeed.ts.bak-bot-install-"));
     expect(baks.length).toBeGreaterThanOrEqual(1);
 
     // --no-extensions skips modifying ext_dir
-    writeFileSync(join(ext, "fm-runfeed.ts"), "// keep under --no-extensions\n");
+    writeFileSync(join(ext, "mc-runfeed.ts"), "// keep under --no-extensions\n");
     const r5 = runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check", "--no-extensions"], {
       BOT_INSTALL_EXTENSIONS_DIR: ext,
     });
     expect(r5.exitCode).toBe(0);
-    expect(readFileSync(join(ext, "fm-runfeed.ts"), "utf8")).toContain("keep under --no-extensions");
+    expect(readFileSync(join(ext, "mc-runfeed.ts"), "utf8")).toContain("keep under --no-extensions");
   });
 
   test("ambient OMP_EXTENSIONS_DIR is ignored for non-default BOT_INSTALL_DIR and failed activation cleans up new extensions", () => {
@@ -1476,7 +1511,7 @@ describe("scripts/bot-install", () => {
     const ambientExt = join(work, "ext-iso-ambient");
     const explicitExt = join(work, "ext-iso-explicit");
     mkdirSync(join(repo, "kit/omp-extensions"), { recursive: true });
-    writeFileSync(join(repo, "kit/omp-extensions/fm-runfeed.ts"), "export default function () { /* v1 */ }\n");
+    writeFileSync(join(repo, "kit/omp-extensions/mc-runfeed.ts"), "export default function () { /* v1 */ }\n");
     git(repo, "add", "-A");
     git(repo, "commit", "-qm", "v1");
 
@@ -1486,17 +1521,17 @@ describe("scripts/bot-install", () => {
       OMP_EXTENSIONS_DIR: ambientExt,
     });
     expect(r1.exitCode).toBe(0);
-    expect(existsSync(join(ambientExt, "fm-runfeed.ts"))).toBe(false);
+    expect(existsSync(join(ambientExt, "mc-runfeed.ts"))).toBe(false);
 
     // Install v1 cleanly into explicitExt
     const r2 = runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"], {
       BOT_INSTALL_EXTENSIONS_DIR: explicitExt,
     });
     expect(r2.exitCode).toBe(0);
-    expect(readFileSync(join(explicitExt, "fm-runfeed.ts"), "utf8")).toContain("v1");
+    expect(readFileSync(join(explicitExt, "mc-runfeed.ts"), "utf8")).toContain("v1");
 
-    // v2 modifies fm-runfeed.ts and adds e2big-env-guard.ts, but sync_tick fails via unwritable BOT_INSTALL_TICK_DIR file
-    writeFileSync(join(repo, "kit/omp-extensions/fm-runfeed.ts"), "export default function () { /* v2 */ }\n");
+    // v2 modifies mc-runfeed.ts and adds e2big-env-guard.ts, but sync_tick fails via unwritable BOT_INSTALL_TICK_DIR file
+    writeFileSync(join(repo, "kit/omp-extensions/mc-runfeed.ts"), "export default function () { /* v2 */ }\n");
     writeFileSync(join(repo, "kit/omp-extensions/e2big-env-guard.ts"), "export default function () { /* v2 */ }\n");
     git(repo, "add", "-A");
     git(repo, "commit", "-qm", "v2");
@@ -1510,9 +1545,9 @@ describe("scripts/bot-install", () => {
       BOT_INSTALL_TICK_DIR: badTick,
     });
     expect(r3.exitCode).toBe(1);
-    // Restored cleanly: v2's added e2big-env-guard.ts removed, fm-runfeed.ts restored to v1 with no spurious .bak
+    // Restored cleanly: v2's added e2big-env-guard.ts removed, mc-runfeed.ts restored to v1 with no spurious .bak
     expect(existsSync(join(explicitExt, "e2big-env-guard.ts"))).toBe(false);
-    expect(readFileSync(join(explicitExt, "fm-runfeed.ts"), "utf8")).toContain("v1");
+    expect(readFileSync(join(explicitExt, "mc-runfeed.ts"), "utf8")).toContain("v1");
     expect(readdirSync(explicitExt).filter((f) => f.includes(".bak-bot-install-"))).toEqual([]);
   });
 
@@ -1522,14 +1557,14 @@ describe("scripts/bot-install", () => {
     const bin = join(work, "report-css-bin");
     const units = join(work, "report-css-units");
     const reportsWeb = join(work, "report-css-web");
-    const fmWeb = join(reportsWeb, "firstmate");
+    const mcWeb = join(reportsWeb, "chief");
     mkdirSync(join(repo, "kit/reports"), { recursive: true });
     writeFileSync(join(repo, "kit/reports/report.css"), "/* report css v1 */\n");
     git(repo, "add", "-A");
     git(repo, "commit", "-qm", "report css v1");
 
     const r1 = runInstall(repo, root, bin, units, ["--ref", "HEAD", "--no-ci-check"], {
-      BOT_INSTALL_WEB_DIR: fmWeb,
+      BOT_INSTALL_WEB_DIR: mcWeb,
     });
     expect(r1.exitCode).toBe(0);
     const linked = join(reportsWeb, "assets/report.css");
@@ -1580,7 +1615,7 @@ describe("scripts/bot-install", () => {
     const bin = join(work, "ciwait-bin");
     const units = join(work, "ciwait-units");
     const scratchHome = mkdtempSync(join(work, "ciwaithome-"));
-    const web = join(scratchHome, "fm");
+    const web = join(scratchHome, "mc");
     mkdirSync(web, { recursive: true });
 
     expect(
@@ -1629,7 +1664,7 @@ describe("scripts/bot-install", () => {
       const cleanEnv: Record<string, string | undefined> = {
         ...shellEnv,
         HOME: scratchHome,
-        FM_DIR: web,
+        MC_DIR: web,
         BOT_INSTALL_LOCK_WAIT: "1",
       };
       delete cleanEnv.BOT_INSTALL_DIR;
@@ -1676,7 +1711,7 @@ describe("scripts/bot-install", () => {
     const bin = join(work, "bunlock-bin");
     const units = join(work, "bunlock-units");
     const scratchHome = mkdtempSync(join(work, "bunlockhome-"));
-    const web = join(scratchHome, "fm");
+    const web = join(scratchHome, "mc");
     mkdirSync(web, { recursive: true });
 
     expect(
@@ -1732,7 +1767,7 @@ describe("scripts/bot-install", () => {
       const cleanEnv: Record<string, string | undefined> = {
         ...shellEnv,
         HOME: scratchHome,
-        FM_DIR: web,
+        MC_DIR: web,
         BOT_INSTALL_LOCK_WAIT: "1",
       };
       delete cleanEnv.BOT_INSTALL_DIR;

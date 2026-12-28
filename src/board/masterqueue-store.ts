@@ -1,12 +1,12 @@
 /**
- * Cached disk readers for FIRSTMATE items, receipts, and rig bot unit counts.
+ * Cached disk readers for Chief items, receipts, and rig bot unit counts.
  *
  * Extracted from `src/masterqueue.ts`. Uses a Git-style racily-clean timestamp window so
  * same-tick, same-byte-length in-place overwrites on coarse-tick filesystems never serve stale data.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { num, type FmCard, type Receipt } from "./masterqueue-types.ts";
+import { num, type McCard, type Receipt } from "./masterqueue-types.ts";
 
 export function botCounts(file = join(process.env.HOME ?? "", "Documents/reports/web/bots/counts.json")): { running: number; scheduled: number; down: number } | null {
   try {
@@ -68,10 +68,10 @@ function fifoSet<K, V>(map: Map<K, V>, key: K, val: V, max = READ_CACHE_MAX): vo
   map.set(key, val);
 }
 
-type CardsCacheEntry = { sig: string; racy: boolean; cards: FmCard[] };
+type CardsCacheEntry = { sig: string; racy: boolean; cards: McCard[] };
 const cardsCache = new Map<string, CardsCacheEntry>();
 
-export function readCards(file: string): FmCard[] | null {
+export function readCards(file: string): McCard[] | null {
   const key = resolve(file);
   try {
     // Stat before reading so a concurrent write can never be cached under a newer signature.
@@ -83,7 +83,7 @@ export function readCards(file: string): FmCard[] | null {
       cardsCache.delete(key);
       return null;
     }
-    const cards = (d.items as FmCard[]).filter((x) => x && typeof x.id === "string");
+    const cards = (d.items as McCard[]).filter((x) => x && typeof x.id === "string");
     fifoSet(cardsCache, key, { sig, racy, cards });
     return cards.slice();
   } catch {

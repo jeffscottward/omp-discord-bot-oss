@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createActor } from "xstate";
 import {
-  isFirstmateKeyValue,
+  isChiefKeyValue,
   queueOrchestratorMachine,
   type QueueOrchestratorEvent,
 } from "../../src/machines/queue-orchestrator.machine.ts";
@@ -9,7 +9,7 @@ import { runMbtSuite } from "./mbt-harness.ts";
 
 describe("MBT: queueOrchestratorMachine", () => {
   test("exhaustively verifies concurrency, onDone ordering, triage cleanup, pause/drain/ibkrYield guards", () => {
-    const FM_ID = "fm-100";
+    const MC_ID = "mc-100";
     const events: QueueOrchestratorEvent[] = [
       { type: "ENQUEUE", key: "work:1", channelId: "ch-work", isTriage: true },
       { type: "START_NEXT", key: "work:1", channelId: "ch-work", isTriage: true },
@@ -19,7 +19,7 @@ describe("MBT: queueOrchestratorMachine", () => {
         channelId: "ch-allow",
         bypassPause: true,
       },
-      { type: "START_NEXT", key: `mirror-${FM_ID}`, channelId: FM_ID },
+      { type: "START_NEXT", key: `mirror-${MC_ID}`, channelId: MC_ID },
       { type: "START_NEXT", key: "trading:1", channelId: "ch-trading", isTrading: true },
       { type: "JOB_RUN_FINISHED", key: "work:1" },
       { type: "ON_DONE_COMPLETE", key: "work:1" },
@@ -30,8 +30,8 @@ describe("MBT: queueOrchestratorMachine", () => {
       { type: "DRAIN_START", reason: "deploy", ttlMs: 30_000, expiresAt: 1_900_000_030_000 },
       { type: "DRAIN_CLEAR" },
       { type: "DRAIN_EXPIRED" },
-      { type: "IBKR_YIELD_START", key: `mirror-${FM_ID}` },
-      { type: "IBKR_YIELD_START", key: "work:1", isFirstmateMirror: false },
+      { type: "IBKR_YIELD_START", key: `mirror-${MC_ID}` },
+      { type: "IBKR_YIELD_START", key: "work:1", isChiefMirror: false },
       { type: "IBKR_YIELD_START" },
       { type: "IBKR_YIELD_END" },
     ];
@@ -45,7 +45,7 @@ describe("MBT: queueOrchestratorMachine", () => {
           name: "parallel-serviceMode-and-scheduler",
           input: {
             allowlistedChannels: ["ch-allow"],
-            firstmateChannelId: FM_ID,
+            chiefChannelId: MC_ID,
             triageActive: false,
           },
           events,
@@ -111,8 +111,8 @@ describe("MBT: queueOrchestratorMachine", () => {
         }
         if (
           ctx.event?.type === "IBKR_YIELD_START" &&
-          ctx.event.isFirstmateMirror !== true &&
-          !isFirstmateKeyValue(ctx.event.key, FM_ID)
+          ctx.event.isChiefMirror !== true &&
+          !isChiefKeyValue(ctx.event.key, MC_ID)
         ) {
           expect((snap.value as Record<string, string>).serviceMode).not.toBe(
             "ibkrYielding",
@@ -124,42 +124,42 @@ describe("MBT: queueOrchestratorMachine", () => {
     expect(report.totalPathsExecuted).toBeGreaterThan(20);
   });
 
-  test("enforces hyphenated FIRSTMATE keys, IBKR yield polarity, drainExpiresAt wall-clock TTL, and scheduler.idle JOB_CANCELLED", () => {
-    const FM_ID = "1234567890";
-    expect(isFirstmateKeyValue(FM_ID, FM_ID)).toBe(true);
-    expect(isFirstmateKeyValue(`mirror-${FM_ID}`, FM_ID)).toBe(true);
-    expect(isFirstmateKeyValue(`voice-${FM_ID}:turn`, FM_ID)).toBe(true);
-    expect(isFirstmateKeyValue(`dm-${FM_ID}`, FM_ID)).toBe(true);
-    expect(isFirstmateKeyValue("work:1", FM_ID)).toBe(false);
-    expect(isFirstmateKeyValue(undefined, FM_ID, undefined)).toBe(false);
-    expect(isFirstmateKeyValue("mirror-firstmate", null)).toBe(true);
-    expect(isFirstmateKeyValue("mirror:firstmate", null)).toBe(true);
+  test("enforces hyphenated Chief keys, IBKR yield polarity, drainExpiresAt wall-clock TTL, and scheduler.idle JOB_CANCELLED", () => {
+    const MC_ID = "1234567890";
+    expect(isChiefKeyValue(MC_ID, MC_ID)).toBe(true);
+    expect(isChiefKeyValue(`mirror-${MC_ID}`, MC_ID)).toBe(true);
+    expect(isChiefKeyValue(`voice-${MC_ID}:turn`, MC_ID)).toBe(true);
+    expect(isChiefKeyValue(`dm-${MC_ID}`, MC_ID)).toBe(true);
+    expect(isChiefKeyValue("work:1", MC_ID)).toBe(false);
+    expect(isChiefKeyValue(undefined, MC_ID, undefined)).toBe(false);
+    expect(isChiefKeyValue("mirror-chief", null)).toBe(true);
+    expect(isChiefKeyValue("mirror:chief", null)).toBe(true);
 
     const actor = createActor(queueOrchestratorMachine, {
-      input: { firstmateChannelId: FM_ID, triageActive: true },
+      input: { chiefChannelId: MC_ID, triageActive: true },
     }).start();
 
     // Bare IBKR_YIELD_START (no key, no explicit flag) is rejected!
     actor.send({ type: "IBKR_YIELD_START" });
     expect((actor.getSnapshot().value as Record<string, string>).serviceMode).toBe("active");
 
-    // Non-FIRSTMATE key is rejected for IBKR_YIELD_START
+    // Non-Chief key is rejected for IBKR_YIELD_START
     actor.send({ type: "IBKR_YIELD_START", key: "work:1" });
     expect((actor.getSnapshot().value as Record<string, string>).serviceMode).toBe("active");
 
-    // Real hyphenated mirror-<fmId> enters ibkrYielding
-    actor.send({ type: "IBKR_YIELD_START", key: `mirror-${FM_ID}` });
+    // Real hyphenated mirror-<mcId> enters ibkrYielding
+    actor.send({ type: "IBKR_YIELD_START", key: `mirror-${MC_ID}` });
     expect((actor.getSnapshot().value as Record<string, string>).serviceMode).toBe("ibkrYielding");
 
-    // During ibkrYielding: non-FIRSTMATE non-trading key WAITS
+    // During ibkrYielding: non-Chief non-trading key WAITS
     actor.send({ type: "START_NEXT", key: "work:1", channelId: "ch-work" });
     expect((actor.getSnapshot().value as Record<string, string>).scheduler).toBe("idle");
 
-    // During ibkrYielding: FIRSTMATE key IS ALLOWED to start
-    actor.send({ type: "START_NEXT", key: `mirror-${FM_ID}`, channelId: FM_ID });
+    // During ibkrYielding: Chief key IS ALLOWED to start
+    actor.send({ type: "START_NEXT", key: `mirror-${MC_ID}`, channelId: MC_ID });
     expect((actor.getSnapshot().value as Record<string, string>).scheduler).toBe("running");
-    actor.send({ type: "JOB_RUN_FINISHED", key: `mirror-${FM_ID}` });
-    actor.send({ type: "ON_DONE_COMPLETE", key: `mirror-${FM_ID}` });
+    actor.send({ type: "JOB_RUN_FINISHED", key: `mirror-${MC_ID}` });
+    actor.send({ type: "ON_DONE_COMPLETE", key: `mirror-${MC_ID}` });
     expect((actor.getSnapshot().value as Record<string, string>).scheduler).toBe("idle");
 
     // During ibkrYielding: trading key IS ALLOWED to start
@@ -185,7 +185,7 @@ describe("MBT: queueOrchestratorMachine", () => {
 
     // scheduler.idle handles JOB_CANCELLED: clears triageActive, decrements queuedCount, increments cancelledCount
     const idleActor = createActor(queueOrchestratorMachine, {
-      input: { firstmateChannelId: FM_ID, triageActive: true },
+      input: { chiefChannelId: MC_ID, triageActive: true },
     }).start();
     idleActor.send({ type: "ENQUEUE", key: "q1" });
     expect(idleActor.getSnapshot().context.queuedCount).toBe(1);

@@ -119,13 +119,13 @@ describe("src/automations.ts formatting, controls, and rules", () => {
   test("parseShow, parseCollect, state, line, formatList, detail, detailRows, pickRows, blocked, command", () => {
     const raw = [
       JSON.stringify([
-        { unit: "fm-tick.timer", activates: "fm-tick.service", next: 1800000000000000, last: 1799999000000000 },
+        { unit: "mc-tick.timer", activates: "mc-tick.service", next: 1800000000000000, last: 1799999000000000 },
         { unit: "weekly-update.timer", activates: "weekly-update.service", next: 0, last: 0 },
       ]),
       "@@@",
-      "Id=fm-tick.timer",
-      "Description=FIRSTMATE tick",
-      "Triggers=fm-tick.service",
+      "Id=mc-tick.timer",
+      "Description=Chief tick",
+      "Triggers=mc-tick.service",
       "ActiveState=active",
       "SubState=waiting",
       "UnitFileState=enabled",
@@ -140,7 +140,7 @@ describe("src/automations.ts formatting, controls, and rules", () => {
       "UnitFileState=disabled",
       "",
       "@@@",
-      "Id=fm-tick.service",
+      "Id=mc-tick.service",
       "ActiveState=inactive",
       "SubState=dead",
       "Result=success",
@@ -156,11 +156,11 @@ describe("src/automations.ts formatting, controls, and rules", () => {
     expect(parseShow("Id=a.timer\nActiveState=active\n")).toHaveLength(1);
     const timers = parseCollect("rig", raw);
     expect(timers.length).toBeGreaterThanOrEqual(2);
-    const okTimer = timers.find((t) => t.timer === "fm-tick.timer")!;
+    const okTimer = timers.find((t) => t.timer === "mc-tick.timer")!;
     const pausedTimer = timers.find((t) => t.timer === "weekly-update.timer")!;
     expect(state(okTimer)).toBe("ok");
     expect(state(pausedTimer)).toBe("paused");
-    expect(line(okTimer, 1_799_999_500_000)).toContain("fm-tick");
+    expect(line(okTimer, 1_799_999_500_000)).toContain("mc-tick");
     expect(line(pausedTimer, 1_799_999_500_000)).toContain("paused");
 
     const tradingTimer: Timer = {
@@ -171,9 +171,9 @@ describe("src/automations.ts formatting, controls, and rules", () => {
     };
     expect(isTrading(tradingTimer)).toBe(true);
     expect(blocked(pausedTimer, "run")).not.toBeNull();
-    expect(command(okTimer, "run")).toEqual(["start", "--no-block", "fm-tick.service"]);
-    expect(command(okTimer, "pause")).toEqual(["disable", "--now", "fm-tick.timer"]);
-    expect(command(okTimer, "resume")).toEqual(["enable", "--now", "fm-tick.timer"]);
+    expect(command(okTimer, "run")).toEqual(["start", "--no-block", "mc-tick.service"]);
+    expect(command(okTimer, "pause")).toEqual(["disable", "--now", "mc-tick.timer"]);
+    expect(command(okTimer, "resume")).toEqual(["enable", "--now", "mc-tick.timer"]);
 
     const pages = formatList([
       { host: "rig", timers: [...timers, { ...okTimer, timer: "systemd-tmpfiles.timer", os: true, service: "systemd-tmpfiles.service" }] },
@@ -187,7 +187,7 @@ describe("src/automations.ts formatting, controls, and rules", () => {
     expect(detail(pausedTimer)).toContain("paused");
     expect(detailRows(okTimer)).toHaveLength(1);
     expect(pickRows([{ host: "rig", timers }])).toHaveLength(1);
-    expect(hashOf("fm-tick.timer")).toHaveLength(10);
+    expect(hashOf("mc-tick.timer")).toHaveLength(10);
   });
 });
 

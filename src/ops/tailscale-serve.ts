@@ -4,7 +4,7 @@
  *
  * Card card-start-loopback-header-forge:
  * - Layer 1: Bind mode-0600 Unix sockets under `/run/user/<uid>/omp-discord-bot/` (masked with an empty
- *   private tmpfs inside every `fm_isolate` bwrap job and `fm_push_broker` transient unit; reachable by
+ *   private tmpfs inside every `mc_isolate` bwrap job and `mc_push_broker` transient unit; reachable by
  *   `tailscaled` running as root). Numeric TCP ports are accepted only as explicit test arguments.
  * - Layer 2: Fail closed on missing login config (read per request), wrong `Tailscale-User-Login`,
  *   missing/malformed/non-tailnet `X-Forwarded-For`, missing local tailnet IP for the peer's address family,
@@ -20,7 +20,7 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 
-/** Tailnet login allowed to use `/firstmate` and `/secret-drop` (forwarded by `tailscale serve` as `Tailscale-User-Login`). */
+/** Tailnet login allowed to use `/chief` and `/secret-drop` (forwarded by `tailscale serve` as `Tailscale-User-Login`). */
 export const LOGIN_FILE = join(homedir(), ".config", "omp-discord", "shortcut-login");
 
 export type ServeListen = number | { unix: string };
@@ -39,7 +39,7 @@ TAILSCALE_V6.addSubnet("fd7a:115c:a1e0::", 48, "ipv6");
 /**
  * Resolve the production Unix-socket listen target.
  * Deliberately pins default sockets under `/run/user/<uid>/omp-discord-bot/` (ignoring `XDG_RUNTIME_DIR`)
- * so they remain inside the `/run/user/<uid>` tmpfs mask enforced by `scripts/fm_isolate.py` and `scripts/fm_push_broker.py`.
+ * so they remain inside the `/run/user/<uid>` tmpfs mask enforced by `scripts/mc_isolate.py` and `scripts/mc_push_broker.py`.
  */
 export function defaultUnixListen(
   envVar: string,
@@ -183,7 +183,7 @@ export function serveEndpointLabel(listen: ServeListen, server: { hostname?: str
 
 /**
  * Strip an exact leading `tailscale serve --set-path <mount>` prefix so handlers accept both
- * prefixed (`/firstmate/card-start`, `/secret-drop/<id>`) and `unix:`-stripped (`/card-start`, `/<id>`) paths.
+ * prefixed (`/chief/card-start`, `/secret-drop/<id>`) and `unix:`-stripped (`/card-start`, `/<id>`) paths.
  */
 export function stripMountPrefix(pathname: string, mount: string): string {
   if (pathname === mount) return "/";
@@ -299,7 +299,7 @@ export function tailscaleCallerRefusal(
   return null;
 }
 export interface ExpectedServeMount {
-  /** Tailscale serve mount path on `:443`, e.g. `"/firstmate"` or `"/secret-drop"`. */
+  /** Tailscale serve mount path on `:443`, e.g. `"/chief"` or `"/secret-drop"`. */
   mount: string;
   /** Absolute Unix socket path bound by the local bot listener. */
   socketPath: string;

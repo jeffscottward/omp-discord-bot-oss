@@ -1,18 +1,18 @@
 /**
- * Card fm-reply-to-report-stack-route (owner 2026-12-24): which stack a bot report in FIRSTMATE belongs to, so an owner
- * reply to it goes to that stack and does not wait in the FIRSTMATE queue. Two steps:
+ * Card fm-reply-to-report-stack-route (owner 2026-12-24): which stack a bot report in Chief belongs to, so an owner
+ * reply to it goes to that stack and does not wait in the Chief queue. Two steps:
  * - `reportStack` when the report is posted (/post): the poster's `stack`, else its card's stack, else the word "vertex".
  * - `replyReportStack` when the owner replies to a bot message that has no record: its title (word "vertex" only).
  *   Notices of the bot name cards ("vertex-perf") and stacks in running text, so the body does not count there.
- * Answers of FIRSTMATE and ask menus are never reports: replies to them stay with FIRSTMATE. Pure.
+ * Answers of Chief and ask menus are never reports: replies to them stay with Chief. Pure.
  */
 import { sweepKind } from "../channels/declutter.ts";
-import { systemNoteKind } from "../channels/fmsystem.ts";
+import { systemNoteKind } from "../channels/mcsystem.ts";
 import { type CardRouteInfo, GENERAL, matchCardRule, namesVertex, type RouterConfig } from "./router.ts";
 
 export interface ReportPost {
   text: string;
-  /** `stack` of the /post body. "firstmate" = no stack, also when the text says "vertex". An unknown name is ignored. */
+  /** `stack` of the /post body. "chief" = no stack, also when the text says "vertex". An unknown name is ignored. */
   stack?: string;
   /** Tracker card of the poster. */
   card?: string;
@@ -65,7 +65,7 @@ function titleSaysVertex(content: string, cfg: RouterConfig): boolean {
   return saysVertex(title.replace(/\bvertex-[\w-]+/gi, " "), cfg);
 }
 
-/** The stack of a report at post time, or undefined (replies stay with FIRSTMATE). `card`: routes of the poster's card. */
+/** The stack of a report at post time, or undefined (replies stay with Chief). `card`: routes of the poster's card. */
 export function reportStack(o: ReportPost, card: CardRouteInfo | null, cfg: RouterConfig): string | undefined {
   const named = o.stack ? cfg.stacks.find((s) => s.name === o.stack) : undefined;
   if (named) return named.name === GENERAL ? undefined : named.name;

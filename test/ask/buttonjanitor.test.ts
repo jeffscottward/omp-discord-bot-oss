@@ -410,8 +410,8 @@ describe("stack-job button janitor and stripButtonById (ux-audit-c-20261214)", (
       { channelId: "th-1", messageId: "sj-live", machine: "rig" as const, paneId: "wB:p999", createdAt: 1000 },
     ];
     const f = fakeIo({
-      "sj-dead": { content: "📝 **Terminal job** (fm-spawn): demo", components: [row(btn("ps:rig:wB:p47G"))] },
-      "sj-live": { content: "📝 **Terminal job** (fm-spawn): active", components: [row(btn("ps:rig:wB:p999"))] },
+      "sj-dead": { content: "📝 **Terminal job** (mc-spawn): demo", components: [row(btn("ps:rig:wB:p47G"))] },
+      "sj-live": { content: "📝 **Terminal job** (mc-spawn): active", components: [row(btn("ps:rig:wB:p999"))] },
     });
     const logs: string[] = [];
     const res = await runButtonJanitor(
@@ -429,7 +429,7 @@ describe("stack-job button janitor and stripButtonById (ux-audit-c-20261214)", (
     expect(f.edits).toHaveLength(1);
     expect(f.edits[0]).toEqual({
       id: "sj-dead",
-      content: `📝 **Terminal job** (fm-spawn): demo\n${JANITOR_LINES["stack-job"]}`,
+      content: `📝 **Terminal job** (mc-spawn): demo\n${JANITOR_LINES["stack-job"]}`,
       components: [],
     });
     expect(logs[0]).toContain("stack-job 1");

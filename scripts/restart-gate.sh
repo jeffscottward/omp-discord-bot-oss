@@ -80,7 +80,7 @@ section "typecheck ($tc_name --noEmit -p .)" "$rc" "$out"
 [ "$rc" = 0 ] || fail "typecheck ($tc_name --noEmit -p .): $(grep -m1 'error' <<<"$out" | cut -c1-300 || echo "exit $rc")" "$out"
 # CI=1: no watch, no interactive output. No FORCE_COLOR: colour output marks failures with a symbol, not "(fail)".
 # --timeout: per-test budget (card bot-gate-flake, 2026-11-03). bun's 5 s default is a unit-test budget; this host
-# shares 32 cores with other sessions' builds (load 60-130), and process-heavy integration tests (fm-spawn, the
+# shares 32 cores with other sessions' builds (load 60-130), and process-heavy integration tests (mc-spawn, the
 # restart waiter) then took up to 11.2 s. The gate checks correctness, not host speed. A hung test still fails at
 # 20 s; the whole run stops at 600 s. A timeout set on a test, or with setDefaultTimeout in its file, overrides it.
 budget="${OMP_GATE_TEST_TIMEOUT_MS:-20000}"; [[ "$budget" =~ ^[0-9]+$ ]] || budget=20000

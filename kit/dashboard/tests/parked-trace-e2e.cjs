@@ -10,15 +10,15 @@ const items = {updated: "2026-11-26 12:00", items: [
   {id: "og", t: "Owner gated card", s: "planned", area: "x", q: M(9)},
   {id: "bl", t: "Blocked card", s: "blocked", area: "x", blockedBy: "or", src: M(4)},
   {id: "src-card", t: "Source card", s: "partial", area: "x"},
-  {id: "idle", t: "Stopped job card", s: "partial", area: "x", n: "fm-spawn: tab t1 [job stopped; no receipt; needs check]"},
-  {id: "live", t: "Live job card", s: "partial", area: "x", n: "fm-spawn: tab t2 [job stopped; no receipt; needs check]"},
+  {id: "idle", t: "Stopped job card", s: "partial", area: "x", n: "mc-spawn: tab t1 [job stopped; no receipt; needs check]"},
+  {id: "live", t: "Live job card", s: "partial", area: "x", n: "mc-spawn: tab t2 [job stopped; no receipt; needs check]"},
   {id: "er", t: "Owner errand card", s: "backlog", area: "x", owner: true, action: "Download the DNA file"},
   {id: "nm", t: "Owner gate without menu", s: "backlog", area: "x"},
   {id: "iso", t: "Host run card", s: "partial", area: "x", n: "🧾 Receipt blocked (11-27 12:30): Needs host run [waits for host run outside sandbox]"},
-  {id: "isob", t: "Blocked isolate card", s: "blocked", area: "x", n: "🧾 Receipt blocked (11-27 12:30): Needs fm-spawn --isolate off"},
-  {id: "tg", t: "Time-gated partial card", s: "partial", area: "x", until: "2026-11-28T06:30:00-05:00", n: "fm-spawn: tab t3 in worktree /tmp/wt"},
-  {id: "tgw", t: "Slot-waiting partial card", s: "partial", area: "x", n: "fm-spawn: tab t4 in worktree /tmp/wt"},
-  {id: "tgs", t: "Ready-to-start partial card", s: "partial", area: "x", n: "fm-spawn: tab t5 in worktree /tmp/wt"}]};
+  {id: "isob", t: "Blocked isolate card", s: "blocked", area: "x", n: "🧾 Receipt blocked (11-27 12:30): Needs mc-spawn --isolate off"},
+  {id: "tg", t: "Time-gated partial card", s: "partial", area: "x", until: "2026-11-28T06:30:00-05:00", n: "mc-spawn: tab t3 in worktree /tmp/wt"},
+  {id: "tgw", t: "Slot-waiting partial card", s: "partial", area: "x", n: "mc-spawn: tab t4 in worktree /tmp/wt"},
+  {id: "tgs", t: "Ready-to-start partial card", s: "partial", area: "x", n: "mc-spawn: tab t5 in worktree /tmp/wt"}]};
 const running = {generated: "2026-11-26T12:00:00Z", jobs: [], jobsOk: true, itemJobs: {live: [{tab: "t2"}]}, services: [], autogrind: {date: "2026-11-26", cards: [], gates: {
   or: {start: false, gates: [], wait: "no free job slot in the vertex stack"},
   og: {start: false, gates: [["owner task (owner field)", "owner"]], wait: null},
@@ -48,7 +48,7 @@ let fails = 0; const ok = (n, c, i) => { console.log((c ? "ok   " : "FAIL ") + n
     ok("blocked card: starts when blocker is done", t3.includes("blocked by or") && t3.includes("starts when or is done"), t3);
     ok("partial card in work: no trace", !(await tr("src-card")));
     const t4 = await tr("idle");
-    ok("partial card with no live job (needs check): trace", t4.includes("needs check") && t4.includes("fm set idle planned"), t4);
+    ok("partial card with no live job (needs check): trace", t4.includes("needs check") && t4.includes("mc set idle planned"), t4);
     ok("partial card with a live job: no trace", !(await tr("live")));
     const t5 = await tr("er");  // card owner-gate-false-positives-1127
     ok("owner errand: shows its action, no 'no menu' warning", t5.includes("👤 your errand: Download the DNA file") && !t5.includes("no menu yet"), t5);
@@ -56,10 +56,10 @@ let fails = 0; const ok = (n, c, i) => { console.log((c ? "ok   " : "FAIL ") + n
     ok("owner gate with no menu and no action: warning stays", t6.includes("⚠️ owner step has no menu yet"), t6);
     const tIso = await tr("iso");
     ok("isolate-off partial card: clear Chief host-start trace (never not-a-candidate)",
-      tIso.includes("waits for host run outside sandbox") && tIso.includes("Chief starts it outside the sandbox: fm-spawn --isolate service-deploy|off") && !tIso.includes("not an autogrind candidate"), tIso);
+      tIso.includes("waits for host run outside sandbox") && tIso.includes("Chief starts it outside the sandbox: mc-spawn --isolate service-deploy|off") && !tIso.includes("not an autogrind candidate"), tIso);
     const tIsoB = await tr("isob");
     ok("isolate-off blocked card: clear Chief host-start trace",
-      tIsoB.includes("Chief starts it outside the sandbox: fm-spawn --isolate service-deploy|off") && !tIsoB.includes("not an autogrind candidate"), tIsoB);
+      tIsoB.includes("Chief starts it outside the sandbox: mc-spawn --isolate service-deploy|off") && !tIsoB.includes("not an autogrind candidate"), tIsoB);
     const tTg = await tr("tg");
     ok("time-gated partial card: shows until gate + autogrind auto-resume",
       tTg.includes("waits until 2026-11-28T06:30:00-05:00") && tTg.includes("🤖 autogrind starts it when this clears") && !tTg.includes("not an autogrind candidate"), tTg);

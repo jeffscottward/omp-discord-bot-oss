@@ -6,13 +6,16 @@ Writes two files next to the dashboard:
                 HTML, PDFs, audio/video, status/summary Markdown)
   changes.json  last-change time per item id (content hash without id/blockedBy/blocks)
 
-Run by firstmate-index.path (items.json changed) and firstmate-index.timer (every minute).
+Run by mc-index.path (items.json changed) and mc-index.timer (every minute).
 The id function must match itemIds() in app.js.
-Settings (~/.config/omp-discord/kit.env): REPORTS_WEB_DIR, FM_DIR (default $REPORTS_WEB_DIR/firstmate).
+Settings (~/.config/omp-discord/kit.env): REPORTS_WEB_DIR, MC_DIR (default $REPORTS_WEB_DIR/chief).
 """
 import glob, hashlib, html, json, os, re, tempfile
 from collections import defaultdict
 from datetime import datetime, timezone
+
+for _k in [k for k in os.environ if k.startswith("FM_")]:  # old-name-ok: jobs from before the rename
+    os.environ["MC_" + _k[3:]] = os.environ.pop(_k)
 
 
 def _kit_env():
@@ -30,6 +33,7 @@ def _kit_env():
             line = line[7:].strip()
         key, sep, val = line.partition("=")
         key, val = key.strip(), val.strip()
+        key = "MC_" + key[3:] if key.startswith("FM_") else key  # old-name-ok: a kit.env from before the rename
         if not sep or line.startswith("#") or not key.isidentifier() or key in os.environ:
             continue
         if len(val) >= 2 and val[0] == val[-1] == "'":
@@ -44,7 +48,7 @@ def _kit_env():
 _kit_env()
 
 ROOT = os.environ.get("REPORTS_WEB_DIR") or os.path.expanduser("~/.local/share/omp-discord/reports-web")
-HERE = os.environ.get("FM_DIR") or os.path.join(ROOT, "firstmate")
+HERE = os.environ.get("MC_DIR") or os.path.join(ROOT, "chief")
 KINDS = {".pdf": "pdf", ".mp3": "audio", ".m4a": "audio", ".wav": "audio", ".ogg": "audio",
          ".mp4": "video", ".webm": "video", ".html": "html", ".md": "md"}
 AUDIO_PRIORITY = {".m4a": 0, ".mp3": 1, ".ogg": 2, ".wav": 3}
@@ -52,7 +56,7 @@ VIDEO_EXTS = {".mp4", ".webm"}
 GENERIC_MEDIA_STEMS = {"reel", "lesson", "video", "audio", "clip", "media", "output", "final", "sample"}
 GENERIC_PDF_NAMES = {"report.pdf", "index.pdf"}
 GENERIC_PATH_SEGMENTS = {
-    "egm", "review", "egm-review", "plans", "evidence", "firstmate", "media", "reports", "tasks", "docs", "final",
+    "egm", "review", "egm-review", "plans", "evidence", "chief", "media", "reports", "tasks", "docs", "final",
 }
 META_TAG_RE = re.compile(r"<meta\b[^>]*>", re.I | re.S)
 META_REFRESH_RE = re.compile(r"""\bhttp-equiv\s*=\s*(?:["']?refresh["']?)\b""", re.I)
@@ -141,9 +145,9 @@ def is_redirect_stub(path, size=None):
 
 
 def is_internal_probe(rel):
-    """Return True for internal test/probe fixtures under firstmate/."""
+    """Return True for internal test/probe fixtures under chief/."""
     parts = rel.split("/")
-    return len(parts) >= 2 and parts[0] == "firstmate" and "probe" in parts[-1].lower()
+    return len(parts) >= 2 and parts[0] in ("firstmate", "chief") and "probe" in parts[-1].lower()
 
 
 def title_of(path, kind):
@@ -368,6 +372,8 @@ def build_reports(root=None):
         d = os.path.join(base_root, top)
         if not os.path.isdir(d) or top.startswith("."):
             continue
+        if os.path.islink(d) and os.path.dirname(os.path.realpath(d)) == os.path.realpath(base_root):
+            continue  # a second name of a folder beside it (scripts/mc-host-rename)
         for dirpath, dirnames, files in os.walk(d):
             dirnames[:] = [x for x in dirnames if x not in SKIP_DIRS and not x.startswith(".")]
             if dirpath.count(os.sep) - d.count(os.sep) > 2:
@@ -401,7 +407,7 @@ def build_reports(root=None):
                     continue
                 full = os.path.join(dirpath, name)
                 rel = os.path.relpath(full, base_root).replace(os.sep, "/")
-                if rel == "firstmate/index.html":
+                if rel in ("chief/index.html", "chief/index.html"):
                     continue  # the dashboard itself
                 if is_internal_probe(rel):
                     continue

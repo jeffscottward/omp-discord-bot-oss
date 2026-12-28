@@ -2,7 +2,7 @@
  * Context-aware trading gate token/sentence matcher for structured agent decisions.
  *
  * Extracted from `src/decider.ts` (note: `GATE_WORDS` stays in `src/decider.ts` because
- * `scripts/fm_gates.py` parses `GATE_WORDS` directly from `src/decider.ts`).
+ * `scripts/mc_gates.py` parses `GATE_WORDS` directly from `src/decider.ts`).
  */
 import type { TurboLogHub } from "../core/turbo-log.ts";
 

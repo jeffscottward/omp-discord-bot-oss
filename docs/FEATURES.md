@@ -63,7 +63,7 @@ Herdr channel warnings stay loud on purpose.
 `answer.md`. A line `📎 attach: <path>` in an answer uploads that file (max 10 MB, 10 files, only from allowed
 folders such as `~/Github`, `~/Documents`, `~/Downloads`, `/tmp`).
 
-**Paste blocks.** A fenced block with info string `text`, `prompt` or `firstmate` posts as its own message, so the
+**Paste blocks.** A fenced block with info string `text`, `prompt` or `chief` posts as its own message, so the
 owner can long-press → Copy Text on the phone.
 
 **Privacy filter.** Every outbound message goes through `src/security/redact.ts` and `src/security/secrets.ts`. They remove tokens,
@@ -158,7 +158,7 @@ approval prompts are never answered from Discord.
 **Stalls.** A tool call with no progress for 15 min posts `waiting on <tool> since HH:MM`. A turn stopped by a
 short provider error continues by itself (2 min, then 8 min; at most 2 per hour).
 
-**Channel names and order.** Each mirrored channel starts with a topic emoji (`👷‍♂️` FIRSTMATE, `📚` knowledge,
+**Channel names and order.** Each mirrored channel starts with a topic emoji (`👷‍♂️` Chief, `📚` knowledge,
 `🧰` tools, `🎮` games, …; list `TOPIC_EMOJI` in `src/mirror/mirror.ts`; default `🤖` local, `💻` peer). Channels in a
 category are sorted by emoji group, then by name. A channel the owner moves to a 📌 Pinned category stays there.
 
@@ -169,62 +169,62 @@ tracker card is always kept: it is never offered, closed or deleted.
 **Needs.** Herdr; `config.json` `mirror.categories {local, peer, archive}`, optional `mirror.peers
 [{machine, ssh, herdr}]`; bot permission Manage Channels; `systemd/channel-cleanup.*`.
 
-## 6. FIRSTMATE and the dashboard — OPTIONAL (recommended)
+## 6. Chief and the dashboard — OPTIONAL (recommended)
 
-**What it does.** FIRSTMATE is one long-lived OMP session in its own Herdr tab and Discord channel. The owner talks
-mainly to FIRSTMATE. FIRSTMATE answers quick questions itself and starts every other job in a new side session
+**What it does.** Chief is one long-lived OMP session in its own Herdr tab and Discord channel. The owner talks
+mainly to Chief. Chief answers quick questions itself and starts every other job in a new side session
 (own Herdr tab, own mirrored channel, own git worktree when the repo is busy). A tracker keeps one card per owner
 request. The dashboard is a phone-friendly web page of these cards.
 
 **Day to day.** The owner opens the dashboard from the dashboard channel or from the link under each reply. Cards
 are grouped: ✍️ Needs you, ⚠️ Open (questions), 🔧 In progress, ⚙️ Running, ✅ Done. A tap on a card opens its
 Discord message. A reply gets one link: `Card: <title> ↗`, `Report: <path> ↗`, `Cards changed in this reply ↗` or
-`FIRSTMATE dashboard ↗` (owner 2026-10-21: no "Open …" wording). When the owner answers a card, the bot marks it 📨 Queued before the run starts.
+`Chief dashboard ↗` (owner 2026-10-21: no "Open …" wording). When the owner answers a card, the bot marks it 📨 Queued before the run starts.
 
 **Kit pieces** (in `kit/`, installed by `kit/install.sh`):
 
 | Piece | Job |
 |---|---|
-| `fm` | Tracker CLI: `fm add`, `fm find`, `fm get`, `fm set <id> <status> [note]`, `fm q`, `fm needs`, `fm field`, `fm receipt <card> done\|failed\|blocked "<summary>" --evidence <x>`, `fm beat <card>` |
-| `fm-autoclear` (timer, every 1 min) | Applies deterministic rules: receipts close cards, answered questions move on, stale running cards get "needs check" |
-| `fm-spawn` (`scripts/fm-spawn`) | Starts a side session: `fm-spawn --label <tab> --cwd <dir> --task <file> [--card <id>] [--stack <name>]`; saves the card's stack (area, else firstmate) and posts the task in the pane's mirrored channel once the mirror makes it; `--adopt <pane>` / `--adopt-all` do the same for live terminal jobs that started without it; `--cleanup` removes merged worktrees |
-| `fm-tabwatch` (timer, every 2 min) | Closes finished spawned tabs; alerts on tab or sign-in pile-ups |
-| `firstmate-sweep` (timer, every 2 h) | Starts ONE sweep session for idle cards |
+| `mc` | Tracker CLI: `mc add`, `mc find`, `mc get`, `mc set <id> <status> [note]`, `mc q`, `mc needs`, `mc field`, `mc receipt <card> done\|failed\|blocked "<summary>" --evidence <x>`, `mc beat <card>` |
+| `mc-autoclear` (timer, every 1 min) | Applies deterministic rules: receipts close cards, answered questions move on, stale running cards get "needs check" |
+| `mc-spawn` (`scripts/mc-spawn`) | Starts a side session: `mc-spawn --label <tab> --cwd <dir> --task <file> [--card <id>] [--stack <name>]`; saves the card's stack (area, else chief) and posts the task in the pane's mirrored channel once the mirror makes it; `--adopt <pane>` / `--adopt-all` do the same for live terminal jobs that started without it; `--cleanup` removes merged worktrees |
+| `mc-tabwatch` (timer, every 2 min) | Closes finished spawned tabs; alerts on tab or sign-in pile-ups |
+| `mc-sweep` (timer, every 2 h) | Starts ONE sweep session for idle cards |
 | `auth-pane` | Opens at most ONE sign-in pane per login (no sign-in loops) |
-| `firstmate-tests` | Dashboard self-tests |
+| `mc-tests` | Dashboard self-tests |
 | `kit/dashboard/` | Web app and index builders (`build-index.py`, `build-running.py`, timers) |
 
 **Plan-limit watch.** Every 5 min the bot reads `omp usage --json --redact`. One pinned message in the alerts
 channel shows each Claude window with a bar and a reset countdown. The dashboard header shows the same line. Alerts
 at 80 % and 95 %.
 
-**Send to FIRSTMATE.** A paste block that asks to paste into FIRSTMATE gets a **Send to FIRSTMATE** button. It
-types the block into the FIRSTMATE pane only when that pane is idle and its input box is empty.
+**Send to Chief.** A paste block that asks to paste into Chief gets a **Send to Chief** button. It
+types the block into the Chief pane only when that pane is idle and its input box is empty.
 
-**📋 Master queue** (owner 2026-10-23, `src/board/masterqueue.ts`). One live board at the bottom of the FIRSTMATE channel lists
+**📋 Master queue** (owner 2026-10-23, `src/board/masterqueue.ts`). One live board at the bottom of the Chief channel lists
 every job: bot runs in all channels plus tracker cards with a `job` field (side sessions, units) and their receipts.
 Each row: title with a link to its message, where it runs, ⏳/⚙️/✅/❌/🛑 and the finish time. Finished rows stay 24 h.
 
 **🧭 Router** (owner 2026-10-23, `src/router/router.ts`, `src/router/stackroute.ts`, chart `docs/router/`). A new owner message in the
-FIRSTMATE channel goes to a domain stack before the run: rules first (`stack:<name>` or `@<name>` prefix, reply to a
+Chief channel goes to a domain stack before the run: rules first (`stack:<name>` or `@<name>` prefix, reply to a
 routed message, topic channel, card area, keywords), then the JEV judge for unclear messages (OpenRouter decisions API,
-≥ 0.6), else FIRSTMATE general. Each stack has one thread under the FIRSTMATE channel, its own OMP session
+≥ 0.6), else Chief general. Each stack has one thread under the Chief channel, its own OMP session
 (`stack-<name>`) and a serial queue; stacks run in parallel, at most `router.maxParallelStacks` (default 4). A router
-note under the message shows the stack and its state. Replies and menu answers to FIRSTMATE, Undo and handoffs stay
-with FIRSTMATE. A reply to a bot **report** goes to the report's stack (`src/router/reportstack.ts`): `/post` records it
+note under the message shows the stack and its state. Replies and menu answers to Chief, Undo and handoffs stay
+with Chief. A reply to a bot **report** goes to the report's stack (`src/router/reportstack.ts`): `/post` records it
 when it posts (body field `"stack"`, else the stack of `card`/`pane`, else the word "vertex" in the text; the response
-shows it as `stack`). A bot message without a record counts by its title line (word "vertex"). `"stack":"firstmate"` keeps the
-replies in FIRSTMATE. FIRSTMATE's own answers, ask posts, pointers, boards and run notices are no reports. Messages with amounts, account ids or trading words never go to the judge. `!stacks` shows counts.
+shows it as `stack`). A bot message without a record counts by its title line (word "vertex"). `"stack":"chief"` keeps the
+replies in Chief. Chief's own answers, ask posts, pointers, boards and run notices are no reports. Messages with amounts, account ids or trading words never go to the judge. `!stacks` shows counts.
 Status file: `<state>/router/stacks.json`; `/health` field `stacks`. Off: `"router": {"enabled": false}`.
 Stack list (owner 2026-10-28): the catalog `~/.config/omp-discord/stacks.json` (`OMP_BOT_STACKS`, `src/router/stackcatalog.ts`)
-overrides or adds to the code defaults; `scripts/stack-add.ts` and fm-spawn write it, the bot re-reads it within 10 s.
+overrides or adds to the code defaults; `scripts/stack-add.ts` and mc-spawn write it, the bot re-reads it within 10 s.
 POST `/stack-job` {stack, text, pane?, machine?, alert?} posts a terminal job into its stack thread with a ❌ Stop
-button (`ps:<machine>:<pane>`, Esc into that OMP pane) and alerts FIRSTMATE; fm-spawn uses it when a pane gets no channel.
+button (`ps:<machine>:<pane>`, Esc into that OMP pane) and alerts Chief; mc-spawn uses it when a pane gets no channel.
 When the pane gets its channel later, the bot edits both messages: Stop goes, ⚠️ becomes ✅ and a line links the channel.
 When the job ends without a channel (also when its shell stays open), Stop goes and an "Ended" line is added.
 
-**Needs.** Herdr; `config.json` `firstmateChannelId`, `dashboardUrl`; `kit.env` `FM_DIR`, `FM_DASHBOARD_URL`,
-`FM_CHANNEL`, `FM_ALERTS_CHANNEL`; the kit timers; a web server for the dashboard (§13).
+**Needs.** Herdr; `config.json` `chiefChannelId`, `dashboardUrl`; `kit.env` `MC_DIR`, `MC_DASHBOARD_URL`,
+`MC_CHANNEL`, `MC_ALERTS_CHANNEL`; the kit timers; a web server for the dashboard (§13).
 
 ## 7. Voice channel and spoken replies — OPTIONAL
 
@@ -247,11 +247,11 @@ The idle restart and the queue drain never start while the owner is in the call.
 `kokoro-v1.0.onnx` + `voices-v1.0.bin`, voice `af_heart`; CUDA when present, else CPU). Bot permissions Connect and
 Speak; intent Guild Voice States.
 
-## 8. iPhone Shortcut to FIRSTMATE — OPTIONAL
+## 8. iPhone Shortcut to Chief — OPTIONAL
 
-**What it does.** The owner sends a prompt to FIRSTMATE from the iPhone (home screen, widget, Action Button, Siri)
-without opening Discord (`src/security/shortcut.ts`). Text or a voice recording goes to `POST /chief` (or the older `/firstmate`). The bot posts a
-`📱 from Shortcut` note in the FIRSTMATE channel and runs it like an owner message. The answer arrives in Discord.
+**What it does.** The owner sends a prompt to Chief from the iPhone (home screen, widget, Action Button, Siri)
+without opening Discord (`src/security/shortcut.ts`). Text or a voice recording goes to `POST /chief` (or the older `/chief`). The bot posts a
+`📱 from Shortcut` note in the Chief channel and runs it like an owner message. The answer arrives in Discord.
 
 **Safety.** A mode-`0600` Unix-socket server at `/run/user/<uid>/omp-discord-bot/shortcut.sock` (override:
 `OMP_BOT_SHORTCUT_SOCKET`; keep any custom path under `/run/user/<uid>/` so `bwrap` masks it), published only on the
@@ -260,7 +260,7 @@ reach the socket. The server fails closed when `~/.config/omp-discord/shortcut-l
 requests while sandboxes share the host network namespace), requires a Bearer key (`shortcut-key`) for prompts, and
 enforces size, rate, and 15 min lockout limits. A one-time setup page (valid 12 h) shows the key once and the build
 steps.
-**Needs.** Tailscale on the server and the phone; `tailscale serve` path `/firstmate`; voice notes also need
+**Needs.** Tailscale on the server and the phone; `tailscale serve` path `/chief`; voice notes also need
 `omp-whisper.service`. Steps: SETUP.md §9.
 
 ## 9. Share links from the phone — REQUIRED (no setup)
@@ -278,8 +278,8 @@ notices, tab pile-up alerts and sign-in alerts. Other services can post through 
 curl -s 127.0.0.1:47821/post -H 'content-type: application/json' -d '{"channel":"<CHANNEL_ID>","text":"hello"}'
 ```
 
-A scheduled report for the FIRSTMATE channel names its stack (`"stack":"vertex"`), so owner replies do not wait in the
-FIRSTMATE queue; `scripts/notify-owner.ts` takes `--stack <name>`.
+A scheduled report for the Chief channel names its stack (`"stack":"vertex"`), so owner replies do not wait in the
+Chief queue; `scripts/notify-owner.ts` takes `--stack <name>`.
 
 `POST /incident {key, detail, action}` starts one read-only triage run in a new thread under the alerts channel (at
 most one per key per 6 h). The owner can reply in the thread.
@@ -331,7 +331,7 @@ Static reports for the phone go as PDF (`md2pdf <in.md> [out.pdf]`).
 ## 14. HEELER links — OPTIONAL
 
 **What it does.** Heeler is a phone app that opens Herdr panes on a host. Approval posts get "Open HEELER" and
-FIRSTMATE posts get "Open FIRSTMATE in HEELER". Discord buttons accept only http/https links, so a small Cloudflare
+Chief posts get "Open Chief in HEELER". Discord buttons accept only http/https links, so a small Cloudflare
 Worker (`heeler-link/worker.js`) turns an https link into a `heeler://agent?host=…&pane=…` link. It logs and stores
 nothing.
 

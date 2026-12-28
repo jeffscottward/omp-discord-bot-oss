@@ -2,7 +2,7 @@
 """Lightweight Python AST architecture scout for scripts/ and kit/bin/ (P2-1).
 
 Tracks module counts, line counts, monoliths (>500L), local imports, top-level cycles,
-and function-local lazy cycles while deduplicating symlinks (e.g. kit/bin/fm_*.py -> ../../scripts/fm_*.py).
+and function-local lazy cycles while deduplicating symlinks (e.g. kit/bin/mc_*.py -> ../../scripts/mc_*.py).
 
 Usage:
   python3 scripts/graph_py.py [--root DIR] [--json] [--check]

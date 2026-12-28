@@ -9,8 +9,8 @@ test("src change selects its importing tests plus guard tests", () => {
 });
 
 test("non-TS files and preload modules select ALL", () => {
-  expect(select(["scripts/fm_gates.py"]).all).toBe(true);
-  expect(select(["kit/bin/fm"]).all).toBe(true);
+  expect(select(["scripts/mc_gates.py"]).all).toBe(true);
+  expect(select(["kit/bin/mc"]).all).toBe(true);
   expect(select(["src/security/secrets.ts"]).all).toBe(true);
   expect(select(["test/tmproot.ts"]).all).toBe(true);
 }, 15_000);
@@ -26,6 +26,6 @@ test("the script selects its own test", () => {
 });
 
 test("tests that launch a script also depend on the script's imports", () => {
-  expect(select(["src/ops/alertpause.ts"]).tests).toContain("test/fm/reminders-addqueue-dateguard.test.ts");
-  expect(select(["kit/reminders-inbox/addqueue.ts"]).tests).toContain("test/fm/reminders-addqueue-newline.test.ts");
+  expect(select(["src/ops/alertpause.ts"]).tests).toContain("test/mc/reminders-addqueue-dateguard.test.ts");
+  expect(select(["kit/reminders-inbox/addqueue.ts"]).tests).toContain("test/mc/reminders-addqueue-newline.test.ts");
 });

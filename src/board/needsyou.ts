@@ -1,21 +1,23 @@
-import { boardDelete } from "../channels/fmguard.ts";
+import { boardDelete } from "../channels/mcguard.ts";
 import { safeSubject } from "../router/router.ts";
 import { redact } from "../security/redact.ts";
 import { redactKnownSecrets } from "../security/secrets.ts";
+import { nextTurn } from "../core/turns.ts";
 import { createHash } from "node:crypto";
 /**
  * 🔔-needs-you (owner 2026-10-22, card needs-you-channel): one live "✍️ Needs you" board that stays the
- * LAST message of a post-only channel and lists every FIRSTMATE card that waits on the owner.
- * Source: the FIRSTMATE tracker items.json (read-only here; only `fm` writes it).
+ * LAST message of a post-only channel and lists every Chief card that waits on the owner.
+ * Source: the Chief tracker items.json (read-only here; only `mc` writes it).
  * Optional: a one-line alert above the board when a card newly needs the owner.
  */
 import { existsSync, readFileSync, renameSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { dirname, join } from "node:path";
 import { blockedTracks, ownerRoots } from "./blockers.ts";
+import { answerCard, coversStood } from "../ask/ask-repeat.ts";
 import { ONE_MENU_MIN_SIMILARITY, ONE_MENU_WINDOW_MS, questionSimilarity, SAME_DECISION_MIN_OPTIONS, sameDecision } from "../ask/onemenu.ts";
 import { identifiers, isOpenAnswer } from "../ask/reask.ts";
 
-export type FmItem = {
+export type McItem = {
   id: string;
   t?: string;
   area?: string;
@@ -24,7 +26,7 @@ export type FmItem = {
   q?: string;
   src?: string;
   cts?: number;
-  /** Card bot-ask-closes-on-card: epoch ms of the card's move to done (fm writes it; gone when the card leaves done). */
+  /** Card bot-ask-closes-on-card: epoch ms of the card's move to done (mc writes it; gone when the card leaves done). */
   doneAt?: number;
   changed?: string;
   queued?: unknown;
@@ -34,11 +36,11 @@ export type FmItem = {
   ext?: string;
   until?: string;
   gate?: unknown;
-  /** Card note (fm-autoclear R11 writes "🧾 Receipt blocked …" for a worker's blocked receipt). */
+  /** Card note (mc-autoclear R11 writes "🧾 Receipt blocked …" for a worker's blocked receipt). */
   n?: string;
   /** Owner 2026-10-25 (card needs-you-action-gate): the concrete step(s) only the owner can do. */
   action?: string;
-  /** When a job (not an automatic writer) last wrote the action (epoch ms, kit/bin/fm). */
+  /** When a job (not an automatic writer) last wrote the action (epoch ms, kit/bin/mc). */
   actionAt?: number;
 };
 
@@ -50,7 +52,7 @@ export type FmItem = {
 export type OwnerStep = { id: string; kind: "approve" | "secret" | "copy" | "signin" | "pane"; label: string; link: string; createdAt: number };
 
 export const BOARD_HEAD = "✍️ **Needs you**";
-/** Owner 2026-10-23: same style as the FIRSTMATE master board (━ bars around it, ——— under each section title). */
+/** Owner 2026-10-23: same style as the Chief master board (━ bars around it, ——— under each section title). */
 const RULE = "━━━━━━━━━━━━━━━━━━━━";
 const SUB = "———————————";
 export const isNeedsYouBoard = (text: string): boolean => text.startsWith(BOARD_HEAD) || text.startsWith(`${RULE}\n${BOARD_HEAD}`);
@@ -108,21 +110,21 @@ export function openMenuMsgIds(file: string): Set<string> {
   return out;
 }
 
-/** Card needsyou-stale-answered (2026-11-26): a blocked receipt whose step is for FIRSTMATE/agents, or whose owner
- * answer is already recorded, is an agent step and never a Needs-you row. Same regex: kit/bin/fm_steps.py, dashboards. */
+/** Card needsyou-stale-answered (2026-11-26): a blocked receipt whose step is for Chief/agents, or whose owner
+ * answer is already recorded, is an agent step and never a Needs-you row. Same regex: kit/bin/mc_steps.py, dashboards. */
 export const AGENT_STEP = /🧾 Receipt blocked(?: \([^)\n]*\))?:\s*(?:Needs|For) (?:FIRSTMATE\b|Chief(?=\s*(?:[:.,;(\[]|to\b|$)|[^\S\n]*\n|\s+[-–—]\s|\s+review\b))(?![\s\S]*🧾 Receipt blocked)/i;
 
 /** The generated actions that only point at a menu or message ("Answer the open question menu (link)"): no step of their own. */
 export const MENU_ONLY_STEP = /^\s*(?:answer the (?:open question|decision|discord(?: [\w-]+)?) menu(?: (?:\(link\)|in (?:firstmate|chief)|for [\w-]+))?|read the linked message and reply(?: in discord)?)\s*\.?\s*$/i;
 /** Id of the question the bot asks for this step (src/ask/stepmenu.ts). */
-export const stepId = (it: Pick<FmItem, "id" | "action">): string => `step-${createHash("sha256").update(`${it.id}|${(it.action ?? "").trim()}`).digest("hex").slice(0, 10)}`;
+export const stepId = (it: Pick<McItem, "id" | "action">): string => `step-${createHash("sha256").update(`${it.id}|${(it.action ?? "").trim()}`).digest("hex").slice(0, 10)}`;
 
 /**
  * Card needsyou-catch-all-questions (owner 2026-12-23): the card names a step only the owner can do, and it is still
- * open, with or without a live menu. Same rule: kit/bin/fm_steps.py open_card_step. Trackers and sweeps never take such
+ * open, with or without a live menu. Same rule: kit/bin/mc_steps.py open_card_step. Trackers and sweeps never take such
  * a card out of its owner state.
  */
-export function openCardStep(it: FmItem): boolean {
+export function openCardStep(it: McItem): boolean {
   if (!hasOwnerAction(it) || MENU_ONLY_STEP.test(it.action ?? "") || AGENT_STEP.test(it.n ?? "")) return false;
   // A blocked card that waits on another open card is listed through that card (shownAsNeedsYouRow).
   if (it.s === "blocked" ? !!it.ext || [it.blockedBy ?? []].flat().some((b) => /^(ext|time):/i.test(String(b))) : it.s !== "waiting" && it.s !== "open") return false;
@@ -133,20 +135,20 @@ export function openCardStep(it: FmItem): boolean {
   return step === undefined && menu! > 0 && menu! < (it.cts ?? 0); // < 0: put off
 }
 
-/** The card names a step, and the only reason it is not open is that the owner did or answered it (published for fm_steps.py). */
-const stepIsDone = (it: FmItem): boolean => !openCardStep(it) && openCardStep({ ...it, id: "", q: "" });
+/** The card names a step, and the only reason it is not open is that the owner did or answered it (published for mc_steps.py). */
+const stepIsDone = (it: McItem): boolean => !openCardStep(it) && openCardStep({ ...it, id: "", q: "" });
 
 /** Step ids the owner finished through the message their card links. Remembered, so a later card note never reopens them. */
-export const finishedSteps = (items: FmItem[]): string[] => items.filter((it) => {
+export const finishedSteps = (items: McItem[]): string[] => items.filter((it) => {
   const at = steps().answered.get(msgId(it.q)) ?? -1, had = steps().answered.get(stepId(it));
   return at >= 0 && (had === undefined || Math.abs(had) < at) && stepIsDone(it);
 }).map(stepId);
 
 /** `until` in the future: not the owner's turn yet. */
-const beforeUntil = (it: FmItem, now: number): boolean => { const t = Date.parse(String(it.until ?? "")); return Number.isFinite(t) && t > now; };
+const beforeUntil = (it: McItem, now: number): boolean => { const t = Date.parse(String(it.until ?? "")); return Number.isFinite(t) && t > now; };
 
 /** The live message a card links: its q, else the question message of a worker's blocked receipt (src). */
-export function liveLink(it: FmItem): string | null {
+export function liveLink(it: McItem): string | null {
   if (liveQ(it.q)) return it.q!;
   // Card needsyou-no-dead-links (owner 2026-11-07): src counts only when a worker's blocked receipt set it (R11 mark) and
   // the card waits on no external/time; any other src may be an alert or progress post.
@@ -155,7 +157,7 @@ export function liveLink(it: FmItem): string | null {
 }
 
 /** Which group a card belongs to, or null when it does not need the owner. */
-export function needsYouGroup(it: FmItem, now = Date.now()): Group | null {
+export function needsYouGroup(it: McItem, now = Date.now()): Group | null {
   if (it.queued || (it.s !== "waiting" && it.s !== "open" && it.s !== "blocked")) return null;
   // Card blocked-question-surfacing (owner 2026-11-05): a blocked card that links the owner's open question needs no action.
   if (liveLink(it) && (it.s === "blocked" || hasOwnerAction(it))) return it.s;
@@ -207,7 +209,7 @@ export function actionBlock(title: string, steps: string[], link: string): strin
 }
 
 /** The row link: the live question message, else the dashboard card, else any message link the card has. */
-export function itemLink(it: FmItem, dash: string): string {
+export function itemLink(it: McItem, dash: string): string {
   return liveLink(it) ?? (dash ? `${dash}?item=${encodeURIComponent(it.id)}` : [it.q, it.src].find((u) => !!msgId(u)) ?? "");
 }
 
@@ -219,14 +221,14 @@ export function age(ms: number): string {
 }
 
 /**
- * Trading card: area "trading" or "Trading: …" (fm-spawn and the router map both to the trading stack), or stack
+ * Trading card: area "trading" or "Trading: …" (mc-spawn and the router map both to the trading stack), or stack
  * trading. Its title never goes to Discord (it can carry positions or account data).
  */
 export const isTradingCard = (it: { area?: string; stack?: string }): boolean =>
   it.stack === "trading" || /^trading\s*(?::|$)/.test((it.area ?? "").trim().toLowerCase());
-const isTrading = (it: FmItem) => isTradingCard(it);
+const isTrading = (it: McItem) => isTradingCard(it);
 
-function shortTitle(it: FmItem): string {
+function shortTitle(it: McItem): string {
   // Trading cards: subject, or the id when the title carries money, sizes or account data (owner 2026-10-30).
   if (isTrading(it)) return linkLabel(safeSubject(it.t, it.id)); // 💹 goes outside the link (owner 2026-10-23)
   return linkLabel(it.t ?? it.id);
@@ -264,7 +266,7 @@ export type AskSetLite = {
   createdAt: number;
   messageIds?: Record<string, string>;
   sourceId?: string;
-  /** Card fm-asks-never-in-firstmate: a FIRSTMATE menu moved to the questions channel; its request is here. */
+  /** Card fm-asks-never-in-firstmate: a Chief menu moved to the questions channel; its request is here. */
   relay?: { channelId: string; messageId?: string };
   answered?: boolean;
   answeredAt?: number;
@@ -272,6 +274,12 @@ export type AskSetLite = {
   answerVia?: string;
   responded?: Record<string, unknown>;
   card?: string;
+  /** See AskSet.answerCards: the card of each copied answer. */
+  answerCards?: Record<string, string>;
+  /** Card ask-menu-stands-for-cards: by question id, the other cards that wait on this menu (AskSet.standsFor). */
+  standsFor?: Record<string, string[]>;
+  /** Card ask-folded-card-moves-on-answer: menu message ids closed in favor of this set (AskSet.folded). */
+  folded?: string[];
   /** Card noreask-clarify: questions the owner asked back about (still open). */
   clarify?: Record<string, string>;
   /** The owner's input in progress: multi-select picks not yet confirmed, an "Other" note not yet sent. */
@@ -294,16 +302,19 @@ export type MenuRow = { key: string; label: string; link: string; createdAt: num
  * An open set S is superseded by a set A (open or closed, `all`) when all hold:
  * 1. S names a card, and S has no answer, response, asked-back question or input in progress (pending picks, notes);
  * 2. A names the same card, was posted in ANOTHER channel (the copy pattern of card ux-one-menu-per-card: stack thread
- *    or FIRSTMATE vs job channel; one job asks its different decisions in its own channel), has a real owner answer to
+ *    or Chief vs job channel; one job asks its different decisions in its own channel), has a real owner answer to
  *    every question (not cancelled, not asked back, no "later"/"not now", no bot auto-answer), and that answer came
  *    after S was posted;
  * 3. S and A ask the same decision (onemenu.ts sameDecision). Two different decisions of one card both stay: the
  *    owner answered vertex-merge-p1-6-payoff-lab mwn6uw1w6 and then, 4 min later, its other menu mwn5k2gp4;
  * 4. no card whose q links S waits on the owner now (waiting/open/blocked): that card shows S as its open question.
+ * Card ask-menu-stands-for-cards: S also stays when it stands for a card that A does not name (ask-repeat.ts coversStood).
+ * Card ask-folded-card-moves-on-answer: rule 4 also counts a link to a duplicate folded into S, and a card without a
+ * question link that S stands for and A does not name: the answer of A moves none of these cards.
  * A menu posted after the answer stays (a new question). Every doubt keeps the menu (a false close is the worst
  * outcome; review rounds 1-3 found the text rules alone too loose, so the channel rule is the structural guard). Pure.
  */
-export function supersededSets(open: AskSetLite[], all: AskSetLite[], items: FmItem[]): Set<string> {
+export function supersededSets(open: AskSetLite[], all: AskSetLite[], items: McItem[]): Set<string> {
   const out = new Set<string>();
   const hasAny = (r?: Record<string, unknown>) => Object.keys(r ?? {}).length > 0;
   const optionEntities = (t: string) => new Set([
@@ -320,7 +331,7 @@ export function supersededSets(open: AskSetLite[], all: AskSetLite[], items: FmI
   const answers = all.filter((a) => a.answered && !a.cancelled && a.answerVia !== "auto" && !hasAny(a.clarify) && Object.keys(a.answers ?? {}).length > 0 && a.questions.every((q) => (a.answers?.[q.id] ?? []).length > 0 && !isOpenAnswer(a.answers![q.id]!)));
   for (const s of open) {
     if (s.answered || Object.values(s.answers ?? {}).some((v) => v.length) || [s.responded, s.clarify, s.pending, s.notes].some(hasAny)) continue;
-    const mids = new Set(Object.values(s.messageIds ?? {}));
+    const mids = new Set([...Object.values(s.messageIds ?? {}), ...(s.folded ?? [])]);
     if (items.some((it) => ["waiting", "open", "blocked"].includes(it.s ?? "") && (mids.has(/\/(\d+)\/?$/.exec(it.q ?? "")?.[1] ?? "") || (it.s === "blocked" && mids.has(/\/(\d+)\/?$/.exec(it.src ?? "")?.[1] ?? ""))))) continue;
     // The owner's pick in A must match one of S's own options for every question. A typed "Other: …" answer or a pick
     // that S does not offer (or that swaps distinct identifiers like DKIM vs DMARC) keeps S open.
@@ -333,14 +344,17 @@ export function supersededSets(open: AskSetLite[], all: AskSetLite[], items: FmI
     // Card mq-links-uniform-and-stats-audit (owner 2026-12-09): same-channel refreshed/retry menus (including cardless
     // stack-channel turns like mxg7gcwn0 -> mxg8hdsb2) close once a strictly newer retry within 24 h is answered by the owner.
     const sameChannel = (a: AskSetLite) => Boolean(
-      a.channelId === s.channelId && !(s.card && a.card && s.card !== a.card)
+      a.channelId === s.channelId && !(s.card && a.questions.some((q) => (a.answerCards?.[q.id] ?? a.card ?? s.card) !== s.card))
       && a.createdAt > s.createdAt && a.createdAt - s.createdAt <= ONE_MENU_WINDOW_MS
       && (a.answeredAt ?? 0) > s.createdAt
       && s.questions.length === a.questions.length
       && s.questions.every((sq, i) => questionSimilarity(sq.question, a.questions[i]?.question ?? "") >= ONE_MENU_MIN_SIMILARITY)
       && sameDecision(s, a) && pickFits(a, SAME_DECISION_MIN_OPTIONS, true),
     );
-    if (answers.some((a) => a.setId !== s.setId && (crossChannel(a) || sameChannel(a)))) out.add(s.setId);
+    const stood = new Set(Object.values(s.standsFor ?? {}).flat());
+    const noLink = items.filter((it) => ["waiting", "open", "blocked"].includes(it.s ?? "") && !it.q && stood.has(it.id));
+    const covers = (a: AskSetLite) => noLink.every((it) => it.id === a.card) && s.questions.every((q, i) => coversStood(answerCard(a, a.questions[i]!.id), s, q.id));
+    if (answers.some((a) => a.setId !== s.setId && (crossChannel(a) || sameChannel(a)) && covers(a))) out.add(s.setId);
   }
   return out;
 }
@@ -349,7 +363,7 @@ export function supersededSets(open: AskSetLite[], all: AskSetLite[], items: FmI
 export const UNPOSTED_GRACE_MS = 2 * 60_000;
 
 /** Message ids shown through a card row, plus the ones the owner dismissed. */
-function shownIds(items: FmItem[], dismissed: Set<string>): Set<string> {
+function shownIds(items: McItem[], dismissed: Set<string>): Set<string> {
   const out = new Set<string>(dismissed);
   // Card open-question-needsyou (owner 2026-11-10): a menu hides behind a card only when that card itself is a
   // Needs-you row. A worker that sets its card back to running/partial must not take the open menu off the board.
@@ -367,7 +381,7 @@ export type MenuFindings = { answered: Set<string>; unreachable: Set<string> };
  * hide a question. Left out: menus a Needs-you card row links, menus the owner dismissed, and sets the owner answered
  * in another menu (`superseded`, reported in `found.answered`; the audit closes them).
  */
-export function openMenus(sets: AskSetLite[], items: FmItem[], chans: Map<string, ChanInfo>, guildId: string, dismissed: Set<string> = new Set(), now = Date.now(), superseded: Set<string> = new Set(), found?: MenuFindings): MenuRow[] {
+export function openMenus(sets: AskSetLite[], items: McItem[], chans: Map<string, ChanInfo>, guildId: string, dismissed: Set<string> = new Set(), now = Date.now(), superseded: Set<string> = new Set(), found?: MenuFindings): MenuRow[] {
   const linked = shownIds(items, dismissed);
   const rows: MenuRow[] = [];
   for (const s of [...sets].sort((a, b) => b.createdAt - a.createdAt)) {
@@ -457,7 +471,7 @@ export type MenuSource = { asksFile: string; chanInfo: (id: string) => Promise<C
 /** Channels already logged as unreadable (one line per channel per process; the boards poll every minute). */
 const skipLogged = new Set<string>();
 /** Open owner questions for `items` that no card row shows (both boards call this, owner 2026-10-24, card mq-needs-menus). */
-export async function loadOpenMenus(src: MenuSource, items: FmItem[], found?: MenuFindings, now = Date.now()): Promise<MenuRow[]> {
+export async function loadOpenMenus(src: MenuSource, items: McItem[], found?: MenuFindings, now = Date.now()): Promise<MenuRow[]> {
   const sets = readAskSets(src.asksFile);
   const chans = new Map<string, ChanInfo>();
   for (const id of new Set(sets.map((s) => s.channelId))) {
@@ -468,21 +482,26 @@ export async function loadOpenMenus(src: MenuSource, items: FmItem[], found?: Me
   let dismissed = new Set<string>();
   try { dismissed = new Set((JSON.parse(readFileSync(join(dirname(src.asksFile), "needsyou-dismissed.json"), "utf8")) as string[]).map(String)); } catch { /* none */ }
   // Card fm-ask-close-and-stale-host: an open set whose decision the owner answered in another menu of its card.
-  const superseded = supersededSets(sets, [...sets, ...readAskSets(src.asksFile, true)], items);
+  await nextTurn();
   const linked = shownIds(items, dismissed);
   const steps = ((await src.steps?.()) ?? []).filter((x) => !linked.has(x.id)).map((x): MenuRow => ({ key: `${x.kind}:${x.id}`, label: cleanLabel(x.label), link: x.link, createdAt: x.createdAt, kind: x.kind }));
-  return [...openMenus(sets, items, chans, src.guildId, dismissed, now, superseded, found), ...steps];
+  await nextTurn();
+  // Read again after the lookups: a menu answered meanwhile is no row, and a card folded into a menu keeps that menu
+  // open (standsFor). A set asked meanwhile, in a channel not looked up above, waits for the next refresh.
+  const fresh = readAskSets(src.asksFile);
+  const superseded = supersededSets(fresh, [...fresh, ...readAskSets(src.asksFile, true)], items);
+  return [...openMenus(fresh.filter((s) => chans.has(s.channelId)), items, chans, src.guildId, dismissed, now, superseded, found), ...steps];
 }
 
-/** Card needsyou-catch-all-questions: the one published list (dashboard, fm needs). Trading titles as on the board (shortTitle). */
+/** Card needsyou-catch-all-questions: the one published list (dashboard, mc needs). Trading titles as on the board (shortTitle). */
 export type PublishedRow = { key: string; kind: "menu" | "card" | OwnerStep["kind"]; label: string; link: string; createdAt: number; card?: string; group?: Group };
-export function publishedRows(items: FmItem[], menus: MenuRow[], dash: string): PublishedRow[] {
+export function publishedRows(items: McItem[], menus: MenuRow[], dash: string): PublishedRow[] {
   return needsYouEntries(items, menus).map((e): PublishedRow => e.kind === "menu"
     ? { key: e.menu.key, kind: e.menu.kind ?? "menu", label: e.menu.label, link: e.menu.link, createdAt: e.menu.createdAt, ...(e.menu.card ? { card: e.menu.card } : {}) }
     : { key: `card:${e.item.id}`, kind: "card", label: shortTitle(e.item), link: itemLink(e.item, dash), createdAt: e.item.cts ?? 0, card: e.item.id, group: e.group });
 }
 
-export type NeedsEntry = { kind: "menu"; menu: MenuRow } | { kind: "card"; group: Group; item: FmItem; unblocks: number };
+export type NeedsEntry = { kind: "menu"; menu: MenuRow } | { kind: "card"; group: Group; item: McItem; unblocks: number };
 
 /**
  * Owner 2026-10-24 (card mq-needs-menus): THE list of what needs the owner. The 🔔 Needs-you board and the 📋 Master
@@ -493,27 +512,28 @@ export type NeedsEntry = { kind: "menu"; menu: MenuRow } | { kind: "card"; group
 /**
  * Card needsyou-chained-blocked-menu: true when needsYouEntries lists the card as a row. Chained blocked cards (in
  * blockedTracks) are listed only through their root, so they do not hide their own menus. openMenus and
- * needsYouEntries share this so they cannot drift. blockedTracks/ownerRoots run once per call.
+ * needsYouEntries share this so they cannot drift. `tracks` = blockedTracks(items), when the caller has them.
  */
-export function shownAsNeedsYouRow(items: FmItem[]): (it: FmItem) => boolean {
-  const tracked = new Set(blockedTracks(items).map((t) => t.item.id));
-  const roots = new Set(ownerRoots(items).map((r) => r.root.id));
+export function shownAsNeedsYouRow(items: McItem[], tracks = blockedTracks(items)): (it: McItem) => boolean {
+  const tracked = new Set(tracks.map((t) => t.item.id));
+  const roots = new Set(ownerRoots(items, tracks).map((r) => r.root.id));
   return (it) => {
     const g = needsYouGroup(it);
     return !!g && (g !== "blocked" || !tracked.has(it.id) || roots.has(it.id));
   };
 }
 
-export function needsYouEntries(items: FmItem[], menus: MenuRow[]): NeedsEntry[] {
+export function needsYouEntries(items: McItem[], menus: MenuRow[]): NeedsEntry[] {
   const out: NeedsEntry[] = menus.map((menu) => ({ kind: "menu", menu }));
   const picked = items.filter((it) => needsYouGroup(it));
   // Owner 2026-10-23 (blocker-tracks): a card blocked by another card counts as "on you" only when its chain ends
   // at an owner question; the row links that ROOT question and says how many cards it unblocks.
-  const roots = new Map(ownerRoots(items).map((r) => [r.root.id, r.unblocks.length]));
+  const tracks = blockedTracks(items);
+  const roots = new Map(ownerRoots(items, tracks).map((r) => [r.root.id, r.unblocks.length]));
   for (const g of GROUPS) {
     let rows = picked.filter((it) => needsYouGroup(it) === g.key && (g.key === "blocked" || !roots.has(it.id))); // roots list once, under Blocked
     if (g.key === "blocked") {
-      const shown = shownAsNeedsYouRow(items);
+      const shown = shownAsNeedsYouRow(items, tracks);
       rows = rows.filter(shown); // chained cards are listed by their root
       for (const id of roots.keys()) { const r = items.find((i) => i.id === id); if (r && !rows.includes(r) && needsYouGroup(r)) rows.push(r); } // no live owner link, no row
     }
@@ -542,7 +562,7 @@ export function shortStep(action: string): string {
 }
 
 /** One card as an action block (owner 2026-10-25). Trading cards: no title or steps on Discord, link only. */
-export function needsYouRow(it: FmItem, emoji: string, now: number, dash: string): string {
+export function needsYouRow(it: McItem, emoji: string, now: number, dash: string): string {
   const link = itemLink(it, dash);
   const when = it.cts ? ` · ${age(now - it.cts)}` : "";
   const title = `${isTrading(it) ? "💹 " : ""}${shortTitle(it)}${when}`;
@@ -552,7 +572,7 @@ export function needsYouRow(it: FmItem, emoji: string, now: number, dash: string
 }
 
 /** Board text (≤ 2000 chars): grouped rows, oldest first in each group; empty state when nothing waits. */
-export function renderNeedsYou(items: FmItem[], now: number, dash: string, limit = 1900, menus: MenuRow[] = [], notice = ""): string {
+export function renderNeedsYou(items: McItem[], now: number, dash: string, limit = 1900, menus: MenuRow[] = [], notice = ""): string {
   // Board notice (owner alert pause, src/alertpause.ts) is part of the head, so it is never cut.
   // Owner 2026-11-14 (short ages): reposted only when rows change, so the post's clock time, not "7 minutes ago".
   const head = `${RULE}\n${BOARD_HEAD} · updated <t:${Math.floor(now / 1000)}:t>${notice ? `\n${notice}` : ""}`;
@@ -606,14 +626,14 @@ export function renderNeedsYou(items: FmItem[], now: number, dash: string, limit
 }
 
 /** Cards that newly need the owner since `prev` (id → group). One alert per card per state change. */
-export function newlyNeeding(items: FmItem[], prev: Record<string, string>): FmItem[] {
+export function newlyNeeding(items: McItem[], prev: Record<string, string>): McItem[] {
   return items.filter((it) => {
     const g = needsYouGroup(it);
     return g !== null && prev[it.id] !== g && (g === "waiting" || g === "open");
   });
 }
 
-export function snapshot(items: FmItem[]): Record<string, string> {
+export function snapshot(items: McItem[]): Record<string, string> {
   const out: Record<string, string> = {};
   for (const it of items) {
     const g = needsYouGroup(it);
@@ -622,10 +642,10 @@ export function snapshot(items: FmItem[]): Record<string, string> {
   return out;
 }
 
-export function readItems(file: string): FmItem[] | null {
+export function readItems(file: string): McItem[] | null {
   try {
     const d = JSON.parse(readFileSync(file, "utf8")) as { items?: unknown };
-    return Array.isArray(d.items) ? (d.items as FmItem[]).filter((x) => x && typeof x.id === "string") : null;
+    return Array.isArray(d.items) ? (d.items as McItem[]).filter((x) => x && typeof x.id === "string") : null;
   } catch {
     return null; // mid-write or missing: keep the last board
   }
@@ -648,7 +668,7 @@ export type NeedsYouOpts = {
   botId: () => string | undefined;
   itemsFile: string;
   stateFile: string;
-  /** Dashboard copy of the live owner-step ids (FM_DIR/needsteps.json; card needs-you-state-e2e). */
+  /** Dashboard copy of the live owner-step ids (MC_DIR/needsteps.json; card needs-you-state-e2e). */
   stepsCopy?: string;
   dash: string;
   log: (s: string) => void;
@@ -662,7 +682,7 @@ export type NeedsYouOpts = {
   /** Card needsyou-catch-all-questions: post these sets again (channel gone, message deleted, send failed). */
   repost?: (setIds: string[]) => Promise<void>;
   /** Card needsyou-catch-all-questions: post a menu for card steps that have no live menu. */
-  postSteps?: (cards: FmItem[]) => Promise<void>;
+  postSteps?: (cards: McItem[]) => Promise<void>;
   /** Step ids the owner finished (remember them). */
   finished?: (stepIds: string[]) => void;
   /** Live owner steps that are no menu. */
@@ -674,7 +694,7 @@ export type NeedsYouOpts = {
   notice?: () => string;
   /** True while owner alerts are paused: the 🔔 alert lines are not sent (the board still lists the cards). */
   paused?: () => boolean;
-  /** Owner 2026-10-27: no board, only the 🔔 ping lines (they post in FIRSTMATE; #needs-you was removed). */
+  /** Owner 2026-10-27: no board, only the 🔔 ping lines (they post in Chief; #needs-you was removed). */
   alertsOnly?: boolean;
 };
 
@@ -685,24 +705,24 @@ export type NeedsYouOpts = {
  */
 export const ALERT_TTL_MS = 30 * 60_000;
 export type AlertRec = { id: string; card: string; group: string; at: number };
-export function seenAlerts(alerts: AlertRec[], items: FmItem[], now: number, ownerSeenAt: number): AlertRec[] {
+export function seenAlerts(alerts: AlertRec[], items: McItem[], now: number, ownerSeenAt: number): AlertRec[] {
   const group = new Map(items.map((i) => [i.id, needsYouGroup(i)]));
   return alerts.filter((a) => now - a.at >= ALERT_TTL_MS || ownerSeenAt > a.at || group.get(a.card) !== a.group);
 }
 export const isAlert = (text: string): boolean => text.startsWith("🔔 ");
 
-/** Card fm-mark-answered-pointers (owner 2026-12-03): keep unresolved FIRSTMATE alerts up to 30 days (capped). */
+/** Card fm-mark-answered-pointers (owner 2026-12-03): keep unresolved Chief alerts up to 30 days (capped). */
 export const ALERT_KEEP_MS = 30 * 24 * 3600_000;
 export const ALERT_MAX_RECORDS = 500;
 
 /** Alerts whose card has actually left its alerted Needs-you group (or is gone). Ignores TTL and owner activity. Pure. */
-export function resolvedAlerts(alerts: AlertRec[], items: FmItem[]): AlertRec[] {
+export function resolvedAlerts(alerts: AlertRec[], items: McItem[]): AlertRec[] {
   const group = new Map(items.map((i) => [i.id, needsYouGroup(i)]));
   return alerts.filter((a) => group.get(a.card) !== a.group);
 }
 
 /**
- * Card fm-mark-answered-pointers: edit a FIRSTMATE `🔔 Needs you:` / `🔔 New question:` alert in place to show it is
+ * Card fm-mark-answered-pointers: edit a Chief `🔔 Needs you:` / `🔔 New question:` alert in place to show it is
  * answered/resolved, removing the `👉` pending action lines and preserving links. Idempotent. Pure.
  */
 export function formatResolvedAlert(content: string, kind?: "answered" | "resolved"): string | null {
@@ -727,7 +747,7 @@ function isGoneDiscordError(e: unknown): boolean {
   return e.code === 10003 || e.code === 10008 || e.code === 50001 || e.code === 50013 || e.code === 404;
 }
 
-function alertMatchesActiveItem(content: string, activeItems: FmItem[], dash: string): boolean {
+function alertMatchesActiveItem(content: string, activeItems: McItem[], dash: string): boolean {
   const urls = [...content.matchAll(/https?:\/\/[^\s)>]+/g)].map((m) => m[0]!);
   const head = (content.split("\n")[0] ?? "").replace(/^🔔\s+(?:New question|Needs you):\s*/, "").replace(/\s*·\s*\S+\s*$/, "").replace(/^💹\s*/, "").trim();
   for (const it of activeItems) {
@@ -817,30 +837,37 @@ export class NeedsYouBoard {
    * Runs during an alert pause too (menus are silent; only the 🔔 lines wait). An empty card list (reset, half-written
    * file) proves nothing: nothing is closed or posted then.
    */
-  private async audit(items: FmItem[], now: number): Promise<void> {
+  private async audit(items: McItem[], now: number): Promise<void> {
     if (!this.o.asksFile || !this.o.chanInfo) return this.publish(items, [], now);
     const src: MenuSource = { asksFile: this.o.asksFile, chanInfo: this.o.chanInfo, guildId: this.o.guildId ?? "", steps: this.o.steps };
     const found: MenuFindings = { answered: new Set(), unreachable: new Set() };
     let menus = await loadOpenMenus(src, items, found, now);
+    // In the turn of that decision: a card folded into one of these menus later must find it closed, or keep it open.
+    const closing = items.length ? [...found.answered].slice(-20) : [];
+    const closed = closing.length && this.o.closeMenus ? this.o.closeMenus(closing).catch((e: Error) => (this.o.log(`needs-you close answered: ${e.message}`), [] as string[])) : [];
+    await nextTurn();
     this.publish(items, menus, now); // first, so a slow Discord post never delays the list
     if (!items.length) return;
+    await nextTurn();
     this.o.finished?.(finishedSteps(items));
-    const closing = [...found.answered].slice(-20);
-    const closed = closing.length && this.o.closeMenus ? await this.o.closeMenus(closing).catch((e: Error) => (this.o.log(`needs-you close answered: ${e.message}`), [] as string[])) : [];
-    if (closed.length) this.o.log(`needs-you: closed ${closed.length} menu set(s) answered elsewhere: ${closed.join(", ")}`);
+    const closedIds = await closed;
+    if (closedIds.length) this.o.log(`needs-you: closed ${closedIds.length} menu set(s) answered elsewhere: ${closedIds.join(", ")}`);
     if (found.unreachable.size) await this.o.repost?.([...found.unreachable]).catch((e: Error) => this.o.log(`needs-you repost: ${e.message}`));
+    await nextTurn();
     const shown = shownAsNeedsYouRow(items);
     const steps = items.filter((it) => shown(it) && !liveLink(it));
     await this.o.postSteps?.(steps).catch((e: Error) => this.o.log(`needs-you step menus: ${e.message}`));
-    if (!closed.length && !found.unreachable.size && !steps.length) return;
+    if (!closedIds.length && !found.unreachable.size && !steps.length) return;
     invalidateOwnerStepCache();
+    await nextTurn();
     const after = readItems(this.o.itemsFile) ?? items;
     menus = await loadOpenMenus(src, after, undefined, now);
+    await nextTurn();
     this.publish(after, menus, (this.o.now ?? Date.now)());
   }
 
-  /** needs-you-steps.json (kit/bin/fm_steps.py) and needsteps.json (dashboard): live step ids and the full list. */
-  private publish(items: FmItem[], menus: MenuRow[], at: number): void {
+  /** needs-you-steps.json (kit/bin/mc_steps.py) and needsteps.json (dashboard): live step ids and the full list. */
+  private publish(items: McItem[], menus: MenuRow[], at: number): void {
     if (!ownerSteps) return;
     const body = JSON.stringify({ at, ids: [...ownerSteps()], done: items.filter(stepIsDone).map((it) => it.id), rows: publishedRows(items, menus, this.o.dash) });
     for (const file of [join(dirname(this.o.stateFile), "needs-you-steps.json"), this.o.stepsCopy]) {
@@ -853,10 +880,12 @@ export class NeedsYouBoard {
   }
 
   async refresh(force = false): Promise<void> {
+    await nextTurn(); // each step below runs in its own turn, so a button tap never waits for the whole refresh
     const items = readItems(this.o.itemsFile);
     if (!items) return;
     const ch = await this.o.getChannel();
     if (!ch) return;
+    await nextTurn();
     const now = (this.o.now ?? Date.now)();
     const newAlerts: AlertRec[] = [];
     if (this.o.alerts !== false) {
@@ -878,7 +907,7 @@ export class NeedsYouBoard {
     }
     await this.audit(items, now).catch((e: Error) => this.o.log(`needs-you audit: ${e.message}`));
     if (this.o.alertsOnly) {
-      // Card fm-mark-answered-pointers (owner 2026-12-03): never delete FIRSTMATE alerts and never mark them resolved
+      // Card fm-mark-answered-pointers (owner 2026-12-03): never delete Chief alerts and never mark them resolved
       // on TTL or unrelated owner messages. Edit resolved alerts in place by exact message ID.
       const alerts = this.loadAlerts();
       const resolved = resolvedAlerts(alerts, items);
@@ -922,7 +951,7 @@ export class NeedsYouBoard {
         });
         if (ok) this.o.log(`needs-you: marked alert ${a.id} (${a.card}) as ${kind}`);
       }
-      // Also update any untracked recent 🔔 alerts in FIRSTMATE whose card is no longer in Needs-you.
+      // Also update any untracked recent 🔔 alerts in Chief whose card is no longer in Needs-you.
       if (items.length > 0) {
         const me = this.o.botId();
         const tracked = new Set(alerts.map((a) => a.id));
@@ -976,7 +1005,7 @@ export class NeedsYouBoard {
     if (keep.length || existsSync(this.alertsFile)) writeFileSync(this.alertsFile, JSON.stringify(keep));
   }
 
-  /** Card fm-mark-answered-pointers: scan recent FIRSTMATE 🔔 alerts and edit resolved ones in place (never deletes). */
+  /** Card fm-mark-answered-pointers: scan recent Chief 🔔 alerts and edit resolved ones in place (never deletes). */
   async sweepResolvedAlerts(apply: boolean, limit = 100): Promise<{ scanned: number; stale: number; edited: number }> {
     const out = { scanned: 0, stale: 0, edited: 0 };
     if (!this.o.alertsOnly) return out;

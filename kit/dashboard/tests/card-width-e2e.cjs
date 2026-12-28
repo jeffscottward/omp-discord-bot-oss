@@ -20,7 +20,7 @@ const ok = (name, cond, info) => results.push({name, pass: !!cond, info});
     extra = {"running.json": run};
   }
   const tg = await lib.target(extra);
-  const b = await puppeteer.launch({executablePath: lib.chrome(), headless: "new", userDataDir: lib.runTmp("fm-cw-") + "/prof", args: ["--no-first-run", "--no-default-browser-check"]});
+  const b = await puppeteer.launch({executablePath: lib.chrome(), headless: "new", userDataDir: lib.runTmp("mc-cw-") + "/prof", args: ["--no-first-run", "--no-default-browser-check"]});
   const p = await b.newPage();
   await p.emulateMediaFeatures([{name: "prefers-color-scheme", value: "dark"}]);
   const errs = []; p.on("pageerror", e => errs.push(String(e)));

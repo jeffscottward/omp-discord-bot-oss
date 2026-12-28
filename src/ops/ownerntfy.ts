@@ -4,7 +4,7 @@
  *
  * Dedupe: one push per key (`ask:<setId>`, `approval:<id>`, `secret:<id>`). Sent keys are kept in
  * ~/.local/state/omp-notify/needs-you-sent.json, so a restart never repeats a push. Keys older
- * than 30 days are pruned. Cards (waiting/open) are pushed by fm (`fm-needs-ntfy`), keyed `card:`.
+ * than 30 days are pruned. Cards (waiting/open) are pushed by mc (`mc-needs-ntfy`), keyed `card:`.
  */
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -142,7 +142,7 @@ const LINK_HARMLESS_VALUE_RE = /^(?:true|false|\d{0,3})$/i;
 const LINK_SECRET_TEXT_RE =
   /\/(?:secret-drop|(?:firstmate|chief)\/setup)\/[\w-]{6,}(?![\w.-])|\/api(?:\/v\d+)?\/webhooks\/\d+\/|^hooks\.slack\.com\/services\/|(?<![\w-])(?:sk|rk|pk)[-_](?:[a-z]+-){0,2}\w{16}|:\/\/[^\s/?#]*@/i;
 /** Core rules that also match harmless text in a link: account- and ID-like numbers, and names that `isCredentialLink` reads itself. */
-const LINK_SOFT_RULES = new Set(["ibkr-account", "ssn", "ssn-labeled", "id-document", "kv-secret", "http-header", "http-auth-scheme", "api-key", "secret-drop-url", "firstmate-setup-url"]);
+const LINK_SOFT_RULES = new Set(["ibkr-account", "ssn", "ssn-labeled", "id-document", "kv-secret", "http-header", "http-auth-scheme", "api-key", "secret-drop-url", "chief-setup-url"]);
 
 /**
  * A link that must not be posted. Stricter than `isCredentialUrl`, which hides a URL in running text: here a wrong match
@@ -468,7 +468,7 @@ export function ownerNtfy(key: string, kind: OwnerKind, summary: string, action:
   if (process.env.NODE_ENV === "test" && (!deps.run || !deps.file)) return false;
   try {
     if (!claimKey(key, deps.file)) return false;
-    // fm-needs-ntfy skips a card whose q is a message the bot already pushed (one push per item).
+    // mc-needs-ntfy skips a card whose q is a message the bot already pushed (one push per item).
     if (action) claimKey(`url:${action}`, deps.file);
     const workspace = deps.workspace ?? "Chief";
     const tab = deps.tab ?? DEFAULT_TABS[kind];

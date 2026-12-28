@@ -16,13 +16,13 @@ import { channelMention } from "../format/mention.ts";
 import { validateOutboundUrl, type BrokenLink } from "../format/linkvalidate.ts";
 import { cleanAction, cleanSummary, isCredentialLink, redactSecrets, redactSecretsPass, truncateAtWord } from "../ops/ownerntfy.ts";
 import { cardJobTokens } from "./jobstart.ts";
-import type { FmCardAnswer } from "./masterqueue-types.ts";
+import type { McCardAnswer } from "./masterqueue-types.ts";
 export const FINISHED_JOBS_CHANNEL_NAME = "✅-finished-jobs";
 
 const MAX_DISCORD_LEN = 1950;
 const MAX_LINKS = 5;
 const MAX_MENTIONED_CHANNELS = 3;
-const DEFAULT_DASHBOARD_URL = "https://omarchy-rig.example-tailnet.ts.net/reports/firstmate/";
+const DEFAULT_DASHBOARD_URL = "https://omarchy-rig.example-tailnet.ts.net/reports/chief/";
 
 export interface FinishedJobsChannelDeps {
   getChannelId: () => string;
@@ -91,7 +91,7 @@ export interface FinishedJobCardLike {
   src?: string;
   channel?: string;
   job?: string | string[];
-  answers?: FmCardAnswer[];
+  answers?: McCardAnswer[];
 }
 
 export interface FormatFinishedJobOpts {

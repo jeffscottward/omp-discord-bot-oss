@@ -4,15 +4,15 @@ import { hasMarkdownReportLink } from "../../src/board/dashlink.ts";
 import { AGENT_STEP, MENU_ONLY_STEP } from "../../src/board/needsyou.ts";
 import { PROTECTED } from "../../src/channels/cleanup.ts";
 import { sweepKind } from "../../src/channels/declutter.ts";
-import { isFirstmateTab } from "../../src/channels/firstmate.ts";
-import { FIRSTMATE_SESSION } from "../../src/config.ts";
+import { isChiefTab } from "../../src/channels/chief.ts";
+import { CHIEF_SESSION } from "../../src/config.ts";
 import { isChiefName, isMainChannelName, stackKey } from "../../src/core/chief.ts";
 import { redactString } from "../../src/core/redact.ts";
 import { splitPasteBlocks } from "../../src/format/blocks.ts";
 import { validateLocalReportUrl } from "../../src/format/linkvalidate.ts";
 import { channelTitle, sideSessionKey } from "../../src/mirror/mirror-parsers.ts";
-import { firstmateTabs } from "../../src/ops/pauseall.ts";
-import { firstmateNoWorkPreamble, forcedStack, stackPreamble } from "../../src/router/router.ts";
+import { chiefTabs } from "../../src/ops/pauseall.ts";
+import { chiefNoWorkPreamble, forcedStack, stackPreamble } from "../../src/router/router.ts";
 import { paneStack, stackCategoryName } from "../../src/router/stackcats.ts";
 
 describe("chief and firstmate are the same name", () => {
@@ -22,32 +22,32 @@ describe("chief and firstmate are the same name", () => {
   });
 
   test("the pane send accepts the tabs CHIEF and FIRSTMATE only", () => {
-    const tab = (label: string) => isFirstmateTab(JSON.stringify({ result: { tab: { label } } }));
-    expect([tab("CHIEF"), tab("FIRSTMATE"), tab("chief-rename"), tab("🧹 FIRSTMATE sweep"), isFirstmateTab("no json")]).toEqual([true, true, false, false, false]);
-    expect([...firstmateTabs([{ tab_id: "t1", label: "CHIEF" }, { tab_id: "t2", label: "job" }] as never)]).toEqual(["t1"]);
-    expect(sideSessionKey({ machine: "rig", tab: "CHIEF", channelId: "1" } as never, null)).toBe(FIRSTMATE_SESSION.key);
-    expect(paneStack({ paneId: "p", tab: "CHIEF", name: "rig-github-chief" }, [], [{ name: "firstmate", cwd: "~" }, { name: "kb", cwd: "~/kb" }] as never)).toBe("firstmate");
+    const tab = (label: string) => isChiefTab(JSON.stringify({ result: { tab: { label } } }));
+    expect([tab("CHIEF"), tab("FIRSTMATE"), tab("chief-rename"), tab("🧹 FIRSTMATE sweep"), isChiefTab("no json")]).toEqual([true, true, false, false, false]);
+    expect([...chiefTabs([{ tab_id: "t1", label: "CHIEF" }, { tab_id: "t2", label: "job" }] as never)]).toEqual(["t1"]);
+    expect(sideSessionKey({ machine: "rig", tab: "CHIEF", channelId: "1" } as never, null)).toBe(CHIEF_SESSION.key);
+    expect(paneStack({ paneId: "p", tab: "CHIEF", name: "rig-github-chief" }, [], [{ name: "chief", cwd: "~" }, { name: "kb", cwd: "~/kb" }] as never)).toBe("chief");
   });
 
   test("names of the main channel", () => {
     for (const n of ["firstmate", "chief", "Chief", "#chief", "👷‍♂️-chief", "#👷‍♂️-firstmate", "rig-github-firstmate", "rig-github-chief"]) expect([n, isMainChannelName(n)]).toEqual([n, true]);
     for (const n of ["chief-names", "rig-github-chief-names", "mischief", "dev", ""]) expect([n, isMainChannelName(n)]).toEqual([n, false]);
     expect([isChiefName(" Chief "), isChiefName("Chief risk officer"), isChiefName(null)]).toEqual([true, false, false]);
-    const stacks = [{ name: "firstmate" }, { name: "kb" }] as never;
-    expect([forcedStack("@chief hi", stacks)?.stack, forcedStack("stack: firstmate hi", stacks)?.stack, forcedStack("@chiefs hi", stacks)]).toEqual(["firstmate", "firstmate", null]);
-    expect([stackKey("chief"), stackKey("vertex")]).toEqual(["firstmate", "vertex"]);
+    const stacks = [{ name: "chief" }, { name: "kb" }] as never;
+    expect([forcedStack("@chief hi", stacks)?.stack, forcedStack("stack: firstmate hi", stacks)?.stack, forcedStack("@chiefs hi", stacks)]).toEqual(["chief", "chief", null]);
+    expect([stackKey("firstmate"), stackKey("chief"), stackKey("vertex")]).toEqual(["chief", "chief", "vertex"]);
   });
 
   test("shown names: channel emoji and category", () => {
     expect(channelTitle("rig-github-chief", "rig", "chief")).toBe("👷‍♂️-chief");
     for (const n of ["firstmate-sweep", "chief-sweep"]) expect(channelTitle(`rig-github-${n}`, "rig", n)).toBe(`👷‍♂️-${n}`);
     expect(channelTitle("rig-github-chief-names", "rig", "chief-names")).toBe("🤖-chief-names");
-    expect([stackCategoryName({ emoji: "👷", name: "firstmate" }, 0), stackCategoryName({ emoji: "👷", name: "firstmate" }, 1)]).toEqual(["👷 chief", "👷 chief 2"]);
+    expect([stackCategoryName({ emoji: "👷", name: "chief" }, 0), stackCategoryName({ emoji: "👷", name: "chief" }, 1)]).toEqual(["👷 chief", "👷 chief 2"]);
   });
 
   test("prompts of routed messages say Chief, never FIRSTMATE", () => {
     const def = { name: "kb", title: "KB", emoji: "📚", description: "", cwd: "~" } as never;
-    const p = stackPreamble(def, { stack: "kb", by: "rules", confidence: 1, detail: "x" } as never, "https://discord.com/x", "/tmp/kb.md") + firstmateNoWorkPreamble();
+    const p = stackPreamble(def, { stack: "kb", by: "rules", confidence: 1, detail: "x" } as never, "https://discord.com/x", "/tmp/kb.md") + chiefNoWorkPreamble();
     expect(p).toContain("[Chief router]");
     expect(p).toContain("Report up to Chief");
     expect(p).not.toContain("FIRSTMATE");

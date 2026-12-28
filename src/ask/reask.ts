@@ -104,7 +104,7 @@ export function topicWords(question: string, options: string[] = [], description
   return out;
 }
 
-/** FIRSTMATE card ids named in the text: kebab-case words with 2+ parts (e.g. "ci-speed-audit"). */
+/** Chief card ids named in the text: kebab-case words with 2+ parts (e.g. "ci-speed-audit"). */
 export function cardIds(text: string): Set<string> {
   return new Set((text.toLowerCase().match(/\b[a-z][a-z0-9]*(?:-[a-z0-9]+)+\b/g) ?? []).filter((x) => /[a-z]{3}/.test(x)));
 }
@@ -147,7 +147,7 @@ export function isClarification(text: string): boolean {
   return /\?\s*$/.test(t) || /^(?:what|which|why|how|who|where|when|wait what)\b/i.test(t);
 }
 
-// Owner 2026-10-31 (FIRSTMATE live case, msg 1450000000339738624): a reply that puts the question off ("Remind me
+// Owner 2026-10-31 (Chief live case, msg 1450000000339738624): a reply that puts the question off ("Remind me
 // to test this later after an idle restart", "not now", "ask me again Monday") is a deferral, not an answer. The
 // voice-call test menu was stopped 3 times by its own deferral. A deferral leaves the question open like asking back.
 const DEFER =
@@ -256,7 +256,7 @@ export const gateText = (q: string) => q.replace(/\s+/g, " ").trim();
 type Asked = { question: string; card?: string };
 
 /**
- * Card reask-card-gate-cross-card (2026-12-27): fm-autoclear posts its menus without a /post card, so the ids of two
+ * Card reask-card-gate-cross-card (2026-12-27): mc-autoclear posts its menus without a /post card, so the ids of two
  * cards are only in the leading "[card-id]". The approval of boat-antigravity-accounts-unknown-model was written on
  * gr-lead-files-migration-0024 (a production database), because the fixed owner-gate text can reach the score alone.
  * True when the earlier answer `e` belongs to another decision than `q`:
@@ -356,7 +356,7 @@ function stepMarkers(text: string): Set<string> {
   return new Set([...text.toLowerCase().matchAll(/\b(stage|step|phase|gate|section|round|part)[\s-]*(\d+(?:\.\d+)*[a-z]?)\b/g)].map((m) => `${m[1]} ${m[2]}`));
 }
 
-/** The earlier answer as text for the asking session and the FIRSTMATE line. */
+/** The earlier answer as text for the asking session and the Chief line. */
 export function answerLabel(e: Pick<AnsweredQuestion, "answer">): string {
   return e.answer.length ? e.answer.join(", ") : "answered by reply (see the menu)";
 }

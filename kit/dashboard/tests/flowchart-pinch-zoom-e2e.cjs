@@ -1,8 +1,8 @@
-// Headless dark-mode Chrome E2E test for FIRSTMATE dashboard interactive pinch-and-zoom vs plain report images:
+// Headless dark-mode Chrome E2E test for Chief dashboard interactive pinch-and-zoom vs plain report images:
 //   1. Map dependency flowchart (?tab=map): two-finger pinch, pan, wheel, toolbar, double-click reset, card click preserved
 //   2. XState Statecharts (?tab=machines&botApi=1): two-finger pinch, pan, wheel, toolbar, double-click reset, node click preserved
 //   3. In-page viewer modal (#v/#vb):
-//      - Plain responsive images (NO .fm-pz-* wrapper/toolbar): standalone PNG/SVG, tall vertical PNG scroll,
+//      - Plain responsive images (NO .mc-pz-* wrapper/toolbar): standalone PNG/SVG, tall vertical PNG scroll,
 //        Markdown inline images (XSS-safe), HTML infographic report (1600x900 PNG + static SVG + class rule),
 //        and legacy heuristic-matching HTML report
 //      - Interactive charts STILL pinch-zoomable: self-bound chartrender.ts ([data-pz-bound="1"]) and Archify Code Map
@@ -154,23 +154,23 @@ function startStubServer() {
   const server = http.createServer((req, res) => {
     const u = new URL(req.url, "http://127.0.0.1");
     const p = u.pathname;
-    if (p === "/api/bot/statecharts" || p === "/reports/firstmate/api/bot/statecharts") {
+    if (p === "/api/bot/statecharts" || p === "/reports/chief/api/bot/statecharts") {
       res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
       res.end(JSON.stringify(STATECHARTS_DATA));
       return;
     }
-    if (p === "/reports/firstmate/reports.json") {
+    if (p === "/reports/chief/reports.json") {
       res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
       res.end(JSON.stringify({
         reports: [
-          { path: "firstmate/mock-flow.svg", title: "Mock SVG Flow", group: "firstmate", kind: "svg", mtime: new Date().toISOString() },
+          { path: "chief/mock-flow.svg", title: "Mock SVG Flow", group: "chief", kind: "svg", mtime: new Date().toISOString() },
           { path: "tables/mock-flow/index.html", title: "Flow chart", group: "tables", kind: "html", mtime: new Date().toISOString() },
           { path: "code-maps/omp-discord-bot/overview.html", title: "Mock Code Map", group: "code-maps", kind: "html", mtime: new Date().toISOString() },
         ],
       }));
       return;
     }
-    if (p === "/reports/firstmate/mock-doc.md") {
+    if (p === "/reports/chief/mock-doc.md") {
       res.writeHead(200, { "Content-Type": "text/markdown; charset=utf-8" });
       res.end([
         "# Flow Doc",
@@ -188,12 +188,12 @@ function startStubServer() {
       ].join("\n"));
       return;
     }
-    if (p.startsWith("/reports/firstmate/xss-probe/")) {
+    if (p.startsWith("/reports/chief/xss-probe/")) {
       res.writeHead(200, { "Content-Type": "image/png" });
       res.end(TINY_PNG);
       return;
     }
-    if (p === "/reports/firstmate/mock-flow.svg") {
+    if (p === "/reports/chief/mock-flow.svg") {
       res.writeHead(200, { "Content-Type": "image/svg+xml" });
       res.end(SAMPLE_SVG);
       return;
@@ -208,12 +208,12 @@ function startStubServer() {
       res.end(TINY_PNG);
       return;
     }
-    if (p === "/reports/firstmate/comparison-chart.png" || p === "/reports/vertex-quantpad-live-vs-quantdata-ibkr/comparison-chart.png") {
+    if (p === "/reports/chief/comparison-chart.png" || p === "/reports/vertex-quantpad-live-vs-quantdata-ibkr/comparison-chart.png") {
       res.writeHead(200, { "Content-Type": "image/png" });
       res.end(WIDE_CHART_PNG);
       return;
     }
-    if (p === "/reports/firstmate/tall-infographic.png") {
+    if (p === "/reports/chief/tall-infographic.png") {
       res.writeHead(200, { "Content-Type": "image/png" });
       res.end(TALL_INFOGRAPHIC_PNG);
       return;
@@ -238,7 +238,7 @@ function startStubServer() {
       res.end(ARCHIFY_MOCK_HTML);
       return;
     }
-    let rel = p.replace(/^\/reports\/firstmate\/?/, "").replace(/^\/firstmate\/?/, "").replace(/^\/+/, "");
+    let rel = p.replace(/^\/reports\/chief\/?/, "").replace(/^\/chief\/?/, "").replace(/^\/+/, "");
     if (!rel) rel = "index.html";
     const webFile = path.join(lib.WEB, rel);
     const fixFile = path.join(lib.FIX, rel);
@@ -253,7 +253,7 @@ function startStubServer() {
     server.listen(0, "127.0.0.1", () => {
       const port = server.address().port;
       resolve({
-        base: `http://127.0.0.1:${port}/reports/firstmate/`,
+        base: `http://127.0.0.1:${port}/reports/chief/`,
         stop: () => new Promise((r) => server.close(r)),
       });
     });
@@ -420,7 +420,7 @@ async function runViewport(browser, base, vp) {
   ok(`[${tag}] statecharts node tap still updates inspector`, inspText.includes("router.check") || inspText.includes("check"), { snippet: inspText.slice(0, 80) });
 
   // --- 3a. In-page viewer modal: direct wide PNG renders as plain responsive <img> (no pinch-zoom wrapper) ---
-  await page.goto(`${base}?tab=reports&report=${encodeURIComponent("firstmate/comparison-chart.png")}`, { waitUntil: "networkidle0" });
+  await page.goto(`${base}?tab=reports&report=${encodeURIComponent("chief/comparison-chart.png")}`, { waitUntil: "networkidle0" });
   await page.waitForSelector("#v.on #vb .img-v img");
   await page.waitForFunction(() => {
     const img = document.querySelector("#v.on #vb .img-v img");
@@ -435,7 +435,7 @@ async function runViewport(browser, base, vp) {
       complete: img ? img.complete : false,
       natW: img ? img.naturalWidth : 0,
       natH: img ? img.naturalHeight : 0,
-      pzCount: document.querySelectorAll("#vb .fm-pz-box, #vb .fm-pz-bar, #vb .fm-pz-canvas").length,
+      pzCount: document.querySelectorAll("#vb .mc-pz-box, #vb .mc-pz-bar, #vb .mc-pz-canvas").length,
       touchAction: img ? getComputedStyle(img).touchAction : null,
       vbTouchAction: vb ? getComputedStyle(vb).touchAction : null,
       w: r ? r.width : 0,
@@ -457,7 +457,7 @@ async function runViewport(browser, base, vp) {
   );
 
   // --- 3b. In-page viewer modal: tall standalone PNG scrolls vertically inside #vb without clipping ---
-  await page.goto(`${base}?tab=reports&report=${encodeURIComponent("firstmate/tall-infographic.png")}`, { waitUntil: "networkidle0" });
+  await page.goto(`${base}?tab=reports&report=${encodeURIComponent("chief/tall-infographic.png")}`, { waitUntil: "networkidle0" });
   await page.waitForSelector("#v.on #vb .img-v img");
   await page.waitForFunction(() => {
     const img = document.querySelector("#v.on #vb .img-v img");
@@ -468,7 +468,7 @@ async function runViewport(browser, base, vp) {
     const img = document.querySelector("#vb .img-v img");
     const r = img ? img.getBoundingClientRect() : null;
     return {
-      pzCount: document.querySelectorAll("#vb .fm-pz-box, #vb .fm-pz-bar, #vb .fm-pz-canvas").length,
+      pzCount: document.querySelectorAll("#vb .mc-pz-box, #vb .mc-pz-bar, #vb .mc-pz-canvas").length,
       natW: img ? img.naturalWidth : 0,
       natH: img ? img.naturalHeight : 0,
       right: r ? r.right : 99999,
@@ -485,14 +485,14 @@ async function runViewport(browser, base, vp) {
   );
 
   // --- 3c. In-page viewer modal: direct SVG renders as plain responsive image (including cached reopen) ---
-  await page.goto(`${base}?tab=reports&report=${encodeURIComponent("firstmate/mock-flow.svg")}`, { waitUntil: "networkidle0" });
+  await page.goto(`${base}?tab=reports&report=${encodeURIComponent("chief/mock-flow.svg")}`, { waitUntil: "networkidle0" });
   await page.waitForSelector("#v.on #vb .img-v img");
   await page.screenshot({ path: path.join(OUT, `viewer-svg-${tag}.png`) });
   await page.click("#vx");
   await page.evaluate(() => {
     const b = document.createElement("button");
     b.id = "tmp-reopen-svg";
-    b.dataset.view = "firstmate/mock-flow.svg";
+    b.dataset.view = "chief/mock-flow.svg";
     b.dataset.title = "Cached SVG";
     document.body.append(b);
     b.click();
@@ -506,7 +506,7 @@ async function runViewport(browser, base, vp) {
     const img = document.querySelector("#vb .img-v img");
     const r = img ? img.getBoundingClientRect() : null;
     return {
-      pzCount: document.querySelectorAll("#vb .fm-pz-box, #vb .fm-pz-bar, #vb .fm-pz-canvas").length,
+      pzCount: document.querySelectorAll("#vb .mc-pz-box, #vb .mc-pz-bar, #vb .mc-pz-canvas").length,
       w: r ? r.width : 0,
       h: r ? r.height : 0,
       right: r ? r.right : 99999,
@@ -520,7 +520,7 @@ async function runViewport(browser, base, vp) {
   );
 
   // --- 3d. In-page viewer modal: Markdown inline & linked images are plain responsive + XSS-safe ---
-  await page.goto(`${base}?tab=reports&report=${encodeURIComponent("firstmate/mock-doc.md")}`, { waitUntil: "networkidle0" });
+  await page.goto(`${base}?tab=reports&report=${encodeURIComponent("chief/mock-doc.md")}`, { waitUntil: "networkidle0" });
   await page.waitForSelector("#v.on #vb .md img");
   await page.waitForFunction(() => {
     const imgs = Array.from(document.querySelectorAll("#v.on #vb .md img"));
@@ -539,7 +539,7 @@ async function runViewport(browser, base, vp) {
       hasImg: !!img,
       badAttrs,
       xssRan: !!window.__xss,
-      pzCount: document.querySelectorAll("#vb .fm-pz-box, #vb .fm-pz-bar, #vb .fm-pz-canvas").length,
+      pzCount: document.querySelectorAll("#vb .mc-pz-box, #vb .mc-pz-bar, #vb .mc-pz-canvas").length,
       touchAction: img ? getComputedStyle(img).touchAction : null,
       w: r ? r.width : 0,
       right: r ? r.right : 99999,
@@ -575,7 +575,7 @@ async function runViewport(browser, base, vp) {
     const hr = hero ? hero.getBoundingClientRect() : null;
     const sr = svg ? svg.getBoundingClientRect() : null;
     return {
-      pzCount: d.querySelectorAll(".fm-pz-box, .fm-pz-bar, .fm-pz-canvas, [data-pz-bound]").length,
+      pzCount: d.querySelectorAll(".mc-pz-box, .mc-pz-bar, .mc-pz-canvas, [data-pz-bound]").length,
       imgComplete: img ? img.complete : false,
       natW: img ? img.naturalWidth : 0,
       natH: img ? img.naturalHeight : 0,
@@ -612,7 +612,7 @@ async function runViewport(browser, base, vp) {
     const img = d.querySelector("img");
     const r = img ? img.getBoundingClientRect() : null;
     return {
-      pzCount: d.querySelectorAll(".fm-pz-box, .fm-pz-bar, .fm-pz-canvas").length,
+      pzCount: d.querySelectorAll(".mc-pz-box, .mc-pz-bar, .mc-pz-canvas").length,
       hasImg: !!img,
       imgRight: r ? r.right : 99999,
       clientW: d.documentElement.clientWidth,
@@ -639,7 +639,7 @@ async function runViewport(browser, base, vp) {
     const imgNoImp = d.querySelector("#pz-img-no-imp");
     return {
       hasCanvas: !!canvas,
-      fmPzCount: d.querySelectorAll(".fm-pz-box, .fm-pz-bar, .fm-pz-canvas").length,
+      mcPzCount: d.querySelectorAll(".mc-pz-box, .mc-pz-bar, .mc-pz-canvas").length,
       imgMaxWidth: img ? w.getComputedStyle(img).maxWidth : null,
       noImpMaxWidth: imgNoImp ? w.getComputedStyle(imgNoImp).maxWidth : null,
       touchAction: canvas ? w.getComputedStyle(canvas).touchAction : null,
@@ -647,7 +647,7 @@ async function runViewport(browser, base, vp) {
   });
   ok(
     `[${tag}] viewer self-bound chartrender.ts iframe keeps its own pinch-zoom intact`,
-    crRes.hasCanvas && crRes.fmPzCount === 0 && crRes.imgMaxWidth === "none" && crRes.noImpMaxWidth === "none" && crRes.touchAction === "none",
+    crRes.hasCanvas && crRes.mcPzCount === 0 && crRes.imgMaxWidth === "none" && crRes.noImpMaxWidth === "none" && crRes.touchAction === "none",
     crRes
   );
 
@@ -682,7 +682,7 @@ async function runViewport(browser, base, vp) {
 
 (async () => {
   const srv = await startStubServer();
-  const profileDir = lib.runTmp("fm-pz-e2e-");
+  const profileDir = lib.runTmp("mc-pz-e2e-");
   const browser = await puppeteer.launch({
     executablePath: lib.chrome(),
     headless: "new",

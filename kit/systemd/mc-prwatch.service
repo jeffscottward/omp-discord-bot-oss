@@ -1,0 +1,8 @@
+[Unit]
+Description=Chief: close cards whose GitHub PR merged (mc-prwatch)
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=@KIT@/bin/mc-prwatch
+TimeoutStartSec=120

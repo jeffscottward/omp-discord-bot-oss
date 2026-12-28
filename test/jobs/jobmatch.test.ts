@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { jobRouteClickAllowed, jobRouteId, matchExactCardJob, matchJob, openJobs, parseJobRouteId, type OpenJob } from "../../src/jobs/jobmatch.ts";
-import type { FmCard } from "../../src/board/masterqueue.ts";
+import type { McCard } from "../../src/board/masterqueue.ts";
 
-const cards: FmCard[] = [
+const cards: McCard[] = [
   { id: "vertex-adx-filter", t: "Vertex: test ADX as strategy filter + add Relative Volume at Time", s: "running", stack: "vertex", job: "wB:pYK" },
   { id: "ci-speed-audit", t: "CI speed audit: DarkFactory, Vertex, Example Org", s: "partial", stack: "vertex", job: "CI audit" },
   { id: "vertex-done", t: "Vertex old job", s: "done", stack: "vertex", job: "wB:p1" },
@@ -63,7 +63,7 @@ describe("matchJob", () => {
 });
 
 describe("privacy and timeout", () => {
-  const trade: FmCard[] = [{ id: "copytrade-leg", t: "Close SPY leg 40 contracts", s: "running", stack: "trading", job: "wB:pYK" }];
+  const trade: McCard[] = [{ id: "copytrade-leg", t: "Close SPY leg 40 contracts", s: "running", stack: "trading", job: "wB:pYK" }];
   test("trading card title never shown; keywords still match locally; no judge", async () => {
     const jobs = openJobs(trade, "trading", channelFor);
     expect(jobs[0]?.title).toBe("Trading card: copytrade-leg");
@@ -109,7 +109,7 @@ describe("router-misfile-unsure-match", () => {
 
 describe("matchExactCardJob (card fm-route-ask-answers-to-stack)", () => {
   test("matches single open card by exact id (including area-only), skips done/unmapped/ambiguous", () => {
-    const areaOnly: FmCard = { id: "remotevps-kernel-watch", t: "RemoteVPS kernel watch", s: "waiting", area: "ops", job: "wB:p2" };
+    const areaOnly: McCard = { id: "remotevps-kernel-watch", t: "RemoteVPS kernel watch", s: "waiting", area: "ops", job: "wB:p2" };
     expect(
       matchExactCardJob([...cards, areaOnly], ["remotevps-kernel-watch"], channelFor, { stack: "infra", areas: ["infra", "ops"], otherStackAreas: ["vertex", "discord"] }),
     ).toMatchObject({
@@ -117,7 +117,7 @@ describe("matchExactCardJob (card fm-route-ask-answers-to-stack)", () => {
       channelId: "c4",
     });
     // Card with neither stack nor conflicting area stays eligible.
-    const bareCard: FmCard = { id: "bare-card", t: "Bare", s: "running", job: "wB:p2" };
+    const bareCard: McCard = { id: "bare-card", t: "Bare", s: "running", job: "wB:p2" };
     expect(matchExactCardJob([...cards, bareCard], ["bare-card"], channelFor, { stack: "infra", areas: ["infra", "ops"], otherStackAreas: ["vertex"] })).toMatchObject({
       id: "bare-card",
       channelId: "c4",
@@ -130,9 +130,9 @@ describe("matchExactCardJob (card fm-route-ask-answers-to-stack)", () => {
   });
 
   test("enforces stack compatibility: prevents cross-stack job hijacking on multi-card asks and stack overrides", () => {
-    const infraLive: FmCard = { id: "remotevps-kernel-watch", t: "RemoteVPS kernel watch", s: "running", stack: "infra", area: "ops", job: "wB:p2" };
-    const vertexNoJob: FmCard = { id: "vertex-chart-fix", t: "Vertex chart fix", s: "waiting", stack: "vertex", area: "vertex" };
-    const areaOpsOnly: FmCard = { id: "ops-area-only", t: "Ops area only", s: "running", area: "ops", job: "wB:p2" };
+    const infraLive: McCard = { id: "remotevps-kernel-watch", t: "RemoteVPS kernel watch", s: "running", stack: "infra", area: "ops", job: "wB:p2" };
+    const vertexNoJob: McCard = { id: "vertex-chart-fix", t: "Vertex chart fix", s: "waiting", stack: "vertex", area: "vertex" };
+    const areaOpsOnly: McCard = { id: "ops-area-only", t: "Ops area only", s: "running", area: "ops", job: "wB:p2" };
     const pool = [...cards, infraLive, vertexNoJob, areaOpsOnly];
 
     // Multi-card batched ask spanning infra (live job) + vertex (no live job), routed to vertex -> must NOT hijack infra's live job.

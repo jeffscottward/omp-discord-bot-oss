@@ -7,14 +7,14 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Guild } from "discord.js";
-import { CONFIG, CONFIG_FILE, FM_DIR } from "../config.ts";
+import { CONFIG, CONFIG_FILE, MC_DIR } from "../config.ts";
 import { routerConfig, type StackDef } from "../router/router.ts";
 import { catalogMtime, loadCatalog } from "../router/stackcatalog.ts";
 import { parseStackCategories, type StackCard } from "../router/stackcats.ts";
 import type { Machine, ServerSweepResult } from "./mirror-types.ts";
 
 const PEER = CONFIG.mirror.peers[0];
-export const DEFAULT_BOAT_PS_CMD = "out=$(ps -eo args) || exit 1; printf '%s\n' \"$out\" | grep -E '[f]m-(boat|mac)-worker' || true";
+export const DEFAULT_BOAT_PS_CMD = "out=$(ps -eo args) || exit 1; printf '%s\n' \"$out\" | grep -E '[fm][mc]-(boat|mac)-worker' || true";
 
 export const HOSTS: { machine: Machine; ssh: string | null; herdr: string; psCmd?: string }[] = [
   { machine: "rig", ssh: null, herdr: "herdr" },
@@ -138,9 +138,9 @@ export function defaultStacks(): StackDef[] {
   return stackCache.stacks;
 }
 let cardCache: { file: string; at: number; cards: StackCard[] } | null = null;
-/** FIRSTMATE cards (items.json, read-only); re-read when the file changes. Unreadable: no cards. */
+/** Chief cards (items.json, read-only); re-read when the file changes. Unreadable: no cards. */
 export function defaultCards(): StackCard[] {
-  const file = process.env.OMP_FM_ITEMS ?? join(FM_DIR, "items.json");
+  const file = process.env.OMP_MC_ITEMS ?? join(MC_DIR, "items.json");
   try {
     const at = statSync(file).mtimeMs;
     if (cardCache?.file === file && cardCache.at === at) return cardCache.cards;

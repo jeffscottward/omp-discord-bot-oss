@@ -102,14 +102,14 @@ function baseName(token: string): string {
 }
 
 /**
- * Structural check for an `fm-isolate` launcher invocation (`python3 [-flags] .../fm_isolate.py [exec|...]`).
- * Rejects `-c`/`-m` python invocations and arbitrary scripts whose arguments merely mention `fm_isolate.py`.
+ * Structural check for an `mc-isolate` launcher invocation (`python3 [-flags] .../mc_isolate.py [exec|...]`).
+ * Rejects `-c`/`-m` python invocations and arbitrary scripts whose arguments merely mention `mc_isolate.py`.
  */
-export function isFmIsolateCommand(tokens: string[]): boolean {
+export function isMcIsolateCommand(tokens: string[]): boolean {
   const clean = tokens.map((t) => t.trim()).filter(Boolean);
   if (!clean.length) return false;
   const exe = baseName(clean[0]!);
-  if (/^fm[-_]isolate(?:\.py)?$/.test(exe)) {
+  if (/^(?:fm|mc)[-_]isolate(?:\.py)?$/.test(exe)) {
     const next = clean[1];
     return !next || next === "exec" || next.startsWith("-");
   }
@@ -125,7 +125,7 @@ export function isFmIsolateCommand(tokens: string[]): boolean {
     if (/^-[WX]\S+$/.test(t)) continue;
     if (/^-[sEuBOIqvbdP]+$/.test(t)) continue;
     if (t.startsWith("-")) return false;
-    if (!/(?:^|\/)fm[-_]isolate(?:\.py)?$/.test(t)) return false;
+    if (!/(?:^|\/)(?:fm|mc)[-_]isolate(?:\.py)?$/.test(t)) return false;
     const next = clean[i + 1];
     if (next && next !== "exec" && !next.startsWith("-")) return false;
     return true;
@@ -151,7 +151,7 @@ function isOmpProc(p: PsRow): boolean {
 }
 
 /**
- * True when the pane runs anything besides its shell, omp, an idle fm-isolate (python3 -> bwrap -> omp)
+ * True when the pane runs anything besides its shell, omp, an idle mc-isolate (python3 -> bwrap -> omp)
  * wrapper chain, and omp's long-lived helpers. Unknown input counts as busy (never close what we cannot see).
  * Pure; exported for tests.
  */
@@ -172,7 +172,7 @@ export function paneBusy(processInfoRaw: string, ps: string): boolean {
   if (!rows.length) return true;
   const kids = (pid: number) => rows.filter((r) => r.ppid === pid);
 
-  let verifiedFmIsolate = false;
+  let verifiedMcIsolate = false;
   let verifiedBwrap = false;
 
   const checkOmpChildren = (ompPid: number): boolean => {
@@ -188,8 +188,8 @@ export function paneBusy(processInfoRaw: string, ps: string): boolean {
       if (checkOmpChildren(c.pid)) return true;
       continue;
     }
-    if (isFmIsolateCommand(c.args.trim().split(/\s+/))) {
-      verifiedFmIsolate = true;
+    if (isMcIsolateCommand(c.args.trim().split(/\s+/))) {
+      verifiedMcIsolate = true;
       let sawOmp = false;
       const visited = new Set<number>([c.pid]);
       const walkWrapper = (node: PsRow, depth: number, insideBwrap: boolean): boolean => {
@@ -224,7 +224,7 @@ export function paneBusy(processInfoRaw: string, ps: string): boolean {
     const name = p.name ?? "";
     if (/^(bash|zsh|sh|fish|omp)$/.test(name)) continue;
     if (/^python3(?:\.\d+)?$/.test(name)) {
-      if (verifiedFmIsolate && Array.isArray(p.argv) && isFmIsolateCommand(p.argv)) continue;
+      if (verifiedMcIsolate && Array.isArray(p.argv) && isMcIsolateCommand(p.argv)) continue;
       return true;
     }
     if (name === "bwrap") {
@@ -291,7 +291,7 @@ const CARD_ID_PLACEHOLDERS: Record<string, true> = {
 
 /**
  * Extract deduplicated lowercase card IDs from channel message text:
- * `Card: \`<id>\``, `Card: <id>`, `?item=<id>`, `item:<id>`, and `fm receipt <id>`.
+ * `Card: \`<id>\``, `Card: <id>`, `?item=<id>`, `item:<id>`, and `mc receipt <id>`.
  */
 export function extractCardIds(texts: string[]): string[] {
   const seen = new Set<string>();
@@ -300,7 +300,7 @@ export function extractCardIds(texts: string[]): string[] {
     /(?:^|[\s(*\-\[])(?:\*\*)?Card:(?:\*\*)?\s*(?:\*\*)?`?([a-z0-9][a-z0-9_-]{1,80})`?(?:\*\*)?(?=$|[\s.,;:)\]"`·|*])/gim,
     /[?&]item=([a-z0-9][a-z0-9_-]{1,80})(?=$|[^a-z0-9_-])/gi,
     /(?<![=\w-])item:([a-z0-9][a-z0-9_-]{1,80})(?=$|[^a-z0-9_-])/gi,
-    /\bfm\s+receipt\s+([a-z0-9][a-z0-9_-]{1,80})(?=$|[\s.,;:)\]"`])/gi,
+    /\bmc\s+receipt\s+([a-z0-9][a-z0-9_-]{1,80})(?=$|[\s.,;:)\]"`])/gi,
   ];
   for (const text of texts) {
     if (!text) continue;
@@ -347,7 +347,7 @@ export type MatchTarget = {
   threadIds?: string[];
 };
 
-/** Match FIRSTMATE tracker cards linked to this channel, its threads, slug, pane, tab, or message-embedded card IDs. */
+/** Match Chief tracker cards linked to this channel, its threads, slug, pane, tab, or message-embedded card IDs. */
 export function matchTrackerItems(
   items: TrackerCard[],
   target: MatchTarget,
@@ -372,7 +372,7 @@ export function matchTrackerItems(
   return { matched, allDone, anyOpen };
 }
 
-/** True when a not-done FIRSTMATE tracker item names this channel (slug, id, or message card IDs). */
+/** True when a not-done Chief tracker item names this channel (slug, id, or message card IDs). */
 export function trackerOpen(items: TrackerCard[], slug: string, channelId: string, texts?: string[]): boolean {
   return matchTrackerItems(items, { slug, channelId, texts }).anyOpen;
 }
@@ -388,7 +388,7 @@ export function describeOpenCards(matched: TrackerCard[], max = 3): string {
 }
 
 /**
- * Owner 2026-12-26 (msg 1450000001652555776, card idle-ask-skip-open-items): "Never suggest destroying or archiving
+ * Owner 2026-12-26 (msg 1450000001656750080, card idle-ask-skip-open-items): "Never suggest destroying or archiving
  * idle channels if there is a open item for it". Judges the card match itself: `classify` returns its first reason
  * only, so a busy tab or an owner message hides the open item there. `items` null = tracker unreadable: also kept.
  */

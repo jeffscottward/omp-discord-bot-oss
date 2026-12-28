@@ -122,7 +122,7 @@ describe("src/mirror-overflow.ts & src/cleanup.ts helpers", () => {
     }
     expect(percentile([], 90)).toBe(0);
     expect(percentile([10, 20, 30, 40, 50], 90)).toBe(50);
-    expect(PROTECTED.test("rig-github-firstmate")).toBe(true);
+    expect(PROTECTED.test("rig-github-chief")).toBe(true);
     expect(PROTECTED.test("random-work-branch")).toBe(false);
   });
 });

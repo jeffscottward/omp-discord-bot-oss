@@ -9,7 +9,7 @@
 //     2. `herdr pane list`: same pane, omp agent, same session file (owner 2026-11-21: focused panes are
 //        allowed for explicit owner quick-reply taps because Herdr/Heeler keeps the active debug pane focused
 //        when the owner switches to Discord; guard 4 still refuses if anything is typed in the input box);
-//     3. still waiting, from OMP's OWN record (FIRSTMATE 2026-10-19: Herdr's agent_status is not used; it
+//     3. still waiting, from OMP's OWN record (Chief 2026-10-19: Herdr's agent_status is not used; it
 //        reports OMP panes idle while they work or while the owner types): the session JSONL's last message
 //        entry is still the one that opened the wait ("ask": the assistant entry with the open ask call;
 //        "question": the final reply). Any newer entry (a new turn, a tool result) refuses;
@@ -25,7 +25,7 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { STATE_DIR } from "../config.ts";
 import { redactEscapedText, replaceJwts } from "../core/redact.ts";
-import { editorEmpty, type Check } from "../channels/firstmate.ts";
+import { editorEmpty, type Check } from "../channels/chief.ts";
 
 export const QR_PREFIX = "qr:";
 export const QR_MODAL_PREFIX = "qrmodal:";

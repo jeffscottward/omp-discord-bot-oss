@@ -191,7 +191,7 @@ test("long runs take linear time", () => {
   }
 }, 60_000);
 
-test("fm-needs-ntfy (card pushes) has the same two fixes", () => {
+test("mc-needs-ntfy (card pushes) has the same two fixes", () => {
   const py = `
 import importlib.machinery, importlib.util, json, sys, time
 l = importlib.machinery.SourceFileLoader("fnn", sys.argv[1])
@@ -199,7 +199,7 @@ m = importlib.util.module_from_spec(importlib.util.spec_from_loader("fnn", l)); 
 t = time.time(); m.clean("eyJ-" * 50000); m.clean("api_key:\\n" + "a" * 100000 + " x"); m.clean("api_key:\\n\`\`\`" + "\\n" * 100000 + "!"); slow = time.time() - t > 3
 print(json.dumps({"slow": slow, "out": [m.clean(s) for s in json.loads(sys.stdin.read())]}))`;
   const inputs = [`{\\"secret\\":\\"${V}\\"}`, `{\\\\\\"api_key\\\\\\":\\\\\\"${V}\\\\\\"}`, `a ${FAKE_JWT} end`, "eyJ.a eyJab.cd stays", `see https://u:${V}@example.com/x, 2-api_key=${V}`, "https://example.com/a?page=2 stays", JWT_WITH_KEY, `api_key:\n${V}`, `{"cookie":"{\\"sid\\":\\"${V}\\"}"}`, `link_https://e.com/?token=q pw ${V}`, `Basic auth: staging-pass-9f${V}`, `{\\"Bearer token\\": \\"${V}\\"}`, `{\\"Bearer token\\": \\"x\\"}, api_key:\n${V}`, `api_key:\n{\\"id\\":\\"a1\\",\\"secret\\": \\"${V}\\"}`];
-  const p = Bun.spawnSync(["python3", "-B", "-c", py, join(import.meta.dir, "../../kit/bin/fm-needs-ntfy")], {
+  const p = Bun.spawnSync(["python3", "-B", "-c", py, join(import.meta.dir, "../../kit/bin/mc-needs-ntfy")], {
     stdin: Buffer.from(JSON.stringify(inputs)),
   });
   expect(p.stderr.toString()).toBe("");

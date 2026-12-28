@@ -10,7 +10,7 @@ import {
   jobPlace,
   num,
   SUB,
-  type FmCard,
+  type McCard,
   type Resolvers,
 } from "./masterqueue-types.ts";
 import { itemRow } from "./mqrow.ts";
@@ -63,7 +63,7 @@ export interface StackJobLive {
 
 export interface StackRunningOpts {
   stack: string;
-  cards: FmCard[];
+  cards: McCard[];
   res?: Resolvers;
   dash?: string;
   maxItems?: number;

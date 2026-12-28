@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { boatWorkerPanes } from "../../src/mirror/mirror.ts";
-import { cardRows, herdrPlace, jobHost, rowLine, type FmCard, type JobPlace, type Resolvers } from "../../src/board/masterqueue.ts";
+import { cardRows, herdrPlace, jobHost, rowLine, type McCard, type JobPlace, type Resolvers } from "../../src/board/masterqueue.ts";
 
 // Card mq-running-where (owner 2026-11-22): each Running row shows one emoji for where the job runs.
 const NOW = 1_800_000_000_000;
 const panes = [{ pane_id: "wB:p1", tab_id: "wB:t1" }, { pane_id: "wB:p2", tab_id: "wB:t2" }];
 const tabs = [{ tab_id: "wB:t1", label: "rig-job" }, { tab_id: "wB:t2", label: "boat-job" }];
-const boat = boatWorkerPanes("bash\n/usr/bin/python3 /home/u/.local/bin/fm-boat-worker --card x --pane wB:p2\n");
+const boat = boatWorkerPanes("bash\n/usr/bin/python3 /home/u/.local/bin/mc-boat-worker --card x --pane wB:p2\n");
 
 function lineFor(job: string): string {
   const res: Resolvers = {
@@ -16,7 +16,7 @@ function lineFor(job: string): string {
       return live ? { ...live, ...(host ? { host } : {}) } : host ? ({ host } as JobPlace) : undefined;
     },
   };
-  const cards: FmCard[] = [{ id: "c1", t: "Card one", s: "running", job, cts: NOW - 60_000 }];
+  const cards: McCard[] = [{ id: "c1", t: "Card one", s: "running", job, cts: NOW - 60_000 }];
   const rows = cardRows(cards, new Map(), NOW, "", res);
   expect(rows).toHaveLength(1);
   return rowLine(rows[0]!, NOW).split("\n")[0]!;
@@ -39,9 +39,9 @@ describe("running row host emoji", () => {
   });
 });
 
-test("boatWorkerModels: pane -> --model of a live fm-boat-worker (card provider-logo-emoji)", () => {
+test("boatWorkerModels: pane -> --model of a live mc-boat-worker (card provider-logo-emoji)", () => {
   const { boatWorkerModels } = require("../../src/mirror/mirror.ts");
-  const m = boatWorkerModels("/usr/bin/python3 /home/u/.local/bin/fm-boat-worker --card x --pane wB:p2 --model anthropic/claude-opus-5-5\n/usr/bin/python3 fm-boat-worker --card y --pane wB:p3\nvim --model z --pane q\n");
+  const m = boatWorkerModels("/usr/bin/python3 /home/u/.local/bin/mc-boat-worker --card x --pane wB:p2 --model anthropic/claude-opus-5-5\n/usr/bin/python3 mc-boat-worker --card y --pane wB:p3\nvim --model z --pane q\n");
   expect(m.get("wB:p2")).toBe("anthropic/claude-opus-5-5");
   expect(m.has("wB:p3")).toBe(false);
   expect(m.has("q")).toBe(false);

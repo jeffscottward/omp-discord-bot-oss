@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
 /**
- * Render the FIRSTMATE router diagrams (card fm-router) with Graphviz `dot`:
+ * Render the Chief router diagrams (card fm-router) with Graphviz `dot`:
  *   docs/router/router-chart.svg      state chart, generated from the live XState routerMachine (src/machines/router.machine.ts via docs/router/router.machine.ts)
  *   docs/router/stack-chart.svg       one stack's serial queue
- *   docs/router/router-hierarchy.svg  FIRSTMATE → router → stacks → jobs → reports up
+ *   docs/router/router-hierarchy.svg  Chief → router → stacks → jobs → reports up
  * `--video <out.mp4>` also renders a short walkthrough: hierarchy frames that follow 3 sample messages, joined by ffmpeg.
  * `--out <dir>` copies the SVGs (and the video) to a report folder as well.
  */
@@ -77,7 +77,7 @@ function chartDot(id: string, root: Cfg, title: string): string {
 
 type Hl = { stacks?: Record<string, { color: string; label: string }>; step?: number; caption: string };
 
-/** Hierarchy: owner → FIRSTMATE → router (rules → judge → fallback) → stacks (thread + queue + session) → reports up. */
+/** Hierarchy: owner → Chief → router (rules → judge → fallback) → stacks (thread + queue + session) → reports up. */
 function hierarchyDot(h: Hl): string {
   const on = (step: number) => (h.step === undefined || h.step >= step ? C.accent : C.line);
   const hot = (step: number) => (h.step === step ? C.hot : on(step));
@@ -87,14 +87,14 @@ function hierarchyDot(h: Hl): string {
     `  graph [bgcolor=${q(C.bg)}, rankdir=TB, ${FONT}, fontcolor=${q(C.text)}, label=${q(h.caption)}, labelloc=b, fontsize=20, pad=0.5, nodesep=0.25, ranksep=0.6, size="12.8,7.2!", ratio=fill];`,
     `  node [${FONT}, fontsize=13]; edge [${FONT}, fontsize=11, fontcolor=${q(C.dim)}];`,
     box("owner", "👤 Owner\n(one place to talk)", hot(1)),
-    box("fm", "👷 Chief channel\n📋 Master queue board", hot(1)),
+    box("mc", "👷 Chief channel\n📋 Master queue board", hot(1)),
     `  subgraph cluster_router { label="🧭 Router (route filter)"; color=${q(hot(2))}; fontcolor=${q(C.text)}; style="rounded,dashed";`,
     box("rules", "rules\nprefix · reply · channel · card · keywords", hot(2)),
     box("judge", "JEV judge\n(ambiguous only, ≥ 0.6)", hot(2)),
     box("fallback", "fallback\n→ Chief general", hot(2)),
     "  }",
-    `  owner -> fm [color=${q(hot(1))}, label="message"];`,
-    `  fm -> rules [color=${q(hot(2))}, label="demux"];`,
+    `  owner -> mc [color=${q(hot(1))}, label="message"];`,
+    `  mc -> rules [color=${q(hot(2))}, label="demux"];`,
     `  rules -> judge [color=${q(hot(2))}, style=dashed, label="no rule"];`,
     `  judge -> fallback [color=${q(hot(2))}, style=dashed, label="low / error"];`,
   ];
@@ -107,17 +107,17 @@ function hierarchyDot(h: Hl): string {
   lines.push("  }");
   for (const s of stacks) {
     const hl = h.stacks?.[s.name];
-    const from = s.name === "firstmate" ? "fallback" : "rules";
+    const from = s.name === "chief" ? "fallback" : "rules";
     lines.push(`  ${from} -> ${q(`s_${s.name}`)} [color=${q(hl?.color ?? C.line)}, penwidth=${hl ? 2.5 : 1}];`);
   }
   lines.push(box("report", "📈 Report up (mux)\nrouter note ✅/❌ · board · stacks.json · /health", hot(5)));
   for (const s of stacks) lines.push(`  ${q(`s_${s.name}`)} -> report [color=${q(h.stacks?.[s.name] && (h.step ?? 0) >= 5 ? C.ok : C.line)}, style=dashed, arrowsize=0.6];`);
-  lines.push(`  report -> fm [color=${q(hot(5))}, style=dashed, constraint=false, label="fan-in"];`, "}");
+  lines.push(`  report -> mc [color=${q(hot(5))}, style=dashed, constraint=false, label="fan-in"];`, "}");
   return lines.join("\n");
 }
 
 function dot(src: string, file: string, fmt: "svg" | "png"): void {
-  const dir = mkdtempSync(join(tmpdir(), "fmr-"));
+  const dir = mkdtempSync(join(tmpdir(), "mcr-"));
   const dotFile = join(dir, "g.dot");
   writeFileSync(dotFile, src);
   const p = Bun.spawnSync(["dot", `-T${fmt}`, ...(fmt === "png" ? ["-Gdpi=100"] : []), dotFile, "-o", file]);
@@ -138,7 +138,7 @@ dot(chartDot("stack", stackMachine.config as Cfg, "One stack: serial queue"), fi
 dot(hierarchyDot({ caption: "Chief → router → stacks → jobs → reports up" }), files.hierarchy, "svg");
 
 if (video) {
-  const frames = mkdtempSync(join(tmpdir(), "fmr-frames-"));
+  const frames = mkdtempSync(join(tmpdir(), "mcr-frames-"));
   const A = { color: C.hot, label: "⏳ queued" };
   const steps: Hl[] = [
     { step: 1, caption: "1. The owner sends 3 messages to Chief (the one place he talks)" },

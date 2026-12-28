@@ -376,7 +376,7 @@ export function formatCompactToolStatus(
 
 /**
  * Detailed "Last tool" body for mirrored status cards and 🔍 Inspect views.
- * Translates raw `wait` calls into plain active wording (omits raw `wait` intent per owner msg 1450000000822083584).
+ * Translates raw `wait` calls into plain active wording (omits raw `wait` intent per owner msg 1450000000826277888).
  */
 export function formatLastToolStatus(opts: {
   tool: string;
@@ -422,7 +422,7 @@ export function formatHeartbeat(v: HeartbeatView): string {
   // Owner 2026-10-31: reasoning level on its own 🧠 line below the model line.
   if (v.model && v.thinking) lines.push(`🧠 Reasoning: ${clean(v.thinking, 30)}`);
   const p = v.pending.at(-1);
-  // Owner 2026-11-14 (msg 1450000000822083584): "Wait for resolve" was unclear. The `wait` tool waits for
+  // Owner 2026-11-14 (msg 1450000000826277888): "Wait for resolve" was unclear. The `wait` tool waits for
   // subagents or background jobs; name running subagents in plain words, else say "background work".
   const running = v.subagents.filter((s) => !s.done).map((s) => clean(s.name, 40));
   const waitText = (since: number) =>
@@ -432,7 +432,7 @@ export function formatHeartbeat(v: HeartbeatView): string {
   } else if (p) {
     lines.push(`🔧 Running ${toolText(p, v.now)}${v.pending.length > 1 ? ` +${v.pending.length - 1} more` : ""}`);
   } else if (compacting(v)) {
-    // Owner 2026-10-15: measured compactions took 58–61 s (3 in the FIRSTMATE session log).
+    // Owner 2026-10-15: measured compactions took 58–61 s (3 in the Chief session log).
     const left = COMPACT_MS - (v.now - v.startedAt);
     lines.push(`🗜️ Compacting memory (usually ~60 s${left > 0 ? `, about ${dur(left)} left` : ", almost done"})`);
   }

@@ -1,19 +1,20 @@
 /**
  * Unified owner-prompts tracker and persistent prompts log (card mq-all-owner-prompts-log).
  *
- * Records EVERY genuine owner prompt across FIRSTMATE, forwarded channels (Master Queue,
+ * Records EVERY genuine owner prompt across Chief, forwarded channels (Master Queue,
  * Finished Jobs, Usage), stack threads, mirrored job channels, project channels, DMs,
  * voice notes/calls, iOS Shortcut, and #🔐-auth-drops — strictly owner inputs only
  * (never bot replies, webhooks, auto-decider turns, shadow nudges, or non-live restores).
  *
  * Guarantees:
- * - Deduplication via `id` + `aliases` (e.g. Master Queue -> FIRSTMATE -> Stack/Job = 1 row).
+ * - Deduplication via `id` + `aliases` (e.g. Master Queue -> Chief -> Stack/Job = 1 row).
  * - Privacy & secret safety: `privateText` is evaluated on raw text and attachment names
  *   BEFORE redaction; auth-drops, trading channels/stacks, financial text, and any secret
  *   redaction hit are forced `private: true` (neutral title, redacted body, no Haiku call).
  * - Crash-safe persistence: append-only JSONL ledger (`0600`, compacted on startup) plus
  *   debounced atomic `prompts.json` export (`0644`, newest-first, capped at `maxEntries`).
  */
+import { stackKey } from "../core/chief.ts";
 import {
   appendFileSync,
   chmodSync,
@@ -27,14 +28,14 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname } from "node:path";
-import { LAST_ROUTED_PREFIX, ROUTED_ROW_PREFIX, routedTitle, type Entry as FmEntry } from "../channels/fmclean.ts";
+import { LAST_ROUTED_PREFIX, ROUTED_ROW_PREFIX, routedTitle, type Entry as McEntry } from "../channels/mcclean.ts";
 import { privateText, type StackDef } from "../router/router.ts";
 import { ROUTED_LABEL_MAX, routedFallbackTitle, safeLabel } from "../router/routedsummary.ts";
 import { redact } from "../security/redact.ts";
 import { redactKnownSecrets } from "../security/secrets.ts";
 
 export type OwnerPromptOrigin =
-  | "firstmate"
+  | "chief"
   | "forwarded"
   | "stack"
   | "job"
@@ -58,13 +59,13 @@ export type OwnerPromptEntry = {
   sourceChannelId: string;
   /** Human-readable source channel label (e.g. "#👷-chief", "#📋-master-queue", "DM"). */
   sourceChannelName?: string;
-  /** Clickable Discord jump URL for the source message (or moved FIRSTMATE URL if original was deleted). */
+  /** Clickable Discord jump URL for the source message (or moved Chief URL if original was deleted). */
   sourceUrl: string;
   /** True when the original message was deleted during forwarding/voice swap. */
   sourceDeleted?: boolean;
-  /** Forwarded FIRSTMATE message ID (when shifted from Master Queue / Finished Jobs / Usage). */
+  /** Forwarded Chief message ID (when shifted from Master Queue / Finished Jobs / Usage). */
   movedMessageId?: string;
-  /** Forwarded FIRSTMATE message URL. */
+  /** Forwarded Chief message URL. */
   movedUrl?: string;
   /** Clean, redacted prompt text (capped at MAX_TEXT_CHARS; neutralized if private). */
   text: string;
@@ -92,7 +93,7 @@ export type OwnerPromptEntry = {
   destChannelName?: string;
   /** Destination Discord message URL (stack copy, job copy, or forwarded target). */
   destUrl?: string;
-  /** Linked FIRSTMATE card ID when known. */
+  /** Linked Chief card ID when known. */
   cardId?: string;
 };
 
@@ -182,7 +183,7 @@ const URL_RE = /https?:\/\/[^\s>]+/i;
 const DISCORD_LINK_RE = /^https:\/\/discord\.com\/channels\//;
 
 const ORIGIN_EMOJI: Record<OwnerPromptOrigin, string> = {
-  firstmate: "📋",
+  chief: "📋",
   forwarded: "📋",
   stack: "🧭",
   job: "🧵",
@@ -194,7 +195,7 @@ const ORIGIN_EMOJI: Record<OwnerPromptOrigin, string> = {
 };
 
 const ORIGIN_LABEL: Record<OwnerPromptOrigin, string> = {
-  firstmate: "Chief",
+  chief: "Chief",
   forwarded: "Chief",
   stack: "Stack",
   job: "Job",
@@ -247,6 +248,12 @@ export type SanitizedPromptContent = {
   attachmentCount: number;
   needsSummary: boolean;
 };
+
+/** An entry stored before the rename: the main channel and its stack had another name. */
+function newNames(e: OwnerPromptEntry): OwnerPromptEntry {
+  const origin = stackKey(e.origin) as OwnerPromptOrigin;
+  return { ...e, origin, ...(e.stack ? { stack: stackKey(e.stack) } : {}) };
+}
 
 function neutralPrivateLabel(origin: OwnerPromptOrigin, stack: string | undefined, at: number): string {
   if (origin === "auth-drops") return `Auth drops · ${nyHm(at)}`;
@@ -384,13 +391,13 @@ export function sanitizePromptContent(
   };
 }
 
-/** Normalized URL to the Owner Prompts page under the active FIRSTMATE dashboard base URL. */
+/** Normalized URL to the Owner Prompts page under the active Chief dashboard base URL. */
 export function promptsPageUrl(dash: string): string {
   const base = dash.trim().replace(/\/+$/, "");
   return base ? `${base}/prompts.html` : "";
 }
 
-/** Primary live jump link for an entry: latest destination -> moved FIRSTMATE -> source (strictly Discord URLs). */
+/** Primary live jump link for an entry: latest destination -> moved Chief -> source (strictly Discord URLs). */
 export function promptJumpUrl(e: Pick<OwnerPromptEntry, "destUrl" | "movedUrl" | "sourceUrl">): string {
   return [e.destUrl, e.movedUrl, e.sourceUrl].find((u): u is string => Boolean(u && DISCORD_LINK_RE.test(u))) ?? "";
 }
@@ -404,7 +411,7 @@ export function promptRowEmoji(
     const resolved = emojiOf?.(e.stack) || e.stackEmoji;
     if (resolved) return resolved;
   }
-  if (e.voice && (e.origin === "firstmate" || e.origin === "forwarded")) return "🎙️";
+  if (e.voice && (e.origin === "chief" || e.origin === "forwarded")) return "🎙️";
   return ORIGIN_EMOJI[e.origin] ?? "📋";
 }
 
@@ -514,15 +521,15 @@ export class OwnerPromptsStore {
   }
 
   /**
-   * Seed initial entries from an existing `fmCleaner` ledger ONLY when this store is empty
+   * Seed initial entries from an existing `mcCleaner` ledger ONLY when this store is empty
    * (first boot after deploy), passing every historical title through the privacy + redaction pipeline.
    */
-  seedFromFmCleaner(
-    fmEntries: readonly FmEntry[],
+  seedFromMcCleaner(
+    mcEntries: readonly McEntry[],
     linkOf: (channelId: string, msgId: string) => string,
   ): number {
     if (this.entries.size > 0) return 0;
-    const candidates = fmEntries
+    const candidates = mcEntries
       .filter((e) => (e.kind === "owner-routed" || e.kind === "owner-local") && Boolean(e.title || e.summary))
       .sort((a, b) => b.at - a.at)
       .slice(0, this.maxEntries)
@@ -532,7 +539,7 @@ export class OwnerPromptsStore {
     for (const e of candidates) {
       const raw = e.title || e.summary || "";
       if (!raw) continue;
-      const origin: OwnerPromptOrigin = "firstmate";
+      const origin: OwnerPromptOrigin = "chief";
       const summarySanitized = e.summary
         ? sanitizePromptContent(e.summary, [], { origin, at: e.at, stack: e.stack, stacks })
         : null;
@@ -919,7 +926,7 @@ export class OwnerPromptsStore {
               continue;
             }
             if (!Array.isArray(parsed.aliases)) parsed.aliases = [parsed.id];
-            this.storeEntry(parsed, false);
+            this.storeEntry(newNames(parsed), false);
           } catch {
             // Skip torn or malformed line (crash mid-write); earlier lines stay valid.
           }
@@ -941,7 +948,7 @@ export class OwnerPromptsStore {
           for (const p of doc.prompts) {
             if (!p || p.v !== 1 || typeof p.id !== "string") continue;
             const entry: OwnerPromptEntry = { ...p, aliases: Array.isArray(p.aliases) ? p.aliases : [p.id] };
-            this.storeEntry(entry, false);
+            this.storeEntry(newNames(entry), false);
           }
           this.trimToMax();
         }

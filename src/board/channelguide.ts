@@ -1,8 +1,8 @@
 /**
- * Sticky "Channel Guide" footer block for core FIRSTMATE channels and all active stack threads/channels:
+ * Sticky "Channel Guide" footer block for core Chief channels and all active stack threads/channels:
  *   Core navigation links inside the block:
  *     1. 📋-master-queue
- *     2. 👷-firstmate
+ *     2. 👷-chief
  *     3. ✅-finished-jobs
  *     4. 📊-usage
  *     5. 🔐-auth-drops
@@ -11,11 +11,11 @@
  * Uses the same heavy/light bookend separators as the Master Queue (`RULE` / `SUB`).
  * Repositions to the bottom of each target channel whenever new messages arrive,
  * replacing only the bot's own previous Channel Guide message inside `boardDelete()`
- * so the `fm-no-deletes-all` guard in 👷-firstmate is respected and non-guide
+ * so the `fm-no-deletes-all` guard in 👷-chief is respected and non-guide
  * messages are never deleted.
  */
 import { channelMention } from "../format/mention.ts";
-import { boardDelete } from "../channels/fmguard.ts";
+import { boardDelete } from "../channels/mcguard.ts";
 import { RULE, SUB } from "./masterqueue-types.ts";
 
 export const CHANNEL_GUIDE_HEAD = "🧭 **Channel Guide**";

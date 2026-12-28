@@ -1,0 +1,796 @@
+#!/usr/bin/env python3
+"""mc-mac-worker: headless, non-disruptive SSH overflow runner on omarchy-mac.
+
+Runs inside a lightweight Herdr tab on omarchy-rig (preserving Discord channel mirroring,
+live slot accounting, and mc-tabwatch lifecycle) while executing the OMP coding session
+headlessly on omarchy-mac over `ssh -o BatchMode=yes -o StrictHostKeyChecking=yes`.
+
+Non-disruption guarantees on omarchy-mac:
+- Never opens GUI apps, Herdr tabs/windows, or touches Hyprland focus/workspaces.
+- Works exclusively inside a temporary directory under `/tmp/mc-mac-worker/<slug>-<pid>`
+  and removes it on exit.
+- Runs OMP at low CPU priority (`nice -n 10`).
+- Clones from `ssh://omarchy-rig<rig_repo>` and pushes finished work back to a feature
+  branch on `omarchy-rig` (never force-pushes, never pushes directly to `main`).
+
+Models (card mac-lane-first): the Mac has no login. The job's ssh session carries a tunnel to the credential broker on
+the rig. The broker token goes over stdin into the environment of omp only: never an argument, a log line, or a file.
+
+No silent end (card mac-worker-antigravity-license): mc_mac_report.py reads the run's session log on the Mac. On a
+license or quota stop the unfinished work is committed and pushed, then the job runs again on another model that
+works there; without one it goes back to the rig through mc-spawn, with a note on the card, and new Mac starts pause.
+A run that ends in another way without a receipt gets a failed or blocked receipt from this worker.
+`mc-mac-worker --check` asks each model for one word and prints the one that a job would use.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import collections
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, HERE)
+import mc_env  # noqa: E402,F401  (first: it moves the old FM_ names; old-name-ok)
+import mc_boat  # noqa: E402
+import mc_mac  # noqa: E402
+import mc_mac_report  # noqa: E402
+
+MC_BIN = os.environ.get("MC_SPAWN_MC") or shutil.which("mc") or os.path.expanduser("~/.local/bin/mc")
+OPEN_STATES = "backlog,planned,partial,blocked,open,waiting,running"  # same as mc-spawn: every state but done
+LOST_WAITS_S = (5, 30, 60, 120, 240)  # reconnect tries after a dropped ssh connection
+LOST_PUSH_S = 60  # wait for the remote script's push
+MC_SPAWN_BIN = os.path.join(HERE, "mc-spawn")
+POST_URL = os.environ.get("MC_SPAWN_POST_URL") or "http://127.0.0.1:47821/post"
+BROKER_ADDR = "127.0.0.1:8765"  # omp-procedura-broker.service on the rig
+TUNNEL_PORTS = range(18765, 18965)  # on the Mac: one port for each running job
+TUNNEL_TRIES = 8
+PORT_BUSY = "remote port forwarding failed"  # ssh's own message; it ends before the remote command starts
+WORK_RE = re.compile(r"^\[mc-mac-worker\] run-work commits=(\d+) ref=(\S*) kept=(\S*)$", re.M)
+
+
+def _record(ledger: str, row: dict) -> None:
+    try:
+        os.makedirs(os.path.dirname(ledger), exist_ok=True)
+        with open(ledger, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
+def _slug(text: str) -> str:
+    s = re.sub(r"[^a-zA-Z0-9._-]+", "-", str(text or "job")).strip("-").lower()
+    return (s or "job")[:48]
+
+
+def _ssh_base(host: str, timeout: int = 10, tunnel_port: int = 0) -> list[str]:
+    """`tunnel_port`: this port on the Mac leads to the rig's broker while the session lives. A shared (ControlMaster)
+    connection would keep the port open after the job, so a session with a tunnel never uses one."""
+    tunnel = ["-o", "ExitOnForwardFailure=yes", "-o", "ControlMaster=no", "-o", "ControlPath=none",
+              "-R", f"127.0.0.1:{tunnel_port}:{BROKER_ADDR}"] if tunnel_port else []
+    return [
+        "ssh",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        f"ConnectTimeout={max(1, int(timeout))}",
+        "-o",
+        "StrictHostKeyChecking=yes",
+        "-o",
+        "ServerAliveInterval=30",
+        "-o",
+        "ServerAliveCountMax=3",
+        *tunnel,
+        host,
+    ]
+
+
+def _broker_token() -> str:
+    """The token of the rig's credential broker, "" when there is none (the job then runs without a tunnel)."""
+    try:
+        with open(mc_mac.BROKER_TOKEN_FILE, encoding="utf-8") as f:
+            token = f.read().strip()
+    except (OSError, ValueError):
+        return ""
+    return token if re.fullmatch(r"\S+", token) else ""
+
+
+# First stdin line: "<port> <token>", or an empty line without a tunnel. `read` is a shell builtin, so the token is in no
+# argument list; the variables are not exported, so only the omp process gets them.
+READ_BROKER = "IFS=' ' read -r BROKER_PORT BROKER_TOKEN || true"
+USE_BROKER = ('if [ -n "$BROKER_TOKEN" ]; then export OMP_AUTH_BROKER_URL="http://127.0.0.1:$BROKER_PORT" '
+              'OMP_AUTH_BROKER_TOKEN="$BROKER_TOKEN" OMP_AUTH_BROKER_SNAPSHOT_TTL_MS=0; fi; '  # 0 = no credential cache file
+              'export OMP_DAEMON_DIR="$DAEMON_DIR"')
+# OMP's background daemon saves the environment of the helpers it starts (with the token) in its database. So a run has its
+# own daemon folder (a short path: it holds a socket). At the end its processes stop and the folder goes away.
+OWN_DAEMON = """mkdir -p /tmp/mc-mac-worker && DAEMON_DIR="$(mktemp -d /tmp/mc-mac-worker/d.XXXXXX)"
+stop_daemon() {
+  local p all sig
+  for sig in TERM TERM KILL; do
+    all="$(grep -lzxF "OMP_DAEMON_DIR=$DAEMON_DIR" /proc/[0-9]*/environ 2>/dev/null || true)"
+    [ -n "$all" ] || break
+    for p in $all; do p="${p#/proc/}"; kill "-$sig" "${p%/environ}" 2>/dev/null || true; done
+    sleep 0.5
+  done
+  rm -rf "$DAEMON_DIR" 2>/dev/null || true
+}"""
+WATCH_S = 30  # the Mac asks the broker through the tunnel this often; 4 failed tries stop omp
+
+
+def build_remote_script(
+    *,
+    work_dir: str,
+    rig_host: str,
+    rig_repo: str,
+    branch: str,
+    base_branch: str,
+    card: str,
+    stack: str,
+    model: str,
+    nice_level: int,
+    pane: str,
+    start_ref: str = "",
+    track_ref: str = "",
+    github: str = "",
+    resumed: str = "",
+) -> str:
+    """Build the headless bash script executed on omarchy-mac via SSH. `start_ref`: the rig ref that the work branch
+    starts from ("" = the branch <base_branch>). `track_ref`: the rig ref that the clone's origin/<base_branch> follows ("" = none). `github`: owner/name of the
+    repo on GitHub ("" = its origin is somewhere else). `resumed`: why an
+    earlier run of this job stopped (its commits are already on `start_ref`)."""
+    if not re.fullmatch(r"[A-Za-z0-9._/-]{1,128}", branch) or branch.startswith("-") or ".." in branch:
+        raise ValueError(f"invalid branch name: {branch!r}")
+    q_dir = shlex.quote(work_dir)
+    q_remote = shlex.quote(f"ssh://{rig_host}{rig_repo}")
+    q_branch = shlex.quote(branch)
+    q_push_ref = shlex.quote(f"HEAD:refs/heads/{branch}")
+    q_start = shlex.quote(f"+{start_ref or 'refs/heads/' + base_branch}:refs/mc-mac/start")
+    q_track = shlex.quote(f"+{track_ref}:refs/remotes/origin/{base_branch}") if track_ref else ""
+    track_config = f"git config --replace-all remote.origin.fetch {q_track}" if track_ref else ":"
+    depth = "" if resumed else "--depth 50 "  # an older branch can be far behind the base: a merge needs the history
+    q_rig_cd = shlex.quote('export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"; '
+                           f"cd {shlex.quote(rig_repo)} &&")
+    q_rig_host = shlex.quote(rig_host)
+    q_card = shlex.quote(card)
+    q_stack = shlex.quote(stack)
+    q_pane = shlex.quote(pane)
+    q_github = shlex.quote(github)
+    model_flag = f"--model {shlex.quote(model)} " if model else ""
+    nice_n = max(0, min(19, int(nice_level)))
+    job = re.sub(r"[^A-Za-z0-9._-]+", "-", card or branch)
+
+    prompt = (
+        f"Read {work_dir}/task.md and complete the task in this git checkout ({work_dir}/repo) on branch {branch}. "
+        f"You are running as a headless overflow worker on omarchy-mac; do not open GUI windows or touch desktop apps. "
+        f"Commit your changes on branch {branch} (never push directly to main and never force-push). "
+        f"Use the `mc` command in PATH (it proxies to omarchy-rig) for mc status, mc beat, and mc receipt. "
+        f"`rig <command>` runs a command in {rig_repo} on omarchy-rig: use it for every tool, unit, path or file that "
+        f"exists only there. Other jobs use that folder too: never change its files or its branch. "
+        f"`publish` pushes your commits to the branch {branch} on the repo's origin; use it and never `git push` alone. "
+        + (f"`gh` runs on omarchy-rig for {github} (this machine has no GitHub login): `gh pr create --head {branch} "
+           f"--base {base_branch} --title ... --body-file - < body.md`. " if github else
+           f"This repo is not on GitHub: `publish -o merge_request.create -o merge_request.target={base_branch}` pushes and "
+           f"opens the merge request. ")
+        + f"A command on omarchy-rig cannot read a file of this machine: send text through stdin. "
+        f"To take in a newer base: `rig git fetch origin`, `git fetch origin`, `git merge origin/{base_branch}` (no rebase)."
+    )
+    if card:
+        prompt += (
+            f" Card: {card}. Stack: {stack}. "
+            f"Write your final receipt with `mc receipt {card} done|failed|blocked ...` before finishing."
+        )
+    if resumed:
+        prompt += (
+            f" An earlier run of this job stopped ({resumed}). Its commits, if any, are already on this branch "
+            f"(a `wip:` commit holds unfinished files). Check `git log` and continue from there."
+        )
+    q_prompt = shlex.quote(prompt)
+
+    return f"""set -euo pipefail
+trap '' PIPE HUP  # a lost connection must not stop the commit and the push
+say() {{ echo "[mc-mac-worker] $*" 2>/dev/null || true; }}
+push_work() {{  # through a file: git push fails when it cannot write to a closed connection
+  local rc=0
+  git push origin "$1" > "$WORK_DIR/push.log" 2>&1 || rc=$?
+  cat "$WORK_DIR/push.log" 2>/dev/null || true
+  return "$rc"
+}}
+WORK_DIR={q_dir}
+REPO_DIR="$WORK_DIR/repo"
+BIN_DIR="$WORK_DIR/bin"
+TASK_FILE="$WORK_DIR/task.md"
+KEEP_WORKDIR=0
+{OWN_DAEMON}
+cleanup() {{
+  stop_daemon
+  if [ "$KEEP_WORKDIR" -eq 0 ]; then
+    rm -rf "$WORK_DIR" || true
+  else
+    say "WARN: preserving $WORK_DIR on $(hostname) because work could not be committed or pushed"
+  fi
+}}
+trap cleanup EXIT
+
+mkdir -p "$BIN_DIR"
+cat > "$BIN_DIR/mc" <<'MC_SHIM'
+#!/usr/bin/env bash
+set -euo pipefail
+cmd="~/.local/bin/mc"
+if [ -n "${{HERDR_PANE_ID:-}}" ]; then
+  cmd="HERDR_PANE_ID=$(printf '%q' "$HERDR_PANE_ID") $cmd"
+fi
+for arg in "$@"; do
+  cmd+=" $(printf '%q' "$arg")"
+done
+ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 {q_rig_host} "$cmd"
+# Only an accepted receipt "done" or "waiting on CI" makes left-over files unimportant; else they are committed below.
+shopt -s nocasematch
+case "${{1:-}} ${{2:-}} ${{3:-}} ${{4:-}}" in
+  "receipt "{q_card}" done "*|"receipt "{q_card}" blocked "*"waiting on CI"*) touch "$(dirname "$0")/../receipt" ;;
+esac
+MC_SHIM
+cat > "$BIN_DIR/rig" <<'RIG_SHIM'
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "${{1:-}}" = git ]; then
+  n=2
+  while [ "$n" -le "$#" ]; do
+    case "${{!n}}" in -C|-c|--git-dir|--work-tree) n=$((n + 2)) ;; -*) n=$((n + 1)) ;; *) break ;; esac
+  done
+  case "${{!n:-}}" in checkout|switch|reset|restore|stash|clean|commit|merge|rebase|pull|cherry-pick|revert|am|apply|add|rm|mv|push|branch|tag|update-ref|worktree)
+    echo "rig: refused: git ${{!n}} changes a repo that other jobs use; run it in your own checkout (to push: publish)" >&2; exit 2 ;;
+  esac
+fi
+cmd={q_rig_cd}
+for arg in "$@"; do
+  cmd+=" $(printf '%q' "$arg")"
+done
+exec ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=30 -o ServerAliveCountMax=3 {q_rig_host} "$cmd"
+RIG_SHIM
+cat > "$BIN_DIR/gh" <<'GH_SHIM'
+#!/usr/bin/env bash
+# GH_REPO: gh then never looks at the branch of the rig folder.
+if [ "${{1:-}} ${{2:-}}" = "pr checkout" ]; then echo "gh: refused: pr checkout changes a folder that other jobs use" >&2; exit 2; fi
+exec "$(dirname "$0")/rig" env GH_REPO={q_github} gh "$@"
+GH_SHIM
+cat > "$BIN_DIR/publish" <<'PUBLISH_SHIM'
+#!/usr/bin/env bash
+# To the rig, then from a temporary folder there to origin: a pre-push hook of the repo sees this branch's files.
+set -euo pipefail
+n=1  # only `-o <value>` (GitLab merge request options)
+while [ "$n" -le "$#" ]; do
+  if [ "${{!n}}" != "-o" ] || [ "$n" -eq "$#" ]; then echo "publish: refused: ${{!n}} (only -o <value>)" >&2; exit 2; fi
+  n=$((n + 2))
+done
+if [ -n "${{OMP_AUTH_BROKER_TOKEN:-}}" ] && git log -p -m --text --no-color HEAD --not --remotes=origin \
+    | grep -aF -f <(printf '%s\n' "$OMP_AUTH_BROKER_TOKEN") > /dev/null; then  # no -q: git log would end on SIGPIPE, and pipefail would hide the match
+  echo "publish: refused: a commit holds the broker token (OMP_AUTH_BROKER_TOKEN). Remove it from the history first." >&2; exit 2
+fi
+git push origin {q_push_ref}
+exec "$(dirname "$0")/rig" bash -c 'set -euo pipefail
+branch=$1; shift
+t=$(mktemp -d /tmp/mc-mac-publish.XXXXXX)
+trap "rm -rf \"$t\"; git worktree prune" EXIT
+git worktree add -q --detach "$t" "refs/heads/$branch"
+git -C "$t" push "$@" origin "refs/heads/$branch:refs/heads/$branch"' _ {q_branch} "$@"
+PUBLISH_SHIM
+chmod 700 "$BIN_DIR"/*
+export PATH="$BIN_DIR:$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
+export HERDR_PANE_ID={q_pane}
+export MC_MAC_OVERFLOW_WORKER=1
+export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=30 -o ServerAliveCountMax=3"
+export GIT_TERMINAL_PROMPT=0
+
+{READ_BROKER}
+cat > "$TASK_FILE"
+{_report_file(q_dir)}
+say "cloning from {q_remote} into $REPO_DIR..."
+git init -q "$REPO_DIR"
+cd "$REPO_DIR"
+git remote add origin {q_remote}
+{track_config}
+git fetch -q --no-tags {depth}origin {q_start} {q_track}
+git checkout -q --no-track -B {q_branch} refs/mc-mac/start
+BASE_SHA="$(git rev-parse HEAD)"
+
+watch_rig() {{  # omp talks to the model provider directly: without this it works on after the connection to the rig is gone
+  local fails=0 line
+  while [ "$fails" -lt 4 ]; do
+    sleep {WATCH_S}
+    line="$( {{ exec 9<>"/dev/tcp/127.0.0.1/$BROKER_PORT"; printf 'GET /v1/healthz HTTP/1.0\r\nHost: 127.0.0.1:8765\r\n\r\n' >&9; IFS= read -r -t 10 l <&9; echo "$l"; }} 2>/dev/null )" || true
+    case "$line" in *" 200"*) fails=0 ;; *) fails=$((fails + 1)) ;; esac
+  done
+  kill -TERM "$(cat "$WORK_DIR/omp.pid")"
+}}
+WATCH=""
+if [ -n "$BROKER_TOKEN" ]; then watch_rig > /dev/null 2>&1 < /dev/null & WATCH=$!; fi
+
+say "starting headless omp (nice -n {nice_n}) on $(hostname)..."
+set +e
+( trap - PIPE HUP; echo "$BASHPID" > "$WORK_DIR/omp.pid"; [ ! -e "$WORK_DIR/stopped" ] || exit 1; {USE_BROKER}; exec nice -n {nice_n} omp -p {model_flag}{q_prompt} )
+OMP_RC=$?
+if [ -n "$WATCH" ]; then kill "$WATCH" 2>/dev/null; fi
+{_report_call(work_dir, model)}
+STOP="$(cat "$WORK_DIR/stop" 2>/dev/null)"
+if [ ! -e "$WORK_DIR/receipt" ] && [ -n "$(git status --porcelain)" ]; then
+  say "no done receipt; committing the unfinished files..."
+  git add -A && git diff --cached --name-only -z | MC_MAC_SCRUB="$BROKER_TOKEN" python3 "$WORK_DIR/report.py" --scrub-files || true
+  git add -A && git commit -q -m "wip: unfinished Mac run of {job} (${{STOP:-no done receipt}})" || KEEP_WORKDIR=1
+  git prune --expire=now || true  # the first `git add` can have stored a file with the token
+fi
+set -e
+
+PUSHED_REF=""
+COMMITS="$(git rev-list --count "$BASE_SHA..HEAD" 2>/dev/null || echo 0)"
+if [ "${{COMMITS:-0}}" -gt 0 ]; then
+  say "pushing $COMMITS commit(s) on {q_branch} back to {q_remote}..."
+  if push_work {q_push_ref}; then
+    PUSHED_REF={q_branch}
+  else
+    BACKUP_NAME="{branch}-backup-$(date +%s)"
+    BACKUP_REF="HEAD:refs/heads/$BACKUP_NAME"
+    say "WARN: push to {q_branch} failed; trying fallback ref $BACKUP_REF..."
+    if push_work "$BACKUP_REF"; then
+      PUSHED_REF="$BACKUP_NAME"
+    else
+      say "ERROR: branch push and fallback push both failed; preserving $WORK_DIR"
+      KEEP_WORKDIR=1
+      OMP_RC=1
+    fi
+  fi
+fi
+
+KEPT=""
+if [ "$KEEP_WORKDIR" -ne 0 ]; then KEPT="$WORK_DIR"; fi
+say "run-work commits=${{COMMITS:-0}} ref=$PUSHED_REF kept=$KEPT"
+say "finished card={q_card} stack={q_stack} omp_rc=$OMP_RC"
+exit "$OMP_RC"
+"""
+
+
+def _report_file(q_dir: str) -> str:
+    """Shell line that writes mc_mac_report.py into the Mac work folder."""
+    with open(mc_mac_report.__file__, "rb") as f:
+        body = base64.b64encode(f.read()).decode("ascii")
+    return f"printf %s {body} | base64 -d > {q_dir}/report.py"
+
+
+def _report_call(work_dir: str, model: str) -> str:
+    key = shlex.quote(os.path.basename(work_dir))
+    return (f'MC_MAC_SCRUB="$BROKER_TOKEN" python3 "$WORK_DIR/report.py" {key} {shlex.quote(model or "")} "$WORK_DIR/stop" '
+            '|| echo "[mc-mac-worker] WARN: no session log found for this run" >&2')
+
+
+def build_check_script(work_dir: str, model: str) -> str:
+    """One word from `model` on the Mac, through the same omp call and the same report as a job."""
+    q_dir = shlex.quote(work_dir)
+    return f"""set -uo pipefail
+WORK_DIR={q_dir}
+{OWN_DAEMON}
+trap 'stop_daemon; rm -rf "$WORK_DIR"' EXIT
+{READ_BROKER}
+mkdir -p "$WORK_DIR/repo" && cd "$WORK_DIR/repo"
+export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"
+{_report_file(q_dir)}
+( {USE_BROKER}; exec nice -n 10 timeout 120 omp -p --model {shlex.quote(model)} 'Reply with the single word ok. Use no tools.' < /dev/null )
+OMP_RC=$?
+{_report_call(work_dir, model)}
+exit "$OMP_RC"
+"""
+
+
+def _run_remote(host: str, script: str, stdin_text: str) -> tuple[int, str]:
+    """Run `script` on the Mac with a tunnel to the broker. A busy port ends ssh before the script starts: next port."""
+    token = _broker_token()
+    if not token:
+        print(f"[mc-mac-worker] WARN: no broker token in {mc_mac.BROKER_TOKEN_FILE}; the Mac uses its own logins", flush=True)
+        return _ssh_script(host, script, "\n" + stdin_text)
+    rc, output = 255, ""
+    for n in range(TUNNEL_TRIES):
+        port = TUNNEL_PORTS[(os.getpid() + n) % len(TUNNEL_PORTS)]
+        rc, output = _ssh_script(host, script, f"{port} {token}\n{stdin_text}", port, token)
+        if rc != 255 or PORT_BUSY not in output or "[mc-mac-worker]" in output:
+            break
+    return rc, output
+
+
+def _ssh_script(host: str, script: str, stdin_text: str, tunnel_port: int = 0, secret: str = "") -> tuple[int, str]:
+    """Run `script` on the Mac, show its output in the pane, and return (exit code, last 400 lines)."""
+    script_b64 = base64.b64encode(script.encode("utf-8")).decode("ascii")
+    bootstrap = (
+        "tmp=$(mktemp /tmp/mc-mac-boot.XXXXXX); trap 'rm -f \"$tmp\"' EXIT; "
+        f"printf %s {shlex.quote(script_b64)} | base64 -d > \"$tmp\"; bash \"$tmp\""
+    )
+    with tempfile.TemporaryFile() as stdin:
+        stdin.write(stdin_text.encode("utf-8"))
+        stdin.seek(0)
+        proc = subprocess.Popen([*_ssh_base(host, tunnel_port=tunnel_port), bootstrap], stdin=stdin, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT)
+        keep: collections.deque[str] = collections.deque(maxlen=400)
+        try:
+            for raw in proc.stdout:
+                ln = raw.decode("utf-8", "replace")
+                if secret:
+                    ln = ln.replace(secret, "[broker token]")
+                keep.append(ln)
+                if not ln.startswith(mc_mac_report.MARKER):
+                    print(ln, end="", flush=True)
+            return proc.wait(), "".join(keep)
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+
+
+def _run_facts(output: str, model: str, rc: int) -> dict:
+    """The run's report plus what happened to its work. Without a session log the last output lines decide."""
+    rep = mc_mac_report.decode(output)
+    if rep is None or not rep.get("turns"):
+        tail = mc_boat.tail_lines(re.sub(r"(?m)^\[mc-mac-worker\].*\n?", "", output), 5)
+        texts = [tail] if rc != 0 else tail.splitlines()
+        stop, line = next((got for t in texts if (got := mc_mac_report.classify_stop(t, rc != 0))[0]), ("", ""))
+        rep = {"requested": model, "model": "", "fallbacks": [], "turns": 0, "tools": 0, "last": tail,
+               **(rep or {}), "stop": stop, "line": line}
+    m = None
+    for m in WORK_RE.finditer(output):
+        pass
+    return {**rep, "commits": int(m.group(1)) if m else 0, "ref": m.group(2) if m else "", "kept": m.group(3) if m else ""}
+
+
+def _lost(rc: int, output: str) -> bool:
+    """ssh ended before the remote script did (255 = ssh's own error), after the script had started."""
+    return rc == 255 and "[mc-mac-worker] cloning" in output and not WORK_RE.search(output)
+
+
+def _tips(args: argparse.Namespace) -> dict[str, str]:
+    """{branch: commit} of this job's branch and its backup branches in the rig repo, newest first."""
+    p = subprocess.run(["git", "-C", args.rig_repo, "for-each-ref", "--sort=-committerdate",
+                        "--format=%(refname:short) %(objectname)", f"refs/heads/{args.branch}",
+                        f"refs/heads/{args.branch}-backup-*"], capture_output=True, text=True)
+    return dict(ln.split() for ln in p.stdout.splitlines())
+
+
+def _git(repo: str, *args: str, timeout: int = 120) -> str:
+    """stdout of a git command in the rig repo; "" when it fails."""
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    try:
+        p = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, timeout=timeout, env=env)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return p.stdout.strip() if p.returncode == 0 else ""
+
+
+def prepare_start(args: argparse.Namespace, resume_ref: str) -> tuple[str, str]:
+    """(ref the Mac starts from, ref that origin/<base> follows or ""). The start commit gets its own ref in the rig
+    repo for the time of the job, so the Mac can fetch any commit, also one that no branch has. `resume_ref`: a branch
+    of an earlier run of this job; the copy on origin wins when it holds all commits of the rig's copy."""
+    def commit(ref: str) -> str:
+        return _git(args.rig_repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+
+    def tracked(branch: str) -> str:
+        ref = f"refs/remotes/origin/{branch}"
+        _git(args.rig_repo, "fetch", "--no-tags", "--quiet", "origin", f"+refs/heads/{branch}:{ref}")
+        return ref if commit(ref) else ""  # "": no remote, or no such branch there
+
+    base = (args.base or "main").removeprefix("origin/")
+    track = tracked(base)
+    if resume_ref:
+        sha, there = commit(f"refs/heads/{resume_ref}"), commit(tracked(resume_ref) or "refs/none")
+        if there and (not sha or _git(args.rig_repo, "merge-base", sha, there) == sha):
+            sha = there
+    else:
+        sha = next((c for r in (track, f"refs/heads/{base}", base) if r and (c := commit(r))), "")
+    start = f"refs/mc-mac/{_slug(args.card or args.label).replace('.', '-')}-{os.getpid()}"  # no ".." in a ref name
+    if not sha or subprocess.run(["git", "-C", args.rig_repo, "update-ref", start, sha], capture_output=True).returncode:
+        raise RuntimeError(f"no start commit for {resume_ref or base} in {args.rig_repo}")
+    return start, track
+
+
+def stop_lost_run(args: argparse.Namespace, work_dir: str, before: dict[str, str]) -> tuple[str, str]:
+    """The connection dropped, so omp can still run on the Mac. Stop it and let the remote script push its work.
+    Without this a second job of the card can run beside the first one. -> (pushed branch or "", what happened)."""
+    # The work folder exists only while the remote script runs, so no file = the run is over.
+    # `stopped`: a script that still clones has no omp.pid yet; it then never starts omp.
+    q = shlex.quote(work_dir)
+    cmd = f'[ ! -d {q} ] || touch {q}/stopped; p=$(cat {q}/omp.pid 2>/dev/null) && kill -TERM "$p" 2>/dev/null; exit 0'
+    for wait in LOST_WAITS_S:
+        time.sleep(wait)
+        if subprocess.run([*_ssh_base(args.host), cmd], capture_output=True).returncode == 0:
+            break
+    else:
+        return "", f"the ssh connection dropped and {args.host} does not answer: the run in {work_dir} can still be active."
+    # The job can have pushed before (`publish`), so a moved branch is no sign of the last push: wait for the folder.
+    end, gone = time.time() + LOST_PUSH_S, [*_ssh_base(args.host), f"test ! -e {shlex.quote(work_dir)}"]
+    while (over := subprocess.run(gone, capture_output=True).returncode == 0) is False and time.time() < end:
+        time.sleep(1)
+    new = next((b for b, sha in _tips(args).items() if before.get(b) != sha), "")
+    if over:
+        return new, "the ssh connection dropped; the run was stopped" + ("." if new else " and pushed no commits.")
+    return new, (f"the ssh connection dropped; the run was stopped, and its last push did not end in {LOST_PUSH_S} s. Unpushed "
+                 f"work, if any, is in {work_dir}/repo on {args.host}; a late push goes to {args.branch}.")
+
+
+def _why(facts: dict) -> str:
+    """One line: which model stopped and why (also why OMP did not use the requested model)."""
+    used = facts.get("model") or facts.get("requested") or "the default model"
+    out = [f"{f['from']} not used: {f['reason'] or f['trigger']}" for f in facts.get("fallbacks") or []]
+    out.append(f"{used}: {facts['stop']} stop, \"{facts['line'][:160]}\"")
+    return mc_boat.redact("; ".join(out))
+
+
+def _mc(*args: str) -> subprocess.CompletedProcess:
+    env = {k: v for k, v in os.environ.items() if k != "PI_SESSION_FILE"}
+    try:
+        return subprocess.run([MC_BIN, *args], capture_output=True, text=True, timeout=60, env=env)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return subprocess.CompletedProcess(args, 1, "", repr(e))
+
+
+def _card(card: str) -> dict:
+    try:
+        got = json.loads(_mc("get", card).stdout or "{}")
+    except ValueError:
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def _note(card: str, text: str) -> None:
+    """Put `text` in front of the card's note; the status stays (nothing is written when the card moves meanwhile)."""
+    c = _card(card)
+    if c.get("s") and c["s"] != "done":
+        r = _mc("set", card, c["s"], f"{text} {c.get('n') or ''}".strip()[:1500], "--from", c["s"])
+        if r.returncode != 0:
+            print(f"[mc-mac-worker] WARN: note on {card} failed: {(r.stderr or r.stdout)[:200]}", file=sys.stderr, flush=True)
+
+
+def _post(text: str, args: argparse.Namespace) -> None:
+    """One line in the job's own channel (best effort)."""
+    if not args.pane:
+        return
+    body = {"text": text[:1900], "pane": args.pane, **({"card": args.card} if args.card else {})}
+    try:
+        req = urllib.request.Request(POST_URL, data=json.dumps(body).encode("utf-8"),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=10):
+            pass
+    except Exception:
+        pass
+
+
+def _has_receipt(card: str, since_ms: int) -> bool:
+    d = os.environ.get("MC_SPAWN_RECEIPTS") or os.path.expanduser("~/Documents/reports/web/chief/receipts")
+    try:
+        with open(os.path.join(d, f"{card}.json"), encoding="utf-8") as f:
+            return int(json.load(f).get("tsMs") or 0) >= since_ms
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
+
+
+def _resume_task(args: argparse.Namespace, ref: str, kept: str, why: str) -> str:
+    """The task file for the rig: the original text plus where the Mac work is."""
+    with open(args.task, encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    text += f"\n\n## Work from the Mac run\n- A run on {args.host} stopped before the end: {why}\n"
+    if ref:
+        text += (f"- Its commits are on the local branch `{ref}` of {args.rig_repo}. Start with `git merge {ref}`, then "
+                 "read `git log`. A `wip:` commit holds unfinished files: finish or undo them.\n")
+    if kept:
+        text += f"- Files that could not be pushed are in `{kept}` on {args.host}.\n"
+    d = os.path.join(os.path.dirname(args.ledger), "mac-resume")
+    os.makedirs(d, exist_ok=True)
+    path = os.path.join(d, f"{_slug(args.card or args.label)}-{int(time.time())}.md")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    return path
+
+
+def move_to_rig(args: argparse.Namespace, facts: dict, reasons: list[str], ref: str, kept: str) -> int:
+    """No model works on the Mac: pause Mac starts and start the job again on the rig (mc-spawn queues it when the
+    stack is full). The ledger row comes first: it tells mc-spawn that this pane is no live job any more and tells
+    autogrind that this start is no try."""
+    now = int(time.time() * 1000)
+    why = "; ".join(dict.fromkeys(reasons))
+    mc_mac.pause_models(why, mc_boat.quota_reset_ms(why, now, mc_mac.MODEL_PAUSE_MAX_MS // 60_000))
+    _record(args.ledger, {"tsMs": now, "event": mc_mac.MOVED, "host": args.host, "card": args.card or None,
+                          "pane": args.pane or None, "to": "rig", "why": why, "ref": ref or None, "kept": kept or None})
+    task = _resume_task(args, ref, kept, why) if ref or kept else args.task
+    cmd = [sys.executable, MC_SPAWN_BIN, "--label", args.label, "--cwd", args.rig_repo, "--task", task,
+           "--mac-overflow", "off", *(["--isolate", args.isolate] if args.isolate else [])]
+    origin = f"origin/{(args.base or 'main').removeprefix('origin/')}"
+    if args.no_worktree:
+        cmd += ["--no-worktree"]
+    else:
+        cmd += ["--slug", args.branch.removeprefix("ws/")]
+        if subprocess.run(["git", "-C", args.rig_repo, "rev-parse", "--verify", "--quiet", f"refs/remotes/{origin}"],
+                          capture_output=True).returncode == 0:
+            cmd += ["--base", origin]
+    if args.card:
+        cmd += ["--card", args.card]
+    if args.stack:
+        cmd += ["--stack", args.stack]
+    if ref:  # Boat cannot see a branch that exists only in the rig's repo
+        cmd += ["--boat", "off", "--rig-need", f"rig files: unfinished Mac commits on the local branch {ref}"]
+    print(f"[mc-mac-worker] no usable model on {args.host} ({why}); starting the job on the rig...", flush=True)
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+        rc, err = p.returncode, (p.stderr or p.stdout or "").strip()
+    except (OSError, subprocess.TimeoutExpired) as e:
+        rc, err = 1, repr(e)
+    print(mc_boat.redact(err)[-1500:], file=sys.stderr, flush=True)
+    result = {0: "started again on the rig", 6: "queued for the rig", 3: "the card is already closed",
+              7: "another job of this card is live"}.get(rc, "waits as planned; autogrind starts it on the rig")
+    note = f"[moved from {args.host}, no usable model there: {why}. {result}; this run is no autogrind try]"
+    if ref:
+        note += f" Work so far: rig branch {ref}."
+    if kept:
+        note += f" Files that could not be pushed: {kept} on {args.host}."
+    if args.card and rc not in (0, 3, 6, 7):
+        r = _mc("set", args.card, "planned", note[:1500], "--from", OPEN_STATES)
+        if r.returncode == 0:
+            _mc("field", args.card, "job", "-")
+        elif _card(args.card).get("s") != "done":
+            _mc("receipt", args.card, "failed", note[:1500], "--no-time-gate")
+    elif args.card and rc != 3:
+        _note(args.card, note)
+    _post(f"🔁 Mac job {result}. Cause: {why}", args)
+    return 0 if rc in (0, 3, 6, 7) or args.card else 1
+
+
+def file_missing_receipt(args: argparse.Namespace, facts: dict, rc: int, t0: int) -> None:
+    """A run that ended without a receipt, and not on a license or quota stop, gets one here."""
+    if not args.card or _has_receipt(args.card, t0) or _card(args.card).get("s") == "done":
+        return
+    st = "failed" if rc != 0 else "blocked"
+    summary = f"Mac worker ({args.host}): omp ended without a receipt (rc={rc}, {facts['tools']} tool calls)."
+    if facts["ref"]:
+        summary += f" Commits: rig branch {facts['ref']}."
+    if facts["kept"]:
+        summary += f" Files that could not be pushed: {facts['kept']} on {args.host}."
+    summary += f" Last output: {facts['last']}"
+    r = _mc("receipt", args.card, st, mc_boat.redact(summary)[:1500], "--no-time-gate")
+    if r.returncode != 0:
+        print(f"[mc-mac-worker] WARN: mc receipt failed: {(r.stderr or r.stdout)[:300]}", file=sys.stderr, flush=True)
+
+
+def check(args: argparse.Namespace) -> int:
+    """Print which model a job would use on the Mac now. A model that answers ends the pause of Mac starts; nothing
+    else is written."""
+    closed: set[str] = set()
+    model = args.model or mc_mac.MAC_BACKUP_MODELS[0]
+    while model:
+        key = f"check-{os.getpid()}-{int(time.time() * 1000)}"
+        rc, output = _run_remote(args.host, build_check_script(f"/tmp/mc-mac-worker/{key}", model), "")
+        facts = _run_facts(output, model, rc)
+        if rc == 0 and not facts["stop"] and facts["turns"]:
+            print(f"[mc-mac-worker] check: a job on {args.host} asks for {model} and uses {facts['model']}")
+            if mc_mac.clear_model_pause():
+                print("[mc-mac-worker] check: the pause of Mac starts is removed")
+            return 0
+        closed |= mc_mac.closed_groups(facts) | {mc_mac.mc_agquota.model_group(model)}
+        print(f"[mc-mac-worker] check: {model} does not work: {_why(facts) if facts['stop'] else facts['last'][:300]}")
+        model = mc_mac.next_model(closed, args.model)
+    print(f"[mc-mac-worker] check: no usable model on {args.host}; a job goes back to the rig")
+    return 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="mc-mac-worker", description=__doc__)
+    ap.add_argument("--host", default=mc_mac.MAC_HOST)
+    ap.add_argument("--rig-host", default=mc_mac.RIG_HOST)
+    ap.add_argument("--rig-repo", default="")
+    ap.add_argument("--task", default="")
+    ap.add_argument("--label", default="")
+    ap.add_argument("--branch", default="")
+    ap.add_argument("--base", default="main")
+    ap.add_argument("--start", default="", help="branch of an earlier run of this card; the job goes on from it")
+    ap.add_argument("--card", default="")
+    ap.add_argument("--stack", default="")
+    ap.add_argument("--model", default="")
+    ap.add_argument("--pane", default="")
+    ap.add_argument("--isolate", default="", help="sandbox profile for a job that moves back to the rig")
+    ap.add_argument("--no-worktree", action="store_true", help="a job that moves back to the rig runs in --rig-repo")
+    ap.add_argument("--nice", type=int, default=10)
+    ap.add_argument("--ledger", default=mc_mac.MAC_LEDGER)
+    ap.add_argument("--check", action="store_true", help="print which model a job would use on the Mac now, then exit")
+    args = ap.parse_args(argv)
+    if args.check:
+        return check(args)
+    missing = [f"--{k.replace('_', '-')}" for k in ("rig_repo", "task", "label", "branch") if not getattr(args, k)]
+    if missing:
+        ap.error(f"required: {', '.join(missing)}")
+
+    if not os.path.isfile(args.task):
+        print(f"[mc-mac-worker] ERROR: task file missing: {args.task}", file=sys.stderr, flush=True)
+        return 2
+    with open(args.task, encoding="utf-8", errors="replace") as f:
+        task_text = f.read()
+
+    args.rig_repo = _git(args.rig_repo, "rev-parse", "--show-toplevel") or args.rig_repo  # git fetches no subfolder
+    t0 = int(time.time() * 1000)
+    base = {"host": args.host, "card": args.card or None, "pane": args.pane or None, "pid": os.getpid()}
+    _record(args.ledger, {"tsMs": t0, "event": "started", **base, "stack": args.stack or None, "label": args.label,
+                          "branch": args.branch, "model": args.model or None})
+    print(
+        f"[mc-mac-worker] overflow job {args.card or args.label} -> {args.host} "
+        f"(branch {args.branch}, nice {args.nice})",
+        flush=True,
+    )
+
+    rc, facts = 1, None
+    base_name = (args.base or "main").removeprefix("origin/")
+    model, ref, kept, start_ref = args.model, "", "", ""
+    resumed = "see the task and the card for the reason" if args.start else ""
+    github = mc_boat.github_slug_from_remote(_git(args.rig_repo, "remote", "get-url", "origin")) or ""
+    closed: set[str] = set()
+    reasons: list[str] = []
+    worked = False
+    try:
+        while True:
+            work_dir = f"/tmp/mc-mac-worker/{_slug(args.card or args.label)}-{os.getpid()}-{int(time.time())}"
+            start_ref, track_ref = prepare_start(args, ref or args.start)
+            script = build_remote_script(
+                work_dir=work_dir, rig_host=args.rig_host, rig_repo=args.rig_repo, branch=args.branch,
+                base_branch=base_name, start_ref=start_ref, track_ref=track_ref, github=github, card=args.card, stack=args.stack, model=model, nice_level=args.nice,
+                pane=args.pane, resumed=resumed,
+            )
+            before = _tips(args)
+            rc, output = _run_remote(args.host, script, task_text)
+            facts = _run_facts(output, model, rc)
+            ref, kept = facts["ref"] or ref, facts["kept"] or kept
+            if args.card and _has_receipt(args.card, t0):
+                break
+            if _lost(rc, output):
+                pushed, what = stop_lost_run(args, work_dir, before)
+                ref = pushed or ref
+                facts["last"] = f"{what} {facts['last']}"
+                break
+            no_work = not facts["tools"] and not facts["commits"]
+            worked = worked or not no_work
+            if no_work and rc != 0 and not facts["stop"] and reasons:  # a backup model that fails at once closes its group
+                facts.update(stop="error", line=facts["last"])
+            if not facts["stop"]:
+                if not worked:
+                    _record(args.ledger, {"tsMs": int(time.time() * 1000), "event": mc_mac.NO_WORK, **base})
+                break
+            closed |= mc_mac.closed_groups(facts)
+            reasons.append(_why(facts))
+            nxt = mc_mac.next_model(closed, args.model)
+            if not nxt or nxt == model:
+                rc = move_to_rig(args, facts, reasons, ref or args.start, kept)
+                return rc
+            print(f"[mc-mac-worker] {reasons[-1]}; the job goes on with {nxt}", flush=True)
+            _record(args.ledger, {"tsMs": int(time.time() * 1000), "event": "model-switch", **base, "model": nxt,
+                                  "why": reasons[-1]})
+            if args.card:
+                _note(args.card, f"[Mac job moved to {nxt}: {reasons[-1]}]"
+                      + (f" Files that could not be pushed: {kept} on {args.host}." if kept else ""))
+            model = nxt
+            resumed = facts["stop"] + (f"; files that could not be pushed are in {kept}/repo" if kept else "")
+        file_missing_receipt(args, {**facts, "ref": ref or args.start, "kept": kept}, rc, t0)
+    except KeyboardInterrupt:
+        rc = 130
+    except Exception as e:
+        print(f"[mc-mac-worker] ERROR: {mc_boat.redact(repr(e))}", file=sys.stderr, flush=True)
+        rc = 1
+        if args.card and not _has_receipt(args.card, t0):
+            _mc("receipt", args.card, "failed", f"Mac worker error: {mc_boat.redact(repr(e))[:600]}", "--no-time-gate")
+    finally:
+        if start_ref:
+            _git(args.rig_repo, "update-ref", "-d", start_ref)
+        _record(args.ledger, {"tsMs": int(time.time() * 1000), "event": "stopped", **base, "rc": rc,
+                              "usedModel": (facts or {}).get("model") or None, "stop": (facts or {}).get("stop") or None,
+                              "tools": (facts or {}).get("tools"), "ref": ref or None})
+    return rc
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

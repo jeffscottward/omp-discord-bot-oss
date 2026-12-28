@@ -17,9 +17,9 @@ import unittest
 
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tmp-scratch-sweep")
 H = 3600
-# FM_PUSH_BROKER_*: in an isolated job pane the git wrapper would send fixture pushes to the push broker,
+# MC_PUSH_BROKER_*: in an isolated job pane the git wrapper would send fixture pushes to the push broker,
 # which refuses temp repos (card test-fm-boat-sandbox-push-shim).
-GIT_ENV = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "FM_PUSH_BROKER_"))}
+GIT_ENV = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "MC_PUSH_BROKER_"))}
 GIT_ENV.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t",
                GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
 
@@ -237,15 +237,15 @@ class SweepTest(unittest.TestCase):
     def test_empty_dot_git_needs_no_backup_and_keeps_the_git_age_limit(self):
         d = self.mk("empty-git")
         os.makedirs(os.path.join(d, "r", ".git"))
-        os.makedirs(os.path.join(self.mk("fm-broken"), ".git"))  # a test prefix: 24h, as for a git-unsafe fixture
-        self.assertIn("broken .git (no backup needed): empty-git (git-broken), fm-broken (test-prefix)",
+        os.makedirs(os.path.join(self.mk("mc-broken"), ".git"))  # a test prefix: 24h, as for a git-unsafe fixture
+        self.assertIn("broken .git (no backup needed): empty-git (git-broken), mc-broken (test-prefix)",
                       self.summary_line(49, "--dry-run"))
         recs = self.run_sweep(49)
         self.assertEqual((recs["empty-git"]["action"], recs["empty-git"]["reason"], recs["empty-git"]["broken_git"]),
                          ("keep", "git-broken", ["empty-git/r"]))
         self.assertNotIn("repos", recs["empty-git"])
-        self.assertEqual((recs["fm-broken"]["action"], recs["fm-broken"]["reason"]), ("remove", "test-prefix"))
-        self.assertTrue(self.gone("fm-broken"))
+        self.assertEqual((recs["mc-broken"]["action"], recs["mc-broken"]["reason"]), ("remove", "test-prefix"))
+        self.assertTrue(self.gone("mc-broken"))
         rec = self.run_sweep(169)["empty-git"]
         self.assertEqual((rec["action"], rec["reason"], rec["broken_git"]), ("remove", "idle", ["empty-git/r"]))
         self.assertNotIn("backup", rec)

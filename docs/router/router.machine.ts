@@ -1,5 +1,5 @@
 /**
- * FIRSTMATE router XState v5 exports and documentation harness (card fm-router).
+ * Chief router XState v5 exports and documentation harness (card fm-router).
  *
  * Canonical live statecharts live in `src/machines/router.machine.ts` and
  * `src/machines/queue-orchestrator.machine.ts` (registered in `src/machines/registry.ts`
@@ -62,11 +62,11 @@ export async function driveLiveRouter(input: LiveRouterDriveInput): Promise<Live
   const actor = createActor(routerMachine, {
     input: {
       messageId: "doc-msg",
-      channelId: "firstmate",
+      channelId: "chief",
       text: input.text,
       isOwner: true,
       isBot: false,
-      answeringFirstmate: Boolean(input.answering),
+      answeringChief: Boolean(input.answering),
       hasInheritedStack: Boolean(input.inherited),
       isFinancial: Boolean(input.isFinancial),
     },
@@ -77,7 +77,7 @@ export async function driveLiveRouter(input: LiveRouterDriveInput): Promise<Live
     text: input.text,
     isOwner: true,
     isBot: false,
-    answeringFirstmate: Boolean(input.answering),
+    answeringChief: Boolean(input.answering),
     hasInheritedStack: Boolean(input.inherited),
     isFinancial: Boolean(input.isFinancial),
   });
@@ -87,7 +87,7 @@ export async function driveLiveRouter(input: LiveRouterDriveInput): Promise<Live
 
   if (input.answering && !input.inherited) {
     by = "inherit";
-    actor.send({ type: "ANSWER_FIRSTMATE" });
+    actor.send({ type: "ANSWER_CHIEF" });
     actor.send({ type: "DISPATCH_OK" });
   } else {
     actor.send({ type: "CONTINUE_FAST_CHECK" });
@@ -136,7 +136,7 @@ export async function driveLiveRouter(input: LiveRouterDriveInput): Promise<Live
           actor.send({ type: "CLAUDE_JUDGE_UNCERTAIN", confidence: judged?.confidence ?? 0 });
           actor.send({ type: "JEV_JUDGE_UNCERTAIN", confidence: judged?.confidence ?? 0 });
           by = "fallback";
-          actor.send({ type: "FALLBACK_TO_FIRSTMATE" });
+          actor.send({ type: "FALLBACK_TO_CHIEF" });
           actor.send({ type: "DISPATCH_OK" });
         }
       }
@@ -180,7 +180,7 @@ export const messageMachine = setup({
     judge: fromPromise<{ stack: string; confidence: number } | null, { text: string }>(async () => null),
   },
   guards: {
-    answersFirstmate: ({ event }) =>
+    answersChief: ({ event }) =>
       event.type === "OWNER_MESSAGE" && Boolean(event.answering) && !event.inherited,
     ruleMatched: ({ context }) => context.decision !== null,
     toGeneral: ({ context }) => context.decision?.stack === GENERAL,
@@ -198,7 +198,7 @@ export const messageMachine = setup({
   },
   delays: { judgeTimeout: ({ context }) => context.cfg.judgeTimeoutMs },
 }).createMachine({
-  id: "fmRouterMessage",
+  id: "mcRouterMessage",
   context: ({ input }) => ({
     text: "",
     cfg: input?.cfg ?? DEFAULT_ROUTER,
@@ -210,9 +210,9 @@ export const messageMachine = setup({
     idle: {
       on: {
         OWNER_MESSAGE: [
-          // A reply or menu answer to FIRSTMATE's own message stays with FIRSTMATE.
+          // A reply or menu answer to Chief's own message stays with Chief.
           {
-            guard: "answersFirstmate",
+            guard: "answersChief",
             target: "general",
             actions: assign({
               text: ({ event }) => event.text,
@@ -220,7 +220,7 @@ export const messageMachine = setup({
                 stack: GENERAL,
                 by: "inherit",
                 confidence: 1,
-                detail: "answers FIRSTMATE",
+                detail: "answers Chief",
               },
             }),
           },
@@ -239,7 +239,7 @@ export const messageMachine = setup({
       states: {
         /** forced prefix -> inherited -> channel -> card area -> keywords */
         rules: {
-          always: [{ guard: "ruleMatched", target: "#fmRouterMessage.decided" }, { target: "judge" }],
+          always: [{ guard: "ruleMatched", target: "#mcRouterMessage.decided" }, { target: "judge" }],
         },
         judge: {
           invoke: {
@@ -248,7 +248,7 @@ export const messageMachine = setup({
             onDone: [
               {
                 guard: "confident",
-                target: "#fmRouterMessage.decided",
+                target: "#mcRouterMessage.decided",
                 actions: assign({
                   decision: ({ event }) => ({
                     stack: event.output!.stack,
@@ -273,14 +273,14 @@ export const messageMachine = setup({
               detail: "no confident route",
             }),
           }),
-          always: { target: "#fmRouterMessage.decided" },
+          always: { target: "#mcRouterMessage.decided" },
         },
       },
     },
     decided: { always: [{ guard: "toGeneral", target: "general" }, { target: "dispatch" }] },
     /** Router note under the owner's message, copy into the stack's thread. */
     dispatch: { always: { target: "queued" } },
-    /** FIRSTMATE's own session (the mirrored pane's side session). */
+    /** Chief's own session (the mirrored pane's side session). */
     general: { always: { target: "queued" } },
     /** Waits for its stack (serial) and a free parallel slot. */
     queued: { on: { START: "running", CANCEL: "stopped" } },
@@ -291,7 +291,7 @@ export const messageMachine = setup({
         CANCEL: "stopped",
       },
     },
-    /** Report up: router note ✅/❌, FIRSTMATE board, stacks.json, /health. */
+    /** Report up: router note ✅/❌, Chief board, stacks.json, /health. */
     reported: { type: "final" },
     stopped: { type: "final" },
   },

@@ -1,19 +1,19 @@
 /**
- * FIRSTMATE fan-out router (owner 2026-10-23, card fm-router).
+ * Chief fan-out router (owner 2026-10-23, card fm-router).
  *
- * FIRSTMATE stays the one channel the owner writes in. Before a turn starts, each owner message in the
- * FIRSTMATE channel goes through a route filter to a domain stack ("sub-orchestrator"): trading, vertex,
- * example-org, infra, kb, personal, or the FIRSTMATE general stack (fallback).
+ * Chief stays the one channel the owner writes in. Before a turn starts, each owner message in the
+ * Chief channel goes through a route filter to a domain stack ("sub-orchestrator"): trading, vertex,
+ * example-org, infra, kb, personal, or the Chief general stack (fallback).
  *
  * - Route filter: deterministic rules first (forced `stack:<name>` prefix, reply to a routed message,
  *   channel, referenced card area, keywords), then the JEV judge (OpenRouter decisions API, the OMP judge
  *   role model) for ambiguous messages. A judge answer below `judgeMinConfidence`, a timeout or an error
- *   falls back to the FIRSTMATE general stack.
- * - Each stack is a keyed serial queue: one persistent Discord thread under the FIRSTMATE channel per stack
+ *   falls back to the Chief general stack.
+ * - Each stack is a keyed serial queue: one persistent Discord thread under the Chief channel per stack
  *   (queue key = thread id, one job at a time) and one OMP session (`stack-<name>`). Different stacks run in
  *   parallel, at most `maxParallelStacks` at once (JobQueue group "stack").
- * - Report up: the router reply in the FIRSTMATE channel shows the stack and its state (⏳ → ⚙️ → ✅/❌),
- *   the FIRSTMATE queue board lists every stack job, and `stacks.json` / `/health` carry the status.
+ * - Report up: the router reply in the Chief channel shows the stack and its state (⏳ → ⚙️ → ✅/❌),
+ *   the Chief queue board lists every stack job, and `stacks.json` / `/health` carry the status.
  *
  * This file holds the pure parts (rules, judge, status) so they can be tested without Discord.
  */
@@ -37,7 +37,7 @@ export type StackDef = {
   cwd: string;
   /** Lower-case words or phrases; one point per distinct match. */
   keywords: string[];
-  /** FIRSTMATE card areas (case-insensitive) that belong to this stack. */
+  /** Chief card areas (case-insensitive) that belong to this stack. */
   areas: string[];
   /** Discord channels whose own messages belong to this stack (they keep their own queue; the board tags them). */
   channelIds: string[];
@@ -52,28 +52,28 @@ export type RouterConfig = {
   judgeTimeoutMs: number;
   /** Hard cap for the whole judge step: Claude attempts, the retry and the JEV backup (default 1.5 × judgeTimeoutMs). */
   judgeTotalMs?: number;
-  /** Stack used when nothing matches: the FIRSTMATE general stack (the existing FIRSTMATE session). */
+  /** Stack used when nothing matches: the Chief general stack (the existing Chief session). */
   fallback: string;
   stacks: StackDef[];
 };
 
 export type RouteBy = "forced" | "inherit" | "channel" | "card" | "keyword" | "judge" | "fallback";
 /** `alternatives`: other stacks the evidence pointed at when the pick was weak (the job menu offers them). */
-/** `judgeFailed` (card fm-clean-channel): the judge threw, returned an HTTP error or timed out and no single keyword lead exists; the message stays in FIRSTMATE. */
+/** `judgeFailed` (card mc-clean-channel): the judge threw, returned an HTTP error or timed out and no single keyword lead exists; the message stays in Chief. */
 export type RouteDecision = { stack: string; by: RouteBy; confidence: number; detail: string; alternatives?: string[]; judgeFailed?: string };
 export type JudgeResult = { stack: string; confidence: number } | null;
 /** `signal`: aborts the judge at the router's hard cap. `claude`: per-request Claude settings for `decisionsFetch`. */
 export type JudgeCallOpts = { signal?: AbortSignal; claude?: ClaudeCallOpts };
 export type Judge = (text: string, stacks: StackDef[], opts?: JudgeCallOpts) => Promise<JudgeResult>;
 
-export const GENERAL = "firstmate";
+export const GENERAL = "chief";
 /**
- * Card firstmate-stack-no-jobs (owner 2026-11-26): FIRSTMATE takes no jobs. Work about FIRSTMATE itself (the master
- * queue, orchestration, fm-spawn/autogrind, cards) goes to this stack and its own job channel; GENERAL stays for
+ * Card firstmate-stack-no-jobs (owner 2026-11-26): Chief takes no jobs. Work about Chief itself (the master
+ * queue, orchestration, mc-spawn/autogrind, cards) goes to this stack and its own job channel; GENERAL stays for
  * coordination answers only.
  */
 export const JOB_STACK = "meta-dev";
-/** The stack a job really runs in: GENERAL (or nothing) becomes JOB_STACK, so no job is ever filed under FIRSTMATE. */
+/** The stack a job really runs in: GENERAL (or nothing) becomes JOB_STACK, so no job is ever filed under Chief. */
 export const jobStack = (s: string | undefined | null): string => (!s || s === GENERAL || s === "general" ? JOB_STACK : s);
 
 export const DEFAULT_STACKS: StackDef[] = [
@@ -113,7 +113,7 @@ export const DEFAULT_STACKS: StackDef[] = [
     title: "Infra / bot",
     description: "Infrastructure and tooling: the Discord bots and the owner's experience inside Discord (incl. the FX-Video Activity video player), OMP, Herdr, the rig and Mac, Omarchy/Hyprland, systemd services, Tailscale, GitLab CI, dashboards, disks",
     cwd: "~/Github/tools",
-    keywords: ["discord bot", "the bot", "omp", "herdr", "heeler", "pane", "panes", "rig", "omarchy", "hyprland", "systemd", "service", "services", "tailscale", "sunshine", "moonlight", "gitlab", "pipeline", "btrfs", "disk", "dashboard", "fm-autoclear", "fm-spawn", "worktree", "restart", "channel", "channels", "thread", "threads", "ssh", "gpu", "discord", "activity", "discord activity", "fxplex", "framevid", "fx-video", "video player", "player", "bots"],
+    keywords: ["discord bot", "the bot", "omp", "herdr", "heeler", "pane", "panes", "rig", "omarchy", "hyprland", "systemd", "service", "services", "tailscale", "sunshine", "moonlight", "gitlab", "pipeline", "btrfs", "disk", "dashboard", "mc-autoclear", "mc-spawn", "worktree", "restart", "channel", "channels", "thread", "threads", "ssh", "gpu", "discord", "activity", "discord activity", "fxplex", "framevid", "fx-video", "video player", "player", "bots"],
     areas: ["tools", "ops", "discord", "discord bot", "discord/herdr", "omp", "infra", "ai"],
     channelIds: [],
   },
@@ -151,10 +151,10 @@ export const DEFAULT_STACKS: StackDef[] = [
     name: JOB_STACK,
     emoji: "🧬",
     title: "Orchestrator / meta-dev",
-    description: "Work on Chief itself: the master queue board, orchestration, fm-spawn, fm-autogrind, fm tracker cards and receipts, stack routing, job flow",
+    description: "Work on Chief itself: the master queue board, orchestration, mc-spawn, mc-autogrind, mc tracker cards and receipts, stack routing, job flow",
     cwd: "~/Github/tools",
-    keywords: ["master queue", "masterqueue", "orchestrator", "orchestration", "autogrind", "fm-autogrind", "fm receipt", "stack routing", "queued section", "job flow", "meta-dev"],
-    areas: ["firstmate", "meta-dev", "orchestrator"],
+    keywords: ["master queue", "masterqueue", "orchestrator", "orchestration", "autogrind", "mc-autogrind", "mc receipt", "stack routing", "queued section", "job flow", "meta-dev"],
+    areas: ["chief", "meta-dev", "orchestrator"],
     channelIds: [],
   },
   {
@@ -198,6 +198,7 @@ export function mergeStacks(entries: Partial<StackDef>[]): StackDef[] {
     if (!r0?.name) continue;
     // A null field (e.g. "areas": null in config.json) keeps the default instead of breaking routing.
     const r = Object.fromEntries(Object.entries(r0).filter(([, v]) => v !== null && v !== undefined)) as Partial<StackDef>;
+    r.name = stackKey(r0.name);
     const i = stacks.findIndex((s) => s.name === r.name);
     if (i >= 0) stacks[i] = { ...stacks[i]!, ...r } as StackDef;
     else stacks.push({ title: r.name, description: r.name, cwd: "~/Github", keywords: [], areas: [], channelIds: [], ...r } as StackDef);
@@ -234,7 +235,7 @@ export function keywordScores(text: string, stacks: StackDef[]): { stack: string
 /**
  * Output-format words say how to show an answer, never which stack owns it. A stack whose only hits are format words
  * gets no keyword decision and is no keyword lead: "Can I get a chart printout of how many planned items and backlog
- * items are left" is a FIRSTMATE board question, not a Vertex chart (owner 2026-11-11, card
+ * items are left" is a Chief board question, not a Vertex chart (owner 2026-11-11, card
  * router-planned-backlog-misroute). Next to a real keyword of the same stack they still count.
  */
 const FORMAT_WORDS = new Set(["chart", "charts", "graph", "graphs", "plot", "plots", "table", "tables", "printout"]);
@@ -244,17 +245,17 @@ export type RouteContext = {
   parentId?: string | null;
   /** Stack of the message the owner replied to (or of a menu's source message), if known. */
   inherited?: string;
-  /** Explicit stacks (`card.stack` in items.json) of FIRSTMATE cards the message or ask menu names. */
+  /** Explicit stacks (`card.stack` in items.json) of Chief cards the message or ask menu names. */
   cardStacks?: string[];
-  /** Areas of FIRSTMATE cards the message names (⚓ item:, dashboard ?item=, replied card message). */
+  /** Areas of Chief cards the message names (⚓ item:, dashboard ?item=, replied card message). */
   cardAreas?: string[];
-  /** True when the owner replied directly to a Master Queue board message in FIRSTMATE. */
+  /** True when the owner replied directly to a Master Queue board message in Chief. */
   replyToMasterBoard?: boolean;
-  /** True when the turn was relayed or forwarded from #❓-firstmate-questions. */
+  /** True when the turn was relayed or forwarded from #❓-chief-questions. */
   fromQuestions?: boolean;
 };
 
-/** Owner directive 2026-12-01 (card router-never-run-mq-in-firstmate): Master Queue mentions route out of FIRSTMATE. */
+/** Owner directive 2026-12-01 (card router-never-run-mq-in-firstmate): Master Queue mentions route out of Chief. */
 export const MASTER_QUEUE_RE = /\b(?:master[\s-]?queue|masterqueue)\b/i;
 export const isMasterQueueText = (text: string): boolean => MASTER_QUEUE_RE.test(text);
 
@@ -268,18 +269,18 @@ export function masterQueueStack(stacks: StackDef[]): string | null {
 }
 
 /**
- * Pre-fetch gate for FIRSTMATE routing (card router-never-run-mq-in-firstmate).
- * Deliberately does NOT block on /models channel overrides: stack threads inherit FIRSTMATE's override via parentId.
+ * Pre-fetch gate for Chief routing (card router-never-run-mq-in-firstmate).
+ * Deliberately does NOT block on /models channel overrides: stack threads inherit Chief's override via parentId.
  */
-export function canRouteFirstmateMessage(opts: {
+export function canRouteChiefMessage(opts: {
   enabled: boolean;
   isGuildText: boolean;
   asOwner?: { fromVoice?: boolean; restored?: boolean; menuIds?: string[]; fromQuestions?: boolean; fromMasterQueue?: boolean };
   text: string;
 }): boolean {
   if (!opts.enabled || !opts.isGuildText) return false;
-  // Bot-written owner turns (Undo, handoff, non-relayed menu answers, restored jobs) stay with FIRSTMATE;
-  // spoken call turns, relayed #firstmate-questions turns (card fm-route-ask-answers-to-stack),
+  // Bot-written owner turns (Undo, handoff, non-relayed menu answers, restored jobs) stay with Chief;
+  // spoken call turns, relayed #chief-questions turns (card fm-route-ask-answers-to-stack),
   // and auto-moved Master Queue / Finished Jobs / Usage messages enter the stack router.
   if (opts.asOwner) {
     if (opts.asOwner.restored) return false;
@@ -293,11 +294,11 @@ export function canRouteFirstmateMessage(opts: {
 }
 
 /**
- * Post-fetch reply gate for FIRSTMATE routing (card router-never-run-mq-in-firstmate, fm-route-ask-answers-to-stack).
- * Replies to the Master Queue board, replies naming the Master Queue, and relayed #firstmate-questions turns
+ * Post-fetch reply gate for Chief routing (card router-never-run-mq-in-firstmate, fm-route-ask-answers-to-stack).
+ * Replies to the Master Queue board, replies naming the Master Queue, and relayed #chief-questions turns
  * always enter the stack router.
  */
-export function shouldKeepReplyInFirstmate(opts: {
+export function shouldKeepReplyInChief(opts: {
   answering: boolean;
   replyToMasterBoard: boolean;
   inherited?: string;
@@ -378,7 +379,7 @@ export function ruleRoute(text: string, ctx: RouteContext, cfg: RouterConfig): {
   if (namesVertex(text, cfg.stacks)) {
     return { decision: { stack: "vertex", by: "keyword", confidence: 0.95, detail: "word vertex (owner rule)" }, candidates: [] };
   }
-  // Card fm-route-ask-answers-to-stack: for relayed #firstmate-questions turns, resolve card stack/area before any stale inherited message stack.
+  // Card fm-route-ask-answers-to-stack: for relayed #chief-questions turns, resolve card stack/area before any stale inherited message stack.
   if (ctx.fromQuestions) {
     const cardHit = matchCardRule(ctx, cfg);
     if (cardHit) return { decision: cardHit, candidates: [] };
@@ -465,13 +466,13 @@ export const JUDGE_OVERRULES_KEYWORDS = 0.8;
  * Owner 2026-11-07 (card router-misfile-unsure-match): a 0.62 judge sent a "Discord bot restart" rule (keywords:
  * discord 3, infra 2) to infra, where a weak job match then offered an unrelated infra job. Now a judge answer
  * below JUDGE_OVERRULES_KEYWORDS that names a stack outside the keyword leaders loses: a sole leader wins, a tie
- * goes to the fallback (FIRSTMATE decides). Weak picks carry `alternatives` (the other evidenced stacks) so the
+ * goes to the fallback (Chief decides). Weak picks carry `alternatives` (the other evidenced stacks) so the
  * job menu can offer them.
  */
 function judgeOrLead(stack: string, confidence: number, leaders: string[], kwStacks: string[], fallback: string, tie: string): RouteDecision {
   const c = confidence.toFixed(2);
   const alts = (chosen: string, xs: string[]) => [...new Set(xs)].filter((x) => x !== chosen && x !== fallback).slice(0, 2);
-  // A weak vote for the fallback (FIRSTMATE) is an "unsure" and keeps the message there, as before.
+  // A weak vote for the fallback (Chief) is an "unsure" and keeps the message there, as before.
   if (confidence < JUDGE_OVERRULES_KEYWORDS && stack !== fallback && leaders.length && !leaders.includes(stack)) {
     if (leaders.length === 1) {
       const lead = leaders[0]!;
@@ -498,7 +499,7 @@ export async function routeMessage(text: string, ctx: RouteContext, cfg: RouterC
     const local = cfg.fallback;
     return { stack: local, by: local === cfg.fallback ? "fallback" : "keyword", confidence: 0.5, detail: `financial details stay local, no judge${tie}` };
   }
-  // Short follow-ups ("ok", "yes do it", "2") answer FIRSTMATE's last reply: no judge (it is confident even without context).
+  // Short follow-ups ("ok", "yes do it", "2") answer Chief's last reply: no judge (it is confident even without context).
   if (!r.candidates.length && text.trim().split(/\s+/).length <= 3) return { stack: cfg.fallback, by: "fallback", confidence: 0, detail: "short follow-up, no judge" };
   if (judge && text.trim()) return judgeRoute(text, cfg, judge, r.candidates, kwStacks, tie);
   if (r.candidates.includes(JOB_STACK)) {
@@ -511,7 +512,7 @@ export async function routeMessage(text: string, ctx: RouteContext, cfg: RouterC
  * The judge step (card router-judge-timeout, 2026-11-15). Claude gets `judgeTimeoutMs` per attempt and one retry
  * after a timeout; the JEV backup keeps the last eighth of the hard cap (at most 1.5 s); the cap aborts the rest.
  * The detail lists every attempt with its latency. When the judges fail, one clear keyword lead (no tie) still
- * routes; a tie including meta-dev routes to meta-dev instead of firstmate (card router-never-run-mq-in-firstmate);
+ * routes; a tie including meta-dev routes to meta-dev instead of chief (card router-never-run-mq-in-firstmate);
  * any other tie or no keyword stays in the fallback stack with `judgeFailed` (the notice).
  */
 async function judgeRoute(text: string, cfg: RouterConfig, judge: Judge, leaders: string[], kwStacks: string[], tie: string): Promise<RouteDecision> {
@@ -587,7 +588,7 @@ export function jevJudge(opts: {
         stack: {
           type: "choice",
           criteria,
-          instructions: { goal: "Pick the stack whose domain best matches the message.", rules: [`${GENERAL} is ONLY for pure read-only status or coordination questions or short acknowledgements.`, `NEVER pick ${GENERAL} for any work item (fix, build, add, change, update, implement, refactor, investigate, route, deploy, Master Queue, board, or bot work): always pick the matching work stack (${JOB_STACK} for Master Queue, board, orchestration, fm-spawn, autogrind, or routing; discord for Discord bot UX; or the closest domain stack).`] },
+          instructions: { goal: "Pick the stack whose domain best matches the message.", rules: [`${GENERAL} is ONLY for pure read-only status or coordination questions or short acknowledgements.`, `NEVER pick ${GENERAL} for any work item (fix, build, add, change, update, implement, refactor, investigate, route, deploy, Master Queue, board, or bot work): always pick the matching work stack (${JOB_STACK} for Master Queue, board, orchestration, mc-spawn, autogrind, or routing; discord for Discord bot UX; or the closest domain stack).`] },
         },
       },
     };
@@ -617,7 +618,7 @@ export type AskRouteMeta = {
 
 /**
  * Collect card ids, message ids, inherit ids, and question texts from asks.json records
- * for routing relayed #firstmate-questions turns (card fm-route-ask-answers-to-stack).
+ * for routing relayed #chief-questions turns (card fm-route-ask-answers-to-stack).
  */
 export function collectAskRouteRefs(
   sets: AskRouteMeta[],
@@ -676,14 +677,14 @@ export function cardRoutesFor(
     if (!matched) continue;
     if (c.id) cardIds.add(c.id);
     if (c.stack?.trim()) stacks.add(c.stack.trim());
-    if (c.area?.trim()) areas.add(c.area.trim());
+    if (c.area?.trim()) areas.add(stackKey(c.area.trim()));
   }
   return { cardIds: [...cardIds], stacks: [...stacks], areas: [...areas] };
 }
 
 /**
  * Find tracker card ids explicitly mentioned as whole tokens in ask/reply text (hyphenated slugs >= 6 chars).
- * Used as a fallback for relayed #firstmate-questions turns when asks.json `card` and `q`/`src` links do not match.
+ * Used as a fallback for relayed #chief-questions turns when asks.json `card` and `q`/`src` links do not match.
  */
 export function cardIdsMentionedInText(items: { id?: string }[], text: string): string[] {
   const lower = text.toLowerCase();
@@ -711,8 +712,8 @@ export type StackJob = { id: string; stack: string; preview: string; link?: stri
 export type StackStatus = { stack: string; emoji: string; title: string; threadId?: string; running: StackJob[]; queued: StackJob[]; done: number; failed: number; last?: StackJob };
 
 /**
- * Per-stack job states for the FIRSTMATE board, `/health` and `stacks.json`. In memory; the file is a
- * read-only snapshot for FIRSTMATE and other tools (written atomically).
+ * Per-stack job states for the Chief board, `/health` and `stacks.json`. In memory; the file is a
+ * read-only snapshot for Chief and other tools (written atomically).
  */
 export class StackTracker {
   private readonly jobs = new Map<string, StackJob>();
@@ -770,7 +771,7 @@ export class StackTracker {
       };
     });
   }
-  /** Lines for the FIRSTMATE queue board: busy stacks only. `link(job)` renders one job. */
+  /** Lines for the Chief queue board: busy stacks only. `link(job)` renders one job. */
   boardLines(link: (j: StackJob) => string): string[] {
     const busy = this.status().filter((s) => s.running.length || s.queued.length);
     if (!busy.length) return [];
@@ -795,14 +796,16 @@ export class StackTracker {
 
 // ---------- persistence: stack threads and routed message ids ----------
 
-/** `kept`: FIRSTMATE's own answers and run notices (id -> time): a reply to one stays with FIRSTMATE (card fm-reply-to-report-stack-route). */
+/** `kept`: Chief's own answers and run notices (id -> time): a reply to one stays with Chief (card fm-reply-to-report-stack-route). */
 export type RouterState = { threads: Record<string, string>; msgs: Record<string, { stack: string; at: number }>; kept?: Record<string, number> };
 
 export function loadRouterState(file: string): RouterState {
   try {
     if (existsSync(file)) {
       const d = JSON.parse(readFileSync(file, "utf8")) as Partial<RouterState>;
-      const st: RouterState = { threads: d.threads ?? {}, msgs: d.msgs ?? {}, ...(d.kept ? { kept: d.kept } : {}) };
+      const st: RouterState = { threads: {}, msgs: d.msgs ?? {}, ...(d.kept ? { kept: d.kept } : {}) };
+      for (const [name, id] of Object.entries(d.threads ?? {})) st.threads[stackKey(name)] ??= id;
+      for (const m of Object.values(st.msgs)) m.stack = stackKey(m.stack);
       applyReroute(file + ".reroute.json", st);
       return st;
     }
@@ -821,7 +824,7 @@ export function applyReroute(file: string, st: RouterState): number {
   let n = 0;
   try {
     const r = JSON.parse(readFileSync(file, "utf8")) as { stack?: string; ids?: string[] };
-    if (r.stack && Array.isArray(r.ids)) for (const id of r.ids) { st.msgs[id] = { stack: r.stack, at: st.msgs[id]?.at ?? Date.now() }; n++; }
+    if (r.stack && Array.isArray(r.ids)) for (const id of r.ids) { st.msgs[id] = { stack: stackKey(r.stack), at: st.msgs[id]?.at ?? Date.now() }; n++; }
     renameSync(file, file + ".applied");
   } catch {}
   return n;
@@ -842,7 +845,7 @@ export function saveRouterState(file: string, st: RouterState, now = Date.now())
   } catch {}
 }
 
-/** The router reply's text in the FIRSTMATE channel (edited in place as the job moves). */
+/** The router reply's text in the Chief channel (edited in place as the job moves). */
 export function routeNote(s: StackDef, d: RouteDecision, state: JobState, messageUrl: string, label = "open the routed message"): string {
   const icon = { queued: "⏳", running: "⚙️", done: "✅", failed: "❌", stopped: "🛑" }[state];
   const why = d.by === "judge"
@@ -860,7 +863,7 @@ export function routeNote(s: StackDef, d: RouteDecision, state: JobState, messag
  * session reads it first and updates it after every turn, so the context survives compaction, session resets and
  * archived Discord threads (threads are only the UI; the OMP session log stays the full record).
  */
-export function stackMemoryFile(name: string, dir = process.env.FM_STACKS_DIR ?? join(homedir(), ".local", "state", "fm-stacks")): string {
+export function stackMemoryFile(name: string, dir = process.env.MC_STACKS_DIR ?? join(homedir(), ".local", "state", "mc-stacks")): string {
   return join(dir, `${name.replace(/[^\w.-]/g, "_")}.md`);
 }
 
@@ -878,7 +881,7 @@ export function ensureStackMemory(s: StackDef, file = stackMemoryFile(s.name)): 
     "",
     "## Open cards",
     "",
-    "## Running jobs (fm board --stack " + s.name + ")",
+    "## Running jobs (mc board --stack " + s.name + ")",
     "",
     "## Standing rules",
     "",
@@ -890,12 +893,12 @@ export function ensureStackMemory(s: StackDef, file = stackMemoryFile(s.name)): 
   return file;
 }
 
-/** Guardrail header for non-stack turns that remain in FIRSTMATE (card router-never-run-mq-in-firstmate). */
-export function firstmateNoWorkPreamble(): string {
+/** Guardrail header for non-stack turns that remain in Chief (card router-never-run-mq-in-firstmate). */
+export function chiefNoWorkPreamble(): string {
   return [
     `[Chief guardrail] Chief is coordination-only and NEVER executes code, config, board, or investigation work directly.`,
-    `For any work item (including Master Queue, board, router, or bot changes), create a card and spawn it in its own stack/channel with \`fm-spawn --stack <stack>\` (\`${JOB_STACK}\` for Master Queue/board/orchestrator/routing, \`discord\` for Discord bot UX; never \`--stack ${GENERAL}\`).`,
-    `Job-start replies: include \`⚓ item:<card>\` (and \`channel_mention\` when \`fm-spawn\` prints one); NEVER tell the owner to "watch the channel" — the bot links the job channel automatically and adds a 💯 reaction once the card is done.`,
+    `For any work item (including Master Queue, board, router, or bot changes), create a card and spawn it in its own stack/channel with \`mc-spawn --stack <stack>\` (\`${JOB_STACK}\` for Master Queue/board/orchestrator/routing, \`discord\` for Discord bot UX; never \`--stack ${GENERAL}\`).`,
+    `Job-start replies: include \`⚓ item:<card>\` (and \`channel_mention\` when \`mc-spawn\` prints one); NEVER tell the owner to "watch the channel" — the bot links the job channel automatically and adds a 💯 reaction once the card is done.`,
     "",
   ].join("\n");
 }
@@ -904,11 +907,11 @@ export function stackPreamble(s: StackDef, d: RouteDecision, sourceUrl: string, 
   return [
     `[Chief router] You are the ${s.emoji} ${s.title} stack (sub-orchestrator "${s.name}") under Chief.`,
     `The router sent you this owner message from the Chief channel (${d.by}: ${d.detail}). Source: ${sourceUrl}`,
-    `Stack memory: read ${memory} FIRST (decisions with message links, open cards, running jobs, standing rules such as "no spawn during freeze", last 10 owner requests). After this turn, update it: add this request (with its link) to "Last 10 owner requests" (keep 10), record new decisions and rules, refresh open cards and running jobs (\`fm board --stack ${s.name}\`). It survives compaction and session resets; Discord threads are only the UI.`,
-    "Work only on this domain; related work stays in this stack. Report up to Chief: keep the Chief tracker current (fm find/fm set; set `fm field <id> stack " + s.name + "` on cards you create or work), and end with a short result.",
-    "If the message belongs to another domain, never drop it (owner 2026-10-30): hand it off yourself. Create a card (fm add <id> running <area> <title> --src <owner message link>), write a task file from ~/Documents/reports/web/firstmate/task-template.md (it must have a `Flow: full|short` line and a `## Acceptance check` section, see flow.md; fm-spawn refuses it otherwise; add a `Tags: a, b` line with clear theme tags such as api-keys, macos, macos-manual, instagram, trading, vertex, security, reminders: fm-spawn puts them on the card), start it with `fm-spawn --label <tab> --cwd <folder> --task <file> --card <id> --stack <right stack>`, and reply in one line with the stack, card id, and `⚓ item:<id>`. Never use --stack firstmate and never run the job in this Chief channel (owner 2026-11-26, card firstmate-stack-no-jobs): Chief takes only owner input and indicators; work on Chief itself, the master queue, orchestration, fm-spawn or autogrind uses --stack meta-dev.",
-    `Job-start replies: include \`⚓ item:<card>\` (and \`channel_mention\` when \`fm-spawn\` prints one); NEVER tell the owner to "watch the channel" — the bot links the job channel automatically and adds a 💯 reaction once the card is done.`,
-    `Coordination: before you start a job that touches a repo area, PR, branch, deploy or service, run \`fm board --stack ${s.name}\` and \`fm claims\`; never spawn a second job for a card that has a live job (fm-spawn refuses it).`,
+    `Stack memory: read ${memory} FIRST (decisions with message links, open cards, running jobs, standing rules such as "no spawn during freeze", last 10 owner requests). After this turn, update it: add this request (with its link) to "Last 10 owner requests" (keep 10), record new decisions and rules, refresh open cards and running jobs (\`mc board --stack ${s.name}\`). It survives compaction and session resets; Discord threads are only the UI.`,
+    "Work only on this domain; related work stays in this stack. Report up to Chief: keep the Chief tracker current (mc find/mc set; set `mc field <id> stack " + s.name + "` on cards you create or work), and end with a short result.",
+    "If the message belongs to another domain, never drop it (owner 2026-10-30): hand it off yourself. Create a card (mc add <id> running <area> <title> --src <owner message link>), write a task file from ~/Documents/reports/web/chief/task-template.md (it must have a `Flow: full|short` line and a `## Acceptance check` section, see flow.md; mc-spawn refuses it otherwise; add a `Tags: a, b` line with clear theme tags such as api-keys, macos, macos-manual, instagram, trading, vertex, security, reminders: mc-spawn puts them on the card), start it with `mc-spawn --label <tab> --cwd <folder> --task <file> --card <id> --stack <right stack>`, and reply in one line with the stack, card id, and `⚓ item:<id>`. Never use --stack chief and never run the job in this Chief channel (owner 2026-11-26, card firstmate-stack-no-jobs): Chief takes only owner input and indicators; work on Chief itself, the master queue, orchestration, mc-spawn or autogrind uses --stack meta-dev.",
+    `Job-start replies: include \`⚓ item:<card>\` (and \`channel_mention\` when \`mc-spawn\` prints one); NEVER tell the owner to "watch the channel" — the bot links the job channel automatically and adds a 💯 reaction once the card is done.`,
+    `Coordination: before you start a job that touches a repo area, PR, branch, deploy or service, run \`mc board --stack ${s.name}\` and \`mc claims\`; never spawn a second job for a card that has a live job (mc-spawn refuses it).`,
     "",
   ].join("\n");
 }

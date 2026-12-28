@@ -127,16 +127,16 @@ describe("detectAntigravityReplayLimitFailure", () => {
 });
 
 describe("replayLimitRotationNotice", () => {
-  test("formats stack, firstmate, and generic notices", () => {
+  test("formats stack, chief, and generic notices", () => {
     const stackNotice = replayLimitRotationNotice("stack-machines", { bytes: 192428, limit: 150000 });
     expect(stackNotice).toContain("stack-machines");
     expect(stackNotice).toContain("150000-byte");
     expect(stackNotice).toContain("192428 bytes");
-    expect(stackNotice).toContain("~/.local/state/fm-stacks/machines.md");
-    expect(stackNotice).toContain("fm board --stack machines");
+    expect(stackNotice).toContain("~/.local/state/mc-stacks/machines.md");
+    expect(stackNotice).toContain("mc board --stack machines");
 
-    const fmNotice = replayLimitRotationNotice("firstmate", { bytes: 210000, limit: 150000 });
-    expect(fmNotice).toContain("`fm`");
+    const mcNotice = replayLimitRotationNotice("chief", { bytes: 210000, limit: 150000 });
+    expect(mcNotice).toContain("`mc`");
 
     const genericNotice = replayLimitRotationNotice("1450000000377487360", {});
     expect(genericNotice).toContain("150000-byte");
@@ -196,7 +196,7 @@ describe("runOmp Antigravity replay-limit auto-rotation", () => {
     expect(calls[1]!.target.fresh).toBe(true);
     expect(calls[1]!.target.resumeFile).toBeUndefined();
     expect(calls[1]!.prompt).toContain("Session auto-rotated");
-    expect(calls[1]!.prompt).toContain("~/.local/state/fm-stacks/machines.md");
+    expect(calls[1]!.prompt).toContain("~/.local/state/mc-stacks/machines.md");
     expect(calls[1]!.prompt).toContain("Check rig status");
     expect(readFileSync(sessionFile, "utf8")).toBe(goodPrefix);
     expect(res.ok).toBe(true);

@@ -563,12 +563,12 @@ describe("answershadow: formatting, nudge cap, config, jobqueue", () => {
   });
 });
 
-describe("answershadow: end-to-end local decisions server + fake fm CLI + anti-recursion", () => {
+describe("answershadow: end-to-end local decisions server + fake mc CLI + anti-recursion", () => {
   let server: Bun.Server<undefined>;
   let decisionsCalls = 0;
   let tmpDir: string;
-  let fmLogPath: string;
-  let fakeFmPath: string;
+  let mcLogPath: string;
+  let fakeMcPath: string;
   let itemsPath: string;
   let runningPath: string;
 
@@ -590,16 +590,16 @@ describe("answershadow: end-to-end local decisions server + fake fm CLI + anti-r
       },
     });
     tmpDir = mkdtempSync(join(tmpdir(), "answershadow-e2e-"));
-    fmLogPath = join(tmpDir, "fm.log");
-    fakeFmPath = join(tmpDir, "fm");
+    mcLogPath = join(tmpDir, "mc.log");
+    fakeMcPath = join(tmpDir, "mc");
     itemsPath = join(tmpDir, "items.json");
     runningPath = join(tmpDir, "running.json");
     writeFileSync(
-      fakeFmPath,
-      `#!/usr/bin/env bash\necho "$FM_BY|$*" >> "${fmLogPath}"\n`,
+      fakeMcPath,
+      `#!/usr/bin/env bash\necho "$MC_BY|$*" >> "${mcLogPath}"\n`,
       "utf8",
     );
-    chmodSync(fakeFmPath, 0o755);
+    chmodSync(fakeMcPath, 0o755);
     writeFileSync(
       itemsPath,
       JSON.stringify({
@@ -695,7 +695,7 @@ describe("answershadow: end-to-end local decisions server + fake fm CLI + anti-r
 
   test("unrelated answer -> unrelated badge, exactly 1 nudge, card status written, zero recursion on nudge turn", async () => {
     decisionsCalls = 0;
-    writeFileSync(fmLogPath, "", "utf8");
+    writeFileSync(mcLogPath, "", "utf8");
     const edits: string[] = [];
     const nudges: string[] = [];
     const cap = new ShadowNudgeCap();
@@ -728,7 +728,7 @@ describe("answershadow: end-to-end local decisions server + fake fm CLI + anti-r
           markNeedsCheck,
           itemsFile: itemsPath,
           runningFile: runningPath,
-          fmBin: fakeFmPath,
+          mcBin: fakeMcPath,
         });
       },
     });
@@ -740,8 +740,8 @@ describe("answershadow: end-to-end local decisions server + fake fm CLI + anti-r
     expect(nudges[0]).toContain("unrelated");
     expect(edits).toEqual([`${wrongAnswer}\n-# 🙋 JEV: unrelated (0.9)`]);
 
-    const fmLines = readFileSync(fmLogPath, "utf8").trim().split("\n");
-    expect(fmLines).toEqual(["answer-shadow|status card-active shadow: unrelated 0.9, nudged once"]);
+    const mcLines = readFileSync(mcLogPath, "utf8").trim().split("\n");
+    expect(mcLines).toEqual(["answer-shadow|status card-active shadow: unrelated 0.9, nudged once"]);
 
     // Nudge turn's own answer must NEVER trigger another decisions call or nudge (no recursion)
     const onNudgeTurn = await runAnswerShadow({
@@ -793,7 +793,7 @@ describe("answershadow: end-to-end local decisions server + fake fm CLI + anti-r
   });
 
   test("config.nudge=false records 'nudge off' and skips nudge; 'skipped' nudge never downgrades live card", async () => {
-    writeFileSync(fmLogPath, "", "utf8");
+    writeFileSync(mcLogPath, "", "utf8");
     const wrongAnswer = "The weather tomorrow looks partly cloudy with a light breeze from the west.";
     const nudgeOff = await runAnswerShadow({
       config: { enabled: true, minConfidence: 0.6, nudge: false, timeoutMs: 4_000 },
@@ -819,18 +819,18 @@ describe("answershadow: end-to-end local decisions server + fake fm CLI + anti-r
           markNeedsCheck,
           itemsFile: itemsPath,
           runningFile: runningPath,
-          fmBin: fakeFmPath,
+          mcBin: fakeMcPath,
         });
       },
     });
     expect(nudgeOff.status).toBe("miss");
     expect(nudgeOff.status === "miss" && nudgeOff.outcome).toBe("nudge off");
-    expect(readFileSync(fmLogPath, "utf8").trim().split("\n")).toEqual([
+    expect(readFileSync(mcLogPath, "utf8").trim().split("\n")).toEqual([
       "answer-shadow|status card-active shadow: unrelated 0.9, nudge off",
     ]);
 
     // Live pane nudge skipped (e.g. stale replySeq or waiting owner item) does NOT mark partial needs check
-    writeFileSync(fmLogPath, "", "utf8");
+    writeFileSync(mcLogPath, "", "utf8");
     const skipped = await runAnswerShadow({
       config: { enabled: true, minConfidence: 0.6, nudge: true, timeoutMs: 4_000 },
       runKey: "ch-scratch:msg-skip",
@@ -853,19 +853,19 @@ describe("answershadow: end-to-end local decisions server + fake fm CLI + anti-r
           markNeedsCheck,
           itemsFile: itemsPath,
           runningFile: runningPath,
-          fmBin: fakeFmPath,
+          mcBin: fakeMcPath,
         });
       },
     });
     expect(skipped.status).toBe("miss");
     expect(skipped.status === "miss" && skipped.outcome).toBe("nudge skipped");
-    expect(readFileSync(fmLogPath, "utf8").trim().split("\n")).toEqual([
+    expect(readFileSync(mcLogPath, "utf8").trim().split("\n")).toEqual([
       "answer-shadow|status card-active shadow: unrelated 0.9, nudge skipped",
     ]);
   });
 
   test("ended run -> CAS --from partial 'needs check', excludes done cards, never clobbers waiting/open cards", async () => {
-    writeFileSync(fmLogPath, "", "utf8");
+    writeFileSync(mcLogPath, "", "utf8");
     const cap = new ShadowNudgeCap();
     const wrongAnswer = "The weather tomorrow looks partly cloudy with a light breeze from the west.";
 
@@ -891,14 +891,14 @@ describe("answershadow: end-to-end local decisions server + fake fm CLI + anti-r
           markNeedsCheck,
           itemsFile: itemsPath,
           runningFile: runningPath,
-          fmBin: fakeFmPath,
+          mcBin: fakeMcPath,
         });
       },
     });
 
     expect(ended.status).toBe("miss");
     expect(ended.status === "miss" && ended.outcome).toBe("needs check");
-    expect(readFileSync(fmLogPath, "utf8").trim().split("\n")).toEqual([
+    expect(readFileSync(mcLogPath, "utf8").trim().split("\n")).toEqual([
       "answer-shadow|status card-active shadow: unrelated 0.9, needs check",
       "answer-shadow|set card-active partial --from running,partial,planned,backlog needs check · shadow: unrelated 0.9, needs check",
     ]);
@@ -908,15 +908,15 @@ describe("answershadow: end-to-end local decisions server + fake fm CLI + anti-r
       resolveShadowCardIds({ tab: "card-done", cardId: "card-done", itemsFile: itemsPath, runningFile: runningPath }).ids,
     ).toEqual([]);
 
-    // Waiting and open cards get status line only, never fm set
-    writeFileSync(fmLogPath, "", "utf8");
+    // Waiting and open cards get status line only, never mc set
+    writeFileSync(mcLogPath, "", "utf8");
     await recordShadowCard({
       paneId: "pane-99",
       note: "shadow: unrelated 0.9, needs check",
       markNeedsCheck: true,
       itemsFile: itemsPath,
       runningFile: runningPath,
-      fmBin: fakeFmPath,
+      mcBin: fakeMcPath,
     });
     await recordShadowCard({
       paneId: "pane-98",
@@ -924,9 +924,9 @@ describe("answershadow: end-to-end local decisions server + fake fm CLI + anti-r
       markNeedsCheck: true,
       itemsFile: itemsPath,
       runningFile: runningPath,
-      fmBin: fakeFmPath,
+      mcBin: fakeMcPath,
     });
-    expect(readFileSync(fmLogPath, "utf8").trim().split("\n")).toEqual([
+    expect(readFileSync(mcLogPath, "utf8").trim().split("\n")).toEqual([
       "answer-shadow|status card-waiting shadow: unrelated 0.9, needs check",
       "answer-shadow|status card-open shadow: unrelated 0.9, needs check",
     ]);
@@ -939,7 +939,7 @@ describe("answershadow: end-to-end local decisions server + fake fm CLI + anti-r
       markNeedsCheck: true,
       itemsFile: itemsPath,
       runningFile: runningPath,
-      execFm: async (_bin, args) => {
+      execMc: async (_bin, args) => {
         if (args[0] === "set") throw Object.assign(new Error("card moved"), { code: 3 });
       },
       log: (s) => logs.push(s),
@@ -949,7 +949,7 @@ describe("answershadow: end-to-end local decisions server + fake fm CLI + anti-r
   });
 
   test("advisor re-ask: miss triggers advisor turn once, skips plain nudge, records card status, zero recursion", async () => {
-    writeFileSync(fmLogPath, "", "utf8");
+    writeFileSync(mcLogPath, "", "utf8");
     const callsBefore = decisionsCalls;
     const cap = new ShadowNudgeCap();
     const wrongAnswer = "The weather tomorrow looks partly cloudy with a light breeze from the west.";
@@ -988,7 +988,7 @@ describe("answershadow: end-to-end local decisions server + fake fm CLI + anti-r
           markNeedsCheck,
           itemsFile: itemsPath,
           runningFile: runningPath,
-          fmBin: fakeFmPath,
+          mcBin: fakeMcPath,
         });
       },
     });
@@ -1006,7 +1006,7 @@ describe("answershadow: end-to-end local decisions server + fake fm CLI + anti-r
     expect(advisorPrompts[0]).toContain(VALID_ASK);
     expect(advisorPrompts[0]).toContain(wrongAnswer);
     expect(plainNudges).toEqual([]);
-    expect(readFileSync(fmLogPath, "utf8").trim().split("\n")).toEqual([
+    expect(readFileSync(mcLogPath, "utf8").trim().split("\n")).toEqual([
       "answer-shadow|status card-active shadow: unrelated 0.9, advisor re-asked once",
     ]);
 
@@ -1068,7 +1068,7 @@ describe("answershadow: end-to-end local decisions server + fake fm CLI + anti-r
   });
 
   test("advisor re-ask fallback, config.advisorReask=false, ended, skipped, and error handling", async () => {
-    writeFileSync(fmLogPath, "", "utf8");
+    writeFileSync(mcLogPath, "", "utf8");
     const wrongAnswer = "The weather tomorrow looks partly cloudy with a light breeze from the west.";
 
     // 1. advisorReask returns "fallback" -> falls through to plain nudge inside the same single cap slot
@@ -1098,7 +1098,7 @@ describe("answershadow: end-to-end local decisions server + fake fm CLI + anti-r
           markNeedsCheck,
           itemsFile: itemsPath,
           runningFile: runningPath,
-          fmBin: fakeFmPath,
+          mcBin: fakeMcPath,
         });
       },
     });
@@ -1110,7 +1110,7 @@ describe("answershadow: end-to-end local decisions server + fake fm CLI + anti-r
     }
     expect(nudges.length).toBe(1);
     expect(nudges[0]).toContain(SHADOW_NUDGE_PREFIX);
-    expect(readFileSync(fmLogPath, "utf8").trim().split("\n")).toEqual([
+    expect(readFileSync(mcLogPath, "utf8").trim().split("\n")).toEqual([
       "answer-shadow|status card-active shadow: unrelated 0.9, nudged once",
     ]);
 
@@ -1140,7 +1140,7 @@ describe("answershadow: end-to-end local decisions server + fake fm CLI + anti-r
     expect(advOff.status === "miss" && advOff.advisorReasked).toBe(false);
 
     // 3. advisorReask returns "ended" -> marks partial needs check and does NOT call plain nudge
-    writeFileSync(fmLogPath, "", "utf8");
+    writeFileSync(mcLogPath, "", "utf8");
     let plainCalled = 0;
     const ended = await runAnswerShadow({
       config: { enabled: true, minConfidence: 0.6, nudge: true, advisorReask: true, timeoutMs: 4_000 },
@@ -1167,13 +1167,13 @@ describe("answershadow: end-to-end local decisions server + fake fm CLI + anti-r
           markNeedsCheck,
           itemsFile: itemsPath,
           runningFile: runningPath,
-          fmBin: fakeFmPath,
+          mcBin: fakeMcPath,
         });
       },
     });
     expect(plainCalled).toBe(0);
     expect(ended.status === "miss" && ended.outcome).toBe("needs check");
-    expect(readFileSync(fmLogPath, "utf8").trim().split("\n")).toEqual([
+    expect(readFileSync(mcLogPath, "utf8").trim().split("\n")).toEqual([
       "answer-shadow|status card-active shadow: unrelated 0.9, needs check",
       "answer-shadow|set card-active partial --from running,partial,planned,backlog needs check · shadow: unrelated 0.9, needs check",
     ]);

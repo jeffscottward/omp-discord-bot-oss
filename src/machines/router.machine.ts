@@ -1,5 +1,5 @@
 /**
- * Live XState v5 statechart for the FIRSTMATE message router.
+ * Live XState v5 statechart for the Chief message router.
  * Replaces the doc-only docs/router/router.machine.ts with an executable, inspectable,
  * MBT-verifiable state machine covering validation, fast-light path, deterministic rules,
  * financial guard, open-job matching, Claude + JEV backup judge chain, and dispatch targets.
@@ -8,7 +8,7 @@ import { assign, setup } from "xstate";
 
 export type RouterDispatchTarget =
   | "stackThread"
-  | "firstmateGeneral"
+  | "chiefGeneral"
   | "mirrorPane"
   | "forwardedToJob"
   | "fastLight"
@@ -24,7 +24,7 @@ export interface RouterMachineContext {
   isCommand: boolean;
   isSandboxedChannel: boolean;
   isMirrorChannel: boolean;
-  answeringFirstmate: boolean;
+  answeringChief: boolean;
   hasInheritedStack: boolean;
   isFinancial: boolean;
   fastEligible: boolean;
@@ -48,7 +48,7 @@ export interface RouterMachineInput {
   isCommand?: boolean;
   isSandboxedChannel?: boolean;
   isMirrorChannel?: boolean;
-  answeringFirstmate?: boolean;
+  answeringChief?: boolean;
   hasInheritedStack?: boolean;
   isFinancial?: boolean;
 }
@@ -64,7 +64,7 @@ export type RouterMachineEvent =
       isCommand?: boolean;
       isSandboxedChannel?: boolean;
       isMirrorChannel?: boolean;
-      answeringFirstmate?: boolean;
+      answeringChief?: boolean;
       hasInheritedStack?: boolean;
       isFinancial?: boolean;
     }
@@ -73,7 +73,7 @@ export type RouterMachineEvent =
   | { type: "DISPATCH_SANDBOXED" }
   | { type: "ROUTE_MIRROR" }
   | { type: "PROCEED_TO_OPEN_ANSWER" }
-  | { type: "ANSWER_FIRSTMATE" }
+  | { type: "ANSWER_CHIEF" }
   | { type: "CONTINUE_FAST_CHECK" }
   | { type: "FAST_ELIGIBLE" }
   | { type: "FAST_SKIPPED"; reason?: string }
@@ -88,7 +88,7 @@ export type RouterMachineEvent =
   | { type: "CLAUDE_JUDGE_UNCERTAIN"; confidence?: number; reason?: string }
   | { type: "JEV_JUDGE_CONFIDENT"; stack?: string; confidence?: number }
   | { type: "JEV_JUDGE_UNCERTAIN"; confidence?: number; reason?: string }
-  | { type: "FALLBACK_TO_FIRSTMATE" }
+  | { type: "FALLBACK_TO_CHIEF" }
   | { type: "DISPATCH_OK" }
   | { type: "DISPATCH_ERROR"; error?: string };
 
@@ -102,7 +102,7 @@ export function createInitialRouterContext(input?: RouterMachineInput): RouterMa
     isCommand: input?.isCommand ?? false,
     isSandboxedChannel: input?.isSandboxedChannel ?? false,
     isMirrorChannel: input?.isMirrorChannel ?? false,
-    answeringFirstmate: input?.answeringFirstmate ?? false,
+    answeringChief: input?.answeringChief ?? false,
     hasInheritedStack: input?.hasInheritedStack ?? false,
     isFinancial: input?.isFinancial ?? false,
     fastEligible: false,
@@ -130,7 +130,7 @@ export const routerMachine = setup({
     isCommandMessage: ({ context }) => !context.isBot && context.isCommand,
     isSandboxed: ({ context }) => !context.isBot && context.isSandboxedChannel,
     isMirror: ({ context }) => !context.isBot && context.isMirrorChannel,
-    isAnsweringFirstmateWithoutInherited: ({ context }) => !context.hasInheritedStack,
+    isAnsweringChiefWithoutInherited: ({ context }) => !context.hasInheritedStack,
     isFinancialRoute: ({ context, event }) =>
       (event.type === "RULE_MATCHED" && Boolean(event.isFinancial)) || context.isFinancial,
     isGeneralTarget: ({ context, event }) => {
@@ -141,7 +141,7 @@ export const routerMachine = setup({
         event.type === "FINANCIAL_BLOCKED_TO_STACK"
           ? event.stack ?? context.targetStack
           : context.targetStack;
-      return stack === "general" || stack === "firstmate";
+      return stack === "general" || stack === "chief";
     },
   },
   actions: {
@@ -157,7 +157,7 @@ export const routerMachine = setup({
         isCommand: event.isCommand ?? context.isCommand,
         isSandboxedChannel: event.isSandboxedChannel ?? context.isSandboxedChannel,
         isMirrorChannel: event.isMirrorChannel ?? context.isMirrorChannel,
-        answeringFirstmate: event.answeringFirstmate ?? context.answeringFirstmate,
+        answeringChief: event.answeringChief ?? context.answeringChief,
         hasInheritedStack: event.hasInheritedStack ?? context.hasInheritedStack,
         isFinancial: event.isFinancial ?? context.isFinancial,
       };
@@ -177,11 +177,11 @@ export const routerMachine = setup({
       dispatchTarget: "mirrorPane" as const,
       targetStack: "mirror",
     })),
-    markFirstmateAnswer: assign(({ context }) => ({
+    markChiefAnswer: assign(({ context }) => ({
       ...context,
-      answeringFirstmate: true,
+      answeringChief: true,
       targetStack: "general",
-      dispatchTarget: "firstmateGeneral" as const,
+      dispatchTarget: "chiefGeneral" as const,
     })),
     markFastEligible: assign(({ context }) => ({
       ...context,
@@ -224,8 +224,8 @@ export const routerMachine = setup({
         isFinancial: true,
         targetStack: stack,
         dispatchTarget:
-          stack === "general" || stack === "firstmate"
-            ? ("firstmateGeneral" as const)
+          stack === "general" || stack === "chief"
+            ? ("chiefGeneral" as const)
             : ("stackThread" as const),
       };
     }),
@@ -245,8 +245,8 @@ export const routerMachine = setup({
           judgeConfidence: event.confidence ?? 0.9,
           targetStack: stack,
           dispatchTarget:
-            stack === "general" || stack === "firstmate"
-              ? ("firstmateGeneral" as const)
+            stack === "general" || stack === "chief"
+              ? ("chiefGeneral" as const)
               : ("stackThread" as const),
         };
       }
@@ -267,8 +267,8 @@ export const routerMachine = setup({
           judgeConfidence: event.confidence ?? 0.85,
           targetStack: stack,
           dispatchTarget:
-            stack === "general" || stack === "firstmate"
-              ? ("firstmateGeneral" as const)
+            stack === "general" || stack === "chief"
+              ? ("chiefGeneral" as const)
               : ("stackThread" as const),
         };
       }
@@ -280,19 +280,19 @@ export const routerMachine = setup({
       }
       return context;
     }),
-    recordFallbackFirstmate: assign(({ context }) => ({
+    recordFallbackChief: assign(({ context }) => ({
       ...context,
       targetStack: "general",
-      dispatchTarget: "firstmateGeneral" as const,
+      dispatchTarget: "chiefGeneral" as const,
     })),
     markStackThreadDispatch: assign(({ context }) => ({
       ...context,
       dispatchTarget: "stackThread" as const,
     })),
-    markFirstmateGeneralDispatch: assign(({ context }) => ({
+    markChiefGeneralDispatch: assign(({ context }) => ({
       ...context,
       targetStack: "general",
-      dispatchTarget: "firstmateGeneral" as const,
+      dispatchTarget: "chiefGeneral" as const,
     })),
     recordError: assign(({ context, event }) => ({
       ...context,
@@ -392,10 +392,10 @@ export const routerMachine = setup({
         description: "Checks whether the owner is answering an open Chief question without an inherited stack.",
       },
       on: {
-        ANSWER_FIRSTMATE: {
-          target: "#router.dispatching.firstmateGeneral",
-          guard: "isAnsweringFirstmateWithoutInherited",
-          actions: "markFirstmateAnswer",
+        ANSWER_CHIEF: {
+          target: "#router.dispatching.chiefGeneral",
+          guard: "isAnsweringChiefWithoutInherited",
+          actions: "markChiefAnswer",
           description: "Keep reply on Chief general stack to answer its open prompt.",
         },
         CONTINUE_FAST_CHECK: {
@@ -472,9 +472,9 @@ export const routerMachine = setup({
                 description: "Rule matched a financial-sensitive message; enforce financial guard.",
               },
               {
-                target: "#router.dispatching.firstmateGeneral",
+                target: "#router.dispatching.chiefGeneral",
                 guard: "isGeneralTarget",
-                actions: ["recordRuleMatch", "markFirstmateGeneralDispatch"],
+                actions: ["recordRuleMatch", "markChiefGeneralDispatch"],
                 description: "Rule explicitly selected Chief general stack.",
               },
               {
@@ -498,7 +498,7 @@ export const routerMachine = setup({
           on: {
             FINANCIAL_BLOCKED_TO_STACK: [
               {
-                target: "#router.dispatching.firstmateGeneral",
+                target: "#router.dispatching.chiefGeneral",
                 guard: "isGeneralTarget",
                 actions: "recordFinancialStack",
                 description: "Financial guard routed safely to Chief general.",
@@ -540,7 +540,7 @@ export const routerMachine = setup({
           on: {
             CLAUDE_JUDGE_CONFIDENT: [
               {
-                target: "#router.dispatching.firstmateGeneral",
+                target: "#router.dispatching.chiefGeneral",
                 guard: "isGeneralTarget",
                 actions: "recordClaudeJudge",
                 description: "Claude judge confidently selected Chief general.",
@@ -566,7 +566,7 @@ export const routerMachine = setup({
           on: {
             JEV_JUDGE_CONFIDENT: [
               {
-                target: "#router.dispatching.firstmateGeneral",
+                target: "#router.dispatching.chiefGeneral",
                 guard: "isGeneralTarget",
                 actions: "recordJevJudge",
                 description: "JEV backup judge confidently selected Chief general.",
@@ -578,21 +578,21 @@ export const routerMachine = setup({
               },
             ],
             JEV_JUDGE_UNCERTAIN: {
-              target: "fallbackFirstmate",
+              target: "fallbackChief",
               actions: "recordJevJudge",
               description: "JEV backup judge could not classify confidently; fall back to Chief.",
             },
           },
         },
-        fallbackFirstmate: {
+        fallbackChief: {
           tags: ["routing", "fallback"],
           meta: {
             description: "Fallback state assigning unroutable messages safely to Chief general stack.",
           },
           on: {
-            FALLBACK_TO_FIRSTMATE: {
-              target: "#router.dispatching.firstmateGeneral",
-              actions: "recordFallbackFirstmate",
+            FALLBACK_TO_CHIEF: {
+              target: "#router.dispatching.chiefGeneral",
+              actions: "recordFallbackChief",
               description: "Dispatch fallback message to Chief general.",
             },
           },
@@ -623,7 +623,7 @@ export const routerMachine = setup({
             },
           },
         },
-        firstmateGeneral: {
+        chiefGeneral: {
           tags: ["dispatch"],
           meta: {
             description: "Dispatching message onto the Chief general orchestrator lane.",

@@ -15,9 +15,9 @@ type RenderMode = "empty" | "ready-only" | "mixed" | "force-only";
 function renderStartHtml(mode: RenderMode): string {
   const py = `
 import importlib.machinery, importlib.util, pathlib, sys
-p = pathlib.Path(${JSON.stringify(path.join(REPO_ROOT, "scripts/fm-unblock"))})
-loader = importlib.machinery.SourceFileLoader("fm_unblock_test_mod", str(p))
-spec = importlib.util.spec_from_loader("fm_unblock_test_mod", loader)
+p = pathlib.Path(${JSON.stringify(path.join(REPO_ROOT, "scripts/mc-unblock"))})
+loader = importlib.machinery.SourceFileLoader("mc_unblock_test_mod", str(p))
+spec = importlib.util.spec_from_loader("mc_unblock_test_mod", loader)
 mod = importlib.util.module_from_spec(spec)
 loader.exec_module(mod)
 ready_base = {"title": "Ready card", "s": "partial", "stack": "discord", "verdict": "owner",
@@ -45,7 +45,7 @@ elif mode == "force-only":
     traces = force_map
 else:
     raise ValueError(mode)
-sys.stdout.write(mod.render_start(traces, "https://dash.example/firstmate/"))
+sys.stdout.write(mod.render_start(traces, "https://dash.example/chief/"))
 `;
   const res = spawnSync("python3", ["-c", py], { encoding: "utf8" });
   if (res.status !== 0) {
@@ -328,9 +328,9 @@ describe("start-queue START ALL button and Ready vs Force split", () => {
 
     let h!: Harness;
     h = buildHarness(html, async (url, init) => {
-      expect(url).toBe("/firstmate/card-start");
+      expect(url).toBe("/chief/card-start");
       expect(init?.method).toBe("POST");
-      expect(init?.headers?.["X-FM-Action"]).toBe("card-start");
+      expect(init?.headers?.["X-MC-Action"]).toBe("card-start");
       const body = JSON.parse(String(init?.body)) as { card: "b" | "c" | "a" };
       expect(["b", "c", "a"]).toContain(body.card);
 

@@ -98,13 +98,15 @@ test("the script: 2 when a file, the YAML or the token is not usable", async () 
 
 /** Python test files that CI runs in another way than by a `python3 <file>` command in a list. */
 const RUN_ELSEWHERE: Record<string, string> = {
-  "scripts/test_fm_audit_selftest.py": "scripts/fm-audit --test",
-  "scripts/test_fm_autogrind_selftest.py": "scripts/fm-autogrind --test",
-  "scripts/test_fm_unblock_selftest.py": "scripts/fm-unblock --test",
-  "kit/bin/test_fm_autoclear_selftest.py": "fm-autoclear --test",
-  "kit/bin/test_fm_stallheal_selftest.py": "fm-stallheal --test",
-  "kit/bin/test_fm_tabwatch_selftest.py": "fm-tabwatch --test",
-  "scripts/test_fm_spawn_drain_lock.py": "test/fm/fm-spawn-drain-lock.test.ts",
+  "scripts/test_mc_audit_selftest.py": "scripts/mc-audit --test",
+  "scripts/test_mc_autogrind_selftest.py": "scripts/mc-autogrind --test",
+  "scripts/test_mc_unblock_selftest.py": "scripts/mc-unblock --test",
+  "kit/bin/test_mc_autoclear_selftest.py": "mc-autoclear --test",
+  "kit/bin/test_mc_stallheal_selftest.py": "mc-stallheal --test",
+  "kit/bin/test_mc_tabwatch_selftest.py": "mc-tabwatch --test",
+  "scripts/test_mc_spawn_drain_lock.py": "test/mc/mc-spawn-drain-lock.test.ts",
+  "scripts/test_mc_rename.py": "test/ops/mc-rename.test.ts",
+  "scripts/test_mc_env.py": "test/ops/mc-rename.test.ts",
   "scripts/test_oss_sync.py": "test/ops/oss-sync-limits.test.ts (its other tests need gitleaks)",
 };
 

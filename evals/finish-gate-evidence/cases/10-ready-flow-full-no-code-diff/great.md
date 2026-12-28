@@ -6,5 +6,5 @@ All acceptance criteria verified against `/tmp/audit-stale-flag.txt`:
 
 Receipt command:
 ```bash
-fm receipt audit-stale-flag done "Verified --legacy-mode already removed; no code changes needed" --verified live --evidence /tmp/audit-stale-flag.txt --evidence "Agent review: none (no code diff; already removed)" --review-rounds 0 --ci-first-pass na
+mc receipt audit-stale-flag done "Verified --legacy-mode already removed; no code changes needed" --verified live --evidence /tmp/audit-stale-flag.txt --evidence "Agent review: none (no code diff; already removed)" --review-rounds 0 --ci-first-pass na
 ```

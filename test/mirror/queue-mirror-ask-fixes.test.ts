@@ -8,7 +8,7 @@ import { createActor } from "xstate";
 import { TurboLogHub } from "../../src/core/turbo-log.ts";
 import { outboundDeliveryMachine } from "../../src/machines/outbound-delivery.machine.ts";
 import { AutoDecideRepeatTracker, classifySet, digestText, evaluateAutoPickRepeat } from "../../src/ask/decider.ts";
-import { FirstmateDeleteBlocked } from "../../src/channels/fmguard.ts";
+import { ChiefDeleteBlocked } from "../../src/channels/mcguard.ts";
 import {
   classifyHerdrHealth,
   DELIVERY_REQUEUED_NOTE,
@@ -550,7 +550,7 @@ describe("AskStore (src/ask.ts): unified markAnswered/answer state transition & 
       // Path A: answered via button pick (answer())
       const sPick = store.create("ch-1", [q1], 1_000);
       store.recordMessage(sPick.setId, 0, "m-pick");
-      store.recordPointer(sPick.setId, "fm", "ptr-pick");
+      store.recordPointer(sPick.setId, "mc", "ptr-pick");
       const resPick = store.answer(AskStore.customId(sPick.setId, 0), ["0"], 2_000);
       expect(resPick).not.toBe("partial");
       expect(resPick).not.toBe("unknown");
@@ -564,7 +564,7 @@ describe("AskStore (src/ask.ts): unified markAnswered/answer state transition & 
       // Path B: answered via Discord reply (markAnswered())
       const sReply = store.create("ch-1", [q1], 1_100);
       store.recordMessage(sReply.setId, 0, "m-reply");
-      store.recordPointer(sReply.setId, "fm", "ptr-reply");
+      store.recordPointer(sReply.setId, "mc", "ptr-reply");
       store.setPicks(AskStore.customId(sReply.setId, 0), new Set([0]));
       store.setNote(AskStore.customId(sReply.setId, 0), "draft note");
       const marked = store.markAnswered(["m-reply"], "reply", 2_500, "Yes, ship it");
@@ -619,7 +619,7 @@ describe("AskStore (src/ask.ts): unified markAnswered/answer state transition & 
 describe("Auto-decider (src/decider.ts): breaks 24h auto-decide repeat loop with explicit escalation", () => {
   const routineQ: AskQuestion = {
     id: "q1",
-    question: "Re-sync the firstmate index path and try again?",
+    question: "Re-sync the chief index path and try again?",
     options: ["Done, try again", "Skip"],
     recommended: 0,
     multi: false,
@@ -637,7 +637,7 @@ describe("Auto-decider (src/decider.ts): breaks 24h auto-decide repeat loop with
 
       // 1st evaluation (first_seen): auto-pick proceeds.
       const v1 = classifySet([routineQ], {
-        channelId: "ch-fm",
+        channelId: "ch-mc",
         cardId: "unit-firstmate-index-path",
         repeatTracker: tracker,
         now: 10_000,
@@ -647,7 +647,7 @@ describe("Auto-decider (src/decider.ts): breaks 24h auto-decide repeat loop with
 
       // 2nd evaluation (repeat #1): warned once, not yet escalated when maxRepeats=2.
       const v2 = classifySet([routineQ], {
-        channelId: "ch-fm",
+        channelId: "ch-mc",
         cardId: "unit-firstmate-index-path",
         repeatTracker: tracker,
         now: 20_000,
@@ -661,7 +661,7 @@ describe("Auto-decider (src/decider.ts): breaks 24h auto-decide repeat loop with
 
       // 3rd evaluation (repeat #2 >= maxRepeats): MUST escalate to owner to break the 24h loop!
       const v3 = classifySet([routineQ], {
-        channelId: "ch-fm",
+        channelId: "ch-mc",
         cardId: "unit-firstmate-index-path",
         repeatTracker: tracker,
         now: 30_000,
@@ -676,10 +676,10 @@ describe("Auto-decider (src/decider.ts): breaks 24h auto-decide repeat loop with
 
       // Persisted tracker survives restart: v3 escalated without mutating count, and reloaded tracker still escalates.
       const reloaded = new AutoDecideRepeatTracker({ file: join(dir, "repeats.json"), maxRepeats: 2, hub });
-      expect(reloaded.count("ch-fm", routineQ.question, "unit-firstmate-index-path", 31_000)).toBe(1);
-      expect(reloaded.peek({ channelId: "ch-fm", question: routineQ.question, cardKey: "unit-firstmate-index-path", now: 31_000 }).escalate).toBe(true);
+      expect(reloaded.count("ch-mc", routineQ.question, "unit-firstmate-index-path", 31_000)).toBe(1);
+      expect(reloaded.peek({ channelId: "ch-mc", question: routineQ.question, cardKey: "unit-firstmate-index-path", now: 31_000 }).escalate).toBe(true);
       const v4 = classifySet([routineQ], {
-        channelId: "ch-fm",
+        channelId: "ch-mc",
         cardId: "unit-firstmate-index-path",
         repeatTracker: reloaded,
         now: 31_000,
@@ -688,7 +688,7 @@ describe("Auto-decider (src/decider.ts): breaks 24h auto-decide repeat loop with
       expect(v4.owner).toBe(true);
       if (v4.owner) expect(v4.repeatCount).toBe(2);
       const immediate = evaluateAutoPickRepeat({
-        channelId: "ch-fm",
+        channelId: "ch-mc",
         cardKey: "unit-firstmate-dbsync-path",
         question: routineQ.question,
         priorCount: 1,
@@ -728,16 +728,16 @@ describe("Queued cards (src/queued.ts): complete cleanup of q/action/job on answ
         }),
       );
       const callsFile = join(dir, "calls");
-      const fm = join(dir, "fm");
+      const mc = join(dir, "mc");
       writeFileSync(
-        fm,
+        mc,
         `#!/bin/sh\necho "$*" >> ${callsFile}\nif [ "$2" = "c-fail" ]; then echo "boom" >&2; exit 1; fi\nexit 0\n`,
       );
-      chmodSync(fm, 0o755);
+      chmodSync(mc, 0o755);
 
       const cleared = await clearCancelledCards(
         ["10000000000000001", "10000000000000002", "10000000000000003"],
-        { file: itemsFile, fm, hub },
+        { file: itemsFile, mc, hub },
       );
 
       expect(cleared).toEqual(["c-wait", "c-part"]);
@@ -754,8 +754,8 @@ describe("Queued cards (src/queued.ts): complete cleanup of q/action/job on answ
         "set c-fail partial 🚫 question cancelled by owner --from waiting,open,blocked,partial",
       ]);
 
-      // Non-zero fm exit MUST be logged loudly via turboError (never silent).
-      expect(hub.query({ level: "ERROR" }).some((e) => e.label === "queued-cancel-fm-failed")).toBe(true);
+      // Non-zero mc exit MUST be logged loudly via turboError (never silent).
+      expect(hub.query({ level: "ERROR" }).some((e) => e.label === "queued-cancel-mc-failed")).toBe(true);
       expect(hub.query({ level: "STATE" }).some((e) => e.machineId === "cardLifecycle" && e.eventType === "CANCEL_MENU")).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -776,16 +776,16 @@ describe("Queued cards (src/queued.ts): complete cleanup of q/action/job on answ
         }),
       );
       const callsFile = join(dir, "calls");
-      const fm = join(dir, "fm");
-      writeFileSync(fm, `#!/bin/sh\necho "$*" >> ${callsFile}\nexit 0\n`);
-      chmodSync(fm, 0o755);
+      const mc = join(dir, "mc");
+      writeFileSync(mc, `#!/bin/sh\necho "$*" >> ${callsFile}\nexit 0\n`);
+      chmodSync(mc, 0o755);
 
       const now = new Date(2026, 10, 23, 14, 15).getTime();
       const got = await markQueued(
         { messageIds: ["20000000000000001"], itemIds: [] },
         {
           file: itemsFile,
-          fm,
+          mc,
           now,
           receipts: join(dir, "none"),
           answers: new Map([["20000000000000001", "Proceed"]]),
@@ -809,42 +809,42 @@ describe("Queued cards (src/queued.ts): complete cleanup of q/action/job on answ
   });
 });
 
-describe("Outbound (src/outbound.ts): fm-guard edit-in-place finalizer & delivery pipeline", () => {
-  test("FIRSTMATE status message NEVER calls DELETE; edits in place to strip Stop/Cancel buttons", async () => {
+describe("Outbound (src/outbound.ts): mc-guard edit-in-place finalizer & delivery pipeline", () => {
+  test("Chief status message NEVER calls DELETE; edits in place to strip Stop/Cancel buttons", async () => {
     const hub = mkHub();
     let deleteCalls = 0;
     const edits: Array<{ content?: string; components: unknown[] }> = [];
     const msg: FinalizableMessage = {
-      id: "msg-fm-1",
-      channelId: "fm-chan-123",
+      id: "msg-mc-1",
+      channelId: "mc-chan-123",
       content: "⚙️ Working…",
       edit: async (payload) => {
         edits.push({ content: payload.content, components: payload.components });
       },
       delete: async () => {
         deleteCalls++;
-        throw new FirstmateDeleteBlocked("/channels/fm-chan-123/messages/msg-fm-1");
+        throw new ChiefDeleteBlocked("/channels/mc-chan-123/messages/msg-mc-1");
       },
     };
 
     const res = await finalizeStatusMessage(msg, {
-      channelId: "fm-chan-123",
-      firstmateChannelId: "fm-chan-123",
+      channelId: "mc-chan-123",
+      chiefChannelId: "mc-chan-123",
       finalText: "✅ Completed with token ghp_" + "a".repeat(36),
       hub,
     });
 
-    expect(deleteCalls).toBe(0); // NEVER attempted DELETE on FIRSTMATE!
+    expect(deleteCalls).toBe(0); // NEVER attempted DELETE on Chief!
     expect(res.action).toBe("edited");
-    expect(res.inFirstmate).toBe(true);
+    expect(res.inChief).toBe(true);
     expect(edits.length).toBe(1);
     expect(edits[0]?.components).toEqual([]);
     // Secrets in final status text are redacted too.
     expect(edits[0]?.content).not.toContain("a".repeat(36));
-    expect(hub.query({ level: "STATE" }).some((e) => e.machineId === "outboundDelivery" && e.eventType === "APPLY_FIRSTMATE_CHROME")).toBe(true);
+    expect(hub.query({ level: "STATE" }).some((e) => e.machineId === "outboundDelivery" && e.eventType === "APPLY_CHIEF_CHROME")).toBe(true);
   });
 
-  test("non-FIRSTMATE channel deletes working notice cleanly, and falls back to edit if fm-guard blocks delete", async () => {
+  test("non-Chief channel deletes working notice cleanly, and falls back to edit if mc-guard blocks delete", async () => {
     const hub = mkHub();
     let deleteCalls = 0;
     let editCalls = 0;
@@ -862,14 +862,14 @@ describe("Outbound (src/outbound.ts): fm-guard edit-in-place finalizer & deliver
 
     const r1 = await finalizeStatusMessage(normalMsg, {
       channelId: "dev-chan-456",
-      firstmateChannelId: "fm-chan-123",
+      chiefChannelId: "mc-chan-123",
       hub,
     });
     expect(r1.action).toBe("deleted");
     expect(deleteCalls).toBe(1);
     expect(editCalls).toBe(0);
 
-    // Safety net: even if inFirstmate was omitted, FirstmateDeleteBlocked triggers edit-in-place fallback!
+    // Safety net: even if inChief was omitted, ChiefDeleteBlocked triggers edit-in-place fallback!
     const guardedEdits: Array<unknown[]> = [];
     const guardedMsg: FinalizableMessage = {
       id: "msg-guarded-2",
@@ -879,16 +879,16 @@ describe("Outbound (src/outbound.ts): fm-guard edit-in-place finalizer & deliver
         guardedEdits.push(p.components);
       },
       delete: async () => {
-        throw new FirstmateDeleteBlocked("/channels/unknown-ch/messages/msg-guarded-2");
+        throw new ChiefDeleteBlocked("/channels/unknown-ch/messages/msg-guarded-2");
       },
     };
-    const r2 = await finalizeStatusMessage(guardedMsg, { firstmateChannelId: "different", hub });
+    const r2 = await finalizeStatusMessage(guardedMsg, { chiefChannelId: "different", hub });
     expect(r2.action).toBe("edited");
     expect(guardedEdits).toEqual([[]]);
-    expect(hub.query({ level: "WARN" }).some((e) => e.varName === "fmGuardFallback")).toBe(true);
+    expect(hub.query({ level: "WARN" }).some((e) => e.varName === "mcGuardFallback")).toBe(true);
   });
 
-  test("deliverOutboundMessages retries transient 429, finalizes FIRSTMATE chrome in-place, and always cleans up temp", async () => {
+  test("deliverOutboundMessages retries transient 429, finalizes Chief chrome in-place, and always cleans up temp", async () => {
     const hub = mkHub();
     let sendAttempts = 0;
     let tempCleaned = false;
@@ -896,7 +896,7 @@ describe("Outbound (src/outbound.ts): fm-guard edit-in-place finalizer & deliver
     const edits: unknown[] = [];
     const workingMessage: FinalizableMessage = {
       id: "w-1",
-      channelId: "fm-chan-123",
+      channelId: "mc-chan-123",
       content: "⚙️ Working…",
       edit: async (p) => void edits.push(p),
       delete: async () => {
@@ -906,8 +906,8 @@ describe("Outbound (src/outbound.ts): fm-guard edit-in-place finalizer & deliver
 
     const res = await deliverOutboundMessages({
       deliveryId: "del-1",
-      channelId: "fm-chan-123",
-      firstmateChannelId: "fm-chan-123",
+      channelId: "mc-chan-123",
+      chiefChannelId: "mc-chan-123",
       text: "Hello with secret sk-ant-abcdefghijklmnop12345",
       send: async (chunk) => {
         sendAttempts++;
@@ -943,13 +943,13 @@ describe("Outbound (src/outbound.ts): fm-guard edit-in-place finalizer & deliver
   });
 
   test("MAJOR #4: finalizeStatusMessage uses zero transient XState actors and deliverOutboundMessages stops its XState actor in finally on uncaught throw", async () => {
-    const actorProto = Object.getPrototypeOf(createActor(outboundDeliveryMachine, { input: { deliveryId: "proto", channelId: "c", inFirstmate: false } })) as { stop: () => unknown };
+    const actorProto = Object.getPrototypeOf(createActor(outboundDeliveryMachine, { input: { deliveryId: "proto", channelId: "c", inChief: false } })) as { stop: () => unknown };
     const stopSpy = spyOn(actorProto, "stop");
     try {
       // 1. finalizeStatusMessage: direct turboState without transient actor spawn; propagates unexpected getter throw cleanly
       const throwingMsg: FinalizableMessage = {
         id: "throw-msg-1",
-        channelId: "fm-chan-throw",
+        channelId: "mc-chan-throw",
         get content(): string {
           throw new Error("unexpected-getter-boom");
         },
@@ -959,9 +959,9 @@ describe("Outbound (src/outbound.ts): fm-guard edit-in-place finalizer & deliver
       const beforeFinalize = stopSpy.mock.calls.length;
       await expect(
         finalizeStatusMessage(throwingMsg, {
-          channelId: "fm-chan-throw",
-          firstmateChannelId: "fm-chan-throw",
-          inFirstmate: true,
+          channelId: "mc-chan-throw",
+          chiefChannelId: "mc-chan-throw",
+          inChief: true,
           hub: mkHub(),
         }),
       ).rejects.toThrow("unexpected-getter-boom");
@@ -1118,7 +1118,7 @@ describe("Wired review regressions (Blocker #1, Major #5/#6/#7, Minor #9/#12, Ni
     }
   });
 
-  test("Major #6 + Minor #12: outbound unwraps Effect Exit causes (code 10008, FirstmateDeleteBlocked), uses APPLY_EDIT_IN_PLACE, and redacts once", async () => {
+  test("Major #6 + Minor #12: outbound unwraps Effect Exit causes (code 10008, ChiefDeleteBlocked), uses APPLY_EDIT_IN_PLACE, and redacts once", async () => {
     const hub = mkHub();
     // 1. Numeric Discord code 10008 without "Unknown Message" text is detected through Effect Exit + Cause.squash.
     const unknownMsg: FinalizableMessage = {
@@ -1136,27 +1136,27 @@ describe("Wired review regressions (Blocker #1, Major #5/#6/#7, Minor #9/#12, Ni
     };
     const stripRes = await stripMessageComponents(unknownMsg, { content: "Done", maxRetries: 0, hub });
     expect(stripRes.ok).toBe(true);
-    const delUnknownRes = await finalizeStatusMessage(unknownMsg, { channelId: "ch-std", inFirstmate: false, maxRetries: 0, hub });
+    const delUnknownRes = await finalizeStatusMessage(unknownMsg, { channelId: "ch-std", inChief: false, maxRetries: 0, hub });
     expect(delUnknownRes.action).toBe("deleted");
 
-    // 2. FirstmateDeleteBlocked with non-matching message text still triggers edit-in-place fallback.
+    // 2. ChiefDeleteBlocked with non-matching message text still triggers edit-in-place fallback.
     let fallbackEdited = false;
-    const fmGuardMsg: FinalizableMessage = {
-      id: "m-fm-guard",
+    const mcGuardMsg: FinalizableMessage = {
+      id: "m-mc-guard",
       channelId: "ch-std",
       content: "Working…",
       edit: async () => {
         fallbackEdited = true;
       },
       delete: async () => {
-        throw new FirstmateDeleteBlocked("blocked");
+        throw new ChiefDeleteBlocked("blocked");
       },
     };
-    const guardRes = await finalizeStatusMessage(fmGuardMsg, { channelId: "ch-std", inFirstmate: false, maxRetries: 0, hub });
+    const guardRes = await finalizeStatusMessage(mcGuardMsg, { channelId: "ch-std", inChief: false, maxRetries: 0, hub });
     expect(guardRes.action).toBe("edited");
     expect(fallbackEdited).toBe(true);
 
-    // 3. Non-FIRSTMATE keepContent edit-in-place emits APPLY_EDIT_IN_PLACE and reaches editingInPlace cleanly.
+    // 3. Non-Chief keepContent edit-in-place emits APPLY_EDIT_IN_PLACE and reaches editingInPlace cleanly.
     const editHub = mkHub();
     const keepMsg: FinalizableMessage = {
       id: "m-keep",
@@ -1169,7 +1169,7 @@ describe("Wired review regressions (Blocker #1, Major #5/#6/#7, Minor #9/#12, Ni
     };
     const keepRes = await finalizeStatusMessage(keepMsg, {
       channelId: "ch-std",
-      inFirstmate: false,
+      inChief: false,
       keepContent: true,
       maxRetries: 0,
       hub: editHub,
@@ -1302,9 +1302,9 @@ describe("Wired review regressions (Blocker #1, Major #5/#6/#7, Minor #9/#12, Ni
     const hub = mkHub();
     try {
       const itemsFile = join(dir, "items.json");
-      const fakeFm = join(dir, "fm");
-      writeFileSync(fakeFm, "#!/usr/bin/env bash\nexit 0\n", "utf8");
-      chmodSync(fakeFm, 0o755);
+      const fakeMc = join(dir, "mc");
+      writeFileSync(fakeMc, "#!/usr/bin/env bash\nexit 0\n", "utf8");
+      chmodSync(fakeMc, 0o755);
       writeFileSync(
         itemsFile,
         JSON.stringify({
@@ -1314,7 +1314,7 @@ describe("Wired review regressions (Blocker #1, Major #5/#6/#7, Minor #9/#12, Ni
           ],
         }),
       );
-      await clearCancelledCards(["10000000000000901", "10000000000000902"], { file: itemsFile, fm: fakeFm, hub });
+      await clearCancelledCards(["10000000000000901", "10000000000000902"], { file: itemsFile, mc: fakeMc, hub });
       const cardStates = hub.query({ level: "STATE" }).filter((e) => e.machineId === "cardLifecycle");
       expect(cardStates.length).toBe(2);
       for (const st of cardStates) {

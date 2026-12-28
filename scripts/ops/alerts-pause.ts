@@ -5,7 +5,7 @@
 import { clearPause, parseDuration, readPause, setPause } from "../../src/ops/alertpause.ts";
 
 const [cmd = "status", ...rest] = process.argv.slice(2);
-const by = process.env.FM_BY || (process.env.HERDR_PANE_ID ? `pane:${process.env.HERDR_PANE_ID}` : "cli");
+const by = process.env.MC_BY || (process.env.HERDR_PANE_ID ? `pane:${process.env.HERDR_PANE_ID}` : "cli");
 if (cmd === "status") {
   const p = readPause();
   console.log(JSON.stringify(p ? { paused: true, ...p, untilIso: new Date(p.until).toISOString() } : { paused: false }));

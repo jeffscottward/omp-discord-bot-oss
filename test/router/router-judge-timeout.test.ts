@@ -23,7 +23,7 @@ function hang<T>(signal?: AbortSignal | null): Promise<T> {
 }
 const dead: Judge = (_t, _s, o) => hang(o?.signal);
 const hangFetch = (init?: RequestInit) => hang<Response>(init?.signal);
-const claudeOk = (key: string) => new Response(JSON.stringify({ content: [{ type: "text", text: `"stack":{"${key}":0.97,"infra":0.02,"firstmate":0.01}}` }] }));
+const claudeOk = (key: string) => new Response(JSON.stringify({ content: [{ type: "text", text: `"stack":{"${key}":0.97,"infra":0.02,"chief":0.01}}` }] }));
 const orOk = () => Response.json({ answers: { stack: { choice: "infra", confidence: 0.9 } } });
 
 /** Real decisionsFetch + jevJudge over a fake network: `claude[i]` answers attempt i, `or` the backup. */
@@ -84,7 +84,7 @@ describe("router judge timeout", () => {
     expect(ms).toBeGreaterThanOrEqual(2_990);
     expect(ms).toBeLessThan(4_000); // cap + 1 s slack
     expect(d.by).toBe("fallback");
-    expect(d.stack).toBe("firstmate");
+    expect(d.stack).toBe("chief");
     expect(d.judgeFailed).toBe("judge timeout");
     expect(aborted).toBe(true);
   });
@@ -109,14 +109,14 @@ describe("router judge timeout", () => {
     expect(e.judgeFailed).toBeUndefined();
   });
 
-  test("both judges fail on a keyword tie or no keyword → FIRSTMATE with the notice", async () => {
+  test("both judges fail on a keyword tie or no keyword → Chief with the notice", async () => {
     const d = await routeMessage(tied, {}, routerConfig({ stacks, judgeTimeoutMs: 100 }), dead);
-    expect(d.stack).toBe("firstmate");
+    expect(d.stack).toBe("chief");
     expect(d.judgeFailed).toBe("judge timeout");
     const e = await routeMessage(plain, {}, routerConfig({ stacks }), async () => {
       throw new Error("HTTP 402");
     });
-    expect(e.stack).toBe("firstmate");
+    expect(e.stack).toBe("chief");
     expect(e.judgeFailed).toContain("402");
   });
 });
@@ -126,7 +126,7 @@ describe("Claude retry bookkeeping (decisionsFetch)", () => {
   const body = JSON.stringify({
     model: "~typesafe/jev-latest",
     state: { task: "Route one owner message.", message: "restart the discord bot" },
-    questions: { stack: { type: "choice", criteria: { discord: "Discord bot", infra: "Rig", firstmate: "General" }, instructions: { goal: "Pick the stack.", rules: ["Unclear: firstmate."] } } },
+    questions: { stack: { type: "choice", criteria: { discord: "Discord bot", infra: "Rig", chief: "General" }, instructions: { goal: "Pick the stack.", rules: ["Unclear: chief."] } } },
   });
   function setup() {
     let clock = 1_000_000;

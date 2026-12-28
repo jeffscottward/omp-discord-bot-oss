@@ -153,19 +153,19 @@ describe("card fable-429-spawn-fallback: live Fable probe", () => {
   });
 });
 
-describe("fm-spawn per-stack OMP args", () => {
-  /** Evaluate a Python expression on the fm-spawn module `x` (loaded from `script`) and return it as JSON. */
-  const py = (expr: string, f: string, extra: Record<string, string> = {}, script = join(import.meta.dir, "..", "..", "scripts", "fm-spawn")) => {
+describe("mc-spawn per-stack OMP args", () => {
+  /** Evaluate a Python expression on the mc-spawn module `x` (loaded from `script`) and return it as JSON. */
+  const py = (expr: string, f: string, extra: Record<string, string> = {}, script = join(import.meta.dir, "..", "..", "scripts", "mc-spawn")) => {
     const code = `import importlib.util,importlib.machinery as m,json\nl=m.SourceFileLoader('fs','${script}')\ns=importlib.util.spec_from_loader('fs',l);x=importlib.util.module_from_spec(s);l.exec_module(x)\nprint(json.dumps(${expr}))`;
-    // scratch state + stable overlay copy: a vertex pick never writes the real ~/.local/state/fm-spawn
+    // scratch state + stable overlay copy: a vertex pick never writes the real ~/.local/state/mc-spawn
     const scratch = join(dir, `st-${Math.random()}`);
     // card fm-spawn-no-openai-inherit: a Claude-default OMP config, so the host's config (or none in CI) never adds
     // the no-OpenAI roles overlay to these picks
     const ompCfg = join(dir, "omp-config-claude.yml");
     writeFileSync(ompCfg, "modelRoles:\n  default: anthropic/claude-opus-5-5\n");
-    const env = { FM_SPAWN_FABLE_PROBE: join(dir, `py-${Math.random()}.json`), FM_SPAWN_OMP: fakeOmp(0, "ok"),
-      FM_SPAWN_STATE: scratch, FM_SPAWN_VERTEX_OVERLAY: join(scratch, "vertex-overlay.yml"), FM_SPAWN_OMP_CONFIG: ompCfg,
-      ...extra, FM_SPAWN_LIMITWATCH: f };
+    const env = { MC_SPAWN_FABLE_PROBE: join(dir, `py-${Math.random()}.json`), MC_SPAWN_OMP: fakeOmp(0, "ok"),
+      MC_SPAWN_STATE: scratch, MC_SPAWN_VERTEX_OVERLAY: join(scratch, "vertex-overlay.yml"), MC_SPAWN_OMP_CONFIG: ompCfg,
+      ...extra, MC_SPAWN_LIMITWATCH: f };
     const r = Bun.spawnSync(["python3", "-c", code], { env: { ...process.env, ...env } });
     return JSON.parse(r.stdout.toString());
   };
@@ -183,28 +183,28 @@ describe("fm-spawn per-stack OMP args", () => {
     const ok = state({ "a|anthropic:7d:fable": { fraction: 0.5 } });
     const omp429 = fakeOmp(1, "", TOO_MANY);
     const pf = join(dir, `py-${Math.random()}.json`);
-    expect(load(ok, "vertex", { FM_SPAWN_OMP: omp429, FM_SPAWN_FABLE_PROBE: pf })[0]).toBe("--config");
-    expect(JSON.parse(readFileSync(pf, "utf8"))).toMatchObject({ ok: false, status: "429", retryAfterMs: 68672000, by: "fm-spawn" });
+    expect(load(ok, "vertex", { MC_SPAWN_OMP: omp429, MC_SPAWN_FABLE_PROBE: pf })[0]).toBe("--config");
+    expect(JSON.parse(readFileSync(pf, "utf8"))).toMatchObject({ ok: false, status: "429", retryAfterMs: 68672000, by: "mc-spawn" });
     // the cached failure holds: no second request inside its TTL, and the TS rule reads the same file the same way
-    expect(load(ok, "vertex", { FM_SPAWN_OMP: omp429, FM_SPAWN_FABLE_PROBE: pf })[0]).toBe("--config");
+    expect(load(ok, "vertex", { MC_SPAWN_OMP: omp429, MC_SPAWN_FABLE_PROBE: pf })[0]).toBe("--config");
     expect(readFileSync(`${omp429}.calls`, "utf8").trim().split("\n")).toHaveLength(1);
     expect(stackModel("vertex", ok, NOW, pf)).toBeUndefined();
     const pok = join(dir, `py-${Math.random()}.json`);
-    expect(load(ok, "vertex", { FM_SPAWN_OMP: fakeOmp(0, "ok\n"), FM_SPAWN_FABLE_PROBE: pok }).slice(0, 2)).toEqual(["--model", FABLE_MODEL]);
+    expect(load(ok, "vertex", { MC_SPAWN_OMP: fakeOmp(0, "ok\n"), MC_SPAWN_FABLE_PROBE: pok }).slice(0, 2)).toEqual(["--model", FABLE_MODEL]);
     expect(stackModel("vertex", ok, NOW, pok)).toBe(FABLE_MODEL);
     // a missing omp or a timeout is no answer: Opus
-    expect(load(ok, "vertex", { FM_SPAWN_OMP: join(dir, "no-such-omp") })[0]).toBe("--config");
+    expect(load(ok, "vertex", { MC_SPAWN_OMP: join(dir, "no-such-omp") })[0]).toBe("--config");
   });
-  test("a probe the bot wrote is honored by fm-spawn (one shared file)", () => {
+  test("a probe the bot wrote is honored by mc-spawn (one shared file)", () => {
     const ok = state({ "a|anthropic:7d:fable": { fraction: 0.5 } });
     const omp = fakeOmp(0, "ok");
-    expect(load(ok, "vertex", { FM_SPAWN_OMP: omp, FM_SPAWN_FABLE_PROBE: probe({ ok: false, status: "429", checkedAt: NOW - 1000, by: "bot" }) })[0]).toBe("--config");
+    expect(load(ok, "vertex", { MC_SPAWN_OMP: omp, MC_SPAWN_FABLE_PROBE: probe({ ok: false, status: "429", checkedAt: NOW - 1000, by: "bot" }) })[0]).toBe("--config");
     expect(existsSync(`${omp}.calls`)).toBe(false);
   });
-  test("the probe never gets PI_CONFIG_FILES (no overlay, no auto-redeem) in fm-spawn either", () => {
+  test("the probe never gets PI_CONFIG_FILES (no overlay, no auto-redeem) in mc-spawn either", () => {
     const ok = state({ "a|anthropic:7d:fable": { fraction: 0.5 } });
     const omp = fakeOmp(0, "ok");
-    load(ok, "vertex", { FM_SPAWN_OMP: omp, PI_CONFIG_FILES: VERTEX_OVERLAY });
+    load(ok, "vertex", { MC_SPAWN_OMP: omp, PI_CONFIG_FILES: VERTEX_OVERLAY });
     const calls = readFileSync(`${omp}.calls`, "utf8");
     expect(calls).toContain("PI=unset");
     expect(calls).not.toContain("--config");
@@ -212,12 +212,12 @@ describe("fm-spawn per-stack OMP args", () => {
   test("--dry-run's pick (probe=False) sends no request and reports the cache state", () => {
     const ok = state({ "a|anthropic:7d:fable": { fraction: 0.5 } });
     const omp = fakeOmp(1, "", TOO_MANY);
-    expect(py(`[x.stack_omp_args('vertex', ${NOW}, probe=False), x.fable_probe_state(${NOW})]`, ok, { FM_SPAWN_OMP: omp })).toEqual([
+    expect(py(`[x.stack_omp_args('vertex', ${NOW}, probe=False), x.fable_probe_state(${NOW})]`, ok, { MC_SPAWN_OMP: omp })).toEqual([
       ["--model", FABLE_MODEL, "--config", expect.any(String)],
       "stale",
     ]);
     const failed = probe({ ok: false, status: "429", checkedAt: NOW - 1000 });
-    expect(py(`[x.stack_omp_args('vertex', ${NOW}, probe=False)[0], x.fable_probe_state(${NOW})]`, ok, { FM_SPAWN_OMP: omp, FM_SPAWN_FABLE_PROBE: failed })).toEqual(["--config", "fresh-fail"]);
+    expect(py(`[x.stack_omp_args('vertex', ${NOW}, probe=False)[0], x.fable_probe_state(${NOW})]`, ok, { MC_SPAWN_OMP: omp, MC_SPAWN_FABLE_PROBE: failed })).toEqual(["--config", "fresh-fail"]);
     expect(existsSync(`${omp}.calls`)).toBe(false);
   });
   test("Python and TS read OMP's answers the same way", () => {
@@ -225,7 +225,7 @@ describe("fm-spawn per-stack OMP args", () => {
     const pyOut = py(`[x.fable_probe_verdict(*c) for c in ${JSON.stringify(cases)}]`, NO_PROBE);
     expect(pyOut).toEqual(cases.map(([rc, out, err]) => fableProbeVerdict(rc, out, err)));
   });
-  // Card omp-task-overlay-repair (2026-11-22): fm-tick runs fm-spawn from harness-tick/releases/<sha>, and tick-install
+  // Card omp-task-overlay-repair (2026-11-22): mc-tick runs mc-spawn from harness-tick/releases/<sha>, and tick-install
   // deletes old releases. The --config path a job gets must still exist after a later install swapped and pruned them.
   test("the overlay path a Vertex job gets survives a release swap (tick-install layout)", () => {
     const root = join(dir, `ht-${Math.random()}`);
@@ -234,9 +234,9 @@ describe("fm-spawn per-stack OMP args", () => {
       const r = join(root, "releases", name, "bot");
       mkdirSync(join(r, "scripts"), { recursive: true });
       mkdirSync(join(r, "config"), { recursive: true });
-      cpSync(join(repoRoot, "scripts", "fm-spawn"), join(r, "scripts", "fm-spawn"));
+      cpSync(join(repoRoot, "scripts", "mc-spawn"), join(r, "scripts", "mc-spawn"));
       for (const f of readdirSync(join(repoRoot, "scripts"))) {
-        if (f.startsWith("fm_spawn_") && f.endsWith(".py")) {
+        if ((f.startsWith("mc_spawn_") || f === "mc_env.py") && f.endsWith(".py")) {
           cpSync(join(repoRoot, "scripts", f), join(r, "scripts", f));
         }
       }
@@ -247,8 +247,8 @@ describe("fm-spawn per-stack OMP args", () => {
       renameSync(join(root, "current.new"), join(root, "current"));
     };
     const stable = join(dir, `stable-${Math.random()}`, "vertex-overlay.yml");
-    const env = { FM_SPAWN_OMP: join(dir, "no-such-omp"), FM_SPAWN_VERTEX_OVERLAY: stable };
-    const pick = () => py(`x.stack_omp_args('vertex', ${NOW})`, NO_PROBE, env, join(root, "current", "bot", "scripts", "fm-spawn")) as string[];
+    const env = { MC_SPAWN_OMP: join(dir, "no-such-omp"), MC_SPAWN_VERTEX_OVERLAY: stable };
+    const pick = () => py(`x.stack_omp_args('vertex', ${NOW})`, NO_PROBE, env, join(root, "current", "bot", "scripts", "mc-spawn")) as string[];
     release("A", "claudeResets:\n  autoRedeem: \"yes\"\n# A\n");
     swap("A");
     const a = pick();
@@ -262,21 +262,21 @@ describe("fm-spawn per-stack OMP args", () => {
     expect(existsSync(a[1] ?? "")).toBe(true); // the running job's path is still there
     expect(pick()).toEqual(["--config", stable]); // the next job gets the same path, refreshed in place to B
     expect(readFileSync(stable, "utf8")).toContain("# B");
-    // an fm-spawn whose own release overlay is gone keeps the stable copy (never a missing file)
+    // an mc-spawn whose own release overlay is gone keeps the stable copy (never a missing file)
     release("C", "unused\n");
     rmSync(join(root, "releases", "C", "bot", "config", "vertex-overlay.yml"));
-    const c = py(`x.stack_omp_args('vertex', ${NOW})`, NO_PROBE, env, join(root, "releases", "C", "bot", "scripts", "fm-spawn")) as string[];
+    const c = py(`x.stack_omp_args('vertex', ${NOW})`, NO_PROBE, env, join(root, "releases", "C", "bot", "scripts", "mc-spawn")) as string[];
     expect(c).toEqual(["--config", stable]);
     expect(readFileSync(stable, "utf8")).toContain("# B");
   });
   test("a dry run reports the stable path and writes nothing; a failed copy falls back to the release overlay", () => {
     const stable = join(dir, `stable-${Math.random()}`, "vertex-overlay.yml");
-    const env = { FM_SPAWN_OMP: join(dir, "no-such-omp"), FM_SPAWN_VERTEX_OVERLAY: stable };
+    const env = { MC_SPAWN_OMP: join(dir, "no-such-omp"), MC_SPAWN_VERTEX_OVERLAY: stable };
     expect(py(`x.stack_omp_args('vertex', ${NOW}, probe=False)`, NO_PROBE, env)).toEqual(["--model", FABLE_MODEL, "--config", stable]);
     expect(existsSync(stable)).toBe(false);
     const blocker = join(dir, `file-${Math.random()}`);
     writeFileSync(blocker, "not a folder");
-    const got = py(`x.stack_omp_args('vertex', ${NOW})`, NO_PROBE, { ...env, FM_SPAWN_VERTEX_OVERLAY: join(blocker, "vertex-overlay.yml") }) as string[];
+    const got = py(`x.stack_omp_args('vertex', ${NOW})`, NO_PROBE, { ...env, MC_SPAWN_VERTEX_OVERLAY: join(blocker, "vertex-overlay.yml") }) as string[];
     expect(got).toEqual(["--config", realpathSync(VERTEX_OVERLAY)]);
   });
 });

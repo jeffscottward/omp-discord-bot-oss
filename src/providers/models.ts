@@ -209,7 +209,7 @@ export function listGrouped(ompBin = join(homedir(), ".local", "bin", "omp")): R
 /**
  * Owner 2026-11-09 (card model-fable-vertex-only): Opus 5.5 everywhere; Claude Fable 5.2 and the saved Claude resets
  * only for Vertex work. Runs in these stacks get Fable (unless a /models override is set) and the overlay that turns
- * claudeResets.autoRedeem on (global config has it off). scripts/fm-spawn mirrors this for Herdr jobs.
+ * claudeResets.autoRedeem on (global config has it off). scripts/mc-spawn mirrors this for Herdr jobs.
  */
 export const FABLE_MODEL = FABLE_MODEL_ID;
 export const VERTEX_STACKS: ReadonlySet<string> = new Set(["vertex", "vertex-ui"]);
@@ -238,7 +238,7 @@ export function limitwatchFableOpen(file = LIMITWATCH_STATE, now = Date.now()): 
  * Card fable-429-spawn-fallback (2026-11-11): limitwatch can show an account with Fable room while OMP still sends
  * Fable to another one (OMP kept a stale tier:fable block on the free account and fell back to the
  * earliest-unblocking account, whose shared week was spent: every Vertex job died on 429). So Fable also needs a
- * recent live probe through OMP's own account pick. scripts/fm-spawn uses the same file, TTLs, probe and verdict.
+ * recent live probe through OMP's own account pick. scripts/mc-spawn uses the same file, TTLs, probe and verdict.
  */
 export const FABLE_PROBE_FILE = join(dirname(LIMITWATCH_STATE), "fable-probe.json");
 export const FABLE_PROBE_OK_TTL_MS = 20 * 60_000;

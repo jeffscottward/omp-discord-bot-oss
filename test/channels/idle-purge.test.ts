@@ -160,7 +160,7 @@ G = "900000000000000000"
 cats = json.load(open(os.path.join(os.environ["HOME"], "cats.json")))
 idle_unsampled, recent, thread_busy, live, carded, item = sf(NOW - 10 * DAY), sf(NOW - DAY), sf(NOW - 9 * DAY), sf(NOW - 12 * DAY), sf(NOW - 10 * DAY + 5000), sf(NOW - 10 * DAY + 9000)
 thread, thread_msg = sf(NOW - 9 * DAY + 1000), sf(NOW - DAY)
-card_thread = sf(NOW - 10 * DAY + 6000)  # an old thread of "carded" that an open FIRSTMATE card links
+card_thread = sf(NOW - 10 * DAY + 6000)  # an old thread of "carded" that an open Chief card links
 chans = [{"id": cats["bot"], "type": 4, "name": "bot"}, {"id": cats["lookup"], "type": 4, "name": "lookup"}]
 chans += [{"id": i, "type": 0, "name": "ch-" + i[-5:], "parent_id": cats["bot"], "last_message_id": i} for i in (idle_unsampled, recent, thread_busy, live, carded, item)]
 deleted = []
@@ -187,7 +187,7 @@ if not os.path.exists(os.path.join(os.environ["HOME"], ".config/omp-discord/conf
     w(".config/omp-discord/config.json", {"guildId": G, "mirror": {"categories": {"local": "RIG"}, "stackCategories": {"bot": [cats["bot"]], "lookup": [cats["lookup"]]}}})
     # Card ux-stable-threads-links: done cards that link the channel deleted below, and a live channel that has an old
     # JSON copy (a copy is written before the delete; the channel can be held after it): only the first gets relinked.
-    w("Documents/reports/web/firstmate/items.json", {"items": [{"id": "msg-card", "s": "planned"}, {"id": "c", "s": "running", "q": f"https://discord.com/channels/{G}/{card_thread}"},
+    w("Documents/reports/web/chief/items.json", {"items": [{"id": "msg-card", "s": "planned"}, {"id": "c", "s": "running", "q": f"https://discord.com/channels/{G}/{card_thread}"},
         {"id": "d-gone", "s": "done", "cts": 5, "src": f"https://discord.com/channels/{G}/{idle_unsampled}/{idle_unsampled}"},
         {"id": "d-live", "s": "done", "cts": 6, "src": f"https://discord.com/channels/{G}/{live}/{live}"}]})
     w(f".local/state/omp-discord/deleted-archive/20261101T000000/{live}-held.json", {"id": live, "channel": "held", "messages": [], "threads": []})
@@ -225,7 +225,7 @@ test("main: deletes an idle unsampled channel in a 5-channel category (no 40 gat
   expect(why[first.ids.idle!]).toContain("cost cap left 1 of 1 unsampled for the model");
   // Card ux-stable-threads-links: the done card of the deleted channel points at its HTML copy, at the linked message;
   // src stays, cts stays (Done order). The live channel with an old copy is not touched.
-  const items = () => JSON.parse(readFileSync(join(home, "Documents/reports/web/firstmate/items.json"), "utf8")).items as Record<string, unknown>[];
+  const items = () => JSON.parse(readFileSync(join(home, "Documents/reports/web/chief/items.json"), "utf8")).items as Record<string, unknown>[];
   const page = `/reports/discord-archive/${first.ids.idle}.html#m${first.ids.idle}`;
   expect(items().find((i) => i.id === "d-gone")).toMatchObject({ l: page, cts: 5, src: `https://discord.com/channels/900000000000000000/${first.ids.idle}/${first.ids.idle}` });
   expect(items().find((i) => i.id === "d-live")).toEqual({ id: "d-live", s: "done", cts: 6, src: `https://discord.com/channels/900000000000000000/${first.ids.live}/${first.ids.live}` });
@@ -290,8 +290,8 @@ w = lambda p, v: (os.makedirs(os.path.dirname(os.path.join(os.environ["HOME"], p
 link = lambda ch, m: f"https://discord.com/channels/{G}/{ch}/{m}"
 if not os.path.exists(os.path.join(os.environ["HOME"], ".config/omp-discord/config.json")):
     w(".config/omp-discord/bot.env", "DISCORD_TOKEN=x")
-    w(".config/omp-discord/config.json", {"guildId": G, "dashboardUrl": "https://rig.example.ts.net/reports/firstmate/"})
-    w("Documents/reports/web/firstmate/items.json", {"items": [
+    w(".config/omp-discord/config.json", {"guildId": G, "dashboardUrl": "https://rig.example.ts.net/reports/chief/"})
+    w("Documents/reports/web/chief/items.json", {"items": [
         {"id": "a", "s": "done", "cts": 1, "src": link(GONE, "1450000000071303168")},
         {"id": "b", "s": "done", "cts": 2, "l": "https://github.com/x/y/pull/3", "n": "shipped", "src": link(GONE, "1450000000075497472")},
         {"id": "c", "s": "done", "cts": 3, "src": link(LIVE, "1450000000079691776")},
@@ -308,7 +308,7 @@ sys.stdout = real
 print(json.dumps({"code": code, "out": buf.getvalue(), "calls": calls}))
 `, argv);
   type Run = { code: number; out: string; calls: string[] };
-  const items = () => JSON.parse(readFileSync(join(home, "Documents/reports/web/firstmate/items.json"), "utf8")).items as Record<string, unknown>[];
+  const items = () => JSON.parse(readFileSync(join(home, "Documents/reports/web/chief/items.json"), "utf8")).items as Record<string, unknown>[];
   const page = "https://rig.example.ts.net/reports/discord-archive/1450000000054525952.html";
   const dry = JSON.parse(py(["--relink-saved", "--dry-run"])) as Run;
   expect(dry.out).toContain(`(dry run) a l -> ${page}#m1450000000071303168`);
@@ -332,12 +332,12 @@ print(json.dumps({"code": code, "out": buf.getvalue(), "calls": calls}))
   expect(runPy(home, `print(json.dumps(pa.relink_pass([{"id": "x", "src": "https://discord.com/channels/1/1450000000067108864/2"}], "", set())))`)).toContain("the guild channel list is empty");
 }, 30_000);
 
-// Card vertex-discord-consolidate (owner 2026-11-15, msg 1450000000855638016): finished Vertex channels go after 2 idle
+// Card vertex-discord-consolidate (owner 2026-11-15, msg 1450000000859832320): finished Vertex channels go after 2 idle
 // days so the stack fits in one category; other stacks keep 7 days.
 test("stack idle days: config mirror.stackIdleDays shortens the idle rule for that stack's categories only", () => {
   const home = tempDir("idle-stack-");
   const out = runPy(home, `
-m = {"stackCategories": {"vertex": ["111", "112"], "firstmate": ["211"]}, "stackIdleDays": {"vertex": 2, "firstmate": 0, "gone": 1, "bad": "x"}}
+m = {"stackCategories": {"vertex": ["111", "112"], "chief": ["211"]}, "stackIdleDays": {"vertex": 2, "chief": 0, "gone": 1, "bad": "x"}}
 assert pa.stack_idle_days(m) == {"111": 2.0, "112": 2.0}, pa.stack_idle_days(m)
 assert pa.stack_idle_days({}) == {} and pa.stack_idle_days({"stackIdleDays": {"vertex": True}, "stackCategories": {"vertex": ["111"]}}) == {}
 assert pa.stack_idle_days({"stackCategories": {"a": ["1"], "b": ["1"]}, "stackIdleDays": {"a": 2, "b": 5, "c": 10**400}}) == {"1": 2.0}
@@ -359,7 +359,7 @@ one = sf(NOW - DAY)
 ok, why = pa.decide({"id": one, "last_message_id": one, "parent_id": "111"}, {"archived": True}, {}, "", windows=[])
 assert not ok and why.endswith("deleted after 2 idle days"), why
 # holds and the learner gap still apply in a Vertex category
-assert pa.decide(v, closed, {}, "linked by an open FIRSTMATE card") == (False, "linked by an open FIRSTMATE card")
+assert pa.decide(v, closed, {}, "linked by an open Chief card") == (False, "linked by an open Chief card")
 ok, why = pa.decide(v, closed, {}, "", windows=[])
 assert not ok and why.startswith("no completed daily-skill-bot run covers"), why
 # --idle-days below the stack rule wins (the shorter one)

@@ -4,7 +4,7 @@ Detailed internals. Overview: [../README.md](../README.md).
 
 Discord bridge (**OMP 🤖**). Share a link from the iPhone share sheet into Discord; an
 OMP agent works on it and replies in a thread. It also mirrors Herdr agent tabs to channels, talks
-in a voice channel, and runs the FIRSTMATE task dashboard.
+in a voice channel, and runs the Chief task dashboard.
 
 **Set up your own copy:** [docs/SETUP.md](SETUP.md) (step by step, manual steps marked) ·
 **What it does:** [docs/FEATURES.md](FEATURES.md) · **Dashboard kit:** [kit/README.md](../kit/README.md) ·
@@ -28,7 +28,7 @@ machine (`mirror.peers` in config.json).
   user, relay webhooks, self-tests) is "bridge" provenance: it is never routed as owner input, and
   a bridge-generated prompt is labelled `[Bridge message — NOT from the owner]`.
 - **Herdr tab ↔ Discord channel mirroring** (`src/mirror.ts`). It never types into a pane (the only
-  exception is the owner's guarded "Send to FIRSTMATE" button, below).
+  exception is the owner's guarded "Send to Chief" button, below).
   - **Sync (every 60 s, read-only):** `herdr agent list` / `herdr tab list` on the main host, and
     `ssh <peer> ~/.local/bin/herdr …` for the peer machine (config `mirror.peers`). Each OMP pane gets a channel named after
     its tab title (slugified; `-<pane>` suffix when a tab has two OMP panes). Main panes go in
@@ -59,7 +59,7 @@ machine (`mirror.peers` in config.json).
       file with `omp -p --resume` in the capability sandbox. That file and its artifacts dir are bound
       writable at their own paths (other OMP sessions stay hidden). The reply is posted, and the mirror offset skips it.
     - **A live omp holds it, the pane is closed, or it is a second machine pane:** the turn runs in a linked
-      side session (`firstmate` for FIRSTMATE, `side-<channelId>` otherwise, the thread id for
+      side session (`chief` for Chief, `side-<channelId>` otherwise, the thread id for
       threads; cwd is the pane cwd under `~/Github`). A read-only excerpt of the pane transcript
       is attached as context, and a pointer is posted in the channel. `!new` resets the side
       session.
@@ -90,26 +90,26 @@ machine (`mirror.peers` in config.json).
   `~/Github`/`~/.config` and the bot token.
 - `!status` (owner only, anywhere the bot listens): running and queued jobs.
 - **Paste blocks** (`src/blocks.ts`, `src/outbound.ts`): a fenced block with info string `text`,
-  `txt`, `plaintext`, `plain`, `prompt` or `firstmate`, or one right after a line that mentions
-  FIRSTMATE ("Paste into FIRSTMATE:"), is posted as its **own message containing only the fenced
+  `txt`, `plaintext`, `plain`, `prompt` or `chief`, or one right after a line that mentions
+  Chief ("Paste into Chief:"), is posted as its **own message containing only the fenced
   block**, so iOS long-press → Copy Text copies just that block. Prose around it stays in normal
   messages; other code blocks stay inline. Same privacy filter and 2000-char split; a block too long
   for one message is attached as `paste-N.txt`.
-- **Send to FIRSTMATE** button on every paste block (`src/firstmate.ts`, user decision 2026-10-12,
+- **Send to Chief** button on every paste block (`src/chief.ts`, user decision 2026-10-12,
   the one exception to "never type into panes"). Owner only (real owner user, the bridge's own
   message, the owner's server or DM); anyone else gets an ephemeral refusal. It delivers only to the
-  FIRSTMATE pane (`OMP_BOT_FIRSTMATE_PANE`, default `wB:p3D`; must be an omp agent in the tab
-  labelled FIRSTMATE) and only when both hold, checked at the press and again right before sending:
+  Chief pane (`OMP_BOT_CHIEF_PANE`, default `wB:p3D`; must be an omp agent in the tab
+  labelled Chief) and only when both hold, checked at the press and again right before sending:
   1. not working: `herdr agent get` says idle/done AND the session JSONL's last turn entry is an
      assistant message with `stopReason: stop` (only advisor notes, usage/model/mode changes,
      todo HUD and credential pins may follow it);
   2. empty input box: `herdr agent read <pane> --source visible --lines 6` (status bar + editor only,
      checked in memory, never logged or posted) shows nothing after `╰─` and nothing below it.
      Any layout it does not recognize is refused.
-  Otherwise the owner gets an ephemeral "FIRSTMATE is busy or you are typing — try again" with a
+  Otherwise the owner gets an ephemeral "Chief is busy or you are typing — try again" with a
   short reason; nothing is queued. Delivery: `herdr agent prompt <pane> "[Sent from Discord by the
   owner via button]\n\n<block>"`. Each attempt is logged (id, time, message id, status, length;
-  never content) in the journal and `~/.local/share/omp-discord-bot/firstmate-deliveries.jsonl`.
+  never content) in the journal and `~/.local/share/omp-discord-bot/chief-deliveries.jsonl`.
   A second press on the same block within 30 s is refused.
 - **HEELER links** (`src/heeler.ts`): Heeler 0.1.13+ opens
   `heeler://agent?host=<saved Host address or name>&session=<herdr session>&pane=<pane id>`. `pane`
@@ -118,7 +118,7 @@ machine (`mirror.peers` in config.json).
   (`URL_TYPE_INVALID_SCHEME`), so the buttons point at `<heeler.redirect>?host=…&pane=…` (config `heeler.redirect`; deploy `heeler-link/` from `wrangler.example.jsonc`)
   (`heeler-link/worker.js`, Cloudflare Worker; deploy with `cd heeler-link && bunx wrangler deploy`).
   It only builds a validated `heeler://agent` URL, with no logging or storage. Paste blocks and posts in
-  #firstmate get "Open FIRSTMATE in HEELER" (`pane=wB:p3D`); approval posts get "Open HEELER
+  #chief get "Open Chief in HEELER" (`pane=wB:p3D`); approval posts get "Open HEELER
   (the main host)" (the main host's Console → Terminals → "Approve <id>").
 
 ## How OMP is invoked (capability sandbox, user decision 2026-10-12)
@@ -197,7 +197,7 @@ POST /post      Content-Type: application/json   {"channel": "dev" | "#finance" 
 GET  /messages?channel=<name|id>&limit=1-50[&before=<id>]   → {"ok": true, "messages": [{id, url, ts, author, bot, content (redacted), attachments, buttons, replyTo?}]}  (newest first)
 GET  /asks[?channel=<name|id>]   → {"ok": true, "asks": [{setId, channelId, createdAt, questions: [{id, question, answered, url}]}]}
 POST /asks/close {"setIds": [...], "reason": "asked-again"|"closed"}   → {"ok": true, "closed": [...]}  (card sweep)
-POST /secret-drop {"name": "App token", "dest": "/home/…/.config/app/token", "channel"?: "firstmate", "overwrite"?: false, "ttlMin"?: 15}   → {"ok": true, "id", "url", "expiresAt", "message"}
+POST /secret-drop {"name": "App token", "dest": "/home/…/.config/app/token", "channel"?: "chief", "overwrite"?: false, "ttlMin"?: 15}   → {"ok": true, "id", "url", "expiresAt", "message"}
 GET  /secret-drop/<id>   → {"ok": true, "state": "waiting"|"received"|"expired", "chars"?: n}   (never the value)
 GET  /health    → {"ready": true, "running": [...], "queued": [...], "max": 2, "drain": {"draining": false, ...}, ...}
 POST /drain     {"on": true|false, "ttlSec": 120}   → {"ok": true, "draining": ..., "since": ..., "until": ...}   (plan P1)
@@ -210,7 +210,7 @@ every state change goes through `omp-approve`. One run per `key` per 6 h and one
 (`started: false` with a `reason` otherwise; state in `triage.json`, 0600). The owner can reply in the
 thread to continue that run's session. Bad bodies get 400 `{"ok": false, "error": ...}`.
 
-The four mapped channels and the mirrored Herdr tab channels (by name, e.g. `firstmate`, or id) are
+The four mapped channels and the mirrored Herdr tab channels (by name, e.g. `chief`, or id) are
 accepted. Text goes through the same privacy filter and splitting (paste blocks included).
 Requests must use the loopback `Host`, carry no browser `Origin`, and be `application/json`
 (blocks DNS-rebinding/cross-site posts from browsers).

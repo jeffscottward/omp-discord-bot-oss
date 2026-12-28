@@ -1,5 +1,5 @@
 /**
- * Live XState v5 statechart for FIRSTMATE tracker card lifecycles.
+ * Live XState v5 statechart for Chief tracker card lifecycles.
  * Models ALL 8 tracker card states (backlog, planned, running, waiting, open, blocked, partial, done)
  * with monotonic CAS `rev`, canonical `computeNeedsYouGroup(ctx)` predicate, and atomic
  * `ANSWER_MENU` / `CANCEL_MENU` transitions that eliminate ghost Needs-You rows.

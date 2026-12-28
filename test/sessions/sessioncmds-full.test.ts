@@ -417,7 +417,7 @@ describe("src/sessioncmds.ts full slash, button, select, and modal coverage", ()
     expect(modal.log.editReply!.length + modal.log.reply!.length).toBeGreaterThan(0);
 
     // Protected session blocks write actions cleanly
-    const prot = setupCmds({ protectedReason: "FIRSTMATE session is read-only here." });
+    const prot = setupCmds({ protectedReason: "Chief session is read-only here." });
     const blocked = makeInteraction("cmd", { commandName: "compact" });
     await prot.sc.handle(blocked.i);
     expect(blocked.log.reply!.length + blocked.log.editReply!.length).toBeGreaterThan(0);

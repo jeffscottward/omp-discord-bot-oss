@@ -1,18 +1,18 @@
 // Card ux-answer-moves-card (owner 2026-11-12): an answer to an ask set posted with `card` moves that card from
-// blocked/waiting to queued (partial + `queued`) itself, compare-and-set (fm set --from), and its ⛔ row drops.
+// blocked/waiting to queued (partial + `queued`) itself, compare-and-set (mc set --from), and its ⛔ row drops.
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AskStore } from "../../src/ask/ask.ts";
-import { needsYouGroup, type FmItem } from "../../src/board/needsyou.ts";
+import { needsYouGroup, type McItem } from "../../src/board/needsyou.ts";
 import { ANSWER_FROM, answeredCardRefs, blockedReceipts, markQueued, matchAnsweredSets, parseCards, setAppliedSink, setCardSource, type AnsweredSet, type Card } from "../../src/board/queued.ts";
 
 const G = "100000000000000002";
 const CH = "100000000000000031";
 const link = (m: string) => `https://discord.com/channels/${G}/${CH}/${m}`;
 const MENU = "1450000000620756992";
-const OTHER = "1450000000633339904";
+const OTHER = "1450000000637534208";
 const set = (card: string, at: number, menuIds = [MENU]): AnsweredSet => ({ card, at, menuIds });
 
 const dirs: string[] = [];
@@ -214,22 +214,22 @@ describe("AskStore.answeredCards", () => {
 });
 
 describe("markQueued with the answered set's card", () => {
-  const fakeFm = (dir: string, body: string) => {
-    const fm = join(dir, "fm");
-    writeFileSync(fm, `#!/bin/sh\n${body}\n`);
-    chmodSync(fm, 0o755);
-    return fm;
+  const fakeMc = (dir: string, body: string) => {
+    const mc = join(dir, "mc");
+    writeFileSync(mc, `#!/bin/sh\n${body}\n`);
+    chmodSync(mc, 0o755);
+    return mc;
   };
 
-  test("fake fm: queued field, CAS set with the answer, q of the answered menu removed", async () => {
+  test("fake mc: queued field, CAS set with the answer, q of the answered menu removed", async () => {
     const dir = tmp();
     const items = join(dir, "items.json");
     writeFileSync(items, JSON.stringify({ items: [{ id: "blk", s: "blocked", src: link(OTHER), cts: 1_000 }, { id: "wq", s: "waiting", q: link(MENU), cts: 1_000 }] }));
     const calls = join(dir, "calls");
-    const fm = fakeFm(dir, `echo "$*" >> ${calls}`);
+    const mc = fakeMc(dir, `echo "$*" >> ${calls}`);
     setCardSource((ids) => (ids.includes(MENU) ? [set("blk", 5_000), set("wq", 5_000)] : []));
     const now = new Date(2026, 10, 12, 21, 30).getTime();
-    const got = await markQueued({ messageIds: [MENU], itemIds: [] }, { file: items, fm, now, receipts: join(dir, "none"), answers: new Map([[MENU, "2 Ship it"]]) });
+    const got = await markQueued({ messageIds: [MENU], itemIds: [] }, { file: items, mc, now, receipts: join(dir, "none"), answers: new Map([[MENU, "2 Ship it"]]) });
     expect(got).toEqual(["wq", "blk"]);
     expect(readFileSync(calls, "utf8").trim().split("\n")).toEqual([
       `field wq queued ${now}`,
@@ -245,44 +245,44 @@ describe("markQueued with the answered set's card", () => {
     const items = join(dir, "items.json");
     writeFileSync(items, JSON.stringify({ items: [{ id: "blk", s: "blocked", cts: 1_000 }] }));
     const calls = join(dir, "calls");
-    const fm = fakeFm(dir, `echo "$*" >> ${calls}`);
+    const mc = fakeMc(dir, `echo "$*" >> ${calls}`);
     setCardSource(() => [set("blk", 5_000)]);
-    expect(await markQueued({ messageIds: [MENU], itemIds: [] }, { file: items, fm, receipts: join(dir, "none"), askedBack: true })).toEqual([]);
+    expect(await markQueued({ messageIds: [MENU], itemIds: [] }, { file: items, mc, receipts: join(dir, "none"), askedBack: true })).toEqual([]);
     expect(existsSync(calls)).toBe(false);
   });
 
   const hm = (ms: number) => `${String(new Date(ms).getHours()).padStart(2, "0")}:${String(new Date(ms).getMinutes()).padStart(2, "0")}`;
 
-  test("fake fm: a refused CAS (card moved, exit 3) removes the queued mark; another failure restores the earlier one", async () => {
+  test("fake mc: a refused CAS (card moved, exit 3) removes the queued mark; another failure restores the earlier one", async () => {
     for (const [code, back] of [[3, "-"], [1, "500"]] as const) {
       const dir = tmp();
       const items = join(dir, "items.json");
       writeFileSync(items, JSON.stringify({ items: [{ id: "blk", s: "blocked", cts: 1_000, queued: 500 }] }));
       const calls = join(dir, "calls");
-      const fm = fakeFm(dir, `echo "$*" >> ${calls}\n[ "$1" = set ] && { echo "card moved: blk is running" >&2; exit ${code}; }\nexit 0`);
+      const mc = fakeMc(dir, `echo "$*" >> ${calls}\n[ "$1" = set ] && { echo "card moved: blk is running" >&2; exit ${code}; }\nexit 0`);
       setCardSource(() => [set("blk", 5_000)]);
       const logs: string[] = [];
-      expect(await markQueued({ messageIds: [MENU], itemIds: [] }, { file: items, fm, now: 7_000, receipts: join(dir, "none"), log: (s) => logs.push(s) })).toEqual([]);
+      expect(await markQueued({ messageIds: [MENU], itemIds: [] }, { file: items, mc, now: 7_000, receipts: join(dir, "none"), log: (s) => logs.push(s) })).toEqual([]);
       expect(readFileSync(calls, "utf8").trim().split("\n")).toEqual(["field blk queued 7000", `set blk partial 📨 answered ${hm(7_000)}; working --from ${ANSWER_FROM}`, `field blk queued ${back}`]);
-      expect(logs.join("\n")).toContain(code === 3 ? "card moved, not marked for blk" : "fm failed for blk");
+      expect(logs.join("\n")).toContain(code === 3 ? "card moved, not marked for blk" : "mc failed for blk");
     }
   });
 
-  test("fake fm: `only` writes just the repair's cards; q that is not a menu of the set stays", async () => {
+  test("fake mc: `only` writes just the repair's cards; q that is not a menu of the set stays", async () => {
     const dir = tmp();
     const items = join(dir, "items.json");
     // "byq" matches by its q link (the old path); "src" has q on the request message the menu replied to.
     writeFileSync(items, JSON.stringify({ items: [{ id: "byq", s: "blocked", q: link(MENU), cts: 1_000 }, { id: "src", s: "blocked", q: link(OTHER), cts: 1_000 }] }));
     const calls = join(dir, "calls");
-    const fm = fakeFm(dir, `echo "$*" >> ${calls}`);
+    const mc = fakeMc(dir, `echo "$*" >> ${calls}`);
     setCardSource(() => [set("src", 5_000)]);
-    const got = await markQueued({ messageIds: [MENU, OTHER], itemIds: [] }, { file: items, fm, now: 7_000, receipts: join(dir, "none"), only: new Set(["src"]) });
+    const got = await markQueued({ messageIds: [MENU, OTHER], itemIds: [] }, { file: items, mc, now: 7_000, receipts: join(dir, "none"), only: new Set(["src"]) });
     expect(got).toEqual(["src"]);
     expect(readFileSync(calls, "utf8").trim().split("\n")).toEqual(["field src queued 7000", `set src partial 📨 answered ${hm(7_000)}; working --from ${ANSWER_FROM}`]);
   });
 
   test("answer while running, then the worker's blocked receipt --q names that menu: the repair moves it once", async () => {
-    // fm-autoclear R11: a receipt --src becomes src (card blocked), a receipt --q becomes q (card waiting).
+    // mc-autoclear R11: a receipt --src becomes src (card blocked), a receipt --q becomes q (card waiting).
     const variants = [
       { blocked: { s: "blocked", src: link(MENU), n: "🧾 Receipt blocked (11-12 21:00): needs the owner's pick" }, qGone: false },
       { blocked: { s: "blocked", q: link(MENU) }, qGone: true },
@@ -291,7 +291,7 @@ describe("markQueued with the answered set's card", () => {
       const dir = tmp();
       const items = join(dir, "items.json");
       const calls = join(dir, "calls");
-      const fm = fakeFm(dir, `echo "$*" >> ${calls}`);
+      const mc = fakeMc(dir, `echo "$*" >> ${calls}`);
       const s: AnsweredSet = { setId: "s1", card: "job", at: 5_000, menuIds: [MENU] };
       setCardSource(() => [s]);
       setAppliedSink((id, at) => {
@@ -301,14 +301,14 @@ describe("markQueued with the answered set's card", () => {
       mkdirSync(receipts);
       // Live: the card is running (its job asked and keeps working) when the owner answers.
       writeFileSync(items, JSON.stringify({ items: [{ id: "job", s: "running", cts: 4_000 }] }));
-      expect(await markQueued({ messageIds: [MENU], itemIds: [] }, { file: items, fm, now: 5_000, receipts })).toEqual([]);
+      expect(await markQueued({ messageIds: [MENU], itemIds: [] }, { file: items, mc, now: 5_000, receipts })).toEqual([]);
       // The worker ends with a blocked receipt --q <that menu>, written after the answer.
       writeFileSync(join(receipts, "job.json"), JSON.stringify({ card: "job", result: "blocked", tsMs: 7_000 }));
       writeFileSync(items, JSON.stringify({ items: [{ id: "job", ...v.blocked, cts: 8_000 }] }));
       const repair = () => answeredCardRefs(parseCards(readFileSync(items, "utf8")), [s], blockedReceipts(receipts));
       const r = repair();
       expect(r.cards).toEqual(["job"]);
-      expect(await markQueued({ messageIds: r.messageIds, itemIds: [] }, { file: items, fm, now: 9_000, receipts, only: new Set(r.cards) })).toEqual(["job"]);
+      expect(await markQueued({ messageIds: r.messageIds, itemIds: [] }, { file: items, mc, now: 9_000, receipts, only: new Set(r.cards) })).toEqual(["job"]);
       expect(readFileSync(calls, "utf8").trim().split("\n")).toEqual(["field job queued 9000", `set job partial 📨 answered ${hm(9_000)}; working --from ${ANSWER_FROM}`, ...(v.qGone ? ["q job -"] : [])]);
       expect(s.applied).toBe(9_000);
       // The worker re-blocks later on the same menu link: the old answer does not move it again.
@@ -319,23 +319,23 @@ describe("markQueued with the answered set's card", () => {
   });
 
   // The real tracker CLI on a temp items.json: the ⛔ Blocked-on-you row drops (needsYouGroup) and CAS holds.
-  const realFm = join(import.meta.dir, "..", "..", "kit", "bin", "fm");
-  test.skipIf(!existsSync(realFm))("real fm: blocked card -> partial + queued, ⛔ row gone; a card that moved meanwhile is left alone", async () => {
+  const realMc = join(import.meta.dir, "..", "..", "kit", "bin", "mc");
+  test.skipIf(!existsSync(realMc))("real mc: blocked card -> partial + queued, ⛔ row gone; a card that moved meanwhile is left alone", async () => {
     const dir = tmp();
-    const prev = process.env.FM_ITEMS;
+    const prev = process.env.MC_ITEMS;
     try {
       const items = join(dir, "items.json");
       const blocked = { id: "blk", t: "blk", area: "Tools", s: "blocked", src: link(OTHER), n: "🧾 Receipt blocked (11-10 02:00): needs the owner's pick", cts: 1_000 };
       writeFileSync(items, JSON.stringify({ items: [blocked, { ...blocked, id: "moved", t: "moved" }] }));
-      process.env.FM_ITEMS = items;
+      process.env.MC_ITEMS = items;
       expect(needsYouGroup(blocked)).toBe("blocked");
       // "moved": a job sets it done between the bot's read and its write (the wrapper does it before the CAS set).
-      const fm = fakeFm(dir, `[ "$1" = set ] && [ "$2" = moved ] && ${realFm} set moved done "job finished" >/dev/null\nexec ${realFm} "$@"`);
+      const mc = fakeMc(dir, `[ "$1" = set ] && [ "$2" = moved ] && ${realMc} set moved done "job finished" >/dev/null\nexec ${realMc} "$@"`);
       setCardSource(() => [set("blk", 5_000), set("moved", 5_000)]);
       const logs: string[] = [];
-      const got = await markQueued({ messageIds: [MENU], itemIds: [] }, { file: items, fm, receipts: join(dir, "none"), answers: new Map([[MENU, "1 Go"]]), log: (s) => logs.push(s) });
+      const got = await markQueued({ messageIds: [MENU], itemIds: [] }, { file: items, mc, receipts: join(dir, "none"), answers: new Map([[MENU, "1 Go"]]), log: (s) => logs.push(s) });
       expect(got).toEqual(["blk"]);
-      const after: FmItem[] = JSON.parse(readFileSync(items, "utf8")).items;
+      const after: McItem[] = JSON.parse(readFileSync(items, "utf8")).items;
       const blk = after.find((c) => c.id === "blk")!;
       expect(blk).toMatchObject({ s: "partial", queuedFrom: "blocked", by: "owner:discord:answer" });
       expect(String(blk.n)).toMatch(/^📨 answered \d\d:\d\d: 1 Go$/);
@@ -345,32 +345,32 @@ describe("markQueued with the answered set's card", () => {
       expect(moved.queued).toBeUndefined();
       expect(logs.join("\n")).toContain("card moved, not marked for moved");
     } finally {
-      if (prev === undefined) delete process.env.FM_ITEMS;
-      else process.env.FM_ITEMS = prev;
+      if (prev === undefined) delete process.env.MC_ITEMS;
+      else process.env.MC_ITEMS = prev;
     }
   });
 
-  test.skipIf(!existsSync(realFm))("real fm: the two calls of one button pick run one after the other; the card is written once", async () => {
+  test.skipIf(!existsSync(realMc))("real mc: the two calls of one button pick run one after the other; the card is written once", async () => {
     const dir = tmp();
-    const prev = process.env.FM_ITEMS;
+    const prev = process.env.MC_ITEMS;
     try {
       const items = join(dir, "items.json");
       writeFileSync(items, JSON.stringify({ items: [{ id: "blk", t: "blk", area: "Tools", s: "blocked", cts: 1_000 }] }));
-      process.env.FM_ITEMS = items;
+      process.env.MC_ITEMS = items;
       const calls = join(dir, "calls");
-      const fm = fakeFm(dir, `echo "$1" >> ${calls}\nexec ${realFm} "$@"`);
+      const mc = fakeMc(dir, `echo "$1" >> ${calls}\nexec ${realMc} "$@"`);
       const s: AnsweredSet = { setId: "s1", card: "blk", at: Date.now(), menuIds: [MENU] };
       setCardSource(() => [s]);
       setAppliedSink((id, at) => {
         if (id === s.setId) s.applied = at;
       });
-      const o = { file: items, fm, receipts: join(dir, "none") };
+      const o = { file: items, mc, receipts: join(dir, "none") };
       const [a, b] = await Promise.all([markQueued({ messageIds: [MENU], itemIds: [] }, o), markQueued({ messageIds: [MENU], itemIds: [] }, o)]);
       expect([...a, ...b]).toEqual(["blk"]);
       expect(readFileSync(calls, "utf8").trim().split("\n")).toEqual(["field", "set"]);
     } finally {
-      if (prev === undefined) delete process.env.FM_ITEMS;
-      else process.env.FM_ITEMS = prev;
+      if (prev === undefined) delete process.env.MC_ITEMS;
+      else process.env.MC_ITEMS = prev;
     }
   });
 });

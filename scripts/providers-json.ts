@@ -1,18 +1,18 @@
 #!/usr/bin/env bun
 /**
- * Card dash-status-provider-quotas (owner 2026-11-25): writes providers.json for the FIRSTMATE dashboard
+ * Card dash-status-provider-quotas (owner 2026-11-25): writes providers.json for the Chief dashboard
  * status modal: every provider /usage shows, with shortened account names only. Run by
- * fm-providers-json.timer (5 min). Atomic write; a failed fetch keeps the last good file.
+ * mc-providers-json.timer (5 min). Atomic write; a failed fetch keeps the last good file.
  */
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { dashboardProviders, usageData } from "../src/providers/usage.ts";
 
-const out = process.env.PROVIDERS_JSON || join(homedir(), "Documents/reports/web/firstmate/providers.json");
+const out = process.env.PROVIDERS_JSON || join(homedir(), "Documents/reports/web/chief/providers.json");
 const paused: Record<string, true> = {};
 try {
-  const lane = JSON.parse(readFileSync(join(homedir(), ".local/state/fm-spawn/neon-lane.json"), "utf8")) as { groups?: Record<string, { pausedUntilMs?: number }> };
+  const lane = JSON.parse(readFileSync(join(homedir(), ".local/state/mc-spawn/neon-lane.json"), "utf8")) as { groups?: Record<string, { pausedUntilMs?: number }> };
   for (const [g, v] of Object.entries(lane.groups ?? {})) if ((v?.pausedUntilMs ?? 0) > Date.now()) paused[g] = true;
 } catch {
   /* no lane file: nothing paused */
@@ -28,11 +28,11 @@ try {
   /* no models.yml */
 }
 if (/^\s{2}venice:/m.test(models) && !data.providers.some((p) => p.id === "venice")) extra("venice", "Venice", "🟤", "API key · quota not reported");
-const boatOff = existsSync(join(homedir(), ".local/state/fm-spawn/boat.off"));
+const boatOff = existsSync(join(homedir(), ".local/state/mc-spawn/boat.off"));
 const pausedGroups = Object.keys(paused);
 // Card lane-auto-group-switch: a paused quota group no longer pauses the Antigravity lane (it moves to the next model
 // in neonModels), so the note names the paused groups, not a paused lane.
-// The lane's groups come from autogrind.json neonModels (else neonModel), mapped like fm_agquota.model_group.
+// The lane's groups come from autogrind.json neonModels (else neonModel), mapped like mc_agquota.model_group.
 const laneGroups = new Set<string>();
 try {
   const ag = JSON.parse(readFileSync(join(homedir(), ".config/omp-discord/autogrind.json"), "utf8")) as { neonModels?: unknown; neonModel?: unknown };

@@ -58,7 +58,7 @@ export class StateStoreError extends Data.TaggedError("StateStoreError")<{
   readonly cause?: unknown;
 }> {}
 
-export class FmCliError extends Data.TaggedError("FmCliError")<{
+export class McCliError extends Data.TaggedError("McCliError")<{
   readonly message: string;
   readonly command?: string;
   readonly code?: number | string | null;
@@ -115,7 +115,7 @@ export type BotDomainError =
   | OmpProcessError
   | DiscordDeliveryError
   | StateStoreError
-  | FmCliError
+  | McCliError
   | HerdrError
   | JudgeError
   | ConfigError

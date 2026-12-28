@@ -1,5 +1,5 @@
 /**
- * Card usage-channel (owner 2026-11-22): a 📊-usage channel next to FIRSTMATE that holds exactly one bot
+ * Card usage-channel (owner 2026-11-22): a 📊-usage channel next to Chief that holds exactly one bot
  * message with the /usage output (same render, `usageReportMessage`), edited in place about once a minute.
  * Silent: no new posts, no pings. An edit is skipped when the content is unchanged. The message is
  * recreated only when it is gone. The channel is created once and its id saved in config.json
@@ -16,7 +16,7 @@ export interface UsageChannelDeps {
   render: () => Promise<UsageMessage>;
   /** Saved channel id, or "" when none yet. */
   getChannelId: () => string;
-  /** Creates the channel next to FIRSTMATE and returns its id (called at most once per process). */
+  /** Creates the channel next to Chief and returns its id (called at most once per process). */
   createChannel: () => Promise<string>;
   saveChannelId: (id: string) => void;
   /** Bot messages in the channel, newest first; null when the channel is gone. */

@@ -50,7 +50,8 @@ export const PROTECTED_ENV_PREFIXES = [
   "XDG_",
   "HERDR_",
   "OMP_",
-  "FM_",
+  "FM_", // old-name-ok: jobs started before the rename
+  "MC_",
   "MISE_",
   "SSH_",
   "BUN_",

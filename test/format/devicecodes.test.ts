@@ -140,7 +140,7 @@ describe("isDeviceCodeCandidate", () => {
       "500",
       "10008",
       "50083",
-      "1450000001598029824",
+      "1450000001602224128",
       "2026-12-22",
       "2026-12",
       "12-22-2026",
@@ -443,7 +443,7 @@ describe("outbound pipeline, /post, and preamble integration", () => {
       "Open https://github.com/login/device and enter code: **CZVN-CNSK**",
       "",
       "```text",
-      "Follow-up command for FIRSTMATE",
+      "Follow-up command for Chief",
       "```",
     ].join("\n");
     const out = prepareOutbound(withTableAndPaste);
@@ -451,7 +451,7 @@ describe("outbound pipeline, /post, and preamble integration", () => {
     expect(out.messages[0]!.paste).toBeUndefined();
     expect(out.messages[0]!.content).toContain("Open [github.com/device ↗](<https://github.com/login/device>) and enter code:\n```\nCZVN-CNSK\n```");
     expect(out.messages[1]!.paste).toBe(true);
-    expect(out.messages[1]!.content).toBe("```text\nFollow-up command for FIRSTMATE\n```");
+    expect(out.messages[1]!.content).toBe("```text\nFollow-up command for Chief\n```");
 
     // Near 2000-char Discord limit: every chunk stays <= 2000 chars and fenced block stays balanced.
     const longMsg = "Status note. ".repeat(160) + "\nDevice code: **CZVN-CNSK**";

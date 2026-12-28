@@ -1,12 +1,13 @@
 /**
- * The stack catalog (owner 2026-10-28, card stack-catalog): ONE file that lists every FIRSTMATE router stack.
- * The bot's router (src/router.ts) and fm-spawn (scripts/fm-spawn) both read it; scripts/stack-add.ts and
- * fm-spawn's auto-create write it. Every request goes to a stack; a topic with no stack gets a new one here.
+ * The stack catalog (owner 2026-10-28, card stack-catalog): ONE file that lists every Chief router stack.
+ * The bot's router (src/router.ts) and mc-spawn (scripts/mc-spawn) both read it; scripts/stack-add.ts and
+ * mc-spawn's auto-create write it. Every request goes to a stack; a topic with no stack gets a new one here.
  *
  * File: `~/.config/omp-discord/stacks.json` (or `OMP_BOT_STACKS`): `{ "version": 1, "stacks": [StackDef...] }`.
  * An entry overrides the code default of the same name (src/router.ts DEFAULT_STACKS); a new name adds a stack.
  * The bot re-reads the file when its mtime changes (StackRouter.refresh), so a new stack needs no restart.
  */
+import { stackKey } from "../core/chief.ts";
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -23,7 +24,7 @@ export type CatalogStack = {
   keywords?: string[];
   areas?: string[];
   channelIds?: string[];
-  /** Who added it: "seed", "stack-add", "fm-spawn auto" … (informational). */
+  /** Who added it: "seed", "stack-add", "mc-spawn auto" … (informational). */
   addedBy?: string;
   addedAt?: string;
 };
@@ -55,7 +56,7 @@ export function parseCatalog(raw: unknown): Catalog {
     if (!r || typeof r !== "object") continue;
     // Parsed JSON object: every field below is checked with typeof/Array.isArray before use.
     const o = r as Record<string, unknown>;
-    const name = typeof o.name === "string" ? o.name.trim().toLowerCase() : "";
+    const name = typeof o.name === "string" ? stackKey(o.name.trim().toLowerCase()) : "";
     if (!STACK_NAME_RE.test(name) || out.some((s) => s.name === name)) continue;
     const e: CatalogStack = { name };
     for (const k of ["emoji", "title", "description", "cwd", "addedBy", "addedAt"] as const) {
@@ -66,7 +67,7 @@ export function parseCatalog(raw: unknown): Catalog {
       const v = o[k];
       if (!Array.isArray(v)) continue;
       const l = v.filter((x): x is string => typeof x === "string").map((x) => x.trim()).filter(Boolean);
-      e[k] = k === "channelIds" ? l : l.map((x) => x.toLowerCase());
+      e[k] = k === "channelIds" ? l : l.map((x) => (k === "areas" ? stackKey(x.toLowerCase()) : x.toLowerCase()));
     }
     out.push(e);
   }
@@ -142,15 +143,16 @@ function writeEntries(stacks: object[], file: string): void {
 
 /**
  * Add a stack, or merge fields into the existing one of that name. Returns the stored entry and whether it was new.
- * `onlyIfMissing`: keep an existing entry as it is (fm-spawn auto-create must not overwrite a curated stack).
+ * `onlyIfMissing`: keep an existing entry as it is (mc-spawn auto-create must not overwrite a curated stack).
  * The file is backed up (`stacks.json.before-<ms>`) before each write; a corrupt file makes this throw.
  */
-export function upsertStack(entry: CatalogStack, opts: { file?: string; onlyIfMissing?: boolean } = {}): { entry: CatalogStack; added: boolean } {
+export function upsertStack(stack: CatalogStack, opts: { file?: string; onlyIfMissing?: boolean } = {}): { entry: CatalogStack; added: boolean } {
+  const entry = { ...stack, name: stackKey(stack.name) };
   const file = opts.file ?? STACKS_FILE;
   if (!STACK_NAME_RE.test(entry.name)) throw new Error(`bad stack name "${entry.name}" (2-30 chars: a-z, 0-9, -)`);
   return withLock(file, () => {
     const entries = readCatalogEntries(file);
-    const i = entries.findIndex((s) => typeof s.name === "string" && s.name.trim().toLowerCase() === entry.name);
+    const i = entries.findIndex((s) => typeof s.name === "string" && stackKey(s.name.trim().toLowerCase()) === entry.name);
     if (i >= 0 && opts.onlyIfMissing) return { entry: parseCatalog([entries[i]]).stacks[0] ?? entry, added: false };
     const clean = parseCatalog([entry]).stacks[0]!;
     // Owner 2026-11-07: never reuse an emoji. Pick an unused one (name/keyword hints) when missing or taken by

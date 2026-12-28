@@ -8,22 +8,22 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type AskQuestion, type AskSet, type AskStore, askedBack, type ClosedSet, isAutoQuestion } from "../ask/ask.ts";
 import { autoQuestionText, sameQuestion, withOwnerMenu } from "../ask/askgate.ts";
-import { closeRefusal } from "../ask/closeguard.ts";
+import { closeRefusal, handedOver, replacedBy } from "../ask/closeguard.ts";
 import { ONE_MENU_MIN_SIMILARITY, questionSimilarity } from "../ask/onemenu.ts";
 import { expiredQuestion, PostLimiter, stepQuestion } from "../ask/stepmenu.ts";
-import { type ChanInfo, type FmItem, isTradingCard, type OwnerStep, stepId } from "../board/needsyou.ts";
+import { type ChanInfo, type McItem, isTradingCard, type OwnerStep, stepId } from "../board/needsyou.ts";
 import { LOCKS_CMD, ownerStepRows, parseLocks, shownChannels, type SignInLock, SignInWatch, type StepSources } from "../board/ownersteps.ts";
 
 export type OwnerQuestionDeps = {
   asks: AskStore;
   guildId: string;
-  firstmateId: string;
+  chiefId: string;
   authDropsId: string;
   /** Channel for trading menus whose own channel is gone: trading text never moves to another kind of channel. */
   tradingId?: string;
-  fmDir: string;
+  mcDir: string;
   stateDir: string;
-  items: () => FmItem[];
+  items: () => McItem[];
   chanInfo: (id: string) => Promise<ChanInfo>;
   /** The card's job channel, else its stack thread. */
   cardChannel: (card: string) => string | null;
@@ -33,7 +33,7 @@ export type OwnerQuestionDeps = {
   resend: (channelId: string, set: AskSet, qi: number) => Promise<string>;
   /** Remove the buttons of closed sets and add one line. */
   strip: (setIds: string[], line: string) => Promise<void>;
-  /** `fm q <card> <url>`. */
+  /** `mc q <card> <url>`. */
   link: (card: string, url: string) => Promise<void>;
   /** An owner message by link: its text and time, or null when it is not the owner's. */
   ownerMessage: (url: string) => Promise<{ text: string; at: number } | null>;
@@ -46,7 +46,7 @@ export type OwnerQuestionDeps = {
   say: (channelId: string, text: string) => Promise<{ channelId: string; messageId: string; link: string } | null>;
   edit: (r: { channelId: string; messageId: string }, text: string) => Promise<void>;
   changed: () => void;
-  /** FIRSTMATE, a stack thread or a job channel: its posts talk to the owner. */
+  /** Chief, a stack thread or a job channel: its posts talk to the owner. */
   jobChannel: (id: string) => boolean;
   /** Channels of detached local models: plain chats without menus. */
   chatOnly: (id: string) => boolean;
@@ -113,10 +113,15 @@ export class OwnerQuestions {
   runAnswer(ids: [string, string | null], text: string): string {
     return this.plainOff() || ids.some((x) => !!x && this.d.chatOnly(x)) ? text : withOwnerMenu(text, { ownerFact: !this.isJobTalk(...ids) }).text;
   }
-  /** Open menus the bot built from a plain question that this job's own questions ask again with better choices. */
-  basicMenusReplaced(channelId: string, questions: AskQuestion[]): string[] {
+  /**
+   * Open menus the bot built from a plain question that this job's own questions (of `card`) ask again with better
+   * choices. A menu that belongs to or also waits for another card stays (card ask-menu-stands-for-cards): the new menu
+   * is not its question.
+   */
+  basicMenusReplaced(channelId: string, questions: AskQuestion[], card?: string): string[] {
     const own = questions.filter((q) => !isAutoQuestion(q.id));
-    return this.d.asks.openSets(channelId).filter((s) => !s.answered && s.questions.every((x) => isAutoQuestion(x.id)
+    return this.d.asks.openSets(channelId).filter((s) => !s.answered && !(card && s.card && s.card !== card) && s.questions.every((x) => isAutoQuestion(x.id)
+      && (s.standsFor?.[x.id] ?? []).every((c) => c === card)
       && own.some((q) => questionSimilarity(q.question, autoQuestionText(x.question)) >= ONE_MENU_MIN_SIMILARITY))).map((s) => s.setId);
   }
 
@@ -187,7 +192,7 @@ export class OwnerQuestions {
       const plain = s.trading === false && (!s.card || (!!item && !isTradingCard(item)));
       const ch = (await this.liveChannel([s.channelId]))
         // Trading text, or text of unknown origin, moves only to a trading channel; without one the row stays without a link.
-        ?? (plain ? await this.liveChannel([card, this.d.firstmateId]) : await this.liveChannel([card, this.d.tradingId], true));
+        ?? (plain ? await this.liveChannel([card, this.d.chiefId]) : await this.liveChannel([card, this.d.tradingId], true));
       const moved = ch ? this.d.asks.rehome(s.setId, ch) : null;
       if (!ch || !moved) continue;
       let first = "";
@@ -221,8 +226,8 @@ export class OwnerQuestions {
   }
 
   /** Post a menu for card steps that have none. */
-  async postSteps(cards: FmItem[]): Promise<void> {
-    const key = (it: FmItem) => `${it.id}|${it.action ?? ""}`;
+  async postSteps(cards: McItem[]): Promise<void> {
+    const key = (it: McItem) => `${it.id}|${it.action ?? ""}`;
     this.stepLimit.keep(cards.map(key));
     await this.closeOldSteps();
     for (const it of cards) {
@@ -231,7 +236,7 @@ export class OwnerQuestions {
       const mid = open && Object.values(open.messageIds ?? {})[0];
       if (open) { if (mid) await this.d.link(it.id, this.url(open.channelId, mid)); continue; }
       if (!this.stepLimit.take(key(it), this.now())) continue;
-      const ch = await this.liveChannel([this.d.cardChannel(it.id), this.d.firstmateId]);
+      const ch = await this.liveChannel([this.d.cardChannel(it.id), this.d.chiefId]);
       const id = ch ? await this.d.ask(ch, q, it.id) : null;
       if (!ch || !id) continue;
       await this.d.link(it.id, this.url(ch, id));
@@ -243,7 +248,7 @@ export class OwnerQuestions {
   async formExpired(name: string, channelId: string, card?: string): Promise<void> {
     const q = expiredQuestion(name);
     if (this.d.asks.openSets().some((s) => s.questions.some((x) => x.id === q.id))) return;
-    const ch = await this.liveChannel([card ? this.d.cardChannel(card) : null, channelId, this.d.firstmateId]);
+    const ch = await this.liveChannel([card ? this.d.cardChannel(card) : null, channelId, this.d.chiefId]);
     const id = ch ? await this.d.ask(ch, q, card) : null;
     if (ch && id && card) await this.d.link(card, this.url(ch, id));
     this.d.changed();
@@ -255,10 +260,10 @@ export class OwnerQuestions {
     if (old.length) await this.d.strip(this.d.asks.close(old, "asked-again"), "-# ⌛ Closed: a new secret form replaces it.");
   }
 
-  /** fm records every destroyed card here before it asks the bot to close the card's menus. */
+  /** mc records every destroyed card here before it asks the bot to close the card's menus. */
   private cardDestroyed(id: string): boolean {
     try {
-      return readFileSync(join(this.d.fmDir, "destroyed.jsonl"), "utf8").split("\n").some((l) => l.includes(`"${id}"`) && (JSON.parse(l) as { id?: string }).id === id);
+      return readFileSync(join(this.d.mcDir, "destroyed.jsonl"), "utf8").split("\n").some((l) => l.includes(`"${id}"`) && (JSON.parse(l) as { id?: string }).id === id);
     } catch { return false; }
   }
 
@@ -272,9 +277,21 @@ export class OwnerQuestions {
       asks.markAnswered(Object.values(s.messageIds ?? {}), "reply", this.now(), msg.text);
       answered.add(s.setId);
     }
-    const open = asks.openSets();
     const facts = { now: this.now(), cardDestroyed: (id: string) => this.cardDestroyed(id), ownerAnswered: (s: AskSet) => answered.has(s.setId) };
-    const refused = open.filter((s) => setIds.includes(s.setId)).flatMap((s) => { const why = closeRefusal(s, reason, open, facts); return why ? [{ setId: s.setId, why }] : []; });
+    const refused: { setId: string; why: string }[] = [];
+    const closing = new Set<string>();
+    // Oldest first: a menu that takes over a card here is then checked with that card. A menu that closes in this call
+    // replaces no other one (two menus of the same millisecond would close each other).
+    for (const { setId } of asks.openSets().filter((s) => setIds.includes(s.setId)).reverse()) {
+      const open = asks.openSets().filter((x) => !closing.has(x.setId)), s = open.find((x) => x.setId === setId)!;
+      const why = closeRefusal(s, reason, open, facts);
+      if (why) { refused.push({ setId, why }); continue; }
+      closing.add(setId);
+      const next = s.answered ? undefined : replacedBy(s, open);
+      if (!next) continue;
+      asks.fold(setId, next.setId);
+      for (const h of handedOver(s, next)) asks.standFor(next.setId, h.questionId, h.cards.filter((c) => !facts.cardDestroyed(c)));
+    }
     if (refused.length) this.d.log(`asks close refused (${reason}): ${refused.map((x) => x.setId).join(", ")} still unanswered`);
     return { close: setIds.filter((id) => !refused.some((x) => x.setId === id)), refused };
   }

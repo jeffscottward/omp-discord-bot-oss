@@ -1,8 +1,8 @@
 /**
- * Owner 2026-10-15: talk to FIRSTMATE from the iPhone home screen (iOS Shortcut: Siri, widget, Action Button)
+ * Owner 2026-10-15: talk to Chief from the iPhone home screen (iOS Shortcut: Siri, widget, Action Button)
  * without opening Discord. A separate Unix-socket server that only `tailscale serve` exposes, tailnet-only, at
- * https://<rig>.ts.net/firstmate. Every prompt needs the secret key (Bearer); it then runs exactly like an owner
- * message in #rig-github-firstmate (a visible "📱 from Shortcut" note is posted first, the answer arrives in Discord).
+ * https://<rig>.ts.net/chief. Every prompt needs the secret key (Bearer); it then runs exactly like an owner
+ * message in #rig-github-chief (a visible "📱 from Shortcut" note is posted first, the answer arrives in Discord).
  *
  * This is a second way to send prompts with owner authority, so it is narrow on purpose:
  * one route, one channel, key compared in constant time, size and rate limits, lockout after bad keys,
@@ -24,9 +24,9 @@ import {
   tailscaleCallerRefusal,
 } from "../ops/tailscale-serve.ts";
 export { LOGIN_FILE };
-export const SHORTCUT_PATH = "/firstmate";
-/** Second mount of the same socket (card chief-rename-phases-1-2). Same checks; the old address stays. */
-export const SHORTCUT_ALIAS_PATH = "/chief";
+export const SHORTCUT_PATH = "/chief";
+/** The old mount of the same socket. Same checks. It stays: iPhone Shortcuts and saved trace pages post to it. */
+export const SHORTCUT_ALIAS_PATH = "/firstmate"; // old-name-ok: address in use outside this repo
 export function defaultShortcutListen(env: NodeJS.ProcessEnv = process.env, uid?: number): { unix: string } {
   return defaultUnixListen("OMP_BOT_SHORTCUT_SOCKET", "shortcut.sock", env, uid);
 }
@@ -108,18 +108,18 @@ export interface ShortcutDeps {
   /** Transcribe a local audio file (caller deletes it). Returns "" when nothing was heard. */
   transcribe?: (file: string) => Promise<string>;
   log: (s: string) => void;
-  /** Card trace-page-start-button: start one card on the owner's say-so (scripts/fm-autogrind --start-now). */
+  /** Card trace-page-start-button: start one card on the owner's say-so (scripts/mc-autogrind --start-now). */
   cardStart?: (card: string, approve?: string[], options?: { arm?: boolean; disarm?: boolean }) => Promise<CardStartResult>;
-  /** Card fm-card-destroy: destroy one card on the owner's say-so (fm destroy <id> --yes). */
+  /** Card fm-card-destroy: destroy one card on the owner's say-so (mc destroy <id> --yes). */
   cardDestroy?: (card: string, reason?: string) => Promise<CardDestroyResult>;
   /** Card dash-ask-discord-and-force-start-ux: post (or return existing) Discord ask menu for one card. */
   cardAsk?: (card: string) => Promise<CardAskResult>;
 }
 
 export type CardStartResult = { result: "started" | "queued" | "running" | "refused" | "failed"; why: string; card: string; job?: string | null; channel?: string | null; holds?: string[] };
-export const CARD_START_PATH = "/firstmate/card-start";
+export const CARD_START_PATH = "/chief/card-start";
 export type CardDestroyResult = { ok: boolean; card: string; title?: string; cleaned?: Record<string, unknown>; message: string };
-export const CARD_DESTROY_PATH = "/firstmate/card-destroy";
+export const CARD_DESTROY_PATH = "/chief/card-destroy";
 export type CardAskResult = {
   ok: boolean;
   result: "posted" | "existing" | "refused" | "failed";
@@ -130,10 +130,10 @@ export type CardAskResult = {
   running?: boolean;
   why: string;
 };
-export const CARD_ASK_PATH = "/firstmate/card-ask";
+export const CARD_ASK_PATH = "/chief/card-ask";
 export const CARD_ASK_MAX_BYTES = 4096;
 export const CARD_ID_RE = /^[a-z0-9][a-z0-9._-]{0,99}$/i;
-/** Card trace-start-owner-gate: owner-approvable hard holds ("▶️ Start anyway (I approve)"); fm-autogrind decides the rest. */
+/** Card trace-start-owner-gate: owner-approvable hard holds ("▶️ Start anyway (I approve)"); mc-autogrind decides the rest. */
 export const CARD_APPROVE_KEYS = ["secrets", "destructive", "paid-cost"] as const;
 
 /**
@@ -141,20 +141,25 @@ export const CARD_APPROVE_KEYS = ["secrets", "destructive", "paid-cost"] as cons
  * already the owner's tailnet login (checked before this). CSRF: a foreign page cannot send the custom header without
  * a CORS preflight (which this server never answers), and Origin, when sent, must be this host. -> error text or null.
  */
+/** The action header; pages saved before the rename send the old name. */
+function actionHeader(req: Request): string | null {
+  return req.headers.get("x-mc-action") ?? req.headers.get("x-fm-action"); // old-name-ok: saved trace pages, open tabs
+}
+
 export function cardStartRefusal(req: Request): string | null {
-  if (req.headers.get("x-fm-action") !== "card-start") return "Missing action header.";
+  if (actionHeader(req) !== "card-start") return "Missing action header.";
   if (!(req.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json")) return "JSON only.";
   return sameOriginRefusal(req) ? "Wrong origin." : null;
 }
 
 export function cardDestroyRefusal(req: Request): string | null {
-  if (req.headers.get("x-fm-action") !== "card-destroy") return "Missing action header.";
+  if (actionHeader(req) !== "card-destroy") return "Missing action header.";
   if (!(req.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json")) return "JSON only.";
   return sameOriginRefusal(req) ? "Wrong origin." : null;
 }
 
 export function cardAskRefusal(req: Request): string | null {
-  if (req.headers.get("x-fm-action") !== "card-ask") return "Missing action header.";
+  if (actionHeader(req) !== "card-ask") return "Missing action header.";
   if (!(req.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json")) return "JSON only.";
   const hasOrigin = Boolean(req.headers.get("origin")?.trim());
   const secFetchSite = (req.headers.get("sec-fetch-site") ?? "").trim().toLowerCase();
@@ -176,7 +181,7 @@ li{margin:6px 0}.w{color:#fc6}</style>
 <h3>Build the Shortcut (Shortcuts app → +)</h3>
 <ol>
 <li><b>Dictate Text</b> (or <b>Ask for Input</b> → Text). Optional: Stop Listening <i>After Pause</i>.</li>
-<li><b>Get Contents of URL</b>: URL <code>${base}${SHORTCUT_ALIAS_PATH}</code><br>Method <b>POST</b>, Request Body <b>JSON</b>: key <code>text</code> = the dictated text<br>
+<li><b>Get Contents of URL</b>: URL <code>${base}${SHORTCUT_PATH}</code><br>Method <b>POST</b>, Request Body <b>JSON</b>: key <code>text</code> = the dictated text<br>
 Headers: <code>Authorization</code> = <code>Bearer </code> + the key (one space after Bearer).</li>
 <li><b>Get Dictionary Value</b> <code>message</code> from Contents of URL, then <b>Show Notification</b> with it.</li>
 <li>Name it <b>Chief</b>. Then: Add to Home Screen, add a Shortcuts widget, set the Action Button, or say "Hey Siri, Chief".</li>
@@ -210,7 +215,7 @@ export function startShortcutServer(
       const who = allowed;
       if (guard.locked()) return (deps.log(`shortcut: rejected "Locked for 15 min after bad keys." from ${who}`), Response.json({ ok: false, message: "Locked for 15 min after bad keys." }, { status: 429 }));
       const url = new URL(req.url);
-      const sub = stripMountPrefix(url.pathname, /^\/chief(?:\/|$)/.test(url.pathname) ? SHORTCUT_ALIAS_PATH : SHORTCUT_PATH);
+      const sub = stripMountPrefix(url.pathname, /^\/firstmate(?:\/|$)/.test(url.pathname) ? SHORTCUT_ALIAS_PATH : SHORTCUT_PATH); // old-name-ok: old mount
       const setup = sub.match(/^\/setup\/([\w-]{16,64})$/);
       if (req.method === "GET" && setup) {
         let s: { nonce?: string; at?: number } = {};
