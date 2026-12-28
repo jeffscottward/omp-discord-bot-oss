@@ -397,7 +397,7 @@ describe("firstmate-tests legacy v1 routing after v2 default flip (card firstmat
       expect(hostSuite?.BASE, url).toBe("https://rig.ts.net/reports/firstmate/v1/");
       expect(hostSuite?.FM_DASHBOARD_URL, url).toBe(url);
     }
-  });
+  }, 90_000); // 11 full runner runs: 20 s was too short on a busy CI host (pipeline 3269)
 
   test("front inactive (static-only tailscale host) never rewrites /reports/firstmate/ in live or FM_TESTS_LIVE=0 host-only mode", () => {
     for (const live of ["1", "0"]) {

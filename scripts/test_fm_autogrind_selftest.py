@@ -759,7 +759,7 @@ def run_selftest(mod, script_path=None):
         check(f"re-review: {phrase}", mod.skip_reason({"id": "c", "s": "planned", "stack": "infra", **good, "n": phrase + ". " + "x" * 30},
                                                   {**base, "stack": "infra"}), want)
     check("trading stack", why(stack="trading"), "trading stack (never auto-started)")
-    # Owner 2026-11-15 (msg 1450000000843055104): autostart lets trading code/research cards through the stack rule only.
+    # Owner 2026-11-15 (msg 1450000000851443712): autostart lets trading code/research cards through the stack rule only.
     check("trading stack autostart code", why(stack="trading", autostart="1", t="Add payoff chart to the lab page"), None)
     check("trading stack autostart orders", why(stack="trading", autostart="1", n="Then place live orders on IBKR " + "x" * 20),
           "trading orders/arming")
@@ -1423,7 +1423,7 @@ def run_selftest(mod, script_path=None):
         check("quota watch sets planned --from running",
               [a[2] for a in acts if a[1] == "set" and a[-2:] == ["--from", "running"]], ["bq", "lq"])
         check("quota pause until reset", (mod.SP._json(mod.NEON_PAUSE, {})["groups"]["all"]["pausedUntilMs"], sent), (54 * 60_000, ["neon-lane"]))
-        # Owner 2026-11-25 (msg 1450000001077936128): a Neon quota pause never writes boat.off; the clear path is still
+        # Owner 2026-11-25 (msg 1450000001086324736): a Neon quota pause never writes boat.off; the clear path is still
         # tested with a flag that an older run (or fm-boat-worker) left behind.
         check("boat.off not written by a Neon pause", os.path.exists(mod.BOAT_OFF), False)
         with open(mod.BOAT_OFF, "w") as f:
@@ -1485,7 +1485,7 @@ def run_selftest(mod, script_path=None):
         check("quota watch: Boat Fable-card hit requeued",
               mod.quota_watch(_cq, fcards, qp, read=txt.get, act=[].append, now_ms=0, quota=gem_empty), ["bf"])
         st4 = mod.SP._json(mod.NEON_PAUSE, {})
-        # Owner 2026-11-25 (msg 1450000001077936128): Boat is never blocked, so no boat.off and no boat-quota alert.
+        # Owner 2026-11-25 (msg 1450000001086324736): Boat is never blocked, so no boat.off and no boat-quota alert.
         check("quota watch: Boat hit -> CLI's empty group (Gemini, to its reset), Claude lane open; Boat not paused",
               (sorted(st4["groups"]), st4["groups"]["gemini"]["pausedUntilMs"], os.path.exists(mod.BOAT_OFF),
                list(sent[n2:]),
@@ -1696,7 +1696,7 @@ def run_selftest(mod, script_path=None):
             "unit": lambda u: u == "fm-tick.timer", "hosts": lambda: {"omarchy-rig", "mac"},
             "tool": lambda t: t in ("fm-spawn", "fm-audit")}
     sc = {"id": "s1", "s": "planned", "t": "Fix the old relay", "n": "", "cts": "1792000000000",
-          "src": "https://discord.com/channels/1/1450000000029360128/9"}
+          "src": "https://discord.com/channels/1/1450000000037748736/9"}
 
     def kinds(text, **kw):
         return [f["kind"] for f in mod.stale_findings({**sc, **kw}, text, by, conf, fake)]
@@ -2084,7 +2084,7 @@ def run_selftest(mod, script_path=None):
           (f"{G}/tools/ci-config", "named"))
     check("ci-config card never falls back to downstream repo when ci-config uncloned",
           mod.repo_choice(c_gr_ci, "", "meta-dev", idx=cidx_noci, nested={}, cmds={}, remotes={}),
-          (None, "target rig-only GitLab repo owner/ci-config is not cloned under ~/Github"))
+          (None, "target rig GitLab repo owner/ci-config is not cloned under ~/Github"))
     check("resolve_run_cwd runs uncloned ci-config card repoless on rig even when filename has example-org",
           mod.resolve_run_cwd(c_gr_ci, "", "meta-dev", repo_fn=lambda cc, tt, ss: mod.repo_choice(cc, tt, ss, idx=cidx_noci, nested={}, cmds={}, remotes={})),
           (mod.DEFAULT_REPOLESS_CWD, "repoless"))

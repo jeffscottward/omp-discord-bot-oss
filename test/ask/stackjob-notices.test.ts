@@ -14,8 +14,8 @@ const dir = mkdtempSync(join(tmpdir(), "stackjob-notices-"));
 let seq = 0;
 const T0 = 1_800_000_000_000;
 const PANE = "wB:p1";
-const CHANNEL = "1450000001648361472";
-const GONE = "1450000001652555776";
+const CHANNEL = "1450000001656750080";
+const GONE = "1450000001660944384";
 const THREAD = "📝 **Terminal job** (fm-spawn): demo\nCard: `c1` · stack: infra · pane `wB:p1`\nIt has no Discord channel yet. The bot keeps trying and updates this message. ❌ Stop sends Esc to its OMP turn.\nTask file: `/t.md`";
 /** The thread notice without the line that promises more tries and explains Stop. */
 const THREAD_REST = "📝 **Terminal job** (fm-spawn): demo\nCard: `c1` · stack: infra · pane `wB:p1`\nTask file: `/t.md`";

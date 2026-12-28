@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Routine host steps that agents decide without an owner menu (card autodecide-routine-sandbox-release).
 
-Owner decision 2026-12-23 (https://discord.com/channels/1450000000012582912/1450000000297795584/1450000001623195648,
+Owner decision 2026-12-23 (https://discord.com/channels/1450000000016777216/1450000000306184192/1450000001631584256,
 "Agents decide routine ones"): "Non-trading service installs and file cleanup are approved automatically and reported.
 Money, orders, keys and deleting data still come to you."
 
@@ -52,7 +52,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
-FIRSTMATE_CHANNEL = "1450000000029360128"
+FIRSTMATE_CHANNEL = "1450000000037748736"
 POST_URL = "http://127.0.0.1:47821/post"
 ASKS_REL = os.path.join(".local", "share", "omp-discord-bot", "asks.json")
 STATE_REL = os.path.join(".local", "state", "fm-spawn")

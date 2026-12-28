@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { isCardGateQuestion, leadCardId } from "./card-gate.ts";
 
 // Owner 2026-10-31 (card no-reask-answered): a session must not ask the owner again what the owner already
 // answered. Before a menu is posted, each question is compared with the questions answered in the last 7 days
@@ -146,7 +147,7 @@ export function isClarification(text: string): boolean {
   return /\?\s*$/.test(t) || /^(?:what|which|why|how|who|where|when|wait what)\b/i.test(t);
 }
 
-// Owner 2026-10-31 (FIRSTMATE live case, msg 1450000000331350016): a reply that puts the question off ("Remind me
+// Owner 2026-10-31 (FIRSTMATE live case, msg 1450000000339738624): a reply that puts the question off ("Remind me
 // to test this later after an idle restart", "not now", "ask me again Monday") is a deferral, not an answer. The
 // voice-call test menu was stopped 3 times by its own deferral. A deferral leaves the question open like asking back.
 const DEFER =
@@ -155,7 +156,7 @@ const DEFER =
 /** A button label that is itself a deferral ("⏳ Test later", "Not now"); "❌ Not yet fixed" is a result. */
 const DEFER_LABEL = /^\W*(?:(?:test|try|check|decide|answer|ask(?: me)?|remind me|maybe|do (?:it|this))\s+)?later\b|^\W*(?:not now|remind me\b|ask me (?:again|later)|snooze)/i;
 
-// Owner 2026-10-31 (card reask-retest-defer, msg 1450000000335544320): "Maybe it's been restarted now. I have to
+// Owner 2026-10-31 (card reask-retest-defer, msg 1450000000343932928): "Maybe it's been restarted now. I have to
 // test it again. I'm not sure" is an unsure retest, not an answer. These phrases count anywhere in the reply.
 const RETEST =
   /\b(?:(?:have|need|got) to (?:re-?test|test|try|check)(?: (?:it|this|that))?(?: (?:again|once more))|(?:re-?test|test|try|check) (?:it |this |that )?again|maybe (?:it'?s|it has|it) (?:been|was) restarted|i'?m not sure|not sure yet|i don'?t know yet|^\W*not sure\b|let me know (?:if|when|once|whether)|i would answer(?: (?:this|that|it))?,? but|i'?ll (?:answer|try|test)(?: (?:it|this|that))? (?:when|once|after|later))\b/i;
@@ -228,7 +229,7 @@ export function isGoBack(text: string): boolean {
   return GO_BACK.test(text.replace(/[\u2018\u2019]/g, "'").replace(/^\s*(?:✏️\s*)?other:\s*/i, "").trim());
 }
 
-// Card bot-reask-false-match (2026-11-02, msg 1450000000377487360): a new RSP-leg question matched the answered
+// Card bot-reask-false-match (2026-11-02, msg 1450000000385875968): a new RSP-leg question matched the answered
 // "short SPY" question twice. Both share the pair words (RSP, SPY, leg, copy, size). Two guards:
 // 1. A question that says it is new or separate ("New question (not the SPY short)", "separate from the approved …")
 //    is never a re-ask: the asking session already knows the earlier answer does not cover it.
@@ -245,6 +246,38 @@ export function identifiers(text: string): Set<string> {
 /** The question says itself that it is not the earlier one. */
 export function saysNew(question: string): boolean {
   return SAYS_NEW.test(question);
+}
+
+/** Same question text, ignoring case, spaces and punctuation. */
+export const normQ = (q: string) => q.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+/** Text of an owner-gate menu for a comparison. Only spaces are ignored: "older than > 30 days" and "< 30 days" are two approvals. */
+export const gateText = (q: string) => q.replace(/\s+/g, " ").trim();
+
+type Asked = { question: string; card?: string };
+
+/**
+ * Card reask-card-gate-cross-card (2026-12-27): fm-autoclear posts its menus without a /post card, so the ids of two
+ * cards are only in the leading "[card-id]". The approval of boat-antigravity-accounts-unknown-model was written on
+ * gr-lead-files-migration-0024 (a production database), because the fixed owner-gate text can reach the score alone.
+ * True when the earlier answer `e` belongs to another decision than `q`:
+ * 1. one of them is an owner-gate menu and the text (card id and note) is not the same: an approval covers only the
+ *    work its menu named, also on one card. The same text is the same decision, whichever job posts it;
+ * 2. both /post cards are known and differ;
+ * 3. both name a leading card id and the ids differ;
+ * 4. one side has only a leading id, the other only a /post card, and they differ.
+ */
+function otherDecision(q: Asked, e: Asked, isCard: (id: string) => boolean): boolean {
+  if (isCardGateQuestion(q.question) || isCardGateQuestion(e.question)) return gateText(q.question) !== gateText(e.question);
+  if (q.card && e.card && q.card !== e.card) return true;
+  const lead = (x: Asked) => {
+    const id = leadCardId(x.question);
+    return id && isCard(id) ? id : undefined;
+  };
+  const ql = lead(q), el = lead(e);
+  if (ql && el) return ql !== el;
+  if (q.card && e.card) return false;
+  const a = ql ?? q.card, b = el ?? e.card;
+  return !!a && !!b && a !== b;
 }
 
 /**
@@ -270,12 +303,14 @@ export function findAnswered(
   // ("review-report", "follow-up") used to count and lowered the score floor to REASK_CARD_SCORE. No board: card field only.
   const onBoard = (x: string) => !!knownCards?.has(x);
   const cards = new Set([...cardIds(`${q.question} ${context}`)].filter(onBoard));
+  // A leading "[id]" counts as a card without a readable board: a wrong guess costs one more menu, not a wrong answer.
+  const isCard = (x: string) => !knownCards?.size || onBoard(x);
   const stableId = q.id && !GENERIC_QUESTION_ID.test(q.id) ? q.id : undefined;
   let best: ReaskMatch | null = null;
   for (const e of answered) {
     // Card reask-false-match-card (2026-11-08): an ask posted for one card is never answered by a menu of another
     // card ("Build it now" from agenttrail-run-feed stopped an agenttrail-file-claims ask). Both ids must be known.
-    if (q.card && e.card && q.card !== e.card) continue;
+    if (otherDecision(q, e, isCard)) continue;
     // Card bot-ask-false-repeat-match (2026-11-14): two stable question ids that differ are two decisions, in any
     // channel. EGM section gates share almost every word ("Approve <section> and proceed to next section"), so the next
     // gate (draft_plan) got the answer of the previous one (draft_overview). Equal or generic ids use the word match.

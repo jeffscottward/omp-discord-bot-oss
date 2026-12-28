@@ -137,21 +137,21 @@ describe("job channel link enrichment on start messages (card job-start-channel-
   });
 
   test("hasChannelLink detects channel mentions and channel URLs but ignores message links", () => {
-    expect(hasChannelLink("See <#1450000001358954496>", "1450000001358954496")).toBe(true);
-    expect(hasChannelLink("See https://discord.com/channels/1511/1450000001358954496", "1450000001358954496")).toBe(true);
-    expect(hasChannelLink("See https://discord.com/channels/1511/1450000001358954496/999999999", "1450000001358954496")).toBe(false);
-    expect(hasChannelLink("plain text", "1450000001358954496")).toBe(false);
+    expect(hasChannelLink("See <#1450000001367343104>", "1450000001367343104")).toBe(true);
+    expect(hasChannelLink("See https://discord.com/channels/1511/1450000001367343104", "1450000001367343104")).toBe(true);
+    expect(hasChannelLink("See https://discord.com/channels/1511/1450000001367343104/999999999", "1450000001367343104")).toBe(false);
+    expect(hasChannelLink("plain text", "1450000001367343104")).toBe(false);
     expect(hasChannelLink("plain text", "")).toBe(false);
   });
 
   test("formatJobChannelLink uses channelMention when confirmed and falls back to Discord URL when unconfirmed", () => {
-    setMentionCheck((id) => id === "1450000001358954496");
+    setMentionCheck((id) => id === "1450000001367343104");
     try {
-      expect(formatJobChannelLink("1450000001358954496", "1450000000012582912")).toBe("💬 <#1450000001358954496>");
-      expect(formatJobChannelLink("1450000001363148800", "1450000000012582912")).toBe(
-        "💬 [Job channel ↗](<https://discord.com/channels/1450000000012582912/1450000001363148800>)",
+      expect(formatJobChannelLink("1450000001367343104", "1450000000016777216")).toBe("💬 <#1450000001367343104>");
+      expect(formatJobChannelLink("1450000001371537408", "1450000000016777216")).toBe(
+        "💬 [Job channel ↗](<https://discord.com/channels/1450000000016777216/1450000001371537408>)",
       );
-      expect(formatJobChannelLink("1450000001363148800")).toBe("");
+      expect(formatJobChannelLink("1450000001371537408")).toBe("");
       expect(formatJobChannelLink("")).toBe("");
     } finally {
       setMentionCheck(null);
@@ -162,44 +162,44 @@ describe("job channel link enrichment on start messages (card job-start-channel-
     setMentionCheck(null);
     expect(
       dashboardLine("Started job ⚓ item:abc", START, undefined, "/nonexistent.json", {
-        jobChannelId: "1450000001358954496",
-        guildId: "1450000000012582912",
+        jobChannelId: "1450000001367343104",
+        guildId: "1450000000016777216",
       }),
-    ).toBe(`⚓ [Card ↗](<${DASHBOARD_URL}?item=abc>) · 💬 <#1450000001358954496>`);
+    ).toBe(`⚓ [Card ↗](<${DASHBOARD_URL}?item=abc>) · 💬 <#1450000001367343104>`);
     // Already has channel mention in body -> do not duplicate.
     expect(
-      dashboardLine("Started job in <#1450000001358954496> ⚓ item:abc", START, undefined, "/nonexistent.json", {
-        jobChannelId: "1450000001358954496",
-        guildId: "1450000000012582912",
+      dashboardLine("Started job in <#1450000001367343104> ⚓ item:abc", START, undefined, "/nonexistent.json", {
+        jobChannelId: "1450000001367343104",
+        guildId: "1450000000016777216",
       }),
     ).toBe(`⚓ [Card ↗](<${DASHBOARD_URL}?item=abc>)`);
     // Body already has Markdown card link -> still emit standalone job channel link.
     expect(
       dashboardLine(`Started [Card ↗](<${DASHBOARD_URL}?item=abc>)`, START, undefined, "/nonexistent.json", {
-        jobChannelId: "1450000001358954496",
-        guildId: "1450000000012582912",
+        jobChannelId: "1450000001367343104",
+        guildId: "1450000000016777216",
       }),
-    ).toBe("⚓ 💬 <#1450000001358954496>");
+    ).toBe("⚓ 💬 <#1450000001367343104>");
   });
 
   test("appendJobChannelLinkToContent enriches existing tail idempotently and respects spacers and limits", () => {
     setMentionCheck(null);
     const withAnchor = "Started **UX fix** (`ux-1`).\n\n- 🧠 claude-opus-5-5\n- ⚓ [Card ↗](<https://x/reports/firstmate/?item=ux-1>)";
-    const enriched = appendJobChannelLinkToContent(withAnchor, "1450000001358954496", "1450000000012582912");
+    const enriched = appendJobChannelLinkToContent(withAnchor, "1450000001367343104", "1450000000016777216");
     expect(enriched).toBe(
-      "Started **UX fix** (`ux-1`).\n\n- 🧠 claude-opus-5-5\n- ⚓ [Card ↗](<https://x/reports/firstmate/?item=ux-1>) · 💬 <#1450000001358954496>",
+      "Started **UX fix** (`ux-1`).\n\n- 🧠 claude-opus-5-5\n- ⚓ [Card ↗](<https://x/reports/firstmate/?item=ux-1>) · 💬 <#1450000001367343104>",
     );
     // Idempotent second call returns null.
-    expect(appendJobChannelLinkToContent(enriched!, "1450000001358954496", "1450000000012582912")).toBeNull();
+    expect(appendJobChannelLinkToContent(enriched!, "1450000001367343104", "1450000000016777216")).toBeNull();
     // Tail without anchor line (e.g. model-only) appends a new anchor bullet.
     const modelOnly = "Started [Card ↗](<https://x/?item=ux-1>)\n\n- 🧠 claude-opus-5-5\n\u200b";
-    expect(appendJobChannelLinkToContent(modelOnly, "1450000001358954496", "1450000000012582912")).toBe(
-      "Started [Card ↗](<https://x/?item=ux-1>)\n\n- 🧠 claude-opus-5-5\n- ⚓ 💬 <#1450000001358954496>\n\u200b",
+    expect(appendJobChannelLinkToContent(modelOnly, "1450000001367343104", "1450000000016777216")).toBe(
+      "Started [Card ↗](<https://x/?item=ux-1>)\n\n- 🧠 claude-opus-5-5\n- ⚓ 💬 <#1450000001367343104>\n\u200b",
     );
     // Plain message without tail appends a blank line + anchor bullet.
-    expect(appendJobChannelLinkToContent("Started job", "1450000001358954496")).toBe("Started job\n\n- ⚓ 💬 <#1450000001358954496>");
+    expect(appendJobChannelLinkToContent("Started job", "1450000001367343104")).toBe("Started job\n\n- ⚓ 💬 <#1450000001367343104>");
     // Empty body produces standalone bullet; over-limit returns null.
-    expect(appendJobChannelLinkToContent("", "1450000001358954496")).toBe("- ⚓ 💬 <#1450000001358954496>");
-    expect(appendJobChannelLinkToContent("a".repeat(1995), "1450000001358954496", undefined, 2000)).toBeNull();
+    expect(appendJobChannelLinkToContent("", "1450000001367343104")).toBe("- ⚓ 💬 <#1450000001367343104>");
+    expect(appendJobChannelLinkToContent("a".repeat(1995), "1450000001367343104", undefined, 2000)).toBeNull();
   });
 });

@@ -69,12 +69,16 @@ from fm_autogrind_text import (
     _sub_outside_limits_blocks,
     affirmative,
     cut_links,
+    login_error_cut,
+    on_task_note_copy,
     quoted_cut,
     risk_text,
+    status_cut,
     strip_limits_and_rails,
     strip_limits_and_rails_lines,
     strip_limits_block,
     strip_self_holds,
+    that_choice_cut,
 )
 
 
@@ -85,7 +89,7 @@ def _call(deps, name, default_fn, *args, **kwargs):
 
 
 # ---------------------------------------------------------------- full hold list (card flow-unblock-engine, 2026-11-26)
-# Owner 2026-11-26 (https://discord.com/channels/1450000000012582912/1450000000029360128/1450000001115684864): every hold
+# Owner 2026-11-26 (https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001124073472): every hold
 # of a card, not only the first, with evidence. Each `return "<reason>"` of skip_reason/after_risk is guarded by
 # `_gate(ctx, "<rule id>")`. In a normal run ctx has no "waive" key: _gate is always True and the start decision is the
 # same as before. gates_of() runs skip_reason again with the rule ids found so far waived ("peel"): the list is the
@@ -434,7 +438,8 @@ def engine_deploy(ctx, raw, stack, *, deps):
             return eng if isinstance(eng, str) else eng.group(0)
     return None
 
-RECEIPT_NOTE = re.compile(r"🧾 Receipt blocked \([^)]*\):[^|]*")
+# Up to the line end: the task text behind the note is never a part of the receipt (card autogrind-false-holds).
+RECEIPT_NOTE = re.compile(r"🧾 Receipt blocked \([^)\n]*\):[^|\n]*")
 
 SECRET_TAGS = re.compile(r"^(api-keys|secrets?|credentials|sign-in)$", re.I)
 
@@ -838,6 +843,8 @@ def skip_reason(c, ctx, *, deps):
     if gate_approved:  # "needs the owner's approval ..." is answered; it is no owner errand
         clean_note = getattr(deps, "fm_gates", fm_gates).OWNER_GATE_NOTE.sub(" ¦ ", clean_note)
     clean_task = strip_self_holds(strip_template_text(ctx.get("taskText"), cid), is_note=False)
+    # Card autogrind-false-holds: a login error of our own Boat worker in a failed receipt is no secrets word.
+    secrets_note, secrets_task = status_cut(clean_note), on_task_note_copy(status_cut, clean_task)
     if (_hit(ctx, deps.STOPNOTE, note) or (not auto_ok and _hit(ctx, re.compile(r"(?<![\w-])paused(?![\w-])", re.I), clean_note[:200]))) and _gate(ctx, "paused"):
         return "paused/stopped by owner"
     if (any(MANUAL_TAGS.match(t) for t in tg) or _hit(ctx, MANUAL_TEXT, text + " " + clean_note) or re.match(r"owner-", cid)) and _gate(ctx, "owner-manual"):
@@ -911,6 +918,9 @@ def skip_reason(c, ctx, *, deps):
         if not ro and not time_wait_cleared and _hit(ctx, TIME_GATE, park_time_src) and _gate(ctx, "park-time"):  # review r2: a park note's time wait holds every card
             return "time gate in the card (waits for elapsed time)"
         g = _call(deps, "owner_gate_words", owner_gate_words, title, clean_note, ctx, card_id=cid or None, vertex=vertex_stack)
+        if g and g[0] == "security":  # card IDs stay in this text: another gate word can be in them
+            g = _call(deps, "owner_gate_words", owner_gate_words, title, login_error_cut(clean_note),
+                {**ctx, "taskText": on_task_note_copy(login_error_cut, ctx.get("taskText"))}, card_id=cid or None, vertex=vertex_stack)
         if g and g[0] == "unknown" and _gate(ctx, "park-unreadable"):
             return "park note held: the gate word list (src/ask/decider.ts) is unreadable (fail closed)"
         if g and _gate(ctx, "park-gate"):
@@ -982,7 +992,7 @@ def skip_reason(c, ctx, *, deps):
     if declared in RISK_SKIP and not (gate_approved and declared in getattr(deps, "fm_gates", fm_gates).APPROVED_RISKS) \
             and _gate(ctx, "risk-declared"):
         return RISK_SKIP[declared]
-    # Owner 2026-11-16 (https://discord.com/channels/1450000000012582912/1450000000855638016/1450000000864026624):
+    # Owner 2026-11-16 (https://discord.com/channels/1450000000016777216/1450000000864026624/1450000000872415232):
     # non-engine RemoteVPS service deploys (risk service-deploy, released) may auto-start, but never a restart or deploy
     # in market hours: start such a job only when fm_gates.service_start_ok says so (after the close, early morning
     # after a trading day, any time on a weekend or NYSE holiday; card flow-unblock-engine).
@@ -994,7 +1004,7 @@ def skip_reason(c, ctx, *, deps):
             ctx["explain"]["hit"] = hs_why
         return "service deploy waits for the owner's release (autostart)" if not auto_ok else \
             "service deploy waits: autostart has no host release record (Chief: fm field <id> autostart 1 on the host)"
-    # Owner 2026-11-26 (card fm-isolate-rig-ingest-profile, https://discord.com/channels/1450000000012582912/1450000001098907648/1450000001103101952):
+    # Owner 2026-11-26 (card fm-isolate-rig-ingest-profile, https://discord.com/channels/1450000000016777216/1450000001107296256/1450000001111490560):
     # a rig OpenBB ingest install (risk ingest-install) runs in the ingest-install sandbox (openbb.env, openbb-key,
     # ssh remotevps). Like a service deploy it needs a release (autostart: the owner, or an agent decision with a 🤖 line
     # under that owner answer), so a risk word alone grants no RemoteVPS access. Security review: only the card's own
@@ -1023,13 +1033,15 @@ def skip_reason(c, ctx, *, deps):
     raw = text + " " + clean_note + "\n" + clean_task
     # Card owner-gate-false-positives-1127: the card ID is a slug ("portfolio-member-orders-403",
     # "vertex-restart-when-idle-flake"), not an instruction, so the action rules read the title, note and task only.
-    risk = cut_links(title + "\n" + RELEASE_NOTE.sub(" ¦ ", _call(deps, "cut_referrals", cut_referrals, clean_note)) + "\n" + quoted_cut(clean_task))
-    # Owner 2026-11-15 (https://discord.com/channels/1450000000012582912/1450000000029360128/1450000000843055104):
+    risk = cut_links(title + "\n" + RELEASE_NOTE.sub(" ¦ ", _call(deps, "cut_referrals", cut_referrals, clean_note)) + "\n" + quoted_cut(that_choice_cut(clean_task)))
+    # Owner 2026-11-15 (https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000851443712):
     # trading code/research cards with `autostart` may start; orders, arming, engine deploys, secrets and
     # destructive work still skip below. Such cards get the strict Vertex order, arming and deploy checks.
     # Card autogrind-starve-1116 (review round 5): a trusted card (released + risk code/research) skips ONLY the
     # VERTEX_ORDERS noun rule ("user orders" text in UI code); every order/arm verb and deploy rule still runs.
     cut = risk_text(risk)
+    # The same text for the secrets rule, without our own worker's login errors (card autogrind-false-holds).
+    secrets_text = cut_links(title + "\n" + RELEASE_NOTE.sub(" ¦ ", _call(deps, "cut_referrals", cut_referrals, secrets_note)) + "\n" + quoted_cut(secrets_task))
     # Card autogrind-vertex-only-block-live-arm: ARM_REF reads uncut title+note+task (catching quoted/tabled scripts & endpoints)
     # without matching harmless card ID slugs (e.g. id="vertex-arm-live-badge") when a title is present.
     raw_no_id = (title if title.strip() else cid) + "\n" + clean_note + "\n" + clean_task
@@ -1050,7 +1062,7 @@ def skip_reason(c, ctx, *, deps):
         # Declared card: the action rules read affirmative text only (no card id, links, negated sentences or limit
         # sections); the topic-only rules (bare deploy/secret/order nouns, elapsed-time phrases, kb stack) do not run.
         aff = affirmative(strip_limits_and_rails_lines(cut_links(str(c.get("t") or "") + "\n" + RELEASE_NOTE.sub(" ¦ ", _call(deps, "cut_referrals", cut_referrals, clean_note)) + "\n"
-                                    + quoted_cut(clean_task))))
+                                    + quoted_cut(that_choice_cut(clean_task)))))
         acut = risk_text(aff)
         if not owner_safe:
             if vertex_stack:
@@ -1088,7 +1100,7 @@ def skip_reason(c, ctx, *, deps):
             return "trading engine deploy"
         # Fail-closed (review B2): peeled unreleased service-deploy/ingest-install never waives prose secrets_hit.
         unreleased_peel = not (structured or service or ingest)
-        if (any(SECRET_TAGS.match(t) for t in tg) or (unreleased_peel and _call(deps, "secrets_hit", secrets_hit, ctx, RECEIPT_NOTE.sub(" ¦ ", risk)))) and "secrets" not in armed_approved and _gate(ctx, "secrets"):
+        if (any(SECRET_TAGS.match(t) for t in tg) or (unreleased_peel and _call(deps, "secrets_hit", secrets_hit, ctx, RECEIPT_NOTE.sub(" ¦ ", secrets_text)))) and "secrets" not in armed_approved and _gate(ctx, "secrets"):
             return "needs secrets/sign-in not on the rig"
         if getattr(deps, "fm_gates", fm_gates).is_gate(c) and _gate(ctx, "gate-card"):
             return "gate card (the owner's own gate)"
@@ -1112,10 +1124,10 @@ def skip_reason(c, ctx, *, deps):
         if isinstance(ctx.get("explain"), dict):
             ctx["explain"]["hit"] += f" + «{eng}»"
         return "trading engine deploy"
-    # Owner 2026-11-26 (https://discord.com/channels/1450000000012582912/1450000000029360128/1450000001149239296): a
+    # Owner 2026-11-26 (https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001157627904): a
     # worker's own blocked receipt in the note ("no anthropic credentials exist here" on Boat) reports where the last
     # run failed; it is no request for a secret, so the secrets rule skips that receipt text.
-    if (any(SECRET_TAGS.match(t) for t in tg) or _call(deps, "secrets_hit", secrets_hit, ctx, RECEIPT_NOTE.sub(" ¦ ", risk))) and "secrets" not in armed_approved and _gate(ctx, "secrets"):
+    if (any(SECRET_TAGS.match(t) for t in tg) or _call(deps, "secrets_hit", secrets_hit, ctx, RECEIPT_NOTE.sub(" ¦ ", secrets_text))) and "secrets" not in armed_approved and _gate(ctx, "secrets"):
         return "needs secrets/sign-in not on the rig"
     if getattr(deps, "fm_gates", fm_gates).is_gate(c) and _gate(ctx, "gate-card"):
         return "gate card (the owner's own gate)"
@@ -1335,6 +1347,12 @@ def pick(cards, ctx, free, *, deps):
         # (a `Host: rig (rig files …)` line keeps it off the Boat lanes, as fm-spawn will).
         route_text = task_text or deps.task_preview(c)
         boat = bool((lanes is not None or boat_only) and ctx.get("boatOk") and ctx["boatOk"](c, stack, route_text))
+        rig_need = getattr(deps, "fm_boat", fm_boat).rig_gitlab_need(
+            card=c, task_text=route_text, cwd=repo if ctx.get("repo") else None) if boat_only and not boat else None
+        if rig_need:  # card autogrind-ciconfig-route: no Boat slot can ever run it, so the reason names the conflict
+            ctx.setdefault("waits", {})[c.get("id")] = (
+                "external", f"boat-only card needs the rig ({rig_need}); remove boatOnly or change its repo")
+            continue
         if boat_only and not boat:
             ctx.setdefault("waits", {})[c.get("id")] = (
                 "external", "boat-only card: no Boat route now (kill switch, repo env map or a local-only card field); "

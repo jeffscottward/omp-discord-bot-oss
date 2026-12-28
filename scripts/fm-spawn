@@ -76,7 +76,7 @@ Start queued jobs (fm-tick step spawnq, every minute after fm-autoclear):
     paused or the workspace and all its overflow workspaces are full (exit 4 rule; one #omp-alerts line) the queue stays as it is; a start that does not happen goes back to the
     head (after 3 failed starts it leaves the queue and the card gets a "needs check" note). Entries whose card is
     done, backlog or running leave the queue. An entry waiting more than 2 h gets one #omp-alerts line.
-    CI waits (card fm-ci-wait-no-resume, 2026-11-02): first it reads the PR checks (gh pr view) of every open card
+    CI waits (card fm-ci-wait-no-resume, 2026-11-02): first it reads the PR checks (gh pr view; rig GitLab MR: its head's pipelines) of every open card
     whose receipt is a blocked "waiting on CI: PR #N ..." receipt (< 7 days old). When all checks finished (or the PR
     was merged/closed), the wait ends (ledger ~/.local/state/fm-spawn/ci-wait.json): its slot frees, and the card's
     resume goes to the head of the queue (its queued entry, else a new --no-worktree entry in the same folder with a

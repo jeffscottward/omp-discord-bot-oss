@@ -175,13 +175,13 @@ describe("Needs you: the superseded menu leaves the board and the audit closes i
 });
 
 describe("mq-links-uniform-and-stats-audit: same-channel retry superseding, slug guards, and immediate cache invalidation", () => {
-  const CH = "1450000000264241152";
+  const CH = "1450000000272629760";
   const T0 = 1_796_825_406_551;
   const mxgOld: AskSetLite = {
     setId: "mxg7gcwn0",
     channelId: CH,
     createdAt: T0,
-    messageIds: { "0": "1450000001434451968" },
+    messageIds: { "0": "1450000001442840576" },
     questions: [{
       id: "exampleorg-dkim-2fa",
       question: "Once you approve the Google prompt in #auth-drops, tap below so I copy the DKIM key into Cloudflare and click Start authentication.",
@@ -196,7 +196,7 @@ describe("mq-links-uniform-and-stats-audit: same-channel retry superseding, slug
     answered: true,
     answeredAt: T0 + 1_738_452,
     answerVia: "pick",
-    messageIds: { "0": "1450000001438646272" },
+    messageIds: { "0": "1450000001447034880" },
     questions: [{
       id: "exampleorg-dkim-2fa-2",
       question: "Once you approve the fresh Google prompt in #auth-drops, tap below and I will finish the DKIM TXT record in Cloudflare.",
@@ -254,7 +254,7 @@ describe("mq-links-uniform-and-stats-audit: same-channel retry superseding, slug
     const asksFile = join(dir, "asks.json");
     const itemsFile = join(dir, "items.json");
     const stepsCopy = join(dir, "needsteps.json");
-    const openIds = new Set(["1450000001434451968"]);
+    const openIds = new Set(["1450000001442840576"]);
     writeFileSync(asksFile, JSON.stringify({ sets: [mxgOld], closed: [{ ...mxgNew, closedAt: mxgNew.answeredAt }] }));
     writeFileSync(itemsFile, JSON.stringify({ items: [{ id: "exampleorg-dkim-dmarc-fix", s: "running" }] }));
     setOwnerStepSource(() => new Set(openIds));
@@ -275,7 +275,7 @@ describe("mq-links-uniform-and-stats-audit: same-channel retry superseding, slug
         chanInfo: async () => ({ name: "devops", archived: false, trading: false, liveJob: true }),
         guildId: "1",
         closeMenus: async (ids) => {
-          if (ids.includes("mxg7gcwn0")) openIds.delete("1450000001434451968");
+          if (ids.includes("mxg7gcwn0")) openIds.delete("1450000001442840576");
           return ids;
         },
       });

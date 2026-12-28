@@ -86,8 +86,8 @@ describe("card trading-alerts-high-thinking: channel policy", () => {
     expect(channelRunOverrides("999", "888", cfg)).toEqual({ fastChatDisabled: true });
     expect(normalizeThinkingLevel(" XHIGH ")).toBe("xhigh");
     expect(normalizeThinkingLevel("invalid")).toBeUndefined();
-    expect(fastSettingsFrom({ disabledChannelIds: [" 1450000000088080384 ", "  "] }).disabledChannelIds).toEqual([
-      "1450000000088080384",
+    expect(fastSettingsFrom({ disabledChannelIds: [" 1450000000096468992 ", "  "] }).disabledChannelIds).toEqual([
+      "1450000000096468992",
     ]);
   });
 

@@ -1,4 +1,4 @@
-// Card fm-12h-triage (owner 2026-11-29, https://discord.com/channels/1450000000012582912/1450000000029360128/1450000001191182336):
+// Card fm-12h-triage (owner 2026-11-29, https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001199570944):
 // the owner's replies in #🔐-auth-drops (text, screenshots, voice) must reach the agent that posted the login.
 // Before this, the channel was post-only: a screenshot of a failed OAuth page reached nobody.
 //

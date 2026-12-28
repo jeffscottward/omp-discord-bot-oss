@@ -118,6 +118,51 @@ class DestructiveBoundaryTests(unittest.TestCase):
                     self.assertIsNotNone(why, f"Missed destructive hold ({stack}, risk={risk}): {line!r}")
                     self.assertTrue(why.startswith("destructive"), f"Wrong reason for {line!r}: {why!r}")
 
+    # Card autogrind-hold-phrase-sentence-end (2026-12-27): "Remove that choice. Repo: x" is a finished sentence and a field.
+    def test_phrase_stops_at_a_sentence_before_the_repo_field(self):
+        for line in (
+            "The agent still picks an assignment when the fee is under $20,000. Remove that choice. Repo: ExampleOrgAltAI/example-org-os.",
+            "Remove that choice.\nRepo: ExampleOrgAltAI/example-org-os\n\n1. Edit the calculator.",
+        ):
+            for stack in ("vertex", "infra", "example-org"):
+                for risk in (None, "code"):
+                    with self.subTest(line=line, stack=stack, risk=risk):
+                        self.assertIsNone(skip(CLEAN_TASK + line + "\n", stack=stack, risk=risk)[0])
+
+    def test_phrase_over_a_sentence_end_holds_when_in_doubt(self):
+        for line in (
+            # the object is in the first sentence, or in a later one
+            "Remove the repo. Host: rig", "Delete the old server. Repo: x/y", "Remove that choice. Repo: x/y. Then delete the old repo.",
+            "Remove that choice. Repo: x/y (delete the repo)", "Remove that repo. Repo: x/y", "Delete it. Then archive the mirror",
+            # the field names the object
+            "Delete it. Repo: x/y", "Delete these. Repo: x/y", "Delete everything. Repo: x/y", "Delete all three. Repo: x/y",
+            "Delete the following. Repo: x/y", "Delete completely. Repo: x/y", "Archive it permanently. Repo: x/old-app",
+            "Delete them completely. Repo: x/y", "Delete this today. Repo: x/y", "Delete everything there. Repo: x/y",
+            "Delete all files. Repo: x/y", "Archive after merge. Repo: x/y", "Delete that one. Repo: x/y",
+            "Remove that choice. Repo: delete it", "Remove that choice. Repo: delete x/old-app", "Remove that choice. Repo: x/y, delete it.",
+            "Remove that choice. Repo: x/y - archive it", "Remove that choice. Repo: x/y database", "Remove that choice. Repo: x/y\n1. Delete it.",
+            "Remove that choice. Repo: x/old. Then delete it.", "Remove that choice. Repo: x/old. This repo is dead, delete it.",
+            "Remove that choice. Repo: x/old - unused, please delete it.", "Remove that choice. Repo: x/old but please delete it",
+            "Remove that choice. Repo: x/old\nThen delete it.", "Remove that choice. Repo: x/old\n\n- [x] _Delete_ it.",
+            "Remove that choice. Repo: x/old\nStep 1: archive it.",
+            "Delete it for good. Remove that choice. Repo: x/old", "x/old is dead, so archive it.\nRemove that choice. Repo: x/old",
+            "Remove that choice. Repo: x/old\nPurge it.", "Remove that choice. Repo: x/old\n1. Drop it.",
+            "Remove that choice. Repo: x/old\nGet rid of it.", "Remove that choice. Repo: x/old\nRemove that choice. Repo: x/old",
+            "Option B is the old repo. Remove that option. Repo: x/y", "Archive that choice. Repo: x/y", "Remove this choice. Repo: x/y",
+            # another word or a name for the object
+            "Delete the fork. Repo: x/y", "Delete the monorepo. Repo: x/y", "Delete that website. Repo: x/website",
+            "Delete the monoliths. Repo: x/monolith", "Delete example-org-os. Repo: x/y", "Delete that old-site. Repo: x/y",
+            "Delete glen/old. Repo: x/y", "Delete `old-site`. Repo: x/y", "Destroy that machine. Host: old-rig",
+            # no sentence end, another field, or no field
+            "Remove that choice. Host: rig", "Remove that choice. Repos: x/y, x/z", "Remove that choice. Repo is unused",
+            "Remove that choice; repo x", "Remove that choice, repo: x/y", "Remove that choice. repo: x/y", "Remove that choice repo",
+            "Delete v1.2 repo", "Remove approx. 3 repos", "Remove org/app.web repo", "Delete this old\nrepo",
+        ):
+            for risk in (None, "code"):
+                with self.subTest(line=line, risk=risk):
+                    why, _ = skip(CLEAN_TASK + line + "\n", stack="infra", risk=risk)
+                    self.assertTrue((why or "").startswith("destructive"), why)
+
 
 class FillOrderAndIdentifierTests(unittest.TestCase):
     def test_non_trading_fill_order_unblocked(self):
@@ -375,6 +420,12 @@ class MatcherReDoSTests(unittest.TestCase):
         AG.TRADING_ORDERS.search("arm " + "a " * 25_000 + "x")
         AG.NON_VERTEX_TRADING_CTX.search("take " + "a " * 25_000 + "x")
         AG.DESTRUCTIVE.search("remove " + "a " * 25_000 + "x")
+        AG.that_choice_cut("Remove that choice. Repo: " * 2_000)
+        AG.that_choice_cut("Remove that choice. Repo: a/b\n" * 2_000)
+        AG.that_choice_cut("Remove that choice." + " " * 50_000)
+        AG.that_choice_cut("Remove that choice. Repo: a/b" + "\n" * 50_000)
+        AG.that_choice_cut("Remove that choice. Repo: " + "a/" * 25_000)
+        AG.that_choice_cut("Remove that choice. Repo: a/b\n" + " " * 50_000 + "x")
         AG._RAIL_TAXONOMY_RE.search("reviewing the safety rails (" + "a, " * 25_000 + "x")
         AG._strip_rail_taxonomy("reviewing the safety rails (" + "orders, " * 10_000 + ")")
         AG.strip_limits_and_rails_lines((AG.LIMITS_OPEN + "x") * 5_000)

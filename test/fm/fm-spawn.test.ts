@@ -1496,6 +1496,112 @@ describe("fm-spawn per-stack cap + queue (owner 2026-11-01, card fm-job-cap-ci-w
       expect(liveOf()).not.toContain("v1");
     }, 30_000);
 
+    describe("rig GitLab merge requests (card ciwait-gitlab-mr)", () => {
+      const SHA = "a".repeat(40);
+      const WEB = "https://omarchy-rig.example-tailnet.ts.net:8446/me/app/-";
+      const LINKED = { tsMs: 0, summary: `waiting on CI: PR #342, run ${WEB}/pipelines/7, 0 jobs queued ahead`, evidence: [`${WEB}/merge_requests/342`] };
+      type Pipe = { id: number; source: string; status: string; sha?: string };
+      let mr: Record<string, unknown>;
+      let pipes: Pipe[];
+      let hits: string[];
+      let srv: ReturnType<typeof Bun.serve>;
+      beforeEach(() => {
+        mr = { state: "opened", sha: SHA };
+        pipes = [];
+        hits = [];
+        srv = Bun.serve({ port: 0, fetch: (req) => {
+          const u = new URL(req.url);
+          hits.push(u.pathname + u.search);
+          if (req.headers.get("PRIVATE-TOKEN") !== "tok-1") return new Response("no", { status: 401 });
+          if (u.pathname === "/api/v4/projects/me%2Fapp/merge_requests/342") return Response.json(mr);
+          if (u.pathname === "/api/v4/projects/me%2Fapp/pipelines") return Response.json(pipes.map((p) => ({ sha: SHA, ...p })));
+          return new Response("not found", { status: 404 });
+        } });
+        writeFileSync(join(dir, "gl-token"), "tok-1\n");
+        env.OMP_GITLAB_TOKEN_FILE = join(dir, "gl-token");
+        env.OMP_GITLAB_API = `http://127.0.0.1:${srv.port}/api/v4`;
+        rawReceipt("v1", { ...LINKED, tsMs: T });
+      });
+      afterEach(() => void srv.stop(true));
+      const tick = async (...args: string[]) => { // async: the fake GitLab runs in this process
+        const p = Bun.spawn(["python3", SCRIPT, "--drain-queue", ...args], { env: { ...process.env, ...env }, stdout: "pipe", stderr: "pipe" });
+        const out = await new Response(p.stdout).text();
+        expect(await p.exited).toBe(0);
+        return out;
+      };
+      const entry = () => ledger()[`v1:${T}`];
+
+      test("the MR pipelines of the exact head decide; pending waits, green resumes once; gh is never asked", async () => {
+        // a wait that the old code gave up on is watched again
+        writeFileSync(join(dir, "state", "ci-wait.json"), JSON.stringify({ [`v1:${T}`]: { card: "v1", first: T, cannot: T, alertedStuck: T } }));
+        pipes = [{ id: 9, source: "merge_request_event", status: "running" }, { id: 8, source: "push", status: "success" }];
+        await tick();
+        expect(entry()).toMatchObject({ pr: 342, repo: "gitlab:me/app", ci: "pending", detail: "MR pipeline 9 running" });
+        for (const k of ["stuck", "cannot", "alertedStuck"]) expect(entry()[k]).toBeUndefined();
+        expect(launches()).toHaveLength(0);
+        expect(hits.some((h) => h.includes(`pipelines?sha=${SHA}&`))).toBe(true);
+        pipes[0]!.status = "success";
+        expect(await tick()).toContain("CI wait v1: PR #342 green (MR pipeline 9, branch pipeline 8 passed); queued its resume");
+        expect(launches()).toHaveLength(1);
+        const n = hits.length;
+        await tick();
+        expect(launches()).toHaveLength(1);
+        expect(hits).toHaveLength(n);
+        expect(calls()).not.toContain("gh pr view");
+      }, 30_000);
+
+      test("a failed MR pipeline resumes the job, and the resume task sends it to GitLab, not to gh", async () => {
+        // live case 2026-12-27: MR !342 had a green branch pipeline and a failed MR pipeline
+        pipes = [{ id: 9, source: "merge_request_event", status: "failed" }, { id: 8, source: "push", status: "success" }];
+        expect(await tick()).toContain("CI wait v1: PR #342 failed (MR pipeline 9 failed); queued its resume");
+        const text = readFileSync(launches()[0]!.match(/--task (\S+)/)![1]!, "utf8");
+        expect(text).toContain("rig GitLab project me/app");
+        expect(text).not.toContain("gh pr checks");
+      }, 30_000);
+
+      test("superseded runs do not count: newest MR pipeline, any green branch pipeline; another commit's pipeline never counts", async () => {
+        pipes = [
+          { id: 9, source: "push", status: "canceled" },
+          { id: 8, source: "merge_request_event", status: "success" },
+          { id: 7, source: "merge_request_event", status: "failed" },
+          { id: 6, source: "push", status: "success" },
+          { id: 5, source: "merge_request_event", status: "failed", sha: "b".repeat(40) },
+        ];
+        await tick();
+        expect(entry()).toMatchObject({ ci: "green", detail: "MR pipeline 8, branch pipeline 6 passed" });
+      }, 30_000);
+
+      test("merged MR ends the wait; no pipeline and an unreadable GitLab keep it (no token in the output)", async () => {
+        await tick();
+        expect(entry()).toMatchObject({ ci: "pending", detail: "no checks yet" });
+        expect(typeof entry().stuck).toBe("number");
+        writeFileSync(join(dir, "gl-token"), "tok-expired\nsecond line\n"); // urllib puts such a header in its error
+        const bad = await tick("--dry-run");
+        expect(bad).toContain("is not readable: ValueError)");
+        expect(bad).not.toContain("tok-expired");
+        writeFileSync(join(dir, "gl-token"), "tok-expired\n");
+        const out = await tick("--dry-run");
+        expect(out).toContain("PR #342 unknown (GitLab MR !342 of me/app is not readable: HTTPError 401)");
+        expect(out).not.toContain("tok-expired");
+        writeFileSync(join(dir, "gl-token"), "tok-1\n");
+        mr = { state: "merged", sha: SHA };
+        expect(await tick()).toContain("CI wait v1: PR #342 merged (MR merged); queued its resume");
+      }, 30_000);
+
+      test("a receipt without a link takes the project from the job folder's origin; \"MR !N\" counts as a number", async () => {
+        pipes = [{ id: 8, source: "push", status: "success" }];
+        // an MR and a GitHub origin: not watchable, and never read as GitHub PR 342
+        rawReceipt("v1", { tsMs: T, summary: "Waiting on CI: MR !342 at aaaaaaa, pipeline 8" });
+        git("config", "remote.origin.url", "https://github.com/o/r.git");
+        expect(await tick("--dry-run")).toContain("CI wait v1: the receipt names no PR");
+        git("config", "remote.origin.url", "gitlab-rig:me/app.git");
+        expect(await tick("--dry-run")).toContain("CI wait v1: PR #342 green (branch pipeline 8 passed)");
+        rawReceipt("v1", { tsMs: T, summary: "waiting on CI: PR #342" });
+        expect(await tick("--dry-run")).toContain("CI wait v1: PR #342 green (branch pipeline 8 passed)");
+        expect(calls()).not.toContain("gh pr view");
+      }, 30_000);
+    });
+
     test("the stuck alert and the not-started alert of one wait are posted once each", async () => {
       writeFileSync(join(dir, "gh"), `#!/bin/bash\n[ -f ${dir}/gh-pr-$3.json ] || exit 1\ncat ${dir}/gh-pr-$3.json\n`);
       writeFileSync(join(dir, "tabs.json"), JSON.stringify(Array.from({ length: 31 }, (_, i) => ({ tab_id: `wT:t${i}` }))));

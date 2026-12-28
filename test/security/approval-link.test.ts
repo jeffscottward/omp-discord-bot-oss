@@ -7,7 +7,7 @@ import { approvalLinks, Approvals, postRetryDelayMs } from "../../src/ask/approv
 import { cancelEntry, createEntry, writePosted } from "../../gate/queue.ts";
 import { prepareOutbound } from "../../src/format/outbound.ts";
 
-const URL = "https://discord.com/channels/1450000000012582912/1450000000218103808/1450000000222298112";
+const URL = "https://discord.com/channels/1450000000016777216/1450000000226492416/1450000000230686720";
 
 describe("approvalLinks", () => {
   const posted = [{ id: "vtinc8ie", hash: "h", url: URL }, { id: "dcyh7uab", hash: "h" }];

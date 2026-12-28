@@ -24,7 +24,7 @@ test("fm needs lists cards with an open owner step (a live menu, Approve or bot 
   writeFileSync(join(dir, "items.json"), JSON.stringify({ updated: "", items: [
     { id: "menu", t: "M", s: "waiting", action: "Pick", q: `${U}10` },
     { id: "answered", t: "A", s: "waiting", action: "Pick", q: `${U}11` },
-    { id: "followup", t: "F", s: "waiting", action: "Answer the open question menu", q: `${U}1450000000549453824` },
+    { id: "followup", t: "F", s: "waiting", action: "Answer the open question menu", q: `${U}1450000000557842432` },
     { id: "approve", t: "P", s: "waiting", action: "Approve", q: `${U}12` },
     { id: "drop", t: "D", s: "waiting", action: "Answer the open question menu", q: `${U}13` },
     { id: "step", t: "St", s: "waiting", action: "Pay the invoice" },

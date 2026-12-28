@@ -12,7 +12,8 @@ import {
   type AnswerVia, type AskPointer, type AskQuestion, type AskRelay, type AskSet,
   type AskStatus, type ClosedSet, type LateKind,
 } from "./ask-parse.ts";
-import { askedBack, askSignature, closedFields, repeatKey, staleAuto } from "./ask-repeat.ts";
+import { askedBack, askSignature, closedFields, repeatKey, sameAsk, staleAuto } from "./ask-repeat.ts";
+import { isCardGateQuestion } from "./card-gate.ts";
 
 export * from "./ask-parse.ts";
 export * from "./ask-repeat.ts";
@@ -864,6 +865,8 @@ export class AskStore {
     for (const s of [...this.sets.values()]) {
       if (s.setId === setId || Math.abs(s.createdAt - src.createdAt) > COPY_WINDOW_MS || askSignature(s.questions) !== sig) continue;
       if (s.channelId !== src.channelId && !s.card && s.questions.every((q) => isAutoQuestion(q.id))) continue;
+      // Card reask-card-gate-cross-card: the same text on two cards is two decisions; the text of an owner-gate menu names its card.
+      if (src.card && s.card && src.card !== s.card && !s.questions.every((q) => isCardGateQuestion(q.question))) continue;
       this.sets.delete(s.setId);
       const copyAnswers = structuredClone(answers);
       const c: ClosedSet = { ...closedFields(s), answers: copyAnswers, closedAt: now, reason: "closed", edited: true };
@@ -907,7 +910,8 @@ export class AskStore {
         // id key, is a fresh decision; the earlier answer does not fill it.
         if (s.reposted?.includes(q.id) || (saysNew(q.question) && !src.questions.some((x) => x.question === q.question))) continue;
         if (staleAuto(src, q, s.createdAt)) continue;
-        const a = given.get(repeatKey(q, s.card, s.channelId));
+        const key = repeatKey(q, s.card, s.channelId);
+        const a = sameAsk(key, src.card, s.card) ? given.get(key) : undefined;
         if (a && !s.answers[q.id]?.length) {
           s.answers[q.id] = structuredClone(a);
           hit = true;
@@ -946,15 +950,17 @@ export class AskStore {
     };
     for (const c of [...this.closed.values()]) if (c.answered && !c.cancelled) record(this.answerRepeats(c.setId, now));
     for (const s of [...this.sets.values()]) if (Object.values(s.answers).some((a) => a?.length) && this.sets.has(s.setId)) record(this.answerRepeats(s.setId, now));
-    const seen = new Map<string, string>();
+    const seen = new Map<string, (string | undefined)[]>(); // key → the /post cards of the sets kept
     const duplicates: ClosedSet[] = [];
     // A set without a posted menu (failed send, unread voice offer) never wins over one the owner can tap.
     const posted = (s: AskSet) => (Object.keys(s.messageIds ?? {}).length ? 0 : 1);
     for (const s of [...this.sets.values()].sort((a, b) => posted(a) - posted(b) || a.createdAt - b.createdAt)) {
       const open = s.questions.filter((q) => !s.answers[q.id]?.length);
       if (!open.length || s.answered) continue; // answered by a reaction or reply: it holds no pick, but it is not open
-      const key = open.map((q) => repeatKey(q, s.card, s.channelId)).sort().join("|");
-      if (!seen.has(key)) { seen.set(key, s.setId); continue; }
+      const keys = open.map((q) => repeatKey(q, s.card, s.channelId)).sort();
+      const key = keys.join("|");
+      const kept = seen.get(key) ?? [];
+      if (!kept.some((c) => keys.every((k) => sameAsk(k, c, s.card)))) { seen.set(key, [...kept, s.card]); continue; }
       this.sets.delete(s.setId);
       const c: ClosedSet = { ...closedFields(s), answered: false, closedAt: now, reason: "asked-again", edited: true };
       this.closed.set(s.setId, c);

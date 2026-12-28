@@ -70,7 +70,8 @@ menu/Approve button (q) AND a non-empty `action` (concrete steps only the owner 
                                 (card fm-stuck-states-forensic): code/research (or a released service-deploy/ingest-install) = no topic regexes;
                                 only affirmative text is checked for order/arm verbs, engine/RemoteVPS deploys and destructive
                                 work; unknown/none = all regexes run
-                                until: ISO date-time (with zone); holds the card until then; a past until holds nothing
+                                until: ISO date-time (with zone); holds the card until then; a past until holds nothing;
+                                `fm set <id> running` from another state removes it (the resume ends the wait)
                                 window: remotevps-deploy|market-closed = holds the card while that window is closed (NYSE calendar)
                                 (fm-audit F8 moves a partial/blocked card to planned when its until/window wait ends)
                                 staleOk: 1 = the owner answered "keep as is" to fm-autogrind's stale-setup question
@@ -1988,6 +1989,12 @@ elif cmd == "set" and len(a) >= 3 and a[2] in STATUSES:
             it.pop("action", None)
         elif not action and a[2] == "running":
             it.pop("action", None)
+            # Card infra-autoclear-done-over-until: a resume ends the time wait, so an old `until` never holds the resumed
+            # job's card. `window` stays (a standing deploy window); a dated gate card keeps the date that makes it dated.
+            # An automatic rule (FM_AUTO) never resumes a card with an active wait, so a wait that is active here was set
+            # after the rule read the card: it stays.
+            if old_s != "running" and not fm_gates.is_gate(it) and not (os.environ.get("FM_AUTO") and fm_gates.until_active(it)):
+                it.pop("until", None)
             old_q = it.get("q")
             if old_q:
                 # Card ux-audit-c-20261214: clear answered, auto-decided, or dead q links on running cards
@@ -2049,6 +2056,8 @@ elif cmd == "q" and len(a) == 3:
             it["q"] = a[2]
         tidy(it)
         stamp(it)
+        if os.environ.get("FM_AUTO"):  # fm-autoclear own_r11_write reads who wrote last
+            it["auto"] = time.strftime("%Y-%m-%d %H:%M") + " " + os.environ["FM_AUTO"][:120]
         return True, it
     it = _mutate_items(_do_q)
     print(f"{a[1]} q -> {a[2]}")
@@ -2081,6 +2090,8 @@ elif cmd == "action" and len(a) == 3:
             if not os.environ.get("FM_AUTO"): it["actionAt"] = int(time.time() * 1000)  # a job asks for this step now
         tidy(it)
         touch(it)
+        if os.environ.get("FM_AUTO"):
+            it["auto"] = time.strftime("%Y-%m-%d %H:%M") + " " + os.environ["FM_AUTO"][:120]
         return True, None
     _mutate_items(_do_action)
     print(f"{a[1]} action -> {a[2]}")

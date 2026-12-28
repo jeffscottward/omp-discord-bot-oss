@@ -124,7 +124,7 @@ DEFAULT_REPO_SPECS: dict[str, tuple[str, str]] = {
     "omp-exampleorg": ("ExampleOrgAltAI/example-org-os", "main"),
 }
 
-# Card boat-default-routing (owner 2026-11-25, https://discord.com/channels/1450000000012582912/1450000000029360128/1450000001094713344):
+# Card boat-default-routing (owner 2026-11-25, https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001103101952):
 # "We should be defaulting to doing work on the boat servers." In auto mode an unmapped repo with a GitHub origin
 # goes to this generic Boat environment (the account default, `base`). It needs its own GitHub hosts file
 # (gh_hosts_path(env)); without it the job stays local and the reason names the missing file.
@@ -231,6 +231,7 @@ RIG_NEEDS: tuple[tuple[str, re.Pattern], ...] = (
         r"|\bci-config\b",
         re.I,
     )),
+    ("second rig GitLab repo", re.compile(r"\bsecond rig gitlab repo\b", re.I)),
     ("Boat fallback", re.compile(r"\bboat fallback\b|\blanes? (?:full|closed)\b|\bsandbox(?:/local-network)? limitation\b"
                                  r"|\bitems\.json unreadable\b", re.I)),
 )
@@ -949,16 +950,59 @@ _EXCL_GITHUB_STOPWORDS = frozenset({
 })
 
 
+# Card autogrind-ciconfig-route: a clone URL of a rig GitLab project in card or task text. Web links (merge requests,
+# pipelines) are evidence and never match.
+_RIG_GITLAB_URL_IN_TEXT_RE = re.compile(
+    r"(?i)(?<![\w./@-])<?(?:(?:git@)?gitlab-rig:|ssh://git@(?:127\.0\.0\.1|localhost|gitlab-rig|omarchy-rig[\w.-]*)(?::\d+)?/)"
+    rf"({_EXCL_QUAL_SLUG})/?>?(?![\w/-]|\.\w)"
+)
+
+
+# Orders that only the second-project search knows: a `Repo:` value at the start of a line or sentence (a quoted one in
+# running text is evidence), or an order at the start of a clause.
+_SECOND_REPO_VALUE_RE = re.compile(
+    r"(?im)(?:^[ \t]{0,20}(?:[-*][ \t]+)?|[.;][ \t]+)(?:\*\*)?(?:target[ \t]+)?repo"
+    r"\s*(?:\*\*)?:\s*(?:\*\*\s*)?(?:rig[- ]gitlab\s+)?[`\"']*(?=<?(?:(?:git@)?gitlab-rig:|ssh://git@))")
+_SECOND_QUOTED_RE = re.compile(r"`[^`\n]*`|\"[^\"\n]*\"")
+_SECOND_ORDER = (
+    r"(?im)(?:^[ \t]{0,20}(?:[-*]|\d+[.)])?[ \t]{0,8}|[.;:,][ \t]+|\b(?:and|then|to|must|please)[ \t]+)"
+    r"(?:(?:open|create|file)[ \t]+(?:(?:an?|the)[ \t]+)?(?:\w+[ \t]+)?(?:[mp]r|(?:merge|pull)[ \t]request)|merge|apply|replace|release)\b"
+    r"(?:(?!\.\s)[^\n;]){0,200}?\b(?:in|into|on|to|for|against)[ \t]+(?:the[ \t]+)?`?"
+)
+# The same orders with the project in another place: "in <project>, update x", "clone <project>, change x and push it",
+# "update both repos: a and <project>" (also as a list below that line), "add x to the project <project>".
+_SECOND_EDIT = r"(?:add|change|commit|edit|fix|patch|push|remove|sync|update|wire)"
+_SECOND_CLAUSE_START = r"(?im)(?:^[ \t]{0,20}(?:[-*]|\d+[.)])?[ \t]{0,8}|[.;][ \t]+)"
+_SECOND_LEAD = _SECOND_CLAUSE_START + r"(?:in|clone|check[ \t]out)[ \t]+(?:the[ \t]+)?(?:repo[ \t]+|project[ \t]+)?`?"
+_SECOND_LEAD_AFTER = rf"`?[ \t]*(?:[,:]|and\b|then\b)(?:(?!\.\s)[^\n;]){{0,200}}?(?<!\bthe\s)\b{_SECOND_EDIT}\b(?![ \t]+(?:fails|is|was|hangs|breaks)\b)"
+_SECOND_LEAD_AFTER += r"(?!(?:(?<=push|sync)|(?<=commit))[ \t]+fail)"  # "the push failed" reports, "fix failing CI" orders
+_SECOND_GROUP = (
+    _SECOND_CLAUSE_START + rf"{_SECOND_EDIT}\b(?:(?!\.\s)[^\n;]){{0,80}}?\b(?:(?:repo|project|repositorie)s\b"
+    r"(?:(?:(?!\.\s)[^\n;]){0,200}?|[ \t]*:[ \t]*\n(?:[ \t]*[-*][^\n]*\n){0,10}[ \t]*[-*][ \t]+)"
+    r"|(?:to|into|in)[ \t]+(?:the[ \t]+)?(?:repo|project)[ \t]+)`?"
+)
+_SECOND_SKIP_RE = re.compile(
+    r"(?i)\b(?:do\s+not|don['’]t|never|must\s+not|should\s+not|cannot|can['’]t)\s+(?:open|create|file|merge|apply|replace|release)\b[^\n;,.]*"
+    r"(?:\.\w[^\n;,.]*)*|\b(?:(?:clones?|cop(?:y|ies))\s+of|no\s+(?:edits?|changes?)\s+(?:in|to))\s+(?:the\s+)?`?[\w./-]+"
+)
+
+
+def _text_gitlab_slug(m: re.Match) -> str:
+    return re.sub(r"\.git$", "", m.group(1), flags=re.I)
+
+
 def _clean_excl_text(text: str, *, strip_receipt: bool = False, patterns: list[str] | None = None) -> str:
     """Strip fences, quoted snippets, receipt notes, follow-up mentions, negated spans, and GitHub URLs/qualifiers."""
     s = str(text or "")
     if not s.strip():
         return ""
+    s = _RIG_GITLAB_URL_IN_TEXT_RE.sub(_text_gitlab_slug, s)
     s = _EXCL_FENCE_RE.sub(" ", s)
     if strip_receipt:
         s = _EXCL_RECEIPT_RE.sub("", s)
     kept = [ln for ln in s.splitlines() if not _NEGATED_LINE_RE.match(ln)]
-    s = "\n".join(kept)
+    # One blank line at most: the target patterns below are slow on long runs of blank lines.
+    s = "\n".join(ln for k, ln in enumerate(kept) if ln.strip() or (k and kept[k - 1].strip()))
     s = _EXCL_QUOTED_RE.sub(" ", s)
     s = _EXCL_FOLLOWUP_RE.sub(" ", s)
     s = _EXCL_NEG_SPAN_RE.sub(" ", s)
@@ -1122,7 +1166,12 @@ def rig_only_gitlab_project(
                 return hit
     remote_base = _remote_repo_basename(resolved_remote)
     c = card if isinstance(card, dict) else {}
-    if c.get("repo"):
+    repo_gl = rig_gitlab_target(c.get("repo")) or _rig_gitlab_path_any(c.get("repo"))
+    if repo_gl:  # the repo field is a rig GitLab URL: the whole path decides, never only its last part
+        hit = _match_excluded_project_token(repo_gl, pats)
+        if hit:
+            return hit
+    elif c.get("repo"):
         repo_base = re.sub(r"-wt-.*$", "", os.path.basename(str(c["repo"]).strip().rstrip("/.,);:"))).lower()
         if not (remote_base and repo_base == remote_base):
             hit = _excluded_project_from_path(str(c["repo"]), pats)
@@ -1150,6 +1199,88 @@ def rig_only_gitlab_project(
 def rig_only_gitlab_need(project: str) -> str:
     """Canonical rigNeed value for a protected or boat-gitlab.allow-excluded GitLab repo."""
     return f"rig-only GitLab repo: {project} (not in boat-gitlab.allow)"
+
+
+def second_rig_gitlab_project(
+    *,
+    card: dict | None = None,
+    task_text: str = "",
+    repo_remote: str | None = None,
+    cwd: str | None = None,
+    use_host: bool = True,
+    only: str = "",
+) -> str | None:
+    """Return the rig GitLab project the job must change besides its own repo, else None (card autogrind-ciconfig-route).
+
+    The Boat GitLab tunnel serves only the project of the job's checkout, so a second one needs the rig, also when
+    boat-gitlab.allow lists it. Only clone URLs (`gitlab-rig:group/project`) count: the card's repo field, or a card/task
+    text that names the project as its target or orders an edit or push there. When the card or task asks for the rig
+    without a reason (`Host: rig`, host=rig, boat=off), each such URL that is not in a negated text is the reason;
+    `use_host=False` skips that rule. `only` limits the search of the texts to one `group/project`. None when the job's checkout is unknown."""
+    if repo_remote is None and not cwd:
+        return None
+    origin = repo_remote if repo_remote is not None else git_origin_url(cwd)
+    own = (_rig_gitlab_path_any(origin) or "").lower()
+    own_base = own.rsplit("/", 1)[-1] or _remote_repo_basename(origin)
+    c = card if isinstance(card, dict) else {}
+
+    def _is_other(slug):  # a path below the job's own project is a file in it; the same name on a GitHub origin is its mirror
+        low = slug.lower()
+        return not f"{low}/".startswith(f"{own}/") if own else own_base not in low.split("/")
+
+    field = rig_gitlab_target(c.get("repo"))
+    if field and _is_other(field):
+        return field
+    texts = [str(c.get("t") or ""), str(c.get("n") or ""), str(task_text or "")]
+    pats = list(dict.fromkeys(
+        slug for t in texts for slug in map(_text_gitlab_slug, _RIG_GITLAB_URL_IN_TEXT_RE.finditer(t))
+        if _is_other(slug) and only.lower() in ("", slug.lower())
+    ))
+    if not pats:
+        return None
+    wants_rig = use_host and (
+        str(c.get("boat") or "").strip().lower().startswith("off")
+        or bool(_HOST_RIG_RE.match(str(c.get("host") or "")))
+        or any(_HOST_RIG_RE.match(m.group(1).strip().strip("*`")) for m in _TASK_HOST_RE.finditer(task_header_lines(task_text)))
+    )
+    # A `[x]` in the last part stops the match of the bare name: "add a card to dashboard" names no project here.
+    globs = [re.sub(r"([^/])([^/]*)$", r"[\1]\2", p) for p in pats]
+    for i, t in enumerate(texts):
+        plain = _EXCL_FENCE_RE.sub(" ", _EXCL_RECEIPT_RE.sub("", t) if i == 1 else t)
+        # A quote that holds the whole `Repo: x` is evidence, never the target.
+        plain = _SECOND_QUOTED_RE.sub(lambda q: " " if re.search(r"(?i)\brepo\s*:", q.group()) else q.group(), plain)
+        for m in _SECOND_REPO_VALUE_RE.finditer(plain):
+            url = _RIG_GITLAB_URL_IN_TEXT_RE.match(plain, m.end())
+            if url and _text_gitlab_slug(url) in pats:
+                return _text_gitlab_slug(url)
+        chunk = _SECOND_SKIP_RE.sub(" ", _clean_excl_text(t, strip_receipt=i > 0, patterns=globs))
+        hit = _find_excluded_target_in_text(chunk, globs, allow_plain_prefix=i == 0)
+        if not hit:
+            ends = r"(?![\w/-]|\.\w)"
+            forms = [(r"(?<![\w./-])", "")] if wants_rig else [
+                (_SECOND_ORDER, ""), (_SECOND_LEAD, _SECOND_LEAD_AFTER), (_SECOND_GROUP + r"(?<![\w./-])", "")]
+            hit = next((p for p in pats for pre, post in forms if re.search(f"{pre}{re.escape(p)}{ends}{post}", chunk)), None)
+        if hit:
+            return hit
+    return None
+
+
+def second_rig_gitlab_need(project: str) -> str:
+    """Canonical rigNeed value for a job that must change a second rig GitLab project."""
+    return f"second rig GitLab repo: {project} (the Boat tunnel serves only the job's own repo)"
+
+
+def rig_gitlab_need(
+    *, card: dict | None = None, task_text: str = "", cwd: str | None = None,
+    gitlab_flag: str | None = None, allow_file: str | None = None,
+) -> str | None:
+    """The rigNeed value when a card targets a rig GitLab project that its Boat job cannot push, else None."""
+    proj = rig_only_gitlab_project(
+        card=card, task_text=task_text, cwd=cwd, gitlab_flag=gitlab_flag, allow_file=allow_file)
+    if proj:
+        return rig_only_gitlab_need(proj)
+    proj = second_rig_gitlab_project(card=card, task_text=task_text, cwd=cwd)
+    return second_rig_gitlab_need(proj) if proj else None
 
 
 def _format_rig_gitlab_excluded_reason(project: str) -> str:
@@ -1472,7 +1603,7 @@ def rig_firstmate_sync_local_reason(
     kind = rig_firstmate_sync_kind(card=card, task_text=task_text)
     return _format_rig_firstmate_sync_reason(kind) if kind else None
 
-# Card fm-boat-kb-rig-only (owner standing rule 2026-12-07, msg 1450000001413480448):
+# Card fm-boat-kb-rig-only (owner standing rule 2026-12-07, msg 1450000001421869056):
 # "No, any knowledge-based stuff do on the rig."
 # Route all knowledge-base jobs to omarchy-rig (never Boat): KB stack/area, repo/cwd/remote under
 # knowledge-bases or named kb-*, KB card id/label/tags, or card/task text declaring KB work.
@@ -1712,6 +1843,9 @@ def local_only_reason(
             )
             excl_gl_checked = True
         return excl_gl_proj
+
+    def _second_gl():
+        return second_rig_gitlab_project(card=c, task_text=task_text, repo_remote=repo_remote, cwd=cwd)
     fm_sync_kind = None
     fm_sync_checked = False
 
@@ -1745,6 +1879,7 @@ def local_only_reason(
             or named_rig_need(boat_val[3:])
             or task_host_need
             or ("rig-only GitLab repo" if _excl_gl() else None)
+            or ("second rig GitLab repo" if _second_gl() else None)
             or ("rig files" if _fm_sync() else None)
             or ("knowledge-base" if _kb_reason() else None)
         )
@@ -1764,6 +1899,7 @@ def local_only_reason(
             or named_rig_need(host[len(hname):])
             or task_host_need
             or ("rig-only GitLab repo" if _excl_gl() else None)
+            or ("second rig GitLab repo" if _second_gl() else None)
             or ("rig files" if _fm_sync() else None)
             or ("knowledge-base" if _kb_reason() else None)
         )
@@ -1796,6 +1932,9 @@ def local_only_reason(
     excl_gl = _excl_gl()
     if excl_gl:
         return _format_rig_gitlab_excluded_reason(excl_gl)
+    second_gl = _second_gl()
+    if second_gl:
+        return f"GitLab repo {second_gl}: the Boat tunnel serves only the job's own repo (rig need: second rig GitLab repo)"
     fm_sync = _fm_sync()
     if fm_sync:
         return _format_rig_firstmate_sync_reason(fm_sync)
@@ -1968,7 +2107,7 @@ def git_remote_urls(cwd: str) -> dict[str, list[str]]:
 # Card boat-gitlab-tunnel: GitLab-origin repos may run on Boat through a reverse tunnel to the rig GitLab.
 # Default OFF until the owner approves the per-job token design and the live e2e passes (security gate).
 GITLAB_TUNNEL_FLAG = os.path.join(STATE, "boat-gitlab.on")
-# Owner pick 2026-11-27 (https://discord.com/channels/1450000000012582912/1450000001161822208/1450000001166016512):
+# Owner pick 2026-11-27 (https://discord.com/channels/1450000000016777216/1450000001170210816/1450000001174405120):
 # Example Org GitLab repos get their own Boat env (no GitHub, secrets or Boat CLI credentials injected), never `base`.
 EXAMPLEORG_GITLAB_ENV = os.environ.get("FM_BOAT_EXAMPLEORG_GITLAB_ENV", "omp-exampleorg-gl")
 # Card boat-exampleorg-stale-gitlab: rig GitLab projects that are only a copy of a GitHub repo (work merges on GitHub).
@@ -1983,6 +2122,15 @@ GITLAB_COPIES = {
 def gitlab_copy_source(remote_url: str | None) -> str | None:
     """GitHub owner/repo to use instead when a remote is one of GITLAB_COPIES (any rig GitLab address), else None."""
     return GITLAB_COPIES.get((_rig_gitlab_path_any(remote_url) or "").lower())
+
+
+def rig_gitlab_target(url: str | None) -> str | None:
+    """Project path when a repo value (`gitlab-rig:g/p`, `**gitlab-rig:g/p.git** (note)`) has the clone URL of one rig
+    GitLab project that a job can work in, else None (a GITLAB_COPIES project is only a copy: the work belongs in its
+    GitHub repo). It needs no local clone (card autogrind-ciconfig-route)."""
+    paths = {_text_gitlab_slug(m) for m in _RIG_GITLAB_URL_IN_TEXT_RE.finditer(str(url or ""))}
+    path = paths.pop() if len(paths) == 1 else ""
+    return None if not path or path.lower() in GITLAB_COPIES else path
 
 
 _EXAMPLEORG_RE = re.compile(r"example-?org|exampleorg", re.I)
@@ -2151,7 +2299,7 @@ def guard_boat_off(mode: str | None, rig_need: str | None) -> tuple[str, str | N
     return "auto", f"WARNING --boat off names no rig need{extra}; routing as auto (Boat first)"
 
 
-# Card boat-only-guard-and-watchdog (owner 2026-11-28, https://discord.com/channels/1450000000012582912/1450000000029360128/1450000001178599424:
+# Card boat-only-guard-and-watchdog (owner 2026-11-28, https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001186988032:
 # "Boat servers ONLY"): a boat-only job (card field boatOnly 1, or fm-spawn --boat-only) never falls back to the rig.
 # fm-spawn refuses it with EXIT_BOAT_ONLY when it has no Boat route, fm-autogrind waits for a Boat slot instead of
 # taking the rig Claude lane, and fm-boatguard (fm-tick, every minute) closes a boat-only job that runs on the rig.
@@ -2928,7 +3076,7 @@ def write_auto_boat_off(token: str, until_ms: int, why: str, path: str | None = 
       longer quota reset). True only when the old flag had ended, the token changed, or it is AUTO_EXTEND_MIN_MS later.
     A new flag is created with os.link, so a manual flag written meanwhile without the lock is never overwritten.
     Same lock as clear_auto_boat_off, so a clear never removes a flag that was just extended."""
-    # Owner 2026-11-25 (https://discord.com/channels/1450000000012582912/1450000000029360128/1450000001077936128):
+    # Owner 2026-11-25 (https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001086324736):
     # Model-quota / fast-fail auto pauses no longer write boat.off unless FM_BOAT_AUTO_OFF=1; per-lane pauses apply.
     # Owner 2026-12-08 (card fm-spawn-rig-default-mac-overflow): Boat billing depletion (AUTO_BILLING_TOKEN) is a
     # platform-level credit exhaustion (`canStart: false`), so it always writes boat.off until the billing cycle resets.
@@ -3202,7 +3350,7 @@ def sync_boat_billing(
     return {"action": "blocked_other", "billing": info}
 
 # ---------------------------------------------------------------- Boat Claude lane (card boat-claude-login-bundle)
-# Owner 2026-11-22 (https://discord.com/channels/1450000000012582912/1450000000029360128/1450000001002438656): Claude on
+# Owner 2026-11-22 (https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001010827264): Claude on
 # Boat with a SEPARATE Anthropic grant, the isolated OMP profile `boat-anthropic` (never the rig's main agent.db).
 # Refresh-token rotation: many sandboxes that each hold the refresh token would rotate it and log each other out. So the
 # rig is the only refresher: a sandbox gets the access token only (refresh = ""), and the rig refreshes the profile under
@@ -3230,8 +3378,8 @@ def is_claude_model(model: str | None) -> bool:
     return str(model or "").startswith("anthropic/")
 
 
-# Card boat-claude-two-accounts (owner 2026-11-29, https://discord.com/channels/1450000000012582912/1450000000029360128/
-# 1450000001199570944): the profile may hold several Anthropic logins. Each sandbox gets ONE of them (access token
+# Card boat-claude-two-accounts (owner 2026-11-29, https://discord.com/channels/1450000000016777216/1450000000037748736/
+# 1450000001207959552): the profile may hold several Anthropic logins. Each sandbox gets ONE of them (access token
 # only). Starts spread across the accounts (fewest live sandboxes first), an account the profile's usage report shows
 # as used up is skipped, and a refresh touches only an account no live sandbox uses. Reasons and logs name an account
 # only by its label "#N" (position in `omp auth export` order) or its key (hash of the account id), never by email.
@@ -3948,8 +4096,8 @@ def clear_boat_login_failed() -> None:
         pass
 
 
-# Card lane-auto-group-switch (owner 2026-11-26, https://discord.com/channels/1450000000012582912/1450000000029360128/
-# 1450000001107296256): the Boat Claude lane pauses only while every Anthropic account of its profile is used up. A
+# Card lane-auto-group-switch (owner 2026-11-26, https://discord.com/channels/1450000000016777216/1450000000037748736/
+# 1450000001115684864): the Boat Claude lane pauses only while every Anthropic account of its profile is used up. A
 # sandbox's fast limit exit (also a short 429) still pauses the lane at once; fm-autogrind then re-reads the profile's
 # real usage (`omp --profile boat-anthropic usage`) and lifts a pause that no exhausted account supports.
 def claude_pool_state(doc: dict | None, model: str = "") -> tuple[int, int, int | None] | None:

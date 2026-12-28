@@ -32,7 +32,7 @@ describe("POST /post outbound link validation", () => {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          channel: "1450000000272629760",
+          channel: "1450000000281018368",
           text: "📄 Report: https://omarchy-rig.example-tailnet.ts.net/reports/yt-voic",
         }),
       });
@@ -45,8 +45,8 @@ describe("POST /post outbound link validation", () => {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          channel: "1450000000272629760",
-          text: "See https://discord.com/channels/1450000000012582912/1450000000272629760/1581",
+          channel: "1450000000281018368",
+          text: "See https://discord.com/channels/1450000000016777216/1450000000281018368/1581",
         }),
       });
       expect(r2.status).toBe(400);
@@ -66,7 +66,7 @@ describe("POST /post outbound link validation", () => {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          channel: "1450000000272629760",
+          channel: "1450000000281018368",
           text: "📄 Report: https://omarchy-rig.example-tailnet.ts.net/reports/yt-voice-zgUVAMLCWGk/",
         }),
       });
@@ -76,7 +76,7 @@ describe("POST /post outbound link validation", () => {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          channel: "1450000000272629760",
+          channel: "1450000000281018368",
           text: "hello",
           skipLinkCheck: "yes",
         }),
@@ -87,7 +87,7 @@ describe("POST /post outbound link validation", () => {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          channel: "1450000000272629760",
+          channel: "1450000000281018368",
           text: "Debug note: https://omarchy-rig.example-tailnet.ts.net/reports/yt-voic",
           skipLinkCheck: true,
         }),

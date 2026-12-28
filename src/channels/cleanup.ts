@@ -388,7 +388,7 @@ export function describeOpenCards(matched: TrackerCard[], max = 3): string {
 }
 
 /**
- * Owner 2026-12-26 (msg 1450000001644167168, card idle-ask-skip-open-items): "Never suggest destroying or archiving
+ * Owner 2026-12-26 (msg 1450000001652555776, card idle-ask-skip-open-items): "Never suggest destroying or archiving
  * idle channels if there is a open item for it". Judges the card match itself: `classify` returns its first reason
  * only, so a busy tab or an owner message hides the open item there. `items` null = tracker unreadable: also kept.
  */

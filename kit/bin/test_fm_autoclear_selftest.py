@@ -352,8 +352,111 @@ def run_selftest(mod, script_path=None):
     ok(not any(x[1][1:2] == ["waiting"] for x in D(id="bq4", s="blocked", q="https://discord.com/channels/1/2/9", queued="1")), "R16 never moves a queued card")
     ok(not any(x[0] == "set" for x in D(id="bq5", s="blocked", src="https://discord.com/channels/1/2/9", blockedBy=["ext:remotevps"], n="w")), "R16 leaves an ext:-blocked card in Blocked")
     a = D(id="rc3u", s="running")
-    ok(a[0] == ("field", ["rc3u", "until", "2026-11-20T16:05-05:00"], "R11 receipt until") and a[1][1][1] == "partial"
+    ok(a[0] == ("field", ["rc3u", "until", "2026-11-20T16:05-05:00", "--expect", "-"], "R11 receipt until") and a[1][1][1] == "partial"
        and a[1][1][2].endswith("[waits until 2026-11-20T16:05-05:00]"), a)
+    # Card infra-autoclear-done-over-until: a new receipt applies while an old until wait is active (early resume).
+    FUT = "2099-01-01T00:00:00Z"
+    a = D(id="rc1", s="running", job="W", until=FUT)
+    ok(a and a[1][1][1] == "done" and a[1][2] == "R11 receipt done", f"done receipt beats an active until: {a}")
+    a = D(id="rc2", s="running", job="W", until=FUT)
+    ok(a and a[1][1][1] == "partial" and a[1][2] == "R11 receipt failed", f"failed receipt beats an active until: {a}")
+    ok(D(id="rc1", s="partial", job="GONE", until=FUT, receipt=str(ms(now))) == [], "an applied receipt leaves the active time gate alone")
+    a = D(id="rcT", s="partial", until=FUT, cts=str(ms(now) + 3_600_000))
+    ok(a == [("field", ["rcT", "receipt", str(ms(now))], "R11 stale receipt skipped (card changed after it)")], f"a receipt older than the wait never closes the card: {a}")
+    a = D(id="rc3u", s="running", until=FUT)
+    ok(a[0] == ("field", ["rc3u", "until", "2026-11-20T16:05-05:00", "--expect", FUT], "R11 receipt until"), f"a blocked receipt's own wait replaces the old one: {a}")
+    # Review of c4aa047: a wait that was set after the receipt is a newer hold; the later of the two waits stays.
+    unt = lambda acts: [x[1][2] for x in acts if x[0] == "field" and x[1][1] == "until"]
+    note = lambda acts: next(x[1][2] for x in acts if x[0] == "set")
+    a = D(id="rc3u", s="running", until=FUT, cts=ms(now) + 1000)
+    ok(unt(a) == [] and note(a).endswith(f"[waits until {FUT}]"), f"a later wait set after the receipt stays: {a}")
+    a = D(id="rc3w", s="running", until=FUT, cts=ms(now) + 1000)
+    ok(unt(a) == [] and note(a).endswith(f"[waits until {FUT}]"), f"a later wait beats the receipt's window, and the note has no window name: {a}")
+    a = D(id="rc3u", s="running", until="garbage", cts=ms(now) + 1000)
+    ok(unt(a) == [], f"an unreadable newer wait stays: {a}")
+    recs["rc3far"] = R("rc3far", "blocked", until="2099-06-01T00:00:00Z")
+    a = D(id="rc3far", s="running", until=FUT, cts=ms(now) + 1000)
+    ok(unt(a) == ["2099-06-01T00:00:00Z"], f"the receipt's own later wait wins: {a}")
+    a = D(id="rc3u", s="running", t="Gate: Monday", until=FUT, window="market-closed", cts=ms(now) + 1000)
+    ok(unt(a) == [] and any(x[1][1] == "window" for x in a if x[0] == "field"), f"a gate card keeps its newer date: {a}")
+    recs["rc3qu"] = R("rc3qu", "blocked", q=q, until="2026-11-20T16:05-05:00")
+    a = D(id="rc3qu", s="running", until=FUT, cts=ms(now) + 1000)
+    ok(unt(a) == ["2026-11-20T16:05-05:00"], f"an owner question ends the newer wait also when the receipt has its own wait: {a}")
+    a = D(id="rc2", s="running", until=FUT, cts=ms(now) - 1000)
+    ok([x[1][1] for x in a[:3]] == ["until", "partial", "receipt"], f"a failed receipt ends the wait before the card moves: {a}")
+    clr = lambda acts, i: ("field", [i, "until", "-", "--expect", FUT], "R11 receipt clears until") in acts
+    ok(clr(D(id="rc3b", s="running", until=FUT, cts=ms(now) - 1000), "rc3b"), "a blocked receipt replaces an older wait")
+    ok(not clr(D(id="rc3b", s="running", until=FUT, cts=ms(now) + 1000), "rc3b"), "a wait set after the blocked receipt stays")
+    a = D(id="rc3l", s="running", until=FUT, cts=ms(now) + 1000)
+    ok(clr(a, "rc3l") and any(x[0] == "set" and x[1][1] == "waiting" for x in a), f"an owner question always ends the wait: {a}")
+    ok(clr(D(id="rc3l", s="running", until=FUT, queued=ms(now), cts=ms(now) + 1000), "rc3l"), "an owner question that is already answered (queued) ends the wait too")
+    ok(not clr(D(id="rc3b", s="running", t="Gate: Monday", until=FUT, cts=ms(now) - 1000), "rc3b"), "a blocked receipt never makes a dated gate card undated")
+    ok(clr(D(id="rc1", s="running", until=FUT), "rc1") and clr(D(id="rc2", s="running", until=FUT, cts=ms(now) - 1000), "rc2"), "a done or failed receipt ends the wait")
+    ok(not clr(D(id="rc2", s="running", until=FUT, cts=ms(now) + 1000), "rc2"), "a wait set after the failed receipt stays")
+    ok(not clr(D(id="rc1", s="running", t="Gate: Monday", until=FUT), "rc1") and not clr(D(id="rc2", s="running", t="Gate: Monday", until=FUT), "rc2"), "a done or failed receipt never makes a dated gate card undated")
+    clw = lambda acts, i: ("field", [i, "window", "-", "--expect", "market-closed"], "R11 receipt clears window") in acts
+    ok(not clw(D(id="rc3b", s="running", t="Gate: close", window="market-closed"), "rc3b"), "a blocked receipt never makes a window-dated gate card undated")
+    a = D(id="rc3u", s="running", t="Gate: close", window="market-closed")
+    ok([x[1][1] for x in a[:2]] == ["until", "window"], f"the new until is written before the window goes: {a}")
+    ok(clw(a, "rc3u") and clw(D(id="rc3b", s="running", window="market-closed"), "rc3b"), "the receipt's own wait replaces a gate's window; a normal card loses its old window")
+    # A run can stop after any write (step timeout). Each write moves cts; the next run must reach the same wait and receipt.
+    recs["rc3sw"] = R("rc3sw", "blocked", src="https://discord.com/channels/1/2/7", until="2098-01-01T00:00:00Z")
+    late = [1000]  # ms from the receipt to the writes; a late receipt (over 120 s) must survive its own run's writes too
+    def write(card, act):
+        cmd, args, why = act
+        if cmd == "field":
+            if "--expect" in args:
+                exp = args[args.index("--expect") + 1]
+                assert str(card.get(args[1]) or "") == ("" if exp == "-" else exp), f"refused write {act} on {card}"
+            card.pop(args[1], None) if args[2] == "-" else card.__setitem__(args[1], args[2])
+        elif cmd in ("set", "decisions"):
+            card["s"] = args[1] if cmd == "set" else "waiting"
+        elif cmd == "q":
+            card["q"] = args[1]
+        card["cts"] = ms(now) + late[0]
+        card["by"] = "autoclear"
+        if cmd != "append-answer":  # as kit/bin/fm: every FM_AUTO write of set/field/q/action stamps its reason
+            card["auto"] = f"2026-12-27 17:00 {why}"
+    def finish(card):
+        rms = str(ms(now))
+        for _ in range(3):
+            if card.get("receipt") == rms:
+                break
+            for x in D(**card):
+                write(card, x)
+        # A done card is never read again, so a stop right after `set done` leaves it without the receipt mark (harmless).
+        return {k: card.get(k) for k in ("until", "window", "s", "q", "src", *(() if card["s"] == "done" else ("receipt",)))}
+    def stops(**card):
+        card["cts"] = ms(now) - 1000
+        want = finish(dict(card))
+        acts = D(**card)
+        for k in range(1, len(acts)):
+            c = dict(card)
+            for x in acts[:k]:
+                write(c, x)
+            got = finish(c)
+            ok(got == want, f"a stop after write {k} of {acts}: {got} != {want}")
+        return want
+    for late[0] in (1000, 600_000):
+        for i in ("rc1", "rc2", "rc3b", "rc3s", "rc3l"):
+            ok(stops(id=i, s="running", job="W", until=FUT)["until"] is None, f"{i}: the old wait ends")
+        for i in ("rc3sw", "rc3u"):
+            ok(stops(id=i, s="running", job="W", until=FUT, window="market-closed")["until"] == recs[i]["until"], f"{i}: the receipt's own wait replaces the old one")
+            ok(stops(id=i, s="running", t="Gate: close", window="market-closed")["until"] == recs[i]["until"], f"{i}: a gate card stays dated")
+        ok(stops(id="rc3l", s="running", job="W")["s"] == "waiting", "a question receipt whose first write is the link still applies")
+        ctx["decisions"] = lambda _r: ["Pick A or B"]
+        ok(stops(id="rc1", s="running", job="W")["receipt"] == str(ms(now)), "a decisions menu without a wait applies after a stop too")
+        ok(stops(id="rc1", s="running", job="W", until=FUT)["until"] is None, "a decisions menu ends the wait after a stop too")
+        ctx.pop("decisions")
+    skipped = lambda **k: D(id="rc1", s="running", cts=ms(now) + 600_000, **k)[0][2] == "R11 stale receipt skipped (card changed after it)"
+    ok(not skipped(by="autoclear", auto="2026-12-27 17:00 R11 receipt clears until"), "R11's own write never makes the receipt stale")
+    ok(skipped(by="autoclear", auto="2026-12-27 17:00 fm-coord") and skipped(by="manual", auto="2026-12-27 17:00 R11 receipt clears until"), "another writer's later change still makes the receipt stale")
+    ctx["decisions"] = lambda _r: ["Pick A or B"]
+    a = D(id="rc1", s="running", until=FUT)
+    ok([x[0] for x in a] == ["field", "decisions", "field"] and clr(a[:1], "rc1") and a[2][1][1] == "receipt", f"a decisions menu ends the wait, so R2 sees the answer: {a}")
+    a = D(id="rc1", s="running")
+    ok([x[0] for x in a] == ["decisions", "field"], f"no until, nothing to clear: {a}")
+    ctx.pop("decisions")
     a = D(id="rc3w", s="running")
     ok(a[0][0] == "field" and a[0][1][:2] == ["rc3w", "until"] and "(remotevps-deploy window)]" in a[1][1][2], a)
     a = D(id="rc3b", s="running")
@@ -745,7 +848,7 @@ def run_selftest(mod, script_path=None):
     ok(len(a20_w) == 1 and a20_w[0][0] == "decisions" and "R20" in a20_w[0][2], f"R20 waiting without q/action skips R7: {a20_w}")
     a20_b = mod.decide({"id": "og-3", "s": "blocked", "risk": "paid-cost", "n": "Waiting on owner decision for paid plan."}, r20_base)
     ok(len(a20_b) == 1 and a20_b[0][0] == "decisions", f"R20 blocked without q/action: {a20_b}")
-    # Card fm-menu-real-options (owner 2026-11-29, msg 1450000001207959552): the posted R20 menu shows the choices the
+    # Card fm-menu-real-options (owner 2026-11-29, msg 1450000001216348160): the posted R20 menu shows the choices the
     # note names, else options that name the gate and what a tap does; never "Accept as written". Marked as a gate.
     import tempfile
     mod.DECISION_LEDGER = os.path.join(tempfile.mkdtemp(), "l20.json")

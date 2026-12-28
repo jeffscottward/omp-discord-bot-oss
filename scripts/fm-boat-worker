@@ -186,7 +186,7 @@ def _leave_boat_no_claude_login(args: argparse.Namespace, why: str) -> int:
     now = int(time.time() * 1000)
     if fm_boat.mark_boat_login_failed(why, now):
         _alert("Boat has no working Claude sign-in, so Claude jobs run on the rig until you sign in again. The sign-in "
-               f"request is in <#1450000001056964608>. Cause: {fm_boat.redact(why)[:200]}")
+               f"request is in <#1450000001065353216>. Cause: {fm_boat.redact(why)[:200]}")
     print(f"[fm-boat-worker] no Claude login on Boat ({fm_boat.redact(why)[:200]}); starting the job again elsewhere",
           file=sys.stderr, flush=True)
     _record(args.ledger, {"tsMs": now, "event": fm_boat.LOGIN_MOVED, "card": args.card or None, "pane": args.pane or None})

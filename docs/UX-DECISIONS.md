@@ -223,7 +223,7 @@ decision, and record the new date.
   work) is a candidate. Its tab is closed only when it is finished: final report, no open question, idle agent,
   no process in the tab. The channel is not moved (owner 2026-10-23). `scripts/purge-archive.py` deletes it after
   7 days with no message and no open work, once the learners processed its log (owner 2026-11-05,
-  msg 1450000000473956352; this replaces the earlier rule that kept every finished channel in 📦 Archive).
+  msg 1450000000482344960; this replaces the earlier rule that kept every finished channel in 📦 Archive).
 - Card links to deleted channels (owner 2026-11-12, card ux-stable-threads-links): after its deletes, each
   purge-archive run (not the bot's server-full sweep; the next hourly run covers it) points every card whose `l`/`src`/`q` links a deleted channel at its saved copy
   (reports/web/discord-archive/<id>.html, rendered from the JSON copy, at the linked message) via `fm relink`:
@@ -237,7 +237,7 @@ decision, and record the new date.
   rename cannot break it); GitLab, other machines and note links keep host, port and path on the new suffix. A
   report missing under reports/web stays as it is and is listed. No cts change, so the Done order stays. A
   host-free -status.md link makes fm-autoclear R1 apply, as for any host-free report link (0 such cards on 11-13).
-- Open item = kept (owner 2026-12-26, msg 1450000001644167168, card idle-ask-skip-open-items): an idle channel that a
+- Open item = kept (owner 2026-12-26, msg 1450000001652555776, card idle-ask-skip-open-items): an idle channel that a
   not-done tracker card matches (channel or thread id, name, pane, tab, card id in its messages) is never offered for
   archive, closed or deleted. The sweep lists it as `kept: open item`. The bot takes such channels out of any
   idle-archive menu before it posts it, and tells the owner which channels stay when he answers an older one.
@@ -278,8 +278,16 @@ decision, and record the new date.
 - Heartbeat = the session's own activity, or `fm beat <card>` during long silent work. A ⚙️ Running card whose
   job pane is gone, stopped, or silent for 30 min without a receipt gets "no receipt; needs check". One long
   command runs a background `fm beat` loop (see the task template), because the pane is active only between tool calls.
+- A new receipt applies also while the card's `until` wait is active, and `fm set <card> running` (a resume) removes the
+  old `until` (2026-12-27, card infra-autoclear-done-over-until). A done or failed receipt and a blocked receipt with an
+  owner question remove it too; a question receipt that brings its own wait sets that wait. When the card changed after
+  a failed receipt or a blocked receipt without a question, an active wait stays, because the change can be a new wait;
+  if such a blocked receipt brings its own wait, the later of the two stays. A wait that was set while an automatic rule
+  resumed the card stays too. Gate cards keep their `until` or `window`, unless a blocked receipt brings its own wait.
+  The Resume button after a pause-all is a resume, so it ends the wait.
 - Task files start from `firstmate/task-template.md`, which ends with the receipt step; `fm-spawn --card` adds the
-  same reminder to the prompt. Trading cards are never changed by receipts.
+  same reminder to the prompt. Receipts update trading cards in the tracker only (owner 2026-10-22); they never touch
+  orders, arming or risk settings.
 
 ## 📊 Claude plan-limit watch (2026-10-19, Orca #5)
 
@@ -362,7 +370,7 @@ decision, and record the new date.
 - Tables in trading channels (channel, parent or category name matches trading/retired_macro/market/leaps/ibkr, or an id in `OMP_TRADING_CHANNEL_IDS`) are PNG only, with no page under /reports/tables/. This also covers market-watch-bot `/post` calls to those channels. The account-number rule stays.
 
 ## 🧠-local-model channel (owner 2026-10-19, card local-model-channel)
-- Channel `🧠-local-model` (1450000000155189248) in 🔔 Alerts, outside the mirrored categories so sync never moves or archives it.
+- Channel `🧠-local-model` (1450000000163577856) in 🔔 Alerts, outside the mirrored categories so sync never moves or archives it.
 - Owner messages there go ONLY to the local llama.cpp server (127.0.0.1:8091, model `local-coder`); they never reach OMP/Claude or a cloud API. Other authors and bots are ignored. Code: `src/localmodel.ts`.
 - One reply message, labeled "🧠 local-coder", edited at most every 1.5 s while streaming; overflow beyond 2000 chars goes to follow-up messages. Reasoning shows only as a short "💭 thinking…" preview until the answer starts.
 - History persists in `<state>/local-model-history.json`, trimmed to ~75% of `n_ctx` minus the reply budget. `reset` or `/reset` clears it.
@@ -417,7 +425,7 @@ Owner: "Whenever you don't want me to approve something and you're asking me to 
 
 ## 🧹 FIRSTMATE clean channel (owner 2026-11-14, card fm-clean-channel)
 
-- Owner idea: https://discord.com/channels/1450000000012582912/1450000000029360128/1450000000721420288 · pick "Also clear FIRSTMATE's quick answers": https://discord.com/channels/1450000000012582912/1450000000255852544/1450000000725614592 · design `docs/designs/fm-clean-channel.md`.
+- Owner idea: https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000729808896 · pick "Also clear FIRSTMATE's quick answers": https://discord.com/channels/1450000000016777216/1450000000264241152/1450000000734003200 · design `docs/designs/fm-clean-channel.md`.
 - FIRSTMATE keeps the Master queue, open menus, 🔔 alerts and anything with unknown state. New owner messages are copied completely (all text in parts, files re-uploaded, checked), card `src`/`q` move to the copy, then the original is deleted (`src/fmclean.ts`, `src/copypost.ts`).
 - Routed messages: canonical copy in the stack thread (plus the job channel for an existing job). Messages FIRSTMATE answers itself: copied with the answer to the 📁 FIRSTMATE archive thread 30 min after the answer, or when the ✅ follow-up starts (the follow-up links the archive copy).
 - Judge failure (HTTP 402, timeout): the message stays, FIRSTMATE answers it, one 🔔 notice per outage worded as the action ("🔔 Kept in FIRSTMATE; answering here (router judge timeout)"). Card router-judge-timeout (owner 2026-11-15): Claude gets 8 s per attempt and one retry after a timeout, the JEV backup runs after it, 12 s hard cap; a single keyword lead (no tie) still routes when both judges fail; 🔄 shows on the owner message while the judge takes over 1.5 s; the `router: →` log line lists each attempt with its latency.

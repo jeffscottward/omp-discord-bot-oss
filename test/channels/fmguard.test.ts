@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { appGuardDelete, assertNotFirstmateDelete, boardDelete, fmDeleteBlocked, guardRest, ownerDelete } from "../../src/channels/fmguard.ts";
 
-const FM = "1450000000029360128";
+const FM = "1450000000037748736";
 const OTHER = "1111111111111111111";
 
 function fakeRest() {

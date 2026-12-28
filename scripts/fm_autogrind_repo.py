@@ -31,6 +31,35 @@ GENERIC_REPO_NAMES = {"docs", "web", "app", "api", "site", "tools", "scripts", "
 
 NO_REPO = "the card and task name no git repo"
 
+# A named rig GitLab repo with no checkout here is a valid target: the card starts on the rig without a worktree and
+# never asks the owner for a repo (cards autogrind-route-ci-config-to-rig, autogrind-ciconfig-route).
+UNCLONED_GITLAB = "target rig GitLab repo "
+
+def _uncloned_gitlab(raw, spec, remotes, *, deps):
+    """The `how` text when the repo value `raw` (parsed to `spec`) is the clone URL of a rig GitLab target, else "". Also
+    "" when a checkout here has the same org/repo on another host: which of the two is meant is a question."""
+    _, org, name = spec
+    if (getattr(deps, "fm_boat", fm_boat).rig_gitlab_target(raw) or "").lower() != f"{org}/{name}":
+        return ""
+    if any(tuple(r[1:3]) == (org, name) for r in remotes.values()):
+        return ""
+    return f"{UNCLONED_GITLAB}{org}/{name} is not cloned under ~/Github"
+
+def _uncloned_in_text(c, text, blob, raw, spec, remotes, *, deps):
+    """`_uncloned_gitlab` for a `Repo:` value in card or task text (`blob`). "" also when another `Repo:` value names
+    anything else, or when the target search reads the value as evidence ("the old card: Repo: x"). Then it stays a
+    question, also on a card that asks for the rig."""
+    boat, slug = getattr(deps, "fm_boat", fm_boat), f"{spec[1]}/{spec[2]}"
+    for val in re.split(r"(?i)\brepo[\s*]*:", blob)[1:]:
+        val = re.sub(r"(?i)^[\s*`\"']*(?:rig[- ]gitlab\s+)?", "", val).split("\n")[0]
+        first, _, rest = val.partition(" ")
+        if (boat.rig_gitlab_target(first.rstrip(",;&+")) or "").lower() != slug:
+            return ""
+        if re.match(r"(?i)\s*(?:[,;&+]|and\b)\s*\S", first[len(first.rstrip(",;&+")):] + rest):  # "Repo: x, y"
+            return ""
+    is_target = boat.second_rig_gitlab_project(card=c, task_text=text, repo_remote="", use_host=False, only=slug)
+    return _uncloned_gitlab(raw, spec, remotes, deps=deps) if is_target else ""
+
 PARTIAL_WORD = "only a partial word"
 
 FIND_REPO_STEP = "Find the repo, the current state"
@@ -347,6 +376,9 @@ def repo_choice(c, text, stack, idx=None, nested=None, cmds=None, remotes=None, 
                 return _canon(rep), "card"
             if conf:
                 return None, f"its repo field {raw} is ambiguous across local checkouts"
+            uncloned = _uncloned_gitlab(raw, spec, eff_remotes, deps=deps)
+            if uncloned:
+                return None, uncloned
         return None, f"its repo field {raw} is not a git repo"
 
     unfenced_blob = re.sub(r"(?s)```.*?```", "", blob)
@@ -385,7 +417,8 @@ def repo_choice(c, text, stack, idx=None, nested=None, cmds=None, remotes=None, 
         if conf:
             return None, f"its Repo: line {raw_s} is ambiguous across local checkouts"
         if not rep:
-            return None, f"its Repo: line {raw_s} does not match any local git repo"
+            uncloned = _uncloned_in_text(c, text, unfenced_blob, raw_s, spec, eff_remotes, deps=deps)
+            return None, uncloned or f"its Repo: line {raw_s} does not match any local git repo"
         sol_remote_hits.add(_canon(rep))
     if len(sol_remote_hits) == 1:
         return sol_remote_hits.pop(), "task"
@@ -418,7 +451,8 @@ def repo_choice(c, text, stack, idx=None, nested=None, cmds=None, remotes=None, 
             if conf:
                 return None, f"ambiguous: {raw_val} matches multiple local checkouts"
             if not rep:
-                return None, f"unresolved remote repo: {raw_val}"
+                uncloned = _uncloned_in_text(c, text, unfenced_blob, raw_val, spec, eff_remotes, deps=deps)
+                return None, uncloned or f"unresolved remote repo: {raw_val}"
             c_rep = _canon(rep)
             if not _is_excluded_repo(c_rep, set()):
                 inline_hits.add(c_rep)
@@ -445,7 +479,7 @@ def repo_choice(c, text, stack, idx=None, nested=None, cmds=None, remotes=None, 
         else:
             sentinel = f"/{excl_name.lower()}"
             if sentinel not in getattr(deps, "fm_repo_route", fm_repo_route).find_excluded_repos(body, {excl_name.lower(): sentinel}, path_map={sentinel: sentinel}):
-                return None, f"target rig-only GitLab repo {excl_proj} is not cloned under ~/Github"
+                return None, f"{UNCLONED_GITLAB}{excl_proj} is not cloned under ~/Github"
 
     cands = re.findall(r"(?im)^\s*[-*]?\s*(?:cwd|folder|work dir|worktree)\s*:\s*`?([~/][^\s`]+)", blob)
     cands += re.findall(r"(~/Github/[\w.-]+(?:/[\w.-]+)?|/home/[\w.-]+/Github/[\w.-]+(?:/[\w.-]+)?)", blob)
@@ -862,7 +896,7 @@ def resolve_run_cwd(c, text, stack, repo_fn=None, *, deps):
         return default, "stack-default"
     if kept:
         how = f"{how}{fm_stack_repos.DEFAULT_KEPT}{kept}"
-    if how == "explicit Repo: none" or str(how or "").startswith("target rig-only GitLab repo "):
+    if how == "explicit Repo: none" or str(how or "").startswith(UNCLONED_GITLAB):
         return deps.DEFAULT_REPOLESS_CWD, "repoless"
     if (
         str(how or "").startswith(("its repo field", "its Repo: line", "ambiguous:", "unresolved remote repo:"))
@@ -1048,6 +1082,9 @@ def write_brief(c, stack, task, text, boat_fallback=None, pickup=None, open_bloc
             f"2026-11-07: {deps.OWNER_RULE}).", f"Task file: `{task}` (full text below).", ""]
     ln = _call(deps, "link_lines", link_lines, c)
     head += (["Card links:", *ln, ""] if ln else ["Card links: none on the card.", ""])
+    if getattr(deps, "fm_boat", fm_boat).rig_gitlab_target(c.get("repo")):
+        head += [f"Target repo (card repo field): `{c['repo']}` on the rig GitLab. When it has no checkout under ~/Github, "
+                 "the job starts without a worktree.", ""]
     if pickup:
         # Card zero-idle-pickup: a resumed blocked job says why it restarts and where the answer is.
         head += [("▶️ Restarting with your answer: the owner answered this card's question after its blocked receipt. "

@@ -1,7 +1,7 @@
 {
   "root": "src",
   "moduleCount": 238,
-  "edgeCount": 696,
+  "edgeCount": 699,
   "cycles": [],
   "monolithsOver500": [
     {
@@ -30,7 +30,7 @@
     },
     {
       "path": "src/ask/ask.ts",
-      "lines": 1180
+      "lines": 1186
     },
     {
       "path": "src/jobs/jobqueue.ts",
@@ -212,7 +212,7 @@
     },
     "src/ask": {
       "modules": 24,
-      "lines": 7313
+      "lines": 7363
     },
     "src/board": {
       "modules": 26,
@@ -307,8 +307,8 @@
     {
       "path": "src/ask/ask.ts",
       "fanIn": 19,
-      "fanOut": 5,
-      "lines": 1180
+      "fanOut": 6,
+      "lines": 1186
     },
     {
       "path": "src/router/router.ts",
@@ -511,9 +511,10 @@
     {
       "path": "src/ask/ask-repeat.ts",
       "cluster": "src/ask",
-      "lines": 105,
+      "lines": 109,
       "imports": [
         "src/ask/ask-parse.ts",
+        "src/ask/card-gate.ts",
         "src/ask/reask.ts"
       ],
       "importedBy": [
@@ -523,10 +524,11 @@
     {
       "path": "src/ask/ask.ts",
       "cluster": "src/ask",
-      "lines": 1180,
+      "lines": 1186,
       "imports": [
         "src/ask/ask-parse.ts",
         "src/ask/ask-repeat.ts",
+        "src/ask/card-gate.ts",
         "src/ask/reask.ts",
         "src/core/effect-runtime.ts",
         "src/core/turbo-log.ts"
@@ -616,12 +618,15 @@
     {
       "path": "src/ask/card-gate.ts",
       "cluster": "src/ask",
-      "lines": 114,
+      "lines": 119,
       "imports": [
         "src/ask/ask-parse.ts"
       ],
       "importedBy": [
+        "src/ask/ask-repeat.ts",
+        "src/ask/ask.ts",
         "src/ask/decider.ts",
+        "src/ask/reask.ts",
         "src/main.ts"
       ]
     },
@@ -731,8 +736,10 @@
     {
       "path": "src/ask/reask.ts",
       "cluster": "src/ask",
-      "lines": 428,
-      "imports": [],
+      "lines": 463,
+      "imports": [
+        "src/ask/card-gate.ts"
+      ],
       "importedBy": [
         "src/ask/ask-repeat.ts",
         "src/ask/ask.ts",
@@ -3985,6 +3992,11 @@
     },
     {
       "from": "src/ask/ask-repeat.ts",
+      "to": "src/ask/card-gate.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/ask-repeat.ts",
       "to": "src/ask/reask.ts",
       "typeOnly": false
     },
@@ -3996,6 +4008,11 @@
     {
       "from": "src/ask/ask.ts",
       "to": "src/ask/ask-repeat.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/ask.ts",
+      "to": "src/ask/card-gate.ts",
       "typeOnly": false
     },
     {
@@ -4146,6 +4163,11 @@
     {
       "from": "src/ask/onemenu.ts",
       "to": "src/ask/reask.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/reask.ts",
+      "to": "src/ask/card-gate.ts",
       "typeOnly": false
     },
     {
@@ -7415,7 +7437,7 @@
       "kit/bin"
     ],
     "moduleCount": 84,
-    "totalLines": 74253,
+    "totalLines": 74673,
     "edgeCount": 199,
     "topLevelEdgeCount": 143,
     "lazyEdgeCount": 56,
@@ -7440,7 +7462,7 @@
     "monolithsOver500": [
       {
         "path": "scripts/fm_boat.py",
-        "lines": 5470
+        "lines": 5618
       },
       {
         "path": "scripts/fm_isolate.py",
@@ -7452,7 +7474,7 @@
       },
       {
         "path": "kit/bin/fm",
-        "lines": 3163
+        "lines": 3174
       },
       {
         "path": "scripts/fm-boat-worker",
@@ -7476,19 +7498,19 @@
       },
       {
         "path": "kit/bin/fm-autoclear",
-        "lines": 1889
+        "lines": 1934
       },
       {
         "path": "scripts/fm-harness-evals",
         "lines": 1809
       },
       {
-        "path": "kit/bin/fm_prguard.py",
-        "lines": 1751
+        "path": "scripts/fm_autogrind_text.py",
+        "lines": 1768
       },
       {
-        "path": "scripts/fm_autogrind_text.py",
-        "lines": 1713
+        "path": "kit/bin/fm_prguard.py",
+        "lines": 1751
       },
       {
         "path": "scripts/fm_outcomes.py",
@@ -7508,7 +7530,11 @@
       },
       {
         "path": "scripts/fm_autogrind_rules.py",
-        "lines": 1401
+        "lines": 1419
+      },
+      {
+        "path": "scripts/fm_spawn_queue.py",
+        "lines": 1387
       },
       {
         "path": "kit/bin/fm_orphans.py",
@@ -7520,11 +7546,7 @@
       },
       {
         "path": "scripts/fm_autogrind_repo.py",
-        "lines": 1301
-      },
-      {
-        "path": "scripts/fm_spawn_queue.py",
-        "lines": 1281
+        "lines": 1338
       },
       {
         "path": "scripts/fm_host_steps.py",

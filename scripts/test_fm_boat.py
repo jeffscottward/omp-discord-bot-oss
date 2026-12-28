@@ -3051,7 +3051,7 @@ class TestFmBridge(unittest.TestCase):
 
 
 class TestLaneAutoGroupSwitch(unittest.TestCase):
-    """Card lane-auto-group-switch (owner 2026-11-26, msg 1450000001107296256): subscription lanes pause only when
+    """Card lane-auto-group-switch (owner 2026-11-26, msg 1450000001115684864): subscription lanes pause only when
     every account is drained. The Antigravity lane switches quota group by itself; the Boat Claude lane re-reads
     usage and lifts a pause that no exhausted account supports."""
 
@@ -8329,6 +8329,253 @@ push.wait()
             self.assertEqual(self.finish(boat=cut), want)
         self._script(cut, "#!/bin/sh\nexit 255\n")
         self.assertEqual(self.finish(boat=cut), "unknown")
+
+
+class TestRigGitlabTargetRoute(unittest.TestCase):
+    """Card autogrind-ciconfig-route: a rig GitLab project is a valid target, and a job that must push one that its Boat
+    tunnel does not serve runs on the rig with that need named."""
+
+    OWN = "gitlab-rig:owner/omp-discord-bot.git"
+    CI = "gitlab-rig:owner/ci-config"
+    NEED = "rig-only GitLab repo: owner/ci-config (not in boat-gitlab.allow)"
+
+    def setUp(self):
+        self.ag = _load_script("fm-autogrind")
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        self.td = td.name
+        self.root = os.path.join(self.td, "Github")
+        self.bot = self._repo("tools/omp-discord-bot", self.OWN)
+        self.flag = os.path.join(self.td, "boat-gitlab.on")
+        for name, text in (("boat-gitlab.on", ""), ("boat-gitlab.allow", "*\n!owner/ci-config\n")):
+            with open(os.path.join(self.td, name), "w") as f:
+                f.write(text)
+        for attr, val in (("REPO_ROOT", self.root), ("_REPOS", None), ("FMDIR", os.path.join(self.td, "fm")),
+                          ("STATE", os.path.join(self.td, "state"))):
+            p = mock.patch.object(self.ag, attr, val)
+            p.start()
+            self.addCleanup(p.stop)
+        os.makedirs(os.path.join(self.td, "fm", "tasks"))
+
+    def _repo(self, rel, remote):
+        path = os.path.join(self.root, rel)
+        subprocess.run(["git", "init", "-q", path], check=True)
+        subprocess.run(["git", "-C", path, "remote", "add", "origin", remote], check=True)
+        return path
+
+    def _card(self, **kw):
+        return {"id": "ci-config-sync-pr-owners", "s": "planned", "area": "meta-dev", "stack": "discord",
+                "t": "Live CI list: add test_fm_pr_owners.py and test_fm_host_approval.py", "n": "", **kw}
+
+    def _route(self, cwd, card, text=""):
+        return fm_boat.explain_boat_route("auto", cwd, card=card, card_id=card["id"], stack="discord", task_text=text,
+                                          off_flag="", gitlab_flag=self.flag, env_map={"omp-discord-bot": "base"})
+
+    def _due(self, card, skipped, led=None):
+        return self.ag.fm_missing_repo.missing_repo_due(
+            [card], skipped, {"stackOf": lambda c: "discord", "waits": {card["id"]: "slot"}}, led or {}, 1_800_000_000_000,
+            resolve_fn=self.ag.resolve_run_cwd)
+
+    def test_uncloned_repo_field_starts_on_the_rig_without_an_ask(self):
+        for repo, need in ((self.CI, self.NEED), (self.CI + ".git", self.NEED),
+                           (self.CI + " (rig)", self.NEED), ("ssh://git@127.0.0.1:2222/owner/ci-config.git", self.NEED),
+                           ("gitlab-rig:owner/other", "second rig GitLab repo: owner/other")):
+            with self.subTest(repo):
+                card = self._card(repo=repo)
+                cwd, how = self.ag.resolve_run_cwd(card, "", "discord")
+                self.assertEqual((cwd, how), (self.ag.DEFAULT_REPOLESS_CWD, "repoless"))
+                self.assertEqual(self._due(card, []), [])
+                got = fm_boat.rig_gitlab_need(card=card, cwd=cwd, gitlab_flag=self.flag)
+                self.assertTrue(got.startswith(need), got)
+                self.assertEqual(fm_boat.guard_boat_off("off", got), ("off", None))
+                env, why = self._route(cwd, card)
+                self.assertIsNone(env, why)
+                self.assertIn(repo.split("ward/")[1].split()[0].removesuffix(".git"), why)
+                _, cmd = self.ag.launch(card, "discord", cwd, "/tmp/brief.md", True, boat="off", rig_need=got, repoless=True)
+                self.assertIn(f"--boat off --rig-need {need}", cmd)
+
+    def test_uncloned_repo_line_in_the_task_is_a_target(self):
+        for line in (f"Repo: {self.CI}", f"Goal: sync the list. Repo: {self.CI}", f"**Repo:** {self.CI}.git", f'Repo: "{self.CI}"',
+                     f"Repo: rig GitLab {self.CI}", f"Repo: `{self.CI}` (not cloned)"):
+            with self.subTest(line):
+                text = f"# Task: x\n{line}\n"
+                cwd, how = self.ag.resolve_run_cwd(self._card(), text, "discord")
+                self.assertEqual((cwd, how), (self.ag.DEFAULT_REPOLESS_CWD, "repoless"))
+                got = fm_boat.rig_gitlab_need(card=self._card(), task_text=text, cwd=cwd, gitlab_flag=self.flag)
+                self.assertIn("owner/ci-config", got or "")
+
+    def test_a_repo_value_that_is_evidence_still_asks(self):
+        for note in ("The old card: Repo: gitlab-rig:owner/other. Fix the router.",
+                     "The card said (Repo: gitlab-rig:owner/other) and got an ask. Fix the ask."):
+            with self.subTest(note):
+                for kw in ({}, {"host": "rig (rig files)"}, {"boat": "off"}):
+                    cwd, how = self.ag.resolve_run_cwd(self._card(n=note, **kw), "", "discord")
+                    self.assertIsNone(cwd, kw)
+                    self.assertIn("unresolved remote repo", how)
+        for note in ("The old card: Repo: gitlab-rig:owner/other. Push the fix to gitlab-rig:owner/omp-discord-bot main.",
+                     "Repo: gitlab-rig:owner/other\nRepo: gitlab-rig:owner/omp-discord-bot",
+                     "Repo: gitlab-rig:owner/omp-discord-bot\nRepo: gitlab-rig:owner/other",
+                     "Repo: gitlab-rig:owner/other\nRepo: gitlab-rig:owner/third",
+                     "Repo: omp-discord-bot\nRepo: gitlab-rig:owner/other",
+                     "Repo: gitlab-rig:owner/other\nRepo: omp-discord-bot",
+                     "Fix. Repo: omp-discord-bot. Then. Repo: gitlab-rig:owner/other.",
+                     "Repo: gitlab-rig:owner/other\nFix it. Repo: gitlab-rig:owner/omp-discord-bot.",
+                     "Fix it. Repo: gitlab-rig:owner/omp-discord-bot.\nRepo: gitlab-rig:owner/other",
+                     "Repo: gitlab-rig:owner/other, gitlab-rig:owner/omp-discord-bot", "Repo: `gitlab-rig:owner/other`, omp-discord-bot",
+                     "Fix it. Repo: gitlab-rig:owner/other. Then more. Repo: gitlab-rig:owner/omp-discord-bot."):
+            with self.subTest(note):
+                card = self._card(n=note)
+                cwd, how = self.ag.resolve_run_cwd(card, "", "discord")
+                self.assertIsNone(cwd, how)
+                self.assertEqual(len(self._due(card, [(card["id"], f"no repo ({how})")])), 1)
+        card = self._card(n="🧾 Receipt done (12-27): shown.\nRepo: gitlab-rig:owner/other")
+        self.assertIsNone(self.ag.resolve_run_cwd(card, "", "discord")[0])
+        card = self._card(n="Repo: gitlab-rig:owner/other")
+        cwd, how = self.ag.resolve_run_cwd(card, "# Task: x\nRepo: omp-discord-bot\n", "discord")
+        self.assertIsNone(cwd, how)
+        card = self._card(n="Sync it. Repo: gitlab-rig:owner/other", host="rig (rig files)")
+        self.assertEqual(self.ag.resolve_run_cwd(card, "", "discord")[1], "repoless")
+
+    def test_other_broken_repo_fields_still_ask(self):
+        for repo in ("git@github.com:owner/nope.git", "~/Github/tools/nope", "nope",
+                     "gitlab-rig:exampleorgai/docs"):  # the last one is only a copy of a GitHub repo
+            with self.subTest(repo):
+                card = self._card(repo=repo)
+                cwd, how = self.ag.resolve_run_cwd(card, "", "discord")
+                self.assertIsNone(cwd)
+                self.assertEqual(len(self._due(card, [(card["id"], f"no repo ({how})")])), 1)
+
+    def test_the_same_name_on_another_host_still_asks(self):
+        self._repo("tools/mirror", "git@github.com:owner/mirror.git")
+        self.ag._REPOS = None
+        card = self._card(repo="gitlab-rig:owner/mirror")
+        self.assertIsNone(self.ag.resolve_run_cwd(card, "", "discord")[0])
+        # A form that is no clone URL has no need to name, so it asks too.
+        for line in ("https://rig.example.ts.net:8446/owner/other/-/merge_requests/3", "rig GitLab owner/other"):
+            self.assertIsNone(self.ag.resolve_run_cwd(self._card(), f"# Task: x\nRepo: {line}\n", "discord")[0], line)
+
+    def test_a_boat_only_card_names_the_conflict(self):
+        card = self._card(repo=self.CI, boatOnly="1")
+        ctx = {"stackOf": lambda c: "discord", "budget": 1, "repo": lambda c, s, t: self.ag.repo_choice(c, t, s),
+               "boatOk": lambda *a: False}
+        with mock.patch.object(self.ag, "skip_reason", return_value=""):
+            starts, _ = self.ag.pick([card], ctx, {"discord": 1})
+        self.assertEqual(starts, [])
+        self.assertIn(self.NEED, ctx["waits"][card["id"]][1])
+
+    def test_cloned_repo_field_starts_in_its_checkout(self):
+        ci, other = self._repo("tools/ci-config", self.CI), self._repo("tools/other", "gitlab-rig:owner/other")
+        self.ag._REPOS = None
+        for repo, path, boat in ((self.CI, ci, None), ("gitlab-rig:owner/other", other, "base")):
+            card = self._card(repo=repo)
+            cwd, how = self.ag.resolve_run_cwd(card, "", "discord")
+            self.assertEqual((os.path.realpath(cwd), how), (os.path.realpath(path), "card"))
+            env, why = fm_boat.explain_boat_route("auto", cwd, card=card, off_flag="", gitlab_flag=self.flag, env_map={})
+            self.assertEqual(env, boat, why)
+
+    def test_a_second_project_keeps_the_job_on_the_rig(self):
+        # The owner picked omp-discord-bot in the menu, so only the task text names the project to push.
+        card = self._card(repo=self.bot)
+        for text, need in (
+            (f"Host: rig\n\n## Goal\nAdd both commands to omp-discord-bot.yml in {self.CI}.", "rig-only GitLab repo"),
+            (f"Repo: {self.CI}.git", "rig-only GitLab repo"),
+            (f"Push the change to {self.CI} main.", "rig-only GitLab repo"),
+            ("Host: rig\n\nUpdate ci.yml in gitlab-rig:owner/other.git.", "second rig GitLab repo"),
+            ("Edit a.yml in ssh://git@127.0.0.1:2222/group/sub/other.git", "second rig GitLab repo"),
+            ("Open an MR in gitlab-rig:owner/other with the new ci.yml.", "second rig GitLab repo"),
+            ("Replace a.yml in <gitlab-rig:owner/other>.", "second rig GitLab repo"),
+            ("Release a tag in gitlab-rig:owner/other/", "second rig GitLab repo"),
+            ("Push the change to gitlab-rig:groupb/omp-discord-bot main.", "second rig GitLab repo"),
+            ("Goal: sync the list. Repo: gitlab-rig:owner/other", "second rig GitLab repo"),
+            ("**Repo:** gitlab-rig:owner/other", "second rig GitLab repo"),
+            ('Repo: "gitlab-rig:owner/other"', "second rig GitLab repo"),
+            ("Do not open a PR, push straight to owner/ci-config main.", "rig-only GitLab repo"),
+            ("Remove the release job from ci-config.", "rig-only GitLab repo"),
+            ("Update the copy of ci-config.", "rig-only GitLab repo"),
+            ("In gitlab-rig:owner/other, update ci.yml.", "second rig GitLab repo"),
+            ("In gitlab-rig:owner/other: add a lint job to ci.yml and push it.", "second rig GitLab repo"),
+            ("Clone gitlab-rig:owner/other, change ci.yml and push it to main.", "second rig GitLab repo"),
+            ("Open MR in gitlab-rig:owner/other.", "second rig GitLab repo"),
+            ("Update these repos:\n- omp-discord-bot\n- gitlab-rig:owner/other", "second rig GitLab repo"),
+            ("Edit both repos: omp-discord-bot and gitlab-rig:owner/other.", "second rig GitLab repo"),
+            ("Commit and push both repos (omp-discord-bot and gitlab-rig:owner/other).", "second rig GitLab repo"),
+            ("Add a.yml to the project gitlab-rig:owner/other.", "second rig GitLab repo"),
+            ("Host: rig\n\nThe list is in gitlab-rig:owner/other.", "second rig GitLab repo"),
+        ):
+            with self.subTest(text):
+                text = f"# Task: x\nFlow: full\n{text}\n"
+                env, why = self._route(self.bot, card, text)
+                self.assertIsNone(env, why)
+                self.assertIn(need, why)
+                self.assertNotIn("WARNING", why)
+                got = fm_boat.rig_gitlab_need(card=card, task_text=text, cwd=self.bot, gitlab_flag=self.flag)
+                self.assertEqual(fm_boat.named_rig_need(got), need)
+                self.assertEqual(self._route(self.bot, {**card, "host": "rig"}, text)[1], f"card host=rig (rig need: {need})")
+
+    def test_a_mention_of_another_project_stays_on_boat(self):
+        card = self._card(repo=self.bot)
+        for text in (
+            "See gitlab-rig:owner/other for the pattern.",
+            "Do not push to gitlab-rig:owner/other.",
+            "Host: rig\n\nDo not push to gitlab-rig:owner/other.",
+            "Fix the clone of gitlab-rig:owner/other in the test fixture.",
+            "Read the open MRs in gitlab-rig:owner/other.",
+            "Clone gitlab-rig:owner/other and read ci.yml.",
+            "Compare the repos: omp-discord-bot and gitlab-rig:owner/other.",
+            "Read the open MRs in ci-config.",
+            "Show the release status of ci-config on the dashboard.",
+            "Do not open an MR in gitlab-rig:owner/other.",
+            "Never merge into gitlab-rig:owner/other.",
+            "Edit gitlab-rig:owner/omp-discord-bot/scripts/x.py",
+            "Reference: gitlab-rig:owner/dashboard. Add a card to dashboard.",
+            "Push the branch to gitlab-rig:owner/omp-discord-bot.",
+            f"Tests show: a card with repo {self.CI} gets no missing-repo ask.",
+            f"Card x (repo field {self.CI}, not cloned locally) got a needless ask.",
+            "Fix the bug from https://rig.example.ts.net:8446/owner/other/-/merge_requests/3",
+            "The card had `Repo: gitlab-rig:owner/other` and got a needless ask. Fix the ask.",
+            'The old card said "Repo: gitlab-rig:owner/other". Fix the router.',
+            "Do not use Repo: gitlab-rig:owner/other",
+            "Never set repo: gitlab-rig:owner/other",
+            "Add a unit test: a card with repo gitlab-rig:owner/other starts on the rig.",
+            "Fix the router with no edits in gitlab-rig:owner/other.",
+            "In gitlab-rig:owner/other, the push fails. Fix our wrapper.",
+            "In gitlab-rig:owner/other, push fails with 403. Fix our wrapper.",
+            "In gitlab-rig:owner/other, the last push fails.",
+            "In gitlab-rig:owner/other, push failed with 403. Fix our wrapper.",
+            "The card had `Host: rig; Repo: gitlab-rig:owner/other` in it.",
+            'It printed "no repo. Repo: gitlab-rig:owner/other" and stopped.',
+        ):
+            with self.subTest(text):
+                env, why = self._route(self.bot, card, f"# Task: x\nFlow: full\n{text}\n")
+                self.assertEqual(env, "base", why)
+        note = "🧾 Receipt done (12-27): the menu showed this. Repo: gitlab-rig:owner/other"
+        env, why = self._route(self.bot, self._card(repo=self.bot, n=note), "# Task: x\nFlow: full\n")
+        self.assertEqual(env, "base", why)
+
+    def test_long_blank_runs_after_repo_are_fast(self):
+        card = self._card(repo=self.bot)
+        for blank in (" " * 50_000, "\n" * 2_000):
+            t0 = time.monotonic()
+            fm_boat._SECOND_REPO_VALUE_RE.search(f"Repo:{blank}x")
+            self.assertLess(time.monotonic() - t0, 2)
+
+    def test_repo_line_forms_name_the_second_project(self):
+        for line in ("Repo: gitlab-rig:owner/other", "- Repo: `gitlab-rig:owner/other`", "**Repo:** gitlab-rig:owner/other.git",
+                     "Work there. Repo: gitlab-rig:owner/other", "Fix `foo`. Repo: `gitlab-rig:owner/other`", "Target repo: gitlab-rig:owner/other",
+                     "Add the lint job to the repo gitlab-rig:owner/other", "In gitlab-rig:owner/other, update the CI file.",
+                     "In gitlab-rig:owner/other, fix failing CI jobs.", "Clone gitlab-rig:owner/other and fix failing tests."):
+            with self.subTest(line):
+                env, why = self._route(self.bot, self._card(repo=self.bot), f"# Task: x\nFlow: full\n{line}\n")
+                self.assertIsNone(env, why)
+                self.assertIn("second rig GitLab repo", why)
+
+    def test_autogrind_run_names_the_need(self):
+        card = self._card(repo=self.bot, n="Update ci.yml in gitlab-rig:owner/other")
+        _, launched, fm_cmds, log_text = TestAutogrindBoatFallbackGuard._run_autogrind_hermetic(
+            self, self.ag, self.td, [card], dry_run=False, lane_map={card["id"]: "claude"})
+        self.assertEqual([x["boat"] for x in launched], ["off"], log_text)
+        self.assertEqual(fm_boat.named_rig_need(launched[0]["rig_need"]), "second rig GitLab repo")
+        self.assertTrue(any(cmd[1:4] == ["field", card["id"], "rigNeed"] for cmd in fm_cmds), fm_cmds)
 
 
 if __name__ == "__main__":

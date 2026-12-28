@@ -1,6 +1,6 @@
 /**
  * Card gate-menu-auto-approve (owner 2026-12-23,
- * https://discord.com/channels/1450000000012582912/1450000000029360128/1450000001627389952): fm-autoclear R20 asks how a
+ * https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001635778560): fm-autoclear R20 asks how a
  * card that names an owner gate should go on. When the only choices are approve, keep parked or Other, there is nothing
  * to choose: the bot approves the card (🤖 line with ↩️ Reverse) and posts no menu.
  *
@@ -22,7 +22,7 @@ export const CARD_GATE_HEADER =
   "posts one ask with the cost or target and the real options before such a step, and when the card names alternatives and not the one to take. The owner can reverse it with ↩️ Reverse.]";
 
 /**
- * Trading controls (owner 2026-12-24, https://discord.com/channels/1450000000012582912/1450000001140850688/1450000001631584256:
+ * Trading controls (owner 2026-12-24, https://discord.com/channels/1450000000016777216/1450000001149239296/1450000001639972864:
  * trading controls are outside this feature and always stay owner asks). It names the nouns, not each verb with them: a wrong match costs one menu, a miss lets a
  * trading step run without the owner. The trading system, its brokers and hosts, and common tickers count alone
  * ("Resume Vertex"): no list can name every verb. Matched on plainWords(). One line and one literal: scripts/fm_gates.py approval_block reads it from this file.
@@ -48,6 +48,11 @@ const APPROVABLE_RISKS = ["", "code", "research", "kb-build", "service-deploy", 
 
 /** scripts/fm_decisions.py CARD_GATE_QUESTION (a test compares the two). */
 export const CARD_GATE_QUESTION = "This card names an owner gate. How should it go on?";
+/** The id in the leading "[card-id] " that scripts/fm_decisions.py ask_text puts before every question. */
+export const leadCardId = (question: string): string | undefined => question.match(/^\[([\w.-]{1,80})\] /)?.[1];
+
+/** The question is the R20 owner-gate menu of the card it names ("[card] <its note> → CARD_GATE_QUESTION"), with any options. */
+export const isCardGateQuestion = (question: string): boolean => !!leadCardId(question) && question.trimEnd().endsWith(`→ ${CARD_GATE_QUESTION}`);
 
 /**
  * The card id when the set is exactly the R20 question with no real choice, else null. The fixed text and options keep
@@ -60,7 +65,7 @@ export function cardGateId(questions: AskQuestion[]): string | null {
   const gate = q.gate ?? "";
   if (!Object.hasOwn(APPROVABLE_GATES, gate) || !q.question.endsWith(` → ${CARD_GATE_QUESTION}`)) return null;
   if (q.options.length !== 3 || approve !== `Approve: go ahead (owner gate: ${APPROVABLE_GATES[gate]})` || park !== "Keep it parked" || !isOtherOption(other!)) return null;
-  return q.question.match(/^\[([\w.-]{1,80})\] /)?.[1] ?? null;
+  return leadCardId(q.question) ?? null;
 }
 
 /**

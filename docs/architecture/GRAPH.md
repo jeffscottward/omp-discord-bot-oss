@@ -5,7 +5,7 @@
 ## Summary
 
 - **Source modules:** 238
-- **Internal dependency edges:** 696
+- **Internal dependency edges:** 699
 - **Circular dependency SCCs:** 0
 - **Files > 500 lines:** 50
 
@@ -14,7 +14,7 @@
 | Cluster | Modules | Total Lines |
 |---|---:|---:|
 | `src` | 5 | 10773 |
-| `src/ask` | 24 | 7313 |
+| `src/ask` | 24 | 7363 |
 | `src/board` | 26 | 9866 |
 | `src/channels` | 13 | 3528 |
 | `src/core` | 6 | 4123 |
@@ -44,7 +44,7 @@ None (0 strongly connected components of size > 1).
 | `src/format/mention.ts` | 21 | 0 | 57 |
 | `src/core/turbo-log.ts` | 20 | 2 | 825 |
 | `src/security/redact.ts` | 20 | 1 | 83 |
-| `src/ask/ask.ts` | 19 | 5 | 1180 |
+| `src/ask/ask.ts` | 19 | 6 | 1186 |
 | `src/router/router.ts` | 16 | 5 | 914 |
 | `src/core/redact.ts` | 13 | 1 | 872 |
 | `src/board/needsyou.ts` | 12 | 7 | 1003 |
@@ -86,7 +86,7 @@ None (0 strongly connected components of size > 1).
 | `src/jobs/omp.ts` | 1355 |
 | `src/board/finishedjobs.ts` | 1221 |
 | `src/channels/cleanup.ts` | 1204 |
-| `src/ask/ask.ts` | 1180 |
+| `src/ask/ask.ts` | 1186 |
 | `src/jobs/jobqueue.ts` | 1165 |
 | `src/core/session-store.ts` | 1023 |
 | `src/board/needsyou.ts` | 1003 |
@@ -133,7 +133,7 @@ None (0 strongly connected components of size > 1).
 
 ## Python Control Plane (`scripts/` + `kit/bin/`)
 
-- **Python modules (deduped):** 84 (74253 lines)
+- **Python modules (deduped):** 84 (74673 lines)
 - **Internal import edges:** 199 (143 top-level, 56 lazy)
 - **Top-level circular dependency SCCs:** 0
 - **Function-local lazy cycle SCCs:** 3
@@ -149,18 +149,18 @@ None (0 strongly connected components of size > 1).
 
 | Script | Lines |
 |---|---:|
-| `scripts/fm_boat.py` | 5470 |
+| `scripts/fm_boat.py` | 5618 |
 | `scripts/fm_isolate.py` | 3812 |
 | `scripts/fm_host_gate.py` | 3307 |
-| `kit/bin/fm` | 3163 |
+| `kit/bin/fm` | 3174 |
 | `scripts/fm-boat-worker` | 2219 |
 | `scripts/fm_push_broker.py` | 2184 |
 | `scripts/fm_missing_repo.py` | 2179 |
 | `kit/bin/fm-stallheal` | 2078 |
 | `scripts/fm-unblock` | 1939 |
-| `kit/bin/fm-autoclear` | 1889 |
+| `kit/bin/fm-autoclear` | 1934 |
 | `scripts/fm-harness-evals` | 1809 |
+| `scripts/fm_autogrind_text.py` | 1768 |
 | `kit/bin/fm_prguard.py` | 1751 |
-| `scripts/fm_autogrind_text.py` | 1713 |
 | `scripts/fm_outcomes.py` | 1565 |
 | `scripts/fm-spawn` | 1549 |

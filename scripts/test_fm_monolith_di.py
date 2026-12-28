@@ -204,6 +204,39 @@ class TestSpawnPureDI(unittest.TestCase):
             deps=fake_deps,
         )
         self.assertEqual((num, repo), (42, "org/repo"))
+        web = "https://omarchy-rig.example-tailnet.ts.net:8446/me/app/-"
+        for summary, evidence, want in (
+            # card ciwait-gitlab-mr: rig GitLab links; the link with the number names the repo
+            (f"waiting on CI: PR #342, run {web}/pipelines/7", [f"{web}/merge_requests/342"], (342, "gitlab:me/app")),
+            ("Waiting on CI: MR !339 at b87e77d", [f"{web}/merge_requests/339"], (339, "gitlab:me/app")),
+            ("waiting on CI", [f"{web}/merge_requests/5"], (5, "gitlab:me/app")),
+            ("waiting on CI: PR #23", [f"{web}/merge_requests/23", "https://github.com/o/r/pull/9"], (23, "gitlab:me/app")),
+            ("waiting on CI: PR #9", ["https://github.com/o/r/pull/9", f"{web}/merge_requests/23"], (9, "o/r")),
+            (f"waiting on CI: PR #842, run {web}/pipelines/7", ["https://github.com/o/r/pull/842"], (842, "o/r")),
+            ("waiting on CI: PR #342", ["https://github.com/o/r/commit/abc", f"{web}/merge_requests/342"], (342, "gitlab:me/app")),
+            ("waiting on CI: PR #12, follows MR !11", [f"{web}/merge_requests/12"], (12, "gitlab:me/app")),
+            ("waiting on CI: MR !12 (replaces PR #11)", [], (12, "gitlab:")),
+            ("waiting on CI: MR !12", ["https://github.com/o/r/commit/abc", f"{web}/pipelines/7"], (12, "gitlab:me/app")),
+            ("waiting on CI: PR #42 (was MR 7)", ["https://github.com/o/r/pull/42"], (42, "o/r")),
+            ("waiting on CI: MR !342", ["https://github.com/o/r/pull/9"], (342, "gitlab:")),
+            ("waiting on CI: MR !12 (replaces PR #11)", ["https://github.com/o/r/commit/abc"], (12, "gitlab:")),
+            (f"waiting on CI: PR #5, run {web}/pipelines/7", ["https://github.com/o/r/actions/runs/5"], (5, "o/r")),
+            (f"waiting on CI: PR #5, run {web}/pipelines/7", [], (5, "gitlab:me/app")),
+            # a project that is only a CI copy (fm_boat.GITLAB_COPIES): the PR is on GitHub
+            (f"waiting on CI: PR #225, run {web.replace('me/app', 'exampleorgai/example-org-os')}/pipelines/7", [],
+             (225, "ExampleOrgAltAI/example-org-os")),
+            ("oil MR !14 merged; waiting on CI: PR #33",
+             [f"{web}/merge_requests/14", "https://github.com/o/r/pull/33"], (33, "o/r")),
+            ("PR #42 waiting on CI", ["https://github.com/o/r/pull/42"], (42, "o/r")),
+            ("waiting on CI: MR !12", ["https://github.com/o/r/pull/12", f"{web}/merge_requests/12"], (12, "gitlab:me/app")),
+            ("waiting on CI: MR !12", [f"{web}/merge_requests/3"], (12, "gitlab:")),
+            ("waiting on CI: MR !339", [], (339, "gitlab:")),
+            ("waiting on CI: PR #9", [], (9, None)),
+            ("waiting on CI: the pipeline", [f"{web}/pipelines/7"], (None, "gitlab:me/app")),
+            ("waiting on CI: the pipeline", [], (None, None)),
+        ):
+            with self.subTest(summary=summary, evidence=evidence):
+                self.assertEqual(fm_spawn_queue.ci_target({"summary": summary, "evidence": evidence}, deps=fake_deps), want)
 
 
 class TestMonolithArchitectureContracts(unittest.TestCase):

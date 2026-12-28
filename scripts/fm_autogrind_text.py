@@ -107,6 +107,23 @@ DESTRUCTIVE_RAILS = ("never force-push shared branches", "never force-push", "do
 DESTRUCTIVE_RAIL_RE = re.compile(r"(?<![\w-])(" + "|".join(r"\s+".join(map(re.escape, g.split()))
                                                           for g in DESTRUCTIVE_RAILS) + r")(?![\w-])", re.I)
 
+# Card autogrind-hold-phrase-sentence-end: "Remove that choice. Repo: x/y" is a finished sentence and the Repo field of a task
+# file, no removal of a repo. Only this exact text is cut (like DESTRUCTIVE_RAILS): nothing but owner/name in the field, and no
+# delete verb before it or in the next line. Each wider rule also released real orders ("Archive it permanently. Repo: x/old-app", "Remove
+# that option. Repo: x/old-app, delete it"). It reads the task file itself: affirmative() makes a line of each clause.
+_DELETE_VERB = r"(?i:archiv|retir|delet|remov|destroy|purg|drop|eras|truncat|wip(?:e|ing)|nuk(?:e|ing)|trash|get(?:ting)? rid of)"
+
+_THAT_CHOICE = re.compile(r"\b[Rr]emove that choice\.(?=\s+Repo:[ \t]+[\w.-]+/[\w.-]+[ \t]*(?:\n(?!\s*+[^\n]*" + _DELETE_VERB + r")|\Z))")
+
+def that_choice_cut(task):
+    """The task text without the sentence "Remove that choice." before a plain Repo field. An earlier delete verb can point
+    to that repo ("x/old is dead, delete it. Remove that choice. Repo: x/old"): then nothing is cut."""
+    s = task or ""
+    m = _THAT_CHOICE.search(s)
+    if not m or re.search(_DELETE_VERB, s[:m.start()]):
+        return s
+    return s[:m.start()] + "¦." + s[m.end():]
+
 # The owner-release marker Chief (FIRSTMATE) writes into a note ("Released by owner 11-16 (link)", "released by FIRSTMATE 11-15
 # per owner pick"): "released" is not a deploy word there (card autogrind-starve-1116, vertex-lens-jobs-ibkr-first).
 # Machine-written paths and URLs (~/Documents/.../held-release-context-1116.md, https://discord.com/...) name a file or a
@@ -429,7 +446,7 @@ ARM_REF = re.compile(
     re.I,
 )
 
-# Card orphan-followup-pr-heal (owner 2026-11-19, https://discord.com/channels/1450000000012582912/1450000000645922816/1450000000905969664):
+# Card orphan-followup-pr-heal (owner 2026-11-19, https://discord.com/channels/1450000000016777216/1450000000654311424/1450000000914358272):
 # the skip rules judge the card's real actions, not the screen text a copy task quotes. A quoted string ("..." or “...”;
 # backticks are commands and always stay) or a wide (4+ column) markdown table row is cut from the task text before the ACTION rules run, unless it names a real engine
 # (ENGINE_ONLY), an arm script (ARM_REF) or an order action (QUOTE_KEEP): those stay, so a quoted or tabled real engine
@@ -606,6 +623,44 @@ def strip_self_holds(text, is_note=False, card_id=None):
         s = SPAWNQ_HOLD_NOTE.sub(_spawnq_repl, s)
         s = SKIPHEAL_HOLD_NOTE.sub(" ¦ ", s)
     return SKIP_RULE_QUOTE.sub(" ¦ ", s)
+
+# Card autogrind-false-holds (2026-12-27): fm-boat-worker writes its own login error into a failed receipt, and fm-autoclear
+# copies the receipt into the card note. "Boat worker error (bx_1): profile has 0 anthropic credentials" tells why a run
+# failed; it asks for no secret. Only that complete machine text is masked: head, worker error, exact words of
+# fm_boat.plan_claude_account. A sentence of an agent ("Production has 0 Claude credentials. Next: put them on the server")
+# can be open work, so it still holds the card. A note whose start was cut off also holds (fail closed).
+# fm-audit repeats the error in a flag, in lower case and with "#" for each number.
+_LOGIN_ERROR = r"(?:profile has [0#] anthropic credentials|anthropic credential (?:is not an OAuth login|has invalid expires))"
+
+# An order right behind the error that points back to the credentials ("Next: add them to the client server") names no
+# secret itself, so the error is not masked and the card stays held.
+_PUT_THEM = (r"[\s.;|…]*(?:next:\s*)?(?:(?:please|then|now) )?(?:add|put|set|copy|install|enter|send|place|upload|move|store|create|get|provide)"
+             r"\s+(?:them|those|these|it|one|some)\b")
+
+_BOAT_LOGIN_ERROR = re.compile(r"((?:🧾 Receipt failed(?: \([^()|\n]*\))?:|\[failed \d+x:) Boat worker error \([^()|\n]*\): "
+                               r"(?:no Claude bundle from profile [\w-]+: )?)" + _LOGIN_ERROR + r"(?:; " + _LOGIN_ERROR + r")*(?= ?(?:[.;|\]\n…]|\(job was |\Z))(?!" + _PUT_THEM + r")", re.I)
+
+# Machine text that names other cards by ID: "[unblocked: gr-api-keys done]", "waits on gr-api-keys (planned card)".
+# "[dropped receipt blockedBy: stripe-api-key (not a card)]" stays: that name is the agent's own word for what it needs.
+_STATUS_IDS = re.compile(r"\[(?:unblocked: [\w-]+(?:, [\w-]+)*(?: \+\d+)? done|blocked by [\w-]+(?:, [\w-]+)*)\]"
+                         r"|❔ Blocker unclear: waits on [\w-]+ \(\w+ card\)")
+
+def login_error_cut(note):
+    """The card note without the login errors of our own Boat worker. The mask is a sentence end: a guard verb or "no"
+    before it must not reach the words behind it."""
+    return _BOAT_LOGIN_ERROR.sub(lambda m: m.group(1) + " ¦. ¦ ", note or "")
+
+def status_cut(note):
+    """The card note for the secrets rule: login_error_cut() and no card IDs in machine flags."""
+    return _STATUS_IDS.sub(" ¦ ", login_error_cut(note))
+
+_TASK_NOTE_COPY = re.compile(r"(?m)^(## Context \(card note\)\n)([^\n]*)")
+
+def on_task_note_copy(cut, text):
+    """`cut` on the note copy in a task file that fm-autogrind wrote from the card (write_task_from_card)."""
+    if "Written by fm-autogrind from the card on " not in (text or ""):
+        return text or ""
+    return _TASK_NOTE_COPY.sub(lambda m: m.group(1) + cut(m.group(2)), text, count=1)
 
 def strip_limits_block(raw):
     """Remove only canonical, unmodified `<!-- fm:limits v1 -->` blocks in strictly linear O(N) time."""
@@ -1709,5 +1764,5 @@ SECRETS = re.compile(r"\b(secret keys?|secrets? (to|in|into) (the )?\.?env|\.env
 
 QVPS = re.compile(r"\bremote-?vps\b|\bvertex-(history|web)\b", re.I)  # RemoteVPS host and its non-engine services
 
-_PURE_EXPORTS = ('MANUAL_TAGS', 'MANUAL_TEXT', 'ISOLATE_OFF_NOTE', 'HOST_ONLY_RIGNEED', 'HOST_ONLY_TITLE', '_HOST_RO_PATH', '_EDIT_VERB', '_NEG_EDIT', '_ADJ_HOST_RO_MOD', 'HOST_RO_EDIT', '_ABOUT_CARDS', '_SINGLE_QUOTED', 'PARKED_TEXT', 'OWNER_INPUT', 'COND_GATE', 'TIME_GATE', 'OWNER_NOTE', '_CODE_FILE_PATH', 'DESTRUCTIVE', 'DESTRUCTIVE_RAILS', 'DESTRUCTIVE_RAIL_RE', 'REPORT_PATH', 'DISCORD_URL', 'cut_links', 'RELEASE_NOTE', 'RISK_SKIP', 'TASK_RISK', 'TASK_DEPLOY', '_ARM_HW_FOLLOW', '_ARM_RECORD_FOLLOW', '_ARM_BARE_OR_INFLECTED', 'TRADING_ORDERS', '_NON_VERTEX_ARM_FOLLOW', 'NON_VERTEX_TRADING_CTX', '_ARM_RAW_NON_VERTEX', '_TRADING_ORDERS_NON_VERTEX', '_NON_TRADE_FILL_ORDER_MOD', '_FILL_ORDER_LB', '_ORDER_TRADE_TARGET', 'TRADING_ACTION', 'ARM_ANY', '_ARM_REF_PREFILTER', '_ARM_FLAG_IDENT', '_hit_arm_ref', '_hit_vertex_arm_or_order', 'LIMITS_OPEN', 'LIMITS_CLOSE', 'LIMITS_TEXT', 'LIMITS_RE', 'limits_block', '_is_limits', 'BRIEF_LIMITS', 'GUARD_RAILS', '_guard_pattern', '_build_guard_re', 'GUARD_RE', 'VERTEX_ORDERS', 'ARM_REF', 'QUOTED', 'QUOTE_KEEP', 'FIXTURE_LINE', 'fixture_keep', '_QUOTED_MUT_VERB', '_QUOTED_MUT_TARGET', 'quoted_cut', 'SKIPHEAL_GATE_PAT', 'SPAWNQ_GATE_PAT', 'SPAWNQ_HOLD_NOTE', '_SPAWNQ_CLEAN_PREFIX', 'SKIPHEAL_HOLD_NOTE', '_QUOTED_SKIPHEAL_GATE', 'SKIP_RULE_QUOTE', 'BOAT_RETRY_NOTE', 'strip_self_holds', 'strip_limits_block', '_sub_outside_limits_blocks', '_STANDALONE_ARM_PROHIBIT_RE', '_PREV_LINE_WAIVER_RE', '_SAFE_HEADING_RE', '_prev_line_allows_standalone_arm', '_strip_standalone_arm_prohibition', 'strip_limits_and_rails', '_LAST_CLAUSE_SPLIT_RE', '_needs_rail_line_break', '_strip_limits_blocks_lines', '_sub_rail_lines', 'strip_limits_and_rails_lines', '_SKIP_SAMPLE_RE', '_SKIP_SAMPLE_NEG', '_SKIP_SAMPLE_VERBAL_NEG', '_SKIP_SAMPLE_STOP', '_SKIP_SAMPLE_VERBS', '_strip_skip_rule_samples', 'risk_text', 'AFF_NEG', 'AFF_TRUE_NEG', 'AFF_ARM_PASSIVE_CONFIRM', 'AFF_STATE', '_state_sub', 'GUARD_SECTION', 'STOP_ASK', 'SEQ_AFTER', '_stop_cut', 'GUARD_LINE', 'OUT_OF_SCOPE_LINE', 'LIST_NOUNS', 'FINAL_ONLY_VERBS', '_SAFETY_CONTROL_NOUNS', '_ENGINE_ACTOR_NOUNS', '_GUARD_ADJECTIVES', '_DETERMINERS', '_MODIFIER_REQUIRED_NOUNS', '_SAFE_RISK_COMPOUNDS', '_CONJ_WORDS', '_is_guard_noun_item', 'cut_out_of_scope_nouns', '_MUTATE_VERB', '_NEG_HEAD_MUTATE_RE', '_NEG_HEAD_WEAKEN_RE', '_NEG_AUX_TOKENS', '_NEG_PREFIX_START', '_NEG_PREFIX_SUBJ', '_NEG_PREFIX_VERBS', '_neg_prefix_ok', '_neg_head_ok', '_neg_head_safety_ok', '_neg_list_len', '_AFF_VERBAL_NEG', '_BASE_MUTATE_VERBS', '_BASE_GUARD_VERBS', '_STOP_UNIT_NOUNS', '_VERB_SAFETY_NOUNS', '_expand_slash_variants', '_guard_noun_with_slashes', '_parse_verb_token', '_obj_has_verb_safety_noun', '_obj_targets_stop_units', '_parse_neg_verb_clause', '_parse_neg_verb_item', '_neg_verb_list_len', 'THIRD_SG_GUARD_VERBS', '_NEITHER_MUTATE_VERBS', '_NEITHER_SAFE_SUBJ', '_THIRD_SG_PAT', '_NEITHER_HEAD_RE', '_neither_subj_ok', '_neither_obj_ok', '_neither_pred_len', 'QVPS_WINDOW_RULE', '_UNIT_NAME_PAT', '_LIVE_UNIT_DECL_RE', '_ANAPHORIC_PROHIBIT_RE', '_colon_prohibition_pair', '_RAIL_TAXONOMY_RE', '_RAIL_MUTATE_RE', '_RAIL_TAXONOMY_EXTRAS', '_strip_rail_taxonomy', 'affirmative', 'MIGRATE_RAILS', 'MIGRATE_RE', 'migrate_limits', '_flat', '_hit', '_hit_cond_gate', 'ENGINE_ONLY', 'AMBIGUOUS', 'ENGINE', 'ENGINE_ACTION', 'REMOTEVPS', 'IBKR', '_DEPLOY_CORE', 'DEPLOY', 'VERTEX_DEPLOY', 'SECRETS', 'QVPS')
+_PURE_EXPORTS = ('MANUAL_TAGS', 'MANUAL_TEXT', 'ISOLATE_OFF_NOTE', 'HOST_ONLY_RIGNEED', 'HOST_ONLY_TITLE', '_HOST_RO_PATH', '_EDIT_VERB', '_NEG_EDIT', '_ADJ_HOST_RO_MOD', 'HOST_RO_EDIT', '_ABOUT_CARDS', '_SINGLE_QUOTED', 'PARKED_TEXT', 'OWNER_INPUT', 'COND_GATE', 'TIME_GATE', 'OWNER_NOTE', '_CODE_FILE_PATH', 'DESTRUCTIVE', 'login_error_cut', 'status_cut', 'on_task_note_copy', 'DESTRUCTIVE_RAILS', 'DESTRUCTIVE_RAIL_RE', 'that_choice_cut', 'REPORT_PATH', 'DISCORD_URL', 'cut_links', 'RELEASE_NOTE', 'RISK_SKIP', 'TASK_RISK', 'TASK_DEPLOY', '_ARM_HW_FOLLOW', '_ARM_RECORD_FOLLOW', '_ARM_BARE_OR_INFLECTED', 'TRADING_ORDERS', '_NON_VERTEX_ARM_FOLLOW', 'NON_VERTEX_TRADING_CTX', '_ARM_RAW_NON_VERTEX', '_TRADING_ORDERS_NON_VERTEX', '_NON_TRADE_FILL_ORDER_MOD', '_FILL_ORDER_LB', '_ORDER_TRADE_TARGET', 'TRADING_ACTION', 'ARM_ANY', '_ARM_REF_PREFILTER', '_ARM_FLAG_IDENT', '_hit_arm_ref', '_hit_vertex_arm_or_order', 'LIMITS_OPEN', 'LIMITS_CLOSE', 'LIMITS_TEXT', 'LIMITS_RE', 'limits_block', '_is_limits', 'BRIEF_LIMITS', 'GUARD_RAILS', '_guard_pattern', '_build_guard_re', 'GUARD_RE', 'VERTEX_ORDERS', 'ARM_REF', 'QUOTED', 'QUOTE_KEEP', 'FIXTURE_LINE', 'fixture_keep', '_QUOTED_MUT_VERB', '_QUOTED_MUT_TARGET', 'quoted_cut', 'SKIPHEAL_GATE_PAT', 'SPAWNQ_GATE_PAT', 'SPAWNQ_HOLD_NOTE', '_SPAWNQ_CLEAN_PREFIX', 'SKIPHEAL_HOLD_NOTE', '_QUOTED_SKIPHEAL_GATE', 'SKIP_RULE_QUOTE', 'BOAT_RETRY_NOTE', 'strip_self_holds', 'strip_limits_block', '_sub_outside_limits_blocks', '_STANDALONE_ARM_PROHIBIT_RE', '_PREV_LINE_WAIVER_RE', '_SAFE_HEADING_RE', '_prev_line_allows_standalone_arm', '_strip_standalone_arm_prohibition', 'strip_limits_and_rails', '_LAST_CLAUSE_SPLIT_RE', '_needs_rail_line_break', '_strip_limits_blocks_lines', '_sub_rail_lines', 'strip_limits_and_rails_lines', '_SKIP_SAMPLE_RE', '_SKIP_SAMPLE_NEG', '_SKIP_SAMPLE_VERBAL_NEG', '_SKIP_SAMPLE_STOP', '_SKIP_SAMPLE_VERBS', '_strip_skip_rule_samples', 'risk_text', 'AFF_NEG', 'AFF_TRUE_NEG', 'AFF_ARM_PASSIVE_CONFIRM', 'AFF_STATE', '_state_sub', 'GUARD_SECTION', 'STOP_ASK', 'SEQ_AFTER', '_stop_cut', 'GUARD_LINE', 'OUT_OF_SCOPE_LINE', 'LIST_NOUNS', 'FINAL_ONLY_VERBS', '_SAFETY_CONTROL_NOUNS', '_ENGINE_ACTOR_NOUNS', '_GUARD_ADJECTIVES', '_DETERMINERS', '_MODIFIER_REQUIRED_NOUNS', '_SAFE_RISK_COMPOUNDS', '_CONJ_WORDS', '_is_guard_noun_item', 'cut_out_of_scope_nouns', '_MUTATE_VERB', '_NEG_HEAD_MUTATE_RE', '_NEG_HEAD_WEAKEN_RE', '_NEG_AUX_TOKENS', '_NEG_PREFIX_START', '_NEG_PREFIX_SUBJ', '_NEG_PREFIX_VERBS', '_neg_prefix_ok', '_neg_head_ok', '_neg_head_safety_ok', '_neg_list_len', '_AFF_VERBAL_NEG', '_BASE_MUTATE_VERBS', '_BASE_GUARD_VERBS', '_STOP_UNIT_NOUNS', '_VERB_SAFETY_NOUNS', '_expand_slash_variants', '_guard_noun_with_slashes', '_parse_verb_token', '_obj_has_verb_safety_noun', '_obj_targets_stop_units', '_parse_neg_verb_clause', '_parse_neg_verb_item', '_neg_verb_list_len', 'THIRD_SG_GUARD_VERBS', '_NEITHER_MUTATE_VERBS', '_NEITHER_SAFE_SUBJ', '_THIRD_SG_PAT', '_NEITHER_HEAD_RE', '_neither_subj_ok', '_neither_obj_ok', '_neither_pred_len', 'QVPS_WINDOW_RULE', '_UNIT_NAME_PAT', '_LIVE_UNIT_DECL_RE', '_ANAPHORIC_PROHIBIT_RE', '_colon_prohibition_pair', '_RAIL_TAXONOMY_RE', '_RAIL_MUTATE_RE', '_RAIL_TAXONOMY_EXTRAS', '_strip_rail_taxonomy', 'affirmative', 'MIGRATE_RAILS', 'MIGRATE_RE', 'migrate_limits', '_flat', '_hit', '_hit_cond_gate', 'ENGINE_ONLY', 'AMBIGUOUS', 'ENGINE', 'ENGINE_ACTION', 'REMOTEVPS', 'IBKR', '_DEPLOY_CORE', 'DEPLOY', 'VERTEX_DEPLOY', 'SECRETS', 'QVPS')
 _STATEFUL_EXPORTS = ()

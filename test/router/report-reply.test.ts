@@ -137,7 +137,7 @@ describe("/post records the stack of a report", () => {
     expect(await routeReply(router, REPLY, named.messages[2]!.id)).toBe("stays");
   });
   test("a FIRSTMATE answer sent through /post (replyTo) is no report", async () => {
-    const r = await post({ text: "Vertex is up.", replyTo: "1450000000192937984" });
+    const r = await post({ text: "Vertex is up.", replyTo: "1450000000201326592" });
     expect(r.stack).toBeUndefined();
     expect(await routeReply(router, REPLY, r.messages[0]!.id, { content: "Vertex is up.", answer: true })).toBe("stays");
   });

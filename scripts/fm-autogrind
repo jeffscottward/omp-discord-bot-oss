@@ -2,7 +2,7 @@
 """fm-autogrind: start the next planned, then backlog, card when a stack has a free job slot (card fm-autogrind).
 
 Owner 2026-11-07 picked "Yes: planned, then backlog"
-(https://discord.com/channels/1450000000012582912/1450000000029360128/1450000000524288000): when a stack has a free
+(https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000532676608): when a stack has a free
 slot, start the next planned card (highest priority first); when no planned card is left, pull the next backlog card.
 
 Runs as the fm-tick step `autogrind` (every 2 min since 2026-11-25, stage 2: after fm-autoclear, in parallel with fm-audit and spawnq,
@@ -124,7 +124,7 @@ import fm_autogrind_unblock_notify  # noqa: E402  confirmed-start & deduped-skip
 
 HOME = os.path.expanduser("~")
 
-OWNER_RULE = "https://discord.com/channels/1450000000012582912/1450000000029360128/1450000000524288000"
+OWNER_RULE = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000532676608"
 
 def _load_spawn():
     """fm-spawn as a module (its caps, queue, live_slots and card stack resolver are the single source of truth)."""
@@ -149,7 +149,7 @@ STATUS = os.path.join(STATE, "autogrind.json")
 
 LOG = os.path.join(STATE, "autogrind.log")
 
-FIRSTMATE_ID = "1450000000029360128"
+FIRSTMATE_ID = "1450000000037748736"
 
 SKIPHEAL = os.path.join(STATE, "autogrind-skipheal.json")  # {card: {sinceMs, reason, askedMs?, url?}}: card orphan-followup-pr-heal
 
@@ -283,7 +283,7 @@ _APPROVED_CACHE = {}
 REMOTE_BUDGET_S = 40
 
 # ---------------------------------------------------------------- Neon lane (card autogrind-dual-model-throughput)
-# Owner 2026-11-22 (https://discord.com/channels/1450000000012582912/1450000000029360128/1450000000998244352): use Claude
+# Owner 2026-11-22 (https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001006632960): use Claude
 # and the free Gemini 4 Neon promo model at the same time. Code/UI cards may run on Neon when the Claude lane is full;
 # review, research and trading-method work stays on Claude. A Neon quota error pauses only the Neon lane.
 NEON_PAUSE = os.path.join(STATE, "neon-lane.json")
@@ -784,22 +784,22 @@ def run(args):
         # boat=off gets its rigNeed without a spurious override warning, and stale automatic "Boat fallback: ..."
         # needs are upgraded to the real rig need.
         boat_only = fm_boat.card_boat_only(c)
-        excl_gl_proj = fm_boat.rig_only_gitlab_project(card=c, task_text=text, cwd=cwd)
-        fm_sync_kind = None if excl_gl_proj else fm_boat.rig_firstmate_sync_kind(card=c, task_text=text)
+        gitlab_need = fm_boat.rig_gitlab_need(card=c, task_text=text, cwd=cwd)
+        fm_sync_kind = None if gitlab_need else fm_boat.rig_firstmate_sync_kind(card=c, task_text=text)
         kb_reason = (
             None
-            if (excl_gl_proj or fm_sync_kind)
+            if (gitlab_need or fm_sync_kind)
             else fm_boat.rig_kb_local_reason(
                 card=c, card_id=c.get("id"), stack=stack, task_text=text, label=label_for(c), cwd=cwd
             )
         )
         auto_rig_need = (
-            fm_boat.rig_only_gitlab_need(excl_gl_proj) if excl_gl_proj
+            gitlab_need if gitlab_need
             else fm_boat.rig_firstmate_sync_need(fm_sync_kind) if fm_sync_kind
             else fm_boat.rig_kb_need(kb_reason) if kb_reason
             else None
         )
-        auto_rig_tag = "rig-only GitLab" if excl_gl_proj else "firstmate-sync" if fm_sync_kind else "knowledge-base"
+        auto_rig_tag = "rig GitLab" if gitlab_need else "firstmate-sync" if fm_sync_kind else "knowledge-base"
         c_policy = c
         if auto_rig_need and not boat_only:
             cur_rn = c.get("rigNeed")
@@ -1192,17 +1192,17 @@ def start_now(cid, spawn=None, approve=None, fm_run=None, arm=False, disarm=Fals
     rig_need = str(c.get("rigNeed") or "").strip() or None
     if boat_only and fm_boat.is_boat_fallback_need(rig_need) and boat.lower() == "off":
         boat = "auto"  # card boat-only-guard-and-watchdog: an automatic "Boat fallback" need never holds a boat-only card
-    excl_gl_proj = fm_boat.rig_only_gitlab_project(card=c, task_text=text, cwd=cwd)
-    fm_sync_kind = None if excl_gl_proj else fm_boat.rig_firstmate_sync_kind(card=c, task_text=text)
+    gitlab_need = fm_boat.rig_gitlab_need(card=c, task_text=text, cwd=cwd)
+    fm_sync_kind = None if gitlab_need else fm_boat.rig_firstmate_sync_kind(card=c, task_text=text)
     kb_reason = (
         None
-        if (excl_gl_proj or fm_sync_kind)
+        if (gitlab_need or fm_sync_kind)
         else fm_boat.rig_kb_local_reason(
             card=c, card_id=cid, stack=stack, task_text=text, label=label_for(c), cwd=cwd
         )
     )
     auto_rig_need = (
-        fm_boat.rig_only_gitlab_need(excl_gl_proj) if excl_gl_proj
+        gitlab_need if gitlab_need
         else fm_boat.rig_firstmate_sync_need(fm_sync_kind) if fm_sync_kind
         else fm_boat.rig_kb_need(kb_reason) if kb_reason
         else None

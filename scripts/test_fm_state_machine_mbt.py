@@ -79,12 +79,12 @@ def make_card(
         "t": "Model based test card for state machine reachability",
         "n": "Clear concrete task description with enough words to pass clear_enough check.",
         "a": "meta-dev",
-        "src": "https://discord.com/channels/1450000000012582912/1450000000029360128/1450000001321205760",
+        "src": "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001329594368",
     }
     if has_job_live or status == "running":
         c["job"] = "mbt-tab-1"
     if has_q:
-        c["q"] = "https://discord.com/channels/1450000000012582912/1450000000029360128/1450000001325400064"
+        c["q"] = "https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001333788672"
     if has_action:
         c["action"] = "Owner review required"
     if has_open_pr:

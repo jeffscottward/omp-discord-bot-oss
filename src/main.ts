@@ -6460,7 +6460,7 @@ const finishedJobsChannel = new FinishedJobsChannelResolver({
   createChannel: async () => {
     const fm = FIRSTMATE_CHANNEL_ID ? await client.channels.fetch(FIRSTMATE_CHANNEL_ID).catch(() => null) : null;
     const guild = await client.guilds.fetch(GUILD_ID);
-    const parent = (fm && "parentId" in fm && fm.parentId) ? fm.parentId : "1450000000276824064";
+    const parent = (fm && "parentId" in fm && fm.parentId) ? fm.parentId : "1450000000285212672";
     const position = fm && "position" in fm && typeof fm.position === "number" ? fm.position + 1 : undefined;
     const ch = await guild.channels.create({
       name: FINISHED_JOBS_CHANNEL_NAME,
@@ -7410,7 +7410,7 @@ client.once(Events.ClientReady, () => {
       tick();
       setInterval(tick, CONFIG.fmClean.sweepMs);
     }, 15_000);
-    // Owner 2026-11-14 (msg 1450000000780140544): routed rows show the owner's text; routes recorded before the
+    // Owner 2026-11-14 (msg 1450000000788529152): routed rows show the owner's text; routes recorded before the
     // title field get it once from their copy (header line dropped).
     void (async () => {
       let filled = 0;
@@ -7597,7 +7597,7 @@ async function editCopyMenus(c: { channelId: string; messageIds?: Record<string,
 }
 /**
  * Card delete-answered-pointers (owner 2026-11-05,
- * https://discord.com/channels/1450000000012582912/1450000000029360128/1450000000478150656): delete the recorded
+ * https://discord.com/channels/1450000000016777216/1450000000037748736/1450000000486539264): delete the recorded
  * pointer messages ("❓ Open question in", "⏳ Still waiting") of every set that is answered or closed. Bot's own
  * messages only. Runs after each answer and every minute (covers button picks, typed replies, copies, cancel, sweep).
  */

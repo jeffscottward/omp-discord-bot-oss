@@ -160,6 +160,55 @@ test("fm-autoclear R18 clears a stale action, but not after the card moved", () 
   expect(card("d").action).toBeUndefined();
 });
 
+// Card infra-autoclear-done-over-until (2026-12-27, seen on gr-crm-chat-email-merge): blocked receipt with --until, early
+// resume, done receipt. The card stayed running until the old wait ended.
+const FUTURE = "2099-01-01T00:00:00Z";
+test("fm set running ends an until wait on a resume only; window and dated gate cards keep theirs", () => {
+  items([
+    { id: "c", t: "C", s: "partial", job: "tab", until: FUTURE, window: "remotevps-deploy" },
+    { id: "r", t: "R", s: "running", job: "tab", until: FUTURE },
+    { id: "p", t: "P", s: "partial", until: FUTURE },
+    { id: "g", t: "Gate: Monday", s: "partial", job: "tab", until: FUTURE },
+  ]);
+  expect(fm("set", "c", "running", "resumed early").code).toBe(0);
+  expect(card("c")).toMatchObject({ s: "running", window: "remotevps-deploy" });
+  expect(card("c").until).toBeUndefined();
+  expect(fm("set", "r", "running", "note rewrite").code).toBe(0);
+  expect(card("r").until).toBe(FUTURE);
+  expect(fm("set", "p", "planned", "queued again").code).toBe(0);
+  expect(card("p").until).toBe(FUTURE);
+  expect(fm("set", "g", "running", "started").code).toBe(0);
+  expect(card("g").until).toBe(FUTURE);
+});
+
+test("an automatic resume keeps a wait that is still active and removes an expired one", () => {
+  items([
+    { id: "a", t: "A", s: "partial", job: "tab", until: FUTURE },
+    { id: "e", t: "E", s: "partial", job: "tab", until: "2020-01-01T00:00:00Z" },
+  ]);
+  for (const id of ["a", "e"]) {
+    const r = Bun.spawnSync(["python3", "-B", FM, "set", id, "running", "working", "--from", "partial"], {
+      env: { ...env, FM_AUTO: "R3 job working" },
+    });
+    expect(r.exitCode).toBe(0);
+  }
+  expect(card("a")).toMatchObject({ s: "running", until: FUTURE });
+  expect(card("e").until).toBeUndefined();
+});
+
+test("fm-autoclear applies a done receipt while an old until wait is active", () => {
+  const now = Date.now();
+  items([{ id: "c", t: "C", s: "running", job: "tab", area: "x", until: FUTURE, receipt: String(now - 600_000), cts: now - 300_000 }]);
+  mkdirSync(join(dir, "receipts"));
+  writeFileSync(join(dir, "receipts", "c.json"), JSON.stringify({
+    card: "c", result: "done", summary: "merged", evidence: ["commit abc"], verified: "tests", tsMs: now, decisionsNone: true,
+  }));
+  const r = Bun.spawnSync(["python3", "-B", join(KIT, "fm-autoclear")], { env: { ...env, FM_BIN: FM } });
+  expect(r.exitCode).toBe(0);
+  expect(card("c")).toMatchObject({ s: "done", receipt: String(now) });
+  expect(card("c").until).toBeUndefined();
+});
+
 // Card bot-ask-closes-on-card: the Needs-you audit keeps a menu posted after the card's done time live, so fm records
 // that time on the move to done only (a done -> done note rewrite keeps it) and drops it when the card leaves done.
 test("fm set records doneAt on the move to done, keeps it on rewrites, drops it on leaving done", async () => {
@@ -534,4 +583,27 @@ test("fm-prwatch created guard: only a card made in a later second than the merg
   expect(r.log).toContain("redo: card made after close, not changed");
   expect(card("redo").s).toBe("planned");
   expect(card("old").s).toBe("partial");
+});
+
+// Card orphan-pr-omp-discord-bot-338: fm-autoclear reads by + auto to know its own last write, so its stopped receipt run
+// is retried. Every automatic write must stamp its reason, `fm q` and `fm action` too.
+test("fm q and fm action stamp the automatic reason, and a stopped receipt run is retried", () => {
+  const q = "https://discord.com/channels/1/2/3";
+  const at = Date.now() - 600_000;
+  items([{ id: "c", t: "C", area: "tools", s: "running", job: "tab", cts: at - 1000 }]);
+  mkdirSync(join(dir, "receipts"), { recursive: true });
+  writeFileSync(join(dir, "receipts", "c.json"), JSON.stringify({ card: "c", result: "blocked", summary: "needs a choice", q, tsMs: at }));
+  env.FM_AUTO = "R11 receipt link"; // the first write of a run that stops here
+  expect(fm("q", "c", q).code).toBe(0);
+  expect(card("c").by).toBe("autoclear");
+  expect(card("c").auto).toContain(" R11 receipt link");
+  delete env.FM_AUTO;
+  // The next run: the receipt is 10 minutes older than that write, and it still applies.
+  const r = Bun.spawnSync(["python3", "-B", join(KIT, "fm-autoclear")], { env: { ...env, FM_BIN: FM } });
+  expect(r.exitCode).toBe(0);
+  expect(card("c").s).toBe("waiting");
+  expect(card("c").receipt).toBe(String(at));
+  env.FM_AUTO = "fm-needs-invariant";
+  expect(fm("action", "c", "Answer the menu").code).toBe(0);
+  expect(card("c").auto).toContain(" fm-needs-invariant");
 });

@@ -5,7 +5,7 @@ Run every minute by fm-autoclear.timer (rig). Usage: fm-autoclear [--dry-run] [-
 States (owner 2026-10-18, final): waiting = owner action (hoisted); open = ONLY an unanswered owner question;
 partial = in progress (answered/accepted, queued, no live job); running = a live job works on it now (field `job`).
 
-Rules (each card is checked; time gates are never touched; nothing is deleted; since owner 2026-10-31 trading cards
+Rules (each card is checked; active time gates are touched only by a new receipt (R11); nothing is deleted; since owner 2026-10-31 trading cards
 flow like all others; automatic flow never arms trading, places/changes live orders or changes risk settings):
  R1 status file: the card's `l` names a *-status.md / *-summary.md / *-result.md report whose
     "Result: ... done/complete" line exists and the file is newer than the card -> done, with evidence.
@@ -41,6 +41,9 @@ flow like all others; automatic flow never arms trading, places/changes live ord
     (partial when queued). failed/blocked also unlink the job. The card's `receipt` field records the applied
     receipt (tsMs), so one receipt is applied once and a reopened card is not closed again. While a receipt is
     newer than the card's last non-autoclear change, R3 does not move the card back to running.
+    A new receipt also applies while an `until` wait is active (card infra-autoclear-done-over-until, 2026-12-27): a job
+    resumed before its wait ended closes its card at once. A wait set after a failed receipt, or after a blocked receipt
+    without an owner question, stays; when that blocked receipt has its own wait, the later of the two stays.
  R12 heartbeat (Orca #3): heartbeat = the newest of `fm beat` (field `beat`) and the job pane's session activity.
     A running card whose job pane is still "working" but silent for more than 30 min gets the flag
     "[silent 30 min; no receipt; needs check]" (it stays running; the flag goes when activity resumes).
@@ -128,7 +131,7 @@ RECEIPT_SLACK_S = 120  # R11: a receipt this close to the last real change still
 VERIFIED_TXT = {"live": "live run", "tests": "tests", "typecheck": "typecheck only", "none": "not verified"}  # receipt --verified
 QCACHE = os.path.join(HOME, ".cache/fm-autoclear/answers.json")
 FM = _FM_BIN
-# Owner 2026-10-31 (msg 1450000000310378496, card dashboard-autoflow): no area is exempt any more; trading/Vertex cards
+# Owner 2026-10-31 (msg 1450000000318767104, card dashboard-autoflow): no area is exempt any more; trading/Vertex cards
 # flow like every other card. FM_SKIP_AREAS (comma list) stays as an opt-in setting; default empty.
 SKIP_AREAS = {x.strip().lower() for x in (os.environ.get("FM_SKIP_AREAS") or "").split(",") if x.strip()}
 HOLD = os.path.join(HERE, "hold.json")  # owner holds: {"cards": {"<id>": "<reason>"}}; held cards are never auto-swept
@@ -206,6 +209,11 @@ def until_active(it, now=None):
     except ValueError:
         return True
     return t.timestamp() > (time.time() if now is None else now)
+
+
+def drop_until(it):
+    """R11: remove the wait this run read. `--expect` refuses the write when another writer set a new wait meanwhile."""
+    return ("field", [it.get("id"), "until", "-", "--expect", str(it.get("until")).strip()], "R11 receipt clears until")
 
 
 def skip_card(it):
@@ -590,7 +598,7 @@ def r20(it, acts, now=None):
     bullet = fm_decisions.whole_note(note, iid) + " → " + fm_decisions.CARD_GATE_QUESTION
     title = str(it.get("t") or "")
     head = f"🔐 Owner gate on card {iid}" + (f" ({title[:80]})" if title else "") + "."
-    # Card fm-menu-real-options (owner 2026-11-29, msg 1450000001207959552): options name the card's own choices, else
+    # Card fm-menu-real-options (owner 2026-11-29, msg 1450000001216348160): options name the card's own choices, else
     # the gate and what a tap does; the question is marked as an owner gate so the bot never auto-decides it.
     kind = _gate_kind(it, note) or "owner-fact"
     block = fm_gates.card_approval_block(it, HERE)
@@ -868,6 +876,12 @@ def receipt_ms(rec):
         return 0
 
 
+def own_r11_write(it):
+    """R11: the card's last write came from this rule. While the receipt is not marked applied, an earlier run stopped
+    between its writes; that write moved `cts`, so `cts` does not show that the card changed after the receipt."""
+    return it.get("by") == "autoclear" and bool(re.match(r"\S+ \S+ R11 ", str(it.get("auto") or "")))
+
+
 def receipt_current(it):
     """R11: the applied receipt is still the newest event (no real change after it), so R3 must not reopen the card."""
     try:
@@ -931,12 +945,19 @@ def r11(it, rec, rms, items=None, live_ids=None, receipt_fn=None, orphan_map=Non
             if rec.get("pane"):
                 entry["pane"] = str(rec["pane"])
             ans_acts.append(("append-answer", [iid, json.dumps(entry, ensure_ascii=False)], "R11 receipt answer"))
-        return [("set", [iid, "done", _fit(f"🧾 Receipt done{src}: {summ}.{tail}", 588) + unv], "R11 receipt done"), *ans_acts, mark]
+        # The wait ended with the job: a leftover `until` would hold the card again when the owner reopens it. It goes first,
+        # because the rules never read a done card again.
+        clear = [drop_until(it)] if it.get("until") and not is_gate(it) else []
+        return [*clear, ("set", [iid, "done", _fit(f"🧾 Receipt done{src}: {summ}.{tail}", 588) + unv], "R11 receipt done"), *ans_acts, mark]
     jobs = as_list(it.get("job"))
     jobtxt = f" (job was {', '.join(str(j) for j in jobs)})" if jobs else ""
     pre, state, flag, act = [], "partial", "", []
     if res == "failed":
         flag = " [needs check]"
+        # As for a blocked receipt below: the old wait must not hide the failed card; it stays when the card changed after
+        # the receipt. First, so a run that stops early never leaves the failed card behind the old wait.
+        if it.get("until") and not is_gate(it) and not (until_active(it) and int(it.get("cts") or 0) > rms):
+            pre.append(drop_until(it))
     else:
         # blocked: an owner step only when the worker linked the owner question/message (q/src); a blocker on another
         # card or on time stays partial with the reason (sweep-task step 5), plus blockedBy when the worker named cards.
@@ -972,6 +993,13 @@ def r11(it, rec, rms, items=None, live_ids=None, receipt_fn=None, orphan_map=Non
         raw_w = str(rec.get("window") or "").strip().lower()
         if not until and raw_w in fm_gates.WINDOWS:
             until = fm_gates.next_window_open(raw_w, rms / 1000)
+        # An active wait on a card that changed after the receipt can be a newer hold (e.g. the PR guard): the later wait
+        # wins, and an unreadable one stays. An owner question (q) still ends it.
+        newer_wait = not q and until_active(it) and int(it.get("cts") or 0) > rms
+        cur_ts = fm_gates.until_ts_s(it.get("until"))
+        kept = bool(until and newer_wait and (cur_ts is None or cur_ts > fm_gates.until_ts_s(until)))
+        if kept:
+            until = str(it["until"]).strip()
         iso_off = (not q) and fm_gates.receipt_needs_isolate_off(rec)
         if q and not it.get("queued"):
             # Card blocked-question-surfacing (owner 2026-11-05): an owner-blocked receipt with a live menu reaches Needs you.
@@ -990,7 +1018,7 @@ def r11(it, rec, rms, items=None, live_ids=None, receipt_fn=None, orphan_map=Non
             # Structured time-gated blocked receipt: stay partial with until (preserve context src if any).
             if srcl and not it.get("queued"):
                 pre.append(("field", [iid, "src", str(srcl)], "R11 receipt link"))
-            flag = (f" [waits until {until}" + (f" ({raw_w} window)" if raw_w and not raw_u else "")
+            flag = (f" [waits until {until}" + (f" ({raw_w} window)" if raw_w and not raw_u and not kept else "")
                     + "]" + (f" [blocked by {', '.join(bb)}]" if bb else ""))
         elif srcl and not it.get("queued"):
             # Card fm-needsyou-dead-link-audit (owner 2026-11-25): non-live src with no time gate or sandbox wait stays
@@ -1001,13 +1029,22 @@ def r11(it, rec, rms, items=None, live_ids=None, receipt_fn=None, orphan_map=Non
         else:
             flag = f" [blocked by {', '.join(bb)}]" if bb else " [blocked; not an owner step]"
         # EGM review (zoom-out 6): a `--window` wait is stored as `until` = the next window opening, so every tool and the
-        # TypeScript dashboard read one time field. Each blocked receipt replaces the wait (no stale until/window).
-        if it.get("window"):
-            pre.append(("field", [iid, "window", "-"], "R11 receipt clears window"))
-        if until:
-            pre.append(("field", [iid, "until", str(until)], "R11 receipt until"))
-        elif it.get("until"):
-            pre.append(("field", [iid, "until", "-"], "R11 receipt clears until"))
+        # TypeScript dashboard read one time field. Each blocked receipt replaces an older wait (no stale until/window). A
+        # receipt without its own wait keeps the card's active until when the card changed after the receipt (e.g. the PR
+        # guard's run-cap hold); an owner question (q) still ends it, because the rules skip a waiting card with an active
+        # until. A dated gate card keeps its date (until or window): without it, it is an undated gate that the rules never
+        # read again.
+        keep_until = kept or fm_gates.is_gate(it) or newer_wait
+        # The wait writes go before every other write: each write moves `cts`, so a run that stopped after a link write
+        # would take the old wait for a newer one. `--expect` refuses a write when another writer changed the field.
+        waits = []
+        if until and not kept:  # before the window clear: a stop between the two writes never leaves a gate undated
+            waits.append(("field", [iid, "until", str(until), "--expect", _expect_field_str(it.get("until")) or "-"], "R11 receipt until"))
+        elif it.get("until") and not keep_until:
+            waits.append(drop_until(it))
+        if it.get("window") and (until or not fm_gates.is_gate(it)):
+            waits.append(("field", [iid, "window", "-", "--expect", _expect_field_str(it.get("window"))], "R11 receipt clears window"))
+        pre = waits + pre
         flag += flag_drop  # outside the 560-char cut so the note always shows it
         if bb:
             pre.append(("field", [iid, "blockedBy", ",".join(bb)], "R11 receipt blockedBy"))
@@ -1127,8 +1164,8 @@ def _decide(it, ctx):
     """Pure: return a list of (cmd, args, reason). ctx: jobs(list), item_jobs(dict), services(list), jobs_ok,
     file(path)->(mtime,text)|None, answer(qurl)->(n, option)|None, unit(name)->state str."""
     iid, s, note = it.get("id"), it.get("s"), it.get("n", "") or ""
-    if not iid or s == "done" or until_active(it) or fm_gates.is_undated_gate(it):
-        return []  # active time gates and undated manual gate cards are never auto-cleared
+    if not iid or s == "done" or fm_gates.is_undated_gate(it):
+        return []  # undated manual gate cards are never auto-cleared
     if iid in ctx.get("holds", {}):
         return []  # owner hold (hold.json, owner 2026-10-31): the owner reviews this card himself; never edited
     # R11 receipt: a new worker-done receipt closes the card by contract (before every other rule).
@@ -1137,8 +1174,9 @@ def _decide(it, ctx):
     if rec and rec.get("card") == iid and rec.get("result") in RESULTS:
         rms = receipt_ms(rec)
         if rms and str(it.get("receipt") or "") != str(rms):
-            # A receipt older than the card's last change (minus slack) is stale: a newer note wins.
-            if int(it.get("cts") or 0) and rms < int(it.get("cts") or 0) - RECEIPT_SLACK_S * 1000:
+            # A receipt older than the card's last change (minus slack) is stale: a newer note wins. A write of an earlier,
+            # stopped R11 run is no such change: the receipt still applies.
+            if not own_r11_write(it) and int(it.get("cts") or 0) and rms < int(it.get("cts") or 0) - RECEIPT_SLACK_S * 1000:
                 return [("field", [iid, "receipt", str(rms)], "R11 stale receipt skipped (card changed after it)")]
             # Owner 2026-10-28 (card decisions-to-firstmate): a done receipt that still has an open owner-decision
             # section becomes ONE ask menu in FIRSTMATE; the card waits for it (q = the menu) instead of closing.
@@ -1147,9 +1185,16 @@ def _decide(it, ctx):
                 if bl:
                     summ = re.sub(r"\s+", " ", str(rec.get("summary") or "")).strip().rstrip(". ")[:300]
                     note = f"🧾 Receipt done with {len(bl)} open owner decision(s); ask menu posted in Chief: {summ}."
-                    return [("decisions", [iid, note, json.dumps(bl, ensure_ascii=False)], "R11 receipt decisions"),
+                    # The card waits for the owner now: an active until would hide his answer from R2 (as with q in r11).
+                    # It goes first: after the receipt mark no later run would remove it.
+                    clear = [drop_until(it)] if it.get("until") and not fm_gates.is_gate(it) else []
+                    return [*clear, ("decisions", [iid, note, json.dumps(bl, ensure_ascii=False)], "R11 receipt decisions"),
                             ("field", [iid, "receipt", str(rms)], "R11 receipt applied")]
             return r11(it, rec, rms, ctx.get("items"), ctx.get("live_ids"), ctx.get("receipt"), ctx.get("orphan_map"))
+    # Active time gate: left alone, but only after R11. Card infra-autoclear-done-over-until (2026-12-27): checked before
+    # the receipt, a job resumed early kept its card `running` until the old wait ended, although its done receipt existed.
+    if until_active(it):
+        return []
     # R14 boot gate: a card that waits for the next reboot is left alone (receipts above still apply); after a reboot
     # the gate is removed and the card flows normally from the next pass.
     gate = boot_gate(it, ctx)

@@ -590,7 +590,7 @@ class TestAutogrindSkipStackEdgeCases(unittest.TestCase):
 
 class TestUnblockNotifyEdgeCases(unittest.TestCase):
     def _ok_http(self, posts, health_stacks=None):
-        stacks = [{"stack": "fun", "threadId": "1450000000243269632"}] if health_stacks is None else health_stacks
+        stacks = [{"stack": "fun", "threadId": "1450000000251658240"}] if health_stacks is None else health_stacks
 
         def fn(method, url, body, timeout):
             if method == "GET" and url.endswith("/health"):
@@ -851,7 +851,7 @@ class TestUnblockNotifyEdgeCases(unittest.TestCase):
 
         def flaky_http(method, url, body, timeout):
             if method == "GET":
-                return 200, {"stacks": [{"stack": "fun", "threadId": "1450000000243269632"}]}
+                return 200, {"stacks": [{"stack": "fun", "threadId": "1450000000251658240"}]}
             post_attempts.append((url, body))
             if fail_mode[0]:
                 return 400, {"error": "unknown channel"}
@@ -933,10 +933,10 @@ class TestUnblockNotifyEdgeCases(unittest.TestCase):
 
         def http_fn(method, url, body, timeout):
             if method == "GET":
-                return 200, {"stacks": [{"stack": "fun", "threadId": "1450000000243269632"}]}
+                return 200, {"stacks": [{"stack": "fun", "threadId": "1450000000251658240"}]}
             return 200, ({"ok": True, "held": True} if held_flag[0] else {"ok": True})
 
-        ok, detail = UN.post_stack_message("1450000000243269632", "hello", post_url="http://127.0.0.1:47821/post", http_fn=http_fn)
+        ok, detail = UN.post_stack_message("1450000000251658240", "hello", post_url="http://127.0.0.1:47821/post", http_fn=http_fn)
         self.assertFalse(ok)
         self.assertEqual(detail, "held")
 
@@ -1029,7 +1029,7 @@ class TestUnblockNotifyEdgeCases(unittest.TestCase):
 
         captured = []
         ok, detail = UN.post_stack_message(
-            "1450000000243269632",
+            "1450000000251658240",
             "status text",
             post_url="http://127.0.0.1:47821/post",
             http_fn=lambda m, u, b, t: captured.append((m, u, b, t)) or (200, {"ok": True}),
@@ -1040,7 +1040,7 @@ class TestUnblockNotifyEdgeCases(unittest.TestCase):
         self.assertEqual(captured[0][1], "http://127.0.0.1:47821/post")
         self.assertEqual(
             captured[0][2],
-            {"channel": "1450000000243269632", "text": "status text", "skipLinkCheck": True, "status": True},
+            {"channel": "1450000000251658240", "text": "status text", "skipLinkCheck": True, "status": True},
         )
         self.assertNotIn("card", captured[0][2])
 

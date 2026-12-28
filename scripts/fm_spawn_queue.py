@@ -169,9 +169,23 @@ def ci_wait_ms(card, *, deps):
 
 GH_TIMEOUT_S = 10
 
-PR_RE = re.compile(r"(?:\bPR\s*#|/pull/)(\d+)", re.I)
-
 REPO_RE = re.compile(r"github\.com/([\w.-]+/[\w.-]+?)/(?:pull|actions|commit)/")
+
+# Card ciwait-gitlab-mr (2026-12-27): most repos live on the rig GitLab. Their receipts say "PR #342" or "MR !342" with
+# rig GitLab links; `gh pr view 342` then read the GitHub mirror, so the wait never ended. Such a repo has the key
+# "gitlab:<project path>" (as in kit/bin/fm_prguard.py); "gitlab:" alone = an MR whose project the job folder names.
+GITLAB_KEY = "gitlab:"
+
+# the first PR or MR number; group 1 is set for an MR
+PR_OR_MR_RE = re.compile(r"(?:\bPR\s*#|/pull/|(\bMR\s*[!#]?\s*|/-/merge_requests/))(\d+)", re.I)
+
+GITHUB_PR_RE = re.compile(r"github\.com/([\w.-]+/[\w.-]+?)/pull/(\d+)", re.I)
+
+GITLAB_REPO_RE = re.compile(
+    r"https?://(?:omarchy-rig[\w.-]*(?::\d+)?|[\w.-]+\.ts\.net:8446|(?:127\.0\.0\.1|localhost):\d+)/"
+    r"([\w.-]+(?:/[\w.-]+)+)/-/(?:merge_requests/(\d+)|pipelines/|jobs/|commits?/)", re.I)
+
+GITLAB_CI_BAD = {"failed", "canceled", "skipped", "manual"}  # finished without a pass (manual = waits for a person)
 
 ORIG_TASK_RE = re.compile(r"^Original task file: `([^`]+)`", re.M)
 
@@ -205,14 +219,100 @@ def ci_wait_done(card, ts, ledger=None, *, deps):
     return key in deps.CI_DONE_EXTRA or bool((ledger if ledger is not None else _call(deps, "ci_ledger", ci_ledger)).get(key, {}).get("ciDone"))
 
 def ci_target(r, *, deps):
-    """(PR number, owner/repo or None) named by a CI-wait receipt's summary/evidence; (None, None) when it names none."""
-    text = " ".join([str(r.get("summary") or "")] + [str(x) for x in (r.get("evidence") or []) if x])
-    pr = PR_RE.search(text)
-    repo = REPO_RE.search(text)
-    return (int(pr.group(1)) if pr else None), (repo.group(1) if repo else None)
+    """(PR/MR number, repo) named by a CI-wait receipt's summary/evidence; (None, None) when it names none.
+    repo: "owner/repo" on GitHub, "gitlab:<path>" on the rig GitLab, "gitlab:" for an MR without a link, else None."""
+    summary = str(r.get("summary") or "")
+    text = " ".join([summary] + [str(x) for x in (r.get("evidence") or []) if x])
+    wait = CI_WAIT.search(summary)
+    # the number after "waiting on CI" first: text before it and evidence may name other PRs
+    m = next((x for t in (summary[wait.end():] if wait else "", summary, text) if (x := PR_OR_MR_RE.search(t))), None)
+    num, is_mr = (int(m.group(2)), bool(m.group(1))) if m else (None, False)
+    # The link of this very PR/MR names the repo: a GitHub PR can have its pipelines on the rig GitLab, and a GitLab MR
+    # receipt can link a GitHub commit. Other links count only when no PR/MR link has the number.
+    links = sorted([(is_mr, x.start(), x.group(1)) for x in GITHUB_PR_RE.finditer(text) if int(x.group(2)) == num]
+                   + [(False, x.start(), GITLAB_KEY + x.group(1)) for x in GITLAB_REPO_RE.finditer(text)
+                      if x.group(2) and int(x.group(2)) == num])
+    if links:
+        return num, links[0][2]
+    gh = REPO_RE.search(text)
+    gl = next((x for x in GITLAB_REPO_RE.finditer(text) if not x.group(2)), None)  # not the link of another MR
+    if is_mr:
+        return num, GITLAB_KEY + (gl.group(1) if gl else "")
+    if gh or not gl:
+        return num, gh.group(1) if gh else None
+    import fm_boat
+    copy_of = fm_boat.GITLAB_COPIES.get(gl.group(1).lower())  # its PRs are on GitHub, only the pipelines run here
+    return num, copy_of or GITLAB_KEY + gl.group(1)
+
+def ci_folder_repo(repo, cwd, *, deps):
+    """The repo of a receipt that has a PR/MR number but no link, from the origin of the job folder: "gitlab:<path>"
+    for a rig GitLab origin, None = gh reads the folder's GitHub repo, False = the folder does not name the repo."""
+    if not (cwd and os.path.isdir(cwd)):
+        return False  # gh would read PR #N of whatever repo fm-spawn runs in
+    import fm_boat
+    try:
+        p = subprocess.run(["git", "-C", cwd, "remote", "get-url", "origin"], capture_output=True, text=True, timeout=5)
+        origin = p.stdout.strip() if p.returncode == 0 else ""
+    except (OSError, subprocess.TimeoutExpired):
+        origin = ""
+    path = fm_boat._rig_gitlab_path_any(origin)
+    if path and (repo == GITLAB_KEY or not fm_boat.gitlab_copy_source(origin)):  # a copy's PRs are on GitHub
+        return GITLAB_KEY + path
+    return False if repo == GITLAB_KEY else None
+
+def gitlab_get(path, *, deps):
+    """JSON of a rig GitLab API GET. Raises on any failure."""
+    import urllib.request
+    tokfile = os.environ.get("OMP_GITLAB_TOKEN_FILE") or os.path.expanduser("~/.config/gitlab-rig/token")
+    api = (os.environ.get("OMP_GITLAB_API") or "http://127.0.0.1:8080/api/v4").rstrip("/")
+    with open(tokfile, encoding="utf-8") as f:
+        req = urllib.request.Request(f"{api}/{path}", headers={"PRIVATE-TOKEN": f.read().strip()})
+    with urllib.request.urlopen(req, timeout=GH_TIMEOUT_S) as res:
+        return json.load(res)
+
+def gitlab_ci_state(mr, project, *, deps):
+    """ci_state for a rig GitLab MR: the pipelines of its exact head commit."""
+    from urllib.parse import quote
+    base = f"projects/{quote(project, safe='')}"
+    try:
+        d = _call(deps, "gitlab_get", gitlab_get, f"{base}/merge_requests/{mr}")
+        st, sha = d.get("state"), d.get("sha")
+        if st == "merged":
+            return "merged", "MR merged"
+        if st == "closed":
+            return "closed", "MR closed without merge"
+        if st == "locked":
+            return "pending", "MR is being merged"
+        if not sha:
+            return "unknown", f"GitLab MR !{mr} of {project} has no head commit"
+        rows = _call(deps, "gitlab_get", gitlab_get, f"{base}/pipelines?sha={sha}&order_by=id&sort=desc&per_page=100")
+        return _call(deps, "pipelines_state", pipelines_state, [p for p in rows if p.get("sha") == sha])
+    except Exception as e:  # never str(e): an invalid header error holds the token
+        why = " ".join([type(e).__name__] + ([str(e.code)] if hasattr(e, "code") else []))
+        return "unknown", f"GitLab MR !{mr} of {project} is not readable: {why}"
+
+def pipelines_state(rows, *, deps):
+    """(state, detail) for the GitLab pipelines of one commit, newest first. A head has a branch pipeline, an MR pipeline
+    or both, and all must finish. Branch: any success counts, else the newest (as scripts/ci-green.sh). MR: the newest."""
+    mr = [p for p in rows if p.get("source") == "merge_request_event"]
+    branch = [p for p in rows if p.get("source") != "merge_request_event"]
+    cur = mr[:1] + ([p for p in branch if p.get("status") == "success"] or branch)[:1]
+    if not cur:
+        return "pending", "no checks yet"
+    names = {id(p): f"{'MR' if p in mr else 'branch'} pipeline {p.get('id')}" for p in cur}
+    running = [p for p in cur if p.get("status") != "success" and p.get("status") not in GITLAB_CI_BAD]
+    if running:
+        return "pending", ", ".join(f"{names[id(p)]} {p.get('status')}" for p in running)
+    bad = [p for p in cur if p.get("status") != "success"]
+    if bad:
+        return "failed", ", ".join(f"{names[id(p)]} {p.get('status')}" for p in bad)
+    return "green", ", ".join(names[id(p)] for p in cur) + " passed"
 
 def ci_state(pr, repo, cwd, *, deps):
-    """("pending"|"green"|"failed"|"merged"|"closed"|"unknown", detail) for the PR's checks (gh pr view)."""
+    """("pending"|"green"|"failed"|"merged"|"closed"|"unknown", detail) for the PR's checks (gh pr view), or for the
+    pipelines of a rig GitLab MR (repo "gitlab:<path>")."""
+    if repo and repo.startswith(GITLAB_KEY):
+        return _call(deps, "gitlab_ci_state", gitlab_ci_state, pr, repo[len(GITLAB_KEY):])
     cmd = [deps.GH, "pr", "view", str(pr), "--json", "state,statusCheckRollup"] + (["-R", repo] if repo else [])
     try:
         p = subprocess.run(cmd, cwd=cwd if cwd and os.path.isdir(cwd) else None, capture_output=True, text=True,
@@ -325,6 +425,9 @@ def resume_task(card, r, state, detail, pr, repo, ctx, *, deps):
     except OSError:
         pass
     wt = ctx.get("wt") or {}
+    on_gitlab = bool(repo and repo.startswith(GITLAB_KEY))
+    read_checks = (f"the failed jobs of the named pipeline in rig GitLab project {repo[len(GITLAB_KEY):]}; "
+                   f"`gh` cannot read MR !{pr}" if on_gitlab else "`gh pr checks <PR>`")
     is_boat = bool(ctx.get("boat_env") or ctx.get("boat_worker") or ctx.get("boat_branch"))
     if is_boat:
         bbr = ctx.get("boat_branch")
@@ -350,7 +453,7 @@ def resume_task(card, r, state, detail, pr, repo, ctx, *, deps):
              read_line,
              ("- CI is green or the PR is merged: continue with the next flow step (review, merge, deploy, verify live)."
               if state in ("green", "merged") else
-              "- CI did not pass: read the failed checks (`gh pr checks <PR>`), fix the cause or hand it to its owning card. "
+              f"- CI did not pass: read the failed checks ({read_checks}), fix the cause or hand it to its owning card. "
               "Re-run CI at most once per commit."), ""]
     if not is_boat and wt.get("repo") and wt.get("path") and wt.get("branch") and wt.get("base"):
         lines += ["## Merge back", deps.merge_steps(wt["repo"], wt["path"], wt["branch"], wt["base"], card=card), ""]
@@ -729,7 +832,7 @@ def launch_queued(r, *, deps):
 def ci_watch(dry_run=False, *, deps):
     """fm-tick spawnq, before the drain (card fm-ci-wait-no-resume): end finished CI waits and queue their resumes.
     For every open card (not done/backlog/stopped) whose receipt is a blocked "waiting on CI" receipt younger than
-    CI_MAX_AGE_S: read the PR's checks. When all finished (green/failed) or the PR is merged/closed, mark the wait done
+    CI_MAX_AGE_S: read the PR's checks (a rig GitLab MR: the pipelines of its head). When all finished (green/failed) or the PR is merged/closed, mark the wait done
     in ci-wait.json (live_slots frees its slot) and, unless the card already runs again, put the card's resume at the
     head of the queue (its existing queue entry, else a new one with a resume task file, --no-worktree in the same
     folder). A finished CI whose job has not started again CI_ALERT_S later gets one #omp-alerts line; so does a
@@ -778,11 +881,12 @@ def ci_watch_one(c, r, key, L, now, dry_run, sim, cache, *, deps):
         cache["panes"] = None
     if not L.get("ciDone"):
         pr, repo = _call(deps, "ci_target", ci_target, r)
-        if pr and not repo:
+        if pr and repo in (None, GITLAB_KEY):
             cache["panes"] = cache["panes"] if cache["panes"] is not None else deps.panes()
             ctx = deps._job_ctx(cid, r, cache["panes"])
-            if not (ctx.get("cwd") and os.path.isdir(ctx["cwd"])):
-                pr = None  # gh would read PR #N of whatever repo fm-spawn runs in
+            repo = _call(deps, "ci_folder_repo", ci_folder_repo, repo, ctx.get("cwd"))
+            if repo is False:
+                pr = None
         if not pr:
             if not L.get("cannot"):
                 L["cannot"] = now
@@ -793,6 +897,8 @@ def ci_watch_one(c, r, key, L, now, dry_run, sim, cache, *, deps):
                      "and no job folder), so nothing frees its slot or resumes it", since=int(L["cannot"]),
                      flag="alertedStuck")
             return sim
+        if L.pop("cannot", None):  # watched after all (an older version could not): its alert was about something else
+            L.pop("alertedStuck", None)
         if time.time() > cache["deadline"]:  # budget used up: this card waits for the next tick
             cache["skipped"].append(cid)
             return sim
@@ -1277,5 +1383,5 @@ def drain_queue(dry_run=False, *, deps):
                    f"cap:{deps.fam_key(ws)}", cards=[r.get("card") for r in waiting], dry=dry_run)
     return 0
 
-_PURE_EXPORTS = ('EXIT_QUEUED', 'DEFAULT_CAPS', 'RESERVE_MAX_S', 'CI_WAIT', 'HANDOFF_CAP', 'QUEUE_MAX_ATTEMPTS', 'LAUNCH_HOLD_S', 'GH_TIMEOUT_S', 'PR_RE', 'REPO_RE', 'ORIG_TASK_RE', 'CI_RUNNING', 'CI_BAD', 'RUN_ID_RE', 'NEWEST_RUN_WINS', 'PRI_RANK')
-_STATEFUL_EXPORTS = ('slots_lock', 'stack_caps', '_autogrind_conf', '_usage_max', '_handoff_per_run', 'handoff_hold', '_receipt', 'slot_freed_ms', 'ci_wait_ms', 'ci_ledger', '_save_ci_ledger', 'ci_key', 'ci_wait_done', 'ci_target', 'ci_state', 'current_checks', 'rollup_state', '_orig_task', '_read_task_with_orig', '_card_for_boat', 'resume_task', 'queue_entry', 'cap_check', 'card_rank', 'enqueue', 'report_queued', 'requeue_front', 'run_queued', 'queued_cmd', 'launch_queued', 'ci_watch', 'ci_watch_one', 'ci_alert', 'ci_requeue', 'autogrind_mod', 'queued_risk_gate', 'queued_boat_only_wait', 'queued_claims_held', 'drain_queue')
+_PURE_EXPORTS = ('EXIT_QUEUED', 'DEFAULT_CAPS', 'RESERVE_MAX_S', 'CI_WAIT', 'HANDOFF_CAP', 'QUEUE_MAX_ATTEMPTS', 'LAUNCH_HOLD_S', 'GH_TIMEOUT_S', 'REPO_RE', 'GITLAB_KEY', 'PR_OR_MR_RE', 'GITHUB_PR_RE', 'GITLAB_REPO_RE', 'GITLAB_CI_BAD', 'ORIG_TASK_RE', 'CI_RUNNING', 'CI_BAD', 'RUN_ID_RE', 'NEWEST_RUN_WINS', 'PRI_RANK')
+_STATEFUL_EXPORTS = ('slots_lock', 'stack_caps', '_autogrind_conf', '_usage_max', '_handoff_per_run', 'handoff_hold', '_receipt', 'slot_freed_ms', 'ci_wait_ms', 'ci_ledger', '_save_ci_ledger', 'ci_key', 'ci_wait_done', 'ci_target', 'ci_folder_repo', 'gitlab_get', 'gitlab_ci_state', 'pipelines_state', 'ci_state', 'current_checks', 'rollup_state', '_orig_task', '_read_task_with_orig', '_card_for_boat', 'resume_task', 'queue_entry', 'cap_check', 'card_rank', 'enqueue', 'report_queued', 'requeue_front', 'run_queued', 'queued_cmd', 'launch_queued', 'ci_watch', 'ci_watch_one', 'ci_alert', 'ci_requeue', 'autogrind_mod', 'queued_risk_gate', 'queued_boat_only_wait', 'queued_claims_held', 'drain_queue')

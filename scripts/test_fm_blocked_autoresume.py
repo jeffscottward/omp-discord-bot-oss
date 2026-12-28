@@ -158,7 +158,7 @@ class AutoclearR11Tests(unittest.TestCase):
         self.assertEqual(set_act[1][1], "partial")
         self.assertIn("[waits until 2026-11-28T06:30:00-05:00]", set_act[1][2])
         self.assertNotIn("must post an ask", set_act[1][2])
-        self.assertIn(("field", ["c-u", "until", "2026-11-28T06:30:00-05:00"], "R11 receipt until"), acts)
+        self.assertIn(("field", ["c-u", "until", "2026-11-28T06:30:00-05:00", "--expect", "-"], "R11 receipt until"), acts)
         self.assertIn(("field", ["c-u", "src", src_url], "R11 receipt link"), acts)
 
         # 2) Structured --window + non-live src -> partial + until (window opening)

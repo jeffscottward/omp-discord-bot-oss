@@ -1156,7 +1156,7 @@ def owner_ask(fm_bin, cid, repo, num, why, env, log=print):
                      {"label": "Leave it open", "description": "Pick this to decide later. I do nothing and do not ask again."},
                      "✏️ Other (type or dictate a reply)"], "recommended": 0, "multi": False}
     import urllib.request
-    body = {"card": cid, "channel": os.environ.get("FM_ORPHAN_ASK_CHANNEL") or "1450000000029360128",
+    body = {"card": cid, "channel": os.environ.get("FM_ORPHAN_ASK_CHANNEL") or "1450000000037748736",
             "text": "```ask\n" + json.dumps({"questions": [q]}, ensure_ascii=False) + "\n```"}
     try:
         res = json.loads(urllib.request.urlopen(urllib.request.Request(post, data=json.dumps(body).encode(),
@@ -1242,7 +1242,7 @@ def ensure_promise_card(fm_bin, items, source, phrases, summary, area, tasks_dir
 
 
 # ---- Open-PR sweep (card safo-pr-card-sweep, owner 2026-11-29,
-# https://discord.com/channels/1450000000012582912/1450000000029360128/1450000001224736768): on 2026-11-29, 24 of 31
+# https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001233125376): on 2026-11-29, 24 of 31
 # open owner PRs were linked by no card, and fm-prwatch / fm-orphanheal act only on card-linked PRs. The sweep lists
 # every open PR/MR of the owner accounts (GitHub search + rig GitLab), treats a PR as owned when a non-done card names
 # its URL or its body has a "Card: <id>" line for a non-done card, and lists the rest on ONE digest card.

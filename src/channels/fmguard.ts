@@ -1,6 +1,6 @@
 /**
  * Card fm-no-deletes-all (owner 2026-11-22,
- * https://discord.com/channels/1450000000012582912/1450000000029360128/1450000001006632960): "No more deleting at
+ * https://discord.com/channels/1450000000016777216/1450000000037748736/1450000001015021568): "No more deleting at
  * FIRSTMATE. Keep all of them." One guard for every bot path: the REST layer refuses each message DELETE and
  * bulk-delete in the FIRSTMATE channel. Only the bot's own board pages (master queue, Needs you, queue board) may
  * still replace themselves; that code runs inside boardDelete(). Other channels are unchanged.
@@ -63,7 +63,7 @@ export function guardRest(rest: { request: (o: { method: string; fullRoute: stri
 }
 
 /** For scripts using raw fetch: throw before a FIRSTMATE message delete. */
-export function assertNotFirstmateDelete(method: string, url: string, fmId = process.env.FIRSTMATE_CHANNEL_ID || "1450000000029360128"): void {
+export function assertNotFirstmateDelete(method: string, url: string, fmId = process.env.FIRSTMATE_CHANNEL_ID || "1450000000037748736"): void {
   if (fmDeleteBlocked(method, url, fmId)) throw new FirstmateDeleteBlocked(url);
 }
 
