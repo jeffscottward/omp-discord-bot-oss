@@ -12,6 +12,7 @@ import {
   blankEqualDataContractRatios, blankReadOnlyHarnessCitations, CONTEXT_TRADING_RULES, contextTradingGateInText, CONTRACT_RULE_PAIR_TRIGGERS, CONTRACT_RULE_SINGLE_TRIGGER, findRuleSpansInText, stripNonAgentHarness, STRONG_TRADE_ACTION_PAIRS, STRONG_TRADE_ACTION_SINGLE, TICKER_POSITION_RX,
   type DecisionContext, type DecisionInput, type DecisionVerdict, type GateKind,
 } from "./decider-gates.ts";
+import { DEV_OWN_MENU, isDevDetail } from "./dev-detail.ts";
 import { CARD_GATE_WHY, plainWords, TRADING_CONTROL } from "./card-gate.ts";
 import { DEFAULT_MAX_AUTO_REPEATS, evaluateAutoPickRepeat, type AutoDecideRepeatTracker, type AutoRepeatDecision } from "./decider-repeat.ts";
 import { proseTail, questionKey } from "./decider-format.ts";
@@ -128,15 +129,44 @@ export function tradingGateInText(text: string): { gate: GateKind; hit: string }
   return m && { gate: "trading", hit: m[0] };
 }
 
+/** A hard gate other than a deletion: src/ask/dev-detail.ts checks itself what is deleted. */
+const devGate = (text: string): boolean =>
+  GATE_WORDS.some(([gate, rx]) => gate !== "deletion" && rx.test(gate === "harness" ? stripNonAgentHarness(text) : text)) || !!tradingGateInText(text);
+
+/** Card ask-no-developer-detail (owner 2026-12-29): the text asks only for the cleanup of test leftovers or a test run. */
+export const devDetail = (text: string): boolean => isDevDetail(text, devGate);
+
+export const DEV_DETAIL_WHY = "owner rule 2026-12-29: test cleanup and test runs are developer details";
+/** Gates that a job may name on such a question by mistake. Every other marked gate stays an owner menu. */
+const DEV_DETAIL_GATES: readonly string[] = ["security", "deletion"];
+
+/** The link line that a card post ends with. */
+const ANCHOR_LINE = /^[-\s]*⚓ (?:item:[\w.-]+|\[Chief dashboard ↗\]\(<?https:\/\/[^>\s)]+>?\))\s*$/gm;
+
+/** The one question of a set that is, with all text around it, a developer detail with a recommended option. Our own rig menus are decided in scripts/mc_releasable.py. */
+function devDetailPick(questions: AskQuestion[], prose: string): DeciderVerdict | null {
+  const q = questions[0];
+  const g = questions.length === 1 && q ? gateOf(q) : null;
+  const index = q ? recommendedIndex(q) : null;
+  if (!q || !g || index === null || !DEV_DETAIL_GATES.includes(g.gate) || DEV_OWN_MENU.test(q.question)) return null;
+  // Another option than "keep it as it is" is a real choice.
+  const others = q.options.filter((o, i) => i !== index && !isOtherOption(o));
+  if (others.some((o) => !/^\W*(?:no|keep|leave|not now|nothing)\b/i.test(o)) || [...others, ...(q.descriptions ?? []).filter((_, i) => i !== index)].some(devGate)) return null;
+  if (!devDetail([q.question, q.options[index]!, q.descriptions?.[index] ?? "", prose.replace(ANCHOR_LINE, "")].join("\n"))) return null;
+  return { kind: "pick", index, why: DEV_DETAIL_WHY };
+}
+
 /** Index of the strict trading entry in GATE_WORDS (contains `\d+\s+contracts?`). */
 export const STRICT_TRADING_GATE_INDEX = 1;
 /** Index of the context-dependent trading entry in GATE_WORDS (broad on ask menus; action-scoped on /post decided). */
 export const CONTEXT_TRADING_GATE_INDEX = 2;
 
 
-export function gateOfDecision(d: DecisionInput): { gate: GateKind; hit: string } | null {
+/** `ownerCard`: SetContext.ownerCard, known only after src/http.ts found the card. */
+export function gateOfDecision(d: DecisionInput, ownerCard = false): { gate: GateKind; hit: string } | null {
   const marked = explicitGate(d.gate);
   if (marked) return marked;
+  if (!ownerCard && devDetail([d.question, d.choice, d.why, ...(d.options ?? [])].join("\n"))) return null;
   const options = d.options ?? [];
   const fields = [d.question, d.choice, d.why, ...options];
   const strictTexts = [fields.join("\n"), ...options.map((opt) => `${d.question}\n${opt}`)];
@@ -224,14 +254,18 @@ export const DELEGATE_NOTE =
   "with a `decided` field ({question, choice, why, sources, options}) so it is logged and the owner can reverse it. Ask the " +
   'owner only for a hard gate (add "gate": "<kind>" to the question).';
 
+/** The option that the asker recommends, null when there is none or it is "Other". */
+function recommendedIndex(q: AskQuestion): number | null {
+  const r = q.recommended;
+  return !q.multi && typeof r === "number" && Number.isInteger(r) && r >= 0 && r < q.options.length && !isOtherOption(q.options[r]!) ? r : null;
+}
+
 /** Classify one question. Deterministic; no model call. */
 export function decide(q: AskQuestion): DeciderVerdict {
   const g = gateOf(q);
   if (g) return { kind: "owner", gate: g.gate, hit: g.hit, why: `hard gate: ${GATE_LABEL[g.gate]} ("${g.hit}")` };
-  const r = q.recommended;
-  if (!q.multi && typeof r === "number" && Number.isInteger(r) && r >= 0 && r < q.options.length && !isOtherOption(q.options[r]!)) {
-    return { kind: "pick", index: r, why: "no hard gate; the asker's recommended option" };
-  }
+  const index = recommendedIndex(q);
+  if (index !== null) return { kind: "pick", index, why: "no hard gate; the asker's recommended option" };
   return { kind: "delegate", why: q.multi ? "no hard gate; a multi-select question goes back to the asker" : "no hard gate and no recommended option: the asker decides" };
 }
 
@@ -248,6 +282,8 @@ export interface SetContext {
   cardGate?: string;
   /** Its title and note (card-gate.ts cardGateOf): a trading control in them keeps the menu. */
   cardText?: string;
+  /** A trading card or the owner's own card: no question of it is a developer detail (devDetailPick). */
+  ownerCard?: boolean;
   /** Prose around the ask block (sendText's text without the block). */
   prose?: string;
   /** True when the channel had AUTO_BURST or more auto-decisions in the last hour (a loop or a runaway asker). */
@@ -340,7 +376,9 @@ export function classifySet(questions: AskQuestion[], ctx: SetContext = {}): Set
     );
     return { owner: false, verdicts: [{ kind: "pick", index: 0, why: CARD_GATE_WHY }] };
   }
-  const verdicts = questions.map(decide);
+  const prose = ctx.prose ? proseTail(ctx.prose) : "";
+  const dev = ctx.ownerCard ? null : devDetailPick(questions, ctx.prose ?? "");
+  const verdicts = dev ? [dev] : questions.map(decide);
   const gi = verdicts.findIndex((v) => v.kind === "owner");
   if (gi >= 0) {
     return emitOwner(
@@ -348,7 +386,7 @@ export function classifySet(questions: AskQuestion[], ctx: SetContext = {}): Set
       "HARD_GATE_OWNER",
     );
   }
-  const p = ctx.prose ? gateInText(proseTail(ctx.prose)) : null;
+  const p = prose && !dev ? gateInText(prose) : null;
   if (p) {
     return emitOwner(
       { owner: true, why: `hard gate in the message text: ${GATE_LABEL[p.gate]} ("${p.hit}")`, gate: p.gate, hit: p.hit },
@@ -516,7 +554,7 @@ export function classifyDecision(d: DecisionInput, ctx: DecisionContext = {}): D
     const { owner, why, gate, hit } = ctxGate.verdict;
     return emitOwner({ owner, why, ...(gate ? { gate } : {}), ...(hit ? { hit } : {}) }, ctxGate.eventType);
   }
-  const g = gateOfDecision(d);
+  const g = gateOfDecision(d, ctx.ownerCard);
   if (g) {
     return emitOwner({ owner: true, why: `hard gate: ${GATE_LABEL[g.gate]} ("${g.hit}")`, gate: g.gate, hit: g.hit }, "HARD_GATE_OWNER");
   }

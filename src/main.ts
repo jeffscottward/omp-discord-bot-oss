@@ -152,7 +152,7 @@ import { loadQueueState, restorePlan, saveQueueState, SavedQueue, type SavedJob 
 import { jobReaction } from "./jobs/jobstate.ts";
 import { redact } from "./security/redact.ts";
 import { AUTO_BURST, type BurndownCard, burndownLine, classifyDecision, classifySet, decidedLine, DELEGATE_NOTE, digestDue, digestText, questionKey, setApprovalIdCheck } from "./ask/decider.ts";
-import { CARD_GATE_HEADER, CARD_GATE_RULE, cardGateId, cardGateOf, reverseArgs, riskOf } from "./ask/card-gate.ts";
+import { CARD_GATE_HEADER, CARD_GATE_RULE, cardGateId, cardGateOf, ownerCard, reverseArgs, riskOf } from "./ask/card-gate.ts";
 import { DecisionLog, type DecisionEntry } from "./ask/decisionlog.ts";
 import { noteIsLate, showWorking } from "./jobs/working.ts";
 import { usageReportMessage } from "./providers/usage.ts";
@@ -2079,6 +2079,7 @@ async function autoDecide(home: { target: SendableChannels; replyToId?: string; 
     cardUnknown: risk === null,
     cardGate,
     cardText,
+    ownerCard: tradingAt(home.target) || ownerCard(readItems(ITEMS_FILE), card),
     prose,
     burst: recent.filter((e) => e.channelId === home.target.id && now - e.at < 3600_000).length >= AUTO_BURST,
     delegatedBefore: (q) => recent.some((e) => e.kind === "delegate" && same(e, q)),
@@ -2285,6 +2286,7 @@ async function postSessionDecision(channelId: string, d: SessionDecision, card?:
     off: CONFIG.features.autoDecide !== true || decisions.off(),
     cardRisk: risk ?? undefined,
     cardUnknown: risk === null,
+    ownerCard: ownerCard(readItems(ITEMS_FILE), card),
     channelId,
     cardId: card,
   });

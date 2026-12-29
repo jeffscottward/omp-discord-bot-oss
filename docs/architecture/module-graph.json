@@ -1,12 +1,12 @@
 {
   "root": "src",
-  "moduleCount": 244,
-  "edgeCount": 732,
+  "moduleCount": 245,
+  "edgeCount": 733,
   "cycles": [],
   "monolithsOver500": [
     {
       "path": "src/main.ts",
-      "lines": 9295
+      "lines": 9297
     },
     {
       "path": "src/mirror/mirror.ts",
@@ -169,16 +169,16 @@
       "lines": 589
     },
     {
+      "path": "src/ask/decider.ts",
+      "lines": 586
+    },
+    {
       "path": "src/router/stackroute.ts",
       "lines": 558
     },
     {
       "path": "src/skilleval/suite.ts",
       "lines": 557
-    },
-    {
-      "path": "src/ask/decider.ts",
-      "lines": 548
     },
     {
       "path": "src/main/card-ask.ts",
@@ -208,11 +208,11 @@
   "clusters": {
     "src": {
       "modules": 5,
-      "lines": 10801
+      "lines": 10803
     },
     "src/ask": {
-      "modules": 25,
-      "lines": 8073
+      "modules": 26,
+      "lines": 8200
     },
     "src/board": {
       "modules": 27,
@@ -376,7 +376,7 @@
       "path": "src/main.ts",
       "fanOut": 149,
       "fanIn": 0,
-      "lines": 9295
+      "lines": 9297
     },
     {
       "path": "src/board/masterqueue-render.ts",
@@ -628,7 +628,7 @@
     {
       "path": "src/ask/card-gate.ts",
       "cluster": "src/ask",
-      "lines": 119,
+      "lines": 128,
       "imports": [
         "src/ask/ask-parse.ts"
       ],
@@ -675,7 +675,7 @@
     {
       "path": "src/ask/decider-gates.ts",
       "cluster": "src/ask",
-      "lines": 320,
+      "lines": 322,
       "imports": [
         "src/core/turbo-log.ts"
       ],
@@ -700,13 +700,14 @@
     {
       "path": "src/ask/decider.ts",
       "cluster": "src/ask",
-      "lines": 548,
+      "lines": 586,
       "imports": [
         "src/ask/ask.ts",
         "src/ask/card-gate.ts",
         "src/ask/decider-format.ts",
         "src/ask/decider-gates.ts",
         "src/ask/decider-repeat.ts",
+        "src/ask/dev-detail.ts",
         "src/core/turbo-log.ts"
       ],
       "importedBy": [
@@ -735,6 +736,15 @@
       ],
       "importedBy": [
         "src/main.ts"
+      ]
+    },
+    {
+      "path": "src/ask/dev-detail.ts",
+      "cluster": "src/ask",
+      "lines": 78,
+      "imports": [],
+      "importedBy": [
+        "src/ask/decider.ts"
       ]
     },
     {
@@ -2352,7 +2362,7 @@
     {
       "path": "src/main.ts",
       "cluster": "src",
-      "lines": 9295,
+      "lines": 9297,
       "imports": [
         "src/ask/answershadow.ts",
         "src/ask/approvals.ts",
@@ -4287,6 +4297,11 @@
     {
       "from": "src/ask/decider.ts",
       "to": "src/ask/decider-repeat.ts",
+      "typeOnly": false
+    },
+    {
+      "from": "src/ask/decider.ts",
+      "to": "src/ask/dev-detail.ts",
       "typeOnly": false
     },
     {
@@ -7720,10 +7735,10 @@
       "scripts",
       "kit/bin"
     ],
-    "moduleCount": 95,
-    "totalLines": 82298,
-    "edgeCount": 270,
-    "topLevelEdgeCount": 201,
+    "moduleCount": 96,
+    "totalLines": 82641,
+    "edgeCount": 272,
+    "topLevelEdgeCount": 203,
     "lazyEdgeCount": 69,
     "topLevelCycles": [],
     "lazyCycles": [
@@ -7733,6 +7748,7 @@
       ],
       [
         "scripts/mc_autogrind_text.py",
+        "scripts/mc_dev_detail.py",
         "scripts/mc_gates.py",
         "scripts/mc_releasable.py"
       ],
@@ -7797,7 +7813,7 @@
       },
       {
         "path": "scripts/mc_gates.py",
-        "lines": 1823
+        "lines": 1846
       },
       {
         "path": "scripts/mc-harness-evals",
@@ -7825,7 +7841,7 @@
       },
       {
         "path": "scripts/mc-autogrind",
-        "lines": 1560
+        "lines": 1561
       },
       {
         "path": "scripts/mc_spawn_queue.py",
@@ -7840,12 +7856,12 @@
         "lines": 1507
       },
       {
-        "path": "scripts/mc_host_steps.py",
-        "lines": 1223
+        "path": "scripts/mc_releasable.py",
+        "lines": 1261
       },
       {
-        "path": "scripts/mc_releasable.py",
-        "lines": 1176
+        "path": "scripts/mc_host_steps.py",
+        "lines": 1226
       },
       {
         "path": "scripts/mc_repo_route.py",

@@ -27,6 +27,7 @@ import sys
 import tempfile
 import time
 import unicodedata
+import urllib.error
 import urllib.request
 from typing import Any
 
@@ -36,6 +37,7 @@ if HERE not in sys.path:
 
 import mc_env  # noqa: E402,F401  (first: it moves the old FM_ names; old-name-ok)
 import mc_decisions  # noqa: E402
+import mc_dev_detail  # noqa: E402  test cleanup and test runs are no owner question (card ask-no-developer-detail)
 import mc_gates  # noqa: E402
 
 HOME = os.path.expanduser("~")
@@ -386,11 +388,13 @@ def classify_card(
     primary = gs[0]
     # Card gate-menu-rig-wording (owner 2026-12-27): his earlier yes to this rig step ends the question. Chief starts the job.
     only_rig = all(g.get("rule") in HOST_RULES and not _OWN_STEP.match(str(g.get("reason") or "")) for g in gs)
+    dev = ""
     if only_rig:
-        url = host_approval(card, gs)
+        url, who = rig_approval(card, gs, now_s)
         if url:
             return {"id": cid, "verdict": "owner-approved", "rule": str(primary.get("rule")), "approvedUrl": url,
-                    "reason": f"the owner already allowed this rig step ({url}); Chief starts it", "gates": gs}
+                    "reason": f"{who} this rig step ({url}); Chief starts it", "gates": gs}
+        dev = "" if no_menu else dev_decision(card, gs, now_s)
     if no_menu:
         return no_menu  # his answer said something else: Chief reads it
     return {
@@ -399,7 +403,8 @@ def classify_card(
         "rule": str(primary.get("rule") or "non-required"),
         "reason": str((primary.get("rule") in HOST_RULES and host_reason(gs)) or primary.get("reason") or why_str or primary.get("rule") or "held by automatic hold"),
         "matched": str(primary.get("matched") or ""),
-        "vainYes": mc_gates.last_host_yes_ms(cid, (HOST_NEED, HOST_NEED_MAC)) if only_rig
+        "devDetail": dev == "post",
+        "vainYes": mc_gates.last_host_yes_ms(cid, HOST_NEEDS) if only_rig
         else mc_gates.last_host_yes_ms(cid, (PLAIN_WALL[primary["rule"]],), vias=("other",)) if primary.get("rule") in PLAIN_WALL else 0,
         "gates": gs,
     }
@@ -455,7 +460,8 @@ def releasable_menu_due(
         )
         if res["verdict"] == "surface-menu":
             hit = res.get("matched") or (explained or {}).get(cid) or ""
-            due_map[cid] = ({**c, "vainYes": res["vainYes"]} if res["vainYes"] else c, res["rule"], res["reason"], hit)
+            more = {k: res[k] for k in ("vainYes", "devDetail") if res[k]}
+            due_map[cid] = ({**c, **more} if more else c, res["rule"], res["reason"], hit)
         elif res["verdict"] == "owner-approved":
             approved[cid] = {"sinceMs": (led.get(cid) or {}).get("sinceMs") or now_ms, "rule": res["rule"], "reason": res["reason"],
                              "approvedUrl": res["approvedUrl"], "approvedMs": now_ms,
@@ -788,6 +794,9 @@ def _plain_question(card: dict[str, Any], need: str, why: str = "") -> str:
 # src/main/card-ask.ts HOST_NEED is the same sentence. A host hold says which access is missing, never that a file changes.
 HOST_NEED = "It needs access on the rig that a normal job does not have, so it needs your yes."
 HOST_NEED_MAC = "It needs access to the Mac that a normal job does not have, so it needs your yes."
+# Card ask-no-developer-detail: the same access in a decided line. His pick on its Reverse menu is an answer like on our own menu.
+HOST_NEED_DEV = "It needs access on the rig that a normal job does not have."
+HOST_NEEDS = (HOST_NEED, HOST_NEED_MAC, HOST_NEED_DEV)
 _MAC_REASON = re.compile(r"(?i)^needs ssh to the Mac")
 _JARGON = re.compile(r"(?i)sandbox|isolat|bwrap|autogrind|(?:fm|mc)-spawn|broker|FIRSTMATE|(?-i:\bChief\b)")
 _JARGON_WORD = re.compile(r"[^\s(),;]*(?:" + _JARGON.pattern.replace("(?i)", "") + r")[^\s(),;]*", re.I)
@@ -934,7 +943,59 @@ def host_approval(card: dict[str, Any], gates: list[dict[str, Any]]) -> str:
     """The menu on which the owner allowed the step that holds `card`, or "" (mc_gates.host_run_approval)."""
     reason, hit, task = host_reason(gates), str(gates[0].get("matched") or ""), _task_text(card)
     return mc_gates.host_run_approval(card, _host_needs(card, reason, hit, task), host_step(card, hit, task)[0],
-                                      (HOST_NEED, HOST_NEED_MAC), _blocked_receipt(card)[1])
+                                      HOST_NEEDS, _blocked_receipt(card)[1])
+
+
+# The hold texts that only say "this needs the rig" (mc_autogrind_rules.py). Any other reason can be another access.
+_DEV_REASON = re.compile(r"^(?:needs unsandboxed host run \(Chief: mc-spawn --isolate off\)|edits (?:a read-only host path in the job sandbox|~/\S+, which the job sandbox cannot write) ?\(.*\))$")
+
+
+def _receipt_unreadable(card: dict[str, Any]) -> bool:
+    try:
+        with open(os.path.join(_mc_dir(), "receipts", f"{card.get('id')}.json"), encoding="utf-8") as f:
+            return not isinstance(json.load(f), dict)
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
+
+
+def _dev_version(card: dict[str, Any]) -> str:
+    return mc_dev_detail.version(mc_dev_detail.card_text(card, _blocked_receipt(card)[0], _task_text(card)))
+
+
+def dev_decision(card: dict[str, Any], gates: list[dict[str, Any]], now_s: float | None = None) -> str:
+    """Card ask-no-developer-detail (owner 2026-12-29): the rig step of `card` is a developer detail (mc_dev_detail) that code
+    decides. "" = it is not, or the owner decides it; "post" = no decided line yet; else the link of that line."""
+    if not gates or not all(g.get("rule") in HOST_RULES and _DEV_REASON.match(str(g.get("reason") or "")) for g in gates):
+        return ""
+    (receipt, held_ms), task = _blocked_receipt(card), _task_text(card)
+    if (card.get("task") and not task) or (not held_ms and _receipt_unreadable(card)):
+        return ""
+    if not mc_dev_detail.card_is_dev_detail(card, receipt, task) or mc_gates.answered_other_than_yes(card):
+        return ""
+    if len(dev_decided(card)["question"]) > 1100:  # /post keeps 1200 characters
+        return ""
+    return mc_dev_detail.decision(card, HOST_NEED_DEV, _dev_version(card), held_ms, (time.time() if now_s is None else now_s) * 1000)
+
+
+def rig_approval(card: dict[str, Any], gates: list[dict[str, Any]], now_s: float | None = None) -> tuple[str, str]:
+    """(link, who allowed it) of what lets Chief start the rig step of `card`: the owner's answer, or our decided line."""
+    url = host_approval(card, gates)
+    if url:
+        return url, "the owner already allowed"
+    dev = dev_decision(card, gates, now_s)
+    return (dev, "the rule for developer details allowed") if dev.startswith("https://") else ("", "")
+
+
+def dev_decided(card: dict[str, Any]) -> dict[str, Any]:
+    """The `decided` body for /post. Reverse posts `question` with `options` as the owner's menu. It shows each sentence that
+    names the work, so Chief starts exactly that."""
+    title = _visible(card.get("t") or "")
+    work = [x for x in dict.fromkeys(mc_dev_detail.work_of(mc_dev_detail.card_text(card, _blocked_receipt(card)[0], _task_text(card)))) if x != title]
+    return {"question": "\n".join(["🔓 Let this job do its step on the rig?", *(_visible(x) for x in [title, *work]), HOST_NEED_DEV, f"Card: `{card.get('id')}`"]),
+            "choice": RELEASE_LABEL, "why": "it only cleans up test files or runs tests on the rig", "sources": [f"card {card.get('id')}", _dev_version(card)],
+            "options": [RELEASE_LABEL, PARK[0], DROP[0]]}
 
 
 def _host_key(card: dict[str, Any], rule: str, reason: str) -> str:
@@ -1099,10 +1160,34 @@ def ask_releasable(
     for card, rule, reason, matched in due[:limit]:
         cid = str(card.get("id") or "")
         text, ask = releasable_ask_payload(card, rule, reason, matched)
+        if dry_run and card.get("devDetail"):
+            print(f"releasable-card decision (dry run) for {cid} [{rule}]:\n{json.dumps(dev_decided(card), ensure_ascii=False)}")
+            continue
         if dry_run:
             print(f"releasable-card ask (dry run) for {cid} [{rule}]:\n{text}")
             results.append({"id": cid, "rule": rule, "reason": reason, "png": None, "dryRun": True, "ask": ask})
             continue
+        if card.get("devDetail") and int((led.get(cid) or {}).get("devPosts") or 0) < mc_dev_detail.MAX_PER_DAY:  # no menu: the bot posts a decided line with Reverse, and the next run hands the card to Chief
+            try:
+                req = urllib.request.Request(
+                    post_url,
+                    data=json.dumps({"channel": channel_id, "card": cid, "decided": dev_decided(card)}, ensure_ascii=False).encode("utf-8"),
+                    headers={"content-type": "application/json"},
+                )
+                with opener(req, timeout=60) as resp:
+                    entry = led.setdefault(cid, {})
+                    entry.pop("devFailed", None)
+                    entry["devPosts"] = int(entry.get("devPosts") or 0) + 1  # an entry that goes on counting: the line is not in the bot's log
+                    log_fn(f"releasable {cid} [{rule}]: developer detail, decided without a menu -> {json.loads(resp.read()).get('url')}")
+                continue
+            except Exception as e:  # noqa: BLE001 - a lost reply is found in the bot's log on the next run
+                refused = isinstance(e, urllib.error.HTTPError) and e.code < 500
+                entry = led.setdefault(cid, {})
+                if not refused and not entry.get("devFailed"):
+                    entry["devFailed"] = int(now_ms_fn())
+                    log_fn(f"releasable {cid}: decided line failed ({str(e)[:200]}); one more try on the next run")
+                    continue
+                log_fn(f"releasable {cid}: no decided line ({str(e)[:200]}); posting the menu")
         png = render_releasable_infographic(card, rule, reason, matched, out_dir=visual_dir, dry_run=False)
         body: dict[str, Any] = {"channel": channel_id, "card": cid, "text": text}
         if png:

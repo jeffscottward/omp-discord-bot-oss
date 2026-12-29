@@ -1,0 +1,83 @@
+{
+ "_": [
+  "Card ask-no-developer-detail: the only sentences that a developer detail may hold (src/ask/dev-detail.ts, scripts/mc_dev_detail.py).",
+  "Each value is a regex; {name} puts in another part. A sentence must match one form as a whole, in lower case, without markdown and emoji.",
+  "work: an order. named: no order, but it names files or places, so the gate words and `real` count there too. context: neither.",
+  "Placeholders in a sentence: testfile, testdir = a path of a test; parentdir = its parent folder; testreport, testscript = a report or cleanup.sh in the report folder of a test;",
+  "filename, jsonfile = a bare file name (a bare .json may be live state, so it is no part of a list to delete); testid = a name with the part test or e2e (app-e2e-db); project = one of `projects`. Below ~/.config and the like only folders of these projects count.",
+  "No part that repeats may hold another part that repeats the same words: a long list then takes minutes."
+ ],
+ "projects": [
+  "example org os",
+  "example org",
+  "opensky",
+  "rig desktop",
+  "mc-dashboard",
+  "omp-discord-bot",
+  "omp-web",
+  "darkfactory"
+ ],
+ "parts": {
+  "adj": "(?:(?:old|finished|stopped|unused|leftover|\\d+|one|two|three|four|five) )*",
+  "test": "(?:project )?(?:(?:text-chat|unit|smoke|integration|browser|end-to-end) )?(?:tests?|e2e(?: tests?)?)",
+  "noun": "(?:files?|folders?|containers?|volumes?|process(?:es)?|windows?|leftovers?|database container)",
+  "where": "(?: on (?:the rig|omarchy-rig))?",
+  "thing": "(?:(?:the |its )?{adj}{test} {noun}(?: testid)?|(?:the |its )?{adj}{noun} of (?:the |an? )?{adj}{test}|(?:the )?{adj}{unit} testid|testfile|testdir(?: \\({any}(?:, {any})*(?:,? and {any})?\\))?|(?:the )?{adj}{test} files? in testdir(?: \\({any}(?:, {any})*(?:,? and {any})?\\))?|(?:the )?{adj}{test} files? and (?:the )?{adj}{noun} of the {test}|(?:the )?{adj}{test} files? and containers?(?: of the {test})?)",
+  "with": "(?:(?:,| and|,? with) (?:its|their) (?:volumes?|storage|database))?(?: \\((?:shred|rm -v)\\))?",
+  "files": "testfile(?: \\(shred\\))?(?:(?:,|,? and) filename(?: \\(shred\\))?)+",
+  "list": "(?:{files}|{thing}{with})(?:(?:,|,? and) (?:{files}|{thing}{with}))*{where}",
+  "delete": "(?:delete|remove|shred|stop|kill|clean up)",
+  "outside": "(?:,? outside (?:of )?(?:the|this|its) (?:job )?sandbox)?",
+  "script": "(?:bash |run )?testscript",
+  "path": "(?:testfile|testdir|parentdir)",
+  "outsideof": "outside (?:of )?(?:the|this) (?:job )?sandbox",
+  "unit": "(?:containers?|volumes?|process(?:es)?|database container)",
+  "any": "(?:filename|jsonfile)"
+ },
+ "work": [
+  "(?:- |please |left: |the step: )?(?:project: )?{delete} {list}{outside}",
+  "(?:may|can|should) (?:a|one) session {outsideof} {delete} {list}",
+  "a session {outsideof} (?:deletes|removes|stops|cleans up) {list}",
+  "it only cleans up test files or runs tests on the rig",
+  "(?:- |please |left: |the step: )?(?:project: )?(?:re-?)?run (?:the |all |all the )?(?:full |slow |failed )?{test}(?: suite)?{where}{outside}"
+ ],
+ "named": [
+  "host: (?:rig|omarchy-rig)(?: \\((?:rig files: )?{path}(?:, {path})*\\))?",
+  "(?:not fixed on the spot \\(sandbox\\): )?{path} is read-only(?: here| in the job sandbox)?(?: and docker(?: in the job sandbox)?)?",
+  "they are {adj}files in testdir(?: \\({any}(?:, {any})*\\))?(?: and {list})?",
+  "owner approved one run {outsideof} for {list}",
+  "this job is sandboxed, so that session must run: {script}",
+  "(?:steps|script|evidence|report): (?:testreport|testscript)"
+ ],
+ "context": [
+  "\\d+",
+  "yes",
+  "ok(?:ay)?",
+  "release: start it",
+  "keep it parked",
+  "drop the card",
+  "card: [\\w.-]+",
+  "item:[\\w.-]+",
+  "let this job do its step on the rig",
+  "it needs access on the rig that a normal job does not have",
+  "it needs an? (?:unsandboxed|unisolated) host run(?:: (?:chief: )?mc-spawn --isolate off)?",
+  "a session {outsideof} does the cleanup",
+  "host: any",
+  "keep {any}(?:(?:,|,? and) {any})*(?: \\(testid\\))?",
+  "{any}(?:(?:,|,? and) {any})* stays?",
+  "card testid is done",
+  "my job cannot do it: (?:that|the) folder is read-only here(?: and it has no docker)?",
+  "my job cannot do it",
+  "the (?:delete|cleanup) is permanent",
+  "nothing is deleted(?: yet)?",
+  "your live \\w+ is stored on the live site, so it is not affected",
+  "the cleanup script is ready(?: and tested)?",
+  "one step needs your yes",
+  "one normal rig session runs a small tested script \\(testscript\\)",
+  "one normal rig session does it",
+  "it stops if the container is running(?: or if another container uses the storage)?",
+  "this job is sandboxed",
+  "agent review: none \\(no code diff\\)"
+ ],
+ "real": "\\b(?:customers?|clients?|leads?|contacts?|sellers?|buyers?|patients?|users?|people|prod|production|backups?|bak|repos?|repositor(?:y|ies)|buckets?|branch(?:es)?|knowledge|kbs?|photos?|pictures?|e-?mails?|mail(?:box)?|sms|phones?|calls?|invoices?|contracts?|deals?|leases?|tax|records?|medical|blood|health|root|cloud\\w*|github|gitlab|remotevps|remote|mac|accounts?|tokens?|rules?|gates?|guards?|hooks?|services?|timers?|live|real|history|personal|private|non|un|items|asks|decisions|listings?|apartments?|tenants?|vendors?)\\b"
+}

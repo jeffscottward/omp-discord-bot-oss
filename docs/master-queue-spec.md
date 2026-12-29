@@ -378,7 +378,7 @@ No dashboard URL: no dashboard lines, no `→ [list]` / `→ [running]` links, a
 ## Names
 
 - Dashboard links use `/chief/` and command names use `mc-`. Owner 2026-12-27:
-  https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001723858944. Shorter links move one page break
+  https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001728053248. Shorter links move one page break
   in the full board.
 
 ## Known gaps (pinned as they render today; each has a follow-up card)

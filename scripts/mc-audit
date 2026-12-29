@@ -661,9 +661,9 @@ def audit(items, ctx):
                 and s in ("partial", "planned", "backlog") and not all_open_bb and not rec_until_active and not working(iid) and quiet \
                 and not it.get("q") and not it.get("action"):
             holds_ok = [g for g in ok["holds"] if isinstance(g, dict)] if isinstance(ok.get("holds"), list) else []
-            url = mc_releasable.host_approval(it, holds_ok) if holds_ok else ""
+            url, who = mc_releasable.rig_approval(it, holds_ok, now) if holds_ok else ("", "")
             if url:
-                add(it, "rig-approved", f"the owner allowed one start outside the sandbox: {url}. Read that answer, do only the step it names, "
+                add(it, "rig-approved", f"{who.replace(' already', '')} one start outside the sandbox: {url}. Read that message, do only the step it names, "
                     "and start the job with `mc-spawn --isolate off` (also with --queue) and a label without 🤖", "flow")
                 continue
         if s in ("partial", "planned", "blocked") and refs and not all_open_bb and not rec_until_active and not working(iid) and quiet and not owner_step:

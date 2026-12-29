@@ -4,8 +4,8 @@
 
 ## Summary
 
-- **Source modules:** 244
-- **Internal dependency edges:** 732
+- **Source modules:** 245
+- **Internal dependency edges:** 733
 - **Circular dependency SCCs:** 0
 - **Files > 500 lines:** 50
 
@@ -13,8 +13,8 @@
 
 | Cluster | Modules | Total Lines |
 |---|---:|---:|
-| `src` | 5 | 10801 |
-| `src/ask` | 25 | 8073 |
+| `src` | 5 | 10803 |
+| `src/ask` | 26 | 8200 |
 | `src/board` | 27 | 10248 |
 | `src/channels` | 13 | 3533 |
 | `src/core` | 8 | 4163 |
@@ -60,7 +60,7 @@ None (0 strongly connected components of size > 1).
 
 | Module | Fan-Out | Fan-In | Lines |
 |---|---:|---:|---:|
-| `src/main.ts` | 149 | 0 | 9295 |
+| `src/main.ts` | 149 | 0 | 9297 |
 | `src/board/masterqueue-render.ts` | 20 | 1 | 822 |
 | `src/mirror/mirror.ts` | 18 | 3 | 1835 |
 | `src/http.ts` | 16 | 3 | 765 |
@@ -80,7 +80,7 @@ None (0 strongly connected components of size > 1).
 
 | Module | Lines |
 |---|---:|
-| `src/main.ts` | 9295 |
+| `src/main.ts` | 9297 |
 | `src/mirror/mirror.ts` | 1835 |
 | `src/format/devicecodes.ts` | 1535 |
 | `src/ask/ask.ts` | 1441 |
@@ -121,9 +121,9 @@ None (0 strongly connected components of size > 1).
 | `src/board/mainblocker.ts` | 600 |
 | `src/security/secretdrop.ts` | 593 |
 | `src/config.ts` | 589 |
+| `src/ask/decider.ts` | 586 |
 | `src/router/stackroute.ts` | 558 |
 | `src/skilleval/suite.ts` | 557 |
-| `src/ask/decider.ts` | 548 |
 | `src/main/card-ask.ts` | 548 |
 | `src/format/links.ts` | 546 |
 | `src/machines/run-turn.machine.ts` | 538 |
@@ -133,8 +133,8 @@ None (0 strongly connected components of size > 1).
 
 ## Python Control Plane (`scripts/` + `kit/bin/`)
 
-- **Python modules (deduped):** 95 (82298 lines)
-- **Internal import edges:** 270 (201 top-level, 69 lazy)
+- **Python modules (deduped):** 96 (82641 lines)
+- **Internal import edges:** 272 (203 top-level, 69 lazy)
 - **Top-level circular dependency SCCs:** 0
 - **Function-local lazy cycle SCCs:** 4
 - **Python files > 500 lines:** 49
@@ -142,7 +142,7 @@ None (0 strongly connected components of size > 1).
 ### Python Lazy Cycles (Reported, Not Blocking)
 
 - `kit/bin/mc_orphans.py` ↔ `kit/bin/mc_pr_harness.py`
-- `scripts/mc_autogrind_text.py` ↔ `scripts/mc_gates.py` ↔ `scripts/mc_releasable.py`
+- `scripts/mc_autogrind_text.py` ↔ `scripts/mc_dev_detail.py` ↔ `scripts/mc_gates.py` ↔ `scripts/mc_releasable.py`
 - `scripts/mc_boat.py` ↔ `scripts/mc_boat_gitlab.py` ↔ `scripts/mc_mac.py` ↔ `scripts/mc_mac_files.py` ↔ `scripts/mc_spawn_git.py`
 - `scripts/mc_host_gate.py` ↔ `scripts/mc_isolate.py` ↔ `scripts/mc_push_broker.py`
 
@@ -161,7 +161,7 @@ None (0 strongly connected components of size > 1).
 | `kit/bin/mc-autoclear` | 2082 |
 | `scripts/mc-unblock` | 1941 |
 | `scripts/mc_autogrind_text.py` | 1899 |
-| `scripts/mc_gates.py` | 1823 |
+| `scripts/mc_gates.py` | 1846 |
 | `scripts/mc-harness-evals` | 1809 |
 | `kit/bin/mc_prguard.py` | 1791 |
 | `kit/bin/mc_orphans.py` | 1625 |

@@ -149,7 +149,7 @@ describe("queued: mc writes", () => {
       expect(planned).toMatchObject({ s: "planned", triesFrom: now });
       expect(planned.queued).toBeUndefined();
       // a later set (no queued badge any more) keeps it
-      expect(Bun.spawnSync([mc, "set", "src-card", "backlog", "parked", "--owner-answer", "https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001711276032"], { env: { ...process.env } }).exitCode).toBe(0);
+      expect(Bun.spawnSync([mc, "set", "src-card", "backlog", "parked", "--owner-answer", "https://discord.com/channels/1450000000033554432/1450000000054525952/1450000001715470336"], { env: { ...process.env } }).exitCode).toBe(0);
       expect((JSON.parse(readFileSync(items, "utf8")).items.find((c: Card) => c.id === "src-card"))).toMatchObject({ triesFrom: now });
     } finally {
       if (prevItems === undefined) delete process.env.MC_ITEMS;

@@ -7,7 +7,7 @@ audio-prune  60      0     1     nice -n 10 ~/.local/bin/omp-audio-prune --days 
 idle-purge   900     0     1     /usr/bin/python3 ~/.local/share/omp-discord-bot-live/current/scripts/purge-archive.py --idle-days 7
 # P2-2: archive flat <card-id>-task.md files for done cards older than 30 days into archive/YYYY-MM/tasks/ (receipts stay until fmdb-sync supports archived receipts).
 sprawl-archive 120   0     1     /usr/bin/python3 ~/.local/share/omp-discord-bot-live/current/scripts/chief-archive-sprawl.py --apply --days 30
-# Owner 2026-12-26 (https://discord.com/channels/1450000000033554432/1450000001702887424/1450000001707081728): daily, remove
+# Owner 2026-12-26 (https://discord.com/channels/1450000000033554432/1450000001707081728/1450000001711276032): daily, remove
 # finished job worktrees (merged, clean, no live job, older than 6 h; all rules: mc-spawn --help). Budget 350 s + at most 540 s for the last tree
 # (git limits: re-check 240, removal 240, branch 60) stays below the step timeout.
 worktree-cleanup 900 0    1     nice -n 10 ~/.local/share/omp-discord-bot-live/current/scripts/mc-spawn --cleanup --min-age-h 6 --budget-s 350

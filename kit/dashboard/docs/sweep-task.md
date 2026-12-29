@@ -7,7 +7,7 @@ Auditor cards (owner 2026-10-31, card dashboard-autoflow): the prompt also names
 - `unblocked`: every blocker is done. Start the work now (step 3), unless the card note names a later date or an owner decision that is still open (then step 4 or 5).
 - `needs-check` / `no-job` / `daemon-job`: the job ended, or the card was "running" without a real job. Step 1 (check the real state), then step 2 (done) or step 3 (start a new side session from the card's task file; reuse `tasks/<id>-task.md` when it exists).
 - `answered`: the owner answered the card's question, but no job took the answer. Read the answer (the card's `queuedFrom`/note or the Chief message), then step 2 or 3.
-- `rig-approved`: the owner allowed one start outside the sandbox, on the menu that the prompt links. Read that answer first. Then start the job (step 3) with `mc-spawn --isolate off` and a label without 🤖, also when you hand it to the queue. The job does only the step that the answer names. If the card now needs something else, do not start it: post one ask with the new step (step 4).
+- `rig-approved`: the owner allowed one start outside the sandbox, on the menu that the prompt links, or the rule for developer details allowed it (test cleanup or a test run; the prompt then links the 🤖 decided line). Read that message first. Then start the job (step 3) with `mc-spawn --isolate off` and a label without 🤖, also when you hand it to the queue. The job does only the step that the answer names. If the card now needs something else, do not start it: post one ask with the new step (step 4).
 Planned cards in `flow` are cards whose blockers are done; they are not a plan for a later date.
 
 ## For each idle card

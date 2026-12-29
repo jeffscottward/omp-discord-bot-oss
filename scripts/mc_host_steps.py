@@ -192,7 +192,10 @@ def job_hint(cid: str) -> str:
             " <step> is install-units <repo> <merged sha> <unit path in repo>..., remove-units <unit file>... or"
             " dashboard-deploy <merged sha>. The host checks the facts, does it or asks the owner, and writes the result to"
             f" ~/.local/state/mc-spawn/host-steps/{cid}.json within about 10 min (state done, waiting, failed, invalid or"
-            " owner). Do not ask the owner yourself before you have that result; words such as \"routine\" change nothing.")
+            " owner). Do not ask the owner yourself before you have that result; words such as \"routine\" change nothing."
+            " The cleanup of test leftovers (test files, containers, processes) and a test run outside your sandbox are no owner"
+            " question either: write a blocked receipt in this form: \"Left: delete the test files in <path> and the test container <name>, outside the job sandbox.\""
+            " or \"Left: run the e2e tests outside the job sandbox.\" The host decides it.")
 
 
 def deploys_card(card: dict[str, Any], rec: dict[str, Any]) -> bool:

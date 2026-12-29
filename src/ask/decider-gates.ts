@@ -21,6 +21,8 @@ export interface DecisionContext {
   off?: boolean;
   cardRisk?: string;
   cardUnknown?: boolean;
+  /** A trading card or the owner's own card (SetContext.ownerCard). */
+  ownerCard?: boolean;
   channelId?: string;
   cardId?: string;
   hub?: TurboLogHub;

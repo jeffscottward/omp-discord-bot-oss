@@ -117,3 +117,12 @@ export function riskOf(items: { id?: string }[] | null, card: string): string | 
   const it = items.find((x) => x.id === card) as Record<string, unknown> | undefined;
   return typeof it?.risk === "string" ? it.risk : "";
 }
+
+/** The owner's own errand stacks (scripts/mc_gates.py ERRAND_STACKS; a test compares the two). */
+export const OWNER_STACKS = ["personal", "medical", "home", "fun"];
+
+/** A trading card, a gate card or the owner's own errand: no question of it is a developer detail (decider.ts devDetailPick). */
+export function ownerCard(items: { id?: string }[] | null, card: string | undefined): boolean {
+  const it = card ? (items?.find((x) => x.id === card) as Record<string, unknown> | undefined) : undefined;
+  return !!it && (!cardGateAllowed({ ...it, s: "" }) || OWNER_STACKS.includes(String(it.stack || it.area || "").trim().toLowerCase()));
+}

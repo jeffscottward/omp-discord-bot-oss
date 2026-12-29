@@ -1260,6 +1260,29 @@ def _plain_host_yes(label):
                                                        or mc_decisions.is_refusal(label))
 
 
+def answered_other_than_yes(it, bot_dir=None):
+    """Card ask-no-developer-detail: True when the owner answered, cancelled or wrote to any menu of this card with something
+    else than a plain yes to its rig step, or when his answers cannot be read. Then no code decides the step for him."""
+    path = os.path.join(_bot_dir(bot_dir), "asks.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            asks = json.load(f)
+    except (OSError, ValueError):
+        return os.path.exists(path)
+    if not isinstance(asks, dict):
+        return True
+    asked = {str(m) for m in it["asked"]} if isinstance(it.get("asked"), list) else set()
+    for x in _ask_sets(asks, "closed", "sets"):
+        if not (x.get("card") == it.get("id") or asked & set(_ask_set_ids(x))) \
+                or (x.get("answerVia") == "auto" and not x.get("cancelled") and _num(x, "ownerAt") <= _num(x, "answeredAt")):
+            continue  # the bot's own answer, and he wrote nothing after it
+        his = x.get("answerVia") == "auto" or x.get("cancelled") or x.get("answered") or x.get("answers") or x.get("clarify") or _num(x, "ownerAt")
+        got = _pick_of(x)
+        if his and not (got and (got[1] in _HOST_YES or _plain_host_yes(got[1]))):
+            return True
+    return False
+
+
 def host_run_approval(it, needs, step="", need_lines=(), held_ms=0, bot_dir=None):
     """The link of the menu on which the owner allowed the rig step of card `it`, or "". `needs`: every text that says what the
     step needs (hold, receipt, note, Host: line). Two menus count: one that the card links, whose picked label says that the
